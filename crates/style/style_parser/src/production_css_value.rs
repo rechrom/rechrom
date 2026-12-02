@@ -5,7 +5,6 @@
 #![allow(non_snake_case)]
 use crate::css_numeric_literal_value::CSSNumericLiteralValue;
 use crate::css_primitive_value::UnitType;
-use crate::css_property_value::CSSPropertyValueBackend;
 use crate::css_value::*;
 use crate::css_value_keywords::GetCSSValueName;
 use foundation::{
@@ -13,9 +12,7 @@ use foundation::{
     HueInterpolationMethod, Length, LengthType, String,
 };
 use std::rc::Rc;
-use style_model::css_property_value_set::{
-    CSSPropertyValueSet, CSSPropertyValueSetBackend, MutableCSSPropertyValueSet,
-};
+use crate::css_property_value_set::{CSSPropertyValueSet, MutableCSSPropertyValueSet};
 
 mod counter_value;
 pub use counter_value::{counter, CSSCounterValue};
@@ -25,9 +22,8 @@ pub use scoped_keyword_value::{scoped_keyword, CSSScopedKeywordValue};
 mod font_style_value;
 pub use font_style_value::CSSFontStyleRangeValue;
 
-pub struct ProductionCSSValueDispatch;
-pub type Value = CSSValue<ProductionCSSValueDispatch>;
-pub type PropertyValue = crate::css_property_value::CSSPropertyValue<ProductionCSSValueDispatch>;
+pub type Value = CSSValue;
+pub type PropertyValue = crate::css_property_value::CSSPropertyValue;
 
 pub enum Unavailable {}
 
@@ -372,8 +368,9 @@ impl CSSValueSubclass for CSSLightDarkValuePair {
     }
 }
 
-impl CSSValuePairSubclass<ProductionCSSValueDispatch> for CSSLightDarkValuePair {
-    fn AsValuePair(&self) -> &CSSValuePair {
+// cpp: css_light_dark_value_pair.h: its CSSValuePair base view.
+impl CSSLightDarkValuePair {
+    pub fn AsValuePair(&self) -> &CSSValuePair {
         &self.pair
     }
 }
@@ -529,7 +526,7 @@ impl CSSValueRandom for CSSCustomIdentValue {
         false
     }
 }
-impl CSSValueTreeScope<ProductionCSSValueDispatch> for CSSCustomIdentValue {
+impl CSSValueTreeScope for CSSCustomIdentValue {
     fn PopulateWithTreeScope<'a>(&'a self, _: Option<&'a ()>) -> &'a Value {
         panic!("CSSCustomIdentValue::PopulateWithTreeScope requires application TreeScope binding")
     }
@@ -600,7 +597,7 @@ impl CSSValueRandom for CSSCounterContentValue {
         self.identifier.HasRandomFunctions() || self.list_style.HasRandomFunctions()
     }
 }
-impl CSSValueTreeScope<ProductionCSSValueDispatch> for CSSCounterContentValue {
+impl CSSValueTreeScope for CSSCounterContentValue {
     fn PopulateWithTreeScope<'a>(&'a self, _: Option<&'a ()>) -> &'a Value {
         panic!(
             "CSSCounterContentValue::PopulateWithTreeScope requires application TreeScope binding"
@@ -649,8 +646,8 @@ impl CSSValueSubresources for CSSImageValue {
         false
     }
 }
-impl CSSValueUrl<()> for CSSImageValue {
-    fn ReResolveUrl(&self, _: &()) {
+impl CSSValueUrl for CSSImageValue {
+    fn ReResolveUrl(&self) {
         panic!("CSSImageValue::ReResolveURL requires application Document/URL binding")
     }
 }
@@ -706,7 +703,7 @@ impl CSSValueSubresources for CSSImageSetValue {
         self.list.HasFailedOrCanceledSubresources()
     }
 }
-impl CSSValueListSubclass<ProductionCSSValueDispatch> for CSSImageSetValue {
+impl CSSValueListSubclass for CSSImageSetValue {
     fn AsValueList(&self) -> &CSSValueList {
         &self.list
     }
@@ -743,8 +740,8 @@ impl CSSValueSubclass for CSSURIValue {
         self.url_data == other.url_data
     }
 }
-impl CSSValueUrl<()> for CSSURIValue {
-    fn ReResolveUrl(&self, _: &()) {
+impl CSSValueUrl for CSSURIValue {
+    fn ReResolveUrl(&self) {
         panic!("CSSURIValue::ReResolveURL requires application Document/URL binding")
     }
 }
@@ -1261,7 +1258,7 @@ impl CSSValueRandom for CSSTriggerAttachmentValue {
         self.name.HasRandomFunctions()
     }
 }
-impl CSSValueTreeScope<ProductionCSSValueDispatch> for CSSTriggerAttachmentValue {
+impl CSSValueTreeScope for CSSTriggerAttachmentValue {
     fn PopulateWithTreeScope<'a>(&'a self, _: Option<&'a ()>) -> &'a Value {
         panic!(
             "CSSTriggerAttachmentValue::PopulateWithTreeScope requires application TreeScope binding"
@@ -1733,187 +1730,78 @@ impl CSSValueSubresources for UnavailableCSSValue {
         match *self {}
     }
 }
-impl CSSValueUrl<()> for UnavailableCSSValue {
-    fn ReResolveUrl(&self, _: &()) {
+impl CSSValueUrl for UnavailableCSSValue {
+    fn ReResolveUrl(&self) {
         match *self {}
     }
 }
-impl CSSValueListUrls for UnavailableCSSValue {
-    fn MayContainUrl(&self) -> bool {
-        match *self {}
-    }
-}
-impl CSSValueListSubclass<ProductionCSSValueDispatch> for UnavailableCSSValue {
+impl CSSValueListSubclass for UnavailableCSSValue {
     fn AsValueList(&self) -> &CSSValueList {
         match *self {}
     }
 }
-impl CSSValuePairSubclass<ProductionCSSValueDispatch> for UnavailableCSSValue {
-    fn AsValuePair(&self) -> &CSSValuePair {
+impl UnavailableCSSValue {
+    pub fn AsValuePair(&self) -> &CSSValuePair {
         match *self {}
     }
 }
-impl CSSValueTreeScope<ProductionCSSValueDispatch> for UnavailableCSSValue {
+impl CSSValueTreeScope for UnavailableCSSValue {
     fn PopulateWithTreeScope<'a>(&'a self, _: Option<&'a ()>) -> &'a Value {
         match *self {}
     }
 }
-impl CSSValueDispatch for ProductionCSSValueDispatch {
-    type Document = ();
-    type TreeScope = ();
-    type CSSNumericLiteralValue = CSSNumericLiteralValue;
-    type CSSMathFunctionValue = crate::css_math_function_value::CSSMathFunctionValue;
-    type CSSIdentifierValue = CSSIdentifierValue;
-    type CSSScopedKeywordValue = CSSScopedKeywordValue;
-    type CSSColor = CSSColor;
-    type CSSUnresolvedColorValue = UnavailableCSSValue;
-    type CSSColorMixValue = CSSColorMixValue;
-    type CSSAlphaColorValue = UnavailableCSSValue;
-    type CSSContrastColorValue = UnavailableCSSValue;
-    type CSSCounterValue = CSSCounterValue;
-    type CSSCounterContentValue = CSSCounterContentValue;
-    type CSSQuadValue = CSSQuadValue;
-    type CSSCustomIdentValue = CSSCustomIdentValue;
-    type CSSStringValue = CSSStringValue;
-    type CSSURIValue = CSSURIValue;
-    type CSSURLPatternValue = UnavailableCSSValue;
-    type CSSValuePair = CSSValuePair;
-    type CSSLightDarkValuePair = CSSLightDarkValuePair;
-    type CSSParamValuePair = UnavailableCSSValue;
-    type CSSScrollValue = UnavailableCSSValue;
-    type CSSViewValue = UnavailableCSSValue;
-    type CSSRatioValue = CSSRatioValue;
-    type CSSRelativeColorValue = UnavailableCSSValue;
-    type CSSBasicShapeCircleValue = crate::production_effects_value::CSSBasicShapeCircleValue;
-    type CSSBasicShapeEllipseValue = crate::production_effects_value::CSSBasicShapeEllipseValue;
-    type CSSBasicShapePolygonValue = crate::production_effects_value::CSSBasicShapePolygonValue;
-    type CSSBasicShapeInsetValue = crate::production_effects_value::CSSBasicShapeInsetValue;
-    type CSSBasicShapeRectValue = crate::production_effects_value::CSSBasicShapeRectValue;
-    type CSSBasicShapeXYWHValue = crate::production_effects_value::CSSBasicShapeXYWHValue;
-    type CSSPathValue = crate::production_effects_value::CSSPathValue;
-    type CSSShapeValue = crate::production_shape_value::CSSShapeValue;
-    type CSSImageValue = CSSImageValue;
-    type CSSCursorImageValue = CSSCursorImageValue;
-    type CSSCrossfadeValue = UnavailableCSSValue;
-    type CSSPaintValue = UnavailableCSSValue;
-    type CSSLinearGradientValue = CSSLinearGradientValue;
-    type CSSRadialGradientValue = CSSRadialGradientValue;
-    type CSSConicGradientValue = CSSConicGradientValue;
-    type CSSConstantGradientValue = UnavailableCSSValue;
-    type CSSColorImageValue = UnavailableCSSValue;
-    type CSSLinearTimingFunctionValue = CSSLinearTimingFunctionValue;
-    type CSSCubicBezierTimingFunctionValue = CSSCubicBezierTimingFunctionValue;
-    type CSSStepsTimingFunctionValue = CSSStepsTimingFunctionValue;
-    type CSSProgressValue = UnavailableCSSValue;
-    type CSSBorderImageSliceValue = CSSBorderImageSliceValue;
-    type CSSDynamicRangeLimitMixValue =
-        crate::production_dynamic_range_value::CSSDynamicRangeLimitMixValue;
-    type CSSFontFeatureValue = CSSFontFeatureValue;
-    type CSSFontFaceSrcValue = CSSFontFaceSrcValue;
-    type CSSFontFamilyValue = CSSFontFamilyValue;
-    type CSSFontStyleRangeValue = CSSFontStyleRangeValue;
-    type CSSFontVariationValue = CSSFontVariationValue;
-    type CSSAlternateValue = CSSAlternateValue;
-    type CSSInheritedValue = CSSInheritedValue;
-    type CSSInitialValue = CSSInitialValue;
-    type CSSUnsetValue = CSSUnsetValue;
-    type CSSRevertValue = CSSRevertValue;
-    type CSSRevertLayerValue = CSSRevertLayerValue;
-    type CSSRevertRuleValue = CSSRevertRuleValue;
-    type CSSReflectValue = crate::production_reflect_value::CSSReflectValue;
-    type CSSShadowValue = CSSShadowValue;
-    type CSSUnicodeRangeValue = CSSUnicodeRangeValue;
-    type CSSGridTemplateAreasValue = CSSGridTemplateAreasValue;
-    type CSSPaletteMixValue = UnavailableCSSValue;
-    type CSSRayValue = crate::production_motion_value::CSSRayValue;
-    type CSSUnparsedDeclarationValue = CSSUnparsedDeclarationValue;
-    type CSSPendingSubstitutionValue = CSSPendingSubstitutionValue;
-    type CSSPendingSystemFontValue = CSSPendingSystemFontValue;
-    type CSSInvalidVariableValue = UnavailableCSSValue;
-    type CSSCyclicVariableValue = UnavailableCSSValue;
-    type CSSFlipRevertValue = UnavailableCSSValue;
-    type CSSLayoutFunctionValue = UnavailableCSSValue;
-    type CSSContentDistributionValue = CSSContentDistributionValue;
-    type CSSKeyframeShorthandValue = UnavailableCSSValue;
-    type CSSInitialColorValue = CSSInitialColorValue;
-    type CSSImageSetOptionValue = CSSImageSetOptionValue;
-    type CSSImageSetTypeValue = UnavailableCSSValue;
-    type CSSRepeatStyleValue = CSSRepeatStyleValue;
-    type CSSSuperellipseValue = crate::production_corner_value::CSSSuperellipseValue;
-    type CSSSymbolsValue = UnavailableCSSValue;
-    type CSSTriggerAttachmentValue = CSSTriggerAttachmentValue;
-    type CSSRepeatValue = crate::production_repeat_value::CSSRepeatValue;
-    type CSSValueList = CSSValueList;
-    type CSSFunctionValue = CSSFunctionValue;
-    type CSSImageSetValue = CSSImageSetValue;
-    type CSSBracketedValueList = CSSBracketedValueList;
-    type CSSGridAutoRepeatValue = CSSGridAutoRepeatValue;
-    type CSSGridIntegerRepeatValue = CSSGridIntegerRepeatValue;
-    type CSSAxisValue = CSSAxisValue;
-    // cpp: css_identifier_value.cc:55-83
-    fn CreateIdentifierFromLength(length: &Length) -> Rc<Value> {
-        let id = match length.GetType() {
-            LengthType::kAuto => CSSValueID::kAuto,
-            LengthType::kMinContent => CSSValueID::kMinContent,
-            LengthType::kMaxContent => CSSValueID::kMaxContent,
-            LengthType::kStretch => CSSValueID::kStretch,
-            LengthType::kFitContent => CSSValueID::kFitContent,
-            LengthType::kContent => CSSValueID::kContent,
-            _ => unreachable!("CSSValue::CreateFromLength identifier precondition"),
-        };
-        identifier(id)
-    }
-    // cpp: CSSPrimitiveValue::CreateFromLength / CSSMathFunctionValue::Create.
-    fn CreatePrimitiveFromLength(length: &Length, zoom: f32) -> Rc<Value> {
-        if length.IsFixed() {
-            numeric((length.Pixels() / zoom) as f64, UnitType::kPixels)
-        } else if length.IsPercent() {
-            numeric(length.PercentValue() as f64, UnitType::kPercentage)
-        } else if length.IsCalculated() {
-            let value = length.GetCalculationValue();
-            // CSSPrimitiveValue::CreateFromLength collapses a non-expression
-            // calculation with zero pixels to its (range-clamped) percentage.
-            if !value.IsExpression() && value.Pixels() == 0.0 {
-                let percent = value.Percent();
-                return numeric(
-                    if value.IsNonNegative() {
-                        percent.max(0.0)
-                    } else {
-                        percent
-                    } as f64,
-                    UnitType::kPercentage,
-                );
-            }
-            let expression =
-                crate::css_math_expression_node::CSSMathExpressionNode::FromCalculationValue(
-                    &value, zoom,
-                )
-                .expect("computed length must have a serializable calculation");
-            math(
-                expression,
-                if value.IsNonNegative() {
-                    crate::css_math_function_value::ValueRange::NonNegative
-                } else {
-                    crate::css_math_function_value::ValueRange::All
-                },
-            )
-        } else if length.IsFlex() {
-            numeric(length.FlexValue() as f64, UnitType::kFlex)
-        } else {
-            unreachable!("CSSPrimitiveValue::CreateFromLength precondition")
-        }
-    }
+// CSSValue::Create(const Length&, float) (css_value.cc:119-138) factories.
+// cpp: css_identifier_value.cc:55-83
+pub fn CreateIdentifierFromLength(length: &Length) -> Rc<Value> {
+    let id = match length.GetType() {
+        LengthType::kAuto => CSSValueID::kAuto,
+        LengthType::kMinContent => CSSValueID::kMinContent,
+        LengthType::kMaxContent => CSSValueID::kMaxContent,
+        LengthType::kStretch => CSSValueID::kStretch,
+        LengthType::kFitContent => CSSValueID::kFitContent,
+        LengthType::kContent => CSSValueID::kContent,
+        _ => unreachable!("CSSValue::CreateFromLength identifier precondition"),
+    };
+    identifier(id)
 }
-impl CSSPropertyValueBackend for ProductionCSSValueDispatch {
-    fn MatchingShorthandsForLonghand(id: CSSPropertyID) -> Vec<CSSPropertyID> {
-        crate::production_property_metadata::MatchingShorthands(id)
-    }
-    // cpp: css_property.h:120-122; direction/unicode-bidi source overrides.
-    fn IsAffectedByAll(id: CSSPropertyID) -> bool {
-        let property = crate::properties::css_property::CSSProperty::Get(id);
-        !property.IsInternal()
-            && property.IsProperty()
-            && !crate::production_property_metadata::ExcludedFromAll(id)
+// cpp: CSSPrimitiveValue::CreateFromLength / CSSMathFunctionValue::Create.
+pub fn CreatePrimitiveFromLength(length: &Length, zoom: f32) -> Rc<Value> {
+    if length.IsFixed() {
+        numeric((length.Pixels() / zoom) as f64, UnitType::kPixels)
+    } else if length.IsPercent() {
+        numeric(length.PercentValue() as f64, UnitType::kPercentage)
+    } else if length.IsCalculated() {
+        let value = length.GetCalculationValue();
+        // CSSPrimitiveValue::CreateFromLength collapses a non-expression
+        // calculation with zero pixels to its (range-clamped) percentage.
+        if !value.IsExpression() && value.Pixels() == 0.0 {
+            let percent = value.Percent();
+            return numeric(
+                if value.IsNonNegative() {
+                    percent.max(0.0)
+                } else {
+                    percent
+                } as f64,
+                UnitType::kPercentage,
+            );
+        }
+        let expression =
+            crate::css_math_expression_node::CSSMathExpressionNode::FromCalculationValue(
+                &value, zoom,
+            )
+            .expect("computed length must have a serializable calculation");
+        math(
+            expression,
+            if value.IsNonNegative() {
+                crate::css_math_function_value::ValueRange::NonNegative
+            } else {
+                crate::css_math_function_value::ValueRange::All
+            },
+        )
+    } else if length.IsFlex() {
+        numeric(length.FlexValue() as f64, UnitType::kFlex)
+    } else {
+        unreachable!("CSSPrimitiveValue::CreateFromLength precondition")
     }
 }
 // cpp: css_identifier_value.cc:15-23; css_numeric_literal_value.cc:33-80;
@@ -2090,8 +1978,9 @@ impl CSSValueSubresources for CSSValueList {
             .any(|value| value.HasFailedOrCanceledSubresources())
     }
 }
-impl CSSValueListUrls for CSSValueList {
-    fn MayContainUrl(&self) -> bool {
+impl CSSValueList {
+    // cpp: css_value_list.cc MayContainUrl.
+    pub fn MayContainUrl(&self) -> bool {
         self.values.iter().any(|value| value.MayContainUrl())
     }
 }
@@ -2110,7 +1999,7 @@ impl CSSValueSubclass for CSSBracketedValueList {
         self.list.Equals(&other.list)
     }
 }
-impl CSSValueListSubclass<ProductionCSSValueDispatch> for CSSBracketedValueList {
+impl CSSValueListSubclass for CSSBracketedValueList {
     fn AsValueList(&self) -> &CSSValueList {
         &self.list
     }
@@ -2145,7 +2034,7 @@ impl CSSValueSubclass for CSSGridAutoRepeatValue {
         self.kind == other.kind && self.list.Equals(&other.list)
     }
 }
-impl CSSValueListSubclass<ProductionCSSValueDispatch> for CSSGridAutoRepeatValue {
+impl CSSValueListSubclass for CSSGridAutoRepeatValue {
     fn AsValueList(&self) -> &CSSValueList {
         &self.list
     }
@@ -2180,7 +2069,7 @@ impl CSSValueSubclass for CSSGridIntegerRepeatValue {
         self.repetitions == other.repetitions && self.list.Equals(&other.list)
     }
 }
-impl CSSValueListSubclass<ProductionCSSValueDispatch> for CSSGridIntegerRepeatValue {
+impl CSSValueListSubclass for CSSGridIntegerRepeatValue {
     fn AsValueList(&self) -> &CSSValueList {
         &self.list
     }
@@ -2190,14 +2079,14 @@ impl CSSValueRandom for CSSGridIntegerRepeatValue {
         self.repetitions.HasRandomFunctions()
     }
 }
-impl CSSValueUrl<()> for CSSValueList {
-    fn ReResolveUrl(&self, document: &()) {
+impl CSSValueUrl for CSSValueList {
+    fn ReResolveUrl(&self) {
         for value in &self.values {
-            value.ReResolveUrl(document);
+            value.ReResolveUrl();
         }
     }
 }
-impl CSSValueTreeScope<ProductionCSSValueDispatch> for CSSValueList {
+impl CSSValueTreeScope for CSSValueList {
     // cpp: css_value_list.cc PopulateWithTreeScope. Production lists contain
     // only literals, identifiers, font families, and nested lists with no
     // scope-dependent payload. A Box retains the source GC result's lifetime;
@@ -2238,7 +2127,7 @@ impl CSSValueSubclass for CSSFunctionValue {
         self.function_id == other.function_id && self.arguments.Equals(&other.arguments)
     }
 }
-impl CSSValueListSubclass<ProductionCSSValueDispatch> for CSSFunctionValue {
+impl CSSValueListSubclass for CSSFunctionValue {
     fn AsValueList(&self) -> &CSSValueList {
         &self.arguments
     }
@@ -2296,7 +2185,7 @@ impl CSSValueSubclass for CSSAxisValue {
         self.dimensions.Equals(&other.dimensions)
     }
 }
-impl CSSValueListSubclass<ProductionCSSValueDispatch> for CSSAxisValue {
+impl CSSValueListSubclass for CSSAxisValue {
     fn AsValueList(&self) -> &CSSValueList {
         &self.dimensions
     }
@@ -2370,9 +2259,20 @@ pub struct ProductionCSSStyleDeclaration {
     execution_context:
         Option<Rc<crate::production_css_execution_context::ProductionCSSExecutionContext>>,
     pub(crate) properties:
-        Rc<std::cell::RefCell<MutableCSSPropertyValueSet<ProductionCSSValueDispatch>>>,
+        Rc<std::cell::RefCell<MutableCSSPropertyValueSet>>,
 }
 impl ProductionCSSStyleDeclaration {
+    // cpp: css_property_value_set.cc:886-899 (MakeGarbageCollected<
+    // PropertySetCSSStyleDeclaration>(execution_context, *this)).
+    pub fn new(
+        context: Option<&Rc<crate::production_css_execution_context::ProductionCSSExecutionContext>>,
+        set: Rc<std::cell::RefCell<MutableCSSPropertyValueSet>>,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            properties: set,
+            execution_context: context.cloned(),
+        })
+    }
     pub fn GetExecutionContext(
         &self,
     ) -> Option<Rc<crate::production_css_execution_context::ProductionCSSExecutionContext>> {
@@ -2383,64 +2283,11 @@ impl ProductionCSSStyleDeclaration {
     }
     pub fn PropertySetOwner(
         &self,
-    ) -> Rc<std::cell::RefCell<MutableCSSPropertyValueSet<ProductionCSSValueDispatch>>> {
+    ) -> Rc<std::cell::RefCell<MutableCSSPropertyValueSet>> {
         self.properties.clone()
     }
 }
 
-impl CSSPropertyValueSetBackend for ProductionCSSValueDispatch {
-    type CSSStyleDeclaration = ProductionCSSStyleDeclaration;
-    type ExecutionContext =
-        Rc<crate::production_css_execution_context::ProductionCSSExecutionContext>;
-
-    fn ShorthandForProperty(id: CSSPropertyID) -> Vec<CSSPropertyID> {
-        style_model::property_metadata::ShorthandFor(id).to_vec()
-    }
-
-    fn IsInSameLogicalPropertyGroupWithDifferentMappingLogic(
-        a: CSSPropertyID,
-        b: CSSPropertyID,
-    ) -> bool {
-        style_model::properties::css_property::CSSProperty::Get(a)
-            .IsInSameLogicalPropertyGroupWithDifferentMappingLogic(b)
-    }
-
-    fn SerializeShorthand(set: &CSSPropertyValueSet<Self>, id: CSSPropertyID) -> String {
-        crate::style_property_serializer::StylePropertySerializer::new(set).SerializeShorthand(id)
-    }
-
-    fn AsText(set: &CSSPropertyValueSet<Self>) -> String {
-        crate::style_property_serializer::StylePropertySerializer::new(set).AsText()
-    }
-
-    fn CreateIdentifier(id: CSSValueID) -> Rc<CSSValue<Self>> {
-        identifier(id)
-    }
-
-    fn DeclarationWithPropertyValueSet<R>(
-        style: &Self::CSSStyleDeclaration,
-        read: impl FnOnce(Option<&CSSPropertyValueSet<Self>>) -> R,
-    ) -> R {
-        let set = style.properties.borrow();
-        read(Some(&set))
-    }
-    fn DeclarationPropertyMatches(
-        style: &Self::CSSStyleDeclaration,
-        id: CSSPropertyID,
-        value: &CSSValue<Self>,
-    ) -> bool {
-        style.properties.borrow().PropertyMatches(id, value)
-    }
-    fn NewCSSStyleDeclaration(
-        context: Option<&Self::ExecutionContext>,
-        set: Rc<std::cell::RefCell<MutableCSSPropertyValueSet<Self>>>,
-    ) -> Rc<Self::CSSStyleDeclaration> {
-        Rc::new(ProductionCSSStyleDeclaration {
-            properties: set,
-            execution_context: context.cloned(),
-        })
-    }
-}
 
 impl crate::media_query_exp::MediaQueryExpSerialization for Value {
     fn CssText(&self) -> String {

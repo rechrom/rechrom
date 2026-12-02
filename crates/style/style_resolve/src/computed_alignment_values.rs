@@ -10,7 +10,7 @@ use layout_style::style::{
     style_self_alignment_data::StyleSelfAlignmentData,
 };
 use std::rc::Rc;
-use style_model::css_value::CSSValuePayload;
+use style_parser::css_value::CSSValuePayload;
 fn ident(id: V) -> Rc<Value> {
     values::identifier(id)
 }

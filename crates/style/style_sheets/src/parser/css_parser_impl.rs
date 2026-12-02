@@ -33,7 +33,7 @@ use super::css_parser_token_stream::{
 };
 use super::css_tokenizer::CSSTokenizer;
 use crate::cssom_execution_context::InlineElement;
-use crate::css_property_value::{CSSPropertyValue, CSSPropertyValueBackend};
+use crate::css_property_value::CSSPropertyValue;
 use crate::css_property_value_set::{
     CSSPropertyValueSet, CSSPropertyValueSetRuleHandle, ImmutableCSSPropertyValueSet,
     MutableCSSPropertyValueSet, SetResult,
@@ -41,7 +41,7 @@ use crate::css_property_value_set::{
 use crate::css_selector::{CSSSelector, MatchType, PseudoType, QualifiedName};
 use crate::css_selector_list::CSSSelectorList;
 use crate::css_value::CSSValuePayload;
-use crate::production_css_value::{CSSVariableData, ProductionCSSValueDispatch};
+use crate::production_css_value::CSSVariableData;
 use crate::production_style_sheet::{Backend, QuerySet, SourceObserver, Unavailable};
 use crate::style_rule::{RuleType, StyleRule, StyleRuleBase};
 use crate::style_rule_import::CSSUrlRequestModifiers;
@@ -267,8 +267,8 @@ pub enum SupportsResult {
 // cpp: css_parser_impl.cc:262-307. Stable insertion partition, followed by
 // reverse-priority deduplication. usize::MAX reproduces unsigned wrap when
 // all declarations are important; its value is never indexed in that case.
-pub fn FilterProperties<D: CSSPropertyValueBackend>(
-    values: &mut [CSSPropertyValue<D>],
+pub fn FilterProperties(
+    values: &mut [CSSPropertyValue],
     unused_entries: &mut usize,
     seen_properties: &mut HashSet<CSSPropertyID>,
     seen_custom_properties: &mut HashSet<AtomicString>,
@@ -298,10 +298,10 @@ pub fn FilterProperties<D: CSSPropertyValueBackend>(
 
 // cpp: css_parser_impl.cc:309-368
 pub fn CreateCSSPropertyValueSet(
-    properties: &mut Vec<CSSPropertyValue<ProductionCSSValueDispatch>>,
+    properties: &mut Vec<CSSPropertyValue>,
     mode: CSSParserMode,
     document: Option<&DocumentHandle>,
-) -> Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>> {
+) -> Rc<CSSPropertyValueSet> {
     if mode != CSSParserMode::kHTMLQuirksMode
         && (properties.len() < 2
             || (properties.len() == 2 && properties[0].PropertyID() != properties[1].PropertyID()))
@@ -375,7 +375,7 @@ pub fn ParseCustomPropertyName(name_text: StringView) -> String {
 // types come from the actual backend. Member retains the source non-owning GC
 // edge for the query cache; shared rule results retain stable object identity.
 pub struct CSSParserImpl<'a> {
-    pub parsed_properties_: Vec<CSSPropertyValue<ProductionCSSValueDispatch>>,
+    pub parsed_properties_: Vec<CSSPropertyValue>,
     pub context_: Option<&'a CSSParserContext>,
     pub style_sheet_: Option<&'a mut Rc<StyleSheetContents<Backend>>>,
     pub observer_: Option<&'a mut SourceObserver>,
@@ -431,7 +431,7 @@ impl<'a> CSSParserImpl<'a> {
     // Rust adapter for the original consumers' writes to parsed_properties_.
     // External required backends receive the actual vector, so they can append
     // shorthand expansions without introducing a second property store.
-    pub fn ParsedPropertiesForConsumer(&mut self) -> &mut Vec<CSSPropertyValue<ProductionCSSValueDispatch>> {
+    pub fn ParsedPropertiesForConsumer(&mut self) -> &mut Vec<CSSPropertyValue> {
         &mut self.parsed_properties_
     }
 
@@ -654,7 +654,7 @@ impl CSSParserImpl<'_> {
         text: &String,
         offset: u32,
         context: &CSSParserContext,
-    ) -> Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>
+    ) -> Rc<CSSPropertyValueSet>
     {
         let mut stream: CSSParserTokenStream<CSSTokenizer> =
             CSSParserTokenStream::new(StringView::from(text), offset);
@@ -882,7 +882,7 @@ impl CSSParserImpl<'_> {
     }
     // cpp: css_parser_impl.h:181-186; css_parser_impl.cc:207-227
     pub fn ParseValue(
-        declaration: &mut MutableCSSPropertyValueSet<ProductionCSSValueDispatch>,
+        declaration: &mut MutableCSSPropertyValueSet,
         unresolved: CSSPropertyID,
         text: StringView,
         important: bool,
@@ -908,7 +908,7 @@ impl CSSParserImpl<'_> {
     }
     // cpp: css_parser_impl.h:193-196; css_parser_impl.cc:229-240
     pub fn ParseValueIntoVector(
-        result: &mut Vec<CSSPropertyValue<ProductionCSSValueDispatch>>,
+        result: &mut Vec<CSSPropertyValue>,
         unresolved: CSSPropertyID,
         text: StringView,
         context: Option<&CSSParserContext>,
@@ -922,7 +922,7 @@ impl CSSParserImpl<'_> {
     }
     // cpp: css_parser_impl.h:197-203; css_parser_impl.cc:242-260
     pub fn ParseVariableValue(
-        declaration: &mut MutableCSSPropertyValueSet<ProductionCSSValueDispatch>,
+        declaration: &mut MutableCSSPropertyValueSet,
         name: &AtomicString,
         text: StringView,
         important: bool,
@@ -949,7 +949,7 @@ impl CSSParserImpl<'_> {
         mode: CSSParserMode,
         secure: SecureContextMode,
         document: Option<&DocumentHandle>,
-    ) -> Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>
+    ) -> Rc<CSSPropertyValueSet>
     {
         let context = CSSParserContext::FromMode(mode, secure, None);
         let mut parser = CSSParserImpl::new(Some(&context), None);
@@ -968,7 +968,7 @@ impl CSSParserImpl<'_> {
     }
     // cpp: css_parser_impl.h:215-217; css_parser_impl.cc:406-430
     pub fn ParseDeclarationList(
-        declaration: &mut MutableCSSPropertyValueSet<ProductionCSSValueDispatch>,
+        declaration: &mut MutableCSSPropertyValueSet,
         text: &String,
         context: Option<&CSSParserContext>,
     ) -> bool
@@ -1030,7 +1030,7 @@ impl CSSParserImpl<'_> {
     pub fn ParseInlineStyleDeclarationForElement(
         text: &String,
         element: &mut InlineElement,
-    ) -> Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>> {
+    ) -> Rc<CSSPropertyValueSet> {
         let document = element.GetDocument();
         let context = CSSParserContext::CopyWithDocument(
             &element.ElementSheetParserContext(),
@@ -1646,7 +1646,7 @@ impl CSSParserImpl<'_> {
             observer.EndRuleBody(offset);
         }
     }
-    fn TakePropertySet(&mut self, mode: CSSParserMode) -> Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>> {
+    fn TakePropertySet(&mut self, mode: CSSParserMode) -> Rc<CSSPropertyValueSet> {
         let document = self.context_.unwrap().GetDocument();
         CreateCSSPropertyValueSet(&mut self.parsed_properties_, mode, document.as_ref())
     }

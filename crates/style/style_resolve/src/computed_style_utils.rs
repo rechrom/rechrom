@@ -15,7 +15,8 @@ use layout_style::{
     style::computed_style::ComputedStyle,
 };
 use std::rc::Rc;
-use style_model::{css_primitive_value::UnitType, css_value::CSSValuePayload};
+use style_model::css_primitive_value::UnitType;
+use style_parser::css_value::CSSValuePayload;
 use values::ListSeparator;
 
 pub fn ZoomAdjustedPixelValue(value: impl Into<f64>, style: &ComputedStyle) -> Rc<Value> {

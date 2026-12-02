@@ -31,7 +31,7 @@ use crate::{
         media_query_parser::{MediaQueryFeatureFlags, MediaQueryParser},
     },
     production_css_value::{
-        self as values, CSSVariableData, ProductionCSSValueDispatch, PropertyValue,
+        self as values, CSSVariableData, PropertyValue,
     },
     rule_set::*,
     style_rule::*,
@@ -879,7 +879,7 @@ pub struct ProductionStyleSheet {
 }
 
 struct ProjectedRuleDeclaration {
-    retained: Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>,
+    retained: Rc<CSSPropertyValueSetRuleHandle>,
     properties: Rc<Vec<PropertyValue>>,
     source_range: SourceRange,
 }
@@ -919,7 +919,7 @@ impl ProductionProjectionRule<'_> {
         }
     }
 
-    fn Properties(&self) -> Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>> {
+    fn Properties(&self) -> Rc<CSSPropertyValueSetRuleHandle> {
         match self {
             Self::Style(rule) => rule.rule.Properties(),
             Self::NestedDeclarations(rule) => rule.rule.Properties(),
@@ -995,7 +995,7 @@ impl ProductionStyleSheet {
     pub fn RetainedDeclarationsForProjectedRule(
         &self,
         rule_index: usize,
-    ) -> Option<Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>> {
+    ) -> Option<Rc<CSSPropertyValueSetRuleHandle>> {
         let entry = self.projected_rule_declarations.get(rule_index)?;
         Some(entry.retained.clone())
     }
@@ -1967,7 +1967,7 @@ fn ParseFontFaceDescriptor(
     )
     .map_err(kind)
 }
-pub fn SerializeProperties(set: &CSSPropertyValueSet<ProductionCSSValueDispatch>) -> String {
+pub fn SerializeProperties(set: &CSSPropertyValueSet) -> String {
     set.AsText()
 }
 
@@ -1997,7 +1997,7 @@ impl CSSParserImpl<'_> {
         variable: &AtomicString,
         stream: &mut CSSParserTokenStream<'_, T>,
         context: &CSSParserContext,
-        properties: &mut Vec<CSSPropertyValue<ProductionCSSValueDispatch>>,
+        properties: &mut Vec<CSSPropertyValue>,
     ) {
         let start = stream.LookAheadOffset();
         if matches!(rule, RuleType::kFunction | RuleType::kMixin) {
@@ -2091,7 +2091,7 @@ impl CSSParserImpl<'_> {
         allow_important: bool,
         stream: &mut CSSParserTokenStream<'_, T>,
         context: Option<&CSSParserContext>,
-        properties: &mut Vec<CSSPropertyValue<ProductionCSSValueDispatch>>,
+        properties: &mut Vec<CSSPropertyValue>,
         rule: RuleType,
     ) {
         let text = ConsumeOriginalComponentValue(stream);
@@ -2123,7 +2123,7 @@ impl CSSParserImpl<'_> {
         context: &CSSParserContext,
         allow_important: bool,
         important: &mut bool,
-    ) -> Option<Rc<crate::css_value::CSSValue<ProductionCSSValueDispatch>>> {
+    ) -> Option<Rc<crate::css_value::CSSValue>> {
         let saved = stream.Save();
         let text = ConsumeOriginalComponentValue(stream);
         let result = crate::parser::production_property_parser::ParseCustomPropertyWithContext(
@@ -2177,7 +2177,7 @@ impl CSSParserImpl<'_> {
     pub fn NewCSSUnparsedDeclarationValue(
         data: Rc<CSSVariableData>,
         context: &CSSParserContext,
-    ) -> Rc<crate::css_value::CSSValue<ProductionCSSValueDispatch>> {
+    ) -> Rc<crate::css_value::CSSValue> {
         Rc::new(values::Value::new(
             CSSValuePayload::kUnparsedDeclarationClass(values::CSSUnparsedDeclarationValue {
                 data,
@@ -2191,12 +2191,12 @@ impl CSSParserImpl<'_> {
         Feature::Property
     }
     pub fn IdentifierWasQuirky(
-        value: &<ProductionCSSValueDispatch as crate::css_value::CSSValueDispatch>::CSSIdentifierValue,
+        value: &style_parser::production_css_value::CSSIdentifierValue,
     ) -> bool {
         false
     }
     pub fn IdentifierValueID(
-        value: &<ProductionCSSValueDispatch as crate::css_value::CSSValueDispatch>::CSSIdentifierValue,
+        value: &style_parser::production_css_value::CSSIdentifierValue,
     ) -> CSSValueID {
         value.0
     }
@@ -2294,7 +2294,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeTimelineRangeNameAndPercent<T: TokenStreamTokenizer>(
         context: Option<&CSSParserContext>,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<<ProductionCSSValueDispatch as crate::css_value::CSSValueDispatch>::CSSValueList>> {
+    ) -> Option<Rc<style_parser::production_css_value::CSSValueList>> {
         let id = stream.Peek().Id();
         if id == CSSValueID::kScroll {
             ValueDiagnostic(
@@ -2339,7 +2339,7 @@ impl CSSParserImpl<'_> {
         )))
     }
     pub fn TimelineRangeListName(
-        list: &<ProductionCSSValueDispatch as crate::css_value::CSSValueDispatch>::CSSValueList,
+        list: &style_parser::production_css_value::CSSValueList,
     ) -> crate::style_rule_keyframe::TimelineNamedRange {
         use crate::style_rule_keyframe::TimelineNamedRange as R;
         match list.values.first().map(|value| value.Payload()) {
@@ -2356,7 +2356,7 @@ impl CSSParserImpl<'_> {
         }
     }
     pub fn TimelineRangeListClampedPercent(
-        list: &<ProductionCSSValueDispatch as crate::css_value::CSSValueDispatch>::CSSValueList,
+        list: &style_parser::production_css_value::CSSValueList,
     ) -> f64 {
         match list.values.get(1).map(|value| value.Payload()) {
             Some(CSSValuePayload::kNumericLiteralClass(value)) => value.DoubleValue(),
@@ -2555,7 +2555,7 @@ impl CSSParserImpl<'_> {
     }
     pub fn NewKeyframeRule(
         keys: Vec<KeyframeOffset>,
-        properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>,
+        properties: Rc<CSSPropertyValueSet>,
     ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleKeyframe>
     {
         Rc::new(StyleRuleKeyframe::new(
@@ -2581,7 +2581,7 @@ impl CSSParserImpl<'_> {
             crate::style_rule_nested_declarations::StyleRuleNestedDeclarations::new(nesting, inner),
         )
     }
-    pub fn NewFunctionDeclarationsRule(properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>)
+    pub fn NewFunctionDeclarationsRule(properties: Rc<CSSPropertyValueSet>)
     -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleFunctionDeclarations>{
         Rc::new(
             crate::style_rule_function_declarations::StyleRuleFunctionDeclarations::new(
@@ -2603,18 +2603,18 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeFontFamily<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
         context: &CSSParserContext,
-    ) -> Option<Vec<Rc<crate::css_value::CSSValue<ProductionCSSValueDispatch>>>> {
+    ) -> Option<Vec<Rc<crate::css_value::CSSValue>>> {
         crate::parser::production_property_parser::ConsumeFontFamily(stream).ok()
     }
     pub fn FontFamilyValue(
-        value: &<ProductionCSSValueDispatch as crate::css_value::CSSValueDispatch>::CSSFontFamilyValue,
+        value: &style_parser::production_css_value::CSSFontFamilyValue,
     ) -> AtomicString {
         AtomicString::from_utf16(StringView::from(&value.0).Span16())
     }
     pub fn ConsumeNonNegativeIntegerOrNumberCalc<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
         context: &CSSParserContext,
-    ) -> Option<Rc<crate::css_value::CSSValue<ProductionCSSValueDispatch>>> {
+    ) -> Option<Rc<crate::css_value::CSSValue>> {
         let start = stream.LookAheadOffset();
         match crate::parser::production_property_parser::ConsumeNonNegativeIntegerOrNumberCalc(
             stream,
@@ -2629,7 +2629,7 @@ impl CSSParserImpl<'_> {
         }
     }
     pub fn PrimitiveNumberValueIfKnown(
-        value: &crate::css_value::CSSValue<ProductionCSSValueDispatch>,
+        value: &crate::css_value::CSSValue,
     ) -> Option<f64> {
         match value.Payload() {
             CSSValuePayload::kNumericLiteralClass(number) => number.GetValueIfKnown(),
@@ -2728,21 +2728,21 @@ impl CSSParserImpl<'_> {
         Feature::Rule
     }
     pub fn PropertyRegistrationConvertSyntax(
-        value: Option<&crate::css_value::CSSValue<ProductionCSSValueDispatch>>,
+        value: Option<&crate::css_value::CSSValue>,
     ) -> Option<ParserSyntax> {
         crate::property_registration::ConvertSyntax(value)
     }
     pub fn PropertyRegistrationConvertInherits(
-        value: Option<&crate::css_value::CSSValue<ProductionCSSValueDispatch>>,
+        value: Option<&crate::css_value::CSSValue>,
     ) -> Option<bool> {
         crate::property_registration::ConvertInherits(value)
     }
     pub fn PropertyRegistrationConvertInitial(
-        value: Option<&crate::css_value::CSSValue<ProductionCSSValueDispatch>>,
+        value: Option<&crate::css_value::CSSValue>,
         syntax: &ParserSyntax,
         context: &CSSParserContext,
         name: &String,
-    ) -> Option<Option<Rc<crate::css_value::CSSValue<ProductionCSSValueDispatch>>>> {
+    ) -> Option<Option<Rc<crate::css_value::CSSValue>>> {
         match crate::property_registration::ConvertInitial(value, syntax) {
             Ok(value) => Some(value),
             Err(crate::css_syntax_definition::SyntaxValueError::Unsupported(_)) => {
@@ -2765,19 +2765,19 @@ impl CSSParserImpl<'_> {
     }
     pub fn NewCounterStyleRule(
         name: AtomicString,
-        properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>,
+        properties: Rc<CSSPropertyValueSet>,
     ) -> Rc<
         <Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleCounterStyle,
     > {
         unavailable("CSSParserImpl::NewCounterStyleRule")
     }
-    pub fn NewFontPaletteValuesRule(name: AtomicString, properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>)
+    pub fn NewFontPaletteValuesRule(name: AtomicString, properties: Rc<CSSPropertyValueSet>)
     -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleFontPaletteValues>{
         unavailable("CSSParserImpl::NewFontPaletteValuesRule")
     }
     pub fn NewPositionTryRule(
         name: AtomicString,
-        properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>,
+        properties: Rc<CSSPropertyValueSet>,
     ) -> Rc<
         <Backend as crate::style_rule::StyleRuleDependencies>::StyleRulePositionTry,
     > {
@@ -2785,12 +2785,12 @@ impl CSSParserImpl<'_> {
     }
     pub fn NewLocationRule(
         name: AtomicString,
-        properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>,
+        properties: Rc<CSSPropertyValueSet>,
     ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleLocation>
     {
         unavailable("CSSParserImpl::NewLocationRule")
     }
-    pub fn NewViewTransitionRule(properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>)
+    pub fn NewViewTransitionRule(properties: Rc<CSSPropertyValueSet>)
     -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleViewTransition>{
         unavailable("CSSParserImpl::NewViewTransitionRule")
     }
@@ -2938,7 +2938,7 @@ impl CSSParserImpl<'_> {
 
 
 impl StyleRuleDependencies for Backend {
-    type CSSPropertyValueSet = CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>;
+    type CSSPropertyValueSet = CSSPropertyValueSetRuleHandle;
     type CSSLazyParsingState = Unavailable;
     type MixinParameterBindings = ProductionMixinParameterBindings;
     type StyleScope = crate::style_scope::StyleScope;
@@ -2962,9 +2962,7 @@ impl StyleRuleDependencies for Backend {
     type StyleRuleNestedDeclarations =
         crate::style_rule_nested_declarations::StyleRuleNestedDeclarations<Backend>;
     type StyleRuleFunctionDeclarations =
-        crate::style_rule_function_declarations::StyleRuleFunctionDeclarations<
-            ProductionCSSValueDispatch,
-        >;
+        crate::style_rule_function_declarations::StyleRuleFunctionDeclarations;
     type StyleRuleNamespace = crate::style_rule_namespace::StyleRuleNamespace;
     type StyleRuleCounterStyle = Unavailable;
     type StyleRuleViewTransition = Unavailable;
@@ -3320,7 +3318,7 @@ impl RuleSetIngestionBackend for Backend {
         rule: &Self::StyleRuleFunctionDeclarations,
     ) -> Vec<(String, Rc<Self::CSSVariableData>)> {
         let properties = rule.Properties();
-        let collect = |values: &[CSSPropertyValue<ProductionCSSValueDispatch>]| {
+        let collect = |values: &[CSSPropertyValue]| {
             values
                 .iter()
                 .filter_map(|property| {
@@ -3962,7 +3960,7 @@ mod tests {
         }));
     }
     fn property(
-        properties: &CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>,
+        properties: &CSSPropertyValueSetRuleHandle,
         id: CSSPropertyID,
     ) -> Option<Rc<values::Value>> {
         StyleRulePropertySet::GetPropertyCSSValue(properties, id)

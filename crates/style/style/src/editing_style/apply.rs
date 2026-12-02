@@ -25,13 +25,13 @@ fn Name(name: &str) -> foundation::QualifiedName {
         Default::default(),
     )
 }
-fn Identifier(set: &CSSPropertyValueSet<ProductionCSSValueDispatch>, p: P) -> Option<V> {
+fn Identifier(set: &CSSPropertyValueSet, p: P) -> Option<V> {
     match set.GetPropertyCSSValue(p)?.Payload() {
         CSSValuePayload::kIdentifierClass(v) => Some(v.0),
         _ => None,
     }
 }
-fn Direction(set: &CSSPropertyValueSet<ProductionCSSValueDispatch>) -> Option<TextDirection> {
+fn Direction(set: &CSSPropertyValueSet) -> Option<TextDirection> {
     match Identifier(set, P::kDirection) {
         Some(V::kLtr) => Some(TextDirection::kLtr),
         Some(V::kRtl) => Some(TextDirection::kRtl),

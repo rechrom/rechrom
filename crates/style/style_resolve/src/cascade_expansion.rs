@@ -23,7 +23,7 @@ use super::cascade_filter::CascadeFilter;
 use super::cascade_priority::CascadePriority;
 use super::match_result::{MatchedProperties, MatchedPropertySet};
 use crate::css_property_name::CSSPropertyName;
-use crate::css_property_value::{CSSPropertyValue, CSSPropertyValueBackend};
+use crate::css_property_value::CSSPropertyValue;
 use crate::properties::css_property::CSSProperty;
 use crate::valid_property_filter::ValidPropertyFilter;
 use foundation::{
@@ -35,13 +35,12 @@ use foundation::{
 // Only original property storage and generated/CustomProperty metadata cross
 // this boundary; filtering, priorities and all expansion decisions stay Rust.
 pub trait CascadeExpansionBackend {
-    type Dispatch: CSSPropertyValueBackend;
     type Document;
     fn PropertyCount(&self, set: &dyn MatchedPropertySet) -> usize;
     fn ForEachProperty(
         &self,
         set: &dyn MatchedPropertySet,
-        visitor: &mut dyn FnMut(usize, &CSSPropertyValue<Self::Dispatch>),
+        visitor: &mut dyn FnMut(usize, &CSSPropertyValue),
     );
     fn CustomPropertyMetadata(&self, name: &AtomicString, document: &Self::Document)
         -> CSSProperty;

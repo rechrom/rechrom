@@ -4,7 +4,7 @@
 #![allow(non_snake_case)]
 use crate::{
     css_primitive_value::UnitType,
-    css_value::{CSSValuePairSubclass, CSSValuePayload},
+    css_value::CSSValuePayload,
     media_queries::MediaValuesCachedData,
     production_css_value::Value,
     properties::{css_property::CSSProperty, longhand_dispatch::*},

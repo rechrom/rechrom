@@ -8,9 +8,9 @@
 
 pub use style_match::cascade_origin;
 pub use style_match::match_result;
+pub use style_parser::{css_property_value, css_value};
 pub use style_model::{
-    css_primitive_value, css_property_name, css_property_names, css_property_value, css_value,
-    css_value_clamping_utils, css_value_keywords, kleene_value, production_corner_features,
+    css_primitive_value, css_property_name, css_property_names, css_value_clamping_utils, css_value_keywords, kleene_value, production_corner_features,
     production_interaction_features, production_line_features, production_render_delay_features,
     production_text_box_features, production_typography_features, valid_property_filter,
 };

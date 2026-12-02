@@ -260,41 +260,23 @@ mod tests {
 }
 
 use crate::css_property_name::CSSPropertyName;
-use crate::css_property_value::{CSSPropertyValue, CSSPropertyValueBackend};
+use crate::css_property_value::CSSPropertyValue;
+use crate::production_css_execution_context::ProductionCSSExecutionContext;
+use crate::production_css_value::ProductionCSSStyleDeclaration;
+use crate::style_property_serializer::StylePropertySerializer;
 use crate::css_value::CSSValue;
 use crate::properties::css_property::CSSProperty;
-use crate::property_bitsets::kLogicalGroupProperties;
+use style_model::property_bitsets::kLogicalGroupProperties;
 use foundation::{AddIntToHash, CSSValueID, String};
 use std::collections::HashSet;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
-// Original dependencies only. No method has a default implementation and
-// serialization must be supplied by the real StylePropertySerializer.
-pub trait CSSPropertyValueSetBackend: CSSPropertyValueBackend {
-    type CSSStyleDeclaration;
-    type ExecutionContext;
-    fn ShorthandForProperty(id: CSSPropertyID) -> Vec<CSSPropertyID>;
-    fn IsInSameLogicalPropertyGroupWithDifferentMappingLogic(
-        a: CSSPropertyID,
-        b: CSSPropertyID,
-    ) -> bool;
-    fn SerializeShorthand(set: &CSSPropertyValueSet<Self>, id: CSSPropertyID) -> String;
-    fn AsText(set: &CSSPropertyValueSet<Self>) -> String;
-    fn CreateIdentifier(id: CSSValueID) -> Rc<CSSValue<Self>>;
-    fn DeclarationWithPropertyValueSet<R>(
-        style: &Self::CSSStyleDeclaration,
-        read: impl FnOnce(Option<&CSSPropertyValueSet<Self>>) -> R,
-    ) -> R;
-    fn DeclarationPropertyMatches(
-        style: &Self::CSSStyleDeclaration,
-        id: CSSPropertyID,
-        value: &CSSValue<Self>,
-    ) -> bool;
-    fn NewCSSStyleDeclaration(
-        context: Option<&Self::ExecutionContext>,
-        set: Rc<std::cell::RefCell<MutableCSSPropertyValueSet<Self>>>,
-    ) -> Rc<Self::CSSStyleDeclaration>;
+// cpp: css_property_value_set.cc reads StylePropertySerializer, the generated
+// shorthand tables and CSSProperty directly; the CSSOM wrapper is
+// ProductionCSSStyleDeclaration (PropertySetCSSStyleDeclaration).
+fn ShorthandForProperty(id: CSSPropertyID) -> Vec<CSSPropertyID> {
+    style_model::property_metadata::ShorthandFor(id).to_vec()
 }
 
 // A template argument in the C++ overloads becomes an explicit typed key.
@@ -322,7 +304,7 @@ impl From<AtRuleDescriptorID> for PropertyKey<'_> {
 }
 impl PropertyKey<'_> {
     // cpp: css_property_value_set.cc:137-180
-    fn Matches<D: CSSPropertyValueSetBackend>(self, p: &CSSPropertyValue<D>) -> bool {
+    fn Matches(self, p: &CSSPropertyValue) -> bool {
         match self {
             Self::Property(id) => p.PropertyID() as u16 == GetConvertedCSSPropertyID(id),
             Self::Custom(name) => {
@@ -335,9 +317,9 @@ impl PropertyKey<'_> {
     }
     // cpp: css_property_value_set.cc:278-288. The custom-property overload
     // actually returns true even though the adjacent source comment says false.
-    fn IsAffectedByAll<D: CSSPropertyValueSetBackend>(self) -> bool {
+    fn IsAffectedByAll(self) -> bool {
         match self {
-            Self::Property(id) => D::IsAffectedByAll(id),
+            Self::Property(id) => crate::css_property_value::IsAffectedByAll(id),
             Self::Custom(_) => true,
             Self::Descriptor(_) => false,
         }
@@ -345,31 +327,31 @@ impl PropertyKey<'_> {
 }
 
 #[allow(non_snake_case)]
-pub struct CSSPropertyValueSet<D: CSSPropertyValueSetBackend> {
+pub struct CSSPropertyValueSet {
     state: CSSPropertyValueSetState,
-    properties: Vec<CSSPropertyValue<D>>,
+    properties: Vec<CSSPropertyValue>,
 }
 // Source derived classes own their storage; Rust separates mutable APIs from
 // the base view, and Rc retains the original GC references without fake values.
-pub struct MutableCSSPropertyValueSet<D: CSSPropertyValueSetBackend> {
-    set: CSSPropertyValueSet<D>,
-    cssom_wrapper_: Option<std::rc::Weak<D::CSSStyleDeclaration>>,
+pub struct MutableCSSPropertyValueSet {
+    set: CSSPropertyValueSet,
+    cssom_wrapper_: Option<std::rc::Weak<ProductionCSSStyleDeclaration>>,
 }
-pub struct ImmutableCSSPropertyValueSet<D: CSSPropertyValueSetBackend>(std::marker::PhantomData<D>);
-impl<D: CSSPropertyValueSetBackend> Deref for MutableCSSPropertyValueSet<D> {
-    type Target = CSSPropertyValueSet<D>;
+pub struct ImmutableCSSPropertyValueSet;
+impl Deref for MutableCSSPropertyValueSet {
+    type Target = CSSPropertyValueSet;
     fn deref(&self) -> &Self::Target {
         &self.set
     }
 }
-impl<D: CSSPropertyValueSetBackend> DerefMut for MutableCSSPropertyValueSet<D> {
+impl DerefMut for MutableCSSPropertyValueSet {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.set
     }
 }
 
 #[allow(non_snake_case)]
-impl<D: CSSPropertyValueSetBackend> CSSPropertyValueSet<D> {
+impl CSSPropertyValueSet {
     // cpp: css_property_value_set.h:497-539
     pub fn PropertyCount(&self) -> usize {
         self.properties.len()
@@ -377,10 +359,10 @@ impl<D: CSSPropertyValueSetBackend> CSSPropertyValueSet<D> {
     pub fn IsEmpty(&self) -> bool {
         self.PropertyCount() == 0
     }
-    pub fn PropertyAt(&self, index: usize) -> &CSSPropertyValue<D> {
+    pub fn PropertyAt(&self, index: usize) -> &CSSPropertyValue {
         &self.properties[index]
     }
-    pub fn Properties(&self) -> &[CSSPropertyValue<D>] {
+    pub fn Properties(&self) -> &[CSSPropertyValue] {
         &self.properties
     }
     pub fn CssParserMode(&self) -> CSSParserMode {
@@ -428,7 +410,7 @@ impl<D: CSSPropertyValueSetBackend> CSSPropertyValueSet<D> {
         self.FindPropertyIndex(id) != -1
     }
     // cpp: css_property_value_set.cc:327-350
-    pub fn GetPropertyCSSValue<'a>(&self, key: impl Into<PropertyKey<'a>>) -> Option<&CSSValue<D>> {
+    pub fn GetPropertyCSSValue<'a>(&self, key: impl Into<PropertyKey<'a>>) -> Option<&CSSValue> {
         let i = self.FindPropertyIndex(key);
         if i < 0 {
             None
@@ -439,7 +421,7 @@ impl<D: CSSPropertyValueSetBackend> CSSPropertyValueSet<D> {
     pub fn GetPropertyValueRef<'a>(
         &self,
         key: impl Into<PropertyKey<'a>>,
-    ) -> Option<Rc<CSSValue<D>>> {
+    ) -> Option<Rc<CSSValue>> {
         let i = self.FindPropertyIndex(key);
         if i < 0 {
             None
@@ -447,7 +429,7 @@ impl<D: CSSPropertyValueSetBackend> CSSPropertyValueSet<D> {
             Some(self.PropertyAt(i as usize).ValueRef())
         }
     }
-    pub fn GetPropertyCSSValueWithHint(&self, name: &AtomicString, index: usize) -> &CSSValue<D> {
+    pub fn GetPropertyCSSValueWithHint(&self, name: &AtomicString, index: usize) -> &CSSValue {
         debug_assert_eq!(name, self.PropertyAt(index).Name().ToAtomicString());
         self.PropertyAt(index).Value()
     }
@@ -470,10 +452,10 @@ impl<D: CSSPropertyValueSetBackend> CSSPropertyValueSet<D> {
             }
             return all.Value().CssText();
         }
-        if D::ShorthandForProperty(id).is_empty() {
+        if ShorthandForProperty(id).is_empty() {
             return String::default();
         }
-        D::SerializeShorthand(self, id)
+        StylePropertySerializer::new(self).SerializeShorthand(id)
     }
     // cpp: css_property_value_set.cc:290-323
     pub fn GetPropertyValue<'a>(&self, key: impl Into<PropertyKey<'a>>) -> String {
@@ -482,7 +464,7 @@ impl<D: CSSPropertyValueSetBackend> CSSPropertyValueSet<D> {
         if !text.IsNull() {
             return text;
         }
-        if self.HasAllProperty() && key.IsAffectedByAll::<D>() {
+        if self.HasAllProperty() && key.IsAffectedByAll() {
             let i = self.FindPropertyIndex(CSSPropertyID::kAll);
             if self.FindPropertyIndex(key) < i {
                 return self.PropertyAt(i as usize).Value().CssText();
@@ -513,7 +495,7 @@ impl<D: CSSPropertyValueSetBackend> CSSPropertyValueSet<D> {
             PropertyKey::Property(id) => id,
             _ => return false,
         };
-        let longhands = D::ShorthandForProperty(id);
+        let longhands = ShorthandForProperty(id);
         !longhands.is_empty() && longhands.into_iter().all(|id| self.PropertyIsImportant(id))
     }
     // cpp: css_property_value_set.cc:464-482
@@ -562,7 +544,7 @@ impl<D: CSSPropertyValueSetBackend> CSSPropertyValueSet<D> {
     }
     // cpp: css_property_value_set.cc:699-716
     pub fn AsText(&self) -> String {
-        D::AsText(self)
+        StylePropertySerializer::new(self).AsText()
     }
     pub fn HasFailedOrCanceledSubresources(&self) -> bool {
         self.properties
@@ -570,28 +552,28 @@ impl<D: CSSPropertyValueSetBackend> CSSPropertyValueSet<D> {
             .any(|p| p.Value().HasFailedOrCanceledSubresources())
     }
     // cpp: css_property_value_set.cc:807-826
-    pub fn PropertyMatches(&self, id: CSSPropertyID, value: &CSSValue<D>) -> bool {
+    pub fn PropertyMatches(&self, id: CSSPropertyID, value: &CSSValue) -> bool {
         let i = self.FindPropertyIndex(id);
         i != -1 && self.PropertyAt(i as usize).Value() == value
     }
     pub fn ShorthandPropertyMatches(&self, id: CSSPropertyID, style: &Self) -> bool {
-        let text = D::SerializeShorthand(style, id);
+        let text = StylePropertySerializer::new(style).SerializeShorthand(id);
         !text.empty() && text == self.SerializeShorthand(PropertyKey::Property(id))
     }
     pub fn ShorthandPropertyMatchesDeclaration(
         &self,
         id: CSSPropertyID,
-        style: &D::CSSStyleDeclaration,
+        style: &ProductionCSSStyleDeclaration,
     ) -> bool {
-        D::DeclarationWithPropertyValueSet(style, |set| {
-            set.is_some_and(|set| self.ShorthandPropertyMatches(id, set))
-        })
+        // PropertySetCSSStyleDeclaration::PropertySet().
+        let set = style.properties.borrow();
+        self.ShorthandPropertyMatches(id, &set)
     }
     // cpp: css_property_value_set.cc:866-884
-    pub fn MutableCopy(&self) -> MutableCSSPropertyValueSet<D> {
+    pub fn MutableCopy(&self) -> MutableCSSPropertyValueSet {
         MutableCSSPropertyValueSet::Copy(self)
     }
-    pub fn CopyPropertiesInSet(&self, ids: &[CSSPropertyID]) -> MutableCSSPropertyValueSet<D> {
+    pub fn CopyPropertiesInSet(&self, ids: &[CSSPropertyID]) -> MutableCSSPropertyValueSet {
         let properties = ids
             .iter()
             .filter_map(|&id| {
@@ -613,28 +595,28 @@ impl<D: CSSPropertyValueSetBackend> CSSPropertyValueSet<D> {
     // cpp: third_party/blink/renderer/core/css/css_property_value_set.cc:938-945. Allocator representation differs
     // in Rust; sizeof is evaluated on the translated storage representation.
     pub fn AverageSizeInBytes() -> usize {
-        std::mem::size_of::<Self>() + 4 * std::mem::size_of::<CSSPropertyValue<D>>()
+        std::mem::size_of::<Self>() + 4 * std::mem::size_of::<CSSPropertyValue>()
     }
 }
 
 #[allow(non_snake_case)]
-impl<D: CSSPropertyValueSetBackend> ImmutableCSSPropertyValueSet<D> {
+impl ImmutableCSSPropertyValueSet {
     // cpp: css_property_value_set.cc:49-59,109-133; h:303-309,333-347
     pub fn Create(
-        properties: &[CSSPropertyValue<D>],
+        properties: &[CSSPropertyValue],
         mode: CSSParserMode,
         contains_cursor_hand: bool,
-    ) -> Rc<CSSPropertyValueSet<D>> {
+    ) -> Rc<CSSPropertyValueSet> {
         Self::CreateFromVector(properties.to_vec(), mode, contains_cursor_hand)
     }
     /// Create over an already-owned property vector (the finished mutable
     /// set of a CSSOM write), adopting its storage instead of copying every
     /// CSSPropertyValue a second time.
     pub fn CreateFromVector(
-        properties: Vec<CSSPropertyValue<D>>,
+        properties: Vec<CSSPropertyValue>,
         mode: CSSParserMode,
         contains_cursor_hand: bool,
-    ) -> Rc<CSSPropertyValueSet<D>> {
+    ) -> Rc<CSSPropertyValueSet> {
         debug_assert!(properties.len() <= CSSPropertyValueSetState::kMaxArraySize as usize);
         let mut set = CSSPropertyValueSet {
             state: CSSPropertyValueSetState::ImmutableBase(
@@ -661,7 +643,7 @@ impl<D: CSSPropertyValueSetBackend> ImmutableCSSPropertyValueSet<D> {
 }
 
 #[allow(non_snake_case)]
-impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
+impl MutableCSSPropertyValueSet {
     // cpp: css_property_value_set.cc:96-107
     pub fn new(mode: CSSParserMode) -> Self {
         Self {
@@ -672,7 +654,7 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
             cssom_wrapper_: None,
         }
     }
-    pub fn FromProperties(properties: &[CSSPropertyValue<D>]) -> Self {
+    pub fn FromProperties(properties: &[CSSPropertyValue]) -> Self {
         let mut set = Self::new(CSSParserMode::kHTMLStandardMode);
         for p in properties {
             let logical =
@@ -689,7 +671,7 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
         set
     }
     // cpp: css_property_value_set.cc:207-229
-    pub fn Copy(other: &CSSPropertyValueSet<D>) -> Self {
+    pub fn Copy(other: &CSSPropertyValueSet) -> Self {
         let mut set = Self::new(other.CssParserMode());
         set.properties = other.properties.clone();
         let logical = if other.IsMutable() {
@@ -714,7 +696,7 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
     fn FindPropertyPointer<'a>(
         &self,
         key: impl Into<PropertyKey<'a>>,
-    ) -> Option<&CSSPropertyValue<D>> {
+    ) -> Option<&CSSPropertyValue> {
         let key = key.into();
         self.properties.iter().find(|p| key.Matches(p))
     }
@@ -722,7 +704,7 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
     pub fn FindCSSPropertyWithName(
         &mut self,
         name: &CSSPropertyName,
-    ) -> Option<&mut CSSPropertyValue<D>> {
+    ) -> Option<&mut CSSPropertyValue> {
         let index = if name.IsCustomProperty() {
             self.FindPropertyIndex(name.ToAtomicString())
         } else {
@@ -745,7 +727,7 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
             let i = self.FindPropertyIndex(id);
             return self.RemovePropertyAtIndex(i, None);
         }
-        let ids = D::ShorthandForProperty(id);
+        let ids = ShorthandForProperty(id);
         if ids.is_empty() {
             return false;
         }
@@ -794,8 +776,7 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
         let i = i as usize;
         if self.MayHaveLogicalProperties() && CSSProperty::Get(id).IsInLogicalPropertyGroup() {
             for n in (i + 1..self.PropertyCount()).rev() {
-                if D::IsInSameLogicalPropertyGroupWithDifferentMappingLogic(
-                    id,
+                if CSSProperty::Get(id).IsInSameLogicalPropertyGroupWithDifferentMappingLogic(
                     self.PropertyAt(n).PropertyID(),
                 ) {
                     self.RemovePropertyAtIndex(i as i32, None);
@@ -806,9 +787,9 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
         Some(i)
     }
     // cpp: css_property_value_set.cc:580-625
-    pub fn SetLonghandProperty(&mut self, property: CSSPropertyValue<D>) -> SetResult {
+    pub fn SetLonghandProperty(&mut self, property: CSSPropertyValue) -> SetResult {
         let id = property.PropertyID();
-        debug_assert!(D::ShorthandForProperty(id).is_empty());
+        debug_assert!(ShorthandForProperty(id).is_empty());
         let i = if id == CSSPropertyID::kVariable {
             let i = self.FindPropertyIndex(property.CustomPropertyName());
             if i < 0 {
@@ -844,8 +825,8 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
     }
     // cpp: css_property_value_set.cc:627-651. This streamlined overload does
     // not remove all-affected properties and does not perform equality checks.
-    pub fn SetLonghandPropertyValue(&mut self, id: CSSPropertyID, value: Rc<CSSValue<D>>) {
-        debug_assert!(D::ShorthandForProperty(id).is_empty());
+    pub fn SetLonghandPropertyValue(&mut self, id: CSSPropertyID, value: Rc<CSSValue>) {
+        debug_assert!(ShorthandForProperty(id).is_empty());
         let property =
             CSSPropertyValue::new(&CSSPropertyName::new(id), value, false, false, 0, false);
         if let Some(i) = self.FindInsertionPointForID(id) {
@@ -872,7 +853,7 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
     ) -> SetResult {
         self.SetLonghandProperty(CSSPropertyValue::new(
             &CSSPropertyName::new(id),
-            D::CreateIdentifier(identifier),
+            crate::production_css_value::identifier(identifier),
             important,
             false,
             0,
@@ -883,7 +864,7 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
     pub fn SetPropertyName(
         &mut self,
         name: &CSSPropertyName,
-        value: Rc<CSSValue<D>>,
+        value: Rc<CSSValue>,
         important: bool,
     ) {
         if name.IsCustomProperty() {
@@ -894,10 +875,10 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
             self.SetProperty(name.Id(), value, important);
         }
     }
-    pub fn SetProperty(&mut self, id: CSSPropertyID, value: Rc<CSSValue<D>>, important: bool) {
+    pub fn SetProperty(&mut self, id: CSSPropertyID, value: Rc<CSSValue>, important: bool) {
         debug_assert_ne!(id, CSSPropertyID::kVariable);
         debug_assert_ne!(id, CSSPropertyID::kWhiteSpace);
-        let ids = D::ShorthandForProperty(id);
+        let ids = ShorthandForProperty(id);
         if ids.is_empty() {
             self.SetLonghandProperty(CSSPropertyValue::new(
                 &CSSPropertyName::new(id),
@@ -924,7 +905,7 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
     }
     // cpp: css_property_value_set.cc:680-697. SetResult is converted to bool
     // exactly as C++: every nonzero result, including kUnchanged, is true.
-    pub fn AddParsedProperties(&mut self, properties: &[CSSPropertyValue<D>]) -> SetResult {
+    pub fn AddParsedProperties(&mut self, properties: &[CSSPropertyValue]) -> SetResult {
         let mut changed = SetResult::kUnchanged;
         self.properties.reserve(properties.len());
         for p in properties {
@@ -932,7 +913,7 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
         }
         changed
     }
-    pub fn AddRespectingCascade(&mut self, p: &CSSPropertyValue<D>) -> bool {
+    pub fn AddRespectingCascade(&mut self, p: &CSSPropertyValue) -> bool {
         if !self.PropertyIsImportant(p.PropertyID()) || p.IsImportant() {
             self.SetLonghandProperty(p.clone()) as i32 != 0
         } else {
@@ -940,7 +921,7 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
         }
     }
     // cpp: css_property_value_set.cc:703-708,718-724
-    pub fn MergeAndOverrideOnConflict(&mut self, other: &CSSPropertyValueSet<D>) {
+    pub fn MergeAndOverrideOnConflict(&mut self, other: &CSSPropertyValueSet) {
         for p in other.Properties() {
             self.SetLonghandProperty(p.clone());
         }
@@ -988,7 +969,7 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
         }
         let old = self.properties.len();
         self.properties
-            .retain(|p| !D::IsAffectedByAll(p.PropertyID()));
+            .retain(|p| !crate::css_property_value::IsAffectedByAll(p.PropertyID()));
         if self.properties.len() != old {
             self.InvalidateHashIfComputed();
             true
@@ -997,7 +978,7 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
         }
     }
     // cpp: css_property_value_set.cc:828-853
-    pub fn RemoveEquivalentProperties(&mut self, style: &CSSPropertyValueSet<D>) {
+    pub fn RemoveEquivalentProperties(&mut self, style: &CSSPropertyValueSet) {
         let old = self.properties.len();
         let mut removed_all = false;
         self.properties.retain(|p| {
@@ -1020,7 +1001,7 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
     // cpp: css_property_value_set.cc:855-881
     pub fn RemoveEquivalentPropertiesPreservingShorthands(
         &mut self,
-        style: &D::CSSStyleDeclaration,
+        style: &ProductionCSSStyleDeclaration,
     ) {
         let mut remove = HashSet::new();
         for p in &self.properties {
@@ -1033,7 +1014,7 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
                 }
                 continue;
             }
-            if D::DeclarationPropertyMatches(style, p.PropertyID(), p.Value()) {
+            if style.properties.borrow().PropertyMatches(p.PropertyID(), p.Value()) {
                 remove.insert(p.PropertyID());
             }
         }
@@ -1046,7 +1027,7 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
     /// editing does not construct or retain another mutable CSSOM declaration.
     pub fn RemoveEquivalentPropertiesPreservingShorthandsFromSet(
         &mut self,
-        style: &CSSPropertyValueSet<D>,
+        style: &CSSPropertyValueSet,
     ) {
         let mut remove = HashSet::new();
         for property in &self.properties {
@@ -1068,8 +1049,8 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
     // cpp: css_property_value_set.cc:886-899
     pub fn EnsureCSSStyleDeclaration(
         owner: &Rc<std::cell::RefCell<Self>>,
-        context: Option<&D::ExecutionContext>,
-    ) -> Rc<D::CSSStyleDeclaration> {
+        context: Option<&Rc<ProductionCSSExecutionContext>>,
+    ) -> Rc<ProductionCSSStyleDeclaration> {
         if let Some(wrapper) = owner
             .borrow()
             .cssom_wrapper_
@@ -1080,639 +1061,25 @@ impl<D: CSSPropertyValueSetBackend> MutableCSSPropertyValueSet<D> {
         }
         // No mutable property-set borrow spans construction. The declaration
         // owns the very same GC-equivalent Rc, not a copy of its current values.
-        let wrapper = D::NewCSSStyleDeclaration(context, owner.clone());
+        let wrapper = ProductionCSSStyleDeclaration::new(context, owner.clone());
         owner.borrow_mut().cssom_wrapper_ = Some(Rc::downgrade(&wrapper));
         wrapper
     }
-    pub fn IntoBase(self) -> CSSPropertyValueSet<D> {
+    pub fn IntoBase(self) -> CSSPropertyValueSet {
         self.set
     }
-    pub fn IntoProperties(self) -> Vec<CSSPropertyValue<D>> {
+    pub fn IntoProperties(self) -> Vec<CSSPropertyValue> {
         self.set.properties
     }
 }
 
-#[cfg(test)]
-mod property_store_tests {
-    use super::*;
-    use crate::css_value::*;
-    use foundation::{Length, LengthType};
-    use std::cell::RefCell;
-    // Fixtures verify only the base dispatcher and expose which required child
-    // operation was called. They are not implementations of CSS derived values.
-    struct Fixture {
-        label: &'static str,
-        text: String,
-        number: f64,
-        hash: u32,
-        failed: bool,
-        url: bool,
-        random: bool,
-        list_base: Option<Box<Fixture>>,
-        pair_base: Option<Box<Fixture>>,
-        scoped: Option<Rc<CSSValue<Dispatch>>>,
-        scope_arguments: RefCell<Vec<Option<u32>>>,
-        factory_length_type: Option<LengthType>,
-    }
-    impl Fixture {
-        fn new(label: &'static str) -> Self {
-            Self {
-                label,
-                text: String::FromUtf8(label.as_bytes()),
-                number: 1.0,
-                hash: 0x12345678,
-                failed: false,
-                url: false,
-                random: false,
-                list_base: None,
-                pair_base: None,
-                scoped: None,
-                scope_arguments: RefCell::new(Vec::new()),
-                factory_length_type: None,
-            }
-        }
-    }
-    impl CSSValueSubclass for Fixture {
-        fn CustomCSSText(&self) -> String {
-            self.text.clone()
-        }
-        fn Equals(&self, other: &Self) -> bool {
-            self.text == other.text && self.number == other.number
-        }
-    }
-    impl CSSValueCustomHash for Fixture {
-        fn CustomHash(&self) -> u32 {
-            self.hash
-        }
-    }
-    impl CSSValueSubresources for Fixture {
-        fn HasFailedOrCanceledSubresources(&self) -> bool {
-            self.failed
-        }
-    }
-    impl CSSValueRandom for Fixture {
-        fn HasRandomFunctions(&self) -> bool {
-            self.random
-        }
-    }
-    impl CSSValueUrl<RefCell<Vec<&'static str>>> for Fixture {
-        fn ReResolveUrl(&self, document: &RefCell<Vec<&'static str>>) {
-            document.borrow_mut().push(self.label);
-        }
-    }
-    impl CSSValueListUrls for Fixture {
-        fn MayContainUrl(&self) -> bool {
-            self.url
-        }
-    }
-    impl CSSValueListSubclass<Dispatch> for Fixture {
-        fn AsValueList(&self) -> &Fixture {
-            self.list_base
-                .as_deref()
-                .expect("fixture needs the real base-list projection")
-        }
-    }
-    impl CSSValuePairSubclass<Dispatch> for Fixture {
-        fn AsValuePair(&self) -> &Fixture {
-            self.pair_base
-                .as_deref()
-                .expect("fixture needs the real base-pair projection")
-        }
-    }
-    impl CSSValueTreeScope<Dispatch> for Fixture {
-        fn PopulateWithTreeScope<'a>(&'a self, scope: Option<&'a u32>) -> &'a CSSValue<Dispatch> {
-            self.scope_arguments.borrow_mut().push(scope.copied());
-            self.scoped
-                .as_deref()
-                .expect("fixture must supply the actual scoped value")
-        }
-    }
-    struct Dispatch;
-    macro_rules! fixture_payloads { ($($name:ident),+ $(,)?) => { $(type $name = Fixture;)+ }; }
-    impl CSSValueDispatch for Dispatch {
-        type Document = RefCell<Vec<&'static str>>;
-        type TreeScope = u32;
-        fixture_payloads!(
-            CSSNumericLiteralValue,
-            CSSMathFunctionValue,
-            CSSIdentifierValue,
-            CSSScopedKeywordValue,
-            CSSColor,
-            CSSUnresolvedColorValue,
-            CSSColorMixValue,
-            CSSAlphaColorValue,
-            CSSContrastColorValue,
-            CSSCounterValue,
-            CSSCounterContentValue,
-            CSSQuadValue,
-            CSSCustomIdentValue,
-            CSSStringValue,
-            CSSURIValue,
-            CSSURLPatternValue,
-            CSSValuePair,
-            CSSLightDarkValuePair,
-            CSSParamValuePair,
-            CSSScrollValue,
-            CSSViewValue,
-            CSSRatioValue,
-            CSSRelativeColorValue,
-            CSSBasicShapeCircleValue,
-            CSSBasicShapeEllipseValue,
-            CSSBasicShapePolygonValue,
-            CSSBasicShapeInsetValue,
-            CSSBasicShapeRectValue,
-            CSSBasicShapeXYWHValue,
-            CSSPathValue,
-            CSSShapeValue,
-            CSSImageValue,
-            CSSCursorImageValue,
-            CSSCrossfadeValue,
-            CSSPaintValue,
-            CSSLinearGradientValue,
-            CSSRadialGradientValue,
-            CSSConicGradientValue,
-            CSSConstantGradientValue,
-            CSSColorImageValue,
-            CSSLinearTimingFunctionValue,
-            CSSCubicBezierTimingFunctionValue,
-            CSSStepsTimingFunctionValue,
-            CSSProgressValue,
-            CSSBorderImageSliceValue,
-            CSSDynamicRangeLimitMixValue,
-            CSSFontFeatureValue,
-            CSSFontFaceSrcValue,
-            CSSFontFamilyValue,
-            CSSFontStyleRangeValue,
-            CSSFontVariationValue,
-            CSSAlternateValue,
-            CSSInheritedValue,
-            CSSInitialValue,
-            CSSUnsetValue,
-            CSSRevertValue,
-            CSSRevertLayerValue,
-            CSSRevertRuleValue,
-            CSSReflectValue,
-            CSSShadowValue,
-            CSSUnicodeRangeValue,
-            CSSGridTemplateAreasValue,
-            CSSPaletteMixValue,
-            CSSRayValue,
-            CSSUnparsedDeclarationValue,
-            CSSPendingSubstitutionValue,
-            CSSPendingSystemFontValue,
-            CSSInvalidVariableValue,
-            CSSCyclicVariableValue,
-            CSSFlipRevertValue,
-            CSSLayoutFunctionValue,
-            CSSContentDistributionValue,
-            CSSKeyframeShorthandValue,
-            CSSInitialColorValue,
-            CSSImageSetOptionValue,
-            CSSImageSetTypeValue,
-            CSSRepeatStyleValue,
-            CSSSuperellipseValue,
-            CSSSymbolsValue,
-            CSSTriggerAttachmentValue,
-            CSSRepeatValue,
-            CSSValueList,
-            CSSFunctionValue,
-            CSSImageSetValue,
-            CSSBracketedValueList,
-            CSSGridAutoRepeatValue,
-            CSSGridIntegerRepeatValue,
-            CSSAxisValue
-        );
-        fn CreateIdentifierFromLength(value: &Length) -> Rc<CSSValue<Self>> {
-            let mut payload = Fixture::new("identifier factory");
-            payload.factory_length_type = Some(value.GetType());
-            Rc::new(CSSValue::new(CSSValuePayload::kIdentifierClass(payload)))
-        }
-        fn CreatePrimitiveFromLength(value: &Length, zoom: f32) -> Rc<CSSValue<Self>> {
-            let mut payload = Fixture::new("primitive factory");
-            payload.factory_length_type = Some(value.GetType());
-            payload.number = f64::from(zoom);
-            Rc::new(CSSValue::new(CSSValuePayload::kNumericLiteralClass(
-                payload,
-            )))
-        }
-    }
-
-    impl CSSPropertyValueBackend for Dispatch {
-        fn MatchingShorthandsForLonghand(id: CSSPropertyID) -> Vec<CSSPropertyID> {
-            assert_eq!(id, CSSPropertyID::kMarginTop);
-            vec![
-                CSSPropertyID::kMargin,
-                CSSPropertyID::kMarginBlock,
-                CSSPropertyID::kMarginInline,
-                CSSPropertyID::kPadding,
-            ]
-        }
-        fn IsAffectedByAll(id: CSSPropertyID) -> bool {
-            match id {
-                CSSPropertyID::kWidth
-                | CSSPropertyID::kHeight
-                | CSSPropertyID::kInlineSize
-                | CSSPropertyID::kColor
-                | CSSPropertyID::kMarginTop
-                | CSSPropertyID::kMarginRight
-                | CSSPropertyID::kMarginBottom
-                | CSSPropertyID::kMarginLeft => true,
-                CSSPropertyID::kVariable | CSSPropertyID::kDirection | CSSPropertyID::kAll => false,
-                _ => panic!("fixture metadata must explicitly cover the tested property"),
-            }
-        }
-    }
-    struct Declaration {
-        set: Option<Rc<CSSPropertyValueSet<Dispatch>>>,
-        property_match: bool,
-    }
-    impl CSSPropertyValueSetBackend for Dispatch {
-        type CSSStyleDeclaration = Declaration;
-        type ExecutionContext = u32;
-        fn ShorthandForProperty(id: CSSPropertyID) -> Vec<CSSPropertyID> {
-            match id {
-                CSSPropertyID::kMargin => vec![
-                    CSSPropertyID::kMarginTop,
-                    CSSPropertyID::kMarginRight,
-                    CSSPropertyID::kMarginBottom,
-                    CSSPropertyID::kMarginLeft,
-                ],
-                CSSPropertyID::kWidth
-                | CSSPropertyID::kHeight
-                | CSSPropertyID::kInlineSize
-                | CSSPropertyID::kColor
-                | CSSPropertyID::kVariable
-                | CSSPropertyID::kDirection
-                | CSSPropertyID::kAll
-                | CSSPropertyID::kMarginTop
-                | CSSPropertyID::kMarginRight
-                | CSSPropertyID::kMarginBottom
-                | CSSPropertyID::kMarginLeft => vec![],
-                _ => panic!("fixture shorthand metadata must explicitly cover the tested property"),
-            }
-        }
-        fn IsInSameLogicalPropertyGroupWithDifferentMappingLogic(
-            a: CSSPropertyID,
-            b: CSSPropertyID,
-        ) -> bool {
-            assert!(a == CSSPropertyID::kWidth || a == CSSPropertyID::kInlineSize);
-            matches!(
-                (a, b),
-                (CSSPropertyID::kWidth, CSSPropertyID::kInlineSize)
-                    | (CSSPropertyID::kInlineSize, CSSPropertyID::kWidth)
-            )
-        }
-        fn SerializeShorthand(_: &CSSPropertyValueSet<Self>, id: CSSPropertyID) -> String {
-            assert_eq!(id, CSSPropertyID::kMargin);
-            String::from("fixture shorthand")
-        }
-        fn AsText(_: &CSSPropertyValueSet<Self>) -> String {
-            String::from("fixture full serialization")
-        }
-        fn CreateIdentifier(id: CSSValueID) -> Rc<CSSValue<Self>> {
-            assert_eq!(id, CSSValueID::kRevert);
-            revert()
-        }
-        fn DeclarationWithPropertyValueSet<R>(
-            style: &Declaration,
-            read: impl FnOnce(Option<&CSSPropertyValueSet<Self>>) -> R,
-        ) -> R {
-            read(style.set.as_deref())
-        }
-        fn DeclarationPropertyMatches(
-            style: &Declaration,
-            _: CSSPropertyID,
-            _: &CSSValue<Self>,
-        ) -> bool {
-            style.property_match
-        }
-        fn NewCSSStyleDeclaration(
-            context: Option<&u32>,
-            _: Rc<std::cell::RefCell<MutableCSSPropertyValueSet<Self>>>,
-        ) -> Rc<Declaration> {
-            assert_eq!(context, Some(&7));
-            Rc::new(Declaration {
-                set: None,
-                property_match: false,
-            })
-        }
-    }
-    fn text(value: &'static str) -> Rc<CSSValue<Dispatch>> {
-        Rc::new(CSSValue::new(CSSValuePayload::kStringClass(Fixture::new(
-            value,
-        ))))
-    }
-    fn revert() -> Rc<CSSValue<Dispatch>> {
-        Rc::new(CSSValue::new(CSSValuePayload::kRevertClass(Fixture::new(
-            "revert",
-        ))))
-    }
-    fn property(
-        id: CSSPropertyID,
-        value: Rc<CSSValue<Dispatch>>,
-        important: bool,
-    ) -> CSSPropertyValue<Dispatch> {
-        CSSPropertyValue::new(&CSSPropertyName::new(id), value, important, false, 0, false)
-    }
-    fn custom(
-        name: &AtomicString,
-        value: Rc<CSSValue<Dispatch>>,
-        important: bool,
-    ) -> CSSPropertyValue<Dispatch> {
-        CSSPropertyValue::new(
-            &CSSPropertyName::custom(name.clone()),
-            value,
-            important,
-            false,
-            0,
-            false,
-        )
-    }
-    fn ids(set: &CSSPropertyValueSet<Dispatch>) -> Vec<CSSPropertyID> {
-        set.Properties()
-            .iter()
-            .map(CSSPropertyValue::PropertyID)
-            .collect()
-    }
-
-    #[test]
-    fn property_bits_name_shorthand_and_equality_keep_source_metadata_rules() {
-        let mut a = CSSPropertyValue::<Dispatch>::new(
-            &CSSPropertyName::new(CSSPropertyID::kMarginTop),
-            text("a"),
-            false,
-            true,
-            5,
-            true,
-        );
-        assert!(a.IsSetFromShorthand() && a.IsImplicit());
-        assert_eq!(a.ShorthandID(), CSSPropertyID::kMarginBlock);
-        let negative = CSSPropertyValue::<Dispatch>::new(
-            &CSSPropertyName::new(CSSPropertyID::kMarginTop),
-            a.ValueRef(),
-            false,
-            true,
-            -1,
-            false,
-        );
-        assert_eq!(negative.ShorthandID(), CSSPropertyID::kPadding);
-        assert!(a == negative);
-        let other = property(CSSPropertyID::kHeight, a.ValueRef(), false);
-        assert!(a == other);
-        a.SetImportant();
-        assert!(a != other);
-        assert_eq!(a.Name().Id(), CSSPropertyID::kMarginTop);
-        let name = AtomicString::from_str("--x");
-        let p = custom(&name, text("x"), true);
-        assert_eq!(p.CustomPropertyName(), &name);
-        assert_eq!(p.Name().ToAtomicString(), &name);
-        assert!(!p.IsAffectedByAll());
-        assert!(property(CSSPropertyID::kWidth, text("w"), false).IsAffectedByAll());
-    }
-    #[test]
-    fn lookup_direction_duplicate_names_and_order_are_preserved() {
-        let name = AtomicString::from_str("--x");
-        let props = [
-            property(CSSPropertyID::kWidth, text("first"), false),
-            custom(&name, text("custom first"), false),
-            property(CSSPropertyID::kWidth, text("last"), true),
-            custom(&name, text("custom last"), true),
-        ];
-        let mutable = MutableCSSPropertyValueSet::FromProperties(&props);
-        let immutable = ImmutableCSSPropertyValueSet::<Dispatch>::Create(
-            &props,
-            CSSParserMode::kSVGAttributeMode,
-            true,
-        );
-        assert_eq!(mutable.FindPropertyIndex(CSSPropertyID::kWidth), 0);
-        assert_eq!(immutable.FindPropertyIndex(CSSPropertyID::kWidth), 2);
-        assert_eq!(mutable.FindPropertyIndex(&name), 1);
-        assert_eq!(immutable.FindPropertyIndex(&name), 3);
-        assert_eq!(
-            mutable.GetPropertyValue(CSSPropertyID::kWidth).Utf8(),
-            "first"
-        );
-        assert_eq!(
-            immutable.GetPropertyValue(CSSPropertyID::kWidth).Utf8(),
-            "last"
-        );
-        assert!(!mutable.PropertyIsImportant(&name));
-        assert!(immutable.PropertyIsImportant(&name));
-        assert!(immutable.ContainsCursorHand());
-        assert_eq!(immutable.CssParserMode(), CSSParserMode::kSVGAttributeMode);
-        assert!(Rc::ptr_eq(&immutable, &immutable.ImmutableCopyIfNeeded()));
-        assert_eq!(
-            immutable
-                .MutableCopy()
-                .GetPropertyValue(CSSPropertyID::kWidth)
-                .Utf8(),
-            "first"
-        );
-    }
-    #[test]
-    fn all_removal_custom_reads_and_streamlined_overload_preserve_order() {
-        let name = AtomicString::from_str("--x");
-        let mut set = MutableCSSPropertyValueSet::<Dispatch>::new(CSSParserMode::kHTMLStandardMode);
-        set.SetLonghandProperty(property(CSSPropertyID::kWidth, text("50px"), false));
-        set.SetLonghandProperty(custom(&name, text("custom"), false));
-        set.SetLonghandProperty(property(CSSPropertyID::kDirection, text("rtl"), false));
-        set.SetLonghandProperty(property(CSSPropertyID::kAll, revert(), false));
-        assert_eq!(
-            ids(&set),
-            [
-                CSSPropertyID::kVariable,
-                CSSPropertyID::kDirection,
-                CSSPropertyID::kAll
-            ]
-        );
-        assert_eq!(set.GetPropertyValue(CSSPropertyID::kWidth).Utf8(), "revert");
-        assert_eq!(set.GetPropertyValue(&name).Utf8(), "revert"); // source custom overload returns true
-        assert_eq!(
-            set.GetPropertyCSSValue(&name).unwrap().CssText().Utf8(),
-            "custom"
-        );
-        set.SetLonghandProperty(property(CSSPropertyID::kWidth, text("100px"), false));
-        assert_eq!(set.GetPropertyValue(CSSPropertyID::kAll).Utf8(), "");
-        assert_eq!(set.GetPropertyValue(CSSPropertyID::kWidth).Utf8(), "100px");
-        assert!(set.RemoveProperty(CSSPropertyID::kAll, None));
-        assert_eq!(
-            ids(&set),
-            [CSSPropertyID::kVariable, CSSPropertyID::kDirection]
-        );
-        assert!(!set.HasAllProperty());
-        set.SetLonghandPropertyValue(CSSPropertyID::kWidth, text("before"));
-        set.SetLonghandPropertyValue(CSSPropertyID::kAll, revert());
-        assert!(set.HasProperty(CSSPropertyID::kWidth));
-        assert_eq!(set.GetPropertyValue(CSSPropertyID::kWidth).Utf8(), "revert");
-        set.Clear();
-        assert!(!set.HasAllProperty());
-        assert!(set.GetPropertyValue(CSSPropertyID::kAll).empty());
-        assert!(!set.GetPropertyValue(CSSPropertyID::kAll).IsNull());
-    }
-    #[test]
-    fn hash_mutation_stays_invalid_and_copy_computes_fresh_content_hash() {
-        let mut set = MutableCSSPropertyValueSet::<Dispatch>::new(CSSParserMode::kSVGAttributeMode);
-        let p = property(CSSPropertyID::kWidth, text("50px"), true);
-        set.SetLonghandProperty(p.clone());
-        let h = set.GetHash();
-        let mut expected = 3141592653;
-        AddIntToHash(&mut expected, CSSPropertyID::kWidth as u32);
-        AddIntToHash(&mut expected, 1);
-        AddIntToHash(&mut expected, p.Value().Hash());
-        assert_eq!(h, expected);
-        assert_eq!(set.SetLonghandProperty(p), SetResult::kUnchanged);
-        assert_eq!(set.GetHash(), h);
-        set.SetLonghandProperty(property(CSSPropertyID::kWidth, text("100px"), true));
-        assert!(set.ModifiedSinceHashing());
-        assert_eq!(set.GetHash(), u32::MAX);
-        let copy = set.MutableCopy();
-        assert!(!copy.ModifiedSinceHashing());
-        assert_eq!(copy.GetHash(), set.ComputeHash());
-        let base = Rc::new(set.IntoBase());
-        let immutable = base.ImmutableCopyIfNeeded();
-        assert!(!immutable.IsMutable());
-        assert_eq!(immutable.GetHash(), base.ComputeHash());
-        assert_eq!(immutable.CssParserMode(), CSSParserMode::kSVGAttributeMode);
-        let name = AtomicString::from_str("--x");
-        let p = custom(&name, text("x"), false);
-        let custom_set = MutableCSSPropertyValueSet::FromProperties(&[p.clone()]);
-        let mut hash = 3141592653;
-        AddIntToHash(&mut hash, name.Hash());
-        AddIntToHash(&mut hash, 0);
-        AddIntToHash(&mut hash, p.Value().Hash());
-        assert_eq!(custom_set.GetHash(), hash);
-        assert_ne!(
-            copy.GetHash(),
-            MutableCSSPropertyValueSet::FromProperties(&[property(
-                CSSPropertyID::kWidth,
-                text("100px"),
-                false
-            )])
-            .GetHash()
-        );
-    }
-    #[test]
-    fn logical_replacement_cascade_and_bulk_removal_keep_original_order() {
-        let mut set = MutableCSSPropertyValueSet::<Dispatch>::new(CSSParserMode::kHTMLStandardMode);
-        set.SetLonghandProperty(property(CSSPropertyID::kWidth, text("w1"), false));
-        set.SetLonghandProperty(property(CSSPropertyID::kInlineSize, text("logical"), false));
-        assert_eq!(
-            set.SetLonghandProperty(property(CSSPropertyID::kWidth, text("w2"), false)),
-            SetResult::kChangedPropertySet
-        );
-        assert_eq!(
-            ids(&set),
-            [CSSPropertyID::kInlineSize, CSSPropertyID::kWidth]
-        );
-        let p = property(CSSPropertyID::kHeight, text("important"), true);
-        assert!(set.AddRespectingCascade(&p));
-        assert!(set.AddRespectingCascade(&p));
-        assert!(!set.AddRespectingCascade(&property(
-            CSSPropertyID::kHeight,
-            text("normal"),
-            false
-        )));
-        let name = AtomicString::from_str("--keep");
-        set.SetLonghandProperty(custom(&name, text("custom"), false));
-        let style = MutableCSSPropertyValueSet::FromProperties(set.Properties());
-        set.RemoveEquivalentProperties(&style);
-        assert_eq!(ids(&set), [CSSPropertyID::kVariable]);
-        let mut returned = String::from("old");
-        assert!(set.RemoveProperty(&name, Some(&mut returned)));
-        assert_eq!(returned.Utf8(), "custom");
-        assert!(!set.RemoveProperty(&name, Some(&mut returned)));
-        assert!(returned.empty());
-        assert!(!returned.IsNull());
-    }
-    #[test]
-    fn shorthand_expansion_copy_subresources_and_cssom_use_required_dependencies() {
-        let mut set = MutableCSSPropertyValueSet::<Dispatch>::new(CSSParserMode::kSVGAttributeMode);
-        set.SetProperty(CSSPropertyID::kMargin, text("m"), true);
-        assert!(set.ShorthandIsImportant(CSSPropertyID::kMargin));
-        assert_eq!(
-            set.GetPropertyValue(CSSPropertyID::kMargin).Utf8(),
-            "fixture shorthand"
-        );
-        assert_eq!(set.AsText().Utf8(), "fixture full serialization");
-        let copy = set.CopyPropertiesInSet(&[
-            CSSPropertyID::kMarginLeft,
-            CSSPropertyID::kWidth,
-            CSSPropertyID::kMarginTop,
-        ]);
-        assert_eq!(
-            ids(&copy),
-            [CSSPropertyID::kMarginLeft, CSSPropertyID::kMarginTop]
-        );
-        assert_eq!(copy.CssParserMode(), CSSParserMode::kHTMLStandardMode);
-        assert!(!copy.PropertyIsImportant(CSSPropertyID::kMarginTop));
-        assert!(set.RemoveProperty(CSSPropertyID::kMargin, None));
-        assert!(set.IsEmpty());
-        let mut image = Fixture::new("failed image");
-        image.failed = true;
-        let image = Rc::new(CSSValue::new(CSSValuePayload::kImageClass(image)));
-        set.SetLonghandProperty(property(CSSPropertyID::kWidth, image, false));
-        assert!(set.HasFailedOrCanceledSubresources());
-        let set = Rc::new(std::cell::RefCell::new(set));
-        let first = MutableCSSPropertyValueSet::EnsureCSSStyleDeclaration(&set, Some(&7));
-        let second = MutableCSSPropertyValueSet::EnsureCSSStyleDeclaration(&set, None);
-        assert!(Rc::ptr_eq(&first, &second));
-        let style = Declaration {
-            set: None,
-            property_match: true,
-        };
-        set.borrow_mut()
-            .RemoveEquivalentPropertiesPreservingShorthands(&style);
-        assert!(set.borrow().IsEmpty());
-    }
-    #[test]
-    fn rule_adapter_retains_mutable_subclass_and_existing_value_identity() {
-        let original = text("original");
-        let immutable = ImmutableCSSPropertyValueSet::<Dispatch>::Create(
-            &[property(CSSPropertyID::kWidth, original.clone(), false)],
-            CSSParserMode::kHTMLStandardMode,
-            false,
-        );
-        let base = CSSPropertyValueSetRuleHandle::FromImmutable(immutable);
-        assert!(!base.IsMutable());
-        assert!(base.MutablePropertySet().is_none());
-        let copy = base.MutableCopy();
-        let mutable = CSSPropertyValueSetRuleHandle::FromMutable(copy.clone());
-        assert!(mutable.IsMutable());
-        assert!(Rc::ptr_eq(
-            &mutable.GetPropertyCSSValue(CSSPropertyID::kWidth).unwrap(),
-            &original
-        ));
-        assert!(Rc::ptr_eq(&mutable.MutablePropertySet().unwrap(), &copy));
-        copy.borrow_mut().SetLonghandProperty(property(
-            CSSPropertyID::kWidth,
-            text("edited"),
-            false,
-        ));
-        assert_eq!(
-            mutable
-                .GetPropertyCSSValue(CSSPropertyID::kWidth)
-                .unwrap()
-                .CssText()
-                .Utf8(),
-            "edited"
-        );
-        assert_eq!(
-            base.GetPropertyCSSValue(CSSPropertyID::kWidth)
-                .unwrap()
-                .CssText()
-                .Utf8(),
-            "original"
-        );
-    }
-}
-
-pub enum CSSPropertyValueSetRuleHandle<D: CSSPropertyValueSetBackend> {
-    Immutable(Rc<CSSPropertyValueSet<D>>),
-    Mutable(Rc<std::cell::RefCell<MutableCSSPropertyValueSet<D>>>),
+pub enum CSSPropertyValueSetRuleHandle {
+    Immutable(Rc<CSSPropertyValueSet>),
+    Mutable(Rc<std::cell::RefCell<MutableCSSPropertyValueSet>>),
 }
 #[allow(non_snake_case)]
-impl<D: CSSPropertyValueSetBackend> CSSPropertyValueSetRuleHandle<D> {
-    pub fn FromImmutable(set: Rc<CSSPropertyValueSet<D>>) -> Rc<Self> {
+impl CSSPropertyValueSetRuleHandle {
+    pub fn FromImmutable(set: Rc<CSSPropertyValueSet>) -> Rc<Self> {
         assert!(!set.IsMutable());
         Rc::new(Self::Immutable(set))
     }
@@ -1733,7 +1100,7 @@ impl<D: CSSPropertyValueSetBackend> CSSPropertyValueSetRuleHandle<D> {
         }
     }
 
-    pub fn WithPropertySet<R>(&self, f: impl FnOnce(&CSSPropertyValueSet<D>) -> R) -> R {
+    pub fn WithPropertySet<R>(&self, f: impl FnOnce(&CSSPropertyValueSet) -> R) -> R {
         match self {
             Self::Immutable(set) => f(set),
             Self::Mutable(set) => f(&set.borrow()),
@@ -1744,29 +1111,29 @@ impl<D: CSSPropertyValueSetBackend> CSSPropertyValueSetRuleHandle<D> {
 // to a mutable subclass; a mutable copy must retain that editable subclass.
 // GetPropertyCSSValue clones only the existing GC-equivalent Rc reference.
 #[allow(non_snake_case)]
-impl<D: CSSPropertyValueSetBackend> CSSPropertyValueSetRuleHandle<D> {
+impl CSSPropertyValueSetRuleHandle {
     pub fn IsMutable(&self) -> bool {
         matches!(self, Self::Mutable(_))
     }
-    pub fn MutableCopy(&self) -> Rc<std::cell::RefCell<MutableCSSPropertyValueSet<D>>> {
+    pub fn MutableCopy(&self) -> Rc<std::cell::RefCell<MutableCSSPropertyValueSet>> {
         let copy = match self {
             Self::Immutable(set) => set.MutableCopy(),
             Self::Mutable(set) => set.borrow().MutableCopy(),
         };
         Rc::new(std::cell::RefCell::new(copy))
     }
-    pub fn FromMutable(set: Rc<std::cell::RefCell<MutableCSSPropertyValueSet<D>>>) -> Rc<Self> {
+    pub fn FromMutable(set: Rc<std::cell::RefCell<MutableCSSPropertyValueSet>>) -> Rc<Self> {
         Rc::new(Self::Mutable(set))
     }
     pub fn MutablePropertySet(
         &self,
-    ) -> Option<Rc<std::cell::RefCell<MutableCSSPropertyValueSet<D>>>> {
+    ) -> Option<Rc<std::cell::RefCell<MutableCSSPropertyValueSet>>> {
         match self {
             Self::Immutable(_) => None,
             Self::Mutable(set) => Some(set.clone()),
         }
     }
-    pub fn GetPropertyCSSValue(&self, id: CSSPropertyID) -> Option<Rc<CSSValue<D>>> {
+    pub fn GetPropertyCSSValue(&self, id: CSSPropertyID) -> Option<Rc<CSSValue>> {
         match self {
             Self::Immutable(set) => set.GetPropertyValueRef(id),
             Self::Mutable(set) => set.borrow().GetPropertyValueRef(id),

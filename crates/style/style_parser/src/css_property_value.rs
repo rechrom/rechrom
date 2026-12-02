@@ -22,23 +22,25 @@
 // cpp: third_party/blink/renderer/core/css/css_property_value.cc:41-64
 #![allow(non_snake_case)]
 use crate::css_property_name::CSSPropertyName;
-use crate::css_value::{CSSValue, CSSValueDispatch};
+use crate::css_value::CSSValue;
 use foundation::{kCSSPropertyIDBitLength, AtomicString, CSSPropertyID, ConvertToCSSPropertyID};
 use std::rc::Rc;
 
-// Required original generated shorthand metadata, and the unresolved
-// CSSProperty::IsAffectedByAll operation. No synthesized property tables.
-pub trait CSSPropertyValueBackend: CSSValueDispatch {
-    fn MatchingShorthandsForLonghand(property: CSSPropertyID) -> Vec<CSSPropertyID>;
-    fn IsAffectedByAll(property: CSSPropertyID) -> bool;
+// cpp: css_property.h:120-122 CSSProperty::IsAffectedByAll; the direction and
+// unicode-bidi overrides are the generated ExcludedFromAll set.
+pub fn IsAffectedByAll(id: CSSPropertyID) -> bool {
+    let property = crate::properties::css_property::CSSProperty::Get(id);
+    !property.IsInternal()
+        && property.IsProperty()
+        && !crate::production_property_metadata::ExcludedFromAll(id)
 }
 
-pub struct CSSPropertyValue<D: CSSPropertyValueBackend> {
+pub struct CSSPropertyValue {
     custom_name_: AtomicString,
     bits_: u32,
-    value_: Rc<CSSValue<D>>,
+    value_: Rc<CSSValue>,
 }
-impl<D: CSSPropertyValueBackend> Clone for CSSPropertyValue<D> {
+impl Clone for CSSPropertyValue {
     fn clone(&self) -> Self {
         Self {
             custom_name_: self.custom_name_.clone(),
@@ -47,7 +49,7 @@ impl<D: CSSPropertyValueBackend> Clone for CSSPropertyValue<D> {
         }
     }
 }
-impl<D: CSSPropertyValueBackend> CSSPropertyValue<D> {
+impl CSSPropertyValue {
     const PROPERTY_MASK: u32 = (1 << kCSSPropertyIDBitLength) - 1;
     const SHORTHAND_SHIFT: usize = kCSSPropertyIDBitLength;
     const INDEX_SHIFT: usize = kCSSPropertyIDBitLength + 1;
@@ -57,7 +59,7 @@ impl<D: CSSPropertyValueBackend> CSSPropertyValue<D> {
     // unsigned shorthand index truncates to two bits, including negative ints.
     pub fn new(
         name: &CSSPropertyName,
-        value: Rc<CSSValue<D>>,
+        value: Rc<CSSValue>,
         important: bool,
         is_set_from_shorthand: bool,
         index_in_shorthands_vector: i32,
@@ -91,7 +93,7 @@ impl<D: CSSPropertyValueBackend> CSSPropertyValue<D> {
         if !self.IsSetFromShorthand() {
             return CSSPropertyID::kInvalid;
         }
-        let shorthands = D::MatchingShorthandsForLonghand(self.PropertyID());
+        let shorthands = crate::production_property_metadata::MatchingShorthands(self.PropertyID());
         shorthands[((self.bits_ >> Self::INDEX_SHIFT) & 3) as usize]
     }
     pub fn IsImportant(&self) -> bool {
@@ -104,7 +106,7 @@ impl<D: CSSPropertyValueBackend> CSSPropertyValue<D> {
         self.bits_ & (1 << Self::IMPLICIT_SHIFT) != 0
     }
     pub fn IsAffectedByAll(&self) -> bool {
-        self.PropertyID() != CSSPropertyID::kVariable && D::IsAffectedByAll(self.PropertyID())
+        self.PropertyID() != CSSPropertyID::kVariable && IsAffectedByAll(self.PropertyID())
     }
     pub fn Name(&self) -> CSSPropertyName {
         if self.PropertyID() != CSSPropertyID::kVariable {
@@ -113,19 +115,19 @@ impl<D: CSSPropertyValueBackend> CSSPropertyValue<D> {
             CSSPropertyName::custom(self.custom_name_.clone())
         }
     }
-    pub fn Value(&self) -> &CSSValue<D> {
+    pub fn Value(&self) -> &CSSValue {
         &self.value_
     }
     // Rust ownership accessor for retaining the actual source Member pointer.
-    pub fn ValueRef(&self) -> Rc<CSSValue<D>> {
+    pub fn ValueRef(&self) -> Rc<CSSValue> {
         self.value_.clone()
     }
-    pub fn ValueHandle(&self) -> &Rc<CSSValue<D>> {
+    pub fn ValueHandle(&self) -> &Rc<CSSValue> {
         &self.value_
     }
 }
 // Source equality intentionally ignores name/shorthand/implicit metadata.
-impl<D: CSSPropertyValueBackend> PartialEq for CSSPropertyValue<D> {
+impl PartialEq for CSSPropertyValue {
     fn eq(&self, other: &Self) -> bool {
         (Rc::ptr_eq(&self.value_, &other.value_) || self.value_.as_ref() == other.value_.as_ref())
             && self.IsImportant() == other.IsImportant()

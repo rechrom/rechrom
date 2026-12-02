@@ -69,9 +69,7 @@ pub(crate) struct ProductionRuleMatchReport {
 pub(crate) struct SerializationDeclaration {
     pub origin: CascadeOrigin,
     pub properties: Rc<
-        style_model::css_property_value_set::CSSPropertyValueSetRuleHandle<
-            style_parser::production_css_value::ProductionCSSValueDispatch,
-        >,
+        style_parser::css_property_value_set::CSSPropertyValueSetRuleHandle,
     >,
 }
 

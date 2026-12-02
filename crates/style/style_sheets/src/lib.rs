@@ -18,13 +18,13 @@ pub use style_invalidation as invalidation;
 pub use style_model::media_value_change;
 pub use style_model::{
     css_at_rule_id, css_markup, css_nesting_type, css_origin_clean, css_primitive_value,
-    css_property_name, css_property_names, css_property_value, css_property_value_set,
-    css_resource_fetch_restriction, css_selector, css_selector_list, css_syntax_component,
-    css_value, kleene_value, properties,
+    css_property_name, css_property_names, css_resource_fetch_restriction, css_selector,
+    css_selector_list, css_syntax_component, kleene_value, properties,
 };
 pub use style_parser::{
-    container_query, css_math_expression_node, css_numeric_literal_value, css_syntax_definition,
-    css_syntax_string_parser, production_css_value,
+    container_query, css_math_expression_node, css_numeric_literal_value, css_property_value,
+    css_property_value_set, css_syntax_definition, css_syntax_string_parser, css_value,
+    production_css_value,
 };
 
 pub mod active_style_sheets;

@@ -31,9 +31,7 @@ use foundation::AtomicString;
 use layout_style::style::computed_style_constants::{PseudoId, PseudoIdFlags};
 use std::collections::HashSet;
 use std::rc::Rc;
-use style_model::css_property_value_set::{
-    CSSPropertyValueSet, CSSPropertyValueSetBackend, CSSPropertyValueSetRuleHandle,
-};
+use style_parser::css_property_value_set::{CSSPropertyValueSet, CSSPropertyValueSetRuleHandle};
 
 // These three interfaces are the exact information MatchResult consumes from
 // the owning CSS/DOM objects. Keeping them here avoids making resolver depend
@@ -54,11 +52,7 @@ pub trait TreeScope {}
 // Property storage lives in style_model while this object-safe matching view
 // belongs to style_match. Keeping the adapter here preserves one-way package
 // dependencies and passes the same retained property objects without copies.
-impl<D: CSSPropertyValueSetBackend> MatchedPropertySet for CSSPropertyValueSet<D>
-where
-    Self: 'static,
-    CSSPropertyValueSetRuleHandle<D>: 'static,
-{
+impl MatchedPropertySet for CSSPropertyValueSet {
     fn AsAny(&self) -> &dyn std::any::Any {
         self
     }
@@ -77,18 +71,14 @@ where
         }
         other
             .AsAny()
-            .downcast_ref::<CSSPropertyValueSetRuleHandle<D>>()
+            .downcast_ref::<CSSPropertyValueSetRuleHandle>()
             .is_some_and(|other| {
                 other.WithPropertySet(|other| CSSPropertyValueSet::Equals(self, other))
             })
     }
 }
 
-impl<D: CSSPropertyValueSetBackend> MatchedPropertySet for CSSPropertyValueSetRuleHandle<D>
-where
-    Self: 'static,
-    CSSPropertyValueSet<D>: 'static,
-{
+impl MatchedPropertySet for CSSPropertyValueSetRuleHandle {
     fn AsAny(&self) -> &dyn std::any::Any {
         self
     }

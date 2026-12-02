@@ -10,7 +10,6 @@
 
 use crate::{
     css_property_value_set::{CSSPropertyValueSet, CSSPropertyValueSetRuleHandle},
-    production_css_value::ProductionCSSValueDispatch,
     production_style_sheet::{
         Backend, StyleRuleImport, LayerSegment, ProductionFontFaceRule, ProductionKeyframeRule,
         ProductionKeyframesRule, ProductionNestedDeclarationsRule, ProductionProjectionRule,
@@ -336,18 +335,18 @@ pub enum CSSInlineDeclarationMutation {
 
 pub struct ParsedInlineStyle {
     mode: crate::parser::css_parser_mode::CSSParserMode,
-    properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>,
+    properties: Rc<CSSPropertyValueSet>,
     declarations:
-        std::cell::OnceCell<Rc<Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>>>,
+        std::cell::OnceCell<Rc<Rc<CSSPropertyValueSetRuleHandle>>>,
 }
 
 impl ParsedInlineStyle {
-    pub fn Properties(&self) -> Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>> {
+    pub fn Properties(&self) -> Rc<CSSPropertyValueSet> {
         self.properties.clone()
     }
     pub fn Declarations(
         &self,
-    ) -> Rc<Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>> {
+    ) -> Rc<Rc<CSSPropertyValueSetRuleHandle>> {
         self.declarations
             .get_or_init(|| {
                 Rc::new(CSSPropertyValueSetRuleHandle::FromImmutable(
@@ -360,7 +359,7 @@ impl ParsedInlineStyle {
 
 pub fn RetainInlineProperties(
     style: &cssom::CSSInlineStyle,
-    properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>,
+    properties: Rc<CSSPropertyValueSet>,
     mode: crate::parser::css_parser_mode::CSSParserMode,
 ) -> Rc<ParsedInlineStyle> {
     let parsed = Rc::new(ParsedInlineStyle {
@@ -379,7 +378,7 @@ pub fn RetainInlineProperties(
 /// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15), reached from getAttribute,
 /// attribute iteration, serialization, cloning and [style] selector checks.
 fn RetainLazyInlineProperties(
-    properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>,
+    properties: Rc<CSSPropertyValueSet>,
     mode: crate::parser::css_parser_mode::CSSParserMode,
 ) -> cssom::CSSInlineStyle {
     let serialized = properties.clone();
@@ -858,7 +857,7 @@ fn SetInlineCSSPropertyInternal(
 pub fn SetInlineCSSPropertyValue(
     style: &cssom::CSSInlineStyle,
     id: foundation::CSSPropertyID,
-    value: Rc<crate::css_value::CSSValue<ProductionCSSValueDispatch>>,
+    value: Rc<crate::css_value::CSSValue>,
     standard_mode: bool,
 ) -> CSSInlineDeclarationMutation {
     let mode = InlineParserMode(standard_mode);
@@ -1104,7 +1103,7 @@ fn ProjectKeyframeRule(rule: &ProductionKeyframeRule) -> CSSKeyframeRule {
 /// individual values, rather than asking the unfinished shorthand serializer
 /// to reconstruct author source. The exact source remains in declaration_text.
 pub fn ProjectDeclarations(
-    properties: &CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>,
+    properties: &CSSPropertyValueSetRuleHandle,
 ) -> Vec<CSSDeclaration> {
     match properties {
         CSSPropertyValueSetRuleHandle::Immutable(set) => ProjectPropertySet(set),
@@ -1113,7 +1112,7 @@ pub fn ProjectDeclarations(
 }
 
 fn ProjectPropertySet(
-    properties: &CSSPropertyValueSet<ProductionCSSValueDispatch>,
+    properties: &CSSPropertyValueSet,
 ) -> Vec<CSSDeclaration> {
     properties
         .Properties()

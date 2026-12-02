@@ -23,8 +23,6 @@ pub mod css_parser_mode;
 pub mod css_primitive_value;
 pub mod css_property_name;
 pub mod css_property_names;
-pub mod css_property_value;
-pub mod css_property_value_set;
 pub mod css_reflection_direction;
 pub mod css_resolution_units;
 pub mod css_resource_fetch_restriction;
@@ -32,7 +30,6 @@ pub mod css_selector;
 pub mod css_selector_list;
 pub mod css_syntax_component;
 pub mod css_syntax_predicates;
-pub mod css_value;
 pub mod css_value_clamping_utils;
 pub mod css_value_keywords;
 pub mod device_posture_provider;
@@ -62,6 +59,5 @@ pub mod web_preferences;
 pub mod white_space;
 pub mod window_show_state;
 
-mod numeric_value_behaviors;
 
 pub mod computed_property_exposure;

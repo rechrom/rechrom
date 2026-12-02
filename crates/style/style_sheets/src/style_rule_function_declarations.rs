@@ -12,7 +12,7 @@
 #![allow(non_snake_case)]
 
 use crate::css_property_value_set::{
-    CSSPropertyValueSetBackend, CSSPropertyValueSetRuleHandle,
+    CSSPropertyValueSetRuleHandle,
     MutableCSSPropertyValueSet,
 };
 use crate::style_rule::RuleType;
@@ -20,13 +20,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 // cpp: style_rule_function_declarations.h:15-45
-pub struct StyleRuleFunctionDeclarations<D: CSSPropertyValueSetBackend> {
-    properties_: RefCell<Rc<CSSPropertyValueSetRuleHandle<D>>>,
+pub struct StyleRuleFunctionDeclarations {
+    properties_: RefCell<Rc<CSSPropertyValueSetRuleHandle>>,
 }
 
-impl<D: CSSPropertyValueSetBackend> StyleRuleFunctionDeclarations<D> {
+impl StyleRuleFunctionDeclarations {
     // cpp: style_rule_function_declarations.h:18-19
-    pub fn new(properties: Rc<CSSPropertyValueSetRuleHandle<D>>) -> Self {
+    pub fn new(properties: Rc<CSSPropertyValueSetRuleHandle>) -> Self {
         Self {
             properties_: RefCell::new(properties),
         }
@@ -37,12 +37,12 @@ impl<D: CSSPropertyValueSetBackend> StyleRuleFunctionDeclarations<D> {
     }
 
     // cpp: style_rule_function_declarations.h:24
-    pub fn Properties(&self) -> Rc<CSSPropertyValueSetRuleHandle<D>> {
+    pub fn Properties(&self) -> Rc<CSSPropertyValueSetRuleHandle> {
         self.properties_.borrow().clone()
     }
 
     // cpp: style_rule_function_declarations.h:26-31
-    pub fn MutableProperties(&self) -> Rc<RefCell<MutableCSSPropertyValueSet<D>>> {
+    pub fn MutableProperties(&self) -> Rc<RefCell<MutableCSSPropertyValueSet>> {
         let current = self.properties_.borrow().clone();
         if !current.IsMutable() {
             *self.properties_.borrow_mut() =
@@ -60,7 +60,7 @@ impl<D: CSSPropertyValueSetBackend> StyleRuleFunctionDeclarations<D> {
     }
 }
 
-impl<D: CSSPropertyValueSetBackend> Clone for StyleRuleFunctionDeclarations<D> {
+impl Clone for StyleRuleFunctionDeclarations {
     // cpp: style_rule_function_declarations.h:21-22. Unlike most rule copies,
     // this copy explicitly freezes mutable declarations.
     fn clone(&self) -> Self {

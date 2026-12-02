@@ -1,6 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! css_scoped_keyword_value.h:26-58 / .cc:12-33, document-root domain.
-use super::{ProductionCSSValueDispatch, Value};
+use super::Value;
 use crate::css_value::{CSSValuePayload, CSSValueSubclass, CSSValueTreeScope};
 use foundation::{CSSValueID, String, TreeScope};
 use std::rc::Rc;
@@ -43,7 +43,7 @@ impl CSSValueSubclass for CSSScopedKeywordValue {
             && self.value_id == other.value_id
     }
 }
-impl CSSValueTreeScope<ProductionCSSValueDispatch> for CSSScopedKeywordValue {
+impl CSSValueTreeScope for CSSScopedKeywordValue {
     fn PopulateWithTreeScope<'a>(&'a self, scope: Option<&'a ()>) -> &'a Value {
         assert!(
             scope.is_none(),

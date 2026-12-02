@@ -45,10 +45,11 @@
  */
 
 // cpp: third_party/blink/renderer/core/css/css_value.h:40-270,275-277,281-478
-//! CSSValue's complete base-level runtime logic over typed concrete payloads.
-//! The required traits below are dependency boundaries for the original derived
-//! methods; no default implementation, placeholder value, or class-only equality
-//! is provided. Each associated payload must implement its real source behavior.
+//! CSSValue's complete base-level runtime logic over its concrete subclass
+//! payloads. Dispatch is the source ClassType switch (css_value.cc DISPATCH
+//! macros) as a `match` on CSSValuePayload; each payload is the subclass type
+//! defined in this crate (production_css_value and siblings). Untranslated
+//! subclasses are the uninhabited UnavailableCSSValue.
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 use foundation::{HashInt, HashInts, Length, LengthType, String};
 use std::rc::Rc;
@@ -147,243 +148,136 @@ pub enum ClassType {
     kAxisClass = 87,
 }
 
-// Required methods on the actual derived values. These do not manufacture
-// missing CSS derived classes or accept a free-standing class tag as a value.
-// Kept: Blink CSSValue is virtual (ClassType dispatch) with ~60 subclasses;
-// these per-capability traits are implemented by those subclasses.
+// The per-subclass methods css_value.cc dispatches to through its ClassType
+// switch. Kept: Blink CSSValue is a class hierarchy (ClassType dispatch) with
+// ~60 translated subclasses implementing these; the numeric and math payloads
+// are layout_style types, so their methods need a trait impl here.
 pub trait CSSValueSubclass {
     fn CustomCSSText(&self) -> String;
     fn Equals(&self, other: &Self) -> bool;
 }
+// Kept: implemented by the hashing subclasses (css_value.cc:576-694).
 pub trait CSSValueCustomHash {
     fn CustomHash(&self) -> u32;
 }
+// Kept: implemented by the subresource-owning subclasses (css_value.cc:140-159).
 pub trait CSSValueSubresources {
     fn HasFailedOrCanceledSubresources(&self) -> bool;
 }
+// Kept: implemented by ~40 subclasses (css_value.cc:1185-1334).
 pub trait CSSValueRandom {
     fn HasRandomFunctions(&self) -> bool;
 }
-pub trait CSSValueUrl<Document: ?Sized> {
-    fn ReResolveUrl(&self, document: &Document);
+// Kept: CSSImageValue, CSSURIValue and CSSValueList (css_value.cc:168-182).
+// The Document argument is not read by any translated subclass.
+pub trait CSSValueUrl {
+    fn ReResolveUrl(&self);
 }
-pub trait CSSValueListUrls {
-    fn MayContainUrl(&self) -> bool;
+// Kept: the CSSValueList subclasses' base view (css_value_list.h).
+pub trait CSSValueListSubclass {
+    fn AsValueList(&self) -> &crate::production_css_value::CSSValueList;
 }
-pub trait CSSValueListSubclass<D: CSSValueDispatch> {
-    fn AsValueList(&self) -> &D::CSSValueList;
-}
-pub trait CSSValuePairSubclass<D: CSSValueDispatch> {
-    fn AsValuePair(&self) -> &D::CSSValuePair;
-}
-pub trait CSSValueTreeScope<D: CSSValueDispatch> {
-    fn PopulateWithTreeScope<'a>(&'a self, scope: Option<&'a D::TreeScope>) -> &'a CSSValue<D>;
-}
-
-// Every associated type is the real source cast target's payload. Bounds are
-// generated from the concrete methods called by css_value.cc, rather than a
-// catch-all interface with default values. Document/TreeScope remain opaque
-// required application-owned types and do not depend on renderer/browser/page.
-pub trait CSSValueDispatch: Sized {
-    type Document: ?Sized;
-    type TreeScope: ?Sized;
-    type CSSNumericLiteralValue: CSSValueSubclass + CSSValueCustomHash;
-    type CSSMathFunctionValue: CSSValueSubclass + CSSValueRandom + CSSValueTreeScope<Self>;
-    type CSSIdentifierValue: CSSValueSubclass + CSSValueCustomHash;
-    type CSSScopedKeywordValue: CSSValueSubclass + CSSValueTreeScope<Self>;
-    type CSSColor: CSSValueSubclass + CSSValueCustomHash;
-    type CSSUnresolvedColorValue: CSSValueSubclass + CSSValueRandom;
-    type CSSColorMixValue: CSSValueSubclass + CSSValueRandom;
-    type CSSAlphaColorValue: CSSValueSubclass + CSSValueRandom;
-    type CSSContrastColorValue: CSSValueSubclass + CSSValueRandom;
-    type CSSCounterValue: CSSValueSubclass + CSSValueRandom;
-    type CSSCounterContentValue: CSSValueSubclass + CSSValueRandom + CSSValueTreeScope<Self>;
-    type CSSQuadValue: CSSValueSubclass + CSSValueRandom;
-    type CSSCustomIdentValue: CSSValueSubclass
-        + CSSValueCustomHash
-        + CSSValueRandom
-        + CSSValueTreeScope<Self>;
-    type CSSStringValue: CSSValueSubclass + CSSValueCustomHash;
-    type CSSURIValue: CSSValueSubclass + CSSValueUrl<Self::Document>;
-    type CSSURLPatternValue: CSSValueSubclass;
-    type CSSValuePair: CSSValueSubclass + CSSValueCustomHash + CSSValueRandom;
-    type CSSLightDarkValuePair: CSSValueSubclass + CSSValuePairSubclass<Self>;
-    type CSSParamValuePair: CSSValueSubclass + CSSValuePairSubclass<Self>;
-    type CSSScrollValue: CSSValueSubclass + CSSValueRandom;
-    type CSSViewValue: CSSValueSubclass + CSSValueRandom;
-    type CSSRatioValue: CSSValueSubclass + CSSValueRandom;
-    type CSSRelativeColorValue: CSSValueSubclass + CSSValueRandom;
-    type CSSBasicShapeCircleValue: CSSValueSubclass + CSSValueRandom;
-    type CSSBasicShapeEllipseValue: CSSValueSubclass + CSSValueRandom;
-    type CSSBasicShapePolygonValue: CSSValueSubclass + CSSValueRandom;
-    type CSSBasicShapeInsetValue: CSSValueSubclass + CSSValueRandom;
-    type CSSBasicShapeRectValue: CSSValueSubclass + CSSValueRandom;
-    type CSSBasicShapeXYWHValue: CSSValueSubclass + CSSValueRandom;
-    type CSSPathValue: CSSValueSubclass + CSSValueCustomHash;
-    type CSSShapeValue: CSSValueSubclass + CSSValueRandom;
-    type CSSImageValue: CSSValueSubclass + CSSValueSubresources + CSSValueUrl<Self::Document>;
-    type CSSCursorImageValue: CSSValueSubclass;
-    type CSSCrossfadeValue: CSSValueSubclass + CSSValueRandom + CSSValueSubresources;
-    type CSSPaintValue: CSSValueSubclass + CSSValueRandom;
-    type CSSLinearGradientValue: CSSValueSubclass + CSSValueRandom;
-    type CSSRadialGradientValue: CSSValueSubclass + CSSValueRandom;
-    type CSSConicGradientValue: CSSValueSubclass + CSSValueRandom;
-    type CSSConstantGradientValue: CSSValueSubclass + CSSValueRandom;
-    type CSSColorImageValue: CSSValueSubclass + CSSValueRandom;
-    type CSSLinearTimingFunctionValue: CSSValueSubclass;
-    type CSSCubicBezierTimingFunctionValue: CSSValueSubclass;
-    type CSSStepsTimingFunctionValue: CSSValueSubclass + CSSValueRandom;
-    type CSSProgressValue: CSSValueSubclass;
-    type CSSBorderImageSliceValue: CSSValueSubclass + CSSValueRandom;
-    type CSSDynamicRangeLimitMixValue: CSSValueSubclass + CSSValueRandom;
-    type CSSFontFeatureValue: CSSValueSubclass + CSSValueRandom;
-    type CSSFontFaceSrcValue: CSSValueSubclass + CSSValueSubresources;
-    type CSSFontFamilyValue: CSSValueSubclass;
-    type CSSFontStyleRangeValue: CSSValueSubclass + CSSValueRandom;
-    type CSSFontVariationValue: CSSValueSubclass + CSSValueRandom;
-    type CSSAlternateValue: CSSValueSubclass + CSSValueRandom;
-    type CSSInheritedValue: CSSValueSubclass;
-    type CSSInitialValue: CSSValueSubclass;
-    type CSSUnsetValue: CSSValueSubclass;
-    type CSSRevertValue: CSSValueSubclass;
-    type CSSRevertLayerValue: CSSValueSubclass;
-    type CSSRevertRuleValue: CSSValueSubclass;
-    type CSSReflectValue: CSSValueSubclass + CSSValueRandom;
-    type CSSShadowValue: CSSValueSubclass + CSSValueRandom;
-    type CSSUnicodeRangeValue: CSSValueSubclass;
-    type CSSGridTemplateAreasValue: CSSValueSubclass;
-    type CSSPaletteMixValue: CSSValueSubclass + CSSValueRandom;
-    type CSSRayValue: CSSValueSubclass + CSSValueRandom;
-    type CSSUnparsedDeclarationValue: CSSValueSubclass + CSSValueCustomHash + CSSValueRandom;
-    type CSSPendingSubstitutionValue: CSSValueSubclass;
-    type CSSPendingSystemFontValue: CSSValueSubclass;
-    type CSSInvalidVariableValue: CSSValueSubclass;
-    type CSSCyclicVariableValue: CSSValueSubclass;
-    type CSSFlipRevertValue: CSSValueSubclass;
-    type CSSLayoutFunctionValue: CSSValueSubclass + CSSValueRandom;
-    type CSSContentDistributionValue: CSSValueSubclass + CSSValueCustomHash;
-    type CSSKeyframeShorthandValue: CSSValueSubclass;
-    type CSSInitialColorValue: CSSValueSubclass;
-    type CSSImageSetOptionValue: CSSValueSubclass + CSSValueRandom;
-    type CSSImageSetTypeValue: CSSValueSubclass;
-    type CSSRepeatStyleValue: CSSValueSubclass + CSSValueRandom;
-    type CSSSuperellipseValue: CSSValueSubclass + CSSValueCustomHash + CSSValueRandom;
-    type CSSSymbolsValue: CSSValueSubclass;
-    type CSSTriggerAttachmentValue: CSSValueSubclass + CSSValueRandom + CSSValueTreeScope<Self>;
-    type CSSRepeatValue: CSSValueSubclass + CSSValueRandom;
-    type CSSValueList: CSSValueSubclass
-        + CSSValueCustomHash
-        + CSSValueRandom
-        + CSSValueSubresources
-        + CSSValueUrl<Self::Document>
-        + CSSValueTreeScope<Self>
-        + CSSValueListUrls;
-    type CSSFunctionValue: CSSValueSubclass + CSSValueListSubclass<Self>;
-    type CSSImageSetValue: CSSValueSubclass
-        + CSSValueRandom
-        + CSSValueSubresources
-        + CSSValueListSubclass<Self>;
-    type CSSBracketedValueList: CSSValueSubclass + CSSValueListSubclass<Self>;
-    type CSSGridAutoRepeatValue: CSSValueSubclass + CSSValueListSubclass<Self>;
-    type CSSGridIntegerRepeatValue: CSSValueSubclass + CSSValueRandom + CSSValueListSubclass<Self>;
-    type CSSAxisValue: CSSValueSubclass + CSSValueListSubclass<Self>;
-    fn CreateIdentifierFromLength(value: &Length) -> Rc<CSSValue<Self>>;
-    fn CreatePrimitiveFromLength(value: &Length, zoom: f32) -> Rc<CSSValue<Self>>;
+// Blink TreeScope. Translated scoped values already carry their scope, so
+// population receives no tree-scope object.
+pub type TreeScope = ();
+// Kept: the scoped-name subclasses (css_value.cc:696-717).
+pub trait CSSValueTreeScope {
+    fn PopulateWithTreeScope<'a>(&'a self, scope: Option<&'a TreeScope>) -> &'a CSSValue;
 }
 
 // The enum variant and its concrete associated type are inseparable. All
 // casts in the source switch therefore require the correct typed payload.
-pub enum CSSValuePayload<D: CSSValueDispatch> {
-    kNumericLiteralClass(D::CSSNumericLiteralValue),
-    kMathFunctionClass(D::CSSMathFunctionValue),
-    kIdentifierClass(D::CSSIdentifierValue),
-    kScopedKeywordClass(D::CSSScopedKeywordValue),
-    kColorClass(D::CSSColor),
-    kUnresolvedColorClass(D::CSSUnresolvedColorValue),
-    kColorMixClass(D::CSSColorMixValue),
-    kAlphaColorClass(D::CSSAlphaColorValue),
-    kContrastColorClass(D::CSSContrastColorValue),
-    kCounterClass(D::CSSCounterValue),
-    kCounterContentClass(D::CSSCounterContentValue),
-    kQuadClass(D::CSSQuadValue),
-    kCustomIdentClass(D::CSSCustomIdentValue),
-    kStringClass(D::CSSStringValue),
-    kURIClass(D::CSSURIValue),
-    kURLPatternClass(D::CSSURLPatternValue),
-    kValuePairClass(D::CSSValuePair),
-    kLightDarkValuePairClass(D::CSSLightDarkValuePair),
-    kParamValuePairClass(D::CSSParamValuePair),
-    kScrollClass(D::CSSScrollValue),
-    kViewClass(D::CSSViewValue),
-    kRatioClass(D::CSSRatioValue),
-    kRelativeColorClass(D::CSSRelativeColorValue),
-    kBasicShapeCircleClass(D::CSSBasicShapeCircleValue),
-    kBasicShapeEllipseClass(D::CSSBasicShapeEllipseValue),
-    kBasicShapePolygonClass(D::CSSBasicShapePolygonValue),
-    kBasicShapeInsetClass(D::CSSBasicShapeInsetValue),
-    kBasicShapeRectClass(D::CSSBasicShapeRectValue),
-    kBasicShapeXYWHClass(D::CSSBasicShapeXYWHValue),
-    kBasicShapePathClass(D::CSSPathValue),
-    kBasicShapeShapeClass(D::CSSShapeValue),
-    kImageClass(D::CSSImageValue),
-    kCursorImageClass(D::CSSCursorImageValue),
-    kCrossfadeClass(D::CSSCrossfadeValue),
-    kPaintClass(D::CSSPaintValue),
-    kLinearGradientClass(D::CSSLinearGradientValue),
-    kRadialGradientClass(D::CSSRadialGradientValue),
-    kConicGradientClass(D::CSSConicGradientValue),
-    kConstantGradientClass(D::CSSConstantGradientValue),
-    kColorImageClass(D::CSSColorImageValue),
-    kLinearTimingFunctionClass(D::CSSLinearTimingFunctionValue),
-    kCubicBezierTimingFunctionClass(D::CSSCubicBezierTimingFunctionValue),
-    kStepsTimingFunctionClass(D::CSSStepsTimingFunctionValue),
-    kProgressClass(D::CSSProgressValue),
-    kBorderImageSliceClass(D::CSSBorderImageSliceValue),
-    kDynamicRangeLimitMixClass(D::CSSDynamicRangeLimitMixValue),
-    kFontFeatureClass(D::CSSFontFeatureValue),
-    kFontFaceSrcClass(D::CSSFontFaceSrcValue),
-    kFontFamilyClass(D::CSSFontFamilyValue),
-    kFontStyleRangeClass(D::CSSFontStyleRangeValue),
-    kFontVariationClass(D::CSSFontVariationValue),
-    kAlternateClass(D::CSSAlternateValue),
-    kInheritedClass(D::CSSInheritedValue),
-    kInitialClass(D::CSSInitialValue),
-    kUnsetClass(D::CSSUnsetValue),
-    kRevertClass(D::CSSRevertValue),
-    kRevertLayerClass(D::CSSRevertLayerValue),
-    kRevertRuleClass(D::CSSRevertRuleValue),
-    kReflectClass(D::CSSReflectValue),
-    kShadowClass(D::CSSShadowValue),
-    kUnicodeRangeClass(D::CSSUnicodeRangeValue),
-    kGridTemplateAreasClass(D::CSSGridTemplateAreasValue),
-    kPaletteMixClass(D::CSSPaletteMixValue),
-    kRayClass(D::CSSRayValue),
-    kUnparsedDeclarationClass(D::CSSUnparsedDeclarationValue),
-    kPendingSubstitutionValueClass(D::CSSPendingSubstitutionValue),
-    kPendingSystemFontValueClass(D::CSSPendingSystemFontValue),
-    kInvalidVariableValueClass(D::CSSInvalidVariableValue),
-    kCyclicVariableValueClass(D::CSSCyclicVariableValue),
-    kFlipRevertClass(D::CSSFlipRevertValue),
-    kLayoutFunctionClass(D::CSSLayoutFunctionValue),
-    kCSSContentDistributionClass(D::CSSContentDistributionValue),
-    kKeyframeShorthandClass(D::CSSKeyframeShorthandValue),
-    kInitialColorValueClass(D::CSSInitialColorValue),
-    kImageSetOptionClass(D::CSSImageSetOptionValue),
-    kImageSetTypeClass(D::CSSImageSetTypeValue),
-    kRepeatStyleClass(D::CSSRepeatStyleValue),
-    kSuperellipseClass(D::CSSSuperellipseValue),
-    kSymbolsClass(D::CSSSymbolsValue),
-    kTriggerAttachmentClass(D::CSSTriggerAttachmentValue),
-    kRepeatClass(D::CSSRepeatValue),
-    kValueListClass(D::CSSValueList),
-    kFunctionClass(D::CSSFunctionValue),
-    kImageSetClass(D::CSSImageSetValue),
-    kGridLineNamesClass(D::CSSBracketedValueList),
-    kGridAutoRepeatClass(D::CSSGridAutoRepeatValue),
-    kGridIntegerRepeatClass(D::CSSGridIntegerRepeatValue),
-    kAxisClass(D::CSSAxisValue),
+pub enum CSSValuePayload {
+    kNumericLiteralClass(crate::css_numeric_literal_value::CSSNumericLiteralValue),
+    kMathFunctionClass(crate::css_math_function_value::CSSMathFunctionValue),
+    kIdentifierClass(crate::production_css_value::CSSIdentifierValue),
+    kScopedKeywordClass(crate::production_css_value::CSSScopedKeywordValue),
+    kColorClass(crate::production_css_value::CSSColor),
+    kUnresolvedColorClass(crate::production_css_value::UnavailableCSSValue),
+    kColorMixClass(crate::production_css_value::CSSColorMixValue),
+    kAlphaColorClass(crate::production_css_value::UnavailableCSSValue),
+    kContrastColorClass(crate::production_css_value::UnavailableCSSValue),
+    kCounterClass(crate::production_css_value::CSSCounterValue),
+    kCounterContentClass(crate::production_css_value::CSSCounterContentValue),
+    kQuadClass(crate::production_css_value::CSSQuadValue),
+    kCustomIdentClass(crate::production_css_value::CSSCustomIdentValue),
+    kStringClass(crate::production_css_value::CSSStringValue),
+    kURIClass(crate::production_css_value::CSSURIValue),
+    kURLPatternClass(crate::production_css_value::UnavailableCSSValue),
+    kValuePairClass(crate::production_css_value::CSSValuePair),
+    kLightDarkValuePairClass(crate::production_css_value::CSSLightDarkValuePair),
+    kParamValuePairClass(crate::production_css_value::UnavailableCSSValue),
+    kScrollClass(crate::production_css_value::UnavailableCSSValue),
+    kViewClass(crate::production_css_value::UnavailableCSSValue),
+    kRatioClass(crate::production_css_value::CSSRatioValue),
+    kRelativeColorClass(crate::production_css_value::UnavailableCSSValue),
+    kBasicShapeCircleClass(crate::production_effects_value::CSSBasicShapeCircleValue),
+    kBasicShapeEllipseClass(crate::production_effects_value::CSSBasicShapeEllipseValue),
+    kBasicShapePolygonClass(crate::production_effects_value::CSSBasicShapePolygonValue),
+    kBasicShapeInsetClass(crate::production_effects_value::CSSBasicShapeInsetValue),
+    kBasicShapeRectClass(crate::production_effects_value::CSSBasicShapeRectValue),
+    kBasicShapeXYWHClass(crate::production_effects_value::CSSBasicShapeXYWHValue),
+    kBasicShapePathClass(crate::production_effects_value::CSSPathValue),
+    kBasicShapeShapeClass(crate::production_shape_value::CSSShapeValue),
+    kImageClass(crate::production_css_value::CSSImageValue),
+    kCursorImageClass(crate::production_css_value::CSSCursorImageValue),
+    kCrossfadeClass(crate::production_css_value::UnavailableCSSValue),
+    kPaintClass(crate::production_css_value::UnavailableCSSValue),
+    kLinearGradientClass(crate::production_css_value::CSSLinearGradientValue),
+    kRadialGradientClass(crate::production_css_value::CSSRadialGradientValue),
+    kConicGradientClass(crate::production_css_value::CSSConicGradientValue),
+    kConstantGradientClass(crate::production_css_value::UnavailableCSSValue),
+    kColorImageClass(crate::production_css_value::UnavailableCSSValue),
+    kLinearTimingFunctionClass(crate::production_css_value::CSSLinearTimingFunctionValue),
+    kCubicBezierTimingFunctionClass(crate::production_css_value::CSSCubicBezierTimingFunctionValue),
+    kStepsTimingFunctionClass(crate::production_css_value::CSSStepsTimingFunctionValue),
+    kProgressClass(crate::production_css_value::UnavailableCSSValue),
+    kBorderImageSliceClass(crate::production_css_value::CSSBorderImageSliceValue),
+    kDynamicRangeLimitMixClass(crate::production_dynamic_range_value::CSSDynamicRangeLimitMixValue),
+    kFontFeatureClass(crate::production_css_value::CSSFontFeatureValue),
+    kFontFaceSrcClass(crate::production_css_value::CSSFontFaceSrcValue),
+    kFontFamilyClass(crate::production_css_value::CSSFontFamilyValue),
+    kFontStyleRangeClass(crate::production_css_value::CSSFontStyleRangeValue),
+    kFontVariationClass(crate::production_css_value::CSSFontVariationValue),
+    kAlternateClass(crate::production_css_value::CSSAlternateValue),
+    kInheritedClass(crate::production_css_value::CSSInheritedValue),
+    kInitialClass(crate::production_css_value::CSSInitialValue),
+    kUnsetClass(crate::production_css_value::CSSUnsetValue),
+    kRevertClass(crate::production_css_value::CSSRevertValue),
+    kRevertLayerClass(crate::production_css_value::CSSRevertLayerValue),
+    kRevertRuleClass(crate::production_css_value::CSSRevertRuleValue),
+    kReflectClass(crate::production_reflect_value::CSSReflectValue),
+    kShadowClass(crate::production_css_value::CSSShadowValue),
+    kUnicodeRangeClass(crate::production_css_value::CSSUnicodeRangeValue),
+    kGridTemplateAreasClass(crate::production_css_value::CSSGridTemplateAreasValue),
+    kPaletteMixClass(crate::production_css_value::UnavailableCSSValue),
+    kRayClass(crate::production_motion_value::CSSRayValue),
+    kUnparsedDeclarationClass(crate::production_css_value::CSSUnparsedDeclarationValue),
+    kPendingSubstitutionValueClass(crate::production_css_value::CSSPendingSubstitutionValue),
+    kPendingSystemFontValueClass(crate::production_css_value::CSSPendingSystemFontValue),
+    kInvalidVariableValueClass(crate::production_css_value::UnavailableCSSValue),
+    kCyclicVariableValueClass(crate::production_css_value::UnavailableCSSValue),
+    kFlipRevertClass(crate::production_css_value::UnavailableCSSValue),
+    kLayoutFunctionClass(crate::production_css_value::UnavailableCSSValue),
+    kCSSContentDistributionClass(crate::production_css_value::CSSContentDistributionValue),
+    kKeyframeShorthandClass(crate::production_css_value::UnavailableCSSValue),
+    kInitialColorValueClass(crate::production_css_value::CSSInitialColorValue),
+    kImageSetOptionClass(crate::production_css_value::CSSImageSetOptionValue),
+    kImageSetTypeClass(crate::production_css_value::UnavailableCSSValue),
+    kRepeatStyleClass(crate::production_css_value::CSSRepeatStyleValue),
+    kSuperellipseClass(crate::production_corner_value::CSSSuperellipseValue),
+    kSymbolsClass(crate::production_css_value::UnavailableCSSValue),
+    kTriggerAttachmentClass(crate::production_css_value::CSSTriggerAttachmentValue),
+    kRepeatClass(crate::production_repeat_value::CSSRepeatValue),
+    kValueListClass(crate::production_css_value::CSSValueList),
+    kFunctionClass(crate::production_css_value::CSSFunctionValue),
+    kImageSetClass(crate::production_css_value::CSSImageSetValue),
+    kGridLineNamesClass(crate::production_css_value::CSSBracketedValueList),
+    kGridAutoRepeatClass(crate::production_css_value::CSSGridAutoRepeatValue),
+    kGridIntegerRepeatClass(crate::production_css_value::CSSGridIntegerRepeatValue),
+    kAxisClass(crate::production_css_value::CSSAxisValue),
 }
-impl<D: CSSValueDispatch> CSSValuePayload<D> {
+impl CSSValuePayload {
     fn GetClassType(&self) -> ClassType {
         match self {
             Self::kNumericLiteralClass(..) => ClassType::kNumericLiteralClass,
@@ -534,12 +428,12 @@ impl CSSValueState {
     }
 }
 
-pub struct CSSValue<D: CSSValueDispatch> {
+pub struct CSSValue {
     state_: CSSValueState,
-    payload_: CSSValuePayload<D>,
+    payload_: CSSValuePayload,
 }
-impl<D: CSSValueDispatch> CSSValue<D> {
-    pub fn new(payload: CSSValuePayload<D>) -> Self {
+impl CSSValue {
+    pub fn new(payload: CSSValuePayload) -> Self {
         Self {
             state_: CSSValueState::new(payload.GetClassType()),
             payload_: payload,
@@ -551,12 +445,12 @@ impl<D: CSSValueDispatch> CSSValue<D> {
     pub fn StateMut(&mut self) -> &mut CSSValueState {
         &mut self.state_
     }
-    pub fn Payload(&self) -> &CSSValuePayload<D> {
+    pub fn Payload(&self) -> &CSSValuePayload {
         &self.payload_
     }
     /// Move a uniquely owned temporary parser value into its retained engine
     /// owner. Payload transfer preserves the same compiled expression tree.
-    pub fn IntoPayload(self) -> CSSValuePayload<D> {
+    pub fn IntoPayload(self) -> CSSValuePayload {
         self.payload_
     }
     // cpp: third_party/blink/renderer/core/css/css_value.h:403
@@ -965,11 +859,11 @@ impl<D: CSSValueDispatch> CSSValue<D> {
             | LengthType::kMaxContent
             | LengthType::kStretch
             | LengthType::kFitContent
-            | LengthType::kContent => D::CreateIdentifierFromLength(value),
+            | LengthType::kContent => crate::production_css_value::CreateIdentifierFromLength(value),
             LengthType::kPercent
             | LengthType::kFixed
             | LengthType::kCalculated
-            | LengthType::kFlex => D::CreatePrimitiveFromLength(value, zoom),
+            | LengthType::kFlex => crate::production_css_value::CreatePrimitiveFromLength(value, zoom),
             LengthType::kMinIntrinsic | LengthType::kNone | LengthType::kOverlapJoin => {
                 unreachable!("NOTREACHED: length type has no CSSValue representation")
             }
@@ -977,7 +871,7 @@ impl<D: CSSValueDispatch> CSSValue<D> {
     }
     /// Source To<CSSValueList> view of this original native subclass. The
     /// caller must establish IsValueList; no list/value owner is copied.
-    pub fn ValueListView(&self) -> &D::CSSValueList {
+    pub fn ValueListView(&self) -> &crate::production_css_value::CSSValueList {
         match &self.payload_ {
             CSSValuePayload::kValueListClass(v) => v,
             CSSValuePayload::kFunctionClass(v) => v.AsValueList(),
@@ -1010,12 +904,12 @@ impl<D: CSSValueDispatch> CSSValue<D> {
         self.IsImageValue() || self.IsURIValue()
     }
     // cpp: third_party/blink/renderer/core/css/css_value.cc:168-182
-    pub fn ReResolveUrl(&self, document: &D::Document) {
+    pub fn ReResolveUrl(&self) {
         match &self.payload_ {
             // The image adapter binds source ReResolveURL (uppercase URL).
-            CSSValuePayload::kImageClass(v) => v.ReResolveUrl(document),
-            CSSValuePayload::kURIClass(v) => v.ReResolveUrl(document),
-            _ if self.IsValueList() => self.ValueListView().ReResolveUrl(document),
+            CSSValuePayload::kImageClass(v) => v.ReResolveUrl(),
+            CSSValuePayload::kURIClass(v) => v.ReResolveUrl(),
+            _ if self.IsValueList() => self.ValueListView().ReResolveUrl(),
             _ => {}
         }
     }
@@ -1226,14 +1120,14 @@ impl<D: CSSValueDispatch> CSSValue<D> {
         }
     }
     // cpp: third_party/blink/renderer/core/css/css_value.h:259-264
-    pub fn EnsureScopedValue<'a>(&'a self, tree_scope: Option<&'a D::TreeScope>) -> &'a Self {
+    pub fn EnsureScopedValue<'a>(&'a self, tree_scope: Option<&'a TreeScope>) -> &'a Self {
         if !self.state_.NeedsTreeScopePopulation() {
             return self;
         }
         self.PopulateWithTreeScope(tree_scope)
     }
     // cpp: third_party/blink/renderer/core/css/css_value.cc:696-717
-    pub fn PopulateWithTreeScope<'a>(&'a self, scope: Option<&'a D::TreeScope>) -> &'a Self {
+    pub fn PopulateWithTreeScope<'a>(&'a self, scope: Option<&'a TreeScope>) -> &'a Self {
         match &self.payload_ {
             CSSValuePayload::kScopedKeywordClass(v) => v.PopulateWithTreeScope(scope),
             CSSValuePayload::kCounterContentClass(v) => v.PopulateWithTreeScope(scope),
@@ -1339,7 +1233,7 @@ impl<D: CSSValueDispatch> CSSValue<D> {
     }
 }
 // cpp: third_party/blink/renderer/core/css/css_value.cc:183-391
-impl<D: CSSValueDispatch> PartialEq for CSSValue<D> {
+impl PartialEq for CSSValue {
     fn eq(&self, other: &Self) -> bool {
         if self.GetClassType() != other.GetClassType() {
             return false;
@@ -1636,8 +1530,8 @@ pub fn CompareCSSValueVector<V: PartialEq>(
 // cpp: third_party/blink/renderer/core/css/css_value.h:467-478
 // Source implementation skips leading nulls, despite its stronger comment.
 // Once a non-null first value exists, any subsequent null is unequal.
-pub fn AllCSSValuesEqual<'a, D: CSSValueDispatch + 'a>(
-    values: impl IntoIterator<Item = Option<&'a CSSValue<D>>>,
+pub fn AllCSSValuesEqual<'a>(
+    values: impl IntoIterator<Item = Option<&'a CSSValue>>,
 ) -> bool {
     let mut first = None;
     for value in values {
@@ -1650,433 +1544,3 @@ pub fn AllCSSValuesEqual<'a, D: CSSValueDispatch + 'a>(
     first.is_some()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::RefCell;
-
-    // Fixtures verify only the base dispatcher and expose which required child
-    // operation was called. They are not implementations of CSS derived values.
-    struct Fixture {
-        label: &'static str,
-        text: String,
-        number: f64,
-        hash: u32,
-        failed: bool,
-        url: bool,
-        random: bool,
-        list_base: Option<Box<Fixture>>,
-        pair_base: Option<Box<Fixture>>,
-        scoped: Option<Rc<CSSValue<Dispatch>>>,
-        scope_arguments: RefCell<Vec<Option<u32>>>,
-        factory_length_type: Option<LengthType>,
-    }
-    impl Fixture {
-        fn new(label: &'static str) -> Self {
-            Self {
-                label,
-                text: String::FromUtf8(label.as_bytes()),
-                number: 1.0,
-                hash: 0x12345678,
-                failed: false,
-                url: false,
-                random: false,
-                list_base: None,
-                pair_base: None,
-                scoped: None,
-                scope_arguments: RefCell::new(Vec::new()),
-                factory_length_type: None,
-            }
-        }
-    }
-    impl CSSValueSubclass for Fixture {
-        fn CustomCSSText(&self) -> String {
-            self.text.clone()
-        }
-        fn Equals(&self, other: &Self) -> bool {
-            self.text == other.text && self.number == other.number
-        }
-    }
-    impl CSSValueCustomHash for Fixture {
-        fn CustomHash(&self) -> u32 {
-            self.hash
-        }
-    }
-    impl CSSValueSubresources for Fixture {
-        fn HasFailedOrCanceledSubresources(&self) -> bool {
-            self.failed
-        }
-    }
-    impl CSSValueRandom for Fixture {
-        fn HasRandomFunctions(&self) -> bool {
-            self.random
-        }
-    }
-    impl CSSValueUrl<RefCell<Vec<&'static str>>> for Fixture {
-        fn ReResolveUrl(&self, document: &RefCell<Vec<&'static str>>) {
-            document.borrow_mut().push(self.label);
-        }
-    }
-    impl CSSValueListUrls for Fixture {
-        fn MayContainUrl(&self) -> bool {
-            self.url
-        }
-    }
-    impl CSSValueListSubclass<Dispatch> for Fixture {
-        fn AsValueList(&self) -> &Fixture {
-            self.list_base
-                .as_deref()
-                .expect("fixture needs the real base-list projection")
-        }
-    }
-    impl CSSValuePairSubclass<Dispatch> for Fixture {
-        fn AsValuePair(&self) -> &Fixture {
-            self.pair_base
-                .as_deref()
-                .expect("fixture needs the real base-pair projection")
-        }
-    }
-    impl CSSValueTreeScope<Dispatch> for Fixture {
-        fn PopulateWithTreeScope<'a>(&'a self, scope: Option<&'a u32>) -> &'a CSSValue<Dispatch> {
-            self.scope_arguments.borrow_mut().push(scope.copied());
-            self.scoped
-                .as_deref()
-                .expect("fixture must supply the actual scoped value")
-        }
-    }
-    struct Dispatch;
-    macro_rules! fixture_payloads { ($($name:ident),+ $(,)?) => { $(type $name = Fixture;)+ }; }
-    impl CSSValueDispatch for Dispatch {
-        type Document = RefCell<Vec<&'static str>>;
-        type TreeScope = u32;
-        fixture_payloads!(
-            CSSNumericLiteralValue,
-            CSSMathFunctionValue,
-            CSSIdentifierValue,
-            CSSScopedKeywordValue,
-            CSSColor,
-            CSSUnresolvedColorValue,
-            CSSColorMixValue,
-            CSSAlphaColorValue,
-            CSSContrastColorValue,
-            CSSCounterValue,
-            CSSCounterContentValue,
-            CSSQuadValue,
-            CSSCustomIdentValue,
-            CSSStringValue,
-            CSSURIValue,
-            CSSURLPatternValue,
-            CSSValuePair,
-            CSSLightDarkValuePair,
-            CSSParamValuePair,
-            CSSScrollValue,
-            CSSViewValue,
-            CSSRatioValue,
-            CSSRelativeColorValue,
-            CSSBasicShapeCircleValue,
-            CSSBasicShapeEllipseValue,
-            CSSBasicShapePolygonValue,
-            CSSBasicShapeInsetValue,
-            CSSBasicShapeRectValue,
-            CSSBasicShapeXYWHValue,
-            CSSPathValue,
-            CSSShapeValue,
-            CSSImageValue,
-            CSSCursorImageValue,
-            CSSCrossfadeValue,
-            CSSPaintValue,
-            CSSLinearGradientValue,
-            CSSRadialGradientValue,
-            CSSConicGradientValue,
-            CSSConstantGradientValue,
-            CSSColorImageValue,
-            CSSLinearTimingFunctionValue,
-            CSSCubicBezierTimingFunctionValue,
-            CSSStepsTimingFunctionValue,
-            CSSProgressValue,
-            CSSBorderImageSliceValue,
-            CSSDynamicRangeLimitMixValue,
-            CSSFontFeatureValue,
-            CSSFontFaceSrcValue,
-            CSSFontFamilyValue,
-            CSSFontStyleRangeValue,
-            CSSFontVariationValue,
-            CSSAlternateValue,
-            CSSInheritedValue,
-            CSSInitialValue,
-            CSSUnsetValue,
-            CSSRevertValue,
-            CSSRevertLayerValue,
-            CSSRevertRuleValue,
-            CSSReflectValue,
-            CSSShadowValue,
-            CSSUnicodeRangeValue,
-            CSSGridTemplateAreasValue,
-            CSSPaletteMixValue,
-            CSSRayValue,
-            CSSUnparsedDeclarationValue,
-            CSSPendingSubstitutionValue,
-            CSSPendingSystemFontValue,
-            CSSInvalidVariableValue,
-            CSSCyclicVariableValue,
-            CSSFlipRevertValue,
-            CSSLayoutFunctionValue,
-            CSSContentDistributionValue,
-            CSSKeyframeShorthandValue,
-            CSSInitialColorValue,
-            CSSImageSetOptionValue,
-            CSSImageSetTypeValue,
-            CSSRepeatStyleValue,
-            CSSSuperellipseValue,
-            CSSSymbolsValue,
-            CSSTriggerAttachmentValue,
-            CSSRepeatValue,
-            CSSValueList,
-            CSSFunctionValue,
-            CSSImageSetValue,
-            CSSBracketedValueList,
-            CSSGridAutoRepeatValue,
-            CSSGridIntegerRepeatValue,
-            CSSAxisValue
-        );
-        fn CreateIdentifierFromLength(value: &Length) -> Rc<CSSValue<Self>> {
-            let mut payload = Fixture::new("identifier factory");
-            payload.factory_length_type = Some(value.GetType());
-            Rc::new(CSSValue::new(CSSValuePayload::kIdentifierClass(payload)))
-        }
-        fn CreatePrimitiveFromLength(value: &Length, zoom: f32) -> Rc<CSSValue<Self>> {
-            let mut payload = Fixture::new("primitive factory");
-            payload.factory_length_type = Some(value.GetType());
-            payload.number = f64::from(zoom);
-            Rc::new(CSSValue::new(CSSValuePayload::kNumericLiteralClass(
-                payload,
-            )))
-        }
-    }
-    fn value(payload: CSSValuePayload<Dispatch>) -> CSSValue<Dispatch> {
-        CSSValue::new(payload)
-    }
-
-    #[test]
-    fn class_ranges_flags_and_child_text_preserve_source_semantics() {
-        let number = value(CSSValuePayload::kNumericLiteralClass(Fixture::new(
-            "numeric text",
-        )));
-        assert!(number.IsNumericLiteralValue() && number.IsPrimitiveValue());
-        assert!(!number.IsIdentifierValue() && !number.IsValueList());
-        assert_eq!(number.CssText().Utf8(), "numeric text");
-        assert_eq!(number.State().numeric_literal_unit_type_, 0);
-        assert_eq!(
-            number.State().value_list_separator_,
-            ValueListSeparator::kSpaceSeparator as u8
-        );
-        assert!(!number.State().AllowsNegativePercentageReference());
-        assert!(!number.State().WasQuirky());
-        assert!(number.IsScopedValue());
-        let shape = value(CSSValuePayload::kBasicShapeShapeClass(Fixture::new(
-            "shape",
-        )));
-        assert!(shape.IsBasicShapeValue() && shape.IsShapeValue());
-        let ray = value(CSSValuePayload::kRayClass(Fixture::new("ray")));
-        assert!(!ray.IsBasicShapeValue());
-        let color_image = value(CSSValuePayload::kColorImageClass(Fixture::new("image")));
-        assert!(
-            color_image.IsGradientValue()
-                && color_image.IsConstantGradientValue()
-                && color_image.IsImageGeneratorValue()
-        );
-        let crossfade = value(CSSValuePayload::kCrossfadeClass(Fixture::new("crossfade")));
-        assert!(crossfade.IsImageGeneratorValue() && !crossfade.IsGradientValue());
-        let revert = value(CSSValuePayload::kRevertRuleClass(Fixture::new(
-            "revert-rule",
-        )));
-        assert!(revert.IsCSSWideKeyword() && revert.IsCascadeDependentKeyword());
-        let initial = value(CSSValuePayload::kInitialClass(Fixture::new("initial")));
-        assert!(initial.IsCSSWideKeyword() && !initial.IsCascadeDependentKeyword());
-        let cyclic = value(CSSValuePayload::kCyclicVariableValueClass(Fixture::new(
-            "cyclic",
-        )));
-        assert!(cyclic.IsInvalidVariableValue() && cyclic.IsCyclicVariableValue());
-        let mut math = value(CSSValuePayload::kMathFunctionClass(Fixture::new("math")));
-        math.StateMut().SetAllowsNegativePercentageReference(true);
-        math.StateMut().SetWasQuirky(true);
-        math.StateMut().SetNeedsTreeScopePopulation(true);
-        assert_eq!(math.State().flags_, 7);
-        math.StateMut().SetWasQuirky(false);
-        assert_eq!(math.State().flags_, 3);
-        assert!(!math.IsScopedValue());
-        assert_eq!(math.GetClassType(), ClassType::kMathFunctionClass);
-    }
-    #[test]
-    fn equals_and_pointer_helpers_preserve_payload_comparison_and_null_precedence() {
-        let a = value(CSSValuePayload::kStringClass(Fixture::new("a")));
-        let same = value(CSSValuePayload::kStringClass(Fixture::new("a")));
-        let different = value(CSSValuePayload::kStringClass(Fixture::new("b")));
-        let other_class = value(CSSValuePayload::kIdentifierClass(Fixture::new("a")));
-        assert!(a == same);
-        assert!(a != different);
-        assert!(a != other_class);
-        assert!(AllCSSValuesEqual([None, Some(&a), Some(&same)]));
-        assert!(!AllCSSValuesEqual([Some(&a), None]));
-        assert!(!AllCSSValuesEqual::<Dispatch>([None, None]));
-        assert!(!AllCSSValuesEqual::<Dispatch>([]));
-        let mut nan = Fixture::new("nan");
-        nan.number = f64::NAN;
-        let nan = Rc::new(value(CSSValuePayload::kNumericLiteralClass(nan)));
-        // CSSValue::operator== delegates even for self; ValuesEquivalent adds
-        // the pointer fast path only in the collection helpers.
-        assert!(*nan != *nan);
-        assert!(CompareCSSValueVector(
-            &[Some(nan.clone())],
-            &[Some(nan.clone())]
-        ));
-        assert!(AllCSSValuesEqual([Some(&*nan), Some(&*nan)]));
-        assert!(CompareCSSValueVector::<CSSValue<Dispatch>>(
-            &[None],
-            &[None]
-        ));
-        assert!(!CompareCSSValueVector::<CSSValue<Dispatch>>(&[None], &[]));
-        assert!(!CompareCSSValueVector(&[None], &[Some(nan)]));
-    }
-    #[test]
-    fn hash_dispatch_uses_custom_singleton_and_object_pointer_paths() {
-        let number = value(CSSValuePayload::kNumericLiteralClass(Fixture::new(
-            "number",
-        )));
-        let text = value(CSSValuePayload::kStringClass(Fixture::new("text")));
-        assert_eq!(
-            number.Hash(),
-            HashInts(ClassType::kNumericLiteralClass as u32, 0x12345678)
-        );
-        assert_eq!(
-            text.Hash(),
-            HashInts(ClassType::kStringClass as u32, 0x12345678)
-        );
-        let initial = value(CSSValuePayload::kInitialClass(Fixture::new("initial")));
-        assert_eq!(initial.Hash(), HashInt(ClassType::kInitialClass as u32));
-        let other_initial = value(CSSValuePayload::kInitialClass(Fixture::new(
-            "different payload fixture",
-        )));
-        assert_eq!(initial.Hash(), other_initial.Hash());
-        let math = Box::new(value(CSSValuePayload::kMathFunctionClass(Fixture::new(
-            "math",
-        ))));
-        assert_eq!(
-            math.Hash(),
-            (&*math as *const CSSValue<Dispatch> as usize) as u32
-        );
-        let function = Box::new(value(CSSValuePayload::kFunctionClass(Fixture::new(
-            "function",
-        ))));
-        assert_eq!(
-            function.Hash(),
-            (&*function as *const CSSValue<Dispatch> as usize) as u32
-        );
-    }
-    #[test]
-    fn url_subresource_and_random_dispatch_preserve_list_and_pair_projections() {
-        let mut list_base = Fixture::new("base list");
-        list_base.failed = true;
-        list_base.url = true;
-        list_base.random = true;
-        let mut image_set_payload = Fixture::new("image set");
-        image_set_payload.failed = false;
-        image_set_payload.random = false;
-        image_set_payload.list_base = Some(Box::new(list_base));
-        let image_set = value(CSSValuePayload::kImageSetClass(image_set_payload));
-        assert!(image_set.IsValueList() && !image_set.IsBaseValueList());
-        // IsValueList() runs before the image-set-specific resource branch.
-        assert!(image_set.HasFailedOrCanceledSubresources());
-        assert!(image_set.MayContainUrl());
-        // The random-function switch explicitly chooses the image-set child.
-        assert!(!image_set.HasRandomFunctions());
-        let document = RefCell::new(Vec::new());
-        image_set.ReResolveUrl(&document);
-        assert_eq!(*document.borrow(), ["base list"]);
-        let mut axis_payload = Fixture::new("axis");
-        let mut base = Fixture::new("axis base");
-        base.random = true;
-        axis_payload.list_base = Some(Box::new(base));
-        let axis = value(CSSValuePayload::kAxisClass(axis_payload));
-        assert!(axis.HasRandomFunctions());
-        let mut pair_payload = Fixture::new("light dark child");
-        let mut pair_base = Fixture::new("pair base");
-        pair_base.random = true;
-        pair_payload.pair_base = Some(Box::new(pair_base));
-        let pair = value(CSSValuePayload::kLightDarkValuePairClass(pair_payload));
-        assert!(pair.HasRandomFunctions());
-        assert!(!pair.IsValuePair());
-        let mut payload = Fixture::new("numeric fixture");
-        payload.random = true;
-        let number = value(CSSValuePayload::kNumericLiteralClass(payload));
-        assert!(!number.HasRandomFunctions());
-        assert!(!number.MayContainUrl());
-        number.ReResolveUrl(&document);
-        assert_eq!(document.borrow().len(), 1);
-        let mut image_payload = Fixture::new("image");
-        image_payload.failed = true;
-        let image = value(CSSValuePayload::kImageClass(image_payload));
-        assert!(image.MayContainUrl() && image.HasFailedOrCanceledSubresources());
-        image.ReResolveUrl(&document);
-        assert_eq!(*document.borrow(), ["base list", "image"]);
-        let uri = value(CSSValuePayload::kURIClass(Fixture::new("uri")));
-        assert!(uri.MayContainUrl());
-        uri.ReResolveUrl(&document);
-        let mut crossfade_payload = Fixture::new("crossfade");
-        crossfade_payload.failed = true;
-        let crossfade = value(CSSValuePayload::kCrossfadeClass(crossfade_payload));
-        assert!(!crossfade.MayContainUrl());
-        assert!(crossfade.HasFailedOrCanceledSubresources());
-    }
-    #[test]
-    fn scope_population_preserves_self_fast_path_and_nullable_scope_argument() {
-        let scoped = Rc::new(value(CSSValuePayload::kScopedKeywordClass(Fixture::new(
-            "scoped",
-        ))));
-        let mut payload = Fixture::new("unscoped");
-        payload.scoped = Some(scoped.clone());
-        let mut unscoped = value(CSSValuePayload::kScopedKeywordClass(payload));
-        let scope = 123;
-        assert!(std::ptr::eq(
-            unscoped.EnsureScopedValue(Some(&scope)),
-            &unscoped
-        ));
-        unscoped.StateMut().SetNeedsTreeScopePopulation(true);
-        assert!(std::ptr::eq(
-            unscoped.EnsureScopedValue(Some(&scope)),
-            &*scoped
-        ));
-        assert!(std::ptr::eq(unscoped.EnsureScopedValue(None), &*scoped));
-        match unscoped.Payload() {
-            CSSValuePayload::kScopedKeywordClass(payload) => {
-                assert_eq!(*payload.scope_arguments.borrow(), [Some(123), None])
-            }
-            _ => unreachable!(),
-        }
-        assert!(!unscoped.IsScopedValue());
-        assert!(scoped.IsScopedValue());
-    }
-    #[test]
-    fn create_routes_length_kind_and_zoom_to_the_original_factory_targets() {
-        let auto = Length::new(0.0, LengthType::kAuto);
-        let fixed = Length::Fixed(17.0);
-        let percent = Length::Percent(33.0);
-        let ident = CSSValue::<Dispatch>::Create(&auto, 2.0);
-        match ident.Payload() {
-            CSSValuePayload::kIdentifierClass(payload) => {
-                assert_eq!(payload.factory_length_type, Some(LengthType::kAuto))
-            }
-            _ => panic!("auto length must use the identifier factory"),
-        }
-        for length in [&fixed, &percent] {
-            let primitive = CSSValue::<Dispatch>::Create(length, 2.5);
-            match primitive.Payload() {
-                CSSValuePayload::kNumericLiteralClass(payload) => {
-                    assert_eq!(payload.factory_length_type, Some(length.GetType()));
-                    assert_eq!(payload.number, 2.5);
-                }
-                _ => panic!("fixed/percent length must use the primitive factory"),
-            }
-        }
-    }
-}

@@ -3,19 +3,16 @@
 //! references to the original all CSSValue; no property-set copy is produced.
 #![allow(non_snake_case)]
 use crate::css_value::CSSValuePayload;
-use crate::production_css_value::{ProductionCSSValueDispatch as Dispatch, Value};
+use crate::production_css_value::Value;
 use foundation::css_property_id::{
     kIntFirstCSSProperty, kIntLastCSSProperty, kNumCSSPropertyIDs, IsCSSPropertyIDWithName,
 };
 use foundation::{CSSPropertyID as Id, CSSValueID, String};
 use std::{collections::HashSet, rc::Rc};
-use style_model::{
-    css_property_name::CSSPropertyName,
-    css_property_value::{CSSPropertyValue, CSSPropertyValueBackend},
-    css_property_value_set::CSSPropertyValueSet,
-    properties::css_property::CSSProperty,
-};
-pub(super) type PropertySet = CSSPropertyValueSet<Dispatch>;
+use crate::css_property_value::CSSPropertyValue;
+use crate::css_property_value_set::CSSPropertyValueSet;
+use style_model::{css_property_name::CSSPropertyName, properties::css_property::CSSProperty};
+pub(super) type PropertySet = CSSPropertyValueSet;
 pub(super) const ALL_COUNT: usize = (kIntLastCSSProperty - kIntFirstCSSProperty + 1) as usize;
 #[derive(Clone, Copy)]
 pub(super) struct Shorthand {
@@ -36,7 +33,7 @@ pub(super) struct PropertyValue<'a> {
     pub important: bool,
 }
 impl<'a> PropertyValue<'a> {
-    fn FromProperty(property: &'a CSSPropertyValue<Dispatch>) -> Self {
+    fn FromProperty(property: &'a CSSPropertyValue) -> Self {
         Self {
             name: property.Name(),
             value: property.Value(),
@@ -143,7 +140,7 @@ impl<'a> CSSPropertyValueSetForSerializer<'a> {
             };
         }
         let id = foundation::ConvertToCSSPropertyID(index as i32 + kIntFirstCSSProperty);
-        if CSSProperty::Get(id).IsShorthand() || id == Id::kAll || !Dispatch::IsAffectedByAll(id) {
+        if CSSProperty::Get(id).IsShorthand() || id == Id::kAll || !crate::css_property_value::IsAffectedByAll(id) {
             return false;
         }
         !self.after_all[id as usize]

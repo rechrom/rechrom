@@ -197,7 +197,7 @@ impl DocumentStyleEngine {
         document: &Document,
         index: usize,
     ) -> Result<
-        Option<Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>>,
+        Option<Rc<CSSPropertyValueSetRuleHandle>>,
         DocumentStyleError,
     > {
         self.EnsureAttached()?;

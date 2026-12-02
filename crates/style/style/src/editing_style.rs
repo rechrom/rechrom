@@ -5,7 +5,7 @@
 #![allow(non_snake_case)]
 use crate::{
     css_computed_style_declaration::{CSSComputedStyleDeclaration, ComputedPropertySet},
-    production_css_value::{self as values, ProductionCSSValueDispatch},
+    production_css_value::{self as values},
     production_style_sheet_projection::{ParsedInlineStyle, RetainInlineProperties},
 };
 use cssom::{
@@ -15,10 +15,10 @@ use cssom::{
 use foundation::{CSSPropertyID as P, CSSValueID as V, TextDirection};
 use layout_style::style::computed_style::ComputedStyle;
 use std::rc::Rc;
-use style_model::{
+use style_model::properties::css_property::CSSProperty;
+use style_parser::{
     css_property_value_set::{CSSPropertyValueSet, ImmutableCSSPropertyValueSet},
     css_value::CSSValuePayload,
-    properties::css_property::CSSProperty,
 };
 
 mod serialization;
@@ -120,7 +120,7 @@ fn Style(document: &dom::Document, node: usize) -> Result<&ComputedStyle, Error>
 }
 fn Properties(
     declaration: &CSSInlineStyle,
-) -> Result<Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>, Error> {
+) -> Result<Rc<CSSPropertyValueSet>, Error> {
     declaration
         .ParsedBacking::<ParsedInlineStyle>()
         .map(|parsed| parsed.Properties())
@@ -220,7 +220,7 @@ fn Capture(
     Ok(result)
 }
 fn Align(
-    set: &CSSPropertyValueSet<ProductionCSSValueDispatch>,
+    set: &CSSPropertyValueSet,
     direction: TextDirection,
 ) -> Option<V> {
     let CSSValuePayload::kIdentifierClass(id) = set.GetPropertyCSSValue(P::kTextAlign)?.Payload()

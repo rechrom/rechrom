@@ -45,13 +45,12 @@ use layout_style::style::text_size_adjust::TextSizeAdjust;
 use std::cell::{Cell, OnceCell, Ref, RefCell, RefMut};
 use std::rc::Rc;
 use style_model::css_parser_mode::CSSParserMode;
-use style_model::css_value::{CSSValue, CSSValueDispatch, CSSValuePayload};
+use style_parser::css_value::{CSSValue, CSSValuePayload};
 use style_model::properties::css_property::{CSSProperty, Flags as PropertyFlags};
 
 pub type ComputedStyleHandle = Persistent<ComputedStyle>;
-pub type ResolverValue<B> = CSSValue<<B as StyleResolverStateBackend>::ValueDispatch>;
-pub type ResolverURIValue<B> =
-    <<B as StyleResolverStateBackend>::ValueDispatch as CSSValueDispatch>::CSSURIValue;
+pub type ResolverValue = CSSValue;
+pub type ResolverURIValue = style_parser::production_css_value::CSSURIValue;
 
 // Required StyleRequest::RequestType dependency, style_request.h:42.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,7 +106,6 @@ pub trait StyleResolverStateBackend:
     type FontBuilder: StyleResolverStateFontBuilder;
     type ElementStyleResources;
     type SVGResource;
-    type ValueDispatch: CSSValueDispatch<Document = Self::Document>;
     type LengthConversionData: ResolverLengthConversionData<Self>;
     type FontSizes;
     type LineHeightSize;
@@ -212,15 +210,15 @@ pub trait StyleResolverStateBackend:
         &self,
         resources: &mut Self::ElementStyleResources,
         property: CSSPropertyID,
-        value: Rc<ResolverValue<Self>>,
+        value: Rc<ResolverValue>,
     ) -> Option<Rc<StyleImage>>;
     fn ResourcesGetSVGResource(
         &self,
         resources: &mut Self::ElementStyleResources,
         property: CSSPropertyID,
-        value: &ResolverURIValue<Self>,
+        value: &ResolverURIValue,
     ) -> Option<Rc<Self::SVGResource>>;
-    fn URIIsLocal(&self, value: &ResolverURIValue<Self>, document: &Self::Document) -> bool;
+    fn URIIsLocal(&self, value: &ResolverURIValue, document: &Self::Document) -> bool;
     fn NewElementLengthConversionData(&self, element: &Self::Element)
         -> Self::LengthConversionData;
     fn NewFontSizes(
@@ -275,39 +273,39 @@ pub trait StyleResolverStateBackend:
     ) -> WritingDirectionMode;
     fn LightDarkFirst(
         &self,
-        value: &<Self::ValueDispatch as CSSValueDispatch>::CSSLightDarkValuePair,
-    ) -> Rc<ResolverValue<Self>>;
+        value: &style_parser::production_css_value::CSSLightDarkValuePair,
+    ) -> Rc<ResolverValue>;
     fn LightDarkSecond(
         &self,
-        value: &<Self::ValueDispatch as CSSValueDispatch>::CSSLightDarkValuePair,
-    ) -> Rc<ResolverValue<Self>>;
+        value: &style_parser::production_css_value::CSSLightDarkValuePair,
+    ) -> Rc<ResolverValue>;
     fn IdentifierValueID(
         &self,
-        value: &<Self::ValueDispatch as CSSValueDispatch>::CSSIdentifierValue,
+        value: &style_parser::production_css_value::CSSIdentifierValue,
     ) -> CSSValueID;
-    fn CreateIdentifierValue(&self, id: CSSValueID) -> Rc<ResolverValue<Self>>;
-    fn NewColorImageValue(&self, color: Rc<ResolverValue<Self>>) -> Rc<ResolverValue<Self>>;
+    fn CreateIdentifierValue(&self, id: CSSValueID) -> Rc<ResolverValue>;
+    fn NewColorImageValue(&self, color: Rc<ResolverValue>) -> Rc<ResolverValue>;
     /// Storage only: this cell is shared per value-dispatch/thread. The Rust
     /// TransparentImage helper owns lazy initialization and singleton reuse.
-    fn TransparentImageCache(&self) -> &OnceCell<Rc<ResolverValue<Self>>>;
+    fn TransparentImageCache(&self) -> &OnceCell<Rc<ResolverValue>>;
     fn ResolveGradientValuesIfNeeded(
         &self,
-        value: Rc<ResolverValue<Self>>,
+        value: Rc<ResolverValue>,
         state: &StyleResolverState<'_, Self>,
         mode: ValueResolutionMode,
-    ) -> Rc<ResolverValue<Self>>;
+    ) -> Rc<ResolverValue>;
     fn ResolveImageSetValuesIfNeeded(
         &self,
-        value: Rc<ResolverValue<Self>>,
+        value: Rc<ResolverValue>,
         state: &StyleResolverState<'_, Self>,
         mode: ValueResolutionMode,
-    ) -> Rc<ResolverValue<Self>>;
+    ) -> Rc<ResolverValue>;
     fn ResolveCrossfadeValuesIfNeeded(
         &self,
-        value: Rc<ResolverValue<Self>>,
+        value: Rc<ResolverValue>,
         state: &StyleResolverState<'_, Self>,
         mode: ValueResolutionMode,
-    ) -> Rc<ResolverValue<Self>>;
+    ) -> Rc<ResolverValue>;
 }
 
 fn StyleRef(style: &ComputedStyleHandle) -> &ComputedStyle {
@@ -662,7 +660,7 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
     pub fn GetSVGResource(
         &self,
         property: CSSPropertyID,
-        value: &ResolverURIValue<B>,
+        value: &ResolverURIValue,
     ) -> Option<Rc<B::SVGResource>> {
         let resource = self.backend_.ResourcesGetSVGResource(
             &mut self.element_style_resources_.borrow_mut(),
@@ -795,7 +793,7 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
             .as_ref()
             .and_then(|element| self.backend_.ElementAsPseudoElement(element))
     }
-    pub fn ResolveLightDarkPair(&self, value: Rc<ResolverValue<B>>) -> Rc<ResolverValue<B>> {
+    pub fn ResolveLightDarkPair(&self, value: Rc<ResolverValue>) -> Rc<ResolverValue> {
         if let CSSValuePayload::kLightDarkValuePairClass(pair) = value.Payload() {
             let resolved = if self.StyleBuilder().UsedColorScheme() == ColorScheme::kLight {
                 self.backend_.LightDarkFirst(pair)
@@ -808,7 +806,7 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
     }
     // cpp: style_resolver_state.cc:83-94,471-514. The const and mutable overloads
     // share these source branches and select the actual dependency overload.
-    fn TransparentImage(&self) -> Rc<ResolverValue<B>> {
+    fn TransparentImage(&self) -> Rc<ResolverValue> {
         self.backend_
             .TransparentImageCache()
             .get_or_init(|| {
@@ -819,14 +817,14 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
             })
             .clone()
     }
-    fn IsNoneValue(&self, value: &ResolverValue<B>) -> bool {
+    fn IsNoneValue(&self, value: &ResolverValue) -> bool {
         matches!(value.Payload(), CSSValuePayload::kIdentifierClass(ident) if self.backend_.IdentifierValueID(ident) == CSSValueID::kNone)
     }
     fn ResolveGradientsImpl(
         &self,
-        value: Rc<ResolverValue<B>>,
+        value: Rc<ResolverValue>,
         mode: ValueResolutionMode,
-    ) -> Rc<ResolverValue<B>> {
+    ) -> Rc<ResolverValue> {
         let was_pair = value.IsLightDarkValuePair();
         let resolved = self.ResolveLightDarkPair(value);
         if was_pair && self.IsNoneValue(&resolved) {
@@ -849,10 +847,10 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
         }
         resolved
     }
-    pub fn ResolveGradients(&self, value: Rc<ResolverValue<B>>) -> Rc<ResolverValue<B>> {
+    pub fn ResolveGradients(&self, value: Rc<ResolverValue>) -> Rc<ResolverValue> {
         self.ResolveGradientsImpl(value, ValueResolutionMode::Const)
     }
-    pub fn ResolveGradientsMutable(&self, value: Rc<ResolverValue<B>>) -> Rc<ResolverValue<B>> {
+    pub fn ResolveGradientsMutable(&self, value: Rc<ResolverValue>) -> Rc<ResolverValue> {
         self.ResolveGradientsImpl(value, ValueResolutionMode::Mutable)
     }
     // cpp: style_resolver_state.cc:516-544
@@ -1050,7 +1048,7 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
     pub fn GetStyleImage(
         &self,
         property: CSSPropertyID,
-        value: Rc<ResolverValue<B>>,
+        value: Rc<ResolverValue>,
     ) -> Option<Rc<StyleImage>> {
         let resolved = self.ResolveGradients(value);
         self.backend_.ResourcesGetStyleImage(

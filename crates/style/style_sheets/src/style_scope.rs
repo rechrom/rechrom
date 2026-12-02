@@ -15,7 +15,6 @@ use crate::{
         },
         css_selector_parser::{CSSSelectorParser, SelectorParserContext, SelectorParserOptions},
     },
-    production_css_value::ProductionCSSValueDispatch,
     production_style_sheet::Backend,
     style_rule::StyleRule,
 };
@@ -76,9 +75,7 @@ impl StyleScope {
         if s.Peek().GetType() == kLeftParenthesisToken {
             if let Some(list) = ConsumeEnclosedBoundary(parser, s, nesting, parent) {
                 let properties =
-                    CSSPropertyValueSetRuleHandle::FromImmutable(ImmutableCSSPropertyValueSet::<
-                        ProductionCSSValueDispatch,
-                    >::Create(
+                    CSSPropertyValueSetRuleHandle::FromImmutable(ImmutableCSSPropertyValueSet::Create(
                         &[],
                         CSSParserMode::kHTMLStandardMode,
                         false,

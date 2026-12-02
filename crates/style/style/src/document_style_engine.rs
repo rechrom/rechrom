@@ -22,7 +22,7 @@ use crate::{
         production_property_parser::ParseProperty,
     },
     selector_document::{SelectorDocument, SelectorDocumentState},
-    production_css_value::{ProductionCSSValueDispatch, Value},
+    production_css_value::Value,
     production_rule_matching::{
         ProductionSelectorBucket as SelectorBucket,
         ProductionSelectorBucketForComplexSubject as SelectorBucketForComplexSubject,

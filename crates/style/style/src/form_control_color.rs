@@ -1,9 +1,8 @@
 //! CSSParser::ParseColor/ParseSystemColor projection for native form controls.
 //! This boundary returns canonical Color values, never reparsed CSS strings.
 use foundation::{Color, String};
-use style_model::{
-    css_parser_mode::CSSParserMode, css_property_names::CSSPropertyID, css_value::CSSValuePayload,
-};
+use style_model::{css_parser_mode::CSSParserMode, css_property_names::CSSPropertyID};
+use style_parser::css_value::CSSValuePayload;
 use style_parser::{production_css_value as value, production_property_parser as parser};
 #[derive(Clone, Copy, Debug)]
 pub enum RequiredInputColorMechanism {

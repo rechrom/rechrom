@@ -160,23 +160,21 @@ pub trait StyleRuleDependencies: Sized {
     fn CopyPrivateVariable(variable: &Self::CSSPrivateVariable) -> Rc<Self::CSSPrivateVariable>;
 }
 
-impl<B: crate::css_property_value_set::CSSPropertyValueSetBackend> StyleRulePropertySet
-    for crate::css_property_value_set::CSSPropertyValueSetRuleHandle<B>
-{
-    type CSSValue = crate::css_value::CSSValue<B>;
+impl StyleRulePropertySet for crate::css_property_value_set::CSSPropertyValueSetRuleHandle {
+    type CSSValue = crate::css_value::CSSValue;
     // Inherent CSSPropertyValueSetRuleHandle methods (resolved before traits).
     fn IsMutable(&self) -> bool {
-        crate::css_property_value_set::CSSPropertyValueSetRuleHandle::<B>::IsMutable(self)
+        crate::css_property_value_set::CSSPropertyValueSetRuleHandle::IsMutable(self)
     }
     fn MutableCopy(&self) -> Rc<Self> {
         use crate::css_property_value_set::CSSPropertyValueSetRuleHandle as Handle;
-        Handle::<B>::FromMutable(Handle::<B>::MutableCopy(self))
+        Handle::FromMutable(Handle::MutableCopy(self))
     }
     fn HasFailedOrCanceledSubresources(&self) -> bool {
-        crate::css_property_value_set::CSSPropertyValueSetRuleHandle::<B>::HasFailedOrCanceledSubresources(self)
+        crate::css_property_value_set::CSSPropertyValueSetRuleHandle::HasFailedOrCanceledSubresources(self)
     }
     fn GetPropertyCSSValue(&self, id: CSSPropertyID) -> Option<Rc<Self::CSSValue>> {
-        crate::css_property_value_set::CSSPropertyValueSetRuleHandle::<B>::GetPropertyCSSValue(self, id)
+        crate::css_property_value_set::CSSPropertyValueSetRuleHandle::GetPropertyCSSValue(self, id)
     }
 }
 

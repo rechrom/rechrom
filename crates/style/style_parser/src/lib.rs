@@ -15,8 +15,11 @@ pub use style_model::css_markup;
 pub use style_model::css_nesting_type;
 pub use style_model::css_property_name;
 pub use style_model::css_property_names;
-pub use style_model::css_property_value;
-pub use style_model::css_property_value_set;
+// cpp: core/css/css_value.h (the CSSValue class hierarchy) and
+// css_property_value(_set).h. The hierarchy lives with its concrete subclass
+// values (production_css_value and siblings), as in Blink's one core/css.
+pub mod css_property_value;
+pub mod css_property_value_set;
 pub use style_model::css_resource_fetch_restriction;
 pub use style_model::{css_selector, css_selector_list};
 pub mod css_parser_fast_paths;
@@ -26,7 +29,8 @@ pub mod css_parser_local_context;
 pub use style_model::css_parser_mode;
 pub use style_model::css_primitive_value;
 pub use style_model::css_syntax_component;
-pub use style_model::css_value;
+pub mod css_value;
+mod numeric_value_behaviors;
 pub use style_model::css_value_clamping_utils;
 pub use style_model::css_value_keywords;
 pub use style_model::kleene_value;

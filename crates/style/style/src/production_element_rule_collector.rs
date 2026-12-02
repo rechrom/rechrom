@@ -9,7 +9,6 @@ use crate::{
     css_selector::CSSSelectorComplex,
     element_rule_collector::{ElementRuleCollectorRuntime, SearchTextRequest, SelectorCheckerMode},
     part_names::PartNames,
-    production_css_value::ProductionCSSValueDispatch,
     production_rule_context::{
         ProductionContainerQuery, ProductionPseudoRequest, ProductionStartingStyleContext,
     },
@@ -182,10 +181,10 @@ impl<'d> ProductionElementRuleCollectorRuntime<'d> {
     }
 
     fn properties<'a>(
-        set: &'a CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>,
+        set: &'a CSSPropertyValueSetRuleHandle,
     ) -> std::borrow::Cow<
         'a,
-        [crate::css_property_value::CSSPropertyValue<ProductionCSSValueDispatch>],
+        [crate::css_property_value::CSSPropertyValue],
     > {
         match set {
             CSSPropertyValueSetRuleHandle::Immutable(set) => {
@@ -772,7 +771,7 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
     }
     fn PropertyIDs(
         &self,
-        set: &CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>,
+        set: &CSSPropertyValueSetRuleHandle,
     ) -> Vec<CSSPropertyID> {
         Self::properties(set)
             .iter()
@@ -781,13 +780,13 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
     }
     fn PropertiesIsEmpty(
         &self,
-        set: &CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>,
+        set: &CSSPropertyValueSetRuleHandle,
     ) -> bool {
         Self::properties(set).is_empty()
     }
     fn PropertiesHasProperty(
         &self,
-        set: &CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>,
+        set: &CSSPropertyValueSetRuleHandle,
         id: CSSPropertyID,
     ) -> bool {
         Self::properties(set)

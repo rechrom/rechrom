@@ -63,9 +63,7 @@ impl DocumentCSSOMContext {
         &self,
         text: &String,
     ) -> Rc<
-        crate::css_property_value_set::CSSPropertyValueSet<
-            crate::production_css_value::ProductionCSSValueDispatch,
-        >,
+        crate::css_property_value_set::CSSPropertyValueSet,
     > {
         CSSParserImpl::ParseInlineStyleDeclarationForElement(
             text,
@@ -79,9 +77,7 @@ impl DocumentCSSOMContext {
         &self,
         properties: &Rc<
             std::cell::RefCell<
-                crate::css_property_value_set::MutableCSSPropertyValueSet<
-                    crate::production_css_value::ProductionCSSValueDispatch,
-                >,
+                crate::css_property_value_set::MutableCSSPropertyValueSet,
             >,
         >,
     ) -> Rc<crate::production_css_value::ProductionCSSStyleDeclaration> {

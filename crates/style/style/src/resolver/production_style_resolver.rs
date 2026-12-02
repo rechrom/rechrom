@@ -48,7 +48,7 @@ use crate::{
     element_rule_collector::{ElementRuleCollector, MatchRequest, RuleSetGroup, SearchTextRequest},
     media_queries::{forced_colors::ForcedColors, MediaValuesCachedData},
     selector_document::{SelectorDocument, SelectorDocumentState},
-    production_css_value::{self, ProductionCSSValueDispatch},
+    production_css_value::{self},
     production_container_runtime::ProductionContainerRuntime,
     production_element_rule_collector::{
         ProductionElementResolveContext, ProductionElementRuleCollectorRuntime,
@@ -1171,7 +1171,7 @@ impl ProductionRuleCollectionCache {
     }
 }
 
-type InlineDeclarations = Rc<Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>>;
+type InlineDeclarations = Rc<Rc<CSSPropertyValueSetRuleHandle>>;
 
 /// Route element-owned inline declarations and retain immutable resolver
 /// defaults. Neither owner belongs to a temporary per-element matching host;
@@ -1179,7 +1179,7 @@ type InlineDeclarations = Rc<Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValue
 pub(crate) struct ProductionDeclarationCache {
     cssom_document: Rc<crate::DocumentCSSOMSource>,
     defaults: StyleResolverDeclarationCache<
-        Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>,
+        Rc<CSSPropertyValueSetRuleHandle>,
     >,
 }
 
@@ -1558,7 +1558,7 @@ impl<'d> ProductionRuleMatchingHost<'d> {
     /// origin. Invalid attribute values are ignored by the source parser.
     fn AddPresentationAttributeProperty(
         &self,
-        properties: &Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>,
+        properties: &Rc<CSSPropertyValueSetRuleHandle>,
         property: CSSPropertyID,
         value: &str,
     ) {
@@ -1588,7 +1588,7 @@ impl<'d> ProductionRuleMatchingHost<'d> {
     /// so the ordinary typed property parser and cascade remain authoritative.
     fn AddHTMLLengthPresentationAttribute(
         &self,
-        properties: &Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>,
+        properties: &Rc<CSSPropertyValueSetRuleHandle>,
         property: CSSPropertyID,
         value: &str,
         allow_percentage: bool,
@@ -1671,7 +1671,7 @@ impl<'d> ProductionRuleMatchingHost<'d> {
         element_name: &str,
         attribute_name: &str,
         value: &str,
-        properties: &Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>,
+        properties: &Rc<CSSPropertyValueSetRuleHandle>,
     ) {
         let length = |this: &Self, property, percentages, zero| {
             this.AddHTMLLengthPresentationAttribute(properties, property, value, percentages, zero)
@@ -2191,7 +2191,7 @@ impl<'d> ProductionRuleMatchingHost<'d> {
 
     fn SetMathMLLengthPresentationAttribute(
         &self,
-        properties: &Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>,
+        properties: &Rc<CSSPropertyValueSetRuleHandle>,
         property: CSSPropertyID,
         value: Rc<production_css_value::Value>,
     ) {
@@ -2506,7 +2506,7 @@ impl<'d> StyleResolverRuleMatchingBackend for ProductionRuleMatchingHost<'d> {
     type PartNames = crate::part_names::PartNames;
     type PartNamesMap = DOMPartNamesMap;
     type RootNode = ProductionResolverTreeScope;
-    type CSSPropertyValueSet = Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>;
+    type CSSPropertyValueSet = Rc<CSSPropertyValueSetRuleHandle>;
     type ScopedRuleTreeScope = ();
 
     fn PseudoElementUltimateOriginatingElement<'e>(
@@ -3521,7 +3521,7 @@ impl StyleResolverBaseStyleBackend for ProductionRuleMatchingHost<'_> {
     type CacheEntry =
         MatchedPropertiesCacheEntry<StyleAdjusterElementTypeForCache, ProductionCachedVariables>;
     type ElementTypeForCache = StyleAdjusterElementTypeForCache;
-    type CSSPropertyValue = crate::css_property_value::CSSPropertyValue<ProductionCSSValueDispatch>;
+    type CSSPropertyValue = crate::css_property_value::CSSPropertyValue;
     type CSSValue = Rc<production_css_value::Value>;
     type LengthConversionFlags = u32;
     type StyleBaseData = Persistent<ComputedStyleBaseData>;
@@ -7083,7 +7083,7 @@ mod tests {
         let properties = result.GetMatchedProperties()[0]
             .properties
             .AsAny()
-            .downcast_ref::<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>()
+            .downcast_ref::<CSSPropertyValueSetRuleHandle>()
             .expect("inline declaration retains translated property-set owner");
         let properties = match properties {
             CSSPropertyValueSetRuleHandle::Immutable(properties) => properties.Properties(),

@@ -9,8 +9,8 @@ use style_match::cascade_origin::CascadeOrigin;
 use foundation::CSSPropertyID;
 use layout_style::style::computed_style::ComputedStyle;
 use std::rc::Rc;
-use style_model::css_property_value_set::CSSPropertyValueSet;
-use style_parser::production_css_value::{ProductionCSSValueDispatch, Value};
+use style_parser::css_property_value_set::CSSPropertyValueSet;
+use style_parser::production_css_value::Value;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SerializationRuleScope {
     Author,
@@ -41,7 +41,7 @@ pub struct SerializationStyleQuery<'a> {
 impl SerializationStyleQuery<'_> {
     pub fn ForEachMatchedDeclaration(
         &self,
-        mut read: impl FnMut(&CSSPropertyValueSet<ProductionCSSValueDispatch>),
+        mut read: impl FnMut(&CSSPropertyValueSet),
     ) {
         for declaration in &self.declarations {
             declaration.properties.WithPropertySet(|set| read(set));
@@ -82,10 +82,10 @@ impl From<crate::document_style_error::DocumentStyleError> for SerializationValu
 /// CSSMathFunctionValue's category check rather than looking for a '%' token.
 pub fn IsSerializationPercentage(value: &Value) -> bool {
     match value.Payload() {
-        style_model::css_value::CSSValuePayload::kNumericLiteralClass(value) => {
+        style_parser::css_value::CSSValuePayload::kNumericLiteralClass(value) => {
             value.GetType() == style_model::css_primitive_value::UnitType::kPercentage
         }
-        style_model::css_value::CSSValuePayload::kMathFunctionClass(value) => {
+        style_parser::css_value::CSSValuePayload::kMathFunctionClass(value) => {
             value.Category()
                 == style_parser::css_math_expression_node::CalculationResultCategory::Percent
         }

@@ -11,10 +11,10 @@ use crate::css_value_clamping_utils::CSSValueClampingUtils;
 use crate::kleene_value::KleeneValue;
 use crate::{
     css_property_name::CSSPropertyName,
-    css_property_value::{CSSPropertyValue, CSSPropertyValueBackend},
+    css_property_value::CSSPropertyValue,
     css_property_value_set::{CSSPropertyValueSetRuleHandle, ImmutableCSSPropertyValueSet},
     css_syntax_definition::CSSSyntaxDefinition,
-    css_value::{CSSValueDispatch, CSSValuePairSubclass, CSSValuePayload},
+    css_value::CSSValuePayload,
     media_queries::{
         conditional_exp_node::ConditionalExpNodeVisitor,
         media_query_exp::{MediaQueryExp, MediaQueryExpBounds, MediaQueryOperator},
@@ -33,7 +33,7 @@ use crate::{
             ParseCustomProperty, ParseDeclarationList, VariableTokenReplay,
         },
     },
-    production_css_value::{self, CSSVariableData, ProductionCSSValueDispatch},
+    production_css_value::{self, CSSVariableData},
     production_style_sheet::{self, QuerySet},
     properties::{
         css_property::{CSSProperty, Flags},
@@ -143,7 +143,7 @@ pub(crate) struct ProductionActiveInterpolationsMap {
 
 impl ProductionActiveInterpolationsMap {
     fn FromEffectValues(
-        effects: impl IntoIterator<Item = Vec<CSSPropertyValue<ProductionCSSValueDispatch>>>,
+        effects: impl IntoIterator<Item = Vec<CSSPropertyValue>>,
         kind: ProductionInterpolationKind,
     ) -> Self {
         let mut stacks = Vec::<(CSSPropertyName, Vec<Rc<production_css_value::Value>>)>::new();
@@ -190,7 +190,7 @@ impl ProductionActiveInterpolationsMap {
 
     #[cfg(test)]
     fn FromParsedProperties(
-        properties: Vec<CSSPropertyValue<ProductionCSSValueDispatch>>,
+        properties: Vec<CSSPropertyValue>,
         kind: ProductionInterpolationKind,
     ) -> Self {
         Self::FromEffectValues([properties], kind)
@@ -677,12 +677,11 @@ struct ProductionCascadeExpansionBackend<'a> {
     property_registry: Option<&'a PropertyRegistry>,
 }
 impl CascadeExpansionBackend for ProductionCascadeExpansionBackend<'_> {
-    type Dispatch = ProductionCSSValueDispatch;
     type Document = ();
     fn PropertyCount(&self, set: &dyn MatchedPropertySet) -> usize {
         let Some(set) = set
             .AsAny()
-            .downcast_ref::<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>()
+            .downcast_ref::<CSSPropertyValueSetRuleHandle>()
         else {
             return 0;
         };
@@ -694,11 +693,11 @@ impl CascadeExpansionBackend for ProductionCascadeExpansionBackend<'_> {
     fn ForEachProperty(
         &self,
         set: &dyn MatchedPropertySet,
-        visitor: &mut dyn FnMut(usize, &CSSPropertyValue<Self::Dispatch>),
+        visitor: &mut dyn FnMut(usize, &CSSPropertyValue),
     ) {
         let Some(set) = set
             .AsAny()
-            .downcast_ref::<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>()
+            .downcast_ref::<CSSPropertyValueSetRuleHandle>()
         else {
             return;
         };
@@ -736,7 +735,7 @@ impl CascadeExpansionBackend for ProductionCascadeExpansionBackend<'_> {
         )
     }
     fn IsAffectedByAll(&self, property: &CSSProperty) -> bool {
-        ProductionCSSValueDispatch::IsAffectedByAll(property.PropertyID())
+        style_parser::css_property_value::IsAffectedByAll(property.PropertyID())
     }
 }
 
@@ -753,7 +752,7 @@ pub(crate) struct ProductionStyleCascadeBackend<'a> {
     initial: ComputedStyleHandle,
     language: AtomicString,
     locale: Option<Arc<LayoutLocale>>,
-    transparent_image: OnceCell<Rc<ResolverValue<Self>>>,
+    transparent_image: OnceCell<Rc<ResolverValue>>,
     document_element: OnceCell<Rc<ProductionElement>>,
     document_element_style: OnceCell<ComputedStyleHandle>,
     is_document_element: Cell<bool>,
@@ -936,7 +935,7 @@ impl<'a> ProductionStyleCascadeBackend<'a> {
             fallbacks.push(fallback);
         }
     }
-    fn unset(&self) -> Rc<ResolverValue<Self>> {
+    fn unset(&self) -> Rc<ResolverValue> {
         production_css_value::wide(CSSValueID::kUnset)
             .expect("unset is a concrete production CSSValue")
     }
@@ -1017,7 +1016,7 @@ impl<'a> ProductionStyleCascadeBackend<'a> {
         name: &CSSPropertyName,
         property: &CSSProperty,
         state: &StyleResolverState<'_, Self>,
-        value: &ResolverValue<Self>,
+        value: &ResolverValue,
     ) {
         let name = name.ToAtomicString().Utf8();
         state.StyleBuilderMut().SetHasVariableDeclaration();
@@ -1221,7 +1220,7 @@ impl<'a> ProductionStyleCascadeBackend<'a> {
     }
 
     fn primitive_math_value<'v>(
-        value: &'v ResolverValue<Self>,
+        value: &'v ResolverValue,
     ) -> Option<&'v crate::css_math_function_value::CSSMathFunctionValue> {
         match value.Payload() {
             CSSValuePayload::kMathFunctionClass(value) => Some(value),
@@ -1230,7 +1229,7 @@ impl<'a> ProductionStyleCascadeBackend<'a> {
     }
 
     fn primitive_literal<'v>(
-        value: &'v ResolverValue<Self>,
+        value: &'v ResolverValue,
     ) -> Option<&'v crate::css_numeric_literal_value::CSSNumericLiteralValue> {
         match value.Payload() {
             CSSValuePayload::kNumericLiteralClass(value) => Some(value),
@@ -1238,7 +1237,7 @@ impl<'a> ProductionStyleCascadeBackend<'a> {
         }
     }
 
-    fn viewport_length_flags(value: &ResolverValue<Self>) -> u32 {
+    fn viewport_length_flags(value: &ResolverValue) -> u32 {
         let uses_any = |units: &[UnitType]| {
             Self::primitive_literal(value).is_some_and(|value| units.contains(&value.GetType()))
                 || Self::primitive_math_value(value)
@@ -1310,7 +1309,7 @@ impl<'a> ProductionStyleCascadeBackend<'a> {
 
     fn compute_primitive(
         &self,
-        value: &ResolverValue<Self>,
+        value: &ResolverValue,
         state: &StyleResolverState<'_, Self>,
         operation: &'static str,
     ) -> f64 {
@@ -1331,7 +1330,7 @@ impl<'a> ProductionStyleCascadeBackend<'a> {
             })
     }
 
-    fn compute_ident_component(value: &ResolverValue<Self>) -> Option<std::string::String> {
+    fn compute_ident_component(value: &ResolverValue) -> Option<std::string::String> {
         match value.Payload() {
             CSSValuePayload::kCustomIdentClass(value) => {
                 if value.property == CSSPropertyID::kInvalid {
@@ -1431,7 +1430,7 @@ thread_local! {
     // process cache; the Rust production path keeps the same immutable typed
     // property-set identity per style thread.
     static DOCUMENT_ELEMENT_USER_AGENT_DECLARATIONS:
-        Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>> = {
+        Rc<CSSPropertyValueSetRuleHandle> = {
             let property = CSSPropertyValue::new(
                 &CSSPropertyName::new(CSSPropertyID::kColor),
                 production_css_value::initial_color(),
@@ -1698,7 +1697,7 @@ pub(crate) fn ApplyMatchResultWithFilter(
                 matched
                     .properties
                     .AsAny()
-                    .downcast_ref::<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>()
+                    .downcast_ref::<CSSPropertyValueSetRuleHandle>()
                     .is_some_and(|set| {
                         let properties = match set {
                             CSSPropertyValueSetRuleHandle::Immutable(set) => set.Properties(),
@@ -2077,7 +2076,6 @@ impl StyleResolverStateBackend for ProductionStyleCascadeBackend<'_> {
     type FontBuilder = ProductionFontBuilder;
     type ElementStyleResources = ();
     type SVGResource = ();
-    type ValueDispatch = ProductionCSSValueDispatch;
     type LengthConversionData = ProductionLengthData;
     type FontSizes = ();
     type LineHeightSize = ();
@@ -2284,7 +2282,7 @@ impl StyleResolverStateBackend for ProductionStyleCascadeBackend<'_> {
         &self,
         resources: &mut Self::ElementStyleResources,
         property: CSSPropertyID,
-        value: Rc<ResolverValue<Self>>,
+        value: Rc<ResolverValue>,
     ) -> Option<Rc<StyleImage>> {
         None
     }
@@ -2292,11 +2290,11 @@ impl StyleResolverStateBackend for ProductionStyleCascadeBackend<'_> {
         &self,
         resources: &mut Self::ElementStyleResources,
         property: CSSPropertyID,
-        value: &ResolverURIValue<Self>,
+        value: &ResolverURIValue,
     ) -> Option<Rc<Self::SVGResource>> {
         None
     }
-    fn URIIsLocal(&self, value: &ResolverURIValue<Self>, document: &Self::Document) -> bool {
+    fn URIIsLocal(&self, value: &ResolverURIValue, document: &Self::Document) -> bool {
         false
     }
     fn NewElementLengthConversionData(
@@ -2390,56 +2388,56 @@ impl StyleResolverStateBackend for ProductionStyleCascadeBackend<'_> {
     }
     fn LightDarkFirst(
         &self,
-        value: &<Self::ValueDispatch as CSSValueDispatch>::CSSLightDarkValuePair,
-    ) -> Rc<ResolverValue<Self>> {
+        value: &style_parser::production_css_value::CSSLightDarkValuePair,
+    ) -> Rc<ResolverValue> {
         value.AsValuePair().first.clone()
     }
     fn LightDarkSecond(
         &self,
-        value: &<Self::ValueDispatch as CSSValueDispatch>::CSSLightDarkValuePair,
-    ) -> Rc<ResolverValue<Self>> {
+        value: &style_parser::production_css_value::CSSLightDarkValuePair,
+    ) -> Rc<ResolverValue> {
         value.AsValuePair().second.clone()
     }
     fn IdentifierValueID(
         &self,
-        value: &<Self::ValueDispatch as CSSValueDispatch>::CSSIdentifierValue,
+        value: &style_parser::production_css_value::CSSIdentifierValue,
     ) -> CSSValueID {
         value.0
     }
-    fn CreateIdentifierValue(&self, id: CSSValueID) -> Rc<ResolverValue<Self>> {
+    fn CreateIdentifierValue(&self, id: CSSValueID) -> Rc<ResolverValue> {
         production_css_value::identifier(id)
     }
-    fn NewColorImageValue(&self, color: Rc<ResolverValue<Self>>) -> Rc<ResolverValue<Self>> {
+    fn NewColorImageValue(&self, color: Rc<ResolverValue>) -> Rc<ResolverValue> {
         {
             self.unsupported("color-image");
             self.unset()
         }
     }
-    fn TransparentImageCache(&self) -> &OnceCell<Rc<ResolverValue<Self>>> {
+    fn TransparentImageCache(&self) -> &OnceCell<Rc<ResolverValue>> {
         &self.transparent_image
     }
     fn ResolveGradientValuesIfNeeded(
         &self,
-        value: Rc<ResolverValue<Self>>,
+        value: Rc<ResolverValue>,
         state: &StyleResolverState<'_, Self>,
         mode: ValueResolutionMode,
-    ) -> Rc<ResolverValue<Self>> {
+    ) -> Rc<ResolverValue> {
         value
     }
     fn ResolveImageSetValuesIfNeeded(
         &self,
-        value: Rc<ResolverValue<Self>>,
+        value: Rc<ResolverValue>,
         state: &StyleResolverState<'_, Self>,
         mode: ValueResolutionMode,
-    ) -> Rc<ResolverValue<Self>> {
+    ) -> Rc<ResolverValue> {
         value
     }
     fn ResolveCrossfadeValuesIfNeeded(
         &self,
-        value: Rc<ResolverValue<Self>>,
+        value: Rc<ResolverValue>,
         state: &StyleResolverState<'_, Self>,
         mode: ValueResolutionMode,
-    ) -> Rc<ResolverValue<Self>> {
+    ) -> Rc<ResolverValue> {
         value
     }
 }
@@ -2523,7 +2521,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     fn StripTrailingWhitespaceAndComments(&self, text: StringView) -> StringView {
         text
     }
-    fn UnparsedData(&self, value: &ResolverValue<Self>) -> Variable<Self> {
+    fn UnparsedData(&self, value: &ResolverValue) -> Variable<Self> {
         match value.Payload() {
             CSSValuePayload::kUnparsedDeclarationClass(v) => v.data.clone(),
             _ => {
@@ -2540,7 +2538,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     }
     fn UnparsedParserContext(
         &self,
-        value: &ResolverValue<Self>,
+        value: &ResolverValue,
     ) -> Option<Rc<ParserContext>> {
         match value.Payload() {
             CSSValuePayload::kUnparsedDeclarationClass(v) => Some(Rc::new(CSSParserContext::new(
@@ -2565,8 +2563,8 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     }
     fn PendingShorthand(
         &self,
-        value: &ResolverValue<Self>,
-    ) -> (CSSPropertyID, Rc<ResolverValue<Self>>) {
+        value: &ResolverValue,
+    ) -> (CSSPropertyID, Rc<ResolverValue>) {
         match value.Payload() {
             CSSValuePayload::kPendingSubstitutionValueClass(v) => (v.shorthand, v.value.clone()),
             _ => {
@@ -2579,7 +2577,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         &self,
         data: Variable<Self>,
         context: Option<Rc<ParserContext>>,
-    ) -> Rc<ResolverValue<Self>> {
+    ) -> Rc<ResolverValue> {
         let mode = context
             .as_ref()
             .map(|context| context.Mode())
@@ -2601,17 +2599,17 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
             ),
         ))
     }
-    fn NewCyclicVariableValue(&self) -> Rc<ResolverValue<Self>> {
+    fn NewCyclicVariableValue(&self) -> Rc<ResolverValue> {
         self.unset()
     }
-    fn NewInvalidVariableValue(&self) -> Rc<ResolverValue<Self>> {
+    fn NewInvalidVariableValue(&self) -> Rc<ResolverValue> {
         self.unset()
     }
     fn ConsumeCSSWideKeyword(
         &self,
         stream: &mut TokenStream<'_>,
         context: &ParserContext,
-    ) -> Option<Rc<ResolverValue<Self>>> {
+    ) -> Option<Rc<ResolverValue>> {
         let text = stream.RemainingText().ToString().Utf8();
         let keyword = match text.trim().to_ascii_lowercase().as_str() {
             "inherit" => CSSValueID::kInherit,
@@ -2629,7 +2627,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         id: CSSPropertyID,
         stream: &mut TokenStream<'_>,
         context: &ParserContext,
-    ) -> Option<Rc<ResolverValue<Self>>> {
+    ) -> Option<Rc<ResolverValue>> {
         crate::parser::production_property_parser::ParsePropertyWithContext(
             id,
             &stream.RemainingText().ToString(),
@@ -2646,7 +2644,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         id: CSSPropertyID,
         stream: &mut TokenStream<'_>,
         context: Option<&ParserContext>,
-    ) -> Option<Vec<(CSSPropertyID, Rc<ResolverValue<Self>>)>> {
+    ) -> Option<Vec<(CSSPropertyID, Rc<ResolverValue>)>> {
         let strict;
         let context = if let Some(context) = context {
             context
@@ -2673,7 +2671,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     fn ShorthandCacheValue(
         &self,
         resolver: &Self::CascadeResolver,
-    ) -> Option<Rc<ResolverValue<Self>>> {
+    ) -> Option<Rc<ResolverValue>> {
         resolver
             .shorthand_cache
             .as_ref()
@@ -2682,7 +2680,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     fn ShorthandCacheProperties(
         &self,
         resolver: &Self::CascadeResolver,
-    ) -> Vec<(CSSPropertyID, Rc<ResolverValue<Self>>)> {
+    ) -> Vec<(CSSPropertyID, Rc<ResolverValue>)> {
         resolver
             .shorthand_cache
             .as_ref()
@@ -2691,8 +2689,8 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     fn SetShorthandCache(
         &self,
         resolver: &mut Self::CascadeResolver,
-        value: Rc<ResolverValue<Self>>,
-        properties: Vec<(CSSPropertyID, Rc<ResolverValue<Self>>)>,
+        value: Rc<ResolverValue>,
+        properties: Vec<(CSSPropertyID, Rc<ResolverValue>)>,
     ) {
         resolver.shorthand_cache = Some((value, properties));
     }
@@ -2779,7 +2777,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         context: &ParserContext,
         local: &mut CSSParserLocalContext,
         animation_tainted: bool,
-    ) -> Option<Rc<ResolverValue<Self>>> {
+    ) -> Option<Rc<ResolverValue>> {
         let source = String::from(format!("--registered:{}", text.Utf8()).as_str());
         let parsed = ParseDeclarationList(&source, context.Mode());
         let data = parsed.properties.into_iter().find_map(|property| {
@@ -2794,14 +2792,14 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     fn ConvertRegisteredPropertyValue(
         &self,
         state: &StyleResolverState<'_, Self>,
-        value: Rc<ResolverValue<Self>>,
+        value: Rc<ResolverValue>,
         context: &ParserContext,
-    ) -> Rc<ResolverValue<Self>> {
+    ) -> Rc<ResolverValue> {
         value
     }
     fn ConvertRegisteredPropertyVariableData(
         &self,
-        value: &ResolverValue<Self>,
+        value: &ResolverValue,
         animation_tainted: bool,
         attr_tainted: bool,
     ) -> Variable<Self> {
@@ -2890,7 +2888,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         &self,
         stream: &mut TokenStream<'_>,
         context: &ParserContext,
-    ) -> Rc<ResolverValue<Self>> {
+    ) -> Rc<ResolverValue> {
         use crate::parser::{
             css_parser_token::{CSSParserTokenType::*, NumericValueType},
             css_parser_token_stream::RestoringBlockGuard,
@@ -2956,7 +2954,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     }
     fn ComputeIdent(
         &self,
-        value: &ResolverValue<Self>,
+        value: &ResolverValue,
         state: &StyleResolverState<'_, Self>,
     ) -> AtomicString {
         Self::compute_ident_component(value)
@@ -2966,16 +2964,16 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     fn CSSFunctionsEnabled(&self) -> bool {
         self.function_registry.is_some()
     }
-    fn FlipRevertPropertyID(&self, value: &ResolverValue<Self>) -> CSSPropertyID {
+    fn FlipRevertPropertyID(&self, value: &ResolverValue) -> CSSPropertyID {
         CSSPropertyID::kAll
     }
     fn FlipRevertedValue(
         &self,
         from: CSSPropertyID,
-        value: Rc<ResolverValue<Self>>,
-        flip: &ResolverValue<Self>,
+        value: Rc<ResolverValue>,
+        flip: &ResolverValue,
         state: &StyleResolverState<'_, Self>,
-    ) -> Rc<ResolverValue<Self>> {
+    ) -> Rc<ResolverValue> {
         value
     }
     fn EnterAnchorScope(
@@ -2987,7 +2985,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     }
     fn MathHasInvalidAnchorFunctions(
         &self,
-        value: &ResolverValue<Self>,
+        value: &ResolverValue,
         state: &StyleResolverState<'_, Self>,
     ) -> bool {
         false
@@ -3205,7 +3203,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
             return Vec::new();
         };
         let properties = declarations.Properties();
-        let collect = |values: &[CSSPropertyValue<ProductionCSSValueDispatch>]| {
+        let collect = |values: &[CSSPropertyValue]| {
             values
                 .iter()
                 .filter_map(|property| {
@@ -3287,7 +3285,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         value: String,
         context: &ParserContext,
         local: &mut CSSParserLocalContext,
-    ) -> Option<Rc<ResolverValue<Self>>> {
+    ) -> Option<Rc<ResolverValue>> {
         match ParseAttributeValue(&value, *attr_type) {
             Ok(Some(data)) => Some(self.NewUnparsedValue(data, None)),
             Ok(None) => None,
@@ -3500,7 +3498,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         local: &mut CSSParserLocalContext,
         animation_tainted: bool,
         attr_tainted: bool,
-    ) -> Option<Rc<ResolverValue<Self>>> {
+    ) -> Option<Rc<ResolverValue>> {
         let data = Self::numeric_variable_data(&text)?;
         match CSSSyntaxDefinition::CreateNumericSyntax().ParseTokens(&data) {
             Ok(value) => Some(value),
@@ -3545,34 +3543,34 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     ) -> Option<CSSPropertyName> {
         resolver.current.clone()
     }
-    fn PrimitiveIsCalculated(&self, value: &ResolverValue<Self>) -> bool {
+    fn PrimitiveIsCalculated(&self, value: &ResolverValue) -> bool {
         value.IsMathFunctionValue()
     }
-    fn PrimitiveIsPx(&self, value: &ResolverValue<Self>) -> bool {
+    fn PrimitiveIsPx(&self, value: &ResolverValue) -> bool {
         Self::primitive_literal(value).is_some_and(|value| value.GetType() == UnitType::kPixels)
             || Self::primitive_math_value(value)
                 .is_some_and(|value| value.Category() == CalculationResultCategory::Length)
     }
-    fn PrimitiveIsPercentage(&self, value: &ResolverValue<Self>) -> bool {
+    fn PrimitiveIsPercentage(&self, value: &ResolverValue) -> bool {
         Self::primitive_literal(value).is_some_and(|value| value.GetType() == UnitType::kPercentage)
             || Self::primitive_math_value(value)
                 .is_some_and(|value| value.Category() == CalculationResultCategory::Percent)
     }
-    fn PrimitiveIsLength(&self, value: &ResolverValue<Self>) -> bool {
+    fn PrimitiveIsLength(&self, value: &ResolverValue) -> bool {
         Self::primitive_literal(value).is_some_and(|value| value.IsLength())
             || Self::primitive_math_value(value)
                 .is_some_and(|value| value.Category() == CalculationResultCategory::Length)
     }
-    fn PrimitiveIsResolvableBeforeLayout(&self, value: &ResolverValue<Self>) -> bool {
+    fn PrimitiveIsResolvableBeforeLayout(&self, value: &ResolverValue) -> bool {
         Self::primitive_math_value(value)
             .is_none_or(|value| value.Category() != CalculationResultCategory::LengthFunction)
     }
-    fn PrimitiveIsNumber(&self, value: &ResolverValue<Self>) -> bool {
+    fn PrimitiveIsNumber(&self, value: &ResolverValue) -> bool {
         Self::primitive_literal(value).is_some_and(|value| value.IsNumber())
             || Self::primitive_math_value(value)
                 .is_some_and(|value| value.Category() == CalculationResultCategory::Number)
     }
-    fn PrimitiveIsAngle(&self, value: &ResolverValue<Self>) -> bool {
+    fn PrimitiveIsAngle(&self, value: &ResolverValue) -> bool {
         Self::primitive_literal(value).is_some_and(|value| {
             matches!(
                 value.GetType(),
@@ -3581,7 +3579,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         }) || Self::primitive_math_value(value)
             .is_some_and(|value| value.Category() == CalculationResultCategory::Angle)
     }
-    fn PrimitiveIsTime(&self, value: &ResolverValue<Self>) -> bool {
+    fn PrimitiveIsTime(&self, value: &ResolverValue) -> bool {
         Self::primitive_literal(value).is_some_and(|value| {
             matches!(
                 value.GetType(),
@@ -3590,14 +3588,14 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         }) || Self::primitive_math_value(value)
             .is_some_and(|value| value.Category() == CalculationResultCategory::Time)
     }
-    fn PrimitiveIsResolution(&self, value: &ResolverValue<Self>) -> bool {
+    fn PrimitiveIsResolution(&self, value: &ResolverValue) -> bool {
         Self::primitive_literal(value).is_some_and(|value| value.IsResolution())
             || Self::primitive_math_value(value)
                 .is_some_and(|value| value.Category() == CalculationResultCategory::Resolution)
     }
     fn PrimitiveConvertToUnzoomedLength(
         &self,
-        value: &ResolverValue<Self>,
+        value: &ResolverValue,
         state: &StyleResolverState<'_, Self>,
     ) -> Length {
         state.AddLengthConversionFlags(Self::viewport_length_flags(value));
@@ -3626,7 +3624,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
             Length::Fixed(0.0)
         })
     }
-    fn PrimitiveCreateFromLength(&self, length: Length, zoom: f32) -> Rc<ResolverValue<Self>> {
+    fn PrimitiveCreateFromLength(&self, length: Length, zoom: f32) -> Rc<ResolverValue> {
         if length.IsFixed() {
             production_css_value::numeric(length.Pixels() as f64 / zoom as f64, UnitType::kPixels)
         } else if length.IsPercent() {
@@ -3658,7 +3656,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     }
     fn PrimitiveComputeNumber(
         &self,
-        value: &ResolverValue<Self>,
+        value: &ResolverValue,
         state: &StyleResolverState<'_, Self>,
     ) -> f64 {
         let percentage = self.PrimitiveIsPercentage(value);
@@ -3671,32 +3669,32 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     }
     fn PrimitiveComputeDegrees(
         &self,
-        value: &ResolverValue<Self>,
+        value: &ResolverValue,
         state: &StyleResolverState<'_, Self>,
     ) -> f64 {
         CSSValueClampingUtils::ClampAngle(self.compute_primitive(value, state, "primitive-degrees"))
     }
     fn PrimitiveComputeSeconds(
         &self,
-        value: &ResolverValue<Self>,
+        value: &ResolverValue,
         state: &StyleResolverState<'_, Self>,
     ) -> f64 {
         CSSValueClampingUtils::ClampTime(self.compute_primitive(value, state, "primitive-seconds"))
     }
     fn PrimitiveComputeDotsPerPixel(
         &self,
-        value: &ResolverValue<Self>,
+        value: &ResolverValue,
         state: &StyleResolverState<'_, Self>,
     ) -> f64 {
         self.compute_primitive(value, state, "primitive-resolution")
     }
-    fn NewNumericLiteralValue(&self, value: f64, unit: UnitType) -> Rc<ResolverValue<Self>> {
+    fn NewNumericLiteralValue(&self, value: f64, unit: UnitType) -> Rc<ResolverValue> {
         production_css_value::numeric(value, unit)
     }
     fn FeatureBounds(
         &self,
         feature: &Self::MediaQueryFeatureExpNode,
-    ) -> MediaQueryExpBounds<ResolverValue<Self>> {
+    ) -> MediaQueryExpBounds<ResolverValue> {
         feature.Bounds().clone()
     }
     fn FeatureName(&self, feature: &Self::MediaQueryFeatureExpNode) -> AtomicString {
@@ -3705,7 +3703,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     fn FeatureReferenceValue(
         &self,
         feature: &Self::MediaQueryFeatureExpNode,
-    ) -> Rc<ResolverValue<Self>> {
+    ) -> Rc<ResolverValue> {
         let value = feature.ReferenceValue();
         Rc::new(ResolverValue::<Self>::new(
             CSSValuePayload::kUnparsedDeclarationClass(
@@ -3720,8 +3718,8 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     }
     fn EvalStyleRange(
         &self,
-        reference: &ResolverValue<Self>,
-        bound: &ResolverValue<Self>,
+        reference: &ResolverValue,
+        bound: &ResolverValue,
         op: MediaQueryOperator,
         left: bool,
     ) -> KleeneValue {
@@ -3894,7 +3892,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         if properties
             .properties
             .AsAny()
-            .downcast_ref::<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>()
+            .downcast_ref::<CSSPropertyValueSetRuleHandle>()
             .is_none()
         {
             self.unsupported("property-value-set-type");
@@ -3914,11 +3912,11 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         &self,
         set: &dyn MatchedPropertySet,
         declaration: usize,
-    ) -> Rc<ResolverValue<Self>> {
+    ) -> Rc<ResolverValue> {
         {
             let Some(set) = set
                 .AsAny()
-                .downcast_ref::<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>()
+                .downcast_ref::<CSSPropertyValueSetRuleHandle>()
             else {
                 self.unsupported("property-value-set-type");
                 return self.unset();
@@ -4024,7 +4022,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         name: &CSSPropertyName,
         property: &CSSProperty,
         state: &StyleResolverState<'_, Self>,
-        value: &ResolverValue<Self>,
+        value: &ResolverValue,
     ) {
         {
             if name.IsCustomProperty() || property.PropertyID() == CSSPropertyID::kVariable {
@@ -4273,15 +4271,15 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     }
     fn EnsureScopedValue(
         &self,
-        value: Rc<ResolverValue<Self>>,
+        value: Rc<ResolverValue>,
         scope: Option<&dyn TreeScope>,
-    ) -> Rc<ResolverValue<Self>> {
+    ) -> Rc<ResolverValue> {
         value
     }
-    fn NewUnsetValue(&self) -> Rc<ResolverValue<Self>> {
+    fn NewUnsetValue(&self) -> Rc<ResolverValue> {
         self.unset()
     }
-    fn MathValueHasAnchorFunctions(&self, value: &ResolverValue<Self>) -> bool {
+    fn MathValueHasAnchorFunctions(&self, value: &ResolverValue) -> bool {
         // The translated CSSMathExpressionNode currently has no anchor or
         // anchor-size node variant: those functions remain parser-level typed
         // Unsupported and cannot be present in this payload. For every math
@@ -4289,7 +4287,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         // therefore exactly false.
         false
     }
-    fn UnparsedContainsSafeAreaInsetBottom(&self, value: &ResolverValue<Self>) -> bool {
+    fn UnparsedContainsSafeAreaInsetBottom(&self, value: &ResolverValue) -> bool {
         let CSSValuePayload::kUnparsedDeclarationClass(value) = value.Payload() else {
             return false;
         };

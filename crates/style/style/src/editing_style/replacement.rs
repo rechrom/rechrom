@@ -32,7 +32,7 @@ fn IsStyleSpan(document: &dom::Document, node: usize) -> bool {
         && (n.Attributes().is_empty()
             || n.Attributes().len() == 1 && n.FindAttribute("style").is_some())
 }
-fn Identifier(set: &CSSPropertyValueSet<ProductionCSSValueDispatch>, id: P) -> Option<V> {
+fn Identifier(set: &CSSPropertyValueSet, id: P) -> Option<V> {
     match set.GetPropertyCSSValue(id)?.Payload() {
         CSSValuePayload::kIdentifierClass(id) => Some(id.0),
         _ => None,
@@ -93,8 +93,8 @@ fn DiffDecorations(result: &mut ComputedPropertySet, property: P, base: Option<&
 pub(super) fn PropertiesNotIn(
     document: &dom::Document,
     node: usize,
-    source: &CSSPropertyValueSet<ProductionCSSValueDispatch>,
-    base: &CSSPropertyValueSet<ProductionCSSValueDispatch>,
+    source: &CSSPropertyValueSet,
+    base: &CSSPropertyValueSet,
 ) -> Result<ComputedPropertySet, Error> {
     let mut result = source.MutableCopy();
     result.RemoveEquivalentPropertiesPreservingShorthandsFromSet(base);
@@ -341,7 +341,7 @@ pub fn QueryReplacementEditingStyle(
             } else {
                 None
             };
-            let whitespace = |set: &CSSPropertyValueSet<ProductionCSSValueDispatch>| {
+            let whitespace = |set: &CSSPropertyValueSet| {
                 set.HasProperty(P::kWhiteSpaceCollapse) || set.HasProperty(P::kTextWrapMode)
             };
             Ok(Out::WhiteSpaceFacts(ReplacementWhiteSpaceFacts {

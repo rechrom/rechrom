@@ -7,7 +7,7 @@ use super::*;
 use foundation::{CSSPropertyID, CSSValueID};
 use style_parser::{
     css_parser_context::{CSSParserContext, SecureContextMode},
-    production_css_value::{self, ProductionCSSValueDispatch, Value},
+    production_css_value::{self, Value},
     production_property_parser::{
         ParsePropertyWithContext, PropertyParseError,
         PropertyParseErrorKind,
@@ -21,7 +21,7 @@ use style_parser::{
 #[derive(Clone)]
 pub(super) struct SerializationAttributeValues {
     secure: bool,
-    implicit: Option<Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>>,
+    implicit: Option<Rc<CSSPropertyValueSetRuleHandle>>,
     background: Option<Rc<Value>>,
     // HtmlAttributeEquivalent parses dir independently as direction and
     // unicode-bidi. Keep these separate from serializer wrapping style.
@@ -211,7 +211,7 @@ impl PersistentDocument {
         &self,
         element: usize,
     ) -> Result<
-        Option<Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>>,
+        Option<Rc<CSSPropertyValueSetRuleHandle>>,
         PropertyParseError,
     > {
         self.EnsureSerializationAttributeValues(element)?;

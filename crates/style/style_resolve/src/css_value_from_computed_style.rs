@@ -17,10 +17,8 @@ use layout_style::{
     style::{computed_style::ComputedStyle, computed_style_constants::EVerticalAlign},
 };
 use std::rc::Rc;
-use style_model::{
-    css_primitive_value::UnitType, css_value::CSSValuePayload,
-    properties::css_property::CSSValuePhase,
-};
+use style_model::{css_primitive_value::UnitType, properties::css_property::CSSValuePhase};
+use style_parser::css_value::CSSValuePayload;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ComputedStyleValueError {

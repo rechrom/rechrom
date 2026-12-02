@@ -15,7 +15,8 @@ use font_engine::fonts::{
 use foundation::{AtomicString, CSSPropertyID as P, CSSValueID as V, String as BlinkString};
 use layout_style::style::computed_style::ComputedStyle;
 use std::rc::Rc;
-use style_model::{css_primitive_value::UnitType, css_value::CSSValuePayload};
+use style_model::css_primitive_value::UnitType;
+use style_parser::css_value::CSSValuePayload;
 fn ident(id: V) -> Rc<Value> {
     values::identifier(id)
 }
