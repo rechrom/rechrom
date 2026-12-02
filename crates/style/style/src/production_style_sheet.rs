@@ -1,6 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Concrete assembly of CSSParserImpl's style/media/layer/font/keyframe consumers.
-//! Source ranges come from CSSParserImplRuleObserver, never a brace walker.
+//! Source ranges come from the parser's SourceObserver calls, never a brace walker.
 #![allow(non_snake_case, unused_variables)]
 use crate::{
     active_style_sheets::ActiveStyleSheet, cascade_layer_map::CascadeLayerMap,
@@ -49,6 +49,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     rc::Rc,
 };
+use crate::style_rule_import::CSSUrlRequestModifiers;
 pub type ContainerSet = crate::production_container_parser::ContainerSet;
 pub type ContainerCondition = crate::production_container_parser::ContainerCondition;
 pub type QuerySet = ConcreteQuerySet<crate::css_numeric_literal_value::CSSNumericLiteralValue>;
@@ -559,9 +560,6 @@ pub struct ProductionRuleSetDiff {
     pub cleared: bool,
     pub unrepresentable: bool,
 }
-type ParserSyntax<B>=<<B as CSSParserImplRuleBackend>::RuleDependencies as StyleRuleDependencies>::CSSSyntaxDefinition;
-type ParserVariableData<B> =
-    <<B as CSSParserImplRuleBackend>::RuleDependencies as StyleRuleDependencies>::CSSVariableData;
 fn unavailable<T>(operation: &'static str) -> T {
     panic!("production stylesheet collaborator is unavailable: {operation}")
 }
@@ -675,8 +673,8 @@ impl crate::parser::css_selector_parser::CSSSelectorParserObserver for SourceObs
         self.selector_ranges.push(start..end);
     }
 }
-impl CSSParserImplObserver for SourceObserver {
-    fn ObserveErroneousAtRule(&mut self, offset: u32, id: CSSAtRuleID) {
+impl SourceObserver {
+    pub(crate) fn ObserveErroneousAtRule(&mut self, offset: u32, id: CSSAtRuleID) {
         self.diagnostics.push(Diagnostic {
             kind: if matches!(
                 id,
@@ -710,9 +708,9 @@ impl CSSParserImplObserver for SourceObserver {
         });
     }
 }
-impl CSSParserImplRuleObserver for SourceObserver {
-    fn ObserveComment(&mut self, _: u32, _: u32) {}
-    fn StartRuleHeader(&mut self, rule_type: RuleType, offset: u32) {
+impl SourceObserver {
+    pub(crate) fn ObserveComment(&mut self, _: u32, _: u32) {}
+    pub(crate) fn StartRuleHeader(&mut self, rule_type: RuleType, offset: u32) {
         if self.stack.last().is_some_and(|frame| !frame.body) {
             self.stack.pop();
         }
@@ -731,12 +729,12 @@ impl CSSParserImplRuleObserver for SourceObserver {
             children: Vec::new(),
         });
     }
-    fn EndRuleHeader(&mut self, offset: u32) {
+    pub(crate) fn EndRuleHeader(&mut self, offset: u32) {
         if let Some(frame) = self.stack.last_mut() {
             frame.range.header_end = offset;
         }
     }
-    fn StartRuleBody(&mut self, offset: u32) {
+    pub(crate) fn StartRuleBody(&mut self, offset: u32) {
         // inspector_css_parser_observer.cc:82-103. An identifier initially
         // observed as an invalid declaration can instead become a nested rule.
         if self.stack.len() >= 2 {
@@ -755,7 +753,7 @@ impl CSSParserImplRuleObserver for SourceObserver {
             frame.body = true;
         }
     }
-    fn EndRuleBody(&mut self, offset: u32) {
+    pub(crate) fn EndRuleBody(&mut self, offset: u32) {
         while self.stack.last().is_some_and(|frame| !frame.body) {
             self.stack.pop();
         }
@@ -777,7 +775,7 @@ impl CSSParserImplRuleObserver for SourceObserver {
         }
         self.ranges.push(frame.range);
     }
-    fn ObserveErroneousAtRuleWithProperties(
+    pub(crate) fn ObserveErroneousAtRuleWithProperties(
         &mut self,
         offset: u32,
         id: CSSAtRuleID,
@@ -785,7 +783,7 @@ impl CSSParserImplRuleObserver for SourceObserver {
     ) {
         self.ObserveErroneousAtRule(offset, id);
     }
-    fn ObserveNestedDeclarations(&mut self, index: usize) {
+    pub(crate) fn ObserveNestedDeclarations(&mut self, index: usize) {
         // inspector_css_parser_observer.cc:371-447. No source tokenization:
         // transfer declaration observations after the preceding child rule.
         while self.stack.last().is_some_and(|frame| !frame.body) {
@@ -820,7 +818,7 @@ impl CSSParserImplRuleObserver for SourceObserver {
             .insert(index.min(frame.children.len()), range.clone());
         self.ranges.push(range);
     }
-    fn ObserveProperty(&mut self, start: u32, end: u32, _: bool, parsed: bool) {
+    pub(crate) fn ObserveProperty(&mut self, start: u32, end: u32, _: bool, parsed: bool) {
         let end = end
             + u32::from(
                 StringView::from(&self.source).Span16().get(end as usize) == Some(&(b';' as u16)),
@@ -842,7 +840,7 @@ impl CSSParserImplRuleObserver for SourceObserver {
             }
         }
     }
-    fn ObserveFontFeatureType(
+    pub(crate) fn ObserveFontFeatureType(
         &mut self,
         feature: crate::style_rule_font_feature_values::FontFeatureType,
     ) {
@@ -878,19 +876,6 @@ impl RuleBucketTable for Unavailable {
     }
     fn Entries(&self) -> Vec<(AtomicString, Extent)> {
         match *self {}
-    }
-}
-impl CSSUrlRequestModifiersConsumer<CSSParserContext<Backend>> for Backend {
-    type Modifiers = crate::style_rule_import::CSSUrlRequestModifiers;
-    fn CSSURLRequestModifiersEnabled() -> bool {
-        false
-    }
-    fn ConsumeUrlRequestModifiers<T: TokenStreamTokenizer>(
-        _: &mut CSSParserTokenStream<'_, T>,
-        _: &CSSParserContext<Self>,
-        modifiers: &mut Self::Modifiers,
-    ) -> bool {
-        false
     }
 }
 /// Returned rules own the real translated selector and value allocations.
@@ -1244,13 +1229,13 @@ pub struct ProductionSupportsRule {
     pub source_range: SourceRange,
     pub source_order: u32,
 }
-pub type ConcreteKeyframe = crate::style_rule_keyframe::StyleRuleKeyframe<Backend>;
+pub use crate::style_rule_keyframe::StyleRuleKeyframe;
 // Parser-only collaborator for css_keyframes_rule.h:42-81. The CSSOM adapter
 // can project these Rc keyframe/property owners without any reparsing.
 pub struct ConcreteKeyframes {
     pub name: AtomicString,
     pub vendor_prefixed: bool,
-    pub keys: Vec<Rc<ConcreteKeyframe>>,
+    pub keys: Vec<Rc<StyleRuleKeyframe>>,
 }
 pub struct ProductionFontFaceRule {
     pub rule: StyleRuleFontFace<Backend>,
@@ -1261,7 +1246,7 @@ pub struct ProductionFontFaceRule {
     pub source_range: SourceRange,
 }
 pub struct ProductionKeyframeRule {
-    pub rule: Rc<ConcreteKeyframe>,
+    pub rule: Rc<StyleRuleKeyframe>,
     pub key_source: String,
     pub declaration_source: String,
     pub source_range: SourceRange,
@@ -1395,7 +1380,7 @@ pub(crate) fn ParseStyleSheetWithContext(
         ..SourceObserver::default()
     };
     if vtt {
-        CSSParserImpl::<Backend>::ParseStyleSheetWithObserver(
+        CSSParserImpl::ParseStyleSheetWithObserver(
             text,
             &context,
             &mut contents,
@@ -1404,7 +1389,7 @@ pub(crate) fn ParseStyleSheetWithContext(
             Some(&mut observer),
         );
     } else {
-        CSSParserImpl::<Backend>::ParseStyleSheetForInspector(
+        CSSParserImpl::ParseStyleSheetForInspector(
             text,
             Some(&context),
             &mut contents,
@@ -1881,30 +1866,22 @@ fn Flatten(
         }),
     }
 }
-impl CSSParserImplBackend for Backend {
-    type Platform = Backend;
-    type ValueBackend = ProductionCSSValueDispatch;
-    type StyleSheetContents = Rc<StyleSheetContents<Backend>>;
-    type CSSParserObserver = SourceObserver;
-    type CSSLazyParsingState = Unavailable;
-    type MediaQuerySet = QuerySet;
-    type StyleRule = StyleRule<Backend>;
-    type StyleRuleBase = StyleRuleBase<Backend>;
-    fn AtRuleFeatures() -> AtRuleRuntimeFeatures {
+impl CSSParserImpl<'_> {
+    pub(crate) fn AtRuleFeatures() -> AtRuleRuntimeFeatures {
         AtRuleRuntimeFeatures {
             css_mixins: true,
             css_functions: true,
             ..AtRuleRuntimeFeatures::default()
         }
     }
-    fn ConsumeAtRuleContents<T: TokenStreamTokenizer>(
-        parser: &mut CSSParserImpl<'_, Self>,
+    pub(crate) fn DispatchAtRuleContents<T: TokenStreamTokenizer>(
+        parser: &mut CSSParserImpl<'_>,
         id: CSSAtRuleID,
         stream: &mut CSSParserTokenStream<'_, T>,
         allowed_rules: AllowedRules,
         nesting_type: CSSNestingType,
-        parent_rule_for_nesting: Option<Rc<Self::StyleRule>>,
-    ) -> Option<Rc<Self::StyleRuleBase>> {
+        parent_rule_for_nesting: Option<Rc<StyleRule<Backend>>>,
+    ) -> Option<Rc<StyleRuleBase<Backend>>> {
         if !allowed_rules.Has(id) {
             parser.ConsumeErroneousAtRule(stream, id);
             return None;
@@ -1930,8 +1907,8 @@ impl CSSParserImplBackend for Backend {
                 parser.ConsumeStartingStyleRule(stream, nesting_type, parent_rule_for_nesting)
             }
             CSSAtRuleID::kCSSAtRuleImport => {
-                let modifiers = <Backend as CSSParserImplRuleBackend>::NewUrlRequestModifiers();
-                let uri = ConsumeStringOrURI::<_, Backend, _>(stream, parser.GetContext()?, None);
+                let modifiers = CSSParserImpl::NewUrlRequestModifiers();
+                let uri = ConsumeStringOrURI(stream, parser.GetContext()?, None);
                 parser.ConsumeImportRule(uri, stream, &modifiers)
             }
             CSSAtRuleID::kCSSAtRuleNamespace => parser.ConsumeNamespaceRule(stream),
@@ -1958,13 +1935,13 @@ impl CSSParserImplBackend for Backend {
             }
         }
     }
-    fn ConsumeQualifiedRule<T: TokenStreamTokenizer>(
-        parser: &mut CSSParserImpl<'_, Self>,
+    pub(crate) fn DispatchQualifiedRule<T: TokenStreamTokenizer>(
+        parser: &mut CSSParserImpl<'_>,
         stream: &mut CSSParserTokenStream<'_, T>,
         allowed_rules: AllowedRules,
         nesting_type: CSSNestingType,
-        parent_rule_for_nesting: Option<Rc<Self::StyleRule>>,
-    ) -> Option<Rc<Self::StyleRuleBase>> {
+        parent_rule_for_nesting: Option<Rc<StyleRule<Backend>>>,
+    ) -> Option<Rc<StyleRuleBase<Backend>>> {
         let start = stream.LookAheadOffset();
         let result = parser.ConsumeQualifiedRule(
             stream,
@@ -2015,47 +1992,14 @@ fn ParseFontFaceDescriptor(
     )
     .map_err(kind)
 }
-impl crate::style_rule_keyframe::StyleRuleKeyframeBackend for Backend {
-    type ExecutionContext = CSSParserContext<Backend>;
-    type PropertySet = CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>;
-    fn ParseKeyframeKeyList(
-        context: &Self::ExecutionContext,
-        text: &String,
-    ) -> Option<Vec<KeyframeOffset>> {
-        CSSParserImpl::<Backend>::ParseKeyframeKeyList(Some(context), text)
-    }
-    fn TimelineRangeNameToString(name: crate::style_rule_keyframe::TimelineNamedRange) -> String {
-        use crate::style_rule_keyframe::TimelineNamedRange as R;
-        String::from(match name {
-            R::kNone => "none",
-            R::kCover => "cover",
-            R::kContain => "contain",
-            R::kEntry => "entry",
-            R::kEntryCrossing => "entry-crossing",
-            R::kExit => "exit",
-            R::kExitCrossing => "exit-crossing",
-            R::kScroll => "scroll",
-        })
-    }
-    fn FormatNumber(value: f64) -> String {
-        values::numeric(value, crate::css_primitive_value::UnitType::kNumber).CssText()
-    }
-    fn PropertiesAsText(properties: &Self::PropertySet) -> String {
-        match properties {
-            CSSPropertyValueSetRuleHandle::Immutable(set) => SerializeProperties(set),
-            CSSPropertyValueSetRuleHandle::Mutable(set) => SerializeProperties(&set.borrow()),
-        }
-    }
-}
 pub(crate) fn SerializeProperties(set: &CSSPropertyValueSet<ProductionCSSValueDispatch>) -> String {
     set.AsText()
 }
 
-impl CSSParserImplValueBackend for Backend {
-    type CSSVariableData = CSSVariableData;
-    fn ParseAsUnresolvedCSSPropertyID(
+impl CSSParserImpl<'_> {
+    pub(crate) fn ParseAsUnresolvedCSSPropertyID(
         token: &crate::parser::css_parser_token::CSSParserToken,
-        context: &CSSParserContext<Self::Platform>,
+        context: &CSSParserContext<Backend>,
     ) -> CSSPropertyID {
         {
             let name = token.Value().ToString().Utf8();
@@ -2072,13 +2016,13 @@ impl CSSParserImplValueBackend for Backend {
             }
         }
     }
-    fn ParseDescriptorValue<T: TokenStreamTokenizer>(
+    pub(crate) fn ParseDescriptorValue<T: TokenStreamTokenizer>(
         rule: RuleType,
         id: crate::parser::at_rule_descriptors::AtRuleDescriptorID,
         variable: &AtomicString,
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Self::Platform>,
-        properties: &mut Vec<CSSPropertyValue<Self::ValueBackend>>,
+        context: &CSSParserContext<Backend>,
+        properties: &mut Vec<CSSPropertyValue<ProductionCSSValueDispatch>>,
     ) {
         let start = stream.LookAheadOffset();
         if matches!(rule, RuleType::kFunction | RuleType::kMixin) {
@@ -2167,12 +2111,12 @@ impl CSSParserImplValueBackend for Backend {
             ),
         }
     }
-    fn CSSPropertyParserParseValue<T: TokenStreamTokenizer>(
+    pub(crate) fn CSSPropertyParserParseValue<T: TokenStreamTokenizer>(
         property: CSSPropertyID,
         allow_important: bool,
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: Option<&CSSParserContext<Self::Platform>>,
-        properties: &mut Vec<CSSPropertyValue<Self::ValueBackend>>,
+        context: Option<&CSSParserContext<Backend>>,
+        properties: &mut Vec<CSSPropertyValue<ProductionCSSValueDispatch>>,
         rule: RuleType,
     ) {
         let text = ConsumeOriginalComponentValue(stream);
@@ -2199,12 +2143,12 @@ impl CSSParserImplValueBackend for Backend {
             Err(_) => {},
         }
     }
-    fn ConsumeCSSWideKeyword<T: TokenStreamTokenizer>(
+    pub(crate) fn ConsumeCSSWideKeyword<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Self::Platform>,
+        context: &CSSParserContext<Backend>,
         allow_important: bool,
         important: &mut bool,
-    ) -> Option<Rc<crate::css_value::CSSValue<Self::ValueBackend>>> {
+    ) -> Option<Rc<crate::css_value::CSSValue<ProductionCSSValueDispatch>>> {
         let saved = stream.Save();
         let text = ConsumeOriginalComponentValue(stream);
         let result = crate::parser::production_property_parser::ParseCustomPropertyWithContext(
@@ -2222,7 +2166,7 @@ impl CSSParserImplValueBackend for Backend {
         stream.Restore(saved);
         None
     }
-    fn ConsumeVariableParserUnparsedDeclaration<T: TokenStreamTokenizer>(
+    pub(crate) fn ConsumeVariableParserUnparsedDeclaration<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
         allow_important: bool,
         animation_tainted: bool,
@@ -2230,8 +2174,8 @@ impl CSSParserImplValueBackend for Backend {
         restricted_value: bool,
         comma_ends_declaration: bool,
         important: &mut bool,
-        context: &CSSParserContext<Self::Platform>,
-    ) -> Option<Rc<Self::CSSVariableData>> {
+        context: &CSSParserContext<Backend>,
+    ) -> Option<Rc<CSSVariableData>> {
         let text = ConsumeOriginalComponentValue(stream);
         let property = crate::parser::production_property_parser::ParseCustomPropertyWithContext(
             "--unparsed",
@@ -2255,10 +2199,10 @@ impl CSSParserImplValueBackend for Backend {
         data.is_animation_tainted = animation_tainted;
         Some(Rc::new(data))
     }
-    fn NewCSSUnparsedDeclarationValue(
-        data: Rc<Self::CSSVariableData>,
-        context: &CSSParserContext<Self::Platform>,
-    ) -> Rc<crate::css_value::CSSValue<Self::ValueBackend>> {
+    pub(crate) fn NewCSSUnparsedDeclarationValue(
+        data: Rc<CSSVariableData>,
+        context: &CSSParserContext<Backend>,
+    ) -> Rc<crate::css_value::CSSValue<ProductionCSSValueDispatch>> {
         Rc::new(values::Value::new(
             CSSValuePayload::kUnparsedDeclarationClass(values::CSSUnparsedDeclarationValue {
                 data,
@@ -2268,27 +2212,27 @@ impl CSSParserImplValueBackend for Backend {
             }),
         ))
     }
-    fn VisitedColumnRuleColorFeature() -> <Self::Platform as CSSParserContextPlatform>::WebFeature {
+    pub(crate) fn VisitedColumnRuleColorFeature() -> <Backend as CSSParserContextPlatform>::WebFeature {
         Feature::Property
     }
-    fn IdentifierWasQuirky(
-        value: &<Self::ValueBackend as crate::css_value::CSSValueDispatch>::CSSIdentifierValue,
+    pub(crate) fn IdentifierWasQuirky(
+        value: &<ProductionCSSValueDispatch as crate::css_value::CSSValueDispatch>::CSSIdentifierValue,
     ) -> bool {
         false
     }
-    fn IdentifierValueID(
-        value: &<Self::ValueBackend as crate::css_value::CSSValueDispatch>::CSSIdentifierValue,
+    pub(crate) fn IdentifierValueID(
+        value: &<ProductionCSSValueDispatch as crate::css_value::CSSValueDispatch>::CSSIdentifierValue,
     ) -> CSSValueID {
         value.0
     }
-    fn QuirksModeCursorHandFeature() -> <Self::Platform as CSSParserContextPlatform>::WebFeature {
+    pub(crate) fn QuirksModeCursorHandFeature() -> <Backend as CSSParserContextPlatform>::WebFeature {
         Feature::Property
     }
 }
 
-impl crate::parser::css_supports_parser::CSSSupportsBackend for Backend {
-    fn SupportsComplexSelector<T: TokenStreamTokenizer>(
-        parser: &mut CSSParserImpl<'_, Self>,
+impl crate::parser::css_supports_parser::CSSSupportsParser {
+    pub(crate) fn SupportsComplexSelector<T: TokenStreamTokenizer>(
+        parser: &mut CSSParserImpl<'_>,
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> bool {
         let context = SelectorParserContext {
@@ -2311,16 +2255,16 @@ impl crate::parser::css_supports_parser::CSSSupportsBackend for Backend {
         };
         CSSSelectorParser::SupportsComplexSelectorStream(stream, &context, &options)
     }
-    fn CSSSupportsAtRuleFunctionEnabled() -> bool {
+    pub(crate) fn CSSSupportsAtRuleFunctionEnabled() -> bool {
         false
     }
-    fn CSSSupportsNamedFeatureFunctionEnabled() -> bool {
+    pub(crate) fn CSSSupportsNamedFeatureFunctionEnabled() -> bool {
         false
     }
-    fn IsSupportedNamedFeature(id: CSSValueID) -> bool {
+    pub(crate) fn IsSupportedNamedFeature(id: CSSValueID) -> bool {
         id == CSSValueID::kAnchorPositionFollowsTransforms
     }
-    fn IsBlinkFeatureEnabled(name: &String) -> bool {
+    pub(crate) fn IsBlinkFeatureEnabled(name: &String) -> bool {
         // Chromium's built-in html.css is parsed in UA sheet mode and uses
         // blink-feature() to select between the enabled and disabled forms of
         // a rule.  Keep that decision in the parser's runtime-feature backend;
@@ -2363,11 +2307,10 @@ impl crate::parser::css_supports_parser::CSSSupportsBackend for Backend {
         }
     }
 }
-impl CSSParserImplPageBackend for Backend {
-    type SelectorParserContext = SelectorParserContext;
-    fn SelectorParserContext(
-        document: Option<DocumentHandle<Self::Platform>>,
-    ) -> Self::SelectorParserContext {
+impl CSSParserImpl<'_> {
+    pub(crate) fn SelectorParserContext(
+        document: Option<DocumentHandle<Backend>>,
+    ) -> SelectorParserContext {
         SelectorParserContext {
             html: true,
             quirks: false,
@@ -2375,11 +2318,11 @@ impl CSSParserImplPageBackend for Backend {
     }
 }
 
-impl CSSParserImplKeyframeBackend for Backend {
-    fn ConsumeTimelineRangeNameAndPercent<T: TokenStreamTokenizer>(
-        context: Option<&CSSParserContext<Self::Platform>>,
+impl CSSParserImpl<'_> {
+    pub(crate) fn ConsumeTimelineRangeNameAndPercent<T: TokenStreamTokenizer>(
+        context: Option<&CSSParserContext<Backend>>,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<<Self::ValueBackend as crate::css_value::CSSValueDispatch>::CSSValueList>> {
+    ) -> Option<Rc<<ProductionCSSValueDispatch as crate::css_value::CSSValueDispatch>::CSSValueList>> {
         let id = stream.Peek().Id();
         if id == CSSValueID::kScroll {
             ValueDiagnostic(
@@ -2423,8 +2366,8 @@ impl CSSParserImplKeyframeBackend for Backend {
             values::ListSeparator::Space,
         )))
     }
-    fn TimelineRangeListName(
-        list: &<Self::ValueBackend as crate::css_value::CSSValueDispatch>::CSSValueList,
+    pub(crate) fn TimelineRangeListName(
+        list: &<ProductionCSSValueDispatch as crate::css_value::CSSValueDispatch>::CSSValueList,
     ) -> crate::style_rule_keyframe::TimelineNamedRange {
         use crate::style_rule_keyframe::TimelineNamedRange as R;
         match list.values.first().map(|value| value.Payload()) {
@@ -2440,8 +2383,8 @@ impl CSSParserImplKeyframeBackend for Backend {
             _ => R::kNone,
         }
     }
-    fn TimelineRangeListClampedPercent(
-        list: &<Self::ValueBackend as crate::css_value::CSSValueDispatch>::CSSValueList,
+    pub(crate) fn TimelineRangeListClampedPercent(
+        list: &<ProductionCSSValueDispatch as crate::css_value::CSSValueDispatch>::CSSValueList,
     ) -> f64 {
         match list.values.get(1).map(|value| value.Payload()) {
             Some(CSSValuePayload::kNumericLiteralClass(value)) => value.DoubleValue(),
@@ -2450,31 +2393,27 @@ impl CSSParserImplKeyframeBackend for Backend {
     }
 }
 
-impl CSSParserImplSheetBackend for Backend {
-    type ParseStyleSheetTimer = Unavailable;
-    type DocumentView = Unavailable;
-    type UkmAggregator = Unavailable;
-    type TextPosition = Unavailable;
-    fn DocumentView(document: &DocumentHandle<Self::Platform>) -> Option<Rc<Self::DocumentView>> {
-        unavailable("CSSParserImplSheetBackend::DocumentView")
+impl CSSParserImpl<'_> {
+    pub(crate) fn DocumentView(document: &DocumentHandle<Backend>) -> Option<Rc<Unavailable>> {
+        unavailable("CSSParserImpl::DocumentView")
     }
-    fn ViewUkmAggregator(view: &Self::DocumentView) -> Option<Rc<Self::UkmAggregator>> {
-        unavailable("CSSParserImplSheetBackend::ViewUkmAggregator")
+    pub(crate) fn ViewUkmAggregator(view: &Unavailable) -> Option<Rc<Unavailable>> {
+        unavailable("CSSParserImpl::ViewUkmAggregator")
     }
-    fn GetScopedParseStyleSheetTimer(
-        aggregator: &Self::UkmAggregator,
-    ) -> Self::ParseStyleSheetTimer {
-        unavailable("CSSParserImplSheetBackend::GetScopedParseStyleSheetTimer")
+    pub(crate) fn GetScopedParseStyleSheetTimer(
+        aggregator: &Unavailable,
+    ) -> Unavailable {
+        unavailable("CSSParserImpl::GetScopedParseStyleSheetTimer")
     }
-    fn TraceBeginStyleSheet(
-        base_url: &<Self::Platform as CSSParserContextPlatform>::URL,
+    pub(crate) fn TraceBeginStyleSheet(
+        base_url: &<Backend as CSSParserContextPlatform>::URL,
         mode: CSSParserMode,
     ) {
         let mut span = browser_tracing::span("style_parser", "CSSParserImpl::ParseStyleSheet");
         span.set("mode", mode as u8 as f64);
         PARSER_TRACE_STACK.with(|stack| stack.borrow_mut().push(span));
     }
-    fn TraceBeginStyleSheetParse() {
+    pub(crate) fn TraceBeginStyleSheetParse() {
         PARSER_TRACE_STACK.with(|stack| {
             stack.borrow_mut().push(browser_tracing::span(
                 "style_parser",
@@ -2482,7 +2421,7 @@ impl CSSParserImplSheetBackend for Backend {
             ))
         });
     }
-    fn TraceEndStyleSheetParse() {
+    pub(crate) fn TraceEndStyleSheetParse() {
         PARSER_TRACE_STACK.with(|stack| {
             stack
                 .borrow_mut()
@@ -2490,110 +2429,109 @@ impl CSSParserImplSheetBackend for Backend {
                 .expect("balanced stylesheet parse trace");
         });
     }
-    fn TraceEndStyleSheet(token_count: u32, length: u32) {
+    pub(crate) fn TraceEndStyleSheet(token_count: u32, length: u32) {
         PARSER_TRACE_STACK.with(|stack| {
             let mut span = stack.borrow_mut().pop().expect("balanced stylesheet trace");
             span.set("tokens", token_count as f64);
             span.set("length", length as f64);
         });
     }
-    fn NewLazyParsingState(
-        context: &CSSParserContext<Self::Platform>,
+    pub(crate) fn NewLazyParsingState(
+        context: &CSSParserContext<Backend>,
         text: &String,
-        sheet: &mut Self::StyleSheetContents,
-    ) -> Self::CSSLazyParsingState {
-        unavailable("CSSParserImplSheetBackend::NewLazyParsingState")
+        sheet: &mut Rc<StyleSheetContents<Backend>>,
+    ) -> Unavailable {
+        unavailable("CSSParserImpl::NewLazyParsingState")
     }
-    fn AnyOwnerDocument(
-        sheet: &Self::StyleSheetContents,
-    ) -> Option<DocumentHandle<Self::Platform>> {
-        unavailable("CSSParserImplSheetBackend::AnyOwnerDocument")
+    pub(crate) fn AnyOwnerDocument(
+        sheet: &Rc<StyleSheetContents<Backend>>,
+    ) -> Option<DocumentHandle<Backend>> {
+        unavailable("CSSParserImpl::AnyOwnerDocument")
     }
-    fn MinimumTextPosition() -> Self::TextPosition {
-        unavailable("CSSParserImplSheetBackend::MinimumTextPosition")
+    pub(crate) fn MinimumTextPosition() -> Unavailable {
+        unavailable("CSSParserImpl::MinimumTextPosition")
     }
-    fn GetTextPosition(
-        document: &DocumentHandle<Self::Platform>,
+    pub(crate) fn GetTextPosition(
+        document: &DocumentHandle<Backend>,
         offset: u32,
         text: &String,
-        position: &mut Self::TextPosition,
+        position: &mut Unavailable,
     ) {
-        unavailable("CSSParserImplSheetBackend::GetTextPosition")
+        unavailable("CSSParserImpl::GetTextPosition")
     }
-    fn SetImportPositionHint(rule: &Self::StyleRuleBase, position: Self::TextPosition) {
-        unavailable("CSSParserImplSheetBackend::SetImportPositionHint")
+    pub(crate) fn SetImportPositionHint(rule: &StyleRuleBase<Backend>, position: Unavailable) {
+        unavailable("CSSParserImpl::SetImportPositionHint")
     }
-    fn ParserAppendRule(sheet: &mut Self::StyleSheetContents, rule: Rc<Self::StyleRuleBase>) {
+    pub(crate) fn ParserAppendRule(sheet: &mut Rc<StyleSheetContents<Backend>>, rule: Rc<StyleRuleBase<Backend>>) {
         sheet.ParserAppendRule(rule)
     }
-    fn SetHasSyntacticallyValidCSSHeader(sheet: &mut Self::StyleSheetContents, valid: bool) {
+    pub(crate) fn SetHasSyntacticallyValidCSSHeader(sheet: &mut Rc<StyleSheetContents<Backend>>, valid: bool) {
         sheet.SetHasSyntacticallyValidCSSHeader(valid)
     }
 }
 
-impl CSSParserImplRuleBackend for Backend {
-    type RuleDependencies = Backend;
-    fn SetHasMediaQueries(sheet: &Self::StyleSheetContents) {
+impl CSSParserImpl<'_> {
+    pub(crate) fn SetHasMediaQueries(sheet: &Rc<StyleSheetContents<Backend>>) {
         sheet.SetHasMediaQueries()
     }
-    fn SetHasFontFaceRule(sheet: &Self::StyleSheetContents) {
+    pub(crate) fn SetHasFontFaceRule(sheet: &Rc<StyleSheetContents<Backend>>) {
         sheet.SetHasFontFaceRule()
     }
-    fn CountAtRule(context: &CSSParserContext<Self::Platform>, id: CSSAtRuleID) {
+    pub(crate) fn CountAtRule(context: &CSSParserContext<Backend>, id: CSSAtRuleID) {
         context.CountWebFeature(Feature::AtRule(id))
     }
-    fn CascadeLayersFeature() -> <Self::Platform as CSSParserContextPlatform>::WebFeature {
+    pub(crate) fn CascadeLayersFeature() -> <Backend as CSSParserContextPlatform>::WebFeature {
         Feature::Rule
     }
-    fn QuotedKeyframesFeature() -> <Self::Platform as CSSParserContextPlatform>::WebFeature {
+    pub(crate) fn QuotedKeyframesFeature() -> <Backend as CSSParserContextPlatform>::WebFeature {
         Feature::Rule
     }
-    fn NewUrlRequestModifiers() -> Self::Modifiers {
+    pub(crate) fn NewUrlRequestModifiers() -> CSSUrlRequestModifiers {
         crate::style_rule_import::CSSUrlRequestModifiers::default()
     }
-    fn CSSSupportsForImportRulesEnabled() -> bool {
+    pub(crate) fn CSSSupportsForImportRulesEnabled() -> bool {
         true
     }
-    fn CSSScopeImportEnabled() -> bool {
+    pub(crate) fn CSSScopeImportEnabled() -> bool {
         false
     }
-    fn CSSRevertRuleEnabled() -> bool {
+    pub(crate) fn CSSRevertRuleEnabled() -> bool {
         false
     }
-    fn ConsumeSupportsCondition<T: TokenStreamTokenizer>(
-        parser: &mut CSSParserImpl<'_, Self>,
+    pub(crate) fn ConsumeSupportsCondition<T: TokenStreamTokenizer>(
+        parser: &mut CSSParserImpl<'_>,
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> SupportsResult {
         crate::parser::css_supports_parser::CSSSupportsParser::ConsumeSupportsCondition(
             stream, parser,
         )
     }
-    fn ConsumeStyleScope<T: TokenStreamTokenizer>(
-        parser: &mut CSSParserImpl<'_, Self>,
+    pub(crate) fn ConsumeStyleScope<T: TokenStreamTokenizer>(
+        parser: &mut CSSParserImpl<'_>,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::StyleScope>>
+    ) -> Option<Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleScope>>
     {
         crate::style_scope::StyleScope::Consume(parser, stream, CSSNestingType::kNone, None)
     }
-    fn ParseMediaQuerySetString(
+    pub(crate) fn ParseMediaQuerySetString(
         text: String,
-        context: &CSSParserContext<Self::Platform>,
-    ) -> Rc<Self::MediaQuerySet> {
+        context: &CSSParserContext<Backend>,
+    ) -> Rc<QuerySet> {
         Rc::new(
             MediaQueryParser::new(MediaQueryFeatureFlags::default())
                 .ParseMediaQuerySet(StringView::from(&text)),
         )
     }
-    fn ParseMediaQuerySet<T: TokenStreamTokenizer>(
+    pub(crate) fn ParseMediaQuerySet<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Self::Platform>,
-    ) -> Rc<Self::MediaQuerySet> {
+        context: &CSSParserContext<Backend>,
+    ) -> Rc<QuerySet> {
         Rc::new(
             MediaQueryParser::new(MediaQueryFeatureFlags::default())
                 .ParseMediaQuerySetFromStream(stream),
         )
     }
-    fn CachedMediaQuery(edge: Member<Self::MediaQuerySet>) -> Option<Rc<Self::MediaQuerySet>> {
+    pub(crate) fn CachedMediaQuery(edge: Member<QuerySet>) -> Option<Rc<QuerySet>> {
         MEDIA_EDGES.with(|values| {
             values
                 .borrow()
@@ -2602,22 +2540,22 @@ impl CSSParserImplRuleBackend for Backend {
                 .cloned()
         })
     }
-    fn MediaQueryCacheEdge(query: &Rc<Self::MediaQuerySet>) -> Member<Self::MediaQuerySet> {
+    pub(crate) fn MediaQueryCacheEdge(query: &Rc<QuerySet>) -> Member<QuerySet> {
         MEDIA_EDGES.with(|values| values.borrow_mut().push(query.clone()));
         Member::from_ptr(Rc::as_ptr(query) as *mut QuerySet)
     }
-    fn NewImportRule(
+    pub(crate) fn NewImportRule(
         uri: AtomicString,
         layer: Vec<AtomicString>,
         scope: Option<
-            Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::StyleScope>,
+            Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleScope>,
         >,
         supported: bool,
         supports: String,
-        media: Rc<Self::MediaQuerySet>,
+        media: Rc<QuerySet>,
         origin_clean: bool,
-        modifiers: &Self::Modifiers,
-    ) -> Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::StyleRuleImport>
+        modifiers: &CSSUrlRequestModifiers,
+    ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleImport>
     {
         Rc::new(StyleRuleImport::new(
             String::FromUtf8(uri.Utf8().as_bytes()),
@@ -2634,30 +2572,30 @@ impl CSSParserImplRuleBackend for Backend {
             modifiers,
         ))
     }
-    fn NewNamespaceRule(
+    pub(crate) fn NewNamespaceRule(
         prefix: AtomicString,
         uri: AtomicString,
-    ) -> Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::StyleRuleNamespace>
+    ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleNamespace>
     {
         Rc::new(crate::style_rule_namespace::StyleRuleNamespace::new(
             prefix, uri,
         ))
     }
-    fn NewKeyframeRule(
+    pub(crate) fn NewKeyframeRule(
         keys: Vec<KeyframeOffset>,
-        properties: Rc<CSSPropertyValueSet<Self::ValueBackend>>,
-    ) -> Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::StyleRuleKeyframe>
+        properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>,
+    ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleKeyframe>
     {
-        Rc::new(ConcreteKeyframe::new(
+        Rc::new(StyleRuleKeyframe::new(
             keys,
             CSSPropertyValueSetRuleHandle::FromImmutable(properties),
         ))
     }
-    fn NewKeyframesRule(
+    pub(crate) fn NewKeyframesRule(
         name: String,
         vendor_prefixed: bool,
-        keys: Vec<Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::StyleRuleKeyframe>>,
-    ) -> Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::StyleRuleKeyframes>
+        keys: Vec<Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleKeyframe>>,
+    ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleKeyframes>
     {
         Rc::new(ConcreteKeyframes {
             name: AtomicString::from_utf16(StringView::from(&name).Span16()),
@@ -2665,46 +2603,46 @@ impl CSSParserImplRuleBackend for Backend {
             keys,
         })
     }
-fn NewNestedDeclarationsRule(nesting: CSSNestingType, inner: crate::style_rule::StyleRule<Self::RuleDependencies>)
-    -> Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::StyleRuleNestedDeclarations>{
+    pub(crate) fn NewNestedDeclarationsRule(nesting: CSSNestingType, inner: crate::style_rule::StyleRule<Backend>)
+    -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleNestedDeclarations>{
         Rc::new(
             crate::style_rule_nested_declarations::StyleRuleNestedDeclarations::new(nesting, inner),
         )
     }
-fn NewFunctionDeclarationsRule(properties: Rc<CSSPropertyValueSet<Self::ValueBackend>>)
-    -> Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::StyleRuleFunctionDeclarations>{
+    pub(crate) fn NewFunctionDeclarationsRule(properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>)
+    -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleFunctionDeclarations>{
         Rc::new(
             crate::style_rule_function_declarations::StyleRuleFunctionDeclarations::new(
                 CSSPropertyValueSetRuleHandle::FromImmutable(properties),
             ),
         )
     }
-    fn ConsumeMixinRuleListOrNestedDeclarationList<T: TokenStreamTokenizer>(
-        parser: &mut CSSParserImpl<'_, Self>,
+    pub(crate) fn ConsumeMixinRuleListOrNestedDeclarationList<T: TokenStreamTokenizer>(
+        parser: &mut CSSParserImpl<'_>,
         stream: &mut CSSParserTokenStream<'_, T>,
         nesting: CSSNestingType,
-        parent: Rc<Self::StyleRule>,
-        rules: &mut Vec<Rc<Self::StyleRuleBase>>,
+        parent: Rc<StyleRule<Backend>>,
+        rules: &mut Vec<Rc<StyleRuleBase<Backend>>>,
     ) {
         // css_parser_impl.cc:2696-2731. The fake parent allocation must remain
         // alive because copied nested selectors retain its identity.
         parser.ConsumeRuleListOrNestedDeclarationList(stream, nesting, Some(parent), rules)
     }
-    fn ConsumeFontFamily<T: TokenStreamTokenizer>(
+    pub(crate) fn ConsumeFontFamily<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Self::Platform>,
-    ) -> Option<Vec<Rc<crate::css_value::CSSValue<Self::ValueBackend>>>> {
+        context: &CSSParserContext<Backend>,
+    ) -> Option<Vec<Rc<crate::css_value::CSSValue<ProductionCSSValueDispatch>>>> {
         crate::parser::production_property_parser::ConsumeFontFamily(stream).ok()
     }
-    fn FontFamilyValue(
-        value: &<Self::ValueBackend as crate::css_value::CSSValueDispatch>::CSSFontFamilyValue,
+    pub(crate) fn FontFamilyValue(
+        value: &<ProductionCSSValueDispatch as crate::css_value::CSSValueDispatch>::CSSFontFamilyValue,
     ) -> AtomicString {
         AtomicString::from_utf16(StringView::from(&value.0).Span16())
     }
-    fn ConsumeNonNegativeIntegerOrNumberCalc<T: TokenStreamTokenizer>(
+    pub(crate) fn ConsumeNonNegativeIntegerOrNumberCalc<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Self::Platform>,
-    ) -> Option<Rc<crate::css_value::CSSValue<Self::ValueBackend>>> {
+        context: &CSSParserContext<Backend>,
+    ) -> Option<Rc<crate::css_value::CSSValue<ProductionCSSValueDispatch>>> {
         let start = stream.LookAheadOffset();
         match crate::parser::production_property_parser::ConsumeNonNegativeIntegerOrNumberCalc(
             stream,
@@ -2718,8 +2656,8 @@ fn NewFunctionDeclarationsRule(properties: Rc<CSSPropertyValueSet<Self::ValueBac
             }
         }
     }
-    fn PrimitiveNumberValueIfKnown(
-        value: &crate::css_value::CSSValue<Self::ValueBackend>,
+    pub(crate) fn PrimitiveNumberValueIfKnown(
+        value: &crate::css_value::CSSValue<ProductionCSSValueDispatch>,
     ) -> Option<f64> {
         match value.Payload() {
             CSSValuePayload::kNumericLiteralClass(number) => number.GetValueIfKnown(),
@@ -2730,7 +2668,7 @@ fn NewFunctionDeclarationsRule(properties: Rc<CSSPropertyValueSet<Self::ValueBac
             _ => None,
         }
     }
-    fn StartsCustomPropertyDeclaration<T: TokenStreamTokenizer>(
+    pub(crate) fn StartsCustomPropertyDeclaration<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> bool {
         let token = stream.Peek().clone();
@@ -2752,14 +2690,14 @@ fn NewFunctionDeclarationsRule(properties: Rc<CSSPropertyValueSet<Self::ValueBac
         stream.Restore(save);
         result
     }
-    fn ConsumeSelector<T: TokenStreamTokenizer>(
+    pub(crate) fn ConsumeSelector<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: Option<&CSSParserContext<Self::Platform>>,
+        context: Option<&CSSParserContext<Backend>>,
         nesting: CSSNestingType,
-        parent: Option<Rc<Self::StyleRule>>,
+        parent: Option<Rc<StyleRule<Backend>>>,
         semicolon_aborts_nested_selector: bool,
-        sheet: Option<&mut Self::StyleSheetContents>,
-        observer: Option<&mut Self::CSSParserObserver>,
+        sheet: Option<&mut Rc<StyleSheetContents<Backend>>>,
+        observer: Option<&mut SourceObserver>,
         arena: &mut Vec<CSSSelector>,
         has_visited_pseudo: &mut bool,
     ) -> std::ops::Range<usize> {
@@ -2804,40 +2742,40 @@ fn NewFunctionDeclarationsRule(properties: Rc<CSSPropertyValueSet<Self::ValueBac
         );
         start..arena.len()
     }
-    fn HasAVX2AndPCLMUL() -> bool {
-        unavailable("CSSParserImplRuleBackend::HasAVX2AndPCLMUL")
+    pub(crate) fn HasAVX2AndPCLMUL() -> bool {
+        unavailable("CSSParserImpl::HasAVX2AndPCLMUL")
     }
-    fn FindLengthOfDeclarationList(text: &StringView) -> usize {
-        unavailable("CSSParserImplRuleBackend::FindLengthOfDeclarationList")
+    pub(crate) fn FindLengthOfDeclarationList(text: &StringView) -> usize {
+        unavailable("CSSParserImpl::FindLengthOfDeclarationList")
     }
-    fn FindLengthOfDeclarationListAVX2(text: &StringView) -> usize {
-        unavailable("CSSParserImplRuleBackend::FindLengthOfDeclarationListAVX2")
+    pub(crate) fn FindLengthOfDeclarationListAVX2(text: &StringView) -> usize {
+        unavailable("CSSParserImpl::FindLengthOfDeclarationListAVX2")
     }
-    fn LazyParsingStateHandle(
-        state: &Self::CSSLazyParsingState,
-    ) -> Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::CSSLazyParsingState>
+    pub(crate) fn LazyParsingStateHandle(
+        state: &Unavailable,
+    ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::CSSLazyParsingState>
     {
-        unavailable("CSSParserImplRuleBackend::LazyParsingStateHandle")
+        unavailable("CSSParserImpl::LazyParsingStateHandle")
     }
-    fn CSSNestingFeature() -> <Self::Platform as CSSParserContextPlatform>::WebFeature {
+    pub(crate) fn CSSNestingFeature() -> <Backend as CSSParserContextPlatform>::WebFeature {
         Feature::Rule
     }
-    fn PropertyRegistrationConvertSyntax(
-        value: Option<&crate::css_value::CSSValue<Self::ValueBackend>>,
-    ) -> Option<ParserSyntax<Self>> {
+    pub(crate) fn PropertyRegistrationConvertSyntax(
+        value: Option<&crate::css_value::CSSValue<ProductionCSSValueDispatch>>,
+    ) -> Option<ParserSyntax> {
         crate::property_registration::ConvertSyntax(value)
     }
-    fn PropertyRegistrationConvertInherits(
-        value: Option<&crate::css_value::CSSValue<Self::ValueBackend>>,
+    pub(crate) fn PropertyRegistrationConvertInherits(
+        value: Option<&crate::css_value::CSSValue<ProductionCSSValueDispatch>>,
     ) -> Option<bool> {
         crate::property_registration::ConvertInherits(value)
     }
-    fn PropertyRegistrationConvertInitial(
-        value: Option<&crate::css_value::CSSValue<Self::ValueBackend>>,
-        syntax: &ParserSyntax<Self>,
-        context: &CSSParserContext<Self::Platform>,
+    pub(crate) fn PropertyRegistrationConvertInitial(
+        value: Option<&crate::css_value::CSSValue<ProductionCSSValueDispatch>>,
+        syntax: &ParserSyntax,
+        context: &CSSParserContext<Backend>,
         name: &String,
-    ) -> Option<Option<Rc<crate::css_value::CSSValue<Self::ValueBackend>>>> {
+    ) -> Option<Option<Rc<crate::css_value::CSSValue<ProductionCSSValueDispatch>>>> {
         match crate::property_registration::ConvertInitial(value, syntax) {
             Ok(value) => Some(value),
             Err(crate::css_syntax_definition::SyntaxValueError::Unsupported(_)) => {
@@ -2852,112 +2790,112 @@ fn NewFunctionDeclarationsRule(properties: Rc<CSSPropertyValueSet<Self::ValueBac
             Err(_) => None,
         }
     }
-    fn ConsumeCounterStyleNameInPrelude<T: TokenStreamTokenizer>(
+    pub(crate) fn ConsumeCounterStyleNameInPrelude<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Self::Platform>,
+        context: &CSSParserContext<Backend>,
     ) -> AtomicString {
-        unavailable("CSSParserImplRuleBackend::ConsumeCounterStyleNameInPrelude")
+        unavailable("CSSParserImpl::ConsumeCounterStyleNameInPrelude")
     }
-    fn NewCounterStyleRule(
+    pub(crate) fn NewCounterStyleRule(
         name: AtomicString,
-        properties: Rc<CSSPropertyValueSet<Self::ValueBackend>>,
+        properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>,
     ) -> Rc<
-        <Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::StyleRuleCounterStyle,
+        <Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleCounterStyle,
     > {
-        unavailable("CSSParserImplRuleBackend::NewCounterStyleRule")
+        unavailable("CSSParserImpl::NewCounterStyleRule")
     }
-fn NewFontPaletteValuesRule(name: AtomicString, properties: Rc<CSSPropertyValueSet<Self::ValueBackend>>)
-    -> Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::StyleRuleFontPaletteValues>{
-        unavailable("CSSParserImplRuleBackend::NewFontPaletteValuesRule")
+    pub(crate) fn NewFontPaletteValuesRule(name: AtomicString, properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>)
+    -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleFontPaletteValues>{
+        unavailable("CSSParserImpl::NewFontPaletteValuesRule")
     }
-    fn NewPositionTryRule(
+    pub(crate) fn NewPositionTryRule(
         name: AtomicString,
-        properties: Rc<CSSPropertyValueSet<Self::ValueBackend>>,
+        properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>,
     ) -> Rc<
-        <Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::StyleRulePositionTry,
+        <Backend as crate::style_rule::StyleRuleDependencies>::StyleRulePositionTry,
     > {
-        unavailable("CSSParserImplRuleBackend::NewPositionTryRule")
+        unavailable("CSSParserImpl::NewPositionTryRule")
     }
-    fn NewLocationRule(
+    pub(crate) fn NewLocationRule(
         name: AtomicString,
-        properties: Rc<CSSPropertyValueSet<Self::ValueBackend>>,
-    ) -> Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::StyleRuleLocation>
+        properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>,
+    ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleLocation>
     {
-        unavailable("CSSParserImplRuleBackend::NewLocationRule")
+        unavailable("CSSParserImpl::NewLocationRule")
     }
-fn NewViewTransitionRule(properties: Rc<CSSPropertyValueSet<Self::ValueBackend>>)
-    -> Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::StyleRuleViewTransition>{
-        unavailable("CSSParserImplRuleBackend::NewViewTransitionRule")
+    pub(crate) fn NewViewTransitionRule(properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>)
+    -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleViewTransition>{
+        unavailable("CSSParserImpl::NewViewTransitionRule")
     }
-    fn ParseNavigationQuery<T: TokenStreamTokenizer>(
+    pub(crate) fn ParseNavigationQuery<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> Option<
-        Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::NavigationQuery>,
+        Rc<<Backend as crate::style_rule::StyleRuleDependencies>::NavigationQuery>,
     > {
-        unavailable("CSSParserImplRuleBackend::ParseNavigationQuery")
+        unavailable("CSSParserImpl::ParseNavigationQuery")
     }
-    fn ParseContainerQuerySet<T: TokenStreamTokenizer>(
+    pub(crate) fn ParseContainerQuerySet<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Self::Platform>,
+        context: &CSSParserContext<Backend>,
     ) -> Option<
-        Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::ContainerQuerySet>,
+        Rc<<Backend as crate::style_rule::StyleRuleDependencies>::ContainerQuerySet>,
     > {
         crate::parser::container_query_parser::ContainerQueryParser::new(
             crate::production_container_parser::ProductionContainerBackend::new(context),
         )
         .ParseContainerQuerySet(stream)
     }
-    fn ConsumeStyleScopeForRule<T: TokenStreamTokenizer>(
-        parser: &mut CSSParserImpl<'_, Self>,
+    pub(crate) fn ConsumeStyleScopeForRule<T: TokenStreamTokenizer>(
+        parser: &mut CSSParserImpl<'_>,
         stream: &mut CSSParserTokenStream<'_, T>,
         nesting: CSSNestingType,
-        parent: Option<Rc<Self::StyleRule>>,
-    ) -> Option<Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::StyleScope>>
+        parent: Option<Rc<StyleRule<Backend>>>,
+    ) -> Option<Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleScope>>
     {
         crate::style_scope::StyleScope::Consume(parser, stream, nesting, parent)
     }
-    fn CreateImplicitStyleScope(
-    ) -> Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::StyleScope> {
+    pub(crate) fn CreateImplicitStyleScope(
+    ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleScope> {
         crate::style_scope::StyleScope::CreateImplicit()
     }
-    fn ScopeRuleForNesting(
+    pub(crate) fn ScopeRuleForNesting(
         scope: &mut Rc<
-            <Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::StyleScope,
+            <Backend as crate::style_rule::StyleRuleDependencies>::StyleScope,
         >,
-    ) -> Option<Rc<Self::StyleRule>> {
+    ) -> Option<Rc<StyleRule<Backend>>> {
         scope.RuleForNesting()
     }
-    fn ConsumeSyntaxDefinition<T: TokenStreamTokenizer>(
+    pub(crate) fn ConsumeSyntaxDefinition<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<ParserSyntax<Self>> {
+    ) -> Option<ParserSyntax> {
         crate::css_syntax_definition::CSSSyntaxDefinition::Consume(stream)
     }
-    fn ConsumeSyntaxComponent<T: TokenStreamTokenizer>(
+    pub(crate) fn ConsumeSyntaxComponent<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<ParserSyntax<Self>> {
+    ) -> Option<ParserSyntax> {
         crate::css_syntax_definition::CSSSyntaxDefinition::ConsumeComponent(stream)
     }
-    fn CreateUniversalSyntax() -> ParserSyntax<Self> {
+    pub(crate) fn CreateUniversalSyntax() -> ParserSyntax {
         crate::css_syntax_definition::CSSSyntaxDefinition::CreateUniversal()
     }
-    fn SyntaxIsUniversal(syntax: &ParserSyntax<Self>) -> bool {
+    pub(crate) fn SyntaxIsUniversal(syntax: &ParserSyntax) -> bool {
         syntax.IsUniversal()
     }
-    fn VariableDataNeedsVariableResolution(data: &ParserVariableData<Self>) -> bool {
+    pub(crate) fn VariableDataNeedsVariableResolution(data: &ParserVariableData) -> bool {
         data.NeedsVariableResolution()
     }
-    fn ParseSyntaxDefaultValue(
-        syntax: &ParserSyntax<Self>,
-        data: &ParserVariableData<Self>,
-        context: &CSSParserContext<Self::Platform>,
+    pub(crate) fn ParseSyntaxDefaultValue(
+        syntax: &ParserSyntax,
+        data: &ParserVariableData,
+        context: &CSSParserContext<Backend>,
     ) -> bool {
         syntax.ParseTokens(data).is_ok()
     }
-    fn ConsumeUnparsedDeclaration<T: TokenStreamTokenizer>(
+    pub(crate) fn ConsumeUnparsedDeclaration<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Self::Platform>,
+        context: &CSSParserContext<Backend>,
         comma_ends_declaration: bool,
-    ) -> Option<Rc<ParserVariableData<Self>>> {
+    ) -> Option<Rc<ParserVariableData>> {
         let text = ConsumeOriginalVariableValue(stream, comma_ends_declaration);
         let property = crate::parser::production_property_parser::ParseCustomPropertyWithContext(
             "--function-value",
@@ -2971,19 +2909,19 @@ fn NewViewTransitionRule(properties: Rc<CSSPropertyValueSet<Self::ValueBackend>>
         };
         Some(value.data.clone())
     }
-    fn NewPrivateVariable(
+    pub(crate) fn NewPrivateVariable(
         name: AtomicString,
-        syntax: ParserSyntax<Self>,
-        default_value: Option<Rc<ParserVariableData<Self>>>,
-        context: &CSSParserContext<Self::Platform>,
-    ) -> Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::CSSPrivateVariable>
+        syntax: ParserSyntax,
+        default_value: Option<Rc<ParserVariableData>>,
+        context: &CSSParserContext<Backend>,
+    ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::CSSPrivateVariable>
     {
-        unavailable("CSSParserImplRuleBackend::NewPrivateVariable")
+        unavailable("CSSParserImpl::NewPrivateVariable")
     }
-    fn ConsumeMixinArguments<T: TokenStreamTokenizer>(
+    pub(crate) fn ConsumeMixinArguments<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Self::Platform>,
-        arguments: &mut Vec<Option<Rc<ParserVariableData<Self>>>>,
+        context: &CSSParserContext<Backend>,
+        arguments: &mut Vec<Option<Rc<ParserVariableData>>>,
     ) -> bool {
         // css_variable_parser.cc:421-489. Keep this in lockstep with custom
         // function argument grammar: top-level commas split arguments, while
@@ -3023,11 +2961,11 @@ fn NewViewTransitionRule(properties: Rc<CSSPropertyValueSet<Self::ValueBackend>>
         }
         true
     }
-    fn ParseCustomMediaDefinition<T: TokenStreamTokenizer>(
+    pub(crate) fn ParseCustomMediaDefinition<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Self::Platform>,
-    ) -> Option<Rc<Self::MediaQuerySet>> {
-        unavailable("CSSParserImplRuleBackend::ParseCustomMediaDefinition")
+        context: &CSSParserContext<Backend>,
+    ) -> Option<Rc<QuerySet>> {
+        unavailable("CSSParserImpl::ParseCustomMediaDefinition")
     }
 }
 
@@ -3117,7 +3055,7 @@ impl StyleRuleDependencies for Backend {
         crate::style_rule_font_feature_values::StyleRuleFontFeatureValues;
     type StyleRuleFontFeature = crate::style_rule_font_feature_values::StyleRuleFontFeature;
     type StyleRuleKeyframes = ConcreteKeyframes;
-    type StyleRuleKeyframe = ConcreteKeyframe;
+    type StyleRuleKeyframe = StyleRuleKeyframe;
     type StyleRuleNestedDeclarations =
         crate::style_rule_nested_declarations::StyleRuleNestedDeclarations<Backend>;
     type StyleRuleFunctionDeclarations =
@@ -3187,7 +3125,6 @@ impl StyleRuleDependencies for Backend {
 
 impl StyleSheetContentsBackend for Backend {
     type Platform = Backend;
-    type ParserBackend = Backend;
     type CSSStyleSheet = Unavailable;
     type Node = Unavailable;
     type TreeScope = Unavailable;
@@ -3276,27 +3213,8 @@ impl StyleSheetContentsBackend for Backend {
     fn ParserDocument(document: &Rc<Self::Document>) -> DocumentHandle<Self::Platform> {
         unavailable("StyleSheetContentsBackend::ParserDocument")
     }
-    fn TraceParseAuthorStyleSheet(resource: &Self::Resource) {
-        unavailable("StyleSheetContentsBackend::TraceParseAuthorStyleSheet")
-    }
     fn ResourceErrorOccurred(resource: &Self::Resource) -> bool {
         unavailable("StyleSheetContentsBackend::ResourceErrorOccurred")
-    }
-    fn ResourceIsCorsSameOrigin(resource: &Self::Resource) -> bool {
-        unavailable("StyleSheetContentsBackend::ResourceIsCorsSameOrigin")
-    }
-    fn ResourceSheetText(
-        resource: &Self::Resource,
-        context: &CSSParserContext<Self::Platform>,
-        check: MIMETypeCheck,
-    ) -> String {
-        unavailable("StyleSheetContentsBackend::ResourceSheetText")
-    }
-    fn ResourceSourceMapHeader(resource: &Self::Resource) -> String {
-        unavailable("StyleSheetContentsBackend::ResourceSourceMapHeader")
-    }
-    fn ResourceDeprecatedSourceMapHeader(resource: &Self::Resource) -> String {
-        unavailable("StyleSheetContentsBackend::ResourceDeprecatedSourceMapHeader")
     }
     fn MediaEvaluatorDocument(medium: &Self::MediaQueryEvaluator) -> Option<&Self::Document> {
         None
@@ -3964,7 +3882,7 @@ mod tests {
             source: text.clone(),
             ..SourceObserver::default()
         };
-        CSSParserImpl::<Backend>::ParseStyleSheetForInspector(
+        CSSParserImpl::ParseStyleSheetForInspector(
             &text,
             Some(&context),
             &mut contents,

@@ -29,7 +29,6 @@ use std::cell::{Cell, Ref, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
-use style_model::css_parser_mode::{CSSDeferPropertyParsing, IsQuirksModeBehavior};
 use style_model::style_rule::{
     ReplaceStyleRuleInVector, StyleRule, StyleRuleBase, StyleRuleFontFace, StyleRuleMedia,
     StyleRulePropertySet,
@@ -37,7 +36,6 @@ use style_model::style_rule::{
 use style_parser::css_parser_context::{
     CSSParserContext, CSSParserContextPlatform, DocumentHandle, SingleOwnerDocument,
 };
-use style_parser::css_parser_impl::{CSSParserImpl, CSSParserImplSheetBackend, ParseSheetResult};
 use style_parser::css_selector_parser::CSSSelectorNamespaceContext;
 
 // platform/loader/fetch/render_blocking_behavior.h:12-19
@@ -63,11 +61,6 @@ pub type RuleSetHandle<B> = Rc<RefCell<RuleSet<B>>>;
 /// The caller must assemble the actual parser, loader, diff and style engine.
 pub trait StyleSheetContentsBackend: RuleSetBackend + 'static {
     type Platform: CSSParserContextPlatform;
-    type ParserBackend: CSSParserImplSheetBackend<
-        Platform = Self::Platform,
-        StyleRuleBase = StyleRuleBase<Self>,
-        StyleSheetContents = Rc<StyleSheetContents<Self>>,
-    >;
     type CSSStyleSheet: 'static;
     type Node: 'static;
     type TreeScope: PartialEq;
@@ -106,16 +99,7 @@ pub trait StyleSheetContentsBackend: RuleSetBackend + 'static {
     fn RemoveFontFaceRule(document: &Self::Document, rule: &StyleRuleFontFace<Self>);
     fn ParserDocument(document: &Rc<Self::Document>) -> DocumentHandle<Self::Platform>;
 
-    fn TraceParseAuthorStyleSheet(resource: &Self::Resource);
     fn ResourceErrorOccurred(resource: &Self::Resource) -> bool;
-    fn ResourceIsCorsSameOrigin(resource: &Self::Resource) -> bool;
-    fn ResourceSheetText(
-        resource: &Self::Resource,
-        context: &CSSParserContext<Self::Platform>,
-        check: MIMETypeCheck,
-    ) -> String;
-    fn ResourceSourceMapHeader(resource: &Self::Resource) -> String;
-    fn ResourceDeprecatedSourceMapHeader(resource: &Self::Resource) -> String;
 
     fn MediaEvaluatorDocument(medium: &Self::MediaQueryEvaluator) -> Option<&Self::Document>;
     fn AddRulesFromSheet(
@@ -619,39 +603,6 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
             .get(prefix)
             .cloned()
             .unwrap_or_default()
-    }
-    // cc:435-472. CSSParser's ParseSheet delegates to CSSParserImpl::ParseStyleSheet.
-    pub fn ParseAuthorStyleSheet(self: &Rc<Self>, resource: &B::Resource) {
-        B::TraceParseAuthorStyleSheet(resource);
-        let check = if IsQuirksModeBehavior(self.parser_context.Mode())
-            && B::ResourceIsCorsSameOrigin(resource)
-        {
-            MIMETypeCheck::kLax
-        } else {
-            MIMETypeCheck::kStrict
-        };
-        let text = B::ResourceSheetText(resource, &self.parser_context, check);
-        let mut map = B::ResourceSourceMapHeader(resource);
-        if map.empty() {
-            map = B::ResourceDeprecatedSourceMapHeader(resource);
-        }
-        *self.source_map_url.borrow_mut() = map;
-        self.ParseString(&text, true, CSSDeferPropertyParsing::kYes);
-    }
-    pub fn ParseString(
-        self: &Rc<Self>,
-        text: &String,
-        allow_import_rules: bool,
-        defer: CSSDeferPropertyParsing,
-    ) -> ParseSheetResult {
-        let context = CSSParserContext::FromStyleSheetOwner(&self.parser_context, self.as_ref());
-        CSSParserImpl::<B::ParserBackend>::ParseStyleSheet(
-            text,
-            &context,
-            &mut self.clone(),
-            defer,
-            allow_import_rules,
-        )
     }
     // cc:474-491
     pub fn IsLoading(&self) -> bool {

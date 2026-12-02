@@ -302,7 +302,7 @@ fn ParseCSSWithModeAndBase(
 pub fn ParseCSSDeclarationList(text: &str) -> Vec<CSSDeclaration> {
     let source = foundation::String::FromUtf8(text.as_bytes());
     let properties =
-        crate::parser::css_parser_impl::CSSParserImpl::<Backend>::ParseInlineStyleDeclaration(
+        crate::parser::css_parser_impl::CSSParserImpl::ParseInlineStyleDeclaration(
             &source,
             crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode,
             crate::parser::css_parser_context::SecureContextMode::kInsecureContext,
@@ -427,7 +427,7 @@ fn ResolveInlineStyleInternal(
     } else if let Some(context) = context {
         context.ParseInline(style.SourceTextValue())
     } else {
-        crate::parser::css_parser_impl::CSSParserImpl::<Backend>::ParseInlineStyleDeclaration(
+        crate::parser::css_parser_impl::CSSParserImpl::ParseInlineStyleDeclaration(
             style.SourceTextValue(),
             mode,
             crate::parser::css_parser_context::SecureContextMode::kInsecureContext,
@@ -588,7 +588,7 @@ pub fn SetInlineCSSText(
     } else if let Some(context) = context {
         context.ParseInline(&source)
     } else {
-        crate::parser::css_parser_impl::CSSParserImpl::<Backend>::ParseInlineStyleDeclaration(
+        crate::parser::css_parser_impl::CSSParserImpl::ParseInlineStyleDeclaration(
             &source,
             mode,
             crate::parser::css_parser_context::SecureContextMode::kInsecureContext,
@@ -631,7 +631,7 @@ pub fn CSSSupportsCondition(condition: &str) -> bool {
         SecureContextMode::kInsecureContext,
         None,
     );
-    let mut parser = CSSParserImpl::<Backend>::new(Some(&context), None);
+    let mut parser = CSSParserImpl::new(Some(&context), None);
     let mut stream: CSSParserTokenStream<CSSTokenizer> =
         CSSParserTokenStream::new(foundation::StringView::from(&wrapped), 0);
     let mut result = CSSSupportsParser::ConsumeSupportsCondition(&mut stream, &mut parser);
@@ -784,7 +784,7 @@ fn SetInlineCSSPropertyInternal(
         let _mode_scope =
             crate::parser::css_parser_context::ParserModeOverridingScope::new(context, mode);
         if id == CSSPropertyID::kVariable {
-            CSSParserImpl::<Backend>::ParseVariableValue(
+            CSSParserImpl::ParseVariableValue(
                 &mut properties,
                 custom_name.expect("actual custom property name"),
                 StringView::from(value),
@@ -809,7 +809,7 @@ fn SetInlineCSSPropertyInternal(
                         false,
                     ),
                 ),
-                None => CSSParserImpl::<Backend>::ParseValue(
+                None => CSSParserImpl::ParseValue(
                     &mut properties,
                     id,
                     text,

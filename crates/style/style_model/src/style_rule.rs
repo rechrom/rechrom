@@ -39,15 +39,6 @@ use foundation::{AtomicString, String};
 use std::cell::{Ref, RefCell, RefMut};
 use std::rc::Rc;
 
-// The parser reads only these four classification queries when advancing
-// the allowed-rule phase. The rule model owns the classification contract.
-pub trait CSSRuleOrdering {
-    fn IsCharsetRule(&self) -> bool;
-    fn IsLayerStatementRule(&self) -> bool;
-    fn IsImportRule(&self) -> bool;
-    fn IsNamespaceRule(&self) -> bool;
-}
-
 // cpp: style_rule.h:58-92
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -451,22 +442,6 @@ impl<D: StyleRuleDependencies> StyleRuleBase<D> {
         LayerNameAsString(name_parts)
     }
 }
-// Connect the real rule type to CSSParserImpl rule-list ordering.
-impl<D: StyleRuleDependencies> CSSRuleOrdering for StyleRuleBase<D> {
-    fn IsCharsetRule(&self) -> bool {
-        StyleRuleBase::IsCharsetRule(self)
-    }
-    fn IsLayerStatementRule(&self) -> bool {
-        StyleRuleBase::IsLayerStatementRule(self)
-    }
-    fn IsImportRule(&self) -> bool {
-        StyleRuleBase::IsImportRule(self)
-    }
-    fn IsNamespaceRule(&self) -> bool {
-        StyleRuleBase::IsNamespaceRule(self)
-    }
-}
-
 // cpp: style_rule.cc:929-939
 pub fn LayerNameAsString(name_parts: &LayerName) -> String {
     let mut result = Vec::new();
