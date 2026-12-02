@@ -1,0 +1,21 @@
+[package]
+name = "paint_painter_svg"
+version = "0.0.1"
+edition = "2021"
+
+# The core/paint SVG painter family (SVGContainerPainter, SVGMaskPainter,
+# SVGModelObjectPainter, SVGRootPainter, SVGShapePainter,
+# ScopedSVGPaintState). Registers its PainterRegistry entries
+# (`registration::Register`); names no other painter family.
+[dependencies]
+foundation = { path = "../../foundation" }
+layout = { path = "../../layout/layout" }
+paint_artifact = { path = "../paint_artifact" }
+paint_input_types = { path = "../../layout/paint_input_types" }
+paint_painter_base = { path = "../paint_painter_base" }
+prepaint = { path = "../prepaint" }
+
+[dev-dependencies]
+# SVG painter tests reach the box family's SVG outline painter through the
+# registry (svg_model_object_painter.cc).
+paint_painter_box = { path = "../paint_painter_box" }

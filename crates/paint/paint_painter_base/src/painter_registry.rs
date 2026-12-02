@@ -23,11 +23,15 @@
 use std::cell::RefCell;
 
 use layout::input::NodeKind;
-use paint_artifact::PaintRect;
+use layout::paint_input::BackgroundBleedAvoidance;
+use paint_artifact::display_item_id::DisplayItemIdType;
+use paint_artifact::{PaintPhase, PaintRect};
 
+use crate::box_decoration_data::BoxDecorationData;
 use crate::paint_context::PaintContext;
 use crate::paint_info::PaintInfo;
 use crate::paint_object::PaintObject;
+use crate::text_decoration_pass::TextDecorationPainter;
 
 /// `fn(object, paint_info)`: a painter that paints `object` in
 /// `paint_info.phase`.
@@ -50,6 +54,45 @@ pub type PaintWithContextFn =
     for<'n, 'f, 'c, 'o> fn(PaintObject<'n, 'f>, &'c RefCell<PaintContext<'o>>);
 /// `fn(object) -> rect`.
 pub type ObjectRectFn = for<'n, 'f> fn(PaintObject<'n, 'f>) -> PaintRect;
+/// `fn(object, paint_info, decoration_data)`: a box decoration painter that
+/// paints the decision the caller's BoxDecorationData made.
+pub type PaintDecorationFn = for<'n, 'f, 'p, 'c, 'o, 'd> fn(
+    PaintObject<'n, 'f>,
+    &'p PaintInfo<'c, 'o>,
+    &'d BoxDecorationData,
+);
+/// `fn(object, paint_info, bleed_avoidance)`.
+pub type PaintWithBleedAvoidanceFn = for<'n, 'f, 'p, 'c, 'o> fn(
+    PaintObject<'n, 'f>,
+    &'p PaintInfo<'c, 'o>,
+    BackgroundBleedAvoidance,
+);
+/// `fn(object, context, phase, bleed_avoidance)`.
+pub type PaintPhaseWithBleedAvoidanceFn = for<'n, 'f, 'c, 'o> fn(
+    PaintObject<'n, 'f>,
+    &'c RefCell<PaintContext<'o>>,
+    PaintPhase,
+    BackgroundBleedAvoidance,
+);
+/// `fn(object, context, phase, flag)`.
+pub type PaintPhaseFlagFn =
+    for<'n, 'f, 'c, 'o> fn(PaintObject<'n, 'f>, &'c RefCell<PaintContext<'o>>, PaintPhase, bool);
+/// `fn(object, context, item_type)`: a mask painter for one display item id.
+pub type PaintMaskFn = for<'n, 'f, 'c, 'o> fn(
+    PaintObject<'n, 'f>,
+    &'c RefCell<PaintContext<'o>>,
+    DisplayItemIdType,
+);
+/// `fn(object, context, item_type, reference_rect)`.
+pub type PaintMaskImagesFn = for<'n, 'f, 'c, 'o> fn(
+    PaintObject<'n, 'f>,
+    &'c RefCell<PaintContext<'o>>,
+    DisplayItemIdType,
+    Option<PaintRect>,
+);
+/// `fn(text_decoration_painter, line_through)`: one decoration line pass.
+pub type TextDecorationLinesFn =
+    for<'p, 'n, 'f, 'c, 'o> fn(&'p TextDecorationPainter<'n, 'f, 'c, 'o>, bool);
 
 /// The registered painter entry points. A plain table of fn pointers,
 /// filled by the painter crates' `registration::Register`.
@@ -77,6 +120,35 @@ pub struct PainterRegistry {
     /// ScrollableAreaPainter::PaintOverflowControls
     /// (scrollable_area_painter.cc).
     pub paint_overflow_controls: PaintObjectFn,
+
+    // --- BoxFragmentPainter / BoxPainterBase decoration steps the inline and
+    // forms families call back into (Blink's InlineBoxFragmentPainter and
+    // FieldsetPainter hold the BoxFragmentPainter, or derive from
+    // BoxPainterBase, inside one target). Each builds the object's box painter
+    // (a borrow of the object, its FragmentData and the context) and runs
+    // the one step.
+    /// BoxFragmentPainter::PaintBoxDecorationBackgroundWithRectImpl's CSS
+    /// decoration sequence (box_fragment_painter.cc:1645-1743), as
+    /// InlineBoxFragmentPainter::PaintBoxDecorationBackground
+    /// (inline_box_fragment_painter.cc:152-214) delegates it.
+    pub paint_box_css_decoration: PaintDecorationFn,
+    /// BoxPainter::RecordRegionCaptureData / RecordTrackedElementData
+    /// (box_painter.cc:18-35, box_fragment_painter.cc:3032-3048), which
+    /// BoxFragmentPainter::PaintLineBox publishes before LineBoxFragmentPainter
+    /// tests for a ::first-line decoration (inline_box_fragment_painter.cc:223-275).
+    pub record_region_capture_and_tracked_element_data: PaintWithContextFn,
+    /// BoxPainterBase::PaintNormalBoxShadow / PaintInsetBoxShadowWithBorderRect
+    /// (box_painter_base.cc:168-568); the flag selects the inset pass.
+    pub paint_box_shadows: PaintPhaseFlagFn,
+    /// BoxPainterBase::PaintFillLayers (box_painter_base.cc:58-84,579-692,
+    /// 1152-1561; box_fragment_painter.cc:1771-1803).
+    pub paint_box_background: PaintWithBleedAvoidanceFn,
+    /// BoxPainterBase::PaintBorder (box_painter_base.cc:1745-1775;
+    /// box_fragment_painter.cc:1721-1737).
+    pub paint_box_border: PaintPhaseWithBleedAvoidanceFn,
+    /// BoxPainterBase::PaintMaskImages (box_painter_base.cc:1777-1795) with an
+    /// optional mask reference rect (fieldset_painter.cc:153-166).
+    pub paint_box_mask_images: PaintMaskImagesFn,
 
     // --- SVG painters (core/paint/svg_*_painter.cc, scoped_svg_paint_state.cc).
     /// ScopedSVGPaintState owns the SVG object's paint scope.
@@ -113,6 +185,25 @@ pub struct PainterRegistry {
     pub table_decoration_rect: ObjectRectFn,
     /// FieldsetPainter's decoration rect.
     pub fieldset_decoration_rect: ObjectRectFn,
+    /// FieldsetPainter::PaintBoxDecorationBackground
+    /// (fieldset_painter.cc:75-151), called by BoxFragmentPainter
+    /// (box_fragment_painter.cc:1645-1743) for a fieldset.
+    pub paint_fieldset_box_decoration_background: PaintDecorationFn,
+    /// FieldsetPainter::PaintMask (fieldset_painter.cc:153-166), called by
+    /// BoxFragmentPainter::PaintMask (box_fragment_painter.cc:1343-1369).
+    pub paint_fieldset_mask: PaintMaskFn,
+    /// InlineBoxFragmentPainter::Paint (inline_box_fragment_painter.cc:61-94,
+    /// 152-214), called by BoxFragmentPainter::PaintBoxItem
+    /// (box_fragment_painter.cc) for an inline box item.
+    pub paint_inline_box_fragment: PaintObjectFn,
+    /// LineBoxFragmentPainter::Paint (inline_box_fragment_painter.cc:223-275),
+    /// called by BoxFragmentPainter::PaintLineBox (box_fragment_painter.cc).
+    pub paint_line_box_fragment: PaintObjectFn,
+    /// TextDecorationPainter's line pass (text_decoration_painter.cc:149-285):
+    /// PaintExceptLineThrough (false) or PaintOnlyLineThrough (true), driven
+    /// by TextFragmentPainter / TextCombinePainter through
+    /// `text_decoration_pass::TextDecorationPainter`.
+    pub paint_text_decoration_lines: TextDecorationLinesFn,
     /// MathMLPainter::Paint.
     pub paint_mathml: PaintObjectFn,
     /// HTMLCanvasPainter::PaintReplaced.
@@ -146,6 +237,14 @@ impl PainterRegistry {
         child_intersects_cull_rect: |_, _| unregistered_object("child_intersects_cull_rect"),
         paint_svg_outline: |_, _| unregistered_object("paint_svg_outline"),
         paint_overflow_controls: |_, _| unregistered_object("paint_overflow_controls"),
+        paint_box_css_decoration: |_, _, _| unregistered_object("paint_box_css_decoration"),
+        record_region_capture_and_tracked_element_data: |_, _| {
+            unregistered_object("record_region_capture_and_tracked_element_data")
+        },
+        paint_box_shadows: |_, _, _, _| unregistered_object("paint_box_shadows"),
+        paint_box_background: |_, _, _| unregistered_object("paint_box_background"),
+        paint_box_border: |_, _, _, _| unregistered_object("paint_box_border"),
+        paint_box_mask_images: |_, _, _, _| unregistered_object("paint_box_mask_images"),
         svg_owns_paint_scope_for_kind: |_, _| {
             unregistered_object("svg_owns_paint_scope_for_kind")
         },
@@ -184,6 +283,13 @@ impl PainterRegistry {
         },
         table_decoration_rect: |_| unregistered_object("table_decoration_rect"),
         fieldset_decoration_rect: |_| unregistered_object("fieldset_decoration_rect"),
+        paint_fieldset_box_decoration_background: |_, _, _| {
+            unregistered_object("paint_fieldset_box_decoration_background")
+        },
+        paint_fieldset_mask: |_, _, _| unregistered_object("paint_fieldset_mask"),
+        paint_inline_box_fragment: |_, _| unregistered_object("paint_inline_box_fragment"),
+        paint_line_box_fragment: |_, _| unregistered_object("paint_line_box_fragment"),
+        paint_text_decoration_lines: |_, _| unregistered_object("paint_text_decoration_lines"),
         paint_mathml: |_, _| unregistered_object("paint_mathml"),
         paint_canvas_replaced: |_, _| unregistered_object("paint_canvas_replaced"),
         paint_video_replaced: |_, _| unregistered_object("paint_video_replaced"),

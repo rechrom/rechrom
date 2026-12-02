@@ -156,7 +156,13 @@ const ENGINES: &[Engine] = &[
             "prepaint",
             "paint_walk",
             "paint_painter_base",
-            "paint_painters",
+            "paint_painter_box",
+            "paint_painter_inline",
+            "paint_painter_table",
+            "paint_painter_svg",
+            "paint_painter_forms",
+            "paint_painter_replaced",
+            "paint_painter_mathml",
         ],
         // HTMLCanvasPainter paints the canvas frame (core/paint/html_canvas_painter.cc).
         uses: &["layout", "canvas"],
@@ -789,6 +795,45 @@ fn webapi_areas_never_name_areas() {
         }
     }
     assert!(violations.is_empty(), "WebAPI areas naming the facade or another area:\n{}", violations.join("\n"));
+}
+
+/// The painter families (`paint_painter_<family>`, everything named
+/// `paint_painter_*` except the shared `paint_painter_base`) are registered
+/// like the Layout algorithm packages (AGENTS.md 1.3 Paint): (a) no family
+/// names another family, (b) only the `paint` facade names a family, and
+/// (c) a family's crate root exports only `registration`, whose `Register`
+/// fills the `PainterRegistry`. Cross-family calls go through the registry.
+/// Dev-dependencies do not count: a family's unit tests may register the
+/// families they paint through.
+#[test]
+fn paint_painter_families_register_only() {
+    let graph = graph();
+    let is_family = |name: &str| name.starts_with("paint_painter_") && name != "paint_painter_base";
+    let families: Vec<_> = graph.keys().filter(|name| is_family(name)).cloned().collect();
+    assert!(!families.is_empty(), "no paint_painter_* family crates");
+    let mut violations = Vec::new();
+    for (from, deps) in &graph {
+        for to in deps.iter().filter(|to| is_family(to)) {
+            if is_family(from) {
+                violations.push(format!("{from} -> {to}: a family names another family"));
+            } else if from != "paint" {
+                violations.push(format!("{from} -> {to}: only the paint facade names a family"));
+            }
+        }
+    }
+    for family in &families {
+        let lib = root().join("crates/paint").join(family).join("src/lib.rs");
+        let text = std::fs::read_to_string(&lib).unwrap_or_else(|_| panic!("read {}", lib.display()));
+        let mut depth = 0i32;
+        for (number, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("").trim();
+            if depth == 0 && code.starts_with("pub ") && code != "pub mod registration;" {
+                violations.push(format!("{family}/src/lib.rs:{}: {code}", number + 1));
+            }
+            depth += code.matches('{').count() as i32 - code.matches('}').count() as i32;
+        }
+    }
+    assert!(violations.is_empty(), "painter families must register only (AGENTS.md 1.3 Paint):\n{}", violations.join("\n"));
 }
 
 fn engine_packages(name: &str) -> Vec<&'static str> {

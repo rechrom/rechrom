@@ -1,0 +1,29 @@
+[package]
+name = "paint_painter_box"
+version = "0.0.1"
+edition = "2021"
+
+# The core/paint box painter family (BoxFragmentPainter, BoxBorderPainter,
+# NinePieceImagePainter, ScrollableAreaPainter). Registers its
+# PainterRegistry entries (`registration::Register`); names no other
+# painter family.
+[dependencies]
+browser_tracing = { path = "../../tracing" }
+foundation = { path = "../../foundation" }
+image_resource = { path = "../../image_resource" }
+layout = { path = "../../layout/layout" }
+layout_style = { path = "../../layout/layout_style" }
+paint_artifact = { path = "../paint_artifact" }
+paint_input_types = { path = "../../layout/paint_input_types" }
+paint_painter_base = { path = "../paint_painter_base" }
+prepaint = { path = "../prepaint" }
+
+[dev-dependencies]
+# BoxFragmentPainter unit tests paint through the full registry: the box
+# painter dispatches to every other family (box_fragment_painter.cc).
+paint_painter_forms = { path = "../paint_painter_forms" }
+paint_painter_inline = { path = "../paint_painter_inline" }
+paint_painter_mathml = { path = "../paint_painter_mathml" }
+paint_painter_replaced = { path = "../paint_painter_replaced" }
+paint_painter_svg = { path = "../paint_painter_svg" }
+paint_painter_table = { path = "../paint_painter_table" }

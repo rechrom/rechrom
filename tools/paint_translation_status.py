@@ -22,7 +22,13 @@ PACKAGE_RESPONSIBILITIES = (
     ("prepaint", "builds paint properties, updates cull rects, and computes paint invalidation"),
     ("paint_walk", "walks paint layers/fragments in paint order and selects paint phases"),
     ("paint_painter_base", "owns PaintInfo, PaintObject, the paint context, ScopedPaintState and the PainterRegistry"),
-    ("paint_painters", "records display items and drawing operations through the painter families"),
+    ("paint_painter_box", "records box fragments, borders, nine-piece images and overflow controls"),
+    ("paint_painter_inline", "records inline and line boxes and text decorations"),
+    ("paint_painter_table", "records table backgrounds and collapsed borders"),
+    ("paint_painter_svg", "records SVG containers, shapes, masks and their paint state"),
+    ("paint_painter_forms", "records themed form controls and fieldsets"),
+    ("paint_painter_replaced", "records canvas, video and frameset content"),
+    ("paint_painter_mathml", "records MathML fraction bars and radicals"),
     ("paint", "orchestrates the complete Paint phase across the responsibility packages above"),
 )
 

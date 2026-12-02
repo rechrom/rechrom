@@ -3389,7 +3389,13 @@ dependencies = [
  "paint_artifact",
  "paint_input_types",
  "paint_painter_base",
- "paint_painters",
+ "paint_painter_box",
+ "paint_painter_forms",
+ "paint_painter_inline",
+ "paint_painter_mathml",
+ "paint_painter_replaced",
+ "paint_painter_svg",
+ "paint_painter_table",
  "paint_shape",
  "paint_walk",
  "prepaint",
@@ -3431,12 +3437,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "paint_painters"
+name = "paint_painter_box"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "canvas",
- "font_engine",
  "foundation",
  "image_resource",
  "layout",
@@ -3444,8 +3448,87 @@ dependencies = [
  "paint_artifact",
  "paint_input_types",
  "paint_painter_base",
+ "paint_painter_forms",
+ "paint_painter_inline",
+ "paint_painter_mathml",
+ "paint_painter_replaced",
+ "paint_painter_svg",
+ "paint_painter_table",
  "prepaint",
- "serde_json",
+]
+
+[[package]]
+name = "paint_painter_forms"
+version = "0.0.1"
+dependencies = [
+ "layout",
+ "layout_style",
+ "paint_artifact",
+ "paint_input_types",
+ "paint_painter_base",
+ "prepaint",
+]
+
+[[package]]
+name = "paint_painter_inline"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "layout",
+ "paint_artifact",
+ "paint_input_types",
+ "paint_painter_base",
+ "paint_painter_box",
+ "prepaint",
+]
+
+[[package]]
+name = "paint_painter_mathml"
+version = "0.0.1"
+dependencies = [
+ "layout",
+ "paint_artifact",
+ "paint_input_types",
+ "paint_painter_base",
+]
+
+[[package]]
+name = "paint_painter_replaced"
+version = "0.0.1"
+dependencies = [
+ "canvas",
+ "foundation",
+ "image_resource",
+ "layout",
+ "paint_artifact",
+ "paint_input_types",
+ "paint_painter_base",
+ "prepaint",
+]
+
+[[package]]
+name = "paint_painter_svg"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "layout",
+ "paint_artifact",
+ "paint_input_types",
+ "paint_painter_base",
+ "paint_painter_box",
+ "prepaint",
+]
+
+[[package]]
+name = "paint_painter_table"
+version = "0.0.1"
+dependencies = [
+ "image_resource",
+ "layout",
+ "paint_artifact",
+ "paint_input_types",
+ "paint_painter_base",
+ "prepaint",
 ]
 
 [[package]]
