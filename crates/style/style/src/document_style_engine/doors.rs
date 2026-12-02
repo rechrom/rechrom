@@ -147,7 +147,6 @@ impl DocumentStyleEngine {
             document: owner.GetDocument().RootHandle(),
             detached: false,
             cssom_document,
-            text_track_owners: HashMap::new(),
             selectors: Default::default(),
             interaction_changed_nodes: HashSet::new(),
             interaction_changed_subtrees: HashSet::new(),
@@ -165,7 +164,7 @@ impl DocumentStyleEngine {
             matched_properties_cache: Default::default(),
             declarations,
             vtt_style_sheets: Default::default(),
-            resolver_dependencies: Default::default(),
+            text_link_colors: Default::default(),
             font_feature_values: Default::default(),
             translated_rule_set_environment: None,
             synchronized_style_sheets: None,
@@ -183,7 +182,6 @@ impl DocumentStyleEngine {
             global_style_inputs: None,
             initial_style: None,
             matches: HashMap::new(),
-            cascade_values: HashMap::new(),
             custom_properties: HashMap::new(),
             sheet_dependencies: vec![],
             shared_selector_dependencies: HashMap::new(),
@@ -191,14 +189,11 @@ impl DocumentStyleEngine {
             rule_candidate_index: None,
             media_query_cache: HashMap::new(),
             container_states: HashMap::new(),
-            snapped_query_dependencies: Default::default(),
             layout_container_nodes: HashSet::new(),
             invalidated_container_nodes: HashSet::new(),
             property_registry: Default::default(),
-            registered_container_properties: None,
             color_scheme_settings: Default::default(),
             font_metrics: None,
-            menu_list_theme: Default::default(),
             menu_list_native_theme_metrics: None,
             media_values: Rc::new(MediaValuesCachedData::default()),
             user_agent_style_sheets: None,
@@ -219,7 +214,6 @@ impl DocumentStyleEngine {
         // for that retained Document, so replace resolver owners outright.
         self.matched_properties_cache = Default::default();
         self.matches = Default::default();
-        self.cascade_values = Default::default();
         self.custom_properties = Default::default();
         self.font_feature_values = Default::default();
         self.active_sheets = Arc::new(Vec::new());
@@ -231,7 +225,6 @@ impl DocumentStyleEngine {
         self.shared_rule_sets = Default::default();
         self.vtt_style_sheets.Dispose();
         self.vtt_style_sheets = Default::default();
-        self.text_track_owners = Default::default();
         // CSSGlobalRuleSet::Dispose and the scoped-resolver feature owners.
         self.sheet_dependencies = Default::default();
         self.global_style_inputs = None;
@@ -252,14 +245,12 @@ impl DocumentStyleEngine {
         self.container_states = Default::default();
         self.layout_container_nodes = Default::default();
         self.invalidated_container_nodes = Default::default();
-        *self.snapped_query_dependencies.borrow_mut() = Default::default();
-        self.resolver_dependencies = Default::default();
+        self.text_link_colors = Default::default();
         // viewport_resolver_/media_query_evaluator_ and their cached results.
         self.environment = None;
         self.translated_rule_set_environment = None;
         self.InvalidateSynchronizedStyleSheets();
         self.media_query_cache = Default::default();
-        self.registered_container_properties = None;
         // This facade retains the metrics input, not CSSFontSelector's
         // FontFaceCache or an EnvironmentVariables parent/child owner.
         self.font_metrics = None;

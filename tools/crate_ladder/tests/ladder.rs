@@ -1394,10 +1394,7 @@ const STYLE_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
 
 /// Files of the `style` facade (relative to `crates/style/style`) that
 /// still allow `dead_code`. Remove an entry when its allowance goes.
-const STYLE_DEAD_CODE_ALLOWANCES: &[&str] = &[
-    "src/production_container_runtime.rs",        // TODO(style-three-doors): remove
-    "src/resolver/production_style_cascade.rs",   // TODO(style-three-doors): remove
-];
+const STYLE_DEAD_CODE_ALLOWANCES: &[&str] = &[];
 
 /// Every `.rs` file under `dir`, nested crates included, skipping build
 /// output.

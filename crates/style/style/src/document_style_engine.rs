@@ -71,6 +71,7 @@ use std::{
 };
 
 use crate::element_rule_collector::SearchTextRequest;
+use style_recalc::dirty_path_visit_set::DirtyPathVisitSet;
 
 #[cfg(test)]
 mod selector_service_tests;
@@ -218,7 +219,6 @@ pub struct DocumentStyleEngine {
     detached: bool,
     pub(crate) cssom_document: Rc<crate::cssom_execution_context::DocumentCSSOMSource>,
     document: dom::Node,
-    text_track_owners: HashMap<usize, Rc<dyn crate::vtt_style::TextTrackStyleOwner>>,
     selectors: Rc<RefCell<SelectorDocumentState>>,
     interaction_changed_nodes: HashSet<u64>,
     interaction_changed_subtrees: HashSet<u64>,
@@ -255,7 +255,7 @@ pub struct DocumentStyleEngine {
         crate::resolver::style_resolver::SharedMatchedPropertiesCache,
     declarations: Rc<crate::resolver::style_resolver::StyleResolverDeclarationCache>,
     vtt_style_sheets: Rc<crate::vtt_style::VTTStyleSheetRules>,
-    resolver_dependencies: ResolverDependencyState,
+    text_link_colors: TextLinkColors,
     // Immutable per-family font inputs are derived from this Style-owned
     // document-author registry, never from Layout or a Page-side CSS scan.
     font_feature_values: crate::font_feature_values_registry::FontFeatureValuesRegistry,
@@ -308,7 +308,6 @@ pub struct DocumentStyleEngine {
         Persistent<ComputedStyle>,
     )>,
     matches: HashMap<usize, RetainedRuleSignature>,
-    cascade_values: HashMap<usize, HashMap<CSSPropertyID, Rc<Value>>>,
     custom_properties: HashMap<usize, Rc<CustomProperties>>,
     sheet_dependencies: Vec<SelectorDependencies>,
     // RuleFeatureSet-style metadata belongs to immutable parsed contents, not
@@ -338,14 +337,11 @@ pub struct DocumentStyleEngine {
         >,
     >,
     container_states: HashMap<usize, ContainerState>,
-    snapped_query_dependencies: std::cell::RefCell<HashSet<usize>>,
     layout_container_nodes: HashSet<usize>,
     invalidated_container_nodes: HashSet<usize>,
     property_registry: crate::property_registry::PropertyRegistry,
-    registered_container_properties: Option<Rc<crate::property_registry::PropertyRegistry>>,
     color_scheme_settings: production_style_builder::ColorSchemeSettings,
     font_metrics: Option<Rc<dyn production_style_builder::FontMetricsResolver>>,
-    menu_list_theme: layout_style::style::menu_list_inner_style::MenuListPopupTheme,
     menu_list_native_theme_metrics:
         Option<layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics>,
     /// The media environment last applied through
@@ -379,16 +375,20 @@ mod serialization_style_query_impl;
 mod commit;
 mod cssom_source;
 mod doors;
+mod invalidate_style;
 mod invalidation;
 mod queries;
 mod recalc;
 mod resolve;
 mod sheets;
+mod update_active_style;
 
 use commit::*;
+use invalidate_style::*;
 use invalidation::*;
 use queries::*;
 pub use queries::StyleQuery;
 use recalc::*;
 use resolve::*;
 use sheets::*;
+use update_active_style::*;
