@@ -76,6 +76,7 @@ pub mod cascade_map;
 pub mod cascade_priority;
 pub mod css_to_style_map;
 pub mod custom_properties;
+pub mod element_rule_collector;
 pub mod element_style_resources;
 mod environment_variable_resolver;
 pub mod longhand_dispatch;

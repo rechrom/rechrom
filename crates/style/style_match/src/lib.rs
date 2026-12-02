@@ -14,7 +14,6 @@ pub mod parser {
 
 pub use style_model::cascade_origin;
 pub mod check_pseudo_has;
-pub mod element_rule_collector;
 pub mod match_flags;
 pub mod match_result;
 pub mod media_query_result;

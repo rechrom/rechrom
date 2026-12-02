@@ -1632,7 +1632,7 @@ impl DocumentStyleEngine {
             }
             simple.last_mut().unwrap().SetLastInComplexSelector(true);
             let compiled_subject = CSSSelectorList::AdoptSelectorVector(simple);
-            if crate::production_rule_matching::ProductionUnsupportedParsedFeature(
+            if crate::rule_set_invalidation::UnsupportedParsedFeature(
                 &compiled_subject.CopySelectors(),
             )
             .is_some()

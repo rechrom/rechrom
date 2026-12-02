@@ -1,1 +1,1 @@
-pub use style_match::element_rule_collector::*;
+pub use style_resolve::element_rule_collector::*;

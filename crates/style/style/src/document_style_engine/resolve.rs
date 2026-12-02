@@ -205,7 +205,7 @@ pub(super) fn ConsumeProductionRuleCollection(
     sheets: &[(&CSSStyleSheet, CascadeOrigin)],
     rule_sets_consulted: usize,
     _tree_scope_root: Option<usize>,
-    collection: crate::production_rule_matching::ProductionRuleMatchCollection,
+    collection: style_resolve::element_rule_collector::RuleMatchCollection,
     direct_rules: &mut Vec<MatchedRule>,
     serialization_declarations: &mut Vec<
         crate::serialization_style_query::SerializationDeclaration,
@@ -849,20 +849,20 @@ impl DocumentStyleEngine {
                 };
             self.translated_rule_shadow_stats.elements_probed += 1;
             let pseudo_request = match pseudo {
-                None => crate::production_rule_context::ProductionPseudoRequest::Element(),
+                None => style_resolve::element_rule_collector::StyleRequest::Element(),
                 Some(PseudoStyleKind::BeforeMarker) => {
-                    crate::production_rule_context::ProductionPseudoRequest::NestedPseudo(
+                    style_resolve::element_rule_collector::StyleRequest::NestedPseudo(
                         PseudoId::kPseudoIdBefore,
                         PseudoId::kPseudoIdMarker,
                     )
                 }
                 Some(PseudoStyleKind::AfterMarker) => {
-                    crate::production_rule_context::ProductionPseudoRequest::NestedPseudo(
+                    style_resolve::element_rule_collector::StyleRequest::NestedPseudo(
                         PseudoId::kPseudoIdAfter,
                         PseudoId::kPseudoIdMarker,
                     )
                 }
-                Some(pseudo) => crate::production_rule_context::ProductionPseudoRequest::Pseudo(
+                Some(pseudo) => style_resolve::element_rule_collector::StyleRequest::Pseudo(
                     pseudo.Id(),
                     None,
                 ),
@@ -946,7 +946,7 @@ impl DocumentStyleEngine {
                     .iter()
                     .filter(|(_, candidate_origin, _, _)| *candidate_origin == origin)
                     .map(|(sheet_index, _, rule_set, implicit_scope_trigger)| {
-                        crate::production_rule_matching::ProductionRuleSetInput {
+                        style_resolve::element_rule_collector::RuleSetInput {
                             sheet_index: *sheet_index,
                             rule_set: rule_set.clone(),
                             implicit_scope_trigger: *implicit_scope_trigger,
@@ -954,7 +954,7 @@ impl DocumentStyleEngine {
                     })
                     .collect::<Vec<_>>();
                 let collection =
-                    crate::production_rule_matching::CollectProductionRuleMatchesIntoWithPurpose(
+                    style_resolve::element_rule_collector::CollectRuleMatchesIntoWithPurpose(
                         &inputs,
                         document,
                         index,
@@ -993,7 +993,7 @@ impl DocumentStyleEngine {
                 // exportparts map is applied before entering the next outer
                 // TreeScope; absent maps terminate exposure.
                 let part_rule_scopes = pseudo.is_none().then(|| {
-                    crate::production_rule_matching::ProductionPartRuleScopes(document, index)
+                    style_resolve::element_rule_collector::PartRuleScopes(document, index)
                 });
                 let current_part_names = part_rule_scopes
                     .as_ref()
@@ -1002,7 +1002,7 @@ impl DocumentStyleEngine {
 
                 let mut collect_scope = |
                     scope_root: usize,
-                    pass: crate::production_rule_matching::ProductionShadowRulePass,
+                    pass: style_resolve::element_rule_collector::ShadowRulePass,
                 | {
                     let scope_sheets = scoped_sheets
                         .get(&scope_root)
@@ -1057,7 +1057,7 @@ impl DocumentStyleEngine {
                         .iter()
                         .map(
                             |(sheet_index, rule_set, implicit_scope_trigger)| {
-                                crate::production_rule_matching::ProductionRuleSetInput {
+                                style_resolve::element_rule_collector::RuleSetInput {
                                     sheet_index: *sheet_index,
                                     rule_set: rule_set.clone(),
                                     implicit_scope_trigger: *implicit_scope_trigger,
@@ -1066,7 +1066,7 @@ impl DocumentStyleEngine {
                         )
                         .collect::<Vec<_>>();
                     let collection =
-                        crate::production_rule_matching::CollectProductionShadowRuleMatchesIntoWithPurpose(
+                        style_resolve::element_rule_collector::CollectShadowRuleMatchesIntoWithPurpose(
                             &inputs,
                             document,
                             shadow_matching_index,
@@ -1081,7 +1081,7 @@ impl DocumentStyleEngine {
                         &mut self.translated_rule_shadow_stats,
                         scope_sheets,
                         inputs.len(),
-                        Some(if matches!(pass, crate::production_rule_matching::ProductionShadowRulePass::ElementScope(_)) {
+                        Some(if matches!(pass, style_resolve::element_rule_collector::ShadowRulePass::ElementScope(_)) {
                             document.TreeScopeRoot(shadow_matching_index)
                         } else {
                             scope_root
@@ -1097,7 +1097,7 @@ impl DocumentStyleEngine {
                     if let Some(shadow_root) = document.ShadowRoot(index) {
                         collect_scope(
                             shadow_root,
-                            crate::production_rule_matching::ProductionShadowRulePass::Host,
+                            style_resolve::element_rule_collector::ShadowRulePass::Host,
                         );
                     }
                 }
@@ -1119,7 +1119,7 @@ impl DocumentStyleEngine {
                 for scope_root in slot_scopes.into_iter().rev() {
                     collect_scope(
                         scope_root,
-                        crate::production_rule_matching::ProductionShadowRulePass::Slotted,
+                        style_resolve::element_rule_collector::ShadowRulePass::Slotted,
                     );
                 }
 
@@ -1128,7 +1128,7 @@ impl DocumentStyleEngine {
                         .TreeScopeRoot(document.CorrespondingSVGElement(index).unwrap_or(index));
                     collect_scope(
                         element_scope,
-                        crate::production_rule_matching::ProductionShadowRulePass::ElementScope(
+                        style_resolve::element_rule_collector::ShadowRulePass::ElementScope(
                             document
                                 .IsInShadowTree(index)
                                 .then(|| current_part_names.clone())
@@ -1139,7 +1139,7 @@ impl DocumentStyleEngine {
                     for (scope_root, names) in part_rule_scopes.into_iter().flatten() {
                         collect_scope(
                             scope_root,
-                            crate::production_rule_matching::ProductionShadowRulePass::Part(names),
+                            style_resolve::element_rule_collector::ShadowRulePass::Part(names),
                         );
                     }
                 }
@@ -1149,7 +1149,7 @@ impl DocumentStyleEngine {
                         .iter()
                         .filter(|(_, origin, _, _)| *origin == CascadeOrigin::kAuthor)
                         .map(|(sheet_index, _, rule_set, implicit_scope_trigger)| {
-                            crate::production_rule_matching::ProductionRuleSetInput {
+                            style_resolve::element_rule_collector::RuleSetInput {
                                 sheet_index: *sheet_index,
                                 rule_set: rule_set.clone(),
                                 implicit_scope_trigger: *implicit_scope_trigger,
@@ -1157,7 +1157,7 @@ impl DocumentStyleEngine {
                         })
                         .collect::<Vec<_>>();
                     let collection =
-                        crate::production_rule_matching::CollectProductionRuleMatchesIntoWithPurpose(
+                        style_resolve::element_rule_collector::CollectRuleMatchesIntoWithPurpose(
                             &inputs,
                             document,
                             index,

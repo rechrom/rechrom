@@ -1237,7 +1237,7 @@ impl DocumentStyleEngine {
                     let mut invalidated = if document_rules.is_empty() {
                         HashSet::new()
                     } else {
-                        crate::production_rule_matching::InvalidateProductionRuleSets(
+                        crate::rule_set_invalidation::InvalidateRuleSets(
                             &document_rules,
                             document,
                             &mut self.selectors.borrow_mut(),

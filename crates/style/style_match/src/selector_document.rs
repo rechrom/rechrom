@@ -162,9 +162,6 @@ pub struct SelectorDocument<'d> {
     document: &'d Document,
     ancestor: Rc<RefCell<SelectorFilter>>,
     element_data: Rc<RefCell<ElementDataCache>>,
-    // Element identity for the generic ElementRuleCollector, which still
-    // compares `Rc<Element>` handles by pointer.
-    nodes: Rc<RefCell<Vec<Option<Rc<usize>>>>>,
     interaction: UserInteractionState,
     spatial_navigation_policy: SpatialNavigationPolicy,
     forced: HashMap<u64, Vec<PseudoType>>,
@@ -180,19 +177,6 @@ pub struct SelectorDocument<'d> {
     logical_pseudo_enabled: Cell<bool>,
 }
 impl<'d> SelectorDocument<'d> {
-    /// The Rc identity of `index` for the generic ElementRuleCollector.
-    pub fn handle(&self, index: usize) -> Rc<usize> {
-        assert!(
-            index < self.document.NodeCount(),
-            "selector node belongs to the document"
-        );
-        let mut nodes = self.nodes.borrow_mut();
-        if nodes.len() <= index {
-            nodes.resize_with(index + 1, || None);
-        }
-        nodes[index].get_or_insert_with(|| Rc::new(index)).clone()
-    }
-
     /// cpp: Node::GetDocument.
     pub fn document(&self) -> &'d Document {
         self.document
@@ -1356,7 +1340,6 @@ pub struct SelectorDocumentState {
     // cpp: Document::GetSelectorQueryCache.
     cache: SelectorQueryCache,
     owner: Option<(dom::Node, CompatibilityMode)>,
-    nodes: Rc<RefCell<Vec<Option<Rc<usize>>>>>,
     pub interaction: UserInteractionState,
     pub spatial_navigation_policy: SpatialNavigationPolicy,
     pub forced_pseudo_states: HashMap<u64, Vec<PseudoType>>,
@@ -1376,7 +1359,6 @@ impl Default for SelectorDocumentState {
             element_data: Default::default(),
             cache: SelectorQueryCache::default(),
             owner: None,
-            nodes: Default::default(),
             interaction: Default::default(),
             spatial_navigation_policy: Default::default(),
             forced_pseudo_states: HashMap::new(),
@@ -1388,7 +1370,7 @@ impl Default for SelectorDocumentState {
 }
 impl SelectorDocumentState {
     /// Discard the scoped style resolver's invalidation registrations without
-    /// replacing canonical Node handles or the detached Document's query cache.
+    /// replacing the detached Document's query cache.
     pub fn ClearStyleInvalidationFlags(&self) {
         self.container_flags.borrow_mut().clear();
         self.element_flags.borrow_mut().clear();
@@ -1399,7 +1381,6 @@ impl SelectorDocumentState {
     pub fn BindDocument<'d>(&mut self, document: &'d Document) -> Rc<SelectorDocument<'d>> {
         let owner = (document.RootHandle(), document.GetCompatibilityMode());
         if self.owner.map(|previous| previous.0) != Some(owner.0) {
-            self.nodes = Default::default();
             self.container_flags = Default::default();
             self.element_flags = Default::default();
             self.subject_flags = Default::default();
@@ -1435,7 +1416,6 @@ impl SelectorDocumentState {
             document,
             ancestor,
             element_data: self.element_data.clone(),
-            nodes: self.nodes.clone(),
             interaction: self.interaction,
             spatial_navigation_policy: self.spatial_navigation_policy,
             forced: self.forced_pseudo_states.clone(),

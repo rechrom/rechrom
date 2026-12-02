@@ -23,10 +23,7 @@ use crate::{
     },
     selector_document::{SelectorDocument, SelectorDocumentState},
     production_css_value::Value,
-    production_rule_matching::{
-        ProductionSelectorBucket as SelectorBucket,
-        ProductionSelectorBucketForComplexSubject as SelectorBucketForComplexSubject,
-    },
+    rule_set_invalidation::{SelectorBucket, SelectorBucketForComplexSubject},
     properties::longhand_dispatch::LonghandApplicationError,
     resolver::{
         cascade_origin::CascadeOrigin,

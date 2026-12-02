@@ -45,14 +45,6 @@ fn style(owner: &DOM, element: usize) -> &ComputedStyle {
     }
 }
 
-fn handle(engine: &DocumentStyleEngine, owner: &DOM, element: usize) -> Rc<usize> {
-    engine
-        .selectors
-        .borrow_mut()
-        .BindDocument(owner.GetDocument())
-        .handle(element)
-}
-
 fn update(engine: &mut DocumentStyleEngine, owner: &mut DOM) {
     engine.UpdateWith(owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
@@ -90,13 +82,11 @@ fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() 
             >= 2
     );
     let selectors = engine.selectors.clone();
-    let first_handle = handle(&engine, &owner, first);
-    let second_handle = handle(&engine, &owner, second);
     assert_eq!(style(&owner, first).Width().Pixels(), 10.0);
     assert_eq!(style(&owner, first).MarginLeft().Pixels(), 4.0);
     assert_eq!(style(&owner, second).MarginLeft().Pixels(), 0.0);
 
-    // Streaming parser growth extends only the existing handle owner.
+    // Streaming parser growth extends the existing selector owner.
     let added = owner
         .GetDocumentMut()
         .CreateElementDefault(DOMNamespace::kHTML, "div".into());
@@ -104,8 +94,6 @@ fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() 
     owner.GetDocumentMut().AppendChild(root, added);
     update(&mut engine, &mut owner);
     assert_eq!(style(&owner, added).Width().Pixels(), 10.0);
-    assert_eq!(*handle(&engine, &owner, added), added);
-    assert!(Rc::ptr_eq(&first_handle, &handle(&engine, &owner, first)));
 
     attribute(&mut owner, first, "class", "item changed");
     engine
@@ -150,8 +138,6 @@ fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() 
     assert_eq!(style(&owner, first).Height().Pixels(), 2.0);
     assert_eq!(style(&owner, second).Height().Pixels(), 2.0);
     assert!(Rc::ptr_eq(&selectors, &engine.selectors));
-    assert!(Rc::ptr_eq(&first_handle, &handle(&engine, &owner, first)));
-    assert!(Rc::ptr_eq(&second_handle, &handle(&engine, &owner, second)));
     let unrelated = node(&owner, "unrelated");
     let retained = owner
         .GetDocument()
@@ -199,7 +185,6 @@ fn shared_selector_sessions_refresh_scope_and_shadow_tree_state() {
     let host = node(&owner, "host");
     let mut engine = DocumentStyleEngine::new(&owner);
     update(&mut engine, &mut owner);
-    let original_handle = handle(&engine, &owner, target);
     assert_eq!(style(&owner, target).Width().Pixels(), 9.0);
 
     attribute(&mut owner, root, "class", "inactive");
@@ -249,10 +234,6 @@ fn shared_selector_sessions_refresh_scope_and_shadow_tree_state() {
     owner.GetDocumentMut().AppendChild(root, target);
     update(&mut engine, &mut owner);
     assert_eq!(style(&owner, target).Width().Pixels(), 9.0);
-    assert!(Rc::ptr_eq(
-        &original_handle,
-        &handle(&engine, &owner, target)
-    ));
 
     // Connected traversal must include shadow scopes and hidden elements,
     // while detached hosts and their descendants stay outside invalidation.
