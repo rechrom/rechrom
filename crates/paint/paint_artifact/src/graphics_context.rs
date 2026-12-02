@@ -231,7 +231,7 @@ impl<'o> GraphicsContext<'o> {
         self.skipping_cache_count != 0
     }
 
-    fn ApplyCacheSkipping(&self, mut client: DisplayItemClientInfo) -> DisplayItemClientInfo {
+    pub fn ApplyCacheSkipping(&self, mut client: DisplayItemClientInfo) -> DisplayItemClientInfo {
         if self.skipping_cache_count != 0 {
             client.is_cacheable = false;
             client.invalidation_reason = Some(foundation::PaintInvalidationReason::kUncacheable);
