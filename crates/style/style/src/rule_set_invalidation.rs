@@ -1,6 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //!
-//! StyleEngine's RuleSet invalidation (style_engine.cc
+//! StyleEngine's RuleSet invalidation (style_engine.cc:2502-2578, 2208-2261
 //! ApplyRuleSetInvalidationForTreeScope / ApplyRuleSetInvalidationForElement):
 //! changed RuleSets are probed against each candidate element through the
 //! translated ElementRuleCollector (`style_resolve::element_rule_collector`).

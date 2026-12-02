@@ -842,7 +842,7 @@ impl LocalFrameRuntime {
             &page.style_font_metrics,
         );
     }
-    /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc) for
+    /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc:1204-1211) for
     /// this frame's Document.
     pub(super) fn MediaQueryAffectingValueChanged(&self, page: &PageState) {
         let media = self.FrameMediaValues(page);
@@ -853,7 +853,7 @@ impl LocalFrameRuntime {
         );
     }
     /// The child Document's style update: Document::UpdateStyleAndLayoutTree's
-    /// style half (document.cc), StyleEngine::Update over the frame's live
+    /// style half (document.cc:2630-2670), StyleEngine::Update over the frame's live
     /// Document. The frame's MediaValues, native theme and the Page's shared
     /// CSSFontSelector already reached its StyleEngine at their change points
     /// (AttachStyleEnvironment, MediaQueryAffectingValueChanged). Returns

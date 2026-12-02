@@ -1,8 +1,8 @@
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 
 //! Style recalc: Blink's Element::RecalcStyle / RecalcOwnStyle /
-//! ComputeStyleRecalcChange / SetComputedStyle data (element.cc,
-//! style_recalc_change.cc). It holds the propagation decision
+//! SetComputedStyle data (element.cc:5248-5509, 5619-6056; element.h:992-994;
+//! style_recalc_change.cc; Blink has no ComputeStyleRecalcChange). It holds the propagation decision
 //! (`StyleRecalcChange`) and the old/new ComputedStyle comparison
 //! (`style_difference`) that the recalc walk in
 //! `style::document_style_engine::recalc` applies before it stores the style

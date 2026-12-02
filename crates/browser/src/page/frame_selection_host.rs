@@ -390,7 +390,7 @@ impl
         let Some(owners) = self.Owners() else {
             return;
         };
-        // FrameSelection::FocusedOrActiveStateChanged (frame_selection.cc):
+        // FrameSelection::FocusedOrActiveStateChanged (frame_selection.cc:1206-1231):
         // the focused element's :focus / :focus-visible match changes with
         // the frame/page activation; Style records the selector invalidation.
         let invalidation = owners.Style().borrow_mut().Apply(

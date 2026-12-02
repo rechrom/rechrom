@@ -101,11 +101,11 @@ pub struct StyleRequest {
     pub search_text: SearchTextRequest,
     pub scrollbar: Option<Rc<ScrollbarStyleState>>,
     pub scrollbar_part: ScrollbarStylePart,
-    // cpp: style_request.h originating_element_style: the originating
+    // cpp: style_request.h:52 originating_element_style: the originating
     // element's style a pseudo-element's cascade inherits highlight and
     // originating-element values from.
     pub originating_style: Option<ComputedStyleHandle>,
-    // cpp: style_request.h parent_override / layout_parent_override: the
+    // cpp: style_request.h:50-51 parent_override / layout_parent_override: the
     // explicit inheritance and layout parents StyleResolver::ResolveBaseStyle
     // supplies instead of the flat-tree parent's style.
     pub parent_override: Option<ComputedStyleHandle>,
@@ -197,7 +197,7 @@ impl StartingStyleContext {
     }
 }
 
-// cpp: element_resolve_context.h. The element being styled (its rules are
+// cpp: element_resolve_context.h:39-98. The element being styled (its rules are
 // collected; a pseudo-element is styled through its originating element and
 // `pseudo_id`), with the parent and root element styles the resolver state
 // inherits from. A cascade over declarations alone (no DOM node) has no
@@ -353,7 +353,7 @@ fn StyleScopeWithImplicitRoots(
     })
 }
 
-// cpp: container_query_evaluator.h ContainerSelectorCache.
+// cpp: container_selector.h:202-204 ContainerSelectorCache (used by container_query_evaluator.h).
 #[derive(Default)]
 pub struct ContainerSelectorCache {
     selected: HashMap<(Option<usize>, usize), Option<usize>>,
@@ -1012,7 +1012,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
         false
     }
 
-    // cpp: selector_checker.cc SelectorChecker::Match over the context the
+    // cpp: selector_checker.cc:515-531 SelectorChecker::Match over the context the
     // collector prepared, plus the dynamic subject flags it reports.
     fn CheckerMatch(
         &self,
@@ -1371,7 +1371,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
                 }
             }
         }
-        // cpp: element_rule_collector.cc ActiveViewTransitionRules. The dom
+        // cpp: element_rule_collector.cc:1018-1027 ActiveViewTransitionRules. The dom
         // Document has no active ViewTransition state, so
         // :active-view-transition never matches and that bucket is skipped.
         if selector_document.IsHTMLElement(&element)
@@ -1859,7 +1859,7 @@ pub fn CollectRuleMatchesIntoWithPurpose<'d>(
         return RuleMatchCollection::Empty();
     }
 
-    // cpp: selector_checker.cc:MatchesUAShadowElement. ::placeholder is not a
+    // cpp: selector_checker.cc:3239-3247 MatchesUAShadowElement. ::placeholder is not a
     // virtual pseudo request. Blink matches the retained implementation
     // element in the text control's UA shadow tree, then crosses kUAShadow to
     // the host for the originating compound.

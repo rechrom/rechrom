@@ -170,7 +170,7 @@ pub fn ApplyInlineProperties(
     properties: &[(CSSPropertyName, Rc<css_values::Value>)],
 ) -> Result<u32, Vec<CascadeFallback>> {
     // cpp: StyleResolver::ApplyBaseStyleNoCache MISU branch
-    // (style_resolver.cc) applies each inline declaration through
+    // (style_resolver.cc:1736-1944) applies each inline declaration through
     // StyleBuilder::ApplyProperty on the cloned style; no variable is
     // resolved or written, so the cloned style's CustomProperties is not
     // copied into this state: it starts from an empty seed.

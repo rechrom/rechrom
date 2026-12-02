@@ -13,7 +13,7 @@ use layout_style::style::computed_style_constants::PseudoId;
 
 pub struct EasySelectorChecker;
 impl EasySelectorChecker {
-    // IsEasy (selector_checker-inl.h) classifies RuleData when the RuleSet is
+    // IsEasy (selector_checker-inl.h:15-102) classifies RuleData when the RuleSet is
     // built; its body lives with the RuleSet in style_sheets.
     pub fn IsEasy(selector: CSSSelectorComplex<'_>) -> bool {
         style_sheets::easy_selector_checker::IsEasy(selector)

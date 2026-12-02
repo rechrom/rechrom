@@ -1135,7 +1135,7 @@ impl LocalFrameDomain {
     }
     /// The child half of LocalFrame::
     /// MediaQueryAffectingValueChangedForLocalSubtree (core/frame/
-    /// local_frame.cc): a Page-wide media fact reaches every local child
+    /// local_frame.cc:1824-1833): a Page-wide media fact reaches every local child
     /// frame's Document StyleEngine.
     pub(super) fn ChildFramesMediaQueryAffectingValueChanged(&self, page: &PageState) {
         for runtime in self.ChildFrameRuntimes() {

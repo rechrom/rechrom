@@ -24,7 +24,7 @@ impl DocumentStyleEngine {
             }
         };
         match mutation {
-            // cpp: style_engine.cc StyleEngine::MediaQueryAffectingValueChanged
+            // cpp: style_engine.cc:636-646 StyleEngine::MediaQueryAffectingValueChanged
             // marks the active sheets dirty; the next UpdateActiveStyle compares
             // the RuleSets' media results (UpdateForStyleRequest) and Document::
             // MediaQueryAffectingValueChanged re-evaluates <picture>/srcset
@@ -43,8 +43,8 @@ impl DocumentStyleEngine {
                 self.SetFontMetricsResolver(resolver);
                 LifecycleInvalidation::NONE
             }
-            // cpp: style_engine.cc StyleEngine::PlatformColorsChanged ->
-            // MarkAllElementsForStyleRecalc: a theme change restyles everything.
+            // cpp: style_engine.cc:1388-1402 StyleEngine::PlatformColorsChanged ->
+            // MarkAllElementsForStyleRecalc (4714-4724): a theme change restyles everything.
             StyleMutation::ThemeChanged(metrics) => {
                 let changed = self.menu_list_native_theme_metrics != Some(metrics);
                 let had_metrics = self.menu_list_native_theme_metrics.is_some();
@@ -87,8 +87,8 @@ impl DocumentStyleEngine {
     }
 
     /// The style half of Blink's Document::UpdateStyleAndLayoutTree
-    /// (document.cc) -> StyleEngine::UpdateActiveStyle / RecalcStyle
-    /// (style_engine.cc). Reads the media values, metrics and theme stored by
+    /// (document.cc:2630-2670) -> StyleEngine::UpdateActiveStyle / RecalcStyle
+    /// (style_engine.cc:829-836, 4073-4100). Reads the media values, metrics and theme stored by
     /// `Apply` and selects its own CSSDefaultStyleSheets for the Document.
     /// `Err(DocumentStyleError::FontPending)` asks the caller to complete the
     /// announced font loads and run Update again.
@@ -102,8 +102,8 @@ impl DocumentStyleEngine {
         self.UpdateForStyleRequest(document.GetDocumentMut(), &media, sheets.into(), None, None)
     }
 
-    /// cpp: element.cc Element::EnsureComputedStyle /
-    /// Document::UpdateStyleAndLayoutTreeForElement: after the normal
+    /// cpp: element.cc:10249-10346 Element::EnsureComputedStyle /
+    /// Document::UpdateStyleAndLayoutTreeForElement (document.cc:2933-2954): after the normal
     /// lifecycle, resolve only the missing flat-tree ancestor chain of a
     /// script-query target.
     pub fn UpdateForElement(
@@ -125,7 +125,7 @@ impl DocumentStyleEngine {
         StyleQuery { engine: self }
     }
 
-    /// cpp: css_default_style_sheets.cc CSSDefaultStyleSheets::Instance():
+    /// cpp: css_default_style_sheets.cc:76-81 CSSDefaultStyleSheets::Instance():
     /// the default sheets are created on first use and shared afterwards.
     fn UserAgentStyleSheets(&mut self) -> Rc<crate::user_agent_style_sheets::UserAgentStyleSheets> {
         self.user_agent_style_sheets

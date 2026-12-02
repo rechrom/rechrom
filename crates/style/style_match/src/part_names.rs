@@ -19,7 +19,7 @@ pub struct PartNames {
     pending_maps: RefCell<Vec<DOMPartNamesMap>>,
 }
 impl PartNames {
-    // cpp: part_names.cc PartNames(const SpaceSplitString&).
+    // cpp: part_names.cc:22-24 PartNames(const SpaceSplitString&).
     pub fn FromNames(names: impl IntoIterator<Item = AtomicString>) -> Self {
         let mut result = Self::default();
         for name in names {
@@ -36,7 +36,7 @@ impl PartNames {
         self.pending_maps.get_mut().push(map.clone());
     }
 
-    // cpp: part_names.cc ApplyMap.
+    // cpp: part_names.cc:30-38 ApplyMap.
     fn ApplyPendingMaps(&self) {
         let pending = std::mem::take(&mut *self.pending_maps.borrow_mut());
         if pending.is_empty() {
@@ -59,13 +59,13 @@ impl PartNames {
         }
     }
 
-    // cpp: part_names.cc Contains.
+    // cpp: part_names.cc:40-49 Contains.
     pub fn Contains(&self, name: &AtomicString) -> bool {
         self.ApplyPendingMaps();
         self.names.borrow().contains(name)
     }
 
-    // cpp: part_names.cc size.
+    // cpp: part_names.cc:51-53 size.
     pub fn Len(&self) -> usize {
         self.ApplyPendingMaps();
         self.names.borrow().len()

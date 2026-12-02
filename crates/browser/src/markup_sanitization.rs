@@ -1,5 +1,5 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! Private Style/Layout assembly for serialization.cc's nonordinary staging
+//! Private Style/Layout assembly for serialization.cc:783-824's nonordinary staging
 //! document. This lifecycle has a fixed viewport and no resource/script loader,
 //! Paint, Compositor, render target, scheduler, or Page presentation owner.
 use dom::{Document, DOM};

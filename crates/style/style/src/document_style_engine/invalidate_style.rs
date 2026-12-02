@@ -1,5 +1,5 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! Blink StyleEngine::InvalidateStyle (style_engine.cc) with the pending
+//! Blink StyleEngine::InvalidateStyle (style_engine.cc:2448-2454) with the pending
 //! invalidations the DOM recorded (StyleInvalidator, PendingInvalidations):
 //! turns this update's DOM, pseudo-state, sheet, container and environment
 //! changes into the elements RecalcStyle must resolve and the
@@ -17,7 +17,7 @@ pub(super) struct StyleInvalidation {
 }
 
 impl DocumentStyleEngine {
-    /// cpp: style_engine.cc StyleEngine::InvalidateStyle, called from
+    /// cpp: style_engine.cc:2448-2454 StyleEngine::InvalidateStyle, called from
     /// UpdateStyleAndLayoutTree after UpdateActiveStyle.
     pub(super) fn InvalidateStyle(
         &mut self,

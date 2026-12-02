@@ -54,8 +54,8 @@ fn Ident(id: CSSPropertyID, value: &Value) -> Result<CSSValueID> {
         _ => Err(LonghandApplicationError::InvalidValue(id)),
     }
 }
-// cpp: style_builder_converter.cc ConvertLength; css_numeric_literal_value.cc
-// ComputeLengthDouble. Reuse the production literal resolver's admitted units.
+// cpp: style_builder_converter.cc:2063-2067 ConvertLength; css_numeric_literal_value.cc:131-135
+// ComputeLengthPx (named ComputeLengthDouble on CSSPrimitiveValue). Reuse the production literal resolver's admitted units.
 // Typed math uses the same zoom-aware length resolver as the other generated
 // longhands; computed fixed lengths retain Blink's effective-zoom scaling.
 pub(super) fn ConvertLength(

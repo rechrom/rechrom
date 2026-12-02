@@ -85,7 +85,7 @@ pub(super) fn Apply(
         }
     } else {
         let mut length = text_application::ConvertLength(id, b, v, root, media)?;
-        // cpp: style_builder_converter.cc ConvertQuirkyLength and
+        // cpp: style_builder_converter.cc:2545-2552 ConvertQuirkyLength and
         // css_properties.json5 margin-top/right/bottom/left converter.
         // The UA-only __qem unit computes like em, while its independent bit
         // remains observable by margin collapsing.

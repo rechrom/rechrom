@@ -95,7 +95,7 @@ pub(super) fn Apply(
         } else {
             color_ui_application::ConvertStyleColorValue(id, v)?
         };
-        // cpp: longhands_custom.cc Color/InternalVisitedColor::ApplyValue.
+        // cpp: longhands_custom.cc:2396-2430 Color / 4879-4911 InternalVisitedColor::ApplyValue.
         // In the color property, currentColor inside an unresolved function
         // refers to the parent's computed current color, so it becomes fully
         // resolved at apply time rather than remaining self-referential.

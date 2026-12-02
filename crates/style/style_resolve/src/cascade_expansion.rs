@@ -32,7 +32,7 @@ use foundation::{
     kIntFirstCSSProperty, kIntLastCSSProperty, AtomicString, CSSPropertyID, ConvertToCSSPropertyID,
 };
 
-// cpp: custom_property.cc CustomProperty(name, document): a custom
+// cpp: custom_property.cc:30-37 CustomProperty(name, document): a custom
 // property is inherited unless its @property registration says otherwise.
 pub fn CustomPropertyMetadata(
     name: &AtomicString,

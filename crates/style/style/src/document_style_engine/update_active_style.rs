@@ -1,5 +1,5 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! Blink StyleEngine::UpdateActiveStyle (style_engine.cc): synchronize the
+//! Blink StyleEngine::UpdateActiveStyle (style_engine.cc:829-836): synchronize the
 //! active style sheets and their RuleSets, collect the document-global
 //! @font-feature-values / @function / @property inputs, and decide which
 //! RuleSet changes (ApplyRuleSetChanges) the following InvalidateStyle and
@@ -40,8 +40,8 @@ pub(super) struct ActiveStyleUpdate {
 }
 
 impl DocumentStyleEngine {
-    /// cpp: style_engine.cc StyleEngine::UpdateActiveStyle ->
-    /// UpdateActiveStyleSheets / ApplyRuleSetChanges. Returns the decisions
+    /// cpp: style_engine.cc:829-836 StyleEngine::UpdateActiveStyle ->
+    /// UpdateActiveStyleSheets (673-734) / ApplyRuleSetChanges (3081-3236). Returns the decisions
     /// with the open `StyleEngine.Invalidate` and
     /// `StyleEngine.InvalidateGlobalInputs` trace spans, which the caller
     /// closes after building the per-TreeScope sheet lists.
@@ -118,7 +118,7 @@ impl DocumentStyleEngine {
                     })
                     .collect::<Vec<_>>()
             });
-        // cpp: StyleEngine::UpdateActiveStyle (style_engine.cc) skips
+        // cpp: StyleEngine::UpdateActiveStyle (style_engine.cc:829-836) skips
         // UpdateActiveStyleSheets when no style sheet collection is dirty, and
         // a RuleSet is rebuilt only when its media query results change. The
         // typed sheets and RuleSets synchronized for these exact active-sheet
@@ -156,7 +156,7 @@ impl DocumentStyleEngine {
             browser_tracing::span("style_invalidation", "StyleEngine.Invalidate");
         let global_invalidation =
             browser_tracing::span("style_invalidation", "StyleEngine.InvalidateGlobalInputs");
-        // cpp: StyleEngine::UpdateActiveStyle (style_engine.cc) collects the
+        // cpp: StyleEngine::UpdateActiveStyle (style_engine.cc:829-836) collects the
         // @font-feature-values, @function and @property rules of the active
         // sheets only when the active style sheets or the media query results
         // they were collected under changed (ApplyRuleSetChanges). The retained

@@ -14,7 +14,7 @@ use crate::selector_document::SelectorDocument;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
-// cpp: check_pseudo_has_argument_context.h CheckPseudoHasArgumentContext.
+// cpp: check_pseudo_has_argument_context.h:91-297 CheckPseudoHasArgumentContext.
 pub struct CheckPseudoHasArgumentContext {
     relation: RelationType,
     depth: i32,
@@ -150,7 +150,7 @@ impl CheckPseudoHasArgumentContext {
     }
 }
 
-// cpp: check_pseudo_has_argument_context.h
+// cpp: check_pseudo_has_argument_context.h:338-360
 // CheckPseudoHasArgumentTraversalIterator: argument candidates in reverse
 // tree order with their depth from the :has() anchor.
 pub struct CheckPseudoHasArgumentTraversalIterator {
@@ -217,7 +217,7 @@ impl CheckPseudoHasArgumentTraversalIterator {
     }
 }
 
-// cpp: check_pseudo_has_cache_scope.h CheckPseudoHasCacheScope::Context.
+// cpp: check_pseudo_has_cache_scope.h:241-290 CheckPseudoHasCacheScope::Context.
 // Result bits: 1 = checked, 2 = matched.
 pub struct CheckPseudoHasCacheScopeContext {
     results: RefCell<HashMap<usize, u8>>,
@@ -262,7 +262,7 @@ impl CheckPseudoHasCacheScopeContext {
     }
 }
 
-// cpp: check_pseudo_has_fast_reject_filter.h CheckPseudoHasFastRejectFilter.
+// cpp: check_pseudo_has_fast_reject_filter.h:38-58 CheckPseudoHasFastRejectFilter.
 pub struct CheckPseudoHasFastRejectFilter {
     allocated: Cell<bool>,
     hashes: RefCell<HashSet<u32>>,
@@ -282,7 +282,7 @@ impl CheckPseudoHasFastRejectFilter {
     }
 }
 
-// cpp: check_pseudo_has_cache_scope.h CheckPseudoHasCacheScope for selector
+// cpp: check_pseudo_has_cache_scope.h:224-310 CheckPseudoHasCacheScope for selector
 // checking: marks the Document as in :has() checking for its lifetime.
 pub(crate) struct CheckPseudoHasCacheScope<'a, 'd> {
     document: &'a SelectorDocument<'d>,

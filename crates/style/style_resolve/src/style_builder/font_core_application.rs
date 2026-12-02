@@ -500,7 +500,7 @@ fn Family(
         let (name, kind, g) = match item.Payload() {
             CSSValuePayload::kFontFamilyClass(f) => {
                 let family = f.0.Utf8();
-                // cpp: style_builder_converter.cc ConvertFontFamily. On macOS
+                // cpp: style_builder_converter.cc:494-578 ConvertFontFamily. On macOS
                 // BlinkMacSystemFont is the legacy spelling of system-ui; it
                 // remains an ordinary family token on other platforms.
                 #[cfg(target_os = "macos")]

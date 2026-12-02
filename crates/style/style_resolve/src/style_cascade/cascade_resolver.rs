@@ -24,12 +24,12 @@ pub struct CascadeResolver {
     author_flags: Flags,
     rejected_flags: Flags,
     current: Option<CSSPropertyName>,
-    // cpp: cascade_resolver.h shorthand_cache_ (the last pending-substitution
+    // cpp: cascade_resolver.h:225-230 shorthand_cache_ (the last pending-substitution
     // shorthand value and its parsed longhands).
     shorthand_cache: Option<(Rc<ResolverValue>, Vec<(CSSPropertyID, Rc<ResolverValue>)>)>,
 }
 
-/// cpp: cascade_resolver.h CascadeResolver::AutoLock. Restores the previously
+/// cpp: cascade_resolver.h:164-177 CascadeResolver::AutoLock. Restores the previously
 /// locked property when the lock is released.
 pub struct AutoLock(Option<CSSPropertyName>);
 
@@ -44,7 +44,7 @@ impl CascadeResolver {
     pub fn Filter(&self) -> CascadeFilter {
         self.filter
     }
-    // cpp: cascade_resolver.cc Rejects
+    // cpp: cascade_resolver.h:120-126 Rejects
     pub fn Rejects(&mut self, property: &CSSProperty) -> bool {
         if self.filter.Accepts(property) {
             false
@@ -53,7 +53,7 @@ impl CascadeResolver {
             true
         }
     }
-    // cpp: cascade_resolver.h CollectFlags
+    // cpp: cascade_resolver.h:130-134 CollectFlags
     pub fn CollectFlags(&mut self, property: &CSSProperty, origin: CascadeOrigin) {
         let flags = property.GetFlags();
         self.flags |= flags;
@@ -70,7 +70,7 @@ impl CascadeResolver {
     pub fn RejectedFlags(&self) -> Flags {
         self.rejected_flags
     }
-    // cpp: cascade_resolver.cc DetectCycle
+    // cpp: cascade_resolver.cc:31-39 DetectCycle
     pub fn DetectCycle(&mut self, node: &CSSPropertyName) -> bool {
         self.current.as_ref() == Some(node)
     }

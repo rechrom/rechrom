@@ -24,7 +24,7 @@ pub fn LoadMaskSourceBranch<T>(
     }
 }
 
-/// cpp: element_style_resources.h ElementStyleResources: loads the images
+/// cpp: element_style_resources.h:64-95 ElementStyleResources: loads the images
 /// and SVG resources a style references, for the element whose style is
 /// being resolved (the originating element of a pseudo-element).
 pub struct ElementStyleResources<'a> {

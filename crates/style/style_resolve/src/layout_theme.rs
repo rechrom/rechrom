@@ -1,6 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! LayoutTheme system colors consumed by StyleCascade when it applies a
-//! system-color keyword (longhands_custom.cc Color::ApplyValue) and by the
+//! system-color keyword (longhands_custom.cc:2396-2430 Color::ApplyValue) and by the
 //! forced-colors adjustment.
 #![allow(non_snake_case)]
 

@@ -3,8 +3,8 @@
 
 /// The recalc traversal's ChildNeedsStyleRecalc / NeedsStyleRecalc marks.
 ///
-/// cpp: node.h ChildNeedsStyleRecalc and
-/// element.cc Element::RecalcDescendantStyles. Blink keeps one flag bit on
+/// cpp: node.h:649-651 ChildNeedsStyleRecalc and
+/// container_node.cc:1588-1621 ContainerNode::RecalcDescendantStyles. Blink keeps one flag bit on
 /// each Node and tests it for every child of a visited parent. The traversal
 /// here tests every child of every visited node too, so the marks are a
 /// node-indexed bit vector rather than a SipHash set: membership is one load,

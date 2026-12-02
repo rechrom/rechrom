@@ -194,7 +194,7 @@ impl PseudoStyleKind {
     }
 }
 
-/// cpp: text_link_colors.h TextLinkColors, owned by Document and read by
+/// cpp: core/dom/text_link_colors.h:40-75 TextLinkColors, owned by Document and read by
 /// StyleResolver for `color` / :link / :visited / :-webkit-activelink
 /// (HTMLBodyElement::ParseAttribute writes the link colors; the resolver
 /// reports the document text color through its BaseStyleMetrics).
@@ -246,7 +246,7 @@ pub(super) fn DocumentBodyLinkColors(
     Option<foundation::Color>,
     Option<foundation::Color>,
 ) {
-    // cpp: Document::body() (document.cc): the parser's body is a child of the
+    // cpp: Document::body() (document.cc:4112-4124): the parser's body is a child of the
     // html documentElement. Look there first; only a document without one
     // falls back to the first body element in arena order, so an ordinary
     // style update does not scan every node for its TextLinkColors owner.
@@ -1040,7 +1040,7 @@ impl DocumentStyleEngine {
         })
     }
 
-    // Element::UpdatePseudoElement(kOverscrollAreaParent), source element.cc
+    // Element::UpdatePseudoElement(kOverscrollAreaParent), source element.cc:
     // 5438-5441/11468-11472; pseudo_element.cc:374-396. This internal pseudo
     // has its own DOM element and UA sheet, independent of parent pseudo bits.
     pub(super) fn ResolveOverscrollAreaParentStyle(

@@ -30,7 +30,7 @@ use style_sheets::media_queries::{
 use style_sheets::property_registry::PropertyRegistry;
 
 /// The typed container query that RuleSet container intervals carry
-/// (style_rule.h StyleRuleContainer::GetContainerQuery).
+/// (style_rule.h:573-575 StyleRuleContainer::GetContainerQuerySet).
 pub use style_sheets::style_rule::ContainerQuery;
 use dom::persistent_document::{DOMNamespace, DOMNodeType};
 use foundation::{AtomicString, IsHorizontalWritingMode};
@@ -247,7 +247,7 @@ pub struct ContainerQueryResult {
     pub unit_flags: u32,
 }
 
-/// Blink ContainerQueryEvaluator (container_query_evaluator.h): its static
+/// Blink ContainerQueryEvaluator (container_query_evaluator.h:32-298): its static
 /// FindContainer selection and Eval over the document-owned container state.
 /// Immutable inputs needed by Blink's container selection/evaluation.
 /// The engine can assemble this from its document-owned snapshots without
@@ -380,7 +380,7 @@ impl ContainerQueryEvaluator<'_> {
     // container whose evaluator has no completed observation is skipped for
     // this axis; the caller performs Chromium's small-viewport fallback.
     pub fn ContainerUnitSizeForAxis(&self, context: usize, horizontal: bool) -> Option<f64> {
-        // cpp: css_to_length_conversion_data.cc ContainerSizes::Cache*:
+        // cpp: css_to_length_conversion_data.cc:290-298 ContainerSizes::CacheSizeIfNeeded:
         // Blink finds the size container lazily, only when a container-
         // relative unit is evaluated. This eager adapter keeps the same
         // result without the ancestor walk when no container has a completed
@@ -481,7 +481,7 @@ impl ContainerQueryEvaluator<'_> {
             registered: self.registered,
             unsupported: &unsupported,
         };
-        // cpp: container_query_evaluator.cc: the evaluator reads the
+        // cpp: container_query_evaluator.cc:572-586 UpdateContainerValues: the evaluator reads the
         // container's CSSContainerValues.
         let evaluator = MediaQueryEvaluator::new(&values);
         let mut flags = MediaQueryResultFlags::default();
