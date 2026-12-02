@@ -535,14 +535,14 @@ pub fn CreateListenerTarget(
 /// or freeze registrations before synchronous listener reentry.
 #[derive(Clone)]
 pub struct DOMEventListenerInterest {
-    document: dom::persistent_document::DOMOwnerHandle,
+    document: dom::Node,
     listeners: ListenerTargets,
     registry: Rc<EventHandlerRegistryTargets>,
 }
 
 impl DOMEventListenerInterest {
     pub fn new(
-        document: dom::persistent_document::DOMOwnerHandle,
+        document: dom::Node,
         listeners: ListenerTargets,
         registry: Rc<EventHandlerRegistryTargets>,
     ) -> Self {
@@ -557,7 +557,7 @@ impl DOMEventListenerInterest {
     pub fn HasPointerRawUpdateEventHandlers(&self) -> bool {
         self.registry.HasPointerRawUpdateEventHandlers()
     }
-    pub fn DocumentIdentity(&self) -> dom::persistent_document::DOMOwnerHandle {
+    pub fn DocumentIdentity(&self) -> dom::Node {
         self.document
     }
 
@@ -565,7 +565,7 @@ impl DOMEventListenerInterest {
     // core/dom/events/event_listener_map.cc:56-62.
     pub fn HasEventListeners(
         &self,
-        document: dom::persistent_document::DOMOwnerHandle,
+        document: dom::Node,
         target: HostObjectId,
         event_type: &str,
     ) -> bool {
@@ -581,7 +581,7 @@ impl DOMEventListenerInterest {
     // core/dom/events/event_listener_map.cc:64-76.
     pub fn HasCapturingEventListeners(
         &self,
-        document: dom::persistent_document::DOMOwnerHandle,
+        document: dom::Node,
         target: HostObjectId,
         event_type: &str,
     ) -> bool {
@@ -606,7 +606,7 @@ impl interaction::event::EventListenerInterest for DOMEventListenerInterest {
     }
     fn HasBlockingTouchHandler(
         &self,
-        document: dom::persistent_document::DOMOwnerHandle,
+        document: dom::Node,
         target_node_id: u64,
     ) -> bool {
         document == self.document
@@ -621,7 +621,7 @@ impl interaction::event::EventListenerInterest for DOMEventListenerInterest {
     }
     fn HasAttributeEventListener(
         &self,
-        document: dom::persistent_document::DOMOwnerHandle,
+        document: dom::Node,
         target_node_id: u64,
         event_type: &str,
     ) -> bool {
@@ -634,7 +634,7 @@ impl interaction::event::EventListenerInterest for DOMEventListenerInterest {
     }
     fn HasEventListeners(
         &self,
-        document: dom::persistent_document::DOMOwnerHandle,
+        document: dom::Node,
         target_node_id: u64,
         event_type: &str,
     ) -> bool {
@@ -643,7 +643,7 @@ impl interaction::event::EventListenerInterest for DOMEventListenerInterest {
 
     fn HasCapturingEventListeners(
         &self,
-        document: dom::persistent_document::DOMOwnerHandle,
+        document: dom::Node,
         target_node_id: u64,
         event_type: &str,
     ) -> bool {

@@ -23,7 +23,7 @@ pub struct NodeCollection {
 }
 #[derive(Clone)]
 pub struct CollectionMembershipCache {
-    pub key: (dom::persistent_document::DOMOwnerHandle, u64),
+    pub key: (dom::Node, u64),
     pub ids: Rc<Vec<HostObjectId>>,
 }
 // Rc<Vec> keeps the original miss allocation without copying IDs into Rc<[Id]>.

@@ -172,24 +172,24 @@ pub trait EventListenerInterest {
     fn HasTouchEventHandlers(&self) -> bool;
     fn HasBlockingTouchHandler(
         &self,
-        document: dom::persistent_document::DOMOwnerHandle,
+        document: dom::Node,
         target_node_id: u64,
     ) -> bool;
     fn HasAttributeEventListener(
         &self,
-        document: dom::persistent_document::DOMOwnerHandle,
+        document: dom::Node,
         target_node_id: u64,
         event_type: &str,
     ) -> bool;
     fn HasEventListeners(
         &self,
-        document: dom::persistent_document::DOMOwnerHandle,
+        document: dom::Node,
         target_node_id: u64,
         event_type: &str,
     ) -> bool;
     fn HasCapturingEventListeners(
         &self,
-        document: dom::persistent_document::DOMOwnerHandle,
+        document: dom::Node,
         target_node_id: u64,
         event_type: &str,
     ) -> bool;

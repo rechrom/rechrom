@@ -313,9 +313,15 @@ mod tests {
             },
             &clock as &dyn EventClock,
         ));
+        // The wrapper's native object: the target's dom::Node.
+        let node = {
+            let current = document.borrow();
+            let d = current.GetDocument();
+            d.FindNodeById(target).map(|index| d.NodeHandle(index))
+        };
         {
             let mut owner = native.borrow_mut();
-            owner.SetTarget(interaction::DomEventTargets::new(document).ResolveTarget(target));
+            owner.SetTarget(node.map(|node| interaction::DomEventTargets::new(document).Target(node)));
             let base = owner.BaseEventMut();
             base.SetTrusted(true);
             base.SetEventPhase(PhaseType::kAtTarget);

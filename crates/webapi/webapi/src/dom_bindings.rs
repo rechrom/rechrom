@@ -142,7 +142,7 @@ pub type ScopedDOMMutationEmitter = Rc<
 /// Implementations must not retain this binding, Window, realm or executor.
 /// The old Window host retains this lease when a new Window is installed.
 pub trait NativeDOMDocumentOwner {
-    fn DocumentIdentity(&self) -> dom::persistent_document::DOMOwnerHandle;
+    fn DocumentIdentity(&self) -> dom::Node;
 }
 pub struct DOMJavaScriptBindings {
     document: Rc<RefCell<DOM>>,

@@ -27,7 +27,7 @@ use javascript::javascript_runtime::{
 };
 use webapi_bindings::host_result::{type_error, unhandled, value};
 
-use crate::bound_events::{BoundEvent, BoundEvents, NativeTargetId, SyntheticDispatch};
+use crate::bound_events::{BoundEvent, BoundEvents, ToV8Identity, SyntheticDispatch};
 use crate::event_listener_invocation;
 use crate::event_listeners::Listener;
 use crate::script_event::ScriptEventHost;
@@ -438,7 +438,7 @@ pub fn PrepareSyntheticDispatch<H: RealmEventHost + ?Sized>(
                 .BaseEvent()
                 .target()
                 .as_ref()
-                .and_then(NativeTargetId);
+                .and_then(ToV8Identity);
             runtime.Call(
                 &update,
                 &HostValue::Object(HostObjectRef { id: 0 }),
