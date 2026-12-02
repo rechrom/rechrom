@@ -10,7 +10,7 @@ use super::media_query_exp::{MediaQueryExp, MediaQueryExpValue};
 use super::media_values::MediaValues;
 use crate::css_numeric_literal_value::CSSNumericLiteralValue;
 use crate::kleene_value::{KleeneAnd, KleeneValue};
-use crate::resolver::media_query_result::MediaQueryResultFlags;
+use style_match::media_query_result::MediaQueryResultFlags;
 use foundation::AtomicString;
 use std::rc::Rc;
 

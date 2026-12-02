@@ -23,10 +23,8 @@ use crate::{
     css_value::CSSValuePayload,
     parser::css_parser_token::CSSParserTokenType::*,
     production_css_value::{CSSUnparsedDeclarationValue, CSSVariableData, Value},
-    resolver::production_style_builder::custom_properties::{
-        CustomProperties, SubstitutionContext,
-    },
 };
+use style_resolve::custom_properties::{CustomProperties, SubstitutionContext};
 use foundation::{
     AtomicString, CSSValueID, IsHorizontalWritingMode, String, WritingDirectionMode, WritingMode,
 };
@@ -479,7 +477,7 @@ impl ContainerNumericContext<'_> {
                 .clone()
         } else {
             match self.custom.SubstituteWithContext(data,self.substitution) {
-            Ok(data)=>data,Err(crate::resolver::production_style_builder::custom_properties::VariableResolutionError::Unsupported(op))=>{
+            Ok(data)=>data,Err(style_resolve::custom_properties::VariableResolutionError::Unsupported(op))=>{
                 self.unsupported.set(Some(op));return None},Err(_)=>return None,
         }
         };
@@ -683,7 +681,7 @@ impl<'a> StyleQueryResolver<Value, CSSUnparsedDeclarationValue> for ContainerSty
         }
         let data=specified.and_then(|value|match value.Payload(){
             CSSValuePayload::kUnparsedDeclarationClass(value)=>match self.custom.SubstituteWithContext(&value.data,self.substitution){
-                Ok(data)=>Some(Rc::new(data)),Err(crate::resolver::production_style_builder::custom_properties::VariableResolutionError::Unsupported(op))=>{
+                Ok(data)=>Some(Rc::new(data)),Err(style_resolve::custom_properties::VariableResolutionError::Unsupported(op))=>{
                     self.unsupported.set(Some(op));None},Err(_)=>None},
             CSSValuePayload::kInitialClass(_)=>None,
             _=>{self.unsupported.set(Some("StyleResolver custom property specified value class"));None},
@@ -748,7 +746,7 @@ impl FallbackQueryResolver<Value> for ContainerStyleResolver<'_> {
         }
     }
     fn ConvertSinglePositionTryFallback(&self, value: &Value, allow_any: bool) -> Self::Fallback {
-        use crate::resolver::style_builder_converter::{
+        use style_resolve::style_builder_converter::{
             ExtractPositionAreaSpan, IsRepeatedPositionAreaValue,
         };
         let identifier = |v: &Value| match v.Payload() {

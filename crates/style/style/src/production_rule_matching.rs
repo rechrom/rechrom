@@ -22,10 +22,10 @@ use crate::production_element_rule_collector::{
 };
 use crate::production_rule_context::ProductionPseudoRequest;
 use crate::production_style_sheet::Backend;
-use crate::resolver::{
+use crate::production_container_runtime::ProductionContainerRuntime;
+use style_match::{
     cascade_origin::CascadeOrigin,
     match_result::{MatchResult, MatchedProperties},
-    production_container_runtime::ProductionContainerRuntime,
 };
 use crate::rule_set::RuleSet;
 use dom::persistent_document::{CompatibilityMode, DOMNamespace, DOMNodeType};
@@ -62,8 +62,21 @@ pub(crate) struct ProductionRuleMatchReport {
     pub selector_matches: usize,
 }
 
+/// One matched rule's declarations with its cascade origin, retained for
+/// StyleResolver::StyleRulesForElement (style_resolver.cc:2445-2458) like an
+/// entry of Blink's StyleRuleList. Built here by the collector; read by
+/// `crate::serialization_style_query`.
+pub(crate) struct SerializationDeclaration {
+    pub origin: CascadeOrigin,
+    pub properties: Rc<
+        style_model::css_property_value_set::CSSPropertyValueSetRuleHandle<
+            style_parser::production_css_value::ProductionCSSValueDispatch,
+        >,
+    >,
+}
+
 pub(crate) struct ProductionRuleMatchCollection {
-    pub serialization_declarations: Vec<crate::serialization_style_query::SerializationDeclaration>,
+    pub serialization_declarations: Vec<SerializationDeclaration>,
     pub report: ProductionRuleMatchReport,
     pub rules: Vec<ProductionTransferredRule>,
 }
@@ -175,7 +188,7 @@ pub(crate) fn InvalidateProductionRuleSets(
     selectors: &mut SelectorDocumentState,
     elements: &[usize],
 ) -> Option<HashSet<usize>> {
-    use crate::resolver::match_flags::MatchFlag;
+    use style_match::match_flags::MatchFlag;
     let mut trace = browser_tracing::span(
         "style_invalidation",
         "StyleEngine.InvalidateProductionRuleSets",
@@ -683,7 +696,7 @@ pub(crate) fn CollectProductionRuleMatchesIntoWithPurpose<'d>(
             .unwrap_or_default()
             .into_iter()
             .map(
-                |rule| crate::serialization_style_query::SerializationDeclaration {
+                |rule| SerializationDeclaration {
                     origin: origin,
                     properties: rule.Properties().clone(),
                 },
@@ -848,7 +861,7 @@ pub(crate) fn CollectProductionShadowRuleMatchesIntoWithPurpose(
             .unwrap_or_default()
             .into_iter()
             .map(
-                |rule| crate::serialization_style_query::SerializationDeclaration {
+                |rule| SerializationDeclaration {
                     origin: CascadeOrigin::kAuthor,
                     properties: rule.Properties().clone(),
                 },
@@ -883,11 +896,9 @@ mod tests {
     use crate::{
         media_queries::{production_container_query::ContainerState, MediaValuesCachedData},
         parser::css_parser_mode::CSSParserMode,
-        resolver::{
-            production_container_runtime::ProductionContainerRuntime,
-            production_style_builder::custom_properties::CustomProperties,
-        },
+        production_container_runtime::ProductionContainerRuntime,
     };
+    use style_resolve::custom_properties::CustomProperties;
     use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMShadowRootMode};
     use foundation::{AtomicString, Persistent, String as WTFString};
     use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
@@ -1184,7 +1195,7 @@ mod tests {
         )
         .report;
         assert_eq!(report.selector_matches, 2, "{report:?}");
-        assert!(initial.HasFlag(crate::resolver::match_flags::MatchFlag::kAffectedByStartingStyle));
+        assert!(initial.HasFlag(style_match::match_flags::MatchFlag::kAffectedByStartingStyle));
 
         document.SetResolvedStyle(element, Default::default());
         let mut subsequent = MatchResult::default();
@@ -1201,7 +1212,7 @@ mod tests {
         .report;
         assert_eq!(report.selector_matches, 1, "{report:?}");
         assert!(
-            !subsequent.HasFlag(crate::resolver::match_flags::MatchFlag::kAffectedByStartingStyle)
+            !subsequent.HasFlag(style_match::match_flags::MatchFlag::kAffectedByStartingStyle)
         );
     }
 

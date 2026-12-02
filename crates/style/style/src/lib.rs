@@ -52,6 +52,8 @@ pub use style_model::pending_sheet_type;
 pub use style_match::part_names;
 pub use style_commit::post_style_update_scope;
 pub use style_parser::production_css_value;
+pub mod production_attribute_source;
+pub(crate) mod production_container_runtime;
 pub(crate) mod production_element_rule_collector;
 mod production_interaction_features;
 mod production_line_features;
@@ -156,11 +158,10 @@ mod production_render_delay_features;
 pub mod css_computed_style_declaration;
 pub mod editing_style;
 
+mod document_style_error;
 pub mod serialization_style_query;
 
 pub mod form_control_color;
-
-mod html_source_media_query;
 
 pub mod vtt_style;
 

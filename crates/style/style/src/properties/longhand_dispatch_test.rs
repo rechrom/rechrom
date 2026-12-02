@@ -14,7 +14,7 @@ fn apply_declarations(
     assert!(declarations.errors.is_empty(), "{:?}", declarations.errors);
     assert!(!declarations.properties.is_empty());
     for property in declarations.properties {
-        crate::resolver::production_style_builder::Apply(
+        style_resolve::production_style_builder::Apply(
             property.PropertyID(),
             builder,
             parent,
@@ -220,7 +220,7 @@ fn invalid_typed_alignment_and_flex_values_leave_computed_style_style_unchanged(
         CSSPropertyID::kFlexWrap,
     ] {
         assert_eq!(
-            crate::resolver::production_style_builder::Apply(
+            style_resolve::production_style_builder::Apply(
                 property,
                 &mut builder,
                 None,
@@ -409,7 +409,7 @@ fn invalid_timing_list_conversion_does_not_allocate_or_mutate_computed_style_sto
         values::ListSeparator::Comma,
     );
     assert_eq!(
-        crate::resolver::production_style_builder::Apply(
+        style_resolve::production_style_builder::Apply(
             CSSPropertyID::kAnimationDelay,
             &mut builder,
             None,

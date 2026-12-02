@@ -6364,3 +6364,217 @@ fn production_fit_content_rejects_invalid_arguments_without_losing_prior_declara
         assert_eq!(track.MaxTrackBreadth().Pixels(), 17.0, "{argument}");
     }
 }
+
+/// Whole-document StyleEngine updates through the translated StyleCascade
+/// (moved from `resolver::production_style_cascade`, which sits below the engine).
+mod style_cascade_document_tests {
+    use crate::{media_queries::MediaValuesCachedData, production_style_sheet};
+
+    fn media() -> MediaValuesCachedData {
+        MediaValuesCachedData {
+            em_size: 16.0,
+            ..super::media()
+        }
+    }
+
+    #[test]
+    fn document_update_consumes_sampled_animations_through_style_cascade() {
+        let _heap = foundation::LayoutHeapScope::new();
+        let media = media();
+        let mut owner = html::html_parser::ParseHTML("<!doctype html><div id=target></div>");
+        owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+            "#target { width:10px; height:10px; opacity:.2!important }",
+        ));
+        let target = (0..owner.GetDocument().NodeCount())
+            .find(|&index| {
+                owner
+                    .GetDocument()
+                    .Node(index)
+                    .FindAttribute("id")
+                    .is_some_and(|a| a.value == "target")
+            })
+            .unwrap();
+        let target_id = owner.GetDocument().Node(target).Id();
+        owner.GetDocumentMut().SetAnimationStyle(
+            target_id,
+            1,
+            crate::ParseCSSDeclarationList("width:40px;height:40px;opacity:.4"),
+        );
+        owner.GetDocumentMut().SetAnimationStyle(
+            target_id,
+            2,
+            crate::ParseCSSDeclarationList("width:80px;height:80px;opacity:.8"),
+        );
+        let mut engine = crate::StyleEngine::new(&owner);
+        engine.UpdateWith(&mut owner, &media, &[]).unwrap();
+        let style = unsafe {
+            &*owner
+                .GetDocument()
+                .ResolvedStyleFor(target)
+                .unwrap()
+                .computed_style_owner
+                .Get()
+        };
+        let stats = engine.TranslatedRuleShadowStats();
+        assert_eq!(style.Width().Pixels(), 80.0, "{stats:?}");
+        assert_eq!(style.Height().Pixels(), 80.0, "{stats:?}");
+        assert_eq!(
+            style.Opacity(),
+            0.2,
+            "author !important beats animation: {stats:?}"
+        );
+        assert_eq!(stats.translated_style_cascade_animation_attempts, 1);
+        assert_eq!(stats.translated_style_cascade_animation_applied, 1);
+        assert_eq!(stats.translated_style_cascade_animation_failures, 0);
+    }
+
+
+    #[test]
+    fn document_update_uses_translated_if_media_and_supports_path() {
+        let _heap = foundation::LayoutHeapScope::new();
+        let media = media();
+        let mut owner = html::html_parser::ParseHTML("<!doctype html><div id=target></div>");
+        let source = "#target { --theme:dark; \
+             width:if(media(width > 500px):53px;else:13px); \
+             height:if(supports(display:block):59px;else:17px); \
+             min-width:if(style(--theme:dark):61px;else:19px) }";
+        let sheet = crate::ParseCSS(source);
+        let typed = sheet
+            .ParsedBacking::<production_style_sheet::ProductionStyleSheet>()
+            .expect("ParseCSS retains the typed stylesheet owner");
+        assert!(typed.diagnostics.is_empty(), "{:?}", typed.diagnostics);
+        assert!(typed.RetainedDeclarationsForProjectedRule(0).is_some());
+        assert!(typed.TypedDeclarationsForProjectedRule(0).is_some());
+        let rule_set = typed.BuildRuleSet(
+            &production_style_sheet::ProductionMediaQueryEvaluator::FromCachedData(&media),
+        );
+        assert_eq!(rule_set.AllRuleData().len(), 1);
+        owner.GetDocumentMut().AppendStyleSheet(sheet);
+        let mut engine = crate::StyleEngine::new(&owner);
+        engine.UpdateWith(&mut owner, &media, &[]).unwrap();
+        let target = (0..owner.GetDocument().NodeCount())
+            .find(|&index| {
+                owner
+                    .GetDocument()
+                    .Node(index)
+                    .FindAttribute("id")
+                    .is_some_and(|attribute| attribute.value == "target")
+            })
+            .unwrap();
+        let style = unsafe {
+            &*owner
+                .GetDocument()
+                .ResolvedStyleFor(target)
+                .unwrap()
+                .computed_style_owner
+                .Get()
+        };
+        let stats = engine.TranslatedRuleShadowStats();
+        assert!(
+            style.Width().IsFixed(),
+            "width={:?} {stats:?}",
+            style.Width()
+        );
+        assert!(
+            style.Height().IsFixed(),
+            "height={:?} {stats:?}",
+            style.Height()
+        );
+        assert!(
+            style.MinWidth().IsFixed(),
+            "min-width={:?} {stats:?}",
+            style.MinWidth()
+        );
+        assert_eq!(style.Width().Pixels(), 53.0);
+        assert_eq!(style.Height().Pixels(), 59.0);
+        assert_eq!(style.MinWidth().Pixels(), 61.0);
+        assert!(style.AffectedByFunctionalMedia());
+        assert!(stats.translated_style_cascade_applied > 0, "{stats:?}");
+        assert_eq!(stats.translated_style_cascade_failures, 0, "{stats:?}");
+    }
+
+
+    #[test]
+    fn document_update_resolves_registered_css_function_without_fallback() {
+        let _heap = foundation::LayoutHeapScope::new();
+        let media = media();
+        let mut owner = html::html_parser::ParseHTML("<!doctype html><div id=target></div>");
+        owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+            "@function --size(--base type(<length>): 4px) returns type(<length>) {\
+                 result: var(--base);\
+             }\
+             #target { width: --size(29px); }",
+        ));
+        let mut engine = crate::StyleEngine::new(&owner);
+        engine.UpdateWith(&mut owner, &media, &[]).unwrap();
+        let target = (0..owner.GetDocument().NodeCount())
+            .find(|&index| {
+                owner
+                    .GetDocument()
+                    .Node(index)
+                    .FindAttribute("id")
+                    .is_some_and(|attribute| attribute.value == "target")
+            })
+            .unwrap();
+        let style = unsafe {
+            &*owner
+                .GetDocument()
+                .ResolvedStyleFor(target)
+                .unwrap()
+                .computed_style_owner
+                .Get()
+        };
+        let stats = engine.TranslatedRuleShadowStats();
+        assert!(
+            style.Width().IsFixed(),
+            "width={:?} {stats:?}",
+            style.Width()
+        );
+        assert_eq!(style.Width().Pixels(), 29.0);
+        assert!(style.AffectedByCSSFunction());
+        assert!(stats.translated_style_cascade_applied > 0, "{stats:?}");
+        assert_eq!(stats.translated_style_cascade_failures, 0, "{stats:?}");
+    }
+
+
+    #[test]
+    fn document_update_resolves_apply_mixin_through_translated_owners() {
+        let _heap = foundation::LayoutHeapScope::new();
+        let media = media();
+        let mut owner = html::html_parser::ParseHTML("<!doctype html><div id=target></div>");
+        owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+            "@mixin --box(--edge type(<length>): 3px) {\
+                 @result { width: var(--edge); }\
+             }\
+             #target { @apply --box(37px); }",
+        ));
+        let mut engine = crate::StyleEngine::new(&owner);
+        engine.UpdateWith(&mut owner, &media, &[]).unwrap();
+        let target = (0..owner.GetDocument().NodeCount())
+            .find(|&index| {
+                owner
+                    .GetDocument()
+                    .Node(index)
+                    .FindAttribute("id")
+                    .is_some_and(|attribute| attribute.value == "target")
+            })
+            .unwrap();
+        let style = unsafe {
+            &*owner
+                .GetDocument()
+                .ResolvedStyleFor(target)
+                .unwrap()
+                .computed_style_owner
+                .Get()
+        };
+        let stats = engine.TranslatedRuleShadowStats();
+        assert!(
+            style.Width().IsFixed(),
+            "width={:?} {stats:?}",
+            style.Width()
+        );
+        assert_eq!(style.Width().Pixels(), 37.0);
+        assert!(stats.translated_style_cascade_applied > 0, "{stats:?}");
+        assert_eq!(stats.translated_style_cascade_failures, 0, "{stats:?}");
+    }
+}

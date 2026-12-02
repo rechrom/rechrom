@@ -42,7 +42,7 @@ use crate::parser::css_parser_context::{
 };
 use crate::parser::css_parser_impl::ParseSheetResult;
 use crate::parser::css_parser_mode::CSSDeferPropertyParsing;
-use crate::resolver::media_query_result::MediaQueryResultFlags;
+use style_match::media_query_result::MediaQueryResultFlags;
 use crate::style_rule::{
     StyleRule, StyleRuleBase, StyleRuleCloneDependencies, StyleRulePropertySetClone,
 };

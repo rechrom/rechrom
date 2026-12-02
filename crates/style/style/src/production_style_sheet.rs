@@ -35,11 +35,11 @@ use crate::{
     production_css_value::{
         self as values, CSSVariableData, ProductionCSSValueDispatch, PropertyValue,
     },
-    resolver::media_query_result::{MediaQueryResultFlags, MediaQuerySetResult},
     rule_set::*,
     style_rule::*,
     style_sheet_contents::*,
 };
+use style_match::media_query_result::{MediaQueryResultFlags, MediaQuerySetResult};
 use foundation::{
     AtomicString, CSSPropertyID, CSSValueID, Member, String, StringView, TrustedIdentityHashMap,
 };
@@ -534,12 +534,12 @@ impl ProductionMixinParameterBindings {
     }
 }
 
-impl crate::resolver::match_result::MixinParameterBindings for ProductionMixinParameterBindings {
+impl style_match::match_result::MixinParameterBindings for ProductionMixinParameterBindings {
     fn AsAny(&self) -> &dyn std::any::Any {
         self
     }
 
-    fn Equals(&self, other: &dyn crate::resolver::match_result::MixinParameterBindings) -> bool {
+    fn Equals(&self, other: &dyn style_match::match_result::MixinParameterBindings) -> bool {
         other
             .AsAny()
             .downcast_ref::<Self>()

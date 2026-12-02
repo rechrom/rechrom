@@ -2129,7 +2129,7 @@ impl DocumentStyleEngine {
                             .registered_container_properties
                             .as_deref()
                             .unwrap_or(&self.property_registry);
-                        let container_runtime = crate::resolver::production_container_runtime::ProductionContainerRuntime {
+                        let container_runtime = crate::production_container_runtime::ProductionContainerRuntime {
                                 document,
                                 media,
                                 states: &self.container_states,
@@ -2641,7 +2641,7 @@ impl DocumentStyleEngine {
                                             .registered_container_properties
                                             .as_deref()
                                             .unwrap_or(&self.property_registry);
-                                        let container_runtime = crate::resolver::production_container_runtime::ProductionContainerRuntime {
+                                        let container_runtime = crate::production_container_runtime::ProductionContainerRuntime {
                                         document,
                                         media,
                                         states: &self.container_states,
@@ -3494,7 +3494,7 @@ impl DocumentStyleEngine {
                 document,
                 &self.svg_style_elements,
                 &changed_style_nodes,
-                &crate::resolver::production_container_runtime::ProductionContainerRuntime {
+                &crate::production_container_runtime::ProductionContainerRuntime {
                     document,
                     media,
                     states: &self.container_states,

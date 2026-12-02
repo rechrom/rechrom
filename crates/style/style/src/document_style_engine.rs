@@ -21,7 +21,7 @@ use crate::{
         css_selector_parser::{CSSSelectorParser, SelectorParserContext},
         production_property_parser::ParseProperty,
     },
-    selector_document::{SelectorDocument, SelectorDocumentState, SelectorQueryError},
+    selector_document::{SelectorDocument, SelectorDocumentState},
     production_css_value::{ProductionCSSValueDispatch, Value},
     production_rule_matching::{
         ProductionSelectorBucket as SelectorBucket,
@@ -69,7 +69,6 @@ use layout_style::style::{
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeSet, HashMap, HashSet},
-    fmt,
     rc::Rc,
     sync::Arc,
 };
@@ -82,36 +81,7 @@ mod selector_service_tests;
 #[cfg(test)]
 mod custom_property_ownership_tests;
 
-#[derive(Debug)]
-pub enum DocumentStyleError {
-    FontPending,
-    DetachedDocument,
-    WrongDocument,
-    Selector(SelectorQueryError),
-    Property {
-        node: usize,
-        property: CSSPropertyID,
-        offset: u32,
-        operation: &'static str,
-        source_file: &'static str,
-        source_line: u32,
-    },
-    Application {
-        node: usize,
-        error: LonghandApplicationError,
-    },
-    CascadeIndexOverflow,
-    PropertyRegistration(crate::property_registry::PropertyRegistryError),
-    Unsupported(&'static str),
-}
-
-impl fmt::Display for DocumentStyleError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "style update: {self:?}")
-    }
-}
-
-impl std::error::Error for DocumentStyleError {}
+pub use crate::document_style_error::DocumentStyleError;
 
 /// Per-update evidence from the retained translated
 /// stylesheet/RuleSet/SelectorChecker path. Ordinary standards-mode author
@@ -413,7 +383,9 @@ pub struct CustomPropertyMemoryDiagnostics {
 mod serialization_style_query_impl;
 
 mod commit;
+mod cssom;
 mod doors;
+mod html_source_media_query;
 mod invalidation;
 mod queries;
 mod recalc;

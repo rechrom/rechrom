@@ -13,20 +13,20 @@ use crate::{
     production_rule_context::{
         ProductionContainerQuery, ProductionPseudoRequest, ProductionStartingStyleContext,
     },
-    production_style_sheet::{Backend, ContainerSet},
-    resolver::{
-        match_flags::MatchFlags,
-        match_result::{MatchResult as CascadeMatchResult, TreeScope as MatchTreeScope},
-        production_container_runtime::{
-            ApplyContainerUnitDependencies, ProductionContainerRuntime, ProductionContainerSelector,
-        },
+    production_container_runtime::{
+        ApplyContainerUnitDependencies, ProductionContainerRuntime, ProductionContainerSelector,
     },
+    production_style_sheet::{Backend, ContainerSet},
     selector_checker::{MatchResult as CheckerMatchResult, SelectorChecker, SelectorCheckingContext},
     selector_document::SelectorDocument,
     style_rule::StyleRule,
     style_scope::StyleScope,
 };
 use dom::Document;
+use style_match::{
+    match_flags::MatchFlags,
+    match_result::{MatchResult as CascadeMatchResult, TreeScope as MatchTreeScope},
+};
 use style_match::style_scope_frame::{StyleScope as SelectorStyleScope, StyleScopeFrame};
 use foundation::{AtomicString, CSSPropertyID};
 use layout_style::style::computed_style_constants::PseudoId;

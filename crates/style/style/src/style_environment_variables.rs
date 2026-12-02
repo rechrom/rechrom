@@ -404,3 +404,20 @@ impl<B: StyleEnvironmentVariablesBackend> StyleEnvironmentVariables<B> {
     }
 }
 
+
+// Facade owner binding: StyleCascade reads env() through the same
+// ResolveVariable (style_environment_variables.cc:233-264).
+impl<B> style_resolve::custom_properties::EnvironmentVariableSource for StyleEnvironmentVariables<B>
+where
+    B: StyleEnvironmentVariablesBackend,
+    B::RuleDependencies:
+        StyleRuleDependencies<CSSVariableData = crate::production_css_value::CSSVariableData>,
+{
+    fn ResolveVariable(
+        &self,
+        name: &AtomicString,
+        indices: &[u32],
+    ) -> Option<Rc<crate::production_css_value::CSSVariableData>> {
+        StyleEnvironmentVariables::ResolveVariable(self, name, indices)
+    }
+}

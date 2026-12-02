@@ -52,7 +52,9 @@ impl AttributeSource for PersistentAttributeSource<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{CustomProperties, ResolvePropertyValueWithContext, SubstitutionContext};
+    use style_resolve::custom_properties::{
+        CustomProperties, ResolvePropertyValueWithContext, SubstitutionContext,
+    };
     use super::*;
     use crate::parser::css_parser_token::CSSParserTokenType::kStringToken;
     use crate::production_css_value::{self as values, CSSVariableData};

@@ -144,7 +144,7 @@ impl DocumentStyleEngine {
             originating_index: index,
         };
         let containers =
-            crate::resolver::production_container_runtime::ProductionContainerRuntime {
+            crate::production_container_runtime::ProductionContainerRuntime {
                 document,
                 media: &media,
                 states: &self.container_states,

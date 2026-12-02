@@ -4,7 +4,8 @@ pub use style_parser::production_property_parser::*;
 mod tests {
     use super::*;
     use crate::parser::css_parser_mode::CSSParserMode;
-    use crate::{media_queries::MediaValuesCachedData, resolver::production_style_builder::Apply};
+    use crate::media_queries::MediaValuesCachedData;
+    use style_resolve::production_style_builder::Apply;
     use foundation::CSSPropertyID;
     use layout_style::style::{
         computed_style::{ComputedStyle, ComputedStyleBuilder},

@@ -5,11 +5,11 @@
 use crate::css_computed_style_declaration::{
     CSSComputedStyleDeclaration, ComputedStyleValueError, ComputedStyleValueOptions,
 };
-use crate::resolver::cascade_origin::CascadeOrigin;
+use style_match::cascade_origin::CascadeOrigin;
 use foundation::CSSPropertyID;
 use layout_style::style::computed_style::ComputedStyle;
 use std::rc::Rc;
-use style_model::css_property_value_set::{CSSPropertyValueSet, CSSPropertyValueSetRuleHandle};
+use style_model::css_property_value_set::CSSPropertyValueSet;
 use style_parser::production_css_value::{ProductionCSSValueDispatch, Value};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SerializationRuleScope {
@@ -31,10 +31,7 @@ impl SerializationRuleScope {
         }
     }
 }
-pub(crate) struct SerializationDeclaration {
-    pub origin: CascadeOrigin,
-    pub properties: Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>,
-}
+pub(crate) use crate::production_rule_matching::SerializationDeclaration;
 /// The immutable matched list pins original rule declarations, like Blink's
 /// StyleRuleList. Computed values borrow the Element's original ComputedStyle.
 pub struct SerializationStyleQuery<'a> {
@@ -61,7 +58,7 @@ impl SerializationStyleQuery<'_> {
 
 #[derive(Debug)]
 pub enum SerializationValueError {
-    Style(crate::document_style_engine::DocumentStyleError),
+    Style(crate::document_style_error::DocumentStyleError),
     Computed(ComputedStyleValueError),
     Cascade {
         property: CSSPropertyID,
@@ -75,8 +72,8 @@ impl std::fmt::Display for SerializationValueError {
     }
 }
 impl std::error::Error for SerializationValueError {}
-impl From<crate::document_style_engine::DocumentStyleError> for SerializationValueError {
-    fn from(error: crate::document_style_engine::DocumentStyleError) -> Self {
+impl From<crate::document_style_error::DocumentStyleError> for SerializationValueError {
+    fn from(error: crate::document_style_error::DocumentStyleError) -> Self {
         Self::Style(error)
     }
 }

@@ -22,7 +22,7 @@ use super::window_show_state::WindowShowState;
 use crate::css_numeric_literal_value::CSSNumericLiteralValue;
 use crate::css_primitive_value::UnitType;
 use crate::kleene_value::KleeneValue;
-use crate::resolver::media_query_result::MediaQueryResultFlags;
+use style_match::media_query_result::MediaQueryResultFlags;
 use foundation::{AtomicString, CSSValueID};
 use std::rc::Rc;
 

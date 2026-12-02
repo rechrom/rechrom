@@ -431,7 +431,7 @@ pub(super) fn DocumentBodyLinkColors(
 pub(super) fn ResolveSVGMarkerLengthValues(
     document: &Document,
     node: usize,
-    context: &crate::resolver::production_container_runtime::ProductionContainerRuntime<'_>,
+    context: &crate::production_container_runtime::ProductionContainerRuntime<'_>,
 ) -> Result<Arc<layout_style::css::svg_length_value::SVGMarkerLengthValues>, DocumentStyleError> {
     use style_parser::svg_length_parser::SVGLengthInput;
     let inputs = document.Node(node).SVGMarkerLengthInputs();
@@ -497,7 +497,7 @@ pub(super) fn ResolveSVGPaintServers(
     document: &Document,
     resident_svg_styles: &HashSet<usize>,
     changed_style_nodes: &HashSet<usize>,
-    containers: &crate::resolver::production_container_runtime::ProductionContainerRuntime<'_>,
+    containers: &crate::production_container_runtime::ProductionContainerRuntime<'_>,
     stats: &mut StyleUpdateStats,
     impact: &mut StyleUpdateImpact,
 ) -> Result<Vec<(usize, ResolvedStyleResources)>, DocumentStyleError> {
@@ -864,7 +864,7 @@ impl DocumentStyleEngine {
             originating_index: element,
         };
         let containers =
-            crate::resolver::production_container_runtime::ProductionContainerRuntime {
+            crate::production_container_runtime::ProductionContainerRuntime {
                 document,
                 media,
                 states: &self.container_states,
@@ -1036,7 +1036,7 @@ impl DocumentStyleEngine {
                 .as_deref()
                 .unwrap_or(&self.property_registry);
             let container_runtime =
-                crate::resolver::production_container_runtime::ProductionContainerRuntime {
+                crate::production_container_runtime::ProductionContainerRuntime {
                     document,
                     media,
                     states: &self.container_states,
@@ -1603,7 +1603,7 @@ impl DocumentStyleEngine {
             .as_deref()
             .unwrap_or(&self.property_registry);
         let container_runtime =
-            crate::resolver::production_container_runtime::ProductionContainerRuntime {
+            crate::production_container_runtime::ProductionContainerRuntime {
                 document,
                 media,
                 states: &self.container_states,

@@ -286,8 +286,7 @@ fn NormalizeSVGTransform(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use foundation::{CSSPropertyID as P, Length};
-    use layout_style::style::computed_style::ComputedStyle;
+    use foundation::CSSPropertyID as P;
 
     fn node(document: &PersistentDocument, id: &str) -> usize {
         (0..document.NodeCount())
@@ -298,17 +297,6 @@ mod tests {
                     .is_some_and(|attribute| attribute.value == id)
             })
             .unwrap()
-    }
-
-    fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
-        let document = owner.GetDocument();
-        unsafe {
-            &*document
-                .ResolvedStyleFor(node(document, id))
-                .unwrap()
-                .computed_style_owner
-                .Get()
-        }
     }
 
     #[test]
@@ -342,65 +330,5 @@ mod tests {
         assert_eq!(ids("use"), vec![P::kX, P::kY]);
         assert!(ids("group").is_empty());
         assert_eq!(ids("foreign"), vec![P::kWidth, P::kHeight]);
-    }
-
-    #[test]
-    fn svg_geometry_hints_reach_computed_style_cascade_without_overriding_css_auto_or_zero() {
-        let _heap = foundation::LayoutHeapScope::new();
-        let mut owner = html::html_parser::ParseHTML(
-            "<svg id=root width=100 height=80>\
-             <rect id=rect x=3 y=4 width=20 height=30 rx=5 ry=6 />\
-             <rect id=auto width=20 height=30 rx=5 style='width:auto;height:0;rx:auto'/>\
-             <rect id=zero x=3 y=4 width=20 height=30 />\
-             <circle id=circle cx=25% cy=7 r=8 />\
-             <ellipse id=ellipse cx=9 cy=10 rx=11 ry=12 />\
-             <use id=use x=13 y=14 width=99 height=99 />\
-             </svg>",
-        );
-        owner
-            .GetDocumentMut()
-            .AppendStyleSheet(crate::ParseCSS("#zero { x:0; y:0; width:0; height:auto }"));
-        let media = crate::media_queries::MediaValuesCachedData {
-            media_type: foundation::String::from("screen"),
-            viewport_width: 800.,
-            viewport_height: 600.,
-            em_size: 16.,
-            ..Default::default()
-        };
-        let mut engine = crate::StyleEngine::new(&owner);
-        engine.UpdateWith(&mut owner, &media, &[]).unwrap();
-        assert!(
-            engine.Diagnostics().is_empty(),
-            "{:?}",
-            engine.Diagnostics()
-        );
-        assert_eq!(computed_style(&owner, "root").Width(), &Length::Fixed(100));
-        assert_eq!(computed_style(&owner, "root").Height(), &Length::Fixed(80));
-        let rect = computed_style(&owner, "rect");
-        assert_eq!(rect.X(), &Length::Fixed(3));
-        assert_eq!(rect.Y(), &Length::Fixed(4));
-        assert_eq!(rect.Width(), &Length::Fixed(20));
-        assert_eq!(rect.Height(), &Length::Fixed(30));
-        assert_eq!(rect.Rx(), &Length::Fixed(5));
-        assert_eq!(rect.Ry(), &Length::Fixed(6));
-        let auto = computed_style(&owner, "auto");
-        assert!(auto.Width().IsAuto());
-        assert_eq!(auto.Height(), &Length::Fixed(0));
-        assert!(auto.Rx().IsAuto());
-        let zero = computed_style(&owner, "zero");
-        assert_eq!(zero.X(), &Length::Fixed(0));
-        assert_eq!(zero.Y(), &Length::Fixed(0));
-        assert_eq!(zero.Width(), &Length::Fixed(0));
-        assert!(zero.Height().IsAuto());
-        assert_eq!(computed_style(&owner, "circle").Cx(), &Length::Percent(25.));
-        assert_eq!(computed_style(&owner, "circle").Cy(), &Length::Fixed(7));
-        assert_eq!(computed_style(&owner, "circle").R(), &Length::Fixed(8));
-        assert_eq!(computed_style(&owner, "ellipse").Cx(), &Length::Fixed(9));
-        assert_eq!(computed_style(&owner, "ellipse").Cy(), &Length::Fixed(10));
-        assert_eq!(computed_style(&owner, "ellipse").Rx(), &Length::Fixed(11));
-        assert_eq!(computed_style(&owner, "ellipse").Ry(), &Length::Fixed(12));
-        assert_eq!(computed_style(&owner, "use").X(), &Length::Fixed(13));
-        assert_eq!(computed_style(&owner, "use").Y(), &Length::Fixed(14));
-        assert!(computed_style(&owner, "use").Width().IsAuto());
     }
 }

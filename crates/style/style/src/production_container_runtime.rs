@@ -24,17 +24,17 @@ use crate::{
         },
         MediaValuesCachedData,
     },
+    production_attribute_source::PersistentAttributeSource,
     production_css_value::{CSSUnparsedDeclarationValue, Value},
     production_rule_context::ProductionContainerQuery,
-    resolver::{
-        match_result::MatchResult,
-        media_query_result::MediaQueryResultFlags,
-        production_style_builder::custom_properties::{
-            attributes::{AttributeResolutionState, AttributeResolver, PersistentAttributeSource},
-            CustomProperties, EnvironmentVariableResolver, SubstitutionContext,
-        },
-        style_resolver_state::ComputedStyleHandle,
+};
+use style_match::{match_result::MatchResult, media_query_result::MediaQueryResultFlags};
+use style_resolve::{
+    custom_properties::{
+        AttributeResolutionState, AttributeResolver, CustomProperties,
+        EnvironmentVariableResolver, SubstitutionContext,
     },
+    style_resolver_state::ComputedStyleHandle,
 };
 use dom::persistent_document::{DOMNamespace, DOMNodeType};
 use foundation::{AtomicString, IsHorizontalWritingMode};

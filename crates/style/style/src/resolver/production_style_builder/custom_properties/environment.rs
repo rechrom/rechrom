@@ -1,27 +1,12 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Required owners for StyleCascade's environment-variable lookup and state.
 #![allow(non_snake_case)]
-use crate::production_css_value::CSSVariableData;
-use crate::{
-    style_environment_variables::{StyleEnvironmentVariables, StyleEnvironmentVariablesBackend},
-    style_rule::StyleRuleDependencies,
-};
-use foundation::AtomicString;
-use std::rc::Rc;
+// StyleEnvironmentVariables' EnvironmentVariableSource implementation lives
+// with its owner in `crate::style_environment_variables`.
 pub use style_resolve::custom_properties::{
     EnvironmentResolutionState, EnvironmentResolver, EnvironmentVariableResolver,
     EnvironmentVariableSource,
 };
-
-impl<B> EnvironmentVariableSource for StyleEnvironmentVariables<B>
-where
-    B: StyleEnvironmentVariablesBackend,
-    B::RuleDependencies: StyleRuleDependencies<CSSVariableData = CSSVariableData>,
-{
-    fn ResolveVariable(&self, name: &AtomicString, indices: &[u32]) -> Option<Rc<CSSVariableData>> {
-        StyleEnvironmentVariables::ResolveVariable(self, name, indices)
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -30,6 +15,9 @@ mod tests {
         VariableResolutionError,
     };
     use super::*;
+    use crate::production_css_value::CSSVariableData;
+    use foundation::AtomicString;
+    use std::rc::Rc;
     use crate::{
         css_value::CSSValuePayload,
         parser::{

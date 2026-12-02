@@ -18,13 +18,11 @@ use crate::{
     },
     production_container_projection::RestoreContainerVariableData,
     production_css_value::{CSSVariableData, Value},
-    resolver::{
-        cascade_origin::CascadeOrigin,
-        production_style_builder::custom_properties::{
-            CustomProperties, CustomPropertyRegistry, RegisteredCustomProperty,
-            SubstitutionContext, VariableResolutionError,
-        },
-    },
+};
+use style_match::cascade_origin::CascadeOrigin;
+use style_resolve::custom_properties::{
+    CustomProperties, CustomPropertyRegistry, RegisteredCustomProperty, SubstitutionContext,
+    VariableResolutionError,
 };
 use cssom::{CSSPropertyRule, CSSPropertySyntaxRepeat as NR, CSSPropertySyntaxType as NT};
 use foundation::{AtomicString, String};
