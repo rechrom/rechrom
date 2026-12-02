@@ -1116,7 +1116,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         let Some(target) = self.HostInputElement(
             (event.target_node_id != 0)
                 .then_some(event.target_node_id)
-                .or(self.units.state.borrow().focused_node_id),
+                .or(self.units.state.borrow().focused_element.map(dom::Element::Id)),
         ) else {
             return DispatchEventResult::default();
         };
@@ -1289,7 +1289,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             .FrameSelection()
             .Current()
             .and_then(|selection| selection.focus.node_id)
-            .or(self.units.state.borrow().focused_node_id);
+            .or(self.units.state.borrow().focused_element.map(dom::Element::Id));
         let Some(node) = node else {
             return Ok(foundation::WritingMode::kHorizontalTb);
         };
@@ -1491,18 +1491,21 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     }
 
     pub(crate) fn KeyboardHadEventChanged(&self, target: &EventTargetRef) {
-        let Some(id) = HostTargetId(target) else {
+        let Some(node) = target.ToNode() else {
             return;
         };
         if !self
             .units.event_handling.mouse_frame_geometry
             .borrow()
             .as_ref()
-            .is_some_and(|geometry| geometry.HasLayoutObject(id))
+            .is_some_and(|geometry| geometry.HasLayoutObject(node.Id()))
         {
             return;
         }
-        self.units.state.borrow_mut().focus_visible_node_id = Some(id);
+        let Some(element) = node.AsElement(self.document.borrow().GetDocument()) else {
+            return;
+        };
+        self.units.state.borrow_mut().focus_visible_element = Some(element);
         self.document
             .borrow_mut()
             .GetDocumentMut()
@@ -1515,7 +1518,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     }
 
     pub(crate) fn KeyboardFrameHasComposition(&self) -> Option<bool> {
-        let focused = self.units.state.borrow().focused_node_id?;
+        let focused = self.units.state.borrow().focused_element?.Id();
         Some(self.units.editing.editor.HasComposition(focused))
     }
 
@@ -1715,7 +1718,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             event.borrow().BaseEvent().RawTarget()
         } else {
             self.targets
-                .EventTargetNodeForDocument(self.units.state.borrow().focused_node_id)
+                .EventTargetNodeForDocument(self.units.state.borrow().focused_element)
         }?;
         let mut event = TextEvent::new(
             Some(self.targets.WindowView()),
@@ -2106,11 +2109,13 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
             .is_some_and(|hit| hit.layout_object.is_some())
     }
     fn HoverElement(&self) -> Option<crate::core::input::event_handler::NodeRef> {
-        let id = self.units.state.borrow().hovered_node_id?;
-        self.EventHandlerNodeForId(id)
+        let element = self.units.state.borrow().hover_element?;
+        let owner = self.targets.DocumentOwner();
+        let live = element.Index(owner.borrow().GetDocument()).is_some();
+        live.then_some(element.AsNode())
     }
     fn HasActiveElement(&self) -> bool {
-        self.units.state.borrow().pressed_node_id.is_some()
+        self.units.state.borrow().active_element.is_some()
     }
     fn HasFrame(&self) -> bool {
         self.focus_services.lifecycle.HasFrame()
@@ -2121,21 +2126,21 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
         update_active_chain: bool,
         node: Option<&crate::core::input::event_handler::NodeRef>,
     ) {
-        let id = node.map(|node| {
+        let node = node.map(|node| {
             let target = crate::core::input::event_handler::LocalFrameDOMDispatch::EventTargetForNode(
                 self, node,
             )
             .expect("hover target belongs to the frame's Document");
-            HostTargetId(&target).expect("hover target retains its canonical node identity")
+            target.ToNode().expect("hover target retains its canonical node identity")
         });
         let update = self
             .document
             .borrow_mut()
             .GetDocumentMut()
-            .UpdateHoverActiveState(active, update_active_chain, id);
+            .UpdateHoverActiveState(active, update_active_chain, node);
         let mut state = self.units.state.borrow_mut();
-        state.hovered_node_id = update.hovered_node_id;
-        state.pressed_node_id = update.active_node_id;
+        state.hover_element = update.hover_element;
+        state.active_element = update.active_element;
     }
 }
 

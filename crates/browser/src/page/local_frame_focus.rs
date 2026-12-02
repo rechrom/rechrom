@@ -946,7 +946,9 @@ impl LocalFrameRuntime {
                         {
                             if let Ok(mut bindings) = window.web_api.DOMBindings().try_borrow_mut()
                             {
-                                bindings.SetFocusedNode(mutation.state.focused_node_id);
+                                bindings.SetFocusedNode(
+                                    mutation.state.focused_element.map(dom::Element::Id),
+                                );
                             }
                         }
                         runtime

@@ -413,7 +413,13 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
         let Some(p) = G::PositionOfHit(&self.positions, h, false) else {
             return false;
         };
-        let focused = self.positions.dispatch.KeyboardState().borrow().focused_node_id;
+        let focused = self
+            .positions
+            .dispatch
+            .KeyboardState()
+            .borrow()
+            .focused_element
+            .map(dom::Element::Id);
         self.Query(Q::Misspelled {
             position: p.value,
             owner: self.MarkerOwner(),
@@ -503,7 +509,13 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
     }
     fn SelectionHasFocus(&self) -> bool {
         self.positions.frame.PrepareEditing();
-        let focused = self.positions.dispatch.KeyboardState().borrow().focused_node_id;
+        let focused = self
+            .positions
+            .dispatch
+            .KeyboardState()
+            .borrow()
+            .focused_element
+            .map(dom::Element::Id);
         self.Query(Q::SelectionFocus {
             selection: self.positions.frame.Current(),
             focused,

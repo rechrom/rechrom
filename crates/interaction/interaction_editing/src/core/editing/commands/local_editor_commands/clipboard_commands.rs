@@ -196,7 +196,7 @@ impl<'a> ClipboardCommandsOwner<'a> {
         matches!(
             frame.CompositionText(Q::SelectionFocus {
                 selection: frame.Current(),
-                focused: self.dispatcher.KeyboardState().borrow().focused_node_id,
+                focused: self.dispatcher.KeyboardState().borrow().focused_element.map(dom::Element::Id),
             }),
             Some(V::SelectionFocus(true))
         )

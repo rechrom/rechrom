@@ -90,8 +90,9 @@ impl Document {
 
     // Source: document.h FocusedElement()
     pub fn FocusedElement(&self) -> Option<Element> {
-        let id = self.state.borrow().focused_node_id?;
-        self.ElementForNode(id)
+        let focused = self.state.borrow().focused_element?;
+        let owner = self.dom.borrow();
+        focused.Index(owner.GetDocument()).is_some().then_some(focused)
     }
 
     // Source: tree_scope.cc AdjustedFocusedElement; document.cc ActiveElement.
@@ -277,8 +278,8 @@ impl Document {
             let focused = self
                 .state
                 .borrow()
-                .focused_node_id
-                .and_then(|id| document.FindNodeById(id));
+                .focused_element
+                .and_then(|focused| focused.Index(document));
             match focused {
                 // No focused element: a removed element still marked
                 // :focus-within loses it up the ancestor chain.
@@ -382,10 +383,10 @@ impl Document {
         &self,
         direction: FocusType,
     ) -> Option<FocusNavigationNode> {
-        let focused = self.state.borrow().focused_node_id;
+        let focused = self.state.borrow().focused_element;
         let owner = self.dom.borrow();
         let document = owner.GetDocument();
-        let focused = focused.and_then(|id| document.FindNodeById(id));
+        let focused = focused.and_then(|focused| focused.Index(document));
         document
             .SequentialFocusNavigationStartingPoint(direction == FocusType::kForward, focused)
             .map(|index| FocusNavigationNode(document.Node(index).Id()))

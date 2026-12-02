@@ -97,15 +97,22 @@ struct ButtonKeyboard<'a, 'b> {
 impl HTMLElementKeyboardActivationOperations for ButtonKeyboard<'_, '_> {
     // Element::SetActive: the Document's active (pressed) element.
     fn SetActive(&self, active: bool) {
+        let Some(element) = self.context.Element(self.node) else {
+            return;
+        };
         let mut state = self.context.interaction_state.borrow_mut();
         if active {
-            state.pressed_node_id = Some(self.node);
-        } else if state.pressed_node_id == Some(self.node) {
-            state.pressed_node_id = None;
+            state.active_element = Some(element);
+        } else if state.active_element == Some(element) {
+            state.active_element = None;
         }
     }
     fn IsActive(&self) -> bool {
-        self.context.interaction_state.borrow().pressed_node_id == Some(self.node)
+        self.context
+            .interaction_state
+            .borrow()
+            .active_element
+            .is_some_and(|element| element.Id() == self.node)
     }
     // HTMLElement::DispatchSimulatedClick(&event).
     fn DispatchSimulatedClick(&self) {

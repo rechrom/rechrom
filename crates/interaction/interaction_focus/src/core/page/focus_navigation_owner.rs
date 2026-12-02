@@ -119,7 +119,7 @@ pub trait FocusgroupKeyboardTurn {
 /// Document transaction leaves. Scope carries the current listener binding,
 /// so none of these retains a dispatcher borrowed from a previous event. The
 /// Document focus transaction is the Document's one focus owner
-/// (`DocumentFocus`); navigation never edits focused_node_id itself.
+/// (`DocumentFocus`); navigation never edits focused_element itself.
 pub struct PageFocusNavigationActions {
     document: DOMOwner,
     state: Rc<RefCell<UserInteractionState>>,
@@ -158,7 +158,7 @@ impl PageFocusNavigationActions {
     pub fn IsFocusable(&self, node_id: u64) -> bool {
         let owner = self.document.borrow();
         let document = owner.GetDocument();
-        let focused = self.state.borrow().focused_node_id;
+        let focused = self.state.borrow().focused_element;
         document.FindNodeById(node_id).is_some_and(|index| {
             ElementFocusability::new(document, self.frame.as_ref(), focused).IsFocusable(index)
         })
@@ -284,7 +284,7 @@ impl PageFocusNavigationSpecialOwners {
         let owner = self.document.borrow();
         let document = owner.GetDocument();
         let index = document.FindNodeById(id)?;
-        let focused = self.state.borrow().focused_node_id;
+        let focused = self.state.borrow().focused_element;
         let focusability = ElementFocusability::new(document, self.layout.as_ref(), focused);
         Some(read(&focusability, index))
     }
@@ -295,7 +295,7 @@ impl PageFocusNavigationSpecialOwners {
         read(&focusgroup::PageFocusgroup::new(
             document,
             self.layout.as_ref(),
-            self.state.borrow().focused_node_id,
+            self.state.borrow().focused_element,
             self.policy,
         ))
     }

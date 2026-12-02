@@ -120,7 +120,7 @@ impl<'d> dyn EditingEventDispatch + 'd {
         }
         let Some(target) = self
             .KeyboardTargets()
-            .EventTargetNodeForDocument(self.KeyboardState().borrow().focused_node_id)
+            .EventTargetNodeForDocument(self.KeyboardState().borrow().focused_element)
         else {
             return Ok(None);
         };

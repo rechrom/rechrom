@@ -174,7 +174,8 @@ impl FrameNonLocatedContextMenuSource<'_> {
             .GetDocumentFocus()
             .InteractionState()
             .borrow()
-            .focused_node_id
+            .focused_element
+            .map(dom::Element::Id)
     }
     fn MenuSelection(
         &self,

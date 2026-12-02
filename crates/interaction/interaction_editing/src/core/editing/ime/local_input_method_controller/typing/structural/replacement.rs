@@ -251,7 +251,8 @@ impl ReplacementPreparationContext for FragmentPreparation<'_, '_, '_> {
                         .selection
                         .interaction
                         .borrow()
-                        .focused_node_id
+                        .focused_element
+                        .map(dom::Element::Id)
                         == Some(control),
                 )
             })

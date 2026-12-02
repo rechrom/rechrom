@@ -35,7 +35,7 @@ use crate::public::mojom::input::focus_type::FocusType;
 pub(super) struct PageFocusgroup<'a> {
     document: &'a Document,
     layout: &'a LocalFrameFocus,
-    focused: Option<u64>,
+    focused: Option<dom::Element>,
     policy: FocusNavigationPolicy,
     focusability: ElementFocusability<'a>,
 }
@@ -44,7 +44,7 @@ impl<'a> PageFocusgroup<'a> {
     pub(super) fn new(
         document: &'a Document,
         layout: &'a LocalFrameFocus,
-        focused: Option<u64>,
+        focused: Option<dom::Element>,
         policy: FocusNavigationPolicy,
     ) -> Self {
         Self {
@@ -150,7 +150,7 @@ impl FocusgroupTree for PageFocusgroup<'_> {
     }
     fn FocusedElement(&self) -> Option<Node> {
         self.focused
-            .and_then(|id| self.document.FindNodeById(id))
+            .and_then(|focused| focused.Index(self.document))
             .map(|node| self.Identity(node))
     }
     fn LastFocused(&self, owner: Node) -> Option<Node> {
@@ -286,7 +286,7 @@ impl KeyboardFocusgroup<'_, '_> {
         read(&PageFocusgroup::new(
             document.GetDocument(),
             owner.layout.as_ref(),
-            owner.state.borrow().focused_node_id,
+            owner.state.borrow().focused_element,
             owner.special.KeyboardPolicy(),
         ))
     }

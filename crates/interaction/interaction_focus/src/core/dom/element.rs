@@ -73,8 +73,11 @@ pub fn StoreElementFocusedState(
     }
     if !focused {
         let mut state = state.borrow_mut();
-        if state.focus_visible_node_id == Some(id) {
-            state.focus_visible_node_id = None;
+        if state
+            .focus_visible_element
+            .is_some_and(|element| element.Id() == id)
+        {
+            state.focus_visible_element = None;
         }
     }
 }

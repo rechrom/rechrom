@@ -134,10 +134,11 @@ fn mapped_parser_tokens_and_form_interaction_predicates() {
             ":enabled:required:read-write:placeholder-shown:lang(en):dir(rtl)"
         )
         .unwrap());
-    service.interaction.focused_node_id = Some(d.Node(input).Id());
-    service.interaction.focus_visible_node_id = Some(d.Node(input).Id());
-    service.interaction.hovered_node_id = Some(d.Node(input).Id());
-    d.SetUserActionTargets(service.interaction.hovered_node_id, None);
+    let input_element = d.ElementHandle(input);
+    service.interaction.focused_element = input_element;
+    service.interaction.focus_visible_element = input_element;
+    service.interaction.hover_element = input_element;
+    d.SetUserActionTargets(service.interaction.hover_element, None);
     assert!(service
         .Matches(d, input, ":focus:focus-visible:hover")
         .unwrap());

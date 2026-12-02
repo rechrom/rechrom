@@ -144,13 +144,17 @@ impl DocumentFocus {
     pub(crate) fn WithFocusability<T>(&self, read: impl FnOnce(&Document, &ElementFocusability<'_>) -> T) -> T {
         let owner = self.DOMOwner().borrow();
         let document = owner.GetDocument();
-        let focus = ElementFocusability::new(document, self.layout.as_ref(), self.FocusedNodeId());
+        let focused = self.InteractionState().borrow().focused_element;
+        let focus = ElementFocusability::new(document, self.layout.as_ref(), focused);
         read(document, &focus)
     }
 
     /// The Document's focused element (Document::FocusedElement).
     pub fn FocusedNodeId(&self) -> Option<u64> {
-        self.InteractionState().borrow().focused_node_id
+        self.InteractionState()
+            .borrow()
+            .focused_element
+            .map(dom::Element::Id)
     }
 
     // Source: element.cc:8994-9017 (Element::IsMouseFocusable).

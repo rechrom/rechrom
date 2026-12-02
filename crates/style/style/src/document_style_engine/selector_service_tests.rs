@@ -80,8 +80,8 @@ fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() 
     let root = node(&owner, "root");
     let first = node(&owner, "first");
     let second = node(&owner, "second");
-    let first_id = owner.GetDocument().Node(first).Id();
-    let second_id = owner.GetDocument().Node(second).Id();
+    let first_id = owner.GetDocument().ElementHandle(first).unwrap();
+    let second_id = owner.GetDocument().ElementHandle(second).unwrap();
     let mut engine = DocumentStyleEngine::new(&owner);
     update(&mut engine, &mut owner);
     assert!(
@@ -113,7 +113,7 @@ fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() 
         .SetUserInteractionState(
             &mut owner,
             UserInteractionState {
-                hovered_node_id: Some(first_id),
+                hover_element: Some(first_id),
                 ..Default::default()
             },
         )
@@ -129,8 +129,8 @@ fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() 
         .SetUserInteractionState(
             &mut owner,
             UserInteractionState {
-                hovered_node_id: Some(second_id),
-                focused_node_id: Some(first_id),
+                hover_element: Some(second_id),
+                focused_element: Some(first_id),
                 ..Default::default()
             },
         )
@@ -164,7 +164,7 @@ fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() 
         .SetUserInteractionState(
             &mut owner,
             UserInteractionState {
-                hovered_node_id: Some(second_id),
+                hover_element: Some(second_id),
                 ..Default::default()
             },
         )

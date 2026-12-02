@@ -890,7 +890,7 @@ fn ApplyInteractionStateMutation(
     if let Some(bindings) = bindings.upgrade() {
         bindings
             .borrow_mut()
-            .SetFocusedNode(mutation.state.focused_node_id);
+            .SetFocusedNode(mutation.state.focused_element.map(dom::Element::Id));
     }
     if invalidation.style {
         styles_resolved.set(false);
@@ -968,35 +968,47 @@ mod tests {
             (0..owner.GetDocument().NodeCount())
                 .find_map(|i| {
                     let n = owner.GetDocument().Node(i);
-                    (n.FindAttribute("id").is_some_and(|a| a.value == "a")).then_some(n.Id())
+                    (n.FindAttribute("id").is_some_and(|a| a.value == "a"))
+                        .then(|| owner.GetDocument().ElementHandle(i))
+                        .flatten()
                 })
                 .unwrap()
         };
         service.ApplyStateMutation(InteractionStateMutation {
             state: UserInteractionState {
-                focused_node_id: Some(node),
+                focused_element: Some(node),
                 ..Default::default()
             },
         });
         assert!(!service.StylesResolved());
         assert!(service.IsDirty());
-        assert_eq!(state.borrow().focused_node_id, Some(node));
+        assert_eq!(state.borrow().focused_element, Some(node));
         service.DidResolveStyles();
         service.DidPaint();
+        // An element of another Document is missing from this one.
+        let foreign = {
+            let mut other = dom::DOM::new();
+            let document = other.GetDocumentMut();
+            let element = document.CreateElementDefault(
+                dom::persistent_document::DOMNamespace::kHTML,
+                "div".into(),
+            );
+            document.ElementHandle(element).unwrap()
+        };
         for field in 0..5 {
             let mut invalid = *state.borrow();
             match field {
-                0 => invalid.focused_node_id = Some(u64::MAX),
-                1 => invalid.focus_visible_node_id = Some(u64::MAX),
-                2 => invalid.hovered_node_id = Some(u64::MAX),
-                3 => invalid.pressed_node_id = Some(u64::MAX),
-                _ => invalid.multi_select_focused_option_id = Some(u64::MAX),
+                0 => invalid.focused_element = Some(foreign),
+                1 => invalid.focus_visible_element = Some(foreign),
+                2 => invalid.hover_element = Some(foreign),
+                3 => invalid.active_element = Some(foreign),
+                _ => invalid.multi_select_focused_option = Some(foreign),
             }
             assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
                 || service.ApplyStateMutation(InteractionStateMutation { state: invalid })
             ))
             .is_err());
-            assert_eq!(state.borrow().focused_node_id, Some(node));
+            assert_eq!(state.borrow().focused_element, Some(node));
             assert!(service.StylesResolved());
             assert!(!service.IsDirty());
         }

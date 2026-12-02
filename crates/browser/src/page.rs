@@ -3490,7 +3490,7 @@ impl PageState {
                     // even though it has no LayoutObject and normally lives in a
                     // display:none subtree. Resolve its query-only style before
                     // exporting the associated LayoutImage's immutable input.
-                    if let Some(area_id) = interaction.focused_node_id {
+                    if let Some(area_id) = interaction.focused_element.map(dom::Element::Id) {
                         if let Some(area) = document
                             .GetDocument()
                             .FindNodeById(area_id)
@@ -3843,7 +3843,7 @@ impl PageState {
             if let Some(bindings) = self.bindings.borrow().upgrade() {
                 bindings
                     .borrow_mut()
-                    .SetFocusedNode(m.state.focused_node_id);
+                    .SetFocusedNode(m.state.focused_element.map(dom::Element::Id));
             }
         }
         self.ApplyInvalidation(invalidation);
@@ -4115,7 +4115,7 @@ pub struct Page {
     // The focused element FrameCaret last resolved its appearance against.
     // With `selection_revision`, it identifies a caret input change made by
     // an ordinary task, which must schedule the caret's visual update.
-    caret_focused_node: Option<u64>,
+    caret_focused_node: Option<dom::Element>,
     editing_paint_dirty: bool,
     // ImageResourceObserver::ImageChanged can invalidate native display-item
     // clients without producing a DOM style impact. Keep that lifecycle proof
@@ -6068,7 +6068,7 @@ impl Page {
         // style and layout unconditionally on every BeginFrame creates a new
         // layout-only paint sidecar before a transform/opacity animation can
         // update the resident PrePaint properties.
-        let focused_node = self.state.interaction.borrow().focused_node_id;
+        let focused_node = self.state.interaction.borrow().focused_element;
         let has_document_selection = self.state.layout_editing.selections.Document().is_some();
         let has_text_control_selection = self
             .interaction
@@ -6085,7 +6085,7 @@ impl Page {
                     document.GetDocument(),
                     output,
                     &self.state.layout_editing.selections,
-                    focused_node,
+                    focused_node.map(dom::Element::Id),
                 )
             })
         } else {
@@ -6365,7 +6365,7 @@ impl Page {
         }
     }
     pub fn FocusedNodeId(&self) -> Option<u64> {
-        self.state.interaction.borrow().focused_node_id
+        self.state.interaction.borrow().focused_element.map(dom::Element::Id)
     }
     fn UpdateCursor(&mut self) {
         self.UpdateCursorFeedback(false);
@@ -6908,7 +6908,7 @@ impl Page {
             .NextBlinkDeadline()
             .is_some_and(|deadline| deadline <= std::time::Instant::now())
             || editing.selections.Revision() != self.selection_revision
-            || self.state.interaction.borrow().focused_node_id != self.caret_focused_node
+            || self.state.interaction.borrow().focused_element != self.caret_focused_node
             || editing.drag_caret.borrow().paint_state().is_some()
             || self.interaction.DragCaretSelection().is_some()
     }

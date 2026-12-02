@@ -496,7 +496,7 @@ impl DragController {
                 frame.CompositionText(Q::MouseSelectionGeometry {
                     query: MQ::SelectionFocus {
                         selection,
-                        focused: editing.KeyboardState().borrow().focused_node_id,
+                        focused: editing.KeyboardState().borrow().focused_element.map(dom::Element::Id),
                     },
                     ui_locale: settings.ui_locale,
                 }),

@@ -43,7 +43,9 @@ impl webapi_dom::bindings::NodeBindingHost for DOMJavaScriptBindings {
         };
         let snapshot = match webapi_css::selector_query::QueryAll(
             &self.selector_service,
-            self.focused_node,
+            self.focused_node
+                .and_then(|id| document.FindNodeById(id))
+                .and_then(|index| document.ElementHandle(index)),
             document,
             index,
             &selector,
@@ -80,7 +82,9 @@ impl webapi_dom::bindings::NodeBindingHost for DOMJavaScriptBindings {
         };
         webapi_css::selector_query::QueryOne(
             &self.selector_service,
-            self.focused_node,
+            self.focused_node
+                .and_then(|id| document.FindNodeById(id))
+                .and_then(|index| document.ElementHandle(index)),
             document,
             index,
             member,

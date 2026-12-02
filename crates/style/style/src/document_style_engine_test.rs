@@ -898,12 +898,12 @@ fn internal_multi_select_focus_uses_canonical_option_owner() {
     let list = node(&owner, "list");
     let first = node(&owner, "first");
     let second = node(&owner, "second");
-    let list_id = owner.GetDocument().Node(list).Id();
+    let list_id = owner.GetDocument().ElementHandle(list).unwrap();
     let opacity = |owner: &dom::DOM, element| unsafe { (&*pointer(owner, element)).Opacity() };
     let mut engine = StyleEngine::new(&owner);
     let second_active = dom::UserInteractionState {
-        focused_node_id: Some(list_id),
-        focus_visible_node_id: Some(list_id),
+        focused_element: Some(list_id),
+        focus_visible_element: Some(list_id),
         ..Default::default()
     };
     owner
@@ -937,8 +937,8 @@ fn internal_multi_select_focus_uses_canonical_option_owner() {
         .SetUserInteractionState(
             &mut owner,
             dom::UserInteractionState {
-                focused_node_id: Some(list_id),
-                focus_visible_node_id: Some(list_id),
+                focused_element: Some(list_id),
+                focus_visible_element: Some(list_id),
                 ..Default::default()
             },
         )
@@ -961,13 +961,13 @@ fn internal_spatial_navigation_focus_is_disabled_for_ordinary_selects() {
     let ua = crate::ParseUserAgentCSS("option:-internal-spatial-navigation-focus { opacity:.41 }");
     let mut engine = StyleEngine::new(&owner);
     for focus in [None, Some("menu"), Some("list"), Some("multiple")] {
-        let focused_node_id = focus.map(|id| owner.GetDocument().Node(node(&owner, id)).Id());
+        let focused_element = focus.and_then(|id| owner.GetDocument().ElementHandle(node(&owner, id)));
         engine
             .SetUserInteractionState(
                 &mut owner,
                 dom::UserInteractionState {
-                    focused_node_id,
-                    focus_visible_node_id: focused_node_id,
+                    focused_element,
+                    focus_visible_element: focused_element,
                     ..Default::default()
                 },
             )
@@ -1020,8 +1020,8 @@ fn hover_and_active_follow_flat_tree_chain_label_and_top_layer_boundary() {
     let dialog = node(&owner, "dialog");
     let modal_hit = node(&owner, "modal-hit");
     owner.GetDocumentMut().ShowModalDialog(dialog);
-    let hit_id = owner.GetDocument().Node(hit).Id();
-    let modal_hit_id = owner.GetDocument().Node(modal_hit).Id();
+    let hit_id = owner.GetDocument().ElementHandle(hit).unwrap();
+    let modal_hit_id = owner.GetDocument().ElementHandle(modal_hit).unwrap();
     let opacity = |owner: &dom::DOM, element| unsafe { (&*pointer(owner, element)).Opacity() };
     let mut engine = StyleEngine::new(&owner);
 
@@ -1029,7 +1029,7 @@ fn hover_and_active_follow_flat_tree_chain_label_and_top_layer_boundary() {
         .SetUserInteractionState(
             &mut owner,
             dom::UserInteractionState {
-                hovered_node_id: Some(hit_id),
+                hover_element: Some(hit_id),
                 ..Default::default()
             },
         )
@@ -1045,7 +1045,7 @@ fn hover_and_active_follow_flat_tree_chain_label_and_top_layer_boundary() {
         .SetUserInteractionState(
             &mut owner,
             dom::UserInteractionState {
-                hovered_node_id: Some(modal_hit_id),
+                hover_element: Some(modal_hit_id),
                 ..Default::default()
             },
         )
@@ -1059,7 +1059,7 @@ fn hover_and_active_follow_flat_tree_chain_label_and_top_layer_boundary() {
         .SetUserInteractionState(
             &mut owner,
             dom::UserInteractionState {
-                pressed_node_id: Some(hit_id),
+                active_element: Some(hit_id),
                 ..Default::default()
             },
         )

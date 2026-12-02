@@ -169,7 +169,8 @@ pub fn ActivateFocusedTextControlSelection(dispatcher: &dyn LocalFrameEventDispa
         .GetDocumentFocus()
         .InteractionState()
         .borrow()
-        .focused_node_id;
+        .focused_element
+        .map(dom::Element::Id);
     dispatcher.Selection().ActivateFocusedTextControlSelection(focused);
 }
 

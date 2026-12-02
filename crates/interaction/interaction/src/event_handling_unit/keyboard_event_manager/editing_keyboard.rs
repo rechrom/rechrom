@@ -118,8 +118,8 @@ impl<'listener: 'frame, 'frame> EditorKeyboardContext for Context<'_, 'listener,
     }
     fn FocusedElement(&self) -> Option<EventTargetRef> {
         let dispatcher = &self.editor.dispatcher;
-        let id = dispatcher.KeyboardState().borrow().focused_node_id?;
-        dispatcher.KeyboardTargets().ResolveTarget(id)
+        let focused = dispatcher.KeyboardState().borrow().focused_element?;
+        dispatcher.KeyboardTargets().LiveTarget(focused.AsNode())
     }
     fn SelectionHasFocus(&self) -> bool {
         let dispatcher = &self.editor.dispatcher;
@@ -129,7 +129,7 @@ impl<'listener: 'frame, 'frame> EditorKeyboardContext for Context<'_, 'listener,
         frame.PrepareEditing();
         let result = match frame.CompositionText(CompositionTextQuery::SelectionFocus {
             selection: frame.Current(),
-            focused: dispatcher.KeyboardState().borrow().focused_node_id,
+            focused: dispatcher.KeyboardState().borrow().focused_element.map(dom::Element::Id),
         }) {
             Some(CompositionTextResult::SelectionFocus(value)) => value,
             _ => {

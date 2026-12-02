@@ -1270,8 +1270,8 @@ impl SelectorCheckerBackend for PersistentSelectorBackend<'_> {
     }
     fn FocusedElement(&self, e: &Self::Element) -> Option<Rc<Self::Element>> {
         self.interaction
-            .focused_node_id
-            .and_then(|id| self.document.FindNodeById(id))
+            .focused_element
+            .and_then(|focused| focused.Index(self.document))
             .and_then(|v| self.element(v))
     }
     fn FocusVisibleOption(&self, e: &Self::Element) -> Option<bool> {
