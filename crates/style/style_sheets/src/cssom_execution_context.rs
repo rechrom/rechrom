@@ -58,7 +58,7 @@ pub struct DocumentCSSOMOwner {
     active_execution: Option<Rc<ProductionCSSExecutionContext>>,
     execution_attached: Rc<std::cell::Cell<bool>>,
     document: DocumentHandle<Backend>,
-    element_sheet: Option<(u64, Rc<StyleSheetContents<Backend>>)>,
+    element_sheet: Option<(u64, Rc<StyleSheetContents>)>,
 }
 /// A synchronous lease of the source ElementSheet and current Window context.
 /// Cloning pins their original owners, never a declaration or stylesheet copy.
@@ -67,7 +67,7 @@ pub struct DocumentCSSOMContext {
     document_identity: u128,
     execution: Option<Rc<ProductionCSSExecutionContext>>,
     document: DocumentHandle<Backend>,
-    element_sheet: Rc<StyleSheetContents<Backend>>,
+    element_sheet: Rc<StyleSheetContents>,
     is_html_element: bool,
     in_quirks_mode: bool,
 }
@@ -173,7 +173,7 @@ impl DocumentCSSOMContext {
 }
 pub struct InlineElement {
     source: DocumentCSSOMContext,
-    sheet: Rc<StyleSheetContents<Backend>>,
+    sheet: Rc<StyleSheetContents>,
 }
 // The Element facts CSSParserImpl::ParseInlineStyleDeclaration reads
 // (css_parser_impl.cc:370-387): its Document, the Document's ElementSheet,
@@ -191,7 +191,7 @@ impl InlineElement {
     pub fn InQuirksMode(&self) -> bool {
         self.source.in_quirks_mode
     }
-    pub fn ElementSheetContents(&mut self) -> &mut Rc<StyleSheetContents<Backend>> {
+    pub fn ElementSheetContents(&mut self) -> &mut Rc<StyleSheetContents> {
         &mut self.sheet
     }
 }
@@ -331,7 +331,7 @@ impl DocumentCSSOMSource {
             let current = Rc::new(CSSParserContext::FromDocument(&snapshot));
             owner.element_sheet = Some((
                 revision,
-                StyleSheetContents::<Backend>::new(current, String::new(), None),
+                StyleSheetContents::new(current, String::new(), None),
             ));
         }
         DocumentCSSOMContext {

@@ -23,7 +23,12 @@
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
 use crate::media_query_result::{MediaQueryResultFlags, MediaQuerySetResult};
-use crate::rule_set::{RuleSet, RuleSetBackend, RuleSetMixinMapView, RuleSetSheetView};
+use crate::production_style_sheet::{
+    Backend, ProductionMediaQueryEvaluator as MediaQueryEvaluator, QuerySet as MediaQuerySet,
+    Unavailable,
+};
+use crate::rule_set::{Document, RuleSet};
+use crate::style_rule_import::StyleRuleImport;
 use foundation::{AtomicString, String};
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::HashMap;
@@ -31,7 +36,6 @@ use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
 use crate::style_rule::{
     ReplaceStyleRuleInVector, StyleRule, StyleRuleBase, StyleRuleFontFace, StyleRuleMedia,
-    StyleRulePropertySet,
 };
 use style_parser::css_parser_context::{
     CSSParserContext, CSSParserContextPlatform, DocumentHandle, SingleOwnerDocument,
@@ -55,79 +59,110 @@ pub enum MIMETypeCheck {
     kStrict,
 }
 
-pub type RuleSetHandle<B> = Rc<RefCell<RuleSet<B>>>;
+pub type RuleSetHandle = Rc<RefCell<RuleSet>>;
 
-/// Only calls owned by other Chromium classes enter through this boundary.
-/// The caller must assemble the actual parser, loader, diff and style engine.
-// Kept (S2c): part of the StyleRule<D> dependency parameter that style_match
-// and style_resolve are still generic over; made concrete with StyleRule<D>.
-pub trait StyleSheetContentsBackend: RuleSetBackend + 'static {
-    type Platform: CSSParserContextPlatform;
-    type CSSStyleSheet: 'static;
-    type Node: 'static;
-    type TreeScope: PartialEq;
-    type Resource: 'static;
-    type RuleSetDiff;
+// The CSSStyleSheet client, its owner Node and TreeScope, the fetched
+// Resource and @counter-style are Blink classes that Rechrom's
+// StyleSheetContents does not hold (uninhabited): the document style engine
+// keeps its own sheet owners, so no client ever registers here. The calls
+// StyleSheetContents makes on them keep their Blink names below.
+type CSSStyleSheet = Unavailable;
+type Node = Unavailable;
+type TreeScope = Unavailable;
+type Resource = Unavailable;
+type StyleRuleCounterStyle = Unavailable;
+fn OwnerDocument(client: &CSSStyleSheet) -> Option<Rc<Document>> {
+    match *client {}
+}
+fn OwnerNode(client: &CSSStyleSheet) -> Option<Rc<Node>> {
+    match *client {}
+}
+fn IsConstructed(client: &CSSStyleSheet) -> bool {
+    match *client {}
+}
+fn ClientLoadCompleted(client: &CSSStyleSheet) -> bool {
+    match *client {}
+}
+fn SheetLoaded(client: &CSSStyleSheet) -> bool {
+    match *client {}
+}
+fn SetClientToPendingState(client: &CSSStyleSheet) {
+    match *client {}
+}
+fn IsAdoptedByTreeScope(client: &CSSStyleSheet, _scope: &TreeScope) -> bool {
+    match *client {}
+}
+fn NodeTreeScope(node: &Node) -> &TreeScope {
+    match *node {}
+}
+fn NodeIsConnected(node: &Node) -> bool {
+    match *node {}
+}
+fn NodeDocument(node: &Node) -> Rc<Document> {
+    match *node {}
+}
+fn NotifyLoadedSheetAndAllCriticalSubresources(node: &Node, _error_occurred: bool) {
+    match *node {}
+}
+fn SetNeedsActiveStyleUpdate(document: &Document, _scope: &TreeScope) {
+    match *document {}
+}
+fn RemoveFontFaceRule(document: &Document, _rule: &StyleRuleFontFace) {
+    match *document {}
+}
+fn ParserDocument(document: &Rc<Document>) -> DocumentHandle<Backend> {
+    match **document {}
+}
+fn ResourceErrorOccurred(resource: &Resource) -> bool {
+    match *resource {}
+}
+fn CounterStyleHasFailedOrCanceledSubresources(rule: &StyleRuleCounterStyle) -> bool {
+    match *rule {}
+}
 
-    fn ImportMediaQueries(rule: &Self::StyleRuleImport) -> Option<Rc<Self::MediaQuerySet>>;
-    fn ImportStyleSheet(rule: &Self::StyleRuleImport) -> Option<Rc<StyleSheetContents<Self>>>;
-    fn ImportParentStyleSheet(rule: &Self::StyleRuleImport)
-        -> Option<Rc<StyleSheetContents<Self>>>;
-    fn SetImportParentStyleSheet(
-        rule: &Self::StyleRuleImport,
-        parent: &Rc<StyleSheetContents<Self>>,
-    );
-    fn ClearImportParentStyleSheet(rule: &Self::StyleRuleImport);
-    fn RequestImportStyleSheet(rule: &Self::StyleRuleImport);
-    fn ImportIsLoading(rule: &Self::StyleRuleImport) -> bool;
-    fn ImportIsSupported(rule: &Self::StyleRuleImport) -> bool;
-    fn NamespacePrefix(rule: &Self::StyleRuleNamespace) -> AtomicString;
-    fn NamespaceURI(rule: &Self::StyleRuleNamespace) -> AtomicString;
-    fn MediaQueriesForRule(rule: &StyleRuleMedia<Self>) -> Option<Rc<Self::MediaQuerySet>>;
-    fn CounterStyleHasFailedOrCanceledSubresources(rule: &Self::StyleRuleCounterStyle) -> bool;
-
-    fn OwnerDocument(client: &Self::CSSStyleSheet) -> Option<Rc<Self::Document>>;
-    fn OwnerNode(client: &Self::CSSStyleSheet) -> Option<Rc<Self::Node>>;
-    fn IsConstructed(client: &Self::CSSStyleSheet) -> bool;
-    fn ClientLoadCompleted(client: &Self::CSSStyleSheet) -> bool;
-    fn SheetLoaded(client: &Self::CSSStyleSheet) -> bool;
-    fn SetClientToPendingState(client: &Self::CSSStyleSheet);
-    fn IsAdoptedByTreeScope(client: &Self::CSSStyleSheet, scope: &Self::TreeScope) -> bool;
-    fn NodeTreeScope(node: &Self::Node) -> &Self::TreeScope;
-    fn NodeIsConnected(node: &Self::Node) -> bool;
-    fn NodeDocument(node: &Self::Node) -> Rc<Self::Document>;
-    fn NotifyLoadedSheetAndAllCriticalSubresources(node: &Self::Node, error_occurred: bool);
-    fn SetNeedsActiveStyleUpdate(document: &Self::Document, scope: &Self::TreeScope);
-    fn RemoveFontFaceRule(document: &Self::Document, rule: &StyleRuleFontFace<Self>);
-    fn ParserDocument(document: &Rc<Self::Document>) -> DocumentHandle<Self::Platform>;
-
-    fn ResourceErrorOccurred(resource: &Self::Resource) -> bool;
-
-    fn MediaEvaluatorDocument(medium: &Self::MediaQueryEvaluator) -> Option<&Self::Document>;
-    fn AddRulesFromSheet(
-        rule_set: &mut RuleSet<Self>,
-        sheet: &StyleSheetContents<Self>,
-        medium: &Self::MediaQueryEvaluator,
-        mixins: &MixinMap<Self>,
-    );
-    fn CompactRulesIfNeeded(rule_set: &mut RuleSet<Self>);
-    fn NewRuleSetDiff(old: RuleSetHandle<Self>) -> Self::RuleSetDiff;
-    fn AddRuleDiff(diff: &mut Self::RuleSetDiff, rule: Rc<StyleRuleBase<Self>>);
-    fn MarkDiffUnrepresentable(diff: &mut Self::RuleSetDiff);
-    fn NewRuleSetCleared(diff: &mut Self::RuleSetDiff);
-    fn NewRuleSetCreated(diff: &mut Self::RuleSetDiff, rules: RuleSetHandle<Self>);
+// cpp: core/css/rule_set_diff.h:21-93. Records the rules a CSSOM mutation
+// changes between StartMutation and the next active-style update.
+pub struct RuleSetDiff {
+    pub old: RuleSetHandle,
+    pub changed_rules: Vec<Rc<StyleRuleBase>>,
+    pub new_rules: Option<RuleSetHandle>,
+    pub cleared: bool,
+    pub unrepresentable: bool,
+}
+impl RuleSetDiff {
+    pub fn new(old: RuleSetHandle) -> Self {
+        Self {
+            old,
+            changed_rules: Vec::new(),
+            new_rules: None,
+            cleared: false,
+            unrepresentable: false,
+        }
+    }
+    pub fn AddDiff(&mut self, rule: Rc<StyleRuleBase>) {
+        self.changed_rules.push(rule)
+    }
+    pub fn MarkUnrepresentable(&mut self) {
+        self.unrepresentable = true
+    }
+    pub fn NewRuleSetCleared(&mut self) {
+        self.cleared = true
+    }
+    pub fn NewRuleSetCreated(&mut self, rules: RuleSetHandle) {
+        self.new_rules = Some(rules)
+    }
 }
 
 // mixin_map.h:32-62. Values retain the original StyleRuleBase allocation;
 // every entry is a Mixin variant. This preserves rule identity without copying.
-pub struct MixinMap<B: StyleSheetContentsBackend> {
-    pub mixins: HashMap<AtomicString, Rc<StyleRuleBase<B>>>,
+pub struct MixinMap {
+    pub mixins: HashMap<AtomicString, Rc<StyleRuleBase>>,
     pub media_query_result_flags: MediaQueryResultFlags,
     pub media_query_set_results: Vec<MediaQuerySetResult>,
     pub map_identifier: Option<u64>,
 }
 static NEXT_MIXIN_MAP_IDENTIFIER: AtomicU64 = AtomicU64::new(0);
-impl<B: StyleSheetContentsBackend> MixinMap<B> {
+impl MixinMap {
     pub fn new() -> Self {
         Self {
             mixins: HashMap::new(),
@@ -151,25 +186,23 @@ impl<B: StyleSheetContentsBackend> MixinMap<B> {
         self.media_query_set_results
             .extend(other.media_query_set_results.iter().cloned());
     }
-}
-impl<B: StyleSheetContentsBackend> Default for MixinMap<B> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<B: StyleSheetContentsBackend> RuleSetMixinMapView<B> for MixinMap<B> {
-    fn Mixins(&self) -> &HashMap<AtomicString, Rc<StyleRuleBase<B>>> {
+    // mixin_map.h accessors read by RuleSet::ApplyMixin (rule_set.cc:1200-1292).
+    pub fn Mixins(&self) -> &HashMap<AtomicString, Rc<StyleRuleBase>> {
         &self.mixins
     }
-    fn MapIdentifier(&self) -> Option<u64> {
+    pub fn MapIdentifier(&self) -> Option<u64> {
         self.map_identifier
     }
-    fn MediaQueryResultFlags(&self) -> &MediaQueryResultFlags {
+    pub fn MediaQueryResultFlags(&self) -> &MediaQueryResultFlags {
         &self.media_query_result_flags
     }
-    fn MediaQuerySetResults(&self) -> &[MediaQuerySetResult] {
+    pub fn MediaQuerySetResults(&self) -> &[MediaQuerySetResult] {
         &self.media_query_set_results
+    }
+}
+impl Default for MixinMap {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -206,16 +239,16 @@ impl<C> WeakClientSet<C> {
 }
 
 // style_sheet_contents.h:290-339
-pub struct StyleSheetContents<B: StyleSheetContentsBackend> {
-    owner_rule: RefCell<Option<Rc<B::StyleRuleImport>>>,
+pub struct StyleSheetContents {
+    owner_rule: RefCell<Option<Rc<StyleRuleImport>>>,
     original_url: String,
-    pre_import_layer_statement_rules: RefCell<Vec<Rc<StyleRuleBase<B>>>>,
-    import_rules: RefCell<Vec<Rc<StyleRuleBase<B>>>>,
-    namespace_rules: RefCell<Vec<Rc<StyleRuleBase<B>>>>,
-    child_rules: RefCell<Vec<Rc<StyleRuleBase<B>>>>,
+    pre_import_layer_statement_rules: RefCell<Vec<Rc<StyleRuleBase>>>,
+    import_rules: RefCell<Vec<Rc<StyleRuleBase>>>,
+    namespace_rules: RefCell<Vec<Rc<StyleRuleBase>>>,
+    child_rules: RefCell<Vec<Rc<StyleRuleBase>>>,
     namespaces: RefCell<HashMap<AtomicString, AtomicString>>,
     default_namespace: RefCell<AtomicString>,
-    referenced_from_resource: RefCell<Option<Weak<B::Resource>>>,
+    referenced_from_resource: RefCell<Option<Weak<Resource>>>,
     has_syntactically_valid_css_header: Cell<bool>,
     did_load_error_occur: Cell<bool>,
     is_mutable: Cell<bool>,
@@ -224,17 +257,17 @@ pub struct StyleSheetContents<B: StyleSheetContentsBackend> {
     has_single_owner_document: Cell<bool>,
     is_used_from_text_cache: Cell<bool>,
     is_used_from_resource_cache: Cell<bool>,
-    parser_context: Rc<CSSParserContext<B::Platform>>,
-    loading_clients: RefCell<WeakClientSet<B::CSSStyleSheet>>,
-    completed_clients: RefCell<WeakClientSet<B::CSSStyleSheet>>,
-    mixins: RefCell<MixinMap<B>>,
+    parser_context: Rc<CSSParserContext<Backend>>,
+    loading_clients: RefCell<WeakClientSet<CSSStyleSheet>>,
+    completed_clients: RefCell<WeakClientSet<CSSStyleSheet>>,
+    mixins: RefCell<MixinMap>,
     has_cached_mixins: Cell<bool>,
-    rule_set: RefCell<Option<RuleSetHandle<B>>>,
-    rule_set_diff: RefCell<Option<B::RuleSetDiff>>,
+    rule_set: RefCell<Option<RuleSetHandle>>,
+    rule_set_diff: RefCell<Option<RuleSetDiff>>,
     source_map_url: RefCell<String>,
     render_blocking_behavior: Cell<RenderBlockingBehavior>,
 }
-impl<B: StyleSheetContentsBackend> CSSSelectorNamespaceContext for StyleSheetContents<B> {
+impl CSSSelectorNamespaceContext for StyleSheetContents {
     fn DefaultNamespace(&self) -> AtomicString {
         StyleSheetContents::DefaultNamespace(self)
     }
@@ -242,23 +275,12 @@ impl<B: StyleSheetContentsBackend> CSSSelectorNamespaceContext for StyleSheetCon
         StyleSheetContents::NamespaceURIFromPrefix(self, prefix)
     }
 }
-impl<B: StyleSheetContentsBackend> RuleSetSheetView<B> for StyleSheetContents<B> {
-    fn PreImportLayerStatementRules(&self) -> Vec<Rc<StyleRuleBase<B>>> {
-        self.PreImportLayerStatementRules().to_vec()
-    }
-    fn ImportRules(&self) -> Vec<Rc<StyleRuleBase<B>>> {
-        self.ImportRules().to_vec()
-    }
-    fn ChildRules(&self) -> Vec<Rc<StyleRuleBase<B>>> {
-        self.ChildRules().to_vec()
-    }
-}
-impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
+impl StyleSheetContents {
     // cc:72-86
     pub fn new(
-        context: Rc<CSSParserContext<B::Platform>>,
+        context: Rc<CSSParserContext<Backend>>,
         original_url: String,
-        owner_rule: Option<Rc<B::StyleRuleImport>>,
+        owner_rule: Option<Rc<StyleRuleImport>>,
     ) -> Rc<Self> {
         Rc::new(Self {
             owner_rule: RefCell::new(owner_rule),
@@ -290,16 +312,16 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
         })
     }
     // h:72-279 (inline accessors)
-    pub fn ParserContext(&self) -> &Rc<CSSParserContext<B::Platform>> {
+    pub fn ParserContext(&self) -> &Rc<CSSParserContext<Backend>> {
         &self.parser_context
     }
     pub fn DefaultNamespace(&self) -> AtomicString {
         self.default_namespace.borrow().clone()
     }
-    pub fn Charset(&self) -> &<B::Platform as CSSParserContextPlatform>::TextEncoding {
+    pub fn Charset(&self) -> &<Backend as CSSParserContextPlatform>::TextEncoding {
         self.parser_context.Charset()
     }
-    pub fn BaseURL(&self) -> &<B::Platform as CSSParserContextPlatform>::URL {
+    pub fn BaseURL(&self) -> &<Backend as CSSParserContextPlatform>::URL {
         self.parser_context.BaseURL()
     }
     pub fn OriginalURL(&self) -> String {
@@ -353,22 +375,22 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
     pub fn GetRenderBlockingBehavior(&self) -> RenderBlockingBehavior {
         self.render_blocking_behavior.get()
     }
-    pub fn OwnerRule(&self) -> Option<Rc<B::StyleRuleImport>> {
+    pub fn OwnerRule(&self) -> Option<Rc<StyleRuleImport>> {
         self.owner_rule.borrow().clone()
     }
     pub fn ClearOwnerRule(&self) {
         self.owner_rule.borrow_mut().take();
     }
-    pub fn ChildRules(&self) -> Ref<'_, Vec<Rc<StyleRuleBase<B>>>> {
+    pub fn ChildRules(&self) -> Ref<'_, Vec<Rc<StyleRuleBase>>> {
         self.child_rules.borrow()
     }
-    pub fn PreImportLayerStatementRules(&self) -> Ref<'_, Vec<Rc<StyleRuleBase<B>>>> {
+    pub fn PreImportLayerStatementRules(&self) -> Ref<'_, Vec<Rc<StyleRuleBase>>> {
         self.pre_import_layer_statement_rules.borrow()
     }
-    pub fn ImportRules(&self) -> Ref<'_, Vec<Rc<StyleRuleBase<B>>>> {
+    pub fn ImportRules(&self) -> Ref<'_, Vec<Rc<StyleRuleBase>>> {
         self.import_rules.borrow()
     }
-    pub fn NamespaceRules(&self) -> Ref<'_, Vec<Rc<StyleRuleBase<B>>>> {
+    pub fn NamespaceRules(&self) -> Ref<'_, Vec<Rc<StyleRuleBase>>> {
         self.namespace_rules.borrow()
     }
 
@@ -389,7 +411,7 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
         !self.IsMutable() && self.HasSyntacticallyValidCSSHeader()
     }
     // cc:183-216
-    pub fn ParserAppendRule(self: &Rc<Self>, rule: Rc<StyleRuleBase<B>>) {
+    pub fn ParserAppendRule(self: &Rc<Self>, rule: Rc<StyleRuleBase>) {
         match rule.as_ref() {
             StyleRuleBase::LayerStatement(_)
                 if self.import_rules.borrow().is_empty()
@@ -403,17 +425,16 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
             }
             StyleRuleBase::Import(import) => {
                 debug_assert!(self.child_rules.borrow().is_empty());
-                if B::ImportMediaQueries(import).is_some() {
-                    self.SetHasMediaQueries();
-                }
+                // StyleRuleImport always holds a MediaQuerySet (style_rule_import.h).
+                self.SetHasMediaQueries();
                 self.import_rules.borrow_mut().push(rule.clone());
-                B::SetImportParentStyleSheet(import, self);
-                B::RequestImportStyleSheet(import);
+                import.SetParentStyleSheet(self);
+                import.RequestStyleSheet();
                 return;
             }
             StyleRuleBase::Namespace(namespace) => {
                 debug_assert!(self.child_rules.borrow().is_empty());
-                self.ParserAddNamespace(B::NamespacePrefix(namespace), B::NamespaceURI(namespace));
+                self.ParserAddNamespace(namespace.Prefix(), namespace.Uri());
                 self.namespace_rules.borrow_mut().push(rule);
                 return;
             }
@@ -435,7 +456,7 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
             + self.namespace_rules.borrow().len()
             + self.child_rules.borrow().len()
     }
-    pub fn RuleAt(&self, mut index: usize) -> Rc<StyleRuleBase<B>> {
+    pub fn RuleAt(&self, mut index: usize) -> Rc<StyleRuleBase> {
         for rules in [
             &self.pre_import_layer_statement_rules,
             &self.import_rules,
@@ -456,10 +477,10 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
         let imports = self.import_rules.borrow().clone();
         for rule in imports {
             if let StyleRuleBase::Import(import) = rule.as_ref() {
-                B::ClearImportParentStyleSheet(import);
+                import.ClearParentStyleSheet();
             }
         }
-        self.with_diff(B::MarkDiffUnrepresentable);
+        self.with_diff(RuleSetDiff::MarkUnrepresentable);
         self.import_rules.borrow_mut().clear();
         self.namespace_rules.borrow_mut().clear();
         self.child_rules.borrow_mut().clear();
@@ -467,8 +488,8 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
     // cc:270-276
     pub fn ReplaceChildRuleIfExists(
         &self,
-        old: &Rc<StyleRuleBase<B>>,
-        new: Rc<StyleRuleBase<B>>,
+        old: &Rc<StyleRuleBase>,
+        new: Rc<StyleRuleBase>,
         hint: usize,
     ) -> usize {
         ReplaceStyleRuleInVector(old, new, hint, &mut self.child_rules.borrow_mut())
@@ -476,7 +497,7 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
     // cc:278-372
     pub fn WrapperInsertRule(
         self: &Rc<Self>,
-        rule: Rc<StyleRuleBase<B>>,
+        rule: Rc<StyleRuleBase>,
         mut index: usize,
     ) -> bool {
         debug_assert!(self.IsMutable());
@@ -511,12 +532,11 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
             let StyleRuleBase::Import(import) = rule.as_ref() else {
                 return false;
             };
-            if B::ImportMediaQueries(import).is_some() {
-                self.SetHasMediaQueries();
-            }
+            // StyleRuleImport always holds a MediaQuerySet (style_rule_import.h).
+            self.SetHasMediaQueries();
             self.import_rules.borrow_mut().insert(index, rule.clone());
-            B::SetImportParentStyleSheet(import, self);
-            B::RequestImportStyleSheet(import);
+            import.SetParentStyleSheet(self);
+            import.RequestStyleSheet();
             return true;
         }
         if matches!(rule.as_ref(), StyleRuleBase::Import(_)) {
@@ -536,7 +556,7 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
             self.namespace_rules
                 .borrow_mut()
                 .insert(index, rule.clone());
-            self.ParserAddNamespace(B::NamespacePrefix(namespace), B::NamespaceURI(namespace));
+            self.ParserAddNamespace(namespace.Prefix(), namespace.Uri());
             return true;
         }
         if matches!(rule.as_ref(), StyleRuleBase::Namespace(_)) {
@@ -565,7 +585,7 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
             let rule = self.import_rules.borrow()[index].clone();
             self.NotifyRuleChanged(rule.clone());
             if let StyleRuleBase::Import(import) = rule.as_ref() {
-                B::ClearImportParentStyleSheet(import);
+                import.ClearParentStyleSheet();
             }
             self.import_rules.borrow_mut().remove(index);
             return true;
@@ -612,7 +632,10 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
             .borrow()
             .iter()
             .any(|rule| match rule.as_ref() {
-                StyleRuleBase::Import(import) => B::ImportIsLoading(import),
+                // cpp: StyleRuleImport::IsLoading. The document loader attaches an
+                // import's child contents when its fetch completes; no import
+                // is observed mid-load here.
+                StyleRuleBase::Import(_) => false,
                 _ => unreachable!(),
             })
     }
@@ -633,39 +656,39 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
         }
         let loading_clients = self.loading_clients.borrow().snapshot();
         for client in loading_clients {
-            if B::ClientLoadCompleted(&client) {
+            if ClientLoadCompleted(&client) {
                 continue;
             }
-            debug_assert!(!B::IsConstructed(&client));
-            if let Some(node) = B::OwnerNode(&client) {
-                if B::SheetLoaded(&client) {
-                    B::NotifyLoadedSheetAndAllCriticalSubresources(&node, self.DidLoadErrorOccur());
+            debug_assert!(!IsConstructed(&client));
+            if let Some(node) = OwnerNode(&client) {
+                if SheetLoaded(&client) {
+                    NotifyLoadedSheetAndAllCriticalSubresources(&node, self.DidLoadErrorOccur());
                 }
             }
         }
     }
     // cc:537-561
-    pub fn NotifyLoadedSheet(self: &Rc<Self>, resource: &B::Resource) {
+    pub fn NotifyLoadedSheet(self: &Rc<Self>, resource: &Resource) {
         self.did_load_error_occur
-            .set(self.DidLoadErrorOccur() || B::ResourceErrorOccurred(resource));
+            .set(self.DidLoadErrorOccur() || ResourceErrorOccurred(resource));
         self.ClearRuleSet();
     }
     pub fn SetToPendingState(self: &Rc<Self>) {
         let root = self.RootStyleSheet();
         let loading = root.loading_clients.borrow().snapshot();
         for client in loading {
-            B::SetClientToPendingState(&client);
+            SetClientToPendingState(&client);
         }
         // Chromium deliberately snapshots this sheet's completed clients.
         let completed = self.completed_clients.borrow().snapshot();
         for client in completed {
-            B::SetClientToPendingState(&client);
+            SetClientToPendingState(&client);
         }
     }
     // cc:563-616,691-707
     pub fn ParentStyleSheet(&self) -> Option<Rc<Self>> {
         self.OwnerRule()
-            .and_then(|rule| B::ImportParentStyleSheet(&rule))
+            .and_then(|rule| rule.ParentStyleSheet())
     }
     pub fn RootStyleSheet(self: &Rc<Self>) -> Rc<Self> {
         let mut root = self.clone();
@@ -677,39 +700,39 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
     pub fn HasSingleOwnerNode(self: &Rc<Self>) -> bool {
         self.RootStyleSheet().HasOneClient()
     }
-    pub fn SingleOwnerNode(self: &Rc<Self>) -> Option<Rc<B::Node>> {
+    pub fn SingleOwnerNode(self: &Rc<Self>) -> Option<Rc<Node>> {
         let root = self.RootStyleSheet();
         if !root.HasOneClient() {
             return None;
         }
-        root.ClientAny().and_then(|client| B::OwnerNode(&client))
+        root.ClientAny().and_then(|client| OwnerNode(&client))
     }
-    pub fn SingleOwnerDocument(self: &Rc<Self>) -> Option<Rc<B::Document>> {
+    pub fn SingleOwnerDocument(self: &Rc<Self>) -> Option<Rc<Document>> {
         self.RootStyleSheet().ClientSingleOwnerDocument()
     }
     pub fn SingleOwnerDocumentForUseCounter(
         contents: Option<&Rc<Self>>,
-    ) -> Option<Rc<B::Document>> {
+    ) -> Option<Rc<Document>> {
         contents
             .filter(|contents| contents.HasSingleOwnerNode())
             .and_then(|contents| contents.SingleOwnerDocument())
     }
-    pub fn AnyOwnerDocument(self: &Rc<Self>) -> Option<Rc<B::Document>> {
+    pub fn AnyOwnerDocument(self: &Rc<Self>) -> Option<Rc<Document>> {
         self.RootStyleSheet().ClientAnyOwnerDocument()
     }
     pub fn ClientInTreeScope(
         self: &Rc<Self>,
-        scope: &B::TreeScope,
-    ) -> Option<Rc<B::CSSStyleSheet>> {
+        scope: &TreeScope,
+    ) -> Option<Rc<CSSStyleSheet>> {
         let root = self.RootStyleSheet();
         let completed = root.completed_clients.borrow().snapshot();
         let loading = root.loading_clients.borrow().snapshot();
         completed.into_iter().chain(loading).find(|client| {
-            B::IsAdoptedByTreeScope(client, scope)
-                || B::OwnerNode(client).is_some_and(|node| B::NodeTreeScope(&node) == scope)
+            IsAdoptedByTreeScope(client, scope)
+                || OwnerNode(client).is_some_and(|node| NodeTreeScope(&node) == scope)
         })
     }
-    fn ClientAny(&self) -> Option<Rc<B::CSSStyleSheet>> {
+    fn ClientAny(&self) -> Option<Rc<CSSStyleSheet>> {
         self.loading_clients
             .borrow()
             .snapshot()
@@ -723,11 +746,11 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
                     .next()
             })
     }
-    fn ClientAnyOwnerDocument(&self) -> Option<Rc<B::Document>> {
+    fn ClientAnyOwnerDocument(&self) -> Option<Rc<Document>> {
         self.ClientAny()
-            .and_then(|client| B::OwnerDocument(&client))
+            .and_then(|client| OwnerDocument(&client))
     }
-    fn ClientSingleOwnerDocument(&self) -> Option<Rc<B::Document>> {
+    fn ClientSingleOwnerDocument(&self) -> Option<Rc<Document>> {
         if self.HasSingleOwnerDocument() {
             self.ClientAnyOwnerDocument()
         } else {
@@ -735,10 +758,10 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
         }
     }
     // cc:709-764
-    pub fn RegisterClient(&self, client: &Rc<B::CSSStyleSheet>) {
+    pub fn RegisterClient(&self, client: &Rc<CSSStyleSheet>) {
         debug_assert!(!self.loading_clients.borrow().contains(client));
         debug_assert!(!self.completed_clients.borrow().contains(client));
-        let Some(owner) = B::OwnerDocument(client) else {
+        let Some(owner) = OwnerDocument(client) else {
             return;
         };
         if let Some(document) = self.ClientSingleOwnerDocument() {
@@ -746,16 +769,16 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
                 self.has_single_owner_document.set(false);
             }
         }
-        if B::IsConstructed(client) {
+        if IsConstructed(client) {
             self.completed_clients.borrow_mut().insert(client);
         } else {
             self.loading_clients.borrow_mut().insert(client);
         }
     }
-    pub fn UnregisterClient(&self, client: &Rc<B::CSSStyleSheet>) {
+    pub fn UnregisterClient(&self, client: &Rc<CSSStyleSheet>) {
         self.loading_clients.borrow_mut().erase(client);
         self.completed_clients.borrow_mut().erase(client);
-        if B::OwnerDocument(client).is_none() || self.ClientSize() > 0 {
+        if OwnerDocument(client).is_none() || self.ClientSize() > 0 {
             return;
         }
         self.has_single_owner_document.set(true);
@@ -766,17 +789,17 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
     pub fn HasOneClient(&self) -> bool {
         self.ClientSize() == 1
     }
-    pub fn ClientLoadCompleted(&self, client: &Rc<B::CSSStyleSheet>) {
+    pub fn ClientLoadCompleted(&self, client: &Rc<CSSStyleSheet>) {
         debug_assert!(
-            self.loading_clients.borrow().contains(client) || B::OwnerDocument(client).is_none()
+            self.loading_clients.borrow().contains(client) || OwnerDocument(client).is_none()
         );
         self.loading_clients.borrow_mut().erase(client);
-        if B::OwnerDocument(client).is_none() {
+        if OwnerDocument(client).is_none() {
             return;
         }
         self.completed_clients.borrow_mut().insert(client);
     }
-    pub fn ClientLoadStarted(&self, client: &Rc<B::CSSStyleSheet>) {
+    pub fn ClientLoadStarted(&self, client: &Rc<CSSStyleSheet>) {
         debug_assert!(self.completed_clients.borrow().contains(client));
         self.completed_clients.borrow_mut().erase(client);
         self.loading_clients.borrow_mut().insert(client);
@@ -789,7 +812,7 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
             .and_then(Weak::upgrade)
             .is_some()
     }
-    pub fn SetReferencedFromResource(self: &Rc<Self>, resource: &Rc<B::Resource>) {
+    pub fn SetReferencedFromResource(self: &Rc<Self>, resource: &Rc<Resource>) {
         debug_assert!(!self.IsReferencedFromResource());
         debug_assert!(self.IsCacheableForResource());
         *self.referenced_from_resource.borrow_mut() = Some(Rc::downgrade(resource));
@@ -800,9 +823,9 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
         self.referenced_from_resource.borrow_mut().take();
     }
     // cc:781-876
-    pub fn ExtractMixins(&self, medium: &B::MediaQueryEvaluator) -> Ref<'_, MixinMap<B>> {
+    pub fn ExtractMixins(&self, medium: &MediaQueryEvaluator) -> Ref<'_, MixinMap> {
         if self.has_cached_mixins.get()
-            && !B::DidResultsChange(medium, &self.mixins.borrow().media_query_set_results)
+            && !medium.DidResultsChange(&self.mixins.borrow().media_query_set_results)
         {
             return self.mixins.borrow();
         }
@@ -813,7 +836,7 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
         self.mixins.borrow()
     }
     // cc:878-912
-    pub fn GetRuleSet(&self) -> RuleSetHandle<B> {
+    pub fn GetRuleSet(&self) -> RuleSetHandle {
         self.rule_set
             .borrow()
             .as_ref()
@@ -825,60 +848,62 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
     }
     pub fn EnsureRuleSet(
         &self,
-        medium: &B::MediaQueryEvaluator,
-        mixins: &MixinMap<B>,
-    ) -> RuleSetHandle<B> {
+        medium: &MediaQueryEvaluator,
+        mixins: &MixinMap,
+    ) -> RuleSetHandle {
         let previous = self.rule_set.borrow().clone();
         if previous.as_ref().is_some_and(|set| {
             set.borrow()
                 .DependingOnOutdatedMixins(mixins.map_identifier)
         }) {
             self.rule_set.borrow_mut().take();
-            self.with_diff(B::MarkDiffUnrepresentable);
+            self.with_diff(RuleSetDiff::MarkUnrepresentable);
         }
         let previous = self.rule_set.borrow().clone();
         if previous.as_ref().is_some_and(|set| {
             set.borrow().DidMediaQueryResultsChange(medium)
                 || set
                     .borrow()
-                    .DidRoutesChange(B::MediaEvaluatorDocument(medium))
+                    .DidRoutesChange(None)
         }) {
             self.rule_set.borrow_mut().take();
         }
-        self.with_diff(B::NewRuleSetCleared);
+        self.with_diff(RuleSetDiff::NewRuleSetCleared);
         if !self.HasRuleSet() {
             let rules = Rc::new(RefCell::new(RuleSet::new()));
             *self.rule_set.borrow_mut() = Some(rules.clone());
-            B::AddRulesFromSheet(&mut rules.borrow_mut(), self, medium, mixins);
-            self.with_diff(|diff| B::NewRuleSetCreated(diff, rules.clone()));
-            B::CompactRulesIfNeeded(&mut rules.borrow_mut());
+            rules
+                .borrow_mut()
+                .AddRulesFromSheet(self, medium, mixins, None, None);
+            self.with_diff(|diff| diff.NewRuleSetCreated(rules.clone()));
+            rules.borrow_mut().CompactRulesIfNeeded();
         }
         self.GetRuleSet()
     }
     pub fn CreateUnconnectedRuleSet(
         &self,
-        medium: &B::MediaQueryEvaluator,
-        mixins: &MixinMap<B>,
-    ) -> RuleSet<B> {
+        medium: &MediaQueryEvaluator,
+        mixins: &MixinMap,
+    ) -> RuleSet {
         let mut rules = RuleSet::new();
-        B::AddRulesFromSheet(&mut rules, self, medium, mixins);
-        B::CompactRulesIfNeeded(&mut rules);
+        rules.AddRulesFromSheet(self, medium, mixins, None, None);
+        rules.CompactRulesIfNeeded();
         rules
     }
     // h:150-164; cc:926-961
-    fn with_diff(&self, operation: impl FnOnce(&mut B::RuleSetDiff)) {
+    fn with_diff(&self, operation: impl FnOnce(&mut RuleSetDiff)) {
         if let Some(diff) = self.rule_set_diff.borrow_mut().as_mut() {
             operation(diff);
         }
     }
-    pub fn NotifyRuleChanged(&self, rule: Rc<StyleRuleBase<B>>) {
-        self.with_diff(|diff| B::AddRuleDiff(diff, rule));
+    pub fn NotifyRuleChanged(&self, rule: Rc<StyleRuleBase>) {
+        self.with_diff(|diff| diff.AddDiff(rule));
     }
     pub fn NotifyDiffUnrepresentable(&self) {
-        self.with_diff(B::MarkDiffUnrepresentable);
+        self.with_diff(RuleSetDiff::MarkUnrepresentable);
         self.has_cached_mixins.set(false);
     }
-    pub fn GetRuleSetDiff(&self) -> Ref<'_, Option<B::RuleSetDiff>> {
+    pub fn GetRuleSetDiff(&self) -> Ref<'_, Option<RuleSetDiff>> {
         self.rule_set_diff.borrow()
     }
     pub fn ClearRuleSetDiff(&self) {
@@ -887,7 +912,7 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
     pub fn StartMutation(&self) {
         self.is_mutable.set(true);
         if let Some(set) = self.rule_set.borrow().clone() {
-            *self.rule_set_diff.borrow_mut() = Some(B::NewRuleSetDiff(set));
+            *self.rule_set_diff.borrow_mut() = Some(RuleSetDiff::new(set));
         }
     }
     pub fn ClearRuleSet(self: &Rc<Self>) {
@@ -899,35 +924,35 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
             return;
         };
         if set.borrow().DependingOnMixins() {
-            self.with_diff(B::MarkDiffUnrepresentable);
+            self.with_diff(RuleSetDiff::MarkUnrepresentable);
         }
         self.rule_set.borrow_mut().take();
-        self.with_diff(B::NewRuleSetCleared);
+        self.with_diff(RuleSetDiff::NewRuleSetCleared);
         let loading = self.loading_clients.borrow().snapshot();
         let completed = self.completed_clients.borrow().snapshot();
-        SetNeedsActiveStyleUpdateForClients::<B>(&loading);
-        SetNeedsActiveStyleUpdateForClients::<B>(&completed);
+        SetNeedsActiveStyleUpdateForClients(&loading);
+        SetNeedsActiveStyleUpdateForClients(&completed);
     }
     // cc:963-978
-    fn NotifyRemoveFontFaceRule(self: &Rc<Self>, font: &StyleRuleFontFace<B>) {
+    fn NotifyRemoveFontFaceRule(self: &Rc<Self>, font: &StyleRuleFontFace) {
         let root = self.RootStyleSheet();
         let loading = root.loading_clients.borrow().snapshot();
         let completed = root.completed_clients.borrow().snapshot();
         for client in loading.into_iter().chain(completed) {
-            if let Some(node) = B::OwnerNode(&client) {
-                B::RemoveFontFaceRule(&B::NodeDocument(&node), font);
+            if let Some(node) = OwnerNode(&client) {
+                RemoveFontFaceRule(&NodeDocument(&node), font);
             }
         }
     }
     // cc:618-689
     pub fn HasFailedOrCanceledSubresources(self: &Rc<Self>) -> bool {
         debug_assert!(self.IsCacheableForResource());
-        ChildRulesHaveFailedOrCanceledSubresources::<B>(&self.child_rules.borrow())
+        ChildRulesHaveFailedOrCanceledSubresources(&self.child_rules.borrow())
     }
 }
-impl<B: StyleSheetContentsBackend> SingleOwnerDocument<B::Platform> for StyleSheetContents<B> {
+impl SingleOwnerDocument<Backend> for StyleSheetContents {
     // CSSParserContext's static helper additionally requires a single client.
-    fn SingleOwnerDocument(&self) -> Option<DocumentHandle<B::Platform>> {
+    fn SingleOwnerDocument(&self) -> Option<DocumentHandle<Backend>> {
         let mut parent = self.ParentStyleSheet();
         let mut root = None;
         while let Some(sheet) = parent {
@@ -940,13 +965,13 @@ impl<B: StyleSheetContentsBackend> SingleOwnerDocument<B::Platform> for StyleShe
         }
         sheet
             .ClientSingleOwnerDocument()
-            .map(|document| B::ParserDocument(&document))
+            .map(|document| ParserDocument(&document))
     }
 }
 
 // cc:618-684. The source intentionally skips @supports and style-rule children.
-fn ChildRulesHaveFailedOrCanceledSubresources<B: StyleSheetContentsBackend>(
-    rules: &[Rc<StyleRuleBase<B>>],
+fn ChildRulesHaveFailedOrCanceledSubresources(
+    rules: &[Rc<StyleRuleBase>],
 ) -> bool {
     for rule in rules {
         match rule.as_ref() {
@@ -966,14 +991,14 @@ fn ChildRulesHaveFailedOrCanceledSubresources<B: StyleSheetContentsBackend>(
             | StyleRuleBase::Navigation(_)
             | StyleRuleBase::Scope(_)
             | StyleRuleBase::StartingStyle(_) => {
-                if ChildRulesHaveFailedOrCanceledSubresources::<B>(
+                if ChildRulesHaveFailedOrCanceledSubresources(
                     rule.AsGroup().expect("group rule").ChildRules(),
                 ) {
                     return true;
                 }
             }
             StyleRuleBase::CounterStyle(counter) => {
-                if B::CounterStyleHasFailedOrCanceledSubresources(counter) {
+                if CounterStyleHasFailedOrCanceledSubresources(counter) {
                     return true;
                 }
             }
@@ -987,24 +1012,24 @@ fn ChildRulesHaveFailedOrCanceledSubresources<B: StyleSheetContentsBackend>(
     false
 }
 // cc:781-793
-fn MatchMediaForMixins<B: StyleSheetContentsBackend>(
-    medium: &B::MediaQueryEvaluator,
-    queries: Option<Rc<B::MediaQuerySet>>,
+fn MatchMediaForMixins(
+    medium: &MediaQueryEvaluator,
+    queries: Option<Rc<MediaQuerySet>>,
     flags: &mut MediaQueryResultFlags,
     results: &mut Vec<MediaQuerySetResult>,
 ) -> bool {
     let Some(queries) = queries else {
         return true;
     };
-    let matched = B::EvalMedia(medium, &queries, flags);
+    let matched = medium.EvalMedia(&queries, flags);
     results.push(MediaQuerySetResult::new(queries, matched));
     matched
 }
 // cc:797-842
-fn ExtractMixinsFromRules<B: StyleSheetContentsBackend>(
-    rules: &[Rc<StyleRuleBase<B>>],
-    medium: &B::MediaQueryEvaluator,
-    mut mixins: Option<&mut MixinMap<B>>,
+fn ExtractMixinsFromRules(
+    rules: &[Rc<StyleRuleBase>],
+    medium: &MediaQueryEvaluator,
+    mut mixins: Option<&mut MixinMap>,
 ) -> bool {
     let mut found = false;
     for rule in rules {
@@ -1012,13 +1037,13 @@ fn ExtractMixinsFromRules<B: StyleSheetContentsBackend>(
             StyleRuleBase::Media(media) => {
                 let mut flags = MediaQueryResultFlags::default();
                 let mut results = vec![];
-                let matched = MatchMediaForMixins::<B>(
+                let matched = MatchMediaForMixins(
                     medium,
-                    B::MediaQueriesForRule(media),
+                    media.MediaQueries().map(|query| Rc::new(query.clone())),
                     &mut flags,
                     &mut results,
                 );
-                if ExtractMixinsFromRules::<B>(
+                if ExtractMixinsFromRules(
                     media.ChildRules(),
                     medium,
                     if matched { mixins.as_deref_mut() } else { None },
@@ -1031,7 +1056,7 @@ fn ExtractMixinsFromRules<B: StyleSheetContentsBackend>(
                 }
             }
             StyleRuleBase::Supports(supports) if supports.ConditionIsSupported() => {
-                found |= ExtractMixinsFromRules::<B>(
+                found |= ExtractMixinsFromRules(
                     supports.ChildRules(),
                     medium,
                     mixins.as_deref_mut(),
@@ -1052,25 +1077,25 @@ fn ExtractMixinsFromRules<B: StyleSheetContentsBackend>(
     found
 }
 // cc:844-865
-fn ExtractMixinsFromSheet<B: StyleSheetContentsBackend>(
-    sheet: &StyleSheetContents<B>,
-    medium: &B::MediaQueryEvaluator,
-    mixins: &mut MixinMap<B>,
+fn ExtractMixinsFromSheet(
+    sheet: &StyleSheetContents,
+    medium: &MediaQueryEvaluator,
+    mixins: &mut MixinMap,
 ) -> bool {
     let mut found = false;
     for rule in sheet.import_rules.borrow().iter() {
         let StyleRuleBase::Import(import) = rule.as_ref() else {
             unreachable!()
         };
-        let Some(child) = B::ImportStyleSheet(import) else {
+        let Some(child) = import.GetStyleSheet() else {
             continue;
         };
-        if !B::ImportIsSupported(import) {
+        if !import.IsSupported() {
             continue;
         }
-        if !MatchMediaForMixins::<B>(
+        if !MatchMediaForMixins(
             medium,
-            B::ImportMediaQueries(import),
+            Some(import.MediaQueries()),
             &mut mixins.media_query_result_flags,
             &mut mixins.media_query_set_results,
         ) {
@@ -1078,24 +1103,24 @@ fn ExtractMixinsFromSheet<B: StyleSheetContentsBackend>(
         }
         found |= ExtractMixinsFromSheet(&child, medium, mixins);
     }
-    found |= ExtractMixinsFromRules::<B>(&sheet.child_rules.borrow(), medium, Some(mixins));
+    found |= ExtractMixinsFromRules(&sheet.child_rules.borrow(), medium, Some(mixins));
     found
 }
 // cc:914-924
-fn SetNeedsActiveStyleUpdateForClients<B: StyleSheetContentsBackend>(
-    clients: &[Rc<B::CSSStyleSheet>],
+fn SetNeedsActiveStyleUpdateForClients(
+    clients: &[Rc<CSSStyleSheet>],
 ) {
     for client in clients {
-        let Some(document) = B::OwnerDocument(client) else {
+        let Some(document) = OwnerDocument(client) else {
             continue;
         };
-        let Some(node) = B::OwnerNode(client) else {
+        let Some(node) = OwnerNode(client) else {
             continue;
         };
-        if !B::NodeIsConnected(&node) {
+        if !NodeIsConnected(&node) {
             continue;
         }
-        B::SetNeedsActiveStyleUpdate(&document, B::NodeTreeScope(&node));
+        SetNeedsActiveStyleUpdate(&document, NodeTreeScope(&node));
     }
 }
 

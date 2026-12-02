@@ -125,40 +125,24 @@ impl ProductionMediaQueryEvaluator {
     pub fn EvalSet(&self, queries: &QuerySet) -> bool {
         self.evaluator().Eval(queries)
     }
+    // cpp: rule_set.cc:1294-1304 MatchMediaForAddRules evaluates with the
+    // RuleSet's MediaQueryResultFlags.
+    pub fn EvalMedia(&self, queries: &QuerySet, flags: &mut MediaQueryResultFlags) -> bool {
+        self.evaluator().EvalSet(queries, Some(flags), None)
+    }
+    // cpp: media_query_evaluator.cc DidResultsChange, as
+    // RuleSet::DidMediaQueryResultsChange calls it (rule_set.cc:1864-1888).
+    pub fn DidResultsChange(&self, results: &[MediaQuerySetResult]) -> bool {
+        self.evaluator().DidResultsChange(
+            results
+                .iter()
+                .map(|result| (result.MediaQueries(), result.Result())),
+        )
+    }
 }
 impl Default for ProductionMediaQueryEvaluator {
     fn default() -> Self {
         Self::Screen(0.0, 0.0)
-    }
-}
-
-// Source: core/css/robin_hood_map.h and rule_set.h:214-287. AtomicString
-// equality is interned storage identity and its cached hash is already the
-// source's content hash, so a second keyed SipHash pass only adds work to the
-// hottest RuleMap lookup path. Keep ordinary content-keyed maps randomized;
-// this table is restricted to resident AtomicString identities.
-pub struct ProductionRuleBucketTable(TrustedIdentityHashMap<AtomicString, Extent>);
-impl RuleBucketTable for ProductionRuleBucketTable {
-    fn New(initial_capacity: usize) -> Self {
-        Self(TrustedIdentityHashMap::with_capacity_and_hasher(
-            initial_capacity,
-            Default::default(),
-        ))
-    }
-    fn Find(&self, key: &AtomicString) -> Option<&Extent> {
-        self.0.get(key)
-    }
-    fn FindMut(&mut self, key: &AtomicString) -> Option<&mut Extent> {
-        self.0.get_mut(key)
-    }
-    fn Insert(&mut self, key: &AtomicString) -> Option<&mut Extent> {
-        Some(self.0.entry(key.clone()).or_default())
-    }
-    fn Entries(&self) -> Vec<(AtomicString, Extent)> {
-        self.0
-            .iter()
-            .map(|(key, value)| (key.clone(), *value))
-            .collect()
     }
 }
 
@@ -184,6 +168,32 @@ pub struct ProductionRuleFeatureSet {
     pub media_query_result_flags: MediaQueryResultFlags,
     pub pseudo_state_invalidation:
         BTreeMap<PseudoType, crate::invalidation::invalidation_set::InvalidationSetRef>,
+}
+
+impl ProductionRuleFeatureSet {
+    // cpp: RuleFeatureSet::CollectFeaturesFromSelector, called by
+    // RuleSet::AddRule (rule_set.cc:213-233) for each selector.
+    pub fn CollectFeaturesFromSelector(
+        &mut self,
+        selector: CSSSelectorComplex<'_>,
+        scope: Option<&crate::style_scope::StyleScope>,
+    ) -> SelectorPreMatch {
+        // Chromium RuleInvalidationDataVisitor::CollectMetadataFromSelector,
+        // rule_invalidation_data_visitor.cc:403-418. Preserve the compiled
+        // selector metadata on the RuleSet.
+        fn uses_window_inactive(selector: CSSSelectorComplex<'_>) -> bool {
+            selector.SimpleSelectors().any(|simple| {
+                simple.GetPseudoType() == PseudoType::kPseudoWindowInactive
+                    || simple
+                        .SelectorListOrParent()
+                        .is_some_and(|list| list.ComplexSelectors().any(uses_window_inactive))
+            })
+        }
+        self.uses_window_inactive_selector |= uses_window_inactive(selector);
+        collect_user_action_features(self, selector, scope);
+        collect_attribute_features(self, selector, scope);
+        SelectorPreMatch::kMayMatch
+    }
 }
 
 // RuleInvalidationDataVisitor distinguishes a pseudo on the subject from one
@@ -501,58 +511,6 @@ fn collect_scope_pseudo_states(
     }
 }
 
-pub struct ProductionSubstringSetMatcher(Vec<RuleSetSubstringPattern>);
-
-pub struct ProductionMixinParameterBindings {
-    bindings: HashMap<String, RuleSetMixinBinding<Backend>>,
-    locals: RuleSetMixinLocals<Backend>,
-    conditional_locals: RuleSetConditionalLocals<Backend>,
-    parent: Option<Rc<Self>>,
-}
-
-impl ProductionMixinParameterBindings {
-    pub fn Bindings(&self) -> &HashMap<String, RuleSetMixinBinding<Backend>> {
-        &self.bindings
-    }
-
-    pub fn BaseLocals(&self) -> &RuleSetMixinLocals<Backend> {
-        &self.locals
-    }
-
-    pub fn ConditionalLocals(&self) -> &RuleSetConditionalLocals<Backend> {
-        &self.conditional_locals
-    }
-
-    pub fn Parent(&self) -> Option<Rc<Self>> {
-        self.parent.clone()
-    }
-}
-
-impl crate::style_rule::MixinParameterBindings for ProductionMixinParameterBindings {
-    fn AsAny(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn Equals(&self, other: &dyn crate::style_rule::MixinParameterBindings) -> bool {
-        other
-            .AsAny()
-            .downcast_ref::<Self>()
-            .is_some_and(|other| std::ptr::eq(self, other))
-    }
-
-    fn GetHash(&self) -> u32 {
-        let address = self as *const Self as usize;
-        (address as u32) ^ ((address >> 32) as u32)
-    }
-}
-
-pub struct ProductionRuleSetDiff {
-    pub old: RuleSetHandle<Backend>,
-    pub changed_rules: Vec<Rc<StyleRuleBase<Backend>>>,
-    pub new_rules: Option<RuleSetHandle<Backend>>,
-    pub cleared: bool,
-    pub unrepresentable: bool,
-}
 fn unavailable<T>(operation: &'static str) -> T {
     panic!("production stylesheet collaborator is unavailable: {operation}")
 }
@@ -843,38 +801,10 @@ impl SourceObserver {
         }
     }
 }
-impl RuleSetStyleScope for Unavailable {
-    fn From(&self) -> Option<&CSSSelectorList> {
-        match *self {}
-    }
-    fn To(&self) -> Option<&CSSSelectorList> {
-        match *self {}
-    }
-    fn Parent(&self) -> Option<&Self> {
-        match *self {}
-    }
-}
-impl RuleBucketTable for Unavailable {
-    fn New(_: usize) -> Self {
-        unavailable("RuleBucketTable")
-    }
-    fn Find(&self, _: &AtomicString) -> Option<&Extent> {
-        match *self {}
-    }
-    fn FindMut(&mut self, _: &AtomicString) -> Option<&mut Extent> {
-        match *self {}
-    }
-    fn Insert(&mut self, _: &AtomicString) -> Option<&mut Extent> {
-        match *self {}
-    }
-    fn Entries(&self) -> Vec<(AtomicString, Extent)> {
-        match *self {}
-    }
-}
 /// Returned rules own the real translated selector and value allocations.
 /// Source indices are UTF-16 offsets, including comments and escapes verbatim.
 pub struct ProductionStyleSheet {
-    pub contents: Rc<StyleSheetContents<Backend>>,
+    pub contents: Rc<StyleSheetContents>,
     pub source: String,
     pub rules: Vec<ProductionStyleRule>,
     pub layer_statements: Vec<LayerStatement>,
@@ -949,14 +879,14 @@ impl ProductionStyleSheet {
     /// Builds the translated RuleSet directly from the retained typed sheet.
     /// Callers do not need to walk projected CSSOM rules or reconstruct media,
     /// layer, container, or scope context.
-    pub fn BuildRuleSet(&self, medium: &ProductionMediaQueryEvaluator) -> RuleSet<Backend> {
+    pub fn BuildRuleSet(&self, medium: &ProductionMediaQueryEvaluator) -> RuleSet {
         let mixins = self.contents.ExtractMixins(medium);
         self.contents.CreateUnconnectedRuleSet(medium, &mixins)
     }
 
     /// Returns the sheet-owned cached RuleSet, rebuilding it when media or
     /// mixin dependencies have changed.
-    pub fn EnsureRuleSet(&self, medium: &ProductionMediaQueryEvaluator) -> RuleSetHandle<Backend> {
+    pub fn EnsureRuleSet(&self, medium: &ProductionMediaQueryEvaluator) -> RuleSetHandle {
         let mixins = self.contents.ExtractMixins(medium);
         self.contents.EnsureRuleSet(medium, &mixins)
     }
@@ -968,7 +898,7 @@ impl ProductionStyleSheet {
         &self,
         medium: &ProductionMediaQueryEvaluator,
         name: &AtomicString,
-    ) -> Option<Rc<StyleRuleBase<Backend>>> {
+    ) -> Option<Rc<StyleRuleBase>> {
         self.contents
             .ExtractMixins(medium)
             .mixins
@@ -1033,7 +963,7 @@ impl ProductionStyleSheet {
     /// declarations. Mixin clones are routed separately through their bindings.
     pub fn ProjectedRuleIndexForRetainedStyleRule(
         &self,
-        retained: &Rc<StyleRule<Backend>>,
+        retained: &Rc<StyleRule>,
     ) -> Option<usize> {
         self.projected_rule_indices
             .get(&(Rc::as_ptr(retained) as usize))
@@ -1092,7 +1022,7 @@ impl ProductionStyleSheet {
     }
 }
 pub struct ProductionStyleRule {
-    pub rule: Rc<StyleRule<Backend>>,
+    pub rule: Rc<StyleRule>,
     pub selector_source: String,
     pub declaration_source: String,
     pub scope_conditions: Vec<Rc<crate::style_scope::StyleScope>>,
@@ -1101,15 +1031,15 @@ pub struct ProductionStyleRule {
     pub layers: Vec<LayerSegment>,
     pub source_order: u32,
     pub source_range: SourceRange,
-    pub parent_rule_for_nesting: Option<Rc<StyleRule<Backend>>>,
+    pub parent_rule_for_nesting: Option<Rc<StyleRule>>,
 }
-pub type ProductionFunctionHandle = TypedRuleRef<Backend, FunctionRuleKind>;
+pub type ProductionFunctionHandle = TypedRuleRef<FunctionRuleKind>;
 
 /// Parser/source projection for one retained @function definition. Runtime
 /// lookup uses ProductionFunctionRegistry, which applies media and layer order
 /// through the translated RuleSet owner.
 pub struct ProductionFunctionRule {
-    pub rule: Rc<StyleRuleBase<Backend>>,
+    pub rule: Rc<StyleRuleBase>,
     pub media: Vec<Rc<QuerySet>>,
     pub layers: Vec<LayerSegment>,
     pub source_order: u32,
@@ -1120,7 +1050,7 @@ pub struct ProductionFunctionRule {
 /// remains owned by StyleSheetContents::ExtractMixins, including its media
 /// dependency cache.
 pub struct ProductionMixinRule {
-    pub rule: Rc<StyleRuleBase<Backend>>,
+    pub rule: Rc<StyleRuleBase>,
     pub media: Vec<Rc<QuerySet>>,
     pub source_order: u32,
     pub source_range: SourceRange,
@@ -1149,7 +1079,7 @@ impl ProductionFunctionRegistry {
     // ScopedStyleResolver::AppendActiveStyleSheets collects FunctionRules from
     // the already compiled active RuleSets. Ordinary recalc must not compile
     // every sheet again just to consult its document-level name map.
-    pub fn FromRuleSets(rule_sets: &[Rc<RuleSet<Backend>>]) -> Self {
+    pub fn FromRuleSets(rule_sets: &[Rc<RuleSet>]) -> Self {
         let active = rule_sets
             .iter()
             .map(|rules| ActiveStyleSheet::new(Rc::new(()), Some(rules.clone())))
@@ -1202,7 +1132,7 @@ pub struct ImportLoad {
     pub source_range: SourceRange,
 }
 pub struct ProductionNestedDeclarationsRule {
-    pub rule: Rc<crate::style_rule_nested_declarations::StyleRuleNestedDeclarations<Backend>>,
+    pub rule: Rc<crate::style_rule_nested_declarations::StyleRuleNestedDeclarations>,
     pub declaration_source: String,
     pub scope_conditions: Vec<Rc<crate::style_scope::StyleScope>>,
     pub container_conditions: Vec<Rc<ContainerSet>>,
@@ -1218,7 +1148,7 @@ pub struct ProductionScopeRule {
     pub source_order: u32,
 }
 pub struct ProductionSupportsRule {
-    pub rule: Rc<StyleRuleBase<Backend>>,
+    pub rule: Rc<StyleRuleBase>,
     pub source_range: SourceRange,
     pub source_order: u32,
 }
@@ -1231,7 +1161,7 @@ pub struct ConcreteKeyframes {
     pub keys: Vec<Rc<StyleRuleKeyframe>>,
 }
 pub struct ProductionFontFaceRule {
-    pub rule: StyleRuleFontFace<Backend>,
+    pub rule: StyleRuleFontFace,
     pub declaration_source: String,
     pub media: Vec<Rc<QuerySet>>,
     pub layers: Vec<LayerSegment>,
@@ -1367,7 +1297,7 @@ pub fn ParseStyleSheetWithContext(
     vtt: bool,
 ) -> ProductionStyleSheet {
     let _edges = MediaEdges::new();
-    let mut contents = StyleSheetContents::<Backend>::new(context.clone(), String::default(), None);
+    let mut contents = StyleSheetContents::new(context.clone(), String::default(), None);
     let mut observer = SourceObserver {
         source: text.clone(),
         ..SourceObserver::default()
@@ -1441,7 +1371,7 @@ fn TakeRange(ranges: &mut Vec<SourceRange>, rule_type: RuleType) -> Option<Sourc
         .map(|index| ranges.remove(index))
 }
 fn Flatten(
-    rule: &Rc<StyleRuleBase<Backend>>,
+    rule: &Rc<StyleRuleBase>,
     source: &String,
     output: &mut ProductionStyleSheet,
     ranges: &mut Vec<SourceRange>,
@@ -1450,7 +1380,7 @@ fn Flatten(
     scopes: &[Rc<crate::style_scope::StyleScope>],
     layers: &[LayerSegment],
     order: &mut u32,
-    parent: Option<Rc<StyleRule<Backend>>>,
+    parent: Option<Rc<StyleRule>>,
     active: bool,
 ) {
     let position = *order;
@@ -1873,8 +1803,8 @@ impl CSSParserImpl<'_> {
         stream: &mut CSSParserTokenStream<'_, T>,
         allowed_rules: AllowedRules,
         nesting_type: CSSNestingType,
-        parent_rule_for_nesting: Option<Rc<StyleRule<Backend>>>,
-    ) -> Option<Rc<StyleRuleBase<Backend>>> {
+        parent_rule_for_nesting: Option<Rc<StyleRule>>,
+    ) -> Option<Rc<StyleRuleBase>> {
         if !allowed_rules.Has(id) {
             parser.ConsumeErroneousAtRule(stream, id);
             return None;
@@ -1933,8 +1863,8 @@ impl CSSParserImpl<'_> {
         stream: &mut CSSParserTokenStream<'_, T>,
         allowed_rules: AllowedRules,
         nesting_type: CSSNestingType,
-        parent_rule_for_nesting: Option<Rc<StyleRule<Backend>>>,
-    ) -> Option<Rc<StyleRuleBase<Backend>>> {
+        parent_rule_for_nesting: Option<Rc<StyleRule>>,
+    ) -> Option<Rc<StyleRuleBase>> {
         let start = stream.LookAheadOffset();
         let result = parser.ConsumeQualifiedRule(
             stream,
@@ -2432,12 +2362,12 @@ impl CSSParserImpl<'_> {
     pub fn NewLazyParsingState(
         context: &CSSParserContext<Backend>,
         text: &String,
-        sheet: &mut Rc<StyleSheetContents<Backend>>,
+        sheet: &mut Rc<StyleSheetContents>,
     ) -> Unavailable {
         unavailable("CSSParserImpl::NewLazyParsingState")
     }
     pub fn AnyOwnerDocument(
-        sheet: &Rc<StyleSheetContents<Backend>>,
+        sheet: &Rc<StyleSheetContents>,
     ) -> Option<DocumentHandle<Backend>> {
         unavailable("CSSParserImpl::AnyOwnerDocument")
     }
@@ -2452,22 +2382,22 @@ impl CSSParserImpl<'_> {
     ) {
         unavailable("CSSParserImpl::GetTextPosition")
     }
-    pub fn SetImportPositionHint(rule: &StyleRuleBase<Backend>, position: Unavailable) {
+    pub fn SetImportPositionHint(rule: &StyleRuleBase, position: Unavailable) {
         unavailable("CSSParserImpl::SetImportPositionHint")
     }
-    pub fn ParserAppendRule(sheet: &mut Rc<StyleSheetContents<Backend>>, rule: Rc<StyleRuleBase<Backend>>) {
+    pub fn ParserAppendRule(sheet: &mut Rc<StyleSheetContents>, rule: Rc<StyleRuleBase>) {
         sheet.ParserAppendRule(rule)
     }
-    pub fn SetHasSyntacticallyValidCSSHeader(sheet: &mut Rc<StyleSheetContents<Backend>>, valid: bool) {
+    pub fn SetHasSyntacticallyValidCSSHeader(sheet: &mut Rc<StyleSheetContents>, valid: bool) {
         sheet.SetHasSyntacticallyValidCSSHeader(valid)
     }
 }
 
 impl CSSParserImpl<'_> {
-    pub fn SetHasMediaQueries(sheet: &Rc<StyleSheetContents<Backend>>) {
+    pub fn SetHasMediaQueries(sheet: &Rc<StyleSheetContents>) {
         sheet.SetHasMediaQueries()
     }
-    pub fn SetHasFontFaceRule(sheet: &Rc<StyleSheetContents<Backend>>) {
+    pub fn SetHasFontFaceRule(sheet: &Rc<StyleSheetContents>) {
         sheet.SetHasFontFaceRule()
     }
     pub fn CountAtRule(context: &CSSParserContext<Backend>, id: CSSAtRuleID) {
@@ -2502,7 +2432,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeStyleScope<T: TokenStreamTokenizer>(
         parser: &mut CSSParserImpl<'_>,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleScope>>
+    ) -> Option<Rc<crate::style_scope::StyleScope>>
     {
         crate::style_scope::StyleScope::Consume(parser, stream, CSSNestingType::kNone, None)
     }
@@ -2541,14 +2471,14 @@ impl CSSParserImpl<'_> {
         uri: AtomicString,
         layer: Vec<AtomicString>,
         scope: Option<
-            Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleScope>,
+            Rc<crate::style_scope::StyleScope>,
         >,
         supported: bool,
         supports: String,
         media: Rc<QuerySet>,
         origin_clean: bool,
         modifiers: &CSSUrlRequestModifiers,
-    ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleImport>
+    ) -> Rc<crate::style_rule_import::StyleRuleImport>
     {
         Rc::new(StyleRuleImport::new(
             String::FromUtf8(uri.Utf8().as_bytes()),
@@ -2568,7 +2498,7 @@ impl CSSParserImpl<'_> {
     pub fn NewNamespaceRule(
         prefix: AtomicString,
         uri: AtomicString,
-    ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleNamespace>
+    ) -> Rc<crate::style_rule_namespace::StyleRuleNamespace>
     {
         Rc::new(crate::style_rule_namespace::StyleRuleNamespace::new(
             prefix, uri,
@@ -2577,7 +2507,7 @@ impl CSSParserImpl<'_> {
     pub fn NewKeyframeRule(
         keys: Vec<KeyframeOffset>,
         properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>,
-    ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleKeyframe>
+    ) -> Rc<crate::style_rule_keyframe::StyleRuleKeyframe>
     {
         Rc::new(StyleRuleKeyframe::new(
             keys,
@@ -2587,8 +2517,8 @@ impl CSSParserImpl<'_> {
     pub fn NewKeyframesRule(
         name: String,
         vendor_prefixed: bool,
-        keys: Vec<Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleKeyframe>>,
-    ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleKeyframes>
+        keys: Vec<Rc<crate::style_rule_keyframe::StyleRuleKeyframe>>,
+    ) -> Rc<crate::production_style_sheet::ConcreteKeyframes>
     {
         Rc::new(ConcreteKeyframes {
             name: AtomicString::from_utf16(StringView::from(&name).Span16()),
@@ -2596,14 +2526,14 @@ impl CSSParserImpl<'_> {
             keys,
         })
     }
-    pub fn NewNestedDeclarationsRule(nesting: CSSNestingType, inner: crate::style_rule::StyleRule<Backend>)
-    -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleNestedDeclarations>{
+    pub fn NewNestedDeclarationsRule(nesting: CSSNestingType, inner: crate::style_rule::StyleRule)
+    -> Rc<crate::style_rule_nested_declarations::StyleRuleNestedDeclarations>{
         Rc::new(
             crate::style_rule_nested_declarations::StyleRuleNestedDeclarations::new(nesting, inner),
         )
     }
     pub fn NewFunctionDeclarationsRule(properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>)
-    -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleFunctionDeclarations>{
+    -> Rc<crate::style_rule_function_declarations::StyleRuleFunctionDeclarations<crate::production_css_value::ProductionCSSValueDispatch>>{
         Rc::new(
             crate::style_rule_function_declarations::StyleRuleFunctionDeclarations::new(
                 CSSPropertyValueSetRuleHandle::FromImmutable(properties),
@@ -2614,8 +2544,8 @@ impl CSSParserImpl<'_> {
         parser: &mut CSSParserImpl<'_>,
         stream: &mut CSSParserTokenStream<'_, T>,
         nesting: CSSNestingType,
-        parent: Rc<StyleRule<Backend>>,
-        rules: &mut Vec<Rc<StyleRuleBase<Backend>>>,
+        parent: Rc<StyleRule>,
+        rules: &mut Vec<Rc<StyleRuleBase>>,
     ) {
         // css_parser_impl.cc:2696-2731. The fake parent allocation must remain
         // alive because copied nested selectors retain its identity.
@@ -2687,9 +2617,9 @@ impl CSSParserImpl<'_> {
         stream: &mut CSSParserTokenStream<'_, T>,
         context: Option<&CSSParserContext<Backend>>,
         nesting: CSSNestingType,
-        parent: Option<Rc<StyleRule<Backend>>>,
+        parent: Option<Rc<StyleRule>>,
         semicolon_aborts_nested_selector: bool,
-        sheet: Option<&mut Rc<StyleSheetContents<Backend>>>,
+        sheet: Option<&mut Rc<StyleSheetContents>>,
         observer: Option<&mut SourceObserver>,
         arena: &mut Vec<CSSSelector>,
         has_visited_pseudo: &mut bool,
@@ -2746,7 +2676,7 @@ impl CSSParserImpl<'_> {
     }
     pub fn LazyParsingStateHandle(
         state: &Unavailable,
-    ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::CSSLazyParsingState>
+    ) -> Rc<crate::production_style_sheet::Unavailable>
     {
         unavailable("CSSParserImpl::LazyParsingStateHandle")
     }
@@ -2793,37 +2723,37 @@ impl CSSParserImpl<'_> {
         name: AtomicString,
         properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>,
     ) -> Rc<
-        <Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleCounterStyle,
+        crate::production_style_sheet::Unavailable,
     > {
         unavailable("CSSParserImpl::NewCounterStyleRule")
     }
     pub fn NewFontPaletteValuesRule(name: AtomicString, properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>)
-    -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleFontPaletteValues>{
+    -> Rc<crate::production_style_sheet::Unavailable>{
         unavailable("CSSParserImpl::NewFontPaletteValuesRule")
     }
     pub fn NewPositionTryRule(
         name: AtomicString,
         properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>,
     ) -> Rc<
-        <Backend as crate::style_rule::StyleRuleDependencies>::StyleRulePositionTry,
+        crate::production_style_sheet::Unavailable,
     > {
         unavailable("CSSParserImpl::NewPositionTryRule")
     }
     pub fn NewLocationRule(
         name: AtomicString,
         properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>,
-    ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleLocation>
+    ) -> Rc<crate::production_style_sheet::Unavailable>
     {
         unavailable("CSSParserImpl::NewLocationRule")
     }
     pub fn NewViewTransitionRule(properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>)
-    -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleRuleViewTransition>{
+    -> Rc<crate::production_style_sheet::Unavailable>{
         unavailable("CSSParserImpl::NewViewTransitionRule")
     }
     pub fn ParseNavigationQuery<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> Option<
-        Rc<<Backend as crate::style_rule::StyleRuleDependencies>::NavigationQuery>,
+        Rc<crate::production_style_sheet::Unavailable>,
     > {
         unavailable("CSSParserImpl::ParseNavigationQuery")
     }
@@ -2831,7 +2761,7 @@ impl CSSParserImpl<'_> {
         stream: &mut CSSParserTokenStream<'_, T>,
         context: &CSSParserContext<Backend>,
     ) -> Option<
-        Rc<<Backend as crate::style_rule::StyleRuleDependencies>::ContainerQuerySet>,
+        Rc<crate::production_style_sheet::ContainerSet>,
     > {
         crate::parser::container_query_parser::ContainerQueryParser::new(
             context,
@@ -2842,20 +2772,20 @@ impl CSSParserImpl<'_> {
         parser: &mut CSSParserImpl<'_>,
         stream: &mut CSSParserTokenStream<'_, T>,
         nesting: CSSNestingType,
-        parent: Option<Rc<StyleRule<Backend>>>,
-    ) -> Option<Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleScope>>
+        parent: Option<Rc<StyleRule>>,
+    ) -> Option<Rc<crate::style_scope::StyleScope>>
     {
         crate::style_scope::StyleScope::Consume(parser, stream, nesting, parent)
     }
     pub fn CreateImplicitStyleScope(
-    ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::StyleScope> {
+    ) -> Rc<crate::style_scope::StyleScope> {
         crate::style_scope::StyleScope::CreateImplicit()
     }
     pub fn ScopeRuleForNesting(
         scope: &mut Rc<
-            <Backend as crate::style_rule::StyleRuleDependencies>::StyleScope,
+            crate::style_scope::StyleScope,
         >,
-    ) -> Option<Rc<StyleRule<Backend>>> {
+    ) -> Option<Rc<StyleRule>> {
         scope.RuleForNesting()
     }
     pub fn ConsumeSyntaxDefinition<T: TokenStreamTokenizer>(
@@ -2907,7 +2837,7 @@ impl CSSParserImpl<'_> {
         syntax: ParserSyntax,
         default_value: Option<Rc<ParserVariableData>>,
         context: &CSSParserContext<Backend>,
-    ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::CSSPrivateVariable>
+    ) -> Rc<crate::production_style_sheet::Unavailable>
     {
         unavailable("CSSParserImpl::NewPrivateVariable")
     }
@@ -3023,570 +2953,6 @@ impl CSSParserContextPlatform for Backend {
                 .UseCounter()
                 .CountDeprecation(feature.CounterFeature());
         }
-    }
-}
-
-impl StyleRuleDependencies for Backend {
-    type CSSPropertyValueSet = CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>;
-    type CSSLazyParsingState = Unavailable;
-    type MixinParameterBindings = ProductionMixinParameterBindings;
-    type StyleScope = crate::style_scope::StyleScope;
-    type MediaQuerySet = QuerySet;
-    type ContainerQuerySet = ContainerSet;
-    type ContainerQuery =
-        crate::container_query::ContainerQuery<values::Value, values::CSSUnparsedDeclarationValue>;
-    type ConditionalExpNode = ContainerCondition;
-    type NavigationQuery = Unavailable;
-    type CSSSyntaxDefinition = crate::css_syntax_definition::CSSSyntaxDefinition;
-    type CSSVariableData = CSSVariableData;
-    type CSSPrivateVariable = Unavailable;
-    type ExecutionContext = Unavailable;
-    type StyleRuleImport = StyleRuleImport;
-    type StyleRuleFontPaletteValues = Unavailable;
-    type StyleRuleFontFeatureValues =
-        crate::style_rule_font_feature_values::StyleRuleFontFeatureValues;
-    type StyleRuleFontFeature = crate::style_rule_font_feature_values::StyleRuleFontFeature;
-    type StyleRuleKeyframes = ConcreteKeyframes;
-    type StyleRuleKeyframe = StyleRuleKeyframe;
-    type StyleRuleNestedDeclarations =
-        crate::style_rule_nested_declarations::StyleRuleNestedDeclarations<Backend>;
-    type StyleRuleFunctionDeclarations =
-        crate::style_rule_function_declarations::StyleRuleFunctionDeclarations<
-            ProductionCSSValueDispatch,
-        >;
-    type StyleRuleNamespace = crate::style_rule_namespace::StyleRuleNamespace;
-    type StyleRuleCounterStyle = Unavailable;
-    type StyleRuleViewTransition = Unavailable;
-    type StyleRulePositionTry = Unavailable;
-    type StyleRuleLocation = Unavailable;
-    fn ParseDeclarationListForLazyStyle(
-        state: &Self::CSSLazyParsingState,
-        offset: usize,
-    ) -> Rc<Self::CSSPropertyValueSet> {
-        unavailable("StyleRuleDependencies::ParseDeclarationListForLazyStyle")
-    }
-    fn ParseCustomPropertyName(text: &String) -> String {
-        crate::parser::css_parser_impl::ParseCustomPropertyName(StringView::from(text))
-    }
-    fn ConsumeSupportsCondition(context: &Self::ExecutionContext, text: &String) -> bool {
-        unavailable("StyleRuleDependencies::ConsumeSupportsCondition")
-    }
-    fn ContainerQuerySetToString(set: &Self::ContainerQuerySet) -> String {
-        set.ToString()
-    }
-    fn ParseContainerQuerySet(
-        context: &Self::ExecutionContext,
-        text: &String,
-    ) -> Option<Rc<Self::ContainerQuerySet>> {
-        match *context {}
-    }
-    fn SingleContainerQuery(set: &Self::ContainerQuerySet) -> Option<&Self::ContainerQuery> {
-        set.SingleQuery()
-    }
-    fn ParseContainerCondition(
-        context: &Self::ExecutionContext,
-        text: &String,
-    ) -> Option<Rc<Self::ConditionalExpNode>> {
-        match *context {}
-    }
-    fn SerializeContainerCondition(node: &Self::ConditionalExpNode) -> String {
-        node.Serialize()
-    }
-    fn ContainerQuerySelectorName(query: &Self::ContainerQuery) -> AtomicString {
-        query.SelectorName()
-    }
-    fn NewContainerQuery(
-        name: AtomicString,
-        node: Rc<Self::ConditionalExpNode>,
-    ) -> Rc<Self::ContainerQuery> {
-        Rc::new(crate::container_query::ContainerQuery::new(
-            name,
-            Some(node),
-        ))
-    }
-    fn NewContainerQuerySet(queries: Vec<Rc<Self::ContainerQuery>>) -> Rc<Self::ContainerQuerySet> {
-        Rc::new(ContainerSet::new(queries))
-    }
-    fn ParseNavigationQuery(text: &String) -> Option<Rc<Self::NavigationQuery>> {
-        unavailable("StyleRuleDependencies::ParseNavigationQuery")
-    }
-    fn CopyPrivateVariable(variable: &Self::CSSPrivateVariable) -> Rc<Self::CSSPrivateVariable> {
-        unavailable("StyleRuleDependencies::CopyPrivateVariable")
-    }
-}
-
-impl StyleSheetContentsBackend for Backend {
-    type Platform = Backend;
-    type CSSStyleSheet = Unavailable;
-    type Node = Unavailable;
-    type TreeScope = Unavailable;
-    type Resource = Unavailable;
-    type RuleSetDiff = ProductionRuleSetDiff;
-    fn ImportMediaQueries(rule: &Self::StyleRuleImport) -> Option<Rc<Self::MediaQuerySet>> {
-        Some(rule.MediaQueries())
-    }
-    fn ImportStyleSheet(rule: &Self::StyleRuleImport) -> Option<Rc<StyleSheetContents<Self>>> {
-        rule.GetStyleSheet()
-    }
-    fn ImportParentStyleSheet(
-        rule: &Self::StyleRuleImport,
-    ) -> Option<Rc<StyleSheetContents<Self>>> {
-        rule.ParentStyleSheet()
-    }
-    fn SetImportParentStyleSheet(
-        rule: &Self::StyleRuleImport,
-        parent: &Rc<StyleSheetContents<Self>>,
-    ) {
-        rule.SetParentStyleSheet(parent);
-    }
-    fn ClearImportParentStyleSheet(rule: &Self::StyleRuleImport) {
-        rule.ClearParentStyleSheet();
-    }
-    fn RequestImportStyleSheet(rule: &Self::StyleRuleImport) {
-        rule.RequestStyleSheet();
-    }
-    fn ImportIsLoading(rule: &Self::StyleRuleImport) -> bool {
-        false
-    }
-    fn ImportIsSupported(rule: &Self::StyleRuleImport) -> bool {
-        rule.IsSupported()
-    }
-    fn NamespacePrefix(rule: &Self::StyleRuleNamespace) -> AtomicString {
-        rule.Prefix()
-    }
-    fn NamespaceURI(rule: &Self::StyleRuleNamespace) -> AtomicString {
-        rule.Uri()
-    }
-    fn MediaQueriesForRule(rule: &StyleRuleMedia<Self>) -> Option<Rc<Self::MediaQuerySet>> {
-        rule.MediaQueries().map(|query| Rc::new(query.clone()))
-    }
-    fn CounterStyleHasFailedOrCanceledSubresources(rule: &Self::StyleRuleCounterStyle) -> bool {
-        unavailable("StyleSheetContentsBackend::CounterStyleHasFailedOrCanceledSubresources")
-    }
-    fn OwnerDocument(client: &Self::CSSStyleSheet) -> Option<Rc<Self::Document>> {
-        unavailable("StyleSheetContentsBackend::OwnerDocument")
-    }
-    fn OwnerNode(client: &Self::CSSStyleSheet) -> Option<Rc<Self::Node>> {
-        unavailable("StyleSheetContentsBackend::OwnerNode")
-    }
-    fn IsConstructed(client: &Self::CSSStyleSheet) -> bool {
-        unavailable("StyleSheetContentsBackend::IsConstructed")
-    }
-    fn ClientLoadCompleted(client: &Self::CSSStyleSheet) -> bool {
-        unavailable("StyleSheetContentsBackend::ClientLoadCompleted")
-    }
-    fn SheetLoaded(client: &Self::CSSStyleSheet) -> bool {
-        unavailable("StyleSheetContentsBackend::SheetLoaded")
-    }
-    fn SetClientToPendingState(client: &Self::CSSStyleSheet) {
-        unavailable("StyleSheetContentsBackend::SetClientToPendingState")
-    }
-    fn IsAdoptedByTreeScope(client: &Self::CSSStyleSheet, scope: &Self::TreeScope) -> bool {
-        unavailable("StyleSheetContentsBackend::IsAdoptedByTreeScope")
-    }
-    fn NodeTreeScope(node: &Self::Node) -> &Self::TreeScope {
-        unavailable("StyleSheetContentsBackend::NodeTreeScope")
-    }
-    fn NodeIsConnected(node: &Self::Node) -> bool {
-        unavailable("StyleSheetContentsBackend::NodeIsConnected")
-    }
-    fn NodeDocument(node: &Self::Node) -> Rc<Self::Document> {
-        unavailable("StyleSheetContentsBackend::NodeDocument")
-    }
-    fn NotifyLoadedSheetAndAllCriticalSubresources(node: &Self::Node, error_occurred: bool) {
-        unavailable("StyleSheetContentsBackend::NotifyLoadedSheetAndAllCriticalSubresources")
-    }
-    fn SetNeedsActiveStyleUpdate(document: &Self::Document, scope: &Self::TreeScope) {
-        unavailable("StyleSheetContentsBackend::SetNeedsActiveStyleUpdate")
-    }
-    fn RemoveFontFaceRule(document: &Self::Document, rule: &StyleRuleFontFace<Self>) {
-        unavailable("StyleSheetContentsBackend::RemoveFontFaceRule")
-    }
-    fn ParserDocument(document: &Rc<Self::Document>) -> DocumentHandle<Self::Platform> {
-        unavailable("StyleSheetContentsBackend::ParserDocument")
-    }
-    fn ResourceErrorOccurred(resource: &Self::Resource) -> bool {
-        unavailable("StyleSheetContentsBackend::ResourceErrorOccurred")
-    }
-    fn MediaEvaluatorDocument(medium: &Self::MediaQueryEvaluator) -> Option<&Self::Document> {
-        None
-    }
-    fn AddRulesFromSheet(
-        rule_set: &mut RuleSet<Self>,
-        sheet: &StyleSheetContents<Self>,
-        medium: &Self::MediaQueryEvaluator,
-        mixins: &MixinMap<Self>,
-    ) {
-        rule_set.AddRulesFromSheet(sheet, medium, mixins, None, None)
-    }
-    fn CompactRulesIfNeeded(rule_set: &mut RuleSet<Self>) {
-        rule_set.CompactRulesIfNeeded()
-    }
-    fn NewRuleSetDiff(old: RuleSetHandle<Self>) -> Self::RuleSetDiff {
-        ProductionRuleSetDiff {
-            old,
-            changed_rules: Vec::new(),
-            new_rules: None,
-            cleared: false,
-            unrepresentable: false,
-        }
-    }
-    fn AddRuleDiff(diff: &mut Self::RuleSetDiff, rule: Rc<StyleRuleBase<Self>>) {
-        diff.changed_rules.push(rule)
-    }
-    fn MarkDiffUnrepresentable(diff: &mut Self::RuleSetDiff) {
-        diff.unrepresentable = true
-    }
-    fn NewRuleSetCleared(diff: &mut Self::RuleSetDiff) {
-        diff.cleared = true
-    }
-    fn NewRuleSetCreated(diff: &mut Self::RuleSetDiff, rules: RuleSetHandle<Self>) {
-        diff.new_rules = Some(rules)
-    }
-}
-
-impl RuleSetIngestionBackend for Backend {
-    fn CloneRule(
-        rule: &StyleRuleBase<Self>,
-        parent: Option<Rc<StyleRule<Self>>>,
-        bindings: Option<Rc<Self::MixinParameterBindings>>,
-    ) -> Rc<StyleRuleBase<Self>> {
-        fn clone_child(
-            child: &StyleRuleBase<Backend>,
-            parent: Option<Rc<StyleRule<Backend>>>,
-            bindings: Option<Rc<ProductionMixinParameterBindings>>,
-        ) -> Rc<StyleRuleBase<Backend>> {
-            let clone_children = |children: &[Rc<StyleRuleBase<Backend>>]| {
-                children
-                    .iter()
-                    .map(|child| clone_child(child, parent.clone(), bindings.clone()))
-                    .collect::<Vec<_>>()
-            };
-            match child {
-                StyleRuleBase::Style(style) => {
-                    let parent_for_selector = parent
-                        .clone()
-                        .map(|parent| parent as Rc<dyn crate::css_selector::CSSSelectorParentRule>);
-                    let selectors = style.Selectors().Copy().Renest(parent_for_selector);
-                    let cloned = Rc::new(StyleRule::Create(
-                        selectors.as_ref().clone(),
-                        style.Properties().ImmutableCopyIfNeeded(),
-                        bindings.clone(),
-                    ));
-                    if let Some(children) = style.ChildRules() {
-                        for child in children.iter() {
-                            cloned.AddChildRule(clone_child(
-                                child,
-                                Some(cloned.clone()),
-                                bindings.clone(),
-                            ));
-                        }
-                    }
-                    Rc::new(StyleRuleBase::Style(cloned))
-                }
-                StyleRuleBase::NestedDeclarations(nested) => {
-                    let inner = nested.InnerStyleRule();
-                    let parent_for_selector = parent
-                        .map(|parent| parent as Rc<dyn crate::css_selector::CSSSelectorParentRule>);
-                    let selectors = inner.Selectors().Copy().Renest(parent_for_selector);
-                    let cloned = StyleRule::Create(
-                        selectors.as_ref().clone(),
-                        inner.Properties().ImmutableCopyIfNeeded(),
-                        bindings,
-                    );
-                    Rc::new(StyleRuleBase::NestedDeclarations(Rc::new(
-                        crate::style_rule_nested_declarations::StyleRuleNestedDeclarations::new(
-                            nested.NestingType(),
-                            cloned,
-                        ),
-                    )))
-                }
-                StyleRuleBase::Result(group) => Rc::new(StyleRuleBase::Result(
-                    crate::style_rule::StyleRuleResult::CopyWithRules(
-                        group,
-                        clone_children(group.ChildRules()),
-                    ),
-                )),
-                StyleRuleBase::ApplyMixin(group) => Rc::new(StyleRuleBase::ApplyMixin(
-                    crate::style_rule::StyleRuleApplyMixin::CopyWithRules(
-                        group,
-                        clone_children(group.ChildRules()),
-                    ),
-                )),
-                StyleRuleBase::Contents(group) => Rc::new(StyleRuleBase::Contents(
-                    crate::style_rule::StyleRuleContentsStatement::CopyWithRules(
-                        group,
-                        clone_children(group.ChildRules()),
-                    ),
-                )),
-                StyleRuleBase::Media(group) => Rc::new(StyleRuleBase::Media(
-                    crate::style_rule::StyleRuleMedia::CopyWithRules(
-                        group,
-                        clone_children(group.ChildRules()),
-                    ),
-                )),
-                StyleRuleBase::Supports(group) => Rc::new(StyleRuleBase::Supports(
-                    crate::style_rule::StyleRuleSupports::CopyWithRules(
-                        group,
-                        clone_children(group.ChildRules()),
-                    ),
-                )),
-                StyleRuleBase::Container(group) => Rc::new(StyleRuleBase::Container(
-                    crate::style_rule::StyleRuleContainer::CopyWithRules(
-                        group,
-                        clone_children(group.ChildRules()),
-                    ),
-                )),
-                _ => panic!("unsupported rule inside @mixin expansion"),
-            }
-        }
-
-        // cpp: style_rule.cc:604-624,642-821. RuleSet invokes this only for
-        // @apply/@contents/@result group clones; their children must be
-        // re-nested and carry the exact binding owner into MatchResult.
-        match rule {
-            StyleRuleBase::ApplyMixin(rule) => Rc::new(StyleRuleBase::ApplyMixin(
-                crate::style_rule::StyleRuleApplyMixin::CopyWithRules(
-                    rule,
-                    rule.ChildRules()
-                        .iter()
-                        .map(|child| clone_child(child, parent.clone(), bindings.clone()))
-                        .collect(),
-                ),
-            )),
-            StyleRuleBase::Contents(rule) => Rc::new(StyleRuleBase::Contents(
-                crate::style_rule::StyleRuleContentsStatement::CopyWithRules(
-                    rule,
-                    rule.ChildRules()
-                        .iter()
-                        .map(|child| clone_child(child, parent.clone(), bindings.clone()))
-                        .collect(),
-                ),
-            )),
-            StyleRuleBase::Result(rule) => Rc::new(StyleRuleBase::Result(
-                crate::style_rule::StyleRuleResult::CopyWithRules(
-                    rule,
-                    rule.ChildRules()
-                        .iter()
-                        .map(|child| clone_child(child, parent.clone(), bindings.clone()))
-                        .collect(),
-                ),
-            )),
-            _ => unreachable!("RuleSet only clones @apply/@contents/@result during ingestion"),
-        }
-    }
-    fn MediaRuleQueries(rule: &StyleRuleMedia<Self>) -> Option<Rc<Self::MediaQuerySet>> {
-        rule.MediaQueries().map(|queries| Rc::new(queries.clone()))
-    }
-    fn ContainerRuleQueries(
-        rule: &crate::style_rule::StyleRuleContainer<Self>,
-    ) -> Rc<Self::ContainerQuerySet> {
-        Rc::new(rule.GetContainerQuerySet().clone())
-    }
-    fn ScopeRuleScope(rule: &crate::style_rule::StyleRuleScope<Self>) -> Rc<Self::StyleScope> {
-        rule.StyleScopeHandle()
-    }
-    fn CopyContainerQueriesWithParent(
-        queries: &Self::ContainerQuerySet,
-        parent: Rc<Self::ContainerQuerySet>,
-    ) -> Rc<Self::ContainerQuerySet> {
-        queries.CopyWithParent(Some(parent))
-    }
-    fn CopyStyleScopeWithParent(
-        scope: &Self::StyleScope,
-        parent: Rc<Self::StyleScope>,
-    ) -> Rc<Self::StyleScope> {
-        scope.CopyWithParent(Some(parent))
-    }
-    fn NestedDeclarationsInnerStyleRule(
-        rule: &Self::StyleRuleNestedDeclarations,
-    ) -> Rc<StyleRule<Self>> {
-        // Chromium's StyleRuleNestedDeclarations::InnerStyleRule returns its
-        // retained member, not a copy. Routing, invalidation and RuleSet diff
-        // filters all compare this identity with the stylesheet's owner.
-        rule.InnerStyleRule().clone()
-    }
-    fn FunctionDeclarationValues(
-        rule: &Self::StyleRuleFunctionDeclarations,
-    ) -> Vec<(String, Rc<Self::CSSVariableData>)> {
-        let properties = rule.Properties();
-        let collect = |values: &[CSSPropertyValue<ProductionCSSValueDispatch>]| {
-            values
-                .iter()
-                .filter_map(|property| {
-                    if property.PropertyID() != CSSPropertyID::kVariable {
-                        return None;
-                    }
-                    let CSSValuePayload::kUnparsedDeclarationClass(value) =
-                        property.Value().Payload()
-                    else {
-                        return None;
-                    };
-                    Some((
-                        String::from_utf16(
-                            property
-                                .CustomPropertyName()
-                                .utf16_units()
-                                .unwrap_or_default(),
-                        ),
-                        value.data.clone(),
-                    ))
-                })
-                .collect()
-        };
-        match properties.as_ref() {
-            CSSPropertyValueSetRuleHandle::Immutable(set) => collect(set.Properties()),
-            CSSPropertyValueSetRuleHandle::Mutable(set) => collect(set.borrow().Properties()),
-        }
-    }
-    fn NewMixinParameterBindings(
-        bindings: HashMap<String, RuleSetMixinBinding<Self>>,
-        locals: RuleSetMixinLocals<Self>,
-        conditional_locals: RuleSetConditionalLocals<Self>,
-        parent: Option<Rc<Self::MixinParameterBindings>>,
-    ) -> Rc<Self::MixinParameterBindings> {
-        Rc::new(ProductionMixinParameterBindings {
-            bindings,
-            locals,
-            conditional_locals,
-            parent,
-        })
-    }
-    fn IngestionDocument(_medium: &Self::MediaQueryEvaluator) -> Option<&Self::Document> {
-        None
-    }
-    fn CreateRouteIfNeeded(rule: &Self::StyleRuleLocation, _document: Option<&Self::Document>) {
-        match *rule {}
-    }
-    fn EvaluateNavigationQuery(
-        query: &Self::NavigationQuery,
-        _document: Option<&Self::Document>,
-    ) -> bool {
-        match *query {}
-    }
-    fn IngestionImportIsSupported(rule: &Self::StyleRuleImport) -> bool {
-        rule.IsSupported()
-    }
-    fn IngestionImportMediaQueries(
-        rule: &Self::StyleRuleImport,
-    ) -> Option<Rc<Self::MediaQuerySet>> {
-        Some(rule.MediaQueries())
-    }
-    fn ImportIsLayered(rule: &Self::StyleRuleImport) -> bool {
-        !rule.GetLayerName().is_empty()
-    }
-    fn ImportLayerName(rule: &Self::StyleRuleImport) -> &[AtomicString] {
-        rule.GetLayerName()
-    }
-    fn ImportScope(rule: &Self::StyleRuleImport) -> Option<Rc<Self::StyleScope>> {
-        rule.GetScope()
-    }
-    fn IngestionImportStyleSheet(
-        rule: &Self::StyleRuleImport,
-    ) -> Option<Rc<dyn RuleSetSheetView<Self>>> {
-        rule.GetStyleSheet()
-            .map(|sheet| sheet as Rc<dyn RuleSetSheetView<Self>>)
-    }
-    fn CopyNavigationState(_state: &Self::NavigationState) -> Rc<Self::NavigationState> {
-        Rc::new(())
-    }
-    fn BeginStyleSheetContents(_sheet: &dyn RuleSetSheetView<Self>) {}
-    fn EndStyleSheetContents() {}
-}
-
-impl RuleSetBackend for Backend {
-    type BucketTable = ProductionRuleBucketTable;
-    type RuleFeatureSet = ProductionRuleFeatureSet;
-    type MediaQueryEvaluator = ProductionMediaQueryEvaluator;
-    type NavigationState = ();
-    type Document = ();
-    type SubstringSetMatcher = ProductionSubstringSetMatcher;
-    fn CueShadowPseudoId() -> AtomicString {
-        AtomicString::from_str("-internal-media-track-cue")
-    }
-    fn StringForUAShadowPseudoId(pseudo_id: PseudoId) -> AtomicString {
-        match pseudo_id {
-            PseudoId::kPseudoIdPlaceholder => AtomicString::from_str("-webkit-input-placeholder"),
-            // Unknown UA-shadow pseudo ids remain in the universal bucket.
-            // This is conservative: it can cost a selector check but cannot
-            // drop a rule.
-            _ => AtomicString::default(),
-        }
-    }
-    fn BeginSelector(_rule: &Rc<StyleRule<Self>>, _selector_index: u32) {}
-    fn EndSelector() {}
-    fn CollectFeaturesFromSelector(
-        features: &mut Self::RuleFeatureSet,
-        selector: CSSSelectorComplex<'_>,
-        scope: Option<&Self::StyleScope>,
-    ) -> SelectorPreMatch {
-        // Chromium RuleInvalidationDataVisitor::CollectMetadataFromSelector,
-        // rule_invalidation_data_visitor.cc:403-418. Preserve the compiled
-        // selector metadata through this production RuleSet backend.
-        fn uses_window_inactive(selector: CSSSelectorComplex<'_>) -> bool {
-            selector.SimpleSelectors().any(|simple| {
-                simple.GetPseudoType() == PseudoType::kPseudoWindowInactive
-                    || simple
-                        .SelectorListOrParent()
-                        .is_some_and(|list| list.ComplexSelectors().any(uses_window_inactive))
-            })
-        }
-        features.uses_window_inactive_selector |= uses_window_inactive(selector);
-        collect_user_action_features(features, selector, scope);
-        collect_attribute_features(features, selector, scope);
-        SelectorPreMatch::kMayMatch
-    }
-    fn NewFeatures() -> Self::RuleFeatureSet {
-        ProductionRuleFeatureSet::default()
-    }
-    fn MutableMediaQueryResultFlags(
-        features: &mut Self::RuleFeatureSet,
-    ) -> &mut MediaQueryResultFlags {
-        &mut features.media_query_result_flags
-    }
-    fn EvalMedia(
-        evaluator: &Self::MediaQueryEvaluator,
-        queries: &Self::MediaQuerySet,
-        flags: &mut MediaQueryResultFlags,
-    ) -> bool {
-        evaluator.evaluator().EvalSet(queries, Some(flags), None)
-    }
-    fn DidResultsChange(
-        evaluator: &Self::MediaQueryEvaluator,
-        results: &[MediaQuerySetResult],
-    ) -> bool {
-        evaluator
-            .evaluator()
-            .DidResultsChange(results.iter().filter_map(|result| {
-                result
-                    .MediaQueries()
-                    .AsAny()
-                    .downcast_ref::<QuerySet>()
-                    .map(|queries| (queries, result.Result()))
-            }))
-    }
-    fn NavigationStateForDocument(
-        document: Option<&Self::Document>,
-    ) -> Option<&Self::NavigationState> {
-        None
-    }
-    fn NewSubstringSetMatcher() -> Self::SubstringSetMatcher {
-        ProductionSubstringSetMatcher(Vec::new())
-    }
-    fn BuildSubstringSetMatcher(
-        matcher: &mut Self::SubstringSetMatcher,
-        patterns: &[RuleSetSubstringPattern],
-    ) -> bool {
-        matcher.0 = patterns.to_vec();
-        true
-    }
-    fn SubstringAnyMatch(matcher: &Self::SubstringSetMatcher, value: &[u8]) -> bool {
-        matcher.0.iter().any(|pattern| {
-            !pattern.pattern.is_empty()
-                && value
-                    .windows(pattern.pattern.len())
-                    .any(|candidate| candidate == pattern.pattern.as_bytes())
-        })
     }
 }
 
@@ -3854,7 +3220,7 @@ mod tests {
         let seed = parse("");
         let context = seed.contents.ParserContext().clone();
         let mut contents =
-            StyleSheetContents::<Backend>::new(context.clone(), String::default(), None);
+            StyleSheetContents::new(context.clone(), String::default(), None);
         let text = String::from(
             "@font-feature-values Face { @stylistic {a:1} @styleset {a:2} \
              @character-variant {a:3} @swash {a:4} @ornaments {a:5} @annotation {a:6} }",
@@ -3921,7 +3287,7 @@ mod tests {
             " color : red ; width: 12px; --x:var(--y, 2px); "
         );
         assert_eq!(
-            StyleRulePropertySet::GetPropertyCSSValue(
+            CSSPropertyValueSetRuleHandle::GetPropertyCSSValue(
                 sheet.rules[0].rule.Properties().as_ref(),
                 CSSPropertyID::kWidth
             )
@@ -4010,21 +3376,21 @@ mod tests {
         );
         assert_eq!(sheet.rules.len(), 1);
         let properties = sheet.rules[0].rule.Properties();
-        assert!(StyleRulePropertySet::GetPropertyCSSValue(
+        assert!(CSSPropertyValueSetRuleHandle::GetPropertyCSSValue(
             properties.as_ref(),
             CSSPropertyID::kWidth
         )
         .unwrap()
         .IsUnparsedDeclaration());
         assert_eq!(
-            StyleRulePropertySet::GetPropertyCSSValue(properties.as_ref(), CSSPropertyID::kColor)
+            CSSPropertyValueSetRuleHandle::GetPropertyCSSValue(properties.as_ref(), CSSPropertyID::kColor)
                 .unwrap()
                 .CssText()
                 .Utf8(),
             "red"
         );
         assert_eq!(
-            StyleRulePropertySet::GetPropertyCSSValue(properties.as_ref(), CSSPropertyID::kHeight)
+            CSSPropertyValueSetRuleHandle::GetPropertyCSSValue(properties.as_ref(), CSSPropertyID::kHeight)
                 .unwrap()
                 .CssText()
                 .Utf8(),
@@ -4055,7 +3421,7 @@ mod tests {
         properties: &CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>,
         id: CSSPropertyID,
     ) -> Option<Rc<values::Value>> {
-        StyleRulePropertySet::GetPropertyCSSValue(properties, id)
+        CSSPropertyValueSetRuleHandle::GetPropertyCSSValue(properties, id)
     }
     #[test]
     fn font_face_descriptors_are_typed_and_keep_exact_body_source() {
@@ -4371,11 +3737,11 @@ mod tests {
             .is_none());
 
         let nested = &sheet.nested_declarations[0].rule;
-        let retained = Backend::NestedDeclarationsInnerStyleRule(nested);
+        let retained = nested.InnerStyleRule().clone();
         assert!(Rc::ptr_eq(&retained, nested.InnerStyleRule()));
         assert!(Rc::ptr_eq(
             &retained,
-            &Backend::NestedDeclarationsInnerStyleRule(nested)
+            &nested.InnerStyleRule().clone()
         ));
         assert_eq!(
             sheet.ProjectedRuleIndexForRetainedStyleRule(&retained),
@@ -4687,7 +4053,7 @@ mod tests {
                 _ => None,
             })
             .expect("function declaration block");
-        let locals = <Backend as RuleSetIngestionBackend>::FunctionDeclarationValues(&declarations);
+        let locals = crate::rule_set::FunctionDeclarationValues(&declarations);
         assert!(locals.iter().any(|(name, value)| {
             name.Utf8() == "--local" && value.original_text.Utf8() == "7px"
         }));
