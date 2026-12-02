@@ -155,12 +155,7 @@ pub fn CreateSVGImageDecoderWithConstraints(
     registry: &LayoutRegistry,
     constraints: &ConstraintSpace,
 ) -> document_image::SVGImageDecoder {
-    let user_agent = style::user_agent_style_sheets::UserAgentStyleSheets::new();
-    document_image::SVGImageDecoder::new_with_constraints(
-        registry,
-        constraints,
-        user_agent.Sheets(),
-    )
+    document_image::SVGImageDecoder::new_with_constraints(registry, constraints)
 }
 
 /// Browser-process platform-font backend service. Chromium's
