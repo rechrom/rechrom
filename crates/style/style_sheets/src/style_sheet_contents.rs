@@ -36,7 +36,7 @@ use crate::style_rule::{
 use style_parser::css_parser_context::{
     CSSParserContext, CSSParserContextPlatform, DocumentHandle, SingleOwnerDocument,
 };
-use style_parser::css_selector_parser::CSSSelectorNamespaceContext;
+use style_parser::css_selector_parser::StyleSheetNamespaces;
 
 // platform/loader/fetch/render_blocking_behavior.h:12-19
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,8 +213,8 @@ pub struct StyleSheetContents<B: StyleSheetContentsBackend> {
     import_rules: RefCell<Vec<Rc<StyleRuleBase<B>>>>,
     namespace_rules: RefCell<Vec<Rc<StyleRuleBase<B>>>>,
     child_rules: RefCell<Vec<Rc<StyleRuleBase<B>>>>,
-    namespaces: RefCell<HashMap<AtomicString, AtomicString>>,
-    default_namespace: RefCell<AtomicString>,
+    // cpp: style_sheet_contents.h namespaces_, default_namespace_.
+    namespaces: StyleSheetNamespaces,
     referenced_from_resource: RefCell<Option<Weak<B::Resource>>>,
     has_syntactically_valid_css_header: Cell<bool>,
     did_load_error_occur: Cell<bool>,
@@ -233,14 +233,6 @@ pub struct StyleSheetContents<B: StyleSheetContentsBackend> {
     rule_set_diff: RefCell<Option<B::RuleSetDiff>>,
     source_map_url: RefCell<String>,
     render_blocking_behavior: Cell<RenderBlockingBehavior>,
-}
-impl<B: StyleSheetContentsBackend> CSSSelectorNamespaceContext for StyleSheetContents<B> {
-    fn DefaultNamespace(&self) -> AtomicString {
-        StyleSheetContents::DefaultNamespace(self)
-    }
-    fn NamespaceURIFromPrefix(&self, prefix: &AtomicString) -> AtomicString {
-        StyleSheetContents::NamespaceURIFromPrefix(self, prefix)
-    }
 }
 impl<B: StyleSheetContentsBackend> RuleSetSheetView<B> for StyleSheetContents<B> {
     fn PreImportLayerStatementRules(&self) -> Vec<Rc<StyleRuleBase<B>>> {
@@ -267,8 +259,7 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
             import_rules: RefCell::new(vec![]),
             namespace_rules: RefCell::new(vec![]),
             child_rules: RefCell::new(vec![]),
-            namespaces: RefCell::new(HashMap::new()),
-            default_namespace: RefCell::new(AtomicString::from_str("*")),
+            namespaces: StyleSheetNamespaces::default(),
             referenced_from_resource: RefCell::new(None),
             has_syntactically_valid_css_header: Cell::new(true),
             did_load_error_occur: Cell::new(false),
@@ -294,7 +285,11 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
         &self.parser_context
     }
     pub fn DefaultNamespace(&self) -> AtomicString {
-        self.default_namespace.borrow().clone()
+        self.namespaces.DefaultNamespace()
+    }
+    /// The namespace facts CSSSelectorParser reads through this sheet.
+    pub fn Namespaces(&self) -> &StyleSheetNamespaces {
+        &self.namespaces
     }
     pub fn Charset(&self) -> &<B::Platform as CSSParserContextPlatform>::TextEncoding {
         self.parser_context.Charset()
@@ -592,19 +587,10 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
     }
     // cc:419-433
     pub fn ParserAddNamespace(&self, prefix: AtomicString, uri: AtomicString) {
-        debug_assert!(!uri.IsNull());
-        if prefix.IsNull() {
-            *self.default_namespace.borrow_mut() = uri;
-            return;
-        }
-        self.namespaces.borrow_mut().insert(prefix, uri);
+        self.namespaces.ParserAddNamespace(prefix, uri);
     }
     pub fn NamespaceURIFromPrefix(&self, prefix: &AtomicString) -> AtomicString {
-        self.namespaces
-            .borrow()
-            .get(prefix)
-            .cloned()
-            .unwrap_or_default()
+        self.namespaces.NamespaceURIFromPrefix(prefix)
     }
     // cc:474-491
     pub fn IsLoading(&self) -> bool {

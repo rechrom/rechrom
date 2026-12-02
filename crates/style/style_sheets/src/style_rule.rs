@@ -487,18 +487,14 @@ pub fn ReplaceStyleRuleInVector<R>(
 
 // cpp: style_rule.h:348-359
 pub struct StyleRule<D: StyleRuleDependencies> {
-    selectors_: CSSSelectorList,
+    // Shared with the `&` selectors of nested rules, which store this Rc as
+    // their parent (CSSSelector::ParentRule, css_selector.h parent_rule_).
+    selectors_: Rc<CSSSelectorList>,
     properties_: RefCell<Option<Rc<D::CSSPropertyValueSet>>>,
     lazy_state_: RefCell<Option<Rc<D::CSSLazyParsingState>>>,
     child_rules_: RefCell<Option<Vec<Rc<StyleRuleBase<D>>>>>,
     mixin_parameter_bindings_: Option<Rc<D::MixinParameterBindings>>,
     lazy_offset_: usize,
-}
-
-impl<D: StyleRuleDependencies> crate::css_selector::CSSSelectorParentRule for StyleRule<D> {
-    fn Selectors(&self) -> &crate::css_selector_list::CSSSelectorList {
-        self.Selectors()
-    }
 }
 
 impl<D: StyleRuleDependencies> StyleRule<D> {
@@ -509,7 +505,7 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
         mixin_parameter_bindings: Option<Rc<D::MixinParameterBindings>>,
     ) -> Self {
         Self {
-            selectors_: selectors,
+            selectors_: Rc::new(selectors),
             properties_: RefCell::new(Some(properties)),
             lazy_state_: RefCell::new(None),
             child_rules_: RefCell::new(None),
@@ -523,7 +519,7 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
         lazy_offset: usize,
     ) -> Self {
         Self {
-            selectors_: selectors,
+            selectors_: Rc::new(selectors),
             properties_: RefCell::new(None),
             lazy_state_: RefCell::new(Some(lazy_state)),
             child_rules_: RefCell::new(None),
@@ -534,7 +530,7 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
     // Source intentionally allows incomplete construction until SetProperties.
     pub fn CreateWithoutProperties(selectors: CSSSelectorList) -> Self {
         Self {
-            selectors_: selectors,
+            selectors_: Rc::new(selectors),
             properties_: RefCell::new(None),
             lazy_state_: RefCell::new(None),
             child_rules_: RefCell::new(None),
@@ -545,7 +541,7 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
     // cpp: style_rule.cc:509-517: source does NOT transfer mixin bindings.
     pub fn CreateWithSelectors(selectors: CSSSelectorList, other: Self) -> Self {
         Self {
-            selectors_: selectors,
+            selectors_: Rc::new(selectors),
             properties_: other.properties_,
             lazy_state_: other.lazy_state_,
             child_rules_: other.child_rules_,
@@ -558,8 +554,11 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
         debug_assert!(self.properties_.borrow().is_none());
         *self.properties_.borrow_mut() = Some(properties);
     }
-    // Borrow the actual selector storage for the CSSSelectorParentRule adapter.
     pub fn Selectors(&self) -> &CSSSelectorList {
+        &self.selectors_
+    }
+    /// The selector list a nested rule's `&` selector stores as its parent.
+    pub fn SelectorsHandle(&self) -> &Rc<CSSSelectorList> {
         &self.selectors_
     }
     // cpp: style_rule.h:271-291
@@ -576,7 +575,9 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
         &mut self,
         index: usize,
     ) -> &mut CSSSelector {
-        self.selectors_.MutableSelectorAt(index)
+        Rc::get_mut(&mut self.selectors_)
+            .expect("selectors are not yet shared with nested rules")
+            .MutableSelectorAt(index)
     }
     pub fn SelectorIndex(
         &self,

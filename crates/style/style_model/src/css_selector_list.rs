@@ -27,8 +27,8 @@
 // cpp: third_party/blink/renderer/core/css/css_selector_list.h:71-218
 // cpp: third_party/blink/renderer/core/css/css_selector_list.cc:42-187
 #![allow(non_snake_case)]
-use crate::css_selector::SelectorStringUnits;
-use crate::css_selector::{CSSSelector, CSSSelectorComplex, CSSSelectorParentRule, MatchType};
+use crate::css_selector::EncodeForSelector;
+use crate::css_selector::{CSSSelector, CSSSelectorComplex, MatchType};
 use foundation::String;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -217,7 +217,7 @@ impl CSSSelectorList {
     }
     // cpp: css_selector_list.cc:146-174. Option is the source identity comparison:
     // None means return this; Some means adopt the actual re-nested vector.
-    pub fn RenestChanged(&self, parent: Option<Rc<dyn CSSSelectorParentRule>>) -> Option<Self> {
+    pub fn RenestChanged(&self, parent: Option<Rc<CSSSelectorList>>) -> Option<Self> {
         if !self.IsValid() {
             return None;
         }
@@ -228,7 +228,7 @@ impl CSSSelectorList {
     }
     pub fn RenestSelectors(
         first: Option<CSSSelectorComplex<'_>>,
-        parent: Option<Rc<dyn CSSSelectorParentRule>>,
+        parent: Option<Rc<CSSSelectorList>>,
         result: &mut Vec<CSSSelector>,
     ) -> bool {
         let Some(first) = first else {
@@ -258,7 +258,7 @@ impl CSSSelectorList {
             .map(|s| self.SelectorIndex(&s))?;
         Some(&mut self.selectors_[next])
     }
-    pub fn Renest(self: &Rc<Self>, parent: Option<Rc<dyn CSSSelectorParentRule>>) -> Rc<Self> {
+    pub fn Renest(self: &Rc<Self>, parent: Option<Rc<CSSSelectorList>>) -> Rc<Self> {
         self.RenestChanged(parent)
             .map_or_else(|| self.clone(), Rc::new)
     }
@@ -280,7 +280,7 @@ impl CSSSelectorList {
                 result.extend(", ".encode_utf16());
             }
             is_first = false;
-            result.extend(selector.SelectorText().EncodeForSelector());
+            result.extend(EncodeForSelector(&selector.SelectorText()));
             current = selector.NextComplexSelectorIncludingUnparsedInvalid();
         }
         String::from_utf16(&result)
@@ -290,11 +290,9 @@ impl CSSSelectorList {
             if i != 0 {
                 output.extend(", ".encode_utf16());
             }
-            output.extend(
-                selector
-                    .SelectorTextInternal(expand, scope_id)
-                    .EncodeForSelector(),
-            );
+            output.extend(EncodeForSelector(
+                &selector.SelectorTextInternal(expand, scope_id),
+            ));
         }
     }
 }

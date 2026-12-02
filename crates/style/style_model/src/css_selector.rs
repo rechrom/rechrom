@@ -1674,12 +1674,59 @@ pub trait CSSSelectorParserContext: CSSSelectorRuntime {
     // CSSSelectorParser::ParsePseudoType (includes -webkit-/internal handling).
     fn ParsePseudoType(&self, name: &AtomicString, has_arguments: bool) -> PseudoType;
 }
-pub trait CSSSelectorAttributeContext {
-    fn IsCaseSensitiveAttribute(&self, attribute: &QualifiedName) -> bool;
-}
-pub trait CSSSelectorParentRule {
-    // Returns the actual flattened selector storage of the StyleRule.
-    fn Selectors(&self) -> &CSSSelectorList;
+// cpp: html_document.cc HTMLDocument::IsCaseSensitiveAttribute, called by
+// the attribute CSSSelector constructor (css_selector.cc:102-144). Only the
+// HTML enumerated attribute values fold implicitly; all others keep case.
+pub fn IsCaseSensitiveAttribute(name: &QualifiedName) -> bool {
+    !matches!(
+        name.LocalName().Utf8().as_str(),
+        "accept"
+            | "accept-charset"
+            | "align"
+            | "alink"
+            | "axis"
+            | "bgcolor"
+            | "charset"
+            | "checked"
+            | "clear"
+            | "codetype"
+            | "color"
+            | "compact"
+            | "declare"
+            | "defer"
+            | "dir"
+            | "direction"
+            | "disabled"
+            | "enctype"
+            | "face"
+            | "frame"
+            | "hreflang"
+            | "http-equiv"
+            | "lang"
+            | "language"
+            | "link"
+            | "media"
+            | "method"
+            | "multiple"
+            | "nohref"
+            | "noresize"
+            | "noshade"
+            | "nowrap"
+            | "readonly"
+            | "rel"
+            | "rev"
+            | "rules"
+            | "scope"
+            | "scrolling"
+            | "selected"
+            | "shape"
+            | "target"
+            | "text"
+            | "type"
+            | "valign"
+            | "valuetype"
+            | "vlink"
+    )
 }
 // cpp: navigation_query.h:25-38; navigation_query.cc:60-80.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1798,7 +1845,11 @@ enum DataUnion {
     Value(AtomicString),
     QualifiedName(QualifiedName),
     RareData(Rc<RefCell<RareData>>),
-    ParentRule(Option<Rc<dyn CSSSelectorParentRule>>),
+    // cpp: css_selector.h Member<StyleRule> parent_rule_. StyleRule lives in
+    // style_sheets; every read through it (css_selector.cc:257-344,603-635,
+    // 2247-2259) is the parent rule's selector list, which StyleRule shares
+    // as this Rc. Identity of that list stands for the parent rule identity.
+    ParentRule(Option<Rc<CSSSelectorList>>),
     SelectorList(Option<Rc<CSSSelectorList>>),
 }
 #[derive(Clone)]
@@ -1866,7 +1917,7 @@ impl CSSSelector {
         s
     }
     // cpp: css_selector.h:1072-1089
-    pub fn FromParent(parent: Option<Rc<dyn CSSSelectorParentRule>>, implicit: bool) -> Self {
+    pub fn FromParent(parent: Option<Rc<CSSSelectorList>>, implicit: bool) -> Self {
         let mut s = Self::default();
         s.SetMatch(MatchType::kPseudoClass);
         s.SetPseudoType(PseudoType::kPseudoParent);
@@ -1893,7 +1944,6 @@ impl CSSSelector {
         attribute: QualifiedName,
         sensitivity: AttributeMatchType,
         value: Option<AtomicString>,
-        context: &impl CSSSelectorAttributeContext,
     ) -> Self {
         let mut s = Self::default();
         s.SetMatch(match_type);
@@ -1902,7 +1952,7 @@ impl CSSSelector {
         s.bits_.set(
             24,
             1,
-            (!context.IsCaseSensitiveAttribute(&attribute)
+            (!IsCaseSensitiveAttribute(&attribute)
                 && sensitivity != AttributeMatchType::kCaseSensitiveAlways) as u32,
         );
         if let Some(value) = value {
@@ -1951,7 +2001,7 @@ impl CSSSelector {
             _ => panic!("TagQName on a non-tag selector"),
         }
     }
-    pub fn ParentRule(&self) -> Option<&Rc<dyn CSSSelectorParentRule>> {
+    pub fn ParentRule(&self) -> Option<&Rc<CSSSelectorList>> {
         match &self.data_ {
             DataUnion::ParentRule(p) => p.as_ref(),
             _ => panic!("ParentRule on a non-parent selector"),
@@ -2174,13 +2224,13 @@ impl CSSSelector {
     pub fn SelectorListOrParent(&self) -> Option<SelectorListRef<'_>> {
         if self.IsPseudoParent() {
             self.ParentRule()
-                .map(|p| SelectorListRef::Parent(p.Selectors()))
+                .map(|p| SelectorListRef::Parent(&**p))
         } else {
             self.SelectorList().map(SelectorListRef::Owned)
         }
     }
     // cpp: css_selector.cc:603-635,2215-2224. Unchanged lists/rules retain Rc identity.
-    pub fn Renest(&self, parent: Option<Rc<dyn CSSSelectorParentRule>>) -> Option<Self> {
+    pub fn Renest(&self, parent: Option<Rc<CSSSelectorList>>) -> Option<Self> {
         if self.GetPseudoType() == PseudoType::kPseudoParent {
             let old = self.ParentRule();
             let same = match (old, parent.as_ref()) {
@@ -2234,7 +2284,7 @@ impl CSSSelector {
                 }
                 kPseudoNot | kPseudoIs | kPseudoHas => maximum(),
                 kPseudoParent => self.ParentRule().map_or(0, |p| {
-                    p.Selectors()
+                    p
                         .ComplexSelectors()
                         .filter(|s| s.IsAllowedInParentPseudo())
                         .map(|s| s.Specificity())
@@ -2633,11 +2683,9 @@ impl CSSSelector {
                         if let Some(parent) = self.SelectorListOrParent() {
                             if let Some(first) = parent.First() {
                                 builder.push(b'(' as u16);
-                                builder.extend(
-                                    first
-                                        .SelectorTextExpandingPseudoReferences(scope_id)
-                                        .EncodeForSelector(),
-                                );
+                                builder.extend(EncodeForSelector(
+                                    &first.SelectorTextExpandingPseudoReferences(scope_id),
+                                ));
                                 builder.push(b')' as u16);
                             }
                         }
@@ -2787,20 +2835,16 @@ impl Deref for SelectorListRef<'_> {
     }
 }
 // StringBuilder output remains UTF-16, including unpaired surrogate units.
-pub(crate) trait SelectorStringUnits {
-    fn EncodeForSelector(&self) -> Vec<u16>;
-}
-impl SelectorStringUnits for String {
-    fn EncodeForSelector(&self) -> Vec<u16> {
-        if let Some(units) = self.Span16() {
-            units.to_vec()
-        } else {
-            self.Span8()
-                .unwrap_or_default()
-                .iter()
-                .map(|v| *v as u16)
-                .collect()
-        }
+pub(crate) fn EncodeForSelector(value: &String) -> Vec<u16> {
+    if let Some(units) = value.Span16() {
+        units.to_vec()
+    } else {
+        value
+            .Span8()
+            .unwrap_or_default()
+            .iter()
+            .map(|v| *v as u16)
+            .collect()
     }
 }
 impl CSSSelector {
@@ -3146,17 +3190,6 @@ mod full_selector_tests {
             CSSSelector::NameToPseudoType(&value.ToAsciiLower(), has_arguments, self)
         }
     }
-    impl CSSSelectorAttributeContext for Runtime {
-        fn IsCaseSensitiveAttribute(&self, attribute: &QualifiedName) -> bool {
-            attribute.LocalName() != &atom("type")
-        }
-    }
-    struct Parent(Rc<CSSSelectorList>);
-    impl CSSSelectorParentRule for Parent {
-        fn Selectors(&self) -> &CSSSelectorList {
-            &self.0
-        }
-    }
     #[test]
     fn flat_compound_order_specificity_and_lists_follow_blink() {
         // .c3#ident, span.c2, div.c1 are one complex selector in flat storage.
@@ -3221,16 +3254,11 @@ mod full_selector_tests {
     }
     #[test]
     fn nth_lists_attribute_namespace_and_utf16_serialize_without_projection() {
-        let ctx = Runtime {
-            enabled: true,
-            document: true,
-        };
         let attribute = CSSSelector::FromAttribute(
             MatchType::kAttributeExact,
             QualifiedName::new(atom("*"), atom("type"), atom("*")),
             AttributeMatchType::kCaseInsensitive,
             Some(atom("a\"\nb")),
-            &ctx,
         );
         assert_eq!(
             attribute.SimpleSelectorTextForDebug().as_str(),
@@ -3242,7 +3270,6 @@ mod full_selector_tests {
             QualifiedName::new(atom(""), atom("type"), atom("")),
             AttributeMatchType::kCaseSensitiveAlways,
             None,
-            &ctx,
         );
         assert!(!exact.LegacyCaseInsensitiveMatch());
         assert_eq!(exact.SimpleSelectorTextForDebug().as_str(), "[type]");
@@ -3286,15 +3313,14 @@ mod full_selector_tests {
         let mut before = simple(MatchType::kPseudoElement, "before");
         before.SetPseudoType(PseudoType::kPseudoBefore);
         before.SetLastInComplexSelector(true);
-        let parent: Rc<dyn CSSSelectorParentRule> = Rc::new(Parent(list(vec![
+        let parent: Rc<CSSSelectorList> = list(vec![
             before,
             simple(MatchType::kClass, "parent"),
-        ])));
+        ]);
         let nested = list(vec![CSSSelector::FromParent(Some(parent.clone()), false)]);
         assert_eq!(nested.MaximumSpecificity(), kClassLikeSpecificity);
         assert!(nested.RenestChanged(Some(parent.clone())).is_none());
-        let replacement: Rc<dyn CSSSelectorParentRule> =
-            Rc::new(Parent(list(vec![simple(MatchType::kId, "replacement")])));
+        let replacement: Rc<CSSSelectorList> = list(vec![simple(MatchType::kId, "replacement")]);
         let mut is = pseudo(PseudoType::kPseudoIs, "is");
         is.SetSelectorList(Some(nested.clone()));
         let old = list(vec![is]);

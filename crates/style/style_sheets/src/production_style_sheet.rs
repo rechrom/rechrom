@@ -661,8 +661,9 @@ pub struct SourceObserver {
     pub diagnostics: Vec<Diagnostic>,
     selector_ranges: Vec<std::ops::Range<u32>>,
 }
-impl crate::parser::css_selector_parser::CSSSelectorParserObserver for SourceObserver {
-    fn ObserveSelector(&mut self, start: u32, end: u32) {
+impl SourceObserver {
+    // cpp: CSSParserObserver::ObserveSelector(start, end).
+    pub fn ObserveSelector(&mut self, start: u32, end: u32) {
         self.selector_ranges.push(start..end);
     }
 }
@@ -2233,10 +2234,7 @@ impl crate::parser::css_supports_parser::CSSSupportsParser {
             quirks: parser.GetMode() == CSSParserMode::kHTMLQuirksMode,
         };
         let options = SelectorParserOptions {
-            namespace_context: parser.StyleSheet().map(|sheet| {
-                sheet.as_ref()
-                    as &dyn crate::parser::css_selector_parser::CSSSelectorNamespaceContext
-            }),
+            namespace_context: parser.StyleSheet().map(|sheet| sheet.Namespaces()),
             parent_rule_for_nesting: None,
             features: Default::default(),
             // CSSSupportsParser::SelectorFn uses the same selector grammar as
@@ -2703,12 +2701,9 @@ impl CSSParserImpl<'_> {
         };
         let runtime = SELECTOR_RUNTIME.with(|value| unsafe { value.get().as_ref() });
         let options = SelectorParserOptions {
-            namespace_context: sheet.as_ref().map(|sheet| {
-                sheet.as_ref()
-                    as &dyn crate::parser::css_selector_parser::CSSSelectorNamespaceContext
-            }),
+            namespace_context: sheet.as_ref().map(|sheet| sheet.Namespaces()),
             parent_rule_for_nesting: parent
-                .map(|parent| parent as Rc<dyn crate::css_selector::CSSSelectorParentRule>),
+                .map(|parent| parent.SelectorsHandle().clone()),
             features: Default::default(),
             // cpp: css_parser_impl.cc ConsumeStyleRule passes the parser
             // context through to CSSSelectorParser. UA mode is semantic: it
@@ -2727,9 +2722,7 @@ impl CSSParserImpl<'_> {
             nesting,
             &options,
             semicolon_aborts_nested_selector,
-            observer.map(|observer| {
-                observer as &mut dyn crate::parser::css_selector_parser::CSSSelectorParserObserver
-            }),
+            observer.map(|observer| &mut observer.selector_ranges),
             arena,
             Some(has_visited_pseudo),
         );
@@ -3266,7 +3259,7 @@ impl RuleSetIngestionBackend for Backend {
                 StyleRuleBase::Style(style) => {
                     let parent_for_selector = parent
                         .clone()
-                        .map(|parent| parent as Rc<dyn crate::css_selector::CSSSelectorParentRule>);
+                        .map(|parent| parent.SelectorsHandle().clone());
                     let selectors = style.Selectors().Copy().Renest(parent_for_selector);
                     let cloned = Rc::new(StyleRule::Create(
                         selectors.as_ref().clone(),
@@ -3287,7 +3280,7 @@ impl RuleSetIngestionBackend for Backend {
                 StyleRuleBase::NestedDeclarations(nested) => {
                     let inner = nested.InnerStyleRule();
                     let parent_for_selector = parent
-                        .map(|parent| parent as Rc<dyn crate::css_selector::CSSSelectorParentRule>);
+                        .map(|parent| parent.SelectorsHandle().clone());
                     let selectors = inner.Selectors().Copy().Renest(parent_for_selector);
                     let cloned = StyleRule::Create(
                         selectors.as_ref().clone(),

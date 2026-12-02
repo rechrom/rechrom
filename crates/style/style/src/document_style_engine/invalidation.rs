@@ -281,7 +281,7 @@ impl SelectorDependencies {
         }
         if selector.GetPseudoType() == PseudoType::kPseudoParent {
             if let Some(parent) = selector.ParentRule() {
-                self.AddList(parent.Selectors());
+                self.AddList(parent);
             }
         }
         if let Some(list) = selector.SelectorList() {

@@ -3295,13 +3295,7 @@ mod tests {
     }
     #[test]
     fn compaction_builds_substring_matchers_with_scope_and_slow_path_fallbacks() {
-        use style_model::css_selector::{AttributeMatchType, CSSSelectorAttributeContext};
-        struct Attributes;
-        impl CSSSelectorAttributeContext for Attributes {
-            fn IsCaseSensitiveAttribute(&self, _: &QualifiedName) -> bool {
-                true
-            }
-        }
+        use style_model::css_selector::AttributeMatchType;
         fn attribute(name: &str, value: &str, match_type: MatchType) -> CSSSelector {
             CSSSelector::FromAttribute(
                 match_type,
@@ -3312,14 +3306,13 @@ mod tests {
                 ),
                 AttributeMatchType::kCaseSensitive,
                 (match_type != MatchType::kAttributeSet).then(|| AtomicString::from_str(value)),
-                &Attributes,
             )
         }
         let mut set = RuleSet::<TestBackend>::new();
         set.CompactRulesIfNeeded();
         assert!(!set.id_rules.IsCompacted());
         for (name, count) in [
-            ("text", 50),
+            ("data-text", 50),
             ("small", 49),
             ("presence", 50),
             ("empty-prefix", 50),
@@ -3328,9 +3321,9 @@ mod tests {
         ] {
             for index in 0..count {
                 let (value, match_type) = match (name, index) {
-                    ("text", 0) | ("all-empty", _) => ("", MatchType::kAttributeExact),
-                    ("text", 1) => ("TeST", MatchType::kAttributeExact),
-                    ("text", 3) => ("DIFFERENT", MatchType::kAttributeContain),
+                    ("data-text", 0) | ("all-empty", _) => ("", MatchType::kAttributeExact),
+                    ("data-text", 1) => ("TeST", MatchType::kAttributeExact),
+                    ("data-text", 3) => ("DIFFERENT", MatchType::kAttributeContain),
                     ("presence", 49) => ("", MatchType::kAttributeSet),
                     ("empty-prefix", 49) => ("", MatchType::kAttributeBegin),
                     ("failed", _) => ("reject-build", MatchType::kAttributeExact),
@@ -3400,7 +3393,7 @@ mod tests {
             set.bloom_hash_backing.capacity(),
             set.bloom_hash_backing.len()
         );
-        let text = AtomicString::from_str("text");
+        let text = AtomicString::from_str("data-text");
         assert_eq!(
             set.attr_substring_matchers[&text].0,
             vec![
@@ -3555,13 +3548,7 @@ mod tests {
     }
     #[test]
     fn input_type_bucket_normalizes_values_but_retains_namespace_checks() {
-        use style_model::css_selector::{AttributeMatchType, CSSSelectorAttributeContext};
-        struct Attributes;
-        impl CSSSelectorAttributeContext for Attributes {
-            fn IsCaseSensitiveAttribute(&self, _: &QualifiedName) -> bool {
-                false
-            }
-        }
+        use style_model::css_selector::AttributeMatchType;
         let mut set = RuleSet::<TestBackend>::new();
         for namespace in ["*", "http://www.w3.org/1999/xhtml"] {
             let tag = CSSSelector::FromTag(
@@ -3581,7 +3568,6 @@ mod tests {
                 ),
                 AttributeMatchType::kCaseSensitive,
                 Some(AtomicString::from_str("TeXT")),
-                &Attributes,
             );
             let shared = rule(vec![attr, tag]);
             add(&mut set, shared.clone());
@@ -3603,7 +3589,6 @@ mod tests {
             ),
             AttributeMatchType::kCaseSensitive,
             None,
-            &Attributes,
         );
         add(&mut set, rule(vec![style]));
         assert!(set.HasBucketForStyleAttribute());

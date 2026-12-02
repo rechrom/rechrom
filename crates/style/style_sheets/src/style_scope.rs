@@ -127,11 +127,9 @@ fn ConsumeEnclosedBoundary<T: TokenStreamTokenizer>(
         quirks: parser.GetMode() == CSSParserMode::kHTMLQuirksMode,
     };
     let options = SelectorParserOptions {
-        namespace_context: parser.StyleSheet().map(|sheet| {
-            sheet.as_ref() as &dyn crate::parser::css_selector_parser::CSSSelectorNamespaceContext
-        }),
+        namespace_context: parser.StyleSheet().map(|sheet| sheet.Namespaces()),
         parent_rule_for_nesting: parent
-            .map(|p| p as Rc<dyn crate::css_selector::CSSSelectorParentRule>),
+            .map(|p| p.SelectorsHandle().clone()),
         ..Default::default()
     };
     let mut arena = Vec::new();
@@ -145,9 +143,7 @@ fn ConsumeEnclosedBoundary<T: TokenStreamTokenizer>(
     }
     let end = block.Offset().saturating_sub(1);
     if let Some(observer) = parser.Observer() {
-        crate::parser::css_selector_parser::CSSSelectorParserObserver::ObserveSelector(
-            observer, start, end,
-        );
+        observer.ObserveSelector(start, end);
     }
     block.ConsumeWhitespace();
     Some(CSSSelectorList::AdoptSelectorVector(selectors))

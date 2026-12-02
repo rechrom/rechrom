@@ -47,61 +47,6 @@ impl CSSSelectorParserContext for SelectorParserContext {
         CSSSelectorParser::ParsePseudoType(name, args, self)
     }
 }
-impl CSSSelectorAttributeContext for SelectorParserContext {
-    fn IsCaseSensitiveAttribute(&self, name: &QualifiedName) -> bool {
-        // cpp: html_names.cc IsCaseSensitiveAttribute. Non-enumerated values
-        // retain case; only HTML enumerated attribute values fold implicitly.
-        !matches!(
-            name.LocalName().Utf8().as_str(),
-            "accept"
-                | "accept-charset"
-                | "align"
-                | "alink"
-                | "axis"
-                | "bgcolor"
-                | "charset"
-                | "checked"
-                | "clear"
-                | "codetype"
-                | "color"
-                | "compact"
-                | "declare"
-                | "defer"
-                | "dir"
-                | "direction"
-                | "disabled"
-                | "enctype"
-                | "face"
-                | "frame"
-                | "hreflang"
-                | "http-equiv"
-                | "lang"
-                | "language"
-                | "link"
-                | "media"
-                | "method"
-                | "multiple"
-                | "nohref"
-                | "noresize"
-                | "noshade"
-                | "nowrap"
-                | "readonly"
-                | "rel"
-                | "rev"
-                | "rules"
-                | "scope"
-                | "scrolling"
-                | "selected"
-                | "shape"
-                | "target"
-                | "text"
-                | "type"
-                | "valign"
-                | "valuetype"
-                | "vlink"
-        )
-    }
-}
 // Typed snapshot assembled by the embedding document's runtime registry.
 // Defaults match runtime_enabled_features.json5 stable/test/experimental status;
 // document-dependent gates see no Document in the standalone parser context.
@@ -279,11 +224,44 @@ impl CSSSelectorRuntime for SelectorParserContext {
     }
 }
 
-/// Namespace lookup supplied by the stylesheet owner. Query parsing has no
-/// stylesheet and cannot resolve named namespace prefixes.
-pub trait CSSSelectorNamespaceContext {
-    fn DefaultNamespace(&self) -> AtomicString;
-    fn NamespaceURIFromPrefix(&self, prefix: &AtomicString) -> AtomicString;
+// cpp: style_sheet_contents.h namespaces_ / default_namespace_;
+// style_sheet_contents.cc:419-433 (ParserAddNamespace, NamespaceURIFromPrefix).
+// CSSSelectorParser reads exactly these through its StyleSheetContents*
+// (css_selector_parser.cc:2328-2356). StyleSheetContents lives in style_sheets
+// and owns this value; the parser borrows it. Query parsing has no stylesheet
+// and cannot resolve named namespace prefixes.
+pub struct StyleSheetNamespaces {
+    namespaces: RefCell<std::collections::HashMap<AtomicString, AtomicString>>,
+    default_namespace: RefCell<AtomicString>,
+}
+impl Default for StyleSheetNamespaces {
+    fn default() -> Self {
+        Self {
+            namespaces: RefCell::new(std::collections::HashMap::new()),
+            default_namespace: RefCell::new(AtomicString::from_str("*")),
+        }
+    }
+}
+impl StyleSheetNamespaces {
+    pub fn DefaultNamespace(&self) -> AtomicString {
+        self.default_namespace.borrow().clone()
+    }
+    // cpp: style_sheet_contents.cc:419-433
+    pub fn ParserAddNamespace(&self, prefix: AtomicString, uri: AtomicString) {
+        debug_assert!(!uri.IsNull());
+        if prefix.IsNull() {
+            *self.default_namespace.borrow_mut() = uri;
+            return;
+        }
+        self.namespaces.borrow_mut().insert(prefix, uri);
+    }
+    pub fn NamespaceURIFromPrefix(&self, prefix: &AtomicString) -> AtomicString {
+        self.namespaces
+            .borrow()
+            .get(prefix)
+            .cloned()
+            .unwrap_or_default()
+    }
 }
 /// Source runtime defaults; experimental callers supply their actual values.
 #[derive(Clone, Copy)]
@@ -311,9 +289,6 @@ impl Default for SelectorParserFeatures {
         }
     }
 }
-pub trait CSSSelectorParserObserver {
-    fn ObserveSelector(&mut self, start: u32, end: u32);
-}
 // cpp: css_selector_parser.h:367-373.
 pub fn AbortsNestedSelectorParsing(
     token_type: super::css_parser_token::CSSParserTokenType,
@@ -325,15 +300,41 @@ pub fn AbortsNestedSelectorParsing(
         && nesting != CSSNestingType::kNone
 }
 
-/// Typed accounting sink owned by the parser context's document.
-/// Count/CountWebDX retain the context's recording policy; deprecation routing
-/// uses the embedding document's source deprecation registry.
-pub trait CSSSelectorUsageContext {
-    fn IsUseCounterRecordingEnabled(&self) -> bool;
-    fn IsDeprecated(&self, feature: SelectorWebFeature) -> bool;
-    fn Count(&self, feature: SelectorWebFeature);
-    fn CountDeprecation(&self, feature: SelectorWebFeature);
-    fn CountWebDX(&self, feature: SelectorWebDXFeature);
+/// The selector use counts CSSSelectorParser reports through its
+/// CSSParserContext (css_selector_parser.cc:2607-2782; css_parser_context.cc:
+/// 220-242 gate every count on IsUseCounterRecordingEnabled). The caller sets
+/// the context's recording gate and the document's deprecated features, and
+/// reads the collected features afterwards.
+#[derive(Default)]
+pub struct SelectorUsageCounter {
+    pub use_counter_recording_enabled: bool,
+    pub deprecated_features: Vec<SelectorWebFeature>,
+    pub counts: RefCell<Vec<SelectorWebFeature>>,
+    pub deprecations: RefCell<Vec<SelectorWebFeature>>,
+    pub webdx: RefCell<Vec<SelectorWebDXFeature>>,
+}
+impl SelectorUsageCounter {
+    pub fn IsUseCounterRecordingEnabled(&self) -> bool {
+        self.use_counter_recording_enabled
+    }
+    pub fn IsDeprecated(&self, feature: SelectorWebFeature) -> bool {
+        self.deprecated_features.contains(&feature)
+    }
+    pub fn Count(&self, feature: SelectorWebFeature) {
+        if self.IsUseCounterRecordingEnabled() {
+            self.counts.borrow_mut().push(feature);
+        }
+    }
+    pub fn CountDeprecation(&self, feature: SelectorWebFeature) {
+        if self.IsUseCounterRecordingEnabled() {
+            self.deprecations.borrow_mut().push(feature);
+        }
+    }
+    pub fn CountWebDX(&self, feature: SelectorWebDXFeature) {
+        if self.IsUseCounterRecordingEnabled() {
+            self.webdx.borrow_mut().push(feature);
+        }
+    }
 }
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -520,12 +521,14 @@ impl NavigationParser {
 }
 #[derive(Default)]
 pub struct SelectorParserOptions<'a> {
-    pub namespace_context: Option<&'a dyn CSSSelectorNamespaceContext>,
-    pub parent_rule_for_nesting: Option<Rc<dyn CSSSelectorParentRule>>,
+    pub namespace_context: Option<&'a StyleSheetNamespaces>,
+    // cpp: css_selector_parser.h parent_rule_for_nesting_ (StyleRule*); the
+    // selector list the parent StyleRule shares (see CSSSelector::ParentRule).
+    pub parent_rule_for_nesting: Option<Rc<CSSSelectorList>>,
     pub features: SelectorParserFeatures,
     pub ua_sheet_mode: bool,
     pub runtime_context: Option<&'a dyn CSSSelectorRuntime>,
-    pub usage_context: Option<&'a dyn CSSSelectorUsageContext>,
+    pub usage_context: Option<&'a SelectorUsageCounter>,
 }
 // cpp: css_selector_parser.h:109-120. Flags propagate even through discarded
 // forgiving arguments; :has() starts a separate accumulator for its argument.
@@ -1626,7 +1629,6 @@ impl<'c> Parser<'c> {
                 q,
                 AttributeMatchType::kCaseSensitive,
                 None,
-                self.context,
             ));
         }
         let kind = match s.Peek().GetType() {
@@ -1669,7 +1671,6 @@ impl<'c> Parser<'c> {
             q,
             sensitivity,
             Some(value.Value().ToAtomicString()),
-            self.context,
         ))
     }
     fn pseudo<T: TokenStreamTokenizer>(
@@ -2390,7 +2391,7 @@ impl CSSSelectorParser {
     // cpp: css_selector_parser.cc:2607-2782.
     fn record_one(
         selector: &CSSSelector,
-        context: &dyn CSSSelectorUsageContext,
+        context: &SelectorUsageCounter,
         nesting: CSSNestingType,
         has_visited: &mut Option<&mut bool>,
     ) {
@@ -2652,7 +2653,9 @@ impl CSSSelectorParser {
         nesting: CSSNestingType,
         options: &SelectorParserOptions<'_>,
         semicolon_aborts_nested_selector: bool,
-        mut observer: Option<&mut dyn CSSSelectorParserObserver>,
+        // cpp: CSSParserObserver::ObserveSelector(start, end). The only observer
+        // records these offsets; the caller reads the collected ranges.
+        mut observer: Option<&mut Vec<Range<u32>>>,
         arena: &'a mut Vec<CSSSelector>,
         has_visited_style: Option<&mut bool>,
     ) -> &'a mut [CSSSelector] {
@@ -2692,7 +2695,7 @@ impl CSSSelectorParser {
                 }
                 let end = stream.LookAheadOffset();
                 if let Some(observer) = observer.as_deref_mut() {
-                    observer.ObserveSelector(start, end);
+                    observer.push(start..end);
                 }
                 if stream.UncheckedAtEnd()
                     || stream.Peek().GetType() == kLeftBraceToken
@@ -2898,30 +2901,11 @@ mod tests {
         }
         enabled_runtime_methods!();
     }
-    #[derive(Default)]
-    struct RecordingUsage {
-        disabled: bool,
-        counts: std::cell::RefCell<Vec<SelectorWebFeature>>,
-        deprecations: std::cell::RefCell<Vec<SelectorWebFeature>>,
-        webdx: std::cell::RefCell<Vec<SelectorWebDXFeature>>,
-    }
-    impl CSSSelectorUsageContext for RecordingUsage {
-        fn IsUseCounterRecordingEnabled(&self) -> bool {
-            !self.disabled
-        }
-        fn IsDeprecated(&self, feature: SelectorWebFeature) -> bool {
-            feature == SelectorWebFeature::kCSSSelectorPseudoAny
-        }
-        fn Count(&self, feature: SelectorWebFeature) {
-            if !self.disabled {
-                self.counts.borrow_mut().push(feature);
-            }
-        }
-        fn CountDeprecation(&self, feature: SelectorWebFeature) {
-            self.deprecations.borrow_mut().push(feature);
-        }
-        fn CountWebDX(&self, feature: SelectorWebDXFeature) {
-            self.webdx.borrow_mut().push(feature);
+    fn RecordingUsage(enabled: bool) -> SelectorUsageCounter {
+        SelectorUsageCounter {
+            use_counter_recording_enabled: enabled,
+            deprecated_features: vec![SelectorWebFeature::kCSSSelectorPseudoAny],
+            ..SelectorUsageCounter::default()
         }
     }
     #[test]
@@ -2930,7 +2914,7 @@ mod tests {
             html: true,
             quirks: false,
         };
-        let usage = RecordingUsage::default();
+        let usage = RecordingUsage(true);
         let options = SelectorParserOptions {
             usage_context: Some(&usage),
             ..SelectorParserOptions::default()
@@ -2970,10 +2954,7 @@ mod tests {
             Some(&mut visited),
         );
         assert!(visited);
-        let disabled = RecordingUsage {
-            disabled: true,
-            ..RecordingUsage::default()
-        };
+        let disabled = RecordingUsage(false);
         let mut options = SelectorParserOptions {
             usage_context: Some(&disabled),
             ..SelectorParserOptions::default()
@@ -2996,13 +2977,6 @@ mod tests {
         );
         assert!(!visited);
     }
-    #[derive(Default)]
-    struct Observer(Vec<(u32, u32)>);
-    impl CSSSelectorParserObserver for Observer {
-        fn ObserveSelector(&mut self, start: u32, end: u32) {
-            self.0.push((start, end));
-        }
-    }
     #[test]
     fn stream_entry_points_keep_arena_segments_observe_ranges_and_recover_boundaries() {
         let context = SelectorParserContext {
@@ -3013,7 +2987,7 @@ mod tests {
         let text = String::from("  .a, .b { color: red }");
         let mut stream = CSSParserTokenStream::<CSSTokenizer>::new(StringView::from(&text), 0);
         let mut arena = vec![CSSSelector::default()];
-        let mut observer = Observer::default();
+        let mut observer: Vec<Range<u32>> = Vec::new();
         let parsed = CSSSelectorParser::ConsumeSelector(
             &mut stream,
             &context,
@@ -3026,7 +3000,7 @@ mod tests {
         );
         assert_eq!(parsed.len(), 2);
         assert_eq!(arena.len(), 3);
-        assert_eq!(observer.0, vec![(2, 4), (6, 9)]);
+        assert_eq!(observer, vec![2..4, 6..9]);
         assert_eq!(stream.Peek().GetType(), kLeftBraceToken);
         for (nesting, semicolon_abort, expected) in [
             (CSSNestingType::kNesting, true, kSemicolonToken),
@@ -3268,27 +3242,21 @@ mod tests {
         assert!(parse(":has(:has(.x))").is_empty());
         assert_eq!(parse("*")[0].Match(), MatchType::kUniversalTag);
     }
-    struct Namespaces;
-    impl CSSSelectorNamespaceContext for Namespaces {
-        fn DefaultNamespace(&self) -> AtomicString {
-            AtomicString::from_str("http://default")
-        }
-        fn NamespaceURIFromPrefix(&self, prefix: &AtomicString) -> AtomicString {
-            match prefix.Utf8().as_str() {
-                "svg" => AtomicString::from_str("http://www.w3.org/2000/svg"),
-                "def" => AtomicString::from_str("http://default"),
-                _ => AtomicString::default(),
-            }
-        }
-    }
     #[test]
     fn stylesheet_namespaces_implicit_universals_and_logical_subjects() {
+        let namespaces = StyleSheetNamespaces::default();
+        namespaces.ParserAddNamespace(AtomicString::default(), AtomicString::from_str("http://default"));
+        namespaces.ParserAddNamespace(
+            AtomicString::from_str("svg"),
+            AtomicString::from_str("http://www.w3.org/2000/svg"),
+        );
+        namespaces.ParserAddNamespace(AtomicString::from_str("def"), AtomicString::from_str("http://default"));
         let context = SelectorParserContext {
             html: true,
             quirks: false,
         };
         let options = SelectorParserOptions {
-            namespace_context: Some(&Namespaces),
+            namespace_context: Some(&namespaces),
             ..Default::default()
         };
         let parse = |text: &str| {
