@@ -8275,6 +8275,7 @@ impl PersistentDocument {
         if self.PopoverOpen(element) {
             invalid_argument("a dialog shown as a popover cannot be shown modally");
         }
+        let old_modal_dialog = self.ActiveModalDialog();
         self.AddToTopLayer(element);
         self.popup_lifecycle_state
             .dialogs
@@ -8289,9 +8290,35 @@ impl PersistentDocument {
             },
         );
         self.InvalidateNodeStyle(element);
+        // cpp: html_dialog_element.cc:596-597
+        self.InertSubtreesChanged(old_modal_dialog);
         self.style_state
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::TREE);
+    }
+
+    // cpp: html_dialog_element.cc:113-130. StyleResolver's ApplyInertness
+    // (style_resolver.cc:528-548) reads the active modal dialog for the
+    // document element and the modal element itself, so their styles are
+    // recalculated when it changes.
+    fn InertSubtreesChanged(&mut self, old_modal_dialog: Option<usize>) {
+        let new_modal_dialog = self.ActiveModalDialog();
+        if old_modal_dialog == new_modal_dialog {
+            return;
+        }
+        if let (Some(old_modal_dialog), Some(new_modal_dialog)) =
+            (old_modal_dialog, new_modal_dialog)
+        {
+            self.InvalidateNodeStyle(old_modal_dialog);
+            self.InvalidateNodeStyle(new_modal_dialog);
+        } else {
+            if let Some(root) = self.DocumentElement() {
+                self.InvalidateNodeStyle(root);
+            }
+            if let Some(fullscreen) = self.FullscreenElement() {
+                self.InvalidateNodeStyle(fullscreen);
+            }
+        }
     }
 
     pub fn CloseDialog(&mut self, element: usize) {
@@ -8301,6 +8328,7 @@ impl PersistentDocument {
         if self.arena[element].FindAttribute("open").is_none() {
             return;
         }
+        let old_modal_dialog = self.ActiveModalDialog();
         self.RemoveAttribute(element, "open", "");
         if let Some(data) = self
             .popup_lifecycle_state
@@ -8311,6 +8339,8 @@ impl PersistentDocument {
         }
         self.RemoveFromTopLayerIfUnused(element);
         self.InvalidateNodeStyle(element);
+        // cpp: html_dialog_element.cc:192
+        self.InertSubtreesChanged(old_modal_dialog);
         self.style_state
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::TREE);

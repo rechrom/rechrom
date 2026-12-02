@@ -1377,11 +1377,10 @@ impl<'d> StyleResolver<'d> {
         }
     }
 
-    // cpp: style_resolver.cc:509-567. Document::ActiveModalDialog has no
-    // Rechrom owner, and the previous resolver compared freshly built element
-    // handles with Fullscreen::FullscreenElementFrom and the document element
-    // by address, so the modal branch (cc:520-545) never applied; it stays
-    // disabled until top-layer inertness is validated end to end.
+    // cpp: style_resolver.cc:509-567. Element identity is the dom node index:
+    // Document::ActiveModalDialog (document.cc:8763-8777) and
+    // Fullscreen::FullscreenElementFrom (the top of the fullscreen stack) are
+    // the dom Document's own state.
     fn ApplyInertness(&self, state: &mut StyleResolverState) {
         let mut html_inert = None;
         let mut css_inert = None;
@@ -1389,6 +1388,28 @@ impl<'d> StyleResolver<'d> {
             && !state.builder.InteractivityIsInherited()
         {
             css_inert = Some(true);
+        }
+        // cpp: style_resolver.cc:528-548
+        let element = state.element;
+        let modal_element = self
+            .document
+            .ActiveModalDialog()
+            .or_else(|| self.document.FullscreenElement());
+        if let Some(modal_element) = modal_element {
+            if modal_element == element {
+                // Modal elements escape inertness unless the element itself is
+                // inerted by an inert attribute or interactivity style.
+                if html_inert.is_none() {
+                    html_inert = Some(false);
+                }
+                if css_inert.is_none() {
+                    css_inert = Some(false);
+                }
+            } else if self.document.DocumentElement() == Some(element) {
+                // The rest of the document is inerted by modal dialogs and
+                // fullscreen'ed elements.
+                html_inert = Some(true);
+            }
         }
         let base_data = state.builder.BaseData();
         if !base_data.is_null() {
@@ -1786,9 +1807,15 @@ impl<'d> StyleResolver<'d> {
                     CascadeOrigin::kUserAgent,
                 );
             }
-            // cpp: style_resolver.cc:1771-1776 DocumentElementUserAgent
-            // Declarations: StyleCascade's apply prepends the same declaration
-            // block for the document element (style_cascade/apply.rs).
+            // cpp: style_resolver.cc:1767-1776. Element identity is the dom
+            // node index.
+            if self.document.DocumentElement() == Some(element) {
+                self.AddCascadeMatchedProperties(
+                    cascade,
+                    &crate::style_cascade::apply::DocumentElementUserAgentDeclarations(),
+                    CascadeOrigin::kUserAgent,
+                );
+            }
         }
         // cpp: style_resolver.cc:1785-1795: the ElementRuleCollector over the
         // cascade's MatchResult, with the pseudo-element request.

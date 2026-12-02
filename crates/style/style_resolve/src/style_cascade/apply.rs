@@ -14,7 +14,7 @@ use crate::css_property_name::CSSPropertyName;
 use crate::css_property_value::CSSPropertyValue;
 use crate::custom_properties::{CustomProperties, SubstitutionContext};
 use crate::layout_theme::SystemColorContext;
-use crate::match_result::{MatchResult, MatchedPropertiesData, MatchedPropertySet, TreeScope};
+use crate::match_result::{MatchResult, TreeScope};
 use crate::container_query_evaluator::ContainerQueryEvaluator;
 use crate::css_values;
 use crate::style_builder::{ColorSchemeSettings, ElementStyleResources, FontMetricsResolver};
@@ -143,12 +143,11 @@ thread_local! {
         };
 }
 
-fn PrependDocumentElementUserAgentDeclarations(result: &mut MatchResult) {
-    let declarations: Rc<dyn MatchedPropertySet> =
-        DOCUMENT_ELEMENT_USER_AGENT_DECLARATIONS.with(Clone::clone);
-    let mut data = MatchedPropertiesData::default();
-    data.origin = CascadeOrigin::kUserAgent;
-    result.PrependMatchedProperties(declarations, None, data);
+// cpp: style_resolver.cc:593-602. StyleResolver::ApplyBaseStyleNoCache
+// (style_resolver.cc:1767-1776) adds it to the cascade's MatchResult for the
+// document element, after the forced-colors declarations.
+pub fn DocumentElementUserAgentDeclarations() -> Rc<CSSPropertyValueSetRuleHandle> {
+    DOCUMENT_ELEMENT_USER_AGENT_DECLARATIONS.with(Clone::clone)
 }
 
 /// Applies an already-collected Blink `MatchResult` through the translated
@@ -231,7 +230,7 @@ pub fn ApplyInlineProperties(
 }
 
 pub fn ApplyMatchResultWithFilter(
-    mut inputs: StyleCascadeInputs<'_>,
+    inputs: StyleCascadeInputs<'_>,
     filter: CascadeFilter,
 ) -> Result<StyleCascadeOutput, Vec<CascadeFallback>> {
     let matched_property_sets = inputs.match_result.GetMatchedProperties().len();
@@ -276,9 +275,6 @@ pub fn ApplyMatchResultWithFilter(
         inputs.root_style.clone(),
         inputs.pseudo_id,
     ));
-    if inputs.is_document_element {
-        PrependDocumentElementUserAgentDeclarations(&mut inputs.match_result);
-    }
     // cpp: StyleResolverState::StyleResolverState.  A pseudo cascade is
     // identified by the StyleRequest, while `element` remains the originating
     // element.  This keeps pseudo inheritance and pseudo-sensitive cascade
