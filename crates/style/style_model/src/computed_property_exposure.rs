@@ -22,13 +22,13 @@ pub fn IsComputablePropertyWebExposed(id: P) -> Option<bool> {
         | kBlockEllipsis
         | kAlternativeLineClampShorthand
         | kAlternativeWebkitLineClampShorthand => {
-            return Some(crate::production_line_features::IsExposed(id))
+            return Some(crate::line_features::IsExposed(id))
         }
         kFontSizeAdjust | kFontLanguageOverride => {
-            return Some(crate::production_typography_features::IsExposed(id))
+            return Some(crate::typography_features::IsExposed(id))
         }
         kTextDecorationInset | kTextFit => {
-            return Some(crate::production_text_box_features::IsExposed(id))
+            return Some(crate::text_box_features::IsExposed(id))
         }
         // css_properties.json5:1155; runtime_enabled_features.json5:628 (stable).
         kAnimationTrigger => return Some(true),

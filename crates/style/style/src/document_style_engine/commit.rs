@@ -106,7 +106,7 @@ impl layout_style::style::computed_style::LayoutTreeElement for ReattachElement<
         &self,
         appearance: layout_style::style::appearance::AppearanceValue,
     ) -> bool {
-        crate::resolver::production_style_cascade::SupportsBaseAppearance(
+        crate::resolver::document_cascade::SupportsBaseAppearance(
             self.document,
             self.index,
             appearance,

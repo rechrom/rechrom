@@ -16,7 +16,7 @@ use style_parser::{
     css_parser_mode::CSSParserMode,
     css_value::CSSValuePayload as V,
     font_face_descriptors::{CompiledFontFaceDescriptors, ParseFontFaceDescriptor},
-    production_css_value::{self as values, FontFaceResource},
+    css_values::{self as values, FontFaceResource},
 };
 pub(super) struct FontFaceTransportMetadata {
     pub family: String,
@@ -45,11 +45,11 @@ pub enum FontFaceSourceInput {
 }
 fn ParserContext(base: &str, secure: bool) -> CSSParserContext {
     CSSParserContext::new(
-        values::ProductionURL::FromString(base),
+        values::KURL::FromString(base),
         true,
         None,
         CSSParserMode::kCSSFontFaceRuleMode,
-        style_parser::production_css_execution_context::ProductionCSSReferrer::Empty(),
+        style_parser::execution_context::Referrer::Empty(),
         false,
         if secure {
             SecureContextMode::kSecureContext

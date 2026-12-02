@@ -9,7 +9,7 @@ use crate::{
     css_selector_list::CSSSelectorList,
     css_value::CSSValuePayload,
     media_queries::{
-        production_container_query::{
+        container_query_evaluation::{
             ContainerState, ContainerStyleResolver, DocumentMediaValues,
             EvaluateContainerCondition, RequiredContainerType,
         },
@@ -19,16 +19,16 @@ use crate::{
         media_query_parser::ParseMediaQuerySet,
         css_parser_mode::CSSParserMode,
         css_selector_parser::{CSSSelectorParser, SelectorParserContext},
-        production_property_parser::ParseProperty,
+        property_parser::ParseProperty,
     },
     selector_document::{SelectorDocument, SelectorDocumentState},
-    production_css_value::Value,
+    css_values::Value,
     rule_set_invalidation::{SelectorBucket, SelectorBucketForComplexSubject},
     properties::longhand_dispatch::LonghandApplicationError,
     resolver::{
         cascade_origin::CascadeOrigin,
         match_result::MatchResult,
-        production_style_builder::{
+        style_builder::{
             self,
             custom_properties::{
                 attributes::{
@@ -234,15 +234,15 @@ pub struct DocumentStyleEngine {
     // construction. CSSOM carries a type-erased transfer owner so this engine
     // can retain the translated typed sheet without exposing it across the
     // package boundary or reparsing its source projection.
-    typed_sheets: HashMap<(u64, u64), Rc<crate::production_style_sheet::ProductionStyleSheet>>,
+    typed_sheets: HashMap<(u64, u64), Rc<crate::parsed_style_sheet::ParsedStyleSheet>>,
     // cpp: StyleEngine::FindStyleSheetContents/CreateSheet. Inline sheets in
     // different shadow roots share immutable parsed contents, not CSSOM owners.
     inline_sheet_contents:
-        HashMap<u64, std::rc::Weak<crate::production_style_sheet::ProductionStyleSheet>>,
+        HashMap<u64, std::rc::Weak<crate::parsed_style_sheet::ParsedStyleSheet>>,
     shared_rule_sets: HashMap<
         (usize, bool),
         (
-            std::rc::Weak<crate::production_style_sheet::ProductionStyleSheet>,
+            std::rc::Weak<crate::parsed_style_sheet::ParsedStyleSheet>,
             Rc<crate::rule_set::RuleSet>,
         ),
     >,
@@ -304,7 +304,7 @@ pub struct DocumentStyleEngine {
     /// the media environment or the color-scheme settings it reads change.
     initial_style: Option<(
         MediaValuesCachedData,
-        production_style_builder::ColorSchemeSettings,
+        style_builder::ColorSchemeSettings,
         Persistent<ComputedStyle>,
     )>,
     matches: HashMap<usize, RetainedRuleSignature>,
@@ -316,7 +316,7 @@ pub struct DocumentStyleEngine {
     shared_selector_dependencies: HashMap<
         usize,
         (
-            std::rc::Weak<crate::production_style_sheet::ProductionStyleSheet>,
+            std::rc::Weak<crate::parsed_style_sheet::ParsedStyleSheet>,
             SelectorDependencies,
         ),
     >,
@@ -343,8 +343,8 @@ pub struct DocumentStyleEngine {
     invalidated_container_nodes: HashSet<usize>,
     property_registry: crate::property_registry::PropertyRegistry,
     registered_container_properties: Option<Rc<crate::property_registry::PropertyRegistry>>,
-    color_scheme_settings: production_style_builder::ColorSchemeSettings,
-    font_metrics: Option<Rc<dyn production_style_builder::FontMetricsResolver>>,
+    color_scheme_settings: style_builder::ColorSchemeSettings,
+    font_metrics: Option<Rc<dyn style_builder::FontMetricsResolver>>,
     menu_list_theme: layout_style::style::menu_list_inner_style::MenuListPopupTheme,
     menu_list_native_theme_metrics:
         Option<layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics>,

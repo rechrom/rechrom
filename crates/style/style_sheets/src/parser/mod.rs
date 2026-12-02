@@ -22,7 +22,7 @@ pub mod media_query_parser;
 pub use style_parser::number_parsing_options;
 pub use style_parser::string_to_number;
 
-pub mod production_property_metadata;
-pub mod production_property_parser;
+pub mod property_parser_metadata;
+pub mod property_parser;
 
 pub mod container_query_parser;

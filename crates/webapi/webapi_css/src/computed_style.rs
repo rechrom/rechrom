@@ -260,7 +260,7 @@ pub fn GetPropertyValue(
         }
         .into(),
         "line-height" => {
-            style::production_css_value::Value::Create(s.LineHeight(), s.EffectiveZoom())
+            style::css_values::Value::Create(s.LineHeight(), s.EffectiveZoom())
                 .CssText()
                 .Utf8()
         }
@@ -301,7 +301,7 @@ pub fn GetPropertyValue(
             } else {
                 s.Height()
             };
-            style::production_css_value::Value::Create(length, s.EffectiveZoom())
+            style::css_values::Value::Create(length, s.EffectiveZoom())
                 .CssText()
                 .Utf8()
         }),
@@ -325,7 +325,7 @@ pub fn GetPropertyValue(
             } else if length.IsNone() {
                 "none".into()
             } else {
-                style::production_css_value::Value::Create(length, s.EffectiveZoom())
+                style::css_values::Value::Create(length, s.EffectiveZoom())
                     .CssText()
                     .Utf8()
             }
@@ -354,7 +354,7 @@ pub fn GetPropertyValue(
                     (false, "left") => s.MarginLeft(),
                     _ => return Some(host_value(HostValue::String(String::new()))),
                 };
-                style::production_css_value::Value::Create(length, s.EffectiveZoom())
+                style::css_values::Value::Create(length, s.EffectiveZoom())
                     .CssText()
                     .Utf8()
             }

@@ -1355,7 +1355,7 @@ fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
     assert_ne!(sheets[0].Identity(), sheets[1].Identity());
     let contents = |sheet: &cssom::CSSStyleSheet| {
         sheet
-            .ParsedBacking::<crate::production_style_sheet::ProductionStyleSheet>()
+            .ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>()
             .unwrap()
     };
     assert!(std::rc::Rc::ptr_eq(
@@ -2281,7 +2281,7 @@ fn translated_style_cascade_uses_document_substitution_and_image_owners() {
          height:env(missing-size,41px);min-width:attr(data-size px);\
          background-image:url(\"{source}\")}}"
     );
-    let retained = crate::production_style_sheet::ParseStyleSheet(
+    let retained = crate::parsed_style_sheet::ParseStyleSheet(
         &foundation::String::from(css.as_str()),
         crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode,
     );
@@ -3075,7 +3075,7 @@ fn svg_mask_linear_rgb_color_interpolation_reaches_recorded_primitives() {
 fn svg_gradient_dark_mode_requires_both_client_and_resource_force_dark() {
     use crate::{
         media_queries::PreferredColorScheme,
-        resolver::production_style_builder::ColorSchemeSettings,
+        resolver::style_builder::ColorSchemeSettings,
     };
 
     let _heap = foundation::LayoutHeapScope::new();
@@ -3160,13 +3160,13 @@ fn unnamed_white_space_combination_crosses_the_layout_boundary() {
 fn document_cascade_resolves_environment_values_and_records_style_state() {
     use crate::{
         css_value::CSSValuePayload,
-        parser::{css_parser_mode::CSSParserMode, production_property_parser::ParseCustomProperty},
-        resolver::production_style_builder::custom_properties::EnvironmentVariableResolver,
+        parser::{css_parser_mode::CSSParserMode, property_parser::ParseCustomProperty},
+        resolver::style_builder::custom_properties::EnvironmentVariableResolver,
     };
     use foundation::{AtomicString, String};
     use std::rc::Rc;
 
-    struct Environment(Rc<crate::production_css_value::CSSVariableData>);
+    struct Environment(Rc<crate::css_values::CSSVariableData>);
     impl EnvironmentVariableResolver for Environment {
         fn ViewportSegmentsEnabled(&self) -> bool {
             false
@@ -3175,7 +3175,7 @@ fn document_cascade_resolves_environment_values_and_records_style_state() {
             &self,
             name: &AtomicString,
             indices: &[u32],
-        ) -> Option<Rc<crate::production_css_value::CSSVariableData>> {
+        ) -> Option<Rc<crate::css_values::CSSVariableData>> {
             (name == &AtomicString::from_str("safe-area-inset-top") && indices.is_empty())
                 .then(|| self.0.clone())
         }
@@ -5598,7 +5598,7 @@ fn update_uses_flat_tree_style_parents_for_slot_assignment_and_fallback() {
     };
     let initial = crate::resolver::style_resolver::InitialStyleForDocument(
         &media(),
-        crate::resolver::production_style_builder::ColorSchemeSettings::default(),
+        crate::resolver::style_builder::ColorSchemeSettings::default(),
     );
     let initial_size = unsafe { &*initial.Get() }
         .GetFontDescription()
@@ -5669,7 +5669,7 @@ fn update_consumes_ordered_manual_slot_owners_and_fallback_activation() {
     };
     let initial = crate::resolver::style_resolver::InitialStyleForDocument(
         &media(),
-        crate::resolver::production_style_builder::ColorSchemeSettings::default(),
+        crate::resolver::style_builder::ColorSchemeSettings::default(),
     );
     let initial_size = unsafe { &*initial.Get() }
         .GetFontDescription()
@@ -6366,9 +6366,9 @@ fn production_fit_content_rejects_invalid_arguments_without_losing_prior_declara
 }
 
 /// Whole-document StyleEngine updates through the translated StyleCascade
-/// (moved from `resolver::production_style_cascade`, which sits below the engine).
+/// (moved from `resolver::document_cascade`, which sits below the engine).
 mod style_cascade_document_tests {
-    use crate::{media_queries::MediaValuesCachedData, production_style_sheet};
+    use crate::{media_queries::MediaValuesCachedData, parsed_style_sheet};
 
     fn media() -> MediaValuesCachedData {
         MediaValuesCachedData {
@@ -6440,13 +6440,13 @@ mod style_cascade_document_tests {
              min-width:if(style(--theme:dark):61px;else:19px) }";
         let sheet = crate::ParseCSS(source);
         let typed = sheet
-            .ParsedBacking::<production_style_sheet::ProductionStyleSheet>()
+            .ParsedBacking::<parsed_style_sheet::ParsedStyleSheet>()
             .expect("ParseCSS retains the typed stylesheet owner");
         assert!(typed.diagnostics.is_empty(), "{:?}", typed.diagnostics);
         assert!(typed.RetainedDeclarationsForProjectedRule(0).is_some());
         assert!(typed.TypedDeclarationsForProjectedRule(0).is_some());
         let rule_set = typed.BuildRuleSet(
-            &production_style_sheet::ProductionMediaQueryEvaluator::FromCachedData(&media),
+            &parsed_style_sheet::CachedMediaQueryEvaluator::FromCachedData(&media),
         );
         assert_eq!(rule_set.AllRuleData().len(), 1);
         owner.GetDocumentMut().AppendStyleSheet(sheet);

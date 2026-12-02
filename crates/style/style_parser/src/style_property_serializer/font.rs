@@ -1,7 +1,7 @@
 //! style_property_serializer.cc:941-1038,1348-1734.
 use super::basic::{AppendValue, Identifier, IsIdentifier};
 use super::{CSSValueID, CSSValuePayload, Id, Shorthand, String, StylePropertySerializer, Value};
-use crate::production_css_value as values;
+use crate::css_values as values;
 use std::rc::Rc;
 fn StretchKeyword(value: &Value) -> Option<Rc<Value>> {
     if Identifier(value).is_some() {
@@ -106,13 +106,13 @@ impl StylePropertySerializer<'_> {
                 return String::from("");
             }
         }
-        if style_model::production_typography_features::CSSFontSizeAdjustEnabled() {
+        if style_model::typography_features::CSSFontSizeAdjustEnabled() {
             let value = self.Required(Id::kFontSizeAdjust);
             if NonInitial(value, CSSValueID::kNone) || value.IsNumericLiteralValue() {
                 return String::from("");
             }
         }
-        if style_model::production_typography_features::FontLanguageOverrideEnabled() {
+        if style_model::typography_features::FontLanguageOverrideEnabled() {
             let value = self.Required(Id::kFontLanguageOverride);
             if NonInitial(value, CSSValueID::kNormal) || value.IsStringValue() {
                 return String::from("");

@@ -14,11 +14,11 @@ use std::{
     rc::{Rc, Weak},
 };
 use style_model::css_resource_fetch_restriction::ResourceFetchRestriction;
-use style_sheets::production_style_sheet::{ProductionMediaQueryEvaluator, ProductionStyleSheet};
+use style_sheets::parsed_style_sheet::{CachedMediaQueryEvaluator, ParsedStyleSheet};
 use style_sheets::rule_set::RuleSet;
 
 struct Entry {
-    parsed: Weak<ProductionStyleSheet>,
+    parsed: Weak<ParsedStyleSheet>,
     rules: Rc<RuleSet>,
 }
 
@@ -42,7 +42,7 @@ impl VTTStyleSheetRules {
         media: &MediaValuesCachedData,
     ) -> Rc<RuleSet> {
         let key = (sheet.Identity(), sheet.Revision());
-        let evaluator = ProductionMediaQueryEvaluator::FromCachedData(media);
+        let evaluator = CachedMediaQueryEvaluator::FromCachedData(media);
         if let Some(existing) = self.entries.borrow().get(&key) {
             if existing.parsed.strong_count() > 0
                 && !existing.rules.DidMediaQueryResultsChange(&evaluator)
@@ -51,7 +51,7 @@ impl VTTStyleSheetRules {
             }
         }
         let parsed = sheet
-            .ParsedBacking::<ProductionStyleSheet>()
+            .ParsedBacking::<ParsedStyleSheet>()
             .expect("VTT stylesheet retains its original compiled owner");
         assert_eq!(
             parsed.contents.ParserContext().ResourceFetchRestriction(),

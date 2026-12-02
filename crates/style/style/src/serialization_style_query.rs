@@ -10,7 +10,7 @@ use foundation::CSSPropertyID;
 use layout_style::style::computed_style::ComputedStyle;
 use std::rc::Rc;
 use style_parser::css_property_value_set::CSSPropertyValueSet;
-use style_parser::production_css_value::Value;
+use style_parser::css_values::Value;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SerializationRuleScope {
     Author,
@@ -94,4 +94,4 @@ pub fn IsSerializationPercentage(value: &Value) -> bool {
 }
 
 /// Typed HTML attribute compilation error used by the serializer boundary.
-pub use style_parser::production_property_parser::PropertyParseError as SerializationAttributeError;
+pub use style_parser::property_parser::PropertyParseError as SerializationAttributeError;

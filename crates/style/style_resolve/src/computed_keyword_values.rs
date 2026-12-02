@@ -3,7 +3,7 @@
 //! Generated from fixed Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 //! longhands_custom.cc and the same css_properties.json5 keyword mappings.
 //! Enum matches are typed and exhaustive; no enum ordinals or CSS text are read.
-use crate::production_css_value::{self as values, Value};
+use crate::css_values::{self as values, Value};
 use foundation::{CSSPropertyID as P, CSSValueID as V};
 use layout_style::style::computed_style::ComputedStyle;
 use std::rc::Rc;

@@ -11,10 +11,10 @@ use crate::{
     css_property_names::{kNotKnownExposedPropertyBit, FindProperty},
     parser::{
         css_parser_mode::CSSParserMode,
-        production_property_metadata::UnresolvedPropertyIDFromInteger,
-        production_property_parser::ParseProperty,
+        property_parser_metadata::UnresolvedPropertyIDFromInteger,
+        property_parser::ParseProperty,
     },
-    production_css_value::PropertyValue,
+    css_values::PropertyValue,
 };
 use dom::persistent_document::{DOMNamespace, PersistentDocument};
 

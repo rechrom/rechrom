@@ -17,7 +17,7 @@
 // css_parser_impl.cc does. The external grammar calls it makes
 // (CSSPropertyParser, AtRuleDescriptorParser, CSSSelectorParser,
 // CSSVariableParser, CSSSupportsParser, StyleScope, rule constructors) are the
-// concrete associated functions in production_style_sheet.rs.
+// concrete associated functions in parsed_style_sheet.rs.
 
 #![allow(non_snake_case, non_upper_case_globals, non_camel_case_types)]
 
@@ -41,8 +41,8 @@ use crate::css_property_value_set::{
 use crate::css_selector::{CSSSelector, MatchType, PseudoType, QualifiedName};
 use crate::css_selector_list::CSSSelectorList;
 use crate::css_value::CSSValuePayload;
-use crate::production_css_value::CSSVariableData;
-use crate::production_style_sheet::{Backend, QuerySet, SourceObserver, Unavailable};
+use crate::css_values::CSSVariableData;
+use crate::parsed_style_sheet::{Backend, QuerySet, SourceObserver, Unavailable};
 use crate::style_rule::{RuleType, StyleRule, StyleRuleBase};
 use crate::style_rule_import::CSSUrlRequestModifiers;
 use crate::style_rule_keyframe::KeyframeOffset;
@@ -2785,7 +2785,7 @@ impl CSSParserImpl<'_> {
         &self,
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> Option<
-        Rc<crate::production_style_sheet::Unavailable>,
+        Rc<crate::parsed_style_sheet::Unavailable>,
     > {
         let mut stream = Boundary::new(stream, kSemicolonToken);
         if !IsValidVariableNameToken(stream.Peek()) {

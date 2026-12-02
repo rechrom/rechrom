@@ -261,8 +261,8 @@ mod tests {
 
 use crate::css_property_name::CSSPropertyName;
 use crate::css_property_value::CSSPropertyValue;
-use crate::production_css_execution_context::ProductionCSSExecutionContext;
-use crate::production_css_value::ProductionCSSStyleDeclaration;
+use crate::execution_context::ExecutionContext;
+use crate::css_values::PropertySetCSSStyleDeclaration;
 use crate::style_property_serializer::StylePropertySerializer;
 use crate::css_value::CSSValue;
 use crate::properties::css_property::CSSProperty;
@@ -274,7 +274,7 @@ use std::rc::Rc;
 
 // cpp: css_property_value_set.cc reads StylePropertySerializer, the generated
 // shorthand tables and CSSProperty directly; the CSSOM wrapper is
-// ProductionCSSStyleDeclaration (PropertySetCSSStyleDeclaration).
+// PropertySetCSSStyleDeclaration (PropertySetCSSStyleDeclaration).
 fn ShorthandForProperty(id: CSSPropertyID) -> Vec<CSSPropertyID> {
     style_model::property_metadata::ShorthandFor(id).to_vec()
 }
@@ -335,7 +335,7 @@ pub struct CSSPropertyValueSet {
 // the base view, and Rc retains the original GC references without fake values.
 pub struct MutableCSSPropertyValueSet {
     set: CSSPropertyValueSet,
-    cssom_wrapper_: Option<std::rc::Weak<ProductionCSSStyleDeclaration>>,
+    cssom_wrapper_: Option<std::rc::Weak<PropertySetCSSStyleDeclaration>>,
 }
 pub struct ImmutableCSSPropertyValueSet;
 impl Deref for MutableCSSPropertyValueSet {
@@ -563,7 +563,7 @@ impl CSSPropertyValueSet {
     pub fn ShorthandPropertyMatchesDeclaration(
         &self,
         id: CSSPropertyID,
-        style: &ProductionCSSStyleDeclaration,
+        style: &PropertySetCSSStyleDeclaration,
     ) -> bool {
         // PropertySetCSSStyleDeclaration::PropertySet().
         let set = style.properties.borrow();
@@ -853,7 +853,7 @@ impl MutableCSSPropertyValueSet {
     ) -> SetResult {
         self.SetLonghandProperty(CSSPropertyValue::new(
             &CSSPropertyName::new(id),
-            crate::production_css_value::identifier(identifier),
+            crate::css_values::identifier(identifier),
             important,
             false,
             0,
@@ -1001,7 +1001,7 @@ impl MutableCSSPropertyValueSet {
     // cpp: css_property_value_set.cc:855-881
     pub fn RemoveEquivalentPropertiesPreservingShorthands(
         &mut self,
-        style: &ProductionCSSStyleDeclaration,
+        style: &PropertySetCSSStyleDeclaration,
     ) {
         let mut remove = HashSet::new();
         for p in &self.properties {
@@ -1049,8 +1049,8 @@ impl MutableCSSPropertyValueSet {
     // cpp: css_property_value_set.cc:886-899
     pub fn EnsureCSSStyleDeclaration(
         owner: &Rc<std::cell::RefCell<Self>>,
-        context: Option<&Rc<ProductionCSSExecutionContext>>,
-    ) -> Rc<ProductionCSSStyleDeclaration> {
+        context: Option<&Rc<ExecutionContext>>,
+    ) -> Rc<PropertySetCSSStyleDeclaration> {
         if let Some(wrapper) = owner
             .borrow()
             .cssom_wrapper_
@@ -1061,7 +1061,7 @@ impl MutableCSSPropertyValueSet {
         }
         // No mutable property-set borrow spans construction. The declaration
         // owns the very same GC-equivalent Rc, not a copy of its current values.
-        let wrapper = ProductionCSSStyleDeclaration::new(context, owner.clone());
+        let wrapper = PropertySetCSSStyleDeclaration::new(context, owner.clone());
         owner.borrow_mut().cssom_wrapper_ = Some(Rc::downgrade(&wrapper));
         wrapper
     }

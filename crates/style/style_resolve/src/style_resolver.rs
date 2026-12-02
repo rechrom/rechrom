@@ -83,9 +83,9 @@ use style_parser::css_property_value::CSSPropertyValue;
 use style_parser::css_property_value_set::{
     CSSPropertyValueSetRuleHandle, MutableCSSPropertyValueSet,
 };
-use style_parser::production_css_value;
+use style_parser::css_values;
 use style_sheets::cssom_execution_context::DocumentCSSOMSource;
-use style_sheets::production_style_sheet::ProductionFunctionRegistry;
+use style_sheets::parsed_style_sheet::ScopedFunctionRuleMap;
 use style_sheets::property_registry::PropertyRegistry;
 use style_sheets::rule_set::RuleSet;
 
@@ -101,8 +101,8 @@ use crate::matched_properties_cache::{
 };
 use crate::media_queries::forced_colors::ForcedColors;
 use crate::media_queries::{MediaValuesCachedData, PreferredColorScheme};
-use crate::production_container_runtime::ProductionContainerRuntime;
-use crate::production_style_builder::{
+use crate::container_query_evaluator::ContainerQueryEvaluator;
+use crate::style_builder::{
     self, ColorSchemeSettings, ElementStyleResources, FontMetricsResolver,
 };
 use crate::style_adjuster::{ElementType, ElementTypeForCache};
@@ -212,9 +212,9 @@ impl StyleResolverDeclarationCache {
             .ContextForCurrentElement(document, index)
             .as_ref()
             .map_or_else(
-                || style_sheets::production_style_sheet_projection::ResolveInlineStyle(&inline, mode),
+                || style_sheets::style_sheet_projection::ResolveInlineStyle(&inline, mode),
                 |context| {
-                    style_sheets::production_style_sheet_projection::ResolveInlineStyleWithContext(
+                    style_sheets::style_sheet_projection::ResolveInlineStyleWithContext(
                         &inline, context,
                     )
                 },
@@ -244,8 +244,10 @@ pub struct IncrementalStyle<'a> {
 /// StyleRequest and StyleRecalcContext facts, the optional UA sheets, the
 /// StyleCascade collaborators (substitution, images, registries, fonts,
 /// interpolations) and the document-lifetime StyleResolver members StyleEngine
-/// retains.
-pub struct StyleResolverCollaborators<'a> {
+/// retains. Rechrom glue: Blink passes these as StyleRequest,
+/// StyleRecalcContext and StyleResolver/Document members; one value carries
+/// them across the crate boundary from StyleEngine.
+pub struct StyleResolverInputs<'a> {
     /// Supplemental quirks-mode HTML UA sheet, selected by
     /// StyleResolver::ForEachUARulesForElement.
     pub html_quirks_user_agent_rules: Option<ActiveStyleSheetRuleSet>,
@@ -282,13 +284,13 @@ pub struct StyleResolverCollaborators<'a> {
     /// PseudoElement node (StyleResolverState's distinct originating and
     /// animating elements).
     pub animation_subject_node: Option<usize>,
-    pub container_runtime: Option<&'a ProductionContainerRuntime<'a>>,
+    pub container_runtime: Option<&'a ContainerQueryEvaluator<'a>>,
     pub custom_properties: Option<&'a CustomProperties>,
     pub parent_custom_properties: Option<&'a CustomProperties>,
     pub substitution_context: SubstitutionContext<'a>,
     pub image_resolver: Option<&'a ElementStyleResources<'a>>,
     pub property_registry: Option<&'a PropertyRegistry>,
-    pub function_registry: Option<&'a ProductionFunctionRegistry>,
+    pub function_registry: Option<&'a ScopedFunctionRuleMap>,
     /// Document font service used by CSSLengthResolver for ch/ex/cap/ic and
     /// their root-relative forms (StyleResolverState's conversion data).
     pub font_metrics: Option<&'a dyn FontMetricsResolver>,
@@ -309,7 +311,7 @@ pub struct StyleResolverCollaborators<'a> {
     pub interaction: UserInteractionState,
 }
 
-impl StyleResolverCollaborators<'_> {
+impl StyleResolverInputs<'_> {
     pub fn ordinary(root_font_size: f32) -> Self {
         Self {
             html_quirks_user_agent_rules: None,
@@ -373,7 +375,7 @@ pub struct RuleMatchingInputs<'a> {
 pub struct BaseStyleInputs<'a> {
     pub matching: RuleMatchingInputs<'a>,
     pub parent: Option<Persistent<ComputedStyle>>,
-    pub collaborators: StyleResolverCollaborators<'a>,
+    pub collaborators: StyleResolverInputs<'a>,
 }
 
 #[cfg(test)]
@@ -381,7 +383,7 @@ pub(crate) struct ResolveBaseStyleInputs<'a> {
     pub matching: RuleMatchingInputs<'a>,
     pub parent: Persistent<ComputedStyle>,
     pub layout_parent: Persistent<ComputedStyle>,
-    pub collaborators: StyleResolverCollaborators<'a>,
+    pub collaborators: StyleResolverInputs<'a>,
 }
 
 /// Result of one StyleResolver::ResolveStyle. Custom properties are returned
@@ -462,7 +464,7 @@ struct StyleResolverState {
     has_tree_scoped_reference: bool,
     rejected_legacy_overlapping: bool,
     length_conversion_flags: u32,
-    incremental_properties: Vec<(CSSPropertyName, Rc<production_css_value::Value>)>,
+    incremental_properties: Vec<(CSSPropertyName, Rc<css_values::Value>)>,
 }
 
 /// StyleCascade's resolver-facing members for one element: match_result_,
@@ -582,12 +584,12 @@ fn CreateInitialStyle(media: &MediaValuesCachedData) -> Persistent<ComputedStyle
 fn CreateInitialFont(media: &MediaValuesCachedData, font_zoom: f32, builder: &mut ComputedStyleBuilder) {
     let mut description = builder.GetFontDescription().clone();
     description.SetKeywordSize(4);
-    production_style_builder::SetInitialStandardFontFamily(&mut description);
+    style_builder::SetInitialStandardFontFamily(&mut description);
     description.SetSpecifiedSize(media.em_size);
     let size = media.em_size * font_zoom;
     description.SetComputedSize(size);
     description.SetAdjustedSize(size);
-    production_style_builder::StageFontDescription(builder, &description);
+    style_builder::StageFontDescription(builder, &description);
 }
 
 // cpp: style_resolver.cc:2386-2423; h:103. Rechrom documents are never
@@ -621,7 +623,7 @@ fn InitialStyleBuilderFor(
     );
     let mut document_font_description = builder.GetFontDescription().clone();
     document_font_description.SetLocale(locale.clone());
-    production_style_builder::StageFontDescription(&mut builder, &document_font_description);
+    style_builder::StageFontDescription(&mut builder, &document_font_description);
     builder.SetUserModify(EUserModify::kReadOnly);
     CreateInitialFont(media, font_zoom, &mut builder);
     builder
@@ -711,7 +713,7 @@ pub struct StyleResolver<'d> {
     default_style_sheets: Rc<CSSDefaultStyleSheets>,
     declarations: Rc<StyleResolverDeclarationCache>,
     vtt_style_sheets: Rc<VTTStyleSheetRules>,
-    collaborators: StyleResolverCollaborators<'d>,
+    collaborators: StyleResolverInputs<'d>,
     // The facts this resolution publishes to StyleEngine.
     cascade_custom_output: RefCell<Option<Rc<CustomProperties>>>,
     referenced_custom_properties: RefCell<HashSet<std::string::String>>,
@@ -728,7 +730,7 @@ pub struct StyleResolver<'d> {
 
 impl<'d> StyleResolver<'d> {
     // cpp: style_resolver.cc:645-647; h:68-70
-    fn new(inputs: RuleMatchingInputs<'d>, collaborators: StyleResolverCollaborators<'d>) -> Self {
+    fn new(inputs: RuleMatchingInputs<'d>, collaborators: StyleResolverInputs<'d>) -> Self {
         let RuleMatchingInputs {
             document,
             element_index: _,
@@ -2752,7 +2754,7 @@ impl<'d> StyleResolver<'d> {
         }
         let root_font_size = inputs.media.em_size;
         let resolver =
-            StyleResolver::new(inputs, StyleResolverCollaborators::ordinary(root_font_size));
+            StyleResolver::new(inputs, StyleResolverInputs::ordinary(root_font_size));
         let state = resolver.NewStyleResolverState(element, &StyleRequest::Element());
         let mut collector = PendingRuleCollector::new(
             element,

@@ -197,7 +197,7 @@ impl SelectorDependencies {
     // cpp: RuleSet::AddRule / RuleInvalidationDataVisitor. Reuse parser-owned
     // selectors instead of serializing and reparsing a CSSOM selector string.
     pub(super) fn ForParsedSheet(
-        sheet: &crate::production_style_sheet::ProductionStyleSheet,
+        sheet: &crate::parsed_style_sheet::ParsedStyleSheet,
     ) -> Self {
         let mut result = Self::default();
         for rule in &sheet.rules {
@@ -423,7 +423,7 @@ pub(super) fn AttributeInvalidationRuleSets(
 /// match signature. This does not classify selector support or alter matching;
 /// it only decides whether a prior signature may be reused after a rule change.
 pub(super) fn OrdinaryMatchedRuleSignaturesAreComplete(
-    sheet: &crate::production_style_sheet::ProductionStyleSheet,
+    sheet: &crate::parsed_style_sheet::ParsedStyleSheet,
     rule_set: &crate::rule_set::RuleSet,
 ) -> bool {
     let flat_ordinary_sheet =
@@ -536,7 +536,7 @@ pub(super) fn ChangedCustomPropertyNames(
     let mut changed = HashSet::new();
     for (name, old_value) in old.values.iter() {
         if new.values.get(name).is_none_or(|new_value| {
-            !crate::resolver::production_style_builder::custom_properties::ComputedVariablesEquivalent(
+            !crate::resolver::style_builder::custom_properties::ComputedVariablesEquivalent(
                 old_value,
                 new_value,
             )
@@ -853,7 +853,7 @@ impl DocumentStyleEngine {
             invalidation_set::InvalidationLists,
         };
         use dom::persistent_document::StyleChangeType;
-        use crate::production_style_sheet::AttributeInvalidationKey as Key;
+        use style_sheets::rule_feature_set::AttributeInvalidationKey as Key;
         let Some(change) = document.StyleState().attribute_changes.get(&index) else {
             return false;
         };
@@ -1361,7 +1361,7 @@ impl DocumentStyleEngine {
         for (order, sheet_index, rule_index) in work {
             let (sheet, origin) = sheets[sheet_index];
             let rule_identity = sheet
-                .ParsedBacking::<crate::production_style_sheet::ProductionStyleSheet>()
+                .ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>()
                 .and_then(|typed| {
                     typed
                         .ProjectionRulesInSourceOrder()

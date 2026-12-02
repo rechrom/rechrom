@@ -9,7 +9,7 @@ use crate::{
     css_syntax_component::{CSSSyntaxComponent, CSSSyntaxRepeat, CSSSyntaxType},
     css_syntax_definition::CSSSyntaxDefinition,
     css_tokenizer_input_stream::CSSTokenizerInputStream,
-    production_css_value,
+    css_values,
 };
 use foundation::{CSSValueID, String, StringView};
 pub(crate) fn SyntaxType(name: &StringView) -> Option<CSSSyntaxType> {
@@ -35,7 +35,7 @@ pub(crate) fn SyntaxType(name: &StringView) -> Option<CSSSyntaxType> {
 }
 pub(crate) fn ValidSyntaxIdent(ident: &String) -> bool {
     let id = CssValueKeywordID(&StringView::from(ident));
-    production_css_value::wide(id).is_none() && id != CSSValueID::kDefault
+    css_values::wide(id).is_none() && id != CSSValueID::kDefault
 }
 pub struct CSSSyntaxStringParser {
     input_: CSSTokenizerInputStream,

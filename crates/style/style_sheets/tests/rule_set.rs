@@ -8,24 +8,24 @@ use foundation::{AtomicString, String};
 use std::rc::Rc;
 use style_sheets::css_selector::LinkMatchMask;
 use style_sheets::parser::css_parser_mode::CSSParserMode;
-use style_sheets::production_style_sheet::{
-    ParseStyleSheet, ProductionMediaQueryEvaluator, ProductionStyleSheet,
+use style_sheets::parsed_style_sheet::{
+    ParseStyleSheet, CachedMediaQueryEvaluator, ParsedStyleSheet,
 };
 use style_sheets::rule_set::{RuleSet, StyleRuleIdentitySet};
 use style_sheets::style_rule::{StyleRule, StyleRuleBase};
 use style_sheets::style_sheet_contents::MixinMap;
 
-fn parse(css: &str) -> ProductionStyleSheet {
+fn parse(css: &str) -> ParsedStyleSheet {
     ParseStyleSheet(&String::from(css), CSSParserMode::kHTMLStandardMode)
 }
 
-fn medium() -> ProductionMediaQueryEvaluator {
-    ProductionMediaQueryEvaluator::Screen(100.0, 100.0)
+fn medium() -> CachedMediaQueryEvaluator {
+    CachedMediaQueryEvaluator::Screen(100.0, 100.0)
 }
 
 /// StyleSheetContents::CreateUnconnectedRuleSet: AddRulesFromSheet followed
 /// by CompactRulesIfNeeded.
-fn rule_set(sheet: &ProductionStyleSheet) -> RuleSet {
+fn rule_set(sheet: &ParsedStyleSheet) -> RuleSet {
     sheet
         .contents
         .CreateUnconnectedRuleSet(&medium(), &MixinMap::new())
@@ -81,7 +81,7 @@ fn child_recursion_tracks_media_order_layers_and_starting_style_without_copying_
     // The rejected @media result is recorded (rule_set.cc
     // MatchMediaForAddRules) so a wider viewport reports a change.
     assert!(!set.DidMediaQueryResultsChange(&medium()));
-    assert!(set.DidMediaQueryResultsChange(&ProductionMediaQueryEvaluator::Screen(800.0, 600.0)));
+    assert!(set.DidMediaQueryResultsChange(&CachedMediaQueryEvaluator::Screen(800.0, 600.0)));
     let body = set.CascadeLayers().GetOrAddSubLayer(&[atom("body")]);
     assert_eq!(set.GetLayerForTest(parent_data), Some(&body));
     assert_eq!(set.GetLayerForTest(nested_data), Some(&body));

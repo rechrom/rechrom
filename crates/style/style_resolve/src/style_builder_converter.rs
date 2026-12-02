@@ -24,7 +24,7 @@
 #![allow(non_snake_case)]
 // The generic StyleBuilderConverter*Backend converters had no implementation
 // and were removed; only the backend-free conversions shared with the
-// production builder (production_style_builder) remain here.
+// production builder (style_builder) remain here.
 use foundation::{AtomicString, CSSValueID, LayoutUnit, Length};
 use layout_style::style::{
     computed_grid_track_list::ComputedGridTrackList,

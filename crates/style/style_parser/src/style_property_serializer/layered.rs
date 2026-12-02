@@ -1,7 +1,7 @@
 //! style_property_serializer.cc:1066-1347,1843-2203.
 use super::basic::{AppendValue, Identifier, IsIdentifier};
 use super::{CSSValueID, CSSValuePayload, Id, Shorthand, String, StylePropertySerializer, Value};
-use crate::{css_primitive_value::UnitType, production_css_value::CSSValueList};
+use crate::{css_primitive_value::UnitType, css_values::CSSValueList};
 pub(super) fn List(value: &Value) -> &CSSValueList {
     assert!(value.IsValueList());
     value.ValueListView()
@@ -56,13 +56,13 @@ fn SerializeMaskOriginAndClip(out: &mut String, origin: CSSValueID, clip: CSSVal
         out.push(' ');
     }
     if origin == clip {
-        out.push_string(&crate::production_css_value::identifier(origin).CssText());
+        out.push_string(&crate::css_values::identifier(origin).CssText());
     } else if origin == CSSValueID::kBorderBox && clip == CSSValueID::kNoClip {
-        out.push_string(&crate::production_css_value::identifier(clip).CssText());
+        out.push_string(&crate::css_values::identifier(clip).CssText());
     } else {
-        out.push_string(&crate::production_css_value::identifier(origin).CssText());
+        out.push_string(&crate::css_values::identifier(origin).CssText());
         out.push(' ');
-        out.push_string(&crate::production_css_value::identifier(clip).CssText());
+        out.push_string(&crate::css_values::identifier(clip).CssText());
     }
 }
 impl StylePropertySerializer<'_> {

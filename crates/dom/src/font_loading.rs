@@ -13,7 +13,7 @@ use std::{
         Arc,
     },
 };
-use style_parser::{at_rule_descriptors::AtRuleDescriptorID as D, production_css_value::Value};
+use style_parser::{at_rule_descriptors::AtRuleDescriptorID as D, css_values::Value};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FontFaceLoadStatus {
     Unloaded,

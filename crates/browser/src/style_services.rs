@@ -120,7 +120,7 @@ impl StyleFontMetricsResolver {
     }
 }
 
-impl style::resolver::production_style_builder::FontMetricsResolver for StyleFontMetricsResolver {
+impl style::resolver::style_builder::FontMetricsResolver for StyleFontMetricsResolver {
     fn TextWidth(
         &self,
         description: &font_engine::FontDescription,

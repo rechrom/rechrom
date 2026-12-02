@@ -10,13 +10,13 @@ pub use style_match::cascade_origin;
 pub use style_match::match_result;
 pub use style_parser::{css_property_value, css_value};
 pub use style_model::{
-    css_primitive_value, css_property_name, css_property_names, css_value_clamping_utils, css_value_keywords, kleene_value, production_corner_features,
-    production_interaction_features, production_line_features, production_render_delay_features,
-    production_text_box_features, production_typography_features, valid_property_filter,
+    css_primitive_value, css_property_name, css_property_names, css_value_clamping_utils, css_value_keywords, kleene_value, corner_features,
+    interaction_features, line_features, render_delay_features,
+    text_box_features, typography_features, valid_property_filter,
 };
 pub use style_parser::{
     css_math_expression_node, css_math_function_value, css_numeric_literal_value,
-    css_syntax_definition, production_css_value, production_position_area,
+    css_syntax_definition, css_values, position_area_keywords,
 };
 
 /// Compatibility namespaces for translated Chromium files while their
@@ -48,7 +48,7 @@ pub mod media_queries {
     // Container branches of MediaQueryEvaluator / ContainerQueryEvaluator,
     // which read computed custom properties.
     pub mod media_query_container;
-    pub mod production_container_query;
+    pub mod container_query_evaluation;
 }
 
 pub mod parser {
@@ -84,9 +84,9 @@ pub mod longhand_dispatch;
 pub mod matched_properties_cache;
 pub mod persistent_hash_trie;
 pub mod position_repeat_application;
-pub mod production_attribute_source;
-pub mod production_container_runtime;
-pub mod production_style_builder;
+pub mod attribute_source;
+pub mod container_query_evaluator;
+pub mod style_builder;
 pub mod selector_filter_parent_scope;
 pub mod style_adjuster;
 pub mod style_builder_converter;

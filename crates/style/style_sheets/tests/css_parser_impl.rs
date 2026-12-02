@@ -6,14 +6,14 @@
 
 use foundation::{AtomicString, String};
 use style_sheets::parser::css_parser_mode::CSSParserMode;
-use style_sheets::production_style_sheet::{ParseStyleSheet, ProductionStyleSheet};
+use style_sheets::parsed_style_sheet::{ParseStyleSheet, ParsedStyleSheet};
 use style_sheets::style_rule::StyleRuleBase;
 
-fn parse(css: &str) -> ProductionStyleSheet {
+fn parse(css: &str) -> ParsedStyleSheet {
     ParseStyleSheet(&String::from(css), CSSParserMode::kHTMLStandardMode)
 }
 
-fn import_hrefs(sheet: &ProductionStyleSheet) -> Vec<std::string::String> {
+fn import_hrefs(sheet: &ParsedStyleSheet) -> Vec<std::string::String> {
     sheet
         .contents
         .ImportRules()

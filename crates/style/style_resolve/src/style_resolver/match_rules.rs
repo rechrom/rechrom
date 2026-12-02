@@ -440,7 +440,7 @@ impl<'d> StyleResolver<'d> {
             self.SetProperty(
                 declaration,
                 CSSPropertyID::kColor,
-                &production_css_value::wide(CSSValueID::kInherit)
+                &css_values::wide(CSSValueID::kInherit)
                     .expect("inherit is a production CSSValue"),
                 false,
             );

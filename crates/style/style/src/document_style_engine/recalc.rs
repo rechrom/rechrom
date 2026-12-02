@@ -255,7 +255,7 @@ impl DocumentStyleEngine {
                                 .cloned()
                         })
                         .collect::<Vec<_>>();
-                    crate::production_style_sheet::ProductionFunctionRegistry::FromRuleSets(
+                    crate::parsed_style_sheet::ScopedFunctionRuleMap::FromRuleSets(
                         &rule_sets,
                     )
                 });
@@ -319,7 +319,7 @@ impl DocumentStyleEngine {
                     .any(|sheets| sheets.get(i).is_some_and(|(sheet, _)| {
                         !sheet.layer_order.is_empty() || !sheet.font_faces.is_empty()
                             || !sheet.property_rules.is_empty()
-                            || sheet.ParsedBacking::<crate::production_style_sheet::ProductionStyleSheet>()
+                            || sheet.ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>()
                                 .is_none_or(|typed| !typed.functions.is_empty() || !typed.mixins.is_empty())
                     }))
             })
@@ -1133,7 +1133,7 @@ impl DocumentStyleEngine {
                                 .flatten()
                                 .unwrap_or_else(|| document.Root());
                             let typed = sheet
-                                .ParsedBacking::<crate::production_style_sheet::ProductionStyleSheet>()
+                                .ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>()
                                 .or_else(|| {
                                     self.typed_sheets
                                         .get(&(sheet.Identity(), sheet.Revision()))
@@ -1160,7 +1160,7 @@ impl DocumentStyleEngine {
                                     // media change invalidates selectors that
                                     // entered or left the active RuleSet, not
                                     // every selector in the owning sheet.
-                                    let difference = ProductionRuleSetDifference(old, current);
+                                    let difference = RuleSetDifference(old, current);
                                     // The media attribute on <style>/<link> is
                                     // owner metadata, outside StyleSheetContents.
                                     // Its truth-value can change while the
@@ -1705,7 +1705,7 @@ impl DocumentStyleEngine {
             return Ok(StyleUpdateImpact::default());
         }
         let production_resolver_rule_sets = self
-            .RetainedProductionResolverRuleSets(
+            .ActiveResolverRuleSets(
                 document,
                 media,
                 &sheets,
@@ -2125,7 +2125,7 @@ impl DocumentStyleEngine {
                             .registered_container_properties
                             .as_deref()
                             .unwrap_or(&self.property_registry);
-                        let container_runtime = crate::production_container_runtime::ProductionContainerRuntime {
+                        let container_runtime = crate::container_query_evaluator::ContainerQueryEvaluator {
                                 document,
                                 media,
                                 states: &self.container_states,
@@ -2136,7 +2136,7 @@ impl DocumentStyleEngine {
                                 environment: environment_variables,
                                 registered: Some(registered_container_properties),
                             };
-                        let mut collaborators = crate::resolver::style_resolver::StyleResolverCollaborators::ordinary(root_font);
+                        let mut collaborators = crate::resolver::style_resolver::StyleResolverInputs::ordinary(root_font);
                         let selector_backend = self
                             .selectors
                             .borrow_mut()
@@ -2187,7 +2187,7 @@ impl DocumentStyleEngine {
                         let animation_interpolations = if animation_samples.is_empty() {
                             Ok(None)
                         } else {
-                            crate::resolver::production_style_cascade::ParseAnimationInterpolations(
+                            crate::resolver::document_cascade::ParseAnimationInterpolations(
                                 animation_samples,
                                 DocumentParserMode(document),
                             )
@@ -2219,7 +2219,7 @@ impl DocumentStyleEngine {
                         let transition_interpolations = if transition_samples.is_empty() {
                             Ok(None)
                         } else {
-                            crate::resolver::production_style_cascade::ParseTransitionInterpolations(
+                            crate::resolver::document_cascade::ParseTransitionInterpolations(
                                     transition_samples,
                                     DocumentParserMode(document),
                                 )
@@ -2634,7 +2634,7 @@ impl DocumentStyleEngine {
                                             .registered_container_properties
                                             .as_deref()
                                             .unwrap_or(&self.property_registry);
-                                        let container_runtime = crate::production_container_runtime::ProductionContainerRuntime {
+                                        let container_runtime = crate::container_query_evaluator::ContainerQueryEvaluator {
                                         document,
                                         media,
                                         states: &self.container_states,
@@ -2645,7 +2645,7 @@ impl DocumentStyleEngine {
                                         environment: environment_variables,
                                         registered: Some(registered_container_properties),
                                     };
-                                        let mut collaborators = crate::resolver::style_resolver::StyleResolverCollaborators::ordinary(root_font);
+                                        let mut collaborators = crate::resolver::style_resolver::StyleResolverInputs::ordinary(root_font);
                                         collaborators.rule_collections =
                                             Some(rule_collections.clone());
                                         collaborators.resolver_batch = Some(resolver_batch.clone());
@@ -3488,7 +3488,7 @@ impl DocumentStyleEngine {
                 document,
                 &self.svg_style_elements,
                 &changed_style_nodes,
-                &crate::production_container_runtime::ProductionContainerRuntime {
+                &crate::container_query_evaluator::ContainerQueryEvaluator {
                     document,
                     media,
                     states: &self.container_states,

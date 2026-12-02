@@ -20,7 +20,7 @@ use CSSParserTokenType::*;
 // Dependency boundary: parser/css_tokenizer.h:25-36,47-85,129,136-143.
 // These are exactly the methods and internal fields used by the source stream.
 // The trait does not infer token kinds, tokenize text, or repair block stacks.
-// Kept: 2 real tokenizers (CSSTokenizer, production_property_parser VariableTokenReplay).
+// Kept: 2 real tokenizers (CSSTokenizer, property_parser VariableTokenReplay).
 pub trait TokenStreamTokenizer {
     fn new(text: StringView, offset: u32) -> Self;
     fn TokenizeSingle(&mut self) -> CSSParserToken;

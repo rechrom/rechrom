@@ -7,8 +7,8 @@ use super::*;
 use foundation::{CSSPropertyID, CSSValueID};
 use style_parser::{
     css_parser_context::{CSSParserContext, SecureContextMode},
-    production_css_value::{self, Value},
-    production_property_parser::{
+    css_values::{self, Value},
+    property_parser::{
         ParsePropertyWithContext, PropertyParseError,
         PropertyParseErrorKind,
     },
@@ -116,7 +116,7 @@ impl PersistentDocument {
                         if let Some(id) = font_size(&utf16.value) {
                             implicit.SetProperty(
                                 CSSPropertyID::kFontSize,
-                                production_css_value::identifier(id),
+                                css_values::identifier(id),
                                 false,
                             );
                         }

@@ -63,12 +63,12 @@ use super::match_result::{
 };
 use super::style_resolver_state::{ResolverValue, StyleResolverState};
 use crate::css_syntax_definition::CSSSyntaxDefinition;
-use crate::production_css_value::{CSSUnparsedDeclarationValue, CSSVariableData};
+use crate::css_values::{CSSUnparsedDeclarationValue, CSSVariableData};
 use style_sheets::if_condition::IfCondition;
 use style_sheets::media_queries::conditional_exp_node::ConditionalExpNodeVisitor;
 use style_sheets::media_queries::media_query_exp::MediaQueryExp;
 use style_sheets::parser::container_query_parser::ContainerSet;
-use style_sheets::production_style_sheet::{ProductionFunctionHandle, QuerySet};
+use style_sheets::parsed_style_sheet::{StyleRuleFunctionRef, QuerySet};
 use style_sheets::style_rule::StyleRuleBase;
 use crate::css_primitive_value::UnitType;
 use crate::css_property_name::CSSPropertyName;
@@ -323,7 +323,7 @@ impl TokenSequence {
 // cpp: style_cascade.h:502-541. Owned handles preserve the source call-stack
 // lifetime while allowing reentrant resolution of locals in the same frame.
 struct FunctionContext {
-    function: Option<Rc<ProductionFunctionHandle>>,
+    function: Option<Rc<StyleRuleFunctionRef>>,
     tree_scope: Option<Rc<dyn TreeScope>>,
     arguments: VariableMap,
     locals: VariableMap,
@@ -1974,7 +1974,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
         &mut self,
         defaults: &VariableMap,
         types: &HashMap<AtomicString, Rc<CSSSyntaxDefinition>>,
-        function: Option<Rc<ProductionFunctionHandle>>,
+        function: Option<Rc<StyleRuleFunctionRef>>,
         scope: Option<Rc<dyn TreeScope>>,
         parent: Option<Frame>,
         resolver: &mut CascadeResolver,

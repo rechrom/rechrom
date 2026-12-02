@@ -62,7 +62,7 @@ impl<'d> StyleResolver<'d> {
             return;
         };
         set.borrow_mut()
-            .SetLonghandPropertyValue(property, production_css_value::identifier(value));
+            .SetLonghandPropertyValue(property, css_values::identifier(value));
     }
 
     // cpp: MutableCSSPropertyValueSet::SetProperty(id, value, important).
@@ -70,7 +70,7 @@ impl<'d> StyleResolver<'d> {
         &self,
         set: &Rc<CSSPropertyValueSetRuleHandle>,
         property: CSSPropertyID,
-        value: &Rc<production_css_value::Value>,
+        value: &Rc<css_values::Value>,
         important: bool,
     ) {
         let CSSPropertyValueSetRuleHandle::Mutable(set) = set.as_ref() else {
@@ -93,7 +93,7 @@ impl<'d> StyleResolver<'d> {
         property: CSSPropertyID,
         value: &str,
     ) {
-        let Ok(parsed) = style_parser::production_property_parser::ParseProperty(
+        let Ok(parsed) = style_parser::property_parser::ParseProperty(
             property,
             &foundation::String::from(value),
             false,
@@ -692,12 +692,12 @@ impl<'d> StyleResolver<'d> {
         attribute_name: &str,
         allow_percentages: bool,
         nonnegative: bool,
-    ) -> Option<Rc<production_css_value::Value>> {
+    ) -> Option<Rc<css_values::Value>> {
         let attribute = self
             .document
             .Node(element)
             .FindAttribute(attribute_name)?;
-        let parsed = style_parser::production_property_parser::ParseProperty(
+        let parsed = style_parser::property_parser::ParseProperty(
             CSSPropertyID::kTop,
             &foundation::String::from(attribute.value.as_str()),
             false,
@@ -724,7 +724,7 @@ impl<'d> StyleResolver<'d> {
         &self,
         properties: &Rc<CSSPropertyValueSetRuleHandle>,
         property: CSSPropertyID,
-        value: Rc<production_css_value::Value>,
+        value: Rc<css_values::Value>,
     ) {
         let CSSPropertyValueSetRuleHandle::Mutable(properties) = properties.as_ref() else {
             self.unsupported("base:immutable-presentation-attribute-style");
@@ -768,13 +768,13 @@ impl<'d> StyleResolver<'d> {
         }
 
         let builder = &mut state.builder;
-        let mut resolver = production_style_builder::MathLengthResolver(
+        let mut resolver = style_builder::MathLengthResolver(
             CSSPropertyID::kInvalid,
             builder.GetFontDescription().ComputedSize(),
             self.collaborators.root_font_size,
             builder.EffectiveZoom(),
             self.media,
-            Some(production_style_builder::CurrentComputedLineHeight(builder)),
+            Some(style_builder::CurrentComputedLineHeight(builder)),
             self.collaborators.root_style.as_ref().map(|style| {
                 let style = unsafe { &*style.Get() };
                 style.ComputedLineHeight() / style.EffectiveZoom()

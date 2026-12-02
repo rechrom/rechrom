@@ -705,7 +705,7 @@ impl PageLoaderHost<'_> {
                         media_state.forced_colors.get(),
                     );
                     let evaluator =
-                        style::production_style_sheet::ProductionMediaQueryEvaluator::FromCachedData(
+                        style::parsed_style_sheet::CachedMediaQueryEvaluator::FromCachedData(
                             &values,
                         );
                     let queries =

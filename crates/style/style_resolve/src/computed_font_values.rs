@@ -1,6 +1,6 @@
 //! Chromium ComputedStyleUtils.cc:1075-1103,1226-1503,1514-1522;
 //! longhands_custom.cc:4432-4487,4587-4700,4754-4830.
-use crate::production_css_value::{self as values, Value};
+use crate::css_values::{self as values, Value};
 use font_engine::fonts::{
     font_description::{
         FontSynthesisSmallCaps, FontSynthesisStyle, FontSynthesisWeight, FontVariantPosition,

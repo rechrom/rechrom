@@ -4,7 +4,7 @@ use super::{
     CSSValueID, CSSValuePayload, GapDirection, Id, Shorthand, String, StylePropertySerializer,
     Value,
 };
-use crate::production_repeat_value::CSSRepeatValue;
+use crate::css_repeat_value::CSSRepeatValue;
 use std::rc::Rc;
 fn AllEqual(values: &[&Value]) -> bool {
     values[1..].iter().all(|value| *value == values[0])

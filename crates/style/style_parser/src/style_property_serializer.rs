@@ -3,7 +3,7 @@
 //! references to the original all CSSValue; no property-set copy is produced.
 #![allow(non_snake_case)]
 use crate::css_value::CSSValuePayload;
-use crate::production_css_value::Value;
+use crate::css_values::Value;
 use foundation::css_property_id::{
     kIntFirstCSSProperty, kIntLastCSSProperty, kNumCSSPropertyIDs, IsCSSPropertyIDWithName,
 };

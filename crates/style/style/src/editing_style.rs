@@ -5,8 +5,8 @@
 #![allow(non_snake_case)]
 use crate::{
     css_computed_style_declaration::{CSSComputedStyleDeclaration, ComputedPropertySet},
-    production_css_value::{self as values},
-    production_style_sheet_projection::{ParsedInlineStyle, RetainInlineProperties},
+    css_values::{self as values},
+    style_sheet_projection::{ParsedInlineStyle, RetainInlineProperties},
 };
 use cssom::{
     editing_style::{EditingStyleError as Error, EditingStyleOperation as Op},

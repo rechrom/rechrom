@@ -43,8 +43,8 @@ impl Default for KeyframeOffset {
 use crate::css_property_value_set::CSSPropertyValueSetRuleHandle;
 use crate::parser::css_parser_context::CSSParserContext;
 use crate::parser::css_parser_impl::CSSParserImpl;
-use crate::production_css_value::{self as values};
-use crate::production_style_sheet::Backend;
+use crate::css_values::{self as values};
+use crate::parsed_style_sheet::Backend;
 use foundation::String;
 use std::cell::RefCell;
 use std::rc::Rc;

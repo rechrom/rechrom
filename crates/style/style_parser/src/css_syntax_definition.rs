@@ -11,8 +11,8 @@ use crate::{
     css_primitive_value::UnitType,
     css_syntax_component::{CSSSyntaxComponent, CSSSyntaxRepeat, CSSSyntaxType},
     css_syntax_string_parser::{SyntaxType, ValidSyntaxIdent},
-    production_css_value as values,
-    production_property_parser::{
+    css_values as values,
+    property_parser::{
         ConsumeColor, ConsumeMath, ParsePropertyTokens, PropertyParseErrorKind, VariableTokenReplay,
     },
 };
@@ -307,7 +307,7 @@ fn ConsumeSingleType<T: TokenStreamTokenizer>(
                 crate::css_parser_mode::CSSParserMode::kHTMLStandardMode,
             )
             .map_err(|error| match error.kind {
-                crate::production_property_parser::PropertyParseErrorKind::Unsupported => {
+                crate::property_parser::PropertyParseErrorKind::Unsupported => {
                     Unsupported(ty)
                 }
                 _ => Invalid,
@@ -402,7 +402,7 @@ mod tests {
     use super::*;
     use crate::{
         css_parser_mode::CSSParserMode, css_value::CSSValuePayload,
-        production_property_parser::ParseCustomProperty,
+        property_parser::ParseCustomProperty,
     };
 
     fn variable_data(text: &str) -> Rc<values::CSSVariableData> {

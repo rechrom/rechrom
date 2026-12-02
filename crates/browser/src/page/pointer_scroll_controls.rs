@@ -418,7 +418,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
                 let index = document.FindNodeById(plan.node_id).ok_or_else(|| {
                     io::Error::new(io::ErrorKind::NotFound, "resize element detached")
                 })?;
-                let value = style::production_css_value::numeric(
+                let value = style::css_values::numeric(
                     value as f64,
                     style::css_primitive_value::UnitType::kPixels,
                 );

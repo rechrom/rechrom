@@ -38,8 +38,8 @@ pub use cascade_operations::SupportsBaseAppearance;
 
 use crate::custom_properties::{CustomProperties, SubstitutionContext};
 use crate::layout_theme::SystemColorContext;
-use crate::production_container_runtime::ProductionContainerRuntime;
-use crate::production_style_builder::{ColorSchemeSettings, ElementStyleResources, FontMetricsResolver};
+use crate::container_query_evaluator::ContainerQueryEvaluator;
+use crate::style_builder::{ColorSchemeSettings, ElementStyleResources, FontMetricsResolver};
 use crate::style_cascade::apply::{CascadeFallback, StyleCascadeInputs};
 use foundation::{gfx, CSSValueID, EInsideLink, ETextOrientation, Persistent, WritingMode};
 use layout_style::style::color_scheme::mojom::blink::ColorScheme;
@@ -57,12 +57,12 @@ use style_model::css_parser_mode::CSSParserMode;
 use style_model::properties::css_property::{CSSProperty, Flags as PropertyFlags};
 use style_parser::css_value::{CSSValue, CSSValuePayload};
 use style_sheets::media_queries::MediaValuesCachedData;
-use style_sheets::production_style_sheet::ProductionFunctionRegistry;
+use style_sheets::parsed_style_sheet::ScopedFunctionRuleMap;
 use style_sheets::property_registry::PropertyRegistry;
 
 pub type ComputedStyleHandle = Persistent<ComputedStyle>;
 pub type ResolverValue = CSSValue;
-pub type ResolverURIValue = style_parser::production_css_value::CSSURIValue;
+pub type ResolverURIValue = style_parser::css_values::CSSURIValue;
 
 // Required StyleRequest::RequestType dependency, style_request.h:42.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,8 +186,8 @@ pub struct StyleResolverState<'a> {
     document_element_style: OnceCell<ComputedStyleHandle>,
     is_document_element: Cell<bool>,
     property_registry: Option<&'a PropertyRegistry>,
-    function_registry: Option<&'a ProductionFunctionRegistry>,
-    container_runtime: Option<&'a ProductionContainerRuntime<'a>>,
+    function_registry: Option<&'a ScopedFunctionRuleMap>,
+    container_runtime: Option<&'a ContainerQueryEvaluator<'a>>,
     // Kept: platform service injected by the embedding (AGENTS 1.5).
     font_metrics: Option<&'a dyn FontMetricsResolver>,
     // cpp: ElementStyleResources (image and SVG resource loading).

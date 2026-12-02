@@ -86,8 +86,8 @@ pub type LayerName = Vec<AtomicString>;
 // `Unavailable` (uninhabited): CSSParserImpl never constructs such a rule.
 use crate::container_query::ContainerQuery as ContainerQueryClass;
 use crate::css_property_value_set::CSSPropertyValueSetRuleHandle;
-use crate::production_css_value::{self as values, CSSVariableData};
-use crate::production_style_sheet::{ConcreteKeyframes, ContainerSet, QuerySet, Unavailable};
+use crate::css_values::{self as values, CSSVariableData};
+use crate::parsed_style_sheet::{ConcreteKeyframes, ContainerSet, QuerySet, Unavailable};
 use crate::rule_set::{RuleSetConditionalLocals, RuleSetMixinBinding, RuleSetMixinLocals};
 use crate::style_rule_font_feature_values::{StyleRuleFontFeature, StyleRuleFontFeatureValues};
 use crate::style_rule_import::StyleRuleImport;

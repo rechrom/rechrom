@@ -278,7 +278,7 @@ impl DocumentStyleEngine {
 
     pub(crate) fn SetFontMetricsResolver(
         &mut self,
-        resolver: Rc<dyn production_style_builder::FontMetricsResolver>,
+        resolver: Rc<dyn style_builder::FontMetricsResolver>,
     ) {
         self.font_metrics = Some(resolver);
     }
@@ -377,7 +377,7 @@ impl DocumentStyleEngine {
     pub(crate) fn SetColorSchemeSettings(
         &mut self,
         owner: &mut DOM,
-        settings: production_style_builder::ColorSchemeSettings,
+        settings: style_builder::ColorSchemeSettings,
     ) -> Result<(), DocumentStyleError> {
         self.EnsureAttached()?;
         if owner.GetDocument().RootHandle() != self.document {

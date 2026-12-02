@@ -32,7 +32,7 @@ pub fn IsAffectedByAll(id: CSSPropertyID) -> bool {
     let property = crate::properties::css_property::CSSProperty::Get(id);
     !property.IsInternal()
         && property.IsProperty()
-        && !crate::production_property_metadata::ExcludedFromAll(id)
+        && !crate::property_parser_metadata::ExcludedFromAll(id)
 }
 
 pub struct CSSPropertyValue {
@@ -93,7 +93,7 @@ impl CSSPropertyValue {
         if !self.IsSetFromShorthand() {
             return CSSPropertyID::kInvalid;
         }
-        let shorthands = crate::production_property_metadata::MatchingShorthands(self.PropertyID());
+        let shorthands = crate::property_parser_metadata::MatchingShorthands(self.PropertyID());
         shorthands[((self.bits_ >> Self::INDEX_SHIFT) & 3) as usize]
     }
     pub fn IsImportant(&self) -> bool {

@@ -6,7 +6,7 @@
 #![allow(non_snake_case)]
 
 use crate::media_queries::MediaValuesCachedData;
-use crate::resolver::production_style_builder::FontMetricsResolver;
+use crate::resolver::style_builder::FontMetricsResolver;
 use layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics;
 use std::rc::Rc;
 

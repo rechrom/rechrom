@@ -15,23 +15,23 @@ use style_parser::css_parser_context::{
 };
 use style_parser::css_parser_mode::CSSParserMode;
 use style_parser::css_resource_fetch_restriction::ResourceFetchRestriction;
-use style_parser::production_css_execution_context::{
-    CSSReferrerPolicy, ProductionCSSDOMWrapperWorld, ProductionCSSExecutionContext,
-    ProductionCSSReferrer,
+use style_parser::execution_context::{
+    CSSReferrerPolicy, DOMWrapperWorld, ExecutionContext,
+    Referrer,
 };
-use style_parser::production_css_value::ProductionURL;
+use style_parser::css_values::KURL;
 
 /// The Document facet CSSParserContext reads, with its own UseCounter and an
 /// attached ExecutionContext that owns a separate deprecation counter.
 struct TestDocument {
     handle: DocumentHandle,
     counters: Rc<CSSUseCounter>,
-    execution: Rc<ProductionCSSExecutionContext>,
+    execution: Rc<ExecutionContext>,
 }
 
 fn document(sanitization: bool) -> TestDocument {
     let counters = Rc::new(CSSUseCounter::default());
-    let execution = ProductionCSSExecutionContext::new(
+    let execution = ExecutionContext::new(
         7,
         Arc::new(AtomicBool::new(true)),
         SecureContextMode::kSecureContext,
@@ -50,15 +50,15 @@ fn document(sanitization: bool) -> TestDocument {
     }
 }
 
-fn world() -> Rc<ProductionCSSDOMWrapperWorld> {
-    Rc::new(ProductionCSSDOMWrapperWorld {
+fn world() -> Rc<DOMWrapperWorld> {
+    Rc::new(DOMWrapperWorld {
         identity: 3,
         world_id: 1,
     })
 }
 
-fn referrer(value: &str) -> ProductionCSSReferrer {
-    ProductionCSSReferrer {
+fn referrer(value: &str) -> Referrer {
+    Referrer {
         referrer: String::from(value),
         policy: CSSReferrerPolicy::StrictOriginWhenCrossOrigin,
     }
@@ -66,10 +66,10 @@ fn referrer(value: &str) -> ProductionCSSReferrer {
 
 fn context(
     document: Option<&DocumentHandle>,
-    world: Option<Rc<ProductionCSSDOMWrapperWorld>>,
+    world: Option<Rc<DOMWrapperWorld>>,
 ) -> CSSParserContext {
     CSSParserContext::new(
-        ProductionURL::FromString("https://example.test/base/sheet.css"),
+        KURL::FromString("https://example.test/base/sheet.css"),
         false,
         Some(String::from("legacy")),
         CSSParserMode::kHTMLQuirksMode,
@@ -103,7 +103,7 @@ fn copy_equality_weak_document_and_world_identity() {
     assert_eq!(source.GetExecutionContext().unwrap().DocumentIdentity(), 7);
     let import = CSSParserContext::CopyForImport(
         &source,
-        ProductionURL::FromString("https://example.test/import.css"),
+        KURL::FromString("https://example.test/import.css"),
         true,
         referrer("https://example.test/base/sheet.css"),
         Some(String::from("import encoding")),
@@ -111,7 +111,7 @@ fn copy_equality_weak_document_and_world_identity() {
     );
     assert_eq!(
         import.BaseURL(),
-        &ProductionURL::FromString("https://example.test/import.css")
+        &KURL::FromString("https://example.test/import.css")
     );
     assert!(import.IsOriginClean());
     // CSSParserIgnoreCharsetForURLs is enabled: the charset is not retained.
@@ -142,19 +142,19 @@ fn url_dispatch_distinguishes_null_empty_and_ignores_charset() {
     assert_eq!(context.Charset(), &None);
     let null = String::default();
     let empty = String::from("");
-    assert_eq!(context.CompleteURL(&null), ProductionURL::Null);
-    assert_eq!(context.CompleteNonEmptyURL(&null), ProductionURL::Null);
+    assert_eq!(context.CompleteURL(&null), KURL::Null);
+    assert_eq!(context.CompleteNonEmptyURL(&null), KURL::Null);
     assert_eq!(
         context.CompleteNonEmptyURL(&empty),
-        ProductionURL::Value(String::from(""))
+        KURL::Value(String::from(""))
     );
     assert_eq!(
         context.CompleteURL(&String::from("relative.png")),
-        ProductionURL::FromString("https://example.test/base/relative.png")
+        KURL::FromString("https://example.test/base/relative.png")
     );
     assert_eq!(
         context.CompleteURL(&String::from("https://other.test/a.png")),
-        ProductionURL::FromString("https://other.test/a.png")
+        KURL::FromString("https://other.test/a.png")
     );
 }
 
@@ -214,7 +214,7 @@ fn constructors_and_strict_pool_preserve_source_inputs() {
     let document = document(false);
     let snapshot = DocumentSnapshot {
         document: document.handle.clone(),
-        base_url: ProductionURL::FromString("https://example.test/document.html"),
+        base_url: KURL::FromString("https://example.test/document.html"),
         in_quirks_mode: true,
         is_html_document: false,
         referrer_policy: CSSReferrerPolicy::SameOrigin,
@@ -231,10 +231,10 @@ fn constructors_and_strict_pool_preserve_source_inputs() {
     assert!(context.IsDocumentHandleEqual(Some(&document.handle)));
     assert_eq!(
         context.BaseURL(),
-        &ProductionURL::FromString("https://example.test/document.html")
+        &KURL::FromString("https://example.test/document.html")
     );
     let execution = ExecutionContextSnapshot {
-        url: ProductionURL::FromString("https://user:pass@example.test/worker.js#frag"),
+        url: KURL::FromString("https://user:pass@example.test/worker.js#frag"),
         referrer_policy: CSSReferrerPolicy::Origin,
         secure_context_mode: SecureContextMode::kSecureContext,
         world: Some(world()),

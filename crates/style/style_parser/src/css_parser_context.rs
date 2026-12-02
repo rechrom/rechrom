@@ -12,11 +12,11 @@
 
 use super::css_parser_mode::{CSSParserMode, IsUseCounterEnabledForMode};
 use crate::css_at_rule_id::CSSAtRuleID;
-use crate::production_css_execution_context::{
-    CSSReferrerPolicy, ProductionCSSDOMWrapperWorld, ProductionCSSExecutionContext,
-    ProductionCSSReferrer,
+use crate::execution_context::{
+    CSSReferrerPolicy, DOMWrapperWorld, ExecutionContext,
+    Referrer,
 };
-use crate::production_css_value::ProductionURL;
+use crate::css_values::KURL;
 use foundation::css_use_counter::{CSSParserFeature, CSSUseCounter};
 use foundation::{CSSPropertyID, String};
 use std::cell::{Cell, RefCell};
@@ -58,14 +58,14 @@ impl Feature {
 /// ExecutionContext and IsForMarkupSanitization. The Style-owned CSSOM source
 /// (style_sheets cssom_execution_context.rs) creates one per Document.
 pub struct ParserDocument {
-    execution: Rc<RefCell<Weak<ProductionCSSExecutionContext>>>,
+    execution: Rc<RefCell<Weak<ExecutionContext>>>,
     execution_attached: Rc<Cell<bool>>,
     counters: Rc<CSSUseCounter>,
     is_for_markup_sanitization: bool,
 }
 impl ParserDocument {
     pub fn new(
-        execution: Rc<RefCell<Weak<ProductionCSSExecutionContext>>>,
+        execution: Rc<RefCell<Weak<ExecutionContext>>>,
         execution_attached: Rc<Cell<bool>>,
         counters: Rc<CSSUseCounter>,
         is_for_markup_sanitization: bool,
@@ -86,7 +86,7 @@ impl ParserDocument {
     pub fn CountProperty(&self, property: CSSPropertyID) {
         self.counters.CountProperty(property);
     }
-    pub fn GetExecutionContext(&self) -> Option<Rc<ProductionCSSExecutionContext>> {
+    pub fn GetExecutionContext(&self) -> Option<Rc<ExecutionContext>> {
         if !self.execution_attached.get() {
             return None;
         }
@@ -107,14 +107,14 @@ pub type WeakDocumentHandle = Weak<ParserDocument>;
 pub struct DocumentExecutionContextSnapshot {
     pub outgoing_referrer: String,
     pub secure_context_mode: SecureContextMode,
-    pub world: Option<Rc<ProductionCSSDOMWrapperWorld>>,
+    pub world: Option<Rc<DOMWrapperWorld>>,
 }
 
 // All document construction inputs are explicit, including the test-only
 // absence of its execution context. The handle is separately retained weakly.
 pub struct DocumentSnapshot {
     pub document: DocumentHandle,
-    pub base_url: ProductionURL,
+    pub base_url: KURL,
     pub in_quirks_mode: bool,
     pub is_html_document: bool,
     pub referrer_policy: CSSReferrerPolicy,
@@ -124,10 +124,10 @@ pub struct DocumentSnapshot {
 // local_dom_window_document is populated only for a LocalDOMWindow context;
 // worker contexts pass None, exactly as the source's IsA<LocalDOMWindow> branch.
 pub struct ExecutionContextSnapshot {
-    pub url: ProductionURL,
+    pub url: KURL,
     pub referrer_policy: CSSReferrerPolicy,
     pub secure_context_mode: SecureContextMode,
-    pub world: Option<Rc<ProductionCSSDOMWrapperWorld>>,
+    pub world: Option<Rc<DOMWrapperWorld>>,
     pub local_dom_window_document: Option<DocumentHandle>,
 }
 
@@ -148,9 +148,9 @@ pub fn StrippedReferrer(value: &str) -> String {
 
 // KURL(base, relative, encoding). The charset never reaches URL resolution
 // because CSSParserIgnoreCharsetForURLs is enabled (see CSSParserContext::new).
-fn ResolveURL(base: &ProductionURL, input: &String) -> ProductionURL {
+fn ResolveURL(base: &KURL, input: &String) -> KURL {
     if input.empty() {
-        return ProductionURL::Value(String::from(""));
+        return KURL::Value(String::from(""));
     }
     let input_utf8 = input.Utf8();
     let resolved = base
@@ -160,7 +160,7 @@ fn ResolveURL(base: &ProductionURL, input: &String) -> ProductionURL {
         .or_else(|| url::Url::parse(&input_utf8).ok())
         .map(|url| url.to_string())
         .unwrap_or(input_utf8);
-    ProductionURL::Value(String::FromUtf8(resolved.as_bytes()))
+    KURL::Value(String::FromUtf8(resolved.as_bytes()))
 }
 
 // RuntimeEnabledFeatures::CSSParserIgnoreCharsetForURLsEnabled() (stable).
@@ -168,11 +168,11 @@ const CSS_PARSER_IGNORE_CHARSET_FOR_URLS_ENABLED: bool = true;
 
 // cpp: css_parser_context.h:153-177
 pub struct CSSParserContext {
-    base_url: ProductionURL,
-    world: Option<Rc<ProductionCSSDOMWrapperWorld>>,
+    base_url: KURL,
+    world: Option<Rc<DOMWrapperWorld>>,
     origin_clean: bool,
     mode: Cell<CSSParserMode>,
-    referrer: ProductionCSSReferrer,
+    referrer: Referrer,
     is_ad_related: Cell<bool>,
     is_html_document: bool,
     secure_context_mode: SecureContextMode,
@@ -185,14 +185,14 @@ impl CSSParserContext {
     // cpp: css_parser_context.cc:138-161
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        base_url: ProductionURL,
+        base_url: KURL,
         origin_clean: bool,
         charset: Option<String>,
         mode: CSSParserMode,
-        referrer: ProductionCSSReferrer,
+        referrer: Referrer,
         is_html_document: bool,
         secure_context_mode: SecureContextMode,
-        world: Option<Rc<ProductionCSSDOMWrapperWorld>>,
+        world: Option<Rc<DOMWrapperWorld>>,
         document: Option<&DocumentHandle>,
         resource_fetch_restriction: ResourceFetchRestriction,
     ) -> Self {
@@ -240,9 +240,9 @@ impl CSSParserContext {
     // cpp: css_parser_context.cc:52-69
     pub fn CopyForImport(
         other: &Self,
-        base_url: ProductionURL,
+        base_url: KURL,
         origin_clean: bool,
-        referrer: ProductionCSSReferrer,
+        referrer: Referrer,
         charset: Option<String>,
         document: Option<&DocumentHandle>,
     ) -> Self {
@@ -268,11 +268,11 @@ impl CSSParserContext {
         document: Option<&DocumentHandle>,
     ) -> Self {
         Self::new(
-            ProductionURL::Null,
+            KURL::Null,
             true,
             None,
             mode,
-            ProductionCSSReferrer::Empty(),
+            Referrer::Empty(),
             false,
             secure,
             None,
@@ -284,12 +284,12 @@ impl CSSParserContext {
     pub fn FromDocument(document: &DocumentSnapshot) -> Self {
         Self::FromDocumentWithBaseURL(document, document.base_url.clone())
     }
-    pub fn FromDocumentWithBaseURL(document: &DocumentSnapshot, base_url: ProductionURL) -> Self {
+    pub fn FromDocumentWithBaseURL(document: &DocumentSnapshot, base_url: KURL) -> Self {
         let outgoing = document
             .execution_context
             .as_ref()
             .map_or_else(String::default, |context| context.outgoing_referrer.clone());
-        let referrer = ProductionCSSReferrer {
+        let referrer = Referrer {
             referrer: outgoing,
             policy: document.referrer_policy,
         };
@@ -305,9 +305,9 @@ impl CSSParserContext {
     // cpp: css_parser_context.cc:100-121
     pub fn FromDocumentWithOptions(
         document: &DocumentSnapshot,
-        base_url: ProductionURL,
+        base_url: KURL,
         origin_clean: bool,
-        referrer: ProductionCSSReferrer,
+        referrer: Referrer,
         charset: Option<String>,
         restriction: ResourceFetchRestriction,
     ) -> Self {
@@ -339,7 +339,7 @@ impl CSSParserContext {
             true,
             None,
             CSSParserMode::kHTMLStandardMode,
-            ProductionCSSReferrer {
+            Referrer {
                 referrer: context
                     .url
                     .AsString()
@@ -357,13 +357,13 @@ impl CSSParserContext {
     pub fn Mode(&self) -> CSSParserMode {
         self.mode.get()
     }
-    pub fn BaseURL(&self) -> &ProductionURL {
+    pub fn BaseURL(&self) -> &KURL {
         &self.base_url
     }
     pub fn Charset(&self) -> &Option<String> {
         &self.charset
     }
-    pub fn GetReferrer(&self) -> &ProductionCSSReferrer {
+    pub fn GetReferrer(&self) -> &Referrer {
         &self.referrer
     }
     pub fn IsAdRelated(&self) -> bool {
@@ -395,15 +395,15 @@ impl CSSParserContext {
         self.secure_context_mode == SecureContextMode::kSecureContext
     }
     // cpp: css_parser_context.cc:203-218
-    pub fn CompleteURL(&self, url: &String) -> ProductionURL {
+    pub fn CompleteURL(&self, url: &String) -> KURL {
         if url.IsNull() {
-            return ProductionURL::Null;
+            return KURL::Null;
         }
         ResolveURL(self.BaseURL(), url)
     }
-    pub fn CompleteNonEmptyURL(&self, url: &String) -> ProductionURL {
+    pub fn CompleteNonEmptyURL(&self, url: &String) -> KURL {
         if url.empty() && !url.IsNull() {
-            return ProductionURL::Value(String::from(""));
+            return KURL::Value(String::from(""));
         }
         self.CompleteURL(url)
     }
@@ -457,7 +457,7 @@ impl CSSParserContext {
     pub fn GetDocument(&self) -> Option<DocumentHandle> {
         self.document.as_ref().and_then(Weak::upgrade)
     }
-    pub fn GetExecutionContext(&self) -> Option<Rc<ProductionCSSExecutionContext>> {
+    pub fn GetExecutionContext(&self) -> Option<Rc<ExecutionContext>> {
         self.GetDocument()
             .and_then(|document| document.GetExecutionContext())
     }
@@ -466,7 +466,7 @@ impl CSSParserContext {
             .is_some_and(|document| document.IsForMarkupSanitization())
     }
     // cpp: css_parser_context.h:123
-    pub fn JavascriptWorld(&self) -> Option<&Rc<ProductionCSSDOMWrapperWorld>> {
+    pub fn JavascriptWorld(&self) -> Option<&Rc<DOMWrapperWorld>> {
         self.world.as_ref()
     }
     // cpp: css_parser_context.cc:262-280

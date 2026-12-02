@@ -11,11 +11,11 @@ use style_sheets::media_queries::media_query_exp::{
     MediaQueryExp, MediaQueryExpBounds, MediaQueryExpComparison, MediaQueryExpValue,
 };
 use style_sheets::media_queries::media_values::MediaValues;
-use super::production_container_query::{ContainerFallback, ContainerStyleResolver};
+use super::container_query_evaluation::{ContainerFallback, ContainerStyleResolver};
 use style_parser::css_numeric_literal_value::CSSNumericLiteralValue;
 use style_parser::css_value::CSSValuePayload;
 use style_model::kleene_value::{KleeneAnd, KleeneValue};
-use style_parser::production_css_value::{CSSUnparsedDeclarationValue, CSSVariableData, Value};
+use style_parser::css_values::{CSSUnparsedDeclarationValue, CSSVariableData, Value};
 use foundation::AtomicString;
 use std::rc::Rc;
 use style_match::media_query_result::MediaQueryResultFlags;

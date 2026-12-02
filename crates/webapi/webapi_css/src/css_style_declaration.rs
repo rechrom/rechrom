@@ -34,7 +34,7 @@ pub type CSSOMDocument = (
 
 /// The current main-world CSSOM world value the facade's ScriptInvocation
 /// installs.
-pub type CSSOMWorldSlot = RefCell<Option<Rc<style::ProductionCSSDOMWrapperWorld>>>;
+pub type CSSOMWorldSlot = RefCell<Option<Rc<style::DOMWrapperWorld>>>;
 
 /// An ECMAScript array index (CanonicalNumericIndexString below 2^32 - 1):
 /// the V8 indexed interceptor's keys.

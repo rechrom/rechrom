@@ -999,8 +999,8 @@ pub fn ScrolledMediaFeatureEval<V>(
 // cpp: media_query_evaluator.cc:83-88,1928-1962. Numeric coercion belongs to
 // StyleCascade; this comparison receives its already resolved literal values.
 pub fn EvalStyleRangeValues(
-    reference: &crate::production_css_value::Value,
-    query: &crate::production_css_value::Value,
+    reference: &crate::css_values::Value,
+    query: &crate::css_values::Value,
     op: MediaQueryOperator,
     reverse_op: bool,
 ) -> KleeneValue {

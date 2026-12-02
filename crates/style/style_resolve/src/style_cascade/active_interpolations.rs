@@ -7,9 +7,9 @@
 use super::apply::CascadeFallback;
 use crate::css_property_name::CSSPropertyName;
 use crate::css_property_value::CSSPropertyValue;
-use crate::production_css_value::Value;
+use crate::css_values::Value;
 use style_model::css_parser_mode::CSSParserMode;
-use style_parser::production_property_parser::ParseDeclarationList;
+use style_parser::property_parser::ParseDeclarationList;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 

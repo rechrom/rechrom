@@ -1062,7 +1062,7 @@ impl FrameLoaderHost {
                         page.forced_colors.get(),
                     );
                     let evaluator =
-                        style::production_style_sheet::ProductionMediaQueryEvaluator::FromCachedData(
+                        style::parsed_style_sheet::CachedMediaQueryEvaluator::FromCachedData(
                             &data,
                         );
                     evaluator.EvalSet(

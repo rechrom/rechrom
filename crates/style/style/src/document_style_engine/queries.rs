@@ -169,7 +169,7 @@ impl<'a> StyleQuery<'a> {
                         if data.insert(Rc::as_ptr(value)) {
                             stats.variable_data_owners += 1;
                             stats.token_inline_capacity += value.tokens.capacity()
-                                * std::mem::size_of::<crate::production_css_value::VariableToken>();
+                                * std::mem::size_of::<crate::css_values::VariableToken>();
                         }
                     }
                 }

@@ -362,7 +362,7 @@ pub fn AdjustForForcedColorsMode(
     ) {
         let mut description = builder.GetFontDescription().clone();
         description.SetVariantEmoji(FontVariantEmoji::kTextVariantEmoji);
-        crate::production_style_builder::StageFontDescription(builder, &description);
+        crate::style_builder::StageFontDescription(builder, &description);
     }
     if builder.InternalForcedColor().IsSystemColor() {
         let color = ResolveSystemColor(builder.InternalForcedColor(), scheme, system_colors)

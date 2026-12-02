@@ -23,8 +23,8 @@
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
 use crate::media_query_result::{MediaQueryResultFlags, MediaQuerySetResult};
-use crate::production_style_sheet::{
-    Backend, ProductionMediaQueryEvaluator as MediaQueryEvaluator, QuerySet as MediaQuerySet,
+use crate::parsed_style_sheet::{
+    Backend, CachedMediaQueryEvaluator as MediaQueryEvaluator, QuerySet as MediaQuerySet,
     Unavailable,
 };
 use crate::rule_set::{Document, RuleSet};
@@ -314,7 +314,7 @@ impl StyleSheetContents {
     pub fn Charset(&self) -> &Option<String> {
         self.parser_context.Charset()
     }
-    pub fn BaseURL(&self) -> &style_parser::production_css_value::ProductionURL {
+    pub fn BaseURL(&self) -> &style_parser::css_values::KURL {
         self.parser_context.BaseURL()
     }
     pub fn OriginalURL(&self) -> String {

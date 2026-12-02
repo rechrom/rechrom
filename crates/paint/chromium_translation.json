@@ -18375,7 +18375,7 @@
             [2275, 2280],
             [2351, 2365]
           ],
-          "rust": "crates/layoutng/layoutng_style/src/css/css_gradient_value.rs; crates/layoutng/layoutng_style/src/css/css_image_generator_value.rs; crates/layoutng/layoutng_style/src/style/style_generated_image.rs; crates/style/style_resolve/src/production_style_builder.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/prepaint/src/paint_shader_resolver.rs",
+          "rust": "crates/layoutng/layoutng_style/src/css/css_gradient_value.rs; crates/layoutng/layoutng_style/src/css/css_image_generator_value.rs; crates/layoutng/layoutng_style/src/style/style_generated_image.rs; crates/style/style_resolve/src/style_builder.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/prepaint/src/paint_shader_resolver.rs",
           "note": "the admitted computed linear/radial/conic values retain normalized geometry, repeat mode, interpolation space, hue method, symbolic colors and stops; equality, current-color detection, post-resolution absence of container units, opacity and tracing preserve the source decisions across the existing Style -> LayoutFragment boundary"
         },
         {
@@ -18552,7 +18552,7 @@
             [71, 95],
             [104, 126]
           ],
-          "rust": "crates/layoutng/layoutng_style/src/style/style_generated_image.rs; crates/layoutng/layoutng_style/src/css/css_gradient_value.rs; crates/layoutng/layoutng_style/src/style/generated_gradient_image.rs; crates/layoutng/layoutng_style/src/css/css_to_length_conversion_data.rs; crates/style/style_resolve/src/production_style_builder.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/mask_image_style_projection.rs",
+          "rust": "crates/layoutng/layoutng_style/src/style/style_generated_image.rs; crates/layoutng/layoutng_style/src/css/css_gradient_value.rs; crates/layoutng/layoutng_style/src/style/generated_gradient_image.rs; crates/layoutng/layoutng_style/src/css/css_to_length_conversion_data.rs; crates/style/style_resolve/src/style_builder.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/mask_image_style_projection.rs",
           "note": "the generated StyleImage owner now resides in its source-named module, retains pre-cached ContainerSizes, includes those sizes in semantic equality, passes them through GetImage, traces both retained values, and keeps the existing package inputs and public gradient import path"
         },
         {
@@ -18619,7 +18619,7 @@
           "lines": [
             [248, 278]
           ],
-          "rust": "crates/layoutng/layoutng_style/src/css/css_to_length_conversion_data.rs; crates/layoutng/layoutng_style/src/style/style_generated_image.rs; crates/style/style_resolve/src/production_style_builder.rs",
+          "rust": "crates/layoutng/layoutng_style/src/css/css_to_length_conversion_data.rs; crates/layoutng/layoutng_style/src/style/style_generated_image.rs; crates/style/style_resolve/src/style_builder.rs",
           "note": "the generated-image boundary retains the source PreCachedCopy result, compares width and height, exposes the two cached dimensions and traces the pre-cached value without crossing the established Style input boundary with an Element"
         },
         {
@@ -19207,7 +19207,7 @@
               7293
             ]
           ],
-          "rust": "crates/style/style_parser/src/production_property_parser/viewport_parser.rs; crates/style/style/tests/production_viewport.rs; crates/browser/tests/layout_image_opacity.rs",
+          "rust": "crates/style/style_parser/src/property_parser/viewport_parser.rs; crates/style/style/tests/viewport.rs; crates/browser/tests/layout_image_opacity.rs",
           "note": "object-view-box accepts none plus inset(), rect() and xywh(), rejects other basic-shape kinds, and keeps the typed value for computed-style conversion"
         }
       ]
@@ -19225,7 +19225,7 @@
               706
             ]
           ],
-          "rust": "crates/style/style_parser/src/production_property_parser/effects_parser.rs; crates/style/style_parser/src/production_effects_value.rs; crates/style/style/tests/production_viewport.rs; crates/browser/tests/layout_image_opacity.rs",
+          "rust": "crates/style/style_parser/src/property_parser/effects_parser.rs; crates/style/style_parser/src/css_basic_shape_values.rs; crates/style/style/tests/viewport.rs; crates/browser/tests/layout_image_opacity.rs",
           "note": "the shared typed basic-rectangle consumers preserve one-to-four inset expansion, exact rect edges including auto, non-negative xywh width/height, common round radii, restoring block consumption and invalid-input rejection"
         }
       ]
@@ -19243,7 +19243,7 @@
               721
             ]
           ],
-          "rust": "crates/style/style_resolve/src/production_style_builder/effects_application.rs; crates/style/style_resolve/src/production_style_builder/viewport_application.rs; crates/layoutng/layout_algo_replaced/src/layout_replaced.rs; crates/style/style/tests/production_viewport.rs; crates/browser/tests/layout_image_opacity.rs",
+          "rust": "crates/style/style_resolve/src/style_builder/effects_application.rs; crates/style/style_resolve/src/style_builder/viewport_application.rs; crates/layoutng/layout_algo_replaced/src/layout_replaced.rs; crates/style/style/tests/viewport.rs; crates/browser/tests/layout_image_opacity.rs",
           "note": "inset converts directly to BasicShapeInset; rect lowers right/bottom coordinates to complementary insets with auto at the reference-box edge; xywh lowers x/y/width/height to the equivalent inset calculations; all retain corner radii and apply effective zoom once before LayoutReplaced consumes the shape"
         }
       ]
@@ -19261,7 +19261,7 @@
               3509
             ]
           ],
-          "rust": "crates/style/style_resolve/src/production_style_builder/viewport_application.rs; crates/style/style_resolve/src/production_style_builder/effects_application.rs; crates/style/style/tests/production_viewport.rs",
+          "rust": "crates/style/style_resolve/src/style_builder/viewport_application.rs; crates/style/style_resolve/src/style_builder/effects_application.rs; crates/style/style/tests/viewport.rs",
           "note": "only inset, rect and xywh reach BasicShapeForValue and the native ComputedStyle ObjectViewBox member"
         }
       ]
@@ -19279,7 +19279,7 @@
               345
             ]
           ],
-          "rust": "crates/style/style_parser/src/production_effects_value.rs; crates/style/style_parser/src/production_css_value.rs; crates/style/style/tests/production_viewport.rs",
+          "rust": "crates/style/style_parser/src/css_basic_shape_values.rs; crates/style/style_parser/src/css_values.rs; crates/style/style/tests/viewport.rs",
           "note": "the typed xywh value retains x, y, non-negative width and height, four corner radii, CSS equality and random-function traversal; Rust Rc ownership replaces explicit Oilpan tracing"
         }
       ]
@@ -19301,7 +19301,7 @@
               493
             ]
           ],
-          "rust": "crates/style/style_parser/src/production_effects_value.rs; crates/style/style_parser/src/production_property_parser/effects_parser.rs; crates/style/style/tests/production_viewport.rs",
+          "rust": "crates/style/style_parser/src/css_basic_shape_values.rs; crates/style/style_parser/src/property_parser/effects_parser.rs; crates/style/style/tests/viewport.rs",
           "note": "xywh serialization, value equality and non-negative literal validation match the typed production CSS value; explicit C++ GC TraceAfterDispatch is ownership plumbing rather than a separate Rust runtime behavior"
         }
       ]

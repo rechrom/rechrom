@@ -5,7 +5,7 @@ use super::serialization::{CssValueFromFontSizeNumber, Inline, Matched};
 use super::*;
 use crate::{
     document_style_engine::DocumentStyleEngine,
-    resolver::production_style_builder::custom_properties::EnvironmentVariableResolver,
+    resolver::style_builder::custom_properties::EnvironmentVariableResolver,
     serialization_style_query::SerializationRuleScope,
 };
 use cssom::editing_style::{
@@ -231,7 +231,7 @@ fn ImplicitConflicts(
             let implicit = if property == P::kFontSize {
                 CssValueFromFontSizeNumber(attribute_value.value.as_bytes()).map(values::identifier)
             } else {
-                match style_parser::production_property_parser::ParseProperty(property,&foundation::String::from(attribute_value.value.as_str()),false,crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode){Ok(parsed)=>parsed.into_iter().find(|p|p.PropertyID()==property).map(|p|p.ValueRef()),Err(e) if e.kind==style_parser::production_property_parser::PropertyParseErrorKind::Invalid=>None,Err(_)=>return Err(Error::UnavailableComputedValue)}
+                match style_parser::property_parser::ParseProperty(property,&foundation::String::from(attribute_value.value.as_str()),false,crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode){Ok(parsed)=>parsed.into_iter().find(|p|p.PropertyID()==property).map(|p|p.ValueRef()),Err(e) if e.kind==style_parser::property_parser::PropertyParseErrorKind::Invalid=>None,Err(_)=>return Err(Error::UnavailableComputedValue)}
             };
             if implicit.as_ref().is_none_or(|v| v.as_ref() != current) {
                 attributes.push(foundation::QualifiedName::new(
