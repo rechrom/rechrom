@@ -8,6 +8,6 @@ browser_tracing = { path = "../../tracing" }
 foundation = { path = "../../foundation" }
 layout = { path = "../../layout/layout" }
 paint_input_types = { path = "../../layout/paint_input_types" }
-paint_model = { path = "../paint_model" }
-paint_record = { path = "../paint_record" }
+paint_artifact = { path = "../paint_artifact" }
+paint_painter_base = { path = "../paint_painter_base" }
 prepaint = { path = "../prepaint" }

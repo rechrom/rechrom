@@ -20,7 +20,7 @@ use layout::input::Position;
 use foundation::TrustedIdentityHashMap;
 use layout::paint::FragmentPaintData;
 use layout::views::paint_layer::{PaintLayer, PaintLayers};
-use paint_record::paint_object::{PaintObject, PaintWalkContext, ResolvedFragment};
+use paint_painter_base::paint_object::{PaintObject, PaintWalkContext, ResolvedFragment};
 
 // Source: paint_layer_paint_order_iterator.h:29-37 (PaintLayerIteration).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
