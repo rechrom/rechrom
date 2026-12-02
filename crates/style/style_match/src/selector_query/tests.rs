@@ -38,4 +38,3 @@ fn compound_filter_intersects_logical_alternatives_and_excludes_lazy_attributes(
     assert!(q.need_full_check_);
 }
 
-mod cache;
