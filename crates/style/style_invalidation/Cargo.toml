@@ -8,3 +8,6 @@ browser_tracing = { path = "../../tracing" }
 dom = { path = "../../dom" }
 foundation = { path = "../../foundation" }
 style_model = { path = "../style_model" }
+
+[dev-dependencies]
+layout_style = { path = "../../layout/layout_style" }
