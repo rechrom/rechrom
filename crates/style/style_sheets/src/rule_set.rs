@@ -392,7 +392,8 @@ fn DetermineLinkMatchType<B: RuleSetBackend>(
     scope: Option<&B::StyleScope>,
 ) -> u32 {
     let scoped = scope.is_some_and(|scope| {
-        SelectorListHasLinkOrVisited(scope.From()) || SelectorListHasLinkOrVisited(scope.To())
+        SelectorListHasLinkOrVisited(RuleSetStyleScope::From(scope))
+            || SelectorListHasLinkOrVisited(RuleSetStyleScope::To(scope))
     });
     if selector.HasLinkOrVisited() || scoped {
         if flags & kRuleIsVisitedDependent != 0 {
@@ -716,11 +717,11 @@ fn ExtractBucketingValues<S: RuleSetStyleScope>(
                 }
                 kPseudoScope => {
                     if let Some(scope) = scope {
-                        if let Some(list) = scope.From() {
+                        if let Some(list) = RuleSetStyleScope::From(scope) {
                             if list.IsSingleComplexSelector() {
                                 assert!(ExtractBucketingValues(
                                     list.First().unwrap().First(),
-                                    scope.Parent(),
+                                    RuleSetStyleScope::Parent(scope),
                                     values,
                                     ua_shadow_id
                                 ));
