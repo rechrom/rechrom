@@ -5,10 +5,18 @@ edition = "2021"
 
 [dependencies]
 browser_tracing = { path = "../../tracing" }
+cssom = { path = "../../cssom" }
+dom = { path = "../../dom" }
 font_engine = { path = "../../font_engine" }
 foundation = { path = "../../foundation" }
 layout_style = { path = "../../layout/layout_style" }
+layout_style_paint = { path = "../../layout/layout_style_paint" }
+paint_input_types = { path = "../../layout/paint_input_types" }
 style_model = { path = "../style_model" }
 style_match = { path = "../style_match" }
 style_parser = { path = "../style_parser" }
 style_sheets = { path = "../style_sheets" }
+url = "2"
+
+[dev-dependencies]
+html = { path = "../../document/html" }

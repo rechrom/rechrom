@@ -579,7 +579,7 @@ pub(super) fn ContainerConditionsMatch(
     media: &MediaValuesCachedData,
     conditions: &[cssom::CSSContainerQuerySet],
     states: &HashMap<usize, ContainerState>,
-    registered: Option<&dyn RegisteredContainerPropertyResolver>,
+    registered: Option<&crate::property_registry::PropertyRegistry>,
     stored_custom: &HashMap<usize, Rc<CustomProperties>>,
     computed_style: Option<&HashMap<usize, Persistent<ComputedStyle>>>,
     current_custom: Option<&HashMap<usize, Rc<CustomProperties>>>,

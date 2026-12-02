@@ -11,7 +11,7 @@ use crate::{
     media_queries::{
         production_container_query::{
             ContainerState, ContainerStyleResolver, DocumentMediaValues,
-            EvaluateContainerCondition, RegisteredContainerPropertyResolver, RequiredContainerType,
+            EvaluateContainerCondition, RequiredContainerType,
         },
         MediaValuesCachedData,
     },
@@ -345,7 +345,7 @@ pub struct DocumentStyleEngine {
     layout_container_nodes: HashSet<usize>,
     invalidated_container_nodes: HashSet<usize>,
     property_registry: crate::property_registry::PropertyRegistry,
-    registered_container_properties: Option<Rc<dyn RegisteredContainerPropertyResolver>>,
+    registered_container_properties: Option<Rc<crate::property_registry::PropertyRegistry>>,
     color_scheme_settings: production_style_builder::ColorSchemeSettings,
     font_metrics: Option<Rc<dyn production_style_builder::FontMetricsResolver>>,
     menu_list_theme: layout_style::style::menu_list_inner_style::MenuListPopupTheme,
