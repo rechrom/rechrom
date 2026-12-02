@@ -603,8 +603,6 @@ impl SVGDocumentAnimation {
                         editing: Default::default(),
                         lifecycle: None,
                         document: None,
-                        pre_paint: paint::PrePaintStep::Walk,
-                        animation_binding_nodes: None,
                     },
                     paint::Until::Paint,
                 )

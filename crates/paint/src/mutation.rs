@@ -29,6 +29,18 @@ pub enum PaintMutation {
     ScheduleDeferredPropertyUpdates { node_ids: Vec<u64> },
     /// LocalFrameView::RemoveAllPendingUpdates (local_frame_view.cc:5527). Replaces ApplyAnimationMutation(Commit).
     CancelDeferredPropertyUpdates,
+    /// PaintLayerScrollableArea::UpdateScrollOffset
+    /// (core/paint/paint_layer_scrollable_area.cc:427-481) on a ScrollableArea
+    /// whose geometry Layout retained: only scroll offsets changed, which
+    /// marks the scroll translations for update. The next
+    /// `PaintEngine::Update` first applies them directly
+    /// (PaintPropertyTreeBuilder::UpdateScrollTranslation and
+    /// PaintArtifactCompositor::DirectlyUpdateScrollOffsetTransform,
+    /// paint_property_tree_builder.cc:3769-3828) and records nothing when
+    /// that succeeds; otherwise it walks and paints. The sender applies it
+    /// immediately before that Update, with the retained-geometry proof in
+    /// hand (Layout's ScrollLayoutUpdate::RetainedGeometry).
+    ScrollOffsetChanged,
     /// VisualViewport setters mark needs_paint_property_update_ (core/frame/visual_viewport.cc:409,436,614,633,654);
     /// PrePaint pulls it (visual_viewport.cc:145). Replaces SetVisualViewportState.
     VisualViewportChanged(paint_model::PaintVisualViewportState),

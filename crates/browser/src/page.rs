@@ -2361,6 +2361,46 @@ impl PageState {
         self.paint_engine.borrow_mut().Apply(mutation)
     }
 
+    /// One Update(Until::PaintRecorded) of the rendering update: the root
+    /// LayoutView and the prepared child LocalFrameViews
+    /// (ForAllNonThrottledLocalFrameViews), with the PaintController held
+    /// open until the commit. Paint picks how its PrePaint starts.
+    fn RecordPaintKeepingCycleOpen(
+        &self,
+        layout_output: &LayoutPaintOutput,
+        child_paint: &[local_frame::LocalFramePaint],
+    ) -> paint::PaintUpdateResult {
+        let layout = self.layout_engine.borrow();
+        let _layout_paint_scope = layout.PaintScope();
+        let _svg_resources = layout
+            .Pointer()
+            .SVGResourceQueryScope()
+            .expect("Paint retains native SVG resource owners");
+        let lifecycle = PagePaintLifecycle(self.DocumentLifecycle());
+        let child_layouts = child_paint
+            .iter()
+            .map(|child| child.runtime.layout.borrow())
+            .collect::<Vec<_>>();
+        let views = local_frame::LocalFrameDomain::PaintInputs(
+            layout_output,
+            &layout,
+            child_paint,
+            &child_layouts,
+        );
+        let document = self.document.borrow().GetDocument().CanvasDocumentIdentity();
+        self.SyncVisualViewportPaintState();
+        self.paint_engine.borrow_mut().Update(
+            paint::PaintUpdateInput {
+                layout: layout_output,
+                frames: Some(views.as_slice()),
+                editing: self.layout_editing.PaintState(),
+                lifecycle: Some(&lifecycle),
+                document: Some(document),
+            },
+            paint::Until::PaintRecorded,
+        )
+    }
+
     /// Resource-only update of the PaintController-owned artifact, in place
     /// (ImageResourceContent observers invalidate only the sampling records).
     /// Document-image frames already reached the artifact through
@@ -3402,11 +3442,15 @@ impl PageState {
             // PaintEngine's persistent PaintController data is the artifact's
             // only document-side owner (paint_controller.h:85-99), so a
             // property-only update mutates it without a Page round-trip. With
-            // retained geometry, Update first applies the scroll offset
-            // directly (PrePaintStep::ScrollOffset) and records nothing when
-            // that succeeds; otherwise it runs PrePaint, Paint and the commit.
-            let retained_geometry =
-                scroll_layout == crate::persistent_layout::ScrollLayoutUpdate::RetainedGeometry;
+            // retained geometry only the scroll offsets changed: Paint learns
+            // it as PaintLayerScrollableArea::UpdateScrollOffset's dirty
+            // scroll translation, and Update first applies the offset
+            // directly and records nothing when that succeeds; otherwise it
+            // runs PrePaint, Paint and the commit.
+            if scroll_layout == crate::persistent_layout::ScrollLayoutUpdate::RetainedGeometry {
+                // Consumed by the Update below.
+                let _consumed_by_update = paint.Apply(paint::PaintMutation::ScrollOffsetChanged);
+            }
             let paint_update = {
                 let layout = self.layout_engine.borrow();
                 // Held for the fallback Paint only; the direct scroll update
@@ -3425,12 +3469,6 @@ impl PageState {
                                 .GetDocument()
                                 .CanvasDocumentIdentity(),
                         ),
-                        pre_paint: if retained_geometry {
-                            paint::PrePaintStep::ScrollOffset
-                        } else {
-                            paint::PrePaintStep::Walk
-                        },
-                        animation_binding_nodes: None,
                     },
                     paint::Until::Paint,
                 )
@@ -7755,8 +7793,6 @@ impl Page {
             .unwrap()
             .PreparePaint(&self.state.layout_engine.borrow())?;
         drop(prepare_trace);
-        // The PrePaint of this lifecycle already ran in Paint (Until::PrePaint).
-        let mut pre_paint_ran = false;
         // Chromium's deferred transform/opacity update is rejected whenever
         // the LayoutObject already needs a full paint-property update. A
         // document-image frame arriving while animation style is sampled is
@@ -7771,74 +7807,53 @@ impl Page {
             "animation_direct_update_admissible",
             direct_animation_update_admissible as u8 as f64,
         );
-        if direct_animation_update_admissible
+        let direct_compositor_ready = direct_animation_update_admissible
             && !animation_paint_nodes.is_empty()
-            && child_paint.is_empty()
-        {
-            self.state.SyncVisualViewportPaintState();
-            // B5 gate: the main half holds a resident
-            // PaintArtifact, in both presentation modes.
-            let direct_compositor_ready = self
-                .state
-                .HasResidentPaintArtifact();
-            trace.set("animation_paint_nodes", animation_paint_nodes.len() as f64);
-            trace.set("animation_child_paint", child_paint.len() as f64);
-            trace.set(
-                "animation_direct_compositor_ready",
-                direct_compositor_ready as u8 as f64,
-            );
-            // RunPrePaintLifecyclePhase alone: with a resident artifact it
-            // starts with LocalFrameView::ExecuteAllPendingUpdates
-            // (pre_paint_tree_walk.cc:109) over the pending set Paint holds.
-            // The walk, when one runs, stays in Paint for this lifecycle's
-            // Paint below (PrePaintStep::Retained).
-            let update = {
-                let layout = self.state.layout_engine.borrow();
-                let _layout_paint_scope = layout.PaintScope();
-                let _svg_resources =
-                    layout
-                        .Pointer()
-                        .SVGResourceQueryScope()
-                        .expect("PrePaint retains native SVG resource owners");
-                let lifecycle = PagePaintLifecycle(self.state.DocumentLifecycle());
-                self.state
-                    .paint_engine
-                    .borrow_mut()
-                    .Update(
-                        paint::PaintUpdateInput {
-                            layout: &layout_output,
-                            frames: None,
-                            editing: Default::default(),
-                            lifecycle: Some(&lifecycle),
-                            document: None,
-                            pre_paint: if direct_compositor_ready {
-                                paint::PrePaintStep::ExecutePendingUpdates
-                            } else {
-                                paint::PrePaintStep::Walk
-                            },
-                            animation_binding_nodes: None,
-                        },
-                        paint::Until::PrePaint,
-                    )
-                    .composited_animation_update
+            && {
+                // B5 gate: PaintArtifactCompositor::DirectlyUpdate* needs the
+                // main half to hold a resident PaintArtifact, in both
+                // presentation modes.
+                let ready = self.state.HasResidentPaintArtifact();
+                if child_paint.is_empty() {
+                    trace.set("animation_paint_nodes", animation_paint_nodes.len() as f64);
+                    trace.set("animation_child_paint", child_paint.len() as f64);
+                    trace.set("animation_direct_compositor_ready", ready as u8 as f64);
+                }
+                ready
             };
+        if !direct_compositor_ready {
+            // LocalFrameView::RemoveAllPendingUpdates (local_frame_view.cc:
+            // 5527): this update's Layout output is not the targeted
+            // paint-data refresh of the pending nodes, a document-image frame
+            // must reach the recording first, or PaintArtifactCompositor has
+            // no artifact to update directly. The full PrePaint walk of this
+            // update supersedes the pending set.
+            let _superseded = self
+                .state
+                .ApplyPaintMutation(paint::PaintMutation::CancelDeferredPropertyUpdates);
+        }
+        // RunPaintLifecyclePhase with the PaintController held open: the
+        // document-image containers this recording names are configured below
+        // before the commit (Until::PaintRecorded). With pending deferred
+        // updates Paint's PrePaint starts with
+        // LocalFrameView::ExecuteAllPendingUpdates (pre_paint_tree_walk.cc:109)
+        // and returns their values before recording.
+        let mut recorded = self.state.RecordPaintKeepingCycleOpen(&layout_output, &child_paint);
+        if let Some(update) = recorded.composited_animation_update.take() {
             // PaintArtifactCompositor::DirectlyUpdate* in this lifecycle task,
             // on the main half (S1b-8). A rejected node is not an error: as in
             // Blink, it keeps kChangedOnlySimpleValues and this lifecycle's
             // full Paint updates PAC (paint_property_tree_builder.cc;
             // local_frame_view.cc:2965-2975,3348).
-            let directly_updated = update.as_ref().is_some_and(|update| {
-                self.state
-                    .DirectlyUpdateCompositedAnimationProperties(update)
-            });
-            if update.is_some() {
-                self.DidMutateMainCompositor()?;
-                trace.set(
-                    "composited_animation_direct_update_rejected",
-                    (!directly_updated) as u8 as f64,
-                );
-            }
-            if let Some(update) = update.filter(|_| directly_updated) {
+            let directly_updated = self
+                .state
+                .DirectlyUpdateCompositedAnimationProperties(&update);
+            self.DidMutateMainCompositor()?;
+            trace.set(
+                "composited_animation_direct_update_rejected",
+                (!directly_updated) as u8 as f64,
+            );
+            if directly_updated {
                 trace.set("composited_animation_property_update", 1.0);
                 // Blink snapshots eligible keyframes once, binds them to the
                 // compositor element id published by PrePaint, and lets cc
@@ -7859,6 +7874,9 @@ impl Page {
                 frame.compositor_scroll_sequence = self.processed_compositor_scroll_sequence;
                 self.state.MarkLayoutCurrent();
                 self.state.document.borrow_mut().DidCommitPaint();
+                // Ends the rendering update in Paint too: the pending set and
+                // the PrePaint retained for a continuation are dropped
+                // (PaintMutation::CancelDeferredPropertyUpdates).
                 self.state
                     .ApplyAnimationMutation(animation::AnimationMutation::CommitPaint);
                 self.state.scroll_only.set(false);
@@ -7874,8 +7892,11 @@ impl Page {
                 self.UpdateCursor();
                 return Ok(());
             }
-            pre_paint_ran = true;
+            // Rejected: continue this rendering update's Paint from the
+            // PrePaint that Paint retained.
+            recorded = self.state.RecordPaintKeepingCycleOpen(&layout_output, &child_paint);
         }
+        debug_assert!(recorded.composited_animation_update.is_none());
         let candidates_trace = browser_tracing::span("lifecycle", "Page.CompositorAnimationNodes");
         let compositor_animation_nodes = self
             .state
@@ -7888,55 +7909,9 @@ impl Page {
             .into_iter()
             .collect::<Vec<_>>();
         drop(candidates_trace);
-        let mut full_paint_animation_bindings = Vec::new();
+        let full_paint_animation_bindings;
         let paint_output = {
             trace.set("full_paint", 1.0);
-            {
-                let layout = self.state.layout_engine.borrow();
-                let _layout_paint_scope = layout.PaintScope();
-                let _svg_resources =
-                    layout
-                        .Pointer()
-                        .SVGResourceQueryScope()
-                        .expect("Paint retains native SVG resource owners");
-                let lifecycle = PagePaintLifecycle(self.state.DocumentLifecycle());
-                let child_layouts = child_paint
-                    .iter()
-                    .map(|child| child.runtime.layout.borrow())
-                    .collect::<Vec<_>>();
-                let views = local_frame::LocalFrameDomain::PaintInputs(
-                    &layout_output,
-                    &layout,
-                    &child_paint,
-                    &child_layouts,
-                );
-                let document = self
-                    .state
-                    .document
-                    .borrow()
-                    .GetDocument()
-                    .CanvasDocumentIdentity();
-                self.state.SyncVisualViewportPaintState();
-                // Record with the PaintController held open: the document-image
-                // containers this recording names are configured below before
-                // the commit (Until::PaintRecorded).
-                self.state.paint_engine.borrow_mut().Update(
-                    paint::PaintUpdateInput {
-                        layout: &layout_output,
-                        frames: Some(views.as_slice()),
-                        editing: self.state.layout_editing.PaintState(),
-                        lifecycle: Some(&lifecycle),
-                        document: Some(document),
-                        pre_paint: if pre_paint_ran {
-                            paint::PrePaintStep::Retained
-                        } else {
-                            paint::PrePaintStep::Walk
-                        },
-                        animation_binding_nodes: None,
-                    },
-                    paint::Until::PaintRecorded,
-                );
-            }
             let paint_document_image_trace =
                 browser_tracing::span("lifecycle", "Page.ConfigurePaintDocumentImageContainers");
             let document_image_requirements = self
@@ -7959,46 +7934,9 @@ impl Page {
                 // Background, mask and border-image target sizes are owned by
                 // Paint geometry. Re-record once after their typed SVG
                 // variants arrive so every display item names its exact key.
-                let layout = self.state.layout_engine.borrow();
-                let _layout_paint_scope = layout.PaintScope();
-                let _svg_resources =
-                    layout
-                        .Pointer()
-                        .SVGResourceQueryScope()
-                        .expect("Paint retains native SVG resource owners");
-                let child_layouts = child_paint
-                    .iter()
-                    .map(|child| child.runtime.layout.borrow())
-                    .collect::<Vec<_>>();
-                let views = local_frame::LocalFrameDomain::PaintInputs(
-                    &layout_output,
-                    &layout,
-                    &child_paint,
-                    &child_layouts,
-                );
-                self.state.SyncVisualViewportPaintState();
-                let lifecycle = PagePaintLifecycle(self.state.DocumentLifecycle());
-                self.state.paint_engine.borrow_mut().Update(
-                    paint::PaintUpdateInput {
-                        layout: &layout_output,
-                        frames: Some(views.as_slice()),
-                        editing: self.state.layout_editing.PaintState(),
-                        lifecycle: Some(&lifecycle),
-                        document: Some(
-                            self.state
-                                .document
-                                .borrow()
-                                .GetDocument()
-                                .CanvasDocumentIdentity(),
-                        ),
-                        pre_paint: paint::PrePaintStep::Walk,
-                        animation_binding_nodes: None,
-                    },
-                    paint::Until::PaintRecorded,
-                );
+                self.state.RecordPaintKeepingCycleOpen(&layout_output, &child_paint);
             }
-            // End the held PaintController cycle: the bindings of the
-            // compositor KeyframeModels, then the commit (kPaintClean).
+            // End the held PaintController cycle (kPaintClean).
             let update = self.state.paint_engine.borrow_mut().Update(
                 paint::PaintUpdateInput {
                     layout: &layout_output,
@@ -8006,12 +7944,16 @@ impl Page {
                     editing: Default::default(),
                     lifecycle: None,
                     document: None,
-                    pre_paint: paint::PrePaintStep::Retained,
-                    animation_binding_nodes: Some(&compositor_animation_nodes),
                 },
                 paint::Until::Paint,
             );
-            full_paint_animation_bindings = update.composited_animation_bindings;
+            // The bindings of the compositor KeyframeModels to the property
+            // nodes this Paint committed.
+            full_paint_animation_bindings = self
+                .state
+                .paint_engine
+                .borrow()
+                .CompositedAnimationPropertyBindings(&compositor_animation_nodes);
             update
                 .output
                 .expect("Until::Paint commits the held recording")

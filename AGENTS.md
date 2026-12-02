@@ -76,7 +76,7 @@ document thread and pushes its artifact inside `ProxyMain::BeginMainFrame`; no
 | 1 | Loader → DOM | `url_loader` request/response bytes feed `loader`'s `HTMLDocumentParser`; edits are `dom::DOMMutation`; navigation lifecycle is `loader::LoaderMutation` → `LoaderEffect`, with `loader::ScriptHost` as the only injected service (parser-blocking script runs mid-parse). | The parser builds into the Page's shared `Rc<RefCell<DOM>>` owner. |
 | 2 | DOM → Style | `DocumentStyleEngine::Update(owner: &mut impl StyleDocument, &MediaValuesCachedData, UserAgentStyleSheetInput) -> StyleUpdateImpact` | Style reads the live DOM through `StyleDocument` and stores each `ComputedStyle` owner on its element. |
 | 3 | Style → Layout | `layout::LayoutEngine::ApplyMutation(LayoutMutation<'_>)` then `Layout()`; the `LayoutMutation::TreeUpdate(&mut dyn FnMut(&mut LayoutTreeUpdate))` variant lends Layout's tree builder for one synchronous attach transaction. Side commands (form controls, selection, scroll, pointer, event registry) are `LayoutMutation` family variants; engine queries are borrowed `layout::views::*` views. | DOM's `LayoutTreeBuilder` attaches layout objects in place, sharing the same `ComputedStyle` owner. |
-| 4 | Layout → Paint | `PaintLifecycle::Paint(&LayoutPaintOutput, EditingPaintState)` on `PaintEngine`; `LayoutPaintOutput` wraps a `LayoutResultHandle`, walked with `PaintFragmentCursor`; resources arrive as `PaintMutation` / `PaintResourceUpdate`. | Paint walks the resident fragments and their attached Paint sidecars in place. |
+| 4 | Layout → Paint | Two doors on `PaintEngine`: `Apply(PaintMutation) -> LifecycleInvalidation` for every outside input (resources, viewport, cc layers, deferred property updates, scroll offsets) and `Update(PaintUpdateInput { layout, frames, editing, lifecycle, document }, Until) -> PaintUpdateResult` for the lifecycle (Blink `LocalFrameView::UpdateLifecyclePhases(target)`); Paint chooses how PrePaint starts from its own state. `LayoutPaintOutput` wraps a `LayoutResultHandle`, walked with `PaintFragmentCursor`. | Paint walks the resident fragments and their attached Paint sidecars in place. |
 | 5 | Paint → Layerize | `LayerizeEngine` runs Blink's `PaintArtifactCompositor::Update` over the `PaintArtifact`, viewport and scroll translations (Blink `LocalFrameView::PushPaintArtifactToCompositor`), then cc's `UpdateLayers` / `WillCommit`. | Borrowed artifact on the document sequence. |
 | 6 | Layerize → Compositor | `layerize::commit`: impl → main `BeginMainFrame` with impl deltas as values; main → impl `ReadyToCommit(CommitState)` or `BeginMainFrameAborted`; impl `FinishCommit` pushes dirty main-layer and animation properties through the push-target traits. | `CommitState` moved (cc property trees as a value inside it); main layers stay on main and are borrowed through `ThreadUnsafeCommitState` while main is parked (`ProtectedCommitLease`, `CompletionEvent`); display lists and paint records share their existing `Arc`. `compositor` may use only `layerize::commit`; `layerize` never depends on `compositor`. |
 | 7 | Compositor → Viz | `CompositorFrame { metadata, render_pass_list, resource_list }`, plus frame-scoped raster read leases; Viz returns `FrameSubmission` with returned resources. | Frame moved. |
@@ -210,9 +210,15 @@ values and the recorded paint op `DisplayItem` / `PaintOpType`; names no
 Layout type), `paint_skia` (Skia path values for geometry
 services). core/paint code that reads Layout fragments (PaintLayer
 classification, fragment border edges and radii) lives in `prepaint`.
-`PaintEngine` exposes focused interfaces: `PaintLifecycle` (PrePaint, Paint,
-commit), `PaintResourceUpdates`, `PaintPropertyUpdates` (direct scroll,
-viewport and composited-animation updates) and `PaintLayerQueries`.
+`PaintEngine` has two doors: `Apply(PaintMutation) -> LifecycleInvalidation`
+(every outside input, changed in place, reporting the dirty phases) and
+`Update(PaintUpdateInput, Until) -> PaintUpdateResult` (`Until::PrePaint`,
+a read barrier; `Until::Paint`, the commit; `Until::PaintRecorded`, a
+documented gap holding the PaintController open for document-image
+containers). The caller only names the target; Paint decides how PrePaint
+starts (pending deferred updates, retained walk, direct scroll update) and
+returns direct-update outcomes in the result. Read-only queries are
+`PaintLifecycle`, `PaintPropertyUpdates` and `PaintLayerQueries`.
 Trace categories: `prepaint`, `paint_walk`, `paint_reuse`, `paint_record`,
 `paint_chunk`, `paint_commit`.
 

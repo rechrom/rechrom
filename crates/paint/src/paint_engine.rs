@@ -411,7 +411,8 @@ fn WalkPrePaint(
 
 /// A completed resident PrePaint pass. This token carries the same layout
 /// lifetime/identity lease; it contains no copied fragment or Paint tree.
-/// It stays inside the engine: `PrePaintStep::Retained` continues it.
+/// It stays inside the engine: the Update that continues a rendering update
+/// stopped after ExecuteAllPendingUpdates continues it.
 struct PreparedPrePaint {
     source: layout::paint::PaintFragmentLease,
 }
@@ -995,10 +996,21 @@ pub struct PaintEngine {
     published_property_epoch: u64,
     /// The editing state the current artifact was recorded with.
     last_editing: Option<EditingPaintState>,
-    /// The PrePaint walk of the last Update(Until::PrePaint), continued by
-    /// the next Update when it asks for `PrePaintStep::Retained` and
-    /// discarded by any other.
+    /// The PrePaint walk of an Update(Until::PaintRecorded) that stopped
+    /// after ExecuteAllPendingUpdates so the embedder could push the directly
+    /// updated values to PaintArtifactCompositor. Only the next Update, on
+    /// the same Layout lease, continues it; any other Update and
+    /// `CancelDeferredPropertyUpdates` discard it. A read-barrier
+    /// Update(Until::PrePaint) never leaves one.
     retained_pre_paint: Option<PreparedPrePaint>,
+    /// The pending set was executed by this rendering update
+    /// (LocalFrameView::ExecuteAllPendingUpdates clears its pending sets,
+    /// local_frame_view.cc:5498-5525); a continuation must not run it again.
+    pending_updates_executed: bool,
+    /// `PaintMutation::ScrollOffsetChanged`: the next Update first tries the
+    /// direct scroll-translation update (paint_property_tree_builder.cc:
+    /// 3769-3828). Consumed by that Update.
+    scroll_offset_changed: bool,
 }
 impl PaintEngine {
     pub fn new() -> Self {
@@ -1105,10 +1117,9 @@ pub enum Until {
     /// DocumentLifecycle::kPrePaintClean: RunPrePaintLifecyclePhase only
     /// (local_frame_view.cc:2884-2937), as
     /// UpdateAllLifecyclePhasesExceptPaint runs it for a synchronous
-    /// geometry read, or as the PrePaint half of a rendering update whose
-    /// embedder applies the directly updated property values to the
-    /// compositor before it decides to paint (`PrePaintStep::Retained`
-    /// continues it).
+    /// geometry read. The walk is a read barrier: no later Update continues
+    /// it, and it leaves the pending deferred updates to the rendering
+    /// update.
     PrePaint,
     /// Rechrom gap, no DocumentLifecycle state of its own: kInPaint with the
     /// PaintController still open. PrePaint (unless retained) and
@@ -1118,9 +1129,21 @@ pub enum Until {
     /// (Page::ConfigurePaintDocumentImageContainers) and may record once
     /// more before the commit; committing in between would validate the
     /// first recording's clients and let the second one reuse display items
-    /// that name the old container records. Every Update(PaintRecorded)
-    /// records; the next Update(Until::Paint) only commits the held
-    /// recording.
+    /// that name the old container records. The next Update(Until::Paint)
+    /// only commits the held recording.
+    ///
+    /// The Update that opens the held cycle starts PrePaint with
+    /// LocalFrameView::ExecuteAllPendingUpdates (pre_paint_tree_walk.cc:109;
+    /// local_frame_view.cc:5498-5525) when Paint holds pending deferred
+    /// transform/opacity updates, a committed artifact and no child
+    /// LocalFrameView. Blink pushes those values to
+    /// PaintArtifactCompositor::DirectlyUpdate* inside PrePaint; here the
+    /// embedder does, so this Update stops before recording and returns
+    /// them in `composited_animation_update`. When the embedder rejects
+    /// them, the next Update(PaintRecorded) continues this rendering update
+    /// from the retained PrePaint. Otherwise every Update(PaintRecorded)
+    /// records. A one-call Update(Until::Paint) cannot hand values out
+    /// before its commit, so it leaves the pending set alone.
     PaintRecorded,
     /// DocumentLifecycle::kPaintClean: PrePaint, PaintTree and the end of
     /// the PaintController cycle (RunPaintLifecyclePhase,
@@ -1128,40 +1151,6 @@ pub enum Until {
     /// CommitNewDisplayItems, paint_controller.cc:127-143). The result
     /// carries the committed `PaintOutput`.
     Paint,
-}
-
-/// How the PrePaint step of an `Update` begins.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PrePaintStep {
-    /// PrePaintTreeWalk::WalkTree (core/paint/pre_paint_tree_walk.cc).
-    Walk,
-    /// LocalFrameView::ExecuteAllPendingUpdates at the start of
-    /// PrePaintTreeWalk::WalkTree (pre_paint_tree_walk.cc:109;
-    /// local_frame_view.cc:5498-5525): the pending transform/opacity set
-    /// scheduled through `PaintMutation::ScheduleDeferredPropertyUpdates` is
-    /// applied in place by PaintPropertyTreeBuilder::DirectlyUpdateTransformMatrix
-    /// and DirectlyUpdateOpacityValue (paint_property_tree_builder.cc:4844,
-    /// 4890). Any structural, owner or compositing-reason change rejects the
-    /// direct path and runs the ordinary walk, collecting the composited
-    /// values it changed. The result's `composited_animation_update` carries
-    /// the updated nodes and their bindings.
-    ExecutePendingUpdates,
-    /// A scroll-only frame. A scroll offset marks paint properties dirty
-    /// (PaintLayerScrollableArea::UpdateScrollOffset,
-    /// paint_layer_scrollable_area.cc:427-481) and PrePaint's
-    /// UpdateScrollTranslation plus
-    /// PaintArtifactCompositor::DirectlyUpdateScrollOffsetTransform apply it
-    /// (paint_property_tree_builder.cc:3769-3828). The retained
-    /// scroll-translation update runs first; when it succeeds nothing else
-    /// runs and nothing is recorded or committed. Otherwise the ordinary
-    /// walk follows. The outcome is the result's `scroll_update`.
-    ScrollOffset,
-    /// The PrePaint of this rendering update already ran in the preceding
-    /// Update(Until::PrePaint) on the same Layout lease; Paint continues from
-    /// it instead of walking again. When that Update executed every pending
-    /// update directly and did not walk, Paint walks. Any other step
-    /// discards a retained PrePaint.
-    Retained,
 }
 
 /// Call-scoped borrowed input of `PaintEngine::Update`. Nothing is copied:
@@ -1176,11 +1165,6 @@ pub struct PaintUpdateInput<'a, 'f> {
     pub editing: EditingPaintState,
     pub lifecycle: Option<&'a dyn PaintLifecycleObserver>,
     pub document: Option<canvas::CanvasDocumentIdentity>,
-    pub pre_paint: PrePaintStep,
-    /// Until::Paint: the nodes whose compositor KeyframeModels bind to the
-    /// property nodes this Paint commits; their bindings are returned with
-    /// the output. `None` skips the lookup.
-    pub animation_binding_nodes: Option<&'a [u64]>,
 }
 
 /// What one `PaintEngine::Update` produced.
@@ -1189,14 +1173,12 @@ pub struct PaintUpdateResult {
     /// The committed output of Until::Paint; `None` when no commit ran (a
     /// lower target, or a scroll-only frame updated directly).
     pub output: Option<PaintOutput>,
-    /// PrePaintStep::ExecutePendingUpdates: the property nodes updated in
-    /// place, for PaintArtifactCompositor::DirectlyUpdate*.
+    /// ExecuteAllPendingUpdates ran (see `Until::PaintRecorded`): the
+    /// property nodes updated in place, for
+    /// PaintArtifactCompositor::DirectlyUpdate*. Nothing was recorded.
     pub composited_animation_update: Option<CompositedAnimationPropertyUpdate>,
-    /// Typed handoff for KeyframeModels created by the same complete
-    /// PrePaint/Paint lifecycle as their compositor property nodes.
-    pub composited_animation_bindings: Vec<prepaint::CompositedAnimationPropertyBinding>,
-    /// PrePaintStep::ScrollOffset: the outcome of the direct scroll update.
-    /// `Ok` means it was applied and nothing else ran.
+    /// `PaintMutation::ScrollOffsetChanged` was pending: the outcome of the
+    /// direct scroll update. `Ok` means it was applied and nothing else ran.
     pub scroll_update: Option<
         Result<
             crate::scroll_paint_update::ScrollPropertyUpdate,
@@ -1237,24 +1219,20 @@ impl PaintEngine {
             editing,
             lifecycle,
             document,
-            pre_paint,
-            animation_binding_nodes,
         } = input;
         let mut result = PaintUpdateResult::default();
-        // Only the immediately following Update of the same rendering update
-        // may continue a retained PrePaint; any other call discards it.
+        // Only the Update that immediately continues a rendering update
+        // stopped after ExecuteAllPendingUpdates, on the same Layout lease,
+        // may continue its PrePaint; any other call discards it.
         let retained = self
             .retained_pre_paint
             .take()
-            .filter(|_| pre_paint == PrePaintStep::Retained);
+            .filter(|prepared| prepared.source.PtrEq(&layout.PaintLease()));
+        let scroll_offset_changed = std::mem::take(&mut self.scroll_offset_changed);
         match until {
             Until::PrePaint => {
-                self.retained_pre_paint = match pre_paint {
-                    PrePaintStep::Retained => retained,
-                    step => {
-                        self.RunPrePaintLifecyclePhase(layout, frames, lifecycle, step, &mut result)
-                    }
-                };
+                // A read barrier: the walk is not retained for a Paint.
+                let _ = self.RunPrePaintLifecyclePhase(layout, frames, lifecycle, false, &mut result);
             }
             Until::PaintRecorded => {
                 self.RunPaintLifecyclePhase(
@@ -1263,8 +1241,9 @@ impl PaintEngine {
                     editing,
                     lifecycle,
                     document,
-                    pre_paint,
                     retained,
+                    scroll_offset_changed,
+                    true,
                     &mut result,
                 );
             }
@@ -1278,17 +1257,12 @@ impl PaintEngine {
                         editing,
                         lifecycle,
                         document,
-                        pre_paint,
                         retained,
+                        scroll_offset_changed,
+                        false,
                         &mut result,
                     );
                 if painted {
-                    if let Some(nodes) = animation_binding_nodes {
-                        let _trace =
-                            browser_tracing::span("paint", "PaintEngine.CompositedAnimationBindings");
-                        result.composited_animation_bindings =
-                            self.pre_paint.CompositedAnimationPropertyBindings(nodes);
-                    }
                     result.output = Some(self.CommitPaint());
                 }
             }
@@ -1296,30 +1270,36 @@ impl PaintEngine {
         result
     }
 
-    /// RunPrePaintLifecyclePhase (local_frame_view.cc:2884-2937): the
-    /// requested PrePaint start, with the child LocalFrameViews published
-    /// before the walk and advanced after it. Returns the walk for a Paint
-    /// of the same rendering update; `None` when no walk ran.
+    /// Whether LocalFrameView::ExecuteAllPendingUpdates starts this
+    /// rendering update's PrePaint: the pending deferred transform/opacity
+    /// set is non-empty and not yet executed, there is a committed artifact
+    /// whose property nodes can be updated directly, and no child
+    /// LocalFrameView takes part (the direct update covers the root frame's
+    /// nodes only).
+    fn ShouldExecutePendingUpdates(&self, frames: Option<&[LocalFrameViewPaintInput<'_>]>) -> bool {
+        !self.animation_targeted_nodes.is_empty()
+            && !self.pending_updates_executed
+            && self.persistent_data.GetPaintArtifact().is_some()
+            && frames.is_none_or(|views| views.is_empty())
+    }
+
+    /// RunPrePaintLifecyclePhase (local_frame_view.cc:2884-2937): PrePaint,
+    /// starting with ExecuteAllPendingUpdates when `execute_pending_updates`,
+    /// with the child LocalFrameViews published before the walk and advanced
+    /// after it. Returns the walk for a Paint of the same rendering update;
+    /// `None` when no walk ran.
     fn RunPrePaintLifecyclePhase(
         &mut self,
         layout: &layout::paint::LayoutPaintOutput,
         frames: Option<&[LocalFrameViewPaintInput<'_>]>,
         lifecycle: Option<&dyn PaintLifecycleObserver>,
-        step: PrePaintStep,
+        execute_pending_updates: bool,
         result: &mut PaintUpdateResult,
     ) -> Option<PreparedPrePaint> {
-        if step == PrePaintStep::ScrollOffset {
-            let update = self.DirectlyUpdateScrollOffset(layout);
-            let updated = update.is_ok();
-            result.scroll_update = Some(update);
-            if updated {
-                return None;
-            }
-        }
         if let Some(views) = frames {
             self.SetLocalFrameViews(views);
         }
-        let prepared = if step == PrePaintStep::ExecutePendingUpdates {
+        let prepared = if execute_pending_updates {
             let (prepared, update) = self.ExecuteAllPendingUpdates(layout, lifecycle);
             result.composited_animation_update = update;
             prepared
@@ -1346,8 +1326,13 @@ impl PaintEngine {
     }
 
     /// RunPaintLifecyclePhase up to the recording (local_frame_view.cc:2663,
-    /// 3137-3219). Returns false when a scroll-only frame was updated
-    /// directly and nothing was recorded.
+    /// 3137-3219). PrePaint decides its own start from Paint's state: a
+    /// pending scroll offset first tries the direct scroll-translation
+    /// update; a retained PrePaint of this rendering update is continued; a
+    /// held cycle (`holds_cycle`) with pending deferred updates executes
+    /// them first; otherwise the walk runs. Returns false when nothing was
+    /// recorded (a scroll-only frame updated directly, or directly updated
+    /// composited values the embedder pushes first).
     #[allow(clippy::too_many_arguments)]
     fn RunPaintLifecyclePhase(
         &mut self,
@@ -1356,52 +1341,58 @@ impl PaintEngine {
         editing: EditingPaintState,
         lifecycle: Option<&dyn PaintLifecycleObserver>,
         document: Option<canvas::CanvasDocumentIdentity>,
-        step: PrePaintStep,
         retained: Option<PreparedPrePaint>,
+        scroll_offset_changed: bool,
+        holds_cycle: bool,
         result: &mut PaintUpdateResult,
     ) -> bool {
-        let mut step = step;
-        if step == PrePaintStep::ScrollOffset {
+        if scroll_offset_changed {
+            // A scroll offset marks paint properties dirty
+            // (PaintLayerScrollableArea::UpdateScrollOffset,
+            // paint_layer_scrollable_area.cc:427-481); PrePaint's
+            // UpdateScrollTranslation plus
+            // PaintArtifactCompositor::DirectlyUpdateScrollOffsetTransform
+            // apply it (paint_property_tree_builder.cc:3769-3828). When the
+            // retained update succeeds nothing else runs; otherwise the
+            // ordinary walk follows.
             let update = self.DirectlyUpdateScrollOffset(layout);
             let updated = update.is_ok();
             result.scroll_update = Some(update);
             if updated {
                 return false;
             }
-            step = PrePaintStep::Walk;
         }
         // A separate PrePaint phase precedes the recording when it has its
         // own outputs (the pending updates) or child LocalFrameViews to
         // advance between the phases. Without a prepared walk, the recording
         // runs PrePaint itself.
-        let prepared = match step {
-            PrePaintStep::Retained if retained.is_some() => retained,
-            PrePaintStep::ExecutePendingUpdates => {
-                let prepared =
-                    self.RunPrePaintLifecyclePhase(layout, frames, lifecycle, step, result);
-                match (prepared, frames) {
-                    (Some(prepared), _) => Some(prepared),
-                    // Every pending update ran directly; no walk yet.
-                    (None, Some(_)) => self.RunPrePaintLifecyclePhase(
-                        layout,
-                        frames,
-                        lifecycle,
-                        PrePaintStep::Walk,
-                        result,
-                    ),
-                    (None, None) => None,
-                }
+        let prepared = if retained.is_some() {
+            retained
+        } else if holds_cycle && self.ShouldExecutePendingUpdates(frames) {
+            self.pending_updates_executed = true;
+            // No child view takes part (ShouldExecutePendingUpdates); the
+            // phase publishes and advances none.
+            let prepared = self.RunPrePaintLifecyclePhase(layout, None, lifecycle, true, result);
+            if result.composited_animation_update.is_some() {
+                // PaintArtifactCompositor::DirectlyUpdate* belongs to the
+                // embedder: stop before recording and keep the walk (if one
+                // ran) for the Update that continues this rendering update.
+                self.retained_pre_paint = prepared;
+                return false;
             }
-            _ => match frames {
-                Some(_) => self.RunPrePaintLifecyclePhase(
-                    layout,
-                    frames,
-                    lifecycle,
-                    PrePaintStep::Walk,
-                    result,
-                ),
+            match (prepared, frames) {
+                (Some(prepared), _) => Some(prepared),
+                // Every pending update ran directly; no walk yet.
+                (None, Some(_)) => {
+                    self.RunPrePaintLifecyclePhase(layout, frames, lifecycle, false, result)
+                }
+                (None, None) => None,
+            }
+        } else {
+            match frames {
+                Some(_) => self.RunPrePaintLifecyclePhase(layout, frames, lifecycle, false, result),
                 None => None,
-            },
+            }
         };
         if let Some(views) = frames {
             for view in views {
@@ -1515,9 +1506,9 @@ impl PaintEngine {
 
     /// The retained scroll-translation update of a scroll-only frame
     /// (paint_layer_scrollable_area.cc:427-481;
-    /// paint_property_tree_builder.cc:3769-3828). Requires the source
-    /// retained-geometry proof from Page. A rejection leaves the artifact
-    /// unchanged.
+    /// paint_property_tree_builder.cc:3769-3828). Runs only for
+    /// `PaintMutation::ScrollOffsetChanged`, whose sender proved the
+    /// geometry retained. A rejection leaves the artifact unchanged.
     fn DirectlyUpdateScrollOffset(
         &mut self,
         layout_output: &layout::paint::LayoutPaintOutput,
@@ -1571,6 +1562,7 @@ impl PaintEngine {
     fn CommitPaint(&mut self) -> PaintOutput {
         let mut trace = browser_tracing::span("paint_commit", "PaintCommit.Publish");
         self.recorded_since_commit = false;
+        self.pending_updates_executed = false;
         let repainted = std::mem::take(&mut self.repainted_since_commit);
         let generation = self.pre_paint.property_node_store.CompositorUpdateGeneration();
         let current = self
@@ -1696,6 +1688,7 @@ impl PaintEngine {
                     return LifecycleInvalidation::NONE;
                 }
                 self.animation_targeted_nodes = node_ids;
+                self.pending_updates_executed = false;
                 // AddPending{Transform,Opacity}Update only schedules a frame
                 // (local_frame_view.cc:5461-5487); the pending set is executed
                 // in place by PrePaint (pre_paint_tree_walk.cc:109), so the
@@ -1704,7 +1697,18 @@ impl PaintEngine {
             }
             PaintMutation::CancelDeferredPropertyUpdates => {
                 self.animation_targeted_nodes.clear();
+                self.pending_updates_executed = false;
+                // The rendering update the set belonged to is over (or a
+                // full PrePaint supersedes it); nothing continues its walk.
+                self.retained_pre_paint = None;
                 LifecycleInvalidation::NONE
+            }
+            PaintMutation::ScrollOffsetChanged => {
+                // PaintLayerScrollableArea::UpdateScrollOffset marks the
+                // scroll translation for update; the next Update applies it
+                // directly before any walk.
+                self.scroll_offset_changed = true;
+                LifecycleInvalidation::PAINT
             }
             PaintMutation::VisualViewportChanged(state) => {
                 if self.pre_paint.SetVisualViewportState(state) {
@@ -1796,17 +1800,35 @@ impl PaintEngine {
     }
 }
 
-/// LocalFrameView's pending deferred transform/opacity set
-/// (AddPending{Transform,Opacity}Update, local_frame_view.cc:5461-5487),
-/// scheduled through `PaintMutation::ScheduleDeferredPropertyUpdates` and
-/// executed by `PrePaintStep::ExecutePendingUpdates`.
+/// Read queries over Paint's property state.
 pub trait PaintPropertyUpdates {
+    /// LocalFrameView's pending deferred transform/opacity set
+    /// (AddPending{Transform,Opacity}Update, local_frame_view.cc:5461-5487),
+    /// scheduled through `PaintMutation::ScheduleDeferredPropertyUpdates` and
+    /// executed by the rendering Update (`Until::PaintRecorded`).
     fn AnimationTargetedNodes(&self) -> &[u64];
+    /// The compositor element ids the committed PrePaint published for the
+    /// animated transform/opacity property nodes of `node_ids`. Read after
+    /// the Paint commit, as CompositorAnimations::StartAnimationOnCompositor
+    /// reads the element id of the property node PrePaint created
+    /// (PendingAnimations::Update runs after RunPaintLifecyclePhase).
+    fn CompositedAnimationPropertyBindings(
+        &self,
+        node_ids: &[u64],
+    ) -> Vec<prepaint::CompositedAnimationPropertyBinding>;
 }
 
 impl PaintPropertyUpdates for PaintEngine {
     fn AnimationTargetedNodes(&self) -> &[u64] {
         &self.animation_targeted_nodes
+    }
+
+    fn CompositedAnimationPropertyBindings(
+        &self,
+        node_ids: &[u64],
+    ) -> Vec<prepaint::CompositedAnimationPropertyBinding> {
+        let _trace = browser_tracing::span("paint", "PaintEngine.CompositedAnimationBindings");
+        self.pre_paint.CompositedAnimationPropertyBindings(node_ids)
     }
 }
 
