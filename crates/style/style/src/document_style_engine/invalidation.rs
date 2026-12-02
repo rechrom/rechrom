@@ -1324,7 +1324,7 @@ impl DocumentStyleEngine {
         u32,
         u32,
     )> {
-        let selector_session = self.selectors.borrow_mut().StyleMatchSession(document);
+        let selector_session = self.selectors.borrow_mut().BindDocument(document);
         let values = DocumentMediaValues::new(document, media);
         let evaluator = crate::media_queries::media_query_backend::ForMediaValues(&values);
         let mut matches = vec![];
@@ -1479,7 +1479,7 @@ impl DocumentStyleEngine {
         pseudo: Option<PseudoStyleKind>,
         scopes: &[cssom::CSSStyleScope],
         owner_node_id: u64,
-        session: Option<&PersistentSelectorMatchSession<'_>>,
+        session: Option<&Rc<SelectorDocument<'_>>>,
     ) -> Option<(u32, u32)> {
         let quirks = document.GetCompatibilityMode() == CompatibilityMode::kQuirks;
         let variant = (quirks, !scopes.is_empty());

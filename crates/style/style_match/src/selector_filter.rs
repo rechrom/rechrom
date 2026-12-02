@@ -30,8 +30,8 @@
 
 // cpp: third_party/blink/renderer/core/css/selector_filter.h:90-93,153-154
 // cpp: third_party/blink/renderer/core/css/selector_filter.cc:45
-// PersistentSelectorService supplies retained DOM identifiers and parent edges;
-// this module owns the translated parent stack and ancestor rejection filter.
+// SelectorDocument supplies the live DOM identifiers and parent edges; this
+// module owns the translated parent stack and ancestor rejection filter.
 
 // Direct SelectorQuery dependencies: selector_filter.cc:196-276 (subject/single helpers).
 // Source commit: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
@@ -69,13 +69,14 @@ pub enum AttributesToExcludeHashesFor {
     kExcludeAllLazilySynchronizedAttributes,
     kExcludeLowercaseLazilySynchronizedAttributes,
 }
-/// Requires Element's actual defined-name/lazy-attribute registry policy.
-pub trait SelectorQueryFilterBackend {
-    fn IsExcludedAttribute(
-        &self,
-        name: &crate::css_selector::QualifiedName,
-        policy: AttributesToExcludeHashesFor,
-    ) -> bool;
+// cpp: element.h:2126-2143 (Element::IsExcludedAttribute). The persistent DOM
+// synchronizes every stored attribute eagerly; only the standard identifiers
+// Blink handles separately (id, class, style) are excluded, for every policy.
+pub fn IsExcludedAttribute(
+    name: &crate::css_selector::QualifiedName,
+    _policy: AttributesToExcludeHashesFor,
+) -> bool {
+    matches!(name.LocalName().Utf8().as_str(), "id" | "class" | "style")
 }
 // cpp: element.h:916-930. Same two bit positions from the AtomicString hash.
 pub fn FilterForString(value: &foundation::AtomicString) -> u32 {
@@ -85,24 +86,22 @@ pub fn FilterForString(value: &foundation::AtomicString) -> u32 {
 pub fn FilterForAttribute(name: &crate::css_selector::QualifiedName) -> u32 {
     FilterForString(&name.LocalName().ToAsciiUpper())
 }
-pub fn CollectSubjectIdentifierHashes<B: SelectorQueryFilterBackend>(
+pub fn CollectSubjectIdentifierHashes(
     selector: crate::css_selector::CSSSelectorComplex<'_>,
     policy: AttributesToExcludeHashesFor,
     filter: &mut u32,
-    backend: &B,
 ) {
     for current in selector.SimpleSelectors() {
-        CollectSingleSelectorIdentifierHashes(current, policy, filter, backend);
+        CollectSingleSelectorIdentifierHashes(current, policy, filter);
         if current.Relation() != crate::css_selector::RelationType::kSubSelector {
             break;
         }
     }
 }
-pub fn CollectSingleSelectorIdentifierHashes<B: SelectorQueryFilterBackend>(
+pub fn CollectSingleSelectorIdentifierHashes(
     current: &crate::css_selector::CSSSelector,
     policy: AttributesToExcludeHashesFor,
     filter: &mut u32,
-    backend: &B,
 ) {
     use crate::css_selector::{MatchType, PseudoType};
     match current.Match() {
@@ -118,7 +117,7 @@ pub fn CollectSingleSelectorIdentifierHashes<B: SelectorQueryFilterBackend>(
         | MatchType::kAttributeBegin
         | MatchType::kAttributeEnd
         | MatchType::kAttributeHyphen => {
-            if !backend.IsExcludedAttribute(&current.Attribute(), policy) {
+            if !IsExcludedAttribute(&current.Attribute(), policy) {
                 *filter |= FilterForAttribute(&current.Attribute());
             }
         }
@@ -134,7 +133,7 @@ pub fn CollectSingleSelectorIdentifierHashes<B: SelectorQueryFilterBackend>(
                 if let Some(list) = list {
                     for selector in list.ComplexSelectors() {
                         let mut sub = 0;
-                        CollectSubjectIdentifierHashes(selector, policy, &mut sub, backend);
+                        CollectSubjectIdentifierHashes(selector, policy, &mut sub);
                         intersection &= sub;
                     }
                 }
@@ -206,19 +205,6 @@ impl SelectorFilter {
     }
 }
 
-// The persistent DOM eagerly synchronizes attributes. Standard identifiers
-// are handled separately, just as Element::IsExcludedAttribute does in Blink.
-pub(crate) struct ProductionFilterAttributes;
-impl SelectorQueryFilterBackend for ProductionFilterAttributes {
-    fn IsExcludedAttribute(
-        &self,
-        name: &crate::css_selector::QualifiedName,
-        _: AttributesToExcludeHashesFor,
-    ) -> bool {
-        matches!(name.LocalName().Utf8().as_str(), "id" | "class" | "style")
-    }
-}
-
 // cpp: selector_filter.cc:79-194,319-330. Keep sibling compounds out of the
 // ancestor filter and intersect selector-list subject requirements.
 pub trait SelectorFilterScope {
@@ -241,7 +227,6 @@ pub fn CollectIdentifierHashes<S: SelectorFilterScope>(
         selector,
         AttributesToExcludeHashesFor::kExcludeAllLazilySynchronizedAttributes,
         subject,
-        &ProductionFilterAttributes,
     );
 }
 fn CollectDescendantCompoundHashes<'a, S: SelectorFilterScope>(
@@ -293,7 +278,7 @@ fn CollectDescendantHashes<S: SelectorFilterScope>(
                 .wrapping_mul(kTagNameSalt),
         ),
         kAttributeExact | kAttributeSet | kAttributeList | kAttributeContain | kAttributeBegin
-        | kAttributeEnd | kAttributeHyphen => (!ProductionFilterAttributes.IsExcludedAttribute(
+        | kAttributeEnd | kAttributeHyphen => (!IsExcludedAttribute(
             &selector.Attribute(),
             AttributesToExcludeHashesFor::kExcludeStandardAttributesOnly,
         ))

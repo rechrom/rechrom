@@ -25,22 +25,37 @@
 // 668-672,2323-2324,3131-3135 and the metrics-only conditional at 3472-3475.
 // Source-local helper bodies 118-376 and all production implementation
 // 377-4079 are mapped. DOM, CheckPseudoHasArgumentContext/TraversalIterator,
-// cache/filter and StyleScope owner objects remain required typed collaborators.
+// cache/filter and StyleScope owner objects remain typed collaborators.
 // The checker drives all matching, traversal, early-break and cache-propagation
 // branches itself. No pending seam, default result or production stub remains.
+// Element, ContainerNode and TreeScope are the live dom arena indices, read
+// through the SelectorDocument (Element::GetDocument()) as Blink reads Element.
 #![allow(non_snake_case, non_camel_case_types)]
 
+use crate::check_pseudo_has::{
+    CheckPseudoHasArgumentContext, CheckPseudoHasArgumentTraversalIterator,
+    CheckPseudoHasCacheScope, CheckPseudoHasCacheScopeContext,
+};
 use crate::css_selector::{
     AttributeMatchType, CSSSelectorComplex, MatchType, PseudoType, QualifiedName, RelationType,
 };
 use crate::css_selector_list::CSSSelectorList;
 use crate::match_flags::{MatchFlag, MatchFlags};
-use foundation::{AtomicString, Persistent};
-use layout_style::style::computed_style::ComputedStyle;
+use crate::part_names::PartNames;
+use crate::scrollbar_style::{ScrollbarStylePart, ScrollbarStyleState};
+use crate::selector_document::{AttributeMatches, SelectorDocument};
+use crate::style_scope_frame::{
+    StyleScope, StyleScopeActivation, StyleScopeActivations, StyleScopeFrame,
+};
+use foundation::AtomicString;
 use layout_style::style::computed_style_constants::PseudoId;
 use std::cell::RefCell;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
+
+/// Blink's ViewTransition. The dom arena retains no ViewTransition object, so
+/// no element has one: TransitionForElement is always None.
+pub enum ViewTransition {}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -140,362 +155,18 @@ pub enum SelectorRuntimeFeature {
     InstallElement,
 }
 
-/// DOM/StyleScope/StyleRequest operations only; all selector traversal,
-/// branching and result propagation for this batch remain in SelectorChecker.
-pub trait SelectorCheckerBackend: Sized {
-    type Element;
-    type ContainerNode;
-    type TreeScope;
-    type StyleScope;
-    type StyleScopeFrame;
-    type StyleScopeActivations;
-    type StyleScopeActivation;
-    type ElementResolveContext;
-    type PartNames;
-    type CustomScrollbar;
-    type ScrollbarPart;
-    type StyleRequest;
-    type Attribute;
-    type ViewTransition;
-    fn ResolveUltimateOriginatingElementOrSelf(
-        &self,
-        c: &Self::ElementResolveContext,
-    ) -> Rc<Self::Element>;
-    fn ResolvePseudoElement(&self, c: &Self::ElementResolveContext) -> Option<Rc<Self::Element>>;
-    fn ResolvePseudoElementAncestors(
-        &self,
-        c: &Self::ElementResolveContext,
-    ) -> Vec<Rc<Self::Element>>;
-    fn RequestScrollbar(&self, r: &Self::StyleRequest) -> Option<Rc<Self::CustomScrollbar>>;
-    fn RequestPseudoArgument(&self, r: &Self::StyleRequest) -> AtomicString;
-    fn RequestPseudoIdentList(&self, r: &Self::StyleRequest) -> Vec<AtomicString>;
-    fn RequestScrollbarPart(&self, r: &Self::StyleRequest) -> Self::ScrollbarPart;
-    fn NoScrollbarPart(&self) -> Self::ScrollbarPart;
-    fn TreeScopeShadowHost(&self, s: &Self::TreeScope) -> Option<Rc<Self::Element>>;
-    fn TreeScopeIsShadowRoot(&self, s: &Self::TreeScope) -> bool;
-    fn ParentTreeScope(&self, s: &Self::TreeScope) -> Option<Rc<Self::TreeScope>>;
-    fn ElementTreeScope(&self, e: &Self::Element) -> Rc<Self::TreeScope>;
-    fn ParentElement(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn ParentOrShadowHostElement(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn PreviousSibling(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn NextSibling(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn PreviousSiblingWithTagName(
-        &self,
-        e: &Self::Element,
-        name: &QualifiedName,
-    ) -> Option<Rc<Self::Element>>;
-    fn NextSiblingWithTagName(
-        &self,
-        e: &Self::Element,
-        name: &QualifiedName,
-    ) -> Option<Rc<Self::Element>>;
-    fn AssignedSlot(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn IsSlotSupportingAssignment(&self, e: &Self::Element) -> bool;
-    fn InQuirksMode(&self, e: &Self::Element) -> bool;
-    fn IsLink(&self, e: &Self::Element) -> bool;
-    fn IsPseudoElement(&self, e: &Self::Element) -> bool;
-    fn IsScrollButtonPseudoElement(&self, e: &Self::Element) -> bool;
-    fn ParentComputedStyle(&self, e: &Self::Element) -> Option<Persistent<ComputedStyle>>;
-    fn ScrollButtonPseudoIdFromArgument(
-        &self,
-        argument: &AtomicString,
-        style: &ComputedStyle,
-    ) -> PseudoId;
-    fn ElementPseudoId(&self, e: &Self::Element) -> PseudoId;
-    fn TransitionForElement(&self, e: &Self::Element) -> Option<Rc<Self::ViewTransition>>;
-    fn CSSLogicalCombinationPseudoEnabled(&self) -> bool;
-    fn ParentElementOrShadowRoot(&self, e: &Self::Element) -> Option<Rc<Self::ContainerNode>>;
-    fn SetChildrenAffectedByDirectAdjacentRules(&self, node: &Self::ContainerNode);
-    fn SetChildrenAffectedByIndirectAdjacentRules(&self, node: &Self::ContainerNode);
-    fn OwnerShadowHost(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn ActivationMatchFlags(&self, activations: &Self::StyleScopeActivations) -> MatchFlags;
-    fn ActivationVector(
-        &self,
-        activations: &Self::StyleScopeActivations,
-    ) -> Vec<Rc<Self::StyleScopeActivation>>;
-    fn ActivationRoot(
-        &self,
-        activation: &Self::StyleScopeActivation,
-    ) -> Option<Rc<Self::ContainerNode>>;
-    fn ActivationProximity(&self, activation: &Self::StyleScopeActivation) -> u32;
-    fn SynchronizeAttribute(&self, e: &Self::Element, name: &AtomicString);
-    fn CouldHaveAttribute(&self, e: &Self::Element, name: &QualifiedName) -> bool;
-    fn CSSAttributeValueCaseSensitiveNonHTMLEnabled(&self) -> bool;
-    fn IsHTMLElement(&self, e: &Self::Element) -> bool;
-    fn IsInHTMLDocument(&self, e: &Self::Element) -> bool;
-    fn AttributesWithoutUpdate(&self, e: &Self::Element) -> &[Self::Attribute];
-    fn AttributeMatchesName(&self, a: &Self::Attribute, name: &QualifiedName) -> bool;
-    fn AttributeMatchesNameCaseInsensitive(
-        &self,
-        a: &Self::Attribute,
-        name: &QualifiedName,
-    ) -> bool;
-    fn AttributeValue(&self, a: &Self::Attribute) -> AtomicString;
-    fn CouldHaveClass(&self, e: &Self::Element, class: &AtomicString) -> bool;
-    fn HasClass(&self, e: &Self::Element) -> bool;
-    fn ClassNamesContain(&self, e: &Self::Element, class: &AtomicString) -> bool;
-    fn HasID(&self, e: &Self::Element) -> bool;
-    fn IdForStyleResolution(&self, e: &Self::Element) -> AtomicString;
-
-    type Node;
-    type HasArgumentContext;
-    type HasTraversal;
-    type HasCacheScope;
-    type HasCacheContext;
-    type HasFastRejectFilter;
-    fn ElementIs(&self, e: &Self::Element, class: ElementClass) -> bool;
-    fn SetElementFlag(&self, e: &Self::Element, flag: ElementInvalidationFlag);
-    fn SetContainerFlag(&self, n: &Self::ContainerNode, flag: ContainerInvalidationFlag);
-    fn FeatureEnabled(&self, e: &Self::Element, feature: SelectorRuntimeFeature) -> bool;
-    fn ElementLocalName(&self, e: &Self::Element) -> AtomicString;
-    fn ElementNamespaceURI(&self, e: &Self::Element) -> AtomicString;
-    fn ElementTagQName(&self, e: &Self::Element) -> QualifiedName;
-    fn FrameFocusedAndActive(&self, e: &Self::Element) -> Option<bool>;
-    fn MenuOwnerItems(&self, e: &Self::Element) -> Vec<Rc<Self::Element>>;
-    fn CorrespondingSVGElement(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn HasShadowRoot(&self, e: &Self::Element) -> bool;
-    fn ShadowRootIsUserAgent(&self, e: &Self::Element) -> bool;
-    fn ContainingShadowRootIsUserAgent(&self, e: &Self::Element) -> Option<bool>;
-    fn UltimateOriginatingElement(&self, e: &Self::Element) -> Rc<Self::Element>;
-    fn ShadowPseudoId(&self, e: &Self::Element) -> AtomicString;
-    fn ElementPseudoIdForStyling(&self, e: &Self::Element) -> PseudoId;
-    fn ElementPseudoArgument(&self, e: &Self::Element) -> AtomicString;
-    fn ElementViewTransitionClasses(&self, e: &Self::Element) -> Vec<AtomicString>;
-    fn PartNamesContain(&self, p: &Self::PartNames, name: &AtomicString) -> bool;
-    fn TreeScopeRoot(&self, s: &Self::TreeScope) -> Rc<Self::ContainerNode>;
-    fn ContainerAsElement(&self, n: &Self::ContainerNode) -> Option<Rc<Self::Element>>;
-    fn ContainerShadowHost(&self, n: &Self::ContainerNode) -> Option<Rc<Self::Element>>;
-    fn ElementAsContainer(&self, e: &Self::Element) -> Rc<Self::ContainerNode>;
-    fn DocumentElement(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn FlatTreeParentElement(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn ParentElementOrDocumentFragment(&self, e: &Self::Element)
-        -> Option<Rc<Self::ContainerNode>>;
-    fn IsFinishedParsingChildren(&self, n: &Self::ContainerNode) -> bool;
-    fn FirstChildElement(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn FirstChildNode(&self, e: &Self::Element) -> Option<Rc<Self::Node>>;
-    fn NextSiblingNode(&self, n: &Self::Node) -> Option<Rc<Self::Node>>;
-    fn NodeIsElement(&self, n: &Self::Node) -> bool;
-    fn TextNodeData(&self, n: &Self::Node) -> Option<AtomicString>;
-    fn NumDescendantInputs(&self, e: &Self::Element) -> usize;
-    fn SlottedButton(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn CssTarget(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn ProbeForcePseudoState(&self, e: &Self::Element, pseudo: PseudoType) -> bool;
-    fn SameElement(&self, a: &Self::Element, b: &Self::Element) -> bool;
-    fn NavigationLocationMatches(
-        &self,
-        location: &dyn crate::css_selector::CSSSelectorNavigationLocation,
-        e: &Self::Element,
-    ) -> bool;
-    fn OwnerDataListElement(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn OwnerSelectElement(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn ActiveOption(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn InterestInvoker(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn ScrollMarkerSelected(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn HasScrollMarkerGroupData(&self, e: &Self::Element) -> bool;
-    fn CompareLayoutPreorder(&self, a: &Self::Element, b: &Self::Element) -> i32;
-    fn NavigationSourceElement(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn ComputeInheritedLanguage(&self, e: &Self::Element) -> AtomicString;
-    fn VttLanguage(&self, e: &Self::Element) -> AtomicString;
-    fn SlotAssignmentDirty(&self, e: &Self::Element) -> bool;
-    fn RecalcSlotAssignments(&self, e: &Self::Element);
-    fn CachedDirectionIsRtl(&self, e: &Self::Element) -> bool;
-    fn PopoverInvoker(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn OwningMenuElement(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn InternalsHasState(&self, e: &Self::Element, state: &AtomicString) -> bool;
-    fn GetPseudoElement(&self, e: &Self::Element, pseudo: PseudoId) -> Option<Rc<Self::Element>>;
-    fn FocusedElement(&self, e: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn FocusVisibleOption(&self, e: &Self::Element) -> Option<bool>;
-    fn TransitionScope(&self, t: &Self::ViewTransition) -> Rc<Self::Element>;
-    fn TransitionMatchOnlyChild(
-        &self,
-        t: &Self::ViewTransition,
-        id: PseudoId,
-        argument: &AtomicString,
-    ) -> bool;
-    fn TransitionMatchActive(&self, t: &Self::ViewTransition) -> bool;
-    fn TransitionMatchActiveType(&self, t: &Self::ViewTransition, idents: &[AtomicString]) -> bool;
-    fn ScrollbarEnabled(&self, s: &Self::CustomScrollbar) -> bool;
-    fn ScrollbarHoveredPart(&self, s: &Self::CustomScrollbar) -> Self::ScrollbarPart;
-    fn ScrollbarPressedPart(&self, s: &Self::CustomScrollbar) -> Self::ScrollbarPart;
-    fn ScrollbarPartBits(&self, p: &Self::ScrollbarPart) -> u32;
-    fn ScrollbarHorizontal(&self, s: &Self::CustomScrollbar) -> bool;
-    fn ScrollbarThemeHasButtons(&self, s: &Self::CustomScrollbar) -> bool;
-    fn ScrollbarCornerVisible(&self, s: &Self::CustomScrollbar) -> bool;
-    fn InPseudoHasChecking(&self, e: &Self::Element) -> bool;
-    fn ExitHasCacheScope(&self, scope: Self::HasCacheScope);
-    fn EnterHasCacheScope(
-        &self,
-        e: &Self::Element,
-        within_selector_checking: bool,
-    ) -> Self::HasCacheScope;
-    fn CreateHasArgumentContext(
-        &self,
-        selector: CSSSelectorComplex<'_>,
-        scope: Option<&Self::ContainerNode>,
-        shadow: bool,
-    ) -> Self::HasArgumentContext;
-    fn HasInvalidShadowTraversal(&self, c: &Self::HasArgumentContext) -> bool;
-    fn HasLeftmostRelation(&self, c: &Self::HasArgumentContext) -> RelationType;
-    fn HasDepthLimit(&self, c: &Self::HasArgumentContext) -> i32;
-    fn HasDepthFixed(&self, c: &Self::HasArgumentContext) -> bool;
-    fn HasAdjacentDistanceLimit(&self, c: &Self::HasArgumentContext) -> i32;
-    fn HasAdjacentDistanceFixed(&self, c: &Self::HasArgumentContext) -> bool;
-    fn HasSiblingCombinatorAtRightmost(&self, c: &Self::HasArgumentContext) -> bool;
-    fn HasSiblingCombinatorBetweenChildOrDescendant(&self, c: &Self::HasArgumentContext) -> bool;
-    fn HasSiblingsAffectedFlags(&self, c: &Self::HasArgumentContext) -> u8;
-    fn SetSiblingsAffectedByHasFlags(&self, e: &Self::Element, flags: u8);
-    fn CreateHasTraversal(
-        &self,
-        e: &Self::Element,
-        c: &Self::HasArgumentContext,
-    ) -> Self::HasTraversal;
-    fn HasTraversalCurrent(&self, it: &Self::HasTraversal) -> Option<Rc<Self::Element>>;
-    fn HasTraversalDepth(&self, it: &Self::HasTraversal) -> i32;
-    fn HasTraversalNext(&self, it: &mut Self::HasTraversal);
-    fn CreateHasCacheContext(
-        &self,
-        e: &Self::Element,
-        c: &Self::HasArgumentContext,
-    ) -> Self::HasCacheContext;
-    fn HasCacheAllowed(&self, c: &Self::HasCacheContext) -> bool;
-    fn HasCacheGetResult(&self, c: &Self::HasCacheContext, e: &Self::Element) -> u8;
-    fn HasCacheAlreadyChecked(&self, c: &Self::HasCacheContext, e: &Self::Element) -> bool;
-    fn HasCacheSetChecked(&self, c: &Self::HasCacheContext, e: &Self::Element);
-    fn HasCacheSetMatched(&self, c: &Self::HasCacheContext, e: &Self::Element) -> u8;
-    fn HasCacheSetAllTraversedChecked(
-        &self,
-        c: &Self::HasCacheContext,
-        e: &Self::Element,
-        depth: i32,
-    );
-    fn HasCacheEnsureFastRejectFilter(
-        &self,
-        c: &Self::HasCacheContext,
-        e: &Self::Element,
-    ) -> (Rc<Self::HasFastRejectFilter>, bool);
-    fn HasBloomAllocated(&self, f: &Self::HasFastRejectFilter) -> bool;
-    fn HasAllocateBloom(&self, f: &Self::HasFastRejectFilter);
-    fn HasAddElementIdentifierHashes(&self, f: &Self::HasFastRejectFilter, e: &Self::Element);
-    fn HasFastReject(&self, f: &Self::HasFastRejectFilter, c: &Self::HasArgumentContext) -> bool;
-    fn StyleScopeParent(&self, s: &Self::StyleScope) -> Option<Rc<Self::StyleScope>>;
-    fn StyleScopeFrom(&self, s: &Self::StyleScope) -> Option<Rc<CSSSelectorList>>;
-    fn StyleScopeTo(&self, s: &Self::StyleScope) -> Option<Rc<CSSSelectorList>>;
-    fn ElementTriggersScope(&self, e: &Self::Element, s: &Self::StyleScope) -> bool;
-    fn StyleScopeFrameElement(&self, f: &Self::StyleScopeFrame) -> Rc<Self::Element>;
-    fn ParentStyleScopeFrame(
-        &self,
-        f: &Self::StyleScopeFrame,
-        e: &Self::Element,
-    ) -> Option<Rc<Self::StyleScopeFrame>>;
-    fn InsertScopeActivationCacheEntry(
-        &self,
-        f: &Self::StyleScopeFrame,
-        s: &Self::StyleScope,
-    ) -> Option<Rc<Self::StyleScopeActivations>>;
-    fn SetScopeActivationCacheEntry(
-        &self,
-        f: &Self::StyleScopeFrame,
-        s: &Self::StyleScope,
-        a: Rc<Self::StyleScopeActivations>,
-    );
-    fn CreateActivation(
-        &self,
-        root: Option<Rc<Self::ContainerNode>>,
-        proximity: u32,
-    ) -> Rc<Self::StyleScopeActivation>;
-    fn CreateActivations(
-        &self,
-        vector: Vec<Rc<Self::StyleScopeActivation>>,
-        flags: MatchFlags,
-    ) -> Rc<Self::StyleScopeActivations>;
-    fn SpatialNavigationFocused(&self, e: &Self::Element) -> bool;
-    fn HasDatalist(&self, e: &Self::Element) -> bool;
-    fn IsSubmenuOpen(&self, e: &Self::Element) -> bool;
-    fn UsesMenuList(&self, e: &Self::Element) -> bool;
-    fn IsMultiSelectFocused(&self, e: &Self::Element) -> bool;
-    fn IsResourceTarget(&self, e: &Self::Element) -> bool;
-    fn CachedImageIsAnimated(&self, e: &Self::Element) -> bool;
-    fn IsPlaceholderVisible(&self, e: &Self::Element) -> bool;
-    fn MatchesToolFormActive(&self, e: &Self::Element) -> bool;
-    fn IsUnboundedElementActive(&self, e: &Self::Element) -> bool;
-    fn MatchesToolSubmitActive(&self, e: &Self::Element) -> bool;
-    fn IsDragged(&self, e: &Self::Element) -> bool;
-    fn HasFocusWithin(&self, e: &Self::Element) -> bool;
-    fn IsFiltered(&self, e: &Self::Element) -> bool;
-    fn HasInterest(&self, e: &Self::Element) -> bool;
-    fn HasFlattenedAssignedNodes(&self, e: &Self::Element) -> bool;
-    fn IsHovered(&self, e: &Self::Element) -> bool;
-    fn IsActive(&self, e: &Self::Element) -> bool;
-    fn MatchesEnabled(&self, e: &Self::Element) -> bool;
-    fn IsMediaDocument(&self, e: &Self::Element) -> bool;
-    fn MatchesDefault(&self, e: &Self::Element) -> bool;
-    fn MatchesDisabled(&self, e: &Self::Element) -> bool;
-    fn MatchesReadOnly(&self, e: &Self::Element) -> bool;
-    fn MatchesReadWrite(&self, e: &Self::Element) -> bool;
-    fn IsOptionalFormControl(&self, e: &Self::Element) -> bool;
-    fn IsRequiredFormControl(&self, e: &Self::Element) -> bool;
-    fn MatchesUserInvalid(&self, e: &Self::Element) -> bool;
-    fn MatchesUserValid(&self, e: &Self::Element) -> bool;
-    fn MatchesValidity(&self, e: &Self::Element) -> bool;
-    fn IsValid(&self, e: &Self::Element) -> bool;
-    fn ShouldAppearChecked(&self, e: &Self::Element) -> bool;
-    fn ShouldAppearIndeterminate(&self, e: &Self::Element) -> bool;
-    fn OptionSelected(&self, e: &Self::Element) -> bool;
-    fn ScrollMarkerIsSelected(&self, e: &Self::Element) -> bool;
-    fn IsTextField(&self, e: &Self::Element) -> bool;
-    fn IsDialogInTopLayer(&self, e: &Self::Element) -> bool;
-    fn IsPopoverInTopLayer(&self, e: &Self::Element) -> bool;
-    fn IsPopover(&self, e: &Self::Element) -> bool;
-    fn PopoverOpen(&self, e: &Self::Element) -> bool;
-    fn MatchesOverscrollOpen(&self, e: &Self::Element) -> bool;
-    fn HasOpenAttribute(&self, e: &Self::Element) -> bool;
-    fn PopupIsVisible(&self, e: &Self::Element) -> bool;
-    fn IsPickerVisible(&self, e: &Self::Element) -> bool;
-    fn FullscreenFlag(&self, e: &Self::Element) -> bool;
-    fn ContainsFullScreenElement(&self, e: &Self::Element) -> bool;
-    fn Granted(&self, e: &Self::Element) -> bool;
-    fn IsPictureInPicture(&self, e: &Self::Element) -> bool;
-    fn MediaPaused(&self, e: &Self::Element) -> bool;
-    fn MediaSeeking(&self, e: &Self::Element) -> bool;
-    fn MediaBuffering(&self, e: &Self::Element) -> bool;
-    fn MediaStalled(&self, e: &Self::Element) -> bool;
-    fn MediaMuted(&self, e: &Self::Element) -> bool;
-    fn VideoPersistent(&self, e: &Self::Element) -> bool;
-    fn ContainsPersistentVideo(&self, e: &Self::Element) -> bool;
-    fn IsXrOverlay(&self, e: &Self::Element) -> bool;
-    fn IsFullscreenElement(&self, e: &Self::Element) -> bool;
-    fn IsInRange(&self, e: &Self::Element) -> bool;
-    fn IsOutOfRange(&self, e: &Self::Element) -> bool;
-    fn VttIsPastNode(&self, e: &Self::Element) -> bool;
-    fn IsDefined(&self, e: &Self::Element) -> bool;
-    fn GetComputedStyle(&self, e: &Self::Element) -> Option<Persistent<ComputedStyle>>;
-    fn HasEffectiveAppearance(&self, style: &ComputedStyle) -> bool;
-    fn PageIsActive(&self, e: &Self::Element) -> bool;
-    fn DidAttachInternals(&self, e: &Self::Element) -> bool;
-    fn DialogIsModal(&self, e: &Self::Element) -> bool;
-    fn IsAutofilled(&self, e: &Self::Element) -> bool;
-    fn IsPreviewed(&self, e: &Self::Element) -> bool;
-    fn AutofillStateIsPreviewed(&self, e: &Self::Element) -> bool;
-    fn IsFocused(&self, e: &Self::Element) -> bool;
-    fn AccessibilityAlwaysShowFocus(&self, e: &Self::Element) -> bool;
-    fn MayTriggerVirtualKeyboard(&self, e: &Self::Element) -> bool;
-    fn LastFocusTypeIsMouse(&self, e: &Self::Element) -> bool;
-    fn HadKeyboardEvent(&self, e: &Self::Element) -> bool;
-    fn AffectedByMultipleHas(&self, e: &Self::Element) -> bool;
-}
-
 // cpp: selector_checker.h:133-270. Selector is a borrowed cursor over the
 // existing flat CSSSelector storage; cloning only retains DOM object identity.
-pub struct SelectorCheckingContext<'s, B: SelectorCheckerBackend> {
+pub struct SelectorCheckingContext<'s> {
     pub selector: Option<CSSSelectorComplex<'s>>,
-    pub tree_scope: Option<Rc<B::TreeScope>>,
-    pub scope: Option<Rc<B::ContainerNode>>,
-    pub style_scope: Option<Rc<B::StyleScope>>,
-    pub style_scope_frame: Option<Rc<B::StyleScopeFrame>>,
-    pub element: Rc<B::Element>,
-    pub previous_element: Option<Rc<B::Element>>,
-    pub vtt_originating_element: Option<Rc<B::Element>>,
-    pub relative_anchor_element: Option<Rc<B::ContainerNode>>,
+    pub tree_scope: Option<usize>,
+    pub scope: Option<usize>,
+    pub style_scope: Option<Rc<StyleScope>>,
+    pub style_scope_frame: Option<Rc<StyleScopeFrame>>,
+    pub element: usize,
+    pub previous_element: Option<usize>,
+    pub vtt_originating_element: Option<usize>,
+    pub relative_anchor_element: Option<usize>,
     pub pseudo_argument: Option<AtomicString>,
     pub pseudo_id: PseudoId,
     pub previously_matched_pseudo_element: PseudoId,
@@ -509,11 +180,11 @@ pub struct SelectorCheckingContext<'s, B: SelectorCheckerBackend> {
     pub pseudo_has_in_rightmost_compound: bool,
     pub is_inside_has_pseudo_class: bool,
     pub search_text_request_is_current: bool,
-    pub pseudo_element: Option<Rc<B::Element>>,
-    pub pseudo_element_ancestors: Vec<Rc<B::Element>>,
+    pub pseudo_element: Option<usize>,
+    pub pseudo_element_ancestors: Vec<usize>,
 }
-impl<'s, B: SelectorCheckerBackend> SelectorCheckingContext<'s, B> {
-    pub fn new(element: Rc<B::Element>) -> Self {
+impl<'s> SelectorCheckingContext<'s> {
+    pub fn new(element: usize) -> Self {
         Self {
             selector: None,
             tree_scope: None,
@@ -541,16 +212,10 @@ impl<'s, B: SelectorCheckerBackend> SelectorCheckingContext<'s, B> {
             pseudo_element_ancestors: Vec::new(),
         }
     }
-    pub fn FromElementResolveContext(backend: &B, c: &B::ElementResolveContext) -> Self {
-        let mut result = Self::new(backend.ResolveUltimateOriginatingElementOrSelf(c));
-        result.pseudo_element = backend.ResolvePseudoElement(c);
-        result.pseudo_element_ancestors = backend.ResolvePseudoElementAncestors(c);
-        result
-    }
     fn Rebind<'t>(
         &self,
         selector: Option<CSSSelectorComplex<'t>>,
-    ) -> SelectorCheckingContext<'t, B> {
+    ) -> SelectorCheckingContext<'t> {
         SelectorCheckingContext {
             selector,
             tree_scope: self.tree_scope.clone(),
@@ -579,7 +244,7 @@ impl<'s, B: SelectorCheckerBackend> SelectorCheckingContext<'s, B> {
         }
     }
     // cpp: selector_checker.cc:489-508
-    pub fn GetElementForMatching(&self, index: usize) -> Rc<B::Element> {
+    pub fn GetElementForMatching(&self, index: usize) -> usize {
         if self.pseudo_element.is_none() || index == usize::MAX {
             return self.element.clone();
         }
@@ -592,7 +257,7 @@ impl<'s, B: SelectorCheckerBackend> SelectorCheckingContext<'s, B> {
         self.pseudo_element_ancestors[index.min(last)].clone()
     }
 }
-impl<B: SelectorCheckerBackend> Clone for SelectorCheckingContext<'_, B> {
+impl Clone for SelectorCheckingContext<'_> {
     fn clone(&self) -> Self {
         self.Rebind(self.selector)
     }
@@ -600,15 +265,15 @@ impl<B: SelectorCheckerBackend> Clone for SelectorCheckingContext<'_, B> {
 
 // This is SelectorChecker::MatchResult, distinct from the existing aggregate
 // resolver::match_result::MatchResult; no second aggregate match model is made.
-pub struct MatchResult<B: SelectorCheckerBackend> {
+pub struct MatchResult {
     pub dynamic_pseudo: PseudoId,
     pub pseudo_ancestor_index: usize,
     pub custom_highlight_name: Option<AtomicString>,
-    pub has_argument_leftmost_compound_matches: Option<Rc<RefCell<Vec<Rc<B::Element>>>>>,
+    pub has_argument_leftmost_compound_matches: Option<Rc<RefCell<Vec<usize>>>>,
     pub proximity: u32,
     pub flags: MatchFlags,
 }
-impl<B: SelectorCheckerBackend> Default for MatchResult<B> {
+impl Default for MatchResult {
     fn default() -> Self {
         Self {
             dynamic_pseudo: PseudoId::kPseudoIdNone,
@@ -620,7 +285,7 @@ impl<B: SelectorCheckerBackend> Default for MatchResult<B> {
         }
     }
 }
-impl<B: SelectorCheckerBackend> MatchResult<B> {
+impl MatchResult {
     pub fn SetFlag(&mut self, flag: MatchFlag) {
         self.flags |= flag as MatchFlags;
     }
@@ -637,12 +302,12 @@ impl<B: SelectorCheckerBackend> MatchResult<B> {
 }
 // cpp: selector_checker.h:351-386. Safe separate mutable references let callers
 // access the outer result while retaining RAII propagation on every return.
-pub struct SubResult<'p, B: SelectorCheckerBackend> {
-    pub result: MatchResult<B>,
-    parent: &'p mut MatchResult<B>,
+pub struct SubResult<'p> {
+    pub result: MatchResult,
+    parent: &'p mut MatchResult,
 }
-impl<'p, B: SelectorCheckerBackend> SubResult<'p, B> {
-    pub fn new(parent: &'p mut MatchResult<B>) -> Self {
+impl<'p> SubResult<'p> {
+    pub fn new(parent: &'p mut MatchResult) -> Self {
         let mut result = MatchResult::default();
         result.pseudo_ancestor_index = parent.pseudo_ancestor_index;
         Self { result, parent }
@@ -657,67 +322,67 @@ impl<'p, B: SelectorCheckerBackend> SubResult<'p, B> {
             };
         }
     }
-    fn Parts(&mut self) -> (&mut MatchResult<B>, &mut MatchResult<B>) {
+    fn Parts(&mut self) -> (&mut MatchResult, &mut MatchResult) {
         (&mut self.result, self.parent)
     }
 }
-impl<B: SelectorCheckerBackend> Drop for SubResult<'_, B> {
+impl Drop for SubResult<'_> {
     fn drop(&mut self) {
         self.parent.flags |= self.result.flags;
         self.PropagatePseudoAncestorIndex();
     }
 }
-struct DynamicPseudoScope<'p, B: SelectorCheckerBackend> {
-    result: &'p mut MatchResult<B>,
+struct DynamicPseudoScope<'p> {
+    result: &'p mut MatchResult,
     saved: PseudoId,
 }
-impl<'p, B: SelectorCheckerBackend> DynamicPseudoScope<'p, B> {
-    fn new(result: &'p mut MatchResult<B>) -> Self {
+impl<'p> DynamicPseudoScope<'p> {
+    fn new(result: &'p mut MatchResult) -> Self {
         let saved = result.dynamic_pseudo;
         result.dynamic_pseudo = PseudoId::kPseudoIdNone;
         Self { result, saved }
     }
 }
-impl<B: SelectorCheckerBackend> Deref for DynamicPseudoScope<'_, B> {
-    type Target = MatchResult<B>;
+impl Deref for DynamicPseudoScope<'_> {
+    type Target = MatchResult;
     fn deref(&self) -> &Self::Target {
         self.result
     }
 }
-impl<B: SelectorCheckerBackend> DerefMut for DynamicPseudoScope<'_, B> {
+impl DerefMut for DynamicPseudoScope<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.result
     }
 }
-impl<B: SelectorCheckerBackend> Drop for DynamicPseudoScope<'_, B> {
+impl Drop for DynamicPseudoScope<'_> {
     fn drop(&mut self) {
         self.result.dynamic_pseudo = self.saved;
     }
 }
 
-pub struct SelectorChecker<B: SelectorCheckerBackend> {
-    backend: Rc<B>,
-    scrollbar_: Option<Rc<B::CustomScrollbar>>,
-    part_names_: Option<Rc<B::PartNames>>,
+pub struct SelectorChecker<'d> {
+    // cpp: the checker reaches the Document through Element::GetDocument().
+    document: Rc<SelectorDocument<'d>>,
+    scrollbar_: Option<Rc<ScrollbarStyleState>>,
+    part_names_: Option<Rc<PartNames>>,
     pseudo_argument_: AtomicString,
     pseudo_ident_list_: Vec<AtomicString>,
     originating_pseudo_id_: PseudoId,
-    scrollbar_part_: B::ScrollbarPart,
+    scrollbar_part_: ScrollbarStylePart,
     mode_: Mode,
     is_ua_rule_: bool,
 }
-impl<B: SelectorCheckerBackend> SelectorChecker<B> {
+impl<'d> SelectorChecker<'d> {
     // cpp: selector_checker.h:89-108
-    pub fn new(backend: Rc<B>, mode: Mode) -> Self {
-        let part = backend.NoScrollbarPart();
+    pub fn new(document: Rc<SelectorDocument<'d>>, mode: Mode) -> Self {
         Self {
-            backend,
+            document,
             scrollbar_: None,
             part_names_: None,
             pseudo_argument_: AtomicString::default(),
             pseudo_ident_list_: Vec::new(),
             originating_pseudo_id_: PseudoId::kPseudoIdNone,
-            scrollbar_part_: part,
+            scrollbar_part_: ScrollbarStylePart::kNoPart,
             mode_: mode,
             is_ua_rule_: false,
         }
@@ -726,13 +391,13 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
     /// Production RuleSet matching has no CSSOM StyleRequest object, but must
     /// preserve the same pseudo argument and identifier-list inputs.
     pub fn ForPseudoRequest(
-        backend: Rc<B>,
+        document: Rc<SelectorDocument<'d>>,
         mode: Mode,
         pseudo_argument: AtomicString,
         pseudo_ident_list: Vec<AtomicString>,
     ) -> Self {
         Self::ForPseudoRequestWithParts(
-            backend,
+            document,
             None,
             mode,
             pseudo_argument,
@@ -741,14 +406,14 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
         )
     }
     pub fn ForPseudoRequestWithParts(
-        backend: Rc<B>,
-        parts: Option<Rc<B::PartNames>>,
+        document: Rc<SelectorDocument<'d>>,
+        parts: Option<Rc<PartNames>>,
         mode: Mode,
         pseudo_argument: AtomicString,
         pseudo_ident_list: Vec<AtomicString>,
         ua: bool,
     ) -> Self {
-        let mut checker = Self::new(backend, mode);
+        let mut checker = Self::new(document, mode);
         checker.part_names_ = parts;
         checker.pseudo_argument_ = pseudo_argument;
         checker.pseudo_ident_list_ = pseudo_ident_list;
@@ -758,45 +423,51 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
     pub fn SetOriginatingPseudoId(&mut self, id: PseudoId) {
         self.originating_pseudo_id_ = id;
     }
+    // cpp: selector_checker.h:89-108 SelectorChecker(element_style, scrollbar,
+    // part_names, StyleRequest, mode, is_ua_rule): the StyleRequest's
+    // scrollbar, scrollbar part, pseudo argument and identifier list.
     pub fn ForStyleRequest(
-        backend: Rc<B>,
-        parts: Option<Rc<B::PartNames>>,
-        request: &B::StyleRequest,
+        document: Rc<SelectorDocument<'d>>,
+        parts: Option<Rc<PartNames>>,
+        scrollbar: Option<Rc<ScrollbarStyleState>>,
+        scrollbar_part: ScrollbarStylePart,
+        pseudo_argument: AtomicString,
+        pseudo_ident_list: Vec<AtomicString>,
         mode: Mode,
         ua: bool,
     ) -> Self {
         Self {
-            scrollbar_: backend.RequestScrollbar(request),
+            document,
+            scrollbar_: scrollbar,
             part_names_: parts,
-            pseudo_argument_: backend.RequestPseudoArgument(request),
-            pseudo_ident_list_: backend.RequestPseudoIdentList(request),
+            pseudo_argument_: pseudo_argument,
+            pseudo_ident_list_: pseudo_ident_list,
             originating_pseudo_id_: PseudoId::kPseudoIdNone,
-            scrollbar_part_: backend.RequestScrollbarPart(request),
-            backend,
+            scrollbar_part_: scrollbar_part,
             mode_: mode,
             is_ua_rule_: ua,
         }
     }
-    fn Selector<'s>(&self, c: &SelectorCheckingContext<'s, B>) -> CSSSelectorComplex<'s> {
+    fn Selector<'s>(&self, c: &SelectorCheckingContext<'s>) -> CSSSelectorComplex<'s> {
         c.selector.expect("selector checking requires a selector")
     }
     /// Chromium's nth-index selection policy belongs to selector matching.
     /// Backends provide only retained element identity and adjacency.
     fn NthIndex(
         &self,
-        element: &B::Element,
+        element: &usize,
         kind: PseudoType,
         list: Option<&CSSSelectorList>,
-        context: &SelectorCheckingContext<'_, B>,
+        context: &SelectorCheckingContext<'_>,
     ) -> u32 {
-        let backend = self.backend.as_ref();
-        let Some(parent) = backend.ParentElement(element) else {
+        let document = self.document.as_ref();
+        let Some(parent) = document.ParentElement(element) else {
             return 1;
         };
         let mut siblings = Vec::new();
-        let mut sibling = backend.FirstChildElement(&parent);
+        let mut sibling = document.FirstChildElement(&parent);
         while let Some(current) = sibling {
-            sibling = backend.NextSibling(&current);
+            sibling = document.NextSibling(&current);
             siblings.push(current);
         }
         static PROFILE_RULES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -814,8 +485,8 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
             kind,
             PseudoType::kPseudoNthOfType | PseudoType::kPseudoNthLastOfType
         ) {
-            let name = backend.ElementTagQName(element);
-            siblings.retain(|candidate| backend.ElementTagQName(candidate) == name);
+            let name = document.ElementTagQName(element);
+            siblings.retain(|candidate| document.ElementTagQName(candidate) == name);
         }
         if let Some(list) = list {
             siblings.retain(|candidate| {
@@ -835,52 +506,52 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
         }
         siblings
             .iter()
-            .position(|candidate| backend.SameElement(candidate, element))
+            .position(|candidate| candidate == element)
             .map_or(0, |index| index as u32 + 1)
     }
     // ShadowHost's source-local helper cc:364-370 is required by this batch.
-    fn ShadowHost(&self, c: &SelectorCheckingContext<'_, B>) -> Option<Rc<B::Element>> {
+    fn ShadowHost(&self, c: &SelectorCheckingContext<'_>) -> Option<usize> {
         c.tree_scope
-            .as_deref()
-            .and_then(|scope| self.backend.TreeScopeShadowHost(scope))
+            .as_ref()
+            .and_then(|scope| self.document.TreeScopeShadowHost(scope))
     }
-    pub fn IsAtShadowHost(&self, c: &SelectorCheckingContext<'_, B>) -> bool {
+    pub fn IsAtShadowHost(&self, c: &SelectorCheckingContext<'_>) -> bool {
         self.ShadowHost(c)
-            .is_some_and(|h| Rc::ptr_eq(&h, &c.element))
+            .is_some_and(|h| h == c.element)
     }
-    fn ParentElement(&self, c: &SelectorCheckingContext<'_, B>) -> Option<Rc<B::Element>> {
+    fn ParentElement(&self, c: &SelectorCheckingContext<'_>) -> Option<usize> {
         if c.tree_scope.is_none() {
-            return self.backend.ParentElement(&c.element);
+            return self.document.ParentElement(&c.element);
         }
         if self.IsAtShadowHost(c) {
             return None;
         }
-        self.backend.ParentOrShadowHostElement(&c.element)
+        self.document.document().ParentOrShadowHostElement(c.element)
     }
-    fn PreviousSiblingElement(&self, c: &SelectorCheckingContext<'_, B>) -> Option<Rc<B::Element>> {
+    fn PreviousSiblingElement(&self, c: &SelectorCheckingContext<'_>) -> Option<usize> {
         if self.IsAtShadowHost(c) {
             None
         } else {
-            self.backend.PreviousSibling(&c.element)
+            self.document.PreviousSibling(&c.element)
         }
     }
-    fn FindSlotElementInScope(&self, c: &SelectorCheckingContext<'_, B>) -> Option<Rc<B::Element>> {
-        let mut slot = self.backend.AssignedSlot(&c.element);
+    fn FindSlotElementInScope(&self, c: &SelectorCheckingContext<'_>) -> Option<usize> {
+        let mut slot = self.document.document().AssignedSlot(c.element);
         let Some(scope) = c.tree_scope.as_ref() else {
             return slot;
         };
         while let Some(current) = slot {
-            if Rc::ptr_eq(&self.backend.ElementTreeScope(&current), scope) {
+            if self.document.ElementTreeScope(&current) == *scope {
                 return Some(current);
             }
-            slot = self.backend.AssignedSlot(&current);
+            slot = self.document.document().AssignedSlot(current);
         }
         None
     }
-    fn ShouldMatchHoverOrActive(&self, c: &SelectorCheckingContext<'_, B>) -> bool {
-        if !self.backend.InQuirksMode(&c.element)
+    fn ShouldMatchHoverOrActive(&self, c: &SelectorCheckingContext<'_>) -> bool {
+        if !self.document.InQuirksMode(&c.element)
             || c.is_sub_selector
-            || self.backend.IsLink(&c.element)
+            || self.document.IsLink(&c.element)
         {
             return true;
         }
@@ -901,82 +572,87 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
         }
         false
     }
-    fn Impacts(c: &SelectorCheckingContext<'_, B>, impact: Impact) -> bool {
+    fn Impacts(c: &SelectorCheckingContext<'_>, impact: Impact) -> bool {
         c.impact as u8 & impact as u8 != 0
     }
-    fn ImpactsSubject(c: &SelectorCheckingContext<'_, B>) -> bool {
+    fn ImpactsSubject(c: &SelectorCheckingContext<'_>) -> bool {
         Self::Impacts(c, Impact::kSubject)
     }
-    fn ImpactsNonSubject(c: &SelectorCheckingContext<'_, B>) -> bool {
+    fn ImpactsNonSubject(c: &SelectorCheckingContext<'_>) -> bool {
         Self::Impacts(c, Impact::kNonSubject)
     }
-    fn IsFirstChild(&self, e: &B::Element) -> bool {
-        self.backend.PreviousSibling(e).is_none()
+    fn IsFirstChild(&self, e: &usize) -> bool {
+        self.document.PreviousSibling(e).is_none()
     }
-    fn IsLastChild(&self, e: &B::Element) -> bool {
-        self.backend.NextSibling(e).is_none()
+    fn IsLastChild(&self, e: &usize) -> bool {
+        self.document.NextSibling(e).is_none()
     }
-    fn IsFirstOfType(&self, e: &B::Element, t: &QualifiedName) -> bool {
-        self.backend.PreviousSiblingWithTagName(e, t).is_none()
+    fn IsFirstOfType(&self, e: &usize, t: &QualifiedName) -> bool {
+        self.document.PreviousSiblingWithTagName(e, t).is_none()
     }
-    fn IsLastOfType(&self, e: &B::Element, t: &QualifiedName) -> bool {
-        self.backend.NextSiblingWithTagName(e, t).is_none()
+    fn IsLastOfType(&self, e: &usize, t: &QualifiedName) -> bool {
+        self.document.NextSiblingWithTagName(e, t).is_none()
     }
-    fn DisallowMatchVisited(c: &mut SelectorCheckingContext<'_, B>) {
+    fn DisallowMatchVisited(c: &mut SelectorCheckingContext<'_>) {
         c.had_match_visited |= c.match_visited;
         c.match_visited = false;
     }
     // cpp: selector_checker.cc:510-528
-    pub fn Match(&self, c: &SelectorCheckingContext<'_, B>, r: &mut MatchResult<B>) -> bool {
+    pub fn Match(&self, c: &SelectorCheckingContext<'_>, r: &mut MatchResult) -> bool {
         if c.vtt_originating_element.is_some() && self.Selector(c).IsLastInComplexSelector() {
             return false;
         }
         self.MatchSelector(c, r) == MatchStatus::kSelectorMatches
     }
-    pub fn MatchWithoutResult(&self, c: &SelectorCheckingContext<'_, B>) -> bool {
+    pub fn MatchWithoutResult(&self, c: &SelectorCheckingContext<'_>) -> bool {
         self.Match(c, &mut MatchResult::default())
     }
     fn MatchScrollButton(
         &self,
-        e: &B::Element,
-        c: &SelectorCheckingContext<'_, B>,
-        r: &mut MatchResult<B>,
+        e: &usize,
+        c: &SelectorCheckingContext<'_>,
+        r: &mut MatchResult,
     ) -> bool {
-        if !self.backend.IsPseudoElement(e) {
+        if !self.document.IsPseudoElement(e) {
             r.dynamic_pseudo = PseudoId::kPseudoIdScrollButton;
             return true;
         }
-        if !self.backend.IsScrollButtonPseudoElement(e) {
+        if !self.document.IsScrollButtonPseudoElement(e) {
             return false;
         }
         let style = self
-            .backend
+            .document
             .ParentComputedStyle(e)
             .expect("scroll button requires parent style");
         let id = self
-            .backend
+            .document
             .ScrollButtonPseudoIdFromArgument(&self.Selector(c).Argument(), unsafe {
                 &*style.Get()
             });
-        id == PseudoId::kPseudoIdScrollButton || self.backend.ElementPseudoId(e) == id
+        id == PseudoId::kPseudoIdScrollButton || self.document.ElementPseudoIdForStyling(e) == id
     }
-    fn NeedsScopeActivation(&self, c: &SelectorCheckingContext<'_, B>) -> bool {
+    fn NeedsScopeActivation(&self, c: &SelectorCheckingContext<'_>) -> bool {
         c.style_scope.is_some()
             && (self.Selector(c).IsScopeContaining() || self.Selector(c).IsLastInComplexSelector())
     }
-    fn GetTransitionForScope(&self, e: &B::Element) -> Option<Rc<B::ViewTransition>> {
-        if self.backend.IsPseudoElement(e) {
+    // cpp: ViewTransitionUtils::GetTransition(element). The dom retains no
+    // ViewTransition, so no element has one.
+    fn TransitionForElement(&self, _e: &usize) -> Option<Rc<ViewTransition>> {
+        None
+    }
+    fn GetTransitionForScope(&self, e: &usize) -> Option<Rc<ViewTransition>> {
+        if self.document.IsPseudoElement(e) {
             None
         } else {
-            self.backend.TransitionForElement(e)
+            self.TransitionForElement(e)
         }
     }
     // cpp: selector_checker.cc:578-853. Featureless matching is tri-state;
     // negative logical selectors never turn an unknown into a match.
     fn MatchesShadowHostInComplexSelector(
         &self,
-        c: &SelectorCheckingContext<'_, B>,
-        r: &mut MatchResult<B>,
+        c: &SelectorCheckingContext<'_>,
+        r: &mut MatchResult,
     ) -> FeaturelessMatch {
         let mut sub = c.clone();
         let mut matched = FeaturelessMatch::kFeaturelessMatches;
@@ -1000,9 +676,9 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
     }
     fn MatchesShadowHostInList(
         &self,
-        c: &SelectorCheckingContext<'_, B>,
+        c: &SelectorCheckingContext<'_>,
         list: &CSSSelectorList,
-        r: &mut MatchResult<B>,
+        r: &mut MatchResult,
     ) -> FeaturelessMatch {
         let mut sub = c.Rebind(None);
         sub.is_sub_selector = true;
@@ -1026,8 +702,8 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
     }
     fn MatchShadowHost(
         &self,
-        c: &SelectorCheckingContext<'_, B>,
-        r: &mut MatchResult<B>,
+        c: &SelectorCheckingContext<'_>,
+        r: &mut MatchResult,
     ) -> FeaturelessMatch {
         let selector = self.Selector(c);
 
@@ -1088,8 +764,8 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
     // preserve flag/index propagation and restoration on every early return.
     pub fn MatchSelector(
         &self,
-        c: &SelectorCheckingContext<'_, B>,
-        r: &mut MatchResult<B>,
+        c: &SelectorCheckingContext<'_>,
+        r: &mut MatchResult,
     ) -> MatchStatus {
         use MatchStatus::*;
         if self.NeedsScopeActivation(c) {
@@ -1114,7 +790,7 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 RelationType::kSubSelector | RelationType::kPseudoChild
             )
         {
-            if !self.backend.CSSLogicalCombinationPseudoEnabled()
+            if !self.document.CSSLogicalCombinationPseudoEnabled()
                 && c.pseudo_id != PseudoId::kPseudoIdNone
                 && c.pseudo_id != r.dynamic_pseudo
             {
@@ -1139,14 +815,14 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
     }
     fn PrepareNextContextForRelation<'s>(
         &self,
-        c: &SelectorCheckingContext<'s, B>,
-    ) -> SelectorCheckingContext<'s, B> {
+        c: &SelectorCheckingContext<'s>,
+    ) -> SelectorCheckingContext<'s> {
         c.Rebind(self.Selector(c).NextSimpleSelector())
     }
     fn MatchForSubSelector(
         &self,
-        c: &SelectorCheckingContext<'_, B>,
-        r: &mut MatchResult<B>,
+        c: &SelectorCheckingContext<'_>,
+        r: &mut MatchResult,
     ) -> MatchStatus {
         use MatchStatus::*;
         let mut next = self.PrepareNextContextForRelation(c);
@@ -1177,8 +853,8 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
     }
     fn MatchForScopeActivation(
         &self,
-        c: &SelectorCheckingContext<'_, B>,
-        r: &mut MatchResult<B>,
+        c: &SelectorCheckingContext<'_>,
+        r: &mut MatchResult,
     ) -> MatchStatus {
         use MatchStatus::*;
         let scope = c
@@ -1189,26 +865,25 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
         next.is_sub_selector = true;
         let activations = self.EnsureActivations(c, scope);
         if Self::ImpactsSubject(c) {
-            r.flags |= self.backend.ActivationMatchFlags(&activations);
+            r.flags |= activations.match_flags;
         }
-        let vector = self.backend.ActivationVector(&activations);
-        if vector.is_empty() {
+        if activations.vector.is_empty() {
             return kSelectorFailsCompletely;
         }
-        for activation in vector.into_iter().rev() {
+        for activation in activations.vector.iter().rev() {
             next.match_visited = c.match_visited;
             next.impact = c.impact;
             next.style_scope = None;
-            next.scope = self.backend.ActivationRoot(&activation);
+            next.scope = activation.root;
             assert!(!self.NeedsScopeActivation(&next));
             if self.MatchSelector(&next, r) == kSelectorMatches {
-                r.proximity = self.backend.ActivationProximity(&activation);
+                r.proximity = activation.proximity;
                 return kSelectorMatches;
             }
         }
         kSelectorFailsLocally
     }
-    fn RecordRelativeAnchor(&self, c: &SelectorCheckingContext<'_, B>, r: &mut MatchResult<B>) {
+    fn RecordRelativeAnchor(&self, c: &SelectorCheckingContext<'_>, r: &mut MatchResult) {
         r.has_argument_leftmost_compound_matches
             .as_ref()
             .expect("relative selector requires has() matches vector")
@@ -1219,14 +894,14 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
     // and the four distinct failure statuses remain in Rust.
     fn MatchForRelation(
         &self,
-        c: &SelectorCheckingContext<'_, B>,
-        r: &mut MatchResult<B>,
+        c: &SelectorCheckingContext<'_>,
+        r: &mut MatchResult,
     ) -> MatchStatus {
         use MatchStatus::*;
         use RelationType::*;
         let mut next = self.PrepareNextContextForRelation(c);
         let relation = self.Selector(c).Relation();
-        if self.backend.IsLink(&c.element) || !matches!(relation, kDescendant | kChild) {
+        if self.document.IsLink(&c.element) || !matches!(relation, kDescendant | kChild) {
             Self::DisallowMatchVisited(&mut next);
         }
         next.in_rightmost_compound = false;
@@ -1247,7 +922,7 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                     if matches!(status, kSelectorMatches | kSelectorFailsCompletely) {
                         return status;
                     }
-                    if self.backend.IsLink(&next.element) {
+                    if self.document.IsLink(&next.element) {
                         Self::DisallowMatchVisited(&mut next);
                     }
                     parent = self.ParentElement(&next);
@@ -1274,8 +949,8 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                     self.RecordRelativeAnchor(c, r);
                 }
                 if self.mode_ == Mode::kResolvingStyle {
-                    if let Some(parent) = self.backend.ParentElementOrShadowRoot(&c.element) {
-                        self.backend
+                    if let Some(parent) = self.document.ParentElementOrShadowRoot(&c.element) {
+                        self.document
                             .SetChildrenAffectedByDirectAdjacentRules(&parent);
                     }
                 }
@@ -1290,8 +965,8 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                     self.RecordRelativeAnchor(c, r);
                 }
                 if self.mode_ == Mode::kResolvingStyle {
-                    if let Some(parent) = self.backend.ParentElementOrShadowRoot(&c.element) {
-                        self.backend
+                    if let Some(parent) = self.document.ParentElementOrShadowRoot(&c.element) {
+                        self.document
                             .SetChildrenAffectedByIndirectAdjacentRules(&parent);
                     }
                 }
@@ -1321,24 +996,24 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 } else {
                     let pseudo = c
                         .pseudo_element
-                        .as_deref()
+                        .as_ref()
                         .expect("pseudo-child requires a pseudo-element");
                     next.pseudo_id = PseudoId::kPseudoIdNone;
                     next.pseudo_element = self
-                        .backend
+                        .document
                         .ParentElement(pseudo)
-                        .filter(|parent| self.backend.IsPseudoElement(parent));
+                        .filter(|parent| self.document.IsPseudoElement(parent));
                 }
                 self.MatchSelector(&next, r)
             }
             kUAShadow => {
                 if c.tree_scope.as_ref().is_some_and(|scope| {
-                    self.backend.TreeScopeIsShadowRoot(scope)
-                        && Rc::ptr_eq(scope, &self.backend.ElementTreeScope(&c.element))
+                    self.document.TreeScopeIsShadowRoot(scope)
+                        && *scope == self.document.ElementTreeScope(&c.element)
                 }) {
                     return kSelectorFailsCompletely;
                 }
-                let Some(mut host) = self.backend.OwnerShadowHost(&c.element) else {
+                let Some(mut host) = self.document.document().OwnerShadowHost(c.element) else {
                     return kSelectorFailsCompletely;
                 };
                 if let Some(origin) = c.vtt_originating_element.as_ref() {
@@ -1346,7 +1021,7 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 }
                 next.element = host;
                 if c.tree_scope.as_ref().is_some_and(|scope| {
-                    !Rc::ptr_eq(scope, &self.backend.ElementTreeScope(&next.element))
+                    *scope != self.document.ElementTreeScope(&next.element)
                 }) && !self.Selector(&next).CrossesTreeScopes()
                 {
                     return kSelectorFailsCompletely;
@@ -1354,7 +1029,7 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 self.MatchSelector(&next, r)
             }
             kShadowSlot => {
-                if self.backend.IsSlotSupportingAssignment(&c.element) {
+                if self.document.document().IsSlotSupportingAssignment(c.element) {
                     return kSelectorFailsCompletely;
                 }
                 let Some(slot) = self.FindSlotElementInScope(c) else {
@@ -1369,20 +1044,20 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                     .as_ref()
                     .expect("shadow part requires tree scope");
                 loop {
-                    let Some(host) = self.backend.OwnerShadowHost(&next.element) else {
+                    let Some(host) = self.document.document().OwnerShadowHost(next.element) else {
                         return kSelectorFailsCompletely;
                     };
                     next.element = host;
                     let host_scope = if self.Selector(&next).IsDeeplyHostPseudoClass()
-                        && Rc::ptr_eq(&self.backend.ElementTreeScope(&c.element), scope)
+                        && self.document.ElementTreeScope(&c.element) == *scope
                     {
-                        self.backend
+                        self.document
                             .ParentTreeScope(scope)
                             .expect("host tree scope requires a parent scope")
                     } else {
                         scope.clone()
                     };
-                    if Rc::ptr_eq(&self.backend.ElementTreeScope(&next.element), &host_scope) {
+                    if self.document.ElementTreeScope(&next.element) == host_scope {
                         return self.MatchSelector(&next, r);
                     }
                 }
@@ -1393,13 +1068,13 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
     // cpp: selector_checker.cc:1401-1472
     fn AnyAttributeMatches(
         &self,
-        e: &B::Element,
+        e: &usize,
         kind: MatchType,
         selector: CSSSelectorComplex<'_>,
     ) -> bool {
         let name = selector.Attribute();
-        self.backend.SynchronizeAttribute(e, name.LocalName());
-        if !self.backend.CouldHaveAttribute(e, &name) {
+        self.document.SynchronizeAttribute(e, name.LocalName());
+        if !self.document.CouldHaveAttribute(e, &name) {
             return false;
         }
         // The source's value reference is never used for an attribute-set test.
@@ -1410,23 +1085,20 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
         };
         let insensitive = selector.AttributeMatch() == AttributeMatchType::kCaseInsensitive
             || (selector.LegacyCaseInsensitiveMatch()
-                && (!self.backend.CSSAttributeValueCaseSensitiveNonHTMLEnabled()
-                    || self.backend.IsHTMLElement(e))
-                && self.backend.IsInHTMLDocument(e));
-        for attribute in self.backend.AttributesWithoutUpdate(e).iter() {
-            if !self.backend.AttributeMatchesName(&attribute, &name) {
-                if self.backend.IsHTMLElement(e) || !self.backend.IsInHTMLDocument(e) {
+                && (!CSSAttributeValueCaseSensitiveNonHTMLEnabled()
+                    || self.document.IsHTMLElement(e))
+                && self.document.IsInHTMLDocument(e));
+        for attribute in self.document.AttributesWithoutUpdate(e).iter() {
+            if !AttributeMatches(&attribute, &name, false) {
+                if self.document.IsHTMLElement(e) || !self.document.IsInHTMLDocument(e) {
                     continue;
                 }
-                if !self
-                    .backend
-                    .AttributeMatchesNameCaseInsensitive(&attribute, &name)
-                {
+                if !AttributeMatches(attribute, &name, true) {
                     continue;
                 }
             }
             if AttributeValueMatches(
-                &self.backend.AttributeValue(&attribute),
+                &self.document.AttributeValue(&attribute),
                 kind,
                 &value,
                 insensitive,
@@ -1441,10 +1113,10 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
     }
     fn GetCandidateElement(
         &self,
-        c: &SelectorCheckingContext<'_, B>,
-        r: &MatchResult<B>,
-    ) -> Rc<B::Element> {
-        if self.backend.CSSLogicalCombinationPseudoEnabled() {
+        c: &SelectorCheckingContext<'_>,
+        r: &MatchResult,
+    ) -> usize {
+        if self.document.CSSLogicalCombinationPseudoEnabled() {
             c.pseudo_element
                 .clone()
                 .unwrap_or_else(|| c.element.clone())
@@ -1453,7 +1125,7 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
         }
     }
     // cpp: selector_checker.cc:1484-1557. Simple selector dispatch.
-    fn CheckOne(&self, c: &SelectorCheckingContext<'_, B>, r: &mut MatchResult<B>) -> bool {
+    fn CheckOne(&self, c: &SelectorCheckingContext<'_>, r: &mut MatchResult) -> bool {
         let element = &c.element;
         let selector = self.Selector(c);
 
@@ -1466,7 +1138,7 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
             }
             return self.MatchShadowHost(c, r) == FeaturelessMatch::kFeaturelessMatches;
         }
-        if self.backend.CSSLogicalCombinationPseudoEnabled() {
+        if self.document.CSSLogicalCombinationPseudoEnabled() {
             if c.pseudo_id != PseudoId::kPseudoIdNone {
                 return self.CheckVirtualPseudo(c, r);
             } else if c.pseudo_element.is_some()
@@ -1482,15 +1154,15 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
             MatchType::kTag => self.MatchesTagName(element, selector.TagQName()),
             MatchType::kUniversalTag => self.MatchesUniversalTagName(element, selector.TagQName()),
             MatchType::kClass => {
-                if !self.backend.CouldHaveClass(element, &selector.Value()) {
+                if !self.document.CouldHaveClass(element, &selector.Value()) {
                     return false;
                 }
-                self.backend.HasClass(element)
-                    && self.backend.ClassNamesContain(element, &selector.Value())
+                self.document.HasClass(element)
+                    && self.document.ClassNamesContain(element, &selector.Value())
             }
             MatchType::kId => {
-                self.backend.HasID(element)
-                    && self.backend.IdForStyleResolution(element) == *selector.Value()
+                self.document.HasID(element)
+                    && self.document.IdForStyleResolution(element) == *selector.Value()
             }
             MatchType::kAttributeExact
             | MatchType::kAttributeSet
@@ -1506,6 +1178,12 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
             _ => unreachable!("unexpected selector match type"),
         }
     }
+}
+
+// cpp: RuntimeEnabledFeatures::CSSAttributeValueCaseSensitiveNonHTMLEnabled
+// (runtime_enabled_features.json5, status: stable at the pinned revision).
+pub(crate) fn CSSAttributeValueCaseSensitiveNonHTMLEnabled() -> bool {
+    true
 }
 
 // cpp: selector_checker.cc:1294-1400. Preserve UTF-16 positions and HTML-space
@@ -1658,14 +1336,14 @@ fn MatchesLangPseudoClass(language: &AtomicString, ranges: &[AtomicString]) -> b
     }
     false
 }
-impl<B: SelectorCheckerBackend> SelectorChecker<B> {
-    fn IsFrameFocused(&self, e: &B::Element) -> bool {
-        self.backend.FrameFocusedAndActive(e).is_some_and(|v| v)
+impl<'d> SelectorChecker<'d> {
+    fn IsFrameFocused(&self, e: &usize) -> bool {
+        self.document.FrameFocusedAndActive(e).is_some_and(|v| v)
     }
-    fn MatchesTagName(&self, e: &B::Element, name: &QualifiedName) -> bool {
-        let local = self.backend.ElementLocalName(e);
+    fn MatchesTagName(&self, e: &usize, name: &QualifiedName) -> bool {
+        let local = self.document.ElementLocalName(e);
         if name.LocalName() != &local {
-            if self.backend.IsHTMLElement(e) || !self.backend.IsInHTMLDocument(e) {
+            if self.document.IsHTMLElement(e) || !self.document.IsInHTMLDocument(e) {
                 return false;
             }
             if !ascii_equal(&local, name.LocalName()) {
@@ -1673,41 +1351,41 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
             }
         }
         name.NamespaceURI() == &AtomicString::from_str("*")
-            || name.NamespaceURI() == &self.backend.ElementNamespaceURI(e)
+            || name.NamespaceURI() == &self.document.ElementNamespaceURI(e)
     }
-    fn MatchesUniversalTagName(&self, e: &B::Element, name: &QualifiedName) -> bool {
+    fn MatchesUniversalTagName(&self, e: &usize, name: &QualifiedName) -> bool {
         name == &QualifiedName::AnyQName()
             || name.NamespaceURI() == &AtomicString::from_str("*")
-            || name.NamespaceURI() == &self.backend.ElementNamespaceURI(e)
+            || name.NamespaceURI() == &self.document.ElementNamespaceURI(e)
     }
-    fn MatchesExternalSVGUseTarget(&self, e: &B::Element) -> bool {
-        if !self.backend.ElementIs(e, ElementClass::SVG) {
+    fn MatchesExternalSVGUseTarget(&self, e: &usize) -> bool {
+        if !self.document.ElementIs(e, ElementClass::SVG) {
             return false;
         }
-        self.backend.CorrespondingSVGElement(e).map_or_else(
-            || self.backend.IsResourceTarget(e),
-            |corresponding| self.backend.IsResourceTarget(&corresponding),
+        self.document.document().CorrespondingSVGElement(*e).map_or_else(
+            || self.document.IsResourceTarget(e),
+            |corresponding| self.document.IsResourceTarget(&corresponding),
         )
     }
-    fn MatchesUAShadowElement(&self, e: &B::Element, id: &AtomicString) -> bool {
+    fn MatchesUAShadowElement(&self, e: &usize, id: &AtomicString) -> bool {
         let origin = self
-            .backend
+            .document
             .IsPseudoElement(e)
-            .then(|| self.backend.UltimateOriginatingElement(e));
-        let e = origin.as_deref().unwrap_or(e);
-        self.backend.ContainingShadowRootIsUserAgent(e) == Some(true)
-            && self.backend.ShadowPseudoId(e) == *id
+            .then(|| self.document.document().UltimateOriginatingElement(*e));
+        let e = origin.as_ref().unwrap_or(e);
+        self.document.ContainingShadowRootIsUserAgent(e) == Some(true)
+            && self.document.ShadowPseudoId(e) == *id
     }
     fn MatchesAnyInList(
         &self,
-        c: &SelectorCheckingContext<'_, B>,
+        c: &SelectorCheckingContext<'_>,
         list: &CSSSelectorList,
-        r: &mut MatchResult<B>,
+        r: &mut MatchResult,
     ) -> bool {
         let mut sub = c.Rebind(list.First());
         sub.is_sub_selector = true;
         sub.in_nested_complex_selector = true;
-        if !self.backend.CSSLogicalCombinationPseudoEnabled() {
+        if !self.document.CSSLogicalCombinationPseudoEnabled() {
             sub.pseudo_id = PseudoId::kPseudoIdNone;
             sub.pseudo_element = None;
         }
@@ -1720,46 +1398,46 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
         }
         false
     }
-    fn CheckPseudoNot(&self, c: &SelectorCheckingContext<'_, B>, r: &mut MatchResult<B>) -> bool {
+    fn CheckPseudoNot(&self, c: &SelectorCheckingContext<'_>, r: &mut MatchResult) -> bool {
         let list = self.Selector(c).SelectorList().expect(":not selector list");
         !self.MatchesAnyInList(c, &list, r)
     }
     fn CheckPseudoLinkTo(
         &self,
-        c: &SelectorCheckingContext<'_, B>,
-        r: &mut MatchResult<B>,
+        c: &SelectorCheckingContext<'_>,
+        r: &mut MatchResult,
     ) -> bool {
         let location = self
             .Selector(c)
             .GetNavigationLocation()
             .expect("link-to location");
-        self.backend
+        self.document
             .NavigationLocationMatches(location.as_ref(), &self.GetCandidateElement(c, r))
     }
-    fn CheckPseudoAutofill(&self, p: PseudoType, e: &B::Element) -> bool {
+    fn CheckPseudoAutofill(&self, p: PseudoType, e: &usize) -> bool {
         use PseudoType::*;
-        if self.backend.ProbeForcePseudoState(e, kPseudoAutofill) {
+        if self.document.ProbeForcePseudoState(e, kPseudoAutofill) {
             return true;
         }
-        if !self.backend.ElementIs(e, ElementClass::FormControl) {
+        if !self.document.ElementIs(e, ElementClass::FormControl) {
             return false;
         }
         match p {
             kPseudoAutofill | kPseudoWebKitAutofill => {
-                self.backend.IsAutofilled(e) || self.backend.IsPreviewed(e)
+                self.document.IsAutofilled(e) || self.document.IsPreviewed(e)
             }
-            kPseudoAutofillPreviewed => self.backend.AutofillStateIsPreviewed(e),
-            kPseudoAutofillSelected => self.backend.IsAutofilled(e),
+            kPseudoAutofillPreviewed => self.document.IsPreviewed(e),
+            kPseudoAutofillSelected => self.document.IsAutofilled(e),
             _ => unreachable!("autofill pseudo type"),
         }
     }
-    fn CheckPseudoHost(&self, c: &SelectorCheckingContext<'_, B>, r: &mut MatchResult<B>) -> bool {
+    fn CheckPseudoHost(&self, c: &SelectorCheckingContext<'_>, r: &mut MatchResult) -> bool {
         let selector = self.Selector(c);
         let element = c.GetElementForMatching(r.pseudo_ancestor_index);
         if c.tree_scope.is_none()
             || !self
                 .ShadowHost(c)
-                .is_some_and(|host| Rc::ptr_eq(&host, &element))
+                .is_some_and(|host| host == element)
         {
             return false;
         }
@@ -1770,8 +1448,8 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
         sub.is_sub_selector = true;
         sub.pseudo_id = PseudoId::kPseudoIdNone;
         sub.pseudo_element = None;
-        let scope = self.backend.ElementTreeScope(&c.element);
-        sub.scope = Some(self.backend.TreeScopeRoot(&scope));
+        let scope = self.document.ElementTreeScope(&c.element);
+        sub.scope = Some(scope);
         sub.tree_scope = Some(scope);
         let mut next = Some(element);
         while let Some(element) = next {
@@ -1787,30 +1465,30 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
             }
             sub.in_rightmost_compound = false;
             sub.impact = Impact::kNonSubject;
-            next = self.backend.FlatTreeParentElement(&sub.element);
+            next = self.document.document().FlatTreeParentElement(sub.element);
         }
         false
     }
     fn CheckPseudoScope(
         &self,
-        c: &SelectorCheckingContext<'_, B>,
-        _r: &mut MatchResult<B>,
+        c: &SelectorCheckingContext<'_>,
+        _r: &mut MatchResult,
     ) -> bool {
         let Some(scope) = c.scope.as_ref() else {
             return false;
         };
-        if let Some(element) = self.backend.ContainerAsElement(scope) {
-            Rc::ptr_eq(&element, &c.element)
+        if let Some(element) = self.document.AsElement(*scope) {
+            element == c.element
         } else {
-            self.backend
+            self.document
                 .DocumentElement(&c.element)
-                .is_some_and(|e| Rc::ptr_eq(&e, &c.element))
+                .is_some_and(|e| e == c.element)
         }
     }
     fn CheckVirtualPseudo(
         &self,
-        c: &SelectorCheckingContext<'_, B>,
-        r: &mut MatchResult<B>,
+        c: &SelectorCheckingContext<'_>,
+        r: &mut MatchResult,
     ) -> bool {
         let selector = self.Selector(c);
         use PseudoType::*;
@@ -1831,56 +1509,56 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
             _ => false,
         }
     }
-    pub fn MatchesActiveViewTransitionPseudoClass(&self, e: &B::Element) -> bool {
+    pub fn MatchesActiveViewTransitionPseudoClass(&self, e: &usize) -> bool {
         self.GetTransitionForScope(e).is_some()
     }
-    pub fn MatchesFocusPseudoClass(&self, e: &B::Element, pseudo: PseudoId) -> bool {
+    pub fn MatchesFocusPseudoClass(&self, e: &usize, pseudo: PseudoId) -> bool {
         let pseudo = if pseudo != PseudoId::kPseudoIdNone {
-            let Some(p) = self.backend.GetPseudoElement(e, pseudo) else {
+            let Some(p) = self.document.GetPseudoElement(e, pseudo) else {
                 return false;
             };
             Some(p)
         } else {
             None
         };
-        let e = pseudo.as_deref().unwrap_or(e);
-        self.backend
+        let e = pseudo.as_ref().unwrap_or(e);
+        self.document
             .ProbeForcePseudoState(e, PseudoType::kPseudoFocus)
-            || (self.backend.IsFocused(e) && self.IsFrameFocused(e))
+            || (self.document.document().IsElementFocused(*e) && self.IsFrameFocused(e))
     }
-    pub fn MatchesFocusVisiblePseudoClass(&self, e: &B::Element) -> bool {
-        let b = &self.backend;
+    pub fn MatchesFocusVisiblePseudoClass(&self, e: &usize) -> bool {
+        let b = &self.document;
         if b.ProbeForcePseudoState(e, PseudoType::kPseudoFocusVisible) {
             return true;
         }
-        if !b.IsFocused(e) || !self.IsFrameFocused(e) {
+        if !b.document().IsElementFocused(*e) || !self.IsFrameFocused(e) {
             return false;
         }
         if !b
             .FocusedElement(e)
-            .is_some_and(|focused| std::ptr::eq(focused.as_ref(), e))
-            && b.HasShadowRoot(e)
+            .is_some_and(|focused| focused == *e)
+            && b.document().ShadowRoot(*e).is_some()
             && !b.ShadowRootIsUserAgent(e)
         {
             return false;
         }
-        let accessibility = b.AccessibilityAlwaysShowFocus(e);
+        let accessibility = b.document().AccessibilityAlwaysShowFocus();
         let option = b.FocusVisibleOption(e);
         if !accessibility && option == Some(false) {
             return false;
         }
         let always = accessibility || option == Some(true);
         let mouse = b.FrameFocusedAndActive(e).is_some_and(|v| v) && b.LastFocusTypeIsMouse(e);
-        always || b.MayTriggerVirtualKeyboard(e) || !mouse || b.HadKeyboardEvent(e)
+        always || b.MayTriggerVirtualKeyboard(e) || !mouse || b.document().HadKeyboardEvent()
     }
     fn CheckScrollbarPseudoClass(
         &self,
-        c: &SelectorCheckingContext<'_, B>,
-        r: &mut MatchResult<B>,
+        c: &SelectorCheckingContext<'_>,
+        r: &mut MatchResult,
     ) -> bool {
         use PseudoType::*;
         let p = self.Selector(c).GetPseudoType();
-        let b = &self.backend;
+        let b = &self.document;
         if p == kPseudoNot {
             return self.CheckPseudoNot(c, r);
         }
@@ -1891,17 +1569,17 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
             return false;
         };
         // Values are the actual ScrollbarPart bit representation; no duplicate part type.
-        let part = b.ScrollbarPartBits(&self.scrollbar_part_);
+        let part = self.scrollbar_part_.Bits();
         match p {
-            kPseudoEnabled => b.ScrollbarEnabled(scrollbar),
-            kPseudoDisabled => !b.ScrollbarEnabled(scrollbar),
+            kPseudoEnabled => scrollbar.enabled,
+            kPseudoDisabled => !scrollbar.enabled,
             kPseudoHover | kPseudoActive => {
                 let selected = if p == kPseudoHover {
-                    b.ScrollbarHoveredPart(scrollbar)
+                    scrollbar.hovered_part
                 } else {
-                    b.ScrollbarPressedPart(scrollbar)
+                    scrollbar.pressed_part
                 };
-                let selected = b.ScrollbarPartBits(&selected);
+                let selected = selected.Bits();
                 if part == 128 {
                     selected != 0
                 } else if part == 256 {
@@ -1910,36 +1588,36 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                     part == selected
                 }
             }
-            kPseudoHorizontal => b.ScrollbarHorizontal(scrollbar),
-            kPseudoVertical => !b.ScrollbarHorizontal(scrollbar),
+            kPseudoHorizontal => scrollbar.horizontal,
+            kPseudoVertical => !scrollbar.horizontal,
             kPseudoDecrement => matches!(part, 1 | 32 | 4),
             kPseudoIncrement => matches!(part, 2 | 64 | 16),
             kPseudoStart => matches!(part, 1 | 2 | 4),
             kPseudoEnd => matches!(part, 32 | 64 | 16),
             kPseudoDoubleButton => false,
             kPseudoSingleButton => {
-                b.ScrollbarThemeHasButtons(scrollbar) && matches!(part, 1 | 64 | 4 | 16)
+                scrollbar.native_theme_has_buttons && matches!(part, 1 | 64 | 4 | 16)
             }
-            kPseudoNoButton => !b.ScrollbarThemeHasButtons(scrollbar) && matches!(part, 4 | 16),
-            kPseudoCornerPresent => b.ScrollbarCornerVisible(scrollbar),
+            kPseudoNoButton => !scrollbar.native_theme_has_buttons && matches!(part, 4 | 16),
+            kPseudoCornerPresent => scrollbar.scroll_corner_visible,
             _ => false,
         }
     }
     fn CheckPseudoElement(
         &self,
-        c: &SelectorCheckingContext<'_, B>,
-        r: &mut MatchResult<B>,
+        c: &SelectorCheckingContext<'_>,
+        r: &mut MatchResult,
     ) -> bool {
         use PseudoType::*;
         let selector = self.Selector(c);
         let p = selector.GetPseudoType();
         let id = crate::css_selector::GetPseudoId(p);
-        let b = &self.backend;
+        let b = &self.document;
         if id != PseudoId::kPseudoIdNone && id <= PseudoId::kLastPublicPseudoId {
             r.DescendToNextPseudoElement();
         }
         let element = self.GetCandidateElement(c, r);
-        let e = element.as_ref();
+        let e = &element;
         if !b.CSSLogicalCombinationPseudoEnabled() && c.in_nested_complex_selector {
             return false;
         }
@@ -1964,7 +1642,7 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 selector
                     .IdentList()
                     .iter()
-                    .all(|name| b.PartNamesContain(parts, name))
+                    .all(|name| parts.Contains(name))
             }),
             kPseudoFileSelectorButton => self
                 .MatchesUAShadowElement(e, &AtomicString::from_str("-webkit-file-upload-button")),
@@ -2014,15 +1692,13 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
             | kPseudoViewTransitionOld
             | kPseudoViewTransitionNew => {
                 if c.pseudo_id == PseudoId::kPseudoIdNone {
-                    if let Some(transition) = b.TransitionForElement(e) {
-                        if std::ptr::eq(b.TransitionScope(&transition).as_ref(), e) {
-                            r.dynamic_pseudo = id;
-                            return true;
-                        }
+                    // cpp: ViewTransition::Scope() == element. No element has one.
+                    if let Some(transition) = self.TransitionForElement(e) {
+                        match *transition {}
                     }
                 }
                 let check = if b.IsPseudoElement(e) {
-                    b.ElementPseudoId(e)
+                    b.ElementPseudoIdForStyling(e)
                 } else {
                     c.pseudo_id
                 };
@@ -2073,7 +1749,7 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 r.dynamic_pseudo = id;
                 if let Some(pseudo) = c.pseudo_element.as_ref() {
                     if r.pseudo_ancestor_index == c.pseudo_element_ancestors.len() - 1
-                        && Rc::ptr_eq(pseudo, &element)
+                        && *pseudo == element
                     {
                         r.dynamic_pseudo = PseudoId::kPseudoIdNone;
                     }
@@ -2092,75 +1768,64 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
 
 // cpp: selector_checker.cc:1558-2285. Cache owners are external typed objects;
 // SelectorChecker retains the candidate traversal and cache propagation logic.
-struct HasCheckingScopeGuard<'a, B: SelectorCheckerBackend> {
-    backend: &'a B,
-    scope: Option<B::HasCacheScope>,
-}
-impl<B: SelectorCheckerBackend> Drop for HasCheckingScopeGuard<'_, B> {
-    fn drop(&mut self) {
-        if let Some(scope) = self.scope.take() {
-            self.backend.ExitHasCacheScope(scope);
-        }
-    }
-}
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EarlyBreakOnHasArgumentChecking {
     Matched,
     NextArgument,
     NoBreak,
 }
-impl<B: SelectorCheckerBackend> SelectorChecker<B> {
+impl<'d> SelectorChecker<'d> {
     fn SetAffectedByHasFlagsForElementAtDepth(
         &self,
-        a: &B::HasArgumentContext,
-        e: &B::Element,
+        a: &CheckPseudoHasArgumentContext,
+        e: &usize,
         depth: i32,
     ) {
         if depth > 0 {
-            self.backend.SetElementFlag(
+            self.document.SetElementFlag(
                 e,
                 ElementInvalidationFlag::AncestorsOrAncestorSiblingsAffectedByHas,
             );
         } else {
-            self.backend
-                .SetSiblingsAffectedByHasFlags(e, self.backend.HasSiblingsAffectedFlags(a));
+            self.document
+                .SetSiblingsAffectedByHasFlags(e, a.GetSiblingsAffectedByHasFlags());
         }
     }
-    fn SetAffectedByHasFlagsForHasAnchorElement(&self, a: &B::HasArgumentContext, e: &B::Element) {
+    fn SetAffectedByHasFlagsForHasAnchorElement(&self, a: &CheckPseudoHasArgumentContext, e: &usize) {
         use RelationType::*;
-        match self.backend.HasLeftmostRelation(a) {
-            kRelativeChild | kRelativeDescendant => self.backend.SetElementFlag(
+        match a.LeftmostRelation() {
+            kRelativeChild | kRelativeDescendant => self.document.SetElementFlag(
                 e,
                 ElementInvalidationFlag::AncestorsOrAncestorSiblingsAffectedByHas,
             ),
             kRelativeDirectAdjacent | kRelativeIndirectAdjacent => self
-                .backend
-                .SetSiblingsAffectedByHasFlags(e, self.backend.HasSiblingsAffectedFlags(a)),
+                .document
+                .SetSiblingsAffectedByHasFlags(e, a.GetSiblingsAffectedByHasFlags()),
             _ => unreachable!("has relation"),
         }
     }
-    fn SetAffectedByHasFlagsForHasAnchorSiblings(&self, a: &B::HasArgumentContext, e: &B::Element) {
-        let limit = self.backend.HasAdjacentDistanceLimit(a);
+    fn SetAffectedByHasFlagsForHasAnchorSiblings(&self, a: &CheckPseudoHasArgumentContext, e: &usize) {
+        let limit = a.AdjacentDistanceLimit();
         if limit == 0 {
             return;
         }
         let mut distance = 1;
-        let mut sibling = self.backend.NextSibling(e);
+        let mut sibling = self.document.NextSibling(e);
         while let Some(element) = sibling {
             if distance > limit {
                 break;
             }
-            self.backend
-                .SetSiblingsAffectedByHasFlags(&element, self.backend.HasSiblingsAffectedFlags(a));
-            sibling = self.backend.NextSibling(&element);
+            self.document
+                .SetSiblingsAffectedByHasFlags(&element, a.GetSiblingsAffectedByHasFlags());
+            sibling = self.document.NextSibling(&element);
             distance += 1;
         }
     }
     fn SetAffectedByHasForArgumentMatchedElement(
         &self,
-        a: &B::HasArgumentContext,
-        anchor: &B::Element,
-        matched: Rc<B::Element>,
+        a: &CheckPseudoHasArgumentContext,
+        anchor: &usize,
+        matched: usize,
         matched_depth: i32,
     ) {
         let mut element = matched;
@@ -2168,29 +1833,30 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
         loop {
             if depth == 0 {
                 element = self
-                    .backend
+                    .document
                     .PreviousSibling(&element)
                     .expect("has affected iterator previous sibling");
             } else {
                 let needs = if depth == matched_depth {
-                    self.backend.HasSiblingCombinatorAtRightmost(a)
+                    a.SiblingCombinatorAtRightmost()
                 } else {
-                    self.backend.HasSiblingCombinatorBetweenChildOrDescendant(a)
+                    a.SiblingCombinatorBetweenChildOrDescendantCombinator()
                 };
                 if let Some(previous) = needs
-                    .then(|| self.backend.PreviousSibling(&element))
+                    .then(|| self.document.PreviousSibling(&element))
                     .flatten()
                 {
                     element = previous;
                 } else {
                     depth -= 1;
                     element = self
-                        .backend
-                        .ParentOrShadowHostElement(&element)
+                        .document
+                        .document()
+                        .ParentOrShadowHostElement(element)
                         .expect("has affected iterator parent");
                 }
             }
-            if std::ptr::eq(element.as_ref(), anchor) {
+            if element == *anchor {
                 break;
             }
             self.SetAffectedByHasFlagsForElementAtDepth(a, &element, depth);
@@ -2198,38 +1864,38 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
     }
     fn SetHasAnchorElementAsCheckedAndGetOldResult(
         &self,
-        c: &SelectorCheckingContext<'_, B>,
-        cache: &B::HasCacheContext,
+        c: &SelectorCheckingContext<'_>,
+        cache: &CheckPseudoHasCacheScopeContext,
     ) -> u8 {
-        let b = &self.backend;
+        let b = &self.document;
         let e = &c.element;
-        let previous = b.HasCacheGetResult(cache, e);
+        let previous = cache.GetResult(e);
         if previous & 1 != 0 {
             return previous;
         }
         let subject = c.in_rightmost_compound
             && c.scope
                 .as_ref()
-                .and_then(|n| b.ContainerAsElement(n))
-                .is_some_and(|root| Rc::ptr_eq(&root, e));
-        if !subject && b.HasCacheAlreadyChecked(cache, e) {
+                .and_then(|n| b.AsElement(*n))
+                .is_some_and(|root| root == *e);
+        if !subject && cache.AlreadyChecked(e) {
             if previous != 0 {
-                b.HasCacheSetChecked(cache, e);
+                cache.SetChecked(e);
             }
             return previous | 1;
         }
-        b.HasCacheSetChecked(cache, e);
+        cache.SetChecked(e);
         previous
     }
     fn CacheMatchedElementsAndReturnMatchedResult(
         &self,
         relation: RelationType,
-        anchor: &B::Element,
-        matches: &[Rc<B::Element>],
-        cache: &B::HasCacheContext,
+        anchor: &usize,
+        matches: &[usize],
+        cache: &CheckPseudoHasCacheScopeContext,
     ) -> bool {
         use RelationType::*;
-        let b = &self.backend;
+        let b = &self.document;
         let (parent, indirect) = match relation {
             kRelativeDescendant => (true, true),
             kRelativeChild => (true, false),
@@ -2237,26 +1903,26 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
             kRelativeIndirectAdjacent => (false, true),
             _ => unreachable!("relative has relation"),
         };
-        let next = |e: &B::Element| {
+        let next = |e: &usize| {
             if parent {
-                b.ParentOrShadowHostElement(e)
+                b.document().ParentOrShadowHostElement(*e)
             } else {
                 b.PreviousSibling(e)
             }
         };
-        let caching = b.HasCacheAllowed(cache);
+        let caching = cache.CacheAllowed();
         let mut matched = false;
         for leftmost in matches {
             let mut current = next(leftmost);
             while let Some(element) = current {
-                if std::ptr::eq(element.as_ref(), anchor) {
+                if element == *anchor {
                     matched = true;
                     if !caching {
                         return true;
                     }
                 }
                 if caching {
-                    let old = b.HasCacheSetMatched(cache, &element);
+                    let old = cache.SetMatchedAndGetOldResult(&element);
                     if indirect && old != 0 && old & 2 != 0 {
                         break;
                     }
@@ -2271,14 +1937,14 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
     }
     fn CheckEarlyBreakForHasArgument(
         &self,
-        c: &SelectorCheckingContext<'_, B>,
-        a: &B::HasArgumentContext,
-        cache: &B::HasCacheContext,
+        c: &SelectorCheckingContext<'_>,
+        a: &CheckPseudoHasArgumentContext,
+        cache: &CheckPseudoHasCacheScopeContext,
         update: &mut bool,
     ) -> EarlyBreakOnHasArgumentChecking {
         use EarlyBreakOnHasArgumentChecking::*;
-        let b = &self.backend;
-        if !b.HasCacheAllowed(cache) {
+        let b = &self.document;
+        if !cache.CacheAllowed() {
             return NoBreak;
         }
         let old = self.SetHasAnchorElementAsCheckedAndGetOldResult(c, cache);
@@ -2288,48 +1954,48 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
             }
             return if old & 2 != 0 { Matched } else { NextArgument };
         }
-        let (filter, new) = b.HasCacheEnsureFastRejectFilter(cache, &c.element);
+        let (filter, new) = cache.EnsureFastRejectFilter(&c.element);
         if new && !b.AffectedByMultipleHas(&c.element) {
             return NoBreak;
         }
-        if !b.HasBloomAllocated(&filter) {
+        if !filter.BloomFilterAllocated() {
             if *update {
                 b.SetElementFlag(&c.element, ElementInvalidationFlag::AffectedByMultipleHas);
             }
-            b.HasAllocateBloom(&filter);
-            let mut iterator = b.CreateHasTraversal(&c.element, a);
-            while let Some(element) = b.HasTraversalCurrent(&iterator) {
-                b.HasAddElementIdentifierHashes(&filter, &element);
+            filter.AllocateBloomFilter();
+            let mut iterator = CheckPseudoHasArgumentTraversalIterator::new(b, c.element, a);
+            while let Some(element) = iterator.CurrentElement() {
+                filter.AddElementIdentifierHashes(b, &element);
                 if *update {
                     self.SetAffectedByHasFlagsForElementAtDepth(
                         a,
                         &element,
-                        b.HasTraversalDepth(&iterator),
+                        iterator.CurrentDepth(),
                     );
                 }
-                b.HasTraversalNext(&mut iterator);
+                iterator.Next();
             }
         }
         *update = false;
-        if b.HasFastReject(&filter, a) {
+        if filter.FastReject(a) {
             let mut last = Some(c.element.clone());
             let mut depth = 0;
-            if b.HasAdjacentDistanceLimit(a) > 0 {
+            if a.AdjacentDistanceLimit() > 0 {
                 last = last.and_then(|e| b.NextSibling(&e));
             }
-            if b.HasDepthLimit(a) > 0 {
+            if a.DepthLimit() > 0 {
                 last = last.and_then(|e| b.FirstChildElement(&e));
                 depth = 1;
             }
             if let Some(last) = last {
-                b.HasCacheSetAllTraversedChecked(cache, &last, depth);
+                cache.SetAllTraversedElementsAsChecked(&last, depth);
             }
             return NextArgument;
         }
         NoBreak
     }
-    fn CheckPseudoHas(&self, c: &SelectorCheckingContext<'_, B>, r: &mut MatchResult<B>) -> bool {
-        let b = &self.backend;
+    fn CheckPseudoHas(&self, c: &SelectorCheckingContext<'_>, r: &mut MatchResult) -> bool {
+        let b = &self.document;
         let e = &c.element;
         let selector = self.Selector(c);
         if self.mode_ == Mode::kResolvingStyle {
@@ -2352,12 +2018,9 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
         if b.InPseudoHasChecking(e) {
             return false;
         }
-        let _scope = HasCheckingScopeGuard {
-            backend: b.as_ref(),
-            scope: Some(b.EnterHasCacheScope(e, true)),
-        };
+        let _scope = CheckPseudoHasCacheScope::new(b);
         let shadow = selector.HasArgumentMatchInShadowTree();
-        if shadow && !b.HasShadowRoot(e) {
+        if shadow && !b.document().ShadowRoot(*e).is_some() {
             return false;
         }
         let list = selector.SelectorList().expect(":has selector list");
@@ -2370,13 +2033,13 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
         let mut cursor = list.First();
         while let Some(selector) = cursor {
             cursor = selector.NextComplexSelector();
-            let a = b.CreateHasArgumentContext(selector, c.scope.as_deref(), shadow);
-            if b.HasInvalidShadowTraversal(&a) {
+            let a = CheckPseudoHasArgumentContext::new(selector, shadow);
+            if a.InvalidShadowTraversal() {
                 continue;
             }
-            let relation = b.HasLeftmostRelation(&a);
-            let cache = b.CreateHasCacheContext(e, &a);
-            if b.HasAdjacentDistanceLimit(&a) > 0 && b.HasAdjacentDistanceFixed(&a) {
+            let relation = a.LeftmostRelation();
+            let cache = CheckPseudoHasCacheScopeContext::new(&a);
+            if a.AdjacentDistanceLimit() > 0 && a.AdjacentDistanceFixed() {
                 if let Some(parent) = b.ParentElementOrShadowRoot(e) {
                     b.SetChildrenAffectedByDirectAdjacentRules(&parent);
                 }
@@ -2390,20 +2053,20 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 EarlyBreakOnHasArgumentChecking::NoBreak => {}
             }
             sub.selector = Some(selector);
-            sub.relative_anchor_element = Some(b.ElementAsContainer(e));
+            sub.relative_anchor_element = Some(*e);
             let mut matched = false;
             let mut last = None;
             let mut last_depth = -1;
-            let mut iterator = b.CreateHasTraversal(e, &a);
-            while let Some(element) = b.HasTraversalCurrent(&iterator) {
-                let depth = b.HasTraversalDepth(&iterator);
+            let mut iterator = CheckPseudoHasArgumentTraversalIterator::new(b, *e, &a);
+            while let Some(element) = iterator.CurrentElement() {
+                let depth = iterator.CurrentDepth();
                 if update {
                     self.SetAffectedByHasFlagsForElementAtDepth(&a, &element, depth);
                 }
-                if (b.HasDepthLimit(&a) > 0 && depth == 0)
-                    || (b.HasDepthFixed(&a) && depth != b.HasDepthLimit(&a))
+                if (a.DepthLimit() > 0 && depth == 0)
+                    || (a.DepthFixed() && depth != a.DepthLimit())
                 {
-                    b.HasTraversalNext(&mut iterator);
+                    iterator.Next();
                     continue;
                 }
                 sub.element = element.clone();
@@ -2422,11 +2085,11 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 if matched {
                     break;
                 }
-                b.HasTraversalNext(&mut iterator);
+                iterator.Next();
             }
-            if b.HasCacheAllowed(&cache) {
+            if cache.CacheAllowed() {
                 if let Some(last) = last.as_ref() {
-                    b.HasCacheSetAllTraversedChecked(&cache, last, last_depth);
+                    cache.SetAllTraversedElementsAsChecked(last, last_depth);
                 }
             }
             if !matched {
@@ -2446,20 +2109,25 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
     }
     fn EnsureActivations(
         &self,
-        c: &SelectorCheckingContext<'_, B>,
-        scope: &B::StyleScope,
-    ) -> Rc<B::StyleScopeActivations> {
-        let b = &self.backend;
-        let outer = if let Some(parent) = b.StyleScopeParent(scope) {
-            self.EnsureActivations(c, &parent)
+        c: &SelectorCheckingContext<'_>,
+        scope: &StyleScope,
+    ) -> Rc<StyleScopeActivations> {
+        let outer = if let Some(parent) = scope.Parent() {
+            self.EnsureActivations(c, parent)
         } else {
-            b.CreateActivations(vec![b.CreateActivation(c.scope.clone(), u32::MAX)], 0)
+            Rc::new(StyleScopeActivations {
+                vector: vec![StyleScopeActivation {
+                    root: c.scope,
+                    proximity: u32::MAX,
+                }],
+                match_flags: 0,
+            })
         };
         let visited = c.match_visited || c.had_match_visited;
         let frame = c.style_scope_frame.as_ref().expect("scope frame");
         self.CalculateActivations(
-            c.tree_scope.clone(),
-            b.StyleScopeFrameElement(frame),
+            c.tree_scope,
+            frame.Element(),
             scope,
             &outer,
             if visited { None } else { Some(frame.clone()) },
@@ -2468,79 +2136,79 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
     }
     fn CalculateActivations(
         &self,
-        tree: Option<Rc<B::TreeScope>>,
-        element: Rc<B::Element>,
-        scope: &B::StyleScope,
-        outer: &B::StyleScopeActivations,
-        frame: Option<Rc<B::StyleScopeFrame>>,
+        tree: Option<usize>,
+        element: usize,
+        scope: &StyleScope,
+        outer: &StyleScopeActivations,
+        frame: Option<Rc<StyleScopeFrame>>,
         visited: bool,
-    ) -> Rc<B::StyleScopeActivations> {
-        let b = &self.backend;
+    ) -> Rc<StyleScopeActivations> {
+        let b = &self.document;
         if let Some(frame) = frame.as_ref() {
-            if let Some(cached) = b.InsertScopeActivationCacheEntry(frame, scope) {
+            if let Some(cached) = frame.CachedActivations(scope) {
                 return cached;
             }
         }
         let mut vector = Vec::new();
         let mut flags = 0;
-        let outer_vector = b.ActivationVector(outer);
-        if let Some(first) = outer_vector.first() {
-            let ceiling = b.ActivationRoot(first).and_then(|root| {
-                b.ContainerAsElement(&root)
-                    .or_else(|| b.ContainerShadowHost(&root))
-            });
-            if !ceiling.is_some_and(|e| Rc::ptr_eq(&e, &element)) {
-                if let Some(parent) = b.ParentOrShadowHostElement(&element) {
+        if let Some(first) = outer.vector.first() {
+            let ceiling = first
+                .root
+                .and_then(|root| b.AsElement(root).or_else(|| b.TreeScopeShadowHost(&root)));
+            if ceiling != Some(element) {
+                if let Some(parent) = b.document().ParentOrShadowHostElement(element) {
                     let parent_frame = frame
                         .as_ref()
-                        .and_then(|f| b.ParentStyleScopeFrame(f, &parent));
+                        .and_then(|f| f.GetParentFrameOrNull(parent));
                     let parent_activations = self.CalculateActivations(
-                        tree.clone(),
+                        tree,
                         parent,
                         scope,
                         outer,
                         parent_frame,
                         visited && !b.IsLink(&element),
                     );
-                    flags = b.ActivationMatchFlags(&parent_activations);
-                    for activation in b.ActivationVector(&parent_activations) {
+                    flags = parent_activations.match_flags;
+                    for activation in &parent_activations.vector {
                         if !self.ElementIsScopingLimit(
-                            tree.clone(),
+                            tree,
                             scope,
-                            &activation,
-                            element.clone(),
+                            activation,
+                            element,
                             visited,
                             &mut flags,
                         ) {
-                            vector.push(b.CreateActivation(
-                                b.ActivationRoot(&activation),
-                                b.ActivationProximity(&activation).wrapping_add(1),
-                            ));
+                            vector.push(StyleScopeActivation {
+                                root: activation.root,
+                                proximity: activation.proximity.wrapping_add(1),
+                            });
                         }
                     }
                 }
             }
-            for outer_activation in outer_vector {
-                let from = b.StyleScopeFrom(scope);
-                let root_matches = if let Some(from) = from {
+            for outer_activation in &outer.vector {
+                let root_matches = if let Some(from) = scope.From() {
                     self.MatchesWithScope(
-                        element.clone(),
-                        &from,
-                        tree.clone(),
-                        b.ActivationRoot(&outer_activation),
+                        element,
+                        from,
+                        tree,
+                        outer_activation.root,
                         visited,
                         &mut flags,
                     )
                 } else {
-                    b.ElementTriggersScope(&element, scope)
+                    scope.ElementTriggersScope(element)
                 };
                 if root_matches {
-                    let activation = b.CreateActivation(Some(b.ElementAsContainer(&element)), 0);
+                    let activation = StyleScopeActivation {
+                        root: Some(element),
+                        proximity: 0,
+                    };
                     if !self.ElementIsScopingLimit(
-                        tree.clone(),
+                        tree,
                         scope,
                         &activation,
-                        element.clone(),
+                        element,
                         visited,
                         &mut flags,
                     ) {
@@ -2550,18 +2218,21 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 }
             }
         }
-        let activations = b.CreateActivations(vector, flags);
+        let activations = Rc::new(StyleScopeActivations {
+            vector,
+            match_flags: flags,
+        });
         if let Some(frame) = frame {
-            b.SetScopeActivationCacheEntry(&frame, scope, activations.clone());
+            frame.SetCachedActivations(scope, activations.clone());
         }
         activations
     }
     fn MatchesWithScope(
         &self,
-        e: Rc<B::Element>,
+        e: usize,
         list: &CSSSelectorList,
-        tree: Option<Rc<B::TreeScope>>,
-        scope: Option<Rc<B::ContainerNode>>,
+        tree: Option<usize>,
+        scope: Option<usize>,
         visited: bool,
         flags: &mut MatchFlags,
     ) -> bool {
@@ -2584,74 +2255,67 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
     }
     fn ElementIsScopingLimit(
         &self,
-        tree: Option<Rc<B::TreeScope>>,
-        scope: &B::StyleScope,
-        activation: &B::StyleScopeActivation,
-        e: Rc<B::Element>,
+        tree: Option<usize>,
+        scope: &StyleScope,
+        activation: &StyleScopeActivation,
+        e: usize,
         visited: bool,
         flags: &mut MatchFlags,
     ) -> bool {
-        self.backend.StyleScopeTo(scope).is_some_and(|to| {
-            self.MatchesWithScope(
-                e,
-                &to,
-                tree,
-                self.backend.ActivationRoot(activation),
-                visited,
-                flags,
-            )
+        scope.To().is_some_and(|to| {
+            self.MatchesWithScope(e, to, tree, activation.root, visited, flags)
         })
     }
 }
 
 // cpp: selector_checker.cc:2288-3238. Canonical DOM predicates below read state;
 // pseudo dispatch, forced-state precedence and invalidation remain Rust.
-impl<B: SelectorCheckerBackend> SelectorChecker<B> {
-    fn ForcedStatePair(&self, e: &B::Element, p: PseudoType, opposite: PseudoType) -> Option<bool> {
-        if self.backend.ProbeForcePseudoState(e, p) {
+impl<'d> SelectorChecker<'d> {
+    fn ForcedStatePair(&self, e: &usize, p: PseudoType, opposite: PseudoType) -> Option<bool> {
+        if self.document.ProbeForcePseudoState(e, p) {
             Some(true)
-        } else if self.backend.ProbeForcePseudoState(e, opposite) {
+        } else if self.document.ProbeForcePseudoState(e, opposite) {
             Some(false)
         } else {
             None
         }
     }
-    fn MarkPositionalParent(&self, e: &B::Element, flag: ContainerInvalidationFlag) {
+    fn MarkPositionalParent(&self, e: &usize, flag: ContainerInvalidationFlag) {
         if self.mode_ == Mode::kResolvingStyle {
-            if let Some(parent) = self.backend.ParentElementOrDocumentFragment(e) {
-                self.backend.SetContainerFlag(&parent, flag);
+            if let Some(parent) = self.document.ParentElementOrDocumentFragment(e) {
+                self.document.SetContainerFlag(&parent, flag);
             }
         }
     }
-    fn PositionalChildrenReady(&self, parent: Option<&B::ContainerNode>) -> bool {
+    fn PositionalChildrenReady(&self, parent: Option<&usize>) -> bool {
         self.mode_ == Mode::kQueryingRules
-            || parent.is_none_or(|p| self.backend.IsFinishedParsingChildren(p))
+            || parent.is_none_or(|p| self.document.IsFinishedParsingChildren(p))
     }
     fn MarkInteractiveImpact(
         &self,
-        c: &SelectorCheckingContext<'_, B>,
-        e: &B::Element,
+        c: &SelectorCheckingContext<'_>,
+        e: &usize,
         has: ElementInvalidationFlag,
         related: ElementInvalidationFlag,
     ) {
         if self.mode_ == Mode::kResolvingStyle {
             if c.is_inside_has_pseudo_class {
-                self.backend.SetElementFlag(e, has);
+                self.document.SetElementFlag(e, has);
             } else if Self::ImpactsNonSubject(c) {
-                self.backend.SetElementFlag(e, related);
+                self.document.SetElementFlag(e, related);
             }
         }
     }
-    fn CheckPseudoClass(&self, c: &SelectorCheckingContext<'_, B>, r: &mut MatchResult<B>) -> bool {
+    fn CheckPseudoClass(&self, c: &SelectorCheckingContext<'_>, r: &mut MatchResult) -> bool {
         use ContainerInvalidationFlag as N;
         use ElementClass as C;
         use ElementInvalidationFlag as E;
         use PseudoType::*;
-        let b = &self.backend;
+        let b = &self.document;
         let selector = self.Selector(c);
         let p = selector.GetPseudoType();
         let element = self.GetCandidateElement(c, r);
-        let e = element.as_ref();
+        let e = &element;
         if c.has_scrollbar_pseudo {
             return self.CheckScrollbarPseudoClass(c, r);
         }
@@ -2712,22 +2376,22 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 if self.mode_ == Mode::kResolvingStyle {
                     b.SetElementFlag(e, E::AffectedByLastChildRules);
                 }
-                self.PositionalChildrenReady(parent.as_deref()) && self.IsLastChild(e)
+                self.PositionalChildrenReady(parent.as_ref()) && self.IsLastChild(e)
             }
             kPseudoLastOfType => {
                 let parent = b.ParentElementOrDocumentFragment(e);
                 self.MarkPositionalParent(e, N::ChildrenAffectedByBackwardPositionalRules);
-                self.PositionalChildrenReady(parent.as_deref())
+                self.PositionalChildrenReady(parent.as_ref())
                     && self.IsLastOfType(e, &b.ElementTagQName(e))
             }
             kPseudoOnlyChild => {
                 let id = if b.IsPseudoElement(e) {
-                    b.ElementPseudoId(e)
+                    b.ElementPseudoIdForStyling(e)
                 } else {
                     c.pseudo_id
                 };
                 if layout_style::style::computed_style_constants::IsTransitionPseudoElement(id) {
-                    let Some(t) = b.TransitionForElement(e) else {
+                    let Some(t) = self.TransitionForElement(e) else {
                         return false;
                     };
                     let argument = if b.IsPseudoElement(e) {
@@ -2737,7 +2401,9 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                             .clone()
                             .expect("transition pseudo argument")
                     };
-                    return b.TransitionMatchOnlyChild(&t, id, &argument);
+                    // cpp: ViewTransition::MatchForOnlyChild(id, argument).
+                    let _ = argument;
+                    match *t {}
                 }
                 self.MarkPositionalParent(e, N::ChildrenAffectedByFirstChildRules);
                 self.MarkPositionalParent(e, N::ChildrenAffectedByLastChildRules);
@@ -2745,14 +2411,14 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                     b.SetElementFlag(e, E::AffectedByFirstChildRules);
                     b.SetElementFlag(e, E::AffectedByLastChildRules);
                 }
-                self.PositionalChildrenReady(b.ParentElementOrDocumentFragment(e).as_deref())
+                self.PositionalChildrenReady(b.ParentElementOrDocumentFragment(e).as_ref())
                     && self.IsFirstChild(e)
                     && self.IsLastChild(e)
             }
             kPseudoOnlyOfType => {
                 self.MarkPositionalParent(e, N::ChildrenAffectedByForwardPositionalRules);
                 self.MarkPositionalParent(e, N::ChildrenAffectedByBackwardPositionalRules);
-                self.PositionalChildrenReady(b.ParentElementOrDocumentFragment(e).as_deref())
+                self.PositionalChildrenReady(b.ParentElementOrDocumentFragment(e).as_ref())
                     && self.IsFirstOfType(e, &b.ElementTagQName(e))
                     && self.IsLastOfType(e, &b.ElementTagQName(e))
             }
@@ -2768,7 +2434,7 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 );
                 if backward
                     && !self
-                        .PositionalChildrenReady(b.ParentElementOrDocumentFragment(e).as_deref())
+                        .PositionalChildrenReady(b.ParentElementOrDocumentFragment(e).as_ref())
                 {
                     return false;
                 }
@@ -2782,14 +2448,14 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 }
                 selector.MatchNth(self.NthIndex(e, p, list.as_deref(), c))
             }
-            kPseudoSelectContainsInput => b.ElementIs(e, C::Select) && b.NumDescendantInputs(e) > 0,
+            kPseudoSelectContainsInput => b.ElementIs(e, C::Select) && b.document().NumDescendantInputs(*e) > 0,
             kPseudoSelectHasSlottedButton => {
-                b.ElementIs(e, C::Select) && b.SlottedButton(e).is_some()
+                b.ElementIs(e, C::Select) && b.document().SelectSlottedButton(*e).is_some()
             }
             kPseudoTarget => {
                 b.ProbeForcePseudoState(e, p)
-                    || b.CssTarget(e)
-                        .is_some_and(|target| Rc::ptr_eq(&target, &element))
+                    || b.document().CssTarget()
+                        .is_some_and(|target| target == element)
                     || self.MatchesExternalSVGUseTarget(e)
             }
             kPseudoIs | kPseudoWhere | kPseudoAny => selector
@@ -2816,7 +2482,7 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 if Self::ImpactsSubject(c) {
                     r.SetFlag(MatchFlag::kAffectedByDrag);
                 }
-                b.IsDragged(e)
+                b.document().IsNodeDragged(*e)
             }
             kPseudoFocus => {
                 self.MarkInteractiveImpact(
@@ -2846,24 +2512,26 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 if Self::ImpactsSubject(c) {
                     r.SetFlag(MatchFlag::kAffectedByFocusWithin);
                 }
-                b.ProbeForcePseudoState(e, p) || b.HasFocusWithin(e)
+                b.ProbeForcePseudoState(e, p) || b.document().HasElementFocusWithin(*e)
             }
             kPseudoActiveOption => {
                 if !b.ElementIs(e, C::Option) {
                     return false;
                 }
                 if b.FeatureEnabled(e, SelectorRuntimeFeature::CustomizableCombobox) {
-                    if let Some(owner) = b.OwnerDataListElement(e) {
+                    if let Some(owner) = b.document().OptionOwnerDataList(*e) {
                         return b
-                            .ActiveOption(&owner)
-                            .is_some_and(|option| Rc::ptr_eq(&option, &element));
+                            .document()
+                            .ActiveOption(owner)
+                            .is_some_and(|option| option == element);
                     }
                 }
                 if b.FeatureEnabled(e, SelectorRuntimeFeature::FilterableSelect) {
-                    if let Some(owner) = b.OwnerSelectElement(e) {
+                    if let Some(owner) = b.document().OptionOwnerSelect(*e) {
                         return b
-                            .ActiveOption(&owner)
-                            .is_some_and(|option| Rc::ptr_eq(&option, &element));
+                            .document()
+                            .ActiveOption(owner)
+                            .is_some_and(|option| option == element);
                     }
                 }
                 false
@@ -2873,7 +2541,7 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                     b.FeatureEnabled(e, SelectorRuntimeFeature::CustomizableCombobox)
                         || b.FeatureEnabled(e, SelectorRuntimeFeature::FilterableSelect)
                 );
-                b.ElementIs(e, C::Option) && b.IsFiltered(e)
+                b.ElementIs(e, C::Option) && b.document().OptionIsFiltered(*e)
             }
             kPseudoInterestSource => b.HasInterest(e),
             kPseudoInterestTarget => b.InterestInvoker(e).is_some(),
@@ -2905,17 +2573,17 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 }
                 b.ProbeForcePseudoState(e, p)
                     || if p == kPseudoHover {
-                        b.IsHovered(e)
+                        b.document().IsElementHovered(*e)
                     } else {
-                        b.IsActive(e)
+                        b.document().IsElementActive(*e)
                     }
             }
             kPseudoEnabled => self
                 .ForcedStatePair(e, p, kPseudoDisabled)
-                .unwrap_or_else(|| b.MatchesEnabled(e)),
+                .unwrap_or_else(|| b.document().MatchesEnabledPseudoClass(*e)),
             kPseudoDisabled => self
                 .ForcedStatePair(e, p, kPseudoEnabled)
-                .unwrap_or_else(|| b.MatchesDisabled(e)),
+                .unwrap_or_else(|| b.document().MatchesDisabledPseudoClass(*e)),
             kPseudoReadOnly => self
                 .ForcedStatePair(e, p, kPseudoReadWrite)
                 .unwrap_or_else(|| b.MatchesReadOnly(e)),
@@ -2924,27 +2592,27 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 .unwrap_or_else(|| b.MatchesReadWrite(e)),
             kPseudoOptional => self
                 .ForcedStatePair(e, p, kPseudoRequired)
-                .unwrap_or_else(|| b.IsOptionalFormControl(e)),
+                .unwrap_or_else(|| b.document().IsOptionalFormControl(*e)),
             kPseudoRequired => self
                 .ForcedStatePair(e, p, kPseudoOptional)
-                .unwrap_or_else(|| b.IsRequiredFormControl(e)),
+                .unwrap_or_else(|| b.document().IsRequiredFormControl(*e)),
             kPseudoUserInvalid => {
                 self.ForcedStatePair(e, p, kPseudoUserValid)
                     .unwrap_or_else(|| {
-                        b.ElementIs(e, C::FormControlWithState) && b.MatchesUserInvalid(e)
+                        b.ElementIs(e, C::FormControlWithState) && b.document().MatchesUserValidityPseudoClass(*e, false)
                     })
             }
             kPseudoUserValid => self
                 .ForcedStatePair(e, p, kPseudoUserInvalid)
                 .unwrap_or_else(|| {
-                    b.ElementIs(e, C::FormControlWithState) && b.MatchesUserValid(e)
+                    b.ElementIs(e, C::FormControlWithState) && b.document().MatchesUserValidityPseudoClass(*e, true)
                 }),
             kPseudoValid => self
                 .ForcedStatePair(e, p, kPseudoInvalid)
-                .unwrap_or_else(|| b.MatchesValidity(e) && b.IsValid(e)),
+                .unwrap_or_else(|| b.document().MatchesValidityPseudoClasses(*e) && b.document().IsValidElementForStyle(*e)),
             kPseudoInvalid => self
                 .ForcedStatePair(e, p, kPseudoValid)
-                .unwrap_or_else(|| b.MatchesValidity(e) && !b.IsValid(e)),
+                .unwrap_or_else(|| b.document().MatchesValidityPseudoClasses(*e) && !b.document().IsValidElementForStyle(*e)),
             kPseudoInRange => self
                 .ForcedStatePair(e, p, kPseudoOutOfRange)
                 .unwrap_or_else(|| b.IsInRange(e)),
@@ -2957,11 +2625,11 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                     return true;
                 }
                 if b.ElementIs(e, C::Input) {
-                    b.ShouldAppearChecked(e) && !b.ShouldAppearIndeterminate(e)
+                    b.document().ControlChecked(*e) && !b.document().ShouldAppearIndeterminate(*e)
                 } else if b.ElementIs(e, C::Option) {
-                    b.OptionSelected(e)
+                    b.document().OptionSelected(*e)
                 } else {
-                    b.ElementIs(e, C::MenuItem) && b.ShouldAppearChecked(e)
+                    b.ElementIs(e, C::MenuItem) && b.document().ControlChecked(*e)
                 }
             }
             kPseudoTargetCurrent => {
@@ -2974,7 +2642,7 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                     b.ElementIs(e, C::Anchor)
                         && b.HasScrollMarkerGroupData(e)
                         && b.ScrollMarkerSelected(e)
-                            .is_some_and(|selected| Rc::ptr_eq(&selected, &element))
+                            .is_some_and(|selected| selected == element)
                 }
             }
             kPseudoTargetBefore | kPseudoTargetAfter => {
@@ -2995,17 +2663,17 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                     false
                 }
             }
-            kPseudoIndeterminate => b.ProbeForcePseudoState(e, p) || b.ShouldAppearIndeterminate(e),
+            kPseudoIndeterminate => b.ProbeForcePseudoState(e, p) || b.document().ShouldAppearIndeterminate(*e),
             kPseudoRoot => b
                 .DocumentElement(e)
-                .is_some_and(|root| Rc::ptr_eq(&root, &element)),
+                .is_some_and(|root| root == element),
             kPseudoLinkTo => self.CheckPseudoLinkTo(c, r),
             kPseudoNavigationSource => b
                 .NavigationSourceElement(e)
-                .is_some_and(|source| Rc::ptr_eq(&source, &element)),
+                .is_some_and(|source| source == element),
             kPseudoLang => {
                 let language = if b.ElementIs(e, C::VTT) {
-                    b.VttLanguage(e)
+                    b.document().VTTLanguage(*e)
                 } else {
                     b.ComputeInheritedLanguage(e)
                 };
@@ -3039,7 +2707,7 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 b.CachedDirectionIsRtl(e) == rtl
             }
             kPseudoPopoverOpen => {
-                b.ElementIs(e, C::HTMLElement) && b.IsPopover(e) && b.PopoverOpen(e)
+                b.ElementIs(e, C::HTMLElement) && b.document().IsPopover(*e) && b.document().PopoverOpen(*e)
             }
             kPseudoOpen => {
                 if b.ProbeForcePseudoState(e, p) {
@@ -3048,7 +2716,7 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 if b.ElementIs(e, C::Dialog) || b.ElementIs(e, C::Details) {
                     b.HasOpenAttribute(e)
                 } else if b.ElementIs(e, C::Select) {
-                    b.PopupIsVisible(e)
+                    b.document().SelectPopupIsVisible(*e)
                 } else if b.ElementIs(e, C::Input) {
                     b.IsPickerVisible(e)
                 } else {
@@ -3076,7 +2744,7 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                     )
                 })
             }
-            kPseudoFullscreen | kPseudoFullScreen => b.FullscreenFlag(e),
+            kPseudoFullscreen | kPseudoFullScreen => b.document().FullscreenFlag(*e),
             kPseudoPermissionGranted => {
                 assert!(
                     b.FeatureEnabled(e, SelectorRuntimeFeature::GeolocationElement)
@@ -3085,32 +2753,32 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 );
                 b.ElementIs(e, C::Capability) && b.Granted(e)
             }
-            kPseudoPlaying => b.ElementIs(e, C::Media) && !b.MediaPaused(e),
-            kPseudoPaused => b.ElementIs(e, C::Media) && b.MediaPaused(e),
+            kPseudoPlaying => b.ElementIs(e, C::Media) && !b.document().MediaElementState(*e).paused.get(),
+            kPseudoPaused => b.ElementIs(e, C::Media) && b.document().MediaElementState(*e).paused.get(),
             kPseudoVolumeLocked => false,
             kPseudoXrOverlay => b.IsXrOverlay(e) && b.IsFullscreenElement(e),
-            kPseudoFutureCue => b.ElementIs(e, C::VTT) && !b.VttIsPastNode(e),
-            kPseudoPastCue => b.ElementIs(e, C::VTT) && b.VttIsPastNode(e),
+            kPseudoFutureCue => b.ElementIs(e, C::VTT) && !b.document().VTTIsPastNode(*e),
+            kPseudoPastCue => b.ElementIs(e, C::VTT) && b.document().VTTIsPastNode(*e),
             kPseudoScope => self.CheckPseudoScope(c, r),
             kPseudoHostContext | kPseudoHost => false,
             kPseudoSpatialNavigationFocus => {
                 b.ElementIs(e, C::Option) && b.SpatialNavigationFocused(e) && self.IsFrameFocused(e)
             }
-            kPseudoHasDatalist => b.ElementIs(e, C::Input) && b.HasDatalist(e),
+            kPseudoHasDatalist => b.ElementIs(e, C::Input) && b.document().InputHasDataList(*e),
             kPseudoHasOpenMenuitem => {
                 b.ElementIs(e, C::MenuOwner)
                     && b.MenuOwnerItems(e).iter().any(|item| b.IsSubmenuOpen(item))
             }
             kPseudoIsHtml => b.IsInHTMLDocument(e),
-            kPseudoListBox => b.ElementIs(e, C::Select) && !b.UsesMenuList(e),
+            kPseudoListBox => b.ElementIs(e, C::Select) && !b.document().SelectUsesMenuList(*e),
             kPseudoMultiSelectFocus => {
-                b.ElementIs(e, C::Option) && b.IsMultiSelectFocused(e) && self.IsFrameFocused(e)
+                b.ElementIs(e, C::Option) && b.document().OptionMultiSelectFocused(*e) && self.IsFrameFocused(e)
             }
             kPseudoHostHasNonAutoAppearance => {
                 if b.ContainingShadowRootIsUserAgent(e) != Some(true) {
                     return false;
                 }
-                let host = b.OwnerShadowHost(e).expect("containing shadow root host");
+                let host = b.document().OwnerShadowHost(*e).expect("containing shadow root host");
                 b.GetComputedStyle(&host)
                     .is_some_and(|style| b.HasEffectiveAppearance(unsafe { &*style.Get() }))
             }
@@ -3118,26 +2786,25 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 c.previously_matched_pseudo_element == PseudoId::kPseudoIdSelection
                     && !b.PageIsActive(e)
             }
-            kPseudoState => b.DidAttachInternals(e) && b.InternalsHasState(e, &selector.Argument()),
+            kPseudoState => b.document().DidAttachElementInternals(*e) && b.InternalsHasState(e, &selector.Argument()),
             kPseudoHorizontal | kPseudoVertical | kPseudoDecrement | kPseudoIncrement
             | kPseudoStart | kPseudoEnd | kPseudoDoubleButton | kPseudoSingleButton
             | kPseudoNoButton | kPseudoCornerPresent => false,
             kPseudoModal => {
-                b.IsFullscreenElement(e) || (b.ElementIs(e, C::Dialog) && b.DialogIsModal(e))
+                b.IsFullscreenElement(e) || (b.ElementIs(e, C::Dialog) && b.document().DialogIsModal(*e))
             }
             kPseudoHas => self.CheckPseudoHas(c, r),
             kPseudoRelativeAnchor => c
                 .relative_anchor_element
                 .as_ref()
-                .and_then(|anchor| b.ContainerAsElement(anchor))
-                .is_some_and(|anchor| Rc::ptr_eq(&anchor, &element)),
+                .and_then(|anchor| b.AsElement(*anchor))
+                .is_some_and(|anchor| anchor == element),
             kPseudoActiveViewTransition => self
                 .GetTransitionForScope(e)
-                .is_some_and(|transition| b.TransitionMatchActive(&transition)),
+                .is_some_and(|transition| match *transition {}),
             kPseudoActiveViewTransitionType => {
-                self.GetTransitionForScope(e).is_some_and(|transition| {
-                    b.TransitionMatchActiveType(&transition, &selector.IdentList())
-                })
+                self.GetTransitionForScope(e)
+                    .is_some_and(|transition| match *transition {})
             }
             kPseudoUnparsed => false,
             kPseudoCurrent => {
@@ -3146,7 +2813,7 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
             }
             kPseudoPlaceholderShown => {
                 b.ProbeForcePseudoState(e, p)
-                    || (b.ElementIs(e, C::TextControl) && b.IsPlaceholderVisible(e))
+                    || (b.ElementIs(e, C::TextControl) && b.document().TextControlPlaceholderIsVisible(*e))
             }
             kPseudoToolFormActive => b.ElementIs(e, C::Form) && b.MatchesToolFormActive(e),
             kPseudoUnbounded => b.ElementIs(e, C::HTMLElement) && b.IsUnboundedElementActive(e),
@@ -3154,17 +2821,17 @@ impl<B: SelectorCheckerBackend> SelectorChecker<B> {
                 b.ElementIs(e, C::FormControl) && b.MatchesToolSubmitActive(e)
             }
             kPseudoFullPageMedia => b.IsMediaDocument(e),
-            kPseudoDefault => b.MatchesDefault(e),
+            kPseudoDefault => b.document().MatchesDefaultPseudoClass(*e),
             kPseudoTextField => b.ElementIs(e, C::Input) && b.IsTextField(e),
-            kPseudoDialogInTopLayer => b.IsDialogInTopLayer(e),
-            kPseudoPopoverInTopLayer => b.IsPopoverInTopLayer(e),
+            kPseudoDialogInTopLayer => b.document().IsDialogInTopLayer(*e),
+            kPseudoPopoverInTopLayer => b.document().IsPopoverInTopLayer(*e),
             kPseudoOverscrollOpen => b.MatchesOverscrollOpen(e),
-            kPseudoFullScreenAncestor => b.ContainsFullScreenElement(e),
+            kPseudoFullScreenAncestor => b.document().ContainsFullscreenElement(*e),
             kPseudoPictureInPicture => b.IsPictureInPicture(e),
-            kPseudoSeeking => b.ElementIs(e, C::Media) && b.MediaSeeking(e),
-            kPseudoBuffering => b.ElementIs(e, C::Media) && b.MediaBuffering(e),
-            kPseudoStalled => b.ElementIs(e, C::Media) && b.MediaStalled(e),
-            kPseudoMuted => b.ElementIs(e, C::Media) && b.MediaMuted(e),
+            kPseudoSeeking => b.ElementIs(e, C::Media) && b.document().MediaElementState(*e).seeking.get(),
+            kPseudoBuffering => b.ElementIs(e, C::Media) && b.document().MediaMatchesBufferingPseudo(*e),
+            kPseudoStalled => b.ElementIs(e, C::Media) && b.document().MediaMatchesStalledPseudo(*e),
+            kPseudoMuted => b.ElementIs(e, C::Media) && b.document().MediaMuted(*e),
             kPseudoVideoPersistent => b.ElementIs(e, C::Video) && b.VideoPersistent(e),
             kPseudoVideoPersistentAncestor => b.ContainsPersistentVideo(e),
             kPseudoDefined => b.IsDefined(e),

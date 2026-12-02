@@ -47,7 +47,7 @@ use crate::{
     css_value::CSSValuePayload,
     element_rule_collector::{ElementRuleCollector, MatchRequest, RuleSetGroup, SearchTextRequest},
     media_queries::{forced_colors::ForcedColors, MediaValuesCachedData},
-    persistent_selector::{PersistentSelectorBackend, PersistentSelectorService},
+    selector_document::{SelectorDocument, SelectorDocumentState},
     production_css_value::{self, ProductionCSSValueDispatch},
     production_element_rule_collector::{
         ProductionElementResolveContext, ProductionElementRuleCollectorRuntime,
@@ -819,7 +819,7 @@ struct ProductionResolverElement {
     containing_shadow_root: Option<Box<ProductionResolverShadowRoot>>,
     owner_shadow_host: Option<Box<ProductionResolverElement>>,
     assigned_slot: Option<Box<ProductionResolverSlot>>,
-    part: Option<crate::persistent_selector::PersistentPartNames>,
+    part: Option<crate::part_names::PartNames>,
     part_names_map: Option<DOMPartNamesMap>,
     corresponding_element: Option<Box<ProductionResolverElement>>,
     ultimate_originating_element: Option<Box<ProductionResolverElement>>,
@@ -879,7 +879,7 @@ impl ProductionResolverElement {
             .FindAttribute("part")
             .filter(|attribute| attribute.namespace_uri.is_empty())
             .map(|attribute| {
-                crate::persistent_selector::PersistentPartNames::FromNames(
+                crate::part_names::PartNames::FromNames(
                     attribute
                         .value
                         .split(|character| {
@@ -931,8 +931,8 @@ enum ProductionResolverRulePass {
     Normal,
     Host,
     Slotted,
-    Part(crate::persistent_selector::PersistentPartNames),
-    ElementScope(Option<crate::persistent_selector::PersistentPartNames>),
+    Part(crate::part_names::PartNames),
+    ElementScope(Option<crate::part_names::PartNames>),
 }
 
 struct ProductionResolverState {
@@ -1317,11 +1317,11 @@ pub(crate) struct ProductionBaseStyleCollaborators<'a> {
     /// cpp: StyleEngine retains its StyleResolver; per-element collectors
     /// reference the document's existing node owners rather than rebuilding
     /// handles for every node in every ResolveStyle call.
-    pub selectors: Option<Rc<RefCell<PersistentSelectorService>>>,
+    pub selectors: Option<Rc<RefCell<SelectorDocumentState>>>,
     /// One live selector backend shared by every origin and pseudo pass for
     /// this element. Chromium's StyleResolver keeps the equivalent checker
     /// environment for the complete element resolution.
-    pub selector_backend: Option<Rc<PersistentSelectorBackend<'a>>>,
+    pub selector_backend: Option<Rc<SelectorDocument<'a>>>,
     /// Document-owned live interaction state consumed by selector matching.
     /// cpp: SelectorChecker::MatchInternalPseudoClass delegates
     /// `:-internal-multi-select-focus` to HTMLOptionElement's retained state;
@@ -1429,8 +1429,8 @@ struct ProductionRuleMatchingHost<'d> {
     initial: ProductionInitialStyleHost<'d>,
     document: &'d Document,
     author_rule_sets: Rc<Vec<ProductionResolverRuleSetInput>>,
-    selectors: Rc<RefCell<PersistentSelectorService>>,
-    selector_backend: Rc<PersistentSelectorBackend<'d>>,
+    selectors: Rc<RefCell<SelectorDocumentState>>,
+    selector_backend: Rc<SelectorDocument<'d>>,
     html_user_agent_rules: ProductionResolverRuleSetInput,
     svg_user_agent_rules: Option<ProductionResolverRuleSetInput>,
     mathml_user_agent_rules: Option<ProductionResolverRuleSetInput>,
@@ -1519,7 +1519,7 @@ impl<'d> ProductionRuleMatchingHost<'d> {
         let selector_backend = cascade.selector_backend.clone().unwrap_or_else(|| {
             let mut selectors = selectors.borrow_mut();
             selectors.interaction = cascade.interaction;
-            selectors.StyleMatchSession(document).Backend()
+            selectors.BindDocument(document)
         });
         let resolver_batch = cascade.resolver_batch.clone().unwrap_or_default();
         Self {
@@ -2517,9 +2517,9 @@ impl<'d> StyleResolverRuleMatchingBackend for ProductionRuleMatchingHost<'d> {
     // The borrowed element view resolves the original source track through
     // its DOM VTT dynamic class; it retains no parallel track or sheet list.
     type TextTrack = ProductionResolverElement;
-    type DOMTokenList = crate::persistent_selector::PersistentPartNames;
-    type TokenSet = crate::persistent_selector::PersistentPartNames;
-    type PartNames = crate::persistent_selector::PersistentPartNames;
+    type DOMTokenList = crate::part_names::PartNames;
+    type TokenSet = crate::part_names::PartNames;
+    type PartNames = crate::part_names::PartNames;
     type PartNamesMap = DOMPartNamesMap;
     type RootNode = ProductionResolverTreeScope;
     type CSSPropertyValueSet = Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>;
@@ -6087,8 +6087,8 @@ mod tests {
         let document = owner.GetDocument();
         let first = element_with_id(document, "first");
         let second = element_with_id(document, "second");
-        let selectors = Rc::new(RefCell::new(PersistentSelectorService::default()));
-        let original = selectors.borrow_mut().StyleMatchSession(document).Backend();
+        let selectors = Rc::new(RefCell::new(SelectorDocumentState::default()));
+        let original = selectors.borrow_mut().BindDocument(document);
         let first_handle = original.handle(first);
         let second_handle = original.handle(second);
         for (subject, pseudo) in [
@@ -6112,8 +6112,7 @@ mod tests {
             let current = host
                 .selectors
                 .borrow_mut()
-                .StyleMatchSession(document)
-                .Backend();
+                .BindDocument(document);
             assert!(!Rc::ptr_eq(&original, &current));
             assert!(Rc::ptr_eq(&first_handle, &current.handle(first)));
             assert!(Rc::ptr_eq(&second_handle, &current.handle(second)));

@@ -883,7 +883,7 @@ impl DocumentStyleEngine {
         let selector_backend = {
             let mut selectors = self.selectors.borrow_mut();
             selectors.page_is_active = page_active;
-            selectors.StyleMatchSession(document).Backend()
+            selectors.BindDocument(document)
         };
         let mut collaborators = ProductionBaseStyleCollaborators::ordinary(root_font_size);
         collaborators.html_quirks_user_agent_rules = rules.html_quirks_user_agent;
@@ -1475,8 +1475,7 @@ impl DocumentStyleEngine {
         collaborators.selector_backend = Some(
             self.selectors
                 .borrow_mut()
-                .StyleMatchSession(document)
-                .Backend(),
+                .BindDocument(document),
         );
         collaborators.interaction = self.selectors.borrow().interaction;
         collaborators.color_scheme_settings = self.color_scheme_settings;
@@ -1619,8 +1618,7 @@ impl DocumentStyleEngine {
         let selector_backend = self
             .selectors
             .borrow_mut()
-            .StyleMatchSession(document)
-            .Backend();
+            .BindDocument(document);
         let mut collaborators =
             crate::resolver::production_style_resolver::ProductionBaseStyleCollaborators::ordinary(
                 root,

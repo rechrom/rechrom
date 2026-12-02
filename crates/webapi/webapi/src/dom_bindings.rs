@@ -221,7 +221,7 @@ pub struct DOMJavaScriptBindings {
     /// (CustomElementReactionStack::EnqueueToBackupQueue); the microtask
     /// clears it.
     custom_element_backup_queued: Rc<Cell<bool>>,
-    selector_service: Rc<RefCell<style::persistent_selector::PersistentSelectorService>>,
+    selector_service: Rc<RefCell<style::selector_document::SelectorDocumentState>>,
     // The realm's WebGL context wrappers (webapi_webgl area).
     webgl_contexts: webapi_webgl::context_table::WebGLContexts,
     canvas_dirty: Option<CanvasDirtyHandler>,
@@ -260,7 +260,7 @@ impl DOMJavaScriptBindings {
     /// Document's original SelectorQuery cache, shared with native consumers.
     pub fn SelectorQueryOwner(
         &self,
-    ) -> Rc<RefCell<style::persistent_selector::PersistentSelectorService>> {
+    ) -> Rc<RefCell<style::selector_document::SelectorDocumentState>> {
         self.selector_service.clone()
     }
 }

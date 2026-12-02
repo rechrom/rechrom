@@ -1162,7 +1162,7 @@ fn CollectAnimations(
         return Ok(Vec::new());
     }
     let mut result = Vec::new();
-    let mut selector_service = style::persistent_selector::PersistentSelectorService::default();
+    let mut selector_service = style::selector_document::SelectorDocumentState::default();
     let mut effect_id = 1;
     for index in 0..document.NodeCount() {
         if document.Node(index).Type() != dom::persistent_document::DOMNodeType::kElement {

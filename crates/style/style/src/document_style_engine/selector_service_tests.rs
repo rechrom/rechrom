@@ -49,8 +49,7 @@ fn handle(engine: &DocumentStyleEngine, owner: &DOM, element: usize) -> Rc<usize
     engine
         .selectors
         .borrow_mut()
-        .StyleMatchSession(owner.GetDocument())
-        .Backend()
+        .BindDocument(owner.GetDocument())
         .handle(element)
 }
 

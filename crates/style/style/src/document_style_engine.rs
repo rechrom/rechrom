@@ -21,9 +21,7 @@ use crate::{
         css_selector_parser::{CSSSelectorParser, SelectorParserContext},
         production_property_parser::ParseProperty,
     },
-    persistent_selector::{
-        PersistentSelectorError, PersistentSelectorMatchSession, PersistentSelectorService,
-    },
+    selector_document::{SelectorDocument, SelectorDocumentState, SelectorQueryError},
     production_css_value::{ProductionCSSValueDispatch, Value},
     production_rule_matching::{
         ProductionSelectorBucket as SelectorBucket,
@@ -89,7 +87,7 @@ pub enum DocumentStyleError {
     FontPending,
     DetachedDocument,
     WrongDocument,
-    Selector(PersistentSelectorError),
+    Selector(SelectorQueryError),
     Property {
         node: usize,
         property: CSSPropertyID,
@@ -255,7 +253,7 @@ pub struct DocumentStyleEngine {
     pub(crate) cssom_document: Rc<crate::cssom_execution_context::DocumentCSSOMSource>,
     document: dom::Node,
     text_track_owners: HashMap<usize, Rc<dyn crate::vtt_style::TextTrackStyleOwner>>,
-    selectors: Rc<RefCell<PersistentSelectorService>>,
+    selectors: Rc<RefCell<SelectorDocumentState>>,
     interaction_changed_nodes: HashSet<u64>,
     interaction_changed_subtrees: HashSet<u64>,
     interaction_changed_pseudos: BTreeSet<PseudoType>,
