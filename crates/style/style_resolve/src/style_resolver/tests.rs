@@ -9,9 +9,9 @@ use crate::style_cascade::{ApplyMatchResult, ParseAnimationInterpolations};
 use font_engine::FontSelectionValue;
 use foundation::{EForcedColorAdjust, EInlineBlockBaselineEdge};
 use layout_style::css::style_color::StyleColor;
-use style_parser::production_css_value::CSSVariableData;
-use style_parser::production_property_parser::{ParseCustomProperty, ParseDeclarationList};
-use style_sheets::production_style_sheet::{ParseStyleSheet, ProductionMediaQueryEvaluator};
+use style_parser::css_values::CSSVariableData;
+use style_parser::property_parser::{ParseCustomProperty, ParseDeclarationList};
+use style_sheets::parsed_style_sheet::{ParseStyleSheet, CachedMediaQueryEvaluator};
 
 fn element_with_id(document: &Document, id: &str) -> usize {
     (0..document.NodeCount())
@@ -31,7 +31,7 @@ fn rule_set(css: &str, media: &MediaValuesCachedData) -> ActiveStyleSheetRuleSet
     );
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     ActiveStyleSheetRuleSet::plain(Rc::new(
-        parsed.BuildRuleSet(&ProductionMediaQueryEvaluator::FromCachedData(media)),
+        parsed.BuildRuleSet(&CachedMediaQueryEvaluator::FromCachedData(media)),
     ))
 }
 
@@ -39,7 +39,7 @@ fn ua_rule_set(css: &str, media: &MediaValuesCachedData) -> ActiveStyleSheetRule
     let parsed = ParseStyleSheet(&foundation::String::from(css), CSSParserMode::kUASheetMode);
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     ActiveStyleSheetRuleSet::plain(Rc::new(
-        parsed.BuildRuleSet(&ProductionMediaQueryEvaluator::FromCachedData(media)),
+        parsed.BuildRuleSet(&CachedMediaQueryEvaluator::FromCachedData(media)),
     ))
 }
 
@@ -61,7 +61,7 @@ fn production_element_and_pseudo_hosts_share_selector_state_but_not_sessions() {
         (first, PseudoId::kPseudoIdBefore),
         (second, PseudoId::kPseudoIdSelection),
     ] {
-        let mut collaborators = StyleResolverCollaborators::ordinary(media.em_size);
+        let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
         collaborators.subject_node = Some(subject);
         collaborators.pseudo_id = pseudo;
         collaborators.selectors = Some(selectors.clone());
@@ -78,7 +78,7 @@ fn production_element_and_pseudo_hosts_share_selector_state_but_not_sessions() {
     }
     let standalone = StyleResolver::new(
         matching_inputs(document, first, &media, ua_rule_set("", &media), Vec::new()),
-        StyleResolverCollaborators::ordinary(media.em_size),
+        StyleResolverInputs::ordinary(media.em_size),
     );
     assert!(!Rc::ptr_eq(&selectors, &standalone.selectors));
 }
@@ -134,7 +134,7 @@ fn translated_quirks_color_uses_document_text_color_owner() {
     parent_builder.SetColor(&StyleColor::from_color(foundation::Color::FromRGB(4, 5, 6)));
     let parent = Persistent::from_ptr(parent_builder.TakeStyle().cast_mut());
     let expected = foundation::Color::FromRGB(1, 2, 3);
-    let mut collaborators = StyleResolverCollaborators::ordinary(media.em_size);
+    let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
     collaborators.html_quirks_user_agent_rules = Some(ua_rule_set(
         "table { color: -internal-quirk-inherit }",
         &media,
@@ -200,7 +200,7 @@ fn translated_html_ua_quirky_em_and_auto_base_use_element_owner() {
                 author_rule_sets: Rc::new(Vec::new()),
             },
             parent: Some(initial.clone()),
-            collaborators: StyleResolverCollaborators::ordinary(media.em_size),
+            collaborators: StyleResolverInputs::ordinary(media.em_size),
         })
         .expect("UA-only value semantics must stay on the translated resolver path")
         .style
@@ -244,7 +244,7 @@ fn translated_html_ua_lh_math_uses_current_computed_line_height() {
             author_rule_sets: Rc::new(Vec::new()),
         },
         parent: Some(initial),
-        collaborators: StyleResolverCollaborators::ordinary(media.em_size),
+        collaborators: StyleResolverInputs::ordinary(media.em_size),
     })
     .expect("lh math must stay on the translated resolver path");
     let style = unsafe { &*output.style.Get() };
@@ -266,7 +266,7 @@ fn translated_rlh_uses_document_root_computed_line_height() {
         &media,
     );
     let initial = InitialStyleForDocument(&media, ColorSchemeSettings::default());
-    let mut root_collaborators = StyleResolverCollaborators::ordinary(media.em_size);
+    let mut root_collaborators = StyleResolverInputs::ordinary(media.em_size);
     root_collaborators.is_document_element = true;
     let root = StyleResolver::ResolveStyleForElement(BaseStyleInputs {
         matching: RuleMatchingInputs {
@@ -284,7 +284,7 @@ fn translated_rlh_uses_document_root_computed_line_height() {
     .expect("root line-height owner must stay on the translated path")
     .style;
 
-    let mut collaborators = StyleResolverCollaborators::ordinary(media.em_size);
+    let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
     collaborators.root_style = Some((*root).clone());
     let output = StyleResolver::ResolveStyleForElement(BaseStyleInputs {
         matching: RuleMatchingInputs {
@@ -348,7 +348,7 @@ fn translated_html_ua_textarea_resize_uses_document_setting_owner() {
                 author_rule_sets: Rc::new(Vec::new()),
             },
             parent: Some(initial),
-            collaborators: StyleResolverCollaborators::ordinary(media.em_size),
+            collaborators: StyleResolverInputs::ordinary(media.em_size),
         })
         .expect("UA textarea resize must stay on the translated resolver path");
         unsafe { &*output.style.Get() }.Resize()
@@ -368,7 +368,7 @@ fn translated_html_ua_small_control_system_font_uses_document_setting_owner() {
     );
     assert_eq!(
         declaration.properties.len(),
-        crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kFont).len()
+        crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kFont).len()
     );
     assert!(declaration.properties.iter().all(|property| matches!(
         property.Value().Payload(),
@@ -392,7 +392,7 @@ fn translated_html_ua_small_control_system_font_uses_document_setting_owner() {
             author_rule_sets: Rc::new(Vec::new()),
         },
         parent: Some(initial),
-        collaborators: StyleResolverCollaborators::ordinary(media.em_size),
+        collaborators: StyleResolverInputs::ordinary(media.em_size),
     })
     .expect("pending system font must stay on the translated resolver path");
     let font = unsafe { &*output.style.Get() }.GetFontDescription();
@@ -437,7 +437,7 @@ fn translated_html_ua_auto_appearance_uses_form_control_and_theme_owner() {
                 author_rule_sets: Rc::new(vec![author.clone()]),
             },
             parent: Some(initial.clone()),
-            collaborators: StyleResolverCollaborators::ordinary(media.em_size),
+            collaborators: StyleResolverInputs::ordinary(media.em_size),
         })
         .expect("ordinary form theme adjustment must stay on the translated path")
         .style
@@ -514,7 +514,7 @@ fn translated_html_ua_textfield_decoration_container_uses_retained_shadow_owner(
             author_rule_sets: Rc::new(Vec::new()),
         },
         parent: Some(initial),
-        collaborators: StyleResolverCollaborators::ordinary(media.em_size),
+        collaborators: StyleResolverInputs::ordinary(media.em_size),
     })
     .unwrap_or_else(|failures| {
         panic!("retained text-field decoration container must stay translated: {failures:?}")
@@ -561,7 +561,7 @@ fn translated_mathml_custom_length_properties_reach_computed_style() {
                 author_rule_sets: Rc::new(Vec::new()),
             },
             parent: Some(initial.clone()),
-            collaborators: StyleResolverCollaborators::ordinary(media.em_size),
+            collaborators: StyleResolverInputs::ordinary(media.em_size),
         })
         .expect("supported MathML custom properties stay on the translated resolver path")
         .style
@@ -620,7 +620,7 @@ fn translated_nested_ua_declarations_preserve_button_alignment() {
                 author_rule_sets: Rc::new(Vec::new()),
             },
             parent: Some(initial.clone()),
-            collaborators: StyleResolverCollaborators::ordinary(media.em_size),
+            collaborators: StyleResolverInputs::ordinary(media.em_size),
         })
         .unwrap();
         assert_eq!(
@@ -653,7 +653,7 @@ fn translated_svg_presentation_attributes_reach_computed_style_style() {
             author_rule_sets: Rc::new(Vec::new()),
         },
         parent: Some(initial),
-        collaborators: StyleResolverCollaborators::ordinary(media.em_size),
+        collaborators: StyleResolverInputs::ordinary(media.em_size),
     })
     .expect("SVG hints must stay on the translated resolver path");
     let style = unsafe { &*output.style.Get() };
@@ -703,7 +703,7 @@ fn translated_mathml_presentation_attributes_reach_cascade_and_computed_style() 
                 author_rule_sets: Rc::new(Vec::new()),
             },
             parent: Some(initial.clone()),
-            collaborators: StyleResolverCollaborators::ordinary(media.em_size),
+            collaborators: StyleResolverInputs::ordinary(media.em_size),
         })
         .expect("MathML presentation hints stay on the translated resolver path")
         .style
@@ -794,7 +794,7 @@ fn translated_state_records_author_flags() {
     let target = element_with_id(owner.GetDocument(), "target");
     let resolver = StyleResolver::new(
         matching_inputs(owner.GetDocument(), target, &media, rule_set("", &media), Vec::new()),
-        StyleResolverCollaborators::ordinary(media.em_size),
+        StyleResolverInputs::ordinary(media.em_size),
     );
     let request = resolver.NewStyleRequest();
     let mut state = resolver.NewStyleResolverState(target, &request);
@@ -826,7 +826,7 @@ fn translated_matched_properties_cache_hits_and_rejects_stateful_results() {
     let author = rule_set(".hit { width:37px; color:rgb(1 2 3) }", &media);
     let cache = SharedMatchedPropertiesCache::default();
     let resolve = |target, animations: Option<&ActiveInterpolationsMap>| {
-        let mut collaborators = StyleResolverCollaborators::ordinary(media.em_size);
+        let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
         collaborators.matched_properties_cache = Some(cache.clone());
         collaborators.animations = animations;
         StyleResolver::ResolveStyleForElement(BaseStyleInputs {
@@ -865,7 +865,7 @@ fn translated_matched_properties_cache_hits_and_rejects_stateful_results() {
     let mut variables = CustomProperties::default();
     variables.SetData("--width".into(), crate::custom_properties::ComputedVariableValue::Data(variable_data("37px")));
     let resolve_variables = |target, variables: &CustomProperties| {
-        let mut collaborators = StyleResolverCollaborators::ordinary(media.em_size);
+        let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
         collaborators.matched_properties_cache = Some(cache.clone());
         collaborators.parent_custom_properties = Some(variables);
         StyleResolver::ResolveStyleForElement(BaseStyleInputs {
@@ -924,7 +924,7 @@ fn translated_matched_properties_cache_hits_and_rejects_stateful_results() {
     assert_eq!(animated.metrics.matched_property_cache_hits, 0);
     assert_eq!(animated.metrics.matched_property_cache_adds, 0);
 
-    let mut collaborators = StyleResolverCollaborators::ordinary(media.em_size);
+    let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
     collaborators.matched_properties_cache = Some(cache.clone());
     let resolver = StyleResolver::new(
         matching_inputs(owner.GetDocument(), first, &media, rule_set("", &media), vec![author]),
@@ -1048,7 +1048,7 @@ fn translated_match_all_rules_retains_parser_owned_inline_style() {
     // document change.
     let declarations = Rc::new(StyleResolverDeclarationCache::default());
     let inline = |document: &Document| {
-        let mut collaborators = StyleResolverCollaborators::ordinary(media.em_size);
+        let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
         collaborators.declarations = Some(declarations.clone());
         let resolver = StyleResolver::new(
             matching_inputs(document, target, &media, rule_set("", &media), Vec::new()),
@@ -1074,15 +1074,15 @@ fn translated_match_all_rules_retains_parser_owned_inline_style() {
     // A CSSOM write transfers its parsed property-set owner in the same
     // mutation as the attribute, before any reentrant style request.
     let current = owner.GetDocument().Node(target).InlineStyle();
-    let edited = match style_sheets::production_style_sheet_projection::SetInlineCSSDeclaration(
+    let edited = match style_sheets::style_sheet_projection::SetInlineCSSDeclaration(
         &current, "width", "24px", "", true,
     ).unwrap() {
-        style_sheets::production_style_sheet_projection::CSSInlineDeclarationMutation::Changed(value)
-        | style_sheets::production_style_sheet_projection::CSSInlineDeclarationMutation::ChangedIndependent(value) => value,
+        style_sheets::style_sheet_projection::CSSInlineDeclarationMutation::Changed(value)
+        | style_sheets::style_sheet_projection::CSSInlineDeclarationMutation::ChangedIndependent(value) => value,
         _ => panic!("the inline width must change"),
     };
     let parsed = edited
-        .ParsedBacking::<style_sheets::production_style_sheet_projection::ParsedInlineStyle>()
+        .ParsedBacking::<style_sheets::style_sheet_projection::ParsedInlineStyle>()
         .unwrap();
     let mut mutation = dom::dom_mutation::DOMMutation {
         mutation_type: dom::dom_mutation::DOMMutationType::kSetAttribute,
@@ -1196,7 +1196,7 @@ fn translated_apply_base_style_no_cache_applies_author_and_inline_declarations()
             author_rule_sets: Rc::new(vec![rule_set(css, &media)]),
         },
         parent,
-        collaborators: StyleResolverCollaborators::ordinary(media.em_size),
+        collaborators: StyleResolverInputs::ordinary(media.em_size),
     })
     .unwrap_or_else(|failures| panic!("unexpected base-style failures: {failures:?}"));
     let actual = StyleRef(actual.as_ref());
@@ -1230,7 +1230,7 @@ fn translated_apply_base_style_routes_supported_pseudo_requests_through_collecto
         );
         let target = element_with_id(owner.GetDocument(), "target");
         let originating = InitialStyleForDocument(&media, ColorSchemeSettings::default());
-        let mut collaborators = StyleResolverCollaborators::ordinary(media.em_size);
+        let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
         collaborators.root_style = Some(originating.clone());
         collaborators.pseudo_id = pseudo_id;
         collaborators.originating_style = Some(originating.clone());
@@ -1276,7 +1276,7 @@ fn translated_pseudo_starting_style_uses_the_pseudo_old_style_owner() {
         .SetResolvedStyle(target, Default::default());
     let originating = InitialStyleForDocument(&media, ColorSchemeSettings::default());
     let resolve = |document: &Document| {
-        let mut collaborators = StyleResolverCollaborators::ordinary(media.em_size);
+        let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
         collaborators.pseudo_id = PseudoId::kPseudoIdFirstLetter;
         collaborators.originating_style = Some(originating.clone());
         StyleResolver::ResolveStyleForElement(BaseStyleInputs {
@@ -1317,7 +1317,7 @@ fn translated_apply_base_style_matches_retained_ua_shadow_placeholder() {
     );
     let target = element_with_id(owner.GetDocument(), "target");
     let originating = InitialStyleForDocument(&media, ColorSchemeSettings::default());
-    let mut collaborators = StyleResolverCollaborators::ordinary(media.em_size);
+    let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
     collaborators.pseudo_id = PseudoId::kPseudoIdPlaceholder;
     collaborators.originating_style = Some(originating.clone());
     let actual = StyleResolver::ResolveStyleForElement(BaseStyleInputs {
@@ -1361,7 +1361,7 @@ fn retained_ua_shadow_names_and_media_host_reach_source_callbacks() {
         .expect("placeholder must retain its UA-shadow implementation element");
     let resolver = StyleResolver::new(
         matching_inputs(owner.GetDocument(), placeholder, &media, rule_set("", &media), Vec::new()),
-        StyleResolverCollaborators::ordinary(media.em_size),
+        StyleResolverInputs::ordinary(media.em_size),
     );
     assert_eq!(
         match_rules::PseudoIdForShadowElementName(resolver.ShadowPseudoId(placeholder)),
@@ -1436,7 +1436,7 @@ fn non_html_base_style_accepts_absent_optional_ua_resources() {
                 author_rule_sets: Rc::new(Vec::new()),
             },
             parent: Some(parent.clone()),
-            collaborators: StyleResolverCollaborators::ordinary(media.em_size),
+            collaborators: StyleResolverInputs::ordinary(media.em_size),
         });
         result.unwrap_or_else(|failures| {
             panic!("absent optional {id} UA resources rejected typed cascade: {failures:?}")
@@ -1460,7 +1460,7 @@ fn translated_apply_base_style_reuses_custom_env_and_attr_collaborators() {
     let target = element_with_id(owner.GetDocument(), "target");
     let environment = TestEnvironment(variable_data("41px"));
     let attribute_source =
-        crate::production_attribute_source::PersistentAttributeSource::new(
+        crate::attribute_source::PersistentAttributeSource::new(
             owner.GetDocument(),
             target,
             true,
@@ -1468,7 +1468,7 @@ fn translated_apply_base_style_reuses_custom_env_and_attr_collaborators() {
     let attribute_state = AttributeResolutionState::new();
     let attributes = AttributeResolver::new(&attribute_source, &attribute_state, false);
     let parent = InitialStyleForDocument(&media, ColorSchemeSettings::default());
-    let mut collaborators = StyleResolverCollaborators::ordinary(media.em_size);
+    let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
     collaborators.root_style = Some(parent.clone());
     collaborators.substitution_context = SubstitutionContext {
         environment: Some(&environment),
@@ -1523,12 +1523,12 @@ fn translated_apply_base_style_reuses_animation_interpolation_owner() {
     owner.GetDocumentMut().SetAnimationStyle(
         target_id,
         1,
-        style_sheets::production_style_sheet_projection::ParseCSSDeclarationList("width:40px;opacity:.4"),
+        style_sheets::style_sheet_projection::ParseCSSDeclarationList("width:40px;opacity:.4"),
     );
     owner.GetDocumentMut().SetAnimationStyle(
         target_id,
         2,
-        style_sheets::production_style_sheet_projection::ParseCSSDeclarationList("width:80px;opacity:.8"),
+        style_sheets::style_sheet_projection::ParseCSSDeclarationList("width:80px;opacity:.8"),
     );
     let animations = ParseAnimationInterpolations(
         owner.GetDocument().AnimationStyles(target_id),
@@ -1536,7 +1536,7 @@ fn translated_apply_base_style_reuses_animation_interpolation_owner() {
     )
     .expect("fixture animation samples must retain typed values");
     let parent = InitialStyleForDocument(&media, ColorSchemeSettings::default());
-    let mut collaborators = StyleResolverCollaborators::ordinary(media.em_size);
+    let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
     collaborators.root_style = Some(parent.clone());
     collaborators.animations = Some(&animations);
 
@@ -1584,12 +1584,12 @@ fn animated_z_index_auto_recomputes_context_and_retains_unanimated_base() {
     owner.GetDocumentMut().SetAnimationStyle(
         target_id,
         1,
-        style_sheets::production_style_sheet_projection::ParseCSSDeclarationList("z-index:2"),
+        style_sheets::style_sheet_projection::ParseCSSDeclarationList("z-index:2"),
     );
     owner.GetDocumentMut().SetAnimationStyle(
         target_id,
         2,
-        style_sheets::production_style_sheet_projection::ParseCSSDeclarationList("z-index:auto"),
+        style_sheets::style_sheet_projection::ParseCSSDeclarationList("z-index:auto"),
     );
     let animations = ParseAnimationInterpolations(
         owner.GetDocument().AnimationStyles(target_id),
@@ -1597,7 +1597,7 @@ fn animated_z_index_auto_recomputes_context_and_retains_unanimated_base() {
     )
     .expect("fixture animation samples must retain typed values");
     let parent = InitialStyleForDocument(&media, ColorSchemeSettings::default());
-    let mut collaborators = StyleResolverCollaborators::ordinary(media.em_size);
+    let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
     collaborators.root_style = Some(parent.clone());
     collaborators.animations = Some(&animations);
 
@@ -1657,7 +1657,7 @@ fn translated_resolve_base_style_uses_typed_parent_overrides() {
         },
         parent,
         layout_parent,
-        collaborators: StyleResolverCollaborators::ordinary(media.em_size),
+        collaborators: StyleResolverInputs::ordinary(media.em_size),
     })
     .unwrap_or_else(|failures| panic!("unexpected ResolveBaseStyle failure: {failures:?}"));
 
@@ -1684,7 +1684,7 @@ fn production_resolver_applies_chromium_forced_colors_adjustment() {
     let owner = html::html_parser::ParseHTML("<!doctype html><div id=target></div>");
     let target = element_with_id(owner.GetDocument(), "target");
     let parent = InitialStyleForDocument(&media, ColorSchemeSettings::default());
-    let mut collaborators = StyleResolverCollaborators::ordinary(media.em_size);
+    let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
     collaborators.forced_colors_user_agent_rules = Some(rule_set("", &media));
     let output = StyleResolver::ResolveBaseStyleForElement(ResolveBaseStyleInputs {
         matching: RuleMatchingInputs {
@@ -1756,7 +1756,7 @@ fn translated_apply_base_style_accepts_document_element_collaborators() {
         .find(|&index| owner.GetDocument().Node(index).Type() == DOMNodeType::kElement)
         .expect("fixture document element must exist");
     let css = "html { display:block; font-size:20px; width:2rem }";
-    let mut collaborators = StyleResolverCollaborators::ordinary(16.0);
+    let mut collaborators = StyleResolverInputs::ordinary(16.0);
     collaborators.is_document_element = true;
 
     let actual = StyleResolver::ResolveStyleForElement(BaseStyleInputs {

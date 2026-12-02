@@ -3,7 +3,7 @@
 //! Chromium commit: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 //! The generic CSSToStyleMap<B: CSSToStyleMapBackend> had no implementation
 //! and was removed; only the computed-style helpers shared with the production
-//! builder (production_style_builder::border_image_application) remain.
+//! builder (style_builder::border_image_application) remain.
 #![allow(non_snake_case)]
 use foundation::{CSSValueID, Length};
 use layout_style::style::border_image_length::BorderImageLength;

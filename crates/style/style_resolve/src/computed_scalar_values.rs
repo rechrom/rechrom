@@ -3,7 +3,7 @@
 //! longhands_custom.cc. The original computed fields and zoom are borrowed.
 use crate::{
     computed_style_utils as utils,
-    production_css_value::{self as values, Value},
+    css_values::{self as values, Value},
 };
 use foundation::CSSPropertyID as P;
 use layout_style::style::computed_style::ComputedStyle;

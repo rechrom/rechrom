@@ -5,14 +5,14 @@
 #![allow(non_snake_case)]
 // Custom-property resolution and container style() queries read this
 // registry directly (style_resolve::custom_properties,
-// style_resolve::media_queries::production_container_query).
+// style_resolve::media_queries::container_query_evaluation).
 use crate::{
     css_syntax_component::{CSSSyntaxComponent, CSSSyntaxRepeat as R, CSSSyntaxType as T},
     css_syntax_definition::{CSSSyntaxDefinition, SyntaxValueError},
     media_queries::media_values_dynamic::DocumentMediaValues,
     parser::media_query_parser::ParseMediaQuerySet,
-    production_container_projection::RestoreContainerVariableData,
-    production_css_value::{CSSVariableData, Value},
+    container_projection::RestoreContainerVariableData,
+    css_values::{CSSVariableData, Value},
 };
 use style_model::cascade_origin::CascadeOrigin;
 use cssom::{CSSPropertyRule, CSSPropertySyntaxRepeat as NR, CSSPropertySyntaxType as NT};

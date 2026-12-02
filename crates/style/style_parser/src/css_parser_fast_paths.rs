@@ -17,7 +17,7 @@ use crate::css_parser_mode::{CSSParserMode, IsQuirksModeBehavior};
 use crate::css_primitive_value::UnitType;
 use crate::css_property_parser::CssValueKeywordID;
 use crate::css_value_keywords::IsValueAllowedInMode;
-use crate::production_css_value::{self as values, Value};
+use crate::css_values::{self as values, Value};
 use foundation::{CSSPropertyID, CSSValueID, Color, StringView};
 use std::rc::Rc;
 
@@ -1013,7 +1013,7 @@ pub fn MaybeParseValue(
     }
     // The full parser rejects a property hidden by its exposure gate before
     // any consumer runs; the fast path must not accept it either.
-    if crate::production_property_parser::ExposureError(property_id, mode).is_some() {
+    if crate::property_parser::ExposureError(property_id, mode).is_some() {
         return None;
     }
     if let Some(length) = ParseSimpleLengthValue(property_id, chars, mode) {

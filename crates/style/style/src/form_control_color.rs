@@ -3,7 +3,7 @@
 use foundation::{Color, String};
 use style_model::{css_parser_mode::CSSParserMode, css_property_names::CSSPropertyID};
 use style_parser::css_value::CSSValuePayload;
-use style_parser::{production_css_value as value, production_property_parser as parser};
+use style_parser::{css_values as value, property_parser as parser};
 #[derive(Clone, Copy, Debug)]
 pub enum RequiredInputColorMechanism {
     SystemColorLightPalette,

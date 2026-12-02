@@ -161,14 +161,14 @@ pub struct DOMJavaScriptBindings {
     capturing_emit_mutation: Rc<RefCell<DOMMutationEmitter>>,
     // The current main-world CSSOM world value, reused while the realm and
     // world are unchanged instead of reallocated per host call.
-    cssom_world_value: Option<Rc<style::ProductionCSSDOMWrapperWorld>>,
+    cssom_world_value: Option<Rc<style::DOMWrapperWorld>>,
     prototypes: HashMap<String, JavaScriptValue>,
     method_wrappers: HashMap<String, JavaScriptFunction>,
     runtime_realm: WeakJavaScriptRealm,
     current_event: Rc<RefCell<Option<HostValue>>>,
     callback_context:
         Rc<RefCell<Option<javascript::javascript_runtime::JavaScriptCallbackContext>>>,
-    cssom_world: Rc<RefCell<Option<Rc<style::ProductionCSSDOMWrapperWorld>>>>,
+    cssom_world: Rc<RefCell<Option<Rc<style::DOMWrapperWorld>>>>,
     native_mutation_observers: Rc<DOMNativeMutationObservers>,
     current_script: HostObjectId,
     focused_node: Option<u64>,

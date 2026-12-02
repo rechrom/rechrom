@@ -42,8 +42,8 @@
 // requests kCollectingCSSRules or passes a usage tracker.
 #![allow(non_snake_case, non_camel_case_types)]
 
-use crate::production_container_runtime::{
-    ApplyContainerUnitDependencies, ProductionContainerRuntime, ProductionContainerSelector,
+use crate::container_query_evaluator::{
+    ApplyContainerUnitDependencies, ContainerQueryEvaluator, ContainerSelector,
 };
 use dom::persistent_document::{CompatibilityMode, DOMAttribute, DOMNodeType};
 use crate::style_resolver_state::ComputedStyleHandle;
@@ -78,7 +78,7 @@ use style_sheets::style_rule::{ContainerQuery, StyleRule};
 use style_sheets::style_scope::StyleScope;
 // The concrete classes the collector reads from RuleSet (rule_set.h).
 type CSSPropertyValueSet = style_sheets::css_property_value_set::CSSPropertyValueSetRuleHandle;
-type ContainerQuerySet = style_sheets::production_style_sheet::ContainerSet;
+type ContainerQuerySet = style_sheets::parsed_style_sheet::ContainerSet;
 
 pub use style_match::selector_checker::Mode as SelectorCheckerMode;
 
@@ -764,7 +764,7 @@ fn Properties(set: &CSSPropertyValueSet) -> Cow<'_, [style_parser::css_property_
 // ScopedStyleResolver::CollectMatching*Rules issue them.
 pub struct ElementRuleCollector<'a, 'd> {
     selector_document_: &'a Rc<SelectorDocument<'d>>,
-    container_runtime_: Option<&'a ProductionContainerRuntime<'a>>,
+    container_runtime_: Option<&'a ContainerQueryEvaluator<'a>>,
     context_: &'a ElementResolveContext,
     style_recalc_context_: StyleRecalcContext,
     selector_filter_: &'a SelectorFilter,
@@ -786,7 +786,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
     // cpp: element_rule_collector.cc:427-473
     pub fn new(
         selector_document: &'a Rc<SelectorDocument<'d>>,
-        container_runtime: Option<&'a ProductionContainerRuntime<'a>>,
+        container_runtime: Option<&'a ContainerQueryEvaluator<'a>>,
         context: &'a ElementResolveContext,
         recalc: &StyleRecalcContext,
         filter: &'a SelectorFilter,
@@ -931,7 +931,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
         query: &ContainerQuery,
     ) -> Option<usize> {
         let runtime = self.container_runtime_?;
-        let selector = ProductionContainerSelector::FromQuery(query);
+        let selector = ContainerSelector::FromQuery(query);
         runtime.DetermineStartingElement(
             element,
             pseudo,
@@ -944,7 +944,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
         let Some(runtime) = self.container_runtime_ else {
             return false;
         };
-        let selector = ProductionContainerSelector::FromQuery(query);
+        let selector = ContainerSelector::FromQuery(query);
         if !selector.SelectsAnyContainer() {
             return false;
         }
@@ -991,7 +991,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
         let mut current = Some(set);
         while let Some(set) = current {
             for query in set.Queries() {
-                ProductionContainerSelector::FromQuery(query).SetDependencyFlags(self.result_);
+                ContainerSelector::FromQuery(query).SetDependencyFlags(self.result_);
             }
             current = set.Parent();
         }
@@ -1827,7 +1827,7 @@ pub fn CollectRuleMatchesInto<'d>(
     selectors: &mut SelectorDocumentState,
     origin: CascadeOrigin,
     pseudo: &StyleRequest,
-    container_runtime: Option<&'d ProductionContainerRuntime<'d>>,
+    container_runtime: Option<&'d ContainerQueryEvaluator<'d>>,
     cascade_result: &mut MatchResult,
 ) -> RuleMatchCollection {
     CollectRuleMatchesIntoWithPurpose(
@@ -1850,7 +1850,7 @@ pub fn CollectRuleMatchesIntoWithPurpose<'d>(
     selectors: &mut SelectorDocumentState,
     origin: CascadeOrigin,
     pseudo: &StyleRequest,
-    container_runtime: Option<&'d ProductionContainerRuntime<'d>>,
+    container_runtime: Option<&'d ContainerQueryEvaluator<'d>>,
     cascade_result: &mut MatchResult,
     for_serialization: bool,
 ) -> RuleMatchCollection {
@@ -1976,7 +1976,7 @@ pub fn CollectShadowRuleMatchesInto(
     selectors: &mut SelectorDocumentState,
     scope_root: usize,
     pass: &ShadowRulePass,
-    container_runtime: Option<&ProductionContainerRuntime<'_>>,
+    container_runtime: Option<&ContainerQueryEvaluator<'_>>,
     cascade_result: &mut MatchResult,
 ) -> RuleMatchCollection {
     CollectShadowRuleMatchesIntoWithPurpose(
@@ -1999,7 +1999,7 @@ pub fn CollectShadowRuleMatchesIntoWithPurpose(
     selectors: &mut SelectorDocumentState,
     scope_root: usize,
     pass: &ShadowRulePass,
-    container_runtime: Option<&ProductionContainerRuntime<'_>>,
+    container_runtime: Option<&ContainerQueryEvaluator<'_>>,
     cascade_result: &mut MatchResult,
     for_serialization: bool,
 ) -> RuleMatchCollection {

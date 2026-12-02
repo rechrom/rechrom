@@ -48,15 +48,15 @@ pub use style_model::media_value_change;
 pub mod parser;
 pub use style_model::pending_sheet_type;
 pub use style_match::part_names;
-pub use style_parser::production_css_value;
-pub mod production_attribute_source;
-pub(crate) mod production_container_runtime;
-mod production_interaction_features;
-mod production_line_features;
-pub use style_sheets::production_style_sheet;
-pub use style_sheets::production_style_sheet_projection;
-mod production_text_box_features;
-mod production_typography_features;
+pub use style_parser::css_values;
+pub mod attribute_source;
+pub(crate) mod container_query_evaluator;
+mod interaction_features;
+mod line_features;
+pub use style_sheets::parsed_style_sheet;
+pub use style_sheets::style_sheet_projection;
+mod text_box_features;
+mod typography_features;
 pub mod properties;
 pub use style_model::property_bitsets;
 pub mod resolver;
@@ -88,7 +88,7 @@ pub use css_resource_fetch_restriction::ResourceFetchRestriction;
 pub use media_queries::preferred_color_scheme::PreferredColorScheme;
 pub use media_value_change::MediaValueChange;
 pub use pending_sheet_type::PendingSheetType;
-pub use production_style_sheet_projection::{
+pub use style_sheet_projection::{
     CSSDeclarationMutation, CSSInlineDeclarationMutation, CSSStyleSheetImportRequest,
     CSSStyleSheetImportRequests, CSSStyleSheetRuleMutationError, DeleteCSSStyleSheetRule,
     GetInlineCSSDeclaration, InlineCSSPropertyIsIdentifier, InsertCSSStyleSheetRule, ParseCSS,
@@ -121,7 +121,7 @@ mod svg_presentation_pipeline_test;
 
 pub mod container_query;
 
-pub use style_sheets::production_container_projection;
+pub use style_sheets::container_projection;
 
 pub mod css_syntax_definition;
 pub mod css_syntax_string_parser;
@@ -129,17 +129,17 @@ pub use style_sheets::property_registration;
 pub mod property_registry;
 pub use style_sheets::style_scope;
 
-pub use style_sheets::production_rule_effect_projection;
+pub use style_sheets::rule_effect_projection;
 
 pub mod css_math_expression_node;
 pub mod css_math_function_value;
 
-mod production_corner_features;
-pub use style_parser::production_corner_value;
-pub use style_parser::production_dynamic_range_value;
-pub use style_parser::production_effects_value;
-pub use style_parser::production_motion_value;
-mod production_render_delay_features;
+mod corner_features;
+pub use style_parser::css_superellipse_value;
+pub use style_parser::css_dynamic_range_limit_mix_value;
+pub use style_parser::css_basic_shape_values;
+pub use style_parser::css_ray_value;
+mod render_delay_features;
 
 pub mod css_computed_style_declaration;
 pub mod editing_style;
@@ -153,16 +153,16 @@ pub mod vtt_style;
 
 pub use style_sheets::cssom_execution_context;
 pub use cssom_execution_context::{DocumentCSSOMContext, DocumentCSSOMSource};
-pub use style_parser::production_css_execution_context::{
-    CSSReferrerPolicy, ProductionCSSDOMWrapperWorld,
+pub use style_parser::execution_context::{
+    CSSReferrerPolicy, DOMWrapperWorld,
 };
 
-pub use production_style_sheet_projection::{
+pub use style_sheet_projection::{
     CSSOMPropertyID, CSSSupportsCondition, CSSSupportsPropertyValue,
     SetInlineCSSDeclarationWithContext, SetInlineCSSPropertyWithContext,
 };
 
-pub use production_style_sheet_projection::{
+pub use style_sheet_projection::{
     GetInlineCSSDeclarationWithContext, GetInlineCSSPropertyPriority, GetInlineCSSText,
     SetInlineCSSText,
 };

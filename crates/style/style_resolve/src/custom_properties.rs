@@ -8,13 +8,13 @@ use crate::{
         css_parser_token::{
             BlockType, CSSParserToken, CSSParserTokenType::*, NumericSign, NumericValueType,
         },
-        production_property_parser::{
+        property_parser::{
             ParsePropertyTokensWithBase, PropertyParseError, PropertyParseErrorKind,
             VariableArguments, VariableBlockEnd,
         },
     },
     persistent_hash_trie::PersistentHashTrieMap,
-    production_css_value::{self as values, CSSVariableData, PropertyValue, Value, VariableToken},
+    css_values::{self as values, CSSVariableData, PropertyValue, Value, VariableToken},
 };
 use foundation::{AtomicString, CSSPropertyID, CSSValueID, HashInts, String, StringView};
 use style_sheets::property_registry::{PropertyRegistration, PropertyRegistry};
@@ -1152,7 +1152,7 @@ mod tests {
     use super::*;
     use crate::parser::{
         css_parser_mode::CSSParserMode,
-        production_property_parser::{ParseDeclarationList, ParseProperty},
+        property_parser::{ParseDeclarationList, ParseProperty},
     };
     use foundation::String;
     fn declarations(css: &str) -> Vec<PropertyValue> {
@@ -1420,7 +1420,7 @@ mod tests {
 mod token_storage_tests {
     use super::*;
     use crate::parser::{
-        css_parser_mode::CSSParserMode, production_property_parser::ParseCustomProperty,
+        css_parser_mode::CSSParserMode, property_parser::ParseCustomProperty,
     };
     use foundation::String;
     #[test]

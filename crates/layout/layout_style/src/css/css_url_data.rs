@@ -4,17 +4,17 @@
 #![allow(non_snake_case)]
 use foundation::String;
 
-/// KURL-shaped parser input owned by the production stylesheet adapter.
+/// KURL (platform/weborigin/kurl.h) as the CSS parser and computed values hold it.
 /// `Null` is distinct from an explicitly empty URL, matching Blink's KURL
 /// contract. A concrete value is canonicalized by the host URL parser when
 /// possible and remains a string only at this package boundary.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ProductionURL {
+pub enum KURL {
     Null,
     Value(String),
 }
 
-impl ProductionURL {
+impl KURL {
     pub fn FromString(value: &str) -> Self {
         Self::Value(String::FromUtf8(value.as_bytes()))
     }
@@ -37,7 +37,7 @@ pub struct CSSUrlData {
 }
 
 impl CSSUrlData {
-    pub fn new(unresolved_url: String, resolved_url: ProductionURL) -> Self {
+    pub fn new(unresolved_url: String, resolved_url: KURL) -> Self {
         let resolved_url = resolved_url
             .AsString()
             .cloned()
@@ -105,7 +105,7 @@ mod tests {
     fn data(unresolved: &str, resolved: &str) -> CSSUrlData {
         CSSUrlData::new(
             String::from(unresolved),
-            ProductionURL::FromString(resolved),
+            KURL::FromString(resolved),
         )
     }
 

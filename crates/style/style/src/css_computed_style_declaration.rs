@@ -12,7 +12,7 @@ use style_model::css_property_name::CSSPropertyName;
 use style_parser::{
     css_property_value::CSSPropertyValue, css_property_value_set::MutableCSSPropertyValueSet,
 };
-use style_parser::production_css_value::{self as values, Value};
+use style_parser::css_values::{self as values, Value};
 pub use style_resolve::css_value_from_computed_style::{
     CSSValueFromComputedStyle, ComputedStyleValueError, ComputedStyleValueOptions,
 };

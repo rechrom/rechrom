@@ -11,10 +11,10 @@ use crate::{
         css_parser_context::CSSParserContext,
         css_parser_token::CSSParserTokenType::*,
         css_parser_token_stream::{CSSParserTokenStream, TokenStreamTokenizer},
-        production_property_parser::ValidateVariableTokensWithArgumentGrammar,
+        property_parser::ValidateVariableTokensWithArgumentGrammar,
     },
-    production_css_value as values,
-    production_style_sheet::Backend,
+    css_values as values,
+    parsed_style_sheet::Backend,
 };
 use foundation::{CSSValueID, String};
 use std::rc::Rc;
@@ -87,9 +87,9 @@ pub struct PropertyRegistrationEffect {
     pub inherits: bool,
     pub initial: Option<Rc<values::Value>>,
     pub source_order: u32,
-    pub media: Vec<Rc<crate::production_style_sheet::QuerySet>>,
-    pub layers: Vec<crate::production_style_sheet::LayerSegment>,
-    pub source_range: crate::production_style_sheet::SourceRange,
+    pub media: Vec<Rc<crate::parsed_style_sheet::QuerySet>>,
+    pub layers: Vec<crate::parsed_style_sheet::LayerSegment>,
+    pub source_range: crate::parsed_style_sheet::SourceRange,
 }
 pub fn ParseAtPropertyDescriptor<T: TokenStreamTokenizer>(
     id: D,

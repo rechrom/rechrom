@@ -5,4 +5,4 @@ pub use style_sheets::parser::*;
 
 // Parsed longhands must be accepted by StyleBuilder's Apply.
 #[cfg(test)]
-mod production_property_parser_test;
+mod property_parser_test;

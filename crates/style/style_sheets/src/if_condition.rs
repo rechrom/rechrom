@@ -11,7 +11,7 @@
 use crate::{
     media_queries::media_query_set::MediaQuerySet,
     parser::container_query_parser::ContainerCondition,
-    production_style_sheet::QuerySet,
+    parsed_style_sheet::QuerySet,
 };
 use foundation::String;
 use std::rc::Rc;

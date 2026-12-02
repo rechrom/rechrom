@@ -24,7 +24,7 @@ pub use style_model::{
 pub use style_parser::{
     container_query, css_math_expression_node, css_numeric_literal_value, css_property_value,
     css_property_value_set, css_syntax_definition, css_syntax_string_parser, css_value,
-    production_css_value,
+    css_values,
 };
 
 pub mod active_style_sheets;
@@ -39,13 +39,14 @@ pub mod if_condition;
 pub mod media_queries;
 pub mod media_query_result;
 pub mod parser;
-pub mod production_container_projection;
-pub mod production_rule_effect_projection;
-pub mod production_style_sheet;
-pub mod production_style_sheet_projection;
+pub mod container_projection;
+pub mod rule_effect_projection;
+pub mod parsed_style_sheet;
+pub mod style_sheet_projection;
 pub mod property_registration;
 pub mod property_registry;
 pub mod responsive_image;
+pub mod rule_feature_set;
 pub mod rule_set;
 pub mod seeker;
 pub mod selector_filter;
@@ -62,4 +63,4 @@ pub mod style_sheet_contents;
 pub mod user_agent_style_sheets;
 
 pub use cssom_execution_context::{DocumentCSSOMContext, DocumentCSSOMSource};
-pub use production_style_sheet_projection::{ParseUserAgentCSS, ParseUserAgentCSSWithRole};
+pub use style_sheet_projection::{ParseUserAgentCSS, ParseUserAgentCSSWithRole};

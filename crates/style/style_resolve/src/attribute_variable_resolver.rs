@@ -10,13 +10,13 @@ use crate::{
         css_parser_token_stream::CSSParserTokenStream,
         css_tokenizer::CSSTokenizer,
     },
-    production_css_value as values,
+    css_values as values,
 };
 use crate::{
     custom_properties::VariableResolutionError,
-    production_css_value::{CSSVariableData, VariableToken},
+    css_values::{CSSVariableData, VariableToken},
 };
-use crate::production_attribute_source::PersistentAttributeSource;
+use crate::attribute_source::PersistentAttributeSource;
 use foundation::{AtomicString, String, StringView};
 use layout_style::style::computed_style::ComputedStyleBuilder;
 use std::cell::Cell;

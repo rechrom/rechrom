@@ -19,7 +19,7 @@ pub(super) struct ActiveStyleUpdate {
     pub(super) resource_changed: bool,
     pub(super) viewport_only_environment_change: bool,
     pub(super) old_rule_sets: Option<Vec<Option<Rc<crate::rule_set::RuleSet>>>>,
-    pub(super) function_registry_owner: Rc<crate::production_style_sheet::ProductionFunctionRegistry>,
+    pub(super) function_registry_owner: Rc<crate::parsed_style_sheet::ScopedFunctionRuleMap>,
     pub(super) font_features_changed: bool,
     pub(super) registry_changed: bool,
     pub(super) conservative_scope_invalidation: bool,
@@ -192,7 +192,7 @@ impl DocumentStyleEngine {
                                 .cloned()
                         })
                         .collect::<Vec<_>>();
-                    crate::production_style_sheet::ProductionFunctionRegistry::FromRuleSets(
+                    crate::parsed_style_sheet::ScopedFunctionRuleMap::FromRuleSets(
                         &rule_sets,
                     )
                 });
@@ -255,7 +255,7 @@ impl DocumentStyleEngine {
                     .any(|sheets| sheets.get(i).is_some_and(|(sheet, _)| {
                         !sheet.layer_order.is_empty() || !sheet.font_faces.is_empty()
                             || !sheet.property_rules.is_empty()
-                            || sheet.ParsedBacking::<crate::production_style_sheet::ProductionStyleSheet>()
+                            || sheet.ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>()
                                 .is_none_or(|typed| !typed.functions.is_empty() || !typed.mixins.is_empty())
                     }))
             })

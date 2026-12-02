@@ -15,14 +15,14 @@
 #![allow(non_snake_case, non_camel_case_types)]
 
 use crate::css_origin_clean::OriginClean;
-use crate::production_style_sheet::QuerySet;
+use crate::parsed_style_sheet::QuerySet;
 use crate::style_rule::{LayerName, LayerNameAsString, RuleType};
 use crate::style_scope::StyleScope;
 use crate::style_sheet_contents::StyleSheetContents;
 use foundation::String;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
-use style_parser::production_css_execution_context::CSSReferrerPolicy;
+use style_parser::execution_context::CSSReferrerPolicy;
 
 // platform/loader/fetch/cross_origin_attribute_value.h:16-20.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

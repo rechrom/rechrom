@@ -994,21 +994,21 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kAlternativeWebkitLineClampShorthand,
         ]
         .into_iter()
-        .filter(|&id| crate::production_line_features::IsExposed(id))
+        .filter(|&id| crate::line_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kBlockEllipsis => vec![
             CSSPropertyID::kAlternativeLineClampShorthand,
             CSSPropertyID::kAlternativeWebkitLineClampShorthand,
         ]
         .into_iter()
-        .filter(|&id| crate::production_line_features::IsExposed(id))
+        .filter(|&id| crate::line_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kContinue => vec![
             CSSPropertyID::kAlternativeLineClampShorthand,
             CSSPropertyID::kAlternativeWebkitLineClampShorthand,
         ]
         .into_iter()
-        .filter(|&id| crate::production_line_features::IsExposed(id))
+        .filter(|&id| crate::line_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kAnimationDuration => vec![CSSPropertyID::kAnimation],
         CSSPropertyID::kAnimationTimingFunction => vec![CSSPropertyID::kAnimation],
@@ -1183,7 +1183,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerTopLeft,
         ]
         .into_iter()
-        .filter(|&id| crate::production_corner_features::IsExposed(id))
+        .filter(|&id| crate::corner_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kBorderTopRightRadius => vec![
             CSSPropertyID::kCorner,
@@ -1193,7 +1193,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerTopRight,
         ]
         .into_iter()
-        .filter(|&id| crate::production_corner_features::IsExposed(id))
+        .filter(|&id| crate::corner_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kBorderBottomRightRadius => vec![
             CSSPropertyID::kCorner,
@@ -1203,7 +1203,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerBottomRight,
         ]
         .into_iter()
-        .filter(|&id| crate::production_corner_features::IsExposed(id))
+        .filter(|&id| crate::corner_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kBorderBottomLeftRadius => vec![
             CSSPropertyID::kCorner,
@@ -1213,7 +1213,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerBottomLeft,
         ]
         .into_iter()
-        .filter(|&id| crate::production_corner_features::IsExposed(id))
+        .filter(|&id| crate::corner_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kWebkitBorderHorizontalSpacing => vec![CSSPropertyID::kBorderSpacing],
         CSSPropertyID::kWebkitBorderVerticalSpacing => vec![CSSPropertyID::kBorderSpacing],
@@ -1282,7 +1282,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerTopShape,
         ]
         .into_iter()
-        .filter(|&id| crate::production_corner_features::IsExposed(id))
+        .filter(|&id| crate::corner_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kCornerTopRightShape => vec![
             CSSPropertyID::kCorner,
@@ -1294,7 +1294,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerTopShape,
         ]
         .into_iter()
-        .filter(|&id| crate::production_corner_features::IsExposed(id))
+        .filter(|&id| crate::corner_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kCornerBottomRightShape => vec![
             CSSPropertyID::kCorner,
@@ -1306,7 +1306,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerRightShape,
         ]
         .into_iter()
-        .filter(|&id| crate::production_corner_features::IsExposed(id))
+        .filter(|&id| crate::corner_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kCornerBottomLeftShape => vec![
             CSSPropertyID::kCorner,
@@ -1318,7 +1318,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerLeftShape,
         ]
         .into_iter()
-        .filter(|&id| crate::production_corner_features::IsExposed(id))
+        .filter(|&id| crate::corner_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kBorderEndStartRadius => vec![
             CSSPropertyID::kCornerBlockEnd,
@@ -1326,7 +1326,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerEndStart,
         ]
         .into_iter()
-        .filter(|&id| crate::production_corner_features::IsExposed(id))
+        .filter(|&id| crate::corner_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kCornerEndStartShape => vec![
             CSSPropertyID::kCornerBlockEnd,
@@ -1336,7 +1336,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerInlineStartShape,
         ]
         .into_iter()
-        .filter(|&id| crate::production_corner_features::IsExposed(id))
+        .filter(|&id| crate::corner_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kBorderEndEndRadius => vec![
             CSSPropertyID::kCornerBlockEnd,
@@ -1344,7 +1344,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerEndEnd,
         ]
         .into_iter()
-        .filter(|&id| crate::production_corner_features::IsExposed(id))
+        .filter(|&id| crate::corner_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kCornerEndEndShape => vec![
             CSSPropertyID::kCornerBlockEnd,
@@ -1354,7 +1354,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerInlineEndShape,
         ]
         .into_iter()
-        .filter(|&id| crate::production_corner_features::IsExposed(id))
+        .filter(|&id| crate::corner_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kBorderStartStartRadius => vec![
             CSSPropertyID::kCornerBlockStart,
@@ -1362,7 +1362,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerStartStart,
         ]
         .into_iter()
-        .filter(|&id| crate::production_corner_features::IsExposed(id))
+        .filter(|&id| crate::corner_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kCornerStartStartShape => vec![
             CSSPropertyID::kCornerBlockStart,
@@ -1372,7 +1372,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerStartStart,
         ]
         .into_iter()
-        .filter(|&id| crate::production_corner_features::IsExposed(id))
+        .filter(|&id| crate::corner_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kBorderStartEndRadius => vec![
             CSSPropertyID::kCornerBlockStart,
@@ -1380,7 +1380,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerStartEnd,
         ]
         .into_iter()
-        .filter(|&id| crate::production_corner_features::IsExposed(id))
+        .filter(|&id| crate::corner_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kCornerStartEndShape => vec![
             CSSPropertyID::kCornerBlockStart,
@@ -1390,7 +1390,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerStartEnd,
         ]
         .into_iter()
-        .filter(|&id| crate::production_corner_features::IsExposed(id))
+        .filter(|&id| crate::corner_features::IsExposed(id))
         .collect(),
         CSSPropertyID::kFlexGrow => vec![CSSPropertyID::kFlex],
         CSSPropertyID::kFlexShrink => vec![CSSPropertyID::kFlex],

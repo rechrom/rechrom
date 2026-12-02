@@ -649,7 +649,7 @@ impl DocumentStyleEngine {
                                 .flatten()
                                 .unwrap_or_else(|| document.Root());
                             let typed = sheet
-                                .ParsedBacking::<crate::production_style_sheet::ProductionStyleSheet>()
+                                .ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>()
                                 .or_else(|| {
                                     self.typed_sheets
                                         .get(&(sheet.Identity(), sheet.Revision()))

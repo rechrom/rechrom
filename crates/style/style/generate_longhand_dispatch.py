@@ -77,7 +77,7 @@ for (typ,), body, line in functions(handwritten_mapping,
         enum_maps[typ] = (pairs, line, 'third_party/blink/renderer/core/css/css_value_id_mappings.h')
 
 arms = {name: [] for name in ['Initial', 'Inherit', 'Identifier', 'Number', 'ConvertedLength', 'ConvertedColor', 'ConvertedBorderWidth', 'ConvertedContentAlignment', 'ConvertedSelfAlignment', 'ConvertedFlexWrap']}
-# These converters are translated in production_style_builder.rs. Only admit
+# These converters are translated in style_builder.rs. Only admit
 # their source-generated setters with the corresponding concrete native type.
 native_converters = {
     'ConvertContentAlignmentData': ('&StyleContentAlignmentData', 'ConvertedContentAlignment'),
@@ -285,7 +285,7 @@ for kind, extra in [('Initial', ''), ('Inherit', ', parent: &ComputedStyle'),
     out += f'\npub fn Apply{kind}(property: CSSPropertyID, builder: &mut ComputedStyleBuilder{extra}) -> Result<(), LonghandApplicationError> {{\n'
     if kind == 'Number':
         out += 'if !value.is_finite() { return Err(LonghandApplicationError::InvalidValue(property)); }\n'
-    out += 'if !crate::production_render_delay_features::IsExposed(property) { return Err(LonghandApplicationError::Unsupported(property)); }\n'
+    out += 'if !crate::render_delay_features::IsExposed(property) { return Err(LonghandApplicationError::Unsupported(property)); }\n'
     out += 'match property {\n' + '\n'.join(arms[kind])
     out += '\n_ => return Err(LonghandApplicationError::Unsupported(property)),\n}\nOk(())\n}\n'
 # One source-generated border-style converter is shared by physical borders and
@@ -303,7 +303,7 @@ for m in re.finditer(r'PhysicalMapping<\d>\s+CSSDirectionAwareResolver::(Physica
         physical_groups[m[1]] = '[' + ', '.join('CSSPropertyID::k' + id for id in ids) + ']'
     elif shorthand:
         id = shorthand[1][0].upper() + shorthand[1][1:]
-        physical_groups[m[1]] = f'crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::k{id})'
+        physical_groups[m[1]] = f'crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::k{id})'
 out += '\n// cpp: css_direction_aware_resolver.cc:336-402; generated longhands.cc ToPhysicalInternal.\npub fn ResolvePhysical(property: CSSPropertyID, direction: WritingDirectionMode) -> CSSPropertyID {\nmatch property {\n'
 for m in re.finditer(r'const CSSProperty& (\w+)::ToPhysicalInternal\(\s*WritingDirectionMode writing_direction\) const \{\s*return CSSDirectionAwareResolver::Resolve(\w+)\(writing_direction,\s*CSSDirectionAwareResolver::(Physical\w+Mapping)\(\)\);\s*\}', source):
     if m[3] == 'PhysicalCornerShapeMapping' and m[2] in ['StartStart','StartEnd','EndStart','EndEnd']:
@@ -337,7 +337,7 @@ for m in re.finditer(r'const CSSProperty& (\w+)::ToPhysicalInternal\(\s*WritingD
     out += f'// cpp: generated longhands.cc:{line}\nCSSPropertyID::k{m[1]} => {physical_groups[m[3]]}[{index}],\n'
 out += '_ => property,\n}\n}\n'
 (HERE / 'src/properties/longhand_dispatch.rs').write_text(out)
-# These font operations are implemented by production_style_builder::ApplyFont
+# These font operations are implemented by style_builder::ApplyFont
 # against native FontDescription. Keep their ledger classification distinct from
 # the generated generic dispatch functions above; mathematical/system-font values
 # are still explicit dependencies of the value converter.

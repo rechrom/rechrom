@@ -9,7 +9,7 @@ use crate::{
         BlockGuard, CSSParserTokenStream, EnableUnicodeRanges, TokenStreamTokenizer,
     },
     css_value::CSSValuePayload,
-    production_css_value::{self as values},
+    css_values::{self as values},
 };
 use foundation::{CSSPropertyID, CSSValueID, String, StringView};
 use std::rc::Rc;
@@ -96,7 +96,7 @@ fn ConsumeFontSource<
         FontFaceResource::Local(name)
     } else if stream.Peek().GetType() == kUrlToken {
         let url = stream.ConsumeIncludingWhitespace().Value().ToString();
-        let url = crate::production_property_parser::RestrictFetchURL(url, context);
+        let url = crate::property_parser::RestrictFetchURL(url, context);
         FontFaceResource::Url(values::CSSUrlData::new(
             url.clone(),
             context.CompleteNonEmptyURL(&url),
@@ -108,7 +108,7 @@ fn ConsumeFontSource<
             return Err(DiagnosticKind::Invalid);
         }
         let url = guard.ConsumeIncludingWhitespace().Value().ToString();
-        let url = crate::production_property_parser::RestrictFetchURL(url, context);
+        let url = crate::property_parser::RestrictFetchURL(url, context);
         if !guard.AtEnd() {
             return Err(DiagnosticKind::Invalid);
         }
@@ -319,11 +319,11 @@ pub fn ParseFontFaceDescriptorWithDiagnostics(
             } else {
                 CSSPropertyID::kFontVariationSettings
             };
-            let parsed = crate::production_property_parser::ParsePropertyWithContext(
+            let parsed = crate::property_parser::ParsePropertyWithContext(
                 property, text, false, context,
             )
             .map_err(|error| match error.kind {
-                crate::production_property_parser::PropertyParseErrorKind::Unsupported => {
+                crate::property_parser::PropertyParseErrorKind::Unsupported => {
                     DiagnosticKind::Unsupported
                 }
                 _ => DiagnosticKind::Invalid,
@@ -360,14 +360,14 @@ fn ConsumeNumeric<T: TokenStreamTokenizer>(
         _ => (C::Percent, R::NonNegative),
     };
     if stream.Peek().GetType() == kFunctionToken {
-        return crate::production_property_parser::ConsumeMath(
+        return crate::property_parser::ConsumeMath(
             AtRuleDescriptorIDAsCSSPropertyID(id),
             stream,
             &[category],
             range,
         )
         .map_err(|error| match error.kind {
-            crate::production_property_parser::PropertyParseErrorKind::Unsupported => {
+            crate::property_parser::PropertyParseErrorKind::Unsupported => {
                 DiagnosticKind::Unsupported
             }
             _ => DiagnosticKind::Invalid,

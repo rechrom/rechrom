@@ -7,8 +7,8 @@ use super::DocumentStyleEngine;
 use crate::cssom_execution_context::{DocumentCSSOMContext, DocumentCSSOMSource};
 use foundation::String;
 use std::rc::Rc;
-use style_parser::production_css_execution_context::{
-    CSSReferrerPolicy, ProductionCSSDOMWrapperWorld,
+use style_parser::execution_context::{
+    CSSReferrerPolicy, DOMWrapperWorld,
 };
 
 impl DocumentStyleEngine {
@@ -20,7 +20,7 @@ impl DocumentStyleEngine {
         document: &dom::Document,
         element: usize,
         policy: CSSReferrerPolicy,
-        world: Option<Rc<ProductionCSSDOMWrapperWorld>>,
+        world: Option<Rc<DOMWrapperWorld>>,
     ) -> DocumentCSSOMContext {
         self.cssom_document
             .CSSOMContextForElement(document, element, policy, world)
@@ -64,12 +64,12 @@ impl DocumentStyleEngine {
             foundation::referrer_policy::ReferrerPolicy::default(),
             None,
         );
-        let parsed = Rc::new(crate::production_style_sheet::ParseStyleSheetWithContext(
+        let parsed = Rc::new(crate::parsed_style_sheet::ParseStyleSheetWithContext(
             &String::from_utf16(text),
             context.ParserContext().clone(),
             false,
         ));
-        let mut sheet = crate::production_style_sheet_projection::ProjectStyleSheet(&parsed);
+        let mut sheet = crate::style_sheet_projection::ProjectStyleSheet(&parsed);
         sheet.AttachParsedBacking(&parsed.source.Utf8(), parsed.clone());
         let media = node
             .FindAttribute("media")

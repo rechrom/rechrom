@@ -90,7 +90,7 @@ impl DocumentStyleEngine {
         value: Rc<Value>,
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
     ) -> Result<Option<Rc<Value>>, crate::serialization_style_query::SerializationValueError> {
-        use crate::resolver::production_style_cascade::{
+        use crate::resolver::document_cascade::{
             ComputeSerializationValue, StyleCascadeInputs,
         };
         use crate::serialization_style_query::SerializationValueError;
@@ -141,7 +141,7 @@ impl DocumentStyleEngine {
         let attributes = AttributeResolver::new(&attribute_source, &attribute_state, false);
         let images = crate::resolver::element_style_resources::ElementStyleResources::new(document, index);
         let containers =
-            crate::production_container_runtime::ProductionContainerRuntime {
+            crate::container_query_evaluator::ContainerQueryEvaluator {
                 document,
                 media: &media,
                 states: &self.container_states,
@@ -161,7 +161,7 @@ impl DocumentStyleEngine {
                     .cloned()
             })
             .collect::<Vec<_>>();
-        let functions = crate::production_style_sheet::ProductionFunctionRegistry::FromRuleSets(
+        let functions = crate::parsed_style_sheet::ScopedFunctionRuleMap::FromRuleSets(
             &function_rules,
         );
         ComputeSerializationValue(StyleCascadeInputs {
@@ -208,13 +208,13 @@ impl DocumentStyleEngine {
             .as_ref()
             .map_or_else(
                 || {
-                    crate::production_style_sheet_projection::ResolveInlineStyle(
+                    crate::style_sheet_projection::ResolveInlineStyle(
                         &inline,
                         DocumentParserMode(document),
                     )
                 },
                 |context| {
-                    crate::production_style_sheet_projection::ResolveInlineStyleWithContext(
+                    crate::style_sheet_projection::ResolveInlineStyleWithContext(
                         &inline, context,
                     )
                 },

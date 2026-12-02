@@ -1,0 +1,3740 @@
+// Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
+//! ParsedStyleSheet: CSSParserImpl's style/media/layer/font/keyframe consumers
+//! assembled with their source ranges (inspector_style_sheet.cc ParsedStyleSheet).
+//! Source ranges come from the parser's SourceObserver calls, never a brace walker.
+#![allow(non_snake_case, unused_variables)]
+use crate::{
+    active_style_sheets::ActiveStyleSheet, cascade_layer_map::CascadeLayerMap,
+    cascade_layered::CascadeLayered, invalidation::selector_pre_match::SelectorPreMatch,
+    style_rule_keyframe::KeyframeOffset,
+};
+use crate::{
+    css_property_value::CSSPropertyValue,
+    css_property_value_set::*,
+    css_selector::{CSSSelector, CSSSelectorComplex, MatchType, PseudoType},
+    css_selector_list::CSSSelectorList,
+    css_value::CSSValuePayload,
+    media_queries::{
+        media_query_evaluator::MediaQueryEvaluator,
+        media_query_set::MediaQuerySet as ConcreteQuerySet,
+        media_values_cached::{MediaValuesCached, MediaValuesCachedData},
+    },
+    parser::{
+        allowed_rules::AllowedRules,
+        css_at_rule_id::{AtRuleRuntimeFeatures, CSSAtRuleID},
+        css_nesting_type::CSSNestingType,
+        css_parser_context::*,
+        css_parser_impl::*,
+        css_parser_mode::*,
+        css_parser_token::CSSParserTokenType::*,
+        css_parser_token_stream::{BlockGuard, CSSParserTokenStream, TokenStreamTokenizer},
+        css_selector_parser::{CSSSelectorParser, SelectorParserContext, SelectorParserOptions},
+        media_query_parser::{MediaQueryFeatureFlags, MediaQueryParser},
+    },
+    css_values::{
+        self as values, CSSVariableData, PropertyValue,
+    },
+    rule_set::*,
+    style_rule::*,
+    style_sheet_contents::*,
+};
+use crate::media_query_result::{MediaQueryResultFlags, MediaQuerySetResult};
+use foundation::{
+    AtomicString, CSSPropertyID, CSSValueID, Member, String, StringView, TrustedIdentityHashMap,
+};
+use layout_style::style::computed_style_constants::PseudoId;
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet, HashMap},
+    rc::Rc,
+};
+use crate::style_rule_import::CSSUrlRequestModifiers;
+pub type ContainerSet = crate::parser::container_query_parser::ContainerSet;
+pub type ContainerCondition = crate::parser::container_query_parser::ContainerCondition;
+pub type QuerySet = ConcreteQuerySet<crate::css_numeric_literal_value::CSSNumericLiteralValue>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unavailable {}
+pub type SourceURL = values::KURL;
+pub use style_parser::css_parser_context::Feature;
+pub struct Backend;
+
+/// Rechrom glue: Blink's MediaQueryEvaluator (media_query_evaluator.h) holds
+/// its MediaValues; the translated MediaQueryEvaluator<'a> borrows them, so this
+/// owns the MediaValuesCached RuleSet building evaluates against. Keeping
+/// the cached values here makes the RuleSet API independent of evaluator
+/// lifetimes while still running Blink's translated media evaluator.
+#[derive(Clone)]
+pub struct CachedMediaQueryEvaluator {
+    values: MediaValuesCached,
+    media_type_override: Option<String>,
+}
+impl CachedMediaQueryEvaluator {
+    pub fn FromCachedData(data: &MediaValuesCachedData) -> Self {
+        Self {
+            values: MediaValuesCached::new(data),
+            media_type_override: None,
+        }
+    }
+    /// CSSDefaultStyleSheets builds supplemental UA RuleSets with a dedicated
+    /// media-type evaluator (for example `ua-forced-colors`) while retaining
+    /// the same parsed stylesheet owner.
+    pub fn ForMediaType(media_type: &str, data: &MediaValuesCachedData) -> Self {
+        Self {
+            values: MediaValuesCached::new(data),
+            media_type_override: Some(String::from(media_type)),
+        }
+    }
+    pub fn Screen(viewport_width: f64, viewport_height: f64) -> Self {
+        let mut data = MediaValuesCachedData::default();
+        data.media_type = String::from("screen");
+        data.viewport_width = viewport_width;
+        data.viewport_height = viewport_height;
+        data.small_viewport_width = viewport_width;
+        data.small_viewport_height = viewport_height;
+        data.large_viewport_width = viewport_width;
+        data.large_viewport_height = viewport_height;
+        data.dynamic_viewport_width = viewport_width;
+        data.dynamic_viewport_height = viewport_height;
+        data.device_width = viewport_width as i32;
+        data.device_height = viewport_height as i32;
+        Self::FromCachedData(&data)
+    }
+    fn evaluator(&self) -> MediaQueryEvaluator<'_> {
+        self.media_type_override.as_ref().map_or_else(
+            || MediaQueryEvaluator::new(&self.values),
+            |media_type| MediaQueryEvaluator::ForMediaType(media_type.clone(), &self.values),
+        )
+    }
+    pub fn EvalSet(&self, queries: &QuerySet) -> bool {
+        self.evaluator().Eval(queries)
+    }
+    // cpp: rule_set.cc:1294-1304 MatchMediaForAddRules evaluates with the
+    // RuleSet's MediaQueryResultFlags.
+    pub fn EvalMedia(&self, queries: &QuerySet, flags: &mut MediaQueryResultFlags) -> bool {
+        self.evaluator().EvalSet(queries, Some(flags), None)
+    }
+    // cpp: media_query_evaluator.cc DidResultsChange, as
+    // RuleSet::DidMediaQueryResultsChange calls it (rule_set.cc:1864-1888).
+    pub fn DidResultsChange(&self, results: &[MediaQuerySetResult]) -> bool {
+        self.evaluator().DidResultsChange(
+            results
+                .iter()
+                .map(|result| (result.MediaQueries(), result.Result())),
+        )
+    }
+}
+impl Default for CachedMediaQueryEvaluator {
+    fn default() -> Self {
+        Self::Screen(0.0, 0.0)
+    }
+}
+
+fn unavailable<T>(operation: &'static str) -> T {
+    panic!("production stylesheet collaborator is unavailable: {operation}")
+}
+thread_local! {
+    static MEDIA_EDGES:RefCell<Vec<Rc<QuerySet>>>=const{RefCell::new(Vec::new())};
+    static VALUE_DIAGNOSTICS: RefCell<Vec<Diagnostic>> = const { RefCell::new(Vec::new()) };
+}
+pub fn ValueDiagnostic(
+    kind: DiagnosticKind,
+    offset: u32,
+    operation: &'static str,
+    source_line: u32,
+) {
+    VALUE_DIAGNOSTICS.with(|diagnostics| {
+        diagnostics.borrow_mut().push(Diagnostic {
+            kind,
+            offset,
+            operation,
+            source_line,
+        })
+    });
+}
+struct MediaEdges(Vec<Rc<QuerySet>>, Vec<Diagnostic>);
+impl MediaEdges {
+    fn new() -> Self {
+        Self(
+            MEDIA_EDGES.with(|values| std::mem::take(&mut *values.borrow_mut())),
+            VALUE_DIAGNOSTICS.with(|values| std::mem::take(&mut *values.borrow_mut())),
+        )
+    }
+}
+impl Drop for MediaEdges {
+    fn drop(&mut self) {
+        MEDIA_EDGES.with(|values| *values.borrow_mut() = std::mem::take(&mut self.0));
+        VALUE_DIAGNOSTICS.with(|values| *values.borrow_mut() = std::mem::take(&mut self.1));
+    }
+}
+// Source consumer adapter: CSSParserTokenStream already owns component-block
+// skipping and declaration boundaries. Reuses the exact original source range
+// when entering the existing production property grammar; no CSS serialization.
+fn ConsumeOriginalComponentValue<T: TokenStreamTokenizer>(
+    stream: &mut CSSParserTokenStream<'_, T>,
+) -> String {
+    // CSSParserImpl::ParseValue creates a fresh stream and enters the
+    // property backend without peeking first. The source-range adapter needs
+    // the same initialized look-ahead state that Chromium's property parser
+    // establishes before reading the component value.
+    stream.EnsureLookAhead();
+    let start = stream.LookAheadOffset();
+    stream.SkipUntilPeekedTypeIs(&[]);
+    let end = stream.LookAheadOffset();
+    stream.StringRangeAt(start, end - start).ToString()
+}
+
+// css_variable_parser.cc:687-734. The token stream owns component-block
+// traversal, so a comma boundary here only observes top-level commas. This
+// keeps the parser's original text and token boundaries instead of serializing
+// the consumed tokens back to CSS.
+fn ConsumeOriginalVariableValue<T: TokenStreamTokenizer>(
+    stream: &mut CSSParserTokenStream<'_, T>,
+    comma_ends_declaration: bool,
+) -> String {
+    stream.ConsumeWhitespace();
+    let start = stream.LookAheadOffset();
+    if comma_ends_declaration {
+        stream.SkipUntilPeekedTypeIs(&[kCommaToken]);
+    } else {
+        stream.SkipUntilPeekedTypeIs(&[]);
+    }
+    let end = stream.LookAheadOffset();
+    stream.StringRangeAt(start, end - start).ToString()
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DiagnosticKind {
+    Invalid,
+    Unsupported,
+}
+#[derive(Clone, Debug)]
+pub struct Diagnostic {
+    pub kind: DiagnosticKind,
+    pub offset: u32,
+    pub operation: &'static str,
+    pub source_line: u32,
+}
+#[derive(Clone, Debug)]
+pub struct SourceRange {
+    pub header_start: u32,
+    pub header_end: u32,
+    pub body_start: u32,
+    pub body_end: u32,
+    pub rule_type: RuleType,
+    pub declaration_end: u32,
+    pub font_feature_type: Option<crate::style_rule_font_feature_values::FontFeatureType>,
+}
+struct SourceFrame {
+    range: SourceRange,
+    body: bool,
+    properties: Vec<(u32, u32)>,
+    children: Vec<SourceRange>,
+}
+#[derive(Default)]
+pub struct SourceObserver {
+    stack: Vec<SourceFrame>,
+    source: String,
+    ranges: Vec<SourceRange>,
+    pub diagnostics: Vec<Diagnostic>,
+    selector_ranges: Vec<std::ops::Range<u32>>,
+}
+impl SourceObserver {
+    // cpp: CSSParserObserver::ObserveSelector(start, end).
+    pub fn ObserveSelector(&mut self, start: u32, end: u32) {
+        self.selector_ranges.push(start..end);
+    }
+}
+impl SourceObserver {
+    pub fn ObserveErroneousAtRule(&mut self, offset: u32, id: CSSAtRuleID) {
+        self.diagnostics.push(Diagnostic {
+            kind: if matches!(
+                id,
+                CSSAtRuleID::kCSSAtRuleMedia
+                    | CSSAtRuleID::kCSSAtRuleLayer
+                    | CSSAtRuleID::kCSSAtRuleFontFace
+                    | CSSAtRuleID::kCSSAtRuleFontFeatureValues
+                    | CSSAtRuleID::kCSSAtRuleStylistic
+                    | CSSAtRuleID::kCSSAtRuleStyleset
+                    | CSSAtRuleID::kCSSAtRuleCharacterVariant
+                    | CSSAtRuleID::kCSSAtRuleSwash
+                    | CSSAtRuleID::kCSSAtRuleOrnaments
+                    | CSSAtRuleID::kCSSAtRuleAnnotation
+                    | CSSAtRuleID::kCSSAtRuleKeyframes
+                    | CSSAtRuleID::kCSSAtRuleWebkitKeyframes
+                    | CSSAtRuleID::kCSSAtRuleContainer
+                    | CSSAtRuleID::kCSSAtRuleProperty
+                    | CSSAtRuleID::kCSSAtRuleScope
+                    | CSSAtRuleID::kCSSAtRuleStartingStyle
+                    | CSSAtRuleID::kCSSAtRuleSupports
+                    | CSSAtRuleID::kCSSAtRuleImport
+                    | CSSAtRuleID::kCSSAtRuleNamespace
+            ) {
+                DiagnosticKind::Invalid
+            } else {
+                DiagnosticKind::Unsupported
+            },
+            offset,
+            operation: "CSSParserImpl::ConsumeAtRuleContents",
+            source_line: 1244,
+        });
+    }
+}
+impl SourceObserver {
+    pub fn ObserveComment(&mut self, _: u32, _: u32) {}
+    pub fn StartRuleHeader(&mut self, rule_type: RuleType, offset: u32) {
+        if self.stack.last().is_some_and(|frame| !frame.body) {
+            self.stack.pop();
+        }
+        self.stack.push(SourceFrame {
+            range: SourceRange {
+                header_start: offset,
+                header_end: offset,
+                body_start: offset,
+                body_end: offset,
+                rule_type,
+                declaration_end: offset,
+                font_feature_type: None,
+            },
+            body: false,
+            properties: Vec::new(),
+            children: Vec::new(),
+        });
+    }
+    pub fn EndRuleHeader(&mut self, offset: u32) {
+        if let Some(frame) = self.stack.last_mut() {
+            frame.range.header_end = offset;
+        }
+    }
+    pub fn StartRuleBody(&mut self, offset: u32) {
+        // inspector_css_parser_observer.cc:82-103. An identifier initially
+        // observed as an invalid declaration can instead become a nested rule.
+        if self.stack.len() >= 2 {
+            let index = self.stack.len() - 2;
+            let child_start = self.stack[index + 1].range.header_start;
+            if self.stack[index]
+                .properties
+                .last()
+                .is_some_and(|p| p.0 == child_start)
+            {
+                self.stack[index].properties.pop();
+            }
+        }
+        if let Some(frame) = self.stack.last_mut() {
+            frame.range.body_start = offset;
+            frame.body = true;
+        }
+    }
+    pub fn EndRuleBody(&mut self, offset: u32) {
+        while self.stack.last().is_some_and(|frame| !frame.body) {
+            self.stack.pop();
+        }
+        let Some(mut frame) = self.stack.pop() else {
+            return;
+        };
+        frame.range.body_end = offset;
+        frame.range.declaration_end =
+            if frame.range.rule_type == RuleType::kStyle && !frame.children.is_empty() {
+                frame
+                    .properties
+                    .last()
+                    .map_or(frame.range.body_start, |p| p.1)
+            } else {
+                offset
+            };
+        if let Some(parent) = self.stack.last_mut() {
+            parent.children.push(frame.range.clone());
+        }
+        self.ranges.push(frame.range);
+    }
+    pub fn ObserveErroneousAtRuleWithProperties(
+        &mut self,
+        offset: u32,
+        id: CSSAtRuleID,
+        _: &[CSSPropertyID],
+    ) {
+        self.ObserveErroneousAtRule(offset, id);
+    }
+    pub fn ObserveNestedDeclarations(&mut self, index: usize) {
+        // inspector_css_parser_observer.cc:371-447. No source tokenization:
+        // transfer declaration observations after the preceding child rule.
+        while self.stack.last().is_some_and(|frame| !frame.body) {
+            self.stack.pop();
+        }
+        let Some(frame) = self.stack.last_mut() else {
+            return;
+        };
+        let preceding = index.checked_sub(1).and_then(|i| frame.children.get(i));
+        let split = frame
+            .properties
+            .iter()
+            .rposition(|p| preceding.is_some_and(|rule| p.0 <= rule.body_end))
+            .map_or(0, |i| i + 1);
+        let properties = frame.properties.split_off(split);
+        let start = properties.first().map_or_else(
+            || preceding.map_or(frame.range.body_start, |range| range.body_end + 1),
+            |p| p.0,
+        );
+        let end = properties.last().map_or(start, |p| p.1);
+        let range = SourceRange {
+            header_start: start,
+            header_end: start,
+            body_start: start,
+            body_end: end,
+            declaration_end: end,
+            rule_type: RuleType::kNestedDeclarations,
+            font_feature_type: None,
+        };
+        frame
+            .children
+            .insert(index.min(frame.children.len()), range.clone());
+        self.ranges.push(range);
+    }
+    pub fn ObserveProperty(&mut self, start: u32, end: u32, _: bool, parsed: bool) {
+        let end = end
+            + u32::from(
+                StringView::from(&self.source).Span16().get(end as usize) == Some(&(b';' as u16)),
+            );
+        if let Some(frame) = self.stack.last_mut() {
+            frame.properties.push((start, end));
+            if !parsed
+                && matches!(
+                    frame.range.rule_type,
+                    RuleType::kFontFace | RuleType::kKeyframe
+                )
+            {
+                self.diagnostics.push(Diagnostic {
+                    kind: DiagnosticKind::Invalid,
+                    offset: start,
+                    operation: "CSSParserImpl::ConsumeDeclaration",
+                    source_line: 3425,
+                });
+            }
+        }
+    }
+    pub fn ObserveFontFeatureType(
+        &mut self,
+        feature: crate::style_rule_font_feature_values::FontFeatureType,
+    ) {
+        if let Some(frame) = self.stack.last_mut() {
+            debug_assert_eq!(frame.range.rule_type, RuleType::kFontFeature);
+            frame.range.font_feature_type = Some(feature);
+        }
+    }
+}
+/// The parsed sheet with its observer source ranges, as inspector_style_sheet.cc
+/// ParsedStyleSheet keeps CSSRuleSourceData beside StyleSheetContents.
+/// Returned rules own the real translated selector and value allocations.
+/// Source indices are UTF-16 offsets, including comments and escapes verbatim.
+pub struct ParsedStyleSheet {
+    pub contents: Rc<StyleSheetContents>,
+    pub source: String,
+    pub rules: Vec<ParsedStyleRule>,
+    pub layer_statements: Vec<LayerStatement>,
+    pub font_faces: Vec<ParsedFontFaceRule>,
+    pub imports: Vec<ParsedImportRule>,
+    pub namespaces: Vec<Rc<crate::style_rule_namespace::StyleRuleNamespace>>,
+    pub import_loads: Vec<ImportLoad>,
+    pub nested_declarations: Vec<ParsedNestedDeclarationsRule>,
+    pub supports: Vec<ParsedSupportsRule>,
+    pub scopes: Vec<ParsedScopeRule>,
+    pub property_registration_effects:
+        Vec<crate::property_registration::PropertyRegistrationEffect>,
+    pub keyframes: Vec<ParsedKeyframesRule>,
+    pub functions: Vec<ParsedFunctionRule>,
+    pub mixins: Vec<ParsedMixinRule>,
+    pub selector_ranges: Vec<std::ops::Range<u32>>,
+    pub diagnostics: Vec<Diagnostic>,
+    projected_rule_declarations: Vec<ProjectedRuleDeclaration>,
+    projected_rule_indices: HashMap<usize, usize>,
+}
+
+struct ProjectedRuleDeclaration {
+    retained: Rc<CSSPropertyValueSetRuleHandle>,
+    properties: Rc<Vec<PropertyValue>>,
+    source_range: SourceRange,
+}
+
+/// Result of looking up the declaration vector for one projected CSSOM rule.
+/// Unsupported declarations remain diagnostics on the typed sheet while the
+/// declarations accepted in the same rule continue through the computed style cascade.
+#[derive(Clone)]
+pub enum ProjectedRuleDeclarations {
+    Typed(Rc<Vec<PropertyValue>>),
+}
+
+pub enum ParsedProjectionRule<'a> {
+    Style(&'a ParsedStyleRule),
+    NestedDeclarations(&'a ParsedNestedDeclarationsRule),
+}
+
+impl ParsedProjectionRule<'_> {
+    pub fn Identity(&self) -> usize {
+        match self {
+            Self::Style(rule) => Rc::as_ptr(&rule.rule) as usize,
+            Self::NestedDeclarations(rule) => Rc::as_ptr(rule.rule.InnerStyleRule()) as usize,
+        }
+    }
+
+    pub fn SourceOrder(&self) -> u32 {
+        match self {
+            Self::Style(rule) => rule.source_order,
+            Self::NestedDeclarations(rule) => rule.source_order,
+        }
+    }
+
+    fn SourceRange(&self) -> &SourceRange {
+        match self {
+            Self::Style(rule) => &rule.source_range,
+            Self::NestedDeclarations(rule) => &rule.source_range,
+        }
+    }
+
+    fn Properties(&self) -> Rc<CSSPropertyValueSetRuleHandle> {
+        match self {
+            Self::Style(rule) => rule.rule.Properties(),
+            Self::NestedDeclarations(rule) => rule.rule.Properties(),
+        }
+    }
+}
+
+impl ParsedStyleSheet {
+    /// Builds the translated RuleSet directly from the retained typed sheet.
+    /// Callers do not need to walk projected CSSOM rules or reconstruct media,
+    /// layer, container, or scope context.
+    pub fn BuildRuleSet(&self, medium: &CachedMediaQueryEvaluator) -> RuleSet {
+        let mixins = self.contents.ExtractMixins(medium);
+        self.contents.CreateUnconnectedRuleSet(medium, &mixins)
+    }
+
+    /// Returns the sheet-owned cached RuleSet, rebuilding it when media or
+    /// mixin dependencies have changed.
+    pub fn EnsureRuleSet(&self, medium: &CachedMediaQueryEvaluator) -> RuleSetHandle {
+        let mixins = self.contents.ExtractMixins(medium);
+        self.contents.EnsureRuleSet(medium, &mixins)
+    }
+
+    /// Returns the stylesheet-owned mixin selected by Chromium's cached
+    /// `StyleSheetContents::ExtractMixins` traversal for the current medium.
+    /// The returned handle retains the parser-created StyleRuleBase allocation.
+    pub fn MixinForName(
+        &self,
+        medium: &CachedMediaQueryEvaluator,
+        name: &AtomicString,
+    ) -> Option<Rc<StyleRuleBase>> {
+        self.contents
+            .ExtractMixins(medium)
+            .mixins
+            .get(name)
+            .cloned()
+    }
+
+    /// Creates the document-level function registry for this sheet. The
+    /// multi-sheet constructor below is the same owner boundary used when a
+    /// Document has more than one active author sheet.
+    pub fn FunctionRegistry(
+        &self,
+        medium: &CachedMediaQueryEvaluator,
+    ) -> ScopedFunctionRuleMap {
+        ScopedFunctionRuleMap::FromStyleSheets(&[self], medium)
+    }
+
+    /// Returns the retained typed declarations at the same `rule_index` used
+    /// by `ProjectStyleSheet`. Repeated successful lookups return the same
+    /// `Rc<Vec<_>>`; values are cloned from the parser's typed property store
+    /// once, without serializing or parsing CSS again.
+    ///
+    /// The values retain the parser mode used to create this sheet. In
+    /// particular, this helper does not reinterpret author declarations as UA
+    /// declarations; callers needing UA semantics must parse the sheet with
+    /// `CSSParserMode::kUASheetMode` at the original parse boundary.
+    pub fn TypedDeclarationsForProjectedRule(
+        &self,
+        rule_index: usize,
+    ) -> Option<Rc<Vec<PropertyValue>>> {
+        match self.ProjectedRuleDeclarationsAt(rule_index)? {
+            ProjectedRuleDeclarations::Typed(properties) => Some(properties),
+        }
+    }
+
+    /// Returns the parser-owned declaration set for the projected rule.
+    ///
+    /// This is the ownership form consumed by MatchResult and StyleCascade in
+    /// Chromium.  Keep the flattened vector accessor above while the final
+    /// property application adapter is being removed, but do not make the
+    /// production cascade reconstruct declaration ownership from that vector.
+    pub fn RetainedDeclarationsForProjectedRule(
+        &self,
+        rule_index: usize,
+    ) -> Option<Rc<CSSPropertyValueSetRuleHandle>> {
+        let entry = self.projected_rule_declarations.get(rule_index)?;
+        Some(entry.retained.clone())
+    }
+
+    /// Distinguishes an out-of-range index from a retained typed rule.
+    pub fn ProjectedRuleDeclarationsAt(
+        &self,
+        rule_index: usize,
+    ) -> Option<ProjectedRuleDeclarations> {
+        let entry = self.projected_rule_declarations.get(rule_index)?;
+        Some(ProjectedRuleDeclarations::Typed(entry.properties.clone()))
+    }
+
+    /// Maps translated RuleSet ownership back to the CSSOM projection without
+    /// serializing or reparsing selector text. Ordinary StyleRule ingestion
+    /// retains this exact `Rc`, including the inner StyleRule owned by nested
+    /// declarations. Mixin clones are routed separately through their bindings.
+    pub fn ProjectedRuleIndexForRetainedStyleRule(
+        &self,
+        retained: &Rc<StyleRule>,
+    ) -> Option<usize> {
+        self.projected_rule_indices
+            .get(&(Rc::as_ptr(retained) as usize))
+            .copied()
+    }
+
+    pub fn ProjectionRulesInSourceOrder(&self) -> Vec<ParsedProjectionRule<'_>> {
+        let mut rules = self
+            .rules
+            .iter()
+            .map(ParsedProjectionRule::Style)
+            .chain(
+                self.nested_declarations
+                    .iter()
+                    .map(ParsedProjectionRule::NestedDeclarations),
+            )
+            .collect::<Vec<_>>();
+        rules.sort_by_key(ParsedProjectionRule::SourceOrder);
+        rules
+    }
+
+    fn BuildProjectedRuleDeclarations(&mut self) {
+        let projected = self
+            .ProjectionRulesInSourceOrder()
+            .into_iter()
+            .enumerate()
+            .map(|(index, rule)| {
+                let properties = rule.Properties();
+                let identity = Some(rule.Identity());
+                (
+                    identity,
+                    index,
+                    ProjectedRuleDeclaration {
+                        retained: properties.clone(),
+                        properties: Rc::new(match properties.as_ref() {
+                            CSSPropertyValueSetRuleHandle::Immutable(set) => {
+                                set.Properties().to_vec()
+                            }
+                            CSSPropertyValueSetRuleHandle::Mutable(set) => {
+                                set.borrow().Properties().to_vec()
+                            }
+                        }),
+                        source_range: rule.SourceRange().clone(),
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        self.projected_rule_indices = projected
+            .iter()
+            .filter_map(|(identity, index, _)| identity.map(|identity| (identity, *index)))
+            .collect();
+        self.projected_rule_declarations = projected
+            .into_iter()
+            .map(|(_, _, declaration)| declaration)
+            .collect();
+    }
+}
+pub struct ParsedStyleRule {
+    pub rule: Rc<StyleRule>,
+    pub selector_source: String,
+    pub declaration_source: String,
+    pub scope_conditions: Vec<Rc<crate::style_scope::StyleScope>>,
+    pub container_conditions: Vec<Rc<ContainerSet>>,
+    pub media: Vec<Rc<QuerySet>>,
+    pub layers: Vec<LayerSegment>,
+    pub source_order: u32,
+    pub source_range: SourceRange,
+    pub parent_rule_for_nesting: Option<Rc<StyleRule>>,
+}
+pub type StyleRuleFunctionRef = TypedRuleRef<FunctionRuleKind>;
+
+/// Parser/source projection for one retained @function definition. Runtime
+/// lookup uses ScopedFunctionRuleMap, which applies media and layer order
+/// through the translated RuleSet owner.
+pub struct ParsedFunctionRule {
+    pub rule: Rc<StyleRuleBase>,
+    pub media: Vec<Rc<QuerySet>>,
+    pub layers: Vec<LayerSegment>,
+    pub source_order: u32,
+    pub source_range: SourceRange,
+}
+
+/// Parser/source projection for one retained @mixin definition. Active lookup
+/// remains owned by StyleSheetContents::ExtractMixins, including its media
+/// dependency cache.
+pub struct ParsedMixinRule {
+    pub rule: Rc<StyleRuleBase>,
+    pub media: Vec<Rc<QuerySet>>,
+    pub source_order: u32,
+    pub source_range: SourceRange,
+}
+
+/// Document-level @function owner corresponding to ScopedStyleResolver's
+/// FunctionRuleMap. Values retain the parser-created base rule through
+/// TypedRuleRef; no function declaration is copied or reparsed.
+pub struct ScopedFunctionRuleMap {
+    functions: HashMap<AtomicString, CascadeLayered<StyleRuleFunctionRef>>,
+}
+
+impl ScopedFunctionRuleMap {
+    // resolver/style_resolver_utils.h:37-57 and scoped_style_resolver.cc:137-154.
+    pub fn FromStyleSheets(
+        sheets: &[&ParsedStyleSheet],
+        medium: &CachedMediaQueryEvaluator,
+    ) -> Self {
+        let rule_sets = sheets
+            .iter()
+            .map(|sheet| Rc::new(sheet.BuildRuleSet(medium)))
+            .collect::<Vec<_>>();
+        Self::FromRuleSets(&rule_sets)
+    }
+
+    // ScopedStyleResolver::AppendActiveStyleSheets collects FunctionRules from
+    // the already compiled active RuleSets. Ordinary recalc must not compile
+    // every sheet again just to consult its document-level name map.
+    pub fn FromRuleSets(rule_sets: &[Rc<RuleSet>]) -> Self {
+        let active = rule_sets
+            .iter()
+            .map(|rules| ActiveStyleSheet::new(Rc::new(()), Some(rules.clone())))
+            .collect::<Vec<_>>();
+        let layers = CascadeLayerMap::new(&active);
+        let mut functions: HashMap<AtomicString, CascadeLayered<StyleRuleFunctionRef>> =
+            HashMap::new();
+        for rules in rule_sets {
+            for rule in rules.FunctionRules() {
+                let name = rule.value.Name().clone();
+                let replace = functions.get(&name).is_none_or(|old| {
+                    let order = if old.layer == rule.layer {
+                        std::cmp::Ordering::Equal
+                    } else {
+                        layers.CompareLayerOrder(old.layer.as_ref(), rule.layer.as_ref())
+                    };
+                    order != std::cmp::Ordering::Greater
+                });
+                if replace {
+                    functions.insert(name, rule.clone());
+                }
+            }
+        }
+        Self { functions }
+    }
+
+    pub fn FunctionForName(&self, name: &AtomicString) -> Option<StyleRuleFunctionRef> {
+        self.functions.get(name).map(|rule| rule.value.clone())
+    }
+
+    pub fn len(&self) -> usize {
+        self.functions.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.functions.is_empty()
+    }
+}
+pub use crate::style_rule_import::StyleRuleImport;
+pub struct ParsedImportRule {
+    pub rule: Rc<StyleRuleImport>,
+    pub source_range: SourceRange,
+    pub source_order: u32,
+}
+/// The caller can resolve/fetch this request through its document loader.
+/// Parsing does not perform network I/O or mark a resource as loaded.
+pub struct ImportLoad {
+    pub rule: Rc<StyleRuleImport>,
+    pub source_order: u32,
+    pub source_range: SourceRange,
+}
+pub struct ParsedNestedDeclarationsRule {
+    pub rule: Rc<crate::style_rule_nested_declarations::StyleRuleNestedDeclarations>,
+    pub declaration_source: String,
+    pub scope_conditions: Vec<Rc<crate::style_scope::StyleScope>>,
+    pub container_conditions: Vec<Rc<ContainerSet>>,
+    pub media: Vec<Rc<QuerySet>>,
+    pub layers: Vec<LayerSegment>,
+    pub source_order: u32,
+    pub source_range: SourceRange,
+}
+pub struct ParsedScopeRule {
+    pub prelude_source: String,
+    pub scope: Rc<crate::style_scope::StyleScope>,
+    pub source_range: SourceRange,
+    pub source_order: u32,
+}
+pub struct ParsedSupportsRule {
+    pub rule: Rc<StyleRuleBase>,
+    pub source_range: SourceRange,
+    pub source_order: u32,
+}
+pub use crate::style_rule_keyframe::StyleRuleKeyframe;
+// Parser-only collaborator for css_keyframes_rule.h:42-81. The CSSOM adapter
+// can project these Rc keyframe/property owners without any reparsing.
+pub struct ConcreteKeyframes {
+    pub name: AtomicString,
+    pub vendor_prefixed: bool,
+    pub keys: Vec<Rc<StyleRuleKeyframe>>,
+}
+pub struct ParsedFontFaceRule {
+    pub rule: StyleRuleFontFace,
+    pub declaration_source: String,
+    pub media: Vec<Rc<QuerySet>>,
+    pub layers: Vec<LayerSegment>,
+    pub source_order: u32,
+    pub source_range: SourceRange,
+}
+pub struct ParsedKeyframeRule {
+    pub rule: Rc<StyleRuleKeyframe>,
+    pub key_source: String,
+    pub declaration_source: String,
+    pub source_range: SourceRange,
+}
+pub struct ParsedKeyframesRule {
+    pub rule: Rc<ConcreteKeyframes>,
+    pub keyframes: Vec<ParsedKeyframeRule>,
+    pub media: Vec<Rc<QuerySet>>,
+    pub layers: Vec<LayerSegment>,
+    pub source_order: u32,
+    pub source_range: SourceRange,
+}
+fn SourceSlice(source: &String, start: u32, end: u32) -> String {
+    StringView::from(source)
+        .Substring(start, end.saturating_sub(start))
+        .ToString()
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LayerSegment {
+    Named(Vec<AtomicString>),
+    Anonymous(u32),
+}
+pub struct LayerStatement {
+    pub names: Vec<LayerName>,
+    pub parent_layers: Vec<LayerSegment>,
+    pub source_order: u32,
+}
+// Document parser runtime admission, borrowed only during synchronous parsing.
+thread_local! {
+    static SELECTOR_RUNTIME:std::cell::Cell<*const crate::parser::css_selector_parser::SelectorRuntimeFeatures>=const {std::cell::Cell::new(std::ptr::null())};
+}
+pub fn ParseStyleSheetWithSelectorRuntime(
+    text: &String,
+    mode: CSSParserMode,
+    runtime: &crate::parser::css_selector_parser::SelectorRuntimeFeatures,
+) -> ParsedStyleSheet {
+    struct Restore(*const crate::parser::css_selector_parser::SelectorRuntimeFeatures);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SELECTOR_RUNTIME.with(|value| value.set(self.0));
+        }
+    }
+    let previous = SELECTOR_RUNTIME.with(|value| value.replace(runtime));
+    let _restore = Restore(previous);
+    ParseStyleSheet(text, mode)
+}
+
+pub fn ParseStyleSheet(text: &String, mode: CSSParserMode) -> ParsedStyleSheet {
+    ParseStyleSheetWithURL(text, mode, SourceURL::Null)
+}
+
+/// Parses a stylesheet with the response/document URL installed on the same
+/// CSSParserContext that owns its typed declarations. URL-bearing values then
+/// retain both author spelling and resolved resource identity.
+pub fn ParseStyleSheetWithBase(
+    text: &String,
+    mode: CSSParserMode,
+    base_url: &str,
+) -> ParsedStyleSheet {
+    ParseStyleSheetWithURL(text, mode, SourceURL::FromString(base_url))
+}
+
+/// VTTParser::CollectStyleSheet, cc247-259. Null base, UTF-8, eager
+/// properties and import prohibition belong to the retained parser context.
+pub fn ParseVTTStyleSheet(document: &dom::Document, text: &String) -> Rc<cssom::CSSStyleSheet> {
+    let context = Rc::new(CSSParserContext::new(
+        SourceURL::Null,
+        true,
+        Some(String::from("UTF-8")),
+        if document.GetCompatibilityMode() == dom::persistent_document::CompatibilityMode::kQuirks {
+            CSSParserMode::kHTMLQuirksMode
+        } else {
+            CSSParserMode::kHTMLStandardMode
+        },
+        style_parser::execution_context::Referrer::Empty(),
+        document.DocumentType(document.Root()) == dom::persistent_document::DOMDocumentType::kHTML,
+        if document.HasDOMWindow() && document.SecurityContext().IsSecureContext() {
+            SecureContextMode::kSecureContext
+        } else {
+            SecureContextMode::kInsecureContext
+        },
+        None,
+        None,
+        crate::css_resource_fetch_restriction::ResourceFetchRestriction::kOnlyDataUrls,
+    ));
+    let parsed = Rc::new(ParseStyleSheetWithContext(text, context, true));
+    let mut sheet = crate::style_sheet_projection::ProjectStyleSheet(&parsed);
+    sheet.AttachParsedBacking(&parsed.source.Utf8(), parsed.clone());
+    Rc::new(sheet)
+}
+
+pub fn InlineStyleSheetParserContext() -> Rc<CSSParserContext> {
+    StyleSheetParserContext(CSSParserMode::kHTMLStandardMode, SourceURL::Null)
+}
+
+fn StyleSheetParserContext(
+    mode: CSSParserMode,
+    base_url: SourceURL,
+) -> Rc<CSSParserContext> {
+    Rc::new(CSSParserContext::new(
+        base_url,
+        true,
+        None,
+        mode,
+        style_parser::execution_context::Referrer::Empty(),
+        false,
+        SecureContextMode::kInsecureContext,
+        None,
+        None,
+        crate::css_resource_fetch_restriction::ResourceFetchRestriction::kNone,
+    ))
+}
+
+fn ParseStyleSheetWithURL(
+    text: &String,
+    mode: CSSParserMode,
+    base_url: SourceURL,
+) -> ParsedStyleSheet {
+    let context = StyleSheetParserContext(mode, base_url);
+    ParseStyleSheetWithContext(text, context, false)
+}
+pub fn ParseStyleSheetWithContext(
+    text: &String,
+    context: Rc<CSSParserContext>,
+    vtt: bool,
+) -> ParsedStyleSheet {
+    let _edges = MediaEdges::new();
+    let mut contents = StyleSheetContents::new(context.clone(), String::default(), None);
+    let mut observer = SourceObserver {
+        source: text.clone(),
+        ..SourceObserver::default()
+    };
+    if vtt {
+        CSSParserImpl::ParseStyleSheetWithObserver(
+            text,
+            &context,
+            &mut contents,
+            CSSDeferPropertyParsing::kNo,
+            false,
+            Some(&mut observer),
+        );
+    } else {
+        CSSParserImpl::ParseStyleSheetForInspector(
+            text,
+            Some(&context),
+            &mut contents,
+            &mut observer,
+        );
+    }
+    observer
+        .diagnostics
+        .extend(VALUE_DIAGNOSTICS.with(|values| std::mem::take(&mut *values.borrow_mut())));
+    observer.ranges.sort_by_key(|range| range.header_start);
+    let mut output = ParsedStyleSheet {
+        contents: contents.clone(),
+        source: text.clone(),
+        rules: Vec::new(),
+        layer_statements: Vec::new(),
+        font_faces: Vec::new(),
+        imports: Vec::new(),
+        namespaces: Vec::new(),
+        import_loads: Vec::new(),
+        nested_declarations: Vec::new(),
+        supports: Vec::new(),
+        scopes: Vec::new(),
+        property_registration_effects: Vec::new(),
+        keyframes: Vec::new(),
+        functions: Vec::new(),
+        mixins: Vec::new(),
+        selector_ranges: observer.selector_ranges,
+        diagnostics: observer.diagnostics,
+        projected_rule_declarations: Vec::new(),
+        projected_rule_indices: HashMap::new(),
+    };
+    let mut ranges = observer.ranges;
+    let mut order = 0;
+    for index in 0..contents.RuleCount() {
+        Flatten(
+            &contents.RuleAt(index),
+            text,
+            &mut output,
+            &mut ranges,
+            &[],
+            &[],
+            &[],
+            &[],
+            &mut order,
+            None,
+            true,
+        );
+    }
+    output.BuildProjectedRuleDeclarations();
+    output
+}
+fn TakeRange(ranges: &mut Vec<SourceRange>, rule_type: RuleType) -> Option<SourceRange> {
+    ranges
+        .iter()
+        .position(|range| range.rule_type == rule_type)
+        .map(|index| ranges.remove(index))
+}
+fn Flatten(
+    rule: &Rc<StyleRuleBase>,
+    source: &String,
+    output: &mut ParsedStyleSheet,
+    ranges: &mut Vec<SourceRange>,
+    media: &[Rc<QuerySet>],
+    containers: &[Rc<ContainerSet>],
+    scopes: &[Rc<crate::style_scope::StyleScope>],
+    layers: &[LayerSegment],
+    order: &mut u32,
+    parent: Option<Rc<StyleRule>>,
+    active: bool,
+) {
+    let position = *order;
+    *order += 1;
+    match rule.as_ref() {
+        StyleRuleBase::Style(rule) => {
+            let Some(range) = TakeRange(ranges, RuleType::kStyle) else {
+                return;
+            };
+            let source_view = StringView::from(source);
+            output.rules.push(ParsedStyleRule {
+                rule: rule.clone(),
+                selector_source: source_view
+                    .Substring(range.header_start, range.header_end - range.header_start)
+                    .ToString(),
+                declaration_source: source_view
+                    .Substring(range.body_start, range.declaration_end - range.body_start)
+                    .ToString(),
+                scope_conditions: scopes.to_vec(),
+                container_conditions: containers.to_vec(),
+                media: media.to_vec(),
+                layers: layers.to_vec(),
+                source_order: position,
+                source_range: range,
+                parent_rule_for_nesting: parent.clone(),
+            });
+            if !active {
+                output.rules.pop();
+            }
+            if let Some(children) = rule.ChildRules() {
+                for child in children.iter() {
+                    Flatten(
+                        child,
+                        source,
+                        output,
+                        ranges,
+                        media,
+                        containers,
+                        scopes,
+                        layers,
+                        order,
+                        Some(rule.clone()),
+                        active,
+                    );
+                }
+            }
+        }
+        StyleRuleBase::FontFace(rule) => {
+            let Some(range) = TakeRange(ranges, RuleType::kFontFace) else {
+                return;
+            };
+            output.font_faces.push(ParsedFontFaceRule {
+                rule: StyleRuleFontFace::new(match rule.Properties() {
+                    CSSPropertyValueSetRuleHandle::Immutable(set) => {
+                        CSSPropertyValueSetRuleHandle::FromImmutable(set.clone())
+                    }
+                    CSSPropertyValueSetRuleHandle::Mutable(set) => {
+                        CSSPropertyValueSetRuleHandle::FromMutable(set.clone())
+                    }
+                }),
+                declaration_source: SourceSlice(source, range.body_start, range.body_end),
+                media: media.to_vec(),
+                layers: layers.to_vec(),
+                source_order: position,
+                source_range: range,
+            });
+            if !active || !containers.is_empty() {
+                let removed = output.font_faces.pop();
+                if !containers.is_empty() {
+                    output.diagnostics.push(Diagnostic {
+                        kind: DiagnosticKind::Unsupported,
+                        offset: removed.map_or(0, |rule| rule.source_range.header_start),
+                        operation: "container-dependent font-face registration",
+                        source_line: 1606,
+                    });
+                }
+            }
+        }
+        StyleRuleBase::Keyframes(rule) => {
+            let Some(range) = TakeRange(ranges, RuleType::kKeyframes) else {
+                return;
+            };
+            let mut keyframes = Vec::new();
+            for keyframe in &rule.keys {
+                let Some(child_range) = TakeRange(ranges, RuleType::kKeyframe) else {
+                    break;
+                };
+                keyframes.push(ParsedKeyframeRule {
+                    rule: keyframe.clone(),
+                    key_source: SourceSlice(
+                        source,
+                        child_range.header_start,
+                        child_range.header_end,
+                    ),
+                    declaration_source: SourceSlice(
+                        source,
+                        child_range.body_start,
+                        child_range.body_end,
+                    ),
+                    source_range: child_range,
+                });
+            }
+            output.keyframes.push(ParsedKeyframesRule {
+                rule: rule.clone(),
+                keyframes,
+                media: media.to_vec(),
+                layers: layers.to_vec(),
+                source_order: position,
+                source_range: range,
+            });
+            if !active || !containers.is_empty() {
+                let removed = output.keyframes.pop();
+                if !containers.is_empty() {
+                    output.diagnostics.push(Diagnostic {
+                        kind: DiagnosticKind::Unsupported,
+                        offset: removed.map_or(0, |rule| rule.source_range.header_start),
+                        operation: "container-dependent keyframes registration",
+                        source_line: 1606,
+                    });
+                }
+            }
+        }
+        StyleRuleBase::Scope(scope_rule) => {
+            let scope = Rc::new(crate::style_scope::StyleScope::new(
+                scope_rule.GetStyleScope().FromRule(),
+                scope_rule.GetStyleScope().ToList(),
+            ));
+            if let Some(range) = TakeRange(ranges, RuleType::kScope) {
+                output.scopes.push(ParsedScopeRule {
+                    prelude_source: SourceSlice(source, range.header_start, range.header_end),
+                    scope: scope.clone(),
+                    source_range: range,
+                    source_order: position,
+                });
+            }
+            let mut scope_chain = scopes.to_vec();
+            scope_chain.push(scope);
+            for child in scope_rule.ChildRules() {
+                Flatten(
+                    child,
+                    source,
+                    output,
+                    ranges,
+                    media,
+                    containers,
+                    &scope_chain,
+                    layers,
+                    order,
+                    parent.clone(),
+                    active,
+                );
+            }
+        }
+        StyleRuleBase::Property(property) => {
+            let Some(range) = TakeRange(ranges, RuleType::kProperty) else {
+                return;
+            };
+            if active {
+                if let (Some(syntax), Some(inherits)) = (
+                    crate::property_registration::ConvertSyntax(property.GetSyntax().as_deref()),
+                    crate::property_registration::ConvertInherits(property.Inherits().as_deref()),
+                ) {
+                    if let Ok(initial) = crate::property_registration::ConvertInitial(
+                        property.GetInitialValue().as_deref(),
+                        &syntax,
+                    ) {
+                        output.property_registration_effects.push(
+                            crate::property_registration::PropertyRegistrationEffect {
+                                name: AtomicString::from_utf16(
+                                    property.GetName().Span16().unwrap_or_default(),
+                                ),
+                                syntax_text: property
+                                    .GetSyntax()
+                                    .and_then(|v| match v.Payload() {
+                                        CSSValuePayload::kStringClass(v) => Some(v.0.clone()),
+                                        _ => None,
+                                    })
+                                    .unwrap_or_default(),
+                                initial_source: property.GetInitialValue().and_then(|v| {
+                                    match v.Payload() {
+                                        CSSValuePayload::kUnparsedDeclarationClass(v) => {
+                                            Some(v.data.clone())
+                                        }
+                                        _ => None,
+                                    }
+                                }),
+                                syntax,
+                                inherits,
+                                initial,
+                                source_order: position,
+                                media: media.to_vec(),
+                                layers: layers.to_vec(),
+                                source_range: range,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        StyleRuleBase::Container(container) => {
+            TakeRange(ranges, RuleType::kContainer);
+            let mut chain = containers.to_vec();
+            chain.push(Rc::new(container.GetContainerQuerySet().clone()));
+            for child in container.ChildRules() {
+                Flatten(
+                    child,
+                    source,
+                    output,
+                    ranges,
+                    media,
+                    &chain,
+                    scopes,
+                    layers,
+                    order,
+                    parent.clone(),
+                    active,
+                );
+            }
+        }
+        StyleRuleBase::Supports(supports_rule) => {
+            if let Some(range) = TakeRange(ranges, RuleType::kSupports) {
+                output.supports.push(ParsedSupportsRule {
+                    rule: rule.clone(),
+                    source_range: range,
+                    source_order: position,
+                });
+            }
+            for child in supports_rule.ChildRules() {
+                Flatten(
+                    child,
+                    source,
+                    output,
+                    ranges,
+                    media,
+                    containers,
+                    scopes,
+                    layers,
+                    order,
+                    parent.clone(),
+                    active && supports_rule.ConditionIsSupported(),
+                );
+            }
+        }
+        StyleRuleBase::StartingStyle(starting_style_rule) => {
+            TakeRange(ranges, RuleType::kStartingStyle);
+            for child in starting_style_rule.ChildRules() {
+                Flatten(
+                    child,
+                    source,
+                    output,
+                    ranges,
+                    media,
+                    containers,
+                    scopes,
+                    layers,
+                    order,
+                    parent.clone(),
+                    active,
+                );
+            }
+        }
+        StyleRuleBase::Import(rule) => {
+            if let Some(range) = TakeRange(ranges, RuleType::kImport) {
+                output.imports.push(ParsedImportRule {
+                    rule: rule.clone(),
+                    source_range: range.clone(),
+                    source_order: position,
+                });
+                if rule.IsStyleSheetRequested() {
+                    output.import_loads.push(ImportLoad {
+                        rule: rule.clone(),
+                        source_order: position,
+                        source_range: range,
+                    });
+                }
+            }
+        }
+        StyleRuleBase::Namespace(rule) => output.namespaces.push(rule.clone()),
+        StyleRuleBase::NestedDeclarations(rule) => {
+            if let Some(range) = TakeRange(ranges, RuleType::kNestedDeclarations) {
+                if active {
+                    output
+                        .nested_declarations
+                        .push(ParsedNestedDeclarationsRule {
+                            rule: rule.clone(),
+                            declaration_source: SourceSlice(
+                                source,
+                                range.body_start,
+                                range.body_end,
+                            ),
+                            scope_conditions: scopes.to_vec(),
+                            container_conditions: containers.to_vec(),
+                            media: media.to_vec(),
+                            layers: layers.to_vec(),
+                            source_order: position,
+                            source_range: range,
+                        });
+                }
+            }
+        }
+        StyleRuleBase::Media(rule) => {
+            let mut media = media.to_vec();
+            let query = rule.MediaQueries().unwrap();
+            media.push(
+                MEDIA_EDGES
+                    .with(|values| {
+                        values
+                            .borrow()
+                            .iter()
+                            .find(|edge| std::ptr::eq(edge.as_ref(), query))
+                            .cloned()
+                    })
+                    .expect("media query edge retained for parser lifetime"),
+            );
+            for child in rule.ChildRules() {
+                Flatten(
+                    child,
+                    source,
+                    output,
+                    ranges,
+                    &media,
+                    containers,
+                    scopes,
+                    layers,
+                    order,
+                    parent.clone(),
+                    active,
+                );
+            }
+        }
+        StyleRuleBase::LayerBlock(rule) => {
+            let mut layers = layers.to_vec();
+            layers.push(
+                if rule.GetName().len() == 1 && rule.GetName()[0].Utf8().is_empty() {
+                    LayerSegment::Anonymous(position)
+                } else {
+                    LayerSegment::Named(rule.GetName().clone())
+                },
+            );
+            for child in rule.ChildRules() {
+                Flatten(
+                    child,
+                    source,
+                    output,
+                    ranges,
+                    media,
+                    containers,
+                    scopes,
+                    &layers,
+                    order,
+                    parent.clone(),
+                    active,
+                );
+            }
+        }
+        StyleRuleBase::LayerStatement(rule) => {
+            output.layer_statements.push(LayerStatement {
+                names: rule.GetNames().clone(),
+                parent_layers: layers.to_vec(),
+                source_order: position,
+            });
+        }
+        StyleRuleBase::Function(_) => {
+            if let Some(range) = TakeRange(ranges, RuleType::kFunction) {
+                if active {
+                    output.functions.push(ParsedFunctionRule {
+                        rule: rule.clone(),
+                        media: media.to_vec(),
+                        layers: layers.to_vec(),
+                        source_order: position,
+                        source_range: range,
+                    });
+                }
+            }
+        }
+        StyleRuleBase::Mixin(_) => {
+            if let Some(range) = TakeRange(ranges, RuleType::kMixin) {
+                if active {
+                    output.mixins.push(ParsedMixinRule {
+                        rule: rule.clone(),
+                        media: media.to_vec(),
+                        source_order: position,
+                        source_range: range,
+                    });
+                }
+            }
+        }
+        StyleRuleBase::FontFeatureValues(_) | StyleRuleBase::FontFeature(_) => {
+            // The computed style parser-owned rules are ingested by RuleSet and the
+            // document font-feature registry. They have no independent flat
+            // style-rule projection; do not classify retained rules as missing.
+        }
+        StyleRuleBase::ApplyMixin(_)
+        | StyleRuleBase::Contents(_)
+        | StyleRuleBase::Result(_)
+        | StyleRuleBase::FunctionDeclarations(_) => {
+            // These rules are retained below @function/@mixin/style owners and
+            // consumed by RuleSet expansion. They do not independently project
+            // into the flat CSSOM style-rule view.
+        }
+        _ => output.diagnostics.push(Diagnostic {
+            kind: DiagnosticKind::Unsupported,
+            offset: 0,
+            operation: "production stylesheet rule projection",
+            source_line: 1606,
+        }),
+    }
+}
+impl CSSParserImpl<'_> {
+    pub fn AtRuleFeatures() -> AtRuleRuntimeFeatures {
+        AtRuleRuntimeFeatures {
+            css_mixins: true,
+            css_functions: true,
+            ..AtRuleRuntimeFeatures::default()
+        }
+    }
+    pub fn DispatchAtRuleContents<T: TokenStreamTokenizer>(
+        parser: &mut CSSParserImpl<'_>,
+        id: CSSAtRuleID,
+        stream: &mut CSSParserTokenStream<'_, T>,
+        allowed_rules: AllowedRules,
+        nesting_type: CSSNestingType,
+        parent_rule_for_nesting: Option<Rc<StyleRule>>,
+    ) -> Option<Rc<StyleRuleBase>> {
+        if !allowed_rules.Has(id) {
+            parser.ConsumeErroneousAtRule(stream, id);
+            return None;
+        }
+        match id {
+            CSSAtRuleID::kCSSAtRuleMedia => {
+                parser.ConsumeMediaRule(stream, nesting_type, parent_rule_for_nesting)
+            }
+            CSSAtRuleID::kCSSAtRuleLayer => {
+                parser.ConsumeLayerRule(stream, nesting_type, parent_rule_for_nesting)
+            }
+            CSSAtRuleID::kCSSAtRuleContainer => {
+                parser.ConsumeContainerRule(stream, nesting_type, parent_rule_for_nesting)
+            }
+            CSSAtRuleID::kCSSAtRuleProperty => parser.ConsumePropertyRule(stream),
+            CSSAtRuleID::kCSSAtRuleScope => {
+                parser.ConsumeScopeRule(stream, nesting_type, parent_rule_for_nesting)
+            }
+            CSSAtRuleID::kCSSAtRuleSupports => {
+                parser.ConsumeSupportsRule(stream, nesting_type, parent_rule_for_nesting)
+            }
+            CSSAtRuleID::kCSSAtRuleStartingStyle => {
+                parser.ConsumeStartingStyleRule(stream, nesting_type, parent_rule_for_nesting)
+            }
+            CSSAtRuleID::kCSSAtRuleImport => {
+                let modifiers = CSSParserImpl::NewUrlRequestModifiers();
+                let uri = ConsumeStringOrURI(stream, parser.GetContext()?, None);
+                parser.ConsumeImportRule(uri, stream, &modifiers)
+            }
+            CSSAtRuleID::kCSSAtRuleNamespace => parser.ConsumeNamespaceRule(stream),
+            CSSAtRuleID::kCSSAtRuleFontFace => parser.ConsumeFontFaceRule(stream),
+            CSSAtRuleID::kCSSAtRuleFontFeatureValues => parser.ConsumeFontFeatureValuesRule(stream),
+            CSSAtRuleID::kCSSAtRuleStylistic
+            | CSSAtRuleID::kCSSAtRuleStyleset
+            | CSSAtRuleID::kCSSAtRuleCharacterVariant
+            | CSSAtRuleID::kCSSAtRuleSwash
+            | CSSAtRuleID::kCSSAtRuleOrnaments
+            | CSSAtRuleID::kCSSAtRuleAnnotation => parser
+                .ConsumeFontFeatureRule(id, stream)
+                .map(|rule| Rc::new(StyleRuleBase::FontFeature(Rc::new(rule)))),
+            CSSAtRuleID::kCSSAtRuleKeyframes => parser.ConsumeKeyframesRule(false, stream),
+            CSSAtRuleID::kCSSAtRuleWebkitKeyframes => parser.ConsumeKeyframesRule(true, stream),
+            CSSAtRuleID::kCSSAtRuleFunction => parser.ConsumeFunctionRule(stream),
+            CSSAtRuleID::kCSSAtRuleMixin => parser.ConsumeMixinRule(stream),
+            CSSAtRuleID::kCSSAtRuleApplyMixin => parser.ConsumeApplyMixinRule(stream),
+            CSSAtRuleID::kCSSAtRuleContents => parser.ConsumeContentsRule(stream),
+            CSSAtRuleID::kCSSAtRuleResult => parser.ConsumeResultRule(stream),
+            _ => {
+                parser.ConsumeErroneousAtRule(stream, id);
+                None
+            }
+        }
+    }
+    pub fn DispatchQualifiedRule<T: TokenStreamTokenizer>(
+        parser: &mut CSSParserImpl<'_>,
+        stream: &mut CSSParserTokenStream<'_, T>,
+        allowed_rules: AllowedRules,
+        nesting_type: CSSNestingType,
+        parent_rule_for_nesting: Option<Rc<StyleRule>>,
+    ) -> Option<Rc<StyleRuleBase>> {
+        let start = stream.LookAheadOffset();
+        let result = parser.ConsumeQualifiedRule(
+            stream,
+            allowed_rules,
+            nesting_type,
+            parent_rule_for_nesting,
+        );
+        if result.is_none()
+            && allowed_rules.Has(crate::parser::allowed_rules::QualifiedRuleType::kKeyframe)
+        {
+            ValueDiagnostic(
+                DiagnosticKind::Invalid,
+                start,
+                "CSSParserImpl::ConsumeKeyframeKeyList",
+                3599,
+            );
+        }
+        result
+    }
+}
+
+// cpp: at_rule_descriptor_parser.cc:57-86,121-278,335-433.
+// BlockGuard and EnableUnicodeRanges retain the translated token semantics.
+fn ParseFontFaceDescriptor(
+    id: crate::parser::at_rule_descriptors::AtRuleDescriptorID,
+    text: &String,
+    source_offset: u32,
+    context: &CSSParserContext,
+) -> Result<Rc<values::Value>, DiagnosticKind> {
+    use style_parser::font_face_descriptors as font;
+    let kind = |kind| match kind {
+        font::DiagnosticKind::Invalid => DiagnosticKind::Invalid,
+        font::DiagnosticKind::Unsupported => DiagnosticKind::Unsupported,
+    };
+    font::ParseFontFaceDescriptorWithDiagnostics(
+        id,
+        text,
+        source_offset,
+        context,
+        &mut |error, offset| {
+            ValueDiagnostic(
+                kind(error),
+                offset,
+                "AtRuleDescriptorParser::ConsumeFontFaceSrc",
+                256,
+            )
+        },
+    )
+    .map_err(kind)
+}
+pub fn SerializeProperties(set: &CSSPropertyValueSet) -> String {
+    set.AsText()
+}
+
+impl CSSParserImpl<'_> {
+    pub fn ParseAsUnresolvedCSSPropertyID(
+        token: &crate::parser::css_parser_token::CSSParserToken,
+        context: &CSSParserContext,
+    ) -> CSSPropertyID {
+        {
+            let name = token.Value().ToString().Utf8();
+            if name.starts_with("--") {
+                CSSPropertyID::kVariable
+            } else {
+                crate::css_property_names::FindProperty(name.to_ascii_lowercase().as_bytes())
+                    .map_or(CSSPropertyID::kInvalid, |property| {
+                        let id = property.id_and_exposed_bit
+                            & !crate::css_property_names::kNotKnownExposedPropertyBit;
+                        assert!((0..=foundation::kLastUnresolvedCSSProperty as i32).contains(&id));
+                        unsafe { std::mem::transmute::<i32, CSSPropertyID>(id) }
+                    })
+            }
+        }
+    }
+    pub fn ParseDescriptorValue<T: TokenStreamTokenizer>(
+        rule: RuleType,
+        id: crate::parser::at_rule_descriptors::AtRuleDescriptorID,
+        variable: &AtomicString,
+        stream: &mut CSSParserTokenStream<'_, T>,
+        context: &CSSParserContext,
+        properties: &mut Vec<CSSPropertyValue>,
+    ) {
+        let start = stream.LookAheadOffset();
+        if matches!(rule, RuleType::kFunction | RuleType::kMixin) {
+            use crate::parser::at_rule_descriptors::AtRuleDescriptorID;
+            if !matches!(
+                id,
+                AtRuleDescriptorID::Result | AtRuleDescriptorID::Variable
+            ) || id == AtRuleDescriptorID::Result && rule == RuleType::kMixin
+            {
+                stream.SkipUntilPeekedTypeIs(&[]);
+                return;
+            }
+            let text = ConsumeOriginalVariableValue(stream, false);
+            let parsed = crate::parser::property_parser::ParseCustomPropertyWithContext(
+                "--function-descriptor",
+                &text,
+                false,
+                context,
+            );
+            if let Ok(parsed) = parsed {
+                let name = if id == AtRuleDescriptorID::Variable {
+                    crate::css_property_name::CSSPropertyName::custom(variable.clone())
+                } else {
+                    crate::css_property_name::CSSPropertyName::new(CSSPropertyID::kResult)
+                };
+                properties.push(CSSPropertyValue::new(
+                    &name,
+                    parsed.ValueRef(),
+                    false,
+                    false,
+                    -1,
+                    false,
+                ));
+            } else {
+                ValueDiagnostic(
+                    DiagnosticKind::Invalid,
+                    start,
+                    "AtRuleDescriptorParser::ParseAtFunctionOrMixinDescriptor",
+                    577,
+                );
+            }
+            return;
+        }
+        if rule == RuleType::kProperty {
+            if let Some(value) =
+                crate::property_registration::ParseAtPropertyDescriptor(id, stream, context)
+            {
+                properties.push(CSSPropertyValue::new(
+                    &crate::css_property_name::CSSPropertyName::new(
+                        crate::parser::at_rule_descriptors::AtRuleDescriptorIDAsCSSPropertyID(id),
+                    ),
+                    value,
+                    false,
+                    false,
+                    -1,
+                    false,
+                ));
+            } else {
+                ValueDiagnostic(
+                    DiagnosticKind::Invalid,
+                    start,
+                    "AtRuleDescriptorParser::ParseAtPropertyDescriptor",
+                    459,
+                );
+            }
+            return;
+        }
+        let text = ConsumeOriginalComponentValue(stream);
+        match ParseFontFaceDescriptor(id, &text, start, context) {
+            Ok(value) if rule == RuleType::kFontFace => properties.push(CSSPropertyValue::new(
+                &crate::css_property_name::CSSPropertyName::new(
+                    crate::parser::at_rule_descriptors::AtRuleDescriptorIDAsCSSPropertyID(id),
+                ),
+                value,
+                false,
+                false,
+                -1,
+                false,
+            )),
+            Ok(_) => {}
+            Err(kind) => ValueDiagnostic(
+                kind,
+                start,
+                "AtRuleDescriptorParser::ParseFontFaceDescriptor",
+                349,
+            ),
+        }
+    }
+    pub fn CSSPropertyParserParseValue<T: TokenStreamTokenizer>(
+        property: CSSPropertyID,
+        allow_important: bool,
+        stream: &mut CSSParserTokenStream<'_, T>,
+        context: Option<&CSSParserContext>,
+        properties: &mut Vec<CSSPropertyValue>,
+        rule: RuleType,
+    ) {
+        let text = ConsumeOriginalComponentValue(stream);
+        match crate::parser::property_parser::ParsePropertyWithContext(property, &text, false, context.unwrap()) {
+            Ok(parsed) if allow_important || parsed.iter().all(|value| !value.IsImportant()) => properties.extend(parsed),
+            Ok(_) => {},
+            // cpp: css_parser_impl.cc:3366-3378. A generated property whose
+            // runtime Exposure predicate is false is an unknown declaration
+            // for this document and is discarded. It must not route the
+            // otherwise retained rule through the compatibility cascade: that
+            // parser evaluates the same runtime predicate and discards it too.
+            Err(error)
+                if error.kind
+                    == crate::parser::property_parser::PropertyParseErrorKind::Unsupported
+                    && !error.operation.starts_with("CSSProperty::Exposure /") =>
+            {
+                ValueDiagnostic(
+                    DiagnosticKind::Unsupported,
+                    stream.LookAheadOffset().saturating_sub(text.length()),
+                    error.operation,
+                    error.source_line,
+                )
+            }
+            Err(_) => {},
+        }
+    }
+    pub fn ConsumeCSSWideKeyword<T: TokenStreamTokenizer>(
+        stream: &mut CSSParserTokenStream<'_, T>,
+        context: &CSSParserContext,
+        allow_important: bool,
+        important: &mut bool,
+    ) -> Option<Rc<crate::css_value::CSSValue>> {
+        let saved = stream.Save();
+        let text = ConsumeOriginalComponentValue(stream);
+        let result = crate::parser::property_parser::ParseCustomPropertyWithContext(
+            "--wide", &text, false, context,
+        )
+        .ok();
+        if let Some(property) = result {
+            let value = property.ValueRef();
+            if value.IsCSSWideKeyword() && (allow_important || !property.IsImportant()) {
+                *important = property.IsImportant();
+                return Some(value);
+            }
+        }
+        stream.EnsureLookAhead();
+        stream.Restore(saved);
+        None
+    }
+    pub fn ConsumeVariableParserUnparsedDeclaration<T: TokenStreamTokenizer>(
+        stream: &mut CSSParserTokenStream<'_, T>,
+        allow_important: bool,
+        animation_tainted: bool,
+        must_contain_variable_reference: bool,
+        restricted_value: bool,
+        comma_ends_declaration: bool,
+        important: &mut bool,
+        context: &CSSParserContext,
+    ) -> Option<Rc<CSSVariableData>> {
+        let text = ConsumeOriginalComponentValue(stream);
+        let property = crate::parser::property_parser::ParseCustomPropertyWithContext(
+            "--unparsed",
+            &text,
+            false,
+            context,
+        )
+        .ok()?;
+        if property.IsImportant() && !allow_important {
+            return None;
+        }
+        let CSSValuePayload::kUnparsedDeclarationClass(declaration) = property.Value().Payload()
+        else {
+            return None;
+        };
+        if must_contain_variable_reference && !declaration.data.NeedsVariableResolution() {
+            return None;
+        }
+        *important = property.IsImportant();
+        let mut data = (*declaration.data).clone();
+        data.is_animation_tainted = animation_tainted;
+        Some(Rc::new(data))
+    }
+    pub fn NewCSSUnparsedDeclarationValue(
+        data: Rc<CSSVariableData>,
+        context: &CSSParserContext,
+    ) -> Rc<crate::css_value::CSSValue> {
+        Rc::new(values::Value::new(
+            CSSValuePayload::kUnparsedDeclarationClass(values::CSSUnparsedDeclarationValue {
+                data,
+                mode: context.Mode(),
+                base_url: context.BaseURL().clone(),
+                resource_fetch_restriction: context.ResourceFetchRestriction(),
+            }),
+        ))
+    }
+    pub fn VisitedColumnRuleColorFeature() -> Feature {
+        Feature::Property
+    }
+    pub fn IdentifierWasQuirky(
+        value: &style_parser::css_values::CSSIdentifierValue,
+    ) -> bool {
+        false
+    }
+    pub fn IdentifierValueID(
+        value: &style_parser::css_values::CSSIdentifierValue,
+    ) -> CSSValueID {
+        value.0
+    }
+    pub fn QuirksModeCursorHandFeature() -> Feature {
+        Feature::Property
+    }
+}
+
+impl crate::parser::css_supports_parser::CSSSupportsParser {
+    pub fn SupportsComplexSelector<T: TokenStreamTokenizer>(
+        parser: &mut CSSParserImpl<'_>,
+        stream: &mut CSSParserTokenStream<'_, T>,
+    ) -> bool {
+        let context = SelectorParserContext {
+            html: true,
+            quirks: parser.GetMode() == CSSParserMode::kHTMLQuirksMode,
+        };
+        let options = SelectorParserOptions {
+            namespace_context: parser.StyleSheet().map(|sheet| sheet.Namespaces()),
+            parent_rule_for_nesting: None,
+            features: Default::default(),
+            // CSSSupportsParser::SelectorFn uses the same selector grammar as
+            // the containing sheet. Built-in sheets may name UA shadow pseudo
+            // elements and may continue a selector past such an element.
+            ua_sheet_mode: parser.GetMode() == CSSParserMode::kUASheetMode,
+            runtime_context: None,
+            usage_context: None,
+        };
+        CSSSelectorParser::SupportsComplexSelectorStream(stream, &context, &options)
+    }
+    pub fn CSSSupportsAtRuleFunctionEnabled() -> bool {
+        false
+    }
+    pub fn CSSSupportsNamedFeatureFunctionEnabled() -> bool {
+        false
+    }
+    pub fn IsSupportedNamedFeature(id: CSSValueID) -> bool {
+        id == CSSValueID::kAnchorPositionFollowsTransforms
+    }
+    pub fn IsBlinkFeatureEnabled(name: &String) -> bool {
+        // Chromium's built-in html.css is parsed in UA sheet mode and uses
+        // blink-feature() to select between the enabled and disabled forms of
+        // a rule.  Keep that decision in the parser's runtime-feature backend;
+        // projecting the sheet first and treating every feature as disabled
+        // silently activates obsolete fallback rules in the production
+        // cascade.  This is the complete feature set referenced by html.css at
+        // the pinned Chromium revision 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+        match name.Utf8().as_str() {
+            // Runtime registry entries with stable status at the pinned
+            // revision.  These are enabled in a normal renderer process.
+            "AutofillPreviewGenericFontFamily"
+            | "AutofillPreviewIgnoreAuthorFont"
+            | "HTMLAreaElementDisplayNone"
+            | "HTMLInputElementDropWebkitClearButton"
+            | "OverlayGlobalRuleRemoval"
+            | "OverlayProperty"
+            | "RemovePositionAnchorUAStyle"
+            | "TableDefaultBorderColorCurrentColor" => true,
+
+            // Keep shared Layout feature ownership where it already exists.
+            "AppearanceBase" => foundation::RuntimeEnabledFeatures::AppearanceBaseEnabled(),
+            "UnboundedElement" => foundation::RuntimeEnabledFeatures::UnboundedElementEnabled(),
+
+            // Experimental features are disabled unless an embedding supplies
+            // a runtime override.  Rechrom's current RuntimeEnabledFeatures
+            // owner has no override surface for these entries.
+            "CustomizableCombobox"
+            | "CustomizableSelectMultiplePopup"
+            | "FilterableSelect"
+            | "MenuElements" => false,
+            _ => {
+                ValueDiagnostic(
+                    DiagnosticKind::Unsupported,
+                    0,
+                    "RuntimeEnabledFeatures::IsFeatureEnabledFromString",
+                    309,
+                );
+                false
+            }
+        }
+    }
+}
+impl CSSParserImpl<'_> {
+    pub fn SelectorParserContext(
+        document: Option<DocumentHandle>,
+    ) -> SelectorParserContext {
+        SelectorParserContext {
+            html: true,
+            quirks: false,
+        }
+    }
+}
+
+impl CSSParserImpl<'_> {
+    pub fn ConsumeTimelineRangeNameAndPercent<T: TokenStreamTokenizer>(
+        context: Option<&CSSParserContext>,
+        stream: &mut CSSParserTokenStream<'_, T>,
+    ) -> Option<Rc<style_parser::css_values::CSSValueList>> {
+        let id = stream.Peek().Id();
+        if id == CSSValueID::kScroll {
+            ValueDiagnostic(
+                DiagnosticKind::Unsupported,
+                stream.LookAheadOffset(),
+                "ScrollTimelineNamedRangeScroll feature",
+                4794,
+            );
+            return None;
+        }
+        if !matches!(
+            id,
+            CSSValueID::kCover
+                | CSSValueID::kContain
+                | CSSValueID::kEntry
+                | CSSValueID::kEntryCrossing
+                | CSSValueID::kExit
+                | CSSValueID::kExitCrossing
+        ) {
+            return None;
+        }
+        stream.ConsumeIncludingWhitespace();
+        if stream.Peek().GetType() == kFunctionToken {
+            ValueDiagnostic(
+                DiagnosticKind::Unsupported,
+                stream.LookAheadOffset(),
+                "css_parsing_utils::ConsumeTimelineRangeNameAndPercent math",
+                4808,
+            );
+            return None;
+        }
+        if stream.Peek().GetType() != kPercentageToken {
+            return None;
+        }
+        let percent = stream.ConsumeIncludingWhitespace().NumericValue();
+        Some(Rc::new(values::CSSValueList::new(
+            vec![
+                values::identifier(id),
+                values::numeric(percent, crate::css_primitive_value::UnitType::kPercentage),
+            ],
+            values::ListSeparator::Space,
+        )))
+    }
+    pub fn TimelineRangeListName(
+        list: &style_parser::css_values::CSSValueList,
+    ) -> crate::style_rule_keyframe::TimelineNamedRange {
+        use crate::style_rule_keyframe::TimelineNamedRange as R;
+        match list.values.first().map(|value| value.Payload()) {
+            Some(CSSValuePayload::kIdentifierClass(value)) => match value.0 {
+                CSSValueID::kCover => R::kCover,
+                CSSValueID::kContain => R::kContain,
+                CSSValueID::kEntry => R::kEntry,
+                CSSValueID::kEntryCrossing => R::kEntryCrossing,
+                CSSValueID::kExit => R::kExit,
+                CSSValueID::kExitCrossing => R::kExitCrossing,
+                _ => R::kNone,
+            },
+            _ => R::kNone,
+        }
+    }
+    pub fn TimelineRangeListClampedPercent(
+        list: &style_parser::css_values::CSSValueList,
+    ) -> f64 {
+        match list.values.get(1).map(|value| value.Payload()) {
+            Some(CSSValuePayload::kNumericLiteralClass(value)) => value.DoubleValue(),
+            _ => 0.0,
+        }
+    }
+}
+
+impl CSSParserImpl<'_> {
+    pub fn DocumentView(document: &DocumentHandle) -> Option<Rc<Unavailable>> {
+        unavailable("CSSParserImpl::DocumentView")
+    }
+    pub fn ViewUkmAggregator(view: &Unavailable) -> Option<Rc<Unavailable>> {
+        unavailable("CSSParserImpl::ViewUkmAggregator")
+    }
+    pub fn GetScopedParseStyleSheetTimer(
+        aggregator: &Unavailable,
+    ) -> Unavailable {
+        unavailable("CSSParserImpl::GetScopedParseStyleSheetTimer")
+    }
+    pub fn TraceBeginStyleSheet(
+        base_url: &SourceURL,
+        mode: CSSParserMode,
+    ) {
+        let mut span = browser_tracing::span("style_parser", "CSSParserImpl::ParseStyleSheet");
+        span.set("mode", mode as u8 as f64);
+        PARSER_TRACE_STACK.with(|stack| stack.borrow_mut().push(span));
+    }
+    pub fn TraceBeginStyleSheetParse() {
+        PARSER_TRACE_STACK.with(|stack| {
+            stack.borrow_mut().push(browser_tracing::span(
+                "style_parser",
+                "CSSParserImpl::ParseStyleSheetParse",
+            ))
+        });
+    }
+    pub fn TraceEndStyleSheetParse() {
+        PARSER_TRACE_STACK.with(|stack| {
+            stack
+                .borrow_mut()
+                .pop()
+                .expect("balanced stylesheet parse trace");
+        });
+    }
+    pub fn TraceEndStyleSheet(token_count: u32, length: u32) {
+        PARSER_TRACE_STACK.with(|stack| {
+            let mut span = stack.borrow_mut().pop().expect("balanced stylesheet trace");
+            span.set("tokens", token_count as f64);
+            span.set("length", length as f64);
+        });
+    }
+    pub fn NewLazyParsingState(
+        context: &CSSParserContext,
+        text: &String,
+        sheet: &mut Rc<StyleSheetContents>,
+    ) -> Unavailable {
+        unavailable("CSSParserImpl::NewLazyParsingState")
+    }
+    pub fn AnyOwnerDocument(
+        sheet: &Rc<StyleSheetContents>,
+    ) -> Option<DocumentHandle> {
+        unavailable("CSSParserImpl::AnyOwnerDocument")
+    }
+    pub fn MinimumTextPosition() -> Unavailable {
+        unavailable("CSSParserImpl::MinimumTextPosition")
+    }
+    pub fn GetTextPosition(
+        document: &DocumentHandle,
+        offset: u32,
+        text: &String,
+        position: &mut Unavailable,
+    ) {
+        unavailable("CSSParserImpl::GetTextPosition")
+    }
+    pub fn SetImportPositionHint(rule: &StyleRuleBase, position: Unavailable) {
+        unavailable("CSSParserImpl::SetImportPositionHint")
+    }
+    pub fn ParserAppendRule(sheet: &mut Rc<StyleSheetContents>, rule: Rc<StyleRuleBase>) {
+        sheet.ParserAppendRule(rule)
+    }
+    pub fn SetHasSyntacticallyValidCSSHeader(sheet: &mut Rc<StyleSheetContents>, valid: bool) {
+        sheet.SetHasSyntacticallyValidCSSHeader(valid)
+    }
+}
+
+impl CSSParserImpl<'_> {
+    pub fn SetHasMediaQueries(sheet: &Rc<StyleSheetContents>) {
+        sheet.SetHasMediaQueries()
+    }
+    pub fn SetHasFontFaceRule(sheet: &Rc<StyleSheetContents>) {
+        sheet.SetHasFontFaceRule()
+    }
+    pub fn CountAtRule(context: &CSSParserContext, id: CSSAtRuleID) {
+        context.CountWebFeature(Feature::AtRule(id))
+    }
+    pub fn CascadeLayersFeature() -> Feature {
+        Feature::Rule
+    }
+    pub fn QuotedKeyframesFeature() -> Feature {
+        Feature::Rule
+    }
+    pub fn NewUrlRequestModifiers() -> CSSUrlRequestModifiers {
+        crate::style_rule_import::CSSUrlRequestModifiers::default()
+    }
+    pub fn CSSSupportsForImportRulesEnabled() -> bool {
+        true
+    }
+    pub fn CSSScopeImportEnabled() -> bool {
+        false
+    }
+    pub fn CSSRevertRuleEnabled() -> bool {
+        false
+    }
+    pub fn ConsumeSupportsCondition<T: TokenStreamTokenizer>(
+        parser: &mut CSSParserImpl<'_>,
+        stream: &mut CSSParserTokenStream<'_, T>,
+    ) -> SupportsResult {
+        crate::parser::css_supports_parser::CSSSupportsParser::ConsumeSupportsCondition(
+            stream, parser,
+        )
+    }
+    pub fn ConsumeStyleScope<T: TokenStreamTokenizer>(
+        parser: &mut CSSParserImpl<'_>,
+        stream: &mut CSSParserTokenStream<'_, T>,
+    ) -> Option<Rc<crate::style_scope::StyleScope>>
+    {
+        crate::style_scope::StyleScope::Consume(parser, stream, CSSNestingType::kNone, None)
+    }
+    pub fn ParseMediaQuerySetString(
+        text: String,
+        context: &CSSParserContext,
+    ) -> Rc<QuerySet> {
+        Rc::new(
+            MediaQueryParser::new(MediaQueryFeatureFlags::default())
+                .ParseMediaQuerySet(StringView::from(&text)),
+        )
+    }
+    pub fn ParseMediaQuerySet<T: TokenStreamTokenizer>(
+        stream: &mut CSSParserTokenStream<'_, T>,
+        context: &CSSParserContext,
+    ) -> Rc<QuerySet> {
+        Rc::new(
+            MediaQueryParser::new(MediaQueryFeatureFlags::default())
+                .ParseMediaQuerySetFromStream(stream),
+        )
+    }
+    pub fn CachedMediaQuery(edge: Member<QuerySet>) -> Option<Rc<QuerySet>> {
+        MEDIA_EDGES.with(|values| {
+            values
+                .borrow()
+                .iter()
+                .find(|query| Rc::as_ptr(query) == edge.Get())
+                .cloned()
+        })
+    }
+    pub fn MediaQueryCacheEdge(query: &Rc<QuerySet>) -> Member<QuerySet> {
+        MEDIA_EDGES.with(|values| values.borrow_mut().push(query.clone()));
+        Member::from_ptr(Rc::as_ptr(query) as *mut QuerySet)
+    }
+    pub fn NewImportRule(
+        uri: AtomicString,
+        layer: Vec<AtomicString>,
+        scope: Option<
+            Rc<crate::style_scope::StyleScope>,
+        >,
+        supported: bool,
+        supports: String,
+        media: Rc<QuerySet>,
+        origin_clean: bool,
+        modifiers: &CSSUrlRequestModifiers,
+    ) -> Rc<crate::style_rule_import::StyleRuleImport>
+    {
+        Rc::new(StyleRuleImport::new(
+            String::FromUtf8(uri.Utf8().as_bytes()),
+            layer,
+            scope,
+            supported,
+            supports,
+            media,
+            if origin_clean {
+                crate::css_origin_clean::OriginClean::kTrue
+            } else {
+                crate::css_origin_clean::OriginClean::kFalse
+            },
+            modifiers,
+        ))
+    }
+    pub fn NewNamespaceRule(
+        prefix: AtomicString,
+        uri: AtomicString,
+    ) -> Rc<crate::style_rule_namespace::StyleRuleNamespace>
+    {
+        Rc::new(crate::style_rule_namespace::StyleRuleNamespace::new(
+            prefix, uri,
+        ))
+    }
+    pub fn NewKeyframeRule(
+        keys: Vec<KeyframeOffset>,
+        properties: Rc<CSSPropertyValueSet>,
+    ) -> Rc<crate::style_rule_keyframe::StyleRuleKeyframe>
+    {
+        Rc::new(StyleRuleKeyframe::new(
+            keys,
+            CSSPropertyValueSetRuleHandle::FromImmutable(properties),
+        ))
+    }
+    pub fn NewKeyframesRule(
+        name: String,
+        vendor_prefixed: bool,
+        keys: Vec<Rc<crate::style_rule_keyframe::StyleRuleKeyframe>>,
+    ) -> Rc<crate::parsed_style_sheet::ConcreteKeyframes>
+    {
+        Rc::new(ConcreteKeyframes {
+            name: AtomicString::from_utf16(StringView::from(&name).Span16()),
+            vendor_prefixed,
+            keys,
+        })
+    }
+    pub fn NewNestedDeclarationsRule(nesting: CSSNestingType, inner: crate::style_rule::StyleRule)
+    -> Rc<crate::style_rule_nested_declarations::StyleRuleNestedDeclarations>{
+        Rc::new(
+            crate::style_rule_nested_declarations::StyleRuleNestedDeclarations::new(nesting, inner),
+        )
+    }
+    pub fn NewFunctionDeclarationsRule(properties: Rc<CSSPropertyValueSet>)
+    -> Rc<crate::style_rule_function_declarations::StyleRuleFunctionDeclarations>{
+        Rc::new(
+            crate::style_rule_function_declarations::StyleRuleFunctionDeclarations::new(
+                CSSPropertyValueSetRuleHandle::FromImmutable(properties),
+            ),
+        )
+    }
+    pub fn ConsumeMixinRuleListOrNestedDeclarationList<T: TokenStreamTokenizer>(
+        parser: &mut CSSParserImpl<'_>,
+        stream: &mut CSSParserTokenStream<'_, T>,
+        nesting: CSSNestingType,
+        parent: Rc<StyleRule>,
+        rules: &mut Vec<Rc<StyleRuleBase>>,
+    ) {
+        // css_parser_impl.cc:2696-2731. The fake parent allocation must remain
+        // alive because copied nested selectors retain its identity.
+        parser.ConsumeRuleListOrNestedDeclarationList(stream, nesting, Some(parent), rules)
+    }
+    pub fn ConsumeFontFamily<T: TokenStreamTokenizer>(
+        stream: &mut CSSParserTokenStream<'_, T>,
+        context: &CSSParserContext,
+    ) -> Option<Vec<Rc<crate::css_value::CSSValue>>> {
+        crate::parser::property_parser::ConsumeFontFamily(stream).ok()
+    }
+    pub fn FontFamilyValue(
+        value: &style_parser::css_values::CSSFontFamilyValue,
+    ) -> AtomicString {
+        AtomicString::from_utf16(StringView::from(&value.0).Span16())
+    }
+    pub fn ConsumeNonNegativeIntegerOrNumberCalc<T: TokenStreamTokenizer>(
+        stream: &mut CSSParserTokenStream<'_, T>,
+        context: &CSSParserContext,
+    ) -> Option<Rc<crate::css_value::CSSValue>> {
+        let start = stream.LookAheadOffset();
+        match crate::parser::property_parser::ConsumeNonNegativeIntegerOrNumberCalc(
+            stream,
+        ) {
+            Ok(value) => Some(value),
+            Err(error) => {
+                if error.kind == crate::parser::property_parser::PropertyParseErrorKind::Unsupported {
+                    ValueDiagnostic(DiagnosticKind::Unsupported, start, error.operation, error.source_line);
+                }
+                None
+            }
+        }
+    }
+    pub fn PrimitiveNumberValueIfKnown(
+        value: &crate::css_value::CSSValue,
+    ) -> Option<f64> {
+        match value.Payload() {
+            CSSValuePayload::kNumericLiteralClass(number) => number.GetValueIfKnown(),
+            CSSValuePayload::kMathFunctionClass(math) => math
+                .expression
+                .GetValueIfKnown()
+                .map(|number| math.ClampToPermittedRange(number)),
+            _ => None,
+        }
+    }
+    pub fn StartsCustomPropertyDeclaration<T: TokenStreamTokenizer>(
+        stream: &mut CSSParserTokenStream<'_, T>,
+    ) -> bool {
+        let token = stream.Peek().clone();
+        // cpp: css_variable_parser.cc:34-52. Only a valid custom-property
+        // identifier may be consumed speculatively. In particular, a style
+        // rule can begin with a block-start token while recovering from a
+        // nested rule; consuming that token through Consume() violates the
+        // token stream's block guard contract.
+        if token.GetType() != kIdentToken {
+            return false;
+        }
+        let name = token.Value().ToString().Utf8();
+        if name.len() < 3 || !name.starts_with("--") {
+            return false;
+        }
+        let save = stream.Save();
+        stream.ConsumeIncludingWhitespace();
+        let result = stream.Peek().GetType() == kColonToken;
+        stream.Restore(save);
+        result
+    }
+    pub fn ConsumeSelector<T: TokenStreamTokenizer>(
+        stream: &mut CSSParserTokenStream<'_, T>,
+        context: Option<&CSSParserContext>,
+        nesting: CSSNestingType,
+        parent: Option<Rc<StyleRule>>,
+        semicolon_aborts_nested_selector: bool,
+        sheet: Option<&mut Rc<StyleSheetContents>>,
+        observer: Option<&mut SourceObserver>,
+        arena: &mut Vec<CSSSelector>,
+        has_visited_pseudo: &mut bool,
+    ) -> std::ops::Range<usize> {
+        let start = arena.len();
+        let ua_sheet_mode =
+            context.is_some_and(|context| context.Mode() == CSSParserMode::kUASheetMode);
+        let context = SelectorParserContext {
+            html: true,
+            quirks: context.is_some_and(|c| c.Mode() == CSSParserMode::kHTMLQuirksMode),
+        };
+        let runtime = SELECTOR_RUNTIME.with(|value| unsafe { value.get().as_ref() });
+        let options = SelectorParserOptions {
+            namespace_context: sheet.as_ref().map(|sheet| sheet.Namespaces()),
+            parent_rule_for_nesting: parent
+                .map(|parent| parent.SelectorsHandle().clone()),
+            features: Default::default(),
+            // cpp: css_parser_impl.cc ConsumeStyleRule passes the parser
+            // context through to CSSSelectorParser. UA mode is semantic: it
+            // admits Blink's internal/custom pseudo-element selector grammar
+            // used throughout html.css. Keeping this false parsed the exact UA
+            // resource with author-sheet restrictions and silently dropped
+            // otherwise valid built-in rules.
+            ua_sheet_mode,
+            runtime_context: runtime
+                .map(|value| value as &dyn crate::css_selector::CSSSelectorRuntime),
+            usage_context: None,
+        };
+        CSSSelectorParser::ConsumeSelector(
+            stream,
+            &context,
+            nesting,
+            &options,
+            semicolon_aborts_nested_selector,
+            observer.map(|observer| &mut observer.selector_ranges),
+            arena,
+            Some(has_visited_pseudo),
+        );
+        start..arena.len()
+    }
+    pub fn HasAVX2AndPCLMUL() -> bool {
+        unavailable("CSSParserImpl::HasAVX2AndPCLMUL")
+    }
+    pub fn FindLengthOfDeclarationList(text: &StringView) -> usize {
+        unavailable("CSSParserImpl::FindLengthOfDeclarationList")
+    }
+    pub fn FindLengthOfDeclarationListAVX2(text: &StringView) -> usize {
+        unavailable("CSSParserImpl::FindLengthOfDeclarationListAVX2")
+    }
+    pub fn LazyParsingStateHandle(
+        state: &Unavailable,
+    ) -> Rc<crate::parsed_style_sheet::Unavailable>
+    {
+        unavailable("CSSParserImpl::LazyParsingStateHandle")
+    }
+    pub fn CSSNestingFeature() -> Feature {
+        Feature::Rule
+    }
+    pub fn PropertyRegistrationConvertSyntax(
+        value: Option<&crate::css_value::CSSValue>,
+    ) -> Option<ParserSyntax> {
+        crate::property_registration::ConvertSyntax(value)
+    }
+    pub fn PropertyRegistrationConvertInherits(
+        value: Option<&crate::css_value::CSSValue>,
+    ) -> Option<bool> {
+        crate::property_registration::ConvertInherits(value)
+    }
+    pub fn PropertyRegistrationConvertInitial(
+        value: Option<&crate::css_value::CSSValue>,
+        syntax: &ParserSyntax,
+        context: &CSSParserContext,
+        name: &String,
+    ) -> Option<Option<Rc<crate::css_value::CSSValue>>> {
+        match crate::property_registration::ConvertInitial(value, syntax) {
+            Ok(value) => Some(value),
+            Err(crate::css_syntax_definition::SyntaxValueError::Unsupported(_)) => {
+                ValueDiagnostic(
+                    DiagnosticKind::Unsupported,
+                    0,
+                    "CSSSyntaxDefinition::ConsumeSingleType",
+                    187,
+                );
+                None
+            }
+            Err(_) => None,
+        }
+    }
+    pub fn ConsumeCounterStyleNameInPrelude<T: TokenStreamTokenizer>(
+        stream: &mut CSSParserTokenStream<'_, T>,
+        context: &CSSParserContext,
+    ) -> AtomicString {
+        unavailable("CSSParserImpl::ConsumeCounterStyleNameInPrelude")
+    }
+    pub fn NewCounterStyleRule(
+        name: AtomicString,
+        properties: Rc<CSSPropertyValueSet>,
+    ) -> Rc<
+        crate::parsed_style_sheet::Unavailable,
+    > {
+        unavailable("CSSParserImpl::NewCounterStyleRule")
+    }
+    pub fn NewFontPaletteValuesRule(name: AtomicString, properties: Rc<CSSPropertyValueSet>)
+    -> Rc<crate::parsed_style_sheet::Unavailable>{
+        unavailable("CSSParserImpl::NewFontPaletteValuesRule")
+    }
+    pub fn NewPositionTryRule(
+        name: AtomicString,
+        properties: Rc<CSSPropertyValueSet>,
+    ) -> Rc<
+        crate::parsed_style_sheet::Unavailable,
+    > {
+        unavailable("CSSParserImpl::NewPositionTryRule")
+    }
+    pub fn NewLocationRule(
+        name: AtomicString,
+        properties: Rc<CSSPropertyValueSet>,
+    ) -> Rc<crate::parsed_style_sheet::Unavailable>
+    {
+        unavailable("CSSParserImpl::NewLocationRule")
+    }
+    pub fn NewViewTransitionRule(properties: Rc<CSSPropertyValueSet>)
+    -> Rc<crate::parsed_style_sheet::Unavailable>{
+        unavailable("CSSParserImpl::NewViewTransitionRule")
+    }
+    pub fn ParseNavigationQuery<T: TokenStreamTokenizer>(
+        stream: &mut CSSParserTokenStream<'_, T>,
+    ) -> Option<
+        Rc<crate::parsed_style_sheet::Unavailable>,
+    > {
+        unavailable("CSSParserImpl::ParseNavigationQuery")
+    }
+    pub fn ParseContainerQuerySet<T: TokenStreamTokenizer>(
+        stream: &mut CSSParserTokenStream<'_, T>,
+        context: &CSSParserContext,
+    ) -> Option<
+        Rc<crate::parsed_style_sheet::ContainerSet>,
+    > {
+        crate::parser::container_query_parser::ContainerQueryParser::new(
+            context,
+        )
+        .ParseContainerQuerySet(stream)
+    }
+    pub fn ConsumeStyleScopeForRule<T: TokenStreamTokenizer>(
+        parser: &mut CSSParserImpl<'_>,
+        stream: &mut CSSParserTokenStream<'_, T>,
+        nesting: CSSNestingType,
+        parent: Option<Rc<StyleRule>>,
+    ) -> Option<Rc<crate::style_scope::StyleScope>>
+    {
+        crate::style_scope::StyleScope::Consume(parser, stream, nesting, parent)
+    }
+    pub fn CreateImplicitStyleScope(
+    ) -> Rc<crate::style_scope::StyleScope> {
+        crate::style_scope::StyleScope::CreateImplicit()
+    }
+    pub fn ScopeRuleForNesting(
+        scope: &mut Rc<
+            crate::style_scope::StyleScope,
+        >,
+    ) -> Option<Rc<StyleRule>> {
+        scope.RuleForNesting()
+    }
+    pub fn ConsumeSyntaxDefinition<T: TokenStreamTokenizer>(
+        stream: &mut CSSParserTokenStream<'_, T>,
+    ) -> Option<ParserSyntax> {
+        crate::css_syntax_definition::CSSSyntaxDefinition::Consume(stream)
+    }
+    pub fn ConsumeSyntaxComponent<T: TokenStreamTokenizer>(
+        stream: &mut CSSParserTokenStream<'_, T>,
+    ) -> Option<ParserSyntax> {
+        crate::css_syntax_definition::CSSSyntaxDefinition::ConsumeComponent(stream)
+    }
+    pub fn CreateUniversalSyntax() -> ParserSyntax {
+        crate::css_syntax_definition::CSSSyntaxDefinition::CreateUniversal()
+    }
+    pub fn SyntaxIsUniversal(syntax: &ParserSyntax) -> bool {
+        syntax.IsUniversal()
+    }
+    pub fn VariableDataNeedsVariableResolution(data: &ParserVariableData) -> bool {
+        data.NeedsVariableResolution()
+    }
+    pub fn ParseSyntaxDefaultValue(
+        syntax: &ParserSyntax,
+        data: &ParserVariableData,
+        context: &CSSParserContext,
+    ) -> bool {
+        syntax.ParseTokens(data).is_ok()
+    }
+    pub fn ConsumeUnparsedDeclaration<T: TokenStreamTokenizer>(
+        stream: &mut CSSParserTokenStream<'_, T>,
+        context: &CSSParserContext,
+        comma_ends_declaration: bool,
+    ) -> Option<Rc<ParserVariableData>> {
+        let text = ConsumeOriginalVariableValue(stream, comma_ends_declaration);
+        let property = crate::parser::property_parser::ParseCustomPropertyWithContext(
+            "--function-value",
+            &text,
+            false,
+            context,
+        )
+        .ok()?;
+        let CSSValuePayload::kUnparsedDeclarationClass(value) = property.Value().Payload() else {
+            return None;
+        };
+        Some(value.data.clone())
+    }
+    pub fn NewPrivateVariable(
+        name: AtomicString,
+        syntax: ParserSyntax,
+        default_value: Option<Rc<ParserVariableData>>,
+        context: &CSSParserContext,
+    ) -> Rc<crate::parsed_style_sheet::Unavailable>
+    {
+        unavailable("CSSParserImpl::NewPrivateVariable")
+    }
+    pub fn ConsumeMixinArguments<T: TokenStreamTokenizer>(
+        stream: &mut CSSParserTokenStream<'_, T>,
+        context: &CSSParserContext,
+        arguments: &mut Vec<Option<Rc<ParserVariableData>>>,
+    ) -> bool {
+        // css_variable_parser.cc:421-489. Keep this in lockstep with custom
+        // function argument grammar: top-level commas split arguments, while
+        // an outer {} block admits commas as part of one argument.
+        let mut guard = BlockGuard::new(stream);
+        guard.ConsumeWhitespace();
+        while !guard.AtEnd() {
+            let value = if guard.Peek().GetType() == kLeftBraceToken {
+                let mut brace = BlockGuard::new(&mut guard);
+                brace.ConsumeWhitespace();
+                if brace.AtEnd() {
+                    return false;
+                }
+                let value = Self::ConsumeUnparsedDeclaration(&mut brace, context, false);
+                if value.is_none() || !brace.AtEnd() {
+                    return false;
+                }
+                value
+            } else {
+                if Self::StartsCustomPropertyDeclaration(&mut guard) {
+                    return false;
+                }
+                Self::ConsumeUnparsedDeclaration(&mut guard, context, true)
+            };
+            let Some(value) = value else {
+                return false;
+            };
+            arguments.push(Some(value));
+            if guard.Peek().GetType() == kCommaToken {
+                guard.ConsumeIncludingWhitespace();
+                if guard.AtEnd() || guard.Peek().GetType() == kCommaToken {
+                    return false;
+                }
+            } else if !guard.AtEnd() {
+                return false;
+            }
+        }
+        true
+    }
+    pub fn ParseCustomMediaDefinition<T: TokenStreamTokenizer>(
+        stream: &mut CSSParserTokenStream<'_, T>,
+        context: &CSSParserContext,
+    ) -> Option<Rc<QuerySet>> {
+        unavailable("CSSParserImpl::ParseCustomMediaDefinition")
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn parse(css: &str) -> ParsedStyleSheet {
+        ParseStyleSheet(
+            &String::from_utf16(&css.encode_utf16().collect::<Vec<_>>()),
+            CSSParserMode::kHTMLStandardMode,
+        )
+    }
+    fn feature_values_rule(
+        sheet: &ParsedStyleSheet,
+        index: usize,
+    ) -> Rc<crate::style_rule_font_feature_values::StyleRuleFontFeatureValues> {
+        let rule = sheet.contents.RuleAt(index);
+        let StyleRuleBase::FontFeatureValues(rule) = rule.as_ref() else {
+            panic!("expected parser-owned @font-feature-values")
+        };
+        rule.clone()
+    }
+
+    #[test]
+    fn font_feature_values_retain_all_types_families_and_duplicate_alias_order() {
+        let sheet = parse(
+            r#"@font-feature-values "Quoted, Face", Unquoted Face, Esc\61 ped, "serif" {
+                @stylistic { named: 1; }
+                @styleset { readable: 1 2 3; readable: 4 5; Readable: 6; retained: 7; }
+                @character-variant { single: 8; pair: 9 10; }
+                @swash { named: 11; }
+                @ornaments { named: 12; }
+                @annotation { named: 13; }
+                @styleset { readable: 14 15; }
+            } tail { width: 17px; }"#,
+        );
+        assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
+        assert_eq!(sheet.contents.RuleCount(), 2);
+        assert_eq!(sheet.rules.len(), 1);
+        assert_eq!(sheet.rules[0].selector_source.Utf8(), "tail ");
+        let rule = feature_values_rule(&sheet, 0);
+        assert_eq!(
+            rule.GetFamilies()
+                .iter()
+                .map(AtomicString::Utf8)
+                .collect::<Vec<_>>(),
+            vec!["Quoted, Face", "Unquoted Face", "Escaped", "serif"],
+        );
+        let storage = rule.Storage();
+        let named = AtomicString::from_str("named");
+        assert_eq!(storage.ResolveStylistic(&named), vec![1]);
+        assert_eq!(
+            storage.ResolveStyleset(&AtomicString::from_str("readable")),
+            vec![14, 15]
+        );
+        assert_eq!(
+            storage.ResolveStyleset(&AtomicString::from_str("Readable")),
+            vec![6]
+        );
+        assert_eq!(
+            storage.ResolveStyleset(&AtomicString::from_str("retained")),
+            vec![7]
+        );
+        assert_eq!(
+            storage.ResolveCharacterVariant(&AtomicString::from_str("single")),
+            vec![8]
+        );
+        assert_eq!(
+            storage.ResolveCharacterVariant(&AtomicString::from_str("pair")),
+            vec![9, 10]
+        );
+        assert_eq!(storage.ResolveSwash(&named), vec![11]);
+        assert_eq!(storage.ResolveOrnaments(&named), vec![12]);
+        assert_eq!(storage.ResolveAnnotation(&named), vec![13]);
+        let set = sheet.BuildRuleSet(&CachedMediaQueryEvaluator::default());
+        assert_eq!(set.FontFeatureValuesRules().len(), 1);
+        assert!(Rc::ptr_eq(&set.FontFeatureValuesRules()[0].value, &rule));
+    }
+
+    #[test]
+    fn font_feature_values_reject_generic_and_invalid_family_preludes() {
+        for family in [
+            "serif",
+            "sans-serif",
+            "monospace",
+            "cursive",
+            "fantasy",
+            "system-ui",
+            "math",
+            "-webkit-body",
+            "inherit",
+            "initial",
+            "unset",
+            "revert",
+            "revert-layer",
+            "default",
+            "Named, serif",
+            "Named,",
+            "",
+            "12px",
+        ] {
+            let sheet = parse(&format!(
+                "@font-feature-values {family} {{ @styleset {{ readable: 2; }} }} tail {{width:1px}}"
+            ));
+            assert_eq!(sheet.contents.RuleCount(), 1, "{family}");
+            assert_eq!(sheet.rules.len(), 1, "{family}");
+            assert!(!sheet.diagnostics.is_empty(), "{family}");
+            assert!(
+                sheet
+                    .diagnostics
+                    .iter()
+                    .all(|d| d.kind == DiagnosticKind::Invalid),
+                "{family}: {:?}",
+                sheet.diagnostics
+            );
+        }
+        // CSS-wide words are permitted as part of a multi-word family name.
+        // The pinned keyword table has no ui-* or fangsong generic IDs, so
+        // these spellings are ordinary named families in this source slice.
+        let sheet = parse(
+            "@font-feature-values inherit Font, default Face, ui-serif, ui-sans-serif, \
+             ui-monospace, ui-rounded, fangsong { @styleset { readable:2 } }",
+        );
+        assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
+        assert_eq!(feature_values_rule(&sheet, 0).GetFamilies().len(), 7);
+    }
+
+    #[test]
+    fn font_feature_values_number_math_rounds_clamps_and_retains_zero() {
+        let sheet = parse(
+            "@font-feature-values Face { @styleset {
+                values: 0 calc(1 + 1) calc(2.5) calc(-3) min(8, 4) max(1, 5) clamp(1, 6, 9) 999999999999;
+                advanced: abs(-2) pow(2, 3) sqrt(9) mod(8, 3) sin(90deg) round(up, 2.1) calc(abs(-4) + 1);
+            } @character-variant { pair: calc(2.49) calc(3.5); } }",
+        );
+        assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
+        let rule = feature_values_rule(&sheet, 0);
+        assert_eq!(
+            rule.Storage()
+                .ResolveStyleset(&AtomicString::from_str("values")),
+            vec![0, 2, 3, 0, 4, 5, 6, i32::MAX as u32],
+        );
+        assert_eq!(
+            rule.Storage()
+                .ResolveCharacterVariant(&AtomicString::from_str("pair")),
+            vec![2, 4],
+        );
+        assert_eq!(
+            rule.Storage()
+                .ResolveStyleset(&AtomicString::from_str("advanced")),
+            vec![2, 8, 3, 2, 1, 3, 5],
+        );
+    }
+
+    #[test]
+    fn font_feature_values_invalid_blocks_are_discarded_and_following_blocks_recover() {
+        for block in [
+            "@styleset { prior: 1; broken: -1; }",
+            "@styleset { prior: 1; broken: 1.5; }",
+            "@styleset { prior: 1; broken: calc(2px); }",
+            "@styleset { prior: 1; broken: calc(20%); }",
+            "@styleset { prior: 1; broken: var(--index); }",
+            "@styleset { prior: 1; broken: ; }",
+            "@styleset { prior: 1; broken: 1!important; }",
+            "@styleset { prior: 1; broken 2; }",
+            "@styleset { prior: 1; \"broken\": 2; }",
+            "@stylistic { prior: 1; broken: 2 3; }",
+            "@character-variant { prior: 1; broken: 2 3 4; }",
+            "@swash { prior: 1; broken: 2 3; }",
+            "@ornaments { prior: 1; broken: 2 3; }",
+            "@annotation { prior: 1; broken: 2 3; }",
+        ] {
+            let sheet = parse(&format!(
+                "@font-feature-values Face {{ {block} @styleset {{ good:2 }} }} tail {{width:1px}}"
+            ));
+            assert_eq!(sheet.contents.RuleCount(), 2, "{block}");
+            assert_eq!(sheet.rules.len(), 1, "{block}");
+            assert!(!sheet.diagnostics.is_empty(), "{block}");
+            assert!(
+                sheet
+                    .diagnostics
+                    .iter()
+                    .all(|d| d.kind == DiagnosticKind::Invalid),
+                "{block}: {:?}",
+                sheet.diagnostics
+            );
+            let rule = feature_values_rule(&sheet, 0);
+            let storage = rule.Storage();
+            assert_eq!(
+                storage.ResolveStyleset(&AtomicString::from_str("good")),
+                vec![2],
+                "{block}"
+            );
+            let prior = AtomicString::from_str("prior");
+            assert!(storage.ResolveStyleset(&prior).is_empty(), "{block}");
+            assert!(storage.ResolveStylistic(&prior).is_empty(), "{block}");
+            assert!(
+                storage.ResolveCharacterVariant(&prior).is_empty(),
+                "{block}"
+            );
+            assert!(storage.ResolveSwash(&prior).is_empty(), "{block}");
+            assert!(storage.ResolveOrnaments(&prior).is_empty(), "{block}");
+            assert!(storage.ResolveAnnotation(&prior).is_empty(), "{block}");
+        }
+    }
+
+    #[test]
+    fn font_feature_values_unsupported_numeric_evaluation_is_explicit_and_recovers() {
+        for value in ["sign(1em)", "calc(1em / 1px)", "sibling-index()"] {
+            let sheet = parse(&format!(
+                "@font-feature-values Face {{ @styleset {{ prior:1; unsupported:{value}; }} @styleset {{ good:2 }} }}"
+            ));
+            assert!(
+                sheet
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.kind == DiagnosticKind::Unsupported),
+                "{value}: {:?}",
+                sheet.diagnostics
+            );
+            let rule = feature_values_rule(&sheet, 0);
+            assert!(rule
+                .Storage()
+                .ResolveStyleset(&AtomicString::from_str("prior"))
+                .is_empty());
+            assert_eq!(
+                rule.Storage()
+                    .ResolveStyleset(&AtomicString::from_str("good")),
+                vec![2]
+            );
+        }
+    }
+
+    #[test]
+    fn font_feature_values_computed_style_ingestion_respects_layers_media_and_supports() {
+        let sheet = parse(
+            "@layer typography { @media screen and (min-width:600px) {
+                @font-feature-values Face { @styleset { wide:2 } }
+            }} @media print { @font-feature-values Print { @styleset { print:3 } } }
+            @supports (unknown:x) { @font-feature-values Hidden { @styleset { hidden:4 } } }
+            @font-feature-values Always { @styleset { always:5 } }",
+        );
+        assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
+        assert!(sheet.rules.is_empty());
+        let wide = sheet.BuildRuleSet(&CachedMediaQueryEvaluator::Screen(800.0, 600.0));
+        assert_eq!(wide.FontFeatureValuesRules().len(), 2);
+        let layered = &wide.FontFeatureValuesRules()[0];
+        assert_eq!(layered.value.GetFamilies()[0].Utf8(), "Face");
+        assert_eq!(
+            layered.layer.as_ref().unwrap().GetName().Utf8(),
+            "typography"
+        );
+        assert!(wide.FontFeatureValuesRules()[1].layer.is_none());
+        let narrow = sheet.BuildRuleSet(&CachedMediaQueryEvaluator::Screen(400.0, 600.0));
+        assert_eq!(narrow.FontFeatureValuesRules().len(), 1);
+        assert_eq!(
+            narrow.FontFeatureValuesRules()[0].value.GetFamilies()[0].Utf8(),
+            "Always"
+        );
+    }
+
+    #[test]
+    fn font_feature_values_observer_records_nested_feature_type_and_eof_recovers() {
+        use crate::style_rule_font_feature_values::FontFeatureType;
+        let seed = parse("");
+        let context = seed.contents.ParserContext().clone();
+        let mut contents =
+            StyleSheetContents::new(context.clone(), String::default(), None);
+        let text = String::from(
+            "@font-feature-values Face { @stylistic {a:1} @styleset {a:2} \
+             @character-variant {a:3} @swash {a:4} @ornaments {a:5} @annotation {a:6} }",
+        );
+        let mut observer = SourceObserver {
+            source: text.clone(),
+            ..SourceObserver::default()
+        };
+        CSSParserImpl::ParseStyleSheetForInspector(
+            &text,
+            Some(&context),
+            &mut contents,
+            &mut observer,
+        );
+        assert!(observer.diagnostics.is_empty());
+        assert!(observer.stack.is_empty());
+        assert_eq!(observer.ranges.len(), 7);
+        assert_eq!(
+            observer
+                .ranges
+                .iter()
+                .filter_map(|range| range.font_feature_type)
+                .collect::<Vec<_>>(),
+            vec![
+                FontFeatureType::kStylistic,
+                FontFeatureType::kStyleset,
+                FontFeatureType::kCharacterVariant,
+                FontFeatureType::kSwash,
+                FontFeatureType::kOrnaments,
+                FontFeatureType::kAnnotation,
+            ],
+        );
+        assert_eq!(
+            observer.ranges.last().unwrap().rule_type,
+            RuleType::kFontFeatureValues
+        );
+
+        let sheet = parse("@font-feature-values Face { @styleset { readable:2");
+        assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
+        assert_eq!(
+            feature_values_rule(&sheet, 0)
+                .Storage()
+                .ResolveStyleset(&AtomicString::from_str("readable")),
+            vec![2]
+        );
+        let empty = parse("@font-feature-values Face {} tail{width:1px}");
+        assert!(empty.diagnostics.is_empty(), "{:?}", empty.diagnostics);
+        assert_eq!(empty.contents.RuleCount(), 2);
+    }
+
+    #[test]
+    fn rule_selector_and_value_allocations_preserve_original_ranges() {
+        let sheet = parse(
+            "/*leading*/ a\\+b[data-v='a}b']/**/ { color : red ; width: 12px; --x:var(--y, 2px); } /*tail*/",
+        );
+        assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
+        assert_eq!(sheet.rules.len(), 1);
+        assert_eq!(
+            sheet.rules[0].selector_source.Utf8(),
+            "a\\+b[data-v='a}b']/**/ "
+        );
+        assert_eq!(
+            sheet.rules[0].declaration_source.Utf8(),
+            " color : red ; width: 12px; --x:var(--y, 2px); "
+        );
+        assert_eq!(
+            CSSPropertyValueSetRuleHandle::GetPropertyCSSValue(
+                sheet.rules[0].rule.Properties().as_ref(),
+                CSSPropertyID::kWidth
+            )
+            .unwrap()
+            .CssText()
+            .Utf8(),
+            "12px"
+        );
+        assert_eq!(sheet.contents.RuleCount(), 1);
+    }
+    #[test]
+    fn starting_style_retains_its_child_for_projection_and_rule_set_ingestion() {
+        let sheet = parse("@starting-style{.hit{font-size:31px}}.hit{width:7px}");
+        assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
+        assert_eq!(sheet.contents.RuleCount(), 2);
+        assert!(matches!(
+            sheet.contents.RuleAt(0).as_ref(),
+            StyleRuleBase::StartingStyle(_)
+        ));
+        assert_eq!(sheet.rules.len(), 2);
+
+        let set = sheet.BuildRuleSet(&CachedMediaQueryEvaluator::default());
+        let rules = set.ClassRules(&AtomicString::from_str("hit"));
+        assert_eq!(rules.len(), 2);
+        assert_eq!(
+            rules.iter().filter(|rule| rule.IsStartingStyle()).count(),
+            1
+        );
+    }
+    #[test]
+    fn nested_media_and_layers_keep_source_order_and_typed_queries() {
+        let sheet = parse(
+            "@layer reset, theme; @media screen { @layer theme { a {width:12px} @media(min-width:700px){b{height:23px}} } } @layer {c{opacity:.5}} d{width:5px}",
+        );
+        assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
+        assert_eq!(sheet.layer_statements.len(), 1);
+        assert_eq!(sheet.layer_statements[0].source_order, 0);
+        assert_eq!(sheet.rules.len(), 4);
+        assert_eq!(sheet.rules[0].media.len(), 1);
+        assert_eq!(sheet.rules[1].media.len(), 2);
+        assert_eq!(sheet.rules[1].media[1].QueryVector().len(), 1);
+        assert_eq!(
+            sheet.rules[0].layers,
+            vec![LayerSegment::Named(vec![AtomicString::from_str("theme")])]
+        );
+        assert!(matches!(
+            sheet.rules[2].layers.as_slice(),
+            [LayerSegment::Anonymous(_)]
+        ));
+        assert!(sheet.rules[3].layers.is_empty());
+        assert!(sheet
+            .rules
+            .windows(2)
+            .all(|pair| pair[0].source_order < pair[1].source_order));
+        assert_eq!(sheet.rules[1].declaration_source.Utf8(), "height:23px");
+    }
+    #[test]
+    fn translated_recovery_handles_bad_selectors_and_unsupported_rules() {
+        let sheet = parse(
+            "!bad{width:99px}@counter-style bad{ignored{}} @font-face{font-family:missing;src:url('a}b')} @media screen; good{width:7px}",
+        );
+        assert_eq!(sheet.rules.len(), 1);
+        assert_eq!(sheet.rules[0].selector_source.Utf8(), "good");
+        assert!(sheet
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Unsupported));
+        assert!(sheet
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Invalid));
+    }
+    #[test]
+    fn block_start_during_qualified_rule_recovery_is_not_consumed_as_an_ident() {
+        // css-syntax recovery may ask ConsumeStyleRule to inspect a stray
+        // block-start token. Chromium's StartsCustomPropertyDeclaration exits
+        // before speculative consumption unless the token is a valid --name.
+        let sheet = parse("{} good{width:7px}");
+        assert_eq!(sheet.rules.len(), 1);
+        assert_eq!(sheet.rules[0].selector_source.Utf8(), "good");
+    }
+    #[test]
+    fn declarations_accept_comments_nested_blocks_and_eof_recovery() {
+        let sheet = parse(
+            "a{--payload:[a;{b:'}'}];width:var(--size,17px);color:red!important;color:blue; height:21px",
+        );
+        assert_eq!(sheet.rules.len(), 1);
+        let properties = sheet.rules[0].rule.Properties();
+        assert!(CSSPropertyValueSetRuleHandle::GetPropertyCSSValue(
+            properties.as_ref(),
+            CSSPropertyID::kWidth
+        )
+        .unwrap()
+        .IsUnparsedDeclaration());
+        assert_eq!(
+            CSSPropertyValueSetRuleHandle::GetPropertyCSSValue(properties.as_ref(), CSSPropertyID::kColor)
+                .unwrap()
+                .CssText()
+                .Utf8(),
+            "red"
+        );
+        assert_eq!(
+            CSSPropertyValueSetRuleHandle::GetPropertyCSSValue(properties.as_ref(), CSSPropertyID::kHeight)
+                .unwrap()
+                .CssText()
+                .Utf8(),
+            "21px"
+        );
+    }
+    #[test]
+    fn nesting_and_computed_style_context_pseudos_recover_without_panics() {
+        let sheet = parse(
+            "@media screen{!bad{} :playing{width:98px} :open{width:99px} good{width:7px}} outer{width:3px;& child{height:99px} @media screen{width:88px}} tail{height:5px}",
+        );
+        assert_eq!(sheet.rules.len(), 5);
+        let names: Vec<_> = sheet
+            .rules
+            .iter()
+            .map(|rule| rule.selector_source.Utf8())
+            .collect();
+        assert_eq!(names, [":open", "good", "outer", "& child", "tail"]);
+        assert!(!sheet.selector_ranges.is_empty());
+        assert!(sheet.selector_ranges.iter().any(|range| {
+            SourceSlice(&sheet.source, range.start, range.end)
+                .Utf8()
+                .trim()
+                == ":open"
+        }));
+    }
+    fn property(
+        properties: &CSSPropertyValueSetRuleHandle,
+        id: CSSPropertyID,
+    ) -> Option<Rc<values::Value>> {
+        CSSPropertyValueSetRuleHandle::GetPropertyCSSValue(properties, id)
+    }
+    #[test]
+    fn font_face_descriptors_are_typed_and_keep_exact_body_source() {
+        let body = " /* } */ font-family: 'Demo'; src: local(Demo Face), bogus(x), url('a}b.woff2') format(woff2) tech(variations); unicode-range: U+0-7F, U+4??; font-weight: 900 100; font-stretch: 75% 125%; font-display: swap; font-feature-settings: 'liga' 0, 'kern' on; ascent-override: 90%; size-adjust: 110%; ";
+        let sheet = parse(&format!(
+            "@media screen{{@layer fonts{{@font-face{{{body}}}}}}}"
+        ));
+        assert_eq!(sheet.font_faces.len(), 1);
+        let face = &sheet.font_faces[0];
+        assert_eq!(face.declaration_source.Utf8(), body);
+        assert_eq!(face.media.len(), 1);
+        assert_eq!(
+            face.layers,
+            vec![LayerSegment::Named(vec![AtomicString::from_str("fonts")])]
+        );
+        let properties = face.rule.Properties();
+        assert!(matches!(
+            property(properties, CSSPropertyID::kFontFamily)
+                .unwrap()
+                .Payload(),
+            CSSValuePayload::kFontFamilyClass(_)
+        ));
+        let src = property(properties, CSSPropertyID::kSrc).unwrap();
+        let CSSValuePayload::kValueListClass(sources) = src.Payload() else {
+            panic!("typed src list")
+        };
+        assert_eq!(sources.values.len(), 2);
+        assert!(matches!(
+            sources.values[0].Payload(),
+            CSSValuePayload::kFontFaceSrcClass(values::CSSFontFaceSrcValue {
+                resource: values::FontFaceResource::Local(_),
+                ..
+            })
+        ));
+        assert_eq!(
+            src.CssText().Utf8(),
+            "local(\"Demo Face\"), url(\"a}b.woff2\") format(\"woff2\") tech(variations)"
+        );
+        assert_eq!(
+            property(properties, CSSPropertyID::kUnicodeRange)
+                .unwrap()
+                .CssText()
+                .Utf8(),
+            "U+0-7F, U+400-4FF"
+        );
+        assert_eq!(
+            property(properties, CSSPropertyID::kFontWeight)
+                .unwrap()
+                .CssText()
+                .Utf8(),
+            "900 100"
+        );
+        assert_eq!(
+            property(properties, CSSPropertyID::kFontStretch)
+                .unwrap()
+                .CssText()
+                .Utf8(),
+            "75% 125%"
+        );
+        assert_eq!(
+            property(properties, CSSPropertyID::kFontDisplay)
+                .unwrap()
+                .CssText()
+                .Utf8(),
+            "swap"
+        );
+        assert_eq!(
+            property(properties, CSSPropertyID::kFontFeatureSettings)
+                .unwrap()
+                .CssText()
+                .Utf8(),
+            "\"liga\" 0, \"kern\""
+        );
+        assert!(sheet
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Invalid));
+        assert!(!sheet
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Unsupported));
+    }
+    #[test]
+    fn keyframe_consumers_recover_and_retain_names_offsets_and_declarations() {
+        let sheet = parse(
+            "@layer motion{@media screen{@-webkit-keyframes f\\61 de { from, 50% {opacity:0;--x:var(--y);width:8px!important;} 120%{opacity:.9} unknown{width:0} to {opacity:1} } @keyframes fade{entry -20%{height:4px}}}} tail{width:1px}",
+        );
+        assert_eq!(sheet.keyframes.len(), 2);
+        let first = &sheet.keyframes[0];
+        assert_eq!(first.rule.name.Utf8(), "fade");
+        assert!(first.rule.vendor_prefixed);
+        assert_eq!(first.keyframes.len(), 2);
+        assert_eq!(first.media.len(), 1);
+        assert_eq!(first.keyframes[0].key_source.Utf8(), "from, 50% ");
+        assert_eq!(
+            first.keyframes[0].declaration_source.Utf8(),
+            "opacity:0;--x:var(--y);width:8px!important;"
+        );
+        assert_eq!(
+            first.keyframes[0]
+                .rule
+                .Keys()
+                .iter()
+                .map(|key| key.percent)
+                .collect::<Vec<_>>(),
+            vec![0.0, 0.5]
+        );
+        assert!(property(&first.keyframes[0].rule.Properties(), CSSPropertyID::kWidth).is_none());
+        let custom = first.keyframes[0].rule.Properties();
+        let CSSPropertyValueSetRuleHandle::Immutable(custom) = custom.as_ref() else {
+            panic!("immutable keyframes")
+        };
+        let declaration = custom
+            .GetPropertyCSSValue(&AtomicString::from_str("--x"))
+            .unwrap();
+        let CSSValuePayload::kUnparsedDeclarationClass(declaration) = declaration.Payload() else {
+            panic!("unparsed custom property")
+        };
+        assert!(declaration.data.is_animation_tainted);
+        assert_eq!(first.keyframes[1].rule.KeyText().Utf8(), "100%");
+        assert!(!sheet.keyframes[1].rule.vendor_prefixed);
+        assert_eq!(
+            sheet.keyframes[1].keyframes[0].rule.KeyText().Utf8(),
+            "entry -20%"
+        );
+        assert_eq!(sheet.rules[0].selector_source.Utf8(), "tail");
+        assert!(sheet
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Invalid));
+    }
+    #[test]
+    fn unsupported_descriptors_invalid_preludes_and_eof_are_recoverable() {
+        let sheet = parse(
+            "@font-face extra{src:url(no)} @keyframes none{from{width:99px}} @font-face{font-family:serif;src:url(a) tech(incremental),local('Demo');font-weight:bolder;font-display:swap!important;unicode-range:U+110000; font-feature-settings:'liga';font-style:oblique 20deg;size-adjust:calc(50%);font-family:'Valid'} @keyframes 'Quoted😀'{from{opacity:0!important}to{opacity:1",
+        );
+        assert_eq!(sheet.font_faces.len(), 1);
+        let properties = sheet.font_faces[0].rule.Properties();
+        assert_eq!(
+            property(properties, CSSPropertyID::kFontFamily)
+                .unwrap()
+                .CssText()
+                .Utf8(),
+            "Valid"
+        );
+        assert_eq!(
+            property(properties, CSSPropertyID::kSrc)
+                .unwrap()
+                .CssText()
+                .Utf8(),
+            "local(\"Demo\")"
+        );
+        assert!(property(properties, CSSPropertyID::kFontDisplay).is_none());
+        assert!(property(properties, CSSPropertyID::kFontWeight).is_none());
+        assert_eq!(sheet.keyframes.len(), 1);
+        assert_eq!(sheet.keyframes[0].rule.name.Utf8(), "Quoted😀");
+        assert_eq!(sheet.keyframes[0].keyframes.len(), 2);
+        assert_eq!(
+            sheet.keyframes[0].keyframes[1].declaration_source.Utf8(),
+            "opacity:1"
+        );
+        assert!(sheet
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Unsupported));
+        assert!(sheet
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Invalid));
+    }
+    #[test]
+    fn supports_boolean_grammar_selector_features_and_inactive_ranges() {
+        let sheet = parse(
+            "@supports (unknown-prop:x){hidden{width:1px}} @supports not (unknown-prop:x){visible{width:2px}} @supports (width:1px) and selector(.a > .b){typed{height:3px}} @supports (width:1px) or (height:1px) and (color:red){invalid{}} @supports font-format(woff2){font{}} @supports font-tech(incremental){future{}} tail{width:4px}",
+        );
+        assert_eq!(
+            sheet
+                .rules
+                .iter()
+                .map(|r| r.selector_source.Utf8())
+                .collect::<Vec<_>>(),
+            vec!["visible", "typed", "font", "tail"]
+        );
+        assert_eq!(sheet.rules[3].declaration_source.Utf8(), "width:4px");
+        assert_eq!(sheet.supports.len(), 5);
+        assert!(sheet
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Invalid));
+        let nested = parse(
+            "@supports ((width:1px) and (height:2px)){nested{width:5px}} @supports not not (width:1px){bad{}} good{}",
+        );
+        assert_eq!(nested.rules.len(), 2);
+        assert_eq!(nested.rules[0].selector_source.Utf8(), "nested");
+    }
+    #[test]
+    fn import_effects_namespace_selectors_and_late_rule_recovery() {
+        let sheet = parse(
+            "@layer reset; @import url('theme.css') layer(theme) supports(display:grid) screen; @import 'unused.css' supports((unknown:value)); @namespace svg 'http://www.w3.org/2000/svg'; svg|rect{width:1px} @import 'late.css'; @namespace late 'urn:late'; tail{height:2px}",
+        );
+        assert_eq!(sheet.imports.len(), 2);
+        assert_eq!(sheet.import_loads.len(), 2);
+        let import = &sheet.imports[0].rule;
+        assert_eq!(import.Href().Utf8(), "theme.css");
+        assert_eq!(
+            import.GetLayerName(),
+            &vec![AtomicString::from_str("theme")]
+        );
+        assert!(import.IsSupported());
+        assert!(!sheet.imports[1].rule.IsSupported());
+        assert_eq!(import.MediaQueries().MediaText().Utf8(), "screen");
+        assert!(import.ParentStyleSheet().is_some());
+        assert_eq!(sheet.namespaces.len(), 1);
+        assert_eq!(
+            sheet
+                .contents
+                .NamespaceURIFromPrefix(&AtomicString::from_str("svg"))
+                .Utf8(),
+            "http://www.w3.org/2000/svg"
+        );
+        assert_eq!(sheet.rules.len(), 2);
+        let selector = sheet.rules[0].rule.Selectors().First().unwrap();
+        assert_eq!(
+            selector.TagQName().NamespaceURI().Utf8(),
+            "http://www.w3.org/2000/svg"
+        );
+        assert!(sheet
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Invalid));
+    }
+    #[test]
+    fn nested_rules_and_bare_declarations_preserve_typed_parent_and_source_order() {
+        let sheet = parse(
+            ".outer{width:1px;&>.child{width:2px}width:3px;@media screen{height:4px;&>.inner{height:5px}height:6px}height:7px}tail{}",
+        );
+        assert_eq!(sheet.rules.len(), 4);
+        assert!(Rc::ptr_eq(
+            sheet.rules[1].parent_rule_for_nesting.as_ref().unwrap(),
+            &sheet.rules[0].rule
+        ));
+        assert_eq!(sheet.rules[0].declaration_source.Utf8(), "width:1px;");
+        let projected = crate::style_sheet_projection::ProjectStyleSheet(&sheet);
+        assert_eq!(
+            projected
+                .rules
+                .iter()
+                .filter_map(|rule| rule.declarations.first())
+                .map(|d| d.value.as_str())
+                .collect::<Vec<_>>(),
+            vec!["1px", "2px", "3px", "4px", "5px", "6px", "7px"]
+        );
+        assert_eq!(projected.rules[1].selector_text, ":is(.outer) > .child");
+        assert_eq!(projected.rules[2].declaration_text, "width:3px;");
+        assert_eq!(projected.rules[3].media_conditions, vec!["screen"]);
+        assert_eq!(projected.rules[4].selector_text, ":is(.outer) > .inner");
+        assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
+        let recovered = parse("a{width:1px;@counter-style bad{ignored{}}& b{height:2px}}tail{}");
+        assert_eq!(recovered.rules.len(), 3);
+        assert!(recovered
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Unsupported));
+    }
+    #[test]
+    fn projected_rule_typed_declarations_share_cssom_order_and_identity() {
+        let mut sheet = parse(".outer{width:1px;&>.child{height:2px}color:red}tail{opacity:.5}");
+        let projected = crate::style_sheet_projection::ProjectStyleSheet(&sheet);
+        assert_eq!(projected.rules.len(), 4);
+
+        let expected = projected
+            .rules
+            .iter()
+            .map(|rule| {
+                rule.declarations
+                    .iter()
+                    .map(|declaration| declaration.value.clone())
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let typed = (0..projected.rules.len())
+            .map(|index| {
+                sheet
+                    .TypedDeclarationsForProjectedRule(index)
+                    .expect("typed projected declarations")
+            })
+            .collect::<Vec<_>>();
+        let actual = typed
+            .iter()
+            .map(|properties| {
+                properties
+                    .iter()
+                    .map(|property| property.Value().CssText().Utf8())
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
+        assert_eq!(
+            actual,
+            vec![vec!["1px"], vec!["2px"], vec!["red"], vec!["0.5"]]
+        );
+        assert!(Rc::ptr_eq(
+            &typed[2],
+            &sheet.TypedDeclarationsForProjectedRule(2).unwrap()
+        ));
+        assert!(Rc::ptr_eq(
+            &sheet.RetainedDeclarationsForProjectedRule(0).unwrap(),
+            &sheet.rules[0].rule.Properties()
+        ));
+        assert!(!Rc::ptr_eq(&typed[1], &typed[2]));
+        assert!(sheet
+            .TypedDeclarationsForProjectedRule(projected.rules.len())
+            .is_none());
+
+        let nested = &sheet.nested_declarations[0].rule;
+        let retained = nested.InnerStyleRule().clone();
+        assert!(Rc::ptr_eq(&retained, nested.InnerStyleRule()));
+        assert!(Rc::ptr_eq(
+            &retained,
+            &nested.InnerStyleRule().clone()
+        ));
+        assert_eq!(
+            sheet.ProjectedRuleIndexForRetainedStyleRule(&retained),
+            Some(2)
+        );
+
+        let nested_range = sheet.nested_declarations[0].source_range.clone();
+        sheet.diagnostics.push(Diagnostic {
+            kind: DiagnosticKind::Unsupported,
+            offset: nested_range.body_start,
+            operation: "test unsupported translated operation",
+            source_line: line!(),
+        });
+        assert!(matches!(
+            sheet.ProjectedRuleDeclarationsAt(2),
+            Some(ProjectedRuleDeclarations::Typed(_))
+        ));
+        assert!(sheet.TypedDeclarationsForProjectedRule(2).is_some());
+        assert!(sheet.TypedDeclarationsForProjectedRule(1).is_some());
+    }
+
+    #[test]
+    fn unexposed_declaration_does_not_poison_retained_rule() {
+        let sheet = parse(".clamp{-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical}");
+        assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
+        let declarations = sheet
+            .TypedDeclarationsForProjectedRule(0)
+            .expect("the exposed declarations remain authoritative");
+        assert_eq!(
+            declarations
+                .iter()
+                .map(|declaration| declaration.PropertyID())
+                .collect::<Vec<_>>(),
+            vec![
+                CSSPropertyID::kWebkitLineClamp,
+                CSSPropertyID::kWebkitBoxOrient,
+            ]
+        );
+        assert!(sheet.RetainedDeclarationsForProjectedRule(0).is_some());
+    }
+    #[test]
+    fn source_ranges_are_utf16_and_duplicate_media_retains_same_query_owner() {
+        let sheet = parse("é😀{width:1px} @media screen{a{width:2px}}@media screen{b{width:3px}}");
+        assert_eq!(sheet.rules[0].selector_source.Utf8(), "é😀");
+        assert_eq!(sheet.rules[0].declaration_source.Utf8(), "width:1px");
+        assert_eq!(sheet.rules[0].source_range.header_end, 3);
+        assert!(Rc::ptr_eq(
+            &sheet.rules[1].media[0],
+            &sheet.rules[2].media[0]
+        ));
+    }
+    #[test]
+    fn container_rule_projects_typed_chain_and_exact_declarations() {
+        let sheet = parse(
+            "@container Card (100px < width <= 600px), style(--Theme: RED!important){@container scroll-state(stuck: top){.item{width : 17px ;--x:var(--a, [2px]);}}}",
+        );
+        assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
+        assert_eq!(sheet.rules.len(), 1);
+        assert_eq!(sheet.rules[0].container_conditions.len(), 2);
+        assert_eq!(
+            sheet.rules[0].declaration_source.Utf8(),
+            "width : 17px ;--x:var(--a, [2px]);"
+        );
+        let css = crate::style_sheet_projection::ProjectStyleSheet(&sheet);
+        let chain = &css.rules[0].container_conditions;
+        assert_eq!(chain.len(), 2);
+        assert_eq!(chain[0].queries.len(), 2);
+        assert_eq!(chain[0].queries[0].name.Utf8(), "Card");
+        let ::cssom::CSSContainerCondition::Nested(inner) =
+            chain[0].queries[0].condition.as_ref().unwrap()
+        else {
+            panic!("size condition")
+        };
+        let ::cssom::CSSContainerCondition::Feature(feature) = inner.as_ref() else {
+            panic!("typed feature")
+        };
+        assert_eq!(feature.name.Utf8(), "width");
+        assert_eq!(feature.left.operator, ::cssom::CSSContainerOperator::Less);
+        assert_eq!(
+            feature.right.operator,
+            ::cssom::CSSContainerOperator::LessEqual
+        );
+    }
+    #[test]
+    fn container_rule_keeps_media_math_as_typed_css_value() {
+        let sheet = parse(
+            "@container (width >= calc(10em + 640px)){.item{width:17px}}@container anchored(fallback: --card flip-block){.fallback{height:3px}}",
+        );
+        assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
+        assert_eq!(sheet.rules.len(), 2);
+        let condition = &sheet.rules[0].container_conditions[0];
+        assert_eq!(condition.ToString().Utf8(), "(width >= calc(10em + 640px))");
+        assert_eq!(
+            sheet.rules[1].container_conditions[0].ToString().Utf8(),
+            "anchored(fallback: --card flip-block)"
+        );
+    }
+    #[test]
+    fn container_style_range_tokens_roundtrip_and_bad_prelude_recovers() {
+        let sheet = parse(
+            "@container style(1px < var(--Limit, calc(3px > 2px)) < 8px){a{color:red}}@container none{bad{}}tail{width:2px}",
+        );
+        assert_eq!(sheet.rules.len(), 2);
+        assert!(sheet.rules[1].container_conditions.is_empty());
+        let css = crate::style_sheet_projection::ProjectStyleSheet(&sheet);
+        let ::cssom::CSSContainerCondition::Function(::cssom::CSSContainerFunction::Style, inner) =
+            css.rules[0].container_conditions[0].queries[0]
+                .condition
+                .as_ref()
+                .unwrap()
+        else {
+            panic!("style function")
+        };
+        let ::cssom::CSSContainerCondition::Feature(feature) = inner.as_ref() else {
+            panic!("style range")
+        };
+        let data = feature.reference.as_ref().unwrap();
+        let restored = crate::container_projection::RestoreContainerVariableData(data);
+        assert_eq!(
+            restored.original_text.Utf8(),
+            "var(--Limit, calc(3px > 2px))"
+        );
+        assert_eq!(restored.tokens.len(), data.tokens.len());
+        assert!(restored.NeedsVariableResolution());
+        assert_eq!(
+            crate::container_projection::ProjectContainerVariableData(&restored),
+            *data
+        );
+    }
+    #[test]
+    fn scopes_keep_computed_style_boundaries_and_nested_scope_chains() {
+        let sheet = parse(
+            "@scope (.root, #other) to (.stop){.item{width:1px}@scope to (.limit){.deep{height:2px}}}@scope{.implicit{color:red}}@scope (a::before){bad{}}tail{width:3px}",
+        );
+        assert_eq!(sheet.scopes.len(), 3);
+        assert_eq!(sheet.rules.len(), 4);
+        assert_eq!(sheet.rules[1].scope_conditions.len(), 2);
+        assert!(sheet.rules[3].scope_conditions.is_empty());
+        let projected = crate::style_sheet_projection::ProjectStyleSheet(&sheet);
+        assert_eq!(
+            projected.rules[0].scope_conditions[0].root,
+            ::cssom::CSSScopeRoot::ExplicitSelectorList(".root, #other".into())
+        );
+        assert_eq!(
+            projected.rules[0].scope_conditions[0].limit,
+            Some(".stop".into())
+        );
+        assert_eq!(
+            projected
+                .rules
+                .iter()
+                .find(|rule| rule.declaration_text == "height:2px")
+                .unwrap()
+                .scope_conditions[1]
+                .root,
+            ::cssom::CSSScopeRoot::ImplicitStylesheetOwner
+        );
+        assert_eq!(
+            projected
+                .rules
+                .iter()
+                .find(|rule| rule.declaration_text == "height:2px")
+                .unwrap()
+                .scope_conditions[1]
+                .limit,
+            Some(".limit".into())
+        );
+        assert_eq!(sheet.rules[0].declaration_source.Utf8(), "width:1px");
+        assert!(sheet
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Invalid));
+    }
+    #[test]
+    fn property_registrations_validate_schema_initial_and_keep_descriptor_source() {
+        let body = "syntax: '<length>+ | auto'; inherits: false; initial-value: 001px 2vw;";
+        let sheet = parse(&format!(
+            "@media screen{{@layer settings{{@property --size{{{body}}}}}}}@property --any{{syntax:'*';inherits:true}}@property --bad{{syntax:'<length>';inherits:false;initial-value:1em}}@property --vars{{syntax:'*';inherits:true;initial-value:var(--x)}}@property --wide{{syntax:'*';inherits:true;initial-value:initial}}@property --missing{{syntax:'<integer>';inherits:false}}tail{{width:3px}}"
+        ));
+        assert_eq!(sheet.property_registration_effects.len(), 2);
+        assert_eq!(sheet.rules.len(), 1);
+        let effect = &sheet.property_registration_effects[0];
+        assert_eq!(effect.name.Utf8(), "--size");
+        assert!(!effect.inherits);
+        assert_eq!(effect.syntax.Components().len(), 2);
+        let CSSValuePayload::kValueListClass(list) = effect.initial.as_ref().unwrap().Payload()
+        else {
+            panic!("typed repeated initial")
+        };
+        assert_eq!(list.values.len(), 2);
+        assert!(sheet.property_registration_effects[1].initial.is_none());
+        let projected = crate::style_sheet_projection::ProjectStyleSheet(&sheet);
+        assert_eq!(projected.property_rules.len(), 2);
+        assert_eq!(projected.property_rules[0].declaration_text, body);
+        assert_eq!(
+            projected.property_rules[0].initial_value_text,
+            Some("001px 2vw".into())
+        );
+        assert_eq!(projected.property_rules[0].media_conditions, vec!["screen"]);
+        assert_eq!(projected.property_rules[0].layer_name, "settings");
+        assert!(sheet
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Invalid));
+    }
+    #[test]
+    fn property_descriptor_syntax_and_unsupported_initial_recover() {
+        let sheet = parse(
+            "@property --bad{syntax:'<length> +';inherits:true;initial-value:1px}@property --important{syntax:'*';inherits:false!important;initial-value:x}@property --math{syntax:'<number>';inherits:false;initial-value:calc(1 + 2)}@property --good{syntax:'<color>';inherits:false;initial-value:#1234}a{height:4px}",
+        );
+        assert_eq!(sheet.property_registration_effects.len(), 1);
+        assert_eq!(sheet.property_registration_effects[0].name.Utf8(), "--good");
+        assert_eq!(sheet.rules.len(), 1);
+        assert!(sheet
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Unsupported));
+        let projected = crate::style_sheet_projection::ProjectStyleSheet(&sheet);
+        assert!(matches!(
+            projected.property_rules[0].initial_value,
+            Some(::cssom::CSSRegisteredPropertyValue::Color { .. })
+        ));
+    }
+    #[test]
+    fn production_rule_set_ingests_buckets_media_layers_and_scopes() {
+        let sheet = parse(
+            "@layer reset,theme;\
+             #plain{width:1px}\
+             @media screen and (min-width:600px){@layer theme{.wide{height:2px}}}\
+             @media print{.print-only{height:3px}}\
+             @scope (.root) to (.stop){article{padding-left:4px}}",
+        );
+        let medium = CachedMediaQueryEvaluator::Screen(800.0, 600.0);
+        let set = sheet.BuildRuleSet(&medium);
+
+        // RuleCount also includes the @scope boundary selectors retained for
+        // source-ordered scope bucketing.
+        assert_eq!(set.RuleCount(), 5);
+        assert_eq!(set.IdRules(&AtomicString::from_str("plain")).len(), 1);
+        assert_eq!(set.ClassRules(&AtomicString::from_str("wide")).len(), 1);
+        assert!(set
+            .ClassRules(&AtomicString::from_str("print-only"))
+            .is_empty());
+        assert_eq!(set.TagRules(&AtomicString::from_str("article")).len(), 1);
+
+        let theme_rule = &set.ClassRules(&AtomicString::from_str("wide"))[0];
+        let theme = set
+            .CascadeLayers()
+            .GetOrAddSubLayer(&[AtomicString::from_str("theme")]);
+        assert_eq!(set.LayerForRule(theme_rule), Some(&theme));
+
+        let article = &set.TagRules(&AtomicString::from_str("article"))[0];
+        let scope = set.ScopeForRule(article).expect("scope interval");
+        assert!(scope.From().is_some());
+        assert!(scope.To().is_some());
+    }
+    #[test]
+    fn production_rule_set_rebuilds_when_media_results_change() {
+        let sheet = parse("@media (min-width:600px){.wide{width:1px}} .always{width:2px}");
+        let narrow = CachedMediaQueryEvaluator::Screen(500.0, 600.0);
+        let wide = CachedMediaQueryEvaluator::Screen(800.0, 600.0);
+        let first = sheet.EnsureRuleSet(&narrow);
+        assert!(first
+            .borrow()
+            .ClassRules(&AtomicString::from_str("wide"))
+            .is_empty());
+        let second = sheet.EnsureRuleSet(&wide);
+        assert!(!Rc::ptr_eq(&first, &second));
+        assert_eq!(
+            second
+                .borrow()
+                .ClassRules(&AtomicString::from_str("wide"))
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn function_parser_retains_declarations_and_registry_identity() {
+        let sheet = parse(
+            "@function --size(--base type(<length>): 4px) returns type(<length>) {\
+                 --local: 7px; result: var(--base);\
+             }",
+        );
+        assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
+        assert_eq!(sheet.functions.len(), 1);
+        let base = sheet.functions[0].rule.clone();
+        let StyleRuleBase::Function(function) = base.as_ref() else {
+            panic!("retained rule must be @function")
+        };
+        assert_eq!(function.Name().Utf8(), "--size");
+        assert_eq!(function.GetParameters().len(), 1);
+        assert_eq!(function.GetParameters()[0].name.Utf8(), "--base");
+        assert_eq!(
+            function.GetParameters()[0]
+                .default_value
+                .as_ref()
+                .unwrap()
+                .original_text
+                .Utf8(),
+            "4px"
+        );
+        assert_eq!(function.GetReturnType().ToString().Utf8(), "<length>");
+        let children = function.ChildRules();
+        let declarations = children
+            .iter()
+            .find_map(|rule| match rule.as_ref() {
+                StyleRuleBase::FunctionDeclarations(declarations) => Some(declarations.clone()),
+                _ => None,
+            })
+            .expect("function declaration block");
+        let locals = crate::rule_set::FunctionDeclarationValues(&declarations);
+        assert!(locals.iter().any(|(name, value)| {
+            name.Utf8() == "--local" && value.original_text.Utf8() == "7px"
+        }));
+
+        let registry = sheet.FunctionRegistry(&CachedMediaQueryEvaluator::Screen(800.0, 600.0));
+        let retained = registry
+            .FunctionForName(&AtomicString::from_str("--size"))
+            .expect("registered function");
+        assert!(Rc::ptr_eq(retained.Base(), &base));
+    }
+
+    #[test]
+    fn stylesheet_mixin_registry_retains_parser_rule_and_respects_media() {
+        let sheet = parse(
+            "@media (min-width:600px) { @mixin --card(--edge: 3px) {\
+                 --local: 9px; color: red;\
+             } }",
+        );
+        assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
+        assert_eq!(sheet.mixins.len(), 1);
+        let name = AtomicString::from_str("--card");
+        assert!(sheet
+            .MixinForName(&CachedMediaQueryEvaluator::Screen(500.0, 600.0), &name)
+            .is_none());
+        let active = sheet
+            .MixinForName(&CachedMediaQueryEvaluator::Screen(800.0, 600.0), &name)
+            .expect("active mixin");
+        assert!(Rc::ptr_eq(&active, &sheet.mixins[0].rule));
+        let StyleRuleBase::Mixin(mixin) = active.as_ref() else {
+            panic!("retained rule must be @mixin")
+        };
+        assert_eq!(mixin.GetParameters().len(), 1);
+        assert_eq!(
+            mixin.GetParameters()[0]
+                .default_value
+                .as_ref()
+                .unwrap()
+                .original_text
+                .Utf8(),
+            "3px"
+        );
+        assert!(mixin
+            .ChildRules()
+            .iter()
+            .any(|rule| { matches!(rule.as_ref(), StyleRuleBase::FunctionDeclarations(_)) }));
+    }
+
+    #[test]
+    fn document_function_registry_applies_sheet_and_layer_order() {
+        let early = parse("@function --pick() { result: 1px; }");
+        let later_layered = parse("@layer theme { @function --pick() { result: 2px; } }");
+        let later_unlayered = parse("@function --pick() { result: 3px; }");
+        let medium = CachedMediaQueryEvaluator::Screen(800.0, 600.0);
+        let registry = ScopedFunctionRuleMap::FromStyleSheets(
+            &[&early, &later_layered, &later_unlayered],
+            &medium,
+        );
+        let selected = registry
+            .FunctionForName(&AtomicString::from_str("--pick"))
+            .expect("document function");
+        assert!(Rc::ptr_eq(
+            selected.Base(),
+            &later_unlayered.functions[0].rule
+        ));
+    }
+
+    #[test]
+    fn apply_mixin_arguments_and_contents_keep_typed_fake_parent_owner() {
+        let sheet = parse(
+            "@mixin --box(--a, --b) {\
+                 @result { width: var(--a); @contents; }\
+             }\
+             .target { @apply --box(4px, 5px){ color: red; } }",
+        );
+        assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
+        let target = sheet
+            .contents
+            .ChildRules()
+            .iter()
+            .find_map(|rule| match rule.as_ref() {
+                StyleRuleBase::Style(style) if style.SelectorsText().Utf8().contains(".target") => {
+                    Some(style.clone())
+                }
+                _ => None,
+            })
+            .expect("target style rule");
+        let children = target.ChildRules().expect("nested @apply");
+        let apply = children
+            .iter()
+            .find_map(|rule| match rule.as_ref() {
+                StyleRuleBase::ApplyMixin(apply) => Some(apply),
+                _ => None,
+            })
+            .expect("typed @apply rule");
+        assert!(apply.HasContentsBlock());
+        assert_eq!(apply.GetArguments().len(), 2);
+        assert_eq!(
+            apply.GetArguments()[0]
+                .as_ref()
+                .unwrap()
+                .original_text
+                .Utf8(),
+            "4px"
+        );
+        assert_eq!(
+            apply.GetArguments()[1]
+                .as_ref()
+                .unwrap()
+                .original_text
+                .Utf8(),
+            "5px"
+        );
+        assert!(!apply.ChildRules().is_empty());
+
+        let medium = CachedMediaQueryEvaluator::Screen(800.0, 600.0);
+        let set = sheet.BuildRuleSet(&medium);
+        // cpp: style_rule.cc:604-624,642-821. The invoking rule plus the
+        // recursively cloned @result/@contents declarations retain the
+        // .target selector; every expansion clone carries the exact binding
+        // owner into MatchResult.
+        let target_rules = set.ClassRules(&AtomicString::from_str("target"));
+        assert_eq!(target_rules.len(), 5);
+        assert_eq!(
+            target_rules
+                .iter()
+                .filter(|data| data.Rule().GetMixinParameterBindings().is_some())
+                .count(),
+            3
+        );
+    }
+}
+
+thread_local! {static PARSER_TRACE_STACK:RefCell<Vec<browser_tracing::Span>>=const {RefCell::new(Vec::new())};}

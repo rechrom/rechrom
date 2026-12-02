@@ -50,15 +50,16 @@
 use crate::cascade_layer::CascadeLayer;
 use crate::cascade_layered::CascadeLayered;
 use crate::media_query_result::{MediaQueryResultFlags, MediaQuerySetResult};
-use crate::production_css_value::CSSVariableData;
-use crate::production_style_sheet::{
-    ContainerSet as ContainerQuerySet, ProductionMediaQueryEvaluator as MediaQueryEvaluator,
-    ProductionRuleFeatureSet as RuleFeatureSet, QuerySet as MediaQuerySet, Unavailable,
+use crate::css_values::CSSVariableData;
+use crate::parsed_style_sheet::{
+    ContainerSet as ContainerQuerySet, CachedMediaQueryEvaluator as MediaQueryEvaluator,
+    QuerySet as MediaQuerySet, Unavailable,
 };
+use crate::rule_feature_set::RuleFeatureSet;
 use crate::style_rule::MixinParameterBindings;
 use crate::style_rule_font_feature_values::StyleRuleFontFeatureValues;
 use crate::style_scope::StyleScope;
-type StyleRuleKeyframes = crate::production_style_sheet::ConcreteKeyframes;
+type StyleRuleKeyframes = crate::parsed_style_sheet::ConcreteKeyframes;
 // Blink rule classes not translated yet (uninhabited; never parsed).
 type StyleRuleViewTransition = Unavailable;
 type StyleRuleCounterStyle = Unavailable;

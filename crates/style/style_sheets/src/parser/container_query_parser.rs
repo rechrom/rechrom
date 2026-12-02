@@ -21,10 +21,10 @@ use crate::{
         },
         css_tokenizer::CSSTokenizer,
         media_query_parser::{FeatureSet, MediaQueryFeatureFlags, MediaQueryParser},
-        production_property_parser::ValidateVariableTokensWithArgumentGrammar,
+        property_parser::ValidateVariableTokensWithArgumentGrammar,
     },
-    production_css_value as values,
-    production_style_sheet::{Backend, Feature},
+    css_values as values,
+    parsed_style_sheet::{Backend, Feature},
 };
 use foundation::{AtomicString, CSSValueID, String, StringView};
 use std::rc::Rc;
@@ -152,7 +152,9 @@ pub fn CollectComponentTokens<T: TokenStreamTokenizer>(
     }
 }
 
-fn ProductionMediaValue(value: &CSSNumericLiteralValue) -> Rc<values::Value> {
+// Rechrom glue: wraps a parsed numeric literal as the CSSValue the container
+// feature set evaluates (Blink keeps the CSSPrimitiveValue itself).
+fn CSSValueFromNumericLiteral(value: &CSSNumericLiteralValue) -> Rc<values::Value> {
     if let Some(math) = value.MathValue() {
         values::math(math.expression.clone(), math.range)
     } else {
@@ -281,7 +283,7 @@ impl FeatureSet for ContainerFeatureSet<'_> {
                 .map(MediaQueryExpValue::FromValue);
         }
         if feature == "fallback" {
-            return crate::parser::production_property_parser::ConsumeAnchoredFallbackQueryValue(
+            return crate::parser::property_parser::ConsumeAnchoredFallbackQueryValue(
                 s,
                 self.context.Mode(),
             )
@@ -291,10 +293,10 @@ impl FeatureSet for ContainerFeatureSet<'_> {
         Some(match value {
             MediaQueryExpValue::Invalid => MediaQueryExpValue::Invalid,
             MediaQueryExpValue::Id(id) => MediaQueryExpValue::Id(id),
-            MediaQueryExpValue::Value(v) => MediaQueryExpValue::Value(ProductionMediaValue(&v)),
+            MediaQueryExpValue::Value(v) => MediaQueryExpValue::Value(CSSValueFromNumericLiteral(&v)),
             MediaQueryExpValue::Ratio(v) => MediaQueryExpValue::FromRatio(
-                ProductionMediaValue(&v.0),
-                ProductionMediaValue(&v.1),
+                CSSValueFromNumericLiteral(&v.0),
+                CSSValueFromNumericLiteral(&v.1),
             ),
         })
     }

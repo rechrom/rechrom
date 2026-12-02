@@ -579,8 +579,8 @@ impl DOMJavaScriptBindings {
         runtime: &mut dyn JavaScriptHostRuntime,
     ) -> HostResult {
         struct WorldScope {
-            slot: Rc<RefCell<Option<Rc<style::ProductionCSSDOMWrapperWorld>>>>,
-            previous: Option<Rc<style::ProductionCSSDOMWrapperWorld>>,
+            slot: Rc<RefCell<Option<Rc<style::DOMWrapperWorld>>>>,
+            previous: Option<Rc<style::DOMWrapperWorld>>,
         }
         impl Drop for WorldScope {
             fn drop(&mut self) {
@@ -610,7 +610,7 @@ impl DOMJavaScriptBindings {
                 world.clone()
             }
             _ => {
-                let world = Rc::new(style::ProductionCSSDOMWrapperWorld { identity, world_id });
+                let world = Rc::new(style::DOMWrapperWorld { identity, world_id });
                 self.cssom_world_value = Some(world.clone());
                 world
             }

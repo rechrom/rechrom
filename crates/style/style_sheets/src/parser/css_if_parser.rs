@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     if_condition::IfCondition, parser::media_query_parser::MediaQueryFeatureFlags,
-    parser::container_query_parser::ContainerQueryParser, production_style_sheet::Backend,
+    parser::container_query_parser::ContainerQueryParser, parsed_style_sheet::Backend,
 };
 use std::rc::Rc;
 

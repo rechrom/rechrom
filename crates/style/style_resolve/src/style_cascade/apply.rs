@@ -15,9 +15,9 @@ use crate::css_property_value::CSSPropertyValue;
 use crate::custom_properties::{CustomProperties, SubstitutionContext};
 use crate::layout_theme::SystemColorContext;
 use crate::match_result::{MatchResult, MatchedPropertiesData, MatchedPropertySet, TreeScope};
-use crate::production_container_runtime::ProductionContainerRuntime;
-use crate::production_css_value;
-use crate::production_style_builder::{ColorSchemeSettings, ElementStyleResources, FontMetricsResolver};
+use crate::container_query_evaluator::ContainerQueryEvaluator;
+use crate::css_values;
+use crate::style_builder::{ColorSchemeSettings, ElementStyleResources, FontMetricsResolver};
 use crate::properties::css_property::CSSProperty;
 use crate::style_resolver_state::{
     ComputedStyleHandle, ElementResolveContext, StyleRequest, StyleResolverState,
@@ -32,7 +32,7 @@ use style_parser::css_property_value_set::{
     CSSPropertyValueSetRuleHandle, ImmutableCSSPropertyValueSet,
 };
 use style_sheets::media_queries::MediaValuesCachedData;
-use style_sheets::production_style_sheet::ProductionFunctionRegistry;
+use style_sheets::parsed_style_sheet::ScopedFunctionRuleMap;
 use style_sheets::property_registry::PropertyRegistry;
 
 /// cpp: the Document is a TreeScope. Declarations without a shadow scope
@@ -73,13 +73,13 @@ pub struct StyleCascadeInputs<'a> {
     pub pseudo_id: PseudoId,
     pub originating_style: Option<ComputedStyleHandle>,
     pub subject_node: Option<usize>,
-    pub container_runtime: Option<&'a ProductionContainerRuntime<'a>>,
+    pub container_runtime: Option<&'a ContainerQueryEvaluator<'a>>,
     pub custom_properties: Option<&'a CustomProperties>,
     pub parent_custom_properties: Option<&'a CustomProperties>,
     pub substitution_context: SubstitutionContext<'a>,
     pub image_resolver: Option<&'a ElementStyleResources<'a>>,
     pub property_registry: Option<&'a PropertyRegistry>,
-    pub function_registry: Option<&'a ProductionFunctionRegistry>,
+    pub function_registry: Option<&'a ScopedFunctionRuleMap>,
     pub animations: Option<&'a ActiveInterpolationsMap>,
     pub transitions: Option<&'a ActiveInterpolationsMap>,
     pub font_metrics: Option<&'a dyn FontMetricsResolver>,
@@ -127,7 +127,7 @@ thread_local! {
         Rc<CSSPropertyValueSetRuleHandle> = {
             let property = CSSPropertyValue::new(
                 &CSSPropertyName::new(CSSPropertyID::kColor),
-                production_css_value::initial_color(),
+                css_values::initial_color(),
                 false,
                 false,
                 0,
@@ -167,7 +167,7 @@ pub fn ApplyMatchResult(
 pub fn ApplyInlineProperties(
     mut inputs: StyleCascadeInputs<'_>,
     builder: &mut ComputedStyleBuilder,
-    properties: &[(CSSPropertyName, Rc<production_css_value::Value>)],
+    properties: &[(CSSPropertyName, Rc<css_values::Value>)],
 ) -> Result<u32, Vec<CascadeFallback>> {
     // cpp: StyleResolver::ApplyBaseStyleNoCache MISU branch
     // (style_resolver.cc) applies each inline declaration through

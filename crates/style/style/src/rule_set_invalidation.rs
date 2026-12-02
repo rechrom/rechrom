@@ -362,18 +362,18 @@ mod tests {
     use layout_style::style::computed_style_constants::PseudoId;
     use style_match::{cascade_origin::CascadeOrigin, match_result::MatchResult, part_names::PartNames};
     use style_resolve::element_rule_collector::*;
-    use crate::production_style_sheet::{ParseStyleSheet, ProductionMediaQueryEvaluator};
+    use crate::parsed_style_sheet::{ParseStyleSheet, CachedMediaQueryEvaluator};
     use crate::{
-        media_queries::{production_container_query::ContainerState, MediaValuesCachedData},
+        media_queries::{container_query_evaluation::ContainerState, MediaValuesCachedData},
         parser::css_parser_mode::CSSParserMode,
-        production_container_runtime::ProductionContainerRuntime,
+        container_query_evaluator::ContainerQueryEvaluator,
     };
     use style_resolve::custom_properties::CustomProperties;
     use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMShadowRootMode};
     use foundation::{AtomicString, Persistent, String as WTFString};
     use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 
-    fn parse(css: &str) -> crate::production_style_sheet::ProductionStyleSheet {
+    fn parse(css: &str) -> crate::parsed_style_sheet::ParsedStyleSheet {
         ParseStyleSheet(
             &WTFString::from_utf16(&css.encode_utf16().collect::<Vec<_>>()),
             CSSParserMode::kHTMLStandardMode,
@@ -386,7 +386,7 @@ mod tests {
             ".hit{color:red} #target > span.hit[data-k='v']{display:block} \
              .absent.hit{width:1px} @media (min-width:100px){span.hit{height:3px}}",
         );
-        let medium = ProductionMediaQueryEvaluator::Screen(800.0, 600.0);
+        let medium = CachedMediaQueryEvaluator::Screen(800.0, 600.0);
         let rule_set = Rc::new(sheet.BuildRuleSet(&medium));
 
         let mut owner = dom::DOM::new();
@@ -461,7 +461,7 @@ mod tests {
              .hit::first-letter{font-size:21px}",
         );
         let rule_set =
-            Rc::new(sheet.BuildRuleSet(&ProductionMediaQueryEvaluator::Screen(800.0, 600.0)));
+            Rc::new(sheet.BuildRuleSet(&CachedMediaQueryEvaluator::Screen(800.0, 600.0)));
         let mut owner = dom::DOM::new();
         let document = owner.GetDocumentMut();
         let element = document.CreateElement(
@@ -535,7 +535,7 @@ mod tests {
         for pseudo in ["::backdrop", "::marker", "::first-line", "::before::marker"] {
             let sheet = parse(&format!(".hit{pseudo}{{color:red}}"));
             let rules =
-                Rc::new(sheet.BuildRuleSet(&ProductionMediaQueryEvaluator::Screen(800.0, 600.0)));
+                Rc::new(sheet.BuildRuleSet(&CachedMediaQueryEvaluator::Screen(800.0, 600.0)));
             let invalidated = InvalidateRuleSets(
                 &[rules],
                 document,
@@ -555,7 +555,7 @@ mod tests {
              .hit::placeholder{font-size:30px}",
         );
         let rule_set =
-            Rc::new(sheet.BuildRuleSet(&ProductionMediaQueryEvaluator::Screen(800.0, 600.0)));
+            Rc::new(sheet.BuildRuleSet(&CachedMediaQueryEvaluator::Screen(800.0, 600.0)));
         let mut owner = dom::DOM::new();
         let document = owner.GetDocumentMut();
         let input = document.CreateElement(
@@ -632,7 +632,7 @@ mod tests {
     fn starting_style_uses_recalc_old_style_owner() {
         let sheet = parse("@starting-style{.hit{font-size:31px}}.hit{width:7px}");
         let rule_set =
-            Rc::new(sheet.BuildRuleSet(&ProductionMediaQueryEvaluator::Screen(800.0, 600.0)));
+            Rc::new(sheet.BuildRuleSet(&CachedMediaQueryEvaluator::Screen(800.0, 600.0)));
         let mut owner = dom::DOM::new();
         let document = owner.GetDocumentMut();
         let element = document.CreateElement(
@@ -694,7 +694,7 @@ mod tests {
              :host(.absent){display:none}",
         );
         let rule_set =
-            Rc::new(sheet.BuildRuleSet(&ProductionMediaQueryEvaluator::Screen(800.0, 600.0)));
+            Rc::new(sheet.BuildRuleSet(&CachedMediaQueryEvaluator::Screen(800.0, 600.0)));
         let mut owner = dom::DOM::new();
         let document = owner.GetDocumentMut();
         let outer = document.CreateElement(
@@ -747,7 +747,7 @@ mod tests {
     fn slotted_rules_use_named_slot_assignment_in_the_owning_scope() {
         let sheet = parse("::slotted(.chosen){width:21px}::slotted(.absent){display:none}");
         let rule_set =
-            Rc::new(sheet.BuildRuleSet(&ProductionMediaQueryEvaluator::Screen(800.0, 600.0)));
+            Rc::new(sheet.BuildRuleSet(&CachedMediaQueryEvaluator::Screen(800.0, 600.0)));
         let mut owner = dom::DOM::new();
         let document = owner.GetDocumentMut();
         let host = document.CreateElementDefault(DOMNamespace::kHTML, "x-host".into());
@@ -809,7 +809,7 @@ mod tests {
     fn part_rule_invalidation_is_bounded_to_part_elements() {
         let sheet = parse(".user::part(label){color:red}");
         let rule_set =
-            Rc::new(sheet.BuildRuleSet(&ProductionMediaQueryEvaluator::Screen(800.0, 600.0)));
+            Rc::new(sheet.BuildRuleSet(&CachedMediaQueryEvaluator::Screen(800.0, 600.0)));
         let mut owner = dom::DOM::new();
         let document = owner.GetDocumentMut();
         let host = document.CreateElement(
@@ -855,7 +855,7 @@ mod tests {
              x-host::part(other){display:none}",
         );
         let rule_set =
-            Rc::new(sheet.BuildRuleSet(&ProductionMediaQueryEvaluator::Screen(800.0, 600.0)));
+            Rc::new(sheet.BuildRuleSet(&CachedMediaQueryEvaluator::Screen(800.0, 600.0)));
         let mut owner = dom::DOM::new();
         let document = owner.GetDocumentMut();
         let host = document.CreateElementDefault(DOMNamespace::kHTML, "x-host".into());
@@ -953,7 +953,7 @@ mod tests {
              x-outer::part(outer){opacity:.5}",
         );
         let rule_set =
-            Rc::new(sheet.BuildRuleSet(&ProductionMediaQueryEvaluator::Screen(800.0, 600.0)));
+            Rc::new(sheet.BuildRuleSet(&CachedMediaQueryEvaluator::Screen(800.0, 600.0)));
         let mut selectors = SelectorDocumentState::default();
         for (scope, names) in &scopes {
             let mut result = MatchResult::default();
@@ -1023,7 +1023,7 @@ mod tests {
              @scope (.outer) to (.limit){.hit{width:2px}}",
         );
         let rule_set =
-            Rc::new(sheet.BuildRuleSet(&ProductionMediaQueryEvaluator::Screen(800.0, 600.0)));
+            Rc::new(sheet.BuildRuleSet(&CachedMediaQueryEvaluator::Screen(800.0, 600.0)));
 
         let mut owner = dom::DOM::new();
         let document = owner.GetDocumentMut();
@@ -1146,7 +1146,7 @@ mod tests {
              @container (width > 100px){.hit{display:block}}",
         );
         let rule_set =
-            Rc::new(sheet.BuildRuleSet(&ProductionMediaQueryEvaluator::Screen(800.0, 600.0)));
+            Rc::new(sheet.BuildRuleSet(&CachedMediaQueryEvaluator::Screen(800.0, 600.0)));
         let mut owner = dom::DOM::new();
         let document = owner.GetDocumentMut();
         let container = document.CreateElementDefault(DOMNamespace::kHTML, "section".into());
@@ -1180,7 +1180,7 @@ mod tests {
             em_size: 16.0,
             ..Default::default()
         };
-        let runtime = ProductionContainerRuntime {
+        let runtime = ContainerQueryEvaluator {
             document,
             media: &media,
             states: &states,
@@ -1244,7 +1244,7 @@ mod tests {
             container,
             ContainerState::SizeOnly(80.0, 50.0, writing_direction),
         )]);
-        let narrow_runtime = ProductionContainerRuntime {
+        let narrow_runtime = ContainerQueryEvaluator {
             states: &narrow_states,
             ..runtime
         };
@@ -1272,7 +1272,7 @@ mod tests {
         let sheet =
             parse(".shape{fill:blue} #source-parent .shape{fill:red} use .shape{fill:green}");
         let rule_set =
-            Rc::new(sheet.BuildRuleSet(&ProductionMediaQueryEvaluator::Screen(800.0, 600.0)));
+            Rc::new(sheet.BuildRuleSet(&CachedMediaQueryEvaluator::Screen(800.0, 600.0)));
         let mut owner = html::html_parser::ParseHTML(
             r##"<svg><defs id="source-parent"><rect id="box" class="shape" width="10" height="10"/></defs><use href="#box"/></svg>"##,
         );

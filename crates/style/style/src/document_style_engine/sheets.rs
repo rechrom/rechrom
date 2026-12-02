@@ -11,7 +11,7 @@ pub(super) struct GlobalStyleInputs {
     pub(super) sheets: Arc<Vec<(Rc<CSSStyleSheet>, CascadeOrigin)>>,
     pub(super) scopes: Arc<Vec<Option<usize>>>,
     pub(super) media: MediaValuesCachedData,
-    pub(super) function_registry: Rc<crate::production_style_sheet::ProductionFunctionRegistry>,
+    pub(super) function_registry: Rc<crate::parsed_style_sheet::ScopedFunctionRuleMap>,
     /// Whether any active rule carries @scope conditions.
     pub(super) has_scope_rules: bool,
 }
@@ -21,7 +21,7 @@ pub(super) struct GlobalStyleInputs {
 /// RuleSets and the scoped resolver supplies the active author RuleSets. CSSOM
 /// retains the role on each UA sheet so this assembly can preserve those
 /// owners without widening StyleEngine's public update boundary.
-pub(super) struct ProductionResolverRuleSets {
+pub(super) struct ResolverRuleSets {
     pub(super) html_user_agent:
         crate::resolver::style_resolver::ActiveStyleSheetRuleSet,
     pub(super) html_quirks_user_agent:
@@ -62,7 +62,7 @@ pub(super) struct RetainedResolverRuleSets {
     // shadow-root or ordinary attribute change, but not on a CSSOM inline
     // style write, so a per-frame `element.style` mutation keeps the bundle.
     pub(super) structure: (dom::Node, u64),
-    pub(super) rule_sets: Rc<ProductionResolverRuleSets>,
+    pub(super) rule_sets: Rc<ResolverRuleSets>,
     // Diagnostic counters the assembly would have reported, replayed on reuse.
     pub(super) rule_sets_consulted: usize,
     pub(super) skipped_owner_media: usize,
@@ -116,7 +116,7 @@ use crate::active_style_sheets::SheetQueryMetadata;
 pub(super) type RetainedRuleSet =
     Rc<crate::rule_set::RuleSet>;
 
-pub(super) fn ProductionRuleSetDifference(
+pub(super) fn RuleSetDifference(
     old: &RetainedRuleSet,
     new: &RetainedRuleSet,
 ) -> RetainedRuleSet {
@@ -295,7 +295,7 @@ impl DocumentStyleEngine {
             // Blink. RuleSet consumers must continue evaluating that outer
             // condition from CSSOM rather than treating this owner as merged.
             let transferred = sheet
-                .ParsedBacking::<crate::production_style_sheet::ProductionStyleSheet>()
+                .ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>()
                 .filter(|parsed| {
                     parsed.source.Utf8() == sheet.SourceText()
                         && parsed.contents.ParserContext().Mode() == expected_mode
@@ -312,7 +312,7 @@ impl DocumentStyleEngine {
                 }
                 self.typed_sheet_source_parses += 1;
                 let source = foundation::String::FromUtf8(sheet.SourceText().as_bytes());
-                Rc::new(crate::production_style_sheet::ParseStyleSheet(
+                Rc::new(crate::parsed_style_sheet::ParseStyleSheet(
                     &source,
                     expected_mode,
                 ))
@@ -331,7 +331,7 @@ impl DocumentStyleEngine {
                 parsed
             };
             if parsed.diagnostics.iter().any(|diagnostic| {
-                diagnostic.kind == crate::production_style_sheet::DiagnosticKind::Unsupported
+                diagnostic.kind == crate::parsed_style_sheet::DiagnosticKind::Unsupported
             }) {
                 self.diagnostics.push(DocumentStyleError::Unsupported(
                     "typed stylesheet contains unsupported syntax",
@@ -347,9 +347,9 @@ impl DocumentStyleEngine {
     // attachment identity stays distinct; only immutable parse contents share.
     pub(super) fn InternInlineSheetContents(
         &mut self,
-        parsed: Rc<crate::production_style_sheet::ProductionStyleSheet>,
+        parsed: Rc<crate::parsed_style_sheet::ParsedStyleSheet>,
     ) -> (
-        Rc<crate::production_style_sheet::ProductionStyleSheet>,
+        Rc<crate::parsed_style_sheet::ParsedStyleSheet>,
         bool,
     ) {
         if !parsed.contents.IsCacheableForStyleElement() {
@@ -386,9 +386,9 @@ impl DocumentStyleEngine {
             .as_ref()
             .is_some_and(|previous| MediaDiffersOnlyByViewport(previous, media));
         let evaluator =
-            crate::production_style_sheet::ProductionMediaQueryEvaluator::FromCachedData(media);
+            crate::parsed_style_sheet::CachedMediaQueryEvaluator::FromCachedData(media);
         let forced_colors_evaluator =
-            crate::production_style_sheet::ProductionMediaQueryEvaluator::ForMediaType(
+            crate::parsed_style_sheet::CachedMediaQueryEvaluator::ForMediaType(
                 "ua-forced-colors",
                 media,
             );
@@ -397,8 +397,8 @@ impl DocumentStyleEngine {
                 .translated_rule_set_environment
                 .as_ref()
                 .is_some_and(|previous| {
-                    let previous_evaluator = crate::production_style_sheet::
-                        ProductionMediaQueryEvaluator::FromCachedData(previous);
+                    let previous_evaluator = crate::parsed_style_sheet::
+                        CachedMediaQueryEvaluator::FromCachedData(previous);
                     sheets.iter().all(|(sheet, _)| {
                         sheet.owner_media_conditions.iter().all(|condition| {
                             let queries = self
@@ -594,14 +594,14 @@ impl DocumentStyleEngine {
     /// assembled bundle while its active sheets, media environment and DOM
     /// structure are unchanged. Typed-sheet/RuleSet synchronization clears it
     /// (InvalidateSynchronizedStyleSheets).
-    pub(super) fn RetainedProductionResolverRuleSets(
+    pub(super) fn ActiveResolverRuleSets(
         &mut self,
         document: &Document,
         media: &MediaValuesCachedData,
         sheets: &[(&CSSStyleSheet, CascadeOrigin)],
         active_sheets: &Arc<Vec<(Rc<CSSStyleSheet>, CascadeOrigin)>>,
         active_sheet_scopes: &Arc<Vec<Option<usize>>>,
-    ) -> Option<Rc<ProductionResolverRuleSets>> {
+    ) -> Option<Rc<ResolverRuleSets>> {
         let structure = document.CollectionMembershipKey();
         if let Some(retained) = self.retained_resolver_rule_sets.as_ref() {
             if structure == Some(retained.structure)
@@ -618,7 +618,7 @@ impl DocumentStyleEngine {
         }
         let consulted_before = self.translated_rule_shadow_stats.rule_sets_consulted;
         let skipped_before = self.translated_rule_shadow_stats.skipped_owner_media;
-        let rule_sets = Rc::new(self.ProductionResolverRuleSets(
+        let rule_sets = Rc::new(self.ResolverRuleSets(
             document,
             media,
             sheets,
@@ -642,13 +642,13 @@ impl DocumentStyleEngine {
     /// StyleResolver::MatchAllRules. Owner-level media is outside
     /// StyleSheetContents in Chromium, so it is filtered here before the
     /// retained RuleSet enters the resolver.
-    pub(super) fn ProductionResolverRuleSets(
+    pub(super) fn ResolverRuleSets(
         &mut self,
         document: &Document,
         media: &MediaValuesCachedData,
         sheets: &[(&CSSStyleSheet, CascadeOrigin)],
         sheet_scopes: &[Option<usize>],
-    ) -> Option<ProductionResolverRuleSets> {
+    ) -> Option<ResolverRuleSets> {
         let values = DocumentMediaValues::new(document, media);
         let evaluator = crate::media_queries::MediaQueryEvaluator::new(&values);
         let mut html_user_agent = None;
@@ -764,7 +764,7 @@ impl DocumentStyleEngine {
                 self.empty_user_agent_rules.clone(),
             )
         });
-        Some(ProductionResolverRuleSets {
+        Some(ResolverRuleSets {
             html_user_agent,
             html_quirks_user_agent,
             forced_colors_user_agent,
@@ -893,7 +893,7 @@ impl DocumentStyleEngine {
         self.inline_sheet_contents
             .retain(|_, contents| contents.strong_count() != 0);
         let document = &*document_owner;
-        let parser_context = crate::production_style_sheet::InlineStyleSheetParserContext();
+        let parser_context = crate::parsed_style_sheet::InlineStyleSheetParserContext();
         // StyleElement::Process and StyleSheetCandidateNode changes are already
         // recorded by DOM. Discover new candidates only in inserted subtrees;
         // text/media/type edits revisit their existing style owner directly.
@@ -965,13 +965,13 @@ impl DocumentStyleEngine {
                         .unwrap_or_else(|| crate::ParseCSS(""))
                 } else if let Some(contents) = cached {
                     let mut projection =
-                        crate::production_style_sheet_projection::ProjectStyleSheet(&contents);
+                        crate::style_sheet_projection::ProjectStyleSheet(&contents);
                     projection.AttachParsedBacking(source, contents);
                     projection
                 } else {
                     let sheet = crate::ParseCSS(source);
                     if let Some(contents) =
-                        sheet.ParsedBacking::<crate::production_style_sheet::ProductionStyleSheet>()
+                        sheet.ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>()
                     {
                         self.InternInlineSheetContents(contents);
                     }

@@ -4,7 +4,7 @@
 #![allow(non_snake_case)]
 use crate::{
     css_primitive_value::UnitType, css_value::CSSValuePayload,
-    media_queries::MediaValuesCachedData, production_css_value::Value,
+    media_queries::MediaValuesCachedData, css_values::Value,
     properties::longhand_dispatch::LonghandApplicationError,
 };
 use foundation::{
@@ -65,13 +65,13 @@ pub(super) fn ConvertLength(
     root: f32,
     media: &MediaValuesCachedData,
 ) -> Result<Length> {
-    let mut resolver = super::production_style_builder::MathLengthResolver(
+    let mut resolver = super::style_builder::MathLengthResolver(
         id,
         b.GetFontDescription().ComputedSize(),
         root,
         b.EffectiveZoom(),
         media,
-        Some(super::production_style_builder::CurrentComputedLineHeight(
+        Some(super::style_builder::CurrentComputedLineHeight(
             b,
         )),
         None,
@@ -664,7 +664,7 @@ pub fn Apply(
 mod tests {
     use super::*;
     use crate::parser::{
-        css_parser_mode::CSSParserMode, production_property_parser::ParseProperty,
+        css_parser_mode::CSSParserMode, property_parser::ParseProperty,
     };
     use foundation::String;
     fn initial() -> &'static ComputedStyle {

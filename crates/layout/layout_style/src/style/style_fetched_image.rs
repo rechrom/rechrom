@@ -330,7 +330,7 @@ mod tests {
 
     #[test]
     fn computed_css_values_keep_the_same_owner_and_url_semantics() {
-        use crate::css::css_url_data::ProductionURL;
+        use crate::css::css_url_data::KURL;
         use crate::style::{computed_style::ComputedStyle, forward::CSSValuePhase};
 
         let _heap = foundation::LayoutHeapScope::new();
@@ -348,7 +348,7 @@ mod tests {
             let fetched = foundation::MakeGarbageCollected(StyleFetchedImage::new(
                 CSSUrlData::new(
                     foundation::String::from(unresolved),
-                    ProductionURL::FromString(resolved),
+                    KURL::FromString(resolved),
                 ),
                 7,
                 Some(SizeF::new(40.0, 20.0)),

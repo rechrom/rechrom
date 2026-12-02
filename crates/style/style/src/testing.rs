@@ -4,9 +4,9 @@
 #![allow(non_snake_case)]
 
 use crate::document_style_engine::{DocumentStyleEngine, DocumentStyleError};
-use crate::media_queries::production_container_query::ContainerState;
+use crate::media_queries::container_query_evaluation::ContainerState;
 use crate::media_queries::MediaValuesCachedData;
-use crate::resolver::production_style_builder::ColorSchemeSettings;
+use crate::resolver::style_builder::ColorSchemeSettings;
 use dom::{style_state::StyleUpdateImpact, DOM};
 
 pub use crate::document_style_engine::UserAgentStyleSheetInput;

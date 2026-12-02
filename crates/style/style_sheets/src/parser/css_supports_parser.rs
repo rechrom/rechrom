@@ -2,7 +2,7 @@
 // cpp: css_supports_parser.h:20-117; css_supports_parser.cc:24-315.
 // The three-state Boolean operators preserve parse failures even in short-circuit
 // expressions. The selector, at-rule, named-feature and blink-feature registries
-// are CSSSupportsParser's own associated functions (production_style_sheet.rs).
+// are CSSSupportsParser's own associated functions (parsed_style_sheet.rs).
 #![allow(non_snake_case)]
 use super::{
     conditional_parser::{AtIdent, ConsumeAnyValue, ConsumeIfIdent},

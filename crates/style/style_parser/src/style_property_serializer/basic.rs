@@ -217,14 +217,14 @@ impl StylePropertySerializer<'_> {
             CSSValueID::kAuto
         });
         if style == CSSValueID::kAuto {
-            return crate::production_css_value::identifier(mode).CssText();
+            return crate::css_values::identifier(mode).CssText();
         }
         if mode == CSSValueID::kWrap {
-            return crate::production_css_value::identifier(style).CssText();
+            return crate::css_values::identifier(style).CssText();
         }
-        let mut out = crate::production_css_value::identifier(mode).CssText();
+        let mut out = crate::css_values::identifier(mode).CssText();
         out.push(' ');
-        out.push_string(&crate::production_css_value::identifier(style).CssText());
+        out.push_string(&crate::css_values::identifier(style).CssText());
         out
     }
     pub(super) fn WhiteSpaceValue(&self) -> String {
@@ -253,17 +253,17 @@ impl StylePropertySerializer<'_> {
             _ => None,
         };
         if let Some(value) = combined {
-            return crate::production_css_value::identifier(value).CssText();
+            return crate::css_values::identifier(value).CssText();
         }
         let mut out = String::from("");
         if collapse != CSSValueID::kCollapse {
-            out.push_string(&crate::production_css_value::identifier(collapse).CssText());
+            out.push_string(&crate::css_values::identifier(collapse).CssText());
         }
         if wrap != CSSValueID::kWrap {
             if !out.empty() {
                 out.push(' ');
             }
-            out.push_string(&crate::production_css_value::identifier(wrap).CssText());
+            out.push_string(&crate::css_values::identifier(wrap).CssText());
         }
         debug_assert!(!out.empty());
         out

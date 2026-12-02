@@ -89,7 +89,7 @@ impl CascadeResolver {
     // CascadeResolver::CurrentProperty(): the outer longhand lock is restored
     // after a re-entrant custom-property interpolation has populated the
     // retained variable owner.
-    pub fn AllowSubstitution(&self, data: Option<&style_parser::production_css_value::CSSVariableData>) -> bool {
+    pub fn AllowSubstitution(&self, data: Option<&style_parser::css_values::CSSVariableData>) -> bool {
         if !data.is_some_and(|data| data.is_animation_tainted) {
             return true;
         }

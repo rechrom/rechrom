@@ -33,12 +33,12 @@ use crate::longhand_dispatch::ResolvePhysical;
 use crate::match_result::{
     MatchResult, MatchedProperties, MatchedPropertySet, MixinParameterBindings, TreeScope,
 };
-use crate::production_container_runtime::{
-    ApplyContainerUnitDependencies, ContainerQuery, ProductionContainerChange,
-    ProductionContainerSelector,
+use crate::container_query_evaluator::{
+    ApplyContainerUnitDependencies, ContainerQuery, ContainerQueryChange,
+    ContainerSelector,
 };
-use crate::production_css_value::{self, CSSVariableData};
-use crate::production_style_builder;
+use crate::css_values::{self, CSSVariableData};
+use crate::style_builder;
 use crate::properties::css_property::{CSSProperty, Flags};
 use crate::style_cascade::active_interpolations::{
     ActiveInterpolations, ActiveInterpolationsMap, InterpolationKind,
@@ -66,7 +66,7 @@ use style_parser::css_parser_token::CSSParserToken;
 use style_parser::css_parser_token_stream::CSSParserTokenStream;
 use style_parser::css_property_value_set::CSSPropertyValueSetRuleHandle;
 use style_parser::css_tokenizer::CSSTokenizer;
-use style_parser::production_property_parser::{
+use style_parser::property_parser::{
     ParseCustomProperty, ParseDeclarationList, VariableTokenReplay,
 };
 use style_sheets::if_condition::IfCondition;
@@ -74,7 +74,7 @@ use style_sheets::media_queries::media_query_exp::{MediaQueryExpBounds, MediaQue
 use style_sheets::media_queries::{MediaValuesCached, MediaValuesCachedData};
 use style_sheets::parser::container_query_parser::ContainerSet;
 use style_sheets::parser::css_if_parser::CSSIfParser;
-use style_sheets::production_style_sheet::{ProductionFunctionHandle, QuerySet};
+use style_sheets::parsed_style_sheet::{StyleRuleFunctionRef, QuerySet};
 use style_sheets::style_rule::StyleRuleBase;
 
 type ParserContext = CSSParserContext;
@@ -201,28 +201,28 @@ fn ResolveSystemFontLonghand(
     property: CSSPropertyID,
     system_font: CSSValueID,
     document: &dom::Document,
-) -> Result<Rc<production_css_value::Value>, ()> {
+) -> Result<Rc<css_values::Value>, ()> {
     {
         use CSSPropertyID::*;
         let value = match property {
-            kFontFamily => production_css_value::list(
-                vec![Rc::new(production_css_value::Value::new(
-                    CSSValuePayload::kFontFamilyClass(production_css_value::CSSFontFamilyValue(
+            kFontFamily => css_values::list(
+                vec![Rc::new(css_values::Value::new(
+                    CSSValuePayload::kFontFamilyClass(css_values::CSSFontFamilyValue(
                         foundation::String::from(SystemFontFamily(system_font).as_str()),
                     )),
                 ))],
-                production_css_value::ListSeparator::Comma,
+                css_values::ListSeparator::Comma,
             ),
             // Keep a negative result: FontBuilder::SetSize rejects it and
             // therefore preserves the inherited size, as Chromium does.
-            kFontSize => production_css_value::numeric(
+            kFontSize => css_values::numeric(
                 SystemFontSize(system_font, document) as f64,
                 UnitType::kPixels,
             ),
             kFontOpticalSizing | kFontKerning => {
-                production_css_value::identifier(CSSValueID::kAuto)
+                css_values::identifier(CSSValueID::kAuto)
             }
-            kFontSizeAdjust => production_css_value::identifier(CSSValueID::kNone),
+            kFontSizeAdjust => css_values::identifier(CSSValueID::kNone),
             kFontStyle
             | kFontVariantLigatures
             | kFontVariantCaps
@@ -236,7 +236,7 @@ fn ResolveSystemFontLonghand(
             | kLineHeight
             | kFontFeatureSettings
             | kFontVariationSettings
-            | kFontLanguageOverride => production_css_value::identifier(CSSValueID::kNormal),
+            | kFontLanguageOverride => css_values::identifier(CSSValueID::kNormal),
             _ => return Err(()),
         };
         Ok(value)
@@ -417,7 +417,7 @@ impl<'a> StyleResolverState<'a> {
         }
     }
     pub(crate) fn unset(&self) -> Rc<ResolverValue> {
-        production_css_value::wide(CSSValueID::kUnset)
+        css_values::wide(CSSValueID::kUnset)
             .expect("unset is a concrete production CSSValue")
     }
     pub fn take_fallbacks(&self) -> Vec<CascadeFallback> {
@@ -442,7 +442,7 @@ impl<'a> StyleResolverState<'a> {
         font_size: f32,
     ) -> CustomProperties {
         let length = |number, unit| {
-            production_style_builder::Pixels(
+            style_builder::Pixels(
                 CSSPropertyID::kVariable,
                 number,
                 unit,
@@ -456,7 +456,7 @@ impl<'a> StyleResolverState<'a> {
         };
         CustomProperties::ComputeWithRegistry(
             parent,
-            std::iter::empty::<&production_css_value::PropertyValue>(),
+            std::iter::empty::<&css_values::PropertyValue>(),
             self.substitution_context,
             self.property_registry,
             &length,
@@ -569,7 +569,7 @@ impl<'a> StyleResolverState<'a> {
             }
         };
         let length = |number, unit| {
-            production_style_builder::Pixels(
+            style_builder::Pixels(
                 CSSPropertyID::kVariable,
                 number,
                 unit,
@@ -607,7 +607,7 @@ impl<'a> StyleResolverState<'a> {
     pub(crate) fn ApplySampledInterpolation(
         &self,
         interpolations: &ActiveInterpolations,
-        mut value: Rc<production_css_value::Value>,
+        mut value: Rc<css_values::Value>,
         origin: CascadeOrigin,
         state: &StyleResolverState<'_>,
         cascade: &mut StyleCascade<'_, '_>,
@@ -632,7 +632,7 @@ impl<'a> StyleResolverState<'a> {
             if let CSSValuePayload::kUnparsedDeclarationClass(unparsed) = value.Payload() {
                 let mut data = (*unparsed.data).clone();
                 data.is_animation_tainted = true;
-                value = production_css_value::unparsed_with_context(
+                value = css_values::unparsed_with_context(
                     data,
                     unparsed.mode,
                     unparsed.base_url.clone(),
@@ -682,13 +682,13 @@ impl<'a> StyleResolverState<'a> {
         // cpp: style_cascade.cc:2701-2702 uses Unzoomed(). The source length
         // is therefore reconstructed at zoom 1 before it is converted back to
         // a CSS primitive value.
-        production_style_builder::MathLengthResolver(
+        style_builder::MathLengthResolver(
             CSSPropertyID::kInvalid,
             font,
             self.root_font_size,
             1.0,
             media,
-            Some(production_style_builder::CurrentComputedLineHeight(
+            Some(style_builder::CurrentComputedLineHeight(
                 &state.StyleBuilder(),
             )),
             self.document_element_style.get().map(|style| {
@@ -910,7 +910,7 @@ impl<'a> StyleResolverState<'a> {
                 true,
                 None,
                 v.mode,
-                style_parser::production_css_execution_context::ProductionCSSReferrer::Empty(),
+                style_parser::execution_context::Referrer::Empty(),
                 false,
                 style_parser::css_parser_context::SecureContextMode::kInsecureContext,
                 None,
@@ -948,13 +948,13 @@ impl<'a> StyleResolverState<'a> {
             .unwrap_or(CSSParserMode::kHTMLStandardMode);
         Rc::new(ResolverValue::new(
             CSSValuePayload::kUnparsedDeclarationClass(
-                production_css_value::CSSUnparsedDeclarationValue {
+                css_values::CSSUnparsedDeclarationValue {
                     data,
                     mode,
                     base_url: context
                         .as_ref()
                         .map(|context| context.BaseURL().clone())
-                        .unwrap_or(production_css_value::ProductionURL::Null),
+                        .unwrap_or(css_values::KURL::Null),
                     resource_fetch_restriction: context.as_ref().map_or(
                         style_model::css_resource_fetch_restriction::ResourceFetchRestriction::kNone,
                         |c| c.ResourceFetchRestriction(),
@@ -984,7 +984,7 @@ impl<'a> StyleResolverState<'a> {
             "revert-rule" => CSSValueID::kRevertRule,
             _ => return None,
         };
-        production_css_value::wide(keyword)
+        css_values::wide(keyword)
     }
     pub(crate) fn ParseSingleValue(
         &self,
@@ -992,7 +992,7 @@ impl<'a> StyleResolverState<'a> {
         stream: &mut TokenStream<'_>,
         context: &ParserContext,
     ) -> Option<Rc<ResolverValue>> {
-        style_sheets::parser::production_property_parser::ParsePropertyWithContext(
+        style_sheets::parser::property_parser::ParsePropertyWithContext(
             id,
             &stream.RemainingText().ToString(),
             false,
@@ -1018,7 +1018,7 @@ impl<'a> StyleResolverState<'a> {
             );
             strict.as_ref()
         };
-        style_sheets::parser::production_property_parser::ParsePropertyWithContext(
+        style_sheets::parser::property_parser::ParsePropertyWithContext(
             id,
             &stream.RemainingText().ToString(),
             false,
@@ -1035,13 +1035,13 @@ impl<'a> StyleResolverState<'a> {
     pub(crate) fn PropertyCycleNode(&self, name: &CSSPropertyName) -> CSSPropertyName {
         name.clone()
     }
-    pub(crate) fn FunctionCycleNode(&self, function: &ProductionFunctionHandle) -> CSSPropertyName {
+    pub(crate) fn FunctionCycleNode(&self, function: &StyleRuleFunctionRef) -> CSSPropertyName {
         CSSPropertyName::new(CSSPropertyID::kAll)
     }
     pub(crate) fn LocalCycleNode(
         &self,
         name: &AtomicString,
-        function: Option<&ProductionFunctionHandle>,
+        function: Option<&StyleRuleFunctionRef>,
     ) -> CSSPropertyName {
         CSSPropertyName::custom(name.clone())
     }
@@ -1188,22 +1188,22 @@ impl<'a> StyleResolverState<'a> {
         while !guard.AtEnd() {
             let token = guard.Peek().clone();
             let value = if token.GetType() == kIdentToken
-                && production_css_value::wide(token.Id()).is_none()
+                && css_values::wide(token.Id()).is_none()
                 && token.Id() != CSSValueID::kDefault
             {
                 guard.ConsumeIncludingWhitespace();
-                Some(production_css_value::custom_ident(
+                Some(css_values::custom_ident(
                     &token.Value().ToString(),
                     CSSPropertyID::kInvalid,
                 ))
             } else if token.GetType() == kStringToken {
                 guard.ConsumeIncludingWhitespace();
-                Some(production_css_value::string(token.Value().ToString()))
+                Some(css_values::string(token.Value().ToString()))
             } else if token.GetType() == kNumberToken
                 && token.GetNumericValueType() == NumericValueType::kIntegerValueType
             {
                 guard.ConsumeIncludingWhitespace();
-                Some(production_css_value::numeric(
+                Some(css_values::numeric(
                     token.NumericValue(),
                     UnitType::kInteger,
                 ))
@@ -1229,11 +1229,11 @@ impl<'a> StyleResolverState<'a> {
         drop(guard);
         stream.ConsumeWhitespace();
         Rc::new(ResolverValue::new(CSSValuePayload::kFunctionClass(
-            production_css_value::CSSFunctionValue {
+            css_values::CSSFunctionValue {
                 function_id: CSSValueID::kIdent,
-                arguments: production_css_value::CSSValueList::new(
+                arguments: css_values::CSSValueList::new(
                     values,
-                    production_css_value::ListSeparator::Space,
+                    css_values::ListSeparator::Space,
                 ),
             },
         )))
@@ -1346,7 +1346,7 @@ impl<'a> StyleResolverState<'a> {
         &self,
         name: &AtomicString,
         scope: Option<&dyn TreeScope>,
-    ) -> Option<(Rc<ProductionFunctionHandle>, Rc<dyn TreeScope>)> {
+    ) -> Option<(Rc<StyleRuleFunctionRef>, Rc<dyn TreeScope>)> {
         let Some(registry) = self.function_registry else {
             self.unsupported("css-function-owner");
             return None;
@@ -1358,12 +1358,12 @@ impl<'a> StyleResolverState<'a> {
             )
         })
     }
-    pub(crate) fn FunctionName(&self, function: &ProductionFunctionHandle) -> AtomicString {
+    pub(crate) fn FunctionName(&self, function: &StyleRuleFunctionRef) -> AtomicString {
         function.Name().clone()
     }
     pub(crate) fn FunctionParameters(
         &self,
-        function: &ProductionFunctionHandle,
+        function: &StyleRuleFunctionRef,
     ) -> Vec<(AtomicString, Rc<CSSSyntaxDefinition>, Option<Variable>)> {
         function
             .GetParameters()
@@ -1377,7 +1377,7 @@ impl<'a> StyleResolverState<'a> {
             })
             .collect()
     }
-    pub(crate) fn FunctionReturnType(&self, function: &ProductionFunctionHandle) -> Rc<CSSSyntaxDefinition> {
+    pub(crate) fn FunctionReturnType(&self, function: &StyleRuleFunctionRef) -> Rc<CSSSyntaxDefinition> {
         Rc::new(function.GetReturnType().clone())
     }
     pub(crate) fn ConsumeFunctionArguments(
@@ -1418,7 +1418,7 @@ impl<'a> StyleResolverState<'a> {
         }
         arguments
     }
-    pub(crate) fn FunctionAsGroup(&self, function: &ProductionFunctionHandle) -> Rc<Vec<Rc<StyleRuleBase>>> {
+    pub(crate) fn FunctionAsGroup(&self, function: &StyleRuleFunctionRef) -> Rc<Vec<Rc<StyleRuleBase>>> {
         Rc::new(function.ChildRules().clone())
     }
     pub(crate) fn RuleChildren(&self, group: &Vec<Rc<StyleRuleBase>>) -> Vec<Rc<StyleRuleBase>> {
@@ -1647,23 +1647,23 @@ impl<'a> StyleResolverState<'a> {
     pub(crate) fn ContainerQueries(&self, queries: &ContainerSet) -> Vec<Rc<ContainerQuery>> {
         queries.Queries().to_vec()
     }
-    pub(crate) fn QuerySelector(&self, query: &ContainerQuery) -> Rc<ProductionContainerSelector> {
-        Rc::new(ProductionContainerSelector::FromQuery(query))
+    pub(crate) fn QuerySelector(&self, query: &ContainerQuery) -> Rc<ContainerSelector> {
+        Rc::new(ContainerSelector::FromQuery(query))
     }
-    pub(crate) fn SelectorSelectsAnyContainer(&self, selector: &ProductionContainerSelector) -> bool {
+    pub(crate) fn SelectorSelectsAnyContainer(&self, selector: &ContainerSelector) -> bool {
         if selector.HasUnknownFeature() {
             self.unsupported("container-query-unknown-feature");
         }
         selector.SelectsAnyContainer()
     }
     pub(crate) fn QuerySetDependencyFlags(&self, query: &ContainerQuery, result: &mut MatchResult) {
-        ProductionContainerSelector::FromQuery(query).SetDependencyFlags(result)
+        ContainerSelector::FromQuery(query).SetDependencyFlags(result)
     }
     pub(crate) fn QueryDetermineStartingElement(
         &self,
         element: &ElementResolveContext,
         pseudo: layout_style::style::computed_style_constants::PseudoId,
-        selector: &ProductionContainerSelector,
+        selector: &ContainerSelector,
         nearest_size_container: Option<&ElementResolveContext>,
     ) -> Option<Rc<ElementResolveContext>> {
         let Some(runtime) = self.container_runtime else {
@@ -1693,7 +1693,7 @@ impl<'a> StyleResolverState<'a> {
     pub(crate) fn QueryFindContainer(
         &self,
         starting: Option<&ElementResolveContext>,
-        selector: &ProductionContainerSelector,
+        selector: &ContainerSelector,
         scope: Option<&dyn TreeScope>,
     ) -> Option<Rc<ElementResolveContext>> {
         let Some(runtime) = self.container_runtime else {
@@ -1703,17 +1703,17 @@ impl<'a> StyleResolverState<'a> {
         let node = runtime.FindContainer(starting.and_then(|element| element.element), selector)?;
         Some(Rc::new(ElementResolveContext::ForElement(node)))
     }
-    pub(crate) fn NearestContainerChange(&self) -> ProductionContainerChange {
-        ProductionContainerChange::NearestContainer
+    pub(crate) fn NearestContainerChange(&self) -> ContainerQueryChange {
+        ContainerQueryChange::NearestContainer
     }
-    pub(crate) fn DescendantContainersChange(&self) -> ProductionContainerChange {
-        ProductionContainerChange::DescendantContainers
+    pub(crate) fn DescendantContainersChange(&self) -> ContainerQueryChange {
+        ContainerQueryChange::DescendantContainers
     }
     pub(crate) fn QueryEvalAndAdd(
         &self,
         container: &ElementResolveContext,
         query: &ContainerQuery,
-        change: ProductionContainerChange,
+        change: ContainerQueryChange,
         result: &mut MatchResult,
     ) -> bool {
         let Some(runtime) = self.container_runtime else {
@@ -1782,7 +1782,7 @@ impl<'a> StyleResolverState<'a> {
                 {
                     return None;
                 }
-                Some(production_css_value::math(expression, ValueRange::All))
+                Some(css_values::math(expression, ValueRange::All))
             }
         }
     }
@@ -1869,15 +1869,15 @@ impl<'a> StyleResolverState<'a> {
     }
     pub(crate) fn PrimitiveCreateFromLength(&self, length: Length, zoom: f32) -> Rc<ResolverValue> {
         if length.IsFixed() {
-            production_css_value::numeric(length.Pixels() as f64 / zoom as f64, UnitType::kPixels)
+            css_values::numeric(length.Pixels() as f64 / zoom as f64, UnitType::kPixels)
         } else if length.IsPercent() {
-            production_css_value::numeric(length.PercentValue() as f64, UnitType::kPercentage)
+            css_values::numeric(length.PercentValue() as f64, UnitType::kPercentage)
         } else if length.IsCalculated() {
             match crate::css_math_expression_node::CSSMathExpressionNode::FromCalculationValue(
                 &length.GetCalculationValue(),
                 zoom,
             ) {
-                Ok(expression) => production_css_value::math(
+                Ok(expression) => css_values::math(
                     expression,
                     if length.GetCalculationValue().GetValueRange()
                         == LengthValueRange::kNonNegative
@@ -1932,7 +1932,7 @@ impl<'a> StyleResolverState<'a> {
         self.compute_primitive(value, state, "primitive-resolution")
     }
     pub(crate) fn NewNumericLiteralValue(&self, value: f64, unit: UnitType) -> Rc<ResolverValue> {
-        production_css_value::numeric(value, unit)
+        css_values::numeric(value, unit)
     }
     pub(crate) fn FeatureBounds(
         &self,
@@ -1950,7 +1950,7 @@ impl<'a> StyleResolverState<'a> {
         let value = feature.ReferenceValue();
         Rc::new(ResolverValue::new(
             CSSValuePayload::kUnparsedDeclarationClass(
-                production_css_value::CSSUnparsedDeclarationValue {
+                css_values::CSSUnparsedDeclarationValue {
                     data: value.data.clone(),
                     mode: value.mode,
                     base_url: value.base_url.clone(),
@@ -2256,7 +2256,7 @@ impl<'a> StyleResolverState<'a> {
                 CSSPropertyID::kBackgroundImage | CSSPropertyID::kMaskImage
             ) {
                 if let CSSValuePayload::kValueListClass(list) = value.Payload() {
-                    Some(production_css_value::list(
+                    Some(css_values::list(
                         list.values
                             .iter()
                             .cloned()
@@ -2323,7 +2323,7 @@ impl<'a> StyleResolverState<'a> {
             let conversion_data = state.CssToLengthConversionData();
             let conversion_media = &conversion_data.media;
             let result = if let Some(images) = self.image_resolver {
-                production_style_builder::ApplyWithImageResolverColorSchemeAndRootStyle(
+                style_builder::ApplyWithImageResolverColorSchemeAndRootStyle(
                     property.PropertyID(),
                     &mut state.StyleBuilderMut(),
                     parent,
@@ -2342,7 +2342,7 @@ impl<'a> StyleResolverState<'a> {
                     }),
                 )
             } else {
-                production_style_builder::ApplyWithColorSchemeSettingsAndRootStyle(
+                style_builder::ApplyWithColorSchemeSettingsAndRootStyle(
                     property.PropertyID(),
                     &mut state.StyleBuilderMut(),
                     parent,

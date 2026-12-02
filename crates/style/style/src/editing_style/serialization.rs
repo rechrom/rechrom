@@ -3,7 +3,7 @@
 //! editing_style_utilities.cc:88–139. Uses original matched-rule declarations
 //! and the live ComputedStyle; CSS strings are only the final markup projection.
 use super::*;
-use crate::resolver::production_style_builder::custom_properties::EnvironmentVariableResolver;
+use crate::resolver::style_builder::custom_properties::EnvironmentVariableResolver;
 use crate::{
     document_style_engine::DocumentStyleEngine,
     serialization_style_query::{IsSerializationPercentage, SerializationRuleScope},
@@ -258,9 +258,9 @@ fn AddImplicit(
                     style.SetProperty(property, values::identifier(value), false);
                 }
             } else {
-                match style_parser::production_property_parser::ParseProperty(property,&foundation::String::from(attribute.value.as_str()),false,crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode) {
+                match style_parser::property_parser::ParseProperty(property,&foundation::String::from(attribute.value.as_str()),false,crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode) {
                     Ok(properties) => { style.AddParsedProperties(&properties); }
-                    Err(error) if error.kind == style_parser::production_property_parser::PropertyParseErrorKind::Unsupported => return Err(Error::UnavailableSerializationValue),
+                    Err(error) if error.kind == style_parser::property_parser::PropertyParseErrorKind::Unsupported => return Err(Error::UnavailableSerializationValue),
                     Err(_) => {},
                 }
             }

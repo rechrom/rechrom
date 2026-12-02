@@ -6,7 +6,7 @@
 //! properties remain explicit rather than producing a partial style snapshot.
 use crate::{
     computed_style_utils as utils,
-    production_css_value::{self as values, Value},
+    css_values::{self as values, Value},
 };
 use foundation::{
     CSSPropertyID as P, CSSValueID as V, EDisplay, EFloat, ETextAlign, ETextDecorationStyle,

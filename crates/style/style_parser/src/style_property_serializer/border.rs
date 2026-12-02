@@ -2,7 +2,7 @@
 use super::basic::{AppendValue, IsIdentifier, SerializeBorderValues};
 use super::{CSSValueID, CSSValuePayload, Id, Shorthand, String, StylePropertySerializer, Value};
 use crate::css_primitive_value::UnitType;
-use crate::production_css_value::{self as values, CSSValuePair};
+use crate::css_values::{self as values, CSSValuePair};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 thread_local! {static INITIALS:RefCell<HashMap<Id,Rc<Value>>>=RefCell::new(HashMap::new());}
 /// The actual Longhand::InitialValue constructors needed by the source
@@ -18,10 +18,10 @@ pub(super) fn InitialSpecified(id: Id) -> Rc<Value> {
                 Id::kBorderImageSlice => {
                     let value = values::numeric(100.0, UnitType::kPercentage);
                     let quad =
-                        crate::production_border_image_values::quad(std::array::from_fn(|_| {
+                        crate::css_border_image_slice_value::quad(std::array::from_fn(|_| {
                             value.clone()
                         }));
-                    crate::production_border_image_values::slice(quad, false)
+                    crate::css_border_image_slice_value::slice(quad, false)
                 }
                 Id::kBorderImageWidth | Id::kBorderImageOutset => {
                     let value = values::numeric(
@@ -32,7 +32,7 @@ pub(super) fn InitialSpecified(id: Id) -> Rc<Value> {
                         },
                         UnitType::kInteger,
                     );
-                    crate::production_border_image_values::quad(std::array::from_fn(|_| {
+                    crate::css_border_image_slice_value::quad(std::array::from_fn(|_| {
                         value.clone()
                     }))
                 }

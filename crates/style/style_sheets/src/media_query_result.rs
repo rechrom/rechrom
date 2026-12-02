@@ -23,7 +23,7 @@
 
 // cpp: third_party/blink/renderer/core/css/resolver/media_query_result.h:35-82
 
-use crate::production_style_sheet::QuerySet as MediaQuerySet;
+use crate::parsed_style_sheet::QuerySet as MediaQuerySet;
 use std::rc::Rc;
 
 // cpp: media_query_result.h:35-50

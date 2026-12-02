@@ -42,7 +42,7 @@ impl EnvironmentVariableResolver for CascadeEnvironment<'_> {
         &self,
         name: &foundation::AtomicString,
         indices: &[u32],
-    ) -> Option<Rc<crate::production_css_value::CSSVariableData>> {
+    ) -> Option<Rc<crate::css_values::CSSVariableData>> {
         self.has_env.set(true);
         if name == &foundation::AtomicString::from_str("safe-area-inset-bottom") {
             self.has_safe_area_bottom.set(true);
@@ -77,7 +77,7 @@ pub(super) struct ResolvedPseudoOutput {
     pub(super) custom_properties: Rc<CustomProperties>,
 }
 
-pub(super) fn ConsumeProductionRuleCollection(
+pub(super) fn ConsumeMatchedRuleCollection(
     stats: &mut TranslatedRuleShadowStats,
     sheets: &[(&CSSStyleSheet, CascadeOrigin)],
     rule_sets_consulted: usize,
@@ -233,7 +233,7 @@ pub(super) fn ParseLegacyHTMLColor(value: &str) -> Option<foundation::Color> {
     match value.Payload() {
         CSSValuePayload::kColorClass(color) => Some(color.0.clone()),
         CSSValuePayload::kIdentifierClass(identifier) => {
-            crate::production_css_value::NamedColor(identifier.0)
+            crate::css_values::NamedColor(identifier.0)
         }
         _ => None,
     }
@@ -278,7 +278,7 @@ pub(super) fn DocumentBodyLinkColors(
 pub(super) fn ResolveSVGMarkerLengthValues(
     document: &Document,
     node: usize,
-    context: &crate::production_container_runtime::ProductionContainerRuntime<'_>,
+    context: &crate::container_query_evaluator::ContainerQueryEvaluator<'_>,
 ) -> Result<Arc<layout_style::css::svg_length_value::SVGMarkerLengthValues>, DocumentStyleError> {
     use style_parser::svg_length_parser::SVGLengthInput;
     let inputs = document.Node(node).SVGMarkerLengthInputs();
@@ -319,7 +319,7 @@ pub(super) fn ResolveSVGMarkerLengthValues(
             SVGLengthInput::Numeric(value)=>Arc::clone(value),
             SVGLengthInput::Unparsed(value)=>match custom.SubstituteWithContext(&value.data,substitution){
                 Ok(data)=>value.ResolveTokens(data,mode),
-                Err(crate::resolver::production_style_builder::custom_properties::VariableResolutionError::Unsupported(operation))=>
+                Err(crate::resolver::style_builder::custom_properties::VariableResolutionError::Unsupported(operation))=>
                     return Err(DocumentStyleError::Unsupported(operation)),
                 Err(_)=>value.Unresolved(),
             },
@@ -344,7 +344,7 @@ pub(super) fn ResolveSVGPaintServers(
     document: &Document,
     resident_svg_styles: &HashSet<usize>,
     changed_style_nodes: &HashSet<usize>,
-    containers: &crate::production_container_runtime::ProductionContainerRuntime<'_>,
+    containers: &crate::container_query_evaluator::ContainerQueryEvaluator<'_>,
     stats: &mut StyleUpdateStats,
     impact: &mut StyleUpdateImpact,
 ) -> Result<Vec<(usize, ResolvedStyleResources)>, DocumentStyleError> {
@@ -568,7 +568,7 @@ pub(super) fn ApplyTextControlInnerEditorCustomStyle(
 
 // text_utils.cc14-24: use original style before inherited child style exists.
 pub(super) struct DateTimeTextMetrics<'a>(
-    pub(super) Option<&'a dyn production_style_builder::FontMetricsResolver>,
+    pub(super) Option<&'a dyn style_builder::FontMetricsResolver>,
 );
 
 impl dom::persistent_document::DateTimeCustomStyleTextMetrics for DateTimeTextMetrics<'_> {
@@ -635,7 +635,7 @@ impl DocumentStyleEngine {
             family = unsafe { current.Next().as_ref() };
         }
         description.SetResolvedFontFeaturesForFamilies(resolved.into());
-        production_style_builder::StageFontDescription(builder, &description);
+        style_builder::StageFontDescription(builder, &description);
     }
 
     pub(super) fn CollectRules(
@@ -679,7 +679,7 @@ impl DocumentStyleEngine {
         let mut serialization_declarations = Vec::new();
         {
             let container_runtime =
-                crate::production_container_runtime::ProductionContainerRuntime {
+                crate::container_query_evaluator::ContainerQueryEvaluator {
                     document,
                     media,
                     states: &self.container_states,
@@ -808,7 +808,7 @@ impl DocumentStyleEngine {
                         &mut cascade_result,
                         for_serialization,
                     );
-                ConsumeProductionRuleCollection(
+                ConsumeMatchedRuleCollection(
                     &mut self.translated_rule_shadow_stats,
                     sheets,
                     inputs.len(),
@@ -920,7 +920,7 @@ impl DocumentStyleEngine {
                             &mut cascade_result,
                     for_serialization,
                         );
-                    ConsumeProductionRuleCollection(
+                    ConsumeMatchedRuleCollection(
                         &mut self.translated_rule_shadow_stats,
                         scope_sheets,
                         inputs.len(),
@@ -1011,7 +1011,7 @@ impl DocumentStyleEngine {
                             &mut cascade_result,
                     for_serialization,
                         );
-                    ConsumeProductionRuleCollection(
+                    ConsumeMatchedRuleCollection(
                         &mut self.translated_rule_shadow_stats,
                         sheets,
                         inputs.len(),
@@ -1051,7 +1051,7 @@ impl DocumentStyleEngine {
         parent: Persistent<ComputedStyle>,
         media: &MediaValuesCachedData,
         environment: Option<&dyn EnvironmentVariableResolver>,
-        rule_sets: &ProductionResolverRuleSets,
+        rule_sets: &ResolverRuleSets,
         rule_collections: &Rc<
             crate::resolver::style_resolver::ScopedRuleCollectionCache,
         >,
@@ -1090,7 +1090,7 @@ impl DocumentStyleEngine {
         let attributes = AttributeResolver::new(&attribute_source, &attribute_state, false);
         let environment_state = CascadeEnvironment::new(environment);
         let mut collaborators =
-            crate::resolver::style_resolver::StyleResolverCollaborators::ordinary(
+            crate::resolver::style_resolver::StyleResolverInputs::ordinary(
                 font_root,
             );
         collaborators.pseudo_id = PseudoId::kPseudoIdOverscrollAreaParent;
@@ -1159,10 +1159,10 @@ impl DocumentStyleEngine {
         media: &MediaValuesCachedData,
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
         rules: &CollectedRules,
-        function_registry: Option<&crate::production_style_sheet::ProductionFunctionRegistry>,
+        function_registry: Option<&crate::parsed_style_sheet::ScopedFunctionRuleMap>,
         has_layout_context: bool,
         has_nested_marker: bool,
-        production_rule_sets: Option<&ProductionResolverRuleSets>,
+        production_rule_sets: Option<&ResolverRuleSets>,
         rule_collections: &Rc<
             crate::resolver::style_resolver::ScopedRuleCollectionCache,
         >,
@@ -1239,7 +1239,7 @@ impl DocumentStyleEngine {
         let root_handle = root_style
             .map(|style| Persistent::from_ptr(style as *const ComputedStyle as *mut ComputedStyle));
         let container_runtime =
-            crate::production_container_runtime::ProductionContainerRuntime {
+            crate::container_query_evaluator::ContainerQueryEvaluator {
                 document,
                 media,
                 states: &self.container_states,
@@ -1255,7 +1255,7 @@ impl DocumentStyleEngine {
             .borrow_mut()
             .BindDocument(document);
         let mut collaborators =
-            crate::resolver::style_resolver::StyleResolverCollaborators::ordinary(
+            crate::resolver::style_resolver::StyleResolverInputs::ordinary(
                 root,
             );
         collaborators.rule_collections = Some(rule_collections.clone());
@@ -1307,7 +1307,7 @@ impl DocumentStyleEngine {
             animation_subject.map(|subject| document.AnimationStyles(document.Node(subject).Id()));
         let animation_interpolations = match animation_samples {
             Some(samples) if !samples.is_empty() => Some(
-                crate::resolver::production_style_cascade::ParseAnimationInterpolations(
+                crate::resolver::document_cascade::ParseAnimationInterpolations(
                     samples,
                     DocumentParserMode(document),
                 )
@@ -1319,7 +1319,7 @@ impl DocumentStyleEngine {
             animation_subject.map(|subject| document.TransitionStyles(document.Node(subject).Id()));
         let transition_interpolations = match transition_samples {
             Some(samples) if !samples.is_empty() => Some(
-                crate::resolver::production_style_cascade::ParseTransitionInterpolations(
+                crate::resolver::document_cascade::ParseTransitionInterpolations(
                     samples,
                     DocumentParserMode(document),
                 )
@@ -1469,9 +1469,9 @@ impl DocumentStyleEngine {
         media: &MediaValuesCachedData,
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
         rules: &CollectedRules,
-        function_registry: Option<&crate::production_style_sheet::ProductionFunctionRegistry>,
+        function_registry: Option<&crate::parsed_style_sheet::ScopedFunctionRuleMap>,
         has_layout_context: bool,
-        production_rule_sets: &ProductionResolverRuleSets,
+        production_rule_sets: &ResolverRuleSets,
         rule_collections: &Rc<
             crate::resolver::style_resolver::ScopedRuleCollectionCache,
         >,

@@ -1,7 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! The owner StyleCascade's env() substitution reads.
 #![allow(non_snake_case)]
-use crate::production_css_value::CSSVariableData;
+use crate::css_values::CSSVariableData;
 use foundation::AtomicString;
 use std::rc::Rc;
 

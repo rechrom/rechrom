@@ -1203,6 +1203,7 @@ const STYLE_OUTSIDE_ALLOWANCES: &[&str] = &[
     "CSSStyleSheetRuleMutationError",          // TODO(style-three-doors): remove
     "CSSSupportsCondition",                    // TODO(style-three-doors): remove
     "CSSSupportsPropertyValue",                // TODO(style-three-doors): remove
+    "DOMWrapperWorld",                         // TODO(style-three-doors): remove
     "DeleteCSSStyleSheetRule",                 // TODO(style-three-doors): remove
     "DocumentCSSOMContext",                    // TODO(style-three-doors): remove
     "DocumentCSSOMSource",                     // TODO(style-three-doors): remove
@@ -1214,8 +1215,7 @@ const STYLE_OUTSIDE_ALLOWANCES: &[&str] = &[
     "ParseCSS",                                // TODO(style-three-doors): remove
     "ParseCSSDeclarationList",                 // TODO(style-three-doors): remove
     "ParseCSSWithBase",                        // TODO(style-three-doors): remove
-    "ProductionCSSDOMWrapperWorld",            // TODO(style-three-doors): remove
-    "SetInlineCSSDeclaration",                 // TODO(style-three-doors): remove
+    "SetInlineCSSDeclaration",                // TODO(style-three-doors): remove
     "SetInlineCSSDeclarationWithContext",      // TODO(style-three-doors): remove
     "SetInlineCSSProperty",                    // TODO(style-three-doors): remove
     "SetInlineCSSPropertyValue",               // TODO(style-three-doors): remove
@@ -1226,9 +1226,9 @@ const STYLE_OUTSIDE_ALLOWANCES: &[&str] = &[
     "css_numeric_literal_value",               // TODO(style-three-doors): remove
     "css_primitive_value",                     // TODO(style-three-doors): remove
     "css_property_names",                      // TODO(style-three-doors): remove
+    "css_values",                              // TODO(style-three-doors): remove
+    "parsed_style_sheet",                      // TODO(style-three-doors): remove
     "parser",                                  // TODO(style-three-doors): remove
-    "production_css_value",                    // TODO(style-three-doors): remove
-    "production_style_sheet",                  // TODO(style-three-doors): remove
     "selector_document",                       // TODO(style-three-doors): remove
 ];
 
@@ -1290,106 +1290,10 @@ const STYLE_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
     "StyleResolverRuleMatchingBackend", // TODO(style-three-doors): remove
     "StyleResolverStateBackend",        // TODO(style-three-doors): remove
     "StyleResolverViewportBackend",     // TODO(style-three-doors): remove
-    // `*Collaborators`
-    "ProductionBaseStyleCollaborators", // TODO(style-three-doors): remove
     // `Persistent*`
     "PersistentAttributeSource", // TODO(style-three-doors): remove
     "PersistentDocument",        // TODO(style-three-doors): remove
     "PersistentHashTrieMap",     // TODO(style-three-doors): remove
-    // `Production*`
-    "ProductionActiveInterpolations",            // TODO(style-three-doors): remove
-    "ProductionActiveInterpolationsMap",         // TODO(style-three-doors): remove
-    "ProductionAutoAppearanceFor",               // TODO(style-three-doors): remove
-    "ProductionBaseStyleCascade",                // TODO(style-three-doors): remove
-    "ProductionBaseStyleInputs",                 // TODO(style-three-doors): remove
-    "ProductionBaseStyleMetrics",                // TODO(style-three-doors): remove
-    "ProductionBaseStyleOutput",                 // TODO(style-three-doors): remove
-    "ProductionCSSDOMWrapperWorld",              // TODO(style-three-doors): remove
-    "ProductionCSSExecutionContext",             // TODO(style-three-doors): remove
-    "ProductionCSSReferrer",                     // TODO(style-three-doors): remove
-    "ProductionCSSStyleDeclaration",             // TODO(style-three-doors): remove
-    "ProductionCachedVariables",                 // TODO(style-three-doors): remove
-    "ProductionCascadeExpansionBackend",         // TODO(style-three-doors): remove
-    "ProductionCascadeFallback",                 // TODO(style-three-doors): remove
-    "ProductionCascadeInputs",                   // TODO(style-three-doors): remove
-    "ProductionCascadeOutput",                   // TODO(style-three-doors): remove
-    "ProductionCascadeResolver",                 // TODO(style-three-doors): remove
-    "ProductionCheckingContext",                 // TODO(style-three-doors): remove
-    "ProductionContainerChange",                 // TODO(style-three-doors): remove
-    "ProductionContainerEvaluation",             // TODO(style-three-doors): remove
-    "ProductionContainerQuery",                  // TODO(style-three-doors): remove
-    "ProductionContainerRuntime",                // TODO(style-three-doors): remove
-    "ProductionContainerSelector",               // TODO(style-three-doors): remove
-    "ProductionContainerSelectorCache",          // TODO(style-three-doors): remove
-    "ProductionContainerSizes",                  // TODO(style-three-doors): remove
-    "ProductionDeclarationCache",                // TODO(style-three-doors): remove
-    "ProductionElement",                         // TODO(style-three-doors): remove
-    "ProductionElementAnimations",               // TODO(style-three-doors): remove
-    "ProductionElementResolveContext",           // TODO(style-three-doors): remove
-    "ProductionElementRuleCollectorRuntime",     // TODO(style-three-doors): remove
-    "ProductionFontBuilder",                     // TODO(style-three-doors): remove
-    "ProductionFontFaceRule",                    // TODO(style-three-doors): remove
-    "ProductionFunctionHandle",                  // TODO(style-three-doors): remove
-    "ProductionFunctionRegistry",                // TODO(style-three-doors): remove
-    "ProductionFunctionRule",                    // TODO(style-three-doors): remove
-    "ProductionImplicitScopeRoots",              // TODO(style-three-doors): remove
-    "ProductionImportRule",                      // TODO(style-three-doors): remove
-    "ProductionIncrementalStyle",                // TODO(style-three-doors): remove
-    "ProductionInitialStyleHost",                // TODO(style-three-doors): remove
-    "ProductionInterpolationKind",               // TODO(style-three-doors): remove
-    "ProductionKeyframeRule",                    // TODO(style-three-doors): remove
-    "ProductionKeyframesRule",                   // TODO(style-three-doors): remove
-    "ProductionLengthData",                      // TODO(style-three-doors): remove
-    "ProductionMatchedPropertiesCache",          // TODO(style-three-doors): remove
-    "ProductionMediaQueryEvaluator",             // TODO(style-three-doors): remove
-    "ProductionMediaValue",                      // TODO(style-three-doors): remove
-    "ProductionMixinRule",                       // TODO(style-three-doors): remove
-    "ProductionNestedDeclarationsRule",          // TODO(style-three-doors): remove
-    "ProductionPartRuleScopes",                  // TODO(style-three-doors): remove
-    "ProductionProjectionRule",                  // TODO(style-three-doors): remove
-    "ProductionPseudoRequest",                   // TODO(style-three-doors): remove
-    "ProductionRequest",                         // TODO(style-three-doors): remove
-    "ProductionResolveBaseStyleInputs",          // TODO(style-three-doors): remove
-    "ProductionResolverBatch",                   // TODO(style-three-doors): remove
-    "ProductionResolverCollector",               // TODO(style-three-doors): remove
-    "ProductionResolverElement",                 // TODO(style-three-doors): remove
-    "ProductionResolverLock",                    // TODO(style-three-doors): remove
-    "ProductionResolverRulePass",                // TODO(style-three-doors): remove
-    "ProductionResolverRuleSetInput",            // TODO(style-three-doors): remove
-    "ProductionResolverRuleSets",                // TODO(style-three-doors): remove
-    "ProductionResolverShadowRoot",              // TODO(style-three-doors): remove
-    "ProductionResolverSlot",                    // TODO(style-three-doors): remove
-    "ProductionResolverState",                   // TODO(style-three-doors): remove
-    "ProductionResolverTreeScope",               // TODO(style-three-doors): remove
-    "ProductionRuleCollection",                  // TODO(style-three-doors): remove
-    "ProductionRuleCollectionCache",             // TODO(style-three-doors): remove
-    "ProductionRuleFeatureSet",                  // TODO(style-three-doors): remove
-    "ProductionRuleIdentity",                    // TODO(style-three-doors): remove
-    "ProductionRuleMatchCollection",             // TODO(style-three-doors): remove
-    "ProductionRuleMatchReport",                 // TODO(style-three-doors): remove
-    "ProductionRuleMatchingHost",                // TODO(style-three-doors): remove
-    "ProductionRuleMatchingInputs",              // TODO(style-three-doors): remove
-    "ProductionRuleSetDifference",               // TODO(style-three-doors): remove
-    "ProductionRuleSetInput",                    // TODO(style-three-doors): remove
-    "ProductionScope",                           // TODO(style-three-doors): remove
-    "ProductionScopeRule",                       // TODO(style-three-doors): remove
-    "ProductionSelectorBucket",                  // TODO(style-three-doors): remove
-    "ProductionSelectorBucketForComplexSubject", // TODO(style-three-doors): remove
-    "ProductionShadowRulePass",                  // TODO(style-three-doors): remove
-    "ProductionSheetBackend",                    // TODO(style-three-doors): remove
-    "ProductionStartingStyleContext",            // TODO(style-three-doors): remove
-    "ProductionStyleCascadeBackend",             // TODO(style-three-doors): remove
-    "ProductionStyleRecalcContext",              // TODO(style-three-doors): remove
-    "ProductionStyleRequest",                    // TODO(style-three-doors): remove
-    "ProductionStyleResolutionFailure",          // TODO(style-three-doors): remove
-    "ProductionStyleRule",                       // TODO(style-three-doors): remove
-    "ProductionStyleSheet",                      // TODO(style-three-doors): remove
-    "ProductionSupportsRule",                    // TODO(style-three-doors): remove
-    "ProductionSystemColorContext",              // TODO(style-three-doors): remove
-    "ProductionTransferredRule",                 // TODO(style-three-doors): remove
-    "ProductionTreeScope",                       // TODO(style-three-doors): remove
-    "ProductionURL",                             // TODO(style-three-doors): remove
-    "ProductionUnsupportedParsedFeature",        // TODO(style-three-doors): remove
 ];
 
 /// Files of the `style` facade (relative to `crates/style/style`) that

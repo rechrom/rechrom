@@ -1,0 +1,378 @@
+// Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
+//! RuleFeatureSet (core/css/invalidation/rule_feature_set.h): the selector
+//! features RuleSet::AddRule collects for each selector (rule_set.cc:213-233),
+//! with the user-action and attribute invalidation sets
+//! RuleInvalidationDataVisitor builds from them.
+#![allow(non_snake_case)]
+use crate::{
+    css_selector::{CSSSelectorComplex, MatchType, PseudoType},
+    invalidation::selector_pre_match::SelectorPreMatch,
+    media_query_result::MediaQueryResultFlags,
+};
+use foundation::AtomicString;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum AttributeInvalidationKey {
+    Class(AtomicString),
+    Id(AtomicString),
+    Attribute(AtomicString),
+}
+pub struct AttributeInvalidation {
+    pub set: crate::invalidation::invalidation_set::InvalidationSetRef,
+    pub siblings: bool,
+    pub cross_tree: bool,
+}
+
+#[derive(Default)]
+pub struct RuleFeatureSet {
+    pub uses_window_inactive_selector: bool,
+    pub non_descendant_has_invalidation: bool,
+    pub attribute_invalidation: HashMap<AttributeInvalidationKey, AttributeInvalidation>,
+    pub scope_pseudo_states: BTreeSet<PseudoType>,
+    pub non_descendant_pseudo_states: BTreeSet<PseudoType>,
+    pub media_query_result_flags: MediaQueryResultFlags,
+    pub pseudo_state_invalidation:
+        BTreeMap<PseudoType, crate::invalidation::invalidation_set::InvalidationSetRef>,
+}
+
+impl RuleFeatureSet {
+    // cpp: RuleFeatureSet::CollectFeaturesFromSelector, called by
+    // RuleSet::AddRule (rule_set.cc:213-233) for each selector.
+    pub fn CollectFeaturesFromSelector(
+        &mut self,
+        selector: CSSSelectorComplex<'_>,
+        scope: Option<&crate::style_scope::StyleScope>,
+    ) -> SelectorPreMatch {
+        // Chromium RuleInvalidationDataVisitor::CollectMetadataFromSelector,
+        // rule_invalidation_data_visitor.cc:403-418. Preserve the compiled
+        // selector metadata on the RuleSet.
+        fn uses_window_inactive(selector: CSSSelectorComplex<'_>) -> bool {
+            selector.SimpleSelectors().any(|simple| {
+                simple.GetPseudoType() == PseudoType::kPseudoWindowInactive
+                    || simple
+                        .SelectorListOrParent()
+                        .is_some_and(|list| list.ComplexSelectors().any(uses_window_inactive))
+            })
+        }
+        self.uses_window_inactive_selector |= uses_window_inactive(selector);
+        collect_user_action_features(self, selector, scope);
+        collect_attribute_features(self, selector, scope);
+        SelectorPreMatch::kMayMatch
+    }
+}
+
+// RuleInvalidationDataVisitor distinguishes a pseudo on the subject from one
+// which invalidates descendants, siblings or :has() subjects. Retain those
+// target features while RuleSet still owns the compiled selector, rather than
+// reparsing a CSSOM projection during each input event.
+fn user_action_features(
+    selector: CSSSelectorComplex<'_>,
+) -> (BTreeSet<PseudoType>, BTreeSet<PseudoType>) {
+    use crate::css_selector::RelationType;
+    let (mut any, mut relational, mut subject) = (BTreeSet::new(), BTreeSet::new(), true);
+    for simple in selector.SimpleSelectors() {
+        let pseudo = simple.GetPseudoType();
+        if matches!(
+            simple.Match(),
+            MatchType::kPseudoClass | MatchType::kPseudoElement
+        ) && matches!(
+            pseudo,
+            PseudoType::kPseudoHover
+                | PseudoType::kPseudoActive
+                | PseudoType::kPseudoActiveOption
+                | PseudoType::kPseudoOpen
+                | PseudoType::kPseudoFiltered
+                | PseudoType::kPseudoFocus
+                | PseudoType::kPseudoFocusVisible
+                | PseudoType::kPseudoFocusWithin
+                | PseudoType::kPseudoMultiSelectFocus
+                | PseudoType::kPseudoSpatialNavigationFocus
+                | PseudoType::kPseudoAnyLink
+                | PseudoType::kPseudoWebkitAnyLink
+                | PseudoType::kPseudoLink
+                | PseudoType::kPseudoVisited
+                | PseudoType::kPseudoPlaceholderShown
+                | PseudoType::kPseudoDefault
+                | PseudoType::kPseudoHasDatalist
+                | PseudoType::kPseudoIndeterminate
+                | PseudoType::kPseudoHas
+                | PseudoType::kPseudoDir
+        ) {
+            any.insert(pseudo);
+            if !subject {
+                relational.insert(pseudo);
+            }
+        }
+        if let Some(list) = simple.SelectorListOrParent() {
+            for nested in list.ComplexSelectors() {
+                let (nested_any, nested_relational) = user_action_features(nested);
+                any.extend(nested_any.iter().copied());
+                relational.extend(nested_relational);
+                if !subject
+                    || !matches!(
+                        pseudo,
+                        PseudoType::kPseudoIs
+                            | PseudoType::kPseudoAny
+                            | PseudoType::kPseudoWhere
+                            | PseudoType::kPseudoNot
+                            | PseudoType::kPseudoParent
+                    )
+                {
+                    relational.extend(nested_any);
+                }
+            }
+        }
+        if !matches!(
+            simple.Relation(),
+            RelationType::kSubSelector | RelationType::kPseudoChild
+        ) {
+            subject = false;
+        }
+    }
+    (any, relational)
+}
+
+fn non_descendant_user_action_selector(selector: CSSSelectorComplex<'_>) -> bool {
+    use crate::css_selector::RelationType::*;
+    selector.SimpleSelectors().any(|simple| {
+        matches!(
+            simple.Relation(),
+            kDirectAdjacent | kIndirectAdjacent | kShadowSlot | kShadowPart
+        ) || matches!(
+            simple.GetPseudoType(),
+            PseudoType::kPseudoHas
+                | PseudoType::kPseudoNthChild
+                | PseudoType::kPseudoNthLastChild
+                | PseudoType::kPseudoNthOfType
+                | PseudoType::kPseudoNthLastOfType
+        ) || simple.SelectorListOrParent().is_some_and(|list| {
+            list.ComplexSelectors()
+                .any(non_descendant_user_action_selector)
+        })
+    })
+}
+
+fn non_descendant_has_selector(selector: CSSSelectorComplex<'_>) -> bool {
+    use crate::css_selector::RelationType::*;
+    selector.SimpleSelectors().any(|simple| {
+        matches!(simple.Relation(), kDirectAdjacent | kIndirectAdjacent | kShadowSlot | kShadowPart)
+            || (matches!(simple.GetPseudoType(), PseudoType::kPseudoNthChild | PseudoType::kPseudoNthLastChild)
+                && simple.SelectorListOrParent().is_some_and(|list| list.ComplexSelectors()
+                    .any(|nested| user_action_features(nested).0.contains(&PseudoType::kPseudoHas))))
+            // The relative selector inside :has controls ancestor traversal,
+            // not the descendant subjects scheduled from this Has anchor.
+            || (simple.GetPseudoType() != PseudoType::kPseudoHas
+                && simple.SelectorListOrParent().is_some_and(|list| list.ComplexSelectors().any(non_descendant_has_selector)))
+    })
+}
+
+// cpp: RuleInvalidationDataVisitor::AddFeaturesToInvalidationSets and
+// StyleEngine::{Class,Id,Attribute}ChangedForElement. Admit ordinary tree
+// relations here; cross-tree keys retain the owner's conservative route.
+fn collect_attribute_features(
+    features: &mut RuleFeatureSet,
+    selector: CSSSelectorComplex<'_>,
+    scope: Option<&crate::style_scope::StyleScope>,
+) {
+    use crate::css_selector::RelationType::*;
+    use crate::invalidation::invalidation_set::DescendantInvalidationSet;
+    use AttributeInvalidationKey as Key;
+    fn keys(selector: CSSSelectorComplex<'_>, result: &mut Vec<Key>) {
+        for simple in selector.SimpleSelectors() {
+            match simple.Match() {
+                MatchType::kClass => result.push(Key::Class(simple.Value().clone())),
+                MatchType::kId => result.push(Key::Id(simple.Value().clone())),
+                MatchType::kPseudoClass if simple.GetPseudoType() == PseudoType::kPseudoTarget => {
+                    result.push(Key::Attribute(AtomicString::from_str("id")))
+                }
+                _ if simple.IsAttributeSelector() => {
+                    result.push(Key::Attribute(simple.Attribute().LocalName().clone()))
+                }
+                _ => {}
+            }
+            if let Some(list) = simple.SelectorListOrParent() {
+                for nested in list.ComplexSelectors() {
+                    keys(nested, result);
+                }
+            }
+        }
+    }
+    fn relations(selector: CSSSelectorComplex<'_>, siblings: &mut bool, cross: &mut bool) {
+        for simple in selector.SimpleSelectors() {
+            *siblings |= matches!(
+                simple.Relation(),
+                kDirectAdjacent
+                    | kIndirectAdjacent
+                    | kRelativeDirectAdjacent
+                    | kRelativeIndirectAdjacent
+            );
+            *cross |= matches!(simple.Relation(), kUAShadow | kShadowSlot | kShadowPart)
+                || matches!(
+                    simple.GetPseudoType(),
+                    PseudoType::kPseudoHost
+                        | PseudoType::kPseudoHostContext
+                        | PseudoType::kPseudoPart
+                        | PseudoType::kPseudoSlotted
+                );
+            if let Some(list) = simple.SelectorListOrParent() {
+                for nested in list.ComplexSelectors() {
+                    relations(nested, siblings, cross);
+                }
+            }
+        }
+    }
+    let (mut siblings, mut cross_tree) = (false, scope.is_some());
+    relations(selector, &mut siblings, &mut cross_tree);
+    let mut changed_keys = Vec::new();
+    if cross_tree {
+        keys(selector, &mut changed_keys);
+    } else {
+        let mut subject = true;
+        for simple in selector.SimpleSelectors() {
+            if !subject {
+                match simple.Match() {
+                    MatchType::kClass => changed_keys.push(Key::Class(simple.Value().clone())),
+                    MatchType::kId => changed_keys.push(Key::Id(simple.Value().clone())),
+                    MatchType::kPseudoClass
+                        if simple.GetPseudoType() == PseudoType::kPseudoTarget =>
+                    {
+                        changed_keys.push(Key::Attribute(AtomicString::from_str("id")))
+                    }
+                    _ if simple.IsAttributeSelector() => {
+                        changed_keys.push(Key::Attribute(simple.Attribute().LocalName().clone()))
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(list) = simple.SelectorListOrParent() {
+                for nested in list.ComplexSelectors() {
+                    // Logical combinations may carry ancestor/sibling keys
+                    // even while their outer compound is the subject.
+                    if !subject
+                        || nested
+                            .SimpleSelectors()
+                            .any(|s| s.Relation() != kSubSelector)
+                    {
+                        keys(nested, &mut changed_keys);
+                    }
+                }
+            }
+            if simple.Relation() != kSubSelector && simple.Relation() != kPseudoChild {
+                subject = false;
+            }
+        }
+    }
+    for key in changed_keys {
+        let entry = features
+            .attribute_invalidation
+            .entry(key)
+            .or_insert_with(|| AttributeInvalidation {
+                set: DescendantInvalidationSet::Create(),
+                siblings: false,
+                cross_tree: false,
+            });
+        entry.siblings |= siblings;
+        entry.cross_tree |= cross_tree;
+        collect_user_action_subject(&mut entry.set.borrow_mut(), selector);
+    }
+}
+
+fn collect_user_action_features(
+    features: &mut RuleFeatureSet,
+    selector: CSSSelectorComplex<'_>,
+    scope: Option<&crate::style_scope::StyleScope>,
+) {
+    use crate::invalidation::invalidation_set::DescendantInvalidationSet;
+    let mut pseudos = user_action_features(selector).1;
+    if pseudos.contains(&PseudoType::kPseudoHas) {
+        features.non_descendant_has_invalidation |=
+            scope.is_some() || non_descendant_has_selector(selector);
+    }
+    if non_descendant_user_action_selector(selector) {
+        features
+            .non_descendant_pseudo_states
+            .extend(pseudos.iter().copied());
+    }
+    let mut scoped = BTreeSet::new();
+    if let Some(scope) = scope {
+        collect_scope_pseudo_states(scope, &mut scoped);
+    }
+    features.scope_pseudo_states.extend(scoped.iter().copied());
+    pseudos.extend(scoped.iter().copied());
+    for pseudo in pseudos {
+        let mut set = features
+            .pseudo_state_invalidation
+            .entry(pseudo)
+            .or_insert_with(DescendantInvalidationSet::Create)
+            .borrow_mut();
+        // Scope activation can depend on a user-action selector outside this rule.
+        if scoped.contains(&pseudo) {
+            set.SetWholeSubtreeInvalid();
+            continue;
+        }
+        collect_user_action_subject(&mut set, selector);
+    }
+}
+
+fn collect_user_action_subject(
+    set: &mut crate::invalidation::invalidation_set::InvalidationSet,
+    selector: CSSSelectorComplex<'_>,
+) {
+    use crate::css_selector::RelationType;
+    let (mut class, mut attribute, mut tag, mut custom_pseudo) = (None, None, None, None);
+    for simple in selector.SimpleSelectors() {
+        match simple.Match() {
+            MatchType::kId => {
+                set.AddId(&simple.Value());
+                return;
+            }
+            MatchType::kClass if class.is_none() => class = Some((*simple.Value()).clone()),
+            MatchType::kTag if tag.is_none() => tag = Some(simple.TagQName().LocalName().clone()),
+            MatchType::kPseudoElement
+                if matches!(
+                    simple.GetPseudoType(),
+                    PseudoType::kPseudoWebKitCustomElement
+                        | PseudoType::kPseudoBlinkInternalElement
+                ) =>
+            {
+                custom_pseudo = Some((*simple.Value()).clone())
+            }
+            _ if simple.IsAttributeSelector() && attribute.is_none() => {
+                attribute = Some(simple.Attribute().LocalName().clone())
+            }
+            _ => {}
+        }
+        if !matches!(
+            simple.Relation(),
+            RelationType::kSubSelector | RelationType::kPseudoChild
+        ) {
+            break;
+        }
+    }
+    if let Some(class) = class {
+        set.AddClass(&class);
+    } else if let Some(attribute) = attribute {
+        set.AddAttribute(&attribute);
+    } else if let Some(tag) = tag {
+        set.AddTagName(&tag);
+    } else if let Some(custom_pseudo) = custom_pseudo {
+        set.AddCustomPseudoName(&custom_pseudo);
+    } else {
+        set.SetWholeSubtreeInvalid();
+    }
+}
+
+fn collect_scope_pseudo_states(
+    scope: &crate::style_scope::StyleScope,
+    pseudos: &mut BTreeSet<PseudoType>,
+) {
+    for list in scope.From().into_iter().chain(scope.To()) {
+        for selector in list.ComplexSelectors() {
+            pseudos.extend(user_action_features(selector).0);
+        }
+    }
+    if let Some(parent) = scope.Parent() {
+        collect_scope_pseudo_states(parent, pseudos);
+    }
+}

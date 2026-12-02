@@ -104,7 +104,7 @@ fn ImplicitValue(
             },
         )));
     }
-    match style_parser::production_property_parser::ParseProperty(
+    match style_parser::property_parser::ParseProperty(
         property,
         &foundation::String::from(attribute.value.as_str()),
         false,
@@ -116,7 +116,7 @@ fn ImplicitValue(
             .map(|p| p.ValueRef())),
         Err(e)
             if e.kind
-                == style_parser::production_property_parser::PropertyParseErrorKind::Invalid =>
+                == style_parser::property_parser::PropertyParseErrorKind::Invalid =>
         {
             Ok(None)
         }
@@ -442,13 +442,13 @@ pub fn QueryApplyEditingStyle(document: &dom::Document, operation: Op) -> Result
                         result.SetProperty(property, values::identifier(size), false);
                     }
                     Value::Text(value) => {
-                        match style_parser::production_property_parser::ParseProperty(
+                        match style_parser::property_parser::ParseProperty(
                             property, &foundation::String::from(value.as_str()), false, mode,
                         ) {
                             Ok(properties) => for property in properties {
                                 result.SetProperty(property.PropertyID(), property.ValueRef(), false);
                             },
-                            Err(error) if error.kind == style_parser::production_property_parser::PropertyParseErrorKind::Invalid => {},
+                            Err(error) if error.kind == style_parser::property_parser::PropertyParseErrorKind::Invalid => {},
                             Err(_) => return Err(Error::UnavailableComputedValue),
                         }
                     }

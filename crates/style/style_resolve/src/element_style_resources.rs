@@ -5,7 +5,7 @@
 #![allow(non_snake_case)]
 
 use crate::longhand_dispatch::LonghandApplicationError;
-use crate::production_style_builder::FetchedImageBinding;
+use crate::style_builder::FetchedImageBinding;
 use dom::Document;
 use layout_style::style::style_fetched_image::StyleFetchedImage;
 use layout_style::style::style_image::StyleImage;
@@ -50,7 +50,7 @@ impl ElementStyleResources<'_> {
 
     pub fn ResolveMaskSource(
         &self,
-        value: &crate::production_css_value::CSSImageValue,
+        value: &crate::css_values::CSSImageValue,
     ) -> Result<std::ptr::NonNull<StyleImage>, LonghandApplicationError> {
         use layout_style::style::style_mask_source_image::StyleMaskSourceImage;
         let local = value.url_data.unresolved_url.starts_with('#') || {
@@ -87,14 +87,14 @@ impl ElementStyleResources<'_> {
 
     pub fn ResolveImage(
         &self,
-        value: &crate::production_css_value::CSSImageValue,
+        value: &crate::css_values::CSSImageValue,
     ) -> Result<FetchedImageBinding, LonghandApplicationError> {
         self.ResolveImageWithResolution(value, 0.0)
     }
 
     pub fn ResolveImageWithResolution(
         &self,
-        value: &crate::production_css_value::CSSImageValue,
+        value: &crate::css_values::CSSImageValue,
         override_resolution: f32,
     ) -> Result<FetchedImageBinding, LonghandApplicationError> {
         let source = value.url_data.resolved_url.Utf8();

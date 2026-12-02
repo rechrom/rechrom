@@ -7,14 +7,14 @@ fn apply_declarations(
     parent: Option<&ComputedStyle>,
     css: &str,
 ) {
-    let declarations = crate::parser::production_property_parser::ParseDeclarationList(
+    let declarations = crate::parser::property_parser::ParseDeclarationList(
         &foundation::String::from(css),
         crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode,
     );
     assert!(declarations.errors.is_empty(), "{:?}", declarations.errors);
     assert!(!declarations.properties.is_empty());
     for property in declarations.properties {
-        style_resolve::production_style_builder::Apply(
+        style_resolve::style_builder::Apply(
             property.PropertyID(),
             builder,
             parent,
@@ -210,7 +210,7 @@ fn wrapping_and_flex_flow_shorthands_apply_computed_style_values_and_reset_omitt
 
 #[test]
 fn invalid_typed_alignment_and_flex_values_leave_computed_style_style_unchanged() {
-    use crate::production_css_value as values;
+    use crate::css_values as values;
     let _heap = foundation::LayoutHeapScope::new();
     let initial = unsafe { &*ComputedStyle::GetInitialStyleSingleton() };
     let mut builder = ComputedStyleBuilder::from_style(initial);
@@ -220,7 +220,7 @@ fn invalid_typed_alignment_and_flex_values_leave_computed_style_style_unchanged(
         CSSPropertyID::kFlexWrap,
     ] {
         assert_eq!(
-            style_resolve::production_style_builder::Apply(
+            style_resolve::style_builder::Apply(
                 property,
                 &mut builder,
                 None,
@@ -397,7 +397,7 @@ fn animation_and_transition_lists_have_computed_style_storage_and_copy_on_write(
 
 #[test]
 fn invalid_timing_list_conversion_does_not_allocate_or_mutate_computed_style_storage() {
-    use crate::production_css_value as values;
+    use crate::css_values as values;
     let _heap = foundation::LayoutHeapScope::new();
     let initial = unsafe { &*ComputedStyle::GetInitialStyleSingleton() };
     let mut builder = ComputedStyleBuilder::from_style(initial);
@@ -409,7 +409,7 @@ fn invalid_timing_list_conversion_does_not_allocate_or_mutate_computed_style_sto
         values::ListSeparator::Comma,
     );
     assert_eq!(
-        style_resolve::production_style_builder::Apply(
+        style_resolve::style_builder::Apply(
             CSSPropertyID::kAnimationDelay,
             &mut builder,
             None,

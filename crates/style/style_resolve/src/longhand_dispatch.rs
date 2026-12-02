@@ -26,7 +26,7 @@ pub fn ApplyInitial(
     property: CSSPropertyID,
     builder: &mut ComputedStyleBuilder,
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -1712,7 +1712,7 @@ pub fn ApplyInherit(
     builder: &mut ComputedStyleBuilder,
     parent: &ComputedStyle,
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -2944,7 +2944,7 @@ pub fn ApplyIdentifier(
     builder: &mut ComputedStyleBuilder,
     value: CSSValueID,
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4204,7 +4204,7 @@ pub fn ApplyNumber(
     if !value.is_finite() {
         return Err(LonghandApplicationError::InvalidValue(property));
     }
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4258,7 +4258,7 @@ pub fn ApplyConvertedLength(
     builder: &mut ComputedStyleBuilder,
     value: &Length,
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4472,7 +4472,7 @@ pub fn ApplyConvertedColor(
     builder: &mut ComputedStyleBuilder,
     value: &StyleColor,
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4594,7 +4594,7 @@ pub fn ApplyConvertedBorderWidth(
     builder: &mut ComputedStyleBuilder,
     value: &i32,
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4628,7 +4628,7 @@ pub fn ApplyConvertedContentAlignment(
     builder: &mut ComputedStyleBuilder,
     value: &StyleContentAlignmentData,
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4650,7 +4650,7 @@ pub fn ApplyConvertedSelfAlignment(
     builder: &mut ComputedStyleBuilder,
     value: &StyleSelfAlignmentData,
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4680,7 +4680,7 @@ pub fn ApplyConvertedFlexWrap(
     builder: &mut ComputedStyleBuilder,
     value: &StyleFlexWrapData,
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4698,7 +4698,7 @@ pub fn ApplyConvertedNameList(
     builder: &mut ComputedStyleBuilder,
     value: &[Member<ScopedCSSName>],
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4716,7 +4716,7 @@ pub fn ApplyConvertedCompositionList(
     builder: &mut ComputedStyleBuilder,
     value: &[CompositeOperation],
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4734,7 +4734,7 @@ pub fn ApplyConvertedTimelineList(
     builder: &mut ComputedStyleBuilder,
     value: &[StyleTimeline],
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4752,7 +4752,7 @@ pub fn ApplyConvertedRangeStartList(
     builder: &mut ComputedStyleBuilder,
     value: &[Option<TimelineOffset>],
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4770,7 +4770,7 @@ pub fn ApplyConvertedRangeEndList(
     builder: &mut ComputedStyleBuilder,
     value: &[Option<TimelineOffset>],
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4788,7 +4788,7 @@ pub fn ApplyConvertedDelayStartList(
     builder: &mut ComputedStyleBuilder,
     value: &[TimingDelay],
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4810,7 +4810,7 @@ pub fn ApplyConvertedDurationList(
     builder: &mut ComputedStyleBuilder,
     value: &[Option<f64>],
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4832,7 +4832,7 @@ pub fn ApplyConvertedDirectionList(
     builder: &mut ComputedStyleBuilder,
     value: &[PlaybackDirection],
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4850,7 +4850,7 @@ pub fn ApplyConvertedFillModeList(
     builder: &mut ComputedStyleBuilder,
     value: &[FillMode],
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4868,7 +4868,7 @@ pub fn ApplyConvertedIterationCountList(
     builder: &mut ComputedStyleBuilder,
     value: &[f64],
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4886,7 +4886,7 @@ pub fn ApplyConvertedPlayStateList(
     builder: &mut ComputedStyleBuilder,
     value: &[EAnimPlayState],
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4904,7 +4904,7 @@ pub fn ApplyConvertedTimingFunctionList(
     builder: &mut ComputedStyleBuilder,
     value: &[ScopedRefPtr<TimingFunction>],
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4926,7 +4926,7 @@ pub fn ApplyConvertedPropertyList(
     builder: &mut ComputedStyleBuilder,
     value: &[TransitionProperty],
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -4944,7 +4944,7 @@ pub fn ApplyConvertedBehaviorList(
     builder: &mut ComputedStyleBuilder,
     value: &[TransitionBehavior],
 ) -> Result<(), LonghandApplicationError> {
-    if !crate::production_render_delay_features::IsExposed(property) {
+    if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
     match property {
@@ -5028,37 +5028,37 @@ pub fn ResolvePhysical(property: CSSPropertyID, direction: WritingDirectionMode)
         }
         // cpp: generated longhands.cc:3909
         CSSPropertyID::kBorderBlockEndColor => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kBorderColor)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kBorderColor)
                 [direction.BlockEnd() as usize]
         }
         // cpp: generated longhands.cc:3950
         CSSPropertyID::kBorderBlockEndStyle => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kBorderStyle)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kBorderStyle)
                 [direction.BlockEnd() as usize]
         }
         // cpp: generated longhands.cc:3985
         CSSPropertyID::kBorderBlockEndWidth => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kBorderWidth)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kBorderWidth)
                 [direction.BlockEnd() as usize]
         }
         // cpp: generated longhands.cc:4020
         CSSPropertyID::kBorderBlockStartColor => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kBorderColor)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kBorderColor)
                 [direction.BlockStart() as usize]
         }
         // cpp: generated longhands.cc:4061
         CSSPropertyID::kBorderBlockStartStyle => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kBorderStyle)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kBorderStyle)
                 [direction.BlockStart() as usize]
         }
         // cpp: generated longhands.cc:4096
         CSSPropertyID::kBorderBlockStartWidth => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kBorderWidth)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kBorderWidth)
                 [direction.BlockStart() as usize]
         }
         // cpp: generated longhands.cc:4383; css_direction_aware_resolver.cc:421-460
         CSSPropertyID::kBorderEndEndRadius => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kBorderRadius)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kBorderRadius)
                 [if direction.IsLtr() {
                     [2, 3, 2, 3, 1][direction.GetWritingMode() as usize]
                 } else {
@@ -5067,7 +5067,7 @@ pub fn ResolvePhysical(property: CSSPropertyID, direction: WritingDirectionMode)
         }
         // cpp: generated longhands.cc:4424; css_direction_aware_resolver.cc:421-460
         CSSPropertyID::kBorderEndStartRadius => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kBorderRadius)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kBorderRadius)
                 [if direction.IsLtr() {
                     [3, 0, 1, 0, 2][direction.GetWritingMode() as usize]
                 } else {
@@ -5076,37 +5076,37 @@ pub fn ResolvePhysical(property: CSSPropertyID, direction: WritingDirectionMode)
         }
         // cpp: generated longhands.cc:4677
         CSSPropertyID::kBorderInlineEndColor => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kBorderColor)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kBorderColor)
                 [direction.InlineEnd() as usize]
         }
         // cpp: generated longhands.cc:4718
         CSSPropertyID::kBorderInlineEndStyle => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kBorderStyle)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kBorderStyle)
                 [direction.InlineEnd() as usize]
         }
         // cpp: generated longhands.cc:4753
         CSSPropertyID::kBorderInlineEndWidth => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kBorderWidth)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kBorderWidth)
                 [direction.InlineEnd() as usize]
         }
         // cpp: generated longhands.cc:4788
         CSSPropertyID::kBorderInlineStartColor => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kBorderColor)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kBorderColor)
                 [direction.InlineStart() as usize]
         }
         // cpp: generated longhands.cc:4829
         CSSPropertyID::kBorderInlineStartStyle => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kBorderStyle)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kBorderStyle)
                 [direction.InlineStart() as usize]
         }
         // cpp: generated longhands.cc:4864
         CSSPropertyID::kBorderInlineStartWidth => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kBorderWidth)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kBorderWidth)
                 [direction.InlineStart() as usize]
         }
         // cpp: generated longhands.cc:5183; css_direction_aware_resolver.cc:421-460
         CSSPropertyID::kBorderStartEndRadius => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kBorderRadius)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kBorderRadius)
                 [if direction.IsLtr() {
                     [1, 2, 3, 2, 0][direction.GetWritingMode() as usize]
                 } else {
@@ -5115,7 +5115,7 @@ pub fn ResolvePhysical(property: CSSPropertyID, direction: WritingDirectionMode)
         }
         // cpp: generated longhands.cc:5224; css_direction_aware_resolver.cc:421-460
         CSSPropertyID::kBorderStartStartRadius => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kBorderRadius)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kBorderRadius)
                 [if direction.IsLtr() {
                     [0, 1, 0, 1, 3][direction.GetWritingMode() as usize]
                 } else {
@@ -5178,42 +5178,42 @@ pub fn ResolvePhysical(property: CSSPropertyID, direction: WritingDirectionMode)
         }
         // cpp: generated longhands.cc:9196
         CSSPropertyID::kInsetBlockEnd => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kInset)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kInset)
                 [direction.BlockEnd() as usize]
         }
         // cpp: generated longhands.cc:9231
         CSSPropertyID::kInsetBlockStart => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kInset)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kInset)
                 [direction.BlockStart() as usize]
         }
         // cpp: generated longhands.cc:9266
         CSSPropertyID::kInsetInlineEnd => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kInset)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kInset)
                 [direction.InlineEnd() as usize]
         }
         // cpp: generated longhands.cc:9301
         CSSPropertyID::kInsetInlineStart => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kInset)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kInset)
                 [direction.InlineStart() as usize]
         }
         // cpp: generated longhands.cc:10258
         CSSPropertyID::kMarginBlockEnd => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kMargin)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kMargin)
                 [direction.BlockEnd() as usize]
         }
         // cpp: generated longhands.cc:10293
         CSSPropertyID::kMarginBlockStart => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kMargin)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kMargin)
                 [direction.BlockStart() as usize]
         }
         // cpp: generated longhands.cc:10374
         CSSPropertyID::kMarginInlineEnd => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kMargin)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kMargin)
                 [direction.InlineEnd() as usize]
         }
         // cpp: generated longhands.cc:10409
         CSSPropertyID::kMarginInlineStart => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kMargin)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kMargin)
                 [direction.InlineStart() as usize]
         }
         // cpp: generated longhands.cc:11213
@@ -5232,84 +5232,84 @@ pub fn ResolvePhysical(property: CSSPropertyID, direction: WritingDirectionMode)
             [(!direction.IsHorizontal()) as usize],
         // cpp: generated longhands.cc:12230
         CSSPropertyID::kOverflowBlock => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kOverflow)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kOverflow)
                 [direction.IsHorizontal() as usize]
         }
         // cpp: generated longhands.cc:12299
         CSSPropertyID::kOverflowInline => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kOverflow)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kOverflow)
                 [(!direction.IsHorizontal()) as usize]
         }
         // cpp: generated longhands.cc:12476
         CSSPropertyID::kOverscrollBehaviorBlock => {
-            crate::parser::production_property_metadata::ShorthandFor(
+            crate::parser::property_parser_metadata::ShorthandFor(
                 CSSPropertyID::kOverscrollBehavior,
             )[direction.IsHorizontal() as usize]
         }
         // cpp: generated longhands.cc:12511
         CSSPropertyID::kOverscrollBehaviorInline => {
-            crate::parser::production_property_metadata::ShorthandFor(
+            crate::parser::property_parser_metadata::ShorthandFor(
                 CSSPropertyID::kOverscrollBehavior,
             )[(!direction.IsHorizontal()) as usize]
         }
         // cpp: generated longhands.cc:12677
         CSSPropertyID::kPaddingBlockEnd => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kPadding)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kPadding)
                 [direction.BlockEnd() as usize]
         }
         // cpp: generated longhands.cc:12712
         CSSPropertyID::kPaddingBlockStart => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kPadding)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kPadding)
                 [direction.BlockStart() as usize]
         }
         // cpp: generated longhands.cc:12790
         CSSPropertyID::kPaddingInlineEnd => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kPadding)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kPadding)
                 [direction.InlineEnd() as usize]
         }
         // cpp: generated longhands.cc:12825
         CSSPropertyID::kPaddingInlineStart => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kPadding)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kPadding)
                 [direction.InlineStart() as usize]
         }
         // cpp: generated longhands.cc:14401
         CSSPropertyID::kScrollMarginBlockEnd => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kScrollMargin)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kScrollMargin)
                 [direction.BlockEnd() as usize]
         }
         // cpp: generated longhands.cc:14436
         CSSPropertyID::kScrollMarginBlockStart => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kScrollMargin)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kScrollMargin)
                 [direction.BlockStart() as usize]
         }
         // cpp: generated longhands.cc:14514
         CSSPropertyID::kScrollMarginInlineEnd => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kScrollMargin)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kScrollMargin)
                 [direction.InlineEnd() as usize]
         }
         // cpp: generated longhands.cc:14549
         CSSPropertyID::kScrollMarginInlineStart => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kScrollMargin)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kScrollMargin)
                 [direction.InlineStart() as usize]
         }
         // cpp: generated longhands.cc:14748
         CSSPropertyID::kScrollPaddingBlockEnd => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kScrollPadding)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kScrollPadding)
                 [direction.BlockEnd() as usize]
         }
         // cpp: generated longhands.cc:14789
         CSSPropertyID::kScrollPaddingBlockStart => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kScrollPadding)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kScrollPadding)
                 [direction.BlockStart() as usize]
         }
         // cpp: generated longhands.cc:14879
         CSSPropertyID::kScrollPaddingInlineEnd => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kScrollPadding)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kScrollPadding)
                 [direction.InlineEnd() as usize]
         }
         // cpp: generated longhands.cc:14920
         CSSPropertyID::kScrollPaddingInlineStart => {
-            crate::parser::production_property_metadata::ShorthandFor(CSSPropertyID::kScrollPadding)
+            crate::parser::property_parser_metadata::ShorthandFor(CSSPropertyID::kScrollPadding)
                 [direction.InlineStart() as usize]
         }
         _ => property,

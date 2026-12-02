@@ -5,13 +5,13 @@
 #![allow(non_snake_case)]
 use crate::{
     parser::{css_parser_context::*, css_parser_impl::*, css_parser_mode::CSSParserMode},
-    production_style_sheet::{Backend, SourceURL},
+    parsed_style_sheet::{Backend, SourceURL},
     style_sheet_contents::StyleSheetContents,
 };
 use foundation::{CSSPropertyID, String};
 use std::rc::{Rc, Weak};
-use style_parser::production_css_execution_context::{
-    CSSReferrerPolicy, ProductionCSSDOMWrapperWorld, ProductionCSSExecutionContext,
+use style_parser::execution_context::{
+    CSSReferrerPolicy, DOMWrapperWorld, ExecutionContext,
 };
 
 /// The Style-owned, single-Document CSSOM source shared with native bindings.
@@ -25,8 +25,8 @@ pub struct DocumentCSSOMSource {
 }
 pub struct DocumentCSSOMOwner {
     identity: dom::Node,
-    execution: Rc<std::cell::RefCell<Weak<ProductionCSSExecutionContext>>>,
-    active_execution: Option<Rc<ProductionCSSExecutionContext>>,
+    execution: Rc<std::cell::RefCell<Weak<ExecutionContext>>>,
+    active_execution: Option<Rc<ExecutionContext>>,
     execution_attached: Rc<std::cell::Cell<bool>>,
     document: DocumentHandle,
     element_sheet: Option<(u64, Rc<StyleSheetContents>)>,
@@ -36,14 +36,14 @@ pub struct DocumentCSSOMOwner {
 #[derive(Clone)]
 pub struct DocumentCSSOMContext {
     document_identity: u128,
-    execution: Option<Rc<ProductionCSSExecutionContext>>,
+    execution: Option<Rc<ExecutionContext>>,
     document: DocumentHandle,
     element_sheet: Rc<StyleSheetContents>,
     is_html_element: bool,
     in_quirks_mode: bool,
 }
 impl DocumentCSSOMContext {
-    pub fn ExecutionContext(&self) -> Option<Rc<ProductionCSSExecutionContext>> {
+    pub fn ExecutionContext(&self) -> Option<Rc<ExecutionContext>> {
         self.execution.clone()
     }
     pub fn DocumentIdentity(&self) -> u128 {
@@ -80,7 +80,7 @@ impl DocumentCSSOMContext {
                 crate::css_property_value_set::MutableCSSPropertyValueSet,
             >,
         >,
-    ) -> Rc<crate::production_css_value::ProductionCSSStyleDeclaration> {
+    ) -> Rc<crate::css_values::PropertySetCSSStyleDeclaration> {
         crate::css_property_value_set::MutableCSSPropertyValueSet::EnsureCSSStyleDeclaration(
             properties,
             self.execution.as_ref(),
@@ -91,7 +91,7 @@ impl DocumentCSSOMContext {
     /// selects CSSParser.cc:165-167's parser-mode context (not ElementSheet).
     pub fn SetProperty(
         &self,
-        declaration: &crate::production_css_value::ProductionCSSStyleDeclaration,
+        declaration: &crate::css_values::PropertySetCSSStyleDeclaration,
         id: CSSPropertyID,
         value: &String,
         important: bool,
@@ -204,7 +204,7 @@ impl DocumentCSSOMSource {
         document: &dom::Document,
         element: usize,
         policy: CSSReferrerPolicy,
-        world: Option<Rc<ProductionCSSDOMWrapperWorld>>,
+        world: Option<Rc<DOMWrapperWorld>>,
     ) -> DocumentCSSOMContext {
         // Pure CSSOM is also valid on an inactive Document. This entry never
         // attaches a resolver or enters the style/layout lifecycle.
@@ -221,7 +221,7 @@ impl DocumentCSSOMSource {
             .is_none_or(|owner| owner.identity != identity)
         {
             let active_execution = has_execution.then(|| {
-                ProductionCSSExecutionContext::new(
+                ExecutionContext::new(
                     identity.Identity(),
                     document.NativeExecutionContextLifetime(),
                     secure,
@@ -251,7 +251,7 @@ impl DocumentCSSOMSource {
         }
         let owner = retained.as_mut().unwrap();
         if has_execution && owner.active_execution.is_none() {
-            let execution = ProductionCSSExecutionContext::new(
+            let execution = ExecutionContext::new(
                 identity.Identity(),
                 document.NativeExecutionContextLifetime(),
                 secure,

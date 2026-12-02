@@ -17,7 +17,7 @@ pub use style_model::css_property_name;
 pub use style_model::css_property_names;
 // cpp: core/css/css_value.h (the CSSValue class hierarchy) and
 // css_property_value(_set).h. The hierarchy lives with its concrete subclass
-// values (production_css_value and siblings), as in Blink's one core/css.
+// values (css_values and siblings), as in Blink's one core/css.
 pub mod css_property_value;
 pub mod css_property_value_set;
 pub use style_model::css_resource_fetch_restriction;
@@ -36,8 +36,8 @@ pub use style_model::css_value_keywords;
 pub use style_model::kleene_value;
 pub use style_model::properties;
 pub use style_model::{
-    production_corner_features, production_interaction_features, production_line_features,
-    production_render_delay_features, production_text_box_features, production_typography_features,
+    corner_features, interaction_features, line_features,
+    render_delay_features, text_box_features, typography_features,
 };
 pub mod conditional_exp_node;
 pub mod conditional_parser;
@@ -60,17 +60,17 @@ pub mod css_math_expression_node;
 pub mod css_math_function_value;
 pub mod css_numeric_literal_value;
 pub mod media_query_exp;
-pub mod production_border_image_values;
-pub mod production_corner_value;
-pub mod production_css_value;
-pub mod production_dynamic_range_value;
-pub mod production_effects_value;
-pub mod production_motion_value;
-pub mod production_position_area;
-pub mod production_property_metadata;
-pub mod production_property_parser;
-pub mod production_reflect_value;
-pub mod production_shape_value;
+pub mod css_border_image_slice_value;
+pub mod css_superellipse_value;
+pub mod css_values;
+pub mod css_dynamic_range_limit_mix_value;
+pub mod css_basic_shape_values;
+pub mod css_ray_value;
+pub mod position_area_keywords;
+pub mod property_parser_metadata;
+pub mod property_parser;
+pub mod css_reflect_value;
+pub mod css_shape_value;
 
 pub mod svg_length_parser;
 
@@ -78,7 +78,7 @@ pub mod svg_length_parser;
 pub mod font_face_descriptors;
 
 pub mod cssom_utils;
-pub mod production_repeat_value;
+pub mod css_repeat_value;
 pub mod style_property_serializer;
 
-pub mod production_css_execution_context;
+pub mod execution_context;
