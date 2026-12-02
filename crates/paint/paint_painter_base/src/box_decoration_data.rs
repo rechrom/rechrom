@@ -5,8 +5,8 @@ use layout::paint_input::BackgroundBleedAvoidance;
 use paint_input_types::layout_input::BorderLineStyle;
 use layout_style::style::appearance::AppearanceValue;
 
-use crate::box_fragment_painter::{BackgroundLayerOccludesFollowingLayers, BackgroundRadii};
-use crate::contoured_border_geometry::IncludedBorderEdges;
+use crate::box_painter_base::{BackgroundLayerOccludesFollowingLayers, BackgroundRadii};
+use prepaint::contoured_border_geometry::IncludedBorderEdges;
 use crate::paint_info::PaintInfo;
 use crate::paint_object::PaintObject;
 use paint_input_types::layout_input::Offset;
@@ -14,7 +14,9 @@ use paint_input_types::paint_input::BackgroundBox;
 // Chromium: core/paint/box_decoration_data.h:21-173 and
 // core/paint/box_decoration_data.cc:11-70.
 //
-// Keep the decision object in paint_record. Layout exports the immutable facts
+// Shared by the box, inline and forms painter families (BoxFragmentPainter,
+// InlineBoxFragmentPainter, FieldsetPainter), so it lives in the painter base.
+// Keep the decision object in Paint. Layout exports the immutable facts
 // it needs, while the painter consumes only these resolved decisions.
 #[derive(Clone, Copy, Debug)]
 pub struct BoxDecorationData {
@@ -204,7 +206,8 @@ impl BoxDecorationData {
         let border_image =
             fragment.BorderImage(node.DocumentResources().map(|resources| &**resources));
         let has_border_image = border_image.is_some();
-        let has_border_radius = BackgroundRadii(node, BackgroundBox::kBorderBox).HasRadius();
+        let has_border_radius =
+            BackgroundRadii(node, BackgroundBox::kBorderBox, paint_info.Painters()).HasRadius();
 
         if !self.bleed_should_paint_border || !has_border_radius || has_border_image {
             if let Some(border_image) = border_image.as_ref() {

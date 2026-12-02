@@ -10,7 +10,10 @@
 //! ScopedPaintChunkProperties scopes, auto dark mode, selection bounds,
 //! caret painting, SVG context paints and the ObjectPainter helpers. It
 //! also owns the [`PainterRegistry`]: the painter entry points the paint
-//! walk and the painter families call each other through.
+//! walk and the painter families call each other through, and what more
+//! than one painter family reads: BoxDecorationData, the box decoration
+//! geometry helpers (`box_painter_base`) and TextDecorationPainter's pass
+//! protocol (`text_decoration_pass`).
 //!
 //! Recording (PaintController, DisplayItems, chunks, the artifact) is
 //! `paint_artifact`; PrePaint state is `prepaint`. This package records no
@@ -25,6 +28,8 @@ use paint_artifact::{
 };
 use prepaint::{paint_shader_resolver, pre_paint_tree_walk};
 
+pub mod box_decoration_data;
+pub mod box_painter_base;
 pub mod caret_display_item_client;
 pub mod display_item_client_info;
 pub mod object_painter;
@@ -36,6 +41,7 @@ pub mod painter_registry;
 pub mod scoped_paint_state;
 pub mod selection_bounds_recorder;
 pub mod svg_context_paints;
+pub mod text_decoration_pass;
 
 /// The editing state a recording paints (FrameCaret, DragCaret,
 /// FrameSelection): Layout's editing paint values, read by the caret and

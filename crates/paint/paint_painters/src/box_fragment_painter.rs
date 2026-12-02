@@ -1,5 +1,9 @@
 #![allow(non_snake_case)]
 
+// Painter family: box. Names only its own family's modules, the
+// painter base, paint_artifact, prepaint, layout and value roots; other
+// families are reached through the PainterRegistry.
+
 use layout::fragment::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 #[allow(unused_imports)]
@@ -19,13 +23,8 @@ use crate::contoured_border_geometry::{
 use crate::display_item_cache_skipper::DisplayItemCacheSkipper;
 use crate::display_item_id::{DisplayItemId, DisplayItemIdType};
 use crate::drawing_recorder::DrawingRecorder;
-use crate::fieldset_painter::FieldsetPainter;
-use crate::frame_set_painter::FrameSetPainter;
 use crate::geometry_mapper::{MapRectWithTransforms, MultiplyTransforms, TranslationTransform};
-use crate::html_canvas_painter::HTMLCanvasPainter;
-use crate::inline_box_fragment_painter::{InlineBoxFragmentPainter, LineBoxFragmentPainter};
 use crate::line_relative_rect::LineRelativeRect;
-use crate::mathml_painter::MathMLPainter;
 use crate::nine_piece_image_painter::NinePieceImagePainter;
 use crate::paint_auto_dark_mode::{
     ApplyMaskLayerImageAutoDarkMode, ElementRole, GetImageAutoDarkMode, InvertColorIfNeeded,
@@ -44,11 +43,15 @@ use crate::paint_object::PaintObject;
 use prepaint::fragment_data::PrePaintFragmentData;
 use crate::scrollable_area_painter::ScrollableAreaPainter;
 use crate::selection_bounds_recorder::SelectionBoundsRecorder;
-use crate::svg_shape_painter::SVGShapePainter;
-use crate::table_painters::TablePainter;
-use crate::text_decoration_painter::{Phase as TextDecorationPhase, TextDecorationPainter};
-use crate::theme_painter::ThemePainter;
-use crate::video_painter::VideoPainter;
+use crate::box_painter_base::{
+    BackgroundForPainting, BackgroundInsets, BackgroundRadii, DecorationRect,
+    DecorationVisualRectFor, FragmentEnclosingRect,
+    FragmentPaintOffset, FragmentSelfCullRect, IsVisibleInCullRect,
+    ShouldForceWhiteBackgroundForPrintEconomyWithStyle, StyleMayHaveCornerRadius,
+    TextPaintOriginFor, UsedBackgroundGeometryBox,
+};
+use crate::text_decoration_pass::{Phase as TextDecorationPhase, TextDecorationPainter};
+use paint_painter_base::PainterRegistry;
 use crate::PaintRect;
 use foundation::{
     blink_geometry::transforms::affine_transform::AffineTransform, LayoutUnit, PhysicalOffset,
@@ -84,19 +87,9 @@ pub struct BoxFragmentPainter<'n, 'f, 'c, 'o> {
     // state, which keep reading their node-backed PaintObject copies.
     fragment_data: Option<&'n PrePaintFragmentData>,
     context: &'c RefCell<PaintContext<'o>>,
-}
-
-/// FragmentData::PaintOffset() (fragment_data.h:32-38) in the flat replay
-/// space the box painter records every op, DrawingRecorder visual rect and
-/// hit-test rect in (PaintObject::FlatPaintOffsetOf): the LOCAL,
-/// LayoutUnit-rounded FragmentData offset moved back by the node's
-/// flat-to-property delta. Fixture nodes without FragmentData use their own
-/// flat offset.
-pub fn FragmentPaintOffset(
-    node: PaintObject<'_, '_>,
-    fragment_data: Option<&PrePaintFragmentData>,
-) -> Offset {
-    node.FlatPaintOffsetOf(fragment_data)
+    // The PainterRegistry the box family reaches the other painter families
+    // (and the box decoration helpers their decoration rects) through.
+    painters: &'o PainterRegistry,
 }
 
 /// ToPixelSnappedRect of a flat rect built from FragmentPaintOffset. The
@@ -108,16 +101,6 @@ fn FragmentPixelSnappedRect(
     rect: &PaintRect,
 ) -> PaintRect {
     node.PixelSnappedRect(rect)
-}
-
-/// ToEnclosingRect of a flat rect built from FragmentPaintOffset (the
-/// DrawingRecorder visual-rect conversion), enclosed in property space.
-fn FragmentEnclosingRect(
-    node: PaintObject<'_, '_>,
-    _fragment_data: Option<&PrePaintFragmentData>,
-    rect: PaintRect,
-) -> PaintRect {
-    node.EnclosingRect(rect)
 }
 
 /// The pixel-snapped point of a flat offset built from FragmentPaintOffset,
@@ -165,27 +148,6 @@ fn FragmentLocalBorderBoxTransform(
         },
         None => node.properties().transform.clone(),
     }
-}
-
-/// The cull rect painters test for `node`. FragmentData carries one only for
-/// an object with a PaintLayer (CullRectUpdater::SetFragmentCullRects,
-/// cull_rect_updater.cc); every other object keeps its PaintInfo cull rect,
-/// which PaintObject::self_cull_rect still carries.
-fn FragmentSelfCullRect(
-    node: PaintObject<'_, '_>,
-    fragment_data: Option<&PrePaintFragmentData>,
-) -> Option<PaintRect> {
-    if node.is_paint_layer() {
-        if let Some(data) = fragment_data {
-            if node
-                .SourceCursor()
-                .is_some_and(|cursor| cursor.OwnPaintLayer().is_some())
-            {
-                return data.GetCullRect().Rect();
-            }
-        }
-    }
-    node.self_cull_rect()
 }
 
 /// Whether ObjectPaintProperties holds the TextCombineTransform slot (the
@@ -333,64 +295,6 @@ fn CanvasBackgroundMarksFirstPaint(
     };
     let painted_base = BaseBackgroundColor(fragment, resources).unwrap_or_default();
     CompositeColor(painted_base, root_color) != document.base_background_color
-}
-
-fn ShouldForceWhiteBackgroundForPrintEconomyWithStyle(
-    fragment: &FragmentPaintData,
-    style: &PaintStyle,
-) -> bool {
-    fragment.paint.IsPrinting()
-        && style.print_color_adjust_economy()
-        && !fragment.paint.ShouldPrintBackgrounds()
-}
-
-/// BoxPainterBase::FillLayerInfo rewrites every authored image to no image in
-/// print-economy mode. Only the bottom FillLayer may paint the replacement
-/// white color, so a non-bottom image over an otherwise transparent bottom
-/// layer must leave the page transparent.
-pub fn BackgroundForPainting(
-    fragment: &FragmentPaintData,
-    style: &PaintStyle,
-    background_images: &[BackgroundImageLayer],
-) -> (Color, bool) {
-    let color = style.background_color();
-    let (color, paints_background_images) =
-        if ShouldForceWhiteBackgroundForPrintEconomyWithStyle(fragment, style) {
-            // BoxBackgroundPaintContext::ShouldSkipBackgroundIfWhite: page
-            // border boxes deliberately stay transparent so the paper/PDF
-            // viewer white can still be customized by the embedding surface.
-            if fragment.IsPageBorderBox() {
-                return (Color::default(), false);
-            }
-            let paints_white = color.alpha > 0.0
-                || background_images
-                    .iter()
-                    .any(|layer| layer.paints_background_color);
-            (
-                if paints_white {
-                    Color {
-                        red: 1.0,
-                        green: 1.0,
-                        blue: 1.0,
-                        alpha: 1.0,
-                    }
-                } else {
-                    Color::default()
-                },
-                false,
-            )
-        } else if fragment.paint.InForcedColorsMode()
-            && fragment.ViewIsInlineBox()
-            && style.forced_color_adjust_auto()
-        {
-            (color, false)
-        } else {
-            (color, true)
-        };
-    (
-        InvertColorIfNeeded(style, color, ElementRole::kBackground),
-        paints_background_images,
-    )
 }
 
 /// document.GetLayoutView()->StyleRef() for a kPageBorderBox (the document
@@ -800,7 +704,10 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
     // Chromium constructors: box_fragment_painter.h:40-46,114-119,346-388.
     pub fn new(node: PaintObject<'n, 'f>, context: &'c RefCell<PaintContext<'o>>) -> Self {
         // The occurrence's FragmentData, resolved once per painted object.
-        Self { node, context, fragment_data: node.FragmentData() }
+        // The registry of the painter families this box painter calls into
+        // (the recording's PainterRegistry), read once per painter.
+        let painters = context.borrow().Painters();
+        Self { node, context, fragment_data: node.FragmentData(), painters }
     }
 
     // Chromium: box_fragment_painter.h:57-60; box_fragment_painter.cc:615-641.
@@ -1151,10 +1058,10 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             && kind == FragmentKind::kBox
             && is_inline_box
         {
-            InlineBoxFragmentPainter::new(self.node, self.context).Paint(paint_info, self);
+            (self.painters.paint_inline_box_fragment)(self.node, paint_info);
         }
         if phase == PaintPhase::kForeground && kind == FragmentKind::kLine {
-            LineBoxFragmentPainter::new(self.node, self.context).Paint(paint_info, self);
+            (self.painters.paint_line_box_fragment)(self.node, paint_info);
         }
         // SVGContainerPainter paints content/effects/outline, never CSS box
         // decoration. The LayoutBox fragment storage ABI does not make a
@@ -1306,14 +1213,14 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 self.PaintBoxShadows(phase, false);
             }
             if !cached_box_decoration && theme_owns_decoration {
-                let painted_by_theme = ThemePainter::new(self.node, self.context).Paint(paint_info);
+                let painted_by_theme = (self.painters.paint_theme)(self.node, paint_info);
                 debug_assert_eq!(painted_by_theme, theme_owns_decoration);
             }
             if !cached_box_decoration && !theme_owns_decoration {
                 if is_fieldset {
                     if decoration_data.ShouldPaint() {
-                        FieldsetPainter::new(self.node, self.context).PaintBoxDecorationBackground(
-                            self,
+                        (self.painters.paint_fieldset_box_decoration_background)(
+                            self.node,
                             paint_info,
                             &decoration_data,
                         );
@@ -1332,7 +1239,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             // paints all column backgrounds inside the table's surrounding
             // BoxDecorationBackground recorder, not a record per column/cell.
             if !cached_box_decoration && table_checks_column_backgrounds {
-                TablePainter::new(self.node, self.context).PaintColumnBackgrounds(paint_info);
+                (self.painters.paint_table_column_backgrounds)(self.node, paint_info);
             }
             drop(background_recorder);
             drop(cache_skipper);
@@ -1472,10 +1379,10 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             self.PaintText(paint_info);
         }
         if phase == PaintPhase::kForeground && is_visible && fragment.ViewMathML().is_some() {
-            MathMLPainter::new(self.node, self.context).Paint(paint_info);
+            (self.painters.paint_mathml)(self.node, paint_info);
         }
         if phase == PaintPhase::kForeground && is_visible && fragment.paint.SvgShape().is_some() {
-            SVGShapePainter::new(self.node, self.context).Paint(paint_info);
+            (self.painters.paint_svg_shape)(self.node, paint_info);
         }
         if matches!(
             phase,
@@ -1499,7 +1406,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 .ViewReplacedContent()
                 .is_some_and(|content| content.is_canvas)
             {
-                HTMLCanvasPainter::new(self.node, self.context).PaintReplaced(paint_info);
+                (self.painters.paint_canvas_replaced)(self.node, paint_info);
             } else if fragment
                 .ViewReplacedContent()
                 .is_some_and(|content| content.is_video && !content.video_uses_poster)
@@ -1511,14 +1418,14 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                             .ForeignLayerForNode(fragment.ViewNodeId())
                             .is_some()))
             {
-                VideoPainter::new(self.node, self.context).PaintReplaced(paint_info);
+                (self.painters.paint_video_replaced)(self.node, paint_info);
             } else {
                 self.PaintReplaced(paint_info);
             }
         }
         if PaintsSelfOutlineBeforeChildren(phase)
             && is_visible
-            && !crate::scoped_svg_paint_state::ScopedSVGPaintState::OwnsPaintScope(self.node)
+            && !(self.painters.svg_owns_paint_scope_for_kind)(self.node, source_kind)
             && kind == FragmentKind::kBox
             && fragment.ViewEstablishesPaintState()
         {
@@ -1560,7 +1467,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             .fieldset
             .is_some()
         {
-            FieldsetPainter::new(self.node, self.context).PaintMask(self, item_type);
+            (self.painters.paint_fieldset_mask)(self.node, self.context, item_type);
             return;
         }
         self.PaintMaskImages(item_type, None);
@@ -1676,7 +1583,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         }
         if has_source
             && PaintsSelfOutlineAfterChildren(paint_info.phase)
-            && !crate::scoped_svg_paint_state::ScopedSVGPaintState::OwnsPaintScope(self.node)
+            && !(self.painters.svg_owns_paint_scope_for_kind)(self.node, fragment.paint.SourceKind())
             && fragment.ViewKind() == FragmentKind::kBox
             && fragment.ViewEstablishesPaintState()
         {
@@ -1691,14 +1598,14 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         // One read of the source node kind for the post-children hooks.
         let source_kind = fragment.paint.SourceKind();
         if source_kind == NodeKind::kFrameSet {
-            FrameSetPainter::new(self.node, self.context).PaintBorders(paint_info);
+            (self.painters.paint_frame_set_borders)(self.node, paint_info);
         }
         if matches!(
             paint_info.phase,
             PaintPhase::kDescendantBlockBackgroundsOnly | PaintPhase::kBlockBackground
         ) && fragment.ViewCollapsedTable().is_some()
         {
-            TablePainter::new(self.node, self.context).PaintCollapsedBorders(paint_info);
+            (self.painters.paint_table_collapsed_borders)(self.node, paint_info);
         }
         let scrollbars_paint_as_overlay = fragment.ViewScrollbarsPaintAsOverlay();
         let overflow_controls_were_painted_before_contents = scrollbars_paint_as_overlay
@@ -2045,7 +1952,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
 
         let clips_for_bleed = BleedAvoidanceIsClipping(bleed_avoidance);
         if clips_for_bleed {
-            let border_radii = BackgroundRadii(self.node, BackgroundBox::kBorderBox);
+            let border_radii = BackgroundRadii(self.node, BackgroundBox::kBorderBox, self.painters);
             self.context.borrow_mut().Append(
                 DisplayItem {
                     r#type: DisplayItemType::kSave,
@@ -2063,6 +1970,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     rect: self.PixelSnappedRect(&BackgroundBoxRect(
                         self.node,
                         self.fragment_data,
+                        self.painters,
                         BackgroundBox::kBorderBox,
                     )),
                     corner_radius: crate::contoured_border_geometry::UniformCornerRadius(
@@ -2136,7 +2044,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             .Fragment()
             .expect("paint tree node has a fragment");
         let style = &fragment.paint.style;
-        let decoration_rect = DecorationRect(self.node, self.fragment_data);
+        let decoration_rect = DecorationRect(self.node, self.fragment_data, self.painters);
         let decoration_box = self.PixelSnappedRect(&decoration_rect);
         let outer_size = Size {
             width: decoration_box.width,
@@ -2351,8 +2259,8 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         let has_blended_layer = background_images
             .iter()
             .any(|layer| layer.blend_mode != PaintBlendMode::kNormal);
-        let border_box = BackgroundBoxRect(self.node, self.fragment_data, BackgroundBox::kBorderBox);
-        let border_radii = BackgroundRadii(self.node, BackgroundBox::kBorderBox);
+        let border_box = BackgroundBoxRect(self.node, self.fragment_data, self.painters, BackgroundBox::kBorderBox);
+        let border_radii = BackgroundRadii(self.node, BackgroundBox::kBorderBox, self.painters);
         let clips_for_bleed = BleedAvoidanceIsClipping(bleed_avoidance);
         let opens_outer_background_group = has_blended_layer;
         let has_outer_background_group = opens_outer_background_group || clips_for_bleed;
@@ -2412,7 +2320,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         } else if background_color.alpha > 0.0 {
             let bleed_inset = (bleed_avoidance
                 == BackgroundBleedAvoidance::kBackgroundBleedShrinkBackground)
-                .then(|| BackgroundBleedInset(self.node))
+                .then(|| BackgroundBleedInset(self.node, self.painters))
                 .flatten();
             let clips_background_stack_for_border =
                 bleed_inset.is_some() && !background_images.is_empty();
@@ -2430,11 +2338,12 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     bleed_inset.expect("shrink for border requires bleed inset"),
                 )
             } else {
-                BackgroundRadii(self.node, style.background_clip())
+                BackgroundRadii(self.node, style.background_clip(), self.painters)
             };
             let mut unsnapped_rect = self.PixelSnappedRect(&BackgroundBoxRect(
                 self.node,
                 self.fragment_data,
+                self.painters,
                 style.background_clip(),
             ));
             if shrink_for_border {
@@ -2878,9 +2787,9 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 == BackgroundAttachment::kFixed
             {
                 FixedBackgroundPositioningArea(self.node)
-                    .unwrap_or_else(|| BackgroundPositioningBoxRect(self.node, self.fragment_data, layer.origin))
+                    .unwrap_or_else(|| BackgroundPositioningBoxRect(self.node, self.fragment_data, self.painters, layer.origin))
             } else {
-                BackgroundPositioningBoxRect(self.node, self.fragment_data, layer.origin)
+                BackgroundPositioningBoxRect(self.node, self.fragment_data, self.painters, layer.origin)
             };
             self.PaintBackgroundImageSourceWithGeometry(
                 layer,
@@ -3250,7 +3159,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         else {
             return;
         };
-        let border_rect = ContentsBackgroundBorderRect(self.node, self.fragment_data);
+        let border_rect = ContentsBackgroundBorderRect(self.node, self.fragment_data, self.painters);
         let visual_rect = ScrollingBackgroundVisualRect(self.node, self.fragment_data);
         if border_rect.width <= 0.0
             || border_rect.height <= 0.0
@@ -3609,7 +3518,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             },
             self.node,
         );
-        let radii = BackgroundRadii(self.node, BackgroundBox::kBorderBox);
+        let radii = BackgroundRadii(self.node, BackgroundBox::kBorderBox, self.painters);
         if radii.HasRadius() {
             self.context.borrow_mut().Append(
                 DisplayItem {
@@ -3668,7 +3577,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             // BoxBorderPainter::PaintBorderArea ignores border color and
             // transparency while preserving the used
             // dotted/dashed/double/rounded border geometry.
-            BoxBorderPainter::new(self.node, self.context, DecorationRect(self.node, self.fragment_data))
+            BoxBorderPainter::new(self.node, self.context, DecorationRect(self.node, self.fragment_data, self.painters))
                 .PaintBorderArea(PaintPhase::kTextClip);
         }
         if matches!(clip, BackgroundBox::kText | BackgroundBox::kBorderAreaText) {
@@ -3692,7 +3601,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             .node
             .Fragment()
             .expect("paint tree node has a fragment");
-        let rect = self.PixelSnappedRect(&DecorationRect(self.node, self.fragment_data));
+        let rect = self.PixelSnappedRect(&DecorationRect(self.node, self.fragment_data, self.painters));
         if !self.IsVisible(&rect) {
             return;
         }
@@ -3735,7 +3644,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         background_color: Option<Color>,
     ) {
         let phase = paint_info.phase;
-        let rect = self.PixelSnappedRect(&DecorationRect(self.node, self.fragment_data));
+        let rect = self.PixelSnappedRect(&DecorationRect(self.node, self.fragment_data, self.painters));
         if !self.IsVisible(&rect) {
             return;
         }
@@ -3893,17 +3802,17 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         } else {
             match attachment {
                 BackgroundAttachment::kScroll => (
-                    BackgroundPositioningBoxRect(self.node, self.fragment_data, layer.origin),
-                    BackgroundBoxRect(self.node, self.fragment_data, layer.clip),
+                    BackgroundPositioningBoxRect(self.node, self.fragment_data, self.painters, layer.origin),
+                    BackgroundBoxRect(self.node, self.fragment_data, self.painters, layer.clip),
                     None,
                 ),
                 BackgroundAttachment::kFixed => {
                     let positioning = FixedBackgroundPositioningArea(self.node)
-                        .unwrap_or_else(|| BackgroundPositioningBoxRect(self.node, self.fragment_data, layer.origin));
-                    (positioning, BackgroundBoxRect(self.node, self.fragment_data, layer.clip), None)
+                        .unwrap_or_else(|| BackgroundPositioningBoxRect(self.node, self.fragment_data, self.painters, layer.origin));
+                    (positioning, BackgroundBoxRect(self.node, self.fragment_data, self.painters, layer.clip), None)
                 }
                 BackgroundAttachment::kLocal => {
-                    let scrolled_border = LocalBackgroundBorderRect(self.node, self.fragment_data);
+                    let scrolled_border = LocalBackgroundBorderRect(self.node, self.fragment_data, self.painters);
                     (
                         BackgroundBoxRectWithin(self.node, layer.origin, scrolled_border),
                         BackgroundBoxRectWithin(self.node, layer.clip, scrolled_border),
@@ -3960,12 +3869,12 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             && attachment != BackgroundAttachment::kLocal
             && layer.clip == BackgroundBox::kBorderBox
         {
-            if let Some(bleed_inset) = BackgroundBleedInset(self.node) {
+            if let Some(bleed_inset) = BackgroundBleedInset(self.node, self.painters) {
                 clip.x += bleed_inset.left;
                 clip.y += bleed_inset.top;
                 clip.width = (clip.width - bleed_inset.left - bleed_inset.right).max(0.0);
                 clip.height = (clip.height - bleed_inset.top - bleed_inset.bottom).max(0.0);
-                let border_box = BackgroundBoxRect(self.node, self.fragment_data, BackgroundBox::kBorderBox);
+                let border_box = BackgroundBoxRect(self.node, self.fragment_data, self.painters, BackgroundBox::kBorderBox);
                 radii = ResolveCornerRadii(
                     paint_style,
                     &fragment.BorderSides(),
@@ -4353,7 +4262,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         if !has_paintable_border {
             return;
         }
-        BoxBorderPainter::new(self.node, self.context, DecorationRect(self.node, self.fragment_data))
+        BoxBorderPainter::new(self.node, self.context, DecorationRect(self.node, self.fragment_data, self.painters))
             .PaintBorder(phase, bleed_avoidance);
     }
 
@@ -6931,36 +6840,6 @@ fn UsesCompositedFixedBackground(
         && (background_images[0].shader.is_some() || background_images[0].resource_id != 0)
 }
 
-pub fn DecorationVisualRect(node: PaintObject<'_, '_>) -> PaintRect {
-    DecorationVisualRectFor(node, node.FragmentData())
-}
-
-/// DecorationVisualRect with the painted object's FragmentData already
-/// resolved.
-pub fn DecorationVisualRectFor(
-    node: PaintObject<'_, '_>,
-    fragment_data: Option<&PrePaintFragmentData>,
-) -> PaintRect {
-    let fragment = node
-        .Fragment()
-        .expect("paint tree node has a fragment");
-    // BoxPainter::VisualRect:124-129; inline boxes use their item ink overflow.
-    let rect = fragment
-        .ViewBoxSelfVisualOverflow()
-        .or_else(|| fragment.ViewInkOverflow())
-        .expect("painted box fragment has source visual overflow");
-    // Source: core/paint/box_fragment_painter.cc:3021-3030 and
-    // core/paint/box_painter.cc:124-129. Layout owns visual overflow; Paint
-    // only applies the fragment paint offset and enclosing-pixel conversion.
-    let paint_offset = FragmentPaintOffset(node, fragment_data);
-    FragmentEnclosingRect(node, fragment_data, PaintRect {
-        x: paint_offset.x + rect.offset.x,
-        y: paint_offset.y + rect.offset.y,
-        width: rect.size.width,
-        height: rect.size.height,
-    })
-}
-
 // Source: box_fragment_painter.cc passes ToPixelSnappedRect(paint_rect) to
 // ObjectPainter::RecordHitTestData and tracked-element metadata. This is the
 // border box, not the enclosing visual-overflow rect used by DrawingRecorder.
@@ -7316,28 +7195,6 @@ fn ViewBackgroundRect(
     Some(FragmentPixelSnappedRect(node, fragment_data, &rect))
 }
 
-fn Intersects(a: &PaintRect, b: &PaintRect) -> bool {
-    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-}
-
-pub fn IsVisible(node: PaintObject<'_, '_>, rect: &PaintRect) -> bool {
-    // Only a PaintLayer object reads FragmentData's cull rect, so resolve the
-    // FragmentData only then (FragmentSelfCullRect).
-    let fragment_data = if node.is_paint_layer() {
-        node.FragmentData()
-    } else {
-        None
-    };
-    IsVisibleInCullRect(FragmentSelfCullRect(node, fragment_data), rect)
-}
-
-fn IsVisibleInCullRect(self_cull_rect: Option<PaintRect>, rect: &PaintRect) -> bool {
-    let Some(self_cull_rect) = self_cull_rect else {
-        return true;
-    };
-    Intersects(rect, &self_cull_rect)
-}
-
 fn ExpandedOutlineRect(
     rect: &PaintRect,
     horizontal_outset: f64,
@@ -7551,52 +7408,11 @@ fn AppendUnionBoundary(input: &[PaintRect], path: &mut Vec<PaintPathCommand>) {
     }
 }
 
-fn DecorationRect(
-    node: PaintObject<'_, '_>,
-    fragment_data: Option<&PrePaintFragmentData>,
-) -> PaintRect {
-    let fragment = node
-        .Fragment()
-        .expect("paint tree node has a fragment");
-    if let Some(rect) = fragment.ViewFirstLineDecorationRect() {
-        let paint_offset = FragmentPaintOffset(node, fragment_data);
-        return PaintRect {
-            x: paint_offset.x + rect.offset.x,
-            y: paint_offset.y + rect.offset.y,
-            width: rect.size.width,
-            height: rect.size.height,
-        };
-    }
-    if fragment.ViewTable().is_some() {
-        return TablePainter::DecorationRect(node);
-    }
-    FieldsetPainter::DecorationRect(node)
-}
-
 fn IsSpecialBackgroundClip(box_type: BackgroundBox) -> bool {
     matches!(
         box_type,
         BackgroundBox::kText | BackgroundBox::kBorderArea | BackgroundBox::kBorderAreaText
     )
-}
-
-/// Resolve the geometry-box aliases only where a concrete CSS layout box is
-/// available.  The semantic value itself remains intact on PaintStyleData so
-/// special text/border-area behavior is not lost at the package boundary.
-fn UsedBackgroundGeometryBox(box_type: BackgroundBox) -> BackgroundBox {
-    match box_type {
-        BackgroundBox::kPaddingBox => BackgroundBox::kPaddingBox,
-        // For an element with an associated CSS layout box, fill-box computes
-        // to content-box while stroke-box/view-box compute to border-box.
-        BackgroundBox::kContentBox | BackgroundBox::kFillBox => BackgroundBox::kContentBox,
-        BackgroundBox::kBorderBox
-        | BackgroundBox::kStrokeBox
-        | BackgroundBox::kViewBox
-        | BackgroundBox::kNoClip
-        | BackgroundBox::kText
-        | BackgroundBox::kBorderArea
-        | BackgroundBox::kBorderAreaText => BackgroundBox::kBorderBox,
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -7795,12 +7611,13 @@ fn CropBackgroundSourceRect(
 fn BackgroundBoxRect(
     node: PaintObject<'_, '_>,
     fragment_data: Option<&PrePaintFragmentData>,
+    painters: &PainterRegistry,
     box_type: BackgroundBox,
 ) -> PaintRect {
     let fragment = node
         .Fragment()
         .expect("paint tree node has a fragment");
-    let decoration = DecorationRect(node, fragment_data);
+    let decoration = DecorationRect(node, fragment_data, painters);
     let x = decoration.x;
     let y = decoration.y;
     let box_type = UsedBackgroundGeometryBox(box_type);
@@ -7917,12 +7734,13 @@ fn FixedBackgroundPositioningArea(node: PaintObject<'_, '_>) -> Option<PaintRect
 fn ContentsBackgroundBorderRect(
     node: PaintObject<'_, '_>,
     fragment_data: Option<&PrePaintFragmentData>,
+    painters: &PainterRegistry,
 ) -> PaintRect {
     let fragment = node
         .Fragment()
         .expect("paint tree node has a fragment");
     let border = IncludedBorderEdges(fragment);
-    let mut rect = BackgroundPositioningBoxRect(node, fragment_data, BackgroundBox::kBorderBox);
+    let mut rect = BackgroundPositioningBoxRect(node, fragment_data, painters, BackgroundBox::kBorderBox);
     // LayoutBox::ScrollWidth/Height describe the scrolling padding area. The
     // background painter adds the border widths while recording the local
     // layer into scrolling-contents space.
@@ -7956,11 +7774,12 @@ fn ScrollingBackgroundVisualRect(
 fn LocalBackgroundBorderRect(
     node: PaintObject<'_, '_>,
     fragment_data: Option<&PrePaintFragmentData>,
+    painters: &PainterRegistry,
 ) -> PaintRect {
     let fragment = node
         .Fragment()
         .expect("paint tree node has a fragment");
-    let mut rect = ContentsBackgroundBorderRect(node, fragment_data);
+    let mut rect = ContentsBackgroundBorderRect(node, fragment_data, painters);
     // BoxModelObjectPainter::AdjustRectForScrolledContent and the fragment
     // equivalent both consume the source pixel-snapped scroll displacement.
     // Border-box painting has no ScrollTranslation property, so apply that
@@ -7973,6 +7792,7 @@ fn LocalBackgroundBorderRect(
 fn BackgroundPositioningBoxRect(
     node: PaintObject<'_, '_>,
     fragment_data: Option<&PrePaintFragmentData>,
+    painters: &PainterRegistry,
     box_type: BackgroundBox,
 ) -> PaintRect {
     let fragment = node
@@ -8021,7 +7841,7 @@ fn BackgroundPositioningBoxRect(
     }
     let stitched_data = fragment.ViewStitchedDecoration();
     let Some(stitched) = stitched_data.as_ref() else {
-        return BackgroundBoxRect(node, fragment_data, box_type);
+        return BackgroundBoxRect(node, fragment_data, painters, box_type);
     };
     let mut rect = PaintRect {
         x: FragmentPaintOffset(node, fragment_data).x + stitched.fragment_origin.x - stitched.fragment_offset.x,
@@ -8049,67 +7869,6 @@ fn BackgroundPositioningBoxRect(
     }
 }
 
-fn BackgroundInsets(node: PaintObject<'_, '_>, box_type: BackgroundBox) -> Edges {
-    let fragment = node
-        .Fragment()
-        .expect("paint tree node has a fragment");
-    let box_type = UsedBackgroundGeometryBox(box_type);
-    if box_type == BackgroundBox::kBorderBox {
-        return Edges::default();
-    }
-    let mut inset = IncludedBorderEdges(fragment);
-    if box_type == BackgroundBox::kContentBox {
-        inset.top += fragment.Padding().top;
-        inset.right += fragment.Padding().right;
-        inset.bottom += fragment.Padding().bottom;
-        inset.left += fragment.Padding().left;
-    }
-    inset
-}
-
-/// Whether the fragment's style can resolve to a non-zero corner radius.
-///
-/// Chromium resolves corner radii only `if (style.HasBorderRadius())`
-/// (contoured_border_geometry.cc:137-141,245-253) and BoxDecorationData's
-/// bleed avoidance reads the same ComputedStyle bit
-/// (box_decoration_data.cc:29-31), so a box without radii never resolves
-/// them. ComputedStyle::HasBorderRadius() tests each corner's width
-/// (computed_style.h:1398-1415); a zero-width corner is degenerate and
-/// resolves to a square corner (MakeDegenerateCornerSquare), so every
-/// resolved radius is zero. It also answers false under border-shape while
-/// the radii stay specified, so a border-shape style, like a detached
-/// projection without a live source, keeps the resolving path.
-fn StyleMayHaveCornerRadius(fragment: &FragmentPaintData) -> bool {
-    match fragment.paint.style.Source() {
-        Some(computed) => computed.HasBorderShape() || computed.HasBorderRadius(),
-        None => true,
-    }
-}
-
-pub fn BackgroundRadii(
-    node: PaintObject<'_, '_>,
-    box_type: BackgroundBox,
-) -> PaintCornerRadii {
-    let fragment = node
-        .Fragment()
-        .expect("paint tree node has a fragment");
-    if !StyleMayHaveCornerRadius(fragment) {
-        return PaintCornerRadii::default();
-    }
-    // Only the decoration size is read, which no paint offset changes, so the
-    // FragmentData need not be resolved here.
-    let decoration = DecorationRect(node, None);
-    ResolveCornerRadii(
-        &fragment.paint.style,
-        &fragment.BorderSides(),
-        Size {
-            width: decoration.width,
-            height: decoration.height,
-        },
-        BackgroundInsets(node, box_type),
-    )
-}
-
 fn BackgroundRadiiForRect(
     node: PaintObject<'_, '_>,
     box_type: BackgroundBox,
@@ -8133,12 +7892,12 @@ fn BackgroundRadiiForRect(
     )
 }
 
-fn BackgroundBleedInset(node: PaintObject<'_, '_>) -> Option<Edges> {
+fn BackgroundBleedInset(node: PaintObject<'_, '_>, painters: &PainterRegistry) -> Option<Edges> {
     let fragment = node
         .Fragment()
         .expect("paint tree node has a fragment");
     let style = &fragment.paint.style;
-    if !BackgroundRadii(node, BackgroundBox::kBorderBox).HasRadius()
+    if !BackgroundRadii(node, BackgroundBox::kBorderBox, painters).HasRadius()
         || fragment.paint.SourceKind() == NodeKind::kFieldset
     {
         return None;
@@ -8166,10 +7925,6 @@ fn BackgroundBleedInset(node: PaintObject<'_, '_>) -> Option<Edges> {
         bottom: border.bottom * fraction,
         left: border.left * fraction,
     })
-}
-
-pub fn BackgroundLayerOccludesFollowingLayers(layer: &BackgroundImageLayer) -> bool {
-    layer.image_occludes_next_layers
 }
 
 fn FindImage<'a>(node: PaintObject<'a, '_>, id: u64) -> &'a PaintImage {
@@ -8529,27 +8284,6 @@ fn RootSpaceTextTransform(
     MultiplyTransforms(&scale, &local)
 }
 
-pub fn TextPaintOrigin(node: PaintObject<'_, '_>) -> Offset {
-    TextPaintOriginFor(node, node.FragmentData())
-}
-
-/// TextPaintOrigin with the painted item's FragmentData already resolved.
-fn TextPaintOriginFor(
-    node: PaintObject<'_, '_>,
-    fragment_data: Option<&PrePaintFragmentData>,
-) -> Offset {
-    let mut origin = FragmentPaintOffset(node, fragment_data);
-    let fragment = node
-        .Fragment()
-        .expect("paint tree node has a fragment");
-    if let Some(svg) = fragment.ViewSvgText() {
-        origin.x += svg.glyph_origin.x;
-        origin.y += svg.glyph_origin.y;
-    }
-    origin.x += fragment.ViewTextItemFacts().4;
-    origin
-}
-
 #[cfg(test)]
 mod background_attachment_tests {
     use std::cell::RefCell;
@@ -8754,6 +8488,7 @@ mod background_attachment_tests {
         let mut recording = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut recording));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             context
                 .borrow_mut()
                 .SetPaintUnderInvalidationCheckingForTesting(true);
@@ -8840,6 +8575,7 @@ mod background_attachment_tests {
         let mut recording = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut recording));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             let paint_info = PaintInfo::new(&context, PaintPhase::kSelfBlockBackgroundOnly);
             BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context)
                 .PaintBackground(&paint_info, BackgroundBleedAvoidance::kBackgroundBleedNone);
@@ -8887,7 +8623,7 @@ mod background_attachment_tests {
         node.SetOwnedFragmentForTesting(&fragment);
 
         assert_eq!(
-            BackgroundPositioningBoxRect(crate::paint_object::PaintObject::Fixture(&node), None, BackgroundBox::kBorderBox),
+            BackgroundPositioningBoxRect(crate::paint_object::PaintObject::Fixture(&node), None, crate::TestPainters(), BackgroundBox::kBorderBox),
             PaintRect {
                 x: 80.0,
                 y: -200.0,
@@ -8896,7 +8632,7 @@ mod background_attachment_tests {
             }
         );
         assert_eq!(
-            BackgroundPositioningBoxRect(crate::paint_object::PaintObject::Fixture(&node), None, BackgroundBox::kPaddingBox),
+            BackgroundPositioningBoxRect(crate::paint_object::PaintObject::Fixture(&node), None, crate::TestPainters(), BackgroundBox::kPaddingBox),
             PaintRect {
                 x: 85.0,
                 y: -193.0,
@@ -8905,7 +8641,7 @@ mod background_attachment_tests {
             }
         );
         assert_eq!(
-            BackgroundPositioningBoxRect(crate::paint_object::PaintObject::Fixture(&node), None, BackgroundBox::kContentBox),
+            BackgroundPositioningBoxRect(crate::paint_object::PaintObject::Fixture(&node), None, crate::TestPainters(), BackgroundBox::kContentBox),
             PaintRect {
                 x: 87.0,
                 y: -190.0,
@@ -8988,7 +8724,7 @@ mod background_attachment_tests {
         node.SetOwnedFragmentForTesting(&fragment);
 
         assert_eq!(
-            BackgroundPositioningBoxRect(crate::paint_object::PaintObject::Fixture(&node), None, BackgroundBox::kBorderBox),
+            BackgroundPositioningBoxRect(crate::paint_object::PaintObject::Fixture(&node), None, crate::TestPainters(), BackgroundBox::kBorderBox),
             PaintRect {
                 x: 120.0,
                 y: 160.0,
@@ -8997,7 +8733,7 @@ mod background_attachment_tests {
             }
         );
         assert_eq!(
-            BackgroundPositioningBoxRect(crate::paint_object::PaintObject::Fixture(&node), None, BackgroundBox::kContentBox),
+            BackgroundPositioningBoxRect(crate::paint_object::PaintObject::Fixture(&node), None, crate::TestPainters(), BackgroundBox::kContentBox),
             PaintRect {
                 x: 127.0,
                 y: 170.0,
@@ -9017,6 +8753,7 @@ mod background_attachment_tests {
         let mut recording = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut recording));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             let paint_info = PaintInfo::new(&context, PaintPhase::kSelfBlockBackgroundOnly);
             BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).Paint(&paint_info);
             context.borrow_mut().Finish();
@@ -9049,6 +8786,7 @@ mod background_attachment_tests {
         let mut fallback_recording = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut fallback_recording));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             let paint_info = PaintInfo::new(&context, PaintPhase::kSelfBlockBackgroundOnly);
             BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).Paint(&paint_info);
             context.borrow_mut().Finish();
@@ -9096,6 +8834,7 @@ mod background_attachment_tests {
         let mut recording = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut recording));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             let paint_info = PaintInfo::new(&context, PaintPhase::kSelfBlockBackgroundOnly);
             BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).Paint(&paint_info);
             context.borrow_mut().Finish();
@@ -9220,6 +8959,7 @@ mod background_attachment_tests {
         node.SetOwnedFragmentForTesting(&fragment);
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let ordinary = PaintInfo::new(&context, PaintPhase::kSelfBlockBackgroundOnly);
         let private = PaintInfo::new_with_flags(
             &context,
@@ -9436,6 +9176,7 @@ mod background_attachment_tests {
         node.SetOwnedFragmentForTesting(&fragment);
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
 
         BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context)
             .PaintBoxShadows(PaintPhase::kSelfBlockBackgroundOnly, false);
@@ -9503,6 +9244,7 @@ mod background_attachment_tests {
         node.paint_offset = Offset { x: 0.4, y: 0.4 };
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
 
         BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context)
             .PaintGapRules(PaintPhase::kSelfBlockBackgroundOnly);
@@ -9548,6 +9290,7 @@ mod background_attachment_tests {
         node.SetOwnedFragmentForTesting(&fragment);
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let mut paint_info = PaintInfo::new(&context, PaintPhase::kSelfBlockBackgroundOnly);
         assert!(BoxDecorationData::new(crate::paint_object::PaintObject::Fixture(&node), &paint_info).ShouldPaintGapDecorations());
         paint_info.SetSkipsGapDecorations(true);
@@ -9602,6 +9345,7 @@ mod background_attachment_tests {
         node.SetOwnedFragmentForTesting(&fragment);
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
 
         BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context)
             .PaintGapRules(PaintPhase::kSelfBlockBackgroundOnly);
@@ -9679,6 +9423,7 @@ mod background_attachment_tests {
         node.SetOwnedFragmentForTesting(&fragment);
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
 
         BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context)
             .PaintGapRules(PaintPhase::kSelfBlockBackgroundOnly);
@@ -9860,6 +9605,7 @@ mod background_attachment_tests {
         };
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let paint_info = PaintInfo::new(&context, PaintPhase::kForeground);
 
         let mut fragment = FragmentPaintData::default();
@@ -9894,6 +9640,7 @@ mod background_attachment_tests {
 
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let paint_info = PaintInfo::new_with_cull(
             &context,
             CullRect::FromRect(crate::PaintRect {
@@ -9946,6 +9693,7 @@ mod background_attachment_tests {
 
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let paint_info = PaintInfo::new_with_cull(
             &context,
             CullRect::FromRect(crate::PaintRect {
@@ -10098,6 +9846,7 @@ mod background_attachment_tests {
 
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let paint_info = PaintInfo::new(&context, PaintPhase::kForcedColorsModeBackplate);
         BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&root), &context).Paint(&paint_info);
         drop(paint_info);
@@ -10158,6 +9907,7 @@ mod background_attachment_tests {
 
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context)
             .PaintRootGroup(PaintPhase::kSelfBlockBackgroundOnly);
         drop(context);
@@ -10206,6 +9956,7 @@ mod background_attachment_tests {
         let mut skipped = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut skipped));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             let mut paint_info = PaintInfo::new(&context, PaintPhase::kSelfBlockBackgroundOnly);
             paint_info.SetSkipsBackground(true);
             BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).Paint(&paint_info);
@@ -10254,6 +10005,7 @@ mod background_attachment_tests {
         let mut ordinary = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut ordinary));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             let paint_info = PaintInfo::new(&context, PaintPhase::kSelfBlockBackgroundOnly);
             BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).Paint(&paint_info);
             context.borrow_mut().Finish();
@@ -10275,6 +10027,7 @@ mod background_attachment_tests {
         let mut special = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut special));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             let paint_info = PaintInfo::new(&context, PaintPhase::kSelfBlockBackgroundOnly);
             BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).Paint(&paint_info);
             context.borrow_mut().Finish();
@@ -10341,6 +10094,7 @@ mod background_attachment_tests {
         let mut contents = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut contents));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             let mut paint_info = PaintInfo::new(&context, PaintPhase::kSelfBlockBackgroundOnly);
             paint_info.SetIsPaintingBackgroundInContentsSpace(true);
             BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).Paint(&paint_info);
@@ -10528,6 +10282,7 @@ mod background_attachment_tests {
         node.SetOwnedFragmentForTesting(&fragment);
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let paint_info = PaintInfo::new(&context, PaintPhase::kForeground);
 
         BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).PaintReplaced(&paint_info);
@@ -10556,6 +10311,7 @@ mod background_attachment_tests {
         node.SetOwnedFragmentForTesting(&fragment);
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let paint_info = PaintInfo::new(&context, PaintPhase::kForeground);
 
         BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).Paint(&paint_info);
@@ -10612,6 +10368,7 @@ mod background_attachment_tests {
         node.SetOwnedFragmentForTesting(&fragment);
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
 
         let paint_info = PaintInfo::new(&context, PaintPhase::kForeground);
         BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).PaintReplaced(&paint_info);
@@ -10645,6 +10402,7 @@ mod background_attachment_tests {
         node.SetOwnedFragmentForTesting(&fragment);
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let paint_info = PaintInfo::new(&context, PaintPhase::kSelectionDragImage);
 
         BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).PaintReplaced(&paint_info);
@@ -10706,6 +10464,7 @@ mod background_attachment_tests {
             node.SetOwnedFragmentForTesting(&fragment);
             let mut recording = PaintRecording::default();
             let context = RefCell::new(PaintContext::new(&mut recording));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             let paint_info = PaintInfo::new(&context, PaintPhase::kSelectionDragImage);
 
             BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).Paint(&paint_info);
@@ -10752,6 +10511,7 @@ mod background_attachment_tests {
         node.SetOwnedFragmentForTesting(&fragment);
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let paint_info = PaintInfo::new(&context, PaintPhase::kForeground);
 
         BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).PaintAfterChildren(&paint_info);
@@ -10817,6 +10577,7 @@ mod background_attachment_tests {
             node.SetOwnedFragmentForTesting(&fragment);
             let mut recording = PaintRecording::default();
             let context = RefCell::new(PaintContext::new(&mut recording));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             let paint_info = PaintInfo::new_with_flags(
                 &context,
                 PaintPhase::kForeground,
@@ -10908,6 +10669,7 @@ mod background_attachment_tests {
             node.SetOwnedFragmentForTesting(&fragment);
             let mut recording = PaintRecording::default();
             let context = RefCell::new(PaintContext::new(&mut recording));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             context
                 .borrow_mut()
                 .SetPaintUnderInvalidationCheckingForTesting(true);
@@ -11009,6 +10771,7 @@ mod background_attachment_tests {
         node.SetOwnedFragmentForTesting(&fragment);
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
 
         let paint_info = PaintInfo::new(&context, PaintPhase::kForeground);
         BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).PaintReplaced(&paint_info);
@@ -11214,6 +10977,7 @@ mod background_attachment_tests {
         let mut output = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut output));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).PaintOutline(PaintPhase::kSelfOutlineOnly);
             context.borrow_mut().Finish();
         }
@@ -11276,6 +11040,7 @@ mod background_attachment_tests {
         let mut output = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut output));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).PaintMask(
                 DisplayItemIdType::PaintPhaseToDrawingType(PaintPhase::kMask),
             );
@@ -11348,6 +11113,7 @@ mod background_attachment_tests {
 
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let paint_info = PaintInfo::new(&context, PaintPhase::kForeground);
         context.borrow_mut().BeginGeometry(crate::paint_object::PaintObject::Fixture(&node));
 
@@ -11451,7 +11217,7 @@ mod background_attachment_tests {
         let mut local = PaintTreeNode::default();
         local.SetOwnedFragmentForTesting(&local_fragment);
         local.paint_offset = Offset { x: 50.0, y: 40.0 };
-        let contents = LocalBackgroundBorderRect(crate::paint_object::PaintObject::Fixture(&local), None);
+        let contents = LocalBackgroundBorderRect(crate::paint_object::PaintObject::Fixture(&local), None, crate::TestPainters());
         assert_eq!((contents.x, contents.y), (37.0, 23.0));
         assert_eq!((contents.width, contents.height), (245.0, 189.0));
         let visual = ScrollingBackgroundVisualRect(crate::paint_object::PaintObject::Fixture(&local), None);
@@ -11518,7 +11284,7 @@ mod background_attachment_tests {
         node.SetOwnedFragmentForTesting(&fragment);
 
         assert_eq!(
-            CanvasBackgroundPositioningBoxRect(crate::paint_object::PaintObject::Fixture(&node), None, BackgroundBox::kBorderBox),
+            CanvasBackgroundPositioningBoxRect(crate::paint_object::PaintObject::Fixture(&node), None, crate::TestPainters(), BackgroundBox::kBorderBox),
             PaintRect {
                 x: 25.0,
                 y: 30.0,
@@ -11527,7 +11293,7 @@ mod background_attachment_tests {
             }
         );
         assert_eq!(
-            CanvasBackgroundPositioningBoxRect(crate::paint_object::PaintObject::Fixture(&node), None, BackgroundBox::kPaddingBox),
+            CanvasBackgroundPositioningBoxRect(crate::paint_object::PaintObject::Fixture(&node), None, crate::TestPainters(), BackgroundBox::kPaddingBox),
             PaintRect {
                 x: 30.0,
                 y: 32.0,
@@ -11536,7 +11302,7 @@ mod background_attachment_tests {
             }
         );
         assert_eq!(
-            CanvasBackgroundPositioningBoxRect(crate::paint_object::PaintObject::Fixture(&node), None, BackgroundBox::kContentBox),
+            CanvasBackgroundPositioningBoxRect(crate::paint_object::PaintObject::Fixture(&node), None, crate::TestPainters(), BackgroundBox::kContentBox),
             PaintRect {
                 x: 39.0,
                 y: 38.0,
@@ -11548,6 +11314,7 @@ mod background_attachment_tests {
         let mut recording = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut recording));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             let paint_info = PaintInfo::new(&context, PaintPhase::kSelfBlockBackgroundOnly);
             BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).PaintCanvasBackground(&paint_info);
             context.borrow_mut().Finish();
@@ -11563,6 +11330,7 @@ mod background_attachment_tests {
             let _scope = crate::ignore_paint_timing_scope::IgnorePaintTimingScope::new();
             crate::ignore_paint_timing_scope::IgnorePaintTimingScope::IncrementIgnoreDepth();
             let context = RefCell::new(PaintContext::new(&mut ignored));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             let paint_info = PaintInfo::new(&context, PaintPhase::kSelfBlockBackgroundOnly);
             BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).PaintCanvasBackground(&paint_info);
             context.borrow_mut().Finish();
@@ -11690,6 +11458,7 @@ mod background_attachment_tests {
         let mut recording = crate::PaintRecording::default();
         {
             let context = RefCell::new(crate::paint_context::PaintContext::new(&mut recording));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             let paint_info = PaintInfo::new(&context, PaintPhase::kSelfBlockBackgroundOnly);
             BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&root), &context).Paint(&paint_info);
             context.borrow_mut().Finish();

@@ -1,5 +1,9 @@
 #![allow(non_snake_case)]
 
+// Painter family: forms. Names only its own family's modules, the
+// painter base, paint_artifact, prepaint, layout and value roots; other
+// families are reached through the PainterRegistry.
+
 use layout::fragment::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 
@@ -8,7 +12,7 @@ use paint_input_types::paint_input::{BackgroundBox, PaintBlendMode};
 
 use crate::box_decoration_data::BoxDecorationData;
 use crate::paint_object::FragmentPaintOffset;
-use crate::box_fragment_painter::{BackgroundRadii, BoxFragmentPainter};
+use crate::box_painter_base::BackgroundRadii;
 use crate::contoured_border_geometry::UniformCornerRadius;
 use crate::display_item_id::DisplayItemIdType;
 use crate::paint_context::PaintContext;
@@ -66,11 +70,13 @@ impl<'n, 'f, 'c, 'o> FieldsetPainter<'n, 'f, 'c, 'o> {
     // generic box path, unlike Chromium.
     pub fn PaintBoxDecorationBackground(
         &self,
-        fragment_painter: &BoxFragmentPainter<'n, 'f, 'c, 'o>,
         paint_info: &PaintInfo<'c, 'o>,
         decoration_data: &BoxDecorationData,
     ) {
         debug_assert!(decoration_data.ShouldPaint());
+        // The box decoration steps below are BoxPainterBase's (box family),
+        // reached through the registry.
+        let painters = self.context.borrow().Painters();
         let fragment = self
             .node
             .Fragment()
@@ -79,12 +85,12 @@ impl<'n, 'f, 'c, 'o> FieldsetPainter<'n, 'f, 'c, 'o> {
         let bleed_avoidance = decoration_data.GetBackgroundBleedAvoidance(self.node, paint_info);
 
         if decoration_data.ShouldPaintShadow() {
-            fragment_painter.PaintBoxShadows(phase, false);
+            (painters.paint_box_shadows)(self.node, self.context, phase, false);
         }
 
         let clips_for_bleed = BleedAvoidanceIsClipping(bleed_avoidance);
         if clips_for_bleed {
-            let border_radii = BackgroundRadii(self.node, BackgroundBox::kBorderBox);
+            let border_radii = BackgroundRadii(self.node, BackgroundBox::kBorderBox, painters);
             self.context.borrow_mut().Append(
                 DisplayItem {
                     r#type: DisplayItemType::kSave,
@@ -121,14 +127,14 @@ impl<'n, 'f, 'c, 'o> FieldsetPainter<'n, 'f, 'c, 'o> {
         }
 
         if decoration_data.ShouldPaintBackground() {
-            fragment_painter.PaintBackground(paint_info, bleed_avoidance);
+            (painters.paint_box_background)(self.node, paint_info, bleed_avoidance);
         }
         if decoration_data.ShouldPaintShadow() {
-            fragment_painter.PaintBoxShadows(phase, true);
+            (painters.paint_box_shadows)(self.node, self.context, phase, true);
         }
         if decoration_data.ShouldPaintBorder() {
             let clipped = self.BeginBorderClip(paint_info);
-            fragment_painter.PaintBorder(phase, bleed_avoidance);
+            (painters.paint_box_border)(self.node, self.context, phase, bleed_avoidance);
             if clipped {
                 self.EndBorderClip(paint_info);
             }
@@ -164,10 +170,11 @@ impl<'n, 'f, 'c, 'o> FieldsetPainter<'n, 'f, 'c, 'o> {
     // rect to mask-border painting so both mask sources share its geometry.
     pub fn PaintMask(
         &self,
-        fragment_painter: &BoxFragmentPainter<'n, 'f, 'c, 'o>,
         item_type: DisplayItemIdType,
     ) {
-        fragment_painter.PaintMaskImages(item_type, Some(Self::DecorationRect(self.node)));
+        // BoxPainterBase::PaintMaskImages (box family), through the registry.
+        let paint_box_mask_images = self.context.borrow().Painters().paint_box_mask_images;
+        paint_box_mask_images(self.node, self.context, item_type, Some(Self::DecorationRect(self.node)));
     }
 
     // Chromium: core/paint/fieldset_painter.cc:129-147.

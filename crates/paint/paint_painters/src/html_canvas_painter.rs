@@ -4,12 +4,16 @@
 
 #![allow(non_snake_case)]
 
+// Painter family: replaced. Names only its own family's modules, the
+// painter base, paint_artifact, prepaint, layout and value roots; other
+// families are reached through the PainterRegistry.
+
 use layout::fragment::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 use paint_painter_base::FragmentDisplayItemClientInfo as _;
 
 use crate::paint_object::FragmentPaintOffset;
-use crate::box_fragment_painter::IsVisible;
+use crate::box_painter_base::IsVisible;
 use crate::display_item_id::DisplayItemIdType;
 use crate::drawing_recorder::DrawingRecorder;
 use crate::foreign_layer_display_item::RecordForeignLayer;
@@ -296,6 +300,7 @@ mod tests {
         node.paint_offset = Offset { x: 7.25, y: 11.125 };
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let paint_info = PaintInfo::new(&context, PaintPhase::kForeground);
 
         HTMLCanvasPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).PaintReplaced(&paint_info);
@@ -330,6 +335,7 @@ mod tests {
         node.SetOwnedFragmentForTesting(&fragment);
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let paint_info = PaintInfo::new_with_flags(
             &context,
             PaintPhase::kForeground,
@@ -355,6 +361,7 @@ mod tests {
             let _scope = crate::ignore_paint_timing_scope::IgnorePaintTimingScope::new();
             crate::ignore_paint_timing_scope::IgnorePaintTimingScope::IncrementIgnoreDepth();
             let context = RefCell::new(PaintContext::new(&mut recording));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             let paint_info = PaintInfo::new(&context, PaintPhase::kForeground);
             HTMLCanvasPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).PaintReplaced(&paint_info);
         }
@@ -372,6 +379,7 @@ mod tests {
         let mut recording = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut recording));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             let paint_info = PaintInfo::new(&context, PaintPhase::kForeground);
             HTMLCanvasPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).PaintReplaced(&paint_info);
         }
@@ -389,6 +397,7 @@ mod tests {
         let mut recording = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut recording));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             let paint_info = PaintInfo::new(&context, PaintPhase::kForeground);
             HTMLCanvasPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).PaintReplaced(&paint_info);
             context.borrow_mut().Finish();
@@ -432,6 +441,7 @@ mod tests {
         );
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         context.borrow_mut().BindForeignLayers(&layers);
         let paint_info = PaintInfo::new(&context, PaintPhase::kForeground);
 

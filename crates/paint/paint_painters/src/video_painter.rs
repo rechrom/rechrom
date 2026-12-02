@@ -6,6 +6,10 @@
 
 #![allow(non_snake_case)]
 
+// Painter family: replaced. Names only its own family's modules, the
+// painter base, paint_artifact, prepaint, layout and value roots; other
+// families are reached through the PainterRegistry.
+
 use layout::fragment::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 use paint_painter_base::FragmentDisplayItemClientInfo as _;
@@ -283,6 +287,7 @@ mod tests {
         node.paint_offset = Offset { x: 7.25, y: 11.125 };
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let paint_info = PaintInfo::new_with_flags(
             &context,
             PaintPhase::kForeground,
@@ -314,6 +319,7 @@ mod tests {
         node.SetOwnedFragmentForTesting(&fragment);
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let paint_info = PaintInfo::new_with_flags(
             &context,
             PaintPhase::kForeground,
@@ -342,6 +348,7 @@ mod tests {
         });
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let mut layers = foundation::TrustedIdentityHashMap::default();
         layers.insert(
             fragment.ViewNodeId(),

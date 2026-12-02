@@ -11,7 +11,9 @@ use crate::box_fragment_painter::BoxFragmentPainter;
 use crate::fieldset_painter::FieldsetPainter;
 use crate::frame_set_painter::FrameSetPainter;
 use crate::html_canvas_painter::HTMLCanvasPainter;
+use crate::inline_box_fragment_painter::{InlineBoxFragmentPainter, LineBoxFragmentPainter};
 use crate::mathml_painter::MathMLPainter;
+use crate::text_decoration_painter::PaintTextDecorationLines;
 use crate::scoped_svg_paint_state::ScopedSVGPaintState;
 use crate::scrollable_area_painter::ScrollableAreaPainter;
 use crate::svg_container_painter::SVGContainerPainter;
@@ -44,6 +46,35 @@ pub fn Register(registry: &mut PainterRegistry) {
     registry.paint_overflow_controls = |node, info| {
         ScrollableAreaPainter::new(node, info.context).PaintOverflowControls(info)
     };
+    // BoxFragmentPainter / BoxPainterBase decoration steps the inline and
+    // forms families call back into (box_fragment_painter.cc,
+    // box_painter_base.cc, box_painter.cc).
+    registry.paint_box_css_decoration = |node, info, decoration_data| {
+        BoxFragmentPainter::new(node, info.context).PaintCssBoxDecoration(info, decoration_data)
+    };
+    registry.record_region_capture_and_tracked_element_data = |node, context| {
+        BoxFragmentPainter::new(node, context).RecordRegionCaptureAndTrackedElementData()
+    };
+    registry.paint_box_shadows = |node, context, phase, inset| {
+        BoxFragmentPainter::new(node, context).PaintBoxShadows(phase, inset)
+    };
+    registry.paint_box_background = |node, info, bleed_avoidance| {
+        BoxFragmentPainter::new(node, info.context).PaintBackground(info, bleed_avoidance)
+    };
+    registry.paint_box_border = |node, context, phase, bleed_avoidance| {
+        BoxFragmentPainter::new(node, context).PaintBorder(phase, bleed_avoidance)
+    };
+    registry.paint_box_mask_images = |node, context, item_type, reference_rect| {
+        BoxFragmentPainter::new(node, context).PaintMaskImages(item_type, reference_rect)
+    };
+
+    // Inline painters (core/paint/inline_box_fragment_painter.cc,
+    // text_decoration_painter.cc) BoxFragmentPainter dispatches to.
+    registry.paint_inline_box_fragment =
+        |node, info| InlineBoxFragmentPainter::new(node, info.context).Paint(info);
+    registry.paint_line_box_fragment =
+        |node, info| LineBoxFragmentPainter::new(node, info.context).Paint(info);
+    registry.paint_text_decoration_lines = PaintTextDecorationLines;
 
     // SVG painters (core/paint/svg_*_painter.cc, scoped_svg_paint_state.cc).
     registry.svg_owns_paint_scope_for_kind =
@@ -77,6 +108,11 @@ pub fn Register(registry: &mut PainterRegistry) {
         |node, info| TablePainter::new(node, info.context).PaintCollapsedBorders(info);
     registry.table_decoration_rect = |node| TablePainter::DecorationRect(node);
     registry.fieldset_decoration_rect = |node| FieldsetPainter::DecorationRect(node);
+    registry.paint_fieldset_box_decoration_background = |node, info, decoration_data| {
+        FieldsetPainter::new(node, info.context).PaintBoxDecorationBackground(info, decoration_data)
+    };
+    registry.paint_fieldset_mask =
+        |node, context, item_type| FieldsetPainter::new(node, context).PaintMask(item_type);
     registry.paint_mathml = |node, info| MathMLPainter::new(node, info.context).Paint(info);
     registry.paint_canvas_replaced =
         |node, info| HTMLCanvasPainter::new(node, info.context).PaintReplaced(info);

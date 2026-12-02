@@ -1,5 +1,9 @@
 #![allow(non_snake_case)]
 
+// Painter family: svg. Names only its own family's modules, the
+// painter base, paint_artifact, prepaint, layout and value roots; other
+// families are reached through the PainterRegistry.
+
 use layout::fragment::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 
@@ -8,7 +12,6 @@ use paint_artifact::PaintRect;
 use prepaint::object_paint_properties::ObjectPaintPropertySlot;
 use crate::paint_object::PaintObject;
 
-use crate::box_fragment_painter::BoxFragmentPainter;
 use crate::display_item_id::DisplayItemIdType;
 use crate::drawing_recorder::DrawingRecorder;
 use crate::paint_context::PaintContext;
@@ -169,7 +172,9 @@ impl SVGModelObjectPainter {
         node: PaintObject<'n, 'f>,
         context: &'c RefCell<PaintContext<'o>>,
     ) {
-        BoxFragmentPainter::PaintSVGOutline(node, context);
+        // BoxFragmentPainter::PaintSVGOutline, a box-family painter.
+        let paint_svg_outline = context.borrow().Painters().paint_svg_outline;
+        paint_svg_outline(node, context);
     }
 }
 
@@ -284,6 +289,7 @@ mod tests {
         let mut output = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut output));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             let _recorder = SVGDrawingRecorder::for_phase(&context, crate::paint_object::PaintObject::Fixture(&node), PaintPhase::kForeground);
         }
         assert_eq!(output.display_items.get(&crate::artifact_access::artifact_access()).len(), 1);

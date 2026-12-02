@@ -1,5 +1,9 @@
 #![allow(non_snake_case)]
 
+// Painter family: svg. Names only its own family's modules, the
+// painter base, paint_artifact, prepaint, layout and value roots; other
+// families are reached through the PainterRegistry.
+
 use layout::fragment::ResidentBoxGeometry as _;
 use layout::input::NodeKind;
 use paint_artifact::PaintRect;
@@ -81,6 +85,7 @@ mod tests {
 
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let paint_info = PaintInfo::new(&context, PaintPhase::kForeground);
         assert!(SVGRootPainter::ShouldPaintSubtree(crate::paint_object::PaintObject::Fixture(&node), &paint_info));
 
@@ -123,6 +128,7 @@ mod tests {
         let node = root(&fragment);
         let mut recording = PaintRecording::default();
         let context = RefCell::new(PaintContext::new(&mut recording));
+        context.borrow_mut().BindPainterRegistry(crate::TestPainters());
         let paint_info = PaintInfo::new(&context, PaintPhase::kForeground);
 
         assert!(!SVGRootPainter::ShouldPaintSubtree(crate::paint_object::PaintObject::Fixture(&node), &paint_info));

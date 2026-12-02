@@ -1,5 +1,9 @@
 #![allow(non_snake_case)]
 
+// Painter family: svg. Names only its own family's modules, the
+// painter base, paint_artifact, prepaint, layout and value roots; other
+// families are reached through the PainterRegistry.
+
 use layout::fragment::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 
@@ -124,6 +128,7 @@ mod tests {
         let mut output = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut output));
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             SVGMaskPainter::Paint(crate::paint_object::PaintObject::Fixture(&node), &context);
             context.borrow_mut().Finish();
         }

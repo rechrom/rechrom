@@ -1,9 +1,14 @@
-//! Text-decoration pass orchestration and retained display-item recording.
+//! Text-decoration line passes and retained display-item recording.
+//!
+//! Painter family: inline (core/paint/text_decoration_painter.cc). The pass
+//! protocol (`TextDecorationPainter`: Begin, PaintExceptLineThrough,
+//! PaintOnlyLineThrough) is `paint_painter_base::text_decoration_pass`,
+//! driven by the box family's text painter; each line pass reaches
+//! [`PaintTextDecorationLines`] through the PainterRegistry.
 
 #![allow(non_snake_case)]
 
 use layout::fragment::ResidentBoxGeometry as _;
-use std::cell::RefCell;
 
 use foundation::{gfx, ETextDecorationSkipInk, FloatValueForLength, LayoutUnit, PhysicalRect};
 use layout::input::PaintStyle;
@@ -19,43 +24,43 @@ use layout::paint::{CurrentSpellingGrammarLineStyle, CurrentSpellingGrammarThick
 use crate::paint_object::PaintObject;
 
 use crate::paint_object::FragmentPaintOffset;
-use crate::box_fragment_painter::{IsVisible, TextPaintOrigin};
+use crate::box_painter_base::{IsVisible, TextPaintOrigin};
 use crate::decoration_line_painter::{
     Bounds as DecorationBounds, DecorationGeometry, DecorationLinePainter, StrokeStyle,
 };
 use crate::line_relative_rect::LineRelativeRect;
 use crate::paint_auto_dark_mode::{ElementRole, InvertColorIfNeeded};
-use crate::paint_context::PaintContext;
 use crate::paint_engine::{DecorationPaintPass, DisplayItem, DisplayItemType, PaintPhase};
 use crate::paint_shader_resolver::{PrivacyPreservingPaintServer, ResolvePaintShader};
+pub use crate::text_decoration_pass::{Phase, TextDecorationPainter};
 use crate::PaintRect;
 
-/// Paint-owned counterpart of Chromium's TextDecorationPainter. The caller
-/// still owns text/glyph ordering; this object owns decoration pass selection,
-/// geometry and display-item recording.
-pub struct TextDecorationPainter<'n, 'f, 'c, 'o> {
-    node: PaintObject<'n, 'f>,
-    context: &'c RefCell<PaintContext<'o>>,
-    paint_phase: PaintPhase,
-    phase: Phase,
-    step: Step,
-    selection_rect: Option<PaintRect>,
-    clip_rect: Option<PaintRect>,
-    privacy_preserving: bool,
-    svg_context_paints: Option<&'c crate::svg_context_paints::SvgContextPaints<'c>>,
+/// One line pass of a [`TextDecorationPainter`]: TextDecorationPainter's
+/// HasAnyLine / ClipIfNeeded / Paint / RestoreClip
+/// (text_decoration_painter.cc:149-285) over the painter's borrowed state.
+struct TextDecorationLines<'p, 'n, 'f, 'c, 'o> {
+    painter: &'p TextDecorationPainter<'n, 'f, 'c, 'o>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Phase {
-    Originating,
-    Selection,
+impl<'n, 'f, 'c, 'o> std::ops::Deref for TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
+    type Target = TextDecorationPainter<'n, 'f, 'c, 'o>;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.painter
+    }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Step {
-    Begin,
-    Except,
-    Only,
+/// The PainterRegistry's `paint_text_decoration_lines`: the body of
+/// TextDecorationPainter::PaintExceptLineThrough (`line_through` false,
+/// text_decoration_painter.cc:256-270) or PaintOnlyLineThrough (true,
+/// text_decoration_painter.cc:273-285).
+pub fn PaintTextDecorationLines(painter: &TextDecorationPainter<'_, '_, '_, '_>, line_through: bool) {
+    let lines = TextDecorationLines { painter };
+    if lines.HasAnyLine(line_through) {
+        let clipped = lines.ClipIfNeeded();
+        lines.Paint(line_through);
+        lines.RestoreClip(clipped);
+    }
 }
 
 // Source: text_shadow_painter.cc:36-60. Transparent shadows do not create a
@@ -84,34 +89,7 @@ fn EffectiveTextShadows(style: &PaintStyle, text_clip: bool) -> Vec<PaintShadow>
     shadows
 }
 
-impl<'n, 'f, 'c, 'o> TextDecorationPainter<'n, 'f, 'c, 'o> {
-    // Source: third_party/blink/renderer/core/paint/text_decoration_painter.cc:19-37.
-    pub fn new(
-        node: PaintObject<'n, 'f>,
-        context: &'c RefCell<PaintContext<'o>>,
-        paint_phase: PaintPhase,
-        selection_rect: Option<PaintRect>,
-        privacy_preserving: bool,
-    ) -> Self {
-        Self {
-            node,
-            context,
-            paint_phase,
-            phase: Phase::Originating,
-            step: Step::Begin,
-            selection_rect,
-            clip_rect: None,
-            privacy_preserving,
-            svg_context_paints: None,
-        }
-    }
-
-    pub fn SetSvgContextPaints(
-        &mut self,
-        paints: Option<&'c crate::svg_context_paints::SvgContextPaints<'c>>,
-    ) {
-        self.svg_context_paints = paints;
-    }
+impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
     fn ResolveSvgContext(
         &self,
         style: &PaintStyle,
@@ -123,73 +101,6 @@ impl<'n, 'f, 'c, 'o> TextDecorationPainter<'n, 'f, 'c, 'o> {
         } else {
             None
         }
-    }
-    // Source: text_decoration_painter.cc:104-110.
-    pub fn ExpandRectForSVGDecorations(rect: &LineRelativeRect) -> gfx::RectF {
-        let clip_rect = rect.ToRectF();
-        gfx::RectF::new(
-            gfx::PointF::new(clip_rect.x(), clip_rect.y() - clip_rect.height()),
-            gfx::SizeF::new(clip_rect.width(), 3.0 * clip_rect.height()),
-        )
-    }
-
-    // Source: text_decoration_painter.cc:113-135.
-    pub fn Begin(&mut self, phase: Phase) {
-        debug_assert_eq!(self.step, Step::Begin);
-        self.phase = phase;
-        let fragment = self
-            .node
-            .Fragment()
-            .expect("paint tree node has a fragment");
-        self.clip_rect = self.selection_rect.map(|rect| {
-            if fragment.ViewSvgText().is_some() {
-                let relative = LineRelativeRect::EnclosingRect(&gfx::RectF::new(
-                    gfx::PointF::new(rect.x as f32, rect.y as f32),
-                    gfx::SizeF::new(rect.width as f32, rect.height as f32),
-                ));
-                let expanded = Self::ExpandRectForSVGDecorations(&relative);
-                PaintRect {
-                    x: f64::from(expanded.x()),
-                    y: f64::from(expanded.y()),
-                    width: f64::from(expanded.width()),
-                    height: f64::from(expanded.height()),
-                }
-            } else {
-                let ink_overflow = fragment
-                    .ViewInkOverflow()
-                    .expect("text fragment has source ink overflow");
-                PaintRect {
-                    x: rect.x,
-                    y: FragmentPaintOffset(self.node).y + ink_overflow.offset.y,
-                    width: rect.width,
-                    height: ink_overflow.size.height,
-                }
-            }
-        });
-        self.step = Step::Except;
-    }
-
-    // Source: text_decoration_painter.cc:256-270. The caller deliberately
-    // paints glyphs between this method and PaintOnlyLineThrough.
-    pub fn PaintExceptLineThrough(&mut self) {
-        debug_assert_eq!(self.step, Step::Except);
-        if self.HasAnyLine(false) {
-            let clipped = self.ClipIfNeeded();
-            self.Paint(false);
-            self.RestoreClip(clipped);
-        }
-        self.step = Step::Only;
-    }
-
-    // Source: text_decoration_painter.cc:273-285.
-    pub fn PaintOnlyLineThrough(&mut self) {
-        debug_assert_eq!(self.step, Step::Only);
-        if self.HasAnyLine(true) {
-            let clipped = self.ClipIfNeeded();
-            self.Paint(true);
-            self.RestoreClip(clipped);
-        }
-        self.step = Step::Begin;
     }
 
     fn HasAnyLine(&self, line_through: bool) -> bool {
@@ -924,14 +835,6 @@ fn LineColorForPhase(originating_color: Color, shadow_phase: bool, text_clip: bo
         };
     }
     originating_color
-}
-
-// Source: text_decoration_painter.cc:39-41. A painter may not be dropped
-// halfway through the decoration/glyph/line-through protocol.
-impl Drop for TextDecorationPainter<'_, '_, '_, '_> {
-    fn drop(&mut self) {
-        debug_assert_eq!(self.step, Step::Begin);
-    }
 }
 
 // Source: text_decoration_info.cc:119-146,658-681. The source UsedFont has

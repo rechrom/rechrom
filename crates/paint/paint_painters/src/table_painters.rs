@@ -1,5 +1,9 @@
 #![allow(non_snake_case)]
 
+// Painter family: table. Names only its own family's modules, the
+// painter base, paint_artifact, prepaint, layout and value roots; other
+// families are reached through the PainterRegistry.
+
 use layout::fragment::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 
@@ -13,7 +17,7 @@ use paint_input_types::paint_input::{BackgroundImageLayer, PaintBlendMode};
 
 use crate::paint_object::FragmentPaintOffset;
 use crate::background_geometry::{ResolveBackgroundTile, ResolveBackgroundTileSize};
-use crate::box_fragment_painter::BackgroundForPainting;
+use crate::box_painter_base::BackgroundForPainting;
 use crate::display_item_id::DisplayItemIdType;
 use crate::drawing_recorder::DrawingRecorder;
 use crate::paint_auto_dark_mode::{ElementRole, GetImageAutoDarkMode, InvertColorIfNeeded};

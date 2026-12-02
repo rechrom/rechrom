@@ -2,6 +2,10 @@
 
 #![allow(non_snake_case)]
 
+// Painter family: inline. Names only its own family's modules, the
+// painter base, paint_artifact, prepaint, layout and value roots; other
+// families are reached through the PainterRegistry.
+
 pub use foundation::{
     DecorationGeometry, DecorationLineBounds as Bounds, StrokeStyle, WaveDefinition,
 };

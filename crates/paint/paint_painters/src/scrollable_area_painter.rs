@@ -1,5 +1,9 @@
 #![allow(non_snake_case)]
 
+// Painter family: box. Names only its own family's modules, the
+// painter base, paint_artifact, prepaint, layout and value roots; other
+// families are reached through the PainterRegistry.
+
 use layout::fragment::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -11,7 +15,7 @@ use paint_input_types::layout_input::{Offset, PaintPathCommand, PaintPathVerb, S
 use paint_input_types::layout_input_types::Color;
 
 use crate::paint_object::FragmentPaintOffset;
-use crate::box_fragment_painter::IsVisible;
+use crate::box_painter_base::IsVisible;
 use crate::object_painter::GetHitTestOpaqueness;
 use crate::display_item_id::{DisplayItemId, DisplayItemIdType};
 use crate::drawing_recorder::DrawingRecorder;

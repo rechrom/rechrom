@@ -1,5 +1,9 @@
 #![allow(non_snake_case)]
 
+// Painter family: mathml. Names only its own family's modules, the
+// painter base, paint_artifact, prepaint, layout and value roots; other
+// families are reached through the PainterRegistry.
+
 use layout::fragment::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 
@@ -7,7 +11,7 @@ use layout::paint::MathMLPaintKind;
 use paint_input_types::layout_input::{Offset, TextDirection};
 
 use crate::paint_object::FragmentPaintOffset;
-use crate::box_fragment_painter::DecorationVisualRect;
+use crate::box_painter_base::DecorationVisualRect;
 use crate::display_item_id::DisplayItemIdType;
 use crate::drawing_recorder::DrawingRecorder;
 use crate::paint_auto_dark_mode::{ElementRole, InvertColorIfNeeded};

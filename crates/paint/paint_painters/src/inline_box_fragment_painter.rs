@@ -1,11 +1,15 @@
 #![allow(non_snake_case)]
 
+// Painter family: inline. Names only its own family's modules, the
+// painter base, paint_artifact, prepaint, layout and value roots; other
+// families are reached through the PainterRegistry.
+
 use layout::fragment::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 
 use crate::box_decoration_data::BoxDecorationData;
 use crate::paint_object::FragmentPaintOffset;
-use crate::box_fragment_painter::{BoxFragmentPainter, DecorationVisualRect};
+use crate::box_painter_base::DecorationVisualRect;
 use crate::display_item_id::DisplayItemIdType;
 use crate::drawing_recorder::DrawingRecorder;
 use crate::paint_context::PaintContext;
@@ -31,7 +35,6 @@ impl<'n, 'f, 'c, 'o> InlineBoxFragmentPainter<'n, 'f, 'c, 'o> {
     pub fn Paint(
         &self,
         paint_info: &PaintInfo<'c, 'o>,
-        box_painter: &BoxFragmentPainter<'n, 'f, 'c, 'o>,
     ) {
         let fragment = self
             .node
@@ -77,7 +80,9 @@ impl<'n, 'f, 'c, 'o> InlineBoxFragmentPainter<'n, 'f, 'c, 'o> {
             DisplayItemIdType::kBoxDecorationBackground,
             DecorationVisualRect(self.node),
         );
-        box_painter.PaintCssBoxDecoration(paint_info, &decoration_data);
+        // BoxFragmentPainter::PaintBoxDecorationBackgroundWithRectImpl's CSS
+        // decoration sequence (box family), through the registry.
+        (paint_info.Painters().paint_box_css_decoration)(self.node, paint_info, &decoration_data);
     }
 }
 
@@ -96,7 +101,6 @@ impl<'n, 'f, 'c, 'o> LineBoxFragmentPainter<'n, 'f, 'c, 'o> {
     pub fn Paint(
         &self,
         paint_info: &PaintInfo<'c, 'o>,
-        box_painter: &BoxFragmentPainter<'n, 'f, 'c, 'o>,
     ) {
         let fragment = self
             .node
@@ -106,7 +110,8 @@ impl<'n, 'f, 'c, 'o> LineBoxFragmentPainter<'n, 'f, 'c, 'o> {
         // capture metadata before checking whether this is the decorated
         // ::first-line box. Ordinary line boxes therefore retain their own
         // exact border-box contribution as well.
-        box_painter.RecordRegionCaptureAndTrackedElementData();
+        let record = self.context.borrow().Painters().record_region_capture_and_tracked_element_data;
+        record(self.node, self.context);
         if fragment.ViewFirstLineDecorationRect().is_none()
             || fragment.ViewHidden()
             || !fragment.paint.style.visible()
@@ -132,7 +137,9 @@ impl<'n, 'f, 'c, 'o> LineBoxFragmentPainter<'n, 'f, 'c, 'o> {
             DisplayItemIdType::kBoxDecorationBackground,
             DecorationVisualRect(self.node),
         );
-        box_painter.PaintCssBoxDecoration(paint_info, &decoration_data);
+        // BoxFragmentPainter::PaintBoxDecorationBackgroundWithRectImpl's CSS
+        // decoration sequence (box family), through the registry.
+        (paint_info.Painters().paint_box_css_decoration)(self.node, paint_info, &decoration_data);
     }
 }
 
@@ -145,7 +152,6 @@ mod tests {
     use layout::input::TrackedElementSubRect;
     use paint_input_types::layout_input::{Offset, Size};
 
-    use crate::box_fragment_painter::BoxFragmentPainter;
     use crate::paint_context::PaintContext;
     use crate::paint_info::PaintInfo;
     use crate::pre_paint_tree_walk::PaintTreeNode;
@@ -184,9 +190,10 @@ mod tests {
         let mut recording = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut recording));
+            // The line box reaches the box family through the registry.
+            context.borrow_mut().BindPainterRegistry(crate::TestPainters());
             let paint_info = PaintInfo::new(&context, PaintPhase::kForeground);
-            let box_painter = BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context);
-            LineBoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).Paint(&paint_info, &box_painter);
+            LineBoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context).Paint(&paint_info);
             context.borrow_mut().Finish();
         }
 
