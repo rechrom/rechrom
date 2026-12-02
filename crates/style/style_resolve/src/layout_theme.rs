@@ -102,3 +102,233 @@ pub fn ResolveSystemColor(
     Some(StyleColor::from_color_and_keyword(resolved, keyword))
 }
 
+
+// ---- LayoutTheme::AdjustStyle (layout_theme.cc:84-125,194-365,485-570) ----
+// Common platform-neutral theme adjustment for retained HTML form-control
+// owners, run by StyleAdjuster::AdjustStyleForAppearance
+// (style_adjuster.cc:1423-1458) from StyleResolver.
+use crate::style_resolver_state::SupportsBaseAppearance;
+use dom::persistent_document::{DOMInputType, DOMNamespace};
+use dom::Document;
+use foundation::{EDisplay, EInlineBlockBaselineEdge};
+use layout_style::style::appearance::AppearanceValue;
+use layout_style::style::computed_style::ComputedStyleBuilder;
+use layout_style::style::computed_style_initial_values::ComputedStyleInitialValues;
+
+// cpp: layout_theme.cc:84-125 AutoAppearanceFor and the concrete
+// InputTypeView::AutoAppearance overrides. Temporal controls select a
+// platform/runtime view (chooser-only or multiple-fields); until that owner is
+// retained, they reject the translated trial instead of guessing.
+pub fn AutoAppearanceFor(document: &Document, element: usize) -> Result<AppearanceValue, ()> {
+    let node = document.Node(element);
+    if node.Namespace() != DOMNamespace::kHTML {
+        return Ok(AppearanceValue::kNone);
+    }
+    Ok(match node.Name() {
+        "button" => AppearanceValue::kButton,
+        "meter" => AppearanceValue::kMeter,
+        "progress" => AppearanceValue::kProgressBar,
+        "textarea" => AppearanceValue::kTextArea,
+        "select" => {
+            if document.SelectUsesMenuList(element) {
+                AppearanceValue::kMenulist
+            } else {
+                AppearanceValue::kListbox
+            }
+        }
+        "input" => match document.InputType(element).ok_or(())? {
+            DOMInputType::kButton | DOMInputType::kReset | DOMInputType::kSubmit => {
+                AppearanceValue::kPushButton
+            }
+            DOMInputType::kCheckbox => AppearanceValue::kCheckbox,
+            DOMInputType::kRadio => AppearanceValue::kRadio,
+            DOMInputType::kColor => AppearanceValue::kSquareButton,
+            DOMInputType::kRange => AppearanceValue::kSliderHorizontal,
+            DOMInputType::kSearch => AppearanceValue::kSearchField,
+            DOMInputType::kEmail
+            | DOMInputType::kPassword
+            | DOMInputType::kTelephone
+            | DOMInputType::kURL
+            | DOMInputType::kText
+            | DOMInputType::kNumber => AppearanceValue::kTextField,
+            DOMInputType::kDate
+            | DOMInputType::kDateTimeLocal
+            | DOMInputType::kMonth
+            | DOMInputType::kTime
+            | DOMInputType::kWeek => return Err(()),
+            DOMInputType::kFile | DOMInputType::kHidden | DOMInputType::kImage => {
+                AppearanceValue::kNone
+            }
+        },
+        _ => AppearanceValue::kNone,
+    })
+}
+
+// cpp: layout_theme.cc:194-365,485-570. Common platform-neutral theme
+// adjustment for ordinary retained HTML form-control owners.
+pub fn AdjustStyle(
+    document: &Document,
+    element: usize,
+    builder: &mut ComputedStyleBuilder,
+) -> Result<(), ()> {
+    use AppearanceValue::*;
+    let original = builder.Appearance();
+    if original == kNone {
+        builder.SetEffectiveAppearance(kNone);
+        return Ok(());
+    }
+    let auto = AutoAppearanceFor(document, element)?;
+    let mut appearance = if original == auto {
+        original
+    } else {
+        match original {
+            kNone
+            | kMediaSlider
+            | kMediaSliderThumb
+            | kMediaVolumeSlider
+            | kMediaVolumeSliderThumb
+            | kMediaControl => original,
+            kBaseSelect | kBase => {
+                if SupportsBaseAppearance(document, element, original) {
+                    original
+                } else {
+                    auto
+                }
+            }
+            kAuto
+            | kCheckbox
+            | kRadio
+            | kPushButton
+            | kSquareButton
+            | kInnerSpinButton
+            | kListbox
+            | kMenulist
+            | kMeter
+            | kProgressBar
+            | kSliderHorizontal
+            | kSliderThumbHorizontal
+            | kSearchField
+            | kSearchFieldCancelButton
+            | kTextArea => auto,
+            kButton => {
+                if matches!(auto, kPushButton | kSquareButton) {
+                    original
+                } else {
+                    auto
+                }
+            }
+            kMenulistButton => {
+                if auto == kMenulist {
+                    original
+                } else {
+                    auto
+                }
+            }
+            kSliderVertical => {
+                if auto == kSliderHorizontal {
+                    original
+                } else {
+                    auto
+                }
+            }
+            kSliderThumbVertical => {
+                if auto == kSliderThumbHorizontal {
+                    original
+                } else {
+                    auto
+                }
+            }
+            kTextField => {
+                if document.InputType(element) == Some(DOMInputType::kSearch) {
+                    original
+                } else {
+                    auto
+                }
+            }
+        }
+    };
+    let styled = match appearance {
+        kPushButton | kSquareButton | kButton | kProgressBar | kMeter => {
+            builder.HasAuthorBackground() || builder.HasAuthorBorder()
+        }
+        kMenulist | kSearchField | kTextArea | kTextField => {
+            builder.HasAuthorBackground()
+                || builder.HasAuthorBorder()
+                || !builder.BoxShadow().is_null()
+        }
+        _ => false,
+    };
+    if styled {
+        appearance = if appearance == kMenulist {
+            kMenulistButton
+        } else {
+            kNone
+        };
+    }
+    builder.SetEffectiveAppearance(appearance);
+
+    if matches!(
+        builder.Display(),
+        EDisplay::kInline
+            | EDisplay::kInlineTable
+            | EDisplay::kTableRowGroup
+            | EDisplay::kTableHeaderGroup
+            | EDisplay::kTableFooterGroup
+            | EDisplay::kTableRow
+            | EDisplay::kTableColumnGroup
+            | EDisplay::kTableColumn
+            | EDisplay::kTableCell
+            | EDisplay::kTableCaption
+    ) {
+        builder.SetDisplay(EDisplay::kInlineBlock);
+    } else if matches!(builder.Display(), EDisplay::kListItem | EDisplay::kTable) {
+        builder.SetDisplay(EDisplay::kBlock);
+    }
+
+    match appearance {
+        kCheckbox | kRadio => {
+            builder.ResetPaddingTop();
+            builder.ResetPaddingRight();
+            builder.ResetPaddingBottom();
+            builder.ResetPaddingLeft();
+            builder.ResetBorderImage();
+            builder.ResetBorderTopStyle();
+            builder.ResetBorderTopWidth();
+            builder.ResetBorderTopColor();
+            builder.ResetBorderRightStyle();
+            builder.ResetBorderRightWidth();
+            builder.ResetBorderRightColor();
+            builder.ResetBorderBottomStyle();
+            builder.ResetBorderBottomWidth();
+            builder.ResetBorderBottomColor();
+            builder.ResetBorderLeftStyle();
+            builder.ResetBorderLeftWidth();
+            builder.ResetBorderLeftColor();
+            builder.ResetBorderTopLeftRadius();
+            builder.ResetBorderTopRightRadius();
+            builder.ResetBorderBottomLeftRadius();
+            builder.ResetBorderBottomRightRadius();
+            builder.SetShouldIgnoreOverflowPropertyForInlineBlockBaseline();
+            builder.SetInlineBlockBaselineEdge(EInlineBlockBaselineEdge::kBorderBox);
+        }
+        kPushButton => builder.SetLineHeight(&ComputedStyleInitialValues::InitialLineHeight()),
+        kMenulist | kMenulistButton => builder.ResetLineHeight(),
+        kInnerSpinButton
+        | kSliderThumbHorizontal
+        | kSliderThumbVertical
+        | kSearchFieldCancelButton => return Err(()),
+        _ => {}
+    }
+
+    if builder.HasBaseAppearance() && SupportsBaseAppearance(document, element, original) {
+        builder.SetInBaseAppearance(true);
+    }
+    if builder.InBaseAppearance()
+        && !builder.HasBaseAppearance()
+        && (SupportsBaseAppearance(document, element, kBase)
+            || SupportsBaseAppearance(document, element, kBaseSelect))
+    {
+        builder.SetInBaseAppearance(false);
+    }
+    Ok(())
+}

@@ -251,6 +251,11 @@ pub struct MatchedPropertiesCache<E, D = ()> {
     cache_entries_: u32,
     clock_: u32,
 }
+impl<E: Eq, D: Clone + Default> Default for MatchedPropertiesCache<E, D> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
     // cpp: matched_properties_cache.cc:86
     pub fn new() -> Self {
@@ -516,6 +521,23 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
     pub fn ExceedsCacheLimit(&self) -> bool {
         const CACHE_LIMIT: u32 = 500;
         self.cache_entries_ > CACHE_LIMIT
+    }
+    /// cpp: MatchedPropertiesCache::RemoveCachedMatchedPropertiesWithDeadEntries
+    /// runs from Oilpan weak processing, not from every style update. Its
+    /// Rust equivalent runs when matched declaration owners were released
+    /// (the active RuleSets changed) or the cache exceeds its size limit;
+    /// lookups already reject an entry whose declarations died or mutated.
+    pub fn CleanAtWeakProcessingPoint(&mut self, owners_released: bool) {
+        if owners_released || self.ExceedsCacheLimit() {
+            static PROFILE_RULES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            let _trace = (*PROFILE_RULES.get_or_init(|| {
+                std::env::var_os("BROWSER_PROFILE_STYLE_RULES").is_some_and(|value| value == "1")
+            }))
+            .then(|| {
+                browser_tracing::span("style_resolve", "StyleResolver.CleanMatchedPropertiesCache")
+            });
+            self.CleanMatchedPropertiesCache();
+        }
     }
     // cpp: matched_properties_cache.cc:453-521
     // Existing Rc-backed MatchResult property storage supplies liveness through

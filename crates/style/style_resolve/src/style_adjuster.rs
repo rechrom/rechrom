@@ -23,9 +23,9 @@
 // cpp: third_party/blink/renderer/core/css/resolver/style_adjuster.cc
 // Source commit: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 // The generic StyleAdjuster<B: StyleAdjusterBackend> (and its DOM backend
-// trait) had no implementation and was removed. The production resolver
-// (style::resolver::production_style_resolver) keeps the element-type cache
-// key and calls the shared source branches below.
+// trait) had no implementation and was removed. StyleResolver
+// (style_resolver.rs) keeps the element-type cache key and calls the shared
+// source branches below.
 
 // cpp: style_adjuster.cc:402-408,1261-1268. Share this source branch with
 // production publication instead of reconstructing stacking from paint's
@@ -297,4 +297,83 @@ mod z_index_adjustment_tests {
         assert!(!builder.AllowsZIndex());
         assert!(builder.ForcesStackingContext());
     }
+}
+
+// cpp: style_adjuster.cc:1043-1102 AdjustForForcedColorsMode, with the
+// LayoutTheme system colors (layout_theme.rs) of the document.
+use crate::layout_theme::{ResolveSystemColor, SystemColorContext};
+use crate::media_queries::{MediaValuesCachedData, PreferredColorScheme};
+use font_engine::FontVariantEmoji;
+use foundation::{AtomicString, EForcedColorAdjust, Member, Vector};
+use layout_style::style::color_scheme::mojom::blink::ColorScheme;
+use layout_style::style::computed_style_initial_values::ComputedStyleInitialValues;
+
+pub fn AdjustForForcedColorsMode(
+    builder: &mut ComputedStyleBuilder,
+    media: &MediaValuesCachedData,
+    system_colors: SystemColorContext,
+) -> Result<(), ()> {
+    if !builder.InForcedColorsMode() || builder.ForcedColorAdjust() != EForcedColorAdjust::kAuto {
+        return Ok(());
+    }
+
+    builder.SetTextShadow(Member::from_ptr(
+        ComputedStyleInitialValues::InitialTextShadow().unwrap_or(std::ptr::null_mut()),
+    ));
+    builder.SetBoxShadow(Member::from_ptr(
+        ComputedStyleInitialValues::InitialBoxShadow().unwrap_or(std::ptr::null_mut()),
+    ));
+    let schemes: Vector<AtomicString> = vec![
+        AtomicString::from_str("light"),
+        AtomicString::from_str("dark"),
+    ];
+    builder.SetColorScheme(&schemes);
+    builder.SetScrollbarColor(Member::from_ptr(
+        ComputedStyleInitialValues::InitialScrollbarColor().unwrap_or(std::ptr::null_mut()),
+    ));
+    if builder.AccentColor().IsAutoColor()
+        || builder.ShouldForceColor(builder.AccentColor().ToStyleColor())
+    {
+        builder.SetAccentColor(&ComputedStyleInitialValues::InitialAccentColor());
+    }
+    if !builder.HasUrlBackgroundImage() {
+        builder.ClearBackgroundImage();
+    }
+
+    let scheme = if media.preferred_color_scheme == PreferredColorScheme::kDark {
+        ColorScheme::kDark
+    } else {
+        ColorScheme::kLight
+    };
+    if builder.InternalForcedBackgroundColor().IsSystemColor() {
+        let color = ResolveSystemColor(
+            builder.InternalForcedBackgroundColor(),
+            scheme,
+            system_colors,
+        )
+        .ok_or(())?;
+        builder.SetInternalForcedBackgroundColor(&color);
+    }
+    // EmojiMonochromeRendering is stable at the pinned Chromium revision.
+    let variant = builder.GetFontDescription().VariantEmoji();
+    if matches!(
+        variant,
+        FontVariantEmoji::kNormalVariantEmoji | FontVariantEmoji::kUnicodeVariantEmoji
+    ) {
+        let mut description = builder.GetFontDescription().clone();
+        description.SetVariantEmoji(FontVariantEmoji::kTextVariantEmoji);
+        crate::production_style_builder::StageFontDescription(builder, &description);
+    }
+    if builder.InternalForcedColor().IsSystemColor() {
+        let color = ResolveSystemColor(builder.InternalForcedColor(), scheme, system_colors)
+            .ok_or(())?;
+        builder.SetInternalForcedColor(&color);
+    }
+    if builder.InternalForcedVisitedColor().IsSystemColor() {
+        let color =
+            ResolveSystemColor(builder.InternalForcedVisitedColor(), scheme, system_colors)
+                .ok_or(())?;
+        builder.SetInternalForcedVisitedColor(&color);
+    }
+    Ok(())
 }

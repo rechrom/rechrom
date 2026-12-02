@@ -23,27 +23,27 @@ pub(super) struct GlobalStyleInputs {
 /// owners without widening StyleEngine's public update boundary.
 pub(super) struct ProductionResolverRuleSets {
     pub(super) html_user_agent:
-        crate::resolver::production_style_resolver::ProductionResolverRuleSetInput,
+        crate::resolver::style_resolver::ActiveStyleSheetRuleSet,
     pub(super) html_quirks_user_agent:
-        Option<crate::resolver::production_style_resolver::ProductionResolverRuleSetInput>,
+        Option<crate::resolver::style_resolver::ActiveStyleSheetRuleSet>,
     pub(super) forced_colors_user_agent:
-        Option<crate::resolver::production_style_resolver::ProductionResolverRuleSetInput>,
+        Option<crate::resolver::style_resolver::ActiveStyleSheetRuleSet>,
     pub(super) overscroll_user_agent:
-        Option<crate::resolver::production_style_resolver::ProductionResolverRuleSetInput>,
+        Option<crate::resolver::style_resolver::ActiveStyleSheetRuleSet>,
     pub(super) marker_user_agent:
-        Option<crate::resolver::production_style_resolver::ProductionResolverRuleSetInput>,
+        Option<crate::resolver::style_resolver::ActiveStyleSheetRuleSet>,
     pub(super) fullscreen_user_agent:
-        Option<crate::resolver::production_style_resolver::ProductionResolverRuleSetInput>,
+        Option<crate::resolver::style_resolver::ActiveStyleSheetRuleSet>,
     pub(super) svg_user_agent:
-        Option<crate::resolver::production_style_resolver::ProductionResolverRuleSetInput>,
+        Option<crate::resolver::style_resolver::ActiveStyleSheetRuleSet>,
     pub(super) mathml_user_agent:
-        Option<crate::resolver::production_style_resolver::ProductionResolverRuleSetInput>,
+        Option<crate::resolver::style_resolver::ActiveStyleSheetRuleSet>,
     pub(super) media_controls_user_agent:
-        Option<crate::resolver::production_style_resolver::ProductionResolverRuleSetInput>,
+        Option<crate::resolver::style_resolver::ActiveStyleSheetRuleSet>,
     pub(super) forced_media_controls_user_agent:
-        Option<crate::resolver::production_style_resolver::ProductionResolverRuleSetInput>,
+        Option<crate::resolver::style_resolver::ActiveStyleSheetRuleSet>,
     pub(super) author:
-        Rc<Vec<crate::resolver::production_style_resolver::ProductionResolverRuleSetInput>>,
+        Rc<Vec<crate::resolver::style_resolver::ActiveStyleSheetRuleSet>>,
 }
 
 /// cpp: StyleEngine::UpdateActiveStyle (style_engine.cc) rebuilds the
@@ -734,7 +734,7 @@ impl DocumentStyleEngine {
                         .and_then(|owner| document.ParentOrShadowHostElement(owner))
                 });
             let input =
-                crate::resolver::production_style_resolver::ProductionResolverRuleSetInput {
+                crate::resolver::style_resolver::ActiveStyleSheetRuleSet {
                     rule_set,
                     implicit_scope_trigger,
                     sheet_identity: sheet.Identity(),
@@ -788,7 +788,7 @@ impl DocumentStyleEngine {
         // its identity stable so retained UA RuleSetGroups and rule
         // collections built from it stay valid across style updates.
         let html_user_agent = html_user_agent.unwrap_or_else(|| {
-            crate::resolver::production_style_resolver::ProductionResolverRuleSetInput::plain(
+            crate::resolver::style_resolver::ActiveStyleSheetRuleSet::plain(
                 self.empty_user_agent_rules.clone(),
             )
         });

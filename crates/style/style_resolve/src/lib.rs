@@ -93,6 +93,8 @@ pub mod style_builder_converter;
 pub mod style_cascade;
 pub mod style_resolver;
 pub mod style_resolver_state;
+mod svg_presentation_attributes;
+pub mod vtt_style;
 
 pub mod computed_style_utils;
 pub mod css_value_from_computed_style;
