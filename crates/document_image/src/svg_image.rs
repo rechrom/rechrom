@@ -1,6 +1,5 @@
 #![allow(non_snake_case)]
 
-use paint::PaintLifecycle as _;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_char;
 use std::io;
@@ -590,15 +589,28 @@ impl SVGDocumentAnimation {
             .engine
             .TakePaintOutput()
             .ok_or_else(|| io::Error::other("animated SVG layout produced no fragments"))?;
-        {
+        let paint_output = {
             let _svg_resources =
                 self.engine
                     .Pointer()
                     .SVGResourceQueryScope()
                     .expect("SVG image Paint retains native resources");
-            self.paint_engine.Paint(&layout_output, Default::default());
-        }
-        let paint_output = self.paint_engine.CommitPaintResult();
+            self.paint_engine
+                .Update(
+                    paint::PaintUpdateInput {
+                        layout: &layout_output,
+                        frames: None,
+                        editing: Default::default(),
+                        lifecycle: None,
+                        document: None,
+                        pre_paint: paint::PrePaintStep::Walk,
+                        animation_binding_nodes: None,
+                    },
+                    paint::Until::Paint,
+                )
+                .output
+                .expect("Until::Paint commits")
+        };
         let (_fragments, artifact) = self.engine.CommitPaint(layout_output, paint_output, None);
         if std::env::var_os("BROWSER_PROFILE_INPUT").is_some() {
             eprintln!(

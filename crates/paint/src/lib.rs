@@ -37,7 +37,8 @@ pub use paint_engine::PaintRect;
 pub use paint_engine::{artifact_access, ArtifactAccess, ArtifactAccessScope};
 pub use paint_engine::{
     CompositedAnimationPropertyUpdate, ForeignLayer, LocalFrameViewPaintInput, PaintArtifact,
-    PaintLayerQueries, PaintLifecycle, PaintPropertyUpdates, PaintEngine,
+    PaintLayerQueries, PaintLifecycle, PaintPropertyUpdates, PaintEngine, PaintUpdateInput,
+    PaintUpdateResult, PrePaintStep, Until,
 };
 pub use mutation::PaintMutation;
 pub use paint_event::PaintEvent;
