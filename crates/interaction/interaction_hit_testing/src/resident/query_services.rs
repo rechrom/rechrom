@@ -34,7 +34,7 @@ pub trait ResidentQueryViewport {
 }
 
 pub struct ResidentQueryServices<'a> {
-    pub paint: &'a PaintEngine,
+    pub paint: PaintQuery<'a>,
     pub root: PaintFragmentCursor<'a>,
     pub nodes: &'a ResidentDOMNodes<'a>,
     pub viewport: &'a dyn ResidentQueryViewport,
@@ -43,7 +43,7 @@ pub struct ResidentQueryServices<'a> {
 }
 impl<'a> ResidentQueryServices<'a> {
     pub fn new(
-        paint: &'a PaintEngine,
+        paint: PaintQuery<'a>,
         root: PaintFragmentCursor<'a>,
         nodes: &'a ResidentDOMNodes<'a>,
         viewport: &'a dyn ResidentQueryViewport,
@@ -139,7 +139,7 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
             root: self.root,
             services: self,
         };
-        paint::clip_path_clipper::HitTest(&geometry, location, self.geometry.paths).unwrap_or_else(
+        paint::queries::clip_path_clipper::HitTest(&geometry, location, self.geometry.paths).unwrap_or_else(
             |_| {
                 self.Reject(ResidentQueryError::ClipPath);
                 false

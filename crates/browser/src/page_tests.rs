@@ -126,7 +126,7 @@ impl PageClient for Client {
     fn DidCommit(&mut self, url: &str) {
         self.trace.borrow_mut().push(format!("commit\t{url}"));
     }
-    fn DidPresentFrame(&mut self, frame: &PageFrame, artifact: &paint::paint_engine::PaintArtifact) {
+    fn DidPresentFrame(&mut self, frame: &PageFrame, artifact: &paint::artifact::PaintArtifact) {
         self.trace
             .borrow_mut()
             .push(format!("frame\t{}", frame.sequence));
@@ -302,8 +302,8 @@ fn computed_style_background_decorations_reach_paint_artifact() {
         let gradient = artifact.items.iter().find(|item| {
             matches!(
                 item.r#type,
-                paint::paint_engine::DisplayItemType::kDrawGradientRect
-                    | paint::paint_engine::DisplayItemType::kDrawTiledGradient
+                paint::artifact::DisplayItemType::kDrawGradientRect
+                    | paint::artifact::DisplayItemType::kDrawTiledGradient
             )
         });
         assert!(
@@ -910,7 +910,7 @@ fn scrolling_preserves_old_fragment_snapshots_caret_and_late_resource_discovery(
         assert_eq!(target, first_pixels);
         let snapshot = page.CurrentFrame().unwrap().fragments.clone();
         let old_pixels = crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-            &paint::paint_engine::Paint(&snapshot),
+            &paint::testing::Paint(&snapshot),
             160,
             96,
         );
@@ -930,7 +930,7 @@ fn scrolling_preserves_old_fragment_snapshots_caret_and_late_resource_discovery(
         assert_ne!(
             old_pixels,
             crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                &paint::paint_engine::Paint(&snapshot),
+                &paint::testing::Paint(&snapshot),
                 160,
                 96
             ),
@@ -1383,16 +1383,16 @@ impl image_resource::DocumentImageDecoder for FixtureImageDecoder {
             height: decoded.height,
         };
         let nested_image_id = 1;
-        let artifact = paint::paint_engine::PaintArtifact {
-            items: vec![paint::paint_engine::DisplayItem {
-                r#type: paint::paint_engine::DisplayItemType::kDrawImageRect,
-                rect: paint::paint_engine::PaintRect {
+        let artifact = paint::artifact::PaintArtifact {
+            items: vec![paint::artifact::DisplayItem {
+                r#type: paint::artifact::DisplayItemType::kDrawImageRect,
+                rect: paint::artifact::PaintRect {
                     x: 0.0,
                     y: 0.0,
                     width: decoded.width as f64,
                     height: decoded.height as f64,
                 },
-                source_rect: paint::paint_engine::PaintRect {
+                source_rect: paint::artifact::PaintRect {
                     x: 0.0,
                     y: 0.0,
                     width: decoded.width as f64,
@@ -1417,7 +1417,7 @@ impl image_resource::DocumentImageDecoder for FixtureImageDecoder {
             )),
             ..Default::default()
         };
-        let record = std::sync::Arc::new(paint::paint_engine::DocumentPaintArtifactRecord {
+        let record = std::sync::Arc::new(paint::artifact::DocumentPaintArtifactRecord {
             artifact: std::sync::Arc::new(artifact),
             intrinsic_size: size,
             record_size: size,

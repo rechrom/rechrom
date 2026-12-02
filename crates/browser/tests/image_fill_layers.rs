@@ -5,7 +5,7 @@ use support::test_thread;
 use browser::page::{Page, PreferredColorScheme};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::input::FontFace;
-use paint::paint_engine::{DisplayItemType, PaintRect};
+use paint::artifact::{DisplayItemType, PaintRect};
 use std::sync::Arc;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
@@ -127,7 +127,7 @@ fn tile_id(page: &Page) -> u64 {
         })
         .unwrap()
 }
-fn image_draw(page: &Page) -> paint::paint_engine::DisplayItem {
+fn image_draw(page: &Page) -> paint::artifact::DisplayItem {
     let wanted = tile_id(page);
     page.CurrentPaintArtifact()
         .unwrap()
@@ -265,7 +265,7 @@ fn scaled_single_layer_svg_publishes_the_exact_requested_container() {
     });
 }
 
-fn assert_fulfilled(artifact: &paint::paint_engine::PaintArtifact) {
+fn assert_fulfilled(artifact: &paint::artifact::PaintArtifact) {
     let requirements = artifact.DocumentImageContainerRequirements();
     assert!(
         !requirements.is_empty(),
@@ -305,7 +305,7 @@ fn set_tile_style(page: &mut Page, value: &str) {
     .unwrap();
 }
 
-fn artifact_pixels(page: &Page, artifact: &Arc<paint::paint_engine::PaintArtifact>) -> Vec<u32> {
+fn artifact_pixels(page: &Page, artifact: &Arc<paint::artifact::PaintArtifact>) -> Vec<u32> {
     let mut pixels = vec![0; 320 * 240];
     page.PaintArtifactInto(
         artifact,
@@ -356,7 +356,7 @@ fn resized_svg_keeps_old_artifacts_and_reuses_exact_container_variants() {
             .document_image_container_key
             .expect("document image container key");
         let id = image_draw(&page).resource_id;
-        let record = |artifact: &paint::paint_engine::PaintArtifact| {
+        let record = |artifact: &paint::artifact::PaintArtifact| {
             let resource = artifact
                 .resources
                 .as_ref()
@@ -527,7 +527,7 @@ fn svg_reflection_mask_container_is_requested_before_resource_snapshot() {
         // Reflection's downstream property clip is independently unsupported;
         // this regression covers its resource request and exact publication.
         let artifact = &page.CurrentPaintArtifact().unwrap();
-        for chunk in artifact.chunks.get(&paint::artifact_access()) {
+        for chunk in artifact.chunks.get(&paint::artifact::artifact_access()) {
             for layer in chunk.properties.effect.filters.reflection_mask_layers() {
                 if let (Some(image), Some(key)) =
                     (&layer.image, &layer.document_image_container_key)

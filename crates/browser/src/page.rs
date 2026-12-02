@@ -5,9 +5,7 @@
 //! Page connects DOM mutation notifications and the style/layout/paint lifecycle;
 //! each engine owns its state and invalidation, like LocalFrameView lifecycle wiring.
 pub(crate) mod canvas_2d;
-use paint::{
-    DocumentImageContainerRecords as _, PaintLifecycle as _, PaintPropertyUpdates as _,
-};
+use paint::artifact::DocumentImageContainerRecords as _;
 use layout::fragment::ResidentBoxGeometry as _;
 use crate::interaction_services::PageInteraction;
 mod main_compositor_effect;
@@ -49,7 +47,7 @@ use layout::{editing::DocumentSelection, fragment::FragmentKind, paint::PaintRes
 pub use loader::LoaderStatus;
 use loader::LoaderEffect;
 use script_loading::{script_scheduler::ScriptLoadClient, LoaderEngine, LoaderScriptHost};
-pub use paint::paint_engine::{CaretGeometry, PaintArtifact, PaintRect as CaretRect};
+pub use paint::artifact::{CaretGeometry, PaintArtifact, PaintRect as CaretRect};
 use raster::RasterEngine;
 use renderer::RenderUpdate;
 use renderer_skia::{PixelFormat, RendererSkiaBackend};
@@ -251,7 +249,7 @@ pub struct PageFramePresentationFeedback {
 struct VideoSurfaceEntry {
     surface_id: viz::adapter::SurfaceId,
     frame_size: (u32, u32),
-    layer: Arc<dyn paint::paint_engine::ForeignLayer>,
+    layer: Arc<dyn paint::artifact::ForeignLayer>,
 }
 /// A task the document thread posts to the compositor thread (Blink's
 /// WidgetInputHandlerManager::InputThreadTaskRunner(), the compositor
@@ -603,7 +601,7 @@ pub trait PageClient {
     fn DidPresentFrame(
         &mut self,
         _frame: &PageFrame,
-        _artifact: &paint::paint_engine::PaintArtifact,
+        _artifact: &paint::artifact::PaintArtifact,
     ) {
     }
     fn DidFinishLoad(&mut self) {}
@@ -729,15 +727,15 @@ impl PageDocumentFontInputs {
 }
 
 struct PagePaintLifecycle(Rc<dom::document_lifecycle::DocumentLifecycle>);
-impl paint::paint_engine::PaintLifecycleObserver for PagePaintLifecycle {
+impl paint::PaintLifecycleObserver for PagePaintLifecycle {
     fn SetIntersectionObservationState(
         &self,
         _: foundation::intersection_observation_state::IntersectionObservationState,
     ) {
     }
-    fn AdvanceTo(&self, phase: paint::paint_engine::PaintLifecyclePhase) {
+    fn AdvanceTo(&self, phase: paint::PaintLifecyclePhase) {
         use dom::document_lifecycle::LifecycleState as State;
-        use paint::paint_engine::PaintLifecyclePhase as Phase;
+        use paint::PaintLifecyclePhase as Phase;
         self.0.AdvanceTo(match phase {
             Phase::InPrePaint => State::InPrePaint,
             Phase::PrePaintClean => State::PrePaintClean,
@@ -814,7 +812,7 @@ struct PageDomainServices {
     // (LocalFrameView::PushPaintArtifactToCompositor), so an unchanged Page
     // frame does not run PaintArtifactCompositor::Update again.
     pushed_paint_artifact:
-        RefCell<Option<(std::sync::Weak<paint::PaintArtifact>, u64, (u32, u32, u64))>>,
+        RefCell<Option<(std::sync::Weak<paint::artifact::PaintArtifact>, u64, (u32, u32, u64))>>,
     // The layout zoom of the pushed artifact (InputRouter's widget scale).
     compositor_input_scale: Cell<f64>,
     // VideoFrameSubmitter state: the video SurfaceLayers, their frame
@@ -865,18 +863,18 @@ const COMPOSITOR_OPACITY_ANIMATION_SALT: u64 = 0x4f50_4143_4954_5900;
 /// ordered like cc's TargetProperty::Type (cc/trees/target_property.h) so it
 /// can key Page's installation map. Blink keys these by the typed
 /// CompositorTargetProperty / CSSPropertyID, never by a property string
-/// (compositor_animations.cc). `paint::CompositedAnimationProperty` derives
+/// (compositor_animations.cc). `paint::artifact::CompositedAnimationProperty` derives
 /// no ordering, so this wrapper supplies cc's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct CompositedPropertyKey(paint::CompositedAnimationProperty);
+struct CompositedPropertyKey(paint::artifact::CompositedAnimationProperty);
 
 impl CompositedPropertyKey {
     fn TargetProperty(self) -> i32 {
         match self.0 {
-            paint::CompositedAnimationProperty::Transform => {
+            paint::artifact::CompositedAnimationProperty::Transform => {
                 layerize::commit::animation::AnimationTargetProperty::TRANSFORM as i32
             }
-            paint::CompositedAnimationProperty::Opacity => {
+            paint::artifact::CompositedAnimationProperty::Opacity => {
                 layerize::commit::animation::AnimationTargetProperty::OPACITY as i32
             }
         }
@@ -885,17 +883,17 @@ impl CompositedPropertyKey {
     /// CSS property name; convert once at that crate boundary.
     fn CSSPropertyName(self) -> &'static str {
         match self.0 {
-            paint::CompositedAnimationProperty::Transform => "transform",
-            paint::CompositedAnimationProperty::Opacity => "opacity",
+            paint::artifact::CompositedAnimationProperty::Transform => "transform",
+            paint::artifact::CompositedAnimationProperty::Opacity => "opacity",
         }
     }
     fn FromCurve(curve: &animation::CompositorPropertyCurve) -> Self {
         Self(match curve {
             animation::CompositorPropertyCurve::Transform(_) => {
-                paint::CompositedAnimationProperty::Transform
+                paint::artifact::CompositedAnimationProperty::Transform
             }
             animation::CompositorPropertyCurve::Opacity(_) => {
-                paint::CompositedAnimationProperty::Opacity
+                paint::artifact::CompositedAnimationProperty::Opacity
             }
         })
     }
@@ -916,8 +914,8 @@ impl Ord for CompositedPropertyKey {
 fn CompositorAnimationIdentity(effect_id: u64, property: CompositedPropertyKey) -> u64 {
     effect_id
         ^ match property.0 {
-            paint::CompositedAnimationProperty::Transform => COMPOSITOR_TRANSFORM_ANIMATION_SALT,
-            paint::CompositedAnimationProperty::Opacity => COMPOSITOR_OPACITY_ANIMATION_SALT,
+            paint::artifact::CompositedAnimationProperty::Transform => COMPOSITOR_TRANSFORM_ANIMATION_SALT,
+            paint::artifact::CompositedAnimationProperty::Opacity => COMPOSITOR_OPACITY_ANIMATION_SALT,
         }
 }
 
@@ -943,13 +941,13 @@ fn CompositorAnimationTimingFunction(
 
 fn CompositorPropertyAnimationMutation(
     candidate: &animation::CompositorAnimationCandidate,
-    binding: &paint::CompositedAnimationPropertyBinding,
+    binding: &paint::artifact::CompositedAnimationPropertyBinding,
     start_time: Option<scroll_animation::TimeTicks>,
 ) -> Option<(CompositedPropertyKey, layerize::commit::animation::PropertyAnimationMutation)> {
     let property = CompositedPropertyKey(binding.property);
     let target_property = property.TargetProperty();
     let curve = match binding.property {
-        paint::CompositedAnimationProperty::Transform => {
+        paint::artifact::CompositedAnimationProperty::Transform => {
             let animation::CompositorPropertyCurve::Transform(keyframes) = candidate
                 .curves
                 .iter()
@@ -969,7 +967,7 @@ fn CompositorPropertyAnimationMutation(
             }
             layerize::commit::animation::CompositorAnimationCurve::Transform(curve)
         }
-        paint::CompositedAnimationProperty::Opacity => {
+        paint::artifact::CompositedAnimationProperty::Opacity => {
             let animation::CompositorPropertyCurve::Opacity(keyframes) = candidate
                 .curves
                 .iter()
@@ -1881,7 +1879,7 @@ impl PageState {
                         removals.insert(installed.identity);
                         return false;
                     };
-                    let binding = paint::CompositedAnimationPropertyBinding {
+                    let binding = paint::artifact::CompositedAnimationPropertyBinding {
                         node_id: key.node_id,
                         property: property.0,
                         element_id: foundation::CompositorElementId::new(installed.element_id),
@@ -1917,7 +1915,7 @@ impl PageState {
     /// relation after a successful paint commit.
     ///
     /// cpp: core/layout/layout_image.cc:302-314
-    fn CountPaintUseCounters(&self, artifact: &paint::paint_engine::PaintArtifact) {
+    fn CountPaintUseCounters(&self, artifact: &paint::artifact::PaintArtifact) {
         let mut owner = self.document.borrow_mut();
         let document = owner.GetDocumentMut();
         for image_id in artifact.PaintedLayoutImageResourceIds() {
@@ -2349,8 +2347,8 @@ impl PageState {
     /// retains the artifact it was updated with.
     fn CurrentPaintArtifact(
         &self,
-    ) -> Option<std::cell::Ref<'_, Arc<paint::paint_engine::PaintArtifact>>> {
-        std::cell::Ref::filter_map(self.paint_engine.borrow(), |paint| paint.GetPaintResult()).ok()
+    ) -> Option<std::cell::Ref<'_, Arc<paint::artifact::PaintArtifact>>> {
+        std::cell::Ref::filter_map(self.paint_engine.borrow(), |paint| paint.Artifact()).ok()
     }
 
     /// The one door through which Page changes Paint (AGENTS.md 1.6, "Live
@@ -2637,7 +2635,7 @@ impl PageState {
                                 compositor_driven.keys().any(|(key, property)| {
                                     key.node_id == sample.node_id
                                         && property.0
-                                            == paint::CompositedAnimationProperty::Transform
+                                            == paint::artifact::CompositedAnimationProperty::Transform
                                 }) as u8 as f64,
                             );
                             trace.set(
@@ -2645,7 +2643,7 @@ impl PageState {
                                 compositor_driven.keys().any(|(key, property)| {
                                     key.node_id == sample.node_id
                                         && property.0
-                                            == paint::CompositedAnimationProperty::Opacity
+                                            == paint::artifact::CompositedAnimationProperty::Opacity
                                 }) as u8 as f64,
                             );
                             for declaration in &sample.declarations {
@@ -3175,7 +3173,7 @@ impl PageState {
                             standardized_browser_zoom,
                         )
                         .into_iter()
-                        .map(|rect| paint::paint_engine::PaintRect {
+                        .map(|rect| paint::artifact::PaintRect {
                             x: rect.x,
                             y: rect.y,
                             width: rect.width,
@@ -6596,7 +6594,7 @@ impl Page {
                         PreparedResidentCursorQuery {
                             layout: output,
                             fragments,
-                            paint: &paint,
+                            paint: paint.Query(),
                             paths: &paint_skia::path_hit_test::SkiaPathHitTestFactory,
                             lifecycle_clean: query.is_some(),
                             child_frames: &local_frame::LocalFrameQueries {
@@ -6727,7 +6725,7 @@ impl Page {
     /// Do not hold the borrow across calls that run Paint.
     pub fn CurrentPaintArtifact(
         &self,
-    ) -> Option<std::cell::Ref<'_, Arc<paint::paint_engine::PaintArtifact>>> {
+    ) -> Option<std::cell::Ref<'_, Arc<paint::artifact::PaintArtifact>>> {
         self.frame.as_ref()?;
         self.state.CurrentPaintArtifact()
     }
@@ -7074,7 +7072,7 @@ impl Page {
 
     fn InstallCompositorPropertyAnimations(
         &mut self,
-        bindings: &[paint::CompositedAnimationPropertyBinding],
+        bindings: &[paint::artifact::CompositedAnimationPropertyBinding],
     ) -> io::Result<()> {
         let mut trace =
             browser_tracing::span("animation", "Animation.InstallCompositorPropertyAnimations");
@@ -7111,8 +7109,8 @@ impl Page {
                     (
                         "property",
                         match binding.property {
-                            paint::CompositedAnimationProperty::Transform => 1.0,
-                            paint::CompositedAnimationProperty::Opacity => 2.0,
+                            paint::artifact::CompositedAnimationProperty::Transform => 1.0,
+                            paint::artifact::CompositedAnimationProperty::Opacity => 2.0,
                         },
                     ),
                     ("element_id", binding.element_id.GetInternalValue() as f64),
@@ -7920,7 +7918,7 @@ impl Page {
                 .state
                 .paint_engine
                 .borrow()
-                .GetPaintResult()
+                .Artifact()
                 .expect("successful paint has artifact")
                 .DocumentImageContainerRequirements();
             let rerecord = self.ConfigurePaintDocumentImageContainers(
@@ -8648,7 +8646,7 @@ impl Page {
     /// so retained identities stay coherent.
     pub fn PaintArtifactInto(
         &self,
-        artifact: &Arc<paint::PaintArtifact>,
+        artifact: &Arc<paint::artifact::PaintArtifact>,
         width: u32,
         height: u32,
         scale: f64,

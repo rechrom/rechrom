@@ -29,8 +29,8 @@ pub(super) struct SynchronousPresenter {
     // The artifact for the next BeginMainFrame (Page::Render commits
     // outside the Page lifecycle), and the artifact whose frame was
     // presented last (PaintInto's no-change fast path).
-    artifact: Option<(Arc<paint::PaintArtifact>, u32, u32, f64)>,
-    presented: Option<(std::sync::Weak<paint::PaintArtifact>, u64, (u32, u32, u64))>,
+    artifact: Option<(Arc<paint::artifact::PaintArtifact>, u32, u32, f64)>,
+    presented: Option<(std::sync::Weak<paint::artifact::PaintArtifact>, u64, (u32, u32, u64))>,
     deferred_effects: Vec<CompositorMainThreadEffect>,
     input_effects: Vec<compositor::CompositorInputEffect>,
     begin_frame_sequence: u64,
@@ -229,7 +229,7 @@ impl PageDomainServices {
     /// committed and its frame was drawn or cc reports a stable frame.
     pub(super) fn CommitArtifact(
         &self,
-        artifact: &Arc<paint::PaintArtifact>,
+        artifact: &Arc<paint::artifact::PaintArtifact>,
         width: u32,
         height: u32,
         scale: f64,
@@ -287,7 +287,7 @@ impl PageDomainServices {
 
     pub(super) fn Render(
         &self,
-        artifact: &Arc<paint::PaintArtifact>,
+        artifact: &Arc<paint::artifact::PaintArtifact>,
         width: u32,
         height: u32,
         scale: f64,

@@ -864,3 +864,270 @@ fn webapi_areas_name_no_paint_or_layout_internals() {
     }
     assert!(violations.is_empty(), "WebAPI areas naming Paint, Skia or Layout internals:\n{}", violations.join("\n"));
 }
+
+/// Root items of the `paint` facade other engines may name (AGENTS.md 1.3
+/// Paint): the engine, its one mutation entry, the lifecycle values and the
+/// artifact output.
+const PAINT_DOORS: &[&str] = &[
+    "PaintEngine",
+    "PaintMutation",
+    "PaintUpdateInput",
+    "PaintUpdateResult",
+    "Until",
+    "LocalFrameViewPaintInput",
+    "PaintLifecycleObserver",
+    "PaintLifecyclePhase",
+    "PaintOutput",
+    "EditingPaintState",
+];
+
+/// Topic modules of the `paint` facade other engines may name.
+const PAINT_TOPICS: &[&str] = &["mutation", "artifact", "queries"];
+
+fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Whether `paint::<segment>` may be named outside `crates/paint/**`.
+fn paint_item_allowed(segment: &str, in_test: bool) -> bool {
+    PAINT_DOORS.contains(&segment) || PAINT_TOPICS.contains(&segment) || (in_test && segment == "testing")
+}
+
+/// Flattens a use tree (`a::{b, c::{d as e}}`) into full leaf paths.
+fn flatten_use_tree(tree: &str, prefix: &str, out: &mut Vec<String>) {
+    let mut depth = 0usize;
+    let mut start = 0;
+    let mut items = Vec::new();
+    for (index, c) in tree.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                items.push(&tree[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    items.push(&tree[start..]);
+    let join = |head: &str| match (prefix.is_empty(), head.is_empty()) {
+        (true, _) => head.to_owned(),
+        (false, true) => prefix.to_owned(),
+        (false, false) => format!("{prefix}::{head}"),
+    };
+    for item in items {
+        let item = item.trim();
+        if item.is_empty() {
+            continue;
+        }
+        match (item.find('{'), item.ends_with('}')) {
+            (Some(open), true) => {
+                let head = item[..open].trim().trim_end_matches("::").trim();
+                flatten_use_tree(&item[open + 1..item.len() - 1], &join(head), out);
+            }
+            _ => out.push(join(item)),
+        }
+    }
+}
+
+/// The name a flattened use path binds in the importing scope.
+fn use_binding(path: &str) -> &str {
+    if let Some((_, alias)) = path.rsplit_once(" as ") {
+        return alias.trim();
+    }
+    let mut segments = path.rsplit("::").map(str::trim);
+    match segments.next() {
+        Some("self") => segments.next().unwrap_or(""),
+        Some(last) => last,
+        None => "",
+    }
+}
+
+/// The rest of a `use` statement after its `use` keyword, if `code` starts
+/// one (`use`, `pub use`, `pub(crate) use`, ...).
+fn use_statement_start(code: &str) -> Option<&str> {
+    let mut rest = code.trim_start();
+    if let Some(after) = rest.strip_prefix("pub") {
+        let after = after.trim_start();
+        rest = match after.strip_prefix('(') {
+            Some(scope) => scope.split_once(')')?.1.trim_start(),
+            None => after,
+        };
+    }
+    rest.strip_prefix("use ").or_else(|| rest.strip_prefix("use{"))
+}
+
+/// Outside `crates/paint/**`, Rust source names the `paint` facade only
+/// through its doors and topics (AGENTS.md 1.3 Paint): the root items in
+/// `PAINT_DOORS`, the `paint::mutation`, `paint::artifact` and
+/// `paint::queries` topics, and `paint::testing` from test code (files under
+/// `tests/`, `tests.rs`, `*_tests.rs`, `*_test.rs`, and lines after a
+/// `#[cfg(test)]`). Groups (`use paint::{..}`) are checked item by item,
+/// aliasing the crate (`use paint as x;`) is forbidden and `::paint::`
+/// counts. Only crates whose manifest names the `paint` crate can name it;
+/// in a file that binds a local `paint` (`mod paint`, `use super::paint`),
+/// bare expression paths are that local item and only use roots count.
+#[test]
+fn paint_three_doors() {
+    let paint_dir = normalize(&root().join("crates/paint"));
+    let mut manifests = Vec::new();
+    for top in ["crates", "apps"] {
+        manifests_under(&root().join(top), &mut manifests);
+    }
+    let mut found = Vec::new();
+    for manifest in manifests {
+        let dir = normalize(manifest.parent().unwrap());
+        if dir.starts_with(&paint_dir) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        let names_paint = text.lines().any(|raw| {
+            quoted_value(strip_comment(raw), "path").is_some_and(|path| normalize(&dir.join(path)) == paint_dir)
+        });
+        if !names_paint {
+            continue;
+        }
+        let mut files = Vec::new();
+        crate_rust_files(&dir, &mut files);
+        for file in files {
+            check_paint_names(&file, &mut found);
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "outside crates/paint, name the paint facade only through its doors (paint::{{{}}}) and topics \
+         (paint::{{{}}}::..; paint::testing only in tests), AGENTS.md 1.3 Paint:\n{}",
+        PAINT_DOORS.join(", "),
+        PAINT_TOPICS.join(", "),
+        found.join("\n")
+    );
+}
+
+/// Every `Cargo.toml` under `dir`, skipping build output.
+fn manifests_under(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if path.file_name().is_some_and(|name| name != "target") {
+                manifests_under(&path, out);
+            }
+        } else if path.file_name().is_some_and(|name| name == "Cargo.toml") {
+            out.push(path);
+        }
+    }
+}
+
+/// The Rust files of the crate rooted at `dir`, not descending into nested
+/// crates (their own `Cargo.toml`) or build output.
+fn crate_rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if path.file_name().is_some_and(|name| name != "target") && !path.join("Cargo.toml").exists() {
+                crate_rust_files(&path, out);
+            }
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+fn check_paint_names(file: &Path, found: &mut Vec<String>) {
+    let text = std::fs::read_to_string(file).expect("read Rust source");
+    let name = file.file_name().unwrap().to_string_lossy();
+    let test_file = file.components().any(|c| c.as_os_str() == "tests")
+        || name == "tests.rs"
+        || name.ends_with("_tests.rs")
+        || name.ends_with("_test.rs");
+    // Rust line comments may cite anything; code may not name it.
+    let lines: Vec<&str> = text.lines().map(|line| line.split("//").next().unwrap_or("")).collect();
+
+    // First pass: collect `use` statements (flattened) and note whether the
+    // file binds a local `paint`; second pass checks uses and expressions.
+    let mut shadowed = lines.iter().any(|code| {
+        code.match_indices("mod paint").any(|(at, _)| {
+            !code[..at].chars().next_back().is_some_and(is_ident_char)
+                && !code[at + "mod paint".len()..].chars().next().is_some_and(is_ident_char)
+        })
+    });
+    let mut in_use = vec![false; lines.len()];
+    let mut in_test = test_file;
+    let mut statements = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let Some(rest) = use_statement_start(lines[index]) else {
+            index += 1;
+            continue;
+        };
+        let start = index;
+        let mut statement = String::from(rest);
+        while !statement.contains(';') && index + 1 < lines.len() {
+            index += 1;
+            statement.push(' ');
+            statement.push_str(lines[index]);
+        }
+        for line in &mut in_use[start..=index] {
+            *line = true;
+        }
+        let mut paths = Vec::new();
+        flatten_use_tree(statement.split(';').next().unwrap_or(""), "", &mut paths);
+        let paths: Vec<String> = paths.iter().map(|path| path.trim().to_owned()).collect();
+        // A use leaf binding `paint` from elsewhere (`use super::paint;`,
+        // `use cc_paint as paint;`) shadows the crate in this file.
+        let first = |path: &str| {
+            let head = path.trim_start_matches("::").split("::").next().unwrap_or("");
+            head.split_whitespace().next().unwrap_or("").to_owned()
+        };
+        if paths.iter().any(|path| first(path) != "paint" && use_binding(path) == "paint") {
+            shadowed = true;
+        }
+        statements.push((start, paths));
+        index += 1;
+    }
+    let mut statement_iter = statements.iter().peekable();
+    for (number, code) in lines.iter().enumerate() {
+        // `#[cfg(test)]` or a compound predicate naming `test`
+        // (`#[cfg(all(test, feature = ".."))]`).
+        if code.contains("#[cfg(test)]")
+            || (code.contains("#[cfg(") && (code.contains("(test,") || code.contains("(test)")))
+        {
+            in_test = true;
+        }
+        if statement_iter.peek().is_some_and(|(start, _)| *start == number) {
+            let (_, paths) = statement_iter.next().unwrap();
+            for path in paths {
+                let mut segments = path.trim_start_matches("::").split("::").map(str::trim);
+                if segments.next().and_then(|s| s.split_whitespace().next()) != Some("paint") {
+                    continue;
+                }
+                let allowed = match segments.next() {
+                    Some(segment) => paint_item_allowed(segment.split_whitespace().next().unwrap_or(""), in_test),
+                    // `use paint;` / `use paint as x;`
+                    None => false,
+                };
+                if !allowed {
+                    found.push(format!("{}:{}: use {path}", file.display(), number + 1));
+                }
+            }
+            continue;
+        }
+        if in_use[number] {
+            continue;
+        }
+        for (at, _) in code.match_indices("paint::") {
+            let before = &code[..at];
+            let absolute = before.ends_with("::")
+                && !before[..before.len() - 2].trim_end().chars().next_back().is_some_and(is_ident_char);
+            let crate_path = absolute || !before.chars().next_back().is_some_and(|c| is_ident_char(c) || c == ':');
+            if !crate_path || (shadowed && !absolute) {
+                continue;
+            }
+            let segment: String = code[at + "paint::".len()..].chars().take_while(|&c| is_ident_char(c)).collect();
+            if !paint_item_allowed(&segment, in_test) {
+                found.push(format!("{}:{}: {}", file.display(), number + 1, code.trim()));
+            }
+        }
+    }
+}

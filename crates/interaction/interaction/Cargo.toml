@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 # PrePaint's committed FragmentData and PaintLayer order through
-# PaintLayerQueries, and the PaintArtifact's wheel hit-test regions.
+# paint::queries::PaintQuery, and the PaintArtifact's wheel hit-test regions.
 paint = { path = "../../paint" }
 # Property nodes, GeometryMapper, contoured rects and path hit-test values.
 paint_artifact = { path = "../../paint/paint_artifact" }

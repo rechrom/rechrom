@@ -392,7 +392,7 @@ pub fn BuildSourceDisplayListUrl(
     url: &str,
     width: u32,
     height: u32,
-) -> io::Result<paint::paint_engine::PaintArtifact> {
+) -> io::Result<paint::artifact::PaintArtifact> {
     let mut page = page::OpenUrl(
         url,
         width,
@@ -432,8 +432,8 @@ mod tests {
         inspect(&root, &mut shapes);
         assert_eq!(shapes, 2);
         {
-            use paint::paint_engine::DisplayItemType;
-            let list = paint::paint_engine::Paint(&root);
+            use paint::artifact::DisplayItemType;
+            let list = paint::testing::Paint(&root);
             assert!(list
                 .items
                 .iter()

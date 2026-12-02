@@ -197,7 +197,7 @@ mod block_fixture_test {
             )
         );
 
-        let display_items = paint::Paint(&result);
+        let display_items = paint::testing::Paint(&result);
         let rgba = raster::RasterizeDisplayItemList(&display_items, 400, 320);
         let pixel =
             |x: usize, y: usize| -> &[u8] { &rgba[(y * 400 + x) * 4..(y * 400 + x) * 4 + 4] };

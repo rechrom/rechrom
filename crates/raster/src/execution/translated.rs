@@ -7384,7 +7384,7 @@ mod tests {
     use super::*;
 
     fn rasterize_paint_artifact(
-        artifact: &paint::paint_engine::PaintArtifact,
+        artifact: &paint::artifact::PaintArtifact,
         width: u32,
         height: u32,
         scale: f64,
@@ -7748,7 +7748,7 @@ mod tests {
             },
         };
         use paint_artifact::{display_item::DisplayItem, paint_op::PaintOpType as DisplayItemType, PaintRect};
-        use paint::paint_engine::PaintArtifact;
+        use paint::artifact::PaintArtifact;
 
         let reference = PaintFilterOperation {
             r#type: PaintFilterType::kReference,
@@ -7963,7 +7963,7 @@ mod tests {
             layout_input_types::Color,
         };
         use paint_artifact::{display_item::DisplayItem, paint_op::PaintOpType as DisplayItemType, PaintRect};
-        use paint::paint_engine::PaintArtifact;
+        use paint::artifact::PaintArtifact;
 
         let artifact = PaintArtifact {
             items: Arc::new(vec![
@@ -8040,7 +8040,7 @@ mod tests {
             },
         };
         use paint_artifact::{display_item::DisplayItem, paint_op::PaintOpType as DisplayItemType, PaintRect};
-        use paint::paint_engine::PaintArtifact;
+        use paint::artifact::PaintArtifact;
 
         let variants = svg_arithmetic_filter_variants(
             [0.0, 2.0, 0.0, -0.5],
@@ -8442,7 +8442,7 @@ mod tests {
             },
         };
         use paint_artifact::{display_item::DisplayItem, paint_op::PaintOpType as DisplayItemType, PaintRect};
-        use paint::paint_engine::PaintArtifact;
+        use paint::artifact::PaintArtifact;
 
         let render = |reflection_has_mask, reflection_mask_layers| {
             let reflection = PaintFilterOperation {
@@ -8556,7 +8556,7 @@ mod tests {
             paint_input::{PaintFilterOperation, PaintFilterType},
         };
         use paint_artifact::{display_item::DisplayItem, paint_op::PaintOpType as DisplayItemType, PaintRect};
-        use paint::paint_engine::PaintArtifact;
+        use paint::artifact::PaintArtifact;
 
         let canonical_filters =
             paint_artifact::property_filter_operations::PropertyFilterOperations::from_authored(

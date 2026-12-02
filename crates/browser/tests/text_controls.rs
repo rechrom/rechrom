@@ -396,7 +396,7 @@ fn placeholder_pseudo_style_reaches_the_raster_output() {
             .iter()
             .find(|item| {
                 item.node_id == placeholder_text_id
-                    && item.r#type == paint::paint_engine::DisplayItemType::kDrawGlyphRun
+                    && item.r#type == paint::artifact::DisplayItemType::kDrawGlyphRun
                     && !item.is_shadow
                     && !item.stroke_glyphs
             })
@@ -449,7 +449,7 @@ fn flexed_toolbar_text_control_value_reaches_raster() {
             .iter()
             .find(|item| {
                 item.node_id == value_text_id
-                    && item.r#type == paint::paint_engine::DisplayItemType::kDrawGlyphRun
+                    && item.r#type == paint::artifact::DisplayItemType::kDrawGlyphRun
                     && !item.is_shadow
                     && !item.stroke_glyphs
             })
@@ -486,7 +486,7 @@ fn paint_only_placeholder_color_change_rejects_the_cached_glyph_run() {
                 .iter()
                 .find(|item| {
                     item.node_id == placeholder_text_id
-                        && item.r#type == paint::paint_engine::DisplayItemType::kDrawGlyphRun
+                        && item.r#type == paint::artifact::DisplayItemType::kDrawGlyphRun
                         && !item.is_shadow
                         && !item.stroke_glyphs
                 })
@@ -572,7 +572,7 @@ fn inherited_paint_only_color_change_repaints_existing_text_child() {
                         .find(|item| {
                             item.node_id == *text
                                 && item.r#type
-                                    == paint::paint_engine::DisplayItemType::kDrawGlyphRun
+                                    == paint::artifact::DisplayItemType::kDrawGlyphRun
                                 && !item.is_shadow
                                 && !item.stroke_glyphs
                         })
@@ -691,7 +691,7 @@ fn hydration_replacement_retires_old_text_fragments_before_late_style() {
             .items
             .iter()
             .filter(|item| {
-                item.r#type == paint::paint_engine::DisplayItemType::kDrawGlyphRun
+                item.r#type == paint::artifact::DisplayItemType::kDrawGlyphRun
                     && !item.is_shadow
                     && !item.stroke_glyphs
             })
@@ -902,7 +902,7 @@ fn text_control_selection_paints_blue_and_tracks_drag_shift_and_collapse() {
                 .items
                 .iter()
                 .find(|item| {
-                    item.r#type == paint::paint_engine::DisplayItemType::kDrawRect
+                    item.r#type == paint::artifact::DisplayItemType::kDrawRect
                         && item.color.alpha > 0.0
                         && item.color.alpha < 1.0
                         && item.color.blue > item.color.green

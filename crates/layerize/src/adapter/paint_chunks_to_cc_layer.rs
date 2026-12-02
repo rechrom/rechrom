@@ -108,11 +108,11 @@ pub trait ConversionPaintChunk<B: PaintChunksTypes> {
 /// artifact resolves that range, matching native PaintChunkIterator::DisplayItems
 /// without adding a chunk-to-artifact backpointer or copying item payloads.
 /// The display items are read under the document-sequence proof
-/// (paint_record::artifact_access), obtained once per conversion.
+/// (paint_artifact::artifact_access), obtained once per conversion.
 pub trait ConversionPaintArtifact<B: PaintChunksTypes> {
     fn DisplayItemsForChunk<'a>(
         &'a self,
-        access: &'a ::paint::ArtifactAccess,
+        access: &'a ::paint::artifact::ArtifactAccess,
         chunk: &'a B::PaintChunk,
     ) -> impl ExactSizeIterator<Item = &'a B::DisplayItem>;
 }

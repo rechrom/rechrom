@@ -248,7 +248,7 @@ impl PageDomainServices {
     /// rejected: the caller runs the full Paint, as Blink does.
     pub(super) fn DirectlyUpdateCompositedAnimationProperties(
         &self,
-        update: &paint::CompositedAnimationPropertyUpdate,
+        update: &paint::artifact::CompositedAnimationPropertyUpdate,
     ) -> bool {
         self.HasResidentPaintArtifact()
             && self
@@ -378,7 +378,7 @@ impl PageDomainServices {
     /// pixels with `scale` device pixels per CSS pixel.
     pub(super) fn MainCompositorViewportFor(
         &self,
-        artifact: &paint::PaintArtifact,
+        artifact: &paint::artifact::PaintArtifact,
         width: u32,
         height: u32,
         scale: f64,
@@ -424,7 +424,7 @@ impl PageDomainServices {
     /// again.
     pub(super) fn UpdateMainCompositorPaintArtifact(
         &self,
-        artifact: &Arc<paint::PaintArtifact>,
+        artifact: &Arc<paint::artifact::PaintArtifact>,
         width: u32,
         height: u32,
         scale: f64,
@@ -447,8 +447,8 @@ impl PageDomainServices {
         let (viewport, layout_zoom) = self.MainCompositorViewportFor(artifact, width, height, scale)?;
         self.SetMainCompositorViewport(viewport)?;
         let mut trace = browser_tracing::span("compositor_layerize", "Layerize.PaintArtifact");
-        trace.set("display_items", artifact.display_items.get(&paint::artifact_access()).len() as f64);
-        trace.set("chunks", artifact.chunks.get(&paint::artifact_access()).len() as f64);
+        trace.set("display_items", artifact.display_items.get(&paint::artifact::artifact_access()).len() as f64);
+        trace.set("chunks", artifact.chunks.get(&paint::artifact::artifact_access()).len() as f64);
         let mut layerize = self.MainLayerize().borrow_mut();
         let input = layerize
             .PrepareInput(artifact.clone())
@@ -484,7 +484,7 @@ impl PageDomainServices {
     /// pushed; before the first push there is no earlier artifact to lose.
     pub(super) fn PushPaintArtifactAfterLifecycle(
         &self,
-        artifact: &Arc<paint::PaintArtifact>,
+        artifact: &Arc<paint::artifact::PaintArtifact>,
     ) -> io::Result<()> {
         if self.in_main_compositor_frame.get() || !self.HasMainCompositor() {
             return Ok(());
@@ -642,8 +642,8 @@ impl PageDomainServices {
 
     pub(super) fn ConvertPaintArtifactSubsetToRecord(
         &self,
-        artifact: Arc<paint::PaintArtifact>,
-        state: &paint::paint_property_tree::PropertyTreeState,
+        artifact: Arc<paint::artifact::PaintArtifact>,
+        state: &paint::artifact::paint_property_tree::PropertyTreeState,
     ) -> Option<cc_paint::CpuPaintRecord<cc_paint::skia_region::SkRegion>> {
         Some(
             self.layerize
@@ -655,7 +655,7 @@ impl PageDomainServices {
     pub(super) fn CreateVideoSurfaceForeignLayer(
         &self,
         range: compositor_values::surface_id::SurfaceRange,
-    ) -> Arc<dyn paint::ForeignLayer> {
+    ) -> Arc<dyn paint::artifact::ForeignLayer> {
         self.MainLayerize()
             .borrow_mut()
             .CreateVideoSurfaceForeignLayer(range)
@@ -986,7 +986,7 @@ impl PageDomainServices {
         &self,
         node_id: u64,
         video: &image_resource::VideoFrameResource,
-    ) -> io::Result<Arc<dyn paint::paint_engine::ForeignLayer>> {
+    ) -> io::Result<Arc<dyn paint::artifact::ForeignLayer>> {
         const VIDEO_SURFACE_NAMESPACE: u64 = 1_u64 << 32;
         static NEXT_VIDEO_SURFACE: std::sync::atomic::AtomicU64 =
             std::sync::atomic::AtomicU64::new(VIDEO_SURFACE_NAMESPACE);

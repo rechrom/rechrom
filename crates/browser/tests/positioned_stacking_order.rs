@@ -135,12 +135,12 @@ fn fragment(handle: &LayoutResultHandle, id: u64) -> &FragmentPaintData {
         .map(PaintFragmentCursor::PaintData)
         .unwrap()
 }
-fn first_background(artifact: &paint::paint_engine::PaintArtifact, id: u64) -> usize {
+fn first_background(artifact: &paint::artifact::PaintArtifact, id: u64) -> usize {
     artifact
         .items
         .iter()
         .position(|item| {
-            item.node_id == id && item.r#type == paint::paint_engine::DisplayItemType::kDrawRect
+            item.node_id == id && item.r#type == paint::artifact::DisplayItemType::kDrawRect
         })
         .unwrap()
 }
@@ -244,13 +244,13 @@ fn positioned_descendant_background_text_and_outline_cover_later_auto_layer() {
             .iter()
             .position(|item| {
                 item.node_id == front
-                    && item.r#type == paint::paint_engine::DisplayItemType::kStrokeRect
+                    && item.r#type == paint::artifact::DisplayItemType::kStrokeRect
             })
             .unwrap();
         let glyph = artifact
             .items
             .iter()
-            .position(|item| item.r#type == paint::paint_engine::DisplayItemType::kDrawGlyphRun)
+            .position(|item| item.r#type == paint::artifact::DisplayItemType::kDrawGlyphRun)
             .unwrap();
         assert!(rule < glyph && glyph < outline);
     });

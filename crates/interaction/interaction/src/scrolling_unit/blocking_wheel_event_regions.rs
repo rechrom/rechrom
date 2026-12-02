@@ -9,7 +9,7 @@ use super::wheel_event_regions::{
     WheelEventRegion, WheelEventRegionAttachment, WheelEventRegionRect,
 };
 use dom::{persistent_document::DOMNodeType, Document};
-use paint::paint_engine::PaintArtifact;
+use paint::artifact::PaintArtifact;
 use paint_artifact::PaintRect;
 
 #[derive(Clone, Debug, Default, PartialEq)]

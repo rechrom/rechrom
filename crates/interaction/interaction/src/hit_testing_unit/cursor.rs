@@ -4,7 +4,6 @@
 //! (core/input/event_handler_cursor.rs, whose own port model goes with the
 //! EventHandler rewrite, C8b). HitTestingUnit runs the queries below.
 //! Native window cursor creation stays with the host.
-use paint::PaintLayerQueries as _;
 use layout::paint_input::ECursor as StyleCursor;
 
 pub use interaction_hit_testing::core::dom::node::{
@@ -515,7 +514,7 @@ pub type ResidentCursorScrollOwner = interaction_scrolling::core::input::scroll_
 pub struct PreparedResidentCursorQuery<'a> {
     pub layout: LayoutOutput<'a>,
     pub fragments: PaintFragmentCursor<'a>,
-    pub paint: &'a paint::PaintEngine,
+    pub paint: paint::queries::PaintQuery<'a>,
     pub paths: &'a dyn paint_shape::path_hit_test::PaintPathHitTestFactory,
     pub lifecycle_clean: bool,
     pub child_frames: &'a dyn PreparedLocalChildFrameQueries,
@@ -661,7 +660,7 @@ fn HitTestPreparedResident(
         .paint
         .ResidentLayerOrder(
             query.fragments,
-            paint::resident_hit_test::ResidentLayerSelection {
+            paint::queries::ResidentLayerSelection {
                 negative_z: true,
                 normal_flow: true,
                 positive_z: true,

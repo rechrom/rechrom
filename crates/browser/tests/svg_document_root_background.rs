@@ -28,17 +28,17 @@ fn svg_document_root_background_is_not_transferred_to_the_html_canvas() {
                 &container,
             )
             .unwrap();
-        let record = paint::paint_engine::downcast_document_paint_record::<
-            paint::paint_engine::DocumentPaintArtifactRecord,
+        let record = paint::artifact::downcast_document_paint_record::<
+            paint::artifact::DocumentPaintArtifactRecord,
         >(&created.initial_frame.record)
         .unwrap();
 
-        assert!(record.artifact.display_items.get(&paint::artifact_access()).iter().all(|item| item
+        assert!(record.artifact.display_items.get(&paint::artifact::artifact_access()).iter().all(|item| item
             .id
             .r#type
             .TypeAsDebugString()
             != "DocumentBackground"));
-        assert!(record.artifact.display_items.get(&paint::artifact_access()).iter().any(|item| item
+        assert!(record.artifact.display_items.get(&paint::artifact::artifact_access()).iter().any(|item| item
             .id
             .r#type
             .TypeAsDebugString()

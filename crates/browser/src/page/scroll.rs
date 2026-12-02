@@ -197,7 +197,7 @@ impl Page {
         let query = PreparedResidentCursorQuery {
             layout: output,
             fragments: PaintFragmentCursor::FromHandle(&frame.fragments),
-            paint: &paint,
+            paint: paint.Query(),
             paths: &paint_skia::path_hit_test::SkiaPathHitTestFactory,
             lifecycle_clean: true,
             child_frames: &super::local_frame::LocalFrameQueries {
@@ -235,7 +235,7 @@ impl Page {
     ) -> bool {
         self.CurrentPaintArtifact().is_some_and(|artifact| {
             artifact.compositor_viewport.as_ref().is_some_and(|viewport| {
-                paint::property_cell::with_access(|access| {
+                paint::artifact::property_cell::with_access(|access| {
                     viewport
                         .visual_scroll_translation
                         .ScrollNode(access)

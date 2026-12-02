@@ -225,7 +225,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
     pub fn ConvertPaintArtifactSubsetToRecord(
         &self,
         artifact: Arc<PaintArtifact>,
-        state: &::paint::paint_property_tree::PropertyTreeState,
+        state: &::paint::artifact::paint_property_tree::PropertyTreeState,
     ) -> CpuPaintRecord<F::Skia> {
         let chunks = PaintChunkSubset::from_artifact(artifact);
         let state = PropertyTreeState::<F::Skia>::from_source(state);
@@ -236,7 +236,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
     pub fn CreateVideoSurfaceForeignLayer(
         &mut self,
         range: <F as CommitTypes>::SurfaceRange,
-    ) -> Arc<dyn ::paint::ForeignLayer> {
+    ) -> Arc<dyn ::paint::artifact::ForeignLayer> {
         self.main.GetMut(&self.endpoint)
             .CreateVideoSurfaceForeignLayer(self.paint.as_ref(), self.paint.as_ref(), range)
     }
@@ -282,7 +282,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
 
     pub fn ApplyCompositedAnimationProperties(
         &mut self,
-        update: &::paint::CompositedAnimationPropertyUpdate,
+        update: &::paint::artifact::CompositedAnimationPropertyUpdate,
     ) -> bool {
         let mut hosts = CpuMainLayerHosts {
             host: self.main.GetMut(&self.endpoint),

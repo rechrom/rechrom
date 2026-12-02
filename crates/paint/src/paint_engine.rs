@@ -256,7 +256,7 @@ fn document_image_mutation_retains_recording_and_targets_its_client() {
             frame: frame.clone(),
         })
         .unwrap();
-    let next = engine.GetPaintResult().unwrap();
+    let next = engine.Artifact().unwrap();
     assert_eq!(result.damaged_records.len(), 1);
     assert_eq!(
         result.damaged_records[0].visual_rect,
@@ -1034,12 +1034,6 @@ impl PaintEngine {
     pub fn new() -> Self {
         Self::default()
     }
-
-    /// The painter entry points every recording of this engine dispatches
-    /// through.
-    pub fn Painters(&self) -> &paint_painter_base::PainterRegistry {
-        &self.painters.0
-    }
     fn PaintInternal(
         &mut self,
         layout_output: &layout::paint::LayoutPaintOutput,
@@ -1212,24 +1206,47 @@ pub struct PaintUpdateResult {
     >,
 }
 
-/// Read access to the committed Paint result and its metrics.
-pub trait PaintLifecycle {
-    fn GetPrePaintUpdateStats(&self) -> crate::pre_paint_tree_walk::PrePaintUpdateStats;
-    fn GetPaintResult(&self) -> Option<&Arc<PaintArtifact>>;
-    fn GetPerformanceSnapshot(&self) -> crate::performance::PaintPerformanceSnapshot;
-}
-
-impl PaintLifecycle for PaintEngine {
-    fn GetPrePaintUpdateStats(&self) -> crate::pre_paint_tree_walk::PrePaintUpdateStats {
-        self.pre_paint.stats
-    }
-
-    fn GetPaintResult(&self) -> Option<&Arc<PaintArtifact>> {
+impl PaintEngine {
+    /// The committed PaintArtifact the persistent PaintController data owns
+    /// (PaintControllerPersistentData::GetPaintArtifact,
+    /// paint_controller.h:85-99), as LocalFrameView reads it
+    /// (local_frame_view.cc:4399-4406).
+    pub fn Artifact(&self) -> Option<&Arc<PaintArtifact>> {
         self.persistent_data.GetPaintArtifact()
     }
 
-    fn GetPerformanceSnapshot(&self) -> crate::performance::PaintPerformanceSnapshot {
+    /// Interaction's borrowed hit-test view of the live PrePaint state.
+    pub fn Query(&self) -> crate::queries::PaintQuery<'_> {
+        crate::queries::PaintQuery::new(&self.pre_paint)
+    }
+
+    pub fn GetPrePaintUpdateStats(&self) -> crate::pre_paint_tree_walk::PrePaintUpdateStats {
+        self.pre_paint.stats
+    }
+
+    pub fn GetPerformanceSnapshot(&self) -> crate::performance::PaintPerformanceSnapshot {
         self.performance
+    }
+
+    /// LocalFrameView's pending deferred transform/opacity set
+    /// (AddPending{Transform,Opacity}Update, local_frame_view.cc:5461-5487),
+    /// scheduled through `PaintMutation::ScheduleDeferredPropertyUpdates` and
+    /// executed by the rendering Update (`Until::PaintRecorded`).
+    pub fn AnimationTargetedNodes(&self) -> &[u64] {
+        &self.animation_targeted_nodes
+    }
+
+    /// The compositor element ids the committed PrePaint published for the
+    /// animated transform/opacity property nodes of `node_ids`. Read after
+    /// the Paint commit, as CompositorAnimations::StartAnimationOnCompositor
+    /// reads the element id of the property node PrePaint created
+    /// (PendingAnimations::Update runs after RunPaintLifecyclePhase).
+    pub fn CompositedAnimationPropertyBindings(
+        &self,
+        node_ids: &[u64],
+    ) -> Vec<prepaint::CompositedAnimationPropertyBinding> {
+        let _trace = browser_tracing::span("paint", "PaintEngine.CompositedAnimationBindings");
+        self.pre_paint.CompositedAnimationPropertyBindings(node_ids)
     }
 }
 
@@ -1823,146 +1840,5 @@ impl PaintEngine {
             )
             .WithBlockingWheelEventHandlerTargets(view.blocking_wheel_targets.clone())
         }));
-    }
-}
-
-/// Read queries over Paint's property state.
-pub trait PaintPropertyUpdates {
-    /// LocalFrameView's pending deferred transform/opacity set
-    /// (AddPending{Transform,Opacity}Update, local_frame_view.cc:5461-5487),
-    /// scheduled through `PaintMutation::ScheduleDeferredPropertyUpdates` and
-    /// executed by the rendering Update (`Until::PaintRecorded`).
-    fn AnimationTargetedNodes(&self) -> &[u64];
-    /// The compositor element ids the committed PrePaint published for the
-    /// animated transform/opacity property nodes of `node_ids`. Read after
-    /// the Paint commit, as CompositorAnimations::StartAnimationOnCompositor
-    /// reads the element id of the property node PrePaint created
-    /// (PendingAnimations::Update runs after RunPaintLifecyclePhase).
-    fn CompositedAnimationPropertyBindings(
-        &self,
-        node_ids: &[u64],
-    ) -> Vec<prepaint::CompositedAnimationPropertyBinding>;
-}
-
-impl PaintPropertyUpdates for PaintEngine {
-    fn AnimationTargetedNodes(&self) -> &[u64] {
-        &self.animation_targeted_nodes
-    }
-
-    fn CompositedAnimationPropertyBindings(
-        &self,
-        node_ids: &[u64],
-    ) -> Vec<prepaint::CompositedAnimationPropertyBinding> {
-        let _trace = browser_tracing::span("paint", "PaintEngine.CompositedAnimationBindings");
-        self.pre_paint.CompositedAnimationPropertyBindings(node_ids)
-    }
-}
-
-/// Read-only PaintLayer queries for hit testing and cursor selection (Blink
-/// PaintLayer::HitTestLayer and PaintLayerClipper, core/paint/paint_layer.cc).
-pub trait PaintLayerQueries {
-    /// The PaintLayer `source` names, iterated over Layout's own PaintLayer
-    /// children and PaintLayerStackingNode lists
-    /// (paint_layer_paint_order_iterator.cc:39-79), which Paint shares.
-    fn ReverseResidentLayerOrder<'a>(
-        &'a self,
-        source: layout::paint::PaintFragmentCursor<'a>,
-        selection: crate::resident_hit_test::ResidentLayerSelection,
-    ) -> Option<crate::resident_hit_test::ResidentPaintLayerOrderCursor<'a>>;
-    fn ResidentLayerOrder<'a>(
-        &'a self,
-        source: layout::paint::PaintFragmentCursor<'a>,
-        selection: crate::resident_hit_test::ResidentLayerSelection,
-        reverse: bool,
-    ) -> Option<crate::resident_hit_test::ResidentPaintLayerOrderCursor<'a>>;
-    fn ResidentOverlayControlsAfter<'a>(
-        &'a self,
-        source: layout::paint::PaintFragmentCursor<'a>,
-        child: layout::paint::PaintFragmentCursor<'_>,
-    ) -> Option<crate::resident_hit_test::ResidentPaintLayerOrderCursor<'a>>;
-    /// Borrow committed PrePaint data for this exact resident Layout fragment.
-    /// The lease prevents a paint lifecycle mutation while the query runs.
-    fn ResidentHitTest(
-        &self,
-        source: layout::paint::PaintFragmentCursor<'_>,
-    ) -> Option<crate::resident_hit_test::ResidentPaintHitTest<'_>>;
-    fn ResidentLayerHitTest(
-        &self,
-        source: layout::paint::PaintFragmentCursor<'_>,
-    ) -> Option<crate::resident_hit_test::ResidentPaintHitTest<'_>>;
-    fn CalculateResidentLayerClipRects(
-        &self,
-        source: layout::paint::PaintFragmentCursor<'_>,
-        layer: crate::resident_hit_test::ResidentPaintHitTest<'_>,
-        root: crate::resident_hit_test::ResidentPaintHitTest<'_>,
-        fragment: crate::resident_hit_test::ResidentPaintHitTest<'_>,
-        options: crate::resident_layer_clipper::ResidentLayerClipOptions,
-    ) -> crate::resident_layer_clipper::ResidentLayerClipRects;
-}
-
-impl PaintLayerQueries for PaintEngine {
-    fn ReverseResidentLayerOrder<'a>(
-        &'a self,
-        source: layout::paint::PaintFragmentCursor<'a>,
-        selection: crate::resident_hit_test::ResidentLayerSelection,
-    ) -> Option<crate::resident_hit_test::ResidentPaintLayerOrderCursor<'a>> {
-        self.ResidentLayerOrder(source, selection, true)
-    }
-    fn ResidentLayerOrder<'a>(
-        &'a self,
-        source: layout::paint::PaintFragmentCursor<'a>,
-        selection: crate::resident_hit_test::ResidentLayerSelection,
-        reverse: bool,
-    ) -> Option<crate::resident_hit_test::ResidentPaintLayerOrderCursor<'a>> {
-        // The query names a PaintLayer, which belongs to its LayoutObject:
-        // it is resolved by object identity, so an inline-level layer
-        // reached through its FragmentItem cursor names its own PaintLayer.
-        // Layout keeps the stacking node's lists current before PrePaint
-        // (PaintLayer::UpdateDescendantDependentFlags), so no Paint-side
-        // list preparation precedes the query.
-        self.pre_paint
-            .ResidentLayerOrder(source, selection, None, reverse)
-    }
-
-    fn ResidentOverlayControlsAfter<'a>(
-        &'a self,
-        source: layout::paint::PaintFragmentCursor<'a>,
-        child: layout::paint::PaintFragmentCursor<'_>,
-    ) -> Option<crate::resident_hit_test::ResidentPaintLayerOrderCursor<'a>> {
-        // Both cursors name PaintLayers; resolve them by object identity
-        // like ResidentLayerOrder.
-        let all = crate::resident_hit_test::ResidentLayerSelection {
-            negative_z: true,
-            normal_flow: true,
-            positive_z: true,
-        };
-        self.pre_paint
-            .ResidentLayerOrder(source, all, Some(child), false)
-    }
-
-    fn ResidentHitTest(
-        &self,
-        source: layout::paint::PaintFragmentCursor<'_>,
-    ) -> Option<crate::resident_hit_test::ResidentPaintHitTest<'_>> {
-        self.pre_paint.ResidentHitTest(source)
-    }
-
-    fn ResidentLayerHitTest(
-        &self,
-        source: layout::paint::PaintFragmentCursor<'_>,
-    ) -> Option<crate::resident_hit_test::ResidentPaintHitTest<'_>> {
-        self.pre_paint.ResidentLayerHitTest(source)
-    }
-
-    fn CalculateResidentLayerClipRects(
-        &self,
-        source: layout::paint::PaintFragmentCursor<'_>,
-        layer: crate::resident_hit_test::ResidentPaintHitTest<'_>,
-        root: crate::resident_hit_test::ResidentPaintHitTest<'_>,
-        fragment: crate::resident_hit_test::ResidentPaintHitTest<'_>,
-        options: crate::resident_layer_clipper::ResidentLayerClipOptions,
-    ) -> crate::resident_layer_clipper::ResidentLayerClipRects {
-        self.pre_paint
-            .CalculateResidentLayerClipRects(source, layer, root, fragment, options)
     }
 }

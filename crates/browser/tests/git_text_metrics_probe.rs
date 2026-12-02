@@ -176,9 +176,9 @@ fn git_text_metrics_probe() {
 
     let frame = page.CurrentFrame().unwrap();
     let frame_artifact = page.CurrentPaintArtifact().unwrap().clone();
-    for (chunk_index, chunk) in frame_artifact.chunks.get(&paint::artifact_access()).iter().enumerate() {
+    for (chunk_index, chunk) in frame_artifact.chunks.get(&paint::artifact::artifact_access()).iter().enumerate() {
         for (semantic_offset, recorded) in frame_artifact
-            .display_items.get(&paint::artifact_access())
+            .display_items.get(&paint::artifact::artifact_access())
             .ItemsInRange(chunk.begin_index as usize, chunk.end_index as usize)
             .iter()
             .enumerate()
@@ -186,7 +186,7 @@ fn git_text_metrics_probe() {
             let headline = frame_artifact.items[recorded.record_begin..recorded.record_end]
                 .iter()
                 .any(|op| {
-                    op.r#type == paint::paint_engine::DisplayItemType::kDrawGlyphRun
+                    op.r#type == paint::artifact::DisplayItemType::kDrawGlyphRun
                         && op.font_size as i32 == 56
                 });
             if !headline {
@@ -278,7 +278,7 @@ fn git_text_metrics_probe() {
                 );
                 dom_index = dom_node.Parent();
             }
-            let access = paint::artifact_access();
+            let access = paint::artifact::artifact_access();
             let chunk = frame_artifact
                 .chunks.get(&access)
                 .iter()

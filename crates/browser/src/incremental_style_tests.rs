@@ -162,7 +162,7 @@ fn inline_style_control_source_geometry_computed_style_and_pixels_match_old_fall
         };
         use std::{cell::RefCell, rc::Rc};
         use webapi::dom_bindings::DOMJavaScriptBindings;
-        fn run(old_fallback: bool) -> (Vec<paint::paint_engine::PaintRect>, Vec<u8>, usize) {
+        fn run(old_fallback: bool) -> (Vec<paint::artifact::PaintRect>, Vec<u8>, usize) {
             let document=Rc::new(RefCell::new(html::html_parser::ParseHTML("<html><body style='margin:0'><textarea id=q style='box-sizing:border-box;border:0;padding:0;width:80px;height:20px'>abc</textarea><div id=other class=row>retained text</div><div class=row>other text</div></body></html>")));
             document.borrow_mut().GetDocumentMut().AppendStyleSheet(style::ParseCSS("body:has(.missing){color:red}.row + .row{width:70px}::view-transition-old(sb){opacity:0}html:active-view-transition-type(aimc)::view-transition-new(sb){opacity:0}"));
             let constraints = Rc::new(RefCell::new(crate::CreateBrowserConstraints(320, 200)));
@@ -180,7 +180,7 @@ fn inline_style_control_source_geometry_computed_style_and_pixels_match_old_fall
                 &interaction,
                 &constraints.borrow(),
             );
-            let old_rects = paint::paint_engine::FragmentClientRects(&before, qid);
+            let old_rects = paint::testing::FragmentClientRects(&before, qid);
             assert_eq!(old_rects[0].height, 20.);
             document
                 .borrow_mut()
@@ -233,14 +233,14 @@ fn inline_style_control_source_geometry_computed_style_and_pixels_match_old_fall
                 &interaction,
                 &constraints.borrow(),
             );
-            let rects = paint::paint_engine::FragmentClientRects(&current, qid);
+            let rects = paint::testing::FragmentClientRects(&current, qid);
             assert_eq!(
-                paint::paint_engine::FragmentClientRects(&before, qid),
+                paint::testing::FragmentClientRects(&before, qid),
                 old_rects,
                 "retained old geometry snapshot is immutable"
             );
             let pixels = crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                &paint::paint_engine::Paint(&current),
+                &paint::testing::Paint(&current),
                 320,
                 200,
             );
@@ -1110,7 +1110,7 @@ fn bounded_has_source_control_cssom_geometry_pixels_match_full_recalc() {
         };
         use std::{cell::RefCell, rc::Rc};
         use webapi::dom_bindings::DOMJavaScriptBindings;
-        fn run(full: bool) -> (Vec<paint::paint_engine::PaintRect>, Vec<u8>, usize) {
+        fn run(full: bool) -> (Vec<paint::artifact::PaintRect>, Vec<u8>, usize) {
             let document=Rc::new(RefCell::new(html::html_parser::ParseHTML("<html><body style='margin:0'><section class=host><div><span id=toggle></span></div><textarea id=q style='box-sizing:border-box;border:0;padding:0;width:80px'>abc</textarea></section><section><div>outside retained text</div></section></body></html>")));
             document.borrow_mut().GetDocumentMut().AppendStyleSheet(style::ParseCSS("textarea{height:20px}.host:has(.active) textarea{height:30px}section + section{padding:1px}"));
             let constraints = Rc::new(RefCell::new(crate::CreateBrowserConstraints(320, 200)));
@@ -1128,7 +1128,7 @@ fn bounded_has_source_control_cssom_geometry_pixels_match_full_recalc() {
                 &interaction,
                 &constraints.borrow(),
             );
-            let old_rects = paint::paint_engine::FragmentClientRects(&before, qid);
+            let old_rects = paint::testing::FragmentClientRects(&before, qid);
             assert_eq!(old_rects[0].height, 20.);
             document
                 .borrow_mut()
@@ -1173,13 +1173,13 @@ fn bounded_has_source_control_cssom_geometry_pixels_match_full_recalc() {
                 &interaction,
                 &constraints.borrow(),
             );
-            let rects = paint::paint_engine::FragmentClientRects(&current, qid);
+            let rects = paint::testing::FragmentClientRects(&current, qid);
             assert_eq!(
-                paint::paint_engine::FragmentClientRects(&before, qid),
+                paint::testing::FragmentClientRects(&before, qid),
                 old_rects
             );
             let pixels = crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                &paint::paint_engine::Paint(&current),
+                &paint::testing::Paint(&current),
                 320,
                 200,
             );
@@ -1231,7 +1231,7 @@ fn parent_changed_stops_at_unchanged_children_and_matches_source_fresh_pixels() 
                 &interaction,
                 &constraints,
             );
-            let old_rects = paint::paint_engine::FragmentClientRects(&before, qid);
+            let old_rects = paint::testing::FragmentClientRects(&before, qid);
             // Independently parsed owner has no persistent native layout tree.
             let mut baseline = owner();
             let mut baseline_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
@@ -1278,22 +1278,22 @@ fn parent_changed_stops_at_unchanged_children_and_matches_source_fresh_pixels() 
                 .Node(element(baseline.GetDocument(), "q"))
                 .Id();
             assert_eq!(
-                paint::paint_engine::FragmentClientRects(&actual, qid),
-                paint::paint_engine::FragmentClientRects(&expected, expected_qid)
+                paint::testing::FragmentClientRects(&actual, qid),
+                paint::testing::FragmentClientRects(&expected, expected_qid)
             );
             assert_eq!(
-                paint::paint_engine::FragmentClientRects(&before, qid),
+                paint::testing::FragmentClientRects(&before, qid),
                 old_rects,
                 "old fragment snapshot remains immutable"
             );
             assert_eq!(
                 crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                    &paint::paint_engine::Paint(&actual),
+                    &paint::testing::Paint(&actual),
                     320,
                     200
                 ),
                 crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                    &paint::paint_engine::Paint(&expected),
+                    &paint::testing::Paint(&expected),
                     320,
                     200
                 ),

@@ -5,7 +5,7 @@ use layout::input::{ConstraintSpace, Offset, PaintImage, Size};
 use animation::{AnimationStyleSample, AnimationTick};
 use document::{ScrollMutation, ViewportMutation};
 use dom::InteractionStateMutation;
-use paint::paint_engine::PaintRect;
+use paint::artifact::PaintRect;
 use std::cell::RefCell;
 
 #[derive(Default)]
@@ -365,7 +365,7 @@ fn style_write_geometry_and_frame_share_source_layout_and_match_fresh_pixels() {
             &page.state.constraints.borrow(),
         );
         let expected = crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-            &paint::paint_engine::Paint(&fresh),
+            &paint::testing::Paint(&fresh),
             320,
             200,
         );
@@ -442,7 +442,7 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
         assert_eq!(
             actual,
             crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                &paint::paint_engine::Paint(&fresh),
+                &paint::testing::Paint(&fresh),
                 320,
                 200
             )

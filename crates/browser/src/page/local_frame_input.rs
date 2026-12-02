@@ -79,7 +79,7 @@ impl ChildInputGeometry {
             document: &document,
             layout: output,
             fragments,
-            paint: &paint,
+            paint: paint.Query(),
             paths: &paint_skia::path_hit_test::SkiaPathHitTestFactory,
             child_frames: &super::local_frame::LocalFrameQueries {
                 domain: &domain,

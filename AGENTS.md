@@ -237,8 +237,13 @@ a read barrier; `Until::Paint`, the commit; `Until::PaintRecorded`, a
 documented gap holding the PaintController open for document-image
 containers). The caller only names the target; Paint decides how PrePaint
 starts (pending deferred updates, retained walk, direct scroll update) and
-returns direct-update outcomes in the result. Read-only queries are
-`PaintLifecycle`, `PaintPropertyUpdates` and `PaintLayerQueries`.
+returns direct-update outcomes in the result. Outputs are borrowed reads:
+`Artifact()` (the committed `PaintArtifact`, for Layerize) and `Query()`
+(a `paint::queries::PaintQuery` view over the live PaintLayers, for
+Interaction hit testing). Outside `crates/paint` code names only these
+doors and the `paint::{mutation, artifact, queries}` topics
+(`paint::testing` in tests); `tools/crate_ladder` (`paint_three_doors`)
+enforces it.
 Trace categories: `prepaint`, `paint_walk`, and for the recording counters
 and spans `paint_reuse` (cache hits), `paint_record` (ops and items),
 `paint_chunk` (chunking) and `paint_commit` (publication); these names

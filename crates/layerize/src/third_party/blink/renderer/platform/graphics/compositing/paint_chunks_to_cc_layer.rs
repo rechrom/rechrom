@@ -925,7 +925,7 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
         state: &B::PropertyTreeState,
         single_record: &mut Option<B::PaintRecord>,
     ) -> bool {
-        let access = ::paint::artifact_access();
+        let access = ::paint::artifact::artifact_access();
         if state.EffectNode() != self.current_effect_ {
             return true;
         }
@@ -958,7 +958,7 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
         end: usize,
         cull: Option<&Rect>,
     ) {
-        let access = ::paint::artifact_access();
+        let access = ::paint::artifact::artifact_access();
         // index is the native resident subset iterator position. The Start
         // branch deliberately leaves it unchanged after nested return, exactly
         // canceling native --chunk_it/for-loop ++chunk_it without unsigned wrap.
@@ -1473,7 +1473,7 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1718-1800.
     fn Update(&mut self) {
-        let access = ::paint::artifact_access();
+        let access = ::paint::artifact::artifact_access();
         let mut any_selection_was_painted = false;
         // Copying this borrowed subset reference splits the immutable source
         // input from this updater's mutable state; no chunk/item copy occurs.
@@ -1571,7 +1571,7 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
 }
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1606-1622.
 fn NonCompositedScrollbarDisplayItem<'a, B: PaintChunksTypes>(
-    access: &'a ::paint::ArtifactAccess,
+    access: &'a ::paint::artifact::ArtifactAccess,
     artifact: &'a B::PaintArtifact,
     chunk: &'a B::PaintChunk,
     layer: &LayerRef<B>,

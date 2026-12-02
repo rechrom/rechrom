@@ -12,7 +12,7 @@ use crate::{
 fn rect(r: paint_artifact::PaintRect) -> RectF {
     RectF::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
 }
-fn metadata(chunk: &PaintChunk) -> &paint::paint_engine::PaintChunkCompositorData {
+fn metadata(chunk: &PaintChunk) -> &paint::artifact::PaintChunkCompositorData {
     chunk
         .compositor
         .as_deref()
@@ -24,7 +24,7 @@ fn metadata(chunk: &PaintChunk) -> &paint::paint_engine::PaintChunkCompositorDat
 /// time, exactly when Blink's ForeignLayerDisplayItem constructor reads them.
 pub struct CpuForeignLayer<B: crate::adapter::main_layer::MainLayerTypes> {
     layer: crate::cc::layers::layer::LayerRef<B>,
-    bounds: Arc<std::sync::RwLock<paint::paint_engine::ForeignLayerSize>>,
+    bounds: Arc<std::sync::RwLock<paint::artifact::ForeignLayerSize>>,
 }
 impl<B: crate::adapter::main_layer::MainLayerTypes> Clone for CpuForeignLayer<B> {
     fn clone(&self) -> Self {
@@ -44,7 +44,7 @@ impl<B: crate::adapter::main_layer::MainLayerTypes> CpuForeignLayer<B> {
         Self {
             layer,
             bounds: Arc::new(std::sync::RwLock::new(
-                paint::paint_engine::ForeignLayerSize {
+                paint::artifact::ForeignLayerSize {
                     width: bounds.width() as f64,
                     height: bounds.height() as f64,
                 },
@@ -57,26 +57,26 @@ impl<B: crate::adapter::main_layer::MainLayerTypes> CpuForeignLayer<B> {
     }
 }
 
-impl<B: crate::adapter::main_layer::MainLayerTypes + 'static> paint::paint_engine::ForeignLayer for CpuForeignLayer<B> {
+impl<B: crate::adapter::main_layer::MainLayerTypes + 'static> paint::artifact::ForeignLayer for CpuForeignLayer<B> {
     fn LayerId(&self) -> i32 {
         self.layer.id()
     }
 
-    fn Bounds(&self) -> paint::paint_engine::ForeignLayerSize {
+    fn Bounds(&self) -> paint::artifact::ForeignLayerSize {
         *self
             .bounds
             .read()
             .unwrap_or_else(|error| error.into_inner())
     }
 
-    fn SetBounds(&self, bounds: paint::paint_engine::ForeignLayerSize) {
+    fn SetBounds(&self, bounds: paint::artifact::ForeignLayerSize) {
         *self
             .bounds
             .write()
             .unwrap_or_else(|error| error.into_inner()) = bounds;
     }
 
-    fn EqualsLayer(&self, other: &dyn paint::paint_engine::ForeignLayer) -> bool {
+    fn EqualsLayer(&self, other: &dyn paint::artifact::ForeignLayer) -> bool {
         other
             .AsAny()
             .downcast_ref::<Self>()
@@ -182,7 +182,7 @@ where
     }
     fn hit_test_opaqueness(&self) -> crate::cc::input::hit_test_opaqueness::HitTestOpaqueness {
         use crate::cc::input::hit_test_opaqueness::HitTestOpaqueness as O;
-        use paint::paint_engine::PaintHitTestOpaqueness::*;
+        use paint::artifact::PaintHitTestOpaqueness::*;
         match metadata(self).hit_test_opaqueness {
             Transparent => O::kTransparent,
             Mixed => O::kMixed,
@@ -196,7 +196,7 @@ where
         metadata(self).text_known_to_be_on_opaque_background
     }
     fn DrawsContent(&self) -> bool {
-        paint::paint_engine::PaintChunk::DrawsContent(self)
+        paint::artifact::PaintChunk::DrawsContent(self)
     }
     fn display_item_count(&self) -> usize {
         self.size() as usize
@@ -209,15 +209,15 @@ where
             .map(|n| TransformNode::from_arc(n.clone()))
     }
     fn Matches(&self, other: &Self) -> bool {
-        paint::paint_engine::PaintChunk::Matches(self, other)
+        paint::artifact::PaintChunk::Matches(self, other)
     }
     fn first_display_item_is_foreign_layer_video(&self, a: &PaintArtifact) -> bool {
-        a.display_items.get(&::paint::artifact_access())[self.begin_index as usize].id.r#type
+        a.display_items.get(&::paint::artifact::artifact_access())[self.begin_index as usize].id.r#type
             == paint_artifact::display_item_id::DisplayItemIdType::kForeignLayerVideo
     }
     fn FirstDisplayItem<'a>(
         &self,
-        access: &'a ::paint::ArtifactAccess,
+        access: &'a ::paint::artifact::ArtifactAccess,
         a: &'a PaintArtifact,
     ) -> &'a DisplayItem {
         &a.display_items.get(access)[self.begin_index as usize]
@@ -236,7 +236,7 @@ where
 {
     fn PaintChunk<'a>(
         &'a self,
-        access: &'a ::paint::ArtifactAccess,
+        access: &'a ::paint::artifact::ArtifactAccess,
         index: usize,
     ) -> Option<&'a PaintChunk> {
         self.chunks.get(access).get(index)
@@ -248,7 +248,7 @@ where
         crate::runtime::types::NodeId(self.ClientOwnerNodeId(client))
     }
     fn PaintChunkCount(&self) -> usize {
-        self.chunks.get(&::paint::artifact_access()).len()
+        self.chunks.get(&::paint::artifact::artifact_access()).len()
     }
 }
 impl<R, B> PendingDisplayItem<B> for DisplayItem
@@ -315,13 +315,13 @@ where
         layer.SetIsDrawable(true, c);
         layer.SetContentsOpaque(self.IsOpaque(), c);
         let opaqueness = match data.hit_test_opaqueness {
-            paint::paint_engine::PaintHitTestOpaqueness::Transparent => {
+            paint::artifact::PaintHitTestOpaqueness::Transparent => {
                 crate::cc::input::hit_test_opaqueness::HitTestOpaqueness::kTransparent
             }
-            paint::paint_engine::PaintHitTestOpaqueness::Mixed => {
+            paint::artifact::PaintHitTestOpaqueness::Mixed => {
                 crate::cc::input::hit_test_opaqueness::HitTestOpaqueness::kMixed
             }
-            paint::paint_engine::PaintHitTestOpaqueness::Opaque => {
+            paint::artifact::PaintHitTestOpaqueness::Opaque => {
                 crate::cc::input::hit_test_opaqueness::HitTestOpaqueness::kOpaque
             }
         };

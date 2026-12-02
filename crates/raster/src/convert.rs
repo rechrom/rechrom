@@ -811,7 +811,7 @@ impl ToSkia for paint_artifact::display_item::DisplayItem {
 }
 
 #[cfg(test)]
-pub(crate) fn resources(list: &paint::paint_engine::PaintArtifact) -> target::ResourceContext<'_> {
+pub(crate) fn resources(list: &paint::artifact::PaintArtifact) -> target::ResourceContext<'_> {
     record_resources(list.resources.as_deref())
 }
 
@@ -877,7 +877,7 @@ mod font_identity_tests {
     use paint_input_types::{PaintGlyph, PaintGlyphRun, PaintResources};
     use paint_input_types::layout_input::{FontFace, FontVariation, Offset};
     use paint_artifact::{display_item::DisplayItem, paint_op::PaintOpType as DisplayItemType};
-    use paint::paint_engine::PaintArtifact;
+    use paint::artifact::PaintArtifact;
     use std::sync::Arc;
 
     #[test]
@@ -1189,7 +1189,7 @@ mod canvas_resource_tests {
     use super::*;
     use canvas::CanvasPaintResource;
     use paint_input_types::PaintResources;
-    use paint::paint_engine::PaintArtifact;
+    use paint::artifact::PaintArtifact;
     use std::sync::Arc;
 
     #[test]

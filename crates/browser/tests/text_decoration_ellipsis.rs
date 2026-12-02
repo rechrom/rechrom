@@ -7,7 +7,7 @@ use support::test_thread;
 use browser::page::Page;
 use layout::fragment::ResidentBoxGeometry as _;
 use layout::{input::FontFace, paint::PaintFragmentCursor};
-use paint::paint_engine::DisplayItemType;
+use paint::artifact::DisplayItemType;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 

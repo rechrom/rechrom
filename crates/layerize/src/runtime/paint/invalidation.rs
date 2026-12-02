@@ -165,13 +165,13 @@ impl<R: PaintSkiaBackend> RasterInvalidationChunk<CpuGeometryMapper<R>> for Pain
         self.is_cacheable
     }
     fn CanMatchOldChunk(&self) -> bool {
-        paint::paint_engine::PaintChunk::CanMatchOldChunk(self)
+        paint::artifact::PaintChunk::CanMatchOldChunk(self)
     }
     fn Matches(&self, old: &Self) -> bool {
-        paint::paint_engine::PaintChunk::Matches(self, old)
+        paint::artifact::PaintChunk::Matches(self, old)
     }
     fn DrawsContent(&self) -> bool {
-        paint::paint_engine::PaintChunk::DrawsContent(self)
+        paint::artifact::PaintChunk::DrawsContent(self)
     }
     fn IsForeignLayerType(&self) -> bool {
         self.id.r#type.0 >= paint_artifact::display_item_id::DisplayItemIdType::kForeignLayerFirst.0
@@ -179,12 +179,12 @@ impl<R: PaintSkiaBackend> RasterInvalidationChunk<CpuGeometryMapper<R>> for Pain
     }
 }
 impl<R: PaintSkiaBackend> RasterInvalidationArtifact<CpuGeometryMapper<R>> for PaintArtifact {
-    fn Chunk<'a>(&'a self, access: &'a ::paint::ArtifactAccess, index: usize) -> &'a PaintChunk {
+    fn Chunk<'a>(&'a self, access: &'a ::paint::artifact::ArtifactAccess, index: usize) -> &'a PaintChunk {
         &self.chunks.get(access)[index]
     }
     fn DisplayItemsInChunk<'a>(
         &'a self,
-        access: &'a ::paint::ArtifactAccess,
+        access: &'a ::paint::artifact::ArtifactAccess,
         index: usize,
     ) -> &'a [DisplayItem] {
         PaintArtifact::DisplayItemsInChunk(self, access, index)

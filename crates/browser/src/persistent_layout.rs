@@ -324,7 +324,7 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
         id: u64,
         offset: layout::input::Offset,
     ) -> bool {
-        node.ViewNodeId() == id && paint::CullRectUpdater::HasScrolledEnough(
+        node.ViewNodeId() == id && paint::testing::CullRectUpdater::HasScrolledEnough(
                 &node,
                 node.DocumentResources().map(|resources| &**resources),
                 offset,
@@ -572,7 +572,7 @@ mod tests {
             let object = native(root, id);
             let object_result = cached(object);
             let pixels = |f: &FragmentPaintData| {
-                crate::paint_artifact_raster::RasterizePaintArtifactTransparent(&paint::paint_engine::Paint(f), 320, 200)
+                crate::paint_artifact_raster::RasterizePaintArtifactTransparent(&paint::testing::Paint(f), 320, 200)
             };
             for offset in [
                 Offset { x: 25.0, y: 30.0 },
@@ -750,7 +750,7 @@ mod tests {
                         );
                         let pixels = |tree: &FragmentPaintData| {
                             crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                                &paint::paint_engine::Paint(tree),
+                                &paint::testing::Paint(tree),
                                 320,
                                 200,
                             )
@@ -827,7 +827,7 @@ mod tests {
             );
             let pixels = |tree: &FragmentPaintData| {
                 crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                    &paint::paint_engine::Paint(tree),
+                    &paint::testing::Paint(tree),
                     320,
                     200,
                 )
@@ -916,7 +916,7 @@ mod tests {
                 );
                 let pixels = |tree: &FragmentPaintData| {
                     crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                        &paint::paint_engine::Paint(tree),
+                        &paint::testing::Paint(tree),
                         320,
                         200,
                     )
@@ -1150,7 +1150,7 @@ mod tests {
             );
             let pixels = |tree: &FragmentPaintData| {
                 crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                    &paint::paint_engine::Paint(tree),
+                    &paint::testing::Paint(tree),
                     320,
                     200,
                 )

@@ -1,6 +1,5 @@
 //! Call-scoped PointerEventManager geometry leaves. Every query releases its
 //! Layout/Paint borrows before dispatch can reenter script or layout.
-use paint::PaintLayerQueries as _;
 use crate::hit_testing_unit::cursor::{
     PreparedLocalChildFrameQueries, ResidentDOMNodes,
 };
@@ -88,7 +87,7 @@ pub struct PreparedPointerHitTest<'a> {
     pub document: &'a InteractionDocument,
     pub layout: LayoutOutput<'a>,
     pub fragments: PaintFragmentCursor<'a>,
-    pub paint: &'a paint::PaintEngine,
+    pub paint: paint::queries::PaintQuery<'a>,
     pub paths: &'a dyn paint_shape::path_hit_test::PaintPathHitTestFactory,
     pub child_frames: &'a dyn PreparedLocalChildFrameQueries,
     pub viewport: &'a dyn ResidentQueryViewport,
@@ -149,7 +148,7 @@ impl PreparedPointerHitTest<'_> {
             .paint
             .ResidentLayerOrder(
                 self.fragments,
-                paint::resident_hit_test::ResidentLayerSelection {
+                paint::queries::ResidentLayerSelection {
                     negative_z: true,
                     normal_flow: true,
                     positive_z: true,

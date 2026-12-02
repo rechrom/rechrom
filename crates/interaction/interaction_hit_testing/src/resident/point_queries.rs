@@ -516,7 +516,7 @@ struct HitLayer<'a> {
     fragment: ResidentFragmentSource<'a>,
     point: Offset,
     parent: Offset,
-    classification: paint::paint_order::PaintLayerClassification,
+    classification: paint::queries::PaintLayerClassification,
 }
 
 fn ChildrenAreFlexOrGridItems(fragment: &FragmentPaintData) -> bool {
@@ -554,7 +554,7 @@ fn CollectHitLayers<'a>(
         } else {
             (point, ChildOrigin(&fragment, absolute))
         };
-        let classification = paint::paint_order::ClassifyFragmentPaintLayer(
+        let classification = paint::queries::ClassifyFragmentPaintLayer(
             &child,
             false,
             children_are_flex_or_grid_items,
@@ -643,7 +643,7 @@ fn HitTestNormalFlowPhase<'f>(
     let children_are_flex_or_grid_items = ChildrenAreFlexOrGridItems(&fragment);
     if !children_clipped {
         for child in fragment.Children().into_iter().rev() {
-            if paint::paint_order::ClassifyFragmentPaintLayer(
+            if paint::queries::ClassifyFragmentPaintLayer(
                 &child,
                 false,
                 children_are_flex_or_grid_items,

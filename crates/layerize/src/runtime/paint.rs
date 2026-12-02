@@ -13,7 +13,7 @@ use std::{
     sync::Arc,
 };
 
-pub use paint::paint_engine::{
+pub use paint::artifact::{
     DisplayItem as PaintOp, PaintArtifact, PaintChunk, RecordedDisplayItem as DisplayItem,
     RecordedDisplayItemKind,
 };
@@ -78,7 +78,7 @@ impl PaintInput {
             .as_ref()
             .expect("validated native viewport");
         match viewport.mode {
-            paint::paint_engine::PaintCompositorViewportMode::SingleLayoutViewport => {
+            paint::artifact::PaintCompositorViewportMode::SingleLayoutViewport => {
                 let outer = viewport
                     .layout_scroll_translation
                     .as_ref()
@@ -121,22 +121,22 @@ impl PaintInput {
     pub fn artifact(&self) -> &Arc<PaintArtifact> {
         &self.artifact
     }
-    pub fn chunks<'a>(&'a self, access: &'a ::paint::ArtifactAccess) -> &'a [PaintChunk] {
+    pub fn chunks<'a>(&'a self, access: &'a ::paint::artifact::ArtifactAccess) -> &'a [PaintChunk] {
         self.artifact.chunks.get(access)
     }
-    pub fn display_items<'a>(&'a self, access: &'a ::paint::ArtifactAccess) -> &'a [DisplayItem] {
+    pub fn display_items<'a>(&'a self, access: &'a ::paint::artifact::ArtifactAccess) -> &'a [DisplayItem] {
         self.artifact.display_items.get(access)
     }
     pub fn chunk<'a>(
         &'a self,
-        access: &'a ::paint::ArtifactAccess,
+        access: &'a ::paint::artifact::ArtifactAccess,
         index: usize,
     ) -> Option<&'a PaintChunk> {
         self.artifact.chunks.get(access).get(index)
     }
     pub fn items_for_chunk<'a>(
         &'a self,
-        access: &'a ::paint::ArtifactAccess,
+        access: &'a ::paint::artifact::ArtifactAccess,
         index: usize,
     ) -> Option<&'a [DisplayItem]> {
         let chunk = self.chunk(access, index)?;
@@ -146,9 +146,9 @@ impl PaintInput {
             .get(chunk.begin_index as usize..chunk.end_index as usize)
     }
     pub fn record(&self, index: usize) -> Option<PaintRecord> {
-        let access = ::paint::artifact_access();
+        let access = ::paint::artifact::artifact_access();
         let item = self.artifact.display_items.get(&access).get(index)?;
-        paint::paint_engine::PaintRecordForItem(&self.artifact, item)
+        paint::artifact::PaintRecordForItem(&self.artifact, item)
     }
 }
 
@@ -418,9 +418,9 @@ where
     fn raster_effect_outset(&self) -> crate::adapter::paint_geometry::RasterEffectOutset {
         use crate::adapter::paint_geometry::RasterEffectOutset as Output;
         match self.raster_effect_outset {
-            paint::paint_engine::RasterEffectOutset::kNone => Output::kNone,
-            paint::paint_engine::RasterEffectOutset::kHalfPixel => Output::kHalfPixel,
-            paint::paint_engine::RasterEffectOutset::kWholePixel => Output::kWholePixel,
+            paint::artifact::RasterEffectOutset::kNone => Output::kNone,
+            paint::artifact::RasterEffectOutset::kHalfPixel => Output::kHalfPixel,
+            paint::artifact::RasterEffectOutset::kWholePixel => Output::kWholePixel,
         }
     }
 }
@@ -434,7 +434,7 @@ where
 {
     fn DisplayItemsForChunk<'a>(
         &'a self,
-        access: &'a ::paint::ArtifactAccess,
+        access: &'a ::paint::artifact::ArtifactAccess,
         chunk: &'a B::PaintChunk,
     ) -> impl ExactSizeIterator<Item = &'a B::DisplayItem> {
         self.display_items.get(access)[chunk.begin_index as usize..chunk.end_index as usize].iter()
@@ -452,7 +452,7 @@ where
 {
 
     fn CanMatchOldChunk(&self) -> bool {
-        paint::paint_engine::PaintChunk::CanMatchOldChunk(self)
+        paint::artifact::PaintChunk::CanMatchOldChunk(self)
     }
     fn SameRawTransform(&self, other: &PaintChunk) -> bool {
         Arc::ptr_eq(&self.properties.transform, &other.properties.transform)

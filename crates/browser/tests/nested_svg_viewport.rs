@@ -7,8 +7,8 @@ use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::{paint::FragmentPaintData, input::{FontFace, TransformMatrix}, testing::{LayoutObject, LayoutObjectFactoryScope}};
 use paint::{
-    geometry_mapper::{MapRectToRoot, MultiplyTransforms},
-    paint_engine::{DisplayItemType, PaintArtifact, PaintRect},
+    testing::geometry_mapper::{MapRectToRoot, MultiplyTransforms},
+    artifact::{DisplayItemType, PaintArtifact, PaintRect},
 };
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
@@ -437,8 +437,8 @@ fn fetched_svg_image_publishes_a_nested_viewport_record() {
         let record = content
             .exact_record_for(key)
             .expect("current SVG container record");
-        let record = paint::paint_engine::downcast_document_paint_record::<
-            paint::paint_engine::DocumentPaintArtifactRecord,
+        let record = paint::artifact::downcast_document_paint_record::<
+            paint::artifact::DocumentPaintArtifactRecord,
         >(record)
         .expect("SVG PaintArtifact record");
         let shape = record

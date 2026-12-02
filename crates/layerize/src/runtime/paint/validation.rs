@@ -9,7 +9,7 @@ pub enum PaintInputError {
     },
     ImageMetadata {
         resource_id: u64,
-        blocker: paint::paint_engine::ImageMetadataUnavailable,
+        blocker: paint::artifact::ImageMetadataUnavailable,
     },
     ImagePlayback {
         resource_id: u64,
@@ -185,7 +185,7 @@ fn ValidateArtifactGraph(
     for node in &viewport.scroll_translation_nodes {
         pending.push(Node::Transform(node.clone()));
     }
-    let access = ::paint::artifact_access();
+    let access = ::paint::artifact::artifact_access();
     let display_items = artifact.display_items.get(&access);
     for (index, chunk) in artifact.chunks.get(&access).iter().enumerate() {
         if chunk.compositor.is_none() {
@@ -271,21 +271,21 @@ fn ValidateArtifactGraph(
             }
             return Err(PaintInputError::MissingImageResource { resource_id });
         };
-        if let paint::paint_engine::PaintImageContent::Document(content) = &image.content {
+        if let paint::artifact::PaintImageContent::Document(content) = &image.content {
             let record = image
                 .document_container_key
                 .as_ref()
                 .and_then(|key| content.exact_record_for(key))
                 .and_then(|record| {
-                    paint::paint_engine::downcast_document_paint_record::<
-                        paint::paint_engine::DocumentPaintArtifactRecord,
+                    paint::artifact::downcast_document_paint_record::<
+                        paint::artifact::DocumentPaintArtifactRecord,
                     >(record)
                 })
                 .ok_or(PaintInputError::ImagePlayback {
                     resource_id,
                     reason: "document image has no published PaintRecord",
                 })?;
-            let artifact = paint::paint_engine::DocumentRecordArtifact(record).ok_or(
+            let artifact = paint::artifact::DocumentRecordArtifact(record).ok_or(
                 PaintInputError::ImagePlayback {
                     resource_id,
                     reason: "document image record has no Paint recording",
