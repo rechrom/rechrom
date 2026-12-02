@@ -79,7 +79,7 @@ fn container_relative_units_use_nearest_axis_and_small_viewport_fallback() {
     engine
         .SetContainerState(&mut owner, outer, Some(state(400.0)))
         .unwrap();
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -121,7 +121,7 @@ fn computed_ancestor_style_queries_match_and_invalidate_without_layout() {
     let outer = node(&owner, "outer");
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -149,7 +149,7 @@ fn computed_ancestor_style_queries_match_and_invalidate_without_layout() {
             ..Default::default()
         },
     );
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 1.0);
     assert!(unsafe {
         &*owner
@@ -173,7 +173,7 @@ fn container_size_snapshot_changes_recompute_matches() {
     engine
         .SetContainerState(&mut owner, outer, Some(state(400.0)))
         .unwrap();
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -186,10 +186,10 @@ fn container_size_snapshot_changes_recompute_matches() {
     assert!(engine
         .SetContainerState(&mut owner, outer, Some(state(250.0)))
         .unwrap());
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 1.0);
     engine.SetContainerState(&mut owner, outer, None).unwrap();
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 1.0);
 }
 #[test]
@@ -205,7 +205,7 @@ fn scroll_state_snapshots_and_computed_font_units_use_the_selected_owner() {
     engine
         .SetContainerState(&mut owner, outer, Some(snapshot))
         .unwrap();
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -228,7 +228,7 @@ fn scroll_state_snapshots_and_computed_font_units_use_the_selected_owner() {
     engine
         .SetContainerState(&mut owner, outer, Some(state(400.0)))
         .unwrap();
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 1.0);
     let document = owner.GetDocument();
     let computed_style = unsafe {
@@ -261,3 +261,5 @@ fn scroll_state_snapshots_and_computed_font_units_use_the_selected_owner() {
         .GetDocument()
         .is_some());
 }
+
+use style::testing::StyleEngineTesting as _;

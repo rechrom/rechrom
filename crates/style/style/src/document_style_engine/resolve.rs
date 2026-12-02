@@ -750,9 +750,9 @@ impl dom::persistent_document::DateTimeCustomStyleTextMetrics for DateTimeTextMe
 }
 
 impl DocumentStyleEngine {
-    pub(super) fn ResolveUncachedScrollbarStyle<'a, D: StyleDocument + ?Sized>(
+    pub(super) fn ResolveUncachedScrollbarStyle<'a>(
         &mut self,
-        owner: &mut D,
+        document_owner: &mut Document,
         media: &MediaValuesCachedData,
         ua: impl Into<UserAgentStyleSheetInput<'a>>,
         source_node: usize,
@@ -768,7 +768,6 @@ impl DocumentStyleEngine {
             ProductionBaseStyleInputs, ProductionResolverBatch, ProductionRuleCollectionCache,
             ProductionRuleMatchingInputs,
         };
-        let document_owner = owner.DocumentForStyleMut();
         self.EnsureAttached()?;
         if document_owner.RootHandle() != self.document {
             return Err(DocumentStyleError::WrongDocument);

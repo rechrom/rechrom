@@ -3,12 +3,11 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_char;
 use std::io;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::svg_view_spec::{ParsePreserveAspectRatio, ParseViewSpec};
-use cssom::{CSSDeclaration, CSSKeyframesRule, CSSStyleSheet};
+use cssom::{CSSDeclaration, CSSKeyframesRule};
 use dom::persistent_document::{DOMNamespace, DOMNode, PersistentDocument, SVGImageViewSpec, DOM};
 use html::xml_document_parser::ParseSVGDocumentBytes;
 use image_resource::{
@@ -37,12 +36,10 @@ fn PreferredScheme(value: u8) -> PreferredColorScheme {
 // cpp: image_decoder/svg_image_decoder.h:8-20
 pub struct SVGImageDecoder {
     registry_: LayoutRegistry,
-    host_constraints_: layout::input::ConstraintSpace,
     // SVGImage's isolated document uses the same namespace-specific UA rules
-    // as any other document (StyleResolver::ForEachUARulesForElement). Keep
-    // the embedding's typed, parser-backed sheets rather than reconstructing
-    // defaults in Layout or Paint.
-    user_agent_sheets_: Vec<Rc<CSSStyleSheet>>,
+    // as any other document (StyleResolver::ForEachUARulesForElement); its
+    // StyleEngine selects them itself (CSSDefaultStyleSheets).
+    host_constraints_: layout::input::ConstraintSpace,
 }
 
 #[derive(Clone)]
@@ -66,7 +63,6 @@ struct SVGDocumentAnimation {
     resource_id: ImageId,
     document: DOM,
     style_engine: style::StyleEngine,
-    user_agent_sheets: Vec<Rc<CSSStyleSheet>>,
     engine: layout::LayoutEngine,
     paint_engine: paint::PaintEngine,
     constraints: layout::input::ConstraintSpace,
@@ -295,17 +291,15 @@ struct AnimationSampleBatch {
 }
 
 impl SVGImageDecoder {
-    /// The embedding supplies complete host constraints and retained UA sheets,
-    /// including SVG defaults. Container geometry is applied during creation.
+    /// The embedding supplies complete host constraints. Container geometry is
+    /// applied during creation.
     pub fn new_with_constraints(
         registry: &LayoutRegistry,
         constraints: &layout::input::ConstraintSpace,
-        user_agent_sheets: &[Rc<CSSStyleSheet>],
     ) -> Self {
         Self {
             registry_: *registry,
             host_constraints_: constraints.clone(),
-            user_agent_sheets_: user_agent_sheets.to_vec(),
         }
     }
 
@@ -432,18 +426,25 @@ impl SVGImageDecoder {
         // The isolated page shares the host web theme but has an
         // EmptyChromeClient, whose WindowToViewportScalar returns its input
         // unchanged (empty_clients.h:204-206).
-        style_engine.SetMenuListNativeThemeMetrics(
-            layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics {
-                scrollbar_up_arrow_width_dip: self
-                    .host_constraints_
-                    .control_theme
-                    .scrollbar_up_arrow
-                    .map_or(0, |size| size.width),
-                window_to_viewport_scale: 1.0,
-            },
+        style_engine.Apply(
+            &mut document,
+            style::mutation::StyleMutation::ThemeChanged(
+                layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics {
+                    scrollbar_up_arrow_width_dip: self
+                        .host_constraints_
+                        .control_theme
+                        .scrollbar_up_arrow
+                        .map_or(0, |size| size.width),
+                    window_to_viewport_scale: 1.0,
+                },
+            ),
+        );
+        style_engine.Apply(
+            &mut document,
+            style::mutation::StyleMutation::MediaChanged(media.clone()),
         );
         style_engine
-            .Update(&mut document, &media, &self.user_agent_sheets_)
+            .Update(&mut document)
             .map_err(|error| io::Error::other(error.to_string()))?;
         document.UpdateSVGResources();
         // The isolated pipeline has completed parsing and all of its inline
@@ -488,7 +489,6 @@ impl SVGImageDecoder {
             resource_id,
             document,
             style_engine,
-            user_agent_sheets: self.user_agent_sheets_.clone(),
             engine: layout::LayoutEngine::new(&self.registry_),
             paint_engine: paint::PaintEngine::new(),
             constraints,
@@ -568,12 +568,15 @@ impl SVGDocumentAnimation {
             );
         }
         self.document.GetDocumentMut().UpdateSVGUseInstances();
+        self.style_engine.Apply(
+            &mut self.document,
+            style::mutation::StyleMutation::MediaChanged(ImageMediaData(
+                &self.container,
+                self.constraints.prefers_reduced_motion,
+            )),
+        );
         self.style_engine
-            .Update(
-                &mut self.document,
-                &ImageMediaData(&self.container, self.constraints.prefers_reduced_motion),
-                &self.user_agent_sheets,
-            )
+            .Update(&mut self.document)
             .map_err(|error| io::Error::other(error.to_string()))?;
         self.document.UpdateSVGResources();
         self.document

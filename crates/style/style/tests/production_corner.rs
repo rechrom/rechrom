@@ -36,7 +36,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
 fn update(owner: &mut dom::DOM) {
     let mut engine = StyleEngine::new(owner);
     engine
-        .Update(owner, &MediaValuesCachedData::default(), &[])
+        .UpdateWith(owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -218,3 +218,5 @@ fn corner_and_border_shape_reject_invalid_syntax_and_keep_runtime_gaps_explicit(
         );
     }
 }
+
+use style::testing::StyleEngineTesting as _;

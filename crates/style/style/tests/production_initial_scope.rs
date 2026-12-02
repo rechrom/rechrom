@@ -59,7 +59,7 @@ fn initial_letter_computed_style_drop_raise_omitted_integer_and_math() {
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#a{initial-letter:3.9}#b{initial-letter:drop 3.9}#c{initial-letter:3.9 raise}#d{initial-letter:2.5 7}#e{initial-letter:calc(2 + .5) calc(1.6)}#f{initial-letter:1e30 drop}"));
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -91,7 +91,7 @@ fn marker_modes_are_stable_and_scope_owns_computed_style_scoped_names() {
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#p{scroll-marker-group:before;trigger-scope:--MiXeD,--\\41,--MiXeD}#c{scroll-marker-group:inherit;trigger-scope:inherit}#t{scroll-marker-group:after tabs}#l{scroll-marker-group:before links}#a{trigger-scope:all}"));
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -130,7 +130,7 @@ fn css_wide_resets_and_explicit_inheritance_reach_computed_style_fields() {
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#p{initial-letter:4 drop;scroll-marker-group:after tabs;trigger-scope:--a}#c{initial-letter:inherit;scroll-marker-group:inherit;trigger-scope:inherit}#i{initial-letter:2;initial-letter:initial;scroll-marker-group:before;scroll-marker-group:initial;trigger-scope:all;trigger-scope:initial}#u{initial-letter:unset;scroll-marker-group:unset;trigger-scope:unset}#n{initial-letter:normal;scroll-marker-group:none;trigger-scope:none}"));
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -238,3 +238,5 @@ fn invalid_grammar_and_typed_computed_style_boundaries_are_explicit() {
     let suffix = parse(P::kInitialLetter, "2.5 raise");
     assert!(prefixed[0].ValueRef() == suffix[0].ValueRef());
 }
+
+use style::testing::StyleEngineTesting as _;

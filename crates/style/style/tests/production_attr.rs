@@ -31,7 +31,7 @@ fn dom_attr_custom_inheritance_and_mutation_reach_computed_style_computed_style(
     let parent = node(&owner, "parent");
     let child = node(&owner, "child");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -57,7 +57,7 @@ fn dom_attr_custom_inheritance_and_mutation_reach_computed_style_computed_style(
             ..Default::default()
         },
     );
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -76,7 +76,7 @@ fn invalid_attr_uses_typed_fallback_and_computed_style_unset() {
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#target{width:attr(data-size px,19px);height:attr(absent px);opacity:attr(data-ratio number);padding-top:attr(absent px,)}"));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -90,3 +90,5 @@ fn invalid_attr_uses_typed_fallback_and_computed_style_unset() {
     assert_eq!(computed_style.PaddingTop().Pixels(), 0.0);
     assert!(computed_style.HasAttrFunction());
 }
+
+use style::testing::StyleEngineTesting as _;

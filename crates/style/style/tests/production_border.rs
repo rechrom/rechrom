@@ -31,7 +31,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
 fn update(owner: &mut dom::DOM) {
     let mut engine = StyleEngine::new(owner);
     engine
-        .Update(owner, &MediaValuesCachedData::default(), &[])
+        .UpdateWith(owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -264,3 +264,5 @@ fn logical_border_wide_keywords_and_writing_direction_inherit_computed_style_sta
         (0, 0)
     );
 }
+
+use style::testing::StyleEngineTesting as _;

@@ -356,7 +356,7 @@ fn style_engine_cascade_variables_css_wide_and_computed_style_length_conversion(
         "@layer early,late;@layer early{#layer{rule-inset:8px}}@layer late{#layer{rule-inset:10px;rule-inset:revert-layer}}"));
     let mut engine = StyleEngine::new(&owner);
     engine
-        .Update(&mut owner, &MediaValuesCachedData::default(), &[])
+        .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -429,3 +429,5 @@ fn style_engine_cascade_variables_css_wide_and_computed_style_length_conversion(
         .is_err());
     }
 }
+
+use style::testing::StyleEngineTesting as _;

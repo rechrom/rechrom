@@ -20,7 +20,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
 }
 fn update(owner: &mut dom::DOM) {
     let mut e = StyleEngine::new(owner);
-    e.Update(owner, &MediaValuesCachedData::default(), &[])
+    e.UpdateWith(owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert!(e.Diagnostics().is_empty(), "{:?}", e.Diagnostics());
 }
@@ -267,3 +267,5 @@ fn reflection_source_invalid_none_converter_branch_url_binding_and_zoom_boundary
     )
     .is_err());
 }
+
+use style::testing::StyleEngineTesting as _;

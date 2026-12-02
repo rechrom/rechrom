@@ -5,7 +5,8 @@ use crate::{
     production_style_sheet::ProductionMediaQueryEvaluator,
 };
 impl DocumentStyleEngine {
-    pub fn HTMLSourceMediaQueryMatches(
+    #[allow(dead_code)]
+    pub(crate) fn HTMLSourceMediaQueryMatches(
         &self,
         queries: &style_parser::production_media_query::HTMLSourceMediaQuerySet,
         media: &MediaValuesCachedData,

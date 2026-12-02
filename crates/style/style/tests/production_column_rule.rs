@@ -24,7 +24,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
 }
 fn update(owner: &mut dom::DOM) {
     let mut e = StyleEngine::new(owner);
-    e.Update(owner, &MediaValuesCachedData::default(), &[])
+    e.UpdateWith(owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert!(e.Diagnostics().is_empty(), "{:?}", e.Diagnostics());
 }
@@ -258,3 +258,5 @@ fn column_rule_invalid_partial_and_computed_style_zoom_color_boundaries() {
             == StyleColor::from_color(Color::FromRGB(255, 0, 0))
     );
 }
+
+use style::testing::StyleEngineTesting as _;

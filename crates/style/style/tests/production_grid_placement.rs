@@ -80,7 +80,7 @@ fn omitted_grid_names_reach_canonical_computed_style_positions_after_substitutio
         html::html_parser::ParseHTML("<div id=g style='--area:zone;grid-area:var(--area)'></div>");
     let mut engine = StyleEngine::new(&owner);
     engine
-        .Update(&mut owner, &MediaValuesCachedData::default(), &[])
+        .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -112,3 +112,5 @@ fn omitted_grid_names_reach_canonical_computed_style_positions_after_substitutio
         assert_eq!(position.NamedGridLine().Utf8(), "zone");
     }
 }
+
+use style::testing::StyleEngineTesting as _;

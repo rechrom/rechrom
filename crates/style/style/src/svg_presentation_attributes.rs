@@ -368,7 +368,7 @@ mod tests {
             ..Default::default()
         };
         let mut engine = crate::StyleEngine::new(&owner);
-        engine.Update(&mut owner, &media, &[]).unwrap();
+        engine.UpdateWith(&mut owner, &media, &[]).unwrap();
         assert!(
             engine.Diagnostics().is_empty(),
             "{:?}",

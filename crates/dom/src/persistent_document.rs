@@ -11613,26 +11613,6 @@ pub struct DOM {
     document: PersistentDocument,
 }
 
-/// The live document used by style resolution.
-///
-/// This is the whole boundary: Style receives the canonical document arena by
-/// reference, without receiving the surrounding DOM owner or a copied view.
-pub trait StyleDocument {
-    fn DocumentForStyleMut(&mut self) -> &mut PersistentDocument;
-}
-
-impl StyleDocument for PersistentDocument {
-    fn DocumentForStyleMut(&mut self) -> &mut PersistentDocument {
-        self
-    }
-}
-
-impl StyleDocument for DOM {
-    fn DocumentForStyleMut(&mut self) -> &mut PersistentDocument {
-        &mut self.document
-    }
-}
-
 impl Default for DOM {
     fn default() -> Self {
         Self::new()

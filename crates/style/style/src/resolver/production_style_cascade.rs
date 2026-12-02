@@ -4733,7 +4733,7 @@ mod tests {
             crate::ParseCSSDeclarationList("width:80px;height:80px;opacity:.8"),
         );
         let mut engine = crate::StyleEngine::new(&owner);
-        engine.Update(&mut owner, &media, &[]).unwrap();
+        engine.UpdateWith(&mut owner, &media, &[]).unwrap();
         let style = unsafe {
             &*owner
                 .GetDocument()
@@ -4987,7 +4987,7 @@ mod tests {
         assert_eq!(rule_set.AllRuleData().len(), 1);
         owner.GetDocumentMut().AppendStyleSheet(sheet);
         let mut engine = crate::StyleEngine::new(&owner);
-        engine.Update(&mut owner, &media, &[]).unwrap();
+        engine.UpdateWith(&mut owner, &media, &[]).unwrap();
         let target = (0..owner.GetDocument().NodeCount())
             .find(|&index| {
                 owner
@@ -5081,7 +5081,7 @@ mod tests {
              #target { width: --size(29px); }",
         ));
         let mut engine = crate::StyleEngine::new(&owner);
-        engine.Update(&mut owner, &media, &[]).unwrap();
+        engine.UpdateWith(&mut owner, &media, &[]).unwrap();
         let target = (0..owner.GetDocument().NodeCount())
             .find(|&index| {
                 owner
@@ -5169,7 +5169,7 @@ mod tests {
              #target { @apply --box(37px); }",
         ));
         let mut engine = crate::StyleEngine::new(&owner);
-        engine.Update(&mut owner, &media, &[]).unwrap();
+        engine.UpdateWith(&mut owner, &media, &[]).unwrap();
         let target = (0..owner.GetDocument().NodeCount())
             .find(|&index| {
                 owner
@@ -5276,7 +5276,7 @@ mod tests {
             .GetDocumentMut()
             .AppendStyleSheet(crate::ParseCSS(source));
         let mut engine = crate::StyleEngine::new(&owner);
-        engine.Update(&mut owner, &media, &[]).unwrap();
+        engine.UpdateWith(&mut owner, &media, &[]).unwrap();
         let target = (0..owner.GetDocument().NodeCount())
             .find(|&index| {
                 owner

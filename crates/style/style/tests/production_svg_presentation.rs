@@ -61,7 +61,7 @@ fn svg_presentation_production_cascade_reaches_computed_style_fields_and_css_wid
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#p{baseline-shift:super;stroke-linecap:square;stroke-linejoin:bevel;stroke-miterlimit:calc(2 + 3);marker:none;d:none} #c{baseline-shift:inherit;marker:inherit;d:inherit} #r{baseline-shift:initial;stroke-linecap:initial;stroke-linejoin:initial;stroke-miterlimit:initial;marker:initial;d:initial} #b{baseline-shift:baseline;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:0} #s{baseline-shift:calc(2px + 3%);stroke-linecap:unset;stroke-linejoin:unset;stroke-miterlimit:unset;marker:unset;d:unset} #bad{stroke-linecap:round;stroke-linecap:bevel;stroke-linejoin:miter;stroke-linejoin:square;stroke-miterlimit:7;stroke-miterlimit:-1;baseline-shift:-4;baseline-shift:none}"));
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -123,7 +123,7 @@ fn text_stroke_shorthand_resets_omitted_slots_and_uses_computed_style_font_lengt
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#p{font-size:16px;-webkit-text-stroke:blue medium} #c{-webkit-text-stroke:inherit} #red{-webkit-text-stroke:red} #w{-webkit-text-stroke:calc(1px + 1px)} #r{-webkit-text-stroke:initial} #bad{-webkit-text-stroke:4px red;-webkit-text-stroke:1px 2px;-webkit-text-stroke:blue blue}"));
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -256,3 +256,5 @@ fn svg_presentation_invalid_values_are_rejected() {
         );
     }
 }
+
+use style::testing::StyleEngineTesting as _;

@@ -195,10 +195,10 @@ impl CSSParserImplInlineElementBackend for Backend {
     }
 }
 impl DocumentStyleEngine {
-    pub fn CSSOMSource(&self) -> Rc<DocumentCSSOMSource> {
+    pub(crate) fn CSSOMSource(&self) -> Rc<DocumentCSSOMSource> {
         self.cssom_document.clone()
     }
-    pub fn CSSOMContextForElement(
+    pub(crate) fn CSSOMContextForElement(
         &self,
         document: &dom::Document,
         element: usize,
@@ -382,7 +382,7 @@ impl DocumentStyleEngine {
     /// StyleElement::CreateSheet / CSSParserContext(document): keep original
     /// UTF-16 and the Document's retained parser/execution/counter owner.
     /// In particular IsForMarkupSanitization prohibits @import in the parser.
-    pub fn ParseStyleElementSheet(
+    pub(crate) fn ParseStyleElementSheet(
         &self,
         document: &dom::Document,
         element: usize,

@@ -5,7 +5,7 @@ impl DocumentStyleEngine {
     /// this owner and reuses its retained RuleSets, compiled selectors, scope
     /// bindings and container inputs. There is no Browser selector pass or CSS
     /// text projection, and no document/layout tree is materialized.
-    pub fn SerializationStyleQuery<'d>(
+    pub(crate) fn SerializationStyleQuery<'d>(
         &mut self,
         document: &'d Document,
         index: usize,
@@ -82,7 +82,7 @@ impl DocumentStyleEngine {
     /// Source StyleResolver::ComputeValue. Uses the live computed/custom values
     /// and the original viewport/font/container/registration owners; the one
     /// temporary style is never published onto the element.
-    pub fn ResolveSerializationValue(
+    pub(crate) fn ResolveSerializationValue(
         &self,
         document: &Document,
         index: usize,
@@ -192,7 +192,7 @@ impl DocumentStyleEngine {
 impl DocumentStyleEngine {
     /// Element's original inline declaration handle, including a CSSOM write's
     /// retained compiled backing. No CSSOM string projection is involved.
-    pub fn InlineSerializationStyle(
+    pub(crate) fn InlineSerializationStyle(
         &self,
         document: &Document,
         index: usize,

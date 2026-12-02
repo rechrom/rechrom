@@ -32,7 +32,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
 fn update(owner: &mut dom::DOM) {
     let mut engine = StyleEngine::new(owner);
     engine
-        .Update(owner, &MediaValuesCachedData::default(), &[])
+        .UpdateWith(owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -297,3 +297,5 @@ fn invalid_values_and_resource_scope_boundaries_remain_typed() {
     );
     assert!(b.ListStyleImage().Get().is_null());
 }
+
+use style::testing::StyleEngineTesting as _;

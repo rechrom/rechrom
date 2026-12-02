@@ -35,7 +35,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
 fn update(owner: &mut dom::DOM) {
     let mut engine = StyleEngine::new(owner);
     engine
-        .Update(owner, &MediaValuesCachedData::default(), &[])
+        .UpdateWith(owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -448,3 +448,5 @@ fn oblique_angles_are_typed_and_invalid_ranges_are_rejected() {
         font_engine::fonts::font_description::StyleSyntax::kImplicitAngle
     );
 }
+
+use style::testing::StyleEngineTesting as _;

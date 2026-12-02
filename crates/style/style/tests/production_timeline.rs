@@ -50,7 +50,7 @@ fn timeline_shorthands_align_defaults_and_reset_computed_style_lists() {
     let mut owner = html::html_parser::ParseHTML("<div id=p></div><i id=r></i>");
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#p{scroll-timeline:--A x,none,--C inline;view-timeline:--V 10% 20px inline,none y,--W auto -2em}#r{scroll-timeline:--Old y,--Other x;scroll-timeline:--New;view-timeline:--Old 1px 2px x;view-timeline:--New}"));
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -93,7 +93,7 @@ fn independent_lists_css_wide_and_scope_use_real_computed_style_fields() {
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#p{scroll-timeline-name:--First,none,--Last;scroll-timeline-axis:y;view-timeline-name:--One,--Two;view-timeline-axis:x,inline,y;view-timeline-inset:auto,calc(10% + 2px) -5%,3px;timeline-scope:--First,--One}#c{scroll-timeline:inherit;view-timeline:inherit;timeline-scope:inherit}#r{scroll-timeline:initial;view-timeline:initial;timeline-scope:initial}#u{scroll-timeline:unset;view-timeline:unset;timeline-scope:unset}#bad{scroll-timeline:--Saved y;scroll-timeline:x --Bad;view-timeline:--Saved 4px;view-timeline:--Bad inline x;timeline-scope:--Saved;timeline-scope:all}"));
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -248,3 +248,5 @@ fn timeline_inset_preserves_zoom_math_and_inheritance_boundary() {
     .unwrap();
     assert_eq!(child.ViewTimelineInset(), parent.ViewTimelineInset());
 }
+
+use style::testing::StyleEngineTesting as _;

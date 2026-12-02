@@ -52,7 +52,7 @@ use dom::{
         ResolvedNodeStyle, ResolvedStyleResources,
     },
     style_state::{StyleChange, StyleUpdateImpact, StyleUpdateStats},
-    Document, StyleDocument, UserInteractionState, DOM,
+    Document, UserInteractionState, DOM,
 };
 use foundation::{
     AtomicString, CSSPropertyID, DisplayAdjustmentContext, EDisplay, EOverflow, EOverflowWrap,
@@ -386,6 +386,12 @@ pub struct DocumentStyleEngine {
     menu_list_theme: layout_style::style::menu_list_inner_style::MenuListPopupTheme,
     menu_list_native_theme_metrics:
         Option<layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics>,
+    /// The media environment last applied through
+    /// `StyleMutation::MediaChanged` (StyleEngine's MediaValues owner); each
+    /// Update compares it against the RuleSets' media results.
+    media_values: Rc<MediaValuesCachedData>,
+    /// CSSDefaultStyleSheets, created on first Update.
+    user_agent_style_sheets: Option<Rc<crate::user_agent_style_sheets::UserAgentStyleSheets>>,
 }
 
 /// Read-only capacities of the production custom-property owner. Map bucket
@@ -420,6 +426,7 @@ mod snapped_query;
 use commit::*;
 use invalidation::*;
 use queries::*;
+pub use queries::StyleQuery;
 use recalc::*;
 use resolve::*;
 use sheets::*;

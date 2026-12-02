@@ -1,62 +1,144 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! Blink StyleEngine public API: construction, detach, Set* inputs, the
-//! Update/EnsureComputedStyle lifecycle entries and read-only diagnostics.
+//! Blink StyleEngine doors: construction, `Apply(StyleMutation)` for every
+//! outside input, the `Update` / `UpdateForElement` lifecycle entries and the
+//! borrowed `Query` read view. The Set* inputs behind `Apply` stay crate-private.
 #![allow(non_snake_case)]
 use super::*;
+use crate::mutation::StyleMutation;
+use foundation::LifecycleInvalidation;
 
 impl DocumentStyleEngine {
-    pub fn CustomPropertyMemoryDiagnostics(&self) -> CustomPropertyMemoryDiagnostics {
-        let mut stats = CustomPropertyMemoryDiagnostics {
-            node_entries: self.custom_properties.len(),
-            ..Default::default()
+    /// The single input door. Each variant calls the owner method Blink's
+    /// Document/Page call on StyleEngine (see `StyleMutation`); the engine
+    /// keeps the new value and reports only the lifecycle phases it dirtied.
+    pub fn Apply(
+        &mut self,
+        document: &mut DOM,
+        mutation: StyleMutation<'_>,
+    ) -> LifecycleInvalidation {
+        let style_if = |changed: bool| {
+            if changed {
+                LifecycleInvalidation::STYLE
+            } else {
+                LifecycleInvalidation::NONE
+            }
         };
-        let (mut records, mut maps, mut registered, mut data) = (
-            HashSet::new(),
-            HashSet::new(),
-            HashSet::new(),
-            HashSet::new(),
-        );
-        for custom in self.custom_properties.values() {
-            if !records.insert(Rc::as_ptr(custom)) {
-                continue;
-            }
-            stats.custom_records += 1;
-            if maps.insert(custom.values.root_id()) {
-                stats.value_maps += 1;
-                stats.value_entries += custom.values.len();
-                stats.value_key_capacity += custom
-                    .values
-                    .keys()
-                    .map(std::string::String::capacity)
-                    .sum::<usize>();
-                stats.value_bucket_payload_capacity_estimate += custom.values.storage_nodes()
-                    * std::mem::size_of::<(std::string::String, ComputedVariableValue)>();
-                for value in custom.values.values() {
-                    if let ComputedVariableValue::Data(value) = value {
-                        if data.insert(Rc::as_ptr(value)) {
-                            stats.variable_data_owners += 1;
-                            stats.token_inline_capacity += value.tokens.capacity()
-                                * std::mem::size_of::<crate::production_css_value::VariableToken>();
-                        }
-                    }
+        match mutation {
+            // cpp: style_engine.cc StyleEngine::MediaQueryAffectingValueChanged
+            // marks the active sheets dirty; the next UpdateActiveStyle compares
+            // the RuleSets' media results (UpdateForStyleRequest) and Document::
+            // MediaQueryAffectingValueChanged re-evaluates <picture>/srcset
+            // sources, hence the resource qualifiers.
+            StyleMutation::MediaChanged(media) => {
+                if *self.media_values == media {
+                    return LifecycleInvalidation::NONE;
                 }
+                self.media_values = Rc::new(media);
+                LifecycleInvalidation::STYLE_AND_RESOURCES
             }
-            if registered.insert(custom.registered_values.root_id()) {
-                stats.registered_maps += 1;
-                stats.registered_entries += custom.registered_values.len();
-                stats.registered_key_capacity += custom
-                    .registered_values
-                    .keys()
-                    .map(std::string::String::capacity)
-                    .sum::<usize>();
+            // The metrics owner is live: the font owner reports metric changes
+            // through its own invalidation, as CSSFontSelector::FontsNeedUpdate
+            // does. Installing the owner dirties nothing.
+            StyleMutation::FontMetricsChanged(resolver) => {
+                self.SetFontMetricsResolver(resolver);
+                LifecycleInvalidation::NONE
+            }
+            // cpp: style_engine.cc StyleEngine::PlatformColorsChanged ->
+            // MarkAllElementsForStyleRecalc: a theme change restyles everything.
+            StyleMutation::ThemeChanged(metrics) => {
+                let changed = self.menu_list_native_theme_metrics != Some(metrics);
+                let had_metrics = self.menu_list_native_theme_metrics.is_some();
+                self.SetMenuListNativeThemeMetrics(metrics);
+                if changed && had_metrics {
+                    document.GetDocumentMut().InvalidateAllStyles();
+                }
+                style_if(changed && had_metrics)
+            }
+            StyleMutation::InteractionStateChanged(state) => style_if(
+                self.SetUserInteractionState(document, state)
+                    .expect("Page StyleEngine belongs to its retained Document"),
+            ),
+            StyleMutation::PageFocusChanged {
+                focused_and_active,
+                page_active,
+            } => style_if(
+                self.SetPageFocusState(document, focused_and_active, page_active)
+                    .unwrap_or_else(|error| panic!("{error}")),
+            ),
+            StyleMutation::ContainerSizesChanged(sizes) => {
+                let sizes = sizes
+                    .iter()
+                    .filter_map(|&(element, width, height)| {
+                        element
+                            .Index(document.GetDocument())
+                            .map(|node| (node, width, height))
+                    })
+                    .collect::<Vec<_>>();
+                style_if(
+                    self.SetContainerSizes(document, sizes)
+                        .unwrap_or_else(|error| panic!("container size publication failed: {error}")),
+                )
+            }
+            StyleMutation::Detach => {
+                self.DidDetach();
+                LifecycleInvalidation::NONE
             }
         }
-        stats
+    }
+
+    /// The style half of Blink's Document::UpdateStyleAndLayoutTree
+    /// (document.cc) -> StyleEngine::UpdateActiveStyle / RecalcStyle
+    /// (style_engine.cc). Reads the media values, metrics and theme stored by
+    /// `Apply` and selects its own CSSDefaultStyleSheets for the Document.
+    /// `Err(DocumentStyleError::FontPending)` asks the caller to complete the
+    /// announced font loads and run Update again.
+    pub fn Update(
+        &mut self,
+        document: &mut DOM,
+    ) -> Result<crate::StyleUpdateResult, DocumentStyleError> {
+        let media = self.media_values.clone();
+        let user_agent = self.UserAgentStyleSheets();
+        let sheets = user_agent.ForDocument(document.GetDocument());
+        self.UpdateForStyleRequest(document.GetDocumentMut(), &media, sheets.into(), None, None)
+    }
+
+    /// cpp: element.cc Element::EnsureComputedStyle /
+    /// Document::UpdateStyleAndLayoutTreeForElement: after the normal
+    /// lifecycle, resolve only the missing flat-tree ancestor chain of a
+    /// script-query target.
+    pub fn UpdateForElement(
+        &mut self,
+        document: &mut DOM,
+        element: dom::Element,
+    ) -> Result<(), DocumentStyleError> {
+        let Some(node) = element.Index(document.GetDocument()) else {
+            return Ok(());
+        };
+        let media = self.media_values.clone();
+        let user_agent = self.UserAgentStyleSheets();
+        let sheets = user_agent.ForDocument(document.GetDocument());
+        self.EnsureComputedStyle(document, &media, sheets, node)
+    }
+
+    /// The read door: a borrowed view over this live owner.
+    pub fn Query(&self) -> crate::queries::StyleQuery<'_> {
+        StyleQuery { engine: self }
+    }
+
+    /// cpp: css_default_style_sheets.cc CSSDefaultStyleSheets::Instance():
+    /// the default sheets are created on first use and shared afterwards.
+    fn UserAgentStyleSheets(&mut self) -> Rc<crate::user_agent_style_sheets::UserAgentStyleSheets> {
+        self.user_agent_style_sheets
+            .get_or_insert_with(|| {
+                Rc::new(crate::user_agent_style_sheets::UserAgentStyleSheets::new())
+            })
+            .clone()
     }
 
     // StyleEngine.cc:591-597. The client preserves weak membership of the
     // original TextTrack and borrows its current compiled CSSStyleSheet owners.
-    pub fn AddTextTrackOwner(
+    #[allow(dead_code)]
+    pub(crate) fn AddTextTrackOwner(
         &mut self,
         id: usize,
         owner: Rc<dyn crate::vtt_style::TextTrackStyleOwner>,
@@ -64,7 +146,8 @@ impl DocumentStyleEngine {
         self.text_track_owners.insert(id, owner);
     }
 
-    pub fn RemoveTextTrackOwner(&mut self, id: usize) {
+    #[allow(dead_code)]
+    pub(crate) fn RemoveTextTrackOwner(&mut self, id: usize) {
         self.text_track_owners.remove(&id);
     }
 
@@ -136,6 +219,8 @@ impl DocumentStyleEngine {
             font_metrics: None,
             menu_list_theme: Default::default(),
             menu_list_native_theme_metrics: None,
+            media_values: Rc::new(MediaValuesCachedData::default()),
+            user_agent_style_sheets: None,
         }
     }
 
@@ -143,7 +228,7 @@ impl DocumentStyleEngine {
     /// Release this Document's retained resolver state in place. DOM's CSSOM
     /// sheets and script property registrations still belong to the detached
     /// Document; this operation never mutates those original owners.
-    pub fn DidDetach(&mut self) {
+    pub(crate) fn DidDetach(&mut self) {
         if self.detached {
             return;
         }
@@ -205,7 +290,8 @@ impl DocumentStyleEngine {
         self.detached = true;
     }
 
-    pub fn BeginDetachLayoutTreeScope(&self) -> crate::StyleDetachScope {
+    #[allow(dead_code)]
+    pub(crate) fn BeginDetachLayoutTreeScope(&self) -> crate::StyleDetachScope {
         assert!(
             !self.detached,
             "active detach scope belongs to attached StyleEngine"
@@ -213,12 +299,12 @@ impl DocumentStyleEngine {
         self.detach_scope.Begin()
     }
 
-    pub fn DetachedFromParent(&self, parent: foundation::layout_detach::LayoutDetachedParent) {
+    #[allow(dead_code)]
+    pub(crate) fn DetachedFromParent(
+        &self,
+        parent: foundation::layout_detach::LayoutDetachedParent,
+    ) {
         self.detach_scope.DetachedFromParent(parent);
-    }
-
-    pub fn IsDetached(&self) -> bool {
-        self.detached
     }
 
     pub(crate) fn EnsureAttached(&self) -> Result<(), DocumentStyleError> {
@@ -229,14 +315,14 @@ impl DocumentStyleEngine {
         }
     }
 
-    pub fn SetFontMetricsResolver(
+    pub(crate) fn SetFontMetricsResolver(
         &mut self,
         resolver: Rc<dyn production_style_builder::FontMetricsResolver>,
     ) {
         self.font_metrics = Some(resolver);
     }
 
-    pub fn SetMenuListNativeThemeMetrics(
+    pub(crate) fn SetMenuListNativeThemeMetrics(
         &mut self,
         metrics: layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics,
     ) {
@@ -245,7 +331,7 @@ impl DocumentStyleEngine {
 
     /// Layout/scroll/anchor owners publish the complete state after their update.
     /// Descendant query matches must be revisited even when CSS/DOM are unchanged.
-    pub fn SetContainerState(
+    pub(crate) fn SetContainerState(
         &mut self,
         owner: &mut DOM,
         node: usize,
@@ -270,7 +356,7 @@ impl DocumentStyleEngine {
     /// Replace the completed layout's size observations. Scroll/anchor state
     /// stays owned by its separate publisher; unavailable observations remain
     /// unavailable rather than becoming a negative query result.
-    pub fn SetContainerSizes(
+    pub(crate) fn SetContainerSizes(
         &mut self,
         owner: &mut DOM,
         sizes: impl IntoIterator<Item = (usize, f64, f64)>,
@@ -326,7 +412,8 @@ impl DocumentStyleEngine {
     }
 
     /// The document registration owner supplies actual syntax-computed reads.
-    pub fn SetRegisteredContainerProperties(
+    #[allow(dead_code)]
+    pub(crate) fn SetRegisteredContainerProperties(
         &mut self,
         owner: &mut DOM,
         resolver: Option<Rc<dyn RegisteredContainerPropertyResolver>>,
@@ -342,7 +429,7 @@ impl DocumentStyleEngine {
 
     /// The real page/style-engine owner supplies page color-scheme and
     /// force-dark settings; media owns the preferred scheme.
-    pub fn SetColorSchemeSettings(
+    pub(crate) fn SetColorSchemeSettings(
         &mut self,
         owner: &mut DOM,
         settings: production_style_builder::ColorSchemeSettings,
@@ -358,30 +445,9 @@ impl DocumentStyleEngine {
         Ok(())
     }
 
-    /// Source style_engine.cc:4659-4671. The Page supplies its live preferred
-    /// setting; the canonical LayoutObject style is borrowed without projection.
-    pub fn ResolveColorSchemeForEmbedding(
-        &self,
-        style: Option<&ComputedStyle>,
-        preferred: crate::PreferredColorScheme,
-    ) -> crate::PreferredColorScheme {
-        if style.is_none_or(|style| style.ColorSchemeFlagsIsNormal()) {
-            return preferred;
-        }
-        if style.expect("embedding style").DarkColorScheme() {
-            crate::PreferredColorScheme::kDark
-        } else {
-            crate::PreferredColorScheme::kLight
-        }
-    }
-
-    pub fn PropertyRegistry(&self) -> &crate::property_registry::PropertyRegistry {
-        &self.property_registry
-    }
-
     /// A typed host API for CSS.registerProperty. The script binding remains
     /// separate; no stylesheet declaration is promoted to a script slot.
-    pub fn RegisterProperty(
+    pub(crate) fn RegisterProperty(
         &mut self,
         owner: &mut DOM,
         name: foundation::AtomicString,
@@ -398,14 +464,15 @@ impl DocumentStyleEngine {
         Ok(())
     }
 
-    pub fn Diagnostics(&self) -> &[DocumentStyleError] {
+    #[cfg(test)]
+    pub(crate) fn Diagnostics(&self) -> &[DocumentStyleError] {
         &self.diagnostics
     }
 
     /// Publish the immutable interaction snapshot used by selector matching.
     /// Interaction owns transitions; the document retains matching dependency
     /// flags and schedules the corresponding local and relational invalidation.
-    pub fn SetUserInteractionState(
+    pub(crate) fn SetUserInteractionState(
         &mut self,
         owner: &mut DOM,
         state: UserInteractionState,
@@ -475,7 +542,7 @@ impl DocumentStyleEngine {
 
     /// Original FrameSelection/FocusController state crosses as two booleans;
     /// SelectorChecker reads these values from its retained environment owner.
-    pub fn SetPageFocusState(
+    pub(crate) fn SetPageFocusState(
         &mut self,
         owner: &DOM,
         frame_focused_and_active: bool,
@@ -507,47 +574,13 @@ impl DocumentStyleEngine {
         Ok(changed)
     }
 
-    /// Source Element flags read by touch_adjustment.cc:112-114. The same
-    /// compiled selector owner records these flags during element matching.
-    pub fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, document: &Document, id: u64) -> bool {
-        use crate::selector_checker::ElementInvalidationFlag as F;
-        let Some(index) = document.FindNodeById(id) else {
-            return false;
-        };
-        let selectors = self.selectors.borrow();
-        selectors.ElementHasInvalidationFlag(index, F::ChildrenOrSiblingsAffectedByActive)
-            || selectors.ElementHasInvalidationFlag(index, F::ChildrenOrSiblingsAffectedByHover)
-    }
-
-    // Source: StyleEngine::UsesWindowInactiveSelector, style_engine.cc/h.
-    // The active production RuleSets retain this metadata; no CSSOM projection
-    // is reparsed at focus/activation time.
-    pub fn UsesWindowInactiveSelector(&self) -> bool {
-        self.translated_rule_sets
-            .values()
-            .any(|rules| rules.Features().uses_window_inactive_selector)
-    }
-
-    pub fn HasContainerQueries(&self) -> bool {
-        self.active_sheets.iter().any(|(sheet, _)| {
-            sheet
-                .rules
-                .iter()
-                .any(|rule| !rule.container_conditions.is_empty())
-        })
-    }
-
-    pub fn TakeDiagnostics(&mut self) -> Vec<DocumentStyleError> {
-        std::mem::take(&mut self.diagnostics)
-    }
-
     #[cfg(test)]
-    pub fn TypedSheetOwnershipStats(&self) -> (usize, usize) {
+    pub(crate) fn TypedSheetOwnershipStats(&self) -> (usize, usize) {
         (self.typed_sheets.len(), self.typed_sheet_source_parses)
     }
 
     #[cfg(test)]
-    pub fn TranslatedRuleShadowStats(&self) -> TranslatedRuleShadowStats {
+    pub(crate) fn TranslatedRuleShadowStats(&self) -> TranslatedRuleShadowStats {
         self.translated_rule_shadow_stats
     }
 
@@ -558,78 +591,84 @@ impl DocumentStyleEngine {
     /// RuleSets and StyleResolver with the supplied live source-style owner.
     /// This never reads or populates Element's generated-pseudo style cache.
     /// The caller routes the returned owner to that same scrollbar part.
-    pub fn ResolveScrollbarPartStyle<'a, D: StyleDocument + ?Sized>(
+    /// No production caller yet: LayoutScrollbar / CustomScrollbar style
+    /// resolution reaches it once custom scrollbars are connected.
+    #[allow(dead_code)]
+    pub(crate) fn ResolveScrollbarPartStyle(
         &mut self,
-        owner: &mut D,
-        media: &MediaValuesCachedData,
-        ua: impl Into<UserAgentStyleSheetInput<'a>>,
+        owner: &mut DOM,
         source_node: usize,
         source_style: Persistent<ComputedStyle>,
         part: crate::scrollbar_style::ScrollbarStylePart,
         scrollbar: crate::scrollbar_style::ScrollbarStyleState,
-        environment_variables: Option<&dyn EnvironmentVariableResolver>,
     ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
         let Some(pseudo_id) = part.PseudoId() else {
             return Ok(None);
         };
+        let media = self.media_values.clone();
+        let user_agent = self.UserAgentStyleSheets();
+        let sheets = user_agent.ForDocument(owner.GetDocument());
         self.ResolveUncachedScrollbarStyle(
-            owner,
-            media,
-            ua,
+            owner.GetDocumentMut(),
+            &media,
+            sheets,
             source_node,
             source_style,
             pseudo_id,
             part,
             Some(scrollbar),
             scrollbar.page_active,
-            environment_variables,
+            None,
         )
     }
 
     /// Source: PaintLayerScrollableArea::UpdateScrollCornerStyle. Corners have
     /// no Scrollbar owner; only :window-inactive consumes the page activity.
-    pub fn ResolveScrollbarCornerStyle<'a, D: StyleDocument + ?Sized>(
+    #[allow(dead_code)]
+    pub(crate) fn ResolveScrollbarCornerStyle(
         &mut self,
-        owner: &mut D,
-        media: &MediaValuesCachedData,
-        ua: impl Into<UserAgentStyleSheetInput<'a>>,
+        owner: &mut DOM,
         source_node: usize,
         source_style: Persistent<ComputedStyle>,
         page_active: bool,
-        environment_variables: Option<&dyn EnvironmentVariableResolver>,
     ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
+        let media = self.media_values.clone();
+        let user_agent = self.UserAgentStyleSheets();
+        let sheets = user_agent.ForDocument(owner.GetDocument());
         self.ResolveUncachedScrollbarStyle(
-            owner,
-            media,
-            ua,
+            owner.GetDocumentMut(),
+            &media,
+            sheets,
             source_node,
             source_style,
             PseudoId::kPseudoIdScrollbarCorner,
             crate::scrollbar_style::ScrollbarStylePart::kNoPart,
             None,
             page_active,
-            environment_variables,
+            None,
         )
     }
 
-    pub fn Update<'a, D: StyleDocument + ?Sized>(
+    /// Update with explicit media values and UA sheets (crate tests and the
+    /// hidden `testing` door; production goes through `Update`).
+    pub(crate) fn UpdateWith<'a>(
         &mut self,
-        owner: &mut D,
+        owner: &mut DOM,
         media: &MediaValuesCachedData,
         ua: impl Into<UserAgentStyleSheetInput<'a>>,
     ) -> Result<StyleUpdateImpact, DocumentStyleError> {
         self.UpdateWithEnvironment(owner, media, ua, None)
     }
 
-    pub fn UpdateWithEnvironment<'a, D: StyleDocument + ?Sized>(
+    pub(crate) fn UpdateWithEnvironment<'a>(
         &mut self,
-        owner: &mut D,
+        owner: &mut DOM,
         media: &MediaValuesCachedData,
         ua: impl Into<UserAgentStyleSheetInput<'a>>,
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
     ) -> Result<StyleUpdateImpact, DocumentStyleError> {
         self.UpdateForStyleRequest(
-            owner.DocumentForStyleMut(),
+            owner.GetDocumentMut(),
             media,
             ua.into(),
             environment_variables,
@@ -640,15 +679,15 @@ impl DocumentStyleEngine {
     /// Element::EnsureComputedStyle: after normal style update, resolve only the
     /// missing flat-tree ancestor chain of a script-query target. Ensured styles
     /// are query caches, not layout styles, and are invalidated by normal recalc.
-    pub fn EnsureComputedStyle<'a, D: StyleDocument + ?Sized>(
+    pub(crate) fn EnsureComputedStyle<'a>(
         &mut self,
-        owner: &mut D,
+        owner: &mut DOM,
         media: &MediaValuesCachedData,
         ua: impl Into<UserAgentStyleSheetInput<'a>>,
         node: usize,
     ) -> Result<(), DocumentStyleError> {
         self.EnsureAttached()?;
-        let document = owner.DocumentForStyleMut();
+        let document = owner.GetDocumentMut();
         if document.RootHandle() != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }

@@ -53,11 +53,11 @@ fn viewport_media_non_inherited_change_skips_unchanged_descendants() {
     );
     let mut engine = StyleEngine::new(&owner);
     engine
-        .Update(&mut owner, &wide, std::slice::from_ref(&ua))
+        .UpdateWith(&mut owner, &wide, std::slice::from_ref(&ua))
         .unwrap();
     owner.GetDocumentMut().InvalidateAllStyles();
     engine
-        .Update(&mut owner, &wide, std::slice::from_ref(&ua))
+        .UpdateWith(&mut owner, &wide, std::slice::from_ref(&ua))
         .unwrap();
     let viewport_styles = (0..owner.GetDocument().NodeCount())
         .filter_map(|index| owner.GetDocument().ResolvedStyleFor(index))
@@ -65,7 +65,7 @@ fn viewport_media_non_inherited_change_skips_unchanged_descendants() {
         .count();
     assert_eq!(viewport_styles, 1);
     engine
-        .Update(&mut owner, &narrow, std::slice::from_ref(&ua))
+        .UpdateWith(&mut owner, &narrow, std::slice::from_ref(&ua))
         .unwrap();
     let stats = &owner.GetDocument().StyleState().stats;
     assert!(
@@ -77,7 +77,7 @@ fn viewport_media_non_inherited_change_skips_unchanged_descendants() {
         .GetDocumentMut()
         .AppendStyleSheet(crate::ParseCSS(".new-rule-that-matches-nothing{color:red}"));
     engine
-        .Update(&mut owner, &narrow, std::slice::from_ref(&ua))
+        .UpdateWith(&mut owner, &narrow, std::slice::from_ref(&ua))
         .unwrap();
     let stats = &owner.GetDocument().StyleState().stats;
     assert!(
@@ -118,7 +118,7 @@ fn document_transition_samples_reach_translated_cascade_with_transition_priority
     );
 
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let transitioned = unsafe {
         &*owner
             .GetDocument()
@@ -138,7 +138,7 @@ fn document_transition_samples_reach_translated_cascade_with_transition_priority
     owner
         .GetDocumentMut()
         .SetTransitionStyle(target_id, 2, Vec::new());
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let animated = unsafe {
         &*owner
             .GetDocument()
@@ -168,7 +168,7 @@ fn html_quirks_ua_owner_is_selected_only_in_quirks_mode() {
     let quirks_target = node(&quirks_owner, "target");
     let mut quirks_engine = StyleEngine::new(&quirks_owner);
     quirks_engine
-        .Update(&mut quirks_owner, &media(), &sheets)
+        .UpdateWith(&mut quirks_owner, &media(), &sheets)
         .unwrap();
     let quirks_style = unsafe {
         &*quirks_owner
@@ -190,7 +190,7 @@ fn html_quirks_ua_owner_is_selected_only_in_quirks_mode() {
     let standards_target = node(&standards_owner, "target");
     let mut standards_engine = StyleEngine::new(&standards_owner);
     standards_engine
-        .Update(&mut standards_owner, &media(), &sheets)
+        .UpdateWith(&mut standards_owner, &media(), &sheets)
         .unwrap();
     let standards_style = unsafe {
         &*standards_owner
@@ -221,7 +221,7 @@ fn forced_colors_ua_owner_uses_dedicated_medium_and_active_environment() {
     let mut engine = StyleEngine::new(&owner);
 
     let ordinary_media = media();
-    engine.Update(&mut owner, &ordinary_media, &sheets).unwrap();
+    engine.UpdateWith(&mut owner, &ordinary_media, &sheets).unwrap();
     let ordinary = unsafe {
         &*owner
             .GetDocument()
@@ -235,7 +235,7 @@ fn forced_colors_ua_owner_uses_dedicated_medium_and_active_environment() {
     let mut forced_media = ordinary_media;
     forced_media.forced_colors = crate::media_queries::forced_colors::ForcedColors::kActive;
     owner.GetDocumentMut().StyleStateMut().all_dirty = true;
-    engine.Update(&mut owner, &forced_media, &sheets).unwrap();
+    engine.UpdateWith(&mut owner, &forced_media, &sheets).unwrap();
     assert!(owner.GetDocument().ResolvedStyleFor(target).is_none());
     engine
         .EnsureComputedStyle(&mut owner, &forced_media, &sheets, target)
@@ -261,7 +261,7 @@ fn unvisited_link_keeps_visited_color_in_its_private_slot() {
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_resolver_failures, 0, "{stats:?}");
     let style = unsafe {
@@ -298,7 +298,7 @@ fn named_custom_highlight_metadata_survives_translated_update() {
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_resolver_failures, 0, "{stats:?}");
@@ -348,14 +348,14 @@ fn named_custom_highlight_metadata_survives_translated_update() {
     let parent = node(&owner, "parent");
     let sheet = node(&owner, "sheet");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(!unsafe { &*pointer(&owner, target) }
         .HighlightData()
         .CustomHighlight(&mark)
         .is_null());
     owner.GetDocumentMut().Remove(sheet);
     set_attribute(&mut owner, parent, "class", "off");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let final_style = unsafe { &*pointer(&owner, target) };
     assert!(final_style.HighlightData().CustomHighlight(&mark).is_null());
     assert!(!final_style.HasPseudoElementStyle(
@@ -373,7 +373,7 @@ fn highlight_cache_survives_supported_defined_selector_resolution() {
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_resolver_failures, 0, "{stats:?}");
@@ -410,7 +410,7 @@ fn webkit_any_selector_stays_on_the_authoritative_translated_path() {
     let target = node(&owner, "target");
     let link = node(&owner, "link");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_resolver_failures, 0, "{stats:?}");
@@ -443,7 +443,7 @@ fn internal_text_field_uses_typed_input_type_and_invalidates_on_type_change() {
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let first = engine.TranslatedRuleShadowStats();
     assert_eq!(first.translated_style_resolver_failures, 0, "{first:?}");
@@ -460,7 +460,7 @@ fn internal_text_field_uses_typed_input_type_and_invalidates_on_type_change() {
     // HTML input types are ASCII-case-insensitive enumerated values. Changing
     // the typed owner also invalidates pseudo-class matching for this node.
     set_attribute(&mut owner, target, "type", "checkbox");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let style = unsafe {
         &*owner
             .GetDocument()
@@ -501,7 +501,7 @@ fn form_state_pseudos_consume_typed_capabilities_and_live_value_state() {
             .Opacity()
     };
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let first = engine.TranslatedRuleShadowStats();
     assert_eq!(first.translated_style_resolver_failures, 0, "{first:?}");
@@ -515,7 +515,7 @@ fn form_state_pseudos_consume_typed_capabilities_and_live_value_state() {
     owner.GetDocumentMut().SetControlValue(plain, "c".into());
     assert!(!owner.GetDocument().StyleState().changes.iter().any(|change| matches!(change,
         dom::style_state::StyleChange::Node(index) | dom::style_state::StyleChange::PlaceholderShown(index) if *index == plain)));
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(opacity(&owner, placeholder), 0.4);
 
     set_attribute(&mut owner, hidden, "type", "text");
@@ -526,7 +526,7 @@ fn form_state_pseudos_consume_typed_capabilities_and_live_value_state() {
     assert!(owner.GetDocument().StyleState().changes.contains(
         &dom::style_state::StyleChange::PlaceholderShown(placeholder)
     ));
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(opacity(&owner, hidden), 0.8);
     assert_eq!(opacity(&owner, date), 0.6);
     assert_eq!(opacity(&owner, placeholder), 1.0);
@@ -570,7 +570,7 @@ fn disabled_form_owner_propagates_through_fieldset_legend_and_select_groups() {
             .Opacity()
     };
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     assert_eq!(opacity(&owner, fieldset), 0.11);
     assert_eq!(opacity(&owner, exempt), 0.22);
@@ -586,14 +586,14 @@ fn disabled_form_owner_propagates_through_fieldset_legend_and_select_groups() {
     owner
         .GetDocumentMut()
         .RemoveAttributeDefault(outer_select, "disabled");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(opacity(&owner, blocked), 0.84);
     assert_eq!(opacity(&owner, group), 0.85);
     assert_eq!(opacity(&owner, option), 0.86);
     assert_eq!(opacity(&owner, outer_option), 0.87);
 
     set_attribute(&mut owner, group, "disabled", "");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(opacity(&owner, group), 0.55);
     assert_eq!(opacity(&owner, option), 0.66);
 }
@@ -628,7 +628,7 @@ fn ua_list_box_and_datalist_pseudos_use_dom_owned_state_and_invalidation() {
             .Opacity()
     };
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
 
     let first = engine.TranslatedRuleShadowStats();
     assert_eq!(first.translated_style_resolver_failures, 0, "{first:?}");
@@ -642,13 +642,13 @@ fn ua_list_box_and_datalist_pseudos_use_dom_owned_state_and_invalidation() {
         .RemoveAttributeDefault(list, "multiple");
     set_attribute(&mut owner, menu, "size", "2");
     set_attribute(&mut owner, datalist, "id", "renamed");
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     assert_eq!(opacity(&owner, list), 1.0);
     assert_eq!(opacity(&owner, menu), 0.21);
     assert_eq!(opacity(&owner, range), 1.0);
 
     set_attribute(&mut owner, range, "list", "renamed");
-    engine.Update(&mut owner, &media(), &[ua]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua]).unwrap();
     assert_eq!(opacity(&owner, range), 0.31);
 }
 
@@ -667,7 +667,7 @@ fn autofill_pseudos_use_live_form_control_state_and_suggested_value_producer() {
     let width = |owner: &dom::DOM| unsafe { &*pointer(owner, field) }.Width();
     let height = |owner: &dom::DOM| unsafe { &*pointer(owner, field) }.Height();
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     assert_eq!(opacity(&owner), 1.0);
     assert!(width(&owner).IsAuto());
 
@@ -676,7 +676,7 @@ fn autofill_pseudos_use_live_form_control_state_and_suggested_value_producer() {
     owner
         .GetDocumentMut()
         .SetSuggestedValue(field, Some("preview".into()));
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     let previewed = engine.TranslatedRuleShadowStats();
     assert_eq!(
         previewed.translated_style_resolver_failures, 0,
@@ -691,7 +691,7 @@ fn autofill_pseudos_use_live_form_control_state_and_suggested_value_producer() {
         "filled".into(),
         dom::DOMAutofillState::kAutofilled,
     );
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     assert_eq!(opacity(&owner), 0.11);
     assert_eq!(width(&owner).Pixels(), 31.0);
     assert_eq!(height(&owner).Pixels(), 12.0);
@@ -701,7 +701,7 @@ fn autofill_pseudos_use_live_form_control_state_and_suggested_value_producer() {
     owner
         .GetDocumentMut()
         .SetControlValue(field, "script-value".into());
-    engine.Update(&mut owner, &media(), &[ua]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua]).unwrap();
     assert_eq!(opacity(&owner), 1.0);
     assert!(width(&owner).IsAuto());
     assert!(height(&owner).IsAuto());
@@ -729,7 +729,7 @@ fn select_suggested_option_retains_identity_and_clears_on_option_lifecycle() {
     owner
         .GetDocumentMut()
         .SetSuggestedValue(field, Some("two".into()));
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     let previewed = engine.TranslatedRuleShadowStats();
     assert_eq!(
         previewed.translated_style_resolver_failures, 0,
@@ -744,13 +744,13 @@ fn select_suggested_option_retains_identity_and_clears_on_option_lifecycle() {
     set_attribute(&mut owner, two, "value", "renamed");
     assert_eq!(owner.GetDocument().SelectSuggestedOption(field), Some(two));
     assert_eq!(owner.GetDocument().SuggestedValue(field), Some("renamed"));
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     assert_eq!(opacity(&owner), 0.21);
 
     // OptionRemoved compares the retained pointer, clears kPreviewed, and
     // publishes a style invalidation on the owning select.
     owner.GetDocumentMut().Remove(two);
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     assert_eq!(owner.GetDocument().SelectSuggestedOption(field), None);
     assert_eq!(opacity(&owner), 1.0);
 
@@ -758,7 +758,7 @@ fn select_suggested_option_retains_identity_and_clears_on_option_lifecycle() {
         .GetDocumentMut()
         .SetSuggestedValue(field, Some("one".into()));
     owner.GetDocumentMut().SetControlValue(field, "one".into());
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     assert_eq!(owner.GetDocument().SelectSuggestedOption(field), None);
     assert_eq!(opacity(&owner), 1.0);
 
@@ -767,14 +767,14 @@ fn select_suggested_option_retains_identity_and_clears_on_option_lifecycle() {
         "one".into(),
         dom::DOMAutofillState::kAutofilled,
     );
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     assert_eq!(opacity(&owner), 0.31);
 
     // The option is already dirty from the earlier value/autofill selection,
     // so changing defaultSelected does not change live selectedness or clear
     // the select's autofill state.
     set_attribute(&mut owner, one, "selected", "");
-    engine.Update(&mut owner, &media(), &[ua]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua]).unwrap();
     assert_eq!(opacity(&owner), 0.31);
 }
 
@@ -798,7 +798,7 @@ fn default_pseudo_uses_content_defaults_and_tree_order_default_button_owner() {
     // live checkedness owner consumed by :checked.
     owner.GetDocumentMut().SetControlChecked(check, false);
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     let first_update = engine.TranslatedRuleShadowStats();
     assert_eq!(
         first_update.translated_style_resolver_failures, 0,
@@ -812,7 +812,7 @@ fn default_pseudo_uses_content_defaults_and_tree_order_default_button_owner() {
     // Changing the first submit control's type moves :default to the next
     // successful submit button without mutating that button itself.
     set_attribute(&mut owner, first, "type", "button");
-    engine.Update(&mut owner, &media(), &[ua]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua]).unwrap();
     assert!(unsafe { &*pointer(&owner, first) }.Height().IsAuto());
     assert_eq!(unsafe { &*pointer(&owner, second) }.Height().Pixels(), 23.0);
 }
@@ -836,7 +836,7 @@ fn checked_option_uses_live_selectedness_dirty_state_and_select_lifecycle() {
     let three = node(&owner, "three");
     let opacity = |owner: &dom::DOM, option| unsafe { (&*pointer(owner, option)).Opacity() };
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     let initial = engine.TranslatedRuleShadowStats();
     assert_eq!(initial.translated_style_resolver_failures, 0, "{initial:?}");
     assert_eq!(opacity(&owner, one), 0.11);
@@ -850,7 +850,7 @@ fn checked_option_uses_live_selectedness_dirty_state_and_select_lifecycle() {
         .GetDocumentMut()
         .RemoveAttributeDefault(one, "selected");
     owner.GetDocumentMut().SetOptionSelected(three, true);
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     assert!(owner.GetDocument().OptionSelectionIsDirty(one));
     assert_eq!(opacity(&owner, one), 1.0);
     assert_eq!(opacity(&owner, two), 0.22);
@@ -861,7 +861,7 @@ fn checked_option_uses_live_selectedness_dirty_state_and_select_lifecycle() {
     owner
         .GetDocumentMut()
         .RemoveAttributeDefault(select, "multiple");
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     assert_eq!(opacity(&owner, two), 0.22);
     assert_eq!(opacity(&owner, three), 1.0);
     assert!(owner.GetDocument().OptionSelectionIsDirty(three));
@@ -869,7 +869,7 @@ fn checked_option_uses_live_selectedness_dirty_state_and_select_lifecycle() {
     // Removing the selected option runs the single-select reset algorithm;
     // the first enabled option becomes selected even though it is dirty.
     owner.GetDocumentMut().Remove(two);
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     assert_eq!(opacity(&owner, one), 0.11);
     assert_eq!(opacity(&owner, three), 1.0);
 
@@ -878,7 +878,7 @@ fn checked_option_uses_live_selectedness_dirty_state_and_select_lifecycle() {
     owner
         .GetDocumentMut()
         .SetControlValue(select, "three".into());
-    engine.Update(&mut owner, &media(), &[ua]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua]).unwrap();
     assert_eq!(opacity(&owner, one), 1.0);
     assert_eq!(opacity(&owner, three), 0.33);
     assert_eq!(owner.GetDocument().ControlValue(select), "three");
@@ -919,7 +919,7 @@ fn internal_multi_select_focus_uses_canonical_option_owner() {
     engine
         .SetUserInteractionState(&mut owner, second_active)
         .unwrap();
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
 
     let active = engine.TranslatedRuleShadowStats();
     assert_eq!(active.translated_style_resolver_failures, 0, "{active:?}");
@@ -943,7 +943,7 @@ fn internal_multi_select_focus_uses_canonical_option_owner() {
             },
         )
         .unwrap();
-    engine.Update(&mut owner, &media(), &[ua]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua]).unwrap();
     assert_eq!(opacity(&owner, first), 0.41);
     assert_eq!(opacity(&owner, second), 1.0);
 }
@@ -972,7 +972,7 @@ fn internal_spatial_navigation_focus_is_disabled_for_ordinary_selects() {
                 },
             )
             .unwrap();
-        engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+        engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
         for id in ["menu-option", "list-option", "multiple-option", "unowned"] {
             assert_eq!(
                 unsafe { (&*pointer(&owner, node(&owner, id))).Opacity() },
@@ -1034,7 +1034,7 @@ fn hover_and_active_follow_flat_tree_chain_label_and_top_layer_boundary() {
             },
         )
         .unwrap();
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_resolver_failures, 0, "{stats:?}");
     assert_eq!(opacity(&owner, outer), 0.11);
@@ -1050,7 +1050,7 @@ fn hover_and_active_follow_flat_tree_chain_label_and_top_layer_boundary() {
             },
         )
         .unwrap();
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(opacity(&owner, top_parent), 1.0);
     assert_eq!(opacity(&owner, dialog), 0.32);
     assert_eq!(opacity(&owner, modal_hit), 0.33);
@@ -1064,7 +1064,7 @@ fn hover_and_active_follow_flat_tree_chain_label_and_top_layer_boundary() {
             },
         )
         .unwrap();
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(opacity(&owner, outer), 0.21);
     assert_eq!(opacity(&owner, label), 0.22);
     assert_eq!(opacity(&owner, control), 0.23);
@@ -1103,7 +1103,7 @@ fn indeterminate_uses_live_checkbox_radio_group_and_progress_dom_state() {
             .Opacity()
     };
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let first = engine.TranslatedRuleShadowStats();
     assert_eq!(first.translated_style_resolver_failures, 0, "{first:?}");
@@ -1116,14 +1116,14 @@ fn indeterminate_uses_live_checkbox_radio_group_and_progress_dom_state() {
     owner.GetDocumentMut().SetControlIndeterminate(check, true);
     owner.GetDocumentMut().SetControlChecked(radio_a, true);
     set_attribute(&mut owner, pending, "value", ".25");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(opacity(&owner, check), 0.11);
     assert_eq!(opacity(&owner, radio_a), 1.0);
     assert_eq!(opacity(&owner, radio_b), 1.0);
     assert_eq!(opacity(&owner, pending), 1.0);
 
     owner.GetDocumentMut().SetControlChecked(radio_a, false);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(opacity(&owner, radio_a), 0.21);
     assert_eq!(opacity(&owner, radio_b), 0.22);
 }
@@ -1153,7 +1153,7 @@ fn top_layer_selectors_use_dialog_and_popover_lifecycle_state() {
             .Opacity()
     };
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
 
     // The content attribute opens a non-modal dialog; it does not put it in
     // the top layer and must not approximate either selector state.
@@ -1164,7 +1164,7 @@ fn top_layer_selectors_use_dialog_and_popover_lifecycle_state() {
         .RemoveAttributeDefault(dialog, "open");
     owner.GetDocumentMut().ShowModalDialog(dialog);
     owner.GetDocumentMut().ShowPopover(popover);
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
 
     let active = engine.TranslatedRuleShadowStats();
     assert_eq!(active.translated_style_resolver_failures, 0, "{active:?}");
@@ -1175,7 +1175,7 @@ fn top_layer_selectors_use_dialog_and_popover_lifecycle_state() {
 
     owner.GetDocumentMut().CloseDialog(dialog);
     owner.GetDocumentMut().HidePopover(popover);
-    engine.Update(&mut owner, &media(), &[ua]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua]).unwrap();
     assert_eq!(opacity(&owner, dialog), 1.0);
     assert_eq!(opacity(&owner, popover), 1.0);
     assert!(unsafe { &*pointer(&owner, dialog) }.Width().IsAuto());
@@ -1199,7 +1199,7 @@ fn internal_is_html_uses_document_type_not_element_namespace() {
          }",
     );
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
 
     let html = engine.TranslatedRuleShadowStats();
     assert_eq!(html.translated_style_resolver_failures, 0, "{html:?}");
@@ -1218,7 +1218,7 @@ fn internal_is_html_uses_document_type_not_element_namespace() {
     owner
         .GetDocumentMut()
         .SetDocumentType(root, dom::persistent_document::DOMDocumentType::kXML);
-    engine.Update(&mut owner, &media(), &[ua]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua]).unwrap();
     assert_ne!(
         unsafe { &*pointer(&owner, form) }.Display(),
         EDisplay::kNone
@@ -1245,14 +1245,14 @@ fn internal_select_contains_input_tracks_associated_dom_descendants() {
          }",
     );
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     assert_ne!(
         unsafe { &*pointer(&owner, select) }.Display(),
         EDisplay::kInlineFlex
     );
 
     owner.GetDocumentMut().AppendChild(wrapper, input);
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     let inserted = engine.TranslatedRuleShadowStats();
     assert_eq!(
         inserted.translated_style_resolver_failures, 0,
@@ -1264,7 +1264,7 @@ fn internal_select_contains_input_tracks_associated_dom_descendants() {
     );
 
     owner.GetDocumentMut().Remove(input);
-    engine.Update(&mut owner, &media(), &[ua]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua]).unwrap();
     assert_ne!(
         unsafe { &*pointer(&owner, select) }.Display(),
         EDisplay::kInlineFlex
@@ -1287,22 +1287,22 @@ fn internal_select_has_slotted_button_tracks_first_element_child() {
     let ua = crate::ParseUserAgentCSS("select:-internal-select-has-slotted-button { opacity:.41 }");
     let opacity = |owner: &dom::DOM| unsafe { (&*pointer(owner, select)).Opacity() };
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
 
     let initial = engine.TranslatedRuleShadowStats();
     assert_eq!(initial.translated_style_resolver_failures, 0, "{initial:?}");
     assert_eq!(opacity(&owner), 0.41);
 
     owner.GetDocumentMut().InsertBefore(select, blocker, button);
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     assert_eq!(opacity(&owner), 1.0);
 
     owner.GetDocumentMut().Remove(blocker);
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     assert_eq!(opacity(&owner), 0.41);
 
     set_attribute(&mut owner, select, "multiple", "");
-    engine.Update(&mut owner, &media(), &[ua]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua]).unwrap();
     assert_eq!(opacity(&owner), 1.0);
 }
 
@@ -1319,9 +1319,9 @@ fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
     owner.GetDocumentMut().AppendStyleSheet(first);
 
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(engine.TypedSheetOwnershipStats(), (1, 0));
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(engine.TypedSheetOwnershipStats(), (1, 0));
 
     // A same-owner, same-source parse remains a CSSOM no-op. A changed source
@@ -1344,7 +1344,7 @@ fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
         (retained.Identity(), retained.Revision()),
         (first_identity, 2)
     );
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(engine.TypedSheetOwnershipStats(), (1, 0));
 
     // Distinct inline owners share contents/RuleSet just as CreateSheet does,
@@ -1353,7 +1353,7 @@ fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
         "<style id=a>.item{color:red}</style><style id=b>.item{color:red}</style><div class=item></div>",
     );
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let sheets = owner.GetDocument().ActiveStyleSheets().collect::<Vec<_>>();
     assert_eq!(sheets.len(), 2);
     assert_ne!(sheets[0].Identity(), sheets[1].Identity());
@@ -1370,7 +1370,7 @@ fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
     let mut changed = crate::ParseCSS(".item{color:blue}");
     changed.owner_node_id = sheets[1].owner_node_id;
     owner.GetDocumentMut().AppendStyleSheet(changed);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(engine.TranslatedRuleShadowStats().rule_sets_built, 1);
 
     // Shared UA owners cross the package boundary without a CSSOM value copy.
@@ -1382,13 +1382,13 @@ fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
     let mut shared = vec![std::rc::Rc::new(crate::ParseUserAgentCSS(
         "div{width:11px}",
     ))];
-    engine.Update(&mut owner, &media(), &shared).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &shared).unwrap();
     assert_eq!(width(&owner, target), 11.0);
     assert!(
         std::rc::Rc::strong_count(&shared[0]) > 1,
         "retain the supplied sheet owner"
     );
-    engine.Update(&mut owner, &media(), &shared).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &shared).unwrap();
     assert_eq!(engine.TranslatedRuleShadowStats().rule_sets_built, 0);
 
     let author = owner.GetDocumentMut().CreateElement(
@@ -1401,7 +1401,7 @@ fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
         .AppendText(author, "#target{height:13px}");
     let root = owner.GetDocument().Node(target).Parent().unwrap();
     owner.GetDocumentMut().AppendChild(root, author);
-    engine.Update(&mut owner, &media(), &shared).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &shared).unwrap();
     assert!(
         std::rc::Rc::strong_count(&shared[0]) > 1,
         "author changes retain the UA owner too"
@@ -1413,7 +1413,7 @@ fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
     std::rc::Rc::make_mut(&mut shared[0])
         .owner_media_conditions
         .push("(min-width:9999px)".into());
-    engine.Update(&mut owner, &media(), &shared).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &shared).unwrap();
     assert!(unsafe {
         &*owner
             .GetDocument()
@@ -1427,22 +1427,22 @@ fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
     std::rc::Rc::make_mut(&mut shared[0])
         .owner_media_conditions
         .clear();
-    engine.Update(&mut owner, &media(), &shared).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &shared).unwrap();
     assert_eq!(width(&owner, target), 11.0);
 
     shared[0] = std::rc::Rc::new(crate::ParseUserAgentCSS("div{width:22px}"));
-    engine.Update(&mut owner, &media(), &shared).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &shared).unwrap();
     assert_eq!(width(&owner, target), 22.0);
     let mut borrowed = vec![crate::ParseUserAgentCSS("div{width:33px}")];
-    engine.Update(&mut owner, &media(), &borrowed).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &borrowed).unwrap();
     assert_eq!(width(&owner, target), 33.0);
     borrowed[0] = crate::ParseUserAgentCSS("div{width:44px}");
-    engine.Update(&mut owner, &media(), &borrowed).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &borrowed).unwrap();
     assert_eq!(width(&owner, target), 44.0);
     borrowed[0]
         .owner_media_conditions
         .push("(min-width:9999px)".into());
-    engine.Update(&mut owner, &media(), &borrowed).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &borrowed).unwrap();
     assert!(unsafe {
         &*owner
             .GetDocument()
@@ -1469,7 +1469,7 @@ fn update_reaches_retained_translated_rule_set_and_selector_checker() {
     let target = node(&owner, "target");
 
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let first = engine.TranslatedRuleShadowStats();
     assert_eq!(first.rule_sets_built, 1, "{first:?}");
     assert!(first.elements_probed >= 1, "{first:?}");
@@ -1504,7 +1504,7 @@ fn update_reaches_retained_translated_rule_set_and_selector_checker() {
     assert_eq!(computed_style.GetPosition(), EPosition::kAbsolute);
 
     // The typed sheet and its translated RuleSet survive a stable update.
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(engine.TranslatedRuleShadowStats().rule_sets_built, 0);
 
     // RuleSet media results are environment-owned. Changing the viewport
@@ -1512,7 +1512,7 @@ fn update_reaches_retained_translated_rule_set_and_selector_checker() {
     let mut narrow = media();
     narrow.viewport_width = 640.0;
     narrow.large_viewport_width = 640.0;
-    engine.Update(&mut owner, &narrow, &[]).unwrap();
+    engine.UpdateWith(&mut owner, &narrow, &[]).unwrap();
     let changed = engine.TranslatedRuleShadowStats();
     assert_eq!(changed.rule_sets_built, 1, "{changed:?}");
     assert!(changed.elements_probed >= 1, "{changed:?}");
@@ -1552,7 +1552,7 @@ fn update_reaches_retained_translated_rule_set_and_selector_checker() {
                 parsed_owner.GetDocumentMut().AppendStyleSheet(sheet);
             }
             parsed_engine
-                .Update(&mut parsed_owner, &media(), &[])
+                .UpdateWith(&mut parsed_owner, &media(), &[])
                 .unwrap();
             assert_eq!(width(&parsed_owner, target), 17.0);
             assert_eq!(
@@ -1581,7 +1581,7 @@ fn update_publishes_translated_style_resolver_result_with_inline_owner() {
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert!(stats.translated_style_resolver_attempts >= 1, "{stats:?}");
     assert!(stats.translated_style_resolver_applied >= 1, "{stats:?}");
@@ -1609,7 +1609,7 @@ fn update_publishes_translated_cascade_for_typed_numeric_math() {
     let target = node(&owner, "target");
 
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_cascade_attempts, 1, "{stats:?}");
     assert_eq!(stats.translated_style_cascade_applied, 1, "{stats:?}");
@@ -1636,7 +1636,7 @@ fn update_resolves_pending_shorthand_from_typed_variable_data() {
     let target = node(&owner, "target");
 
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_cascade_attempts, 2, "{stats:?}");
     assert_eq!(stats.translated_style_cascade_applied, 2, "{stats:?}");
@@ -1666,7 +1666,7 @@ fn late_custom_property_sheet_recomputes_pending_logical_border_shorthand() {
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let border = |owner: &dom::DOM| unsafe {
         &*owner
             .GetDocument()
@@ -1683,7 +1683,7 @@ fn late_custom_property_sheet_recomputes_pending_logical_border_shorthand() {
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         ":root{--base-tone:#e4ebe6;--edge:max(1px,.0625rem);--tone:var(--base-tone)}",
     ));
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let style = border(&owner);
     assert_eq!(style.BorderBottomStyle(), foundation::EBorderStyle::kSolid);
     assert_eq!(style.SpecifiedBorderBottomWidth(), &1);
@@ -1709,7 +1709,7 @@ fn document_element_uses_translated_cascade_with_initial_parent_and_root_units()
     environment.em_size = 16.0;
 
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &environment, &[]).unwrap();
+    engine.UpdateWith(&mut owner, &environment, &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_cascade_root_attempts, 1, "{stats:?}");
     assert_eq!(stats.translated_style_cascade_root_applied, 1, "{stats:?}");
@@ -1757,7 +1757,7 @@ fn light_dark_color_uses_each_elements_computed_color_scheme() {
     let dark = node(&owner, "dark");
 
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_resolver_failures, 0, "{stats:?}");
 
@@ -1826,7 +1826,7 @@ fn light_dark_url_images_use_computed_scheme_and_document_resource_owner() {
     let light = node(&owner, "light");
     let dark = node(&owner, "dark");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_resolver_failures, 0, "{stats:?}");
 
@@ -1862,7 +1862,7 @@ fn color_mix_retains_current_color_and_normalized_alpha_through_computed_style_s
     let text = node(&owner, "text");
 
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_resolver_failures, 0, "{stats:?}");
 
@@ -1902,7 +1902,7 @@ fn document_element_typed_inline_style_commits_in_the_same_resolver_cascade() {
     let root = node(&owner, "root");
 
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_cascade_root_attempts, 1, "{stats:?}");
     assert_eq!(stats.translated_style_cascade_root_applied, 1, "{stats:?}");
@@ -1936,7 +1936,7 @@ fn mixed_sheet_keeps_ordinary_collector_output_as_final_cascade_input() {
     let target = node(&owner, "target");
 
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert!(stats.translated_property_sets_transferred >= 1, "{stats:?}");
     assert_eq!(
@@ -1972,7 +1972,7 @@ fn mixed_typed_and_inline_declarations_share_one_translated_cascade() {
     let target = node(&owner, "target");
 
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert!(stats.translated_property_sets_consumed >= 1, "{stats:?}");
     assert_eq!(stats.translated_style_cascade_attempts, 1, "{stats:?}");
@@ -2002,7 +2002,7 @@ fn translated_rule_path_evaluates_owner_media_outside_typed_rule_set() {
     owner.GetDocumentMut().AppendStyleSheet(sheet);
 
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.rule_sets_built, 1, "{stats:?}");
     assert!(stats.elements_probed >= 1, "{stats:?}");
@@ -2019,7 +2019,7 @@ fn resolved_background_gradient_is_retained_by_computed_style_computed_style() {
     );
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let resolved = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     let computed_style = unsafe { &*resolved.computed_style_owner.Get() };
     let first = computed_style.BackgroundLayers();
@@ -2045,7 +2045,7 @@ fn url_images_cross_computed_style_style_resource_and_paint_boundaries() {
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let resolved = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     assert_eq!(resolved.ReferencedStyleImageSources(), [source]);
@@ -2070,7 +2070,7 @@ fn url_images_cross_computed_style_style_resource_and_paint_boundaries() {
             is_cors_same_origin: false,
         },
     );
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let resolved = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     let computed_style = unsafe { &*resolved.computed_style_owner.Get() };
     let fetched = FetchedImage(unsafe { &*computed_style.BackgroundLayers().GetImage() }).unwrap();
@@ -2091,7 +2091,7 @@ fn inline_url_mask_is_retained_as_a_style_image_dependency() {
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let resolved = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     assert_eq!(resolved.ReferencedStyleImageSources(), [source]);
@@ -2113,7 +2113,7 @@ fn inline_url_mask_is_retained_as_a_style_image_dependency() {
             is_cors_same_origin: false,
         },
     );
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let resolved = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     let computed_style = unsafe { &*resolved.computed_style_owner.Get() };
     let mask = MaskSourceImage(unsafe { &*computed_style.MaskLayers().GetImage() })
@@ -2150,7 +2150,7 @@ fn image_set_reselects_for_device_scale_and_exports_per_use_resolution() {
     let mut engine = StyleEngine::new(&owner);
     let mut high_density = media();
     high_density.device_pixel_ratio = 1.5;
-    engine.Update(&mut owner, &high_density, &[]).unwrap();
+    engine.UpdateWith(&mut owner, &high_density, &[]).unwrap();
     let resolved = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     assert_eq!(resolved.ReferencedStyleImageSources(), [two]);
     let computed_style = unsafe { &*resolved.computed_style_owner.Get() };
@@ -2161,7 +2161,7 @@ fn image_set_reselects_for_device_scale_and_exports_per_use_resolution() {
 
     let mut low_density = media();
     low_density.device_pixel_ratio = 1.0;
-    engine.Update(&mut owner, &low_density, &[]).unwrap();
+    engine.UpdateWith(&mut owner, &low_density, &[]).unwrap();
     let resolved = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     assert_eq!(resolved.ReferencedStyleImageSources(), [one]);
     let computed_style = unsafe { &*resolved.computed_style_owner.Get() };
@@ -2171,7 +2171,7 @@ fn image_set_reselects_for_device_scale_and_exports_per_use_resolution() {
     // Page publishes LocalFrame's effective DPR (host DSF × layout zoom).
     low_density.layout_zoom_factor = 2.0;
     low_density.device_pixel_ratio = 2.0;
-    engine.Update(&mut owner, &low_density, &[]).unwrap();
+    engine.UpdateWith(&mut owner, &low_density, &[]).unwrap();
     let resolved = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     let computed_style = unsafe { &*resolved.computed_style_owner.Get() };
     let fetched = FetchedImage(unsafe { &*computed_style.BackgroundLayers().GetImage() }).unwrap();
@@ -2190,7 +2190,7 @@ fn list_marker_image_projects_selected_intrinsic_size_and_rebuilds_after_load() 
     let mut high_density = media();
     high_density.device_pixel_ratio = 1.5;
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &high_density, &[]).unwrap();
+    engine.UpdateWith(&mut owner, &high_density, &[]).unwrap();
     let pending = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     let pending = unsafe { &*pending.computed_style_owner.Get() };
     assert!(layout::testing::ProjectListMarkerImage(pending).is_none());
@@ -2209,7 +2209,7 @@ fn list_marker_image_projects_selected_intrinsic_size_and_rebuilds_after_load() 
             },
         );
     }
-    engine.Update(&mut owner, &high_density, &[]).unwrap();
+    engine.UpdateWith(&mut owner, &high_density, &[]).unwrap();
     let resolved = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     let resolved = unsafe { &*resolved.computed_style_owner.Get() };
     let image = layout::testing::ProjectListMarkerImage(resolved)
@@ -2235,7 +2235,7 @@ fn completed_url_image_rejects_cached_pending_style_snapshot() {
         )));
     let cards = [node(&owner, "first"), node(&owner, "second")];
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     for &card in &cards {
         let style = owner.GetDocument().ResolvedStyleFor(card).unwrap();
         let computed_style = unsafe { &*style.computed_style_owner.Get() };
@@ -2259,7 +2259,7 @@ fn completed_url_image_rejects_cached_pending_style_snapshot() {
             is_cors_same_origin: false,
         },
     );
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     for card in cards {
         let style = owner.GetDocument().ResolvedStyleFor(card).unwrap();
         let computed_style = unsafe { &*style.computed_style_owner.Get() };
@@ -2312,7 +2312,7 @@ fn translated_style_cascade_uses_document_substitution_and_image_owners() {
     );
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_cascade_attempts, 1, "{stats:?}");
@@ -2356,7 +2356,7 @@ fn pseudo_background_and_content_urls_retain_resource_dependencies() {
     let target = node(&owner, "target");
     let language = node(&owner, "language");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -2425,7 +2425,7 @@ fn pseudo_background_and_content_urls_retain_resource_dependencies() {
             is_cors_same_origin: false,
         },
     );
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let before = owner
         .GetDocument()
         .ResolvedStyleFor(language)
@@ -2457,7 +2457,7 @@ fn generated_gradient_content_reaches_the_replaced_image_shader_boundary() {
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -2495,7 +2495,7 @@ fn html_type_selectors_from_ua_styles_reach_computed_style_computed_style() {
     let body = node(&owner, "body");
     let ua = crate::ParseCSS("head,script,style,title{display:none} html,body{display:block}");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[ua.clone()]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     assert!(owner.GetDocument().ResolvedStyleFor(sheet).is_none());
     assert!(owner.GetDocument().ResolvedStyleFor(title).is_none());
     engine
@@ -2542,7 +2542,7 @@ fn non_inherited_flex_direction_does_not_cross_element_boundary() {
     let outer = node(&owner, "outer");
     let inner = node(&owner, "inner");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let outer = unsafe {
         &*owner
@@ -2573,7 +2573,7 @@ fn typed_length_division_in_zoom_reaches_computed_style_computed_style() {
     );
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let computed_style = unsafe {
         &*owner
             .GetDocument()
@@ -2599,7 +2599,7 @@ fn document_computed_style_style_ua_author_inline_inheritance_and_media() {
     let child = node(&owner, "child");
     let inside = node(&owner, "inside");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[ua]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[ua]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -2712,7 +2712,7 @@ fn css_module_visually_hidden_rule_retains_all_supported_declarations() {
         );
     }
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -2737,7 +2737,7 @@ fn list_style_none_and_position_cross_the_layout_boundary() {
     let none = node(&owner, "none");
     let inside = node(&owner, "inside");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let none = unsafe {
         &*owner
@@ -2775,7 +2775,7 @@ fn supported_auto_repeat_does_not_drop_sibling_inline_declarations() {
     );
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -2794,7 +2794,7 @@ fn supported_auto_repeat_does_not_drop_sibling_inline_declarations() {
     assert!(!owner.GetDocument().StyleState().all_dirty);
     let mut other = html::html_parser::ParseHTML("<div></div>");
     assert!(matches!(
-        engine.Update(&mut other, &media(), &[]),
+        engine.UpdateWith(&mut other, &media(), &[]),
         Err(crate::DocumentStyleError::WrongDocument)
     ));
 }
@@ -2808,7 +2808,7 @@ fn svg_presentation_attributes_enter_the_author_cascade() {
     let group = node(&owner, "group");
     let shape = node(&owner, "shape");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -2840,7 +2840,7 @@ fn svg_presentation_attributes_enter_the_author_cascade() {
     instances.GetDocumentMut().UpdateSVGUseInstances();
     let mut instance_engine = StyleEngine::new(&instances);
     instance_engine
-        .Update(&mut instances, &media(), &[])
+        .UpdateWith(&mut instances, &media(), &[])
         .unwrap();
     let groups = instances
         .GetDocument()
@@ -2874,7 +2874,7 @@ fn svg_presentation_attributes_enter_the_author_cascade() {
     let last = node(&resources, "last");
     let mut resource_engine = StyleEngine::new(&resources);
     resource_engine
-        .Update(&mut resources, &media(), &[])
+        .UpdateWith(&mut resources, &media(), &[])
         .unwrap();
     assert!(resources
         .GetDocument()
@@ -2889,7 +2889,7 @@ fn svg_presentation_attributes_enter_the_author_cascade() {
         .unwrap();
     set_attribute(&mut resources, client, "style", "opacity:.5");
     resource_engine
-        .Update(&mut resources, &media(), &[])
+        .UpdateWith(&mut resources, &media(), &[])
         .unwrap();
     assert!(resources
         .GetDocument()
@@ -2898,7 +2898,7 @@ fn svg_presentation_attributes_enter_the_author_cascade() {
         .is_none());
     set_attribute(&mut resources, hidden, "style", "display:block");
     resource_engine
-        .Update(&mut resources, &media(), &[])
+        .UpdateWith(&mut resources, &media(), &[])
         .unwrap();
     assert!(resources
         .GetDocument()
@@ -2914,7 +2914,7 @@ fn local_svg_paint_servers_resolve_attached_resource_nodes() {
         r##"<svg width="128" height="80"><defs><pattern id="pattern" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M1 0H0V1" stroke="#ddd" stroke-width="0.094"/></pattern><linearGradient id="gradient"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs><rect id="pattern-client" width="128" height="80" fill="url(#pattern) cyan"/><rect id="gradient-client" width="128" height="80" fill="url(#gradient) lime"/></svg>"##,
     );
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let document = owner.GetDocument();
     for resource in [node(&owner, "pattern"), node(&owner, "gradient")] {
         let style = document.ResolvedStyleFor(resource).unwrap();
@@ -2960,7 +2960,7 @@ fn svg_paint_servers_retain_canvas_subtree_membership_for_privacy_paints() {
         <rect id="outside-client" x="16" width="16" height="16" fill="url(#outside) blue"/></svg>"##,
     );
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let document = owner.GetDocument();
     let inside = document
@@ -2991,7 +2991,7 @@ fn svg_paint_server_alpha_is_quantized_without_quantizing_solid_fallback() {
         </svg>"##,
     );
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let document = owner.GetDocument();
     let expected = 128.0 / 255.0;
@@ -3057,7 +3057,7 @@ fn svg_mask_linear_rgb_color_interpolation_reaches_recorded_primitives() {
         </svg>"##,
     );
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let graph = owner
         .GetDocument()
@@ -3104,7 +3104,7 @@ fn svg_gradient_dark_mode_requires_both_client_and_resource_force_dark() {
             },
         )
         .unwrap();
-    engine.Update(&mut owner, &values, &[]).unwrap();
+    engine.UpdateWith(&mut owner, &values, &[]).unwrap();
 
     let document = owner.GetDocument();
     let force_dark = |id| {
@@ -3147,7 +3147,7 @@ fn unnamed_white_space_combination_crosses_the_layout_boundary() {
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let style = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     let computed_style = unsafe { &*style.computed_style_owner.Get() };
     assert_eq!(
@@ -3223,7 +3223,7 @@ fn production_declarations_preserve_comment_token_boundaries() {
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let style = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     let computed_style = unsafe { &*style.computed_style_owner.Get() };
     assert!(!computed_style.Width().IsFixed());
@@ -3239,7 +3239,7 @@ fn connected_style_element_text_is_collected_by_the_document_engine() {
     );
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -3259,13 +3259,13 @@ fn connected_style_element_text_is_collected_by_the_document_engine() {
         Color::FromRGB(255, 0, 0)
     );
     assert_eq!(owner.GetDocument().ActiveStyleSheets().count(), 1);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(owner.GetDocument().ActiveStyleSheets().count(), 1);
 
     let mut narrow = media();
     narrow.viewport_width = 640.0;
     narrow.large_viewport_width = 640.0;
-    engine.Update(&mut owner, &narrow, &[]).unwrap();
+    engine.UpdateWith(&mut owner, &narrow, &[]).unwrap();
     let style = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     let computed_style = unsafe { &*style.computed_style_owner.Get() };
     assert!(!computed_style.Width().IsFixed());
@@ -3287,7 +3287,7 @@ fn compound_class_background_and_zoom_cross_the_layout_boundary_once() {
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -3327,7 +3327,7 @@ fn source_layer_priorities_revert_layer_and_live_dom_mutations() {
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS("@layer first,second;@layer first{.x{width:11px !important;height:13px}}@layer second{#target{width:22px !important;height:24px}}#target{width:33px !important;height:revert-layer}"));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -3352,7 +3352,7 @@ fn source_layer_priorities_revert_layer_and_live_dom_mutations() {
             value: "width:44px!important".into(),
         },
     );
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let s = unsafe {
         &*owner
             .GetDocument()
@@ -3374,7 +3374,7 @@ fn source_layer_priorities_revert_layer_and_live_dom_mutations() {
             value: "different".into(),
         },
     );
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let s = unsafe {
         &*owner
             .GetDocument()
@@ -3394,11 +3394,11 @@ fn dynamic_style_element_replaces_owner_sheet_and_recalculates_connected_nodes()
     let target = node(&owner, "target");
     let sheet = node(&owner, "sheet");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     owner
         .GetDocumentMut()
         .SetTextContent(sheet, "#target{width:19px}".into());
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(owner.GetDocument().ActiveStyleSheets().count(), 1);
     let s = unsafe {
         &*owner
@@ -3428,16 +3428,16 @@ fn dynamic_style_element_replaces_owner_sheet_and_recalculates_connected_nodes()
         .AppendText(inserted, "#target{width:23px}");
     owner.GetDocumentMut().AppendChild(wrapper, inserted);
     owner.GetDocumentMut().AppendChild(parent, wrapper);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 23.0);
     owner.GetDocumentMut().Remove(inserted);
     owner
         .GetDocumentMut()
         .SetTextContent(inserted, "#target{width:29px}".into());
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 19.0);
     owner.GetDocumentMut().AppendChild(wrapper, inserted);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 29.0);
     let removed = owner.GetDocumentMut().CreateElement(
         dom::persistent_document::DOMNamespace::kHTML,
@@ -3449,7 +3449,7 @@ fn dynamic_style_element_replaces_owner_sheet_and_recalculates_connected_nodes()
         .AppendText(removed, "#target{width:99px}");
     owner.GetDocumentMut().AppendChild(parent, removed);
     owner.GetDocumentMut().Remove(removed);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 29.0);
 }
 
@@ -3502,15 +3502,15 @@ fn incremental_inline_and_class_changes_retain_unrelated_computed_style_styles()
     owner.GetDocumentMut().UpdateSVGUseInstances();
     assert_eq!(owner.GetDocument().SVGInstanceElements().count(), 1);
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let full = owner.GetDocument().StyleState().stats.resolved_nodes;
     let unrelated_style = owner.GetDocument().ResolvedStyleHandle(unrelated).unwrap();
     let child_pointer = pointer(&owner, descendant);
-    assert!(engine.Update(&mut owner, &media(), &[]).unwrap().IsEmpty());
+    assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().IsEmpty());
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 0);
     assert_eq!(owner.GetDocument().StyleState().stats.rule_sets_built, 0);
     set_attribute(&mut owner, target, "class", "large");
-    let impact = engine.Update(&mut owner, &media(), &[]).unwrap();
+    let impact = engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(impact.layout && !impact.reattach);
     assert_eq!(width(&owner, target), 20.0);
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 1);
@@ -3521,14 +3521,14 @@ fn incremental_inline_and_class_changes_retain_unrelated_computed_style_styles()
         &owner.GetDocument().ResolvedStyleHandle(unrelated).unwrap()
     ));
     set_attribute(&mut owner, target, "style", "opacity:.25");
-    let impact = engine.Update(&mut owner, &media(), &[]).unwrap();
+    let impact = engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(impact.paint && !impact.layout && !impact.reattach);
     assert_eq!(owner.GetDocument().StyleState().stats.changed_nodes, 1);
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 1);
     // A different selector state with an equal cascade preserves computed style identity.
     let target_style = pointer(&owner, target);
     set_attribute(&mut owner, target, "class", "large extra");
-    assert!(engine.Update(&mut owner, &media(), &[]).unwrap().IsEmpty());
+    assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().IsEmpty());
     assert_eq!(owner.GetDocument().StyleState().stats.changed_nodes, 0);
     assert_eq!(pointer(&owner, target), target_style);
 
@@ -3538,7 +3538,7 @@ fn incremental_inline_and_class_changes_retain_unrelated_computed_style_styles()
     );
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let write = |owner: &mut dom::DOM, property: &str, value: &str| {
         let old = owner
             .GetDocument()
@@ -3563,36 +3563,36 @@ fn incremental_inline_and_class_changes_retain_unrelated_computed_style_styles()
             .unwrap();
     };
     write(&mut owner, "width", "20px");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 20.0);
     assert_eq!(
         engine.TranslatedRuleShadowStats().incremental_style_updates,
         1
     );
     write(&mut owner, "height", "2px"); // added declaration: ordinary recalc
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(
         engine.TranslatedRuleShadowStats().incremental_style_updates,
         0
     );
     write(&mut owner, "width", "var(--w)"); // substitution: ordinary cascade
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 41.0);
     assert_eq!(
         engine.TranslatedRuleShadowStats().incremental_style_updates,
         0
     );
     write(&mut owner, "width", "42px");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 42.0);
     assert_eq!(
         engine.TranslatedRuleShadowStats().incremental_style_updates,
         1
     );
     set_attribute(&mut owner, target, "class", "blocked");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     write(&mut owner, "width", "44px"); // old inline lost to !important
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 60.0);
     assert_eq!(
         engine.TranslatedRuleShadowStats().incremental_style_updates,
@@ -3601,7 +3601,7 @@ fn incremental_inline_and_class_changes_retain_unrelated_computed_style_styles()
     set_attribute(&mut owner, target, "class", "");
     set_attribute(&mut owner, target, "style", "width:50px");
     write(&mut owner, "width", "51px"); // cannot downgrade pending cssText/class recalc
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 51.0);
     assert_eq!(
         engine.TranslatedRuleShadowStats().incremental_style_updates,
@@ -3622,17 +3622,17 @@ fn incremental_inheritance_and_combinator_invalidation_resolve_only_changed_targ
     let plain = node(&owner, "plain");
     let unrelated = node(&owner, "unrelated");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let full = owner.GetDocument().StyleState().stats.resolved_nodes;
     let plain_pointer = pointer(&owner, plain);
     let unrelated_pointer = pointer(&owner, unrelated);
     set_attribute(&mut owner, host, "class", "active");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 31.0);
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 2);
     assert_eq!(pointer(&owner, plain), plain_pointer);
     set_attribute(&mut owner, host, "style", "color:red");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 3);
     assert!(owner.GetDocument().StyleState().stats.resolved_nodes < full);
     assert_eq!(
@@ -3650,7 +3650,7 @@ fn incremental_inheritance_and_combinator_invalidation_resolve_only_changed_targ
     );
     assert_eq!(pointer(&owner, unrelated), unrelated_pointer);
     owner.GetDocumentMut().RemoveAttributeDefault(host, "class");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(unsafe { &*pointer(&owner, target) }.Width().IsAuto());
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 2);
 }
@@ -3670,7 +3670,7 @@ fn attribute_invalidation_uses_compiled_keys_and_link_pseudo_dependencies() {
     let target = node(&owner, "target");
     let unrelated = node(&owner, "unrelated");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let unrelated_pointer = pointer(&owner, unrelated);
     // Unrelated sibling/positional selectors must not widen attribute changes
     // to every element under the parent, even with incomplete match signatures.
@@ -3680,7 +3680,7 @@ fn attribute_invalidation_uses_compiled_keys_and_link_pseudo_dependencies() {
         (preload, "href", "one.js"),
     ] {
         set_attribute(&mut owner, index, name, value);
-        engine.Update(&mut owner, &media(), &[]).unwrap();
+        engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
         assert_eq!(
             owner.GetDocument().StyleState().stats.resolved_nodes,
             1,
@@ -3690,11 +3690,11 @@ fn attribute_invalidation_uses_compiled_keys_and_link_pseudo_dependencies() {
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         "script[src='ready'] ~ #target{width:31px}script[nonce='accepted'] ~ #target{height:32px}body:has(script[src='ready']) #child{height:51px}a:any-link #child{width:41px}a:any-link ~ #target{min-width:42px}",
     ));
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     set_attribute(&mut owner, script, "src", "ready");
     set_attribute(&mut owner, script, "nonce", "accepted");
     set_attribute(&mut owner, anchor, "href", "/destination");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 31.0);
     assert_eq!(unsafe { &*pointer(&owner, target) }.Height().Pixels(), 32.0);
     assert_eq!(width(&owner, child), 41.0);
@@ -3710,7 +3710,7 @@ fn attribute_invalidation_uses_compiled_keys_and_link_pseudo_dependencies() {
     owner
         .GetDocumentMut()
         .RemoveAttributeDefault(script, "nonce");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(unsafe { &*pointer(&owner, target) }.Width().IsAuto());
     assert!(unsafe { &*pointer(&owner, child) }.Width().IsAuto());
     assert!(unsafe { &*pointer(&owner, child) }.Height().IsAuto());
@@ -3728,20 +3728,20 @@ fn incremental_sheet_replacement_and_removal_invalidate_old_and_new_targets() {
     let second = node(&owner, "second");
     let unrelated = node(&owner, "unrelated");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let full = owner.GetDocument().StyleState().stats.resolved_nodes;
     let unrelated_pointer = pointer(&owner, unrelated);
     owner
         .GetDocumentMut()
         .SetTextContent(sheet, "#second{width:22px}".into());
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(unsafe { &*pointer(&owner, first) }.Width().IsAuto());
     assert_eq!(width(&owner, second), 22.0);
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 2);
     assert_eq!(owner.GetDocument().StyleState().stats.rule_sets_built, 1);
     assert!(owner.GetDocument().StyleState().stats.resolved_nodes < full);
     owner.GetDocumentMut().Remove(sheet);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(unsafe { &*pointer(&owner, second) }.Width().IsAuto());
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 1);
     assert_eq!(pointer(&owner, unrelated), unrelated_pointer);
@@ -3756,13 +3756,13 @@ fn incremental_sheet_replacement_and_removal_invalidate_old_and_new_targets() {
     let target = node(&owner, "target");
     let other = node(&owner, "other");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 31.0);
     let target_pointer = pointer(&owner, target);
     owner
         .GetDocumentMut()
         .AppendStyleSheet(crate::ParseCSS("section{height:7px}b+b{opacity:.9}"));
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(pointer(&owner, target), target_pointer);
     // DOM and stylesheet revisions are one batch. Attribute invalidation
     // must keep the old feature owner even after its map key is pruned; an
@@ -3771,7 +3771,7 @@ fn incremental_sheet_replacement_and_removal_invalidate_old_and_new_targets() {
         .GetDocumentMut()
         .SetTextContent(sheet, ".new #target{width:42px}".into());
     set_attribute(&mut owner, parent, "class", "new");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 42.0);
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 2);
     assert_eq!(unsafe { &*pointer(&owner, other) }.Height().Pixels(), 7.0);
@@ -3784,7 +3784,7 @@ fn incremental_sheet_replacement_and_removal_invalidate_old_and_new_targets() {
             ..Default::default()
         },
     );
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(unsafe { &*pointer(&owner, target) }.Width().IsAuto());
 }
 #[test]
@@ -3801,14 +3801,14 @@ fn incremental_append_and_reverse_position_invalidation_preserve_other_branches(
     let last = node(&owner, "last");
     let unrelated = node(&owner, "unrelated");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let full = owner.GetDocument().StyleState().stats.resolved_nodes;
     let unrelated_pointer = pointer(&owner, unrelated);
     let inserted = owner
         .GetDocumentMut()
         .CreateElementDefault(dom::persistent_document::DOMNamespace::kHTML, "li".into());
     owner.GetDocumentMut().AppendChild(list, inserted);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, inserted), 12.0);
     assert!(unsafe { &*pointer(&owner, last) }.Width().IsAuto());
     assert_eq!(unsafe { &*pointer(&owner, last) }.Height().Pixels(), 15.0);
@@ -3829,7 +3829,7 @@ fn incremental_explicit_inheritance_and_display_suppression_follow_parent_change
     let grandchild = node(&owner, "grandchild");
     let unrelated = node(&owner, "unrelated");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let unrelated_pointer = pointer(&owner, unrelated);
     assert!(owner.GetDocument().ResolvedStyleFor(parent).is_none());
     assert!(owner.GetDocument().ResolvedStyleFor(child).is_none());
@@ -3855,7 +3855,7 @@ fn incremental_explicit_inheritance_and_display_suppression_follow_parent_change
         .unwrap();
     assert_eq!(pointer(&owner, grandchild), cached);
     set_attribute(&mut owner, parent, "style", "opacity:.15;display:none");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 1);
     assert!(owner.GetDocument().ResolvedStyleFor(grandchild).is_none());
     engine
@@ -3863,7 +3863,7 @@ fn incremental_explicit_inheritance_and_display_suppression_follow_parent_change
         .unwrap();
     assert_eq!(unsafe { &*pointer(&owner, grandchild) }.Opacity(), 0.15);
     set_attribute(&mut owner, parent, "style", "opacity:.2;display:contents");
-    let impact = engine.Update(&mut owner, &media(), &[]).unwrap();
+    let impact = engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(impact.reattach);
     assert!(
         owner
@@ -3884,7 +3884,7 @@ fn incremental_explicit_inheritance_and_display_suppression_follow_parent_change
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 3);
     assert_eq!(pointer(&owner, unrelated), unrelated_pointer);
     set_attribute(&mut owner, parent, "style", "opacity:.3;display:contents");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(unsafe { &*pointer(&owner, grandchild) }.Opacity(), 0.3);
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 3);
 
@@ -3893,7 +3893,7 @@ fn incremental_explicit_inheritance_and_display_suppression_follow_parent_change
     // traversal must not manufacture a changed style or replace its owner.
     let grandchild_style = pointer(&owner, grandchild);
     set_attribute(&mut owner, parent, "style", "opacity:.3;display:flex");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 3);
     assert_eq!(pointer(&owner, grandchild), grandchild_style);
     assert_eq!(unsafe { &*grandchild_style }.Opacity(), 0.3);
@@ -3915,7 +3915,7 @@ fn display_suppression_queues_one_attachment_root_for_cleared_descendants() {
     let deepest = node(&owner, "n999");
     let mut engine = StyleEngine::new(&owner);
 
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(owner.GetDocument().ResolvedStyleFor(deepest).is_some());
     owner
         .GetDocumentMut()
@@ -3938,7 +3938,7 @@ fn display_suppression_queues_one_attachment_root_for_cleared_descendants() {
         .layout_inputs_require_tree = false;
 
     set_attribute(&mut owner, parent, "style", "display:none");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(owner.GetDocument().ResolvedStyleFor(parent).is_none());
     assert!(owner.GetDocument().ResolvedStyleFor(deepest).is_none());
     let state = owner.GetDocument().StyleState();
@@ -3960,18 +3960,18 @@ fn incremental_child_state_and_sibling_selectors_invalidate_beyond_the_container
     let target = node(&owner, "target");
     let unrelated = node(&owner, "unrelated");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 14.0);
     let unrelated_pointer = pointer(&owner, unrelated);
     let inserted = owner
         .GetDocumentMut()
         .CreateElementDefault(dom::persistent_document::DOMNamespace::kHTML, "b".into());
     owner.GetDocumentMut().AppendChild(container, inserted);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(unsafe { &*pointer(&owner, target) }.Width().IsAuto());
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 2);
     owner.GetDocumentMut().Remove(inserted);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 14.0);
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 1);
     assert_eq!(pointer(&owner, unrelated), unrelated_pointer);
@@ -3990,11 +3990,11 @@ fn incremental_has_and_filtered_nth_selectors_track_mutated_selector_dependencie
     let second = node(&owner, "second");
     let unrelated = node(&owner, "unrelated");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(unsafe { &*pointer(&owner, second) }.Height().Pixels(), 17.0);
     let unrelated_pointer = pointer(&owner, unrelated);
     set_attribute(&mut owner, first, "class", "active");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, host), 25.0);
     assert_eq!(unsafe { &*pointer(&owner, second) }.Opacity(), 0.41);
     assert!(unsafe { &*pointer(&owner, second) }.Height().IsAuto());
@@ -4008,12 +4008,12 @@ fn incremental_has_and_filtered_nth_selectors_track_mutated_selector_dependencie
         "canvas".into(),
     );
     owner.GetDocumentMut().AppendChild(body, probe);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(pointer(&owner, unrelated), unrelated_pointer);
     assert_eq!(unsafe { &*pointer(&owner, second) }.Opacity(), 0.41);
     owner.GetDocumentMut().Remove(probe);
     set_attribute(&mut owner, first, "class", "selected");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(unsafe { &*pointer(&owner, second) }.Opacity(), 1.0);
     assert_eq!(pointer(&owner, unrelated), unrelated_pointer);
 }
@@ -4029,19 +4029,19 @@ fn incremental_appended_sheet_resolves_its_targets_without_revisiting_older_rule
     let first = node(&owner, "first");
     let second = node(&owner, "second");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let first_pointer = pointer(&owner, first);
     owner
         .GetDocumentMut()
         .AppendStyleSheet(crate::ParseCSS("#second{width:20px}"));
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, second), 20.0);
     assert_eq!(pointer(&owner, first), first_pointer);
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 1);
     assert_eq!(owner.GetDocument().StyleState().stats.rule_sets_built, 1);
     // Subsequent selector invalidation compares signatures for the new order.
     set_attribute(&mut owner, first, "class", "unrelated");
-    assert!(engine.Update(&mut owner, &media(), &[]).unwrap().IsEmpty());
+    assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().IsEmpty());
     assert_eq!(pointer(&owner, first), first_pointer);
 }
 
@@ -4074,7 +4074,7 @@ fn production_pseudo_styles_have_independent_cascade_and_computed_style_content(
         owner.GetDocumentMut().AppendChild(parent, hidden);
     }
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let style = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     // #target has greater specificity than .host for content; inline content
     // belongs to the originating element and does not enter the pseudo cascade.
@@ -4150,7 +4150,7 @@ fn production_pseudo_styles_have_independent_cascade_and_computed_style_content(
         .AppendText(sheet, "input::placeholder{color:red !important}");
     let parent = owner.GetDocument().Node(control).Parent().unwrap();
     owner.GetDocumentMut().AppendChild(parent, sheet);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(
         unsafe {
             &*owner
@@ -4173,7 +4173,7 @@ fn production_pseudo_styles_have_independent_cascade_and_computed_style_content(
         sheet,
         "input::-webkit-input-placeholder{color:green !important}".into(),
     );
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(
         unsafe {
             &*owner
@@ -4191,7 +4191,7 @@ fn production_pseudo_styles_have_independent_cascade_and_computed_style_content(
         Color::FromRGB(0, 128, 0)
     );
     owner.GetDocumentMut().Remove(sheet);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(
         unsafe {
             &*owner
@@ -4226,7 +4226,7 @@ fn production_marker_pseudo_owns_cascade_cache_and_content() {
     let item = node(&owner, "item");
     let ordinary = node(&owner, "ordinary");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[marker_ua]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[marker_ua]).unwrap();
 
     let resolved = owner.GetDocument().ResolvedStyleFor(item).unwrap();
     let marker = resolved.marker.as_ref().expect("list item owns ::marker");
@@ -4282,7 +4282,7 @@ fn nested_generated_marker_owns_originating_pseudo_cascade_and_invalidation() {
     let item = node(&owner, "item");
     let mut engine = StyleEngine::new(&owner);
     engine
-        .Update(&mut owner, &media(), &[marker_ua.clone()])
+        .UpdateWith(&mut owner, &media(), &[marker_ua.clone()])
         .unwrap();
 
     let resolved = owner.GetDocument().ResolvedStyleFor(item).unwrap();
@@ -4317,7 +4317,7 @@ fn nested_generated_marker_owns_originating_pseudo_cascade_and_invalidation() {
     let old_marker = marker.computed_style_owner.Get();
 
     set_attribute(&mut owner, item, "class", "swap");
-    engine.Update(&mut owner, &media(), &[marker_ua]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[marker_ua]).unwrap();
     let marker = owner
         .GetDocument()
         .ResolvedStyleFor(item)
@@ -4346,7 +4346,7 @@ fn translated_style_cascade_publishes_pseudo_computed_style_style_with_exact_sta
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(
@@ -4406,7 +4406,7 @@ fn registered_property_owner_is_dependency_scoped_and_reports_exact_apply() {
     let own = node(&owner, "own");
     let invalid = node(&owner, "invalid");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_cascade_attempts, 5, "{stats:?}");
@@ -4476,7 +4476,7 @@ fn production_pseudo_cache_retains_suppressed_attr_content_and_invalidates_it() 
     );
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let old = owner.GetDocument().ResolvedStyleHandle(target).unwrap();
     assert!(old.before.is_none());
     assert!(old.after.is_none());
@@ -4492,7 +4492,7 @@ fn production_pseudo_cache_retains_suppressed_attr_content_and_invalidates_it() 
     }
     .ContentPreventsBoxGeneration());
     set_attribute(&mut owner, target, "data-label", "two");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let current = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     assert!(current.before.is_none());
     let changed = unsafe { &*current.computed_style_owner.Get() }
@@ -4506,7 +4506,7 @@ fn production_pseudo_cache_retains_suppressed_attr_content_and_invalidates_it() 
         "two"
     );
     set_attribute(&mut owner, target, "class", "host show");
-    assert!(engine.Update(&mut owner, &media(), &[]).unwrap().reattach);
+    assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().reattach);
     let current = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     assert_eq!(current.before.as_ref().unwrap().text, "two");
     assert_eq!(
@@ -4515,7 +4515,7 @@ fn production_pseudo_cache_retains_suppressed_attr_content_and_invalidates_it() 
         current.before.as_ref().unwrap().computed_style_owner.Get()
     );
     set_attribute(&mut owner, target, "class", "removed");
-    assert!(engine.Update(&mut owner, &media(), &[]).unwrap().reattach);
+    assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().reattach);
     let current = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     let origin = unsafe { &*current.computed_style_owner.Get() };
     assert!(!origin.HasAnyPseudoElementStyles());
@@ -4534,7 +4534,7 @@ fn production_pseudo_generation_respects_contents_and_suppressed_ancestors() {
     let contents = node(&owner, "contents");
     let suppressed = node(&owner, "suppressed");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let contents = owner.GetDocument().ResolvedStyleFor(contents).unwrap();
     assert!(contents.before.is_some());
     assert!(contents.first_letter.is_none());
@@ -4565,7 +4565,7 @@ fn production_pseudo_local_invalidation_and_unchanged_frame_reuse() {
     let ancestor = node(&owner, "ancestor");
     let unrelated = node(&owner, "unrelated");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -4575,14 +4575,14 @@ fn production_pseudo_local_invalidation_and_unchanged_frame_reuse() {
     let other = owner.GetDocument().ResolvedStyleHandle(unrelated).unwrap();
     assert_eq!(old.before.as_ref().unwrap().text, "one A");
     assert!(old.after.is_none());
-    assert!(engine.Update(&mut owner, &media(), &[]).unwrap().IsEmpty());
+    assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().IsEmpty());
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 0);
     assert!(std::sync::Arc::ptr_eq(
         &old,
         &owner.GetDocument().ResolvedStyleHandle(target).unwrap()
     ));
     set_attribute(&mut owner, target, "data-label", "two");
-    assert!(engine.Update(&mut owner, &media(), &[]).unwrap().reattach);
+    assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().reattach);
     assert_eq!(
         owner
             .GetDocument()
@@ -4599,7 +4599,7 @@ fn production_pseudo_local_invalidation_and_unchanged_frame_reuse() {
         &owner.GetDocument().ResolvedStyleHandle(unrelated).unwrap()
     ));
     set_attribute(&mut owner, ancestor, "class", "ancestor on");
-    assert!(engine.Update(&mut owner, &media(), &[]).unwrap().reattach);
+    assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().reattach);
     assert_eq!(
         owner
             .GetDocument()
@@ -4621,7 +4621,7 @@ fn production_pseudo_local_invalidation_and_unchanged_frame_reuse() {
         .computed_style_owner
         .Get();
     set_attribute(&mut owner, target, "class", "host extra");
-    assert!(engine.Update(&mut owner, &media(), &[]).unwrap().IsEmpty());
+    assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().IsEmpty());
     assert_eq!(
         owner
             .GetDocument()
@@ -4635,7 +4635,7 @@ fn production_pseudo_local_invalidation_and_unchanged_frame_reuse() {
         before
     );
     set_attribute(&mut owner, target, "class", "host hidden");
-    assert!(engine.Update(&mut owner, &media(), &[]).unwrap().reattach);
+    assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().reattach);
     assert!(owner
         .GetDocument()
         .ResolvedStyleFor(target)
@@ -4653,7 +4653,7 @@ fn production_custom_properties_feed_cascade_and_invalidate_inheriting_children(
     let parent = node(&owner, "parent");
     let child = node(&owner, "child");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -4672,7 +4672,7 @@ fn production_custom_properties_feed_cascade_and_invalidate_inheriting_children(
         "style",
         "--size:47px;--tone:red;--bottom:0",
     );
-    let impact = engine.Update(&mut owner, &media(), &[]).unwrap();
+    let impact = engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -4704,12 +4704,12 @@ fn inherited_custom_property_change_skips_proven_passive_intermediaries() {
     let consumer = node(&owner, "consumer");
     let mut engine = StyleEngine::new(&owner);
 
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, consumer), 31.0);
     let passive_style = owner.GetDocument().ResolvedStyleHandle(passive).unwrap();
 
     set_attribute(&mut owner, parent, "style", "--size:47px");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, consumer), 47.0);
     assert!(std::sync::Arc::ptr_eq(
         &passive_style,
@@ -4741,12 +4741,12 @@ fn inherited_custom_property_change_skips_unrelated_variable_consumers() {
     let consumer = node(&owner, "consumer");
     let mut engine = StyleEngine::new(&owner);
 
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, consumer), 31.0);
     let unrelated_style = owner.GetDocument().ResolvedStyleHandle(unrelated).unwrap();
 
     set_attribute(&mut owner, parent, "style", "--size:47px;--tone:blue");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, consumer), 47.0);
     assert!(std::sync::Arc::ptr_eq(
         &unrelated_style,
@@ -4780,12 +4780,12 @@ fn inherited_custom_property_change_skips_unrelated_pseudo_variable_consumers() 
     let consumer = node(&owner, "consumer");
     let mut engine = StyleEngine::new(&owner);
 
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, consumer), 31.0);
     let unrelated_style = owner.GetDocument().ResolvedStyleHandle(unrelated).unwrap();
 
     set_attribute(&mut owner, parent, "style", "--size:47px;--tone:blue");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, consumer), 47.0);
     assert!(std::sync::Arc::ptr_eq(
         &unrelated_style,
@@ -4815,12 +4815,12 @@ fn inherited_custom_property_change_skips_proven_suppressed_elements() {
     let consumer = node(&owner, "consumer");
     let mut engine = StyleEngine::new(&owner);
 
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(owner.GetDocument().ResolvedStyleFor(suppressed).is_none());
     assert_eq!(width(&owner, consumer), 31.0);
 
     set_attribute(&mut owner, parent, "style", "--size:47px;--tone:blue");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, consumer), 47.0);
     assert!(owner.GetDocument().ResolvedStyleFor(suppressed).is_none());
     let stats = &owner.GetDocument().StyleState().stats;
@@ -4852,7 +4852,7 @@ fn shadow_sheet_change_preserves_unrelated_document_dependency_proofs() {
         .AttachShadowRoot(host, dom::persistent_document::DOMShadowRootMode::kOpen);
     let mut engine = StyleEngine::new(&owner);
 
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let unrelated_style = owner.GetDocument().ResolvedStyleHandle(unrelated).unwrap();
     let identity = owner
         .GetDocumentMut()
@@ -4862,10 +4862,10 @@ fn shadow_sheet_change_preserves_unrelated_document_dependency_proofs() {
         .GetDocumentMut()
         .SetAdoptedStyleSheets(shadow, vec![identity])
         .unwrap();
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     set_attribute(&mut owner, parent, "style", "--size:47px;--tone:blue");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, consumer), 47.0);
     assert!(std::sync::Arc::ptr_eq(
         &unrelated_style,
@@ -4891,7 +4891,7 @@ fn incremental_inline_update_preserves_custom_property_dependency_proof() {
     let consumer = node(&owner, "consumer");
     let mut engine = StyleEngine::new(&owner);
 
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let old = owner
         .GetDocument()
         .Node(target)
@@ -4914,7 +4914,7 @@ fn incremental_inline_update_preserves_custom_property_dependency_proof() {
             ..Default::default()
         })
         .unwrap();
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(
         engine.TranslatedRuleShadowStats().incremental_style_updates,
         1
@@ -4923,7 +4923,7 @@ fn incremental_inline_update_preserves_custom_property_dependency_proof() {
     let target_style = owner.GetDocument().ResolvedStyleHandle(target).unwrap();
 
     set_attribute(&mut owner, parent, "style", "--size:47px;--tone:blue");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, consumer), 47.0);
     assert!(std::sync::Arc::ptr_eq(
         &target_style,
@@ -4946,11 +4946,11 @@ fn suppressed_element_recalculates_when_its_display_variable_changes() {
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
 
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(owner.GetDocument().ResolvedStyleFor(target).is_none());
 
     set_attribute(&mut owner, parent, "style", "--visibility:block");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let resolved = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     assert!(resolved.generates_box);
     assert_eq!(
@@ -4970,14 +4970,14 @@ fn local_custom_property_declaration_stops_parent_change() {
     let consumer = node(&owner, "consumer");
     let mut engine = StyleEngine::new(&owner);
 
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, consumer), 9.0);
     let local_style = owner.GetDocument().ResolvedStyleHandle(local).unwrap();
     assert!(unsafe { &*local_style.computed_style_owner.Get() }.HasVariableDeclaration());
     let consumer_style = owner.GetDocument().ResolvedStyleHandle(consumer).unwrap();
 
     set_attribute(&mut owner, parent, "style", "--size:47px");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, consumer), 9.0);
     assert!(std::sync::Arc::ptr_eq(
         &local_style,
@@ -4997,7 +4997,7 @@ fn production_inherited_nested_custom_property_resolves_border_color() {
     );
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -5026,7 +5026,7 @@ fn production_pseudo_sheet_removal_and_unsupported_requests_do_not_fake_content(
     let target = node(&owner, "target");
     let sheet = node(&owner, "sheet");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(engine
         .Diagnostics()
         .iter()
@@ -5058,7 +5058,7 @@ fn production_pseudo_sheet_removal_and_unsupported_requests_do_not_fake_content(
     owner
         .GetDocumentMut()
         .SetTextContent(sheet, "#target::before{content:normal}".into());
-    assert!(engine.Update(&mut owner, &media(), &[]).unwrap().reattach);
+    assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().reattach);
     assert!(owner
         .GetDocument()
         .ResolvedStyleFor(target)
@@ -5081,7 +5081,7 @@ fn production_animation_transition_cascade_writes_computed_style_timing_lists() 
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -5129,7 +5129,7 @@ fn production_animation_transition_cascade_writes_computed_style_timing_lists() 
         "style",
         "animation-delay:500ms;transition-property:none;transition-duration:3s!important",
     );
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -5171,7 +5171,7 @@ fn production_position_and_repeat_values_reach_computed_style_style() {
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -5211,7 +5211,7 @@ fn production_scope_root_limit_nested_and_self_limit() {
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(".item{width:1px;height:2px} @scope (.outer) to (.stop){.item{width:10px} :scope{padding-left:3px} @scope (.inner){& > .item{height:20px}}} @scope (.outer) to (:scope){.item{width:99px}}"));
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     for (id, width, height) in [
         ("direct", 10.0, 2.0),
         ("nested", 10.0, 20.0),
@@ -5259,7 +5259,7 @@ fn production_scope_proximity_precedes_order_after_specificity_and_layer() {
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS("@layer first,second; @scope (.near){.item{width:11px;height:12px}} @scope (.far){.item{width:21px} #target{height:22px}} .item{width:31px} @layer first{@scope (.near){.item{padding-left:13px}}} @layer second{@scope (.far){.item{padding-left:23px}}}"));
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let computed_style = unsafe {
         &*owner
             .GetDocument()
@@ -5292,7 +5292,7 @@ fn production_scope_implicit_owner_and_root_limit_mutation_invalidation() {
     let limit = node(&owner, "limit");
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert!(stats.translated_style_resolver_applied >= 1, "{stats:?}");
     assert_eq!(stats.translated_style_resolver_failures, 0, "{stats:?}");
@@ -5328,7 +5328,7 @@ fn production_scope_implicit_owner_and_root_limit_mutation_invalidation() {
             ..Default::default()
         },
     );
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(read(&owner), (7.0, None));
     owner.GetDocumentMut().SetAttribute(
         limit,
@@ -5346,7 +5346,7 @@ fn production_scope_implicit_owner_and_root_limit_mutation_invalidation() {
             ..Default::default()
         },
     );
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(read(&owner), (7.0, None));
     owner.GetDocumentMut().SetAttribute(
         root,
@@ -5356,7 +5356,7 @@ fn production_scope_implicit_owner_and_root_limit_mutation_invalidation() {
             ..Default::default()
         },
     );
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(read(&owner), (7.0, Some(9.0)));
     assert!(
         engine.Diagnostics().is_empty(),
@@ -5379,7 +5379,7 @@ fn production_container_query_reaches_translated_style_resolver_main_entry() {
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
 
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let full = owner.GetDocument().StyleState().stats.resolved_nodes;
     let initial = owner
         .GetDocument()
@@ -5400,21 +5400,21 @@ fn production_container_query_reaches_translated_style_resolver_main_entry() {
             ..Default::default()
         },
     );
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         owner.GetDocument().StyleState().stats.resolved_nodes < full,
         "unrelated edits must not recalc the whole document because @container exists"
     );
     let root = node(&owner, "root");
     set_attribute(&mut owner, root, "class", "enabled");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(unsafe { &*pointer(&owner, target) }.Height().Pixels(), 23.0);
     assert!(
         owner.GetDocument().StyleState().stats.resolved_nodes <= 2,
         "compiled class invalidation must reach only its subject even beside conditional rules"
     );
     owner.GetDocumentMut().RemoveAttributeDefault(root, "class");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(unsafe { &*pointer(&owner, target) }.Height().IsAuto());
     assert!(
         owner.GetDocument().StyleState().stats.resolved_nodes <= 2,
@@ -5424,7 +5424,7 @@ fn production_container_query_reaches_translated_style_resolver_main_entry() {
     assert!(engine
         .SetContainerSizes(&mut owner, [(container, 200.0, 50.0)])
         .unwrap());
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let wide = unsafe {
         &*owner
             .GetDocument()
@@ -5445,7 +5445,7 @@ fn production_container_query_reaches_translated_style_resolver_main_entry() {
     assert!(engine
         .SetContainerSizes(&mut owner, [(container, 80.0, 50.0)])
         .unwrap());
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let narrow = unsafe {
         &*owner
             .GetDocument()
@@ -5513,11 +5513,11 @@ fn production_slotted_shadow_container_query_uses_flat_tree_ancestry_in_update()
     ));
     let mut engine = StyleEngine::new(&owner);
 
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(engine
         .SetContainerSizes(&mut owner, [(container, 200.0, 50.0)])
         .unwrap());
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let wide = unsafe {
         &*owner
             .GetDocument()
@@ -5534,7 +5534,7 @@ fn production_slotted_shadow_container_query_uses_flat_tree_ancestry_in_update()
     assert!(engine
         .SetContainerSizes(&mut owner, [(container, 80.0, 50.0)])
         .unwrap());
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let narrow = unsafe {
         &*owner
             .GetDocument()
@@ -5609,7 +5609,7 @@ fn update_uses_flat_tree_style_parents_for_slot_assignment_and_fallback() {
         .SpecifiedSize();
     let mut engine = StyleEngine::new(&owner);
 
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(font_size(&owner, host), 31.0);
     assert_eq!(font_size(&owner, shadow_child), 31.0);
     assert_eq!(font_size(&owner, slot), 23.0);
@@ -5620,7 +5620,7 @@ fn update_uses_flat_tree_style_parents_for_slot_assignment_and_fallback() {
     assert_eq!(font_size(&owner, fallback_child), initial_size);
 
     owner.GetDocumentMut().Remove(assigned);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(font_size(&owner, fallback), 23.0);
     assert_eq!(font_size(&owner, fallback_child), 23.0);
 }
@@ -5680,7 +5680,7 @@ fn update_consumes_ordered_manual_slot_owners_and_fallback_activation() {
         .SpecifiedSize();
     let mut engine = StyleEngine::new(&owner);
 
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(font_size(&owner, first), 23.0);
     assert_eq!(font_size(&owner, second), 23.0);
     assert_eq!(font_size(&owner, fallback), initial_size);
@@ -5691,12 +5691,12 @@ fn update_consumes_ordered_manual_slot_owners_and_fallback_activation() {
         assert_eq!(document.ManuallyAssignedNodes(primary), [second]);
         assert_eq!(document.ManuallyAssignedNodes(secondary), [first]);
     }
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(font_size(&owner, first), 29.0);
     assert_eq!(font_size(&owner, second), 23.0);
 
     assert!(owner.GetDocumentMut().AssignSlotNodes(primary, Vec::new()));
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(font_size(&owner, second), initial_size);
     assert_eq!(font_size(&owner, fallback), 23.0);
 }
@@ -5715,7 +5715,7 @@ fn production_animation_shorthand_names_composition_and_inheritance_reach_comput
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -5760,7 +5760,7 @@ fn production_animation_shorthand_names_composition_and_inheritance_reach_comput
         "style",
         "animation:none;animation-composition:replace",
     );
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -5797,7 +5797,7 @@ fn production_grid_template_areas_shorthand_and_inheritance_reach_computed_style
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -5834,7 +5834,7 @@ fn production_grid_template_areas_shorthand_and_inheritance_reach_computed_style
         2.0
     );
     set_attribute(&mut owner, target, "style", "grid:none!important");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -5874,7 +5874,7 @@ fn named_grid_lines_reach_computed_style_track_list_and_grid_positions() {
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_resolver_failures, 0, "{stats:?}");
 
@@ -5910,7 +5910,7 @@ fn translated_element_resolution_retains_dynamic_pseudo_markers() {
     ));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_resolver_failures, 0, "{stats:?}");
@@ -5954,7 +5954,7 @@ fn fetched_background_css_values_reach_computed_style_fill_layer_cache() {
         },
     );
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -6010,7 +6010,7 @@ fn html_hidden_presentation_hint_uses_computed_style_display_and_author_hint_ori
          <div id=direction hidden dir=rtl></div>",
     );
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     for (name, expected) in [
         ("empty", EDisplay::kNone),
         ("invalid", EDisplay::kNone),
@@ -6073,7 +6073,7 @@ fn html_hidden_until_found_uses_content_visibility_and_attribute_mutations_recom
     );
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     for name in ["target", "upper"] {
         let resolved = owner
             .GetDocument()
@@ -6110,7 +6110,7 @@ fn html_hidden_until_found_uses_content_visibility_and_attribute_mutations_recom
     );
     for value in ["", "until-found", "false", "UNTIL-FOUND"] {
         set_attribute(&mut owner, target, "hidden", value);
-        engine.Update(&mut owner, &media(), &[]).unwrap();
+        engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
         engine
             .EnsureComputedStyle(&mut owner, &media(), &[], target)
             .unwrap();
@@ -6139,7 +6139,7 @@ fn html_hidden_until_found_uses_content_visibility_and_attribute_mutations_recom
         );
     }
     owner.GetDocumentMut().RemoveAttribute(target, "hidden", "");
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let computed_style = unsafe {
         &*owner
             .GetDocument()
@@ -6204,7 +6204,7 @@ fn html_hidden_hint_does_not_apply_to_foreign_elements_or_namespaced_attributes(
         crate::ParseUserAgentCSSWithRole("", cssom::CSSUserAgentStyleSheetRole::kSVG),
         crate::ParseUserAgentCSSWithRole("", cssom::CSSUserAgentStyleSheetRole::kMathML),
     ];
-    engine.Update(&mut owner, &media(), &sheets).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &sheets).unwrap();
     for index in &cases {
         let computed_style = unsafe {
             &*owner
@@ -6234,7 +6234,7 @@ fn html_hidden_hint_does_not_apply_to_foreign_elements_or_namespaced_attributes(
     // An earlier namespaced twin cannot mask the real unqualified attribute.
     let html = *cases.last().unwrap();
     set_attribute(&mut owner, html, "hidden", "until-found");
-    engine.Update(&mut owner, &media(), &sheets).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &sheets).unwrap();
     let computed_style = unsafe {
         &*owner
             .GetDocument()
@@ -6249,7 +6249,7 @@ fn html_hidden_hint_does_not_apply_to_foreign_elements_or_namespaced_attributes(
         foundation::EContentVisibility::kHidden
     );
     set_attribute(&mut owner, html, "hidden", "");
-    engine.Update(&mut owner, &media(), &sheets).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &sheets).unwrap();
     assert!(owner.GetDocument().ResolvedStyleFor(html).is_none());
     engine
         .EnsureComputedStyle(&mut owner, &media(), &sheets, html)
@@ -6279,7 +6279,7 @@ fn production_fit_content_tracks_preserve_typed_limits_and_inheritance() {
     );
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -6350,7 +6350,7 @@ fn production_fit_content_rejects_invalid_arguments_without_losing_prior_declara
         )));
         let target = node(&owner, "target");
         let mut engine = StyleEngine::new(&owner);
-        engine.Update(&mut owner, &media(), &[]).unwrap();
+        engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
         let style = owner
             .GetDocument()
             .ResolvedStyleFor(target)

@@ -14,7 +14,7 @@ fn style_engine_grid_lanes_exposure_keeps_stable_grid_fields_and_computed_style_
     );
     let mut engine = StyleEngine::new(&owner);
     engine
-        .Update(&mut owner, &MediaValuesCachedData::default(), &[])
+        .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     for id in [
         P::kGridLanes,
@@ -64,3 +64,5 @@ fn style_engine_grid_lanes_exposure_keeps_stable_grid_fields_and_computed_style_
         .Get()
         .is_null());
 }
+
+use style::testing::StyleEngineTesting as _;

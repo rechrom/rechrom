@@ -19,7 +19,7 @@ fn update(engine: &mut DocumentStyleEngine, owner: &mut DOM) {
         viewport_height: 600.,
         ..Default::default()
     };
-    engine.Update(owner, &media, &[]).unwrap();
+    engine.UpdateWith(owner, &media, &[]).unwrap();
     assert_eq!(
         engine
             .TranslatedRuleShadowStats()

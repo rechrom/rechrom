@@ -13,8 +13,10 @@ pub(super) struct SnappedQueryScrollSnapshot {
     pub(super) current_y: Option<usize>,
 }
 
+// No Page caller drives the snapped-query snapshot owner yet.
+#[allow(dead_code)]
 impl DocumentStyleEngine {
-    pub fn TakeSnappedQuerySubscriptionRequests(&mut self) -> Vec<usize> {
+    pub(crate) fn TakeSnappedQuerySubscriptionRequests(&mut self) -> Vec<usize> {
         let requests = self
             .snapped_query_dependencies
             .borrow()
@@ -23,19 +25,19 @@ impl DocumentStyleEngine {
             .collect::<Vec<_>>();
         requests
     }
-    pub fn MarkSnappedQuerySubscriptionBound(&mut self, node: usize) {
+    pub(crate) fn MarkSnappedQuerySubscriptionBound(&mut self, node: usize) {
         self.snapped_query_bound_dependencies.insert(node);
     }
-    pub fn ForgetSnappedQueryScrollSnapshot(&mut self, scroller: foundation::CompositorElementId) {
+    pub(crate) fn ForgetSnappedQueryScrollSnapshot(&mut self, scroller: foundation::CompositorElementId) {
         self.snapped_query_snapshots.remove(&scroller);
     }
-    pub fn EnsureSnappedQueryScrollSnapshot(&mut self, scroller: foundation::CompositorElementId) {
+    pub(crate) fn EnsureSnappedQueryScrollSnapshot(&mut self, scroller: foundation::CompositorElementId) {
         self.snapped_query_snapshots.entry(scroller).or_default();
     }
-    pub fn SnappedQuerySnapshotSources(&self) -> Vec<foundation::CompositorElementId> {
+    pub(crate) fn SnappedQuerySnapshotSources(&self) -> Vec<foundation::CompositorElementId> {
         self.snapped_query_snapshots.keys().copied().collect()
     }
-    pub fn ObserveSnappedQueryTargets(
+    pub(crate) fn ObserveSnappedQueryTargets(
         &mut self,
         owner: &mut DOM,
         scroller: foundation::CompositorElementId,
@@ -65,7 +67,7 @@ impl DocumentStyleEngine {
     }
     /// PostLayoutSnapshotClient::UpdateSnapshot, snapped_query_scroll_snapshot.cc:29-57;
     /// ContainerQueryEvaluator::SetPendingSnappedStateFromScrollSnapshot, cc386-409.
-    pub fn UpdateSnappedQuerySnapshots(
+    pub(crate) fn UpdateSnappedQuerySnapshots(
         &mut self,
         owner: &mut DOM,
     ) -> Result<bool, DocumentStyleError> {

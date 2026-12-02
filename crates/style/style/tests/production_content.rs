@@ -40,7 +40,7 @@ fn content_string_attr_important_and_mutation_use_computed_style_data() {
         "#target{content:'origin'} #target::before{content:'wrong'} #target::before{content:attr(DATA-LABEL) ' \\41' !important} #target::before{content:'later'} #target::after{content:none}"));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -70,7 +70,7 @@ fn content_string_attr_important_and_mutation_use_computed_style_data() {
             ..Default::default()
         },
     );
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let resolved = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     assert_eq!(
         content(unsafe { &*resolved.before.as_ref().unwrap().computed_style_owner.Get() }),
@@ -86,7 +86,7 @@ fn content_inherit_is_chromium_noop_and_revert_layer_uses_normal_cascade() {
         "@layer base, override; #target{content:'origin'} #target::after{content:'earlier';content:inherit !important} @layer base{#target::before{content:'base'}} @layer override{#target::before{content:'override';content:revert-layer}}"));
     let target = node(&owner, "target");
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -106,3 +106,5 @@ fn content_inherit_is_chromium_noop_and_revert_layer_uses_normal_cascade() {
     assert!(unsafe { &*inherited }.HasExplicitInheritance());
     assert!(computed_style.ChildHasExplicitInheritance());
 }
+
+use style::testing::StyleEngineTesting as _;

@@ -55,7 +55,7 @@ fn handle(engine: &DocumentStyleEngine, owner: &DOM, element: usize) -> Rc<usize
 }
 
 fn update(engine: &mut DocumentStyleEngine, owner: &mut DOM) {
-    engine.Update(owner, &media(), &[]).unwrap();
+    engine.UpdateWith(owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_resolver_failures, 0, "{stats:?}");
 }
@@ -423,9 +423,9 @@ fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
     // Built-in UA special pseudos remain conservative. The warm discarded
     // ordinary probe may be omitted, but ordinary resolution must still run.
     let ua = vec![crate::ParseUserAgentCSS(include_str!(
-        "../../../../browser/resources/user_agent/html.css"
+        "../../resources/user_agent/html.css"
     ))];
-    engine.Update(&mut owner, &media(), &ua).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &ua).unwrap();
     assert!(!engine.matches[&target].complete);
     let sheets_owner = engine.active_sheets.clone();
     let sheets = sheets_owner
@@ -499,13 +499,13 @@ fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
     // with an incomplete signature. Exercise an actual ancestor key here so
     // that the conservative candidate-resolution contract is still covered.
     attribute(&mut owner, root, "class", "never");
-    engine.Update(&mut owner, &media(), &ua).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &ua).unwrap();
     assert_eq!(style(&owner, target).Width().Pixels(), 20.);
     assert_eq!(style(&owner, target).Height().Pixels(), 5.);
     assert!(owner.GetDocument().StyleState().stats.resolved_nodes >= 2);
     // Conditional probes retain the old diagnostic path and multiplicity.
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS("@scope (.scope::before){.hit{width:21px}} @container style(--x: var(--y)){.hit{height:1px}}"));
-    engine.Update(&mut owner, &media(), &ua).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &ua).unwrap();
     let sheets_owner = engine.active_sheets.clone();
     let sheets = sheets_owner
         .iter()

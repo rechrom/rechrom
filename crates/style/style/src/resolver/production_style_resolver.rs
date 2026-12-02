@@ -7012,7 +7012,7 @@ mod tests {
             .AppendStyleSheet(crate::ParseCSS(css));
         let target = element_with_id(owner.GetDocument(), "target");
         let mut engine = crate::StyleEngine::new(&owner);
-        engine.Update(&mut owner, &media, &[]).unwrap();
+        engine.UpdateWith(&mut owner, &media, &[]).unwrap();
         let expected = unsafe {
             &*owner
                 .GetDocument()
@@ -7258,7 +7258,7 @@ mod tests {
             .AppendStyleSheet(crate::ParseCSS(css));
         let target = element_with_id(owner.GetDocument(), "target");
         let mut engine = crate::StyleEngine::new(&owner);
-        engine.Update(&mut owner, &media, &[]).unwrap();
+        engine.UpdateWith(&mut owner, &media, &[]).unwrap();
         let expected = unsafe {
             &*owner
                 .GetDocument()

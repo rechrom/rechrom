@@ -60,7 +60,7 @@ fn update(
     owner: &mut dom::DOM,
     width: f64,
 ) -> dom::style_state::StyleUpdateImpact {
-    let impact = engine.Update(owner, &media(width), &[]).unwrap();
+    let impact = engine.UpdateWith(owner, &media(width), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -253,3 +253,5 @@ fn document_author_scope_and_unicode_family_folding_keep_alias_names_case_sensit
     assert_eq!(actual(&owner, "outside", "Straße"), ss(2));
     assert_eq!(actual(&owner, "inside", "Straße"), ss(3));
 }
+
+use style::testing::StyleEngineTesting as _;

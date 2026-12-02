@@ -67,7 +67,7 @@ fn svg_hints_survive_production_inheritance_cascade_and_mutation() {
         ..Default::default()
     };
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media, &ua).unwrap();
+    engine.UpdateWith(&mut owner, &media, &ua).unwrap();
     assert!(computed_style(&owner, "inherited").FillPaint().IsNone());
     assert!(computed_style(&owner, "inherited")
         .StrokePaint()
@@ -125,7 +125,7 @@ fn svg_hints_survive_production_inheritance_cascade_and_mutation() {
             ..Default::default()
         },
     );
-    engine.Update(&mut owner, &media, &ua).unwrap();
+    engine.UpdateWith(&mut owner, &media, &ua).unwrap();
     assert_eq!(
         computed_style(&owner, "inherited").StrokeWidth().length(),
         &Length::Fixed(7)
@@ -137,7 +137,7 @@ fn svg_hints_survive_production_inheritance_cascade_and_mutation() {
     owner
         .GetDocumentMut()
         .RemoveAttributeDefault(group, "stroke-width");
-    engine.Update(&mut owner, &media, &ua).unwrap();
+    engine.UpdateWith(&mut owner, &media, &ua).unwrap();
     assert_eq!(
         computed_style(&owner, "inherited").StrokeWidth().length(),
         &Length::Fixed(1)

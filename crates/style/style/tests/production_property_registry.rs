@@ -28,7 +28,7 @@ fn width(owner: &dom::DOM, id: &str) -> f64 {
     .Pixels() as f64
 }
 fn update(engine: &mut StyleEngine, owner: &mut dom::DOM, width: f64) {
-    engine.Update(owner, &media(width), &[]).unwrap();
+    engine.UpdateWith(owner, &media(width), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -221,3 +221,5 @@ fn replacing_layer_order_rebuilds_registry_and_typed_color_queries_match() {
     update(&mut engine, &mut owner, 800.);
     assert_eq!(width(&owner, "target"), 11.);
 }
+
+use style::testing::StyleEngineTesting as _;

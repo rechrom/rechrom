@@ -241,7 +241,7 @@ fn variables_and_container_numeric_ranges_compute_through_production_style() {
         large_viewport_height: 600.0,
         ..Default::default()
     };
-    engine.Update(&mut owner, &media, &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media, &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -277,7 +277,7 @@ fn variables_and_container_numeric_ranges_compute_through_production_style() {
             ..Default::default()
         },
     );
-    engine.Update(&mut owner, &media, &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media, &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -430,3 +430,5 @@ fn typed_math_leaves_lower_to_computed_style_calculations_in_canonical_units() {
         );
     }
 }
+
+use style::testing::StyleEngineTesting as _;

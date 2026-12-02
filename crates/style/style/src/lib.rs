@@ -109,9 +109,18 @@ pub use production_style_sheet_projection::{
 pub use vision_deficiency::{CreateVisionDeficiencyFilterUrl, VisionDeficiency};
 
 pub mod document_style_engine;
-pub use document_style_engine::{
-    DocumentStyleEngine as StyleEngine, DocumentStyleError, UserAgentStyleSheetInput,
-};
+pub use document_style_engine::{DocumentStyleEngine as StyleEngine, DocumentStyleError};
+/// The style half of a lifecycle update: what `StyleEngine::Update` reports to
+/// Layout and Paint (reattach / relayout / repaint). The value is the DOM's
+/// `style_state::StyleUpdateImpact`, which Document mutations also accumulate.
+pub use dom::style_state::StyleUpdateImpact as StyleUpdateResult;
+/// `StyleEngine::Apply`'s input.
+pub mod mutation;
+/// `StyleEngine::Query`'s borrowed read view.
+pub mod queries;
+#[doc(hidden)]
+pub mod testing;
+mod user_agent_style_sheets;
 #[cfg(test)]
 mod document_style_engine_test;
 #[cfg(test)]

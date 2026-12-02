@@ -43,7 +43,7 @@ fn ordinary_auto_current_and_literal_colors_reach_computed_style_and_css_wide() 
     let mut owner = html::html_parser::ParseHTML("<div id=p style='accent-color:currentColor;caret-color:rgba(10,20,30,.5)'><div id=c style='accent-color:inherit;caret-color:unset'></div><div id=i style='accent-color:initial;caret-color:initial'></div><div id=v style='accent-color:#1234;caret-color:currentColor'></div><div id=a style='accent-color:auto;caret-color:auto'></div></div>");
     let mut engine = StyleEngine::new(&owner);
     engine
-        .Update(&mut owner, &MediaValuesCachedData::default(), &[])
+        .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -86,7 +86,7 @@ fn visited_computed_style_slots_are_separate_and_inherit_parent_unvisited_colors
     let ua = style::production_style_sheet_projection::ProjectStyleSheet(&parsed);
     let mut engine = StyleEngine::new(&owner);
     engine
-        .Update(&mut owner, &MediaValuesCachedData::default(), &[ua])
+        .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[ua])
         .unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -136,7 +136,7 @@ fn color_scheme_computed_style_flags_follow_preference_only_page_settings_and_fo
     let mut media = MediaValuesCachedData::default();
     media.preferred_color_scheme = PreferredColorScheme::kDark;
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media, &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media, &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -167,7 +167,7 @@ fn color_scheme_computed_style_flags_follow_preference_only_page_settings_and_fo
             },
         )
         .unwrap();
-    engine.Update(&mut owner, &media, &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media, &[]).unwrap();
     assert!(!computed_style(&owner, "p").DarkColorScheme());
     assert!(
         computed_style(&owner, "n").DarkColorScheme()
@@ -177,7 +177,7 @@ fn color_scheme_computed_style_flags_follow_preference_only_page_settings_and_fo
     assert!(!computed_style(&owner, "n").ColorSchemeFlagsIsNormal());
     assert!(schemes(computed_style(&owner, "n")).is_empty());
     media.preferred_color_scheme = PreferredColorScheme::kLight;
-    engine.Update(&mut owner, &media, &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media, &[]).unwrap();
     assert!(
         computed_style(&owner, "p").DarkColorScheme()
             && computed_style(&owner, "p").ColorSchemeForced()
@@ -194,7 +194,7 @@ fn color_scheme_computed_style_flags_follow_preference_only_page_settings_and_fo
     engine
         .SetColorSchemeSettings(&mut owner, ColorSchemeSettings::default())
         .unwrap();
-    engine.Update(&mut owner, &media, &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media, &[]).unwrap();
     assert!(!computed_style(&owner, "b").DarkColorScheme());
     assert!(computed_style(&owner, "d").DarkColorScheme());
     assert!(!computed_style(&owner, "p").ColorSchemeForced());
@@ -289,7 +289,7 @@ fn document_element_initial_color_follows_final_scheme_and_author_overrides() {
         ));
         let mut engine = StyleEngine::new(&owner);
         engine
-            .Update(&mut owner, &MediaValuesCachedData::default(), &[])
+            .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
             .unwrap();
         assert!(
             engine.Diagnostics().is_empty(),
@@ -325,3 +325,5 @@ fn document_element_initial_color_follows_final_scheme_and_author_overrides() {
         );
     }
 }
+
+use style::testing::StyleEngineTesting as _;

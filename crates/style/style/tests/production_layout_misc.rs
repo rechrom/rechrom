@@ -34,7 +34,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
 fn update(owner: &mut dom::DOM) {
     let mut engine = StyleEngine::new(owner);
     engine
-        .Update(owner, &MediaValuesCachedData::default(), &[])
+        .UpdateWith(owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -60,7 +60,7 @@ fn br_clear_presentation_hint_uses_the_normal_cascade_and_updates_in_place() {
         .unwrap();
     let mut engine = StyleEngine::new(&owner);
     engine
-        .Update(&mut owner, &MediaValuesCachedData::default(), &[])
+        .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert_eq!(computed_style(&owner, "all").Clear(), EClear::kBoth);
     assert_eq!(computed_style(&owner, "left").Clear(), EClear::kLeft);
@@ -75,7 +75,7 @@ fn br_clear_presentation_hint_uses_the_normal_cascade_and_updates_in_place() {
         },
     );
     engine
-        .Update(&mut owner, &MediaValuesCachedData::default(), &[])
+        .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert_eq!(computed_style(&owner, "all").Clear(), EClear::kRight);
 }
@@ -294,7 +294,7 @@ fn invalid_declarations_preserve_valid_computed_style_values() {
     let mut owner=html::html_parser::ParseHTML("<div id=x style='aspect-ratio:4/3;aspect-ratio:2 / -1;column-count:3;column-count:0;column-width:8px;column-width:-1px;contain:paint;contain:paint paint;contain-intrinsic-width:auto 10px;contain-intrinsic-width:auto;orphans:3;orphans:0'></div>");
     let mut engine = StyleEngine::new(&mut owner);
     engine
-        .Update(&mut owner, &MediaValuesCachedData::default(), &[])
+        .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -318,3 +318,5 @@ fn invalid_declarations_preserve_valid_computed_style_values() {
         10.0
     );
 }
+
+use style::testing::StyleEngineTesting as _;

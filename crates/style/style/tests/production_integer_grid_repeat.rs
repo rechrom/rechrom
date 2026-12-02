@@ -130,7 +130,7 @@ fn repeat_computed_style_named_lines_and_ordered_flags_use_expanded_indices() {
     let mut owner=html::html_parser::ParseHTML("<div id=g style='grid-template-columns:[outer] 5px repeat(2,[a] minmax(0,1fr) [b] 10px [end]) [tail] 7px'></div>");
     let mut engine = StyleEngine::new(&owner);
     engine
-        .Update(&mut owner, &MediaValuesCachedData::default(), &[])
+        .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -169,3 +169,5 @@ fn repeat_computed_style_named_lines_and_ordered_flags_use_expanded_indices() {
     assert!(ordered[&3][1].is_in_repeat && !ordered[&3][1].is_first_repeat);
     assert!(!ordered[&5][1].is_in_repeat);
 }
+
+use style::testing::StyleEngineTesting as _;

@@ -39,7 +39,7 @@ fn palettes_retain_computed_style_owner_name_and_css_wide_inheritance() {
         "<div id=p style='font-palette:dark'><div id=c style='font-palette:inherit'></div><div id=u style='font-palette:unset'></div><div id=i style='font-palette:initial'></div><div id=n style='font-palette:normal'></div></div><div id=l style='font-palette:light'></div><div id=custom style='font-palette:--Case'></div>",
     );
     let mut e = StyleEngine::new(&d);
-    e.Update(&mut d, &MediaValuesCachedData::default(), &[])
+    e.UpdateWith(&mut d, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert!(e.Diagnostics().is_empty(), "{:?}", e.Diagnostics());
     let p = computed_style(&d, "p")
@@ -215,3 +215,5 @@ fn palette_invalid_partial_and_internal_exposure_are_typed() {
         }
     }
 }
+
+use style::testing::StyleEngineTesting as _;

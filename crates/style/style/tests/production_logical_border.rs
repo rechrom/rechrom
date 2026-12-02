@@ -18,7 +18,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
 fn update(owner: &mut dom::DOM) {
     let mut engine = StyleEngine::new(owner);
     engine
-        .Update(owner, &MediaValuesCachedData::default(), &[])
+        .UpdateWith(owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -287,3 +287,5 @@ fn source_expansion_metadata_defaults_and_invalid_declarations_are_atomic() {
     assert_eq!(specified(x), [5, 7, 5, 7]);
     assert_eq!(styles(x), [S::kSolid, S::kDotted, S::kSolid, S::kDotted]);
 }
+
+use style::testing::StyleEngineTesting as _;

@@ -48,7 +48,7 @@ fn text_align_match_parent_uses_parent_direction_and_root_computes_start() {
     let mut owner = html::html_parser::ParseHTML("<html id=root style='text-align:-webkit-match-parent'><body><div id=p style='direction:rtl;text-align:start'><div id=c style='direction:ltr;text-align:-webkit-match-parent'></div><div id=inherit style='text-align:inherit'></div></div><div style='direction:rtl;text-align:end'><div id=end style='text-align:-webkit-match-parent'></div></div></body></html>");
     let mut engine = StyleEngine::new(&owner);
     engine
-        .Update(&mut owner, &MediaValuesCachedData::default(), &[])
+        .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -224,3 +224,5 @@ fn public_color_initials_reset_existing_fields_and_inherit_still_works() {
     assert!(b.TapHighlightColor() == &ComputedStyleInitialValues::InitialTapHighlightColor());
     assert!(b.TextFillColor().IsCurrentColor());
 }
+
+use style::testing::StyleEngineTesting as _;

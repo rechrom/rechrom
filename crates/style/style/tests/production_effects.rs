@@ -92,7 +92,7 @@ fn local_clip_path_url_reaches_typed_computed_style_reference() {
 fn update(owner: &mut dom::DOM) {
     let mut engine = StyleEngine::new(owner);
     engine
-        .Update(owner, &MediaValuesCachedData::default(), &[])
+        .UpdateWith(owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -305,3 +305,5 @@ fn invalid_supported_effect_values_and_missing_computed_style_owners_are_typed()
         ));
     }
 }
+
+use style::testing::StyleEngineTesting as _;

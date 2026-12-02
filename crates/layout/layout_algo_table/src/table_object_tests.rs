@@ -14,6 +14,7 @@ use layout_base::internal::{
 };
 use layout_base::{layout_registry::LayoutRegistry, layout_engine::LayoutEngine};
 use std::collections::BTreeMap;
+use style::testing::StyleEngineTesting as _;
 
 #[test]
 fn table_objects_match_unchanged_cpp_tree_and_mutations() {
@@ -30,7 +31,7 @@ fn objects_body() {
         )));
     let mut style_engine = style::StyleEngine::new(&owner);
     style_engine
-        .Update(
+        .UpdateWith(
             &mut owner,
             &style::media_queries::media_values_cached::MediaValuesCachedData {
                 viewport_width: 1024.0,

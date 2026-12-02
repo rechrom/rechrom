@@ -23,7 +23,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
 }
 fn update(owner: &mut dom::DOM) {
     let mut e = StyleEngine::new(owner);
-    e.Update(owner, &MediaValuesCachedData::default(), &[])
+    e.UpdateWith(owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert!(e.Diagnostics().is_empty(), "{:?}", e.Diagnostics());
 }
@@ -327,3 +327,5 @@ fn anchor_invalid_grammars_and_computed_style_capacity_remain_explicit() {
         )
     );
 }
+
+use style::testing::StyleEngineTesting as _;

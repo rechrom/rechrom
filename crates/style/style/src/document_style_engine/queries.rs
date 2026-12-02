@@ -53,3 +53,137 @@ pub(super) fn OrdinarySignatureElement(document: &Document, index: usize) -> boo
         && document.TreeScopeRoot(index) == document.Root()
         && document.CorrespondingSVGElement(index).is_none()
 }
+
+/// The Style engine's read door: a borrowed, read-only view over the live
+/// StyleEngine owner (Blink callers read `GetDocument().GetStyleEngine()`
+/// directly). Nothing here mutates or snapshots engine state.
+#[derive(Clone, Copy)]
+pub struct StyleQuery<'a> {
+    pub(super) engine: &'a DocumentStyleEngine,
+}
+
+impl<'a> StyleQuery<'a> {
+    /// The engine released its resolvers in StyleEngine::DidDetach
+    /// (style_engine.cc:1041-1081).
+    pub fn IsDetached(self) -> bool {
+        self.engine.detached
+    }
+
+    /// The Document's CSSOM parser/execution context owner (Document::
+    /// elem_sheet_ and the CSSParserContext inputs, style_element.cc). The
+    /// fetcher binds its referrer-policy slot into it.
+    pub fn CSSOMSource(self) -> Rc<crate::cssom_execution_context::DocumentCSSOMSource> {
+        self.engine.cssom_document.clone()
+    }
+
+    /// Typed diagnostics retained by the last Update: unsupported declarations
+    /// are skipped by the cascade and recorded here.
+    pub fn Diagnostics(self) -> &'a [DocumentStyleError] {
+        &self.engine.diagnostics
+    }
+
+    /// cpp: document.h Document::GetPropertyRegistry (property_registry.h).
+    pub fn PropertyRegistry(self) -> &'a crate::property_registry::PropertyRegistry {
+        &self.engine.property_registry
+    }
+
+    /// Source Element flags read by touch_adjustment.cc:112-114. The same
+    /// compiled selector owner records these flags during element matching.
+    pub fn ChildrenOrSiblingsAffectedByActiveOrHover(self, document: &Document, id: u64) -> bool {
+        use crate::selector_checker::ElementInvalidationFlag as F;
+        let Some(index) = document.FindNodeById(id) else {
+            return false;
+        };
+        let selectors = self.engine.selectors.borrow();
+        selectors.ElementHasInvalidationFlag(index, F::ChildrenOrSiblingsAffectedByActive)
+            || selectors.ElementHasInvalidationFlag(index, F::ChildrenOrSiblingsAffectedByHover)
+    }
+
+    // Source: StyleEngine::UsesWindowInactiveSelector, style_engine.cc/h.
+    // The active production RuleSets retain this metadata; no CSSOM projection
+    // is reparsed at focus/activation time.
+    pub fn UsesWindowInactiveSelector(self) -> bool {
+        self.engine
+            .translated_rule_sets
+            .values()
+            .any(|rules| rules.Features().uses_window_inactive_selector)
+    }
+
+    /// Whether any active sheet carries an @container rule (the
+    /// RuleFeatureSet container-query metadata StyleEngine consults before
+    /// UpdateStyleAndLayoutTreeForContainer).
+    pub fn HasContainerQueries(self) -> bool {
+        self.engine.active_sheets.iter().any(|(sheet, _)| {
+            sheet
+                .rules
+                .iter()
+                .any(|rule| !rule.container_conditions.is_empty())
+        })
+    }
+
+    /// Source style_engine.cc:4659-4671. The Page supplies its live preferred
+    /// setting; the canonical LayoutObject style is borrowed without projection.
+    pub fn ResolveColorSchemeForEmbedding(
+        self,
+        style: Option<&ComputedStyle>,
+        preferred: crate::PreferredColorScheme,
+    ) -> crate::PreferredColorScheme {
+        if style.is_none_or(|style| style.ColorSchemeFlagsIsNormal()) {
+            return preferred;
+        }
+        if style.expect("embedding style").DarkColorScheme() {
+            crate::PreferredColorScheme::kDark
+        } else {
+            crate::PreferredColorScheme::kLight
+        }
+    }
+
+    pub fn CustomPropertyMemoryDiagnostics(self) -> CustomPropertyMemoryDiagnostics {
+        let mut stats = CustomPropertyMemoryDiagnostics {
+            node_entries: self.engine.custom_properties.len(),
+            ..Default::default()
+        };
+        let (mut records, mut maps, mut registered, mut data) = (
+            HashSet::new(),
+            HashSet::new(),
+            HashSet::new(),
+            HashSet::new(),
+        );
+        for custom in self.engine.custom_properties.values() {
+            if !records.insert(Rc::as_ptr(custom)) {
+                continue;
+            }
+            stats.custom_records += 1;
+            if maps.insert(custom.values.root_id()) {
+                stats.value_maps += 1;
+                stats.value_entries += custom.values.len();
+                stats.value_key_capacity += custom
+                    .values
+                    .keys()
+                    .map(std::string::String::capacity)
+                    .sum::<usize>();
+                stats.value_bucket_payload_capacity_estimate += custom.values.storage_nodes()
+                    * std::mem::size_of::<(std::string::String, ComputedVariableValue)>();
+                for value in custom.values.values() {
+                    if let ComputedVariableValue::Data(value) = value {
+                        if data.insert(Rc::as_ptr(value)) {
+                            stats.variable_data_owners += 1;
+                            stats.token_inline_capacity += value.tokens.capacity()
+                                * std::mem::size_of::<crate::production_css_value::VariableToken>();
+                        }
+                    }
+                }
+            }
+            if registered.insert(custom.registered_values.root_id()) {
+                stats.registered_maps += 1;
+                stats.registered_entries += custom.registered_values.len();
+                stats.registered_key_capacity += custom
+                    .registered_values
+                    .keys()
+                    .map(std::string::String::capacity)
+                    .sum::<usize>();
+            }
+        }
+        stats
+    }
+}

@@ -68,7 +68,7 @@ fn media_query_diff_invalidates_repeated_selector_buckets_in_both_directions() {
         let mut environment = media();
         environment.viewport_width = viewport;
         environment.large_viewport_width = viewport;
-        engine.Update(&mut owner, &environment, &[]).unwrap();
+        engine.UpdateWith(&mut owner, &environment, &[]).unwrap();
         for id in ["a", "b", "c"] {
             assert_eq!(
                 computed_style(&owner, id).Width().Pixels(),
@@ -101,7 +101,7 @@ fn clip_rect_and_page_locale_reach_computed_style_cascade_with_css_wide() {
         style::production_style_sheet_projection::ProjectStyleSheet(&sheet),
     );
     let mut engine = StyleEngine::new(&owner);
-    engine.Update(&mut owner, &media(), &[]).unwrap();
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
         "{:?}",
@@ -382,3 +382,5 @@ fn viewport_grammar_invalid_values_and_quirks_are_precise() {
         "rect(1px, 2px, 3px, 4px)"
     );
 }
+
+use style::testing::StyleEngineTesting as _;

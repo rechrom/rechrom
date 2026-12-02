@@ -43,7 +43,7 @@ fn media() -> style::media_queries::media_values_cached::MediaValuesCachedData {
 }
 
 fn update(engine: &mut style::StyleEngine, owner: &mut dom::DOM) {
-    engine.Update(owner, &media(), &[]).expect("style update");
+    engine.UpdateWith(owner, &media(), &[]).expect("style update");
 }
 
 fn check_gradient(resources: &dom::persistent_document::ResolvedStyleResources) {
@@ -183,3 +183,5 @@ fn generated_properties_report_unsupported_without_losing_valid_declarations() {
         }
     }
 }
+
+use style::testing::StyleEngineTesting as _;

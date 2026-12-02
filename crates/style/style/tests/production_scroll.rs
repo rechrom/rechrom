@@ -29,7 +29,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
 fn update(owner: &mut dom::DOM) {
     let mut engine = StyleEngine::new(owner);
     engine
-        .Update(owner, &MediaValuesCachedData::default(), &[])
+        .UpdateWith(owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -325,3 +325,5 @@ fn scroll_consumers_reject_invalid_values_and_preserve_runtime_boundaries() {
         "center"
     );
 }
+
+use style::testing::StyleEngineTesting as _;

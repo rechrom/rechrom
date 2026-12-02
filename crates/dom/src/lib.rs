@@ -40,7 +40,7 @@ pub mod style_state;
 pub mod svg_path_parser;
 pub use persistent_document::{
     DOMAutofillState, DOMInputType, DOMNamespace, DOMNodeType, PersistentDocument,
-    PersistentDocument as Document, StyleDocument, DOM,
+    PersistentDocument as Document, DOM,
 };
 
 pub use ::image_resource::ImageResourceMetadata;
