@@ -5,7 +5,7 @@ use support::test_thread;
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::{paint::{FragmentPaintData, PaintFragmentCursor}, input::{FontFace, TrackedElementFrameToken, TrackedElementRelativeRect, TrackedElementSubRect, TrackedElementSubRectType}, testing::{LayoutObject, LayoutObjectFactoryScope}};
-use paint::paint_engine::PaintArtifact;
+use paint::artifact::PaintArtifact;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -176,7 +176,7 @@ fn svg_no_layer_keeps_sibling_paint_order_and_old_frames() {
                 "SVG descendant has no native layer"
             );
             assert!(
-                !paint::paint_order::ClassifyFragmentPaintLayer(f, false, false).is_paint_layer,
+                !paint::queries::ClassifyFragmentPaintLayer(f, false, false).is_paint_layer,
                 "native no-layer ownership was replaced for {name}"
             );
         }
@@ -228,16 +228,16 @@ fn svg_mask_is_owned_by_the_svg_paint_scope_without_a_css_layer() {
         assert!(masked.paint.paint_layer_state_is_authoritative);
         assert_eq!(masked.paint.PaintLayerClientId(), 0);
         assert!(!masked.paint.style.mask_images.is_empty());
-        let classification = paint::paint_order::ClassifyFragmentPaintLayer(masked, false, false);
+        let classification = paint::queries::ClassifyFragmentPaintLayer(masked, false, false);
         assert!(!classification.is_paint_layer);
         let artifact = &page.CurrentPaintArtifact().unwrap();
-        assert!(artifact.display_items.get(&paint::artifact_access()).iter().any(|item| {
+        assert!(artifact.display_items.get(&paint::artifact::artifact_access()).iter().any(|item| {
             item.id.client_id == masked.paint.DisplayItemClientId()
-                && item.id.r#type == paint::display_item_id::DisplayItemIdType::kSVGMask
+                && item.id.r#type == paint::artifact::display_item_id::DisplayItemIdType::kSVGMask
         }));
         assert!(artifact.items.iter().any(|item| {
             item.node_id == id(&page, "masked")
-                && item.r#type == paint::paint_engine::DisplayItemType::kSaveLayerDstIn
+                && item.r#type == paint::artifact::DisplayItemType::kSaveLayerDstIn
         }));
     });
 }
@@ -251,7 +251,7 @@ fn svg_shape_publishes_region_capture_bounds_before_cached_drawing() {
         );
         let node_id = id(&page, "capture");
         let old = page.CurrentPaintArtifact().unwrap().clone();
-        assert!(old.chunks.get(&paint::artifact_access()).iter().all(|chunk| chunk
+        assert!(old.chunks.get(&paint::artifact::artifact_access()).iter().all(|chunk| chunk
             .compositor
             .as_deref()
             .and_then(|metadata| metadata.region_capture_data.as_deref())
@@ -264,7 +264,7 @@ fn svg_shape_publishes_region_capture_bounds_before_cached_drawing() {
             if page
                 .CurrentPaintArtifact()
                 .unwrap()
-                .chunks.get(&paint::artifact_access())
+                .chunks.get(&paint::artifact::artifact_access())
                 .iter()
                 .any(|chunk| {
                     chunk
@@ -293,7 +293,7 @@ fn svg_shape_publishes_region_capture_bounds_before_cached_drawing() {
         );
 
         let artifact = page.CurrentPaintArtifact().unwrap();
-        let access = paint::artifact_access();
+        let access = paint::artifact::artifact_access();
         let regions = artifact
             .chunks.get(&access)
             .iter()
@@ -305,14 +305,14 @@ fn svg_shape_publishes_region_capture_bounds_before_cached_drawing() {
         assert_eq!(regions.len(), 1);
         assert_eq!(
             regions[0].1,
-            paint::paint_engine::PaintRect {
+            paint::artifact::PaintRect {
                 x: 10.0,
                 y: 20.0,
                 width: 30.0,
                 height: 40.0,
             }
         );
-        assert!(old.chunks.get(&paint::artifact_access()).iter().all(|chunk| chunk
+        assert!(old.chunks.get(&paint::artifact::artifact_access()).iter().all(|chunk| chunk
             .compositor
             .as_deref()
             .and_then(|metadata| metadata.region_capture_data.as_deref())
@@ -353,14 +353,14 @@ fn html_box_publishes_region_capture_and_tracked_subrects() {
         for _ in 0..20 {
             page.RunTask().unwrap();
             let artifact = &page.CurrentPaintArtifact().unwrap();
-            let has_region = artifact.chunks.get(&paint::artifact_access()).iter().any(|chunk| {
+            let has_region = artifact.chunks.get(&paint::artifact::artifact_access()).iter().any(|chunk| {
                 chunk
                     .compositor
                     .as_deref()
                     .and_then(|metadata| metadata.region_capture_data.as_deref())
                     .is_some_and(|data| data.iter().any(|(id, _)| *id == crop_id))
             });
-            let has_tracked = artifact.chunks.get(&paint::artifact_access()).iter().any(|chunk| {
+            let has_tracked = artifact.chunks.get(&paint::artifact::artifact_access()).iter().any(|chunk| {
                 chunk
                     .compositor
                     .as_deref()
@@ -381,7 +381,7 @@ fn html_box_publishes_region_capture_and_tracked_subrects() {
         assert_eq!(fragment_tracking[0].feature, 7);
         assert_eq!(fragment_tracking[0].id, tracked_id);
         let artifact = &page.CurrentPaintArtifact().unwrap();
-        let access = paint::artifact_access();
+        let access = paint::artifact::artifact_access();
         let regions = artifact
             .chunks.get(&access)
             .iter()
@@ -393,7 +393,7 @@ fn html_box_publishes_region_capture_and_tracked_subrects() {
         assert_eq!(regions.len(), 1);
         assert_eq!(
             regions[0].1,
-            paint::paint_engine::PaintRect {
+            paint::artifact::PaintRect {
                 x: 10.0,
                 y: 20.0,
                 width: 30.0,
@@ -413,7 +413,7 @@ fn html_box_publishes_region_capture_and_tracked_subrects() {
             .expect("capture metadata chunk");
         assert_eq!(
             capture_chunk.bounds,
-            paint::paint_engine::PaintRect {
+            paint::artifact::PaintRect {
                 x: 10.0,
                 y: 20.0,
                 width: 30.0,
@@ -426,7 +426,7 @@ fn html_box_publishes_region_capture_and_tracked_subrects() {
                 .as_ref()
                 .unwrap()
                 .hit_test_opaqueness,
-            paint::paint_engine::PaintHitTestOpaqueness::Opaque
+            paint::artifact::PaintHitTestOpaqueness::Opaque
         );
         let tracked = artifact
             .chunks.get(&access)
@@ -440,7 +440,7 @@ fn html_box_publishes_region_capture_and_tracked_subrects() {
         assert_eq!(tracked[0].feature, 7);
         assert_eq!(
             tracked[0].rect,
-            paint::paint_engine::PaintRect {
+            paint::artifact::PaintRect {
                 x: 15.0,
                 y: 26.0,
                 width: 10.0,
@@ -451,17 +451,17 @@ fn html_box_publishes_region_capture_and_tracked_subrects() {
         assert!(tracked[0].should_exclude_fixed_and_sticky_occlusions);
         assert_eq!(
             tracked[0].frame_token,
-            Some(paint::paint_engine::PaintFrameToken::Remote([
+            Some(paint::artifact::PaintFrameToken::Remote([
                 0x7777, 0x8888
             ]))
         );
         assert_eq!(
             tracked[0].parent_frame_token,
-            Some(paint::paint_engine::PaintFrameToken::Local([
+            Some(paint::artifact::PaintFrameToken::Local([
                 0x9999, 0xaaaa
             ]))
         );
-        assert!(old.chunks.get(&paint::artifact_access()).iter().all(|chunk| chunk
+        assert!(old.chunks.get(&paint::artifact::artifact_access()).iter().all(|chunk| chunk
             .compositor
             .as_deref()
             .is_none_or(|metadata| metadata.region_capture_data.is_none()
@@ -474,7 +474,7 @@ fn html_box_publishes_region_capture_and_tracked_subrects() {
             if page
                 .CurrentPaintArtifact()
                 .unwrap()
-                .chunks.get(&paint::artifact_access())
+                .chunks.get(&paint::artifact::artifact_access())
                 .iter()
                 .all(|chunk| {
                     chunk
@@ -494,7 +494,7 @@ fn html_box_publishes_region_capture_and_tracked_subrects() {
         assert!(page
             .CurrentPaintArtifact()
             .unwrap()
-            .chunks.get(&paint::artifact_access())
+            .chunks.get(&paint::artifact::artifact_access())
             .iter()
             .all(|chunk| chunk
                 .compositor
@@ -528,7 +528,7 @@ fn tracked_plain_inline_forces_a_fragment_and_publishes_bounds() {
             if page
                 .CurrentPaintArtifact()
                 .unwrap()
-                .chunks.get(&paint::artifact_access())
+                .chunks.get(&paint::artifact::artifact_access())
                 .iter()
                 .any(|chunk| {
                     chunk
@@ -546,7 +546,7 @@ fn tracked_plain_inline_forces_a_fragment_and_publishes_bounds() {
         assert!(fragment.paint.box_fragment_is_inline_box);
         assert_eq!(fragment.paint.TrackedElementSubRects().len(), 1);
         let artifact = page.CurrentPaintArtifact().unwrap();
-        let access = paint::artifact_access();
+        let access = paint::artifact::artifact_access();
         let tracked = artifact
             .chunks.get(&access)
             .iter()

@@ -5,9 +5,9 @@ use image_resource::{
 };
 
 fn artifact_of(
-    record: &paint::paint_engine::DocumentPaintArtifactRecord,
-) -> &paint::paint_engine::PaintArtifact {
-    paint::paint_engine::DocumentRecordArtifact(record)
+    record: &paint::artifact::DocumentPaintArtifactRecord,
+) -> &paint::artifact::PaintArtifact {
+    paint::artifact::DocumentRecordArtifact(record)
         .expect("document image records hold a Paint recording")
 }
 
@@ -39,21 +39,21 @@ fn svg_presentation_transform_and_fill_reach_document_paint_record() {
             )
             .unwrap()
             .initial_frame;
-        let record = paint::paint_engine::downcast_document_paint_record::<
-            paint::paint_engine::DocumentPaintArtifactRecord,
+        let record = paint::artifact::downcast_document_paint_record::<
+            paint::artifact::DocumentPaintArtifactRecord,
         >(&frame.record)
         .unwrap();
         let paths = artifact_of(&record)
             .items
             .iter()
-            .filter(|item| item.r#type == paint::paint_engine::DisplayItemType::kDrawPath)
+            .filter(|item| item.r#type == paint::artifact::DisplayItemType::kDrawPath)
             .collect::<Vec<_>>();
         assert_eq!(paths.len(), 2);
         assert!((paths[0].color.red - 0x15 as f32 / 255.0).abs() < 1e-6);
         assert!((paths[0].color.green - 0x91 as f32 / 255.0).abs() < 1e-6);
         assert!((paths[1].color.blue - 0x42 as f32 / 255.0).abs() < 1e-6);
         assert!(artifact_of(&record).items.iter().any(|item| {
-            item.r#type == paint::paint_engine::DisplayItemType::kConcat
+            item.r#type == paint::artifact::DisplayItemType::kConcat
                 && (item.transform.values[0] - 0.35).abs() < 1e-9
                 && (item.transform.values[12] + 111.5).abs() < 1e-9
                 && (item.transform.values[13] + 66.5).abs() < 1e-9
@@ -107,12 +107,12 @@ fn changed_samples_publish_new_immutable_records_without_zero_time_churn() {
             })
             .unwrap();
         assert_eq!(next.revision, 2);
-        let old_record = paint::paint_engine::downcast_document_paint_record::<
-            paint::paint_engine::DocumentPaintArtifactRecord,
+        let old_record = paint::artifact::downcast_document_paint_record::<
+            paint::artifact::DocumentPaintArtifactRecord,
         >(&created.initial_frame.record)
         .unwrap();
-        let next_record = paint::paint_engine::downcast_document_paint_record::<
-            paint::paint_engine::DocumentPaintArtifactRecord,
+        let next_record = paint::artifact::downcast_document_paint_record::<
+            paint::artifact::DocumentPaintArtifactRecord,
         >(&next.record)
         .unwrap();
         assert!(artifact_of(&old_record) != artifact_of(&next_record));
@@ -147,12 +147,12 @@ fn container_configuration_versions_the_record_cache_key() {
             .unwrap();
         assert_eq!(next.container_key, resized);
         assert_ne!(next.container_key, created.initial_frame.container_key);
-        let old_record = paint::paint_engine::downcast_document_paint_record::<
-            paint::paint_engine::DocumentPaintArtifactRecord,
+        let old_record = paint::artifact::downcast_document_paint_record::<
+            paint::artifact::DocumentPaintArtifactRecord,
         >(&created.initial_frame.record)
         .unwrap();
-        let next_record = paint::paint_engine::downcast_document_paint_record::<
-            paint::paint_engine::DocumentPaintArtifactRecord,
+        let next_record = paint::artifact::downcast_document_paint_record::<
+            paint::artifact::DocumentPaintArtifactRecord,
         >(&next.record)
         .unwrap();
         assert_eq!(old_record.record_size.width, 64);
@@ -185,14 +185,14 @@ fn svg_user_agent_rules_survive_repeated_isolated_document_lifecycles() {
                 .create(100, Arc::from(svg.as_slice()), "image/svg+xml", &container)
                 .unwrap();
             let check = |frame: &image_resource::DocumentImageFrame| {
-                let record = paint::paint_engine::downcast_document_paint_record::<
-                    paint::paint_engine::DocumentPaintArtifactRecord,
+                let record = paint::artifact::downcast_document_paint_record::<
+                    paint::artifact::DocumentPaintArtifactRecord,
                 >(&frame.record)
                 .unwrap();
                 for (scale, x, y) in [(0.35, 10.0, 20.0), (2.0, 60.0, 40.0)] {
                     assert!(
                         artifact_of(&record).items.iter().any(|item| {
-                            item.r#type == paint::paint_engine::DisplayItemType::kConcat
+                            item.r#type == paint::artifact::DisplayItemType::kConcat
                                 && (item.transform.values[0] - scale).abs() < 1e-9
                                 && (item.transform.values[5] - scale).abs() < 1e-9
                                 && (item.transform.values[12] - x).abs() < 1e-9

@@ -68,7 +68,7 @@ struct SVGDocumentAnimation {
     style_engine: style::StyleEngine,
     user_agent_sheets: Vec<Rc<CSSStyleSheet>>,
     engine: layout::LayoutEngine,
-    paint_engine: paint::paint_engine::PaintEngine,
+    paint_engine: paint::PaintEngine,
     constraints: layout::input::ConstraintSpace,
     intrinsic_sizing: SVGIntrinsicSizing,
     // SVGImage::intrinsic_size_ is resource-owned; per-use view/container
@@ -490,7 +490,7 @@ impl SVGImageDecoder {
             style_engine,
             user_agent_sheets: self.user_agent_sheets_.clone(),
             engine: layout::LayoutEngine::new(&self.registry_),
-            paint_engine: paint::paint_engine::PaintEngine::new(),
+            paint_engine: paint::PaintEngine::new(),
             constraints,
             intrinsic_sizing,
             resource_intrinsic_size: intrinsic,
@@ -618,7 +618,7 @@ impl SVGDocumentAnimation {
                 self.container.height,
                 artifact.items.len()
             );
-            let access = paint::artifact_access();
+            let access = paint::artifact::artifact_access();
             for item in artifact.AllOps(&access) {
                 eprintln!(
                     "svg-artifact-item type={:?} node={} rect=({:.2},{:.2},{:.2},{:.2}) rgba=({:.3},{:.3},{:.3},{:.3}) opacity={:.3} masks={} canonical_filters_empty={}",
@@ -645,7 +645,7 @@ impl SVGDocumentAnimation {
             .ok_or_else(|| io::Error::other("document image revision exhausted"))?;
         let timeline_time = sample.timeline_time;
         self.last_sample = Some(sample);
-        let record = Arc::new(paint::paint_engine::NewDocumentPaintArtifactRecord(
+        let record = Arc::new(paint::artifact::NewDocumentPaintArtifactRecord(
             artifact,
             intrinsic_size,
             IntrinsicSize {

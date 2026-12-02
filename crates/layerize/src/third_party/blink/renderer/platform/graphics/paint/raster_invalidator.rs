@@ -331,7 +331,7 @@ impl<M: RasterInvalidationTypes> RasterInvalidator<M> {
         callback: &mut dyn RasterInvalidationCallback,
     ) {
         // One proof for the whole pass over the old and new artifacts.
-        let access = ::paint::artifact_access();
+        let access = ::paint::artifact::artifact_access();
         let access = &*access;
         let mut mapper = ChunkToLayerMapper::new(m, &self.layer_state_, self.layer_offset_);
         // Partial raster starts from the previous frame's pixels. Preserve
@@ -653,7 +653,7 @@ impl<M: RasterInvalidationTypes> RasterInvalidator<M> {
                 let first = chunks.indices().next().expect("source nonempty chunks");
                 let client_id = chunks
                     .artifact()
-                    .Chunk(&::paint::artifact_access(), first)
+                    .Chunk(&::paint::artifact::artifact_access(), first)
                     .client_id();
                 self.AddRasterInvalidation(
                     Rect::new(0, 0, bounds.width(), bounds.height()),
@@ -701,7 +701,7 @@ impl<M: RasterInvalidationTypes> RasterInvalidator<M> {
         m: &M,
     ) {
         debug_assert!(infos.is_empty());
-        let access = ::paint::artifact_access();
+        let access = ::paint::artifact::artifact_access();
         let access = &*access;
         let mut mapper = ChunkToLayerMapper::new(m, state, offset);
         for index in chunks.indices() {
@@ -815,9 +815,9 @@ mod tests {
             PaintArtifact, PaintChunk, PaintChunkSubset, PropertyTreeState,
         },
     };
-    use paint::{
+    use paint::artifact::{
         display_item_id::{DisplayItemId, DisplayItemIdType},
-        paint_engine::PaintRect,
+        PaintRect,
     };
 
     #[derive(Default)]

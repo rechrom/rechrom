@@ -5,7 +5,8 @@
 
 use std::sync::Arc;
 
-use crate::paint_engine::{ForeignLayer, PaintResources};
+pub use crate::paint_engine::{ForeignLayer, ForeignLayerSize, PaintResources};
+pub use paint_model::PaintVisualViewportState;
 
 /// Every outside input to Paint. Each variant cites the Chromium call it stands for
 /// (revision 6c1d401fcca5e1b0030563a90c2f2bba168e0c15).

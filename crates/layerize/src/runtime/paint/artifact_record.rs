@@ -18,7 +18,7 @@ impl<F: LayerizeFamily> ArtifactPaintRecord<F> for CpuPaintRecord<F::Skia> {
             .flat_map(|b| b.iter())
             .map(|op| match op {
                 CpuPaintOpRef::PaintRecord { op, .. }
-                    if op.r#type == ::paint::paint_engine::DisplayItemType::kCustomData =>
+                    if op.r#type == ::paint::artifact::DisplayItemType::kCustomData =>
                 {
                     ArtifactRecordOp::CustomData(op.custom_data_id)
                 }
@@ -54,7 +54,7 @@ fn ReplaceCustomDataInRecord<R: PaintSkiaBackend>(
     for (index, op) in source.iter().enumerate() {
         let custom_data_id = match op {
             CpuPaintOpRef::PaintRecord { op, .. }
-                if op.r#type == ::paint::paint_engine::DisplayItemType::kCustomData =>
+                if op.r#type == ::paint::artifact::DisplayItemType::kCustomData =>
             {
                 Some(op.custom_data_id)
             }

@@ -37,7 +37,7 @@ fn lowering_retains_prepaint_canonical_filter_owner() {
             ]),
             origin_tainted: false,
         };
-    let mut artifact = paint::paint_engine::PaintArtifact::default();
+    let mut artifact = paint::artifact::PaintArtifact::default();
     artifact.items = Arc::new(vec![PaintOp {
         r#type: N::kSaveLayerFilter,
         canonical_filters,
@@ -45,7 +45,7 @@ fn lowering_retains_prepaint_canonical_filter_owner() {
     }]);
 
     let lowered = LowerPaintRecord(
-        paint::paint_engine::PaintRecordForArtifact(&Arc::new(artifact)),
+        paint::artifact::PaintRecordForArtifact(&Arc::new(artifact)),
         services.PaintValues(),
     );
     let [CpuPaintOp::Atom(source)] = lowered.as_slice() else {
@@ -87,10 +87,10 @@ fn equal_wavy_geometry_and_color_reuse_the_cached_tile_record() {
         decoration_thickness: 2.0,
         ..PaintOp::default()
     };
-    let mut artifact = paint::paint_engine::PaintArtifact::default();
+    let mut artifact = paint::artifact::PaintArtifact::default();
     artifact.items = Arc::new(vec![op.clone(), op]);
     let lowered = LowerPaintRecord(
-        paint::paint_engine::PaintRecordForArtifact(&Arc::new(artifact)),
+        paint::artifact::PaintRecordForArtifact(&Arc::new(artifact)),
         services.PaintValues(),
     );
     let records: Vec<_> = lowered

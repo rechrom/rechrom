@@ -60,7 +60,7 @@ fn pixels(page: &Page) -> Vec<u32> {
 }
 fn artifact_pixels(
     page: &Page,
-    artifact: &std::sync::Arc<paint::paint_engine::PaintArtifact>,
+    artifact: &std::sync::Arc<paint::artifact::PaintArtifact>,
 ) -> Vec<u32> {
     let mut p = vec![0; 140 * 80];
     page.PaintArtifactInto(

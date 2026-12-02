@@ -166,14 +166,14 @@ fn hydration_appended_flex_sibling_and_replaced_inline_text_enter_same_paint_art
         assert!(
             frame_artifact.items.iter().any(|item| {
                 item.node_id == secondary
-                    && item.r#type == paint::paint_engine::DisplayItemType::kDrawRect
+                    && item.r#type == paint::artifact::DisplayItemType::kDrawRect
             }),
             "the appended flex item background/border must enter the paint artifact"
         );
         assert!(
             frame_artifact.items.iter().any(|item| {
                 item.node_id == label_text
-                    && item.r#type == paint::paint_engine::DisplayItemType::kDrawGlyphRun
+                    && item.r#type == paint::artifact::DisplayItemType::kDrawGlyphRun
                     && !item.is_shadow
             }),
             "the appended nested label must enter the same paint artifact"

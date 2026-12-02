@@ -242,7 +242,7 @@ fn parser_continuation_after_first_frame_paints_appended_nested_flex_sibling() {
         assert!(
             artifact.items.iter().any(|item| {
                 item.node_id == secondary
-                    && item.r#type == paint::paint_engine::DisplayItemType::kDrawRect
+                    && item.r#type == paint::artifact::DisplayItemType::kDrawRect
                     && item.color.red > item.color.green
             }),
             "parser-appended secondary background must enter Paint"
@@ -250,7 +250,7 @@ fn parser_continuation_after_first_frame_paints_appended_nested_flex_sibling() {
         assert!(
             artifact.items.iter().any(|item| {
                 item.node_id == text
-                    && item.r#type == paint::paint_engine::DisplayItemType::kDrawGlyphRun
+                    && item.r#type == paint::artifact::DisplayItemType::kDrawGlyphRun
                     && !item.is_shadow
                     && !item.stroke_glyphs
             }),

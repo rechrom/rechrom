@@ -172,7 +172,7 @@ fn connected_shadow_pseudo_mask_fetches_and_paints_external_graphic() {
 
 fn artifact_pixels(
     page: &Page,
-    artifact: &std::sync::Arc<paint::paint_engine::PaintArtifact>,
+    artifact: &std::sync::Arc<paint::artifact::PaintArtifact>,
 ) -> Vec<u32> {
     let mut pixels = vec![0; 160 * 60];
     page.PaintArtifactInto(

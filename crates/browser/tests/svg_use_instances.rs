@@ -6,7 +6,7 @@ use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use dom::persistent_document::DOMNamespace;
 use layout::input::FontFace;
-use paint::paint_engine::PaintArtifact;
+use paint::artifact::PaintArtifact;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 

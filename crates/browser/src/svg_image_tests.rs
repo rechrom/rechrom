@@ -37,15 +37,15 @@ fn document_image_svg_filter_uses_the_svg_visual_reference_box() {
                 &container,
             )
             .unwrap();
-        let record = paint::paint_engine::downcast_document_paint_record::<
-            paint::paint_engine::DocumentPaintArtifactRecord,
+        let record = paint::artifact::downcast_document_paint_record::<
+            paint::artifact::DocumentPaintArtifactRecord,
         >(&created.initial_frame.record)
         .unwrap();
         let filter = record
             .artifact
             .items
             .iter()
-            .find(|item| item.r#type == paint::paint_engine::DisplayItemType::kSaveLayerFilter)
+            .find(|item| item.r#type == paint::artifact::DisplayItemType::kSaveLayerFilter)
             .expect("the SVG reference filter produces a filter display item");
         assert!(
             !filter.canonical_filters.is_empty(),
@@ -97,15 +97,15 @@ fn document_image_timeline_publishes_immutable_changed_records_only() {
             .expect("observable animation change publishes one frame");
         assert_eq!(next.revision, 2);
         assert!(!Arc::ptr_eq(&created.initial_frame.record, &next.record));
-        let old = paint::paint_engine::downcast_document_paint_record::<
-            paint::paint_engine::DocumentPaintArtifactRecord,
+        let old = paint::artifact::downcast_document_paint_record::<
+            paint::artifact::DocumentPaintArtifactRecord,
         >(&created.initial_frame.record)
         .unwrap();
         let resources = old.artifact.resources.as_ref().unwrap();
         assert_eq!(resources.device_pixel_ratio, 2.0);
         assert_eq!(resources.layout_zoom_factor, 1.0);
-        let new = paint::paint_engine::downcast_document_paint_record::<
-            paint::paint_engine::DocumentPaintArtifactRecord,
+        let new = paint::artifact::downcast_document_paint_record::<
+            paint::artifact::DocumentPaintArtifactRecord,
         >(&next.record)
         .unwrap();
         assert!(!Arc::ptr_eq(&old.artifact, &new.artifact));

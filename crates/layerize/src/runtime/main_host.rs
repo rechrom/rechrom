@@ -136,7 +136,7 @@ impl<F: LayerizeFamily> CpuMainLayerHost<F> {
         services: &dyn MainLayerServices,
         derived: &(dyn CpuPaintServices<F> + 'static),
         range: <F as CommitTypes>::SurfaceRange,
-    ) -> Arc<dyn paint::ForeignLayer> {
+    ) -> Arc<dyn paint::artifact::ForeignLayer> {
         let layer = crate::cc::layers::surface_layer::SurfaceLayer::<F>::Create(services);
         self.with_layer_context(services, derived, |c| {
             layer.SetSurfaceRange(range, None, c);
@@ -149,7 +149,7 @@ impl<F: LayerizeFamily> CpuMainLayerHost<F> {
             layer.SetStretchContentToFillBounds(true, c);
             layer.SetIsDrawable(true, c);
             layer.SetHitTestable(true, c);
-            Arc::new(CpuForeignLayer::new(layer, c)) as Arc<dyn paint::ForeignLayer>
+            Arc::new(CpuForeignLayer::new(layer, c)) as Arc<dyn paint::artifact::ForeignLayer>
         })
     }
 

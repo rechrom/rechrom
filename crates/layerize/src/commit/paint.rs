@@ -5,7 +5,7 @@
 //! PaintRecordForItem) and the recording-source / picture-recorder facets.
 
 pub use cc_paint::*;
-pub use paint::paint_engine::{PaintArtifact, RecordedDisplayItem as DisplayItem};
+pub use paint::artifact::{PaintArtifact, RecordedDisplayItem as DisplayItem};
 
 mod picture;
 pub use picture::*;

@@ -509,7 +509,7 @@ pub(crate) fn CreateLayoutBindingsHost(
                 .map_or_else(Vec::new, |node| {
                     node.HTMLClientRectsForDocument(frame_layout_zoom, standardized_browser_zoom)
                         .into_iter()
-                        .map(|r| paint::paint_engine::PaintRect {
+                        .map(|r| paint::artifact::PaintRect {
                             x: r.x,
                             y: r.y,
                             width: r.width,

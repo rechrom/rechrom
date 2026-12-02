@@ -5,7 +5,7 @@ use layout::input::{ConstraintSpace, Offset, PaintImage, Size};
 use animation::{AnimationStyleSample, AnimationTick};
 use document::{ScrollMutation, ViewportMutation};
 use dom::InteractionStateMutation;
-use paint::paint_engine::PaintRect;
+use paint::artifact::PaintRect;
 use std::cell::RefCell;
 
 #[derive(Default)]

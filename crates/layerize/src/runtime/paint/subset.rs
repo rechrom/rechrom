@@ -3,7 +3,7 @@
 //! Chunks and display items are read under the caller's document-sequence
 //! proof (paint_record::artifact_access).
 use super::{DisplayItem, PaintArtifact, PaintChunk};
-use ::paint::ArtifactAccess;
+use ::paint::artifact::ArtifactAccess;
 use std::sync::Arc;
 
 // Source: third_party/blink/renderer/platform/graphics/paint/paint_chunk_subset.h:17-41,142-144.
@@ -40,7 +40,7 @@ impl<'a> PaintChunkSubsetEntry<'a> {
 
 impl PaintChunkSubset {
     pub fn from_first(artifact: Arc<PaintArtifact>, index: usize) -> Self {
-        assert!(index < artifact.chunks.get(&::paint::artifact_access()).len());
+        assert!(index < artifact.chunks.get(&::paint::artifact::artifact_access()).len());
         Self {
             artifact: Some(artifact),
             indices: vec![index],
@@ -50,7 +50,7 @@ impl PaintChunkSubset {
     pub fn from_chunk(artifact: Arc<PaintArtifact>, chunk: &PaintChunk) -> Self {
         let index = artifact
             .chunks
-            .get(&::paint::artifact_access())
+            .get(&::paint::artifact::artifact_access())
             .iter()
             .position(|candidate| std::ptr::eq(candidate, chunk))
             .expect("source PaintChunkSubset chunk belongs to PaintArtifact");
@@ -58,7 +58,7 @@ impl PaintChunkSubset {
     }
 
     pub fn from_artifact(artifact: Arc<PaintArtifact>) -> Self {
-        let indices = (0..artifact.chunks.get(&::paint::artifact_access()).len()).collect();
+        let indices = (0..artifact.chunks.get(&::paint::artifact::artifact_access()).len()).collect();
         Self {
             artifact: Some(artifact),
             indices,
@@ -113,7 +113,7 @@ impl PaintChunkSubset {
     pub fn set_artifact(&mut self, artifact: Arc<PaintArtifact>) {
         #[cfg(debug_assertions)]
         {
-            let access = ::paint::artifact_access();
+            let access = ::paint::artifact::artifact_access();
             debug_assert_eq!(
                 self.artifact().chunks.get(&access).len(),
                 artifact.chunks.get(&access).len()
@@ -134,7 +134,7 @@ impl PaintChunkSubset {
         if self.is_empty() {
             return serde_json::Value::Array(Vec::new());
         }
-        let access = ::paint::artifact_access();
+        let access = ::paint::artifact::artifact_access();
         serde_json::Value::Array(
             self.entries(&access)
                 .map(|entry| {
@@ -203,7 +203,7 @@ mod tests {
             visual_rect: Default::default(),
             visual_rect_is_accurate: true,
             draws_content: false,
-            raster_effect_outset: paint::paint_engine::RasterEffectOutset::kNone,
+            raster_effect_outset: paint::artifact::RasterEffectOutset::kNone,
             record_rect_known_to_be_opaque: Default::default(),
             record_background: Default::default(),
             record_has_text: false,
@@ -247,7 +247,7 @@ mod tests {
     fn entries_retain_artifact_indices_and_display_item_ranges() {
         let artifact = artifact();
         let subset = PaintChunkSubset::from_artifact(artifact.clone());
-        let access = ::paint::artifact_access();
+        let access = ::paint::artifact::artifact_access();
         let entries: Vec<_> = subset.entries(&access).collect();
         assert_eq!(entries[0].IndexInPaintArtifact(), 0);
         assert_eq!(entries[0].DisplayItems().len(), 1);

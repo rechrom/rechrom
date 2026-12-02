@@ -7,7 +7,7 @@ use support::test_thread;
 use browser::page::Page;
 use interaction::input_event::{InputEvent, MouseButton, MouseEvent, MouseEventType, Offset};
 use layout::{input::{FontFace, NodeKind}, fragment::ResidentBoxGeometry as _, paint::PaintFragmentCursor};
-use paint::paint_engine::DisplayItemType;
+use paint::artifact::DisplayItemType;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -952,7 +952,7 @@ fn visible_selection_handles_publish_compositor_bounds() {
             page.RunTask().unwrap();
             if page.CurrentFrame().is_some_and(|frame| {
                 frame.sequence > initial_sequence
-                    && page.CurrentPaintArtifact().unwrap().chunks.get(&paint::artifact_access()).iter().any(|chunk| {
+                    && page.CurrentPaintArtifact().unwrap().chunks.get(&paint::artifact::artifact_access()).iter().any(|chunk| {
                         chunk
                             .compositor
                             .as_deref()
@@ -979,7 +979,7 @@ fn visible_selection_handles_publish_compositor_bounds() {
         let frame = page.CurrentFrame().expect("selection frame");
         let frame_artifact = page.CurrentPaintArtifact().unwrap().clone();
         assert!(frame.sequence > initial_sequence);
-        let access = paint::artifact_access();
+        let access = paint::artifact::artifact_access();
         let layer_selections: Vec<_> = frame_artifact
             .chunks.get(&access)
             .iter()

@@ -324,7 +324,7 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
         id: u64,
         offset: layout::input::Offset,
     ) -> bool {
-        node.ViewNodeId() == id && paint::CullRectUpdater::HasScrolledEnough(
+        node.ViewNodeId() == id && paint::testing::CullRectUpdater::HasScrolledEnough(
                 &node,
                 node.DocumentResources().map(|resources| &**resources),
                 offset,

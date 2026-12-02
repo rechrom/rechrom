@@ -162,7 +162,7 @@ fn inline_style_control_source_geometry_computed_style_and_pixels_match_old_fall
         };
         use std::{cell::RefCell, rc::Rc};
         use webapi::dom_bindings::DOMJavaScriptBindings;
-        fn run(old_fallback: bool) -> (Vec<paint::paint_engine::PaintRect>, Vec<u8>, usize) {
+        fn run(old_fallback: bool) -> (Vec<paint::artifact::PaintRect>, Vec<u8>, usize) {
             let document=Rc::new(RefCell::new(html::html_parser::ParseHTML("<html><body style='margin:0'><textarea id=q style='box-sizing:border-box;border:0;padding:0;width:80px;height:20px'>abc</textarea><div id=other class=row>retained text</div><div class=row>other text</div></body></html>")));
             document.borrow_mut().GetDocumentMut().AppendStyleSheet(style::ParseCSS("body:has(.missing){color:red}.row + .row{width:70px}::view-transition-old(sb){opacity:0}html:active-view-transition-type(aimc)::view-transition-new(sb){opacity:0}"));
             let constraints = Rc::new(RefCell::new(crate::CreateBrowserConstraints(320, 200)));
@@ -1110,7 +1110,7 @@ fn bounded_has_source_control_cssom_geometry_pixels_match_full_recalc() {
         };
         use std::{cell::RefCell, rc::Rc};
         use webapi::dom_bindings::DOMJavaScriptBindings;
-        fn run(full: bool) -> (Vec<paint::paint_engine::PaintRect>, Vec<u8>, usize) {
+        fn run(full: bool) -> (Vec<paint::artifact::PaintRect>, Vec<u8>, usize) {
             let document=Rc::new(RefCell::new(html::html_parser::ParseHTML("<html><body style='margin:0'><section class=host><div><span id=toggle></span></div><textarea id=q style='box-sizing:border-box;border:0;padding:0;width:80px'>abc</textarea></section><section><div>outside retained text</div></section></body></html>")));
             document.borrow_mut().GetDocumentMut().AppendStyleSheet(style::ParseCSS("textarea{height:20px}.host:has(.active) textarea{height:30px}section + section{padding:1px}"));
             let constraints = Rc::new(RefCell::new(crate::CreateBrowserConstraints(320, 200)));

@@ -245,7 +245,7 @@ pub trait LayerPaintProperties {
     fn InnerBorderRadiusClip(&self) -> Option<&dyn LayerRadiusClip>;
 }
 pub trait LayerFragmentData {
-    fn NativeOwner(&self) -> paint::resident_hit_test::ResidentPaintHitTest<'_>;
+    fn NativeOwner(&self) -> paint::queries::ResidentPaintHitTest<'_>;
     fn Identity(&self) -> usize;
     fn PaintOffset(&self) -> PhysicalOffset;
     fn LocalBorderTransform(&self) -> &dyn LayerTransformNode;
