@@ -1,0 +1,231 @@
+// Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
+//! Storing computed styles on elements, reattach decisions and the
+//! post-update effects (Blink Element::SetComputedStyle, StyleRecalcChange,
+//! ComputedStyle::ComputeDifference, PostStyleUpdateScope).
+#![allow(non_snake_case)]
+use super::*;
+
+pub(super) fn PseudoUsesViewportUnits(pseudo: &dom::persistent_document::PseudoElement) -> bool {
+    unsafe { pseudo.computed_style_owner.Get().as_ref() }
+        .is_some_and(|style| style.HasViewportUnits())
+        || pseudo
+            .marker
+            .as_deref()
+            .is_some_and(PseudoUsesViewportUnits)
+}
+
+pub(super) fn ResolvedStyleUsesViewportUnits(
+    style: &dom::persistent_document::ResolvedNodeStyle,
+) -> bool {
+    unsafe { style.computed_style_owner.Get().as_ref() }
+        .is_some_and(|style| style.HasViewportUnits())
+        || [
+            style.before.as_ref(),
+            style.after.as_ref(),
+            style.first_letter.as_ref(),
+            style.placeholder.as_ref(),
+            style.marker.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(PseudoUsesViewportUnits)
+}
+
+pub(super) fn CommitResolvedStyle(
+    document: &mut Document,
+    viewport_dependent_elements: &mut HashSet<usize>,
+    index: usize,
+    style: ResolvedNodeStyle,
+    visual_impact: Option<StyleUpdateImpact>,
+) {
+    if ResolvedStyleUsesViewportUnits(&style) {
+        viewport_dependent_elements.insert(index);
+    } else {
+        viewport_dependent_elements.remove(&index);
+    }
+    if let Some(impact) = visual_impact {
+        document.SetResolvedStyleWithImpact(index, style, impact);
+    } else {
+        document.SetResolvedStyle(index, style);
+    }
+}
+
+// cpp: Element::ShouldStoreComputedStyle, SVGGElement/SVGMarkerElement::
+// LayoutObjectIsNeeded. Resource containers still inherit and style descendants
+// inside display:none <g>; SVGStopElement retains style without a layout object.
+pub(super) fn UsesSVGHiddenContainer(
+    document: &Document,
+    index: usize,
+    style: &ComputedStyle,
+) -> bool {
+    let node = document.Node(index);
+    style.Display() == EDisplay::kNone
+        && node.IsElement("g", DOMNamespace::kSVG)
+        && FlatTreeStyleParentElement(document, index)
+            .is_some_and(|parent| document.Node(parent).Namespace() == DOMNamespace::kSVG)
+}
+
+pub(super) fn ShouldStoreComputedStyle(
+    document: &Document,
+    index: usize,
+    style: &ComputedStyle,
+) -> bool {
+    if style.Display() != EDisplay::kNone {
+        return true;
+    }
+    if document.SelectPickerShouldStoreComputedStyle(index, style) == Some(true)
+        || document.DataListSupportsBaseAppearance(index, style.EffectiveAppearance())
+    {
+        return true;
+    }
+    let node = document.Node(index);
+    if node.IsHTMLElement("area") {
+        return true;
+    }
+    if node.Namespace() == DOMNamespace::kSVG {
+        let has_svg_parent = FlatTreeStyleParentElement(document, index)
+            .is_some_and(|parent| document.Node(parent).Namespace() == DOMNamespace::kSVG);
+        return has_svg_parent && matches!(node.Name(), "g" | "marker" | "stop");
+    }
+    false
+}
+
+pub(super) struct ReattachElement<'a> {
+    pub(super) document: &'a Document,
+    pub(super) index: usize,
+}
+
+impl layout_style::style::computed_style::LayoutTreeElement for ReattachElement<'_> {
+    fn IsHTMLProgressElement(&self) -> bool {
+        self.document.Node(self.index).IsHTMLElement("progress")
+    }
+    fn IsHTMLLegendElement(&self) -> bool {
+        self.document.Node(self.index).IsHTMLElement("legend")
+    }
+    fn SupportsBaseAppearance(
+        &self,
+        appearance: layout_style::style::appearance::AppearanceValue,
+    ) -> bool {
+        crate::resolver::production_style_cascade::SupportsBaseAppearance(
+            self.document,
+            self.index,
+            appearance,
+        )
+    }
+}
+
+pub(super) fn StyleImpact(
+    document: &Document,
+    index: usize,
+    old: Option<&ResolvedNodeStyle>,
+    new: &ResolvedNodeStyle,
+) -> (StyleUpdateImpact, bool) {
+    let _trace = browser_tracing::span("style_diff", "ResolvedStyle.ComputeImpact");
+    let Some(old) = old else {
+        return (StyleUpdateImpact::TREE, true);
+    };
+    let (Some(old_computed_style), Some(new_computed_style)) =
+        (unsafe { old.computed_style_owner.Get().as_ref() }, unsafe {
+            new.computed_style_owner.Get().as_ref()
+        })
+    else {
+        return (StyleUpdateImpact::TREE, true);
+    };
+    let reattach = ComputedStyle::NeedsReattachLayoutTree(
+        &ReattachElement { document, index },
+        old_computed_style,
+        new_computed_style,
+    );
+    let mut pseudo_impact = StyleUpdateImpact::default();
+    for (old, new) in [
+        (&old.before, &new.before),
+        (&old.after, &new.after),
+        (&old.first_letter, &new.first_letter),
+        (&old.placeholder, &new.placeholder),
+    ] {
+        match (old, new) {
+            (None, None) => {}
+            (Some(old), Some(new)) => {
+                let old_style = unsafe { old.computed_style_owner.Get().as_ref() };
+                let new_style = unsafe { new.computed_style_owner.Get().as_ref() };
+                let (Some(old_style), Some(new_style)) = (old_style, new_style) else {
+                    return (StyleUpdateImpact::TREE, reattach);
+                };
+                if old.text != new.text
+                    || old.content != new.content
+                    || old.display_contents != new.display_contents
+                    || old_style.Display() != new_style.Display()
+                    || old_style.GetPosition() != new_style.GetPosition()
+                    || old_style.Floating() != new_style.Floating()
+                {
+                    return (StyleUpdateImpact::TREE, reattach);
+                }
+                let fields = style_diff::FieldInvalidationDiff(old_style, new_style);
+                let layout = StyleFieldsNeedLayout(old_style, new_style, fields);
+                pseudo_impact.layout |= layout;
+                // ComputeDifference controls inheritance propagation. Visual
+                // invalidation is driven by the generated field groups and
+                // the translated special-case layout comparison instead.
+                pseudo_impact.paint |= layout || fields != 0;
+            }
+            _ => return (StyleUpdateImpact::TREE, reattach),
+        }
+    }
+    if reattach
+        || old.generates_box != new.generates_box
+        || old.own_generates_box != new.own_generates_box
+        || old.own_display_contents != new.own_display_contents
+        || old_computed_style.Display() != new_computed_style.Display()
+        || ComputedStyle::NeedsReinsertLayoutTree(old_computed_style, new_computed_style)
+    {
+        return (StyleUpdateImpact::TREE, reattach);
+    }
+    let fields = style_diff::FieldInvalidationDiff(old_computed_style, new_computed_style);
+    // cpp: ComputedStyle::VisualInvalidationDiff, computed_style.cc:753-780.
+    let layout = StyleFieldsNeedLayout(old_computed_style, new_computed_style, fields);
+    (
+        StyleUpdateImpact {
+            reattach: false,
+            layout: pseudo_impact.layout || layout,
+            paint: pseudo_impact.paint || fields != 0 || layout,
+        },
+        reattach,
+    )
+}
+
+// cpp: ComputedStyle::VisualInvalidationDiff, computed_style.cc:749-780.
+// The shared translated second stage covers the document-independent branches
+// from DiffNeedsReshape, DiffNeedsFullLayoutAndPaintInvalidation, and
+// DiffNeedsFullLayout. Layout Custom remains document-owned and dormant until
+// the LayoutWorklet implementation is present.
+pub(super) fn StyleFieldsNeedLayout(old: &ComputedStyle, new: &ComputedStyle, fields: u64) -> bool {
+    old.VisualInvalidationDiffNeedsLayout(new, fields)
+}
+
+pub(super) fn FinishUpdate(
+    document: &mut Document,
+    stats: StyleUpdateStats,
+    impact: StyleUpdateImpact,
+) {
+    let state = document.StyleStateMut();
+    state.all_dirty = false;
+    state.changes.clear();
+    state.independent_inline_styles.clear();
+    state.subtree_style_recalc_roots.clear();
+    state.style_recalc_dirty_nodes.clear();
+    state.child_needs_style_recalc.clear();
+    state.detach_parent_recalc_roots.clear();
+    state.attribute_changes.clear();
+    state.sibling_sensitive_nodes.clear();
+    state.descendant_sensitive_nodes.clear();
+    state.append_only_children.clear();
+    state.non_append_children.clear();
+    state.child_change_boundaries.clear();
+    state.inserted_style_subtrees.clear();
+    state.append_affected_subtrees.clear();
+    state.stats = stats;
+    if impact.layout {
+        state.measurement_geometry_revision = state.measurement_geometry_revision.wrapping_add(1);
+    }
+    state.impact.Merge(impact);
+}
