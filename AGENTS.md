@@ -143,10 +143,12 @@ through the boundary-3 transaction. It does not otherwise call downstream
 engines and does not own computed layout or pixels.
 
 **Style**: `style_parser` (CSS syntax) → `style_rules` (RuleSet indexes) →
-`style_invalidation` → `style_walk` (flat-tree recalc traversal) →
-`style_match` (selector matching) → `style_resolve` (cascade →
-`ComputedStyle`) → `style_diff` → `style_commit` (store on element, deferred
-effects). Shared model: `style_model`.
+`style_invalidation` (style dirty bits on the dom Node) → `style_recalc`
+(Element::RecalcStyle: StyleRecalcChange propagation, old/new ComputedStyle
+difference) driving `style_match` (selector matching) → `style_resolve`
+(cascade → `ComputedStyle`), then the style is stored on the element.
+Shared model: `style_model`. The trace categories `style_walk`, `style_diff`
+and `style_commit` outlive their former crates.
 
 - Input borrows the live DOM/CSSOM facts, pending changes, page environment,
   stylesheet owners and the small font or container inputs it needs. Do not

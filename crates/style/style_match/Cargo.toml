@@ -14,4 +14,3 @@ layout_style = { path = "../../layout/layout_style" }
 style_model = { path = "../style_model" }
 style_parser = { path = "../style_parser" }
 style_rules = { path = "../style_rules" }
-style_walk = { path = "../style_walk" }

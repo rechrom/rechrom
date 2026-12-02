@@ -1361,8 +1361,6 @@ impl DocumentStyleEngine {
                 let mut whole_scope = false;
                 let mut pending =
                     crate::invalidation::pending_invalidations::PendingInvalidations::default();
-                let mut node_style_flags =
-                    crate::invalidation::node_style_flags::NodeStyleFlags::default();
                 for (sheet, _) in active_sheets.iter() {
                     let Some(rules) = self
                         .translated_rule_sets
@@ -1400,7 +1398,6 @@ impl DocumentStyleEngine {
                                         },
                                         root,
                                         document,
-                                        &mut node_style_flags,
                                     );
                                 }
                             }
@@ -1435,14 +1432,16 @@ impl DocumentStyleEngine {
                     crate::invalidation::style_invalidator::StyleInvalidator::new(
                         pending.GetPendingInvalidationMap(),
                     )
-                    .Invalidate(document, document.DocumentElement(), &mut node_style_flags);
-                    for (index, change) in node_style_flags.StyleChanges() {
-                        if change == crate::invalidation::node_style_flags::StyleChangeType::SubtreeStyleChange {
+                    .Invalidate(document, document.DocumentElement());
+                    // The Node style bits the pass set on dom become this
+                    // recalc's candidates; taking them clears the bits.
+                    document.TakeStyleChanges(|index, change| {
+                        if change == dom::persistent_document::StyleChangeType::SubtreeStyleChange {
                             AddSubtree(document, index, &mut candidates);
                         } else {
                             candidates.insert(index);
                         }
-                    }
+                    });
                 }
                 browser_tracing::instant(
                     "style_invalidation",
@@ -2932,7 +2931,7 @@ impl DocumentStyleEngine {
                             // difference, not by a hand-maintained projection subset.
                             let difference = old_computed_style
                                 .map_or(ComputedStyleDifference::kDescendantAffecting, |old| {
-                                    style_diff::ComputeDifference(old, final_style)
+                                    style_recalc::style_difference::ComputeDifference(old, final_style)
                                 });
                             let old_custom = self.custom_properties.get(&index).cloned();
                             let custom_changed = old_custom.as_deref().is_none_or(|old| {
@@ -3179,7 +3178,7 @@ impl DocumentStyleEngine {
                                 } else {
                                     old_computed_style.map_or(
                                         ComputedStyleDifference::kDescendantAffecting,
-                                        |old| style_diff::ComputeDifference(old, final_style),
+                                        |old| style_recalc::style_difference::ComputeDifference(old, final_style),
                                     )
                                 }
                             };
@@ -3417,6 +3416,7 @@ impl DocumentStyleEngine {
                     document_owner.SetOverscrollAreaParentStyle(index, None);
                 }
             } else if let Some((resolved, visual_impact)) = resolved_to_commit {
+                // `style_commit` / `style_diff` trace categories outlive their former crates.
                 let _commit_trace =
                     browser_tracing::span("style_commit", "StyleEngine.CommitResolvedStyle");
                 CommitResolvedStyle(

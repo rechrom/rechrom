@@ -850,9 +850,9 @@ impl DocumentStyleEngine {
         candidates: &mut HashSet<usize>,
     ) -> bool {
         use crate::invalidation::{
-            node_style_flags::{NodeStyleFlags, StyleChangeType},
             invalidation_set::InvalidationLists,
         };
+        use dom::persistent_document::StyleChangeType;
         use crate::production_style_sheet::AttributeInvalidationKey as Key;
         let Some(change) = document.StyleState().attribute_changes.get(&index) else {
             return false;
@@ -919,7 +919,6 @@ impl DocumentStyleEngine {
         if work.is_empty() {
             return true;
         }
-        let mut flags = NodeStyleFlags::default();
         let mut pending =
             crate::invalidation::pending_invalidations::PendingInvalidations::default();
         for (root, set) in work {
@@ -930,20 +929,21 @@ impl DocumentStyleEngine {
                 },
                 root,
                 document,
-                &mut flags,
             );
         }
         crate::invalidation::style_invalidator::StyleInvalidator::new(
             pending.GetPendingInvalidationMap(),
         )
-        .Invalidate(document, document.DocumentElement(), &mut flags);
-        for (index, change) in flags.StyleChanges() {
+        .Invalidate(document, document.DocumentElement());
+        // The Node style bits the pass set on dom become candidates;
+        // taking them clears the bits.
+        document.TakeStyleChanges(|index, change| {
             if change == StyleChangeType::SubtreeStyleChange {
                 AddSubtree(document, index, candidates);
             } else {
                 candidates.insert(index);
             }
-        }
+        });
         true
     }
 
@@ -1114,9 +1114,9 @@ impl DocumentStyleEngine {
         candidates: &mut HashSet<usize>,
     ) {
         use crate::invalidation::{
-            node_style_flags::{NodeStyleFlags, StyleChangeType},
             invalidation_set::InvalidationLists,
         };
+        use dom::persistent_document::StyleChangeType;
         let mut descendants = Vec::new();
         for (sheet_index, (sheet, _)) in self.active_sheets.iter().enumerate() {
             let Some(rules) = self
@@ -1170,7 +1170,6 @@ impl DocumentStyleEngine {
         if descendants.is_empty() {
             return;
         }
-        let mut flags = NodeStyleFlags::default();
         let mut pending =
             crate::invalidation::pending_invalidations::PendingInvalidations::default();
         pending.ScheduleInvalidationSetsForNode(
@@ -1180,19 +1179,20 @@ impl DocumentStyleEngine {
             },
             anchor,
             document,
-            &mut flags,
         );
         crate::invalidation::style_invalidator::StyleInvalidator::new(
             pending.GetPendingInvalidationMap(),
         )
-        .Invalidate(document, document.DocumentElement(), &mut flags);
-        for (index, change) in flags.StyleChanges() {
+        .Invalidate(document, document.DocumentElement());
+        // The Node style bits the pass set on dom become candidates;
+        // taking them clears the bits.
+        document.TakeStyleChanges(|index, change| {
             if change == StyleChangeType::SubtreeStyleChange {
                 AddSubtree(document, index, candidates);
             } else {
                 candidates.insert(index);
             }
-        }
+        });
     }
 
     pub(super) fn BuildRuleCandidateIndex(

@@ -4,7 +4,9 @@
 //!
 //! Performance traces preserve the package boundaries used by the pipeline:
 //! `style_parser`, `style_rules`, `style_invalidation`, `style_walk`,
-//! `style_match`, `style_resolve`, `style_diff`, and `style_commit`. The
+//! `style_match`, `style_resolve`, `style_diff`, and `style_commit`
+//! (`style_walk`, `style_diff` and `style_commit` are recorded around the
+//! `style_recalc` crate; the names outlive their former crates). The
 //! top-level `style` category measures lifecycle orchestration and may contain
 //! those package spans. `style_model` is deliberately charged to its caller
 //! because it owns shared values rather than an executable lifecycle stage.
@@ -71,7 +73,7 @@ pub use style_match::selector_document;
 pub use style_match::selector_filter;
 pub use style_rules::seeker;
 pub mod selector_query;
-pub use style_walk::style_recalc_change;
+pub use style_recalc::style_recalc_change;
 pub mod style_rule;
 pub mod style_rule_counter_style;
 pub use style_model::style_rule_css_style_declaration;

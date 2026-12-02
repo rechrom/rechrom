@@ -120,6 +120,7 @@ pub(super) fn StyleImpact(
     old: Option<&ResolvedNodeStyle>,
     new: &ResolvedNodeStyle,
 ) -> (StyleUpdateImpact, bool) {
+    // The `style_diff` trace category outlives the former style_diff crate.
     let _trace = browser_tracing::span("style_diff", "ResolvedStyle.ComputeImpact");
     let Some(old) = old else {
         return (StyleUpdateImpact::TREE, true);
@@ -160,7 +161,7 @@ pub(super) fn StyleImpact(
                 {
                     return (StyleUpdateImpact::TREE, reattach);
                 }
-                let fields = style_diff::FieldInvalidationDiff(old_style, new_style);
+                let fields = style_recalc::style_difference::FieldInvalidationDiff(old_style, new_style);
                 let layout = StyleFieldsNeedLayout(old_style, new_style, fields);
                 pseudo_impact.layout |= layout;
                 // ComputeDifference controls inheritance propagation. Visual
@@ -180,7 +181,7 @@ pub(super) fn StyleImpact(
     {
         return (StyleUpdateImpact::TREE, reattach);
     }
-    let fields = style_diff::FieldInvalidationDiff(old_computed_style, new_computed_style);
+    let fields = style_recalc::style_difference::FieldInvalidationDiff(old_computed_style, new_computed_style);
     // cpp: ComputedStyle::VisualInvalidationDiff, computed_style.cc:753-780.
     let layout = StyleFieldsNeedLayout(old_computed_style, new_computed_style, fields);
     (

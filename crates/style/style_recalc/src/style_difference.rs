@@ -1,10 +1,11 @@
-#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
-
-//! Comparison of old and newly resolved canonical styles.
-//!
-//! The computed style `ComputedStyle` remains the value owner. This package owns the
-//! pipeline comparison operation and returns Chromium's computed style difference
-//! category without projecting or copying style state.
+// Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
+// cpp: third_party/blink/renderer/core/dom/element.cc Element::RecalcOwnStyle
+// (ComputedStyle::ComputeDifference of the old and new style) and
+// Element::SetComputedStyle field invalidation.
+//
+// Comparison of old and newly resolved canonical styles. ComputedStyle stays
+// the value owner; this returns Chromium's difference category without
+// projecting or copying style state.
 
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleDifference};
 use layout_style::style::computed_style_base::ComputedStyleBase;

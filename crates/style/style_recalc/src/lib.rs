@@ -1,0 +1,15 @@
+#![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
+
+//! Style recalc: Blink's Element::RecalcStyle / RecalcOwnStyle /
+//! ComputeStyleRecalcChange / SetComputedStyle data (element.cc,
+//! style_recalc_change.cc). It holds the propagation decision
+//! (`StyleRecalcChange`) and the old/new ComputedStyle comparison
+//! (`style_difference`) that the recalc walk in
+//! `style::document_style_engine::recalc` applies before it stores the style
+//! on the element.
+//!
+//! Trace category names `style_walk`, `style_diff` and `style_commit` recorded
+//! by that recalc outlive their former crates so traces stay comparable.
+
+pub mod style_difference;
+pub mod style_recalc_change;

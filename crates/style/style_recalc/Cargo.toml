@@ -1,8 +1,7 @@
 [package]
-name = "style_diff"
+name = "style_recalc"
 version = "0.0.1"
 edition = "2021"
 
 [dependencies]
 layout_style = { path = "../../layout/layout_style" }
-style_model = { path = "../style_model" }

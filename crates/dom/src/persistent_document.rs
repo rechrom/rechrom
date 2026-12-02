@@ -130,6 +130,8 @@ mod editable_facts;
 pub use editable_facts::DOMEditableFacts;
 
 mod node_child_removal_tracker;
+mod node_style_flags;
+pub use node_style_flags::StyleChangeType;
 pub use node_child_removal_tracker::NodeChildRemovalTracker;
 use user_action_elements::UserActionElements;
 pub use user_action_elements::UserActionStateUpdate;
@@ -624,6 +626,9 @@ pub struct DOMNode {
     image_loader: RefCell<Option<Rc<HTMLImageLoader>>>,
     html_image_layout_disposition: Cell<html_image_element::HTMLImageLayoutDisposition>,
     html_image_is_lcp_element: Cell<bool>,
+    // Node::node_flags_ StyleChangeType and (Child)NeedsStyleInvalidation
+    // bits (node.h:640-646,744-765); see node_style_flags.rs.
+    style_flags: Cell<u8>,
     inline_style: RefCell<Option<cssom::CSSInlineStyle>>,
     // ElementData::style_attribute_is_dirty_ (core/dom/element_data.h,
     // element.cc SetInlineStyleNeedsSync at
@@ -1322,6 +1327,9 @@ pub struct PersistentDocument {
     window_navigation_api: RefCell<Option<Rc<dyn WindowNavigationApiOwner>>>,
     anchor_viewport_tracker: RefCell<Option<Rc<dyn DocumentAnchorViewportOwner>>>,
     vtt_originating_element: Cell<Option<usize>>,
+    // Nodes whose Node::node_flags_ style bits are set by the current
+    // PendingInvalidations -> StyleInvalidator pass (node_style_flags.rs).
+    style_flag_nodes: RefCell<Vec<usize>>,
     vtt_contains_style_block_samples: RefCell<std::collections::VecDeque<bool>>,
     anchor_element_interaction_tracker: RefCell<Option<Rc<dyn std::any::Any>>>,
     // Supplement<Document>::AnnotationAgentContainerImpl. Any erases only the
@@ -1645,6 +1653,7 @@ impl PersistentDocument {
             document_speculation_rules: Default::default(),
             fragment_directive: Rc::new(Default::default()),
             vtt_originating_element: Cell::new(None),
+            style_flag_nodes: RefCell::new(Vec::new()),
             vtt_contains_style_block_samples: RefCell::new(Default::default()),
             anchor_element_interaction_tracker: RefCell::new(None),
             anchor_viewport_tracker: Default::default(),
@@ -3076,6 +3085,7 @@ impl PersistentDocument {
             attributes,
             image_loader: RefCell::new(None),
             html_image_is_lcp_element: Cell::new(false),
+            style_flags: Cell::new(0),
             html_image_layout_disposition: Cell::new(
                 html_image_element::HTMLImageLayoutDisposition::Primary,
             ),

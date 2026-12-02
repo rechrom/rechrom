@@ -14,14 +14,14 @@
 // 165-166,172,234
 // cpp: third_party/blink/renderer/core/css/invalidation/pending_invalidations.h
 // cpp: third_party/blink/renderer/core/css/invalidation/pending_invalidations.cc
-// Node style bits live in NodeStyleFlags; Element/Node reads go to the live
+// Node style bits live on dom (Document::SetNeedsStyleInvalidation, ...); Element/Node reads go to the live
 // dom::Document (node = arena index). Box retains NodeInvalidationSets
 // allocation identity across HashMap growth.
 
 use super::element::{HasComputedStyle, IsDocumentNode, IsElementNode};
 use super::invalidation_set::InvalidationLists;
 use super::node_invalidation_sets::{Contains, NodeInvalidationSets};
-use super::node_style_flags::{NodeStyleFlags, StyleChangeType};
+use dom::persistent_document::StyleChangeType;
 use dom::Document;
 use std::collections::HashMap;
 
@@ -49,10 +49,9 @@ impl PendingInvalidations {
         invalidation_lists: &InvalidationLists,
         node: usize,
         document: &Document,
-        flags: &mut NodeStyleFlags,
     ) {
         let mut requires_descendant_invalidation = false;
-        if flags.GetStyleChangeType(node) < StyleChangeType::SubtreeStyleChange {
+        if document.GetStyleChangeType(node) < StyleChangeType::SubtreeStyleChange {
             for set in &invalidation_lists.descendants {
                 let invalidation_set = set.borrow();
                 if invalidation_set.InvalidatesNth() {
@@ -60,12 +59,12 @@ impl PendingInvalidations {
                 }
                 if invalidation_set.WholeSubtreeInvalid() {
                     let subtree_root = document.ShadowHost(node).unwrap_or(node);
-                    flags.SetNeedsStyleRecalc(subtree_root, StyleChangeType::SubtreeStyleChange);
+                    document.SetNeedsStyleRecalc(subtree_root, StyleChangeType::SubtreeStyleChange);
                     requires_descendant_invalidation = false;
                     break;
                 }
                 if invalidation_set.InvalidatesSelf() && IsElementNode(document, node) {
-                    flags.SetNeedsStyleRecalc(node, StyleChangeType::LocalStyleChange);
+                    document.SetNeedsStyleRecalc(node, StyleChangeType::LocalStyleChange);
                 }
                 if !invalidation_set.IsEmpty() {
                     requires_descendant_invalidation = true;
@@ -102,7 +101,7 @@ impl PendingInvalidations {
             requires_sibling_invalidation = true;
         }
         if requires_sibling_invalidation || requires_descendant_invalidation {
-            flags.SetNeedsStyleInvalidation(document, node);
+            document.SetNeedsStyleInvalidation(node);
         }
         if !requires_descendant_invalidation {
             return;
@@ -124,14 +123,13 @@ impl PendingInvalidations {
         invalidation_lists: &InvalidationLists,
         scheduling_parent: usize,
         document: &Document,
-        flags: &mut NodeStyleFlags,
     ) {
         debug_assert!(invalidation_lists.descendants.is_empty());
         if invalidation_lists.siblings.is_empty() {
             return;
         }
         let pending = self.EnsurePendingInvalidations(scheduling_parent);
-        flags.SetNeedsStyleInvalidation(document, scheduling_parent);
+        document.SetNeedsStyleInvalidation(scheduling_parent);
         let subtree_root = if IsElementNode(document, scheduling_parent) {
             scheduling_parent
         } else {
@@ -145,7 +143,7 @@ impl PendingInvalidations {
             if invalidation_set.WholeSubtreeInvalid()
                 || descendants.is_some_and(|d| d.borrow().WholeSubtreeInvalid())
             {
-                flags.SetNeedsStyleRecalc(subtree_root, StyleChangeType::SubtreeStyleChange);
+                document.SetNeedsStyleRecalc(subtree_root, StyleChangeType::SubtreeStyleChange);
                 return;
             }
             if invalidation_set.InvalidatesSelf() && !Contains(pending.Descendants(), set) {
@@ -164,7 +162,6 @@ impl PendingInvalidations {
         &mut self,
         element: usize,
         document: &Document,
-        flags: &mut NodeStyleFlags,
     ) {
         let parent = document
             .Node(element)
@@ -186,14 +183,14 @@ impl PendingInvalidations {
                 lists.descendants.push(descendants.clone());
             }
         }
-        self.ScheduleInvalidationSetsForNode(&lists, parent, document, flags);
+        self.ScheduleInvalidationSetsForNode(&lists, parent, document);
     }
 
     // cpp: pending_invalidations.cc:216-232
-    pub fn ClearInvalidation(&mut self, node: usize, flags: &mut NodeStyleFlags) {
-        debug_assert!(flags.NeedsStyleInvalidation(node));
+    pub fn ClearInvalidation(&mut self, node: usize, document: &Document) {
+        debug_assert!(document.NeedsStyleInvalidation(node));
         self.pending_invalidation_map_.remove(&node);
-        flags.ClearNeedsStyleInvalidation(node);
+        document.ClearNeedsStyleInvalidation(node);
     }
     fn EnsurePendingInvalidations(&mut self, node: usize) -> &mut NodeInvalidationSets {
         self.pending_invalidation_map_.entry(node).or_default()

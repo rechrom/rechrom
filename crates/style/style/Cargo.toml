@@ -8,11 +8,9 @@ style_model = { path = "../style_model" }
 style_parser = { path = "../style_parser" }
 style_rules = { path = "../style_rules" }
 style_invalidation = { path = "../style_invalidation" }
-style_walk = { path = "../style_walk" }
+style_recalc = { path = "../style_recalc" }
 style_match = { path = "../style_match" }
 style_resolve = { path = "../style_resolve" }
-style_diff = { path = "../style_diff" }
-style_commit = { path = "../style_commit" }
 browser_tracing = { path = "../../tracing" }
 foundation = { path = "../../foundation" }
 layout_style = { path = "../../layout/layout_style" }
