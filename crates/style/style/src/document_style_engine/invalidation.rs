@@ -1393,9 +1393,7 @@ impl DocumentStyleEngine {
                 &rule.container_conditions,
                 &self.container_states,
                 Some(
-                    self.registered_container_properties
-                        .as_deref()
-                        .unwrap_or(&self.property_registry),
+                    &self.property_registry,
                 ),
                 &self.custom_properties,
                 computed_style,

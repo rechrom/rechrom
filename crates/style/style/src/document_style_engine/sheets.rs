@@ -251,34 +251,6 @@ pub(super) fn ChangedSheets(
 }
 
 impl DocumentStyleEngine {
-    // StyleEngine.cc:607-634. Use the original media owner's subtree style
-    // invalidation, rather than treating VTT rules as document author sheets.
-    pub(super) fn InvalidateTextTrackMediaQueries(
-        &mut self,
-        document: &Document,
-    ) -> HashSet<usize> {
-        self.text_track_owners.retain(|_, owner| owner.IsAlive());
-        let mut roots = HashSet::new();
-        for owner in self.text_track_owners.values() {
-            let mut needs_recalc = false;
-            owner.VisitStyleSheets(&mut |sheet| {
-                let parsed = sheet
-                    .ParsedBacking::<crate::production_style_sheet::ProductionStyleSheet>()
-                    .expect("text track retains compiled stylesheet");
-                if parsed.contents.HasMediaQueries() {
-                    needs_recalc = true;
-                    self.vtt_style_sheets.ClearRuleSet(sheet);
-                }
-            });
-            if needs_recalc {
-                if let Some(root) = owner.OwnerNodeId().and_then(|id| document.FindNodeById(id)) {
-                    roots.insert(root);
-                }
-            }
-        }
-        roots
-    }
-
     // Forget the owners derived from the synchronized typed sheets and
     // RuleSets. Every synchronization, including a scrollbar request for a
     // different active-sheet list, starts a new synchronized state.

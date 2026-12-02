@@ -194,54 +194,24 @@ impl PseudoStyleKind {
     }
 }
 
-/// Document-lifetime dependency state written by translated
-/// StyleResolver::ResolveStyle. Blink stores the unit bits on Document /
-/// StyleEngine and positional flags on the affected parent nodes. Rechrom's
-/// invalidation index is deliberately broader, but retaining the exact writes
-/// here prevents the production backend from discarding those source side
-/// effects and keeps the owner behind DocumentStyleEngine.
+/// cpp: text_link_colors.h TextLinkColors, owned by Document and read by
+/// StyleResolver for `color` / :link / :visited / :-webkit-activelink
+/// (HTMLBodyElement::ParseAttribute writes the link colors; the resolver
+/// reports the document text color through its BaseStyleMetrics).
 #[derive(Default)]
-pub(super) struct ResolverDependencyState {
-    pub(super) uses_root_relative_units: bool,
-    pub(super) uses_glyph_relative_units: bool,
-    pub(super) uses_line_height_units: bool,
-    pub(super) viewport_unit_flags: u32,
-    pub(super) uses_tree_counting_functions: bool,
-    pub(super) forward_positional_parents: HashSet<usize>,
-    pub(super) backward_positional_parents: HashSet<usize>,
+pub(super) struct TextLinkColors {
     pub(super) text_link_text_color: Option<foundation::Color>,
     pub(super) link_color: Option<foundation::Color>,
     pub(super) visited_link_color: Option<foundation::Color>,
     pub(super) active_link_color: Option<foundation::Color>,
 }
 
-impl ResolverDependencyState {
-    pub(super) fn Clear(&mut self) {
-        self.uses_root_relative_units = false;
-        self.uses_glyph_relative_units = false;
-        self.uses_line_height_units = false;
-        self.viewport_unit_flags = 0;
-        self.uses_tree_counting_functions = false;
-        self.forward_positional_parents.clear();
-        self.backward_positional_parents.clear();
-        self.text_link_text_color = None;
-        self.link_color = None;
-        self.visited_link_color = None;
-        self.active_link_color = None;
-    }
+impl TextLinkColors {
+    /// Keeps the text color a resolved style published.
     pub(super) fn Merge(
         &mut self,
         metrics: &crate::resolver::style_resolver::BaseStyleMetrics,
     ) {
-        self.uses_root_relative_units |= metrics.uses_root_relative_units;
-        self.uses_glyph_relative_units |= metrics.uses_glyph_relative_units;
-        self.uses_line_height_units |= metrics.uses_line_height_units;
-        self.viewport_unit_flags |= metrics.viewport_unit_flags;
-        self.uses_tree_counting_functions |= metrics.uses_tree_counting_functions;
-        self.forward_positional_parents
-            .extend(metrics.forward_positional_parents.iter().copied());
-        self.backward_positional_parents
-            .extend(metrics.backward_positional_parents.iter().copied());
         if let Some(color) = &metrics.text_link_text_color {
             self.text_link_text_color = Some(color.clone());
         }
@@ -708,21 +678,17 @@ impl DocumentStyleEngine {
         let mut direct_rules = Vec::new();
         let mut serialization_declarations = Vec::new();
         {
-            let registered_container_properties = self
-                .registered_container_properties
-                .as_deref()
-                .unwrap_or(&self.property_registry);
             let container_runtime =
                 crate::production_container_runtime::ProductionContainerRuntime {
                     document,
                     media,
                     states: &self.container_states,
-                    snapped_dependencies: Some(&self.snapped_query_dependencies),
+                    snapped_dependencies: None,
                     stored_custom: &self.custom_properties,
                     current_styles: computed_style,
                     current_custom: custom,
                     environment: environment_variables,
-                    registered: Some(registered_container_properties),
+                    registered: Some(&self.property_registry),
                 };
             self.translated_rule_shadow_stats.elements_probed += 1;
             let pseudo_request = match pseudo {
@@ -1172,7 +1138,7 @@ impl DocumentStyleEngine {
             },
         )
         .map_err(|_| DocumentStyleError::Unsupported("overscroll pseudo style resolver"))?;
-        self.resolver_dependencies.Merge(&output.metrics);
+        self.text_link_colors.Merge(&output.metrics);
         let mut builder = output.style;
         environment_state.ApplyState(&mut builder);
         attribute_state.ApplyState(&mut builder);
@@ -1272,21 +1238,17 @@ impl DocumentStyleEngine {
         let parent_handle = originating.computed_style_owner.clone();
         let root_handle = root_style
             .map(|style| Persistent::from_ptr(style as *const ComputedStyle as *mut ComputedStyle));
-        let registered_container_properties = self
-            .registered_container_properties
-            .as_deref()
-            .unwrap_or(&self.property_registry);
         let container_runtime =
             crate::production_container_runtime::ProductionContainerRuntime {
                 document,
                 media,
                 states: &self.container_states,
-                snapped_dependencies: Some(&self.snapped_query_dependencies),
+                snapped_dependencies: None,
                 stored_custom: &self.custom_properties,
                 current_styles: Some(current_styles),
                 current_custom: Some(current_custom),
                 environment: environment_variables,
-                registered: Some(registered_container_properties),
+                registered: Some(&self.property_registry),
             };
         let selector_backend = self
             .selectors
@@ -1306,10 +1268,10 @@ impl DocumentStyleEngine {
         collaborators.fullscreen_user_agent_rules = rule_sets.fullscreen_user_agent.clone();
         collaborators.root_style = root_handle;
         collaborators.color_scheme_settings = self.color_scheme_settings;
-        collaborators.text_link_text_color = self.resolver_dependencies.text_link_text_color;
-        collaborators.link_color = self.resolver_dependencies.link_color;
-        collaborators.visited_link_color = self.resolver_dependencies.visited_link_color;
-        collaborators.active_link_color = self.resolver_dependencies.active_link_color;
+        collaborators.text_link_text_color = self.text_link_colors.text_link_text_color;
+        collaborators.link_color = self.text_link_colors.link_color;
+        collaborators.visited_link_color = self.text_link_colors.visited_link_color;
+        collaborators.active_link_color = self.text_link_colors.active_link_color;
         collaborators.pseudo_id = kind.Id();
         collaborators.originating_pseudo_id = match kind {
             PseudoStyleKind::BeforeMarker => PseudoId::kPseudoIdBefore,
@@ -1389,7 +1351,7 @@ impl DocumentStyleEngine {
         ) {
             Ok(output) => {
                 let metrics = &output.metrics;
-                self.resolver_dependencies.Merge(metrics);
+                self.text_link_colors.Merge(metrics);
                 self.translated_rule_shadow_stats.translated_collector_calls +=
                     metrics.collector_calls;
                 self.translated_rule_shadow_stats.candidates_considered +=

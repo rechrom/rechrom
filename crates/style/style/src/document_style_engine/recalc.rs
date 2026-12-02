@@ -113,12 +113,6 @@ impl DocumentStyleEngine {
             return Err(DocumentStyleError::WrongDocument);
         }
         self.vtt_style_sheets.Prune();
-        let vtt_media_changed = self.translated_rule_set_environment.as_ref() != Some(media);
-        let vtt_media_roots = if vtt_media_changed {
-            self.InvalidateTextTrackMediaQueries(document_owner)
-        } else {
-            HashSet::new()
-        };
         let state = document_owner.StyleState();
         // Chromium's StyleFetchedImage retains identity while its
         // ImageResourceContent changes underneath it, so a matched-properties
@@ -135,9 +129,9 @@ impl DocumentStyleEngine {
             return Err(DocumentStyleError::WrongDocument);
         }
         let (link_color, visited_link_color, active_link_color) = DocumentBodyLinkColors(document);
-        self.resolver_dependencies.link_color = link_color;
-        self.resolver_dependencies.visited_link_color = visited_link_color;
-        self.resolver_dependencies.active_link_color = active_link_color;
+        self.text_link_colors.link_color = link_color;
+        self.text_link_colors.visited_link_color = visited_link_color;
+        self.text_link_colors.active_link_color = active_link_color;
         // Blink's ApplyRuleSetChanges invalidates against old and new rule sets.
         // Retain exact source snapshots: removals and source-order/layer changes
         // are observable even when the DOM and declaration text are unchanged.
@@ -548,9 +542,6 @@ impl DocumentStyleEngine {
         if all_dirty {
             AddSubtree(document, document.Root(), &mut dirty);
         } else {
-            for &root in &vtt_media_roots {
-                AddSubtree(document, root, &mut dirty);
-            }
             if viewport_only_environment_change {
                 // LocalFrameView::ViewportSizeChanged marks only styles which
                 // consumed viewport units. Media queries whose truth value did
@@ -1821,7 +1812,6 @@ impl DocumentStyleEngine {
         let mut resolve_ensured = 0usize;
         let mut impact = StyleUpdateImpact::default();
         let mut pending_matches = HashMap::new();
-        let mut pending_values = HashMap::new();
         let mut pending_custom_properties = HashMap::new();
         let mut retained_suppressed = HashSet::new();
         let mut pending_container_dependencies = Vec::new();
@@ -2121,20 +2111,16 @@ impl DocumentStyleEngine {
                             attributes: Some(&resolver_attributes),
                         };
                         let resolver_images = crate::resolver::element_style_resources::ElementStyleResources::new(document, index);
-                        let registered_container_properties = self
-                            .registered_container_properties
-                            .as_deref()
-                            .unwrap_or(&self.property_registry);
                         let container_runtime = crate::production_container_runtime::ProductionContainerRuntime {
                                 document,
                                 media,
                                 states: &self.container_states,
-                snapped_dependencies:Some(&self.snapped_query_dependencies),
+                snapped_dependencies: None,
                                 stored_custom: &self.custom_properties,
                                 current_styles: Some(&computed_style),
                                 current_custom: Some(&custom_properties),
                                 environment: environment_variables,
-                                registered: Some(registered_container_properties),
+                                registered: Some(&self.property_registry),
                             };
                         let mut collaborators = crate::resolver::style_resolver::StyleResolverCollaborators::ordinary(root_font);
                         let selector_backend = self
@@ -2156,12 +2142,12 @@ impl DocumentStyleEngine {
                         collaborators.root_style = root_handle.clone();
                         collaborators.color_scheme_settings = self.color_scheme_settings;
                         collaborators.text_link_text_color =
-                            self.resolver_dependencies.text_link_text_color;
-                        collaborators.link_color = self.resolver_dependencies.link_color;
+                            self.text_link_colors.text_link_text_color;
+                        collaborators.link_color = self.text_link_colors.link_color;
                         collaborators.visited_link_color =
-                            self.resolver_dependencies.visited_link_color;
+                            self.text_link_colors.visited_link_color;
                         collaborators.active_link_color =
-                            self.resolver_dependencies.active_link_color;
+                            self.text_link_colors.active_link_color;
                         collaborators.is_document_element = parent.is_none();
                         collaborators.subject_node = Some(index);
                         collaborators.is_ensuring_style = ensure_target.is_some();
@@ -2280,7 +2266,7 @@ impl DocumentStyleEngine {
                                     resolver_attribute_state.ApplyState(&mut translated);
                                     let metrics = &output.metrics;
                                     self.translated_rule_shadow_stats.incremental_style_updates += metrics.incremental_style_updates;
-                                    self.resolver_dependencies.Merge(metrics);
+                                    self.text_link_colors.Merge(metrics);
                                     self.translated_rule_shadow_stats.translated_collector_calls +=
                                         metrics.collector_calls;
                                     self.translated_rule_shadow_stats.candidates_considered +=
@@ -2377,7 +2363,6 @@ impl DocumentStyleEngine {
                                 },
                             );
                         }
-                        let values = HashMap::new();
                         let base_signature_len = matched_signatures.len();
                         ApplyTextControlInnerEditorCustomStyle(document, index, &mut builder);
                         // cpp: MatchResult::SetHasPseudoElementStyle and
@@ -2630,20 +2615,16 @@ impl DocumentStyleEngine {
                                             (!highlight_parent.is_null()).then(|| {
                                                 Persistent::from_ptr(highlight_parent.cast_mut())
                                             });
-                                        let registered_container_properties = self
-                                            .registered_container_properties
-                                            .as_deref()
-                                            .unwrap_or(&self.property_registry);
                                         let container_runtime = crate::production_container_runtime::ProductionContainerRuntime {
                                         document,
                                         media,
                                         states: &self.container_states,
-                snapped_dependencies:Some(&self.snapped_query_dependencies),
+                snapped_dependencies: None,
                                         stored_custom: &self.custom_properties,
                                         current_styles: Some(&computed_style),
                                         current_custom: Some(&custom_properties),
                                         environment: environment_variables,
-                                        registered: Some(registered_container_properties),
+                                        registered: Some(&self.property_registry),
                                     };
                                         let mut collaborators = crate::resolver::style_resolver::StyleResolverCollaborators::ordinary(root_font);
                                         collaborators.rule_collections =
@@ -2665,13 +2646,13 @@ impl DocumentStyleEngine {
                                         collaborators.color_scheme_settings =
                                             self.color_scheme_settings;
                                         collaborators.text_link_text_color =
-                                            self.resolver_dependencies.text_link_text_color;
+                                            self.text_link_colors.text_link_text_color;
                                         collaborators.link_color =
-                                            self.resolver_dependencies.link_color;
+                                            self.text_link_colors.link_color;
                                         collaborators.visited_link_color =
-                                            self.resolver_dependencies.visited_link_color;
+                                            self.text_link_colors.visited_link_color;
                                         collaborators.active_link_color =
-                                            self.resolver_dependencies.active_link_color;
+                                            self.text_link_colors.active_link_color;
                                         collaborators.pseudo_id = pseudo_id;
                                         collaborators.pseudo_argument = argument.clone();
                                         collaborators.search_text = search_text;
@@ -2714,7 +2695,7 @@ impl DocumentStyleEngine {
                                         },
                                     ) {
                                         Ok(output) => {
-                                            self.resolver_dependencies.Merge(&output.metrics);
+                                            self.text_link_colors.Merge(&output.metrics);
                                             self.translated_rule_shadow_stats
                                                 .translated_collector_calls +=
                                                 output.metrics.collector_calls;
@@ -2850,7 +2831,7 @@ impl DocumentStyleEngine {
                                     parent, unsafe { option_style.Get().as_ref() },
                                     document.AutofillState(select) != dom::persistent_document::DOMAutofillState::kNotFilled,
                                     height, document.SelectRemoveOverflowHiddenEnabled(),
-                                    &self.menu_list_theme, self.menu_list_native_theme_metrics.expect("native select styling requires actual Theme popup metrics"),
+                                    &layout_style::style::menu_list_inner_style::MenuListPopupTheme::default(), self.menu_list_native_theme_metrics.expect("native select styling requires actual Theme popup metrics"),
                                 );
                                 style = Persistent::from_ptr(custom as *mut ComputedStyle);
                             }
@@ -3220,7 +3201,6 @@ impl DocumentStyleEngine {
                         });
                             finalize_trace.set("equal", equal as u8 as f64);
                             child_explicit = !equal;
-                            pending_values.insert(index, values);
                             // cpp: style_variables.cc:16-35. Chromium makes
                             // independently built equal roots canonical after
                             // equality. Reuse the complete old immutable owner
@@ -3492,15 +3472,13 @@ impl DocumentStyleEngine {
                     document,
                     media,
                     states: &self.container_states,
-                    snapped_dependencies: Some(&self.snapped_query_dependencies),
+                    snapped_dependencies: None,
                     stored_custom: &self.custom_properties,
                     current_styles: None,
                     current_custom: Some(&pending_custom_properties),
                     environment: environment_variables,
                     registered: Some(
-                        self.registered_container_properties
-                            .as_deref()
-                            .unwrap_or(&self.property_registry),
+                        &self.property_registry,
                     ),
                 },
                 &mut stats,
@@ -3520,7 +3498,6 @@ impl DocumentStyleEngine {
         }
         self.sheet_dependencies = sheet_dependencies;
         self.matches.extend(pending_matches);
-        self.cascade_values.extend(pending_values);
         self.custom_properties.extend(pending_custom_properties);
         self.invalidated_container_nodes.clear();
         self.interaction_changed_nodes.clear();
@@ -3537,7 +3514,6 @@ impl DocumentStyleEngine {
         for index in cleared {
             if !retained_suppressed.contains(&index) {
                 self.matches.remove(&index);
-                self.cascade_values.remove(&index);
                 self.custom_properties.remove(&index);
             }
             self.viewport_dependent_elements.remove(&index);

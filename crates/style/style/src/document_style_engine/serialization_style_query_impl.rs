@@ -145,15 +145,13 @@ impl DocumentStyleEngine {
                 document,
                 media: &media,
                 states: &self.container_states,
-                snapped_dependencies: Some(&self.snapped_query_dependencies),
+                snapped_dependencies: None,
                 stored_custom: &self.custom_properties,
                 current_styles: None,
                 current_custom: None,
                 environment: environment_variables,
                 registered: Some(
-                    self.registered_container_properties
-                        .as_deref()
-                        .unwrap_or(&self.property_registry),
+                    &self.property_registry,
                 ),
             };
         let function_rules = self
@@ -172,9 +170,9 @@ impl DocumentStyleEngine {
             document:Some(document),media:media.clone(),base,parent,root_style,match_result:MatchResult::default(),
             root_font_size,color_scheme_settings:self.color_scheme_settings,
             system_colors:style_resolve::layout_theme::SystemColorContext::default(),
-            text_link_text_color:self.resolver_dependencies.text_link_text_color,
-            link_color:self.resolver_dependencies.link_color,visited_link_color:self.resolver_dependencies.visited_link_color,
-            active_link_color:self.resolver_dependencies.active_link_color,
+            text_link_text_color:self.text_link_colors.text_link_text_color,
+            link_color:self.text_link_colors.link_color,visited_link_color:self.text_link_colors.visited_link_color,
+            active_link_color:self.text_link_colors.active_link_color,
             is_document_element:document.DocumentElement()==Some(index),pseudo_id:PseudoId::kPseudoIdNone,
             originating_style:None,subject_node:Some(index),container_runtime:Some(&containers),
             custom_properties:self.custom_properties.get(&index).map(Rc::as_ref),
