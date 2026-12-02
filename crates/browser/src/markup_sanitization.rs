@@ -40,7 +40,7 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
             layout: LayoutEngine::new(&crate::CreateLayoutRegistry()),
             constraints,
             font_metrics,
-            environment: Default::default(),
+            environment_attached: false,
         })
     }
 }
@@ -49,9 +49,10 @@ struct StagingLifecycle {
     layout: LayoutEngine,
     constraints: ConstraintSpace,
     font_metrics: Rc<crate::style_services::StyleFontMetricsResolver>,
-    // The fixed staging environment is pushed into `style` once, at the
-    // first update that owns the Document mutably.
-    environment: crate::style_services::StyleEnvironmentSent,
+    // The staging frame's environment is fixed: it is attached to `style`
+    // once (AttachStyleEnvironment), at the first update that owns the
+    // Document mutably, and never changes afterwards.
+    environment_attached: bool,
 }
 struct StagingStyleQueries<'a> {
     style: &'a RefCell<style::StyleEngine>,
@@ -79,20 +80,22 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
         let mut heap = foundation::LayoutHeapScope::new();
         heap.DeferCollection();
         document.GetDocumentMut().UpdateSVGUseInstances();
-        let mut media = crate::style_services::MediaValuesForLayout(
-            &self.constraints,
-            style::PreferredColorScheme::kLight,
-            style::media_queries::forced_colors::ForcedColors::kNone,
-        );
-        media.scripting = style::media_queries::scripting::Scripting::kNone;
+        if !std::mem::replace(&mut self.environment_attached, true) {
+            let mut media = crate::style_services::MediaValuesForLayout(
+                &self.constraints,
+                style::PreferredColorScheme::kLight,
+                style::media_queries::forced_colors::ForcedColors::kNone,
+            );
+            media.scripting = style::media_queries::scripting::Scripting::kNone;
+            let _ = crate::style_services::AttachStyleEnvironment(
+                &mut self.style.borrow_mut(),
+                document,
+                &self.constraints,
+                media,
+                &self.font_metrics,
+            );
+        }
         let mut style = self.style.borrow_mut();
-        let _ = self.environment.Push(
-            &mut style,
-            document,
-            &self.constraints,
-            media,
-            &self.font_metrics,
-        );
         style
             .Update(document)
             .map_err(|_| FragmentError::RequiresStyleSanitization)?;

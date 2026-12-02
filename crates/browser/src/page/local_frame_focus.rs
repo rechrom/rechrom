@@ -819,12 +819,46 @@ impl interaction::editing::core::editing::frame_selection::FrameOwnerSelectionSo
 }
 
 impl LocalFrameRuntime {
+    fn FrameMediaValues(
+        &self,
+        page: &PageState,
+    ) -> style::media_queries::media_values_cached::MediaValuesCachedData {
+        crate::style_services::MediaValuesForLayout(
+            &self.constraints.borrow(),
+            page.preferred_color_scheme.get(),
+            page.forced_colors.get(),
+        )
+    }
+    /// StyleEngine::StyleEngine / the Document attaching to this frame: bind
+    /// the Page's CSSFontSelector and this frame's LayoutTheme and MediaValues
+    /// (crate::style_services::AttachStyleEnvironment).
+    pub(super) fn AttachStyleEnvironment(&self, page: &PageState) {
+        let media = self.FrameMediaValues(page);
+        let _ = crate::style_services::AttachStyleEnvironment(
+            &mut self.style.borrow_mut(),
+            &mut self.document.borrow_mut(),
+            &self.constraints.borrow(),
+            media,
+            &page.style_font_metrics,
+        );
+    }
+    /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc) for
+    /// this frame's Document.
+    pub(super) fn MediaQueryAffectingValueChanged(&self, page: &PageState) {
+        let media = self.FrameMediaValues(page);
+        let _ = crate::style_services::MediaQueryAffectingValueChanged(
+            &mut self.style.borrow_mut(),
+            &mut self.document.borrow_mut(),
+            media,
+        );
+    }
     /// The child Document's style update: Document::UpdateStyleAndLayoutTree's
     /// style half (document.cc), StyleEngine::Update over the frame's live
     /// Document. The frame's MediaValues, native theme and the Page's shared
-    /// CSSFontSelector reach its StyleEngine only when they changed
-    /// (StyleEnvironmentSent). Returns false while a font-relative metric is
-    /// still pending (DocumentStyleError::FontPending).
+    /// CSSFontSelector already reached its StyleEngine at their change points
+    /// (AttachStyleEnvironment, MediaQueryAffectingValueChanged). Returns
+    /// false while a font-relative metric is still pending
+    /// (DocumentStyleError::FontPending).
     pub(super) fn UpdateStyle(
         &self,
         page: &PageState,
@@ -833,17 +867,6 @@ impl LocalFrameRuntime {
     ) -> bool {
         let mut style = self.style.borrow_mut();
         page.style_font_metrics.Update(constraints);
-        let _ = self.style_environment.borrow_mut().Push(
-            &mut style,
-            document,
-            constraints,
-            crate::style_services::MediaValuesForLayout(
-                constraints,
-                page.preferred_color_scheme.get(),
-                page.forced_colors.get(),
-            ),
-            &page.style_font_metrics,
-        );
         // ComputedStyle allocation stays on the owner thread's cppgc heap
         // scope; see PageState::ResolveStyles.
         let mut heap_scope = foundation::LayoutHeapScope::new();
@@ -900,6 +923,19 @@ impl LocalFrameRuntime {
                 },
             );
             let mut document = self.document.borrow_mut();
+            // LocalFrameView::SetLayoutSizeInternal -> Document::
+            // MediaQueryAffectingValueChanged(kViewport): the frame size just
+            // written reaches the child StyleEngine's MediaValues
+            // (StyleEngine ignores an unchanged value).
+            let _ = crate::style_services::MediaQueryAffectingValueChanged(
+                &mut self.style.borrow_mut(),
+                &mut document,
+                crate::style_services::MediaValuesForLayout(
+                    &constraints,
+                    page.preferred_color_scheme.get(),
+                    page.forced_colors.get(),
+                ),
+            );
             lifecycle.EnsureStateAtMost(dom::document_lifecycle::LifecycleState::StyleClean);
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::InStyleRecalc);
             if !self.UpdateStyle(page, &mut document, &constraints) {

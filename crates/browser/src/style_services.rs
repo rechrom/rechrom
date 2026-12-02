@@ -447,60 +447,58 @@ pub(crate) fn MenuListNativeThemeMetricsFor(
     }
 }
 
-/// The environment facts a frame last pushed into its Document's StyleEngine.
-///
-/// Blink pushes each fact at its own change point: the frame's MediaValues
-/// through LocalFrameView::ViewportSizeChanged / Document::MediaQueryAffecting
-/// ValueChanged -> StyleEngine::MediaQueryAffectingValueChanged (cpp:
-/// core/frame/local_frame_view.cc ViewportSizeChanged; core/css/
-/// style_engine.cc MediaQueryAffectingValueChanged), the native theme through
-/// LayoutTheme's platform-change notification, and the Document's
-/// CSSFontSelector once when the Document's StyleEngine is created. Page's
-/// ConstraintSpace is written by many host paths (resize, zoom/DPR, color
-/// scheme, forced colors, printing), so the frame translates the current
-/// values at the start of its style update, compares them with the last ones
-/// it sent, and applies only a change.
-#[derive(Default)]
-pub(crate) struct StyleEnvironmentSent {
-    media: Option<MediaValuesCachedData>,
-    theme: Option<layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics>,
-    font_metrics: Option<Rc<StyleFontMetricsResolver>>,
+/// Document::MediaQueryAffectingValueChanged -> StyleEngine::
+/// MediaQueryAffectingValueChanged (cpp: core/dom/document.cc; core/css/
+/// style_engine.cc): a frame hands its current MediaValues to its Document's
+/// StyleEngine at the moment a media-affecting fact changes
+/// (LocalFrameView::SetLayoutSizeInternal / ViewportSizeChanged, device scale
+/// and zoom, preferred color scheme, forced colors). StyleEngine keeps the
+/// value and dirties style only when it differs from the one it holds.
+pub(crate) fn MediaQueryAffectingValueChanged(
+    engine: &mut style::StyleEngine,
+    document: &mut DOM,
+    media: MediaValuesCachedData,
+) -> foundation::LifecycleInvalidation {
+    engine.Apply(document, style::mutation::StyleMutation::MediaChanged(media))
 }
 
-impl StyleEnvironmentSent {
-    pub(crate) fn Push(
-        &mut self,
-        engine: &mut style::StyleEngine,
-        document: &mut DOM,
-        constraints: &ConstraintSpace,
-        media: MediaValuesCachedData,
-        font_metrics: &Rc<StyleFontMetricsResolver>,
-    ) -> foundation::LifecycleInvalidation {
-        use style::mutation::StyleMutation;
-        let mut invalidation = foundation::LifecycleInvalidation::default();
-        // The Document's CSSFontSelector: bound once per resolver object.
-        if !self
-            .font_metrics
-            .as_ref()
-            .is_some_and(|sent| Rc::ptr_eq(sent, font_metrics))
-        {
-            invalidation |= engine.Apply(
-                document,
-                StyleMutation::FontMetricsChanged(font_metrics.clone()),
-            );
-            self.font_metrics = Some(font_metrics.clone());
-        }
-        let theme = MenuListNativeThemeMetricsFor(constraints);
-        if self.theme != Some(theme) {
-            invalidation |= engine.Apply(document, StyleMutation::ThemeChanged(theme));
-            self.theme = Some(theme);
-        }
-        if self.media.as_ref() != Some(&media) {
-            invalidation |= engine.Apply(document, StyleMutation::MediaChanged(media.clone()));
-            self.media = Some(media);
-        }
-        invalidation
-    }
+/// LayoutTheme's platform change (web theme part sizes, device scale) ->
+/// StyleEngine::PlatformColorsChanged (cpp: core/css/style_engine.cc): a
+/// frame hands its current native-theme metrics to StyleEngine when a fact
+/// they derive from changes. StyleEngine restyles only on a real change.
+pub(crate) fn NativeThemeChanged(
+    engine: &mut style::StyleEngine,
+    document: &mut DOM,
+    constraints: &ConstraintSpace,
+) -> foundation::LifecycleInvalidation {
+    engine.Apply(
+        document,
+        style::mutation::StyleMutation::ThemeChanged(MenuListNativeThemeMetricsFor(constraints)),
+    )
+}
+
+/// A Document's StyleEngine construction (cpp: core/css/style_engine.cc
+/// StyleEngine::StyleEngine creates the Document's CSSFontSelector; the
+/// frame's MediaValues and LayoutTheme are read from the frame the Document
+/// is attached to): bind the font selector, native theme and media values
+/// when the StyleEngine is created or its Document is attached to a frame.
+/// Later changes reach it through `MediaQueryAffectingValueChanged` /
+/// `NativeThemeChanged` at the writer of each fact, never by comparing at
+/// the start of a style update.
+pub(crate) fn AttachStyleEnvironment(
+    engine: &mut style::StyleEngine,
+    document: &mut DOM,
+    constraints: &ConstraintSpace,
+    media: MediaValuesCachedData,
+    font_metrics: &Rc<StyleFontMetricsResolver>,
+) -> foundation::LifecycleInvalidation {
+    let mut invalidation = engine.Apply(
+        document,
+        style::mutation::StyleMutation::FontMetricsChanged(font_metrics.clone()),
+    );
+    invalidation |= NativeThemeChanged(engine, document, constraints);
+    invalidation |= MediaQueryAffectingValueChanged(engine, document, media);
+    invalidation
 }
 
 /// The browser joins DOM identity, neutral native layout sizes and the
@@ -618,7 +616,7 @@ pub(crate) fn ResolveLayoutStyles(
     let mut heap_scope = foundation::LayoutHeapScope::new();
     let mut engine = style::StyleEngine::new(owner);
     let font_metrics = Rc::new(StyleFontMetricsResolver::new(constraints));
-    StyleEnvironmentSent::default().Push(
+    let _ = AttachStyleEnvironment(
         &mut engine,
         owner,
         constraints,
