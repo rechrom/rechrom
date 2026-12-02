@@ -114,7 +114,7 @@ impl PagePointerGeometry for ChildInputGeometry {
         &self,
         node: u64,
     ) -> Result<
-        Option<interaction::hit_test::core::layout::hit_test_result::NodeRef>,
+        Option<interaction::hit_test::core::layout::hit_test_result::HitTestNode>,
         PointerGeometryError,
     > {
         self.QueryNoLifecycleUpdate(|query| query.EventHandlerHitTestNode(node))
@@ -827,10 +827,10 @@ impl LocalFrameDomain {
         let Some(node) = hit.result.InnerNode() else {
             return Ok(None);
         };
-        let Some(id) = node.DOMNodeId() else {
+        let Some(id) = Some(node.Id()) else {
             return Ok(None);
         };
-        let identity = node.DOMIdentity();
+        let identity = node.Identity();
         Ok(self
             .frames
             .borrow()

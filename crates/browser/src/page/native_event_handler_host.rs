@@ -313,8 +313,8 @@ impl InteractionHost for NativeEventHandlerHost {
         hit.SetToShadowHostIfInUAShadowRoot();
         if hit.InnerNodeFrame().is_some() {
             let token = hit.InnerNode().and_then(|node| {
-                let id = node.DOMNodeId()?;
-                let identity = node.DOMIdentity();
+                let id = node.Id();
+                let identity = node.Identity();
                 std::iter::once(domain.root)
                     .chain(domain.frames.borrow().keys().copied())
                     .find(|token| {
@@ -531,7 +531,7 @@ impl NativeEventHandlerChrome {
     // Element::DefaultToolTip and the form-control overrides. Validity and
     // FileList remain with their existing owners; this computes no new state.
     fn DefaultToolTip(&self, result: &interaction::core::input::event_handler::HitTestResult) -> Option<String> {
-        let id = result.InnerNode()?.DOMNodeId()?;
+        let id = result.InnerNode()?.Id();
         let (domain, _) = self.Owners();
         let identity =
             super::local_frame_event_handler::NativeEventHandlerFrame::new(&domain, self.token)
@@ -730,10 +730,10 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
                 has_scrollbar: result.GetScrollbar().is_some(),
                 inner_node: result
                     .InnerNode()
-                    .and_then(|node| node.DOMNodeId()),
+                    .map(|node| node.Id()),
                 inner_node_or_image_map_image: result
                     .InnerNodeOrImageMapImage()
-                    .map(|node| node.DOMIdentity()),
+                    .map(|node| node.Identity()),
                 absolute_link_url: url,
                 tool_tip: title,
                 tool_tip_direction: direction,

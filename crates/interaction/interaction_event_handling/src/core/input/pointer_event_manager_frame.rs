@@ -166,7 +166,7 @@ impl<'d, 'scope> FramePointerFrame<'d, 'scope> {
     fn Target(&self, result: Hit) -> PointerEventTarget {
         let target = result
             .InnerElement()
-            .and_then(|node| node.DOMNodeId())
+            .map(|node| node.Id())
             .and_then(|id| self.document.ResolveTarget(id));
         let scrollbar = result
             .GetScrollbar()
@@ -197,7 +197,7 @@ impl<'d, 'scope> FramePointerFrame<'d, 'scope> {
         let node = result
             .ListBasedTestResult()
             .iter()
-            .find(|node| node.DOMNodeId() == Some(id))
+            .find(|node| node.Id() == id)
             .cloned()
             .or_else(|| self.view.HitTestNode(id))?;
         Some((node, point))

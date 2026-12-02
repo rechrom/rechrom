@@ -448,7 +448,7 @@ impl GestureSelectionGeometry<FrameFlatSelection, PointerHitResult>
 {
     fn InnerPossiblyPseudoNode(&self, h: &PointerHitResult) -> Option<EventTargetRef> {
         self.targets
-            .ResolveTarget(h.InnerPossiblyPseudoNode()?.DOMNodeId()?)
+            .ResolveTarget(h.InnerPossiblyPseudoNode()?.Id())
     }
     fn IsLiveLink(&self, h: &PointerHitResult) -> bool {
         h.IsLiveLink()
@@ -502,7 +502,7 @@ impl GestureSelectionGeometry<FrameFlatSelection, PointerHitResult>
         // no DOM/Layout loan, because the query may prepare the native frame.
         let adjusted = if zero_image_offset {
             let mut hit = h.clone();
-            hit.SetNodeAndPosition(hit.InnerPossiblyPseudoNode().cloned(), Default::default());
+            hit.SetNodeAndPosition(hit.InnerPossiblyPseudoHit(), Default::default());
             Some(hit)
         } else {
             None

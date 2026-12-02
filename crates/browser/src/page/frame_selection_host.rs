@@ -812,7 +812,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
             })
             .ok()?
             .ok()?;
-        let target = hit.result.InnerNode()?.DOMNodeId()?;
+        let target = hit.result.InnerNode()?.Id();
         // The source HitTestResult owns pseudo/default caret branches and
         // obtains PositionForPoint through a short resident Layout query.
         let position = hit.result.GetPosition().map(|position| position.Value());

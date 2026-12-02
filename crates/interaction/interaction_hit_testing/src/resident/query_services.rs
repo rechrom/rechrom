@@ -246,13 +246,19 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
         NativeHitTestCursor::ForObject(self.Object(cursor)).VisualOverflowRectIncludingFilters()
     }
     fn ResolveNode(&self, id: u64) -> Option<HitTestNode> {
-        self.nodes.ResolveNode(id)
+        let node = self.nodes.ResolveNode(id)?;
+        Some(HitTestNode::ForNode(self.nodes.Context(), node, None))
     }
-    fn ResolveNativeNode(&self, node: &Node) -> Option<HitTestNode> {
-        self.nodes.ResolveNativeNode(node)
+    fn ResolveNativeNode(&self, native: &Node) -> Option<HitTestNode> {
+        // layout_object.cc:4590-4600: the native node is the hit LayoutObject's
+        // own node, so it is also the LayoutObject the hit came through.
+        let node = self.nodes.ResolveNativeNode(native)?;
+        let owner = unsafe { foundation::Persistent::from_ptr(native as *const _ as *mut Node) };
+        Some(HitTestNode::ForNode(self.nodes.Context(), node, Some(&owner)))
     }
     fn DocumentElement(&self) -> Option<HitTestNode> {
-        self.nodes.DocumentElement()
+        let node = self.nodes.DocumentElement()?;
+        Some(HitTestNode::ForNode(self.nodes.Context(), node, None))
     }
     fn ObjectBoundingBox(&self, cursor: PaintFragmentCursor<'_>) -> gfx::RectF {
         self.Reject(ResidentQueryError::Native(

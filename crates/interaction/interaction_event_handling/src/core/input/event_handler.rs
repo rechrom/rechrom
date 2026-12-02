@@ -79,41 +79,50 @@ pub type HitTestResult =
 
 /// Node identity (Blink compares Member<Node> pointers).
 pub fn SameNode(a: &NodeRef, b: &NodeRef) -> bool {
-    a.DOMIdentity() == b.DOMIdentity()
+    a == b
 }
 fn SameOptionalNode(a: Option<&NodeRef>, b: Option<&NodeRef>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => SameNode(a, b),
-        (None, None) => true,
-        _ => false,
-    }
+    a == b
+}
+/// The live Document a node is read from (Node::GetDocument).
+pub type NodeDocument = Rc<std::cell::RefCell<dom::DOM>>;
+fn ReadNode<T>(
+    document: &NodeDocument,
+    node: NodeRef,
+    read: impl FnOnce(&dom::Document, usize) -> T,
+) -> Option<T> {
+    let owner = document.borrow();
+    let document = owner.GetDocument();
+    let index = node.Index(document)?;
+    Some(read(document, index))
 }
 // The Node and Document facts EventHandler reads (event_handler.cc:144-152,
 // 196-216,1642-1648,2655-2660; node.cc:3018-3033), read from the live DOM.
-fn NodeHasParent(node: &NodeRef) -> bool {
-    node.Read(|d, i| d.Node(i).Parent().is_some())
-        .unwrap_or(false)
+fn NodeHasParent(document: &NodeDocument, node: NodeRef) -> bool {
+    ReadNode(document, node, |d, i| d.Node(i).Parent().is_some()).unwrap_or(false)
 }
-fn IsShadowRootWithInputHost(node: &NodeRef) -> bool {
-    node.Read(|d, i| {
+fn IsShadowRootWithInputHost(document: &NodeDocument, node: NodeRef) -> bool {
+    ReadNode(document, node, |d, i| {
         d.ShadowHost(i)
             .is_some_and(|host| d.Node(host).IsHTMLElement("input"))
     })
     .unwrap_or(false)
 }
-fn IsElementWithTitle(node: &NodeRef) -> bool {
-    node.Read(|d, i| d.HitTestElementKind(i).is_some() && d.ElementTitleForHitTest(i).is_some())
-        .unwrap_or(false)
+fn IsElementWithTitle(document: &NodeDocument, node: NodeRef) -> bool {
+    ReadNode(document, node, |d, i| {
+        d.HitTestElementKind(i).is_some() && d.ElementTitleForHitTest(i).is_some()
+    })
+    .unwrap_or(false)
 }
-fn IsSVGUseElement(node: &NodeRef) -> bool {
-    node.Read(|d, i| {
+fn IsSVGUseElement(document: &NodeDocument, node: NodeRef) -> bool {
+    ReadNode(document, node, |d, i| {
         d.Node(i)
             .IsElement("use", dom::persistent_document::DOMNamespace::kSVG)
     })
     .unwrap_or(false)
 }
-fn ContainingShadowRootHasSVGUseHost(node: &NodeRef) -> bool {
-    node.Read(|d, i| {
+fn ContainingShadowRootHasSVGUseHost(document: &NodeDocument, node: NodeRef) -> bool {
+    ReadNode(document, node, |d, i| {
         d.OwnerShadowHost(i).is_some_and(|host| {
             d.Node(host)
                 .IsElement("use", dom::persistent_document::DOMNamespace::kSVG)
@@ -121,19 +130,19 @@ fn ContainingShadowRootHasSVGUseHost(node: &NodeRef) -> bool {
     })
     .unwrap_or(false)
 }
-fn StatePreservingAtomicMoveInProgress(node: &NodeRef) -> bool {
-    node.Read(|d, _| d.StatePreservingAtomicMoveInProgress())
-        .unwrap_or(false)
+fn StatePreservingAtomicMoveInProgress(document: &NodeDocument, node: NodeRef) -> bool {
+    ReadNode(document, node, |d, _| d.StatePreservingAtomicMoveInProgress()).unwrap_or(false)
 }
 // Source: node.cc:3018-3033 (Node::EnclosingLinkEventParentOrSelf).
-fn EnclosingLinkEventParentOrSelf(node: &NodeRef) -> Option<NodeRef> {
-    let id = node
-        .Read(|d, i| d.EnclosingLinkEventParentOrSelf(i).map(|i| d.Node(i).Id()))
-        .flatten()?;
-    node.ForDOMId(id).map(Rc::new)
+fn EnclosingLinkEventParentOrSelf(document: &NodeDocument, node: NodeRef) -> Option<dom::Element> {
+    ReadNode(document, node, |d, i| {
+        d.EnclosingLinkEventParentOrSelf(i)
+            .and_then(|link| d.ElementHandle(link))
+    })
+    .flatten()
 }
 fn DomNodeId(node: &NodeRef) -> i32 {
-    node.DOMNodeId()
+    Some(node.Id())
         .map_or(0, |id| i32::try_from(id).expect("DOMNodeId must fit Chromium's source integer"))
 }
 
@@ -513,6 +522,9 @@ pub trait EventHandlerHitTest {
     // Source: event_handler.cc:2655-2657: the capture target's
     // LayoutObject::AbsoluteToLocalPoint over the live LayoutObject.
     fn AbsoluteToLocalPoint(&self, node: &NodeRef, location: &HitTestLocation) -> HitTestLocation;
+    /// The capture target with the LayoutObject it is hit through
+    /// (event_handler.cc:2655 SetNodeAndPosition(capture_target)).
+    fn HitNode(&self, node: NodeRef) -> Option<interaction_hit_testing::core::layout::hit_test_result::HitTestNode>;
     // HitTestResult::GetScrollbar names the LayoutObject's Scrollbar; these
     // project it to and from the frame's retained scrollbar controller, which
     // owns its press and hover state.
@@ -561,6 +573,8 @@ pub trait EventHandlerFrame<'scope> {
     ) -> Rc<dyn EventHandlerFrame<'scope> + 'scope>;
     fn Handler(&self) -> Rc<EventHandler>;
     fn HitTesting(&self) -> &dyn EventHandlerHitTest;
+    /// frame->GetDocument(): the live DOM owner its nodes are read from.
+    fn Document(&self) -> NodeDocument;
     fn HasPage(&self) -> bool;
     fn IsAttached(&self) -> bool;
     fn IsOutermostMainFrame(&self) -> bool;
@@ -635,24 +649,25 @@ pub trait EventHandlerFrame<'scope> {
 
 // Source: event_handler.cc:144-152.
 fn ShouldRefetchEventTarget(result: &HitTestResult) -> bool {
-    let Some(node) = result.InnerNode() else {
+    let (Some(node), Some(context)) = (result.InnerNode().copied(), result.InnerNodeDocument()) else {
         return true;
     };
-    if !NodeHasParent(node) {
+    if !NodeHasParent(&context.document, node) {
         return true;
     }
-    IsShadowRootWithInputHost(node)
+    IsShadowRootWithInputHost(&context.document, node)
 }
 
 // Source: event_handler.cc:196-216.
 fn HasTitleAndNotSVGUseElement(result: &HitTestResult) -> bool {
-    let Some(node) = result.InnerNode() else {
+    let (Some(node), Some(context)) = (result.InnerNode().copied(), result.InnerNodeDocument()) else {
         return false;
     };
-    if !IsElementWithTitle(node) {
+    let document = &context.document;
+    if !IsElementWithTitle(document, node) {
         return false;
     }
-    if IsSVGUseElement(node) || ContainingShadowRootHasSVGUseHost(node) {
+    if IsSVGUseElement(document, node) || ContainingShadowRootHasSVGUseHost(document, node) {
         return false;
     }
     true
@@ -955,6 +970,10 @@ pub trait LocalFrameDOMDispatch {
     /// rooted in its live LayoutObject when it has one. Seam to the
     /// hit-testing `NodeRef` until round B2; then it is `ToNode`.
     fn NodeForEventTarget(&self, target: &EventTargetRef) -> Option<NodeRef>;
+    /// Node::IsElementNode on the live Document.
+    fn IsElementNode(&self, node: NodeRef) -> bool;
+    /// Node::GetLayoutObject() != nullptr, on the live LayoutObject.
+    fn NodeHasLayoutObject(&self, node: NodeRef) -> bool;
     /// Document::HoverElement() (document.h hover_element_).
     fn HoverElement(&self) -> Option<NodeRef>;
     /// Document::GetActiveElement() is not null (document.h active_element_).
@@ -1450,7 +1469,7 @@ impl<'scope> EventHandler {
                 turn,
                 hit_type & RequestType::kActive as u32 != 0,
                 hit_type & RequestType::kMove as u32 == 0,
-                result.InnerPossiblyPseudoElement().cloned(),
+                result.InnerPossiblyPseudoElement(),
             );
         }
     }
@@ -1479,7 +1498,7 @@ impl<'scope> EventHandler {
                 turn,
                 hit_type & RequestType::kActive as u32 != 0,
                 hit_type & RequestType::kMove as u32 == 0,
-                result.InnerPossiblyPseudoElement().cloned(),
+                result.InnerPossiblyPseudoElement(),
             );
         }
         result
@@ -1599,16 +1618,16 @@ impl<'scope> EventHandler {
             return WebInputEventResult::kNotHandled;
         };
         self.MouseEventManager()
-            .SetMousePressNode(turn, Rc::clone(&node));
+            .SetMousePressNode(turn, node);
         self.Frame(turn)
-            .SetSequentialFocusNavigationStartingPoint(Rc::clone(&node));
+            .SetSequentialFocusNavigationStartingPoint(node);
         if let Some(subframe) = self.Frame(turn).TargetSubframe(turn, &mev.result).0 {
             let result = self.PassMousePressEventToSubframe(turn, &mev, &subframe);
             if self.MouseEventManager().MousePressed(turn) {
                 self.cursor_state_
-                    .SetMouseCapture(mev.result.InnerElement().cloned());
+                    .SetMouseCapture(mev.result.InnerElement().map(|element| element.AsNode()));
                 self.capturing_subframe_element_
-                    .replace(mev.result.InnerElement().cloned());
+                    .replace(mev.result.InnerElement().map(|element| element.AsNode()));
             }
             self.MouseEventManager().InvalidateClick(turn);
             return result;
@@ -1633,7 +1652,7 @@ impl<'scope> EventHandler {
         }
         self.MouseEventManager().SetClickCount(turn, event.click_count);
         self.MouseEventManager()
-            .SetMouseDownElement(turn, mev.result.InnerPossiblyPseudoElement().cloned());
+            .SetMouseDownElement(turn, mev.result.InnerPossiblyPseudoElement());
         if !event.FromTouch() {
             self.Frame(turn).SetCaretBlinkingSuspended(true);
         }
@@ -1646,7 +1665,7 @@ impl<'scope> EventHandler {
         }
         let mut result = self.DispatchMousePointerEvent(turn, 
             Type::kPointerDown,
-            mev.result.InnerPossiblyPseudoElement().cloned(),
+            mev.result.InnerPossiblyPseudoElement(),
             &mev.event,
             &[],
             &[],
@@ -1875,7 +1894,7 @@ impl<'scope> EventHandler {
         if let Some(subframe) = current_subframe.as_ref() {
             self.PointerEventManager()
                 .SendMouseAndPointerBoundaryEvents(turn, 
-                    self.EffectiveMouseEventTargetElement(turn, mev.result.InnerPossiblyPseudoElement().cloned()),
+                    self.EffectiveMouseEventTargetElement(turn, mev.result.InnerPossiblyPseudoElement()),
                     &mev.event,
                 );
             if subframe.HitTesting().HasView() {
@@ -1901,7 +1920,7 @@ impl<'scope> EventHandler {
         }
         result = self.DispatchMousePointerEvent(turn, 
             Type::kPointerMove,
-            mev.result.InnerPossiblyPseudoElement().cloned(),
+            mev.result.InnerPossiblyPseudoElement(),
             &mev.event,
             coalesced,
             predicted,
@@ -1972,7 +1991,7 @@ impl<'scope> EventHandler {
         } else {
             self.DispatchMousePointerEvent(turn, 
                 Type::kPointerUp,
-                mev.result.InnerPossiblyPseudoElement().cloned(),
+                mev.result.InnerPossiblyPseudoElement(),
                 &mev.event,
                 &[],
                 &[],
@@ -2135,7 +2154,7 @@ impl<'scope> EventHandler {
 
     // Source: event_handler.cc:1642-1648.
     pub fn ElementRemoved(&self, turn: &dyn EventHandlerTurn<'scope>, target: &NodeRef) {
-        if !StatePreservingAtomicMoveInProgress(target) {
+        if !StatePreservingAtomicMoveInProgress(&self.Frame(turn).Document(), *target) {
             self.PointerEventManager().ElementRemoved(turn, target);
         }
         let target = self
@@ -2258,7 +2277,7 @@ impl<'scope> EventHandler {
                 hit.ViewportToFrame(&self.MouseEventManager().LastKnownMousePositionInViewport(turn));
             let mut result = NewHitTestResult(hit_type, &location);
             hit.HitTest(&location, &mut result, false);
-            self.UpdateDocumentHoverActiveState(turn, false, false, result.InnerPossiblyPseudoElement().cloned());
+            self.UpdateDocumentHoverActiveState(turn, false, false, result.InnerPossiblyPseudoElement());
         }
     }
 
@@ -2433,17 +2452,17 @@ impl<'scope> EventHandler {
             };
             if let Some(target) = capture_target {
                 let local_point = hit.AbsoluteToLocalPoint(&target, &location);
-                result.SetNodeAndPosition(Some(Rc::clone(&target)), *local_point.Point());
+                result.SetNodeAndPosition(hit.HitNode(target), *local_point.Point());
                 let last_scrollbar = self.cursor_state_.LastScrollbarUnderMouse();
                 result.SetScrollbar(
                     last_scrollbar.and_then(|scrollbar| hit.HitTestScrollbar(&scrollbar)),
                 );
-                result.SetURLElement(EnclosingLinkEventParentOrSelf(&target));
+                result.SetURLElement(EnclosingLinkEventParentOrSelf(&self.Frame(turn).Document(), target));
                 if hit_type & RequestType::kReadOnly as u32 == 0 {
                     self.UpdateDocumentHoverActiveState(turn, 
                         hit_type & RequestType::kActive as u32 != 0,
                         hit_type & RequestType::kMove as u32 == 0,
-                        result.InnerPossiblyPseudoElement().cloned(),
+                        result.InnerPossiblyPseudoElement(),
                     );
                 }
                 return MouseEventWithHitTestResults {
@@ -2528,7 +2547,7 @@ impl<'scope> LocatedContextMenuSource for LocatedContextMenu<'_, 'scope> {
         self.handler.Frame(self.turn).UpdateStyleAndLayoutForContextMenu();
     }
     fn InnerPossiblyPseudoElement(&self, hit: &HitTestResult) -> Option<NodeRef> {
-        hit.InnerPossiblyPseudoElement().cloned()
+        hit.InnerPossiblyPseudoElement()
     }
     fn DispatchContextMenuEvent(
         &self,

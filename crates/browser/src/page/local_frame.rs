@@ -271,8 +271,6 @@ impl LocalChildFrameHitTest for CurrentLocalFrameQuery<'_> {
         let output = layout.Output().ok_or_else(|| self.Required())?;
         let nodes = interaction::hit_testing_unit::cursor::ResidentDOMNodes::new(
             runtime.document.Handle(),
-            output,
-            cursor,
             self.queries,
             runtime
                 .positions
@@ -1438,7 +1436,7 @@ impl LocalFrame {
             None,
         );
         let hit = query.HitTestNoLifecycleUpdate(&location, &request).ok()?;
-        let target = hit.Result().InnerNode()?.DOMNodeId()?;
+        let target = hit.Result().InnerNode()?.Id();
         let position = hit.Result().GetPosition().map(|position| position.Value());
         let layout = runtime.layout.borrow();
         let owner = runtime.document.borrow();

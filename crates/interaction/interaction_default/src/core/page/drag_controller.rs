@@ -490,7 +490,7 @@ impl DragController {
     ) -> bool {
         let document = context.GetDocument();
         hit.InnerNode()
-            .and_then(|node| node.DOMNodeId())
+            .map(|node| node.Id())
             .and_then(|id| document.ResolveTarget(id))
             .is_some_and(|node| document.IsShadowIncludingInclusiveAncestorOf(source, &node))
     }

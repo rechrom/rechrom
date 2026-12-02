@@ -177,8 +177,8 @@ impl NativeEventHandlerFrame {
         &self,
         node: &interaction::hit_test::core::layout::hit_test_result::NodeRef,
     ) -> Option<Rc<()>> {
-        let id = node.DOMNodeId()?;
-        let identity = node.DOMIdentity();
+        let id = node.Id();
+        let identity = node.Identity();
         let domain = self.domain.upgrade()?;
         let tokens = std::iter::once(domain.root)
             .chain(domain.frames.borrow().keys().copied().collect::<Vec<_>>())

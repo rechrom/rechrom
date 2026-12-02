@@ -167,7 +167,7 @@ impl FrameNonLocatedContextMenuSource<'_> {
     /// The DOM node id of `element`, a node of this frame's Document.
     fn NodeId(&self, element: &NodeRef) -> Option<u64> {
         self.dispatcher.EventTargetForNode(element)?;
-        element.DOMNodeId()
+        Some(element.Id())
     }
     fn FocusedNodeId(&self) -> Option<u64> {
         self.dispatcher

@@ -130,7 +130,7 @@ impl<'d, 'scope> FrameMouseDrag<'d, 'scope> {
     }
     fn InnerElementAt(&self, point: PointF) -> Option<EventTargetRef> {
         let hit = self.Hit(point);
-        self.dispatcher.EventTargetForNode(hit.InnerElement()?)
+        self.dispatcher.EventTargetForNode(&hit.InnerElement()?.AsNode())
     }
     fn Document(&self) -> Rc<DomEventTargets> {
         self.dispatcher.GetDocument()
@@ -381,7 +381,7 @@ impl DragTargetContext for FrameDragTarget<'_, '_> {
         self.source
             .Hit(point)
             .InnerNode()
-            .and_then(|node| node.DOMNodeId())
+            .map(|node| node.Id())
             .is_some()
     }
     fn NotifyDropUserActivation(&self) {
@@ -395,8 +395,8 @@ impl DragTargetContext for FrameDragTarget<'_, '_> {
     }
     fn HitTestInnerNodeAt(&self, point: PointF) -> Option<(u64, Option<u64>)> {
         let hit = self.source.Hit(point);
-        let node = hit.InnerNode()?.DOMNodeId()?;
-        Some((node, hit.InnerElement().and_then(|element| element.DOMNodeId())))
+        let node = hit.InnerNode()?.Id();
+        Some((node, hit.InnerElement().map(|element| element.Id())))
     }
     fn SelectionContains(&self, point: PointF) -> bool {
         DraggableNodeContext::SelectionContains(&self.source, point)

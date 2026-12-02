@@ -379,22 +379,22 @@ impl FrameGestureHit {
 /// The frame's resolution of a gesture HitTestResult's nodes and scrollbar.
 pub trait GestureHitFrame {
     /// The EventTarget of a node of the result (None for another Document's).
-    fn EventTarget(&self, node: Option<&NodeRef>) -> Option<EventTargetRef>;
+    fn EventTarget(&self, node: Option<NodeRef>) -> Option<EventTargetRef>;
     /// Scrollbar::HandleGestureTapOrPress of the result's scrollbar.
     fn HandleScrollbarGestureTapOrPress(&self, result: &Hit, event: &WebGestureEvent) -> bool;
 }
 impl GestureHitResult for FrameGestureHit {
     fn InnerNode(&self) -> Option<EventTargetRef> {
-        self.frame.EventTarget(self.result.InnerNode())
+        self.frame.EventTarget(self.result.InnerNode().copied())
     }
     fn InnerElement(&self) -> Option<EventTargetRef> {
-        self.frame.EventTarget(self.result.InnerElement())
+        self.frame.EventTarget(self.result.InnerElement().map(|element| element.AsNode()))
     }
     fn InnerPossiblyPseudoElement(&self) -> Option<EventTargetRef> {
         self.frame.EventTarget(self.result.InnerPossiblyPseudoElement())
     }
     fn InnerPossiblyPseudoNode(&self) -> Option<EventTargetRef> {
-        self.frame.EventTarget(self.result.InnerPossiblyPseudoNode())
+        self.frame.EventTarget(self.result.InnerPossiblyPseudoNode().copied())
     }
     fn HasScrollbar(&self) -> bool {
         self.result.GetScrollbar().is_some()
@@ -433,12 +433,12 @@ impl GestureHitFrame for FrameGestureHitResolver {
     // A node of another frame's Document (a root-frame retargeted
     // HitTestResultAtLocation) resolves to no target of this frame, as
     // LocalFrameDOMDispatch::EventTargetForNode does.
-    fn EventTarget(&self, node: Option<&NodeRef>) -> Option<EventTargetRef> {
+    fn EventTarget(&self, node: Option<NodeRef>) -> Option<EventTargetRef> {
         let node = node?;
-        if !Rc::ptr_eq(node.DocumentOwner(), &self.document.DocumentOwner()) {
+        if node.ArenaId() != self.document.DocumentOwner().borrow().GetDocument().ArenaId() {
             return None;
         }
-        self.document.ResolveTarget(node.DOMNodeId()?)
+        self.document.ResolveTarget(node.Id())
     }
     // Source: gesture_manager.cc HandleGestureTap / HandleGestureShortPress:
     // current_hit_test.GetScrollbar()->HandleGestureTapOrPress(event).
@@ -765,7 +765,7 @@ impl GestureFrame<FrameGestureHit> for GestureLocalFrame<'_, '_> {
     fn HasLayoutObject(&self, node: &EventTargetRef) -> bool {
         self.dispatcher
             .NodeForEventTarget(node)
-            .is_some_and(|node| node.GetLayoutObject().is_some())
+            .is_some_and(|node| self.dispatcher.NodeHasLayoutObject(node))
     }
     // Source: gesture_manager.cc:334-339: frame_->GetChromeClient().
     // DidDispatchMouseDown(*result.InnerNode()), the frame's ChromeClient
@@ -1514,7 +1514,7 @@ impl FramePointerEventManager {
         let target = self.touch_.CurrentTouchDownTarget()?;
         turn.Dispatcher(&self.frame_)
             .NodeForEventTarget(&target)
-            .filter(|node| node.IsElementNode())
+            .filter(|node| turn.Dispatcher(&self.frame_).IsElementNode(*node))
     }
     // Source: pointer_event_manager.cc:693-695
     pub fn FlushEvents<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> WebInputEventResult {
@@ -1819,6 +1819,6 @@ impl FrameGestureTargeting {
             })
     }
     pub fn ResolveRectBasedTest<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>, result: &mut Hit, node: &AdjustmentNode, point: PhysicalOffset) -> HitTestLocation {
-        result.ResolveRectBasedTest(node, point)
+        result.ResolveRectBasedTest(*node, point)
     }
 }

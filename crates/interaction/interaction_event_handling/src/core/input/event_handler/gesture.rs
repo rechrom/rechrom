@@ -318,12 +318,12 @@ impl<'scope>
     }
     fn UpdateHoverActiveState(&self, active: bool, result: &HitTestResult) {
         self.0
-            .UpdateCrossFrameHoverActiveState(self.1, active, result.InnerPossiblyPseudoElement().cloned());
+            .UpdateCrossFrameHoverActiveState(self.1, active, result.InnerPossiblyPseudoElement());
     }
     fn DeferTapActiveState(&self, result: &HitTestResult, delay: u64) -> Result<(), Self::Error> {
         self.0
             .last_deferred_tap_element_
-            .replace(result.InnerElement().cloned());
+            .replace(result.InnerElement().map(|element| element.AsNode()));
         self.0
             .active_interval_timer_
             .StartOneShotMicroseconds(delay);

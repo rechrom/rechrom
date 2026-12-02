@@ -226,6 +226,9 @@ impl PageEventHandlerFrame {
     }
 }
 impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
+    fn Document(&self) -> crate::core::input::event_handler::NodeDocument {
+        self.owners.document.clone()
+    }
     fn Identity(&self) -> Rc<()> {
         self.domain.Identity()
     }
@@ -449,21 +452,14 @@ impl PageEventHandlerNodes {
     }
     /// Whether the node belongs to this frame's Document.
     pub fn OwnsNode(&self, node: &NodeRef) -> bool {
-        Rc::ptr_eq(node.DocumentOwner(), &self.targets.DocumentOwner())
+        node.ArenaId() == self.targets.DocumentOwner().borrow().GetDocument().ArenaId()
     }
     pub fn NodeForId(&self, id: u64) -> Option<NodeRef> {
-        match self.geometry.EventHandlerHitTestNode(id) {
-            Ok(node) => node,
-            // No resident layout yet: the node has no LayoutObject to root.
-            Err(_) => interaction_hit_testing::core::dom::node::Node::ForId(
-                &self.targets.DocumentOwner(),
-                id,
-                None,
-                interaction_hit_testing::core::dom::node::NodeContext::new(None, None),
-            )
-            .map(Rc::new),
+            let owner = self.targets.DocumentOwner();
+            let owner = owner.borrow();
+            let document = owner.GetDocument();
+            document.FindNodeById(id).map(|index| document.NodeHandle(index))
         }
-    }
     pub fn NodeForTarget(&self, target: &EventTargetRef) -> Option<NodeRef> {
         // EventTarget::ToNode; the hit-testing Node is still built from the
         // node id (seam until round B2).
@@ -473,7 +469,7 @@ impl PageEventHandlerNodes {
         if !self.OwnsNode(node) {
             return None;
         }
-        self.targets.ResolveTarget(node.DOMNodeId()?)
+        self.targets.ResolveTarget(node.Id())
     }
 }
 
@@ -565,11 +561,20 @@ impl EventHandlerHitTest for PageEventHandlerHitTest {
     // event_handler.cc:2654-2657: a target without a LayoutObject keeps the
     // document point (the query's own fallback).
     fn AbsoluteToLocalPoint(&self, node: &NodeRef, location: &HitTestLocation) -> HitTestLocation {
-        let Some(id) = node.DOMNodeId() else {
+        let Some(id) = Some(node.Id()) else {
             return location.clone();
         };
         match self.geometry.EventHandlerAbsoluteToLocalPoint(id, location) {
             Ok(point) => point,
+            Err(error) => std::panic::panic_any(error),
+        }
+    }
+    fn HitNode(
+        &self,
+        node: NodeRef,
+    ) -> Option<interaction_hit_testing::core::layout::hit_test_result::HitTestNode> {
+        match self.geometry.EventHandlerHitTestNode(node.Id()) {
+            Ok(hit) => hit,
             Err(error) => std::panic::panic_any(error),
         }
     }
@@ -594,7 +599,7 @@ impl EventHandlerHitTest for PageEventHandlerHitTest {
         &self,
         node: &NodeRef,
     ) -> Option<Rc<dyn crate::core::input::pointer_event_manager::PointerResizeArea>> {
-        self.controls.EnclosingLayerScrollableArea(node.DOMNodeId()?)
+        self.controls.EnclosingLayerScrollableArea(node.Id())
     }
     fn ConvertFromRootFrame(&self, point: gfx::Point) -> gfx::Point {
         let converted = self

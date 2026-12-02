@@ -2077,18 +2077,33 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
         &self,
         node: &crate::core::input::event_handler::NodeRef,
     ) -> Option<EventTargetRef> {
-        if !Rc::ptr_eq(node.DocumentOwner(), &self.targets.DocumentOwner()) {
+        if node.ArenaId() != self.targets.DocumentOwner().borrow().GetDocument().ArenaId() {
             return None;
         }
-        self.targets.ResolveTarget(node.DOMNodeId()?)
+        self.targets.ResolveTarget(node.Id())
     }
     fn NodeForEventTarget(
         &self,
         target: &EventTargetRef,
     ) -> Option<crate::core::input::event_handler::NodeRef> {
-        // EventTarget::ToNode; the hit-testing Node is still built from the
-        // node id (seam until round B2).
-        self.EventHandlerNodeForId(target.ToNode()?.Id())
+        // EventTarget::ToNode.
+        target.ToNode()
+    }
+    fn IsElementNode(&self, node: crate::core::input::event_handler::NodeRef) -> bool {
+        node.IsElementNode(self.targets.DocumentOwner().borrow().GetDocument())
+    }
+    fn NodeHasLayoutObject(&self, node: crate::core::input::event_handler::NodeRef) -> bool {
+        let geometry = self
+            .units
+            .event_handling
+            .pointer_binding
+            .borrow()
+            .as_ref()
+            .map(|binding| binding.geometry.clone());
+        // No resident layout yet: the node has no LayoutObject.
+        geometry
+            .and_then(|geometry| geometry.EventHandlerHitTestNode(node.Id()).ok().flatten())
+            .is_some_and(|hit| hit.layout_object.is_some())
     }
     fn HoverElement(&self) -> Option<crate::core::input::event_handler::NodeRef> {
         let id = self.units.state.borrow().hovered_node_id?;
@@ -2125,29 +2140,16 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
 }
 
 impl EventDispatcher<'_, '_> {
-    /// The Document's node `id` as EventHandler names it: rooted in its live
-    /// LayoutObject through the frame's resident geometry, or a bare DOM node
-    /// before the frame has resident layout.
+    /// The Document's node `id` as EventHandler names it: the one DOM handle.
     pub(crate) fn EventHandlerNodeForId(
         &self,
         id: u64,
     ) -> Option<crate::core::input::event_handler::NodeRef> {
-        let geometry = self
-            .units
-            .event_handling
-            .pointer_binding
-            .borrow()
-            .as_ref()
-            .map(|binding| binding.geometry.clone());
-        if let Some(Ok(node)) = geometry.map(|geometry| geometry.EventHandlerHitTestNode(id)) {
-            return node;
+        {
+            let owner = self.targets.DocumentOwner();
+            let owner = owner.borrow();
+            let document = owner.GetDocument();
+            document.FindNodeById(id).map(|index| document.NodeHandle(index))
         }
-        interaction_hit_testing::core::dom::node::Node::ForId(
-            &self.targets.DocumentOwner(),
-            id,
-            None,
-            interaction_hit_testing::core::dom::node::NodeContext::new(None, None),
-        )
-        .map(Rc::new)
     }
 }

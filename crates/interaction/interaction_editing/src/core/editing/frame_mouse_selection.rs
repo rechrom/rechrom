@@ -369,7 +369,7 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
     fn InnerNode(&self, h: &H) -> Option<EventTargetRef> {
         self.positions
             .targets
-            .ResolveTarget(h.InnerNode()?.DOMNodeId()?)
+            .ResolveTarget(h.InnerNode()?.Id())
     }
     fn HasActivationBehavior(&self, n: &EventTargetRef) -> bool {
         self.NodeFact(n, |d, i| {
@@ -405,7 +405,7 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
     }
     fn IsUserNodeDraggable(&self, h: &H) -> bool {
         h.InnerNode()
-            .and_then(|n| n.DOMNodeId())
+            .map(|n| n.Id())
             .and_then(|id| self.Query(Q::NodeDraggable(id)))
             .is_some_and(|v| matches!(v, V::Boolean(true)))
     }
@@ -452,7 +452,7 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
     fn URLElement(&self, h: &H) -> Option<EventTargetRef> {
         self.positions
             .targets
-            .ResolveTarget(h.URLElement()?.DOMNodeId()?)
+            .ResolveTarget(h.URLElement()?.Id())
     }
     fn PositionIsDescendantOf(&self, p: &P, n: &EventTargetRef) -> bool {
         let Some(anchor) = p.value.position.node_id else {
@@ -491,7 +491,7 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
         let behavior = self.positions.settings.as_ref()?.editing_behavior;
         self.PositionQuery(Q::EditingBoundary {
             anchor: focus.value.position,
-            target: h.InnerNode()?.DOMNodeId()?,
+            target: h.InnerNode()?.Id(),
             hit: hit.value,
             local_point: *h.LocalPoint(),
             options: layout::editing::EditingPositionOptions {

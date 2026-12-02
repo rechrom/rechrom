@@ -77,6 +77,12 @@ impl LocalFrameDOMDispatch for BoundFrameDispatch<'_> {
     fn NodeForEventTarget(&self, target: &EventTargetRef) -> Option<NodeRef> {
         LocalFrameDOMDispatch::NodeForEventTarget(&self.dispatcher, target)
     }
+    fn IsElementNode(&self, node: NodeRef) -> bool {
+        LocalFrameDOMDispatch::IsElementNode(&self.dispatcher, node)
+    }
+    fn NodeHasLayoutObject(&self, node: NodeRef) -> bool {
+        LocalFrameDOMDispatch::NodeHasLayoutObject(&self.dispatcher, node)
+    }
     fn HoverElement(&self) -> Option<NodeRef> {
         LocalFrameDOMDispatch::HoverElement(&self.dispatcher)
     }
@@ -526,7 +532,7 @@ impl LocalFrameView for PageLocalFrameView<'_, '_> {
     }
     fn HitTestNode(&self, node: u64) -> Option<crate::core::input::event_handler::NodeRef> {
         match self.bound.Geometry()?.EventHandlerHitTestNode(node) {
-            Ok(node) => node,
+            Ok(node) => node.map(|hit| hit.node),
             Err(error) => {
                 self.bound.Fault(PointerInputError::Geometry(error));
                 None

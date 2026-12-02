@@ -11,7 +11,7 @@ use interaction_hit_testing::{
         layout::{
             hit_test_location::HitTestLocation,
             hit_test_request::RequestType,
-            hit_test_result::{HitTestResult, HitTestResultRequest, NodeRef},
+            hit_test_result::{HitTestNode, HitTestResult, HitTestResultRequest, NodeRef},
         },
         page::touch_adjustment::{self, TouchAdjustmentCandidateType, TouchAdjustmentContext},
     },
@@ -47,7 +47,7 @@ pub trait PagePointerGeometry {
         location: HitTestLocation,
         request_bits: u32,
     ) -> Result<PointerHit, PointerGeometryError>;
-    fn EventHandlerHitTestNode(&self, node: u64) -> Result<Option<NodeRef>, PointerGeometryError>;
+    fn EventHandlerHitTestNode(&self, node: u64) -> Result<Option<HitTestNode>, PointerGeometryError>;
     fn EventHandlerAbsoluteToLocalPoint(
         &self,
         node: u64,
@@ -100,16 +100,15 @@ pub struct PreparedPointerHitTest<'a> {
 impl PreparedPointerHitTest<'_> {
     /// Source EventHandler capture and link projection reuse the same resident
     /// DOM resolver as ordinary hit testing, including native node ownership.
-    pub fn EventHandlerHitTestNode(&self, id: u64) -> Option<NodeRef> {
-        ResidentDOMNodes::new(
+    pub fn EventHandlerHitTestNode(&self, id: u64) -> Option<HitTestNode> {
+        let nodes = ResidentDOMNodes::new(
             self.document.clone(),
-            self.layout,
-            self.fragments,
             self.child_frames,
             self.editing_positions.clone(),
             self.native_paths.clone(),
-        )
-        .NodeForId(id)
+        );
+        let node = nodes.NodeForId(id)?;
+        Some(HitTestNode::ForNode(nodes.Context(), node, None))
     }
     /// event_handler.cc:2654-2657: a target without a LayoutObject keeps the
     /// document point. This is the source fallback, not failed geometry.
@@ -161,8 +160,6 @@ impl PreparedPointerHitTest<'_> {
         drop(order);
         let nodes = ResidentDOMNodes::new(
             self.document.clone(),
-            self.layout,
-            self.fragments,
             self.child_frames,
             self.editing_positions.clone(),
             self.native_paths.clone(),
@@ -244,8 +241,6 @@ impl PreparedPointerHitTest<'_> {
         }
         let nodes = ResidentDOMNodes::new(
             self.document.clone(),
-            self.layout,
-            self.fragments,
             self.child_frames,
             self.editing_positions.clone(),
             self.native_paths.clone(),
@@ -267,7 +262,7 @@ impl PreparedPointerHitTest<'_> {
         ) else {
             return Ok(None);
         };
-        Ok(node.DOMNodeId().map(|id| (id, point)))
+        Ok(Some(node.Id()).map(|id| (id, point)))
     }
     // Source touch_action_util.cc:14-59.
     pub fn EffectiveTouchAction(&self, node: u64, stylus: bool) -> TouchAction {
@@ -297,7 +292,7 @@ impl AdjustmentContext<'_, '_> {
     fn Read<T>(&self, node: &NodeRef, read: impl FnOnce(&dom::Document, usize) -> T) -> Option<T> {
         let owner = self.query.document.borrow();
         let document = owner.GetDocument();
-        Some(read(document, document.FindNodeById(node.DOMNodeId()?)?))
+        Some(read(document, document.FindNodeById(node.Id())?))
     }
     fn Parent(&self, node: &NodeRef) -> Option<NodeRef> {
         let id = self.Read(node, |d, i| {
@@ -312,13 +307,13 @@ impl AdjustmentContext<'_, '_> {
         &'a self,
         node: &NodeRef,
     ) -> Option<layout::output::LayoutNode<'a>> {
-        self.query.layout.Node(node.DOMNodeId()?)
+        self.query.layout.Node(node.Id())
     }
 }
 impl TouchAdjustmentContext for AdjustmentContext<'_, '_> {
     type Node = NodeRef;
     fn Identity(&self, node: &NodeRef) -> u128 {
-        node.DOMIdentity()
+        node.Identity()
     }
     fn ParentOrShadowHost(&self, node: &NodeRef) -> Option<NodeRef> {
         self.Parent(node)
@@ -327,11 +322,11 @@ impl TouchAdjustmentContext for AdjustmentContext<'_, '_> {
         self.Parent(node)
     }
     fn WillRespondToMouseClickEvents(&self, node: &NodeRef) -> bool {
-        node.DOMNodeId()
+        Some(node.Id())
             .is_some_and(|id| self.facts.WillRespondToMouseClickEvents(id))
     }
     fn WillRespondToMouseMoveEvents(&self, node: &NodeRef) -> bool {
-        node.DOMNodeId()
+        Some(node.Id())
             .is_some_and(|id| self.facts.WillRespondToMouseMoveEvents(id))
     }
     fn IsElement(&self, node: &NodeRef) -> bool {
@@ -343,11 +338,11 @@ impl TouchAdjustmentContext for AdjustmentContext<'_, '_> {
             .unwrap_or(false)
     }
     fn IsMouseFocusable(&self, node: &NodeRef) -> bool {
-        node.DOMNodeId()
+        Some(node.Id())
             .is_some_and(|id| self.facts.IsMouseFocusable(id))
     }
     fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, node: &NodeRef) -> bool {
-        node.DOMNodeId()
+        Some(node.Id())
             .is_some_and(|id| self.facts.ChildrenOrSiblingsAffectedByActiveOrHover(id))
     }
     fn ComputedStyleAffectedByActiveOrHover(&self, node: &NodeRef) -> bool {
@@ -402,7 +397,7 @@ impl TouchAdjustmentContext for AdjustmentContext<'_, '_> {
     }
     fn UpdateStyleAndLayoutTree(&self, _: &NodeRef) {} // Query admission already completed this synchronous barrier.
     fn IsEditable(&self, node: &NodeRef) -> bool {
-        node.IsEditable()
+        self.nodes.Context().IsEditable(*node)
     }
     fn HasLayoutObject(&self, node: &NodeRef) -> bool {
         self.Layout(node).is_some()
@@ -414,7 +409,7 @@ impl TouchAdjustmentContext for AdjustmentContext<'_, '_> {
     fn ForEachWordRange(&self, node: &NodeRef, append: &mut dyn FnMut(std::ops::Range<u32>)) {
         let owner = self.query.document.borrow();
         let document = owner.GetDocument();
-        let Some(index) = node.DOMNodeId().and_then(|id| document.FindNodeById(id)) else {
+        let Some(index) = Some(node.Id()).and_then(|id| document.FindNodeById(id)) else {
             return;
         };
         let settings = self
@@ -459,10 +454,7 @@ impl TouchAdjustmentContext for AdjustmentContext<'_, '_> {
     }
     fn IsDescendantOf(&self, node: &NodeRef, ancestor: &NodeRef) -> bool {
         self.Read(node, |document, index| {
-            let Some(ancestor) = ancestor
-                .DOMNodeId()
-                .and_then(|id| document.FindNodeById(id))
-            else {
+            let Some(ancestor) = ancestor.Index(document) else {
                 return false;
             };
             let mut parent = document.Node(index).Parent();
@@ -477,7 +469,7 @@ impl TouchAdjustmentContext for AdjustmentContext<'_, '_> {
         .unwrap_or(false)
     }
     fn IsPseudoElement(&self, node: &NodeRef) -> bool {
-        node.Pseudo().is_some()
+        self.nodes.Context().Pseudo(*node).is_some()
     }
     fn HasActivationBehavior(&self, node: &NodeRef) -> bool {
         self.Read(node, |d, i| {

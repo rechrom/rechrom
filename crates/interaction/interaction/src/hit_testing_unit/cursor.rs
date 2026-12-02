@@ -46,7 +46,8 @@ impl crate::core::input::event_handler_cursor::CursorHitTestLocation for Residen
 use crate::core::input::event_handler_cursor as source_cursor;
 use foundation::{gfx, Persistent};
 use interaction_hit_testing::core::{
-    dom::node::{HitTestDiagnostics, Node, NodeContext},
+    dom::node::{HitTestDiagnostics, NodeContext},
+    layout::hit_test_result::HitTestNode as Node,
     dom::node_hit_test,
 };
 use layout::output::LayoutOutput;
@@ -175,13 +176,11 @@ impl source_cursor::CursorNode for CursorNode {
     // Source node.cc:2038-2063: a locked ancestor forces the style and
     // layout-tree update before the selection policy is read again.
     fn CanStartSelection(&self) -> bool {
-        node_hit_test::CanStartSelection(&self.node).unwrap_or_else(|_| {
+        node_hit_test::CanStartSelection(&self.node.SelectionFacts()).unwrap_or_else(|_| {
             let element = if self.node.IsElementNode() {
                 Some(self.node.clone())
             } else {
-                self.node
-                    .FlatTreeParentElement()
-                    .map(|parent| Node::clone(&parent))
+                self.node.FlatTreeParentElement()
             };
             if let Some(element) = element {
                 self.node
@@ -189,9 +188,9 @@ impl source_cursor::CursorNode for CursorNode {
                     .editing
                     .as_ref()
                     .expect("resident selection lifecycle")
-                    .UpdateSelectionStyleTree(element.DOMNodeId().expect("live element"));
+                    .UpdateSelectionStyleTree(element.Id());
             }
-            node_hit_test::CanStartSelectionAfterLayoutTreeUpdate(&self.node)
+            node_hit_test::CanStartSelectionAfterLayoutTreeUpdate(&self.node.SelectionFacts())
         })
     }
     fn IsHTMLAreaElement(&self) -> bool {
@@ -204,8 +203,8 @@ impl source_cursor::CursorNode for CursorNode {
         self.node.WithStyle(|_| ()).map(|_| self as _)
     }
     fn ImageElement(&self) -> Option<Rc<dyn source_cursor::CursorNode>> {
-        let image = self.node.Element()?.ImageElement()?;
-        Some(Rc::new(Self::new(Node::clone(&image))) as Rc<dyn source_cursor::CursorNode>)
+        let image = self.node.ImageElement()?;
+        Some(Rc::new(Self::new(image)) as Rc<dyn source_cursor::CursorNode>)
     }
 }
 impl source_cursor::CursorInputElement for CursorNode {
@@ -461,9 +460,9 @@ impl ResidentDOMCursorResult {
         result: &ResidentCursorHitResult,
         context: Option<&Rc<NodeContext>>,
     ) -> Result<(Self, CursorGap), ResidentCursorError> {
-        let node = result.InnerPossiblyPseudoNode().map(|node| match context {
+        let node = result.InnerPossiblyPseudoHit().map(|node| match context {
             Some(context) => node.WithContext(context.clone()),
-            None => Node::clone(node),
+            None => node,
         });
         let gap = match (context, node.as_ref()) {
             (Some(context), _) => context.diagnostics.clone(),
@@ -652,8 +651,6 @@ fn HitTestPreparedResident(
     }
     let nodes = ResidentDOMNodes::new(
         document.clone(),
-        query.layout,
-        query.fragments,
         query.child_frames,
         query.editing_positions.clone(),
         query.native_paths.clone(),
@@ -790,7 +787,7 @@ fn PrepareEventHandlerCursor(
     result: &ResidentCursorHitResult,
 ) -> Result<PreparedResidentCursorHit, ResidentCursorError> {
     let inner = result
-        .InnerPossiblyPseudoNode()
+        .InnerPossiblyPseudoHit()
         .ok_or(ResidentCursorError::Unsupported(
             ResidentCursorCapability::DetachedNode,
         ))?;
@@ -802,7 +799,11 @@ fn PrepareEventHandlerCursor(
             ResidentCursorCapability::EditingPositionOwner,
         ))?;
     // A fresh diagnostics scope: this cursor query reports only its own gaps.
-    let context = NodeContext::new(Some(editing.clone()), inner.Context().native_paths.clone());
+    let context = NodeContext::new(
+        inner.Context().document.clone(),
+        Some(editing.clone()),
+        inner.Context().native_paths.clone(),
+    );
     let (result, gap) = ResidentDOMCursorResult::ForResult(result, Some(&context))?;
     Ok(PreparedResidentCursorHit {
         result,
@@ -821,7 +822,7 @@ pub fn QueryPreparedResidentScrollContainer(
     query: PreparedResidentCursorQuery<'_>,
 ) -> Result<Option<foundation::CompositorElementId>, ResidentCursorError> {
     let (result, _) = HitTestPreparedResident(document, point, &query, 0)?;
-    let target = result.InnerNode().and_then(|node| node.DOMNodeId());
+    let target = result.InnerNode().map(|node| node.Id());
     let selected = target.and_then(|id| {
         query
             .layout
@@ -855,7 +856,7 @@ pub fn QueryPreparedResidentBlockBounds(
     result.SetToShadowHostIfInUAShadowRoot();
     let mut node = result
         .InnerNodeOrImageMapImage()
-        .and_then(|node| node.DOMNodeId());
+        .map(|node| node.Id());
     drop(result);
     let owner = document.borrow();
     let tree = owner.GetDocument();

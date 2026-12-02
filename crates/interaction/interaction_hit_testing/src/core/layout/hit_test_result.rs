@@ -110,6 +110,8 @@ pub enum CaretPositionQuery {
 /// NodeForHitTest(), the LayoutObject itself (`this`) and the node's
 /// Document (Node::GetDocument). The result stores the three in separate
 /// fields and exposes only the node.
+/// Blink's `Node*` as the event handler names it: the one DOM handle.
+pub type NodeRef = dom::Node;
 #[derive(Clone)]
 pub struct HitTestNode {
     pub node: dom::Node,
@@ -129,6 +131,72 @@ impl HitTestNode {
             layout_object: document.LayoutObjectFor(node, near),
             document: document.clone(),
         }
+    }
+    // Node::GetDocument() and Node::GetLayoutObject() of the hit node, and
+    // the Node reads its callers make, answered by its live Document.
+    pub fn Context(&self) -> &Rc<NodeContext> {
+        &self.document
+    }
+    /// The same hit read under another query's diagnostics scope.
+    pub fn WithContext(&self, context: Rc<NodeContext>) -> Self {
+        Self {
+            node: self.node,
+            layout_object: self.layout_object.clone(),
+            document: context,
+        }
+    }
+    pub fn GetLayoutObject(&self) -> Option<&::layout::views::hit_test::LayoutObject> {
+        self.document
+            .Layout(self.layout_object.as_ref())
+            .map(|layout| layout.Object())
+    }
+    pub fn Id(&self) -> u64 {
+        self.node.Id()
+    }
+    pub fn IsEditable(&self) -> bool {
+        self.document.IsEditable(self.node)
+    }
+    pub fn IsElementNode(&self) -> bool {
+        self.document.IsElementNode(self.node)
+    }
+    pub fn IsHTMLElement(&self, name: &str) -> bool {
+        self.document.IsHTMLElement(self.node, name)
+    }
+    pub fn IsTextNode(&self) -> bool {
+        self.document.IsTextNode(self.node)
+    }
+    pub fn Element(&self) -> Option<dom::Element> {
+        self.document.Element(self.node)
+    }
+    pub fn FastGetAttribute(&self, name: &str) -> Option<String> {
+        self.document.FastGetAttribute(self.node, name)
+    }
+    pub fn WithStyle<T>(&self, read: impl FnOnce(&layout_style::style::computed_style::ComputedStyle) -> T) -> Option<T> {
+        self.document.WithStyle(self.node, self.layout_object.as_ref(), read)
+    }
+    pub fn Read<T>(&self, read: impl FnOnce(&dom::Document, usize) -> T) -> Option<T> {
+        self.document.Read(self.node, read)
+    }
+    pub fn Diagnostics(&self) -> &Rc<crate::core::dom::node::HitTestDiagnostics> {
+        &self.document.diagnostics
+    }
+    /// FlatTreeTraversal::ParentElement, with its LayoutObject.
+    pub fn FlatTreeParentElement(&self) -> Option<Self> {
+        let parent = self.document.FlatTreeParentElement(self.node)?.AsNode();
+        Some(Self::ForNode(&self.document, parent, self.layout_object.as_ref()))
+    }
+    /// The Node::CanStartSelection facts of this node (node.cc:2038-2063).
+    pub fn SelectionFacts(&self) -> crate::core::dom::node::SelectionStartNodeFacts<'_> {
+        crate::core::dom::node::SelectionStartNodeFacts {
+            context: &self.document,
+            node: self.node,
+            layout: self.layout_object.clone(),
+        }
+    }
+    /// HTMLAreaElement::ImageElement of this element, as a hit node.
+    pub fn ImageElement(&self) -> Option<Self> {
+        let image = self.document.ImageElement(self.Element()?)?;
+        Some(Self::ForNode(&self.document, image, None))
     }
 }
 
