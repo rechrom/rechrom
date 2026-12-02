@@ -34,9 +34,6 @@ use std::rc::Rc;
 use style_model::css_property_value_set::{
     CSSPropertyValueSet, CSSPropertyValueSetBackend, CSSPropertyValueSetRuleHandle,
 };
-use style_model::style_rule::{
-    MixinParameterBindings as StyleMixinParameterBindings, MixinParameterBindingsDependencies,
-};
 
 // These three interfaces are the exact information MatchResult consumes from
 // the owning CSS/DOM objects. Keeping them here avoids making resolver depend
@@ -108,27 +105,6 @@ where
 
     fn Equals(&self, other: &dyn MatchedPropertySet) -> bool {
         self.WithPropertySet(|set| MatchedPropertySet::Equals(set, other))
-    }
-}
-
-impl<D: MixinParameterBindingsDependencies> MixinParameterBindings
-    for StyleMixinParameterBindings<D>
-where
-    Self: 'static,
-{
-    fn AsAny(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn GetHash(&self) -> u32 {
-        StyleMixinParameterBindings::GetHash(self)
-    }
-
-    fn Equals(&self, other: &dyn MixinParameterBindings) -> bool {
-        other
-            .AsAny()
-            .downcast_ref::<Self>()
-            .is_some_and(|other| self == other)
     }
 }
 

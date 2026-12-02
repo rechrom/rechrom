@@ -31,8 +31,8 @@ use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
 use style_model::css_parser_mode::{CSSDeferPropertyParsing, IsQuirksModeBehavior};
 use style_model::style_rule::{
-    ReplaceStyleRuleInVector, StyleRule, StyleRuleBase, StyleRuleCloneDependencies,
-    StyleRuleFontFace, StyleRuleMedia, StyleRulePropertySet, StyleRulePropertySetClone,
+    ReplaceStyleRuleInVector, StyleRule, StyleRuleBase, StyleRuleFontFace, StyleRuleMedia,
+    StyleRulePropertySet,
 };
 use style_parser::css_parser_context::{
     CSSParserContext, CSSParserContextPlatform, DocumentHandle, SingleOwnerDocument,
@@ -970,63 +970,6 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
     pub fn HasFailedOrCanceledSubresources(self: &Rc<Self>) -> bool {
         debug_assert!(self.IsCacheableForResource());
         ChildRulesHaveFailedOrCanceledSubresources::<B>(&self.child_rules.borrow())
-    }
-}
-impl<B: StyleSheetContentsBackend + StyleRuleCloneDependencies> StyleSheetContents<B>
-where
-    B::CSSPropertyValueSet: StyleRulePropertySetClone,
-{
-    // cc:54-70
-    pub fn EstimatedSizeInBytes(&self) -> usize {
-        let mut size =
-            std::mem::size_of::<Self>() + self.RuleCount() * StyleRule::<B>::AverageSizeInBytes();
-        for rule in self.import_rules.borrow().iter() {
-            if let StyleRuleBase::Import(import) = rule.as_ref() {
-                if let Some(sheet) = B::ImportStyleSheet(import) {
-                    size += sheet.EstimatedSizeInBytes();
-                }
-            }
-        }
-        size
-    }
-    // cc:88-128. Imports cannot be copied in Chromium's implementation.
-    pub fn Copy(&self) -> Rc<Self> {
-        assert!(
-            self.import_rules.borrow().is_empty(),
-            "Chromium StyleSheetContents copy requires no @import rules"
-        );
-        let result = Self::new(self.parser_context.clone(), self.original_url.clone(), None);
-        *result.pre_import_layer_statement_rules.borrow_mut() = self
-            .pre_import_layer_statement_rules
-            .borrow()
-            .iter()
-            .map(|r| r.Clone(None, None))
-            .collect();
-        *result.namespace_rules.borrow_mut() = self
-            .namespace_rules
-            .borrow()
-            .iter()
-            .map(|rule| {
-                let StyleRuleBase::Namespace(namespace) = rule.as_ref() else {
-                    unreachable!()
-                };
-                Rc::new(StyleRuleBase::Namespace(B::CopyNamespace(namespace)))
-            })
-            .collect();
-        *result.child_rules.borrow_mut() = self
-            .child_rules
-            .borrow()
-            .iter()
-            .map(|r| r.Clone(None, None))
-            .collect();
-        *result.namespaces.borrow_mut() = self.namespaces.borrow().clone();
-        *result.default_namespace.borrow_mut() = self.DefaultNamespace();
-        result
-            .has_syntactically_valid_css_header
-            .set(self.HasSyntacticallyValidCSSHeader());
-        result.has_font_face_rule.set(self.HasFontFaceRule());
-        result.has_media_queries.set(self.HasMediaQueries());
-        result
     }
 }
 impl<B: StyleSheetContentsBackend> SingleOwnerDocument<B::Platform> for StyleSheetContents<B> {

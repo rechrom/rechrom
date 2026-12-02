@@ -12,7 +12,7 @@ use crate::{
     css_property_value_set::{CSSPropertyValueSet, CSSPropertyValueSetRuleHandle},
     production_css_value::ProductionCSSValueDispatch,
     production_style_sheet::{
-        Backend, ConcreteImport, LayerSegment, ProductionFontFaceRule, ProductionKeyframeRule,
+        Backend, StyleRuleImport, LayerSegment, ProductionFontFaceRule, ProductionKeyframeRule,
         ProductionKeyframesRule, ProductionNestedDeclarationsRule, ProductionProjectionRule,
         ProductionStyleRule, ProductionStyleSheet,
     },
@@ -30,7 +30,7 @@ use std::rc::Rc;
 #[derive(Clone)]
 pub struct CSSStyleSheetImportRequest {
     href: String,
-    rule: Rc<ConcreteImport>,
+    rule: Rc<StyleRuleImport>,
 }
 impl CSSStyleSheetImportRequest {
     pub fn Href(&self) -> &str {
@@ -54,7 +54,7 @@ pub fn CSSStyleSheetImportRequests(sheet: &CSSStyleSheet) -> Vec<CSSStyleSheetIm
         .import_loads
         .iter()
         .map(|load| CSSStyleSheetImportRequest {
-            href: load.rule.metadata.Href().Utf8(),
+            href: load.rule.Href().Utf8(),
             rule: load.rule.clone(),
         })
         .collect()

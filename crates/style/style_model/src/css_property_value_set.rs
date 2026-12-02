@@ -1706,20 +1706,6 @@ mod property_store_tests {
     }
 }
 
-// Explicit rule-layer ownership interface. Chromium's base Member can point
-// to a mutable subclass; a mutable copy must retain that editable subclass.
-// GetPropertyCSSValue clones only the existing GC-equivalent Rc reference.
-pub trait CSSPropertyValueSetRuleAdapter: Sized {
-    type MutablePropertySet;
-    type CSSValue;
-    fn IsMutable(&self) -> bool;
-    fn MutableCopy(&self) -> Rc<std::cell::RefCell<Self::MutablePropertySet>>;
-    fn FromMutable(set: Rc<std::cell::RefCell<Self::MutablePropertySet>>) -> Rc<Self>;
-    fn MutablePropertySet(&self) -> Option<Rc<std::cell::RefCell<Self::MutablePropertySet>>>;
-    fn GetPropertyCSSValue(&self, id: CSSPropertyID) -> Option<Rc<Self::CSSValue>>;
-    fn HasFailedOrCanceledSubresources(&self) -> bool;
-}
-
 pub enum CSSPropertyValueSetRuleHandle<D: CSSPropertyValueSetBackend> {
     Immutable(Rc<CSSPropertyValueSet<D>>),
     Mutable(Rc<std::cell::RefCell<MutableCSSPropertyValueSet<D>>>),
@@ -1754,38 +1740,39 @@ impl<D: CSSPropertyValueSetBackend> CSSPropertyValueSetRuleHandle<D> {
         }
     }
 }
+// Rule-layer ownership of the base Member: Chromium's base pointer can point
+// to a mutable subclass; a mutable copy must retain that editable subclass.
+// GetPropertyCSSValue clones only the existing GC-equivalent Rc reference.
 #[allow(non_snake_case)]
-impl<D: CSSPropertyValueSetBackend> CSSPropertyValueSetRuleAdapter
-    for CSSPropertyValueSetRuleHandle<D>
-{
-    type MutablePropertySet = MutableCSSPropertyValueSet<D>;
-    type CSSValue = CSSValue<D>;
-    fn IsMutable(&self) -> bool {
+impl<D: CSSPropertyValueSetBackend> CSSPropertyValueSetRuleHandle<D> {
+    pub fn IsMutable(&self) -> bool {
         matches!(self, Self::Mutable(_))
     }
-    fn MutableCopy(&self) -> Rc<std::cell::RefCell<Self::MutablePropertySet>> {
+    pub fn MutableCopy(&self) -> Rc<std::cell::RefCell<MutableCSSPropertyValueSet<D>>> {
         let copy = match self {
             Self::Immutable(set) => set.MutableCopy(),
             Self::Mutable(set) => set.borrow().MutableCopy(),
         };
         Rc::new(std::cell::RefCell::new(copy))
     }
-    fn FromMutable(set: Rc<std::cell::RefCell<Self::MutablePropertySet>>) -> Rc<Self> {
+    pub fn FromMutable(set: Rc<std::cell::RefCell<MutableCSSPropertyValueSet<D>>>) -> Rc<Self> {
         Rc::new(Self::Mutable(set))
     }
-    fn MutablePropertySet(&self) -> Option<Rc<std::cell::RefCell<Self::MutablePropertySet>>> {
+    pub fn MutablePropertySet(
+        &self,
+    ) -> Option<Rc<std::cell::RefCell<MutableCSSPropertyValueSet<D>>>> {
         match self {
             Self::Immutable(_) => None,
             Self::Mutable(set) => Some(set.clone()),
         }
     }
-    fn GetPropertyCSSValue(&self, id: CSSPropertyID) -> Option<Rc<Self::CSSValue>> {
+    pub fn GetPropertyCSSValue(&self, id: CSSPropertyID) -> Option<Rc<CSSValue<D>>> {
         match self {
             Self::Immutable(set) => set.GetPropertyValueRef(id),
             Self::Mutable(set) => set.borrow().GetPropertyValueRef(id),
         }
     }
-    fn HasFailedOrCanceledSubresources(&self) -> bool {
+    pub fn HasFailedOrCanceledSubresources(&self) -> bool {
         match self {
             Self::Immutable(set) => set.HasFailedOrCanceledSubresources(),
             Self::Mutable(set) => set.borrow().HasFailedOrCanceledSubresources(),

@@ -881,7 +881,7 @@ impl RuleBucketTable for Unavailable {
     }
 }
 impl CSSUrlRequestModifiersConsumer<CSSParserContext<Backend>> for Backend {
-    type Modifiers = crate::style_rule_import::CSSUrlRequestModifiers<Backend>;
+    type Modifiers = crate::style_rule_import::CSSUrlRequestModifiers;
     fn CSSURLRequestModifiersEnabled() -> bool {
         false
     }
@@ -1210,31 +1210,16 @@ impl ProductionFunctionRegistry {
         self.functions.is_empty()
     }
 }
-pub type ImportMetadata = crate::style_rule_import::ParsedStyleRuleImport<
-    Backend,
-    crate::style_scope::StyleScope,
-    QuerySet,
->;
-pub struct ConcreteImport {
-    pub metadata: ImportMetadata,
-    parent: RefCell<Option<std::rc::Weak<StyleSheetContents<Backend>>>>,
-    request: std::cell::Cell<bool>,
-    imported_contents: RefCell<Option<Rc<StyleSheetContents<Backend>>>>,
-}
-impl ConcreteImport {
-    pub(crate) fn AttachImportedContents(&self, contents: Rc<StyleSheetContents<Backend>>) {
-        *self.imported_contents.borrow_mut() = Some(contents);
-    }
-}
+pub use crate::style_rule_import::StyleRuleImport;
 pub struct ProductionImportRule {
-    pub rule: Rc<ConcreteImport>,
+    pub rule: Rc<StyleRuleImport>,
     pub source_range: SourceRange,
     pub source_order: u32,
 }
 /// The caller can resolve/fetch this request through its document loader.
 /// Parsing does not perform network I/O or mark a resource as loaded.
 pub struct ImportLoad {
-    pub rule: Rc<ConcreteImport>,
+    pub rule: Rc<StyleRuleImport>,
     pub source_order: u32,
     pub source_range: SourceRange,
 }
@@ -1756,7 +1741,7 @@ fn Flatten(
                     source_range: range.clone(),
                     source_order: position,
                 });
-                if rule.request.get() {
+                if rule.IsStyleSheetRequested() {
                     output.import_loads.push(ImportLoad {
                         rule: rule.clone(),
                         source_order: position,
@@ -2634,25 +2619,20 @@ impl CSSParserImplRuleBackend for Backend {
         modifiers: &Self::Modifiers,
     ) -> Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::StyleRuleImport>
     {
-        Rc::new(ConcreteImport {
-            metadata: ImportMetadata::new(
-                String::FromUtf8(uri.Utf8().as_bytes()),
-                layer,
-                scope,
-                supported,
-                supports,
-                media,
-                if origin_clean {
-                    crate::css_origin_clean::OriginClean::kTrue
-                } else {
-                    crate::css_origin_clean::OriginClean::kFalse
-                },
-                modifiers,
-            ),
-            parent: RefCell::new(None),
-            request: std::cell::Cell::new(false),
-            imported_contents: RefCell::new(None),
-        })
+        Rc::new(StyleRuleImport::new(
+            String::FromUtf8(uri.Utf8().as_bytes()),
+            layer,
+            scope,
+            supported,
+            supports,
+            media,
+            if origin_clean {
+                crate::css_origin_clean::OriginClean::kTrue
+            } else {
+                crate::css_origin_clean::OriginClean::kFalse
+            },
+            modifiers,
+        ))
     }
     fn NewNamespaceRule(
         prefix: AtomicString,
@@ -3131,7 +3111,7 @@ impl StyleRuleDependencies for Backend {
     type CSSVariableData = CSSVariableData;
     type CSSPrivateVariable = Unavailable;
     type ExecutionContext = Unavailable;
-    type StyleRuleImport = ConcreteImport;
+    type StyleRuleImport = StyleRuleImport;
     type StyleRuleFontPaletteValues = Unavailable;
     type StyleRuleFontFeatureValues =
         crate::style_rule_font_feature_values::StyleRuleFontFeatureValues;
@@ -3214,36 +3194,33 @@ impl StyleSheetContentsBackend for Backend {
     type Resource = Unavailable;
     type RuleSetDiff = ProductionRuleSetDiff;
     fn ImportMediaQueries(rule: &Self::StyleRuleImport) -> Option<Rc<Self::MediaQuerySet>> {
-        Some(rule.metadata.MediaQueries())
+        Some(rule.MediaQueries())
     }
     fn ImportStyleSheet(rule: &Self::StyleRuleImport) -> Option<Rc<StyleSheetContents<Self>>> {
-        rule.imported_contents.borrow().clone()
+        rule.GetStyleSheet()
     }
     fn ImportParentStyleSheet(
         rule: &Self::StyleRuleImport,
     ) -> Option<Rc<StyleSheetContents<Self>>> {
-        rule.parent
-            .borrow()
-            .as_ref()
-            .and_then(std::rc::Weak::upgrade)
+        rule.ParentStyleSheet()
     }
     fn SetImportParentStyleSheet(
         rule: &Self::StyleRuleImport,
         parent: &Rc<StyleSheetContents<Self>>,
     ) {
-        *rule.parent.borrow_mut() = Some(Rc::downgrade(parent));
+        rule.SetParentStyleSheet(parent);
     }
     fn ClearImportParentStyleSheet(rule: &Self::StyleRuleImport) {
-        rule.parent.borrow_mut().take();
+        rule.ClearParentStyleSheet();
     }
     fn RequestImportStyleSheet(rule: &Self::StyleRuleImport) {
-        rule.request.set(true);
+        rule.RequestStyleSheet();
     }
     fn ImportIsLoading(rule: &Self::StyleRuleImport) -> bool {
         false
     }
     fn ImportIsSupported(rule: &Self::StyleRuleImport) -> bool {
-        rule.metadata.IsSupported()
+        rule.IsSupported()
     }
     fn NamespacePrefix(rule: &Self::StyleRuleNamespace) -> AtomicString {
         rule.Prefix()
@@ -3578,28 +3555,26 @@ impl RuleSetIngestionBackend for Backend {
         match *query {}
     }
     fn IngestionImportIsSupported(rule: &Self::StyleRuleImport) -> bool {
-        rule.metadata.IsSupported()
+        rule.IsSupported()
     }
     fn IngestionImportMediaQueries(
         rule: &Self::StyleRuleImport,
     ) -> Option<Rc<Self::MediaQuerySet>> {
-        Some(rule.metadata.MediaQueries())
+        Some(rule.MediaQueries())
     }
     fn ImportIsLayered(rule: &Self::StyleRuleImport) -> bool {
-        !rule.metadata.GetLayerName().is_empty()
+        !rule.GetLayerName().is_empty()
     }
     fn ImportLayerName(rule: &Self::StyleRuleImport) -> &[AtomicString] {
-        rule.metadata.GetLayerName()
+        rule.GetLayerName()
     }
     fn ImportScope(rule: &Self::StyleRuleImport) -> Option<Rc<Self::StyleScope>> {
-        rule.metadata.scope.clone()
+        rule.GetScope()
     }
     fn IngestionImportStyleSheet(
         rule: &Self::StyleRuleImport,
     ) -> Option<Rc<dyn RuleSetSheetView<Self>>> {
-        rule.imported_contents
-            .borrow()
-            .clone()
+        rule.GetStyleSheet()
             .map(|sheet| sheet as Rc<dyn RuleSetSheetView<Self>>)
     }
     fn CopyNavigationState(_state: &Self::NavigationState) -> Rc<Self::NavigationState> {
@@ -4385,15 +4360,15 @@ mod tests {
         assert_eq!(sheet.imports.len(), 2);
         assert_eq!(sheet.import_loads.len(), 2);
         let import = &sheet.imports[0].rule;
-        assert_eq!(import.metadata.Href().Utf8(), "theme.css");
+        assert_eq!(import.Href().Utf8(), "theme.css");
         assert_eq!(
-            import.metadata.GetLayerName(),
+            import.GetLayerName(),
             &vec![AtomicString::from_str("theme")]
         );
-        assert!(import.metadata.IsSupported());
-        assert!(!sheet.imports[1].rule.metadata.IsSupported());
-        assert_eq!(import.metadata.MediaQueries().MediaText().Utf8(), "screen");
-        assert!(import.parent.borrow().as_ref().unwrap().upgrade().is_some());
+        assert!(import.IsSupported());
+        assert!(!sheet.imports[1].rule.IsSupported());
+        assert_eq!(import.MediaQueries().MediaText().Utf8(), "screen");
+        assert!(import.ParentStyleSheet().is_some());
         assert_eq!(sheet.namespaces.len(), 1);
         assert_eq!(
             sheet

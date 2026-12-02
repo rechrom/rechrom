@@ -12,7 +12,7 @@
 #![allow(non_snake_case)]
 
 use crate::css_property_value_set::{
-    CSSPropertyValueSetBackend, CSSPropertyValueSetRuleAdapter, CSSPropertyValueSetRuleHandle,
+    CSSPropertyValueSetBackend, CSSPropertyValueSetRuleHandle,
     MutableCSSPropertyValueSet,
 };
 use crate::style_rule::RuleType;
