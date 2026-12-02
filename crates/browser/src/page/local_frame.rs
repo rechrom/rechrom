@@ -279,7 +279,7 @@ impl LocalChildFrameHitTest for CurrentLocalFrameQuery<'_> {
             Arc::new(paint_skia::svg_shape_path::SkiaNativePathFactory),
         );
         let services = ResidentQueryServices::new(
-            self.queries.paint,
+            self.queries.paint.Query(),
             cursor,
             &nodes,
             self,
@@ -815,7 +815,7 @@ impl LocalFrameDomain {
     pub fn CommitPaint(
         &self,
         prepared: Vec<LocalFramePaint>,
-        receipt: &paint::paint_engine::PaintOutput,
+        receipt: &paint::PaintOutput,
     ) {
         for mut child in prepared {
             child.runtime.layout.borrow_mut().CommitPaint(

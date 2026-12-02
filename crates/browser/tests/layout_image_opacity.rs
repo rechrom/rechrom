@@ -195,7 +195,7 @@ fn image_background_is_recorded(page: &Page) -> bool {
         .iter()
         .any(|item| {
             item.node_id == node_id
-                && item.r#type == paint::paint_engine::DisplayItemType::kDrawRect
+                && item.r#type == paint::artifact::DisplayItemType::kDrawRect
                 && item.color.red == 1.0
                 && item.color.green == 0.0
                 && item.color.blue == 0.0

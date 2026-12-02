@@ -13,7 +13,6 @@
 //! This required-services adapter is the production Page hit-test route.
 //! Source layer traversal, DOM result owners and virtual geometry operations
 //! are supplied by the call-scoped resident binding below.
-use paint::PaintLayerQueries as _;
 use ::layout::fragment::ResidentBoxGeometry as _;
 use crate::{
     core::{
@@ -655,11 +654,8 @@ use crate::core::paint::{
 // The committed FragmentData / ObjectPaintProperties (core/paint/
 // fragment_data.h, object_paint_properties.h) PaintLayer::HitTestLayer reads
 // (paint_layer.cc) are PrePaint's derived state; the Paint facade's
-// PaintLayerQueries borrows them. The property nodes are paint_model values.
-use paint::{
-    resident_hit_test::{ResidentLayerSelection, ResidentPaintHitTest},
-    PaintEngine,
-};
+// PaintQuery borrows them. The property nodes are paint_model values.
+use paint::queries::{PaintQuery, ResidentLayerSelection, ResidentPaintHitTest};
 use paint_model::paint_property_tree::{
     ClipPaintPropertyNode, PaintPropertyRole, TransformPaintPropertyNode,
 };
@@ -683,7 +679,7 @@ pub trait ResidentLayerServices: ResidentHitTestServices<()> {
 }
 #[derive(Clone, Copy)]
 pub struct ResidentLayer<'a> {
-    pub paint: &'a PaintEngine,
+    pub paint: PaintQuery<'a>,
     pub root: PaintFragmentCursor<'a>,
     pub cursor: PaintFragmentCursor<'a>,
     pub resident: ResidentPaintHitTest<'a>,
@@ -691,7 +687,7 @@ pub struct ResidentLayer<'a> {
 }
 impl<'a> ResidentLayer<'a> {
     pub fn new(
-        paint: &'a PaintEngine,
+        paint: PaintQuery<'a>,
         root: PaintFragmentCursor<'a>,
         cursor: PaintFragmentCursor<'a>,
         services: &'a dyn ResidentLayerServices,
@@ -1015,12 +1011,12 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
         clip: OverflowClipBehavior,
     ) -> (PhysicalOffset, LayerClipRect, LayerClipRect) {
         let rects = self.paint.CalculateResidentLayerClipRects(self.root, self.resident,
-            root_fragment.NativeOwner(), fragment.NativeOwner(), paint::resident_layer_clipper::ResidentLayerClipOptions {
+            root_fragment.NativeOwner(), fragment.NativeOwner(), paint::queries::ResidentLayerClipOptions {
                 same_root_layer: self.Identity() == root.Identity(), respect_root_clip: clip == OverflowClipBehavior::Respect,
                 unbounded_element: self.FeaturesValue().unbounded_element,
                 singular_transform_fix: foundation::RuntimeEnabledFeatures::GeometryMapperSingularTransformFixEnabled(),
                 overlay_scrollbar_behavior: foundation::OverlayScrollbarClipBehavior::kExcludeOverlayScrollbarSizeForHitTesting });
-        let convert = |rect: paint::resident_layer_clipper::ResidentLayerClipRect| LayerClipRect {
+        let convert = |rect: paint::queries::ResidentLayerClipRect| LayerClipRect {
             rect: rect.rect,
             has_radius: rect.has_radius,
             is_infinite: rect.is_infinite,

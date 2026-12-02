@@ -112,7 +112,7 @@ pub trait ConversionPaintChunk<B: PaintChunksTypes> {
 pub trait ConversionPaintArtifact<B: PaintChunksTypes> {
     fn DisplayItemsForChunk<'a>(
         &'a self,
-        access: &'a ::paint::ArtifactAccess,
+        access: &'a ::paint::artifact::ArtifactAccess,
         chunk: &'a B::PaintChunk,
     ) -> impl ExactSizeIterator<Item = &'a B::DisplayItem>;
 }

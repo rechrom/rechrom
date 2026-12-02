@@ -57,7 +57,7 @@ impl PageState {
         // MainFrameScrollOffsetChanged/ScheduleAnimation; the PrePaint
         // consumes the property dirty bits Paint marks here.
         let _consumed_by_pre_paint = self.ApplyPaintMutation(paint::PaintMutation::VisualViewportChanged(
-            paint::PaintVisualViewportState {
+            paint::mutation::PaintVisualViewportState {
                 unique_id: self.visual_viewport_identity,
                 scale: zoom.Scale(),
                 offset: facts.visual_scroll_offset,

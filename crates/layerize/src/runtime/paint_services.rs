@@ -289,13 +289,13 @@ impl<R: PaintSkiaBackend, F: LayerizeFamily<Skia = R>>
     ) {
         array.push(serde_json::Value::String(format!(
             "{:?}",
-            chunks.chunk(&::paint::artifact_access(), index).id
+            chunks.chunk(&::paint::artifact::artifact_access(), index).id
         )))
     }
     fn CanvasChildPaintState(
         &self,
         state: &paint::PropertyTreeState<R>,
-    ) -> Option<Arc<::paint::paint_property_tree::PaintCanvasChildState>> {
+    ) -> Option<Arc<::paint::artifact::paint_property_tree::PaintCanvasChildState>> {
         paint_model::property_cell::with_access(|a| {
             state.effect().node().state(a).compositor.canvas_child_state.clone()
         })
@@ -323,7 +323,7 @@ impl<R: PaintSkiaBackend, F: LayerizeFamily<Skia = R>>
     }
     fn CreateCanvasChildPaintRecord(
         &self,
-        state: Arc<::paint::paint_property_tree::PaintCanvasChildState>,
+        state: Arc<::paint::artifact::paint_property_tree::PaintCanvasChildState>,
         record: paint::CpuPaintRecord<R>,
     ) -> paint::CpuCanvasChildPaintRecord<R> {
         paint::CpuCanvasChildPaintRecord { state, record }
@@ -353,7 +353,7 @@ impl<R: PaintSkiaBackend, F: LayerizeFamily<Skia = R>> crate::adapter::paint_chu
         item: &paint::DisplayItem,
     ) -> paint::CpuPaintRecord<R> {
         paint::CpuPaintRecord::from_source(
-            ::paint::paint_engine::PaintRecordForItem(a, item).expect("validated native record range"),
+            ::paint::artifact::PaintRecordForItem(a, item).expect("validated native record range"),
             self.values.clone(),
         )
     }
@@ -404,7 +404,7 @@ impl<R: PaintSkiaBackend, F: LayerizeFamily<Skia = R>> crate::adapter::paint_chu
             corner_radii: [Vector2dF::default(); 4],
         }
     }
-    fn PathBounds(&self, p: &Arc<::paint::paint_clip_path::PaintClipPath>) -> RectF {
+    fn PathBounds(&self, p: &Arc<::paint::artifact::paint_clip_path::PaintClipPath>) -> RectF {
         let mut rect = RectF::default();
         for p in p.paths() {
             let b = p.bounds();
@@ -417,7 +417,7 @@ impl<R: PaintSkiaBackend, F: LayerizeFamily<Skia = R>> crate::adapter::paint_chu
         }
         rect
     }
-    fn PathIsRect(&self, p: &Arc<::paint::paint_clip_path::PaintClipPath>) -> Option<RectF> {
+    fn PathIsRect(&self, p: &Arc<::paint::artifact::paint_clip_path::PaintClipPath>) -> Option<RectF> {
         let p = p.single_path()?;
         let b = p.is_rect()?;
         Some(RectF::new(
@@ -446,7 +446,7 @@ impl<R: PaintSkiaBackend, F: LayerizeFamily<Skia = R>> crate::adapter::paint_chu
     }
     fn BuildImageFilter(
         &self,
-        o: ::paint::cc::paint::filter_operations::FilterOperations,
+        o: ::paint::artifact::cc::paint::filter_operations::FilterOperations,
     ) -> paint::CpuPaintFilter {
         Arc::new(paint::CpuOperationsFilter(o))
     }
@@ -650,7 +650,7 @@ impl<R: PaintSkiaBackend, F: LayerizeFamily<Skia = R>> crate::adapter::paint_art
     fn ClipPathEquals(
         &self,
         c: &paint::ClipNode<R>,
-        previous: &Option<Arc<::paint::paint_clip_path::PaintClipPath>>,
+        previous: &Option<Arc<::paint::artifact::paint_clip_path::PaintClipPath>>,
     ) -> bool {
         paint_model::property_cell::with_access(|a| c.node().ClipPathEquals(a, previous.as_ref()))
     }
@@ -802,7 +802,7 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
     pub fn ApplyCompositedAnimationProperties<F: LayerizeFamily<Skia = R>>(
         &self,
         pac: &crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::PaintArtifactCompositor<F>,
-        update: &::paint::CompositedAnimationPropertyUpdate,
+        update: &::paint::artifact::CompositedAnimationPropertyUpdate,
         context: &mut LayerContext<'_, F>,
     ) -> bool {
         let mut trace = browser_tracing::span(
@@ -927,7 +927,7 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
                 .scroll_translation_nodes
             {
                 if paint_model::property_cell::with_access(|a| node.lifecycle.node_changed(a))
-                    !=::paint::paint_property_tree::PaintPropertyChangeType::ChangedOnlySimpleValues
+                    !=::paint::artifact::paint_property_tree::PaintPropertyChangeType::ChangedOnlySimpleValues
                     || !paint_model::property_cell::with_access(|a| node.HasDirectCompositingReasons(a))
                 {
                     continue;
@@ -947,7 +947,7 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
                 .iter()
                 .any(|node| {
                     paint_model::property_cell::with_access(|a| node.lifecycle.node_changed(a))
-                        == ::paint::paint_property_tree::PaintPropertyChangeType::ChangedOnlySimpleValues
+                        == ::paint::artifact::paint_property_tree::PaintPropertyChangeType::ChangedOnlySimpleValues
                 });
             browser_tracing::instant(
                 "compositor.layerize",
@@ -992,7 +992,7 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
                     .display_items
                     .PtrEq(&input.artifact().display_items)
                 && {
-                    let access = ::paint::artifact_access();
+                    let access = ::paint::artifact::artifact_access();
                     let old_items = previous.display_items.get(&access);
                     let mut old_live: std::collections::HashMap<_, _> = old_items
                         .iter()

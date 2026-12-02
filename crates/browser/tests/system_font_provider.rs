@@ -174,7 +174,7 @@ fn page_settles_system_font_requests_before_publishing_glyphs() {
             fn DidPresentFrame(
                 &mut self,
                 frame: &browser::page::PageFrame,
-                _artifact: &paint::paint_engine::PaintArtifact,
+                _artifact: &paint::artifact::PaintArtifact,
             ) {
                 let mut fonts = vec![];
                 collect(&frame.fragments, &mut fonts);

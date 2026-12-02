@@ -7,7 +7,7 @@ use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use dom::UserInteractionState;
 use layout::{paint::{FragmentPaintData, PaintFragmentCursor}, fragment::LayoutResultHandle, testing::{LayoutBox, LayoutObject, LayoutObjectFactoryScope}, input::FontFace};
 use dom::InteractionStateMutation;
-use paint::paint_engine::{DisplayItemType, PaintRect};
+use paint::artifact::{DisplayItemType, PaintRect};
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 

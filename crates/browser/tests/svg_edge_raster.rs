@@ -4,7 +4,7 @@ use support::test_thread;
 
 use browser::page::Page;
 use layout::input::FontFace;
-use paint::paint_engine::PaintArtifact;
+use paint::artifact::PaintArtifact;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -113,8 +113,8 @@ fn render(page: &Page, label: &str) -> Vec<u32> {
         for image in artifact.resources.iter().flat_map(|r| r.images.iter()) {
             if let image_resource::PaintImageContent::Document(content) = &image.content {
                 for (i, variant) in content.variants().iter().enumerate() {
-                    let record = paint::paint_engine::downcast_document_paint_record::<
-                        paint::paint_engine::DocumentPaintArtifactRecord,
+                    let record = paint::artifact::downcast_document_paint_record::<
+                        paint::artifact::DocumentPaintArtifactRecord,
                     >(&variant.record)
                     .unwrap();
                     dump_artifact(
@@ -138,7 +138,7 @@ fn render(page: &Page, label: &str) -> Vec<u32> {
 fn dump_artifact(a: &std::sync::Arc<PaintArtifact>, path: &std::path::Path) {
     use std::fmt::Write;
     let mut dump = String::new();
-    for (i, c) in a.chunks.get(&paint::artifact_access()).iter().enumerate() {
+    for (i, c) in a.chunks.get(&paint::artifact::artifact_access()).iter().enumerate() {
         writeln!(
             dump,
             "chunk {i} records={}..{} transform={:?} clip={:?} effect={:?}",
@@ -249,7 +249,7 @@ fn inline_and_fetched_asset_edges_share_record_raster_semantics() {
     });
 }
 
-fn describe(i: &paint::paint_engine::DisplayItem) -> String {
+fn describe(i: &paint::artifact::DisplayItem) -> String {
     format!("kind={:?} rect={:?} transform={:?} path={:?} color={:?} stroke={} AA={} opacity={} source={:?} resource={} container={:?}",i.r#type,i.rect,i.transform.values,i.path,i.color,i.stroke_width,i.antialias,i.opacity,i.source_rect,i.resource_id,i.document_image_container_key)
 }
 
@@ -266,7 +266,7 @@ fn inline_svg_path_reaches_the_paint_record_and_raster() {
         let artifact = &page.CurrentPaintArtifact().unwrap();
         assert!(
             artifact.items.iter().any(|item| {
-                item.r#type == paint::paint_engine::DisplayItemType::kDrawPath
+                item.r#type == paint::artifact::DisplayItemType::kDrawPath
                     && !item.path.is_empty()
             }),
             "inline SVG path never reached SVGShapePainter"

@@ -1,6 +1,5 @@
 //! Page assembly of call-scoped resident pointer geometry queries.
 use super::*;
-use paint::PaintLayerQueries as _;
 use foundation::{gfx, LayoutUnit, PhysicalSize, TouchAction};
 use interaction::hit_testing_unit::pointer_hit_test::{
     PagePointerGeometry, PointerAdjustmentDOMFacts, PointerGeometryError, PointerHit,
@@ -71,6 +70,7 @@ impl PagePointerGeometryProvider {
                         && state
                             .paint_engine
                             .borrow()
+                            .Query()
                             .ResidentHitTest(fragments)
                             .is_some()
                 })
@@ -183,7 +183,7 @@ impl PagePointerGeometryProvider {
             document: &document,
             layout: output,
             fragments,
-            paint: &paint,
+            paint: paint.Query(),
             paths: &paint_skia::path_hit_test::SkiaPathHitTestFactory,
             child_frames: &super::local_frame::LocalFrameQueries {
                 domain: state.local_frames.get().unwrap(),

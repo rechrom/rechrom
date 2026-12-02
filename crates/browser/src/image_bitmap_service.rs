@@ -12,7 +12,7 @@ impl ImageBitmapRasterizer for RasterImageBitmapService {
     }
     fn Document(&self, frame: &DocumentImageBitmapFrame) -> io::Result<ImmutableImageBitmap> {
         let record = image_resource::downcast_document_paint_record::<
-            paint::paint_engine::DocumentPaintArtifactRecord,
+            paint::artifact::DocumentPaintArtifactRecord,
         >(&frame.frame.record)
         .ok_or_else(|| io::Error::other("SVG image producer published an unknown paint record"))?;
         raster::RasterizeDocumentImageBitmap(

@@ -509,7 +509,7 @@ impl<B: PaintArtifactCompositorTypes> OldPendingLayerMatcher<B> {
         }
     }
     fn Find(&mut self, new_layer: &PendingLayer<B>) -> Option<&mut PendingLayer<B>> {
-        let access = ::paint::artifact_access();
+        let access = ::paint::artifact::artifact_access();
         let trace = { static ENV_SWITCH: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *ENV_SWITCH.get_or_init(|| std::env::var_os("RECHROM_DIAG_LAYER_MATCH").is_some()) };
         if self.pending_layers_.is_empty() {
             if trace {
@@ -639,7 +639,7 @@ impl<B: PaintArtifactCompositorTypes> PaintArtifactCompositor<B> {
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.cc:291-341.
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.h:320-322.
     fn ComputeNeedsCompositedScrolling(&self, artifact: &B::PaintArtifact, cursor: usize) -> bool {
-        let access = ::paint::artifact_access();
+        let access = ::paint::artifact::artifact_access();
         let chunk = artifact
             .PaintChunk(&access, cursor)
             .expect("source current PaintChunk");
@@ -693,7 +693,7 @@ impl<B: PaintArtifactCompositorTypes> PaintArtifactCompositor<B> {
         cursor: usize,
         services: &dyn PaintArtifactCompositorServices<B>,
     ) {
-        let access = ::paint::artifact_access();
+        let access = ::paint::artifact::artifact_access();
         let chunk = artifact.PaintChunk(&access, cursor).unwrap();
         let hit = chunk.hit_test_data();
         if let Some(translation) = hit
@@ -760,7 +760,7 @@ impl<B: PaintArtifactCompositorTypes> PaintArtifactCompositor<B> {
         chunk: &B::PaintChunk,
         services: &dyn PaintArtifactCompositorServices<B>,
     ) -> CompositingType {
-        let access = ::paint::artifact_access();
+        let access = ::paint::artifact::artifact_access();
         let scroll_hit_test_requires_compositing = chunk
             .hit_test_data()
             .and_then(|data| data.scroll_translation())
@@ -832,7 +832,7 @@ fn ForeignLayer<B: PaintArtifactCompositorTypes>(
     chunk: &B::PaintChunk,
     artifact: &B::PaintArtifact,
 ) -> Option<crate::cc::layers::layer::LayerBorrow<B>> {
-    let access = ::paint::artifact_access();
+    let access = ::paint::artifact::artifact_access();
     if chunk.display_item_count() != 1 {
         return None;
     }
@@ -1016,7 +1016,7 @@ impl<B: PaintArtifactCompositorTypes> PaintArtifactCompositor<B> {
         repainted: &B::PaintArtifact,
         services: &dyn PaintArtifactCompositorServices<B>,
     ) {
-        let access = ::paint::artifact_access();
+        let access = ::paint::artifact::artifact_access();
         if self.needs_update_ == UpdateType::kFull {
             return;
         }
@@ -1326,7 +1326,7 @@ impl<B: PaintArtifactCompositorTypes> compositor_layerize::layerize_walk::Layeri
     }
 
     fn chunk_effect(&self, index: usize) -> Self::Effect {
-        let access = ::paint::artifact_access();
+        let access = ::paint::artifact::artifact_access();
         self.artifact_.PaintChunk(&access, index).unwrap().UnaliasedEffect()
     }
 
@@ -1340,7 +1340,7 @@ impl<B: PaintArtifactCompositorTypes> compositor_layerize::layerize_walk::Layeri
     }
 
     fn push_pending_layer(&mut self, index: usize, canvas_child_id: Self::CanvasChildId) {
-        let access = ::paint::artifact_access();
+        let access = ::paint::artifact::artifact_access();
         let compositing_type = self.compositor_.ChunkCompositingType(
             &self.artifact_,
             self.artifact_.PaintChunk(&access, index).unwrap(),
@@ -1746,7 +1746,7 @@ impl<B: PaintArtifactCompositorTypes> compositor_layerize::full_update::FullUpda
     }
 
     fn layerize_pending_layers(&mut self) -> usize {
-        let access = ::paint::artifact_access();
+        let access = ::paint::artifact::artifact_access();
         let (pending, merged_sticky_transforms, _) = Layerizer::new(
             self.compositor,
             self.artifact.clone(),
@@ -2079,7 +2079,7 @@ impl<B: PaintArtifactCompositorTypes> compositor_layerize::full_update::FullUpda
     }
 
     fn clear_paint_property_change_markers(&mut self) -> usize {
-        let access = ::paint::artifact_access();
+        let access = ::paint::artifact::artifact_access();
         let count = self.artifact.PaintChunkCount();
         for index in 0..count {
             let chunk = self.artifact.PaintChunk(&access, index).unwrap();
@@ -2534,7 +2534,7 @@ impl<B: PaintArtifactCompositorTypes> PaintArtifactCompositor<B> {
         previous: &B::PropertyTreeState,
         services: &dyn PaintArtifactCompositorServices<B>,
     ) -> B::CompositingReasons {
-        let access = ::paint::artifact_access();
+        let access = ::paint::artifact::artifact_access();
         debug_assert!(self.layer_debug_info_enabled_);
         debug_assert!(self.needs_update_ == UpdateType::kFull);
         let singleton = |reason| {
@@ -2820,7 +2820,7 @@ impl<B: PaintArtifactCompositorTypes> compositor_layerize::fast_path_update::Fas
     fn validate_fast_path_inputs(&mut self) {
         #[cfg(debug_assertions)]
         if self.compositor.needs_update_ != UpdateType::kFull {
-            let access = ::paint::artifact_access();
+            let access = ::paint::artifact::artifact_access();
             for index in 0..self.artifact.PaintChunkCount() {
                 debug_assert!(
                     !self

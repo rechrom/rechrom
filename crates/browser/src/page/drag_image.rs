@@ -154,7 +154,7 @@ impl DragVisualViewportClip for Viewport<'_> {
 impl PageState {
     fn RasterDragRecording(
         &self,
-        recording: paint::drag_image::DragImageRecording,
+        recording: paint::artifact::drag_image::DragImageRecording,
         opacity: f32,
     ) -> io::Result<Option<Arc<DragImageBitmap>>> {
         // The recording conversion is main-side (the LayerizeEngine's Paint
@@ -210,7 +210,7 @@ impl PageMouseFrameGeometry {
         let b = geometry.bounding_box;
         let recording = state.paint_engine.borrow_mut().RecordNodeDragImage(
             geometry.layer_client_id,
-            paint::paint_engine::PaintRect {
+            paint::artifact::PaintRect {
                 x: f64::from(b.x()),
                 y: f64::from(b.y()),
                 width: f64::from(b.width()),
@@ -250,7 +250,7 @@ impl PageMouseFrameGeometry {
             &Viewport(&state),
         );
         let recording = state.paint_engine.borrow_mut().RecordSelectionDragImage(
-            paint::paint_engine::PaintRect {
+            paint::artifact::PaintRect {
                 x: f64::from(rect.x()),
                 y: f64::from(rect.y()),
                 width: f64::from(rect.width()),
@@ -323,7 +323,7 @@ impl PageMouseFrameGeometry {
                 .record_for(key)
                 .and_then(
                     image_resource::downcast_document_paint_record::<
-                        paint::paint_engine::DocumentPaintArtifactRecord,
+                        paint::artifact::DocumentPaintArtifactRecord,
                     >,
                 )
                 .ok_or_else(|| io::Error::other("SVG drag image has no exact container record"))?;

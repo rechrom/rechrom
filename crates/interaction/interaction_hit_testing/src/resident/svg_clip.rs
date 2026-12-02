@@ -25,7 +25,7 @@ use layout_style::style::{
 };
 // ClipPathClipper is core/paint code that reads Layout fragments; it lives
 // in PrePaint (clip_path_clipper.h) and is reached through the Paint facade.
-use paint::clip_path_clipper::{
+use paint::queries::clip_path_clipper::{
     ClipContentKind, ClipPathContent, ClipPathGeometry, ClipPathLocation, ClipPathReference,
     ClipPathResource,
 };

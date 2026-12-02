@@ -5,7 +5,7 @@ use support::test_thread;
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::{paint::{FragmentPaintData, PaintFragmentCursor}, fragment::{LayoutResultHandle, ResidentBoxGeometry as _}, input::FontFace, testing::{LayoutObject, LayoutObjectFactoryScope}};
-use paint::paint_engine::PaintArtifact;
+use paint::artifact::PaintArtifact;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 

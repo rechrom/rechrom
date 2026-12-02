@@ -924,7 +924,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
                 .map_or_else(Vec::new, |node| {
                     node.HTMLClientRectsForDocument(frame_layout_zoom, standardized_browser_zoom)
                         .into_iter()
-                        .map(|rect| paint::PaintRect {
+                        .map(|rect| paint::artifact::PaintRect {
                             x: rect.x,
                             y: rect.y,
                             width: rect.width,

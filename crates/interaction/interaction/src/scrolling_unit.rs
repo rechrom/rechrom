@@ -26,7 +26,7 @@ use interaction_scrolling::core::frame::local_frame_scroll::{
 use interaction_scrolling::core::input::event_handler::EventHandlerMouseScrollState;
 use interaction_scrolling::core::input::scroll_manager::{ScrollEffectEmitter, ScrollNodeRef};
 use interaction_scrolling::core::scroll::scroll_animator::UserScrollAnimatorRegistry;
-use paint::paint_engine::PaintArtifact;
+use paint::artifact::PaintArtifact;
 
 use crate::InteractionFrameId;
 

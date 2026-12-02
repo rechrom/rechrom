@@ -17,7 +17,7 @@ fn rect(p: paint_model::PaintRect) -> Rect {
         p.height as f32,
     ))
 }
-fn metadata(c: &PaintChunk) -> &paint::paint_engine::PaintChunkCompositorData {
+fn metadata(c: &PaintChunk) -> &paint::artifact::PaintChunkCompositorData {
     c.compositor
         .as_deref()
         .expect("validated native derived data")
@@ -25,10 +25,10 @@ fn metadata(c: &PaintChunk) -> &paint::paint_engine::PaintChunkCompositorData {
 impl<B> ConversionPaintChunk<B> for PaintChunk
 where
     B: PaintChunksTypes<
-        HitTestData = paint::paint_engine::PaintHitTestData,
+        HitTestData = paint::artifact::PaintHitTestData,
         RegionCaptureData = Vec<([u64; 2], paint_model::PaintRect)>,
-        TrackedData = Vec<paint::paint_engine::PaintTrackedElementRect>,
-        SelectionData = paint::paint_engine::PaintLayerSelectionData,
+        TrackedData = Vec<paint::artifact::PaintTrackedElementRect>,
+        SelectionData = paint::artifact::PaintLayerSelectionData,
     >,
 {
     fn effectively_invisible(&self) -> bool {
@@ -101,7 +101,7 @@ impl<B: PaintChunksTypes<PaintArtifact = PaintArtifact, DisplayItem = DisplayIte
         )
     }
 }
-impl<R, B> ConversionHitTestData<B> for paint::paint_engine::PaintHitTestData
+impl<R, B> ConversionHitTestData<B> for paint::artifact::PaintHitTestData
 where
     R: PaintSkiaBackend,
     B: PaintChunksTypes<TransformNode = TransformNode<R>>,
@@ -166,9 +166,9 @@ impl ConversionCaptureBounds<crate::runtime::metadata::RegionCaptureCropId>
         self.0.insert(id, r);
     }
 }
-fn selection(s: paint::paint_engine::PaintSelectionBound) -> PaintedSelectionBound {
+fn selection(s: paint::artifact::PaintSelectionBound) -> PaintedSelectionBound {
     use crate::adapter::layer_tree_impl::SelectionBoundType as T;
-    use paint::paint_engine::PaintSelectionBoundType::*;
+    use paint::artifact::PaintSelectionBoundType::*;
     PaintedSelectionBound {
         r#type: match s.bound_type {
             Left => T::LEFT,
@@ -181,7 +181,7 @@ fn selection(s: paint::paint_engine::PaintSelectionBound) -> PaintedSelectionBou
         edge_end: Point::new(s.edge_end[0], s.edge_end[1]),
     }
 }
-impl ConversionSelectionData for paint::paint_engine::PaintLayerSelectionData {
+impl ConversionSelectionData for paint::artifact::PaintLayerSelectionData {
     fn start(&self) -> Option<PaintedSelectionBound> {
         self.start.map(selection)
     }
@@ -192,17 +192,17 @@ impl ConversionSelectionData for paint::paint_engine::PaintLayerSelectionData {
         self.any_selection_was_painted
     }
 }
-fn token(t: paint::paint_engine::PaintFrameToken) -> crate::runtime::metadata::FrameToken {
+fn token(t: paint::artifact::PaintFrameToken) -> crate::runtime::metadata::FrameToken {
     match t {
-        paint::paint_engine::PaintFrameToken::Local(v) => {
+        paint::artifact::PaintFrameToken::Local(v) => {
             crate::runtime::metadata::FrameToken::Local(v)
         }
-        paint::paint_engine::PaintFrameToken::Remote(v) => {
+        paint::artifact::PaintFrameToken::Remote(v) => {
             crate::runtime::metadata::FrameToken::Remote(v)
         }
     }
 }
-impl<B> ConversionTrackedData<B> for Vec<paint::paint_engine::PaintTrackedElementRect>
+impl<B> ConversionTrackedData<B> for Vec<paint::artifact::PaintTrackedElementRect>
 where
     B: PaintChunksTypes<
         TrackingFeature = crate::runtime::metadata::TrackedElementFeature,
