@@ -135,10 +135,20 @@ impl PagePointerGeometryProvider {
                         .DocumentLifecycle()
                         .AdvanceTo(dom::document_lifecycle::LifecycleState::LayoutClean);
                 }
-                state.paint_engine.borrow_mut().PrePaintWithLocalFrameViews(
-                    &output,
-                    &views,
-                    &PagePaintLifecycle(state.DocumentLifecycle()),
+                // LocalFrameView::UpdateAllLifecyclePhasesExceptPaint: a
+                // kPrePaintClean read barrier; no Paint continues this walk.
+                let lifecycle = PagePaintLifecycle(state.DocumentLifecycle());
+                state.paint_engine.borrow_mut().Update(
+                    paint::PaintUpdateInput {
+                        layout: &output,
+                        frames: Some(views.as_slice()),
+                        editing: Default::default(),
+                        lifecycle: Some(&lifecycle),
+                        document: None,
+                        pre_paint: paint::PrePaintStep::Walk,
+                        animation_binding_nodes: None,
+                    },
+                    paint::Until::PrePaint,
                 );
             }
             super::local_frame::LocalFrameDomain::ReturnPrePaint(children);
