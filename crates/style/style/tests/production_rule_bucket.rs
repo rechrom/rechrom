@@ -1,12 +1,12 @@
 use foundation::AtomicString;
-use style::{production_style_sheet::ProductionRuleBucketTable, rule_set::RuleBucketTable};
+use style::rule_set::RuleBucketTable;
 
 #[test]
 fn atomic_rule_bucket_uses_interned_keys_without_changing_extent_semantics() {
     let key = AtomicString::from_str("octicon-repo");
     let same_interned_key = AtomicString::from_str("octicon-repo");
     let other_key = AtomicString::from_str("octicon-issue-opened");
-    let mut buckets = ProductionRuleBucketTable::New(8);
+    let mut buckets = RuleBucketTable::New(8);
 
     assert!(buckets.Find(&key).is_none());
     let extent = buckets.Insert(&key).expect("resident key insertion");

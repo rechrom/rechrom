@@ -874,7 +874,7 @@ impl DocumentStyleEngine {
             let mut direct = Vec::<(
                 usize,
                 CascadeOrigin,
-                Rc<crate::rule_set::RuleSet<crate::production_style_sheet::Backend>>,
+                Rc<crate::rule_set::RuleSet>,
                 Option<usize>,
             )>::new();
             for (sheet_index, &(sheet, origin)) in sheets.iter().enumerate() {
@@ -1009,7 +1009,7 @@ impl DocumentStyleEngine {
                         .map_or(&[][..], Vec::as_slice);
                     let mut owners = Vec::<(
                         usize,
-                        Rc<crate::rule_set::RuleSet<crate::production_style_sheet::Backend>>,
+                        Rc<crate::rule_set::RuleSet>,
                         Option<usize>,
                     )>::new();
                     for (sheet_index, &(sheet, origin)) in scope_sheets.iter().enumerate() {

@@ -35,8 +35,8 @@
 use crate::cascade_origin::CascadeOrigin;
 use crate::match_flags::{MatchFlag, MatchFlags};
 use crate::match_result::{
-    MatchResult, MatchedPropertiesData, MatchedPropertySet,
-    MixinParameterBindings as MatchMixinBindings, TreeScope as MatchTreeScope,
+    MatchResult, MatchedPropertiesData,
+    TreeScope as MatchTreeScope,
 };
 use foundation::{AtomicString, CSSPropertyID, EInsideLink};
 use layout_style::style::computed_style_constants::{IsHighlightPseudoElement, PseudoId};
@@ -47,7 +47,14 @@ use style_model::properties::css_property::CSSProperty;
 use style_sheets::style_rule::StyleRule;
 use style_model::valid_property_filter::ValidPropertyFilter;
 use style_sheets::cascade_layer_map::CascadeLayerMap;
-use style_sheets::rule_set::{Interval, RuleData, RuleSet, RuleSetBackend};
+use style_sheets::rule_set::{Interval, RuleData, RuleSet};
+use style_sheets::style_scope::StyleScope;
+// The concrete classes the collector reads from RuleSet (rule_set.h).
+type CSSPropertyValueSet = style_sheets::css_property_value_set::CSSPropertyValueSetRuleHandle<
+    style_sheets::production_css_value::ProductionCSSValueDispatch,
+>;
+type ContainerQuerySet = style_sheets::production_style_sheet::ContainerSet;
+use style_sheets::style_rule::ContainerQuery;
 
 // Genuine external selector-checker mode and StyleRequest search-text enum.
 pub use crate::selector_checker::Mode as SelectorCheckerMode;
@@ -63,7 +70,7 @@ pub enum SearchTextRequest {
 /// always the existing concrete model. No selector matches or defaults are
 /// supplied by this interface. SelectorFilter currently exposes only Mark in
 /// its module; this associated type is the real filter, not a second Bloom.
-pub trait ElementRuleCollectorRuntime<R: RuleSetBackend>: Sized {
+pub trait ElementRuleCollectorRuntime: Sized {
     type RuntimeDocument;
     type Element;
     type ContainerNode;
@@ -114,11 +121,11 @@ pub trait ElementRuleCollectorRuntime<R: RuleSetBackend>: Sized {
     fn RecalcIsEnsuringStyle(&self, c: &Self::StyleRecalcContext) -> bool;
     fn RecalcHasOldStyle(&self, c: &Self::StyleRecalcContext) -> bool;
     fn RecalcSizeContainer(&self, c: &Self::StyleRecalcContext) -> Option<Rc<Self::Element>>;
-    fn RecalcTrySet(&self, c: &Self::StyleRecalcContext) -> Option<Rc<R::CSSPropertyValueSet>>;
+    fn RecalcTrySet(&self, c: &Self::StyleRecalcContext) -> Option<Rc<CSSPropertyValueSet>>;
     fn RecalcTryTacticsSet(
         &self,
         c: &Self::StyleRecalcContext,
-    ) -> Option<Rc<R::CSSPropertyValueSet>>;
+    ) -> Option<Rc<CSSPropertyValueSet>>;
     fn NewStyleScopeFrame(
         &self,
         origin: Rc<Self::Element>,
@@ -132,9 +139,9 @@ pub trait ElementRuleCollectorRuntime<R: RuleSetBackend>: Sized {
     fn FrameHasSeenImplicitScope(
         &self,
         frame: &Self::StyleScopeFrame,
-        scope: &R::StyleScope,
+        scope: &StyleScope,
     ) -> bool;
-    fn StyleScopeIsImplicit(&self, scope: &R::StyleScope) -> bool;
+    fn StyleScopeIsImplicit(&self, scope: &StyleScope) -> bool;
     fn NewSelectorCheckingContext(
         &self,
         c: &Self::ElementResolveContext,
@@ -172,7 +179,7 @@ pub trait ElementRuleCollectorRuntime<R: RuleSetBackend>: Sized {
     fn SetCheckingStyleScope(
         &self,
         c: &mut Self::SelectorCheckingContext,
-        scope: Option<Rc<R::StyleScope>>,
+        scope: Option<Rc<StyleScope>>,
     );
     fn NewSelectorChecker(
         &self,
@@ -250,41 +257,41 @@ pub trait ElementRuleCollectorRuntime<R: RuleSetBackend>: Sized {
     fn NewContainerSelectorCache(&self) -> Self::ContainerSelectorCache;
     fn ContainerQuerySetParent(
         &self,
-        set: &R::ContainerQuerySet,
-    ) -> Option<Rc<R::ContainerQuerySet>>;
-    fn ContainerQueries(&self, set: &R::ContainerQuerySet) -> Vec<Rc<R::ContainerQuery>>;
+        set: &ContainerQuerySet,
+    ) -> Option<Rc<ContainerQuerySet>>;
+    fn ContainerQueries(&self, set: &ContainerQuerySet) -> Vec<Rc<ContainerQuery>>;
     fn DetermineContainerStartingElement(
         &self,
         e: &Self::Element,
         pseudo: PseudoId,
-        query: &R::ContainerQuery,
+        query: &ContainerQuery,
         nearest: Option<Rc<Self::Element>>,
     ) -> Option<Rc<Self::Element>>;
     fn EvalAndAddContainerQuery(
         &self,
         start: Option<Rc<Self::Element>>,
         recalc: &Self::StyleRecalcContext,
-        query: &R::ContainerQuery,
+        query: &ContainerQuery,
         cache: &mut Self::ContainerSelectorCache,
         result: &mut MatchResult,
     ) -> bool;
-    fn SetContainerDependencyFlags(&self, query: &R::ContainerQuery, result: &mut MatchResult);
-    fn PropertyIDs(&self, set: &R::CSSPropertyValueSet) -> Vec<CSSPropertyID>;
-    fn PropertiesIsEmpty(&self, set: &R::CSSPropertyValueSet) -> bool;
-    fn PropertiesHasProperty(&self, set: &R::CSSPropertyValueSet, id: CSSPropertyID) -> bool;
+    fn SetContainerDependencyFlags(&self, query: &ContainerQuery, result: &mut MatchResult);
+    fn PropertyIDs(&self, set: &CSSPropertyValueSet) -> Vec<CSSPropertyID>;
+    fn PropertiesIsEmpty(&self, set: &CSSPropertyValueSet) -> bool;
+    fn PropertiesHasProperty(&self, set: &CSSPropertyValueSet, id: CSSPropertyID) -> bool;
     fn CollectionLength(&self, c: &Self::CSSRuleCollection) -> usize;
     fn CollectionItemInternal(
         &self,
         c: &Self::CSSRuleCollection,
         index: usize,
     ) -> Rc<Self::CSSRule>;
-    fn StyleRuleFromCSSRule(&self, r: &Self::CSSRule) -> Option<Rc<StyleRule<R>>>;
+    fn StyleRuleFromCSSRule(&self, r: &Self::CSSRule) -> Option<Rc<StyleRule>>;
     fn ImportSheetFromCSSRule(&self, r: &Self::CSSRule) -> Option<Rc<Self::CSSStyleSheet>>;
     fn CSSRuleChildren(&self, r: &Self::CSSRule) -> Option<Rc<Self::CSSRuleCollection>>;
     fn NestedDeclarationsFromCSSRule(
         &self,
         r: &Self::CSSRule,
-    ) -> Option<(Rc<StyleRule<R>>, Rc<Self::CSSRule>)>;
+    ) -> Option<(Rc<StyleRule>, Rc<Self::CSSRule>)>;
     fn SheetRuleCollection(&self, sheet: &Self::CSSStyleSheet) -> Rc<Self::CSSRuleCollection>;
     fn ActiveScopeStyleSheets(&self, scope: &Self::TreeScope) -> Vec<Rc<Self::CSSStyleSheet>>;
     fn ActiveUserStyleSheets(
@@ -299,43 +306,25 @@ pub trait ElementRuleCollectorRuntime<R: RuleSetBackend>: Sized {
     );
     fn LookupStyleSheetContentsForRule(
         &self,
-        rule: &StyleRule<R>,
+        rule: &StyleRule,
     ) -> Option<Rc<Self::StyleSheetContents>>;
     fn ContentsClientInTreeScope(
         &self,
         c: &Self::StyleSheetContents,
         scope: &Self::TreeScope,
     ) -> Option<Rc<Self::CSSStyleSheet>>;
-    fn CreateCSSOMWrapper(&self, rule: &Rc<StyleRule<R>>, position: usize) -> Rc<Self::CSSRule>;
+    fn CreateCSSOMWrapper(&self, rule: &Rc<StyleRule>, position: usize) -> Rc<Self::CSSRule>;
     fn TrackRule(
         &self,
         tracker: &mut Self::StyleRuleUsageTracker,
         sheet: Option<Rc<Self::CSSStyleSheet>>,
-        rule: &Rc<StyleRule<R>>,
+        rule: &Rc<StyleRule>,
     );
 }
 
-/// Compatibility name for translated owners that use one type for both the
-/// immutable RuleSet model and live DOM collaborators. Production can instead
-/// bind `ElementRuleCollectorRuntime<RuleBackend>` on a separate runtime type.
-pub trait ElementRuleCollectorBackend:
-    RuleSetBackend<
-        CSSPropertyValueSet: MatchedPropertySet + 'static,
-        MixinParameterBindings: MatchMixinBindings + 'static,
-    > + ElementRuleCollectorRuntime<Self, RuntimeDocument = <Self as RuleSetBackend>::Document>
-{
-}
-impl<T> ElementRuleCollectorBackend for T where
-    T: RuleSetBackend<
-            CSSPropertyValueSet: MatchedPropertySet + 'static,
-            MixinParameterBindings: MatchMixinBindings + 'static,
-        > + ElementRuleCollectorRuntime<T, RuntimeDocument = <T as RuleSetBackend>::Document>
-{
-}
-
 // cpp: match_request.h:63-136; match_request.cc:8-45.
-pub struct RuleSetGroup<B: RuleSetBackend> {
-    rule_sets: Vec<Rc<RuleSet<B>>>,
+pub struct RuleSetGroup {
+    rule_sets: Vec<Rc<RuleSet>>,
     first_index: u32,
     single_scope: u32,
     not_single_scope: u32,
@@ -347,7 +336,7 @@ pub struct RuleSetGroup<B: RuleSetBackend> {
     focus_visible: u32,
     need_style_synchronized: bool,
 }
-impl<B: RuleSetBackend> RuleSetGroup<B> {
+impl RuleSetGroup {
     pub const kRulesetsRoom: usize = 32;
     pub fn new(group_index: u32) -> Self {
         Self {
@@ -370,7 +359,7 @@ impl<B: RuleSetBackend> RuleSetGroup<B> {
     pub fn IsFull(&self) -> bool {
         self.rule_sets.len() == Self::kRulesetsRoom
     }
-    pub fn AddRuleSet(&mut self, set: Rc<RuleSet<B>>) {
+    pub fn AddRuleSet(&mut self, set: Rc<RuleSet>) {
         assert!(!self.IsFull());
         let bit = 1u32 << self.rule_sets.len();
         if set.HasAnyAttrRules() {
@@ -406,30 +395,30 @@ impl<B: RuleSetBackend> RuleSetGroup<B> {
     /// Production host adapters use this only to keep ownership across the
     /// trait callback boundary; selector matching remains in
     /// `ElementRuleCollector::CollectMatchingRules`.
-    pub fn RuleSets(&self) -> &[Rc<RuleSet<B>>] {
+    pub fn RuleSets(&self) -> &[Rc<RuleSet>] {
         &self.rule_sets
     }
 }
 // cpp: match_request.cc:47-54.
-pub fn AddRuleSetToRuleSetGroupList<B: RuleSetBackend>(
-    set: Rc<RuleSet<B>>,
-    groups: &mut Vec<RuleSetGroup<B>>,
+pub fn AddRuleSetToRuleSetGroupList(
+    set: Rc<RuleSet>,
+    groups: &mut Vec<RuleSetGroup>,
 ) {
     if groups.last().map_or(true, |g| g.IsFull()) {
         groups.push(RuleSetGroup::new(groups.len() as u32));
     }
     groups.last_mut().unwrap().AddRuleSet(set);
 }
-pub struct RuleSetWithIndex<'a, B: RuleSetBackend> {
-    pub rule_set: &'a RuleSet<B>,
+pub struct RuleSetWithIndex<'a> {
+    pub rule_set: &'a RuleSet,
     pub style_sheet_index: u32,
 }
-pub struct RuleSetIterator<'a, B: RuleSetBackend> {
-    group: &'a RuleSetGroup<B>,
+pub struct RuleSetIterator<'a> {
+    group: &'a RuleSetGroup,
     bitmap: u32,
 }
-impl<'a, B: RuleSetBackend> Iterator for RuleSetIterator<'a, B> {
-    type Item = RuleSetWithIndex<'a, B>;
+impl<'a> Iterator for RuleSetIterator<'a> {
+    type Item = RuleSetWithIndex<'a>;
     fn next(&mut self) -> Option<Self::Item> {
         if self.bitmap == 0 {
             return None;
@@ -446,15 +435,15 @@ impl<'a, B: RuleSetBackend> Iterator for RuleSetIterator<'a, B> {
 // immutable for the complete matching operation, as required by Chromium.
 // The rule backend and runtime handles are deliberately separate: production
 // RuleSets are parser-owned, while element/scope handles belong to the live DOM.
-pub struct MatchRequest<'a, B: RuleSetBackend, ContainerNode, Element> {
-    group: &'a RuleSetGroup<B>,
+pub struct MatchRequest<'a, ContainerNode, Element> {
+    group: &'a RuleSetGroup,
     scope: Option<Rc<ContainerNode>>,
     vtt: Option<Rc<Element>>,
     enabled: u32,
 }
-impl<'a, B: RuleSetBackend, ContainerNode, Element> MatchRequest<'a, B, ContainerNode, Element> {
+impl<'a, ContainerNode, Element> MatchRequest<'a, ContainerNode, Element> {
     pub fn new(
-        group: &'a RuleSetGroup<B>,
+        group: &'a RuleSetGroup,
         scope: Option<Rc<ContainerNode>>,
         vtt: Option<Rc<Element>>,
     ) -> Self {
@@ -466,15 +455,13 @@ impl<'a, B: RuleSetBackend, ContainerNode, Element> MatchRequest<'a, B, Containe
         }
     }
     pub fn ForCollector<C>(
-        group: &'a RuleSetGroup<B>,
+        group: &'a RuleSetGroup,
         scope: Option<Rc<ContainerNode>>,
         vtt: Option<Rc<Element>>,
-        collector: &ElementRuleCollector<'_, B, C>,
+        collector: &ElementRuleCollector<'_, C>,
     ) -> Self
     where
-        C: ElementRuleCollectorRuntime<B, ContainerNode = ContainerNode, Element = Element>,
-        B::CSSPropertyValueSet: MatchedPropertySet + 'static,
-        B::MixinParameterBindings: MatchMixinBindings + 'static,
+        C: ElementRuleCollectorRuntime<ContainerNode = ContainerNode, Element = Element>,
     {
         let mut result = Self {
             group,
@@ -498,40 +485,40 @@ impl<'a, B: RuleSetBackend, ContainerNode, Element> MatchRequest<'a, B, Containe
     pub fn VTTOriginatingElement(&self) -> Option<&Rc<Element>> {
         self.vtt.as_ref()
     }
-    fn Iter(&self, bitmap: u32) -> RuleSetIterator<'a, B> {
+    fn Iter(&self, bitmap: u32) -> RuleSetIterator<'a> {
         RuleSetIterator {
             group: self.group,
             bitmap: bitmap & self.enabled,
         }
     }
-    pub fn AllRuleSets(&self) -> RuleSetIterator<'a, B> {
+    pub fn AllRuleSets(&self) -> RuleSetIterator<'a> {
         self.Iter(self.enabled)
     }
     pub fn HasAnyRuleSetsWithAttrRules(&self) -> bool {
         self.group.attr & self.enabled != 0
     }
-    pub fn RuleSetsWithAttrRules(&self) -> RuleSetIterator<'a, B> {
+    pub fn RuleSetsWithAttrRules(&self) -> RuleSetIterator<'a> {
         self.Iter(self.group.attr)
     }
-    pub fn RuleSetsWithInputRules(&self) -> RuleSetIterator<'a, B> {
+    pub fn RuleSetsWithInputRules(&self) -> RuleSetIterator<'a> {
         self.Iter(self.group.input)
     }
-    pub fn RuleSetsWithUniversalRules(&self) -> RuleSetIterator<'a, B> {
+    pub fn RuleSetsWithUniversalRules(&self) -> RuleSetIterator<'a> {
         self.Iter(self.group.universal)
     }
-    pub fn RuleSetsWithLinkPseudoClassRules(&self) -> RuleSetIterator<'a, B> {
+    pub fn RuleSetsWithLinkPseudoClassRules(&self) -> RuleSetIterator<'a> {
         self.Iter(self.group.link)
     }
     pub fn HasAnyRuleSetsWithFocusPseudoClassRules(&self) -> bool {
         self.group.focus & self.enabled != 0
     }
-    pub fn RuleSetsWithFocusPseudoClassRules(&self) -> RuleSetIterator<'a, B> {
+    pub fn RuleSetsWithFocusPseudoClassRules(&self) -> RuleSetIterator<'a> {
         self.Iter(self.group.focus)
     }
     pub fn HasAnyRuleSetsWithFocusVisiblePseudoClassRules(&self) -> bool {
         self.group.focus_visible & self.enabled != 0
     }
-    pub fn RuleSetsWithFocusVisiblePseudoClassRules(&self) -> RuleSetIterator<'a, B> {
+    pub fn RuleSetsWithFocusVisiblePseudoClassRules(&self) -> RuleSetIterator<'a> {
         self.Iter(self.group.focus_visible)
     }
     pub fn NeedStyleSynchronized(&self) -> bool {
@@ -548,16 +535,16 @@ pub fn CanonicalMatchedRuleProximity(proximity: u32) -> u32 {
 
 // cpp: element_rule_collector.h:51-124. Owns the same StyleRule allocation;
 // RuleData itself cannot escape the borrowed RuleSet.
-pub struct MatchedRule<B: RuleSetBackend> {
+pub struct MatchedRule {
     sort_key_: u64,
     position_: u64,
-    rule_: Rc<StyleRule<B>>,
+    rule_: Rc<StyleRule>,
     link_match_type_: u8,
     valid_property_filter_: ValidPropertyFilter,
     selector_index_: u16,
 }
-impl<B: RuleSetBackend> MatchedRule<B> {
-    fn new(data: &RuleData<B>, layer: u16, proximity: u32, sheet: u32) -> Self {
+impl MatchedRule {
+    fn new(data: &RuleData, layer: u16, proximity: u32, sheet: u32) -> Self {
         Self {
             sort_key_: ((layer as u64) << 48)
                 | ((data.Specificity() as u64) << 16)
@@ -569,7 +556,7 @@ impl<B: RuleSetBackend> MatchedRule<B> {
             selector_index_: data.SelectorIndex() as u16,
         }
     }
-    pub fn Rule(&self) -> &Rc<StyleRule<B>> {
+    pub fn Rule(&self) -> &Rc<StyleRule> {
         &self.rule_
     }
     pub fn LayerOrder(&self) -> u16 {
@@ -608,28 +595,28 @@ impl<B: RuleSetBackend> MatchedRule<B> {
     }
 }
 // css_rule_list.h IndexedRule, with the genuine external CSSOM object.
-pub struct IndexedRule<B: RuleSetBackend, C: ElementRuleCollectorRuntime<B>> {
+pub struct IndexedRule<C: ElementRuleCollectorRuntime> {
     pub rule: Option<Rc<C::CSSRule>>,
     pub tree_scope: Option<Rc<C::TreeScope>>,
     pub index: i32,
 }
-pub type StyleRuleList<B> = Vec<Rc<StyleRule<B>>>;
-pub type RuleIndexList<B, C> = Vec<IndexedRule<B, C>>;
+pub type StyleRuleList = Vec<Rc<StyleRule>>;
+pub type RuleIndexList<C> = Vec<IndexedRule<C>>;
 
 // cpp: element_rule_collector.cc:91-215. Keeps the actual checking context and
 // frame; only the source's precomputed values are duplicated in this wrapper.
-struct ContextWithStyleScopeFrame<B: RuleSetBackend, C: ElementRuleCollectorRuntime<B>> {
+struct ContextWithStyleScopeFrame<C: ElementRuleCollectorRuntime> {
     _frame: Rc<C::StyleScopeFrame>,
     context: C::SelectorCheckingContext,
     layer_map: Option<Rc<CascadeLayerMap>>,
     reject_starting_styles: bool,
     can_use_easy_selector_matching: bool,
 }
-impl<B: RuleSetBackend, C: ElementRuleCollectorRuntime<B>> ContextWithStyleScopeFrame<B, C> {
+impl<C: ElementRuleCollectorRuntime> ContextWithStyleScopeFrame<C> {
     fn new(
         backend: &C,
         context: &C::ElementResolveContext,
-        request: &MatchRequest<'_, B, C::ContainerNode, C::Element>,
+        request: &MatchRequest<'_, C::ContainerNode, C::Element>,
         pseudo: &C::StyleRequest,
         recalc: &C::StyleRecalcContext,
         mode: SelectorCheckerMode,
@@ -733,10 +720,10 @@ fn SeekInterval<'a, T>(
     }
 }
 
-pub fn FindStyleRule<B: RuleSetBackend, C: ElementRuleCollectorRuntime<B>>(
+pub fn FindStyleRule<C: ElementRuleCollectorRuntime>(
     backend: &C,
     rules: Option<&C::CSSRuleCollection>,
-    target: &Rc<StyleRule<B>>,
+    target: &Rc<StyleRule>,
 ) -> Option<Rc<C::CSSRule>> {
     let rules = rules?;
     for index in 0..backend.CollectionLength(rules) {
@@ -768,11 +755,11 @@ pub fn FindStyleRule<B: RuleSetBackend, C: ElementRuleCollectorRuntime<B>>(
     }
     None
 }
-pub fn SlowFindStyleSheet<B: RuleSetBackend, C: ElementRuleCollectorRuntime<B>>(
+pub fn SlowFindStyleSheet<C: ElementRuleCollectorRuntime>(
     backend: &C,
     scope: Option<&C::TreeScope>,
     document: &C::RuntimeDocument,
-    rule: &Rc<StyleRule<B>>,
+    rule: &Rc<StyleRule>,
 ) -> Option<Rc<C::CSSStyleSheet>> {
     if let Some(scope) = scope {
         for sheet in backend.ActiveScopeStyleSheets(scope) {
@@ -788,11 +775,11 @@ pub fn SlowFindStyleSheet<B: RuleSetBackend, C: ElementRuleCollectorRuntime<B>>(
     }
     None
 }
-pub fn FindStyleSheet<B: RuleSetBackend, C: ElementRuleCollectorRuntime<B>>(
+pub fn FindStyleSheet<C: ElementRuleCollectorRuntime>(
     backend: &C,
     scope: Option<&C::TreeScope>,
     document: &C::RuntimeDocument,
-    rule: &Rc<StyleRule<B>>,
+    rule: &Rc<StyleRule>,
 ) -> Option<Rc<C::CSSStyleSheet>> {
     backend.StartOrStopSelectorMapTracking(scope, document);
     if let Some(contents) = backend.LookupStyleSheetContentsForRule(rule) {
@@ -810,7 +797,7 @@ pub fn FindStyleSheet<B: RuleSetBackend, C: ElementRuleCollectorRuntime<B>>(
     }
 }
 
-pub struct ElementRuleCollector<'a, B: RuleSetBackend, C: ElementRuleCollectorRuntime<B> = B> {
+pub struct ElementRuleCollector<'a, C: ElementRuleCollectorRuntime> {
     backend: &'a C,
     context_: &'a C::ElementResolveContext,
     style_recalc_context_: C::StyleRecalcContext,
@@ -823,20 +810,16 @@ pub struct ElementRuleCollector<'a, B: RuleSetBackend, C: ElementRuleCollectorRu
     suppress_visited_: bool,
     inside_link_: EInsideLink,
     current_rule_tree_scope_: Option<Rc<C::TreeScope>>,
-    matched_rules_: Vec<MatchedRule<B>>,
+    matched_rules_: Vec<MatchedRule>,
     candidates_considered_: usize,
     container_selector_cache_: C::ContainerSelectorCache,
-    css_rule_list_: Option<RuleIndexList<B, C>>,
-    style_rule_list_: Option<StyleRuleList<B>>,
+    css_rule_list_: Option<RuleIndexList<C>>,
+    style_rule_list_: Option<StyleRuleList>,
     result_: &'a mut MatchResult,
 }
-impl<'a, B, C> ElementRuleCollector<'a, B, C>
+impl<'a, C> ElementRuleCollector<'a, C>
 where
-    B: RuleSetBackend<
-        CSSPropertyValueSet: MatchedPropertySet + 'static,
-        MixinParameterBindings: MatchMixinBindings + 'static,
-    >,
-    C: ElementRuleCollectorRuntime<B>,
+    C: ElementRuleCollectorRuntime,
 {
     // cpp: element_rule_collector.cc:427-473
     pub fn new(
@@ -893,19 +876,19 @@ where
     pub fn MatchedResult(&self) -> &MatchResult {
         self.result_
     }
-    pub fn MatchedStyleRuleList(&mut self) -> Option<StyleRuleList<B>> {
+    pub fn MatchedStyleRuleList(&mut self) -> Option<StyleRuleList> {
         self.style_rule_list_.take()
     }
-    pub fn MatchedCSSRuleList(&mut self) -> Option<RuleIndexList<B, C>> {
+    pub fn MatchedCSSRuleList(&mut self) -> Option<RuleIndexList<C>> {
         self.css_rule_list_.take()
     }
     pub fn ClearMatchedRules(&mut self) {
         self.matched_rules_.clear();
     }
-    fn EnsureStyleRuleList(&mut self) -> &mut StyleRuleList<B> {
+    fn EnsureStyleRuleList(&mut self) -> &mut StyleRuleList {
         self.style_rule_list_.get_or_insert_with(Vec::new)
     }
-    fn EnsureRuleList(&mut self) -> &mut RuleIndexList<B, C> {
+    fn EnsureRuleList(&mut self) -> &mut RuleIndexList<C> {
         self.css_rule_list_.get_or_insert_with(Vec::new)
     }
     pub fn GetPseudoId(&self) -> PseudoId {
@@ -919,14 +902,14 @@ where
         self.current_rule_tree_scope_ = Some(scope.clone());
         self.result_.BeginAddingAuthorRulesForTreeScope(scope);
     }
-    pub fn MatchedRulesForTest(&self) -> &[MatchedRule<B>] {
+    pub fn MatchedRulesForTest(&self) -> &[MatchedRule] {
         &self.matched_rules_
     }
     /// Number of RuleData entries visited through translated RuleSet buckets.
     pub fn CandidatesConsidered(&self) -> usize {
         self.candidates_considered_
     }
-    pub fn CanRejectScope(&self, scope: &B::StyleScope) -> bool {
+    pub fn CanRejectScope(&self, scope: &StyleScope) -> bool {
         if !self.backend.StyleScopeIsImplicit(scope) {
             return false;
         }
@@ -937,7 +920,7 @@ where
     // cpp: element_rule_collector.cc:492-545
     pub fn AddElementStyleProperties(
         &mut self,
-        set: Option<Rc<B::CSSPropertyValueSet>>,
+        set: Option<Rc<CSSPropertyValueSet>>,
         origin: CascadeOrigin,
         cacheable: bool,
         inline: bool,
@@ -980,7 +963,7 @@ where
         self.result_.AddMatchedProperties(set, None, data);
         self.result_.SetIsCacheable(false);
     }
-    fn EvaluateAndAddContainerQueries(&mut self, set: &Rc<B::ContainerQuerySet>) -> bool {
+    fn EvaluateAndAddContainerQueries(&mut self, set: &Rc<ContainerQuerySet>) -> bool {
         let mut current = Some(set.clone());
         let element = self.backend.ContextElement(self.context_);
         let pseudo = self.GetPseudoId();
@@ -1012,7 +995,7 @@ where
         }
         true
     }
-    fn AddContainerDependencyFlags(&mut self, set: &Rc<B::ContainerQuerySet>) {
+    fn AddContainerDependencyFlags(&mut self, set: &Rc<ContainerQuerySet>) {
         let mut current = Some(set.clone());
         while let Some(set) = current {
             for query in self.backend.ContainerQueries(&set) {
@@ -1022,7 +1005,7 @@ where
             current = self.backend.ContainerQuerySetParent(&set);
         }
     }
-    fn AffectsAnimations(&self, data: &RuleData<B>) -> bool {
+    fn AffectsAnimations(&self, data: &RuleData) -> bool {
         for id in self.backend.PropertyIDs(&data.Rule().Properties()) {
             if id == CSSPropertyID::kAll {
                 return true;
@@ -1040,11 +1023,11 @@ where
     // variants share this same production matching body.
     fn CollectMatchingRulesForList<const STOP: bool>(
         &mut self,
-        rules: &[RuleData<B>],
-        set: &RuleSet<B>,
+        rules: &[RuleData],
+        set: &RuleSet,
         sheet: u32,
         checker: &C::SelectorChecker,
-        context: &mut ContextWithStyleScopeFrame<B, C>,
+        context: &mut ContextWithStyleScopeFrame<C>,
     ) -> bool {
         if rules.is_empty() {
             return false;
@@ -1145,7 +1128,7 @@ where
     // after every matching call; source-order bucket iteration stays explicit.
     fn CollectMatchingRulesInternal<const STOP: bool>(
         &mut self,
-        request: &MatchRequest<'_, B, C::ContainerNode, C::Element>,
+        request: &MatchRequest<'_, C::ContainerNode, C::Element>,
         parts: Option<&C::PartNames>,
     ) -> bool {
         let checker = self.backend.NewSelectorChecker(
@@ -1428,20 +1411,20 @@ where
     }
     pub fn CollectMatchingRules(
         &mut self,
-        request: &MatchRequest<'_, B, C::ContainerNode, C::Element>,
+        request: &MatchRequest<'_, C::ContainerNode, C::Element>,
         parts: Option<&C::PartNames>,
     ) {
         self.CollectMatchingRulesInternal::<false>(request, parts);
     }
     pub fn CheckIfAnyRuleMatches(
         &mut self,
-        request: &MatchRequest<'_, B, C::ContainerNode, C::Element>,
+        request: &MatchRequest<'_, C::ContainerNode, C::Element>,
     ) -> bool {
         self.CollectMatchingRulesInternal::<true>(request, None)
     }
     fn CollectMatchingShadowHostRulesInternal<const STOP: bool>(
         &mut self,
-        request: &MatchRequest<'_, B, C::ContainerNode, C::Element>,
+        request: &MatchRequest<'_, C::ContainerNode, C::Element>,
     ) -> bool {
         let checker = self.backend.NewSelectorChecker(
             None,
@@ -1485,19 +1468,19 @@ where
     }
     pub fn CollectMatchingShadowHostRules(
         &mut self,
-        request: &MatchRequest<'_, B, C::ContainerNode, C::Element>,
+        request: &MatchRequest<'_, C::ContainerNode, C::Element>,
     ) {
         self.CollectMatchingShadowHostRulesInternal::<false>(request);
     }
     pub fn CheckIfAnyShadowHostRuleMatches(
         &mut self,
-        request: &MatchRequest<'_, B, C::ContainerNode, C::Element>,
+        request: &MatchRequest<'_, C::ContainerNode, C::Element>,
     ) -> bool {
         self.CollectMatchingShadowHostRulesInternal::<true>(request)
     }
     pub fn CollectMatchingSlottedRules(
         &mut self,
-        request: &MatchRequest<'_, B, C::ContainerNode, C::Element>,
+        request: &MatchRequest<'_, C::ContainerNode, C::Element>,
     ) {
         let checker = self.backend.NewSelectorChecker(
             None,
@@ -1527,7 +1510,7 @@ where
     }
     pub fn CollectMatchingPartPseudoRules(
         &mut self,
-        request: &MatchRequest<'_, B, C::ContainerNode, C::Element>,
+        request: &MatchRequest<'_, C::ContainerNode, C::Element>,
         parts: Option<&C::PartNames>,
     ) {
         let checker = self.backend.NewSelectorChecker(
@@ -1559,9 +1542,9 @@ where
     // cpp: element_rule_collector.cc:1367-1460.
     fn DidMatchRule(
         &mut self,
-        data: &RuleData<B>,
+        data: &RuleData,
         layer: u16,
-        queries: Option<&Rc<B::ContainerQuerySet>>,
+        queries: Option<&Rc<ContainerQuerySet>>,
         proximity: u32,
         result: &C::CheckerMatchResult,
         sheet: u32,
@@ -1639,7 +1622,7 @@ where
                 .sort_unstable_by_key(|r| (r.SortKey(), r.GetPosition()));
         }
     }
-    fn AppendCSSOMWrapperForRule(&mut self, rule: &MatchedRule<B>, position: usize) {
+    fn AppendCSSOMWrapperForRule(&mut self, rule: &MatchedRule, position: usize) {
         if rule.LinkMatchType() & LinkMatchTypeFromInsideLink(self.inside_link_) == 0 {
             return;
         }
@@ -1706,8 +1689,7 @@ where
             let bindings = rule
                 .Rule()
                 .GetMixinParameterBindings()
-                .cloned()
-                .map(|b| b as Rc<dyn MatchMixinBindings>);
+                .cloned();
             self.result_
                 .AddMatchedProperties(rule.Rule().Properties(), bindings, data);
         }
@@ -1732,7 +1714,7 @@ where
     pub fn ScopedRuleTreeScope<'s>(
         &'s mut self,
         scope: Rc<C::TreeScope>,
-    ) -> ScopedRuleTreeScope<'s, 'a, B, C> {
+    ) -> ScopedRuleTreeScope<'s, 'a, C> {
         let previous = self.current_rule_tree_scope_.replace(scope);
         ScopedRuleTreeScope {
             collector: self,
@@ -1742,27 +1724,27 @@ where
 }
 // cpp: element_rule_collector.h:252-265. RAII overrides only the rule's origin
 // scope, preserving the MatchResult's cascading/tree-scoped reference scope.
-pub struct ScopedRuleTreeScope<'s, 'a, B: RuleSetBackend, C: ElementRuleCollectorRuntime<B> = B> {
-    collector: &'s mut ElementRuleCollector<'a, B, C>,
+pub struct ScopedRuleTreeScope<'s, 'a, C: ElementRuleCollectorRuntime> {
+    collector: &'s mut ElementRuleCollector<'a, C>,
     previous: Option<Rc<C::TreeScope>>,
 }
-impl<'s, 'a, B: RuleSetBackend, C: ElementRuleCollectorRuntime<B>> Deref
-    for ScopedRuleTreeScope<'s, 'a, B, C>
+impl<'s, 'a, C: ElementRuleCollectorRuntime> Deref
+    for ScopedRuleTreeScope<'s, 'a, C>
 {
-    type Target = ElementRuleCollector<'a, B, C>;
+    type Target = ElementRuleCollector<'a, C>;
     fn deref(&self) -> &Self::Target {
         self.collector
     }
 }
-impl<'s, 'a, B: RuleSetBackend, C: ElementRuleCollectorRuntime<B>> DerefMut
-    for ScopedRuleTreeScope<'s, 'a, B, C>
+impl<'s, 'a, C: ElementRuleCollectorRuntime> DerefMut
+    for ScopedRuleTreeScope<'s, 'a, C>
 {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.collector
     }
 }
-impl<B: RuleSetBackend, C: ElementRuleCollectorRuntime<B>> Drop
-    for ScopedRuleTreeScope<'_, '_, B, C>
+impl<C: ElementRuleCollectorRuntime> Drop
+    for ScopedRuleTreeScope<'_, '_, C>
 {
     fn drop(&mut self) {
         self.collector.current_rule_tree_scope_ = self.previous.take();

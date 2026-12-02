@@ -2449,7 +2449,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     type Syntax = CSSSyntaxDefinition;
     type ParserPlatform = production_style_sheet::Backend;
     type StyleRuleFunction = production_style_sheet::ProductionFunctionHandle;
-    type Rule = crate::style_rule::StyleRuleBase<production_style_sheet::Backend>;
+    type Rule = crate::style_rule::StyleRuleBase;
     type RuleGroup = Vec<Rc<Self::Rule>>;
     type ContainerQuerySet = ContainerSet;
     type ResolverCycleNode = CSSPropertyName;
@@ -3000,35 +3000,19 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     }
     fn MixinParent(
         &self,
-        bindings: &dyn MixinParameterBindings,
-    ) -> Option<Rc<dyn MixinParameterBindings>> {
-        let Some(bindings) = bindings
-            .AsAny()
-            .downcast_ref::<production_style_sheet::ProductionMixinParameterBindings>(
-        ) else {
-            self.unsupported("mixin-owner");
-            return None;
-        };
-        bindings
-            .Parent()
-            .map(|parent| parent as Rc<dyn MixinParameterBindings>)
+        bindings: &MixinParameterBindings,
+    ) -> Option<Rc<MixinParameterBindings>> {
+        bindings.Parent()
     }
     fn MixinParameters(
         &self,
-        bindings: &dyn MixinParameterBindings,
+        bindings: &MixinParameterBindings,
     ) -> Vec<(
         AtomicString,
         Option<Variable<Self>>,
         Option<Variable<Self>>,
         Rc<Self::Syntax>,
     )> {
-        let Some(bindings) = bindings
-            .AsAny()
-            .downcast_ref::<production_style_sheet::ProductionMixinParameterBindings>(
-        ) else {
-            self.unsupported("mixin-owner");
-            return Vec::new();
-        };
         bindings
             .Bindings()
             .iter()
@@ -3042,14 +3026,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
             })
             .collect()
     }
-    fn MixinBaseLocals(&self, bindings: &dyn MixinParameterBindings) -> VariableMap<Self> {
-        let Some(bindings) = bindings
-            .AsAny()
-            .downcast_ref::<production_style_sheet::ProductionMixinParameterBindings>(
-        ) else {
-            self.unsupported("mixin-owner");
-            return HashMap::new();
-        };
+    fn MixinBaseLocals(&self, bindings: &MixinParameterBindings) -> VariableMap<Self> {
         bindings
             .BaseLocals()
             .iter()
@@ -3063,18 +3040,11 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     }
     fn MixinConditionalLocals(
         &self,
-        bindings: &dyn MixinParameterBindings,
+        bindings: &MixinParameterBindings,
     ) -> Vec<(
         AtomicString,
         Vec<(Rc<Self::ContainerQuerySet>, Variable<Self>)>,
     )> {
-        let Some(bindings) = bindings
-            .AsAny()
-            .downcast_ref::<production_style_sheet::ProductionMixinParameterBindings>(
-        ) else {
-            self.unsupported("mixin-owner");
-            return Vec::new();
-        };
         bindings
             .ConditionalLocals()
             .iter()
@@ -4404,19 +4374,6 @@ mod tests {
         }
     }
 
-    struct MissingMixinOwner;
-    impl MixinParameterBindings for MissingMixinOwner {
-        fn AsAny(&self) -> &dyn std::any::Any {
-            self
-        }
-        fn Equals(&self, other: &dyn MixinParameterBindings) -> bool {
-            other.AsAny().is::<Self>()
-        }
-        fn GetHash(&self) -> u32 {
-            0x6d69_7869
-        }
-    }
-
     fn media() -> MediaValuesCachedData {
         MediaValuesCachedData {
             media_type: String::from("screen"),
@@ -4670,38 +4627,6 @@ mod tests {
             .expect("transitioned custom property is retained");
         assert_eq!(transitioned.Serialize().Utf8(), "59px");
         assert!(transitioned.is_animation_tainted);
-    }
-
-    #[test]
-    fn missing_mixin_owner_returns_whole_cascade_typed_fallback() {
-        let _heap = foundation::LayoutHeapScope::new();
-        let media = media();
-        let initial = super::super::production_style_resolver::InitialStyleForDocument(
-            &media,
-            production_style_builder::ColorSchemeSettings::default(),
-        );
-        let sheet = production_style_sheet::ParseStyleSheet(
-            &String::from("div { width:var(--mixin-width, 10px) }"),
-            CSSParserMode::kHTMLStandardMode,
-        );
-        assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
-        let declarations = sheet
-            .RetainedDeclarationsForProjectedRule(0)
-            .expect("rule retains typed declaration owner");
-        let mut result = MatchResult::default();
-        result.BeginAddingAuthorRulesForTreeScope(Rc::new(ProductionScope));
-        let mut data = MatchedPropertiesData::default();
-        data.origin = CascadeOrigin::kAuthor;
-        result.AddMatchedProperties(declarations, Some(Rc::new(MissingMixinOwner)), data);
-
-        let applied = ApplyMatchResult(inputs(media, initial, result));
-        assert!(matches!(
-            applied,
-            Err(ref fallbacks)
-                if fallbacks.contains(&ProductionCascadeFallback::UnsupportedFeature(
-                    "mixin-owner"
-                ))
-        ));
     }
 
     #[test]
@@ -4986,7 +4911,7 @@ mod tests {
         data.origin = CascadeOrigin::kAuthor;
         result.AddMatchedProperties(
             expanded.0,
-            Some(expanded.1 as Rc<dyn MixinParameterBindings>),
+            Some(expanded.1),
             data,
         );
         let base = super::super::production_style_resolver::InitialStyleForDocument(
@@ -5024,7 +4949,7 @@ mod tests {
             None,
         );
 
-        let supports = crate::style_rule::StyleRuleBase::<ProductionSheetBackend>::Supports(
+        let supports = crate::style_rule::StyleRuleBase::Supports(
             crate::style_rule::StyleRuleSupports::new(String::from("display:block"), true, vec![]),
         );
         assert_eq!(
@@ -5038,7 +4963,7 @@ mod tests {
             crate::parser::media_query_parser::MediaQueryFeatureFlags::default(),
         )
         .ParseMediaQuerySet(StringView::from(&media_text));
-        let media_rule = crate::style_rule::StyleRuleBase::<ProductionSheetBackend>::Media(
+        let media_rule = crate::style_rule::StyleRuleBase::Media(
             crate::style_rule::StyleRuleMedia::new(Some(Rc::new(media_queries)), vec![]),
         );
         assert_eq!(
@@ -5056,7 +4981,7 @@ mod tests {
         )
         .ParseContainerQuerySetString(&container_text)
         .expect("production container parser retains the typed query set");
-        let container_rule = crate::style_rule::StyleRuleBase::<ProductionSheetBackend>::Container(
+        let container_rule = crate::style_rule::StyleRuleBase::Container(
             crate::style_rule::StyleRuleContainer::new(Rc::clone(&container_queries), vec![]),
         );
         assert_eq!(

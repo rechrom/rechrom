@@ -246,14 +246,14 @@ pub struct DocumentStyleEngine {
         (usize, bool),
         (
             std::rc::Weak<crate::production_style_sheet::ProductionStyleSheet>,
-            Rc<crate::rule_set::RuleSet<crate::production_style_sheet::Backend>>,
+            Rc<crate::rule_set::RuleSet>,
         ),
     >,
     typed_sheet_source_parses: usize,
     translated_rule_sets:
-        HashMap<(u64, u64), Rc<crate::rule_set::RuleSet<crate::production_style_sheet::Backend>>>,
+        HashMap<(u64, u64), Rc<crate::rule_set::RuleSet>>,
     translated_forced_media_rule_sets:
-        HashMap<(u64, u64), Rc<crate::rule_set::RuleSet<crate::production_style_sheet::Backend>>>,
+        HashMap<(u64, u64), Rc<crate::rule_set::RuleSet>>,
     matched_properties_cache:
         crate::resolver::production_style_resolver::ProductionMatchedPropertiesCache,
     declarations: Rc<crate::resolver::production_style_resolver::ProductionDeclarationCache>,

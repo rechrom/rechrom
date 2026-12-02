@@ -3,7 +3,7 @@
 //! projection and consults the native media dependency checks before reuse.
 use crate::{
     media_queries::media_values_cached::MediaValuesCachedData,
-    production_style_sheet::{Backend, ProductionMediaQueryEvaluator, ProductionStyleSheet},
+    production_style_sheet::{ProductionMediaQueryEvaluator, ProductionStyleSheet},
     resolver::production_style_resolver::ProductionResolverRuleSetInput,
     rule_set::RuleSet,
 };
@@ -14,7 +14,7 @@ use std::{
 };
 struct Entry {
     parsed: Weak<ProductionStyleSheet>,
-    rules: Rc<RuleSet<Backend>>,
+    rules: Rc<RuleSet>,
 }
 #[derive(Default)]
 pub(crate) struct VTTStyleSheetRules {
@@ -33,7 +33,7 @@ impl VTTStyleSheetRules {
         &self,
         sheet: &cssom::CSSStyleSheet,
         media: &MediaValuesCachedData,
-    ) -> Rc<RuleSet<Backend>> {
+    ) -> Rc<RuleSet> {
         let key = (sheet.Identity(), sheet.Revision());
         let evaluator = ProductionMediaQueryEvaluator::FromCachedData(media);
         if let Some(existing) = self.entries.borrow().get(&key) {
@@ -60,7 +60,7 @@ impl VTTStyleSheetRules {
         );
         rules
     }
-    pub fn InputForRules(&self, rules: &Rc<RuleSet<Backend>>) -> ProductionResolverRuleSetInput {
+    pub fn InputForRules(&self, rules: &Rc<RuleSet>) -> ProductionResolverRuleSetInput {
         let entries = self.entries.borrow();
         let (&(sheet_identity, sheet_revision), _) = entries
             .iter()

@@ -188,14 +188,14 @@ pub struct MatchedPropertiesHash {
 #[derive(Clone)]
 pub struct MatchedProperties {
     pub properties: Rc<dyn MatchedPropertySet>,
-    pub mixin_parameter_bindings: Option<Rc<dyn MixinParameterBindings>>,
+    pub mixin_parameter_bindings: Option<Rc<MixinParameterBindings>>,
     pub data_: MatchedPropertiesData,
 }
 
 impl MatchedProperties {
     pub fn new(
         properties: Rc<dyn MatchedPropertySet>,
-        mixin_parameter_bindings: Option<Rc<dyn MixinParameterBindings>>,
+        mixin_parameter_bindings: Option<Rc<MixinParameterBindings>>,
         data: MatchedPropertiesData,
     ) -> Self {
         Self {
@@ -278,7 +278,7 @@ impl MatchResult {
     pub fn AddMatchedProperties(
         &mut self,
         properties: Rc<dyn MatchedPropertySet>,
-        mixin_parameter_bindings: Option<Rc<dyn MixinParameterBindings>>,
+        mixin_parameter_bindings: Option<Rc<MixinParameterBindings>>,
         mut data: MatchedPropertiesData,
     ) {
         let mixin_hash = mixin_parameter_bindings
@@ -315,7 +315,7 @@ impl MatchResult {
     pub fn PrependMatchedProperties(
         &mut self,
         properties: Rc<dyn MatchedPropertySet>,
-        mixin_parameter_bindings: Option<Rc<dyn MixinParameterBindings>>,
+        mixin_parameter_bindings: Option<Rc<MixinParameterBindings>>,
         mut data: MatchedPropertiesData,
     ) {
         let mixin_hash = mixin_parameter_bindings
@@ -509,21 +509,6 @@ mod tests {
             self.modified
         }
     }
-    struct Bindings(u32);
-    impl MixinParameterBindings for Bindings {
-        fn AsAny(&self) -> &dyn std::any::Any {
-            self
-        }
-        fn Equals(&self, other: &dyn MixinParameterBindings) -> bool {
-            other
-                .AsAny()
-                .downcast_ref::<Self>()
-                .is_some_and(|other| self.0 == other.0)
-        }
-        fn GetHash(&self) -> u32 {
-            self.0
-        }
-    }
     struct Scope;
     impl TreeScope for Scope {}
 
@@ -571,14 +556,20 @@ mod tests {
             hash: 0x55,
             modified: false,
         });
-        let bindings: Rc<dyn MixinParameterBindings> = Rc::new(Bindings(0x0f));
+        let bindings = Rc::new(MixinParameterBindings::new(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            None,
+        ));
+        let expected_hash = 0x55 ^ bindings.GetHash();
         let mut data = MatchedPropertiesData::default();
         data.origin = CascadeOrigin::kAuthor;
         result.AddMatchedProperties(properties, Some(bindings), data);
 
         assert!(result.HasMatchedProperties());
         assert_eq!(result.GetMatchedProperties()[0].data_.tree_order, 0);
-        assert_eq!(result.GetMatchedPropertiesHash()[0].hash, 0x5a);
+        assert_eq!(result.GetMatchedPropertiesHash()[0].hash, expected_hash);
         assert!(result.IsCacheable());
         assert!(result.HasFlag(MatchFlag::kAffectedByHover));
         assert!(result.CurrentTreeScope().is_some());

@@ -265,21 +265,21 @@ pub trait StyleCascadeBackend: StyleResolverStateBackend {
     fn LeaveAnchorScope(&self, scope: Self::AnchorScope);
     fn MixinParent(
         &self,
-        bindings: &dyn MixinParameterBindings,
-    ) -> Option<Rc<dyn MixinParameterBindings>>;
+        bindings: &MixinParameterBindings,
+    ) -> Option<Rc<MixinParameterBindings>>;
     fn MixinParameters(
         &self,
-        bindings: &dyn MixinParameterBindings,
+        bindings: &MixinParameterBindings,
     ) -> Vec<(
         AtomicString,
         Option<Variable<Self>>,
         Option<Variable<Self>>,
         Rc<Self::Syntax>,
     )>;
-    fn MixinBaseLocals(&self, bindings: &dyn MixinParameterBindings) -> VariableMap<Self>;
+    fn MixinBaseLocals(&self, bindings: &MixinParameterBindings) -> VariableMap<Self>;
     fn MixinConditionalLocals(
         &self,
-        bindings: &dyn MixinParameterBindings,
+        bindings: &MixinParameterBindings,
     ) -> Vec<(
         AtomicString,
         Vec<(Rc<Self::ContainerQuerySet>, Variable<Self>)>,
@@ -932,7 +932,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         name: &CSSPropertyName,
         value: Rc<ResolverValue<B>>,
         tree_scope: Option<Rc<dyn TreeScope>>,
-        mixin: Option<Rc<dyn MixinParameterBindings>>,
+        mixin: Option<Rc<MixinParameterBindings>>,
         origin: CascadeOrigin,
         resolver: &mut B::CascadeResolver,
     ) -> Option<Rc<ResolverValue<B>>> {
@@ -985,7 +985,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         name: &CSSPropertyName,
         value: Rc<ResolverValue<B>>,
         scope: Option<Rc<dyn TreeScope>>,
-        mixin: Option<Rc<dyn MixinParameterBindings>>,
+        mixin: Option<Rc<MixinParameterBindings>>,
     ) -> Option<Rc<ResolverValue<B>>> {
         let mut cascade = Self::new(state, backend);
         let mut resolver = backend.NewCascadeResolver(CascadeFilter::new());
@@ -1576,7 +1576,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     fn GetMixinParameterBindings(
         &self,
         priority: CascadePriority,
-    ) -> Option<Rc<dyn MixinParameterBindings>> {
+    ) -> Option<Rc<MixinParameterBindings>> {
         if priority.GetOrigin() == CascadeOrigin::kAuthor {
             self.match_result_.GetMatchedProperties()[priority.GetRuleIndex()]
                 .mixin_parameter_bindings
@@ -1679,7 +1679,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         name: &CSSPropertyName,
         value: Rc<ResolverValue<B>>,
         scope: Option<Rc<dyn TreeScope>>,
-        mixin: Option<Rc<dyn MixinParameterBindings>>,
+        mixin: Option<Rc<MixinParameterBindings>>,
         priority: CascadePriority,
         origin: &mut CascadeOrigin,
         resolver: &mut B::CascadeResolver,
@@ -1809,7 +1809,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         name: &CSSPropertyName,
         value: Rc<ResolverValue<B>>,
         scope: Option<Rc<dyn TreeScope>>,
-        mut mixin: Option<Rc<dyn MixinParameterBindings>>,
+        mut mixin: Option<Rc<MixinParameterBindings>>,
         resolver: &mut B::CascadeResolver,
     ) -> Option<Rc<ResolverValue<B>>> {
         if mixin.is_some() {
@@ -1841,7 +1841,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         name: &CSSPropertyName,
         value: Rc<ResolverValue<B>>,
         scope: Option<Rc<dyn TreeScope>>,
-        chain: &[Rc<dyn MixinParameterBindings>],
+        chain: &[Rc<MixinParameterBindings>],
         index: usize,
         frame: Option<Frame<B>>,
         resolver: &mut B::CascadeResolver,
@@ -2838,7 +2838,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         backend: &'a B,
         value: Rc<ResolverValue<B>>,
         scope: Option<Rc<dyn TreeScope>>,
-        _mixin: Option<Rc<dyn MixinParameterBindings>>,
+        _mixin: Option<Rc<MixinParameterBindings>>,
     ) -> Option<Rc<ResolverValue<B>>> {
         let mut cascade = Self::new(state, backend);
         let mut resolver = backend.NewCascadeResolver(CascadeFilter::new());

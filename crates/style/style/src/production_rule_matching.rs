@@ -21,7 +21,6 @@ use crate::production_element_rule_collector::{
     ProductionStyleRecalcContext, ProductionTreeScope,
 };
 use crate::production_rule_context::ProductionPseudoRequest;
-use crate::production_style_sheet::Backend;
 use crate::production_container_runtime::ProductionContainerRuntime;
 use style_match::{
     cascade_origin::CascadeOrigin,
@@ -48,7 +47,7 @@ pub(crate) struct ProductionTransferredRule {
 
 pub(crate) struct ProductionRuleSetInput {
     pub sheet_index: usize,
-    pub rule_set: Rc<RuleSet<Backend>>,
+    pub rule_set: Rc<RuleSet>,
     /// Parent element of the CSSStyleSheet owner (or adopted-sheet shadow
     /// host), matching ScopedStyleResolver::ImplicitScopeTrigger.
     pub implicit_scope_trigger: Option<usize>,
@@ -183,7 +182,7 @@ impl ProductionSelectorBucket {
 /// UA implementation elements use the collector's cross-tree bucket. Author
 /// scope, :host, ::part and ::slotted retain the owner's separate path.
 pub(crate) fn InvalidateProductionRuleSets(
-    rule_sets: &[Rc<RuleSet<Backend>>],
+    rule_sets: &[Rc<RuleSet>],
     document: &Document,
     selectors: &mut SelectorDocumentState,
     elements: &[usize],
@@ -327,7 +326,7 @@ pub(crate) fn InvalidateProductionRuleSets(
         let recalc = ProductionStyleRecalcContext::ForElement(document, index, None);
         let filter = runtime.SelectorFilterForElement(index);
         let mut result = MatchResult::default();
-        let mut collector = ElementRuleCollector::<Backend, _>::new(
+        let mut collector = ElementRuleCollector::<_>::new(
             &runtime,
             &context,
             &recalc,
@@ -453,7 +452,7 @@ pub(crate) fn ProductionUnsupportedParsedFeature(
 /// StyleScopeData::TriggersScope. Multiple CSSStyleSheet clients may share one
 /// RuleSet, so every trigger remains in the value vector.
 pub(crate) fn ProductionImplicitScopeRoots<'a>(
-    inputs: impl IntoIterator<Item = (&'a RuleSet<Backend>, Option<usize>)>,
+    inputs: impl IntoIterator<Item = (&'a RuleSet, Option<usize>)>,
 ) -> HashMap<usize, Vec<usize>> {
     let mut implicit_scope_roots = HashMap::<usize, Vec<usize>>::new();
     for (rule_set, trigger) in inputs {
@@ -658,7 +657,7 @@ pub(crate) fn CollectProductionRuleMatchesIntoWithPurpose<'d>(
     );
     let first_result = cascade_result.GetMatchedProperties().len();
     let selector_filter = runtime.SelectorFilterForElement(context.element);
-    let mut collector = ElementRuleCollector::<Backend, _>::new(
+    let mut collector = ElementRuleCollector::<_>::new(
         &runtime,
         &context,
         &recalc,
@@ -808,7 +807,7 @@ pub(crate) fn CollectProductionShadowRuleMatchesIntoWithPurpose(
     );
     let first_result = cascade_result.GetMatchedProperties().len();
     let selector_filter = runtime.SelectorFilterForElement(context.element);
-    let mut collector = ElementRuleCollector::<Backend, _>::new(
+    let mut collector = ElementRuleCollector::<_>::new(
         &runtime,
         &context,
         &recalc,
