@@ -116,6 +116,8 @@ pub(super) struct LocalFrameRuntime {
     pub(super) navigation_state: std::cell::OnceCell<Rc<document_loader::DocumentLoaderNavigationState>>,
     pub resources: Rc<DocumentResourceFetcher>,
     pub style: RefCell<style::StyleEngine>,
+    /// The environment this frame last pushed into `style`.
+    pub(super) style_environment: RefCell<crate::style_services::StyleEnvironmentSent>,
     pub layout: RefCell<layout::LayoutEngine>,
     pub constraints: Rc<RefCell<ConstraintSpace>>,
     pub view: Rc<LocalFrameView>,
@@ -1200,6 +1202,7 @@ impl LocalFrame {
             navigation_state,
             resources,
             style: RefCell::new(style),
+            style_environment: Default::default(),
             layout: RefCell::new(layout::LayoutEngine::new(
                 &crate::CreateLayoutRegistry(),
             )),

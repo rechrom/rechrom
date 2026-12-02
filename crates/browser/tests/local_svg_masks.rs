@@ -354,15 +354,6 @@ fn real_icon_mask_resource_preserves_interior_ink() {
     });
 }
 
-fn host_styles() -> Vec<cssom::CSSStyleSheet> {
-    vec![
-        style::ParseUserAgentCSS(include_str!("../resources/user_agent/html.css")),
-        style::ParseUserAgentCSSWithRole(
-            include_str!("../resources/user_agent/svg.css"),
-            cssom::CSSUserAgentStyleSheetRole::kSVG,
-        ),
-    ]
-}
 fn find_fragment(
     node: &layout::paint::FragmentPaintData,
     wanted: u64,
@@ -448,7 +439,7 @@ fn inherited_mask_reference_keeps_originating_scope_across_shadow_root() {
         let shadow_scope = document.SVGResourceScope(own);
         let mut style_engine = style::StyleEngine::new(&owner);
         style_engine
-            .Update(&mut owner, &Default::default(), &host_styles())
+            .Update(&mut owner)
             .unwrap();
         owner.UpdateSVGResources();
         let registry = browser::CreateLayoutRegistry();

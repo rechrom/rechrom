@@ -80,18 +80,6 @@ fn page_fixture(markup: &str, image: Option<&str>) -> Page {
     page
 }
 
-// Engine-level fixtures must supply the same HTML/SVG UA owners as Page;
-// otherwise the production SVG cascade correctly declines the missing RuleSet.
-fn host_styles() -> Vec<cssom::CSSStyleSheet> {
-    vec![
-        style::ParseUserAgentCSS(include_str!("../resources/user_agent/html.css")),
-        style::ParseUserAgentCSSWithRole(
-            include_str!("../resources/user_agent/svg.css"),
-            cssom::CSSUserAgentStyleSheetRole::kSVG,
-        ),
-    ]
-}
-
 fn fixture(svg: &str) -> Page {
     page_fixture(svg, None)
 }
@@ -421,7 +409,7 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
         let geometry = index(&owner, "geometry");
         let target_id = owner.GetDocument().Node(target).Id();
         style_engine
-            .Update(&mut owner, &Default::default(), &host_styles())
+            .Update(&mut owner)
             .unwrap();
         assert!(owner.UpdateSVGResources());
         engine.ApplyMutation(LayoutMutation::Constraints(&constraints));
@@ -442,7 +430,7 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
             .unwrap();
         owner.SetAnimationStyle(target_id, 8, style::ParseCSSDeclarationList("opacity:0.5"));
         style_engine
-            .Update(&mut owner, &Default::default(), &host_styles())
+            .Update(&mut owner)
             .unwrap();
         assert!(!owner.UpdateSVGResources());
         assert_eq!(
@@ -492,7 +480,7 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
         );
         assert!(!owner.EmitPaintStyle(target_id, |_| panic!("stale catalog must not emit")));
         style_engine
-            .Update(&mut owner, &Default::default(), &host_styles())
+            .Update(&mut owner)
             .unwrap();
         assert!(owner.UpdateSVGResources());
         applied = true;
@@ -598,7 +586,7 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
         let shadow_scope = document.SVGResourceScope(own);
         let mut style_engine = style::StyleEngine::new(&owner);
         style_engine
-            .Update(&mut owner, &Default::default(), &host_styles())
+            .Update(&mut owner)
             .unwrap();
         owner.UpdateSVGResources();
         let registry = browser::CreateLayoutRegistry();
@@ -772,7 +760,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
         .into();
         let mut styles = style::StyleEngine::new(&owner);
         styles
-            .Update(&mut owner, &Default::default(), &host_styles())
+            .Update(&mut owner)
             .unwrap();
         owner.UpdateSVGResources();
         engine.ApplyMutation(LayoutMutation::Constraints(&constraints));
@@ -835,7 +823,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
             owner.GetDocument().SVGResources().unwrap()
         ));
         styles
-            .Update(&mut owner, &Default::default(), &host_styles())
+            .Update(&mut owner)
             .unwrap();
         assert!(!owner.UpdateSVGResources());
         assert!(std::sync::Arc::ptr_eq(
@@ -867,7 +855,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
             },
         );
         styles
-            .Update(&mut owner, &Default::default(), &host_styles())
+            .Update(&mut owner)
             .unwrap();
         owner.UpdateSVGResources();
         assert!(owner.EmitPaintInputs(label_id, &Default::default(), |m| engine.ApplyMutation(m)));
@@ -945,7 +933,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
         );
         assert!(owner.GetDocument().SVGResources().is_some());
         styles
-            .Update(&mut owner, &Default::default(), &host_styles())
+            .Update(&mut owner)
             .unwrap();
         assert!(owner.GetDocument().SVGResources().is_none());
         assert!(owner.UpdateSVGResources());
@@ -1002,17 +990,17 @@ mod active_filter_inventory {
     fn graphs(owner: &mut dom::DOM) -> std::sync::Arc<Vec<SvgFilterGraph>> {
         use layout::{LayoutEngine, mutation::LayoutMutation};
         let mut style = style::StyleEngine::new(owner);
-        style
-            .Update(
-                owner,
-                &style::media_queries::media_values_cached::MediaValuesCachedData {
+        let _ = style.Apply(
+            owner,
+            style::mutation::StyleMutation::MediaChanged(
+                style::media_queries::media_values_cached::MediaValuesCachedData {
                     viewport_width: 320.,
                     viewport_height: 240.,
                     ..Default::default()
                 },
-                &host_styles(),
-            )
-            .unwrap();
+            ),
+        );
+        style.Update(owner).unwrap();
         owner.UpdateSVGResources();
         let registry = browser::CreateLayoutRegistry();
         let mut layout = LayoutEngine::new(&registry);

@@ -241,6 +241,7 @@ impl PagePointerGeometry for PagePointerGeometryProvider {
         let affected = state
             .style_engine
             .borrow()
+            .Query()
             .ChildrenOrSiblingsAffectedByActiveOrHover(state.document.borrow().GetDocument(), node);
         affected
     }

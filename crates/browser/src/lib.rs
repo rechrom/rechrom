@@ -40,7 +40,6 @@ mod table_layout_tests;
 mod test_thread;
 mod text_transform;
 pub use persistent_layout::LayoutPersistentDocument;
-mod user_agent_styles;
 
 // Shared Layout registry; missing source package slots retain source
 // capability errors, and are not replaced with generic boxes.
@@ -156,7 +155,7 @@ pub fn CreateSVGImageDecoderWithConstraints(
     registry: &LayoutRegistry,
     constraints: &ConstraintSpace,
 ) -> document_image::SVGImageDecoder {
-    let user_agent = user_agent_styles::UserAgentStyleSheets::new();
+    let user_agent = style::user_agent_style_sheets::UserAgentStyleSheets::new();
     document_image::SVGImageDecoder::new_with_constraints(
         registry,
         constraints,

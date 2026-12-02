@@ -855,7 +855,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
                 .InteractionEventClock(),
         ),
         cssom_document: Some((
-            runtime.style.borrow().CSSOMSource(),
+            runtime.style.borrow().Query().CSSOMSource(),
             runtime.resources.ReferrerPolicyReadHandle(),
         )),
         update_style: Some(Box::new(move |node: dom::Node| {
@@ -878,25 +878,21 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
                     return;
                 }
             }
+            // Document::UpdateStyleAndLayoutTreeForElement (document.cc).
             let mut document = style_runtime.document.borrow_mut();
-            let _ =
-                crate::style_services::ResolveLayoutStylesWithEngineAndForcedColorsUsingFontMetrics(
-                    &mut style_runtime.style.borrow_mut(),
-                    &mut document,
-                    &style_runtime.constraints.borrow(),
-                    page.preferred_color_scheme.get(),
-                    page.forced_colors.get(),
-                    page.style_font_metrics.clone(),
-                );
-            if let Some(node) = node.Index(document.GetDocument()) {
-                crate::style_services::EnsureComputedStyleForNode(
-                    &mut style_runtime.style.borrow_mut(),
-                    &mut document,
-                    &style_runtime.constraints.borrow(),
-                    page.preferred_color_scheme.get(),
-                    page.forced_colors.get(),
-                    node,
-                );
+            let _ = style_runtime.UpdateStyle(
+                &page,
+                &mut document,
+                &style_runtime.constraints.borrow(),
+            );
+            if let Some(element) = node.AsElement(document.GetDocument()) {
+                let mut heap_scope = foundation::LayoutHeapScope::new();
+                style_runtime
+                    .style
+                    .borrow_mut()
+                    .UpdateForElement(&mut document, element)
+                    .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
+                heap_scope.DeferCollection();
             }
         })),
         invalidate_style: Some(Box::new(move || {

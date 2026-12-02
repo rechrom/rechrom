@@ -21,9 +21,11 @@ fn update_with_environment(
     environment: &media_queries::media_values_cached::MediaValuesCachedData,
 ) {
     let mut engine = StyleEngine::new(owner);
-    engine
-        .Update(owner, environment, &[])
-        .expect("style update");
+    let _ = engine.Apply(
+        owner,
+        style::mutation::StyleMutation::MediaChanged(environment.clone()),
+    );
+    engine.Update(owner).expect("style update");
 }
 fn assert_full_recalc_equal(owner: &mut DOM) {
     let before: Vec<_> = (0..owner.GetDocument().NodeCount())
