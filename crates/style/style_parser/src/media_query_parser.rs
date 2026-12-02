@@ -6,88 +6,141 @@
 // parser/media_query_parser.cc: 661 / 418 / 408 / 10 / 0 (complete).
 // Mapped: 25-28,30-164,176-228,229-259,263-339,341-395,
 // 397-438,441-445,447-659. The container-only style-range ranges are
-// implemented by ProductionContainerBackend::ConsumeStyleFeatureRange and
-// its typed unparsed-value owner in production_container_parser.rs.
-// Omitted: 165-174 (GC allocation of fake context becomes required backend).
-// This file completes the concrete media FeatureSet path; it does not claim
-// completion of Chromium's shared container-query parsing dependencies.
-// MediaQueryExpValue::Consume .cc:491-605 is a required dependency, counted
-// pending in media_query_exp.rs rather than counted as translated here.
+// implemented by the container feature sets of ContainerQueryParser in the
+// style facade (parser/container_query_parser.rs).
+// Omitted: 165-174 (GC allocation of the fake parser context).
 // Source ledger (third_party/blink/renderer/core/css/):
 // - parser/media_query_parser.cc:30-228,263-339,397-438,447-659: media-query path.
 // - media_query_exp.cc:479-488: plain-feature value wrapping.
 // - parser/css_variable_parser.cc:39-43: variable-name test.
-// Required backend: CSSValue parsing, runtime feature queries, range UseCounter.
-// Container style ranges: .cc:229-259,341-395,441-445.
-// GC/context allocation .cc:165-174 becomes backend ownership. No parser fallback.
+// MediaQueryExpValue::Consume (media_query_exp.cc:491-605) is reached through
+// the FeatureSet, which names the CSSValue class its consumer produces.
 #![allow(non_snake_case, non_camel_case_types)]
 use super::conditional_parser::{ConditionalParser, ConsumeIfDelimiter, ConsumeIfIdent, ParseMode};
 use super::css_parser_token::{CSSParserToken, CSSParserTokenType::*};
 use super::css_parser_token_stream::{Boundary, CSSParserTokenStream, TokenStreamTokenizer};
 use super::css_tokenizer::CSSTokenizer;
 use crate::conditional_exp_node::ConditionalExpNode;
+use crate::css_numeric_literal_value::CSSNumericLiteralValue;
 use crate::media_query::{MediaQuery, RestrictorType};
 use crate::media_query_exp::{
-    MediaQueryExp, MediaQueryExpBounds, MediaQueryExpComparison, MediaQueryExpValue,
-    MediaQueryOperator,
+    ConsumeMediaQueryExpValue, MediaQueryExp, MediaQueryExpBounds, MediaQueryExpComparison,
+    MediaQueryExpValue, MediaQueryOperator,
 };
-use crate::media_query_set::{MediaQuerySet, MediaQuerySetParser};
+use crate::media_query_set::MediaQuerySet;
 use foundation::{AtomicString, String, StringView};
 use std::rc::Rc;
 
-// Exact RuntimeEnabledFeatures dependency surface. The actual execution context
-// must supply these values; there is deliberately no default implementation.
-pub trait MediaQueryRuntimeFeatures {
-    fn CSSCustomMediaEnabled(&self) -> bool;
-    fn CSSScrolledContainerQueriesEnabled(&self) -> bool;
-    fn PrefersReducedDataEnabled(&self) -> bool;
-    fn ForcedColorsEnabled(&self) -> bool;
-    fn MediaQueryNavigationControlsEnabled(&self) -> bool;
-    fn OriginTrialsSampleAPIEnabled(&self) -> bool;
-    fn ViewportSegmentsEnabled(&self) -> bool;
-    fn DevicePostureEnabled(&self) -> bool;
-    fn InvertedColorsEnabled(&self) -> bool;
-    fn DesktopPWAsAdditionalWindowingControlsEnabled(&self) -> bool;
+/// RuntimeEnabledFeatures read by the media/container query grammar and the
+/// custom-media evaluator (runtime_enabled_features.json5 stable-status
+/// defaults). Callers that run with another feature state pass their value.
+#[derive(Clone, Copy)]
+pub struct MediaQueryFeatureFlags {
+    pub custom_media: bool,
+    pub scrolled_container_queries: bool,
+    pub prefers_reduced_data: bool,
+    pub forced_colors: bool,
+    pub navigation_controls: bool,
+    pub origin_trials_sample_api: bool,
+    pub viewport_segments: bool,
+    pub device_posture: bool,
+    pub inverted_colors: bool,
+    pub additional_windowing_controls: bool,
 }
-pub trait MediaQueryParserBackend: MediaQueryRuntimeFeatures {
-    type Value;
-    type UnparsedValue;
-    // media_query_exp.cc:491-605 is a required real CSS parser dependency.
-    fn ConsumeValue<T: TokenStreamTokenizer>(
-        &mut self,
-        feature: &AtomicString,
-        stream: &mut CSSParserTokenStream<'_, T>,
-        supports_element_dependent: bool,
-    ) -> Option<MediaQueryExpValue<Self::Value>>;
-    fn UseCountRangeSyntax(&mut self);
+impl Default for MediaQueryFeatureFlags {
+    fn default() -> Self {
+        Self {
+            custom_media: false,
+            scrolled_container_queries: false,
+            prefers_reduced_data: false,
+            forced_colors: true,
+            navigation_controls: false,
+            origin_trials_sample_api: false,
+            viewport_segments: true,
+            device_posture: true,
+            inverted_colors: false,
+            additional_windowing_controls: false,
+        }
+    }
+}
+impl MediaQueryFeatureFlags {
+    pub fn CSSCustomMediaEnabled(&self) -> bool {
+        self.custom_media
+    }
+    pub fn CSSScrolledContainerQueriesEnabled(&self) -> bool {
+        self.scrolled_container_queries
+    }
+    pub fn PrefersReducedDataEnabled(&self) -> bool {
+        self.prefers_reduced_data
+    }
+    pub fn ForcedColorsEnabled(&self) -> bool {
+        self.forced_colors
+    }
+    pub fn MediaQueryNavigationControlsEnabled(&self) -> bool {
+        self.navigation_controls
+    }
+    pub fn OriginTrialsSampleAPIEnabled(&self) -> bool {
+        self.origin_trials_sample_api
+    }
+    pub fn ViewportSegmentsEnabled(&self) -> bool {
+        self.viewport_segments
+    }
+    pub fn DevicePostureEnabled(&self) -> bool {
+        self.device_posture
+    }
+    pub fn InvertedColorsEnabled(&self) -> bool {
+        self.inverted_colors
+    }
+    pub fn DesktopPWAsAdditionalWindowingControlsEnabled(&self) -> bool {
+        self.additional_windowing_controls
+    }
 }
 
-/// Chromium FeatureSet boundary shared by media and container consumers.
-/// Implementations preserve each grammar's case and element-dependent rules.
-pub trait MediaQueryFeatureSet<B: MediaQueryParserBackend> {
-    fn IsAllowed(&self, name: &AtomicString, runtime: &B) -> bool;
-    fn IsAllowedWithoutValue(&self, name: &AtomicString, runtime: &B) -> bool;
-    fn IsAllowedWithValue(&self, name: &AtomicString, runtime: &B) -> bool;
+// Kept: Blink MediaQueryParser::FeatureSet (parser/media_query_parser.h) is
+// virtual with 5 subclasses: MediaQueryFeatureSet here and the
+// ContainerQueryParser size/style/state/anchored feature sets. Each set also
+// names the CSSValue class its MediaQueryExpValue::Consume
+// (media_query_exp.cc:491-605) produces: numeric literals for media queries,
+// typed production CSSValues for container queries.
+pub trait FeatureSet {
+    type Value;
+    type UnparsedValue;
+    fn IsAllowed(&self, name: &AtomicString, runtime: &MediaQueryFeatureFlags) -> bool;
+    fn IsAllowedWithoutValue(&self, name: &AtomicString, runtime: &MediaQueryFeatureFlags)
+        -> bool;
+    fn IsAllowedWithValue(&self, name: &AtomicString, runtime: &MediaQueryFeatureFlags) -> bool;
     fn IsRangeTypeFeature(&self, name: &AtomicString) -> bool;
     fn IsCaseSensitive(&self) -> bool;
     fn SupportsElementDependent(&self) -> bool;
     fn SupportsStyleRange(&self) -> bool;
+    // cpp: parser/media_query_parser.cc:229-259,341-395 (style ranges).
     fn ConsumeStyleRange<T: TokenStreamTokenizer>(
         &self,
-        backend: &mut B,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<ConditionalExpNode<B::Value, B::UnparsedValue>>>;
+    ) -> Option<Rc<ConditionalExpNode<Self::Value, Self::UnparsedValue>>>;
+    // cpp: media_query_exp.cc:491-605 (MediaQueryExpValue::Consume).
+    fn ConsumeValue<T: TokenStreamTokenizer>(
+        &self,
+        feature: &AtomicString,
+        stream: &mut CSSParserTokenStream<'_, T>,
+        runtime: &MediaQueryFeatureFlags,
+    ) -> Option<MediaQueryExpValue<Self::Value>>;
+    // cpp: parser/media_query_parser.cc:441-445 (UseCountRangeSyntax).
+    fn UseCountRangeSyntax(&self);
 }
-struct MediaFeatureSet;
-impl<B: MediaQueryParserBackend> MediaQueryFeatureSet<B> for MediaFeatureSet {
-    fn IsAllowed(&self, n: &AtomicString, b: &B) -> bool {
-        IsAllowed(n, b)
+/// cpp: parser/media_query_parser.cc:30-135 (MediaQueryFeatureSet).
+pub struct MediaQueryFeatureSet;
+impl FeatureSet for MediaQueryFeatureSet {
+    type Value = CSSNumericLiteralValue;
+    type UnparsedValue = CSSNumericLiteralValue;
+    fn IsAllowed(&self, n: &AtomicString, r: &MediaQueryFeatureFlags) -> bool {
+        IsAllowed(n, r)
     }
-    fn IsAllowedWithoutValue(&self, n: &AtomicString, b: &B) -> bool {
-        IsAllowedWithoutValue(n, b)
+    fn IsAllowedWithoutValue(&self, n: &AtomicString, r: &MediaQueryFeatureFlags) -> bool {
+        IsAllowedWithoutValue(n, r)
     }
-    fn IsAllowedWithValue(&self, n: &AtomicString, b: &B) -> bool {
-        IsAllowedWithValue(n, b)
+    fn IsAllowedWithValue(&self, n: &AtomicString, r: &MediaQueryFeatureFlags) -> bool {
+        IsAllowedWithValue(n, r)
     }
     fn IsRangeTypeFeature(&self, n: &AtomicString) -> bool {
         IsRangeTypeFeature(n)
@@ -103,10 +156,19 @@ impl<B: MediaQueryParserBackend> MediaQueryFeatureSet<B> for MediaFeatureSet {
     }
     fn ConsumeStyleRange<T: TokenStreamTokenizer>(
         &self,
-        _: &mut B,
         _: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<ConditionalExpNode<B::Value, B::UnparsedValue>>> {
+    ) -> Option<Rc<ConditionalExpNode<CSSNumericLiteralValue>>> {
         unreachable!("media features have no style ranges")
+    }
+    fn ConsumeValue<T: TokenStreamTokenizer>(
+        &self,
+        feature: &AtomicString,
+        stream: &mut CSSParserTokenStream<'_, T>,
+        runtime: &MediaQueryFeatureFlags,
+    ) -> Option<MediaQueryExpValue<CSSNumericLiteralValue>> {
+        ConsumeMediaQueryExpValue(feature, stream, runtime)
+    }
+    fn UseCountRangeSyntax(&self) { /* Source telemetry remains pending. */
     }
 }
 
@@ -115,7 +177,7 @@ fn IsValidVariableName(name: &AtomicString) -> bool {
     name.length() >= 3 && name.at(0) == 45 && name.at(1) == 45
 }
 // cpp: parser/media_query_parser.cc:30-48
-fn IsAllowed(feature: &AtomicString, runtime: &impl MediaQueryRuntimeFeatures) -> bool {
+fn IsAllowed(feature: &AtomicString, runtime: &MediaQueryFeatureFlags) -> bool {
     !(matches!(
         feature.Utf8().as_str(),
         "inline-size"
@@ -131,7 +193,7 @@ fn IsAllowed(feature: &AtomicString, runtime: &impl MediaQueryRuntimeFeatures) -
         || (IsValidVariableName(feature) && !runtime.CSSCustomMediaEnabled()))
 }
 // cpp: parser/media_query_parser.cc:50-111
-fn IsAllowedWithoutValue(feature: &AtomicString, runtime: &impl MediaQueryRuntimeFeatures) -> bool {
+fn IsAllowedWithoutValue(feature: &AtomicString, runtime: &MediaQueryFeatureFlags) -> bool {
     matches!(
         feature.Utf8().as_str(),
         "monochrome"
@@ -178,7 +240,7 @@ fn IsAllowedWithoutValue(feature: &AtomicString, runtime: &impl MediaQueryRuntim
             && matches!(feature.Utf8().as_str(), "display-state" | "resizable"))
 }
 // cpp: parser/media_query_parser.cc:113-117
-fn IsAllowedWithValue(feature: &AtomicString, runtime: &impl MediaQueryRuntimeFeatures) -> bool {
+fn IsAllowedWithValue(feature: &AtomicString, runtime: &MediaQueryFeatureFlags) -> bool {
     !runtime.CSSCustomMediaEnabled() || !IsValidVariableName(feature)
 }
 // cpp: parser/media_query_parser.cc:119-135
@@ -239,40 +301,41 @@ fn SkipUntilComparisonOrColon<T: TokenStreamTokenizer>(stream: &mut CSSParserTok
     }
 }
 
-pub struct MediaQueryParser<B: MediaQueryParserBackend> {
-    backend: B,
+
+/// cpp: parser/media_query_parser.h/.cc (MediaQueryParser). The runtime
+/// feature state is the parser's own; container queries reuse its feature
+/// grammar through `ConsumeFeature` with their own FeatureSet.
+pub struct MediaQueryParser {
+    runtime: MediaQueryFeatureFlags,
 }
-impl<B: MediaQueryParserBackend> MediaQueryParser<B> {
-    pub fn new(backend: B) -> Self {
-        Self { backend }
+impl MediaQueryParser {
+    pub fn new(runtime: MediaQueryFeatureFlags) -> Self {
+        Self { runtime }
     }
-    pub fn Backend(&self) -> &B {
-        &self.backend
+    pub fn RuntimeFeatures(&self) -> &MediaQueryFeatureFlags {
+        &self.runtime
     }
     // cpp: parser/media_query_parser.cc:137-163
-    pub fn ParseMediaQuerySet(
-        &mut self,
-        text: StringView,
-    ) -> MediaQuerySet<B::Value, B::UnparsedValue> {
+    pub fn ParseMediaQuerySet(&mut self, text: StringView) -> MediaQuerySet<CSSNumericLiteralValue> {
         let mut stream = CSSParserTokenStream::<CSSTokenizer>::new(text, 0);
         self.ParseMediaQuerySetFromStream(&mut stream)
     }
     pub fn ParseMediaQuerySetFromStream<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> MediaQuerySet<B::Value, B::UnparsedValue> {
+    ) -> MediaQuerySet<CSSNumericLiteralValue> {
         self.ParseImpl(stream, false)
     }
     pub fn ParseMediaCondition<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> MediaQuerySet<B::Value, B::UnparsedValue> {
+    ) -> MediaQuerySet<CSSNumericLiteralValue> {
         self.ParseImpl(stream, true)
     }
     pub fn ParseCustomMediaDefinition<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> MediaQuerySet<B::Value, B::UnparsedValue> {
+    ) -> MediaQuerySet<CSSNumericLiteralValue> {
         let mut boundary = Boundary::new(stream, kSemicolonToken);
         self.ParseMediaQuerySetFromStream(&mut boundary)
     }
@@ -333,7 +396,7 @@ impl<B: MediaQueryParserBackend> MediaQueryParser<B> {
         }
     }
     // cpp: parser/media_query_parser.cc:314-339; .h:95-100 (media features are case insensitive).
-    fn ConsumeAllowedName<T: TokenStreamTokenizer, F: MediaQueryFeatureSet<B>>(
+    fn ConsumeAllowedName<T: TokenStreamTokenizer, F: FeatureSet>(
         &self,
         stream: &mut CSSParserTokenStream<'_, T>,
         set: &F,
@@ -345,13 +408,13 @@ impl<B: MediaQueryParserBackend> MediaQueryParser<B> {
         if !set.IsCaseSensitive() {
             name = name.ToAsciiLower();
         }
-        if !set.IsAllowed(&name, &self.backend) {
+        if !set.IsAllowed(&name, &self.runtime) {
             return None;
         }
         stream.ConsumeIncludingWhitespace();
         Some(name)
     }
-    fn ConsumeRangeContextFeatureName<T: TokenStreamTokenizer, F: MediaQueryFeatureSet<B>>(
+    fn ConsumeRangeContextFeatureName<T: TokenStreamTokenizer, F: FeatureSet>(
         &self,
         stream: &mut CSSParserTokenStream<'_, T>,
         set: &F,
@@ -359,19 +422,19 @@ impl<B: MediaQueryParserBackend> MediaQueryParser<B> {
         self.ConsumeAllowedName(stream, set)
             .filter(|n| set.IsRangeTypeFeature(n))
     }
-    // cpp: parser/media_query_parser.cc:397-438,447-564 (concrete media FeatureSet).
-    pub fn ConsumeFeatureWithSet<T: TokenStreamTokenizer, F: MediaQueryFeatureSet<B>>(
+    // cpp: parser/media_query_parser.cc:397-438,447-564 (ConsumeFeature).
+    pub fn ConsumeFeature<T: TokenStreamTokenizer, F: FeatureSet>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
         set: &F,
-    ) -> Option<Rc<ConditionalExpNode<B::Value, B::UnparsedValue>>> {
+    ) -> Option<Rc<ConditionalExpNode<F::Value, F::UnparsedValue>>> {
         use MediaQueryOperator::*;
         let start = stream.Save();
         if let Some(name) = self.ConsumeAllowedName(stream, set) {
-            if stream.AtEnd() && set.IsAllowedWithoutValue(&name, &self.backend) {
-                let exp = if self.backend.CSSCustomMediaEnabled()
+            if stream.AtEnd() && set.IsAllowedWithoutValue(&name, &self.runtime) {
+                let exp = if self.runtime.CSSCustomMediaEnabled()
                     && IsValidVariableName(&name)
-                    && !set.IsAllowedWithValue(&name, &self.backend)
+                    && !set.IsAllowedWithValue(&name, &self.runtime)
                 {
                     MediaQueryExp::CreateCustomMedia(&name)
                 } else {
@@ -380,14 +443,11 @@ impl<B: MediaQueryParserBackend> MediaQueryParser<B> {
                 return Some(Rc::new(ConditionalExpNode::Feature(exp)));
             }
             if stream.Peek().GetType() == kColonToken
-                && set.IsAllowedWithValue(&name, &self.backend)
+                && set.IsAllowedWithValue(&name, &self.runtime)
             {
                 stream.ConsumeIncludingWhitespace();
                 // media_query_exp.cc:479-488: empty values are delegated too.
-                if let Some(value) =
-                    self.backend
-                        .ConsumeValue(&name, stream, set.SupportsElementDependent())
-                {
+                if let Some(value) = set.ConsumeValue(&name, stream, &self.runtime) {
                     if stream.AtEnd() {
                         return Some(Self::Feature(
                             &name,
@@ -400,18 +460,15 @@ impl<B: MediaQueryParserBackend> MediaQueryParser<B> {
         }
         stream.Restore(start);
         if set.SupportsStyleRange() {
-            return set.ConsumeStyleRange(&mut self.backend, stream);
+            return set.ConsumeStyleRange(stream);
         }
         if let Some(name) = self.ConsumeRangeContextFeatureName(stream, set) {
             if !stream.AtEnd() {
                 let op = Self::ConsumeComparison(stream);
                 if op != kNone {
-                    if let Some(value) =
-                        self.backend
-                            .ConsumeValue(&name, stream, set.SupportsElementDependent())
-                    {
+                    if let Some(value) = set.ConsumeValue(&name, stream, &self.runtime) {
                         if stream.AtEnd() {
-                            self.backend.UseCountRangeSyntax();
+                            set.UseCountRangeSyntax();
                             return Some(Self::Feature(
                                 &name,
                                 MediaQueryExpComparison::default(),
@@ -436,15 +493,13 @@ impl<B: MediaQueryParserBackend> MediaQueryParser<B> {
         stream.ConsumeWhitespace();
         let after_feature_name = stream.Save();
         stream.Restore(start);
-        let value1 = self
-            .backend
-            .ConsumeValue(&name, stream, set.SupportsElementDependent())?;
+        let value1 = set.ConsumeValue(&name, stream, &self.runtime)?;
         if stream.LookAheadOffset() != offset_after_value1 {
             return None;
         }
         stream.Restore(after_feature_name);
         if stream.AtEnd() {
-            self.backend.UseCountRangeSyntax();
+            set.UseCountRangeSyntax();
             return Some(Self::Feature(
                 &name,
                 MediaQueryExpComparison::new(&value1, op1),
@@ -457,21 +512,19 @@ impl<B: MediaQueryParserBackend> MediaQueryParser<B> {
         {
             return None;
         }
-        let value2 = self
-            .backend
-            .ConsumeValue(&name, stream, set.SupportsElementDependent())?;
-        self.backend.UseCountRangeSyntax();
+        let value2 = set.ConsumeValue(&name, stream, &self.runtime)?;
+        set.UseCountRangeSyntax();
         Some(Self::Feature(
             &name,
             MediaQueryExpComparison::new(&value1, op1),
             MediaQueryExpComparison::new(&value2, op2),
         ))
     }
-    fn Feature(
+    fn Feature<V, U>(
         name: &AtomicString,
-        left: MediaQueryExpComparison<B::Value>,
-        right: MediaQueryExpComparison<B::Value>,
-    ) -> Rc<ConditionalExpNode<B::Value, B::UnparsedValue>> {
+        left: MediaQueryExpComparison<V>,
+        right: MediaQueryExpComparison<V>,
+    ) -> Rc<ConditionalExpNode<V, U>> {
         Rc::new(ConditionalExpNode::Feature(
             MediaQueryExp::CreateWithBounds(name, &MediaQueryExpBounds::new(&left, &right)),
         ))
@@ -480,7 +533,7 @@ impl<B: MediaQueryParserBackend> MediaQueryParser<B> {
     fn ConsumeQuery<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<MediaQuery<B::Value, B::UnparsedValue>> {
+    ) -> Option<MediaQuery<CSSNumericLiteralValue>> {
         let savepoint = stream.Save();
         let restrictor = Self::ConsumeRestrictor(stream);
         if let Some(media_type) = Self::ConsumeType(stream) {
@@ -500,7 +553,7 @@ impl<B: MediaQueryParserBackend> MediaQueryParser<B> {
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
         condition_only: bool,
-    ) -> MediaQuerySet<B::Value, B::UnparsedValue> {
+    ) -> MediaQuerySet<CSSNumericLiteralValue> {
         stream.ConsumeWhitespace();
         if stream.AtEnd() {
             return MediaQuerySet::Create();
@@ -528,16 +581,16 @@ impl<B: MediaQueryParserBackend> MediaQueryParser<B> {
         MediaQuerySet::FromQueries(queries)
     }
 }
-impl<B: MediaQueryParserBackend> ConditionalParser for MediaQueryParser<B> {
-    type Value = B::Value;
-    type UnparsedValue = B::UnparsedValue;
+impl ConditionalParser for MediaQueryParser {
+    type Value = CSSNumericLiteralValue;
+    type UnparsedValue = CSSNumericLiteralValue;
     // cpp: parser/media_query_parser.cc:566-582
     fn ConsumeLeaf<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<ConditionalExpNode<Self::Value, Self::UnparsedValue>>> {
+    ) -> Option<Rc<ConditionalExpNode<CSSNumericLiteralValue>>> {
         stream.ConsumeWhitespace();
-        let feature = self.ConsumeFeatureWithSet(stream, &MediaFeatureSet);
+        let feature = self.ConsumeFeature(stream, &MediaQueryFeatureSet);
         if feature.is_some() {
             stream.ConsumeWhitespace();
         }
@@ -546,17 +599,25 @@ impl<B: MediaQueryParserBackend> ConditionalParser for MediaQueryParser<B> {
     fn ConsumeFunction<T: TokenStreamTokenizer>(
         &mut self,
         _stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<ConditionalExpNode<Self::Value, Self::UnparsedValue>>> {
+    ) -> Option<Rc<ConditionalExpNode<CSSNumericLiteralValue>>> {
         None
     }
 }
-impl<B: MediaQueryParserBackend> MediaQuerySetParser<B::Value, B::UnparsedValue>
-    for MediaQueryParser<B>
-{
-    fn ParseMediaQuerySet(&mut self, text: &String) -> MediaQuerySet<B::Value, B::UnparsedValue> {
-        self.ParseMediaQuerySet(StringView::from(text))
-    }
+
+/// cpp: MediaQuerySet::Create(text, execution_context), media_list.cc:60-74,
+/// with the stable runtime-feature state.
+pub fn ParseMediaQuerySet(text: &str) -> MediaQuerySet<CSSNumericLiteralValue> {
+    MediaQueryParser::new(MediaQueryFeatureFlags::default())
+        .ParseMediaQuerySet(StringView::from(text))
 }
+
+/// HTMLSourceElement::CreateMediaQueryList, html_source_element.cc:70-82.
+/// An empty media attribute has no list; nonempty media compiles exactly once.
+pub type HTMLSourceMediaQuerySet = MediaQuerySet<CSSNumericLiteralValue>;
+pub fn CompileHTMLSourceMediaQuery(text: &str) -> Option<Rc<HTMLSourceMediaQuerySet>> {
+    (!text.is_empty()).then(|| Rc::new(ParseMediaQuerySet(text)))
+}
+
 fn AtomFromString(text: &String) -> AtomicString {
     if text.IsNull() {
         AtomicString::default()

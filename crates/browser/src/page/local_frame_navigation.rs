@@ -1066,7 +1066,7 @@ impl FrameLoaderHost {
                             &data,
                         );
                     evaluator.EvalSet(
-                        &style::media_queries::media_query_backend::ParseMediaQuerySet(query),
+                        &style::parser::media_query_parser::ParseMediaQuerySet(query),
                     )
                 }),
             },

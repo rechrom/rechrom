@@ -75,6 +75,9 @@ pub fn ConsumeAnyValue<T: TokenStreamTokenizer>(stream: &mut CSSParserTokenStrea
     }
 }
 
+// Kept: Blink ConditionalParser is virtual (ConsumeLeaf/ConsumeFunction) with
+// 3 subclasses here: MediaQueryParser, ContainerQueryParser and its
+// per-function expression parser.
 pub trait ConditionalParser {
     type Value;
     type UnparsedValue;

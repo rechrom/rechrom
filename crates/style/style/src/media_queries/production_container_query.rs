@@ -175,16 +175,10 @@ impl<'a> DocumentMediaValues<'a> {
         self.container
     }
 }
-impl super::media_query_evaluator::MediaQueryFrameValues for DocumentMediaValues<'_> {
-    type Document = dom::Document;
-    // cpp: media_query_evaluator.cc:115. A live document host owns these reads.
-    fn CreateDynamicIfFrameExists(&self) -> Option<&dyn MediaValues<Document = dom::Document>> {
-        Some(self)
-    }
-}
-
+// cpp: media_values_dynamic.cc / css_container_values.cc. The live document
+// owner (and, for containers, the container's style and state) supplies
+// these reads; device values come from the frame's MediaValuesCachedData.
 impl MediaValues for DocumentMediaValues<'_> {
-    type Document = dom::Document;
     fn DeviceWidth(&self) -> i32 {
         self.cached.DeviceWidth()
     }
@@ -595,14 +589,14 @@ impl ContainerNumericContext<'_> {
         Some(CSSNumericLiteralValue::Create(number, unit))
     }
 }
-impl StyleRangeContext<Value, CSSUnparsedDeclarationValue> for ContainerNumericContext<'_> {
-    fn CoerceReference(
+impl ContainerNumericContext<'_> {
+    pub fn CoerceReference(
         &mut self,
         value: &CSSUnparsedDeclarationValue,
     ) -> Option<CSSNumericLiteralValue> {
         self.Coerce(&value.data)
     }
-    fn CoerceBound(&mut self, value: &Value) -> Option<CSSNumericLiteralValue> {
+    pub fn CoerceBound(&mut self, value: &Value) -> Option<CSSNumericLiteralValue> {
         // cpp: media_query_evaluator.cc:1817-1820,1835-1838.
         match value.Payload() {
             CSSValuePayload::kUnparsedDeclarationClass(value) => self.Coerce(&value.data),
@@ -626,18 +620,15 @@ impl StyleRangeContext<Value, CSSUnparsedDeclarationValue> for ContainerNumericC
             _ => None,
         }
     }
-    fn TakeLengthConversionFlags(&mut self) -> u32 {
+    pub fn TakeLengthConversionFlags(&mut self) -> u32 {
         std::mem::take(&mut self.flags)
     }
 }
-impl<'a> StyleQueryResolver<Value, CSSUnparsedDeclarationValue> for ContainerStyleResolver<'a> {
-    type ComputedValue = Value;
-    type VariableData = CSSVariableData;
-    type RangeContext = ContainerNumericContext<'a>;
-    fn RangeQueriesEnabled(&self) -> bool {
+impl<'a> ContainerStyleResolver<'a> {
+    pub fn RangeQueriesEnabled(&self) -> bool {
         true
     }
-    fn PrepareStyleRange(&self) -> Self::RangeContext {
+    pub fn PrepareStyleRange(&self) -> ContainerNumericContext<'a> {
         ContainerNumericContext {
             values: self.values,
             custom: self.custom,
@@ -646,21 +637,21 @@ impl<'a> StyleQueryResolver<Value, CSSUnparsedDeclarationValue> for ContainerSty
             unsupported: self.unsupported,
         }
     }
-    fn ReferenceHasRandomFunctions(&self, value: &CSSUnparsedDeclarationValue) -> bool {
+    pub fn ReferenceHasRandomFunctions(&self, value: &CSSUnparsedDeclarationValue) -> bool {
         value.data.features & CSSVariableData::HAS_RANDOM_FUNCTIONS != 0
     }
-    fn ValueHasRandomFunctions(&self, value: &Value) -> bool {
+    pub fn ValueHasRandomFunctions(&self, value: &Value) -> bool {
         value.HasRandomFunctions()
     }
-    fn IsCascadeDependentKeyword(&self, value: &Value) -> bool {
+    pub fn IsCascadeDependentKeyword(&self, value: &Value) -> bool {
         value.IsCascadeDependentKeyword()
     }
     // cpp: StyleResolver::ComputeValue and media_query_evaluator.cc:1887-1921.
-    fn ComputeValue(
+    pub fn ComputeValue(
         &self,
         name: &AtomicString,
         specified: Option<&Value>,
-    ) -> StyleQueryComputedResult<Value, CSSVariableData> {
+    ) -> StyleQueryComputedResult {
         if let Some(registry) = self.registered.filter(|r| r.IsRegistered(name)) {
             let result = registry.ComputeValue(
                 self.node,
@@ -699,16 +690,16 @@ impl<'a> StyleQueryResolver<Value, CSSUnparsedDeclarationValue> for ContainerSty
             has_random,
         }
     }
-    fn ComputedVariableData(&self, name: &AtomicString) -> Option<Rc<CSSVariableData>> {
+    pub fn ComputedVariableData(&self, name: &AtomicString) -> Option<Rc<CSSVariableData>> {
         self.custom.Get(&name.Utf8()).cloned()
     }
-    fn VariableHasRandomFunctions(&self, data: &CSSVariableData) -> bool {
+    pub fn VariableHasRandomFunctions(&self, data: &CSSVariableData) -> bool {
         data.features & CSSVariableData::HAS_RANDOM_FUNCTIONS != 0
     }
-    fn EqualsIgnoringAttrTainting(&self, a: &CSSVariableData, b: &CSSVariableData) -> bool {
+    pub fn EqualsIgnoringAttrTainting(&self, a: &CSSVariableData, b: &CSSVariableData) -> bool {
         a.original_text == b.original_text
     }
-    fn ComputedPropertyValue(&self, name: &AtomicString) -> Option<Rc<Value>> {
+    pub fn ComputedPropertyValue(&self, name: &AtomicString) -> Option<Rc<Value>> {
         if let Some(registry) = self.registered.filter(|r| r.IsRegistered(name)) {
             return registry.ComputedValue(self.node, name, self.custom);
         }
@@ -720,22 +711,21 @@ impl<'a> StyleQueryResolver<Value, CSSUnparsedDeclarationValue> for ContainerSty
         })
     }
 }
-impl FallbackQueryResolver<Value> for ContainerStyleResolver<'_> {
-    type Fallback = ContainerFallback;
-    fn AnchoredFallback(&self) -> Self::Fallback {
+impl ContainerStyleResolver<'_> {
+    pub fn AnchoredFallback(&self) -> ContainerFallback {
         self.values
             .state
             .expect("anchored state checked by condition visitor")
             .anchored_fallback
             .clone()
     }
-    fn IsNone(&self, v: &Self::Fallback) -> bool {
+    pub fn IsNone(&self, v: &ContainerFallback) -> bool {
         v.name.is_none() && v.tactics[0] == TryTactic::kNone && v.area.IsNone()
     }
-    fn PositionAreaIsNone(&self, v: &Self::Fallback) -> bool {
+    pub fn PositionAreaIsNone(&self, v: &ContainerFallback) -> bool {
         v.area.IsNone()
     }
-    fn ToPhysicalPositionArea(&self, v: &Self::Fallback) -> Self::Fallback {
+    pub fn ToPhysicalPositionArea(&self, v: &ContainerFallback) -> ContainerFallback {
         ContainerFallback {
             name: None,
             tactics: [TryTactic::kNone; 3],
@@ -745,7 +735,7 @@ impl FallbackQueryResolver<Value> for ContainerStyleResolver<'_> {
             ),
         }
     }
-    fn ConvertSinglePositionTryFallback(&self, value: &Value, allow_any: bool) -> Self::Fallback {
+    pub fn ConvertSinglePositionTryFallback(&self, value: &Value, allow_any: bool) -> ContainerFallback {
         use style_resolve::style_builder_converter::{
             ExtractPositionAreaSpan, IsRepeatedPositionAreaValue,
         };
@@ -821,7 +811,7 @@ impl FallbackQueryResolver<Value> for ContainerStyleResolver<'_> {
         }
     }
     // cpp: position_try_fallbacks.cc:15-27. Tree scopes are ignored for queries.
-    fn Matches(&self, a: &Self::Fallback, b: &Self::Fallback) -> bool {
+    pub fn Matches(&self, a: &ContainerFallback, b: &ContainerFallback) -> bool {
         a.name == b.name && a.tactics == b.tactics && a.area.Matches(&b.area)
     }
 }
@@ -1055,7 +1045,7 @@ fn EvaluateContainerFeature(
             &MediaQueryExpComparison::new(&left, Op(feature.left.operator)),
             &MediaQueryExpComparison::new(&right, Op(feature.right.operator)),
         );
-        crate::media_queries::media_query_backend::ForMediaValues(resolver.values).EvalNode(
+        super::media_query_evaluator::MediaQueryEvaluator::new(resolver.values).EvalNode(
             &super::conditional_exp_node::ConditionalExpNode::Feature(
                 MediaQueryExp::CreateWithBounds(&feature.name, &bounds),
             ),

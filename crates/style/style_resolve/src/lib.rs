@@ -26,7 +26,6 @@ pub mod media_queries {
     pub use style_model::color_space_gamut;
     pub use style_model::container_state;
     pub use style_model::forced_colors;
-    pub use style_model::media_values;
     pub use style_model::media_values_cached_data::MediaValuesCachedData;
     pub use style_model::navigation_controls;
     pub use style_model::preferred_color_scheme;
@@ -45,7 +44,6 @@ pub mod media_queries {
     }
 
     pub use style_parser::media_query_set;
-    pub mod media_query_evaluator;
 }
 
 pub mod parser {

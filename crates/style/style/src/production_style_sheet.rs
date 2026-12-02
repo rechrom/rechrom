@@ -14,8 +14,6 @@ use crate::{
     css_selector_list::CSSSelectorList,
     css_value::CSSValuePayload,
     media_queries::{
-        media_query_backend::MediaQueryFeatureFlags,
-        media_query_backend::MediaQueryValueBackend,
         media_query_evaluator::MediaQueryEvaluator,
         media_query_set::MediaQuerySet as ConcreteQuerySet,
         media_values_cached::{MediaValuesCached, MediaValuesCachedData},
@@ -30,7 +28,7 @@ use crate::{
         css_parser_token::CSSParserTokenType::*,
         css_parser_token_stream::{BlockGuard, CSSParserTokenStream, TokenStreamTokenizer},
         css_selector_parser::{CSSSelectorParser, SelectorParserContext, SelectorParserOptions},
-        media_query_parser::MediaQueryParser,
+        media_query_parser::{MediaQueryFeatureFlags, MediaQueryParser},
     },
     production_css_value::{
         self as values, CSSVariableData, ProductionCSSValueDispatch, PropertyValue,
@@ -49,8 +47,8 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     rc::Rc,
 };
-pub type ContainerSet = crate::production_container_parser::ContainerSet;
-pub type ContainerCondition = crate::production_container_parser::ContainerCondition;
+pub type ContainerSet = crate::parser::container_query_parser::ContainerSet;
+pub type ContainerCondition = crate::parser::container_query_parser::ContainerCondition;
 pub type QuerySet = ConcreteQuerySet<crate::css_numeric_literal_value::CSSNumericLiteralValue>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,15 +115,10 @@ impl ProductionMediaQueryEvaluator {
         data.device_height = viewport_height as i32;
         Self::FromCachedData(&data)
     }
-    fn evaluator(&self) -> MediaQueryEvaluator<'_, MediaQueryValueBackend<'_>> {
+    fn evaluator(&self) -> MediaQueryEvaluator<'_> {
         self.media_type_override.as_ref().map_or_else(
-            || crate::media_queries::media_query_backend::ForMediaValues(&self.values),
-            |media_type| {
-                crate::media_queries::media_query_backend::ForMediaType(
-                    media_type.clone(),
-                    &self.values,
-                )
-            },
+            || MediaQueryEvaluator::new(&self.values),
+            |media_type| MediaQueryEvaluator::ForMediaType(media_type.clone(), &self.values),
         )
     }
     pub fn EvalSet(&self, queries: &QuerySet) -> bool {
@@ -2923,7 +2916,7 @@ fn NewViewTransitionRule(properties: Rc<CSSPropertyValueSet<Self::ValueBackend>>
         Rc<<Self::RuleDependencies as crate::style_rule::StyleRuleDependencies>::ContainerQuerySet>,
     > {
         crate::parser::container_query_parser::ContainerQueryParser::new(
-            crate::production_container_parser::ProductionContainerBackend::new(context),
+            context,
         )
         .ParseContainerQuerySet(stream)
     }

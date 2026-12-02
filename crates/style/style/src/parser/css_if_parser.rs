@@ -17,9 +17,8 @@ use super::{
     media_query_parser::MediaQueryParser,
 };
 use crate::{
-    if_condition::IfCondition, media_queries::media_query_backend::MediaQueryFeatureFlags,
-    parser::container_query_parser::ContainerQueryParser,
-    production_container_parser::ProductionContainerBackend, production_style_sheet::Backend,
+    if_condition::IfCondition, parser::media_query_parser::MediaQueryFeatureFlags,
+    parser::container_query_parser::ContainerQueryParser, production_style_sheet::Backend,
 };
 use std::rc::Rc;
 
@@ -165,7 +164,7 @@ impl<'a> CSSIfParser<'a> {
             let mut guard = RestoringBlockGuard::new(stream);
             guard.ConsumeWhitespace();
             let mut parser =
-                ContainerQueryParser::new(ProductionContainerBackend::new(self.context));
+                ContainerQueryParser::new(self.context);
             let condition = parser.ConsumeStyleFeatureQuery(&mut guard);
             if let Some(condition) = condition {
                 if guard.Release() {

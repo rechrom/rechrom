@@ -8,10 +8,11 @@
 use crate::{
     css_math_expression_node::{CalculationResultCategory, ConsumeMathFunction},
     css_numeric_literal_value::IsLength,
-    media_queries::{media_query_backend::MediaQueryFeatureFlags, MediaValues},
+    media_queries::MediaValues,
     parser::{
         css_parser_token::CSSParserTokenType::*, css_parser_token_stream::CSSParserTokenStream,
-        css_tokenizer::CSSTokenizer, media_query_parser::MediaQueryParser,
+        css_tokenizer::CSSTokenizer,
+        media_query_parser::{MediaQueryFeatureFlags, MediaQueryParser},
     },
 };
 use foundation::{CSSValueID, StringView};
@@ -26,7 +27,7 @@ pub enum SizesEvaluation {
 
 fn CalculateLengthInPixels(
     stream: &mut CSSParserTokenStream<'_, CSSTokenizer>,
-    values: &dyn MediaValues<Document = dom::Document>,
+    values: &dyn MediaValues,
 ) -> Option<f64> {
     match stream.Peek().GetType() {
         kDimensionToken => {
@@ -71,7 +72,7 @@ fn CalculateLengthInPixels(
 // cpp: sizes_attribute_parser.cc Parse for one comma-delimited component.
 pub fn EvaluateSizesComponent(
     component: &str,
-    values: &dyn MediaValues<Document = dom::Document>,
+    values: &dyn MediaValues,
 ) -> SizesEvaluation {
     let mut stream = CSSParserTokenStream::<CSSTokenizer>::new(StringView::from(component), 0);
     stream.ConsumeWhitespace();
@@ -91,7 +92,7 @@ pub fn EvaluateSizesComponent(
     let condition =
         MediaQueryParser::new(MediaQueryFeatureFlags::default()).ParseMediaCondition(&mut stream);
     let matches =
-        crate::media_queries::media_query_backend::ForMediaValues(values).Eval(&condition);
+        crate::media_queries::MediaQueryEvaluator::new(values).Eval(&condition);
     if !matches {
         stream.EnsureLookAhead();
         stream.Restore(savepoint);

@@ -3,21 +3,15 @@
 //!
 //! Selection follows container_query_evaluator.cc:136-173 and selector feature
 //! collection follows container_selector.cc:15-106. Conditions stay owned by
-//! the translated `MediaQueryEvaluator::FromContainerValues` path.
+//! the translated `MediaQueryEvaluator::EvalContainerNode` path.
 #![allow(non_snake_case, dead_code)]
 
 use crate::{
-    css_numeric_literal_value::CSSNumericLiteralValue,
-    css_value::CSSValuePayload,
     kleene_value::KleeneValue,
     media_queries::{
-        conditional_exp_node::{ConditionalExpNode, ConditionalExpNodeVisitor},
-        media_query_backend::MediaQueryFeatureFlags,
-        media_query_container::ContainerQueryEvaluationBackend,
-        media_query_evaluator::{MediaQueryEvaluationBackend, MediaQueryEvaluator},
-        media_query_exp::{
-            MediaQueryExp, MediaQueryExpBounds, MediaQueryExpComparison, MediaQueryExpValue,
-        },
+        conditional_exp_node::ConditionalExpNodeVisitor,
+        media_query_evaluator::MediaQueryEvaluator,
+        media_query_exp::{MediaQueryExp, MediaQueryExpValue},
         production_container_query::{
             ContainerState, ContainerStyleResolver, DocumentMediaValues,
             RegisteredContainerPropertyResolver,
@@ -489,18 +483,11 @@ impl ProductionContainerRuntime<'_> {
             registered: self.registered,
             unsupported: &unsupported,
         };
-        let backend = ProductionContainerValueBackend {
-            values: &values,
-            unsupported: &unsupported,
-        };
-        let evaluator: MediaQueryEvaluator<
-            '_,
-            ContainerQueryEvaluationBackend<'_, ProductionContainerValueBackend<'_>, _>,
-        > = crate::media_queries::media_query_container::FromContainerValues(
-            &values, backend, &resolver,
-        );
+        // cpp: container_query_evaluator.cc: the evaluator reads the
+        // container's CSSContainerValues.
+        let evaluator = MediaQueryEvaluator::new(&values);
         let mut flags = MediaQueryResultFlags::default();
-        let value = evaluator.EvalNode(condition, Some(&mut flags), None);
+        let value = evaluator.EvalContainerNode(condition, Some(&mut flags), &resolver);
         if attribute_state.0.get() {
             unsupported.set(Some("container-query-attr-dependency"));
         }
@@ -511,100 +498,6 @@ impl ProductionContainerRuntime<'_> {
             value,
             unit_flags: flags.unit_flags,
         })
-    }
-}
-
-struct ProductionContainerValueBackend<'a> {
-    values: &'a DocumentMediaValues<'a>,
-    unsupported: &'a Cell<Option<&'static str>>,
-}
-
-impl ProductionContainerValueBackend<'_> {
-    fn Numeric(&self, value: &Value) -> Option<CSSNumericLiteralValue> {
-        match value.Payload() {
-            CSSValuePayload::kNumericLiteralClass(value) => Some(value.clone()),
-            CSSValuePayload::kMathFunctionClass(value) => {
-                let unit = value.expression.CanonicalUnit()?;
-                let number = value
-                    .ComputeValue(
-                        &mut |number, unit| {
-                            Ok(
-                                crate::media_queries::media_values::MediaValues::ComputeLength(
-                                    self.values,
-                                    number,
-                                    unit,
-                                ),
-                            )
-                        },
-                        None,
-                    )
-                    .ok()?;
-                Some(CSSNumericLiteralValue::Create(number, unit))
-            }
-            _ => None,
-        }
-    }
-    fn Value(
-        &self,
-        value: &MediaQueryExpValue<Value>,
-    ) -> Option<MediaQueryExpValue<CSSNumericLiteralValue>> {
-        Some(match value {
-            MediaQueryExpValue::Invalid => MediaQueryExpValue::Invalid,
-            MediaQueryExpValue::Id(id) => MediaQueryExpValue::Id(*id),
-            MediaQueryExpValue::Value(value) => {
-                MediaQueryExpValue::Value(Rc::new(self.Numeric(value)?))
-            }
-            MediaQueryExpValue::Ratio(pair) => MediaQueryExpValue::Ratio(Rc::new((
-                Rc::new(self.Numeric(&pair.0)?),
-                Rc::new(self.Numeric(&pair.1)?),
-            ))),
-        })
-    }
-    fn Bounds(
-        &self,
-        bounds: &MediaQueryExpBounds<Value>,
-    ) -> Option<MediaQueryExpBounds<CSSNumericLiteralValue>> {
-        Some(MediaQueryExpBounds::new(
-            &MediaQueryExpComparison::new(&self.Value(&bounds.left.value)?, bounds.left.op),
-            &MediaQueryExpComparison::new(&self.Value(&bounds.right.value)?, bounds.right.op),
-        ))
-    }
-}
-
-impl MediaQueryEvaluationBackend for ProductionContainerValueBackend<'_> {
-    type Document = dom::Document;
-    type Value = Value;
-    type UnparsedValue = CSSUnparsedDeclarationValue;
-    type ResultFlags = MediaQueryResultFlags;
-    type CustomMediaRulesMap = ();
-    fn EvalFeature(
-        &self,
-        feature: &MediaQueryExp<Value, CSSUnparsedDeclarationValue>,
-        flags: Option<&mut Self::ResultFlags>,
-        _: Option<&Self::CustomMediaRulesMap>,
-    ) -> KleeneValue {
-        if !feature.HasMediaFeature() {
-            self.unsupported
-                .set(Some("container-query-non-media-feature"));
-            return KleeneValue::kUnknown;
-        }
-        let Some(bounds) = self.Bounds(feature.Bounds()) else {
-            self.unsupported
-                .set(Some("container-query-value-conversion"));
-            return KleeneValue::kUnknown;
-        };
-        let numeric = ConditionalExpNode::Feature(MediaQueryExp::CreateWithBounds(
-            feature.MediaFeature(),
-            &bounds,
-        ));
-        crate::media_queries::media_query_backend::ForMediaValuesWithFeatures(
-            self.values,
-            MediaQueryFeatureFlags {
-                scrolled_container_queries: true,
-                ..Default::default()
-            },
-        )
-        .EvalNode(&numeric, flags, None)
     }
 }
 
@@ -631,7 +524,6 @@ mod tests {
             container_query_parser::ContainerQueryParser,
             css_parser_context::{SecureContextMode, StrictCSSParserContext},
         },
-        production_container_parser::ProductionContainerBackend,
         production_style_sheet::Backend,
     };
     use foundation::{Persistent, String};
@@ -657,7 +549,7 @@ mod tests {
 
     fn width_query() -> Rc<ProductionContainerQuery> {
         let context = StrictCSSParserContext::<Backend>(SecureContextMode::kInsecureContext);
-        let set = ContainerQueryParser::new(ProductionContainerBackend::new(&context))
+        let set = ContainerQueryParser::new(&context)
             .ParseContainerQuerySetString(&String::from("(width > 400px)"))
             .expect("typed container query");
         set.Queries()[0].clone()

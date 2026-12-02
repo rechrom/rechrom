@@ -129,7 +129,6 @@ mod svg_presentation_pipeline_test;
 
 pub mod container_query;
 
-pub mod production_container_parser;
 pub mod production_container_projection;
 
 pub mod css_syntax_definition;

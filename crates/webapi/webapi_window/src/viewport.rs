@@ -47,14 +47,14 @@ impl WindowViewport {
     /// MediaQueryList::matches for `query` against this Window's media
     /// values (the screen is the viewport).
     pub fn MediaQueryMatches(&self, query: &str) -> bool {
-        use style::media_queries::media_query_backend::ParseMediaQuerySet;
+        use style::parser::media_query_parser::ParseMediaQuerySet;
         self.Evaluate(&ParseMediaQuerySet(query))
     }
 
     /// MediaQueryMatcher::Evaluate (core/css/media_query_matcher.cc): a
     /// parsed media query set against this Window's media values.
     pub fn Evaluate(&self, queries: &MediaQuerySet) -> bool {
-        use style::media_queries::media_query_backend::ForMediaValues;
+        use style::media_queries::MediaQueryEvaluator;
         use style::media_queries::{MediaValuesCached, MediaValuesCachedData};
         let values = MediaValuesCached::new(&MediaValuesCachedData {
             viewport_width: self.width,
@@ -75,6 +75,6 @@ impl WindowViewport {
             scripting: style::media_queries::scripting::Scripting::kEnabled,
             ..Default::default()
         });
-        ForMediaValues(&values).Eval(queries)
+        MediaQueryEvaluator::new(&values).Eval(queries)
     }
 }

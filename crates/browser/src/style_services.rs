@@ -242,8 +242,8 @@ pub(crate) fn ResponsiveMediaMatches(
     if query.trim().is_empty() {
         return true;
     }
-    let set = style::media_queries::media_query_backend::ParseMediaQuerySet(query);
-    style::media_queries::media_query_backend::ForMediaValues(values).Eval(&set)
+    let set = style::parser::media_query_parser::ParseMediaQuerySet(query);
+    style::media_queries::MediaQueryEvaluator::new(values).Eval(&set)
 }
 
 fn SupportedResponsiveImageType(value: Option<&str>) -> bool {

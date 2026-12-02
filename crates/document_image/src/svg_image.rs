@@ -15,7 +15,8 @@ use image_resource::{
     DocumentImageMutation, ImageId, IntrinsicSize, MutationCause,
 };
 use layout::LayoutRegistry;
-use style::media_queries::media_query_backend::{ForMediaValues, ParseMediaQuerySet};
+use style::media_queries::MediaQueryEvaluator;
+use style::parser::media_query_parser::ParseMediaQuerySet;
 use style::media_queries::{MediaValuesCached, MediaValuesCachedData};
 use style::PreferredColorScheme;
 
@@ -1148,7 +1149,7 @@ fn CollectAnimations(
             if rule
                 .media_conditions
                 .iter()
-                .all(|condition| ForMediaValues(environment).Eval(&ParseMediaQuerySet(condition)))
+                .all(|condition| MediaQueryEvaluator::new(environment).Eval(&ParseMediaQuerySet(condition)))
             {
                 definitions.insert(rule.name.clone(), ExpandKeyframes(rule));
             }
@@ -1175,7 +1176,7 @@ fn CollectAnimations(
         for sheet in document.ActiveStyleSheets() {
             for rule in &sheet.rules {
                 if !rule.media_conditions.iter().all(|condition| {
-                    ForMediaValues(environment).Eval(&ParseMediaQuerySet(condition))
+                    MediaQueryEvaluator::new(environment).Eval(&ParseMediaQuerySet(condition))
                 }) || !selector_service
                     .Matches(document, index, &rule.selector_text)
                     .map_err(|error| {

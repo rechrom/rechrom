@@ -10,7 +10,7 @@
 use crate::{
     kleene_value::{KleeneAnd, KleeneNot, KleeneOr, KleeneValue},
     media_queries::media_query_set::MediaQuerySet,
-    production_container_parser::ContainerCondition,
+    parser::container_query_parser::ContainerCondition,
     production_style_sheet::QuerySet,
 };
 use foundation::String;

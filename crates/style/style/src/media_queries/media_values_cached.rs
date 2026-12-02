@@ -277,7 +277,6 @@ impl MediaValuesCached {
     }
 }
 impl MediaValues for MediaValuesCached {
-    type Document = dom::Document;
     // cpp: media_values_cached.cc:293-295.
     fn GetDocument(&self) -> Option<&dom::Document> {
         None
