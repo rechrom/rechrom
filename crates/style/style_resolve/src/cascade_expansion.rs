@@ -16,35 +16,41 @@
 // declaration boilerplate only. No production source remains pending.
 // Expansion preserves original logical/surrogate property IDs; conversion
 // to physical properties remains in StyleCascade::ResolveSurrogate, as in C++.
-// Original CSSPropertyValue storage and required property metadata adapters
-// do not add alternate declaration/key models or inflate source counts.
+// Declarations are read from the matched CSSPropertyValueSet in place; no
+// alternate declaration/key model is built.
 #![allow(non_snake_case, non_upper_case_globals)]
 use super::cascade_filter::CascadeFilter;
 use super::cascade_priority::CascadePriority;
-use super::match_result::{MatchedProperties, MatchedPropertySet};
+use super::match_result::MatchedProperties;
+use style_parser::css_property_value::IsAffectedByAll;
+use style_parser::css_property_value_set::CSSPropertyValueSetRuleHandle;
+use style_sheets::property_registry::PropertyRegistry;
 use crate::css_property_name::CSSPropertyName;
-use crate::css_property_value::CSSPropertyValue;
 use crate::properties::css_property::CSSProperty;
 use crate::valid_property_filter::ValidPropertyFilter;
 use foundation::{
     kIntFirstCSSProperty, kIntLastCSSProperty, AtomicString, CSSPropertyID, ConvertToCSSPropertyID,
 };
 
-// The snapshot contains existing CSSPropertyValue objects from the erased
-// CSSPropertyValueSet/RuleHandle, retaining its actual CSSValue ownership.
-// Only original property storage and generated/CustomProperty metadata cross
-// this boundary; filtering, priorities and all expansion decisions stay Rust.
-pub trait CascadeExpansionBackend {
-    type Document;
-    fn PropertyCount(&self, set: &dyn MatchedPropertySet) -> usize;
-    fn ForEachProperty(
-        &self,
-        set: &dyn MatchedPropertySet,
-        visitor: &mut dyn FnMut(usize, &CSSPropertyValue),
-    );
-    fn CustomPropertyMetadata(&self, name: &AtomicString, document: &Self::Document)
-        -> CSSProperty;
-    fn IsAffectedByAll(&self, property: &CSSProperty) -> bool;
+// cpp: custom_property.cc CustomProperty(name, document): a custom
+// property is inherited unless its @property registration says otherwise.
+pub fn CustomPropertyMetadata(
+    name: &AtomicString,
+    registry: Option<&PropertyRegistry>,
+) -> CSSProperty {
+    let inherited = registry
+        .and_then(|registry| registry.Registration(&name.Utf8()))
+        .map_or(true, |registration| registration.Inherits());
+    CSSProperty::new(
+        CSSPropertyID::kVariable,
+        CSSProperty::kProperty
+            | CSSProperty::kLonghand
+            | if inherited { CSSProperty::kInherited } else { 0 }
+            | CSSProperty::kNotVisited
+            | CSSProperty::kNotAnimation
+            | CSSProperty::kNotLegacyOverlapping,
+        ' ',
+    )
 }
 // cpp: cascade_expansion.h:26-29.
 pub const kMaxDeclarationIndex: usize = u16::MAX as usize;
@@ -87,32 +93,37 @@ pub fn CreateExpansionFilter(matched: &MatchedProperties) -> CascadeFilter {
     )
 }
 // cpp: cascade_expansion.cc:63-73.
-pub fn IsInAllExpansion<B: CascadeExpansionBackend>(id: CSSPropertyID, backend: &B) -> bool {
+pub fn IsInAllExpansion(id: CSSPropertyID) -> bool {
     let property = CSSProperty::Get(id);
     !property.IsShorthand()
-        && (backend.IsAffectedByAll(property)
+        && (IsAffectedByAll(property.PropertyID())
             || property
                 .GetUnvisitedProperty()
-                .is_some_and(|unvisited| backend.IsAffectedByAll(unvisited)))
+                .is_some_and(|unvisited| IsAffectedByAll(unvisited.PropertyID())))
 }
 // cpp: cascade_expansion.h:79-84; cascade_expansion-inl.h:18-80.
-pub fn ExpandCascade<B: CascadeExpansionBackend>(
+// The declarations are read in place from the matched CSSPropertyValueSet.
+pub fn ExpandCascade(
     matched: &MatchedProperties,
-    document: &B::Document,
     index: usize,
-    backend: &B,
+    registry: Option<&PropertyRegistry>,
     mut output: impl FnMut(CascadePriority, CSSPropertyName),
 ) {
-    if backend.PropertyCount(matched.properties.as_ref()) > kMaxDeclarationIndex + 1
-        || index > kMaxMatchedPropertiesIndex
-    {
+    let Some(set) = matched
+        .properties
+        .AsAny()
+        .downcast_ref::<CSSPropertyValueSetRuleHandle>()
+    else {
         return;
-    }
-    let filter = CreateExpansionFilter(matched);
-    let expand_visited = !filter.Requires(CSSProperty::kNotVisited);
-    backend.ForEachProperty(
-        matched.properties.as_ref(),
-        &mut |declaration, reference| {
+    };
+    set.WithPropertySet(|set| {
+        let properties = set.Properties();
+        if properties.len() > kMaxDeclarationIndex + 1 || index > kMaxMatchedPropertiesIndex {
+            return;
+        }
+        let filter = CreateExpansionFilter(matched);
+        let expand_visited = !filter.Requires(CSSProperty::kNotVisited);
+        for (declaration, reference) in properties.iter().enumerate() {
             let id = reference.PropertyID();
             let data = &matched.data_;
             let priority = CascadePriority::FromParts(
@@ -127,8 +138,7 @@ pub fn ExpandCascade<B: CascadeExpansionBackend>(
                 declaration as u16,
             );
             if id == CSSPropertyID::kVariable {
-                let property =
-                    backend.CustomPropertyMetadata(reference.CustomPropertyName(), document);
+                let property = CustomPropertyMetadata(reference.CustomPropertyName(), registry);
                 if filter.Accepts(&property) {
                     output(
                         priority,
@@ -138,7 +148,7 @@ pub fn ExpandCascade<B: CascadeExpansionBackend>(
             } else if id == CSSPropertyID::kAll {
                 for i in kIntFirstCSSProperty..=kIntLastCSSProperty {
                     let expanded = ConvertToCSSPropertyID(i);
-                    if !IsInAllExpansion(expanded, backend) {
+                    if !IsInAllExpansion(expanded) {
                         continue;
                     }
                     if filter.Accepts(CSSProperty::Get(expanded)) {
@@ -158,6 +168,6 @@ pub fn ExpandCascade<B: CascadeExpansionBackend>(
                     }
                 }
             }
-        },
-    );
+        }
+    });
 }

@@ -4,11 +4,11 @@
 //! This is the Rust ownership translation of `if_condition.{h,cc}`.  Media
 //! tests retain a real `MediaQuerySet`, style tests retain the production
 //! container-query expression, and supports/else tests carry their source
-//! Boolean result.  Compound nodes preserve Kleene short-circuit evaluation.
+//! Boolean result. StyleCascade's if() handler evaluates the nodes
+//! (style_resolve::style_cascade), keeping Kleene short-circuit order.
 #![allow(non_snake_case)]
 
 use crate::{
-    kleene_value::{KleeneAnd, KleeneNot, KleeneOr, KleeneValue},
     media_queries::media_query_set::MediaQuerySet,
     parser::container_query_parser::ContainerCondition,
     production_style_sheet::QuerySet,
@@ -28,11 +28,6 @@ pub enum IfCondition {
     Or(Rc<Self>, Rc<Self>),
 }
 
-pub trait IfConditionEvaluator {
-    fn EvaluateMedia(&mut self, query: &QuerySet) -> KleeneValue;
-    fn EvaluateStyle(&mut self, query: &ContainerCondition) -> KleeneValue;
-}
-
 impl IfCondition {
     pub fn MediaFromCondition(
         condition: Rc<
@@ -45,39 +40,5 @@ impl IfCondition {
         Self::Media(Rc::new(MediaQuerySet::FromQueries(vec![Rc::new(
             MediaQuery::new(RestrictorType::kNone, String::from("all"), Some(condition)),
         )])))
-    }
-
-    pub fn Evaluate(&self, evaluator: &mut impl IfConditionEvaluator) -> KleeneValue {
-        match self {
-            Self::Supports(value) => {
-                if *value {
-                    KleeneValue::kTrue
-                } else {
-                    KleeneValue::kFalse
-                }
-            }
-            Self::Media(query) => evaluator.EvaluateMedia(query),
-            Self::Style(query) => evaluator.EvaluateStyle(query),
-            Self::Else => KleeneValue::kTrue,
-            Self::Unknown(_) => KleeneValue::kUnknown,
-            Self::Not(operand) => KleeneNot(operand.Evaluate(evaluator)),
-            Self::Nested(operand) => operand.Evaluate(evaluator),
-            Self::And(left, right) => {
-                let result = left.Evaluate(evaluator);
-                if result == KleeneValue::kFalse {
-                    result
-                } else {
-                    KleeneAnd(result, right.Evaluate(evaluator))
-                }
-            }
-            Self::Or(left, right) => {
-                let result = left.Evaluate(evaluator);
-                if result == KleeneValue::kTrue {
-                    result
-                } else {
-                    KleeneOr(result, right.Evaluate(evaluator))
-                }
-            }
-        }
     }
 }

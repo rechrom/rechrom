@@ -91,7 +91,7 @@ impl DocumentStyleEngine {
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
     ) -> Result<Option<Rc<Value>>, crate::serialization_style_query::SerializationValueError> {
         use crate::resolver::production_style_cascade::{
-            ComputeSerializationValue, ProductionCascadeInputs,
+            ComputeSerializationValue, StyleCascadeInputs,
         };
         use crate::serialization_style_query::SerializationValueError;
         self.EnsureAttached()?;
@@ -171,7 +171,7 @@ impl DocumentStyleEngine {
         let functions = crate::production_style_sheet::ProductionFunctionRegistry::FromRuleSets(
             &function_rules,
         );
-        ComputeSerializationValue(ProductionCascadeInputs {
+        ComputeSerializationValue(StyleCascadeInputs {
             document:Some(document),media:media.clone(),base,parent,root_style,match_result:MatchResult::default(),
             root_font_size,color_scheme_settings:self.color_scheme_settings,
             system_colors:crate::resolver::production_style_resolver::ProductionSystemColorContext::default(),

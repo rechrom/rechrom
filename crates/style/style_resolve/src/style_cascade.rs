@@ -32,9 +32,27 @@
 // production body to map; they are explicitly omitted, not fake methods.
 // Free map lookup helpers cc:209-227 are integrated into the Rust HashMap
 // get/cloned paths, retaining missing-vs-explicit-null variable shadowing.
-// The container query helper cc:232-268 and local conditional visitor remain
-// Rust control over required typed external DOM/query/AST collaborators.
+// The container query helper cc:232-268 and the local if() handler run over
+// the concrete container-query evaluator and IfCondition nodes. The
+// operations StyleCascade performs on the classes around it (CSSVariableData,
+// the parser, registries, @function rules, StyleBuilder) are methods of the
+// StyleResolverState that owns this element's resolution
+// (style_resolver_state/cascade_operations.rs).
 #![allow(non_snake_case)]
+
+pub mod active_interpolations;
+pub mod apply;
+pub mod cascade_resolver;
+
+pub use active_interpolations::{
+    ActiveInterpolations, ActiveInterpolationsMap, InterpolationKind,
+    ParseAnimationInterpolations, ParseTransitionInterpolations,
+};
+pub use apply::{
+    ApplyInlineProperties, ApplyMatchResult, ApplyMatchResultWithFilter, CascadeFallback,
+    DocumentScope, StyleCascadeInputs, StyleCascadeOutput,
+};
+pub use cascade_resolver::CascadeResolver;
 
 use super::cascade_filter::CascadeFilter;
 use super::cascade_map::CascadeMap;
@@ -43,10 +61,18 @@ use super::cascade_priority::CascadePriority;
 use super::match_result::{
     MatchResult, MatchedProperties, MatchedPropertySet, MixinParameterBindings, TreeScope,
 };
-use super::style_resolver_state::{ResolverValue, StyleResolverState, StyleResolverStateBackend};
+use super::style_resolver_state::{ResolverValue, StyleResolverState};
+use crate::css_syntax_definition::CSSSyntaxDefinition;
+use crate::production_css_value::{CSSUnparsedDeclarationValue, CSSVariableData};
+use style_sheets::if_condition::IfCondition;
+use style_sheets::media_queries::conditional_exp_node::ConditionalExpNodeVisitor;
+use style_sheets::media_queries::media_query_exp::MediaQueryExp;
+use style_sheets::parser::container_query_parser::ContainerSet;
+use style_sheets::production_style_sheet::{ProductionFunctionHandle, QuerySet};
+use style_sheets::style_rule::StyleRuleBase;
 use crate::css_primitive_value::UnitType;
 use crate::css_property_name::CSSPropertyName;
-use crate::kleene_value::{KleeneAnd, KleeneValue};
+use crate::kleene_value::{KleeneAnd, KleeneNot, KleeneOr, KleeneValue};
 use crate::media_queries::media_query_exp::{
     MediaQueryExpBounds, MediaQueryExpValue, MediaQueryOperator,
 };
@@ -71,523 +97,11 @@ use std::rc::Rc;
 use CSSParserTokenType::*;
 type ParserContext = CSSParserContext;
 type TokenStream<'a> = CSSParserTokenStream<'a, CSSTokenizer>;
-type Variable<B> = Rc<<B as StyleCascadeBackend>::VariableData>;
-type VariableMap<B> = HashMap<AtomicString, Option<Variable<B>>>;
-type Frame<B> = Rc<RefCell<FunctionContext<B>>>;
-
-/// Genuine external class APIs: CSSProperty/CustomProperty metadata, the
-/// separate ExpandCascade helper, CascadeResolver, DOM/layout and animation
-/// interpolation objects. Collection priorities and application decisions stay
-/// in StyleCascade. Every operation is required, with no default implementation.
-pub trait StyleCascadeBackend: StyleResolverStateBackend {
-    // Actual external CSSVariableData, CSSSyntaxDefinition and parser context.
-    type VariableData;
-    type Syntax;
-    type StyleRuleFunction;
-    type Rule;
-    type RuleGroup;
-    type ContainerQuerySet;
-    type ResolverCycleNode;
-    type ResolverLock;
-    type AnchorScope;
-    fn VariableText(&self, data: &Self::VariableData) -> String;
-    fn VariableFeatures(&self, data: &Self::VariableData) -> u32;
-    fn VariableNeedsResolution(&self, data: &Self::VariableData) -> bool;
-    fn VariableAnimationTainted(&self, data: &Self::VariableData) -> bool;
-    fn VariableAttrTainted(&self, data: &Self::VariableData) -> bool;
-    fn ExtractVariableFeatures(&self, token: &CSSParserToken) -> u32;
-    fn NewVariableData(
-        &self,
-        text: String,
-        animation_tainted: bool,
-        attr_tainted: bool,
-        features: u32,
-    ) -> Variable<Self>;
-    fn StripTrailingWhitespaceAndComments(&self, text: StringView) -> StringView;
-    fn UnparsedData(&self, value: &ResolverValue) -> Variable<Self>;
-    fn UnparsedParserContext(&self, value: &ResolverValue)
-        -> Option<Rc<ParserContext>>;
-    fn StrictParserContext(&self, document: &Self::Document) -> Rc<ParserContext>;
-    fn PendingShorthand(
-        &self,
-        value: &ResolverValue,
-    ) -> (CSSPropertyID, Rc<ResolverValue>);
-    fn NewUnparsedValue(
-        &self,
-        data: Variable<Self>,
-        context: Option<Rc<ParserContext>>,
-    ) -> Rc<ResolverValue>;
-    fn NewCyclicVariableValue(&self) -> Rc<ResolverValue>;
-    fn NewInvalidVariableValue(&self) -> Rc<ResolverValue>;
-    fn ConsumeCSSWideKeyword(
-        &self,
-        stream: &mut TokenStream<'_>,
-        context: &ParserContext,
-    ) -> Option<Rc<ResolverValue>>;
-    fn ParseSingleValue(
-        &self,
-        id: CSSPropertyID,
-        stream: &mut TokenStream<'_>,
-        context: &ParserContext,
-    ) -> Option<Rc<ResolverValue>>;
-    fn ParseShorthand(
-        &self,
-        id: CSSPropertyID,
-        stream: &mut TokenStream<'_>,
-        context: Option<&ParserContext>,
-    ) -> Option<Vec<(CSSPropertyID, Rc<ResolverValue>)>>;
-    fn ShorthandCacheValue(
-        &self,
-        resolver: &Self::CascadeResolver,
-    ) -> Option<Rc<ResolverValue>>;
-    fn ShorthandCacheProperties(
-        &self,
-        resolver: &Self::CascadeResolver,
-    ) -> Vec<(CSSPropertyID, Rc<ResolverValue>)>;
-    fn SetShorthandCache(
-        &self,
-        resolver: &mut Self::CascadeResolver,
-        value: Rc<ResolverValue>,
-        properties: Vec<(CSSPropertyID, Rc<ResolverValue>)>,
-    );
-    fn PropertyCycleNode(&self, name: &CSSPropertyName) -> Self::ResolverCycleNode;
-    fn FunctionCycleNode(&self, function: &Self::StyleRuleFunction) -> Self::ResolverCycleNode;
-    fn LocalCycleNode(
-        &self,
-        name: &AtomicString,
-        function: Option<&Self::StyleRuleFunction>,
-    ) -> Self::ResolverCycleNode;
-    fn ResolverDetectCycle(
-        &self,
-        resolver: &mut Self::CascadeResolver,
-        node: &Self::ResolverCycleNode,
-    ) -> bool;
-    fn ResolverInCycle(&self, resolver: &Self::CascadeResolver) -> bool;
-    fn ResolverLock(
-        &self,
-        resolver: &mut Self::CascadeResolver,
-        node: Self::ResolverCycleNode,
-    ) -> Self::ResolverLock;
-    fn ResolverUnlock(&self, resolver: &mut Self::CascadeResolver, lock: Self::ResolverLock);
-    fn ResolverAllowSubstitution(
-        &self,
-        resolver: &Self::CascadeResolver,
-        data: Option<&Self::VariableData>,
-    ) -> bool;
-    fn ResolverNextFunctionInvocationCount(&self, resolver: &mut Self::CascadeResolver) -> usize;
-    fn ResolverFunctionInvocationCount(&self, resolver: &Self::CascadeResolver) -> usize;
-    fn ResolverRandomValueCount(&self, resolver: &Self::CascadeResolver) -> usize;
-    fn ResolverSetRandomValueCount(&self, resolver: &mut Self::CascadeResolver, count: usize);
-    fn PropertyRegistrationSyntax(
-        &self,
-        document: &Self::Document,
-        name: &AtomicString,
-    ) -> Option<Rc<Self::Syntax>>;
-    fn SyntaxIsUniversal(&self, syntax: &Self::Syntax) -> bool;
-    fn SyntaxParse(
-        &self,
-        syntax: &Self::Syntax,
-        text: String,
-        context: &ParserContext,
-        local: &mut CSSParserLocalContext,
-        animation_tainted: bool,
-    ) -> Option<Rc<ResolverValue>>;
-    fn ConvertRegisteredPropertyValue(
-        &self,
-        state: &StyleResolverState<'_, Self>,
-        value: Rc<ResolverValue>,
-        context: &ParserContext,
-    ) -> Rc<ResolverValue>;
-    fn ConvertRegisteredPropertyVariableData(
-        &self,
-        value: &ResolverValue,
-        animation_tainted: bool,
-        attr_tainted: bool,
-    ) -> Variable<Self>;
-    fn BuilderVariableData(
-        &self,
-        state: &StyleResolverState<'_, Self>,
-        name: &AtomicString,
-        inherited: bool,
-    ) -> Option<Variable<Self>>;
-    fn BuilderInitialData(
-        &self,
-        state: &StyleResolverState<'_, Self>,
-    ) -> Option<Rc<Self::StyleInitialData>>;
-    fn InitialDataVariableData(
-        &self,
-        initial: &Self::StyleInitialData,
-        name: &AtomicString,
-    ) -> Option<Variable<Self>>;
-    fn ParentSetChildHasExplicitInheritance(&self, state: &StyleResolverState<'_, Self>);
-    fn ParentVariableData(
-        &self,
-        state: &StyleResolverState<'_, Self>,
-        name: &AtomicString,
-    ) -> Option<Variable<Self>>;
-    /// Records an actual document custom-property lookup. Local function
-    /// arguments use the same `--name` grammar but do not depend on the
-    /// element's inherited custom-property map, so callers invoke this only
-    /// after local frames have been exhausted.
-    fn MarkVariableReferenced(&self, name: &AtomicString);
-    fn MarkPropertyRegistryReferenced(&self, document: &Self::Document, name: &AtomicString);
-    fn IsValidVariableName(&self, name: StringView) -> bool;
-    fn ConsumeIdentFunction(
-        &self,
-        stream: &mut TokenStream<'_>,
-        context: &ParserContext,
-    ) -> Rc<ResolverValue>;
-    fn ComputeIdent(
-        &self,
-        value: &ResolverValue,
-        state: &StyleResolverState<'_, Self>,
-    ) -> AtomicString;
-    fn CSSFunctionsEnabled(&self) -> bool;
-    fn FlipRevertPropertyID(&self, value: &ResolverValue) -> CSSPropertyID;
-    fn FlipRevertedValue(
-        &self,
-        from: CSSPropertyID,
-        value: Rc<ResolverValue>,
-        flip: &ResolverValue,
-        state: &StyleResolverState<'_, Self>,
-    ) -> Rc<ResolverValue>;
-    fn EnterAnchorScope(
-        &self,
-        property: CSSPropertyID,
-        state: &StyleResolverState<'_, Self>,
-    ) -> Self::AnchorScope;
-    fn MathHasInvalidAnchorFunctions(
-        &self,
-        value: &ResolverValue,
-        state: &StyleResolverState<'_, Self>,
-    ) -> bool;
-    fn LeaveAnchorScope(&self, scope: Self::AnchorScope);
-    fn MixinParent(
-        &self,
-        bindings: &MixinParameterBindings,
-    ) -> Option<Rc<MixinParameterBindings>>;
-    fn MixinParameters(
-        &self,
-        bindings: &MixinParameterBindings,
-    ) -> Vec<(
-        AtomicString,
-        Option<Variable<Self>>,
-        Option<Variable<Self>>,
-        Rc<Self::Syntax>,
-    )>;
-    fn MixinBaseLocals(&self, bindings: &MixinParameterBindings) -> VariableMap<Self>;
-    fn MixinConditionalLocals(
-        &self,
-        bindings: &MixinParameterBindings,
-    ) -> Vec<(
-        AtomicString,
-        Vec<(Rc<Self::ContainerQuerySet>, Variable<Self>)>,
-    )>;
-    fn FindFunctionAcrossScopes(
-        &self,
-        document: &Self::Document,
-        name: &AtomicString,
-        scope: Option<&dyn TreeScope>,
-    ) -> Option<(Rc<Self::StyleRuleFunction>, Rc<dyn TreeScope>)>;
-    fn FunctionName(&self, function: &Self::StyleRuleFunction) -> AtomicString;
-    fn FunctionParameters(
-        &self,
-        function: &Self::StyleRuleFunction,
-    ) -> Vec<(AtomicString, Rc<Self::Syntax>, Option<Variable<Self>>)>;
-    fn FunctionReturnType(&self, function: &Self::StyleRuleFunction) -> Rc<Self::Syntax>;
-    fn ConsumeFunctionArguments(
-        &self,
-        stream: &mut TokenStream<'_>,
-        parameter_count: usize,
-    ) -> Vec<String>;
-    fn FunctionAsGroup(&self, function: &Self::StyleRuleFunction) -> Rc<Self::RuleGroup>;
-    fn RuleChildren(&self, group: &Self::RuleGroup) -> Vec<Rc<Self::Rule>>;
-    fn FunctionRuleKind(&self, rule: &Self::Rule) -> FunctionRuleKind;
-    fn FunctionRuleGroup(&self, rule: &Self::Rule) -> Rc<Self::RuleGroup>;
-    fn FunctionRuleDeclarations(&self, rule: &Self::Rule)
-        -> Vec<(CSSPropertyName, Variable<Self>)>;
-    fn SupportsConditionIsSupported(&self, rule: &Self::Rule) -> bool;
-    fn EvaluateFunctionalMediaRule(&self, rule: &Self::Rule, document: &Self::Document) -> bool;
-    fn ContainerRuleQueries(&self, rule: &Self::Rule) -> Rc<Self::ContainerQuerySet>;
-    fn EvaluateNavigationRule(&self, rule: &Self::Rule, document: &Self::Document) -> bool;
-    type AttrType;
-    type ShadowRoot;
-    type ContainerQuery;
-    type ContainerSelector;
-    type ContainerChange;
-    type MediaQueryFeatureExpNode;
-    type ConditionalExpNode;
-    type NavigationExpNode;
-    type NavigationTest;
-    type MediaQuerySet;
-    fn AttributeCycleNode(&self, name: &AtomicString) -> Self::ResolverCycleNode;
-    fn CSSArgumentGrammarEnabled(&self) -> bool;
-    fn ConsumeAttrType(&self, stream: &mut TokenStream<'_>) -> Option<Self::AttrType>;
-    fn DefaultAttrType(&self) -> Self::AttrType;
-    fn AttrTypeIsSyntax(&self, attr_type: &Self::AttrType) -> bool;
-    fn ParseAttrType(
-        &self,
-        attr_type: &Self::AttrType,
-        value: String,
-        context: &ParserContext,
-        local: &mut CSSParserLocalContext,
-    ) -> Option<Rc<ResolverValue>>;
-    fn ElementLowercaseIfNecessary(
-        &self,
-        element: &Self::Element,
-        name: AtomicString,
-    ) -> AtomicString;
-    fn ElementGetAttributeNS(
-        &self,
-        element: &Self::Element,
-        namespace: &AtomicString,
-        name: &AtomicString,
-    ) -> String;
-    fn ParseVariableDeclarationValue(
-        &self,
-        value: String,
-        animation_tainted: bool,
-        context: &ParserContext,
-    ) -> Option<Variable<Self>>;
-    fn ElementSupportsBaseAppearance(
-        &self,
-        element: &Self::Element,
-        appearance: AppearanceValue,
-    ) -> bool;
-    fn SetNeedsToUpdateComplexSafeAreaConstraints(&self, document: &Self::Document);
-    fn ElementTreeScopeRootShadowRoot(
-        &self,
-        element: &Self::Element,
-    ) -> Option<Rc<Self::ShadowRoot>>;
-    fn ShadowRootIsUserAgent(&self, root: &Self::ShadowRoot) -> bool;
-    fn ResolveEnvironmentVariable(
-        &self,
-        document: &Self::Document,
-        name: &AtomicString,
-        indices: Vec<u32>,
-        record_metrics: bool,
-    ) -> Option<Variable<Self>>;
-    fn ContainerQueries(&self, queries: &Self::ContainerQuerySet) -> Vec<Rc<Self::ContainerQuery>>;
-    fn QuerySelector(&self, query: &Self::ContainerQuery) -> Rc<Self::ContainerSelector>;
-    fn SelectorSelectsAnyContainer(&self, selector: &Self::ContainerSelector) -> bool;
-    fn QuerySetDependencyFlags(&self, query: &Self::ContainerQuery, result: &mut MatchResult);
-    fn QueryDetermineStartingElement(
-        &self,
-        element: &Self::Element,
-        pseudo: layout_style::style::computed_style_constants::PseudoId,
-        selector: &Self::ContainerSelector,
-        nearest_size_container: Option<&Self::Element>,
-    ) -> Option<Rc<Self::Element>>;
-    fn QueryFindContainer(
-        &self,
-        starting: Option<&Self::Element>,
-        selector: &Self::ContainerSelector,
-        scope: Option<&dyn TreeScope>,
-    ) -> Option<Rc<Self::Element>>;
-    fn NearestContainerChange(&self) -> Self::ContainerChange;
-    fn DescendantContainersChange(&self) -> Self::ContainerChange;
-    fn QueryEvalAndAdd(
-        &self,
-        container: &Self::Element,
-        query: &Self::ContainerQuery,
-        change: Self::ContainerChange,
-        result: &mut MatchResult,
-    ) -> bool;
-    fn NumericSyntaxParse(
-        &self,
-        text: String,
-        context: &ParserContext,
-        local: &mut CSSParserLocalContext,
-        animation_tainted: bool,
-        attr_tainted: bool,
-    ) -> Option<Rc<ResolverValue>>;
-    fn ResolverCurrentPropertyName(
-        &self,
-        resolver: &Self::CascadeResolver,
-    ) -> Option<CSSPropertyName>;
-    fn PrimitiveIsCalculated(&self, value: &ResolverValue) -> bool;
-    fn PrimitiveIsPx(&self, value: &ResolverValue) -> bool;
-    fn PrimitiveIsPercentage(&self, value: &ResolverValue) -> bool;
-    fn PrimitiveIsLength(&self, value: &ResolverValue) -> bool;
-    fn PrimitiveIsResolvableBeforeLayout(&self, value: &ResolverValue) -> bool;
-    fn PrimitiveIsNumber(&self, value: &ResolverValue) -> bool;
-    fn PrimitiveIsAngle(&self, value: &ResolverValue) -> bool;
-    fn PrimitiveIsTime(&self, value: &ResolverValue) -> bool;
-    fn PrimitiveIsResolution(&self, value: &ResolverValue) -> bool;
-    fn PrimitiveConvertToUnzoomedLength(
-        &self,
-        value: &ResolverValue,
-        state: &StyleResolverState<'_, Self>,
-    ) -> Length;
-    fn PrimitiveCreateFromLength(&self, length: Length, zoom: f32) -> Rc<ResolverValue>;
-    fn PrimitiveComputeNumber(
-        &self,
-        value: &ResolverValue,
-        state: &StyleResolverState<'_, Self>,
-    ) -> f64;
-    fn PrimitiveComputeDegrees(
-        &self,
-        value: &ResolverValue,
-        state: &StyleResolverState<'_, Self>,
-    ) -> f64;
-    fn PrimitiveComputeSeconds(
-        &self,
-        value: &ResolverValue,
-        state: &StyleResolverState<'_, Self>,
-    ) -> f64;
-    fn PrimitiveComputeDotsPerPixel(
-        &self,
-        value: &ResolverValue,
-        state: &StyleResolverState<'_, Self>,
-    ) -> f64;
-    fn NewNumericLiteralValue(&self, value: f64, unit: UnitType) -> Rc<ResolverValue>;
-    fn FeatureBounds(
-        &self,
-        feature: &Self::MediaQueryFeatureExpNode,
-    ) -> MediaQueryExpBounds<ResolverValue>;
-    fn FeatureName(&self, feature: &Self::MediaQueryFeatureExpNode) -> AtomicString;
-    fn FeatureReferenceValue(
-        &self,
-        feature: &Self::MediaQueryFeatureExpNode,
-    ) -> Rc<ResolverValue>;
-    fn EvalStyleRange(
-        &self,
-        reference: &ResolverValue,
-        bound: &ResolverValue,
-        op: MediaQueryOperator,
-        left: bool,
-    ) -> KleeneValue;
-    fn VariableEqualsIgnoringAttrTainting(
-        &self,
-        left: &Self::VariableData,
-        right: &Self::VariableData,
-    ) -> bool;
-    fn ConsumeIfCondition(
-        &self,
-        context: &ParserContext,
-        stream: &mut TokenStream<'_>,
-    ) -> Rc<Self::ConditionalExpNode>;
-    fn EvaluateIfExpression(
-        &self,
-        expression: &Self::ConditionalExpNode,
-        visitor: &mut dyn IfConditionVisitor<Self>,
-    ) -> KleeneValue;
-    fn NavigationNodeTest(&self, node: &Self::NavigationExpNode) -> Rc<Self::NavigationTest>;
-    fn SetNeedsStyleUpdateOnNavigation(&self, document: &Self::Document);
-    fn EvaluateFunctionalNavigationQuery(
-        &self,
-        document: &Self::Document,
-        test: &Self::NavigationTest,
-    ) -> bool;
-    fn EvaluateFunctionalMediaQuery(
-        &self,
-        document: &Self::Document,
-        query: &Self::MediaQuerySet,
-    ) -> bool;
-    fn IsSimpleSum(&self, text: String) -> bool;
-    type CascadeResolver;
-    type ActiveInterpolationsMap;
-    type ActiveInterpolations;
-    type PropertyHandle;
-    type ScrollbarGutter;
-    fn NewCascadeResolver(&self, filter: CascadeFilter) -> Self::CascadeResolver;
-    fn ResolverFilter(&self, resolver: &Self::CascadeResolver) -> CascadeFilter;
-    fn ResolverRejects(&self, resolver: &mut Self::CascadeResolver, property: &CSSProperty)
-        -> bool;
-    fn ResolverCollectFlags(
-        &self,
-        resolver: &mut Self::CascadeResolver,
-        property: &CSSProperty,
-        origin: CascadeOrigin,
-    );
-    fn ResolverFlags(&self, resolver: &Self::CascadeResolver) -> Flags;
-    fn ResolverAuthorFlags(&self, resolver: &Self::CascadeResolver) -> Flags;
-    fn ResolverRejectedFlags(&self, resolver: &Self::CascadeResolver) -> Flags;
-    fn CustomPropertyMetadata(&self, name: &AtomicString, document: &Self::Document)
-        -> CSSProperty;
-    fn SurrogateFor(&self, property: &CSSProperty, direction: WritingDirectionMode) -> CSSProperty;
-    // Calls the distinct cascade_expansion.h ExpandCascade, whose output uses
-    // the existing CascadePriority and CSSPropertyName rather than a new model.
-    fn ExpandCascade(
-        &self,
-        properties: &MatchedProperties,
-        document: &Self::Document,
-        index: usize,
-        visitor: &mut dyn FnMut(CascadePriority, CSSPropertyName),
-    );
-    fn PropertyValueAt(
-        &self,
-        set: &dyn MatchedPropertySet,
-        declaration: usize,
-    ) -> Rc<ResolverValue>;
-    fn InterpolationEntries(
-        &self,
-        map: &Self::ActiveInterpolationsMap,
-    ) -> Vec<(CSSPropertyName, Rc<Self::ActiveInterpolations>)>;
-    fn CSSPropertyHandle(&self, property: &CSSProperty) -> Self::PropertyHandle;
-    fn CustomPropertyHandle(&self, name: &AtomicString) -> Self::PropertyHandle;
-    fn FindInterpolation(
-        &self,
-        map: &Self::ActiveInterpolationsMap,
-        handle: &Self::PropertyHandle,
-    ) -> Option<Rc<Self::ActiveInterpolations>>;
-    fn FirstInterpolationIsInvalidatable(
-        &self,
-        interpolations: &Self::ActiveInterpolations,
-    ) -> bool;
-    // These two external animation operations construct their real
-    // InterpolationTypesMap/CSSInterpolationEnvironment from the supplied
-    // state/cascade/resolver and apply their own stack or transition object.
-    fn ApplyInvalidatableInterpolationStack(
-        &self,
-        interpolations: &Self::ActiveInterpolations,
-        state: &StyleResolverState<'_, Self>,
-        cascade: &mut StyleCascade<'_, '_, Self>,
-        resolver: &mut Self::CascadeResolver,
-    );
-    fn ApplyTransitionInterpolation(
-        &self,
-        interpolations: &Self::ActiveInterpolations,
-        state: &StyleResolverState<'_, Self>,
-        cascade: &mut StyleCascade<'_, '_, Self>,
-        resolver: &mut Self::CascadeResolver,
-    );
-    fn ApplyPhysicalProperty(
-        &self,
-        name: &CSSPropertyName,
-        property: &CSSProperty,
-        state: &StyleResolverState<'_, Self>,
-        value: &ResolverValue,
-    );
-    fn EnsureScopedValue(
-        &self,
-        value: Rc<ResolverValue>,
-        scope: Option<&dyn TreeScope>,
-    ) -> Rc<ResolverValue>;
-    fn NewUnsetValue(&self) -> Rc<ResolverValue>;
-    fn MathValueHasAnchorFunctions(&self, value: &ResolverValue) -> bool;
-    fn UnparsedContainsSafeAreaInsetBottom(&self, value: &ResolverValue) -> bool;
-    fn DocumentTreeScope(&self, document: &Self::Document) -> Rc<dyn TreeScope>;
-    fn DocumentElement(&self, document: &Self::Document) -> Option<Rc<Self::Element>>;
-    fn StandardizedBrowserZoomEnabled(&self, document: &Self::Document) -> bool;
-    fn SmallerViewportUnitsEnabled(&self) -> bool;
-    fn BuilderScrollbarGutter(
-        &self,
-        builder: &layout_style::style::computed_style::ComputedStyleBuilder,
-    ) -> Self::ScrollbarGutter;
-    fn ComputeScrollbarWidthsForViewportUnits(
-        &self,
-        document: &Self::Document,
-        overflow_x: EOverflow,
-        overflow_y: EOverflow,
-        gutter: Self::ScrollbarGutter,
-        width: EScrollbarWidth,
-        writing_mode: WritingMode,
-    ) -> gfx::Size;
-    fn BorderImageLonghands(&self) -> &[CSSPropertyID];
-    fn CSSLineClampEnabled(&self) -> bool;
-    fn CSSLineClampAsShorthandEnabled(&self) -> bool;
-}
+pub(crate) type Variable = Rc<CSSVariableData>;
+pub(crate) type VariableMap = HashMap<AtomicString, Option<Variable>>;
+type Frame = Rc<RefCell<FunctionContext>>;
+// cpp: MediaQueryFeatureExpNode over the production CSSValue classes.
+pub(crate) type MediaQueryFeatureExpNode = MediaQueryExp<ResolverValue, CSSUnparsedDeclarationValue>;
 
 // cpp dependency: resolver/cascade_interpolations.h:22-62. These borrowed map
 // references retain the source's requirement that incoming maps outlive cascade.
@@ -644,7 +158,7 @@ impl TokenSequence {
             attr_taint_ranges: Vec::new(),
         }
     }
-    fn FromData<B: StyleCascadeBackend>(b: &B, data: &B::VariableData) -> Self {
+    fn FromData(b: &StyleResolverState<'_>, data: &CSSVariableData) -> Self {
         let mut out = Self::new();
         out.animation_tainted = b.VariableAnimationTainted(data);
         out.features = b.VariableFeatures(data) & !(1 << 4);
@@ -662,9 +176,9 @@ impl TokenSequence {
     fn NonWhitespace(token: &CSSParserToken) -> bool {
         !matches!(token.GetType(), kWhitespaceToken | kCommentToken)
     }
-    fn AppendText<B: StyleCascadeBackend>(
+    fn AppendText(
         &mut self,
-        b: &B,
+        b: &StyleResolverState<'_>,
         text: StringView,
         tainted: bool,
         limit: usize,
@@ -703,19 +217,19 @@ impl TokenSequence {
         }
         true
     }
-    fn AppendValue<B: StyleCascadeBackend>(
+    fn AppendValue(
         &mut self,
-        b: &B,
+        b: &StyleResolverState<'_>,
         value: &ResolverValue,
         tainted: bool,
         limit: usize,
     ) -> bool {
         self.AppendText(b, StringView::from(&value.CssText()), tainted, limit)
     }
-    fn AppendData<B: StyleCascadeBackend>(
+    fn AppendData(
         &mut self,
-        b: &B,
-        data: &B::VariableData,
+        b: &StyleResolverState<'_>,
+        data: &CSSVariableData,
         tainted: bool,
         limit: usize,
     ) -> bool {
@@ -725,9 +239,9 @@ impl TokenSequence {
         self.animation_tainted |= b.VariableAnimationTainted(data);
         true
     }
-    fn AppendToken<B: StyleCascadeBackend>(
+    fn AppendToken(
         &mut self,
-        b: &B,
+        b: &StyleResolverState<'_>,
         token: &CSSParserToken,
         tainted: bool,
         text: StringView,
@@ -747,9 +261,9 @@ impl TokenSequence {
                 .push((start, self.original_text.length()));
         }
     }
-    fn AppendSequence<B: StyleCascadeBackend>(
+    fn AppendSequence(
         &mut self,
-        b: &B,
+        b: &StyleResolverState<'_>,
         sequence: &TokenSequence,
         tainted: bool,
         limit: usize,
@@ -765,9 +279,9 @@ impl TokenSequence {
         self.animation_tainted |= sequence.animation_tainted;
         true
     }
-    fn AppendFallback<B: StyleCascadeBackend>(
+    fn AppendFallback(
         &mut self,
-        b: &B,
+        b: &StyleResolverState<'_>,
         sequence: &TokenSequence,
         tainted: bool,
         limit: usize,
@@ -797,7 +311,7 @@ impl TokenSequence {
         }
         true
     }
-    fn BuildVariableData<B: StyleCascadeBackend>(&self, b: &B) -> Variable<B> {
+    fn BuildVariableData(&self, b: &StyleResolverState<'_>) -> Variable {
         b.NewVariableData(
             self.original_text.clone(),
             self.animation_tainted,
@@ -808,22 +322,21 @@ impl TokenSequence {
 }
 // cpp: style_cascade.h:502-541. Owned handles preserve the source call-stack
 // lifetime while allowing reentrant resolution of locals in the same frame.
-struct FunctionContext<B: StyleCascadeBackend> {
-    function: Option<Rc<B::StyleRuleFunction>>,
+struct FunctionContext {
+    function: Option<Rc<ProductionFunctionHandle>>,
     tree_scope: Option<Rc<dyn TreeScope>>,
-    arguments: VariableMap<B>,
-    locals: VariableMap<B>,
-    unresolved_locals: VariableMap<B>,
-    local_types: HashMap<AtomicString, Rc<B::Syntax>>,
-    parent: Option<Frame<B>>,
+    arguments: VariableMap,
+    locals: VariableMap,
+    unresolved_locals: VariableMap,
+    local_types: HashMap<AtomicString, Rc<CSSSyntaxDefinition>>,
+    parent: Option<Frame>,
     invocation_count: usize,
 }
 // cpp: style_cascade.h:822-825,854,856-857,861,863-864
-pub struct StyleCascade<'a, 's, B: StyleCascadeBackend> {
-    state_: &'a StyleResolverState<'s, B>,
-    backend_: &'a B,
+pub struct StyleCascade<'a, 's> {
+    state_: &'a StyleResolverState<'s>,
     match_result_: MatchResult,
-    interpolations_: CascadeInterpolations<'a, B::ActiveInterpolationsMap>,
+    interpolations_: CascadeInterpolations<'a, ActiveInterpolationsMap>,
     map_: CascadeMap,
     has_applied_: bool,
     needs_collect_from_match_result_: bool,
@@ -831,12 +344,11 @@ pub struct StyleCascade<'a, 's, B: StyleCascadeBackend> {
     depends_on_cascade_affecting_property_: bool,
     effective_zoom_changed_: bool,
 }
-impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
+impl<'a, 's> StyleCascade<'a, 's> {
     // cpp: style_cascade.h:79
-    pub fn new(state: &'a StyleResolverState<'s, B>, backend: &'a B) -> Self {
+    pub fn new(state: &'a StyleResolverState<'s>) -> Self {
         Self {
             state_: state,
-            backend_: backend,
             match_result_: MatchResult::default(),
             interpolations_: CascadeInterpolations::new(),
             map_: CascadeMap::new(),
@@ -858,7 +370,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     // cpp: style_cascade.cc:290-295
     pub fn AddInterpolations(
         &mut self,
-        map: &'a B::ActiveInterpolationsMap,
+        map: &'a ActiveInterpolationsMap,
         origin: CascadeOrigin,
     ) {
         self.needs_collect_from_interpolations_ = true;
@@ -876,8 +388,8 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
             self.map_.ClearAppliedFlags();
         }
         self.has_applied_ = true;
-        let b = self.backend_;
-        let mut resolver = b.NewCascadeResolver(filter);
+        let b = self.state_;
+        let mut resolver = CascadeResolver::new(filter);
         {
             let _phase = browser_tracing::span("style_resolve", "StyleCascade.ApplyHighPriority");
             self.ApplyCascadeAffecting(&mut resolver);
@@ -899,11 +411,11 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         }
         self.ApplyInterpolations(&mut resolver);
         self.state_
-            .SetComputedStyleFlagsFromAuthorFlags(b.ResolverAuthorFlags(&resolver));
-        if b.ResolverFlags(&resolver) & CSSProperty::kAnimation != 0 {
+            .SetComputedStyleFlagsFromAuthorFlags(resolver.AuthorFlags());
+        if resolver.Flags() & CSSProperty::kAnimation != 0 {
             self.state_.StyleBuilderMut().SetCanAffectAnimations();
         }
-        if b.ResolverRejectedFlags(&resolver) & CSSProperty::kLegacyOverlapping != 0 {
+        if resolver.RejectedFlags() & CSSProperty::kLegacyOverlapping != 0 {
             self.state_.SetRejectedLegacyOverlapping();
         }
         self.ApplyUnresolvedEnv(&mut resolver);
@@ -933,7 +445,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         tree_scope: Option<Rc<dyn TreeScope>>,
         mixin: Option<Rc<MixinParameterBindings>>,
         origin: CascadeOrigin,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
     ) -> Option<Rc<ResolverValue>> {
         let property = self.PropertyMetadata(name);
         let property = self.ResolveSurrogate(property);
@@ -952,7 +464,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
             return None;
         }
         if resolved.IsInvalidVariableValue() {
-            return Some(self.backend_.NewUnsetValue());
+            return Some(self.state_.NewUnsetValue());
         }
         Some(resolved)
     }
@@ -979,15 +491,14 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     }
     // cpp: style_cascade.cc:419-440. Static state-local resolver overload.
     pub fn ResolveForState(
-        state: &'a StyleResolverState<'s, B>,
-        backend: &'a B,
+        state: &'a StyleResolverState<'s>,
         name: &CSSPropertyName,
         value: Rc<ResolverValue>,
         scope: Option<Rc<dyn TreeScope>>,
         mixin: Option<Rc<MixinParameterBindings>>,
     ) -> Option<Rc<ResolverValue>> {
-        let mut cascade = Self::new(state, backend);
-        let mut resolver = backend.NewCascadeResolver(CascadeFilter::new());
+        let mut cascade = Self::new(state);
+        let mut resolver = CascadeResolver::new(CascadeFilter::new());
         cascade.Resolve(
             name,
             value,
@@ -1012,15 +523,14 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     fn CollectFromMatchResult(&mut self) {
         self.AddExplicitDefaults();
         for index in 0..self.match_result_.GetMatchedProperties().len() {
-            let backend = self.backend_;
+            let state = self.state_;
             let builder = self.state_.StyleBuilder();
             let direction =
                 WritingDirectionMode::new(builder.GetWritingMode(), builder.Direction());
             let mut depends_on_cascade_affecting_property = false;
             let map = &mut self.map_;
-            backend.ExpandCascade(
+            state.ExpandCascade(
                 &self.match_result_.GetMatchedProperties()[index],
-                self.state_.GetDocument(),
                 index,
                 &mut |priority, name| {
                     if name.IsCustomProperty() {
@@ -1029,7 +539,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                         let mut property = *CSSProperty::Get(name.Id());
                         if property.IsSurrogate() {
                             depends_on_cascade_affecting_property = true;
-                            property = backend.SurrogateFor(&property, direction);
+                            property = state.SurrogateFor(&property, direction);
                         }
                         map.Add(property.PropertyID(), priority);
                     }
@@ -1043,7 +553,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         for index in 0..self.interpolations_.entries.len() {
             let entry = &self.interpolations_.entries[index];
             let origin = entry.origin;
-            let entries = self.backend_.InterpolationEntries(entry.map);
+            let entries = self.state_.InterpolationEntries(entry.map);
             for (name, _) in entries {
                 let priority = CascadePriority::FromParts(
                     origin,
@@ -1086,8 +596,8 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                 .Add(id, CascadePriority::FromOrigin(CascadeOrigin::kNone));
         }
         if self
-            .backend_
-            .StandardizedBrowserZoomEnabled(self.GetDocument())
+            .state_
+            .StandardizedBrowserZoomEnabled()
         {
             for id in [
                 CSSPropertyID::kLetterSpacing,
@@ -1116,7 +626,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         self.CollectDeclarationsIfNeeded();
     }
     // cpp: style_cascade.cc:614-655
-    fn ApplyCascadeAffecting(&mut self, resolver: &mut B::CascadeResolver) {
+    fn ApplyCascadeAffecting(&mut self, resolver: &mut CascadeResolver) {
         let direction = self.state_.StyleBuilder().Direction();
         let writing_mode = self.state_.StyleBuilder().GetWritingMode();
         let zoom = self.state_.StyleBuilder().EffectiveZoom();
@@ -1145,7 +655,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         }
     }
     // cpp: style_cascade.cc:659-696
-    fn ApplyViewportUnitAffecting(&mut self, resolver: &mut B::CascadeResolver) {
+    fn ApplyViewportUnitAffecting(&mut self, resolver: &mut CascadeResolver) {
         use layout_style::style::computed_style_constants::PseudoId;
         if !self.IsRootElement()
             || self.state_.IsForPseudoElement()
@@ -1168,16 +678,15 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         }
         let to_subtract = {
             let builder = self.state_.StyleBuilder();
-            self.backend_.ComputeScrollbarWidthsForViewportUnits(
-                self.GetDocument(),
+            self.state_.ComputeScrollbarWidthsForViewportUnits(
                 builder.OverflowX(),
                 builder.OverflowY(),
-                self.backend_.BuilderScrollbarGutter(&builder),
+                self.state_.BuilderScrollbarGutter(&builder),
                 builder.ScrollbarWidth(),
                 builder.GetWritingMode(),
             )
         };
-        if self.backend_.SmallerViewportUnitsEnabled() {
+        if self.state_.SmallerViewportUnitsEnabled() {
             self.state_
                 .SubtractScrollbarsFromViewportUnits(&to_subtract);
         }
@@ -1186,7 +695,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
             .SetUnconditionalScrollbarSize(&to_subtract);
     }
     // cpp: style_cascade.cc:698-706
-    fn ApplyHighPriority(&mut self, resolver: &mut B::CascadeResolver) {
+    fn ApplyHighPriority(&mut self, resolver: &mut CascadeResolver) {
         let mut bits = self.map_.HighPriorityBits();
         while bits != 0 {
             let index = bits.trailing_zeros();
@@ -1195,8 +704,8 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         }
     }
     // cpp: style_cascade.cc:708-804
-    fn ApplyWideOverlapping(&mut self, resolver: &mut B::CascadeResolver) {
-        let border_image = self.backend_.BorderImageLonghands().to_vec();
+    fn ApplyWideOverlapping(&mut self, resolver: &mut CascadeResolver) {
+        let border_image = self.state_.BorderImageLonghands().to_vec();
         self.ApplyWide(CSSPropertyID::kWebkitBorderImage, &border_image, resolver);
         self.ApplyWide(
             CSSPropertyID::kPerspectiveOrigin,
@@ -1225,7 +734,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
             &[CSSPropertyID::kBoxDecorationBreak],
             resolver,
         );
-        if self.backend_.CSSLineClampEnabled() && !self.backend_.CSSLineClampAsShorthandEnabled() {
+        if self.state_.CSSLineClampEnabled() && !self.state_.CSSLineClampAsShorthandEnabled() {
             self.ApplyWide(
                 CSSPropertyID::kLineClamp,
                 &[CSSPropertyID::kAlternativeWebkitLineClampLonghand],
@@ -1237,10 +746,10 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         &mut self,
         wide: CSSPropertyID,
         narrow: &[CSSPropertyID],
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
     ) {
         let property = CSSProperty::Get(wide);
-        if !self.backend_.ResolverFilter(resolver).Accepts(property) {
+        if !resolver.Filter().Accepts(property) {
             return;
         }
         let name = property.GetCSSPropertyName();
@@ -1258,7 +767,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         }
     }
     // cpp: style_cascade.cc:810-852
-    fn ApplyMatchResult(&mut self, resolver: &mut B::CascadeResolver) {
+    fn ApplyMatchResult(&mut self, resolver: &mut CascadeResolver) {
         let mut trace = browser_tracing::span("style_resolve", "StyleCascade.ApplyDeclarations");
         let native_started = browser_tracing::enabled().then(std::time::Instant::now);
         let properties: Vec<_> = self.map_.NativeBitset().BeginAfterHighPriority().collect();
@@ -1270,7 +779,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                 continue;
             }
             let property = CSSProperty::Get(id);
-            if self.backend_.ResolverRejects(resolver, property) {
+            if resolver.Rejects(property) {
                 continue;
             }
             native_applied += 1;
@@ -1298,14 +807,14 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                 continue;
             }
             let property = self.PropertyMetadata(&name);
-            if self.backend_.ResolverRejects(resolver, &property) {
+            if resolver.Rejects(&property) {
                 continue;
             }
             self.LookupAndApplyDeclaration(&name, &property, resolver);
         }
     }
     // cpp: style_cascade.cc:854-860
-    fn ApplyInterpolations(&mut self, resolver: &mut B::CascadeResolver) {
+    fn ApplyInterpolations(&mut self, resolver: &mut CascadeResolver) {
         for index in 0..self.interpolations_.entries.len() {
             let entry = &self.interpolations_.entries[index];
             let map = entry.map;
@@ -1316,12 +825,12 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     // cpp: style_cascade.cc:862-895
     fn ApplyInterpolationMap(
         &mut self,
-        map: &B::ActiveInterpolationsMap,
+        map: &ActiveInterpolationsMap,
         origin: CascadeOrigin,
         index: usize,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
     ) {
-        for (name, interpolations) in self.backend_.InterpolationEntries(map) {
+        for (name, interpolations) in self.state_.InterpolationEntries(map) {
             let priority = CascadePriority::WithAlreadyApplied(
                 CascadePriority::FromParts(
                     origin,
@@ -1337,7 +846,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                 true,
             );
             let raw_property = self.PropertyMetadata(&name);
-            if self.backend_.ResolverRejects(resolver, &raw_property) {
+            if resolver.Rejects(&raw_property) {
                 continue;
             }
             let property = self.ResolveSurrogate(raw_property);
@@ -1362,19 +871,19 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         name: &CSSPropertyName,
         property: &CSSProperty,
         priority: CascadePriority,
-        interpolations: &B::ActiveInterpolations,
-        resolver: &mut B::CascadeResolver,
+        interpolations: &ActiveInterpolations,
+        resolver: &mut CascadeResolver,
     ) {
-        let backend = self.backend_;
-        if backend.FirstInterpolationIsInvalidatable(interpolations) {
-            backend.ApplyInvalidatableInterpolationStack(
+        let state = self.state_;
+        if state.FirstInterpolationIsInvalidatable(interpolations) {
+            state.ApplyInvalidatableInterpolationStack(
                 interpolations,
                 self.state_,
                 self,
                 resolver,
             );
         } else {
-            backend.ApplyTransitionInterpolation(interpolations, self.state_, self, resolver);
+            state.ApplyTransitionInterpolation(interpolations, self.state_, self, resolver);
         }
         if let Some(visited) = property.GetVisitedProperty() {
             let visited_name = visited.GetCSSPropertyName();
@@ -1388,11 +897,11 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         let _ = name; // Custom names are retained for interpolation environment callbacks.
     }
     // cpp: style_cascade.cc:936-941
-    pub fn LookupAndApply(&mut self, name: &CSSPropertyName, resolver: &mut B::CascadeResolver) {
+    pub fn LookupAndApply(&mut self, name: &CSSPropertyName, resolver: &mut CascadeResolver) {
         let property = self.PropertyMetadata(name);
         self.LookupAndApplyProperty(name, &property, resolver);
     }
-    fn LookupAndApplyById(&mut self, id: CSSPropertyID, resolver: &mut B::CascadeResolver) {
+    fn LookupAndApplyById(&mut self, id: CSSPropertyID, resolver: &mut CascadeResolver) {
         self.LookupAndApplyProperty(&CSSPropertyName::new(id), CSSProperty::Get(id), resolver);
     }
     // cpp: style_cascade.cc:943-960
@@ -1400,12 +909,12 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         &mut self,
         name: &CSSPropertyName,
         property: &CSSProperty,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
     ) {
         if self.map_.Find(name).is_none() {
             return;
         }
-        if self.backend_.ResolverRejects(resolver, property) {
+        if resolver.Rejects(property) {
             return;
         }
         self.LookupAndApplyValue(name, property, resolver);
@@ -1415,7 +924,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         &mut self,
         name: &CSSPropertyName,
         property: &CSSProperty,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
     ) {
         let priority = self.map_.At(name);
         if (priority.GetOrigin() as u8) < CascadeOrigin::kAnimation as u8 {
@@ -1429,7 +938,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         &mut self,
         name: &CSSPropertyName,
         property: &CSSProperty,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
     ) {
         let p = self
             .map_
@@ -1442,7 +951,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         let priority = *p;
         let mut origin = priority.GetOrigin();
         let value = if origin == CascadeOrigin::kNone {
-            self.backend_.NewUnsetValue()
+            self.state_.NewUnsetValue()
         } else {
             self.ValueAt(priority)
         };
@@ -1459,9 +968,9 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
             &mut origin,
             resolver,
         );
-        let value = self.backend_.EnsureScopedValue(value, scope.as_deref());
+        let value = self.state_.EnsureScopedValue(value, scope.as_deref());
         let resolved = started.map(|_| std::time::Instant::now());
-        self.backend_
+        self.state_
             .ApplyPhysicalProperty(name, property, self.state_, &value);
         if let (Some(started), Some(resolved)) = (started, resolved) {
             let applied = std::time::Instant::now();
@@ -1485,7 +994,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         &mut self,
         name: &CSSPropertyName,
         property: &CSSProperty,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
     ) {
         let p = self
             .map_
@@ -1502,7 +1011,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         let map = self.interpolations_.entries[priority.GetDeclarationIndex()].map;
         let handle = self.ToPropertyHandle(name, priority);
         let interpolations = self
-            .backend_
+            .state_
             .FindInterpolation(map, &handle)
             .expect("source CHECK: interpolation handle must exist");
         self.ApplyInterpolation(name, property, priority, &interpolations, resolver);
@@ -1510,7 +1019,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     // cpp: style_cascade.cc:145-166; matched-property data access uses the
     // actual erased CSSPropertyValueSet class API, not another property model.
     fn ValueAt(&self, priority: CascadePriority) -> Rc<ResolverValue> {
-        self.backend_.PropertyValueAt(
+        self.state_.PropertyValueAt(
             self.match_result_.GetMatchedProperties()[priority.GetRuleIndex()]
                 .properties
                 .as_ref(),
@@ -1519,8 +1028,8 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     }
     fn PropertyMetadata(&self, name: &CSSPropertyName) -> CSSProperty {
         if name.IsCustomProperty() {
-            self.backend_
-                .CustomPropertyMetadata(name.ToAtomicString(), self.GetDocument())
+            self.state_
+                .CustomPropertyMetadata(name.ToAtomicString())
         } else {
             *CSSProperty::Get(name.Id())
         }
@@ -1530,12 +1039,12 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         &self,
         name: &CSSPropertyName,
         priority: CascadePriority,
-    ) -> B::PropertyHandle {
+    ) -> CSSPropertyName {
         let id = ConvertToCSSPropertyID(priority.GetRuleIndex() as i32);
         if id == CSSPropertyID::kVariable {
-            self.backend_.CustomPropertyHandle(name.ToAtomicString())
+            self.state_.CustomPropertyHandle(name.ToAtomicString())
         } else {
-            self.backend_.CSSPropertyHandle(CSSProperty::Get(id))
+            self.state_.CSSPropertyHandle(CSSProperty::Get(id))
         }
     }
     // cpp: style_cascade.cc:195-207
@@ -1548,14 +1057,11 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     // cpp: style_cascade.cc:1029-1031
     fn IsRootElement(&self) -> bool {
         let element = self.state_.GetElement();
-        self.backend_
-            .DocumentElement(self.GetDocument())
+        self.state_
+            .DocumentElement()
             .is_some_and(|root| Rc::ptr_eq(&root, &element))
     }
     // cpp: style_cascade.cc:3106-3128
-    fn GetDocument(&self) -> &B::Document {
-        self.state_.GetDocument()
-    }
     fn GetTreeScope(&self, priority: CascadePriority) -> Option<Rc<dyn TreeScope>> {
         match priority.GetOrigin() {
             CascadeOrigin::kAuthor => {
@@ -1567,7 +1073,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                 )
             }
             CascadeOrigin::kAuthorPresentationalHint => {
-                Some(self.backend_.DocumentTreeScope(self.GetDocument()))
+                Some(self.state_.DocumentTreeScope())
             }
             _ => None,
         }
@@ -1591,7 +1097,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         }
         self.depends_on_cascade_affecting_property_ = true;
         let builder = self.state_.StyleBuilder();
-        self.backend_.SurrogateFor(
+        self.state_.SurrogateFor(
             &property,
             WritingDirectionMode::new(builder.GetWritingMode(), builder.Direction()),
         )
@@ -1605,7 +1111,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
             )
     }
     // cpp: style_cascade.cc:3046-3099. Safe-area token resolution and simple-sum check; use counter omitted.
-    fn ApplyUnresolvedEnv(&mut self, _resolver: &mut B::CascadeResolver) {
+    fn ApplyUnresolvedEnv(&mut self, _resolver: &mut CascadeResolver) {
         if !self.state_.StyleBuilder().HasEnvSafeAreaInsetBottom()
             || !self.map_.NativeBitset().Has(CSSPropertyID::kBottom)
         {
@@ -1619,11 +1125,11 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         if !value.IsUnparsedDeclaration() {
             return;
         }
-        if !self.backend_.UnparsedContainsSafeAreaInsetBottom(&value) {
+        if !self.state_.UnparsedContainsSafeAreaInsetBottom(&value) {
             return;
         }
         let node = self
-            .backend_
+            .state_
             .PropertyCycleNode(&CSSPropertyName::new(CSSPropertyID::kBottom));
         self.WithResolverLock(_resolver, node, |this, resolver| {
             let mut sequence = TokenSequence::new();
@@ -1632,10 +1138,10 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                 .match_result_
                 .ScopeFromTreeOrderHandle(properties.data_.tree_order);
             let text = this
-                .backend_
-                .VariableText(&this.backend_.UnparsedData(&value));
+                .state_
+                .VariableText(&this.state_.UnparsedData(&value));
             let context = this
-                .backend_
+                .state_
                 .UnparsedParserContext(&value)
                 .expect("source safe-area unparsed value has parser context");
             let mut stream = TokenStream::new(StringView::from(&text), 0);
@@ -1650,7 +1156,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
             ) {
                 return;
             }
-            if this.backend_.IsSimpleSum(sequence.OriginalText()) {
+            if this.state_.IsSimpleSum(sequence.OriginalText()) {
                 this.state_
                     .StyleBuilderMut()
                     .SetIsBottomRelativeToSafeAreaInset(true);
@@ -1658,17 +1164,17 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         })
     }
 }
-impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
+impl<'a, 's> StyleCascade<'a, 's> {
     fn WithResolverLock<T>(
         &mut self,
-        resolver: &mut B::CascadeResolver,
-        node: B::ResolverCycleNode,
-        f: impl FnOnce(&mut Self, &mut B::CascadeResolver) -> T,
+        resolver: &mut CascadeResolver,
+        node: CSSPropertyName,
+        f: impl FnOnce(&mut Self, &mut CascadeResolver) -> T,
     ) -> T {
-        let b = self.backend_;
-        let lock = b.ResolverLock(resolver, node);
+        let b = self.state_;
+        let lock = resolver.Lock(node);
         let result = f(self, resolver);
-        b.ResolverUnlock(resolver, lock);
+        resolver.Unlock(lock);
         result
     }
     // cpp: style_cascade.cc:1177-1211.
@@ -1681,7 +1187,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         mixin: Option<Rc<MixinParameterBindings>>,
         priority: CascadePriority,
         origin: &mut CascadeOrigin,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
     ) -> Rc<ResolverValue> {
         let result = self
             .ResolveSubstitutionsValue(property, name, value, scope.clone(), mixin, resolver)
@@ -1697,19 +1203,18 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
             return self.ResolveRevertTo(p, property, name, priority, origin, resolver);
         }
         if result.IsFlipRevertValue() {
-            let id = self.backend_.FlipRevertPropertyID(&result);
+            let id = self.state_.FlipRevertPropertyID(&result);
             let to = self.ResolveSurrogate(*CSSProperty::Get(id));
             let to_name = to.GetCSSPropertyName();
             let unflipped = self.ResolveRevertLayer(&to, &to_name, priority, origin, resolver);
             let flipped =
-                self.backend_
+                self.state_
                     .FlipRevertedValue(to.PropertyID(), unflipped, &result, self.state_);
             return self.ResolveValue(
                 property, name, flipped, scope, None, priority, origin, resolver,
             );
         }
-        self.backend_
-            .ResolverCollectFlags(resolver, property, *origin);
+        resolver.CollectFlags(property, *origin);
         if result.IsMathFunctionValue() {
             return self.ResolveMathFunction(property, result, scope);
         }
@@ -1722,7 +1227,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         name: &CSSPropertyName,
         priority: CascadePriority,
         origin: &mut CascadeOrigin,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
     ) -> Rc<ResolverValue> {
         let target = match *origin {
             CascadeOrigin::kUserAgent => CascadeOrigin::kNone,
@@ -1735,7 +1240,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
             }
         };
         if target == CascadeOrigin::kNone {
-            return self.backend_.NewUnsetValue();
+            return self.state_.NewUnsetValue();
         }
         let p = self.map_.FindForOrigin(name, target).copied();
         self.ResolveRevertTo(p, property, name, priority, origin, resolver)
@@ -1746,7 +1251,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         name: &CSSPropertyName,
         priority: CascadePriority,
         origin: &mut CascadeOrigin,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
     ) -> Rc<ResolverValue> {
         let p = self
             .map_
@@ -1761,11 +1266,11 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         name: &CSSPropertyName,
         priority: CascadePriority,
         origin: &mut CascadeOrigin,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
     ) -> Rc<ResolverValue> {
         let Some(p) = p.filter(|p| p.HasOrigin() && *p < priority) else {
             *origin = CascadeOrigin::kNone;
-            return self.backend_.NewUnsetValue();
+            return self.state_.NewUnsetValue();
         };
         *origin = p.GetOrigin();
         let value = self.ValueAt(p);
@@ -1787,7 +1292,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         value: Rc<ResolverValue>,
         scope: Option<Rc<dyn TreeScope>>,
     ) -> Rc<ResolverValue> {
-        let b = self.backend_;
+        let b = self.state_;
         if !b.MathValueHasAnchorFunctions(&value) {
             return value;
         }
@@ -1809,13 +1314,13 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         value: Rc<ResolverValue>,
         scope: Option<Rc<dyn TreeScope>>,
         mut mixin: Option<Rc<MixinParameterBindings>>,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
     ) -> Option<Rc<ResolverValue>> {
         if mixin.is_some() {
             if value.IsUnparsedDeclaration() {
                 if !self
-                    .backend_
-                    .VariableNeedsResolution(&self.backend_.UnparsedData(&value))
+                    .state_
+                    .VariableNeedsResolution(&self.state_.UnparsedData(&value))
                 {
                     mixin = None;
                 }
@@ -1825,7 +1330,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         }
         let mut chain = Vec::new();
         while let Some(binding) = mixin {
-            mixin = self.backend_.MixinParent(binding.as_ref());
+            mixin = self.state_.MixinParent(binding.as_ref());
             chain.push(binding);
         }
         chain.reverse();
@@ -1842,8 +1347,8 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         scope: Option<Rc<dyn TreeScope>>,
         chain: &[Rc<MixinParameterBindings>],
         index: usize,
-        frame: Option<Frame<B>>,
-        resolver: &mut B::CascadeResolver,
+        frame: Option<Frame>,
+        resolver: &mut CascadeResolver,
     ) -> Option<Rc<ResolverValue>> {
         if index == chain.len() {
             if value.IsUnparsedDeclaration() {
@@ -1867,10 +1372,10 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         let unparsed = if value.IsUnparsedDeclaration() {
             value.clone()
         } else {
-            self.backend_.PendingShorthand(&value).1
+            self.state_.PendingShorthand(&value).1
         };
         let context = self.GetParserContext(&unparsed);
-        let b = self.backend_;
+        let b = self.state_;
         let bindings = &chain[index];
         let mut arguments = HashMap::new();
         let mut defaults = HashMap::new();
@@ -1941,12 +1446,12 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         name: &CSSPropertyName,
         value: Rc<ResolverValue>,
         scope: Option<Rc<dyn TreeScope>>,
-        frame: Option<Frame<B>>,
-        resolver: &mut B::CascadeResolver,
+        frame: Option<Frame>,
+        resolver: &mut CascadeResolver,
     ) -> Rc<ResolverValue> {
-        let node = self.backend_.PropertyCycleNode(name);
+        let node = self.state_.PropertyCycleNode(name);
         self.WithResolverLock(resolver, node, |this, resolver| {
-            let b = this.backend_;
+            let b = this.state_;
             let original = b.UnparsedData(&value);
             let mut data = Some(original.clone());
             if b.VariableNeedsResolution(&original) {
@@ -1959,26 +1464,22 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                 );
             }
             let registered =
-                b.PropertyRegistrationSyntax(this.GetDocument(), &name.ToAtomicString());
+                b.PropertyRegistrationSyntax(&name.ToAtomicString());
             if let (Some(syntax), Some(data)) = (&registered, &data) {
                 let features = b.VariableFeatures(data);
                 if !b.SyntaxIsUniversal(syntax)
                     && ((features & ((1 << 0) | (1 << 2)) != 0)
                         || (features & (1 << 1) != 0 && this.IsRootElement()))
                 {
-                    b.ResolverDetectCycle(
-                        resolver,
-                        &b.PropertyCycleNode(&CSSPropertyName::new(CSSPropertyID::kFontSize)),
+                    resolver.DetectCycle(&b.PropertyCycleNode(&CSSPropertyName::new(CSSPropertyID::kFontSize)),
                     );
                 }
                 if features & (1 << 2) != 0 {
-                    b.ResolverDetectCycle(
-                        resolver,
-                        &b.PropertyCycleNode(&CSSPropertyName::new(CSSPropertyID::kLineHeight)),
+                    resolver.DetectCycle(&b.PropertyCycleNode(&CSSPropertyName::new(CSSPropertyID::kLineHeight)),
                     );
                 }
             }
-            if b.ResolverInCycle(resolver) {
+            if resolver.InCycle() {
                 return b.NewCyclicVariableValue();
             }
             let Some(data) = data else {
@@ -2001,12 +1502,12 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         name: &CSSPropertyName,
         value: Rc<ResolverValue>,
         scope: Option<Rc<dyn TreeScope>>,
-        frame: Option<Frame<B>>,
-        resolver: &mut B::CascadeResolver,
+        frame: Option<Frame>,
+        resolver: &mut CascadeResolver,
     ) -> Rc<ResolverValue> {
-        let node = self.backend_.PropertyCycleNode(name);
+        let node = self.state_.PropertyCycleNode(name);
         self.WithResolverLock(resolver, node, |this, resolver| {
-            let b = this.backend_;
+            let b = this.state_;
             let data = b.UnparsedData(&value);
             let context = this.GetParserContext(&value);
             this.state_.StyleBuilderMut().SetHasVariableReference();
@@ -2043,15 +1544,14 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         name: &CSSPropertyName,
         value: Rc<ResolverValue>,
         scope: Option<Rc<dyn TreeScope>>,
-        frame: Option<Frame<B>>,
-        resolver: &mut B::CascadeResolver,
+        frame: Option<Frame>,
+        resolver: &mut CascadeResolver,
     ) -> Rc<ResolverValue> {
-        let node = self.backend_.PropertyCycleNode(name);
+        let node = self.state_.PropertyCycleNode(name);
         self.WithResolverLock(resolver, node, |this, resolver| {
-            let b = this.backend_;
+            let b = this.state_;
             this.state_.StyleBuilderMut().SetHasVariableReference();
-            let cached = b
-                .ShorthandCacheValue(resolver)
+            let cached = resolver.ShorthandCacheValue()
                 .is_some_and(|cached| Rc::ptr_eq(&cached, &value));
             if !cached {
                 let (id, shorthand) = b.PendingShorthand(&value);
@@ -2094,14 +1594,14 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                 let Some(properties) = parsed else {
                     return b.NewUnsetValue();
                 };
-                b.SetShorthandCache(resolver, value, properties);
+                resolver.SetShorthandCache(value, properties);
             }
             let unvisited = if property.IsVisited() {
                 property.GetUnvisitedProperty().expect("visited property")
             } else {
                 property
             };
-            for (id, value) in b.ShorthandCacheProperties(resolver) {
+            for (id, value) in resolver.ShorthandCacheProperties() {
                 let longhand = this.ResolveSurrogate(*CSSProperty::Get(id));
                 if unvisited.HasEqualCSSPropertyName(&longhand) {
                     return value;
@@ -2113,14 +1613,14 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     // cpp: style_cascade.cc:1652-1670.
     fn ResolveVariableData(
         &mut self,
-        data: Variable<B>,
+        data: Variable,
         scope: Option<Rc<dyn TreeScope>>,
         context: &ParserContext,
-        frame: Option<Frame<B>>,
-        resolver: &mut B::CascadeResolver,
-    ) -> Option<Variable<B>> {
-        let mut sequence = TokenSequence::FromData(self.backend_, &data);
-        let text = self.backend_.VariableText(&data);
+        frame: Option<Frame>,
+        resolver: &mut CascadeResolver,
+    ) -> Option<Variable> {
+        let mut sequence = TokenSequence::FromData(self.state_, &data);
+        let text = self.state_.VariableText(&data);
         let mut stream = TokenStream::new(StringView::from(&text), 0);
         if !self.ResolveTokensInto(
             &mut stream,
@@ -2133,16 +1633,16 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         ) {
             return None;
         }
-        Some(sequence.BuildVariableData(self.backend_))
+        Some(sequence.BuildVariableData(self.state_))
     }
     // cpp: style_cascade.cc:1672-1742. Complete token dispatch and nesting.
     fn ResolveTokensInto(
         &mut self,
         stream: &mut TokenStream<'_>,
         scope: Option<Rc<dyn TreeScope>>,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
-        frame: Option<Frame<B>>,
+        frame: Option<Frame>,
         stop: CSSParserTokenType,
         out: &mut TokenSequence,
     ) -> bool {
@@ -2210,8 +1710,8 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                     );
                 }
                 _ if token.GetType() == kFunctionToken
-                    && self.backend_.IsValidVariableName(token.Value())
-                    && self.backend_.CSSFunctionsEnabled() =>
+                    && self.state_.IsValidVariableName(token.Value())
+                    && self.state_.CSSFunctionsEnabled() =>
                 {
                     let mut guard = BlockGuard::new(stream);
                     success &= self.ResolveFunctionInto(
@@ -2237,7 +1737,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                     stream.ConsumeRaw();
                     let end = stream.Offset();
                     out.AppendToken(
-                        self.backend_,
+                        self.state_,
                         &token,
                         stream.IsAttrTainted(start, end),
                         stream.StringRangeAt(start, end - start),
@@ -2252,9 +1752,9 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         &mut self,
         stream: &mut TokenStream<'_>,
         scope: Option<Rc<dyn TreeScope>>,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
-        frame: Option<Frame<B>>,
+        frame: Option<Frame>,
         out: &mut TokenSequence,
     ) -> bool {
         let name = self.ConsumeAndComputeVariableName(stream, context);
@@ -2273,23 +1773,23 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
             }
             current = local.borrow().parent.clone();
         }
-        let b = self.backend_;
+        let b = self.state_;
         b.MarkVariableReferenced(&name);
-        let property = b.CustomPropertyMetadata(&name, self.GetDocument());
-        if b.PropertyRegistrationSyntax(self.GetDocument(), &name)
+        let property = b.CustomPropertyMetadata(&name);
+        if b.PropertyRegistrationSyntax(&name)
             .is_some()
         {
-            b.MarkPropertyRegistryReferenced(self.GetDocument(), &name);
+            b.MarkPropertyRegistryReferenced(&name);
         }
         let property_name = CSSPropertyName::custom(name.clone());
-        if !b.ResolverDetectCycle(resolver, &b.PropertyCycleNode(&property_name)) {
+        if !resolver.DetectCycle(&b.PropertyCycleNode(&property_name)) {
             self.LookupAndApply(&property_name, resolver);
         }
         let mut data = b.BuilderVariableData(self.state_, &name, property.IsInherited());
-        if !b.ResolverAllowSubstitution(resolver, data.as_deref()) {
+        if !resolver.AllowSubstitution(data.as_deref()) {
             data = None;
         }
-        if b.ResolverInCycle(resolver) {
+        if resolver.InCycle() {
             return false;
         }
         self.AppendDataWithFallback(data, stream, scope, resolver, context, frame, out)
@@ -2299,9 +1799,9 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         &mut self,
         stream: &mut TokenStream<'_>,
         scope: Option<Rc<dyn TreeScope>>,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
-        frame: Option<Frame<B>>,
+        frame: Option<Frame>,
         out: &mut TokenSequence,
     ) -> bool {
         if let Some(frame) = frame {
@@ -2310,11 +1810,11 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         }
         let name = self.ConsumeAndComputeVariableName(stream, context);
         let property = self
-            .backend_
-            .CustomPropertyMetadata(&name, self.GetDocument());
+            .state_
+            .CustomPropertyMetadata(&name);
         if !property.IsInherited() {
             self.state_.StyleBuilderMut().SetHasExplicitInheritance();
-            self.backend_
+            self.state_
                 .ParentSetChildHasExplicitInheritance(self.state_);
         }
         let data = self.GetInheritedVariableData(&name);
@@ -2326,23 +1826,22 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         name: StringView,
         scope: Option<Rc<dyn TreeScope>>,
         stream: &mut TokenStream<'_>,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
-        parent: Option<Frame<B>>,
+        parent: Option<Frame>,
         out: &mut TokenSequence,
     ) -> bool {
         self.state_.StyleBuilderMut().SetAffectedByCSSFunction();
         self.state_.SetHasTreeScopedReference();
-        let b = self.backend_;
+        let b = self.state_;
         let Some((function, function_scope)) = b.FindFunctionAcrossScopes(
-            self.GetDocument(),
             &AtomicString::from_utf16(name.Span16()),
             scope.as_deref(),
         ) else {
             return false;
         };
         let node = b.FunctionCycleNode(&function);
-        if b.ResolverDetectCycle(resolver, &node) {
+        if resolver.DetectCycle(&node) {
             return false;
         }
         self.WithResolverLock(resolver, node, |this, resolver| {
@@ -2376,7 +1875,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                     return false;
                 }
             }
-            let invocation = b.ResolverNextFunctionInvocationCount(resolver);
+            let invocation = resolver.NextFunctionInvocationCount();
             if !this.ResolveUnresolvedFunctionDefaults(
                 &defaults,
                 &types,
@@ -2411,7 +1910,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                 invocation_count: invocation,
             }));
             this.ApplyLocalVariables(resolver, context, frame.clone());
-            if b.ResolverInCycle(resolver) {
+            if resolver.InCycle() {
                 return false;
             }
             let mut local = this.GetCSSParserLocalContext(
@@ -2437,15 +1936,15 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     fn ResolveFunctionParameter(
         &mut self,
         name: &AtomicString,
-        mut argument: Option<Variable<B>>,
-        default: Option<Variable<B>>,
-        syntax: &Rc<B::Syntax>,
+        mut argument: Option<Variable>,
+        default: Option<Variable>,
+        syntax: &Rc<CSSSyntaxDefinition>,
         scope: Option<Rc<dyn TreeScope>>,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
-        frame: Option<Frame<B>>,
-        arguments: &mut VariableMap<B>,
-        defaults: &mut VariableMap<B>,
+        frame: Option<Frame>,
+        arguments: &mut VariableMap,
+        defaults: &mut VariableMap,
     ) {
         if let Some(data) = argument {
             let mut local = self.GetCSSParserLocalContext(
@@ -2473,14 +1972,14 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     // cpp: style_cascade.cc:2058-2095.
     fn ResolveUnresolvedFunctionDefaults(
         &mut self,
-        defaults: &VariableMap<B>,
-        types: &HashMap<AtomicString, Rc<B::Syntax>>,
-        function: Option<Rc<B::StyleRuleFunction>>,
+        defaults: &VariableMap,
+        types: &HashMap<AtomicString, Rc<CSSSyntaxDefinition>>,
+        function: Option<Rc<ProductionFunctionHandle>>,
         scope: Option<Rc<dyn TreeScope>>,
-        parent: Option<Frame<B>>,
-        resolver: &mut B::CascadeResolver,
+        parent: Option<Frame>,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
-        arguments: &mut VariableMap<B>,
+        arguments: &mut VariableMap,
     ) -> bool {
         if !defaults.is_empty() {
             let frame = Rc::new(RefCell::new(FunctionContext {
@@ -2491,10 +1990,10 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                 unresolved_locals: defaults.clone(),
                 local_types: types.clone(),
                 parent,
-                invocation_count: self.backend_.ResolverFunctionInvocationCount(resolver),
+                invocation_count: resolver.FunctionInvocationCount(),
             }));
             self.ApplyLocalVariables(resolver, context, frame.clone());
-            if self.backend_.ResolverInCycle(resolver) {
+            if resolver.InCycle() {
                 return false;
             }
             for (name, data) in &frame.borrow().locals {
@@ -2508,19 +2007,19 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     // cpp: style_cascade.cc:2097-2123.
     fn AppendDataWithFallback(
         &mut self,
-        data: Option<Variable<B>>,
+        data: Option<Variable>,
         stream: &mut TokenStream<'_>,
         scope: Option<Rc<dyn TreeScope>>,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
-        frame: Option<Frame<B>>,
+        frame: Option<Frame>,
         out: &mut TokenSequence,
     ) -> bool {
         if let Some(data) = data {
             return out.AppendData(
-                self.backend_,
+                self.state_,
                 &data,
-                self.backend_.VariableAttrTainted(&data),
+                self.state_.VariableAttrTainted(&data),
                 2097152,
             );
         }
@@ -2538,7 +2037,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                 &mut fallback,
             ) {
                 return out.AppendFallback(
-                    self.backend_,
+                    self.state_,
                     &fallback,
                     !fallback.attr_taint_ranges.is_empty(),
                     2097152,
@@ -2550,7 +2049,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     // cpp: style_cascade.cc:2125-2144.
     fn GetCSSParserLocalContext(
         &self,
-        frame: Option<&Frame<B>>,
+        frame: Option<&Frame>,
         name: Option<&CSSPropertyName>,
     ) -> CSSParserLocalContext {
         let Some(name) = name else {
@@ -2562,7 +2061,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                 return CSSParserLocalContext::WithCustomFunction(
                     name.clone(),
                     CSSPropertyID::kInvalid,
-                    self.backend_.FunctionName(function),
+                    self.state_.FunctionName(function),
                     frame.invocation_count,
                 );
             }
@@ -2572,15 +2071,15 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     // cpp: style_cascade.cc:2154-2190.
     fn ResolveTypedExpression(
         &mut self,
-        mut data: Variable<B>,
+        mut data: Variable,
         scope: Option<Rc<dyn TreeScope>>,
-        syntax: Option<Rc<B::Syntax>>,
-        resolver: &mut B::CascadeResolver,
+        syntax: Option<Rc<CSSSyntaxDefinition>>,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
-        frame: Option<Frame<B>>,
+        frame: Option<Frame>,
         local: &mut CSSParserLocalContext,
-    ) -> Option<Variable<B>> {
-        let b = self.backend_;
+    ) -> Option<Variable> {
+        let b = self.state_;
         if b.VariableNeedsResolution(&data) {
             let Some(resolved) = self.ResolveVariableData(data, scope, context, frame, resolver)
             else {
@@ -2591,12 +2090,12 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         let Some(syntax) = syntax.filter(|syntax| !b.SyntaxIsUniversal(syntax)) else {
             return Some(data);
         };
-        local.SetRandomValueCount(b.ResolverRandomValueCount(resolver));
+        local.SetRandomValueCount(resolver.RandomValueCount());
         let Some(value) = b.SyntaxParse(&syntax, b.VariableText(&data), context, local, false)
         else {
             return None;
         };
-        b.ResolverSetRandomValueCount(resolver, local.RandomValueCount());
+        resolver.SetRandomValueCount(local.RandomValueCount());
         let value = b.ConvertRegisteredPropertyValue(self.state_, value, context);
         Some(b.ConvertRegisteredPropertyVariableData(
             &value,
@@ -2608,23 +2107,23 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     fn FindVariableType(
         &self,
         name: &AtomicString,
-        mut frame: Option<Frame<B>>,
-    ) -> Option<Rc<B::Syntax>> {
+        mut frame: Option<Frame>,
+    ) -> Option<Rc<CSSSyntaxDefinition>> {
         while let Some(current) = frame {
             if let Some(syntax) = current.borrow().local_types.get(name) {
                 return Some(syntax.clone());
             }
             frame = current.borrow().parent.clone();
         }
-        self.backend_
-            .PropertyRegistrationSyntax(self.GetDocument(), name)
+        self.state_
+            .PropertyRegistrationSyntax(name)
     }
     // Direct function resolution dependencies: cc:2209-2349.
     fn ApplyLocalVariables(
         &mut self,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
-        frame: Frame<B>,
+        frame: Frame,
     ) {
         let names: Vec<_> = frame.borrow().unresolved_locals.keys().cloned().collect();
         for name in names {
@@ -2634,9 +2133,9 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     fn LookupAndApplyLocalVariable(
         &mut self,
         name: &AtomicString,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
-        frame: Frame<B>,
+        frame: Frame,
     ) {
         if frame.borrow().locals.contains_key(name) {
             return;
@@ -2648,9 +2147,9 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         let syntax = frame.borrow().local_types.get(name).cloned();
         let function = frame.borrow().function.clone();
         let scope = frame.borrow().tree_scope.clone();
-        let b = self.backend_;
+        let b = self.state_;
         let node = b.LocalCycleNode(name, function.as_deref());
-        let resolved = if b.ResolverDetectCycle(resolver, &node) {
+        let resolved = if resolver.DetectCycle(&node) {
             None
         } else {
             self.WithResolverLock(resolver, node, |this, resolver| {
@@ -2690,12 +2189,12 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     }
     fn FlattenFunctionBody(
         &mut self,
-        group: &B::RuleGroup,
+        group: &Vec<Rc<StyleRuleBase>>,
         scope: &Rc<dyn TreeScope>,
-        result: &mut Option<Variable<B>>,
-        locals: &mut VariableMap<B>,
+        result: &mut Option<Variable>,
+        locals: &mut VariableMap,
     ) {
-        let b = self.backend_;
+        let b = self.state_;
         for child in b.RuleChildren(group) {
             let recurse = match b.FunctionRuleKind(&child) {
                 FunctionRuleKind::Declarations => {
@@ -2711,7 +2210,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                 FunctionRuleKind::Supports => b.SupportsConditionIsSupported(&child),
                 FunctionRuleKind::Media => {
                     self.state_.StyleBuilderMut().SetAffectedByFunctionalMedia();
-                    b.EvaluateFunctionalMediaRule(&child, self.GetDocument())
+                    b.EvaluateFunctionalMediaRule(&child)
                 }
                 FunctionRuleKind::Container => {
                     self.state_.StyleBuilderMut().SetHasContainerRelativeValue();
@@ -2724,7 +2223,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                     self.state_
                         .StyleBuilderMut()
                         .SetAffectedByFunctionalNavigation();
-                    b.EvaluateNavigationRule(&child, self.GetDocument())
+                    b.EvaluateNavigationRule(&child)
                 }
                 FunctionRuleKind::Other => false,
             };
@@ -2746,10 +2245,10 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                 stream.ConsumeIncludingWhitespaceRaw().Value().Span16(),
             );
         }
-        let value = self.backend_.ConsumeIdentFunction(stream, context);
-        let ident = self.backend_.ComputeIdent(&value, self.state_);
+        let value = self.state_.ConsumeIdentFunction(stream, context);
+        let ident = self.state_.ComputeIdent(&value, self.state_);
         if self
-            .backend_
+            .state_
             .IsValidVariableName(StringView::from(&String::from_utf16(
                 ident.utf16_units().expect("computed ident is text"),
             )))
@@ -2762,13 +2261,13 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     // cc:130-136;2998-3007.
     fn ParseAsCSSWideKeyword(
         &self,
-        data: &B::VariableData,
+        data: &CSSVariableData,
         context: &ParserContext,
     ) -> Option<Rc<ResolverValue>> {
-        let text = self.backend_.VariableText(data);
+        let text = self.state_.VariableText(data);
         let mut stream = TokenStream::new(StringView::from(&text), 0);
         stream.ConsumeWhitespace();
-        let value = self.backend_.ConsumeCSSWideKeyword(&mut stream, context);
+        let value = self.state_.ConsumeCSSWideKeyword(&mut stream, context);
         if stream.AtEnd() {
             value
         } else {
@@ -2776,27 +2275,27 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         }
     }
     fn GetParserContext(&self, value: &ResolverValue) -> Rc<ParserContext> {
-        self.backend_
+        self.state_
             .UnparsedParserContext(value)
-            .unwrap_or_else(|| self.backend_.StrictParserContext(self.GetDocument()))
+            .unwrap_or_else(|| self.state_.StrictParserContext())
     }
     // cc:2564-2617;2977-2982. Variable storage/registry reads belong to the
     // actual style and registry objects; initial/inherit/unset selection is Rust.
-    fn GetInheritedVariableData(&self, name: &AtomicString) -> Option<Variable<B>> {
+    fn GetInheritedVariableData(&self, name: &AtomicString) -> Option<Variable> {
         if self.state_.ParentStyle().is_none() {
             self.GetInitialVariableData(name)
         } else {
-            self.backend_.ParentVariableData(self.state_, name)
+            self.state_.ParentVariableData(self.state_, name)
         }
     }
     fn GetKeywordVariableData(
         &mut self,
         name: &AtomicString,
         keyword: &ResolverValue,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
-        frame: Option<Frame<B>>,
-    ) -> Option<Variable<B>> {
+        frame: Option<Frame>,
+    ) -> Option<Variable> {
         if let Some(frame) = frame {
             if keyword.IsInitialValue() {
                 return frame.borrow().arguments.get(name).cloned().flatten();
@@ -2807,14 +2306,14 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                 let mut stream = TokenStream::new(StringView::from(&text), 0);
                 let mut out = TokenSequence::new();
                 if self.ResolveVarInto(&mut stream, None, resolver, context, parent, &mut out) {
-                    return Some(out.BuildVariableData(self.backend_));
+                    return Some(out.BuildVariableData(self.state_));
                 }
             }
             return None;
         }
         let property = self
-            .backend_
-            .CustomPropertyMetadata(name, self.GetDocument());
+            .state_
+            .CustomPropertyMetadata(name);
         if keyword.IsInitialValue() {
             return self.GetInitialVariableData(name);
         }
@@ -2833,16 +2332,15 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     // cpp: style_cascade.cc:442-459. This overload performs only substitution,
     // preserving the source nullable result and static state-local resolver.
     pub fn ResolveSubstitutionsForState(
-        state: &'a StyleResolverState<'s, B>,
-        backend: &'a B,
+        state: &'a StyleResolverState<'s>,
         value: Rc<ResolverValue>,
         scope: Option<Rc<dyn TreeScope>>,
         _mixin: Option<Rc<MixinParameterBindings>>,
     ) -> Option<Rc<ResolverValue>> {
-        let mut cascade = Self::new(state, backend);
-        let mut resolver = backend.NewCascadeResolver(CascadeFilter::new());
+        let mut cascade = Self::new(state);
+        let mut resolver = CascadeResolver::new(CascadeFilter::new());
         let context = cascade.GetParserContext(&value);
-        let text = backend.VariableText(&backend.UnparsedData(&value));
+        let text = state.VariableText(&state.UnparsedData(&value));
         let mut stream = TokenStream::new(StringView::from(&text), 0);
         let mut sequence = TokenSequence::new();
         if !cascade.ResolveTokensInto(
@@ -2856,53 +2354,80 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         ) {
             return None;
         }
-        Some(backend.NewUnparsedValue(sequence.BuildVariableData(backend), Some(context)))
+        Some(state.NewUnparsedValue(sequence.BuildVariableData(state), Some(context)))
     }
     // cpp: style_cascade.cc:2564-2571.
-    fn GetInitialVariableData(&self, name: &AtomicString) -> Option<Variable<B>> {
-        let Some(initial) = self.backend_.BuilderInitialData(self.state_) else {
+    fn GetInitialVariableData(&self, name: &AtomicString) -> Option<Variable> {
+        let Some(initial) = self.state_.BuilderInitialData(self.state_) else {
             return None;
         };
-        self.backend_.InitialDataVariableData(&initial, name)
+        self.state_.InitialDataVariableData(&initial, name)
     }
 }
-// cpp: style_cascade.cc:2867-2919. The source local Handler becomes a typed
-// visitor, so AST evaluation stays with the real ConditionalExpNode object.
-pub trait IfConditionVisitor<B: StyleCascadeBackend> {
-    fn EvaluateNavigationExpNode(&mut self, node: &B::NavigationExpNode) -> KleeneValue;
-    fn EvaluateMediaQueryFeatureExpNode(
-        &mut self,
-        node: &B::MediaQueryFeatureExpNode,
-    ) -> KleeneValue;
-    fn EvaluateMediaQuerySet(&mut self, query: &B::MediaQuerySet) -> KleeneValue;
-}
-struct IfHandler<'c, 'r, 'a, 's, B: StyleCascadeBackend> {
-    cascade: &'c mut StyleCascade<'a, 's, B>,
-    resolver: &'r mut B::CascadeResolver,
+// cpp: style_cascade.cc:2867-2919. The source local Handler is the
+// ConditionalExpNodeVisitor that evaluates one parsed if() condition; the
+// if_condition.cc node walk (Kleene short-circuit) runs here, on the handler.
+struct IfHandler<'c, 'r, 'a, 's> {
+    cascade: &'c mut StyleCascade<'a, 's>,
+    resolver: &'r mut CascadeResolver,
     context: &'r ParserContext,
-    frame: Option<Frame<B>>,
+    frame: Option<Frame>,
     scope: Option<Rc<dyn TreeScope>>,
     attr_tainted: &'r mut bool,
 }
-impl<B: StyleCascadeBackend> IfConditionVisitor<B> for IfHandler<'_, '_, '_, '_, B> {
-    fn EvaluateNavigationExpNode(&mut self, node: &B::NavigationExpNode) -> KleeneValue {
+impl IfHandler<'_, '_, '_, '_> {
+    // cpp: if_condition.cc. Compound nodes keep Kleene short-circuit order.
+    fn Evaluate(&mut self, condition: &IfCondition) -> KleeneValue {
+        match condition {
+            IfCondition::Supports(value) => {
+                if *value {
+                    KleeneValue::kTrue
+                } else {
+                    KleeneValue::kFalse
+                }
+            }
+            IfCondition::Media(query) => self.EvaluateMediaQuerySet(query),
+            IfCondition::Style(query) => query.Evaluate(&mut *self),
+            IfCondition::Else => KleeneValue::kTrue,
+            IfCondition::Unknown(_) => KleeneValue::kUnknown,
+            IfCondition::Not(operand) => KleeneNot(self.Evaluate(operand)),
+            IfCondition::Nested(operand) => self.Evaluate(operand),
+            IfCondition::And(left, right) => {
+                let result = self.Evaluate(left);
+                if result == KleeneValue::kFalse {
+                    result
+                } else {
+                    KleeneAnd(result, self.Evaluate(right))
+                }
+            }
+            IfCondition::Or(left, right) => {
+                let result = self.Evaluate(left);
+                if result == KleeneValue::kTrue {
+                    result
+                } else {
+                    KleeneOr(result, self.Evaluate(right))
+                }
+            }
+        }
+    }
+    fn EvaluateMediaQuerySet(&mut self, query: &QuerySet) -> KleeneValue {
         self.cascade
             .state_
             .StyleBuilderMut()
-            .SetAffectedByFunctionalNavigation();
-        let b = self.cascade.backend_;
-        let document = self.cascade.GetDocument();
-        b.SetNeedsStyleUpdateOnNavigation(document);
-        if b.EvaluateFunctionalNavigationQuery(document, &b.NavigationNodeTest(node)) {
+            .SetAffectedByFunctionalMedia();
+        if self.cascade.state_.EvaluateFunctionalMediaQuery(query) {
             KleeneValue::kTrue
         } else {
             KleeneValue::kFalse
         }
     }
-    fn EvaluateMediaQueryFeatureExpNode(
-        &mut self,
-        node: &B::MediaQueryFeatureExpNode,
-    ) -> KleeneValue {
+}
+// Kept: Blink ConditionalExpNodeVisitor is virtual with several visitors
+// (media queries, container queries, this if() handler).
+impl ConditionalExpNodeVisitor<ResolverValue, CSSUnparsedDeclarationValue>
+    for IfHandler<'_, '_, '_, '_>
+{
+    fn EvaluateMediaQueryFeatureExpNode(&mut self, node: &MediaQueryFeatureExpNode) -> KleeneValue {
         self.cascade.EvalIfStyleFeature(
             node,
             self.scope.clone(),
@@ -2912,23 +2437,8 @@ impl<B: StyleCascadeBackend> IfConditionVisitor<B> for IfHandler<'_, '_, '_, '_,
             self.attr_tainted,
         )
     }
-    fn EvaluateMediaQuerySet(&mut self, query: &B::MediaQuerySet) -> KleeneValue {
-        self.cascade
-            .state_
-            .StyleBuilderMut()
-            .SetAffectedByFunctionalMedia();
-        if self
-            .cascade
-            .backend_
-            .EvaluateFunctionalMediaQuery(self.cascade.GetDocument(), query)
-        {
-            KleeneValue::kTrue
-        } else {
-            KleeneValue::kFalse
-        }
-    }
 }
-impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
+impl<'a, 's> StyleCascade<'a, 's> {
     // cpp: style_cascade.cc:85-98.
     fn ConsumeVariableName(stream: &mut TokenStream<'_>) -> AtomicString {
         stream.ConsumeWhitespace();
@@ -2946,10 +2456,10 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     // skipping, dependency updates, container choice and change selection are Rust.
     fn EvaluateContainerQueries(
         &mut self,
-        queries: &B::ContainerQuerySet,
+        queries: &ContainerSet,
         scope: Option<&dyn TreeScope>,
     ) -> bool {
-        let b = self.backend_;
+        let b = self.state_;
         let element = self.state_.GetElement();
         let nearest = self.state_.NearestSizeContainer();
         for query in b.ContainerQueries(queries) {
@@ -2983,7 +2493,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     }
     // cpp: style_cascade.cc:270-280.
     fn IsVariableNameOnly(&self, text: StringView) -> bool {
-        if !self.backend_.IsValidVariableName(text.clone()) {
+        if !self.state_.IsValidVariableName(text.clone()) {
             return false;
         }
         let mut stream = TokenStream::new(text, 0);
@@ -2998,7 +2508,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         &mut self,
         stream: &mut TokenStream<'_>,
         scope: Option<Rc<dyn TreeScope>>,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
         out: &mut TokenSequence,
     ) -> bool {
@@ -3006,8 +2516,8 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         let name = Self::ConsumeVariableName(stream);
         if name == AtomicString::from_str("safe-area-inset-bottom") {
             self.state_.StyleBuilderMut().SetHasEnvSafeAreaInsetBottom();
-            self.backend_
-                .SetNeedsToUpdateComplexSafeAreaConstraints(self.GetDocument());
+            self.state_
+                .SetNeedsToUpdateComplexSafeAreaConstraints();
         }
         let mut indices = Vec::new();
         if !stream.AtEnd() && stream.Peek().GetType() != kCommaToken {
@@ -3027,12 +2537,12 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         &mut self,
         stream: &mut TokenStream<'_>,
         scope: Option<Rc<dyn TreeScope>>,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
-        frame: Option<Frame<B>>,
+        frame: Option<Frame>,
         out: &mut TokenSequence,
     ) -> bool {
-        let b = self.backend_;
+        let b = self.state_;
         let mut missing_type = false;
         let (name, attr_type) = if b.CSSArgumentGrammarEnabled() {
             let mut first = TokenSequence::new();
@@ -3067,7 +2577,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
             (name, attr_type)
         };
         let node = b.AttributeCycleNode(&name);
-        if b.ResolverDetectCycle(resolver, &node) {
+        if resolver.DetectCycle(&node) {
             return false;
         }
         self.WithResolverLock(resolver, node, |this, resolver| {
@@ -3096,7 +2606,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
                     substituted = sequence.OriginalText();
                 }
             }
-            if b.ResolverInCycle(resolver) {
+            if resolver.InCycle() {
                 substituted = String::new();
             }
             let mut local = CSSParserLocalContext::CreateWithoutPropertyForSyntaxParsing();
@@ -3139,13 +2649,13 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         &mut self,
         stream: &mut TokenStream<'_>,
         scope: Option<Rc<dyn TreeScope>>,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
         out: &mut TokenSequence,
     ) -> bool {
         let name = CSSPropertyName::new(CSSPropertyID::kAppearance);
-        let b = self.backend_;
-        if b.ResolverDetectCycle(resolver, &b.PropertyCycleNode(&name)) {
+        let b = self.state_;
+        if resolver.DetectCycle(&b.PropertyCycleNode(&name)) {
             return false;
         }
         self.LookupAndApply(&name, resolver);
@@ -3170,41 +2680,40 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         &self,
         name: &AtomicString,
         indices: Vec<u32>,
-    ) -> Option<Variable<B>> {
-        let b = self.backend_;
+    ) -> Option<Variable> {
+        let b = self.state_;
         let root = b.ElementTreeScopeRootShadowRoot(&self.state_.GetElement());
         let ua = root
             .as_ref()
             .is_some_and(|root| b.ShadowRootIsUserAgent(root));
-        b.ResolveEnvironmentVariable(self.GetDocument(), name, indices, !ua)
+        b.ResolveEnvironmentVariable(name, indices, !ua)
     }
     // cpp: style_cascade.cc:2955-2975. Shared by keyword and conditional paths.
     fn ResolveLikeVar(
         &mut self,
         name: &AtomicString,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
-        frame: Option<Frame<B>>,
-    ) -> Option<Variable<B>> {
+        frame: Option<Frame>,
+    ) -> Option<Variable> {
         let text = String::from_utf16(name.utf16_units().expect("variable name text"));
         let mut stream = TokenStream::new(StringView::from(&text), 0);
         let mut sequence = TokenSequence::new();
         if self.ResolveVarInto(&mut stream, None, resolver, context, frame, &mut sequence) {
-            Some(sequence.BuildVariableData(self.backend_))
+            Some(sequence.BuildVariableData(self.state_))
         } else {
             None
         }
     }
     // cpp: style_cascade.cc:2619-2731.
     pub fn CoerceIntoNumericValueForState(
-        state: &'a StyleResolverState<'s, B>,
-        backend: &'a B,
+        state: &'a StyleResolverState<'s>,
         value: Rc<ResolverValue>,
         scope: Option<Rc<dyn TreeScope>>,
         context: &ParserContext,
     ) -> Option<Rc<ResolverValue>> {
-        let mut cascade = Self::new(state, backend);
-        let mut resolver = backend.NewCascadeResolver(CascadeFilter::new());
+        let mut cascade = Self::new(state);
+        let mut resolver = CascadeResolver::new(CascadeFilter::new());
         let mut tainted = false;
         let mut local = CSSParserLocalContext::CreateWithoutPropertyForAtRules();
         cascade.CoerceIntoNumericValueInternal(
@@ -3221,13 +2730,13 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         &mut self,
         value: Rc<ResolverValue>,
         scope: Option<Rc<dyn TreeScope>>,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
-        frame: Option<Frame<B>>,
+        frame: Option<Frame>,
         local: &mut CSSParserLocalContext,
         tainted: &mut bool,
     ) -> Option<Rc<ResolverValue>> {
-        let b = self.backend_;
+        let b = self.state_;
         let text = b.VariableText(&b.UnparsedData(&value));
         let text = StringView::from(&text);
         let data = if self.IsVariableNameOnly(text.clone()) {
@@ -3258,7 +2767,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
             return None;
         };
         *tainted |= b.VariableAttrTainted(&data);
-        local.SetRandomValueCount(b.ResolverRandomValueCount(resolver));
+        local.SetRandomValueCount(resolver.RandomValueCount());
         let Some(parsed) = b.NumericSyntaxParse(
             b.VariableText(&data),
             context,
@@ -3268,8 +2777,8 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         ) else {
             return None;
         };
-        b.ResolverSetRandomValueCount(resolver, local.RandomValueCount());
-        if b.ResolverCurrentPropertyName(resolver).is_none() && parsed.HasRandomFunctions() {
+        resolver.SetRandomValueCount(local.RandomValueCount());
+        if resolver.CurrentPropertyName().is_none() && parsed.HasRandomFunctions() {
             return None;
         }
         if !parsed.IsPrimitiveValue() {
@@ -3318,15 +2827,15 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     // cpp: style_cascade.cc:2733-2852.
     fn EvalIfStyleFeature(
         &mut self,
-        feature: &B::MediaQueryFeatureExpNode,
+        feature: &MediaQueryFeatureExpNode,
         scope: Option<Rc<dyn TreeScope>>,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
-        frame: Option<Frame<B>>,
+        frame: Option<Frame>,
         tainted: &mut bool,
     ) -> KleeneValue {
-        let b = self.backend_;
-        let name = b.ResolverCurrentPropertyName(resolver);
+        let b = self.state_;
+        let name = resolver.CurrentPropertyName();
         let mut local = self.GetCSSParserLocalContext(frame.as_ref(), name.as_ref());
         let mut function = local.EnterFunction(CSSValueID::kIf);
         let bounds = b.FeatureBounds(feature);
@@ -3368,7 +2877,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         }
         let name = b.FeatureName(feature);
         let computed = self.ResolveLikeVar(&name, resolver, context, frame.clone());
-        if b.ResolverInCycle(resolver) {
+        if resolver.InCycle() {
             return KleeneValue::kFalse;
         }
         if computed
@@ -3430,12 +2939,12 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         &mut self,
         stream: &mut TokenStream<'_>,
         scope: Option<Rc<dyn TreeScope>>,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
-        frame: Option<Frame<B>>,
+        frame: Option<Frame>,
         tainted: &mut bool,
     ) -> bool {
-        let b = self.backend_;
+        let b = self.state_;
         let root = b.ConsumeIfCondition(context, stream);
         stream.ConsumeWhitespace();
         stream.ConsumeIncludingWhitespace();
@@ -3447,16 +2956,16 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
             scope,
             attr_tainted: tainted,
         };
-        b.EvaluateIfExpression(&root, &mut handler) == KleeneValue::kTrue
+        handler.Evaluate(&root) == KleeneValue::kTrue
     }
     // cpp: style_cascade.cc:2921-2953.
     fn ResolveIfInto(
         &mut self,
         stream: &mut TokenStream<'_>,
         scope: Option<Rc<dyn TreeScope>>,
-        resolver: &mut B::CascadeResolver,
+        resolver: &mut CascadeResolver,
         context: &ParserContext,
-        frame: Option<Frame<B>>,
+        frame: Option<Frame>,
         out: &mut TokenSequence,
     ) -> bool {
         stream.ConsumeWhitespace();
@@ -3499,7 +3008,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         ) {
             return false;
         }
-        out.AppendSequence(self.backend_, &result, tainted, usize::MAX)
+        out.AppendSequence(self.state_, &result, tainted, usize::MAX)
     }
 }
 

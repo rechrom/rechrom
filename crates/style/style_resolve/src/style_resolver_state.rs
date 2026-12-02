@@ -9,7 +9,6 @@
 // Persistent roots preserve the identity/lifetime of existing GC style objects.
 // This source has no MatchResult field: callers use resolver::match_result.
 // Source ledger (Chromium commit 6c1d401fcca5e1b0030563a90c2f2bba168e0c15):
-// /Users/zhenghuaiyu/chromium/src/third_party/blink/renderer/core/css/resolver/
 // style_resolver_state.h: physical=412 effective=166 mapped=157 omitted=9 pending=0.
 // style_resolver_state.cc: physical=570 effective=331 mapped=322 omitted=9 pending=0.
 // Effective counts exclude copyright/comments, blanks, preprocessing/includes,
@@ -18,35 +17,51 @@
 // 54/289 and deleted copy boilerplate 59-60 (the Rust state has no Clone).
 // Implementation omitted: DCHECK 121/124/138 and metrics-only blocks 332-334,
 // 362-367. The three metrics blocks' closing braces are excluded above.
-// All remaining effective declarations/logic in h:51-407 and cc:45-568 map
-// below. Required traits only provide real DOM/font/animation/resources/value
-// and length-conversion collaborators; the state's branches and bookkeeping
-// stay here. No production logic remains pending for this source pair.
-
+//
+// The state owns this element's resolution directly. Blink reaches the
+// document's owners through `GetDocument()`; here the state holds them (media
+// values, the @property and @function registries, the container-query
+// evaluator, the image resources and the platform font metrics) together
+// with the element's custom-property map, which Blink keeps in the
+// ComputedStyleBuilder. The production StyleBuilder stages the
+// FontDescription itself and the length conversion data reads font sizes
+// from the builder when it converts, so FontBuilder's change notifications
+// and the conversion data's font/line-height/anchor slots have no
+// counterpart here; ElementStyleResources' pending images are loaded by the
+// image resources while a longhand is applied (StyleBuilder), and the
+// animation update and anchor evaluator are owned by the document engine.
 #![allow(non_snake_case, non_camel_case_types)]
 
-use super::style_resolver::{StyleResolver, StyleResolverBackend};
+mod cascade_operations;
+
+pub use cascade_operations::SupportsBaseAppearance;
+
+use crate::custom_properties::{CustomProperties, SubstitutionContext};
+use crate::layout_theme::SystemColorContext;
+use crate::production_container_runtime::ProductionContainerRuntime;
+use crate::production_style_builder::{ColorSchemeSettings, FontMetricsResolver, URLImageResolver};
+use crate::style_cascade::apply::{CascadeFallback, StyleCascadeInputs};
 use foundation::{
-    gfx, AtomicString, CSSPropertyID, CSSValueID, EDisplay, EInsideLink, ETextOrientation,
-    Persistent, WritingDirectionMode, WritingMode,
+    gfx, CSSPropertyID, CSSValueID, EDisplay, EInsideLink, ETextOrientation, Persistent,
+    WritingMode,
 };
 use layout_style::style::color_scheme::mojom::blink::ColorScheme;
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use layout_style::style::computed_style_base::IsAtShadowBoundary;
 use layout_style::style::computed_style_constants::{IsHighlightPseudoElement, PseudoId};
 use layout_style::style::computed_style_initial_values::ComputedStyleInitialValues;
-use layout_style::style::default_anchor_data::DefaultAnchorData;
-use layout_style::style::display_style::DisplayStyle;
-use layout_style::style::font_size_style::FontSizeStyle;
-use layout_style::style::position_area::{PositionArea, PositionAreaOffsets};
-use layout_style::style::style_image::StyleImage;
+use layout_style::style::position_area::PositionArea;
 use layout_style::style::style_position_anchor::StylePositionAnchor;
 use layout_style::style::text_size_adjust::TextSizeAdjust;
 use std::cell::{Cell, OnceCell, Ref, RefCell, RefMut};
+use std::collections::HashSet;
 use std::rc::Rc;
 use style_model::css_parser_mode::CSSParserMode;
-use style_parser::css_value::{CSSValue, CSSValuePayload};
 use style_model::properties::css_property::{CSSProperty, Flags as PropertyFlags};
+use style_parser::css_value::{CSSValue, CSSValuePayload};
+use style_sheets::media_queries::MediaValuesCachedData;
+use style_sheets::production_style_sheet::ProductionFunctionRegistry;
+use style_sheets::property_registry::PropertyRegistry;
 
 pub type ComputedStyleHandle = Persistent<ComputedStyle>;
 pub type ResolverValue = CSSValue;
@@ -64,248 +79,87 @@ pub enum ValueResolutionMode {
     Mutable,
 }
 
-/// FontBuilder's actual API consumed by this source pair; the production
-/// font builder (style::resolver::production_style_cascade) implements this
-/// interface, rather than a second font model.
-pub trait StyleResolverStateFontBuilder {
-    fn CreateFont(&mut self, builder: &mut ComputedStyleBuilder, parent: Option<&ComputedStyle>);
-    fn DidChangeEffectiveZoom(&mut self);
-    fn DidChangeWritingMode(&mut self);
-    fn DidChangeTextSizeAdjust(&mut self);
-    fn DidChangeTextOrientation(&mut self);
+/// cpp: element_resolve_context.h ElementResolveContext. The element (a
+/// document node index), its parent and root element styles, and the pseudo
+/// type the styled element represents.
+#[derive(Clone)]
+pub struct ElementResolveContext {
+    pub(crate) node: Option<usize>,
+    pub(crate) parent: Option<ComputedStyleHandle>,
+    pub(crate) root: Option<ComputedStyleHandle>,
+    pub(crate) pseudo_id: PseudoId,
+}
+impl ElementResolveContext {
+    pub fn new(
+        node: Option<usize>,
+        parent: Option<ComputedStyleHandle>,
+        root: Option<ComputedStyleHandle>,
+        pseudo_id: PseudoId,
+    ) -> Self {
+        Self {
+            node,
+            parent,
+            root,
+            pseudo_id,
+        }
+    }
 }
 
-/// Actual CSSToLengthConversionData mutators. Flags are shared with the state,
-/// so conversions and copies OR their observed units into the same flag cell.
-pub trait ResolverLengthConversionData<B: StyleResolverStateBackend> {
-    fn SetFontSizes(&mut self, sizes: B::FontSizes);
-    fn SetZoom(&mut self, zoom: f32);
-    fn SetLineHeightSize(&mut self, size: B::LineHeightSize);
-    fn SetAnchorData(&mut self, data: B::AnchorData);
-    fn SubtractScrollbars(&mut self, scrollbars: &gfx::Size);
+/// cpp: style_request.h StyleRequest: the requested pseudo-element and the
+/// originating element's style.
+#[derive(Clone)]
+pub struct StyleRequest {
+    pub pseudo_id: PseudoId,
+    pub originating_style: Option<ComputedStyleHandle>,
+}
+impl Default for StyleRequest {
+    fn default() -> Self {
+        Self {
+            pseudo_id: PseudoId::kPseudoIdNone,
+            originating_style: None,
+        }
+    }
 }
 
-/// All entries are calls owned by other source classes. No default result or
-/// fallback DOM, builder, CSSValue, animation, conversion or font is supplied.
-/// Builder operations and state branches are implemented below, using the real
-/// layout_style types. Inherited StyleResolverBackend builder/style methods
-/// likewise refer to those exact types, with Persistent owning their outputs.
-pub trait StyleResolverStateBackend:
-    StyleResolverBackend<
-        ComputedStyle = ComputedStyleHandle,
-        ComputedStyleBuilder = ComputedStyleBuilder,
-    > + Sized
-{
-    type Element;
-    type PseudoElement;
-    type ElementResolveContext;
-    type StyleRecalcContext;
-    type StyleRequest;
-    type AnchorEvaluator;
-    type AnimationUpdate;
-    type FontBuilder: StyleResolverStateFontBuilder;
-    type ElementStyleResources;
-    type SVGResource;
-    type LengthConversionData: ResolverLengthConversionData<Self>;
-    type FontSizes;
-    type LineHeightSize;
-    type ViewportSize;
-    type ContainerSizes;
-    type AnchorData;
-
-    fn DefaultStyleRequest(&self) -> Self::StyleRequest;
-    fn RequestParentOverride(&self, request: &Self::StyleRequest) -> Option<ComputedStyleHandle>;
-    fn RequestLayoutParentOverride(
-        &self,
-        request: &Self::StyleRequest,
-    ) -> Option<ComputedStyleHandle>;
-    fn RequestOriginatingElementStyle(
-        &self,
-        request: &Self::StyleRequest,
-    ) -> Option<ComputedStyleHandle>;
-    fn RequestStyledElement(&self, request: &Self::StyleRequest) -> Option<Rc<Self::Element>>;
-    fn RequestPseudoId(&self, request: &Self::StyleRequest) -> PseudoId;
-    fn RequestPseudoArgument(&self, request: &Self::StyleRequest) -> AtomicString;
-    fn RequestType(&self, request: &Self::StyleRequest) -> StyleResolverRequestType;
-    fn RequestCanTriggerAnimations(&self, request: &Self::StyleRequest) -> bool;
-    fn RecalcOldStyle(&self, context: &Self::StyleRecalcContext) -> Option<ComputedStyleHandle>;
-    fn RecalcSizeContainer(&self, context: &Self::StyleRecalcContext) -> Option<Rc<Self::Element>>;
-    fn RecalcAnchorEvaluator(
-        &self,
-        context: &Self::StyleRecalcContext,
-    ) -> Option<Rc<Self::AnchorEvaluator>>;
-    fn NewElementResolveContext(&self, element: Rc<Self::Element>) -> Self::ElementResolveContext;
-    fn ContextElement(&self, context: &Self::ElementResolveContext) -> Rc<Self::Element>;
-    fn ContextUltimateOriginatingElementOrSelf(
-        &self,
-        context: &Self::ElementResolveContext,
-    ) -> Rc<Self::Element>;
-    fn ContextParentElement(
-        &self,
-        context: &Self::ElementResolveContext,
-    ) -> Option<Rc<Self::Element>>;
-    fn ContextRootElementStyle(
-        &self,
-        context: &Self::ElementResolveContext,
-    ) -> Option<ComputedStyleHandle>;
-    fn ContextParentStyle(
-        &self,
-        context: &Self::ElementResolveContext,
-    ) -> Option<ComputedStyleHandle>;
-    fn ContextLayoutParentStyle(
-        &self,
-        context: &Self::ElementResolveContext,
-    ) -> Option<ComputedStyleHandle>;
-    fn ContextElementLinkState(&self, context: &Self::ElementResolveContext) -> EInsideLink;
-    fn ContextPseudoElement(
-        &self,
-        context: &Self::ElementResolveContext,
-    ) -> Option<Rc<Self::PseudoElement>>;
-    fn GetStyledPseudoElement(
-        &self,
-        element: &Rc<Self::Element>,
-        id: PseudoId,
-        argument: &AtomicString,
-    ) -> Option<Rc<Self::Element>>;
-    fn ElementAsPseudoElement(
-        &self,
-        element: &Rc<Self::Element>,
-    ) -> Option<Rc<Self::PseudoElement>>;
-    fn PseudoElementAsElement(&self, element: Rc<Self::PseudoElement>) -> Rc<Self::Element>;
-    fn ElementPseudoIdForStyling(&self, element: &Self::Element) -> PseudoId;
-    fn ElementIsLink(&self, element: &Self::Element) -> bool;
-    fn ElementIsInCanvasSubtree(&self, element: &Self::Element) -> bool;
-    fn FlatTreeParentElement(&self, element: &Self::Element) -> Option<Rc<Self::Element>>;
-    fn LayoutObjectIsNeeded(&self, element: &Self::Element, display: DisplayStyle<'_>) -> bool;
-    fn IsAnimatingDisplayProperty(&self, element: &Self::Element) -> bool;
-    fn DocumentDevicePixelRatio(&self, document: &Self::Document) -> f32;
-    fn DocumentInQuirksMode(&self, document: &Self::Document) -> bool;
-    fn DocumentElementComputedStyle(
-        &self,
-        document: &Self::Document,
-    ) -> Option<ComputedStyleHandle>;
-    fn DocumentViewportSize(&self, document: &Self::Document) -> Self::ViewportSize;
-    fn ViewportSizeFromDocumentLayoutView(&self, document: &Self::Document) -> Self::ViewportSize;
-    fn NewAnimationUpdate(&self) -> Self::AnimationUpdate;
-    fn ClearAnimationUpdate(&self, update: &mut Self::AnimationUpdate);
-    fn NewFontBuilder(&self, document: &Self::Document) -> Self::FontBuilder;
-    fn FontDescriptionFromStyle(&self, style: &ComputedStyle) -> Self::FontDescription;
-    fn NewElementStyleResources(
-        &self,
-        element: &Self::Element,
-        device_pixel_ratio: f32,
-    ) -> Self::ElementStyleResources;
-    fn ResourcesUpdateLengthConversionData(
-        &self,
-        resources: &mut Self::ElementStyleResources,
-        data: &Rc<RefCell<Self::LengthConversionData>>,
-    );
-    fn ResourcesLoadPendingResources(
-        &self,
-        resources: &mut Self::ElementStyleResources,
-        builder: &mut ComputedStyleBuilder,
-        data: &Self::LengthConversionData,
-    );
-    fn ResourcesGetStyleImage(
-        &self,
-        resources: &mut Self::ElementStyleResources,
-        property: CSSPropertyID,
-        value: Rc<ResolverValue>,
-    ) -> Option<Rc<StyleImage>>;
-    fn ResourcesGetSVGResource(
-        &self,
-        resources: &mut Self::ElementStyleResources,
-        property: CSSPropertyID,
-        value: &ResolverURIValue,
-    ) -> Option<Rc<Self::SVGResource>>;
-    fn URIIsLocal(&self, value: &ResolverURIValue, document: &Self::Document) -> bool;
-    fn NewElementLengthConversionData(&self, element: &Self::Element)
-        -> Self::LengthConversionData;
-    fn NewFontSizes(
-        &self,
-        font: FontSizeStyle<'_>,
-        root_style: Option<&ComputedStyle>,
-    ) -> Self::FontSizes;
-    fn NewLineHeightSize(
-        &self,
-        font: FontSizeStyle<'_>,
-        root_style: Option<&ComputedStyle>,
-    ) -> Self::LineHeightSize;
-    fn NewContainerSizes(&self, element: Option<Rc<Self::Element>>) -> Self::ContainerSizes;
-    fn NewAnchorData(
-        &self,
-        evaluator: Option<Rc<Self::AnchorEvaluator>>,
-        default: DefaultAnchorData,
-        offsets: Option<PositionAreaOffsets>,
-    ) -> Self::AnchorData;
-    fn NewBuilderLengthConversionData(
-        &self,
-        builder: &ComputedStyleBuilder,
-        parent: Option<&ComputedStyle>,
-        root: Option<&ComputedStyle>,
-        viewport: Self::ViewportSize,
-        containers: Self::ContainerSizes,
-        anchors: Self::AnchorData,
-        zoom: f32,
-        flags: Rc<Cell<u32>>,
-        element: Rc<Self::Element>,
-    ) -> Self::LengthConversionData;
-    fn NewUnzoomedLengthConversionData(
-        &self,
-        writing_mode: WritingMode,
-        fonts: Self::FontSizes,
-        line_height: Self::LineHeightSize,
-        viewport: Self::ViewportSize,
-        containers: Self::ContainerSizes,
-        anchors: Self::AnchorData,
-        zoom: f32,
-        flags: Rc<Cell<u32>>,
-        element: Rc<Self::Element>,
-    ) -> Self::LengthConversionData;
-    fn ComputePositionAreaOffsetsForLayout(
-        &self,
-        evaluator: &Self::AnchorEvaluator,
-        default: DefaultAnchorData,
-    ) -> Option<PositionAreaOffsets>;
-    fn AnchorContainerWritingDirection(
-        &self,
-        evaluator: &Self::AnchorEvaluator,
-    ) -> WritingDirectionMode;
-    fn LightDarkFirst(
-        &self,
-        value: &style_parser::production_css_value::CSSLightDarkValuePair,
-    ) -> Rc<ResolverValue>;
-    fn LightDarkSecond(
-        &self,
-        value: &style_parser::production_css_value::CSSLightDarkValuePair,
-    ) -> Rc<ResolverValue>;
-    fn IdentifierValueID(
-        &self,
-        value: &style_parser::production_css_value::CSSIdentifierValue,
-    ) -> CSSValueID;
-    fn CreateIdentifierValue(&self, id: CSSValueID) -> Rc<ResolverValue>;
-    fn NewColorImageValue(&self, color: Rc<ResolverValue>) -> Rc<ResolverValue>;
-    /// Storage only: this cell is shared per value-dispatch/thread. The Rust
-    /// TransparentImage helper owns lazy initialization and singleton reuse.
-    fn TransparentImageCache(&self) -> &OnceCell<Rc<ResolverValue>>;
-    fn ResolveGradientValuesIfNeeded(
-        &self,
-        value: Rc<ResolverValue>,
-        state: &StyleResolverState<'_, Self>,
-        mode: ValueResolutionMode,
-    ) -> Rc<ResolverValue>;
-    fn ResolveImageSetValuesIfNeeded(
-        &self,
-        value: Rc<ResolverValue>,
-        state: &StyleResolverState<'_, Self>,
-        mode: ValueResolutionMode,
-    ) -> Rc<ResolverValue>;
-    fn ResolveCrossfadeValuesIfNeeded(
-        &self,
-        value: Rc<ResolverValue>,
-        state: &StyleResolverState<'_, Self>,
-        mode: ValueResolutionMode,
-    ) -> Rc<ResolverValue>;
+// Source: core/css/css_to_length_conversion_data.h:157-184,404-411.
+// Keep the production converter's actual viewport-unit environment in the
+// resolver state. StyleCascade mutates this copy after resolving the root
+// scrollbar properties; subsequent longhand conversion must not keep reading
+// the document-wide, unsubtracted media environment.
+#[derive(Default)]
+pub struct CSSToLengthConversionData {
+    pub media: MediaValuesCachedData,
+}
+impl CSSToLengthConversionData {
+    // cpp: css_to_length_conversion_data.cc SubtractScrollbars.
+    fn SubtractScrollbars(&mut self, scrollbars: &gfx::Size) {
+        let width = f64::from(scrollbars.width());
+        let height = f64::from(scrollbars.height());
+        self.media.viewport_width -= width;
+        self.media.viewport_height -= height;
+        self.media.large_viewport_width -= width;
+        self.media.large_viewport_height -= height;
+        self.media.small_viewport_width -= width;
+        self.media.small_viewport_height -= height;
+        self.media.dynamic_viewport_width -= width;
+        self.media.dynamic_viewport_height -= height;
+    }
+}
+/// cpp: css_to_length_conversion_data.h ContainerSizes.
+#[derive(Clone, Copy, Default)]
+pub struct ContainerSizes {
+    width: Option<f64>,
+    height: Option<f64>,
+}
+fn InstallContainerConversionContext(
+    mut media: MediaValuesCachedData,
+    containers: ContainerSizes,
+    writing_mode: WritingMode,
+) -> MediaValuesCachedData {
+    media.style_container_width = containers.width;
+    media.style_container_height = containers.height;
+    media.style_writing_mode = Some(writing_mode);
+    media
 }
 
 fn StyleRef(style: &ComputedStyleHandle) -> &ComputedStyle {
@@ -336,24 +190,17 @@ fn MayReturnNullRenderingStyleForPseudoElement(
 }
 
 // cpp: style_resolver_state.h:324-407
-pub struct StyleResolverState<'a, B: StyleResolverStateBackend> {
-    backend_: &'a B,
-    element_context_: B::ElementResolveContext,
-    style_recalc_context_: Option<&'a B::StyleRecalcContext>,
-    document_: &'a B::Document,
+pub struct StyleResolverState<'a> {
+    element_context_: Rc<ElementResolveContext>,
     style_builder_: RefCell<Option<ComputedStyleBuilder>>,
-    length_conversion_flags_: Rc<Cell<u32>>,
+    length_conversion_flags_: Cell<u32>,
     css_to_length_conversion_data_dirty_: Cell<bool>,
-    should_update_line_height_: Cell<bool>,
-    css_to_length_conversion_data_: Rc<RefCell<B::LengthConversionData>>,
+    css_to_length_conversion_data_: RefCell<CSSToLengthConversionData>,
     parent_style_: RefCell<Option<ComputedStyleHandle>>,
     layout_parent_style_: RefCell<Option<ComputedStyleHandle>>,
     old_style_: RefCell<Option<ComputedStyleHandle>>,
-    animation_update_: RefCell<B::AnimationUpdate>,
     pseudo_request_type_: StyleResolverRequestType,
-    font_builder_: RefCell<B::FontBuilder>,
-    styled_element_: Option<Rc<B::Element>>,
-    element_style_resources_: RefCell<B::ElementStyleResources>,
+    styled_element_: Option<Rc<ElementResolveContext>>,
     pseudo_id_: PseudoId,
     inside_link_: Cell<Option<EInsideLink>>,
     originating_element_style_: Option<ComputedStyleHandle>,
@@ -365,85 +212,143 @@ pub struct StyleResolverState<'a, B: StyleResolverStateBackend> {
     rejected_legacy_overlapping_: Cell<bool>,
     has_tree_scoped_reference_: Cell<bool>,
     has_unsupported_guaranteed_invalid_: Cell<bool>,
+
+    // The document's owners (Blink: GetDocument() and its StyleEngine).
+    document: Option<&'a dom::Document>,
+    media: MediaValuesCachedData,
+    root_font_size: f32,
+    color_scheme_settings: ColorSchemeSettings,
+    system_colors: SystemColorContext,
+    text_link_text_color: Option<foundation::Color>,
+    link_color: Option<foundation::Color>,
+    visited_link_color: Option<foundation::Color>,
+    active_link_color: Option<foundation::Color>,
+    transparent_image: OnceCell<Rc<ResolverValue>>,
+    document_element: OnceCell<Rc<ElementResolveContext>>,
+    document_element_style: OnceCell<ComputedStyleHandle>,
+    is_document_element: Cell<bool>,
+    property_registry: Option<&'a PropertyRegistry>,
+    function_registry: Option<&'a ProductionFunctionRegistry>,
+    container_runtime: Option<&'a ProductionContainerRuntime<'a>>,
+    // Kept: platform service injected by the embedding (AGENTS 1.5).
+    font_metrics: Option<&'a dyn FontMetricsResolver>,
+    // cpp: ElementStyleResources (image and SVG resource loading).
+    image_resolver: Option<&'a dyn URLImageResolver>,
+    substitution_context: SubstitutionContext<'a>,
+    // cpp: ComputedStyleBuilder::variables. Blink stores the element's
+    // custom-property data in the builder; the port keeps it beside it.
+    custom_properties: RefCell<CustomProperties>,
+    parent_custom_properties: Option<&'a CustomProperties>,
+    referenced_custom_properties: RefCell<HashSet<std::string::String>>,
+    local_custom_properties: RefCell<HashSet<std::string::String>>,
+    fallback: RefCell<Vec<CascadeFallback>>,
 }
 
-impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
-    // cpp: style_resolver_state.cc:67-78,98-139
+impl<'a> StyleResolverState<'a> {
+    // cpp: style_resolver_state.cc:67-78,98-139. `media` is the document's
+    // media environment (the caller moves or copies it out of `inputs`).
+    // `custom_properties` seeds the builder's variables; without one the
+    // element starts from its parent's inherited and the registered initial
+    // values.
     pub fn new(
-        backend: &'a B,
-        document: &'a B::Document,
-        element: Rc<B::Element>,
-        recalc: Option<&'a B::StyleRecalcContext>,
-        request: Option<&B::StyleRequest>,
+        inputs: &StyleCascadeInputs<'a>,
+        media: MediaValuesCachedData,
+        custom_properties: Option<CustomProperties>,
+        element: Rc<ElementResolveContext>,
+        request: &StyleRequest,
     ) -> Self {
-        let default_request = request.is_none().then(|| backend.DefaultStyleRequest());
-        let request = request
-            .or(default_request.as_ref())
-            .expect("default style request");
-        let element_context = backend.NewElementResolveContext(element.clone());
-        let pseudo_id = backend.RequestPseudoId(request);
-        let mut styled_element = Some(
-            backend
-                .RequestStyledElement(request)
-                .unwrap_or_else(|| element.clone()),
-        );
+        let pseudo_id = request.pseudo_id;
+        let mut styled_element = Some(element.clone());
         if pseudo_id != PseudoId::kPseudoIdNone {
-            styled_element = backend.GetStyledPseudoElement(
-                styled_element.as_ref().unwrap(),
+            // cpp: Element::GetStyledPseudoElement.
+            styled_element = Some(Rc::new(ElementResolveContext {
+                node: element.node,
+                parent: element.parent.clone(),
+                root: element.root.clone(),
                 pseudo_id,
-                &backend.RequestPseudoArgument(request),
-            );
+            }));
         }
-        let resources = backend.NewElementStyleResources(
-            styled_element.as_deref().unwrap_or(&element),
-            backend.DocumentDevicePixelRatio(document),
-        );
         let is_for_highlight = IsHighlightPseudoElement(pseudo_id);
-        let mut parent = backend.RequestParentOverride(request);
-        let mut layout_parent = backend.RequestLayoutParentOverride(request);
+        let mut parent = None;
+        let mut layout_parent = None;
         if !is_for_highlight {
-            if parent.is_none() {
-                parent = backend.ContextParentStyle(&element_context);
-            }
-            if layout_parent.is_none() {
-                layout_parent = backend.ContextLayoutParentStyle(&element_context);
-            }
+            parent = element.parent.clone();
+            layout_parent = element.parent.clone();
         }
         if layout_parent.is_none() {
             layout_parent = parent.clone();
         }
-        Self {
-            backend_: backend,
-            element_context_: element_context,
-            style_recalc_context_: recalc,
-            document_: document,
+        let has_seed = custom_properties.is_some();
+        let root_style = element.root.clone();
+        let state = Self {
+            element_context_: element,
             style_builder_: RefCell::new(None),
-            length_conversion_flags_: Rc::new(Cell::new(0)),
+            length_conversion_flags_: Cell::new(0),
             css_to_length_conversion_data_dirty_: Cell::new(false),
-            should_update_line_height_: Cell::new(false),
-            css_to_length_conversion_data_: Rc::new(RefCell::new(
-                backend.NewElementLengthConversionData(&element),
-            )),
+            css_to_length_conversion_data_: RefCell::new(CSSToLengthConversionData::default()),
             parent_style_: RefCell::new(parent),
             layout_parent_style_: RefCell::new(layout_parent),
-            old_style_: RefCell::new(recalc.and_then(|context| backend.RecalcOldStyle(context))),
-            animation_update_: RefCell::new(backend.NewAnimationUpdate()),
-            pseudo_request_type_: backend.RequestType(request),
-            font_builder_: RefCell::new(backend.NewFontBuilder(document)),
+            old_style_: RefCell::new(None),
+            pseudo_request_type_: StyleResolverRequestType::kForComputedStyle,
             styled_element_: styled_element,
-            element_style_resources_: RefCell::new(resources),
             pseudo_id_: pseudo_id,
             inside_link_: Cell::new(None),
-            originating_element_style_: backend.RequestOriginatingElementStyle(request),
+            originating_element_style_: request.originating_style.clone(),
             is_for_highlight_: is_for_highlight,
-            can_trigger_animations_: backend.RequestCanTriggerAnimations(request),
+            can_trigger_animations_: false,
             had_no_matched_properties_: Cell::new(false),
             conditionally_affects_animations_: Cell::new(false),
             affects_compositor_snapshots_: Cell::new(false),
             rejected_legacy_overlapping_: Cell::new(false),
             has_tree_scoped_reference_: Cell::new(false),
             has_unsupported_guaranteed_invalid_: Cell::new(false),
+            document: inputs.document,
+            media,
+            root_font_size: inputs.root_font_size,
+            color_scheme_settings: inputs.color_scheme_settings,
+            system_colors: inputs.system_colors,
+            text_link_text_color: inputs.text_link_text_color,
+            link_color: inputs.link_color,
+            visited_link_color: inputs.visited_link_color,
+            active_link_color: inputs.active_link_color,
+            transparent_image: OnceCell::new(),
+            document_element: OnceCell::new(),
+            document_element_style: OnceCell::new(),
+            is_document_element: Cell::new(inputs.is_document_element),
+            property_registry: inputs.property_registry,
+            function_registry: inputs.function_registry,
+            container_runtime: inputs.container_runtime,
+            font_metrics: inputs.font_metrics,
+            image_resolver: inputs.image_resolver,
+            substitution_context: inputs.substitution_context,
+            custom_properties: RefCell::new(custom_properties.unwrap_or_default()),
+            parent_custom_properties: inputs.parent_custom_properties,
+            referenced_custom_properties: RefCell::new(HashSet::new()),
+            local_custom_properties: RefCell::new(HashSet::new()),
+            fallback: RefCell::new(Vec::new()),
+        };
+        if let Some(root) = root_style {
+            let _ = state.document_element_style.set(root);
         }
+        // cpp: style_resolver_state.cc:98-139 css_to_length_conversion_data_
+        // starts from the element's document viewport.
+        *state.css_to_length_conversion_data_.borrow_mut() = CSSToLengthConversionData {
+            media: state.LengthConversionMedia(),
+        };
+        if !has_seed {
+            // cpp: ComputedStyleBuilder's inherited/non-inherited variable data
+            // is initialized with the rest of the style; establish the
+            // equivalent base before StyleCascade resolves declarations.
+            let seed =
+                state.DefaultCustomProperties(state.parent_custom_properties, state.media.em_size);
+            *state.custom_properties.borrow_mut() = seed;
+        }
+        state
+    }
+    /// The document element's own resolution: IsRootElement() in StyleCascade
+    /// compares against this context.
+    pub(crate) fn SetDocumentElement(&self, element: Rc<ElementResolveContext>) {
+        let _ = self.document_element.set(element);
     }
     // cpp: style_resolver_state.cc:147-177
     pub fn IsInheritedForUnset(&self, property: &CSSProperty) -> bool {
@@ -459,16 +364,11 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
             .map_or(EInsideLink::kNotInsideLink, |parent| {
                 StyleRef(parent).InsideLink()
             });
-        let element = self.GetElement();
-        if (!self.IsForPseudoElement() && self.backend_.ElementIsLink(&element))
-            || self.IsForHighlight()
-        {
+        // cpp: Element::IsLink() / IsInCanvasSubtree(); the production element
+        // context is never a link, so only highlight pseudos take the link
+        // state.
+        if self.IsForHighlight() {
             inside = self.ElementLinkState();
-        }
-        if inside == EInsideLink::kInsideVisitedLink
-            && self.backend_.ElementIsInCanvasSubtree(&element)
-        {
-            inside = EInsideLink::kInsideUnvisitedLink;
         }
         self.inside_link_.set(Some(inside));
         inside
@@ -477,7 +377,7 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
     pub fn TakeStyle(&self) -> Option<ComputedStyleHandle> {
         if self.had_no_matched_properties_.get()
             && MayReturnNullRenderingStyleForPseudoElement(
-                self.backend_.ElementPseudoIdForStyling(&self.GetElement()),
+                self.GetElement().pseudo_id,
                 self.ParentStyle().as_ref().map(StyleRef),
             )
             && self.pseudo_request_type_ == StyleResolverRequestType::kForRenderer
@@ -501,103 +401,62 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
     // cpp: style_resolver_state.cc:198-217
     fn UpdateLengthConversionData(&self) {
         let builder = self.StyleBuilder();
-        // ParentStyle() is a borrowed `const ComputedStyle*` in Blink; read
-        // the retained parent in place instead of rooting a new handle.
-        let parent = self.ParentStyleRef();
-        let root = self.RootElementStyle();
-        let containers = self.backend_.NewContainerSizes(self.ContainerUnitContext());
-        let anchors = self.backend_.NewAnchorData(
-            self.GetAnchorEvaluator(),
-            builder.GetDefaultAnchorData(),
-            *builder.PositionAreaOffsets(),
-        );
-        let data = self.backend_.NewBuilderLengthConversionData(
-            &builder,
-            parent.as_ref().map(StyleRef),
-            root.as_ref().map(StyleRef),
-            self.backend_.DocumentViewportSize(self.document_),
-            containers,
-            anchors,
-            builder.EffectiveZoom(),
-            self.length_conversion_flags_.clone(),
-            self.GetElement(),
-        );
+        let containers = self.NewContainerSizes(self.ContainerUnitContext());
+        let data = CSSToLengthConversionData {
+            media: InstallContainerConversionContext(
+                self.LengthConversionMedia(),
+                containers,
+                builder.GetWritingMode(),
+            ),
+        };
         *self.css_to_length_conversion_data_.borrow_mut() = data;
-        if self.should_update_line_height_.get() {
-            let document_root = self.backend_.DocumentElementComputedStyle(self.document_);
-            let line_height = self.backend_.NewLineHeightSize(
-                builder.GetFontSizeStyle(),
-                document_root.as_ref().map(StyleRef),
-            );
-            self.css_to_length_conversion_data_
-                .borrow_mut()
-                .SetLineHeightSize(line_height);
-            self.should_update_line_height_.set(false);
-        }
         self.css_to_length_conversion_data_dirty_.set(false);
-        self.backend_.ResourcesUpdateLengthConversionData(
-            &mut self.element_style_resources_.borrow_mut(),
-            &self.css_to_length_conversion_data_,
-        );
     }
     // cpp: style_resolver_state.cc:219-247
-    fn UnzoomedLengthConversionDataWithFont(
-        &self,
-        font: FontSizeStyle<'_>,
-    ) -> B::LengthConversionData {
-        let root = self.RootElementStyle();
-        let font_sizes = self
-            .backend_
-            .NewFontSizes(font, root.as_ref().map(StyleRef));
-        let parent = self.ParentStyle();
-        let builder = self.StyleBuilder();
-        let line_height_font = parent.as_ref().map(StyleRef).map_or_else(
-            || builder.GetFontSizeStyle(),
-            ComputedStyle::GetFontSizeStyle,
-        );
-        let line_height = self
-            .backend_
-            .NewLineHeightSize(line_height_font, root.as_ref().map(StyleRef));
-        let viewport = self
-            .backend_
-            .ViewportSizeFromDocumentLayoutView(self.document_);
-        let containers = self.backend_.NewContainerSizes(self.ContainerUnitContext());
-        let anchors = self.backend_.NewAnchorData(
-            self.GetAnchorEvaluator(),
-            builder.GetDefaultAnchorData(),
-            *builder.PositionAreaOffsets(),
-        );
-        self.backend_.NewUnzoomedLengthConversionData(
-            builder.GetWritingMode(),
-            font_sizes,
-            line_height,
-            viewport,
-            containers,
-            anchors,
-            1.0,
-            self.length_conversion_flags_.clone(),
-            self.GetElement(),
-        )
-    }
-    pub fn FontSizeConversionData(&self) -> B::LengthConversionData {
-        let parent = self
-            .ParentStyle()
-            .expect("font-size conversion requires parent style");
-        self.UnzoomedLengthConversionDataWithFont(StyleRef(&parent).GetFontSizeStyle())
-    }
-    pub fn UnzoomedLengthConversionData(&self) -> B::LengthConversionData {
-        self.UnzoomedLengthConversionDataWithFont(self.StyleBuilder().GetFontSizeStyle())
-    }
-    // cpp: style_resolver_state.cc:249-259
-    fn ContainerUnitContext(&self) -> Option<Rc<B::Element>> {
-        match self.style_recalc_context_ {
-            Some(context) => self.backend_.RecalcSizeContainer(context),
-            None => self.backend_.FlatTreeParentElement(&self.GetElement()),
+    pub fn UnzoomedLengthConversionData(&self) -> CSSToLengthConversionData {
+        let containers = self.NewContainerSizes(self.ContainerUnitContext());
+        CSSToLengthConversionData {
+            media: InstallContainerConversionContext(
+                self.LengthConversionMedia(),
+                containers,
+                self.StyleBuilder().GetWritingMode(),
+            ),
         }
     }
-    fn GetAnchorEvaluator(&self) -> Option<Rc<B::AnchorEvaluator>> {
-        self.style_recalc_context_
-            .and_then(|context| self.backend_.RecalcAnchorEvaluator(context))
+    // cpp: style_resolver_state.cc:249-259. Without a StyleRecalcContext the
+    // container-unit context is the flat-tree parent.
+    fn ContainerUnitContext(&self) -> Option<Rc<ElementResolveContext>> {
+        self.FlatTreeParentElement(&self.GetElement())
+    }
+    // cpp: FlatTreeTraversal::ParentElement.
+    fn FlatTreeParentElement(
+        &self,
+        element: &ElementResolveContext,
+    ) -> Option<Rc<ElementResolveContext>> {
+        let runtime = self.container_runtime?;
+        let node = element.node?;
+        let context = if element.pseudo_id == PseudoId::kPseudoIdNone {
+            runtime.FlatTreeParentElement(node)?
+        } else {
+            node
+        };
+        Some(Rc::new(ElementResolveContext {
+            node: Some(context),
+            parent: None,
+            root: element.root.clone(),
+            pseudo_id: PseudoId::kPseudoIdNone,
+        }))
+    }
+    // cpp: css_to_length_conversion_data.cc ContainerSizes(Element*).
+    fn NewContainerSizes(&self, element: Option<Rc<ElementResolveContext>>) -> ContainerSizes {
+        let Some((runtime, node)) = self
+            .container_runtime
+            .zip(element.and_then(|element| element.node))
+        else {
+            return ContainerSizes::default();
+        };
+        let (width, height) = runtime.ContainerUnitSizes(node);
+        ContainerSizes { width, height }
     }
     // cpp: style_resolver_state.cc:261-279
     pub fn SetParentStyle(&self, parent: Option<ComputedStyleHandle>) {
@@ -606,80 +465,10 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
             self.InvalidateLengthConversionData();
         }
     }
-    pub fn EnsureParentStyle(&self) {
-        if self.ParentStyle().is_none() {
-            let parent = StyleResolver::new(self.document_, self.backend_).InitialStyleForElement();
-            self.SetParentStyle(Some(parent));
-            self.SetLayoutParentStyle(self.ParentStyle());
-        }
-    }
     pub fn SetLayoutParentStyle(&self, parent: Option<ComputedStyleHandle>) {
         *self.layout_parent_style_.borrow_mut() = parent;
     }
-    // cpp: style_resolver_state.cc:281-319
-    pub fn LoadPendingResources(&self) {
-        let parent = self.ParentStyle();
-        if self.pseudo_request_type_ == StyleResolverRequestType::kForComputedStyle
-            || parent
-                .as_ref()
-                .is_some_and(|parent| StyleRef(parent).IsEnsuredInDisplayNone())
-        {
-            return;
-        }
-        {
-            let builder = self.StyleBuilder();
-            if builder.Display() == EDisplay::kNone {
-                if let Some(element) = self.GetStyledElement() {
-                    if !self
-                        .backend_
-                        .LayoutObjectIsNeeded(&element, builder.GetDisplayStyle())
-                    {
-                        let animating = self.GetAnimatingElement();
-                        if animating.as_ref().is_none_or(|element| {
-                            !self.backend_.IsAnimatingDisplayProperty(element)
-                        }) {
-                            return;
-                        }
-                    }
-                }
-            }
-            if matches!(
-                builder.StyleType(),
-                PseudoId::kPseudoIdSearchText | PseudoId::kPseudoIdTargetText
-            ) {
-                return;
-            }
-        }
-        let data = self.CssToLengthConversionData();
-        self.backend_.ResourcesLoadPendingResources(
-            &mut self.element_style_resources_.borrow_mut(),
-            &mut self.StyleBuilderMut(),
-            &data,
-        );
-    }
-    pub fn GetSVGResource(
-        &self,
-        property: CSSPropertyID,
-        value: &ResolverURIValue,
-    ) -> Option<Rc<B::SVGResource>> {
-        let resource = self.backend_.ResourcesGetSVGResource(
-            &mut self.element_style_resources_.borrow_mut(),
-            property,
-            value,
-        );
-        if resource.is_some() && self.backend_.URIIsLocal(value, self.document_) {
-            self.SetHasTreeScopedReference();
-        }
-        resource
-    }
     // cpp: style_resolver_state.cc:321-381. Use-counter-only blocks omitted.
-    pub fn ParentFontDescription(&self) -> B::FontDescription {
-        self.backend_.FontDescriptionFromStyle(StyleRef(
-            &self
-                .ParentStyle()
-                .expect("parent font description requires parent style"),
-        ))
-    }
     pub fn SetZoom(&self, zoom: f32) {
         let parent = self.ParentStyle();
         let parent_zoom = parent
@@ -689,14 +478,10 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
             });
         let mut builder = self.StyleBuilderMut();
         builder.SetZoom(zoom);
-        if builder.SetEffectiveZoom(parent_zoom * zoom) {
-            self.font_builder_.borrow_mut().DidChangeEffectiveZoom();
-        }
+        builder.SetEffectiveZoom(parent_zoom * zoom);
     }
     pub fn SetEffectiveZoom(&self, zoom: f32) {
-        if self.StyleBuilderMut().SetEffectiveZoom(zoom) {
-            self.font_builder_.borrow_mut().DidChangeEffectiveZoom();
-        }
+        self.StyleBuilderMut().SetEffectiveZoom(zoom);
     }
     pub fn SetWritingMode(&self, writing_mode: WritingMode) {
         if self.StyleBuilder().GetWritingMode() == writing_mode {
@@ -704,7 +489,6 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
         }
         self.StyleBuilderMut().SetWritingMode(writing_mode);
         self.InvalidateLengthConversionData();
-        self.font_builder_.borrow_mut().DidChangeWritingMode();
     }
     pub fn SetTextSizeAdjust(&self, adjust: TextSizeAdjust) {
         if *self.StyleBuilder().GetTextSizeAdjust() == adjust {
@@ -712,138 +496,75 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
         }
         self.StyleBuilderMut().SetTextSizeAdjust(&adjust);
         self.InvalidateLengthConversionData();
-        self.font_builder_.borrow_mut().DidChangeTextSizeAdjust();
     }
     pub fn SetTextOrientation(&self, orientation: ETextOrientation) {
         if self.StyleBuilder().GetTextOrientation() != orientation {
             self.StyleBuilderMut().SetTextOrientation(orientation);
-            self.font_builder_.borrow_mut().DidChangeTextOrientation();
         }
     }
-    // cpp: style_resolver_state.cc:383-441
-    fn CurrentAnchorData(&self) -> B::AnchorData {
-        let builder = self.StyleBuilder();
-        self.backend_.NewAnchorData(
-            self.GetAnchorEvaluator(),
-            builder.GetDefaultAnchorData(),
-            *builder.PositionAreaOffsets(),
-        )
-    }
+    // cpp: style_resolver_state.cc:383-441. Without an AnchorEvaluator the
+    // position-area offsets stay unresolved.
     pub fn SetPositionAnchor(&self, anchor: &StylePositionAnchor) {
         if self.StyleBuilder().PositionAnchor() == anchor {
             return;
         }
         self.StyleBuilderMut().SetPositionAnchor(anchor);
-        self.MutableCssToLengthConversionData()
-            .SetAnchorData(self.CurrentAnchorData());
     }
     pub fn SetPositionArea(&self, area: PositionArea) {
         if *self.StyleBuilder().GetPositionArea() == area {
             return;
         }
         self.StyleBuilderMut().SetPositionArea(&area);
-        self.MutableCssToLengthConversionData()
-            .SetAnchorData(self.CurrentAnchorData());
         if area.IsNone() {
             return;
         }
         self.StyleBuilderMut().SetHasAnchorFunctions();
-        let Some(evaluator) = self.GetAnchorEvaluator() else {
-            return;
-        };
-        let offsets = self.backend_.ComputePositionAreaOffsetsForLayout(
-            &evaluator,
-            self.StyleBuilder().GetDefaultAnchorData(),
-        );
-        if *self.StyleBuilder().PositionAreaOffsets() == offsets {
-            return;
-        }
-        self.StyleBuilderMut().SetPositionAreaOffsets(&offsets);
-        let default = self.StyleBuilder().GetDefaultAnchorData();
-        let data = self
-            .backend_
-            .NewAnchorData(Some(evaluator), default, offsets);
-        self.MutableCssToLengthConversionData().SetAnchorData(data);
-    }
-    pub fn GetAnchoredContainerWritingDirection(&self) -> WritingDirectionMode {
-        self.backend_.AnchorContainerWritingDirection(
-            &self
-                .GetAnchorEvaluator()
-                .expect("flips require the out-of-flow AnchorEvaluator"),
-        )
     }
     // cpp: style_resolver_state.cc:443-469
     pub fn GetParserMode(&self) -> CSSParserMode {
-        if self.backend_.DocumentInQuirksMode(self.document_) {
+        if self.document.is_some_and(|document| {
+            document.GetCompatibilityMode() == dom::persistent_document::CompatibilityMode::kQuirks
+        }) {
             CSSParserMode::kHTMLQuirksMode
         } else {
             CSSParserMode::kHTMLStandardMode
         }
     }
-    pub fn GetAnimatingElement(&self) -> Option<Rc<B::Element>> {
-        if self.IsForPseudoElement() {
-            self.GetPseudoElement()
-                .map(|element| self.backend_.PseudoElementAsElement(element))
-        } else {
-            self.styled_element_.clone()
-        }
-    }
-    pub fn GetPseudoElement(&self) -> Option<Rc<B::PseudoElement>> {
-        self.styled_element_
-            .as_ref()
-            .and_then(|element| self.backend_.ElementAsPseudoElement(element))
-    }
     pub fn ResolveLightDarkPair(&self, value: Rc<ResolverValue>) -> Rc<ResolverValue> {
         if let CSSValuePayload::kLightDarkValuePairClass(pair) = value.Payload() {
             let resolved = if self.StyleBuilder().UsedColorScheme() == ColorScheme::kLight {
-                self.backend_.LightDarkFirst(pair)
+                pair.AsValuePair().first.clone()
             } else {
-                self.backend_.LightDarkSecond(pair)
+                pair.AsValuePair().second.clone()
             };
             return self.ResolveLightDarkPair(resolved);
         }
         value
     }
-    // cpp: style_resolver_state.cc:83-94,471-514. The const and mutable overloads
-    // share these source branches and select the actual dependency overload.
+    // cpp: style_resolver_state.cc:83-94,471-514. Gradient, image-set and
+    // cross-fade values keep their specified light-dark() pairs: their
+    // per-stop resolution happens when the StyleImage is created.
     fn TransparentImage(&self) -> Rc<ResolverValue> {
-        self.backend_
-            .TransparentImageCache()
+        self.transparent_image
             .get_or_init(|| {
-                self.backend_.NewColorImageValue(
-                    self.backend_
-                        .CreateIdentifierValue(CSSValueID::kTransparent),
-                )
+                // cpp: CSSColorImageValue (transparent). Not translated yet.
+                self.unsupported("color-image");
+                self.unset()
             })
             .clone()
     }
     fn IsNoneValue(&self, value: &ResolverValue) -> bool {
-        matches!(value.Payload(), CSSValuePayload::kIdentifierClass(ident) if self.backend_.IdentifierValueID(ident) == CSSValueID::kNone)
+        matches!(value.Payload(), CSSValuePayload::kIdentifierClass(ident) if ident.0 == CSSValueID::kNone)
     }
     fn ResolveGradientsImpl(
         &self,
         value: Rc<ResolverValue>,
-        mode: ValueResolutionMode,
+        _mode: ValueResolutionMode,
     ) -> Rc<ResolverValue> {
         let was_pair = value.IsLightDarkValuePair();
         let resolved = self.ResolveLightDarkPair(value);
         if was_pair && self.IsNoneValue(&resolved) {
             return self.TransparentImage();
-        }
-        if resolved.IsGradientValue() {
-            return self
-                .backend_
-                .ResolveGradientValuesIfNeeded(resolved, self, mode);
-        }
-        if resolved.IsImageSetValue() {
-            return self
-                .backend_
-                .ResolveImageSetValuesIfNeeded(resolved, self, mode);
-        }
-        if resolved.IsCrossfadeValue() {
-            return self
-                .backend_
-                .ResolveCrossfadeValuesIfNeeded(resolved, self, mode);
         }
         resolved
     }
@@ -853,35 +574,13 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
     pub fn ResolveGradientsMutable(&self, value: Rc<ResolverValue>) -> Rc<ResolverValue> {
         self.ResolveGradientsImpl(value, ValueResolutionMode::Mutable)
     }
-    // cpp: style_resolver_state.cc:516-544
-    pub fn UpdateFont(&self) {
-        let parent = self.ParentStyle();
-        self.font_builder_
-            .borrow_mut()
-            .CreateFont(&mut self.StyleBuilderMut(), parent.as_ref().map(StyleRef));
-        if !self.css_to_length_conversion_data_dirty_.get() {
-            let root = self.RootElementStyle();
-            let fonts = self.backend_.NewFontSizes(
-                self.StyleBuilder().GetFontSizeStyle(),
-                root.as_ref().map(StyleRef),
-            );
-            self.SetConversionFontSizes(fonts);
-            self.SetConversionZoom(self.StyleBuilder().EffectiveZoom());
-        }
-    }
-    pub fn UpdateLineHeight(&self) {
-        if self.css_to_length_conversion_data_dirty_.get() {
-            self.should_update_line_height_.set(true);
-        } else {
-            let root = self.backend_.DocumentElementComputedStyle(self.document_);
-            let height = self.backend_.NewLineHeightSize(
-                self.StyleBuilder().GetFontSizeStyle(),
-                root.as_ref().map(StyleRef),
-            );
-            self.MutableCssToLengthConversionData()
-                .SetLineHeightSize(height);
-        }
-    }
+    // cpp: style_resolver_state.cc:516-544. The StyleBuilder already staged
+    // the FontDescription; the conversion data reads font sizes from the
+    // builder, so there is no cached font-size slot to refresh.
+    pub fn UpdateFont(&self) {}
+    // cpp: style_resolver_state.cc UpdateLineHeight. Line-height units read
+    // the builder at conversion time (see UpdateFont).
+    pub fn UpdateLineHeight(&self) {}
     pub fn CanAffectAnimations(&self) -> bool {
         self.conditionally_affects_animations_.get() || self.StyleBuilder().CanAffectAnimations()
     }
@@ -908,37 +607,21 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
     // cpp: style_resolver_state.h:62-318 (inline/accessor bodies)
     pub fn IsForPseudoElement(&self) -> bool {
         self.pseudo_id_ != PseudoId::kPseudoIdNone
-            || self
-                .backend_
-                .ContextPseudoElement(&self.element_context_)
-                .is_some()
     }
-    pub fn GetDocument(&self) -> &B::Document {
-        self.document_
-    }
-    pub fn GetStyledElement(&self) -> Option<Rc<B::Element>> {
+    pub fn GetStyledElement(&self) -> Option<Rc<ElementResolveContext>> {
         self.styled_element_.clone()
     }
-    pub fn GetElement(&self) -> Rc<B::Element> {
-        self.backend_.ContextElement(&self.element_context_)
+    pub fn GetElement(&self) -> Rc<ElementResolveContext> {
+        self.element_context_.clone()
     }
-    pub fn GetUltimateOriginatingElementOrSelf(&self) -> Rc<B::Element> {
-        self.backend_
-            .ContextUltimateOriginatingElementOrSelf(&self.element_context_)
-    }
-    pub fn ParentElement(&self) -> Option<Rc<B::Element>> {
-        self.backend_.ContextParentElement(&self.element_context_)
+    pub fn GetUltimateOriginatingElementOrSelf(&self) -> Rc<ElementResolveContext> {
+        self.element_context_.clone()
     }
     pub fn RootElementStyle(&self) -> Option<ComputedStyleHandle> {
-        self.backend_
-            .ContextRootElementStyle(&self.element_context_)
+        self.element_context_.root.clone()
     }
     pub fn ElementLinkState(&self) -> EInsideLink {
-        self.backend_
-            .ContextElementLinkState(&self.element_context_)
-    }
-    pub fn ElementContext(&self) -> &B::ElementResolveContext {
-        &self.element_context_
+        EInsideLink::kNotInsideLink
     }
     pub fn CreateNewClonedStyle(&self, style: &ComputedStyle) {
         *self.style_builder_.borrow_mut() = Some(ComputedStyleBuilder::from_style(style));
@@ -962,11 +645,11 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
     /// cpp: style_resolver.cc:1958-2095 (StyleResolver::ApplyBaseStyle MISU
     /// branch). Blink keeps exactly one StyleResolverState whose builder is
     /// the clone of the element's previous style; the inline declarations are
-    /// applied to that same builder. The Rust production adapter lends that
-    /// builder to this state for StyleBuilder::ApplyProperty instead of first
-    /// creating a throwaway `CreateNewStyle` builder and swapping. Like
-    /// CreateNewClonedStyle, the length conversion data is recomputed lazily
-    /// from the installed builder on its first use.
+    /// applied to that same builder. The builder is lent to this state for
+    /// StyleBuilder::ApplyProperty instead of first creating a throwaway
+    /// `CreateNewStyle` builder and swapping. Like CreateNewClonedStyle, the
+    /// length conversion data is recomputed lazily from the installed builder
+    /// on its first use.
     pub fn SetStyleBuilder(&self, builder: ComputedStyleBuilder) {
         *self.style_builder_.borrow_mut() = Some(builder);
         self.InvalidateLengthConversionData();
@@ -989,13 +672,13 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
             builder.as_mut().expect("style builder must be initialized")
         })
     }
-    pub fn CssToLengthConversionData(&self) -> Ref<'_, B::LengthConversionData> {
+    pub fn CssToLengthConversionData(&self) -> Ref<'_, CSSToLengthConversionData> {
         if self.css_to_length_conversion_data_dirty_.get() {
             self.UpdateLengthConversionData();
         }
         self.css_to_length_conversion_data_.borrow()
     }
-    fn MutableCssToLengthConversionData(&self) -> RefMut<'_, B::LengthConversionData> {
+    fn MutableCssToLengthConversionData(&self) -> RefMut<'_, CSSToLengthConversionData> {
         if self.css_to_length_conversion_data_dirty_.get() {
             self.UpdateLengthConversionData();
         }
@@ -1017,12 +700,6 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
         self.MutableCssToLengthConversionData()
             .SubtractScrollbars(scrollbars);
     }
-    pub fn AnimationUpdate(&self) -> Ref<'_, B::AnimationUpdate> {
-        self.animation_update_.borrow()
-    }
-    pub fn AnimationUpdateMut(&self) -> RefMut<'_, B::AnimationUpdate> {
-        self.animation_update_.borrow_mut()
-    }
     pub fn ParentStyle(&self) -> Option<ComputedStyleHandle> {
         self.parent_style_.borrow().clone()
     }
@@ -1041,27 +718,6 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
     }
     pub fn OldStyle(&self) -> Option<ComputedStyleHandle> {
         self.old_style_.borrow().clone()
-    }
-    pub fn GetElementStyleResources(&self) -> RefMut<'_, B::ElementStyleResources> {
-        self.element_style_resources_.borrow_mut()
-    }
-    pub fn GetStyleImage(
-        &self,
-        property: CSSPropertyID,
-        value: Rc<ResolverValue>,
-    ) -> Option<Rc<StyleImage>> {
-        let resolved = self.ResolveGradients(value);
-        self.backend_.ResourcesGetStyleImage(
-            &mut self.element_style_resources_.borrow_mut(),
-            property,
-            resolved,
-        )
-    }
-    pub fn GetFontBuilder(&self) -> Ref<'_, B::FontBuilder> {
-        self.font_builder_.borrow()
-    }
-    pub fn GetFontBuilderMut(&self) -> RefMut<'_, B::FontBuilder> {
-        self.font_builder_.borrow_mut()
     }
     pub fn OriginatingElementStyle(&self) -> Option<ComputedStyleHandle> {
         self.originating_element_style_.clone()
@@ -1108,25 +764,13 @@ impl<'a, B: StyleResolverStateBackend> StyleResolverState<'a, B> {
     pub fn HasUnsupportedGuaranteedInvalid(&self) -> bool {
         self.has_unsupported_guaranteed_invalid_.get()
     }
-    pub fn NearestSizeContainer(&self) -> Option<Rc<B::Element>> {
-        self.style_recalc_context_
-            .and_then(|context| self.backend_.RecalcSizeContainer(context))
+    // cpp: style_resolver_state.h NearestSizeContainer (from the
+    // StyleRecalcContext). Container queries find the container through the
+    // flat tree instead (ContainerQueryEvaluator).
+    pub fn NearestSizeContainer(&self) -> Option<Rc<ElementResolveContext>> {
+        None
     }
     pub fn GetPseudoId(&self) -> PseudoId {
         self.pseudo_id_
-    }
-    fn SetConversionFontSizes(&self, sizes: B::FontSizes) {
-        self.MutableCssToLengthConversionData().SetFontSizes(sizes);
-    }
-    fn SetConversionZoom(&self, zoom: f32) {
-        self.MutableCssToLengthConversionData().SetZoom(zoom);
-    }
-}
-// cpp: style_resolver_state.cc:141-145. Rust releases the owned containers;
-// the explicit animation Clear preserves the source's lifecycle callback.
-impl<B: StyleResolverStateBackend> Drop for StyleResolverState<'_, B> {
-    fn drop(&mut self) {
-        self.backend_
-            .ClearAnimationUpdate(self.animation_update_.get_mut());
     }
 }

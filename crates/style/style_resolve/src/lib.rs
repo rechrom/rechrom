@@ -72,6 +72,7 @@ pub mod cascade_priority;
 pub mod css_to_style_map;
 pub mod custom_properties;
 pub mod element_style_resources;
+pub mod layout_theme;
 mod environment_variable_resolver;
 pub mod longhand_dispatch;
 pub mod matched_properties_cache;
