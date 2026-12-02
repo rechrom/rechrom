@@ -1988,7 +1988,15 @@ impl CSSParserImpl<'_> {
         let Some(start) = start else {
             return;
         };
-        if start >= self.parsed_properties_.len() && self.observer_.is_none() {
+        // css_parser_impl.cc:1338-1345 emits empty rules only for an
+        // inspector-only parse (`emit_empty_rule = observer_`); the styles the
+        // page sees come from the observer-less ParseStyleSheet, which never
+        // creates them. Rechrom's SourceObserver rides along the one page
+        // parse (ParseStyleSheetWithContext) to record source ranges, so the
+        // page-visible rule list follows the observer-less branch: no empty
+        // CSSNestedDeclarations in cssRules or in the RuleSet.
+        let emit_empty_rule = false;
+        if start >= self.parsed_properties_.len() && !emit_empty_rule {
             return;
         }
         let selectors = parent.map(|rule| rule.Selectors().CopySelectors());
