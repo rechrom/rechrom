@@ -38,6 +38,7 @@ pub struct AllowedRules {
 mod sealed {
     pub trait Sealed {}
 }
+// Kept: Blink overloads AllowedRules::Has/Remove for 2 enums (CSSAtRuleID, QualifiedRuleType).
 pub trait AllowedRule: sealed::Sealed {
     fn Bit(self) -> u64;
 }

@@ -149,6 +149,8 @@ pub enum ClassType {
 
 // Required methods on the actual derived values. These do not manufacture
 // missing CSS derived classes or accept a free-standing class tag as a value.
+// Kept: Blink CSSValue is virtual (ClassType dispatch) with ~60 subclasses;
+// these per-capability traits are implemented by those subclasses.
 pub trait CSSValueSubclass {
     fn CustomCSSText(&self) -> String;
     fn Equals(&self, other: &Self) -> bool;

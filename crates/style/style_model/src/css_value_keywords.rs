@@ -7649,6 +7649,7 @@ pub fn GetCSSValueName(id: CSSValueID) -> &'static str {
 // cpp: css_value_keywords.h:1197-1200
 // Rust's orphan rules prevent adding From<&[u8]> to foundation string types,
 // so this local trait expresses the source template's constructor constraint.
+// Kept: Blink template over 4 string types (Vec<u8>, String, AtomicString, StringView).
 pub trait CSSValueNameString: Sized {
     fn FromCSSValueName(bytes: &'static [u8]) -> Self;
 }

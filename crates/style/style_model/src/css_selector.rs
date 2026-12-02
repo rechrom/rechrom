@@ -1646,6 +1646,7 @@ mod tests {
 }
 // cpp: css_selector.h:461-479, css_selector.cc:832-982
 // Feature and document queries are required; there are deliberately no defaults.
+// Kept: 3 real runtime-feature providers (SelectorRuntimeFeatures, SelectorParserContext, PseudoContext).
 pub trait CSSSelectorRuntime {
     fn CSSMediaElementPseudosEnabled(&self) -> bool;
     fn GeolocationElementEnabled(&self) -> bool;
@@ -1668,6 +1669,7 @@ pub trait CSSSelectorRuntime {
     fn NavigationSourcePseudoClassEnabled(&self) -> bool;
     fn DeclarativeSkeletonsEnabled(&self) -> bool;
 }
+// Kept: 2 real impls (SelectorParserContext, PseudoContext).
 pub trait CSSSelectorParserContext: CSSSelectorRuntime {
     // CSSSelectorParser::ParsePseudoType (includes -webkit-/internal handling).
     fn ParsePseudoType(&self, name: &AtomicString, has_arguments: bool) -> PseudoType;

@@ -41,6 +41,7 @@ pub enum ContainerScrolled {
     kEnd = 1 << 1,
 }
 
+// Kept: Blink Flip<T> (container_state.h) is a template over 3 flag types here.
 pub trait Flippable: Sized {
     fn Flip(self) -> Self;
 }
