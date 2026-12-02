@@ -1,0 +1,1126 @@
+// Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
+// cpp: third_party/blink/renderer/core/dom/presentation_attribute_style.cc,
+// html/html_element.cc, html/html_table_*_element.cc, html/html_font_element.cc,
+// html/html_image_element.cc, html/html_iframe_element.cc,
+// html/html_br_element.cc, svg/svg_element.cc, mathml/mathml_*_element.cc.
+// Element::PresentationAttributeStyle and
+// AdditionalPresentationAttributeStyle, which
+// StyleResolver::MatchPresentationalHints (style_resolver.cc:1250-1276)
+// transfers at author presentational-hint origin, and the MathML custom style
+// properties of StyleResolver::ApplyMathMLCustomStyleProperties
+// (style_resolver.cc:1566-1595).
+#![allow(non_snake_case)]
+
+use super::*;
+
+use crate::css_primitive_value::UnitType;
+use crate::css_value::CSSValuePayload;
+use foundation::Length;
+
+/// The MathMLElement::AddMath*IfNeeded properties StyleResolver selects in
+/// ApplyMathMLCustomStyleProperties.
+#[derive(Clone, Copy)]
+pub(super) enum MathMLProperty {
+    Baseline,
+    PaddedDepth,
+    PaddedLSpace,
+    PaddedVOffset,
+    FractionBarThickness,
+    LSpace,
+    RSpace,
+    MinSize,
+    MaxSize,
+}
+
+impl<'d> StyleResolver<'d> {
+    // cpp: MutableCSSPropertyValueSet::Create(mode).
+    pub(super) fn NewMutableCSSPropertyValueSet(
+        &self,
+        mode: CSSParserMode,
+    ) -> Rc<Rc<CSSPropertyValueSetRuleHandle>> {
+        let mutable = Rc::new(RefCell::new(MutableCSSPropertyValueSet::new(mode)));
+        Rc::new(CSSPropertyValueSetRuleHandle::FromMutable(mutable))
+    }
+
+    // cpp: CSSPropertyValueSet::IsEmpty.
+    pub(super) fn PropertyValueSetIsEmpty(&self, set: &Rc<CSSPropertyValueSetRuleHandle>) -> bool {
+        match set.as_ref() {
+            CSSPropertyValueSetRuleHandle::Immutable(v) => v.Properties().is_empty(),
+            CSSPropertyValueSetRuleHandle::Mutable(v) => v.borrow().Properties().is_empty(),
+        }
+    }
+
+    // cpp: MutableCSSPropertyValueSet::SetLonghandProperty(id, identifier).
+    pub(super) fn SetLonghandProperty(
+        &self,
+        set: &Rc<CSSPropertyValueSetRuleHandle>,
+        property: CSSPropertyID,
+        value: CSSValueID,
+    ) {
+        let CSSPropertyValueSetRuleHandle::Mutable(set) = set.as_ref() else {
+            self.unsupported("immutable-declaration-cache");
+            return;
+        };
+        set.borrow_mut()
+            .SetLonghandPropertyValue(property, production_css_value::identifier(value));
+    }
+
+    // cpp: MutableCSSPropertyValueSet::SetProperty(id, value, important).
+    pub(super) fn SetProperty(
+        &self,
+        set: &Rc<CSSPropertyValueSetRuleHandle>,
+        property: CSSPropertyID,
+        value: &Rc<production_css_value::Value>,
+        important: bool,
+    ) {
+        let CSSPropertyValueSetRuleHandle::Mutable(set) = set.as_ref() else {
+            self.unsupported("base:immutable-declaration-cache");
+            return;
+        };
+        set.borrow_mut()
+            .SetProperty(property, value.clone(), important);
+    }
+
+    /// Element::AddPropertyToPresentationAttributeStyle(String).
+    ///
+    /// Presentation attributes are parsed as the CSS longhand they synthesize
+    /// and retained in the same mutable property-set owner that
+    /// StyleResolver::MatchPresentationalHints transfers at author-hint
+    /// origin. Invalid attribute values are ignored by the source parser.
+    fn AddPresentationAttributeProperty(
+        &self,
+        properties: &Rc<CSSPropertyValueSetRuleHandle>,
+        property: CSSPropertyID,
+        value: &str,
+    ) {
+        let Ok(parsed) = style_parser::production_property_parser::ParseProperty(
+            property,
+            &foundation::String::from(value),
+            false,
+            CSSParserMode::kHTMLStandardMode,
+        ) else {
+            return;
+        };
+        let CSSPropertyValueSetRuleHandle::Mutable(properties) = properties.as_ref() else {
+            self.unsupported("base:immutable-presentation-attribute-style");
+            return;
+        };
+        let mut properties = properties.borrow_mut();
+        for parsed_property in parsed {
+            properties.SetLonghandProperty(parsed_property);
+        }
+    }
+
+    /// HTMLElement::AddHTMLLengthToStyle.
+    ///
+    /// HTML dimension attributes use pixels for unitless values and retain
+    /// percentages. Relative `*` dimensions and CSS units are not accepted by
+    /// the HTML parser. Keep that conversion at presentation-hint collection
+    /// so the ordinary typed property parser and cascade remain authoritative.
+    fn AddHTMLLengthPresentationAttribute(
+        &self,
+        properties: &Rc<CSSPropertyValueSetRuleHandle>,
+        property: CSSPropertyID,
+        value: &str,
+        allow_percentage: bool,
+        allow_zero: bool,
+    ) {
+        let value = value.trim_matches(|character: char| character.is_ascii_whitespace());
+        let (number, css_value) = if let Some(number) = value.strip_suffix('%') {
+            if !allow_percentage {
+                return;
+            }
+            let Ok(number) = number.trim().parse::<f64>() else {
+                return;
+            };
+            (number, format!("{number}%"))
+        } else {
+            let Ok(number) = value.parse::<f64>() else {
+                return;
+            };
+            (number, format!("{number}px"))
+        };
+        if !number.is_finite() || number < 0.0 || (!allow_zero && number == 0.0) {
+            return;
+        }
+        self.AddPresentationAttributeProperty(properties, property, &css_value);
+    }
+
+    fn HTMLPresentationAttributeApplies(element_name: &str, attribute_name: &str) -> bool {
+        if matches!(
+            attribute_name,
+            "align" | "contenteditable" | "hidden" | "lang" | "dir" | "draggable"
+        ) {
+            return true;
+        }
+        match element_name {
+            "br" => attribute_name == "clear",
+            "body" => matches!(
+                attribute_name,
+                "background"
+                    | "marginwidth"
+                    | "leftmargin"
+                    | "marginheight"
+                    | "topmargin"
+                    | "bgcolor"
+                    | "text"
+            ),
+            "table" => matches!(
+                attribute_name,
+                "width"
+                    | "height"
+                    | "bgcolor"
+                    | "background"
+                    | "valign"
+                    | "align"
+                    | "cellspacing"
+                    | "border"
+                    | "bordercolor"
+                    | "frame"
+                    | "rules"
+            ),
+            "thead" | "tbody" | "tfoot" | "tr" => matches!(
+                attribute_name,
+                "bgcolor" | "background" | "valign" | "align" | "height"
+            ),
+            "td" | "th" => matches!(
+                attribute_name,
+                "bgcolor" | "background" | "valign" | "align" | "height" | "width" | "nowrap"
+            ),
+            "font" => matches!(attribute_name, "size" | "color" | "face"),
+            "img" => matches!(
+                attribute_name,
+                "width" | "height" | "border" | "vspace" | "hspace" | "align" | "valign"
+            ),
+            "iframe" => matches!(attribute_name, "width" | "height" | "align" | "frameborder"),
+            _ => false,
+        }
+    }
+
+    fn CollectHTMLPresentationAttribute(
+        &self,
+        element_name: &str,
+        attribute_name: &str,
+        value: &str,
+        properties: &Rc<CSSPropertyValueSetRuleHandle>,
+    ) {
+        let length = |this: &Self, property, percentages, zero| {
+            this.AddHTMLLengthPresentationAttribute(properties, property, value, percentages, zero)
+        };
+        // cpp: core/html/html_element.cc:384-412. Editing reads the resolved
+        // UserModify value, so contenteditable must enter the ordinary
+        // presentation-hint cascade instead of being reinterpreted by DOM or
+        // Interaction after style resolution.
+        if attribute_name == "contenteditable" {
+            let value = value.to_ascii_lowercase();
+            let user_modify = if value.is_empty() || value == "true" {
+                Some(CSSValueID::kReadWrite)
+            } else if value == "plaintext-only" {
+                Some(CSSValueID::kReadWritePlaintextOnly)
+            } else if value == "false" {
+                Some(CSSValueID::kReadOnly)
+            } else {
+                None
+            };
+            if let Some(user_modify) = user_modify {
+                self.SetLonghandProperty(properties, CSSPropertyID::kWebkitUserModify, user_modify);
+                if user_modify != CSSValueID::kReadOnly {
+                    self.SetLonghandProperty(
+                        properties,
+                        CSSPropertyID::kOverflowWrap,
+                        CSSValueID::kBreakWord,
+                    );
+                    self.SetLonghandProperty(
+                        properties,
+                        CSSPropertyID::kWebkitLineBreak,
+                        CSSValueID::kAfterWhiteSpace,
+                    );
+                }
+            }
+            return;
+        }
+        // cpp: core/html/html_br_element.cc:34-50. `all` is the legacy
+        // synonym for CSS `both`; every other non-empty token is parsed by the
+        // ordinary clear property parser at the presentation-hint origin.
+        if element_name == "br" && attribute_name == "clear" && !value.is_empty() {
+            self.AddPresentationAttributeProperty(
+                properties,
+                CSSPropertyID::kClear,
+                if value.eq_ignore_ascii_case("all") {
+                    "both"
+                } else {
+                    value
+                },
+            );
+            return;
+        }
+        if element_name == "body" {
+            match attribute_name {
+                "marginwidth" | "leftmargin" => {
+                    length(self, CSSPropertyID::kMarginRight, true, true);
+                    length(self, CSSPropertyID::kMarginLeft, true, true);
+                    return;
+                }
+                "marginheight" | "topmargin" => {
+                    length(self, CSSPropertyID::kMarginBottom, true, true);
+                    length(self, CSSPropertyID::kMarginTop, true, true);
+                    return;
+                }
+                "bgcolor" => {
+                    self.AddPresentationAttributeProperty(
+                        properties,
+                        CSSPropertyID::kBackgroundColor,
+                        value,
+                    );
+                    return;
+                }
+                "text" => {
+                    self.AddPresentationAttributeProperty(properties, CSSPropertyID::kColor, value);
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        if element_name == "table" {
+            match attribute_name {
+                "width" => {
+                    length(self, CSSPropertyID::kWidth, true, false);
+                    return;
+                }
+                "height" => {
+                    length(self, CSSPropertyID::kHeight, true, true);
+                    return;
+                }
+                "border" => {
+                    let width = value.trim().parse::<u32>().unwrap_or(1);
+                    for property in [
+                        CSSPropertyID::kBorderTopWidth,
+                        CSSPropertyID::kBorderRightWidth,
+                        CSSPropertyID::kBorderBottomWidth,
+                        CSSPropertyID::kBorderLeftWidth,
+                    ] {
+                        self.AddPresentationAttributeProperty(
+                            properties,
+                            property,
+                            &format!("{width}px"),
+                        );
+                    }
+                    return;
+                }
+                "bordercolor" => {
+                    if !value.is_empty() {
+                        for property in [
+                            CSSPropertyID::kBorderTopColor,
+                            CSSPropertyID::kBorderRightColor,
+                            CSSPropertyID::kBorderBottomColor,
+                            CSSPropertyID::kBorderLeftColor,
+                        ] {
+                            self.AddPresentationAttributeProperty(properties, property, value);
+                        }
+                    }
+                    return;
+                }
+                "bgcolor" => {
+                    self.AddPresentationAttributeProperty(
+                        properties,
+                        CSSPropertyID::kBackgroundColor,
+                        value,
+                    );
+                    return;
+                }
+                "valign" => {
+                    self.AddPresentationAttributeProperty(
+                        properties,
+                        CSSPropertyID::kVerticalAlign,
+                        value,
+                    );
+                    return;
+                }
+                "cellspacing" => {
+                    length(
+                        self,
+                        CSSPropertyID::kWebkitBorderHorizontalSpacing,
+                        false,
+                        true,
+                    );
+                    length(
+                        self,
+                        CSSPropertyID::kWebkitBorderVerticalSpacing,
+                        false,
+                        true,
+                    );
+                    return;
+                }
+                "align" => {
+                    if value.eq_ignore_ascii_case("center") {
+                        self.AddPresentationAttributeProperty(
+                            properties,
+                            CSSPropertyID::kMarginInlineStart,
+                            "auto",
+                        );
+                        self.AddPresentationAttributeProperty(
+                            properties,
+                            CSSPropertyID::kMarginInlineEnd,
+                            "auto",
+                        );
+                    } else {
+                        self.AddPresentationAttributeProperty(
+                            properties,
+                            CSSPropertyID::kFloat,
+                            value,
+                        );
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        if matches!(
+            element_name,
+            "thead" | "tbody" | "tfoot" | "tr" | "td" | "th"
+        ) {
+            match attribute_name {
+                "bgcolor" => {
+                    self.AddPresentationAttributeProperty(
+                        properties,
+                        CSSPropertyID::kBackgroundColor,
+                        value,
+                    );
+                    return;
+                }
+                "valign" => {
+                    let value = if value.eq_ignore_ascii_case("middle") {
+                        "middle"
+                    } else {
+                        value
+                    };
+                    self.AddPresentationAttributeProperty(
+                        properties,
+                        CSSPropertyID::kVerticalAlign,
+                        value,
+                    );
+                    return;
+                }
+                "align" => {
+                    let value = if value.eq_ignore_ascii_case("middle")
+                        || value.eq_ignore_ascii_case("center")
+                    {
+                        "-webkit-center"
+                    } else if value.eq_ignore_ascii_case("left") {
+                        "-webkit-left"
+                    } else if value.eq_ignore_ascii_case("right") {
+                        "-webkit-right"
+                    } else {
+                        value
+                    };
+                    self.AddPresentationAttributeProperty(
+                        properties,
+                        CSSPropertyID::kTextAlign,
+                        value,
+                    );
+                    return;
+                }
+                "height" => {
+                    length(
+                        self,
+                        CSSPropertyID::kHeight,
+                        true,
+                        element_name != "td" && element_name != "th",
+                    );
+                    return;
+                }
+                "width" if matches!(element_name, "td" | "th") => {
+                    length(self, CSSPropertyID::kWidth, true, false);
+                    return;
+                }
+                "nowrap" if matches!(element_name, "td" | "th") => {
+                    self.AddPresentationAttributeProperty(
+                        properties,
+                        CSSPropertyID::kWhiteSpaceCollapse,
+                        "collapse",
+                    );
+                    self.AddPresentationAttributeProperty(
+                        properties,
+                        CSSPropertyID::kTextWrapMode,
+                        "nowrap",
+                    );
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        if element_name == "font" {
+            match attribute_name {
+                "color" => {
+                    self.AddPresentationAttributeProperty(properties, CSSPropertyID::kColor, value);
+                    return;
+                }
+                "face" if !value.is_empty() => {
+                    self.AddPresentationAttributeProperty(
+                        properties,
+                        CSSPropertyID::kFontFamily,
+                        value,
+                    );
+                    return;
+                }
+                "size" => {
+                    let size = value
+                        .trim()
+                        .parse::<i32>()
+                        .ok()
+                        .map(|value| value.clamp(1, 7));
+                    let keyword = match size {
+                        Some(1) => Some("x-small"),
+                        Some(2) => Some("small"),
+                        Some(3) => Some("medium"),
+                        Some(4) => Some("large"),
+                        Some(5) => Some("x-large"),
+                        Some(6) => Some("xx-large"),
+                        Some(7) => Some("xxx-large"),
+                        _ => None,
+                    };
+                    if let Some(keyword) = keyword {
+                        self.AddPresentationAttributeProperty(
+                            properties,
+                            CSSPropertyID::kFontSize,
+                            keyword,
+                        );
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        // cpp: core/html/html_iframe_element.cc:172-208.
+        // Iframe dimensions are ordinary author-origin presentation hints.
+        // Keeping them in the retained presentation declaration set lets
+        // author CSS override the attributes and gives LayoutNG the canonical
+        // ComputedStyle height instead of falling back to the 300x150 replaced
+        // element default.
+        if element_name == "iframe" {
+            match attribute_name {
+                "width" => {
+                    length(self, CSSPropertyID::kWidth, true, true);
+                    return;
+                }
+                "height" => {
+                    length(self, CSSPropertyID::kHeight, true, true);
+                    return;
+                }
+                "align" => {
+                    let lower = value.to_ascii_lowercase();
+                    if matches!(lower.as_str(), "left" | "right") {
+                        self.AddPresentationAttributeProperty(
+                            properties,
+                            CSSPropertyID::kFloat,
+                            &lower,
+                        );
+                    }
+                    let vertical = match lower.as_str() {
+                        "absmiddle" | "abscenter" => Some("middle"),
+                        "absbottom" => Some("bottom"),
+                        "left" | "right" | "top" => Some("top"),
+                        "middle" | "center" => Some("-webkit-baseline-middle"),
+                        "bottom" => Some("baseline"),
+                        "texttop" => Some("text-top"),
+                        _ => None,
+                    };
+                    if let Some(vertical) = vertical {
+                        self.AddPresentationAttributeProperty(
+                            properties,
+                            CSSPropertyID::kVerticalAlign,
+                            vertical,
+                        );
+                    }
+                    return;
+                }
+                "frameborder" => {
+                    if value.trim().parse::<i32>().unwrap_or(0) == 0 {
+                        for property in [
+                            CSSPropertyID::kBorderTopWidth,
+                            CSSPropertyID::kBorderRightWidth,
+                            CSSPropertyID::kBorderBottomWidth,
+                            CSSPropertyID::kBorderLeftWidth,
+                        ] {
+                            self.AddPresentationAttributeProperty(properties, property, "0px");
+                        }
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        if element_name == "img" {
+            match attribute_name {
+                "width" => {
+                    length(self, CSSPropertyID::kWidth, true, true);
+                    return;
+                }
+                "height" => {
+                    length(self, CSSPropertyID::kHeight, true, true);
+                    return;
+                }
+                "vspace" => {
+                    length(self, CSSPropertyID::kMarginTop, true, true);
+                    length(self, CSSPropertyID::kMarginBottom, true, true);
+                    return;
+                }
+                "hspace" => {
+                    length(self, CSSPropertyID::kMarginLeft, true, true);
+                    length(self, CSSPropertyID::kMarginRight, true, true);
+                    return;
+                }
+                "border" => {
+                    let width = value.trim().parse::<u32>().unwrap_or(0);
+                    for side in ["top", "right", "bottom", "left"] {
+                        let (width_property, style_property) = match side {
+                            "top" => (
+                                CSSPropertyID::kBorderTopWidth,
+                                CSSPropertyID::kBorderTopStyle,
+                            ),
+                            "right" => (
+                                CSSPropertyID::kBorderRightWidth,
+                                CSSPropertyID::kBorderRightStyle,
+                            ),
+                            "bottom" => (
+                                CSSPropertyID::kBorderBottomWidth,
+                                CSSPropertyID::kBorderBottomStyle,
+                            ),
+                            _ => (
+                                CSSPropertyID::kBorderLeftWidth,
+                                CSSPropertyID::kBorderLeftStyle,
+                            ),
+                        };
+                        self.AddPresentationAttributeProperty(
+                            properties,
+                            width_property,
+                            &format!("{width}px"),
+                        );
+                        self.AddPresentationAttributeProperty(properties, style_property, "solid");
+                    }
+                    return;
+                }
+                "align" => {
+                    let lower = value.to_ascii_lowercase();
+                    if matches!(lower.as_str(), "left" | "right") {
+                        self.AddPresentationAttributeProperty(
+                            properties,
+                            CSSPropertyID::kFloat,
+                            &lower,
+                        );
+                    }
+                    let vertical = match lower.as_str() {
+                        "absmiddle" | "abscenter" => Some("middle"),
+                        "absbottom" => Some("bottom"),
+                        "left" | "right" | "top" => Some("top"),
+                        "middle" | "center" => Some("-webkit-baseline-middle"),
+                        "bottom" => Some("baseline"),
+                        "texttop" => Some("text-top"),
+                        _ => None,
+                    };
+                    if let Some(vertical) = vertical {
+                        self.AddPresentationAttributeProperty(
+                            properties,
+                            CSSPropertyID::kVerticalAlign,
+                            vertical,
+                        );
+                    }
+                    return;
+                }
+                "valign" => {
+                    self.AddPresentationAttributeProperty(
+                        properties,
+                        CSSPropertyID::kVerticalAlign,
+                        value,
+                    );
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        if attribute_name == "align" {
+            self.AddPresentationAttributeProperty(
+                properties,
+                CSSPropertyID::kTextAlign,
+                if value.eq_ignore_ascii_case("middle") {
+                    "center"
+                } else {
+                    value
+                },
+            );
+        }
+    }
+
+    /// MathMLElement::CollectStyleForPresentationAttribute(scriptlevel).
+    ///
+    /// Blink first validates the unsigned payload and then lets the CSS
+    /// math-depth parser consume either the absolute integer or add(integer).
+    fn MathMLScriptLevelPropertyValue(value: &str) -> Option<String> {
+        let bytes = value.as_bytes();
+        if bytes
+            .first()
+            .is_some_and(|byte| *byte == b'+' || *byte == b'-')
+        {
+            // Preserve the fixed source's validation slice: after detecting a
+            // sign it validates the final code unit before constructing add()
+            // from the original attribute text. The property parser remains
+            // the authority for the complete signed integer.
+            let last = value.chars().next_back()?;
+            last.to_digit(10)?;
+            Some(format!("add({value})"))
+        } else {
+            value.parse::<u32>().ok()?;
+            Some(value.to_owned())
+        }
+    }
+
+    /// MathMLElement::ParseMathLength.
+    ///
+    /// The source returns the parsed CSSPrimitiveValue to both presentation
+    /// hint collection and custom-style conversion. Keeping that primitive as
+    /// the shared owner avoids reparsing the element-specific attributes with a
+    /// broader width/height grammar.
+    fn MathMLAttributePrimitiveValue(
+        &self,
+        element: usize,
+        attribute_name: &str,
+        allow_percentages: bool,
+        nonnegative: bool,
+    ) -> Option<Rc<production_css_value::Value>> {
+        let attribute = self
+            .document
+            .Node(element)
+            .FindAttribute(attribute_name)?;
+        let parsed = style_parser::production_property_parser::ParseProperty(
+            CSSPropertyID::kTop,
+            &foundation::String::from(attribute.value.as_str()),
+            false,
+            CSSParserMode::kHTMLStandardMode,
+        )
+        .ok()?;
+        let [property] = parsed.as_slice() else {
+            return None;
+        };
+        let CSSValuePayload::kNumericLiteralClass(value) = property.Value().Payload() else {
+            // ParseMathLength rejects CSSMathFunctionValue after parsing.
+            return None;
+        };
+        if nonnegative && value.DoubleValue() < 0.0 {
+            return None;
+        }
+        if value.GetType() == UnitType::kPercentage && !allow_percentages {
+            return None;
+        }
+        Some(property.ValueRef())
+    }
+
+    fn SetMathMLLengthPresentationAttribute(
+        &self,
+        properties: &Rc<CSSPropertyValueSetRuleHandle>,
+        property: CSSPropertyID,
+        value: Rc<production_css_value::Value>,
+    ) {
+        let CSSPropertyValueSetRuleHandle::Mutable(properties) = properties.as_ref() else {
+            self.unsupported("base:immutable-presentation-attribute-style");
+            return;
+        };
+        properties
+            .borrow_mut()
+            .SetLonghandPropertyValue(property, value);
+    }
+
+    /// MathMLElement::ParseMathLength / AddMathLengthToComputedStyle.
+    ///
+    /// Blink parses these attributes with the strict CSS length-percentage
+    /// grammar, rejects calculated values, then converts the retained primitive
+    /// with the resolver state's CSSToLengthConversionData. Reuse the production
+    /// longhand parser for the same token grammar and the existing typed length
+    /// resolver for font/root/viewport/zoom conversion. Invalid attributes are
+    /// ignored; a valid unit whose conversion owner is not available rejects the
+    /// whole translated trial through `unsupported`.
+    fn MathMLAttributeLength(
+        &self,
+        element: usize,
+        attribute_name: &str,
+        allow_percentages: bool,
+        nonnegative: bool,
+        state: &mut StyleResolverState,
+    ) -> Option<Length> {
+        let primitive = self.MathMLAttributePrimitiveValue(
+            element,
+            attribute_name,
+            allow_percentages,
+            nonnegative,
+        )?;
+        let CSSValuePayload::kNumericLiteralClass(value) = primitive.Payload() else {
+            unreachable!("MathMLAttributePrimitiveValue retains only numeric literals")
+        };
+        let number = value.DoubleValue();
+        let unit = value.GetType();
+        if unit == UnitType::kPercentage {
+            return Some(Length::Percent(number));
+        }
+
+        let builder = &mut state.builder;
+        let mut resolver = production_style_builder::MathLengthResolver(
+            CSSPropertyID::kInvalid,
+            builder.GetFontDescription().ComputedSize(),
+            self.collaborators.root_font_size,
+            builder.EffectiveZoom(),
+            self.media,
+            Some(production_style_builder::CurrentComputedLineHeight(builder)),
+            self.collaborators.root_style.as_ref().map(|style| {
+                let style = unsafe { &*style.Get() };
+                style.ComputedLineHeight() / style.EffectiveZoom()
+            }),
+        );
+        let pixels = match crate::css_math_expression_node::CSSMathLengthResolver::ComputeLength(
+            &mut resolver,
+            number,
+            unit,
+        ) {
+            Ok(value) => value,
+            Err(_) => {
+                self.unsupported("base:mathml-length-conversion");
+                return None;
+            }
+        };
+        match unit {
+            UnitType::kEms | UnitType::kQuirkyEms => builder.SetHasEmUnits(),
+            UnitType::kRems => builder.SetHasRootRelativeUnits(),
+            UnitType::kViewportWidth
+            | UnitType::kViewportHeight
+            | UnitType::kViewportMin
+            | UnitType::kViewportMax
+            | UnitType::kSmallViewportWidth
+            | UnitType::kSmallViewportHeight
+            | UnitType::kLargeViewportWidth
+            | UnitType::kLargeViewportHeight => builder.SetHasStaticViewportUnits(),
+            UnitType::kDynamicViewportWidth | UnitType::kDynamicViewportHeight => {
+                builder.SetHasDynamicViewportUnits()
+            }
+            _ => {}
+        }
+        Some(Length::Fixed(
+            crate::css_value_clamping_utils::CSSValueClampingUtils::ClampLength(pixels),
+        ))
+    }
+    pub(super) fn PresentationAttributeStyle(
+        &self,
+        element: usize,
+    ) -> Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>> {
+        let node = self.document.Node(element);
+        let has_html_presentation_attribute = node.Namespace() == DOMNamespace::kHTML
+            && node.AttributesWithoutUpdate().iter().any(|attribute| {
+                attribute.namespace_uri.is_empty()
+                    && Self::HTMLPresentationAttributeApplies(node.Name(), &attribute.local_name)
+            });
+        if node.Namespace() == DOMNamespace::kHTML
+            && !has_html_presentation_attribute
+            && self
+                .document
+                .DirectionalityPresentationalHint(element)
+                .is_none()
+        {
+            return None;
+        }
+        let properties = self.NewMutableCSSPropertyValueSet(
+            CSSParserMode::kHTMLStandardMode,
+        );
+        // Chromium HTMLElement::CollectStyleForPresentationAttribute,
+        // html_element.cc:412-420 (6c1d401fcca5e1b0030563a90c2f2bba168e0c15).
+        // hidden is an HTML presentation hint, not an unoverrideable UA rule
+        // or an attachment override. MatchPresentationalHints supplies its
+        // cascade origin; canonical ComputedStyle owns the resulting display.
+        if node.Namespace() == DOMNamespace::kHTML {
+            for attribute in node
+                .AttributesWithoutUpdate()
+                .iter()
+                .filter(|attribute| attribute.namespace_uri.is_empty())
+            {
+                if attribute.local_name == "hidden" {
+                    let (property, value) = if attribute.value.eq_ignore_ascii_case("until-found") {
+                        (CSSPropertyID::kContentVisibility, CSSValueID::kHidden)
+                    } else {
+                        (CSSPropertyID::kDisplay, CSSValueID::kNone)
+                    };
+                    self.SetLonghandProperty(properties.as_ref(), property, value);
+                    continue;
+                }
+                self.CollectHTMLPresentationAttribute(
+                    node.Name(),
+                    &attribute.local_name,
+                    &attribute.value,
+                    &properties,
+                );
+            }
+        }
+        if node.Namespace() == DOMNamespace::kSVG {
+            // SVGElement::CollectStyleForPresentationAttribute feeds the same
+            // retained property-set owner as other presentational hints. Do
+            // not bypass MatchPresentationalHints or repair fill/stroke after
+            // the cascade: author rules must override these declarations.
+            if let CSSPropertyValueSetRuleHandle::Mutable(set) = properties.as_ref().as_ref() {
+                let mut set = set.borrow_mut();
+                for property in crate::svg_presentation_attributes::CollectPresentationAttributes(
+                    self.document,
+                    element,
+                ) {
+                    set.SetLonghandProperty(property);
+                }
+            }
+        } else if node.Namespace() == DOMNamespace::kMathML {
+            // cpp: mathml/mathml_element.cc:36-124. These attributes synthesize
+            // ordinary CSS declarations; their cascade position is owned by
+            // MatchPresentationalHints rather than by MathML post-processing.
+            if let Some(value) = node
+                .FindAttribute("dir")
+                .map(|attribute| attribute.value.as_str())
+            {
+                let direction = if value.eq_ignore_ascii_case("ltr") {
+                    Some(CSSValueID::kLtr)
+                } else if value.eq_ignore_ascii_case("rtl") {
+                    Some(CSSValueID::kRtl)
+                } else {
+                    None
+                };
+                if let Some(direction) = direction {
+                    self.SetLonghandProperty(
+                        properties.as_ref(),
+                        CSSPropertyID::kDirection,
+                        direction,
+                    );
+                }
+            }
+            if let Some(value) = node
+                .FindAttribute("mathsize")
+                .map(|attribute| attribute.value.as_str())
+            {
+                let lower = value.to_ascii_lowercase();
+                let disallowed = lower == "medium"
+                    || lower.ends_with("large")
+                    || lower.ends_with("small")
+                    || lower == "smaller"
+                    || lower == "larger"
+                    || lower == "math";
+                if !disallowed {
+                    self.AddPresentationAttributeProperty(
+                        properties.as_ref(),
+                        CSSPropertyID::kFontSize,
+                        value,
+                    );
+                }
+            }
+            for (attribute_name, property) in [
+                ("mathbackground", CSSPropertyID::kBackgroundColor),
+                ("mathcolor", CSSPropertyID::kColor),
+            ] {
+                if let Some(value) = node
+                    .FindAttribute(attribute_name)
+                    .map(|attribute| attribute.value.as_str())
+                {
+                    self.AddPresentationAttributeProperty(properties.as_ref(), property, value);
+                }
+            }
+            if let Some(value) = node
+                .FindAttribute("scriptlevel")
+                .and_then(|attribute| Self::MathMLScriptLevelPropertyValue(&attribute.value))
+            {
+                self.AddPresentationAttributeProperty(
+                    properties.as_ref(),
+                    CSSPropertyID::kMathDepth,
+                    &value,
+                );
+            }
+            if let Some(value) = node
+                .FindAttribute("displaystyle")
+                .map(|attribute| attribute.value.as_str())
+            {
+                let math_style = if value.eq_ignore_ascii_case("false") {
+                    Some(CSSValueID::kCompact)
+                } else if value.eq_ignore_ascii_case("true") {
+                    Some(CSSValueID::kNormal)
+                } else {
+                    None
+                };
+                if let Some(math_style) = math_style {
+                    self.SetLonghandProperty(
+                        properties.as_ref(),
+                        CSSPropertyID::kMathStyle,
+                        math_style,
+                    );
+                }
+            }
+            // cpp: mathml/mathml_token_element.cc:28-48. The legacy
+            // mathvariant presentation hint is deliberately limited to
+            // mathvariant=normal on <mi>.
+            if node.Name() == "mi"
+                && node
+                    .FindAttribute("mathvariant")
+                    .is_some_and(|attribute| attribute.value.eq_ignore_ascii_case("normal"))
+            {
+                self.SetLonghandProperty(
+                    properties.as_ref(),
+                    CSSPropertyID::kTextTransform,
+                    CSSValueID::kNone,
+                );
+            }
+
+            // cpp: mathml/mathml_space_element.cc:25-65 and
+            // mathml/mathml_padded_element.cc:62-84. These element-specific
+            // hints reuse ParseMathLength's strict, non-calculated,
+            // non-percentage, nonnegative primitive. mspace height is the sum
+            // of its height and depth attributes when both are valid.
+            match node.Name() {
+                "mspace" => {
+                    if let Some(width) =
+                        self.MathMLAttributePrimitiveValue(element, "width", false, true)
+                    {
+                        self.SetMathMLLengthPresentationAttribute(
+                            properties.as_ref(),
+                            CSSPropertyID::kWidth,
+                            width,
+                        );
+                    }
+                    let height = self.MathMLAttributePrimitiveValue(element, "height", false, true);
+                    let depth = self.MathMLAttributePrimitiveValue(element, "depth", false, true);
+                    match (height, depth) {
+                        (Some(_), Some(_)) => {
+                            let height = &node
+                                .FindAttribute("height")
+                                .expect("validated MathML height attribute exists")
+                                .value;
+                            let depth = &node
+                                .FindAttribute("depth")
+                                .expect("validated MathML depth attribute exists")
+                                .value;
+                            self.AddPresentationAttributeProperty(
+                                properties.as_ref(),
+                                CSSPropertyID::kHeight,
+                                &format!("calc({height} + {depth})"),
+                            );
+                        }
+                        (Some(value), None) | (None, Some(value)) => {
+                            self.SetMathMLLengthPresentationAttribute(
+                                properties.as_ref(),
+                                CSSPropertyID::kHeight,
+                                value,
+                            );
+                        }
+                        (None, None) => {}
+                    }
+                }
+                "mpadded" => {
+                    if let Some(width) =
+                        self.MathMLAttributePrimitiveValue(element, "width", false, true)
+                    {
+                        self.SetMathMLLengthPresentationAttribute(
+                            properties.as_ref(),
+                            CSSPropertyID::kWidth,
+                            width,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        } else if let Some(direction) = self
+            .document
+            .DirectionalityPresentationalHint(element)
+        {
+            self.SetLonghandProperty(
+                properties.as_ref(),
+                CSSPropertyID::kDirection,
+                match direction {
+                    TextDirection::kLtr => CSSValueID::kLtr,
+                    TextDirection::kRtl => CSSValueID::kRtl,
+                },
+            );
+        }
+        (!self.PropertyValueSetIsEmpty(properties.as_ref())).then_some(properties)
+    }
+    pub(super) fn AdditionalPresentationAttributeStyle(
+        &self,
+        element: usize,
+    ) -> Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>> {
+        let node = self.document.Node(element);
+        if node.Namespace() != DOMNamespace::kHTML || !matches!(node.Name(), "td" | "th") {
+            return None;
+        }
+        // HTMLTableCellElement::AdditionalPresentationAttributeStyle reads
+        // the nearest table's shared cell style. Build the same author-hint
+        // declaration owner for this resolution; no layout or flattened style
+        // representation crosses the package boundary.
+        let mut ancestor = self.document.FlatTreeParentElement(element);
+        let table = loop {
+            let index = ancestor?;
+            let candidate = self.document.Node(index);
+            if candidate.IsHTMLElement("table") {
+                break candidate;
+            }
+            ancestor = self.document.FlatTreeParentElement(index);
+        };
+        let padding = table
+            .FindAttribute("cellpadding")
+            .and_then(|attribute| attribute.value.trim().parse::<u32>().ok())
+            .unwrap_or(1);
+        if padding == 0 {
+            return None;
+        }
+        let properties = self.NewMutableCSSPropertyValueSet(
+            CSSParserMode::kHTMLQuirksMode,
+        );
+        for property in [
+            CSSPropertyID::kPaddingTop,
+            CSSPropertyID::kPaddingRight,
+            CSSPropertyID::kPaddingBottom,
+            CSSPropertyID::kPaddingLeft,
+        ] {
+            self.AddPresentationAttributeProperty(&properties, property, &format!("{padding}px"));
+        }
+        (!self.PropertyValueSetIsEmpty(&properties)).then_some(properties)
+    }
+
+    // cpp: MathMLElement::AddMathBaselineIfNeeded and siblings
+    // (mathml_element.cc, mathml_space_element.cc, mathml_padded_element.cc,
+    // mathml_fraction_element.cc, mathml_operator_element.cc).
+    pub(super) fn AddMathPropertyIfNeeded(
+        &self,
+        element: usize,
+        state: &mut StyleResolverState,
+        property: MathMLProperty,
+    ) {
+        use MathMLProperty::*;
+        let (attribute, allow_percentages, nonnegative) = match property {
+            Baseline => ("height", false, true),
+            PaddedDepth => ("depth", false, true),
+            PaddedLSpace => ("lspace", false, true),
+            PaddedVOffset => ("voffset", false, false),
+            FractionBarThickness => ("linethickness", true, false),
+            LSpace => ("lspace", true, false),
+            RSpace => ("rspace", true, false),
+            MinSize => ("minsize", true, false),
+            MaxSize => ("maxsize", true, false),
+        };
+        let Some(length) =
+            self.MathMLAttributeLength(element, attribute, allow_percentages, nonnegative, state)
+        else {
+            return;
+        };
+        match property {
+            Baseline => state.builder.SetMathBaselineOwned(length),
+            PaddedDepth => state.builder.SetMathPaddedDepthOwned(length),
+            PaddedLSpace | LSpace => state.builder.SetMathLSpaceOwned(length),
+            PaddedVOffset => state.builder.SetMathPaddedVOffsetOwned(length),
+            FractionBarThickness => state.builder.SetMathFractionBarThicknessOwned(length),
+            RSpace => state.builder.SetMathRSpaceOwned(length),
+            MinSize => state.builder.SetMathMinSizeOwned(length),
+            MaxSize => state.builder.SetMathMaxSizeOwned(length),
+        }
+    }
+}

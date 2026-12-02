@@ -90,7 +90,7 @@ pub(super) struct RetainedRuleSignature {
     pub(super) variable_dependencies: Option<Rc<RetainedVariableDependencies>>,
     pub(super) base_len: usize,
     pub(super) values: Vec<(
-        crate::resolver::production_style_resolver::ProductionRuleIdentity,
+        crate::resolver::style_resolver::MatchedRuleIdentity,
         u32,
         u32,
     )>,
@@ -100,7 +100,7 @@ pub(super) struct RetainedRuleSignature {
 impl RetainedRuleSignature {
     pub(super) fn new(
         values: Vec<(
-            crate::resolver::production_style_resolver::ProductionRuleIdentity,
+            crate::resolver::style_resolver::MatchedRuleIdentity,
             u32,
             u32,
         )>,
@@ -111,7 +111,7 @@ impl RetainedRuleSignature {
     }
     pub(super) fn with_base(
         mut values: Vec<(
-            crate::resolver::production_style_resolver::ProductionRuleIdentity,
+            crate::resolver::style_resolver::MatchedRuleIdentity,
             u32,
             u32,
         )>,
@@ -1318,7 +1318,7 @@ impl DocumentStyleEngine {
         custom: Option<&HashMap<usize, Rc<CustomProperties>>>,
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
     ) -> Vec<(
-        crate::resolver::production_style_resolver::ProductionRuleIdentity,
+        crate::resolver::style_resolver::MatchedRuleIdentity,
         u32,
         u32,
     )> {
@@ -1370,7 +1370,7 @@ impl DocumentStyleEngine {
                 })
                 .unwrap_or(order);
             let rule_identity =
-                crate::resolver::production_style_resolver::ProductionRuleIdentity {
+                crate::resolver::style_resolver::MatchedRuleIdentity {
                     sheet_identity: sheet.Identity(),
                     sheet_revision: sheet.Revision(),
                     rule_identity,

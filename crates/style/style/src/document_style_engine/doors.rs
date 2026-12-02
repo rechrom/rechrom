@@ -139,7 +139,7 @@ impl DocumentStyleEngine {
         let cssom_document =
             Rc::new(crate::cssom_execution_context::DocumentCSSOMSource::default());
         let declarations = Rc::new(
-            crate::resolver::production_style_resolver::ProductionDeclarationCache::new(
+            crate::resolver::style_resolver::StyleResolverDeclarationCache::new(
                 cssom_document.clone(),
             ),
         );
