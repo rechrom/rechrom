@@ -1051,9 +1051,6 @@ struct PageState {
     document: Rc<DocumentEngine>,
     style_engine: RefCell<style::StyleEngine>,
     style_font_metrics: Rc<crate::style_services::StyleFontMetricsResolver>,
-    /// The environment this Page last pushed into `style_engine`
-    /// (`StyleEnvironmentSent`): media values, native theme, font metrics.
-    style_environment: RefCell<crate::style_services::StyleEnvironmentSent>,
     layout_engine: RefCell<layout::LayoutEngine>,
     paint_engine: RefCell<paint::PaintEngine>,
     document_font_inputs: PageDocumentFontInputs,
@@ -2163,7 +2160,6 @@ impl PageState {
             document,
             style_engine: RefCell::new(style_engine),
             style_font_metrics,
-            style_environment: Default::default(),
             layout_engine: RefCell::new(layout_engine),
             paint_engine: RefCell::new(paint_engine),
             document_font_inputs,
@@ -2210,6 +2206,11 @@ impl PageState {
             animation_begin_frame_requested: Cell::new(false),
             window_performance_timing,
         });
+        // StyleEngine::StyleEngine: the new Document's StyleEngine binds its
+        // CSSFontSelector and reads the frame's MediaValues and LayoutTheme.
+        // The ConstraintSpace is the Page domain's live owner, which survives
+        // navigation.
+        state.AttachStyleEnvironment();
         state.InstallProgrammaticScroll();
         // WebFrameWidgetImpl::SetCursor: cursor changes reach the embedder.
         let cursor_state = Rc::downgrade(&state);
@@ -3614,23 +3615,11 @@ impl PageState {
                 );
                 document.GetDocumentMut().UpdateSVGUseInstances();
                 // The frame's MediaValues, native theme and CSSFontSelector
-                // reach StyleEngine only when they changed
-                // (StyleEnvironmentSent); this recalc consumes the result.
-                {
-                    let constraints = self.constraints.borrow();
-                    self.style_font_metrics.Update(&constraints);
-                    let _ = self.style_environment.borrow_mut().Push(
-                        &mut style_engine,
-                        &mut document,
-                        &constraints,
-                        crate::style_services::MediaValuesForLayout(
-                            &constraints,
-                            self.preferred_color_scheme.get(),
-                            self.forced_colors.get(),
-                        ),
-                        &self.style_font_metrics,
-                    );
-                }
+                // already reached StyleEngine at their own change points
+                // (AttachStyleEnvironment, MediaQueryAffectingValueChanged,
+                // NativeThemeChanged); only the font selector's catalog is
+                // refreshed here.
+                self.style_font_metrics.Update(&self.constraints.borrow());
                 // Blink style resolution allocates ComputedStyle and its
                 // rare-data on the document's cppgc heap before Layout begins.
                 // Keep that owner-thread heap boundary in the browser assembly
@@ -4026,6 +4015,11 @@ impl PageState {
         let invalidation = self
             .document
             .ResizeViewport(&mut self.constraints.borrow_mut(), m.size);
+        // LocalFrameView::SetLayoutSizeInternal -> Document::
+        // LayoutViewportWasResized / MediaQueryAffectingValueChanged(
+        // kViewport) (core/frame/local_frame_view.cc; core/dom/document.cc):
+        // the new size reaches StyleEngine's MediaValues now.
+        self.MediaQueryAffectingValueChanged();
         self.ApplyInvalidation(invalidation);
     }
 
@@ -4039,6 +4033,67 @@ impl PageState {
 
     fn TickAnimations(&self, m: animation::AnimationTick) {
         self.ApplyAnimationMutation(animation::AnimationMutation::Tick(m));
+    }
+}
+
+// The frame environment's change points into the Document's StyleEngine
+// (StyleMutation::{FontMetricsChanged, ThemeChanged, MediaChanged}). Each
+// writer of an underlying fact (ConstraintSpace size, device scale and zoom,
+// preferred color scheme, forced colors) calls the matching method right
+// after its write, as Blink's writers call StyleEngine::
+// MediaQueryAffectingValueChanged / PlatformColorsChanged. The returned
+// invalidation is dropped: every writer already dirties style through its
+// own path (InvalidateStyle / ApplyInvalidation), and StyleEngine records
+// its own dirty state.
+impl PageState {
+    fn FrameMediaValues(
+        &self,
+    ) -> style::media_queries::media_values_cached::MediaValuesCachedData {
+        crate::style_services::MediaValuesForLayout(
+            &self.constraints.borrow(),
+            self.preferred_color_scheme.get(),
+            self.forced_colors.get(),
+        )
+    }
+    /// StyleEngine::StyleEngine (core/css/style_engine.cc): a new Document's
+    /// StyleEngine binds its CSSFontSelector, LayoutTheme and MediaValues.
+    fn AttachStyleEnvironment(&self) {
+        let media = self.FrameMediaValues();
+        let _ = crate::style_services::AttachStyleEnvironment(
+            &mut self.style_engine.borrow_mut(),
+            &mut self.document.borrow_mut(),
+            &self.constraints.borrow(),
+            media,
+            &self.style_font_metrics,
+        );
+    }
+    /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc).
+    pub(super) fn MediaQueryAffectingValueChanged(&self) {
+        let media = self.FrameMediaValues();
+        let _ = crate::style_services::MediaQueryAffectingValueChanged(
+            &mut self.style_engine.borrow_mut(),
+            &mut self.document.borrow_mut(),
+            media,
+        );
+    }
+    /// LocalFrame::MediaQueryAffectingValueChangedForLocalSubtree
+    /// (core/frame/local_frame.cc): a Page-wide media fact (preferred color
+    /// scheme, forced colors) reaches the root Document and every local child
+    /// frame's Document.
+    pub(super) fn MediaQueryAffectingValueChangedForLocalSubtree(&self) {
+        self.MediaQueryAffectingValueChanged();
+        if let Some(domain) = self.local_frames.get() {
+            domain.ChildFramesMediaQueryAffectingValueChanged(self);
+        }
+    }
+    /// LayoutTheme platform change -> StyleEngine::PlatformColorsChanged
+    /// (core/css/style_engine.cc).
+    fn NativeThemeChanged(&self) {
+        let _ = crate::style_services::NativeThemeChanged(
+            &mut self.style_engine.borrow_mut(),
+            &mut self.document.borrow_mut(),
+            &self.constraints.borrow(),
+        );
     }
 }
 
@@ -5086,6 +5141,9 @@ impl Page {
                     .NotifyDocumentImageEnvironmentChanged(&constraints.images);
                 self.document_image_environment_dirty |= invalidated != 0;
             }
+            // Page::SetPreferredColorScheme -> LocalFrame::
+            // MediaQueryAffectingValueChangedForLocalSubtree.
+            self.state.MediaQueryAffectingValueChangedForLocalSubtree();
             self.state.InvalidateLayoutOutput();
             self.state.InvalidateStyle();
         }
@@ -5095,6 +5153,9 @@ impl Page {
             scripts.SetForcedColors(forced_colors);
         }
         if self.state.forced_colors.replace(forced_colors) != forced_colors {
+            // Page::ForcedColorsChanged / PlatformColorsChanged -> LocalFrame::
+            // MediaQueryAffectingValueChangedForLocalSubtree.
+            self.state.MediaQueryAffectingValueChangedForLocalSubtree();
             self.state.InvalidateLayoutOutput();
             self.state.InvalidateStyle();
         }
@@ -5893,6 +5954,12 @@ impl Page {
                 engine.with_mut(|engine| engine.SetDeviceScaleFactor(metric_scale as f32));
             }
             drop(constraints);
+            // ChromeClientImpl::WindowToViewportScalar follows the device
+            // scale: LayoutTheme's menu-list metrics change with it
+            // (layout_theme_default.cc:91-121). The device-pixel-ratio and
+            // zoom media values reach StyleEngine through the layout-size
+            // update below (MediaQueryAffectingValueChanged).
+            self.state.NativeThemeChanged();
             self.state.InvalidateStyle();
         }
         if let Some(scripts) = &self.scripts {

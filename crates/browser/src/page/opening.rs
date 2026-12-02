@@ -609,6 +609,14 @@ impl PageLoaderHost<'_> {
             .unwrap()
             .page
             .Rebind(Rc::downgrade(&state));
+        // Surviving child frames now read this PageState's CSSFontSelector
+        // and media facts (before, their next style update compared and
+        // re-sent them).
+        state
+            .local_frames
+            .get()
+            .unwrap()
+            .ChildFramesAttachStyleEnvironment(&state);
         let (interaction, form_controller) = InstallRootDocumentInteraction(&state, self.scripts);
         *self.state = state;
         *self.resources = resources;

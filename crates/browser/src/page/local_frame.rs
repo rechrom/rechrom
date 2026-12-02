@@ -116,8 +116,6 @@ pub(super) struct LocalFrameRuntime {
     pub(super) navigation_state: std::cell::OnceCell<Rc<document_loader::DocumentLoaderNavigationState>>,
     pub resources: Rc<DocumentResourceFetcher>,
     pub style: RefCell<style::StyleEngine>,
-    /// The environment this frame last pushed into `style`.
-    pub(super) style_environment: RefCell<crate::style_services::StyleEnvironmentSent>,
     pub layout: RefCell<layout::LayoutEngine>,
     pub constraints: Rc<RefCell<ConstraintSpace>>,
     pub view: Rc<LocalFrameView>,
@@ -1128,6 +1126,30 @@ impl LocalFrameDomain {
     ) -> Option<Rc<interaction::focus::core::page::focus_controller::FocusController>> {
         self.page.upgrade()?.interaction_engine.Focus().Controller()
     }
+    fn ChildFrameRuntimes(&self) -> Vec<Rc<LocalFrameRuntime>> {
+        self.frames
+            .borrow()
+            .values()
+            .filter_map(|frame| frame.runtime.borrow().clone())
+            .collect()
+    }
+    /// The child half of LocalFrame::
+    /// MediaQueryAffectingValueChangedForLocalSubtree (core/frame/
+    /// local_frame.cc): a Page-wide media fact reaches every local child
+    /// frame's Document StyleEngine.
+    pub(super) fn ChildFramesMediaQueryAffectingValueChanged(&self, page: &PageState) {
+        for runtime in self.ChildFrameRuntimes() {
+            runtime.MediaQueryAffectingValueChanged(page);
+        }
+    }
+    /// The domain was rebound to a replacement PageState: every child
+    /// Document's StyleEngine binds that Page's CSSFontSelector and its
+    /// current media/theme facts (AttachStyleEnvironment).
+    pub(super) fn ChildFramesAttachStyleEnvironment(&self, page: &PageState) {
+        for runtime in self.ChildFrameRuntimes() {
+            runtime.AttachStyleEnvironment(page);
+        }
+    }
 }
 impl LocalFrame {
     fn Init(
@@ -1181,7 +1203,26 @@ impl LocalFrame {
         resources: Rc<DocumentResourceFetcher>,
         constraints: Rc<RefCell<ConstraintSpace>>,
     ) -> Result<Rc<LocalFrameRuntime>, FrameOwnerLoadError> {
-        let style = style::StyleEngine::new(&document.borrow());
+        let mut style = style::StyleEngine::new(&document.borrow());
+        // StyleEngine::StyleEngine: the child Document's StyleEngine binds the
+        // Page's CSSFontSelector and reads this frame's MediaValues and
+        // LayoutTheme (AttachStyleEnvironment). Later changes arrive at their
+        // writers (LocalFrameRuntime::UpdateFocusLayout's frame size, the
+        // Page's color-scheme / forced-colors setters).
+        if let Some(page) = self.domain.upgrade().and_then(|domain| domain.page.upgrade()) {
+            let constraints = constraints.borrow();
+            let _ = crate::style_services::AttachStyleEnvironment(
+                &mut style,
+                &mut document.borrow_mut(),
+                &constraints,
+                crate::style_services::MediaValuesForLayout(
+                    &constraints,
+                    page.preferred_color_scheme.get(),
+                    page.forced_colors.get(),
+                ),
+                &page.style_font_metrics,
+            );
+        }
         let client = self.loading_client.get_or_init(|| {
             let client: Rc<dyn dom::frame_owner_loading::FrameOwnerLoadingClient> =
                 Rc::new(super::frame_owner_loading::PageFrameOwnerLoadingClient {
@@ -1202,7 +1243,6 @@ impl LocalFrame {
             navigation_state,
             resources,
             style: RefCell::new(style),
-            style_environment: Default::default(),
             layout: RefCell::new(layout::LayoutEngine::new(
                 &crate::CreateLayoutRegistry(),
             )),
@@ -1271,6 +1311,12 @@ impl LocalFrame {
         {
             let timing = self.window_performance_timing.borrow().clone();
             page.BindWindowEventTiming(self.state.Identity(), &runtime.document, &timing);
+            // The Document attaches to this frame now; a Page media fact that
+            // changed after PrepareDocument (a navigation's response may
+            // arrive much later) reaches its StyleEngine here. From now on
+            // the frame is reachable through `runtime` and its writers notify
+            // it directly. StyleEngine ignores unchanged values.
+            runtime.AttachStyleEnvironment(&page);
             runtime
                 .frame_interaction
                 .get()
