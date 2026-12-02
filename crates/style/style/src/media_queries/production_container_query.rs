@@ -359,7 +359,7 @@ impl<'a> ContainerStyleResolver<'a> {
 impl ContainerStyleResolver<'_> {
     pub fn AnchoredFallback(&self) -> ContainerFallback {
         self.values
-            .state
+            .ContainerStateSnapshot()
             .expect("anchored state checked by condition visitor")
             .anchored_fallback
             .clone()
@@ -603,7 +603,7 @@ fn EvaluateContainerFeature(
         if feature.name == "fallback"
             && !resolver
                 .values
-                .state
+                .ContainerStateSnapshot()
                 .is_some_and(|s| s.anchored_state_available)
         {
             return KleeneValue::kUnknown;
@@ -669,7 +669,7 @@ fn EvaluateContainerFeature(
                 "stuck" | "scrollable" | "scrolled"
             ) && !resolver
                 .values
-                .state
+                .ContainerStateSnapshot()
                 .is_some_and(|s| s.scroll_state_available))
         {
             return KleeneValue::kUnknown;
