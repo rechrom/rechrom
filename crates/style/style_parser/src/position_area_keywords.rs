@@ -1,6 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! PositionArea keyword classification and span conversion from Chromium source.
-//! Rechrom glue: the keyword tables css_parsing_utils.cc ConsumePositionArea reads.
+//! Rechrom glue: the keyword tables css_parsing_utils.cc:10306-10349 ConsumePositionArea reads.
 #![allow(non_snake_case)]
 use foundation::CSSValueID;
 use layout_style::style::position_area::PositionAreaRegion as R;

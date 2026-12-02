@@ -1,5 +1,5 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! Chromium longhands_custom.cc ConsumeReflect typed consumer.
+//! Chromium longhands_custom.cc:11154-11181 ConsumeReflect typed consumer.
 #![allow(non_snake_case)]
 use super::*;
 pub(super) fn Consume<

@@ -267,7 +267,7 @@ impl DocumentCSSOMSource {
         let in_quirks_mode =
             document.GetCompatibilityMode() == dom::persistent_document::CompatibilityMode::kQuirks;
         let revision = document.BaseURLRevision();
-        // Document::ElementSheet (document.cc) is created once and recreated
+        // Document::ElementSheet (document.cc:5335-5339) is created once and recreated
         // only when the base URL changes; every InlineCSSStyleDeclaration
         // write reuses its contents' parser context
         // (inline_css_style_declaration.cc:57-60). Build the document parser

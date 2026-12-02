@@ -201,7 +201,7 @@ impl<'a> StylePropertySerializer<'a> {
             .expect("common shorthand checks proved required longhands")
     }
     pub fn AsText(&self) -> String {
-        // style_property_serializer.cc AsText appends into one StringBuilder
+        // style_property_serializer.cc:374-476 AsText appends into one StringBuilder
         // and materializes the String once. Accumulate code units the same
         // way instead of rebuilding the String owner on every append.
         let mut result: Vec<u16> = Vec::new();

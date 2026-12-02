@@ -784,7 +784,7 @@ fn EqualsUrlIgnoringAsciiCase(name: &StringView) -> bool {
 fn IsNonPrintableCodePoint(cc: u16) -> bool {
     cc <= 8 || cc == 11 || (14..=31).contains(&cc) || cc == 127
 }
-// C++ dependency: platform/wtf/ASCIICType.h IsAsciiDigit/IsAsciiHexDigit/ToAsciiHexValue.
+// C++ dependency: platform/wtf/text/ascii_ctype.h:63-65,74-76,166-169 IsAsciiDigit/IsAsciiHexDigit/ToAsciiHexValue.
 fn IsAsciiDigit(cc: u16) -> bool {
     (b'0' as u16..=b'9' as u16).contains(&cc)
 }

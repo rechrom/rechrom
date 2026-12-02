@@ -2,8 +2,9 @@
 //! Declaration/value slice of CSSParserImpl/CSSPropertyParser. Rechrom glue:
 //! gathers the per-property consumers Blink keeps in properties/longhands/*.cc
 //! ParseSingleValue and css_parsing_utils.cc beside css_property_parser.rs.
-//! Source: css_parser_impl.cc ConsumeDeclaration / ConsumeDeclarationValue;
-//! css_property_parser.cc ParseValueStart / ParseCSSWideKeyword / AddProperty.
+//! Source: css_parser_impl.cc:3425-3551 ConsumeDeclaration / :3587-3597 ConsumeDeclarationValue;
+//! css_property_parser.cc:134-241 ParseValueStart / :445-467 ParseCSSWideKeyword;
+//! css_parsing_utils.cc:3966-3992 AddProperty.
 //! Grammar tables are generated from current Chromium inputs. Unsupported
 //! consumers produce an explicit typed diagnostic, never an opaque CSS value.
 #![allow(non_snake_case)]
@@ -142,7 +143,7 @@ fn is_function<T: TokenStreamTokenizer>(stream: &mut Stream<T>) -> bool {
     stream.Peek().GetType() == kFunctionToken
 }
 
-// cpp: css_parser_impl.cc ConsumeDeclaration. Semicolons inside a component
+// cpp: css_parser_impl.cc:3425-3551 ConsumeDeclaration. Semicolons inside a component
 // block or string do not split declarations. The original tokenizer supplies
 // decoded identifier/property names and exact UTF-16 source offsets.
 pub fn ParseDeclarationList(text: &String, mode: CSSParserMode) -> ParsedDeclarations {
@@ -235,7 +236,8 @@ fn ParseDeclarationRange(
     }
 }
 
-// cpp: css_property_parser.cc ParseValueStart, ParseCSSWideKeyword, AddProperty.
+// cpp: css_property_parser.cc:134-241 ParseValueStart, :445-467 ParseCSSWideKeyword;
+// css_parsing_utils.cc:3966-3992 AddProperty.
 // A failed shorthand parse contributes no longhands (transactional expansion).
 pub fn ParseProperty(
     unresolved: CSSPropertyID,
@@ -364,7 +366,7 @@ fn ParsePropertyStream<
         let value = ConsumeLonghandWithAlias(id, stream, context, unresolved != id)?;
         parsed.push(make_property(id, value, false));
     }
-    // cpp: css_parsing_utils.cc MaybeConsumeImportant. CSS whitespace/comments
+    // cpp: css_parsing_utils.cc:10372-10397 MaybeConsumeImportant. CSS whitespace/comments
     // are handled by the source token stream, including escaped IMPORTANT.
     let mut important = important;
     if !allow_important
@@ -1765,7 +1767,7 @@ fn ConsumeLonghandWithAlias<
             },
         );
     }
-    // cpp: longhands_custom.cc FlexBasis::ParseSingleValue, source width grammar + content.
+    // cpp: longhands_custom.cc:4181-4199 FlexBasis::ParseSingleValue, source width grammar + content.
     if id == CSSPropertyID::kFlexBasis {
         return ConsumeLiteral(
             id,
@@ -2039,7 +2041,7 @@ fn ContainsRuntimeGatedMathOperation(
         }
     }
 }
-// cpp: css_parsing_utils.cc:CalcParser and numeric consumers. The permitted
+// cpp: css_parsing_utils.cc:1097-1153 MathFunctionParser (no CalcParser at this revision) and numeric consumers. The permitted
 // range clamps at computation, so a negative calc is accepted then clamped.
 pub(crate) fn ConsumeMath<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
@@ -3527,8 +3529,8 @@ fn ConsumeGridLine<T: TokenStreamTokenizer>(
     }
     Ok(values::list(items, values::ListSeparator::Space))
 }
-// cpp: longhands_custom.cc ValidateDisplayKeywords / AdjustDisplayKeywords /
-// ParseDisplayMultipleKeywords:3650-3780. Source adjusts compatible pairs to
+// cpp: longhands_custom.cc ValidateDisplayKeywords:3663-3683 / AdjustDisplayKeywords:3689-3743 /
+// ParseDisplayMultipleKeywords:3745-3780. Source adjusts compatible pairs to
 // legacy identifiers; only residual compound values require CSSValueList.
 fn ConsumeDisplayMultiple<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
@@ -3871,7 +3873,7 @@ fn ConsumeContent<
                     | CSSValueID::kRepeatingConicGradient
             )
         ) {
-            // cpp: css_parsing_utils.cc ConsumeImage/ConsumeGeneratedImage.
+            // cpp: css_parsing_utils.cc ConsumeImage:3860-3927/ConsumeGeneratedImage:3663-3747.
             Some(ConsumeGeneratedGradient(id, stream, mode)?)
         } else if let Some(image) = ConsumeContentImage(id, stream, context)? {
             Some(image)
@@ -4051,8 +4053,9 @@ fn ConsumeLiteral<T: TokenStreamTokenizer>(
         0.0
     };
     let value = match grammar {
-        // cpp: css_parser_fast_paths.cc:1358-1365 and
-        // longhands_custom.cc Resize::ParseSingleValue. The internal value is
+        // cpp: css_parser_fast_paths.cc:1352-1360 and
+        // the generated Resize parser (longhands_custom.cc has no
+        // Resize::ParseSingleValue at this revision). The internal value is
         // admitted only by the UA parser; `auto` remains gated by the disabled
         // CSSResizeAuto runtime feature at the fixed revision.
         Grammar::Keywords(_)
@@ -4255,7 +4258,8 @@ fn ConsumeSingleBackgroundImage<
         return ConsumeGeneratedGradient(id, stream, mode);
     }
     if stream.Peek().FunctionId() == Some(CSSValueID::kLightDark) {
-        // cpp: css_parsing_utils.cc ConsumeImage / ConsumeLightDarkImage.
+        // cpp: css_parsing_utils.cc ConsumeImage:3860-3927, its light-dark()
+        // branch at 3901-3923 (there is no ConsumeLightDarkImage).
         // Keep both typed image arms. StyleResolverState selects the arm from
         // the element's used color scheme when converting each image layer.
         let pair = {
@@ -4712,7 +4716,7 @@ fn ConsumeConicGradient<T: TokenStreamTokenizer>(
     ))))
 }
 
-// css_parsing_utils.cc ConsumeColorInterpolationSpace. The standard gradient
+// css_parsing_utils.cc:2078-2198 ConsumeColorInterpolationSpace. The standard gradient
 // functions accept this clause on either side of their geometry prefix.
 fn ConsumeGradientColorInterpolationMethod<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
@@ -5024,7 +5028,7 @@ fn ConsumeFontSettings<T: TokenStreamTokenizer>(
     Ok(values::list(settings, values::ListSeparator::Comma))
 }
 
-// cpp: css_parsing_utils.cc ConsumeFontFamily / ConsumeFamilyName.
+// cpp: css_parsing_utils.cc ConsumeFontFamily:6368-6389 / ConsumeFamilyName:6414-6427.
 // Share the typed family-list grammar with @font-feature-values. That at-rule
 // rejects generic identifiers after parsing, while font-family retains them.
 pub fn ConsumeFontFamily<T: TokenStreamTokenizer>(
@@ -5234,7 +5238,7 @@ fn ConsumeColorFunctionAlpha<T: TokenStreamTokenizer>(
 
 // cpp: css_parsing_utils.cc ConsumeColor:2421-2485; css_value_keywords.cc
 // IsValueAllowedInMode:7485-7521; ParseHexColor:2355-2366;
-// platform/graphics/color.cc ParseHexColorInternal (3/4/6/8-digit forms).
+// platform/graphics/color.cc:83-125 ParseHexColorInternal (3/4/6/8-digit forms).
 pub fn ConsumeColor<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
@@ -5340,8 +5344,8 @@ pub fn ConsumeColor<T: TokenStreamTokenizer>(
             return Ok(mix);
         }
         if function == Some(CSSValueID::kLightDark) {
-            // cpp: color_function_parser.cc
-            // ColorFunctionParser::ConsumeLightDark: the two arms are full
+            // cpp: css_parsing_utils.cc:891-919
+            // ConsumeLightDark (no color_function_parser.cc at this revision): the two arms are full
             // <color> values and therefore recurse through this same consumer.
             // The resolver selects an arm from UsedColorScheme; parsing must
             // retain both values rather than collapsing to the document mode.
@@ -5869,8 +5873,11 @@ fn ParseShorthand<
         }
         return Ok(());
     }
-    // cpp: css_parsing_utils.cc ConsumeQuad / ConsumeShorthandGreedily;
-    // shorthands_custom.cc Margin/Padding/BorderWidth/BorderStyle/BorderColor.
+    // cpp: css_parsing_utils.cc ConsumeShorthandVia4Longhands:4227-4286 /
+    // ConsumeShorthandGreedilyViaLonghands:4288-4343 (no ConsumeQuad /
+    // ConsumeShorthandGreedily at this revision);
+    // shorthands_custom.cc Margin:4300-4308/Padding:4573-4581/BorderWidth:1127-1135/
+    // BorderStyle:1087-1095/BorderColor:696-704.
     if matches!(
         id,
         CSSPropertyID::kMargin
@@ -5995,7 +6002,7 @@ fn ParseShorthand<
         ));
         return Ok(());
     }
-    // cpp: shorthands_custom.cc Gap/Overflow and logical edge shorthands;
+    // cpp: shorthands_custom.cc Gap:3576-3602/Overflow:4505-4513 and logical edge shorthands;
     // BorderBlockColor/Style/Width:554,636,656; Inline:828,910,930.
     if matches!(
         id,
@@ -6275,7 +6282,7 @@ fn ParseShorthand<
         }
         return Ok(());
     }
-    // cpp: shorthands_custom.cc Background::ParseShorthand;
+    // cpp: shorthands_custom.cc:515-523 Background::ParseShorthand;
     // css_parsing_utils.cc:5384-5548 ParseBackgroundOrMask.
     if id == CSSPropertyID::kBackground {
         let longhands = ShorthandFor(id);

@@ -184,7 +184,7 @@ impl MixinMap {
         self.media_query_set_results
             .extend(other.media_query_set_results.iter().cloned());
     }
-    // mixin_map.h accessors read by RuleSet::ApplyMixin (rule_set.cc:1200-1292).
+    // mixin_map.h:27-60 accessors read by RuleSet::ApplyMixin (rule_set.cc:1200-1292).
     pub fn Mixins(&self) -> &HashMap<AtomicString, Rc<StyleRuleBase>> {
         &self.mixins
     }
@@ -244,7 +244,7 @@ pub struct StyleSheetContents {
     import_rules: RefCell<Vec<Rc<StyleRuleBase>>>,
     namespace_rules: RefCell<Vec<Rc<StyleRuleBase>>>,
     child_rules: RefCell<Vec<Rc<StyleRuleBase>>>,
-    // cpp: style_sheet_contents.h namespaces_, default_namespace_.
+    // cpp: style_sheet_contents.h:299-300 namespaces_, default_namespace_.
     namespaces: StyleSheetNamespaces,
     referenced_from_resource: RefCell<Option<Weak<Resource>>>,
     has_syntactically_valid_css_header: Cell<bool>,
@@ -418,7 +418,7 @@ impl StyleSheetContents {
             }
             StyleRuleBase::Import(import) => {
                 debug_assert!(self.child_rules.borrow().is_empty());
-                // StyleRuleImport always holds a MediaQuerySet (style_rule_import.h).
+                // StyleRuleImport always holds a MediaQuerySet (style_rule_import.h:129).
                 self.SetHasMediaQueries();
                 self.import_rules.borrow_mut().push(rule.clone());
                 import.SetParentStyleSheet(self);
@@ -525,7 +525,7 @@ impl StyleSheetContents {
             let StyleRuleBase::Import(import) = rule.as_ref() else {
                 return false;
             };
-            // StyleRuleImport always holds a MediaQuerySet (style_rule_import.h).
+            // StyleRuleImport always holds a MediaQuerySet (style_rule_import.h:129).
             self.SetHasMediaQueries();
             self.import_rules.borrow_mut().insert(index, rule.clone());
             import.SetParentStyleSheet(self);

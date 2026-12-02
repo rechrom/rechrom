@@ -1674,7 +1674,7 @@ pub trait CSSSelectorParserContext: CSSSelectorRuntime {
     // CSSSelectorParser::ParsePseudoType (includes -webkit-/internal handling).
     fn ParsePseudoType(&self, name: &AtomicString, has_arguments: bool) -> PseudoType;
 }
-// cpp: html_document.cc HTMLDocument::IsCaseSensitiveAttribute, called by
+// cpp: html_document.cc:118-197 HTMLDocument::IsCaseSensitiveAttribute, called by
 // the attribute CSSSelector constructor (css_selector.cc:102-144). Only the
 // HTML enumerated attribute values fold implicitly; all others keep case.
 pub fn IsCaseSensitiveAttribute(name: &QualifiedName) -> bool {
@@ -1845,7 +1845,7 @@ enum DataUnion {
     Value(AtomicString),
     QualifiedName(QualifiedName),
     RareData(Rc<RefCell<RareData>>),
-    // cpp: css_selector.h Member<StyleRule> parent_rule_. StyleRule lives in
+    // cpp: css_selector.h:975 Member<StyleRule> parent_rule_. StyleRule lives in
     // style_sheets; every read through it (css_selector.cc:257-344,603-635,
     // 2247-2259) is the parent rule's selector list, which StyleRule shares
     // as this Rc. Identity of that list stands for the parent rule identity.

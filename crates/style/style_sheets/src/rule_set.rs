@@ -97,7 +97,7 @@ pub struct Extent {
 }
 
 // cpp: rule_set.h:214-287 RuleMap::buckets, a RobinHoodMap<AtomicString,
-// Extent> (core/css/robin_hood_map.h). AtomicString equality is interned
+// Extent> (core/css/robin_hood_map.h:70-280). AtomicString equality is interned
 // storage identity and its cached hash is already the source's content hash,
 // so a second keyed SipHash pass only adds work to the hottest RuleMap lookup
 // path. Keep ordinary content-keyed maps randomized; this table is restricted
@@ -134,7 +134,7 @@ pub struct RuleSetSubstringPattern {
     pub id: i32,
 }
 
-// cpp: base/containers/substring_set_matcher.h, as RuleSet uses it
+// cpp: base/substring_set_matcher/substring_set_matcher.h:25-343, as RuleSet uses it
 // (rule_set.cc:1698-1760 Build, rule_set.cc:1659-1696 AnyMatch).
 pub struct SubstringSetMatcher(Vec<RuleSetSubstringPattern>);
 impl SubstringSetMatcher {
@@ -160,7 +160,7 @@ impl SubstringSetMatcher {
 fn CueShadowPseudoId() -> AtomicString {
     AtomicString::from_str("-internal-media-track-cue")
 }
-// cpp: shadow_element_utils.cc StringForUAShadowPseudoId, as
+// cpp: shadow_element_utils.cc:52-69 StringForUAShadowPseudoId, as
 // ExtractBucketingValues reads it (rule_set.cc:332-350).
 fn StringForUAShadowPseudoId(pseudo_id: PseudoId) -> AtomicString {
     match pseudo_id {
@@ -172,7 +172,7 @@ fn StringForUAShadowPseudoId(pseudo_id: PseudoId) -> AtomicString {
     }
 }
 
-// cpp: rule_set.h navigation_state_ and the Document it is read from
+// cpp: rule_set.h:793 navigation_state_ and the Document it is read from
 // (Document::GetRouteMap). Rechrom has no route map or navigation state yet:
 // both are uninhabited, so no document ever supplies one.
 pub(crate) type NavigationState = Unavailable;
@@ -388,7 +388,7 @@ fn CloneRule(
     }
 }
 
-// cpp: style_rule_function_declarations.h Properties(), read by
+// cpp: style_rule_function_declarations.h:24 Properties(), read by
 // RuleSet::FlattenMixinLocals (rule_set.cc:1133-1198): the custom-property
 // declarations of an @function/@mixin body as (name, value) pairs.
 pub(crate) fn FunctionDeclarationValues(
@@ -595,7 +595,7 @@ impl RuleData {
         &backing[start..start + self.bloom_hash_size as usize]
     }
     pub fn ComputeEntirelyCoveredByBucketing(&mut self) {
-        // cpp: rule_set.cc RuleData::ComputeEntirelyCoveredByBucketing (EasySelectorChecker::IsEasy).
+        // cpp: rule_set.cc:169-179 RuleData::ComputeEntirelyCoveredByBucketing (EasySelectorChecker::IsEasy).
         self.is_easy = crate::easy_selector_checker::IsEasy(self.Selector());
         self.is_entirely_covered_by_bucketing = self
             .Selector()
@@ -616,7 +616,7 @@ impl RuleData {
         }
         self.bloom_hash_pos = backing.len() as u32;
         let mut subject_filter = self.subject_filter;
-        // cpp: rule_set.cc RuleData::ComputeBloomFilterHashes (SelectorFilter::CollectIdentifierHashes).
+        // cpp: rule_set.cc:192-223 RuleData::ComputeBloomFilterHashes (SelectorFilter::CollectIdentifierHashes).
         crate::selector_filter::CollectIdentifierHashes(self.Selector(), scope, backing, &mut subject_filter);
         self.subject_filter = subject_filter;
         self.bloom_hash_size = (backing.len() - self.bloom_hash_pos as usize).min(255) as u8;
@@ -1482,7 +1482,7 @@ impl RuleSet {
         );
         self.rule_count += 1;
         // cpp: rule_set.cc:213-233. The inspector's SelectorScope
-        // (invalidation_set_to_selector_map.h) records nothing in Rechrom.
+        // (core/inspector/invalidation_set_to_selector_map.h:89-93) records nothing in Rechrom.
         if self.features.CollectFeaturesFromSelector(data.Selector(), scope.as_deref())
             == SelectorPreMatch::kNeverMatches
         {
@@ -2224,10 +2224,10 @@ impl RuleSet {
                     scope.clone(),
                 ),
                 Page(_) => self.AddPageRule(TypedRuleRef::new(base.clone()), layer.clone()),
-                // cpp: rule_set.cc RouteMap::CreateRouteIfNeeded. @location rules are
+                // cpp: rule_set.cc:1000-1002 StyleRuleLocation::CreateRouteIfNeeded. @location rules are
                 // not translated (uninhabited); the parser never builds one.
                 Location(rule) => match **rule {},
-                // cpp: rule_set.cc NavigationQuery::Evaluate(document) gates the
+                // cpp: rule_set.cc:1003-1009 NavigationQuery::Evaluate(document) gates the
                 // children. NavigationQuery is not translated (uninhabited); the
                 // parser never builds an @navigation rule.
                 Navigation(rule) => match *rule.GetNavigationQuery() {},

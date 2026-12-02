@@ -1,5 +1,5 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! Chromium css_basic_shape_values.h polygon subtype; original value ownership.
+//! Chromium css_basic_shape_values.h:108-156 polygon subtype; original value ownership.
 #![allow(non_snake_case)]
 use crate::{
     css_value::{CSSValueCustomHash, CSSValuePayload, CSSValueRandom, CSSValueSubclass},

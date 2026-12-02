@@ -1,5 +1,5 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! RuleFeatureSet (core/css/invalidation/rule_feature_set.h): the selector
+//! RuleFeatureSet (core/css/rule_feature_set.h:57-101): the selector
 //! features RuleSet::AddRule collects for each selector (rule_set.cc:213-233),
 //! with the user-action and attribute invalidation sets
 //! RuleInvalidationDataVisitor builds from them.

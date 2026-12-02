@@ -375,7 +375,7 @@ pub fn RetainInlineProperties(
 /// Retain an edited inline property set as the declaration owner. Its text is
 /// serialized (StylePropertySerializer::AsText) only when the DOM synchronizes
 /// the style attribute for a reader: Element::SynchronizeStyleAttributeInternal
-/// (core/dom/element.cc at
+/// (core/dom/element.cc:12375-12384 at
 /// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15), reached from getAttribute,
 /// attribute iteration, serialization, cloning and [style] selector checks.
 fn RetainLazyInlineProperties(
@@ -447,8 +447,8 @@ fn InlineParserMode(standard_mode: bool) -> crate::parser::css_parser_mode::CSSP
 }
 
 /// The unresolved CSSPropertyID of a CSSOM property name (CSSPropertyID
-/// lookup in css_style_declaration.cc CssPropertyInfo and
-/// AbstractPropertySetCSSStyleDeclaration::setProperty): aliases keep their
+/// lookup in css_style_declaration.cc:121-147 CssPropertyInfo and
+/// AbstractPropertySetCSSStyleDeclaration::setProperty, abstract_property_set_css_style_declaration.cc:135-157): aliases keep their
 /// alias id, which SetPropertyInternal resolves. Bindings resolve a script
 /// name once and pass the typed id to SetInlineCSSProperty*.
 pub fn CSSOMPropertyID(name: &str) -> Option<foundation::CSSPropertyID> {
@@ -518,7 +518,7 @@ fn ResolveInlineStyleFor(
 }
 
 /// AbstractPropertySetCSSStyleDeclaration::cssText
-/// (core/css/abstract_property_set_css_style_declaration.cc at
+/// (core/css/abstract_property_set_css_style_declaration.cc:50-52 at
 /// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15): `PropertySet().AsText()`,
 /// StylePropertySerializer::AsText of the element's retained declaration
 /// (every declaration ends with ';'), not the authored attribute text.
@@ -534,7 +534,7 @@ pub fn GetInlineCSSText(
 }
 
 /// AbstractPropertySetCSSStyleDeclaration::getPropertyPriority
-/// (abstract_property_set_css_style_declaration.cc): "important" when
+/// (abstract_property_set_css_style_declaration.cc:89-104): "important" when
 /// `PropertySet().PropertyIsImportant(id)` (a shorthand when all its
 /// longhands are), "" otherwise or for an unknown property.
 pub fn GetInlineCSSPropertyPriority(
@@ -563,7 +563,7 @@ pub fn GetInlineCSSPropertyPriority(
 }
 
 /// AbstractPropertySetCSSStyleDeclaration::setCSSText
-/// (abstract_property_set_css_style_declaration.cc):
+/// (abstract_property_set_css_style_declaration.cc:54-69):
 /// `PropertySet().ParseDeclarationList(text, ..., ContextStyleSheet())`
 /// replaces every declaration, then `DidMutate(kPropertyChanged)`, which for
 /// an InlineCSSStyleDeclaration is Element::InlineStyleChanged: the style
@@ -614,7 +614,7 @@ pub fn CSSSupportsPropertyValue(property: &str, value: &str) -> bool {
 
 /// DOMWindowCSS::supports(execution_context, condition_text)
 /// (dom_window_css.cc:76-79) -> CSSParser::ParseSupportsCondition
-/// (css_parser.cc): the condition parses as if wrapped in parentheses, the
+/// (css_parser.cc:371-394): the condition parses as if wrapped in parentheses, the
 /// whole input is consumed, and the result is supported.
 pub fn CSSSupportsCondition(condition: &str) -> bool {
     use crate::parser::{

@@ -1,6 +1,8 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! ParsedStyleSheet: CSSParserImpl's style/media/layer/font/keyframe consumers
-//! assembled with their source ranges (inspector_style_sheet.cc ParsedStyleSheet).
+//! assembled with their source ranges (InspectorStyleSheet::ParseText,
+//! inspector_style_sheet.cc:2055-2124; Blink's former ParsedStyleSheet class
+//! does not exist at this revision).
 //! Source ranges come from the parser's SourceObserver calls, never a brace walker.
 #![allow(non_snake_case, unused_variables)]
 use crate::{
@@ -59,7 +61,7 @@ pub type SourceURL = values::KURL;
 pub use style_parser::css_parser_context::Feature;
 pub struct Backend;
 
-/// Rechrom glue: Blink's MediaQueryEvaluator (media_query_evaluator.h) holds
+/// Rechrom glue: Blink's MediaQueryEvaluator (media_query_evaluator.h:84,150) holds
 /// its MediaValues; the translated MediaQueryEvaluator<'a> borrows them, so this
 /// owns the MediaValuesCached RuleSet building evaluates against. Keeping
 /// the cached values here makes the RuleSet API independent of evaluator
@@ -114,7 +116,7 @@ impl CachedMediaQueryEvaluator {
     pub fn EvalMedia(&self, queries: &QuerySet, flags: &mut MediaQueryResultFlags) -> bool {
         self.evaluator().EvalSet(queries, Some(flags), None)
     }
-    // cpp: media_query_evaluator.cc DidResultsChange, as
+    // cpp: media_query_evaluator.cc:232-240 DidResultsChange, as
     // RuleSet::DidMediaQueryResultsChange calls it (rule_set.cc:1864-1888).
     pub fn DidResultsChange(&self, results: &[MediaQuerySetResult]) -> bool {
         self.evaluator().DidResultsChange(
@@ -421,8 +423,8 @@ impl SourceObserver {
         }
     }
 }
-/// The parsed sheet with its observer source ranges, as inspector_style_sheet.cc
-/// ParsedStyleSheet keeps CSSRuleSourceData beside StyleSheetContents.
+/// The parsed sheet with its observer source ranges, as inspector_style_sheet.cc:2055-2124
+/// InspectorStyleSheet::ParseText keeps CSSRuleSourceData beside StyleSheetContents.
 /// Returned rules own the real translated selector and value allocations.
 /// Source indices are UTF-16 offsets, including comments and escapes verbatim.
 pub struct ParsedStyleSheet {
@@ -2256,7 +2258,7 @@ impl CSSParserImpl<'_> {
             parent_rule_for_nesting: parent
                 .map(|parent| parent.SelectorsHandle().clone()),
             features: Default::default(),
-            // cpp: css_parser_impl.cc ConsumeStyleRule passes the parser
+            // cpp: css_parser_impl.cc:3002-3107 ConsumeStyleRule passes the parser
             // context through to CSSSelectorParser. UA mode is semantic: it
             // admits Blink's internal/custom pseudo-element selector grammar
             // used throughout html.css. Keeping this false parsed the exact UA
