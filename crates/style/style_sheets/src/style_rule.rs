@@ -22,17 +22,15 @@
 // cpp: third_party/blink/renderer/core/css/style_rule.h:50-179,196-1023
 // cpp: third_party/blink/renderer/core/css/style_rule.cc:101-113,331-527,542-586,604-1270,1276-1298
 // GC Trace/destructor/allocation layout is handled by Rust. Runtime segments
-// are marked individually below. Missing source classes enter through required
-// typed operations with no defaults; no selector, CSSValue or rule is invented.
-// Clone/renesting dispatch, clone helpers, average size, and mixin binding
-// hashing/equality are implemented here. External clone constructors and
-// selector renesting remain explicit required dependencies until assembled.
+// are marked individually below. The rule classes hold the concrete property
+// store, query sets and scope; Blink classes not translated yet are
+// uninhabited. Mixin binding hashing/equality are implemented here; the
+// @apply/@contents/@result clone lives with its caller in rule_set.rs.
 
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
 use crate::css_at_rule_id::CSSAtRuleID;
 use crate::css_markup::SerializeIdentifierTo;
-use crate::css_nesting_type::CSSNestingType;
 use crate::css_property_names::CSSPropertyID;
 use crate::css_selector::CSSSelector;
 use crate::css_selector_list::CSSSelectorList;
@@ -82,151 +80,141 @@ pub enum RuleType {
 // cpp: style_rule.h:98
 pub type LayerName = Vec<AtomicString>;
 
-// Actual CSSPropertyValueSet operations read by the rule classes. The existing
-// base-only module cannot satisfy this contract without the real property store.
-pub trait StyleRulePropertySet: Sized {
-    type CSSValue;
-    fn IsMutable(&self) -> bool;
-    fn MutableCopy(&self) -> Rc<Self>;
-    fn HasFailedOrCanceledSubresources(&self) -> bool;
-    fn GetPropertyCSSValue(&self, id: CSSPropertyID) -> Option<Rc<Self::CSSValue>>;
+// The concrete classes the rule family holds (formerly the associated types of
+// a StyleRuleDependencies parameter whose one production instantiation named
+// exactly these). Blink classes Rechrom does not translate yet are
+// `Unavailable` (uninhabited): CSSParserImpl never constructs such a rule.
+use crate::container_query::ContainerQuery as ContainerQueryClass;
+use crate::css_property_value_set::CSSPropertyValueSetRuleHandle;
+use crate::production_css_value::{self as values, CSSVariableData, ProductionCSSValueDispatch};
+use crate::production_style_sheet::{ConcreteKeyframes, ContainerSet, QuerySet, Unavailable};
+use crate::rule_set::{RuleSetConditionalLocals, RuleSetMixinBinding, RuleSetMixinLocals};
+use crate::style_rule_font_feature_values::{StyleRuleFontFeature, StyleRuleFontFeatureValues};
+use crate::style_rule_import::StyleRuleImport;
+use crate::style_rule_keyframe::StyleRuleKeyframe;
+use crate::style_rule_namespace::StyleRuleNamespace;
+use crate::style_rule_nested_declarations::StyleRuleNestedDeclarations;
+use crate::style_scope::StyleScope;
+use std::collections::HashMap;
+type CSSPropertyValueSet = CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>;
+type CSSValue = values::Value;
+type CSSLazyParsingState = Unavailable;
+type MediaQuerySet = QuerySet;
+type ContainerQuerySet = ContainerSet;
+pub type ContainerQuery = ContainerQueryClass<values::Value, values::CSSUnparsedDeclarationValue>;
+type NavigationQuery = Unavailable;
+type CSSSyntaxDefinition = crate::css_syntax_definition::CSSSyntaxDefinition;
+type CSSPrivateVariable = Unavailable;
+type ExecutionContext = Unavailable;
+type StyleRuleFontPaletteValues = Unavailable;
+type StyleRuleKeyframes = ConcreteKeyframes;
+type StyleRuleFunctionDeclarations =
+    crate::style_rule_function_declarations::StyleRuleFunctionDeclarations<
+        ProductionCSSValueDispatch,
+    >;
+type StyleRuleCounterStyle = Unavailable;
+type StyleRuleViewTransition = Unavailable;
+type StyleRulePositionTry = Unavailable;
+type StyleRuleLocation = Unavailable;
+
+// cpp: css_property_value_set.cc MutableCopy, as the rule classes call it: the
+// rule keeps a handle to the new mutable store.
+fn MutableCopy(properties: &CSSPropertyValueSet) -> Rc<CSSPropertyValueSet> {
+    CSSPropertyValueSetRuleHandle::FromMutable(properties.MutableCopy())
 }
 
 // cpp: style_rule.h (MixinParameterBindings). Bound mixin arguments that a
 // matched @apply rule carries into the cascade; MatchResult hashes and
-// compares them (match_result.h:287-291) through this object-safe view.
-pub trait MixinParameterBindings {
-    fn AsAny(&self) -> &dyn std::any::Any;
-    fn Equals(&self, other: &dyn MixinParameterBindings) -> bool;
-    fn GetHash(&self) -> u32;
+// compares them by identity (match_result.h:287-291).
+pub struct MixinParameterBindings {
+    bindings: HashMap<String, RuleSetMixinBinding>,
+    locals: RuleSetMixinLocals,
+    conditional_locals: RuleSetConditionalLocals,
+    parent: Option<Rc<Self>>,
 }
-
-// Source dependencies missing from this file's source pair, with no defaults.
-// Import/namespace/keyframe classes have their own mapped source files; their
-// handles are mandatory actual bodies, not empty stand-in rule implementations.
-pub trait StyleRuleDependencies: Sized {
-    type CSSPropertyValueSet: StyleRulePropertySet;
-    type CSSLazyParsingState;
-    type MixinParameterBindings;
-    type StyleScope;
-    type MediaQuerySet;
-    type ContainerQuerySet;
-    type ContainerQuery;
-    type ConditionalExpNode;
-    type NavigationQuery;
-    type CSSSyntaxDefinition: Clone;
-    type CSSVariableData;
-    type CSSPrivateVariable;
-    type ExecutionContext;
-    type StyleRuleImport;
-    type StyleRuleFontPaletteValues;
-    type StyleRuleFontFeatureValues;
-    type StyleRuleFontFeature;
-    type StyleRuleKeyframes;
-    type StyleRuleKeyframe;
-    type StyleRuleNestedDeclarations;
-    type StyleRuleFunctionDeclarations;
-    type StyleRuleNamespace;
-    type StyleRuleCounterStyle;
-    type StyleRuleViewTransition;
-    type StyleRulePositionTry;
-    type StyleRuleLocation;
-
-    // css_parser_impl ParseDeclarationListForLazyStyle with state sheet/context.
-    fn ParseDeclarationListForLazyStyle(
-        state: &Self::CSSLazyParsingState,
-        offset: usize,
-    ) -> Rc<Self::CSSPropertyValueSet>;
-    fn ParseCustomPropertyName(text: &String) -> String;
-    fn ConsumeSupportsCondition(context: &Self::ExecutionContext, text: &String) -> bool;
-    fn ContainerQuerySetToString(set: &Self::ContainerQuerySet) -> String;
-    fn ParseContainerQuerySet(
-        context: &Self::ExecutionContext,
-        text: &String,
-    ) -> Option<Rc<Self::ContainerQuerySet>>;
-    fn SingleContainerQuery(set: &Self::ContainerQuerySet) -> Option<&Self::ContainerQuery>;
-    fn ParseContainerCondition(
-        context: &Self::ExecutionContext,
-        text: &String,
-    ) -> Option<Rc<Self::ConditionalExpNode>>;
-    fn SerializeContainerCondition(node: &Self::ConditionalExpNode) -> String;
-    fn ContainerQuerySelectorName(query: &Self::ContainerQuery) -> AtomicString;
-    fn NewContainerQuery(
-        name: AtomicString,
-        node: Rc<Self::ConditionalExpNode>,
-    ) -> Rc<Self::ContainerQuery>;
-    fn NewContainerQuerySet(queries: Vec<Rc<Self::ContainerQuery>>) -> Rc<Self::ContainerQuerySet>;
-    fn ParseNavigationQuery(text: &String) -> Option<Rc<Self::NavigationQuery>>;
-    fn CopyPrivateVariable(variable: &Self::CSSPrivateVariable) -> Rc<Self::CSSPrivateVariable>;
-}
-
-impl<B: crate::css_property_value_set::CSSPropertyValueSetBackend> StyleRulePropertySet
-    for crate::css_property_value_set::CSSPropertyValueSetRuleHandle<B>
-{
-    type CSSValue = crate::css_value::CSSValue<B>;
-    // Inherent CSSPropertyValueSetRuleHandle methods (resolved before traits).
-    fn IsMutable(&self) -> bool {
-        crate::css_property_value_set::CSSPropertyValueSetRuleHandle::<B>::IsMutable(self)
+impl MixinParameterBindings {
+    pub fn new(
+        bindings: HashMap<String, RuleSetMixinBinding>,
+        locals: RuleSetMixinLocals,
+        conditional_locals: RuleSetConditionalLocals,
+        parent: Option<Rc<Self>>,
+    ) -> Self {
+        Self {
+            bindings,
+            locals,
+            conditional_locals,
+            parent,
+        }
     }
-    fn MutableCopy(&self) -> Rc<Self> {
-        use crate::css_property_value_set::CSSPropertyValueSetRuleHandle as Handle;
-        Handle::<B>::FromMutable(Handle::<B>::MutableCopy(self))
+    pub fn Bindings(&self) -> &HashMap<String, RuleSetMixinBinding> {
+        &self.bindings
     }
-    fn HasFailedOrCanceledSubresources(&self) -> bool {
-        crate::css_property_value_set::CSSPropertyValueSetRuleHandle::<B>::HasFailedOrCanceledSubresources(self)
+    pub fn BaseLocals(&self) -> &RuleSetMixinLocals {
+        &self.locals
     }
-    fn GetPropertyCSSValue(&self, id: CSSPropertyID) -> Option<Rc<Self::CSSValue>> {
-        crate::css_property_value_set::CSSPropertyValueSetRuleHandle::<B>::GetPropertyCSSValue(self, id)
+    pub fn ConditionalLocals(&self) -> &RuleSetConditionalLocals {
+        &self.conditional_locals
+    }
+    pub fn Parent(&self) -> Option<Rc<Self>> {
+        self.parent.clone()
+    }
+    // Blink compares and hashes the GC pointer (match_result.h:287-291).
+    pub fn Equals(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+    pub fn GetHash(&self) -> u32 {
+        let address = self as *const Self as usize;
+        (address as u32) ^ ((address >> 32) as u32)
     }
 }
 
 // cpp: style_rule.h:56-180 (tag is represented by the enum's real payload)
-pub enum StyleRuleBase<D: StyleRuleDependencies> {
+pub enum StyleRuleBase {
     Charset(StyleRuleCharset),
-    Style(Rc<StyleRule<D>>),
-    Import(Rc<D::StyleRuleImport>),
-    Media(StyleRuleMedia<D>),
-    FontFace(StyleRuleFontFace<D>),
-    FontPaletteValues(Rc<D::StyleRuleFontPaletteValues>),
-    FontFeatureValues(Rc<D::StyleRuleFontFeatureValues>),
-    FontFeature(Rc<D::StyleRuleFontFeature>),
-    Page(StyleRulePage<D>),
-    PageMargin(StyleRulePageMargin<D>),
-    Property(StyleRuleProperty<D>),
-    Navigation(StyleRuleNavigation<D>),
-    Keyframes(Rc<D::StyleRuleKeyframes>),
-    Keyframe(Rc<D::StyleRuleKeyframe>),
-    LayerBlock(StyleRuleLayerBlock<D>),
+    Style(Rc<StyleRule>),
+    Import(Rc<StyleRuleImport>),
+    Media(StyleRuleMedia),
+    FontFace(StyleRuleFontFace),
+    FontPaletteValues(Rc<StyleRuleFontPaletteValues>),
+    FontFeatureValues(Rc<StyleRuleFontFeatureValues>),
+    FontFeature(Rc<StyleRuleFontFeature>),
+    Page(StyleRulePage),
+    PageMargin(StyleRulePageMargin),
+    Property(StyleRuleProperty),
+    Navigation(StyleRuleNavigation),
+    Keyframes(Rc<StyleRuleKeyframes>),
+    Keyframe(Rc<StyleRuleKeyframe>),
+    LayerBlock(StyleRuleLayerBlock),
     LayerStatement(StyleRuleLayerStatement),
-    NestedDeclarations(Rc<D::StyleRuleNestedDeclarations>),
-    FunctionDeclarations(Rc<D::StyleRuleFunctionDeclarations>),
-    Namespace(Rc<D::StyleRuleNamespace>),
-    Container(StyleRuleContainer<D>),
-    CounterStyle(Rc<D::StyleRuleCounterStyle>),
-    Scope(StyleRuleScope<D>),
-    Supports(StyleRuleSupports<D>),
-    StartingStyle(StyleRuleStartingStyle<D>),
-    ViewTransition(Rc<D::StyleRuleViewTransition>),
-    Function(StyleRuleFunction<D>),
-    Mixin(StyleRuleMixin<D>),
-    Result(StyleRuleResult<D>),
-    Private(StyleRulePrivate<D>),
-    ApplyMixin(StyleRuleApplyMixin<D>),
-    Contents(StyleRuleContentsStatement<D>),
-    PositionTry(Rc<D::StyleRulePositionTry>),
-    CustomMedia(StyleRuleCustomMedia<D>),
-    Location(Rc<D::StyleRuleLocation>),
+    NestedDeclarations(Rc<StyleRuleNestedDeclarations>),
+    FunctionDeclarations(Rc<StyleRuleFunctionDeclarations>),
+    Namespace(Rc<StyleRuleNamespace>),
+    Container(StyleRuleContainer),
+    CounterStyle(Rc<StyleRuleCounterStyle>),
+    Scope(StyleRuleScope),
+    Supports(StyleRuleSupports),
+    StartingStyle(StyleRuleStartingStyle),
+    ViewTransition(Rc<StyleRuleViewTransition>),
+    Function(StyleRuleFunction),
+    Mixin(StyleRuleMixin),
+    Result(StyleRuleResult),
+    Private(StyleRulePrivate),
+    ApplyMixin(StyleRuleApplyMixin),
+    Contents(StyleRuleContentsStatement),
+    PositionTry(Rc<StyleRulePositionTry>),
+    CustomMedia(StyleRuleCustomMedia),
+    Location(Rc<StyleRuleLocation>),
 }
-impl<D: StyleRuleDependencies> StyleRuleBase<D> {
+impl StyleRuleBase {
     // Both views retain the same allocation as selector parent references and
     // RuleSet's typed table; extracting a typed rule never creates a copy.
-    pub fn AsStyle(&self) -> Option<&StyleRule<D>> {
+    pub fn AsStyle(&self) -> Option<&StyleRule> {
         match self {
             Self::Style(rule) => Some(rule),
             _ => None,
         }
     }
-    pub fn StyleRef(&self) -> Option<Rc<StyleRule<D>>> {
+    pub fn StyleRef(&self) -> Option<Rc<StyleRule>> {
         match self {
             Self::Style(rule) => Some(Rc::clone(rule)),
             _ => None,
@@ -418,7 +406,7 @@ impl<D: StyleRuleDependencies> StyleRuleBase<D> {
         )
     }
     // cpp: style_rule.h:908-918
-    pub fn AsGroup(&self) -> Option<&StyleRuleGroup<D>> {
+    pub fn AsGroup(&self) -> Option<&StyleRuleGroup> {
         match self {
             Self::Media(rule) => Some(&rule.condition_.group_),
             Self::Supports(rule) => Some(&rule.condition_.group_),
@@ -437,7 +425,7 @@ impl<D: StyleRuleDependencies> StyleRuleBase<D> {
         }
     }
     // cpp: style_rule.h:1019-1023; Navigation qualifies, StartingStyle does not.
-    pub fn AsCondition(&self) -> Option<&StyleRuleCondition<D>> {
+    pub fn AsCondition(&self) -> Option<&StyleRuleCondition> {
         match self {
             Self::Media(rule) => Some(&rule.condition_),
             Self::Supports(rule) => Some(&rule.condition_),
@@ -486,27 +474,27 @@ pub fn ReplaceStyleRuleInVector<R>(
 }
 
 // cpp: style_rule.h:348-359
-pub struct StyleRule<D: StyleRuleDependencies> {
+pub struct StyleRule {
     selectors_: CSSSelectorList,
-    properties_: RefCell<Option<Rc<D::CSSPropertyValueSet>>>,
-    lazy_state_: RefCell<Option<Rc<D::CSSLazyParsingState>>>,
-    child_rules_: RefCell<Option<Vec<Rc<StyleRuleBase<D>>>>>,
-    mixin_parameter_bindings_: Option<Rc<D::MixinParameterBindings>>,
+    properties_: RefCell<Option<Rc<CSSPropertyValueSet>>>,
+    lazy_state_: RefCell<Option<Rc<CSSLazyParsingState>>>,
+    child_rules_: RefCell<Option<Vec<Rc<StyleRuleBase>>>>,
+    mixin_parameter_bindings_: Option<Rc<MixinParameterBindings>>,
     lazy_offset_: usize,
 }
 
-impl<D: StyleRuleDependencies> crate::css_selector::CSSSelectorParentRule for StyleRule<D> {
+impl crate::css_selector::CSSSelectorParentRule for StyleRule {
     fn Selectors(&self) -> &crate::css_selector_list::CSSSelectorList {
         self.Selectors()
     }
 }
 
-impl<D: StyleRuleDependencies> StyleRule<D> {
+impl StyleRule {
     // cpp: style_rule.h:207-261; style_rule.cc:482-517
     pub fn Create(
         selectors: CSSSelectorList,
-        properties: Rc<D::CSSPropertyValueSet>,
-        mixin_parameter_bindings: Option<Rc<D::MixinParameterBindings>>,
+        properties: Rc<CSSPropertyValueSet>,
+        mixin_parameter_bindings: Option<Rc<MixinParameterBindings>>,
     ) -> Self {
         Self {
             selectors_: selectors,
@@ -519,7 +507,7 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
     }
     pub fn CreateLazy(
         selectors: CSSSelectorList,
-        lazy_state: Rc<D::CSSLazyParsingState>,
+        lazy_state: Rc<CSSLazyParsingState>,
         lazy_offset: usize,
     ) -> Self {
         Self {
@@ -554,7 +542,7 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
         }
     }
     // cpp: style_rule.h:265-268
-    pub fn SetProperties(&self, properties: Rc<D::CSSPropertyValueSet>) {
+    pub fn SetProperties(&self, properties: Rc<CSSPropertyValueSet>) {
         debug_assert!(self.properties_.borrow().is_none());
         *self.properties_.borrow_mut() = Some(properties);
     }
@@ -595,27 +583,24 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
         self.selectors_.SelectorsText()
     }
     // cpp: style_rule.cc:520-527
-    pub fn Properties(&self) -> Rc<D::CSSPropertyValueSet> {
+    pub fn Properties(&self) -> Rc<CSSPropertyValueSet> {
         if self.properties_.borrow().is_none() {
-            let properties = {
-                let state = self.lazy_state_.borrow();
-                D::ParseDeclarationListForLazyStyle(
-                    state
-                        .as_ref()
-                        .expect("incomplete StyleRule: no lazy state or properties"),
-                    self.lazy_offset_,
-                )
-            };
-            *self.properties_.borrow_mut() = Some(properties);
-            self.lazy_state_.borrow_mut().take();
+            let state = self.lazy_state_.borrow();
+            let state = state
+                .as_ref()
+                .expect("incomplete StyleRule: no lazy state or properties");
+            // cpp: CSSParserImpl::ParseDeclarationListForLazyStyle(lazy_state_,
+            // lazy_offset_). CSSLazyParsingState is not translated (uninhabited):
+            // CSSParserImpl never creates a lazy rule, so no state reaches here.
+            match **state {}
         }
         Rc::clone(self.properties_.borrow().as_ref().unwrap())
     }
     // cpp: style_rule.cc:542-548
-    pub fn MutableProperties(&self) -> Rc<D::CSSPropertyValueSet> {
+    pub fn MutableProperties(&self) -> Rc<CSSPropertyValueSet> {
         let properties = self.Properties();
         if !properties.IsMutable() {
-            *self.properties_.borrow_mut() = Some(properties.MutableCopy());
+            *self.properties_.borrow_mut() = Some(MutableCopy(&properties));
         }
         let properties = Rc::clone(self.properties_.borrow().as_ref().unwrap());
         debug_assert!(properties.IsMutable());
@@ -634,13 +619,13 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
         self.lazy_state_.borrow().is_none()
     }
     // cpp: style_rule.h:303-332
-    pub fn ChildRules(&self) -> Option<Ref<'_, Vec<Rc<StyleRuleBase<D>>>>> {
+    pub fn ChildRules(&self) -> Option<Ref<'_, Vec<Rc<StyleRuleBase>>>> {
         Ref::filter_map(self.child_rules_.borrow(), |children| children.as_ref()).ok()
     }
-    pub fn ChildRulesMut(&mut self) -> Option<RefMut<'_, Vec<Rc<StyleRuleBase<D>>>>> {
+    pub fn ChildRulesMut(&mut self) -> Option<RefMut<'_, Vec<Rc<StyleRuleBase>>>> {
         RefMut::filter_map(self.child_rules_.borrow_mut(), |children| children.as_mut()).ok()
     }
-    pub fn GetMixinParameterBindings(&self) -> Option<&Rc<D::MixinParameterBindings>> {
+    pub fn GetMixinParameterBindings(&self) -> Option<&Rc<MixinParameterBindings>> {
         self.mixin_parameter_bindings_.as_ref()
     }
     pub fn EnsureChildRules(&mut self) {
@@ -648,7 +633,7 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
             *self.child_rules_.get_mut() = Some(Vec::new());
         }
     }
-    pub fn AddChildRule(&self, child: Rc<StyleRuleBase<D>>) {
+    pub fn AddChildRule(&self, child: Rc<StyleRuleBase>) {
         self.child_rules_
             .borrow_mut()
             .get_or_insert_with(Vec::new)
@@ -658,14 +643,14 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
     /// Oilpan-owned fake parent after parsing @result/@apply/@contents. Taking
     /// the vector breaks the otherwise cyclic `Rc` edge while selectors keep
     /// the same parent allocation alive.
-    pub fn TakeChildRules(&self) -> Vec<Rc<StyleRuleBase<D>>> {
+    pub fn TakeChildRules(&self) -> Vec<Rc<StyleRuleBase>> {
         self.child_rules_.borrow_mut().take().unwrap_or_default()
     }
     // cpp: style_rule.cc:550-558
     pub fn ReplaceChildRuleIfExists(
         &mut self,
-        old_rule: &Rc<StyleRuleBase<D>>,
-        new_rule: Rc<StyleRuleBase<D>>,
+        old_rule: &Rc<StyleRuleBase>,
+        new_rule: Rc<StyleRuleBase>,
         position_hint: usize,
     ) -> usize {
         match self.child_rules_.get_mut().as_mut() {
@@ -676,12 +661,12 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
 }
 
 // cpp: style_rule.h:398-422; style_rule.cc:895-921
-pub struct StyleRuleGroup<D: StyleRuleDependencies> {
+pub struct StyleRuleGroup {
     type_: RuleType,
-    child_rules_: Vec<Rc<StyleRuleBase<D>>>,
+    child_rules_: Vec<Rc<StyleRuleBase>>,
 }
-impl<D: StyleRuleDependencies> StyleRuleGroup<D> {
-    fn new(type_: RuleType, rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+impl StyleRuleGroup {
+    fn new(type_: RuleType, rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self {
             type_,
             child_rules_: rules,
@@ -690,28 +675,28 @@ impl<D: StyleRuleDependencies> StyleRuleGroup<D> {
     pub fn GetType(&self) -> RuleType {
         self.type_
     }
-    pub fn ChildRules(&self) -> &Vec<Rc<StyleRuleBase<D>>> {
+    pub fn ChildRules(&self) -> &Vec<Rc<StyleRuleBase>> {
         &self.child_rules_
     }
-    pub fn ChildRulesMut(&mut self) -> &mut Vec<Rc<StyleRuleBase<D>>> {
+    pub fn ChildRulesMut(&mut self) -> &mut Vec<Rc<StyleRuleBase>> {
         &mut self.child_rules_
     }
     pub fn ReplaceChildRuleIfExists(
         &mut self,
-        old_rule: &Rc<StyleRuleBase<D>>,
-        new_rule: Rc<StyleRuleBase<D>>,
+        old_rule: &Rc<StyleRuleBase>,
+        new_rule: Rc<StyleRuleBase>,
         position_hint: usize,
     ) -> usize {
         ReplaceStyleRuleInVector(old_rule, new_rule, position_hint, &mut self.child_rules_)
     }
 }
 // cpp: style_rule.h:509-523; style_rule.cc:1020-1027
-pub struct StyleRuleCondition<D: StyleRuleDependencies> {
-    group_: StyleRuleGroup<D>,
+pub struct StyleRuleCondition {
+    group_: StyleRuleGroup,
     condition_text_: String,
 }
-impl<D: StyleRuleDependencies> StyleRuleCondition<D> {
-    fn new(type_: RuleType, rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+impl StyleRuleCondition {
+    fn new(type_: RuleType, rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self {
             group_: StyleRuleGroup::new(type_, rules),
             condition_text_: String::default(),
@@ -720,7 +705,7 @@ impl<D: StyleRuleDependencies> StyleRuleCondition<D> {
     fn with_text(
         type_: RuleType,
         condition_text: String,
-        rules: Vec<Rc<StyleRuleBase<D>>>,
+        rules: Vec<Rc<StyleRuleBase>>,
     ) -> Self {
         Self {
             group_: StyleRuleGroup::new(type_, rules),
@@ -730,63 +715,63 @@ impl<D: StyleRuleDependencies> StyleRuleCondition<D> {
     pub fn ConditionText(&self) -> String {
         self.condition_text_.clone()
     }
-    pub fn Group(&self) -> &StyleRuleGroup<D> {
+    pub fn Group(&self) -> &StyleRuleGroup {
         &self.group_
     }
-    pub fn GroupMut(&mut self) -> &mut StyleRuleGroup<D> {
+    pub fn GroupMut(&mut self) -> &mut StyleRuleGroup {
         &mut self.group_
     }
 }
 
 // cpp: style_rule.h:362-397,468-508; style_rule.cc:823-881,978-1013
 // The base pointer changes to a MutableCopy only when the real store is immutable.
-fn EnsureMutable<P: StyleRulePropertySet>(properties: &mut Rc<P>) -> Rc<P> {
+fn EnsureMutable(properties: &mut Rc<CSSPropertyValueSet>) -> Rc<CSSPropertyValueSet> {
     if !properties.IsMutable() {
-        *properties = properties.MutableCopy();
+        *properties = MutableCopy(properties);
     }
     debug_assert!(properties.IsMutable());
     Rc::clone(properties)
 }
 
 // cpp: style_rule.h:362-374; style_rule.cc:867-879
-pub struct StyleRuleFontFace<D: StyleRuleDependencies> {
-    properties_: Rc<D::CSSPropertyValueSet>,
+pub struct StyleRuleFontFace {
+    properties_: Rc<CSSPropertyValueSet>,
 }
-impl<D: StyleRuleDependencies> StyleRuleFontFace<D> {
-    pub fn new(properties: Rc<D::CSSPropertyValueSet>) -> Self {
+impl StyleRuleFontFace {
+    pub fn new(properties: Rc<CSSPropertyValueSet>) -> Self {
         Self {
             properties_: properties,
         }
     }
     pub fn Copy(other: &Self) -> Self {
-        Self::new(other.properties_.MutableCopy())
+        Self::new(MutableCopy(&other.properties_))
     }
-    pub fn Properties(&self) -> &D::CSSPropertyValueSet {
+    pub fn Properties(&self) -> &CSSPropertyValueSet {
         &self.properties_
     }
-    pub fn MutableProperties(&mut self) -> Rc<D::CSSPropertyValueSet> {
+    pub fn MutableProperties(&mut self) -> Rc<CSSPropertyValueSet> {
         EnsureMutable(&mut self.properties_)
     }
 }
 // cpp: style_rule.h:376-393; style_rule.cc:823-860
-pub struct StyleRuleProperty<D: StyleRuleDependencies> {
+pub struct StyleRuleProperty {
     name_: String,
-    properties_: Rc<D::CSSPropertyValueSet>,
+    properties_: Rc<CSSPropertyValueSet>,
 }
-impl<D: StyleRuleDependencies> StyleRuleProperty<D> {
-    pub fn new(name: String, properties: Rc<D::CSSPropertyValueSet>) -> Self {
+impl StyleRuleProperty {
+    pub fn new(name: String, properties: Rc<CSSPropertyValueSet>) -> Self {
         Self {
             name_: name,
             properties_: properties,
         }
     }
     pub fn Copy(other: &Self) -> Self {
-        Self::new(other.name_.clone(), other.properties_.MutableCopy())
+        Self::new(other.name_.clone(), MutableCopy(&other.properties_))
     }
-    pub fn Properties(&self) -> &D::CSSPropertyValueSet {
+    pub fn Properties(&self) -> &CSSPropertyValueSet {
         &self.properties_
     }
-    pub fn MutableProperties(&mut self) -> Rc<D::CSSPropertyValueSet> {
+    pub fn MutableProperties(&mut self) -> Rc<CSSPropertyValueSet> {
         EnsureMutable(&mut self.properties_)
     }
     pub fn GetName(&self) -> &String {
@@ -794,28 +779,28 @@ impl<D: StyleRuleDependencies> StyleRuleProperty<D> {
     }
     pub fn GetSyntax(
         &self,
-    ) -> Option<Rc<<D::CSSPropertyValueSet as StyleRulePropertySet>::CSSValue>> {
+    ) -> Option<Rc<CSSValue>> {
         self.properties_.GetPropertyCSSValue(CSSPropertyID::kSyntax)
     }
     pub fn Inherits(
         &self,
-    ) -> Option<Rc<<D::CSSPropertyValueSet as StyleRulePropertySet>::CSSValue>> {
+    ) -> Option<Rc<CSSValue>> {
         self.properties_
             .GetPropertyCSSValue(CSSPropertyID::kInherits)
     }
     pub fn GetInitialValue(
         &self,
-    ) -> Option<Rc<<D::CSSPropertyValueSet as StyleRulePropertySet>::CSSValue>> {
+    ) -> Option<Rc<CSSValue>> {
         self.properties_
             .GetPropertyCSSValue(CSSPropertyID::kInitialValue)
     }
     pub fn SetNameText(
         &mut self,
-        _execution_context: Option<&D::ExecutionContext>,
+        _execution_context: Option<&ExecutionContext>,
         name_text: &String,
     ) -> bool {
         debug_assert!(!name_text.IsNull());
-        let name = D::ParseCustomPropertyName(name_text);
+        let name = crate::parser::css_parser_impl::ParseCustomPropertyName(foundation::StringView::from(name_text));
         if name.IsNull() {
             return false;
         }
@@ -824,37 +809,37 @@ impl<D: StyleRuleDependencies> StyleRuleProperty<D> {
     }
 }
 // cpp: style_rule.h:423-435; style_rule.cc:886-888
-pub struct StyleRuleScope<D: StyleRuleDependencies> {
-    group_: StyleRuleGroup<D>,
-    style_scope_: Rc<D::StyleScope>,
+pub struct StyleRuleScope {
+    group_: StyleRuleGroup,
+    style_scope_: Rc<StyleScope>,
 }
-impl<D: StyleRuleDependencies> StyleRuleScope<D> {
-    pub fn new(style_scope: Rc<D::StyleScope>, rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+impl StyleRuleScope {
+    pub fn new(style_scope: Rc<StyleScope>, rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kScope, rules),
             style_scope_: style_scope,
         }
     }
-    pub fn GetStyleScope(&self) -> &D::StyleScope {
+    pub fn GetStyleScope(&self) -> &StyleScope {
         &self.style_scope_
     }
-    pub fn StyleScopeHandle(&self) -> Rc<D::StyleScope> {
+    pub fn StyleScopeHandle(&self) -> Rc<StyleScope> {
         self.style_scope_.clone()
     }
 }
 // cpp: style_rule.h:437-453; style_rule.cc:941-949,955-957
-pub struct StyleRuleLayerBlock<D: StyleRuleDependencies> {
-    group_: StyleRuleGroup<D>,
+pub struct StyleRuleLayerBlock {
+    group_: StyleRuleGroup,
     name_: LayerName,
 }
-impl<D: StyleRuleDependencies> StyleRuleLayerBlock<D> {
-    pub fn new(name: LayerName, rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+impl StyleRuleLayerBlock {
+    pub fn new(name: LayerName, rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kLayerBlock, rules),
             name_: name,
         }
     }
-    pub fn CopyWithRules(other: &Self, rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+    pub fn CopyWithRules(other: &Self, rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self::new(other.name_.clone(), rules)
     }
     pub fn GetName(&self) -> &LayerName {
@@ -881,16 +866,16 @@ impl StyleRuleLayerStatement {
     }
 }
 // cpp: style_rule.h:468-489; style_rule.cc:978-990
-pub struct StyleRulePage<D: StyleRuleDependencies> {
-    group_: StyleRuleGroup<D>,
-    properties_: Rc<D::CSSPropertyValueSet>,
+pub struct StyleRulePage {
+    group_: StyleRuleGroup,
+    properties_: Rc<CSSPropertyValueSet>,
     selector_list_: Rc<CSSSelectorList>,
 }
-impl<D: StyleRuleDependencies> StyleRulePage<D> {
+impl StyleRulePage {
     pub fn new(
         selector_list: Rc<CSSSelectorList>,
-        properties: Rc<D::CSSPropertyValueSet>,
-        child_rules: Vec<Rc<StyleRuleBase<D>>>,
+        properties: Rc<CSSPropertyValueSet>,
+        child_rules: Vec<Rc<StyleRuleBase>>,
     ) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kPage, child_rules),
@@ -904,10 +889,10 @@ impl<D: StyleRuleDependencies> StyleRulePage<D> {
     pub fn SelectorList(&self) -> &CSSSelectorList {
         &self.selector_list_
     }
-    pub fn Properties(&self) -> &D::CSSPropertyValueSet {
+    pub fn Properties(&self) -> &CSSPropertyValueSet {
         &self.properties_
     }
-    pub fn MutableProperties(&mut self) -> Rc<D::CSSPropertyValueSet> {
+    pub fn MutableProperties(&mut self) -> Rc<CSSPropertyValueSet> {
         EnsureMutable(&mut self.properties_)
     }
     pub fn WrapperAdoptSelectorList(&mut self, selectors: Rc<CSSSelectorList>) {
@@ -915,69 +900,69 @@ impl<D: StyleRuleDependencies> StyleRulePage<D> {
     }
 }
 // cpp: style_rule.h:491-507; style_rule.cc:998-1013
-pub struct StyleRulePageMargin<D: StyleRuleDependencies> {
+pub struct StyleRulePageMargin {
     id_: CSSAtRuleID,
-    properties_: Rc<D::CSSPropertyValueSet>,
+    properties_: Rc<CSSPropertyValueSet>,
 }
-impl<D: StyleRuleDependencies> StyleRulePageMargin<D> {
-    pub fn new(id: CSSAtRuleID, properties: Rc<D::CSSPropertyValueSet>) -> Self {
+impl StyleRulePageMargin {
+    pub fn new(id: CSSAtRuleID, properties: Rc<CSSPropertyValueSet>) -> Self {
         Self {
             id_: id,
             properties_: properties,
         }
     }
     pub fn Copy(other: &Self) -> Self {
-        Self::new(other.id_, other.properties_.MutableCopy())
+        Self::new(other.id_, MutableCopy(&other.properties_))
     }
     pub fn ID(&self) -> CSSAtRuleID {
         self.id_
     }
-    pub fn Properties(&self) -> &D::CSSPropertyValueSet {
+    pub fn Properties(&self) -> &CSSPropertyValueSet {
         &self.properties_
     }
-    pub fn MutableProperties(&mut self) -> Rc<D::CSSPropertyValueSet> {
+    pub fn MutableProperties(&mut self) -> Rc<CSSPropertyValueSet> {
         EnsureMutable(&mut self.properties_)
     }
 }
 // cpp: style_rule.h:526-543; style_rule.cc:1029-1035
-pub struct StyleRuleMedia<D: StyleRuleDependencies> {
-    condition_: StyleRuleCondition<D>,
-    media_queries_: Option<Rc<D::MediaQuerySet>>,
+pub struct StyleRuleMedia {
+    condition_: StyleRuleCondition,
+    media_queries_: Option<Rc<MediaQuerySet>>,
 }
-impl<D: StyleRuleDependencies> StyleRuleMedia<D> {
-    pub fn new(media: Option<Rc<D::MediaQuerySet>>, rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+impl StyleRuleMedia {
+    pub fn new(media: Option<Rc<MediaQuerySet>>, rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self {
             condition_: StyleRuleCondition::new(RuleType::kMedia, rules),
             media_queries_: media,
         }
     }
-    pub fn CopyWithRules(other: &Self, rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+    pub fn CopyWithRules(other: &Self, rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self::new(other.media_queries_.clone(), rules)
     }
-    pub fn MediaQueries(&self) -> Option<&D::MediaQuerySet> {
+    pub fn MediaQueries(&self) -> Option<&MediaQuerySet> {
         self.media_queries_.as_deref()
     }
-    pub fn SetMediaQueries(&mut self, media_queries: Option<Rc<D::MediaQuerySet>>) {
+    pub fn SetMediaQueries(&mut self, media_queries: Option<Rc<MediaQuerySet>>) {
         self.media_queries_ = media_queries;
     }
 }
 // cpp: style_rule.h:545-563; style_rule.cc:1042-1069
-pub struct StyleRuleSupports<D: StyleRuleDependencies> {
-    condition_: StyleRuleCondition<D>,
+pub struct StyleRuleSupports {
+    condition_: StyleRuleCondition,
     condition_is_supported_: bool,
 }
-impl<D: StyleRuleDependencies> StyleRuleSupports<D> {
+impl StyleRuleSupports {
     pub fn new(
         condition_text: String,
         condition_is_supported: bool,
-        rules: Vec<Rc<StyleRuleBase<D>>>,
+        rules: Vec<Rc<StyleRuleBase>>,
     ) -> Self {
         Self {
             condition_: StyleRuleCondition::with_text(RuleType::kSupports, condition_text, rules),
             condition_is_supported_: condition_is_supported,
         }
     }
-    pub fn CopyWithRules(other: &Self, rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+    pub fn CopyWithRules(other: &Self, rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self::new(
             other.condition_.condition_text_.clone(),
             other.condition_is_supported_,
@@ -989,61 +974,61 @@ impl<D: StyleRuleDependencies> StyleRuleSupports<D> {
     }
 }
 // cpp: style_rule.h:565-588; style_rule.cc:1071-1123
-pub struct StyleRuleContainer<D: StyleRuleDependencies> {
-    condition_: StyleRuleCondition<D>,
-    container_query_set_: Rc<D::ContainerQuerySet>,
+pub struct StyleRuleContainer {
+    condition_: StyleRuleCondition,
+    container_query_set_: Rc<ContainerQuerySet>,
 }
-impl<D: StyleRuleDependencies> StyleRuleContainer<D> {
+impl StyleRuleContainer {
     pub fn new(
-        container_query_set: Rc<D::ContainerQuerySet>,
-        rules: Vec<Rc<StyleRuleBase<D>>>,
+        container_query_set: Rc<ContainerQuerySet>,
+        rules: Vec<Rc<StyleRuleBase>>,
     ) -> Self {
         Self {
             condition_: StyleRuleCondition::with_text(
                 RuleType::kContainer,
-                D::ContainerQuerySetToString(&container_query_set),
+                container_query_set.ToString(),
                 rules,
             ),
             container_query_set_: container_query_set,
         }
     }
-    pub fn CopyWithRules(other: &Self, rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+    pub fn CopyWithRules(other: &Self, rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self::new(Rc::clone(&other.container_query_set_), rules)
     }
-    pub fn GetContainerQuerySet(&self) -> &D::ContainerQuerySet {
+    pub fn GetContainerQuerySet(&self) -> &ContainerQuerySet {
         &self.container_query_set_
     }
 }
 // cpp: style_rule.h:590-609; style_rule.cc:1130-1140,1147-1160
-pub struct StyleRuleNavigation<D: StyleRuleDependencies> {
-    condition_: StyleRuleCondition<D>,
-    navigation_query_: Rc<D::NavigationQuery>,
+pub struct StyleRuleNavigation {
+    condition_: StyleRuleCondition,
+    navigation_query_: Rc<NavigationQuery>,
 }
-impl<D: StyleRuleDependencies> StyleRuleNavigation<D> {
-    pub fn new(query: Rc<D::NavigationQuery>, rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+impl StyleRuleNavigation {
+    pub fn new(query: Rc<NavigationQuery>, rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self {
             condition_: StyleRuleCondition::new(RuleType::kNavigation, rules),
             navigation_query_: query,
         }
     }
-    pub fn CopyWithRules(other: &Self, rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+    pub fn CopyWithRules(other: &Self, rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self::new(Rc::clone(&other.navigation_query_), rules)
     }
-    pub fn GetNavigationQuery(&self) -> &D::NavigationQuery {
+    pub fn GetNavigationQuery(&self) -> &NavigationQuery {
         &self.navigation_query_
     }
 }
 // cpp: style_rule.h:610-623; style_rule.cc:1162-1164
-pub struct StyleRuleStartingStyle<D: StyleRuleDependencies> {
-    group_: StyleRuleGroup<D>,
+pub struct StyleRuleStartingStyle {
+    group_: StyleRuleGroup,
 }
-impl<D: StyleRuleDependencies> StyleRuleStartingStyle<D> {
-    pub fn new(rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+impl StyleRuleStartingStyle {
+    pub fn new(rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kStartingStyle, rules),
         }
     }
-    pub fn CopyWithRules(_other: &Self, rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+    pub fn CopyWithRules(_other: &Self, rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self::new(rules)
     }
 }
@@ -1056,12 +1041,12 @@ impl StyleRuleCharset {
 }
 
 // cpp: style_rule.h:637-647
-pub struct StyleRuleFunctionParameter<D: StyleRuleDependencies> {
+pub struct StyleRuleFunctionParameter {
     pub name: String,
-    pub r#type: D::CSSSyntaxDefinition,
-    pub default_value: Option<Rc<D::CSSVariableData>>,
+    pub r#type: CSSSyntaxDefinition,
+    pub default_value: Option<Rc<CSSVariableData>>,
 }
-impl<D: StyleRuleDependencies> Clone for StyleRuleFunctionParameter<D> {
+impl Clone for StyleRuleFunctionParameter {
     fn clone(&self) -> Self {
         Self {
             name: self.name.clone(),
@@ -1071,18 +1056,18 @@ impl<D: StyleRuleDependencies> Clone for StyleRuleFunctionParameter<D> {
     }
 }
 // cpp: style_rule.h:635-690; style_rule.cc:1170-1178
-pub struct StyleRuleFunction<D: StyleRuleDependencies> {
-    group_: StyleRuleGroup<D>,
+pub struct StyleRuleFunction {
+    group_: StyleRuleGroup,
     name_: AtomicString,
-    parameters_: Vec<StyleRuleFunctionParameter<D>>,
-    return_type_: D::CSSSyntaxDefinition,
+    parameters_: Vec<StyleRuleFunctionParameter>,
+    return_type_: CSSSyntaxDefinition,
 }
-impl<D: StyleRuleDependencies> StyleRuleFunction<D> {
+impl StyleRuleFunction {
     pub fn new(
         name: AtomicString,
-        parameters: Vec<StyleRuleFunctionParameter<D>>,
-        child_rules: Vec<Rc<StyleRuleBase<D>>>,
-        return_type: D::CSSSyntaxDefinition,
+        parameters: Vec<StyleRuleFunctionParameter>,
+        child_rules: Vec<Rc<StyleRuleBase>>,
+        return_type: CSSSyntaxDefinition,
     ) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kFunction, child_rules),
@@ -1094,24 +1079,24 @@ impl<D: StyleRuleDependencies> StyleRuleFunction<D> {
     pub fn Name(&self) -> &AtomicString {
         &self.name_
     }
-    pub fn GetParameters(&self) -> &Vec<StyleRuleFunctionParameter<D>> {
+    pub fn GetParameters(&self) -> &Vec<StyleRuleFunctionParameter> {
         &self.parameters_
     }
-    pub fn GetReturnType(&self) -> &D::CSSSyntaxDefinition {
+    pub fn GetReturnType(&self) -> &CSSSyntaxDefinition {
         &self.return_type_
     }
 }
 // cpp: style_rule.h:692-714; style_rule.cc:1185-1197
-pub struct StyleRuleMixin<D: StyleRuleDependencies> {
-    group_: StyleRuleGroup<D>,
+pub struct StyleRuleMixin {
+    group_: StyleRuleGroup,
     name_: AtomicString,
-    parameters_: Vec<StyleRuleFunctionParameter<D>>,
+    parameters_: Vec<StyleRuleFunctionParameter>,
 }
-impl<D: StyleRuleDependencies> StyleRuleMixin<D> {
+impl StyleRuleMixin {
     pub fn new(
         name: AtomicString,
-        parameters: Vec<StyleRuleFunctionParameter<D>>,
-        child_rules: Vec<Rc<StyleRuleBase<D>>>,
+        parameters: Vec<StyleRuleFunctionParameter>,
+        child_rules: Vec<Rc<StyleRuleBase>>,
     ) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kMixin, child_rules),
@@ -1119,36 +1104,36 @@ impl<D: StyleRuleDependencies> StyleRuleMixin<D> {
             parameters_: parameters,
         }
     }
-    pub fn CopyWithRules(other: &Self, child_rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+    pub fn CopyWithRules(other: &Self, child_rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self::new(other.name_.clone(), other.parameters_.clone(), child_rules)
     }
     pub fn GetName(&self) -> &AtomicString {
         &self.name_
     }
-    pub fn GetParameters(&self) -> &Vec<StyleRuleFunctionParameter<D>> {
+    pub fn GetParameters(&self) -> &Vec<StyleRuleFunctionParameter> {
         &self.parameters_
     }
 }
 // cpp: style_rule.h:715-724; style_rule.cc:1204-1210
-pub struct StyleRuleResult<D: StyleRuleDependencies> {
-    group_: StyleRuleGroup<D>,
+pub struct StyleRuleResult {
+    group_: StyleRuleGroup,
 }
-impl<D: StyleRuleDependencies> StyleRuleResult<D> {
-    pub fn new(child_rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+impl StyleRuleResult {
+    pub fn new(child_rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kResult, child_rules),
         }
     }
-    pub fn CopyWithRules(_other: &Self, child_rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+    pub fn CopyWithRules(_other: &Self, child_rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self::new(child_rules)
     }
 }
 // cpp: style_rule.h:725-742; style_rule.cc:1215-1228
-pub struct StyleRulePrivate<D: StyleRuleDependencies> {
-    private_variables_: Vec<Rc<D::CSSPrivateVariable>>,
+pub struct StyleRulePrivate {
+    private_variables_: Vec<Rc<CSSPrivateVariable>>,
 }
-impl<D: StyleRuleDependencies> StyleRulePrivate<D> {
-    pub fn new(private_variables: Vec<Rc<D::CSSPrivateVariable>>) -> Self {
+impl StyleRulePrivate {
+    pub fn new(private_variables: Vec<Rc<CSSPrivateVariable>>) -> Self {
         Self {
             private_variables_: private_variables,
         }
@@ -1158,26 +1143,26 @@ impl<D: StyleRuleDependencies> StyleRulePrivate<D> {
             other
                 .private_variables_
                 .iter()
-                .map(|variable| D::CopyPrivateVariable(variable))
+                .map(|variable| -> Rc<CSSPrivateVariable> { match **variable {} })
                 .collect(),
         )
     }
-    pub fn GetPrivateVariables(&self) -> &Vec<Rc<D::CSSPrivateVariable>> {
+    pub fn GetPrivateVariables(&self) -> &Vec<Rc<CSSPrivateVariable>> {
         &self.private_variables_
     }
 }
 // cpp: style_rule.h:744-782; style_rule.cc:1235-1241
-pub struct StyleRuleApplyMixin<D: StyleRuleDependencies> {
-    group_: StyleRuleGroup<D>,
+pub struct StyleRuleApplyMixin {
+    group_: StyleRuleGroup,
     name_: AtomicString,
-    arguments_: Vec<Option<Rc<D::CSSVariableData>>>,
+    arguments_: Vec<Option<Rc<CSSVariableData>>>,
     has_contents_block_: bool,
 }
-impl<D: StyleRuleDependencies> StyleRuleApplyMixin<D> {
+impl StyleRuleApplyMixin {
     pub fn WithContents(
         name: AtomicString,
-        arguments: Vec<Option<Rc<D::CSSVariableData>>>,
-        child_rules: Vec<Rc<StyleRuleBase<D>>>,
+        arguments: Vec<Option<Rc<CSSVariableData>>>,
+        child_rules: Vec<Rc<StyleRuleBase>>,
     ) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kApplyMixin, child_rules),
@@ -1188,7 +1173,7 @@ impl<D: StyleRuleDependencies> StyleRuleApplyMixin<D> {
     }
     pub fn WithoutContents(
         name: AtomicString,
-        arguments: Vec<Option<Rc<D::CSSVariableData>>>,
+        arguments: Vec<Option<Rc<CSSVariableData>>>,
     ) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kApplyMixin, Vec::new()),
@@ -1197,7 +1182,7 @@ impl<D: StyleRuleDependencies> StyleRuleApplyMixin<D> {
             has_contents_block_: false,
         }
     }
-    pub fn CopyWithRules(other: &Self, child_rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+    pub fn CopyWithRules(other: &Self, child_rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kApplyMixin, child_rules),
             name_: other.name_.clone(),
@@ -1208,7 +1193,7 @@ impl<D: StyleRuleDependencies> StyleRuleApplyMixin<D> {
     pub fn GetName(&self) -> &AtomicString {
         &self.name_
     }
-    pub fn GetArguments(&self) -> &Vec<Option<Rc<D::CSSVariableData>>> {
+    pub fn GetArguments(&self) -> &Vec<Option<Rc<CSSVariableData>>> {
         &self.arguments_
     }
     pub fn HasContentsBlock(&self) -> bool {
@@ -1216,27 +1201,27 @@ impl<D: StyleRuleDependencies> StyleRuleApplyMixin<D> {
     }
 }
 // cpp: style_rule.h:793-803; style_rule.cc:1248-1251
-pub struct StyleRuleContentsStatement<D: StyleRuleDependencies> {
-    group_: StyleRuleGroup<D>,
+pub struct StyleRuleContentsStatement {
+    group_: StyleRuleGroup,
 }
-impl<D: StyleRuleDependencies> StyleRuleContentsStatement<D> {
-    pub fn new(child_rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+impl StyleRuleContentsStatement {
+    pub fn new(child_rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kContents, child_rules),
         }
     }
-    pub fn CopyWithRules(_other: &Self, child_rules: Vec<Rc<StyleRuleBase<D>>>) -> Self {
+    pub fn CopyWithRules(_other: &Self, child_rules: Vec<Rc<StyleRuleBase>>) -> Self {
         Self::new(child_rules)
     }
 }
 // cpp: style_rule.h:806-833; style_rule.cc:1258-1269
-pub struct StyleRuleCustomMedia<D: StyleRuleDependencies> {
+pub struct StyleRuleCustomMedia {
     name_: AtomicString,
-    media_query_value_: Option<Rc<D::MediaQuerySet>>,
+    media_query_value_: Option<Rc<MediaQuerySet>>,
     boolean_value_: bool,
 }
-impl<D: StyleRuleDependencies> StyleRuleCustomMedia<D> {
-    pub fn FromMediaQuery(name: AtomicString, media_query_set: Rc<D::MediaQuerySet>) -> Self {
+impl StyleRuleCustomMedia {
+    pub fn FromMediaQuery(name: AtomicString, media_query_set: Rc<MediaQuerySet>) -> Self {
         Self {
             name_: name,
             media_query_value_: Some(media_query_set),
@@ -1259,7 +1244,7 @@ impl<D: StyleRuleDependencies> StyleRuleCustomMedia<D> {
     pub fn IsBooleanValue(&self) -> bool {
         !self.IsMediaQueryValue()
     }
-    pub fn GetMediaQueryValue(&self) -> &D::MediaQuerySet {
+    pub fn GetMediaQueryValue(&self) -> &MediaQuerySet {
         assert!(self.IsMediaQueryValue());
         self.media_query_value_.as_deref().unwrap()
     }
@@ -1267,161 +1252,161 @@ impl<D: StyleRuleDependencies> StyleRuleCustomMedia<D> {
         assert!(self.IsBooleanValue());
         self.boolean_value_
     }
-    pub fn SetMediaQueries(&mut self, media_queries: Rc<D::MediaQuerySet>) {
+    pub fn SetMediaQueries(&mut self, media_queries: Rc<MediaQuerySet>) {
         self.media_query_value_ = Some(media_queries);
     }
 }
 
-impl<D: StyleRuleDependencies> std::ops::Deref for StyleRuleScope<D> {
-    type Target = StyleRuleGroup<D>;
+impl std::ops::Deref for StyleRuleScope {
+    type Target = StyleRuleGroup;
     fn deref(&self) -> &Self::Target {
         &self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::DerefMut for StyleRuleScope<D> {
+impl std::ops::DerefMut for StyleRuleScope {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::Deref for StyleRuleLayerBlock<D> {
-    type Target = StyleRuleGroup<D>;
+impl std::ops::Deref for StyleRuleLayerBlock {
+    type Target = StyleRuleGroup;
     fn deref(&self) -> &Self::Target {
         &self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::DerefMut for StyleRuleLayerBlock<D> {
+impl std::ops::DerefMut for StyleRuleLayerBlock {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::Deref for StyleRulePage<D> {
-    type Target = StyleRuleGroup<D>;
+impl std::ops::Deref for StyleRulePage {
+    type Target = StyleRuleGroup;
     fn deref(&self) -> &Self::Target {
         &self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::DerefMut for StyleRulePage<D> {
+impl std::ops::DerefMut for StyleRulePage {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::Deref for StyleRuleStartingStyle<D> {
-    type Target = StyleRuleGroup<D>;
+impl std::ops::Deref for StyleRuleStartingStyle {
+    type Target = StyleRuleGroup;
     fn deref(&self) -> &Self::Target {
         &self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::DerefMut for StyleRuleStartingStyle<D> {
+impl std::ops::DerefMut for StyleRuleStartingStyle {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::Deref for StyleRuleFunction<D> {
-    type Target = StyleRuleGroup<D>;
+impl std::ops::Deref for StyleRuleFunction {
+    type Target = StyleRuleGroup;
     fn deref(&self) -> &Self::Target {
         &self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::DerefMut for StyleRuleFunction<D> {
+impl std::ops::DerefMut for StyleRuleFunction {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::Deref for StyleRuleMixin<D> {
-    type Target = StyleRuleGroup<D>;
+impl std::ops::Deref for StyleRuleMixin {
+    type Target = StyleRuleGroup;
     fn deref(&self) -> &Self::Target {
         &self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::DerefMut for StyleRuleMixin<D> {
+impl std::ops::DerefMut for StyleRuleMixin {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::Deref for StyleRuleResult<D> {
-    type Target = StyleRuleGroup<D>;
+impl std::ops::Deref for StyleRuleResult {
+    type Target = StyleRuleGroup;
     fn deref(&self) -> &Self::Target {
         &self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::DerefMut for StyleRuleResult<D> {
+impl std::ops::DerefMut for StyleRuleResult {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::Deref for StyleRuleApplyMixin<D> {
-    type Target = StyleRuleGroup<D>;
+impl std::ops::Deref for StyleRuleApplyMixin {
+    type Target = StyleRuleGroup;
     fn deref(&self) -> &Self::Target {
         &self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::DerefMut for StyleRuleApplyMixin<D> {
+impl std::ops::DerefMut for StyleRuleApplyMixin {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::Deref for StyleRuleContentsStatement<D> {
-    type Target = StyleRuleGroup<D>;
+impl std::ops::Deref for StyleRuleContentsStatement {
+    type Target = StyleRuleGroup;
     fn deref(&self) -> &Self::Target {
         &self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::DerefMut for StyleRuleContentsStatement<D> {
+impl std::ops::DerefMut for StyleRuleContentsStatement {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::Deref for StyleRuleMedia<D> {
-    type Target = StyleRuleCondition<D>;
+impl std::ops::Deref for StyleRuleMedia {
+    type Target = StyleRuleCondition;
     fn deref(&self) -> &Self::Target {
         &self.condition_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::DerefMut for StyleRuleMedia<D> {
+impl std::ops::DerefMut for StyleRuleMedia {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.condition_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::Deref for StyleRuleSupports<D> {
-    type Target = StyleRuleCondition<D>;
+impl std::ops::Deref for StyleRuleSupports {
+    type Target = StyleRuleCondition;
     fn deref(&self) -> &Self::Target {
         &self.condition_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::DerefMut for StyleRuleSupports<D> {
+impl std::ops::DerefMut for StyleRuleSupports {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.condition_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::Deref for StyleRuleContainer<D> {
-    type Target = StyleRuleCondition<D>;
+impl std::ops::Deref for StyleRuleContainer {
+    type Target = StyleRuleCondition;
     fn deref(&self) -> &Self::Target {
         &self.condition_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::DerefMut for StyleRuleContainer<D> {
+impl std::ops::DerefMut for StyleRuleContainer {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.condition_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::Deref for StyleRuleNavigation<D> {
-    type Target = StyleRuleCondition<D>;
+impl std::ops::Deref for StyleRuleNavigation {
+    type Target = StyleRuleCondition;
     fn deref(&self) -> &Self::Target {
         &self.condition_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::DerefMut for StyleRuleNavigation<D> {
+impl std::ops::DerefMut for StyleRuleNavigation {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.condition_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::Deref for StyleRuleCondition<D> {
-    type Target = StyleRuleGroup<D>;
+impl std::ops::Deref for StyleRuleCondition {
+    type Target = StyleRuleGroup;
     fn deref(&self) -> &Self::Target {
         &self.group_
     }
 }
-impl<D: StyleRuleDependencies> std::ops::DerefMut for StyleRuleCondition<D> {
+impl std::ops::DerefMut for StyleRuleCondition {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.group_
     }
@@ -1437,186 +1422,30 @@ fn AtomicStringAsString(value: &AtomicString) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
 
-    // Fixtures exercise rule ownership/control only; they do not parse CSS or
-    // replace production CSSSelector/CSSValue implementations. Unused parser
-    // and data dependencies are uninhabited and cannot be constructed.
-    #[derive(Clone)]
-    enum UnusedDependency {}
-    struct PropertyFixture {
-        mutable: bool,
-        failed: bool,
-        copy_count: Rc<Cell<u32>>,
-    }
-    impl StyleRulePropertySet for PropertyFixture {
-        type CSSValue = UnusedDependency;
-        fn IsMutable(&self) -> bool {
-            self.mutable
-        }
-        fn MutableCopy(&self) -> Rc<Self> {
-            self.copy_count.set(self.copy_count.get() + 1);
-            Rc::new(Self {
-                mutable: true,
-                failed: self.failed,
-                copy_count: Rc::clone(&self.copy_count),
-            })
-        }
-        fn HasFailedOrCanceledSubresources(&self) -> bool {
-            self.failed
-        }
-        fn GetPropertyCSSValue(&self, _id: CSSPropertyID) -> Option<Rc<Self::CSSValue>> {
-            panic!("fixture CSSValue lookup must not run")
-        }
-    }
-    struct LazyFixture {
-        calls: Rc<Cell<u32>>,
-        properties: Rc<PropertyFixture>,
-    }
-    struct BindingFixture(u8);
-    struct PrivateFixture(u8);
-    struct MediaFixture(u8);
-    struct NestedFixture {
-        nesting: CSSNestingType,
-        inner: Rc<StyleRule<Dependencies>>,
-    }
-    struct ScopeFixture {
-        rule: Option<Rc<StyleRule<Dependencies>>>,
-    }
-    struct Dependencies;
-    impl StyleRuleDependencies for Dependencies {
-        type CSSPropertyValueSet = PropertyFixture;
-        type CSSLazyParsingState = LazyFixture;
-        type MixinParameterBindings = BindingFixture;
-        type StyleScope = ScopeFixture;
-        type MediaQuerySet = MediaFixture;
-        type ContainerQuerySet = UnusedDependency;
-        type ContainerQuery = UnusedDependency;
-        type ConditionalExpNode = UnusedDependency;
-        type NavigationQuery = UnusedDependency;
-        type CSSSyntaxDefinition = u8;
-        type CSSVariableData = UnusedDependency;
-        type CSSPrivateVariable = PrivateFixture;
-        type ExecutionContext = UnusedDependency;
-        type StyleRuleImport = UnusedDependency;
-        type StyleRuleFontPaletteValues = UnusedDependency;
-        type StyleRuleFontFeatureValues = UnusedDependency;
-        type StyleRuleFontFeature = UnusedDependency;
-        type StyleRuleKeyframes = UnusedDependency;
-        type StyleRuleKeyframe = UnusedDependency;
-        type StyleRuleNestedDeclarations = NestedFixture;
-        type StyleRuleFunctionDeclarations = UnusedDependency;
-        type StyleRuleNamespace = UnusedDependency;
-        type StyleRuleCounterStyle = UnusedDependency;
-        type StyleRuleViewTransition = UnusedDependency;
-        type StyleRulePositionTry = UnusedDependency;
-        type StyleRuleLocation = UnusedDependency;
-        fn ParseDeclarationListForLazyStyle(
-            state: &LazyFixture,
-            offset: usize,
-        ) -> Rc<PropertyFixture> {
-            assert_eq!(offset, 9);
-            state.calls.set(state.calls.get() + 1);
-            Rc::clone(&state.properties)
-        }
-        fn ParseCustomPropertyName(_text: &String) -> String {
-            panic!("unused name parser")
-        }
-        fn ConsumeSupportsCondition(_context: &UnusedDependency, _text: &String) -> bool {
-            panic!("unused supports parser")
-        }
-        fn ContainerQuerySetToString(_set: &UnusedDependency) -> String {
-            panic!("unused query set")
-        }
-        fn ParseContainerQuerySet(
-            _context: &UnusedDependency,
-            _text: &String,
-        ) -> Option<Rc<UnusedDependency>> {
-            panic!("unused query parser")
-        }
-        fn SingleContainerQuery(_set: &UnusedDependency) -> Option<&UnusedDependency> {
-            panic!("unused single query")
-        }
-        fn ParseContainerCondition(
-            _context: &UnusedDependency,
-            _text: &String,
-        ) -> Option<Rc<UnusedDependency>> {
-            panic!("unused condition parser")
-        }
-        fn SerializeContainerCondition(_node: &UnusedDependency) -> String {
-            panic!("unused condition serializer")
-        }
-        fn ContainerQuerySelectorName(_query: &UnusedDependency) -> AtomicString {
-            panic!("unused query selector")
-        }
-        fn NewContainerQuery(
-            _name: AtomicString,
-            _node: Rc<UnusedDependency>,
-        ) -> Rc<UnusedDependency> {
-            panic!("unused query constructor")
-        }
-        fn NewContainerQuerySet(_queries: Vec<Rc<UnusedDependency>>) -> Rc<UnusedDependency> {
-            panic!("unused query set constructor")
-        }
-        fn ParseNavigationQuery(_text: &String) -> Option<Rc<UnusedDependency>> {
-            panic!("unused navigation parser")
-        }
-        fn CopyPrivateVariable(variable: &PrivateFixture) -> Rc<PrivateFixture> {
-            Rc::new(PrivateFixture(variable.0))
-        }
-    }
-    fn property(mutable: bool, failed: bool) -> Rc<PropertyFixture> {
-        Rc::new(PropertyFixture {
-            mutable,
-            failed,
-            copy_count: Rc::new(Cell::new(0)),
-        })
-    }
-    fn layer(name: &str) -> Rc<StyleRuleBase<Dependencies>> {
-        Rc::new(StyleRuleBase::LayerStatement(StyleRuleLayerStatement::new(
-            vec![vec![AtomicString::from_str(name)]],
-        )))
-    }
     #[test]
     fn inherited_classification_and_mixin_contents_remain_distinct() {
-        let starting =
-            StyleRuleBase::<Dependencies>::StartingStyle(StyleRuleStartingStyle::new(Vec::new()));
+        let starting = StyleRuleBase::StartingStyle(StyleRuleStartingStyle::new(Vec::new()));
         assert!(starting.IsConditionRule());
         assert!(starting.AsCondition().is_none());
         assert!(starting.AsGroup().is_some());
-        let media = StyleRuleBase::<Dependencies>::Media(StyleRuleMedia::new(None, Vec::new()));
+        let media = StyleRuleBase::Media(StyleRuleMedia::new(None, Vec::new()));
         assert!(media.IsConditionRule());
         assert!(media.AsCondition().is_some());
-        let empty = StyleRuleApplyMixin::<Dependencies>::WithContents(
+        let empty = StyleRuleApplyMixin::WithContents(
             AtomicString::from_str("--m"),
             Vec::new(),
             Vec::new(),
         );
-        let missing = StyleRuleApplyMixin::<Dependencies>::WithoutContents(
-            AtomicString::from_str("--m"),
-            Vec::new(),
-        );
+        let missing =
+            StyleRuleApplyMixin::WithoutContents(AtomicString::from_str("--m"), Vec::new());
         assert!(empty.HasContentsBlock());
         assert!(!missing.HasContentsBlock());
         assert!(StyleRuleApplyMixin::CopyWithRules(&empty, Vec::new()).HasContentsBlock());
         assert!(!StyleRuleApplyMixin::CopyWithRules(&missing, Vec::new()).HasContentsBlock());
-        let originals = StyleRulePrivate::<Dependencies>::new(vec![Rc::new(PrivateFixture(19))]);
-        let copies = StyleRulePrivate::Copy(&originals);
-        assert_eq!(copies.GetPrivateVariables()[0].0, 19);
-        assert!(!Rc::ptr_eq(
-            &originals.GetPrivateVariables()[0],
-            &copies.GetPrivateVariables()[0]
-        ));
-        let mut custom =
-            StyleRuleCustomMedia::<Dependencies>::FromBoolean(AtomicString::from_str("--x"), true);
+        let custom = StyleRuleCustomMedia::FromBoolean(AtomicString::from_str("--x"), true);
         assert!(custom.IsBooleanValue() && custom.GetBooleanValue());
-        custom.SetMediaQueries(Rc::new(MediaFixture(23)));
-        assert!(custom.IsMediaQueryValue());
-        assert_eq!(custom.GetMediaQueryValue().0, 23);
-        assert!(std::panic::catch_unwind(
-            std::panic::AssertUnwindSafe(|| custom.GetBooleanValue())
-        )
-        .is_err());
+        assert!(!custom.IsMediaQueryValue());
         assert_eq!(RuleType::kLocation as u8, 33);
     }
     #[test]

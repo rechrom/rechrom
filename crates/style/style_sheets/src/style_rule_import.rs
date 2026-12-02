@@ -51,13 +51,13 @@ impl Default for CSSUrlRequestModifiers {
 
 // cpp: style_rule_import.h:122-141
 pub struct StyleRuleImport {
-    parent_style_sheet: RefCell<Option<Weak<StyleSheetContents<Backend>>>>,
+    parent_style_sheet: RefCell<Option<Weak<StyleSheetContents>>>,
     str_href: String,
     layer: LayerName,
     scope: Option<Rc<StyleScope>>,
     supports_string: String,
     media_queries: Rc<QuerySet>,
-    style_sheet: RefCell<Option<Rc<StyleSheetContents<Backend>>>>,
+    style_sheet: RefCell<Option<Rc<StyleSheetContents>>>,
     requested: Cell<bool>,
     supported: bool,
     origin_clean: OriginClean,
@@ -94,13 +94,13 @@ impl StyleRuleImport {
     pub fn GetType(&self) -> RuleType {
         RuleType::kImport
     }
-    pub fn ParentStyleSheet(&self) -> Option<Rc<StyleSheetContents<Backend>>> {
+    pub fn ParentStyleSheet(&self) -> Option<Rc<StyleSheetContents>> {
         self.parent_style_sheet
             .borrow()
             .as_ref()
             .and_then(Weak::upgrade)
     }
-    pub fn SetParentStyleSheet(&self, sheet: &Rc<StyleSheetContents<Backend>>) {
+    pub fn SetParentStyleSheet(&self, sheet: &Rc<StyleSheetContents>) {
         *self.parent_style_sheet.borrow_mut() = Some(Rc::downgrade(sheet));
     }
     pub fn ClearParentStyleSheet(&self) {
@@ -109,12 +109,12 @@ impl StyleRuleImport {
     pub fn Href(&self) -> String {
         self.str_href.clone()
     }
-    pub fn GetStyleSheet(&self) -> Option<Rc<StyleSheetContents<Backend>>> {
+    pub fn GetStyleSheet(&self) -> Option<Rc<StyleSheetContents>> {
         self.style_sheet.borrow().clone()
     }
     /// The loader's completion of the fetch this rule requested
     /// (cpp: style_rule_import.cc:84-148 publishes the child contents).
-    pub fn AttachImportedContents(&self, contents: Rc<StyleSheetContents<Backend>>) {
+    pub fn AttachImportedContents(&self, contents: Rc<StyleSheetContents>) {
         *self.style_sheet.borrow_mut() = Some(contents);
     }
     pub fn MediaQueries(&self) -> Rc<QuerySet> {

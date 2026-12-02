@@ -17,16 +17,16 @@ use foundation::AtomicString;
 use std::cmp::Ordering;
 use std::collections::{hash_map::Entry, HashMap};
 use std::rc::Rc;
-use crate::style_rule::{StyleRuleDependencies, StyleRuleFunction};
+use crate::style_rule::StyleRuleFunction;
 
-pub type FunctionRuleMap<D> = HashMap<AtomicString, CascadeLayered<Rc<StyleRuleFunction<D>>>>;
+pub type FunctionRuleMap = HashMap<AtomicString, CascadeLayered<Rc<StyleRuleFunction>>>;
 
 // The source template's only instantiation here is @function
 // (FunctionRuleMap); it reads the rule's name getter directly.
-pub fn AddNameDefiningRules<D: StyleRuleDependencies>(
-    input_rules: &[CascadeLayered<Rc<StyleRuleFunction<D>>>],
+pub fn AddNameDefiningRules(
+    input_rules: &[CascadeLayered<Rc<StyleRuleFunction>>],
     cascade_layer_map: Option<&CascadeLayerMap>,
-    out: &mut FunctionRuleMap<D>,
+    out: &mut FunctionRuleMap,
 ) {
     for rule in input_rules {
         match out.entry(rule.value.Name().clone()) {
