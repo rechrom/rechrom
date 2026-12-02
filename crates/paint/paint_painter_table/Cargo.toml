@@ -1,0 +1,15 @@
+[package]
+name = "paint_painter_table"
+version = "0.0.1"
+edition = "2021"
+
+# The core/paint table painter family (TablePainter and the table section,
+# row and cell painters). Registers its PainterRegistry entries
+# (`registration::Register`); names no other painter family.
+[dependencies]
+image_resource = { path = "../../image_resource" }
+layout = { path = "../../layout/layout" }
+paint_artifact = { path = "../paint_artifact" }
+paint_input_types = { path = "../../layout/paint_input_types" }
+paint_painter_base = { path = "../paint_painter_base" }
+prepaint = { path = "../prepaint" }

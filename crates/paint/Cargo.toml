@@ -15,7 +15,13 @@ paint_input_types = { path = "../layout/paint_input_types" }
 image_resource = { path = "../image_resource" }
 paint_artifact = { path = "paint_artifact" }
 paint_painter_base = { path = "paint_painter_base" }
-paint_painters = { path = "paint_painters" }
+paint_painter_box = { path = "paint_painter_box" }
+paint_painter_forms = { path = "paint_painter_forms" }
+paint_painter_inline = { path = "paint_painter_inline" }
+paint_painter_mathml = { path = "paint_painter_mathml" }
+paint_painter_replaced = { path = "paint_painter_replaced" }
+paint_painter_svg = { path = "paint_painter_svg" }
+paint_painter_table = { path = "paint_painter_table" }
 paint_shape = { path = "paint_shape" }
 paint_walk = { path = "paint_walk" }
 prepaint = { path = "prepaint" }

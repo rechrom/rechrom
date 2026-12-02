@@ -203,21 +203,28 @@ internal.
 **Paint**: `prepaint` (core/paint PrePaint: property trees, coordinates,
 culling, invalidation, retained-state proofs) → `paint_walk`
 (PaintLayerPainter, paint order, phases, culling; dispatch by object type) →
-the painter families (`paint_painters`, one temporary crate until it splits
-into `paint_painter_{box,inline,table,svg,forms,replaced,mathml}`), over
-`paint_painter_base` (core/paint painter infrastructure: PaintInfo,
+the painter family crates (`paint_painter_box`, `_inline`, `_table`,
+`_svg`, `_forms`, `_replaced`, `_mathml`), over `paint_painter_base` (core/paint painter infrastructure: PaintInfo,
 `PaintObject`, the `PaintContext` around the platform `GraphicsContext`,
 ScopedPaintState, ObjectPainter helpers and the `PainterRegistry`) → records
 into `paint_artifact`. `paint` is the facade and lifecycle orchestrator; it
 also completes and publishes the `PaintArtifact` (`paint_commit` module) and
 builds the cc::PaintRecord over it.
-Painters are registered like the Layout algorithms: each painter crate
-exposes `registration::Register(&mut PainterRegistry)` (a plain table of fn
-pointers whose unregistered entries panic with their name);
-`paint::CreatePainterRegistry` calls them once when the `PaintEngine` is
+Painters are registered like the Layout algorithms (`layout_algo_*`): each
+painter family crate exposes only `registration::Register(&mut
+PainterRegistry)` (a plain table of fn pointers whose unregistered entries
+panic with their name), filling only its own entries;
+`paint::CreatePainterRegistry` calls them once, in a fixed order (box,
+inline, table, svg, forms, replaced, mathml), when the `PaintEngine` is
 built and binds the table into every recording's `PaintContext`. The walk,
 and a painter family calling another family, dispatch through it; calls
-inside one Blink painter family stay direct.
+inside one Blink painter family stay direct. A family depends on
+`paint_painter_base`, `paint_artifact`, `prepaint`, `layout` and value
+roots, never on another family (a family's unit tests may name the
+families they paint through as dev-dependencies); only the `paint` facade
+names the families, and `paint_walk` names none. `tools/crate_ladder`
+(`paint_painter_families_register_only`) enforces it. Each family keeps
+the trace span names it records under.
 Shared roots: `paint_artifact` (Blink platform/graphics/paint:
 PaintController, DisplayItem / DisplayItemList and the recorded paint op
 `DisplayItem` / `PaintOpType`, PaintChunker, the `PaintRecording` artifact,

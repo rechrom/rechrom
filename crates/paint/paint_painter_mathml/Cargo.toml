@@ -1,0 +1,13 @@
+[package]
+name = "paint_painter_mathml"
+version = "0.0.1"
+edition = "2021"
+
+# The core/paint MathML painter family (MathMLPainter). Registers its
+# PainterRegistry entries (`registration::Register`); names no other
+# painter family.
+[dependencies]
+layout = { path = "../../layout/layout" }
+paint_artifact = { path = "../paint_artifact" }
+paint_input_types = { path = "../../layout/paint_input_types" }
+paint_painter_base = { path = "../paint_painter_base" }

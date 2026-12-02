@@ -3,7 +3,8 @@
 //! `paint` is the only Paint package other engines depend on (besides the
 //! shared roots `paint_artifact`, `paint_shape` and `paint_skia`). It owns
 //! the lifecycle orchestration of `prepaint` → `paint_walk` → the painters
-//! (`paint_painters` over `paint_painter_base`, reached through the
+//! (the `paint_painter_{box,inline,table,svg,forms,replaced,mathml}` family
+//! crates over `paint_painter_base`, each registering itself into the
 //! `PainterRegistry` built once by [`CreatePainterRegistry`]) → recording
 //! into `paint_artifact`, and completes and publishes the artifact
 //! (`paint_commit`, the former commit package). None of those packages is
@@ -88,11 +89,20 @@ pub mod testing {
 }
 
 /// The painter table every recording dispatches through: each painter
-/// crate's `registration::Register`, called once in a fixed order (as
-/// `layout::CreateLayoutRegistry` registers the Layout algorithms). The
+/// family crate's `registration::Register`, called once in a fixed order
+/// (box, inline, table, svg, forms, replaced, mathml), as
+/// `layout::CreateLayoutRegistry` registers the Layout algorithms. Each
+/// family fills only its own entries, so the order does not change the
+/// result; it is fixed so the table is built the same way every time. The
 /// PaintEngine builds it at construction.
 pub(crate) fn CreatePainterRegistry() -> paint_painter_base::PainterRegistry {
     let mut registry = paint_painter_base::PainterRegistry::default();
-    paint_painters::registration::Register(&mut registry);
+    paint_painter_box::registration::Register(&mut registry);
+    paint_painter_inline::registration::Register(&mut registry);
+    paint_painter_table::registration::Register(&mut registry);
+    paint_painter_svg::registration::Register(&mut registry);
+    paint_painter_forms::registration::Register(&mut registry);
+    paint_painter_replaced::registration::Register(&mut registry);
+    paint_painter_mathml::registration::Register(&mut registry);
     registry
 }
