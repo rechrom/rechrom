@@ -87,8 +87,8 @@ pub mod wavy_geometry;
 
 pub use artifact::{
     DocumentPaintArtifactRecord, DocumentRecordArtifact, NewDocumentPaintArtifactRecord,
-    PaintRecordForArtifact, PaintRecordForItem, ImageDependencyIndex, ImagePaintDependency, PaintMutation,
-    PaintMutationResult, PaintRecording, PaintResourceUpdate,
+    PaintRecordForArtifact, PaintRecordForItem, ImageDependencyIndex, ImagePaintDependency, PaintRecording,
+    ResourceMutation, ResourceMutationResult,
 };
 pub use artifact_access::{
     artifact_access, artifact_writer, ArtifactAccess, ArtifactAccessScope, ArtifactData,

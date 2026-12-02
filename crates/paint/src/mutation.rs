@@ -1,0 +1,44 @@
+//! The one input door of `PaintEngine`: every change from outside Paint
+//! arrives as a `PaintMutation` through `PaintEngine::Apply`, which runs
+//! synchronously, calls only Paint's own setters and returns the
+//! `foundation::LifecycleInvalidation` the change produced.
+
+use std::sync::Arc;
+
+use crate::paint_engine::{ForeignLayer, PaintResources};
+
+/// Every outside input to Paint. Each variant cites the Chromium call it stands for
+/// (revision 6c1d401fcca5e1b0030563a90c2f2bba168e0c15).
+pub enum PaintMutation {
+    /// LayoutObject::ImageChanged (core/layout/layout_object.cc:4662-4674) ->
+    /// LayoutImage::ImageChanged (core/layout/layout_image.cc:139-196). Applied in place
+    /// to the current artifact's resources (same logic as today's
+    /// artifact ApplyResourceMutation(PaintMutation::ImageChanged)).
+    ImageChanged {
+        image_id: image_resource::ImageId,
+        revision: u64,
+        frame: Arc<image_resource::DocumentImageFrame>,
+    },
+    /// Rechrom gap: frame paint resources that Blink keeps on LocalFrameView/Document and
+    /// reads live (device scale, color scheme, base background...). Page owns one Arc and
+    /// passes it when it changes; same logic as today's UpdatePaintResources.
+    ResourcesChanged(Arc<PaintResources>),
+    /// PaintPropertyTreeBuilder::ScheduleDeferred{Transform,Opacity}NodeUpdate
+    /// (core/paint/paint_property_tree_builder.cc:4803-4820) -> LocalFrameView::AddPending{Transform,Opacity}Update
+    /// (core/frame/local_frame_view.cc:5461-5487). Replaces ApplyAnimationMutation(SetTargetedProperties).
+    ScheduleDeferredPropertyUpdates { node_ids: Vec<u64> },
+    /// LocalFrameView::RemoveAllPendingUpdates (local_frame_view.cc:5527). Replaces ApplyAnimationMutation(Commit).
+    CancelDeferredPropertyUpdates,
+    /// VisualViewport setters mark needs_paint_property_update_ (core/frame/visual_viewport.cc:409,436,614,633,654);
+    /// PrePaint pulls it (visual_viewport.cc:145). Replaces SetVisualViewportState.
+    VisualViewportChanged(paint_model::PaintVisualViewportState),
+    /// HTMLMediaElement::SetCcLayer (core/html/media/html_media_element.cc:4791-4797); VideoPainter pulls the layer
+    /// (core/paint/video_painter.cc:84-90). Replaces SetForeignLayer.
+    SetCcLayer {
+        node_id: u64,
+        layer: Option<Arc<dyn ForeignLayer>>,
+    },
+    /// EventHandlerRegistry kWheelEventBlocking change read by PrePaint
+    /// (core/paint/pre_paint_tree_walk.cc:215-252, 270-280). Replaces SetBlockingWheelEventHandlerTargets.
+    BlockingWheelEventHandlersChanged(Arc<[u64]>),
+}

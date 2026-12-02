@@ -14,6 +14,7 @@ pub use paint_model::{geometry_mapper, geometry_mapper_source};
 pub use prepaint::background_geometry;
 pub(crate) use prepaint::client_rects;
 pub mod layout_object_counter;
+pub mod mutation;
 pub mod paint_engine;
 pub mod paint_event;
 pub mod paint_timing;
@@ -36,9 +37,9 @@ pub use paint_engine::PaintRect;
 pub use paint_engine::{artifact_access, ArtifactAccess, ArtifactAccessScope};
 pub use paint_engine::{
     CompositedAnimationPropertyUpdate, ForeignLayer, LocalFrameViewPaintInput, PaintArtifact,
-    PaintLayerQueries, PaintLifecycle, PaintPropertyUpdates, PaintResourceUpdates,
-    PaintEngine,
+    PaintLayerQueries, PaintLifecycle, PaintPropertyUpdates, PaintEngine,
 };
+pub use mutation::PaintMutation;
 pub use paint_event::PaintEvent;
 pub use performance::PaintPerformanceSnapshot;
 

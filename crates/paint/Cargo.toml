@@ -5,7 +5,6 @@ edition = "2021"
 
 [dependencies]
 canvas = { path = "../canvas" }
-animation = { path = "../animation" }
 browser_tracing = { path = "../tracing" }
 foundation = { path = "../foundation" }
 layout = { path = "../layout/layout" }
