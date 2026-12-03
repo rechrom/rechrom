@@ -77,6 +77,8 @@ impl DragAndDropToolType {
 /// narrow lets Document notify the retained source mouse owner synchronously
 /// while its canonical tree is still linked, without assembling drag/focus or
 /// frame services that the removal algorithm never reads.
+// Kept: two impls (the frame Document's DomEventTargets here and the
+// facade's removal relations read under the DOM mutation borrow).
 pub trait MouseRemovalNodeRelations {
     fn ParentNode(&self, node: &EventTargetRef) -> Option<EventTargetRef>;
     fn ParentOrShadowHostElement(&self, node: &EventTargetRef) -> Option<EventTargetRef>;
