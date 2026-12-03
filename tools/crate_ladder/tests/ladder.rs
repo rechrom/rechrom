@@ -2103,3 +2103,249 @@ fn compositor_three_doors() {
         violations.join("\n")
     );
 }
+
+/// Root items of the `interaction` facade other crates may name (AGENTS.md
+/// 1.4 `interaction`): the frame's `Interaction` (its doors `Apply`, `Bind`
+/// and `Query` are methods on it) and the `InteractionEngine` that runs
+/// `Apply` inside the frame's script realm (`Advance`).
+const INTERACTION_DOORS: &[&str] = &["Interaction", "InteractionEngine"];
+
+/// Topic modules of the `interaction` facade the Page names: the
+/// `InteractionMutation` / `InteractionBinding` inputs, the
+/// `InteractionQuery` read view, the `InteractionOutput` values, the host
+/// input events and the embedder services the Page implements.
+const INTERACTION_PAGE_TOPICS: &[&str] = &["mutation", "queries", "output", "input_events", "embedder"];
+
+/// Topic modules of the `interaction` facade the WebAPI bindings name (as
+/// Blink bindings call core/dom/events, core/editing, core/html/forms,
+/// core/clipboard, core/fileapi, core/navigation, core/timing objects).
+const INTERACTION_WEBAPI_TOPICS: &[&str] = &[
+    "events",
+    "script",
+    "clipboard",
+    "fileapi",
+    "abort",
+    "navigation",
+    "forms",
+    "close_watcher",
+    "editor",
+    "pointer",
+    "performance",
+];
+
+/// The facade package.
+const INTERACTION_FACADE: &str = "interaction";
+
+/// The Interaction packages in layers, lowest first. A package names only
+/// packages in lower layers, so peers in one layer never name each other and
+/// none names the facade (last). Derived from the manifests: the host input
+/// values and the chrome / frame client outputs are leaves; hit testing reads
+/// only input; event dispatch (core/dom/events) only input; FocusController
+/// and the main-thread scroll update sit over dispatch and hit testing;
+/// editing (FrameSelection, Editor) calls focus; the default actions
+/// (activation, forms, popups) call editing; the EventHandler managers
+/// (core/input) drive every unit; the facade owns the frame.
+const INTERACTION_LAYERS: &[&[&str]] = &[
+    &["interaction_input", "interaction_output"],
+    &["interaction_hit_testing"],
+    &["interaction_event_dispatch"],
+    &["interaction_focus", "interaction_scrolling"],
+    &["interaction_editing"],
+    &["interaction_default"],
+    &["interaction_event_handling"],
+    &["interaction"],
+];
+
+/// Outside crates that depend on an internal Interaction package: (from,
+/// to, citation). Any dependency section counts. Remove an entry in the
+/// commit that removes its edge; a stale entry fails. Empty: every outside
+/// crate depends on the facade only.
+const INTERACTION_INTERNAL_ALLOWED: &[(&str, &str, &str)] = &[];
+
+/// Names in `crates/interaction` that match the adapter patterns but name a
+/// Blink class or a shared DOM owner, not an adapter layer.
+const INTERACTION_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
+    // platform/fonts/font_family.h FontFamily, FontDescription::SetFamily;
+    // core/page/drag_image.cc DragImage::Create (the drag label's system
+    // font family).
+    "FontFamily",
+    "SetFamily",
+    "DragLabelSystemFontFamily",
+    // core/css/css_property_names.h CSSPropertyID::kFontFamily
+    // (core/editing/commands/style_commands.cc).
+    "kFontFamily",
+    // platform/weborigin/kurl.h KURL::ProtocolIsInHTTPFamily
+    // (core/html/anchor_element_utils.cc).
+    "IsHTTPFamily",
+    // The DOM owner's persistent document (dom::persistent_document), read
+    // by the markup serializer (core/editing/serializers/markup_accumulator.cc).
+    "PersistentDocument",
+];
+
+/// Whether `interaction::<segment>` may be named outside `crates/interaction`.
+fn interaction_item_allowed(segment: &str, _in_test: bool) -> bool {
+    INTERACTION_DOORS.contains(&segment)
+        || INTERACTION_PAGE_TOPICS.contains(&segment)
+        || INTERACTION_WEBAPI_TOPICS.contains(&segment)
+}
+
+/// The Interaction engine's doors (AGENTS.md 1.4 `interaction`):
+///
+/// (a) outside `crates/interaction/**`, Rust source names the `interaction`
+///     facade only through `INTERACTION_DOORS`, `INTERACTION_PAGE_TOPICS`
+///     and `INTERACTION_WEBAPI_TOPICS` (the rules of `paint_three_doors`);
+///     the unit modules (`*_unit`, `core`, `frame`, ...) are crate-private.
+///     No outside manifest (any dependency section) depends on an internal
+///     Interaction package, beyond `INTERACTION_INTERNAL_ALLOWED`;
+/// (b) the family has no adapter layer: no `*Backend`, `*Family`,
+///     `*Adapter`, `*Collaborators`, `Production*` or `Persistent*` names
+///     beyond `INTERACTION_ADAPTER_NAME_ALLOWANCES`, and no `adapter` module;
+/// (c) the Interaction packages follow `INTERACTION_LAYERS` one way, every
+///     package under `crates/interaction` is listed, and none names the
+///     facade.
+#[test]
+fn interaction_three_doors() {
+    let family_root = normalize(&root().join("crates/interaction"));
+    let mut violations = Vec::new();
+
+    let mut family_manifests = Vec::new();
+    manifests_under(&family_root, &mut family_manifests);
+    let family: BTreeMap<PathBuf, String> = family_manifests
+        .iter()
+        .map(|manifest| (normalize(manifest.parent().unwrap()), manifest_path_deps(manifest).0))
+        .collect();
+    assert!(
+        family.values().any(|name| name == INTERACTION_FACADE),
+        "crates/interaction has no `interaction` facade package"
+    );
+    let layer_of = |name: &str| INTERACTION_LAYERS.iter().position(|layer| layer.contains(&name));
+
+    // (c) Every package is layered and names only lower layers.
+    let interaction_engine = engine_packages("interaction");
+    for name in family.values() {
+        if layer_of(name.as_str()).is_none() {
+            violations.push(format!("{name}: not in INTERACTION_LAYERS; add it in its layer"));
+        }
+        if !interaction_engine.contains(&name.as_str()) {
+            violations.push(format!("{name}: not an interaction package in ENGINES"));
+        }
+    }
+    for manifest in &family_manifests {
+        let (name, deps) = manifest_path_deps(manifest);
+        let layer = layer_of(&name);
+        for to in deps.iter().filter_map(|dep| family.get(dep)) {
+            match (layer, layer_of(to.as_str())) {
+                (Some(layer), Some(to_layer)) if to_layer < layer => {}
+                _ => violations.push(format!(
+                    "{name} -> {to}: Interaction packages name only packages in lower INTERACTION_LAYERS"
+                )),
+            }
+        }
+    }
+
+    // (a) Outside manifests: no internal package; outside source: the facade
+    // only through its doors and topics.
+    let mut manifests = Vec::new();
+    for top in ["crates", "apps", "tools"] {
+        manifests_under(&root().join(top), &mut manifests);
+    }
+    let mut used_allowances = BTreeSet::new();
+    let mut found = Vec::new();
+    for manifest in manifests {
+        let dir = normalize(manifest.parent().unwrap());
+        if dir.starts_with(&family_root) {
+            continue;
+        }
+        let (from, deps) = manifest_path_deps(&manifest);
+        let mut names_facade = false;
+        for to in deps.iter().filter_map(|dep| family.get(dep)) {
+            if to == INTERACTION_FACADE {
+                names_facade = true;
+                continue;
+            }
+            match INTERACTION_INTERNAL_ALLOWED.iter().find(|(f, t, _)| *f == from && t == to) {
+                Some(entry) => {
+                    used_allowances.insert((entry.0, entry.1));
+                }
+                None => violations.push(format!(
+                    "{from} -> {to}: outside crates/interaction, depend on the `interaction` facade only"
+                )),
+            }
+        }
+        if !names_facade {
+            continue;
+        }
+        let mut files = Vec::new();
+        crate_rust_files(&dir, &mut files);
+        for file in files {
+            check_facade_names(&file, INTERACTION_FACADE, &interaction_item_allowed, &mut found);
+        }
+    }
+    for (from, to, _) in INTERACTION_INTERNAL_ALLOWED {
+        if !used_allowances.contains(&(*from, *to)) {
+            violations.push(format!("stale INTERACTION_INTERNAL_ALLOWED entry {from} -> {to}: remove it"));
+        }
+    }
+    if !found.is_empty() {
+        violations.push(format!(
+            "outside crates/interaction, name the interaction facade only through its doors \
+             (interaction::{{{}}}), Page topics (interaction::{{{}}}::..) and WebAPI topics \
+             (interaction::{{{}}}::..):",
+            INTERACTION_DOORS.join(", "),
+            INTERACTION_PAGE_TOPICS.join(", "),
+            INTERACTION_WEBAPI_TOPICS.join(", ")
+        ));
+        violations.extend(found);
+    }
+
+    // (b) No adapter names and no adapter module in the family.
+    let mut files = Vec::new();
+    all_rust_files(&family_root, &mut files);
+    for file in files {
+        let relative = file
+            .strip_prefix(&family_root)
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        if relative.split('/').any(|part| part == "adapter" || part == "adapter.rs") {
+            violations.push(format!("{}: no `adapter` module in crates/interaction", file.display()));
+        }
+        let text = std::fs::read_to_string(&file).expect("read Rust source");
+        for (number, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            let tokens: Vec<&str> =
+                code.split(|c: char| !is_ident_char(c)).filter(|token| !token.is_empty()).collect();
+            for (index, token) in tokens.iter().enumerate() {
+                if *token == "mod" && tokens.get(index + 1) == Some(&"adapter") {
+                    violations.push(format!(
+                        "{}:{}: no `adapter` module in crates/interaction",
+                        file.display(),
+                        number + 1
+                    ));
+                }
+                let upper_after = |prefix: &str| {
+                    token.strip_prefix(prefix).and_then(|rest| rest.chars().next()).is_some_and(char::is_uppercase)
+                };
+                let adapter = token.ends_with("Backend")
+                    || token.ends_with("Family")
+                    || token.ends_with("Adapter")
+                    || token.ends_with("Collaborators")
+                    || upper_after("Production")
+                    || upper_after("Persistent");
+                if adapter && !INTERACTION_ADAPTER_NAME_ALLOWANCES.contains(token) {
+                    violations.push(format!(
+                        "{}:{}: `{token}`: no backend / family / adapter / collaborator / Persistent / Production \
+                         names in crates/interaction; name the Blink class",
+                        file.display(),
+                        number + 1
+                    ));
+                }
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Interaction three doors (AGENTS.md 1.4 interaction):\n{}",
+        violations.join("\n")
+    );
+}
