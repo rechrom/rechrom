@@ -80,6 +80,8 @@ pub static EMPTY_HOST_UI_RESOURCES: EmptyHostUIResourceRead = EmptyHostUIResourc
 
 /// Independent immutable platform/feature capability. It contains no cc owner,
 /// tree, layer or manager; all decisions remain in the source host helpers.
+// Kept: engine service injected by the compositor facade (reads the
+// engine's scheduler and frame-sink state).
 pub trait HostPictureReadEnvironment:
     crate::cc::trees::layer_tree_host_impl::services::HostColorContextServices
 {
@@ -91,6 +93,8 @@ pub trait HostPictureReadEnvironment:
 
 /// IDs and tracing are independent process capabilities. This interface cannot
 /// find a compositor owner, allocate a tile, release a resource, or schedule.
+// Kept: engine service injected by the compositor facade (tiling ids and
+// tile traces over the embedder's event sink).
 pub trait HostPictureTileServices {
     fn AllocateTilingId(&mut self) -> compositor_tile::tile_types::PictureLayerTilingId;
     fn TraceTileDeleted(
@@ -111,6 +115,8 @@ pub trait HostPictureTileServices {
 
 /// Independent external side effects consumed by native scrollbar registration.
 /// The capability owns no cc tree, layer, controller or mutator state.
+// Kept: engine service injected by the compositor facade (posts
+// autoscroll tasks onto the engine task queue).
 pub trait HostPictureRegistrationServices {
     fn PostDelayedAutoscrollTask(
         &mut self,
@@ -166,6 +172,8 @@ pub struct HostPictureRegistrationOwnerFields<'a> {
 
 /// External checker/invalidator calls only, with actual native identities. All
 /// scheduling and invalidation decisions remain in translated source methods.
+// Kept: engine service injected by the compositor facade (routes
+// invalidation and decode hints to the engine's scheduler and checker).
 pub trait HostPictureMutationServices {
     fn RequestImplSideInvalidation(
         &mut self,
@@ -191,6 +199,8 @@ pub trait HostPictureRedrawServices {
     fn SaveActiveEventMetrics(&mut self, events: &mut crate::runtime::host_owners::EventsMetricsManager);
     fn DelegateSetNeedsRedrawOnImplThread(&mut self, delegate: HostImplDelegateId);
 }
+// Kept: engine service injected by the compositor facade (tile release
+// over the engine's resource and display transport).
 pub trait HostPictureReleaseServices: HostPictureRedrawServices
 {
     fn TraceTileStateNotification(&mut self);

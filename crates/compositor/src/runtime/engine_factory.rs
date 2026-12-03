@@ -217,7 +217,7 @@ pub(crate) fn CreateImpl(
         injected.compositor.clone(),
         options.events.clone(),
         stats,
-        Box::new(CpuNoGpuCapabilities { sink: sink_id }),
+        CpuNoGpuCapabilities { sink: sink_id },
         HostImplTaskRunnerProviderId(owner),
     );
     let tile_execution_for_g = tile_execution.clone();

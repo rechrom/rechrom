@@ -38,6 +38,8 @@ use crate::cc::{
 use std::collections::BTreeMap;
 
 /// Constructors and direct platform operations at the host source callsites.
+// Kept: engine service injected by the compositor facade (its CoreServices
+// owns the engine task queue, host lifecycle and the injected raster resources).
 pub trait CpuHostCoreServices {
     fn CreateChildLocalSurfaceIdAllocator(&mut self) -> crate::runtime::host_owners::ChildLocalSurfaceIdAllocator;
 

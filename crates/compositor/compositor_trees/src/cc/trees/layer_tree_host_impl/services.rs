@@ -87,6 +87,8 @@ service_identity!(
     HostImplContextProviderId
 );
 
+// Kept: engine service injected by the compositor facade (its monitor
+// registers in the engine's latency-monitor registry).
 pub trait HostLatencyInfoSwapPromiseMonitor:
     compositor_input::metrics::LatencyInfoSwapPromiseMonitor
 {
@@ -1148,6 +1150,8 @@ pub mod host_impl_chunk_b {
         fn RectOutset(&self, rect: &mut Rect, amount: i32);
         fn RectInsetsString(&self, outer: Rect, inner: Rect) -> String;
     }
+    // Kept: engine service injected by the compositor facade (the RAII
+    // base::debug crash-key scope the embedding records).
     pub trait HostCrashKey {}
     // Exact base crash-key kind/size preserves source annotation truncation/types.
     pub enum HostCrashKeyValue {
