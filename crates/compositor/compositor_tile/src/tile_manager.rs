@@ -313,7 +313,7 @@ impl<C: TileManagerRuntime> TileAssignmentContext
         let mut color = compositor_values::color4f::Color4f::default();
         const kMaxOpsToAnalyze: i32 = 5;
         let raster_source = prioritized_tile
-            .raster_source::<crate::picture_layer_tiling::PictureLayerTiling>(self.context)
+            .raster_source(self.context)
             .as_ref()
             .expect("source raster_source");
         let rect = self.context.TileById(tile).enclosing_layer_rect();
@@ -1439,7 +1439,7 @@ impl TileManager {
         while !raster_priority_queue.IsEmpty() {
             let prioritized_tile = raster_priority_queue.Top();
             if !prioritized_tile
-                .tile::<crate::picture_layer_tiling::PictureLayerTiling>(context)
+                .tile(context)
                 .expect("source non-null queue tile")
                 .draw_info()
                 .IsReadyToDraw()
@@ -1455,7 +1455,7 @@ impl TileManager {
             while !all_queue.IsEmpty() {
                 let tile = all_queue
                     .Top()
-                    .tile::<crate::picture_layer_tiling::PictureLayerTiling>(context)
+                    .tile(context)
                     .expect("source non-null queue tile");
                 debug_assert!(!tile.required_for_activation() || tile.draw_info().IsReadyToDraw());
                 all_queue.Pop(context);
@@ -1930,7 +1930,7 @@ fn GetContentColorUsageForPrioritizedTile(
     context: &impl TileManagerRuntime,
 ) -> crate::tile_types::ContentColorUsage {
     prioritized_tile
-        .raster_source::<crate::picture_layer_tiling::PictureLayerTiling>(context)
+        .raster_source(context)
         .as_ref()
         .expect("source raster_source")
         .content_color_usage()
@@ -1977,7 +1977,7 @@ impl TileManager {
         context: &mut impl TileManagerRuntime,
     ) {
         let tile = prioritized_tile
-            .tile::<crate::picture_layer_tiling::PictureLayerTiling>(context)
+            .tile(context)
             .expect("source non-null tile");
         let mut enclosing_rect = *tile.enclosing_layer_rect();
         if let Some(invalidated_rect) = invalidated_rect {
@@ -1987,7 +1987,7 @@ impl TileManager {
             );
         }
         let source_tiling = prioritized_tile
-            .source_tiling::<crate::picture_layer_tiling::PictureLayerTiling>(context)
+            .source_tiling(context)
             .expect("source non-null tiling")
             .identity();
         let tile_id = tile.identity();
@@ -2023,10 +2023,10 @@ impl TileManager {
         context: &mut impl TileManagerRuntime,
     ) {
         let tile = prioritized_tile
-            .tile::<crate::picture_layer_tiling::PictureLayerTiling>(context)
+            .tile(context)
             .expect("source non-null tile");
         let source_tiling = prioritized_tile
-            .source_tiling::<crate::picture_layer_tiling::PictureLayerTiling>(context)
+            .source_tiling(context)
             .expect("source non-null tiling")
             .identity();
         let enclosing_rect = *tile.enclosing_layer_rect();
@@ -2281,13 +2281,13 @@ impl TileManager {
             ]
         });
         let source_tiling = prioritized_tile
-            .source_tiling::<crate::picture_layer_tiling::PictureLayerTiling>(context)
+            .source_tiling(context)
             .expect("source non-null source_tiling")
             .identity();
         let msaa_sample_count = context.GetMSAASampleCountForRaster(
             self.client_,
             prioritized_tile
-                .raster_source::<crate::picture_layer_tiling::PictureLayerTiling>(context)
+                .raster_source(context)
                 .as_ref()
                 .expect("source raster_source")
                 .GetDisplayItemList()
@@ -3029,7 +3029,7 @@ impl TileManager {
                              value: &mut _,
                              context: &_| {
             let tile = prioritized_tile
-                .tile::<crate::picture_layer_tiling::PictureLayerTiling>(context)
+                .tile(context)
                 .expect("source non-null tile");
             let priority = *prioritized_tile.priority();
             TileActivationValue(value, tile, priority);
@@ -3113,7 +3113,7 @@ impl TileManager {
         while !eviction_priority_queue.IsEmpty() {
             let prioritized_tile = eviction_priority_queue.Top(context);
             let tile = prioritized_tile
-                .tile::<crate::picture_layer_tiling::PictureLayerTiling>(context)
+                .tile(context)
                 .expect("source non-null tile");
             let name = format!("{}/tile_{}", manager_path, tile.id() as u32);
             let tile_dump = dump.CreateAllocatorDump(&name);

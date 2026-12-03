@@ -169,16 +169,16 @@ impl EvictionTilePriorityQueue {
         let pending_priority = pending_tile.priority();
         if active_priority.priority_bin == pending_priority.priority_bin
             && active_tile
-                .tile::<PictureLayerTiling>(context)
+                .tile(context)
                 .expect("source nonnull active tile")
                 .required_for_activation()
                 != pending_tile
-                    .tile::<PictureLayerTiling>(context)
+                    .tile(context)
                     .expect("source nonnull pending tile")
                     .required_for_activation()
         {
             return if active_tile
-                .tile::<PictureLayerTiling>(context)
+                .tile(context)
                 .expect("source nonnull active tile")
                 .required_for_activation()
             {

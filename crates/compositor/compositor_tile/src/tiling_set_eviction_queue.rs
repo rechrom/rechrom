@@ -829,7 +829,7 @@ impl PendingVisibleTilingIterator {
         context: &dyn EvictionQueueContext,
     ) -> bool {
         let activation_flag_matches = tile
-            .tile::<PictureLayerTiling>(context)
+            .tile(context)
             .expect("source nonnull tile")
             .required_for_activation()
             == self
@@ -956,7 +956,7 @@ impl VisibleTilingIterator {
         context: &dyn EvictionQueueContext,
     ) -> bool {
         let activation_flag_matches = tile
-            .tile::<PictureLayerTiling>(context)
+            .tile(context)
             .expect("source nonnull tile")
             .required_for_activation()
             == self
