@@ -43,7 +43,7 @@ impl TileExecution {
         origin: Arc<dyn CompositorExecutor>,
         raster: Arc<dyn CompositorExecutor>,
         commands: EngineTaskQueue,
-        events: Arc<dyn EventSink>,
+        events: Arc<EventSink>,
         raster_worker_limit: usize,
     ) -> Self {
         let diagnostics = Arc::new(TileDiagnostics {
@@ -163,10 +163,10 @@ impl TileManagerInitialization for TileExecution {
 
 pub struct TileDiagnostics {
     pub origin: Arc<dyn CompositorExecutor>,
-    pub events: Arc<dyn EventSink>,
+    pub events: Arc<EventSink>,
 }
 pub struct RasterTraceScope {
-    events: Arc<dyn EventSink>,
+    events: Arc<EventSink>,
     event: &'static str,
     trace: browser_tracing::Span,
 }

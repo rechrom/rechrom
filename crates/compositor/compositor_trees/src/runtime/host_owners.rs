@@ -85,16 +85,9 @@ impl HostUIResourceProvider for ClientResourceProvider
         self.0.RemoveImportedResource(id, client)
     }
 }
-/// The external metrics FrameSorter remains a real instance. Canonical host
-/// calls Reset in its source position rather than maintaining duplicate state.
-// Kept: engine service injected by the compositor facade (cc/metrics, reporting
-// through the embedder's event sink).
-pub trait FrameSorterBackend {
-    fn Reset(&mut self, reset_first_contentful_paint: bool);
-    fn FirstContentfulPaintReceived(&self) -> bool;
-    fn OnFirstContentfulPaintReceived(&mut self);
-}
-pub struct FrameSorter(pub Box<dyn FrameSorterBackend>);
+/// The metrics FrameSorter remains a real instance. Canonical host calls
+/// Reset in its source position rather than maintaining duplicate state.
+pub struct FrameSorter(pub Box<super::metrics::CpuFrameSorter>);
 impl FrameSorter {
     pub fn FirstContentfulPaintReceived(&self) -> bool {
         self.0.FirstContentfulPaintReceived()
@@ -244,18 +237,7 @@ impl ChildLocalSurfaceIdAllocator {
         self.current.embed_token = token;
     }
 }
-// Kept: engine service injected by the compositor facade (cc/metrics, reporting
-// through the embedder's event sink).
-pub trait AverageLagTrackingManagerBackend {
-    fn Clear(&mut self);
-    fn DidPresentCompositorFrame(
-        &mut self,
-        token: u32,
-        details: &super::metadata::FrameTimingDetails,
-    );
-    fn CollectScrollEventsFromFrame(&mut self, token: u32, events: &super::input::EventMetricsSet);
-}
-pub struct AverageLagTrackingManager(pub Box<dyn AverageLagTrackingManagerBackend>);
+pub struct AverageLagTrackingManager(pub Box<super::metrics::CpuAverageLagTrackingManager>);
 impl AverageLagTrackingManager {
     pub fn CollectScrollEventsFromFrame(
         &mut self,
@@ -265,20 +247,7 @@ impl AverageLagTrackingManager {
         self.0.CollectScrollEventsFromFrame(token, events)
     }
 }
-// Kept: engine service injected by the compositor facade (cc/metrics, reporting
-// through the embedder's event sink).
-pub trait EventsMetricsManagerBackend {
-    fn TakeSavedEventsMetrics(&mut self) -> Vec<super::input::EventMetrics>;
-    fn SaveActiveEventMetrics(&mut self);
-    fn SetDidScroll(&mut self, scrolled: bool);
-    fn DropSavedEventMetricsForNoFrameUpdate(&mut self);
-    fn DidApplyScroll(&mut self, id: compositor_input::input_types::ElementId);
-    fn GetScopedMonitor(
-        &mut self,
-        callback: super::input::EventMetricsDoneCallback,
-    ) -> Box<dyn super::input::EventMetricsScopedMonitor>;
-}
-pub struct EventsMetricsManager(pub Box<dyn EventsMetricsManagerBackend>);
+pub struct EventsMetricsManager(pub Box<super::metrics::CpuEventsMetricsManager>);
 
 /// Native SkColorType enum value returned by the external format conversion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -36,6 +36,8 @@ pub enum ImageDecodeResult {
 }
 
 /// Platform/cache half of Chromium's ImageDecodeCache boundary.
+// Kept: engine service injected by the compositor facade (cc::ImageDecodeCache
+// over the injected raster decode service).
 pub trait ImageDecodeCacheBackend: Send + Sync {
     fn GetTaskForImageAndRef(
         &self,
@@ -592,6 +594,9 @@ impl Drop for CpuDecodedImageTracker {
     }
 }
 
+// Kept: engine service injected by the compositor facade
+// (cc::CheckerImageTrackerClient; the facade posts the invalidation onto its
+// engine task queue).
 pub trait CheckerImageClient: Send + Sync {
     fn NeedsInvalidationForCheckerImagedTiles(&self);
 }

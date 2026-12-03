@@ -177,7 +177,7 @@ pub(crate) struct HostFrameSinkServices {
     operations: FrameSinkOperationsHandle,
     callbacks: HostFrameSinkCallbacks,
     lifecycle: Arc<HostLifecycle>,
-    events: Arc<dyn EventSink>,
+    events: Arc<EventSink>,
     resources: super::client_resources::RasterClientResources,
     tile_execution: Arc<Mutex<TileExecution>>,
     commands: EngineTaskQueue,
@@ -190,7 +190,7 @@ impl HostFrameSinkServices {
     pub(crate) fn new(
         endpoint: Arc<Mutex<FrameSinkEndpoint>>,
         lifecycle: Arc<HostLifecycle>,
-        events: Arc<dyn EventSink>,
+        events: Arc<EventSink>,
         resources: super::client_resources::RasterClientResources,
         tile_execution: Arc<Mutex<TileExecution>>,
         task_runners: Arc<TaskRunnerServices>,

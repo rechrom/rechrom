@@ -66,7 +66,7 @@ pub(crate) struct FactoryOptions {
     pub metrics: MetricsConfig,
     pub diagnostics: DiagnosticConfig,
     pub input: InputConfig,
-    pub events: Arc<dyn EventSink>,
+    pub events: Arc<EventSink>,
     pub frame_trace_categories: std::collections::BTreeSet<String>,
     pub tree_environment: TreeEnvironmentConfig,
 }
@@ -81,7 +81,7 @@ pub(crate) struct FactoryCapabilities {
     pub ui_raster: Arc<dyn UiRasterServices>,
     pub diagnostics: DiagnosticConfig,
     pub frame_trace_categories: std::collections::BTreeSet<String>,
-    pub events: Arc<dyn EventSink>,
+    pub events: Arc<EventSink>,
     pub lifecycle: Arc<HostLifecycle>,
     pub frame_sink: Arc<Mutex<FrameSinkEndpoint>>,
     pub tile_execution: Arc<Mutex<TileExecution>>,
@@ -470,7 +470,7 @@ impl FactoryOptions {
                 scroll_event_dispatch_mode: "DispatchScrollEventsUntilDeadline".into(),
                 late_scroll_deadline_ratio: 0.333,
             },
-            events: Arc::new(super::services::NoopEventSink),
+            events: Arc::new(super::services::EventSink),
             frame_trace_categories: Default::default(),
             tree_environment: TreeEnvironmentConfig {
                 selection_edge_visibility_uses_full_edge: true,

@@ -225,7 +225,7 @@ pub(crate) fn boxed_trace_value() -> TraceValue {
 }
 
 struct LayerDeletionTrace {
-    events: Arc<dyn EventSink>,
+    events: Arc<EventSink>,
 }
 impl LayerImplDeletionTrace for LayerDeletionTrace {
     fn LayerDeleted(&self, layer_id: i32, stable_id: i32) {
@@ -243,12 +243,12 @@ static NEXT_TILING_SET_ID: AtomicU64 = AtomicU64::new(1);
 /// The object owns no tiling or TileManager and therefore cannot become a
 /// second layer/tile graph. Source callers keep the actual resident owner.
 pub(crate) struct CpuHostPictureTileServices {
-    events: Arc<dyn EventSink>,
+    events: Arc<EventSink>,
     next_tiling_id: AtomicU64,
 }
 
 impl CpuHostPictureTileServices {
-    pub(crate) fn new(events: Arc<dyn EventSink>) -> Self {
+    pub(crate) fn new(events: Arc<EventSink>) -> Self {
         Self {
             events,
             // Source AtomicSequenceNumber values are incremented before use.
@@ -331,14 +331,14 @@ impl HostPictureMutationServices for CpuHostPictureMutationServices {
 
 pub(crate) struct CpuPictureLayerServices {
     features: Arc<HostPictureFeatures>,
-    events: Arc<dyn EventSink>,
+    events: Arc<EventSink>,
     resources: RasterClientResources,
 }
 
 impl CpuPictureLayerServices {
     pub(crate) fn new(
         features: Arc<HostPictureFeatures>,
-        events: Arc<dyn EventSink>,
+        events: Arc<EventSink>,
         resources: RasterClientResources,
     ) -> Self {
         Self {
