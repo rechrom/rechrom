@@ -519,28 +519,9 @@ impl LayerObject for Layer {
     }
 }
 
-/// The LayerImpl a main Layer pushes into: every setter the Layer
-/// PushPropertiesTo overrides call (cc/layers/layer.cc:1510-1594,
-/// picture_layer.cc:43-74, painted_scrollbar_layer.cc:62-121, solid_color_scrollbar_layer.cc:94-103,
-/// surface_layer.cc:184-215, scrollbar_layer_base.cc:82-96 PushDirtyPropertiesTo). Chromium's
-/// overrides static_cast the `LayerImpl*` to their impl class; the impl
-/// layer implements every facet.
-// Kept: the union of the push-target facets the compositor's LayerImpl
-// implements (one blanket impl); each facet is a separate cc class.
-pub trait MainLayerPushTarget:
-    super::picture_layer::PictureLayerImplTarget
-    + super::painted_scrollbar_layer::PaintedScrollbarLayerImplTarget
-    + super::solid_color_scrollbar_layer::SolidColorScrollbarLayerImplTarget
-    + super::surface_layer::SurfaceLayerImplTarget
-{
-}
-impl<T> MainLayerPushTarget for T where
-    T: super::picture_layer::PictureLayerImplTarget
-        + super::painted_scrollbar_layer::PaintedScrollbarLayerImplTarget
-        + super::solid_color_scrollbar_layer::SolidColorScrollbarLayerImplTarget
-        + super::surface_layer::SurfaceLayerImplTarget
-{
-}
+// The LayerImpl a main Layer pushes into (the union of the push-target
+// facets) is commit vocabulary; the compositor's LayerImpl implements it.
+pub use crate::push_properties::MainLayerPushTarget;
 /// The most-derived class of a resident main Layer (LayerObject::DerivedLayer).
 pub enum DerivedLayerRef<'a> {
     Layer(&'a Layer),

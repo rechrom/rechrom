@@ -176,9 +176,10 @@ const ENGINES: &[Engine] = &[
         name: "Layerize",
         pipeline: true,
         facades: &["layerize"],
-        // Lowest first (LAYERIZE_ORDER): the boundary-6 commit vocabulary with
-        // the main cc layer tree, then Blink platform/graphics/compositing.
-        internals: &["layerize_commit", "layerize_compositing"],
+        // Lowest first (LAYERIZE_ORDER): the boundary-6 commit vocabulary,
+        // the main cc layer tree and LayerTreeHost, then Blink
+        // platform/graphics/compositing.
+        internals: &["layerize_commit", "layerize_layer_tree", "layerize_compositing"],
         // PaintArtifactCompositor publishes canvas child records
         // (platform/graphics/compositing/paint_artifact_compositor.cc).
         uses: &["paint", "canvas"],
@@ -1565,10 +1566,8 @@ const LAYERIZE_TOPICS: &[&str] = &["mutation", "queries", "host", "commit"];
 const LAYERIZE_COMPOSITOR_TOPICS: &[&str] = &["commit"];
 
 // ---------------------------------------------------------------------------
-// Layerize package names. ADJUST AT THE L3 MERGE to the crates the layerize
-// split actually created (directories under crates/layerize with their own
-// Cargo.toml). Names listed here but absent on disk are the planned split and
-// are tolerated; a package on disk that is not listed fails.
+// Layerize package names (directories under crates/layerize with their own
+// Cargo.toml). A package on disk that is not listed fails.
 // ---------------------------------------------------------------------------
 
 /// The Layerize packages, lowest first: the boundary-6 commit vocabulary

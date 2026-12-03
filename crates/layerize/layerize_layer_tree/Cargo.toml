@@ -1,0 +1,36 @@
+[package]
+name = "layerize_layer_tree"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# The main-thread cc layer tree: cc/layers (Layer and its subclasses,
+# RecordingSource, LayerListIterator), the main LayerTreeHost and its cc
+# main layer services and paint platform. It names the commit vocabulary
+# (`layerize_commit`) and cc shared roots below it, never Blink
+# (`paint`, `layerize_compositing`), the facade or the compositor. The
+# compositor reaches these layers only through the boundary-6 main-layer
+# tree interface in `layerize_commit::main_layer_tree`
+# (guard: ../tests/layerize_boundary.rs).
+[dependencies]
+layerize_commit = { path = "../layerize_commit" }
+compositor_tree = { path = "../../compositor/compositor_tree" }
+compositor_values = { path = "../../compositor/compositor_values" }
+compositor_animation = { path = "../../compositor/compositor_animation" }
+viz_common = { path = "../../viz/viz_common" }
+# cc/raster RasterSource (created by RecordingSource::CreateRasterSource).
+cc_raster = { path = "../../compositor/cc_raster" }
+scroll_animation = { path = "../../compositor/scroll_animation" }
+skia = { path = "../../skia" }
+# Blink platform/graphics/paint values: the ScrollbarDisplayItem values and
+# cc paint value types the paint platform replays.
+paint_artifact = { path = "../../paint/paint_artifact" }
+foundation = { path = "../../foundation" }
+browser_tracing = { path = "../../tracing" }
+serde_json = "1"
+# Paint metric sampler seed of the Skia paint platform (runtime/paint/services.rs).
+getrandom = "0.4"
+
+[dev-dependencies]
+# Untranslated style symbols the test binary links (as style_parser tests).
+layout_base = { path = "../../layout/layout_base" }

@@ -14,6 +14,7 @@ use crate::{
     },
      {
         commit_state::{CommitState, ThreadUnsafeCommitState},
+        main_layer_tree::CommitLayerList,
         compositor_commit_data::{CompositorCommitData, ScrollUpdateInfo},
         damage_reason::DamageReason,
         geometry::Rect,
@@ -41,6 +42,34 @@ use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
 };
+/// The main cc::Layer members of ThreadUnsafeCommitState
+/// (cc/trees/commit_state.h:211-213): the root layer and the id -> Layer map
+/// LayerTreeHost::RegisterLayer / UnregisterLayer maintain.
+#[derive(Clone, Default)]
+pub struct MainCommitLayers {
+    pub root_layer: Option<LayerRef>,
+    pub layer_id_map: HashMap<i32, LayerBorrow>,
+}
+impl MainCommitLayers {
+    // Source: cc/trees/commit_state.h:205-208.
+    pub fn LayerById(&self, id: i32) -> Option<LayerBorrow> {
+        self.layer_id_map.get(&id).cloned()
+    }
+}
+impl CommitLayerList for MainCommitLayers {
+    // Source: cc/trees/layer_tree_impl.cc:837 (`unsafe_state.root_layer`).
+    fn HasRootLayer(&self) -> bool {
+        self.root_layer.is_some()
+    }
+    // Source: cc/trees/commit_state.h:204.
+    fn num_layers(&self) -> usize {
+        self.layer_id_map.len()
+    }
+}
+/// The main LayerTreeHost's ThreadUnsafeCommitState
+/// (cc/trees/layer_tree_host.h `thread_unsafe_commit_state_`).
+pub type MainThreadUnsafeCommitState = ThreadUnsafeCommitState<MainCommitLayers>;
+
 /// Source: cc/trees/layer_tree_host.h:146-1198. The main-thread cc::LayerTreeHost of
 /// the layer-list (PaintArtifactCompositor) mode.
 pub struct LayerTreeHost {
@@ -51,7 +80,7 @@ pub struct LayerTreeHost {
     // Source: cc/trees/layer_tree_host.h:1093-1095,1132,1146-1150.
     property_trees: MainPropertyTrees,
     pending: CommitState,
-    unsafe_state: ThreadUnsafeCommitState,
+    unsafe_state: MainThreadUnsafeCommitState,
     element_layers: HashMap<ElementId, LayerBorrow>,
     recording_scale_factor: f32,
     in_paint_layer_contents: bool,
@@ -90,7 +119,7 @@ impl LayerTreeHost {
             view_transition_needs_new_lsid: BTreeMap::new(),
             property_trees: MainPropertyTrees::new(owner),
             pending,
-            unsafe_state: ThreadUnsafeCommitState::new(mutator),
+            unsafe_state: ThreadUnsafeCommitState::new(mutator, MainCommitLayers::default()),
             element_layers: HashMap::new(),
             recording_scale_factor: 1.,
             in_paint_layer_contents: false,
@@ -197,7 +226,7 @@ impl LayerTreeHost {
         &mut self,
         data: &mut CompositorCommitData,
     ) -> CompositorScrollState {
-        if self.unsafe_state.root_layer.is_some() {
+        if self.unsafe_state.layers.root_layer.is_some() {
             // Source: cc/trees/layer_tree_host.cc:1129-1201. The translated
             // commit value already carries the inner viewport element id, so
             // the layer-list host can apply it through the same delegate path
@@ -272,11 +301,11 @@ impl LayerTreeHost {
     pub fn pending_commit_state_mut(&mut self) -> &mut CommitState {
         &mut self.pending
     }
-    pub fn thread_unsafe_commit_state(&self) -> &ThreadUnsafeCommitState {
+    pub fn thread_unsafe_commit_state(&self) -> &MainThreadUnsafeCommitState {
         &self.unsafe_state
     }
     pub fn root_layer(&self) -> Option<&LayerRef> {
-        self.unsafe_state.root_layer.as_ref()
+        self.unsafe_state.layers.root_layer.as_ref()
     }
     fn with_layer_context<T>(
         &mut self,
@@ -294,7 +323,7 @@ impl LayerTreeHost {
     pub fn WithCommitContext<T>(
         &mut self,
         services: &MainLayerServices,
-        f: impl FnOnce(&ThreadUnsafeCommitState, &mut LayerContext<'_>, MainLayerHostId) -> T,
+        f: impl FnOnce(&MainThreadUnsafeCommitState, &mut LayerContext<'_>, MainLayerHostId) -> T,
     ) -> T {
         let Self {
             property_trees,
@@ -333,15 +362,15 @@ impl LayerTreeHost {
         root: Option<LayerRef>,
         services: &MainLayerServices,
     ) {
-        if self.unsafe_state.root_layer == root {
+        if self.unsafe_state.layers.root_layer == root {
             return;
         }
-        if let Some(old) = self.unsafe_state.root_layer.as_ref().map(LayerRef::borrow) {
+        if let Some(old) = self.unsafe_state.layers.root_layer.as_ref().map(LayerRef::borrow) {
             self.WaitForProtectedSequenceCompletion();
             self.with_layer_context(services, |c| old.SetLayerTreeHost(None, c));
         }
-        self.unsafe_state.root_layer = root;
-        if let Some(root) = self.unsafe_state.root_layer.as_ref().map(LayerRef::borrow) {
+        self.unsafe_state.layers.root_layer = root;
+        if let Some(root) = self.unsafe_state.layers.root_layer.as_ref().map(LayerRef::borrow) {
             let id = self.id;
             self.with_layer_context(services, |c| {
                 root.WithSourceRef(c, |object, c| {
@@ -411,7 +440,7 @@ impl LayerTreeHost {
     ) {
         let mut trace =
             browser_tracing::span("layerize", "Layerize.LayerTreeHost.CollectLayerUpdateRects");
-        let Some(root) = self.unsafe_state.root_layer.as_ref().map(LayerRef::borrow) else {
+        let Some(root) = self.unsafe_state.layers.root_layer.as_ref().map(LayerRef::borrow) else {
             self.pending.layer_update_rects.clear();
             return;
         };
@@ -589,7 +618,7 @@ impl LayerTreeHost {
         services: &MainLayerServices,
         features: &dyn PropertyTreeFeatures,
     ) -> bool {
-        if self.unsafe_state.root_layer.is_none() {
+        if self.unsafe_state.layers.root_layer.is_none() {
             self.property_trees.clear();
             self.pending.viewport_property_ids = ViewportPropertyIds::default();
             return false;
@@ -614,6 +643,7 @@ impl LayerTreeHost {
         );
         let root = self
             .unsafe_state
+            .layers
             .root_layer
             .as_ref()
             .expect("source root Layer")
@@ -764,7 +794,7 @@ impl MainLayerHostRead for LayerTreeHost {
     }
     fn LayerById(&self, id: i32) -> Option<LayerBorrow> {
         debug_assert!(self.IsMainThread());
-        self.unsafe_state.LayerById(id)
+        self.unsafe_state.layers.LayerById(id)
     }
     fn IsUsingLayerLists(&self) -> bool {
         self.settings.use_layer_lists
@@ -889,21 +919,22 @@ impl LayerTreeHost {
     // most-derived raw pointer equivalence, not a reconstructed base owner.
     pub fn RegisterLayer(&mut self, layer: &Layer, allocation: LayerBorrow) {
         debug_assert!(self.IsMainThread());
-        debug_assert!(!self.unsafe_state.layer_id_map.contains_key(&layer.id()));
+        debug_assert!(!self.unsafe_state.layers.layer_id_map.contains_key(&layer.id()));
         debug_assert!(!self.in_paint_layer_contents);
         assert!(allocation.MatchesBase(layer));
         self.unsafe_state
+            .layers
             .layer_id_map
             .insert(layer.id(), allocation);
     }
     pub fn UnregisterLayer(&mut self, layer: &Layer) {
         debug_assert!(self.IsMainThread());
-        debug_assert!(self.unsafe_state.layer_id_map.contains_key(&layer.id()));
+        debug_assert!(self.unsafe_state.layers.layer_id_map.contains_key(&layer.id()));
         debug_assert!(!self.in_paint_layer_contents);
         self.pending
             .layer_ids_that_should_push_properties
             .remove(&layer.id());
-        self.unsafe_state.layer_id_map.remove(&layer.id());
+        self.unsafe_state.layers.layer_id_map.remove(&layer.id());
     }
     // Source: cc/trees/layer_tree_host.cc:1936-1965.
     pub fn RegisterElement(&mut self, id: ElementId, layer: &Layer) {
@@ -916,6 +947,7 @@ impl LayerTreeHost {
         }
         let allocation = self
             .unsafe_state
+            .layers
             .layer_id_map
             .get(&layer.id())
             .expect("source registered Layer allocation");
@@ -960,7 +992,7 @@ impl LayerTreeHost {
 struct LayerTreeHostCommitView<'a> {
     property_trees: &'a MainPropertyTrees,
     pending: &'a CommitState,
-    unsafe_state: &'a ThreadUnsafeCommitState,
+    unsafe_state: &'a MainThreadUnsafeCommitState,
     element_layers: &'a HashMap<ElementId, LayerBorrow>,
     recording_scale_factor: f32,
     in_paint_layer_contents: bool,
@@ -1026,7 +1058,7 @@ impl MainLayerHostRead for LayerTreeHostCommitView<'_> {
     }
     fn LayerById(&self, id: i32) -> Option<LayerBorrow> {
         debug_assert!(self.IsMainThread());
-        self.unsafe_state.LayerById(id)
+        self.unsafe_state.layers.LayerById(id)
     }
     fn IsUsingLayerLists(&self) -> bool {
         self.settings.use_layer_lists
@@ -1053,7 +1085,7 @@ impl MainLayerHostRead for LayerTreeHostCommitView<'_> {
 impl Drop for LayerTreeHost {
     fn drop(&mut self) {
         assert!(
-            self.unsafe_state.root_layer.is_none(),
+            self.unsafe_state.layers.root_layer.is_none(),
             "detach the native root with SetRootLayer(None, live context) before main-host destruction"
         );
     }

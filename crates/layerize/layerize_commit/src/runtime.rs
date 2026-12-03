@@ -1,20 +1,11 @@
-//! The main cc runtime the main layer tree runs on: LayerTreeHost (main),
-//! its cc::Proxy, the ProxyMain state it reaches, the cc main layer services and the
-//! cc-side paint values. Moved from layerize's runtime module; none of it
-//! names a Blink compositing type.
+//! The cc main-side commit plumbing both the main layer tree and the
+//! ProxyMain host name: the cc::Proxy the main LayerTreeHost holds, the
+//! ProxyMain state it posts to, and the PAC scroll callbacks the cc
+//! ScrollTree holds. The main LayerTreeHost itself, its layer services and
+//! the paint platform live in `layerize_layer_tree::runtime`.
 
-/// cc-side paint values: cc/paint, cc::Scrollbar, the ForeignLayer cc layer
-/// owner and the Skia CPU paint platform.
-pub mod paint;
-/// The cc main layer services (MainLayerServices).
-pub mod paint_services;
 /// The cc::Proxy the main LayerTreeHost holds (LayerTreeHost::proxy_).
 pub mod layer_tree_host_proxy;
-/// cc LayerTreeHost, main side (cc/trees/layer_tree_host.h:146-1198).
-pub mod main_host;
-/// Construction values of the main paint services (Blink/cc feature state,
-/// Skia paint diagnostics).
-pub mod main_paint_config;
 /// The cc::ScrollCallbacks of PaintArtifactCompositor, held by the cc
 /// ScrollTree (`property_tree::PacScrollCallbacks`).
 pub mod pac_scroll;

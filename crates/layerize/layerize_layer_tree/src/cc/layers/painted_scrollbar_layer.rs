@@ -15,20 +15,9 @@ use crate::{
 };
 use std::sync::{Arc, RwLock};
 
-/// The PaintedScrollbarLayerImpl setters that
-/// PaintedScrollbarLayer::PushPropertiesTo calls
-/// (cc/layers/painted_scrollbar_layer.cc:62-121 PushDirtyPropertiesTo), on the resident
-/// push target. Implementors forward each call to the native setter.
-// Kept: push target the compositor's LayerImpl implements.
-pub trait PaintedScrollbarLayerImplTarget: ScrollbarLayerImplTarget {
-    fn painted_SetInternalContentsScaleAndBounds(&mut self, scale: f32, bounds: Size);
-    fn painted_SetThumbUIResourceId(&mut self, id: UIResourceId);
-    fn painted_SetScrollbarPaintedOpacity(&mut self, opacity: f32);
-    fn painted_SetTrackRect(&mut self, rect: Rect);
-    fn painted_SetMinimumThumbLength(&mut self, length: i32);
-    fn painted_SetThumbThickness(&mut self, thickness: i32);
-    fn painted_set_is_overlay_scrollbar(&mut self, is_overlay: bool);
-}
+// The PaintedScrollbarLayerImpl push target (cc/layers/
+// painted_scrollbar_layer.cc:62-121) is commit vocabulary.
+pub use crate::push_properties::PaintedScrollbarLayerImplTarget;
 
 /// Source: cc/layers/painted_scrollbar_layer.cc:322-361 RasterizeScrollbarPart. The
 /// thumb is painted on the main thread through the layer's own scrollbar

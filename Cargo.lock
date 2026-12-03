@@ -2481,6 +2481,7 @@ dependencies = [
  "foundation",
  "layerize_commit",
  "layerize_compositing",
+ "layerize_layer_tree",
  "paint",
  "paint_artifact",
  "scroll_animation",
@@ -2501,7 +2502,6 @@ dependencies = [
  "layout_base",
  "paint_artifact",
  "scroll_animation",
- "serde_json",
  "skia",
  "viz_common",
 ]
@@ -2516,10 +2516,31 @@ dependencies = [
  "compositor_values",
  "foundation",
  "layerize_commit",
+ "layerize_layer_tree",
  "paint",
  "paint_artifact",
  "paint_input_types",
  "serde_json",
+]
+
+[[package]]
+name = "layerize_layer_tree"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "cc_raster",
+ "compositor_animation",
+ "compositor_tree",
+ "compositor_values",
+ "foundation",
+ "getrandom 0.4.3",
+ "layerize_commit",
+ "layout_base",
+ "paint_artifact",
+ "scroll_animation",
+ "serde_json",
+ "skia",
+ "viz_common",
 ]
 
 [[package]]

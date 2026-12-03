@@ -4,26 +4,25 @@
 //! under which LayerTreeHostImpl::FinishCommit reads main-thread state.
 //! Nothing here names Blink compositing types.
 //!
-//! It also holds the main cc layer tree (`cc`: cc/layers Layer side,
-//! cc/input Scrollbar) and the main LayerTreeHost (`runtime::main_host`):
-//! CommitState names the main layer handles
-//! (cc/trees/commit_state.h:206-208), ProtectedCommitLease lends the main
-//! LayerTreeHost and LayerContext to FinishCommit, and the impl
-//! TreeSynchronizer walks the main layers concretely
-//! (cc/trees/tree_synchronizer.cc:155-169 PushLayerProperties), so the layer tree and
-//! the vocabulary form one dependency cycle in this translation. The main
-//! layers use only the cc-side services of `runtime::paint_services`
-//! (MainLayerServices), never a Blink type.
+//! The main cc layer tree and the main LayerTreeHost live in
+//! `layerize_layer_tree`, above this crate. FinishCommit reads them only
+//! through `main_layer_tree` (the main layer list of ThreadUnsafeCommitState,
+//! Layer::CreateLayerImpl and Layer::PushPropertiesTo, as
+//! cc/trees/tree_synchronizer.cc:66-100,155-169 calls them), which
+//! ProtectedCommitLease lends inside the protected sequence.
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 #[cfg(test)]
 use layout_base as _;
 
-/// Main-thread cc translations: cc/layers (Layer side) and cc/input Scrollbar.
+/// cc value modules under their Chromium-relative paths (cc/input
+/// Scrollbar, cc/layers values, aliases of the cc shared roots).
 pub mod cc;
-/// The main cc runtime: LayerTreeHost (main), its cc::Proxy and the ProxyMain state it
-/// calls, the cc main layer services and the cc-side paint values.
+/// The cc main-side commit plumbing: the cc::Proxy the main LayerTreeHost
+/// holds, the ProxyMain state it posts to and the PAC scroll callbacks.
 pub mod runtime;
-mod skia_path;
+/// The boundary-6 main-layer tree FinishCommit reads
+/// (cc/trees/tree_synchronizer.cc).
+pub mod main_layer_tree;
 
 // ui/gfx/color_space.h:61-436 (gfx::ColorSpace) moved to the cc value root.
 pub use compositor_values::color_space;
@@ -118,12 +117,32 @@ pub use commit_state::MainPropertyTrees;
 pub use compositor_values::surface_id::ContentColorUsage;
 pub use compositor_values::prioritized_tile::ScrollOffsetMap;
 
-// Main cc::Layer owners and their type families. LayerTreeHostImpl::
-// FinishCommit reads them inside the protected sequence
-// (TreeSynchronizer::PushLayerProperties -> Layer::PushPropertiesTo), so the
-// impl half names them here. Their construction and update stay main-side.
-// Source: cc/layers/layer.h:90-1274,759; cc/trees/tree_synchronizer.cc:155-169.
+// The push targets of the main cc::Layer classes, by the Chromium module of
+// the Layer class whose PushPropertiesTo calls them, with the cc/layers and
+// cc/input values both halves name. The main Layer classes themselves live
+// in `layerize_layer_tree`.
+// Source: cc/layers/layer.h:63-80,759; cc/trees/tree_synchronizer.cc:155-169.
 pub mod layers {
     pub use crate::cc::input::scrollbar;
-    pub use crate::cc::layers::*;
+    pub use crate::cc::layers::{scroll_hit_test_rect, touch_action_region};
+    pub mod layer {
+        pub use crate::push_properties::{
+            Invalidation, LayerDebugInfo, MainLayerImpl, MainLayerImplTree, MainLayerPushTarget,
+        };
+    }
+    pub mod picture_layer {
+        pub use crate::push_properties::PictureLayerImplTarget;
+    }
+    pub mod scrollbar_layer_base {
+        pub use crate::push_properties::ScrollbarLayerImplTarget;
+    }
+    pub mod painted_scrollbar_layer {
+        pub use crate::push_properties::PaintedScrollbarLayerImplTarget;
+    }
+    pub mod solid_color_scrollbar_layer {
+        pub use crate::push_properties::SolidColorScrollbarLayerImplTarget;
+    }
+    pub mod surface_layer {
+        pub use crate::push_properties::SurfaceLayerImplTarget;
+    }
 }

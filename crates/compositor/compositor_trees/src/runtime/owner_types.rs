@@ -15,7 +15,6 @@ use crate::{
     adapter::layer_impl::LayerImplContext,
     cc::{
         layers::{
-            layer::LayerBorrow,
             layer_collections::{self, LayerStorageRemaining, OwnedLayerImplList},
             layer_impl::LayerImpl,
             painted_scrollbar_layer_impl::PaintedScrollbarLayerImpl,

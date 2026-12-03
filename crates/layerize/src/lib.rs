@@ -14,14 +14,14 @@
 //!
 //! Packages (one-way): `layerize` (this facade) -> `layerize_compositing`
 //! (Blink PaintArtifactCompositor, raster invalidation, paint bindings and
-//! services) -> `layerize_commit` (the cc commit vocabulary with the main
-//! cc layer tree and LayerTreeHost). The compositor names only
-//! `layerize_commit`.
+//! services) -> `layerize_layer_tree` (the cc main layers and the main
+//! LayerTreeHost) -> `layerize_commit` (the cc commit vocabulary). The
+//! compositor names only `layerize_commit`.
 
 /// The commit vocabulary crossing ProxyMain -> ProxyImpl (boundary 6).
 pub use layerize_commit as commit;
 // Module paths of the lower packages the engine names.
-use layerize_commit::cc;
+use layerize_layer_tree::cc;
 use layerize_compositing::third_party;
 mod layerize_engine;
 /// Fixtures of the unit tests (layerize_compositing's hidden `testing`).

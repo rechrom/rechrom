@@ -20,13 +20,9 @@ use crate::{
 };
 use compositor_values::color4f::Color4f;
 
-/// The SolidColorScrollbarLayerImpl setter
-/// SolidColorScrollbarLayer::PushPropertiesTo calls
-/// (cc/layers/solid_color_scrollbar_layer.cc:94-103).
-// Kept: push target the compositor's LayerImpl implements.
-pub trait SolidColorScrollbarLayerImplTarget: ScrollbarLayerImplTarget {
-    fn scrollbar_set_color(&mut self, color: Color4f, tree: &mut Self::ImplContext<'_>);
-}
+// The SolidColorScrollbarLayerImpl push target (cc/layers/
+// solid_color_scrollbar_layer.cc:94-103) is commit vocabulary.
+pub use crate::push_properties::SolidColorScrollbarLayerImplTarget;
 use std::sync::Arc;
 // Source: cc/layers/solid_color_scrollbar_layer.h:18-65. Native resident derived owner.
 pub struct SolidColorScrollbarLayer {
