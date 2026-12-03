@@ -25,7 +25,6 @@ pub use crate::event_dispatch_unit::event::EventListenerInterestRef;
 pub use interaction_default::core::html::html_anchor_element::{
     AnchorNavigationHost, AnchorNavigationTaskHandle,
 };
-pub use interaction_event_handling::core::frame::local_frame_view::TapFriendlinessChecker;
 pub use interaction_event_handling::core::input::gesture_manager::GestureSettings;
 
 use crate::frame_aligned_input_queue::BorrowedInputPacket;
@@ -192,8 +191,6 @@ pub enum InteractionBinding {
     ),
     /// GestureManager's settings (gesture_manager.cc, from Settings).
     GestureSettings(GestureSettings),
-    /// LocalFrameView::GetTapFriendlinessChecker (local_frame_view.h).
-    TapFriendlinessChecker(Option<Rc<dyn TapFriendlinessChecker>>),
 }
 
 /// The one injected service of `InteractionEngine::Advance`: what Blink runs

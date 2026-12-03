@@ -21,6 +21,7 @@
 // live Document; every write is the DOM owner's mutation or a host edge.
 
 
+use crate::core::html::forms::text_control_element::TextFieldEventBehavior;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use interaction_event_dispatch::core::dom::events::event::EventRef;
 

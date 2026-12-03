@@ -3,6 +3,7 @@
 //! transaction, including nested listener dispatch.
 use std::{cell::RefCell, ops::Deref, rc::Rc};
 
+use crate::mutation::{InteractionBinding, InteractionMutation, TurnScope};
 use crate::native_interaction::InteractionError;
 use crate::frame_aligned_input_queue::{BorrowedInputPacket, OwnedInputPacket};
 use crate::input_event::InputEvent;
@@ -264,9 +265,6 @@ impl<'listener> Interaction<'listener> {
                 stages.SetFrameViewScrollableAreas(areas)
             }
             InteractionBinding::GestureSettings(settings) => stages.SetGestureSettings(settings),
-            InteractionBinding::TapFriendlinessChecker(checker) => {
-                stages.SetTapFriendlinessChecker(checker)
-            }
         }
         true
     }

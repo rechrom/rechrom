@@ -136,7 +136,7 @@ pub mod forms {
     pub use crate::default_actions_unit::form_controller::{FormStateTaskRunner, PageFormController};
     pub use interaction_default::core::html::forms::html_form_element::SubmitMethod;
     pub use interaction_default::default_actions_unit::select_control::{
-        FormToolClient, NativeSelectPopupClient, SelectAccessibilityClient, SelectControlHost,
+        SelectControlHost,
     };
     pub use interaction_default::default_actions_unit::temporal_input_locale::TemporalInputLocaleData;
 }
@@ -167,7 +167,7 @@ pub mod hit_test {
     pub use interaction_hit_testing::core::page::touch_adjustment;
     pub use interaction_hit_testing::core::page::touch_adjustment::TouchAdjustmentCandidateType;
     pub use interaction_hit_testing::resident::child_frame_query::{
-        LocalChildFrameIdentity, PreparedLocalChildFrameQueries, PreparedLocalChildLayoutView,
+        LocalChildFrameIdentity, PreparedLocalChildFrameQueries,
     };
     pub use interaction_hit_testing::resident::layout_view_query::{
         PreparedLayoutViewLifecycle, PreparedResidentLayoutView,

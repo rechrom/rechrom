@@ -432,7 +432,7 @@ impl NativeSelectionEffects {
 pub struct PageFrameSelection {
     document: InteractionDocument,
     editor: Rc<crate::core::editing::editing_owners::PageEditingOwners>,
-    frame: FrameSelection<FrameSelectionValue>,
+    frame: FrameSelection,
     selections: Rc<SelectionState>,
     host: Rc<dyn PageFrameSelectionHost>,
     /// FrameSelection::SetFocusedNodeIfNeeded (frame_selection.cc:1283-1313):

@@ -152,7 +152,6 @@ impl WindowPerformance {
         environment: Rc<dyn EventTimingEnvironment>,
     ) {
         *self.environment.borrow_mut() = environment;
-        self.paint_timing_for_reporting.borrow_mut().take();
     }
     pub fn GetCurrentEventTimingEvent(&self) -> Option<usize> {
         self.current_event.get()

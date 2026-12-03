@@ -93,7 +93,7 @@ impl FocusDocumentEventTarget {
     /// Borrow-free dispatcher over this original Document. Native selection
     /// focus creates it for the current synchronous call, never retaining an
     /// event-time Layout loan or a previous listener invocation.
-    pub(crate) fn FocusEvents(&self) -> Rc<dyn FocusEventDispatch> {
+    pub fn FocusEvents(&self) -> Rc<dyn FocusEventDispatch> {
         Rc::new(self.engine.Dispatcher(&self.document, None))
     }
     /// The destination Document creates and dispatches the Blink FocusEvent

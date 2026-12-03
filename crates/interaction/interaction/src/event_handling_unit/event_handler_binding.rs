@@ -194,7 +194,7 @@ impl Completion {
     }
 }
 
-struct BoundFrame<'scope> {
+pub struct BoundFrame<'scope> {
     /// The frame's LocalFrame (constructed once per frame Document).
     frame: Rc<PageEventHandlerFrame>,
     handler: Rc<EventHandler>,
