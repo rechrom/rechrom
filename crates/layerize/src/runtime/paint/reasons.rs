@@ -1,6 +1,27 @@
-//! Adapter for Chromium's native `CompositingReasons` value domain.
+//! Chromium's native `CompositingReasons` value domain as read by
+//! PaintArtifactCompositor::GetCompositingReasons
+//! (paint_artifact_compositor.cc:1629-1745).
 
-use crate::adapter::paint_artifact_compositor::{CompositingReason, CompositingReasons};
+/// The CompositingReason values PaintArtifactCompositor reports for a layer
+/// (platform/graphics/compositing_reasons.h). Moved from the deleted
+/// compositor_layerize crate.
+#[derive(Clone, Copy)]
+pub enum CompositingReason {
+    OverflowScrolling,
+    FixedAttachmentBackground,
+    Caret,
+    Scrollbar,
+    Canvas,
+    DevToolsOverlay,
+    Plugin,
+    Video,
+    IFrame,
+    LinkHighlight,
+    Viewport,
+    ViewTransitionContent,
+    BackfaceVisibilityHidden,
+    Overlap,
+}
 
 #[derive(Clone, Default, Debug)]
 pub struct CpuCompositingReasons {
@@ -19,14 +40,12 @@ impl CpuCompositingReasons {
     pub fn short_names(&self) -> Vec<&'static str> {
         foundation::ShortNames(self.source)
     }
-}
 
-impl CompositingReasons for CpuCompositingReasons {
-    fn empty(&self) -> bool {
+    pub fn empty(&self) -> bool {
         self.source.IsEmpty()
     }
 
-    fn Put(&mut self, reason: CompositingReason) {
+    pub fn Put(&mut self, reason: CompositingReason) {
         let reason = match reason {
             CompositingReason::OverflowScrolling => {
                 foundation::CompositingReason::kOverflowScrolling
@@ -54,7 +73,7 @@ impl CompositingReasons for CpuCompositingReasons {
         self.source.Put(reason);
     }
 
-    fn PutAll(&mut self, other: Self) {
+    pub fn PutAll(&mut self, other: Self) {
         self.source.PutAll(other.source);
     }
 }

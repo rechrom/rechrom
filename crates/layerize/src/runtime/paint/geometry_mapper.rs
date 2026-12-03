@@ -3,9 +3,7 @@ use super::{read, ClipNode, EffectNode, PropertyTreeState, TransformNode};
 use crate::{
     adapter::{
         geometry::{Rect, RectF, Vector2dF},
-        paint_geometry::{
-            ChunkGeometryMapper, FloatClipRectTransform, GeometryMapperContext, VisualRectFlags,
-        },
+        paint_geometry::{FloatClipRectTransform, GeometryMapperContext, VisualRectFlags},
         property_tree::PropertyTreeTransform,
     },
     commit::{skia_region::SkRegion, transform::Transform},
@@ -163,34 +161,33 @@ impl GeometryMapperContext for CpuGeometryMapper {
         read(|a| e.node().state(a).self_or_ancestor_participates_in_view_transition)
     }
 }
-impl ChunkGeometryMapper for CpuGeometryMapper {
-    type PropertyTreeState = PropertyTreeState;
-    type Transform = Transform<SkRegion>;
-    type FloatClipRect = FloatClipRect;
-    fn MakeTranslation(&self, v: Vector2dF) -> Transform<SkRegion> {
+// The GeometryMapper operations ChunkToLayerMapper uses
+// (chunk_to_layer_mapper.cc:14-129), over this one Paint mapper context.
+impl CpuGeometryMapper {
+    pub fn MakeTranslation(&self, v: Vector2dF) -> Transform<SkRegion> {
         let mut m = Transform::default();
         m.Translate(v.x(), v.y());
         m
     }
-    fn MakeDefaultClipRect(&self) -> FloatClipRect {
+    pub fn MakeDefaultClipRect(&self) -> FloatClipRect {
         FloatClipRect::default()
     }
-    fn MakeFloatClipRect(&self, r: RectF) -> FloatClipRect {
+    pub fn MakeFloatClipRect(&self, r: RectF) -> FloatClipRect {
         FloatClipRect::FromRect(r)
     }
-    fn InfiniteLooseFloatClipRect(&self) -> FloatClipRect {
+    pub fn InfiniteLooseFloatClipRect(&self) -> FloatClipRect {
         InfiniteLooseFloatClipRect()
     }
-    fn SameTransformNode(&self, a: &Self::PropertyTreeState, b: &Self::PropertyTreeState) -> bool {
+    pub fn SameTransformNode(&self, a: &PropertyTreeState, b: &PropertyTreeState) -> bool {
         a.transform_ == b.transform_
     }
-    fn SameClipNode(&self, a: &Self::PropertyTreeState, b: &Self::PropertyTreeState) -> bool {
+    pub fn SameClipNode(&self, a: &PropertyTreeState, b: &PropertyTreeState) -> bool {
         a.clip_ == b.clip_
     }
-    fn SameNearestPixelMovingFilterClip(
+    pub fn SameNearestPixelMovingFilterClip(
         &self,
-        a: &Self::PropertyTreeState,
-        b: &Self::PropertyTreeState,
+        a: &PropertyTreeState,
+        b: &PropertyTreeState,
     ) -> bool {
         let nearest = |clip: &ClipNode| {
             WithClipCache(clip.as_arc(), |c| c.NearestPixelMovingFilterClip(clip.as_arc()))
@@ -203,10 +200,10 @@ impl ChunkGeometryMapper for CpuGeometryMapper {
             _ => false,
         }
     }
-    fn SourceToDestinationProjection(
+    pub fn SourceToDestinationProjection(
         &self,
-        a: &Self::PropertyTreeState,
-        b: &Self::PropertyTreeState,
+        a: &PropertyTreeState,
+        b: &PropertyTreeState,
         out: &mut Transform<SkRegion>,
     ) -> bool {
         GeometryMapper::<Self>::SourceToDestinationProjectionTo(
@@ -216,22 +213,22 @@ impl ChunkGeometryMapper for CpuGeometryMapper {
             out,
         )
     }
-    fn PostTranslate(&self, m: &mut Transform<SkRegion>, v: Vector2dF) {
+    pub fn PostTranslate(&self, m: &mut Transform<SkRegion>, v: Vector2dF) {
         m.PostTranslate(v)
     }
-    fn MakeIdentity(&self, m: &mut Transform<SkRegion>) {
+    pub fn MakeIdentity(&self, m: &mut Transform<SkRegion>) {
         *m = Transform::default()
     }
-    fn ScaleToZero(&self, m: &mut Transform<SkRegion>) {
+    pub fn ScaleToZero(&self, m: &mut Transform<SkRegion>) {
         m.Scale(0., 0.)
     }
-    fn MapRect(&self, m: &Transform<SkRegion>, r: RectF) -> RectF {
+    pub fn MapRect(&self, m: &Transform<SkRegion>, r: RectF) -> RectF {
         FloatClipRectTransform::MapRect(m, r)
     }
-    fn LocalToAncestorClipRect(
+    pub fn LocalToAncestorClipRect(
         &self,
-        a: &Self::PropertyTreeState,
-        b: &Self::PropertyTreeState,
+        a: &PropertyTreeState,
+        b: &PropertyTreeState,
     ) -> FloatClipRect {
         GeometryMapper::<Self>::LocalToAncestorClipRect(
             self,
@@ -240,10 +237,10 @@ impl ChunkGeometryMapper for CpuGeometryMapper {
             OverlayScrollbarClipBehavior::kIgnoreOverlayScrollbarSize,
         )
     }
-    fn LocalToAncestorVisualRect(
+    pub fn LocalToAncestorVisualRect(
         &self,
-        a: &Self::PropertyTreeState,
-        b: &Self::PropertyTreeState,
+        a: &PropertyTreeState,
+        b: &PropertyTreeState,
         r: &mut FloatClipRect,
     ) {
         GeometryMapper::<Self>::LocalToAncestorVisualRect(
@@ -255,16 +252,16 @@ impl ChunkGeometryMapper for CpuGeometryMapper {
             VisualRectFlags::default(),
         );
     }
-    fn ClipIsInfinite(&self, r: &FloatClipRect) -> bool {
+    pub fn ClipIsInfinite(&self, r: &FloatClipRect) -> bool {
         r.IsInfinite()
     }
-    fn ClipHasRadius(&self, r: &FloatClipRect) -> bool {
+    pub fn ClipHasRadius(&self, r: &FloatClipRect) -> bool {
         r.HasRadius()
     }
-    fn ClipRect(&self, r: &FloatClipRect) -> RectF {
+    pub fn ClipRect(&self, r: &FloatClipRect) -> RectF {
         *r.Rect()
     }
-    fn MoveClip(&self, r: &mut FloatClipRect, v: Vector2dF) {
+    pub fn MoveClip(&self, r: &mut FloatClipRect, v: Vector2dF) {
         r.Move(v)
     }
 }

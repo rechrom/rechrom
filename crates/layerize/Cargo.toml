@@ -24,8 +24,6 @@ compositor_animation = { path = "../compositor/compositor_animation" }
 # completions) the main half applies (commit::main_mutator), and base time.
 scroll_animation = { path = "../compositor/scroll_animation" }
 skia = { path = "../skia" }
-# Blink ContentLayerClient (PictureLayer client) and PAC layerization policy.
-compositor_layerize = { path = "compositor_layerize" }
 # The PaintArtifact handoff (boundary 5): display items and chunks. Property
 # nodes, PaintRect, clip paths and cc/paint values come from paint_artifact.
 paint = { path = "../paint" }

@@ -11,15 +11,15 @@
 // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:1-27.
 // Rust modules replace include guards, includes, exports and namespaces.
 
-use super::paint_artifact_compositor::LayerListBuilder;
-use crate::adapter::property_tree_manager::{
-    PropertyTreeManagerClient, PropertyTreeManagerScrollNode, PropertyTreeManagerTypes,
+use super::paint_artifact_compositor::{
+    ClipPaintPropertyNode, EffectPaintPropertyNode, GeometryMapperContext, GfxTransform,
+    LayerListBuilder, PaintPropertyChange, PropertyTreeManagerClientFacade,
+    ScrollPaintPropertyNode, TransformPaintPropertyNode,
 };
 use crate::adapter::{
     geometry::{PointF, RRectF, Rect, RectF, Transform as _},
     input_types::ElementId,
     main_layer::{LayerContext, MainLayerHost, MainLayerHostId, MainLayerHostRead},
-    pending_layer::{PendingClipNode, PendingEffectNode, PendingTransformNode},
     property_types::{BlendMode, FilterOperations, MaskFilterInfo},
 };
 use crate::cc::{
@@ -34,34 +34,140 @@ use crate::cc::{
         transform_node::TransformNode,
     },
 };
-pub use compositor_layerize::property_tree_policy::{Alignment, CcEffectType};
-use compositor_layerize::property_tree_policy::{
-    EffectSurfaceSource, IsConditionalRenderSurfaceReason,
-    RenderSurfaceReasonForEffect as ClassifyRenderSurfaceReason,
-    ResolveConditionalRenderSurfaceReasons, TransformAlignmentNode,
-    TransformsMayBe2dAxisMisaligned as ClassifyTransformAxisMisalignment,
-};
+use crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper::GeometryMapper;
 use std::collections::HashSet;
 
+// TransformPaintPropertyNode::Root() and its clip, effect and scroll
+// equivalents return the sequence's static sentinel by reference
+// (transform_paint_property_node.cc:117-122); retain only that node.
+pub(crate) fn RootTransformNode() -> TransformPaintPropertyNode {
+    ::paint::artifact::paint_property_tree::PropertyTreeState::WithRoot(|root| {
+        TransformPaintPropertyNode::from_arc(root.transform.clone())
+    })
+}
+pub(crate) fn RootClipNode() -> ClipPaintPropertyNode {
+    ::paint::artifact::paint_property_tree::PropertyTreeState::WithRoot(|root| {
+        ClipPaintPropertyNode::from_arc(root.clip.clone())
+    })
+}
+pub(crate) fn RootEffectNode() -> EffectPaintPropertyNode {
+    ::paint::artifact::paint_property_tree::PropertyTreeState::WithRoot(|root| {
+        EffectPaintPropertyNode::from_arc(root.effect.clone())
+    })
+}
+pub(crate) fn RootScrollNode() -> ScrollPaintPropertyNode {
+    ::paint::artifact::paint_property_tree::PropertyTreeState::WithRoot(|root| {
+        ScrollPaintPropertyNode::from_arc(paint_artifact::property_cell::with_access(|a| {
+            root.transform
+                .ScrollNode(a)
+                .expect("native ScrollRoot")
+                .clone()
+        }))
+    })
+}
+// TransformPaintPropertyNode::ScrollNode() (transform_paint_property_node.h).
+pub(crate) fn ScrollNodeForTransform(
+    t: &TransformPaintPropertyNode,
+) -> Option<ScrollPaintPropertyNode> {
+    paint_artifact::property_cell::with_access(|a| {
+        t.node()
+            .ScrollNode(a)
+            .map(|s| ScrollPaintPropertyNode::from_arc(s.clone()))
+    })
+}
+// gfx::Transform::MakeScale (property_tree_manager.cc:333-336).
+fn UniformScaleTransform(scale: f32) -> GfxTransform {
+    let mut t = GfxTransform::default();
+    t.transform_mut().Scale(scale, scale);
+    t
+}
+// GeometryMapper::SourceToDestinationProjection.
+fn SourceToDestinationProjection(
+    s: &TransformPaintPropertyNode,
+    d: &TransformPaintPropertyNode,
+) -> GfxTransform {
+    GeometryMapper::<GeometryMapperContext>::SourceToDestinationProjection(s, d)
+}
+// Source: platform/graphics/compositor_element_id.cc:41-49. Replace only
+// namespace bits, preserving the original unique object identity.
+fn EffectMaskElementId(effect: ElementId) -> ElementId {
+    let n = foundation::CompositorElementIdNamespace::kEffectMask as u64;
+    let bits = foundation::compositor_element_id::kCompositorNamespaceBitCount
+        + foundation::compositor_element_id::kCompositorReservedBitCount;
+    ElementId::new(
+        (effect.GetInternalValue() & !((1u64 << bits) - 1))
+            | (n << foundation::compositor_element_id::kCompositorReservedBitCount),
+    )
+}
+// CompositorElementIdFromUniqueObjectId(NewUniqueObjectId()).
+pub(crate) fn NewUniqueElementId() -> ElementId {
+    ElementId::new(
+        foundation::CompositorElementIdFromUniqueObjectId(
+            foundation::NewUniqueObjectId(),
+            foundation::CompositorElementIdNamespace::kUniqueObjectId,
+        )
+        .GetInternalValue(),
+    )
+}
+// Source: property_tree_manager.cc:372-376. The source static is one immutable
+// native identity, not a mutable owner registry or a Page-specific cache.
+pub(crate) fn RootEffectElementId() -> ElementId {
+    static ID: std::sync::OnceLock<ElementId> = std::sync::OnceLock::new();
+    *ID.get_or_init(NewUniqueElementId)
+}
+
 // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.h:38-40.
-pub type StackTransformPaintPropertyNodeVector<B> =
-    Vec<<B as crate::adapter::pending_layer::PendingLayerTypes>::TransformNode>;
+pub type StackTransformPaintPropertyNodeVector = Vec<TransformPaintPropertyNode>;
+
+// Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.h:272-318.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CcEffectType(u8);
+
+impl CcEffectType {
+    pub const kEffect: Self = Self(0);
+    pub const kSyntheticForNonTrivialClip: Self = Self(1 << 0);
+    pub const kSyntheticFor2dAxisAlignment: Self = Self(1 << 1);
+
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 != 0
+    }
+}
+
+impl std::ops::BitOr for CcEffectType {
+    type Output = Self;
+    fn bitor(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
+impl std::ops::BitOrAssign for CcEffectType {
+    fn bitor_assign(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Alignment {
+    #[default]
+    kAligned,
+    kMisaligned,
+    kUnknown,
+}
 
 // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.h:42-57.
-// PropertyTreeManagerClient is represented by the exact typed call boundary
-// in adapter::property_tree_manager; implementations remain owned by the
-// PaintArtifactCompositor which receives these callbacks in Chromium.
+// PropertyTreeManagerClient is PaintArtifactCompositor's call-scoped
+// PropertyTreeManagerClientFacade, its one implementation.
 
-pub struct EffectState<B: PropertyTreeManagerTypes> {
-    pub effect: Option<B::EffectNode>,
-    pub clip: Option<B::ClipNode>,
-    pub transform: Option<B::TransformNode>,
+pub struct EffectState {
+    pub effect: Option<EffectPaintPropertyNode>,
+    pub clip: Option<ClipPaintPropertyNode>,
+    pub transform: Option<TransformPaintPropertyNode>,
     pub effect_id: i32,
     pub effect_type: CcEffectType,
     pub may_be_2d_axis_misaligned_to_render_surface: Alignment,
     pub contained_by_non_render_surface_synthetic_rounded_clip: bool,
 }
-impl<B: PropertyTreeManagerTypes> Clone for EffectState<B> {
+impl Clone for EffectState {
     fn clone(&self) -> Self {
         Self {
             effect: self.effect.clone(),
@@ -76,7 +182,7 @@ impl<B: PropertyTreeManagerTypes> Clone for EffectState<B> {
         }
     }
 }
-impl<B: PropertyTreeManagerTypes> Default for EffectState<B> {
+impl Default for EffectState {
     fn default() -> Self {
         Self {
             effect: None,
@@ -91,16 +197,16 @@ impl<B: PropertyTreeManagerTypes> Default for EffectState<B> {
 }
 
 // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.h:320-338.
-pub struct CurrentEffectState<B: PropertyTreeManagerTypes> {
-    pub effect: Option<B::EffectNode>,
-    pub clip: Option<B::ClipNode>,
-    pub transform: Option<B::TransformNode>,
+pub struct CurrentEffectState {
+    pub effect: Option<EffectPaintPropertyNode>,
+    pub clip: Option<ClipPaintPropertyNode>,
+    pub transform: Option<TransformPaintPropertyNode>,
     pub effect_id: i32,
     pub effect_type: CcEffectType,
     pub may_be_2d_axis_misaligned_to_render_surface: Alignment,
     pub contained_by_non_render_surface_synthetic_rounded_clip: bool,
 }
-impl<B: PropertyTreeManagerTypes> Default for CurrentEffectState<B> {
+impl Default for CurrentEffectState {
     fn default() -> Self {
         Self {
             effect: None,
@@ -115,8 +221,8 @@ impl<B: PropertyTreeManagerTypes> Default for CurrentEffectState<B> {
 }
 
 // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:28-36.
-impl<B: PropertyTreeManagerTypes> From<&CurrentEffectState<B>> for EffectState<B> {
-    fn from(current: &CurrentEffectState<B>) -> Self {
+impl From<&CurrentEffectState> for EffectState {
+    fn from(current: &CurrentEffectState) -> Self {
         Self {
             effect: current.effect.clone(),
             clip: current.clip.clone(),
@@ -132,8 +238,8 @@ impl<B: PropertyTreeManagerTypes> From<&CurrentEffectState<B>> for EffectState<B
 }
 
 // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:38-47.
-impl<B: PropertyTreeManagerTypes> From<&EffectState<B>> for CurrentEffectState<B> {
-    fn from(state: &EffectState<B>) -> Self {
+impl From<&EffectState> for CurrentEffectState {
+    fn from(state: &EffectState) -> Self {
         Self {
             effect: state.effect.clone(),
             clip: state.clip.clone(),
@@ -148,47 +254,36 @@ impl<B: PropertyTreeManagerTypes> From<&EffectState<B>> for CurrentEffectState<B
     }
 }
 
-// Keep the client type in this module's public signature exactly as the source
-// nested owner contract; no client or PropertyTrees backpointer is global.
-pub type ManagerClient<'a, B> = &'a mut dyn PropertyTreeManagerClient<B>;
-
 // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.h:63-71.
 // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.h:340-422.
 // Like the source STACK_ALLOCATED owner, this value only borrows the live Paint
 // nodes, cc trees, root layer, builder, and call-scoped Layer context. It owns
 // no snapshot and leaves no backpointer in any resident object.
-pub struct PropertyTreeManager<
-    'manager,
-    'context,
-    B: PropertyTreeManagerTypes,
-    C: PropertyTreeManagerClient<B> + ?Sized = dyn PropertyTreeManagerClient<B> + 'manager,
-> {
-    current_: EffectState<B>,
-    client_: &'manager mut C,
+pub struct PropertyTreeManager<'manager, 'context, 'client> {
+    current_: EffectState,
+    client_: &'manager mut PropertyTreeManagerClientFacade<'client>,
     // Source raw property_trees_ points at this host's one resident tree. The
     // identity plus current LayerContext permits short field borrows without
     // aliasing that tree through a second mutable host/context reference.
     host_id_: MainLayerHostId,
-    root_layer_: &'manager LayerRef<B>,
-    layer_list_builder_: &'manager mut LayerListBuilder<B>,
-    layer_context_: &'manager mut LayerContext<'context, B>,
-    effect_stack_: Vec<EffectState<B>>,
+    root_layer_: &'manager LayerRef,
+    layer_list_builder_: &'manager mut LayerListBuilder,
+    layer_context_: &'manager mut LayerContext<'context>,
+    effect_stack_: Vec<EffectState>,
     pending_synthetic_mask_layers_: HashSet<i32>,
-    pixel_moving_filter_clip_expanders_: Vec<B::ClipNode>,
+    pixel_moving_filter_clip_expanders_: Vec<ClipPaintPropertyNode>,
     anchor_position_adjustment_container_ids_: HashSet<ElementId>,
     new_sequence_number_: i32,
 }
 
-impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClient<B> + ?Sized>
-    PropertyTreeManager<'manager, 'context, B, C>
-{
+impl<'manager, 'context, 'client> PropertyTreeManager<'manager, 'context, 'client> {
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:49-66.
     pub fn new(
-        client: &'manager mut C,
+        client: &'manager mut PropertyTreeManagerClientFacade<'client>,
         host_id: MainLayerHostId,
-        root_layer: &'manager LayerRef<B>,
-        layer_list_builder: &'manager mut LayerListBuilder<B>,
-        layer_context: &'manager mut LayerContext<'context, B>,
+        root_layer: &'manager LayerRef,
+        layer_list_builder: &'manager mut LayerListBuilder,
+        layer_context: &'manager mut LayerContext<'context>,
         new_sequence_number: i32,
         device_scale_factor: f32,
         device_viewport_rect: Rect,
@@ -217,22 +312,23 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:120-136.
     // Rust borrow split of the source stack object's already-borrowed fields.
     // No context, builder, tree or owner is copied or allowed to outlive self.
-    pub(crate) fn LayerContextMutable(&mut self) -> &mut LayerContext<'context, B> {
+    pub(crate) fn LayerContextMutable(&mut self) -> &mut LayerContext<'context> {
         self.layer_context_
     }
-    pub(crate) fn ClientAndLayerContext(&mut self) -> (&mut C, &mut LayerContext<'context, B>) {
+    pub(crate) fn ClientAndLayerContext(
+        &mut self,
+    ) -> (&mut PropertyTreeManagerClientFacade<'client>, &mut LayerContext<'context>) {
         (self.client_, self.layer_context_)
     }
-    pub(crate) fn ClientMutable(&mut self) -> &mut C {
+    pub(crate) fn ClientMutable(&mut self) -> &mut PropertyTreeManagerClientFacade<'client> {
         self.client_
     }
-    pub(crate) fn LayerListBuilderMutable(&mut self) -> &mut LayerListBuilder<B> {
+    pub(crate) fn LayerListBuilderMutable(&mut self) -> &mut LayerListBuilder {
         self.layer_list_builder_
     }
-
     pub fn DirectlyUpdateCompositedOpacityValue(
-        host: &mut dyn MainLayerHost<B>,
-        effect: &B::EffectNode,
+        host: &mut dyn MainLayerHost,
+        effect: &EffectPaintPropertyNode,
     ) -> bool {
         let cc_id = effect.CcNodeId(host.property_trees().sequence_number());
         if cc_id == kInvalidPropertyNodeId {
@@ -250,10 +346,10 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:138-177.
     pub fn DirectlyUpdateScrollOffsetTransform(
         host_id: MainLayerHostId,
-        transform: &B::TransformNode,
-        layer_context: &mut LayerContext<'_, B>,
+        transform: &TransformPaintPropertyNode,
+        layer_context: &mut LayerContext<'_>,
     ) -> bool {
-        let Some(scroll_node) = B::ScrollNodeForTransform(transform) else {
+        let Some(scroll_node) = ScrollPaintPropertyNodeForTransform(transform) else {
             return false;
         };
         let cc_scroll_node_id = scroll_node.CcNodeId(
@@ -315,7 +411,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
                 .property_trees_mut()
                 .transform_tree_with_context();
             let cc_transform = transform_tree.MutableNode(cc_transform_id);
-            UpdateCcTransformLocalMatrix::<B>(cc_transform, transform);
+            UpdateCcTransformLocalMatrix(cc_transform, transform);
             cc_transform.SetTransformChanged(DamageReason::kUntracked);
             transform_tree.set_needs_update(true, &mut context);
             layer_context.HostMut(host_id).SetNeedsCommit();
@@ -328,7 +424,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
         host_id: MainLayerHostId,
         element_id: ElementId,
         scroll_offset: &PointF,
-        layer_context: &mut LayerContext<'_, B>,
+        layer_context: &mut LayerContext<'_>,
     ) {
         // Rust borrow split of the same resident host. End each host borrow
         // before the layer callback; preserve source push-properties→commit.
@@ -345,7 +441,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
             if let Some(layer) = layer {
                 layer.WithSource(layer_context, |object, context| {
                     object.base().SetNeedsPushProperties(
-                        crate::cc::layers::layer::Layer::<B>::kChangedGeneralProperty,
+                        crate::cc::layers::layer::Layer::kChangedGeneralProperty,
                         context,
                     );
                 });
@@ -356,7 +452,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:267-273.
     pub fn DropCompositorScrollDeltaNextCommit(
-        host: &mut dyn MainLayerHost<B>,
+        host: &mut dyn MainLayerHost,
         element_id: ElementId,
     ) {
         host.DropActiveScrollDeltaNextCommit(element_id);
@@ -364,8 +460,8 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:179-206.
     pub fn DirectlyUpdateTransform(
-        host: &mut dyn MainLayerHost<B>,
-        transform: &B::TransformNode,
+        host: &mut dyn MainLayerHost,
+        transform: &TransformPaintPropertyNode,
     ) -> bool {
         debug_assert!(!transform.HasScrollNode());
         let cc_transform_id = transform.CcNodeId(host.property_trees().sequence_number());
@@ -376,7 +472,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
             let (transform_tree, mut context) =
                 host.property_trees_mut().transform_tree_with_context();
             let cc_transform = transform_tree.MutableNode(cc_transform_id);
-            UpdateCcTransformLocalMatrix::<B>(cc_transform, transform);
+            UpdateCcTransformLocalMatrix(cc_transform, transform);
             cc_transform.is_currently_animating = false;
             cc_transform.SetTransformChanged(DamageReason::kUntracked);
             transform_tree.set_needs_update(true, &mut context);
@@ -388,8 +484,8 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:111-118.
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:208-228.
     pub fn DirectlyUpdatePageScaleTransform(
-        host: &mut dyn MainLayerHost<B>,
-        transform: &B::TransformNode,
+        host: &mut dyn MainLayerHost,
+        transform: &TransformPaintPropertyNode,
     ) -> bool {
         debug_assert!(!transform.HasScrollNode());
         let cc_transform_id = transform.CcNodeId(host.property_trees().sequence_number());
@@ -399,7 +495,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
         let (transform_tree, mut context) = host.property_trees_mut().transform_tree_with_context();
         let page_scale = {
             let cc_transform = transform_tree.MutableNode(cc_transform_id);
-            UpdateCcTransformLocalMatrix::<B>(cc_transform, transform);
+            UpdateCcTransformLocalMatrix(cc_transform, transform);
             debug_assert!(cc_transform.local.IsScale2d());
             let page_scale = cc_transform.local.To2dScale();
             debug_assert_eq!(page_scale.x(), page_scale.y());
@@ -413,8 +509,8 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:288-299.
     pub fn GetMainThreadRepaintReasons(
-        host: &dyn MainLayerHostRead<B>,
-        scroll: &B::ScrollNode,
+        host: &dyn MainLayerHostRead,
+        scroll: &ScrollPaintPropertyNode,
     ) -> MainThreadRepaintReasons {
         let property_trees = host.property_trees();
         let cc_node_id = scroll.CcNodeId(property_trees.sequence_number());
@@ -431,8 +527,8 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:301-309.
     pub fn UsesCompositedScrolling(
-        host: &dyn MainLayerHostRead<B>,
-        scroll: &B::ScrollNode,
+        host: &dyn MainLayerHostRead,
+        scroll: &ScrollPaintPropertyNode,
     ) -> bool {
         let property_trees = host.property_trees();
         let cc_node_id = scroll.CcNodeId(property_trees.sequence_number());
@@ -442,8 +538,8 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:311-319.
     pub fn UsesRasterInducingScroll(
-        host: &dyn MainLayerHostRead<B>,
-        scroll: &B::ScrollNode,
+        host: &dyn MainLayerHostRead,
+        scroll: &ScrollPaintPropertyNode,
     ) -> bool {
         let property_trees = host.property_trees();
         let cc_node_id = scroll.CcNodeId(property_trees.sequence_number());
@@ -455,11 +551,11 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:246-251.
     pub fn DirectlyUpdateScrollingContentsCullRect(
-        host: &mut dyn MainLayerHost<B>,
-        scroll: &B::ScrollNode,
+        host: &mut dyn MainLayerHost,
+        scroll: &ScrollPaintPropertyNode,
         scrolling_contents_cull_rect_enabled: bool,
     ) {
-        UpdateCcScrollingContentsCullRect::<B>(
+        UpdateCcScrollingContentsCullRect(
             host.property_trees_mut().scroll_tree_mutable(),
             scroll,
             scrolling_contents_cull_rect_enabled,
@@ -469,9 +565,9 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:274-286.
     fn NonCompositedMainThreadRepaintReasons(
         &self,
-        scroll_translation: &B::TransformNode,
+        scroll_translation: &TransformPaintPropertyNode,
     ) -> MainThreadRepaintReasons {
-        let scroll = B::ScrollNodeForTransform(scroll_translation)
+        let scroll = ScrollPaintPropertyNodeForTransform(scroll_translation)
             .expect("scroll translation must retain its Paint scroll node");
         let mut reasons = MainThreadRepaintReasons::default();
         if scroll.CompositedScrollingNotPreferred() {
@@ -499,20 +595,20 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
                 .transform_tree_with_context();
             transform_tree.clear();
             let id = transform_tree.Insert(
-                &TransformNode::<<B as crate::commit::CommitTypes>::Transform>::default(),
+                &TransformNode::<GfxTransform>::default(),
                 kRootPropertyNodeId,
             );
             debug_assert_eq!(id, kSecondaryRootPropertyNodeId);
 
             transform_tree.set_device_scale_factor(device_scale_factor);
-            let to_screen = B::UniformScaleTransform(device_scale_factor);
+            let to_screen = UniformScaleTransform(device_scale_factor);
             transform_tree.SetToScreen(kRootPropertyNodeId, &to_screen);
             let from_screen = to_screen.GetCheckedInverse();
             transform_tree.SetFromScreen(kRootPropertyNodeId, &from_screen);
             transform_tree.set_needs_update(true, &mut context);
             id
         };
-        B::RootTransformNode().SetCcNodeId(self.new_sequence_number_, id);
+        RootTransformNode().SetCcNodeId(self.new_sequence_number_, id);
         self.root_layer_
             .SetTransformTreeIndex(id, self.layer_context_);
     }
@@ -533,7 +629,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
             clip_node.transform_id = kRootPropertyNodeId;
             id
         };
-        B::RootClipNode().SetCcNodeId(self.new_sequence_number_, id);
+        RootClipNode().SetCcNodeId(self.new_sequence_number_, id);
         self.root_layer_.SetClipTreeIndex(id, self.layer_context_);
     }
 
@@ -547,8 +643,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
                 .effect_tree_mutable();
             effect_tree.clear();
             let id = effect_tree.Insert(
-                &EffectNode::<<B as crate::commit::CommitTypes>::Filters, <B as crate::commit::CommitTypes>::Path>::default(
-                ),
+                &EffectNode::default(),
                 kInvalidPropertyNodeId,
             );
             debug_assert_eq!(id, kSecondaryRootPropertyNodeId);
@@ -560,9 +655,9 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
             id
         };
         self.root_layer_.SetEffectTreeIndex(id, self.layer_context_);
-        let effect = B::RootEffectNode();
-        let clip = B::RootClipNode();
-        let transform = B::RootTransformNode();
+        let effect = RootEffectNode();
+        let clip = RootClipNode();
+        let transform = RootTransformNode();
         effect.SetCcNodeId(self.new_sequence_number_, id);
         self.SetCurrentEffectState(
             id,
@@ -588,12 +683,12 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
             scroll_tree.MutableNode(id).transform_id = kSecondaryRootPropertyNodeId;
             id
         };
-        B::RootScrollNode().SetCcNodeId(self.new_sequence_number_, id);
+        RootScrollNode().SetCcNodeId(self.new_sequence_number_, id);
         self.root_layer_.SetScrollTreeIndex(id, self.layer_context_);
     }
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:470-639.
-    pub fn EnsureCompositorTransformNode(&mut self, transform_node: &B::TransformNode) -> i32 {
+    pub fn EnsureCompositorTransformNode(&mut self, transform_node: &TransformPaintPropertyNode) -> i32 {
         let id = transform_node.CcNodeId(self.new_sequence_number_);
         if id != kInvalidPropertyNodeId {
             return id;
@@ -633,10 +728,10 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
                 .property_trees_mut()
                 .transform_tree_mutable()
                 .MutableNode(id);
-            UpdateCcTransformLocalMatrix::<B>(compositor_node, transform_node);
+            UpdateCcTransformLocalMatrix(compositor_node, transform_node);
             compositor_node.should_undo_overscroll =
                 transform_node.RequiresCompositingForFixedToViewport();
-            if transform_node.NodeChanged() != B::UnchangedPaintPropertyChange() {
+            if transform_node.NodeChanged() != PaintPropertyChange::Unchanged {
                 compositor_node.SetTransformChanged(DamageReason::kUntracked);
             } else {
                 compositor_node.ClearTransformChanged();
@@ -814,9 +909,9 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
                 .Services()
                 .ScrollingContentsCullRectOnScrollNodeEnabled()
             {
-                let scroll_node = B::ScrollNodeForTransform(transform_node)
+                let scroll_node = ScrollPaintPropertyNodeForTransform(transform_node)
                     .expect("scroll translation must retain its Paint scroll node");
-                UpdateCcScrollingContentsCullRect::<B>(
+                UpdateCcScrollingContentsCullRect(
                     self.layer_context_
                         .HostMut(self.host_id_)
                         .property_trees_mut()
@@ -859,7 +954,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
     }
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:641-649.
-    pub fn EnsureCompositorPageScaleTransformNode(&mut self, node: &B::TransformNode) -> i32 {
+    pub fn EnsureCompositorPageScaleTransformNode(&mut self, node: &TransformPaintPropertyNode) -> i32 {
         debug_assert!(!node.IsInSubtreeOfPageScale());
         let id = self.EnsureCompositorTransformNode(node);
         let page_scale = self
@@ -882,7 +977,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
     }
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:651-676.
-    pub fn EnsureCompositorClipNode(&mut self, clip_node: &B::ClipNode) -> i32 {
+    pub fn EnsureCompositorClipNode(&mut self, clip_node: &ClipPaintPropertyNode) -> i32 {
         let id = clip_node.CcNodeId(self.new_sequence_number_);
         if id != kInvalidPropertyNodeId {
             return id;
@@ -930,8 +1025,8 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
     }
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:678-687.
-    pub fn EnsureCompositorScrollNode(&mut self, scroll_translation: &B::TransformNode) -> i32 {
-        let scroll_node = B::ScrollNodeForTransform(scroll_translation)
+    pub fn EnsureCompositorScrollNode(&mut self, scroll_translation: &TransformPaintPropertyNode) -> i32 {
+        let scroll_node = ScrollPaintPropertyNodeForTransform(scroll_translation)
             .expect("scroll translation must retain its Paint scroll node");
         let scroll_id = self.EnsureCompositorScrollNodeInternal(&scroll_node);
         let translation = scroll_translation.Get2dTranslation();
@@ -946,7 +1041,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
     }
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:689-733.
-    fn EnsureCompositorScrollNodeInternal(&mut self, scroll_node: &B::ScrollNode) -> i32 {
+    fn EnsureCompositorScrollNodeInternal(&mut self, scroll_node: &ScrollPaintPropertyNode) -> i32 {
         let id = scroll_node.CcNodeId(self.new_sequence_number_);
         if id != kInvalidPropertyNodeId {
             return id;
@@ -999,7 +1094,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:735-754.
     pub fn EnsureCompositorScrollAndTransformNode(
         &mut self,
-        scroll_translation: &B::TransformNode,
+        scroll_translation: &TransformPaintPropertyNode,
     ) -> i32 {
         self.EnsureCompositorTransformNode(scroll_translation);
 
@@ -1013,7 +1108,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
             return kSecondaryRootPropertyNodeId;
         }
 
-        let id = B::ScrollNodeForTransform(scroll_translation)
+        let id = ScrollPaintPropertyNodeForTransform(scroll_translation)
             .expect("scroll translation must retain its Paint scroll node")
             .CcNodeId(self.new_sequence_number_);
         id
@@ -1021,7 +1116,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
 
     pub fn EnsureCompositorInnerScrollAndTransformNode(
         &mut self,
-        scroll_translation: &B::TransformNode,
+        scroll_translation: &TransformPaintPropertyNode,
     ) -> i32 {
         let node_id = self.EnsureCompositorScrollAndTransformNode(scroll_translation);
         self.layer_context_
@@ -1035,7 +1130,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
 
     pub fn EnsureCompositorOuterScrollAndTransformNode(
         &mut self,
-        scroll_translation: &B::TransformNode,
+        scroll_translation: &TransformPaintPropertyNode,
     ) -> i32 {
         let node_id = self.EnsureCompositorScrollAndTransformNode(scroll_translation);
         self.layer_context_
@@ -1156,7 +1251,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
                 }),
                 Err(_) => panic!("synthesized clip layer must be a PictureLayer"),
             }
-            let element_id = B::EffectMaskElementId(mask_effect_id);
+            let element_id = EffectMaskElementId(mask_effect_id);
             mask_layer.SetElementId(element_id, self.layer_context_);
             self.layer_context_
                 .HostMut(self.host_id_)
@@ -1199,18 +1294,18 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:922-964.
     fn EffectStateMayBe2dAxisMisalignedToRenderSurface(&mut self, state_index: usize) -> bool {
-        fn resolve<B: PropertyTreeManagerTypes>(
-            states: &mut [EffectState<B>],
+        fn resolve(
+            states: &mut [EffectState],
             index: usize,
-            current_transform: &B::TransformNode,
+            current_transform: &TransformPaintPropertyNode,
         ) -> bool {
             if states[index].may_be_2d_axis_misaligned_to_render_surface == Alignment::kUnknown {
                 debug_assert_ne!(0, index);
                 let (before, state_and_after) = states.split_at_mut(index);
-                let previous_misaligned = resolve::<B>(before, index - 1, current_transform);
+                let previous_misaligned = resolve(before, index - 1, current_transform);
                 let state = &mut state_and_after[0];
                 state.may_be_2d_axis_misaligned_to_render_surface = if previous_misaligned
-                    || TransformsMayBe2dAxisMisaligned::<B>(
+                    || TransformsMayBe2dAxisMisaligned(
                         before[index - 1]
                             .transform
                             .as_ref()
@@ -1231,16 +1326,16 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
             .clone()
             .expect("current effect must retain its transform");
         if state_index < self.effect_stack_.len() {
-            resolve::<B>(&mut self.effect_stack_, state_index, &current_transform)
+            resolve(&mut self.effect_stack_, state_index, &current_transform)
         } else {
             debug_assert_eq!(state_index, self.effect_stack_.len());
             if self.current_.may_be_2d_axis_misaligned_to_render_surface == Alignment::kUnknown {
                 debug_assert!(!self.effect_stack_.is_empty());
                 let previous_index = self.effect_stack_.len() - 1;
                 let previous_misaligned =
-                    resolve::<B>(&mut self.effect_stack_, previous_index, &current_transform);
+                    resolve(&mut self.effect_stack_, previous_index, &current_transform);
                 self.current_.may_be_2d_axis_misaligned_to_render_surface = if previous_misaligned
-                    || TransformsMayBe2dAxisMisaligned::<B>(
+                    || TransformsMayBe2dAxisMisaligned(
                         self.effect_stack_[previous_index]
                             .transform
                             .as_ref()
@@ -1260,7 +1355,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
         self.EffectStateMayBe2dAxisMisalignedToRenderSurface(self.effect_stack_.len())
     }
 
-    fn SyntheticEffectType(&mut self, clip: &B::ClipNode) -> CcEffectType {
+    fn SyntheticEffectType(&mut self, clip: &ClipPaintPropertyNode) -> CcEffectType {
         let mut effect_type = CcEffectType::kEffect;
         if clip.PaintClipRectIsRounded() || clip.HasClipPath() {
             effect_type |= CcEffectType::kSyntheticForNonTrivialClip;
@@ -1272,7 +1367,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
             .clone()
             .expect("current effect must retain its transform");
         if self.CurrentEffectMayBe2dAxisMisalignedToRenderSurface()
-            || TransformsMayBe2dAxisMisaligned::<B>(&clip_transform, &current_transform)
+            || TransformsMayBe2dAxisMisaligned(&clip_transform, &current_transform)
         {
             effect_type |= CcEffectType::kSyntheticFor2dAxisAlignment;
         }
@@ -1281,10 +1376,10 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:984-1036.
     fn ShaderBasedRRect(
-        clip: &B::ClipNode,
+        clip: &ClipPaintPropertyNode,
         effect_type: CcEffectType,
-        transform: &B::TransformNode,
-        _next_effect: Option<&B::EffectNode>,
+        transform: &TransformPaintPropertyNode,
+        _next_effect: Option<&EffectPaintPropertyNode>,
     ) -> Option<RRectF> {
         if effect_type.contains(CcEffectType::kSyntheticFor2dAxisAlignment) || clip.HasClipPath() {
             return None;
@@ -1307,7 +1402,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
 
         let local_transform = clip.LocalTransformSpaceUnalias();
         if &local_transform != transform {
-            let projection = B::SourceToDestinationProjection(&local_transform, transform);
+            let projection = SourceToDestinationProjection(&local_transform, transform);
             if !projection.IsIdentityOrTranslation() {
                 return None;
             }
@@ -1325,8 +1420,8 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:1038-1213.
     fn SynthesizeCcEffectsForClipsIfNeeded(
         &mut self,
-        target_clip: &B::ClipNode,
-        next_effect: Option<&B::EffectNode>,
+        target_clip: &ClipPaintPropertyNode,
+        next_effect: Option<&EffectPaintPropertyNode>,
     ) -> i32 {
         let mut backdrop_effect_clip_id = kInvalidPropertyNodeId;
         let mut should_realize_backdrop_effect = false;
@@ -1364,7 +1459,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
                     .clip
                     .as_ref()
                     .expect("enclosing effect must retain its clip");
-                if IsNodeOnAncestorChain::<B>(&lca, &pre_exit_clip, enclosing_clip) {
+                if IsNodeOnAncestorChain(&lca, &pre_exit_clip, enclosing_clip) {
                     break;
                 }
             }
@@ -1422,7 +1517,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
                         .property_trees_mut()
                         .effect_tree_mutable()
                         .MutableNode(synthetic_effect_id);
-                    synthetic_effect.element_id = B::NewUniqueElementId();
+                    synthetic_effect.element_id = NewUniqueElementId();
                     synthetic_effect.render_surface_reason =
                         RenderSurfaceReason::kClipAxisAlignment;
                 }
@@ -1560,7 +1655,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
     }
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:1215-1310.
-    fn BuildEffectNodesRecursively(&mut self, next_effect: &B::EffectNode) {
+    fn BuildEffectNodesRecursively(&mut self, next_effect: &EffectPaintPropertyNode) {
         if self.current_.effect.as_ref() == Some(next_effect) {
             return;
         }
@@ -1632,7 +1727,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
                 .effect_tree_mutable()
                 .MutableNode(effect_node_id);
             if effect_node.element_id.IsValid() {
-                effect_node.element_id = B::NewUniqueElementId();
+                effect_node.element_id = NewUniqueElementId();
             }
         } else {
             next_effect.SetCcNodeId(self.new_sequence_number_, real_effect_node_id);
@@ -1675,8 +1770,8 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:845-903.
     pub fn SwitchToEffectNodeWithSynthesizedClip(
         &mut self,
-        next_effect: &B::EffectNode,
-        next_clip: &B::ClipNode,
+        next_effect: &EffectPaintPropertyNode,
+        next_clip: &ClipPaintPropertyNode,
         layer_draws_content: bool,
     ) -> i32 {
         let current_effect = self
@@ -1711,9 +1806,9 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
         effect_id: i32,
         render_surface_reason: RenderSurfaceReason,
         effect_type: CcEffectType,
-        effect: B::EffectNode,
-        clip: B::ClipNode,
-        transform: B::TransformNode,
+        effect: EffectPaintPropertyNode,
+        clip: ClipPaintPropertyNode,
+        transform: TransformPaintPropertyNode,
     ) {
         let previous_transform = if effect.IsRoot() {
             None
@@ -1763,7 +1858,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:1403-1471.
     pub fn UpdateConditionalRenderSurfaceReasons(
         &mut self,
-        layers: &[LayerRef<B>],
+        layers: &[LayerRef],
         layers_having_text: &HashSet<i32>,
         layers_having_video: &HashSet<i32>,
     ) {
@@ -1803,13 +1898,13 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:1490-1508.
     pub fn EnsureCompositorNodesForAnchorPositionAdjustmentContainers(
         &mut self,
-        transforms: &StackTransformPaintPropertyNodeVector<B>,
+        transforms: &StackTransformPaintPropertyNodeVector,
     ) {
         if self.anchor_position_adjustment_container_ids_.is_empty() {
             return;
         }
         for transform in transforms {
-            if let Some(scroll) = B::ScrollNodeForTransform(transform) {
+            if let Some(scroll) = ScrollPaintPropertyNodeForTransform(transform) {
                 if self
                     .anchor_position_adjustment_container_ids_
                     .contains(&scroll.GetCompositorElementId())
@@ -1829,7 +1924,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
     fn PopulateCcEffectNode(
         &mut self,
         effect_node_id: i32,
-        effect: &B::EffectNode,
+        effect: &EffectPaintPropertyNode,
         output_clip_id: i32,
     ) {
         let transform = effect.LocalTransformSpaceUnalias();
@@ -1848,7 +1943,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
             .MutableNode(effect_node_id);
         effect_node.element_id = effect.GetCompositorElementId();
         effect_node.clip_id = output_clip_id;
-        effect_node.render_surface_reason = RenderSurfaceReasonForEffect::<B>(effect);
+        effect_node.render_surface_reason = RenderSurfaceReasonForEffect(effect);
         effect_node.opacity = effect.Opacity();
         effect_node.transform_id = transform_id;
         effect_node.needs_effect_for_2d_scale_transform = effect.NeedsEffectFor2DScaleTransform();
@@ -1864,7 +1959,7 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
             effect_node.filters = filter;
         }
         effect_node.double_sided = !transform.IsBackfaceHidden();
-        effect_node.effect_changed = effect.NodeChanged() != B::UnchangedPaintPropertyChange();
+        effect_node.effect_changed = effect.NodeChanged() != PaintPropertyChange::Unchanged;
         effect_node.view_transition_element_resource_id = effect.ViewTransitionElementResourceId();
         effect_node.subtree_capture_id = effect.SubtreeCaptureId();
     }
@@ -1891,12 +1986,12 @@ impl<'manager, 'context, B: PropertyTreeManagerTypes, C: PropertyTreeManagerClie
 }
 
 // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:82-109.
-fn UpdateCcTransformLocalMatrix<B: PropertyTreeManagerTypes>(
-    compositor_node: &mut TransformNode<<B as crate::commit::CommitTypes>::Transform>,
-    transform_node: &B::TransformNode,
+fn UpdateCcTransformLocalMatrix(
+    compositor_node: &mut TransformNode<GfxTransform>,
+    transform_node: &TransformPaintPropertyNode,
 ) {
     if transform_node.HasStickyConstraint() || transform_node.HasAnchorPositionScrollData() {
-        debug_assert!(compositor_node.local == <B as crate::commit::CommitTypes>::Transform::default());
+        debug_assert!(compositor_node.local == GfxTransform::default());
         debug_assert!(compositor_node.origin == Default::default());
     } else if transform_node.HasScrollNode() {
         debug_assert!(transform_node.IsIdentityOr2dTranslation());
@@ -1905,7 +2000,7 @@ fn UpdateCcTransformLocalMatrix<B: PropertyTreeManagerTypes>(
             &PointF::new(-translation.x(), -translation.y()),
             DamageReason::kUntracked,
         );
-        debug_assert!(compositor_node.local == <B as crate::commit::CommitTypes>::Transform::default());
+        debug_assert!(compositor_node.local == GfxTransform::default());
         debug_assert!(compositor_node.origin == Default::default());
     } else {
         compositor_node.local = transform_node.Matrix();
@@ -1915,9 +2010,9 @@ fn UpdateCcTransformLocalMatrix<B: PropertyTreeManagerTypes>(
 }
 
 // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:230-244.
-fn UpdateCcScrollingContentsCullRect<B: PropertyTreeManagerTypes>(
+fn UpdateCcScrollingContentsCullRect(
     scroll_tree: &mut crate::cc::trees::property_tree::ScrollTree,
-    scroll_node: &B::ScrollNode,
+    scroll_node: &ScrollPaintPropertyNode,
     enabled: bool,
 ) {
     assert!(enabled);
@@ -1930,10 +2025,10 @@ fn UpdateCcScrollingContentsCullRect<B: PropertyTreeManagerTypes>(
 }
 
 // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:900-920.
-fn IsNodeOnAncestorChain<B: PropertyTreeManagerTypes>(
-    find: &B::ClipNode,
-    current: &B::ClipNode,
-    ancestor: &B::ClipNode,
+fn IsNodeOnAncestorChain(
+    find: &ClipPaintPropertyNode,
+    current: &ClipPaintPropertyNode,
+    ancestor: &ClipPaintPropertyNode,
 ) -> bool {
     debug_assert!(ancestor.IsAncestorOf(current));
     let mut node = current.clone();
@@ -1946,118 +2041,166 @@ fn IsNodeOnAncestorChain<B: PropertyTreeManagerTypes>(
     false
 }
 
-// Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:414-427.
-enum TransformAlignmentNodeAdapter<'a, B: PropertyTreeManagerTypes> {
-    Borrowed(&'a B::TransformNode),
-    Owned(B::TransformNode),
-}
-
-impl<B: PropertyTreeManagerTypes> TransformAlignmentNodeAdapter<'_, B> {
-    fn node(&self) -> &B::TransformNode {
-        match self {
-            Self::Borrowed(node) => node,
-            Self::Owned(node) => node,
-        }
-    }
-}
-
-impl<B: PropertyTreeManagerTypes> Clone for TransformAlignmentNodeAdapter<'_, B> {
-    fn clone(&self) -> Self {
-        match self {
-            Self::Borrowed(node) => Self::Borrowed(node),
-            Self::Owned(node) => Self::Owned(node.clone()),
-        }
-    }
-}
-
-impl<B: PropertyTreeManagerTypes> PartialEq for TransformAlignmentNodeAdapter<'_, B> {
-    fn eq(&self, other: &Self) -> bool {
-        self.node() == other.node()
-    }
-}
-
-impl<B: PropertyTreeManagerTypes> TransformAlignmentNode for TransformAlignmentNodeAdapter<'_, B> {
-    fn HasActiveTransformAnimation(&self) -> bool {
-        self.node().HasActiveTransformAnimation()
-    }
-    fn TransformAnimationIsAxisAligned(&self) -> bool {
-        self.node().TransformAnimationIsAxisAligned()
-    }
-    fn UnaliasedParent(&self) -> Option<Self> {
-        self.node().UnaliasedParent().map(Self::Owned)
-    }
-    fn LowestCommonAncestor(&self, other: &Self) -> Self {
-        Self::Owned(self.node().PropertyTreeLowestCommonAncestor(other.node()))
-    }
-    fn ProjectionToPreserves2dAxisAlignment(&self, destination: &Self) -> bool {
-        B::SourceToDestinationProjection(self.node(), destination.node()).Preserves2dAxisAlignment()
-    }
-}
-
-fn TransformsMayBe2dAxisMisaligned<B: PropertyTreeManagerTypes>(
-    a: &B::TransformNode,
-    b: &B::TransformNode,
+// Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:404-427.
+fn TransformsToAncestorHaveNonAxisAlignedActiveAnimation(
+    descendant: &TransformPaintPropertyNode,
+    ancestor: &TransformPaintPropertyNode,
 ) -> bool {
-    ClassifyTransformAxisMisalignment(
-        &TransformAlignmentNodeAdapter::<B>::Borrowed(a),
-        &TransformAlignmentNodeAdapter::<B>::Borrowed(b),
+    if descendant == ancestor {
+        return false;
+    }
+    let mut node = descendant.clone();
+    while &node != ancestor {
+        if node.HasActiveTransformAnimation() && !node.TransformAnimationIsAxisAligned() {
+            return true;
+        }
+        node = node
+            .UnaliasedParent()
+            .expect("ancestor must be on the unaliased transform chain");
+    }
+    false
+}
+
+fn TransformsMayBe2dAxisMisaligned(
+    a: &TransformPaintPropertyNode,
+    b: &TransformPaintPropertyNode,
+) -> bool {
+    if a == b {
+        return false;
+    }
+    if !SourceToDestinationProjection(a, b).Preserves2dAxisAlignment() {
+        return true;
+    }
+    let lca = a.PropertyTreeLowestCommonAncestor(b);
+    TransformsToAncestorHaveNonAxisAlignedActiveAnimation(a, &lca)
+        || TransformsToAncestorHaveNonAxisAlignedActiveAnimation(b, &lca)
+}
+
+// Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:1311-1324.
+pub(crate) fn IsConditionalRenderSurfaceReason(reason: RenderSurfaceReason) -> bool {
+    matches!(
+        reason,
+        RenderSurfaceReason::kBlendModeDstIn
+            | RenderSurfaceReason::kOpacity
+            | RenderSurfaceReason::kOpacityAnimation
     )
 }
 
+fn ConditionalRenderSurfaceReason(effect: &EffectPaintPropertyNode) -> RenderSurfaceReason {
+    if effect.BlendMode() == BlendMode::kDstIn {
+        return RenderSurfaceReason::kBlendModeDstIn;
+    }
+    if effect.Opacity() != 1.0 {
+        return RenderSurfaceReason::kOpacity;
+    }
+    if effect.HasActiveOpacityAnimation() {
+        return RenderSurfaceReason::kOpacityAnimation;
+    }
+    RenderSurfaceReason::kNone
+}
+
 // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:1326-1365.
-struct EffectSurfaceSourceAdapter<'a, B: PropertyTreeManagerTypes>(&'a B::EffectNode);
-
-impl<B: PropertyTreeManagerTypes> EffectSurfaceSource for EffectSurfaceSourceAdapter<'_, B> {
-    fn has_filter(&self) -> bool {
-        self.0.HasFilter()
+// Returns the first source-ordered reason that requires a render surface.
+fn RenderSurfaceReasonForEffect(effect: &EffectPaintPropertyNode) -> RenderSurfaceReason {
+    if effect.HasFilter() || effect.RequiresCompositingForWillChangeFilter() {
+        return RenderSurfaceReason::kFilter;
     }
-    fn will_change_filter(&self) -> bool {
-        self.0.RequiresCompositingForWillChangeFilter()
+    if effect.HasActiveFilterAnimation() {
+        return RenderSurfaceReason::kFilterAnimation;
     }
-    fn active_filter_animation(&self) -> bool {
-        self.0.HasActiveFilterAnimation()
+    if effect.HasBackdropFilter() || effect.RequiresCompositingForWillChangeBackdropFilter() {
+        return RenderSurfaceReason::kBackdropFilter;
     }
-    fn has_backdrop_filter(&self) -> bool {
-        self.0.HasBackdropFilter()
+    if effect.HasActiveBackdropFilterAnimation() {
+        return RenderSurfaceReason::kBackdropFilterAnimation;
     }
-    fn will_change_backdrop_filter(&self) -> bool {
-        self.0.RequiresCompositingForWillChangeBackdropFilter()
+    if !matches!(effect.BlendMode(), BlendMode::kSrcOver | BlendMode::kDstIn) {
+        return RenderSurfaceReason::kBlendMode;
     }
-    fn active_backdrop_filter_animation(&self) -> bool {
-        self.0.HasActiveBackdropFilterAnimation()
+    if effect.HasValidViewTransitionElementResourceId() {
+        return RenderSurfaceReason::kViewTransitionParticipant;
     }
-    fn blend_mode(&self) -> BlendMode {
-        self.0.BlendMode()
+    if effect.RequiresCompositingForUnboundedElement() {
+        return RenderSurfaceReason::kUnboundedElement;
     }
-    fn has_view_transition_resource(&self) -> bool {
-        self.0.HasValidViewTransitionElementResourceId()
+    if effect.FlattensAtLeafOf3DScene() {
+        return RenderSurfaceReason::k3dTransformFlattening;
     }
-    fn unbounded_element(&self) -> bool {
-        self.0.RequiresCompositingForUnboundedElement()
+    if effect.HasElementCaptureId() {
+        return RenderSurfaceReason::kSubtreeIsBeingCaptured;
     }
-    fn flattens_3d_scene(&self) -> bool {
-        self.0.FlattensAtLeafOf3DScene()
-    }
-    fn has_element_capture(&self) -> bool {
-        self.0.HasElementCaptureId()
-    }
-    fn opacity(&self) -> f32 {
-        self.0.Opacity()
-    }
-    fn active_opacity_animation(&self) -> bool {
-        self.0.HasActiveOpacityAnimation()
-    }
+    ConditionalRenderSurfaceReason(effect)
 }
 
-fn RenderSurfaceReasonForEffect<B: PropertyTreeManagerTypes>(
-    effect: &B::EffectNode,
-) -> RenderSurfaceReason {
-    ClassifyRenderSurfaceReason(&EffectSurfaceSourceAdapter::<B>(effect))
-}
+// Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:1403-1471.
+// Resolves conditional render surfaces bottom-up after layer membership is
+// known; promotion/removal and ancestor propagation in source order.
+fn ResolveConditionalRenderSurfaceReasons<
+    F: compositor_tree::property_types::FilterOperations,
+    P: compositor_tree::property_types::PropertyPath,
+>(
+    effects: &mut [EffectNode<F, P>],
+    first_effect_id: usize,
+    effect_layer_counts: &mut [i32],
+    has_text: &mut [bool],
+    has_video: &[bool],
+) {
+    let mut trace = browser_tracing::span(
+        "compositor.layerize",
+        "Compositor.Layerize.ResolveRenderSurfaces",
+    );
+    assert_eq!(effects.len(), effect_layer_counts.len());
+    assert_eq!(effects.len(), has_text.len());
+    assert_eq!(effects.len(), has_video.len());
+    let (mut visited, mut promoted, mut removed, mut propagated) = (0usize, 0usize, 0usize, 0usize);
+    let mut has_child_surface = vec![false; effects.len()];
+    for id in (first_effect_id..effects.len()).rev() {
+        visited += 1;
+        let effect = &mut effects[id];
+        if effect.render_surface_reason == RenderSurfaceReason::kNone
+            && effect.needs_effect_for_2d_scale_transform
+            && effect_layer_counts[id] >= 2
+            && !has_text[id]
+            && !has_video[id]
+        {
+            effect.render_surface_reason =
+                RenderSurfaceReason::k2DScaleTransformWithCompositedDescendants;
+            promoted += 1;
+        }
 
+        if effect_layer_counts[id] < 2
+            && IsConditionalRenderSurfaceReason(effect.render_surface_reason)
+            && (effect.render_surface_reason != RenderSurfaceReason::kBlendModeDstIn
+                || !(has_child_surface[id] || effect.is_fast_rounded_corner))
+        {
+            effect.render_surface_reason = RenderSurfaceReason::kNone;
+            removed += 1;
+        }
+
+        let parent_id = effect.parent_id as usize;
+        debug_assert_ne!(-1, effect_layer_counts[parent_id]);
+        if effect.HasRenderSurface() {
+            effect_layer_counts[parent_id] += 1;
+            has_child_surface[parent_id] = true;
+            propagated += 1;
+        } else {
+            effect_layer_counts[parent_id] += effect_layer_counts[id];
+            has_child_surface[parent_id] |= has_child_surface[id];
+        }
+        has_text[parent_id] |= has_text[id];
+
+        #[cfg(debug_assertions)]
+        {
+            effect_layer_counts[id] = -1;
+        }
+    }
+    trace.set("effect_nodes", visited as f64);
+    trace.set("scale_promotions", promoted as f64);
+    trace.set("conditional_removals", removed as f64);
+    trace.set("child_surfaces_propagated", propagated as f64);
+}
 // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:68-71.
-impl<B: PropertyTreeManagerTypes, C: PropertyTreeManagerClient<B> + ?Sized> Drop
-    for PropertyTreeManager<'_, '_, B, C>
+impl Drop for PropertyTreeManager<'_, '_, '_>
 {
     fn drop(&mut self) {
         // A second panic from Drop aborts the process and prevents the page

@@ -5,22 +5,26 @@
 // Source: third_party/blink/renderer/platform/graphics/compositing/adjust_mask_layer_geometry.h:1-26.
 // Source: third_party/blink/renderer/platform/graphics/compositing/adjust_mask_layer_geometry.cc:1-43.
 
-use crate::adapter::{
-    geometry::{RectF, Size, SizeF, Vector2dF},
-    paint_geometry::MaskGeometryMapper,
+use super::paint_artifact_compositor::{
+    GeometryMapperContext, RootTransformNode, TransformPaintPropertyNode,
 };
+use crate::adapter::geometry::{RectF, Size, SizeF, Vector2dF};
+use crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper::GeometryMapper;
 
 // Source: third_party/blink/renderer/platform/graphics/compositing/adjust_mask_layer_geometry.h:13-22.
 // Source: third_party/blink/renderer/platform/graphics/compositing/adjust_mask_layer_geometry.cc:16-20.
-pub fn AdjustMaskLayerGeometry<M: MaskGeometryMapper + ?Sized>(
-    mapper: &M,
-    transform: &M::TransformPaintPropertyNode,
+pub fn AdjustMaskLayerGeometry(
+    transform: &TransformPaintPropertyNode,
     layer_offset: &mut Vector2dF,
     layer_bounds: &mut Size,
 ) {
     // Source: third_party/blink/renderer/platform/graphics/compositing/adjust_mask_layer_geometry.cc:21-33.
     let mut pixel_rect = RectF::FromSize(SizeF::new(1.0, 1.0));
-    mapper.SourceToDestinationRectFromRoot(transform, &mut pixel_rect);
+    GeometryMapper::<GeometryMapperContext>::SourceToDestinationRect(
+        &RootTransformNode(),
+        transform,
+        &mut pixel_rect,
+    );
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/adjust_mask_layer_geometry.cc:34-40.
     const K_MAX_OUTSET: i32 = 1000;

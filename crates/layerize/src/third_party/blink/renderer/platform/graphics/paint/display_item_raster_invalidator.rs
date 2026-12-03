@@ -51,7 +51,7 @@ pub struct DisplayItemRasterInvalidator<'a, 's> {
     new_display_items_: &'a [DisplayItem],
     old_image_content_revisions_: &'a [Vec<(u64, u64)>],
     new_image_content_revisions_: &'a [Vec<(u64, u64)>],
-    mapper_: &'a ChunkToLayerMapper<'a, CpuGeometryMapper>,
+    mapper_: &'a ChunkToLayerMapper<'a>,
     old_display_items_index_: HashMap<DisplayItemClientId, Vec<usize>>,
 }
 impl<'a, 's> DisplayItemRasterInvalidator<'a, 's> {
@@ -63,7 +63,7 @@ impl<'a, 's> DisplayItemRasterInvalidator<'a, 's> {
         invalidator: &'a mut RasterInvalidatorSink<'s>,
         old: &'a [DisplayItem],
         new: &'a [DisplayItem],
-        mapper: &'a ChunkToLayerMapper<'a, CpuGeometryMapper>,
+        mapper: &'a ChunkToLayerMapper<'a>,
     ) -> Self {
         Self {
             invalidator_: invalidator,

@@ -18,7 +18,6 @@ use crate::{
         geometry::{Rect, RectF, Vector2dF},
         layer_tree_impl::Color4f,
         main_layer::LayerContext,
-        pending_layer::{PendingPropertyTreeState, PendingTransformNode},
         property_types::BlendMode,
     },
     cc::layers::{
@@ -243,7 +242,6 @@ impl ContentLayerClientImpl {
         let is_mask = layer_state.EffectBlendMode() == BlendMode::kDstIn;
         if is_mask {
             AdjustMaskLayerGeometry(
-                services,
                 &pending.GetPropertyTreeState().transform(),
                 &mut offset,
                 &mut bounds,
@@ -371,7 +369,7 @@ impl ContentLayerClientImpl {
             .Finalize();
         self.cc_picture_layer_
             .LayerRef()
-            .SetBackgroundColor(pending.ComputeBackgroundColor(services), c);
+            .SetBackgroundColor(pending.ComputeBackgroundColor(), c);
         let contents_opaque = self.cc_picture_layer_.LayerRef().background_color(c)
             != Color4f::default()
             && pending.RectKnownToBeOpaque().Contains(RectF::new(

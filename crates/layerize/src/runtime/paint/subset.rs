@@ -151,41 +151,6 @@ impl PaintChunkSubset {
         serde_json::to_string_pretty(&self.ToJSON()).expect("PaintChunkSubset JSON")
     }
 }
-impl<B> crate::adapter::pending_layer::PendingPaintChunkSubset<B> for PaintChunkSubset
-where
-    B: crate::adapter::pending_layer::PendingLayerTypes<
-        PaintArtifact = PaintArtifact,
-        PaintChunk = PaintChunk,
-    >,
-{
-    fn FromFirst(artifact: Arc<PaintArtifact>, index: usize) -> Self {
-        Self::from_first(artifact, index)
-    }
-    fn artifact(&self) -> &Arc<PaintArtifact> {
-        self.artifact()
-    }
-    fn SetPaintArtifact(&mut self, artifact: Arc<PaintArtifact>) {
-        self.set_artifact(artifact)
-    }
-    fn Merge(&mut self, guest: &Self) {
-        self.merge(guest)
-    }
-    fn len(&self) -> usize {
-        self.len()
-    }
-    fn chunk<'a>(&'a self, access: &'a ArtifactAccess, index: usize) -> &'a PaintChunk {
-        PaintChunkSubset::chunk(self, access, index)
-    }
-    fn ToDebugJson(&self) -> String {
-        self.to_debug_json()
-    }
-}
-impl crate::adapter::paint_artifact_compositor::ArtifactChunkSubset for PaintChunkSubset {
-    fn ApproximateUnsharedMemoryUsage(&self) -> usize {
-        self.approximate_unshared_memory_usage()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

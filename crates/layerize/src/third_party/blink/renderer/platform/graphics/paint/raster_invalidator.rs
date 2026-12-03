@@ -117,7 +117,7 @@ struct PaintChunkInfo {
 impl PaintChunkInfo {
     fn new(
         bounds: Size,
-        mapper: &ChunkToLayerMapper<'_, Mapper>,
+        mapper: &ChunkToLayerMapper<'_>,
         access: &ArtifactAccess,
         artifact: &PaintArtifact,
         index: usize,

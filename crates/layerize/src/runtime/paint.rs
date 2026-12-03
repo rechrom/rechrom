@@ -21,14 +21,13 @@ use paint_artifact::paint_property_tree;
 // commit vocabulary shared with the impl half.
 pub use crate::commit::paint::*;
 mod artifact_nodes;
-mod artifact_record;
 mod conversion_nodes;
 mod scroll_nodes;
 mod scrollbar;
-pub use artifact_nodes::{CpuCanvasSnapshot, CpuLayersAsJson};
+pub use artifact_nodes::*;
 pub use scrollbar::{Scrollbar, ScrollbarCanvas};
 mod reasons;
-pub use reasons::CpuCompositingReasons;
+pub use reasons::{CompositingReason, CpuCompositingReasons};
 mod geometry_nodes;
 mod invalidation;
 pub use invalidation::*;
@@ -38,6 +37,7 @@ mod pending_nodes;
 mod pending_values;
 pub use pending_values::*;
 mod property_state;
+pub use property_state::PendingUpcastResult;
 mod layer_services;
 pub use layer_services::*;
 mod subset;
@@ -60,15 +60,7 @@ pub struct PaintInput {
 }
 
 impl PaintInput {
-    pub fn ViewportProperties<B>(
-        &self,
-    ) -> crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::ViewportProperties<B>
-    where
-        B: crate::adapter::pending_layer::PendingLayerTypes<
-            TransformNode = TransformNode,
-            ClipNode = ClipNode,
-        >,
-    {
+    pub fn ViewportProperties(&self) -> crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::ViewportProperties {
         let viewport = self
             .artifact
             .compositor_viewport
@@ -399,76 +391,4 @@ fn clear_effect_changed(node: &paint_property_tree::EffectPaintPropertyNode, seq
     paint_artifact::property_cell::with_access(|a| node.ClearChangedToRoot(a, sequence_number));
 }
 
-// This is a direct native value projection, independent of a complete PAC
-// family. The mapper implementation remains the Paint owner's responsibility.
-impl<M> crate::adapter::paint_geometry::PaintChunkView<M> for PaintChunk
-where
-    M: crate::adapter::paint_geometry::ChunkGeometryMapper<
-            PropertyTreeState = PropertyTreeState,
-        > + ?Sized,
-{
-    fn properties_unalias(&self) -> PropertyTreeState {
-        PropertyTreeState::from_source(&self.properties)
-    }
-    fn raster_effect_outset(&self) -> crate::adapter::paint_geometry::RasterEffectOutset {
-        use crate::adapter::paint_geometry::RasterEffectOutset as Output;
-        match self.raster_effect_outset {
-            paint::artifact::RasterEffectOutset::kNone => Output::kNone,
-            paint::artifact::RasterEffectOutset::kHalfPixel => Output::kHalfPixel,
-            paint::artifact::RasterEffectOutset::kWholePixel => Output::kWholePixel,
-        }
-    }
-}
 
-impl<B> crate::adapter::paint_artifact_compositor::ArtifactPaintChunk<B> for PaintChunk
-where
-    B: crate::adapter::paint_artifact_compositor::PaintArtifactCompositorTypes<
-        PaintChunk = PaintChunk,
-        TransformNode = TransformNode,
-        ClipNode = ClipNode,
-        EffectNode = EffectNode,
-    >,
-{
-
-    fn CanMatchOldChunk(&self) -> bool {
-        paint::artifact::PaintChunk::CanMatchOldChunk(self)
-    }
-    fn SameRawTransform(&self, other: &PaintChunk) -> bool {
-        Arc::ptr_eq(&self.properties.transform, &other.properties.transform)
-    }
-    fn UnaliasedTransform(&self) -> TransformNode {
-        TransformNode::from_arc(Arc::clone(&self.properties.transform))
-    }
-    fn UnaliasedClip(&self) -> ClipNode {
-        ClipNode::from_arc(Arc::clone(&self.properties.clip))
-    }
-    fn UnaliasedEffect(&self) -> EffectNode {
-        EffectNode::from_arc(Arc::clone(&self.properties.effect))
-    }
-    fn opaque_rect(&self) -> crate::commit::geometry::Rect {
-        // The native producer's integer-cell opacity proof is retained before
-        // converting its scalar ABI to gfx's integer value representation.
-        let rect = self.rect_known_to_be_opaque.enclosed();
-        crate::commit::geometry::Rect::new(
-            rect.x as i32,
-            rect.y as i32,
-            rect.width as i32,
-            rect.height as i32,
-        )
-    }
-    fn SameRawProperties(&self, other: &PaintChunk) -> bool {
-        self.properties.same_nodes(&other.properties)
-    }
-    fn IdToString(&self) -> String {
-        format!("{:?}", self.id)
-    }
-    fn RawTransformForDebug(&self) -> TransformNode {
-        TransformNode::from_arc(Arc::clone(&self.properties.transform))
-    }
-    fn RawClipForDebug(&self) -> ClipNode {
-        ClipNode::from_arc(Arc::clone(&self.properties.clip))
-    }
-    fn RawEffectForDebug(&self) -> EffectNode {
-        EffectNode::from_arc(Arc::clone(&self.properties.effect))
-    }
-}

@@ -20,21 +20,15 @@ impl<B: crate::adapter::picture_layer::PictureLayerTypes>
 pub trait CpuPaintServices<B: crate::adapter::picture_layer::PictureLayerTypes>:
     crate::adapter::picture_layer::PictureLayerServices<B>
     + crate::adapter::solid_color_layer::SolidColorLayerServices<B>
-    + crate::adapter::paint_artifact_compositor::SynthesizedClipPaintServices<B>
-    + crate::third_party::blink::renderer::platform::graphics::compositing::layers_as_json::LayersAsJsonColor
 where
-    B: crate::adapter::solid_color_layer::SolidColorLayerTypes
-        + crate::adapter::paint_artifact_compositor::SynthesizedClipTypes,
+    B: crate::adapter::solid_color_layer::SolidColorLayerTypes,
 {
 }
 impl<
         B: crate::adapter::picture_layer::PictureLayerTypes
-            + crate::adapter::solid_color_layer::SolidColorLayerTypes
-            + crate::adapter::paint_artifact_compositor::SynthesizedClipTypes,
+            + crate::adapter::solid_color_layer::SolidColorLayerTypes,
         T: crate::adapter::picture_layer::PictureLayerServices<B>
             + crate::adapter::solid_color_layer::SolidColorLayerServices<B>
-            + crate::adapter::paint_artifact_compositor::SynthesizedClipPaintServices<B>
-        + crate::third_party::blink::renderer::platform::graphics::compositing::layers_as_json::LayersAsJsonColor
             + ?Sized,
     > CpuPaintServices<B> for T
 {

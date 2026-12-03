@@ -7,14 +7,11 @@
 //! The implementation walks the resident Paint property nodes and their
 //! canonical GeometryMapper cache. It does not build a parallel ancestry tree.
 
-use super::{ClipNode, EffectNode, PropertyTreeState, TransformNode};
+use super::{ClipNode, EffectNode, PaintPropertyChange, PropertyTreeState, TransformNode};
 use crate::{
     adapter::{
         geometry::{Rect, RectF, ToEnclosingRect},
         input_types::ElementId,
-        pending_layer::{
-            PendingEffectNode, PendingPropertyTreeState, PendingTransformNode, PendingUpcastResult,
-        },
         property_types::BlendMode,
     },
     cc::trees::sticky_position_constraint::CanMergeResult,
@@ -22,6 +19,14 @@ use crate::{
     third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache,
 };
 use paint_artifact::paint_property_tree;
+
+/// PropertyTreeState::CanUpcastWith's result (property_tree_state.cc:124-196):
+/// the upcast state and whether the merge depends on the scroll range.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PendingUpcastResult<S> {
+    pub upcasted_state: S,
+    pub scroll_range_dependent: bool,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TransformCompositingBoundaryType {
@@ -235,25 +240,20 @@ fn clip_chain_in_transform_compositing_boundary(
     true
 }
 
-impl PendingPropertyTreeState for PropertyTreeState {
-    type PaintPropertyChange = paint_property_tree::PaintPropertyChangeType;
-    type TransformNode = TransformNode;
-    type ClipNode = ClipNode;
-    type EffectNode = EffectNode;
-
-    fn EffectRequiresCompositingForBackdropFilterMask(&self) -> bool {
+impl PropertyTreeState {
+    pub fn EffectRequiresCompositingForBackdropFilterMask(&self) -> bool {
         super::read(|a| self.effect_.node().RequiresCompositingForBackdropFilterMask(a))
     }
-    fn EffectRequiresCompositingForCanvasChild(&self) -> bool {
+    pub fn EffectRequiresCompositingForCanvasChild(&self) -> bool {
         super::read(|a| self.effect_.node().RequiresCompositingForCanvasChild(a))
     }
-    fn ChangedToRoot(&self, change: Self::PaintPropertyChange) -> bool {
+    pub fn ChangedToRoot(&self, change: PaintPropertyChange) -> bool {
         paint_artifact::property_cell::with_access(|a| self.as_source().ChangedToRoot(a, change))
     }
-    fn SameEffectNode(&self, other: &Self) -> bool {
+    pub fn SameEffectNode(&self, other: &Self) -> bool {
         self.effect_ == other.effect_
     }
-    fn EffectUnaliasedParentSameAs(&self, ancestor: &Self) -> bool {
+    pub fn EffectUnaliasedParentSameAs(&self, ancestor: &Self) -> bool {
         super::read(|a| {
             ancestor
                 .effect_
@@ -262,21 +262,21 @@ impl PendingPropertyTreeState for PropertyTreeState {
                 .is_some_and(|parent| std::sync::Arc::ptr_eq(parent, self.effect_.as_arc()))
         })
     }
-    fn EffectIsOpacityOnly(&self) -> bool {
+    pub fn EffectIsOpacityOnly(&self) -> bool {
         super::read(|a| self.effect_.node().IsOpacityOnly(a))
     }
-    fn EffectOpacity(&self) -> f32 {
+    pub fn EffectOpacity(&self) -> f32 {
         super::read(|a| self.effect_.node().state(a).opacity)
     }
-    fn EffectBlendMode(&self) -> BlendMode {
-        <EffectNode as PendingEffectNode<TransformNode, usize>>::BlendMode(&self.effect_)
+    pub fn EffectBlendMode(&self) -> BlendMode {
+        self.effect_.BlendMode()
     }
-    fn CanUpcastWith(
+    pub fn CanUpcastWith(
         &self,
         guest: &Self,
         merge_fixed_layers: bool,
         merge_sticky_layers: bool,
-        is_composited_scroll: &mut dyn FnMut(&Self::TransformNode) -> bool,
+        is_composited_scroll: &mut dyn FnMut(&TransformNode) -> bool,
     ) -> Option<PendingUpcastResult<Self>> {
         debug_assert_eq!(self.effect_, guest.effect_);
         let mut scroll_range_dependent = false;
@@ -339,26 +339,26 @@ impl PendingPropertyTreeState for PropertyTreeState {
             scroll_range_dependent,
         })
     }
-    fn NearestScrollTranslationNode(&self) -> Self::TransformNode {
+    pub fn NearestScrollTranslationNode(&self) -> TransformNode {
         self.transform_.PropertyTreeNearestScrollTranslationNode()
     }
-    fn SameNearestDirectlyCompositedAncestor(&self, other: &Self) -> bool {
+    pub fn SameNearestDirectlyCompositedAncestor(&self, other: &Self) -> bool {
         nearest_directly_composited_ancestor(&self.transform_)
             == nearest_directly_composited_ancestor(&other.transform_)
     }
-    fn ToDebugString(&self) -> String {
+    pub fn ToDebugString(&self) -> String {
         self.as_source().ToString()
     }
-    fn TransformNode(&self) -> Self::TransformNode {
+    pub fn TransformNode(&self) -> TransformNode {
         self.transform_.clone()
     }
-    fn ClipNode(&self) -> Self::ClipNode {
+    pub fn ClipNode(&self) -> ClipNode {
         self.clip_.clone()
     }
-    fn EffectNode(&self) -> Self::EffectNode {
+    pub fn EffectNode(&self) -> EffectNode {
         self.effect_.clone()
     }
-    fn SetTransformNode(&mut self, transform: Self::TransformNode) {
+    pub fn SetTransformNode(&mut self, transform: TransformNode) {
         self.transform_ = transform;
     }
 }

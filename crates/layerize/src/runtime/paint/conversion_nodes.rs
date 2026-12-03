@@ -7,7 +7,6 @@ use crate::{
     adapter::{
         geometry::{RRectF, Rect, RectF, Vector2dF},
         input_types::ElementId,
-        pending_layer::PendingClipNode,
     },
     commit::skia_region::SkRegion,
 };
@@ -66,7 +65,7 @@ impl ClipNode {
     pub fn PaintClipRect(&self) -> RRectF {
         let r = read(|a| self.node().PaintClipRadii(a));
         RRectF {
-            rect: PendingClipNode::<TransformNode, usize>::PaintClipRectRect(self),
+            rect: self.PaintClipRectRect(),
             corner_radii: [r.top_left, r.top_right, r.bottom_right, r.bottom_left]
                 .map(|p| Vector2dF::new(p.x as f32, p.y as f32)),
         }

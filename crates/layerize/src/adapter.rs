@@ -2,10 +2,7 @@
 //! projection of cc::Layer's virtuals and its LayerImpl push targets).
 
 pub mod main_layer;
-pub mod paint_artifact_compositor;
 pub mod paint_geometry;
-pub mod pending_layer;
-pub mod property_tree_manager;
 pub mod painted_scrollbar_layer;
 pub mod picture_layer;
 pub mod scrollbar_layer_base;

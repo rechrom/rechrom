@@ -12,7 +12,7 @@ pub mod input {
 }
 pub mod layers {
     pub(crate) use compositor_values::scroll_hit_test_rect;
-    pub(crate) use compositor_layerize::content_layer_client;
+    pub mod content_layer_client;
     pub mod layer;
     pub mod layer_list_iterator;
     pub mod painted_scrollbar_layer;

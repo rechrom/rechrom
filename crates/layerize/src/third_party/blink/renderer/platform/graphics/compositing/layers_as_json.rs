@@ -3,23 +3,13 @@
 // Source: third_party/blink/renderer/platform/graphics/compositing/layers_as_json.h:1-72.
 // Source: third_party/blink/renderer/platform/graphics/compositing/layers_as_json.cc:1-187.
 use super::content_layer_client_impl::{ContentLayerClientRef, LayerTreeFlags};
+use super::paint_artifact_compositor::{MainPaintServices, TransformPaintPropertyNode};
 use crate::{
-    adapter::{
-        geometry::Transform,
-        main_layer::{LayerContext, MainLayerTypes},
-        paint_artifact_compositor::PaintArtifactCompositorTypes,
-        paint_geometry::TransformCacheNode,
-        pending_layer::PendingTransformNode,
-    },
+    adapter::{geometry::Transform, main_layer::LayerContext},
     cc::layers::layer::{Layer, LayerRef},
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
-/// Only the external Color native formatting primitive is injected. No Layer
-/// allocation/reference is passed to the embedding or retained by a service.
-pub trait LayersAsJsonColor {
-    fn ColorNameForLayoutTree(&self, color: crate::adapter::layer_tree_impl::Color4f) -> String;
-}
 // Source: layers_as_json.cc:22-25.
 fn RoundCloseToZero(value: f64) -> f64 {
     if value.abs() < 1e-7 {
@@ -43,11 +33,11 @@ fn TransformAsJSONArray<T: Transform>(t: &T) -> Value {
     )
 }
 // Source: layers_as_json.cc:40-103.
-pub fn CCLayerAsJSON<B: PaintArtifactCompositorTypes>(
-    layer: &Layer<B>,
+pub fn CCLayerAsJSON(
+    layer: &Layer,
     flags: LayerTreeFlags,
-    c: &LayerContext<'_, B>,
-    color: &dyn LayersAsJsonColor,
+    c: &LayerContext<'_>,
+    services: &MainPaintServices,
 ) -> Value {
     let mut out = json!({});
     if flags.includes_debug_info() {
@@ -79,7 +69,7 @@ pub fn CCLayerAsJSON<B: PaintArtifactCompositorTypes>(
     if bg.alpha != 0.
         && (flags.includes_debug_info() || (name != "Caret" && !name.contains("Scroll corner of")))
     {
-        out["backgroundColor"] = json!(color.ColorNameForLayoutTree(bg));
+        out["backgroundColor"] = json!(services.Platform().ColorNameForLayoutTree(bg));
     }
     if flags.0 & ((1 << 0) | (1 << 5)) != 0 {
         if let Some(info) = layer.debug_info(c) {
@@ -99,15 +89,15 @@ pub fn CCLayerAsJSON<B: PaintArtifactCompositorTypes>(
     out
 }
 // Source: layers_as_json.h:45-64; layers_as_json.cc:105-109.
-pub struct LayersAsJSON<B: PaintArtifactCompositorTypes> {
+pub struct LayersAsJSON {
     flags_: LayerTreeFlags,
     next_transform_id_: i32,
     layers_json_: Vec<Value>,
-    transform_id_map_: HashMap<B::TransformNode, i32>,
+    transform_id_map_: HashMap<TransformPaintPropertyNode, i32>,
     transforms_json_: Vec<Value>,
     rendering_context_map_: HashMap<i32, i32>,
 }
-impl<B: PaintArtifactCompositorTypes<Json = Value>> LayersAsJSON<B> {
+impl LayersAsJSON {
     pub fn new(flags: LayerTreeFlags) -> Self {
         Self {
             flags_: flags,
@@ -119,7 +109,7 @@ impl<B: PaintArtifactCompositorTypes<Json = Value>> LayersAsJSON<B> {
         }
     }
     // Source: layers_as_json.cc:111-153.
-    fn AddTransformJSON(&mut self, transform: &B::TransformNode) -> i32 {
+    fn AddTransformJSON(&mut self, transform: &TransformPaintPropertyNode) -> i32 {
         if let Some(id) = self.transform_id_map_.get(transform) {
             return *id;
         }
@@ -127,8 +117,7 @@ impl<B: PaintArtifactCompositorTypes<Json = Value>> LayersAsJSON<B> {
             .UnaliasedParent()
             .map_or(0, |p| self.AddTransformJSON(&p));
         let matrix = transform.Matrix();
-        let identity =
-            matrix.as_source().IsIdentity();
+        let identity = matrix.as_source().IsIdentity();
         if identity && transform.RenderingContextId() == 0 {
             self.transform_id_map_.insert(transform.clone(), parent_id);
             return parent_id;
@@ -164,12 +153,11 @@ impl<B: PaintArtifactCompositorTypes<Json = Value>> LayersAsJSON<B> {
     // of the one actual resident allocation; the builder owns diagnostic JSON only.
     pub fn AddLayer(
         &mut self,
-        layer: &LayerRef<B>,
-        transform: &B::TransformNode,
+        layer: &LayerRef,
+        transform: &TransformPaintPropertyNode,
         client: Option<&ContentLayerClientRef>,
-        c: &LayerContext<'_, B>,
-        services: &crate::runtime::paint_services::CpuMainPaintServices,
-        color: &dyn LayersAsJsonColor,
+        c: &LayerContext<'_>,
+        services: &MainPaintServices,
     ) {
         if self.flags_.0 & (1 << 4) == 0 && !layer.draws_content(c) {
             let name = layer.DebugName(c);
@@ -180,7 +168,7 @@ impl<B: PaintArtifactCompositorTypes<Json = Value>> LayersAsJSON<B> {
                 return;
             }
         }
-        let mut out = CCLayerAsJSON(layer, self.flags_, c, color);
+        let mut out = CCLayerAsJSON(layer, self.flags_, c, services);
         if let Some(client) = client {
             client.AppendAdditionalInfoAsJSON(self.flags_, layer, &mut out, c, services);
         }

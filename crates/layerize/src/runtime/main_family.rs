@@ -10,12 +10,9 @@ use super::paint;
 use crate::{
     adapter::{
         main_layer::MainLayerTypes,
-        paint_artifact_compositor::{PaintArtifactCompositorTypes, SynthesizedClipTypes},
         paint_chunks_to_cc_layer::PaintChunksTypes,
         painted_scrollbar_layer::PaintedScrollbarLayerTypes,
-        pending_layer::PendingLayerTypes,
         picture_layer::PictureLayerTypes,
-        property_tree_manager::PropertyTreeManagerTypes,
         scrollbar_layer_base::{ScrollbarConstructor, ScrollbarLayerTypes},
         solid_color_layer::SolidColorLayerTypes,
         solid_color_scrollbar_layer::SolidColorScrollbarLayerTypes,
@@ -31,13 +28,6 @@ use crate::{
         viz_metadata as metadata,
     },
 };
-impl PaintArtifactCompositorTypes for MainFamily {
-    type CanvasSnapshotCallback = std::sync::Arc<dyn paint::CpuCanvasSnapshot>;
-    type CompositingReasons = paint::CpuCompositingReasons;
-    type LayersAsJson = paint::CpuLayersAsJson;
-    type CrashKeyScope = paint::PaintTraceScope;
-    type UpdateTraceScope = paint::PaintTraceScope;
-}
 impl PaintChunksTypes for MainFamily {
     type ChunkMapper = paint::CpuGeometryMapper;
     type RoundedRect = RRectF;
@@ -56,107 +46,6 @@ impl PaintChunksTypes for MainFamily {
     type FrameToken = Option<metadata::FrameToken>;
     type PaintRecorder = paint::CpuConversionRecorder;
     type UnderInvalidationPicture = paint::CpuPaintRecord<SkRegion>;
-}
-impl SynthesizedClipTypes for MainFamily {
-    type SkRoundedRect = crate::commit::skia_region::SkRoundedRect;
-}
-impl PropertyTreeManagerTypes for MainFamily {
-    // TransformPaintPropertyNode::Root() and its clip, effect and scroll
-    // equivalents return the sequence's static sentinel by reference
-    // (transform_paint_property_node.cc:117-122); retain only that node.
-    fn RootTransformNode() -> paint::TransformNode {
-        ::paint::artifact::paint_property_tree::PropertyTreeState::WithRoot(|root| {
-            paint::TransformNode::from_arc(root.transform.clone())
-        })
-    }
-    fn RootClipNode() -> paint::ClipNode {
-        ::paint::artifact::paint_property_tree::PropertyTreeState::WithRoot(|root| {
-            paint::ClipNode::from_arc(root.clip.clone())
-        })
-    }
-    fn RootEffectNode() -> paint::EffectNode {
-        ::paint::artifact::paint_property_tree::PropertyTreeState::WithRoot(|root| {
-            paint::EffectNode::from_arc(root.effect.clone())
-        })
-    }
-    fn RootScrollNode() -> paint::ScrollNode {
-        ::paint::artifact::paint_property_tree::PropertyTreeState::WithRoot(|root| {
-            paint::ScrollNode::from_arc(paint_artifact::property_cell::with_access(|a| {
-                root.transform
-                    .ScrollNode(a)
-                    .expect("native ScrollRoot")
-                    .clone()
-            }))
-        })
-    }
-    fn ScrollNodeForTransform(
-        t: &paint::TransformNode,
-    ) -> Option<paint::ScrollNode> {
-        paint_artifact::property_cell::with_access(|a| {
-            t.node()
-                .ScrollNode(a)
-                .map(|s| paint::ScrollNode::from_arc(s.clone()))
-        })
-    }
-    fn UniformScaleTransform(scale: f32) -> Transform<SkRegion> {
-        let mut t = Transform::default();
-        t.transform_mut().Scale(scale, scale);
-        t
-    }
-    fn SourceToDestinationProjection(
-        s: &paint::TransformNode,
-        d: &paint::TransformNode,
-    ) -> Transform<SkRegion> {
-        crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper::GeometryMapper::<paint::CpuGeometryMapper>::SourceToDestinationProjection(s,d)
-    }
-    // Source: platform/graphics/compositor_element_id.cc:41-49. Replace only
-    // namespace bits, preserving the original unique object identity.
-    fn EffectMaskElementId(effect: ElementId) -> ElementId {
-        let n = foundation::CompositorElementIdNamespace::kEffectMask as u64;
-        let bits = foundation::compositor_element_id::kCompositorNamespaceBitCount
-            + foundation::compositor_element_id::kCompositorReservedBitCount;
-        ElementId::new(
-            (effect.GetInternalValue() & !((1u64 << bits) - 1))
-                | (n << foundation::compositor_element_id::kCompositorReservedBitCount),
-        )
-    }
-    fn NewUniqueElementId() -> ElementId {
-        super::paint_services::NewUniqueElementId()
-    }
-}
-impl PendingLayerTypes for MainFamily {
-    type ContentDisplayItemList = paint::ContentDisplayItemList<SkRegion>;
-    type RasterInvalidator = paint::CpuRasterInvalidator;
-    type RasterInvalidationTracking=crate::third_party::blink::renderer::platform::graphics::paint::raster_invalidation_tracking::RasterInvalidationTracking<paint::CpuRasterTrackingTypes>;
-    type PaintRecord = paint::CpuPaintRecord<SkRegion>;
-    type PaintOpBuffer = paint::CpuPaintOpBuffer<SkRegion>;
-    type Json = serde_json::Value;
-    type JsonArray = Vec<serde_json::Value>;
-    type LoggingCanvas = paint::CpuLoggingCanvas;
-    type PaintArtifact = paint::PaintArtifact;
-    type PaintChunk = paint::PaintChunk;
-    type DisplayItem = paint::DisplayItem;
-    type PaintChunkSubset = paint::PaintChunkSubset;
-    type PropertyTreeState = paint::PropertyTreeState;
-    type TransformNode = paint::TransformNode;
-    type ClipNode = paint::ClipNode;
-    type EffectNode = paint::EffectNode;
-    type PropertyNodeIdentity = usize;
-    type PaintPropertyChange = paint::PaintPropertyChange;
-    type DomNodeId = NodeId;
-    type ClientId = usize;
-    type CanvasChildPaintRecord = paint::CpuCanvasChildPaintRecord;
-    type CanvasChildPaintState =
-        std::sync::Arc<::paint::artifact::paint_property_tree::PaintCanvasChildState>;
-    fn UnchangedPaintPropertyChange() -> Self::PaintPropertyChange {
-        Self::PaintPropertyChange::Unchanged
-    }
-    fn ChangedOnlySimpleValues() -> Self::PaintPropertyChange {
-        Self::PaintPropertyChange::ChangedOnlySimpleValues
-    }
-    fn InvalidDomNodeId() -> Self::DomNodeId {
-        NodeId(0)
-    }
 }
 impl PictureLayerTypes for MainFamily {
     type Recording = paint::CpuRecordingTypes;

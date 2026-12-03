@@ -1,247 +1,184 @@
-//! PAC borrows actual native node/item values and retained record allocations.
+//! PaintArtifactCompositor's reads of the live nodes and recorded items it
+//! borrows (paint_artifact_compositor.cc). Display items are Paint's own
+//! type, so their reads are free functions over the borrowed item.
 use super::*;
-use crate::{adapter::{paint_artifact_compositor::*},commit::paint::NodeId};
+use crate::runtime::types::{NodeId, PaintSkiaBackend};
 use crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache;
-impl<B> ArtifactTransformNode<B> for TransformNode
-where
-    B: PaintArtifactCompositorTypes<
-        TransformNode = Self,
-        CompositingReasons = CpuCompositingReasons,
-    >,
-{
-    fn HasDirectCompositingReasons(&self) -> bool {
+impl TransformNode {
+    pub fn HasDirectCompositingReasons(&self) -> bool {
         read(|a| {
             self.node().HasDirectCompositingReasons(a)
         })
     }
-    fn NearestDirectlyCompositedAncestor(&self) -> Option<Self> {
+    pub fn NearestDirectlyCompositedAncestor(&self) -> Option<Self> {
         WithTransformCache(self, |c| c.nearest_directly_composited_ancestor())
     }
-    fn RequiresCompositingForFixedPositionOnly(&self) -> bool {
+    pub fn RequiresCompositingForFixedPositionOnly(&self) -> bool {
         read(|a| {
             self.node().RequiresCompositingForFixedPositionOnly(a)
         })
     }
-    fn RequiresCompositingForStickyPositionOnly(&self) -> bool {
+    pub fn RequiresCompositingForStickyPositionOnly(&self) -> bool {
         read(|a| {
             self.node().RequiresCompositingForStickyPositionOnly(a)
         })
     }
-    fn RequiresCompositingForFixedPosition(&self) -> bool {
+    pub fn RequiresCompositingForFixedPosition(&self) -> bool {
         read(|a| {
             self.node().RequiresCompositingForFixedPosition(a)
         })
     }
-    fn RequiresCompositingForStickyPosition(&self) -> bool {
+    pub fn RequiresCompositingForStickyPosition(&self) -> bool {
         read(|a| {
             self.node().RequiresCompositingForStickyPosition(a)
         })
     }
-    fn ScrollTranslationState(&self) -> Self {
+    pub fn ScrollTranslationState(&self) -> Self {
         WithTransformCache(self, |c| c.scroll_translation_state())
     }
-    fn ClearChangedToRoot(&self, s: i32) {
+    pub fn ClearChangedToRoot(&self, s: i32) {
         super::clear_transform_changed(self.as_arc(), s)
     }
-    fn DirectCompositingReasonsForDebugging(&self) -> CpuCompositingReasons {
+    pub fn DirectCompositingReasonsForDebugging(&self) -> CpuCompositingReasons {
         read(|a| {
             CpuCompositingReasons::from_source(&self.node().DirectCompositingReasonsForDebugging(a))
         })
     }
+    // Source: paint_artifact_compositor.cc:460-467 (node pointer and ToJSON).
+    pub fn DebugPointer(&self) -> String {
+        format!("{:p}", Arc::as_ptr(self.as_arc()))
+    }
+    pub fn DebugJSONString(&self) -> String {
+        self.node().ToString()
+    }
 }
-impl<B> ArtifactEffectNode<B> for EffectNode
-where
-    B: PaintArtifactCompositorTypes<
-            TransformNode = TransformNode,
-            ClipNode = ClipNode,
-            EffectNode = Self,
-            CompositingReasons = CpuCompositingReasons,
-        > + crate::commit::push_properties::PushPropertiesTypes<NodeId = NodeId>,
-{
-    fn CanvasChildId(&self) -> NodeId {
+impl EffectNode {
+    pub fn CanvasChildId(&self) -> NodeId {
         read(|a| {
             NodeId(self.node().CanvasChildId(a))
         })
     }
-    fn HasCanvasChildState(&self) -> bool {
+    pub fn HasCanvasChildState(&self) -> bool {
         read(|a| {
             self.node().HasCanvasChildState(a)
         })
     }
-    fn CanvasChildContentTransform(&self) -> TransformNode {
+    pub fn CanvasChildContentTransform(&self) -> TransformNode {
         read(|a| {
             super::TransformNode::from_arc(self.node().CanvasChildContentTransform(a).clone())
         })
     }
-    fn CanvasChildContentClip(&self) -> ClipNode {
+    pub fn CanvasChildContentClip(&self) -> ClipNode {
         read(|a| {
             super::ClipNode::from_arc(self.node().CanvasChildContentClip(a).clone())
         })
     }
-    fn CanvasChildContentEffect(&self) -> Self {
+    pub fn CanvasChildContentEffect(&self) -> Self {
         read(|a| {
             Self::from_arc(self.node().CanvasChildContentEffect(a).clone())
         })
     }
-    fn IsInDrawableCanvasSubtree(&self) -> bool {
+    pub fn IsInDrawableCanvasSubtree(&self) -> bool {
         read(|a| {
             self.node().IsInDrawableCanvasSubtree(a)
         })
     }
-    fn DrawsContent(&self) -> bool {
+    pub fn DrawsContent(&self) -> bool {
         read(|a| {
             self.node().DrawsContent(a)
         })
     }
-    fn DirectCompositingReasonsForDebugging(&self) -> CpuCompositingReasons {
+    pub fn DirectCompositingReasonsForDebugging(&self) -> CpuCompositingReasons {
         read(|a| {
             CpuCompositingReasons::from_source(&self.node().state(a).direct_compositing_reasons)
         })
     }
-}
-impl<B> ArtifactScrollNode<B> for ScrollNode
-where
-    B: PaintArtifactCompositorTypes,
-{
-    fn UserScrollable(&self) -> bool {
-        read(|a| self.node().UserScrollable(a))
+    pub fn DebugPointer(&self) -> String {
+        format!("{:p}", Arc::as_ptr(self.as_arc()))
     }
-    fn CompositedScrollingPreferred(&self) -> bool {
-        read(|a| self.node().GetCompositedScrollingPreference(a))
-            == paint_property_tree::PaintCompositedScrollingPreference::Preferred
+    pub fn DebugJSONString(&self) -> String {
+        self.node().ToString()
     }
 }
-impl<B> ArtifactPropertyState<B> for PropertyTreeState
-where
-    B: PaintArtifactCompositorTypes<ClipNode = ClipNode, EffectNode = EffectNode>,
-{
-    fn SetEffectNode(&mut self, n: EffectNode) {
+impl ClipNode {
+    pub fn DebugPointer(&self) -> String {
+        format!("{:p}", Arc::as_ptr(self.as_arc()))
+    }
+    pub fn DebugJSONString(&self) -> String {
+        self.node().ToString()
+    }
+}
+impl PropertyTreeState {
+    pub fn SetEffectNode(&mut self, n: EffectNode) {
         self.set_effect(n)
     }
-    fn SetClipNode(&mut self, n: ClipNode) {
+    pub fn SetClipNode(&mut self, n: ClipNode) {
         self.set_clip(n)
     }
-    fn ClearChangedToRoot(&self, s: i32) {
+    pub fn ClearChangedToRoot(&self, s: i32) {
         self.clear_changed_to_root(s)
     }
 }
-macro_rules! debug_node {
-    ($t:ident) => {
-        impl ArtifactDebugNode for $t {
-            fn DebugPointer(&self) -> String {
-                format!("{:p}", Arc::as_ptr(self.as_arc()))
-            }
-            fn DebugJSONString(&self) -> String {
-                serde_json::Value::String(format!("{:?}", self.node())).to_string()
-            }
-        }
-    };
+
+/// The DisplayItem::Type values PaintArtifactCompositor::GetCompositingReasons
+/// distinguishes (paint_artifact_compositor.cc:1640-1680).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ArtifactDisplayItemType {
+    FixedAttachmentBackground,
+    Caret,
+    ScrollbarHorizontal,
+    ScrollbarVertical,
+    ForeignLayerCanvas,
+    ForeignLayerDevToolsOverlay,
+    ForeignLayerPlugin,
+    ForeignLayerVideo,
+    ForeignLayerRemoteFrame,
+    ForeignLayerLinkHighlight,
+    ForeignLayerViewportScroll,
+    ForeignLayerViewportScrollbar,
+    ForeignLayerViewTransitionContent,
+    Other,
 }
-impl ArtifactDebugNode for TransformNode {
-    fn DebugPointer(&self) -> String {
-        format!("{:p}", Arc::as_ptr(self.as_arc()))
-    }
-    fn DebugJSONString(&self) -> String {
-        self.node().ToString()
-    }
+
+// Source: display_item.h IsForeignLayer().
+pub fn DisplayItemIsForeignLayer(item: &DisplayItem) -> bool {
+    let t = item.id.r#type.0;
+    (paint_artifact::display_item_id::DisplayItemIdType::kForeignLayerFirst.0
+        ..=paint_artifact::display_item_id::DisplayItemIdType::kForeignLayerLast.0)
+        .contains(&t)
 }
-impl ArtifactDebugNode for ClipNode {
-    fn DebugPointer(&self) -> String {
-        format!("{:p}", Arc::as_ptr(self.as_arc()))
-    }
-    fn DebugJSONString(&self) -> String {
-        self.node().ToString()
-    }
+// Source: foreign_layer_display_item.h GetLayer(); the resident cc layer.
+pub fn DisplayItemForeignLayerBorrow(item: &DisplayItem) -> crate::cc::layers::layer::LayerBorrow {
+    item.GetForeignLayer()
+        .AsAny()
+        .downcast_ref::<CpuForeignLayer>()
+        .expect("ForeignLayerDisplayItem owner must match the active compositor backend")
+        .Layer()
+        .borrow()
 }
-impl ArtifactDebugNode for EffectNode {
-    fn DebugPointer(&self) -> String {
-        format!("{:p}", Arc::as_ptr(self.as_arc()))
-    }
-    fn DebugJSONString(&self) -> String {
-        self.node().ToString()
-    }
+// Source: scrollbar_display_item.h ScrollTranslation().
+pub fn DisplayItemScrollTranslation(item: &DisplayItem) -> Option<TransformNode> {
+    item.scroll_translation
+        .as_ref()
+        .map(|n| TransformNode::from_arc(n.clone()))
 }
-impl<B> ArtifactDisplayItem<B> for DisplayItem
-where
-    B: PaintArtifactCompositorTypes<TransformNode = TransformNode> + 'static,
-{
-    fn IsForeignLayer(&self) -> bool {
-        let t = self.id.r#type.0;
-        (paint_artifact::display_item_id::DisplayItemIdType::kForeignLayerFirst.0
-            ..=paint_artifact::display_item_id::DisplayItemIdType::kForeignLayerLast.0)
-            .contains(&t)
+pub fn DisplayItemGetType(item: &DisplayItem) -> ArtifactDisplayItemType {
+    use paint_artifact::display_item_id::DisplayItemIdType as T;
+    use ArtifactDisplayItemType as D;
+    let t = item.id.r#type;
+    if t == T::kFixedAttachmentBackground {
+        return D::FixedAttachmentBackground;
     }
-    fn ForeignLayerBorrow(&self) -> crate::cc::layers::layer::LayerBorrow<B> {
-        self.GetForeignLayer()
-            .AsAny()
-            .downcast_ref::<CpuForeignLayer<B>>()
-            .expect("ForeignLayerDisplayItem owner must match the active compositor backend")
-            .Layer()
-            .borrow()
+    if t == T::kCaret {
+        return D::Caret;
     }
-    fn ScrollTranslation(&self) -> Option<TransformNode> {
-        self.scroll_translation
-            .as_ref()
-            .map(|n| TransformNode::from_arc(n.clone()))
+    if t == T::kScrollbarHorizontal {
+        return D::ScrollbarHorizontal;
     }
-    fn GetType(&self) -> ArtifactDisplayItemType {
-        use paint_artifact::display_item_id::DisplayItemIdType as T;
-        use ArtifactDisplayItemType as D;
-        let t = self.id.r#type;
-        if t == T::kFixedAttachmentBackground {
-            return D::FixedAttachmentBackground;
-        }
-        if t == T::kCaret {
-            return D::Caret;
-        }
-        if t == T::kScrollbarHorizontal {
-            return D::ScrollbarHorizontal;
-        }
-        if t == T::kScrollbarVertical {
-            return D::ScrollbarVertical;
-        }
-        D::Other
+    if t == T::kScrollbarVertical {
+        return D::ScrollbarVertical;
     }
-}
-impl<B> ArtifactCanvasChildPaintRecord<B> for CpuCanvasChildPaintRecord
-where
-    B: PaintArtifactCompositorTypes<PaintRecord = CpuPaintRecord<SkRegion>>,
-{
-    fn record(&self) -> &CpuPaintRecord<SkRegion> {
-        &self.record
-    }
-    fn record_mut(&mut self) -> &mut CpuPaintRecord<SkRegion> {
-        &mut self.record
-    }
-}
-/// Diagnostic JSON is an external native output owner, lent resident layers.
-pub struct CpuLayersAsJson<B: PaintArtifactCompositorTypes>(pub crate::third_party::blink::renderer::platform::graphics::compositing::layers_as_json::LayersAsJSON<B>);
-impl<B> ArtifactLayersAsJson<B> for CpuLayersAsJson<B>
-where
-    B: PaintArtifactCompositorTypes<
-        Json = serde_json::Value,
-        DerivedServices = dyn super::CpuPaintServices<B>,
-    >,
-{
-    fn AddLayer(
-        &mut self,
-        layer: &crate::cc::layers::layer::LayerRef<B>,
-        transform: &B::TransformNode,
-        client:Option<&crate::third_party::blink::renderer::platform::graphics::compositing::content_layer_client_impl::ContentLayerClientRef<B>>,
-        c: &crate::adapter::main_layer::LayerContext<'_, B>,
-    ) {
-        self.0.AddLayer(
-            layer,
-            transform,
-            client,
-            c,
-            c.DerivedServices(),
-            c.DerivedServices(),
-        )
-    }
-    fn Finalize(self) -> serde_json::Value {
-        self.0.Finalize()
-    }
+    D::Other
 }
 pub trait CpuCanvasSnapshot {
     fn Snapshot(&self, child: NodeId) -> Option<CpuPaintRecord<SkRegion>>;

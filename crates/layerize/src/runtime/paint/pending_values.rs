@@ -1,13 +1,17 @@
 //! Direct native chunk/item projections. Missing producer capabilities are
 //! rejected by PaintInput; no empty metadata or fabricated Layer reaches PAC.
+//!
+//! PaintChunk, DisplayItem and PaintArtifact are Paint's own types, so the
+//! reads PendingLayer and PaintArtifactCompositor make of them (Blink's direct
+//! member accesses) are free functions over the borrowed value.
 use super::*;
 use crate::{
     adapter::{
         geometry::{Rect, RectF, Vector2dF},
         layer_tree_impl::Color4f,
-        pending_layer::*,
     },
     commit::skia_region::SkRegion,
+    runtime::types::PaintSkiaBackend,
 };
 fn rect(r: paint_artifact::PaintRect) -> RectF {
     RectF::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
@@ -22,23 +26,16 @@ fn metadata(chunk: &PaintChunk) -> &paint::artifact::PaintChunkCompositorData {
 /// Concrete resident cc layer owner carried through Paint's type-erased
 /// `scoped_refptr` boundary. Bounds are captured from the same layer at record
 /// time, exactly when Blink's ForeignLayerDisplayItem constructor reads them.
-pub struct CpuForeignLayer<B: crate::adapter::main_layer::MainLayerTypes> {
-    layer: crate::cc::layers::layer::LayerRef<B>,
+#[derive(Clone)]
+pub struct CpuForeignLayer {
+    layer: crate::cc::layers::layer::LayerRef,
     bounds: Arc<std::sync::RwLock<paint::artifact::ForeignLayerSize>>,
 }
-impl<B: crate::adapter::main_layer::MainLayerTypes> Clone for CpuForeignLayer<B> {
-    fn clone(&self) -> Self {
-        Self {
-            layer: self.layer.clone(),
-            bounds: self.bounds.clone(),
-        }
-    }
-}
 
-impl<B: crate::adapter::main_layer::MainLayerTypes> CpuForeignLayer<B> {
+impl CpuForeignLayer {
     pub fn new(
-        layer: crate::cc::layers::layer::LayerRef<B>,
-        c: &crate::adapter::main_layer::LayerContext<'_, B>,
+        layer: crate::cc::layers::layer::LayerRef,
+        c: &crate::adapter::main_layer::LayerContext<'_>,
     ) -> Self {
         let bounds = *layer.bounds(c);
         Self {
@@ -52,12 +49,12 @@ impl<B: crate::adapter::main_layer::MainLayerTypes> CpuForeignLayer<B> {
         }
     }
 
-    pub fn Layer(&self) -> &crate::cc::layers::layer::LayerRef<B> {
+    pub fn Layer(&self) -> &crate::cc::layers::layer::LayerRef {
         &self.layer
     }
 }
 
-impl<B: crate::adapter::main_layer::MainLayerTypes + 'static> paint::artifact::ForeignLayer for CpuForeignLayer<B> {
+impl paint::artifact::ForeignLayer for CpuForeignLayer {
     fn LayerId(&self) -> i32 {
         self.layer.id()
     }
@@ -112,216 +109,228 @@ pub struct CpuCanvasChildPaintRecord {
     pub state: Arc<paint_property_tree::PaintCanvasChildState>,
     pub record: CpuPaintRecord<SkRegion>,
 }
-impl<B> PendingPaintChunk<B> for PaintChunk
-where
-    B: PendingLayerTypes<
-        PropertyTreeState = PropertyTreeState,
-        TransformNode = TransformNode,
-        ClientId = usize,
-        PaintArtifact = PaintArtifact,
-        DisplayItem = DisplayItem,
-    >,
-{
-    fn HasHitTestData(&self) -> bool {
-        metadata(self).hit_test_data.is_some()
-    }
-    fn PropertiesUnalias(&self) -> PropertyTreeState {
-        PropertyTreeState::from_source(&self.properties)
-    }
-    fn client_id(&self) -> usize {
-        self.id.client_id as usize
-    }
-    fn bounds(&self) -> RectF {
-        rect(self.bounds)
-    }
-    fn rect_known_to_be_opaque(&self) -> RectF {
-        rect(self.rect_known_to_be_opaque)
-    }
-    fn background_color(&self) -> PendingChunkBackgroundColor {
-        let m = metadata(self);
-        PendingChunkBackgroundColor {
-            color: Color4f {
-                red: m.background_color.red,
-                green: m.background_color.green,
-                blue: m.background_color.blue,
-                alpha: m.background_color.alpha,
-            },
-            area: m.background_area,
-            is_solid_color: m.background_is_solid_color,
-        }
-    }
-    fn hit_test_opaqueness(&self) -> crate::cc::input::hit_test_opaqueness::HitTestOpaqueness {
-        use crate::cc::input::hit_test_opaqueness::HitTestOpaqueness as O;
-        use paint::artifact::PaintHitTestOpaqueness::*;
-        match metadata(self).hit_test_opaqueness {
-            Transparent => O::kTransparent,
-            Mixed => O::kMixed,
-            Opaque => O::kOpaque,
-        }
-    }
-    fn has_text(&self) -> bool {
-        metadata(self).has_text
-    }
-    fn text_known_to_be_on_opaque_background(&self) -> bool {
-        metadata(self).text_known_to_be_on_opaque_background
-    }
-    fn DrawsContent(&self) -> bool {
-        paint::artifact::PaintChunk::DrawsContent(self)
-    }
-    fn display_item_count(&self) -> usize {
-        self.size() as usize
-    }
-    fn non_composited_scroll_translation(&self) -> Option<TransformNode> {
-        metadata(self)
-            .hit_test_data
-            .as_ref()
-            .and_then(|d| d.scroll_translation.as_ref())
-            .map(|n| TransformNode::from_arc(n.clone()))
-    }
-    fn Matches(&self, other: &Self) -> bool {
-        paint::artifact::PaintChunk::Matches(self, other)
-    }
-    fn first_display_item_is_foreign_layer_video(&self, a: &PaintArtifact) -> bool {
-        a.display_items.get(&::paint::artifact::artifact_access())[self.begin_index as usize].id.r#type
-            == paint_artifact::display_item_id::DisplayItemIdType::kForeignLayerVideo
-    }
-    fn FirstDisplayItem<'a>(
-        &self,
-        access: &'a ::paint::artifact::ArtifactAccess,
-        a: &'a PaintArtifact,
-    ) -> &'a DisplayItem {
-        &a.display_items.get(access)[self.begin_index as usize]
-    }
-    fn is_moved_from_cached_subsequence(&self) -> bool {
-        self.is_moved_from_cached_subsequence
+/// PaintChunk::background_color (paint_chunk.h BackgroundColor).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PendingChunkBackgroundColor {
+    pub color: Color4f,
+    pub area: f32,
+    pub is_solid_color: bool,
+}
+
+// Source: paint_chunk.h:150-215 (PaintChunk members read by PendingLayer and
+// PaintArtifactCompositor).
+pub fn ChunkHasHitTestData(chunk: &PaintChunk) -> bool {
+    metadata(chunk).hit_test_data.is_some()
+}
+pub fn ChunkPropertiesUnalias(chunk: &PaintChunk) -> PropertyTreeState {
+    PropertyTreeState::from_source(&chunk.properties)
+}
+pub fn ChunkClientId(chunk: &PaintChunk) -> usize {
+    chunk.id.client_id as usize
+}
+pub fn ChunkBounds(chunk: &PaintChunk) -> RectF {
+    rect(chunk.bounds)
+}
+pub fn ChunkRectKnownToBeOpaque(chunk: &PaintChunk) -> RectF {
+    rect(chunk.rect_known_to_be_opaque)
+}
+pub fn ChunkBackgroundColor(chunk: &PaintChunk) -> PendingChunkBackgroundColor {
+    let m = metadata(chunk);
+    PendingChunkBackgroundColor {
+        color: Color4f {
+            red: m.background_color.red,
+            green: m.background_color.green,
+            blue: m.background_color.blue,
+            alpha: m.background_color.alpha,
+        },
+        area: m.background_area,
+        is_solid_color: m.background_is_solid_color,
     }
 }
-impl<B> PendingPaintArtifact<B> for PaintArtifact
-where
-    B: PendingLayerTypes<
-        PaintChunk = PaintChunk,
-        ClientId = usize,
-        DomNodeId = crate::commit::paint::NodeId,
-    >,
-{
-    fn PaintChunk<'a>(
-        &'a self,
-        access: &'a ::paint::artifact::ArtifactAccess,
-        index: usize,
-    ) -> Option<&'a PaintChunk> {
-        self.chunks.get(access).get(index)
-    }
-    fn ClientDebugName(&self, client: usize) -> String {
-        self.ClientDebugName(client).to_string()
-    }
-    fn ClientOwnerNodeId(&self, client: usize) -> crate::commit::paint::NodeId {
-        crate::commit::paint::NodeId(self.ClientOwnerNodeId(client))
-    }
-    fn PaintChunkCount(&self) -> usize {
-        self.chunks.get(&::paint::artifact::artifact_access()).len()
+pub fn ChunkHitTestOpaqueness(
+    chunk: &PaintChunk,
+) -> crate::cc::input::hit_test_opaqueness::HitTestOpaqueness {
+    use crate::cc::input::hit_test_opaqueness::HitTestOpaqueness as O;
+    use paint::artifact::PaintHitTestOpaqueness::*;
+    match metadata(chunk).hit_test_opaqueness {
+        Transparent => O::kTransparent,
+        Mixed => O::kMixed,
+        Opaque => O::kOpaque,
     }
 }
-impl<B> PendingDisplayItem<B> for DisplayItem
-where
-    B: PendingLayerTypes<
-            TransformNode = TransformNode,
-            FilterQuality = FilterQuality,
-            DynamicRangeLimit = DynamicRangeLimit,
-        > + crate::adapter::solid_color_scrollbar_layer::SolidColorScrollbarLayerTypes<
-            Scrollbar = super::Scrollbar,
-        > + 'static,
-{
-    fn ForeignLayerVisualRect(&self) -> RectF {
-        rect(self.visual_rect)
-    }
-    fn ForeignLayer(&self) -> crate::cc::layers::layer::LayerRef<B> {
-        self.GetForeignLayer()
-            .AsAny()
-            .downcast_ref::<CpuForeignLayer<B>>()
-            .expect("ForeignLayerDisplayItem owner must match the active compositor backend")
-            .Layer()
-            .clone()
-    }
-    fn ForeignVideoPresentationStyle(&self) -> Option<(FilterQuality, DynamicRangeLimit)> {
-        let style = self.VideoPresentationStyle()?;
-        Some((
-            if style.nearest_neighbor {
-                FilterQuality::kNone
-            } else {
-                FilterQuality::kLow
-            },
-            DynamicRangeLimit {
-                standard_mix: style.dynamic_range_limit.standard_mix,
-                constrained_high_mix: style.dynamic_range_limit.constrained_high_mix,
-            },
-        ))
-    }
-    fn IsScrollbar(&self) -> bool {
-        matches!(self.kind, RecordedDisplayItemKind::Scrollbar) && self.scrollbar.is_some()
-    }
-    fn CreateOrReuseScrollbarLayer(
-        &self,
-        old: Option<crate::cc::layers::layer::LayerRef<B>>,
-        offset: Vector2dF,
-        c: &mut crate::adapter::main_layer::LayerContext<'_, B>,
-    ) -> crate::cc::layers::layer::LayerRef<B> {
-        use crate::{
-            adapter::{geometry::Size, input_types::ElementId},
-            cc::layers::scrollbar_layer_base::ScrollbarLayerBase,
-        };
-        let data = self
-            .scrollbar
-            .as_ref()
-            .expect("ScrollbarDisplayItem retains its cc scrollbar inputs");
-        let scrollbar = super::Scrollbar::from_paint(data);
-        let needs_display = self.NeedsUpdateDisplay();
-        let layer = ScrollbarLayerBase::<B>::CreateOrReuse(
-            Arc::new(scrollbar),
-            old.as_ref().map(|layer| layer.borrow()),
-            c,
-        )
-        .expect("solid-color scrollbar constructor is registered");
-        layer.SetIsDrawable(true, c);
-        layer.SetContentsOpaque(self.IsOpaque(), c);
-        let opaqueness = match data.hit_test_opaqueness {
-            paint::artifact::PaintHitTestOpaqueness::Transparent => {
-                crate::cc::input::hit_test_opaqueness::HitTestOpaqueness::kTransparent
-            }
-            paint::artifact::PaintHitTestOpaqueness::Mixed => {
-                crate::cc::input::hit_test_opaqueness::HitTestOpaqueness::kMixed
-            }
-            paint::artifact::PaintHitTestOpaqueness::Opaque => {
-                crate::cc::input::hit_test_opaqueness::HitTestOpaqueness::kOpaque
-            }
-        };
-        layer.SetHitTestOpaqueness(opaqueness, c);
-        layer.SetElementId(ElementId::new(self.ElementId().GetInternalValue()), c);
-        let scroll_element_id = self
-            .scroll_translation
-            .as_ref()
-            .map(|node| TransformNode::from_arc(node.clone()).ScrollCompositorElementId())
-            .unwrap_or_default();
-        layer.borrow().WithSource(c, |object, c| {
-            object
-                .AsScrollbarLayer()
-                .expect("solid scrollbar resident subtype")
-                .scrollbar_base()
-                .SetScrollElementId(scroll_element_id, c);
-        });
-        layer.SetOffsetToTransformParent(
-            Vector2dF::new(self.visual_rect.x as f32, self.visual_rect.y as f32) + offset,
-            c,
-        );
-        layer.SetBounds(
-            Size::new(
-                self.visual_rect.width.round() as i32,
-                self.visual_rect.height.round() as i32,
-            ),
-            c,
-        );
-        if needs_display {
-            layer.SetNeedsDisplay(c);
+pub fn ChunkHasText(chunk: &PaintChunk) -> bool {
+    metadata(chunk).has_text
+}
+pub fn ChunkTextKnownToBeOnOpaqueBackground(chunk: &PaintChunk) -> bool {
+    metadata(chunk).text_known_to_be_on_opaque_background
+}
+pub fn ChunkNonCompositedScrollTranslation(chunk: &PaintChunk) -> Option<TransformNode> {
+    metadata(chunk)
+        .hit_test_data
+        .as_ref()
+        .and_then(|d| d.scroll_translation.as_ref())
+        .map(|n| TransformNode::from_arc(n.clone()))
+}
+pub fn ChunkFirstDisplayItemIsForeignLayerVideo(chunk: &PaintChunk, a: &PaintArtifact) -> bool {
+    a.display_items.get(&::paint::artifact::artifact_access())[chunk.begin_index as usize].id.r#type
+        == paint_artifact::display_item_id::DisplayItemIdType::kForeignLayerVideo
+}
+pub fn ChunkFirstDisplayItem<'a>(
+    chunk: &PaintChunk,
+    access: &'a ::paint::artifact::ArtifactAccess,
+    a: &'a PaintArtifact,
+) -> &'a DisplayItem {
+    &a.display_items.get(access)[chunk.begin_index as usize]
+}
+pub fn ChunkSameRawTransform(chunk: &PaintChunk, other: &PaintChunk) -> bool {
+    Arc::ptr_eq(&chunk.properties.transform, &other.properties.transform)
+}
+pub fn ChunkUnaliasedTransform(chunk: &PaintChunk) -> TransformNode {
+    TransformNode::from_arc(Arc::clone(&chunk.properties.transform))
+}
+pub fn ChunkUnaliasedClip(chunk: &PaintChunk) -> ClipNode {
+    ClipNode::from_arc(Arc::clone(&chunk.properties.clip))
+}
+pub fn ChunkUnaliasedEffect(chunk: &PaintChunk) -> EffectNode {
+    EffectNode::from_arc(Arc::clone(&chunk.properties.effect))
+}
+// The native producer's integer-cell opacity proof is retained before
+// converting its scalar ABI to gfx's integer value representation.
+pub fn ChunkOpaqueRect(chunk: &PaintChunk) -> Rect {
+    let rect = chunk.rect_known_to_be_opaque.enclosed();
+    Rect::new(
+        rect.x as i32,
+        rect.y as i32,
+        rect.width as i32,
+        rect.height as i32,
+    )
+}
+pub fn ChunkSameRawProperties(chunk: &PaintChunk, other: &PaintChunk) -> bool {
+    chunk.properties.same_nodes(&other.properties)
+}
+pub fn ChunkIdToString(chunk: &PaintChunk) -> String {
+    format!("{:?}", chunk.id)
+}
+
+// Source: paint_artifact.h (PaintChunks(), ClientDebugName, ClientOwnerNodeId,
+// DisplayItemsInChunk).
+pub fn ArtifactPaintChunk<'a>(
+    artifact: &'a PaintArtifact,
+    access: &'a ::paint::artifact::ArtifactAccess,
+    index: usize,
+) -> Option<&'a PaintChunk> {
+    artifact.chunks.get(access).get(index)
+}
+pub fn ArtifactPaintChunkCount(artifact: &PaintArtifact) -> usize {
+    artifact.chunks.get(&::paint::artifact::artifact_access()).len()
+}
+pub fn ArtifactClientDebugName(artifact: &PaintArtifact, client: usize) -> String {
+    artifact.ClientDebugName(client).to_string()
+}
+pub fn ArtifactClientOwnerNodeId(artifact: &PaintArtifact, client: usize) -> crate::runtime::types::NodeId {
+    crate::runtime::types::NodeId(artifact.ClientOwnerNodeId(client))
+}
+pub fn DisplayItemsForChunk<'a>(
+    access: &'a ::paint::artifact::ArtifactAccess,
+    artifact: &'a PaintArtifact,
+    chunk: &PaintChunk,
+) -> &'a [DisplayItem] {
+    &artifact.display_items.get(access)[chunk.begin_index as usize..chunk.end_index as usize]
+}
+
+// Source: foreign_layer_display_item.h and scrollbar_display_item.h members
+// PendingLayer reads (pending_layer.cc:627-739).
+pub fn ForeignLayerVisualRect(item: &DisplayItem) -> RectF {
+    rect(item.visual_rect)
+}
+pub fn DisplayItemForeignLayer(item: &DisplayItem) -> crate::cc::layers::layer::LayerRef {
+    item.GetForeignLayer()
+        .AsAny()
+        .downcast_ref::<CpuForeignLayer>()
+        .expect("ForeignLayerDisplayItem owner must match the active compositor backend")
+        .Layer()
+        .clone()
+}
+pub fn ForeignVideoPresentationStyle(item: &DisplayItem) -> Option<(FilterQuality, DynamicRangeLimit)> {
+    let style = item.VideoPresentationStyle()?;
+    Some((
+        if style.nearest_neighbor {
+            FilterQuality::kNone
+        } else {
+            FilterQuality::kLow
+        },
+        DynamicRangeLimit {
+            standard_mix: style.dynamic_range_limit.standard_mix,
+            constrained_high_mix: style.dynamic_range_limit.constrained_high_mix,
+        },
+    ))
+}
+pub fn DisplayItemIsScrollbar(item: &DisplayItem) -> bool {
+    matches!(item.kind, RecordedDisplayItemKind::Scrollbar) && item.scrollbar.is_some()
+}
+// Source: scrollbar_display_item.cc CreateOrReuseLayer.
+pub fn CreateOrReuseScrollbarLayer(
+    item: &DisplayItem,
+    old: Option<crate::cc::layers::layer::LayerRef>,
+    offset: Vector2dF,
+    c: &mut crate::adapter::main_layer::LayerContext<'_>,
+) -> crate::cc::layers::layer::LayerRef {
+    use crate::{
+        adapter::{geometry::Size, input_types::ElementId},
+        cc::layers::scrollbar_layer_base::ScrollbarLayerBase,
+    };
+    let data = item
+        .scrollbar
+        .as_ref()
+        .expect("ScrollbarDisplayItem retains its cc scrollbar inputs");
+    let scrollbar = super::Scrollbar::from_paint(data);
+    let needs_display = item.NeedsUpdateDisplay();
+    let layer = ScrollbarLayerBase::CreateOrReuse(
+        Arc::new(scrollbar),
+        old.as_ref().map(|layer| layer.borrow()),
+        c,
+    )
+    .expect("solid-color scrollbar constructor is registered");
+    layer.SetIsDrawable(true, c);
+    layer.SetContentsOpaque(item.IsOpaque(), c);
+    let opaqueness = match data.hit_test_opaqueness {
+        paint::artifact::PaintHitTestOpaqueness::Transparent => {
+            crate::cc::input::hit_test_opaqueness::HitTestOpaqueness::kTransparent
         }
-        layer
+        paint::artifact::PaintHitTestOpaqueness::Mixed => {
+            crate::cc::input::hit_test_opaqueness::HitTestOpaqueness::kMixed
+        }
+        paint::artifact::PaintHitTestOpaqueness::Opaque => {
+            crate::cc::input::hit_test_opaqueness::HitTestOpaqueness::kOpaque
+        }
+    };
+    layer.SetHitTestOpaqueness(opaqueness, c);
+    layer.SetElementId(ElementId::new(item.ElementId().GetInternalValue()), c);
+    let scroll_element_id = item
+        .scroll_translation
+        .as_ref()
+        .map(|node| TransformNode::from_arc(node.clone()).ScrollCompositorElementId())
+        .unwrap_or_default();
+    layer.borrow().WithSource(c, |object, c| {
+        object
+            .AsScrollbarLayer()
+            .expect("solid scrollbar resident subtype")
+            .scrollbar_base()
+            .SetScrollElementId(scroll_element_id, c);
+    });
+    layer.SetOffsetToTransformParent(
+        Vector2dF::new(item.visual_rect.x as f32, item.visual_rect.y as f32) + offset,
+        c,
+    );
+    layer.SetBounds(
+        Size::new(
+            item.visual_rect.width.round() as i32,
+            item.visual_rect.height.round() as i32,
+        ),
+        c,
+    );
+    if needs_display {
+        layer.SetNeedsDisplay(c);
     }
+    layer
 }
