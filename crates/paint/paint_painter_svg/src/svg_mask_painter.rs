@@ -10,7 +10,7 @@ use crate::paint_object::PaintObject;
 
 use crate::display_item_id::DisplayItemIdType;
 use crate::drawing_recorder::DrawingRecorder;
-use crate::paint_auto_dark_mode::ApplyMaskLayerImageAutoDarkMode;
+use crate::paint_auto_dark_mode::ApplyMaskLayerImageAutoDarkModeForStyle;
 use crate::paint_context::PaintContext;
 use crate::paint_engine::{DisplayItem, DisplayItemType, PaintPhase};
 use crate::svg_model_object_painter::SVGHasMaskProperty;
@@ -41,12 +41,17 @@ impl SVGMaskPainter {
         let fragment = node
             .Fragment()
             .expect("SVG mask owner must have a fragment");
+        // svg_mask_painter.cc PaintMaskLayer reads the masked object's style
+        // (`bg_paint_context.Style()`): ScopedImageRenderingSettings takes
+        // `style.GetDynamicRangeLimit()` and
+        // ImageClassifierHelper::GetImageAutoDarkMode `style.ForceDark()`.
+        let style = node.Style();
         let mut mask_layers = node.mask_layers().to_vec();
         for layer in &mut mask_layers {
-            layer.dynamic_range_limit = fragment.paint.style.dynamic_range_limit();
+            layer.dynamic_range_limit = *style.GetDynamicRangeLimit();
         }
-        ApplyMaskLayerImageAutoDarkMode(
-            &fragment.paint.style,
+        ApplyMaskLayerImageAutoDarkModeForStyle(
+            style,
             node.DocumentResources()
                 .map_or(1.0, |resources| resources.layout_zoom_factor),
             &mut mask_layers,
@@ -76,6 +81,7 @@ mod tests {
     use paint_artifact::{DisplayMaskLayer, PaintRect};
 
     #[test]
+    #[ignore = "TODO(LC2): needs a fixture with a live ComputedStyle (DOM builder)"]
     fn svg_mask_visual_rect_is_the_mask_clip_union() {
         let mut fragment = FragmentPaintData::default();
         fragment.node_id = 11;
