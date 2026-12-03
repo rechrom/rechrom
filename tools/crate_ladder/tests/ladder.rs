@@ -176,9 +176,10 @@ const ENGINES: &[Engine] = &[
         name: "Layerize",
         pipeline: true,
         facades: &["layerize"],
-        // Lowest first (LAYERIZE_ORDER): the boundary-6 commit vocabulary with
-        // the main cc layer tree, then Blink platform/graphics/compositing.
-        internals: &["layerize_commit", "layerize_compositing"],
+        // Lowest first (LAYERIZE_ORDER): the main cc layer tree with
+        // LayerTreeHost and CommitState, the boundary-6 commit vocabulary over
+        // it, then Blink platform/graphics/compositing.
+        internals: &["layerize_layer_tree", "layerize_commit", "layerize_compositing"],
         // PaintArtifactCompositor publishes canvas child records
         // (platform/graphics/compositing/paint_artifact_compositor.cc).
         uses: &["paint", "canvas"],
@@ -1577,15 +1578,18 @@ const LAYERIZE_COMPOSITOR_TOPICS: &[&str] = &["commit"];
 // are tolerated; a package on disk that is not listed fails.
 // ---------------------------------------------------------------------------
 
-/// The Layerize packages, lowest first: the boundary-6 commit vocabulary
-/// root, the cc main layers / LayerTreeHost, Blink's compositing and raster
-/// invalidation (PaintArtifactCompositor), then the `layerize` facade (last).
-/// A package names only packages before it, so none names the facade.
+/// The Layerize packages, lowest first: the cc main layers with LayerTreeHost,
+/// CommitState and AnimationHost (cc/layers and cc/trees/layer_tree_host sit
+/// below cc/trees/proxy_main), the boundary-6 commit vocabulary over them,
+/// Blink's compositing and raster invalidation (PaintArtifactCompositor),
+/// then the `layerize` facade (last). A package names only packages before
+/// it, so none names the facade.
 const LAYERIZE_ORDER: &[&str] =
-    &["layerize_commit", "layerize_layer_tree", "layerize_compositing", "layerize"];
+    &["layerize_layer_tree", "layerize_commit", "layerize_compositing", "layerize"];
 
 /// The commit vocabulary package the impl side may depend on directly
-/// (cc/trees/commit_state.h, proxy_main.h, proxy_impl.h).
+/// (cc/trees/proxy_main.h, proxy_impl.h; it re-exports the layer tree and
+/// cc/trees/commit_state.h from `layerize_layer_tree`).
 const LAYERIZE_COMMIT_PACKAGE: &str = "layerize_commit";
 
 /// cc shared-root names the Layerize family names but does not declare.
@@ -1638,7 +1642,7 @@ fn layerize_compositor_item_allowed(segment: &str, _in_test: bool) -> bool {
 ///     and no `adapter` module, beyond the cc shared-root names; no
 ///     `dead_code` allowance outside `LAYERIZE_DEAD_CODE_ALLOWANCES`;
 /// (c) the Layerize packages follow `LAYERIZE_ORDER` one way (facade ->
-///     pac -> cc -> commit) and none names the facade.
+///     pac -> commit -> cc layer tree) and none names the facade.
 #[test]
 fn layerize_three_doors() {
     let family_root = normalize(&root().join("crates/layerize"));
