@@ -1,19 +1,41 @@
 #![allow(non_snake_case)]
 
-use foundation::{kIndefiniteSize, DynamicTo, EOverflow, LayoutUnit, To};
-use layout_base::internal::form_control_sizing_service::ApplyControlFixedSize;
-use layout_base::internal::form_control_types::FormControlType;
-use layout_base::internal::form_node_metadata::{
-    HTMLInputElement, HTMLTextAreaElement,
-};
+use foundation::{kIndefiniteSize, DynamicTo, EOverflow, LayoutUnit};
 use layout_base::internal::layout_box::LayoutBox;
-use layout_base::internal::layout_node_metadata::Element;
+use layout_base::internal::layout_input::{DOMAutofillState, DOMInputType, LiveNode};
+use layout_base::internal::layout_object::LayoutObjectFromNode;
 use layout_style::style::appearance::AppearanceValue;
+use layout_style::style::computed_style::ComputedStyle;
 
 use crate::control_theme_size::ThemePartIntrinsicSize;
 use crate::file_upload_intrinsic_size::FileUploadControlIntrinsicInlineSize;
-use crate::form_node_metadata::FormNodeMetadataProvider;
 use crate::layout_text_control::{GetAvgCharWidth, HasValidAvgCharWidth, ScrollbarThickness};
+
+// Element::GetLayoutBox (element.cc): the element's LayoutObject when it is
+// a LayoutBox, else null.
+pub(crate) fn ElementLayoutBox(element: Option<LiveNode<'_>>) -> *mut LayoutBox {
+    element.map_or(std::ptr::null_mut(), |element| {
+        DynamicTo::<LayoutBox>(LayoutObjectFromNode(element))
+    })
+}
+
+// layout_box.cc ApplyControlFixedSize over the real node: fixed
+// field-sizing, or an autofilled control (the node itself, or its UA shadow
+// host for a control's inner element).
+fn ApplyControlFixedSize(style: &ComputedStyle, node: Option<LiveNode<'_>>) -> bool {
+    layout_style::style::menu_list_inner_style::ApplyControlFixedSize(style, || {
+        let Some(node) = node else {
+            return false;
+        };
+        let control = if node.IsFormControlElement() {
+            Some(node)
+        } else {
+            node.OwnerShadowHost()
+                .filter(|host| host.IsFormControlElement())
+        };
+        control.is_some_and(|control| control.GetAutofillState() != DOMAutofillState::kNotFilled)
+    })
+}
 
 // cpp: layoutng_forms/control_intrinsic_size.h:34-34
 // cpp: layoutng_forms/control_intrinsic_size.cc:38-64
@@ -24,28 +46,27 @@ pub fn ControlIntrinsicInlineSize(box_: &LayoutBox) -> LayoutUnit {
         return ThemePartIntrinsicSize(box_.StyleRef(), box_.ControlThemeForLayout(), appearance)
             .inline_size;
     }
-    let element = DynamicTo::<Element>(box_.GetNode());
-    if element.is_null() {
+    // DynamicTo<Element>(box.GetNode()).
+    let Some(element) = box_.GetDOMNode().filter(|node| node.IsElementNode()) else {
         return kIndefiniteSize;
-    }
-    let apply_fixed_size = ApplyControlFixedSize(box_.StyleRef(), element.cast());
-    let input = DynamicTo::<HTMLInputElement>(element);
-    if !input.is_null() {
-        let input = unsafe { &*input };
-        let type_ = input.FormControlType();
+    };
+    let apply_fixed_size = ApplyControlFixedSize(box_.StyleRef(), Some(element));
+    // DynamicTo<HTMLInputElement>(element).
+    if element.IsHTMLElement("input") {
+        let type_ = element.InputType();
         if box_.IsTextField() && apply_fixed_size {
-            return TextFieldIntrinsicInlineSize(input, box_);
+            return TextFieldIntrinsicInlineSize(element, box_);
         }
-        if type_ == FormControlType::kInputFile && apply_fixed_size {
-            return FileUploadControlIntrinsicInlineSize(input, box_);
+        if type_ == Some(DOMInputType::kFile) && apply_fixed_size {
+            return FileUploadControlIntrinsicInlineSize(element, box_);
         }
-        if type_ == FormControlType::kInputRange {
+        if type_ == Some(DOMInputType::kRange) {
             return SliderIntrinsicInlineSize(box_);
         }
     }
-    let textarea = DynamicTo::<HTMLTextAreaElement>(element);
-    if !textarea.is_null() && apply_fixed_size {
-        return TextAreaIntrinsicInlineSize(unsafe { &*textarea }, box_);
+    // DynamicTo<HTMLTextAreaElement>(element).
+    if element.IsHTMLElement("textarea") && apply_fixed_size {
+        return TextAreaIntrinsicInlineSize(element, box_);
     }
     kIndefiniteSize
 }
@@ -60,27 +81,27 @@ pub fn ControlIntrinsicBlockSize(box_: &LayoutBox, children_have_geometry: bool)
         return ThemePartIntrinsicSize(box_.StyleRef(), box_.ControlThemeForLayout(), appearance)
             .block_size;
     }
-    if !ApplyControlFixedSize(box_.StyleRef(), box_.GetNode()) {
+    let node = box_.GetDOMNode();
+    if !ApplyControlFixedSize(box_.StyleRef(), node) {
         return kIndefiniteSize;
     }
+    let Some(node) = node else {
+        return kIndefiniteSize;
+    };
     if box_.IsTextField() {
-        return TextFieldIntrinsicBlockSize(
-            unsafe { &*To::<HTMLInputElement>(box_.GetNode()) },
-            box_,
-        );
+        // To<HTMLInputElement>(box.GetNode()).
+        return TextFieldIntrinsicBlockSize(node, box_);
     }
     if box_.IsTextArea() {
-        return TextAreaIntrinsicBlockSize(
-            unsafe { &*To::<HTMLTextAreaElement>(box_.GetNode()) },
-            box_,
-        );
+        // To<HTMLTextAreaElement>(box.GetNode()).
+        return TextAreaIntrinsicBlockSize(node, box_);
     }
     kIndefiniteSize
 }
 
 // cpp: layoutng_forms/control_intrinsic_size.h:36-36
 // cpp: layoutng_forms/control_intrinsic_size.cc:85-98
-pub fn TextAreaIntrinsicInlineSize(textarea: &HTMLTextAreaElement, box_: &LayoutBox) -> LayoutUnit {
+pub fn TextAreaIntrinsicInlineSize(textarea: LiveNode<'_>, box_: &LayoutBox) -> LayoutUnit {
     let style = box_.StyleRef();
     let mut scrollbar_thickness = 0;
     if style.OverflowBlockDirection() == EOverflow::kScroll
@@ -88,24 +109,19 @@ pub fn TextAreaIntrinsicInlineSize(textarea: &HTMLTextAreaElement, box_: &Layout
     {
         scrollbar_thickness = ScrollbarThickness(box_);
     }
-    LayoutUnit::from_f32((GetAvgCharWidth(style) * textarea.cols() as f32).ceil())
-        + scrollbar_thickness
+    let cols = textarea.cols().unwrap_or(20);
+    LayoutUnit::from_f32((GetAvgCharWidth(style) * cols as f32).ceil()) + scrollbar_thickness
 }
 
 // cpp: layoutng_forms/control_intrinsic_size.h:37-37
 // cpp: layoutng_forms/control_intrinsic_size.cc:100-127
-pub fn TextAreaIntrinsicBlockSize(textarea: &HTMLTextAreaElement, box_: &LayoutBox) -> LayoutUnit {
+pub fn TextAreaIntrinsicBlockSize(textarea: LiveNode<'_>, box_: &LayoutBox) -> LayoutUnit {
     let mut scrollbar_thickness = 0;
     if box_.StyleRef().OverflowInlineDirection() == EOverflow::kScroll {
         scrollbar_thickness = ScrollbarThickness(box_);
     }
 
-    let inner_editor = textarea.InnerEditorElement();
-    let editor_box = if !inner_editor.is_null() {
-        unsafe { &*inner_editor }.GetLayoutBox()
-    } else {
-        std::ptr::null_mut()
-    };
+    let editor_box = ElementLayoutBox(textarea.TextControlInnerEditorElement());
     let inner_box = if !editor_box.is_null() {
         DynamicTo::<LayoutBox>(unsafe { &*editor_box }.SlowFirstChild())
     } else {
@@ -119,15 +135,18 @@ pub fn TextAreaIntrinsicBlockSize(textarea: &HTMLTextAreaElement, box_: &LayoutB
     } else {
         box_
     };
-    target_box.FirstLineStyleRef().ComputedLineHeightAsFixed() * textarea.rows()
-        + scrollbar_thickness
+    let rows = textarea.rows().unwrap_or(2);
+    target_box.FirstLineStyleRef().ComputedLineHeightAsFixed() * rows + scrollbar_thickness
 }
 
 // cpp: layoutng_forms/control_intrinsic_size.h:38-38
 // cpp: layoutng_forms/control_intrinsic_size.cc:129-170
-pub fn TextFieldIntrinsicInlineSize(input: &HTMLInputElement, box_: &LayoutBox) -> LayoutUnit {
-    let mut factor = 0;
-    let includes_decoration = FormNodeMetadataProvider::GetSizeWithDecoration(input, &mut factor);
+pub fn TextFieldIntrinsicInlineSize(input: LiveNode<'_>, box_: &LayoutBox) -> LayoutUnit {
+    // HTMLInputElement::SizeShouldIncludeDecoration: the InputType default
+    // returns size() without decoration. NumberInputType's override is not
+    // translated yet.
+    let mut factor = input.size().unwrap_or(20) as i32;
+    let includes_decoration = false;
     if factor <= 0 {
         factor = 20;
     }
@@ -145,12 +164,7 @@ pub fn TextFieldIntrinsicInlineSize(input: &HTMLInputElement, box_: &LayoutBox) 
     }
     let mut result = LayoutUnit::from_f32(float_result.ceil());
     if includes_decoration {
-        let spin_button = input.SpinButtonForLayout();
-        let spin_box = if !spin_button.is_null() {
-            unsafe { &*spin_button }.GetLayoutBox()
-        } else {
-            std::ptr::null_mut()
-        };
+        let spin_box = ElementLayoutBox(input.SpinButtonElement());
         if !spin_box.is_null() {
             let spin_box = unsafe { &*spin_box };
             let logical_width = spin_box.StyleRef().LogicalWidth();
@@ -170,13 +184,8 @@ pub fn TextFieldIntrinsicInlineSize(input: &HTMLInputElement, box_: &LayoutBox) 
 
 // cpp: layoutng_forms/control_intrinsic_size.h:39-39
 // cpp: layoutng_forms/control_intrinsic_size.cc:172-181
-pub fn TextFieldIntrinsicBlockSize(input: &HTMLInputElement, box_: &LayoutBox) -> LayoutUnit {
-    let inner_editor = input.InnerEditorElement();
-    let editor_box = if !inner_editor.is_null() {
-        unsafe { &*inner_editor }.GetLayoutBox()
-    } else {
-        std::ptr::null_mut()
-    };
+pub fn TextFieldIntrinsicBlockSize(input: LiveNode<'_>, box_: &LayoutBox) -> LayoutUnit {
+    let editor_box = ElementLayoutBox(input.TextControlInnerEditorElement());
     let target_box = if !editor_box.is_null() {
         unsafe { &*editor_box }
     } else {

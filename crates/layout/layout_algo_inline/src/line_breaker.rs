@@ -51,7 +51,6 @@ use layout_base::internal::inline_item_text_index::InlineItemTextIndex;
 use layout_base::internal::inline_node::InlineNode;
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;
 use layout_base::internal::layout_input_node::MinMaxSizesFloatInput;
-use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_pass_scope::LayoutPassScope;
 use layout_base::internal::layout_text_combine::LayoutTextCombine;
 use layout_base::internal::length_utils::{
@@ -60,7 +59,6 @@ use layout_base::internal::length_utils::{
     ComputeMinAndMaxContentContribution, ComputePadding,
 };
 use layout_base::internal::resolved_text_layout_attributes_iterator::ResolvedTextLayoutAttributesIterator;
-use layout_base::internal::svg_length_adjust_type::SVGLengthAdjustType;
 use layout_base::internal::text_item_type::TextItemType;
 use layout_base::internal::text_offset_range::TextOffsetRange;
 use layout_base::internal::unpositioned_float::UnpositionedFloat;
@@ -1281,9 +1279,10 @@ impl LineBreaker {
         }
         for range in self.node_.SvgTextLengthRangeList() {
             let layout_object = unsafe { &*range.layout_object.Get() };
-            let element = unsafe { &*To::<Element>(layout_object.GetNode()) };
-            if element.InputSvgLengthAdjust()
-                == SVGLengthAdjustType::kSVGLengthAdjustSpacingAndGlyphs
+            // To<SVGTextContentElement>(layout_object.GetNode())->lengthAdjust().
+            if layout_object
+                .GetDOMNode()
+                .is_some_and(|element| element.SVGLengthAdjustIsSpacingAndGlyphs())
             {
                 continue;
             }

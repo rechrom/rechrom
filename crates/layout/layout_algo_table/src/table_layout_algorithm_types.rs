@@ -1,14 +1,13 @@
 #![allow(non_snake_case)]
 use foundation::{
     kIndefiniteSize, EBoxSizing, EVisibility, IsHorizontalWritingMode,
-    IsParallelWritingMode, LayoutUnit, To, WritingDirectionMode,
+    IsParallelWritingMode, LayoutUnit, WritingDirectionMode,
 };
 use layout_base::internal::{
     block_node::BlockNode,
     constraint_space::LayoutResultCacheSlot,
     constraint_space_builder::ConstraintSpaceBuilder,
     layout_input_node::{LayoutInputNode, MinMaxSizesFloatInput},
-    layout_node_metadata::Element,
     length_utils::SizeType,
     min_max_sizes::MinMaxSizes,
     table_layout_algorithm_types::*,
@@ -172,9 +171,10 @@ pub fn TableTypesCreateCellInlineConstraintFromTable(
     let mut resolved_min = LayoutUnit::default();
     if !is_fixed_layout {
         resolved_min = min_max_sizes().min_size.max(css_min.unwrap_or_default());
-        let dom = node.GetDOMNode();
-        let has_nowrap =
-            !dom.is_null() && unsafe { &*To::<Element>(dom) }.HasNoWrapAttributeForLayout();
+        // To<Element>(node.GetDOMNode())->FastHasAttribute(kNowrapAttr).
+        let has_nowrap = unsafe { &*node.GetLayoutBox() }
+            .GetDOMNode()
+            .is_some_and(|dom| dom.IsElementNode() && dom.FastHasAttribute("nowrap"));
         if let Some(size) = css_size {
             if unsafe { &*node.GetLayoutBox() }.InQuirksModeForLayout() && has_nowrap {
                 resolved_min = resolved_min.max(size);

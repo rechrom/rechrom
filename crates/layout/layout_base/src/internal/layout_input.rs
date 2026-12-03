@@ -1387,6 +1387,15 @@ pub use foundation::{
 // reads them from its node as Blink does.
 pub use dom_node::node_layout_facts::{ContentLockState, MediaChildKind, VideoLayoutState};
 
+// The borrowed DOM node (Blink's `Node&` from LayoutObject::GetNode) and
+// the SVG element values the layout_algo_* packages read from it; they
+// name no DOM package themselves.
+pub use dom_node::live_node::LiveNode;
+pub use dom_node::persistent_document::{DOMAutofillState, DOMInputType, SVGUseInstanceStatus};
+pub use dom_node::svg_element_layout::{
+    SVGMarkerOrientValue, SVGNaturalSizing, SVGTextPathGeometry, SVGViewportLengthValue,
+};
+
 // cpp: layoutng/internal/layout_input.h:780-789
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextFieldSizing {

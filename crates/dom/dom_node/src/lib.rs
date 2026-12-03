@@ -40,6 +40,7 @@ pub mod node_iterator;
 pub use node_iterator::DOMNodeIteratorHandle;
 pub mod node_handle;
 pub use node_handle::{Element, Node};
+pub mod html_parser_idioms;
 pub mod live_node;
 pub use live_node::LiveNode;
 pub mod element_rare_data;
@@ -50,6 +51,7 @@ pub mod popup_state;
 pub mod range;
 pub use range::{DOMBoundaryPoint, DOMRangeError, DOMRangeHandle, DOMStaticRange};
 pub mod style_state;
+pub mod svg_element_layout;
 pub mod svg_path_parser;
 pub use persistent_document::{
     DOMAutofillState, DOMInputType, DOMNamespace, DOMNodeType, PersistentDocument,

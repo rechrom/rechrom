@@ -496,7 +496,9 @@ impl LineTruncator {
                 }
                 continue;
             }
-            if child.GetNode().is_null() {
+            // !child.GetNode(): the item's LayoutObject has no DOM node.
+            let object = child.GetLayoutObject();
+            if object.is_null() || unsafe { &*object }.DOMNodeHandle().is_none() {
                 continue;
             }
             if initial_index_left == usize::MAX {

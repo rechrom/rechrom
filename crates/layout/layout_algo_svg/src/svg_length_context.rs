@@ -86,7 +86,8 @@ pub(crate) fn Value(
     }
     let resolved = LayoutPassScope::WithSVGResourceTree(|tree| {
         let root = tree.Root();
-        let root_style = (root.GetNode() != object.GetNode()).then(|| root.StyleRef());
+        let root_style =
+            (root.DOMNodeHandle() != object.DOMNodeHandle()).then(|| root.StyleRef());
         let viewport = if root.IsLayoutView() {
             let view = unsafe { &*(root as *const LayoutObject).cast::<LayoutView>() };
             let physical =

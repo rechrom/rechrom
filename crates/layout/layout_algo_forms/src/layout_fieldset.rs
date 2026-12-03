@@ -113,12 +113,15 @@ impl LayoutFieldset {
         }
 
         if !before_child.is_null() && unsafe { &*before_child }.IsRenderedLegend() {
-            let before_node = unsafe { &*(&*before_child).GetNode() }.nextSibling();
-            before_child = if !before_node.is_null() {
-                unsafe { &*before_node }.GetLayoutObject()
-            } else {
-                std::ptr::null_mut()
-            };
+            // LayoutTreeBuilderTraversal::NextSibling(*before_child->GetNode())
+            // ->GetLayoutObject().
+            before_child = unsafe { &*before_child }
+                .GetDOMNode()
+                .and_then(|node| node.LayoutTreeBuilderNextSibling())
+                .map_or(
+                    std::ptr::null_mut(),
+                    layout_base::internal::layout_object::LayoutObjectFromNode,
+                );
         }
 
         let fieldset_content = self.FindAnonymousFieldsetContentBox();

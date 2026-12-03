@@ -1,8 +1,19 @@
 #![allow(non_snake_case)]
 
 use foundation::{keywords, AtomicString, LayoutUnit};
-use layout_base::internal::layout_object::LayoutObject;
+use layout_base::internal::layout_input::LiveNode;
+use layout_base::internal::layout_object::{LayoutObject, LayoutObjectFromNode};
 use layout_style::style::computed_style::ComputedStyle;
+use layout_style::style::computed_style_constants::PseudoId;
+
+/// Element::PseudoElementLayoutObject(kPseudoIdMarker) (element.cc) of a
+/// list item's GetNode(): LayoutListItem::Marker and
+/// LayoutInlineListItem::Marker. Null without a node or marker object.
+pub(crate) fn MarkerLayoutObject(list_item: Option<LiveNode<'_>>) -> *mut LayoutObject {
+    list_item
+        .and_then(|node| node.GetPseudoElement(PseudoId::kPseudoIdMarker))
+        .map_or(std::ptr::null_mut(), LayoutObjectFromNode)
+}
 
 use crate::layout_inside_list_marker::LayoutInsideListMarker;
 use crate::layout_list_item::LayoutListItem;
@@ -124,17 +135,12 @@ impl ListMarker {
     // cpp: layoutng_list/list_marker_core.cc:37-44
     pub fn ListItem(&self, marker: &LayoutObject) -> *mut LayoutObject {
         debug_assert_eq!(Self::Get(marker), self as *const Self);
-        let node = marker.GetNode();
-        let parent = if node.is_null() {
-            std::ptr::null_mut()
-        } else {
-            unsafe { &*node }.parentNode()
-        };
-        let list_item = if parent.is_null() {
-            std::ptr::null_mut()
-        } else {
-            unsafe { &*parent }.GetLayoutObject()
-        };
+        // marker.GetNode()->parentNode()->GetLayoutObject(): the marker
+        // PseudoElement's parentNode is its originating list item.
+        let list_item = marker
+            .GetDOMNode()
+            .and_then(|node| node.parentNode())
+            .map_or(std::ptr::null_mut(), LayoutObjectFromNode);
         debug_assert!(!list_item.is_null());
         debug_assert!(unsafe { &*list_item }.IsListItem());
         list_item

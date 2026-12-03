@@ -77,8 +77,10 @@ use crate::anchor_evaluator_impl::AnchorEvaluatorImpl;
 use crate::simplified_oof_layout_algorithm::SimplifiedOofLayoutAlgorithm;
 
 // cpp: layoutng_out_of_flow/out_of_flow_layout_part.cc:183-315
+// Chromium's `element_` (DynamicTo<Element>(object.GetNode())) feeds only the
+// position-try fallback style resolution, which is not translated yet
+// (Initialize asserts there are no fallbacks); it is omitted until then.
 struct OOFCandidateStyleIterator {
-    element_: *mut Element,
     original_style_: *const ComputedStyle,
     style_: *const ComputedStyle,
     anchor_evaluator_: *mut AnchorEvaluatorImpl,
@@ -97,7 +99,6 @@ impl OOFCandidateStyleIterator {
     ) -> Self {
         let original_style = object.StyleRef() as *const ComputedStyle;
         let mut iter = Self {
-            element_: DynamicTo::<Element>(object.GetNode()),
             original_style_: original_style,
             style_: original_style,
             anchor_evaluator_: anchor_evaluator,
@@ -884,12 +885,15 @@ impl OutOfFlowLayoutPart {
         let mut non_overflowing_candidates =
             HeapVector::<NonOverflowingCandidate, kMaxTryAttempts>::default();
 
-        let element = To::<Element>(node_info.node.GetDOMNode());
-        let oof_data = if element.is_null() {
-            std::ptr::null()
-        } else {
-            unsafe { &*element }.GetOutOfFlowData()
-        };
+        // DynamicTo<Element>(node.GetDOMNode())->GetOutOfFlowData(), kept on
+        // the element's ElementRareData.
+        let element = unsafe { &*node_info.node.GetLayoutBox() }
+            .GetDOMNode()
+            .filter(|node| node.IsElementNode());
+        let oof_data: *const layout_base::internal::css::out_of_flow_data::OutOfFlowData =
+            element.map_or(std::ptr::null(), |element| {
+                layout_base::internal::layout_object::GetElementOutOfFlowData(element).cast_const()
+            });
         let mut last_successful_index = None;
         let mut find_last_successful_option = false;
         if !oof_data.is_null() {
@@ -1018,9 +1022,18 @@ impl OutOfFlowLayoutPart {
                 .expect("chosen style must produce offset")
                 .overflows_containing_block = overflows_containing_block;
         }
-        if !element.is_null() {
-            unsafe { &mut *element }
-                .EnsureOutOfFlowData()
+        // element->EnsureOutOfFlowData().SetPendingRememberedScrollOffsets.
+        if let Some(element) = element {
+            use layout_base::internal::css::out_of_flow_data::OutOfFlowData;
+            use layout_base::internal::layout_object::{
+                GetElementOutOfFlowData, SetElementOutOfFlowData,
+            };
+            let mut data = GetElementOutOfFlowData(element);
+            if data.is_null() {
+                data = foundation::MakeGarbageCollected(OutOfFlowData::default());
+                SetElementOutOfFlowData(element, data);
+            }
+            unsafe { &mut *data }
                 .SetPendingRememberedScrollOffsets(iter.GetCurrentUsedScrollOffsets());
         }
         let mut offset_info = offset_info.expect("OOF offset must be calculated");

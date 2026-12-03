@@ -22,7 +22,6 @@ use layout_base::{
             IsEarlyBreakTarget, MovePastBreakpointFull,
             SetupSpaceBuilderForFragmentationFromBuilder,
         },
-        layout_input::NodeKind,
         layout_pass_scope::LayoutPassScope,
         table_borders::TableBorders,
         table_column_location::TableColumnLocation,
@@ -643,8 +642,12 @@ impl TableLayoutAlgorithm {
         self.base
             .container_builder_
             .SetFragmentsTotalBlockSize(size);
-        let dom = node.GetDOMNode();
-        if !dom.is_null() && unsafe { &*dom }.InputKind() == NodeKind::kMathTable {
+        // table_layout_algorithm.cc: a MathML <mtable> GetDOMNode() takes
+        // the MathML table baseline.
+        let is_math_table = unsafe { &*node.GetLayoutBox() }
+            .GetDOMNode()
+            .is_some_and(|dom| dom.IsMathMLElement() && dom.LocalName() == "mtable");
+        if is_math_table {
             let algorithms = LayoutPassScope::Algorithms();
             let callback = unsafe { algorithms.as_ref() }
                 .and_then(|a| a.mathml_support.table_baseline)
