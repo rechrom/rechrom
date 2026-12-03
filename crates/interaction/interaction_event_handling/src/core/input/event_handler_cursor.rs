@@ -289,40 +289,14 @@ impl Cursor {
 // LayoutObject virtual override; it must not implement CSS cursor selection.
 //
 // The HitTestLocation is its point (HitTestLocation::Point) and the
-// LocalFrame/Page facts are the concrete [`CursorPolicyFrame`].
-//
-// TODO(I3): the node/layout/scrollbar/style-image projection traits below
-// (CursorHitTestResult through CursorImageContent) each have their one
-// production impl in the `interaction` facade's resident cursor projection
-// (hit_testing_unit/cursor.rs, cursor_image.rs, ~1,100 lines over
-// interaction_hit_testing node handles and layout::views). Folding them
-// means moving that projection down here onto the concrete hit-test,
-// LayoutObject, PaintLayer and Scrollbar owners, rewriting its borrowed
-// `&dyn` returns as concrete lifetimes; that needs the compiler and the
-// hit_testing unit's owner. CursorComputedStyle (several style owners
-// through one macro) and CursorImage (bitmap and SVG container images,
-// Blink's Image virtual) have several impls and stay.
-pub trait CursorHitTestResult {
-    fn InnerPossiblyPseudoNode(&self) -> Option<&dyn CursorNode>;
-    fn GetScrollbar(&self) -> Option<&dyn CursorScrollbar>;
-    fn IsOverScrollCorner(&self) -> bool;
-    fn IsOverLink(&self) -> bool;
-    fn LocalPoint(&self) -> PointF;
-}
-pub trait CursorNode {
-    fn IsLink(&self) -> bool;
-    fn AsHTMLInputElement(&self) -> Option<&dyn CursorInputElement>;
-    fn IsEditable(&self) -> bool;
-    fn IsTextNode(&self) -> bool;
-    fn CanStartSelection(&self) -> bool;
-    fn IsHTMLAreaElement(&self) -> bool;
-    fn GetLayoutObject(&self) -> Option<&dyn CursorLayoutObject>;
-    fn GetComputedStyle(&self) -> Option<&dyn CursorComputedStyle>;
-    fn ImageElement(&self) -> Option<Rc<dyn CursorNode>>;
-}
-pub trait CursorInputElement {
-    fn FormControlType(&self) -> CursorFormControlType;
-}
+// LocalFrame/Page facts are the concrete [`CursorPolicyFrame`]. The hit
+// result, node, LayoutObject, PaintLayer, ScrollableArea, Scrollbar and
+// cursor StyleImage owners are the concrete types of
+// event_handler_cursor_owners.rs.
+pub use super::event_handler_cursor_owners::{
+    CursorData, CursorHitTestResult, CursorImageContent, CursorNode, CursorPaintLayer,
+    CursorScrollableArea, CursorScrollbar, CursorStyleImage,
+};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CursorFormControlType {
     kInputImage,
@@ -333,33 +307,11 @@ pub enum CursorDirective {
     kSetCursor(Cursor),
     kDoNotSetCursor,
 }
-pub trait CursorLayoutObject {
-    fn EnclosingLayer(&self) -> &dyn CursorPaintLayer;
-    fn GetScrollableArea(&self) -> Option<&dyn CursorScrollableArea>;
-    fn IsDocumentElement(&self) -> bool;
-    fn ViewScrollableArea(&self) -> Option<&dyn CursorScrollableArea>;
-    fn GetCursor(&self, local_point: PointF) -> CursorDirective;
-    fn StyleRef(&self) -> &dyn CursorComputedStyle;
-}
-pub trait CursorPaintLayer {
-    fn GetScrollableArea(&self) -> Option<&dyn CursorScrollableArea>;
-    fn GetLayoutBox(&self) -> &dyn CursorLayoutBox;
-}
-pub trait CursorLayoutBox {
-    fn StyleRef(&self) -> &dyn CursorComputedStyle;
-    fn ShouldPlaceBlockDirectionScrollbarOnLogicalLeft(&self) -> bool;
-}
-pub trait CursorScrollableArea {
-    fn IsAbsolutePointInResizeControlForPointer(&self, point: Point) -> bool;
-    fn ScrollCornerStyle(&self) -> Option<&dyn CursorComputedStyle>;
-}
-pub trait CursorScrollbar {
-    fn IsCustomScrollbar(&self) -> bool;
-    fn HoveredPart(&self) -> u32;
-    fn GetScrollbarPartStyleForCursor(&self, part: u32) -> Option<&dyn CursorComputedStyle>;
-}
+// Kept: the ComputedStyle of four owners (the hit node, the enclosing
+// LayoutBox, a custom scrollbar part and the scroll corner), each read
+// through its own borrow of the live style.
 pub trait CursorComputedStyle {
-    fn Cursors(&self) -> Option<Box<dyn Iterator<Item = Box<dyn CursorData + '_>> + '_>>;
+    fn Cursors(&self) -> Option<Box<dyn Iterator<Item = CursorData<'_>> + '_>>;
     fn Cursor(&self) -> ECursor;
     fn IsHorizontalWritingMode(&self) -> bool;
     fn UsedResize(&self) -> EResize;
@@ -367,21 +319,6 @@ pub trait CursorComputedStyle {
     // resolves embedding color scheme from these native computed facts.
     fn ColorSchemeFlagsIsNormal(&self) -> bool;
     fn DarkColorScheme(&self) -> bool;
-}
-pub trait CursorData {
-    fn GetImage(&self) -> Option<&dyn CursorStyleImage>;
-    fn HotSpot(&self) -> Point;
-    fn HotSpotSpecified(&self) -> bool;
-}
-pub trait CursorStyleImage {
-    fn CanRender(&self) -> bool;
-    fn CachedImage(&self) -> Option<&dyn CursorImageContent>;
-    fn ImageScaleFactor(&self) -> f32;
-    // The image owner computes concrete object size, respecting orientation.
-    fn ImageSize(&self, multiplier: f32, default_object_size: SizeF) -> Option<SizeF>;
-}
-pub trait CursorImageContent {
-    fn GetImage(&self) -> &dyn CursorImage;
 }
 // Kept: Blink's Image virtual class (BitmapImage, SVGImageForContainer), two
 // real impls in the resident cursor projection.
@@ -524,8 +461,8 @@ fn DetermineHotSpot(image: &dyn CursorImage, specified: bool, hot_spot: Point) -
 
 // Source: event_handler.cc:215-252.
 fn GetComputedStyleFromScrollbar<'a>(
-    layout_object: &'a dyn CursorLayoutObject,
-    result: &'a dyn CursorHitTestResult,
+    layout_object: &'a CursorNode,
+    result: &'a CursorHitTestResult,
 ) -> Option<&'a dyn CursorComputedStyle> {
     if result.IsOverScrollCorner() {
         let mut scrollable_area = layout_object.GetScrollableArea();
@@ -551,14 +488,14 @@ fn GetComputedStyleFromScrollbar<'a>(
 const MAXIMUM_CURSOR_SIZE_WITHOUT_FALLBACK: f32 = 32.0;
 
 // Source: event_handler.cc:485-489.
-fn IsSubmitImage(node: &dyn CursorNode) -> bool {
+fn IsSubmitImage(node: &CursorNode) -> bool {
     node.AsHTMLInputElement()
         .is_some_and(|input| input.FormControlType() == CursorFormControlType::kInputImage)
 }
 
 impl EventHandlerCursorPolicy<'_> {
     // Source: event_handler.h:251; event_handler.cc:491-495.
-    pub fn UsesHandCursor(node: Option<&dyn CursorNode>) -> bool {
+    pub fn UsesHandCursor(node: Option<&CursorNode>) -> bool {
         node.is_some_and(|node| (node.IsLink() || IsSubmitImage(node)) && !node.IsEditable())
     }
 
@@ -568,7 +505,7 @@ impl EventHandlerCursorPolicy<'_> {
     // Source: event_handler.h:342; event_handler.cc:537-544.
     fn ShouldShowResizeForNode(
         &self,
-        layout_object: &dyn CursorLayoutObject,
+        layout_object: &CursorNode,
         location: PointF,
     ) -> bool {
         let point = location;
@@ -584,7 +521,7 @@ impl EventHandlerCursorPolicy<'_> {
     }
 
     // Source: event_handler.h:340; event_handler.cc:546-560.
-    fn IsSelectingLink(&self, result: &dyn CursorHitTestResult) -> bool {
+    fn IsSelectingLink(&self, result: &CursorHitTestResult) -> bool {
         self.frame
             .UpdateStyleAndLayout(CursorDocumentUpdateReason::kSelection);
         let mouse_selection = !self.state.HasCapturingMouseEventsElement()
@@ -599,7 +536,7 @@ impl EventHandlerCursorPolicy<'_> {
     pub fn SelectCursor(
         &self,
         location: PointF,
-        result: &dyn CursorHitTestResult,
+        result: &CursorHitTestResult,
     ) -> Option<Cursor> {
         if self.scroll_manager.InResizeMode() {
             return None;
@@ -784,8 +721,8 @@ impl EventHandlerCursorPolicy<'_> {
     // Source: event_handler.h:345-347; event_handler.cc:846-854.
     pub fn SelectAutoCursor(
         &self,
-        result: &dyn CursorHitTestResult,
-        node: Option<&dyn CursorNode>,
+        result: &CursorHitTestResult,
+        node: Option<&CursorNode>,
         i_beam: CursorType,
     ) -> Option<Cursor> {
         Some(SelectAutoCursorForNode(node, result.IsOverLink(), i_beam))
@@ -797,7 +734,7 @@ impl EventHandlerCursorPolicy<'_> {
 // EventHandler entry and the resident compatibility tail borrow this same
 // implementation; no frame, manager state or hit result is fabricated.
 pub fn SelectAutoCursorForNode(
-    node: Option<&dyn CursorNode>,
+    node: Option<&CursorNode>,
     over_link: bool,
     i_beam: CursorType,
 ) -> Cursor {
