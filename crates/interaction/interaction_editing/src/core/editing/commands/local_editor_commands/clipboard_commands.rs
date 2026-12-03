@@ -57,15 +57,15 @@ pub fn IsEnabled(
             Ok(
                 !owner.DispatchWritableEvent(if cut { "beforecut" } else { "beforecopy" })?
                     || if cut {
-                        CopyCutCommands::CanCut(&owner)
+                        owner.CanCut()
                     } else {
-                        CopyCutCommands::CanCopy(&owner)
+                        owner.CanCopy()
                     },
             )
         }
         ClipboardCommands_EnabledPaste => Ok(CanReadClipboard(dispatcher, source)
             && (source == Source::kDom || owner.Focus())
-            && PasteCommands::CanPaste(&owner)),
+            && owner.CanPaste()),
         _ => Ok(false),
     }
 }
