@@ -21,3 +21,7 @@ compositor_values = { path = "../../compositor/compositor_values" }
 # components/viz/common values carried by the proxy messages.
 viz_common = { path = "../../viz/viz_common" }
 scroll_animation = { path = "../../compositor/scroll_animation" }
+
+[dev-dependencies]
+# Untranslated style symbols the test binary links (as style_parser tests).
+layout_base = { path = "../../layout/layout_base", features = ["translation_in_progress"] }

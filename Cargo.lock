@@ -2513,6 +2513,7 @@ version = "0.0.1"
 dependencies = [
  "compositor_values",
  "layerize_layer_tree",
+ "layout_base",
  "scroll_animation",
  "viz_common",
 ]

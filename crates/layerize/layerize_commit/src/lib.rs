@@ -14,6 +14,8 @@
 //! layer types through the commit vocabulary
 //! (cc/trees/commit_state.h:206-208; cc/trees/tree_synchronizer.cc:155-169).
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
+#[cfg(test)]
+use layout_base as _;
 
 // The layer tree, CommitState, property trees, AnimationHost and the cc value
 // re-exports, under their existing paths (`commit_state`, `cc::layers`,
