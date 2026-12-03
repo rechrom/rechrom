@@ -587,6 +587,7 @@ dependencies = [
  "compositor_animation",
  "compositor_tree",
  "compositor_values",
+ "layout_base",
  "scroll_animation",
  "scroll_snap",
  "viz_common",
@@ -639,6 +640,7 @@ dependencies = [
  "browser_tracing",
  "compositor_tree",
  "compositor_values",
+ "layout_base",
  "scroll_animation",
 ]
 
@@ -651,6 +653,7 @@ dependencies = [
  "compositor_resource",
  "compositor_tree",
  "compositor_values",
+ "layout_base",
 ]
 
 [[package]]

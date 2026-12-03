@@ -1,9 +1,33 @@
 # Chromium impl-compositor translation
 
 This crate is the source-aligned, platform-independent compositor core. Its
-stable outer boundary remains Rechrom's `CompositorEngine` command/effect
-interface. The source-aligned core is the production implementation; the
-previous compositor and separate layer/tile package have been removed.
+outer boundary is the doors of `CompositorEngine` (AGENTS.md 1.3
+Compositor), each returning `Result<CompositorOutput, CompositorError>`:
+
+- `new(config, services, init, to_main)` / `Shutdown()`: ProxyImpl
+  construction from the posted `ProxyImplInit`, and destruction.
+- `RunMainThreadTask(MainToImplTask)`: every ProxyMain -> ProxyImpl task
+  (boundary 6), including `NotifyReadyToCommit` and
+  `BeginMainFrameAborted`; ProxyImpl -> ProxyMain tasks go out as
+  `ImplToMainTask` on `to_main`.
+- `BeginFrame(BeginFrameArgs)`: the frame door.
+- `Apply(CompositorMutation)`: `Input`, `DidReceiveCompositorFrameAck`,
+  `DidPresentCompositorFrame`, `ReclaimResources`, `SetNeedsRedraw`.
+- `Poll()`: one owner turn of the work cc posted to its task runner.
+
+Outside code (only `browser` and `rechrom_app`) names the engine and its
+construction values at the crate root (`CompositorConfig`,
+`CompositorServices`, `CompositorExecutor`, `CompositorRasterProvider`,
+`CompositorViewportState`, `ProxyImplInit`, `MainToImplTask`,
+`ImplToMainTask`, `BeginMainFrameState`, the `CompositorTypes` /
+`CompositorFrame*` / resource aliases) and the topics `mutation`, `input`,
+`output`, `frame` and `resources`. Everything else (`cc`, `ui`, `adapter`,
+`runtime`, `engine`) is crate-private; `performance` is public only for
+trace attribution and is not a door. `tools/crate_ladder`
+(`compositor_three_doors`) enforces this, the package order and the
+remaining adapter allowances. The source-aligned core is the production
+implementation; the previous compositor and separate layer/tile package
+have been removed.
 
 Each same-stem Chromium `.h`/`.cc` pair maps to one Rust file with the same
 relative directory and stem. Every translated declaration and implementation
@@ -20,7 +44,8 @@ draw-property calculation, and impl scrolling. It does not own PaintArtifact
 production or layerization, a concrete pixel backend, Viz aggregation, render
 targets, presentation, platform graphics APIs, or OS threads.
 
-Package classes (guarded by `crates/layerize/tests/layerize_boundary.rs`):
+Package classes (guarded by `crates/layerize/tests/layerize_boundary.rs`
+and `tools/crate_ladder` `compositor_three_doors`):
 
 - cc shared roots: `scroll_snap`, `scroll_animation`, `compositor_tree` (cc
   property trees; the ui/gfx geometry it re-exports lives in `gfx`), `compositor_animation` (cc/animation, main and impl
@@ -57,8 +82,10 @@ concrete type/service adapters after an algorithm moves. They may translate
 resident Chromium objects into package trait calls, but do not own the
 iteration, selection, phase-order, or fallback policy. This keeps downstream
 imports stable while making Cargo ownership and package-level compilation
-expose accidental reverse dependencies. The external command/effect protocol and
-`CompositorFrameSubmission` remain facade-owned boundary names.
+expose accidental reverse dependencies. These adapters are leftovers being
+dissolved (listed as allowances in `compositor_three_doors`); the doors and
+their topic values, including `CompositorFrameSubmission`, remain
+facade-owned boundary names.
 
 | Package | Owns | Primary performance evidence |
 | --- | --- | --- |

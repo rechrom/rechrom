@@ -12,3 +12,7 @@ compositor_animation = { path = "../compositor_animation" }
 compositor_tree = { path = "../compositor_tree" }
 compositor_values = { path = "../compositor_values" }
 viz_common = { path = "../../viz/viz_common" }
+
+[dev-dependencies]
+layout_base = { path = "../../layout/layout_base", features = ["translation_in_progress"] }
+# Untranslated style symbols the test binary links (as style_parser tests).

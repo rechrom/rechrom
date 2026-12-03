@@ -1779,3 +1779,385 @@ fn layerize_three_doors() {
 
     assert!(violations.is_empty(), "Layerize three doors (AGENTS.md 1.3 Layerize):\n{}", violations.join("\n"));
 }
+
+/// Root items of the `compositor` facade other crates may name (AGENTS.md
+/// 1.3 Compositor): the engine (its doors `new`, `Shutdown`,
+/// `RunMainThreadTask`, `BeginFrame`, `Apply` and `Poll` are methods on it),
+/// its construction values, the boundary-6 Proxy task values under the
+/// impl side's names, and the boundary-7 frame and resource aliases.
+const COMPOSITOR_DOORS: &[&str] = &[
+    "CompositorEngine",
+    "CompositorConfig",
+    "CompositorServices",
+    "CompositorExecutor",
+    "CompositorRasterProvider",
+    "CompositorViewportState",
+    "ProxyImplInit",
+    "MainToImplTask",
+    "ImplToMainTask",
+    "BeginMainFrameState",
+    "CompositorTypes",
+    "CompositorFrame",
+    "CompositorRenderPass",
+    "CompositorFrameMetadata",
+    "CompositorFrameSubmission",
+    "TransferableResource",
+    "RasterResourceLease",
+];
+
+/// Topic modules of the `compositor` facade other crates may name: the
+/// `CompositorMutation` input, the impl input values, the
+/// `CompositorOutput` / `CompositorError` results, the boundary-7 frame and
+/// BeginFrame values, and the transferable / returned resources.
+const COMPOSITOR_TOPICS: &[&str] = &["mutation", "input", "output", "frame", "resources"];
+
+/// The only crates outside `crates/compositor` that depend on the facade:
+/// the Page assembly (its synchronous presenter and compositor input owner)
+/// and the embedding that owns the impl runner (AGENTS.md 1.5).
+const COMPOSITOR_FACADE_USERS: &[&str] = &["browser", "rechrom_app"];
+
+/// The cc shared roots under `crates/compositor`
+/// (crates/compositor/README.md): any crate may name them; they name no
+/// impl package and not the facade.
+const COMPOSITOR_SHARED_ROOTS: &[&str] = &[
+    "scroll_snap",
+    "scroll_animation",
+    "compositor_tree",
+    "compositor_values",
+    "compositor_animation",
+    "cc_paint",
+    "cc_raster",
+    "cc_base",
+];
+
+// ---------------------------------------------------------------------------
+// Compositor impl package names. ADJUST AT MERGE (compositor plan C3-A adds
+// `compositor_layers` between `compositor_trees` and `compositor_draw`) to
+// the crates that actually exist under crates/compositor. COMPOSITOR_ORDER
+// (minus the facade) and COMPOSITOR_LEAVES are the internal, impl-only
+// packages: no crate outside crates/compositor may depend on them. Names
+// listed but absent on disk are tolerated; a package on disk listed neither
+// here nor in COMPOSITOR_SHARED_ROOTS fails.
+// ---------------------------------------------------------------------------
+
+/// The ordered impl packages, lowest first, with the `compositor` facade
+/// last: raster task graphs -> resource pools -> tilings and tile priority
+/// -> draw properties, damage and the frame -> the LayerImpl family ->
+/// LayerTreeHostImpl, LayerTreeImpl and tree sync -> facade. A package
+/// names only packages before it and the leaves, so none names the facade.
+const COMPOSITOR_ORDER: &[&str] = &[
+    "compositor_raster",
+    "compositor_resource",
+    "compositor_tile",
+    "compositor_draw",
+    "compositor_layers",
+    "compositor_trees",
+    "compositor",
+];
+
+/// Impl leaf packages: any ordered package may name them; they name no
+/// impl package. `compositor_input` (InputHandler routing, scroll latching
+/// and snap) and `compositor_scheduler` (the BeginFrame state machine).
+const COMPOSITOR_LEAVES: &[&str] = &["compositor_input", "compositor_scheduler"];
+
+/// The facade package.
+const COMPOSITOR_FACADE: &str = "compositor";
+
+/// Adapter-style names the compositor family names but does not own as an
+/// impl layer: value capabilities declared in the cc shared roots or in the
+/// value roots shared with Paint and Viz.
+const COMPOSITOR_SHARED_ROOT_NAMES: &[&str] = &[
+    // cc_base (cc/base/region.h): the SkRegion capability of cc::Region.
+    "SkRegionBackend",
+    // cc_paint (cc/paint): the Skia record capability, solid-color analysis
+    // (solid_color_analyzer.cc) and the discardable-image map
+    // (discardable_image_map.cc), over paint_artifact's PaintOpBuffer
+    // capabilities.
+    "RecordSkiaBackend",
+    "CpuSolidColorBackend",
+    "SolidColorBackend",
+    "CpuDiscardableBackend",
+    "DiscardableImageBackend",
+    "PaintRectBackend",
+    // cc_raster (cc/raster/raster_buffer_provider.h).
+    "RasterBufferProviderBackend",
+    // compositor_values: gfx::RRectF transform (ui/gfx/geometry/rrect_f.h),
+    // cc/metrics/event_metrics.h, cc/trees/layer_tree_mutator.h.
+    "RoundedRectTransformBackend",
+    "EventMetricsBackend",
+    "LayerTreeMutatorBackend",
+    // viz_common (components/viz/common): CopyOutputRequest, LatencyInfo
+    // (ui/latency) and SharedImage values.
+    "CopyOutputRequestBackend",
+    "LatencyInfoBackend",
+    "SharedImageBackend",
+];
+
+/// Impl adapter-layer names still present in the compositor family. cc
+/// calls LayerTreeHostImpl, LayerTreeImpl, TileManager and the frame
+/// builders directly; these traits and phase adapters go as compositor
+/// plan C3/C4 dissolves the `adapter` layer. Remove an entry when its name
+/// goes; do not add one.
+const COMPOSITOR_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
+    // `*Backend` service traits of compositor_trees and the facade.
+    "AverageLagTrackingManagerBackend",   // TODO(compositor plan C3/C4): remove
+    "ChildLocalSurfaceIdAllocatorBackend", // TODO(compositor plan C3/C4): remove
+    "ClientResourceProviderBackend",      // TODO(compositor plan C3/C4): remove
+    "ContextVisibilityBackend",           // TODO(compositor plan C3/C4): remove
+    "CpuSkiaBackend",                     // TODO(compositor plan C3/C4): remove
+    "DarkModeFilterBackend",              // TODO(compositor plan C3/C4): remove
+    "EventsMetricsManagerBackend",        // TODO(compositor plan C3/C4): remove
+    "FrameSequenceTrackersBackend",       // TODO(compositor plan C3/C4): remove
+    "FrameSorterBackend",                 // TODO(compositor plan C3/C4): remove
+    "ImageDecodeCacheBackend",            // TODO(compositor plan C3/C4): remove
+    "ImageDecodeFactoryBackend",          // TODO(compositor plan C3/C4): remove
+    "LayerContextBackend",                // TODO(compositor plan C3/C4): remove
+    "PaintWorkletLayerPainterBackend",    // TODO(compositor plan C3/C4): remove
+    "PoolReleaseBackend",                 // TODO(compositor plan C3/C4): remove (facade alias of PoolReleaseClient)
+    "RasterContextProviderBackend",       // TODO(compositor plan C3/C4): remove
+    "RegionBackend",                      // TODO(compositor plan C3/C4): remove (compositor_tile, compositor_trees)
+    "RenderFrameMetadataObserverBackend", // TODO(compositor plan C3/C4): remove
+    "ReportingControllerBackend",         // TODO(compositor plan C3/C4): remove
+    "TraceValueBackend",                  // TODO(compositor plan C3/C4): remove
+    // `CompositorError::Backend(io::Error)`: name the failing service.
+    "Backend", // TODO(compositor plan C3/C4): remove
+    // `*Adapter` phase adapters over LayerTreeHostImpl / LayerTreeImpl.
+    "CompositorMetadataAdapter",         // TODO(compositor plan C3/C4): remove
+    "DrawOcclusionWalkAdapter",          // TODO(compositor plan C3/C4): remove
+    "DrawPropertyPipelineAdapter",       // TODO(compositor plan C3/C4): remove
+    "DrawTreeUpdateAdapter",             // TODO(compositor plan C3/C4): remove
+    "FrameDamageAdapter",                // TODO(compositor plan C3/C4): remove
+    "FrameDrawSubmissionAdapter",        // TODO(compositor plan C3/C4): remove
+    "FrameGenerationAdapter",            // TODO(compositor plan C3/C4): remove
+    "FrameResourcePassesAdapter",        // TODO(compositor plan C3/C4): remove
+    "FrameViewTransitionRequestAdapter", // TODO(compositor plan C3/C4): remove
+    "HostHitTestListAdapter",            // TODO(compositor plan C3/C4): remove
+    "HostScrollbarFlashAdapter",         // TODO(compositor plan C3/C4): remove
+    "InitialRenderSurfaceAdapter",       // TODO(compositor plan C3/C4): remove
+    "LayerUpdateListAdapter",            // TODO(compositor plan C3/C4): remove
+    "OverscrollRoutingAdapter",          // TODO(compositor plan C3/C4): remove
+    "PrepaintTrimAdapter",               // TODO(compositor plan C3/C4): remove
+    "PrepareToDrawAdapter",              // TODO(compositor plan C3/C4): remove
+    "PropertyTreeUpdateAdapter",         // TODO(compositor plan C3/C4): remove
+    "RegionCaptureGeometryAdapter",      // TODO(compositor plan C3/C4): remove
+    "RenderMetadataAdapter",             // TODO(compositor plan C3/C4): remove
+    "RenderPassPipelineAdapter",         // TODO(compositor plan C3/C4): remove
+    "RenderPassPruningAdapter",          // TODO(compositor plan C3/C4): remove
+    "RenderPassQuadWalkAdapter",         // TODO(compositor plan C3/C4): remove
+    "RenderSurfacePassBuildAdapter",     // TODO(compositor plan C3/C4): remove
+    "RenderTargetUpdateAdapter",         // TODO(compositor plan C3/C4): remove
+    "ResidentPictureLayerUpdateAdapter", // TODO(compositor plan C3/C4): remove
+    "ScrollBeginAdapter",                // TODO(compositor plan C3/C4): remove
+    "ScrollEndAdapter",                  // TODO(compositor plan C3/C4): remove
+    "SurfaceContentRectAdapter",         // TODO(compositor plan C3/C4): remove
+    "TileAssignmentAdapter",             // TODO(compositor plan C3/C4): remove
+    "TilePictureLayerUpdateAdapter",     // TODO(compositor plan C3/C4): remove
+    "TrackedElementGeometryAdapter",     // TODO(compositor plan C3/C4): remove
+    "TreeActivationAdapter",             // TODO(compositor plan C3/C4): remove
+    "TreeCommitPropertyAdapter",         // TODO(compositor plan C3/C4): remove
+    "TreeCommitSyncAdapter",             // TODO(compositor plan C3/C4): remove
+    "TreePropertyPushAdapter",           // TODO(compositor plan C3/C4): remove
+    "ViewTransitionSurfaceListAdapter",  // TODO(compositor plan C3/C4): remove
+    "VisibleLayerDrawAdapter",           // TODO(compositor plan C3/C4): remove
+];
+
+/// Packages that still hold an `adapter` module (a `src/adapter/` tree or a
+/// `mod adapter`). ADJUST AT MERGE if C3-A moves the `adapter/` files out of
+/// `compositor_trees`. Remove an entry when its module goes; do not add one.
+const COMPOSITOR_ADAPTER_MODULE_ALLOWANCES: &[&str] = &[
+    // compositor_trees/src/adapter/: LayerTreeHostImpl, LayerTreeImpl,
+    // LayerImpl and TileManager services behind traits.
+    "compositor_trees", // TODO(compositor plan C3/C4): remove
+    // Only if C3-A moves part of `adapter/` with the LayerImpl family.
+    "compositor_layers", // TODO(compositor plan C3/C4): remove
+    // compositor_scheduler/src/lib.rs `pub(crate) mod adapter`.
+    "compositor_scheduler", // TODO(compositor plan C3/C4): remove
+];
+
+/// Whether `compositor::<segment>` may be named outside `crates/compositor`.
+fn compositor_item_allowed(segment: &str, in_test: bool) -> bool {
+    COMPOSITOR_DOORS.contains(&segment) || COMPOSITOR_TOPICS.contains(&segment) || (in_test && segment == "testing")
+}
+
+/// The Compositor engine's doors (AGENTS.md 1.3 Compositor):
+///
+/// (a) outside `crates/compositor/**`, Rust source names the `compositor`
+///     facade only through `COMPOSITOR_DOORS` and `COMPOSITOR_TOPICS` (the
+///     rules of `paint_three_doors`); only `COMPOSITOR_FACADE_USERS` depend
+///     on the facade, and no outside manifest (any dependency section)
+///     depends on an impl package (`COMPOSITOR_ORDER` without the facade,
+///     `COMPOSITOR_LEAVES`);
+/// (b) the compositor family has no adapter layer: no `*Backend`,
+///     `*Family`, `*Adapter`, `*Collaborators`, `Production*` or
+///     `Persistent*` names beyond the shared-root value capabilities and the
+///     `COMPOSITOR_ADAPTER_NAME_ALLOWANCES` leftovers, and no `adapter`
+///     module outside `COMPOSITOR_ADAPTER_MODULE_ALLOWANCES`;
+/// (c) the impl packages follow `COMPOSITOR_ORDER` one way, leaves and
+///     shared roots name no impl package (nor the facade), and every
+///     package under `crates/compositor` is classified.
+#[test]
+fn compositor_three_doors() {
+    let family_root = normalize(&root().join("crates/compositor"));
+    let mut violations = Vec::new();
+
+    let mut family_manifests = Vec::new();
+    manifests_under(&family_root, &mut family_manifests);
+    let family: BTreeMap<PathBuf, String> = family_manifests
+        .iter()
+        .map(|manifest| (normalize(manifest.parent().unwrap()), manifest_path_deps(manifest).0))
+        .collect();
+    assert!(
+        family.values().any(|name| name == COMPOSITOR_FACADE),
+        "crates/compositor has no `compositor` facade package"
+    );
+    let is_impl = |name: &str| COMPOSITOR_ORDER.contains(&name) || COMPOSITOR_LEAVES.contains(&name);
+
+    // (c) Classification and one-way order.
+    let compositor_engine = ENGINES.iter().find(|engine| engine.name == "Compositor").expect("Compositor engine");
+    for name in family.values() {
+        let name = name.as_str();
+        if !is_impl(name) && !COMPOSITOR_SHARED_ROOTS.contains(&name) {
+            violations.push(format!(
+                "{name}: in neither COMPOSITOR_ORDER, COMPOSITOR_LEAVES nor COMPOSITOR_SHARED_ROOTS; classify it"
+            ));
+        }
+        if is_impl(name) && !compositor_engine.facades.contains(&name) && !compositor_engine.internals.contains(&name)
+        {
+            violations.push(format!("{name}: not a Compositor package in ENGINES"));
+        }
+    }
+    for manifest in &family_manifests {
+        let (name, deps) = manifest_path_deps(manifest);
+        let rank = COMPOSITOR_ORDER.iter().position(|other| *other == name);
+        for to in deps.iter().filter_map(|dep| family.get(dep)) {
+            let to = to.as_str();
+            if !is_impl(to) {
+                continue;
+            }
+            // Leaves and shared roots have no rank, so they name no impl
+            // package; an ordered package names the leaves and lower ranks.
+            let ok = match (rank, COMPOSITOR_ORDER.iter().position(|other| *other == to)) {
+                (Some(_), None) => COMPOSITOR_LEAVES.contains(&to),
+                (Some(rank), Some(to_rank)) => to_rank < rank,
+                (None, _) => false,
+            };
+            if !ok {
+                violations.push(format!(
+                    "{name} -> {to}: an impl package names only the leaves and impl packages below it in \
+                     COMPOSITOR_ORDER; leaves and shared roots name no impl package"
+                ));
+            }
+        }
+    }
+
+    // (a) Outside manifests: no impl package, the facade only from its
+    // users; outside source: the facade only through its doors and topics.
+    let mut manifests = Vec::new();
+    for top in ["crates", "apps", "tools"] {
+        manifests_under(&root().join(top), &mut manifests);
+    }
+    let mut found = Vec::new();
+    for manifest in manifests {
+        let dir = normalize(manifest.parent().unwrap());
+        if dir.starts_with(&family_root) {
+            continue;
+        }
+        let (from, deps) = manifest_path_deps(&manifest);
+        let mut names_facade = false;
+        for to in deps.iter().filter_map(|dep| family.get(dep)) {
+            if to == COMPOSITOR_FACADE {
+                names_facade = true;
+                if !COMPOSITOR_FACADE_USERS.contains(&from.as_str()) {
+                    violations.push(format!(
+                        "{from} -> compositor: only {} hold a CompositorEngine",
+                        COMPOSITOR_FACADE_USERS.join(", ")
+                    ));
+                }
+            } else if is_impl(to) {
+                violations.push(format!(
+                    "{from} -> {to}: outside crates/compositor, depend on the `compositor` facade or a cc shared \
+                     root only"
+                ));
+            }
+        }
+        if !names_facade {
+            continue;
+        }
+        let mut files = Vec::new();
+        crate_rust_files(&dir, &mut files);
+        for file in files {
+            check_facade_names(&file, COMPOSITOR_FACADE, &compositor_item_allowed, &mut found);
+        }
+    }
+    if !found.is_empty() {
+        violations.push(format!(
+            "outside crates/compositor, name the compositor facade only through its doors (compositor::{{{}}}) \
+             and topics (compositor::{{{}}}::..):",
+            COMPOSITOR_DOORS.join(", "),
+            COMPOSITOR_TOPICS.join(", ")
+        ));
+        violations.extend(found);
+    }
+
+    // (b) No adapter names and no adapter module in the family.
+    let mut files = Vec::new();
+    all_rust_files(&family_root, &mut files);
+    for file in files {
+        // The owning package: the deepest family directory holding the file.
+        let package = family
+            .iter()
+            .filter(|(dir, _)| file.starts_with(dir))
+            .max_by_key(|(dir, _)| dir.components().count())
+            .map(|(_, name)| name.as_str())
+            .unwrap_or(COMPOSITOR_FACADE);
+        let module_allowed = COMPOSITOR_ADAPTER_MODULE_ALLOWANCES.contains(&package);
+        let relative = file
+            .strip_prefix(&family_root)
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        if !module_allowed && relative.split('/').any(|part| part == "adapter" || part == "adapter.rs") {
+            violations.push(format!("{}: no `adapter` module in crates/compositor", file.display()));
+        }
+        let text = std::fs::read_to_string(&file).expect("read Rust source");
+        for (number, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            let tokens: Vec<&str> =
+                code.split(|c: char| !is_ident_char(c)).filter(|token| !token.is_empty()).collect();
+            for (index, token) in tokens.iter().enumerate() {
+                if *token == "mod" && tokens.get(index + 1) == Some(&"adapter") && !module_allowed {
+                    violations.push(format!(
+                        "{}:{}: no `adapter` module in crates/compositor",
+                        file.display(),
+                        number + 1
+                    ));
+                }
+                let upper_after = |prefix: &str| {
+                    token.strip_prefix(prefix).and_then(|rest| rest.chars().next()).is_some_and(char::is_uppercase)
+                };
+                let adapter = token.ends_with("Backend")
+                    || token.ends_with("Family")
+                    || token.ends_with("Adapter")
+                    || token.ends_with("Collaborators")
+                    || upper_after("Production")
+                    || upper_after("Persistent");
+                if adapter
+                    && !COMPOSITOR_SHARED_ROOT_NAMES.contains(token)
+                    && !COMPOSITOR_ADAPTER_NAME_ALLOWANCES.contains(token)
+                {
+                    violations.push(format!(
+                        "{}:{}: `{token}`: no backend / family / adapter / collaborator / Persistent / Production \
+                         names in crates/compositor; name the cc class",
+                        file.display(),
+                        number + 1
+                    ));
+                }
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Compositor three doors (AGENTS.md 1.3 Compositor):\n{}",
+        violations.join("\n")
+    );
+}
