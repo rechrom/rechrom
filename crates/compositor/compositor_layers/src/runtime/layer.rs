@@ -256,7 +256,6 @@ use layerize_commit::geometry::Rect;
 use layerize_commit::geometry::Vector2dF;
 use compositor_input::input_types::ElementId;
 
-use crate::cc::trees::draw_property_utils::draw_property::DrawTransform;
 use crate::cc::trees::draw_property_utils::draw_property::LayerVisibleRectLayer;
 use crate::cc::trees::draw_property_utils::draw_property::ViewTransitionContentDrawLayer;
 use layerize_commit::geometry::Size;
@@ -409,7 +408,7 @@ impl CompositorLayer {
         draw.is_fast_rounded_corner = is_fast_rounded_corner;
     }
     pub fn ApplyMaskFilterInfoTransform(&mut self, transform: &layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>) {
-        DrawTransform::ApplyMaskFilterInfo(
+        layerize_commit::transform::Transform::ApplyMaskFilterInfo(
             transform,
             &mut self.impl_base_mut().draw_properties_mut().mask_filter_info,
         );
@@ -462,6 +461,13 @@ impl LayerImplVirtual
 // the closed set of most-derived owners dispatches here.
 impl CompositorLayer {
     pub fn AsHeadsUpDisplayLayer(&self) -> Option<&dyn crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeHUD> {
+        None
+    }
+    /// The mutable HUD subtype projection (DebugRectHistory clears its
+    /// web-vitals rects). The enum holds Base/Solid/Picture/SolidScrollbar only.
+    pub fn AsHeadsUpDisplayLayerMut(
+        &mut self,
+    ) -> Option<&mut dyn crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeHUD> {
         None
     }
     pub fn clip_tree_index(&self) -> i32 {

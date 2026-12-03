@@ -1,8 +1,8 @@
 //! cc::RasterSource (cc/raster/raster_source.h). RecordingSource (main)
 //! creates it (RecordingSource::CreateRasterSource, in layerize) and the impl
-//! tilings and the raster service read it. Impl-only facets
-//! (PictureRasterSource, TileManagerRasterSource) are implemented by the
-//! compositor, which owns those traits.
+//! tilings and the raster service read it. The PictureLayerImpl reads are
+//! inherent here; the TileManager facets are implemented by the compositor,
+//! which owns those traits.
 use cc_paint::display_item_list_types::DirectlyCompositedImageInfo;
 use cc_paint::skia_backend::RecordSkiaBackend;
 use cc_paint::ContentDisplayItemList;
@@ -48,6 +48,40 @@ impl<R: RecordSkiaBackend> RasterSourceStorage<R> {
     // Source: cc/raster/raster_source.h GetDisplayItemList.
     pub fn GetDisplayItemList(&self) -> &Option<Arc<ContentDisplayItemList<R>>> {
         &self.display_list
+    }
+    // Source: cc/raster/raster_source.cc:166-168.
+    pub fn HasRecordings(&self) -> bool {
+        self.display_list.is_some() && !self.recorded_bounds.IsEmpty()
+    }
+    // Source: cc/raster/raster_source.h GetSolidColor.
+    pub fn GetSolidColor(&self) -> Color4f {
+        debug_assert!(self.is_solid_color);
+        self.solid_color
+    }
+    // Source: cc/raster/raster_source.h directly_composited_image_info.
+    pub fn directly_composited_image_info(&self) -> Option<&DirectlyCompositedImageInfo> {
+        self.directly_composited_image_info.as_ref()
+    }
+    // Source: cc/raster/raster_source.cc DidBeginTracing.
+    pub fn DidBeginTracing(&self) {
+        if let Some(list) = &self.display_list {
+            list.EmitTraceSnapshot();
+        }
+    }
+    // Source: cc/raster/raster_source.h set_debug_name.
+    pub fn set_debug_name(&self, name: &str) {
+        *self
+            .debug_name
+            .write()
+            .expect("native source debug name poisoned") = name.to_owned();
+    }
+    // Source: cc/raster/raster_source.cc AsValueInto.
+    pub fn AsValueInto(&self, value: &mut impl compositor_tree::property_types::PropertyTrace) {
+        if let Some(list) = &self.display_list {
+            value.BeginDictionaryUnnamed();
+            value.SetString("id_ref", &format!("0x{:x}", Arc::as_ptr(list) as usize));
+            value.EndDictionary();
+        }
     }
     pub fn FullReplaysForPartialRaster(&self) -> &[PartialRasterFullReplay] {
         &self.full_replays_for_partial_raster

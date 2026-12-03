@@ -21,7 +21,7 @@ use compositor_input::input_types::InputLayerId;
 use compositor_input::input_types::InputScrollNodeId;
 use crate::cc::trees::layer_tree_host_impl::services::*;
 use crate::cc::trees::layer_tree_impl::services::*;
-use compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices;
+use compositor_layers::cc::layers::layer_impl::context::LayerImplServices;
 use compositor_tile::tile_priority::TilePriorityTrace;
 use layerize_commit::property_types::*;
 use compositor_resource::resource_types::SharedImageFormat;
@@ -303,7 +303,7 @@ pub struct CpuHostServices {
         Box<dyn crate::cc::trees::client_layer_tree_host_impl::services::ClientWorkletCapabilities>,
 
     pub picture_environment: Box<dyn HostPictureReadEnvironment>,
-    pub picture_services: Box<dyn PictureLayerImplServices>,
+    pub picture_services: Box<dyn LayerImplServices>,
     pub picture_tile_services: Box<dyn HostPictureTileServices>,
     pub picture_mutation_services: Box<dyn HostPictureMutationServices>,
     pub picture_registration_services: Box<dyn HostPictureRegistrationServices>,
@@ -388,7 +388,7 @@ impl HostImplServices for CpuHostServices {
         &mut self,
         callback: &mut dyn FnMut(
             &dyn HostPictureReadEnvironment,
-            &mut dyn PictureLayerImplServices,
+            &mut dyn LayerImplServices,
             &mut dyn HostPictureTileServices,
             &mut dyn HostPictureMutationServices,
             &mut dyn HostPictureRegistrationServices,

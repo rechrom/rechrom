@@ -4,17 +4,12 @@
 pub use compositor_layers::runtime::frame::*;
 use layerize_commit::geometry::Rect;
 use layerize_commit::geometry::RectF;
-use compositor_layers::cc::layers::layer_impl::context::LayerImplDrawQuad;
-use compositor_layers::cc::layers::layer_impl::context::LayerImplRenderPass;
-use compositor_layers::cc::layers::layer_impl::context::LayerImplSharedQuadState;
 use crate::cc::trees::layer_tree_impl::services::Color4f;
 use compositor_tree::property_types::BlendMode as SkBlendMode;
 use layerize_commit::property_types::MaskFilterInfo;
 use layerize_commit::property_types::ViewTransitionElementResourceId;
 use compositor_layers::cc::layers::solid_color_layer_impl::render_pass::SolidColorRenderPass;
 use compositor_layers::cc::layers::surface_layer_impl::render_pass::SurfaceRenderPass;
-use compositor_layers::cc::layers::tile_based_layer_impl::render_pass::TileBasedRenderPass;
-use compositor_layers::cc::layers::tile_based_layer_impl::render_pass::TileBasedSharedQuadState;
 use std::sync::Arc;
 pub use viz_common::compositor_render_pass::{
     CompositorFrame, CompositorRenderPass, FrameValueTypes, FrameValues,
@@ -38,7 +33,7 @@ impl<V: FrameValueTypes> crate::cc::trees::layer_tree_host_impl::services::HostM
         self.has_transparent_background
     }
     fn quad_resource_id(&self, index: usize) -> ResourceId {
-        LayerImplDrawQuad::resource_id(&self.quad_list[index])
+        self.quad_list[index].resource_id()
     }
 }
 impl crate::cc::trees::layer_tree_host_impl::services::HostDrawPass for Pass {

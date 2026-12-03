@@ -33,7 +33,7 @@
             context: &mut HostImplContext<'_>,
         ) -> Box<dyn crate::cc::tiles::raster_tile_priority_queue::RasterTilePriorityQueue>
         where
-            <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+            layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
             context.services.TraceHostImplCEvent(
                 "disabled-by-default-cc.debug",
@@ -51,7 +51,7 @@
             context: &mut HostImplContext<'_>,
         ) -> Box<crate::cc::tiles::eviction_tile_priority_queue::EvictionTilePriorityQueue>
         where
-            <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+            layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
             context.services.TraceHostImplCEvent(
                 "disabled-by-default-cc.debug",
@@ -233,7 +233,6 @@
             // again for the subsequent Viz transport query.
             let mut notify = |tree: &mut LayerTreeImpl, c: &mut LayerTreeContext<'_>| {
                 crate::runtime::layer_context::WithPictureLayersContext(tree, c.host, |storage, picture_context| {
-                    use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerStorage;
                     let Some(layer) = storage.LayerByIdMut(tile.layer_id()) else {
                         return false;
                     };

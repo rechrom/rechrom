@@ -205,6 +205,149 @@ impl<V: FrameValueTypes> CompositorRenderPass<V> {
         let quad = self.AppendMaterial(material.clone());
         self.SetQuad(quad, shared, rect, visible, needs_blending, material);
     }
+    pub fn DrawQuad(&self, id: DrawQuadHandle) -> &DrawQuad<V::PictureDisplayItemList> {
+        &self.quad_list[id.Index()]
+    }
+    // Source: components/viz/common/quads/debug_border_draw_quad.cc:17-28
+    // (CreateAndAppendDrawQuad<DebugBorderDrawQuad> + SetNew), as
+    // cc::LayerImpl::AppendDebugBorderQuad appends it.
+    pub fn AppendDebugBorderQuad(
+        &mut self,
+        shared: SharedQuadStateHandle,
+        rect: Rect,
+        visible: Rect,
+        color: Color4f,
+        width: f32,
+    ) {
+        let quad = self.AppendMaterial(QuadMaterial::DebugBorder {
+            color,
+            width: width as i32,
+        });
+        self.SetQuad(
+            quad,
+            shared,
+            rect,
+            visible,
+            color.alpha < 1.,
+            QuadMaterial::DebugBorder {
+                color,
+                width: width as i32,
+            },
+        );
+    }
+    pub fn CreateAndAppendDebugBorderDrawQuad(&mut self) -> DrawQuadHandle {
+        self.AppendMaterial(QuadMaterial::DebugBorder {
+            color: Color4f::default(),
+            width: 0,
+        })
+    }
+    // Source: components/viz/common/quads/debug_border_draw_quad.cc:17-28.
+    pub fn DebugBorderDrawQuadSetNew(
+        &mut self,
+        quad: DrawQuadHandle,
+        shared: SharedQuadStateHandle,
+        rect: Rect,
+        visible: Rect,
+        color: Color4f,
+        width: f32,
+    ) {
+        self.SetQuad(
+            quad,
+            shared,
+            rect,
+            visible,
+            color.alpha < 1.,
+            QuadMaterial::DebugBorder {
+                color,
+                width: width as i32,
+            },
+        );
+    }
+    pub fn CreateAndAppendTileDrawQuad(&mut self) -> DrawQuadHandle {
+        self.AppendMaterial(QuadMaterial::Tile {
+            resource_id: ResourceId::default(),
+            tex_coord_rect: RectF::default(),
+            nearest_neighbor: false,
+            force_anti_aliasing_off: false,
+        })
+    }
+    // Source: components/viz/common/quads/tile_draw_quad.cc:19-37.
+    pub fn TileDrawQuadSetNew(
+        &mut self,
+        quad: DrawQuadHandle,
+        shared: SharedQuadStateHandle,
+        rect: Rect,
+        visible: Rect,
+        needs_blending: bool,
+        resource_id: ResourceId,
+        tex_coord_rect: RectF,
+        nearest_neighbor: bool,
+        force_anti_aliasing_off: bool,
+    ) {
+        assert_ne!(
+            resource_id,
+            ResourceId::default(),
+            "native TileDrawQuad resource must be valid"
+        );
+        self.SetQuad(
+            quad,
+            shared,
+            rect,
+            visible,
+            needs_blending,
+            QuadMaterial::Tile {
+                resource_id,
+                tex_coord_rect,
+                nearest_neighbor,
+                force_anti_aliasing_off,
+            },
+        );
+    }
+    pub fn CreateAndAppendPictureDrawQuad(&mut self) -> DrawQuadHandle {
+        // Native default construction before SetNew. No fabricated display content.
+        self.AppendMaterial(QuadMaterial::Picture {
+            tex_coord_rect: RectF::default(),
+            nearest_neighbor: false,
+            content_rect: Rect::default(),
+            contents_scale: 0.0,
+            image_animation_map: Default::default(),
+            display_item_list: None,
+            raster_inducing_scroll_offsets: Default::default(),
+        })
+    }
+    // Source: components/viz/common/quads/picture_draw_quad.cc:22-45.
+    pub fn PictureDrawQuadSetNew(
+        &mut self,
+        quad: DrawQuadHandle,
+        shared: SharedQuadStateHandle,
+        geometry: Rect,
+        visible: Rect,
+        needs_blending: bool,
+        texture: RectF,
+        nearest: bool,
+        quad_content: Rect,
+        scale: f32,
+        image_animation: std::collections::BTreeMap<image_resource::PaintImageId, usize>,
+        display_list: Option<std::sync::Arc<V::PictureDisplayItemList>>,
+        scroll_offsets: compositor_values::prioritized_tile::ScrollOffsetMap,
+    ) {
+        self.SetQuad(
+            quad,
+            shared,
+            geometry,
+            visible,
+            needs_blending,
+            QuadMaterial::Picture {
+                tex_coord_rect: texture,
+                nearest_neighbor: nearest,
+                content_rect: quad_content,
+                contents_scale: scale,
+                image_animation_map: image_animation,
+                display_item_list: display_list,
+                raster_inducing_scroll_offsets: scroll_offsets,
+            },
+        );
+    }
     pub fn SetNew(
         &mut self,
         id: RenderPassId,
