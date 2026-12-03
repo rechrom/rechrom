@@ -11,7 +11,6 @@
     // Translation status: complete
     // Source: cc/trees/layer_tree_host_impl.cc:2396-3491.
     // Canonical source control flow; external Viz values stay move-owned and typed.
-    use crate::cc::trees::layer_tree_impl::services::LayerTreeViewTransitionRequest;
     use compositor_layers::cc::trees::damage_tracker::damage_context::DamageContext;
     use layerize_commit::geometry::SizeF;
     use crate::cc::layers::draw_mode::DrawMode;

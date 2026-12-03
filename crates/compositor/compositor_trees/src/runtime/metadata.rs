@@ -227,51 +227,52 @@ impl PartialEq for SelectionBound {
             && self.visible_edge_end == rhs.visible_edge_end
     }
 }
-impl crate::cc::trees::layer_tree_impl::services::LayerTreeSelectionBound for SelectionBound {
-    fn r#type(&self) -> crate::cc::trees::layer_tree_impl::services::SelectionBoundType {
+// Source: cc/input/layer_selection_bound.h (viz::SelectionBound accessors).
+impl SelectionBound {
+    pub fn r#type(&self) -> crate::cc::trees::layer_tree_impl::services::SelectionBoundType {
         self.kind
     }
-    fn visible(&self) -> bool {
+    pub fn visible(&self) -> bool {
         self.visible
     }
-    fn edge_start(&self) -> PointF {
+    pub fn edge_start(&self) -> PointF {
         self.edge_start
     }
-    fn edge_end(&self) -> PointF {
+    pub fn edge_end(&self) -> PointF {
         self.edge_end
     }
-    fn SetEdgeStart(&mut self, point: PointF) {
+    pub fn SetEdgeStart(&mut self, point: PointF) {
         self.edge_start = point;
         self.edge_start_rounded = layerize_commit::geometry::Point::new(
             point.x().round() as i32,
             point.y().round() as i32,
         );
     }
-    fn SetEdgeEnd(&mut self, point: PointF) {
+    pub fn SetEdgeEnd(&mut self, point: PointF) {
         self.edge_end = point;
         self.edge_end_rounded = layerize_commit::geometry::Point::new(
             point.x().round() as i32,
             point.y().round() as i32,
         );
     }
-    fn SetVisibleEdgeStart(&mut self, point: PointF) {
+    pub fn SetVisibleEdgeStart(&mut self, point: PointF) {
         self.visible_edge_start = point;
     }
-    fn SetVisibleEdgeEnd(&mut self, point: PointF) {
+    pub fn SetVisibleEdgeEnd(&mut self, point: PointF) {
         self.visible_edge_end = point;
     }
-    fn set_type(&mut self, value: crate::cc::trees::layer_tree_impl::services::SelectionBoundType) {
+    pub fn set_type(&mut self, value: crate::cc::trees::layer_tree_impl::services::SelectionBoundType) {
         self.kind = value;
     }
-    fn SetEdge(&mut self, start: PointF, end: PointF) {
+    pub fn SetEdge(&mut self, start: PointF, end: PointF) {
         self.SetEdgeStart(start);
         self.SetEdgeEnd(end);
     }
-    fn SetVisibleEdge(&mut self, start: PointF, end: PointF) {
+    pub fn SetVisibleEdge(&mut self, start: PointF, end: PointF) {
         self.SetVisibleEdgeStart(start);
         self.SetVisibleEdgeEnd(end);
     }
-    fn set_visible(&mut self, visible: bool) {
+    pub fn set_visible(&mut self, visible: bool) {
         self.visible = visible;
     }
 }

@@ -2141,7 +2141,7 @@ fn ComputeOcclusion(tree: &mut LayerTreeImpl, minimum_tracking_size: Size) {
                     .effect_tree_mutable()
                     .GetRenderSurfaceMutable(surface_id)
                     .unwrap()
-                    .SetOcclusionInContentSpace(occlusion);
+                    .set_occlusion_in_content_space(&occlusion);
             }
             State::kEnd => unreachable!(),
         }
@@ -3773,12 +3773,12 @@ impl LayerTreeImpl {
     }
     pub fn ProcessUIResourceRequestQueue(&mut self, c: &mut LayerTreeContext<'_>) {
         for request in &self.ui_resource_request_queue_ {
-            match request.GetType() {
+            match request.kind {
                 UIResourceRequestType::kCreate => {
                     c.host
-                        .CreateUIResource(self, request.GetId(), request.GetBitmap())
+                        .CreateUIResource(self, request.id, &request.bitmap)
                 }
-                UIResourceRequestType::kDelete => c.host.DeleteUIResource(self, request.GetId()),
+                UIResourceRequestType::kDelete => c.host.DeleteUIResource(self, request.id),
             }
         }
         self.ui_resource_request_queue_.clear();

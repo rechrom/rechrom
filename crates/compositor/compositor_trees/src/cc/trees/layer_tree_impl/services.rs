@@ -26,20 +26,6 @@ use crate::cc::{
 // The values and the LayerImpl-facing tree facets live with the LayerImpl
 // classes in compositor_layers; this hub keeps the LayerTreeImpl-side facets.
 pub use compositor_layers::cc::layers::layer_impl::layer_tree_impl::*;
-pub trait LayerTreeSelectionBound {
-    fn r#type(&self) -> SelectionBoundType;
-    fn visible(&self) -> bool;
-    fn edge_start(&self) -> PointF;
-    fn edge_end(&self) -> PointF;
-    fn SetEdgeStart(&mut self, point: PointF);
-    fn SetEdgeEnd(&mut self, point: PointF);
-    fn SetVisibleEdgeStart(&mut self, point: PointF);
-    fn SetVisibleEdgeEnd(&mut self, point: PointF);
-    fn set_type(&mut self, value: SelectionBoundType);
-    fn SetEdge(&mut self, start: PointF, end: PointF);
-    fn SetVisibleEdge(&mut self, start: PointF, end: PointF);
-    fn set_visible(&mut self, value: bool);
-}
 pub use crate::cc::trees::swap_promise::{DidNotSwapAction, DidNotSwapReason, SwapPromise};
 
 pub trait LayerTreePictureLayer {
@@ -381,14 +367,6 @@ pub trait LayerTreeScrollStore {
 }
 
 
-pub trait LayerTreeRenderSurface: PropertyTreeRenderSurface {
-    fn SetOcclusionInContentSpace(
-        &mut self,
-        occlusion: crate::cc::trees::occlusion::Occlusion<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>,
-    );
-    fn AncestorPropertyChanged(&self, trees: &PropertyTreesFor) -> bool;
-    fn NoteAncestorPropertyChanged(&mut self);
-}
 
 // cc::MutatorHost's LayerTreeImpl queries (cc/trees/mutator_host.h), shared.
 pub use layerize_commit::mutator_host::LayerTreeMutatorHost;
@@ -409,18 +387,8 @@ pub struct LayerTreeDrawState<'a> {
     pub view_transition_requests: &'a [Box<layerize_commit::view_transition_request::ViewTransitionRequest>],
 }
 
-pub trait LayerTreeUIResourceRequest {
-    fn GetType(&self) -> UIResourceRequestType;
-    fn GetId(&self) -> UIResourceId;
-    fn GetBitmap(&self) -> &layerize_commit::ui_resource::UIBitmap;
-}
 
 
-pub trait LayerTreeViewTransitionRequest {
-    fn IsSave(&self) -> bool;
-    fn token(&self) -> compositor_layers::cc::trees::draw_property_utils::draw_property::ViewTransitionToken;
-    fn sequence_id(&self) -> u32;
-}
 
 // gfx::RectF inclusive intersection is a geometry primitive, including zero
 // area intersections at touching edges (ordinary Intersect excludes those).
