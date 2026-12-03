@@ -2041,7 +2041,7 @@
         release: UIResourceReleaseClient<'a>,
         services: &'a mut dyn HostImplResourceReturnServices,
     }
-    impl crate::adapter::unbounded::UnboundedResourceHost<crate::CompositorTypes>
+    impl crate::adapter::unbounded::UnboundedResourceHost<crate::CompositorHostTypes>
         for HostUnboundedResourceReturn<'_>
     {
         fn ReceiveReturnsFromParent(&mut self, resources: Vec<crate::runtime::resources::RasterReturnedResource>) {

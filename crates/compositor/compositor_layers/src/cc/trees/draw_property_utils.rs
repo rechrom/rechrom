@@ -8,6 +8,7 @@
 //! transforms, the visible rect and the raster-scale helpers, with the clip
 //! accumulation they run on. The draw-property walk itself stays with
 //! LayerTreeImpl in compositor_trees, which re-exports these.
+use compositor_tree::transform::PropertyTreeTransform as _;
 use super::{
     clip_node::ConditionalClip,
     effect_node::RenderSurfaceReason,
