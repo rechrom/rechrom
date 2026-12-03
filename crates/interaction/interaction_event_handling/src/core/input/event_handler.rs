@@ -162,28 +162,13 @@ pub trait EventHandlerScrollbar {
     fn MouseExited(&self);
 }
 
-/// The located context-menu transaction, shared by the full EventHandler and
-/// its call-scoped production binder. Hit results retain the original target.
-pub trait LocatedContextMenuSource {
-    type Target;
-    type Hit;
-    fn HasView(&self) -> bool;
-    fn ReleaseMousePress(&self);
-    fn LastScrollbarMouseUp(&self, event: &WebMouseEvent);
-    fn HitTestContextMenu(&self, event: &WebMouseEvent) -> Self::Hit;
-    fn UpdateStyleAndLayoutForContextMenu(&self);
-    fn InnerPossiblyPseudoElement(&self, hit: &Self::Hit) -> Option<Self::Target>;
-    fn DispatchContextMenuEvent(
-        &self,
-        target: Option<Self::Target>,
-        event: &WebMouseEvent,
-    ) -> WebInputEventResult;
-}
-// Source: event_handler.cc:2184-2223.
-pub fn SendLocatedContextMenu<S: LocatedContextMenuSource>(
-    source: &S,
+// Source: event_handler.cc:2184-2223. The located context-menu transaction
+// over the EventHandler and its input turn. Hit results retain the original
+// target.
+pub fn SendLocatedContextMenu(
+    source: &LocatedContextMenu<'_, '_>,
     event: &WebMouseEvent,
-    override_target: Option<S::Target>,
+    override_target: Option<dom::Node>,
 ) -> WebInputEventResult {
     if !source.HasView() {
         return WebInputEventResult::kNotHandled;
@@ -2519,13 +2504,11 @@ fn same_frame<'scope>(
 }
 
 /// EventHandler with the current input, as the located context-menu source.
-struct LocatedContextMenu<'a, 'scope> {
+pub struct LocatedContextMenu<'a, 'scope> {
     handler: &'a EventHandler,
     turn: &'a dyn EventHandlerTurn<'scope>,
 }
-impl<'scope> LocatedContextMenuSource for LocatedContextMenu<'_, 'scope> {
-    type Target = dom::Node;
-    type Hit = HitTestResult;
+impl<'scope> LocatedContextMenu<'_, 'scope> {
     fn HasView(&self) -> bool {
         self.handler.Frame(self.turn).HitTesting().HasView()
     }
