@@ -9,13 +9,13 @@
 // FastHasAttribute, GetElementRareData), core/dom/character_data.h (data),
 // core/html/forms/html_form_control_element.h (IsFormControlElement).
 //
-//! `NodeRef`: Blink's `const Node&` as Layout reads it.
+//! `LiveNode`: Blink's `const Node&` as Layout reads it.
 //!
 //! Blink's LayoutObject holds `Member<Node> node_` and reads the node
 //! directly (`GetNode()->...`). Rechrom's nodes live in the Document arena,
 //! so a borrowed node is the pair (`&PersistentDocument`, arena index): every
 //! read below is an O(1) arena or side-table lookup on the live owner. No
-//! fact is copied. Layout obtains a `NodeRef` from its `dom_node::Node`
+//! fact is copied. Layout obtains a `LiveNode` from its `dom_node::Node`
 //! handle under the Document lease its lifecycle doors take.
 
 use crate::element_rare_data::ElementRareData;
@@ -26,41 +26,41 @@ use layout_style::style::computed_style::ComputedStyle;
 
 /// A borrowed live node: Blink's `Node&` read through its Document arena.
 #[derive(Clone, Copy)]
-pub struct NodeRef<'a> {
+pub struct LiveNode<'a> {
     document: &'a PersistentDocument,
     index: usize,
 }
 
-impl std::fmt::Debug for NodeRef<'_> {
+impl std::fmt::Debug for LiveNode<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
-            .debug_struct("NodeRef")
+            .debug_struct("LiveNode")
             .field("index", &self.index)
             .field("node", self.Data())
             .finish()
     }
 }
 
-impl PartialEq for NodeRef<'_> {
+impl PartialEq for LiveNode<'_> {
     fn eq(&self, other: &Self) -> bool {
         std::ptr::eq(self.document, other.document) && self.index == other.index
     }
 }
-impl Eq for NodeRef<'_> {}
+impl Eq for LiveNode<'_> {}
 
 impl PersistentDocument {
     /// The live node `node` names in this Document, or None when it belongs
     /// to another arena or is gone.
-    pub fn GetNodeRef(&self, node: crate::Node) -> Option<NodeRef<'_>> {
-        node.Index(self).map(|index| NodeRef {
+    pub fn GetLiveNode(&self, node: crate::Node) -> Option<LiveNode<'_>> {
+        node.Index(self).map(|index| LiveNode {
             document: self,
             index,
         })
     }
     /// The live node at arena `index`.
-    pub fn NodeRefAt(&self, index: usize) -> NodeRef<'_> {
+    pub fn LiveNodeAt(&self, index: usize) -> LiveNode<'_> {
         debug_assert!(index < self.NodeCount());
-        NodeRef {
+        LiveNode {
             document: self,
             index,
         }
@@ -69,12 +69,12 @@ impl PersistentDocument {
 
 impl crate::Node {
     /// Dereference the handle against its live Document (Blink's `*node`).
-    pub fn Get(self, document: &PersistentDocument) -> Option<NodeRef<'_>> {
-        document.GetNodeRef(self)
+    pub fn Get(self, document: &PersistentDocument) -> Option<LiveNode<'_>> {
+        document.GetLiveNode(self)
     }
 }
 
-impl<'a> NodeRef<'a> {
+impl<'a> LiveNode<'a> {
     // Identity.
 
     /// The owning Document arena (Node::GetDocument).
@@ -97,8 +97,8 @@ impl<'a> NodeRef<'a> {
     pub fn Data(self) -> &'a DOMNode {
         self.document.Node(self.index)
     }
-    fn At(self, index: Option<usize>) -> Option<NodeRef<'a>> {
-        index.map(|index| NodeRef {
+    fn At(self, index: Option<usize>) -> Option<LiveNode<'a>> {
+        index.map(|index| LiveNode {
             document: self.document,
             index,
         })
@@ -136,31 +136,31 @@ impl<'a> NodeRef<'a> {
 
     // Tree (node.h).
 
-    pub fn parentNode(self) -> Option<NodeRef<'a>> {
+    pub fn parentNode(self) -> Option<LiveNode<'a>> {
         self.At(self.Data().Parent())
     }
-    pub fn previousSibling(self) -> Option<NodeRef<'a>> {
+    pub fn previousSibling(self) -> Option<LiveNode<'a>> {
         self.At(self.Data().PreviousSibling())
     }
-    pub fn nextSibling(self) -> Option<NodeRef<'a>> {
+    pub fn nextSibling(self) -> Option<LiveNode<'a>> {
         self.At(self.Data().NextSibling())
     }
-    pub fn firstChild(self) -> Option<NodeRef<'a>> {
+    pub fn firstChild(self) -> Option<LiveNode<'a>> {
         self.At(self.Data().Children().first().copied())
     }
-    pub fn lastChild(self) -> Option<NodeRef<'a>> {
+    pub fn lastChild(self) -> Option<LiveNode<'a>> {
         self.At(self.Data().Children().last().copied())
     }
     // Node::ParentOrShadowHostElement.
-    pub fn ParentOrShadowHostElement(self) -> Option<NodeRef<'a>> {
+    pub fn ParentOrShadowHostElement(self) -> Option<LiveNode<'a>> {
         self.At(self.document.ParentOrShadowHostElement(self.index))
     }
     // LayoutTreeBuilderTraversal::Parent (flat tree, layout-tree parent).
-    pub fn LayoutTreeBuilderParent(self) -> Option<NodeRef<'a>> {
+    pub fn LayoutTreeBuilderParent(self) -> Option<LiveNode<'a>> {
         self.At(self.document.LayoutTreeBuilderParent(self.index))
     }
     // Node::OwnerShadowHost.
-    pub fn OwnerShadowHost(self) -> Option<NodeRef<'a>> {
+    pub fn OwnerShadowHost(self) -> Option<LiveNode<'a>> {
         self.At(self.document.OwnerShadowHost(self.index))
     }
     pub fn IsInShadowTree(self) -> bool {

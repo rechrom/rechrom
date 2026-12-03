@@ -1295,7 +1295,7 @@ impl LayoutObject {
 
     /// LayoutObject::NonPseudoNode (layout_object.h:1726-1752) over the real
     /// DOM node; see [`Self::GetDOMNode`].
-    pub fn NonPseudoDOMNode(&self) -> Option<dom_node::NodeRef<'_>> {
+    pub fn NonPseudoDOMNode(&self) -> Option<dom_node::LiveNode<'_>> {
         self.CheckIsNotDestroyed();
         if self.IsPseudoElement() {
             None
@@ -2556,10 +2556,10 @@ impl LayoutObject {
     /// real DOM node: `IsAnonymous() ? nullptr : node_`, read in place
     /// through the Document leased to the current Layout door (Apply, the
     /// TreeUpdate transaction, Update). None for anonymous objects, outside
-    /// a lease, or when the node is gone. The NodeRef must not outlive the
+    /// a lease, or when the node is gone. The LiveNode must not outlive the
     /// door call (crate::layout_engine::document_lease). LB-3 renames this
     /// `GetNode` when the mirror accessor above is deleted.
-    pub fn GetDOMNode(&self) -> Option<dom_node::NodeRef<'_>> {
+    pub fn GetDOMNode(&self) -> Option<dom_node::LiveNode<'_>> {
         self.CheckIsNotDestroyed();
         if self.IsAnonymous() {
             return None;
@@ -2599,7 +2599,7 @@ impl LayoutObject {
             self.node_ = None;
             return;
         };
-        let node = document.NodeRefAt(index);
+        let node = document.LiveNodeAt(index);
         self.node_ = Some(node.Handle());
         if !self.IsAnonymous() {
             node.LayoutObjectSlot()

@@ -11,14 +11,14 @@
 //! LayoutObjects through this sequence-confined scope, as
 //! `ResidentPaintSourceScope` lends the resident fragments to Paint.
 //!
-//! Contract: a [`NodeRef`] obtained under the lease (`LayoutObject::
+//! Contract: a [`LiveNode`] obtained under the lease (`LayoutObject::
 //! GetDOMNode`) is valid only inside the door call that opened it; it must
 //! not be stored. Outside a lease `GetDOMNode` answers None and readers keep
 //! their mirror fallback until LB-3 removes it. Leases nest (a document
 //! image's own engine runs inside the page's layout); each restores the
 //! previous Document on drop.
 
-use dom_node::{Node, NodeRef, PersistentDocument};
+use dom_node::{Node, LiveNode, PersistentDocument};
 use std::cell::Cell;
 use std::marker::PhantomData;
 
@@ -68,8 +68,8 @@ pub(crate) fn LeasedDocument<'a>() -> Option<&'a PersistentDocument> {
 /// `node` read in place through the leased Document, or None outside a
 /// lease, for another Document's node, or for a removed node.
 #[inline]
-pub(crate) fn LeasedNode<'a>(node: Node) -> Option<NodeRef<'a>> {
-    LeasedDocument().and_then(|document| document.GetNodeRef(node))
+pub(crate) fn LeasedNode<'a>(node: Node) -> Option<LiveNode<'a>> {
+    LeasedDocument().and_then(|document| document.GetLiveNode(node))
 }
 
 /// Whether a Layout door holds a Document lease on this sequence.
