@@ -212,13 +212,13 @@ static NAMED_PROPERTIES_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     prevent_extensions: None,
 };
 unsafe fn named_properties_mark(rt: *mut JSRuntime, value: JSValueConst, mark: Option<JS_MarkFunc>) {
-    let data = named_data(value);
+    let data = JS_GetOpaque(value, named_properties_class()).cast::<NamedPropertiesData>();
     if let (Some(data), Some(mark)) = (data.as_ref(), mark) {
         JS_MarkValue(rt, data.holder, mark);
     }
 }
 unsafe fn named_properties_finalizer(rt: *mut JSRuntime, value: JSValue) {
-    let data = named_data(value);
+    let data = JS_GetOpaque(value, named_properties_class()).cast::<NamedPropertiesData>();
     if !data.is_null() {
         JS_SetOpaque(value, ptr::null_mut());
         let data = Box::from_raw(data);
@@ -226,65 +226,11 @@ unsafe fn named_properties_finalizer(rt: *mut JSRuntime, value: JSValue) {
         drop(data);
     }
 }
-// The named-property data of a legacy platform object or of a named
-// properties object; null for any other object.
-unsafe fn named_data(obj: JSValueConst) -> *mut NamedPropertiesData {
-    let data = JS_GetOpaque(obj, named_properties_class()).cast::<NamedPropertiesData>();
-    if !data.is_null() {
-        return data;
-    }
-    JS_GetOpaque(obj, named_properties_object_class()).cast::<NamedPropertiesData>()
-}
 unsafe fn named_interceptor(obj: JSValueConst) -> Option<Rc<dyn NamedPropertyInterceptor>> {
-    named_data(obj)
+    JS_GetOpaque(obj, named_properties_class())
+        .cast::<NamedPropertiesData>()
         .as_ref()
         .map(|data| data.interceptor.clone())
-}
-// The named properties object of a [Global] interface (Web IDL 3.7.4; Blink's
-// WindowProperties prototype object, whose prototype template carries the
-// named handler, bind_gen/interface.py:5991-5994). Only [[GetOwnProperty]]
-// is exotic (3.7.4.1); [[Get]], [[Set]] and [[HasProperty]] are QuickJS's
-// ordinary algorithms over it, which ask get_own_property after the own
-// shape missed. A name the getter does not answer continues to the
-// prototype, so an unresolvable global reference still throws
-// ReferenceError, and an assignment to a visible named property creates the
-// receiver's own data property (OrdinarySet over a writable descriptor).
-static NAMED_PROPERTIES_OBJECT_CLASS: OnceLock<JSClassID> = OnceLock::new();
-fn named_properties_object_class() -> JSClassID {
-    *NAMED_PROPERTIES_OBJECT_CLASS.get_or_init(|| unsafe {
-        let mut id = 0;
-        JS_NewClassID(&mut id);
-        id
-    })
-}
-static NAMED_PROPERTIES_OBJECT_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
-    get_own_property: Some(named_properties_object_get_own_property),
-    get_own_property_names: None,
-    delete_property: None,
-    define_own_property: None,
-    has_property: None,
-    get_property: None,
-    set_property: None,
-    get_prototype: None,
-    set_prototype: None,
-    is_extensible: None,
-    prevent_extensions: None,
-};
-// Web IDL 3.7.4.1 [[GetOwnProperty]] as Blink's generated
-// NamedPropertyDescriptorCallback runs it for WindowProperties
-// (interface.py:3655-3736): a name the prototype chain has is not visible
-// (GetRealNamedPropertyAttributesInPrototypeChain); otherwise the named
-// getter's value is a {writable: true, enumerable: false (the getter is
-// [NotEnumerable]), configurable: true} data property, and an unanswered
-// name falls back to OrdinaryGetOwnProperty (the own shape QuickJS already
-// searched).
-unsafe fn named_properties_object_get_own_property(
-    ctx: *mut JSContext,
-    desc: *mut JSPropertyDescriptor,
-    obj: JSValueConst,
-    atom: JSAtom,
-) -> i32 {
-    named_own_property(ctx, desc, obj, atom, Some(JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE))
 }
 // kOnlyInterceptStrings: symbols are never offered to the callbacks.
 unsafe fn named_key(context: &Context, atom: JSAtom) -> Result<Option<JsString>, ()> {
@@ -451,19 +397,6 @@ unsafe fn named_get_own_property(
     obj: JSValueConst,
     atom: JSAtom,
 ) -> i32 {
-    named_own_property(ctx, desc, obj, atom, None)
-}
-// The visible named property's descriptor: the prototype chain shadows the
-// name, else the getter answers it. `flags`: the named properties object's
-// fixed attributes, or `None` for a legacy platform object's (enumerable,
-// configurable, writable with a named setter).
-unsafe fn named_own_property(
-    ctx: *mut JSContext,
-    desc: *mut JSPropertyDescriptor,
-    obj: JSValueConst,
-    atom: JSAtom,
-    flags: Option<i32>,
-) -> i32 {
     let (inherited, proto) = named_inherited(ctx, obj, atom);
     JS_FreeValue(ctx, proto);
     if inherited != 0 {
@@ -482,11 +415,9 @@ unsafe fn named_own_property(
         Ok(Some(value)) => match value.checked(&mut context) {
             Ok(raw) => {
                 if !desc.is_null() {
-                    (*desc).flags = flags.unwrap_or_else(|| {
-                        JS_PROP_ENUMERABLE
-                            | JS_PROP_CONFIGURABLE
-                            | if interceptor.writable() { JS_PROP_WRITABLE } else { 0 }
-                    });
+                    (*desc).flags = JS_PROP_ENUMERABLE
+                        | JS_PROP_CONFIGURABLE
+                        | if interceptor.writable() { JS_PROP_WRITABLE } else { 0 };
                     (*desc).value = JS_DupValue(ctx, raw);
                     (*desc).getter = JS_UNDEFINED;
                     (*desc).setter = JS_UNDEFINED;
@@ -1266,19 +1197,6 @@ impl Context {
                 JS_NewClass(rt, named_properties_class(), &named_class),
                 0,
                 "named properties host class"
-            );
-            let named_object_class = JSClassDef {
-                class_name: c"BrowserGlobalNamedPropertiesObject".as_ptr(),
-                finalizer: Some(named_properties_finalizer),
-                gc_mark: Some(named_properties_mark),
-                call: None,
-                // QuickJS only reads the exotic table; it is never written.
-                exotic: ptr::addr_of!(NAMED_PROPERTIES_OBJECT_EXOTIC).cast_mut(),
-            };
-            assert_eq!(
-                JS_NewClass(rt, named_properties_object_class(), &named_object_class),
-                0,
-                "named properties object host class"
             );
             let slot = Rc::new(RefCell::new(None));
             let agent = Rc::new(AgentOwner {
@@ -2161,25 +2079,16 @@ impl Context {
         prototype: Option<&JsObject>,
         holder: &Value,
         interceptor: Rc<dyn NamedPropertyInterceptor>,
-        named_properties_object: Option<&str>,
     ) -> JsResult<JsObject> {
         let holder = holder.checked(self)?;
         if let Some(prototype) = prototype {
             self.validate_value(&Value::Object(prototype.clone()))?;
         }
-        // `Some(class string)`: a [Global] interface's named properties
-        // object (NAMED_PROPERTIES_OBJECT_CLASS) instead of a legacy
-        // platform object.
-        let class = if named_properties_object.is_some() {
-            named_properties_object_class()
-        } else {
-            named_properties_class()
-        };
-        let object = unsafe {
+        unsafe {
             let raw = JS_NewObjectProtoClass(
                 self.owner.ctx,
                 prototype.map_or(JS_NULL, |prototype| prototype.0.raw),
-                class,
+                named_properties_class(),
             );
             if JS_IsException(raw) != 0 {
                 return Err(self.take_exception());
@@ -2193,17 +2102,8 @@ impl Context {
                 .cast(),
             );
             self.accept(raw)
-                .map(|value| value.as_object().expect("named properties object").clone())?
-        };
-        // Web IDL 3.7.4: the named properties object's class string is its
-        // @@toStringTag ({writable: false, enumerable: false, configurable:
-        // true}), as on an interface prototype object.
-        if let Some(class_string) = named_properties_object {
-            let tag = PropKey::Sym(self.well_known.get(WellKnownSymbol::ToStringTag));
-            let value = Value::Str(self.intern(class_string));
-            self.define_own(&object, tag, Property::data(value, PropFlags::CONFIGURABLE));
+                .map(|value| value.as_object().expect("named properties object").clone())
         }
-        Ok(object)
     }
     pub(super) fn new_traced_object(
         &mut self,

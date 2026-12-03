@@ -94,7 +94,6 @@ pub fn CollectionMembers<'a>(
             | "getElementsByClassName"
             | "options"
             | "labels"
-            | "windowNamedItems"
     )
     .then(|| document.CollectionMembershipKey())
     .flatten();
@@ -146,22 +145,6 @@ pub fn CollectionMembers<'a>(
                         && node.FindAttribute("href").is_some()
                 }
                 "anchors" => node.IsHTMLElement("a") && node.FindAttribute("name").is_some(),
-                // window_name_collection.cc:25-34 WindowNameCollection::
-                // ElementMatches (Document::WindowNamedItems): images,
-                // forms, embeds and objects by name, any element by id.
-                "windowNamedItems" => {
-                    element
-                        && (((node.IsHTMLElement("img")
-                            || node.IsHTMLElement("form")
-                            || node.IsHTMLElement("embed")
-                            || node.IsHTMLElement("object"))
-                            && node
-                                .FindAttribute("name")
-                                .is_some_and(|name| name.value == collection.query))
-                            || node
-                                .FindAttribute("id")
-                                .is_some_and(|id| id.value == collection.query))
-                }
                 // name_node_list.cc NameNodeList::ElementMatches.
                 "getElementsByName" => {
                     element

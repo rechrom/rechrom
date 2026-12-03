@@ -322,18 +322,6 @@ function idlCompleteBootstrap() {
   // (V8Performance::NowOperationCallback: no host dispatch).
   Object.defineProperty(Performance.prototype, 'now',
       {value: __performanceNow, writable: true, enumerable: true, configurable: true});
-  // Named access on the Window object (Web IDL 3.7.4 named properties
-  // object): Blink's WindowProperties prototype object carries the named
-  // handler (bind_gen/interface.py:5991-5994), so Window.prototype's
-  // [[Prototype]] answers the Document's named elements and child
-  // browsing contexts. The realm global host creates that exotic object
-  // (its [[Prototype]] is WindowProperties.prototype's, EventTarget's) and
-  // it takes WindowProperties.prototype's place in the global's chain. A
-  // realm whose global host is not a Window (a bindings-only fixture) has
-  // no such operation.
-  if (typeof __windowNamedProperties === 'function')
-    Object.setPrototypeOf(Window.prototype,
-        __windowNamedProperties(Object.getPrototypeOf(WindowProperties.prototype)));
 }
 // [HTMLConstructor] (Blink V8HTMLConstructor::HtmlConstructor,
 // v8_html_constructor.cc:25-167): the generated HTML element interfaces'

@@ -39,7 +39,6 @@ mod fullscreen;
 mod mutation_scope;
 mod area_ports;
 mod window_document;
-mod window_properties;
 pub(crate) use window_document::WindowDocumentHandle;
 use host_graph::{DOMHostGraph, LiveCollectionIds};
 mod window_store;

@@ -53,17 +53,6 @@ pub(super) fn Active(state: &Rc<RefCell<State>>) -> Rc<RefCell<State>> {
         .and_then(Weak::upgrade)
         .unwrap_or_else(|| state.clone())
 }
-/// The realm's root namespace (its global host and global object), which
-/// outlives every Document namespace of the realm.
-pub(super) fn Root(state: &Rc<RefCell<State>>) -> Rc<RefCell<State>> {
-    state
-        .borrow()
-        .namespaces
-        .root
-        .borrow()
-        .upgrade()
-        .unwrap_or_else(|| state.clone())
-}
 pub(super) fn Initialize(state: &Rc<RefCell<State>>) {
     *state.borrow().namespaces.root.borrow_mut() = Rc::downgrade(state);
     let window = state.borrow().global_host.borrow().IsWindowHost();

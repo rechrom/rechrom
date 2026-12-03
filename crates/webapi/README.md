@@ -335,15 +335,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   WindowProperties' named getter are commented out). `Window` and the
   [LegacyNoInterfaceObject] `WindowProperties` are generated interface
   objects (the global's chain is Window.prototype -> WindowProperties ->
-  EventTarget.prototype). Named access on the Window object: the bootstrap
-  (`idlCompleteBootstrap`) replaces WindowProperties.prototype in that
-  chain with the named properties object the realm global host creates
-  (`window_global::WINDOW_NAMED_PROPERTIES`; the runtime's
-  `HostNamedPropertiesBinding::named_properties_object`, Web IDL 3.7.4),
-  whose getter is WindowProperties::AnonymousNamedGetter over the live
-  Document (`dom_bindings/window_properties.rs`: child frames by name,
-  HTMLDocument::HasNamedItem, the TreeScope ID map, WindowNamedItems);
-  innerWidth / innerHeight / outerWidth /
+  EventTarget.prototype); innerWidth / innerHeight / outerWidth /
   outerHeight / devicePixelRatio, scrollX / scrollY / pageXOffset /
   pageYOffset ([Replaceable]), setTimeout / setInterval (both overloads) /
   clearTimeout / clearInterval, queueMicrotask, requestAnimationFrame /

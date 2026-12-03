@@ -60,17 +60,7 @@ pub const WINDOW_GLOBAL_NAMES: &[&str] = &[
     "reportError",
     "__performanceNow",
     "__performanceTiming",
-    WINDOW_NAMED_PROPERTIES,
 ];
-
-/// The realm global operation the DOM bootstrap calls once
-/// (idl_runtime.js `idlCompleteBootstrap`) to create the Window's named
-/// properties object, the [[Prototype]] of Window.prototype in
-/// WindowProperties.prototype's place (window_properties.idl; Blink installs
-/// the named handler on the WindowProperties prototype template,
-/// bind_gen/interface.py:5991-5994). Its argument is the object's
-/// [[Prototype]] (EventTarget.prototype).
-pub const WINDOW_NAMED_PROPERTIES: &str = "__windowNamedProperties";
 
 /// A wrapper of the Window's native wrapper store (the Window store's
 /// Performance, its GPU, the document's Selection), `None` until the
@@ -310,11 +300,6 @@ impl WindowGlobalScope {
                 return Some(runtime.as_mut().unwrap().Clone(&args[0]));
             }
         }
-        // The named properties object's creation (`WINDOW_NAMED_PROPERTIES`):
-        // the realm's per-context function; its call is prepared.
-        if receiver == 0 && name == WINDOW_NAMED_PROPERTIES && call.operation == HostOperation::kGet {
-            return Some(method(0, name));
-        }
         // UniversalGlobalScope::reportError (universal_global_scope.cc:
         // 112-119): V8ScriptRunner::ReportException in the current context.
         if receiver == 0 && name == "reportError" {
@@ -419,26 +404,6 @@ impl WindowGlobalScope {
         // Navigator.gpu runs in Invoke (no script).
         if window_calls::IsNavigatorGPUGetter(call) {
             return WindowPreparation::InInvoke;
-        }
-        // The Window's named properties object (`WINDOW_NAMED_PROPERTIES`):
-        // the runtime creates it over the realm global, whose named getter
-        // (WindowProperties::AnonymousNamedGetter, window_properties.cc:
-        // 22-112) the current Document's bindings answer.
-        if call.receiver == 0
-            && call.operation == HostOperation::kCall
-            && call.binding.is_none()
-            && call.member == WINDOW_NAMED_PROPERTIES
-        {
-            let prototype = call
-                .arguments
-                .first()
-                .cloned()
-                .unwrap_or(HostValue::Null(JavaScriptNull));
-            return WindowPreparation::Continuation(Box::new(move |runtime: &mut dyn JavaScriptHostRuntime| {
-                runtime.CreateNamedPropertiesObject(
-                    &webapi_bindings::named_properties::WindowPropertiesBinding(prototype),
-                )
-            }));
         }
         // Crypto.getRandomValues (crypto.idl, [ViewReference]) fills the
         // caller's view in place through the realm runtime.
@@ -652,7 +617,7 @@ pub fn PerformanceNow(timing: &Rc<WindowPerformanceTiming>) -> Rc<dyn Fn() -> f6
 /// with the same function for every read (the bound Window members are
 /// installed by the generated bootstrap).
 pub fn IsGlobalOperation(name: &str) -> bool {
-    matches!(name, "reportError" | "structuredClone" | WINDOW_NAMED_PROPERTIES)
+    matches!(name, "reportError" | "structuredClone")
 }
 
 /// window.idl `[Replaceable] readonly attribute Navigator navigator`,

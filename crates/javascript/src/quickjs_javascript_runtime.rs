@@ -3207,25 +3207,9 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         let created = (|| -> JsResult<JsObject> {
             let _roots = SynchronizeHostGraph(self.context, self.state)?;
             let holder = to_js_value(self.context, self.state, &binding.holder)?;
-            // A [Global] interface's named properties object answers for the
-            // realm global itself (WindowProperties::AnonymousNamedGetter's
-            // `this` is the DOMWindow): its callbacks are host calls on the
-            // global (id 0) in the realm's root namespace, which lives as
-            // long as the realm.
-            let global_holder = binding.named_properties_object.is_some()
-                && Value::strict_equals(&holder, &self.state.borrow().global);
-            let origin = if global_holder {
-                Some((host_namespaces::Root(self.state), 0))
-            } else {
-                holder
-                    .as_object()
-                    .and_then(|object| host_namespaces::WrapperOrigin(self.state, object))
-            };
-            if binding.named_properties_object.is_some() && binding.wrapper {
-                return Err(self
-                    .context
-                    .type_error("A named properties object is not a wrapper"));
-            }
+            let origin = holder
+                .as_object()
+                .and_then(|object| host_namespaces::WrapperOrigin(self.state, object));
             let Some((origin, id)) = origin else {
                 return Err(self
                     .context
@@ -3253,7 +3237,6 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
                     deleter: binding.deleter.clone(),
                     enumerator: binding.enumerator.clone(),
                 }),
-                binding.named_properties_object.as_deref(),
             )?;
             if binding.wrapper {
                 // The interceptor object replaces the holder's wrapper: the

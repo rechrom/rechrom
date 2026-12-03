@@ -1369,12 +1369,6 @@ pub struct PersistentDocument {
     // set here; the uncommon ordered query walks only to order those matches,
     // as Blink's TreeOrderedMap does lazily.
     tree_scope_elements_by_id: HashMap<usize, HashMap<String, HashSet<usize>>>,
-    // cpp: HTMLDocument::named_item_counts_ (html_document.h:54, a
-    // HashCountedSet): the names and ids the document-tree elements of a
-    // named item type register (HTMLDocument::AddNamedItem / RemoveNamedItem,
-    // html_document.cc:96-116). Window named access and document named
-    // properties read it (HTMLDocument::HasNamedItem).
-    named_item_counts: HashMap<String, usize>,
     // SlotAssignment's native named-slot membership; the same owner answers
     // AssignedSlot and drives canvas flat-tree lifecycle, not a second tree.
     slots_by_name: HashMap<usize, HashMap<Rc<[u16]>, HashSet<usize>>>,
@@ -1636,65 +1630,6 @@ pub struct PersistentDocument {
     svg_use_inputs_revision: Option<u64>,
 }
 
-/// Element::GetNamedItemType (element.h:244-249, 2235-2237) and its
-/// overrides: HTMLImageElement kNameOrIdWithName (html_image_element.h:
-/// 265-267), HTMLObjectElement kNameOrId (html_object_element.h:142-144),
-/// HTMLFormElement and HTMLEmbedElement kName (html_form_element.h:205-207,
-/// html_embed_element.h:72-74). `None` is kNone.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum NamedItemKind {
-    Name,
-    NameOrId,
-    NameOrIdWithName,
-}
-fn NamedItemType(node: &DOMNode) -> Option<NamedItemKind> {
-    if node.IsHTMLElement("img") {
-        Some(NamedItemKind::NameOrIdWithName)
-    } else if node.IsHTMLElement("object") {
-        Some(NamedItemKind::NameOrId)
-    } else if node.IsHTMLElement("form") || node.IsHTMLElement("embed") {
-        Some(NamedItemKind::Name)
-    } else {
-        None
-    }
-}
-/// The names a document-tree element registers in the document's named
-/// items (Element::UpdateNamedItemRegistration / UpdateIdNamedItemRegistration,
-/// element.cc:12172-12219): its non-empty name, and its non-empty id for
-/// kNameOrId, or for kNameOrIdWithName while it also has a name.
-fn RegisteredNamedItems(node: &DOMNode) -> [Option<&str>; 2] {
-    let Some(kind) = NamedItemType(node) else {
-        return [None, None];
-    };
-    fn value<'n>(node: &'n DOMNode, attribute: &str) -> Option<&'n str> {
-        node.FindAttribute(attribute)
-            .map(|attribute| attribute.value.as_str())
-            .filter(|value| !value.is_empty())
-    }
-    let name = value(node, "name");
-    let id = match kind {
-        NamedItemKind::Name => None,
-        NamedItemKind::NameOrId => value(node, "id"),
-        NamedItemKind::NameOrIdWithName => name.and(value(node, "id")),
-    };
-    [name, id]
-}
-/// HTMLDocument::AddNamedItem (html_document.cc:96-105) on
-/// named_item_counts_.
-fn AddNamedItem(counts: &mut HashMap<String, usize>, name: &str) {
-    *counts.entry(name.to_owned()).or_default() += 1;
-}
-/// HTMLDocument::RemoveNamedItem (html_document.cc:107-116): one count of
-/// `name` (HashCountedSet::erase).
-fn RemoveNamedItem(counts: &mut HashMap<String, usize>, name: &str) {
-    if let Some(count) = counts.get_mut(name) {
-        *count -= 1;
-        if *count == 0 {
-            counts.remove(name);
-        }
-    }
-}
-
 impl PersistentDocument {
     // cpp: dom/document.cc:36-39
     fn new() -> Self {
@@ -1702,7 +1637,6 @@ impl PersistentDocument {
             form_state_drops_referenced_file_paths: Cell::new(false),
             arena: Vec::new(),
             tree_scope_elements_by_id: HashMap::new(),
-            named_item_counts: HashMap::new(),
             slots_by_name: HashMap::new(),
             image_map_state: RefCell::new(Default::default()),
             node_reference_observers: Vec::new(),
@@ -5136,26 +5070,12 @@ impl PersistentDocument {
 
     fn UpdateSubtreeIdsInTreeScope(&mut self, root: usize, scope: usize, add: bool) {
         let is_shadow_scope = self.shadow_hosts.contains_key(&scope);
-        // Element::InsertedInto / RemovedFrom's UpdateName and UpdateId
-        // (element.cc:4278-4291, 4609-4619) register an element's named
-        // items only while it is in the document tree (IsInDocumentTree).
-        let document_tree = scope == self.root;
-        let named_items = &mut self.named_item_counts;
         let slots = self.slots_by_name.entry(scope).or_default();
         let arena = &self.arena;
         let scopes = &mut self.tree_scope_elements_by_id;
         let ids = scopes.entry(scope).or_default();
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
-            if document_tree {
-                for name in RegisteredNamedItems(&arena[node]).into_iter().flatten() {
-                    if add {
-                        AddNamedItem(named_items, name);
-                    } else {
-                        RemoveNamedItem(named_items, name);
-                    }
-                }
-            }
             if is_shadow_scope && arena[node].IsHTMLElement("slot") {
                 let name = arena[node]
                     .AttributeValueUTF16("name")
@@ -5204,64 +5124,6 @@ impl PersistentDocument {
         if let Some(id) = new_id {
             self.AddElementById(scope, id, element);
         }
-    }
-
-    /// The named items `element` registers before an `id` or `name`
-    /// attribute change, when it is a document-tree element of a named item
-    /// type (Element::UpdateName / UpdateId return early otherwise,
-    /// element.cc:11928-11975). `None` for any other change.
-    fn NamedItemsBeforeAttributeChange(
-        &self,
-        element: usize,
-        local_name: &str,
-        namespace_uri: &str,
-    ) -> Option<[Option<String>; 2]> {
-        if !namespace_uri.is_empty() || !matches!(local_name, "id" | "name") {
-            return None;
-        }
-        // A named item type without registered names still continues: the
-        // new name or id may register one.
-        if NamedItemType(&self.arena[element]).is_none() || self.TreeRoot(element) != self.root {
-            return None;
-        }
-        Some(RegisteredNamedItems(&self.arena[element]).map(|name| name.map(str::to_owned)))
-    }
-
-    /// Element::UpdateNamedItemRegistration / UpdateIdNamedItemRegistration
-    /// (element.cc:12172-12219): the document's named items follow the
-    /// element's registered names after the change.
-    fn NamedItemsAfterAttributeChange(
-        &mut self,
-        element: usize,
-        before: Option<[Option<String>; 2]>,
-    ) {
-        let Some(before) = before else {
-            return;
-        };
-        let after = RegisteredNamedItems(&self.arena[element]);
-        let counts = &mut self.named_item_counts;
-        for name in before.iter().flatten() {
-            RemoveNamedItem(counts, name);
-        }
-        for name in after.into_iter().flatten() {
-            AddNamedItem(counts, name);
-        }
-    }
-
-    /// HTMLDocument::HasNamedItem (html_document.h:57-59).
-    pub fn HasNamedItem(&self, name: &str) -> bool {
-        self.named_item_counts.contains_key(name)
-    }
-
-    /// TreeScope::HasElementWithId (tree_scope.h): the scope's ID map has an
-    /// element for `id`.
-    pub fn TreeScopeHasElementWithId(&self, scope: usize, id: &str) -> bool {
-        !id.is_empty()
-            && self
-                .tree_scope_elements_by_id
-                .get(&scope)
-                .and_then(|ids| ids.get(id))
-                .is_some_and(|elements| !elements.is_empty())
     }
 
     pub fn ContainingShadowRoot(&self, node: usize) -> Option<usize> {
@@ -7188,14 +7050,6 @@ impl PersistentDocument {
                 .get_mut()
                 .take();
         }
-        // Element::WillModifyAttribute -> UpdateName and DidModifyAttribute
-        // -> UpdateId (element.cc:12037-12090): the named items the element
-        // registers before and after the change.
-        let named_items_before = self.NamedItemsBeforeAttributeChange(
-            element,
-            &attribute.local_name,
-            &attribute.namespace_uri,
-        );
         self.arena[element].AttributeStorageWillChange();
         if let Some(index) = existing {
             self.arena[element].attributes[index] = attribute;
@@ -7204,7 +7058,6 @@ impl PersistentDocument {
             self.arena[element].attributes.push(attribute);
             self.arena[element].attribute_utf16.push(utf16_attribute);
         }
-        self.NamedItemsAfterAttributeChange(element, named_items_before);
         let lifecycle_change_is_input_type = lifecycle_change.namespace.is_empty()
             && lifecycle_change.name == "type"
             && self.arena[element].IsHTMLElement("input");
@@ -7645,14 +7498,9 @@ impl PersistentDocument {
             reason,
             was_connected: self.IsConnectedToDocument(element),
         };
-        // Element::WillModifyAttribute / DidRemoveAttribute's UpdateName /
-        // UpdateId (element.cc:12037-12090).
-        let named_items_before =
-            self.NamedItemsBeforeAttributeChange(element, local_name, namespace_uri);
         self.arena[element].AttributeStorageWillChange();
         self.arena[element].attributes.remove(attribute_index);
         self.arena[element].attribute_utf16.remove(attribute_index);
-        self.NamedItemsAfterAttributeChange(element, named_items_before);
         if namespace_uri.is_empty()
             && local_name == "hidden"
             && self.arena[element].namespace == DOMNamespace::kHTML

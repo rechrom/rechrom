@@ -5,12 +5,9 @@
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/frame/window_properties.idl at
 // 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. webidl_codegen binding: the
-// interface prototype object only; the named getter is commented out (no
-// unnamed special operations). The named properties object that replaces
-// this prototype as Window.prototype's [[Prototype]] is created by the realm
-// global host (`window_global::WINDOW_NAMED_PROPERTIES`, called from
-// idl_runtime.js idlCompleteBootstrap) over the named getter
-// (WindowProperties::AnonymousNamedGetter, window_properties.cc).
+// interface prototype object only (Window.prototype's [[Prototype]]); the
+// named getter is commented out (no unnamed special operations, and named
+// frame / element access on the global is not bound).
 
 // https://webidl.spec.whatwg.org/#dfn-named-properties-object
 //
