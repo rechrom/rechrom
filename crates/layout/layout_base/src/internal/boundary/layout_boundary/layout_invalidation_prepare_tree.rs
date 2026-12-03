@@ -390,14 +390,14 @@ pub(super) fn prepare_layout_object_tree(
                     }
                 }
             }
-            let node = current.GetNode();
+            // The SVG root's node_ identity (Blink's Node*), read without a
+            // lease.
+            let node = current.DOMNodeHandle().map(dom_node::Node::Id);
             let next = current.NextInPreOrder(root_ptr);
             if (relations_dirty || document_image_container_dirty) && current.IsSVGRoot() {
                 let size = space
                     .document_image_container
-                    .filter(|container| {
-                        !node.is_null() && unsafe { &*node }.InputId() == container.root_node_id
-                    })
+                    .filter(|container| node == Some(container.root_node_id))
                     .map_or(PhysicalSize::default(), |container| {
                         PhysicalSize::new(
                             LayoutUnit::from_f64(container.size.width),
@@ -412,9 +412,7 @@ pub(super) fn prepare_layout_object_tree(
                 set_container(unsafe { &mut *object }, size);
                 let scale = space
                     .document_image_container
-                    .filter(|container| {
-                        !node.is_null() && unsafe { &*node }.InputId() == container.root_node_id
-                    })
+                    .filter(|container| node == Some(container.root_node_id))
                     .map_or([1.0, 1.0], |container| container.scale);
                 unsafe { &*algorithms }
                     .svg_support
@@ -458,8 +456,8 @@ pub(super) fn prepare_layout_object_tree(
         while !object.is_null() {
             let current = unsafe { &*object };
             let layout_inline = DynamicTo::<LayoutInline>(object);
-            let node = current.GetNode();
-            if !layout_inline.is_null() && !node.is_null() {
+            // GetNode is non-null exactly for non-anonymous objects.
+            if !layout_inline.is_null() && !current.IsAnonymous() {
                 let style = current.StyleRef();
                 let first_line_style = current.FirstLineStyleRef();
                 let needs_fragment = ComputedStyleRequiresPaintBackedInlineFragment(style)

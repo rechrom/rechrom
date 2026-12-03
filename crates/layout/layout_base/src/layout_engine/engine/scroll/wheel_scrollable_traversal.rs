@@ -81,7 +81,7 @@ impl NativeWheelScrollableAreaTraversal {
     pub(crate) fn ForObject(object: &crate::internal::layout_object::LayoutObject) -> Self {
         let diagnose = std::env::var_os("RECHROM_DIAG_INPUT_HIT_TEST").is_some();
         if diagnose {
-            let node = unsafe { object.GetNode().as_ref() }.map(|node| node.InputId());
+            let node = object.DOMNodeHandle().map(dom_node::Node::Id);
             eprintln!(
                 "interaction-scroll-traversal target_object={:p} target_node={node:?} target_name={}",
                 object,
@@ -95,7 +95,7 @@ impl NativeWheelScrollableAreaTraversal {
             return Self::Empty();
         };
         if diagnose {
-            let node = unsafe { layout_box.GetNode().as_ref() }.map(|node| node.InputId());
+            let node = layout_box.DOMNodeHandle().map(dom_node::Node::Id);
             eprintln!(
                 "interaction-scroll-traversal enclosing_box={:p} node={node:?} name={}",
                 layout_box,
@@ -141,7 +141,7 @@ fn GetNearestScrollableArea(mut next_box: *mut LayoutBox) -> *mut PaintLayerScro
     while let Some(box_) = unsafe { next_box.as_ref() } {
         let area = box_.GetScrollableArea();
         if diagnose {
-            let node = unsafe { box_.GetNode().as_ref() }.map(|node| node.InputId());
+            let node = box_.DOMNodeHandle().map(dom_node::Node::Id);
             let area_element = unsafe { area.as_ref() }.map(|area| area.GetScrollElementId());
             eprintln!(
                 "interaction-scroll-traversal box={:p} node={node:?} name={} view={} global_root={} scroll_container={} overscroll_container={} area={:p} area_element={area_element:?}",

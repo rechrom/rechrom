@@ -148,13 +148,9 @@ pub(crate) fn ExportSelectionTextDecoration(
 }
 
 pub(super) fn InputId(object: *const LayoutObject) -> u64 {
-    if !object.is_null() {
-        let node = unsafe { &*object }.GetNode();
-        if !node.is_null() {
-            return unsafe { &*node }.InputId();
-        }
-    }
-    0
+    unsafe { object.as_ref() }
+        .and_then(LayoutObject::DOMNodeHandle)
+        .map_or(0, dom_node::Node::Id)
 }
 
 pub(super) fn PublicWritingMode(mode: StyleWritingMode) -> WritingMode {

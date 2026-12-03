@@ -455,10 +455,11 @@ pub(crate) fn LiveTextItemFacts(
             if layout_object.IsLayoutInsideListMarker() {
                 list_marker_inside = true;
             }
-            let node = layout_object.GetNode();
-            if !node.is_null() && unsafe { &*node }.InputKind() == NodeKind::kListItem {
+            // The list item owning the marker; its element and LayoutObject
+            // share one ComputedStyle owner.
+            if layout_object.IsListItem() {
                 list_marker_symbol = Some(crate::style_projection::ReadListStyleType(
-                    unsafe { &*node }.ComputedStyleRef(),
+                    layout_object.StyleRef(),
                 ));
                 break;
             }

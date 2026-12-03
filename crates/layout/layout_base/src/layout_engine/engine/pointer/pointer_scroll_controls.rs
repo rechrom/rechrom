@@ -125,7 +125,7 @@ impl LayoutEngine {
         let box_ = unsafe { &*area.GetLayoutBox() };
         Some(NativeMacScrollbarAnimationUpdate {
             compositor_element_id: area.GetScrollbarElementId(orientation),
-            target_node_id: box_.InputOwnerForLayout().InputId(),
+            target_node_id: box_.NearestDOMNodeId()?,
             painted_opacity: area.ScrollbarPaintedOpacity(orientation),
             painted_thumb_width: area.ScrollbarPaintedThumbWidth(scrollbar),
             needs_repaint: thumb_dirty || track_dirty,

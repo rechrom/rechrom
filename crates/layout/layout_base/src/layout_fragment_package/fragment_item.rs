@@ -846,6 +846,12 @@ impl FragmentItem {
         unsafe { &*self.GetLayoutObject() }.GetNode()
     }
 
+    /// FragmentItem::GetNode (fragment_item.h:212-237) over the real DOM
+    /// node: `GetLayoutObject()->GetNode` (see LayoutObject::GetDOMNode).
+    pub fn GetDOMNode(&self) -> Option<dom_node::LiveNode<'_>> {
+        unsafe { &*self.GetLayoutObject() }.GetDOMNode()
+    }
+
     pub fn NodeForHitTest(&self) -> *mut Node {
         unsafe { &*self.GetLayoutObject() }.NodeForHitTest()
     }

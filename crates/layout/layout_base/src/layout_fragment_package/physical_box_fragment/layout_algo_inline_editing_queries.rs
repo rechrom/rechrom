@@ -42,7 +42,7 @@ impl PhysicalBoxFragment {
             return object.CreatePositionWithAffinityDefault(0);
         }
         if object.IsTable() {
-            if !object.NonPseudoNode().is_null() {
+            if object.NonPseudoDOMNodeHandle().is_some() {
                 let left = if self.Style().IsFlippedBlocksWritingMode() {
                     self.Size().width - point.left
                 } else {
@@ -171,22 +171,24 @@ impl PhysicalBoxFragment {
         options: EditingPositionOptions,
     ) -> PositionWithAffinity {
         let child_object = unsafe { &*child.GetLayoutObject() };
-        let child_node = unsafe { child_object.NonPseudoNode().as_ref() };
+        let child_node = child_object.NonPseudoDOMNode();
         if !child.IsCSSBox() || child_node.is_none() {
             return child.EditingPositionForPoint(point, options);
         }
         let mut ancestor = self.GetLayoutObject();
-        while !ancestor.is_null() && unsafe { &*ancestor }.NonPseudoNode().is_null() {
+        while !ancestor.is_null() && unsafe { &*ancestor }.NonPseudoDOMNodeHandle().is_none() {
             ancestor = unsafe { &*ancestor }.Parent();
         }
         let Some(ancestor) = (unsafe { ancestor.as_ref() }) else {
             return child.EditingPositionForPoint(point, options);
         };
         let parent = unsafe { ancestor.Parent().as_ref() };
-        let editable_agrees = unsafe { &*ancestor.NonPseudoNode() }
-            .InputEditingFacts()
-            .is_editable
-            == child_node.unwrap().InputEditingFacts().is_editable;
+        // IsEditable(*child_node) == IsEditable(*ancestor_node), read live.
+        let Some(ancestor_node) = ancestor.NonPseudoDOMNode() else {
+            return child.EditingPositionForPoint(point, options);
+        };
+        let editable_agrees = ancestor_node.EditingNodeFacts().is_editable
+            == child_node.unwrap().EditingNodeFacts().is_editable;
         if parent.is_none()
             || (ancestor.HasLayer() && parent.unwrap().IsLayoutView())
             || editable_agrees

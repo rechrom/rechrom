@@ -6,9 +6,11 @@
 //! shared identity crosses the Layout package boundary.
 use super::LayoutNode;
 use crate::internal::{
-    layout_block::LayoutBlock, layout_block_flow::LayoutBlockFlow, layout_node_metadata::Node,
-    layout_object::LayoutObject,
+    layout_block::LayoutBlock,
+    layout_block_flow::LayoutBlockFlow,
+    layout_object::{LayoutObject, LayoutObjectFromNode},
 };
+use dom_node::LiveNode;
 use foundation::{DynamicTo, Persistent, RuntimeEnabledFeatures};
 
 /// The actual retained LayoutBlockFlow identity, including anonymous blocks.
@@ -34,26 +36,24 @@ impl EditingInlineContentsBlockIdentity {
     pub fn GetRange(&self) -> Option<(crate::EditingPosition, crate::EditingPosition)> {
         use crate::{EditingPosition as P, EditingPositionAnchorType as A};
         let Some(first) = self.first.as_ref() else {
-            let node = unsafe { (&*self.owner.Get()).NonPseudoNode().as_ref() }?;
+            let node = unsafe { (&*self.owner.Get()).NonPseudoDOMNodeHandle() }?;
             return Some((
-                P::new(node.InputId(), 0),
-                P::WithAnchor(node.InputId(), 0, A::AfterChildren),
+                P::new(node.Id(), 0),
+                P::WithAnchor(node.Id(), 0, A::AfterChildren),
             ));
         };
-        let first = unsafe { (&*first.Get()).NonPseudoNode().as_ref() }?;
-        let last = unsafe { (&*self.last.as_ref()?.Get()).NonPseudoNode().as_ref() }?;
+        let first = unsafe { (&*first.Get()).NonPseudoDOMNode() }?;
+        let last = unsafe { (&*self.last.as_ref()?.Get()).NonPseudoDOMNode() }?;
         let begin = if first.IsTextNode() {
-            P::new(first.InputId(), 0)
+            P::new(first.Id(), 0)
         } else {
-            P::WithAnchor(first.InputId(), 0, A::BeforeAnchor)
+            P::WithAnchor(first.Id(), 0, A::BeforeAnchor)
         };
         let end = if last.IsTextNode() {
-            let text = unsafe {
-                &*(last as *const Node as *const crate::internal::layout_node_metadata::Text)
-            };
-            P::new(last.InputId(), text.length() as usize)
+            // Position::LastPositionInNode of a Text: its UTF-16 length.
+            P::new(last.Id(), last.DataUTF16().len())
         } else {
-            P::WithAnchor(last.InputId(), 0, A::AfterAnchor)
+            P::WithAnchor(last.Id(), 0, A::AfterAnchor)
         };
         Some((begin, end))
     }
@@ -62,30 +62,30 @@ impl EditingInlineContentsBlockIdentity {
         if let Some(before) = &self.before {
             let mut block = unsafe { &*before.Get() }.SlowLastChild();
             while let Some(object) = unsafe { block.as_ref() } {
-                if let Some(node) = unsafe { object.NonPseudoNode().as_ref() } {
-                    return P::WithAnchor(node.InputId(), 0, A::AfterChildren);
+                if let Some(node) = object.NonPseudoDOMNodeHandle() {
+                    return P::WithAnchor(node.Id(), 0, A::AfterChildren);
                 }
-                let mut last = std::ptr::null();
+                let mut last = None;
                 let mut runner = object.SlowFirstChild();
                 while let Some(current) = unsafe { runner.as_ref() } {
-                    if !current.NonPseudoNode().is_null() {
-                        last = current.NonPseudoNode();
+                    if let Some(node) = current.NonPseudoDOMNodeHandle() {
+                        last = Some(node);
                     }
                     runner = NextForInlineContents(current, object);
                 }
-                if let Some(node) = unsafe { last.as_ref() } {
-                    return P::WithAnchor(node.InputId(), 0, A::AfterAnchor);
+                if let Some(node) = last {
+                    return P::WithAnchor(node.Id(), 0, A::AfterAnchor);
                 }
                 block = object.PreviousSibling();
             }
         }
-        let node = unsafe { (&*self.owner.Get()).NonPseudoNode().as_ref() }.or_else(|| {
+        let node = unsafe { (&*self.owner.Get()).NonPseudoDOMNodeHandle() }.or_else(|| {
             self.first
                 .as_ref()
-                .and_then(|first| unsafe { (&*first.Get()).NonPseudoNode().as_ref() })
+                .and_then(|first| unsafe { (&*first.Get()).NonPseudoDOMNodeHandle() })
         });
         node.map_or_else(P::default, |node| {
-            P::WithAnchor(node.InputId(), 0, A::BeforeAnchor)
+            P::WithAnchor(node.Id(), 0, A::BeforeAnchor)
         })
     }
     pub fn FirstPositionAfterBlockFlow(&self) -> crate::EditingPosition {
@@ -93,26 +93,26 @@ impl EditingInlineContentsBlockIdentity {
         if let Some(after) = &self.after {
             let mut block = unsafe { &*after.Get() }.SlowFirstChild();
             while let Some(object) = unsafe { block.as_ref() } {
-                if let Some(node) = unsafe { object.NonPseudoNode().as_ref() } {
-                    return P::WithAnchor(node.InputId(), 0, A::BeforeAnchor);
+                if let Some(node) = object.NonPseudoDOMNodeHandle() {
+                    return P::WithAnchor(node.Id(), 0, A::BeforeAnchor);
                 }
                 let mut runner = object.SlowFirstChild();
                 while let Some(current) = unsafe { runner.as_ref() } {
-                    if let Some(node) = unsafe { current.NonPseudoNode().as_ref() } {
-                        return P::WithAnchor(node.InputId(), 0, A::BeforeAnchor);
+                    if let Some(node) = current.NonPseudoDOMNodeHandle() {
+                        return P::WithAnchor(node.Id(), 0, A::BeforeAnchor);
                     }
                     runner = NextForInlineContents(current, object);
                 }
                 block = object.NextSibling();
             }
         }
-        let node = unsafe { (&*self.owner.Get()).NonPseudoNode().as_ref() }.or_else(|| {
+        let node = unsafe { (&*self.owner.Get()).NonPseudoDOMNodeHandle() }.or_else(|| {
             self.last
                 .as_ref()
-                .and_then(|last| unsafe { (&*last.Get()).NonPseudoNode().as_ref() })
+                .and_then(|last| unsafe { (&*last.Get()).NonPseudoDOMNodeHandle() })
         });
         node.map_or_else(P::default, |node| {
-            P::WithAnchor(node.InputId(), 0, A::AfterAnchor)
+            P::WithAnchor(node.Id(), 0, A::AfterAnchor)
         })
     }
 }
@@ -123,12 +123,12 @@ impl std::fmt::Debug for EditingInlineContentsBlockIdentity {
 }
 
 fn HasNonPseudoNode(parent: &LayoutObject) -> bool {
-    if !parent.NonPseudoNode().is_null() {
+    if parent.NonPseudoDOMNodeHandle().is_some() {
         return true;
     }
     let mut runner = parent as *const LayoutObject;
     while let Some(object) = unsafe { runner.as_ref() } {
-        if !object.NonPseudoNode().is_null() {
+        if object.NonPseudoDOMNodeHandle().is_some() {
             return true;
         }
         runner = object.NextInPreOrder(parent);
@@ -142,7 +142,7 @@ fn CanBeInlineContentsContainer(object: &LayoutObject) -> bool {
     if !block.ChildrenInline() || block.IsInline() || block.IsRuby() {
         return false;
     }
-    !block.NonPseudoNode().is_null() || HasNonPseudoNode(block)
+    block.NonPseudoDOMNodeHandle().is_some() || HasNonPseudoNode(block)
 }
 fn RootInlineContentsContainerOf(block: &LayoutBlockFlow) -> &LayoutBlockFlow {
     debug_assert!(block.ChildrenInline());
@@ -179,33 +179,32 @@ fn ComputeInlineContentsAsBlockFlow(object: &LayoutObject) -> Option<&LayoutBloc
     };
     CanBeInlineContentsContainer(flow).then_some(flow)
 }
-fn ShouldSkipChildren(node: &Node) -> bool {
-    let facts = node.InputEditingFacts();
+fn ShouldSkipChildren(node: LiveNode<'_>) -> bool {
+    // IsTextControl(node) || node.GetShadowRoot()->IsUserAgent().
+    let facts = node.EditingNodeFacts();
     facts.is_text_control || facts.has_user_agent_shadow_root
 }
 fn NextForInlineContents(object: &LayoutObject, container: &LayoutObject) -> *mut LayoutObject {
-    if object.IsBlockInInline()
-        || unsafe { object.NonPseudoNode().as_ref() }.is_some_and(ShouldSkipChildren)
-    {
+    if object.IsBlockInInline() || object.NonPseudoDOMNode().is_some_and(ShouldSkipChildren) {
         object.NextInPreOrderAfterChildren(container)
     } else {
         object.NextInPreOrder(container)
     }
 }
-fn NodeIsDescendantOf(node: &Node, ancestor: *const Node) -> bool {
-    let Some(ancestor) = (unsafe { ancestor.as_ref() }) else {
+/// Node::IsDescendantOf (node.cc): same TreeScope, then the parent chain.
+fn NodeIsDescendantOf(node: LiveNode<'_>, ancestor: Option<LiveNode<'_>>) -> bool {
+    let Some(ancestor) = ancestor else {
         return false;
     };
-    if node.InputEditingFacts().tree_scope_id != ancestor.InputEditingFacts().tree_scope_id {
+    if node.EditingNodeFacts().tree_scope_id != ancestor.EditingNodeFacts().tree_scope_id {
         return false;
     }
     let mut parent = node.parentNode();
-    while let Some(current) = unsafe { parent.as_ref() } {
-        let current_node: &Node = current;
-        if std::ptr::eq(current_node, ancestor) {
+    while let Some(current) = parent {
+        if current.Index() == ancestor.Index() {
             return true;
         }
-        parent = current_node.parentNode();
+        parent = current.parentNode();
     }
     false
 }
@@ -216,13 +215,13 @@ fn CreateInlineContentsFromBlockFlow(
     target: &LayoutObject,
 ) -> Option<EditingInlineContentsBlockIdentity> {
     debug_assert!(flow.ChildrenInline());
-    debug_assert!(!target.NonPseudoNode().is_null());
+    debug_assert!(target.NonPseudoDOMNodeHandle().is_some());
     let mut object = flow.FirstChild();
     let mut before: *const LayoutObject = std::ptr::null();
     let mut first: *const LayoutObject = std::ptr::null();
     let mut last: *const LayoutObject = std::ptr::null();
     while let Some(current) = unsafe { object.as_ref() } {
-        if !current.NonPseudoNode().is_null() {
+        if current.NonPseudoDOMNodeHandle().is_some() {
             last = object;
             if first.is_null() {
                 first = object;
@@ -233,8 +232,9 @@ fn CreateInlineContentsFromBlockFlow(
             break;
         }
         if current.IsFloatingOrOutOfFlowPositioned()
-            && unsafe { current.GetNode().as_ref() }
-                .is_some_and(|node| NodeIsDescendantOf(node, target.GetNode()))
+            && current
+                .GetDOMNode()
+                .is_some_and(|node| NodeIsDescendantOf(node, target.GetDOMNode()))
         {
             last = first;
             break;
@@ -251,7 +251,7 @@ fn CreateInlineContentsFromBlockFlow(
         object = NextForInlineContents(current, flow);
     }
     if first.is_null() {
-        if flow.NonPseudoNode().is_null()
+        if flow.NonPseudoDOMNodeHandle().is_none()
             && RuntimeEnabledFeatures::CreateInlineContentsAnonymousBlockEnabled()
         {
             return None;
@@ -270,7 +270,7 @@ fn CreateInlineContentsFromBlockFlow(
             after = object;
             break;
         }
-        if !current.NonPseudoNode().is_null() {
+        if current.NonPseudoDOMNodeHandle().is_some() {
             last = object;
         }
         object = NextForInlineContents(current, flow);
@@ -298,11 +298,11 @@ impl LayoutNode<'_> {
             &self.output.engine.algorithms_,
             &self.output.engine.objects_,
         );
-        let node = unsafe { self.object.NonPseudoNode().as_ref() }?;
-        let object = unsafe { node.GetLayoutObject().as_ref() }?;
+        let node = self.object.NonPseudoDOMNode()?;
+        let object = unsafe { LayoutObjectFromNode(node).as_ref() }?;
         let flow = ComputeInlineContentsAsBlockFlow(object)?;
         if flow.IsAnonymous() {
-            if let Some(host_id) = node.InputEditingFacts().user_agent_shadow_host_id {
+            if let Some(host_id) = node.EditingNodeFacts().user_agent_shadow_host_id {
                 let host = self.output.engine.tree_.as_ref()?.OutputNode(host_id)?;
                 return CreateInlineContentsFromBlockFlow(flow, host);
             }

@@ -98,8 +98,11 @@ impl<'a> LayoutTreeBuilder<'a> {
         object: &mut LayoutObject,
         update: image_resource::ImageResourceContentUpdate,
     ) -> bool {
-        let node = object.GetNode();
-        if !object.IsLayoutImage() || node.is_null() || unsafe { &*node }.InputIsStyleGenerated() {
+        // ImageLoader updates the LayoutImage of its own element
+        // (core/loader/image_loader.cc UpdateLayoutObject:
+        // `element_->GetLayoutObject()`); generated content (a pseudo
+        // element's image) has no DOM node behind node_.
+        if !object.IsLayoutImage() || object.DOMNodeHandle().is_none() {
             return false;
         }
         let factories = crate::internal::layout_pass_scope::LayoutObjectFactoryScope::Objects();

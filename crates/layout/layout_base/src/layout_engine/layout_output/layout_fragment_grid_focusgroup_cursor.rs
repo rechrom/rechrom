@@ -15,7 +15,7 @@ impl PartialEq for TableFocusgroupCursor<'_> {
 impl Eq for TableFocusgroupCursor<'_> {}
 impl<'a> TableFocusgroupCursor<'a> {
     pub fn NodeId(self) -> Option<u64> {
-        unsafe { self.object.GetNode().as_ref() }.map(|node| node.InputId())
+        self.object.DOMNodeHandle().map(dom_node::Node::Id)
     }
     pub fn Facts(self) -> Option<TableFocusgroupFacts<Self>> {
         let _scope = LayoutPassScope::new(

@@ -157,6 +157,17 @@ impl PhysicalFragment {
         }
     }
 
+    /// PhysicalFragment::GetNode (physical_fragment.h:300,
+    /// physical_fragment_data.cc:85-87) over the real DOM node:
+    /// `IsCSSBox() ? layout_object_->GetNode : nullptr`.
+    pub fn GetDOMNode(&self) -> Option<dom_node::LiveNode<'_>> {
+        if self.IsCSSBox() {
+            self.layout_object_for_data().GetDOMNode()
+        } else {
+            None
+        }
+    }
+
     // cpp: layoutng_fragment_tree/physical_fragment.h:301
     // cpp: layoutng_fragment_tree/physical_fragment_data.cc:89-91
     pub fn GeneratingNode(&self) -> *mut Node {

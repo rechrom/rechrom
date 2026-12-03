@@ -7,11 +7,12 @@ use crate::{
         editing::forward::Position,
         inline_node::InlineNode,
         layout_block_flow::LayoutBlockFlow,
-        layout_node_metadata::{Node, Text},
+        layout_object::LayoutObjectFromNode,
     },
     layout_engine::LayoutEngine,
 };
 use crate::inline_cursor::InlineCursor;
+use dom_node::LiveNode;
 use std::rc::Rc;
 fn GetNextSoftBreak(mapping: &OffsetMapping, cursor: &mut InlineCursor) -> Position {
     while cursor.IsNotNull() {
@@ -28,27 +29,26 @@ fn GetNextSoftBreak(mapping: &OffsetMapping, cursor: &mut InlineCursor) -> Posit
     Position::default()
 }
 fn AppendWrappedNode(
-    node: &Node,
+    node: LiveNode<'_>,
     mapping: &OffsetMapping,
     cursor: &mut InlineCursor,
     break_position: &mut Position,
     result: &mut Vec<u16>,
 ) {
-    let object = unsafe { &*node.GetLayoutObject() };
+    let object = unsafe { &*LayoutObjectFromNode(node) };
     if object.IsBR() {
-        let element = foundation::DynamicTo::<crate::internal::layout_node_metadata::Element>(
-            node as *const Node,
-        );
-        if !unsafe { element.as_ref() }
-            .is_some_and(|element| element.InputIsTextControlPlaceholder())
-        {
+        // TextControlElement::PlaceholderElement() != node.
+        let placeholder = node
+            .OwnerShadowHost()
+            .and_then(|host| host.TextControlPlaceholderElement());
+        if placeholder != Some(node) {
             result.push(10);
         }
     } else if node.IsTextNode() {
-        let text = unsafe { &*(node as *const Node as *const Text) };
-        let data = text.data().Span16().unwrap_or(&[]);
+        // CharacterData::data (character_data.h).
+        let data = node.DataUTF16();
         let mut position = 0;
-        while break_position.node_id == Some(node.InputId()) && break_position.offset <= data.len()
+        while break_position.node_id == Some(node.Id()) && break_position.offset <= data.len()
         {
             let offset = break_position.offset;
             if offset > position {
@@ -60,7 +60,7 @@ fn AppendWrappedNode(
         }
         result.extend_from_slice(&data[position..]);
     }
-    while break_position.node_id == Some(node.InputId()) {
+    while break_position.node_id == Some(node.Id()) {
         *break_position = GetNextSoftBreak(mapping, cursor);
     }
 }
@@ -85,9 +85,10 @@ impl LayoutEngine {
                     valid = true;
                     let mut break_position = GetNextSoftBreak(mapping, &mut cursor);
                     let mut node = unsafe { flow_object.SlowFirstChild().as_ref() }
-                        .map_or(std::ptr::null_mut(), |first| first.GetNode());
-                    while let Some(current) = unsafe { node.as_ref() } {
-                        let Some(layout) = (unsafe { current.GetLayoutObject().as_ref() }) else {
+                        .and_then(|first| first.GetDOMNode());
+                    while let Some(current) = node {
+                        let Some(layout) = (unsafe { LayoutObjectFromNode(current).as_ref() })
+                        else {
                             break;
                         };
                         if layout.Parent() != anonymous {

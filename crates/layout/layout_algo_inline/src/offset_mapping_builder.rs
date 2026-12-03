@@ -3,8 +3,7 @@
 // C++-style RAII guard is alive; Drop restores the saved annotation and offset.
 #![allow(non_snake_case)]
 
-use foundation::{DynamicTo, HeapVector, MakeGarbageCollected, Member, String};
-use layout_base::internal::layout_node_metadata::Node;
+use foundation::{DynamicTo, HeapVector, MakeGarbageCollected, String};
 use layout_base::internal::layout_object::LayoutObject;
 use layout_base::internal::layout_text::LayoutText;
 
@@ -344,13 +343,12 @@ impl OffsetMappingBuilder {
             let layout_object = self.mapping_units_[range_start].GetLayoutObject();
             let mut range_end = range_start + 1;
             let node = self.mapping_units_[range_start].AssociatedNode();
-            if !node.is_null() {
+            if let Some(key) = node {
                 while range_end < self.mapping_units_.len()
                     && self.mapping_units_[range_end].AssociatedNode() == node
                 {
                     range_end += 1;
                 }
-                let key = Member::from_ptr(node as *mut Node);
                 debug_assert!(!self.unit_ranges_.Contains(&key));
                 self.unit_ranges_
                     .insert(key, (range_start as u32, range_end as u32));

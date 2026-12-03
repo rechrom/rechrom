@@ -73,14 +73,17 @@ impl LayoutObject {
 // cpp: layoutng/internal/layout_object.h:3949-3952
 #[inline(never)]
 pub fn AssociatedLayoutObjectOf(
-    node: &Node,
+    node: dom_node::LiveNode<'_>,
     offset_in_node: i32,
     side: LayoutObjectSide,
 ) -> *const LayoutObject {
     unsafe { AssociatedLayoutObjectOfProvider(node, offset_in_node, side) }
 }
 
-pub fn AssociatedLayoutObjectOfDefault(node: &Node, offset_in_node: i32) -> *const LayoutObject {
+pub fn AssociatedLayoutObjectOfDefault(
+    node: dom_node::LiveNode<'_>,
+    offset_in_node: i32,
+) -> *const LayoutObject {
     AssociatedLayoutObjectOf(
         node,
         offset_in_node,
@@ -211,12 +214,13 @@ fn DispatchLayoutObjectPositionForPoint(
 // Source: core/layout/layout_object.cc:5554-5580.
 #[cfg(feature = "translation_in_progress")]
 fn AssociatedLayoutObjectOfProvider(
-    node: &Node,
+    node: dom_node::LiveNode<'_>,
     offset: i32,
     side: LayoutObjectSide,
 ) -> *const LayoutObject {
     debug_assert!(offset >= 0);
-    let object = node.GetLayoutObject();
+    // Node::GetLayoutObject (node.h).
+    let object = LayoutObjectFromNode(node);
     let fragment = foundation::DynamicTo::<crate::layout_text_fragment::LayoutTextFragment>(object);
     if !node.IsTextNode() || fragment.is_null() {
         return object;
@@ -255,7 +259,7 @@ unsafe extern "Rust" {
         point: &PhysicalOffset,
     ) -> PositionWithAffinity;
     fn AssociatedLayoutObjectOfProvider(
-        node: &Node,
+        node: dom_node::LiveNode<'_>,
         offset: i32,
         side: LayoutObjectSide,
     ) -> *const LayoutObject;

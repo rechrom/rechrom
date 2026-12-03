@@ -2,16 +2,14 @@ use std::cell::{Cell, UnsafeCell};
 use std::fmt;
 
 use foundation::{
-    DynamicTo, GCedHeapVector, HeapVector, IsA, MakeGarbageCollected, Member,
+    DynamicTo, GCedHeapVector, HeapVector, MakeGarbageCollected, Member,
     PhysicalOffset, PhysicalRect, PhysicalSize, String, StringBuilder,
     ThreadAffinity, ThreadingTrait, To, Visitor, WritingMode,
 };
 use crate::internal::anchor_map::AnchorMap;
 use crate::internal::block_node::BlockNode;
-use crate::internal::form_node_metadata::TextControlElement;
 use crate::internal::layout_box::LayoutBox;
 use crate::internal::layout_box_model_object::LayoutBoxModelObject;
-use crate::internal::layout_node_metadata::{Element, Node};
 use crate::internal::layout_object::LayoutObject;
 use crate::internal::oof_positioned_node::FragmentedOofData;
 use crate::internal::oof_positioned_node::LogicalOofPositionedNodeToPhysical;
@@ -969,27 +967,25 @@ impl PhysicalFragment {
     // cpp: layoutng_fragment_tree/physical_fragment.h:249
     // cpp: layoutng_fragment_tree/physical_fragment.cc:446-451
     pub fn IsTextControlContainer(&self) -> bool {
-        let element = if self.IsCSSBox() {
-            DynamicTo::<Element>(unsafe { &*self.layout_object_ptr() }.GetNode())
-        } else {
-            std::ptr::null_mut()
+        // The text control host's container element is this fragment's node.
+        let Some(node) = self.GetDOMNode() else {
+            return false;
         };
-        !element.is_null()
-            && unsafe { &*element }.InputIsTextControlContainer()
-            && IsA::<TextControlElement>(unsafe { &*element }.OwnerShadowHost())
+        node.OwnerShadowHost()
+            .and_then(|host| host.TextControlContainerElement())
+            .is_some_and(|container| container == node)
     }
 
     // cpp: layoutng_fragment_tree/physical_fragment.h:250
     // cpp: layoutng_fragment_tree/physical_fragment.cc:453-458
     pub fn IsTextControlPlaceholder(&self) -> bool {
-        let element = if self.IsCSSBox() {
-            DynamicTo::<Element>(unsafe { &*self.layout_object_ptr() }.GetNode())
-        } else {
-            std::ptr::null_mut()
+        // TextControlElement::PlaceholderElement() == GetNode.
+        let Some(node) = self.GetDOMNode() else {
+            return false;
         };
-        !element.is_null()
-            && unsafe { &*element }.InputIsTextControlPlaceholder()
-            && IsA::<TextControlElement>(unsafe { &*element }.OwnerShadowHost())
+        node.OwnerShadowHost()
+            .and_then(|host| host.TextControlPlaceholderElement())
+            .is_some_and(|placeholder| placeholder == node)
     }
 
     // cpp: layoutng_fragment_tree/physical_fragment.h:661
@@ -1022,8 +1018,8 @@ impl PhysicalFragment {
     // cpp: layoutng_fragment_tree/physical_fragment.h:372
     // cpp: layoutng_fragment_tree/physical_fragment.cc:605-610
     pub fn IsImplicitAnchor(&self) -> bool {
-        let element = DynamicTo::<Element>(self.GetNode());
-        !element.is_null() && unsafe { &*element }.InputMayBeImplicitAnchor()
+        self.GetDOMNode()
+            .is_some_and(|element| element.IsElementNode() && element.MayBeImplicitAnchor())
     }
 
     // cpp: layoutng_fragment_tree/physical_fragment.h:398

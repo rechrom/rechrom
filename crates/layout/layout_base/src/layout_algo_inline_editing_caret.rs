@@ -27,13 +27,13 @@ impl InlineCaretPosition {
         }
         match self.position_type {
             InlineCaretPositionType::BeforeBox | InlineCaretPositionType::AfterBox => {
-                let Some(node) = (unsafe { self.cursor.Current().GetNode().as_ref() }) else {
+                let Some(node) = self.cursor.Current().GetDOMNode() else {
                     return PositionWithAffinity::default();
                 };
                 let before = self.position_type == InlineCaretPositionType::BeforeBox;
                 PositionWithAffinity {
                     position: Position::WithAnchor(
-                        node.InputId(),
+                        node.Id(),
                         0,
                         if before {
                             PositionAnchorType::BeforeAnchor
@@ -537,9 +537,10 @@ pub(crate) fn ComputeInlineCaretPosition(
                 });
             }
         } else if cursor.Current().IsAtomicInline() {
-            if let Some(node) = unsafe { cursor.Current().GetNode().as_ref() } {
-                let object = unsafe { &*cursor.Current().GetLayoutObject() };
-                if !object.NonPseudoNode().is_null() {
+            let object = unsafe { &*cursor.Current().GetLayoutObject() };
+            if let Some(node) = object.DOMNodeHandle() {
+                // NonPseudoNode: a pseudo element's object maps no DOM offset.
+                if !object.IsPseudoElement() {
                     if let Some(mapping) =
                         unsafe { OffsetMapping::GetForLayoutObject(object).as_ref() }
                     {
@@ -593,8 +594,8 @@ pub(crate) fn ResolveForObject(
     options: crate::EditingPositionOptions,
 ) -> Option<InlineCaretPosition> {
     use crate::internal::layout_object::AssociatedLayoutObjectOfDefault;
-    let node = unsafe { object.NonPseudoNode().as_ref() }?;
-    if position.position.node_id != Some(node.InputId())
+    let node = object.NonPseudoDOMNode()?;
+    if position.position.node_id != Some(node.Id())
         || !object.IsInLayoutNGInlineFormattingContext()
     {
         return None;

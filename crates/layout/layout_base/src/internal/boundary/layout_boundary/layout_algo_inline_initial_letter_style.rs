@@ -44,8 +44,8 @@ pub(super) fn InitialLetterTextStyle(
     if !adjusted_size.is_finite() || adjusted_size <= 1.0 {
         return box_style;
     }
-    let node = initial_letter_box.GetNode();
-    if node.is_null() {
+    // GetNode is null exactly for anonymous objects.
+    if initial_letter_box.IsAnonymous() {
         return box_style;
     }
     let description = box_style.GetFontDescription();

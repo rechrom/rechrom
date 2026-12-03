@@ -204,10 +204,9 @@ impl NativeUserScrollSource<'_> {
     pub fn Facts(&self) -> NativeUserScrollAreaFacts {
         let area = self.native.Area();
         let axes = area.ScrollableAxes();
-        let node = unsafe { area.GetLayoutBox().as_ref() }
-            .and_then(|box_| unsafe { box_.GetNode().as_ref() });
+        let node = unsafe { area.GetLayoutBox().as_ref() }.and_then(|box_| box_.DOMNodeHandle());
         NativeUserScrollAreaFacts {
-            node_id: node.map(|node| node.InputId()),
+            node_id: node.map(dom_node::Node::Id),
             scroll_element_id: area.GetScrollElementId(),
             user_input_scrollable_horizontal: area.UserInputScrollable(Orientation(true)),
             user_input_scrollable_vertical: area.UserInputScrollable(Orientation(false)),
@@ -423,8 +422,8 @@ impl NativeUserScrollSource<'_> {
             return None;
         }
         let node_id = unsafe { area.GetLayoutBox().as_ref() }
-            .and_then(|box_| unsafe { box_.GetNode().as_ref() })
-            .map(|node| node.InputId());
+            .and_then(|box_| box_.DOMNodeHandle())
+            .map(dom_node::Node::Id);
         let snap_target_notification = enqueue_scrollend
             .then(|| unsafe { &mut *self.native.AreaPointer() }.ScrollFinishedSnapTargets())
             .flatten();
@@ -660,12 +659,11 @@ impl NativeUserScrollSource<'_> {
         let current = area.GetScrollOffset();
         if current != old {
             result.did_scroll = true;
-            let node = unsafe { &*area.GetLayoutBox() }.GetNode();
-            if let Some(node) = unsafe { node.as_ref() } {
+            if let Some(node) = unsafe { &*area.GetLayoutBox() }.DOMNodeHandle() {
                 result
                     .offsets
                     .push(crate::engine::scroll::scroll_source::NativeScrollOffset {
-                    node_id: node.InputId(),
+                    node_id: node.Id(),
                     offset: crate::internal::layout_input::Offset {
                         x: current.x() as f64,
                         y: current.y() as f64,
