@@ -26,9 +26,6 @@ pub trait LocalFrameView {
     /// LocalFrameView::ScrollableAreas() (local_frame_view.h
     /// scrollable_areas_).
     fn ScrollableAreas(&self) -> Vec<Rc<dyn GestureScrollableArea>>;
-    /// LocalFrameView::GetTapFriendlinessChecker() (local_frame_view.h);
-    /// None when the view has none.
-    fn GetTapFriendlinessChecker(&self) -> Option<Rc<dyn TapFriendlinessChecker>>;
     /// The frame's resident LayoutView (LocalFrameView::GetLayoutView() and
     /// the LayoutObjects its Nodes own), lent for one call as the borrowed
     /// `layout::output::LayoutOutput` after the frame's layout is current, as
@@ -148,11 +145,6 @@ pub trait FrameScrollControls {
     fn Clear(&self);
 }
 
-/// TapFriendlinessChecker::RegisterTapEvent (tap_friendliness_checker.cc).
-pub trait TapFriendlinessChecker {
-    fn RegisterTapEvent(&self, node: u64);
-}
-
 /// The frame's Page (page.h) as the input managers read it.
 pub trait LocalFramePage {
     /// Page::GetSettings() (settings.h), the fields GestureManager and
@@ -235,12 +227,10 @@ pub trait VisualViewport {
 }
 
 /// The embedding's owners of the LocalFrameView and Settings leaves above
-/// (the view's registered scrollable areas, its TapFriendlinessChecker and
-/// the Page's gesture Settings), set once per frame by the embedding.
+/// (the view's registered scrollable areas and the Page's gesture Settings), set once per frame by the embedding.
 pub struct LocalFrameViewOwners {
     pub scrollable_areas: RefCell<Option<Rc<dyn LocalFrameViewScrollableAreas>>>,
     pub settings: Cell<GestureSettings>,
-    pub tap_friendliness_checker: RefCell<Option<Rc<dyn TapFriendlinessChecker>>>,
 }
 impl Default for LocalFrameViewOwners {
     fn default() -> Self {
@@ -250,7 +240,6 @@ impl Default for LocalFrameViewOwners {
                 modal_context_menu: true,
                 ..Default::default()
             }),
-            tap_friendliness_checker: Default::default(),
         }
     }
 }

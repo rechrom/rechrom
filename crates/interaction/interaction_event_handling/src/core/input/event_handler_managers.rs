@@ -824,19 +824,10 @@ impl GestureFrame<FrameGestureHit> for GestureLocalFrame<'_, '_> {
     }
     // Source: gesture_manager.cc:414-415: frame_->View()->
     // RegisterTapEvent(tapped_element), which reports to the view's
-    // TapFriendlinessChecker when it has one (local_frame_view.cc).
-    fn RegisterTapEvent(&self, node: &EventTargetRef) {
-        let Some(id) = interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node) else {
-            return;
-        };
-        if let Some(checker) = self
-            .dispatcher
-            .View()
-            .and_then(|view| view.GetTapFriendlinessChecker())
-        {
-            checker.RegisterTapEvent(id);
-        }
-    }
+    // TapFriendlinessChecker when it has one (local_frame_view.cc). No
+    // TapFriendlinessChecker is created in this embedding (it is a UKM
+    // metrics recorder), so the view has none.
+    fn RegisterTapEvent(&self, _node: &EventTargetRef) {}
     // Source: gesture_manager.cc:575-577,619-621:
     // frame_->GetEventHandler().SendContextMenuEvent(mouse_event).
     fn SendContextMenuEvent(&self, event: &WebMouseEvent) -> WebInputEventResult {

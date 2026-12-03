@@ -419,11 +419,11 @@ pub enum KeyboardDisplayMode {
 pub trait KeyboardEditor {
     fn HandleKeyboardEvent(&self, event: &KeyboardEventRef);
 }
-pub trait KeyboardSpatialNavigation {
-    fn HandleArrowKeyboardEvent(&self, event: &KeyboardEventRef) -> bool;
-    fn HandleEscapeKeyboardEvent(&self, event: &KeyboardEventRef);
-    fn HandleEnterKeyboardEvent(&self, event: &KeyboardEventRef);
-    fn HandleImeSubmitKeyboardEvent(&self, event: &KeyboardEventRef);
+// Page::GetSpatialNavigationController (spatial_navigation_controller.cc) is
+// not translated. Every call sits behind IsSpatialNavigationEnabled(), which
+// the embedding does not enable until it supplies that controller.
+fn SpatialNavigationControllerUnavailable() -> ! {
+    panic!("spatial navigation requires its source controller")
 }
 pub trait KeyboardPage<'scope> {
     fn IsFocusedOrMainFrame(&self, frame: &dyn KeyboardFrame<'scope>) -> bool;
@@ -439,7 +439,6 @@ pub trait KeyboardPage<'scope> {
         let _ = scope;
         self.AdvanceFocus(focus_type, capabilities)
     }
-    fn SpatialNavigationController(&self) -> &dyn KeyboardSpatialNavigation;
 }
 // Source: keyboard_event_manager.cc:258-259,269,367-369,437,443,540,630
 // Frame has no rendering access here. Its getters return only the original
@@ -920,7 +919,7 @@ impl<'scope> KeyboardEventManager<'scope> {
         possible_focused_node: Option<&KeyboardNode<'_>>,
     ) {
         debug_assert_eq!(event.borrow().r#type(), "keydown");
-        let Some(page) = self.frame_.GetPage() else {
+        let Some(_page) = self.frame_.GetPage() else {
             return;
         };
         if self.frame_.HandleFocusgroupKeyboardEvent(event) {
@@ -931,13 +930,8 @@ impl<'scope> KeyboardEventManager<'scope> {
             && !self.frame_.GetDocument().InDesignMode()
             && !IsPageUpOrDownKeyEvent(event.borrow().keyCode(), event.borrow().GetModifiers())
         {
-            if page
-                .SpatialNavigationController()
-                .HandleArrowKeyboardEvent(event)
-            {
-                event.borrow_mut().SetDefaultHandled();
-                return;
-            }
+            // page->GetSpatialNavigationController().HandleArrowKeyboardEvent.
+            SpatialNavigationControllerUnavailable();
         }
         if event
             .borrow()
@@ -1017,13 +1011,13 @@ impl<'scope> KeyboardEventManager<'scope> {
 
     // Source: keyboard_event_manager.cc:618-631
     fn DefaultEscapeEventHandler(&self, event: &KeyboardEventRef) {
-        let Some(page) = self.frame_.GetPage() else {
+        let Some(_page) = self.frame_.GetPage() else {
             return;
         };
         let document = self.frame_.GetDocument();
         if self.frame_.IsSpatialNavigationEnabled() && !document.InDesignMode() {
-            page.SpatialNavigationController()
-                .HandleEscapeKeyboardEvent(event);
+            // page->GetSpatialNavigationController().HandleEscapeKeyboardEvent.
+            SpatialNavigationControllerUnavailable();
         }
         document.LoseInterestInAllElements();
         self.frame_.CloseWatcherEscapeKeyHandler(event);
@@ -1031,23 +1025,23 @@ impl<'scope> KeyboardEventManager<'scope> {
 
     // Source: keyboard_event_manager.cc:633-642
     fn DefaultEnterEventHandler(&self, event: &KeyboardEventRef) {
-        let Some(page) = self.frame_.GetPage() else {
+        let Some(_page) = self.frame_.GetPage() else {
             return;
         };
         if self.frame_.IsSpatialNavigationEnabled() && !self.frame_.GetDocument().InDesignMode() {
-            page.SpatialNavigationController()
-                .HandleEnterKeyboardEvent(event);
+            // page->GetSpatialNavigationController().HandleEnterKeyboardEvent.
+            SpatialNavigationControllerUnavailable();
         }
     }
 
     // Source: keyboard_event_manager.cc:644-653
     fn DefaultImeSubmitHandler(&self, event: &KeyboardEventRef) {
-        let Some(page) = self.frame_.GetPage() else {
+        let Some(_page) = self.frame_.GetPage() else {
             return;
         };
         if self.frame_.IsSpatialNavigationEnabled() && !self.frame_.GetDocument().InDesignMode() {
-            page.SpatialNavigationController()
-                .HandleImeSubmitKeyboardEvent(event);
+            // page->GetSpatialNavigationController().HandleImeSubmitKeyboardEvent.
+            SpatialNavigationControllerUnavailable();
         }
     }
 

@@ -51,7 +51,7 @@ use crate::core::input::keyboard_event_manager::{
 /// `Editor::HandleKeyboardEvent` or SpatialNavigationController.
 pub use crate::core::input::keyboard_event_manager::{
     KeyboardDisplayMode, KeyboardEditor, KeyboardFrame, KeyboardManagerKeycodeConverter,
-    KeyboardPage, KeyboardSpatialNavigation,
+    KeyboardPage,
 };
 
 /// Source KeycodeConverter with the current host event's exact string pair.
@@ -244,12 +244,6 @@ impl<'scope> KeyboardPage<'scope> for PageKeyboardPage {
         self.focus
             .as_ref()
             .is_some_and(|focus| focus.AdvanceFocus(focus_type, capabilities, scope))
-    }
-    fn SpatialNavigationController(&self) -> &dyn KeyboardSpatialNavigation {
-        // Source keyboard_event_manager.cc:534-541,623-625,638-640,651-653
-        // requests this owner only behind IsSpatialNavigationEnabled(). The
-        // embedding does not enable that setting until it supplies the owner.
-        panic!("spatial navigation requires its source controller")
     }
 }
 

@@ -18,7 +18,7 @@ use crate::core::input::pointer_event_manager_frame::{EventHandlerClass, MouseFr
 use interaction_event_dispatch::core::events::pointer_event::PointerEventRef;
 use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;
 use crate::core::frame::local_frame_view::{
-    LocalFramePage, LocalFrameView, LocalFrameViewOwners, TapFriendlinessChecker, VisualViewport,
+    LocalFramePage, LocalFrameView, LocalFrameViewOwners, VisualViewport,
 };
 use crate::core::input::gesture_manager::{GestureScrollableArea, GestureSettings};
 use crate::event_dispatch_unit::dispatcher::MouseFrameGeometryRef;
@@ -380,7 +380,7 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
 
 /// The frame's LocalFrameView for one call: the frame's resident geometry
 /// (coordinate mapping, lifecycle) and the embedding's frame view owners
-/// (registered scrollable areas, TapFriendlinessChecker). A missing owner
+/// (registered scrollable areas). A missing owner
 /// fails the input through the frame's shared failure sink.
 struct PageLocalFrameView<'b, 'scope> {
     bound: &'b BoundFrameDispatch<'scope>,
@@ -455,13 +455,6 @@ impl LocalFrameView for PageLocalFrameView<'_, '_> {
                 Vec::new()
             }
         }
-    }
-    fn GetTapFriendlinessChecker(&self) -> Option<Rc<dyn TapFriendlinessChecker>> {
-        self.bound
-            .FrameViewOwners()
-            .tap_friendliness_checker
-            .borrow()
-            .clone()
     }
     fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::output::LayoutOutput<'_>)) -> bool {
         self.frame.WithLayoutOutput(read)
