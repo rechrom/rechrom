@@ -80,7 +80,7 @@ pub trait MainFrameClient: ProxyMainClient {
     fn Now(&self) -> TimeTicks;
     /// LayerTreeHost::BeginMainFrame + RequestMainFrameUpdate
     /// (proxy_main.cc:357-367): the embedder lifecycle. Its Paint pushes the
-    /// artifact with LayerizeEngine::UpdatePaintArtifact
+    /// artifact with the LayerizeEngine::Update door
     /// (LocalFrameView::PushPaintArtifactToCompositor).
     fn UpdateRendering(&mut self, args: &BeginFrameArgs);
 }
@@ -394,6 +394,38 @@ impl ProxyMain {
         self.endpoint
             .Post(MainToImpl::SetDeferBeginMainFrame(defer_main_frame_update));
         true
+    }
+
+    /// Source: cc/trees/proxy_main.cc:848-865. Does nothing while already
+    /// deferring (the timeout stays the one of the first request); otherwise
+    /// LayerTreeHost::OnDeferCommitsChanged(true, reason) reaches the client.
+    pub fn StartDeferringCommits(
+        &mut self,
+        now: TimeTicks,
+        timeout: std::time::Duration,
+        reason: PaintHoldingReason,
+        layerize: &mut LayerizeEngine,
+        client: &mut dyn ProxyMainClient,
+    ) -> bool {
+        if !layerize
+            .MainFrameLifecycleMut()
+            .StartDeferringCommits(now, timeout, reason)
+        {
+            return false;
+        }
+        client.CommitDeferralChanged(true, reason);
+        true
+    }
+
+    /// Source: cc/trees/proxy_main.cc:867-878.
+    pub fn StopDeferringCommits(
+        &mut self,
+        layerize: &mut LayerizeEngine,
+        client: &mut dyn ProxyMainClient,
+    ) {
+        if let Some(reason) = layerize.MainFrameLifecycleMut().StopDeferringCommits() {
+            client.CommitDeferralChanged(false, reason);
+        }
     }
 
     /// Runs one ProxyImpl -> ProxyMain task other than BeginMainFrame, which

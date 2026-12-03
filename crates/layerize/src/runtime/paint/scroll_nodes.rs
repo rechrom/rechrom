@@ -13,7 +13,7 @@ use crate::{
         overscroll_behavior::{OverscrollBehavior, Type},
         scroll_snap_data::{ScrollSnapType, SnapAxis, SnapContainerData, SnapStrictness},
     },
-    commit::skia_value_backend::PaintSkiaBackend,
+    commit::skia_region::SkRegion,
 };
 fn scroll_snap_type(value: paint_artifact::paint_property_tree::PaintScrollSnapType) -> ScrollSnapType {
     use paint_artifact::paint_property_tree::{PaintScrollSnapAxis as Axis, PaintScrollSnapStrictness as S};
@@ -39,7 +39,7 @@ fn rect(p: paint_artifact::PaintRect) -> Rect {
         p.height as f32,
     ))
 }
-impl<R: PaintSkiaBackend> PropertyTreeManagerScrollNode for ScrollNode<R> {
+impl PropertyTreeManagerScrollNode for ScrollNode {
     fn CcNodeId(&self, s: i32) -> i32 {
         paint_artifact::property_cell::with_access(|a| self.node().lifecycle.cc_node_id(a, s))
     }

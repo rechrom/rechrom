@@ -8,18 +8,15 @@
 use super::chunk_to_layer_mapper::ChunkToLayerMapper;
 use crate::{
     adapter::{
-        content_layer_client_impl::{
-            ContentDisplayItemList, ContentLayerClientTypes, ContentPaintOpBuffer,
-        },
-        geometry::{Point, PointF, Rect, RectF, ToEnclosingRect, Vector2dF},
+        display_item_list::DisplayPaintOpBuffer,
+        geometry::{Point, PointF, RRectF, Rect, RectF, ToEnclosingRect, Vector2dF},
         input_types::ElementId,
         layer_tree_impl::SelectionBoundType,
         main_layer::LayerContext,
-        paint_chunks_to_cc_layer::*,
-        paint_geometry::{ChunkGeometryMapper, PaintChunkView},
+        paint_geometry::RasterEffectOutset,
         pending_layer::{
-            PendingClipNode, PendingEffectNode, PendingPaintChunk, PendingPaintChunkSubset,
-            PendingPropertyTreeState, PendingTransformNode,
+            PendingClipNode, PendingEffectNode, PendingPropertyTreeState,
+            PendingTransformNode,
         },
         property_types::BlendMode,
     },
@@ -35,18 +32,281 @@ use crate::{
             touch_action_region::TouchActionRegion,
         },
     },
+    commit::{skia_region::SkRegion, MainFamily},
+    runtime::{
+        metadata,
+        paint::{
+            self as paint_values, CpuClipPath, CpuGeometryMapper, CpuOperationsFilter,
+            CpuPaintFilter, DisplayItem, PaintArtifact, PaintChunk, PaintChunkSubset,
+            RecordedDisplayItemKind,
+        },
+        paint_services::CpuMainPaintServices,
+    },
+    third_party::blink::renderer::platform::graphics::paint::raster_invalidation_tracking::RasterInvalidationTracking,
 };
+use ::paint::artifact::{
+    paint_clip_path::PaintClipPath, ArtifactAccess, PaintHitTestData, PaintLayerSelectionData,
+    PaintRect, PaintTrackedElementRect,
+};
+use crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper::GeometryMapper;
 use std::sync::Arc;
 const K_NOT_FOUND: usize = usize::MAX;
 
+// The live Paint values the conversion reads and the cc values it writes.
+type TransformNode = paint_values::TransformNode;
+type GfxTransform = crate::runtime::geometry::Transform<SkRegion>;
+type ClipNode = paint_values::ClipNode;
+type EffectNode = paint_values::EffectNode;
+type ScrollNode = paint_values::ScrollNode;
+type PropertyTreeState = paint_values::PropertyTreeState;
+type Mapper = CpuGeometryMapper;
+type PaintServices = CpuMainPaintServices;
+type PaintRecord = paint_values::CpuPaintRecord<SkRegion>;
+type PaintOpBuffer = paint_values::CpuPaintOpBuffer<SkRegion>;
+type PaintOp = paint_values::CpuPaintOp<SkRegion>;
+type PaintFlags = paint_values::CpuPaintFlags<SkRegion>;
+type DisplayItemList = paint_values::ContentDisplayItemList<SkRegion>;
+type FilterOperations = ::paint::artifact::cc::paint::filter_operations::FilterOperations;
+type RegionCaptureData = Vec<([u64; 2], PaintRect)>;
+type TrackedData = Vec<PaintTrackedElementRect>;
+
+fn rect(p: PaintRect) -> Rect {
+    ToEnclosingRect(RectF::new(
+        p.x as f32,
+        p.y as f32,
+        p.width as f32,
+        p.height as f32,
+    ))
+}
+fn rect_f(p: PaintRect) -> RectF {
+    RectF::new(p.x as f32, p.y as f32, p.width as f32, p.height as f32)
+}
+
+// PaintChunk accessors (paint_chunk.h).
+fn drawable_bounds(chunk: &PaintChunk) -> Rect {
+    rect(chunk.drawable_bounds)
+}
+fn bounds_rect(chunk: &PaintChunk) -> Rect {
+    rect(chunk.bounds)
+}
+fn IsScrollHitTest(chunk: &PaintChunk) -> bool {
+    chunk.id.r#type == paint_artifact::display_item_id::DisplayItemIdType::kScrollHitTest
+}
+fn IsScrollbarHitTest(chunk: &PaintChunk) -> bool {
+    chunk.id.r#type == paint_artifact::display_item_id::DisplayItemIdType::kScrollbarHitTest
+}
+fn IsResizerScrollHitTest(chunk: &PaintChunk) -> bool {
+    chunk.id.r#type == paint_artifact::display_item_id::DisplayItemIdType::kResizerScrollHitTest
+}
+fn metadata_of(chunk: &PaintChunk) -> &::paint::artifact::PaintChunkCompositorData {
+    chunk
+        .compositor
+        .as_deref()
+        .expect("validated native derived data")
+}
+fn hit_test_data(chunk: &PaintChunk) -> Option<&PaintHitTestData> {
+    metadata_of(chunk).hit_test_data.as_deref()
+}
+fn region_capture_data(chunk: &PaintChunk) -> Option<&RegionCaptureData> {
+    metadata_of(chunk).region_capture_data.as_deref()
+}
+fn tracked_element_rects(chunk: &PaintChunk) -> Option<&TrackedData> {
+    metadata_of(chunk).tracked_element_rects.as_deref()
+}
+fn layer_selection_data(chunk: &PaintChunk) -> Option<&PaintLayerSelectionData> {
+    metadata_of(chunk).layer_selection_data.as_deref()
+}
+fn hit_test_opaqueness(chunk: &PaintChunk) -> HitTestOpaqueness {
+    use ::paint::artifact::PaintHitTestOpaqueness::*;
+    match metadata_of(chunk).hit_test_opaqueness {
+        Transparent => HitTestOpaqueness::kTransparent,
+        Mixed => HitTestOpaqueness::kMixed,
+        Opaque => HitTestOpaqueness::kOpaque,
+    }
+}
+fn display_item_count(chunk: &PaintChunk) -> usize {
+    (chunk.end_index - chunk.begin_index) as usize
+}
+/// PaintChunk::properties.Unalias() (paint_chunk.h:144), retaining the live nodes.
+pub(crate) fn properties_unalias(chunk: &PaintChunk) -> PropertyTreeState {
+    PropertyTreeState::from_source(&chunk.properties)
+}
+/// PaintChunk::raster_effect_outset (paint_chunk.h:176).
+pub(crate) fn raster_effect_outset(chunk: &PaintChunk) -> RasterEffectOutset {
+    match chunk.raster_effect_outset {
+        ::paint::artifact::RasterEffectOutset::kNone => RasterEffectOutset::kNone,
+        ::paint::artifact::RasterEffectOutset::kHalfPixel => RasterEffectOutset::kHalfPixel,
+        ::paint::artifact::RasterEffectOutset::kWholePixel => RasterEffectOutset::kWholePixel,
+    }
+}
+// PaintChunkIterator::DisplayItems (paint_chunk_subset.h): the chunk's
+// source index range of the artifact's resident items, never copied.
+fn DisplayItemsForChunk<'a>(
+    artifact: &'a PaintArtifact,
+    access: &'a ArtifactAccess,
+    chunk: &PaintChunk,
+) -> &'a [DisplayItem] {
+    &artifact.display_items.get(access)[chunk.begin_index as usize..chunk.end_index as usize]
+}
+
+// DisplayItem accessors (display_item.h, drawing_display_item.h,
+// scrollbar_display_item.h).
+fn visual_rect(item: &DisplayItem) -> Rect {
+    rect(item.visual_rect)
+}
+fn IsDrawing(item: &DisplayItem) -> bool {
+    matches!(
+        item.kind,
+        RecordedDisplayItemKind::Drawing | RecordedDisplayItemKind::Scrollbar
+    )
+}
+fn IsScrollbar(item: &DisplayItem) -> bool {
+    matches!(item.kind, RecordedDisplayItemKind::Scrollbar) && item.scrollbar.is_some()
+}
+fn ScrollbarElementId(item: &DisplayItem) -> ElementId {
+    ElementId::new(
+        item.scrollbar
+            .as_ref()
+            .expect("ScrollbarDisplayItem retains its compositor identity")
+            .element_id
+            .GetInternalValue(),
+    )
+}
+/// DrawingDisplayItem::GetPaintRecord / ScrollbarDisplayItem::Paint: retains
+/// the artifact's native record range with the shared value services.
+fn GetPaintRecord(
+    artifact: &Arc<PaintArtifact>,
+    item: &DisplayItem,
+    services: &PaintServices,
+) -> PaintRecord {
+    PaintRecord::from_source(
+        ::paint::artifact::PaintRecordForItem(artifact, item)
+            .expect("validated native record range"),
+        services.PaintValues(),
+    )
+}
+
+// HitTestData accessors (hit_test_data.h).
+fn touch_action_rects(data: &PaintHitTestData) -> impl Iterator<Item = (Rect, TouchAction)> + '_ {
+    data.touch_action_rects.iter().map(|(r, bits)| {
+        use TouchAction as T;
+        let flags = [
+            T::kPanLeft,
+            T::kPanRight,
+            T::kPanUp,
+            T::kPanDown,
+            T::kPinchZoom,
+            T::kDoubleTapZoom,
+            T::kInternalPanXScrolls,
+            T::kInternalNotWritable,
+        ];
+        let mut value = T::kNone;
+        for (i, flag) in flags.into_iter().enumerate() {
+            if bits & (1 << i) != 0 {
+                value |= flag;
+            }
+        }
+        (rect(*r), value)
+    })
+}
+fn wheel_event_rects(data: &PaintHitTestData) -> impl Iterator<Item = Rect> + '_ {
+    data.wheel_event_rects.iter().copied().map(rect)
+}
+#[cfg(target_os = "android")]
+fn xr_regions(data: &PaintHitTestData) -> impl Iterator<Item = ElementId> + '_ {
+    data.xr_regions
+        .iter()
+        .map(|id| ElementId::new(id.GetInternalValue()))
+}
+fn scroll_hit_test_rect(data: &PaintHitTestData) -> Rect {
+    rect(data.scroll_hit_test_rect)
+}
+fn scroll_translation(data: &PaintHitTestData) -> Option<TransformNode> {
+    data.scroll_translation
+        .as_ref()
+        .map(|t| TransformNode::from_arc(t.clone()))
+}
+fn scrolling_contents_cull_rect(data: &PaintHitTestData) -> Rect {
+    rect(data.scrolling_contents_cull_rect)
+}
+
+// Value operations on gfx::RRectF, gfx::Transform, gfx::Rect and the paint
+// path/filter values (ui/gfx/geometry, cc/paint).
+fn IsRounded(r: &RRectF) -> bool {
+    r.corner_radii.iter().any(|v| v.x() != 0. || v.y() != 0.)
+}
+fn InfiniteIntRect() -> Rect {
+    let r = foundation::infinite_int_rect::InfiniteIntRect();
+    Rect::new(r.x(), r.y(), r.width(), r.height())
+}
+fn PathBounds(p: &Arc<PaintClipPath>) -> RectF {
+    let mut bounds = RectF::default();
+    for p in p.paths() {
+        bounds.Union(rect_f(p.bounds()));
+    }
+    bounds
+}
+fn PathIsRect(p: &Arc<PaintClipPath>) -> Option<RectF> {
+    Some(rect_f(p.single_path()?.is_rect()?))
+}
+fn ClipPathOp(path: &PaintClipPath) -> Arc<CpuClipPath<SkRegion>> {
+    Arc::new(CpuClipPath::<SkRegion>::FromPaintPath(path))
+}
+// cc::RenderSurfaceFilters::BuildImageFilter over the compositor filter list.
+fn BuildImageFilter(ops: FilterOperations) -> CpuPaintFilter {
+    Arc::new(CpuOperationsFilter(ops))
+}
+fn IsIdentityOr2dTranslation(t: &GfxTransform) -> bool {
+    t.as_source().IsIdentityOrTranslation() && t.as_source().rc(2, 3) == 0.
+}
+fn To2dTranslation(t: &GfxTransform) -> Vector2dF {
+    let p = t.as_source().To2dTranslation();
+    Vector2dF::new(p.x(), p.y())
+}
+fn ToRoundedPoint(p: PointF) -> Point {
+    Point::new(p.x().round() as i32, p.y().round() as i32)
+}
+fn BoundingRect(a: Point, b: Point) -> Rect {
+    Rect::FromBounds(
+        a.x().min(b.x()),
+        a.y().min(b.y()),
+        a.x().max(b.x()),
+        a.y().max(b.y()),
+    )
+}
+fn OffsetRect(r: &mut Rect, x: i32, y: i32) {
+    r.x = r.x.saturating_add(x);
+    r.y = r.y.saturating_add(y)
+}
+fn OutsetRect(r: &mut Rect, n: i32) {
+    *r = Rect::FromBounds(
+        r.x.saturating_sub(n),
+        r.y.saturating_sub(n),
+        r.right().saturating_add(n),
+        r.bottom().saturating_add(n),
+    );
+}
+#[cfg(debug_assertions)]
+fn LogClipHierarchyIssue(services: &PaintServices, target: &ClipNode, current: &ClipNode) {
+    services
+        .Platform()
+        .Diagnostic(&format!("clip hierarchy target={target:?} current={current:?}"))
+}
+#[cfg(debug_assertions)]
+fn LogEffectHierarchyIssue(services: &PaintServices, target: &EffectNode, current: &EffectNode) {
+    services
+        .Platform()
+        .Diagnostic(&format!("effect hierarchy target={target:?} current={current:?}"))
+}
+
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.h:29-43.
-pub struct RasterUnderInvalidationCheckingParams<'a, B: ContentLayerClientTypes> {
-    pub tracking: &'a mut B::RasterInvalidationTracking,
+pub struct RasterUnderInvalidationCheckingParams<'a> {
+    pub tracking: &'a mut RasterInvalidationTracking,
     pub interest_rect: Rect,
     pub debug_name: String,
 }
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:41-51.
-fn IsInCanvasChild<B: PaintChunksTypes>(starting: &B::EffectNode) -> bool {
+fn IsInCanvasChild(starting: &EffectNode) -> bool {
     let mut effect = Some(starting.clone());
     while let Some(node) = effect {
         if node.HasDirectCompositingReasons() {
@@ -60,23 +320,25 @@ fn IsInCanvasChild<B: PaintChunksTypes>(starting: &B::EffectNode) -> bool {
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:53-67,371-374.
 // Result is the C++ template concept: the two implementations below write the
 // actual resident list/buffer and specialize only source-defined bookkeeping.
-trait ConversionResult<B: PaintChunksTypes> {
+// Kept: ConversionContext<Result> is a C++ template with two real
+// instantiations (cc::DisplayItemList and cc::PaintOpBuffer).
+trait ConversionResult {
     const DISPLAY_LIST: bool;
     fn StartPaint(&mut self);
     fn EndPaintOfUnpaired(&mut self, rect: Rect);
     fn EndPaintOfPairedBegin(&mut self);
     fn EndPaintOfPairedEnd(&mut self);
-    fn push(&mut self, op: ConversionOp<B>) -> usize;
+    fn push(&mut self, op: PaintOp) -> usize;
     fn UpdateSaveLayerBounds(&mut self, id: usize, bounds: RectF);
     fn PushDrawScrollingContentsOp(
         &mut self,
         element: ElementId,
-        list: Arc<B::ContentDisplayItemList>,
+        list: Arc<DisplayItemList>,
         rect: Rect,
     );
 }
-struct DisplayItemListResult<'a, B: PaintChunksTypes>(&'a mut B::ContentDisplayItemList);
-impl<B: PaintChunksTypes> ConversionResult<B> for DisplayItemListResult<'_, B> {
+struct DisplayItemListResult<'a>(&'a mut DisplayItemList);
+impl ConversionResult for DisplayItemListResult<'_> {
     const DISPLAY_LIST: bool = true;
     fn StartPaint(&mut self) {
         self.0.StartPaint();
@@ -90,8 +352,8 @@ impl<B: PaintChunksTypes> ConversionResult<B> for DisplayItemListResult<'_, B> {
     fn EndPaintOfPairedEnd(&mut self) {
         self.0.EndPaintOfPairedEnd();
     }
-    fn push(&mut self, op: ConversionOp<B>) -> usize {
-        self.0.Push(op)
+    fn push(&mut self, op: PaintOp) -> usize {
+        self.0.push(op)
     }
     fn UpdateSaveLayerBounds(&mut self, id: usize, r: RectF) {
         self.0.UpdateSaveLayerBounds(id, r);
@@ -99,22 +361,22 @@ impl<B: PaintChunksTypes> ConversionResult<B> for DisplayItemListResult<'_, B> {
     fn PushDrawScrollingContentsOp(
         &mut self,
         id: ElementId,
-        list: Arc<B::ContentDisplayItemList>,
+        list: Arc<DisplayItemList>,
         r: Rect,
     ) {
         self.0.PushDrawScrollingContentsOp(id, list, r);
     }
 }
-struct PaintOpBufferExt<'a, B: PaintChunksTypes>(&'a mut B::PaintOpBuffer);
-impl<B: PaintChunksTypes> ConversionResult<B> for PaintOpBufferExt<'_, B> {
+struct PaintOpBufferExt<'a>(&'a mut PaintOpBuffer);
+impl ConversionResult for PaintOpBufferExt<'_> {
     const DISPLAY_LIST: bool = false;
     fn StartPaint(&mut self) {}
     fn EndPaintOfUnpaired(&mut self, _: Rect) {}
     fn EndPaintOfPairedBegin(&mut self) {}
     fn EndPaintOfPairedEnd(&mut self) {}
-    fn push(&mut self, op: ConversionOp<B>) -> usize {
+    fn push(&mut self, op: PaintOp) -> usize {
         let offset = self.0.next_op_offset();
-        self.0.Push(op);
+        self.0.push(op);
         offset
     }
     fn UpdateSaveLayerBounds(&mut self, id: usize, bounds: RectF) {
@@ -123,7 +385,7 @@ impl<B: PaintChunksTypes> ConversionResult<B> for PaintOpBufferExt<'_, B> {
     fn PushDrawScrollingContentsOp(
         &mut self,
         _: ElementId,
-        _: Arc<B::ContentDisplayItemList>,
+        _: Arc<DisplayItemList>,
         _: Rect,
     ) {
         unreachable!("source PaintOpBuffer specialization never records scrolling contents");
@@ -148,16 +410,16 @@ enum PairedType {
     Effect,
     EffectContents,
 }
-struct StateEntry<B: PaintChunksTypes> {
-    transform: B::TransformNode,
-    clip: B::ClipNode,
-    effect: B::EffectNode,
-    previous_transform: Option<B::TransformNode>,
+struct StateEntry {
+    transform: TransformNode,
+    clip: ClipNode,
+    effect: EffectNode,
+    previous_transform: Option<TransformNode>,
     #[cfg(debug_assertions)]
     has_effect_hierarchy_issue: bool,
     type_: PairedType,
 }
-impl<B: PaintChunksTypes> StateEntry<B> {
+impl StateEntry {
     fn IsClip(&self) -> bool {
         self.type_ != PairedType::Effect && self.type_ != PairedType::EffectContents
     }
@@ -172,47 +434,47 @@ impl<B: PaintChunksTypes> StateEntry<B> {
     }
 }
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:135-156.
-struct EffectBoundsInfo<B: PaintChunksTypes> {
+struct EffectBoundsInfo {
     save_layer_id: usize,
-    transform: B::TransformNode,
+    transform: TransformNode,
     bounds: RectF,
 }
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:158-180,235-289,322-335,344-370,376-395.
 // The stored node values are native Paint node handles, not node field copies.
 // Outer state stack is the current calling context's resident borrowed slice.
-struct ConversionContext<'a, B: PaintChunksTypes, R: ConversionResult<B>> {
-    state_stack_: Vec<StateEntry<B>>,
-    effect_bounds_stack_: Vec<EffectBoundsInfo<B>>,
-    chunk_to_layer_mapper_: ChunkToLayerMapper<'a, B::ChunkMapper>,
+struct ConversionContext<'a, R: ConversionResult> {
+    state_stack_: Vec<StateEntry>,
+    effect_bounds_stack_: Vec<EffectBoundsInfo>,
+    chunk_to_layer_mapper_: ChunkToLayerMapper<'a, Mapper>,
     translated_for_layer_offset_: bool,
-    current_transform_: B::TransformNode,
-    current_clip_: B::ClipNode,
-    current_effect_: B::EffectNode,
-    current_scroll_translation_: B::TransformNode,
-    previous_transform_: Option<B::TransformNode>,
+    current_transform_: TransformNode,
+    current_clip_: ClipNode,
+    current_effect_: EffectNode,
+    current_scroll_translation_: TransformNode,
+    previous_transform_: Option<TransformNode>,
     result_: &'a mut R,
-    outer_state_stack_: Option<&'a [StateEntry<B>]>,
-    services: &'a dyn PaintChunksServices<B>,
+    outer_state_stack_: Option<&'a [StateEntry]>,
+    services: &'a PaintServices,
 }
-impl<'a, B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'a, B, R> {
+impl<'a, R: ConversionResult> ConversionContext<'a, R> {
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:163-176.
     fn new(
-        state: &B::PropertyTreeState,
+        state: &PropertyTreeState,
         offset: Vector2dF,
         result: &'a mut R,
-        outer: Option<&'a [StateEntry<B>]>,
-        services: &'a dyn PaintChunksServices<B>,
+        outer: Option<&'a [StateEntry]>,
+        services: &'a PaintServices,
     ) -> Self {
-        let transform = state.TransformNode();
+        let transform = state.transform();
         let scroll = transform.NearestScrollTranslationNode();
         Self {
             state_stack_: Vec::new(),
             effect_bounds_stack_: Vec::new(),
-            chunk_to_layer_mapper_: ChunkToLayerMapper::new(services.ChunkMapper(), state, offset),
+            chunk_to_layer_mapper_: ChunkToLayerMapper::new(services.GeometryMapper().as_ref(), state, offset),
             translated_for_layer_offset_: false,
             current_transform_: transform,
-            current_clip_: state.ClipNode(),
-            current_effect_: state.EffectNode(),
+            current_clip_: state.clip(),
+            current_effect_: state.effect(),
             current_scroll_translation_: scroll,
             previous_transform_: None,
             result_: result,
@@ -221,47 +483,51 @@ impl<'a, B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'a, B, R
         }
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:182-234.
-    fn Convert(&mut self, chunks: &B::PaintChunkSubset, cull: Option<&Rect>) {
+    fn Convert(&mut self, chunks: &PaintChunkSubset, cull: Option<&Rect>) {
         let mut index = 0;
         self.ConvertRange(chunks, &mut index, chunks.len(), cull);
         assert!(index == chunks.len());
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:291-310.
-    fn ApplyTransform(&mut self, target: &B::TransformNode) {
+    fn ApplyTransform(&mut self, target: &TransformNode) {
         if target == &self.current_transform_ {
             return;
         }
-        let mut projection = self.services.IdentityTransform();
+        let mut projection = GfxTransform::default();
         let valid = self.TargetToCurrentProjection(target, &mut projection);
         if !valid {
-            self.result_.push(ConversionOp::ClipRect {
+            self.result_.push(PaintOp::ClipRect {
                 rect: RectF::default(),
                 difference: false,
                 antialias: false,
             });
-        } else if projection.IsIdentityOr2dTranslation() {
-            let translation = projection.To2dTranslation();
+        } else if IsIdentityOr2dTranslation(&projection) {
+            let translation = To2dTranslation(&projection);
             if translation != Vector2dF::default() {
                 self.result_
-                    .push(ConversionOp::Translate(translation.x(), translation.y()));
+                    .push(PaintOp::Translate(translation.x(), translation.y()));
             }
         } else {
-            self.result_.push(ConversionOp::Concat(projection));
+            self.result_.push(PaintOp::Concat(projection));
         }
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:311-316.
     fn TargetToCurrentProjection(
         &self,
-        target: &B::TransformNode,
-        projection: &mut <B::ChunkMapper as ChunkGeometryMapper>::Transform,
+        target: &TransformNode,
+        projection: &mut GfxTransform,
     ) -> bool {
-        self.services
-            .SourceToDestinationProjection(target, &self.current_transform_, projection)
+        GeometryMapper::<Mapper>::SourceToDestinationProjectionTo(
+            self.services.GeometryMapper().as_ref(),
+            target,
+            &self.current_transform_,
+            projection,
+        )
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:318-322.
     fn AppendRestore(&mut self) {
         self.result_.StartPaint();
-        self.result_.push(ConversionOp::Restore);
+        self.result_.push(PaintOp::Restore);
         self.result_.EndPaintOfPairedEnd();
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:336-344.
@@ -280,15 +546,15 @@ impl<'a, B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'a, B, R
             return;
         }
         self.result_.StartPaint();
-        self.result_.push(ConversionOp::Save);
+        self.result_.push(PaintOp::Save);
         self.result_
-            .push(ConversionOp::Translate(-offset.x(), -offset.y()));
+            .push(PaintOp::Translate(-offset.x(), -offset.y()));
         self.result_.EndPaintOfPairedBegin();
         self.translated_for_layer_offset_ = true;
     }
 }
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:397-410.
-impl<B: PaintChunksTypes, R: ConversionResult<B>> Drop for ConversionContext<'_, B, R> {
+impl<R: ConversionResult> Drop for ConversionContext<'_, R> {
     fn drop(&mut self) {
         while !self.state_stack_.is_empty() {
             if self.state_stack_.last().unwrap().IsEffect() {
@@ -304,10 +570,10 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> Drop for ConversionContext<'_,
     }
 }
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:426-479.
-fn CombineClip<B: PaintChunksTypes>(
-    clip: &B::ClipNode,
-    combined: &mut B::RoundedRect,
-    services: &dyn PaintChunksServices<B>,
+fn CombineClip(
+    clip: &ClipNode,
+    combined: &mut RRectF,
+    services: &PaintServices,
 ) -> bool {
     if clip.PixelMovingFilter().is_some() {
         return true;
@@ -322,41 +588,38 @@ fn CombineClip<B: PaintChunksTypes>(
         if !transform.ParentIs(&parent_transform) || !transform.IsIdentity() {
             return false;
         }
-        if services.RasterInducingScrollEnabled() && transform.ScrollNode().is_some() {
+        if services.features.raster_inducing_scroll && transform.ScrollNode().is_some() {
             return false;
         }
     }
     let clip_rect = clip.PaintClipRect();
-    let clip_rounded = services.RoundedRectIsRounded(&clip_rect);
-    let combined_rounded = services.RoundedRectIsRounded(combined);
+    let clip_rounded = IsRounded(&clip_rect);
+    let combined_rounded = IsRounded(combined);
     if clip_rounded && combined_rounded {
         return false;
     }
     if combined_rounded {
-        return services.RectContains(
-            services.RoundedRectRect(&clip_rect),
-            services.RoundedRectRect(combined),
-        );
+        return clip_rect.rect.Contains(combined.rect);
     }
     if clip_rounded {
-        if services.RectContains(
-            services.RoundedRectRect(combined),
-            services.RoundedRectRect(&clip_rect),
-        ) {
+        if combined.rect.Contains(clip_rect.rect) {
             *combined = clip_rect;
             return true;
         }
         return false;
     }
     debug_assert!(!combined_rounded && !clip_rounded);
-    let mut intersection = services.RoundedRectRect(combined);
-    intersection = services.IntersectRects(intersection, services.RoundedRectRect(&clip_rect));
-    *combined = services.MakeRoundedRect(intersection);
+    let mut intersection = combined.rect;
+    intersection.Intersect(clip_rect.rect);
+    *combined = RRectF {
+        rect: intersection,
+        corner_radii: [Vector2dF::default(); 4],
+    };
     true
 }
-impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
+impl<R: ConversionResult> ConversionContext<'_, R> {
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:481-569.
-    fn SwitchToClip(&mut self, target: &B::ClipNode) -> ScrollTranslationAction<B::TransformNode> {
+    fn SwitchToClip(&mut self, target: &ClipNode) -> ScrollTranslationAction<TransformNode> {
         if target == &self.current_clip_ {
             return ScrollTranslationAction::None;
         }
@@ -373,7 +636,7 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
                 }
                 if self.state_stack_.last().is_none_or(|s| !s.IsClip()) {
                     #[cfg(debug_assertions)]
-                    self.services.LogClipHierarchyIssue(target, &clip);
+                    LogClipHierarchyIssue(self.services, target, &clip);
                     break;
                 }
                 clip = clip.UnaliasedParent().expect("source clip parent DCHECK");
@@ -404,7 +667,7 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
         let mut combined = pending.last().unwrap().PaintClipRect();
         let mut lowest = pending.last().unwrap().clone();
         for sub in pending[..pending.len() - 1].iter().rev() {
-            if CombineClip::<B>(sub, &mut combined, self.services) {
+            if CombineClip(sub, &mut combined, self.services) {
                 lowest = sub.clone();
             } else {
                 let action = self.StartClip(&combined, &lowest);
@@ -425,10 +688,10 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:571-609.
     fn StartClip(
         &mut self,
-        combined: &B::RoundedRect,
-        lowest: &B::ClipNode,
-    ) -> ScrollTranslationAction<B::TransformNode> {
-        if self.services.RoundedRectRect(combined) == RectF::from(self.services.InfiniteIntRect()) {
+        combined: &RRectF,
+        lowest: &ClipNode,
+    ) -> ScrollTranslationAction<TransformNode> {
+        if combined.rect == RectF::from(InfiniteIntRect()) {
             self.PushState(PairedType::ClipOmitted);
         } else {
             let local = lowest.LocalTransformSpaceUnalias();
@@ -440,22 +703,22 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
                 }
             }
             self.result_.StartPaint();
-            self.result_.push(ConversionOp::Save);
+            self.result_.push(PaintOp::Save);
             self.ApplyTransform(&local);
             let antialias = true;
-            if self.services.RoundedRectIsRounded(combined) {
+            if IsRounded(combined) {
                 self.result_
-                    .push(ConversionOp::ClipRRect(combined.clone(), antialias));
+                    .push(PaintOp::ClipRRect(combined.clone(), antialias));
             } else {
-                self.result_.push(ConversionOp::ClipRect {
-                    rect: self.services.RoundedRectRect(combined),
+                self.result_.push(PaintOp::ClipRect {
+                    rect: combined.rect,
                     difference: false,
                     antialias,
                 });
             }
             if let Some(path) = lowest.ClipPath() {
-                self.result_.push(ConversionOp::ClipPath {
-                    path,
+                self.result_.push(PaintOp::ClipPath {
+                    path: ClipPathOp(&path),
                     difference: false,
                     antialias,
                 });
@@ -470,8 +733,8 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:620-687.
     fn SwitchToEffect(
         &mut self,
-        target: &B::EffectNode,
-    ) -> ScrollTranslationAction<B::TransformNode> {
+        target: &EffectNode,
+    ) -> ScrollTranslationAction<TransformNode> {
         if target == &self.current_effect_ {
             return ScrollTranslationAction::None;
         }
@@ -486,11 +749,10 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
             if self.state_stack_.is_empty() {
                 #[cfg(debug_assertions)]
                 {
-                    self.services
-                        .LogEffectHierarchyIssue(target, &self.current_effect_);
+                    LogEffectHierarchyIssue(self.services, target, &self.current_effect_);
                     hierarchy_issue = true;
                 }
-                if !HasRealEffects::<B>(&self.current_effect_, &lca) {
+                if !HasRealEffects(&self.current_effect_, &lca) {
                     break;
                 }
                 return ScrollTranslationAction::None;
@@ -527,37 +789,37 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
         ScrollTranslationAction::None
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:689-715.
-    fn EmitBackdropFilter(&mut self, effect: &B::EffectNode, flags: B::PaintFlags) -> usize {
+    fn EmitBackdropFilter(&mut self, effect: &EffectNode, flags: PaintFlags) -> usize {
         let filter = effect
             .BackdropFilter()
             .expect("source DCHECK backdrop filter");
         let path = effect.BackdropFilterBounds();
-        let id = self.result_.push(ConversionOp::SaveLayerFilters {
-            bounds: self.services.PathBounds(&path),
+        let id = self.result_.push(PaintOp::SaveLayerFilters {
+            bounds: Some(PathBounds(&path)),
             filters: Vec::new(),
-            backdrop_filter: self.services.BuildImageFilter(filter),
+            backdrop_filter: BuildImageFilter(filter),
             flags,
         });
-        self.result_.push(ConversionOp::Save);
-        if let Some(rect) = self.services.PathIsRect(&path) {
-            self.result_.push(ConversionOp::ClipRect {
+        self.result_.push(PaintOp::Save);
+        if let Some(rect) = PathIsRect(&path) {
+            self.result_.push(PaintOp::ClipRect {
                 rect,
                 difference: true,
                 antialias: false,
             });
         } else {
-            self.result_.push(ConversionOp::ClipPath {
-                path,
+            self.result_.push(PaintOp::ClipPath {
+                path: ClipPathOp(&path),
                 difference: true,
                 antialias: true,
             });
         }
-        self.result_.push(ConversionOp::DrawTransparentColorSrc);
-        self.result_.push(ConversionOp::Restore);
+        self.result_.push(PaintOp::DrawTransparentColorSrc);
+        self.result_.push(PaintOp::Restore);
         id
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:717-836.
-    fn StartEffect(&mut self, effect: &B::EffectNode) -> ScrollTranslationAction<B::TransformNode> {
+    fn StartEffect(&mut self, effect: &EffectNode) -> ScrollTranslationAction<TransformNode> {
         if let Some(output_clip) = effect.OutputClip() {
             if !self.state_stack_.is_empty()
                 && effect.BlendMode() == BlendMode::kDstIn
@@ -593,28 +855,36 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
         self.result_.StartPaint();
         if !has_filter {
             if has_other {
-                let mut flags = self.services.NewPaintFlags();
-                self.services.SetBlendMode(&mut flags, effect.BlendMode());
-                self.services.SetAlphaf(&mut flags, effect.Opacity());
+                let mut flags = PaintFlags::default();
+                flags.setBlendMode(effect.BlendMode());
+                flags.setAlphaf(effect.Opacity());
                 if has_backdrop {
                     save_layer_id = self.EmitBackdropFilter(effect, flags);
                 } else {
-                    save_layer_id = self.result_.push(ConversionOp::SaveLayer(flags));
+                    save_layer_id = self.result_.push(PaintOp::SaveLayer {
+                        bounds: None,
+                        flags,
+                    });
                 }
             } else if has_backdrop {
-                let mut flags = self.services.NewPaintFlags();
-                self.services.SetAlphaf(&mut flags, effect.Opacity());
+                let mut flags = PaintFlags::default();
+                flags.setAlphaf(effect.Opacity());
                 save_layer_id = self.EmitBackdropFilter(effect, flags);
             } else {
                 save_layer_id = self
                     .result_
-                    .push(ConversionOp::SaveLayerAlpha(effect.Opacity()));
+                    .push(PaintOp::SaveLayerAlpha {
+                        bounds: None,
+                        alpha: effect.Opacity(),
+                    });
             }
         } else {
-            let mut flags = self.services.NewPaintFlags();
-            self.services
-                .SetImageFilter(&mut flags, self.services.BuildImageFilter(filter.unwrap()));
-            save_layer_id = self.result_.push(ConversionOp::SaveLayer(flags));
+            let mut flags = PaintFlags::default();
+            flags.image_filter = Some(BuildImageFilter(filter.unwrap()));
+            save_layer_id = self.result_.push(PaintOp::SaveLayer {
+                        bounds: None,
+                        flags,
+                    });
         }
         self.result_.EndPaintOfPairedBegin();
         debug_assert!(save_layer_id != K_NOT_FOUND);
@@ -635,7 +905,7 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
                 .EndPaintOfUnpaired(self.chunk_to_layer_mapper_.MapVisualRect(bounds));
         }
         if effect.BackdropFilter().is_some() {
-            let bounds = ToEnclosingRect(self.services.PathBounds(&effect.BackdropFilterBounds()));
+            let bounds = ToEnclosingRect(PathBounds(&effect.BackdropFilterBounds()));
             self.effect_bounds_stack_.last_mut().unwrap().bounds = bounds.into();
             self.result_.StartPaint();
             self.result_
@@ -647,22 +917,24 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
                 bounds: RectF::default(),
             });
             self.result_.StartPaint();
-            save_layer_id = self.result_.push(ConversionOp::SaveLayerAlpha(1.0));
+            save_layer_id = self.result_.push(PaintOp::SaveLayerAlpha {
+                bounds: None,
+                alpha: 1.0,
+            });
             self.result_.EndPaintOfPairedBegin();
         }
         let _ = save_layer_id;
         ScrollTranslationAction::None
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:838-850.
-    fn UpdateEffectBounds(&mut self, bounds: RectF, transform: &B::TransformNode) {
+    fn UpdateEffectBounds(&mut self, bounds: RectF, transform: &TransformNode) {
         if self.effect_bounds_stack_.is_empty() || bounds.IsEmpty() {
             return;
         }
         let info = self.effect_bounds_stack_.last_mut().unwrap();
         let mut mapped = bounds;
-        self.services
-            .SourceToDestinationRect(transform, &info.transform, &mut mapped);
-        info.bounds = self.services.UnionRects(info.bounds, mapped);
+        GeometryMapper::<Mapper>::SourceToDestinationRect(transform, &info.transform, &mut mapped);
+        info.bounds.Union(mapped);
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:852-886.
     fn EndEffect(&mut self) {
@@ -697,7 +969,7 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
         self.PopState();
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:888-899.
-    fn EndClips(&mut self) -> ScrollTranslationAction<B::TransformNode> {
+    fn EndClips(&mut self) -> ScrollTranslationAction<TransformNode> {
         while self.state_stack_.last().is_some_and(StateEntry::IsClip) {
             self.EndClip();
         }
@@ -745,8 +1017,8 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:931-969.
     fn SwitchToTransform(
         &mut self,
-        target: &B::TransformNode,
-    ) -> ScrollTranslationAction<B::TransformNode> {
+        target: &TransformNode,
+    ) -> ScrollTranslationAction<TransformNode> {
         if target == &self.current_transform_ {
             return ScrollTranslationAction::None;
         }
@@ -758,25 +1030,25 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
         if action.is_some() {
             return action;
         }
-        let mut projection = self.services.IdentityTransform();
+        let mut projection = GfxTransform::default();
         let valid = self.TargetToCurrentProjection(target, &mut projection);
-        if valid && projection.IsIdentity() {
+        if valid && projection.as_source().IsIdentity() {
             return ScrollTranslationAction::None;
         }
         self.result_.StartPaint();
-        self.result_.push(ConversionOp::Save);
+        self.result_.push(PaintOp::Save);
         if !valid {
-            self.result_.push(ConversionOp::ClipRect {
+            self.result_.push(PaintOp::ClipRect {
                 rect: RectF::default(),
                 difference: false,
                 antialias: false,
             });
-        } else if projection.IsIdentityOr2dTranslation() {
-            let delta = projection.To2dTranslation();
+        } else if IsIdentityOr2dTranslation(&projection) {
+            let delta = To2dTranslation(&projection);
             self.result_
-                .push(ConversionOp::Translate(delta.x(), delta.y()));
+                .push(PaintOp::Translate(delta.x(), delta.y()));
         } else {
-            self.result_.push(ConversionOp::Concat(projection));
+            self.result_.push(PaintOp::Concat(projection));
         }
         self.result_.EndPaintOfPairedBegin();
         self.previous_transform_ = Some(self.current_transform_.clone());
@@ -789,14 +1061,14 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
             return;
         };
         self.result_.StartPaint();
-        self.result_.push(ConversionOp::Restore);
+        self.result_.push(PaintOp::Restore);
         self.result_.EndPaintOfPairedEnd();
         self.current_transform_ = previous.clone();
         self.previous_transform_ = None;
     }
 }
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:610-618.
-fn HasRealEffects<B: PaintChunksTypes>(current: &B::EffectNode, ancestor: &B::EffectNode) -> bool {
+fn HasRealEffects(current: &EffectNode, ancestor: &EffectNode) -> bool {
     let mut node = current.clone();
     while &node != ancestor {
         if node.HasRealEffects() {
@@ -806,17 +1078,17 @@ fn HasRealEffects<B: PaintChunksTypes>(current: &B::EffectNode, ancestor: &B::Ef
     }
     false
 }
-impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
+impl<R: ConversionResult> ConversionContext<'_, R> {
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:982-1030.
     fn EmitDrawScrollingContentsOp(
         &mut self,
-        chunks: &B::PaintChunkSubset,
+        chunks: &PaintChunkSubset,
         index: &mut usize,
         end: usize,
-        scroll_translation: &B::TransformNode,
+        scroll_translation: &TransformNode,
     ) {
         assert!(R::DISPLAY_LIST, "source unspecialized NOTREACHED");
-        assert!(self.services.RasterInducingScrollEnabled());
+        assert!(self.services.features.raster_inducing_scroll);
         assert!(scroll_translation.ScrollNode().is_some());
         debug_assert!(self.previous_transform_.is_none());
         let container_transform = scroll_translation
@@ -825,13 +1097,13 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
         let action = self.SwitchToTransform(&container_transform);
         assert!(!action.is_some());
         let mut scrolling_list = self.services.CreateDisplayItemList();
-        let state = self.services.MakeState(
+        let state = PropertyTreeState::new(
             scroll_translation.clone(),
             self.current_clip_.clone(),
             self.current_effect_.clone(),
         );
         {
-            let mut result = DisplayItemListResult::<B>(&mut scrolling_list);
+            let mut result = DisplayItemListResult(&mut scrolling_list);
             ConversionContext::new(
                 &state,
                 Vector2dF::default(),
@@ -845,18 +1117,18 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
         scrolling_list.Finalize();
         let overflow = scroll_translation.ScrollNode().unwrap().OverflowClipNode();
         let (clip, rect) = if let Some(clip) = overflow {
-            let rect = self.services.RoundedRectRect(&clip.PaintClipRect());
+            let rect = clip.PaintClipRect().rect;
             (clip, rect)
         } else {
             (
-                self.chunk_to_layer_mapper_.ChunkState().ClipNode(),
-                self.services.InfiniteIntRect().into(),
+                self.chunk_to_layer_mapper_.ChunkState().clip(),
+                InfiniteIntRect().into(),
             )
         };
-        let state = self.services.MakeState(
+        let state = PropertyTreeState::new(
             container_transform.clone(),
             clip,
-            self.chunk_to_layer_mapper_.LayerState().EffectNode(),
+            self.chunk_to_layer_mapper_.LayerState().effect(),
         );
         let visual_rect = self
             .chunk_to_layer_mapper_
@@ -874,21 +1146,21 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:282-289,1032-1082.
     fn ComputeScrollTranslationAction(
         &self,
-        target: &B::TransformNode,
-    ) -> ScrollTranslationAction<B::TransformNode> {
+        target: &TransformNode,
+    ) -> ScrollTranslationAction<TransformNode> {
         // Native primary template returns {}, DisplayItemList specialization
         // runs the exact decision tree below. No runtime adapter policy.
         if !R::DISPLAY_LIST {
             return ScrollTranslationAction::None;
         }
-        if !self.services.RasterInducingScrollEnabled() {
+        if !self.services.features.raster_inducing_scroll {
             return ScrollTranslationAction::None;
         }
         let target_scroll = target.NearestScrollTranslationNode();
         if target_scroll == self.current_scroll_translation_ {
             return ScrollTranslationAction::None;
         }
-        if IsInCanvasChild::<B>(&self.chunk_to_layer_mapper_.ChunkState().EffectNode())
+        if IsInCanvasChild(&self.chunk_to_layer_mapper_.ChunkState().effect())
             && target_scroll
                 .ScrollNode()
                 .is_some_and(|scroll| scroll.CompositedScrollingNotPreferred())
@@ -898,7 +1170,7 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
         let chunk_scroll = self
             .chunk_to_layer_mapper_
             .ChunkState()
-            .TransformNode()
+            .transform()
             .NearestScrollTranslationNode();
         if !target_scroll.IsAncestorOf(&chunk_scroll) {
             return ScrollTranslationAction::None;
@@ -920,31 +1192,31 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
     // of being lowered twice per converted chunk.
     fn HasDrawing(
         &self,
-        artifact: &Arc<B::PaintArtifact>,
-        chunk: &B::PaintChunk,
-        state: &B::PropertyTreeState,
-        single_record: &mut Option<B::PaintRecord>,
+        artifact: &Arc<PaintArtifact>,
+        chunk: &PaintChunk,
+        state: &PropertyTreeState,
+        single_record: &mut Option<PaintRecord>,
     ) -> bool {
         let access = ::paint::artifact::artifact_access();
-        if state.EffectNode() != self.current_effect_ {
+        if state.effect() != self.current_effect_ {
             return true;
         }
-        let mut items = artifact.DisplayItemsForChunk(&access, chunk);
+        let items = DisplayItemsForChunk(artifact, &access, chunk);
         if items.len() == 0 {
             return false;
         }
         if items.len() > 1 {
             return true;
         }
-        let item = items.next().unwrap();
-        if item.IsDrawing() {
-            let record = item.GetPaintRecord(artifact, self.services);
-            let empty = self.services.RecordIsEmpty(&record);
-            if empty && state.EffectNode().IsRoot() {
+        let item = &items[0];
+        if IsDrawing(item) {
+            let record = GetPaintRecord(artifact, item, self.services);
+            let empty = record.is_empty();
+            if empty && state.effect().IsRoot() {
                 return false;
             }
             // ConvertRange paints a scrollbar item through PaintScrollbar.
-            if !item.IsScrollbar() {
+            if !IsScrollbar(item) {
                 *single_record = Some(record);
             }
         }
@@ -953,7 +1225,7 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1112-1208.
     fn ConvertRange(
         &mut self,
-        chunks: &B::PaintChunkSubset,
+        chunks: &PaintChunkSubset,
         index: &mut usize,
         end: usize,
         cull: Option<&Rect>,
@@ -964,11 +1236,11 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
         // canceling native --chunk_it/for-loop ++chunk_it without unsigned wrap.
         while *index != end {
             let chunk = chunks.chunk(&access, *index);
-            if chunk.effectively_invisible() {
+            if chunk.effectively_invisible {
                 *index += 1;
                 continue;
             }
-            let state = chunk.PropertiesUnalias();
+            let state = properties_unalias(chunk);
             // The single drawing item's record, when HasDrawing produced it.
             let mut single_record = None;
             if !self.HasDrawing(chunks.artifact(), chunk, &state, &mut single_record) {
@@ -978,25 +1250,25 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
             self.TranslateForLayerOffsetOnce();
             self.chunk_to_layer_mapper_
                 .SwitchToChunkWithState(
-                    &chunk.properties_unalias(),
-                    chunk.raster_effect_outset(),
+                    &properties_unalias(chunk),
+                    raster_effect_outset(chunk),
                     &state,
                 );
             if let Some(cull) = cull {
                 let visual = self
                     .chunk_to_layer_mapper_
-                    .MapVisualRect(chunk.drawable_bounds());
+                    .MapVisualRect(drawable_bounds(chunk));
                 if !cull.Intersects(visual) {
                     *index += 1;
                     continue;
                 }
             }
-            let mut action = self.SwitchToEffect(&state.EffectNode());
+            let mut action = self.SwitchToEffect(&state.effect());
             if !action.is_some() {
-                action = self.SwitchToClip(&state.ClipNode());
+                action = self.SwitchToClip(&state.clip());
             }
             if !action.is_some() {
-                action = self.SwitchToTransform(&state.TransformNode());
+                action = self.SwitchToTransform(&state.transform());
             }
             match action {
                 ScrollTranslationAction::Start(scroll) => {
@@ -1006,128 +1278,155 @@ impl<B: PaintChunksTypes, R: ConversionResult<B>> ConversionContext<'_, B, R> {
                 ScrollTranslationAction::End if self.outer_state_stack_.is_some() => return,
                 _ => {}
             }
-            for item in chunks.artifact().DisplayItemsForChunk(&access, chunk) {
-                let record = if item.IsScrollbar() {
-                    item.PaintScrollbar(chunks.artifact(),self.services)
-                } else if item.IsDrawing() {
+            for item in DisplayItemsForChunk(chunks.artifact(), &access, chunk) {
+                // ScrollbarDisplayItem::Paint and DrawingDisplayItem::GetPaintRecord
+                // both read the item's retained record range.
+                let record = if IsScrollbar(item) {
+                    GetPaintRecord(chunks.artifact(), item, self.services)
+                } else if IsDrawing(item) {
                     match single_record.take() {
                         Some(record) => record,
-                        None => item.GetPaintRecord(chunks.artifact(), self.services),
+                        None => GetPaintRecord(chunks.artifact(), item, self.services),
                     }
                 } else {
                     continue;
                 };
-                let can_ignore_record = state.EffectNode().IsRoot();
-                if self.services.RecordIsEmpty(&record) && can_ignore_record {
+                let can_ignore_record = state.effect().IsRoot();
+                if record.is_empty() && can_ignore_record {
                     continue;
                 }
-                let rect = self.chunk_to_layer_mapper_.MapVisualRect(item.VisualRect());
+                let rect = self.chunk_to_layer_mapper_.MapVisualRect(visual_rect(item));
                 if cull.is_some_and(|c| can_ignore_record && !c.Intersects(rect)) {
                     continue;
                 }
                 self.result_.StartPaint();
-                if !self.services.RecordIsEmpty(&record) {
-                    self.result_.push(ConversionOp::DrawRecord(record));
+                if !record.is_empty() {
+                    self.result_.push(PaintOp::DrawRecord(record));
                 }
                 self.result_.EndPaintOfUnpaired(rect);
             }
-            self.UpdateEffectBounds(chunk.drawable_bounds().into(), &state.TransformNode());
+            self.UpdateEffectBounds(drawable_bounds(chunk).into(), &state.transform());
             *index += 1;
         }
     }
 }
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1210-1238.
-pub fn ConvertInto<B: PaintChunksTypes>(
-    chunks: &B::PaintChunkSubset,
-    state: &B::PropertyTreeState,
+pub fn ConvertInto(
+    chunks: &PaintChunkSubset,
+    state: &PropertyTreeState,
     offset: Vector2dF,
-    checking: Option<RasterUnderInvalidationCheckingParams<'_, B>>,
-    list: &mut B::ContentDisplayItemList,
-    services: &dyn PaintChunksServices<B>,
+    checking: Option<RasterUnderInvalidationCheckingParams<'_>>,
+    list: &mut DisplayItemList,
+    services: &PaintServices,
 ) {
     {
-        let mut result = DisplayItemListResult::<B>(list);
+        let mut result = DisplayItemListResult(list);
         ConversionContext::new(state, offset, &mut result, None, services).Convert(chunks, None);
     }
     if let Some(params) = checking {
-        let mut recorder = services.NewPaintRecorder();
-        recorder.beginRecording();
+        // PaintRecorder::beginRecording / DrawPicture /
+        // finishRecordingAsPicture over a fresh op buffer.
+        let mut recorder = services.CreatePaintOpBuffer();
         let mut buffer = services.CreatePaintOpBuffer();
         {
-            let mut result = PaintOpBufferExt::<B>(&mut buffer);
+            let mut result = PaintOpBufferExt(&mut buffer);
             ConversionContext::new(state, offset, &mut result, None, services)
                 .Convert(chunks, None);
         }
-        recorder.DrawPicture(buffer.ReleaseAsRecord());
+        recorder.push(PaintOp::DrawRecord(buffer.ReleaseAsRecord()));
         params.tracking.CheckUnderInvalidations(
             &params.debug_name,
-            recorder.finishRecordingAsPicture(),
+            recorder.ReleaseAsRecord(),
             params.interest_rect,
         );
         let record = params.tracking.UnderInvalidationRecord();
-        if !services.RecordIsEmpty(&record) {
+        if !record.is_empty() {
             list.StartPaint();
-            list.Push(ConversionOp::DrawRecord(record));
+            list.push(PaintOp::DrawRecord(record));
             list.EndPaintOfUnpaired(params.interest_rect);
         }
     }
 }
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1240-1247.
-pub fn Convert<B: PaintChunksTypes>(
-    chunks: &B::PaintChunkSubset,
-    state: &B::PropertyTreeState,
+pub fn Convert(
+    chunks: &PaintChunkSubset,
+    state: &PropertyTreeState,
     cull: Option<&Rect>,
-    services: &dyn PaintChunksServices<B>,
-) -> B::PaintRecord {
+    services: &PaintServices,
+) -> PaintRecord {
     let mut buffer = services.CreatePaintOpBuffer();
     {
-        let mut result = PaintOpBufferExt::<B>(&mut buffer);
+        let mut result = PaintOpBufferExt(&mut buffer);
         ConversionContext::new(state, Vector2dF::default(), &mut result, None, services)
             .Convert(chunks, cull);
     }
     buffer.ReleaseAsRecord()
 }
+// PaintedSelectionBound (painted_selection_bound.h) in the layer's
+// SelectionBoundType.
+#[derive(Clone, Copy)]
+struct PaintedSelectionBound {
+    r#type: SelectionBoundType,
+    edge_start: Point,
+    edge_end: Point,
+}
+impl From<::paint::artifact::PaintSelectionBound> for PaintedSelectionBound {
+    fn from(s: ::paint::artifact::PaintSelectionBound) -> Self {
+        use ::paint::artifact::PaintSelectionBoundType::*;
+        Self {
+            r#type: match s.bound_type {
+                Left => SelectionBoundType::LEFT,
+                Right => SelectionBoundType::RIGHT,
+                Center => SelectionBoundType::CENTER,
+                Empty => SelectionBoundType::EMPTY,
+                Hidden => SelectionBoundType::HIDDEN,
+            },
+            edge_start: Point::new(s.edge_start[0], s.edge_start[1]),
+            edge_end: Point::new(s.edge_end[0], s.edge_end[1]),
+        }
+    }
+}
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1249-1265.
-struct NonCompositedScroll<B: PaintChunksTypes> {
-    scroll_translation: B::TransformNode,
+struct NonCompositedScroll {
+    scroll_translation: TransformNode,
     layer_hit_test_rect: Rect,
     hit_test_opaqueness: HitTestOpaqueness,
 }
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1267-1334.
-struct LayerPropertiesUpdater<'a, 'c, B: PaintChunksTypes> {
-    chunk_to_layer_mapper_: ChunkToLayerMapper<'a, B::ChunkMapper>,
-    layer_: &'a LayerRef<B>,
-    chunks_: &'a B::PaintChunkSubset,
+struct LayerPropertiesUpdater<'a, 'c> {
+    chunk_to_layer_mapper_: ChunkToLayerMapper<'a, Mapper>,
+    layer_: &'a LayerRef<MainFamily>,
+    chunks_: &'a PaintChunkSubset,
     layer_selection_: &'a mut LayerSelection,
     selection_only_: bool,
-    layer_scroll_translation_: B::TransformNode,
-    touch_action_region_: TouchActionRegion<B::RegionBackend>,
+    layer_scroll_translation_: TransformNode,
+    touch_action_region_: TouchActionRegion<SkRegion>,
     last_disable_cursor_control_: TouchAction,
-    last_disable_cursor_control_scroll_: Option<B::ScrollNode>,
-    wheel_event_region_: Region<B::RegionBackend>,
+    last_disable_cursor_control_scroll_: Option<ScrollNode>,
+    wheel_event_region_: Region<SkRegion>,
     #[cfg(target_os = "android")]
     xr_hit_test_order_: Vec<ElementId>,
-    main_thread_scroll_hit_test_region_: Region<B::RegionBackend>,
-    capture_bounds_: B::RegionCaptureBounds,
-    tracked_element_rects_: B::TrackedElementRects,
-    top_non_composited_scrolls_: Vec<NonCompositedScroll<B>>,
-    c: &'a mut LayerContext<'c, B>,
-    services: &'a dyn PaintChunksServices<B>,
+    main_thread_scroll_hit_test_region_: Region<SkRegion>,
+    capture_bounds_: metadata::RegionCaptureBounds,
+    tracked_element_rects_: metadata::TrackedElementRects,
+    top_non_composited_scrolls_: Vec<NonCompositedScroll>,
+    c: &'a mut LayerContext<'c, MainFamily>,
+    services: &'a PaintServices,
 }
-impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
+impl<'a, 'c> LayerPropertiesUpdater<'a, 'c> {
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1271-1282.
     fn new(
-        layer: &'a LayerRef<B>,
-        state: &B::PropertyTreeState,
-        chunks: &'a B::PaintChunkSubset,
+        layer: &'a LayerRef<MainFamily>,
+        state: &PropertyTreeState,
+        chunks: &'a PaintChunkSubset,
         selection: &'a mut LayerSelection,
         selection_only: bool,
-        c: &'a mut LayerContext<'c, B>,
-        services: &'a dyn PaintChunksServices<B>,
+        c: &'a mut LayerContext<'c, MainFamily>,
+        services: &'a PaintServices,
     ) -> Self {
         Self {
             chunk_to_layer_mapper_: ChunkToLayerMapper::new(
-                services.ChunkMapper(),
+                services.GeometryMapper().as_ref(),
                 state,
                 layer.offset_to_transform_parent(c),
             ),
@@ -1135,7 +1434,7 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
             chunks_: chunks,
             layer_selection_: selection,
             selection_only_: selection_only,
-            layer_scroll_translation_: state.TransformNode().NearestScrollTranslationNode(),
+            layer_scroll_translation_: state.transform().NearestScrollTranslationNode(),
             touch_action_region_: TouchActionRegion::new(),
             last_disable_cursor_control_: TouchAction::kNone,
             last_disable_cursor_control_scroll_: None,
@@ -1155,7 +1454,7 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
         let mut scroll = self
             .chunk_to_layer_mapper_
             .ChunkState()
-            .TransformNode()
+            .transform()
             .NearestScrollTranslationNode()
             .ScrollNode();
         if scroll == self.last_disable_cursor_control_scroll_ {
@@ -1178,8 +1477,8 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
         self.last_disable_cursor_control_
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1366-1384.
-    fn UpdateTouchActionRegion(&mut self, data: &B::HitTestData) {
-        let mut rects = data.touch_action_rects().peekable();
+    fn UpdateTouchActionRegion(&mut self, data: &PaintHitTestData) {
+        let mut rects = touch_action_rects(data).peekable();
         if rects.peek().is_none() {
             return;
         }
@@ -1195,26 +1494,26 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
         }
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1386-1392.
-    fn UpdateWheelEventRegion(&mut self, data: &B::HitTestData) {
-        for rect in data.wheel_event_rects() {
+    fn UpdateWheelEventRegion(&mut self, data: &PaintHitTestData) {
+        for rect in wheel_event_rects(data) {
             self.wheel_event_region_
                 .Union(&self.chunk_to_layer_mapper_.MapVisualRect(rect));
         }
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1394-1399.
     #[cfg(target_os = "android")]
-    fn UpdateXrTargetRegion(&mut self, data: &B::HitTestData) {
-        self.xr_hit_test_order_.extend(data.xr_regions());
+    fn UpdateXrTargetRegion(&mut self, data: &PaintHitTestData) {
+        self.xr_hit_test_order_.extend(xr_regions(data));
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1401-1468.
-    fn UpdateScrollHitTestData(&mut self, chunk: &B::PaintChunk) {
-        let data = chunk.hit_test_data().unwrap();
-        if data.scroll_hit_test_rect().IsEmpty() {
+    fn UpdateScrollHitTestData(&mut self, chunk: &PaintChunk) {
+        let data = hit_test_data(chunk).unwrap();
+        if scroll_hit_test_rect(data).IsEmpty() {
             return;
         }
-        if let Some(translation) = data.scroll_translation() {
+        if let Some(translation) = scroll_translation(data) {
             let node = translation.ScrollNode();
-            if self.services.RemoveScrollNodeWorkaroundEnabled() {
+            if self.services.features.remove_scroll_node_workaround {
                 assert!(node.is_some());
             } else {
                 debug_assert!(node.is_some());
@@ -1224,13 +1523,13 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
             }
             let node = node.unwrap();
             let element = node.GetCompositorElementId();
-            if !self.services.ScrollingContentsCullRectOnScrollNodeEnabled() {
+            if !self.services.features.scrolling_contents_cull_rect {
                 let tree = self
                     .c
                     .HostMut(self.layer_.host_id().expect("source layer host"))
                     .property_trees_mut()
                     .scroll_tree_mutable();
-                if data.scrolling_contents_cull_rect() == self.services.InfiniteIntRect()
+                if scrolling_contents_cull_rect(data) == InfiniteIntRect()
                     || data
                         .scrolling_contents_cull_rect()
                         .Contains(node.ContentsRect())
@@ -1239,7 +1538,7 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
                 } else {
                     tree.SetScrollingContentsCullRect(
                         element,
-                        &data.scrolling_contents_cull_rect(),
+                        &scrolling_contents_cull_rect(data),
                     );
                 }
             }
@@ -1247,33 +1546,32 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
                 return;
             }
         }
-        if self.services.RasterInducingScrollEnabled() && data.scroll_translation().is_some() {
-            if !IsInCanvasChild::<B>(&chunk.PropertiesUnalias().EffectNode())
-                || !data
-                    .scroll_translation()
+        if self.services.features.raster_inducing_scroll && scroll_translation(data).is_some() {
+            if !IsInCanvasChild(&properties_unalias(chunk).effect())
+                || !scroll_translation(data)
                     .unwrap()
                     .ScrollNode()
                     .expect("source scroll node")
                     .CompositedScrollingNotPreferred()
             {
-                assert!(chunk.IsScrollHitTest());
+                assert!(IsScrollHitTest(chunk));
                 self.AddNonCompositedScroll(chunk);
                 return;
             }
         }
         let rect = self
             .chunk_to_layer_mapper_
-            .MapVisualRect(data.scroll_hit_test_rect());
+            .MapVisualRect(scroll_hit_test_rect(data));
         if rect.IsEmpty() {
             return;
         }
         self.main_thread_scroll_hit_test_region_.Union(&rect);
-        if chunk.IsScrollbarHitTest() || chunk.IsResizerScrollHitTest() {
+        if IsScrollbarHitTest(chunk) || IsResizerScrollHitTest(chunk) {
             self.touch_action_region_.Union(TouchAction::kNone, &rect);
         }
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1470-1483.
-    fn TopNonCompositedScroll(&self, translation: &B::TransformNode) -> B::TransformNode {
+    fn TopNonCompositedScroll(&self, translation: &TransformNode) -> TransformNode {
         let mut node = Some(translation.clone());
         while let Some(current) = node {
             let parent = current.ParentScrollTranslationNode();
@@ -1285,20 +1583,15 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
         translation.clone()
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1485-1510.
-    fn AddNonCompositedScroll(&mut self, chunk: &B::PaintChunk) {
-        debug_assert!(self.services.RasterInducingScrollEnabled());
-        let translation = chunk
-            .hit_test_data()
-            .unwrap()
-            .scroll_translation()
+    fn AddNonCompositedScroll(&mut self, chunk: &PaintChunk) {
+        debug_assert!(self.services.features.raster_inducing_scroll);
+        let translation = scroll_translation(hit_test_data(chunk).unwrap())
             .expect("source scroll translation");
         let top = self.TopNonCompositedScroll(&translation);
         if top == translation {
-            let mut opaque = chunk.hit_test_opaqueness();
+            let mut opaque = hit_test_opaqueness(chunk);
             if opaque == HitTestOpaqueness::kOpaque
-                && !self
-                    .services
-                    .ClipIsTight(self.chunk_to_layer_mapper_.ClipRect())
+                && !self.chunk_to_layer_mapper_.ClipRect().IsTight()
             {
                 opaque = HitTestOpaqueness::kMixed;
             }
@@ -1306,7 +1599,7 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
                 scroll_translation: translation,
                 layer_hit_test_rect: self
                     .chunk_to_layer_mapper_
-                    .MapVisualRect(chunk.hit_test_data().unwrap().scroll_hit_test_rect()),
+                    .MapVisualRect(scroll_hit_test_rect(hit_test_data(chunk).unwrap())),
                 hit_test_opaqueness: opaque,
             });
         } else {
@@ -1319,28 +1612,26 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
         }
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1511-1604.
-    fn UpdatePreviousNonCompositedScrolls(&mut self, chunk: &B::PaintChunk) {
+    fn UpdatePreviousNonCompositedScrolls(&mut self, chunk: &PaintChunk) {
         if self.top_non_composited_scrolls_.is_empty() {
             return;
         }
-        debug_assert!(self.services.RasterInducingScrollEnabled());
-        if chunk
-            .hit_test_data()
-            .is_some_and(|data| data.scroll_translation().is_some())
+        debug_assert!(self.services.features.raster_inducing_scroll);
+        if hit_test_data(chunk)
+            .is_some_and(|data| scroll_translation(data).is_some())
         {
             return;
         }
-        if chunk.hit_test_opaqueness() == HitTestOpaqueness::kTransparent {
+        if hit_test_opaqueness(chunk) == HitTestOpaqueness::kTransparent {
             return;
         }
-        let translation = chunk
-            .PropertiesUnalias()
-            .TransformNode()
+        let translation = properties_unalias(chunk)
+            .transform()
             .NearestScrollTranslationNode();
         if translation == self.layer_scroll_translation_ {
             let rect = self
                 .chunk_to_layer_mapper_
-                .MapVisualRect(chunk.bounds_rect());
+                .MapVisualRect(bounds_rect(chunk));
             for previous in self.top_non_composited_scrolls_.iter_mut().rev() {
                 if previous.layer_hit_test_rect.Intersects(rect) {
                     previous.hit_test_opaqueness = HitTestOpaqueness::kMixed;
@@ -1383,10 +1674,10 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
         }
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1624-1634.
-    fn UpdateForNonCompositedScrollbar(&mut self, scrollbar: &B::DisplayItem) {
+    fn UpdateForNonCompositedScrollbar(&mut self, scrollbar: &DisplayItem) {
         let rect = self
             .chunk_to_layer_mapper_
-            .MapVisualRect(scrollbar.VisualRect());
+            .MapVisualRect(visual_rect(scrollbar));
         if rect.IsEmpty() {
             return;
         }
@@ -1394,34 +1685,46 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
         self.touch_action_region_.Union(TouchAction::kNone, &rect);
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1636-1643.
-    fn UpdateRegionCaptureData(&mut self, data: &B::RegionCaptureData) {
+    fn UpdateRegionCaptureData(&mut self, data: &RegionCaptureData) {
         for (id, rect) in data.iter() {
-            self.capture_bounds_
-                .Set(id, self.chunk_to_layer_mapper_.MapVisualRect(rect));
+            self.capture_bounds_.0.insert(
+                metadata::RegionCaptureCropId(*id),
+                self.chunk_to_layer_mapper_.MapVisualRect(self::rect(*rect)),
+            );
         }
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1645-1659.
-    fn UpdateTrackedElementRects(&mut self, data: &B::TrackedData) {
-        for (feature, rect) in data.iter() {
-            let bounds = self.chunk_to_layer_mapper_.MapVisualRect(rect.bounds);
-            self.tracked_element_rects_.Push(
-                feature,
-                TrackedRect {
-                    bounds,
+    fn UpdateTrackedElementRects(&mut self, data: &TrackedData) {
+        let token = |t: ::paint::artifact::PaintFrameToken| match t {
+            ::paint::artifact::PaintFrameToken::Local(v) => metadata::FrameToken::Local(v),
+            ::paint::artifact::PaintFrameToken::Remote(v) => metadata::FrameToken::Remote(v),
+        };
+        for rect in data.iter() {
+            let bounds = self.chunk_to_layer_mapper_.MapVisualRect(self::rect(rect.rect));
+            self.tracked_element_rects_
+                .0
+                .entry(metadata::TrackedElementFeature(rect.feature))
+                .or_default()
+                .push(metadata::TrackedElementRect {
                     id: rect.id,
+                    visible_bounds: bounds,
                     should_add_to_compositor_frame_metadata: rect
                         .should_add_to_compositor_frame_metadata,
                     should_exclude_fixed_and_sticky_occlusions: rect
                         .should_exclude_fixed_and_sticky_occlusions,
-                    frame_token: rect.frame_token,
-                    parent_frame_token: rect.parent_frame_token,
-                },
-            );
+                    frame_token: rect.frame_token.map(token),
+                    parent_frame_token: rect.parent_frame_token.map(|t| match token(t) {
+                        metadata::FrameToken::Local(t) => t,
+                        metadata::FrameToken::Remote(_) => {
+                            unreachable!("PaintInput rejects remote parent frame tokens")
+                        }
+                    }),
+                });
         }
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1661-1665.
     fn MapSelectionBoundPoint(&self, point: Point) -> Point {
-        self.services.ToRoundedPoint(
+        ToRoundedPoint(
             self.chunk_to_layer_mapper_
                 .Transform()
                 .MapPoint(PointF::new(point.x() as f32, point.y() as f32)),
@@ -1435,8 +1738,8 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
         let mut layer_bound = LayerSelectionBound::default();
         layer_bound.r#type = bound.r#type;
         let mut sample;
-        if self.services.SelectionEdgeVisibilityUsesFullEdge() {
-            sample = self.services.BoundingRect(bound.edge_start, bound.edge_end);
+        if self.services.features.selection_edge_visibility_uses_full_edge {
+            sample = BoundingRect(bound.edge_start, bound.edge_end);
         } else {
             sample = Rect::new(bound.edge_end.x(), bound.edge_end.y(), 0, 0);
             let offset = |start: i32, end: i32| {
@@ -1448,25 +1751,25 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
                     0
                 }
             };
-            self.services.OffsetRect(
+            OffsetRect(
                 &mut sample,
                 offset(bound.edge_start.x(), bound.edge_end.x()),
                 offset(bound.edge_start.y(), bound.edge_end.y()),
             );
         }
-        self.services.OutsetRect(&mut sample, 1);
+        OutsetRect(&mut sample, 1);
         layer_bound.hidden = self.chunk_to_layer_mapper_.MapVisualRect(sample).IsEmpty();
         layer_bound.edge_start = self.MapSelectionBoundPoint(bound.edge_start);
         layer_bound.edge_end = self.MapSelectionBoundPoint(bound.edge_end);
         layer_bound
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1703-1716.
-    fn UpdateLayerSelection(&mut self, data: &B::SelectionData) {
-        if let Some(start) = data.start() {
+    fn UpdateLayerSelection(&mut self, data: &PaintLayerSelectionData) {
+        if let Some(start) = data.start.map(PaintedSelectionBound::from) {
             self.layer_selection_.start = self.PaintedSelectionBoundToLayerSelectionBound(start);
             self.layer_selection_.start.layer_id = self.layer_.id();
         }
-        if let Some(end) = data.end() {
+        if let Some(end) = data.end.map(PaintedSelectionBound::from) {
             self.layer_selection_.end = self.PaintedSelectionBoundToLayerSelectionBound(end);
             self.layer_selection_.end.layer_id = self.layer_.id();
         }
@@ -1480,7 +1783,7 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
         let chunks = self.chunks_;
         for index in 0..chunks.len() {
             let chunk = chunks.chunk(&access, index);
-            let scrollbar = NonCompositedScrollbarDisplayItem::<B>(
+            let scrollbar = NonCompositedScrollbarDisplayItem(
                 &access,
                 chunks.artifact(),
                 chunk,
@@ -1488,18 +1791,18 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
                 self.c,
             );
             if (!self.selection_only_
-                && (chunk.hit_test_data().is_some()
+                && (hit_test_data(chunk).is_some()
                     || scrollbar.is_some()
-                    || chunk.region_capture_data().is_some()
-                    || chunk.tracked_element_rects().is_some()
+                    || region_capture_data(chunk).is_some()
+                    || tracked_element_rects(chunk).is_some()
                     || !self.top_non_composited_scrolls_.is_empty()))
-                || chunk.layer_selection_data().is_some()
+                || layer_selection_data(chunk).is_some()
             {
                 self.chunk_to_layer_mapper_
-                    .SwitchToChunk(chunk.properties_unalias(), chunk.raster_effect_outset());
+                    .SwitchToChunk(properties_unalias(chunk), raster_effect_outset(chunk));
             }
             if !self.selection_only_ {
-                if let Some(data) = chunk.hit_test_data() {
+                if let Some(data) = hit_test_data(chunk) {
                     self.UpdateTouchActionRegion(data);
                     self.UpdateWheelEventRegion(data);
                     #[cfg(target_os = "android")]
@@ -1510,15 +1813,15 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
                 if let Some(scrollbar) = scrollbar {
                     self.UpdateForNonCompositedScrollbar(scrollbar);
                 }
-                if let Some(data) = chunk.region_capture_data() {
+                if let Some(data) = region_capture_data(chunk) {
                     self.UpdateRegionCaptureData(data);
                 }
-                if let Some(data) = chunk.tracked_element_rects() {
+                if let Some(data) = tracked_element_rects(chunk) {
                     self.UpdateTrackedElementRects(data);
                 }
             }
-            if let Some(data) = chunk.layer_selection_data() {
-                any_selection_was_painted |= data.any_selection_was_painted();
+            if let Some(data) = layer_selection_data(chunk) {
+                any_selection_was_painted |= data.any_selection_was_painted;
                 self.UpdateLayerSelection(data);
             }
         }
@@ -1570,34 +1873,34 @@ impl<'a, 'c, B: PaintChunksTypes> LayerPropertiesUpdater<'a, 'c, B> {
     }
 }
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1606-1622.
-fn NonCompositedScrollbarDisplayItem<'a, B: PaintChunksTypes>(
+fn NonCompositedScrollbarDisplayItem<'a>(
     access: &'a ::paint::artifact::ArtifactAccess,
-    artifact: &'a B::PaintArtifact,
-    chunk: &'a B::PaintChunk,
-    layer: &LayerRef<B>,
-    c: &LayerContext<'_, B>,
-) -> Option<&'a B::DisplayItem> {
-    if chunk.display_item_count() != 1 {
+    artifact: &'a PaintArtifact,
+    chunk: &'a PaintChunk,
+    layer: &LayerRef<MainFamily>,
+    c: &LayerContext<'_, MainFamily>,
+) -> Option<&'a DisplayItem> {
+    if display_item_count(chunk) != 1 {
         return None;
     }
-    let item = artifact.DisplayItemsForChunk(access, chunk).next().unwrap();
-    if !item.IsScrollbar() {
+    let item = &DisplayItemsForChunk(artifact, access, chunk)[0];
+    if !IsScrollbar(item) {
         return None;
     }
-    if item.ScrollbarElementId() == layer.element_id(c) {
+    if ScrollbarElementId(item) == layer.element_id(c) {
         return None;
     }
     Some(item)
 }
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1802-1819.
-pub fn UpdateLayerProperties<B: PaintChunksTypes>(
-    layer: &LayerRef<B>,
-    state: &B::PropertyTreeState,
-    chunks: &B::PaintChunkSubset,
+pub fn UpdateLayerProperties(
+    layer: &LayerRef<MainFamily>,
+    state: &PropertyTreeState,
+    chunks: &PaintChunkSubset,
     selection: &mut LayerSelection,
     selection_only: bool,
-    c: &mut LayerContext<'_, B>,
-    services: &dyn PaintChunksServices<B>,
+    c: &mut LayerContext<'_, MainFamily>,
+    services: &PaintServices,
 ) {
     LayerPropertiesUpdater::new(layer, state, chunks, selection, selection_only, c, services)
         .Update();

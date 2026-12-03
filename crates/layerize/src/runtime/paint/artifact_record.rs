@@ -1,17 +1,13 @@
 //! PAC's PaintRecord op walk (paint_artifact_compositor.cc custom-data
-//! replacement) for the concrete family. `F: LayerizeFamily` proves
-//! `PaintArtifactCompositorTypes` through the blanket impl, so
-//! `F::PaintRecord` normalizes to `CpuPaintRecord<F::Skia>` and the trait's
-//! opaque `ops` iterator needs no boxing. The custom-data replacement is
-//! family-independent (`ReplaceCustomDataInRecord`); its unit test is
-//! below.
+//! replacement) over the cc PaintRecord. The custom-data replacement
+//! (`ReplaceCustomDataInRecord`) has its unit test below.
 use super::*;
 use crate::{
     adapter::paint_artifact_compositor::{ArtifactPaintRecord, ArtifactRecordOp},
-    commit::{layerize_family::LayerizeFamily, skia_value_backend::PaintSkiaBackend},
+    commit::{skia_region::SkRegion, MainFamily},
 };
-impl<F: LayerizeFamily> ArtifactPaintRecord<F> for CpuPaintRecord<F::Skia> {
-    fn ops(&self) -> impl Iterator<Item = ArtifactRecordOp<'_, F>> {
+impl ArtifactPaintRecord<MainFamily> for CpuPaintRecord<SkRegion> {
+    fn ops(&self) -> impl Iterator<Item = ArtifactRecordOp<'_, MainFamily>> {
         use crate::adapter::display_item_list::DisplayPaintOpBuffer;
         self.buffer()
             .into_iter()
@@ -39,10 +35,10 @@ impl<F: LayerizeFamily> ArtifactPaintRecord<F> for CpuPaintRecord<F::Skia> {
 /// Source: paint_artifact_compositor.cc custom-data replacement over one
 /// record and, recursively, its nested DrawRecord ops. It depends only on
 /// the Skia backend, not on the family.
-fn ReplaceCustomDataInRecord<R: PaintSkiaBackend>(
-    record: &CpuPaintRecord<R>,
-    replacements: &std::collections::BTreeMap<u32, CpuPaintRecord<R>>,
-) -> CpuPaintRecord<R> {
+fn ReplaceCustomDataInRecord(
+    record: &CpuPaintRecord<SkRegion>,
+    replacements: &std::collections::BTreeMap<u32, CpuPaintRecord<SkRegion>>,
+) -> CpuPaintRecord<SkRegion> {
     use crate::adapter::display_item_list::DisplayPaintOpBuffer;
     if replacements.is_empty() {
         return record.clone();

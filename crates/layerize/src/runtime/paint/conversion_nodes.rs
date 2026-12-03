@@ -1,7 +1,16 @@
-//! Borrowed native node projections for PaintChunksToCcLayer. No converted
-//! property graph is retained here; each handle reads its actual Paint owner.
+//! The paint property node accessors PaintChunksToCcLayer reads
+//! (transform/clip/effect/scroll_paint_property_node.h), on the live node
+//! handles. No converted property graph is retained here; each call reads the
+//! actual Paint owner under the document-sequence proof.
 use super::*;
-use crate::{adapter::{paint_chunks_to_cc_layer::*,pending_layer::PendingClipNode,geometry::{Rect,RectF,RRectF,Vector2dF},input_types::ElementId},commit::skia_value_backend::PaintSkiaBackend};
+use crate::{
+    adapter::{
+        geometry::{RRectF, Rect, RectF, Vector2dF},
+        input_types::ElementId,
+        pending_layer::PendingClipNode,
+    },
+    commit::skia_region::SkRegion,
+};
 use crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache;
 fn rect(p: paint_artifact::PaintRect) -> Rect {
     crate::adapter::geometry::ToEnclosingRect(RectF::new(
@@ -18,102 +27,81 @@ fn element(id: foundation::CompositorElementId) -> ElementId {
         ElementId::new(id.GetInternalValue())
     }
 }
-impl<R, B> ConversionTransformNode<B> for TransformNode<R>
-where
-    R: PaintSkiaBackend,
-    B: PaintChunksTypes<TransformNode = Self, ScrollNode = ScrollNode<R>>,
-{
-    fn ScrollNode(&self) -> Option<ScrollNode<R>> {
+// Source: transform_paint_property_node.h (ScrollNode, Unalias,
+// NearestScrollTranslationNode, ParentScrollTranslationNode, IsIdentity) and
+// paint_property_node.h:159-168 (IsAncestorOf).
+impl TransformNode {
+    pub fn ScrollNode(&self) -> Option<ScrollNode> {
         read(|a| {
-            self.node().state(a)
+            self.node()
+                .state(a)
                 .scroll
                 .as_ref()
-                .map(|s| super::ScrollNode::from_arc(s.clone()))
+                .map(|s| ScrollNode::from_arc(s.clone()))
         })
     }
-    fn NearestScrollTranslationNode(&self) -> Self {
+    pub fn NearestScrollTranslationNode(&self) -> Self {
         WithTransformCache(self, |c| c.nearest_scroll_translation())
     }
-    fn ParentScrollTranslationNode(&self) -> Option<Self> {
-        self.parent_handle().map(|parent| {
-            WithTransformCache(&parent, |c| c.nearest_scroll_translation())
-        })
+    pub fn ParentScrollTranslationNode(&self) -> Option<Self> {
+        self.parent_handle()
+            .map(|parent| WithTransformCache(&parent, |c| c.nearest_scroll_translation()))
     }
-    fn IsAncestorOf(&self, other: &Self) -> bool {
+    pub fn IsAncestorOf(&self, other: &Self) -> bool {
         self.is_ancestor_of(other)
     }
-    fn IsIdentity(&self) -> bool {
+    pub fn IsIdentity(&self) -> bool {
         crate::adapter::paint_geometry::TransformCacheNode::IsIdentity(self)
     }
-    fn ParentIs(&self, other: &Self) -> bool {
+    /// Exact Parent() pointer equality before unaliasing, as used by CombineClip.
+    pub fn ParentIs(&self, other: &Self) -> bool {
         self.parent_handle().is_some_and(|p| p == *other)
     }
 }
-impl<R, B> ConversionClipNode<B> for ClipNode<R>
-where
-    R: PaintSkiaBackend,
-    B: PaintChunksTypes<
-        ClipNode = Self,
-        RoundedRect = RRectF,
-        PaintPath = Arc<paint_artifact::paint_clip_path::PaintClipPath>,
-    >,
-{
-    fn UnaliasedParent(&self) -> Option<Self> {
+// Source: clip_paint_property_node.h (UnaliasedParent, PaintClipRect, ClipPath).
+impl ClipNode {
+    pub fn UnaliasedParent(&self) -> Option<Self> {
         self.parent_handle()
     }
-    fn PaintClipRect(&self) -> RRectF {
+    pub fn PaintClipRect(&self) -> RRectF {
         let r = read(|a| self.node().PaintClipRadii(a));
         RRectF {
-            rect: PendingClipNode::<TransformNode<R>, usize>::PaintClipRectRect(self),
+            rect: PendingClipNode::<TransformNode, usize>::PaintClipRectRect(self),
             corner_radii: [r.top_left, r.top_right, r.bottom_right, r.bottom_left]
                 .map(|p| Vector2dF::new(p.x as f32, p.y as f32)),
         }
     }
-    fn ClipPath(&self) -> Option<Arc<paint_artifact::paint_clip_path::PaintClipPath>> {
+    pub fn ClipPath(&self) -> Option<Arc<paint_artifact::paint_clip_path::PaintClipPath>> {
         read(|a| self.node().ClipPath(a).cloned())
     }
 }
-impl<R, B> ConversionEffectNode<B> for EffectNode<R>
-where
-    R: PaintSkiaBackend,
-    B: PaintChunksTypes<
-        EffectNode = Self,
-        FilterOperations = paint_artifact::cc::paint::filter_operations::FilterOperations,
-        PaintPath = Arc<paint_artifact::paint_clip_path::PaintClipPath>,
-    >,
-{
-    fn UnaliasedParent(&self) -> Option<Self> {
+// Source: effect_paint_property_node.h/.cc.
+impl EffectNode {
+    pub fn UnaliasedParent(&self) -> Option<Self> {
         self.parent_handle()
     }
-    fn HasDirectCompositingReasons(&self) -> bool {
-        read(|a| {
-            self.node().HasDirectCompositingReasons(a)
-        })
+    pub fn HasDirectCompositingReasons(&self) -> bool {
+        read(|a| self.node().HasDirectCompositingReasons(a))
     }
-    fn RequiresCompositingForCanvasChild(&self) -> bool {
-        read(|a| {
-            self.node().RequiresCompositingForCanvasChild(a)
-        })
+    pub fn RequiresCompositingForCanvasChild(&self) -> bool {
+        read(|a| self.node().RequiresCompositingForCanvasChild(a))
     }
-    fn HasRealEffects(&self) -> bool {
-        read(|a| {
-            self.node().HasRealEffects(a)
-        })
+    pub fn HasRealEffects(&self) -> bool {
+        read(|a| self.node().HasRealEffects(a))
     }
-    fn Filter(&self) -> Option<B::FilterOperations> {
-        read(|a| {
-            self.node().Filter(a).cloned()
-        })
+    pub fn Filter(&self) -> Option<paint_artifact::cc::paint::filter_operations::FilterOperations> {
+        read(|a| self.node().Filter(a).cloned())
     }
-    fn BackdropFilter(&self) -> Option<B::FilterOperations> {
-        read(|a| {
-            self.node().BackdropFilter(a).cloned()
-        })
+    pub fn BackdropFilter(
+        &self,
+    ) -> Option<paint_artifact::cc::paint::filter_operations::FilterOperations> {
+        read(|a| self.node().BackdropFilter(a).cloned())
     }
-    fn BackdropFilterBounds(&self) -> Arc<paint_artifact::paint_clip_path::PaintClipPath> {
+    pub fn BackdropFilterBounds(&self) -> Arc<paint_artifact::paint_clip_path::PaintClipPath> {
         read(|a| {
             Arc::new(paint_artifact::paint_clip_path::PaintClipPath::from_path(
-                self.node().state(a)
+                self.node()
+                    .state(a)
                     .backdrop_filter_bounds
                     .as_ref()
                     .expect("validated backdrop bounds")
@@ -121,15 +109,14 @@ where
             ))
         })
     }
-    fn HasReferenceFilter(&self) -> bool {
-        read(|a| {
-            self.node().HasReferenceFilter(a)
-        })
+    pub fn HasReferenceFilter(&self) -> bool {
+        read(|a| self.node().HasReferenceFilter(a))
     }
-    fn FilterOutputBounds(&self) -> Rect {
+    pub fn FilterOutputBounds(&self) -> Rect {
         read(|a| {
             rect(
-                self.node().state(a)
+                self.node()
+                    .state(a)
                     .compositor
                     .filter_output_bounds
                     .expect("PaintInput validates reference-filter output bounds"),
@@ -138,14 +125,19 @@ where
     }
     // Source: effect_paint_property_node.cc:229-237. Preserve reference-filter
     // output bounds rather than assuming a local maximum outset.
-    fn MapRect(&self, input: Rect) -> Rect {
+    pub fn MapRect(&self, input: Rect) -> Rect {
         read(|a| {
             if !self.node().state(a).compositor.has_filter_info {
                 return input;
             }
-            let ops = self.node().state(a).filters.canonical().expect("validated filter");
+            let ops = self
+                .node()
+                .state(a)
+                .filters
+                .canonical()
+                .expect("validated filter");
             if ops.HasReferenceFilter() {
-                return <Self as ConversionEffectNode<B>>::FilterOutputBounds(self);
+                return self.FilterOutputBounds();
             }
             let r = ops.MapRect(
                 foundation::gfx::Rect::new(
@@ -158,34 +150,35 @@ where
         })
     }
 }
-impl<R, B> ConversionScrollNode<B> for ScrollNode<R>
-where
-    R: PaintSkiaBackend,
-    B: PaintChunksTypes<ScrollNode = Self, ClipNode = ClipNode<R>>,
-{
-    fn Parent(&self) -> Option<Self> {
+// Source: scroll_paint_property_node.h.
+impl ScrollNode {
+    pub fn Parent(&self) -> Option<Self> {
         self.parent_handle()
     }
-    fn ContentsRect(&self) -> Rect {
+    pub fn ContentsRect(&self) -> Rect {
         rect(read(|a| self.node().ContentsRect(a)))
     }
-    fn ContainerRect(&self) -> Rect {
+    pub fn ContainerRect(&self) -> Rect {
         rect(read(|a| self.node().ContainerRect(a)))
     }
-    fn UserScrollableHorizontal(&self) -> bool {
+    pub fn UserScrollableHorizontal(&self) -> bool {
         read(|a| self.node().UserScrollableHorizontal(a))
     }
-    fn PropagatesXScroll(&self) -> bool {
+    pub fn PropagatesXScroll(&self) -> bool {
         read(|a| self.node().OverscrollBehavior(a))[0].AllowsScrollChaining()
     }
-    fn CompositedScrollingNotPreferred(&self) -> bool {
+    pub fn CompositedScrollingNotPreferred(&self) -> bool {
         read(|a| self.node().GetCompositedScrollingPreference(a))
             == paint_property_tree::PaintCompositedScrollingPreference::NotPreferred
     }
-    fn GetCompositorElementId(&self) -> ElementId {
+    pub fn GetCompositorElementId(&self) -> ElementId {
         element(read(|a| self.node().GetCompositorElementId(a)))
     }
-    fn OverflowClipNode(&self) -> Option<ClipNode<R>> {
-        read(|a| self.node().OverflowClipNode(a).map(|p| super::ClipNode::from_arc(p.clone())))
+    pub fn OverflowClipNode(&self) -> Option<ClipNode> {
+        read(|a| {
+            self.node()
+                .OverflowClipNode(a)
+                .map(|p| ClipNode::from_arc(p.clone()))
+        })
     }
 }

@@ -11,23 +11,47 @@ use crate::{
     adapter::{
         geometry::{Rect, Size},
         layer_tree_impl::Color4f,
-        recording_source::{
-            LayerRect, PartialRasterFullReplay, RecordingDisplayItemList,
-            RecordingSourceServices, RecordingSourceTypes, ScaleToRoundedLayerRect,
-        },
+        main_layer::LayerContext,
     },
     cc::base::{invalidation_region::InvalidationRegion, region::Region},
+    commit::{
+        paint::{display_item_list_types::DirectlyCompositedImageInfo, ContentDisplayItemList},
+        skia_region::SkRegion,
+        MainFamily,
+    },
+    runtime::paint_services::CpuMainPaintServices,
 };
-use std::sync::Arc;
+// cc::RasterSource and its partial-raster replay value (cc_raster).
+pub use cc_raster::raster_source::{PartialRasterFullReplay, RasterSourceStorage};
+use std::sync::{Arc, RwLock};
+
+/// The recorded cc::DisplayItemList (cc/paint/display_item_list.h).
+pub type DisplayItemList = ContentDisplayItemList<SkRegion>;
 
 // Source: cc/layers/recording_source.cc:18-24.
 const kMaxOpsToAnalyzeForLayer: usize = 10;
 
+// Source: cc/layers/recording_source.cc:63,85 (gfx::Rect(size_)).
+pub fn LayerRect(size: Size) -> Rect {
+    Rect::new(0, 0, size.width(), size.height())
+}
+
+// Source: cc/layers/recording_source.cc:161-163
+// (gfx::ScaleToRoundedRect(gfx::Rect(size_), recording_scale_factor_)).
+pub fn ScaleToRoundedLayerRect(size: Size, scale: f32) -> Rect {
+    Rect::new(
+        0,
+        0,
+        (size.width() as f32 * scale).round() as i32,
+        (size.height() as f32 * scale).round() as i32,
+    )
+}
+
 // Source: cc/layers/recording_source.h:25-31,60-85.
 // RecordingSource owns the display-list Arc and invalidation accumulator. Its
-// RasterSource is intentionally an external typed product because playback,
-// pixels and GPU/CPU resource implementations are outside compositor core.
-pub struct RecordingSource<B: RecordingSourceTypes> {
+// RasterSource is the cc_raster value read by the impl tilings; playback and
+// pixels stay with the raster service.
+pub struct RecordingSource {
     recorded_bounds_: Rect,
     size_: Size,
     slow_down_raster_scale_factor_for_debug_: i32,
@@ -37,33 +61,16 @@ pub struct RecordingSource<B: RecordingSourceTypes> {
     force_update_: bool,
     solid_color_: Color4f,
     background_color_: Color4f,
-    display_list_: Option<Arc<B::DisplayItemList>>,
+    display_list_: Option<Arc<DisplayItemList>>,
     recording_scale_factor_: f32,
-    directly_composited_image_info_: Option<B::DirectlyCompositedImageInfo>,
-    invalidation_: InvalidationRegion<B::RegionBackend>,
+    directly_composited_image_info_: Option<DirectlyCompositedImageInfo>,
+    invalidation_: InvalidationRegion<SkRegion>,
     full_replays_for_partial_raster_: Vec<PartialRasterFullReplay>,
-}
-
-/// Source: cc/raster/raster_source.cc:26-40. The RasterSource constructor is a
-/// source friend of RecordingSource. Rust lends exactly those resident fields
-/// to the external immutable metadata constructor, without a state snapshot.
-pub struct RasterSourceFields<'a, B: RecordingSourceTypes> {
-    pub display_list: &'a Option<Arc<B::DisplayItemList>>,
-    pub background_color: &'a Color4f,
-    pub requires_clear: &'a bool,
-    pub is_solid_color: &'a bool,
-    pub solid_color: &'a Color4f,
-    pub recorded_bounds: &'a Rect,
-    pub size: &'a Size,
-    pub slow_down_raster_scale_factor_for_debug: &'a i32,
-    pub recording_scale_factor: &'a f32,
-    pub directly_composited_image_info: &'a Option<B::DirectlyCompositedImageInfo>,
-    pub full_replays_for_partial_raster: &'a [PartialRasterFullReplay],
 }
 
 // Source: cc/layers/recording_source.h:27-31;
 //         cc/layers/recording_source.cc:28-29.
-impl<B: RecordingSourceTypes> Default for RecordingSource<B> {
+impl Default for RecordingSource {
     fn default() -> Self {
         Self {
             recorded_bounds_: Rect::default(),
@@ -84,35 +91,20 @@ impl<B: RecordingSourceTypes> Default for RecordingSource<B> {
     }
 }
 
-impl<B: RecordingSourceTypes> RecordingSource<B> {
-    pub fn RasterSourceFields(&self) -> RasterSourceFields<'_, B> {
-        RasterSourceFields {
-            display_list: &self.display_list_,
-            background_color: &self.background_color_,
-            requires_clear: &self.requires_clear_,
-            is_solid_color: &self.is_solid_color_,
-            solid_color: &self.solid_color_,
-            recorded_bounds: &self.recorded_bounds_,
-            size: &self.size_,
-            slow_down_raster_scale_factor_for_debug: &self.slow_down_raster_scale_factor_for_debug_,
-            recording_scale_factor: &self.recording_scale_factor_,
-            directly_composited_image_info: &self.directly_composited_image_info_,
-            full_replays_for_partial_raster: &self.full_replays_for_partial_raster_,
-        }
-    }
+impl RecordingSource {
     pub fn new() -> Self {
         Self::default()
     }
 
     // Source: cc/layers/recording_source.h:33-36;
     //         cc/layers/recording_source.cc:67-115.
-    pub fn Update<C: crate::adapter::recording_source::RecordingSourceContext<B> + ?Sized>(
+    pub fn Update<'c>(
         &mut self,
         layer_size: Size,
         recording_scale_factor: f32,
-        client: &mut dyn ContentLayerClient<B::DisplayItemList, C>,
-        invalidation: &mut Region<B::RegionBackend>,
-        context: &mut C,
+        client: &mut dyn ContentLayerClient<DisplayItemList, LayerContext<'c, MainFamily>>,
+        invalidation: &mut Region<SkRegion>,
+        context: &mut LayerContext<'c, MainFamily>,
     ) -> bool {
         self.invalidation_.Swap(invalidation);
         self.invalidation_.Clear();
@@ -167,7 +159,7 @@ impl<B: RecordingSourceTypes> RecordingSource<B> {
         }
         self.recorded_bounds_ = new_recorded_bounds;
         self.display_list_ = display_list;
-        self.FinishDisplayItemListUpdate(context.RecordingServices());
+        self.FinishDisplayItemListUpdate(context.DerivedServices());
         true
     }
 
@@ -175,7 +167,7 @@ impl<B: RecordingSourceTypes> RecordingSource<B> {
     pub fn size(&self) -> Size {
         self.size_
     }
-    pub fn display_list(&self) -> Option<&B::DisplayItemList> {
+    pub fn display_list(&self) -> Option<&DisplayItemList> {
         self.display_list_.as_deref()
     }
     pub fn SetEmptyBounds(&mut self) {
@@ -233,11 +225,38 @@ impl<B: RecordingSourceTypes> RecordingSource<B> {
     pub fn set_force_update(&mut self) {
         self.force_update_ = true;
     }
-    pub fn CreateRasterSource(
-        &self,
-        factory: &(impl RecordingSourceServices<B> + ?Sized),
-    ) -> Arc<B::RasterSource> {
-        factory.CreateRasterSource(self)
+    // Source: cc/layers/recording_source.cc:146-148 (CreateRasterSource) with
+    // its friend constructor RasterSource(const RecordingSource*)
+    // (cc/raster/raster_source.cc:26-40): the immutable metadata values the
+    // recording owns; the display-list lease stays shared.
+    pub fn CreateRasterSource(&self) -> Arc<RasterSourceStorage<SkRegion>> {
+        if { static ENV_SWITCH: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *ENV_SWITCH.get_or_init(|| std::env::var_os("RECHROM_TRACE_PARTIAL_RASTER").is_some()) } {
+            eprintln!(
+                "partial-full-replay-source count={} requires_clear={}",
+                self.full_replays_for_partial_raster_.len(),
+                self.requires_clear_
+            );
+        }
+        let source = RasterSourceStorage {
+            display_list: self.display_list_.clone(),
+            background_color: self.background_color_,
+            requires_clear: self.requires_clear_,
+            is_solid_color: self.is_solid_color_,
+            solid_color: self.solid_color_,
+            recorded_bounds: self.recorded_bounds_,
+            size: self.size_,
+            slow_down_raster_scale_factor_for_debug: self.slow_down_raster_scale_factor_for_debug_,
+            recording_scale_factor: self.recording_scale_factor_,
+            directly_composited_image_info: self.directly_composited_image_info_.clone(),
+            full_replays_for_partial_raster: self.full_replays_for_partial_raster_.clone(),
+            debug_name: RwLock::new(String::new()),
+        };
+        debug_assert!(
+            source.recorded_bounds.IsEmpty()
+                || Rect::new(0, 0, source.size.width(), source.size.height())
+                    .Contains(source.recorded_bounds)
+        );
+        Arc::new(source)
     }
 
     // Source: cc/layers/recording_source.h:52-58.
@@ -247,7 +266,7 @@ impl<B: RecordingSourceTypes> RecordingSource<B> {
     pub fn is_solid_color(&self) -> bool {
         self.is_solid_color_
     }
-    pub fn directly_composited_image_info(&self) -> Option<&B::DirectlyCompositedImageInfo> {
+    pub fn directly_composited_image_info(&self) -> Option<&DirectlyCompositedImageInfo> {
         self.directly_composited_image_info_.as_ref()
     }
 
@@ -257,7 +276,7 @@ impl<B: RecordingSourceTypes> RecordingSource<B> {
         &self,
         old_recorded_bounds: Rect,
         new_recorded_bounds: Rect,
-        invalidation: &mut Region<B::RegionBackend>,
+        invalidation: &mut Region<SkRegion>,
     ) {
         let mut newly_exposed_region = Region::new(new_recorded_bounds);
         newly_exposed_region.Subtract(&old_recorded_bounds);
@@ -266,11 +285,11 @@ impl<B: RecordingSourceTypes> RecordingSource<B> {
         no_longer_exposed_region.Subtract(&new_recorded_bounds);
         invalidation.Union(&no_longer_exposed_region);
     }
-    fn FinishDisplayItemListUpdate(
-        &mut self,
-        services: &(impl RecordingSourceServices<B> + ?Sized),
-    ) {
-        services.TraceScope("cc", "RecordingSource::FinishDisplayItemListUpdate", None);
+    // Source: cc/layers/recording_source.cc:45-58.
+    fn FinishDisplayItemListUpdate(&mut self, services: &CpuMainPaintServices) {
+        services
+            .Platform()
+            .TraceScope("cc", "RecordingSource::FinishDisplayItemListUpdate", None);
         {
             let mut solid_trace = browser_tracing::span(
                 "layerize",
@@ -290,7 +309,7 @@ impl<B: RecordingSourceTypes> RecordingSource<B> {
         // DisplayItemList::EmitTraceSnapshot's TRACE_EVENT_OBJECT_SNAPSHOT
         // evaluates its traced value (every r-tree bound) only while the
         // snapshot categories are enabled.
-        if services.TraceSnapshotsEnabled() {
+        if services.Platform().TraceSnapshotsEnabled() {
             display_list.EmitTraceSnapshot();
         }
         self.directly_composited_image_info_ = display_list.GetDirectlyCompositedImageInfo();
@@ -300,15 +319,15 @@ impl<B: RecordingSourceTypes> RecordingSource<B> {
     }
 
     // Source: cc/layers/recording_source.h:80-84;
-    //         cc/layers/recording_source.cc:146-164.
-    fn DetermineIfSolidColor(&mut self, services: &(impl RecordingSourceServices<B> + ?Sized)) {
+    //         cc/layers/recording_source.cc:150-166.
+    fn DetermineIfSolidColor(&mut self, services: &CpuMainPaintServices) {
         let display_list = self.display_list_.as_ref().expect("display list");
         self.is_solid_color_ = false;
         self.solid_color_ = Color4f::default();
         if display_list.TotalOpCount() > kMaxOpsToAnalyzeForLayer {
             return;
         }
-        services.TraceScope(
+        services.Platform().TraceScope(
             "cc",
             "RecordingSource::DetermineIfSolidColor",
             Some(display_list.TotalOpCount()),
@@ -316,14 +335,10 @@ impl<B: RecordingSourceTypes> RecordingSource<B> {
         self.is_solid_color_ = display_list.GetColorIfSolidInRect(
             ScaleToRoundedLayerRect(self.size_, self.recording_scale_factor_),
             &mut self.solid_color_,
-            kMaxOpsToAnalyzeForLayer,
+            kMaxOpsToAnalyzeForLayer as i32,
         );
     }
 }
-
-// Source: cc/layers/recording_source.cc:117-144.
-// Setter bodies are grouped above with their declarations so their behavior is
-// visible beside each resident field; every source branch is preserved.
 
 // Source: cc/layers/recording_source.cc:166; cc/layers/recording_source.h:87-89.
 // Namespace and include-guard closure map to this module boundary.

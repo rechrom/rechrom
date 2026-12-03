@@ -7,7 +7,7 @@ use crate::{
         layer_tree_impl::Color4f,
         pending_layer::*,
     },
-    commit::skia_value_backend::PaintSkiaBackend,
+    commit::skia_region::SkRegion,
 };
 fn rect(r: paint_artifact::PaintRect) -> RectF {
     RectF::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
@@ -87,66 +87,36 @@ impl<B: crate::adapter::main_layer::MainLayerTypes + 'static> paint::artifact::F
         self
     }
 }
-pub trait CpuLoggingCanvasValue<R: PaintSkiaBackend>: CpuPaintCanvas<R> {
+pub trait CpuLoggingCanvasValue: CpuPaintCanvas<SkRegion> {
     fn IntoLog(self: Box<Self>) -> serde_json::Value;
 }
-pub struct CpuLoggingCanvas<R: PaintSkiaBackend>(pub Box<dyn CpuLoggingCanvasValue<R>>);
-impl<R: PaintSkiaBackend> crate::adapter::display_item_list::DisplayCanvas for CpuLoggingCanvas<R> {
+pub struct CpuLoggingCanvas(pub Box<dyn CpuLoggingCanvasValue>);
+impl crate::adapter::display_item_list::DisplayCanvas for CpuLoggingCanvas {
     fn LocalClipBounds(&self) -> Option<Rect> {
         self.0.LocalClipBounds()
     }
 }
-impl<R: PaintSkiaBackend> CpuPaintCanvas<R> for CpuLoggingCanvas<R> {
+impl CpuPaintCanvas<SkRegion> for CpuLoggingCanvas {
     fn Playback(
         &mut self,
-        b: &CpuPaintOpBuffer<R>,
-        p: &mut RasterPlaybackParams<'_, R>,
+        b: &CpuPaintOpBuffer<SkRegion>,
+        p: &mut RasterPlaybackParams<'_, SkRegion>,
         local: bool,
         offsets: Option<&[usize]>,
     ) {
         self.0.Playback(b, p, local, offsets)
     }
 }
-impl<R, B> crate::adapter::content_layer_client_impl::ContentLoggingCanvas<B>
-    for CpuLoggingCanvas<R>
-where
-    R: PaintSkiaBackend,
-    B: PendingLayerTypes<LoggingCanvas = Self>,
-{
-}
-impl<R, B> crate::adapter::content_layer_client_impl::ContentJson<B> for serde_json::Value
-where
-    R: PaintSkiaBackend,
-    B: PendingLayerTypes<JsonArray = Vec<serde_json::Value>, LoggingCanvas = CpuLoggingCanvas<R>>,
-{
-    fn SetArray(&mut self, key: &str, array: Vec<Self>) {
-        self[key] = Self::Array(array)
-    }
-    fn SetPaintRecordLog(&mut self, key: &str, canvas: CpuLoggingCanvas<R>) {
-        self[key] = canvas.0.IntoLog()
-    }
-}
 #[derive(Clone)]
-pub struct CpuCanvasChildPaintRecord<R: PaintSkiaBackend> {
+pub struct CpuCanvasChildPaintRecord {
     pub state: Arc<paint_property_tree::PaintCanvasChildState>,
-    pub record: CpuPaintRecord<R>,
+    pub record: CpuPaintRecord<SkRegion>,
 }
-impl crate::adapter::content_layer_client_impl::CanvasChildPaintState
-    for Arc<paint_property_tree::PaintCanvasChildState>
-{
-    fn reference_box_offset(&self) -> Vector2dF {
-        Vector2dF::new(
-            self.paint_state.reference_box_offset.x as f32,
-            self.paint_state.reference_box_offset.y as f32,
-        )
-    }
-}
-impl<R, B> PendingPaintChunk<B> for PaintChunk
+impl<B> PendingPaintChunk<B> for PaintChunk
 where
-    R: PaintSkiaBackend,
     B: PendingLayerTypes<
-        PropertyTreeState = PropertyTreeState<R>,
-        TransformNode = TransformNode<R>,
+        PropertyTreeState = PropertyTreeState,
+        TransformNode = TransformNode,
         ClientId = usize,
         PaintArtifact = PaintArtifact,
         DisplayItem = DisplayItem,
@@ -155,7 +125,7 @@ where
     fn HasHitTestData(&self) -> bool {
         metadata(self).hit_test_data.is_some()
     }
-    fn PropertiesUnalias(&self) -> PropertyTreeState<R> {
+    fn PropertiesUnalias(&self) -> PropertyTreeState {
         PropertyTreeState::from_source(&self.properties)
     }
     fn client_id(&self) -> usize {
@@ -201,7 +171,7 @@ where
     fn display_item_count(&self) -> usize {
         self.size() as usize
     }
-    fn non_composited_scroll_translation(&self) -> Option<TransformNode<R>> {
+    fn non_composited_scroll_translation(&self) -> Option<TransformNode> {
         metadata(self)
             .hit_test_data
             .as_ref()
@@ -251,11 +221,10 @@ where
         self.chunks.get(&::paint::artifact::artifact_access()).len()
     }
 }
-impl<R, B> PendingDisplayItem<B> for DisplayItem
+impl<B> PendingDisplayItem<B> for DisplayItem
 where
-    R: PaintSkiaBackend,
     B: PendingLayerTypes<
-            TransformNode = TransformNode<R>,
+            TransformNode = TransformNode,
             FilterQuality = FilterQuality,
             DynamicRangeLimit = DynamicRangeLimit,
         > + crate::adapter::solid_color_scrollbar_layer::SolidColorScrollbarLayerTypes<
@@ -330,7 +299,7 @@ where
         let scroll_element_id = self
             .scroll_translation
             .as_ref()
-            .map(|node| TransformNode::<R>::from_arc(node.clone()).ScrollCompositorElementId())
+            .map(|node| TransformNode::from_arc(node.clone()).ScrollCompositorElementId())
             .unwrap_or_default();
         layer.borrow().WithSource(c, |object, c| {
             object

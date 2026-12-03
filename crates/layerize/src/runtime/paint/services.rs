@@ -339,7 +339,7 @@ impl CpuPaintCanvas<SkRegion> for CpuPictureRecorder {
         self.record(b, p, offsets)
     }
 }
-impl CpuLoggingCanvasValue<SkRegion> for CpuPictureRecorder {
+impl CpuLoggingCanvasValue for CpuPictureRecorder {
     fn IntoLog(self: Box<Self>) -> serde_json::Value {
         serde_json::Value::Array(self.log)
     }
@@ -465,7 +465,7 @@ impl SkiaPaintPlatform {
             )
         }
     }
-    pub fn CreateLoggingCanvas(&self) -> CpuLoggingCanvas<SkRegion> {
+    pub fn CreateLoggingCanvas(&self) -> CpuLoggingCanvas {
         CpuLoggingCanvas(Box::new(CpuPictureRecorder::new(self.values.clone())))
     }
     pub fn Diagnostic(&self, message: &str) {
@@ -523,7 +523,7 @@ impl SkiaPaintPlatform {
 pub struct SkiaRasterTrackingServices {
     diagnostics: Arc<Diagnostics>,
 }
-impl CpuRasterTrackingServices<SkRegion> for SkiaRasterTrackingServices {
+impl CpuRasterTrackingServices for SkiaRasterTrackingServices {
     fn PaintUnderInvalidationCheckingEnabled(&self) -> bool {
         false
     } // Constructor validates the explicit feature selection.

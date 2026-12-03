@@ -11,64 +11,29 @@
 //! The LayerizeEngine is kept in a `RefCell`: ProxyMain::BeginMainFrame calls
 //! back into the Page lifecycle (LayerTreeHost::BeginMainFrame +
 //! RequestMainFrameUpdate, proxy_main.cc:357-367), whose Paint borrows the
-//! LayerizeEngine for PaintArtifactCompositor::Update, video ForeignLayers and
-//! direct animation updates.
+//! LayerizeEngine for its Update door (PaintArtifactCompositor::Update),
+//! video ForeignLayers and direct animation updates.
+//!
+//! The Page names only the engine's doors: `Apply(LayerizeMutation)` for
+//! the WebFrameWidget -> LayerTreeHost setters, AnimationHost and PAC direct
+//! updates, `Update` for PushPaintArtifactToCompositor and `Query` for
+//! reads. ProxyMain's own entry points (Start/Stop, SetVisible, the
+//! deferrals) stay on `layerize::host::ProxyMain`.
 use super::*;
 use compositor_values::compositor_config::{CompositorConfig, CompositorViewportState};
 use layerize::commit::MainFamily;
-use layerize::runtime::proxy_main::{MainFrameClient, ProxyMainClient};
-pub use layerize::runtime::proxy_main::MainFrameResult;
+use layerize::host::{MainFrameClient, ProxyMainClient};
+use layerize::mutation::{LayerizeMutation, LayerizeUpdateInput};
+pub use layerize::host::MainFrameResult;
 
 /// The main half of the Page compositor: Blink's LayerTreeView role.
 pub(crate) type MainLayerize = layerize::LayerizeEngine<MainFamily>;
-pub(crate) type MainProxy = layerize::runtime::proxy_main::ProxyMain<MainFamily>;
+pub(crate) type MainProxy = layerize::host::ProxyMain<MainFamily>;
 /// The ProxyMain -> ProxyImpl and ProxyImpl -> ProxyMain tasks and the posted
 /// BeginMainFrameAndCommitState of the main family.
 pub(crate) type MainToImplTask = layerize::commit::proxy::MainToImpl<MainFamily>;
 pub(crate) type ImplToMainTask = layerize::commit::proxy::ImplToMain<MainFamily>;
 pub(crate) type BeginMainFrameState = layerize::commit::proxy::BeginMainFrameAndCommitState<MainFamily>;
-
-// The main LayerTreeHost is lent to the impl thread inside the protected
-// commit sequence.
-#[allow(dead_code)]
-const _: () = {
-    fn assert_send_ref<T: Send + ?Sized>(_: &T) {}
-    fn assertions(engine: &MainLayerize) {
-        assert_send_ref(engine.Main());
-    }
-};
-
-/// LayerTreeHost setters the Page makes on its own main half (WebFrameWidget
-/// -> LayerTreeHost::SetPageScaleFactorAndLimits / StartPageScaleAnimation /
-/// SetHaveScrollEventHandlers / SetEventListenerProperties, and ProxyMain's
-/// deferral entry points). They never cross to the impl thread; the commit
-/// carries their effect. Only the page-scale setters have Page producers
-/// today; the others keep the entry points the former CompositorMutation
-/// routing had.
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum MainCompositorMutation {
-    SetPageScaleFactorAndLimits {
-        scale: f32,
-        minimum: f32,
-        maximum: f32,
-    },
-    /// WebFrameWidgetImpl::StartPageScaleAnimation
-    /// (core/frame/web_frame_widget_impl.cc:1738-1744) ->
-    /// LayerTreeHost::StartPageScaleAnimation.
-    StartPageScaleAnimation {
-        target: compositor_tree::geometry::Point,
-        use_anchor: bool,
-        scale: f32,
-        duration: scroll_animation::TimeDelta,
-    },
-    SetHaveScrollEventHandlers(bool),
-    SetEventListenerProperties {
-        class: compositor_values::event_listener_properties::EventListenerClass,
-        properties: compositor_values::event_listener_properties::EventListenerProperties,
-    },
-    FrameLifecycle(layerize::commit::paint_holding::FrameLifecycleMutation),
-}
 
 pub type MainToImplQueue =layerize::commit::proxy::ProxyTaskQueue<MainToImplTask>;
 pub type ImplToMainQueue = layerize::commit::proxy::ProxyTaskQueue<ImplToMainTask>;
@@ -131,7 +96,7 @@ impl PageDomainServices {
     /// `to_impl` (LayerTreeHost::CreateThreaded, cc/trees/layer_tree_host.cc:
     /// the main LayerTreeHost, then its ProxyMain; Blink's
     /// LayerTreeView::Initialize supplies the settings and the main
-    /// AnimationHost, here `layerize::runtime::main_host_params`), and
+    /// AnimationHost, here `layerize::host::CreateMainHostParams`), and
     /// returns the ProxyImpl construction values that ProxyMain::Start posts
     /// with Initialize (proxy_main.cc:80-89,898-914).
     pub(super) fn CreateMainCompositor(
@@ -142,9 +107,9 @@ impl PageDomainServices {
         assert!(self.layerize.get().is_none(), "one main compositor half per Page");
         let main_tasks: layerize::commit::main_callbacks::TaskRunner =
             Arc::new(PageMainTaskRunner(self.compositor_executor.clone()));
-        let params = layerize::runtime::main_host_params::CreateMainHostParams(&config)?;
+        let params = layerize::host::CreateMainHostParams(&config)?;
         let in_process = to_impl.IsInProcess();
-        let endpoint = layerize::runtime::proxy_main::ProxyMainEndpoint::new(
+        let endpoint = layerize::host::ProxyMainEndpoint::new(
             to_impl,
             main_tasks,
             params.commit_request_trace,
@@ -174,7 +139,7 @@ impl PageDomainServices {
         let init = Box::new(layerize::commit::proxy::ProxyImplInit::new(
             params.id,
             &params.animation_host,
-            layerize.PaintValues(),
+            layerize.Query().PaintValues(),
         ));
         let features = params.property_tree_features;
         let _ = self.proxy_main_endpoint.set(proxy.Endpoint().clone());
@@ -224,7 +189,7 @@ impl PageDomainServices {
     }
     fn MainEndpoint(
         &self,
-    ) -> &Arc<layerize::runtime::proxy_main::ProxyMainEndpoint<MainFamily>> {
+    ) -> &Arc<layerize::host::ProxyMainEndpoint<MainFamily>> {
         self.proxy_main_endpoint
             .get()
             .expect("created main compositor half")
@@ -235,7 +200,7 @@ impl PageDomainServices {
     pub(super) fn HasResidentPaintArtifact(&self) -> bool {
         self.layerize
             .get()
-            .is_some_and(|layerize| layerize.borrow().HasResidentPaintArtifact())
+            .is_some_and(|layerize| layerize.borrow().Query().HasResidentPaintArtifact())
     }
     /// PaintArtifactCompositor::DirectlyUpdateTransform /
     /// DirectlyUpdateCompositedOpacityValue on the main half, synchronously
@@ -251,10 +216,11 @@ impl PageDomainServices {
         update: &paint::artifact::CompositedAnimationPropertyUpdate,
     ) -> bool {
         self.HasResidentPaintArtifact()
-            && self
+            && !self
                 .MainLayerize()
                 .borrow_mut()
-                .ApplyCompositedAnimationProperties(update)
+                .Apply(LayerizeMutation::CompositedAnimationProperties(update))
+                .paint
     }
     /// cc::Animation::AddKeyframeModel / RemoveKeyframeModel on the main
     /// AnimationHost (CompositorAnimations::StartAnimationOnCompositor and
@@ -277,7 +243,7 @@ impl PageDomainServices {
         }
         self.MainLayerize()
             .borrow_mut()
-            .ApplySourcePropertyAnimation(mutation);
+            .Apply(LayerizeMutation::PropertyAnimation(mutation));
         Ok(true)
     }
     /// The layout zoom of the artifact last pushed to the main half (the
@@ -318,7 +284,7 @@ impl PageDomainServices {
     /// The Send + Sync request side of ProxyMain, for frame sources.
     pub(super) fn MainCompositorRequests(
         &self,
-    ) -> Option<Arc<layerize::runtime::proxy_main::ProxyMainEndpoint<MainFamily>>>
+    ) -> Option<Arc<layerize::host::ProxyMainEndpoint<MainFamily>>>
     {
         self.proxy_main_endpoint.get().cloned()
     }
@@ -348,19 +314,24 @@ impl PageDomainServices {
         }
         self.compositor_surface_parameters.set(Some(parameters));
         let mut layerize = self.MainLayerize().borrow_mut();
-        let main = layerize.MainMut();
-        main.SetViewportRectAndScale(
-            CompositorRect::new(0, 0, viewport.size.width(), viewport.size.height()),
-            viewport.device_scale_factor,
-            self.compositor_local_surface_id
+        layerize.Apply(LayerizeMutation::SetViewportRectAndScale {
+            device_viewport_rect: CompositorRect::new(
+                0,
+                0,
+                viewport.size.width(),
+                viewport.size.height(),
+            ),
+            device_scale_factor: viewport.device_scale_factor,
+            local_surface_id_from_parent: self
+                .compositor_local_surface_id
                 .get()
                 .expect("created main compositor half"),
-        );
-        main.SetPageScaleFactorAndLimits(
-            viewport.page_scale_factor,
-            viewport.min_page_scale_factor,
-            viewport.max_page_scale_factor,
-        );
+        });
+        layerize.Apply(LayerizeMutation::SetPageScaleFactorAndLimits {
+            page_scale_factor: viewport.page_scale_factor,
+            min_page_scale_factor: viewport.min_page_scale_factor,
+            max_page_scale_factor: viewport.max_page_scale_factor,
+        });
         drop(layerize);
         match self
             .proxy_main
@@ -449,17 +420,17 @@ impl PageDomainServices {
         let mut trace = browser_tracing::span("compositor_layerize", "Layerize.PaintArtifact");
         trace.set("display_items", artifact.display_items.get(&paint::artifact::artifact_access()).len() as f64);
         trace.set("chunks", artifact.chunks.get(&paint::artifact::artifact_access()).len() as f64);
-        let mut layerize = self.MainLayerize().borrow_mut();
-        let input = layerize
-            .PrepareInput(artifact.clone())
-            .map_err(|error| io::Error::other(error.to_string()))?;
         let mut sequence = self.compositor_pac_sequence.get();
-        let publication = layerize
-            .UpdatePaintArtifact(artifact, input, &mut sequence)
+        let result = self
+            .MainLayerize()
+            .borrow_mut()
+            .Update(LayerizeUpdateInput {
+                artifact,
+                sequence: &mut sequence,
+            })
             .map_err(|error| io::Error::other(error.to_string()))?;
         self.compositor_pac_sequence.set(sequence);
-        drop(layerize);
-        if let Some(publication) = publication {
+        if let Some(publication) = result.canvas_child_records {
             self.main_compositor_effects
                 .borrow_mut()
                 .push(CompositorMainThreadEffect::CanvasChildPaintRecords(publication));
@@ -500,16 +471,19 @@ impl PageDomainServices {
         self.UpdateMainCompositorPaintArtifact(artifact, width, height, scale)
     }
 
-    /// The main-thread compositor mutations: LayerTreeHost setters and
-    /// frame-lifecycle deferrals queued by input routing.
-    pub(super) fn MutateMainCompositor(&self, mutation: MainCompositorMutation) -> io::Result<()> {
-        use layerize::commit::paint_holding::FrameLifecycleMutation;
-        match mutation {
-            MainCompositorMutation::SetPageScaleFactorAndLimits {
-                scale,
-                minimum,
-                maximum,
+    /// A WebFrameWidget -> LayerTreeHost setter routed by input handling
+    /// (page scale, page-scale animation, scroll event handlers, event
+    /// listener properties), through the engine's Apply door. The Page only
+    /// rejects invalid host values and keeps the page-scale state its
+    /// viewport carries.
+    pub(super) fn MutateMainCompositor(&self, mutation: LayerizeMutation<'_>) -> io::Result<()> {
+        match &mutation {
+            LayerizeMutation::SetPageScaleFactorAndLimits {
+                page_scale_factor: scale,
+                min_page_scale_factor: minimum,
+                max_page_scale_factor: maximum,
             } => {
+                let (scale, minimum, maximum) = (*scale, *minimum, *maximum);
                 if !scale.is_finite()
                     || !minimum.is_finite()
                     || !maximum.is_finite()
@@ -523,92 +497,22 @@ impl PageDomainServices {
                     ));
                 }
                 self.compositor_page_scale.set((scale, minimum, maximum));
-                self.MainLayerize()
-                    .borrow_mut()
-                    .MainMut()
-                    .SetPageScaleFactorAndLimits(scale, minimum, maximum);
             }
-            MainCompositorMutation::StartPageScaleAnimation {
-                target,
-                use_anchor,
-                scale,
-                duration,
+            LayerizeMutation::StartPageScaleAnimation {
+                scale, duration, ..
             } => {
-                if !scale.is_finite() || scale <= 0. || duration.InMicroseconds() < 0 {
+                if !scale.is_finite() || *scale <= 0. || duration.InMicroseconds() < 0 {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
                         "invalid page scale animation",
                     ));
                 }
-                self.MainLayerize()
-                    .borrow_mut()
-                    .MainMut()
-                    .StartPageScaleAnimation(target, use_anchor, scale, duration);
             }
-            // WebFrameWidgetImpl.cc:2220-2232 -> LayerTreeHost.
-            MainCompositorMutation::SetHaveScrollEventHandlers(value) => self
-                .MainLayerize()
-                .borrow_mut()
-                .MainMut()
-                .SetHaveScrollEventHandlers(value),
-            MainCompositorMutation::SetEventListenerProperties {
-                class,
-                properties,
-            } => self
-                .MainLayerize()
-                .borrow_mut()
-                .MainMut()
-                .SetEventListenerProperties(class, properties),
-            MainCompositorMutation::FrameLifecycle(mutation) => {
-                let mut layerize = self.MainLayerize().borrow_mut();
-                match mutation {
-                    // Source: cc/trees/proxy_main.cc:792-815.
-                    FrameLifecycleMutation::SetDeferMainFrameUpdates(deferred) => {
-                        if layerize
-                            .MainFrameLifecycleMut()
-                            .SetDeferMainFrameUpdates(deferred)
-                        {
-                            self.MainEndpoint().Post(
-                                layerize::commit::proxy::MainToImpl::SetDeferBeginMainFrame(
-                                    deferred,
-                                ),
-                            );
-                            self.main_compositor_effects.borrow_mut().push(
-                                CompositorMainThreadEffect::MainFrameUpdatesDeferralChanged {
-                                    deferred,
-                                },
-                            );
-                        }
-                    }
-                    // Source: cc/trees/proxy_main.cc:848-879.
-                    FrameLifecycleMutation::StartDeferringCommits { timeout, reason } => {
-                        if layerize.MainFrameLifecycleMut().StartDeferringCommits(
-                            self.compositor_executor.Now(),
-                            timeout,
-                            reason,
-                        ) {
-                            self.main_compositor_effects.borrow_mut().push(
-                                CompositorMainThreadEffect::CommitDeferralChanged {
-                                    deferred: true,
-                                    reason,
-                                },
-                            );
-                        }
-                    }
-                    FrameLifecycleMutation::StopDeferringCommits => {
-                        if let Some(reason) = layerize.MainFrameLifecycleMut().StopDeferringCommits()
-                        {
-                            self.main_compositor_effects.borrow_mut().push(
-                                CompositorMainThreadEffect::CommitDeferralChanged {
-                                    deferred: false,
-                                    reason,
-                                },
-                            );
-                        }
-                    }
-                }
-            }
+            _ => {}
         }
+        let invalidation = self.MainLayerize().borrow_mut().Apply(mutation);
+        // LayerTreeHost setters request a commit only; no document phase.
+        debug_assert!(invalidation.is_empty());
         Ok(())
     }
 
@@ -627,12 +531,15 @@ impl PageDomainServices {
         needs_repaint: bool,
     ) -> bool {
         let applied = self.layerize.get().is_some_and(|layerize| {
-            layerize.borrow_mut().ApplyScrollbarPaintMutation(
-                element,
-                opacity,
-                thumb_width,
-                needs_repaint,
-            )
+            !layerize
+                .borrow_mut()
+                .Apply(LayerizeMutation::ScrollbarPaint {
+                    element,
+                    opacity,
+                    thumb_width,
+                    needs_repaint,
+                })
+                .paint
         });
         if applied {
             self.main_compositor_mutated_outside_lifecycle.set(true);
@@ -649,6 +556,7 @@ impl PageDomainServices {
             self.layerize
                 .get()?
                 .borrow()
+                .Query()
                 .ConvertPaintArtifactSubsetToRecord(artifact, state),
         )
     }

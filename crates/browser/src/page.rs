@@ -772,7 +772,7 @@ struct PageDomainServices {
     // endpoint, the LayerizeEngine and its PropertyTreeFeatures.
     proxy_main: std::cell::OnceCell<RefCell<main_compositor::MainProxy>>,
     proxy_main_endpoint: std::cell::OnceCell<
-        Arc<layerize::runtime::proxy_main::ProxyMainEndpoint<layerize::commit::MainFamily>>,
+        Arc<layerize::host::ProxyMainEndpoint<layerize::commit::MainFamily>>,
     >,
     layerize: std::cell::OnceCell<RefCell<main_compositor::MainLayerize>>,
     main_property_tree_features:
