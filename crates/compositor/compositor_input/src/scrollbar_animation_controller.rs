@@ -18,8 +18,8 @@ use compositor_tree::geometry::{cpp_clamp, cpp_max, cpp_min, PointF};
 use std::sync::Arc;
 
 // Source: cc/input/scrollbar_animation_controller.h:22-34
-// C2: moves with LayerTreeHostImpl (cc::ScrollbarAnimationControllerClient,
-// one impl HostImplScrollbarClient in the facade).
+// Kept: cc::ScrollbarAnimationControllerClient, a Chromium virtual
+// (cc/input/scrollbar_animation_controller.h:22-34), implemented by LayerTreeHostImpl.
 pub trait ScrollbarAnimationControllerClient: ScrollbarLayerAccess {
     /// Queue after this call stack; deliver via RunDelayedAnimationTask if alive.
     fn PostDelayedScrollbarAnimationTask(&mut self, task: ScrollbarAnimationTask, delay: TimeDelta);

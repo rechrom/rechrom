@@ -7,7 +7,6 @@ use super::layer::CompositorLayer;
 use compositor_input::input_types::ElementId;
 use compositor_layers::cc::layers::layer_impl::context::LayerImplOwner;
 use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
-use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerStorage;
 use crate::cc::layers::layer_collections;
 use crate::cc::layers::layer_collections::LayerCollectionEntry;
 use crate::cc::layers::layer_collections::LayerCollectionPicture;
@@ -86,25 +85,10 @@ impl<'a, L: LayerCollectionEntry> Iterator for PictureIterator<'a, L> {
         }
     }
 }
-impl LayerTreeLayerStorage for layer_collections::LayerStorage<'_, CompositorLayer> {
-    type Iter<'a>
-        = layer_collections::LayerVectorIterator<'a, CompositorLayer> where Self: 'a ;
-    type IterMut<'a>
-        = layer_collections::LayerVectorIteratorMut<'a, CompositorLayer> where Self: 'a ;
-    fn iter(&self) -> Self::Iter<'_> {
-        layer_collections::LayerStorage::iter(self)
-    }
-    fn iter_mut(&mut self) -> Self::IterMut<'_> {
-        layer_collections::LayerStorage::iter_mut(self)
-    }
-    fn LayerByIdMut(&mut self, id: i32) -> Option<&mut crate::runtime::layer::CompositorLayer> {
+// Source: cc/trees/layer_tree_impl.h LayerById over the split storage.
+impl layer_collections::LayerStorage<'_, CompositorLayer> {
+    pub fn LayerByIdMut(&mut self, id: i32) -> Option<&mut crate::runtime::layer::CompositorLayer> {
         self.find_mut(id)
-    }
-    fn ForEachPictureLayer(
-        &mut self,
-        callback: &mut dyn FnMut(&mut crate::cc::layers::picture_layer_impl::PictureLayerImpl) -> ControlFlow<()>,
-    ) -> ControlFlow<()> {
-        layer_collections::LayerStorage::ForEachPictureLayer(self, callback)
     }
 }
 impl LayerTreeLayerList for OwnedLayerImplList<CompositorLayer> {

@@ -15,8 +15,8 @@
 pub trait MicroBenchmarkHost {}
 
 /// Source: cc/benchmarks/micro_benchmark_impl.h:22-35. The per-layer
-/// `RunOnLayer` overloads are the impl layer's own benchmark facets
-/// (`LayerImplBenchmark`, `PictureLayerImplBenchmark`).
+/// `RunOnLayer` overloads (and LayerImpl::RunMicroBenchmark) are not
+/// translated: no source benchmark subclass runs on impl layers yet.
 pub trait MicroBenchmarkImpl: Send {
     /// micro_benchmark_impl.h:31.
     fn IsDone(&self) -> bool;

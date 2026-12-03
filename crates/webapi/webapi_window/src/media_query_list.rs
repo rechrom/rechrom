@@ -24,8 +24,8 @@
 
 use crate::idl::MediaQueryListImpl;
 use crate::viewport::{MediaQuerySet, WindowViewport};
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
-use interaction::dispatch::core::dom::events::event_target::EventTarget;
+use interaction::script::ScriptNativeObject;
+use interaction::events::EventTarget;
 use javascript::javascript_runtime::HostObjectRef;
 use std::{
     any::Any,

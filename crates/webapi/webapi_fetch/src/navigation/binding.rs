@@ -27,22 +27,14 @@ use crate::idl::{
 };
 use crate::script_value::{host, value};
 use crate::wrapper_store::FetchBindingsHost;
-use interaction::default::core::navigation_api::{
-    navigate_event::{
-        NavigateEventOwner, NavigationController, NavigationFocusReset, NavigationHandler,
-        NavigationHistoryBehavior, NavigationInterceptOptions, NavigationNavigateOptions,
-        NavigationScrollBehavior,
-    },
-    navigation_activation::NavigationActivation,
-    navigation_api::{
-        NavigationApi, NavigationHistoryEntry, NavigationOptions, NavigationReloadOptions,
-        NavigationTransition, NavigationType,
-    },
-    navigation_destination::NavigationDestination,
-    navigation_history_entry::NavigationHistoryEntryOwner,
-    navigation_transition::NavigationTransitionOwner,
+use interaction::navigation::{
+    NavigateEventOwner, NavigationActivation, NavigationApi, NavigationController,
+    NavigationDestination, NavigationFocusReset, NavigationHandler, NavigationHistoryBehavior,
+    NavigationHistoryEntry, NavigationHistoryEntryOwner, NavigationInterceptOptions,
+    NavigationNavigateOptions, NavigationOptions, NavigationReloadOptions,
+    NavigationScrollBehavior, NavigationTransition, NavigationTransitionOwner, NavigationType,
 };
-use interaction::dispatch::bindings::script_invocation::{
+use interaction::script::{
     ScriptInvocation, ScriptNativeObject, Value,
 };
 use javascript::javascript_runtime::{
@@ -131,7 +123,7 @@ impl NavigationBinding<'_> {
     fn Result(
         &self,
         result: Result<
-            interaction::default::core::navigation_api::navigation_api_method_tracker::NavigationResult,
+            interaction::navigation::NavigationResult,
             Value,
         >,
     ) -> IDLResult<idl::NavigationResult> {

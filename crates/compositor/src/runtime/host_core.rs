@@ -23,7 +23,6 @@ use super::{
 };
 use compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationTask;
 use compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationTaskRunner;
-use compositor_trees::cc::trees::layer_tree_host_impl::services::HostChildLocalSurfaceIdAllocator;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostColorSpaceCache;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplTask;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplTaskRunnerId;
@@ -40,33 +39,11 @@ use std::sync::{
     Arc,
 };
 
-/// Native entropy belongs to the embedding. The allocator consumes a fresh,
-/// non-zero token only when Chromium's source algorithm generates a child id.
-pub(crate) trait SurfaceTokenSource: Send + Sync {
-    fn NextEmbedToken(&self) -> [u64; 2];
-}
-
-pub(crate) struct OsSurfaceTokenSource;
-impl SurfaceTokenSource for OsSurfaceTokenSource {
-    // base::UnguessableToken::Create (layerize_commit::values).
-    fn NextEmbedToken(&self) -> [u64; 2] {
-        layerize_commit::values::CreateUnguessableToken().0
-    }
-}
-
-/// Posted image-animation tasks route back to the resident controller owner;
-/// the task itself contains only that owner's weak identity.
-pub(crate) trait ImageAnimationDispatch: Send + Sync {
-    fn Dispatch(&self, task: ImageAnimationTask);
-}
-
 pub(crate) struct HostCoreOwners {
     metrics: MetricsServices,
     animation: AnimationHostOwner,
     task_runners: TaskRunnerServices,
     commands: EngineTaskQueue,
-    image_animation_dispatch: Arc<dyn ImageAnimationDispatch>,
-    surface_tokens: Arc<dyn SurfaceTokenSource>,
     next_tree_identity: AtomicU64,
 }
 
@@ -76,24 +53,18 @@ impl HostCoreOwners {
         animation: AnimationHostOwner,
         task_runners: TaskRunnerServices,
         commands: EngineTaskQueue,
-        image_animation_dispatch: Arc<dyn ImageAnimationDispatch>,
-        surface_tokens: Arc<dyn SurfaceTokenSource>,
     ) -> Self {
         Self {
             metrics,
             animation,
             task_runners,
             commands,
-            image_animation_dispatch,
-            surface_tokens,
             next_tree_identity: AtomicU64::new(1),
         }
     }
 
     pub(crate) fn CreateChildLocalSurfaceIdAllocator(&self) -> ChildLocalSurfaceIdAllocator {
-        ChildLocalSurfaceIdAllocator(Box::new(CpuChildLocalSurfaceIdAllocator::new(
-            self.surface_tokens.clone(),
-        )))
+        ChildLocalSurfaceIdAllocator::new()
     }
 
     pub(crate) fn CreateColorSpaceCache(&self, capacity: usize) -> ColorSpaceCache {
@@ -142,7 +113,7 @@ impl HostCoreOwners {
             .clone();
         Box::new(CpuImageAnimationTaskRunner {
             executor,
-            dispatch: self.image_animation_dispatch.clone(),
+            commands: self.commands.clone(),
         })
     }
 
@@ -211,60 +182,6 @@ impl HostCoreOwners {
     }
 }
 
-struct CpuChildLocalSurfaceIdAllocator {
-    current: LocalSurfaceId,
-    tokens: Arc<dyn SurfaceTokenSource>,
-}
-
-impl CpuChildLocalSurfaceIdAllocator {
-    fn new(tokens: Arc<dyn SurfaceTokenSource>) -> Self {
-        Self {
-            current: LocalSurfaceId {
-                parent_sequence_number: 0,
-                child_sequence_number: 1,
-                embed_token: [0, 0],
-            },
-            tokens,
-        }
-    }
-}
-
-impl HostChildLocalSurfaceIdAllocator for CpuChildLocalSurfaceIdAllocator {
-    fn GenerateId(&mut self) {
-        let token = self.tokens.NextEmbedToken();
-        assert_ne!(token, [0, 0], "surface token source returned invalid token");
-        self.current.child_sequence_number = self
-            .current
-            .child_sequence_number
-            .checked_add(1)
-            .expect("child LocalSurfaceId sequence overflow");
-        self.current.embed_token = token;
-    }
-}
-
-impl super::host_owners::ChildLocalSurfaceIdAllocatorBackend for CpuChildLocalSurfaceIdAllocator {
-    fn CurrentLocalSurfaceId(&self) -> &LocalSurfaceId {
-        &self.current
-    }
-    fn GetCurrentLocalSurfaceId(&self) -> LocalSurfaceId {
-        self.current
-    }
-
-    // Source: child_local_surface_id_allocator.cc:33-45.
-    fn UpdateFromParent(&mut self, id: &LocalSurfaceId) {
-        if self.current.parent_sequence_number >= id.parent_sequence_number
-            && self.current.embed_token == id.embed_token
-        {
-            return;
-        }
-        if self.current.embed_token != id.embed_token {
-            self.current.child_sequence_number = id.child_sequence_number;
-        }
-        self.current.parent_sequence_number = id.parent_sequence_number;
-        self.current.embed_token = id.embed_token;
-    }
-}
-
 struct CpuColorSpaceCache {
     capacity: usize,
     entries: Vec<(RasterColorSpace, bool)>,
@@ -312,7 +229,7 @@ impl SequenceCheckerCapability for ExecutorSequenceChecker {
 
 struct CpuImageAnimationTaskRunner {
     executor: Arc<dyn CompositorExecutor>,
-    dispatch: Arc<dyn ImageAnimationDispatch>,
+    commands: EngineTaskQueue,
 }
 impl ImageAnimationTaskRunner for CpuImageAnimationTaskRunner {
     fn BelongsToCurrentThread(&self) -> bool {
@@ -320,12 +237,12 @@ impl ImageAnimationTaskRunner for CpuImageAnimationTaskRunner {
     }
 
     fn PostDelayedTask(&mut self, task: ImageAnimationTask, delay: TimeDelta) {
-        let dispatch = self.dispatch.clone();
+        let commands = self.commands.clone();
         self.executor.ExecuteAfter(
             delay,
             Box::new(move || {
                 if task.IsAlive() {
-                    dispatch.Dispatch(task);
+                    commands.Push(EngineTask::ImageAnimation(task));
                 }
             }),
         );

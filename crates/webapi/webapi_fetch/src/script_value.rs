@@ -3,7 +3,7 @@
 //! reference once the owning wrapper's trace publishes it to the engine
 //! graph (Blink TraceWrapperV8Reference held by a ScriptWrappable).
 
-use interaction::dispatch::bindings::script_invocation::{ScriptValue, Value};
+use interaction::script::{ScriptValue, Value};
 use javascript::javascript_runtime::{HostValue, WeakJavaScriptValue};
 use std::{any::Any, cell::RefCell, rc::Rc};
 

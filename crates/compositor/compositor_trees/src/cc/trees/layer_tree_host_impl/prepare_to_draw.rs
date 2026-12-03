@@ -18,7 +18,6 @@
     use crate::cc::trees::layer_tree_host_impl::services::*;
     use crate::cc::trees::layer_tree_impl::services::Color4f;
     use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
-    use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerStorage;
     use compositor_tree::property_types::BlendMode as SkBlendMode;
     use layerize_commit::property_types::MaskFilterInfo;
     use layerize_commit::property_types::ViewTransitionElementResourceId;
@@ -133,7 +132,7 @@
             let is_root = crate::cc::layers::render_surface_impl::RenderSurfaceImpl::EffectTreeIndex(surface)
                 == kContentsRootPropertyNodeId;
             let should_draw = is_root
-                || HostDrawSurface::contributes_to_drawn_surface(surface)
+                || crate::cc::layers::render_surface_impl::RenderSurfaceImpl::contributes_to_drawn_surface(surface)
                 || surface.CopyOfOutputRequiredForPropertyTrees(tree.property_trees());
             let unbounded = crate::cc::layers::render_surface_impl::RenderSurfaceImpl::IsUnboundedForPropertyTrees(
                 surface,
@@ -330,7 +329,7 @@
                 .effect_tree()
                 .GetRenderSurface(surface)
                 .unwrap();
-            HostDrawSurface::contributes_to_drawn_surface(surface)
+            crate::cc::layers::render_surface_impl::RenderSurfaceImpl::contributes_to_drawn_surface(surface)
                 && !crate::cc::layers::render_surface_impl::RenderSurfaceImpl::IsUnboundedForPropertyTrees(
                     surface,
                     tree.property_trees(),
@@ -395,10 +394,10 @@
                 .unwrap()
                 .LayerById(layer_id)
                 .unwrap();
-            if layer.tracked_element_rects_empty() != Some(false) {
+            if crate::runtime::layer::tracked_element_rects_empty(layer) != Some(false) {
                 return TrackedElementClass::None;
             }
-            for list in layer.tracked_element_rects() {
+            for list in crate::runtime::layer::tracked_element_rects(layer) {
                 if list.into_iter().any(|should_exclude| should_exclude) {
                     return TrackedElementClass::NeedsOcclusion;
                 }
@@ -414,10 +413,11 @@
                         tree,
                         tree_context.host,
                         |storage, picture_context| {
-                            storage
-                                .LayerByIdMut(layer_id)
-                                .unwrap()
-                                .WillDraw(draw_mode, picture_context)
+                            crate::runtime::layer::WillDraw(
+                                storage.LayerByIdMut(layer_id).unwrap(),
+                                draw_mode,
+                                picture_context,
+                            )
                         },
                     )
                 })
@@ -432,10 +432,10 @@
             self.host
                 .WithActiveTree(self.host_context, |tree, tree_context| {
                     crate::runtime::layer_context::WithPictureLayersContext(tree, tree_context.host, |storage, _| {
-                        storage
-                            .LayerByIdMut(layer_id)
-                            .unwrap()
-                            .NotifyKnownResourceIdsBeforeAppendQuads(known_resource_ids);
+                        crate::runtime::layer::NotifyKnownResourceIdsBeforeAppendQuads(
+                            storage.LayerByIdMut(layer_id).unwrap(),
+                            known_resource_ids,
+                        );
                     })
                 });
         }
@@ -454,7 +454,8 @@
                         |storage, picture_context| {
                             let layer = storage.LayerByIdMut(layer_id).unwrap();
                             let mut data = AppendQuadsData::default();
-                            layer.AppendQuads(
+                            crate::runtime::layer::AppendQuads(
+                                layer,
                                 append_context,
                                 FindRenderPassById(frame, target_pass_id)
                                     .unwrap()
@@ -464,7 +465,8 @@
                             );
                             if let Some(capture_id) = capture_pass_id {
                                 let mut capture_data = AppendQuadsData::default();
-                                layer.AppendQuads(
+                                crate::runtime::layer::AppendQuads(
+                                    layer,
                                     capture_context,
                                     FindRenderPassById(frame, capture_id)
                                         .unwrap()
@@ -480,13 +482,15 @@
         }
 
         fn layer_is_animating(&mut self, layer: i32) -> bool {
-            self.host
-                .active_tree_
-                .as_ref()
-                .unwrap()
-                .LayerById(layer)
-                .unwrap()
-                .screen_space_transform_is_animating()
+            compositor_layers::cc::layers::layer_impl::context::LayerImplOwner::impl_base(
+                self.host
+                    .active_tree_
+                    .as_ref()
+                    .unwrap()
+                    .LayerById(layer)
+                    .unwrap(),
+            )
+            .screen_space_transform_is_animating()
         }
 
         fn layer_has_missing_tiles(&mut self, layer_id: i32) -> bool {
@@ -496,10 +500,10 @@
                         tree,
                         tree_context.host,
                         |storage, picture_context| {
-                            storage
-                                .LayerByIdMut(layer_id)
-                                .unwrap()
-                                .HasMissingTiles(picture_context)
+                            crate::runtime::layer::HasMissingTiles(
+                                storage.LayerByIdMut(layer_id).unwrap(),
+                                picture_context,
+                            )
                         },
                     )
                 })
@@ -515,10 +519,10 @@
                         tree,
                         tree_context.host,
                         |storage, picture_context| {
-                            storage
-                                .LayerByIdMut(layer_id)
-                                .unwrap()
-                                .ComputeCheckerboardedNeedsRecord(picture_context)
+                            crate::runtime::layer::ComputeCheckerboardedNeedsRecord(
+                                storage.LayerByIdMut(layer_id).unwrap(),
+                                picture_context,
+                            )
                         },
                     )
                 })
@@ -814,7 +818,7 @@
                 surface,
                 tree.property_trees(),
                 self.host.settings_.enable_unbounded_element,
-            ) && HostDrawSurface::GetDamageRect(surface).Intersects(crate::cc::layers::render_surface_impl::RenderSurfaceImpl::content_rect(
+            ) && crate::cc::layers::render_surface_impl::RenderSurfaceImpl::GetDamageRect(surface).Intersects(crate::cc::layers::render_surface_impl::RenderSurfaceImpl::content_rect(
                 surface
             ))
         }
@@ -822,7 +826,7 @@
         fn root_surface_has_visible_damage(&mut self) -> bool {
             let tree = self.host.active_tree_.as_ref().unwrap();
             let root = tree.RootRenderSurface().unwrap();
-            HostDrawSurface::GetDamageRect(root)
+            crate::cc::layers::render_surface_impl::RenderSurfaceImpl::GetDamageRect(root)
                 .Intersects(crate::cc::layers::render_surface_impl::RenderSurfaceImpl::content_rect(root))
         }
 
@@ -948,7 +952,7 @@
                 HostCrashKeyValue::String64(self.host.root_layer_damage_rect_.ToString()),
             );
             if let Some(root) = self.host.active_tree_.as_ref().unwrap().RootRenderSurface() {
-                let mut viz_damage_rect = HostDrawSurface::GetDamageRect(root);
+                let mut viz_damage_rect = crate::cc::layers::render_surface_impl::RenderSurfaceImpl::GetDamageRect(root);
                 self.context.services.RectOutset(&mut viz_damage_rect, 2);
                 if !self.host.root_layer_damage_rect_.IsEmpty() {
                     let _viz_damage = self.context.services.CrashKey(
@@ -978,7 +982,7 @@
                     let _transform = self.context.services.CrashKey(
                         "transform",
                         HostCrashKeyValue::String256(
-                            HostDrawSurface::draw_transform(root).ToString(),
+                            crate::cc::layers::render_surface_impl::RenderSurfaceImpl::draw_transform(root).ToString(),
                         ),
                     );
                     let _damage_reasons = self.context.services.CrashKey(
@@ -1352,23 +1356,25 @@
             layer_index: usize,
         ) -> Vec<(crate::runtime::metadata::TrackedElementFeature, &'a crate::runtime::metadata::TrackedElementRect)> {
             let Some(tracked) =
-                HostMetadataLayer::tracked_element_rects_value(self.layers[layer_index])
-                    .filter(|tracked| !tracked.is_empty())
+                compositor_layers::cc::layers::layer_impl::context::LayerImplOwner::impl_base(self.layers[layer_index])
+                    .tracked_element_rects()
+                    .filter(|tracked| !tracked.0.is_empty())
             else {
                 return Vec::new();
             };
             tracked
+                .0
                 .iter()
                 .flat_map(|(&feature, list)| list.iter().map(move |rect| (feature, rect)))
                 .collect()
         }
 
         fn should_add_to_compositor_frame_metadata(&self, rect: &crate::runtime::metadata::TrackedElementRect) -> bool {
-            rect.should_add_to_compositor_frame_metadata()
+            rect.should_add_to_compositor_frame_metadata
         }
 
         fn should_exclude_fixed_and_sticky_occlusions(&self, rect: &crate::runtime::metadata::TrackedElementRect) -> bool {
-            rect.should_exclude_fixed_and_sticky_occlusions()
+            rect.should_exclude_fixed_and_sticky_occlusions
         }
 
         fn calculate_visible_bounds(
@@ -1378,7 +1384,7 @@
             front_occluders: &[HeuristicFixedOrStickyOccluder],
         ) {
             let layer = self.layers[layer_index];
-            rect.set_visible_bounds(CalculateVisibleBounds(
+            rect.visible_bounds = CalculateVisibleBounds(
                 layer,
                 self.tree.property_trees(),
                 rect,
@@ -1387,7 +1393,7 @@
                 self.inner_scroll_id,
                 self.outer_scroll_id,
                 &mut self.sticky_or_viewport_scroll_cache,
-            ));
+            );
         }
 
         fn append_tracked_rect(
@@ -1396,13 +1402,13 @@
             feature: crate::runtime::metadata::TrackedElementFeature,
             rect: crate::runtime::metadata::TrackedElementRect,
         ) {
-            output.Append(feature, rect);
+            output.0.entry(feature).or_default().push(rect);
         }
 
         fn layer_occluder(&mut self, layer_index: usize) -> Option<HeuristicFixedOrStickyOccluder> {
             let layer = self.layers[layer_index];
             if !layer.draws_content()
-                || HostMetadataLayer::draw_opacity(layer) <= 0.05
+                || compositor_layers::cc::layers::layer_impl::context::LayerImplOwner::impl_base(layer).draw_opacity() <= 0.05
             {
                 return None;
             }
@@ -1448,8 +1454,9 @@
         }
 
         fn capture_bounds(&self, layer_index: usize) -> Vec<(crate::runtime::metadata::RegionCaptureCropId, Rect)> {
-            HostMetadataLayer::capture_bounds(self.layers[layer_index])
-                .map(|capture| capture.bounds().map(|(&id, rect)| (id, *rect)).collect())
+            compositor_layers::cc::layers::layer_impl::context::LayerImplOwner::impl_base(self.layers[layer_index])
+                .capture_bounds()
+                .map(|capture| capture.0.iter().map(|(&id, rect)| (id, *rect)).collect())
                 .unwrap_or_default()
         }
 
@@ -1464,7 +1471,7 @@
             let root = self.tree.RootRenderSurface().unwrap();
             let content = layerize_commit::geometry::ToEnclosedRect(MathUtil::MapClippedRect(
                 crate::cc::layers::render_surface_impl::RenderSurfaceImpl::screen_space_transform(root),
-                crate::cc::trees::layer_tree_host_impl::services::HostScrollRenderSurface::DrawableContentRect(
+                crate::cc::layers::render_surface_impl::RenderSurfaceImpl::DrawableContentRectForPropertyTrees(
                     root,
                     self.tree.property_trees(),
                 ),
@@ -1479,7 +1486,7 @@
             id: crate::runtime::metadata::RegionCaptureCropId,
             rect: Rect,
         ) {
-            output.Set(id, rect);
+            output.0.insert(id, rect);
         }
     }
 

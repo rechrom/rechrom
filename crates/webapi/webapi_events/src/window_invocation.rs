@@ -21,16 +21,15 @@ use crate::event_listeners::{
     CreateAbortTarget, CreateGenericTarget, Listener, ListenerBindingGraph, ListenerTargets,
     NativeEventContext,
 };
-use interaction::default::core::dom::abort_signal::{AbortSignal, AbortSignalInvocation};
-use interaction::default::core::navigation_api::navigate_event::NavigateEventOwner;
-use interaction::dispatch::bindings::script_invocation::{
+use interaction::abort::{AbortSignal, AbortSignalInvocation};
+use interaction::navigation::NavigateEventOwner;
+use interaction::script::{
     NativeMicrotask, PromiseReaction, ScriptExceptionMessage, ScriptInvocation,
     ScriptNativeObject, ScriptPromise, ScriptPromiseCapability, ScriptSourceLocation, Value,
 };
-use interaction::dispatch::core::dom::events::{
-    event::{EventClock, EventRef},
-    event_listener::{EventListenerRef, ExecutionContext},
-    event_target::{EventTarget, ScopedEventListenerInvoker},
+use interaction::events::{
+    EventClock, EventListenerRef, EventRef, EventTarget, ExecutionContext,
+    ScopedEventListenerInvoker,
 };
 use javascript::javascript_runtime::{
     HostContinuation, HostObjectId, HostObjectRef, HostObjectTraceChange as C, HostResult,
@@ -175,9 +174,9 @@ pub fn NativeTarget<S: InvocationStore>(store: &S, id: u64) -> Option<Rc<EventTa
 /// Interaction's focus transaction).
 pub fn DispatchDOMListeners(
     listeners: &ListenerTargets,
-    invocation: &interaction::event::EventListenerInvocation<'_>,
+    invocation: &interaction::events::EventListenerInvocation<'_>,
     script: &dyn ScriptInvocation,
-) -> interaction::event::EventListenerResult {
+) -> interaction::events::EventListenerResult {
     let target = listeners
         .borrow()
         .get(&invocation.current_target_node_id)
@@ -188,7 +187,7 @@ pub fn DispatchDOMListeners(
     target.FireEventListenersWithInvoker(event, Some(script.EventListenerInvoker()));
     let event = event.borrow();
     let event = event.BaseEvent();
-    interaction::event::EventListenerResult {
+    interaction::events::EventListenerResult {
         prevent_default: event.defaultPrevented(),
         stop_propagation: event.PropagationStopped(),
         stop_immediate_propagation: event.ImmediatePropagationStopped(),
@@ -272,7 +271,7 @@ impl<S: InvocationStore> ScopedEventListenerInvoker for EventInvocation<'_, '_, 
         if !self.native_events.borrow().contains(&id) {
             self.native_events.borrow_mut().push(id);
         }
-        use interaction::dispatch::core::dom::events::event::PassiveMode;
+        use interaction::events::PassiveMode;
         let passive = !matches!(
             event.borrow().BaseEvent().HandlingPassive(),
             PassiveMode::kNotPassive | PassiveMode::kNotPassiveDefault
@@ -281,7 +280,7 @@ impl<S: InvocationStore> ScopedEventListenerInvoker for EventInvocation<'_, '_, 
         if let (Some((argument, target)), Some(update)) =
             (self.synthetic.as_ref(), context.event_state.borrow().clone())
         {
-            use interaction::dispatch::core::dom::events::event::{EventTargetKind, PhaseType};
+            use interaction::events::{EventTargetKind, PhaseType};
             let (target, phase) = {
                 let owner = event.borrow();
                 let base = owner.BaseEvent();
@@ -402,10 +401,7 @@ pub fn PrepareNativeDispatch<S: InvocationStore>(
                 "native EventTarget clock is unavailable",
             );
         };
-        use interaction::dispatch::core::dom::events::{
-            event::{Event, EventInit},
-            event_target::ExceptionState,
-        };
+        use interaction::events::{Event, EventInit, ExceptionState};
         let event = native.unwrap_or_else(|| {
             EventRef::new(if initialized {
                 Event::CreateWithInitializer(
@@ -822,7 +818,7 @@ impl<S: InvocationStore> ScopedEventListenerInvoker for ScriptStateInvocation<'_
             owner.StoreAt(id, native.clone());
             owner.Trace(native);
         }
-        if let Some(typed) = event.Typed::<interaction::default::core::navigation_api::navigation_current_entry_change_event::NavigationCurrentEntryChangeEvent>() {
+        if let Some(typed) = event.Typed::<interaction::navigation::NavigationCurrentEntryChangeEvent>() {
             let from = typed.borrow().from.clone();
             let id = state.events.borrow_mut().BindNative(event, Listener::From(listener.as_ref()).target, || owner.Allocate());
             let from = from.map(|from| {
@@ -832,7 +828,7 @@ impl<S: InvocationStore> ScopedEventListenerInvoker for ScriptStateInvocation<'_
             });
             owner.Publish(vec![C::Reference { owner: id, slot: 0, target: from }]);
         }
-        if let Some(error) = event.Typed::<interaction::dispatch::core::events::error_event::ErrorEvent>() {
+        if let Some(error) = event.Typed::<interaction::events::ErrorEvent>() {
             let existing = owner.WrapperId(error.ScriptIdentity());
             let id = state.events.borrow_mut().BindNative(
                 event,

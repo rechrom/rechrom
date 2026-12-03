@@ -8,9 +8,7 @@ use layerize_commit::geometry::SizeF;
 use layerize_commit::geometry::Vector2dF;
 use compositor_input::offset_tag::OffsetTag;
 use crate::cc::trees::layer_tree_host_impl::services::ContentColorUsage;
-use crate::cc::trees::layer_tree_host_impl::services::HostCompositorFrameMetadata;
 use crate::cc::trees::layer_tree_host_impl::services::HostContentFrameIntervalType;
-use crate::cc::trees::layer_tree_host_impl::services::HostImplFrameMetadata;
 use crate::cc::trees::layer_tree_impl::services::Color4f;
 use crate::cc::trees::layer_tree_impl::services::OverlayTransform;
 use crate::cc::trees::layer_tree_impl::services::UnguessableToken;
@@ -48,162 +46,6 @@ impl FrameTokenGenerator {
     }
 }
 
-impl<V: FrameMetadataValueTypes> HostImplFrameMetadata for CompositorFrameMetadata<V> {
-    fn set_content_color_usage(&mut self, usage: ContentColorUsage) {
-        self.content_color_usage = usage;
-    }
-    fn content_color_usage(&self) -> ContentColorUsage {
-        self.content_color_usage
-    }
-}
-impl HostCompositorFrameMetadata for CompositorFrameMetadata<viz_common::SoftwareMetadataValues> {
-    fn frame_token(&self) -> u32 {
-        self.frame_token
-    }
-    fn top_controls_visible_height(&self) -> Option<f32> {
-        self.top_controls_visible_height
-    }
-    fn send_frame_token_to_embedder(&self) -> bool {
-        self.send_frame_token_to_embedder
-    }
-    fn set_frame_token(&mut self, value: u32) {
-        self.frame_token = value;
-    }
-    fn set_device_scale_factor(&mut self, value: f32) {
-        self.device_scale_factor = value;
-    }
-    fn set_page_scale_factor(&mut self, value: f32) {
-        self.page_scale_factor = value;
-    }
-    fn set_scrollable_viewport_size(&mut self, value: SizeF) {
-        self.scrollable_viewport_size = value;
-    }
-    fn set_visible_viewport_size(&mut self, value: Size) {
-        self.visible_viewport_size = value;
-    }
-    fn set_root_background_color(&mut self, value: Color4f) {
-        self.root_background_color = value;
-    }
-    fn set_may_throttle_if_undrawn_frames(&mut self, value: bool) {
-        self.may_throttle_if_undrawn_frames = value;
-    }
-    fn set_is_handling_interaction(&mut self, value: bool) {
-        self.is_handling_interaction = value;
-    }
-    fn set_is_handling_animation(&mut self, value: bool) {
-        self.is_handling_animation = value;
-    }
-    fn set_min_page_scale_factor(&mut self, value: f32) {
-        self.min_page_scale_factor = value;
-    }
-    fn set_root_scroll_offset(&mut self, value: PointF) {
-        self.root_scroll_offset = value;
-    }
-    fn set_display_transform_hint(&mut self, value: OverlayTransform) {
-        self.display_transform_hint = value;
-    }
-    fn set_is_mobile_optimized(&mut self, value: bool) {
-        self.is_mobile_optimized = value;
-    }
-    fn set_capture_bounds(&mut self, value: layerize_commit::viz_metadata::RegionCaptureBounds) {
-        self.capture_bounds = value;
-    }
-    fn set_tracked_element_rects(&mut self, value: layerize_commit::viz_metadata::TrackedElementRects) {
-        self.tracked_element_rects = value;
-    }
-    fn set_is_software(&mut self, value: bool) {
-        self.is_software = value;
-    }
-    fn set_has_shared_element_resources(&mut self, value: bool) {
-        self.has_shared_element_resources = value;
-    }
-    fn set_deadline(&mut self, value: crate::runtime::metadata::FrameDeadline) {
-        self.deadline = value;
-    }
-    fn set_trees_in_viz_timing_details(&mut self, value: TreesInVizTiming) {
-        self.trees_in_viz_timing_details = value;
-    }
-    fn set_activation_dependencies(&mut self, value: Vec<crate::runtime::types::SurfaceId>) {
-        self.activation_dependencies = value;
-    }
-    fn set_send_frame_token_to_embedder(&mut self, value: bool) {
-        self.send_frame_token_to_embedder = value;
-    }
-    fn set_begin_frame_ack(&mut self, value: crate::runtime::frame::BeginFrameAck) {
-        self.begin_frame_ack = value;
-    }
-    fn referenced_surfaces_mut(&mut self) -> &mut Vec<compositor_values::surface_id::SurfaceRange> {
-        &mut self.referenced_surfaces
-    }
-    fn set_top_controls_visible_height(&mut self, value: f32) {
-        self.top_controls_visible_height = Some(value);
-    }
-    fn AppendOffsetTagValue(&mut self, tag: OffsetTag, value: Vector2dF) {
-        self.offset_tag_values
-            .push(OffsetTagValue { tag, offset: value });
-    }
-    fn delegated_ink_metadata(&self) -> Option<&viz_common::compositor_frame_metadata::DelegatedInkMetadata> {
-        self.delegated_ink_metadata.as_deref()
-    }
-    fn set_delegated_ink_metadata(&mut self, value: Box<viz_common::compositor_frame_metadata::DelegatedInkMetadata>) {
-        self.delegated_ink_metadata = Some(value);
-    }
-    fn TakeTrackedElementRects(&mut self) -> layerize_commit::viz_metadata::TrackedElementRects {
-        std::mem::take(&mut self.tracked_element_rects)
-    }
-    fn set_screenshot_destination(&mut self, value: UnguessableToken) {
-        self.screenshot_destination = Some(value);
-    }
-    fn transition_directives_mut(&mut self) -> &mut Vec<crate::runtime::metadata::TransitionDirective> {
-        &mut self.transition_directives
-    }
-    fn set_interval_frame_time(&mut self, value: TimeTicks) {
-        self.frame_interval_inputs.frame_time = value;
-    }
-    fn set_interval_has_input(&mut self, value: bool) {
-        self.frame_interval_inputs.has_input = value;
-    }
-    fn set_interval_has_user_input(&mut self, value: bool) {
-        self.frame_interval_inputs.has_user_input = value;
-    }
-    fn set_major_scroll_speed(&mut self, value: f32) {
-        self.frame_interval_inputs
-            .major_scroll_speed_in_pixels_per_second = value;
-    }
-    fn AppendContentInterval(
-        &mut self,
-        kind: HostContentFrameIntervalType,
-        interval: TimeDelta,
-        duplicate_count: u32,
-    ) {
-        self.frame_interval_inputs
-            .content_interval_info
-            .push(ContentFrameIntervalInfo {
-                kind,
-                frame_interval: interval,
-                duplicate_count,
-            });
-    }
-    fn set_has_only_content_frame_interval_updates(&mut self, value: bool) {
-        self.frame_interval_inputs
-            .has_only_content_frame_interval_updates = value;
-    }
-    fn latency_info(&self) -> &[crate::runtime::input::LatencyInfo] {
-        &self.latency_info
-    }
-    fn latency_info_mut(&mut self) -> &mut Vec<crate::runtime::input::LatencyInfo> {
-        &mut self.latency_info
-    }
-    fn TakeLatencyInfo(&mut self) -> Vec<crate::runtime::input::LatencyInfo> {
-        std::mem::take(&mut self.latency_info)
-    }
-    fn begin_frame_ack(&self) -> &crate::runtime::frame::BeginFrameAck {
-        &self.begin_frame_ack
-    }
-    fn set_submit_compositor_frame_time(&mut self, value: TimeTicks) {
-        self.trees_in_viz_timing_details.submit_compositor_frame = value;
-    }
-}
 
 // Source dependency: ui/gfx/selection_bound.h:24-80; selection_bound.cc:15-57.
 #[derive(Clone, Debug, Default)]
@@ -227,112 +69,57 @@ impl PartialEq for SelectionBound {
             && self.visible_edge_end == rhs.visible_edge_end
     }
 }
-impl crate::cc::trees::layer_tree_impl::services::LayerTreeSelectionBound for SelectionBound {
-    fn r#type(&self) -> crate::cc::trees::layer_tree_impl::services::SelectionBoundType {
+// Source: cc/input/layer_selection_bound.h (viz::SelectionBound accessors).
+impl SelectionBound {
+    pub fn r#type(&self) -> crate::cc::trees::layer_tree_impl::services::SelectionBoundType {
         self.kind
     }
-    fn visible(&self) -> bool {
+    pub fn visible(&self) -> bool {
         self.visible
     }
-    fn edge_start(&self) -> PointF {
+    pub fn edge_start(&self) -> PointF {
         self.edge_start
     }
-    fn edge_end(&self) -> PointF {
+    pub fn edge_end(&self) -> PointF {
         self.edge_end
     }
-    fn SetEdgeStart(&mut self, point: PointF) {
+    pub fn SetEdgeStart(&mut self, point: PointF) {
         self.edge_start = point;
         self.edge_start_rounded = layerize_commit::geometry::Point::new(
             point.x().round() as i32,
             point.y().round() as i32,
         );
     }
-    fn SetEdgeEnd(&mut self, point: PointF) {
+    pub fn SetEdgeEnd(&mut self, point: PointF) {
         self.edge_end = point;
         self.edge_end_rounded = layerize_commit::geometry::Point::new(
             point.x().round() as i32,
             point.y().round() as i32,
         );
     }
-    fn SetVisibleEdgeStart(&mut self, point: PointF) {
+    pub fn SetVisibleEdgeStart(&mut self, point: PointF) {
         self.visible_edge_start = point;
     }
-    fn SetVisibleEdgeEnd(&mut self, point: PointF) {
+    pub fn SetVisibleEdgeEnd(&mut self, point: PointF) {
         self.visible_edge_end = point;
     }
-    fn set_type(&mut self, value: crate::cc::trees::layer_tree_impl::services::SelectionBoundType) {
+    pub fn set_type(&mut self, value: crate::cc::trees::layer_tree_impl::services::SelectionBoundType) {
         self.kind = value;
     }
-    fn SetEdge(&mut self, start: PointF, end: PointF) {
+    pub fn SetEdge(&mut self, start: PointF, end: PointF) {
         self.SetEdgeStart(start);
         self.SetEdgeEnd(end);
     }
-    fn SetVisibleEdge(&mut self, start: PointF, end: PointF) {
+    pub fn SetVisibleEdge(&mut self, start: PointF, end: PointF) {
         self.SetVisibleEdgeStart(start);
         self.SetVisibleEdgeEnd(end);
     }
-    fn set_visible(&mut self, visible: bool) {
+    pub fn set_visible(&mut self, visible: bool) {
         self.visible = visible;
-    }
-}
-impl crate::cc::trees::layer_tree_host_impl::services::HostImplTrackedElementRect for TrackedElementRect {
-    fn visible_bounds(&self) -> layerize_commit::geometry::Rect {
-        self.visible_bounds
-    }
-    fn should_exclude_fixed_and_sticky_occlusions(&self) -> bool {
-        self.should_exclude_fixed_and_sticky_occlusions
-    }
-}
-impl crate::cc::trees::layer_tree_host_impl::services::HostMetadataTrackedElementRect for TrackedElementRect {
-    fn should_add_to_compositor_frame_metadata(&self) -> bool {
-        self.should_add_to_compositor_frame_metadata
-    }
-    fn set_visible_bounds(&mut self, bounds: layerize_commit::geometry::Rect) {
-        self.visible_bounds = bounds;
-    }
-}
-impl crate::cc::trees::layer_tree_host_impl::services::HostTrackedElementRects for TrackedElementRects
-{
-    type Features<'a>
-        = std::iter::Map<
-        std::collections::btree_map::Iter<'a, TrackedElementFeature, Vec<TrackedElementRect>>,
-        fn(
-            (&'a TrackedElementFeature, &'a Vec<TrackedElementRect>),
-        ) -> (&'a TrackedElementFeature, &'a [TrackedElementRect]),
-    >
-    where
-        Self: 'a ;
-    fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-    fn iter(&self) -> Self::Features<'_> {
-        self.0.iter().map(|(key, value)| (key, value.as_slice()))
-    }
-    fn Append(&mut self, feature: TrackedElementFeature, rect: TrackedElementRect) {
-        self.0.entry(feature).or_default().push(rect);
-    }
-}
-impl
-    crate::cc::trees::layer_tree_host_impl::services::HostRegionCaptureBounds for RegionCaptureBounds
-{
-    type Bounds<'a>
-        = std::collections::btree_map::Iter<'a, RegionCaptureCropId, layerize_commit::geometry::Rect>
-    where
-        Self: 'a ;
-    fn bounds(&self) -> Self::Bounds<'_> {
-        self.0.iter()
-    }
-    fn Set(&mut self, id: RegionCaptureCropId, bounds: layerize_commit::geometry::Rect) {
-        self.0.insert(id, bounds);
     }
 }
 // gfx::PresentationFeedback, gfx::SwapTimings and viz::FrameTimingDetails are
 // components/viz/common values (viz_common::frame_timing_details).
 pub use viz_common::frame_timing_details::{FrameTimingDetails, PresentationFeedback, SwapTimings};
-impl crate::cc::trees::layer_tree_host_impl::services::HostFrameTimingDetails for FrameTimingDetails {
-    fn PresentationTimestamp(&self) -> TimeTicks {
-        self.presentation_feedback.timestamp
-    }
-}
 
 

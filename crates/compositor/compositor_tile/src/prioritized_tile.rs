@@ -6,10 +6,9 @@
 //         cc/tiles/prioritized_tile.cc:1-10,44.
 // Modules replace includes, forward declarations, export and namespaces.
 use crate::{
-    prioritized_tile_types::{PrioritizedTileTraceContext, RasterSourceTraceId},
     tile::Tile,
     tile_priority::{TilePriority, TileResolutionToString},
-    tile_types::{PictureLayerTilingId, TileId},
+    tile_types::{PictureLayerTilingId, TileId, TileTraceContext},
 };
 use compositor_tree::property_types::PropertyTrace;
 use std::sync::Arc;
@@ -103,13 +102,17 @@ impl PrioritizedTile {
         tile: &Tile,
         raster_source: &Option<Arc<R>>,
         value: &mut (impl PropertyTrace + crate::tile_priority::TilePriorityTrace),
-        trace: &impl PrioritizedTileTraceContext,
+        trace: &impl TileTraceContext,
     ) {
         tile.AsValueInto(value, trace);
         let id = raster_source
             .as_ref()
             .map_or(0, |source| Arc::as_ptr(source) as *const () as usize);
-        trace.SetIDRef(RasterSourceTraceId(id), value, "picture_pile");
+        // viz::TracedValue::SetIDRef(raster_source_.get(), value,
+        // "picture_pile"): a dictionary holding the pointer as "id_ref".
+        value.BeginDictionary("picture_pile");
+        value.SetString("id_ref", &format!("0x{id:x}"));
+        value.EndDictionary();
         value.BeginDictionary("combined_priority");
         self.priority().AsValueInto(value);
         value.SetBoolean("is_occluded", self.is_occluded_);

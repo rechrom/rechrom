@@ -83,69 +83,43 @@ impl RenderingStats {
 /// GPU primitives remain external. A CPU endpoint reports no worker provider;
 /// requesting a GPU lease without such a provider violates the source caller's
 /// preceding Some-provider branch, and must never fabricate a lock/visibility.
-pub(crate) trait CoreGpuCapabilities {
-    fn WorkerContextProvider(&self, sink: HostImplFrameSinkId)
-        -> Option<HostImplContextProviderId>;
-    fn ClientBecameVisible(
-        &self,
-        provider: HostImplContextProviderId,
-    ) -> Box<super::host_owners::ContextVisibility>;
-    fn ClientBecameNotVisible(
-        &self,
-        provider: HostImplContextProviderId,
-        visibility: Option<Box<super::host_owners::ContextVisibility>>,
-    );
-    fn LockRasterContext(
-        &self,
-        provider: HostImplContextProviderId,
-    ) -> super::host_owners::RasterContextLock;
-    fn WorkerClientBecameVisible(
-        &self,
-        lock: &mut super::host_owners::RasterContextLock,
-    ) -> Box<super::host_owners::ContextVisibility>;
-    fn WorkerClientBecameNotVisible(
-        &self,
-        lock: &mut super::host_owners::RasterContextLock,
-        visibility: Option<Box<super::host_owners::ContextVisibility>>,
-    );
-}
 pub(crate) struct CpuNoGpuCapabilities {
     pub sink: HostImplFrameSinkId,
 }
-impl CoreGpuCapabilities for CpuNoGpuCapabilities {
-    fn WorkerContextProvider(
+impl CpuNoGpuCapabilities {
+    pub(crate) fn WorkerContextProvider(
         &self,
         sink: HostImplFrameSinkId,
     ) -> Option<HostImplContextProviderId> {
         assert_eq!(sink, self.sink);
         None
     }
-    fn ClientBecameVisible(
+    pub(crate) fn ClientBecameVisible(
         &self,
         _provider: HostImplContextProviderId,
     ) -> Box<super::host_owners::ContextVisibility> {
         panic!("CPU endpoint has no GPU context; source provider precondition violated")
     }
-    fn ClientBecameNotVisible(
+    pub(crate) fn ClientBecameNotVisible(
         &self,
         _provider: HostImplContextProviderId,
         _visibility: Option<Box<super::host_owners::ContextVisibility>>,
     ) {
         panic!("CPU endpoint has no GPU context; source provider precondition violated")
     }
-    fn LockRasterContext(
+    pub(crate) fn LockRasterContext(
         &self,
         _provider: HostImplContextProviderId,
     ) -> super::host_owners::RasterContextLock {
         panic!("CPU endpoint has no raster context to lock; source provider precondition violated")
     }
-    fn WorkerClientBecameVisible(
+    pub(crate) fn WorkerClientBecameVisible(
         &self,
         _lock: &mut super::host_owners::RasterContextLock,
     ) -> Box<super::host_owners::ContextVisibility> {
         panic!("CPU endpoint has no GPU worker context; source provider precondition violated")
     }
-    fn WorkerClientBecameNotVisible(
+    pub(crate) fn WorkerClientBecameNotVisible(
         &self,
         _lock: &mut super::host_owners::RasterContextLock,
         _visibility: Option<Box<super::host_owners::ContextVisibility>>,
@@ -161,9 +135,9 @@ pub(crate) struct CoreServices {
     features: Arc<HostPictureFeatures>,
     config: CoreConfig,
     executor: Arc<dyn CompositorExecutor>,
-    events: Arc<dyn EventSink>,
+    events: Arc<EventSink>,
     stats: Arc<RenderingStats>,
-    gpu: Box<dyn CoreGpuCapabilities>,
+    gpu: CpuNoGpuCapabilities,
     provider_identity: HostImplTaskRunnerProviderId,
 }
 impl CoreServices {
@@ -174,9 +148,9 @@ impl CoreServices {
         features: Arc<HostPictureFeatures>,
         config: CoreConfig,
         executor: Arc<dyn CompositorExecutor>,
-        events: Arc<dyn EventSink>,
+        events: Arc<EventSink>,
         stats: Arc<RenderingStats>,
-        gpu: Box<dyn CoreGpuCapabilities>,
+        gpu: CpuNoGpuCapabilities,
         provider_identity: HostImplTaskRunnerProviderId,
     ) -> Self {
         Self {
@@ -366,7 +340,7 @@ impl CpuHostCoreServices for CoreServices {
     fn ResourceProviderShutdownAndReleaseAllResources(
         &mut self,
         provider: &mut compositor_trees::runtime::host_owners::ClientResourceProvider,
-        client: &mut dyn HostUIResourceReleaseClient,
+        client: &mut compositor_trees::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
         provider.0.ShutdownAndReleaseAllResources(client)
     }
@@ -402,7 +376,7 @@ impl CpuHostCoreServices for CoreServices {
         &mut self,
         observer: &mut crate::runtime::host_owners::RenderFrameMetadataObserver,
     ) {
-        observer.0.BindToCurrentSequence()
+        observer.BindToCurrentSequence()
     }
     fn SetRecordRenderingStats(&mut self, stats: HostImplRenderingStatsId, enabled: bool) {
         self.stats.SetRecordRenderingStats(stats, enabled)
@@ -475,7 +449,7 @@ impl CpuHostCoreServices for CoreServices {
         &self,
         allocator: &'a crate::runtime::host_owners::ChildLocalSurfaceIdAllocator,
     ) -> &'a compositor_values::surface_id::LocalSurfaceId {
-        allocator.0.CurrentLocalSurfaceId()
+        allocator.CurrentLocalSurfaceId()
     }
     fn FrameSequenceTrackerActiveTypes(
         &mut self,
@@ -520,7 +494,7 @@ impl CpuHostCoreServices for CoreServices {
         &mut self,
         observer: &mut crate::runtime::host_owners::RenderFrameMetadataObserver,
     ) {
-        observer.0.DidEndScroll()
+        observer.DidEndScroll()
     }
     fn DelegateSetDeferBeginMainFrameFromImpl(
         &mut self,

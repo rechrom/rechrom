@@ -11,7 +11,6 @@ pub mod begin_frame_policy;
 pub mod begin_frame_tracker;
 pub mod compositor_timing_history;
 pub mod headless_scheduler_state_machine;
-pub mod micro_benchmark;
 pub mod rolling_time_delta_history;
 pub mod scheduler;
 pub mod scheduler_host;

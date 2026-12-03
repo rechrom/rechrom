@@ -14,7 +14,6 @@ use super::{
 };
 use layerize_commit::geometry::Rect;
 use crate::cc::layers::layer_impl::context::LayerImplContext;
-use crate::cc::layers::layer_impl::context::LayerImplSharedQuadState;
 use crate::cc::layers::layer_impl::context::LayerType;
 use crate::cc::layers::layer_impl::layer_tree_impl::Color4f;
 use crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeId;
@@ -57,7 +56,7 @@ impl SolidColorLayerImpl {
     // Source: cc/layers/solid_color_layer_impl.h:26-33; cc/layers/solid_color_layer_impl.cc:33-66.
     pub fn AppendSolidQuads(
         pass: &mut crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>,
-        occlusion: &Occlusion<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>,
+        occlusion: &Occlusion,
         state: crate::runtime::frame::SharedQuadStateHandle,
         visible_layer_rect: Rect,
         color: Color4f,

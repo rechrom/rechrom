@@ -39,6 +39,7 @@ pub type CompositorFrameSubmission =
 /// base::SequencedTaskRunner). The embedding may execute directly or enqueue
 /// on its own thread; the compositor creates no OS thread. Tasks capture
 /// independent work or typed completions, never a Host/Page.
+// Kept: embedder service injected through CompositorServices.
 pub trait CompositorExecutor: Send + Sync {
     fn Now(&self) -> compositor_scheduler::TimeTicks;
     fn Execute(&self, task: Box<dyn FnOnce() + Send>);

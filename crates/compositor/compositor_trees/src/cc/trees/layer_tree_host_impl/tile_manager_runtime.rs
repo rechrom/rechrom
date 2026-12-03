@@ -303,7 +303,7 @@
         pub pending_fully_painted: &'a bool,
         pub likely_draw: &'a mut bool,
         pub image_cache: &'a mut Option<
-            Box<ImageDecodeCacheHolder<crate::runtime::host_owners::ImageDecodeFactory>>,
+            Box<ImageDecodeCacheHolder>,
         >,
         pub compositor_visibility:
             &'a mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
@@ -312,7 +312,7 @@
         pub execution: &'a mut crate::runtime::tile_execution::TileExecution,
         pub raster_provider: &'a mut Option<Box<crate::runtime::host_owners::RasterBufferProvider>>,
         pub raster_queries: &'a mut Option<Box<crate::runtime::host_owners::RasterQueryQueue>>,
-        pub services: &'a mut dyn HostImplServices,
+        pub services: &'a mut crate::runtime::host_services::CpuHostServices,
         // C++ carries direct PictureLayerTiling*/PictureLayerImpl* identities.
         // Resolve the Rust IDs once per native TileManager call so hot raster
         // queue iteration keeps the same O(1) owner lookup semantics instead
@@ -752,14 +752,6 @@
         fn TestSharedImageInterface(&self) -> &dyn PoolSharedImageInterface {
             &self.execution.shared_images
         }
-        fn TaskManagerServices(
-            &self,
-        ) -> Arc<dyn compositor_raster::raster_task::TileTaskManagerServices> {
-            self.execution.diagnostics.clone()
-        }
-        fn GraphTrace(&self) -> &dyn crate::cc::tiles::tile_manager::TileManagerGraphTrace {
-            self.execution.diagnostics.as_ref()
-        }
         fn OnceCommand(
             &self,
             owner: compositor_tile::tile_types::TileManagerId,
@@ -828,14 +820,14 @@
                 format!("unregister_dump owner={}", owner.0),
             );
         }
-        fn TraceScope(&self, event: &'static str) -> Box<dyn TileManagerTraceScope> {
-            Box::new(self.execution.diagnostics.Scope(event))
+        fn TraceScope(&self, event: &'static str) -> TileManagerTraceScope {
+            self.execution.diagnostics.Scope(event)
         }
         fn TraceScopeWithArgs(
             &self,
             event: &'static str,
             arguments: impl FnOnce() -> Vec<TileManagerTraceArgument>,
-        ) -> Box<dyn TileManagerTraceScope> {
+        ) -> TileManagerTraceScope {
             if self.execution.config.trace_enabled {
                 for argument in arguments() {
                     let message = match argument {
@@ -1311,7 +1303,6 @@
         environment: &dyn HostPictureReadEnvironment,
         host: &mut HostPictureNotificationParts<'_>,
     ) {
-        use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerStorage;
         let (layers, fields) = tree.SplitLayerTreeFields();
         layers.WithStorageAndTracking(|storage, tracking| {
             let Some(layer) = storage.LayerByIdMut(layer_id) else {
@@ -1482,11 +1473,6 @@
                 previous_callback_id,
             )
         }
-        fn TaskManagerServices(
-            &self,
-        ) -> Arc<dyn compositor_raster::raster_task::TileTaskManagerServices> {
-            Runtime::TaskManagerServices(self)
-        }
         fn DestroyCheckerImageTracker(&mut self, id: CheckerImageTrackerId) {
             Runtime::DestroyCheckerImageTracker(self, id)
         }
@@ -1534,9 +1520,6 @@
         ) -> compositor_resource::resource_types::SharedImageFormat {
             Runtime::GetTileFormat(self, client)
         }
-        fn GraphTrace(&self) -> &dyn crate::cc::tiles::tile_manager::TileManagerGraphTrace {
-            Runtime::GraphTrace(self)
-        }
         fn ShouldRecordSubsampledMetric(&self, sampling_rate: f32) -> bool {
             Runtime::ShouldRecordSubsampledMetric(self, sampling_rate)
         }
@@ -1581,7 +1564,7 @@
             &self,
             event: &'static str,
             arguments: impl FnOnce() -> Vec<TileManagerTraceArgument>,
-        ) -> Box<dyn TileManagerTraceScope> {
+        ) -> TileManagerTraceScope {
             Runtime::TraceScopeWithArgs(self, event, arguments)
         }
         fn AllTilesDoneCommand(
@@ -1757,7 +1740,7 @@
         ) -> Box<EvictionTilePriorityQueue> {
             Runtime::BuildEvictionQueue(self, client)
         }
-        fn TraceScope(&self, event: &'static str) -> Box<dyn TileManagerTraceScope> {
+        fn TraceScope(&self, event: &'static str) -> TileManagerTraceScope {
             Runtime::TraceScope(self, event)
         }
         fn TraceInstant(

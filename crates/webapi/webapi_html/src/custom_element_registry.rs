@@ -21,7 +21,7 @@ use dom::custom_elements::{
     CustomElementOptions, CustomElementRegistrationError, IsValidCustomElementName,
 };
 use dom::DOM;
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
+use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::{
     HostObjectRef, HostResult, HostSymbol, HostValue, JavaScriptFunction, JavaScriptHostRuntime,
     JavaScriptPromiseCapability, JavaScriptUndefined,

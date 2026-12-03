@@ -14,7 +14,6 @@ use super::{
 };
 use crate::{
     picture_layer_tiling_types::WithTilingClient,
-    prioritized_tile_types::PrioritizedTileResidentExt,
     tile_types::{PictureLayerTilingId, TileId},
     tiling_data::Iterator,
 };
@@ -133,12 +132,12 @@ impl TilingSetRasterQueueRequired {
     fn IsTileRequired(&self, tile: &PrioritizedTile, context: &dyn RasterQueueContext) -> bool {
         (self.type_ == Some(Type::REQUIRED_FOR_ACTIVATION)
             && tile
-                .tile::<crate::picture_layer_tiling::PictureLayerTiling>(context)
+                .tile(context)
                 .expect("source nonnull tile")
                 .required_for_activation())
             || (self.type_ == Some(Type::REQUIRED_FOR_DRAW)
                 && tile
-                    .tile::<crate::picture_layer_tiling::PictureLayerTiling>(context)
+                    .tile(context)
                     .expect("source nonnull tile")
                     .required_for_draw())
     }

@@ -52,7 +52,8 @@ pub struct ViewportMetrics {
 /// Live operations supplied by the compositor facade. Values are deliberately
 /// limited to what viewport policy consumes; no LayerTreeImpl or ScrollTree
 /// owner crosses the package boundary.
-// C2: moves with cc::Viewport's LayerTreeHostImpl facet (facade impl).
+// Kept: documented upward facet: cc::Viewport's LayerTreeHostImpl* reads
+// (cc/input/viewport.h), implemented by LayerTreeHostImpl above this crate.
 pub trait ViewportRuntime {
     fn ActiveTreeId(&self) -> LayerTreeId;
     fn ScrollNode(&self, id: &InputScrollNodeId) -> ViewportScrollNode;
@@ -550,7 +551,8 @@ impl Viewport {
     }
 }
 
-// C2: moves with cc::Viewport's LayerTreeHostImpl facet (facade impl).
+// Kept: documented upward facet: cc::Viewport's LayerTreeHostImpl* reads
+// (cc/input/viewport.h), implemented by LayerTreeHostImpl above this crate.
 pub trait ClampedDeltaContext {
     fn InnerDelta(&mut self, delta: Vector2dF) -> Vector2dF;
     fn PageScaleFactorForScroll(&self) -> f32;

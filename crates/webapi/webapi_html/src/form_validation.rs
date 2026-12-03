@@ -3,7 +3,7 @@
 //! from crates/webapi/webapi/src/form_validation.rs and
 //! crates/webapi/webapi/src/dom_bindings/form_validation.rs. The validity
 //! evaluator and its retained state are Interaction's DefaultActionsUnit
-//! (`interaction::default_actions_unit::form_validation`); this module
+//! (named through `interaction::forms`); this module
 //! projects them to Web IDL and supplies the UA pattern engine.
 //!
 //! The UA validation regexp service uses the existing JavaScript engine's
@@ -12,10 +12,8 @@ use std::{cell::OnceCell, cell::RefCell, rc::Rc};
 
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use dom::DOM;
-use interaction::default::core::html::forms::base_text_input_type::{
-    ScriptRegexp, ScriptRegexpFactory,
-};
-use interaction::input_type::DefaultActionState;
+use interaction::forms::DefaultActionState;
+use interaction::forms::{ScriptRegexp, ScriptRegexpFactory};
 use javascript::javascript_runtime::{HostResult, HostValue};
 use javascript::script_regexp::{RegexpCaseSensitivity, RegexpUnicodeMode, ScriptRegexpContext};
 use webapi_bindings::host_result::{type_error, value};
@@ -51,7 +49,7 @@ impl ScriptRegexpFactory for Engine {
             .get_or_init(|| {
                 Rc::new(Regexp(
                     self.context.Compile(
-                        &interaction::default::core::html::forms::email_input_type::kEmailPattern
+                        &interaction::forms::kEmailPattern
                             .encode_utf16()
                             .collect::<Vec<_>>(),
                         RegexpCaseSensitivity::AsciiInsensitive,
@@ -131,7 +129,7 @@ pub fn CallFormValidation(
         return HostResult::default();
     }
     let validation =
-        match interaction::default_actions_unit::form_validation::ControlValidity(
+        match interaction::forms::ControlValidity(
             document, state, receiver,
         ) {
             Ok(validation) => validation,

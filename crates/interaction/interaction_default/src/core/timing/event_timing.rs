@@ -25,9 +25,10 @@ impl EventTiming {
             return None;
         }
         let entry = performance.EventTimingProcessingStart(&event);
-        let task_scope = performance
-            .SoftNavigationHeuristics()
-            .and_then(|heuristics| heuristics.MaybeCreateTaskScopeForEvent(entry.clone()));
+        // event_timing.cc: SoftNavigationHeuristics::MaybeCreateTaskScopeForEvent.
+        // The soft-navigation heuristics are not connected (no heuristics owner
+        // exists), so no task scope is created.
+        let task_scope: Option<foundation::task_attribution::TaskScope> = None;
         Some(Self {
             task_scope,
             performance,

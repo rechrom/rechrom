@@ -161,7 +161,6 @@ impl PaintedScrollbarLayerImpl {
             false,
             c,
         );
-        use crate::cc::layers::layer_impl::context::LayerImplSharedQuadState as _;
         pass.SharedQuadStateMutable(state)
             .MultiplyOpacity(self.painted_opacity_);
         let resource_size = c.tree.GetUIResourceSize(self.thumb_ui_resource_id_);

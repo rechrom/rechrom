@@ -162,15 +162,19 @@ pub struct MetricsPayload {
 /// The scheduler and Host transport the same move-only submission value.
 /// Event owners must reach reporting intact; a detached numeric payload cannot
 /// represent their lifetime or be silently synthesized by Engine glue.
-// C2: moves with CompositorFrameReportingController. SubmitInfo and
-// FrameTimingDetails are facade classes (cc/metrics) today.
+// Kept: the cc/metrics SubmitInfo and viz FrameTimingDetails values the
+// CompositorFrameReportingController virtual below takes; their classes live
+// in the facade (runtime::metrics). Reported: they belong in a value crate
+// below this one, after which this binding goes.
 pub trait SchedulerTypes: 'static {
     type SubmitInfo;
     type FrameTimingDetails;
 }
 
-// C2: moves with CompositorFrameReportingController (cc/metrics), whose class
-// body lives in the facade (runtime::metrics) today; one impl.
+// Kept: cc::CompositorFrameReportingController
+// (cc/metrics/compositor_frame_reporting_controller.h:44-91), whose methods are
+// virtual (test controllers override them); Scheduler holds a raw pointer to
+// it and its body lives in the facade (runtime::metrics).
 pub trait CompositorFrameReportingController<B: SchedulerTypes> {
     fn OnFinishImplFrame(&self, frame_id: BeginFrameId, waiting_for_main: bool);
     fn DidSubmitCompositorFrame(

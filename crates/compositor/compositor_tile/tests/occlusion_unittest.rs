@@ -15,22 +15,8 @@
 use layout_base as _;
 use compositor_tile::occlusion::Occlusion;
 use compositor_tile::simple_enclosed_region::SimpleEnclosedRegion;
-use compositor_tree::geometry::{RRectF, Rect};
-use compositor_values::transform::{RoundedRectTransformBackend, Transform as CcTransform};
-
-// Occlusion never maps a rounded rect; the SkRRect capability is unused here.
-struct NoRoundedRects;
-
-impl RoundedRectTransformBackend for NoRoundedRects {
-    fn TransformRoundedRect(_matrix: [f32; 9], _source: &RRectF, _output: &mut RRectF) -> bool {
-        unreachable!("occlusion tests map no rounded rect")
-    }
-    fn IsRoundedRectValid(_value: &RRectF) -> bool {
-        unreachable!("occlusion tests map no rounded rect")
-    }
-}
-
-type Transform = CcTransform<NoRoundedRects>;
+use compositor_tree::geometry::Rect;
+use compositor_tile::occlusion::Transform;
 
 fn Region() -> SimpleEnclosedRegion {
     SimpleEnclosedRegion::default()
@@ -56,7 +42,7 @@ fn Translated(x: f32, y: f32) -> Transform {
 
 // Source: cc/trees/occlusion_unittest.cc:37-44 (EXPECT_OCCLUSION).
 #[track_caller]
-fn ExpectOcclusion(occlusion: &Occlusion<Transform>, rects: &[Rect; 4], expected: [bool; 4]) {
+fn ExpectOcclusion(occlusion: &Occlusion, rects: &[Rect; 4], expected: [bool; 4]) {
     for i in 0..rects.len() {
         assert_eq!(
             expected[i],
@@ -78,7 +64,7 @@ fn QueryRects() -> [Rect; 4] {
 // Source: cc/trees/occlusion_unittest.cc:16-35
 #[test]
 fn HasOcclusion() {
-    let mut empty = Occlusion::<Transform>::default();
+    let mut empty = Occlusion::default();
     assert!(!empty.HasOcclusion());
 
     empty = Occlusion::new(&Transform::default(), Region(), Region());
@@ -100,7 +86,7 @@ fn IsOccludedNoTransform() {
     let rects = QueryRects();
     let identity = Transform::default();
 
-    let no_occlusion = Occlusion::<Transform>::default();
+    let no_occlusion = Occlusion::default();
     ExpectOcclusion(&no_occlusion, &rects, [false, false, false, false]);
 
     let all_occluded_outside = Occlusion::new(&identity, RegionWH(20, 20), Region());
