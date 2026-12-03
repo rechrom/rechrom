@@ -573,7 +573,7 @@ pub(crate) fn CreateLayoutBindingsHost(
             let layout = layout.borrow();
             let metric = layout::output::LayoutMetric::try_from(name).ok()?;
             layout
-                .Output()?
+                .Query().Output()?
                 .Node(id)
                 .map_or(Some(0.), |node| node.Metric(metric))
         })),
@@ -587,7 +587,7 @@ pub(crate) fn CreateLayoutBindingsHost(
                 .GetDocument()
                 .StandardizedBrowserZoomEnabled();
             layout
-                .Output()
+                .Query().Output()
                 .and_then(|output| output.Node(id))
                 .map_or_else(Vec::new, |node| {
                     node.HTMLClientRectsForDocument(frame_layout_zoom, standardized_browser_zoom)

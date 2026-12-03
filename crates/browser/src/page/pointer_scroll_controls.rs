@@ -15,7 +15,7 @@ impl PageState {
     fn InvalidateCompositedScrollbarPaint(&self, element: foundation::CompositorElementId) {
         let frames = self.local_frames.get().unwrap();
         let requested_main_frame = frames.InvalidateCompositorScrollbarElement(element) || {
-            let target = self.layout_engine.borrow().CompositorScrollbarOwner(element);
+            let target = self.layout_engine.borrow().Query().CompositorScrollbarOwner(element);
             let invalidated = target
                 .is_some_and(|target| self.document.borrow_mut().InvalidatePaintForNode(target));
             if invalidated {
@@ -194,7 +194,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
                 .expect("live overlay task")
         };
         let state = self.state();
-        state.Layout().borrow_mut().ApplyMutation(LayoutMutation::Pointer(
+        state.Layout().borrow_mut().Apply(LayoutMutation::Pointer(
             PointerMutation::ScrollbarFadeTimerFired(&timer.area),
         ));
         state.dirty.set(true);
@@ -363,7 +363,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
             .Pointer().PointerResizeAreaContainsTouchPoint(area, self.PointFromRoot(point))
     }
     fn SetInResizeMode(&self, area: &NativePointerResizeArea, value: bool) {
-        self.state().Layout().borrow_mut().ApplyMutation(LayoutMutation::Pointer(
+        self.state().Layout().borrow_mut().Apply(LayoutMutation::Pointer(
             PointerMutation::SetResizeAreaInResizeMode { area, value },
         ));
     }

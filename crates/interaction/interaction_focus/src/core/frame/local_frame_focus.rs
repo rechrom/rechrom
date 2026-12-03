@@ -139,7 +139,7 @@ impl LocalFrameFocus {
     pub fn Facts(&self, node_id: u64) -> Option<LayoutFocusNavigationFacts> {
         self.Read(|engine| {
             engine
-                .Output()?
+                .Query().Output()?
                 .Node(node_id)
                 .map(|node| node.FocusNavigationFacts())
         })
@@ -150,7 +150,7 @@ impl LocalFrameFocus {
     pub fn ReadingFlowNodes(&self, node_id: u64) -> Vec<u64> {
         self.Read(|engine| {
             engine
-                .Output()
+                .Query().Output()
                 .and_then(|output| output.Node(node_id))
                 .map_or_else(Vec::new, |node| node.ReadingFlowNodes())
         })
@@ -165,7 +165,7 @@ impl LocalFrameFocus {
     ) -> Option<FocusgroupGridResult> {
         let owner = self.document.borrow();
         let document = owner.GetDocument();
-        self.Read(|engine| QueryGridFocusgroup(document, engine.Output()?, root, query))
+        self.Read(|engine| QueryGridFocusgroup(document, engine.Query().Output()?, root, query))
             .flatten()
     }
 
@@ -253,7 +253,7 @@ impl LocalFrameFocus {
         let snap_container_candidates = update.snap_container_candidates;
         self.Write(|layout| {
             for (node_id, facts) in editing_facts {
-                layout.ApplyMutation(layout::mutation::LayoutMutation::Selection(
+                layout.Apply(layout::mutation::LayoutMutation::Selection(
                     layout::views::selection::SelectionMutation::UpdateEditingNodeFactsForFocus {
                         node_id,
                         facts,

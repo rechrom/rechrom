@@ -82,7 +82,7 @@ fn content_box_publication_recalculates_rules_before_page_paint() {
         assert_eq!(fragment(&frame.fragments, container).size.width, 290.0);
         assert_eq!(fragment(&frame.fragments, target).size.width, 11.0);
         assert_eq!(fragment(&frame.fragments, target).size.height, 37.0);
-        let sizes = page.GetLayoutEngine().ContainerQuerySizes();
+        let sizes = page.GetLayoutEngine().Query().ContainerQuerySizes();
         assert_eq!(
             sizes.iter().find(|s| s.node_id == container).unwrap().width,
             240.0
@@ -100,7 +100,7 @@ fn content_box_publication_recalculates_rules_before_page_paint() {
         assert_eq!(fragment(&frame.fragments, target).size.height, 10.0);
         assert_eq!(
             page.GetLayoutEngine()
-                .ContainerQuerySizes()
+                .Query().ContainerQuerySizes()
                 .iter()
                 .find(|s| s.node_id == container)
                 .unwrap()

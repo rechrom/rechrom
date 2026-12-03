@@ -755,7 +755,7 @@ impl PageEventHandlerCursorClient for NativeEventHandlerChrome {
         }
         let frame =
             super::local_frame_event_handler::NativeEventHandlerFrame::new(&domain, domain.root);
-        if frame.View().is_none() || !page.layout_engine.borrow().HasCompletedLayoutForHitTest() {
+        if frame.View().is_none() || !page.layout_engine.borrow().Query().HasCompletedLayoutForHitTest() {
             return;
         }
         let engine = domain

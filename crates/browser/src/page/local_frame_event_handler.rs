@@ -641,7 +641,7 @@ impl PageEventHandlerFrameDomain for NativeEventHandlerFrame {
         let embedded = domain
             .WithLayout(token, |layout| {
                 layout
-                    .Output()
+                    .Query().Output()
                     .and_then(|output| output.Node(id))
                     .and_then(|node| node.EmbeddedChildFrameSize())
                     .is_some()

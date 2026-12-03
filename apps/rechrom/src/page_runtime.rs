@@ -3304,7 +3304,7 @@ fn run_document(
             if let Some(control) = find_id(&page, "container") {
                 let layout = page.GetLayoutEngine();
                 let size = layout
-                    .Output()
+                    .Query().Output()
                     .and_then(|output| output.Node(control))
                     .and_then(|node| node.ClientRects().into_iter().next())
                     .map(|rect| (rect.width, rect.height));

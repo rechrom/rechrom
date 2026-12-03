@@ -4,7 +4,7 @@ use support::test_thread;
 use layout::{LayoutEngine, paint::FragmentPaintData, input::{ComputedStyle, ConstraintSpace}, testing::{LayoutObject, LayoutObjectTree}, mutation::{LayoutMutation, LayoutTreeUpdate}};
 
 fn project(engine: &mut LayoutEngine, ids: &[u64]) {
-    engine.ApplyMutation(LayoutMutation::TreeUpdate(
+    engine.Apply(LayoutMutation::TreeUpdate(
         &mut |tree: &mut LayoutTreeUpdate<'_>| {
             let style = ComputedStyle {
                 width: Some(200.),
@@ -27,8 +27,8 @@ fn project(engine: &mut LayoutEngine, ids: &[u64]) {
 fn new_engine(space: &ConstraintSpace) -> LayoutEngine {
     let registry = browser::CreateLayoutRegistry();
     let mut engine = LayoutEngine::new(&registry);
-    engine.ApplyMutation(LayoutMutation::Constraints(space));
-    engine.ApplyMutation(LayoutMutation::ReplaceTree(
+    engine.Apply(LayoutMutation::Constraints(space));
+    engine.Apply(LayoutMutation::ReplaceTree(
         LayoutObjectTree::new_with_factories(space, &registry.objects),
     ));
     engine
@@ -48,7 +48,7 @@ fn geometry(fragment: &FragmentPaintData, out: &mut Vec<(u64, f64, f64, f64, f64
 }
 
 fn layout_geometry(engine: &mut LayoutEngine) -> Vec<(u64, f64, f64, f64, f64)> {
-    engine.Layout();
+    engine.Update(layout::lifecycle::Until::PrePaint);
     let fragment = engine
         .GetLayoutResult()
         .expect("successful layout has fragments");
@@ -89,7 +89,7 @@ fn complete_tree_updates_survive_reorder_removal_and_failed_build() {
             assert_eq!(actual, layout_geometry(&mut engine));
         }
         let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            engine.ApplyMutation(LayoutMutation::TreeUpdate(
+            engine.Apply(LayoutMutation::TreeUpdate(
                 &mut |tree: &mut LayoutTreeUpdate<'_>| {
                     tree.CreateRootDefault(1, &ComputedStyle::default());
                     panic!("intentional failed projection");
@@ -308,7 +308,7 @@ fn complete_dom_projection_matches_fresh_after_input_changes() {
             // An unchanged lifecycle can retain the tree without visiting its
             // objects. Check the output owners, not a full-walk reuse counter.
             let retained_clients = (step == 1).then(|| {
-                let output = engine.Output().unwrap();
+                let output = engine.Query().Output().unwrap();
                 let document = owner.GetDocument();
                 (0..document.NodeCount())
                     .filter_map(|index| {
@@ -329,7 +329,7 @@ fn complete_dom_projection_matches_fresh_after_input_changes() {
             );
             if let Some(retained_clients) = retained_clients {
                 assert!(retained_clients.len() > 5);
-                let output = engine.Output().unwrap();
+                let output = engine.Query().Output().unwrap();
                 for (id, client) in retained_clients {
                     assert_eq!(
                         output.Node(id).unwrap().PaintClientId(),
@@ -392,7 +392,7 @@ fn dirty_subtree_updates_match_fresh_and_retain_clean_sibling_identity() {
             }
         }
         fn complete(engine: &mut LayoutEngine, ids: &[u64], width: f64) {
-            engine.ApplyMutation(LayoutMutation::TreeUpdate(&mut |tree| {
+            engine.Apply(LayoutMutation::TreeUpdate(&mut |tree| {
                 let parent = tree.CreateRootDefault(
                     1,
                     &ComputedStyle {
@@ -415,16 +415,16 @@ fn dirty_subtree_updates_match_fresh_and_retain_clean_sibling_identity() {
         }
         let space = browser::CreateBrowserConstraints(320, 240);
         let mut engine = new_engine(&space);
-        assert!(!engine.ApplyMutation(LayoutMutation::RetainTree));
+        assert!(!engine.Apply(LayoutMutation::RetainTree).layout);
         complete(&mut engine, &[7, 8], 80.);
         let before = layout_geometry(&mut engine);
-        assert!(engine.ApplyMutation(LayoutMutation::RetainTree));
-        let clean = engine.Output().unwrap().Node(3).unwrap().PaintClientId();
-        assert!(!engine.ApplyMutation(LayoutMutation::SubtreeUpdate {
+        assert!(engine.Apply(LayoutMutation::RetainTree).layout);
+        let clean = engine.Query().Output().unwrap().Node(3).unwrap().PaintClientId();
+        assert!(!engine.Apply(LayoutMutation::SubtreeUpdate {
             node_id: 2,
             parent_id: 999,
             update: &mut |_, _| panic!("invalid parent was admitted"),
-        }));
+        }).layout);
         let mut unchanged = Vec::new();
         geometry(engine.GetLayoutResult().unwrap(), &mut unchanged);
         assert_eq!(before, unchanged);
@@ -435,17 +435,17 @@ fn dirty_subtree_updates_match_fresh_and_retain_clean_sibling_identity() {
             (&[9, 7], 70.),
             (&[7, 9], 85.),
         ] {
-            assert!(engine.ApplyMutation(LayoutMutation::SubtreeUpdate {
+            assert!(engine.Apply(LayoutMutation::SubtreeUpdate {
                 node_id: 2,
                 parent_id: 1,
                 update: &mut |tree, parent| branch(tree, parent, ids, width),
-            }));
+            }).layout);
             let actual = layout_geometry(&mut engine);
             let mut fresh = new_engine(&space);
             complete(&mut fresh, ids, width);
             assert_eq!(actual, layout_geometry(&mut fresh));
             assert_eq!(
-                engine.Output().unwrap().Node(3).unwrap().PaintClientId(),
+                engine.Query().Output().unwrap().Node(3).unwrap().PaintClientId(),
                 clean
             );
         }

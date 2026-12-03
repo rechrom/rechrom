@@ -582,13 +582,13 @@ impl SVGDocumentAnimation {
         self.document.UpdateSVGResources();
         self.document
             .EmitConstraints(&self.constraints, |mutation| {
-                self.engine.ApplyMutation(mutation);
+                self.engine.Apply(mutation);
             });
         self.document
             .EmitLayoutMutations(&dom::UserInteractionState::default(), |mutation| {
-                self.engine.ApplyMutation(mutation)
+                !self.engine.Apply(mutation).is_empty()
             });
-        self.engine.Layout();
+        self.engine.Update(layout::lifecycle::Until::PrePaint);
         let layout_output = self
             .engine
             .TakePaintOutput()

@@ -2941,7 +2941,7 @@ pub fn BuildLayoutObjectTree(
     engine: &mut LayoutEngine,
 ) -> *mut LayoutObject {
     EmitLayoutMutations(owner, interaction, |mutation| {
-        engine.ApplyMutation(mutation);
+        engine.Apply(mutation);
     });
     engine
         .Pointer().ResidentLayoutTree()

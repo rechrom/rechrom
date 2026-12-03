@@ -205,7 +205,7 @@ impl FrameScrollOwner {
         target_node_id: u64,
     ) -> Box<dyn Iterator<Item = NativeWheelScrollableArea>> {
         self.Layout(|engine| {
-            Box::new(engine.WheelScrollableAreaTraversal(target_node_id))
+            Box::new(engine.Query().WheelScrollableAreaTraversal(target_node_id))
                 as Box<dyn Iterator<Item = NativeWheelScrollableArea>>
         })
         .unwrap_or_else(|| Box::new(std::iter::empty()))
@@ -826,7 +826,7 @@ impl FrameScrollServices {
         let node_id = node.map(|node| node.Facts().dom_node_id);
         self.owner
             .Layout(|engine| {
-                debug_assert!(engine.Output().is_some());
+                debug_assert!(engine.Query().Output().is_some());
                 if let Some(node_id) = node_id {
                     debug_assert!(engine
                         .EventRegistry()
@@ -879,7 +879,7 @@ impl LocalFrameScrollOwners {
             wheel_areas: RefCell::new(HashMap::new()),
         });
         let layout_viewport = owner
-            .Layout(|engine| engine.LayoutViewportLogicalScrollArea())
+            .Layout(|engine| engine.Query().LayoutViewportLogicalScrollArea())
             .flatten()
             .map(|area| owner.NativeArea(area))
             .expect("prepared local root owns a layout viewport ScrollableArea");

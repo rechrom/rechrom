@@ -103,7 +103,7 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
             &self.constraints,
             layout::lifecycle::LayoutUpdateKind::Layout,
         );
-        let output = self.layout.Output().ok_or(FragmentError::ParseFailed)?;
+        let output = self.layout.Query().Output().ok_or(FragmentError::ParseFailed)?;
         let styles = StagingStyleQueries {
             style: &self.style,
             document: document.GetDocument(),

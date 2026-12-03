@@ -190,7 +190,7 @@ impl Page {
             .ok_or_else(|| io::Error::other("scroll hit test requires a frame"))?;
         let layout = self.state.layout_engine.borrow();
         let output = layout
-            .Output()
+            .Query().Output()
             .ok_or_else(|| io::Error::other("scroll hit test requires layout"))?;
         let paint = self.state.paint_engine.borrow();
         let query = PreparedResidentCursorQuery {
@@ -484,18 +484,20 @@ impl Page {
                         .state
                         .layout_engine
                         .borrow()
-                        .CompositorScrollArea(native_element)
+                        .Query().CompositorScrollArea(native_element)
                         .map(|area| area.target_node_id);
                     if target.is_some_and(|target| {
-                        self.state
+                        !self
+                            .state
                             .layout_engine
                             .borrow_mut()
-                            .ApplyMutation(layout::mutation::LayoutMutation::Scroll(
+                            .Apply(layout::mutation::LayoutMutation::Scroll(
                                 layout::mutation::ScrollMutation::UpdateScrollbarsHiddenIfOverlay {
                                     node_id: target,
                                     hidden,
                                 },
                             ))
+                            .is_empty()
                     }) {
                         self.state.InvalidateLayoutOutput();
                         self.state.scroll_only.set(true);
@@ -561,7 +563,7 @@ impl Page {
             .state
             .layout_engine
             .borrow()
-            .Output()
+            .Query().Output()
             .map(|output| output.Root())
             .filter(|node| node.PaintClientId() == owner_client_id)
             .map(|node| node.ScrollRange());

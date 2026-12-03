@@ -112,13 +112,13 @@ fn body() {
             d.AppendChild(ids["r1"], ids["f0"]);
         }
         crate::style_services::ResolveLayoutStyles(&mut owner, &space);
-        engine.ApplyMutation(layout::mutation::LayoutMutation::Constraints(&space));
+        engine.Apply(layout::mutation::LayoutMutation::Constraints(&space));
         let root = crate::test_thread::BuildDOMProjection(
             &mut owner,
             &dom::UserInteractionState::default(),
             &mut engine,
         );
-        engine.Layout();
+        engine.Update(layout::lifecycle::Until::PrePaint);
         let fragments = engine
             .GetLayoutResult()
             .expect("successful layout has fragments");

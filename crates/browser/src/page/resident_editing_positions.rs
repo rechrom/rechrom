@@ -22,7 +22,7 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
         }
         let layout = state.layout_engine.borrow();
         layout
-            .Output()
+            .Query().Output()
             .expect("cursor layout view")
             .CursorVisibleContentRectExcludingScrollbars()
             .expect("cursor frame geometry")
@@ -39,7 +39,7 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
             .borrow()
             .clone()
             .expect("embedding interaction text settings");
-        let has_layout_view = state.layout_engine.borrow().Output().is_some();
+        let has_layout_view = state.layout_engine.borrow().Query().Output().is_some();
         interaction::embedder::editing::ContainsPoint(
                 selection,
                 state.document.Handle(),
@@ -114,7 +114,7 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
         let state = self.0.upgrade().expect("live cursor frame");
         let layout = state.layout_engine.borrow();
         layout
-            .Output()
+            .Query().Output()
             .expect("cursor layout view")
             .CursorContentLocalToRootAncestorPoint(point)
     }
@@ -125,7 +125,7 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
         let state = self.0.upgrade().expect("live cursor frame");
         let layout = state.layout_engine.borrow();
         layout
-            .Output()
+            .Query().Output()
             .expect("cursor layout view")
             .CursorMapContentRectToRootAncestorSpace(rect)
     }
@@ -135,7 +135,7 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
         let result = state
             .layout_engine
             .borrow()
-            .CurrentLayoutNode(node)?
+            .Query().CurrentLayoutNode(node)?
             .NativeNodeOwner();
         result
     }

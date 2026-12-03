@@ -289,7 +289,7 @@ impl LocalFrameDomain {
         let size = self
             .WithParentLayout(&frame, |layout| {
                 layout
-                    .Output()
+                    .Query().Output()
                     .and_then(|output| output.Node(frame.state.Owner()?.Id()))
                     .and_then(|node| node.EmbeddedChildFrameSize())
             })
@@ -429,7 +429,7 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
             Some((_, runtime)) => runtime.document.borrow().GetDocument().IsActive(),
             None => {
                 owners.page.document.borrow().GetDocument().IsActive()
-                    && owners.page.layout_engine.borrow().Output().is_some()
+                    && owners.page.layout_engine.borrow().Query().Output().is_some()
             }
         })
     }
@@ -702,7 +702,7 @@ impl interaction::embedder::editing::FrameOwnerSelectionSource
             return false;
         }
         let layout = self.runtime.layout.borrow();
-        let Some(output) = layout.Output() else {
+        let Some(output) = layout.Query().Output() else {
             return false;
         };
         let owner = self.runtime.document.borrow();
@@ -886,11 +886,13 @@ impl LocalFrameRuntime {
         let invalidated = {
             let mut layout = self.layout.borrow_mut();
             pending.into_iter().fold(false, |changed, node| {
-                layout.ApplyMutation(layout::mutation::LayoutMutation::Selection(
+                layout.Apply(layout::mutation::LayoutMutation::Selection(
                     layout::views::selection::SelectionMutation::InvalidateTextOverflowLayoutForNode {
                         node_id: node,
                     },
-                )) || changed
+                ))
+                .layout
+                    || changed
             })
         };
         let lifecycle = self.document.borrow().GetDocument().Lifecycle().clone();
@@ -904,7 +906,7 @@ impl LocalFrameRuntime {
         let needs_update = invalidated
             || changed
             || !self.document.borrow().GetStyleImpact().IsEmpty()
-            || self.layout.borrow().Output().is_none();
+            || self.layout.borrow().Query().Output().is_none();
         if needs_update {
             let mut constraints = self.constraints.borrow_mut();
             constraints.available_size = layout::input::Size {

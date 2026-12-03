@@ -12,7 +12,7 @@ fn project_image(
     image_resource_maybe_animated: bool,
     image_resource_error: bool,
 ) {
-    engine.ApplyMutation(LayoutMutation::TreeUpdate(
+    engine.Apply(LayoutMutation::TreeUpdate(
         &mut |tree: &mut LayoutTreeUpdate<'_>| {
             let root_style = ComputedStyle {
                 width: Some(320.0),
@@ -68,13 +68,13 @@ fn fixed_layout_image_natural_size_change_is_paint_only() {
         let space = browser::CreateBrowserConstraints(320, 240);
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
-        engine.ApplyMutation(LayoutMutation::Constraints(&space));
-        engine.ApplyMutation(LayoutMutation::ReplaceTree(
+        engine.Apply(LayoutMutation::Constraints(&space));
+        engine.Apply(LayoutMutation::ReplaceTree(
             LayoutObjectTree::new_with_factories(&space, &registry.objects),
         ));
 
         project_image(&mut engine, 40.0, false, true, 1.0, false, false);
-        engine.Layout();
+        engine.Update(layout::lifecycle::Until::PrePaint);
         let root = engine.Pointer().ResidentLayoutTree().unwrap().Root();
         let parent = unsafe { &*unsafe { &*root }.SlowFirstChild() };
         let image = unsafe { &mut *parent.SlowFirstChild() };
@@ -103,8 +103,8 @@ fn flex_or_auto_sized_layout_image_natural_size_change_requires_layout() {
             let space = browser::CreateBrowserConstraints(320, 240);
             let registry = browser::CreateLayoutRegistry();
             let mut engine = LayoutEngine::new(&registry);
-            engine.ApplyMutation(LayoutMutation::Constraints(&space));
-            engine.ApplyMutation(LayoutMutation::ReplaceTree(
+            engine.Apply(LayoutMutation::Constraints(&space));
+            engine.Apply(LayoutMutation::ReplaceTree(
                 LayoutObjectTree::new_with_factories(&space, &registry.objects),
             ));
 
@@ -117,7 +117,7 @@ fn flex_or_auto_sized_layout_image_natural_size_change_requires_layout() {
                 false,
                 false,
             );
-            engine.Layout();
+            engine.Update(layout::lifecycle::Until::PrePaint);
             let root = engine.Pointer().ResidentLayoutTree().unwrap().Root();
             let parent = unsafe { &*unsafe { &*root }.SlowFirstChild() };
             unsafe { &mut *parent.SlowFirstChild() }.ClearPaintInvalidationFlags();
@@ -152,13 +152,13 @@ fn retained_layout_image_updates_device_pixel_ratio_member() {
         let space = browser::CreateBrowserConstraints(320, 240);
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
-        engine.ApplyMutation(LayoutMutation::Constraints(&space));
-        engine.ApplyMutation(LayoutMutation::ReplaceTree(
+        engine.Apply(LayoutMutation::Constraints(&space));
+        engine.Apply(LayoutMutation::ReplaceTree(
             LayoutObjectTree::new_with_factories(&space, &registry.objects),
         ));
 
         project_image(&mut engine, 40.0, false, true, 1.0, false, false);
-        engine.Layout();
+        engine.Update(layout::lifecycle::Until::PrePaint);
         let root = engine.Pointer().ResidentLayoutTree().unwrap().Root();
         let parent = unsafe { &*unsafe { &*root }.SlowFirstChild() };
         let original = parent.SlowFirstChild();
@@ -184,13 +184,13 @@ fn animated_layout_image_change_delays_full_paint_invalidation() {
         let space = browser::CreateBrowserConstraints(320, 240);
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
-        engine.ApplyMutation(LayoutMutation::Constraints(&space));
-        engine.ApplyMutation(LayoutMutation::ReplaceTree(
+        engine.Apply(LayoutMutation::Constraints(&space));
+        engine.Apply(LayoutMutation::ReplaceTree(
             LayoutObjectTree::new_with_factories(&space, &registry.objects),
         ));
 
         project_image(&mut engine, 40.0, false, true, 1.0, false, false);
-        engine.Layout();
+        engine.Update(layout::lifecycle::Until::PrePaint);
         let root = engine.Pointer().ResidentLayoutTree().unwrap().Root();
         let parent = unsafe { &*unsafe { &*root }.SlowFirstChild() };
         unsafe { &mut *parent.SlowFirstChild() }.ClearPaintInvalidationFlags();
@@ -214,13 +214,13 @@ fn failed_layout_image_retains_last_successful_natural_dimensions() {
         let space = browser::CreateBrowserConstraints(320, 240);
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
-        engine.ApplyMutation(LayoutMutation::Constraints(&space));
-        engine.ApplyMutation(LayoutMutation::ReplaceTree(
+        engine.Apply(LayoutMutation::Constraints(&space));
+        engine.Apply(LayoutMutation::ReplaceTree(
             LayoutObjectTree::new_with_factories(&space, &registry.objects),
         ));
 
         project_image(&mut engine, 40.0, false, true, 1.0, false, false);
-        engine.Layout();
+        engine.Update(layout::lifecycle::Until::PrePaint);
         let root = engine.Pointer().ResidentLayoutTree().unwrap().Root();
         let parent = unsafe { &*unsafe { &*root }.SlowFirstChild() };
         unsafe { &mut *parent.SlowFirstChild() }.ClearPaintInvalidationFlags();
@@ -245,8 +245,8 @@ fn layout_image_contributes_visually_non_empty_pixels_only_once() {
         let space = browser::CreateBrowserConstraints(320, 240);
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
-        engine.ApplyMutation(LayoutMutation::Constraints(&space));
-        engine.ApplyMutation(LayoutMutation::ReplaceTree(
+        engine.Apply(LayoutMutation::Constraints(&space));
+        engine.Apply(LayoutMutation::ReplaceTree(
             LayoutObjectTree::new_with_factories(&space, &registry.objects),
         ));
 

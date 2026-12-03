@@ -24,7 +24,7 @@ impl ResidentFrameSelectionHost {
         let state = self.Owners().ok_or(SerializationError::MissingLayout)?;
         state.EnsureLayoutOutput();
         let layout = state.Layout().borrow();
-        let output = layout.Output().ok_or(SerializationError::MissingLayout)?;
+        let output = layout.Query().Output().ok_or(SerializationError::MissingLayout)?;
         let owner = state.Document().borrow();
         struct Styles<'a> {
             engine: &'a RefCell<style::StyleEngine>,
@@ -92,7 +92,7 @@ impl ResidentFrameSelectionHost {
         };
         match effect {
             E::InvalidateInputCapsLockIndicatorPaint(node) => {
-                state.layout_engine.borrow_mut().ApplyMutation(
+                state.layout_engine.borrow_mut().Apply(
                     layout::mutation::LayoutMutation::FormControl(
                         layout::views::form_control::FormControlMutation::InvalidateInputCapsLockIndicatorPaint {
                             node_id: node,
@@ -105,7 +105,7 @@ impl ResidentFrameSelectionHost {
                 state
                     .layout_engine
                     .borrow_mut()
-                    .ApplyMutation(layout::mutation::LayoutMutation::Selection(
+                    .Apply(layout::mutation::LayoutMutation::Selection(
                         layout::views::selection::SelectionMutation::MarkSelectionEndpointPaintingLayerNeedsRepaint {
                             node_id: node,
                         },
@@ -117,7 +117,7 @@ impl ResidentFrameSelectionHost {
                 state
                     .layout_engine
                     .borrow_mut()
-                    .ApplyMutation(layout::mutation::LayoutMutation::Selection(
+                    .Apply(layout::mutation::LayoutMutation::Selection(
                         layout::views::selection::SelectionMutation::InvalidateDocumentMarkerPaint {
                             id: node,
                         },
@@ -296,7 +296,7 @@ impl FrameSelectionOwners {
     ) -> foundation::gfx::Rect {
         self.EnsureLayoutOutput();
         let layout = self.Layout().borrow();
-        let Some(output) = layout.Output() else {
+        let Some(output) = layout.Query().Output() else {
             return Default::default();
         };
         let owner = self.Document().borrow();
@@ -305,7 +305,7 @@ impl FrameSelectionOwners {
             output,
             selection,
             extent,
-            foundation::LayoutUnit::from_f64(layout.GetConstraints().device_pixel_ratio.max(1.0))
+            foundation::LayoutUnit::from_f64(layout.Query().GetConstraints().device_pixel_ratio.max(1.0))
                 .ToDouble(),
         )
     }
@@ -327,7 +327,7 @@ impl FrameSelectionOwners {
         let (frame, runtime) = self.child.as_ref().expect("child effects owner");
         match effect {
             E::InvalidateInputCapsLockIndicatorPaint(node) => {
-                runtime.layout.borrow_mut().ApplyMutation(
+                runtime.layout.borrow_mut().Apply(
                     layout::mutation::LayoutMutation::FormControl(
                         layout::views::form_control::FormControlMutation::InvalidateInputCapsLockIndicatorPaint {
                             node_id: node,
@@ -336,7 +336,7 @@ impl FrameSelectionOwners {
                 );
             }
             E::MarkSelectionEndpointPaintingLayerNeedsRepaint(node) => {
-                runtime.layout.borrow_mut().ApplyMutation(
+                runtime.layout.borrow_mut().Apply(
                     layout::mutation::LayoutMutation::Selection(
                         layout::views::selection::SelectionMutation::MarkSelectionEndpointPaintingLayerNeedsRepaint {
                             node_id: node,
@@ -348,7 +348,7 @@ impl FrameSelectionOwners {
                 runtime
                     .layout
                     .borrow_mut()
-                    .ApplyMutation(layout::mutation::LayoutMutation::Selection(
+                    .Apply(layout::mutation::LayoutMutation::Selection(
                         layout::views::selection::SelectionMutation::InvalidateDocumentMarkerPaint {
                             id: node,
                         },
@@ -426,7 +426,7 @@ impl
     }
     fn HasLayoutView(&self) -> bool {
         self.Owners()
-            .is_some_and(|owners| owners.Layout().borrow().Output().is_some())
+            .is_some_and(|owners| owners.Layout().borrow().Query().Output().is_some())
     }
     fn InvalidateStyleAndPaintForSelection(&self) {
         let Some(owners) = self.Owners() else {
@@ -824,7 +824,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         let owner = state.Document().borrow();
         interaction::embedder::editing::CaretSelectionForContentsHit(
             owner.GetDocument(),
-            layout.Output()?,
+            layout.Query().Output()?,
             selection,
             target,
             position,
@@ -863,7 +863,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         let result = {
             let layout = state.Layout().borrow();
             let owner = state.Document().borrow();
-            layout.Output().and_then(|output| {
+            layout.Query().Output().and_then(|output| {
                 interaction::embedder::editing::VisibleDOMSelectionRootEditableElementForFocus(
                     owner.GetDocument(),
                     output,
@@ -886,7 +886,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         let state = self.Owners()?;
         state.EnsureLayoutOutput();
         let layout = state.Layout().borrow();
-        let output = layout.Output()?;
+        let output = layout.Query().Output()?;
         let owner = state.Document().borrow();
         interaction::embedder::editing::CreateVisibleDOMSelectionForFocus(
             owner.GetDocument(),
@@ -902,7 +902,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         let state = self.Owners()?;
         state.EnsureLayoutOutput();
         let layout = state.Layout().borrow();
-        let output = layout.Output()?;
+        let output = layout.Query().Output()?;
         let owner = state.Document().borrow();
         interaction::embedder::editing::VisibleDOMSelectionRootEditableElementForFocus(
             owner.GetDocument(),
@@ -984,7 +984,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         let state = self.Owners()?;
         state.EnsureLayoutOutput();
         let layout = state.Layout().borrow();
-        let output = layout.Output()?;
+        let output = layout.Query().Output()?;
         let owner = state.Document().borrow();
         interaction::embedder::editing::QueryCompositionText(
             owner.GetDocument(),
@@ -1020,7 +1020,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
             selection,
             false,
         );
-        layout.AbsoluteLayoutSelectionBounds()
+        layout.Query().AbsoluteLayoutSelectionBounds()
     }
 
     fn ScrollSelectionRectToVisible(
