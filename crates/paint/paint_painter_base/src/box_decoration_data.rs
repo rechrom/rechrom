@@ -4,7 +4,8 @@ use layout::values::BackgroundBleedAvoidance;
 use paint_input_types::layout_input::BorderLineStyle;
 use layout_style::style::appearance::AppearanceValue;
 
-use crate::box_painter_base::{BackgroundLayerOccludesFollowingLayers, BackgroundRadii};
+use crate::box_painter_base::BackgroundRadii;
+use layout_style_paint::visited_dependent_color::{ColorLonghand, VisitedDependentColorFast};
 use prepaint::contoured_border_geometry::IncludedBorderEdges;
 use crate::paint_info::PaintInfo;
 use crate::paint_object::PaintObject;
@@ -37,25 +38,29 @@ impl BoxDecorationData {
         let fragment = node
             .Fragment()
             .expect("box decoration requires a fragment");
-        let style = &fragment.paint.style;
+        // The painted fragment's live style (BoxDecorationData takes
+        // `const ComputedStyle& style`, box_decoration_data.h:24-41).
+        let style = node.Style();
         let has_appearance = fragment.paint.FormControl().is_some_and(|control| {
             !matches!(
                 control.appearance,
                 AppearanceValue::kNone | AppearanceValue::kAuto
             )
         });
+        // ComputedStyle::HasBackground(): the visited-dependent
+        // background-color is not fully transparent, or a layer has an image.
         let has_background = fragment.paint.HasBackground()
             || fragment.IsPageBorderBox()
-            || style.background_color().alpha > 0.0
-            || style.has_background_images()
-            || (paint_info.ShouldOmitCompositingInfo() && style.has_backdrop_filters());
+            || VisitedDependentColorFast(style, ColorLonghand::kBackgroundColor).Alpha() > 0.0
+            || style.HasBackgroundImage()
+            || (paint_info.ShouldOmitCompositingInfo() && style.HasBackdropFilter());
         let should_paint_background = has_background
             && !fragment.paint.BackgroundTransfersToView()
             && !paint_info.ShouldSkipBackground();
         let border = IncludedBorderEdges(fragment);
         let widths = [border.top, border.right, border.bottom, border.left];
         let has_non_collapsed_border_decoration = !fragment.ViewHasCollapsedBorders()
-            && (style.has_border_image()
+            && (!style.BorderImage().GetImage().is_null()
                 || widths.iter().enumerate().any(|(edge, width)| {
                     *width > 0.0
                         && !matches!(
@@ -65,8 +70,10 @@ impl BoxDecorationData {
                 }));
         let should_paint_border = !paint_info.IsPaintingBackgroundInContentsSpace()
             && has_non_collapsed_border_decoration;
-        let should_paint_shadow =
-            !paint_info.IsPaintingBackgroundInContentsSpace() && style.box_shadow_count() != 0;
+        // `style.BoxShadow()` (box_decoration_data.h:149-151).
+        let should_paint_shadow = !paint_info.IsPaintingBackgroundInContentsSpace()
+            && unsafe { style.BoxShadow().as_ref() }
+                .is_some_and(|shadows| !shadows.Shadows().is_empty());
 
         let should_paint_gap_decorations =
             fragment.ViewGapRules().is_some() && !paint_info.ShouldSkipGapDecorations();
@@ -168,12 +175,20 @@ impl BoxDecorationData {
         let fragment = node
             .Fragment()
             .expect("box decoration requires a fragment");
-        let style = &fragment.paint.style;
+        // BoxBorderPainter's edges resolve each side's visited-dependent
+        // border color (BorderEdge::ObscuresBackgroundEdge).
+        let style = node.Style();
+        let colors = [
+            ColorLonghand::kBorderTopColor,
+            ColorLonghand::kBorderRightColor,
+            ColorLonghand::kBorderBottomColor,
+            ColorLonghand::kBorderLeftColor,
+        ];
         let border = IncludedBorderEdges(fragment);
         let widths = [border.top, border.right, border.bottom, border.left];
         widths.iter().enumerate().all(|(edge, width)| {
             *width > 0.0
-                && style.border_colors()[edge].alpha >= 1.0
+                && VisitedDependentColorFast(style, colors[edge]).Alpha() >= 1.0
                 && !matches!(
                     fragment.paint.BorderStyles()[edge],
                     BorderLineStyle::kNone
@@ -201,7 +216,7 @@ impl BoxDecorationData {
         let fragment = node
             .Fragment()
             .expect("box decoration requires a fragment");
-        let style = &fragment.paint.style;
+        let style = node.Style();
         let border_image =
             fragment.BorderImage(node.DocumentResources().map(|resources| &**resources));
         let has_border_image = border_image.is_some();
@@ -222,11 +237,13 @@ impl BoxDecorationData {
             if fragment.paint.BackgroundShouldAlwaysBeClipped() {
                 return kBackgroundBleedClipOnly;
             }
-            if has_border_radius && style.has_background_images() {
-                let background_images = style.background_images();
-                let top_layer = &background_images[0];
-                if (style.background_color().alpha > 0.0 || background_images.len() > 1)
-                    && !BackgroundLayerOccludesFollowingLayers(top_layer)
+            // box_decoration_data.cc:52-60 over the live top FillLayer.
+            if has_border_radius && style.HasBackgroundImage() {
+                let fill_layer = style.BackgroundLayers();
+                if (VisitedDependentColorFast(style, ColorLonghand::kBackgroundColor).Alpha()
+                    > 0.0
+                    || !fill_layer.Next().is_null())
+                    && !fill_layer.ImageOccludesNextLayers(style)
                 {
                     return kBackgroundBleedClipLayer;
                 }

@@ -474,10 +474,19 @@ impl<'o> PaintContext<'o> {
         if aggregation.rect.is_empty() {
             return;
         }
-        let style = &node.Fragment().expect("source Paint fragment").paint.style;
-        let color_is_fully_transparent = style.color().alpha <= 0.0;
-        let has_text_shadow = style.text_shadow_count() != 0;
-        let has_text_stroke = style.text_stroke_width() != 0.0;
+        // The text's live style: its visited-dependent color, TextShadow()
+        // and TextStrokeWidth() (text_fragment_painter.cc paint timing).
+        let style = node.Style();
+        let color_is_fully_transparent =
+            layout_style_paint::visited_dependent_color::VisitedDependentColorFast(
+                style,
+                layout_style_paint::visited_dependent_color::ColorLonghand::kColor,
+            )
+            .Alpha()
+                <= 0.0;
+        let has_text_shadow = unsafe { style.TextShadow().as_ref() }
+            .is_some_and(|shadows| !shadows.Shadows().is_empty());
+        let has_text_stroke = style.TextStrokeWidth() != 0.0;
         let root = self
             .paint_timing_root_properties
             .as_ref()

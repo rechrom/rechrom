@@ -23,7 +23,7 @@ use prepaint::pre_paint_tree_walk::{
 use crate::PaintArtifact;
 use layout::result::{FragmentPaintData, PaintFragmentCursor, StickyPositionPaintData};
 use paint_input_types::layout_input::{Offset, Size, TransformMatrix};
-use paint_input_types::paint_input::BackgroundAttachment;
+use layout_style::style::computed_style_constants::EFillAttachment;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
@@ -552,15 +552,21 @@ impl RetainedScrollPaintState {
             if fragment_indices.insert(identity, fragments.len()).is_some() {
                 return None;
             }
-            let paintable = f.paint.HasSource() && f.paint.style.visible() && !f.ViewHidden();
+            let paintable = f.paint.HasSource()
+                && node.cursor.Style().Visibility() == foundation::EVisibility::kVisible
+                && !f.ViewHidden();
             let was_recorded = recorded_clients.contains(&(
                 f.paint.DisplayItemClientId(),
                 f.ViewDisplayItemFragment(),
             ));
             let unrecorded_visual_rect = (paintable && !was_recorded)
                 .then(|| {
-                    f.ViewInkOverflow()
-                        .or(f.ViewSelfInkOverflow())
+                    // InkOverflowRect() / SelfInkOverflowRect() of the
+                    // resident fragment or item, read live.
+                    node.cursor
+                        .InkOverflowRect()
+                        .or(node.cursor.SelfInkOverflowRect())
+                        .map(FragmentInkRect)
                         .or(f.ViewBoxSelfVisualOverflow())
                         .or_else(|| f.ViewTextGlyphInk())
                 })
@@ -629,16 +635,18 @@ impl RetainedScrollPaintState {
                 recorded_world: world.unwrap_or(raw_world),
                 properties: properties,
                 unrecorded_visual_rect,
+                // PaintLayerScrollableArea::ShouldOverflowControlsPaintAsOverlay
+                // of the box's live scrollable area, when it owns controls.
                 controls: f
-                    .ViewScrollbars()
-                    .map(|scrollbars| {
+                    .ViewScrollbarsPaintAsOverlay()
+                    .map(|should_paint_as_overlay| {
                         let object = paint_object::PaintObject::FromCursor(
                             node.cursor,
                             Default::default(),
                         );
                         OverflowControlGeometry {
                             transforms: data.FlatReplay().transforms.clone(),
-                            phase: if scrollbars.should_paint_as_overlay {
+                            phase: if should_paint_as_overlay {
                                 if object.is_self_painting_layer()
                                     || object.needs_reorder_overlay_overflow_controls()
                                 {
@@ -895,6 +903,21 @@ fn collect_current_fragments<'a>(
         })
 }
 
+/// A live `PhysicalRect` ink overflow in the fragment paint-rect values the
+/// coverage proof compares.
+fn FragmentInkRect(rect: foundation::PhysicalRect) -> paint_input_types::FragmentPaintRect {
+    paint_input_types::FragmentPaintRect {
+        offset: foundation::LayoutOffset {
+            x: rect.offset.left.ToDouble(),
+            y: rect.offset.top.ToDouble(),
+        },
+        size: foundation::LayoutSize {
+            width: rect.size.width.ToDouble(),
+            height: rect.size.height.ToDouble(),
+        },
+    }
+}
+
 fn has_scroll_dependent_background(
     fragment: &FragmentPaintData,
     fixed_background_acts_as_scroll: bool,
@@ -902,22 +925,29 @@ fn has_scroll_dependent_background(
     if !fragment.paint.HasSource() || fragment.paint.BackgroundTransfersToView() {
         return false;
     }
-    let background_images = fragment.paint.style.background_images();
-    background_images
-        .iter()
-        .any(|layer| match layer.attachment {
-            BackgroundAttachment::kScroll => false,
-            BackgroundAttachment::kLocal => fragment.ViewScrollContainer().is_some(),
-            BackgroundAttachment::kFixed => {
-                let independently_recorded =
-                    fragment.paint.CanCompositeBackgroundAttachmentFixed()
-                        && !fixed_background_acts_as_scroll
-                        && fragment.paint.BackgroundPaintLocation().PaintsBorderBox()
-                        && background_images.len() == 1
-                        && (layer.shader.is_some() || layer.resource_id != 0);
-                !fixed_background_acts_as_scroll && !independently_recorded
-            }
+    // The live `StyleRef().BackgroundLayers()` FillLayer chain; only image
+    // layers depend on the scroll offset (FillLayer::GetImage).
+    let Some(style) = fragment.Style() else {
+        return false;
+    };
+    let image_layers = || {
+        std::iter::successors(Some(style.BackgroundLayers()), |layer| unsafe {
+            layer.Next().as_ref()
         })
+        .filter(|layer| !layer.GetImage().is_null())
+    };
+    let single_image_layer = image_layers().nth(1).is_none();
+    image_layers().any(|layer| match layer.Attachment() {
+        EFillAttachment::kScroll => false,
+        EFillAttachment::kLocal => fragment.ViewScrollContainer().is_some(),
+        EFillAttachment::kFixed => {
+            let independently_recorded = fragment.paint.CanCompositeBackgroundAttachmentFixed()
+                && !fixed_background_acts_as_scroll
+                && fragment.paint.BackgroundPaintLocation().PaintsBorderBox()
+                && single_image_layer;
+            !fixed_background_acts_as_scroll && !independently_recorded
+        }
+    })
 }
 
 fn contains(outer: PaintRect, inner: PaintRect, roundoff: Offset) -> bool {

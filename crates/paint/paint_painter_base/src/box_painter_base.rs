@@ -24,7 +24,8 @@ use paint_input_types::paint_input::{BackgroundBox, BackgroundImageLayer, PaintC
 use prepaint::contoured_border_geometry::{IncludedBorderEdges, ResolveCornerRadii};
 use prepaint::fragment_data::PrePaintFragmentData;
 
-use crate::paint_auto_dark_mode::{ElementRole, InvertColorIfNeeded};
+use crate::paint_auto_dark_mode::{ElementRole, InvertColorIfNeeded, InvertColorIfNeededForStyle};
+use layout_style::style::computed_style::ComputedStyle;
 use crate::paint_object::PaintObject;
 use crate::painter_registry::PainterRegistry;
 
@@ -130,6 +131,73 @@ pub fn BackgroundForPainting(
     )
 }
 
+/// ShouldForceWhiteBackgroundForPrintEconomy over the painted object's live
+/// `ComputedStyle` (box_painter_base.cc, BoxPainterBase::
+/// ShouldForceWhiteBackgroundForPrintEconomy: `style.PrintColorAdjust() ==
+/// EPrintColorAdjust::kEconomy` while printing without backgrounds).
+pub fn ShouldForceWhiteBackgroundForPrintEconomyForStyle(
+    fragment: &FragmentPaintData,
+    style: &ComputedStyle,
+) -> bool {
+    fragment.paint.IsPrinting()
+        && style.PrintColorAdjust() == foundation::EPrintColorAdjust::kEconomy
+        && !fragment.paint.ShouldPrintBackgrounds()
+}
+
+/// `BackgroundForPainting` over the painted object's live `ComputedStyle`.
+/// BoxPainterBase::FillLayerInfo (box_painter_base.cc) forces white only
+/// when the bottom FillLayer would paint a color or an image; the
+/// background color is the style's resolved `BackgroundColor()`.
+/// `auto_dark_mode_paused` is the GraphicsContext's auto-dark state, not a
+/// style value.
+pub fn BackgroundForPaintingForStyle(
+    fragment: &FragmentPaintData,
+    style: &ComputedStyle,
+    auto_dark_mode_paused: bool,
+) -> (Color, bool) {
+    let color = layout_style_paint::paint_style_export::StyleColor(style, style.BackgroundColor());
+    let (color, paints_background_images) =
+        if ShouldForceWhiteBackgroundForPrintEconomyForStyle(fragment, style) {
+            // BoxBackgroundPaintContext::ShouldSkipBackgroundIfWhite: page
+            // border boxes stay transparent.
+            if fragment.IsPageBorderBox() {
+                return (Color::default(), false);
+            }
+            let bottom_layer_has_image = {
+                let mut layer = style.BackgroundLayers();
+                while let Some(next) = unsafe { layer.Next().as_ref() } {
+                    layer = next;
+                }
+                !layer.GetImage().is_null()
+            };
+            let paints_white = color.alpha > 0.0 || bottom_layer_has_image;
+            (
+                if paints_white {
+                    Color {
+                        red: 1.0,
+                        green: 1.0,
+                        blue: 1.0,
+                        alpha: 1.0,
+                    }
+                } else {
+                    Color::default()
+                },
+                false,
+            )
+        } else if fragment.paint.InForcedColorsMode()
+            && fragment.ViewIsInlineBox()
+            && style.ForcedColorAdjust() == foundation::EForcedColorAdjust::kAuto
+        {
+            (color, false)
+        } else {
+            (color, true)
+        };
+    (
+        InvertColorIfNeededForStyle(style, auto_dark_mode_paused, color, ElementRole::kBackground),
+        paints_background_images,
+    )
+}
+
 pub fn DecorationVisualRect(node: PaintObject<'_, '_>) -> PaintRect {
     DecorationVisualRectFor(node, node.FragmentData())
 }
@@ -144,20 +212,48 @@ pub fn DecorationVisualRectFor(
         .Fragment()
         .expect("paint tree node has a fragment");
     // BoxPainter::VisualRect:124-129; inline boxes use their item ink overflow.
-    let rect = fragment
-        .ViewBoxSelfVisualOverflow()
-        .or_else(|| fragment.ViewInkOverflow())
-        .expect("painted box fragment has source visual overflow");
+    // The item's InkOverflowRect() is read live from the cursor; a detached
+    // fixture without one keeps its stored rect.
+    let rect = fragment.ViewBoxSelfVisualOverflow().map_or_else(
+        || match node.SourceCursor() {
+            Some(cursor) => {
+                let ink = cursor
+                    .InkOverflowRect()
+                    .expect("painted box fragment has source visual overflow");
+                PaintRect {
+                    x: ink.offset.left.ToDouble(),
+                    y: ink.offset.top.ToDouble(),
+                    width: ink.size.width.ToDouble(),
+                    height: ink.size.height.ToDouble(),
+                }
+            }
+            None => FragmentRectToPaintRect(
+                fragment
+                    .ViewInkOverflow()
+                    .expect("painted box fragment has source visual overflow"),
+            ),
+        },
+        FragmentRectToPaintRect,
+    );
     // Source: core/paint/box_fragment_painter.cc:3021-3030 and
     // core/paint/box_painter.cc:124-129. Layout owns visual overflow; Paint
     // only applies the fragment paint offset and enclosing-pixel conversion.
     let paint_offset = FragmentPaintOffset(node, fragment_data);
     FragmentEnclosingRect(node, fragment_data, PaintRect {
-        x: paint_offset.x + rect.offset.x,
-        y: paint_offset.y + rect.offset.y,
+        x: paint_offset.x + rect.x,
+        y: paint_offset.y + rect.y,
+        width: rect.width,
+        height: rect.height,
+    })
+}
+
+fn FragmentRectToPaintRect(rect: paint_input_types::FragmentPaintRect) -> PaintRect {
+    PaintRect {
+        x: rect.offset.x,
+        y: rect.offset.y,
         width: rect.size.width,
         height: rect.size.height,
-    })
+    }
 }
 
 fn Intersects(a: &PaintRect, b: &PaintRect) -> bool {
@@ -203,7 +299,12 @@ pub fn DecorationRect(
             height: rect.size.height,
         };
     }
-    if fragment.ViewTable().is_some() {
+    // `box_fragment.IsTable()` of the painted box (table_painters.cc).
+    if node
+        .SourceCursor()
+        .and_then(|cursor| cursor.BoxFragment())
+        .is_some_and(|box_fragment| box_fragment.IsTable())
+    {
         return (painters.table_decoration_rect)(node);
     }
     (painters.fieldset_decoration_rect)(node)
