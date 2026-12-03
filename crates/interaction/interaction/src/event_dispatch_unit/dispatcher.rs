@@ -536,7 +536,7 @@ pub(crate) struct PageMouseBoundaryDispatch<'a, 'listener, 'frame> {
     pub(crate) result: Cell<Option<DispatchEventResult>>,
 }
 
-impl crate::core::input::mouse_event_manager::MouseBoundaryEventDispatchPort
+impl crate::core::input::mouse_event_manager::MouseFrameDispatch
     for PageMouseBoundaryDispatch<'_, '_, '_>
 {
     fn DocumentWindow(&self, node: &EventTargetRef) -> Option<AbstractViewRef> {
@@ -577,11 +577,7 @@ impl crate::core::input::mouse_event_manager::MouseBoundaryEventDispatchPort
         self.result.set(Some(result));
         native
     }
-}
 
-impl crate::core::input::mouse_event_manager::MouseClickDispatchPort
-    for PageMouseBoundaryDispatch<'_, '_, '_>
-{
     fn IsConnected(&self, node: &EventTargetRef) -> bool {
         let owner = self.dispatcher.document.borrow();
         let document = owner.GetDocument();
@@ -641,11 +637,7 @@ impl crate::core::input::mouse_event_manager::MouseClickDispatchPort
     ) {
         debug_assert!(!self.LightDismissFromClickEnabled());
     }
-}
 
-impl crate::core::input::pointer_event_manager::MousePointerEventDispatchPort
-    for PageMouseBoundaryDispatch<'_, '_, '_>
-{
     fn View(&self) -> Option<AbstractViewRef> {
         Some(self.dispatcher.targets.WindowView())
     }
@@ -673,10 +665,6 @@ impl crate::core::input::pointer_event_manager::MousePointerEventDispatchPort
         self.dispatcher.HasEventListeners(target, event_type)
     }
 
-    fn CoordinateContext(&self) -> MouseCoordinateContext {
-        self.coordinates.clone()
-    }
-
     fn DispatchPointerEvent(
         &self,
         target: &EventTargetRef,
@@ -686,7 +674,7 @@ impl crate::core::input::pointer_event_manager::MousePointerEventDispatchPort
         let event_ref = EventRef::FromShared(event.clone());
         event_ref.borrow_mut().BaseEventMut().SetTrusted(true);
         ToWebInputEventResult(
-            crate::core::input::mouse_event_manager::MouseBoundaryEventDispatchPort::DispatchEvent(
+            crate::core::input::mouse_event_manager::MouseFrameDispatch::DispatchEvent(
                 self, target, &event_ref,
             ),
         )
@@ -729,7 +717,7 @@ impl crate::core::input::pointer_event_manager::MousePointerEventDispatchPort
                 &boundary_dom,
                 self,
                 &|target| {
-                    crate::core::input::pointer_event_manager::MousePointerEventDispatchPort::IsInDocument(
+                    crate::core::input::mouse_event_manager::MouseFrameDispatch::IsInDocument(
                         self, target,
                     )
                 },

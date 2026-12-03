@@ -108,12 +108,21 @@ impl MouseRemovalNodeRelations for DomEventTargets {
     }
 }
 
-/// Exact services consumed by the ordinary MouseEvent construction/dispatch
-/// branch, including boundary events. Pointer click light-dismiss, drag event
-/// creation and frame services are not read by this branch.
-// Source: mouse_event_manager.cc:77-112,222-229,274-295
-pub trait MouseBoundaryEventDispatchPort {
+/// The frame Document's event dispatch for MouseEventManager's and
+/// PointerEventManager's mouse, click, boundary and compatibility pointer
+/// events (mouse_event_manager.cc:77-112,197-374; pointer_event_manager.cc:
+/// 1103-1305,1327-1410): the frame's Window, Node relations, listeners and
+/// EventTarget::DispatchEvent. The retained managers own the factory,
+/// compatibility suppression and capture; this only projects the frame's
+/// current DOM dispatcher.
+// Kept: upward facet (MouseEventManager / PointerEventManager -> the frame's
+// EventDispatcher in the facade's event dispatch unit), one per direction for
+// its one implementing type.
+pub trait MouseFrameDispatch {
+    // node->GetDocument().domWindow().
     fn DocumentWindow(&self, node: &EventTargetRef) -> Option<AbstractViewRef>;
+    // frame_->GetDocument()->domWindow() (pointer_event_manager.cc).
+    fn View(&self) -> Option<AbstractViewRef>;
     fn CoordinateContext(&self) -> MouseCoordinateContext;
     fn SourceCapabilities(
         &self,
@@ -121,7 +130,53 @@ pub trait MouseBoundaryEventDispatchPort {
         from_touch: bool,
     ) -> InputDeviceCapabilitiesRef;
     fn HasEventListeners(&self, target: &EventTargetRef, event_type: &str) -> bool;
+    fn HasPointerEventListeners(&self, target: &EventTargetRef, event_type: &str) -> bool;
     fn DispatchEvent(&self, target: &EventTargetRef, event: &EventRef) -> DispatchEventResult;
+    // Source: mouse_event_manager.cc:248-289,327-374 (the click branch).
+    fn IsConnected(&self, node: &EventTargetRef) -> bool;
+    fn IsInDocument(&self, target: &EventTargetRef) -> bool;
+    fn OwnerDocument(&self, target: &EventTargetRef) -> EventTargetRef;
+    fn SameDocument(&self, a: &EventTargetRef, b: &EventTargetRef) -> bool;
+    fn CommonAncestorForClick(
+        &self,
+        a: &EventTargetRef,
+        b: &EventTargetRef,
+    ) -> Option<EventTargetRef>;
+    fn LightDismissFromClickEnabled(&self) -> bool;
+    fn HandlePopoverLightDismissForClick(&self, down: &EventTargetRef, up: &EventTargetRef);
+    fn HandleDialogLightDismissForClick(&self, down: &PointerTargetRef, up: &PointerTargetRef);
+    // Source: pointer_event_manager.cc:1103-1305,1327-1410 (the mouse
+    // pointer down/up transaction and its compatibility mouse events).
+    fn DispatchPointerEvent(
+        &self,
+        target: &EventTargetRef,
+        event: &interaction_event_dispatch::core::events::pointer_event::PointerEventRef,
+    ) -> WebInputEventResult;
+    fn DispatchMouseEvent(
+        &self,
+        mouse: &Rc<MouseEventManagerState>,
+        target: &EventTargetRef,
+        event_type: &str,
+        event: &WebMouseEvent,
+        last_position: PointF,
+    ) -> WebInputEventResult;
+    fn SetElementUnderMouse(
+        &self,
+        mouse: &Rc<MouseEventManagerState>,
+        target: Option<&EventTargetRef>,
+        event: &WebMouseEvent,
+    );
+    fn DispatchMouseClickIfNeeded(
+        &self,
+        mouse: &Rc<MouseEventManagerState>,
+        target: Option<&EventTargetRef>,
+        captured_target: Option<&EventTargetRef>,
+        event: &WebMouseEvent,
+        pointer_id: PointerId,
+        pointer_type: &str,
+        down_target: Option<&PointerTargetRef>,
+        up_target: Option<&PointerTargetRef>,
+    );
 }
 
 // Source: mouse_event_manager.cc:248-265
@@ -133,22 +188,6 @@ fn PointerTargetNode(target: &PointerTargetRef) -> Option<EventTargetRef> {
     target.borrow().node.as_ref().and_then(std::rc::Weak::upgrade)
 }
 
-/// The exact retained DOM/dispatch services consumed by Chromium's click
-/// branch. This keeps the production pointer-release path on the same
-/// MouseEventManager state without assembling drag, focus or selection ports.
-// Source: mouse_event_manager.cc:248-289,327-374
-pub trait MouseClickDispatchPort: MouseBoundaryEventDispatchPort {
-    fn IsConnected(&self, node: &EventTargetRef) -> bool;
-    fn SameDocument(&self, a: &EventTargetRef, b: &EventTargetRef) -> bool;
-    fn CommonAncestorForClick(
-        &self,
-        a: &EventTargetRef,
-        b: &EventTargetRef,
-    ) -> Option<EventTargetRef>;
-    fn LightDismissFromClickEnabled(&self) -> bool;
-    fn HandlePopoverLightDismissForClick(&self, down: &EventTargetRef, up: &EventTargetRef);
-    fn HandleDialogLightDismissForClick(&self, down: &PointerTargetRef, up: &PointerTargetRef);
-}
 
 // Source: mouse_event_manager.cc:388-429,648-650,699-707,811-815,1234-1239,1260-1261
 // The frame's view and Page leaves are FrameMouseView
@@ -318,7 +357,7 @@ fn UpdateMouseMovementXY(
 
 // Source: mouse_event_manager.cc:77-112
 fn SetMouseEventAttributes(
-    dispatch: &dyn MouseBoundaryEventDispatchPort,
+    dispatch: &dyn MouseFrameDispatch,
     initializer: &mut MouseEventInit,
     target_node: &EventTargetRef,
     event_type: &str,
@@ -408,7 +447,7 @@ impl MouseEventManagerState {
 // Source: mouse_event_manager.cc:167-185
 struct MouseEventBoundaryEventDispatcher<'a> {
     manager: &'a MouseEventManager,
-    dispatch: &'a dyn MouseBoundaryEventDispatchPort,
+    dispatch: &'a dyn MouseFrameDispatch,
     event: &'a WebMouseEvent,
 }
 impl BoundaryEventDispatch for MouseEventBoundaryEventDispatcher<'_> {
@@ -438,7 +477,7 @@ impl MouseEventManager {
     pub fn SendBoundaryEventsWithDispatch(
         &self,
         boundary_dom: &dyn BoundaryEventDOM,
-        dispatch: &dyn MouseBoundaryEventDispatchPort,
+        dispatch: &dyn MouseFrameDispatch,
         exited: Option<&EventTargetRef>,
         original_exited_target_removed: bool,
         entered: Option<&EventTargetRef>,
@@ -465,7 +504,7 @@ impl MouseEventManager {
     // Source: mouse_event_manager.cc:197-229,267-289
     pub fn DispatchContextMenuEventWithDispatch(
         &self,
-        dispatch: &dyn MouseBoundaryEventDispatchPort,
+        dispatch: &dyn MouseFrameDispatch,
         target: Option<&EventTargetRef>,
         mouse_event: &WebMouseEvent,
         last_position: Option<PointF>,
@@ -517,7 +556,7 @@ impl MouseEventManager {
     // Source: mouse_event_manager.cc:197-229,274-295
     pub fn DispatchMouseEventWithDispatch(
         &self,
-        dispatch: &dyn MouseBoundaryEventDispatchPort,
+        dispatch: &dyn MouseFrameDispatch,
         target: Option<&EventTargetRef>,
         event_type: &str,
         mouse_event: &WebMouseEvent,
@@ -584,7 +623,7 @@ impl MouseEventManager {
     // Source: mouse_event_manager.cc:248-289,327-374
     pub fn DispatchMouseClickIfNeededWithDispatch(
         &self,
-        ports: &dyn MouseClickDispatchPort,
+        ports: &dyn MouseFrameDispatch,
         mouse_release_target: Option<&EventTargetRef>,
         captured_click_target: Option<&EventTargetRef>,
         event: &WebMouseEvent,
@@ -724,7 +763,7 @@ impl MouseEventManager {
     pub fn SetElementUnderMouseWithDispatch(
         &self,
         boundary_dom: &dyn BoundaryEventDOM,
-        dispatch: &dyn MouseBoundaryEventDispatchPort,
+        dispatch: &dyn MouseFrameDispatch,
         in_frame_document: &dyn Fn(&EventTargetRef) -> bool,
         boundary_event_dispatch_tracks_node_removal: bool,
         target: Option<&EventTargetRef>,

@@ -48,7 +48,7 @@ use super::pointer_event_manager::{
     PointerEventFeatures, PointerEventManager,
     PointerEventManagerState,
 };
-use super::pointer_event_manager::MousePointerEventDispatchPort;
+use super::mouse_event_manager::MouseFrameDispatch;
 use super::pointer_event_manager_frame::FramePointerFrame;
 use super::touch_event_manager::{TouchEventManager, TouchEventManagerState};
 use super::touch_adjustment::TouchAdjustmentCandidateType;
@@ -989,7 +989,7 @@ impl FrameMouseEventManager {
         let dispatcher = turn.Dispatcher(&self.frame_);
         let target = target.and_then(|node| dispatcher.EventTargetForNode(&node));
         let dispatch = dispatcher.MouseDispatch();
-        MousePointerEventDispatchPort::SetElementUnderMouse(&*dispatch, &self.state_, target.as_ref(), event);
+        MouseFrameDispatch::SetElementUnderMouse(&*dispatch, &self.state_, target.as_ref(), event);
     }
     // Source: mouse_event_manager.cc NodeChildrenWillBeRemoved.
     pub fn NodeChildrenWillBeRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, container: &dom::Node) {
@@ -1182,7 +1182,7 @@ impl FrameMouseEventManager {
         let dispatcher = turn.Dispatcher(&self.frame_);
         let target = target.and_then(|node| dispatcher.EventTargetForNode(&node));
         let dispatch = dispatcher.MouseDispatch();
-        MousePointerEventDispatchPort::SetElementUnderMouse(&*dispatch, &self.state_, target.as_ref(), event);
+        MouseFrameDispatch::SetElementUnderMouse(&*dispatch, &self.state_, target.as_ref(), event);
         self.Manager()
             .DispatchMouseEventWithDispatch(
                 &*dispatch,

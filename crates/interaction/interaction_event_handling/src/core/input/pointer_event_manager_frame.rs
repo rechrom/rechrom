@@ -43,10 +43,10 @@ use interaction_input::public::common::input::{
 
 use super::event_handler::{EventHandlerTurn, HitTestResult as Hit, LocalFrameEventDispatch};
 use super::mouse_event_manager::{
-    MouseClickDispatchPort, MouseEventManager, MouseEventManagerState,
+    MouseEventManager, MouseEventManagerState,
 };
 use super::pointer_event_manager::{
-    self as pointer, MousePointerEventDispatchPort, PointerAdjustment,
+    self as pointer, PointerAdjustment,
     PointerAdjustmentCandidateType, PointerEventTarget, PointerPanAction, PointerResizeArea,
     PointerTouchAction,
 };
@@ -69,10 +69,8 @@ pub enum EventHandlerClass {
 
 /// MouseEventManager's dispatch of the frame's mouse, click and
 /// compatibility pointer events (mouse_event_manager.cc:197-374,
-/// pointer_event_manager.cc:1327-1410).
-// TODO(I2): combination alias over MouseClickDispatchPort + MousePointerEventDispatchPort; its only implementor is the facade's event dispatcher. Merge into the one upward dispatch facet.
-pub trait MouseFrameDispatch: MouseClickDispatchPort + MousePointerEventDispatchPort {}
-impl<T: MouseClickDispatchPort + MousePointerEventDispatchPort + ?Sized> MouseFrameDispatch for T {}
+/// pointer_event_manager.cc:1327-1410), lent by the frame's dispatcher.
+pub use super::mouse_event_manager::MouseFrameDispatch;
 
 /// PointerEventManager's frame_ (with touch_event_manager_'s frame and the
 /// frame EventHandler's mouse_event_manager_) for one member call.
@@ -476,7 +474,7 @@ impl FramePointerFrame<'_, '_> {
         self.mouse.ClearSourceInputState();
     }
     pub fn SetElementUnderMouse(&self, target: Option<EventTargetRef>, event: &WebMouseEvent) {
-        MousePointerEventDispatchPort::SetElementUnderMouse(
+        MouseFrameDispatch::SetElementUnderMouse(
             &*self.dispatcher.MouseDispatch(),
             &self.mouse,
             target.as_ref(),

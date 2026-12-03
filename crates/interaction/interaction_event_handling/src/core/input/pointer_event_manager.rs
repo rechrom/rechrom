@@ -36,7 +36,7 @@ use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
 use interaction_input::public::common::input::web_pointer_event::WebPointerEvent;
 use interaction_input::public::common::input::web_pointer_properties::{PointF, PointerType};
 
-use super::mouse_event_manager::MouseEventManagerState;
+use super::mouse_event_manager::{MouseEventManagerState, MouseFrameDispatch};
 use super::pointer_event_manager_frame::FramePointerFrame;
 use super::touch_event_manager::TouchEventManager;
 
@@ -142,56 +142,11 @@ impl PointerEventFeatures {
     }
 }
 
-/// Call-scoped services for Chromium's mouse pointer down/up transaction. The
-/// retained manager below owns factory, compatibility suppression and capture;
-/// the Page adapter only projects the current DOM dispatcher.
-// Source: pointer_event_manager.cc:1103-1305,1327-1410
-// Kept: upward facet (PointerEventManager / MouseEventManager -> the facade's event dispatcher). TODO(I2): merge with LocalFrameEventDispatch.
-pub trait MousePointerEventDispatchPort {
-    fn View(&self) -> Option<AbstractViewRef>;
-    fn IsInDocument(&self, target: &EventTargetRef) -> bool;
-    fn OwnerDocument(&self, target: &EventTargetRef) -> EventTargetRef;
-    fn HasPointerEventListeners(&self, target: &EventTargetRef, event_type: &str) -> bool;
-    fn CoordinateContext(
-        &self,
-    ) -> interaction_event_dispatch::core::events::mouse_event::MouseCoordinateContext;
-    fn DispatchPointerEvent(
-        &self,
-        target: &EventTargetRef,
-        event: &PointerEventRef,
-    ) -> WebInputEventResult;
-    fn DispatchMouseEvent(
-        &self,
-        mouse: &Rc<MouseEventManagerState>,
-        target: &EventTargetRef,
-        event_type: &str,
-        event: &WebMouseEvent,
-        last_position: PointF,
-    ) -> WebInputEventResult;
-    fn SetElementUnderMouse(
-        &self,
-        mouse: &Rc<MouseEventManagerState>,
-        target: Option<&EventTargetRef>,
-        event: &WebMouseEvent,
-    );
-    fn DispatchMouseClickIfNeeded(
-        &self,
-        mouse: &Rc<MouseEventManagerState>,
-        target: Option<&EventTargetRef>,
-        captured_target: Option<&EventTargetRef>,
-        event: &WebMouseEvent,
-        pointer_id: PointerId,
-        pointer_type: &str,
-        down_target: Option<&PointerTargetRef>,
-        up_target: Option<&PointerTargetRef>,
-    );
-}
-
 
 // Source: pointer_event_manager.h:161-180; pointer_event_manager.cc:128-149
 struct MousePointerBoundaryEventDispatcher<'a> {
     manager: &'a MousePointerEventManager,
-    dispatch: &'a dyn MousePointerEventDispatchPort,
+    dispatch: &'a dyn MouseFrameDispatch,
     pointer_event: &'a PointerEventRef,
 }
 
@@ -335,7 +290,7 @@ impl MousePointerEventManager {
         self.source_features_initialized.set(false);
     }
 
-    fn EnsureFactory(&self, dispatch: &dyn MousePointerEventDispatchPort) {
+    fn EnsureFactory(&self, dispatch: &dyn MouseFrameDispatch) {
         self.EnsureFactoryWithCoordinates(dispatch.CoordinateContext());
     }
 
@@ -381,7 +336,7 @@ impl MousePointerEventManager {
     // Source: pointer_event_manager.cc:265-305
     fn SetElementUnderPointer(
         &self,
-        dispatch: &dyn MousePointerEventDispatchPort,
+        dispatch: &dyn MouseFrameDispatch,
         dom: &dyn BoundaryEventDOM,
         pointer_event: &PointerEventRef,
         target: Option<EventTargetRef>,
@@ -443,7 +398,7 @@ impl MousePointerEventManager {
     // Source: pointer_event_manager.cc:1365-1410
     fn ProcessPendingPointerCapture(
         &self,
-        dispatch: &dyn MousePointerEventDispatchPort,
+        dispatch: &dyn MouseFrameDispatch,
         dom: &dyn BoundaryEventDOM,
         pointer: &PointerEventRef,
     ) {
@@ -495,7 +450,7 @@ impl MousePointerEventManager {
     // Source: pointer_event_manager.cc:1349-1363
     fn ProcessCaptureAndPositionOfPointerEvent(
         &self,
-        dispatch: &dyn MousePointerEventDispatchPort,
+        dispatch: &dyn MouseFrameDispatch,
         dom: &dyn BoundaryEventDOM,
         mouse: &Rc<MouseEventManagerState>,
         pointer: &PointerEventRef,
@@ -513,7 +468,7 @@ impl MousePointerEventManager {
     // Source: pointer_event_manager.cc:238-305
     pub fn SendMousePointerBoundaryEvents(
         &self,
-        dispatch: &dyn MousePointerEventDispatchPort,
+        dispatch: &dyn MouseFrameDispatch,
         dom: &dyn BoundaryEventDOM,
         entered_element: Option<EventTargetRef>,
         mouse_event: &WebMouseEvent,
@@ -591,7 +546,7 @@ impl MousePointerEventManager {
     // Source: pointer_event_manager.cc:1103-1305
     pub fn SendMousePointerEvent(
         &self,
-        dispatch: &dyn MousePointerEventDispatchPort,
+        dispatch: &dyn MouseFrameDispatch,
         dom: &dyn BoundaryEventDOM,
         mouse: &Rc<MouseEventManagerState>,
         target: EventTargetRef,
