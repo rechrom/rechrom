@@ -26,7 +26,6 @@ use crate::{
             layer_tree_settings::{LayerTreeSettings, ScrollbarAnimator},
         },
     },
-    CompositorTypes as B,
 };
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -35,7 +34,7 @@ pub(crate) struct ScrollbarLayerServices {
     settings: LayerTreeSettings,
 }
 struct Read<'a> {
-    trees: &'a PropertyTreesFor<B>,
+    trees: &'a PropertyTreesFor,
     settings: &'a LayerTreeSettings,
 }
 impl ScrollbarGeometryStyle for Read<'_> {
@@ -46,8 +45,8 @@ impl ScrollbarGeometryStyle for Read<'_> {
         self.settings.enable_fluent_overlay_scrollbar
     }
 }
-impl ScrollbarGeometryRead<B> for Read<'_> {
-    fn PropertyTrees(&self) -> &PropertyTreesFor<B> {
+impl ScrollbarGeometryRead for Read<'_> {
+    fn PropertyTrees(&self) -> &PropertyTreesFor {
         self.trees
     }
     fn Settings(&self) -> &LayerTreeSettings {
@@ -56,14 +55,13 @@ impl ScrollbarGeometryRead<B> for Read<'_> {
 }
 struct Mutation<'a> {
     id: LayerTreeId,
-    trees: &'a mut PropertyTreesFor<B>,
+    trees: &'a mut PropertyTreesFor,
     draw: &'a mut bool,
     push: &'a mut BTreeSet<i32>,
     capabilities: &'a FactoryCapabilities,
     settings: &'a LayerTreeSettings,
 }
 impl LayerImplPushContext for Mutation<'_> {
-    type Types = B;
     fn id(&self) -> LayerTreeId {
         self.id
     }
@@ -83,7 +81,7 @@ impl LayerImplPushContext for Mutation<'_> {
         *self.draw = true;
     }
 }
-impl ScrollbarOpacityContext<B> for Mutation<'_> {
+impl ScrollbarOpacityContext for Mutation<'_> {
     fn trees_in_viz_in_viz_process(&self) -> bool {
         self.settings.trees_in_viz_in_viz_process
     }
@@ -91,7 +89,7 @@ impl ScrollbarOpacityContext<B> for Mutation<'_> {
         self.capabilities.picture.settings.tree_animations_in_viz
             && self.settings.trees_in_viz_in_viz_process
     }
-    fn property_trees_mut(&mut self) -> &mut PropertyTreesFor<B> {
+    fn property_trees_mut(&mut self) -> &mut PropertyTreesFor {
         self.trees
     }
     fn set_needs_update_draw_properties(&mut self) {
@@ -107,9 +105,9 @@ impl ScrollbarLayerServices {
     }
     fn With<R>(
         &self,
-        tree: &LayerTreeImpl<B>,
+        tree: &LayerTreeImpl,
         id: &InputLayerId,
-        callback: impl FnOnce(&ScrollbarLayerImplBase<B>, &Read<'_>) -> R,
+        callback: impl FnOnce(&ScrollbarLayerImplBase, &Read<'_>) -> R,
     ) -> R {
         assert_eq!(tree.id, id.tree);
         let layer = tree.LayerById(id.id).expect("source live scrollbar layer");
@@ -127,9 +125,9 @@ impl ScrollbarLayerServices {
     }
     fn Geometry<R>(
         &self,
-        tree: &LayerTreeImpl<B>,
+        tree: &LayerTreeImpl,
         id: &InputLayerId,
-        callback: impl FnOnce(&SolidColorScrollbarLayerImpl<B>, &Read<'_>) -> R,
+        callback: impl FnOnce(&SolidColorScrollbarLayerImpl, &Read<'_>) -> R,
     ) -> R {
         assert_eq!(tree.id, id.tree);
         let CompositorLayer::SolidColorScrollbar(layer) =
@@ -147,9 +145,9 @@ impl ScrollbarLayerServices {
     }
     fn Mutate<R>(
         &self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         id: &InputLayerId,
-        callback: impl FnOnce(&mut ScrollbarLayerImplBase<B>, &mut Mutation<'_>) -> R,
+        callback: impl FnOnce(&mut ScrollbarLayerImplBase, &mut Mutation<'_>) -> R,
     ) -> R {
         assert_eq!(tree.id, id.tree);
         let (layers, fields) = tree.SplitLayerTreeFields();
@@ -171,31 +169,31 @@ impl ScrollbarLayerServices {
         })
     }
 }
-impl HostImplLayerServices<B> for ScrollbarLayerServices {
+impl HostImplLayerServices for ScrollbarLayerServices {
     fn Layer_Scrollbar_orientation(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
     ) -> ScrollbarOrientation {
         self.With(tree, layer, |base, _c| base.orientation())
     }
     fn Layer_Scrollbar_scroll_element_id(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
     ) -> ElementId {
         self.With(tree, layer, |base, _c| base.scroll_element_id())
     }
     fn Layer_Scrollbar_OverlayScrollbarOpacity(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
     ) -> f32 {
         self.With(tree, layer, |base, c| base.OverlayScrollbarOpacity(c))
     }
     fn Layer_Scrollbar_UsesAuraOverlayAnimator(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
     ) -> bool {
         self.With(tree, layer, |base, c| {
@@ -204,70 +202,70 @@ impl HostImplLayerServices<B> for ScrollbarLayerServices {
     }
     fn Layer_Scrollbar_has_find_in_page_tickmarks(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
     ) -> bool {
         self.With(tree, layer, |base, _c| base.has_find_in_page_tickmarks())
     }
     fn Layer_Scrollbar_JumpOnTrackClick(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
     ) -> bool {
         self.With(tree, layer, |base, _c| base.JumpOnTrackClick())
     }
     fn Layer_Scrollbar_current_pos(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
     ) -> f32 {
         self.With(tree, layer, |base, _c| base.current_pos())
     }
     fn Layer_Scrollbar_scroll_layer_length(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
     ) -> f32 {
         self.With(tree, layer, |base, _c| base.scroll_layer_length())
     }
     fn Layer_Scrollbar_SupportsDragSnapBack(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
     ) -> bool {
         self.With(tree, layer, |base, _c| base.SupportsDragSnapBack())
     }
     fn Layer_Scrollbar_ForwardTrackRect(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
     ) -> Rect {
         self.With(tree, layer, |base, _c| base.ForwardTrackRect())
     }
     fn Layer_Scrollbar_BackTrackRect(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
     ) -> Rect {
         self.With(tree, layer, |base, _c| base.BackTrackRect())
     }
     fn Layer_Scrollbar_BackButtonRect(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
     ) -> Rect {
         self.With(tree, layer, |base, _c| base.BackButtonRect())
     }
     fn Layer_Scrollbar_ForwardButtonRect(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
     ) -> Rect {
         self.With(tree, layer, |base, _c| base.ForwardButtonRect())
     }
     fn Layer_Scrollbar_ScreenSpaceTransform(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
     ) -> super::geometry::Transform<super::skia::SkRegion> {
         self.With(tree, layer, |base, c| {
@@ -276,14 +274,14 @@ impl HostImplLayerServices<B> for ScrollbarLayerServices {
     }
     fn Layer_Scrollbar_is_overlay_scrollbar(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
     ) -> bool {
         self.With(tree, layer, |base, _c| base.is_overlay_scrollbar())
     }
     fn Layer_Scrollbar_bounds(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
     ) -> Size {
         self.With(tree, layer, |base, c| {
@@ -292,21 +290,21 @@ impl HostImplLayerServices<B> for ScrollbarLayerServices {
     }
     fn Layer_Scrollbar_CanScrollOrientation(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
     ) -> bool {
         self.With(tree, layer, |base, c| base.CanScrollOrientation(c))
     }
     fn Layer_Scrollbar_thumb_thickness_scale_factor(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         layer: &InputLayerId,
     ) -> f32 {
         self.With(tree, layer, |base, _c| base.thumb_thickness_scale_factor())
     }
     fn Layer_Scrollbar_ComputeThumbQuadRect(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         id: &InputLayerId,
     ) -> Rect {
         self.Geometry(tree, id, |layer, c| {
@@ -317,14 +315,14 @@ impl HostImplLayerServices<B> for ScrollbarLayerServices {
     }
     fn Layer_Scrollbar_ThumbThickness(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         id: &InputLayerId,
     ) -> i32 {
         self.Geometry(tree, id, |layer, c| layer.ThumbThickness(c))
     }
     fn Layer_Scrollbar_ThumbLength(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         id: &InputLayerId,
     ) -> i32 {
         self.Geometry(tree, id, |layer, c| {
@@ -333,14 +331,14 @@ impl HostImplLayerServices<B> for ScrollbarLayerServices {
     }
     fn Layer_Scrollbar_TrackLength(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         id: &InputLayerId,
     ) -> f32 {
         self.Geometry(tree, id, |layer, c| layer.TrackLength(c))
     }
     fn Layer_Scrollbar_ComputeHitTestableExpandedThumbQuadRect(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         id: &InputLayerId,
     ) -> Rect {
         self.Geometry(tree, id, |layer, c| {
@@ -351,7 +349,7 @@ impl HostImplLayerServices<B> for ScrollbarLayerServices {
     }
     fn Layer_Scrollbar_IdentifyScrollbarPart(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         id: &InputLayerId,
         position: PointF,
     ) -> ScrollbarPart {
@@ -363,7 +361,7 @@ impl HostImplLayerServices<B> for ScrollbarLayerServices {
     }
     fn Layer_Scrollbar_device_scale_factor(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         id: &InputLayerId,
     ) -> f32 {
         assert_eq!(tree.id, id.tree);
@@ -371,7 +369,7 @@ impl HostImplLayerServices<B> for ScrollbarLayerServices {
     }
     fn Layer_Scrollbar_SetThumbThicknessScaleFactor(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         id: &InputLayerId,
         scale: f32,
     ) {
@@ -382,7 +380,7 @@ impl HostImplLayerServices<B> for ScrollbarLayerServices {
     }
     fn Layer_Scrollbar_SetOverlayScrollbarLayerOpacityAnimated(
         &mut self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         id: &InputLayerId,
         opacity: f32,
         fade: bool,

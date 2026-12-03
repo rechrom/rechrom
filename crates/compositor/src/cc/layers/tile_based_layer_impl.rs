@@ -1,3 +1,6 @@
+use crate::runtime::owner_types as cc_types;
+#[allow(unused_imports)]
+use crate::runtime::owner_types::traits::*;
 // Translation status: complete
 // Copyright 2025 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
@@ -31,10 +34,10 @@ use crate::{
     },
 };
 use std::marker::PhantomData;
-type Coverage<'a, B, T> = TilingSetCoverageIterator<
+type Coverage<'a, T> = TilingSetCoverageIterator<
     'a,
     T,
-    <B as layerize_commit::CommitTypes>::RegionBackend,
+    cc_types::RegionBackend,
 >;
 // Source: cc/layers/tile_based_layer_impl.h:38-42.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,15 +66,15 @@ pub trait TileBasedTile: TileLike {
 // The derived receiver is a call-scoped borrow of the actual fields beside the
 // base. Cover borrows its resident tilings; hooks keep native virtual dispatch.
 // Default no-op/false bodies below are the source's actual base virtual bodies.
-pub trait TileBasedLayerDelegate<B: TileBasedLayerImplTypes, T: TilingWithCover> {
+pub trait TileBasedLayerDelegate<T: TilingWithCover> {
     // A context lifetime is independent of the resident derived-field borrow.
-    type Context<'context>: TileBasedLayerContext<B>;
+    type Context<'context>: TileBasedLayerContext;
     // Source: cc/layers/layer_impl.cc:329-339. Inherited virtual dispatch is
     // selected from the actual derived sibling receiver, before the base helper.
     fn GetDebugBorderProperties(
         &self,
-        base: &LayerImpl<B>,
-        c: &LayerImplContext<'_, B>,
+        base: &LayerImpl,
+        c: &LayerImplContext<'_>,
     ) -> (Color4f, f32) {
         base.GetDebugBorderProperties(c)
     }
@@ -79,9 +82,9 @@ pub trait TileBasedLayerDelegate<B: TileBasedLayerImplTypes, T: TilingWithCover>
     fn RecordedBounds(&self) -> Rect;
     fn IsDirectlyCompositedImage(&self) -> bool;
     fn GetTilingResolutionForDebugBorders(&self, tiling: &T) -> TilingResolution;
-    fn Cover(&self, coverage_rect: Rect, coverage_scale: f32, ideal: f32) -> Coverage<'_, B, T>;
+    fn Cover(&self, coverage_rect: Rect, coverage_scale: f32, ideal: f32) -> Coverage<'_, T>;
     fn GetIdealContentsScaleKey(&self) -> f32;
-    fn WillProcessReadyToDrawTile(&self, _iter: &Coverage<'_, B, T>) {}
+    fn WillProcessReadyToDrawTile(&self, _iter: &Coverage<'_, T>) {}
     fn ShouldUpdateApproximatedVisibleContentArea(&self, _resolution: TileResolution) -> bool {
         false
     }
@@ -93,10 +96,10 @@ pub trait TileBasedLayerDelegate<B: TileBasedLayerImplTypes, T: TilingWithCover>
     }
     fn DidAppendQuad(
         &self,
-        _base: &LayerImpl<B>,
-        _quad: &B::DrawQuad,
-        _iter: &Coverage<'_, B, T>,
-        _data: &mut AppendQuadsData<B::SurfaceId>,
+        _base: &LayerImpl,
+        _quad: &cc_types::DrawQuad,
+        _iter: &Coverage<'_, T>,
+        _data: &mut AppendQuadsData<cc_types::SurfaceId>,
         _checkerboard: bool,
         _c: &mut Self::Context<'_>,
     ) {
@@ -106,25 +109,25 @@ pub trait TileBasedLayerDelegate<B: TileBasedLayerImplTypes, T: TilingWithCover>
     }
     fn AppendQuadsForResourcelessSoftwareDraw(
         &self,
-        base: &TileBasedLayerImpl<B, T>,
+        base: &TileBasedLayerImpl<T>,
         context: &AppendQuadsContext,
-        pass: &mut B::RenderPass,
-        data: &mut AppendQuadsData<B::SurfaceId>,
-        shared: B::SharedQuadStateHandle,
-        occlusion: &Occlusion<B::Transform>,
+        pass: &mut cc_types::RenderPass,
+        data: &mut AppendQuadsData<cc_types::SurfaceId>,
+        shared: cc_types::SharedQuadStateHandle,
+        occlusion: &Occlusion<cc_types::Transform>,
         c: &mut Self::Context<'_>,
     );
-    fn WillAppendQuads(&self, _base: &mut TileBasedLayerImpl<B, T>) {}
+    fn WillAppendQuads(&self, _base: &mut TileBasedLayerImpl<T>) {}
     fn SanityCheckTilingState(
         &self,
-        _base: &TileBasedLayerImpl<B, T>,
-        _c: &LayerImplContext<'_, B>,
+        _base: &TileBasedLayerImpl<T>,
+        _c: &LayerImplContext<'_>,
     ) {
     }
 }
 // Source: cc/layers/tile_based_layer_impl.h:229-243.
-pub struct TileBasedLayerImpl<B: TileBasedLayerImplTypes, T: TilingWithCover> {
-    base_: LayerImpl<B>,
+pub struct TileBasedLayerImpl<T: TilingWithCover> {
+    base_: LayerImpl,
     is_backdrop_filter_mask_: bool,
     solid_color_: Option<Color4f>,
     last_append_quads_scales_: Vec<f32>,
@@ -133,9 +136,9 @@ pub struct TileBasedLayerImpl<B: TileBasedLayerImplTypes, T: TilingWithCover> {
     produced_tile_last_append_quads_: bool,
     tiling_type_: PhantomData<fn() -> T>,
 }
-impl<B: TileBasedLayerImplTypes, T: TilingWithCover> TileBasedLayerImpl<B, T> {
+impl<T: TilingWithCover> TileBasedLayerImpl<T> {
     // Source: cc/layers/tile_based_layer_impl.h:100-101,229-243.
-    pub fn new(tree: LayerTreeId, id: i32, c: &mut LayerImplContext<'_, B>) -> Self {
+    pub fn new(tree: LayerTreeId, id: i32, c: &mut LayerImplContext<'_>) -> Self {
         Self {
             base_: LayerImpl::new(tree, id, c),
             is_backdrop_filter_mask_: false,
@@ -148,26 +151,26 @@ impl<B: TileBasedLayerImplTypes, T: TilingWithCover> TileBasedLayerImpl<B, T> {
         }
     }
     // The actual resident base, not a projected layer record.
-    pub fn base(&self) -> &LayerImpl<B> {
+    pub fn base(&self) -> &LayerImpl {
         &self.base_
     }
-    pub fn base_mut(&mut self) -> &mut LayerImpl<B> {
+    pub fn base_mut(&mut self) -> &mut LayerImpl {
         &mut self.base_
     }
     // Source: cc/layers/tile_based_layer_impl.h:54-62.
-    pub fn SetIsBackdropFilterMask(&mut self, value: bool, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetIsBackdropFilterMask(&mut self, value: bool, c: &mut LayerImplContext<'_>) {
         if self.is_backdrop_filter_mask() == value {
             return;
         }
         self.is_backdrop_filter_mask_ = value;
         self.base_
-            .SetNeedsPushProperties(LayerImpl::<B>::kChangedGeneralProperty, c);
+            .SetNeedsPushProperties(LayerImpl::kChangedGeneralProperty, c);
     }
     pub(crate) fn SplitTileClient(
         &mut self,
     ) -> (
         super::layer_impl::LayerImplTileClient<'_>,
-        &crate::cc::layers::draw_properties::DrawProperties<B::Transform>,
+        &crate::cc::layers::draw_properties::DrawProperties<cc_types::Transform>,
         &bool,
     ) {
         let (client, draw) = self.base_.SplitTileClient();
@@ -187,8 +190,8 @@ impl<B: TileBasedLayerImplTypes, T: TilingWithCover> TileBasedLayerImpl<B, T> {
     // Source: cc/layers/tile_based_layer_impl.h:74-77.
     pub fn GetEnclosingVisibleRectInTargetSpace(
         &self,
-        delegate: &impl TileBasedLayerDelegate<B, T>,
-        c: &LayerImplContext<'_, B>,
+        delegate: &impl TileBasedLayerDelegate<T>,
+        c: &LayerImplContext<'_>,
     ) -> Rect {
         self.base_.GetScaledEnclosingVisibleRectInTargetSpace(
             delegate.GetMaximumContentsScaleForUseInAppendQuads(),
@@ -245,13 +248,13 @@ impl<B: TileBasedLayerImplTypes, T: TilingWithCover> TileBasedLayerImpl<B, T> {
     // Source: cc/layers/tile_based_layer_impl.h:127-133,245-281.
     // The source receiver reads only the derived Cover/RecordedBounds virtuals,
     // so no base borrow is retained while the caller's functor updates the base.
-    pub fn ForEachVisibleTile<D: TileBasedLayerDelegate<B, T>>(
+    pub fn ForEachVisibleTile<D: TileBasedLayerDelegate<T>>(
         delegate: &D,
         coverage: Rect,
         max_scale: f32,
         ideal: f32,
-        occlusion: &Occlusion<B::Transform>,
-        mut functor: impl FnMut(&Coverage<'_, B, T>, Rect) -> IterationStatus,
+        occlusion: &Occlusion<cc_types::Transform>,
+        mut functor: impl FnMut(&Coverage<'_, T>, Rect) -> IterationStatus,
     ) {
         let recorded = geometry::ScaleToEnclosingRect(delegate.RecordedBounds(), max_scale);
         let mut iter = delegate.Cover(coverage, max_scale, ideal);
@@ -273,17 +276,17 @@ impl<B: TileBasedLayerImplTypes, T: TilingWithCover> TileBasedLayerImpl<B, T> {
         }
     }
 }
-impl<B: TileBasedLayerImplTypes, T: TilingWithCover> TileBasedLayerImpl<B, T>
+impl<T: TilingWithCover> TileBasedLayerImpl<T>
 where
     T::Tile: TileBasedTile,
 {
     // Source: cc/layers/tile_based_layer_impl.h:65-67,283-464.
-    pub fn AppendQuads<D: TileBasedLayerDelegate<B, T>>(
+    pub fn AppendQuads<D: TileBasedLayerDelegate<T>>(
         &mut self,
         delegate: &D,
         context: &AppendQuadsContext,
-        pass: &mut B::RenderPass,
-        data: &mut AppendQuadsData<B::SurfaceId>,
+        pass: &mut cc_types::RenderPass,
+        data: &mut AppendQuadsData<cc_types::SurfaceId>,
         c: &mut D::Context<'_>,
     ) {
         if self.is_backdrop_filter_mask() {
@@ -440,10 +443,10 @@ where
         delegate.SanityCheckTilingState(self, &c.BaseContext());
     }
     // Source: cc/layers/tile_based_layer_impl.h:73,466-513.
-    pub fn HasMissingTiles<D: TileBasedLayerDelegate<B, T>>(
+    pub fn HasMissingTiles<D: TileBasedLayerDelegate<T>>(
         &self,
         delegate: &D,
-        c: &LayerImplContext<'_, B>,
+        c: &LayerImplContext<'_>,
     ) -> bool {
         if self.is_backdrop_filter_mask() {
             return false;
@@ -490,11 +493,11 @@ where
     // Source: cc/layers/tile_based_layer_impl.h:78-80,515-567.
     pub fn GetContentsResourceId(
         &self,
-        delegate: &impl TileBasedLayerDelegate<B, T>,
+        delegate: &impl TileBasedLayerDelegate<T>,
         resource: &mut ResourceId,
         size: &mut Size,
         uv: &mut SizeF,
-        c: &LayerImplContext<'_, B>,
+        c: &LayerImplContext<'_>,
     ) {
         *resource = ResourceId::default();
         if !self.is_backdrop_filter_mask() {
@@ -538,15 +541,15 @@ where
         );
     }
     // Source: cc/layers/tile_based_layer_impl.h:188-206,569-635.
-    fn AppendQuadForTile<D: TileBasedLayerDelegate<B, T>>(
+    fn AppendQuadForTile<D: TileBasedLayerDelegate<T>>(
         &mut self,
         delegate: &D,
-        iter: &Coverage<'_, B, T>,
+        iter: &Coverage<'_, T>,
         _context: &AppendQuadsContext,
-        pass: &mut B::RenderPass,
-        data: &mut AppendQuadsData<B::SurfaceId>,
-        shared: B::SharedQuadStateHandle,
-        _occlusion: &Occlusion<B::Transform>,
+        pass: &mut cc_types::RenderPass,
+        data: &mut AppendQuadsData<cc_types::SurfaceId>,
+        shared: cc_types::SharedQuadStateHandle,
+        _occlusion: &Occlusion<cc_types::Transform>,
         geometry: Rect,
         offset_visible: Rect,
         visible: Rect,
@@ -638,23 +641,23 @@ where
     // still the unique canonical LayerImpl implementation.
     fn AppendLayerDebugBorderQuad(
         &self,
-        delegate: &impl TileBasedLayerDelegate<B, T>,
-        pass: &mut B::RenderPass,
+        delegate: &impl TileBasedLayerDelegate<T>,
+        pass: &mut cc_types::RenderPass,
         rect: Rect,
-        shared: B::SharedQuadStateHandle,
-        data: &mut AppendQuadsData<B::SurfaceId>,
-        c: &LayerImplContext<'_, B>,
+        shared: cc_types::SharedQuadStateHandle,
+        data: &mut AppendQuadsData<cc_types::SurfaceId>,
+        c: &LayerImplContext<'_>,
     ) {
         let (color, width) = delegate.GetDebugBorderProperties(&self.base_, c);
         self.base_
             .AppendDebugBorderQuadWithColor(pass, rect, shared, data, color, width, c);
     }
     // Source: cc/layers/tile_based_layer_impl.h:224-227,637-671.
-    fn AppendSolidQuad<D: TileBasedLayerDelegate<B, T>>(
+    fn AppendSolidQuad<D: TileBasedLayerDelegate<T>>(
         &self,
         delegate: &D,
-        pass: &mut B::RenderPass,
-        data: &mut AppendQuadsData<B::SurfaceId>,
+        pass: &mut cc_types::RenderPass,
+        data: &mut AppendQuadsData<cc_types::SurfaceId>,
         color: Color4f,
         c: &mut D::Context<'_>,
     ) {
@@ -684,7 +687,7 @@ where
             .effect_tree()
             .Node(self.base_.effect_tree_index())
             .blend_mode;
-        super::solid_color_layer_impl::SolidColorLayerImpl::<B>::AppendSolidQuads(
+        super::solid_color_layer_impl::SolidColorLayerImpl::AppendSolidQuads(
             pass,
             occlusion,
             shared,
@@ -696,9 +699,9 @@ where
         );
     }
 }
-impl<B: TileBasedLayerImplTypes, T: TilingWithCover> TileBasedLayerImpl<B, T> {
+impl<T: TilingWithCover> TileBasedLayerImpl<T> {
     // Source: cc/layers/tile_based_layer_impl.h:104,673-690.
-    pub fn CalculateCullRectInLayerSpace(&self, c: &LayerImplContext<'_, B>) -> Option<Rect> {
+    pub fn CalculateCullRectInLayerSpace(&self, c: &LayerImplContext<'_>) -> Option<Rect> {
         let trees = c.tree.property_trees();
         let scroll = trees.scroll_tree();
         if self.base_.scroll_tree_index() != kInvalidPropertyNodeId {
@@ -733,10 +736,7 @@ fn OffsetRect(rect: Rect, offset: Vector2d) -> Rect {
 }
 
 // Native Tile supplies the actual resident values to the Tiling concept.
-impl<B> TileBasedTile for crate::cc::tiles::tile::Tile<B>
-where
-    B: crate::adapter::tile::TileTypes<ResourceId = crate::adapter::layer_tree_impl::ResourceId>,
-{
+impl TileBasedTile for crate::cc::tiles::tile::Tile {
     fn draw_mode(&self) -> Mode {
         self.draw_mode()
     }

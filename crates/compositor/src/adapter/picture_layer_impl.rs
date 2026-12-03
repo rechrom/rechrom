@@ -1,46 +1,15 @@
 //! Exact Paint metadata values and call-scoped dependencies for PictureLayerImpl.
 //! Paint allocations remain external; layer/tiling/worklet policy stays in the
 //! canonical translated owner, with no retained owner or service backpointer.
+use crate::runtime::owner_types as cc_types;
+#[allow(unused_imports)]
+use crate::runtime::owner_types::traits::*;
 use super::{
     image_animation::PaintImageId,
-    layer_tree_impl::{Color4f, LayerTreeTypes, ResourceId},
-    paint_worklet::PaintWorkletTypes,
-    picture_layer_tiling::{PictureLayerTilingTypes, TilingRasterSource},
-    tile::TileTypes,
-    tile_based_layer_impl::TileBasedLayerImplTypes,
+    layer_tree_impl::{Color4f,  ResourceId},
+    picture_layer_tiling::TilingRasterSource,
 };
 use std::sync::Arc;
-pub trait PictureLayerImplTypes:
-    TileBasedLayerImplTypes<Layer: PictureLayerImplOwner<Self>, RenderPass: PictureRenderPass<Self>>
-    + PaintWorkletTypes<
-        PaintImageId = PaintImageId,
-        Input: PicturePaintWorkletInput<Self::PropertyKey, Self::PropertyValue>,
-    > + PictureLayerTilingTypes<
-        RegionBackend = <Self as layerize_commit::CommitTypes>::RegionBackend,
-        OcclusionTransform = <Self as layerize_commit::CommitTypes>::Transform,
-        RasterSource: PictureRasterSource<DisplayItemList: PictureDisplayItemListFor<Self>>,
-        PaintWorkletRecordMap = PaintWorkletRecordMap<
-            <Self as PaintWorkletTypes>::Input,
-            Self::PaintRecord,
-        >,
-    > + TileTypes<ResourceId = ResourceId>
-{
-    type PaintRecord: Clone;
-    type PictureTargetColorParams: PartialEq;
-    type DiscardableImageMap: PictureDiscardableImageMap<Self>;
-    fn WrapPictureLayerImpl(
-        layer: crate::cc::layers::picture_layer_impl::PictureLayerImpl<Self>,
-    ) -> Self::Layer;
-}
-/// Native most-derived target projection, never a base-to-owner lookup.
-pub trait PictureLayerImplOwner<B: PictureLayerImplTypes>:
-    super::layer_impl::LayerImplOwner<B>
-{
-    fn picture_impl(&self) -> Option<&crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>>;
-    fn picture_impl_mut(
-        &mut self,
-    ) -> Option<&mut crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>>;
-}
 pub trait PicturePaintWorkletInput<K, V>: super::paint_worklet::PaintWorkletInput<K> {
     fn ValueChangeShouldCauseRepaint(&self, prev: &V, next: &V) -> bool;
 }
@@ -52,7 +21,7 @@ pub trait PictureDisplayItemList {
     ) -> &std::collections::BTreeMap<super::input_types::ElementId, RasterInducingScrollInfo>;
 }
 pub use crate::cc::paint::display_item_list::RasterInducingScrollInfo;
-pub trait PictureDiscardableImageMap<B: PictureLayerImplTypes> {
+pub trait PictureDiscardableImageMap {
     fn empty(&self) -> bool;
     fn animated_images_metadata(
         &self,
@@ -61,7 +30,7 @@ pub trait PictureDiscardableImageMap<B: PictureLayerImplTypes> {
     fn GetDiscardableImagesInRect(
         &self,
         rect: &super::geometry::Rect,
-    ) -> Vec<&<B as PictureLayerTilingTypes>::DrawImage>;
+    ) -> Vec<&cc_types::DrawImage>;
 }
 pub trait PictureRasterSource: TilingRasterSource {
     type DisplayItemList: PictureDisplayItemList;
@@ -78,14 +47,14 @@ pub trait PictureRasterSource: TilingRasterSource {
 pub use super::layer_tree_host_impl::HostImageDecodingMode as PictureImageDecodingMode;
 pub type PictureImageDecodingModeMap =
     std::collections::BTreeMap<PaintImageId, PictureImageDecodingMode>;
-pub type PicturePaintWorkletInputs<B> = Vec<(Arc<<B as PaintWorkletTypes>::Input>, PaintImageId)>;
-pub trait PictureDisplayItemListFor<B: PictureLayerImplTypes>: PictureDisplayItemList {
+pub type PicturePaintWorkletInputs = Vec<(Arc<cc_types::Input>, PaintImageId)>;
+pub trait PictureDisplayItemListFor: PictureDisplayItemList {
     fn GenerateDiscardableImageMap(
         &self,
         offsets: super::prioritized_tile::ScrollOffsetMap,
         decoding: Option<&mut PictureImageDecodingModeMap>,
-        worklets: Option<&mut PicturePaintWorkletInputs<B>>,
-    ) -> Arc<B::DiscardableImageMap>;
+        worklets: Option<&mut PicturePaintWorkletInputs>,
+    ) -> Arc<cc_types::DiscardableImageMap>;
 }
 // Source dependency: cc/paint/directly_composited_image_info.h:14-19.
 pub use layerize_commit::paint::display_item_list_types::DirectlyCompositedImageInfo;
@@ -187,18 +156,18 @@ impl LCDTextDisallowedReason {
 pub trait PictureLayerReadContext {
     fn IsRecycleTree(&self) -> bool;
 }
-pub trait PictureLayerImplReadTree<B: PictureLayerImplTypes>:
-    super::layer_impl::LayerImplReadTree<B> + PictureLayerReadContext
+pub trait PictureLayerImplReadTree:
+    super::layer_impl::LayerImplReadTree + PictureLayerReadContext
 {
     fn raster_caps(&self) -> &crate::cc::trees::raster_capabilities::RasterCapabilities;
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&<<B as PictureLayerTilingTypes>::RasterSource as PictureRasterSource>::DisplayItemList,
+        list:&<cc_types::RasterSource as PictureRasterSource>::DisplayItemList,
     ) -> i32;
     fn GetTargetColorParams(
         &self,
         usage: super::layer_tree_host_impl::ContentColorUsage,
-    ) -> B::PictureTargetColorParams;
+    ) -> cc_types::PictureTargetColorParams;
     fn ViewportRectForTilePriority(&self) -> super::geometry::Rect;
     fn IsReadyToActivate(&self) -> bool;
     fn HasPendingTree(&self) -> bool;
@@ -219,11 +188,11 @@ pub trait PictureLayerImplReadTree<B: PictureLayerImplTypes>:
     fn GetDeviceViewport(&self) -> super::geometry::Rect;
     fn PageScaleTransformNode(
         &self,
-    ) -> Option<&crate::cc::trees::transform_node::TransformNode<B::Transform>>;
+    ) -> Option<&crate::cc::trees::transform_node::TransformNode<cc_types::Transform>>;
     fn external_page_scale_factor(&self) -> f32;
 }
-pub trait PictureLayerImplTree<B: PictureLayerImplTypes>:
-    super::layer_impl::LayerImplTree<B> + PictureLayerImplReadTree<B>
+pub trait PictureLayerImplTree:
+    super::layer_impl::LayerImplTree + PictureLayerImplReadTree
 {
     fn NotifyLayerHasAnimatedImagesChanged(&mut self, layer_id: i32, has_images: bool);
     fn AddLayerNeedingUpdateDiscardableImageMap(&mut self, layer_id: i32, updates: &mut Vec<i32>);
@@ -235,24 +204,24 @@ pub trait PictureLayerImplTree<B: PictureLayerImplTypes>:
     fn EndDiscardableImageMapUpdate(&mut self);
     fn WithDiscardableImageMapUpdater(
         &mut self,
-        action: &mut dyn DiscardableImageMapUpdateAction<B>,
+        action: &mut dyn DiscardableImageMapUpdateAction,
     );
     fn RequestImplSideInvalidationForRerasterTiling(&mut self);
     fn NotifyLayerHasPaintWorkletsChanged(&mut self, layer_id: i32, has_worklets: bool);
     fn paint_worklet_tracker(
         &mut self,
-    ) -> &mut crate::cc::trees::animated_paint_worklet_tracker::AnimatedPaintWorkletTracker<B>;
+    ) -> &mut crate::cc::trees::animated_paint_worklet_tracker::AnimatedPaintWorkletTracker;
 }
-pub struct PictureLayerSourceContext<'a, B: PictureLayerImplTypes> {
-    pub tree: &'a dyn PictureLayerImplReadTree<B>,
+pub struct PictureLayerSourceContext<'a> {
+    pub tree: &'a dyn PictureLayerImplReadTree,
 }
-impl<B: PictureLayerImplTypes> PictureLayerSourceContext<'_, B> {
-    pub fn BaseReadContext(&self) -> super::layer_impl::LayerImplReadContext<'_, B> {
+impl PictureLayerSourceContext<'_> {
+    pub fn BaseReadContext(&self) -> super::layer_impl::LayerImplReadContext<'_> {
         super::layer_impl::LayerImplReadContext { tree: self.tree }
     }
 }
-pub trait PictureLayerImplServices<B: PictureLayerImplTypes>:
-    super::layer_impl::LayerImplServices<B>
+pub trait PictureLayerImplServices:
+    super::layer_impl::LayerImplServices
 {
     fn AllocateTilingSetId(
         &mut self,
@@ -262,7 +231,7 @@ pub trait PictureLayerImplServices<B: PictureLayerImplTypes>:
     fn SetTileIDRef(
         &self,
         tile: super::tile::TileTraceId,
-        value: &mut B::LayerTraceValue,
+        value: &mut cc_types::LayerTraceValue,
         name: &str,
     );
     fn IsUsingRawDraw(&self) -> bool;
@@ -270,13 +239,13 @@ pub trait PictureLayerImplServices<B: PictureLayerImplTypes>:
 }
 /// Only the current live tree siblings and exact external Paint/diagnostic
 /// capabilities. It is never retained by PictureLayerImpl or one of its children.
-pub struct PictureLayerImplContext<'a, B: PictureLayerImplTypes> {
-    pub tree: &'a mut dyn PictureLayerImplTree<B>,
-    pub services: &'a mut dyn PictureLayerImplServices<B>,
-    pub tiling: &'a mut dyn PictureLayerImplTilingEnvironment<B>,
+pub struct PictureLayerImplContext<'a> {
+    pub tree: &'a mut dyn PictureLayerImplTree,
+    pub services: &'a mut dyn PictureLayerImplServices,
+    pub tiling: &'a mut dyn PictureLayerImplTilingEnvironment,
 }
-impl<B: PictureLayerImplTypes> PictureLayerImplContext<'_, B> {
-    pub fn BaseContext(&mut self) -> super::layer_impl::LayerImplContext<'_, B> {
+impl PictureLayerImplContext<'_> {
+    pub fn BaseContext(&mut self) -> super::layer_impl::LayerImplContext<'_> {
         super::layer_impl::LayerImplContext {
             tree: self.tree,
             services: self.services,
@@ -287,41 +256,41 @@ impl<B: PictureLayerImplTypes> PictureLayerImplContext<'_, B> {
 /// These are short borrows of other resident owners. Tile creation/destruction
 /// must synchronously enter canonical TileManager; no registry or priority state
 /// is retained or mirrored by this capability.
-pub trait PictureLayerImplTilingEnvironment<B: PictureLayerImplTypes>:
-    super::picture_layer_tiling::PictureLayerTilingQueries<B>
-    + super::picture_layer_tiling::PictureLayerTileDestroyer<B>
+pub trait PictureLayerImplTilingEnvironment:
+    super::picture_layer_tiling::PictureLayerTilingQueries
+    + super::picture_layer_tiling::PictureLayerTileDestroyer
 {
     /// The source Tile destructor synchronously reenters its selected Picture.
     /// This continuation lends only the actual remaining fields for that call.
     fn DestroyTileWithManagerForSelected(
         &mut self,
         manager: super::tile::TileManagerId,
-        tile: &mut crate::cc::tiles::tile::Tile<B>,
-        tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
-        notification: &mut dyn PictureReleasedTileClient<B>,
+        tile: &mut crate::cc::tiles::tile::Tile,
+        tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState,
+        notification: &mut dyn PictureReleasedTileClient,
     );
     fn TwinLayerRead(
         &self,
         id: crate::cc::layers::picture_layer_impl::PictureLayerImplId,
-    ) -> crate::cc::layers::picture_layer_impl::PictureLayerImplReadView<'_, B>;
+    ) -> crate::cc::layers::picture_layer_impl::PictureLayerImplReadView<'_>;
     fn AllocateTilingId(&mut self) -> super::tile::PictureLayerTilingId;
     fn CreateTileWithManager(
         &mut self,
-        info: &crate::cc::tiles::tile::CreateInfo<B::RasterTransform>,
+        info: &crate::cc::tiles::tile::CreateInfo<cc_types::RasterTransform>,
         layer_id: i32,
         source_frame_number: i32,
         flags: i32,
-    ) -> Box<crate::cc::tiles::tile::Tile<B>>;
+    ) -> Box<crate::cc::tiles::tile::Tile>;
 }
 
-pub trait PictureRenderPass<B: PictureLayerImplTypes>:
-    super::tile_based_layer_impl::TileBasedRenderPass<B>
+pub trait PictureRenderPass:
+    super::tile_based_layer_impl::TileBasedRenderPass
 {
-    fn CreateAndAppendPictureDrawQuad(&mut self) -> B::DrawQuadHandle;
+    fn CreateAndAppendPictureDrawQuad(&mut self) -> cc_types::DrawQuadHandle;
     fn PictureDrawQuadSetNew(
         &mut self,
-        quad: B::DrawQuadHandle,
-        shared: B::SharedQuadStateHandle,
+        quad: cc_types::DrawQuadHandle,
+        shared: cc_types::SharedQuadStateHandle,
         geometry: super::geometry::Rect,
         visible: super::geometry::Rect,
         needs_blending: bool,
@@ -330,17 +299,17 @@ pub trait PictureRenderPass<B: PictureLayerImplTypes>:
         quad_content: super::geometry::Rect,
         scale: f32,
         image_animation: std::collections::BTreeMap<PaintImageId, usize>,
-        display_list: Option<Arc<<B::RasterSource as PictureRasterSource>::DisplayItemList>>,
+        display_list: Option<Arc<<cc_types::RasterSource as PictureRasterSource>::DisplayItemList>>,
         scroll_offsets: super::prioritized_tile::ScrollOffsetMap,
     );
 }
-pub(crate) trait PictureLayerImplBenchmark<B: PictureLayerImplTypes>:
-    super::layer_impl::LayerImplBenchmark<B>
+pub(crate) trait PictureLayerImplBenchmark:
+    super::layer_impl::LayerImplBenchmark
 {
     fn RunOnPictureLayer(
         &mut self,
-        layer: &mut crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,
-        c: &mut PictureLayerImplContext<'_, B>,
+        layer: &mut crate::cc::layers::picture_layer_impl::PictureLayerImpl,
+        c: &mut PictureLayerImplContext<'_>,
     );
 }
 impl LCDTextDisallowedReason {
@@ -362,10 +331,10 @@ impl LCDTextDisallowedReason {
     }
 }
 
-impl<B: PictureLayerImplTypes> super::tile_based_layer_impl::TileBasedLayerContext<B>
-    for PictureLayerImplContext<'_, B>
+impl super::tile_based_layer_impl::TileBasedLayerContext
+    for PictureLayerImplContext<'_>
 {
-    fn BaseContext(&mut self) -> super::layer_impl::LayerImplContext<'_, B> {
+    fn BaseContext(&mut self) -> super::layer_impl::LayerImplContext<'_> {
         PictureLayerImplContext::BaseContext(self)
     }
 }
@@ -373,7 +342,7 @@ impl<B: PictureLayerImplTypes> super::tile_based_layer_impl::TileBasedLayerConte
 /// Host facts and live owners consumed by PictureLayerImpl; selected-tree
 /// property/viewport/lifecycle fields remain in the separate resident borrow.
 /// Methods are native source queries/callbacks, never cached decisions.
-pub trait PictureLayerReadHost<B: PictureLayerImplTypes> {
+pub trait PictureLayerReadHost {
     fn ResourceIdForUIResource(
         &self,
         id: super::layer_tree_impl::UIResourceId,
@@ -381,7 +350,7 @@ pub trait PictureLayerReadHost<B: PictureLayerImplTypes> {
     fn GetUIResourceSize(&self, id: super::layer_tree_impl::UIResourceId) -> super::geometry::Size;
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&<<B as PictureLayerTilingTypes>::RasterSource as PictureRasterSource>::DisplayItemList,
+        list:&<cc_types::RasterSource as PictureRasterSource>::DisplayItemList,
         selected: super::layer_tree_impl::LayerTreeId,
         device_scale: &f32,
     ) -> i32;
@@ -389,8 +358,8 @@ pub trait PictureLayerReadHost<B: PictureLayerImplTypes> {
         &self,
         usage: super::layer_tree_host_impl::ContentColorUsage,
         selected: super::layer_tree_impl::LayerTreeId,
-        display_colors: &B::DisplayColorSpaces,
-    ) -> B::PictureTargetColorParams;
+        display_colors: &cc_types::DisplayColorSpaces,
+    ) -> cc_types::PictureTargetColorParams;
     fn IsSyncTree(&self, id: super::layer_tree_impl::LayerTreeId) -> bool;
     fn TreeAnimationsInVizInVizProcess(&self) -> bool;
     fn IsActiveTree(&self, id: super::layer_tree_impl::LayerTreeId) -> bool;
@@ -418,44 +387,43 @@ pub trait PictureLayerReadHost<B: PictureLayerImplTypes> {
     fn IsPinchGestureActive(&self) -> bool;
     fn external_viewport(&self) -> super::geometry::Rect;
 }
-pub trait PictureLayerTreeHost<B: PictureLayerImplTypes> {
+pub trait PictureLayerTreeHost {
     fn RequestImplSideInvalidationForRerasterTiling(&mut self);
     fn image_animation_controller(
         &mut self,
     ) -> &mut crate::cc::trees::image_animation_controller::ImageAnimationController;
     fn paint_worklet_tracker(
         &mut self,
-    ) -> &mut crate::cc::trees::animated_paint_worklet_tracker::AnimatedPaintWorkletTracker<B>;
+    ) -> &mut crate::cc::trees::animated_paint_worklet_tracker::AnimatedPaintWorkletTracker;
     fn UpdateImageDecodingHints(&mut self, modes: PictureImageDecodingModeMap);
 }
 /// Pure short factory boundary implemented by full and input draw host facets.
 /// It cannot retain the callback or any selected/other tree reference.
-pub trait PictureLayerContextHost<B: LayerTreeTypes> {
+pub trait PictureLayerContextHost {
     fn WithPictureContextParts(
         &mut self,
         selected: super::layer_tree_impl::LayerTreeId,
         callback: &mut dyn FnMut(
-            &dyn PictureLayerReadHost<B>,
-            &mut dyn PictureLayerTreeHost<B>,
-            &mut dyn PictureLayerImplServices<B>,
-            &mut dyn PictureLayerImplTilingEnvironment<B>,
+            &dyn PictureLayerReadHost,
+            &mut dyn PictureLayerTreeHost,
+            &mut dyn PictureLayerImplServices,
+            &mut dyn PictureLayerImplTilingEnvironment,
         ),
-    ) where
-        B: PictureLayerImplTypes;
+    ) ;
 }
 
 /// One current native owner action and its post-update live resolution. The
 /// same object owns both phases, so Rust never aliases two closures capturing
 /// the current PictureLayerImpl or captures an owner in a stored callback.
-pub trait DiscardableImageMapUpdateAction<B: PictureLayerImplTypes> {
-    fn Run(&mut self, tree: &mut dyn PictureLayerImplTree<B>, updates: &mut Vec<i32>);
-    fn Regenerate(&mut self, id: i32, tree: &mut dyn PictureLayerImplTree<B>);
+pub trait DiscardableImageMapUpdateAction {
+    fn Run(&mut self, tree: &mut dyn PictureLayerImplTree, updates: &mut Vec<i32>);
+    fn Regenerate(&mut self, id: i32, tree: &mut dyn PictureLayerImplTree);
 }
 
 /// Source PictureLayerImpl::NotifyTileStateChanged(update_damage=false) during
 /// Tile destruction, followed by the exact native Viz read and redraw phase.
-pub trait PictureReleasedTileClient<B: PictureLayerImplTypes> {
-    fn NotifyReleasedTile(&mut self, tile: &crate::cc::tiles::tile::Tile<B>);
+pub trait PictureReleasedTileClient {
+    fn NotifyReleasedTile(&mut self, tile: &crate::cc::tiles::tile::Tile);
     fn layer(&self) -> &dyn super::layer_tree_host_impl::PictureLayerDisplayRead;
     fn should_batch_updated_tiles(&self) -> bool;
 }

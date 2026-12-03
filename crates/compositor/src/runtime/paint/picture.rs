@@ -84,18 +84,14 @@ impl
     }
 }
 impl
-    crate::adapter::picture_layer_impl::PictureDisplayItemListFor<
-        crate::runtime::types::CpuCompositorTypes<SkRegion>,
-    > for ContentDisplayItemList<SkRegion>
+    crate::adapter::picture_layer_impl::PictureDisplayItemListFor for ContentDisplayItemList<SkRegion>
 {
     fn GenerateDiscardableImageMap(
         &self,
         offsets: crate::adapter::prioritized_tile::ScrollOffsetMap,
         decoding: Option<&mut crate::adapter::picture_layer_impl::PictureImageDecodingModeMap>,
         worklets: Option<
-            &mut crate::adapter::picture_layer_impl::PicturePaintWorkletInputs<
-                crate::runtime::types::CpuCompositorTypes<SkRegion>,
-            >,
+            &mut crate::adapter::picture_layer_impl::PicturePaintWorkletInputs,
         >,
     ) -> Arc<super::CpuDiscardableImageMap> {
         Arc::new(Self::GenerateDiscardableImageMap(
@@ -104,9 +100,7 @@ impl
     }
 }
 impl
-    crate::adapter::picture_layer_impl::PictureDiscardableImageMap<
-        crate::runtime::types::CpuCompositorTypes<SkRegion>,
-    > for super::CpuDiscardableImageMap
+    crate::adapter::picture_layer_impl::PictureDiscardableImageMap for super::CpuDiscardableImageMap
 {
     fn empty(&self) -> bool {
         self.0.empty()
