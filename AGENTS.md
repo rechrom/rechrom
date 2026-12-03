@@ -79,8 +79,8 @@ document thread and pushes its artifact inside `ProxyMain::BeginMainFrame`; no
 | 3 | Style → Layout | `layout::LayoutEngine::ApplyMutation(LayoutMutation<'_>)` then `Layout()`; the `LayoutMutation::TreeUpdate(&mut dyn FnMut(&mut LayoutTreeUpdate))` variant lends Layout's tree builder for one synchronous attach transaction. Side commands (form controls, selection, scroll, pointer, event registry) are `LayoutMutation` family variants; engine queries are borrowed `layout::views::*` views. | DOM's `LayoutTreeBuilder` attaches layout objects in place, sharing the same `ComputedStyle` owner. |
 | 4 | Layout → Paint | Two doors on `PaintEngine`: `Apply(PaintMutation) -> LifecycleInvalidation` for every outside input (resources, viewport, cc layers, deferred property updates, scroll offsets) and `Update(PaintUpdateInput { layout, frames, editing, lifecycle, document }, Until) -> PaintUpdateResult` for the lifecycle (Blink `LocalFrameView::UpdateLifecyclePhases(target)`); Paint chooses how PrePaint starts from its own state. `LayoutPaintOutput` wraps a `LayoutResultHandle`, walked with `PaintFragmentCursor`. | Paint walks the resident fragments and their attached Paint sidecars in place. |
 | 5 | Paint → Layerize | Doors on `layerize::LayerizeEngine`: `Apply(LayerizeMutation) -> LifecycleInvalidation` for every outside input and `Update(LayerizeUpdateInput { artifact }) -> Result<LayerizeUpdateResult, LayerizeError>`, which runs Blink's `PaintArtifactCompositor::Update` over the `PaintArtifact`, viewport and scroll translations (Blink `LocalFrameView::PushPaintArtifactToCompositor`); cc's `UpdateLayers` / `WillCommit` run inside `ProxyMain::BeginMainFrame`; `Query()` is the borrowed read view. The Page names only `layerize::{LayerizeEngine, mutation, queries, host, commit}`. | Borrowed artifact on the document sequence. |
-| 6 | Layerize → Compositor | `layerize::commit` (the ProxyMain side is `layerize::host`; commit deferral is `ProxyMain::Start/StopDeferringCommits`): impl → main `BeginMainFrame` with impl deltas as values; main → impl `ReadyToCommit(CommitState)` or `BeginMainFrameAborted`; impl `FinishCommit` pushes dirty main-layer and animation properties through the push-target traits. | `CommitState` moved (cc property trees as a value inside it); main layers stay on main and are borrowed through `ThreadUnsafeCommitState` while main is parked (`ProtectedCommitLease`, `CompletionEvent`); display lists and paint records share their existing `Arc`. `compositor` may use only `layerize_commit` (re-exported to the Page as `layerize::commit`); no Layerize package depends on `compositor`. |
-| 7 | Compositor → Viz | `CompositorFrame { metadata, render_pass_list, resource_list }`, plus frame-scoped raster read leases; Viz returns `FrameSubmission` with returned resources. | Frame moved. |
+| 6 | Layerize → Compositor | `layerize::commit` (the ProxyMain side is `layerize::host`; commit deferral is `ProxyMain::Start/StopDeferringCommits`): impl → main `BeginMainFrame` with impl deltas as values; main → impl `ReadyToCommit(CommitState)` or `BeginMainFrameAborted`; impl `FinishCommit` pushes dirty main-layer and animation properties through the push-target traits. The impl side takes the ProxyMain → ProxyImpl tasks through one door, `compositor::CompositorEngine::RunMainThreadTask(MainToImplTask)` (`NotifyReadyToCommit`, `BeginMainFrameAborted`, ...), and posts `ImplToMainTask`s on the `to_main` queue it was built with. | `CommitState` moved (cc property trees as a value inside it); main layers stay on main and are borrowed through `ThreadUnsafeCommitState` while main is parked (`ProtectedCommitLease`, `CompletionEvent`); display lists and paint records share their existing `Arc`. `compositor` may use only `layerize_commit` (re-exported to the Page as `layerize::commit`); no Layerize package depends on `compositor`. |
+| 7 | Compositor → Viz | `CompositorEngine::BeginFrame(BeginFrameArgs)` and `Poll()` return a `CompositorOutput` that may carry the moved `compositor::frame::CompositorFrameSubmission` (a `CompositorFrame { metadata, render_pass_list, resource_list }` with its `LocalSurfaceId`), plus frame-scoped raster read leases; Viz returns `FrameSubmission` with returned resources, and the frame's owner feeds acknowledgement, presentation feedback and returned resources back through `Apply(CompositorMutation::{DidReceiveCompositorFrameAck, DidPresentCompositorFrame, ReclaimResources})`. | Frame moved. |
 | 8 | Viz → Renderer | `Aggregate(DeviceRect, &[SurfacePlacement]) -> VizOutput` (an `AggregatedFrame` of `AggregatedRenderPass`es). | Aggregate moved. |
 | 9 | Renderer → display | `HostOutput::Render(&mut VizOutput, B::Target) -> (RenderUpdate, B::Target)`; backend injected through `DirectRendererBackend`. | Borrowed host render target; the host presents. |
 
@@ -378,6 +378,32 @@ full and fast-path updates, pending layers, property-tree conversion).
 **Compositor**: cc's impl side, two loops driven by `compositor_scheduler`
 (BeginFrame state machine; commit, activation and draw action selection),
 with `ProxyImpl` receiving the commit.
+`CompositorEngine` has these doors, each returning `Result<CompositorOutput,
+CompositorError>`: `new(config, services, init, to_main)` (ProxyImpl
+construction from the posted `ProxyImplInit`) and `Shutdown()`;
+`RunMainThreadTask(MainToImplTask)` (every ProxyMain → ProxyImpl task,
+including `NotifyReadyToCommit` and `BeginMainFrameAborted`);
+`BeginFrame(BeginFrameArgs)` (the frame door); `Apply(CompositorMutation)`
+for every other outside input (`Input`, `DidReceiveCompositorFrameAck`,
+`DidPresentCompositorFrame`, `ReclaimResources`, `SetNeedsRedraw`); and
+`Poll()` (one owner turn of the work cc posted to its task runner). Outside
+`crates/compositor` only `browser` and `rechrom_app` depend on the facade,
+and they name only the engine and its construction values
+(`CompositorEngine`, `CompositorConfig`, `CompositorServices`,
+`CompositorExecutor`, `CompositorRasterProvider`,
+`CompositorViewportState`, `ProxyImplInit`, `MainToImplTask`,
+`ImplToMainTask`, `BeginMainFrameState`, the `CompositorTypes` /
+`CompositorFrame*` / resource aliases) and the
+`compositor::{mutation, input, output, frame, resources}` topics; the
+translated cc classes (`cc`, `ui`, `adapter`, `runtime`, `engine`) are
+crate-private, and no crate outside `crates/compositor` depends on an impl
+package. The impl adapter layer is being dissolved: the remaining
+`adapter` modules (`compositor_trees`' `adapter/`, `compositor_scheduler`)
+and `*Backend` service traits and `*Adapter` phase adapters are listed as
+allowances in `tools/crate_ladder` (`compositor_three_doors`), and the
+software `CompositorTypes` family is still generic. That test enforces the
+doors, the topics, the package order below and the cc shared-root rules; a
+new adapter name or module fails it.
 
 - Main-frame commit: `ProxyImpl` takes the moved `CommitState` and runs
   `FinishCommit` into the pending tree (`compositor_trees::tree_sync` over
