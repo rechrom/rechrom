@@ -5,13 +5,12 @@ use super::{
     hit_test_location::HitTestLocation,
     hit_test_phase::HitTestPhase,
     hit_test_result::HitTestResult,
-    layout_inline::{self, LayoutInlineHitTestSource},
+    layout_inline,
 };
-use crate::resident::ResidentFragment;
 use foundation::{layout_hit_test::LayoutHitTestKind as Kind, PhysicalOffset};
 
 pub use super::layout_block::NodeAtPoint as BlockNodeAtPoint;
-pub use super::layout_replaced::{NodeAtPoint as ReplacedNodeAtPoint, ReplacedHitTestSource};
+pub use super::layout_replaced::NodeAtPoint as ReplacedNodeAtPoint;
 /// A native subclass requires its own owner; absence is never a miss.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeHitTestRequiredPort {
@@ -34,57 +33,14 @@ pub enum NativeHitTestRequiredPort {
 }
 pub type NativeHitTestResult = Result<bool, NativeHitTestRequiredPort>;
 
-// TODO(I3): one impl, resident::native_dispatch (ResidentNativeHitTestSource /
-// ResidentInlineItem), the per-LayoutObject-class adapter. Folding needs a
-// compiler: that one adapter implements five of these source traits whose
-// methods clash by name with different signatures (Replaced, MayIntersect,
-// HasSelfPaintingLayer, VisibleToHitTestRequest(bool) vs (request)), so they
-// merge per Blink class with renames and the &dyn returns change lifetimes.
-pub trait NativeLayoutHitTestSource<'r> {
-    fn Kind(&self) -> Kind;
-    fn Fragment(&self) -> Option<&ResidentFragment<'_>>;
-    fn MayIntersect(
-        &self,
-        result: &HitTestResult<'r, ()>,
-        location: &HitTestLocation,
-        offset: PhysicalOffset,
-    ) -> bool;
-    fn Inline(&self) -> Result<&dyn LayoutInlineHitTestSource<'r, ()>, NativeHitTestRequiredPort> {
-        Err(NativeHitTestRequiredPort::Inline)
-    }
-    fn TextControl(
-        &self,
-    ) -> Result<
-        &dyn super::layout_text_control_hit_test::TextControlHitTestSource<'r>,
-        NativeHitTestRequiredPort,
-    > {
-        Err(NativeHitTestRequiredPort::TextControl)
-    }
-    fn Replaced(&self) -> &dyn ReplacedHitTestSource<'r>;
-    fn Embedded(
-        &self,
-    ) -> Result<
-        &dyn super::layout_embedded_content_hit_test::EmbeddedContentHitTestSource<'r>,
-        NativeHitTestRequiredPort,
-    > {
-        Err(NativeHitTestRequiredPort::EmbeddedContent)
-    }
-    /// The corresponding native SVG/form/frame override owns its extra
-    /// source state. It receives the unchanged canonical request/result.
-    fn SpecialNodeAtPoint(
-        &self,
-        kind: Kind,
-        result: &mut HitTestResult<'r, ()>,
-        location: &HitTestLocation,
-        offset: PhysicalOffset,
-        phase: HitTestPhase,
-    ) -> NativeHitTestResult {
-        let _ = (result, location, offset, phase);
-        Err(NativeHitTestRequiredPort::Special(kind))
-    }
-}
+// The resident LayoutObject the NodeAtPoint bodies below dispatch on (the
+// per-class members of layout_object.h, layout_box.h, layout_inline.h,
+// layout_replaced.h, layout_embedded_content.h, layout_text_control.h).
+pub use crate::resident::native_dispatch::{ResidentInlineItem, ResidentNativeHitTestSource};
+
+// Source: layout_object.h NodeAtPoint, dispatched to the LayoutObject class.
 pub fn NodeAtPoint<'r>(
-    source: &dyn NativeLayoutHitTestSource<'r>,
+    source: &ResidentNativeHitTestSource<'_>,
     result: &mut HitTestResult<'r, ()>,
     location: &HitTestLocation,
     offset: PhysicalOffset,
@@ -107,10 +63,8 @@ pub fn NodeAtPoint<'r>(
             offset,
             phase,
         ),
-        Kind::Inline => {
-            layout_inline::NodeAtPoint(source.Inline()?, result, location, offset, phase)
-        }
-        Kind::Replaced => ReplacedNodeAtPoint(source.Replaced(), result, location, offset, phase)?,
+        Kind::Inline => layout_inline::NodeAtPoint(source, result, location, offset, phase),
+        Kind::Replaced => ReplacedNodeAtPoint(source, result, location, offset, phase)?,
         Kind::EmbeddedContent => super::layout_embedded_content_hit_test::NodeAtPoint(
             source.Embedded()?,
             result,
@@ -123,7 +77,7 @@ pub fn NodeAtPoint<'r>(
     })
 }
 pub fn HitTestAllPhases<'r>(
-    source: &dyn NativeLayoutHitTestSource<'r>,
+    source: &ResidentNativeHitTestSource<'_>,
     result: &mut HitTestResult<'r, ()>,
     location: &HitTestLocation,
     offset: PhysicalOffset,

@@ -10,7 +10,7 @@ use foundation::PhysicalOffset;
 // Source: layout_box.cc:1988-1997. LayoutBox rejects non-intersecting content
 // before entering LayoutObject\'s normal foreground-to-background phase order.
 pub fn HitTestAllPhases<'r>(
-    source: &dyn super::native_hit_test::NativeLayoutHitTestSource<'r>,
+    source: &super::native_hit_test::ResidentNativeHitTestSource<'_>,
     result: &mut HitTestResult<'r, ()>,
     location: &HitTestLocation,
     offset: PhysicalOffset,

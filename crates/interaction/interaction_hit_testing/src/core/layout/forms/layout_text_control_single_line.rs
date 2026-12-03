@@ -4,11 +4,12 @@ use super::super::{
     hit_test_location::HitTestLocation, hit_test_phase::HitTestPhase,
     hit_test_result::HitTestResult,
 };
-use super::layout_text_control::{HitInnerEditorElement, SameNode, TextControlHitTestSource};
+use super::super::native_hit_test::ResidentNativeHitTestSource;
+use super::layout_text_control::{HitInnerEditorElement, SameNode};
 use foundation::PhysicalOffset;
 
 pub fn NodeAtPoint<'r>(
-    source: &dyn TextControlHitTestSource<'r>,
+    source: &ResidentNativeHitTestSource<'_>,
     result: &mut HitTestResult<'r, ()>,
     location: &HitTestLocation,
     offset: PhysicalOffset,

@@ -24,79 +24,31 @@
 // Source: third_party/blink/renderer/core/layout/layout_inline.cc:597-697,834-844
 // Only the hit-test methods of LayoutInline are translated in this module.
 
-use foundation::{gfx, PhysicalOffset, PhysicalRect};
+use foundation::PhysicalOffset;
 
 use super::geometry::physical_rect::PhysicalRectHitTestExt;
 use super::hit_test_location::HitTestLocation;
 use super::hit_test_phase::HitTestPhase;
 use super::hit_test_request::ListBasedHitTestBehavior;
-use super::hit_test_result::{HitTestRegion, HitTestResult, HitTestResultRequest, HitTestNode};
+use super::hit_test_result::HitTestResult;
 
-// Source: layout_inline.cc:614-647,671-688
-// The iterator borrows the existing InlineCursor/FragmentItems owner. Its
-// items are call-scoped adapters borrowing native entries, rather than a
-// copied fragment list. Each adapter is produced lazily as the cursor advances.
-// TODO(I3): one impl, resident::native_dispatch (ResidentNativeHitTestSource /
-// ResidentInlineItem), the per-LayoutObject-class adapter. Folding needs a
-// compiler: that one adapter implements five of these source traits whose
-// methods clash by name with different signatures (Replaced, MayIntersect,
-// HasSelfPaintingLayer, VisibleToHitTestRequest(bool) vs (request)), so they
-// merge per Blink class with renames and the &dyn returns change lifetimes.
-pub trait InlineHitTestItem<'a, L: ?Sized> {
-    fn ContainerFragmentIndex(&self) -> usize;
-    fn HasBoxFragment(&self) -> bool;
-    fn IsOpaqueBoxFragment(&self) -> bool;
-    fn OffsetInContainerFragment(&self) -> PhysicalOffset;
-    fn RectInContainerFragment(&self) -> PhysicalRect;
-    // Calls the corresponding BoxFragmentPainter::NodeAtPoint overload with
-    // this very cursor/item/physical-fragment identity and a local context.
-    fn BoxFragmentNodeAtPoint(
-        &self,
-        result: &mut HitTestResult<'a, L>,
-        location: &HitTestLocation,
-        physical_offset: PhysicalOffset,
-        inline_root_offset: PhysicalOffset,
-        phase: HitTestPhase,
-    ) -> bool;
-}
 
 // The parent InlineCursor scope (layout_inline.cc:671-688), the resident
 // ResidentInlineParent.
 use crate::resident::native_dispatch::ResidentInlineParent;
+// The resident LayoutInline and its InlineCursor items
+// (layout_inline.cc:614-647,671-688), borrowing the native owners.
+use super::native_hit_test::ResidentNativeHitTestSource;
 
 // The existing cc::Region implementation (HitTestRegion) supplies
 // union/containment; Layout traverses element by element and does not retain
 // a second geometric model.
 
-// TODO(I3): one impl, resident::native_dispatch (ResidentNativeHitTestSource /
-// ResidentInlineItem), the per-LayoutObject-class adapter. Folding needs a
-// compiler: that one adapter implements five of these source traits whose
-// methods clash by name with different signatures (Replaced, MayIntersect,
-// HasSelfPaintingLayer, VisibleToHitTestRequest(bool) vs (request)), so they
-// merge per Blink class with renames and the &dyn returns change lifetimes.
-pub trait LayoutInlineHitTestSource<'a, L: ?Sized> {
-    fn IsInLayoutNGInlineFormattingContext(&self) -> bool;
-    fn NeedsLayout(&self) -> bool;
-    fn HasSelfPaintingLayer(&self) -> bool;
-    fn CanTraversePhysicalFragments(&self) -> bool;
-    fn IsFragmented(&self) -> bool;
-    fn VisibleToHitTestRequest(&self, request: &HitTestResultRequest<'a, L>) -> bool;
-    fn IsDescendantOfParentBlock(&self, parent: &ResidentInlineParent) -> bool;
-    fn SameLayoutObjectItems(
-        &self,
-    ) -> Box<dyn Iterator<Item = Box<dyn InlineHitTestItem<'a, L> + '_>> + '_>;
-    fn CulledInlineItems<'s>(
-        &'s self,
-        parent: &'s ResidentInlineParent,
-    ) -> Box<dyn Iterator<Item = Box<dyn InlineHitTestItem<'a, L> + 's>> + 's>;
-    fn NewRegion(&self) -> HitTestRegion;
-    fn GetNode(&self) -> Option<HitTestNode>;
-}
 
 // Source: layout_inline.h:298-301; layout_inline.cc:597-652
-pub fn NodeAtPoint<'a, L: ?Sized>(
-    inline: &dyn LayoutInlineHitTestSource<'a, L>,
-    result: &mut HitTestResult<'a, L>,
+pub fn NodeAtPoint<'a>(
+    inline: &ResidentNativeHitTestSource<'_>,
+    result: &mut HitTestResult<'a, ()>,
     hit_test_location: &HitTestLocation,
     accumulated_offset: PhysicalOffset,
     phase: HitTestPhase,
@@ -145,9 +97,9 @@ pub fn NodeAtPoint<'a, L: ?Sized>(
 }
 
 // Source: layout_inline.h:197-200; layout_inline.cc:654-697
-pub fn HitTestCulledInline<'a, L: ?Sized>(
-    inline: &dyn LayoutInlineHitTestSource<'a, L>,
-    result: &mut HitTestResult<'a, L>,
+pub fn HitTestCulledInline<'a>(
+    inline: &ResidentNativeHitTestSource<'_>,
+    result: &mut HitTestResult<'a, ()>,
     hit_test_location: &HitTestLocation,
     accumulated_offset: PhysicalOffset,
     parent_cursor: &ResidentInlineParent,
@@ -184,9 +136,9 @@ pub fn HitTestCulledInline<'a, L: ?Sized>(
 }
 
 // Source: layout_inline.h:318; layout_inline.cc:834-844
-pub fn UpdateHitTestResult<'a, L: ?Sized>(
-    inline: &dyn LayoutInlineHitTestSource<'a, L>,
-    result: &mut HitTestResult<'a, L>,
+pub fn UpdateHitTestResult<'a>(
+    inline: &ResidentNativeHitTestSource<'_>,
+    result: &mut HitTestResult<'a, ()>,
     point: PhysicalOffset,
 ) {
     if result.InnerNode().is_some() {

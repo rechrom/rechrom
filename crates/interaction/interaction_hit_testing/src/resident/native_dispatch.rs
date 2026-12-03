@@ -13,16 +13,9 @@ use crate::{
             hit_test_location::HitTestLocation,
             hit_test_phase::HitTestPhase,
             hit_test_result::{HitTestResult, HitTestResultRequest, HitTestNode},
-            layout_embedded_content_hit_test::{ChildFrameView, EmbeddedContentHitTestSource},
-            layout_inline::{
-                self, InlineHitTestItem,
-                LayoutInlineHitTestSource,
-            },
-            layout_text_control_hit_test::TextControlHitTestSource,
-            native_hit_test::{
-                self, NativeHitTestRequiredPort, NativeHitTestResult, NativeLayoutHitTestSource,
-                ReplacedHitTestSource,
-            },
+            layout_embedded_content_hit_test::ChildFrameView,
+            layout_inline,
+            native_hit_test::{self, NativeHitTestRequiredPort, NativeHitTestResult},
         },
         paint::box_fragment_painter::{
             BoxFragmentPainter, InlineCursor, LayoutObject, ResidentFragmentItem,
@@ -41,9 +34,9 @@ use ::layout::paint::PaintFragmentCursor;
 /// Source layout_box_hot.cc:35-68. Layout owns selection of the native
 /// overflow rectangle; Interaction owns the HitTestLocation intersection.
 /// `source` must be a LayoutBox, just as the source method requires.
-pub fn MayIntersect<L: ?Sized>(
+pub fn MayIntersect(
     source: NativeHitTestCursor<'_>,
-    result: &HitTestResult<'_, L>,
+    result: &HitTestResult<'_, ()>,
     location: &HitTestLocation,
     offset: PhysicalOffset,
 ) -> bool {
@@ -179,32 +172,36 @@ impl ResidentInlineParent {
     }
 }
 
-struct ResidentInlineItem<'a> {
+/// One FragmentItem of the LayoutInline's InlineCursor walk
+/// (layout_inline.cc:614-647,671-688), borrowing the native entry.
+pub struct ResidentInlineItem<'a> {
     item: NativeHitTestInlineItem<'a>,
     root: PaintFragmentCursor<'a>,
     services: &'a ResidentQueryServices<'a>,
 }
-impl<'r> InlineHitTestItem<'r, ()> for ResidentInlineItem<'_> {
-    fn ContainerFragmentIndex(&self) -> usize {
+impl ResidentInlineItem<'_> {
+    pub fn ContainerFragmentIndex(&self) -> usize {
         self.item.ContainerFragmentIndex()
     }
-    fn HasBoxFragment(&self) -> bool {
+    pub fn HasBoxFragment(&self) -> bool {
         self.item.BoxFragment().is_some()
     }
-    fn IsOpaqueBoxFragment(&self) -> bool {
+    pub fn IsOpaqueBoxFragment(&self) -> bool {
         self.item
             .BoxFragment()
             .is_some_and(|fragment| fragment.IsOpaque())
     }
-    fn OffsetInContainerFragment(&self) -> PhysicalOffset {
+    pub fn OffsetInContainerFragment(&self) -> PhysicalOffset {
         self.item.OffsetInContainerFragment()
     }
-    fn RectInContainerFragment(&self) -> PhysicalRect {
+    pub fn RectInContainerFragment(&self) -> PhysicalRect {
         self.item.RectInContainerFragment()
     }
-    fn BoxFragmentNodeAtPoint(
+    // Calls the corresponding BoxFragmentPainter::NodeAtPoint overload with
+    // this very cursor/item/physical-fragment identity and a local context.
+    pub fn BoxFragmentNodeAtPoint(
         &self,
-        result: &mut HitTestResult<'r, ()>,
+        result: &mut HitTestResult<'_, ()>,
         location: &HitTestLocation,
         offset: PhysicalOffset,
         inline_root_offset: PhysicalOffset,
@@ -235,64 +232,128 @@ impl<'r> InlineHitTestItem<'r, ()> for ResidentInlineItem<'_> {
         )
     }
 }
-impl<'r> LayoutInlineHitTestSource<'r, ()> for ResidentNativeHitTestSource<'_> {
-    fn IsInLayoutNGInlineFormattingContext(&self) -> bool {
-        self.source.IsInLayoutNGInlineFormattingContext()
+
+// Source: layout_object.h / layout_box.h / layout_inline.h / layout_replaced.h
+// / layout_embedded_content.h / layout_text_control.h, the members the
+// translated NodeAtPoint bodies read from their LayoutObject.
+impl<'a> ResidentNativeHitTestSource<'a> {
+    pub fn Kind(&self) -> Kind {
+        self.source.Kind()
     }
-    fn NeedsLayout(&self) -> bool {
-        self.source.NeedsLayout()
+    pub fn Fragment(&self) -> Option<&ResidentFragment<'a>> {
+        self.fragment.as_ref()
     }
-    fn HasSelfPaintingLayer(&self) -> bool {
+    /// LayoutBox::MayIntersect (layout_box_hot.cc:35-68).
+    pub fn MayIntersect(
+        &self,
+        result: &HitTestResult<'_, ()>,
+        location: &HitTestLocation,
+        offset: PhysicalOffset,
+    ) -> bool {
+        MayIntersect(self.source, result, location, offset)
+    }
+    /// The LayoutTextControl subclass (layout_text_control.h); its inner
+    /// editor nodes are admitted at construction.
+    pub fn TextControl(&self) -> Result<&Self, NativeHitTestRequiredPort> {
+        self.text_control
+            .as_ref()
+            .map(|_| self)
+            .ok_or(NativeHitTestRequiredPort::TextControl)
+    }
+    /// The LayoutEmbeddedContent subclass (layout_embedded_content.h); its
+    /// owner node is admitted at construction.
+    pub fn Embedded(&self) -> Result<&Self, NativeHitTestRequiredPort> {
+        self.embedded_owner
+            .as_ref()
+            .map(|_| self)
+            .ok_or(NativeHitTestRequiredPort::EmbeddedContent)
+    }
+    /// The native SVG overrides own their extra source state. They receive
+    /// the unchanged canonical request/result.
+    pub fn SpecialNodeAtPoint(
+        &self,
+        kind: Kind,
+        result: &mut HitTestResult<'_, ()>,
+        location: &HitTestLocation,
+        offset: PhysicalOffset,
+        phase: HitTestPhase,
+    ) -> NativeHitTestResult {
+        if kind == Kind::SvgRoot {
+            return native_hit_test::ReplacedNodeAtPoint(self, result, location, offset, phase);
+        }
+        debug_assert_eq!(offset, PhysicalOffset::default());
+        super::svg_dispatch::NodeAtPoint(
+            self.source,
+            self.root,
+            self.services,
+            result,
+            location,
+            phase,
+        )
+    }
+    pub fn HasSelfPaintingLayer(&self) -> bool {
         self.source.HasSelfPaintingLayer()
     }
-    fn CanTraversePhysicalFragments(&self) -> bool {
-        self.source.CanTraversePhysicalFragments()
-    }
-    fn IsFragmented(&self) -> bool {
-        self.source.IsFragmented()
-    }
-    fn VisibleToHitTestRequest(&self, request: &HitTestResultRequest<'r, ()>) -> bool {
+    /// LayoutObject::VisibleToHitTestRequest (layout_object.h).
+    pub fn VisibleToHitTestRequest(&self, request: &HitTestResultRequest<'_, ()>) -> bool {
         self.source
             .VisibleToHitTestRequest(request.IgnorePointerEventsNone())
     }
-    fn IsDescendantOfParentBlock(&self, parent: &ResidentInlineParent) -> bool {
+    pub fn NeedsLayout(&self) -> bool {
+        self.source.NeedsLayout()
+    }
+    pub fn ChildPaintBlockedByDisplayLock(&self) -> bool {
+        self.source.ChildPaintBlockedByDisplayLock()
+    }
+}
+
+// LayoutInline (layout_inline.cc:597-697,834-844).
+impl ResidentNativeHitTestSource<'_> {
+    pub fn IsInLayoutNGInlineFormattingContext(&self) -> bool {
+        self.source.IsInLayoutNGInlineFormattingContext()
+    }
+    pub fn CanTraversePhysicalFragments(&self) -> bool {
+        self.source.CanTraversePhysicalFragments()
+    }
+    pub fn IsFragmented(&self) -> bool {
+        self.source.IsFragmented()
+    }
+    pub fn IsDescendantOfParentBlock(&self, parent: &ResidentInlineParent) -> bool {
         let native_parent = self
             .inline_parent
             .expect("culled inline retains its parent cursor");
         assert_eq!(parent.Identity(), native_parent.Identity());
         self.source.IsDescendantOfInlineParent(&native_parent.0)
     }
-    fn SameLayoutObjectItems(
+    pub fn SameLayoutObjectItems(
         &self,
-    ) -> Box<dyn Iterator<Item = Box<dyn InlineHitTestItem<'r, ()> + '_>> + '_> {
-        Box::new(self.source.SameLayoutObjectItems().map(|item| {
-            Box::new(ResidentInlineItem {
-                item,
-                root: self.root,
-                services: self.services,
-            }) as Box<dyn InlineHitTestItem<'r, ()>>
+    ) -> Box<dyn Iterator<Item = ResidentInlineItem<'_>> + '_> {
+        Box::new(self.source.SameLayoutObjectItems().map(|item| ResidentInlineItem {
+            item,
+            root: self.root,
+            services: self.services,
         }))
     }
-    fn CulledInlineItems<'s>(
+    pub fn CulledInlineItems<'s>(
         &'s self,
         parent: &'s ResidentInlineParent,
-    ) -> Box<dyn Iterator<Item = Box<dyn InlineHitTestItem<'r, ()> + 's>> + 's> {
+    ) -> Box<dyn Iterator<Item = ResidentInlineItem<'s>> + 's> {
         let native_parent = self
             .inline_parent
             .expect("culled inline retains its parent cursor");
         assert_eq!(parent.Identity(), native_parent.Identity());
         Box::new(self.source.CulledInlineItems(&native_parent.0).map(|item| {
-            Box::new(ResidentInlineItem {
+            ResidentInlineItem {
                 item,
                 root: self.root,
                 services: self.services,
-            }) as Box<dyn InlineHitTestItem<'r, ()>>
+            }
         }))
     }
-    fn NewRegion(&self) -> crate::core::layout::hit_test_result::HitTestRegion {
+    pub fn NewRegion(&self) -> crate::core::layout::hit_test_result::HitTestRegion {
         self.services.NewInlineHitTestRegion()
     }
-    fn GetNode(&self) -> Option<HitTestNode> {
+    pub fn GetNode(&self) -> Option<HitTestNode> {
         self.source
             .NodeId()
             .and_then(|id| self.services.ResolveNode(id))
@@ -332,73 +393,17 @@ pub fn HitTestCulledInline(
         &source, result, location, offset, &parent,
     ))
 }
-impl<'r> NativeLayoutHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
-    fn SpecialNodeAtPoint(
-        &self,
-        kind: Kind,
-        result: &mut HitTestResult<'r, ()>,
-        location: &HitTestLocation,
-        offset: PhysicalOffset,
-        phase: HitTestPhase,
-    ) -> NativeHitTestResult {
-        if kind == Kind::SvgRoot {
-            return native_hit_test::ReplacedNodeAtPoint(self, result, location, offset, phase);
-        }
-        debug_assert_eq!(offset, PhysicalOffset::default());
-        super::svg_dispatch::NodeAtPoint(
-            self.source,
-            self.root,
-            self.services,
-            result,
-            location,
-            phase,
-        )
-    }
-    fn Kind(&self) -> Kind {
-        self.source.Kind()
-    }
-    fn Fragment(&self) -> Option<&ResidentFragment<'_>> {
-        self.fragment.as_ref()
-    }
-    fn MayIntersect(
-        &self,
-        result: &HitTestResult<'r, ()>,
-        location: &HitTestLocation,
-        offset: PhysicalOffset,
-    ) -> bool {
-        MayIntersect(self.source, result, location, offset)
-    }
-    fn Replaced(&self) -> &dyn ReplacedHitTestSource<'r> {
-        self
-    }
-    fn Inline(&self) -> Result<&dyn LayoutInlineHitTestSource<'r, ()>, NativeHitTestRequiredPort> {
-        Ok(self)
-    }
-    fn TextControl(&self) -> Result<&dyn TextControlHitTestSource<'r>, NativeHitTestRequiredPort> {
-        self.text_control
-            .as_ref()
-            .map(|_| self as &dyn TextControlHitTestSource<'r>)
-            .ok_or(NativeHitTestRequiredPort::TextControl)
-    }
-    fn Embedded(&self) -> Result<&dyn EmbeddedContentHitTestSource<'r>, NativeHitTestRequiredPort> {
-        self.embedded_owner
-            .as_ref()
-            .map(|_| self as &dyn EmbeddedContentHitTestSource<'r>)
-            .ok_or(NativeHitTestRequiredPort::EmbeddedContent)
-    }
-}
-impl<'r> EmbeddedContentHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
-    fn Replaced(&self) -> &dyn ReplacedHitTestSource<'r> {
-        self
-    }
-    fn ChildFrameView(&self) -> Result<ChildFrameView<'_>, NativeHitTestRequiredPort> {
+
+// LayoutEmbeddedContent (layout_embedded_content.cc:176-191,205-313).
+impl ResidentNativeHitTestSource<'_> {
+    pub fn ChildFrameView(&self) -> Result<ChildFrameView<'_>, NativeHitTestRequiredPort> {
         self.services.EmbeddedChildFrameView(
             self.source
                 .EmbeddedContentOwnerNode()
                 .expect("embedded content retains its original node owner"),
         )
     }
-    fn PointOverResizer(
+    pub fn PointOverResizer(
         &self,
         touch: bool,
         location: &HitTestLocation,
@@ -407,17 +412,21 @@ impl<'r> EmbeddedContentHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
         self.source
             .PointOverResizer(*location.Point() - offset, touch)
     }
-    fn PhysicalContentBoxRect(&self) -> PhysicalRect {
+    pub fn PhysicalContentBoxRect(&self) -> PhysicalRect {
         self.source.PhysicalContentBoxRect()
     }
-    fn OwnerNode(&self) -> Option<HitTestNode> {
+    pub fn OwnerNode(&self) -> Option<HitTestNode> {
         self.embedded_owner.clone()
     }
 }
-impl<'r> TextControlHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
-    fn BlockNodeAtPoint(
+
+// LayoutTextControl (layout_text_control.cc:79-93;
+// layout_text_control_single_line.cc:39-75;
+// layout_text_control_multi_line.cc:31-53).
+impl ResidentNativeHitTestSource<'_> {
+    pub fn BlockNodeAtPoint(
         &self,
-        result: &mut HitTestResult<'r, ()>,
+        result: &mut HitTestResult<'_, ()>,
         location: &HitTestLocation,
         offset: PhysicalOffset,
         phase: HitTestPhase,
@@ -426,7 +435,7 @@ impl<'r> TextControlHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
         // MayIntersect and first physical fragment, never virtual redispatch.
         native_hit_test::BlockNodeAtPoint(self, result, location, offset, phase)
     }
-    fn ControlNode(&self) -> Option<HitTestNode> {
+    pub fn ControlNode(&self) -> Option<HitTestNode> {
         Some(
             self.text_control
                 .as_ref()
@@ -435,31 +444,33 @@ impl<'r> TextControlHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
                 .clone(),
         )
     }
-    fn InnerEditorNode(&self) -> HitTestNode {
+    pub fn InnerEditorNode(&self) -> HitTestNode {
         self.text_control
             .as_ref()
             .expect("text control source")
             .editor
             .clone()
     }
-    fn ContainerNode(&self) -> Option<HitTestNode> {
+    pub fn ContainerNode(&self) -> Option<HitTestNode> {
         self.text_control
             .as_ref()
             .expect("text control source")
             .container
             .clone()
     }
-    fn IsDescendantOfInnerEditor(&self, node: &HitTestNode) -> bool {
+    pub fn IsDescendantOfInnerEditor(&self, node: &HitTestNode) -> bool {
         node.layout_object.as_ref()
             .and_then(|owner| unsafe { owner.Get().as_ref() })
             .is_some_and(|node| self.source.HitNodeIsDescendantOfInnerEditor(node))
     }
-    fn InnerEditorOffset(&self) -> Option<PhysicalOffset> {
+    pub fn InnerEditorOffset(&self) -> Option<PhysicalOffset> {
         self.source.InnerEditorOffset()
     }
 }
-impl<'r> ReplacedHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
-    fn IsInSelfHitTestingPhase(&self, phase: HitTestPhase) -> bool {
+
+// LayoutReplaced (layout_replaced.cc:129-237; layout_replaced.h:139-146).
+impl ResidentNativeHitTestSource<'_> {
+    pub fn IsInSelfHitTestingPhase(&self, phase: HitTestPhase) -> bool {
         if self.source.Kind() == Kind::SvgRoot {
             return phase == HitTestPhase::kSelfBlockBackground;
         }
@@ -467,64 +478,46 @@ impl<'r> ReplacedHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
             || (phase == HitTestPhase::kSelfBlockBackground
                 && self.source.IsReplacedElementRespectingCSSOverflow())
     }
-    fn HasSelfPaintingLayer(&self) -> bool {
-        self.source.HasSelfPaintingLayer()
-    }
-    fn HasBorderShape(&self) -> bool {
+    pub fn HasBorderShape(&self) -> bool {
         self.source.Style().HasBorderShape()
     }
-    fn HasBorderRadius(&self) -> bool {
+    pub fn HasBorderRadius(&self) -> bool {
         self.source.Style().HasBorderRadius()
     }
-    fn ChildPaintBlockedByDisplayLock(&self) -> bool {
-        self.source.ChildPaintBlockedByDisplayLock()
-    }
-    fn ShouldClipOverflowAlongEitherAxis(&self) -> bool {
+    pub fn ShouldClipOverflowAlongEitherAxis(&self) -> bool {
         self.source.ShouldClipOverflowAlongEitherAxis()
     }
-    fn OverflowClipRect(&self) -> PhysicalRect {
+    pub fn OverflowClipRect(&self) -> PhysicalRect {
         self.source.OverflowClipRect()
     }
-    fn ExpandBorderShapeRectForOverflowClipMargin(&self, rect: &mut PhysicalRect) {
+    pub fn ExpandBorderShapeRectForOverflowClipMargin(&self, rect: &mut PhysicalRect) {
         self.source.ExpandBorderShapeRectForOverflowClipMargin(rect)
     }
-    fn BorderShapeOuterPath(&self, rect: PhysicalRect) -> Box<dyn PathHitTest + '_> {
+    pub fn BorderShapeOuterPath(&self, rect: PhysicalRect) -> Box<dyn PathHitTest + '_> {
         self.services.BorderShapeOuterPath(self.PaintCursor(), rect)
     }
-    fn HitTestOverflowControl(
+    pub fn HitTestOverflowControl(
         &self,
-        result: &mut HitTestResult<'r, ()>,
+        result: &mut HitTestResult<'_, ()>,
         location: &HitTestLocation,
         offset: PhysicalOffset,
     ) -> bool {
         self.services
             .HitTestOverflowControl(self.PaintCursor(), result, location, offset)
     }
-    fn MayIntersect(
-        &self,
-        result: &HitTestResult<'r, ()>,
-        location: &HitTestLocation,
-        offset: PhysicalOffset,
-    ) -> bool {
-        MayIntersect(self.source, result, location, offset)
-    }
-    fn VisibleToHitTestRequest(&self, ignore_pointer_events_none: bool) -> bool {
-        self.source
-            .VisibleToHitTestRequest(ignore_pointer_events_none)
-    }
-    fn IsReplacedElementRespectingCSSOverflow(&self) -> bool {
+    pub fn IsReplacedElementRespectingCSSOverflow(&self) -> bool {
         self.source.IsReplacedElementRespectingCSSOverflow()
     }
-    fn StitchedSize(&self) -> PhysicalSize {
+    pub fn StitchedSize(&self) -> PhysicalSize {
         self.source.StitchedSize()
     }
-    fn BorderBoxRect(&self) -> PhysicalRect {
+    pub fn BorderBoxRect(&self) -> PhysicalRect {
         self.source.PhysicalBorderBoxRect()
     }
-    fn VisualOverflowRectIncludingFilters(&self) -> PhysicalRect {
+    pub fn VisualOverflowRectIncludingFilters(&self) -> PhysicalRect {
         self.source.VisualOverflowRectIncludingFilters()
     }
-    fn PixelSnappedBorder(
+    pub fn PixelSnappedBorder(
         &self,
         rect: PhysicalRect,
         inner: bool,
@@ -532,16 +525,16 @@ impl<'r> ReplacedHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
         self.services
             .ContouredBorder(self.PaintCursor(), rect, inner, false)
     }
-    fn NodeForHitTest(&self) -> Option<HitTestNode> {
+    pub fn NodeForHitTest(&self) -> Option<HitTestNode> {
         self.source
             .NodeForHitTestId()
             .and_then(|id| self.services.ResolveNode(id))
     }
     // Source layout_replaced.cc:214-237: walk the live LayoutObject siblings,
     // skip self-painting children and add only a LayoutBox's physical location.
-    fn HitTestChildren(
+    pub fn HitTestChildren(
         &self,
-        result: &mut HitTestResult<'r, ()>,
+        result: &mut HitTestResult<'_, ()>,
         location: &HitTestLocation,
         offset: PhysicalOffset,
         phase: HitTestPhase,

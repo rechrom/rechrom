@@ -4,9 +4,10 @@ use super::{
     hit_test_location::HitTestLocation,
     hit_test_phase::HitTestPhase,
     hit_test_request::HitTestRequest,
-    hit_test_result::{HitTestResult, HitTestResultRequest, HitTestNode},
+    hit_test_result::{HitTestResult, HitTestResultRequest},
     native_hit_test::{
-        NativeHitTestRequiredPort, NativeHitTestResult, ReplacedHitTestSource, ReplacedNodeAtPoint,
+        NativeHitTestRequiredPort, NativeHitTestResult, ReplacedNodeAtPoint,
+        ResidentNativeHitTestSource,
     },
 };
 use foundation::{PhysicalOffset, PhysicalRect};
@@ -50,33 +51,15 @@ pub trait LocalChildFrameHitTest {
         request: &HitTestResultRequest<'r, ()>,
     ) -> Result<ChildFrameHitTestResult<'r>, NativeHitTestRequiredPort>;
 }
-// TODO(I3): one impl, resident::native_dispatch (ResidentNativeHitTestSource /
-// ResidentInlineItem), the per-LayoutObject-class adapter. Folding needs a
-// compiler: that one adapter implements five of these source traits whose
-// methods clash by name with different signatures (Replaced, MayIntersect,
-// HasSelfPaintingLayer, VisibleToHitTestRequest(bool) vs (request)), so they
-// merge per Blink class with renames and the &dyn returns change lifetimes.
-pub trait EmbeddedContentHitTestSource<'r> {
-    fn Replaced(&self) -> &dyn ReplacedHitTestSource<'r>;
-    fn ChildFrameView(&self) -> Result<ChildFrameView<'_>, NativeHitTestRequiredPort>;
-    fn PointOverResizer(
-        &self,
-        touch: bool,
-        location: &HitTestLocation,
-        offset: PhysicalOffset,
-    ) -> bool;
-    fn PhysicalContentBoxRect(&self) -> PhysicalRect;
-    fn OwnerNode(&self) -> Option<HitTestNode>;
-}
 pub fn NodeAtPointOverEmbeddedContentView<'r>(
-    source: &dyn EmbeddedContentHitTestSource<'r>,
+    source: &ResidentNativeHitTestSource<'_>,
     result: &mut HitTestResult<'r, ()>,
     location: &HitTestLocation,
     offset: PhysicalOffset,
     phase: HitTestPhase,
 ) -> NativeHitTestResult {
     let had_result = result.InnerNode().is_some();
-    let inside = ReplacedNodeAtPoint(source.Replaced(), result, location, offset, phase)?;
+    let inside = ReplacedNodeAtPoint(source, result, location, offset, phase)?;
     let owner = source.OwnerNode();
     if (inside || location.IsRectBasedTest())
         && !had_result
@@ -95,7 +78,7 @@ pub fn NodeAtPointOverEmbeddedContentView<'r>(
     Ok(inside)
 }
 pub fn NodeAtPoint<'r>(
-    source: &dyn EmbeddedContentHitTestSource<'r>,
+    source: &ResidentNativeHitTestSource<'_>,
     result: &mut HitTestResult<'r, ()>,
     location: &HitTestLocation,
     offset: PhysicalOffset,
@@ -117,8 +100,7 @@ pub fn NodeAtPoint<'r>(
     }
     if phase == HitTestPhase::kForeground
         && source
-            .Replaced()
-            .VisibleToHitTestRequest(result.GetHitTestRequest().IgnorePointerEventsNone())
+            .VisibleToHitTestRequest(result.GetHitTestRequest())
         && facts.has_layout_view
     {
         // Source cc:265-277. This is the content-box translation into the
