@@ -4,7 +4,6 @@ use super::resources::{RasterReturnedResource, RasterSyncToken, RasterTransferab
 use crate::cc::trees::layer_tree_host_impl::services::HostImplImageDecodeCache;
 use crate::cc::trees::layer_tree_host_impl::services::HostSharedImageInterfaceId;
 use crate::cc::trees::layer_tree_host_impl::services::HostUIResourceProvider;
-use crate::cc::trees::layer_tree_host_impl::services::HostUIResourceReleaseClient;
 use crate::cc::trees::layer_tree_host_impl::services::HostUIResourceReleaseTask;
 use crate::cc::trees::layer_tree_impl::services::ResourceId;
 use crate::cc::trees::layer_tree_impl::services::UIResourceId;
@@ -47,18 +46,18 @@ pub trait ClientResourceProviderBackend: HostUIResourceProvider
 
     fn SetVisible(&mut self, visible: bool);
     fn SetEvicted(&mut self, evicted: bool);
-    fn ShutdownAndReleaseAllResources(&mut self, client: &mut dyn HostUIResourceReleaseClient);
+    fn ShutdownAndReleaseAllResources(&mut self, client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>);
     fn ReceiveReturnsFromParent(
         &mut self,
         resources: Vec<RasterReturnedResource>,
         pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
-        client: &mut dyn HostUIResourceReleaseClient,
+        client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     );
     fn ReleaseAllExportedResources(
         &mut self,
         pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
         lose: bool,
-        client: &mut dyn HostUIResourceReleaseClient,
+        client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     );
     fn PrepareSendToParent(
         &mut self,
@@ -80,7 +79,7 @@ impl HostUIResourceProvider for ClientResourceProvider
     fn RemoveImportedResource(
         &mut self,
         id: ResourceId,
-        client: &mut dyn HostUIResourceReleaseClient,
+        client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
         self.0.RemoveImportedResource(id, client)
     }

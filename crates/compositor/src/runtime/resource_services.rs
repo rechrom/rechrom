@@ -75,7 +75,7 @@ impl HostImplResourceReturnServices for ResourceServices {
         p: &mut ClientResourceProvider,
         r: Vec<RasterReturnedResource>,
         pool: Option<&mut ResourcePool>,
-        client: &mut dyn HostUIResourceReleaseClient,
+        client: &mut compositor_trees::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
         self.returns.ReceiveReturnsFromParent(p, r, pool, client)
     }

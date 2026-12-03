@@ -173,7 +173,7 @@ impl HostUIResourceReleaseTask {
         self,
         sync_token: &crate::runtime::resources::RasterSyncToken,
         lost: bool,
-        client: &mut dyn HostUIResourceReleaseClient,
+        client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
         let Some(_alive) = self.alive.upgrade() else {
             return;
@@ -186,15 +186,6 @@ impl HostUIResourceReleaseTask {
         client.OnUIResourceReleased(self.uid, sync_token, lost);
     }
 }
-pub trait HostUIResourceReleaseClient {
-    fn OwnerId(&self) -> LayerTreeHostId;
-    fn OnUIResourceReleased(
-        &mut self,
-        uid: crate::cc::trees::layer_tree_impl::services::UIResourceId,
-        sync_token: &crate::runtime::resources::RasterSyncToken,
-        lost: bool,
-    );
-}
 pub trait HostUIResourceProvider {
     fn ImportResource(
         &mut self,
@@ -206,7 +197,7 @@ pub trait HostUIResourceProvider {
     fn RemoveImportedResource(
         &mut self,
         id: crate::cc::trees::layer_tree_impl::services::ResourceId,
-        client: &mut dyn HostUIResourceReleaseClient,
+        client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     );
 }
 
@@ -1227,7 +1218,6 @@ pub mod host_impl_chunk_c {
     use crate::cc::trees::layer_tree_host_impl::services::HostImplFrameSinkId;
     use crate::cc::trees::layer_tree_host_impl::services::HostImplTaskRunnerId;
     use crate::cc::trees::layer_tree_host_impl::services::HostImplWeak;
-    use crate::cc::trees::layer_tree_host_impl::services::HostUIResourceReleaseClient;
     use compositor_scheduler::TimeDelta;
     use crate::cc::trees::presentation_time_callback_buffer::PendingCallbacks;
     use std::collections::HashMap;
@@ -1398,7 +1388,7 @@ pub mod host_impl_chunk_c {
             provider: &mut crate::runtime::host_owners::ClientResourceProvider,
             resources: Vec<crate::runtime::resources::RasterReturnedResource>,
             pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
-            client: &mut dyn HostUIResourceReleaseClient,
+            client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
         );
         fn ResourcePoolReduceResourceUsage(&mut self, pool: &mut crate::cc::resources::resource_pool::ResourcePool);
         fn ContextHasSupport(&self, provider: HostImplContextProviderId) -> bool;
@@ -1443,25 +1433,15 @@ pub mod host_impl_chunk_g {
     // Bind/detach get only this lexical client facade; they may not retain it. Native
     // AsyncLayerTreeFrameSink synchronously calls SetBeginFrameSource while binding
     // and detaching (cc/mojo_embedder/async_layer_tree_frame_sink.cc:128-134,162).
-    pub trait HostFrameSinkClientFacade {
-        fn SetBeginFrameSource(
-            &mut self,
-            source: Option<&std::sync::Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
-        );
-        fn ReclaimResources(
-            &mut self,
-            resources: Vec<crate::runtime::resources::RasterReturnedResource>,
-        );
-    }
     // The native owner stores only the typed weak registration identity for future
     // callbacks, never this facade or a HostImpl/Page pointer/reference.
     pub trait HostFrameSinkOperations {
         fn BindToClient(
             &mut self,
             target: HostImplWeak,
-            client: &mut dyn HostFrameSinkClientFacade,
+            client: &mut crate::cc::trees::layer_tree_host_impl::HostImplLiveFrameSinkClient<'_>,
         ) -> bool;
-        fn DetachFromClient(&mut self, client: &mut dyn HostFrameSinkClientFacade);
+        fn DetachFromClient(&mut self, client: &mut crate::cc::trees::layer_tree_host_impl::HostImplLiveFrameSinkClient<'_>);
     }
     pub trait HostFrameSinkCallbackServices:
         HostImplResourceReturnServices
@@ -1523,7 +1503,7 @@ pub mod host_impl_chunk_g {
             provider: &mut crate::runtime::host_owners::ClientResourceProvider,
             pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
             lose: bool,
-            client: &mut dyn HostUIResourceReleaseClient,
+            client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
         );
         // Source factory reads existing settings and draw mode, then serializes the
         // external Viz transport settings; it must not retain a HostImpl reference.

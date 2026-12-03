@@ -1268,15 +1268,17 @@ fn OnUIResourceReleasedInMap(
     deleted.remove(&uid);
 }
 // Source dependency: base::BindOnce callback delivery at cc:5783-5785.
-struct UIResourceReleaseClient<'a> {
+/// The live release target for UI resources returned to this host: the
+/// deleted-resource map of the owner whose weak identity the task carries.
+pub struct UIResourceReleaseClient<'a> {
     owner: LayerTreeHostId,
     deleted: &'a mut HashMap<crate::cc::trees::layer_tree_impl::services::UIResourceId, UIResourceData>,
 }
-impl HostUIResourceReleaseClient for UIResourceReleaseClient<'_> {
-    fn OwnerId(&self) -> LayerTreeHostId {
+impl UIResourceReleaseClient<'_> {
+    pub fn OwnerId(&self) -> LayerTreeHostId {
         self.owner
     }
-    fn OnUIResourceReleased(
+    pub fn OnUIResourceReleased(
         &mut self,
         uid: crate::cc::trees::layer_tree_impl::services::UIResourceId,
         token: &crate::runtime::resources::RasterSyncToken,
@@ -4134,7 +4136,7 @@ impl LayerTreeHostImpl {
         context: &mut HostImplContext<'_>,
         callback: impl FnOnce(
             &HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
-            &mut dyn HostImplScrollbarOpacityClient,
+            &mut HostImplScrollbarClient<'_, '_>,
             &mut LayerTreeImpl,
         ) -> SkRegion,
     ) -> SkRegion {
@@ -4154,16 +4156,7 @@ impl LayerTreeHostImpl {
     }
 }
 /// Narrow live view required by source PushScrollbarOpacitiesFromActiveToPending.
-pub trait HostImplScrollbarOpacityClient:
-    ScrollbarAnimationControllerClient<Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>
-{
-    fn ActivePropertyTrees(&self) -> &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor;
-    fn Scrollbar_element_id(
-        &mut self,
-        layer: &compositor_input::input_types::InputLayerId,
-    ) -> ElementId;
-}
-impl HostImplScrollbarOpacityClient for HostImplScrollbarClient<'_, '_> {
+impl HostImplScrollbarClient<'_, '_> {
     fn ActivePropertyTrees(&self) -> &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor {
         self.active_tree.property_trees()
     }
@@ -4224,6 +4217,8 @@ mod prepare_to_draw;
 mod draw_layers;
 
 mod compositor_deltas;
+// The live frame-sink client the sink operations call during bind and detach.
+pub use compositor_deltas::HostImplLiveFrameSinkClient;
 
 // Source: cc/trees/layer_tree_host_impl.h:948-1412.
 // Rust borrow split: these are references to the unique owner fields, never a

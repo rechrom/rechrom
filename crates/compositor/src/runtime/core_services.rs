@@ -340,7 +340,7 @@ impl CpuHostCoreServices for CoreServices {
     fn ResourceProviderShutdownAndReleaseAllResources(
         &mut self,
         provider: &mut compositor_trees::runtime::host_owners::ClientResourceProvider,
-        client: &mut dyn HostUIResourceReleaseClient,
+        client: &mut compositor_trees::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
         provider.0.ShutdownAndReleaseAllResources(client)
     }

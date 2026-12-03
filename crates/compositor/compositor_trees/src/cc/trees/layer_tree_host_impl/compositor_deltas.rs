@@ -822,19 +822,19 @@
     // This lexical facade holds only live sibling borrows. The external sink may
     // invoke these two callbacks synchronously during bind/detach, but cannot retain
     // the facade or access a HostImpl. Future callbacks use the separate weak ID.
-    struct HostImplLiveFrameSinkClient<'a> {
+    pub struct HostImplLiveFrameSinkClient<'a> {
         delegate: HostImplDelegateId,
         returns: super::draw_layers::HostImplResourceReturnParts<'a>,
         services: &'a mut dyn HostFrameSinkCallbackServices,
     }
-    impl HostFrameSinkClientFacade for HostImplLiveFrameSinkClient<'_> {
-        fn SetBeginFrameSource(
+    impl HostImplLiveFrameSinkClient<'_> {
+        pub fn SetBeginFrameSource(
             &mut self,
             source: Option<&std::sync::Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
         ) {
             SetBeginFrameSourceForLiveDelegate(self.delegate, source, self.services);
         }
-        fn ReclaimResources(
+        pub fn ReclaimResources(
             &mut self,
             resources: Vec<crate::runtime::resources::RasterReturnedResource>,
         ) {

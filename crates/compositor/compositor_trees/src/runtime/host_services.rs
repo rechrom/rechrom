@@ -157,7 +157,7 @@ pub trait CpuHostCoreServices {
     fn ResourceProviderShutdownAndReleaseAllResources(
         &mut self,
         provider: &mut crate::runtime::host_owners::ClientResourceProvider,
-        client: &mut dyn HostUIResourceReleaseClient,
+        client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     );
 
     fn MutatorClearMutators(
@@ -612,7 +612,7 @@ impl CpuHostServices {
     pub fn ResourceProviderShutdownAndReleaseAllResources(
         &mut self,
         provider: &mut crate::runtime::host_owners::ClientResourceProvider,
-        client: &mut dyn HostUIResourceReleaseClient,
+        client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
         self.core
             .ResourceProviderShutdownAndReleaseAllResources(provider, client)
@@ -2230,7 +2230,7 @@ impl HostImplGServices for CpuHostServices {
         provider: &mut crate::runtime::host_owners::ClientResourceProvider,
         pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
         lose: bool,
-        client: &mut dyn HostUIResourceReleaseClient,
+        client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
         self.frame_sink
             .ResourceProviderReleaseAllExportedResources(provider, pool, lose, client)
@@ -2815,7 +2815,7 @@ impl HostImplResourceReturnServices
         provider: &mut crate::runtime::host_owners::ClientResourceProvider,
         resources: Vec<crate::runtime::resources::RasterReturnedResource>,
         pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
-        client: &mut dyn HostUIResourceReleaseClient,
+        client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
         self.resource_returns
             .ReceiveReturnsFromParent(provider, resources, pool, client)
