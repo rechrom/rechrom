@@ -15,6 +15,7 @@ default = []
 chromeos = ["compositor_values/chromeos", "compositor_layers/chromeos"]
 
 [dependencies]
+scroll_animation = { path = "../scroll_animation" }
 browser_tracing = { path = "../../tracing" }
 layerize_commit = { path = "../../layerize/layerize_commit" }
 compositor_layers = { path = "../compositor_layers" }

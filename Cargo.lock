@@ -689,6 +689,7 @@ dependencies = [
  "compositor_values",
  "layerize_commit",
  "paint_artifact",
+ "scroll_animation",
  "skia",
  "viz_common",
 ]
