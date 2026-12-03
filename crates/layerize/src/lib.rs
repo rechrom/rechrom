@@ -17,6 +17,11 @@ mod cc;
 pub mod commit;
 mod skia_path;
 mod layerize_engine;
+/// Fixtures of the unit tests: hand-built Paint property nodes and a
+/// PaintArtifact builder (Blink's paint_property_test_helpers.h and
+/// test_paint_artifact.h).
+#[cfg(test)]
+mod testing;
 /// The main-half engine, owned by the Page domain on its document thread.
 pub use layerize_engine::LayerizeEngine;
 /// Every outside input of the engine (`LayerizeEngine::Apply`) and the

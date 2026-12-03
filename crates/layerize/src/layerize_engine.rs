@@ -46,6 +46,8 @@ use compositor_values::surface_id::SurfaceRange;
 use std::{ptr::NonNull, sync::Arc};
 
 mod doors;
+#[cfg(test)]
+mod paint_artifact_compositor_tests;
 
 /// Owner of the main LayerTreeHost allocation. The protected commit lease
 /// (`commit::proxy::ProtectedCommitLease`) and this owner derive their

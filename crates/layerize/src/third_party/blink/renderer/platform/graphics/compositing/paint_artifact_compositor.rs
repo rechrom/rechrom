@@ -3222,3 +3222,94 @@ impl Drop for PaintArtifactCompositor {
         );
     }
 }
+
+// The custom-data replacement of GetCanvasChildPaintRecord
+// (paint_artifact_compositor.cc:62-79,142-164), restored from the deleted
+// runtime/paint/artifact_record.rs unit test.
+#[cfg(test)]
+mod custom_data_tests {
+    use super::{PaintRecord, ReplaceCustomDataInRecord};
+    use crate::{
+        commit::{
+            main_paint_config::{CpuPaintFeatures, SkiaPaintDiagnostics},
+            paint::display_item_list_types::DisplayPaintOpBuffer as _,
+        },
+        runtime::{
+            paint::{CpuPaintOp, CpuPaintOpRef, NewCpuMainPaintServices},
+            paint_services::CpuMainPaintServices,
+        },
+    };
+    use std::collections::BTreeMap;
+
+    fn services() -> CpuMainPaintServices {
+        NewCpuMainPaintServices(
+            CpuPaintFeatures {
+                cc_slimming: false,
+                singular_transform_fix: false,
+                merge_fixed_layers: false,
+                merge_sticky_layers: false,
+                raster_inducing_scroll: false,
+                scrolling_contents_cull_rect: false,
+                remove_scroll_node_workaround: false,
+                selection_edge_visibility_uses_full_edge: false,
+                canvas_draw_element: false,
+                expensive_dchecks: false,
+                paint_under_invalidation_checking: false,
+                layer_merge_distance_limit: 0,
+            },
+            SkiaPaintDiagnostics {
+                trace: false,
+                verbose_level: 0,
+                histogram: false,
+            },
+        )
+        .expect("CPU Paint services")
+    }
+
+    /// The converted ops of a record: Some(Ok(nested)) for DrawRecord,
+    /// Some(Err(id)) for CustomData, None for any other op.
+    fn ops(record: &PaintRecord) -> Vec<Option<Result<&PaintRecord, u32>>> {
+        record
+            .buffer()
+            .into_iter()
+            .flat_map(|buffer| buffer.iter())
+            .map(|op| match op {
+                CpuPaintOpRef::Converted(CpuPaintOp::DrawRecord(nested)) => Some(Ok(nested)),
+                CpuPaintOpRef::Converted(CpuPaintOp::CustomData(id)) => Some(Err(*id)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn replaces_custom_data_in_outer_and_nested_records() {
+        let services = services();
+        let mut replacement = services.CreatePaintOpBuffer();
+        replacement.push(CpuPaintOp::Noop);
+        let replacement = replacement.ReleaseAsRecord();
+
+        let mut nested = services.CreatePaintOpBuffer();
+        nested.push(CpuPaintOp::CustomData(7));
+        let nested = nested.ReleaseAsRecord();
+
+        let mut source = services.CreatePaintOpBuffer();
+        source.push(CpuPaintOp::CustomData(7));
+        source.push(CpuPaintOp::CustomData(8));
+        source.push(CpuPaintOp::DrawRecord(nested));
+        let source = source.ReleaseAsRecord();
+
+        let replacements = BTreeMap::from([(7, replacement)]);
+        let replaced = ReplaceCustomDataInRecord(&source, &replacements);
+
+        // The replaced id becomes a DrawRecord, an unmatched id stays a
+        // CustomData placeholder, and nested records are replaced too.
+        let outer = ops(&replaced);
+        assert_eq!(outer.len(), 3);
+        assert!(matches!(outer[0], Some(Ok(_))));
+        assert!(matches!(outer[1], Some(Err(8))));
+        let Some(Ok(nested)) = outer[2] else {
+            panic!("recursive DrawRecord replacement");
+        };
+        assert!(matches!(ops(nested).first(), Some(Some(Ok(_)))));
+    }
+}
