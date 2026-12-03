@@ -132,6 +132,17 @@ fn EffectiveStyleResources<'a>(
     own
 }
 
+/// The document-resolved style resources (SVG paint servers, ...) paired
+/// with `effective_style` for `object`, borrowed for one paint. None for an
+/// object without a source Node.
+pub(crate) fn LiveStyleResources(
+    object: &LayoutObject,
+    effective_style: *const StyleComputedStyle,
+) -> Option<&crate::internal::layout_input::StyleResourceData> {
+    let node = unsafe { object.GetNode().as_ref() }?;
+    Some(EffectiveStyleResources(object, node, effective_style))
+}
+
 // Source: core/paint/paint_property_tree_builder.cc:464-470. Compositor
 // element ids belong to the active FragmentData, not to its LayoutObject's
 // first fragment. This distinction is observable for fragmented boxes: each

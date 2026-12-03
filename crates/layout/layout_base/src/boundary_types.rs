@@ -576,6 +576,13 @@ pub struct FragmentPaintData<Paint> {
     /// values migrate to getters over this owner. Lifecycle state beside the
     /// per-publication geometry, never part of the shared payload.
     pub resident_owner: ResidentFragmentOwner,
+    /// PrePaint's inherited GraphicsContext auto-dark pause for this
+    /// occurrence (Chromium's `ScopedAutoDarkModeState` while an SVG root
+    /// above the AutoDarkModeSVGSizeThreshold paints its children,
+    /// svg_root_painter.cc). PrePaint writes it in place on its walk;
+    /// painters read it through `AutoDarkModePaused()`. GraphicsContext
+    /// paint state, not a ComputedStyle value.
+    pub auto_dark_mode_paused: bool,
     pub paint: PaintPropertiesHandle<Paint>,
 }
 
@@ -612,6 +619,7 @@ impl<Paint> FragmentPaintData<Paint> {
             pre_paint_invalidation: PrePaintInvalidation::default(),
             pre_paint_invalidation_epoch: 0,
             resident_owner: ResidentFragmentOwner::None,
+            auto_dark_mode_paused: false,
             paint,
         }
     }

@@ -4498,7 +4498,8 @@ fn AppendSelfOutlineRects(fragment: &FragmentPaintData, paint_offset: Offset, re
 /// Whether `paint`'s stored state already is `inherited_paused`.
 fn AutoDarkModeStateIsCurrent(fragment: &FragmentPaintData, inherited_paused: bool) -> bool {
     let paint = &fragment.paint;
-    paint.style.auto_dark_mode_paused() == inherited_paused
+    fragment.AutoDarkModePaused() == inherited_paused
+        && paint.style.auto_dark_mode_paused() == inherited_paused
         && !(paint.style.Source().is_none()
             && paint.selection_style.auto_dark_mode_paused() != inherited_paused)
         && !paint
@@ -4552,6 +4553,11 @@ fn ApplyAutoDarkModeState(
         .svg_text_decoration_style
         .as_ref()
         .is_some_and(|style| style.auto_dark_mode_paused() != inherited_paused);
+    // The occurrence's own GraphicsContext auto-dark state, which painters
+    // read with the live style (FragmentPaintData::AutoDarkModePaused).
+    fragment.SetAutoDarkModePaused(inherited_paused);
+    // TODO(LC2): the copied selection / SVG decoration styles still carry
+    // the pause until their readers move to the live style.
     if style_changed {
         fragment.paint.style.SetAutoDarkModePaused(inherited_paused);
     }

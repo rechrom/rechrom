@@ -145,7 +145,8 @@ pub(crate) use layout_fragment_fragment_property_export::{
     LiveBoxInkOverflow, LiveBoxInkOverflowAt, LiveItemInkOverflow, LiveItemInkOverflowAt,
     LiveTextGlyphInk, LiveBoxGeometryFacts, LiveBoxHitTestOverflowClip,
     LiveBoxScrolledContentOffset, LiveBoxSelfVisualOverflow,
-    LiveSvgPaintGeometry, LiveSvgTextDecorationSource, LiveSvgTextDecorationStyle, LiveSvgViewBox,
+    LiveStyleResources, LiveSvgPaintGeometry, LiveSvgTextDecorationSource,
+    LiveSvgTextDecorationStyle, LiveSvgViewBox,
     LiveTextHitTestBounds,
     PropertyFragmentUniqueId, ResolvePendingPaintStyle,
 };

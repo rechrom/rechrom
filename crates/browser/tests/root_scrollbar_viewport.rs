@@ -542,12 +542,18 @@ fn classic_root_canvas_background_reaches_compositor_with_matching_clip() {
                     root.paint.style.background_color()
                 )
             });
+            // The selected element's live BackgroundColor(), resolved.
+            let canvas_color = {
+                let color = canvas.style.ResolvedColor(canvas.style.BackgroundColor(), None);
+                let (red, green, blue) = color.ToSRGB();
+                (red, green, blue, color.Alpha())
+            };
             assert_eq!(
                 [
-                    (canvas.style.background_color().red * 255.0).round() as u8,
-                    (canvas.style.background_color().green * 255.0).round() as u8,
-                    (canvas.style.background_color().blue * 255.0).round() as u8,
-                    (canvas.style.background_color().alpha * 255.0).round() as u8,
+                    (canvas_color.0 * 255.0).round() as u8,
+                    (canvas_color.1 * 255.0).round() as u8,
+                    (canvas_color.2 * 255.0).round() as u8,
+                    (canvas_color.3 * 255.0).round() as u8,
                 ],
                 expected,
                 "canvas export for {background}"

@@ -492,7 +492,11 @@ fn ComputeViewBackgroundInvalidation(
             .paint
             .view_background_invalidation
             .as_ref()
-            .map(|view| view.AsRef()),
+            .and_then(|view| {
+                // A stored fixture selection, viewed through its live style.
+                let style = view.style.Source()?;
+                Some(view.AsRef().MapStyle(|_| style))
+            }),
     };
     if let Some(new) = view_background.as_ref() {
         // Chromium: the root LayoutBox's PreviousSize(),
@@ -524,7 +528,7 @@ fn ComputeViewBackgroundInvalidation(
             old_size != new_size
                 && ShouldFullyInvalidateBackgroundLayersOnSizeChange(
                     new.background_fill_layer_count,
-                    &new.style.background_images(),
+                    &layout_style_paint::paint_style_export::Backgrounds(new.style),
                     old_size,
                     new_size,
                 )

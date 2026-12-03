@@ -39,9 +39,10 @@ fn BodyLayoutObject(root_object: &LayoutObject) -> *const LayoutObject {
 }
 
 /// The selected element's own background facts, borrowed from its resident
-/// paint slot. The style is that slot's PaintStyle projection (still
-/// populated per fragment by ExportPaintProperties); borders, padding and
-/// size come from the resident fragment.
+/// paint slot. The style is the selected fragment's live ComputedStyle
+/// (the element's StyleRef(), which ViewPainter reads,
+/// view_painter.cc:76-262); borders, padding and size come from the
+/// resident fragment.
 fn SelectedFragmentBackground<'a>(
     cursor: crate::layout_engine::PaintFragmentCursor<'a>,
     live_size: bool,
@@ -61,7 +62,7 @@ fn SelectedFragmentBackground<'a>(
     let border = data.Borders();
     let padding = data.Padding();
     CanvasBackgroundPaintView {
-        style: &data.paint.style,
+        style: cursor.Style(),
         effective_zoom: data.paint.effective_zoom,
         document_element_node_id: 0,
         // LayoutBox::PreviousSize() and the saved previous content box and
@@ -215,9 +216,9 @@ pub(crate) fn CanvasBackgroundForRoot<'a>(
     {
         return None;
     }
-    ViewBackgroundForRoot(root_object, output).filter(|canvas| {
-        canvas.style.background_color().alpha > 0.0 || canvas.style.has_background_images()
-    })
+    // The selected fragment's Style() is that same StyleRef(), so the
+    // admission above is the view's.
+    ViewBackgroundForRoot(root_object, output)
 }
 
 /// The document element's own background facts for an arbitrary fragment of

@@ -119,7 +119,7 @@ pub mod result {
         ReplacedContentPaintData, ResidentPaintSourceScope, ScrollbarPaintAxis,
         ScrollbarPaintData, ScrollContainerPaintData, ScrollSnapAxisPaintData,
         ScrollSnapStrictnessPaintData, SelfOutlinePaintData, StickyPositionPaintData,
-        SvgTextDecorationSource, SvgTextPaintData, SvgViewportGeometry, TablePaintColumn,
+        DocumentStyleResources, SvgTextDecorationSource, SvgTextPaintData, SvgViewportGeometry, TablePaintColumn,
         TextCombineEmphasisPaintData,
         TextCombinePaintData,
     };

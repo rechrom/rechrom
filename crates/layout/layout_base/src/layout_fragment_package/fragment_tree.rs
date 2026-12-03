@@ -51,6 +51,18 @@
 //        The export also runs PositionOverflowControlsForPrePaint; that call
 //        must move to PrePaint (paint_property_tree_builder.cc:4172-4175)
 //        before the export goes.
+//   The PrePaint-applied auto-dark pause (`PaintStyle::
+//   auto_dark_mode_paused`, GraphicsContext state rather than a
+//   ComputedStyle value) -> FragmentPaintData::AutoDarkModePaused(),
+//   written in place by PrePaint.
+//   Document-resolved style resources carried on the projection
+//   (`image_resource_id`, `svg_fill_server` / `svg_stroke_server`,
+//   `svg_markers`, `replaced_image_shader`)
+//     -> FragmentPaintData::DocumentStyleResources() (borrowed from the
+//        source Node's style resources; resolved values until phase LD).
+//   CanvasBackgroundPaintView's `style` is the selected element's live
+//   `&ComputedStyle`; background layers are read from
+//   `style.BackgroundLayers()` at paint time.
 //   ExportInkRect over ViewInkOverflows / ViewInkOverflowAt /
 //   ViewSelfInkOverflow / ViewContentsInkOverflow / ViewInkOverflow
 //     -> InkOverflowRect() / SelfInkOverflowRect() / ContentsInkOverflowRect()
@@ -58,9 +70,7 @@
 // Not yet superseded (no borrowed accessor in LC-0): SelectionPaintStyle /
 // ExportSelectionPaintStyle (HighlightStyleUtils), SvgTextDecorationStyle,
 // ViewSelfOutline, ViewFieldset, ViewColumnRules, ViewGapRules, ViewSvgText,
-// ViewStitchedDecoration, ViewReplacedContent, ViewFilteredInkOverflow, and
-// the PrePaint-applied auto-dark pause (`auto_dark_mode_paused`), which is
-// GraphicsContext state rather than a ComputedStyle value.
+// ViewStitchedDecoration, ViewReplacedContent and ViewFilteredInkOverflow.
 
 use std::sync::{Arc, OnceLock};
 
@@ -199,10 +209,13 @@ pub type TablePaintData = crate::boundary_types::TablePaintData<PaintStyle>;
 pub type CanvasBackgroundPaintData =
     crate::boundary_types::CanvasBackgroundPaintData<PaintStyle>;
 /// The same selection read live from the resident root/body fragments
-/// (PaintFragmentCursor::ViewBackground / CanvasBackground); the style is the
-/// selected fragment's own PaintStyle projection, borrowed, not copied.
-pub type CanvasBackgroundPaintView<'a> =
-    crate::boundary_types::CanvasBackgroundPaintData<&'a PaintStyle>;
+/// (PaintFragmentCursor::ViewBackground / CanvasBackground): the selected
+/// element's live `ComputedStyle`, borrowed. ViewPainter reads the
+/// propagated background from that element's StyleRef()
+/// (view_painter.cc:76-262), LayoutView::StyleRef() for the document element.
+pub type CanvasBackgroundPaintView<'a> = crate::boundary_types::CanvasBackgroundPaintData<
+    &'a layout_style::style::computed_style::ComputedStyle,
+>;
 
 /// BoxBackgroundPaintContext state for a page border box painting the
 /// document canvas. The positioning size belongs to the LayoutView root while
@@ -950,6 +963,62 @@ pub fn InlineItemInstanceId(
 /// box fragment (text and line items, hand-built fixtures) keep the values
 /// exported from style.
 impl FragmentPaintData {
+    /// PrePaint's inherited GraphicsContext auto-dark pause for this
+    /// occurrence (`GraphicsContext::ScopedAutoDarkModeState`, set while an
+    /// SVG root above AutoDarkModeSVGSizeThreshold paints its children,
+    /// svg_root_painter.cc). Paint state owned by PrePaint, read by painters
+    /// with the live `Style()`.
+    #[inline]
+    pub fn AutoDarkModePaused(&self) -> bool {
+        self.auto_dark_mode_paused
+    }
+
+    /// PrePaint writes the inherited pause in place (assigning only on
+    /// change).
+    #[inline]
+    pub fn SetAutoDarkModePaused(&mut self, paused: bool) {
+        if self.auto_dark_mode_paused != paused {
+            self.auto_dark_mode_paused = paused;
+        }
+    }
+
+    /// The document resources resolved for this occurrence's style (the
+    /// image resource, SVGResources' `url()` paint servers and markers, the
+    /// replaced-image shader; not ComputedStyle values), borrowed from the
+    /// source Node's style resources that pair with `Style()` (its
+    /// ::first-line resources for a first-line fragment), the same pairing
+    /// the paint projection records. Hand-built fixtures without a source
+    /// Node keep their projection's values.
+    pub fn DocumentStyleResources(&self) -> DocumentStyleResources<'_> {
+        if let Some(object) = self.paint.SourceObject() {
+            let effective_style = self
+                .Style()
+                .map_or(std::ptr::null(), |style| style as *const _);
+            if let Some(resources) =
+                crate::internal::boundary::layout_boundary::LiveStyleResources(
+                    object,
+                    effective_style,
+                )
+            {
+                return DocumentStyleResources {
+                    image_resource_id: resources.image_resource_id,
+                    fill_server: resources.svg_fill_server.as_ref(),
+                    stroke_server: resources.svg_stroke_server.as_ref(),
+                    markers: &resources.svg_markers,
+                    replaced_image_shader: resources.replaced_image_shader.as_deref(),
+                };
+            }
+        }
+        let style = &self.paint.style;
+        DocumentStyleResources {
+            image_resource_id: style.image_resource_id,
+            fill_server: style.svg_fill_server.as_ref(),
+            stroke_server: style.svg_stroke_server.as_ref(),
+            markers: &style.svg_markers,
+            replaced_image_shader: style.replaced_image_shader.as_deref(),
+        }
+    }
+
     /// The live `ComputedStyle` of the slot's resident owner: the physical
     /// fragment's or inline item's `Style()` (physical_fragment.h:300,
     /// fragment_item.h), i.e. the LayoutObject's own owner for the fragment's
@@ -2372,6 +2441,21 @@ impl PaintProperties {
             stroke_server: resources.svg_stroke_server.as_ref(),
         })
     }
+}
+
+/// The document resources resolved for one painted object's style
+/// (FragmentPaintData::DocumentStyleResources), borrowed for one paint. They
+/// are document facts Chromium keeps outside ComputedStyle (ImageResource,
+/// SVGResources); the resolved values stay until phase LD.
+#[derive(Clone, Copy, Default)]
+pub struct DocumentStyleResources<'a> {
+    pub image_resource_id: Option<u64>,
+    /// The resolved `fill: url()` / `stroke: url()` paint servers.
+    pub fill_server: Option<&'a crate::internal::paint_input::SvgPaintServer>,
+    pub stroke_server: Option<&'a crate::internal::paint_input::SvgPaintServer>,
+    /// The resolved `marker-*` resources (SVGResources markers).
+    pub markers: &'a [crate::internal::paint_input::SvgMarkerInstance],
+    pub replaced_image_shader: Option<&'a crate::internal::paint_input::PaintShader>,
 }
 
 /// The decorating object of an SVG inline text, borrowed for one paint
