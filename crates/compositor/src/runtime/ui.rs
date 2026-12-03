@@ -7,7 +7,7 @@ use super::{
     host_resources::{SourceBitmap, UIImageInfo, UISurface},
     resources::{RasterColorSpace, RasterSharedImage},
 };
-use crate::adapter::geometry::Size;
+use layerize_commit::geometry::Size;
 use compositor_resource::resource_types::SharedImageFormat;
 use super::{
     engine_factory::FactoryCapabilities,
@@ -17,10 +17,8 @@ use super::{
         RasterTransferableResource,
     },
 };
-use crate::{
-    adapter::{layer_tree_host_impl::*, layer_tree_impl::ResourceId},
-    CompositorTypes,
-};
+use compositor_trees::cc::trees::layer_tree_host_impl::services::*;
+use compositor_trees::cc::trees::layer_tree_impl::services::ResourceId;
 use std::sync::Arc;
 pub(crate) struct UiResourceServices {
     capabilities: Arc<FactoryCapabilities>,
@@ -167,7 +165,7 @@ impl HostUIResourceServices for UiResourceServices {
         &self,
         provider: HostImplTaskRunnerProviderId,
     ) -> Option<HostImplTaskRunnerId> {
-        use crate::adapter::layer_tree_host_impl::HostImplTaskRunnerServices;
+        use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplTaskRunnerServices;
         self.capabilities
             .runners
             .HasImplThread(provider)

@@ -1,3 +1,4 @@
+pub mod damage_context;
 // Translation status: complete
 // Copyright 2011 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
@@ -8,12 +9,11 @@
 // The tracker reads the resident LayerImpl (`CompositorLayer`) and
 // RenderSurfaceImpl directly, as the source does; only the walk over the
 // owning LayerTreeImpl goes through the `DamageContext` upward facet.
-use crate::{
-    adapter::{
-        damage_context::DamageContext, layer_impl::LayerImplOwner as _, occlusion::SkMatrix,
-    },
-    cc::trees::damage_reason::{DamageReason, DamageReasonSet},
-};
+use crate::cc::trees::damage_tracker::damage_context::DamageContext;
+use crate::cc::layers::layer_impl::context::LayerImplOwner as _;
+use compositor_tile::occlusion::SkMatrix;
+use crate::cc::trees::damage_reason::DamageReason;
+use crate::cc::trees::damage_reason::DamageReasonSet;
 use compositor_tree::{
     geometry::{Rect, ToEnclosingRect},
     math_util::MathUtil,

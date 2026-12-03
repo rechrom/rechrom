@@ -5,19 +5,21 @@
 //! impls below exist only while those owners still name their per-class
 //! facade traits. Throttling and frame-data facets live with their traits in
 //! compositor_draw / compositor_frame.
-pub use crate::adapter::layer_tree_impl::ResourceId;
+pub use crate::cc::layers::layer_impl::layer_tree_impl::ResourceId;
 pub use compositor_scheduler::scheduler_host::BeginFrameAck;
-use crate::adapter::{
-    geometry::{Rect, RectF},
-    layer_impl::{LayerImplDrawQuad, LayerImplRenderPass, LayerImplSharedQuadState},
-    layer_tree_impl::Color4f,
-    occlusion::SkBlendMode,
-    property_types::{MaskFilterInfo, ViewTransitionElementResourceId},
-    solid_color_layer_impl::SolidColorRenderPass,
-    surface_layer_impl::SurfaceRenderPass,
-    tile_based_layer_impl::{TileBasedRenderPass, TileBasedSharedQuadState},
-};
-use crate::CompositorTypes;
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::RectF;
+use crate::cc::layers::layer_impl::context::LayerImplDrawQuad;
+use crate::cc::layers::layer_impl::context::LayerImplRenderPass;
+use crate::cc::layers::layer_impl::context::LayerImplSharedQuadState;
+use crate::cc::layers::layer_impl::layer_tree_impl::Color4f;
+use compositor_tree::property_types::BlendMode as SkBlendMode;
+use layerize_commit::property_types::MaskFilterInfo;
+use layerize_commit::property_types::ViewTransitionElementResourceId;
+use crate::cc::layers::solid_color_layer_impl::render_pass::SolidColorRenderPass;
+use crate::cc::layers::surface_layer_impl::render_pass::SurfaceRenderPass;
+use crate::cc::layers::tile_based_layer_impl::render_pass::TileBasedRenderPass;
+use crate::cc::layers::tile_based_layer_impl::render_pass::TileBasedSharedQuadState;
 use std::sync::Arc;
 pub use viz_common::compositor_render_pass::{
     CompositorFrame, CompositorRenderPass, FrameValueTypes, FrameValues,
@@ -172,7 +174,7 @@ impl SolidColorRenderPass for Pass {
         mut color: Color4f,
         force_anti_aliasing_off: bool,
     ) {
-        color.alpha = crate::adapter::geometry::cpp_clamp(color.alpha, 0., 1.);
+        color.alpha = layerize_commit::geometry::cpp_clamp(color.alpha, 0., 1.);
         self.SetQuad(
             quad,
             state,
@@ -324,7 +326,7 @@ pub fn GetViewTransitionTransform(shared: Rect, output: Rect) -> FrameTransform 
     transform
 }
 
-impl crate::adapter::picture_layer_impl::PictureRenderPass for Pass {
+impl crate::cc::layers::picture_layer_impl::context::PictureRenderPass for Pass {
     fn CreateAndAppendPictureDrawQuad(&mut self) -> DrawQuadHandle {
         // Native default construction before SetNew. No fabricated display content.
         self.AppendMaterial(QuadMaterial::Picture {
@@ -349,11 +351,11 @@ impl crate::adapter::picture_layer_impl::PictureRenderPass for Pass {
         quad_content: Rect,
         scale: f32,
         image_animation: std::collections::BTreeMap<
-            crate::adapter::image_animation::PaintImageId,
+            crate::cc::trees::image_animation_controller::image_animation::PaintImageId,
             usize,
         >,
         display_list: Option<
-            Arc<<layerize_commit::paint::RasterSourceStorage<layerize_commit::skia_region::SkRegion> as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList>,
+            Arc<<layerize_commit::paint::RasterSourceStorage<layerize_commit::skia_region::SkRegion> as crate::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList>,
         >,
         scroll_offsets: compositor_tile::prioritized_tile_types::ScrollOffsetMap,
     ) {

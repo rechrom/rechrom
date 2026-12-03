@@ -1,23 +1,21 @@
 //! Private command transport and execution placement for the canonical owners.
 //! A mailbox entry can name an owner but cannot recover or call one. Commands
 //! are consumed by the Engine with its current resident owner and live context.
-use crate::{
-    adapter::{
-        layer_tree_host_impl::HostImplTask,
-        scheduler_host::SchedulerTask,
-        task_runner::{OnceClosure, SequencedTaskRunner, TaskLocation},
-        time::{TimeDelta, TimeTicks},
-    },
-    cc::{
-        raster::{
-            synchronous_task_graph_runner::SynchronousTaskGraphRunner,
-            task::{TaskGraph, TaskRef, TaskVector},
-            task_graph_runner::{NamespaceToken, TaskGraphRunner},
-        },
-        tiles::tile_manager::TileManagerCommand,
-    },
-    CompositorExecutor,
-};
+use crate::cc::trees::layer_tree_host_impl::services::HostImplTask;
+use compositor_scheduler::scheduler_host::SchedulerTask;
+use compositor_values::task_runner::OnceClosure;
+use compositor_values::task_runner::SequencedTaskRunner;
+use compositor_values::task_runner::TaskLocation;
+use compositor_scheduler::TimeDelta;
+use compositor_scheduler::TimeTicks;
+use crate::cc::raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner;
+use crate::cc::raster::task::TaskGraph;
+use crate::cc::raster::task::TaskRef;
+use crate::cc::raster::task::TaskVector;
+use crate::cc::raster::task_graph_runner::NamespaceToken;
+use crate::cc::raster::task_graph_runner::TaskGraphRunner;
+use crate::cc::tiles::tile_manager::TileManagerCommand;
+use crate::CompositorExecutor;
 use compositor_raster::raster_task::TaskGraphTrace;
 use compositor_resource::resource_pool_boundary::WeakResourcePoolId;
 use compositor_tile::tile_types::TileManagerId;
@@ -35,50 +33,50 @@ use std::{
 pub enum EngineTask {
     RenewTreePriority,
     PaintWorkletState {
-        delegate: crate::adapter::layer_tree_host_impl::HostImplDelegateId,
+        delegate: crate::cc::trees::layer_tree_host_impl::services::HostImplDelegateId,
         state: crate::cc::scheduler::scheduler_state_machine::PaintWorkletState,
     },
 
     AnimationWorkletState {
-        delegate: crate::adapter::layer_tree_host_impl::HostImplDelegateId,
-        state: crate::adapter::layer_tree_host_impl::AnimationWorkletMutationState,
-        list: crate::adapter::layer_tree_impl::ElementListType,
+        delegate: crate::cc::trees::layer_tree_host_impl::services::HostImplDelegateId,
+        state: crate::cc::trees::layer_tree_host_impl::services::AnimationWorkletMutationState,
+        list: crate::cc::trees::layer_tree_impl::services::ElementListType,
     },
 
     RemoveLatencyMonitor {
-        owner: crate::adapter::layer_tree_host_impl::HostImplWeak,
-        id: crate::adapter::layer_tree_host_impl::HostImplLatencyMonitorId,
+        owner: crate::cc::trees::layer_tree_host_impl::services::HostImplWeak,
+        id: crate::cc::trees::layer_tree_host_impl::services::HostImplLatencyMonitorId,
     },
     ScrollbarAnimation {
-        delegate: crate::adapter::layer_tree_host_impl::HostImplDelegateId,
-        task: crate::adapter::scrollbar_animation::ScrollbarAnimationTask,
+        delegate: crate::cc::trees::layer_tree_host_impl::services::HostImplDelegateId,
+        task: compositor_input::scrollbar_animation::ScrollbarAnimationTask,
     },
     DidNotProduceFrame {
-        ack: crate::adapter::scheduler_host::BeginFrameAck,
+        ack: compositor_scheduler::scheduler_host::BeginFrameAck,
         reason: crate::cc::scheduler::scheduler::FrameSkippedReason,
     },
     BeginFrameSourcePaused {
         paused: bool,
     },
     CheckerNeedsInvalidation {
-        delegate: crate::adapter::layer_tree_host_impl::HostImplDelegateId,
+        delegate: crate::cc::trees::layer_tree_host_impl::services::HostImplDelegateId,
     },
     Autoscroll {
-        owner: crate::adapter::layer_tree_host_impl::HostImplWeak,
-        task: crate::adapter::scrollbar::AutoscrollTask,
+        owner: crate::cc::trees::layer_tree_host_impl::services::HostImplWeak,
+        task: compositor_input::scrollbar_controller_boundary::AutoscrollTask,
     },
-    ImageAnimation(crate::adapter::image_animation::ImageAnimationTask),
+    ImageAnimation(compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationTask),
     ImageDecoded {
-        callback: crate::adapter::layer_tree_host_impl::HostImageDecodeCallback,
+        callback: crate::cc::trees::layer_tree_host_impl::services::HostImageDecodeCallback,
         succeeded: bool,
     },
     Host(HostImplTask),
     Metrics {
-        target: crate::adapter::layer_tree_host_impl::HostImplWeak,
+        target: crate::cc::trees::layer_tree_host_impl::services::HostImplWeak,
         results: super::host_metrics::CustomTrackerResults,
     },
     PostedHost(
-        crate::adapter::layer_tree_host_impl::HostImplPostedCompositorTask<
+        crate::cc::trees::layer_tree_host_impl::services::HostImplPostedCompositorTask<
             super::metadata::FrameTimingDetails,
         >,
     ),

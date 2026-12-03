@@ -1,11 +1,11 @@
 //! Initial render-surface list construction
 //! (cc/trees/draw_property_utils.cc:909-1009,1141-1262): traversal,
 //! inclusion, capture propagation and layer contribution decisions over the
-//! resident RenderSurfaceImpls and LayerImpls. `InitialRenderSurfaceAdapter`
+//! resident RenderSurfaceImpls and LayerImpls. `InitialRenderSurfaceWork`
 //! is the borrow split of the draw context and the live property trees.
 
-use super::InitialRenderSurfaceAdapter;
-use crate::adapter::property_types::ViewTransitionElementResourceId;
+use super::InitialRenderSurfaceWork;
+use layerize_commit::property_types::ViewTransitionElementResourceId;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,7 +75,7 @@ pub struct InitialRenderSurfaceResult<R: Ord, L> {
 }
 
 fn AddSurface(
-    context: &mut InitialRenderSurfaceAdapter<'_, '_>,
+    context: &mut InitialRenderSurfaceWork<'_, '_>,
     id: i32,
     list: &mut Vec<i32>,
     captures: &mut Vec<i32>,
@@ -121,7 +121,7 @@ fn AddSurface(
 }
 
 fn PropagateCaptureContributions(
-    context: &mut InitialRenderSurfaceAdapter<'_, '_>,
+    context: &mut InitialRenderSurfaceWork<'_, '_>,
     captures: &[i32],
     root_id: i32,
     stats: &mut InitialRenderSurfaceStats,
@@ -159,7 +159,7 @@ fn PropagateCaptureContributions(
 /// Builds the initial render-surface list and the deferred view-transition
 /// content-layer map in one Draw-owned traversal.
 pub fn ComputeInitialRenderSurfaceList(
-    context: &mut InitialRenderSurfaceAdapter<'_, '_>,
+    context: &mut InitialRenderSurfaceWork<'_, '_>,
 ) -> InitialRenderSurfaceResult<ViewTransitionElementResourceId, i32> {
     let mut trace = browser_tracing::span(
         "compositor.draw",

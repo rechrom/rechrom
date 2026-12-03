@@ -4,4 +4,4 @@
 // found in the LICENSE file.
 // Source: cc/trees/begin_main_frame_trace_id.h:1-16.
 // The shared typed base::IdTypeU64 implementation remains an external base value.
-pub use crate::adapter::commit_types::BeginMainFrameTraceId;
+pub use compositor_tree::commit_types::BeginMainFrameTraceId;

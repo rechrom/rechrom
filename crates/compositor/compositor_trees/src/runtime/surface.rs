@@ -3,35 +3,34 @@
 //! render-pass context live in compositor_layers.
 #![allow(unused_imports)]
 pub use compositor_layers::runtime::surface::*;
-use crate::{
-    adapter::{
-
-        draw_property::ViewTransitionToken,
-        geometry::{Rect, RectF, Size, SizeF, Vector2dF},
-        input_types::ElementId,
-        layer_impl::LayerImplOwner,
-        layer_tree_impl::{LayerTreeId, LayerTreeLayerList, ResourceId},
-        occlusion::{SkBlendMode, SkMatrix},
-        property_types::ViewTransitionElementResourceId,
-        render_surface_impl::RenderSurfaceServices,
-    },
-    cc::{
-        debug::layer_tree_debug_state::LayerTreeDebugState,
-        layers::{
-            render_surface_impl::{
-                PropertyTrees, RenderPass, RenderSurfaceImpl, SurfaceContentContext,
-                SurfaceQueries, Transform,
-            },
-        },
-        trees::layer_tree_settings::LayerTreeSettings,
-    },
-    CompositorTypes,
-};
+use compositor_layers::cc::trees::draw_property_utils::draw_property::ViewTransitionToken;
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::RectF;
+use layerize_commit::geometry::Size;
+use layerize_commit::geometry::SizeF;
+use layerize_commit::geometry::Vector2dF;
+use compositor_input::input_types::ElementId;
+use compositor_layers::cc::layers::layer_impl::context::LayerImplOwner;
+use crate::cc::trees::layer_tree_impl::services::LayerTreeId;
+use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
+use crate::cc::trees::layer_tree_impl::services::ResourceId;
+use compositor_tree::property_types::BlendMode as SkBlendMode;
+use compositor_tile::occlusion::SkMatrix;
+use layerize_commit::property_types::ViewTransitionElementResourceId;
+use compositor_layers::cc::layers::render_surface_impl::services::RenderSurfaceServices;
+use crate::cc::debug::layer_tree_debug_state::LayerTreeDebugState;
+use crate::cc::layers::render_surface_impl::PropertyTrees;
+use crate::cc::layers::render_surface_impl::RenderPass;
+use crate::cc::layers::render_surface_impl::RenderSurfaceImpl;
+use crate::cc::layers::render_surface_impl::SurfaceContentContext;
+use crate::cc::layers::render_surface_impl::SurfaceQueries;
+use crate::cc::layers::render_surface_impl::Transform;
+use crate::cc::trees::layer_tree_settings::LayerTreeSettings;
 use std::collections::BTreeSet;
 
 
 /// The impl tree's resident layer list (LayerTreeImpl::layer_list_).
-pub type ImplLayerList = crate::runtime::owner_types::LayerList;
+pub type ImplLayerList = crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>;
 
 impl RenderPassLayers for ImplLayerList {
     fn LayerById(&self, id: i32) -> Option<&super::layer::CompositorLayer> {
@@ -118,7 +117,7 @@ pub fn AccumulateSurface(
 }
 
 // Source: cc/layers/render_surface_impl.h:188,261; cc/trees/layer_tree_impl.cc:1176-1181.
-impl crate::adapter::layer_tree_impl::LayerTreeRenderSurface for RenderSurfaceImpl {
+impl crate::cc::trees::layer_tree_impl::services::LayerTreeRenderSurface for RenderSurfaceImpl {
     fn SetOcclusionInContentSpace(&mut self, occlusion: crate::cc::trees::occlusion::Occlusion<Transform>) {
         self.set_occlusion_in_content_space(&occlusion);
     }
@@ -131,7 +130,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeRenderSurface for RenderSurfaceIm
 }
 
 
-impl crate::adapter::layer_tree_host_impl::HostDrawSurface for RenderSurfaceImpl {
+impl crate::cc::trees::layer_tree_host_impl::services::HostDrawSurface for RenderSurfaceImpl {
     fn GetDamageRect(&self) -> Rect {
         RenderSurfaceImpl::GetDamageRect(self)
     }
@@ -178,7 +177,7 @@ impl crate::adapter::layer_tree_host_impl::HostDrawSurface for RenderSurfaceImpl
     }
 }
 
-impl crate::adapter::layer_tree_host_impl::HostScrollRenderSurface
+impl crate::cc::trees::layer_tree_host_impl::services::HostScrollRenderSurface
     for RenderSurfaceImpl
 {
     fn DrawableContentRect(&self, trees: &PropertyTrees) -> RectF {

@@ -1,3 +1,4 @@
+pub mod image_animation;
 // Translation status: complete
 // Source: cc/trees/image_animation_controller.h:1-326;
 //         cc/trees/image_animation_controller.cc:1-693.
@@ -8,12 +9,11 @@
 //         cc/trees/image_animation_controller.cc:1-21,691-693.
 // Rust imports replace includes/namespace/exports. Per-call client facets are
 // the source non-owning delegate; the injected runner capability owns no tree.
-use crate::adapter::{
-    begin_frame::BeginFrameArgs,
-    image_animation::*,
-    input_types::ElementId,
-    time::{TimeDelta, TimeTicks},
-};
+use compositor_scheduler::begin_frame::BeginFrameArgs;
+use crate::cc::trees::image_animation_controller::image_animation::*;
+use compositor_input::input_types::ElementId;
+use compositor_scheduler::TimeDelta;
+use compositor_scheduler::TimeTicks;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -32,7 +32,7 @@ fn SnappedTickTimeFromFrameTime(args: &BeginFrameArgs, desired_frame_time: TimeT
 }
 // Source: cc/trees/image_animation_controller.h:49-62.
 // Delegate is included in the live ImageAnimationClient facet; no owner copy.
-pub use crate::adapter::image_animation::ImageAnimationClient as Delegate;
+pub use crate::cc::trees::image_animation_controller::image_animation::ImageAnimationClient as Delegate;
 // Source: cc/trees/image_animation_controller.h:303-322.
 // C++ members destruct in reverse declaration order, Rust in forward order.
 // Declare the fields in destruction order so scheduler weak cancellation and

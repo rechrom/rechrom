@@ -3,21 +3,22 @@
 //! These values contain explicit configuration, injected clocks/executors and
 //! diagnostic sinks only. They never retain a Page, Host, tree or layer.
 
-use crate::{
-    adapter::{
-        browser_controls::BrowserControlsDiagnostic,
-        input_handler::{InputFeature, InputTraceField, ScrollTrackingType, ScrollingThread},
-        layer_tree_host_impl::{
-            HostImplBrowserControlsServices, HostImplDebugServices,
-            HostImplInputEnvironmentServices, HostImplTaskRunnerId, HostImplTaskRunnerProviderId,
-            HostImplTaskRunnerServices,
-        },
-        time::TimeDelta,
-    },
-    CompositorExecutor,
-    runtime::input::{FrameSequenceTrackerType, InputTraceSpan, SmoothEffectDrivingThread},
-    CompositorTypes,
-};
+use compositor_input::browser_controls::BrowserControlsDiagnostic;
+use compositor_input::input_handler_types::InputFeature;
+use compositor_input::input_handler::InputTraceField;
+use compositor_input::input_handler_types::ScrollTrackingType;
+use compositor_input::input_handler_types::ScrollingThread;
+use crate::cc::trees::layer_tree_host_impl::services::HostImplBrowserControlsServices;
+use crate::cc::trees::layer_tree_host_impl::services::HostImplDebugServices;
+use crate::cc::trees::layer_tree_host_impl::services::HostImplInputEnvironmentServices;
+use crate::cc::trees::layer_tree_host_impl::services::HostImplTaskRunnerId;
+use crate::cc::trees::layer_tree_host_impl::services::HostImplTaskRunnerProviderId;
+use crate::cc::trees::layer_tree_host_impl::services::HostImplTaskRunnerServices;
+use compositor_scheduler::TimeDelta;
+use crate::CompositorExecutor;
+use crate::runtime::input::FrameSequenceTrackerType;
+use crate::runtime::input::InputTraceSpan;
+use crate::runtime::input::SmoothEffectDrivingThread;
 use std::{path::Path, sync::Arc};
 
 /// Optional diagnostics and metrics are observable through one narrow sink.

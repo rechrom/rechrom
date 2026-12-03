@@ -1,10 +1,10 @@
 // LayerTreeHostImpl: the ScrollElasticityHelper runtime
 // (cc/input/scroll_elasticity_helper.cc:97-108,119-330).
     use super::*;
-    use crate::adapter::elasticity_context::*;
+    use compositor_input::elasticity_context::*;
     use crate::cc::input::scroll_elasticity_helper;
     struct ElasticityPolicy<'a>(&'a LayerTreeSettings);
-    impl crate::adapter::scroll_elasticity::LayerTreeHostImpl for ElasticityPolicy<'_> {
+    impl layerize_commit::scroll_elasticity::LayerTreeHostImpl for ElasticityPolicy<'_> {
         fn CommitsToActiveTree(&self) -> bool {
             self.0.commit_to_active_tree
         }
@@ -18,10 +18,10 @@
     struct HostEffects<'a, 'c> {
         core: HostImplRuntimeCore<'a>,
         internal_viewport: &'a Rect,
-        latency_promises: &'a mut Vec<Box<crate::runtime::owner_types::SwapPromise>>,
+        latency_promises: &'a mut Vec<Box<layerize_commit::swap_promise::SwapPromise>>,
         context: &'a mut HostImplContext<'c>,
     }
-    impl crate::adapter::scroll_elasticity::LayerTreeHostImpl
+    impl layerize_commit::scroll_elasticity::LayerTreeHostImpl
         for HostEffects<'_, '_>
     {
         fn CommitsToActiveTree(&self) -> bool {
@@ -69,7 +69,7 @@
                     *self.host.core.owner_id_
                 }
             }
-            impl crate::adapter::scroll_elasticity::LayerTreeHostImpl
+            impl layerize_commit::scroll_elasticity::LayerTreeHostImpl
                 for $type<'_, '_>
             {
                 fn CommitsToActiveTree(&self) -> bool {
@@ -135,7 +135,7 @@
     queries!(ReadContext);
     queries!(Context);
     impl ElasticityContext for Context<'_, '_> {
-        type Transform = crate::runtime::owner_types::Transform;
+        type Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>;
         fn WithActiveTreeMutation<SkRegion>(
             &mut self,
             visit: impl FnOnce(ElasticityTreeMutation<'_, Self::Transform>) -> SkRegion,

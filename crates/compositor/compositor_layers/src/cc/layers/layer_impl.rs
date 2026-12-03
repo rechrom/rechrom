@@ -1,3 +1,6 @@
+pub mod context;
+pub mod layer_tree_host_impl;
+pub mod layer_tree_impl;
 use layerize_commit::push_properties::LayerValue;
 #[allow(unused_imports)]
 use crate::traits::*;
@@ -7,27 +10,29 @@ use crate::traits::*;
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 // Source: cc/layers/layer_impl.h:1-65; cc/layers/layer_impl.cc:1-54.
-use crate::{
-    adapter::{
-        geometry::{PointF, Rect, Size, SizeF, Vector2dF},
-        input_types::ElementId,
-        layer_impl::*,
-        layer_tree_impl::{Color4f, ElementListType, LayerTreeId, PropertyTreesFor, ResourceId},
-        occlusion::SkBlendMode,
-    },
-    cc::{
-        base::{region::Region, simple_enclosed_region::SimpleEnclosedRegion},
-        input::hit_test_opaqueness::HitTestOpaqueness,
-        layers::{
-            draw_properties::DrawProperties, layer::LayerDebugInfo,
-            scroll_hit_test_rect::ScrollHitTestRect, touch_action_region::TouchActionRegion,
-        },
-        trees::{
-            damage_reason::{DamageReason, DamageReasonSet},
-            property_ids::kInvalidPropertyNodeId,
-        },
-    },
-};
+use layerize_commit::geometry::PointF;
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::Size;
+use layerize_commit::geometry::SizeF;
+use layerize_commit::geometry::Vector2dF;
+use compositor_input::input_types::ElementId;
+use crate::cc::layers::layer_impl::context::*;
+use crate::cc::layers::layer_impl::layer_tree_impl::Color4f;
+use crate::cc::layers::layer_impl::layer_tree_impl::ElementListType;
+use crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeId;
+use crate::cc::layers::layer_impl::layer_tree_impl::PropertyTreesFor;
+use crate::cc::layers::layer_impl::layer_tree_impl::ResourceId;
+use compositor_tree::property_types::BlendMode as SkBlendMode;
+use crate::cc::base::region::Region;
+use crate::cc::base::simple_enclosed_region::SimpleEnclosedRegion;
+use crate::cc::input::hit_test_opaqueness::HitTestOpaqueness;
+use crate::cc::layers::draw_properties::DrawProperties;
+use crate::cc::layers::layer::LayerDebugInfo;
+use crate::cc::layers::scroll_hit_test_rect::ScrollHitTestRect;
+use crate::cc::layers::touch_action_region::TouchActionRegion;
+use crate::cc::trees::damage_reason::DamageReason;
+use crate::cc::trees::damage_reason::DamageReasonSet;
+use crate::cc::trees::property_ids::kInvalidPropertyNodeId;
 use std::cell::OnceCell;
 // Source: cc/layers/layer_impl.h:66-73.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -647,7 +652,7 @@ impl LayerImpl {
     pub fn ScrollBy(
         &mut self,
         scroll: Vector2dF,
-        c: &mut crate::adapter::layer_impl::LayerImplScrollContext<'_>,
+        c: &mut crate::cc::layers::layer_impl::context::LayerImplScrollContext<'_>,
     ) -> Vector2dF {
         self.ScrollByWithGeometry(scroll, None, c)
     }
@@ -657,7 +662,7 @@ impl LayerImpl {
         &mut self,
         scroll: Vector2dF,
         geometry: Option<&mut super::scrollbar_layer_impl_base::ScrollbarGeometryFields<'_>>,
-        c: &mut crate::adapter::layer_impl::LayerImplScrollContext<'_>,
+        c: &mut crate::cc::layers::layer_impl::context::LayerImplScrollContext<'_>,
     ) -> Vector2dF {
         let node_id = self.scroll_tree_index();
         let mut current = LayerImplCurrentReceiver {
@@ -827,7 +832,7 @@ impl LayerImpl {
     // Source: cc/layers/layer_impl.cc:563-568.
     pub fn NoteLayerPropertyChangedWithPushContext(
         &mut self,
-        c: &mut (impl crate::adapter::layer_impl::LayerImplPushContext + ?Sized),
+        c: &mut (impl crate::cc::layers::layer_impl::context::LayerImplPushContext + ?Sized),
     ) {
         self.layer_property_changed_not_from_property_trees_ = true;
         self.SplitTileClient()
@@ -859,7 +864,7 @@ impl LayerImpl {
     // Same native readonly body, lending only the actual tree query facet.
     pub fn bounds_for_tree(
         &self,
-        tree: &dyn crate::adapter::layer_impl::LayerImplReadTree,
+        tree: &dyn crate::cc::layers::layer_impl::context::LayerImplReadTree,
     ) -> Size {
         self.bounds_for_property_trees(tree.property_trees())
     }
@@ -1003,9 +1008,9 @@ impl LayerImpl {
     }
     // Source: cc/layers/layer_impl.cc:1058-1066.
     pub fn GetPreferredRasterScale(scale: Vector2dF) -> f32 {
-        let lower = crate::adapter::geometry::cpp_min(scale.x(), scale.y());
-        let higher = crate::adapter::geometry::cpp_max(scale.x(), scale.y());
-        crate::adapter::geometry::cpp_min(5. * lower, higher)
+        let lower = layerize_commit::geometry::cpp_min(scale.x(), scale.y());
+        let higher = layerize_commit::geometry::cpp_max(scale.x(), scale.y());
+        layerize_commit::geometry::cpp_min(5. * lower, higher)
     }
     // Source: cc/layers/layer_impl.cc:1068-1074.
     pub fn SetFilterQuality(&mut self, value: layerize_commit::paint::CpuFilterQuality, c: &mut LayerImplContext<'_>) {
@@ -1046,13 +1051,13 @@ impl LayerImpl {
             .map_or_else(String::new, |info| info.read().unwrap().name.clone())
     }
     // Source: cc/layers/layer_impl.cc:1121-1123.
-    pub fn GetContentColorUsage(&self) -> crate::adapter::layer_tree_host_impl::ContentColorUsage {
-        crate::adapter::layer_tree_host_impl::ContentColorUsage::kSRGB
+    pub fn GetContentColorUsage(&self) -> crate::cc::layers::layer_impl::layer_tree_host_impl::ContentColorUsage {
+        crate::cc::layers::layer_impl::layer_tree_host_impl::ContentColorUsage::kSRGB
     }
     // Source: cc/layers/layer_impl.cc:1125-1128.
     pub fn ViewTransitionResourceId(
         &self,
-    ) -> crate::adapter::property_types::ViewTransitionElementResourceId {
+    ) -> layerize_commit::property_types::ViewTransitionElementResourceId {
         Default::default()
     }
 }
@@ -1101,7 +1106,7 @@ impl LayerImpl {
 impl LayerImpl {
     // Source: cc/layers/layer_impl.cc:586-593.
     pub fn GetScaledDrawTransform(&self, scale: f32) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion> {
-        use crate::adapter::property_tree::PropertyTreeTransform;
+        use layerize_commit::property_tree_services::PropertyTreeTransform;
         let mut value = self.draw_properties_.target_space_transform.clone();
         value.Scale(1. / scale, 1. / scale);
         value
@@ -1191,7 +1196,7 @@ impl LayerImpl {
             bounds = Rect::new(0, 0, size.width(), size.height());
         }
         let transform = self.GetScaledDrawTransform(scale);
-        let bounds = crate::adapter::geometry::ScaleToEnclosingRect(bounds, scale);
+        let bounds = layerize_commit::geometry::ScaleToEnclosingRect(bounds, scale);
         crate::cc::base::math_util::MathUtil::MapEnclosingClippedRect(
             &transform, bounds,
         )
@@ -1209,7 +1214,8 @@ impl LayerImpl {
     }
     // Source: cc/layers/layer_impl.cc:1003-1052.
     pub fn GetIdealContentsScale(&self, c: &LayerImplContext<'_>) -> Vector2dF {
-        use crate::adapter::geometry::{cpp_max, cpp_min};
+        use layerize_commit::geometry::cpp_max;
+        use layerize_commit::geometry::cpp_min;
         let transform = self.ScreenSpaceTransform(c);
         if let Some(mut scales) = c.services.TryComputeTransform2dScaleComponents(&transform) {
             let cap = Self::GetPreferredRasterScale(scales);
@@ -1246,7 +1252,7 @@ impl LayerImpl {
 struct LayerImplGeometry<'a> {
     layer: &'a LayerImpl,
 }
-impl crate::adapter::draw_property::LayerVisibleRectLayer for LayerImplGeometry<'_> {
+impl crate::cc::trees::draw_property_utils::draw_property::LayerVisibleRectLayer for LayerImplGeometry<'_> {
     // Source: cc/layers/layer_impl.h:112-112.
     fn effect_tree_index(&self) -> i32 {
         self.layer.effect_tree_index()
@@ -1311,7 +1317,7 @@ impl LayerImpl {
     ) {
         let size = c.services.ScaleToCeiledSize(self.bounds(c), scale);
         let mut visible =
-            crate::adapter::geometry::ScaleToEnclosingRect(self.visible_layer_rect(), scale);
+            layerize_commit::geometry::ScaleToEnclosingRect(self.visible_layer_rect(), scale);
         let rect = Rect::new(0, 0, size.width(), size.height());
         visible.Intersect(rect);
         self.PopulateScaledSharedQuadStateWithContentRects(state, scale, rect, visible, opaque, c);
@@ -1491,7 +1497,7 @@ impl LayerImpl {
     pub fn SetCurrentScrollOffset(
         &mut self,
         offset: PointF,
-        c: &mut crate::adapter::layer_impl::LayerImplScrollContext<'_>,
+        c: &mut crate::cc::layers::layer_impl::context::LayerImplScrollContext<'_>,
     ) {
         self.SetCurrentScrollOffsetWithGeometry(offset, None, c)
     }
@@ -1501,7 +1507,7 @@ impl LayerImpl {
         &mut self,
         offset: PointF,
         geometry: Option<&mut super::scrollbar_layer_impl_base::ScrollbarGeometryFields<'_>>,
-        c: &mut crate::adapter::layer_impl::LayerImplScrollContext<'_>,
+        c: &mut crate::cc::layers::layer_impl::context::LayerImplScrollContext<'_>,
     ) {
         debug_assert_eq!(self.layer_tree_impl_, c.tree.id());
         debug_assert!(c.tree.IsActiveTree());
@@ -1530,7 +1536,7 @@ impl LayerImpl {
     pub fn CopyPropertiesTo(
         &self,
         target: &mut LayerImpl,
-        source: &crate::adapter::layer_impl::LayerImplReadContext<'_>,
+        source: &crate::cc::layers::layer_impl::context::LayerImplReadContext<'_>,
         c: &mut LayerImplContext<'_>,
     ) {
         debug_assert!(target.IsActive(c));
@@ -1703,7 +1709,7 @@ pub trait LayerImplVirtual {
         &self,
         base: &LayerImpl,
         target: &mut crate::runtime::layer::CompositorLayer,
-        source: &crate::adapter::layer_impl::LayerImplReadContext<'_>,
+        source: &crate::cc::layers::layer_impl::context::LayerImplReadContext<'_>,
         c: &mut LayerImplContext<'_>,
     ) {
         base.CopyPropertiesTo(target.impl_base_mut(), source, c);
@@ -1713,7 +1719,7 @@ pub trait LayerImplVirtual {
         &mut self,
         base: &mut LayerImpl,
         target: &mut crate::runtime::layer::CompositorLayer,
-        source: &crate::adapter::layer_impl::LayerImplReadContext<'_>,
+        source: &crate::cc::layers::layer_impl::context::LayerImplReadContext<'_>,
         c: &mut LayerImplContext<'_>,
     ) {
         base.MovePropertiesToActiveLayer(self, target, source, c);
@@ -1775,7 +1781,7 @@ pub trait LayerImplVirtual {
     fn GetContentColorUsage(
         &self,
         base: &LayerImpl,
-    ) -> crate::adapter::layer_tree_host_impl::ContentColorUsage {
+    ) -> crate::cc::layers::layer_impl::layer_tree_host_impl::ContentColorUsage {
         base.GetContentColorUsage()
     }
     // Source: cc/layers/layer_impl.h:556-558.
@@ -1783,7 +1789,7 @@ pub trait LayerImplVirtual {
         &mut self,
         _base: &mut LayerImpl,
         _known: &std::collections::BTreeSet<
-            crate::adapter::property_types::ViewTransitionElementResourceId,
+            layerize_commit::property_types::ViewTransitionElementResourceId,
         >,
     ) {
     }
@@ -1793,7 +1799,7 @@ pub trait LayerImplVirtual {
     fn ViewTransitionResourceId(
         &self,
         base: &LayerImpl,
-    ) -> crate::adapter::property_types::ViewTransitionElementResourceId {
+    ) -> layerize_commit::property_types::ViewTransitionElementResourceId {
         base.ViewTransitionResourceId()
     }
     // Source: cc/layers/layer_impl.h:581-581.
@@ -1814,7 +1820,7 @@ impl LayerImpl {
         &mut self,
         receiver: &mut (impl LayerImplVirtual + ?Sized),
         target: &mut crate::runtime::layer::CompositorLayer,
-        source: &crate::adapter::layer_impl::LayerImplReadContext<'_>,
+        source: &crate::cc::layers::layer_impl::context::LayerImplReadContext<'_>,
         c: &mut LayerImplContext<'_>,
     ) {
         receiver.CopyPropertiesTo(self, target, source, c);
@@ -1910,10 +1916,10 @@ impl LayerImpl {
         state: &mut crate::runtime::host::TraceValue,
         c: &LayerImplContext<'_>,
     ) {
-        use crate::adapter::{
-            geometry::{QuadF, RectF, TracedValue},
-            property_types::PropertyTrace,
-        };
+        use layerize_commit::geometry::QuadF;
+        use layerize_commit::geometry::RectF;
+        use layerize_commit::geometry::TracedValue;
+        use layerize_commit::property_types::PropertyTrace;
         use crate::cc::base::math_util::{MathUtil, TransformTrace};
         state.MakeDictIntoImplicitSnapshotWithCategory(
             "disabled-by-default-cc.debug",
@@ -2020,14 +2026,14 @@ impl LayerImpl {
     pub fn GetPropertyTrees<'a>(
         &self,
         c: &'a LayerImplContext<'_>,
-    ) -> &'a crate::adapter::layer_tree_impl::PropertyTreesFor {
+    ) -> &'a crate::cc::layers::layer_impl::layer_tree_impl::PropertyTreesFor {
         self.CheckTree(c);
         c.tree.property_trees()
     }
     pub fn GetPropertyTreesMutable<'a>(
         &self,
         c: &'a mut LayerImplContext<'_>,
-    ) -> &'a mut crate::adapter::layer_tree_impl::PropertyTreesFor {
+    ) -> &'a mut crate::cc::layers::layer_impl::layer_tree_impl::PropertyTreesFor {
         self.CheckTree(c);
         c.tree.property_trees_mut()
     }
@@ -2108,7 +2114,7 @@ impl LayerImplTileClient<'_> {
     pub fn SetNeedsPushProperties(
         &mut self,
         changed: u8,
-        c: &mut (impl crate::adapter::layer_impl::LayerImplPushContext + ?Sized),
+        c: &mut (impl crate::cc::layers::layer_impl::context::LayerImplPushContext + ?Sized),
     ) {
         debug_assert_eq!(*self.tree, c.id());
         if c.IsActiveTree() && !c.TreesInVizInClientProcess() {
@@ -2130,7 +2136,7 @@ struct LayerImplCurrentReceiver<'a, 'g> {
     base: &'a mut LayerImpl,
     geometry: Option<&'a mut super::scrollbar_layer_impl_base::ScrollbarGeometryFields<'g>>,
 }
-impl crate::adapter::layer_tree_impl::LayerTreeCurrentReceiver
+impl crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeCurrentReceiver
     for LayerImplCurrentReceiver<'_, '_>
 {
     fn id(&self) -> i32 {
@@ -2139,7 +2145,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeCurrentReceiver
     fn WithScrollbarGeometry(
         &mut self,
         callback: &mut dyn FnMut(
-            &mut dyn crate::adapter::layer_tree_impl::LayerTreeScrollbarGeometry,
+            &mut dyn crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeScrollbarGeometry,
         ),
     ) {
         let geometry = self

@@ -1,10 +1,14 @@
 // LayerTreeHostImpl: the InputHandler scrollbar host.
     use super::*;
-    use crate::adapter::{
-        geometry::{PointF, Rect, SizeF, Vector2dF},
-        input_handler::{InputScrollNodeId, InputScrollbarHost},
-        scrollbar::{AutoscrollTask, ScrollbarHost, ScrollbarLayerAccess},
-    };
+    use layerize_commit::geometry::PointF;
+    use layerize_commit::geometry::Rect;
+    use layerize_commit::geometry::SizeF;
+    use layerize_commit::geometry::Vector2dF;
+    use compositor_input::input_types::InputScrollNodeId;
+    use compositor_input::compositor_input_interfaces::InputScrollbarHost;
+    use compositor_input::scrollbar_controller_boundary::AutoscrollTask;
+    use compositor_input::scrollbar_controller_boundary::ScrollbarHost;
+    use compositor_input::scrollbar_controller_boundary::ScrollbarLayerAccess;
     use crate::cc::input::{
         input_handler::{InputHandler, InputHandlerView},
         scroll_state::ScrollState,
@@ -32,7 +36,7 @@
         }
     }
     impl ScrollbarLayerAccess for HostImplInputScrollbarHost<'_, '_> {
-        type Transform = crate::runtime::owner_types::Transform;
+        type Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>;
         fn Scrollbar_orientation(&mut self, layer: &InputLayerId) -> ScrollbarOrientation {
             self.WithLayerClient(|client| {
                 ScrollbarLayerAccess::Scrollbar_orientation(client, layer)
@@ -241,7 +245,7 @@
         fn SnapContainerRect(
             &mut self,
             node: &InputScrollNodeId,
-        ) -> Option<crate::adapter::geometry::RectF> {
+        ) -> Option<layerize_commit::geometry::RectF> {
             self.host.ReadScrollNode(node, |node| {
                 node.snap_container_data.as_ref().map(|data| data.rect())
             })

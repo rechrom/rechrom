@@ -6,9 +6,8 @@
 pub(crate) use compositor_trees::runtime::{
     debug, draw, execution, frame, frame_sink, geometry, host, host_layer, host_metrics,
     host_owners, host_picture, host_resources, host_services, host_types, images, input,
-    input_client, layer, layer_context, layer_list, metadata, owner_types, paint,
-    raster_execution, raster_resources, resources, services, skia, surface, sync,
-    tile_execution, types,
+    input_client, layer, layer_context, layer_list, metadata, paint, raster_execution,
+    raster_resources, resources, services, skia, surface, sync, tile_execution, types,
 };
 
 /// The canvas child raster input (a commit value since S1a-3 B3), at the

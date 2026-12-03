@@ -1,6 +1,6 @@
 //! Compositor and browser render-frame metadata build pipelines.
 
-use super::{CompositorMetadataAdapter, RenderMetadataAdapter};
+use super::{CompositorMetadataWork, RenderMetadataWork};
 use crate::cc::trees::render_frame_metadata::RenderFrameMetadata;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -12,8 +12,8 @@ pub struct CompositorMetadataStats {
 }
 
 pub fn BuildCompositorMetadata(
-    context: &mut CompositorMetadataAdapter<'_, '_>,
-) -> (crate::runtime::owner_types::CompositorFrameMetadata, CompositorMetadataStats) {
+    context: &mut CompositorMetadataWork<'_, '_>,
+) -> (viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>, CompositorMetadataStats) {
     let mut trace = browser_tracing::span(
         "compositor.frame",
         "Compositor.Frame.BuildCompositorMetadata",
@@ -83,8 +83,8 @@ pub struct RenderMetadataStats {
 }
 
 pub fn BuildRenderMetadata(
-    context: &mut RenderMetadataAdapter<'_, '_>,
-) -> (RenderFrameMetadata<crate::CompositorHostTypes>, RenderMetadataStats) {
+    context: &mut RenderMetadataWork<'_, '_>,
+) -> (RenderFrameMetadata, RenderMetadataStats) {
     let mut trace =
         browser_tracing::span("compositor.frame", "Compositor.Frame.BuildRenderMetadata");
     let mut metadata = context.new_metadata();

@@ -1,9 +1,8 @@
 //! Native UI/resource owners for HostImpl. Pixel storage and Skia surface
 //! operations are provided by the external raster backend, never reimplemented
 //! in the compositor. Each wrapper retains exactly the supplied native owner.
-use crate::adapter::layer_tree_host_impl::{
-    HostUIResourceImageInfo, HostUISharedMapping,
-};
+use crate::cc::trees::layer_tree_host_impl::services::HostUIResourceImageInfo;
+use crate::cc::trees::layer_tree_host_impl::services::HostUISharedMapping;
 
 /// A default native WritableSharedMemoryMapping is invalid. The CPU embedding
 /// never maps a UIResourceData's shared memory (UI pixels go through the

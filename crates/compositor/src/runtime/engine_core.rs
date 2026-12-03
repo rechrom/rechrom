@@ -10,19 +10,17 @@ use super::{
     layer_tree_frame_sink_endpoint::FrameSinkEndpoint,
     resources::RasterReturnedResource,
 };
-use crate::{
-    adapter::{
-        begin_frame::BeginFrameArgs, client_layer_tree_host_impl::ClientHostContext,
-        layer_tree_host_impl::HostImplContext,
-    },
-    cc::{
-        scheduler::draw_result::DrawResult,
-        trees::{client_layer_tree_host_impl::ClientLayerTreeHostImpl, frame_data::FrameData},
-    },
-    engine::{CompositorError, CompositorInputEffect},
-    performance::{CompositorPackage, Span},
-    CompositorFrameSubmission,
-};
+use compositor_scheduler::begin_frame::BeginFrameArgs;
+use compositor_trees::cc::trees::client_layer_tree_host_impl::services::ClientHostContext;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplContext;
+use crate::cc::scheduler::draw_result::DrawResult;
+use crate::cc::trees::client_layer_tree_host_impl::ClientLayerTreeHostImpl;
+use crate::cc::trees::frame_data::FrameData;
+use crate::engine::CompositorError;
+use crate::engine::CompositorInputEffect;
+use crate::performance::CompositorPackage;
+use crate::performance::Span;
+use crate::CompositorFrameSubmission;
 use std::sync::{Arc, Mutex};
 
 /// All constructor inputs are actual owners/capabilities, never test stand-ins.
@@ -265,7 +263,7 @@ impl EngineCore {
 // on each call, matching Proxy's synchronous source callbacks without retaining
 // a Host/client pointer in Scheduler or external services.
 impl crate::cc::scheduler::scheduler::SchedulerClient for EngineCore {
-    type Types = crate::adapter::scheduler_host::FacadeSchedulerTypes;
+    type Types = compositor_trees::cc::scheduler::scheduler::FacadeSchedulerTypes;
     fn WillBeginImplFrame(&mut self, args: &BeginFrameArgs, scheduler: &mut Scheduler) -> bool {
         let _query = self.scheduler_queries.Enter(scheduler.IsReadyToActivate());
         let redraw_sequence = self.lifecycle.redraw_sequence();
@@ -425,7 +423,7 @@ impl crate::cc::scheduler::scheduler::SchedulerClient for EngineCore {
     }
     fn DidNotProduceFrame(
         &mut self,
-        ack: crate::adapter::scheduler_host::BeginFrameAck,
+        ack: compositor_scheduler::scheduler_host::BeginFrameAck,
         reason: crate::cc::scheduler::scheduler::FrameSkippedReason,
         _scheduler: &mut Scheduler,
     ) {
@@ -461,7 +459,7 @@ impl crate::cc::scheduler::scheduler::SchedulerClient for EngineCore {
     // Source: cc/trees/proxy_impl.h:219 is an empty inline override.
     fn FrameIntervalUpdated(
         &mut self,
-        _interval: crate::adapter::time::TimeDelta,
+        _interval: compositor_scheduler::TimeDelta,
         _scheduler: &mut Scheduler,
     ) {
     }

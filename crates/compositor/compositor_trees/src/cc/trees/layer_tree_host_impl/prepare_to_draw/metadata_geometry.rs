@@ -5,7 +5,7 @@
 //! order, metadata filtering, occluder accumulation and region capture
 //! collection, attributed to draw rather than frame submission.
 
-use super::{RegionCaptureGeometryAdapter, TrackedElementGeometryAdapter};
+use super::{RegionCaptureGeometryWork, TrackedElementGeometryWork};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TrackedElementGeometryStats {
@@ -17,15 +17,15 @@ pub struct TrackedElementGeometryStats {
 }
 
 pub fn CollectTrackedElementGeometry(
-    context: &mut TrackedElementGeometryAdapter<'_>,
+    context: &mut TrackedElementGeometryWork<'_>,
     is_for_compositor_frame_metadata: bool,
     need_occlusion: bool,
-) -> (crate::runtime::owner_types::TrackedElementRects, TrackedElementGeometryStats) {
+) -> (layerize_commit::viz_metadata::TrackedElementRects, TrackedElementGeometryStats) {
     let mut trace = browser_tracing::span(
         "compositor.draw",
         "Compositor.Draw.CollectTrackedElementGeometry",
     );
-    let mut output = crate::runtime::owner_types::TrackedElementRects::default();
+    let mut output = layerize_commit::viz_metadata::TrackedElementRects::default();
     let mut front_occluders = Vec::new();
     let mut stats = TrackedElementGeometryStats {
         layers: context.layer_count(),
@@ -79,13 +79,13 @@ pub struct RegionCaptureGeometryStats {
 }
 
 pub fn CollectRegionCaptureGeometry(
-    context: &mut RegionCaptureGeometryAdapter<'_>,
-) -> (crate::runtime::owner_types::RegionCaptureBounds, RegionCaptureGeometryStats) {
+    context: &mut RegionCaptureGeometryWork<'_>,
+) -> (layerize_commit::viz_metadata::RegionCaptureBounds, RegionCaptureGeometryStats) {
     let mut trace = browser_tracing::span(
         "compositor.draw",
         "Compositor.Draw.CollectRegionCaptureGeometry",
     );
-    let mut output = crate::runtime::owner_types::RegionCaptureBounds::default();
+    let mut output = layerize_commit::viz_metadata::RegionCaptureBounds::default();
     let mut stats = RegionCaptureGeometryStats {
         layers: context.layer_count(),
         ..Default::default()

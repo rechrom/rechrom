@@ -1,22 +1,22 @@
 //! Actual external metrics owners. The canonical host retains only these native
 //! allocations; all cc management decisions remain in the translated owner.
 //! No implementation or substitute metric state is supplied by this module.
-use crate::adapter::layer_tree_host_impl::*;
+use crate::cc::trees::layer_tree_host_impl::services::*;
 
 pub trait ReportingControllerBackend:
-    crate::adapter::scheduler_host::CompositorFrameReportingController<
-    crate::adapter::scheduler_host::FacadeSchedulerTypes,
+    compositor_scheduler::scheduler_host::CompositorFrameReportingController<
+    crate::cc::scheduler::scheduler::FacadeSchedulerTypes,
 >
 {
     fn ReportingSetScrollJankOsReporter(&self, owner: HostImplWeak);
-    fn ReportingSetFrameSorter(&self, sorter: &mut crate::runtime::owner_types::FrameSorter);
+    fn ReportingSetFrameSorter(&self, sorter: &mut crate::runtime::host_owners::FrameSorter);
     fn ReportingSetFrameSequenceTrackerCollection(
         &self,
         trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
     );
     fn ReportingSetEventLatencyTracker(
         &self,
-        owner: Option<crate::adapter::layer_tree_impl::LayerTreeHostId>,
+        owner: Option<crate::cc::trees::layer_tree_impl::services::LayerTreeHostId>,
     );
     fn ReportingClearFrameSequenceTrackerCollection(&self);
     fn ReportingSetNeedsRasterPropertiesAnimated(&self, animated: bool);
@@ -30,23 +30,23 @@ pub trait FrameSequenceTrackersBackend {
     fn GetScrollingThread(&self) -> super::input::SmoothEffectDrivingThread;
     fn StartMainSequence(
         &self,
-        sequence: crate::adapter::client_layer_tree_host_impl::ClientSequence,
+        sequence: crate::cc::trees::client_layer_tree_host_impl::services::ClientSequence,
     );
     fn StartCustomSequence(&self, id: usize);
     fn StopCustomSequence(&self, id: usize);
 
     fn TrackersUpdateSmoothMainThreadHistory(&self, modifier: i32);
     fn TrackersSetCustomResultsAddedCallback(&self, callback: HostImplWeak);
-    fn FrameSequenceTrackerActiveTypes(&self) -> crate::adapter::commit_types::ActiveFrameSequenceTrackers;
+    fn FrameSequenceTrackerActiveTypes(&self) -> compositor_tree::commit_types::ActiveFrameSequenceTrackers;
     fn TrackersStartPinchZoom(&self);
     fn TrackersStopPinchZoom(&self);
     fn TrackersStartSequence(&self, kind: HostAnimationSequence);
     fn TrackersStopSequence(&self, kind: HostAnimationSequence);
-    fn TrackersNotifyBeginImplFrame(&self, args: &crate::adapter::begin_frame::BeginFrameArgs);
+    fn TrackersNotifyBeginImplFrame(&self, args: &compositor_scheduler::begin_frame::BeginFrameArgs);
     fn TrackersNotifyFrameEnd(
         &self,
-        current: &crate::adapter::begin_frame::BeginFrameArgs,
-        args: &crate::adapter::begin_frame::BeginFrameArgs,
+        current: &compositor_scheduler::begin_frame::BeginFrameArgs,
+        args: &compositor_scheduler::begin_frame::BeginFrameArgs,
     );
     fn FrameTrackersNotifyPauseFrameProduction(&self);
     fn FrameTrackersClearAll(&self);
@@ -126,6 +126,6 @@ pub enum EventInputType {
 }
 pub struct EventLatencyData {
     pub event_type: EventType,
-    pub total_latency: crate::adapter::time::TimeDelta,
+    pub total_latency: compositor_scheduler::TimeDelta,
     pub input_type: EventInputType,
 }

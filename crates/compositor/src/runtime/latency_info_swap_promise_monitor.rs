@@ -9,16 +9,12 @@ use super::{
     host_owners::SwapPromise,
     input::{LatencyInfo, LatencyInfoSwapPromiseMonitor},
 };
-use crate::{
-    adapter::{
-        layer_tree_host_impl::{HostImplLatencyMonitorId, HostImplWeak},
-        time::TimeTicks,
-    },
-    cc::trees::swap_promise::{
-        DidNotSwapAction, DidNotSwapReason, SwapPromise as SwapPromiseContract,
-    },
-    CompositorTypes,
-};
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplLatencyMonitorId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplWeak;
+use compositor_scheduler::TimeTicks;
+use crate::cc::trees::swap_promise::DidNotSwapAction;
+use crate::cc::trees::swap_promise::DidNotSwapReason;
+use crate::cc::trees::swap_promise::SwapPromise as SwapPromiseContract;
 use std::{
     collections::BTreeMap,
     sync::{
@@ -37,7 +33,7 @@ impl LatencyMonitorRegistry {
         latency: Option<&mut LatencyInfo>,
         owner: HostImplWeak,
         commands: EngineTaskQueue,
-    ) -> Box<dyn crate::adapter::layer_tree_host_impl::HostLatencyInfoSwapPromiseMonitor> {
+    ) -> Box<dyn compositor_trees::cc::trees::layer_tree_host_impl::services::HostLatencyInfoSwapPromiseMonitor> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         let raw = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         assert_ne!(raw, 0, "latency monitor identity exhausted");
@@ -91,7 +87,7 @@ struct LatencyMonitor {
     owner: HostImplWeak,
     commands: EngineTaskQueue,
 }
-impl crate::adapter::layer_tree_host_impl::HostLatencyInfoSwapPromiseMonitor for LatencyMonitor {
+impl compositor_trees::cc::trees::layer_tree_host_impl::services::HostLatencyInfoSwapPromiseMonitor for LatencyMonitor {
     fn identity(&self) -> HostImplLatencyMonitorId {
         self.id
     }

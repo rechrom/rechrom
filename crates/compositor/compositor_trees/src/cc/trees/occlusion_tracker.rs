@@ -9,14 +9,13 @@
 // one LayerTreeImpl directly (the `OcclusionContext` borrow split of
 // runtime::draw), as the source reads `LayerImpl*` and `RenderSurfaceImpl*`;
 // iterator positions are the native EffectTreeLayerListIterator::Position.
-use crate::{
-    adapter::{
-        layer_impl::LayerImplOwner as _,
-        occlusion::{SkBlendMode, SkMatrix},
-    },
-    cc::layers::effect_tree_layer_list_iterator::{Position, State},
-    runtime::{draw::OcclusionContext, owner_types::Transform},
-};
+use compositor_layers::cc::layers::layer_impl::context::LayerImplOwner as _;
+use compositor_tree::property_types::BlendMode as SkBlendMode;
+use compositor_tile::occlusion::SkMatrix;
+use crate::cc::layers::effect_tree_layer_list_iterator::Position;
+use crate::cc::layers::effect_tree_layer_list_iterator::State;
+use crate::runtime::draw::OcclusionContext;
+type Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>;
 use compositor_tile::{occlusion::Occlusion, simple_enclosed_region::SimpleEnclosedRegion};
 use compositor_tree::{
     geometry::{Rect, Size, Transform as _},

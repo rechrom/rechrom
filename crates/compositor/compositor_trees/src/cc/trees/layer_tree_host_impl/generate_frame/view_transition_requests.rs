@@ -1,6 +1,6 @@
 //! View-transition request handling while compositor-frame metadata is built.
 
-use super::FrameViewTransitionRequestAdapter;
+use super::FrameViewTransitionRequestWork;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ViewTransitionRequestResult {
@@ -13,7 +13,7 @@ pub struct ViewTransitionRequestResult {
 }
 
 pub fn ProcessViewTransitionRequests(
-    context: &mut FrameViewTransitionRequestAdapter<'_, '_>,
+    context: &mut FrameViewTransitionRequestWork<'_, '_>,
 ) -> ViewTransitionRequestResult {
     let mut trace = browser_tracing::span(
         "compositor.frame",

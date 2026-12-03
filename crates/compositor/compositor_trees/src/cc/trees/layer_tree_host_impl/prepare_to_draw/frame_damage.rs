@@ -1,7 +1,7 @@
 //! Frame-level damage decision over the active draw tree
 //! (LayerTreeHostImpl::HasDamage, cc/trees/layer_tree_host_impl.cc:1054-1122).
 
-use super::FrameDamageAdapter;
+use super::FrameDamageWork;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
@@ -28,7 +28,7 @@ pub struct FrameDamageDecision {
     pub surfaces_checked: usize,
 }
 
-pub fn HasFrameDamage(context: &mut FrameDamageAdapter<'_, '_>) -> FrameDamageDecision {
+pub fn HasFrameDamage(context: &mut FrameDamageWork<'_, '_>) -> FrameDamageDecision {
     let mut trace = browser_tracing::span("compositor.draw", "Compositor.Draw.HasFrameDamage");
     let mut decision = FrameDamageDecision::default();
     macro_rules! damaged {

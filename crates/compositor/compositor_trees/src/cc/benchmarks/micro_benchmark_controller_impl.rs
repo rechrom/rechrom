@@ -4,7 +4,7 @@
 // found in the LICENSE file.
 // Source: cc/benchmarks/micro_benchmark_controller_impl.h:1-40;
 //         cc/benchmarks/micro_benchmark_controller_impl.cc:1-15.
-use crate::adapter::micro_benchmark::HostHandle;
+use compositor_scheduler::micro_benchmark::HostHandle;
 use compositor_values::micro_benchmark_impl::{MicroBenchmarkHost, MicroBenchmarkImpl};
 // Source: cc/benchmarks/micro_benchmark_controller_impl.h:18-35.
 // Option<Box<M>> preserves the unique_ptr's moved-from/null representation.

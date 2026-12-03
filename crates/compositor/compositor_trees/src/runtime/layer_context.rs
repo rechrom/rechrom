@@ -1,25 +1,19 @@
 //! Scoped borrows of the canonical selected tree. Views own references to the
 //! original fields only; they contain no copied layer/tree state or backpointer.
 use layerize_commit::push_properties::MainLayerImplTree;
-use crate::runtime::owner_types as cc_types;
+
 #[allow(unused_imports)]
-use crate::runtime::owner_types::traits::*;
-use crate::{
-    adapter::{
-        geometry::{Rect, Vector2dF},
-        input_types::ElementId,
-        layer_impl::*,
-        layer_tree_impl::*,
-        picture_layer_impl::*,
-    },
-    cc::{
-        layers::layer_collections::LayerTracking,
-        trees::{
-            layer_tree_impl::LayerTreeLayerFields, layer_tree_settings::LayerTreeSettings,
-            transform_node::TransformNode,
-        },
-    },
-};
+use crate::traits::*;
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::Vector2dF;
+use compositor_input::input_types::ElementId;
+use compositor_layers::cc::layers::layer_impl::context::*;
+use crate::cc::trees::layer_tree_impl::services::*;
+use compositor_layers::cc::layers::picture_layer_impl::context::*;
+use crate::cc::layers::layer_collections::LayerTracking;
+use crate::cc::trees::layer_tree_impl::LayerTreeLayerFields;
+use crate::cc::trees::layer_tree_settings::LayerTreeSettings;
+use crate::cc::trees::transform_node::TransformNode;
 
 pub struct LayerContextTree<'a, Extra> {
     pub fields: LayerTreeLayerFields<'a>,
@@ -80,7 +74,7 @@ impl<E> LayerImplTree for LayerContextTree<'_, E> {
     fn ResourceIdForUIResource(&self, id: UIResourceId) -> ResourceId {
         self.read_host.ResourceIdForUIResource(id)
     }
-    fn GetUIResourceSize(&self, id: UIResourceId) -> crate::adapter::geometry::Size {
+    fn GetUIResourceSize(&self, id: UIResourceId) -> layerize_commit::geometry::Size {
         self.read_host.GetUIResourceSize(id)
     }
     fn property_trees_mut(&mut self) -> &mut PropertyTreesFor {
@@ -99,7 +93,7 @@ impl<E> PictureLayerImplReadTree for LayerContextTree<'_, E> {
     }
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&<cc_types::RasterSource as PictureRasterSource>::DisplayItemList,
+        list:&<crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as PictureRasterSource>::DisplayItemList,
     ) -> i32 {
         self.read_host.GetMSAASampleCountForRaster(
             list,
@@ -109,8 +103,8 @@ impl<E> PictureLayerImplReadTree for LayerContextTree<'_, E> {
     }
     fn GetTargetColorParams(
         &self,
-        usage: crate::adapter::layer_tree_host_impl::ContentColorUsage,
-    ) -> cc_types::PictureTargetColorParams {
+        usage: crate::cc::trees::layer_tree_host_impl::services::ContentColorUsage,
+    ) -> crate::runtime::paint::TargetColorParams {
         self.read_host
             .GetTargetColorParams(usage, self.fields.id, self.fields.display_color_spaces)
     }
@@ -138,7 +132,7 @@ impl<E> PictureLayerImplReadTree for LayerContextTree<'_, E> {
     fn SmoothnessTakesPriority(&self) -> bool {
         self.read_host.SmoothnessTakesPriority()
     }
-    fn CurrentBeginFrameArgs(&self) -> &crate::adapter::begin_frame::BeginFrameArgs {
+    fn CurrentBeginFrameArgs(&self) -> &compositor_scheduler::begin_frame::BeginFrameArgs {
         self.read_host.CurrentBeginFrameArgs()
     }
     fn UseGpuRasterization(&self) -> bool {
@@ -170,7 +164,7 @@ impl<E> PictureLayerImplReadTree for LayerContextTree<'_, E> {
             self.read_host.external_viewport(),
         )
     }
-    fn PageScaleTransformNode(&self) -> Option<&TransformNode<cc_types::Transform>> {
+    fn PageScaleTransformNode(&self) -> Option<&TransformNode<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>> {
         let id = self.fields.viewport_property_ids.page_scale_transform;
         (id != crate::cc::trees::property_ids::kInvalidPropertyNodeId)
             .then(|| self.fields.property_trees.transform_tree().Node(id))
@@ -330,7 +324,7 @@ impl PictureLayerImplReadTree for SourceContext<'_> {
     }
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&<cc_types::RasterSource as PictureRasterSource>::DisplayItemList,
+        list:&<crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as PictureRasterSource>::DisplayItemList,
     ) -> i32 {
         self.read_host.GetMSAASampleCountForRaster(
             list,
@@ -340,8 +334,8 @@ impl PictureLayerImplReadTree for SourceContext<'_> {
     }
     fn GetTargetColorParams(
         &self,
-        usage: crate::adapter::layer_tree_host_impl::ContentColorUsage,
-    ) -> cc_types::PictureTargetColorParams {
+        usage: crate::cc::trees::layer_tree_host_impl::services::ContentColorUsage,
+    ) -> crate::runtime::paint::TargetColorParams {
         self.read_host
             .GetTargetColorParams(usage, self.fields.id, self.fields.display_color_spaces)
     }
@@ -369,7 +363,7 @@ impl PictureLayerImplReadTree for SourceContext<'_> {
     fn SmoothnessTakesPriority(&self) -> bool {
         self.read_host.SmoothnessTakesPriority()
     }
-    fn CurrentBeginFrameArgs(&self) -> &crate::adapter::begin_frame::BeginFrameArgs {
+    fn CurrentBeginFrameArgs(&self) -> &compositor_scheduler::begin_frame::BeginFrameArgs {
         self.read_host.CurrentBeginFrameArgs()
     }
     fn UseGpuRasterization(&self) -> bool {
@@ -401,7 +395,7 @@ impl PictureLayerImplReadTree for SourceContext<'_> {
             self.read_host.external_viewport(),
         )
     }
-    fn PageScaleTransformNode(&self) -> Option<&TransformNode<cc_types::Transform>> {
+    fn PageScaleTransformNode(&self) -> Option<&TransformNode<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>> {
         let id = self.fields.viewport_property_ids.page_scale_transform;
         (id != crate::cc::trees::property_ids::kInvalidPropertyNodeId)
             .then(|| self.fields.property_trees.transform_tree().Node(id))
@@ -431,7 +425,7 @@ impl LayerTreeSourceContext for SourceContext<'_> {
 pub fn WithPictureLayersContext<Output>(
     tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
     host: &mut dyn PictureLayerContextHost,
-    callback: impl FnOnce(&mut cc_types::LayerStorage<'_>, &mut cc_types::PictureLayerContext<'_>) -> Output,
+    callback: impl FnOnce(&mut crate::cc::layers::layer_collections::LayerStorage<'_, crate::runtime::layer::CompositorLayer>, &mut crate::runtime::layer_context::PictureContext<'_>) -> Output,
 ) -> Output {
     let (layers, mut fields) = tree.SplitLayerTreeFields();
     let selected = fields.id;
@@ -463,17 +457,19 @@ pub fn WithPictureLayersContext<Output>(
     result.expect("source field factory must invoke its current synchronous callback")
 }
 
-use crate::adapter::scrollbar_layer_impl_base::{
-    ScrollbarGeometryContext, ScrollbarGeometryStyle, ScrollbarLayerImplContext,
-    ScrollbarLayerImplTree, ScrollbarOpacityContext, ScrollbarRegistrationContext,
-};
+use compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryContext;
+use compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryStyle;
+use compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarLayerImplContext;
+use compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarLayerImplTree;
+use compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarOpacityContext;
+use compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarRegistrationContext;
 use crate::cc::input::scrollbar::ScrollbarOrientation;
 use crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase;
 use crate::cc::trees::layer_tree_impl::{CurrentScrollbarInitializationClient, ScrollbarLayerIds};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct RegistrationParts<'a> {
-    pub remaining: cc_types::LayerRemaining<'a>,
+    pub remaining: crate::cc::layers::layer_collections::LayerStorageRemaining<'a, crate::runtime::layer::CompositorLayer>,
     pub host: &'a mut dyn LayerTreeScrollbarRegistrationHost,
     pub current_identity: usize,
 }
@@ -653,10 +649,10 @@ impl LayerTreePictureContext for FullLayerContext<'_> {
 impl
     LayerTreeLayerContext for FullLayerContext<'_>
 {
-    fn RegisterScrollbar(&mut self, layer: &mut cc_types::ScrollbarLayer) {
+    fn RegisterScrollbar(&mut self, layer: &mut crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase) {
         self.tree.RegisterScrollbar(layer)
     }
-    fn UnregisterScrollbar(&mut self, layer: &mut cc_types::ScrollbarLayer) {
+    fn UnregisterScrollbar(&mut self, layer: &mut crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase) {
         self.tree.UnregisterScrollbar(layer)
     }
     fn WithScrollbarOpacity<Output>(
@@ -694,7 +690,7 @@ pub fn WithLayerContext<Output>(
     tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
     tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
     id: i32,
-    callback: impl FnOnce(&mut cc_types::Layer, &mut cc_types::LayerContext<'_>) -> Output,
+    callback: impl FnOnce(&mut crate::runtime::layer::CompositorLayer, &mut crate::runtime::layer_context::FullLayerContext<'_>) -> Output,
 ) -> Output {
     let (layers, mut fields) = tree.SplitLayerTreeFields();
     let selected = fields.id;
@@ -738,8 +734,8 @@ pub fn WithLayerContext<Output>(
 pub fn WithDetachedLayerContext<Output>(
     tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
     tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
-    layer: &mut cc_types::Layer,
-    callback: impl FnOnce(&mut cc_types::Layer, &mut cc_types::LayerContext<'_>) -> Output,
+    layer: &mut crate::runtime::layer::CompositorLayer,
+    callback: impl FnOnce(&mut crate::runtime::layer::CompositorLayer, &mut crate::runtime::layer_context::FullLayerContext<'_>) -> Output,
 ) -> Output {
     let (layers, mut fields) = tree.SplitLayerTreeFields();
     let selected = fields.id;
@@ -787,10 +783,10 @@ pub fn WithLayerSyncContext<Output>(
     tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
     id: i32,
     callback: impl FnOnce(
-        &mut cc_types::Layer,
-        &cc_types::LayerSourceContext<'_>,
-        &mut cc_types::Layer,
-        &mut cc_types::LayerContext<'_>,
+        &mut crate::runtime::layer::CompositorLayer,
+        &crate::runtime::layer_context::SourceContext<'_>,
+        &mut crate::runtime::layer::CompositorLayer,
+        &mut crate::runtime::layer_context::FullLayerContext<'_>,
     ) -> Output,
 ) -> Output {
     let (source_layers, mut source_fields) = source.SplitLayerTreeFields();
@@ -905,7 +901,7 @@ impl LayerTreeScrollStore for CurrentScrollStore<'_> {
 pub struct ScrollContextTree<'a> {
     fields: LayerTreeLayerFields<'a>,
     tracking: LayerTracking<'a>,
-    remaining: cc_types::LayerRemaining<'a>,
+    remaining: crate::cc::layers::layer_collections::LayerStorageRemaining<'a, crate::runtime::layer::CompositorLayer>,
     host: &'a mut dyn mutation::LayerTreeScrollHost,
     debug: &'a crate::cc::debug::layer_tree_debug_state::LayerTreeDebugState,
     caps: &'a crate::cc::trees::raster_capabilities::RasterCapabilities,
@@ -1009,7 +1005,7 @@ pub fn WithLayerScrollContext<Output>(
     debug: &crate::cc::debug::layer_tree_debug_state::LayerTreeDebugState,
     caps: &crate::cc::trees::raster_capabilities::RasterCapabilities,
     id: i32,
-    callback: impl FnOnce(&mut cc_types::Layer, &mut LayerImplScrollContext<'_>) -> Output,
+    callback: impl FnOnce(&mut crate::runtime::layer::CompositorLayer, &mut LayerImplScrollContext<'_>) -> Output,
 ) -> Output {
     let (layers, fields) = tree.SplitLayerTreeFields();
     layers.WithStorageAndTracking(|storage, tracking| {

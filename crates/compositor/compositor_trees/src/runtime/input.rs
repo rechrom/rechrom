@@ -1,10 +1,9 @@
 //! The cc/metrics values InputHandler names live with it in
 //! `compositor_input::metrics`; this path keeps LayerTreeHostImpl's facets
 //! over them.
-use crate::adapter::{
-    layer_tree_host_impl::{HostScrollLatency, HostScrollLatencyComponent},
-    time::TimeTicks,
-};
+use crate::cc::trees::layer_tree_host_impl::services::HostScrollLatency;
+use crate::cc::trees::layer_tree_host_impl::services::HostScrollLatencyComponent;
+use compositor_scheduler::TimeTicks;
 
 pub use compositor_input::metrics::*;
 

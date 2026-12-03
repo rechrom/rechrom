@@ -161,6 +161,7 @@ pub mod trees {
     pub mod debug_rect_history;
     pub mod layer_tree_settings;
     pub use compositor_layers::cc::trees::image_animation_controller;
+    pub mod layer_tree_frame_sink;
     pub mod layer_tree_impl;
     pub mod client_layer_tree_host_impl;
     pub mod layer_tree_host_impl;

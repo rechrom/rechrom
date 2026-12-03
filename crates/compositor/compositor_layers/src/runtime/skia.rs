@@ -4,7 +4,8 @@
 //! FilterOperations type with an SkMatrix stay here.
 pub use layerize_commit::skia_region::*;
 
-use crate::adapter::{geometry::Rect, occlusion::SkMatrix};
+use layerize_commit::geometry::Rect;
+use compositor_tile::occlusion::SkMatrix;
 
 // DrawFilters and the FilterOperation matrix binding moved to
 // layerize_commit::skia_filters (coherence with the DrawFilters trait).

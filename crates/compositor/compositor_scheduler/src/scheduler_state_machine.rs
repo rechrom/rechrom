@@ -666,116 +666,116 @@ impl SchedulerStateMachine {
         );
         state.minor_state.insert(
             "commit_count",
-            crate::adapter::TraceValue::Integer(i64::from(self.commit_count_)),
+            crate::TraceValue::Integer(i64::from(self.commit_count_)),
         );
         state.minor_state.insert(
             "current_frame_number",
-            crate::adapter::TraceValue::Integer(i64::from(self.current_frame_number_)),
+            crate::TraceValue::Integer(i64::from(self.current_frame_number_)),
         );
         state.minor_state.insert(
             "last_frame_number_submit_performed",
-            crate::adapter::TraceValue::Integer(i64::from(
+            crate::TraceValue::Integer(i64::from(
                 self.last_frame_number_submit_performed_,
             )),
         );
         state.minor_state.insert(
             "last_frame_number_draw_performed",
-            crate::adapter::TraceValue::Integer(i64::from(self.last_frame_number_draw_performed_)),
+            crate::TraceValue::Integer(i64::from(self.last_frame_number_draw_performed_)),
         );
         state.minor_state.insert(
             "last_frame_number_begin_main_frame_sent",
-            crate::adapter::TraceValue::Integer(i64::from(
+            crate::TraceValue::Integer(i64::from(
                 self.last_frame_number_begin_main_frame_sent_,
             )),
         );
         state
             .minor_state
-            .insert("did_draw", crate::adapter::TraceValue::Bool(self.did_draw_));
+            .insert("did_draw", crate::TraceValue::Bool(self.did_draw_));
         state.minor_state.insert(
             "did_send_begin_main_frame_for_current_frame",
-            crate::adapter::TraceValue::Bool(self.did_send_begin_main_frame_for_current_frame_),
+            crate::TraceValue::Bool(self.did_send_begin_main_frame_for_current_frame_),
         );
         state.minor_state.insert(
             "did_commit_during_frame",
-            crate::adapter::TraceValue::Bool(self.did_commit_during_frame_),
+            crate::TraceValue::Bool(self.did_commit_during_frame_),
         );
         state.minor_state.insert(
             "did_invalidate_layer_tree_frame_sink",
-            crate::adapter::TraceValue::Bool(self.did_invalidate_layer_tree_frame_sink_),
+            crate::TraceValue::Bool(self.did_invalidate_layer_tree_frame_sink_),
         );
         state.minor_state.insert(
             "did_perform_impl_side_invalidaion",
-            crate::adapter::TraceValue::Bool(self.did_perform_impl_side_invalidation_),
+            crate::TraceValue::Bool(self.did_perform_impl_side_invalidation_),
         );
         state.minor_state.insert(
             "did_prepare_tiles",
-            crate::adapter::TraceValue::Bool(self.did_prepare_tiles_),
+            crate::TraceValue::Bool(self.did_prepare_tiles_),
         );
         state.minor_state.insert(
             "consecutive_checkerboard_animations",
-            crate::adapter::TraceValue::Integer(i64::from(
+            crate::TraceValue::Integer(i64::from(
                 self.consecutive_checkerboard_animations_,
             )),
         );
         state.minor_state.insert(
             "pending_submit_frames",
-            crate::adapter::TraceValue::Integer(i64::from(self.pending_submit_frames_)),
+            crate::TraceValue::Integer(i64::from(self.pending_submit_frames_)),
         );
         state.minor_state.insert(
             "submit_frames_with_current_layer_tree_frame_sink",
-            crate::adapter::TraceValue::Integer(i64::from(
+            crate::TraceValue::Integer(i64::from(
                 self.submit_frames_with_current_layer_tree_frame_sink_,
             )),
         );
         state.minor_state.insert(
             "needs_redraw",
-            crate::adapter::TraceValue::Bool(self.needs_redraw_),
+            crate::TraceValue::Bool(self.needs_redraw_),
         );
         state.minor_state.insert(
             "needs_prepare_tiles",
-            crate::adapter::TraceValue::Bool(self.needs_prepare_tiles_),
+            crate::TraceValue::Bool(self.needs_prepare_tiles_),
         );
         state.minor_state.insert(
             "needs_begin_main_frame",
-            crate::adapter::TraceValue::Bool(self.needs_begin_main_frame_),
+            crate::TraceValue::Bool(self.needs_begin_main_frame_),
         );
         state.minor_state.insert(
             "needs_one_begin_impl_frame",
-            crate::adapter::TraceValue::Bool(self.needs_one_begin_impl_frame_),
+            crate::TraceValue::Bool(self.needs_one_begin_impl_frame_),
         );
         state
             .minor_state
-            .insert("visible", crate::adapter::TraceValue::Bool(self.visible_));
+            .insert("visible", crate::TraceValue::Bool(self.visible_));
         state.minor_state.insert(
             "begin_frame_source_paused",
-            crate::adapter::TraceValue::Bool(self.begin_frame_source_paused_),
+            crate::TraceValue::Bool(self.begin_frame_source_paused_),
         );
         state
             .minor_state
-            .insert("can_draw", crate::adapter::TraceValue::Bool(self.can_draw_));
+            .insert("can_draw", crate::TraceValue::Bool(self.can_draw_));
         state.minor_state.insert(
             "resourceless_draw",
-            crate::adapter::TraceValue::Bool(self.resourceless_draw_),
+            crate::TraceValue::Bool(self.resourceless_draw_),
         );
         state.minor_state.insert(
             "has_pending_tree",
-            crate::adapter::TraceValue::Bool(self.has_pending_tree_),
+            crate::TraceValue::Bool(self.has_pending_tree_),
         );
         state.minor_state.insert(
             "pending_tree_is_ready_for_activation",
-            crate::adapter::TraceValue::Bool(self.pending_tree_is_ready_for_activation_),
+            crate::TraceValue::Bool(self.pending_tree_is_ready_for_activation_),
         );
         state.minor_state.insert(
             "active_tree_needs_first_draw",
-            crate::adapter::TraceValue::Bool(self.active_tree_needs_first_draw_),
+            crate::TraceValue::Bool(self.active_tree_needs_first_draw_),
         );
         state.minor_state.insert(
             "active_tree_is_ready_to_draw",
-            crate::adapter::TraceValue::Bool(self.active_tree_is_ready_to_draw_),
+            crate::TraceValue::Bool(self.active_tree_is_ready_to_draw_),
         );
         state.minor_state.insert(
             "did_create_and_initialize_first_layer_tree_frame_sink",
-            crate::adapter::TraceValue::Bool(
+            crate::TraceValue::Bool(
                 self.did_create_and_initialize_first_layer_tree_frame_sink_,
             ),
         );
@@ -792,61 +792,61 @@ impl SchedulerStateMachine {
         });
         state.minor_state.insert(
             "critical_begin_main_frame_to_activate_is_fast",
-            crate::adapter::TraceValue::Bool(self.critical_begin_main_frame_to_activate_is_fast_),
+            crate::TraceValue::Bool(self.critical_begin_main_frame_to_activate_is_fast_),
         );
         state.minor_state.insert(
             "main_thread_missed_last_deadline",
-            crate::adapter::TraceValue::Bool(self.main_thread_missed_last_deadline_),
+            crate::TraceValue::Bool(self.main_thread_missed_last_deadline_),
         );
         state.minor_state.insert(
             "video_needs_begin_frames",
-            crate::adapter::TraceValue::Bool(self.video_needs_begin_frames_),
+            crate::TraceValue::Bool(self.video_needs_begin_frames_),
         );
         state.minor_state.insert(
             "defer_begin_main_frame",
-            crate::adapter::TraceValue::Bool(self.defer_begin_main_frame_),
+            crate::TraceValue::Bool(self.defer_begin_main_frame_),
         );
         state.minor_state.insert(
             "last_commit_had_no_updates",
-            crate::adapter::TraceValue::Bool(self.last_commit_had_no_updates_),
+            crate::TraceValue::Bool(self.last_commit_had_no_updates_),
         );
         state.minor_state.insert(
             "did_draw_in_last_frame",
-            crate::adapter::TraceValue::Bool(self.did_attempt_draw_in_last_frame_),
+            crate::TraceValue::Bool(self.did_attempt_draw_in_last_frame_),
         );
         state.minor_state.insert(
             "did_submit_in_last_frame",
-            crate::adapter::TraceValue::Bool(self.did_submit_in_last_frame_),
+            crate::TraceValue::Bool(self.did_submit_in_last_frame_),
         );
         state.minor_state.insert(
             "needs_impl_side_invalidation",
-            crate::adapter::TraceValue::Bool(self.needs_impl_side_invalidation_),
+            crate::TraceValue::Bool(self.needs_impl_side_invalidation_),
         );
         state.minor_state.insert(
             "current_pending_tree_is_impl_side",
-            crate::adapter::TraceValue::Bool(self.current_pending_tree_is_impl_side_),
+            crate::TraceValue::Bool(self.current_pending_tree_is_impl_side_),
         );
         state.minor_state.insert(
             "previous_pending_tree_was_impl_side",
-            crate::adapter::TraceValue::Bool(self.previous_pending_tree_was_impl_side_),
+            crate::TraceValue::Bool(self.previous_pending_tree_was_impl_side_),
         );
         state.minor_state.insert(
             "processing_animation_worklets_for_active_tree",
-            crate::adapter::TraceValue::Integer(i64::from(
+            crate::TraceValue::Integer(i64::from(
                 self.processing_animation_worklets_for_active_tree_,
             )),
         );
         state.minor_state.insert(
             "processing_animation_worklets_for_pending_tree",
-            crate::adapter::TraceValue::Bool(self.processing_animation_worklets_for_pending_tree_),
+            crate::TraceValue::Bool(self.processing_animation_worklets_for_pending_tree_),
         );
         state.minor_state.insert(
             "processing_paint_worklets_for_pending_tree",
-            crate::adapter::TraceValue::Bool(self.processing_paint_worklets_for_pending_tree_),
+            crate::TraceValue::Bool(self.processing_paint_worklets_for_pending_tree_),
         );
         state.minor_state.insert(
             "should_warm_up",
-            crate::adapter::TraceValue::Bool(self.should_warm_up_),
+            crate::TraceValue::Bool(self.should_warm_up_),
         );
     }
 
@@ -1209,7 +1209,7 @@ impl SchedulerStateMachine {
             SchedulerTraceKind::Instant,
             "cc",
             "SchedulerStateMachine::ShouldThrottleSendBeginMainFrame",
-            || vec![("result", crate::adapter::TraceValue::Bool(result))],
+            || vec![("result", crate::TraceValue::Bool(result))],
         );
         return result;
     }
@@ -2243,7 +2243,7 @@ impl SchedulerStateMachine {
                 || {
                     vec![(
                         "pending_frames",
-                        crate::adapter::TraceValue::Integer(i64::from(self.pending_submit_frames_)),
+                        crate::TraceValue::Integer(i64::from(self.pending_submit_frames_)),
                     )]
                 },
             );
@@ -2282,7 +2282,7 @@ impl SchedulerStateMachine {
                 || {
                     vec![(
                         "pending_frames",
-                        crate::adapter::TraceValue::Integer(i64::from(self.pending_submit_frames_)),
+                        crate::TraceValue::Integer(i64::from(self.pending_submit_frames_)),
                     )]
                 },
             );
@@ -2326,8 +2326,8 @@ impl SchedulerStateMachine {
             "SchedulerStateMachine::SetNeedsBeginMainFrame",
             || {
                 vec![
-                    ("now", crate::adapter::TraceValue::Bool(now)),
-                    ("unthrottled", crate::adapter::TraceValue::Bool(unthrottled)),
+                    ("now", crate::TraceValue::Bool(now)),
+                    ("unthrottled", crate::TraceValue::Bool(unthrottled)),
                 ]
             },
         );
@@ -2576,7 +2576,7 @@ impl SchedulerStateMachine {
         &self,
         category: &'static str,
         name: &'static str,
-        arguments: impl FnOnce() -> Vec<(&'static str, crate::adapter::TraceValue)>,
+        arguments: impl FnOnce() -> Vec<(&'static str, crate::TraceValue)>,
     ) -> SchedulerTraceScope {
         SchedulerTraceScope::new(self.services_.clone(), category, name, arguments)
     }
@@ -2587,7 +2587,7 @@ impl SchedulerStateMachine {
         kind: SchedulerTraceKind,
         category: &'static str,
         name: &'static str,
-        arguments: impl FnOnce() -> Vec<(&'static str, crate::adapter::TraceValue)>,
+        arguments: impl FnOnce() -> Vec<(&'static str, crate::TraceValue)>,
     ) {
         if self.services_.tracing_enabled(category) {
             self.services_.Trace(SchedulerTraceEvent {

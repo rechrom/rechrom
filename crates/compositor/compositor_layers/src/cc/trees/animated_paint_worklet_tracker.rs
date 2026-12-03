@@ -4,7 +4,8 @@
 // found in the LICENSE file.
 // Source: cc/trees/animated_paint_worklet_tracker.h:1-110;
 //         cc/trees/animated_paint_worklet_tracker.cc:1-14.
-use crate::adapter::paint_worklet::{PaintWorkletInput, PaintWorkletTypes, PropertyValue};
+use compositor_animation::paint_worklet::PaintWorkletInput;
+use compositor_animation::paint_worklet::PropertyValue;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -76,7 +77,7 @@ impl AnimatedPaintWorkletTracker {
     // Source: cc/trees/animated_paint_worklet_tracker.cc:76-84.
     pub fn UpdatePaintWorkletInputProperties(
         &mut self,
-        inputs: &[(Arc<layerize_commit::paint::CpuWorkletInput>, crate::adapter::image_animation::PaintImageId)],
+        inputs: &[(Arc<layerize_commit::paint::CpuWorkletInput>, crate::cc::trees::image_animation_controller::image_animation::PaintImageId)],
     ) {
         for (input, _) in inputs {
             for key in input.GetPropertyKeys() {

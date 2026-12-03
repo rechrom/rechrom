@@ -9,19 +9,19 @@ use super::{
     resources::RasterReturnedResource,
     scheduler_services::{EngineSchedulerHost, SchedulerEffect, SchedulerEffects, TimingHistory},
 };
-use crate::{
-    adapter::{begin_frame::BeginFrameArgs, layer_tree_host_impl::HostImplContext},
-    cc::{
-        scheduler::{scheduler::Scheduler, scheduler_settings::SchedulerSettings},
-        trees::layer_tree_host_impl::WithCpuTileManagerContext,
-    },
-    engine::{
-        CompositorEmbedderNotification, CompositorError, CompositorInput, CompositorInputEffect,
-        CompositorOutput,
-        CompositorViewportState,
-    },
-    performance::{CompositorPackage, Span},
-};
+use compositor_scheduler::begin_frame::BeginFrameArgs;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplContext;
+use crate::cc::scheduler::scheduler::Scheduler;
+use crate::cc::scheduler::scheduler_settings::SchedulerSettings;
+use crate::cc::trees::layer_tree_host_impl::WithCpuTileManagerContext;
+use crate::engine::CompositorEmbedderNotification;
+use crate::engine::CompositorError;
+use crate::engine::CompositorInput;
+use crate::engine::CompositorInputEffect;
+use crate::engine::CompositorOutput;
+use crate::engine::CompositorViewportState;
+use crate::performance::CompositorPackage;
+use crate::performance::Span;
 use layerize_commit::proxy::ImplToMain;
 use std::sync::Arc;
 
@@ -33,7 +33,7 @@ struct PendingWheelInput {
 }
 enum PendingWheelStage {
     DOMAcknowledgement,
-    MainThreadHitTest(crate::adapter::input_types::MainThreadHitTestReasons),
+    MainThreadHitTest(compositor_input::input_types::MainThreadHitTestReasons),
 }
 pub(crate) struct EngineAssembly {
     core: EngineCore,
@@ -42,7 +42,7 @@ pub(crate) struct EngineAssembly {
     waiting_wheel_hit_test: Option<u64>,
     deferred_wheel_inputs: std::collections::VecDeque<(CompositorInput, bool)>,
     wheel_gesture_in_progress: bool,
-    active_scroll_gesture: Option<crate::adapter::input_handler::ScrollInputType>,
+    active_scroll_gesture: Option<compositor_input::input_handler_types::ScrollInputType>,
     gesture_pinch_in_progress: bool,
     scrollbar_gesture_active: bool,
     // MouseWheelEventQueue::send_wheel_events_async_, source cc:246-247.
@@ -104,7 +104,7 @@ impl EngineAssembly {
                 services: &mut core.services,
             });
         let task_runner =
-            crate::adapter::layer_tree_host_impl::HostImplServices::ResolveSequencedTaskRunner(
+            compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplServices::ResolveSequencedTaskRunner(
                 &core.services,
                 runner,
             );
@@ -113,7 +113,7 @@ impl EngineAssembly {
             crate::cc::base::delayed_unique_notifier::DelayedUniqueNotifier::new(
                 task_runner,
                 Arc::new(move || delivery.Push(EngineTask::RenewTreePriority)),
-                crate::adapter::time::TimeDelta::Milliseconds(250),
+                compositor_scheduler::TimeDelta::Milliseconds(250),
             );
         Ok(Self {
             pending_wheel_inputs: Default::default(),
@@ -306,15 +306,14 @@ impl EngineAssembly {
                 }
             },
         );
-        use crate::{
-            adapter::{geometry::Point, input_handler::ScrollInputType, time::TimeDelta},
-            cc::input::{
-                input_handler::ScrollThread, scroll_state::ScrollState,
-                scroll_state_data::ScrollStateData,
-            },
-            engine::ScrollPhase,
-        };
-        let point = |p: crate::adapter::geometry::PointF| -> Result<Point, CompositorError> {
+        use layerize_commit::geometry::Point;
+        use compositor_input::input_handler_types::ScrollInputType;
+        use compositor_scheduler::TimeDelta;
+        use crate::cc::input::input_handler::ScrollThread;
+        use crate::cc::input::scroll_state::ScrollState;
+        use crate::cc::input::scroll_state_data::ScrollStateData;
+        use crate::engine::ScrollPhase;
+        let point = |p: layerize_commit::geometry::PointF| -> Result<Point, CompositorError> {
             if !p.x().is_finite() || !p.y().is_finite() {
                 return Err(CompositorError::Backend(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
@@ -662,7 +661,7 @@ impl EngineAssembly {
                         data.delta_y_hint = -f64::from(delta.y());
                         data.delta_granularity = granularity;
                         data.set_current_native_scrolling_element(scroll_element_id);
-                        data.main_thread_hit_tested_reasons.Put(crate::adapter::input_types::MainThreadHitTestReason::kScrollbarScrolling);
+                        data.main_thread_hit_tested_reasons.Put(compositor_input::input_types::MainThreadHitTestReason::kScrollbarScrolling);
                         let status = input.ScrollBeginWithElasticOverscroll(runtime, &mut ScrollState::new(data), ScrollInputType::kScrollbar, false);
                         assert!(status.main_thread_hit_test_reasons.empty(), "injected scrollbar has its source hit identity");
                         // Proxy.cc:1042-1082. kScrollbarScrolling means this
@@ -885,13 +884,13 @@ impl EngineAssembly {
             } => {
                 assert_eq!(delegate, host.delegate_for_testing());
                 let state = if state
-                    == crate::adapter::layer_tree_host_impl::AnimationWorkletMutationState::STARTED
+                    == compositor_trees::cc::trees::layer_tree_host_impl::services::AnimationWorkletMutationState::STARTED
                 {
                     crate::cc::scheduler::scheduler_state_machine::AnimationWorkletState::PROCESSING
                 } else {
                     crate::cc::scheduler::scheduler_state_machine::AnimationWorkletState::IDLE
                 };
-                let tree = if list == crate::adapter::layer_tree_impl::ElementListType::ACTIVE {
+                let tree = if list == compositor_trees::cc::trees::layer_tree_impl::services::ElementListType::ACTIVE {
                     crate::cc::scheduler::scheduler_state_machine::TreeType::ACTIVE
                 } else {
                     crate::cc::scheduler::scheduler_state_machine::TreeType::PENDING
@@ -1055,7 +1054,7 @@ impl EngineAssembly {
             drop(context);
             host.SetTreePriority(
                 priority,
-                &mut crate::adapter::client_layer_tree_host_impl::ClientHostContext {
+                &mut compositor_trees::cc::trees::client_layer_tree_host_impl::services::ClientHostContext {
                     services: &mut self.core.services,
                 },
             );
@@ -1291,9 +1290,9 @@ impl EngineAssembly {
                     EngineTask::Metrics { .. } => (CompositorPackage::Scheduler, "Compositor.Scheduler.Metrics"),
                     EngineTask::PostedHost(_) => (CompositorPackage::Tree, "Compositor.Tree.PostedHostTask"),
                     EngineTask::Scheduler(task) => match task.kind {
-                        crate::adapter::scheduler_host::SchedulerTaskKind::BeginImplFrameDeadline =>
+                        compositor_scheduler::scheduler_host::SchedulerTaskKind::BeginImplFrameDeadline =>
                             (CompositorPackage::Scheduler, "Compositor.Scheduler.BeginImplFrameDeadline"),
-                        crate::adapter::scheduler_host::SchedulerTaskKind::PendingBeginFrame =>
+                        compositor_scheduler::scheduler_host::SchedulerTaskKind::PendingBeginFrame =>
                             (CompositorPackage::Scheduler, "Compositor.Scheduler.PendingBeginFrame"),
                     },
                     EngineTask::PoolEviction(_) => (CompositorPackage::Resource, "Compositor.Resource.PoolEviction"),

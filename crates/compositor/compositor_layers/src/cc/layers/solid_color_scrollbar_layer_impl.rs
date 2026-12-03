@@ -1,6 +1,6 @@
 #[allow(unused_imports)]
 use crate::traits::*;
-use crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryRead;
+use crate::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryRead;
 // Translation status: complete
 // Copyright 2013 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
@@ -13,13 +13,13 @@ use super::{
     layer_impl::LayerImpl,
     scrollbar_layer_impl_base::{ScrollbarLayerImplBase, ScrollbarLayerImplVirtual},
 };
-use crate::adapter::{
-    geometry::Rect,
-    layer_impl::{LayerImplContext, LayerType},
-    layer_tree_impl::{Color4f, LayerTreeId},
-    scrollbar_layer_impl_base::ScrollbarLayerImplContext,
-    solid_color_layer_impl::SolidColorRenderPass,
-};
+use layerize_commit::geometry::Rect;
+use crate::cc::layers::layer_impl::context::LayerImplContext;
+use crate::cc::layers::layer_impl::context::LayerType;
+use crate::cc::layers::layer_impl::layer_tree_impl::Color4f;
+use crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeId;
+use crate::cc::layers::scrollbar_layer_impl_base::context::ScrollbarLayerImplContext;
+use crate::cc::layers::solid_color_layer_impl::render_pass::SolidColorRenderPass;
 use crate::cc::input::scrollbar::ScrollbarOrientation;
 // Source: cc/layers/solid_color_scrollbar_layer_impl.h:15-62. Native composed resident owner.
 pub struct SolidColorScrollbarLayerImpl {
@@ -106,7 +106,7 @@ impl SolidColorScrollbarLayerImpl {
     pub fn CopyPropertiesTo(
         &self,
         target: &mut Self,
-        source: &crate::adapter::layer_impl::LayerImplReadContext<'_>,
+        source: &crate::cc::layers::layer_impl::context::LayerImplReadContext<'_>,
         c: &mut ScrollbarLayerImplContext<'_>,
     ) {
         self.base_.CopyPropertiesTo(&mut target.base_, source, c);
@@ -271,7 +271,7 @@ impl
         Some(self.scrollbar_base_mut())
     }
 }
-impl crate::adapter::layer_impl::LayerImplOwner
+impl crate::cc::layers::layer_impl::context::LayerImplOwner
     for SolidColorScrollbarLayerImpl
 {
     fn impl_base(&self) -> &LayerImpl {

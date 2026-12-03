@@ -1,3 +1,4 @@
+pub mod render_pass;
 #[allow(unused_imports)]
 use crate::traits::*;
 // Translation status: partial (resident range/quad path complete; submission
@@ -12,13 +13,14 @@ use super::{
     append_quads_data::AppendQuadsData,
     layer_impl::{LayerImpl, LayerImplVirtual},
 };
-use crate::adapter::{
-    geometry::{Rect, ScaleToEnclosingRect},
-    layer_impl::{LayerImplContext,  LayerType},
-    layer_tree_impl::{Color4f, LayerTreeId},
-    solid_color_layer_impl::SolidColorRenderPass,
-    surface_layer_impl::SurfaceRenderPass,
-};
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::ScaleToEnclosingRect;
+use crate::cc::layers::layer_impl::context::LayerImplContext;
+use crate::cc::layers::layer_impl::context::LayerType;
+use crate::cc::layers::layer_impl::layer_tree_impl::Color4f;
+use crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeId;
+use crate::cc::layers::solid_color_layer_impl::render_pass::SolidColorRenderPass;
+use crate::cc::layers::surface_layer_impl::render_pass::SurfaceRenderPass;
 
 /// Resident implementation-side SurfaceLayer owner. Surface frames and
 /// resources are deliberately not retained here; Viz resolves `surface_range_`.
@@ -107,7 +109,7 @@ impl SurfaceLayerImpl {
     pub fn CopyPropertiesTo(
         &self,
         target: &mut Self,
-        source: &crate::adapter::layer_impl::LayerImplReadContext<'_>,
+        source: &crate::cc::layers::layer_impl::context::LayerImplReadContext<'_>,
         c: &mut LayerImplContext<'_>,
     ) {
         self.base_.CopyPropertiesTo(&mut target.base_, source, c);

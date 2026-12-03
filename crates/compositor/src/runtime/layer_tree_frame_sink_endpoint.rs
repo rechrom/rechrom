@@ -14,15 +14,13 @@ use super::{
     host_types::UnboundedClientIdentity,
     types::LocalSurfaceId,
 };
-use crate::{
-    adapter::{
-        layer_tree_host_impl::{
-            HostFrameSinkClientFacade, HostFrameSinkOperations, HostImplFrameSinkId, HostImplWeak,
-        },
-        unbounded::FrameSink as FrameSinkTransport,
-    },
-    CompositorFrame, CompositorFrameSubmission, CompositorTypes,
-};
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostFrameSinkClientFacade;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostFrameSinkOperations;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplFrameSinkId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplWeak;
+use compositor_trees::cc::trees::layer_tree_frame_sink::LayerTreeFrameSink as FrameSinkTransport;
+use crate::CompositorFrame;
+use crate::CompositorFrameSubmission;
 use std::sync::Arc;
 use std::sync::Mutex;
 

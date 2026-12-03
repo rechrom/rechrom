@@ -1,9 +1,9 @@
 //! Synchronous source delegate query bridge. No Scheduler/Host pointer is held.
 //! Source: cc/trees/layer_tree_host_impl.cc:6241-6243.
 use super::layer_tree_frame_sink_endpoint::FrameSinkEndpoint;
-use crate::adapter::layer_tree_host_impl::{
-    HostImplContextProviderId, HostImplDelegateId, HostImplFrameSinkId,
-};
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplContextProviderId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplDelegateId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplFrameSinkId;
 use std::sync::{Arc, Mutex};
 #[derive(Default)]
 pub(crate) struct CallScopedSchedulerQueries {

@@ -3,17 +3,14 @@
 use super::{
     engine_factory::FactoryCapabilities, execution::EngineTask, host_types::UnboundedClientIdentity,
 };
-use crate::{
-    adapter::{
-        layer_tree_host_impl::{
-            AnimationWorkletMutationState, FirstScrollTrackingPayload, HostImplDelegateId,
-            HostImplJServices, HostImplWeak,
-        },
-        layer_tree_impl::{ElementListType, LayerTreeHostId},
-        presentation::SuccessfulCallback,
-    },
-    CompositorTypes,
-};
+use compositor_trees::cc::trees::layer_tree_host_impl::services::AnimationWorkletMutationState;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::FirstScrollTrackingPayload;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplDelegateId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplJServices;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplWeak;
+use compositor_trees::cc::trees::layer_tree_impl::services::ElementListType;
+use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeHostId;
+use compositor_trees::cc::trees::presentation_time_callback_buffer::callback::SuccessfulCallback;
 use std::sync::Arc;
 pub(crate) struct WorkletServices {
     capabilities: Arc<FactoryCapabilities>,

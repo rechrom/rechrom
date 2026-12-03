@@ -19,21 +19,20 @@ use super::{
     },
     services::EventSink,
 };
-use crate::{
-    adapter::{
-        begin_frame::{BeginFrameArgs, BeginFrameId},
-        commit_types::ActiveFrameSequenceTrackers,
-        input_types::ElementId,
-        layer_tree_host_impl::{HostAnimationSequence, HostDrawSequence, HostImplWeak},
-        scheduler_host::{
-            BeginMainFrameMetrics, CompositorFrameReportingController, FrameTimingDetails,
-            SubmitInfo,
-        },
-        time::TimeTicks,
-    },
-    cc::scheduler::{commit_earlyout_reason::CommitEarlyOutReason, scheduler::FrameSkippedReason},
-    CompositorTypes,
-};
+use compositor_scheduler::begin_frame::BeginFrameArgs;
+use compositor_scheduler::begin_frame::BeginFrameId;
+use compositor_tree::commit_types::ActiveFrameSequenceTrackers;
+use compositor_input::input_types::ElementId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostAnimationSequence;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostDrawSequence;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplWeak;
+use compositor_scheduler::scheduler_host::BeginMainFrameMetrics;
+use compositor_scheduler::scheduler_host::CompositorFrameReportingController;
+use compositor_trees::runtime::metadata::FrameTimingDetails;
+use compositor_trees::cc::scheduler::scheduler::SubmitInfo;
+use compositor_scheduler::TimeTicks;
+use crate::cc::scheduler::commit_earlyout_reason::CommitEarlyOutReason;
+use crate::cc::scheduler::scheduler::FrameSkippedReason;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -196,7 +195,7 @@ impl ReportingControllerBackend for CpuReportingController {
     }
     fn ReportingSetEventLatencyTracker(
         &self,
-        owner: Option<crate::adapter::layer_tree_impl::LayerTreeHostId>,
+        owner: Option<compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeHostId>,
     ) {
         self.state
             .lock()
@@ -219,7 +218,7 @@ impl ReportingControllerBackend for CpuReportingController {
         self.state.lock().expect("reporting state").visible = visible;
     }
 }
-impl CompositorFrameReportingController<crate::adapter::scheduler_host::FacadeSchedulerTypes>
+impl CompositorFrameReportingController<compositor_trees::cc::scheduler::scheduler::FacadeSchedulerTypes>
     for CpuReportingController
 {
     fn OnFinishImplFrame(&self, frame_id: BeginFrameId, waiting_for_main: bool) {
@@ -348,9 +347,9 @@ impl FrameSequenceTrackersBackend for CpuFrameSequenceTrackers {
     }
     fn StartMainSequence(
         &self,
-        sequence: crate::adapter::client_layer_tree_host_impl::ClientSequence,
+        sequence: compositor_trees::cc::trees::client_layer_tree_host_impl::services::ClientSequence,
     ) {
-        use crate::adapter::client_layer_tree_host_impl::ClientSequence;
+        use compositor_trees::cc::trees::client_layer_tree_host_impl::services::ClientSequence;
         let kind = match sequence {
             ClientSequence::RAF => FrameSequenceTrackerType::kRAF,
             ClientSequence::CanvasAnimation => FrameSequenceTrackerType::kCanvasAnimation,

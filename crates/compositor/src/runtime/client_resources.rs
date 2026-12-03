@@ -5,17 +5,12 @@ use super::{
     host_owners::{ClientResourceProviderBackend, PoolReleaseClient as PoolReleaseBackend},
     resources::{RasterReturnedResource, RasterSyncToken, RasterTransferableResource},
 };
-use crate::{
-    adapter::{
-        layer_tree_host_impl::{
-            HostSharedImageInterfaceId, HostUIResourceProvider, HostUIResourceReleaseClient,
-            HostUIResourceReleaseTask,
-        },
-        layer_tree_impl::ResourceId,
-    },
-    cc::resources::resource_pool::ResourcePool,
-    CompositorTypes,
-};
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostSharedImageInterfaceId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostUIResourceProvider;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostUIResourceReleaseClient;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostUIResourceReleaseTask;
+use compositor_trees::cc::trees::layer_tree_impl::services::ResourceId;
+use crate::cc::resources::resource_pool::ResourcePool;
 use compositor_resource::resource_pool_boundary::{
     ResourcePoolId, ResourcePoolReleaseCallback, ResourceSyncToken,
 };
@@ -251,7 +246,7 @@ impl ClientResourceProviderBackend for RasterClientResources {
     fn CreateScopedBatchResourcesRelease(
         &mut self,
         enabled: bool,
-    ) -> Box<dyn crate::adapter::client_layer_tree_host_impl::ClientBatchResourceRelease> {
+    ) -> Box<dyn compositor_trees::cc::trees::client_layer_tree_host_impl::services::ClientBatchResourceRelease> {
         self.0
             .lock()
             .expect("native client resources")
@@ -344,7 +339,7 @@ impl PoolReleaseBackend for ResidentPoolRelease<'_> {
 // its ImportResource call sites. There are no main-thread release callbacks to
 // flush; the same provider's batch flag still resets at source scope exit.
 struct BatchResourceRelease(RasterClientResources);
-impl crate::adapter::client_layer_tree_host_impl::ClientBatchResourceRelease
+impl compositor_trees::cc::trees::client_layer_tree_host_impl::services::ClientBatchResourceRelease
     for BatchResourceRelease
 {
 }

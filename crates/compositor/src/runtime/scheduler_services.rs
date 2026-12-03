@@ -4,15 +4,15 @@ use super::{
     execution::{EngineTask, EngineTaskQueue},
     services::EventSink,
 };
-use crate::{
-    adapter::{
-        scheduler::{SchedulerFeatures, SchedulerServices, SchedulerTraceEvent},
-        scheduler_host::{SchedulerHost, SchedulerTask, SchedulerTrace},
-        trace_sink::TraceEvent,
-    },
-    cc::scheduler::scheduler_state_machine::BeginImplFrameDeadlineMode,
-    engine::CompositorExecutor,
-};
+use compositor_scheduler::services::SchedulerFeatures;
+use compositor_scheduler::services::SchedulerServices;
+use compositor_scheduler::services::SchedulerTraceEvent;
+use compositor_scheduler::scheduler_host::SchedulerHost;
+use compositor_scheduler::scheduler_host::SchedulerTask;
+use compositor_scheduler::scheduler_host::SchedulerTrace;
+use compositor_scheduler::trace_sink::TraceEvent;
+use crate::cc::scheduler::scheduler_state_machine::BeginImplFrameDeadlineMode;
+use crate::engine::CompositorExecutor;
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
     sync::{
@@ -133,13 +133,13 @@ impl SchedulerHost for EngineSchedulerHost {
     fn observer_id(&self) -> u64 {
         self.observer_id
     }
-    fn Now(&self) -> crate::adapter::time::TimeTicks {
+    fn Now(&self) -> compositor_scheduler::TimeTicks {
         self.executor.Now()
     }
     fn PostTask(
         &self,
         task: SchedulerTask,
-        deadline: Option<crate::adapter::time::TimeTicks>,
+        deadline: Option<compositor_scheduler::TimeTicks>,
         _precise: bool,
     ) {
         assert_eq!(task.observer_id, self.observer_id);
@@ -164,7 +164,7 @@ impl SchedulerHost for EngineSchedulerHost {
         });
         match deadline {
             Some(when) => self.executor.ExecuteAfter(
-                (when - self.executor.Now()).max(crate::adapter::time::TimeDelta::default()),
+                (when - self.executor.Now()).max(compositor_scheduler::TimeDelta::default()),
                 delivery,
             ),
             None => self.executor.Execute(delivery),
@@ -231,13 +231,13 @@ struct TimingServices {
     events: Arc<dyn EventSink>,
 }
 impl crate::cc::metrics::compositor_timing_history::TimingHistoryServices for TimingServices {
-    fn Now(&self) -> crate::adapter::time::TimeTicks {
+    fn Now(&self) -> compositor_scheduler::TimeTicks {
         self.executor.Now()
     }
     fn DrawIntervalHistogram(
         &self,
         name: &'static str,
-        sample: crate::adapter::time::TimeDelta,
+        sample: compositor_scheduler::TimeDelta,
         buckets: &[i32],
     ) {
         self.events

@@ -1,39 +1,37 @@
 //! Concrete, call-scoped native draw/damage/occlusion contexts. Each reference
 //! borrows the actual owner storage only for the source walk. No context is
 //! stored in a layer or surface, and no resident graph/state is copied.
-use crate::{
-    adapter::{
-        damage_context::DamageContext as DamageTrackerContext,
-        draw_property::{DrawPropertyTrees, MatchesToken, ViewTransitionToken},
-        geometry::{Rect, RectF},
-        input_types::ElementId,
-        layer_impl::LayerImplOwner,
-        layer_tree_impl::{
-            draw_host::LayerTreeDrawHost, LayerTreeDrawState, LayerTreeHost, LayerTreeLayerList,
-        },
-        occlusion::SkBlendMode,
-        property_tree::PropertyTreeFeatures,
-        property_types::ViewTransitionElementResourceId,
-    },
-    cc::{
-        layers::{
-            layer_impl::LayerImpl,
-            render_surface_impl::{PropertyTrees, SurfaceQueries, Transform},
-        },
-        trees::{
-            damage_tracker::DamageTracker, layer_tree_impl::LayerTreeImpl,
-            property_ids::kInvalidPropertyNodeId, viewport_property_ids::ViewportPropertyIds,
-        },
-    },
-};
-use crate::runtime::owner_types as cc_types;
+use compositor_layers::cc::trees::damage_tracker::damage_context::DamageContext as DamageTrackerContext;
+use compositor_layers::cc::trees::draw_property_utils::draw_property::DrawPropertyTrees;
+use compositor_layers::cc::trees::draw_property_utils::draw_property::MatchesToken;
+use compositor_layers::cc::trees::draw_property_utils::draw_property::ViewTransitionToken;
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::RectF;
+use compositor_input::input_types::ElementId;
+use compositor_layers::cc::layers::layer_impl::context::LayerImplOwner;
+use crate::cc::trees::layer_tree_impl::services::draw_host::LayerTreeDrawHost;
+use crate::cc::trees::layer_tree_impl::services::LayerTreeDrawState;
+use crate::cc::trees::layer_tree_impl::services::LayerTreeHost;
+use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
+use compositor_tree::property_types::BlendMode as SkBlendMode;
+use layerize_commit::property_tree_services::PropertyTreeFeatures;
+use layerize_commit::property_types::ViewTransitionElementResourceId;
+use crate::cc::layers::layer_impl::LayerImpl;
+use crate::cc::layers::render_surface_impl::PropertyTrees;
+use crate::cc::layers::render_surface_impl::SurfaceQueries;
+use crate::cc::layers::render_surface_impl::Transform;
+use crate::cc::trees::damage_tracker::DamageTracker;
+use crate::cc::trees::layer_tree_impl::LayerTreeImpl;
+use crate::cc::trees::property_ids::kInvalidPropertyNodeId;
+use crate::cc::trees::viewport_property_ids::ViewportPropertyIds;
+
 use std::collections::BTreeSet;
-fn layer_id(layer: &cc_types::Layer) -> i32 {
+fn layer_id(layer: &crate::runtime::layer::CompositorLayer) -> i32 {
     layer.id()
 }
 pub type LayerIds<'a> = std::iter::Map<
-    <cc_types::LayerList as LayerTreeLayerList>::Iter<'a>,
-    fn(&cc_types::Layer) -> i32,
+    <crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer> as LayerTreeLayerList>::Iter<'a>,
+    fn(&crate::runtime::layer::CompositorLayer) -> i32,
 >;
 
 /// The live LayerTreeImpl/LayerTreeHostImpl state draw_property_utils reads
@@ -64,7 +62,7 @@ impl PropertyTreeFeatures for DrawContext<'_> {
 // LayerTreeImpl / LayerTreeHostImpl. Layer ids resolve the resident layers.
 impl DrawContext<'_> {
     pub fn layers(&self) -> LayerIds<'_> {
-        crate::adapter::layer_tree_impl::LayerTreeLayerList::iter(self.state.layers).map(layer_id)
+        crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList::iter(self.state.layers).map(layer_id)
     }
     /// Indexed access to the same resident layer list lets mutating source
     /// loops end each read borrow before borrowing the selected layer mutably.
@@ -324,12 +322,12 @@ impl DamageTrackerContext for DamageContext<'_> {
 /// (cc/trees/occlusion_tracker.cc): a borrow split of the source's
 /// LayerTreeImpl, resolving the resident LayerImpl and RenderSurfaceImpl.
 pub struct OcclusionContext<'a> {
-    layers: &'a cc_types::LayerList,
+    layers: &'a crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>,
     trees: &'a PropertyTrees,
 }
 impl<'a> OcclusionContext<'a> {
     pub fn new(
-        layers: &'a cc_types::LayerList,
+        layers: &'a crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>,
         trees: &'a PropertyTrees,
         _surfaces: &'a [i32],
     ) -> Self {
@@ -371,13 +369,13 @@ impl crate::cc::layers::render_surface_impl::SurfaceContentDraw for DrawContext<
     fn LayerRenderTarget(&self, layer: i32, queries: &SurfaceQueries<'_>) -> i32 {
         DrawContext::LayerRenderTarget(self, layer, queries)
     }
-    fn LayerVisibleDrawableContentRect(&self, layer: i32) -> crate::adapter::geometry::Rect {
+    fn LayerVisibleDrawableContentRect(&self, layer: i32) -> layerize_commit::geometry::Rect {
         DrawContext::LayerVisibleDrawableContentRect(self, layer)
     }
     fn LayerViewTransitionResourceId(
         &self,
         layer: i32,
-    ) -> crate::adapter::property_types::ViewTransitionElementResourceId {
+    ) -> layerize_commit::property_types::ViewTransitionElementResourceId {
         DrawContext::LayerViewTransitionResourceId(self, layer)
     }
     fn enable_unbounded_element(&self) -> bool {

@@ -3,28 +3,24 @@
 //! its boundary-6 push targets live in compositor_layers.
 #![allow(unused_imports)]
 pub use compositor_layers::runtime::layer::*;
-use crate::runtime::owner_types as cc_types;
+
 #[allow(unused_imports)]
-use crate::runtime::owner_types::traits::*;
-use crate::{
-    adapter::layer_impl::LayerImplOwner,
-    cc::layers::{
-        layer_impl::LayerImpl,
-        painted_scrollbar_layer_impl::PaintedScrollbarLayerImpl,
-        picture_layer_impl::PictureLayerImpl,
-        scrollbar_layer_impl_base::{ScrollbarLayerImplBase, ScrollbarLayerImplOwner},
-        solid_color_layer_impl::SolidColorLayerImpl,
-        solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImpl,
-        surface_layer_impl::SurfaceLayerImpl,
-    },
-};
-use crate::adapter::{
-    geometry::{Rect, Vector2dF},
-    input_types::ElementId,
-};
-use crate::adapter::layer_tree_impl::{
-    LayerTreeLayerContext, LayerTreePictureContext, LayerTreePictureLayer,
-};
+use crate::traits::*;
+use compositor_layers::cc::layers::layer_impl::context::LayerImplOwner;
+use crate::cc::layers::layer_impl::LayerImpl;
+use crate::cc::layers::painted_scrollbar_layer_impl::PaintedScrollbarLayerImpl;
+use crate::cc::layers::picture_layer_impl::PictureLayerImpl;
+use crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase;
+use crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplOwner;
+use crate::cc::layers::solid_color_layer_impl::SolidColorLayerImpl;
+use crate::cc::layers::solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImpl;
+use crate::cc::layers::surface_layer_impl::SurfaceLayerImpl;
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::Vector2dF;
+use compositor_input::input_types::ElementId;
+use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerContext;
+use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
+use crate::cc::trees::layer_tree_impl::services::LayerTreePictureLayer;
 
 impl LayerTreePictureLayer for PictureLayerImpl {
     fn IdentityForDestruction(&self) -> crate::cc::layers::picture_layer_impl::PictureLayerImplId {
@@ -42,47 +38,47 @@ impl LayerTreePictureLayer for PictureLayerImpl {
     }
     fn HasValidTilePriorities(
         &self,
-        context: &dyn crate::adapter::picture_layer_impl::PictureLayerReadContext,
+        context: &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadContext,
     ) -> bool {
         self.HasValidTilePrioritiesWithReadContext(context)
     }
     fn AnnotateAnimatedImages(
         &self,
-        map: &mut cc_types::AnimatedImageDriverMap,
-        context: &dyn crate::adapter::picture_layer_impl::PictureLayerReadContext,
+        map: &mut compositor_layers::cc::trees::image_animation_controller::image_animation::AnimatedImageDriverMap,
+        context: &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadContext,
     ) {
         self.AnnotateAnimatedImagesWithReadContext(map, context)
     }
     fn ResetRasterScale(&mut self) {
         PictureLayerImpl::ResetRasterScale(self)
     }
-    fn UpdateTiles(&mut self, context: &mut cc_types::PictureLayerContext<'_>) -> bool {
+    fn UpdateTiles(&mut self, context: &mut crate::runtime::layer_context::PictureContext<'_>) -> bool {
         context.WithPicture(|c| PictureLayerImpl::UpdateTiles(self, c))
     }
-    fn ReleaseResources(&mut self, context: &mut cc_types::PictureLayerContext<'_>) {
+    fn ReleaseResources(&mut self, context: &mut crate::runtime::layer_context::PictureContext<'_>) {
         context.WithPicture(|c| PictureLayerImpl::ReleaseResources(self, c))
     }
     fn CommitPendingRasterSource(
         &mut self,
         updates: &mut Vec<i32>,
-        context: &mut cc_types::PictureLayerContext<'_>,
+        context: &mut crate::runtime::layer_context::PictureContext<'_>,
     ) {
         context.WithPicture(|c| PictureLayerImpl::CommitPendingRasterSource(self, updates, c))
     }
-    fn RegenerateDiscardableImageMap(&mut self, context: &mut cc_types::PictureLayerContext<'_>) {
+    fn RegenerateDiscardableImageMap(&mut self, context: &mut crate::runtime::layer_context::PictureContext<'_>) {
         context.WithPicture(|c| PictureLayerImpl::RegenerateDiscardableImageMap(self, c))
     }
     fn InvalidateRegionForImages(
         &mut self,
-        images: &std::collections::BTreeSet<cc_types::PaintImageId>,
-        context: &mut cc_types::PictureLayerContext<'_>,
-    ) -> crate::adapter::layer_tree_impl::ImageInvalidationResult {
+        images: &std::collections::BTreeSet<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId>,
+        context: &mut crate::runtime::layer_context::PictureContext<'_>,
+    ) -> crate::cc::trees::layer_tree_impl::services::ImageInvalidationResult {
         context.WithPicture(|c| PictureLayerImpl::InvalidateRegionForImages(self, images, c))
     }
     fn InvalidateRasterInducingScrolls(
         &mut self,
         scrolls: &std::collections::BTreeSet<ElementId>,
-        context: &mut cc_types::PictureLayerContext<'_>,
+        context: &mut crate::runtime::layer_context::PictureContext<'_>,
     ) {
         context.WithPicture(|c| PictureLayerImpl::InvalidateRasterInducingScrolls(self, scrolls, c))
     }
@@ -96,13 +92,13 @@ pub fn CreateLayerImpl(
     tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
     c: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
 ) -> Box<CompositorLayer> {
-    use crate::adapter::layer_tree_impl::LayerTreePictureContext;
+    use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
     if let CompositorLayer::Picture(picture) = layer {
-        cc_types::WithPictureLayersContext(tree, c.host, |_, ctx| {
+        crate::runtime::layer_context::WithPictureLayersContext(tree, c.host, |_, ctx| {
             ctx.WithPicture(|pc| picture.CreateLayerImpl(pc))
         })
     } else {
-        cc_types::WithLayerImplContext(tree, c, |id, ctx| match layer {
+        crate::runtime::layer_context::WithLayerImplContext(tree, c, |id, ctx| match layer {
             CompositorLayer::Base(layer) => layer.CreateLayerImpl(id, ctx),
             CompositorLayer::SolidColor(layer) => layer.CreateLayerImpl(id, ctx),
             CompositorLayer::Surface(layer) => layer.CreateLayerImpl(id, ctx),
@@ -113,17 +109,17 @@ pub fn CreateLayerImpl(
     }
 }
 
-impl crate::adapter::layer_tree_host_impl::HostTilePictureLayer
+impl crate::cc::trees::layer_tree_host_impl::services::HostTilePictureLayer
     for crate::cc::layers::picture_layer_impl::PictureLayerImpl
 {
     fn ResidentDisplayTiling(
         &self,
         id: compositor_tile::tile_types::PictureLayerTilingId,
-    ) -> Option<&dyn crate::adapter::layer_tree_host_impl::HostDisplayTileTiling> {
+    ) -> Option<&dyn crate::cc::trees::layer_tree_host_impl::services::HostDisplayTileTiling> {
         self.picture_layer_tiling_set()
             .TilingByIdIfPresent(id)
             .map(|tiling| {
-                &**tiling as &dyn crate::adapter::layer_tree_host_impl::HostDisplayTileTiling
+                &**tiling as &dyn crate::cc::trees::layer_tree_host_impl::services::HostDisplayTileTiling
             })
     }
     fn should_batch_updated_tiles(&self) -> bool {
@@ -138,14 +134,14 @@ impl crate::adapter::layer_tree_host_impl::HostTilePictureLayer
             .map(|tiling| tiling.tree())
     }
 }
-impl crate::adapter::layer_tree_host_impl::HostTileLayer for CompositorLayer {
+impl crate::cc::trees::layer_tree_host_impl::services::HostTileLayer for CompositorLayer {
     fn NotifyTileStateChanged(
         &mut self,
-        tile: &cc_types::Tile,
+        tile: &crate::cc::tiles::tile::Tile,
         damage: bool,
-        c: &mut cc_types::PictureLayerContext<'_>,
+        c: &mut crate::runtime::layer_context::PictureContext<'_>,
     ) {
-        use crate::adapter::layer_tree_impl::LayerTreePictureContext;
+        use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
         match self {
             Self::Picture(layer) => c.WithPicture(|context| {
                 layer.NotifyTileStateChanged(tile, damage, &mut context.BaseContext())
@@ -159,9 +155,8 @@ impl crate::adapter::layer_tree_host_impl::HostTileLayer for CompositorLayer {
 use super::metadata::{
     RegionCaptureBounds, TrackedElementFeature, TrackedElementRect, TrackedElementRects,
 };
-use crate::adapter::layer_tree_host_impl::{
-    HostDrawLayer,   HostMetadataLayer,
-};
+use crate::cc::trees::layer_tree_host_impl::services::HostDrawLayer;
+use crate::cc::trees::layer_tree_host_impl::services::HostMetadataLayer;
 
 type TrackedFlagIter<'a> =
     std::iter::Map<std::slice::Iter<'a, TrackedElementRect>, fn(&TrackedElementRect) -> bool>;
@@ -211,18 +206,18 @@ impl HostDrawLayer for CompositorLayer {
     fn WillDraw(
         &mut self,
         mode: crate::cc::layers::draw_mode::DrawMode,
-        c: &mut cc_types::PictureLayerContext<'_>,
+        c: &mut crate::runtime::layer_context::PictureContext<'_>,
     ) -> bool {
-        use crate::adapter::layer_tree_impl::LayerTreePictureContext;
+        use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
         c.WithPicture(|context| self.impl_base().WillDraw(mode, &context.BaseContext()))
     }
-    fn layer_tree_impl_id(&self) -> crate::adapter::layer_tree_impl::LayerTreeId {
+    fn layer_tree_impl_id(&self) -> crate::cc::trees::layer_tree_impl::services::LayerTreeId {
         self.impl_base().tree_id()
     }
     fn NotifyKnownResourceIdsBeforeAppendQuads(
         &mut self,
         ids: &std::collections::BTreeSet<
-            crate::adapter::property_types::ViewTransitionElementResourceId,
+            layerize_commit::property_types::ViewTransitionElementResourceId,
         >,
     ) {
         use crate::cc::layers::layer_impl::{LayerImplBaseVirtual, LayerImplVirtual};
@@ -231,11 +226,11 @@ impl HostDrawLayer for CompositorLayer {
     fn AppendQuads(
         &mut self,
         append: &crate::cc::layers::append_quads_context::AppendQuadsContext,
-        pass: &mut cc_types::RenderPass,
-        data: &mut crate::cc::layers::append_quads_data::AppendQuadsData<cc_types::SurfaceId>,
-        c: &mut cc_types::PictureLayerContext<'_>,
+        pass: &mut crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>,
+        data: &mut crate::cc::layers::append_quads_data::AppendQuadsData<crate::runtime::types::SurfaceId>,
+        c: &mut crate::runtime::layer_context::PictureContext<'_>,
     ) {
-        use crate::adapter::layer_tree_impl::LayerTreePictureContext;
+        use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
         c.WithPicture(|context| match self {
             Self::Picture(layer) => layer.AppendQuads(append, pass, data, context),
             Self::SolidColor(layer) => {
@@ -262,8 +257,8 @@ impl HostDrawLayer for CompositorLayer {
             }
         });
     }
-    fn HasMissingTiles(&self, c: &mut cc_types::PictureLayerContext<'_>) -> bool {
-        use crate::adapter::layer_tree_impl::LayerTreePictureContext;
+    fn HasMissingTiles(&self, c: &mut crate::runtime::layer_context::PictureContext<'_>) -> bool {
+        use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
         match self {
             Self::Picture(layer) => {
                 c.WithPicture(|context| layer.HasMissingTiles(&context.BaseContext()))
@@ -274,8 +269,8 @@ impl HostDrawLayer for CompositorLayer {
     fn screen_space_transform_is_animating(&self) -> bool {
         self.impl_base().screen_space_transform_is_animating()
     }
-    fn ComputeCheckerboardedNeedsRecord(&mut self, c: &mut cc_types::PictureLayerContext<'_>) -> bool {
-        use crate::adapter::layer_tree_impl::LayerTreePictureContext;
+    fn ComputeCheckerboardedNeedsRecord(&mut self, c: &mut crate::runtime::layer_context::PictureContext<'_>) -> bool {
+        use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
         match self {
             Self::Picture(layer) => {
                 c.WithPicture(|context| layer.ComputeCheckerboardedNeedsRecord(context))
@@ -300,8 +295,8 @@ impl HostMetadataLayer for CompositorLayer {
             _ => self.impl_base_mut().DidBeginTracing(),
         }
     }
-    fn DidDraw(&mut self, c: &mut cc_types::PictureLayerContext<'_>) {
-        use crate::adapter::layer_tree_impl::LayerTreePictureContext;
+    fn DidDraw(&mut self, c: &mut crate::runtime::layer_context::PictureContext<'_>) {
+        use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
         c.WithPicture(|context| match self {
             Self::Picture(layer) => layer.DidDraw(context),
             _ => {

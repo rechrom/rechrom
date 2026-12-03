@@ -27,12 +27,6 @@ pub mod draw_result {
     pub use compositor_values::draw_result::*;
 }
 
-// Keeps the mechanically translated trace-value spellings local while the
-// compositor facade preserves the public Chromium source path.
-pub(crate) mod adapter {
-    pub use crate::TraceValue;
-}
-
 // Shared cc values named by both proxies and the main side, re-exported
 // under their old paths.
 pub use compositor_values::{

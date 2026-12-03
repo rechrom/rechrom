@@ -6,28 +6,18 @@
     use crate::cc::tiles::tile_manager::TileManagerCommand;
     use compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries;
     use compositor_tile::tile_manager_services::{ResourceTileReleaseTraversal, TileStateNotification};
-    use crate::{
-        adapter::{
-            host_picture::{HostPictureReadEnvironment, HostPictureTileServices},
-            layer_impl::LayerImplPushContext,
-            picture_layer_impl::{
-                PictureLayerReadHost, PictureReleasedTileClient,
-            },
-        },
-        cc::{
-            layers::{
-                layer_collections::LayerTracking,
-                picture_layer_impl::PictureResourceTileNotificationParts,
-            },
-            tiles::{
-                picture_layer_tiling::PictureLayerTilingState, tile::Tile,
-                tile_priority::GlobalStateThatImpactsTilePriority,
-                tiles_with_resource_iterator::ForEachResourceTileInPicture,
-            },
-        },
-        runtime::types::{CpuCompositorTypes, CpuSkiaBackend},
-    };
-    use std::{collections::HashSet, marker::PhantomData, ops::ControlFlow};
+    use crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureReadEnvironment;
+    use crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureTileServices;
+    use compositor_layers::cc::layers::layer_impl::context::LayerImplPushContext;
+    use compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost;
+    use compositor_layers::cc::layers::picture_layer_impl::context::PictureReleasedTileClient;
+    use crate::cc::layers::layer_collections::LayerTracking;
+    use crate::cc::layers::picture_layer_impl::PictureResourceTileNotificationParts;
+    use crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState;
+    use crate::cc::tiles::tile::Tile;
+    use crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority;
+    use crate::cc::tiles::tiles_with_resource_iterator::ForEachResourceTileInPicture;
+    use std::{collections::HashSet, ops::ControlFlow};
 
     /// Only actual resident Host fields used by the source readonly query
     /// facade. The tree roles themselves are lent afresh for each source walk.
@@ -44,7 +34,6 @@
         pub input: Option<InputHandlerView<'a>>,
         pub delegate: HostImplDelegateId,
         pub environment: &'a dyn HostPictureReadEnvironment,
-        pub family: PhantomData<fn() -> SkRegion>,
     }
     impl TileReadFields<'_> {
         fn WithReadHost<Output>(
@@ -70,7 +59,7 @@
                 input: self.input.as_ref().map(InputHandlerView::reborrow),
                 delegate: self.delegate,
                 environment: self.environment,
-                ui_resources: &crate::adapter::host_picture::EMPTY_HOST_UI_RESOURCES,
+                ui_resources: &crate::cc::trees::layer_tree_host_impl::host_picture::EMPTY_HOST_UI_RESOURCES,
             };
             body(&read)
         }
@@ -91,7 +80,6 @@
         environment: &'a dyn HostPictureReadEnvironment,
         should_push: &'a mut BTreeSet<i32>,
         needs_update: &'a mut bool,
-        family: PhantomData<fn() -> SkRegion>,
     }
     impl LayerImplPushContext for ResourcePush<'_> {
         fn id(&self) -> LayerTreeId {
@@ -124,7 +112,7 @@
         fn NotifyReleasedTile(&mut self, tile: &Tile) {
             self.picture.NotifyReleasedTile(tile, self.push)
         }
-        fn layer(&self) -> &dyn crate::adapter::layer_tree_host_impl::PictureLayerDisplayRead {
+        fn layer(&self) -> &dyn crate::cc::trees::layer_tree_host_impl::services::PictureLayerDisplayRead {
             self.picture.layer()
         }
         fn should_batch_updated_tiles(&self) -> bool {
@@ -166,7 +154,6 @@
                 environment: read.environment,
                 should_push: tracking.should_push_properties,
                 needs_update: fields.needs_update_draw_properties,
-                family: PhantomData,
             };
             storage.ForEachPictureLayer(&mut |picture| {
                 ForEachResourceTileInPicture(
@@ -309,7 +296,7 @@
         pub input: Option<InputHandlerView<'a>>,
         pub delegate: HostImplDelegateId,
         pub pool: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool>>,
-        pub provider: &'a mut Option<Box<crate::runtime::owner_types::ClientResourceProvider>>,
+        pub provider: &'a mut Option<Box<crate::runtime::host_owners::ClientResourceProvider>>,
         pub layer_context: &'a mut Option<Box<crate::runtime::host_owners::LayerContext>>,
         pub monitors: &'a BTreeSet<HostImplLatencyMonitorId>,
         pub events: &'a mut crate::runtime::host_owners::EventsMetricsManager,
@@ -349,7 +336,6 @@
                 input: self.input.as_ref().map(InputHandlerView::reborrow),
                 delegate: self.delegate,
                 environment: self.services.PictureReadEnvironment(),
-                family: PhantomData,
             }
         }
         fn WithQueries<Output>(
@@ -463,7 +449,7 @@
         ) {
             self.WithQueries(|queries| queries.WithClient(id, callback))
         }
-        fn PaintWorkletRecordsForClient(&self,id:PictureLayerTilingClientId)->&crate::runtime::owner_types::PaintWorkletRecordMap{
+        fn PaintWorkletRecordsForClient(&self,id:PictureLayerTilingClientId)->&compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap::<crate::runtime::paint::CpuWorkletInput, crate::runtime::paint::CpuPaintRecord<crate::runtime::skia::SkRegion>>{
             Self::FindPictureIn(
                 [
                     self.active.as_deref(),
@@ -567,7 +553,7 @@
         fn GetFrameIndexForImage(
             &self,
             image: &crate::runtime::paint::CpuPaintImage,
-            tree: crate::adapter::image_animation::WhichTree,
+            tree: compositor_layers::cc::trees::image_animation_controller::image_animation::WhichTree,
         ) -> usize {
             GetFrameIndexForImageForLiveParts(image, tree, self.settings, self.animation)
         }
@@ -578,10 +564,11 @@
     };
     use compositor_tile::tile_types::{TileTraceContext, TileTraceId};
     use compositor_tile::tile_manager_services::*;
-    use crate::adapter::{
-        task_runner::{OnceClosure, RepeatingClosure, SequencedTaskRunner},
-        time::{TimeDelta, TimeTicks},
-    };
+    use compositor_values::task_runner::OnceClosure;
+    use compositor_values::task_runner::RepeatingClosure;
+    use compositor_values::task_runner::SequencedTaskRunner;
+    use compositor_scheduler::TimeDelta;
+    use compositor_scheduler::TimeTicks;
     use crate::cc::resources::resource_pool::{InUsePoolResource, ResourcePool};
     use crate::runtime::{
         execution::EngineTask,
@@ -715,7 +702,7 @@
         }
         fn CreatePaintWorkletImageProvider(
             &mut self,
-            records:crate::runtime::owner_types::PaintWorkletRecordMap,
+            records:compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap<crate::runtime::paint::CpuWorkletInput, crate::runtime::paint::CpuPaintRecord<crate::runtime::skia::SkRegion>>,
         ) -> CpuWorkletProvider<SkRegion> {
             self.execution
                 .images
@@ -877,7 +864,7 @@
         }
         fn TraceEndWithState(
             &self,
-            state: impl FnOnce() -> crate::adapter::property_types::TracedValueJSON,
+            state: impl FnOnce() -> layerize_commit::property_types::TracedValueJSON,
         ) {
             if self.execution.config.trace_enabled {
                 self.execution
@@ -906,7 +893,7 @@
             &self,
             event: &'static str,
             track: TileManagerTraceTrack,
-            state: impl FnOnce() -> Option<crate::adapter::property_types::TracedValueJSON>,
+            state: impl FnOnce() -> Option<layerize_commit::property_types::TracedValueJSON>,
         ) {
             if self.execution.config.trace_enabled {
                 self.execution.diagnostics.events.Emit(
@@ -923,7 +910,7 @@
         fn TraceInstant(
             &self,
             event: &'static str,
-            state: impl FnOnce() -> Option<crate::adapter::property_types::TracedValueJSON>,
+            state: impl FnOnce() -> Option<layerize_commit::property_types::TracedValueJSON>,
         ) {
             if self.execution.config.trace_enabled {
                 self.execution.diagnostics.events.Emit(
@@ -1016,7 +1003,7 @@
             );
             (tiling.TileByIdMutable(id), pool_ref)
         }
-        fn TileRasterSourceAndPool(&mut self,id:TileId,source:PictureLayerTilingId,pool:ResourcePoolId)->(&Tile,&crate::runtime::owner_types::RasterSource,&mut ResourcePool){
+        fn TileRasterSourceAndPool(&mut self,id:TileId,source:PictureLayerTilingId,pool:ResourcePoolId)->(&Tile,&crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion>,&mut ResourcePool){
             let pool_ref = self.pool.as_deref_mut().expect("source pool");
             assert_eq!(pool_ref.identity(), pool);
             let trees = [
@@ -1277,7 +1264,6 @@
                         input: input.as_ref().map(InputHandlerView::reborrow),
                         delegate: self.delegate,
                         environment,
-                        family: PhantomData,
                     };
                     let traversal = ResourceTraversal {
                         active,
@@ -1325,7 +1311,7 @@
         environment: &dyn HostPictureReadEnvironment,
         host: &mut HostPictureNotificationParts<'_>,
     ) {
-        use crate::adapter::layer_tree_impl::LayerTreeLayerStorage;
+        use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerStorage;
         let (layers, fields) = tree.SplitLayerTreeFields();
         layers.WithStorageAndTracking(|storage, tracking| {
             let Some(layer) = storage.LayerByIdMut(layer_id) else {
@@ -1341,7 +1327,6 @@
                 environment,
                 should_push: tracking.should_push_properties,
                 needs_update: fields.needs_update_draw_properties,
-                family: PhantomData,
             };
             let mut parts = picture.TileNotificationParts();
             if let Some(tile) = external {
@@ -1469,7 +1454,7 @@
             owner: TileManagerId,
             lifetime: Weak<()>,
             command: TileManagerCommand,
-        ) -> crate::adapter::task_runner::OnceClosure {
+        ) -> compositor_values::task_runner::OnceClosure {
             Runtime::OnceCommand(self, owner, lifetime, command)
         }
         fn CheckRasterFinishedQueries(&mut self, id: RasterQueryQueueId) -> bool {
@@ -1486,7 +1471,7 @@
             &mut self,
             provider: RasterBufferProviderId,
             resources: &[TileId],
-            callback: crate::adapter::task_runner::OnceClosure,
+            callback: compositor_values::task_runner::OnceClosure,
             previous_callback_id: u64,
         ) -> u64 {
             Runtime::SetReadyToDrawCallbackForTiles(
@@ -1539,8 +1524,8 @@
         fn GetTargetColorParams(
             &self,
             client: TileManagerClientId,
-            usage: crate::runtime::owner_types::ContentColorUsage,
-        ) -> crate::runtime::owner_types::TargetColorParams {
+            usage: crate::cc::trees::layer_tree_host_impl::services::ContentColorUsage,
+        ) -> crate::cc::trees::layer_tree_host_impl::services::HostTargetColorParams::<crate::runtime::resources::RasterColorSpace> {
             Runtime::GetTargetColorParams(self, client, usage)
         }
         fn GetTileFormat(
@@ -1560,7 +1545,7 @@
         }
         fn TraceEndWithState(
             &self,
-            state: impl FnOnce() -> crate::adapter::property_types::TracedValueJSON,
+            state: impl FnOnce() -> layerize_commit::property_types::TracedValueJSON,
         ) {
             Runtime::TraceEndWithState(self, state)
         }
@@ -1583,7 +1568,7 @@
             &self,
             event: &'static str,
             track: TileManagerTraceTrack,
-            state: impl FnOnce() -> Option<crate::adapter::property_types::TracedValueJSON>,
+            state: impl FnOnce() -> Option<layerize_commit::property_types::TracedValueJSON>,
         ) {
             Runtime::TraceInstantOnTrack(self, event, track, state)
         }
@@ -1659,27 +1644,27 @@
         tile: TileId,
         source_tiling: compositor_tile::tile_types::PictureLayerTilingId,
         pool: ResourcePoolId,
-        ) -> (&Tile, &crate::runtime::owner_types::RasterSource, &mut ResourcePool){
+        ) -> (&Tile, &crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion>, &mut ResourcePool){
             Runtime::TileRasterSourceAndPool(self, tile, source_tiling, pool)
         }
         fn GetMSAASampleCountForRaster(
             &self,
             client: TileManagerClientId,
-            display_list: &<crate::runtime::owner_types::RasterSource as TileManagerRasterSource>::DisplayItemList,
+            display_list: &<crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as TileManagerRasterSource>::DisplayItemList,
         ) -> i32 {
             Runtime::GetMSAASampleCountForRaster(self, client, display_list)
         }
         fn CreatePlaybackImageProvider(
             &mut self,
             cache: Option<ImageDecodeCacheId>,
-            target: &crate::runtime::owner_types::TargetColorParams,
+            target: &crate::cc::trees::layer_tree_host_impl::services::HostTargetColorParams<crate::runtime::resources::RasterColorSpace>,
             settings: PlaybackImageProviderSettings,
         ) -> crate::runtime::paint::CpuPlaybackImageProvider<SkRegion> {
             Runtime::CreatePlaybackImageProvider(self, cache, target, settings)
         }
         fn CreatePaintWorkletImageProvider(
             &mut self,
-            records: crate::runtime::owner_types::PaintWorkletRecordMap,
+            records: compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap<crate::runtime::paint::CpuWorkletInput, crate::runtime::paint::CpuPaintRecord<crate::runtime::skia::SkRegion>>,
         ) -> crate::runtime::paint::CpuWorkletProvider<SkRegion> {
             Runtime::CreatePaintWorkletImageProvider(self, records)
         }
@@ -1778,7 +1763,7 @@
         fn TraceInstant(
             &self,
             event: &'static str,
-            state: impl FnOnce() -> Option<crate::adapter::property_types::TracedValueJSON>,
+            state: impl FnOnce() -> Option<layerize_commit::property_types::TracedValueJSON>,
         ) {
             Runtime::TraceInstant(self, event, state)
         }

@@ -12,22 +12,17 @@ use super::{
     resources::RasterReturnedResource,
     types::LocalSurfaceId,
 };
-use crate::{
-    adapter::{
-        begin_frame::BeginFrameArgs,
-        host_picture::{HostPictureRedrawServices, HostPictureReleaseServices},
-        layer_tree_host_impl::*,
-        settings::LayerTreeSettingsFeatures,
-        task_runner::TaskLocation,
-        time::TimeDelta,
-    },
-    cc::{
-        resources::resource_pool::ResourcePool,
-        tiles::{picture_layer_tiling::PictureLayerTilingState, tile::Tile},
-        trees::presentation_time_callback_buffer::PendingCallbacks,
-    },
-    CompositorTypes,
-};
+use compositor_scheduler::begin_frame::BeginFrameArgs;
+use compositor_trees::cc::trees::layer_tree_host_impl::host_picture::HostPictureRedrawServices;
+use compositor_trees::cc::trees::layer_tree_host_impl::host_picture::HostPictureReleaseServices;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::*;
+use compositor_scheduler::settings::LayerTreeSettingsFeatures;
+use compositor_values::task_runner::TaskLocation;
+use compositor_scheduler::TimeDelta;
+use crate::cc::resources::resource_pool::ResourcePool;
+use crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState;
+use crate::cc::tiles::tile::Tile;
+use crate::cc::trees::presentation_time_callback_buffer::PendingCallbacks;
 use std::sync::Arc;
 pub(crate) struct ResourceServices {
     capabilities: Arc<FactoryCapabilities>,

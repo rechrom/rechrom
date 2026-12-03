@@ -11,17 +11,17 @@
     mod render_pass_pruning;
     mod render_pass_quad_walk;
     // Source: cc/trees/layer_tree_host_impl.cc:987-1807.
-    use crate::adapter::{
-        damage_context::DamageContext,
-        draw_property::ViewTransitionToken,
-
-        geometry::{Rect, Transform},
-        layer_tree_host_impl::*,
-        layer_tree_impl::{
-            Color4f, LayerTreeLayerList, LayerTreeLayerStorage, },
-        occlusion::SkBlendMode,
-        property_types::{MaskFilterInfo, ViewTransitionElementResourceId},
-    };
+    use compositor_layers::cc::trees::damage_tracker::damage_context::DamageContext;
+    use compositor_layers::cc::trees::draw_property_utils::draw_property::ViewTransitionToken;
+    use layerize_commit::geometry::Rect;
+    use layerize_commit::geometry::Transform;
+    use crate::cc::trees::layer_tree_host_impl::services::*;
+    use crate::cc::trees::layer_tree_impl::services::Color4f;
+    use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
+    use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerStorage;
+    use compositor_tree::property_types::BlendMode as SkBlendMode;
+    use layerize_commit::property_types::MaskFilterInfo;
+    use layerize_commit::property_types::ViewTransitionElementResourceId;
     use crate::cc::{
         base::region::Region,
         layers::{
@@ -46,10 +46,10 @@
 
     // Source: cc/trees/layer_tree_host_impl.cc:987-1022.
     fn AppendQuadsToFillScreen(
-        target_render_pass: &mut crate::runtime::owner_types::RenderPass,
-        root_render_surface: Option<&crate::runtime::owner_types::RenderSurface>,
+        target_render_pass: &mut crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>,
+        root_render_surface: Option<&crate::cc::layers::render_surface_impl::RenderSurfaceImpl>,
         screen_background_color: Color4f,
-        fill_region: &Region<crate::runtime::owner_types::RegionBackend>,
+        fill_region: &Region<crate::runtime::skia::SkRegion>,
     ) {
         let Some(root) = root_render_surface else {
             return;
@@ -93,7 +93,7 @@
     // Native non-owning pass pointer becomes its stable slot during this frame.
     fn FindRenderPassById(
         frame: &FrameData,
-        id: crate::runtime::owner_types::RenderPassId,
+        id: crate::runtime::frame::RenderPassId,
     ) -> Option<HostRenderPassLocation> {
         if let Some(index) = frame.render_passes.iter().position(|pass| pass.id == id) {
             return Some(HostRenderPassLocation::Bounded(index));
@@ -105,14 +105,14 @@
             .map(HostRenderPassLocation::Unbounded)
     }
 
-    struct RenderSurfacePassBuildAdapter<'a, 'services> {
+    struct RenderSurfacePassBuildWork<'a, 'services> {
         host: &'a mut LayerTreeHostImpl,
         frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services>,
         capture_tokens: &'a BTreeSet<ViewTransitionToken>,
     }
 
-    impl RenderSurfacePassBuildAdapter<'_, '_> {
+    impl RenderSurfacePassBuildWork<'_, '_> {
 
         fn render_surface_count(&self) -> usize {
             self.frame
@@ -197,7 +197,7 @@
         }
     }
 
-    struct RenderPassQuadWalkAdapter<'a, 'services> {
+    struct RenderPassQuadWalkWork<'a, 'services> {
         host: &'a mut LayerTreeHostImpl,
         frame: &'a mut FrameData,
         host_context: &'a mut HostImplContext<'services>,
@@ -207,7 +207,7 @@
         capture_context: AppendQuadsContext,
     }
 
-    impl<'a, 'services> RenderPassQuadWalkAdapter<'a, 'services> {
+    impl<'a, 'services> RenderPassQuadWalkWork<'a, 'services> {
         fn new(
             host: &'a mut LayerTreeHostImpl,
             frame: &'a mut FrameData,
@@ -231,7 +231,7 @@
             }
         }
 
-        fn target_render_pass_id(&self, target: i32) -> crate::runtime::owner_types::RenderPassId {
+        fn target_render_pass_id(&self, target: i32) -> crate::runtime::frame::RenderPassId {
             self.host
                 .active_tree_
                 .as_ref()
@@ -243,7 +243,7 @@
                 .render_pass_id()
         }
 
-        fn capture_render_pass_id(&self, target: i32) -> Option<crate::runtime::owner_types::RenderPassId> {
+        fn capture_render_pass_id(&self, target: i32) -> Option<crate::runtime::frame::RenderPassId> {
             let surface = self
                 .host
                 .active_tree_
@@ -259,7 +259,7 @@
         }
     }
 
-    impl RenderPassQuadWalkAdapter<'_, '_> {
+    impl RenderPassQuadWalkWork<'_, '_> {
 
         fn current_entry(
             &mut self,
@@ -342,7 +342,7 @@
             &mut self,
             surface: i32,
             target: i32,
-        ) -> AppendQuadsData<crate::runtime::owner_types::SurfaceId> {
+        ) -> AppendQuadsData<crate::runtime::types::SurfaceId> {
             let target_pass_id = self.target_render_pass_id(target);
             let capture_pass_id = self.capture_render_pass_id(target);
             let tree = self.host.active_tree_.as_ref().unwrap();
@@ -410,7 +410,7 @@
             let draw_mode = self.append_context.draw_mode;
             self.host
                 .WithActiveTree(self.host_context, |tree, tree_context| {
-                    crate::runtime::owner_types::WithPictureLayersContext(
+                    crate::runtime::layer_context::WithPictureLayersContext(
                         tree,
                         tree_context.host,
                         |storage, picture_context| {
@@ -431,7 +431,7 @@
             let known_resource_ids = self.known_resource_ids;
             self.host
                 .WithActiveTree(self.host_context, |tree, tree_context| {
-                    crate::runtime::owner_types::WithPictureLayersContext(tree, tree_context.host, |storage, _| {
+                    crate::runtime::layer_context::WithPictureLayersContext(tree, tree_context.host, |storage, _| {
                         storage
                             .LayerByIdMut(layer_id)
                             .unwrap()
@@ -440,7 +440,7 @@
                 });
         }
 
-        fn append_layer(&mut self, layer_id: i32, target: i32) -> AppendQuadsData<crate::runtime::owner_types::SurfaceId> {
+        fn append_layer(&mut self, layer_id: i32, target: i32) -> AppendQuadsData<crate::runtime::types::SurfaceId> {
             let target_pass_id = self.target_render_pass_id(target);
             let capture_pass_id = self.capture_render_pass_id(target);
             let frame = &mut *self.frame;
@@ -448,7 +448,7 @@
             let capture_context = &self.capture_context;
             self.host
                 .WithActiveTree(self.host_context, |tree, tree_context| {
-                    crate::runtime::owner_types::WithPictureLayersContext(
+                    crate::runtime::layer_context::WithPictureLayersContext(
                         tree,
                         tree_context.host,
                         |storage, picture_context| {
@@ -492,7 +492,7 @@
         fn layer_has_missing_tiles(&mut self, layer_id: i32) -> bool {
             self.host
                 .WithActiveTree(self.host_context, |tree, tree_context| {
-                    crate::runtime::owner_types::WithPictureLayersContext(
+                    crate::runtime::layer_context::WithPictureLayersContext(
                         tree,
                         tree_context.host,
                         |storage, picture_context| {
@@ -511,7 +511,7 @@
             }
             self.host
                 .WithActiveTree(self.host_context, |tree, tree_context| {
-                    crate::runtime::owner_types::WithPictureLayersContext(
+                    crate::runtime::layer_context::WithPictureLayersContext(
                         tree,
                         tree_context.host,
                         |storage, picture_context| {
@@ -557,16 +557,16 @@
         }
     }
 
-    struct RenderPassPruningAdapter<'a> {
+    struct RenderPassPruningWork<'a> {
         frame: &'a mut FrameData,
     }
 
-    impl RenderPassPruningAdapter<'_> {
+    impl RenderPassPruningWork<'_> {
 
         fn pass_count(&self) -> usize {
             self.frame.render_passes.len()
         }
-        fn pass_id(&self, pass: usize) -> crate::runtime::owner_types::RenderPassId {
+        fn pass_id(&self, pass: usize) -> crate::runtime::frame::RenderPassId {
             self.frame.render_passes[pass].id
         }
         fn quad_count(&self, pass: usize) -> usize {
@@ -594,7 +594,7 @@
         ) -> ViewTransitionElementResourceId {
             self.frame.render_passes[pass].quad_shared_element_resource_id(quad)
         }
-        fn quad_render_pass_id(&self, pass: usize, quad: usize) -> Option<crate::runtime::owner_types::RenderPassId> {
+        fn quad_render_pass_id(&self, pass: usize, quad: usize) -> Option<crate::runtime::frame::RenderPassId> {
             self.frame.render_passes[pass].quad_render_pass_id(quad)
         }
         fn erase_quad(&mut self, pass: usize, quad: usize) {
@@ -626,13 +626,13 @@
         }
     }
 
-    struct PrepareToDrawAdapter<'a, 'services> {
+    struct PrepareToDrawWork<'a, 'services> {
         host: &'a mut LayerTreeHostImpl,
         frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services>,
     }
 
-    impl PrepareToDrawAdapter<'_, '_> {
+    impl PrepareToDrawWork<'_, '_> {
 
         fn trace_source_prepare(&mut self) {
             self.context.services.TracePrepareToDraw(
@@ -747,12 +747,12 @@
         }
     }
 
-    struct FrameDamageAdapter<'a, 'services> {
+    struct FrameDamageWork<'a, 'services> {
         host: &'a LayerTreeHostImpl,
         context: &'a mut HostImplContext<'services>,
     }
 
-    impl FrameDamageAdapter<'_, '_> {
+    impl FrameDamageWork<'_, '_> {
         fn visibility_changed(&mut self) -> bool {
             self.host
                 .active_tree_
@@ -858,7 +858,7 @@
         }
     }
 
-    struct RenderPassPipelineAdapter<'a, 'services> {
+    struct RenderPassPipelineWork<'a, 'services> {
         host: &'a mut LayerTreeHostImpl,
         frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services>,
@@ -869,10 +869,10 @@
         commits_to_active_tree: bool,
         background_color: Color4f,
         #[cfg(debug_assertions)]
-        debug_viewport_origin: Option<crate::adapter::geometry::Point>,
+        debug_viewport_origin: Option<layerize_commit::geometry::Point>,
     }
 
-    impl<'a, 'services> RenderPassPipelineAdapter<'a, 'services> {
+    impl<'a, 'services> RenderPassPipelineWork<'a, 'services> {
         fn new(
             host: &'a mut LayerTreeHostImpl,
             frame: &'a mut FrameData,
@@ -894,13 +894,13 @@
         }
     }
 
-    impl RenderPassPipelineAdapter<'_, '_> {
+    impl RenderPassPipelineWork<'_, '_> {
         fn layer_list_empty(&self) -> bool {
             self.host.active_tree_.as_ref().unwrap().LayerListIsEmpty()
         }
 
         fn create_empty_root_pass(&mut self) {
-            let mut pass = <crate::runtime::owner_types::RenderPass as HostDrawPass>::Create();
+            let mut pass = <crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues> as HostDrawPass>::Create();
             let viewport = self
                 .host
                 .WithActiveTree(self.context, |tree, c| tree.GetDeviceViewport(c));
@@ -1100,7 +1100,7 @@
 
         fn build_render_surface_passes(&mut self) {
             self.known_resource_ids = render_pass_build::BuildRenderSurfacePasses(
-                &mut RenderSurfacePassBuildAdapter {
+                &mut RenderSurfacePassBuildWork {
                     host: self.host,
                     frame: self.frame,
                     context: self.context,
@@ -1160,7 +1160,7 @@
             let throttling_enabled = self.host.settings_.enable_compositing_based_throttling;
             let ui_tree = self.host.settings_.is_layer_tree_for_ui;
             let quad_walk = render_pass_quad_walk::AppendRenderPassQuads(
-                &mut RenderPassQuadWalkAdapter::new(
+                &mut RenderPassQuadWalkWork::new(
                     self.host,
                     self.frame,
                     self.context,
@@ -1333,15 +1333,15 @@
         }
     }
 
-    pub struct TrackedElementGeometryAdapter<'a> {
+    pub struct TrackedElementGeometryWork<'a> {
         pub tree: &'a LayerTreeImpl,
-        pub layers: Vec<&'a crate::runtime::owner_types::Layer>,
+        pub layers: Vec<&'a crate::runtime::layer::CompositorLayer>,
         pub inner_scroll_id: i32,
         pub outer_scroll_id: i32,
         pub sticky_or_viewport_scroll_cache: BTreeMap<i32, i32>,
     }
 
-    impl TrackedElementGeometryAdapter<'_> {
+    impl TrackedElementGeometryWork<'_> {
 
         fn layer_count(&self) -> usize {
             self.layers.len()
@@ -1392,7 +1392,7 @@
 
         fn append_tracked_rect(
             &mut self,
-            output: &mut crate::runtime::owner_types::TrackedElementRects,
+            output: &mut layerize_commit::viz_metadata::TrackedElementRects,
             feature: crate::runtime::metadata::TrackedElementFeature,
             rect: crate::runtime::metadata::TrackedElementRect,
         ) {
@@ -1436,12 +1436,12 @@
         }
     }
 
-    pub struct RegionCaptureGeometryAdapter<'a> {
+    pub struct RegionCaptureGeometryWork<'a> {
         pub tree: &'a LayerTreeImpl,
-        pub layers: Vec<&'a crate::runtime::owner_types::Layer>,
+        pub layers: Vec<&'a crate::runtime::layer::CompositorLayer>,
     }
 
-    impl RegionCaptureGeometryAdapter<'_> {
+    impl RegionCaptureGeometryWork<'_> {
 
         fn layer_count(&self) -> usize {
             self.layers.len()
@@ -1462,9 +1462,9 @@
                 rect,
             );
             let root = self.tree.RootRenderSurface().unwrap();
-            let content = crate::adapter::geometry::ToEnclosedRect(MathUtil::MapClippedRect(
+            let content = layerize_commit::geometry::ToEnclosedRect(MathUtil::MapClippedRect(
                 crate::cc::layers::render_surface_impl::RenderSurfaceImpl::screen_space_transform(root),
-                crate::adapter::layer_tree_host_impl::HostScrollRenderSurface::DrawableContentRect(
+                crate::cc::trees::layer_tree_host_impl::services::HostScrollRenderSurface::DrawableContentRect(
                     root,
                     self.tree.property_trees(),
                 ),
@@ -1475,7 +1475,7 @@
 
         fn set_capture_bound(
             &mut self,
-            output: &mut crate::runtime::owner_types::RegionCaptureBounds,
+            output: &mut layerize_commit::viz_metadata::RegionCaptureBounds,
             id: crate::runtime::metadata::RegionCaptureCropId,
             rect: Rect,
         ) {
@@ -1489,7 +1489,7 @@
             let tree = self.active_tree_.as_ref().unwrap();
             debug_assert!(!tree.needs_update_draw_properties());
             debug_assert!(self.CanDraw(context));
-            frame_damage::HasFrameDamage(&mut FrameDamageAdapter {
+            frame_damage::HasFrameDamage(&mut FrameDamageWork {
                 host: self,
                 context,
             })
@@ -1507,7 +1507,7 @@
             debug_assert!(self.CanDraw(host_context));
             debug_assert!(!expects_to_draw || self.settings_.trees_in_viz_in_viz_process);
             render_pass_pipeline::CalculateRenderPasses(
-                &mut RenderPassPipelineAdapter::new(self, frame, host_context),
+                &mut RenderPassPipelineWork::new(self, frame, host_context),
                 expects_to_draw,
             )
             .0
@@ -1526,7 +1526,7 @@
         ) -> DrawResult {
             debug_assert!(!expects_to_draw || self.settings_.trees_in_viz_in_viz_process);
             draw_preparation::PrepareToDraw(
-                &mut PrepareToDrawAdapter {
+                &mut PrepareToDrawWork {
                     host: self,
                     frame,
                     context,
@@ -1538,7 +1538,7 @@
         // Source: cc/trees/layer_tree_host_impl.cc:1663-1766.
         pub fn RemoveRenderPasses(&mut self, frame: &mut FrameData) {
             render_pass_pruning::RemoveUnreachableRenderPasses(
-                &mut RenderPassPruningAdapter { frame },
+                &mut RenderPassPruningWork { frame },
             );
         }
         // Source: cc/trees/layer_tree_host_impl.cc:1768-1770.

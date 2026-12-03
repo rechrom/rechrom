@@ -3,12 +3,11 @@
     use super::*;
     // Source: cc/trees/layer_tree_host_impl.cc:4431-5180.
     // Existing canonical owner definitions excluded:4832-4834,4836-4842,4988-4994.
-    use crate::adapter::{
-        geometry::PointF,
-        image_animation::{kDefaultFrameIndex, PaintImageId},
-        input_handler::InputScrollNodeId,
-        time::TimeTicks,
-    };
+    use layerize_commit::geometry::PointF;
+    use compositor_layers::cc::trees::image_animation_controller::image_animation::kDefaultFrameIndex;
+    use compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId;
+    use compositor_input::input_types::InputScrollNodeId;
+    use compositor_scheduler::TimeTicks;
     use crate::cc::trees::{
         compositor_commit_data::{CompositorCommitData, ScrollbarsUpdateInfo},
         property_tree::ScrollTree,
@@ -114,7 +113,7 @@
             &mut self,
             require_full_sync: bool,
             context: &mut HostImplContext<'_>,
-        ) -> UIResourceChangeMap<crate::adapter::layer_tree_impl::UIResourceId> {
+        ) -> UIResourceChangeMap<crate::cc::trees::layer_tree_impl::services::UIResourceId> {
             if require_full_sync {
                 self.ui_resource_changes_.clear();
                 if self
@@ -304,7 +303,7 @@
                 .OnCanDrawStateChanged(self.delegate_, can_draw);
             self.SetFullViewportDamage(context);
             self.SetRequiresHighResToDraw();
-            use crate::adapter::unbounded::LocalSurfaceId;
+            use compositor_values::local_surface_id::LocalSurfaceId;
             if self.GetCurrentLocalSurfaceId(context).is_valid()
                 && !self.settings_.trees_in_viz_in_viz_process
             {
@@ -315,13 +314,13 @@
         // Source: cc/trees/layer_tree_host_impl.cc:4700-4702.
         pub fn SetBeginFrameSource(
             &mut self,
-            source: Option<&std::sync::Arc<dyn crate::adapter::scheduler_host::BeginFrameSource>>,
+            source: Option<&std::sync::Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
             context: &mut HostImplContext<'_>,
         ) {
             SetBeginFrameSourceForLiveDelegate(self.delegate_, source, context.services);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:4704-4706.
-        pub fn DrawTransform(&self) -> &crate::runtime::owner_types::Transform {
+        pub fn DrawTransform(&self) -> &layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion> {
             &self.external_transform_
         }
         // Source: cc/trees/layer_tree_host_impl.cc:4708-4716.
@@ -693,7 +692,7 @@
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5132-5153.
         pub fn UpdateChildLocalSurfaceId(&mut self, context: &mut HostImplContext<'_>) {
-            use crate::adapter::unbounded::LocalSurfaceId;
+            use compositor_values::local_surface_id::LocalSurfaceId;
             if !self
                 .active_tree_
                 .as_ref()
@@ -813,7 +812,7 @@
     // One source body shared by the owner entry and synchronous binding callback.
     fn SetBeginFrameSourceForLiveDelegate(
         delegate: HostImplDelegateId,
-        source: Option<&std::sync::Arc<dyn crate::adapter::scheduler_host::BeginFrameSource>>,
+        source: Option<&std::sync::Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
         services: &mut dyn HostFrameSinkCallbackServices,
     ) {
         services.DelegateSetBeginFrameSource(delegate, source);
@@ -831,7 +830,7 @@
     impl HostFrameSinkClientFacade for HostImplLiveFrameSinkClient<'_> {
         fn SetBeginFrameSource(
             &mut self,
-            source: Option<&std::sync::Arc<dyn crate::adapter::scheduler_host::BeginFrameSource>>,
+            source: Option<&std::sync::Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
         ) {
             SetBeginFrameSourceForLiveDelegate(self.delegate, source, self.services);
         }

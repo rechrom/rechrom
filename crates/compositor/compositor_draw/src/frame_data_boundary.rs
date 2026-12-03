@@ -4,8 +4,9 @@ use compositor_tree::LayerTreeId;
 
 /// A live, current active-tree borrow. The ID must identify this resident
 /// allocation, never a recycled slot number or a newly materialized list.
-// C2: moves with LayerTreeHostImpl (sole impl in the facade's
-// layer_tree_host_impl adapter; becomes a direct LayerTreeImpl read).
+// Kept: LayerTreeImpl::GetRenderSurfaceList() upward read of FrameData (a
+// value below LayerTreeImpl); impls: LayerTreeImpl and the RenderPassState
+// borrow split of LayerTreeHostImpl.
 pub trait FrameDataSurfaceList {
     fn ActiveTreeId(&self) -> LayerTreeId;
     fn GetActiveRenderSurfaceList(&self) -> &[i32];

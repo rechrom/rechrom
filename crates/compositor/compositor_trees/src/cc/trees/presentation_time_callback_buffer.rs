@@ -1,6 +1,9 @@
+pub mod callback;
 // Compatibility aliases for frame-owned presentation callback ordering.
 
-use crate::adapter::presentation::{Callback, SuccessfulCallback, SuccessfulCallbackWithDetails};
+use crate::cc::trees::presentation_time_callback_buffer::callback::Callback;
+use crate::cc::trees::presentation_time_callback_buffer::callback::SuccessfulCallback;
+use crate::cc::trees::presentation_time_callback_buffer::callback::SuccessfulCallbackWithDetails;
 
 pub type PendingCallbacks<F, D> = compositor_draw::presentation_callback_buffer::PendingCallbacks<
     Callback<F>,

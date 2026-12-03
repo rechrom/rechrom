@@ -1,3 +1,4 @@
+pub mod draw_property;
 // Translation status: complete
 // Copyright 2014 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
@@ -14,10 +15,11 @@ use super::{
     effect_node::RenderSurfaceReason,
     property_ids::*,
 };
-use crate::adapter::{
-    draw_property::DrawPropertyTrees,
-    geometry::{Rect, RectF, Transform, Vector2dF},
-};
+use crate::cc::trees::draw_property_utils::draw_property::DrawPropertyTrees;
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::RectF;
+use layerize_commit::geometry::Transform;
+use layerize_commit::geometry::Vector2dF;
 use crate::cc::base::math_util::MathUtil;
 /// gfx::Transform, the concrete transform value of the impl property trees.
 type GfxTransform = layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>;
@@ -170,9 +172,9 @@ pub fn DrawTransformForLayer(
 }
 // Source: cc/trees/draw_property_utils.h:70-71; cc/trees/draw_property_utils.cc:1648-1725.
 pub fn LayerVisibleRect(
-    layer: &(impl crate::adapter::draw_property::LayerVisibleRectLayer
+    layer: &(impl crate::cc::trees::draw_property_utils::draw_property::LayerVisibleRectLayer
           + ?Sized),
-    content_bounds: crate::adapter::geometry::Size,
+    content_bounds: layerize_commit::geometry::Size,
     p: Option<&DrawPropertyTrees>,
 ) -> Rect {
     let content = Rect::new(0, 0, content_bounds.width(), content_bounds.height());

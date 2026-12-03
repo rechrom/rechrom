@@ -4,7 +4,7 @@
 // found in the LICENSE file.
 // Source: cc/debug/debug_colors.h:1-16,139-141; cc/debug/debug_colors.cc:1-11,377.
 // Modules and an uninstantiable namespace type express includes/export/namespace.
-use crate::adapter::layer_tree_impl::Color4f;
+use crate::cc::layers::layer_impl::layer_tree_impl::Color4f;
 pub enum DebugColors {}
 impl DebugColors {
     // Source: cc/debug/debug_colors.h:64.

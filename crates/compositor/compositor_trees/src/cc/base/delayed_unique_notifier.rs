@@ -4,10 +4,11 @@
 // found in the LICENSE file.
 // Source: cc/base/delayed_unique_notifier.h:1-75
 // Source: cc/base/delayed_unique_notifier.cc:1-97
-use crate::adapter::{
-    task_runner::{RepeatingClosure, SequencedTaskRunner, TaskLocation},
-    time::{TimeDelta, TimeTicks},
-};
+use compositor_values::task_runner::RepeatingClosure;
+use compositor_values::task_runner::SequencedTaskRunner;
+use compositor_values::task_runner::TaskLocation;
+use compositor_scheduler::TimeDelta;
+use compositor_scheduler::TimeTicks;
 use std::sync::{Arc, Mutex, Weak};
 
 // Source: cc/base/delayed_unique_notifier.h:21-71

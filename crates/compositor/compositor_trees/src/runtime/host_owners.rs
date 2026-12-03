@@ -1,13 +1,14 @@
 //! External native allocations supplied to HostImpl. The wrappers expose only
 //! the precise native capability; none owns a compositor tree, Page or policy.
 use super::resources::{RasterReturnedResource, RasterSyncToken, RasterTransferableResource};
-use crate::adapter::{
-    layer_tree_host_impl::{
-        HostImplImageDecodeCache, HostRasterContextLock,
-        HostSharedImageInterfaceId, HostUIResourceProvider, HostUIResourceReleaseClient,
-        HostUIResourceReleaseTask, },
-    layer_tree_impl::{ResourceId, UIResourceId},
-};
+use crate::cc::trees::layer_tree_host_impl::services::HostImplImageDecodeCache;
+use crate::cc::trees::layer_tree_host_impl::services::HostRasterContextLock;
+use crate::cc::trees::layer_tree_host_impl::services::HostSharedImageInterfaceId;
+use crate::cc::trees::layer_tree_host_impl::services::HostUIResourceProvider;
+use crate::cc::trees::layer_tree_host_impl::services::HostUIResourceReleaseClient;
+use crate::cc::trees::layer_tree_host_impl::services::HostUIResourceReleaseTask;
+use crate::cc::trees::layer_tree_impl::services::ResourceId;
+use crate::cc::trees::layer_tree_impl::services::UIResourceId;
 
 pub trait RasterContextProviderBackend: Send + Sync {
     fn Lock(&self) -> Box<dyn HostRasterContextLock>;
@@ -43,7 +44,7 @@ pub trait ClientResourceProviderBackend: HostUIResourceProvider
     fn CreateScopedBatchResourcesRelease(
         &mut self,
         enabled: bool,
-    ) -> Box<dyn crate::adapter::client_layer_tree_host_impl::ClientBatchResourceRelease>;
+    ) -> Box<dyn crate::cc::trees::client_layer_tree_host_impl::services::ClientBatchResourceRelease>;
 
     fn SetVisible(&mut self, visible: bool);
     fn SetEvicted(&mut self, evicted: bool);
@@ -109,9 +110,9 @@ impl FrameSorter {
 // LayerTreeImpl request facet below is impl-side.
 pub use layerize_commit::ui_resource::UIResourceRequest;
 // Kept: extension facet on the commit vocabulary's UIResourceRequest (foreign type).
-impl crate::adapter::layer_tree_impl::LayerTreeUIResourceRequest for UIResourceRequest
+impl crate::cc::trees::layer_tree_impl::services::LayerTreeUIResourceRequest for UIResourceRequest
 {
-    fn GetType(&self) -> crate::adapter::layer_tree_impl::UIResourceRequestType {
+    fn GetType(&self) -> crate::cc::trees::layer_tree_impl::services::UIResourceRequestType {
         self.kind
     }
     fn GetId(&self) -> UIResourceId {
@@ -123,8 +124,8 @@ impl crate::adapter::layer_tree_impl::LayerTreeUIResourceRequest for UIResourceR
 }
 /// No-op scopes are not provided: a native sequence checker must be supplied
 /// by the Page's executor and validates the actual calling sequence.
-pub struct SequenceChecker(pub Box<dyn crate::adapter::presentation::SequenceChecker>);
-impl crate::adapter::presentation::SequenceChecker for SequenceChecker {
+pub struct SequenceChecker(pub Box<dyn crate::cc::trees::presentation_time_callback_buffer::callback::SequenceChecker>);
+impl crate::cc::trees::presentation_time_callback_buffer::callback::SequenceChecker for SequenceChecker {
     fn Check(&self) {
         self.0.Check()
     }
@@ -133,13 +134,13 @@ impl crate::adapter::presentation::SequenceChecker for SequenceChecker {
 /// Source non-owning task-runner provider reads the injected executors. They
 /// are independent resources; this constructor creates no thread or clock.
 pub struct TaskRunnerProvider {
-    pub main_thread: std::sync::Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>,
-    pub impl_thread: Option<std::sync::Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>>,
+    pub main_thread: std::sync::Arc<dyn compositor_values::task_runner::SequencedTaskRunner>,
+    pub impl_thread: Option<std::sync::Arc<dyn compositor_values::task_runner::SequencedTaskRunner>>,
 }
 impl TaskRunnerProvider {
     pub fn new(
-        main_thread: std::sync::Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>,
-        impl_thread: Option<std::sync::Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>>,
+        main_thread: std::sync::Arc<dyn compositor_values::task_runner::SequencedTaskRunner>,
+        impl_thread: Option<std::sync::Arc<dyn compositor_values::task_runner::SequencedTaskRunner>>,
     ) -> Self {
         Self {
             main_thread,
@@ -156,18 +157,18 @@ pub use layerize_commit::swap_promise::SwapPromise;
 pub use layerize_commit::view_transition_request::{
     ViewTransitionCaptureCallback, ViewTransitionRequest,
 };
-impl crate::adapter::layer_tree_impl::LayerTreeViewTransitionRequest for ViewTransitionRequest {
+impl crate::cc::trees::layer_tree_impl::services::LayerTreeViewTransitionRequest for ViewTransitionRequest {
     fn IsSave(&self) -> bool {
         ViewTransitionRequest::IsSave(self)
     }
-    fn token(&self) -> crate::adapter::draw_property::ViewTransitionToken {
+    fn token(&self) -> compositor_layers::cc::trees::draw_property_utils::draw_property::ViewTransitionToken {
         ViewTransitionRequest::token(self)
     }
     fn sequence_id(&self) -> u32 {
         ViewTransitionRequest::sequence_id(self)
     }
 }
-impl crate::adapter::layer_tree_host_impl::HostMetadataTransitionRequest for ViewTransitionRequest {
+impl crate::cc::trees::layer_tree_host_impl::services::HostMetadataTransitionRequest for ViewTransitionRequest {
     fn delay_layer_tree_view_deletion(&self) -> bool {
         ViewTransitionRequest::delay_layer_tree_view_deletion(self)
     }
@@ -177,12 +178,12 @@ impl crate::adapter::layer_tree_host_impl::HostMetadataTransitionRequest for Vie
 }
 pub struct ColorSpaceCache(
     pub  Box<
-        dyn crate::adapter::layer_tree_host_impl::HostColorSpaceCache<
+        dyn crate::cc::trees::layer_tree_host_impl::services::HostColorSpaceCache<
             super::resources::RasterColorSpace,
         >,
     >,
 );
-impl crate::adapter::layer_tree_host_impl::HostColorSpaceCache<super::resources::RasterColorSpace>
+impl crate::cc::trees::layer_tree_host_impl::services::HostColorSpaceCache<super::resources::RasterColorSpace>
     for ColorSpaceCache
 {
     fn Get(&mut self, key: &super::resources::RasterColorSpace) -> Option<&bool> {
@@ -200,18 +201,18 @@ impl crate::adapter::layer_tree_host_impl::HostColorSpaceCache<super::resources:
 /// subtype or fabricated controller instance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VideoFrameControllerClient {
-    pub owner: crate::adapter::layer_tree_impl::LayerTreeHostId,
+    pub owner: crate::cc::trees::layer_tree_impl::services::LayerTreeHostId,
 }
 
 pub trait ChildLocalSurfaceIdAllocatorBackend:
-    crate::adapter::layer_tree_host_impl::HostChildLocalSurfaceIdAllocator
+    crate::cc::trees::layer_tree_host_impl::services::HostChildLocalSurfaceIdAllocator
 {
     fn CurrentLocalSurfaceId(&self) -> &super::types::LocalSurfaceId;
     fn GetCurrentLocalSurfaceId(&self) -> super::types::LocalSurfaceId;
     fn UpdateFromParent(&mut self, id: &super::types::LocalSurfaceId);
 }
 pub struct ChildLocalSurfaceIdAllocator(pub Box<dyn ChildLocalSurfaceIdAllocatorBackend>);
-impl crate::adapter::layer_tree_host_impl::HostChildLocalSurfaceIdAllocator
+impl crate::cc::trees::layer_tree_host_impl::services::HostChildLocalSurfaceIdAllocator
     for ChildLocalSurfaceIdAllocator
 {
     fn GenerateId(&mut self) {
@@ -242,7 +243,7 @@ pub trait EventsMetricsManagerBackend {
     fn SaveActiveEventMetrics(&mut self);
     fn SetDidScroll(&mut self, scrolled: bool);
     fn DropSavedEventMetricsForNoFrameUpdate(&mut self);
-    fn DidApplyScroll(&mut self, id: crate::adapter::input_types::ElementId);
+    fn DidApplyScroll(&mut self, id: compositor_input::input_types::ElementId);
     fn GetScopedMonitor(
         &mut self,
         callback: super::input::EventMetricsDoneCallback,
@@ -256,8 +257,8 @@ pub struct SkColorType(pub u32);
 pub trait DarkModeFilterBackend: Send + Sync {
     fn ApplyToColor(
         &self,
-        color: crate::adapter::layer_tree_impl::Color4f,
-    ) -> crate::adapter::layer_tree_impl::Color4f;
+        color: crate::cc::trees::layer_tree_impl::services::Color4f,
+    ) -> crate::cc::trees::layer_tree_impl::services::Color4f;
 }
 pub trait ImageDecodeFactoryBackend {
     fn ToClosestSkColorType(
@@ -279,7 +280,7 @@ pub trait ImageDecodeFactoryBackend {
     ) -> Box<ImageDecodeCache>;
 }
 pub struct ImageDecodeFactory(pub Box<dyn ImageDecodeFactoryBackend>);
-impl crate::adapter::layer_tree_host_impl::HostImplImageDecodeFactory for ImageDecodeFactory {
+impl crate::cc::trees::layer_tree_host_impl::services::HostImplImageDecodeFactory for ImageDecodeFactory {
     type ImageDecodeCache = ImageDecodeCache;
     // Source: cc/trees/layer_tree_host_impl.cc:426-440. The worker
     // provider is nullable and remains unused in the software cache branch.
@@ -324,8 +325,8 @@ impl HostRasterContextLock for RasterContextLock {
     }
     fn FeatureStatus(
         &self,
-        feature: crate::adapter::layer_tree_host_impl::HostGpuFeatureType,
-    ) -> crate::adapter::layer_tree_host_impl::HostGpuFeatureStatus {
+        feature: crate::cc::trees::layer_tree_host_impl::services::HostGpuFeatureType,
+    ) -> crate::cc::trees::layer_tree_host_impl::services::HostGpuFeatureStatus {
         self.0.FeatureStatus(feature)
     }
     fn msaa_is_slow(&self) -> bool {
@@ -344,7 +345,7 @@ pub trait RenderFrameMetadataObserverBackend {
     fn ReportScrollJankStats(&mut self, total: u32, janky: u32);
     fn ObserveRenderFrameSubmission(
         &mut self,
-        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorHostTypes>,
+        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata,
         frame: &mut super::metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
         force: bool,
     );
@@ -355,7 +356,7 @@ pub struct RenderFrameMetadataObserver(
 impl RenderFrameMetadataObserver {
     pub fn ObserveRenderFrameSubmission(
         &mut self,
-        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorHostTypes>,
+        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata,
         frame: &mut super::metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
         force: bool,
     ) {
@@ -378,10 +379,10 @@ pub use compositor_values::layer_tree_mutator::{LayerTreeMutator, LayerTreeMutat
 pub trait PaintWorkletLayerPainterBackend {
     fn DispatchWorklets(
         &mut self,
-        jobs: crate::adapter::client_layer_tree_host_impl::PaintWorkletJobMap,
-        owner: crate::adapter::layer_tree_host_impl::HostImplWeak,
+        jobs: crate::cc::trees::client_layer_tree_host_impl::services::PaintWorkletJobMap,
+        owner: crate::cc::trees::layer_tree_host_impl::services::HostImplWeak,
     ) -> Option<
-        crate::adapter::client_layer_tree_host_impl::PaintWorkletJobMap,
+        crate::cc::trees::client_layer_tree_host_impl::services::PaintWorkletJobMap,
     >;
     fn HasOngoingDispatch(&self) -> bool;
 }
@@ -403,7 +404,7 @@ pub trait LayerContextBackend {
     fn SetTargetLocalSurfaceId(&mut self, local: &super::types::LocalSurfaceId);
 }
 pub struct LayerContext(pub Box<dyn LayerContextBackend>);
-impl crate::adapter::layer_tree_host_impl::HostUnboundedLayerContext for LayerContext {
+impl crate::cc::trees::layer_tree_host_impl::services::HostUnboundedLayerContext for LayerContext {
     fn SetUnboundedFrameSinkId(
         &mut self,
         sink: &super::types::FrameSinkId,

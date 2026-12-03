@@ -8,21 +8,19 @@ use super::{
     metadata::FrameTokenGenerator,
     types::LocalSurfaceId,
 };
-use crate::{
-    adapter::{
-        begin_frame::BeginFrameArgs,
-        geometry::{Rect, ScaleToEnclosingRect},
-        layer_tree_host_impl::{HostImplDelegateId, HostImplEServices, HostImplFrameSinkId},
-        scheduler_host::BeginFrameAck,
-        time::TimeTicks,
-        trace_sink::{TraceEvent, TraceSink},
-    },
-    cc::{
-        raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner,
-        scheduler::scheduler::FrameSkippedReason, tiles::tile_manager::RasterCompletion,
-    },
-    CompositorTypes,
-};
+use compositor_scheduler::begin_frame::BeginFrameArgs;
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::ScaleToEnclosingRect;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplDelegateId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplEServices;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplFrameSinkId;
+use compositor_scheduler::scheduler_host::BeginFrameAck;
+use compositor_scheduler::TimeTicks;
+use compositor_scheduler::trace_sink::TraceEvent;
+use compositor_scheduler::trace_sink::TraceSink;
+use crate::cc::raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner;
+use crate::cc::scheduler::scheduler::FrameSkippedReason;
+use crate::cc::tiles::tile_manager::RasterCompletion;
 use std::sync::Arc;
 struct FrameTrace {
     events: Arc<dyn super::services::EventSink>,
@@ -44,7 +42,7 @@ pub(crate) struct BeginFrameServices {
 }
 impl BeginFrameServices {
     pub(crate) fn new(capabilities: Arc<FactoryCapabilities>) -> Self {
-        use crate::adapter::layer_tree_impl::draw_host::LayerTreeDrawServices;
+        use compositor_trees::cc::trees::layer_tree_impl::services::draw_host::LayerTreeDrawServices;
         let trace = FrameTrace {
             events: capabilities.events.clone(),
             enabled: capabilities.render.TraceCategoryEnabled(),

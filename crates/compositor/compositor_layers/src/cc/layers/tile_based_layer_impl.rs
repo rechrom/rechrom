@@ -1,3 +1,4 @@
+pub mod render_pass;
 #[allow(unused_imports)]
 use crate::traits::*;
 // Translation status: complete
@@ -11,27 +12,31 @@ use super::{
     append_quads_context::AppendQuadsContext, append_quads_data::AppendQuadsData,
     draw_mode::DrawMode, layer_impl::LayerImpl,
 };
-use crate::{
-    adapter::{
-        geometry::{self, Rect, RectF, Size, SizeF, Transform, Vector2d},
-        layer_impl::{LayerImplContext, LayerImplSharedQuadState},
-        layer_tree_impl::{Color4f, LayerTreeId, ResourceId},
-        property_tree::PropertyTreeTransform,
-        solid_color_layer_impl::SolidColorRenderPass,
-        tile_based_layer_impl::*,
-    },
-    cc::{
-        base::math_util::MathUtil,
-        debug::{debug_colors::DebugColors, layer_tree_debug_state::DebugBorderType},
-        tiles::{
-            tile_draw_info::Mode,
-            tile_priority::TileResolution,
-            tiling_internal::TileLike,
-            tiling_set_coverage_iterator::{TilingSetCoverageIterator, TilingWithCover},
-        },
-        trees::{occlusion::Occlusion, property_ids::kInvalidPropertyNodeId},
-    },
-};
+use layerize_commit::geometry;
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::RectF;
+use layerize_commit::geometry::Size;
+use layerize_commit::geometry::SizeF;
+use layerize_commit::geometry::Transform;
+use layerize_commit::geometry::Vector2d;
+use crate::cc::layers::layer_impl::context::LayerImplContext;
+use crate::cc::layers::layer_impl::context::LayerImplSharedQuadState;
+use crate::cc::layers::layer_impl::layer_tree_impl::Color4f;
+use crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeId;
+use crate::cc::layers::layer_impl::layer_tree_impl::ResourceId;
+use layerize_commit::property_tree_services::PropertyTreeTransform;
+use crate::cc::layers::solid_color_layer_impl::render_pass::SolidColorRenderPass;
+use crate::cc::layers::tile_based_layer_impl::render_pass::*;
+use crate::cc::base::math_util::MathUtil;
+use crate::cc::debug::debug_colors::DebugColors;
+use crate::cc::debug::layer_tree_debug_state::DebugBorderType;
+use crate::cc::tiles::tile_draw_info::Mode;
+use crate::cc::tiles::tile_priority::TileResolution;
+use crate::cc::tiles::tiling_internal::TileLike;
+use crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator;
+use crate::cc::tiles::tiling_set_coverage_iterator::TilingWithCover;
+use crate::cc::trees::occlusion::Occlusion;
+use crate::cc::trees::property_ids::kInvalidPropertyNodeId;
 use std::marker::PhantomData;
 type Coverage<'a, T> = TilingSetCoverageIterator<
     'a,

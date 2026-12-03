@@ -3,20 +3,19 @@
     use super::*;
     // Source: cc/trees/layer_tree_host_impl.cc:1808-2395.
     // Existing canonical definitions excluded: cc:1809-1863,1865-1877.
-    use crate::adapter::{
-        geometry::RectF,
-        image_animation::{kDefaultFrameIndex, WhichTree},
-        layer_tree_impl::{LayerTreeLayerList},
-        property_types::ViewTransitionElementResourceId,
-    };
+    use layerize_commit::geometry::RectF;
+    use compositor_layers::cc::trees::image_animation_controller::image_animation::kDefaultFrameIndex;
+    use compositor_layers::cc::trees::image_animation_controller::image_animation::WhichTree;
+    use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
+    use layerize_commit::property_types::ViewTransitionElementResourceId;
     impl LayerTreeHostImpl {
         // Source: cc/trees/layer_tree_host_impl.cc:1879-1885.
         pub fn SetTargetLocalSurfaceId(
             &mut self,
-            id: &crate::runtime::owner_types::LocalSurfaceId,
+            id: &compositor_values::surface_id::LocalSurfaceId,
             context: &mut HostImplContext<'_>,
         ) {
-            use crate::adapter::unbounded::LocalSurfaceId;
+            use compositor_values::local_surface_id::LocalSurfaceId;
             self.target_local_surface_id_ = id.clone();
             if let Some(layer_context) = self.layer_context_.as_mut() {
                 if id.is_valid() {
@@ -29,12 +28,12 @@
         // Source: cc/trees/layer_tree_host_impl.cc:1887-1899.
         pub fn BuildRasterQueue(
             &self,
-            priority: crate::adapter::scheduler::TreePriority,
+            priority: compositor_scheduler::services::TreePriority,
             queue_type: HostRasterQueueType,
             context: &mut HostImplContext<'_>,
         ) -> Box<dyn crate::cc::tiles::raster_tile_priority_queue::RasterTilePriorityQueue>
         where
-            <crate::runtime::owner_types::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+            <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
 {
             context.services.TraceHostImplCEvent(
                 "disabled-by-default-cc.debug",
@@ -52,7 +51,7 @@
             context: &mut HostImplContext<'_>,
         ) -> Box<crate::cc::tiles::eviction_tile_priority_queue::EvictionTilePriorityQueue>
         where
-            <crate::runtime::owner_types::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+            <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
 {
             context.services.TraceHostImplCEvent(
                 "disabled-by-default-cc.debug",
@@ -83,7 +82,7 @@
             )
         }
         // Source: cc/trees/layer_tree_host_impl.cc:1922-1932.
-        pub fn GetDisplayColorSpaces(&self) -> crate::runtime::owner_types::DisplayColorSpaces {
+        pub fn GetDisplayColorSpaces(&self) -> compositor_values::display_color_spaces::RasterDisplayColorSpaces {
             if let Some(pending) = self.pending_tree_.as_ref() {
                 return pending.display_color_spaces().clone();
             }
@@ -151,7 +150,7 @@
         // Source: cc/trees/layer_tree_host_impl.cc:2009-2024.
         pub fn GetMSAASampleCountForRaster(
             &self,
-            display_list: &crate::runtime::owner_types::DisplayItemList,
+            display_list: &crate::runtime::paint::ContentDisplayItemList<crate::runtime::skia::SkRegion>,
             context: &mut HostImplContext<'_>,
         ) -> i32 {
             RasterMSAASampleCountForHost(
@@ -203,7 +202,7 @@
         // Source: cc/trees/layer_tree_host_impl.cc:2068-2108.
         pub fn NotifyTileStateChanged(
             &mut self,
-            tile: &crate::runtime::owner_types::Tile,
+            tile: &crate::cc::tiles::tile::Tile,
             update_damage: bool,
             set_needs_redraw: bool,
             context: &mut HostImplContext<'_>,
@@ -233,8 +232,8 @@
             // tiling and services. Complete that call before borrowing the layer
             // again for the subsequent Viz transport query.
             let mut notify = |tree: &mut LayerTreeImpl, c: &mut LayerTreeContext<'_>| {
-                crate::runtime::owner_types::WithPictureLayersContext(tree, c.host, |storage, picture_context| {
-                    use crate::adapter::layer_tree_impl::LayerTreeLayerStorage;
+                crate::runtime::layer_context::WithPictureLayersContext(tree, c.host, |storage, picture_context| {
+                    use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerStorage;
                     let Some(layer) = storage.LayerByIdMut(tile.layer_id()) else {
                         return false;
                     };
@@ -307,7 +306,7 @@
         // Source: cc/trees/layer_tree_host_impl.cc:2133-2137.
         pub fn SetTreeActivationCallback(
             &mut self,
-            callback: Option<crate::adapter::task_runner::RepeatingClosure>,
+            callback: Option<compositor_values::task_runner::RepeatingClosure>,
             context: &mut HostImplContext<'_>,
         ) {
             debug_assert!(context.services.IsImplThread(self.task_runner_provider_));
@@ -346,7 +345,7 @@
         pub fn SetExternalTilePriorityConstraints(
             &mut self,
             viewport_rect: &Rect,
-            _transform: &crate::runtime::owner_types::Transform,
+            _transform: &layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
             context: &mut HostImplContext<'_>,
         ) {
             let tile_priority_params_changed =
@@ -408,7 +407,7 @@
             };
             context.services.PostCompositorTask(
                 runner,
-                crate::adapter::task_runner::TaskLocation {
+                compositor_values::task_runner::TaskLocation {
                     function: "LayerTreeHostImpl::DidPresentCompositorFrame",
                     file: "cc/trees/layer_tree_host_impl.cc",
                     line: 2212,
@@ -464,7 +463,7 @@
         // Source: cc/trees/layer_tree_host_impl.cc:2279-2333.
         pub fn OnDraw(
             &mut self,
-            transform: &crate::runtime::owner_types::Transform,
+            transform: &layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
             viewport: &Rect,
             resourceless_software_draw: bool,
             skip_draw: bool,
@@ -572,7 +571,7 @@
         // Source: cc/trees/layer_tree_host_impl.cc:2361-2372.
         pub fn OnSurfaceEvicted(
             &mut self,
-            id: &crate::runtime::owner_types::LocalSurfaceId,
+            id: &compositor_values::surface_id::LocalSurfaceId,
             context: &mut HostImplContext<'_>,
         ) {
             if context
@@ -593,7 +592,7 @@
         // Source: cc/trees/layer_tree_host_impl.cc:2374-2380.
         pub fn ReportEventLatency(
             &mut self,
-            args: &crate::adapter::begin_frame::BeginFrameArgs,
+            args: &compositor_scheduler::begin_frame::BeginFrameArgs,
             latencies: Vec<crate::runtime::host_metrics::EventLatencyData>,
             context: &mut HostImplContext<'_>,
         ) {
@@ -731,11 +730,11 @@
     // Live references to the exact resident siblings read/written by resource return.
     // The frame-sink client gets this narrow lexical borrow, never a HostImpl owner.
     pub struct HostImplResourceReturnParts<'a> {
-        owner: crate::adapter::layer_tree_impl::LayerTreeHostId,
-        resource_provider: &'a mut Option<Box<crate::runtime::owner_types::ClientResourceProvider>>,
+        owner: crate::cc::trees::layer_tree_impl::services::LayerTreeHostId,
+        resource_provider: &'a mut Option<Box<crate::runtime::host_owners::ClientResourceProvider>>,
         resource_pool: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool>>,
         deleted_ui_resources:
-            &'a mut HashMap<crate::adapter::layer_tree_impl::UIResourceId, UIResourceData>,
+            &'a mut HashMap<crate::cc::trees::layer_tree_impl::services::UIResourceId, UIResourceData>,
         visible: &'a bool,
         has_valid_sink: &'a bool,
         sink: &'a Option<HostImplFrameSinkId>,
@@ -778,7 +777,7 @@
         let runner = GetTaskRunnerForLiveProvider(*parts.task_runner_provider, services);
         services.PostDelayedCompositorTask(
             runner,
-            crate::adapter::task_runner::TaskLocation {
+            compositor_values::task_runner::TaskLocation {
                 function: "LayerTreeHostImpl::ReclaimResources",
                 file: "cc/trees/layer_tree_host_impl.cc",
                 line: 2259,

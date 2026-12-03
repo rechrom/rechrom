@@ -1,10 +1,9 @@
 //! External activation capabilities for the canonical Host. Tree switching,
 //! raster-capability selection and cache lifetime remain in the translated stem.
 use super::{engine_factory::FactoryCapabilities, host_owners::*, resource_events::ResourceEffect};
-use crate::{
-    adapter::{layer_tree_host_impl::*, layer_tree_impl::LayerTreeId},
-    cc::trees::layer_tree_impl::LayerTreeImpl,
-};
+use compositor_trees::cc::trees::layer_tree_host_impl::services::*;
+use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeId;
+use crate::cc::trees::layer_tree_impl::LayerTreeImpl;
 use std::sync::Arc;
 
 pub(crate) struct ActivationServices {
@@ -43,7 +42,7 @@ impl HostImplFServices for ActivationServices {
     }
     fn TraceActivateSyncTree(
         &self,
-        trace: &mut dyn FnMut() -> crate::adapter::commit_types::BeginMainFrameTraceId,
+        trace: &mut dyn FnMut() -> compositor_tree::commit_types::BeginMainFrameTraceId,
     ) {
         if self.capabilities.frame_trace_categories.contains("cc") {
             let id = trace();
@@ -86,7 +85,7 @@ impl HostImplFServices for ActivationServices {
     }
     fn RunTreeActivationCallback(
         &mut self,
-        callback: &crate::adapter::task_runner::RepeatingClosure,
+        callback: &compositor_values::task_runner::RepeatingClosure,
     ) {
         callback();
     }
@@ -216,7 +215,7 @@ impl HostImplFServices for ActivationServices {
         _compositor: HostImplContextProviderId,
         _worker: HostImplContextProviderId,
         _overlay: bool,
-        _max: crate::adapter::geometry::Size,
+        _max: layerize_commit::geometry::Size,
         _queries: Option<&RasterQueryQueue>,
     ) -> Box<RasterBufferProvider> {
         panic!("CPU source branch never selects GPU raster")

@@ -6,7 +6,8 @@
 //! behind `SharedImageBackend`. This module does not allocate pixels or
 //! implement a second resource pool.
 
-use crate::adapter::layer_tree_host_impl::{ContentColorUsage, HostDisplayColorSpaces};
+use crate::cc::trees::layer_tree_host_impl::services::ContentColorUsage;
+use crate::cc::trees::layer_tree_host_impl::services::HostDisplayColorSpaces;
 
 // Source vocabulary: ui/gfx/color_space.h:50-153,413-429.
 pub use layerize_commit::color_space::{
@@ -36,7 +37,7 @@ pub use viz_common::transferable_resource::{
     RasterResourceSource, RasterSynchronizationType, RasterTransferableResource,
 };
 
-impl crate::adapter::layer_tree_host_impl::HostUISharedImage<RasterSyncToken>
+impl crate::cc::trees::layer_tree_host_impl::services::HostUISharedImage<RasterSyncToken>
     for RasterSharedImage
 {
     fn creation_sync_token(&self) -> RasterSyncToken {

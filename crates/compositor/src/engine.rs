@@ -13,16 +13,14 @@ pub use layerize_commit::paint_holding::{
 };
 pub use crate::runtime::metadata::FrameTimingDetails as CompositorFrameTimingDetails;
 pub use layerize_commit::proxy::CompositorEmbedderNotification;
-use crate::{
-    adapter::{
-        begin_frame::BeginFrameArgs,
-        geometry::{PointF, Vector2dF},
-        input_types::ElementId,
-        time::{TimeDelta, TimeTicks},
-    },
-    runtime::resources::RasterReturnedResource,
-    CompositorFrameSubmission,
-};
+use compositor_scheduler::begin_frame::BeginFrameArgs;
+use layerize_commit::geometry::PointF;
+use layerize_commit::geometry::Vector2dF;
+use compositor_input::input_types::ElementId;
+use compositor_scheduler::TimeDelta;
+use compositor_scheduler::TimeTicks;
+use crate::runtime::resources::RasterReturnedResource;
+use crate::CompositorFrameSubmission;
 pub use compositor_animation::compositor_mutation::PropertyAnimationMutation;
 pub use compositor_animation::keyframe_model::{
     CompositorAnimationCurve, Direction as AnimationDirection, FillMode as AnimationFillMode,
@@ -75,13 +73,13 @@ pub struct CompositorScrollGesture {
     pub position: PointF,
     pub delta: Vector2dF,
     pub unconstrained_delta: Vector2dF,
-    pub granularity: crate::adapter::input_types::ScrollGranularity,
-    pub input_type: crate::adapter::input_handler::ScrollInputType,
+    pub granularity: compositor_input::ScrollGranularity,
+    pub input_type: compositor_input::input_handler_types::ScrollInputType,
     pub is_inertial: bool,
     pub synthetic: bool,
     pub target_viewport: bool,
     pub scroll_element_id: ElementId,
-    pub main_thread_hit_tested_reasons: crate::adapter::input_types::MainThreadHitTestReasons,
+    pub main_thread_hit_tested_reasons: compositor_input::input_types::MainThreadHitTestReasons,
     pub event_timestamp: TimeTicks,
     pub phase: ScrollPhase,
 }
@@ -97,7 +95,7 @@ pub enum CompositorInput {
         dispatch_id: u64,
         anchor: PointF,
         scale: f32,
-        input_type: crate::adapter::input_handler::ScrollInputType,
+        input_type: compositor_input::input_handler_types::ScrollInputType,
         phase: ScrollPhase,
     },
     /// ChromeClient -> WebFrameWidget -> LayerTreeHost pending commit state.
@@ -122,10 +120,10 @@ pub enum CompositorInput {
         position: PointF,
         delta: Vector2dF,
         unconstrained_delta: Vector2dF,
-        granularity: crate::adapter::input_types::ScrollGranularity,
+        granularity: compositor_input::ScrollGranularity,
         is_inertial: bool,
         has_synthetic_phase: bool,
-        event_timestamp: crate::adapter::time::TimeTicks,
+        event_timestamp: compositor_scheduler::TimeTicks,
         phase: ScrollPhase,
     },
     /// WebFrameWidgetImpl's generated kScrollbar gesture. Values carry the
@@ -133,8 +131,8 @@ pub enum CompositorInput {
     ScrollbarGesture {
         scroll_element_id: ElementId,
         delta: Vector2dF,
-        granularity: crate::adapter::input_types::ScrollGranularity,
-        event_timestamp: crate::adapter::time::TimeTicks,
+        granularity: compositor_input::ScrollGranularity,
+        event_timestamp: compositor_scheduler::TimeTicks,
         phase: ScrollPhase,
     },
     PinchBegin {

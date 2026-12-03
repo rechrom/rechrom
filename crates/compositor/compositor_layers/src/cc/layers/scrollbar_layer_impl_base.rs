@@ -1,4 +1,5 @@
-use crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryRead;
+pub mod context;
+use crate::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryRead;
 // Translation status: complete
 // Copyright 2013 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
@@ -6,27 +7,23 @@ use crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryRead;
 // Source: cc/layers/scrollbar_layer_impl_base.h:1-19,146-162;
 //         cc/layers/scrollbar_layer_impl_base.cc:1-16,396.
 use super::layer_impl::LayerImpl;
-use crate::{
-    adapter::{
-        geometry::{Point, PointF, Rect, RectF, ToEnclosingRect},
-        input_types::ElementId,
-        layer_impl::LayerImplContext,
-        layer_tree_impl::LayerTreeId,
-        scrollbar_layer_impl_base::*,
-    },
-    cc::{
-        base::math_util::MathUtil,
-        input::{
-            scroll_utils::ScrollUtils,
-            scrollbar::{ScrollbarOrientation, ScrollbarPart},
-        },
-        trees::{
-            damage_reason::{DamageReason, DamageReasonSet},
-            layer_tree_settings::ScrollbarAnimator,
-            property_ids::kInvalidPropertyNodeId,
-        },
-    },
-};
+use layerize_commit::geometry::Point;
+use layerize_commit::geometry::PointF;
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::RectF;
+use layerize_commit::geometry::ToEnclosingRect;
+use compositor_input::input_types::ElementId;
+use crate::cc::layers::layer_impl::context::LayerImplContext;
+use crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeId;
+use crate::cc::layers::scrollbar_layer_impl_base::context::*;
+use crate::cc::base::math_util::MathUtil;
+use crate::cc::input::scroll_utils::ScrollUtils;
+use crate::cc::input::scrollbar::ScrollbarOrientation;
+use crate::cc::input::scrollbar::ScrollbarPart;
+use crate::cc::trees::damage_reason::DamageReason;
+use crate::cc::trees::damage_reason::DamageReasonSet;
+use crate::cc::trees::layer_tree_settings::ScrollbarAnimator;
+use crate::cc::trees::property_ids::kInvalidPropertyNodeId;
 // Source: cc/layers/scrollbar_layer_impl_base.h:20-145. Native resident owner.
 pub struct ScrollbarLayerImplBase {
     base_: LayerImpl,
@@ -178,7 +175,7 @@ impl ScrollbarLayerImplBase {
     pub fn CopyPropertiesTo(
         &self,
         target: &mut Self,
-        source: &crate::adapter::layer_impl::LayerImplReadContext<'_>,
+        source: &crate::cc::layers::layer_impl::context::LayerImplReadContext<'_>,
         c: &mut ScrollbarLayerImplContext<'_>,
     ) {
         self.base_
@@ -593,7 +590,7 @@ pub fn ToScrollbarLayer<L: ScrollbarLayerImplOwner + ?Sized>(
     result.expect("native scrollbar static_cast precondition")
 }
 // Source: cc/layers/scrollbar_layer_impl_base.h:158.
-pub use crate::adapter::layer_tree_impl::ScrollbarSet;
+pub use crate::cc::layers::layer_impl::layer_tree_impl::ScrollbarSet;
 
 impl ScrollbarLayerImplOwner for ScrollbarLayerImplBase {
     fn AsScrollbarBase(&self) -> Option<&Self> {
@@ -603,7 +600,7 @@ impl ScrollbarLayerImplOwner for ScrollbarLayerImplBase {
         Some(self)
     }
 }
-impl crate::adapter::layer_impl::LayerImplOwner
+impl crate::cc::layers::layer_impl::context::LayerImplOwner
     for ScrollbarLayerImplBase
 {
     fn impl_base(&self) -> &LayerImpl {
@@ -651,7 +648,7 @@ impl ScrollbarGeometryFields<'_> {
         *self.thumb_thickness_scale
     }
     // Source: cc/layers/scrollbar_layer_impl_base.cc:147-153.
-    pub fn SetThumbThicknessScaleFactor<C: crate::adapter::layer_impl::LayerImplPushContext + ?Sized>(
+    pub fn SetThumbThicknessScaleFactor<C: crate::cc::layers::layer_impl::context::LayerImplPushContext + ?Sized>(
         &mut self,
         base: &mut LayerImpl,
         value: f32,
@@ -668,7 +665,7 @@ impl ScrollbarGeometryFields<'_> {
         *self.orientation
     }
     // Source: cc/layers/scrollbar_layer_impl_base.cc:78-86.
-    pub fn SetCurrentPos<C: crate::adapter::layer_impl::LayerImplPushContext + ?Sized>(
+    pub fn SetCurrentPos<C: crate::cc::layers::layer_impl::context::LayerImplPushContext + ?Sized>(
         &mut self,
         base: &mut LayerImpl,
         value: f32,
@@ -683,7 +680,7 @@ impl ScrollbarGeometryFields<'_> {
         true
     }
     // Source: cc/layers/scrollbar_layer_impl_base.cc:115-121.
-    pub fn SetVerticalAdjust<C: crate::adapter::layer_impl::LayerImplPushContext + ?Sized>(
+    pub fn SetVerticalAdjust<C: crate::cc::layers::layer_impl::context::LayerImplPushContext + ?Sized>(
         &mut self,
         base: &mut LayerImpl,
         value: f32,
@@ -754,7 +751,7 @@ pub struct ScrollbarGeometryReceiver<'a, 'g> {
     pub base: &'a mut LayerImpl,
     pub geometry: &'a mut ScrollbarGeometryFields<'g>,
 }
-impl crate::adapter::layer_tree_impl::LayerTreeScrollbarGeometry
+impl crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeScrollbarGeometry
     for ScrollbarGeometryReceiver<'_, '_>
 {
     fn is_overlay_scrollbar(&self) -> bool {

@@ -27,7 +27,7 @@
 
 // The cc classes live in `compositor_trees`; the facade runs them under the
 // same module paths.
-pub(crate) use compositor_trees::{adapter, cc};
+pub(crate) use compositor_trees::cc;
 // Package attribution of compositor performance traces.
 pub use compositor_trees::performance;
 pub(crate) mod runtime;
@@ -38,15 +38,9 @@ pub mod mutation;
 pub mod output;
 pub mod resources;
 
-/// The default software compositor family used by the Page assembly. These
-/// aliases expose only the immutable native frame/resource output; translated
-/// layer, tiling, scheduler and host owners remain private to CompositorEngine.
-pub type CompositorTypes = compositor_trees::CompositorTypes;
-/// The host-side marker of the viz frame values (UnboundedFrameSinkHandler,
-/// RenderFrameMetadata).
-pub type CompositorHostTypes = compositor_trees::CompositorHostTypes;
-/// The frame values are components/viz/common (`viz_common`); the family's
-/// passes and metadata are exactly viz_common's software frame instance.
+/// The frame values are components/viz/common (`viz_common`): the software
+/// frame instance. Translated layer, tiling, scheduler and host owners remain
+/// private to CompositorEngine.
 pub type CompositorFrame = viz_common::CompositorFrame;
 pub type CompositorRenderPass = viz_common::CompositorRenderPass;
 pub type CompositorFrameMetadata = viz_common::CompositorFrameMetadata;

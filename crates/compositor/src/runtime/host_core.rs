@@ -21,22 +21,20 @@ use super::{
     services::TaskRunnerServices,
     types::LocalSurfaceId,
 };
-use crate::{
-    adapter::{
-        image_animation::{ImageAnimationTask, ImageAnimationTaskRunner},
-        layer_tree_host_impl::{
-            HostChildLocalSurfaceIdAllocator, HostColorSpaceCache, HostImplTask,
-            HostImplTaskRunnerId,
-        },
-        layer_tree_impl::{LayerTreeHostId, LayerTreeId},
-        presentation::SequenceChecker as SequenceCheckerCapability,
-        property_tree::PropertyTreesOwnerId,
-        task_runner::{RepeatingClosure, SequencedTaskRunner},
-        time::TimeDelta,
-    },
-    engine::CompositorExecutor,
-    CompositorTypes,
-};
+use compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationTask;
+use compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationTaskRunner;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostChildLocalSurfaceIdAllocator;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostColorSpaceCache;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplTask;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplTaskRunnerId;
+use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeHostId;
+use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeId;
+use compositor_trees::cc::trees::presentation_time_callback_buffer::callback::SequenceChecker as SequenceCheckerCapability;
+use layerize_commit::property_tree_services::PropertyTreesOwnerId;
+use compositor_values::task_runner::RepeatingClosure;
+use compositor_values::task_runner::SequencedTaskRunner;
+use compositor_scheduler::TimeDelta;
+use crate::engine::CompositorExecutor;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc,

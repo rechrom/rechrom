@@ -1,11 +1,11 @@
 //! Native frame-build diagnostics, geometry values and instrumentation. This
 //! facade never owns a Host, frame, tree or the algorithms selecting render passes.
 use super::engine_factory::FactoryCapabilities;
-use crate::{
-    adapter::{frame_data::FrameDataTraceServices, geometry::Rect, layer_tree_host_impl::*},
-    cc::{scheduler::draw_result::DrawResult, trees::frame_data::FrameData},
-    CompositorTypes,
-};
+use compositor_draw::frame_data_boundary::FrameDataTraceServices;
+use layerize_commit::geometry::Rect;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::*;
+use crate::cc::scheduler::draw_result::DrawResult;
+use crate::cc::trees::frame_data::FrameData;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},

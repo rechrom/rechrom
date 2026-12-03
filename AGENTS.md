@@ -399,16 +399,15 @@ and they name only the engine and its construction values
 (`CompositorEngine`, `CompositorConfig`, `CompositorServices`,
 `CompositorExecutor`, `CompositorRasterProvider`,
 `CompositorViewportState`, `ProxyImplInit`, `MainToImplTask`,
-`ImplToMainTask`, `BeginMainFrameState`, the `CompositorTypes` /
-`CompositorFrame*` / resource aliases) and the
+`ImplToMainTask`, `BeginMainFrameState`, the `CompositorFrame*` /
+resource aliases) and the
 `compositor::{mutation, input, output, frame, resources}` topics; the
-translated cc classes (`cc`, `ui`, `adapter`, `runtime`, `engine`) are
-crate-private, and no crate outside `crates/compositor` depends on an impl
-package. The impl adapter layer is being dissolved: the remaining
-`adapter` modules (`compositor_trees`' `adapter/`, `compositor_scheduler`)
-and `*Backend` service traits and `*Adapter` phase adapters are listed as
-allowances in `tools/crate_ladder` (`compositor_three_doors`), and the
-software `CompositorTypes` family is still generic. That test enforces the
+translated cc classes (`cc`, `ui`, `runtime`, `engine`) are crate-private,
+and no crate outside `crates/compositor` depends on an impl package. The
+cc classes work on concrete types: there is no `adapter` module and no
+compositor type family; each class keeps its facets in a child module, and
+the remaining `*Backend` service traits are listed as allowances in
+`tools/crate_ladder` (`compositor_three_doors`). That test enforces the
 doors, the topics, the package order below and the cc shared-root rules; a
 new adapter name or module fails it.
 

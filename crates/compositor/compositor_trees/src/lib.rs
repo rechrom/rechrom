@@ -17,23 +17,17 @@
 //!
 //! The `compositor` facade above owns CompositorEngine, ProxyImpl and the
 //! engine/host lifecycle; nothing here names it. Source translations live
-//! under source-relative `cc/` and `ui/`; `adapter/` holds the remaining
-//! per-class facets. Trace categories stay `compositor.<package>`
+//! under source-relative `cc/` and `ui/`, each class with its facets in a
+//! child module. Trace categories stay `compositor.<package>`
 //! (`performance`).
 
-pub mod adapter;
 pub mod cc;
 pub mod performance;
 pub mod runtime;
+pub mod traits;
 pub mod tree_sync;
 pub mod ui;
 
-/// The concrete CPU/Skia compositor family the not-yet-concrete tile and
-/// host families are implemented on.
-pub type CompositorTypes = runtime::types::CpuCompositorTypes<runtime::skia::SkRegion>;
-/// The host-side marker of the viz frame values LayerTreeHostImpl submits
-/// (UnboundedFrameSinkHandler, RenderFrameMetadata).
-pub type CompositorHostTypes = runtime::host_types::CpuHostTypes;
 /// components/viz/common CompositorFrame (`viz_common`).
 pub type CompositorFrame = viz_common::CompositorFrame;
 /// The value submitted through LayerTreeFrameSink: the CompositorFrame with
@@ -46,9 +40,9 @@ pub type CompositorFrameSubmission =
 /// on its own thread; the compositor creates no OS thread. Tasks capture
 /// independent work or typed completions, never a Host/Page.
 pub trait CompositorExecutor: Send + Sync {
-    fn Now(&self) -> adapter::time::TimeTicks;
+    fn Now(&self) -> compositor_scheduler::TimeTicks;
     fn Execute(&self, task: Box<dyn FnOnce() + Send>);
-    fn ExecuteAfter(&self, delay: adapter::time::TimeDelta, task: Box<dyn FnOnce() + Send>);
+    fn ExecuteAfter(&self, delay: compositor_scheduler::TimeDelta, task: Box<dyn FnOnce() + Send>);
     fn RunsTasksInCurrentSequence(&self) -> bool;
 }
 

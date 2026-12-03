@@ -26,13 +26,9 @@ pub mod metadata_interval_policy;
 pub mod presentation_callback_buffer;
 // components/viz/common/quads values (viz_common).
 pub use viz_common::draw_quad as quads;
-pub mod render_frame_metadata;
-pub mod render_metadata;
 pub mod submit_info;
 pub use compositor_values::surface_id;
 pub mod swap_promise;
-pub mod unbounded;
-pub mod unbounded_frame_sink_handler;
 pub mod viz_frame;
 
 // blink::ViewTransitionToken, carried by viz transition directives.

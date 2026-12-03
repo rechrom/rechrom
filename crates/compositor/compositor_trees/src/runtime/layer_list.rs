@@ -1,23 +1,19 @@
 //! Native OwnedLayerImplList bindings. Iterator enums select the actual source
 //! vector/set/map cursor; no identity list or layer state is materialized.
-use crate::runtime::owner_types as cc_types;
+
 #[allow(unused_imports)]
-use crate::runtime::owner_types::traits::*;
+use crate::traits::*;
 use super::layer::CompositorLayer;
-use crate::{
-    adapter::{
-        input_types::ElementId,
-        layer_impl::LayerImplOwner,
-        layer_tree_impl::{LayerTreeLayerList, LayerTreeLayerStorage, },
-    },
-    cc::layers::{
-        layer_collections::{
-            self, LayerCollectionEntry, LayerCollectionPicture, OwnedLayerImplList,
-        },
-        layer_impl::LayerImpl,
-        picture_layer_impl::PictureLayerImpl,
-    },
-};
+use compositor_input::input_types::ElementId;
+use compositor_layers::cc::layers::layer_impl::context::LayerImplOwner;
+use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
+use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerStorage;
+use crate::cc::layers::layer_collections;
+use crate::cc::layers::layer_collections::LayerCollectionEntry;
+use crate::cc::layers::layer_collections::LayerCollectionPicture;
+use crate::cc::layers::layer_collections::OwnedLayerImplList;
+use crate::cc::layers::layer_impl::LayerImpl;
+use crate::cc::layers::picture_layer_impl::PictureLayerImpl;
 use std::ops::ControlFlow;
 impl LayerCollectionEntry
     for CompositorLayer
@@ -101,12 +97,12 @@ impl LayerTreeLayerStorage for layer_collections::LayerStorage<'_, CompositorLay
     fn iter_mut(&mut self) -> Self::IterMut<'_> {
         layer_collections::LayerStorage::iter_mut(self)
     }
-    fn LayerByIdMut(&mut self, id: i32) -> Option<&mut cc_types::Layer> {
+    fn LayerByIdMut(&mut self, id: i32) -> Option<&mut crate::runtime::layer::CompositorLayer> {
         self.find_mut(id)
     }
     fn ForEachPictureLayer(
         &mut self,
-        callback: &mut dyn FnMut(&mut cc_types::PictureLayer) -> ControlFlow<()>,
+        callback: &mut dyn FnMut(&mut crate::cc::layers::picture_layer_impl::PictureLayerImpl) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
         layer_collections::LayerStorage::ForEachPictureLayer(self, callback)
     }
@@ -135,7 +131,7 @@ impl LayerTreeLayerList for OwnedLayerImplList<CompositorLayer> {
     }
     fn ForEachPictureLayer(
         &mut self,
-        callback: &mut dyn FnMut(&mut cc_types::PictureLayer) -> ControlFlow<()>,
+        callback: &mut dyn FnMut(&mut crate::cc::layers::picture_layer_impl::PictureLayerImpl) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
         OwnedLayerImplList::ForEachPictureLayer(self, callback)
     }
@@ -143,7 +139,7 @@ impl LayerTreeLayerList for OwnedLayerImplList<CompositorLayer> {
         &mut self,
         id: i32,
         callback: &mut dyn FnMut(
-            &mut dyn crate::adapter::layer_tree_impl::LayerTreeScrollbarGeometry,
+            &mut dyn crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarGeometry,
             &mut std::collections::BTreeSet<i32>,
         ),
     ) {
@@ -157,27 +153,27 @@ impl LayerTreeLayerList for OwnedLayerImplList<CompositorLayer> {
             callback(scrollbar, tracking.should_push_properties);
         });
     }
-    fn LayerAt(&self, index: usize) -> &cc_types::Layer {
+    fn LayerAt(&self, index: usize) -> &crate::runtime::layer::CompositorLayer {
         self.at(index)
     }
-    fn LayerById(&self, id: i32) -> Option<&cc_types::Layer> {
+    fn LayerById(&self, id: i32) -> Option<&crate::runtime::layer::CompositorLayer> {
         self.find(id)
     }
-    fn LayerByIdMut(&mut self, id: i32) -> Option<&mut cc_types::Layer> {
+    fn LayerByIdMut(&mut self, id: i32) -> Option<&mut crate::runtime::layer::CompositorLayer> {
         self.find_mut(id)
     }
     // Source LayerTreeImpl::LayerByElementId is an intentionally linear scan
     // (cc/trees/layer_tree_impl.cc:2023-2034), rather than a second index.
-    fn LayerByElementId(&self, id: ElementId) -> Option<&cc_types::Layer> {
+    fn LayerByElementId(&self, id: ElementId) -> Option<&crate::runtime::layer::CompositorLayer> {
         OwnedLayerImplList::iter(self).find(|layer| layer.impl_base().element_id() == id)
     }
-    fn AddLayer(&mut self, layer: Box<cc_types::Layer>) {
+    fn AddLayer(&mut self, layer: Box<crate::runtime::layer::CompositorLayer>) {
         self.push_back(layer)
     }
     fn Reserve(&mut self, count: usize) {
         self.reserve(count)
     }
-    fn ReleaseLayerForTesting(&mut self, id: i32) -> Box<cc_types::Layer> {
+    fn ReleaseLayerForTesting(&mut self, id: i32) -> Box<crate::runtime::layer::CompositorLayer> {
         OwnedLayerImplList::ReleaseLayerForTesting(self, id).expect("source existing testing layer")
     }
     fn SetPictureLayerWithAnimatedImages(&mut self, id: i32) {
@@ -221,7 +217,7 @@ impl LayerTreeLayerList for OwnedLayerImplList<CompositorLayer> {
         OwnedLayerImplList::RemainingLayerIds(self)
     }
 }
-impl crate::adapter::layer_tree_impl::LayerTreeRemainingStorage
+impl crate::cc::trees::layer_tree_impl::services::LayerTreeRemainingStorage
     for layer_collections::LayerStorageRemaining<'_, CompositorLayer> {
     fn LayerObjectIdentity(&self, id: i32) -> Option<usize> {
         self.find(id)
@@ -235,7 +231,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeRemainingStorage
         &mut self,
         id: i32,
         callback: &mut dyn FnMut(
-            &mut dyn crate::adapter::layer_tree_impl::LayerTreeScrollbarGeometry,
+            &mut dyn crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarGeometry,
         ),
     ) {
         

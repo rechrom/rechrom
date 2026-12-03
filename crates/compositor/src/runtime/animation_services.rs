@@ -7,13 +7,12 @@ use super::{
     resource_events::{ResourceEffect, ResourceEffects},
     services::EventSink,
 };
-use crate::{
-    adapter::{
-        animation_host::AnimationMutationTarget, geometry::TracedValue, layer_tree_host_impl::*,
-        layer_tree_impl::LayerTreeHostId, property_types::PropertyTrace, time::TimeTicks,
-    },
-    CompositorTypes,
-};
+use layerize_commit::mutator_host::AnimationMutationTarget;
+use layerize_commit::geometry::TracedValue;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::*;
+use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeHostId;
+use layerize_commit::property_types::PropertyTrace;
+use compositor_scheduler::TimeTicks;
 use std::{collections::BTreeSet, sync::Arc};
 pub(crate) struct AnimationServices {
     animations: AnimationHostOwner,
@@ -118,7 +117,7 @@ impl HostImplHServices for AnimationServices {
     fn VideoFrameControllerOnBeginFrame(
         &mut self,
         controller: HostImplVideoFrameControllerId,
-        args: &crate::adapter::begin_frame::BeginFrameArgs,
+        args: &compositor_scheduler::begin_frame::BeginFrameArgs,
     ) {
         self.effects.Push(ResourceEffect::VideoBeginFrame {
             controller,
@@ -132,7 +131,7 @@ impl HostImplHServices for AnimationServices {
     fn GlobalTileStateTreePriority(
         &self,
         global: &crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority,
-    ) -> crate::adapter::scheduler::TreePriority {
+    ) -> compositor_scheduler::services::TreePriority {
         global.tree_priority
     }
     fn NewHostTraceValue(&self) -> Box<super::host::TraceValue> {
@@ -206,14 +205,14 @@ pub(crate) struct ScrollbarRegistrationServices {
     pub(crate) commands: super::execution::EngineTaskQueue,
     pub(crate) events: Arc<dyn EventSink>,
 }
-impl crate::adapter::host_picture::HostPictureRegistrationServices
+impl compositor_trees::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationServices
     for ScrollbarRegistrationServices
 {
     fn PostDelayedAutoscrollTask(
         &mut self,
         owner: HostImplWeak,
-        task: crate::adapter::scrollbar::AutoscrollTask,
-        delay: crate::adapter::time::TimeDelta,
+        task: compositor_input::scrollbar_controller_boundary::AutoscrollTask,
+        delay: compositor_scheduler::TimeDelta,
     ) {
         let queue = self.commands.clone();
         self.executor.ExecuteAfter(
@@ -224,7 +223,7 @@ impl crate::adapter::host_picture::HostPictureRegistrationServices
     fn ScrollAnimationAbort(
         &mut self,
         host: &mut MutatorHost,
-        id: crate::adapter::input_types::ElementId,
+        id: compositor_input::input_types::ElementId,
     ) {
         assert_eq!(host.0.identity(), self.animations.identity());
         self.animations.AbortScrollAnimation(id, false)
@@ -234,10 +233,10 @@ impl HostImplScrollbarRegistrationServices for ScrollbarRegistrationServices {
     fn PostDelayedAutoscrollTask(
         &mut self,
         owner: HostImplWeak,
-        task: crate::adapter::scrollbar::AutoscrollTask,
-        delay: crate::adapter::time::TimeDelta,
+        task: compositor_input::scrollbar_controller_boundary::AutoscrollTask,
+        delay: compositor_scheduler::TimeDelta,
     ) {
-        crate::adapter::host_picture::HostPictureRegistrationServices::PostDelayedAutoscrollTask(
+        compositor_trees::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationServices::PostDelayedAutoscrollTask(
             self, owner, task, delay,
         )
     }
@@ -247,8 +246,8 @@ impl HostImplScrollbarRegistrationServices for ScrollbarRegistrationServices {
     fn PostDelayedAnimationTaskOnImplThread(
         &mut self,
         delegate: HostImplDelegateId,
-        task: crate::adapter::scrollbar_animation::ScrollbarAnimationTask,
-        delay: crate::adapter::time::TimeDelta,
+        task: compositor_input::scrollbar_animation::ScrollbarAnimationTask,
+        delay: compositor_scheduler::TimeDelta,
     ) {
         let queue = self.commands.clone();
         self.executor.ExecuteAfter(

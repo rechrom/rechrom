@@ -1,3 +1,4 @@
+pub mod services;
 // Translation status: complete
 // Copyright 2011 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
@@ -9,45 +10,48 @@ use super::{
     append_quads_context::AppendQuadsContext, append_quads_data::AppendQuadsData,
     draw_mode::DrawMode, layer_impl::LayerImpl,
 };
-use crate::{
-    adapter::{
-        occlusion::SkMatrix,
-        draw_property::ViewTransitionToken,
-        geometry::{
-            PointF, Rect, RectF, Size, SizeF, ToEnclosedRect, ToEnclosingRect,
-            ToEnclosingRectIgnoringError, Vector2dF,
-        },
-        input_types::{ElementId, RemapElementIdToCcNamespace},
-        layer_tree_impl::{Color4f, LayerTreeId, ResourceId},
-        occlusion::SkBlendMode,
-        property_tree::PropertyTreeTransform,
-        property_types::{
-            MaskFilterInfo, SubtreeCaptureId, ViewTransitionElementResourceId,
-        },
-    },
-    cc::{
-        base::math_util::MathUtil,
-        debug::{debug_colors::DebugColors, layer_tree_debug_state::DebugBorderType},
-        trees::{
-            damage_tracker::DamageTracker,
-            effect_node::{EffectNode, RenderSurfaceReason},
-            occlusion::Occlusion,
-            property_ids::{kInvalidPropertyNodeId, kRootPropertyNodeId},
-            property_tree::EffectTreeSurfaceQueries,
-        },
-    },
-    runtime::{
-        frame::{QuadMaterial, RenderPassId, SharedQuadStateSetAll},
-        surface::RenderPassContext,
-        types::SurfaceId,
-    },
-};
+use compositor_tile::occlusion::SkMatrix;
+use crate::cc::trees::draw_property_utils::draw_property::ViewTransitionToken;
+use layerize_commit::geometry::PointF;
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::RectF;
+use layerize_commit::geometry::Size;
+use layerize_commit::geometry::SizeF;
+use layerize_commit::geometry::ToEnclosedRect;
+use layerize_commit::geometry::ToEnclosingRect;
+use layerize_commit::geometry::ToEnclosingRectIgnoringError;
+use layerize_commit::geometry::Vector2dF;
+use compositor_input::input_types::ElementId;
+use compositor_input::input_types::RemapElementIdToCcNamespace;
+use crate::cc::layers::layer_impl::layer_tree_impl::Color4f;
+use crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeId;
+use crate::cc::layers::layer_impl::layer_tree_impl::ResourceId;
+use compositor_tree::property_types::BlendMode as SkBlendMode;
+use layerize_commit::property_tree_services::PropertyTreeTransform;
+use layerize_commit::property_types::MaskFilterInfo;
+use layerize_commit::property_types::SubtreeCaptureId;
+use layerize_commit::property_types::ViewTransitionElementResourceId;
+use crate::cc::base::math_util::MathUtil;
+use crate::cc::debug::debug_colors::DebugColors;
+use crate::cc::debug::layer_tree_debug_state::DebugBorderType;
+use crate::cc::trees::damage_tracker::DamageTracker;
+use crate::cc::trees::effect_node::EffectNode;
+use crate::cc::trees::effect_node::RenderSurfaceReason;
+use crate::cc::trees::occlusion::Occlusion;
+use crate::cc::trees::property_ids::kInvalidPropertyNodeId;
+use crate::cc::trees::property_ids::kRootPropertyNodeId;
+use crate::cc::trees::property_tree::EffectTreeSurfaceQueries;
+use crate::runtime::frame::QuadMaterial;
+use crate::runtime::frame::RenderPassId;
+use crate::runtime::frame::SharedQuadStateSetAll;
+use crate::runtime::surface::RenderPassContext;
+use crate::runtime::types::SurfaceId;
 // The concrete cc value types render_surface_impl.h names: gfx::Transform,
 // cc::FilterOperations, SkPath, viz::CompositorRenderPass and cc::PropertyTrees.
 pub type Transform = layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>;
 pub type Path = layerize_commit::skia_region::SkPath;
 pub type RenderPass = crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>;
-pub type PropertyTrees = crate::adapter::layer_tree_impl::PropertyTreesFor;
+pub type PropertyTrees = crate::cc::layers::layer_impl::layer_tree_impl::PropertyTreesFor;
 pub use compositor_draw::render_surface_policy::RenderSurfacePropertyChangedFlags;
 use std::{cell::Cell, collections::BTreeSet};
 // Source: cc/layers/render_surface_impl.h:337-372; cc/layers/render_surface_impl.cc:75,77.
@@ -1176,7 +1180,7 @@ impl RenderSurfaceImpl {
 
 // Pure resident PropertyTree surface-value interface. Tree-dependent methods
 // remain explicitly call-scoped above, never a saved host/tree backpointer.
-impl crate::adapter::property_tree::PropertyTreeRenderSurface for RenderSurfaceImpl {
+impl layerize_commit::property_tree_services::PropertyTreeRenderSurface for RenderSurfaceImpl {
     fn id(&self) -> ElementId {
         self.id()
     }
@@ -1193,7 +1197,7 @@ impl crate::adapter::property_tree::PropertyTreeRenderSurface for RenderSurfaceI
         self.ResetPropertyChangedFlags();
     }
 }
-impl crate::adapter::layer_tree_impl::LayerTreeSurfaceTransform for RenderSurfaceImpl {
+impl crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeSurfaceTransform for RenderSurfaceImpl {
     type Transform = Transform;
 }
 

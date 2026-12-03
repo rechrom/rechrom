@@ -7,18 +7,12 @@ use super::{
     host_owners::{RasterContextProvider, TaskRunnerProvider, VideoFrameControllerClient},
     input::MutatorHost,
 };
-use crate::{
-    adapter::{
-        input_types::ElementId,
-        layer_tree_host_impl::*,
-        layer_tree_impl::{LayerTreeHostId, LayerTreeId},
-    },
-    cc::{
-        layers::render_surface_impl::RenderSurfaceImpl,
-        trees::commit_state::ThreadUnsafeCommitState,
-    },
-    CompositorTypes,
-};
+use compositor_input::input_types::ElementId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::*;
+use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeHostId;
+use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeId;
+use crate::cc::layers::render_surface_impl::RenderSurfaceImpl;
+use crate::cc::trees::commit_state::ThreadUnsafeCommitState;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -49,7 +43,7 @@ impl TreeEnvironmentServices {
             capabilities.commands.clone(),
         ));
         let compositor =
-            if crate::adapter::layer_tree_host_impl::HostImplTaskRunnerServices::HasImplThread(
+            if compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplTaskRunnerServices::HasImplThread(
                 capabilities.runners.as_ref(),
                 provider_id,
             ) {
@@ -61,7 +55,7 @@ impl TreeEnvironmentServices {
                         .clone(),
                     capabilities.commands.clone(),
                 ))
-                    as Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>)
+                    as Arc<dyn compositor_values::task_runner::SequencedTaskRunner>)
             } else {
                 None
             };

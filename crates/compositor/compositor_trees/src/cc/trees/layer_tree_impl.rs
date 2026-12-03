@@ -1,10 +1,10 @@
-use crate::runtime::owner_types as cc_types;
+
+pub mod services;
 #[allow(unused_imports)]
-use crate::runtime::owner_types::traits::*;
-use crate::adapter::{
-    geometry::TracedValue as _, property_tree::PropertyTreeTransform as _,
-    property_types::PropertyTrace as _,
-};
+use crate::traits::*;
+use layerize_commit::geometry::TracedValue as _;
+use layerize_commit::property_tree_services::PropertyTreeTransform as _;
+use layerize_commit::property_types::PropertyTrace as _;
 use compositor_draw::swap_promise::{
     BreakSwapPromises as BreakSwapPromisesPolicy, ClearSwapPromises as ClearSwapPromisesPolicy,
     FinishSwapPromises as FinishSwapPromisesPolicy, PassSwapPromises as PassSwapPromisesPolicy,
@@ -27,15 +27,18 @@ use super::{
     transform_node::TransformNode,
     viewport_property_ids::ViewportPropertyIds,
 };
-use crate::adapter::input_types::ElementId;
-use crate::adapter::{
-    begin_frame::BeginFrameArgs,
-    geometry::{PointF, Rect, RectF, Size, SizeF, Vector2dF},
-    layer_tree_impl::*,
-    property_tree::{
-        PropertyTreeRenderSurfaceFactory, PropertyTreeScrollLayerTree, PropertyTreesOwnerId,
-    },
-};
+use compositor_input::input_types::ElementId;
+use compositor_scheduler::begin_frame::BeginFrameArgs;
+use layerize_commit::geometry::PointF;
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::RectF;
+use layerize_commit::geometry::Size;
+use layerize_commit::geometry::SizeF;
+use layerize_commit::geometry::Vector2dF;
+use crate::cc::trees::layer_tree_impl::services::*;
+use layerize_commit::property_tree_services::PropertyTreeRenderSurfaceFactory;
+use layerize_commit::property_tree_services::PropertyTreeScrollLayerTree;
+use layerize_commit::property_tree_services::PropertyTreesOwnerId;
 use crate::cc::{
     base::{
         region::Region,
@@ -114,7 +117,7 @@ impl PropertyMutation {
     pub const kMaxValue: Self = Self::kBackdropFilter;
 }
 // Source: cc/trees/layer_tree_impl.h:966-969 (moved with the LayerImpl facets).
-pub use compositor_layers::adapter::layer_tree_impl::ScrollbarLayerIds;
+pub use compositor_layers::cc::layers::layer_impl::layer_tree_impl::ScrollbarLayerIds;
 
 /// Live non-owning host access. Canonical host owns active/pending/recycle trees;
 /// this borrow only exposes the source host services during a method call.
@@ -128,7 +131,7 @@ pub struct LayerTreeImpl {
     pub last_frame_begin_frame_args: BeginFrameArgs,
     created_begin_frame_args_: BeginFrameArgs,
     source_frame_number_: i32,
-    trace_id_: crate::adapter::commit_types::BeginMainFrameTraceId,
+    trace_id_: compositor_tree::commit_types::BeginMainFrameTraceId,
     hud_layer_: Option<i32>,
     property_trees_: PropertyTreesFor,
     background_color_: Color4f,
@@ -141,8 +144,8 @@ pub struct LayerTreeImpl {
     external_page_scale_factor_: f32,
     device_scale_factor_: f32,
     painted_device_scale_factor_: f32,
-    display_color_spaces_: cc_types::DisplayColorSpaces,
-    local_surface_id_from_parent_: cc_types::LocalSurfaceId,
+    display_color_spaces_: compositor_values::display_color_spaces::RasterDisplayColorSpaces,
+    local_surface_id_from_parent_: compositor_values::surface_id::LocalSurfaceId,
     new_local_surface_id_request_: bool,
     needs_update_draw_properties_: bool,
     needs_update_tiles_: bool,
@@ -158,15 +161,15 @@ pub struct LayerTreeImpl {
     property_change_forces_commit_criteria_: PropertyChangeForcesCommitCriteria,
     device_viewport_rect_: Rect,
     max_safe_area_inset_bottom_: f32,
-    layer_list_: cc_types::LayerList,
+    layer_list_: crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>,
     element_id_to_scrollbar_layer_ids_: BTreeMap<ElementId, ScrollbarLayerIds>,
     show_scrollbar_requests_: BTreeSet<ElementId>,
-    surface_layer_ranges_: BTreeSet<cc_types::SurfaceRange>,
+    surface_layer_ranges_: BTreeSet<compositor_values::surface_id::SurfaceRange>,
     render_surface_list_: Vec<i32>,
-    unoccluded_screen_space_region_: Region<cc_types::RegionBackend>,
-    swap_promise_list_: Vec<Option<Box<cc_types::SwapPromise>>>,
-    pinned_swap_promise_list_: Vec<Option<Box<cc_types::SwapPromise>>>,
-    ui_resource_request_queue_: Vec<cc_types::UIResourceRequest>,
+    unoccluded_screen_space_region_: Region<crate::runtime::skia::SkRegion>,
+    swap_promise_list_: Vec<Option<Box<layerize_commit::swap_promise::SwapPromise>>>,
+    pinned_swap_promise_list_: Vec<Option<Box<layerize_commit::swap_promise::SwapPromise>>>,
+    ui_resource_request_queue_: Vec<layerize_commit::ui_resource::UIResourceRequest>,
     event_listener_properties_: [EventListenerProperties; kEventListenerClassCount],
     browser_controls_params_: BrowserControlsParams,
     overscroll_behavior_: OverscrollBehavior,
@@ -179,13 +182,13 @@ pub struct LayerTreeImpl {
     // Rust's forward field drop preserves C++ reverse-member callback
     // cancellation by listing this owning pair in reverse source order.
     // Source: cc/trees/layer_tree_impl.h:1044-1045.
-    successful_presentation_callbacks_: Vec<cc_types::SuccessfulPresentationCallback>,
+    successful_presentation_callbacks_: Vec<layerize_commit::presentation_time_callback::SuccessfulPresentationCallback>,
     // Source: cc/trees/layer_tree_impl.h:1043.
-    presentation_callbacks_: Vec<cc_types::PresentationCallback>,
-    events_metrics_from_main_thread_: Vec<cc_types::EventMetrics>,
-    event_metrics_from_raster_thread_: Vec<cc_types::EventMetrics>,
-    delegated_ink_metadata_: Option<Box<cc_types::DelegatedInkMetadata>>,
-    view_transition_requests_: Vec<Box<cc_types::ViewTransitionRequest>>,
+    presentation_callbacks_: Vec<layerize_commit::presentation_time_callback::PresentationCallback>,
+    events_metrics_from_main_thread_: Vec<compositor_values::event_metrics::EventMetrics>,
+    event_metrics_from_raster_thread_: Vec<compositor_values::event_metrics::EventMetrics>,
+    delegated_ink_metadata_: Option<Box<viz_common::compositor_frame_metadata::DelegatedInkMetadata>>,
+    view_transition_requests_: Vec<Box<layerize_commit::view_transition_request::ViewTransitionRequest>>,
     screenshot_destination_: UnguessableToken,
     primary_main_frame_item_sequence_number_: i64,
     discardable_image_map_updater_: Option<DiscardableImageMapUpdaterMarker>,
@@ -207,7 +210,7 @@ impl LayerTreeImpl {
             last_frame_begin_frame_args: BeginFrameArgs::default(),
             created_begin_frame_args_: begin_frame_args,
             source_frame_number_: -1,
-            trace_id_: crate::adapter::commit_types::BeginMainFrameTraceId(0),
+            trace_id_: compositor_tree::commit_types::BeginMainFrameTraceId(0),
             hud_layer_: None,
             property_trees_: PropertyTrees::new(property_owner),
             background_color_: Color4f::default(),
@@ -220,8 +223,8 @@ impl LayerTreeImpl {
             external_page_scale_factor_: 1.0,
             device_scale_factor_: 1.0,
             painted_device_scale_factor_: 1.0,
-            display_color_spaces_: cc_types::DisplayColorSpaces::default(),
-            local_surface_id_from_parent_: cc_types::LocalSurfaceId::default(),
+            display_color_spaces_: compositor_values::display_color_spaces::RasterDisplayColorSpaces::default(),
+            local_surface_id_from_parent_: compositor_values::surface_id::LocalSurfaceId::default(),
             new_local_surface_id_request_: false,
             needs_update_draw_properties_: true,
             needs_update_tiles_: false,
@@ -237,7 +240,7 @@ impl LayerTreeImpl {
             property_change_forces_commit_criteria_: PropertyChangeForcesCommitCriteria::kNone,
             device_viewport_rect_: Rect::default(),
             max_safe_area_inset_bottom_: 0.0,
-            layer_list_: cc_types::LayerList::default(),
+            layer_list_: crate::cc::layers::layer_collections::OwnedLayerImplList::<crate::runtime::layer::CompositorLayer>::default(),
             element_id_to_scrollbar_layer_ids_: BTreeMap::new(),
             show_scrollbar_requests_: BTreeSet::new(),
             surface_layer_ranges_: BTreeSet::new(),
@@ -271,7 +274,7 @@ impl LayerTreeImpl {
     pub fn Shutdown(
         &mut self,
         context: &mut LayerTreeContext<'_>,
-        destroy_layers: impl FnOnce(cc_types::LayerList),
+        destroy_layers: impl FnOnce(crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>),
     ) {
         self.ShutdownWithHost(
             context.host.identity(),
@@ -287,8 +290,8 @@ impl LayerTreeImpl {
         &mut self,
         owner: LayerTreeHostId,
         is_active: impl FnOnce(LayerTreeId) -> bool,
-        now: impl FnOnce() -> crate::adapter::time::TimeTicks,
-        destroy_layers: impl FnOnce(cc_types::LayerList),
+        now: impl FnOnce() -> compositor_scheduler::TimeTicks,
+        destroy_layers: impl FnOnce(crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>),
     ) {
         // DetachLayers' returned unique owners are destroyed here in C++.
         // Rust supplies the call-scoped most-derived destructor dispatcher.
@@ -301,7 +304,7 @@ impl LayerTreeImpl {
         &mut self,
         owner: LayerTreeHostId,
         is_active: impl FnOnce(LayerTreeId) -> bool,
-        now: impl FnOnce() -> crate::adapter::time::TimeTicks,
+        now: impl FnOnce() -> compositor_scheduler::TimeTicks,
     ) {
         debug_assert_eq!(self.host_impl_, owner);
         let reason = if is_active(self.id) {
@@ -343,38 +346,38 @@ impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.h:222-269.
     // Native IteratorAdapter is expressed by the backend's borrowed iterator GATs;
     // iteration dereferences the owned layer handles, without allocating a list.
-    pub fn root_layer(&self) -> Option<&cc_types::Layer> {
+    pub fn root_layer(&self) -> Option<&crate::runtime::layer::CompositorLayer> {
         self.layer_list_.iter().next()
     }
     /// Borrow the actual resident owner table for a render-pass call scope.
     /// This is the source layer_list_ pointer's Rust borrow projection.
-    pub fn LayersForRead(&self) -> &cc_types::LayerList {
+    pub fn LayersForRead(&self) -> &crate::cc::layers::layer_collections::OwnedLayerImplList::<crate::runtime::layer::CompositorLayer> {
         &self.layer_list_
     }
     /// Source layer_list_ pointees are mutable during native resource traversal.
     /// This lends the same owner for the call scope and copies no index or layer.
-    pub fn LayersForMutable(&mut self) -> &mut cc_types::LayerList {
+    pub fn LayersForMutable(&mut self) -> &mut crate::cc::layers::layer_collections::OwnedLayerImplList::<crate::runtime::layer::CompositorLayer> {
         &mut self.layer_list_
     }
     pub fn num_layers(&self) -> usize {
         self.layer_list_.len()
     }
-    pub fn begin(&self) -> <cc_types::LayerList as LayerTreeLayerList>::Iter<'_> {
+    pub fn begin(&self) -> <crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer> as LayerTreeLayerList>::Iter<'_> {
         LayerTreeLayerList::iter(&self.layer_list_)
     }
     // Source: cc/trees/layer_tree_impl.h:261 (iterator over mutable LayerImpl pointees).
     // Pure resident layer-list reborrow; unlike RenderPassState this is also
     // valid before pending-tree draw properties have been updated.
-    pub fn begin_mut(&mut self) -> <cc_types::LayerList as LayerTreeLayerList>::IterMut<'_> {
+    pub fn begin_mut(&mut self) -> <crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer> as LayerTreeLayerList>::IterMut<'_> {
         LayerTreeLayerList::iter_mut(&mut self.layer_list_)
     }
-    pub fn rbegin(&self) -> std::iter::Rev<<cc_types::LayerList as LayerTreeLayerList>::Iter<'_>> {
+    pub fn rbegin(&self) -> std::iter::Rev<<crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer> as LayerTreeLayerList>::Iter<'_>> {
         LayerTreeLayerList::iter(&self.layer_list_).rev()
     }
     // Source iterator semantics: cc/layers/effect_tree_layer_list_iterator.cc.
     // Rust borrow bridge: retain only the reverse offset, then reborrow the
     // resident layer in O(1) without holding or copying the whole tree.
-    pub fn LayerAtReverseIndex(&self, index: usize) -> Option<&cc_types::Layer> {
+    pub fn LayerAtReverseIndex(&self, index: usize) -> Option<&crate::runtime::layer::CompositorLayer> {
         let len = self.layer_list_.len();
         (index < len).then(|| self.layer_list_.LayerAt(len - index - 1))
     }
@@ -383,9 +386,9 @@ impl LayerTreeImpl {
     // layer, property tree, surface list, or region is copied here.
     pub fn RenderPassState(
         &mut self,
-    ) -> crate::adapter::layer_tree_host_impl::RenderPassState<'_> {
+    ) -> crate::cc::trees::layer_tree_host_impl::services::RenderPassState<'_> {
         debug_assert!(!self.needs_update_draw_properties_);
-        crate::adapter::layer_tree_host_impl::RenderPassState {
+        crate::cc::trees::layer_tree_host_impl::services::RenderPassState {
             tree_id: self.id,
             layer_list: &mut self.layer_list_,
             property_trees: &mut self.property_trees_,
@@ -451,7 +454,7 @@ impl<'a, H: mutation::LayerTreeScrollHost + ?Sized>
         id: ElementId,
         pushed: bool,
         scroll_tree: &ScrollTree,
-        context: &mut super::property_tree::ScrollTreeMutationContext<'_, cc_types::Transform>,
+        context: &mut super::property_tree::ScrollTreeMutationContext<'_, layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>,
     ) {
         let active = self.host.IsActiveTree(self.id);
         let Some(node) = scroll_tree.FindNodeFromElementId(id) else {
@@ -643,14 +646,14 @@ impl<'a, H: mutation::LayerTreeScrollHost + ?Sized>
     }
 }
 impl<H: mutation::LayerTreeScrollHost + ?Sized>
-    PropertyTreeScrollLayerTree<cc_types::Transform> for LayerTreeScrollFacade<'_, H>
+    PropertyTreeScrollLayerTree<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>> for LayerTreeScrollFacade<'_, H>
 {
     fn DidUpdateScrollOffset(
         &mut self,
         id: ElementId,
         pushed: bool,
         scroll_tree: &ScrollTree,
-        context: &mut super::property_tree::ScrollTreeMutationContext<'_, cc_types::Transform>,
+        context: &mut super::property_tree::ScrollTreeMutationContext<'_, layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>,
     ) {
         self.DidUpdateScrollOffsetCore(id, pushed, scroll_tree, context);
     }
@@ -729,14 +732,14 @@ impl LayerTreeImpl {
         facade.UpdateViewportScrollbarGeometries(scroll_tree, state);
     }
     // Source: cc/trees/layer_tree_impl.cc:382-400.
-    pub fn RootRenderSurface(&self) -> Option<&cc_types::RenderSurface> {
+    pub fn RootRenderSurface(&self) -> Option<&crate::cc::layers::render_surface_impl::RenderSurfaceImpl> {
         Self::RootRenderSurfaceForPropertyTrees(&self.property_trees_)
     }
     // Same source body; permits the scoped occlusion context to query this
     // owner's actual tree without retaining a reverse LayerTreeImpl pointer.
     pub fn RootRenderSurfaceForPropertyTrees(
         trees: &PropertyTreesFor,
-    ) -> Option<&cc_types::RenderSurface> {
+    ) -> Option<&crate::cc::layers::render_surface_impl::RenderSurfaceImpl> {
         let effects = trees.effect_tree();
         if effects.size() > kContentsRootPropertyNodeId as usize
             && (kContentsRootPropertyNodeId as usize) < effects.num_render_surfaces()
@@ -753,7 +756,7 @@ impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:406-414.
     pub fn SetRootLayerForTesting(
         &mut self,
-        layer: Option<Box<cc_types::Layer>>,
+        layer: Option<Box<crate::runtime::layer::CompositorLayer>>,
         context: &mut LayerTreeContext<'_>,
     ) {
         self.DetachLayers();
@@ -771,14 +774,14 @@ impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:420-453.
     pub fn InvalidateRegionForImages(
         &mut self,
-        images: &BTreeSet<cc_types::PaintImageId>,
+        images: &BTreeSet<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId>,
         context: &mut LayerTreeContext<'_>,
     ) {
         debug_assert!(self.IsSyncTree(context));
         let (mut no_images_count, mut no_invalidation_count, mut invalidated_count) =
             (0usize, 0usize, 0usize);
         if !images.is_empty() {
-            cc_types::WithPictureLayersContext(self, context.host, |layers, layer_context| {
+            crate::runtime::layer_context::WithPictureLayersContext(self, context.host, |layers, layer_context| {
                 let _ = layers.ForEachPictureLayer(&mut |layer| {
                     match layer.InvalidateRegionForImages(images, &mut layer_context.Picture()) {
                         ImageInvalidationResult::kNoImages => no_images_count += 1,
@@ -810,7 +813,7 @@ impl LayerTreeImpl {
         &mut self,
         scrolls: &BTreeSet<ElementId>,
         is_sync_tree: bool,
-        host: &mut dyn crate::adapter::picture_layer_impl::PictureLayerContextHost,
+        host: &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerContextHost,
     ) {
         debug_assert!(is_sync_tree);
         if scrolls.is_empty() {
@@ -818,7 +821,7 @@ impl LayerTreeImpl {
             return;
         }
         self.did_raster_inducing_scroll_ = true;
-        cc_types::WithPictureLayersContext(self, host, |layers, layer_context| {
+        crate::runtime::layer_context::WithPictureLayersContext(self, host, |layers, layer_context| {
             let _ = layers.ForEachPictureLayer(&mut |layer| {
                 layer.InvalidateRasterInducingScrolls(scrolls, &mut layer_context.Picture());
                 std::ops::ControlFlow::Continue(())
@@ -1049,7 +1052,7 @@ impl LayerTreeImpl {
         self.UpdateViewportScrollbarGeometriesWithHost(host);
     }
     // Source: cc/trees/layer_tree_impl.cc:583-585.
-    pub fn IsRootLayer(&self, layer: &cc_types::Layer) -> bool {
+    pub fn IsRootLayer(&self, layer: &crate::runtime::layer::CompositorLayer) -> bool {
         self.root_layer()
             .is_some_and(|root| std::ptr::eq(root, layer))
     }
@@ -1109,7 +1112,7 @@ impl LayerTreeImpl {
         PointF::new(0.0, 0.0) + offset
     }
     // Source: cc/trees/layer_tree_impl.cc:643-656.
-    pub fn DetachLayers(&mut self) -> cc_types::LayerList {
+    pub fn DetachLayers(&mut self) -> crate::cc::layers::layer_collections::OwnedLayerImplList::<crate::runtime::layer::CompositorLayer> {
         self.ClearLayersThatShouldPushProperties();
         self.render_surface_list_.clear();
         self.set_needs_update_draw_properties();
@@ -1124,7 +1127,7 @@ impl LayerTreeImpl {
     /// explicitly before dropping the boxes.
     pub fn DestroyDetachedLayers(
         &mut self,
-        mut layers: cc_types::LayerList,
+        mut layers: crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>,
         context: &mut LayerTreeContext<'_>,
     ) {
         // TreeSynchronizer leaves holes for owners transferred into the new
@@ -1141,7 +1144,7 @@ impl LayerTreeImpl {
                     assert_eq!(picture.ClearTwinForDestruction(), twin);
                 }
             }
-            cc_types::WithDetachedLayerContext(self, context, layer, |layer, layer_context| {
+            crate::runtime::layer_context::WithDetachedLayerContext(self, context, layer, |layer, layer_context| {
                 layer.Destroy(layer_context)
             });
         }
@@ -1151,14 +1154,14 @@ impl LayerTreeImpl {
     pub fn DetachLayersKeepingRootLayerForTesting(
         &mut self,
         context: &mut LayerTreeContext<'_>,
-    ) -> cc_types::LayerList {
+    ) -> crate::cc::layers::layer_collections::OwnedLayerImplList::<crate::runtime::layer::CompositorLayer> {
         let mut layers = self.DetachLayers();
         let id = layers.LayerAt(0).id();
         self.SetRootLayerForTesting(Some(layers.ReleaseLayerForTesting(id).expect("root layer is resident")), context);
         layers
     }
     // Source: cc/trees/layer_tree_impl.cc:665-670.
-    pub fn SwapLayers(&mut self, new_layers: cc_types::LayerList) -> cc_types::LayerList {
+    pub fn SwapLayers(&mut self, new_layers: crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>) -> crate::cc::layers::layer_collections::OwnedLayerImplList::<crate::runtime::layer::CompositorLayer> {
         let result = self.DetachLayers();
         self.layer_list_ = new_layers;
         self.set_needs_update_draw_properties();
@@ -1167,9 +1170,9 @@ impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:672-737. `trees` is the main
     // LayerTreeHost's (commit) or the pending tree's (activation); only this
     // tree's render surfaces are kept.
-    pub fn SetPropertyTrees<R2: crate::adapter::property_tree::PropertyTreeRenderSurface>(
+    pub fn SetPropertyTrees<R2: layerize_commit::property_tree_services::PropertyTreeRenderSurface>(
         &mut self,
-        trees: &mut PropertyTrees<cc_types::Transform, cc_types::Filters, cc_types::Path, R2, cc_types::CopyOutputRequest>,
+        trees: &mut PropertyTrees<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>, paint_artifact::cc::paint::filter_operations::FilterOperations, layerize_commit::skia_region::SkPath, R2, viz_common::copy_output_request::CopyOutputRequest>,
         viewport: &ViewportPropertyIds,
         preserve: bool,
         context: &mut LayerTreeContext<'_>,
@@ -1242,25 +1245,25 @@ struct LayerTreeSurfaceFactory<'a> {
     id: LayerTreeId,
     host: &'a mut dyn LayerTreeHost,
 }
-impl PropertyTreeRenderSurfaceFactory<cc_types::RenderSurface>
+impl PropertyTreeRenderSurfaceFactory<crate::cc::layers::render_surface_impl::RenderSurfaceImpl>
     for LayerTreeSurfaceFactory<'_>
 {
-    fn CreateRenderSurface(&mut self, id: ElementId) -> Box<cc_types::RenderSurface> {
+    fn CreateRenderSurface(&mut self, id: ElementId) -> Box<crate::cc::layers::render_surface_impl::RenderSurfaceImpl> {
         self.host.CreateRenderSurface(self.id, id)
     }
 }
 
-struct TreeCommitSyncAdapter<'a, 'context, 'main, 'main_context> where 'main_context: 'main {
+struct TreeCommitSyncWork<'a, 'context, 'main, 'main_context> where 'main_context: 'main {
     tree: &'a mut LayerTreeImpl,
-    commit: &'a mut cc_types::CommitState,
-    unsafe_state: &'a cc_types::UnsafeCommitState,
+    commit: &'a mut crate::cc::trees::commit_state::CommitState,
+    unsafe_state: &'a crate::cc::trees::commit_state::ThreadUnsafeCommitState,
     context: &'a mut LayerTreeContext<'context>,
     main_context:
         &'a mut crate::runtime::sync::MainSynchronizationContext<'main, 'main_context>,
 }
 
 impl<'main, 'main_context> crate::tree_sync::commit_sync::CommitSyncContext
-    for TreeCommitSyncAdapter<'_, '_, 'main, 'main_context> where 'main_context: 'main {
+    for TreeCommitSyncWork<'_, '_, 'main, 'main_context> where 'main_context: 'main {
     fn begin_sync(&mut self) {
         self.tree
             .lifecycle_
@@ -1298,7 +1301,7 @@ impl<'main, 'main_context> crate::tree_sync::commit_sync::CommitSyncContext
     }
 
     fn synchronize_full_tree(&mut self) {
-        cc_types::Synchronizer::SynchronizeTrees(
+        crate::cc::trees::tree_synchronizer::TreeSynchronizer::SynchronizeTrees(
             self.commit,
             self.unsafe_state,
             self.tree,
@@ -1339,7 +1342,7 @@ impl<'main, 'main_context> crate::tree_sync::commit_sync::CommitSyncContext
     fn push_layer_properties_and_scroll_updates(&mut self) {
         let mut updater = DiscardableImageMapUpdater::new(self.tree, self.context);
         let (tree, updates, context) = updater.split();
-        cc_types::Synchronizer::PushLayerProperties(
+        crate::cc::trees::tree_synchronizer::TreeSynchronizer::PushLayerProperties(
             self.commit,
             self.unsafe_state,
             tree,
@@ -1353,7 +1356,7 @@ impl<'main, 'main_context> crate::tree_sync::commit_sync::CommitSyncContext
             let (scroll, _, state) = tree.property_trees_.scroll_tree_read_context();
             scroll.SetScrollOffsetClobberActiveValue(*id, state);
         }
-        cc_types::WithPictureLayersContext(tree, context.host, |layers, layer_context| {
+        crate::runtime::layer_context::WithPictureLayersContext(tree, context.host, |layers, layer_context| {
             for id in self.commit.picture_layer_ids_with_new_raster_source() {
                 layers
                     .LayerByIdMut(*id)
@@ -1427,14 +1430,14 @@ impl<'main, 'main_context> crate::tree_sync::commit_sync::CommitSyncContext
     }
 }
 
-struct TreeCommitPropertyAdapter<'a, 'context> {
+struct TreeCommitPropertyWork<'a, 'context> {
     tree: &'a mut LayerTreeImpl,
-    commit: &'a mut cc_types::CommitState,
+    commit: &'a mut crate::cc::trees::commit_state::CommitState,
     context: &'a mut LayerTreeContext<'context>,
 }
 
 impl crate::tree_sync::commit_properties::CommitPropertyContext
-    for TreeCommitPropertyAdapter<'_, '_>
+    for TreeCommitPropertyWork<'_, '_>
 {
     fn trees_in_viz_client_process(&self) -> bool {
         self.context.host.TreesInVizInClientProcess()
@@ -1625,12 +1628,12 @@ impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:739-828.
     pub fn PullPropertiesFrom(
         &mut self,
-        commit: &mut cc_types::CommitState,
-        unsafe_state: &cc_types::UnsafeCommitState,
+        commit: &mut crate::cc::trees::commit_state::CommitState,
+        unsafe_state: &crate::cc::trees::commit_state::ThreadUnsafeCommitState,
         context: &mut LayerTreeContext<'_>,
         main_context: &mut crate::runtime::sync::MainSynchronizationContext<'_, '_>,
     ) {
-        crate::tree_sync::commit_sync::PullCommitIntoSyncTree(&mut TreeCommitSyncAdapter {
+        crate::tree_sync::commit_sync::PullCommitIntoSyncTree(&mut TreeCommitSyncWork {
             tree: self,
             commit,
             unsafe_state,
@@ -1641,8 +1644,8 @@ impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:830-849.
     pub fn PullPropertyTreesFrom(
         &mut self,
-        commit: &mut cc_types::CommitState,
-        unsafe_state: &cc_types::UnsafeCommitState,
+        commit: &mut crate::cc::trees::commit_state::CommitState,
+        unsafe_state: &crate::cc::trees::commit_state::ThreadUnsafeCommitState,
         context: &mut LayerTreeContext<'_>,
     ) {
         let mut preserve = false;
@@ -1662,10 +1665,10 @@ impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:851-937.
     pub fn PullLayerTreePropertiesFrom(
         &mut self,
-        commit: &mut cc_types::CommitState,
+        commit: &mut crate::cc::trees::commit_state::CommitState,
         context: &mut LayerTreeContext<'_>,
     ) {
-        crate::tree_sync::commit_properties::PullCommitProperties(&mut TreeCommitPropertyAdapter {
+        crate::tree_sync::commit_properties::PullCommitProperties(&mut TreeCommitPropertyWork {
             tree: self,
             commit,
             context,
@@ -1746,7 +1749,7 @@ impl<'a, 'c> DiscardableImageMapUpdater<'a, 'c> {
 impl Drop for DiscardableImageMapUpdater<'_, '_> {
     fn drop(&mut self) {
         debug_assert!(self.tree.discardable_image_map_updater_.is_some());
-        cc_types::WithPictureLayersContext(self.tree, self.context.host, |layers, layer_context| {
+        crate::runtime::layer_context::WithPictureLayersContext(self.tree, self.context.host, |layers, layer_context| {
             for id in &self.layers_needing_update_ {
                 layers
                     .LayerByIdMut(*id)
@@ -1763,16 +1766,16 @@ impl Drop for DiscardableImageMapUpdater<'_, '_> {
 /// Resident-object adapter for the Tree-owned pending-to-active property push
 /// pipeline. Each method performs one named transfer and contains no
 /// cross-stage ordering.
-struct TreePropertyPushAdapter<'a, 'services> {
+struct TreePropertyPushWork<'a, 'services> {
     source: &'a mut LayerTreeImpl,
     target: &'a mut LayerTreeImpl,
     context: &'a mut LayerTreeContext<'services>,
 }
 
 impl crate::tree_sync::property_push::PropertyPushContext
-    for TreePropertyPushAdapter<'_, '_>
+    for TreePropertyPushWork<'_, '_>
 {
-    type ViewTransitionRequest = Box<cc_types::ViewTransitionRequest>;
+    type ViewTransitionRequest = Box<layerize_commit::view_transition_request::ViewTransitionRequest>;
 
     fn assert_source_ui_resource_queue_empty(&self) {
         debug_assert!(self.source.ui_resource_request_queue_.is_empty());
@@ -2070,7 +2073,7 @@ fn ComputeOcclusion(tree: &mut LayerTreeImpl, minimum_tracking_size: Size) {
         let position = it.position(&*tree);
         positions += 1;
         {
-            let occlusion = cc_types::MakeOcclusionContext(
+            let occlusion = crate::runtime::layer_factory::MakeOcclusionContext(
                 &tree.layer_list_,
                 &tree.property_trees_,
                 &tree.render_surface_list_,
@@ -2105,7 +2108,7 @@ fn ComputeOcclusion(tree: &mut LayerTreeImpl, minimum_tracking_size: Size) {
                     .effect_tree()
                     .GetRenderSurface(surface_id)
                     .unwrap();
-                let mut transform = cc_types::Transform::default();
+                let mut transform = layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion>::default();
                 if let Some(occlusion_id) =
                     occlusion_tracker.OcclusionSurfaceForContributingSurface()
                 {
@@ -2127,7 +2130,7 @@ fn ComputeOcclusion(tree: &mut LayerTreeImpl, minimum_tracking_size: Size) {
                         node,
                         &mut transform,
                     );
-                    crate::adapter::property_tree::PropertyTreeTransform::PostTranslate(
+                    layerize_commit::property_tree_services::PropertyTreeTransform::PostTranslate(
                         &mut transform,
                         *target.pixel_alignment_offset(),
                     );
@@ -2143,7 +2146,7 @@ fn ComputeOcclusion(tree: &mut LayerTreeImpl, minimum_tracking_size: Size) {
             State::kEnd => unreachable!(),
         }
         {
-            let occlusion = cc_types::MakeOcclusionContext(
+            let occlusion = crate::runtime::layer_factory::MakeOcclusionContext(
                 &tree.layer_list_,
                 &tree.property_trees_,
                 &tree.render_surface_list_,
@@ -2153,12 +2156,12 @@ fn ComputeOcclusion(tree: &mut LayerTreeImpl, minimum_tracking_size: Size) {
         it.Increment(&*tree);
     }
     let unoccluded = {
-        let occlusion = cc_types::MakeOcclusionContext(
+        let occlusion = crate::runtime::layer_factory::MakeOcclusionContext(
             &tree.layer_list_,
             &tree.property_trees_,
             &tree.render_surface_list_,
         );
-        occlusion_tracker.ComputeVisibleRegionInScreen::<cc_types::RegionBackend>(&occlusion)
+        occlusion_tracker.ComputeVisibleRegionInScreen::<crate::runtime::skia::SkRegion>(&occlusion)
     };
     tree.unoccluded_screen_space_region_ = unoccluded;
     trace.set("positions", positions as f64);
@@ -2167,13 +2170,13 @@ fn ComputeOcclusion(tree: &mut LayerTreeImpl, minimum_tracking_size: Size) {
     trace.set("contributing_surfaces", contributing_surfaces as f64);
 }
 
-struct ResidentPictureLayerUpdateAdapter<'a, 'context> {
-    layer: &'a mut cc_types::PictureLayer,
-    context: &'a mut cc_types::PictureLayerContext<'context>,
+struct ResidentPictureLayerUpdateWork<'a, 'context> {
+    layer: &'a mut crate::cc::layers::picture_layer_impl::PictureLayerImpl,
+    context: &'a mut crate::runtime::layer_context::PictureContext<'context>,
 }
 
 impl compositor_tile::picture_layer_update::PictureLayerUpdate
-    for ResidentPictureLayerUpdateAdapter<'_, '_>
+    for ResidentPictureLayerUpdateWork<'_, '_>
 {
     fn has_valid_tile_priorities(&self) -> bool {
         self.layer.HasValidTilePrioritiesWithReadContext(&*self.context)
@@ -2188,13 +2191,13 @@ impl compositor_tile::picture_layer_update::PictureLayerUpdate
     }
 }
 
-struct TilePictureLayerUpdateAdapter<'a> {
+struct TilePictureLayerUpdateWork<'a> {
     tree: &'a mut LayerTreeImpl,
     host: &'a mut dyn draw_host::LayerTreeDrawHost,
 }
 
 impl compositor_tile::picture_layer_update::PictureLayerUpdateContext
-    for TilePictureLayerUpdateAdapter<'_>
+    for TilePictureLayerUpdateWork<'_>
 {
     fn needs_tile_update(&self) -> bool {
         self.tree.needs_update_tiles_
@@ -2214,9 +2217,9 @@ impl compositor_tile::picture_layer_update::PictureLayerUpdateContext
         &mut self,
         visitor: &mut dyn FnMut(&mut dyn compositor_tile::picture_layer_update::PictureLayerUpdate),
     ) {
-        cc_types::WithPictureLayersContext(self.tree, self.host, |layers, layer_context| {
+        crate::runtime::layer_context::WithPictureLayersContext(self.tree, self.host, |layers, layer_context| {
             let _ = layers.ForEachPictureLayer(&mut |layer| {
-                visitor(&mut ResidentPictureLayerUpdateAdapter {
+                visitor(&mut ResidentPictureLayerUpdateWork {
                     layer,
                     context: layer_context,
                 });
@@ -2233,7 +2236,7 @@ impl compositor_tile::picture_layer_update::PictureLayerUpdateContext
 impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:989-1121.
     pub fn PushPropertiesTo(&mut self, target: &mut Self, context: &mut LayerTreeContext<'_>) {
-        crate::tree_sync::property_push::PushPropertiesToActive(&mut TreePropertyPushAdapter {
+        crate::tree_sync::property_push::PushPropertiesToActive(&mut TreePropertyPushWork {
             source: self,
             target,
             context,
@@ -2397,7 +2400,7 @@ impl LayerTreeImpl {
     pub fn SetTransformMutated(
         &mut self,
         id: ElementId,
-        transform: &cc_types::Transform,
+        transform: &layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
         context: &mut LayerTreeContext<'_>,
     ) {
         let mut trace = browser_tracing::span(
@@ -2539,7 +2542,7 @@ impl LayerTreeImpl {
     pub fn SetFilterMutated(
         &mut self,
         id: ElementId,
-        filters: &cc_types::Filters,
+        filters: &paint_artifact::cc::paint::filter_operations::FilterOperations,
         context: &mut LayerTreeContext<'_>,
     ) {
         self.ValidateEffectTreeMapping(id, PropertyMutation::kFilter, context);
@@ -2552,7 +2555,7 @@ impl LayerTreeImpl {
     pub fn SetBackdropFilterMutated(
         &mut self,
         id: ElementId,
-        filters: &cc_types::Filters,
+        filters: &paint_artifact::cc::paint::filter_operations::FilterOperations,
         context: &mut LayerTreeContext<'_>,
     ) {
         self.ValidateEffectTreeMapping(id, PropertyMutation::kBackdropFilter, context);
@@ -2566,30 +2569,30 @@ impl LayerTreeImpl {
         }
     }
     // Source: cc/trees/layer_tree_impl.cc:1277-1302.
-    pub fn AddPresentationCallbacks(&mut self, mut callbacks: Vec<cc_types::PresentationCallback>) {
+    pub fn AddPresentationCallbacks(&mut self, mut callbacks: Vec<layerize_commit::presentation_time_callback::PresentationCallback>) {
         self.presentation_callbacks_.append(&mut callbacks);
     }
-    pub fn TakePresentationCallbacks(&mut self) -> Vec<cc_types::PresentationCallback> {
+    pub fn TakePresentationCallbacks(&mut self) -> Vec<layerize_commit::presentation_time_callback::PresentationCallback> {
         std::mem::take(&mut self.presentation_callbacks_)
     }
     pub fn AddSuccessfulPresentationCallbacks(
         &mut self,
-        mut callbacks: Vec<cc_types::SuccessfulPresentationCallback>,
+        mut callbacks: Vec<layerize_commit::presentation_time_callback::SuccessfulPresentationCallback>,
     ) {
         self.successful_presentation_callbacks_
             .append(&mut callbacks);
     }
     pub fn TakeSuccessfulPresentationCallbacks(
         &mut self,
-    ) -> Vec<cc_types::SuccessfulPresentationCallback> {
+    ) -> Vec<layerize_commit::presentation_time_callback::SuccessfulPresentationCallback> {
         std::mem::take(&mut self.successful_presentation_callbacks_)
     }
     // Source: cc/trees/layer_tree_impl.cc:1304-1314.
-    pub fn InnerViewportScrollLayerForTesting(&self) -> Option<&cc_types::Layer> {
+    pub fn InnerViewportScrollLayerForTesting(&self) -> Option<&crate::runtime::layer::CompositorLayer> {
         self.InnerViewportScrollNode()
             .and_then(|node| self.LayerByElementId(node.element_id))
     }
-    pub fn OuterViewportScrollLayerForTesting(&self) -> Option<&cc_types::Layer> {
+    pub fn OuterViewportScrollLayerForTesting(&self) -> Option<&crate::runtime::layer::CompositorLayer> {
         self.OuterViewportScrollNode()
             .and_then(|node| self.LayerByElementId(node.element_id))
     }
@@ -3049,7 +3052,7 @@ impl LayerTreeImpl {
         }
     }
     // Source: cc/trees/layer_tree_impl.cc:1655-1679.
-    pub fn SetLocalSurfaceIdFromParent(&mut self, id: &cc_types::LocalSurfaceId) {
+    pub fn SetLocalSurfaceIdFromParent(&mut self, id: &compositor_values::surface_id::LocalSurfaceId) {
         self.local_surface_id_from_parent_ = id.clone();
     }
     pub fn RequestNewLocalSurfaceId(&mut self) {
@@ -3095,7 +3098,7 @@ impl LayerTreeImpl {
     pub fn SetMaxSafeAreaInsetBottom(&mut self, value: f32) {
         self.max_safe_area_inset_bottom_ = value;
     }
-    pub fn SetDisplayColorSpaces(&mut self, value: &cc_types::DisplayColorSpaces) {
+    pub fn SetDisplayColorSpaces(&mut self, value: &compositor_values::display_color_spaces::RasterDisplayColorSpaces) {
         if self.display_color_spaces_ == *value {
             return;
         }
@@ -3188,7 +3191,7 @@ impl LayerTreeImpl {
         }
     }
     // Source: cc/trees/layer_tree_impl.cc:1789-1832; cc/trees/layer_tree_impl.h:343-378.
-    pub fn OverscrollElasticityTransformNode(&self) -> Option<&TransformNode<cc_types::Transform>> {
+    pub fn OverscrollElasticityTransformNode(&self) -> Option<&TransformNode<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>> {
         let id = self.viewport_property_ids_.overscroll_elasticity_transform;
         if id == kInvalidPropertyNodeId {
             None
@@ -3196,7 +3199,7 @@ impl LayerTreeImpl {
             Some(self.property_trees_.transform_tree().Node(id))
         }
     }
-    pub fn PageScaleTransformNode(&self) -> Option<&TransformNode<cc_types::Transform>> {
+    pub fn PageScaleTransformNode(&self) -> Option<&TransformNode<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>> {
         let id = self.viewport_property_ids_.page_scale_transform;
         if id == kInvalidPropertyNodeId {
             None
@@ -3287,7 +3290,7 @@ impl LayerTreeImpl {
         }
         {
             let tokens = self.GetCaptureViewTransitionTokensWithHost(host);
-            let mut draw = cc_types::MakeDrawContext(
+            let mut draw = crate::runtime::layer_factory::MakeDrawContext(
                 LayerTreeDrawState {
                     layers: &mut self.layer_list_,
                     viewport: &self.viewport_property_ids_,
@@ -3349,7 +3352,7 @@ impl LayerTreeImpl {
     // Same source body; the host factory only splits resident fields/services.
     pub fn UpdateTilesWithHost(&mut self, host: &mut dyn draw_host::LayerTreeDrawHost) -> bool {
         compositor_tile::picture_layer_update::UpdatePictureLayerTiles(
-            &mut TilePictureLayerUpdateAdapter { tree: self, host },
+            &mut TilePictureLayerUpdateWork { tree: self, host },
         )
         .changed
     }
@@ -3358,15 +3361,15 @@ impl LayerTreeImpl {
         debug_assert!(!self.needs_update_draw_properties_);
         &self.render_surface_list_
     }
-    pub fn GetRenderSurface(&self, id: i32) -> Option<&cc_types::RenderSurface> {
+    pub fn GetRenderSurface(&self, id: i32) -> Option<&crate::cc::layers::render_surface_impl::RenderSurfaceImpl> {
         self.property_trees_.effect_tree().GetRenderSurface(id)
     }
-    pub fn GetRenderSurfaceMutable(&mut self, id: i32) -> Option<&mut cc_types::RenderSurface> {
+    pub fn GetRenderSurfaceMutable(&mut self, id: i32) -> Option<&mut crate::cc::layers::render_surface_impl::RenderSurfaceImpl> {
         self.property_trees_
             .effect_tree_mutable()
             .GetRenderSurfaceMutable(id)
     }
-    pub fn UnoccludedScreenSpaceRegion(&self) -> &Region<cc_types::RegionBackend> {
+    pub fn UnoccludedScreenSpaceRegion(&self) -> &Region<crate::runtime::skia::SkRegion> {
         debug_assert!(!self.needs_update_draw_properties_);
         &self.unoccluded_screen_space_region_
     }
@@ -3385,29 +3388,29 @@ impl LayerTreeImpl {
         )
     }
     // Source: cc/trees/layer_tree_impl.cc:2020-2033.
-    pub fn LayerById(&self, id: i32) -> Option<&cc_types::Layer> {
+    pub fn LayerById(&self, id: i32) -> Option<&crate::runtime::layer::CompositorLayer> {
         self.layer_list_.LayerById(id)
     }
-    pub fn LayerByElementId(&self, id: ElementId) -> Option<&cc_types::Layer> {
+    pub fn LayerByElementId(&self, id: ElementId) -> Option<&crate::runtime::layer::CompositorLayer> {
         self.layer_list_
             .iter()
             .rev()
             .find(|layer| layer.element_id() == id)
     }
     // Source: cc/trees/layer_tree_impl.cc:2035-2071.
-    pub fn SetSurfaceRanges(&mut self, ranges: BTreeSet<cc_types::SurfaceRange>) {
+    pub fn SetSurfaceRanges(&mut self, ranges: BTreeSet<compositor_values::surface_id::SurfaceRange>) {
         debug_assert!(self.surface_layer_ranges_.is_empty());
         self.surface_layer_ranges_ = ranges;
         self.needs_surface_ranges_sync_ = true;
     }
-    pub fn SurfaceRanges(&self) -> &BTreeSet<cc_types::SurfaceRange> {
+    pub fn SurfaceRanges(&self) -> &BTreeSet<compositor_values::surface_id::SurfaceRange> {
         &self.surface_layer_ranges_
     }
     pub fn ClearSurfaceRanges(&mut self) {
         self.surface_layer_ranges_.clear();
         self.needs_surface_ranges_sync_ = true;
     }
-    pub fn AddLayerShouldPushProperties(&mut self, layer: &cc_types::Layer) {
+    pub fn AddLayerShouldPushProperties(&mut self, layer: &crate::runtime::layer::CompositorLayer) {
         self.layer_list_.AddLayerShouldPushProperties(layer.id());
     }
     pub fn ClearLayersThatShouldPushProperties(&mut self) {
@@ -3416,7 +3419,7 @@ impl LayerTreeImpl {
     pub fn ReserveLayers(&mut self, count: usize) {
         self.layer_list_.Reserve(count);
     }
-    pub fn AddLayer(&mut self, layer: Box<cc_types::Layer>) {
+    pub fn AddLayer(&mut self, layer: Box<crate::runtime::layer::CompositorLayer>) {
         self.layer_list_.AddLayer(layer);
         self.set_needs_update_draw_properties();
     }
@@ -3457,62 +3460,62 @@ impl LayerTreeImpl {
     pub fn task_runner_provider<'a>(
         &self,
         c: &'a LayerTreeContext<'_>,
-    ) -> &'a cc_types::TaskRunnerProvider {
+    ) -> &'a crate::runtime::host_owners::TaskRunnerProvider {
         c.host.task_runner_provider()
     }
     pub fn WithLayerTreeFrameSink(
         &self,
         c: &LayerTreeContext<'_>,
-        callback: &mut dyn FnMut(Option<&cc_types::LayerTreeFrameSink>),
+        callback: &mut dyn FnMut(Option<&crate::runtime::frame_sink::FrameSink>),
     ) {
         c.host.WithLayerTreeFrameSink(callback)
     }
     pub fn max_texture_size(&self, c: &LayerTreeContext<'_>) -> i32 {
         c.host.max_texture_size()
     }
-    pub fn settings<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a cc_types::Settings {
+    pub fn settings<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a crate::cc::trees::layer_tree_settings::LayerTreeSettings {
         c.host.settings()
     }
-    pub fn debug_state<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a cc_types::DebugState {
+    pub fn debug_state<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a crate::cc::debug::layer_tree_debug_state::LayerTreeDebugState {
         c.host.debug_state()
     }
     pub fn context_provider<'a>(
         &self,
         c: &'a LayerTreeContext<'_>,
-    ) -> Option<&'a cc_types::RasterContextProvider> {
+    ) -> Option<&'a crate::runtime::host_owners::RasterContextProvider> {
         c.host.context_provider()
     }
     pub fn resource_provider<'a>(
         &self,
         c: &'a LayerTreeContext<'_>,
-    ) -> Option<&'a cc_types::ClientResourceProvider> {
+    ) -> Option<&'a crate::runtime::host_owners::ClientResourceProvider> {
         c.host.resource_provider()
     }
-    pub fn tile_manager<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a cc_types::TileManager {
+    pub fn tile_manager<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a crate::cc::tiles::tile_manager::TileManager {
         c.host.tile_manager()
     }
     pub fn image_decode_cache<'a>(
         &self,
         c: &'a LayerTreeContext<'_>,
-    ) -> Option<&'a cc_types::ImageDecodeCache> {
+    ) -> Option<&'a crate::runtime::host_owners::ImageDecodeCache> {
         c.host.GetImageDecodeCache()
     }
     pub fn image_animation_controller<'a>(
         &self,
         c: &'a LayerTreeContext<'_>,
-    ) -> Option<&'a cc_types::ImageAnimationController> {
+    ) -> Option<&'a crate::cc::trees::image_animation_controller::ImageAnimationController> {
         c.host.image_animation_controller()
     }
-    pub fn frame_sorter<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a cc_types::FrameSorter {
+    pub fn frame_sorter<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a crate::runtime::host_owners::FrameSorter {
         c.host.frame_sorter()
     }
-    pub fn memory_history<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a cc_types::MemoryHistory {
+    pub fn memory_history<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a crate::cc::resources::memory_history::MemoryHistory {
         c.host.memory_history()
     }
     pub fn debug_rect_history<'a>(
         &self,
         c: &'a LayerTreeContext<'_>,
-    ) -> &'a cc_types::DebugRectHistory {
+    ) -> &'a crate::cc::trees::debug_rect_history::DebugRectHistory {
         c.host.debug_rect_history()
     }
     pub fn IsActiveTree(&self, c: &LayerTreeContext<'_>) -> bool {
@@ -3535,14 +3538,14 @@ impl LayerTreeImpl {
         &'a self,
         id: i32,
         c: &'a LayerTreeContext<'_>,
-    ) -> Option<&'a cc_types::Layer> {
+    ) -> Option<&'a crate::runtime::layer::CompositorLayer> {
         c.host.ActiveTreeLayerById(self, id)
     }
     pub fn FindPendingTreeLayerById<'a>(
         &'a self,
         id: i32,
         c: &'a LayerTreeContext<'_>,
-    ) -> Option<&'a cc_types::Layer> {
+    ) -> Option<&'a crate::runtime::layer::CompositorLayer> {
         c.host.PendingTreeLayerById(self, id)
     }
     pub fn PinchGestureActive(&self, c: &LayerTreeContext<'_>) -> bool {
@@ -3561,7 +3564,7 @@ impl LayerTreeImpl {
     pub fn CurrentBeginFrameInterval(
         &self,
         c: &LayerTreeContext<'_>,
-    ) -> crate::adapter::time::TimeDelta {
+    ) -> compositor_scheduler::TimeDelta {
         c.host.CurrentBeginFrameInterval()
     }
     pub fn ViewportRectForTilePriority(&self, c: &LayerTreeContext<'_>) -> Rect {
@@ -3586,10 +3589,10 @@ impl LayerTreeImpl {
     // Rust borrow split: source creation reads only immutable settings and
     // borrows the current host client; it does not access tree-owned fields.
     pub fn CreateScrollbarAnimationControllerWithClient(
-        settings: &cc_types::Settings,
+        settings: &crate::cc::trees::layer_tree_settings::LayerTreeSettings,
         id: ElementId,
         opacity: f32,
-        client: &mut dyn crate::adapter::scrollbar::ScrollbarInitializationClient,
+        client: &mut dyn compositor_input::scrollbar_controller_boundary::ScrollbarInitializationClient,
     ) -> Option<Box<crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>>
     {
         use crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController as Controller;
@@ -3629,7 +3632,7 @@ impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:2252-2259.
     pub fn GetAllPrioritizedTilesForTracing(
         &mut self,
-        out: &mut Vec<cc_types::PrioritizedTile>,
+        out: &mut Vec<crate::cc::tiles::prioritized_tile::PrioritizedTile>,
         context: &mut LayerTreeContext<'_>,
     ) {
         self.ForEachLayerWithContext(true, context, |layer, layer_context| {
@@ -3642,7 +3645,7 @@ impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:2261-2291.
     pub fn AsValueInto(
         &mut self,
-        value: &mut cc_types::LayerTraceValue,
+        value: &mut crate::runtime::host::TraceValue,
         context: &mut LayerTreeContext<'_>,
     ) {
         MakeDictIntoImplicitSnapshot(value, "cc::LayerTreeImpl", self.id.0 as usize);
@@ -3652,7 +3655,7 @@ impl LayerTreeImpl {
             if layer.contributes_to_drawn_render_surface() {
                 continue;
             }
-            AppendIDRef(value, layer as *const cc_types::Layer as usize);
+            AppendIDRef(value, layer as *const crate::runtime::layer::CompositorLayer as usize);
         }
         value.EndArray();
         value.BeginArray("swap_promise_trace_ids");
@@ -3684,12 +3687,12 @@ impl LayerTreeImpl {
         value.EndArray();
     }
     // Source: cc/trees/layer_tree_impl.cc:2293-2326.
-    pub fn QueueSwapPromise(&mut self, promise: Box<cc_types::SwapPromise>) {
+    pub fn QueueSwapPromise(&mut self, promise: Box<layerize_commit::swap_promise::SwapPromise>) {
         self.swap_promise_list_.push(Some(promise));
     }
     pub fn QueuePinnedSwapPromise(
         &mut self,
-        promise: Box<cc_types::SwapPromise>,
+        promise: Box<layerize_commit::swap_promise::SwapPromise>,
         c: &LayerTreeContext<'_>,
     ) {
         debug_assert!(self.IsActiveTree(c));
@@ -3698,22 +3701,22 @@ impl LayerTreeImpl {
     /// Host-side half of the same source method. Callers possess the resident
     /// active-tree slot, so no synthetic LayerTreeContext or owner lookup is
     /// needed merely to append the move-only promise.
-    pub fn QueuePinnedSwapPromiseFromActiveHost(&mut self, promise: Box<cc_types::SwapPromise>) {
+    pub fn QueuePinnedSwapPromiseFromActiveHost(&mut self, promise: Box<layerize_commit::swap_promise::SwapPromise>) {
         self.pinned_swap_promise_list_.push(Some(promise));
     }
-    pub fn PassSwapPromises(&mut self, new: Vec<Box<cc_types::SwapPromise>>, c: &LayerTreeContext<'_>) {
+    pub fn PassSwapPromises(&mut self, new: Vec<Box<layerize_commit::swap_promise::SwapPromise>>, c: &LayerTreeContext<'_>) {
         let timestamp = c.host.MonotonicTimeNow();
-        PassSwapPromisesPolicy::<cc_types::SwapPromise, cc_types::CompositorFrameMetadata>(
+        PassSwapPromisesPolicy::<layerize_commit::swap_promise::SwapPromise, viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>>(
             &mut self.swap_promise_list_,
             new,
             timestamp,
         );
     }
-    pub fn AppendSwapPromises(&mut self, new: Vec<Box<cc_types::SwapPromise>>) {
+    pub fn AppendSwapPromises(&mut self, new: Vec<Box<layerize_commit::swap_promise::SwapPromise>>) {
         self.swap_promise_list_.extend(new.into_iter().map(Some));
     }
     // Source: cc/trees/layer_tree_impl.cc:2328-2370.
-    pub fn FinishSwapPromises(&mut self, metadata: &mut cc_types::CompositorFrameMetadata) {
+    pub fn FinishSwapPromises(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
         FinishSwapPromisesPolicy(
             &mut self.swap_promise_list_,
             &mut self.pinned_swap_promise_list_,
@@ -3721,7 +3724,7 @@ impl LayerTreeImpl {
         );
     }
     pub fn ClearSwapPromises(&mut self) {
-        ClearSwapPromisesPolicy::<cc_types::SwapPromise, cc_types::CompositorFrameMetadata>(
+        ClearSwapPromisesPolicy::<layerize_commit::swap_promise::SwapPromise, viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>>(
             &mut self.swap_promise_list_,
             &mut self.pinned_swap_promise_list_,
         );
@@ -3735,9 +3738,9 @@ impl LayerTreeImpl {
     fn BreakSwapPromisesAt(
         &mut self,
         reason: DidNotSwapReason,
-        timestamp: crate::adapter::time::TimeTicks,
+        timestamp: compositor_scheduler::TimeTicks,
     ) {
-        BreakSwapPromisesPolicy::<cc_types::SwapPromise, cc_types::CompositorFrameMetadata>(
+        BreakSwapPromisesPolicy::<layerize_commit::swap_promise::SwapPromise, viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>>(
             &mut self.swap_promise_list_,
             &mut self.pinned_swap_promise_list_,
             reason,
@@ -3750,7 +3753,7 @@ impl LayerTreeImpl {
     }
     pub fn set_ui_resource_request_queue(
         &mut self,
-        queue: Vec<cc_types::UIResourceRequest>,
+        queue: Vec<layerize_commit::ui_resource::UIResourceRequest>,
         _c: &LayerTreeContext<'_>,
     ) {
         self.ui_resource_request_queue_ = queue;
@@ -3797,8 +3800,8 @@ impl LayerTreeImpl {
     }
     pub fn AnnotateAnimatedImages(
         &self,
-        map: &mut cc_types::AnimatedImageDriverMap,
-        context: &dyn crate::adapter::picture_layer_impl::PictureLayerReadContext,
+        map: &mut compositor_layers::cc::trees::image_animation_controller::image_animation::AnimatedImageDriverMap,
+        context: &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadContext,
     ) {
         for layer in self.layer_list_.PictureLayersWithAnimatedImages() {
             layer.AnnotateAnimatedImagesWithReadContext(map, context);
@@ -3815,7 +3818,7 @@ impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:2445-2492. The native current
     // pointer is lent with its remaining resident storage, not looked up twice.
     pub fn RegisterScrollbar(&mut self, id: i32, c: &mut LayerTreeContext<'_>) {
-        cc_types::WithLayerContext(self, c, id, |layer, context| {
+        crate::runtime::layer_context::WithLayerContext(self, c, id, |layer, context| {
             context.RegisterScrollbar(
                 layer
                     .AsScrollbarLayerMut()
@@ -3825,7 +3828,7 @@ impl LayerTreeImpl {
     }
     // Source: cc/trees/layer_tree_impl.cc:2494-2516.
     pub fn UnregisterScrollbar(&mut self, id: i32, c: &mut LayerTreeContext<'_>) {
-        cc_types::WithLayerContext(self, c, id, |layer, context| {
+        crate::runtime::layer_context::WithLayerContext(self, c, id, |layer, context| {
             context.UnregisterScrollbar(
                 layer
                     .AsScrollbarLayerMut()
@@ -3841,7 +3844,7 @@ impl LayerTreeImpl {
                 if id != -1 {
                     if let Some(layer) = self.LayerById(id) {
                         result.insert(ScrollbarLayerHandle {
-                            object_identity: layer as *const cc_types::Layer as usize,
+                            object_identity: layer as *const crate::runtime::layer::CompositorLayer as usize,
                             layer_id: id,
                         });
                     }
@@ -3851,12 +3854,12 @@ impl LayerTreeImpl {
         result
     }
     // Source: cc/trees/layer_tree_impl.cc:2576-2610.
-    fn PointIsClippedByAncestorClipNode(&self, point: &PointF, layer: &cc_types::Layer) -> bool {
-        use crate::adapter::geometry::ToEnclosingRect;
+    fn PointIsClippedByAncestorClipNode(&self, point: &PointF, layer: &crate::runtime::layer::CompositorLayer) -> bool {
+        use layerize_commit::geometry::ToEnclosingRect;
         let clips = self.property_trees_.clip_tree();
         let transforms = self.property_trees_.transform_tree();
         let mut clip = ToEnclosingRect(clips.Node(1).clip);
-        if !PointHitsRect::<cc_types::Transform>(point, &cc_types::Transform::default(), &clip, None) {
+        if !PointHitsRect::<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>(point, &layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion>::default(), &clip, None) {
             return true;
         }
         let mut id = layer.clip_tree_index();
@@ -3873,23 +3876,24 @@ impl LayerTreeImpl {
         false
     }
     // Source: cc/trees/layer_tree_impl.cc:2612-2618.
-    fn PointIsClippedBySurfaceOrClipRect(&self, point: &PointF, layer: &cc_types::Layer) -> bool {
+    fn PointIsClippedBySurfaceOrClipRect(&self, point: &PointF, layer: &crate::runtime::layer::CompositorLayer) -> bool {
         self.PointIsClippedByAncestorClipNode(point, layer)
     }
     // Source: cc/trees/layer_tree_impl.cc:2620-2661.
     fn PointHitsRegion(
         &self,
         touch: &RectF,
-        transform: &cc_types::Transform,
-        region: &Region<cc_types::RegionBackend>,
-        layer: Option<&cc_types::Layer>,
+        transform: &layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
+        region: &Region<crate::runtime::skia::SkRegion>,
+        layer: Option<&crate::runtime::layer::CompositorLayer>,
     ) -> bool {
-        use crate::adapter::{geometry::QuadF, property_tree::PropertyTreeTransform};
+        use layerize_commit::geometry::QuadF;
+        use layerize_commit::property_tree_services::PropertyTreeTransform;
         use crate::cc::base::math_util::MathUtil;
         if region.IsEmpty() {
             return false;
         }
-        let mut inverse = cc_types::Transform::default();
+        let mut inverse = layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion>::default();
         if !PropertyTreeTransform::GetInverse(transform, &mut inverse) {
             return false;
         }
@@ -3912,7 +3916,7 @@ impl LayerTreeImpl {
         region.Intersects(&hit_rect)
     }
     // Source: cc/trees/layer_tree_impl.cc:2663-2683.
-    fn PointHitsLayer(&self, layer: &cc_types::Layer, point: &PointF, distance: Option<&mut f32>) -> bool {
+    fn PointHitsLayer(&self, layer: &crate::runtime::layer::CompositorLayer, point: &PointF, distance: Option<&mut f32>) -> bool {
         let bounds = layer.bounds(&self.property_trees_);
         let rect = Rect::new(0, 0, bounds.width(), bounds.height());
         if !PointHitsRect(
@@ -3935,8 +3939,8 @@ impl LayerTreeImpl {
     fn FindClosestMatchingLayer<'a>(
         &'a self,
         touch: &RectF,
-        func: impl Fn(&cc_types::Layer) -> bool,
-        state: &mut FindClosestMatchingLayerState<'a, cc_types::Layer>,
+        func: impl Fn(&crate::runtime::layer::CompositorLayer) -> bool,
+        state: &mut FindClosestMatchingLayerState<'a, crate::runtime::layer::CompositorLayer>,
     ) {
         assert!(!self.layer_list_.is_empty());
         for layer in self.layer_list_.iter().rev() {
@@ -3968,7 +3972,7 @@ impl LayerTreeImpl {
         &mut self,
         point: &PointF,
         c: &mut LayerTreeContext<'_>,
-    ) -> Option<&cc_types::Layer> {
+    ) -> Option<&crate::runtime::layer::CompositorLayer> {
         self.FindLayerThatIsHitByPointWithHost(point, &mut draw_host::LayerTreeDrawHostRef(c.host))
     }
     // Borrow-only entry; the canonical source body is shared with the full host.
@@ -3976,7 +3980,7 @@ impl LayerTreeImpl {
         &mut self,
         point: &PointF,
         host: &mut dyn draw_host::LayerTreeDrawHost,
-    ) -> Option<&cc_types::Layer> {
+    ) -> Option<&crate::runtime::layer::CompositorLayer> {
         if self.layer_list_.is_empty() {
             return None;
         }
@@ -3999,7 +4003,7 @@ impl LayerTreeImpl {
         touch: &RectF,
         kind: EventHandlerRegion,
         host: &mut dyn draw_host::LayerTreeDrawHost,
-    ) -> Option<&cc_types::Layer> {
+    ) -> Option<&crate::runtime::layer::CompositorLayer> {
         if self.layer_list_.is_empty() {
             return None;
         }
@@ -4035,7 +4039,7 @@ impl LayerTreeImpl {
         &mut self,
         touch: &RectF,
         c: &mut LayerTreeContext<'_>,
-    ) -> Option<&cc_types::Layer> {
+    ) -> Option<&crate::runtime::layer::CompositorLayer> {
         self.FindLayerThatIsHitByPointInTouchHandlerRegionWithHost(
             touch,
             &mut draw_host::LayerTreeDrawHostRef(c.host),
@@ -4046,7 +4050,7 @@ impl LayerTreeImpl {
         &mut self,
         touch: &RectF,
         host: &mut dyn draw_host::LayerTreeDrawHost,
-    ) -> Option<&cc_types::Layer> {
+    ) -> Option<&crate::runtime::layer::CompositorLayer> {
         self.FindLayerThatIsHitByPointInEventHandlerRegionWithHost(
             touch,
             EventHandlerRegion::Touch,
@@ -4057,7 +4061,7 @@ impl LayerTreeImpl {
         &mut self,
         point: &PointF,
         c: &mut LayerTreeContext<'_>,
-    ) -> Option<&cc_types::Layer> {
+    ) -> Option<&crate::runtime::layer::CompositorLayer> {
         self.FindLayerThatIsHitByPointInTouchHandlerRegion(
             &RectF::FromOriginSize(*point, SizeF::default()),
             c,
@@ -4067,7 +4071,7 @@ impl LayerTreeImpl {
         &mut self,
         point: &PointF,
         c: &mut LayerTreeContext<'_>,
-    ) -> Option<&cc_types::Layer> {
+    ) -> Option<&crate::runtime::layer::CompositorLayer> {
         self.FindLayerThatIsHitByPointInWheelEventHandlerRegionWithHost(
             point,
             &mut draw_host::LayerTreeDrawHostRef(c.host),
@@ -4078,7 +4082,7 @@ impl LayerTreeImpl {
         &mut self,
         point: &PointF,
         host: &mut dyn draw_host::LayerTreeDrawHost,
-    ) -> Option<&cc_types::Layer> {
+    ) -> Option<&crate::runtime::layer::CompositorLayer> {
         self.FindLayerThatIsHitByPointInEventHandlerRegionWithHost(
             &RectF::FromOriginSize(*point, SizeF::default()),
             EventHandlerRegion::Wheel,
@@ -4090,7 +4094,7 @@ impl LayerTreeImpl {
         &mut self,
         point: &PointF,
         c: &mut LayerTreeContext<'_>,
-    ) -> Vec<&cc_types::Layer> {
+    ) -> Vec<&crate::runtime::layer::CompositorLayer> {
         self.FindLayersUpToFirstScrollableOrOpaqueToHitTestWithHost(
             point,
             &mut draw_host::LayerTreeDrawHostRef(c.host),
@@ -4101,7 +4105,7 @@ impl LayerTreeImpl {
         &mut self,
         point: &PointF,
         host: &mut dyn draw_host::LayerTreeDrawHost,
-    ) -> Vec<&cc_types::Layer> {
+    ) -> Vec<&crate::runtime::layer::CompositorLayer> {
         let mut layers = Vec::new();
         if self.layer_list_.is_empty() {
             return layers;
@@ -4112,7 +4116,7 @@ impl LayerTreeImpl {
             return layers;
         }
         let mut layers_3d = Vec::new();
-        let mut first: Option<&cc_types::Layer> = None;
+        let mut first: Option<&crate::runtime::layer::CompositorLayer> = None;
         for layer in self.layer_list_.iter().rev() {
             let hit_testable = layer.HitTestable(&self.property_trees_);
             if !hit_testable {
@@ -4178,7 +4182,7 @@ impl LayerTreeImpl {
         layers
     }
     // Source: cc/trees/layer_tree_impl.cc:2927-2957.
-    pub fn PointHitsMainThreadScrollHitTestRegion(&self, point: &PointF, layer: &cc_types::Layer) -> bool {
+    pub fn PointHitsMainThreadScrollHitTestRegion(&self, point: &PointF, layer: &crate::runtime::layer::CompositorLayer) -> bool {
         debug_assert!(self.PointHitsLayer(layer, point, None));
         if layer.main_thread_scroll_hit_test_region().IsEmpty() {
             return false;
@@ -4190,7 +4194,7 @@ impl LayerTreeImpl {
             Some(layer),
         )
     }
-    pub fn PointHitsNonCompositedScroll(&self, point: &PointF, layer: &cc_types::Layer) -> ElementId {
+    pub fn PointHitsNonCompositedScroll(&self, point: &PointF, layer: &crate::runtime::layer::CompositorLayer) -> ElementId {
         let Some(rects) = layer.non_composited_scroll_hit_test_rects() else {
             return ElementId::default();
         };
@@ -4207,7 +4211,7 @@ impl LayerTreeImpl {
         ElementId::default()
     }
     // Source: cc/trees/layer_tree_impl.cc:2959-2971.
-    fn GetFrameElementIdForLayer(&self, layer: &cc_types::Layer) -> ElementId {
+    fn GetFrameElementIdForLayer(&self, layer: &crate::runtime::layer::CompositorLayer) -> ElementId {
         let transforms = self.property_trees_.transform_tree();
         let mut id = layer.transform_tree_index();
         while id != kInvalidPropertyNodeId {
@@ -4223,7 +4227,7 @@ impl LayerTreeImpl {
     fn FindClosestMatchingLayerForAttribution<'a>(
         &'a self,
         point: &PointF,
-        state: &mut FindClosestMatchingLayerState<'a, cc_types::Layer>,
+        state: &mut FindClosestMatchingLayerState<'a, crate::runtime::layer::CompositorLayer>,
     ) {
         let mut frames = std::collections::HashSet::new();
         for layer in self.layer_list_.iter().rev() {
@@ -4309,13 +4313,10 @@ fn PointHitsRect<T: LayerTreeTransform>(
     rect: &Rect,
     distance: Option<&mut f32>,
 ) -> bool {
-    use crate::{
-        adapter::{
-            geometry::{Point3F, RectF},
-            property_tree::PropertyTreeTransform,
-        },
-        cc::base::math_util::MathUtil,
-    };
+    use layerize_commit::geometry::Point3F;
+    use layerize_commit::geometry::RectF;
+    use layerize_commit::property_tree_services::PropertyTreeTransform;
+    use crate::cc::base::math_util::MathUtil;
     let mut inverse = T::default();
     if !PropertyTreeTransform::GetInverse(transform, &mut inverse) {
         return false;
@@ -4325,7 +4326,7 @@ fn PointHitsRect<T: LayerTreeTransform>(
     if clipped {
         return false;
     }
-    if !crate::adapter::scrollbar::RectContainsPoint(RectF::from(*rect), local) {
+    if !compositor_input::scrollbar_controller_boundary::RectContainsPoint(RectF::from(*rect), local) {
         return false;
     }
     if let Some(distance) = distance {
@@ -4370,12 +4371,13 @@ impl LayerTreeImpl {
     fn ComputeViewportSelectionBound(
         &self,
         bound: &crate::cc::input::layer_selection_bound::LayerSelectionBound,
-        layer: Option<&cc_types::Layer>,
+        layer: Option<&crate::runtime::layer::CompositorLayer>,
         device_scale: f32,
         c: &LayerTreeContext<'_>,
-    ) -> cc_types::SelectionBound {
-        use crate::{adapter::geometry::BoundingRect, cc::base::math_util::MathUtil};
-        let mut viewport = cc_types::SelectionBound::default();
+    ) -> crate::runtime::metadata::SelectionBound {
+        use layerize_commit::geometry::BoundingRect;
+        use crate::cc::base::math_util::MathUtil;
+        let mut viewport = crate::runtime::metadata::SelectionBound::default();
         viewport.set_type(bound.r#type);
         let Some(layer) = layer else {
             return viewport;
@@ -4430,8 +4432,8 @@ impl LayerTreeImpl {
         } else {
             let visible_rect = RectF::from(layer.visible_layer_rect());
             let (mut visible_start, mut visible_end) = (start, end);
-            if !crate::adapter::scrollbar::RectContainsPoint(visible_rect, visible_start)
-                && !crate::adapter::scrollbar::RectContainsPoint(visible_rect, visible_end)
+            if !compositor_input::scrollbar_controller_boundary::RectContainsPoint(visible_rect, visible_start)
+                && !compositor_input::scrollbar_controller_boundary::RectContainsPoint(visible_rect, visible_end)
             {
                 (visible_start, visible_end) =
                     GetVisibleSelectionEndPoints(&visible_rect, &start, &end);
@@ -4449,7 +4451,7 @@ impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:3181-3200.
     pub fn GetViewportSelection(
         &self,
-        selection: &mut Selection<cc_types::SelectionBound>,
+        selection: &mut Selection<crate::runtime::metadata::SelectionBound>,
         c: &LayerTreeContext<'_>,
     ) {
         let start = if self.selection_.start.layer_id != 0 {
@@ -4477,33 +4479,33 @@ impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:3202-3225.
     pub fn SmoothnessTakesPriority(&self, c: &LayerTreeContext<'_>) -> bool {
         c.host.GetTreePriority()
-            == crate::adapter::scheduler::TreePriority::SMOOTHNESS_TAKES_PRIORITY
+            == compositor_scheduler::services::TreePriority::SMOOTHNESS_TAKES_PRIORITY
     }
     pub fn GetVideoFrameControllerClient<'a>(
         &self,
         c: &'a LayerTreeContext<'_>,
-    ) -> &'a cc_types::VideoFrameControllerClient {
+    ) -> &'a crate::runtime::host_owners::VideoFrameControllerClient {
         c.host.GetVideoFrameControllerClient()
     }
     pub fn UpdateImageDecodingHints(
         &mut self,
-        map: BTreeMap<cc_types::PaintImageId, cc_types::DecodingMode>,
+        map: BTreeMap<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId, compositor_layers::cc::layers::picture_layer_impl::context::PictureImageDecodingMode>,
         c: &mut LayerTreeContext<'_>,
     ) {
         c.host.UpdateImageDecodingHints(map);
     }
     pub fn GetMSAASampleCountForRaster(
         &self,
-        list: &cc_types::DisplayItemList,
+        list: &crate::runtime::paint::ContentDisplayItemList<crate::runtime::skia::SkRegion>,
         c: &LayerTreeContext<'_>,
     ) -> i32 {
         c.host.GetMSAASampleCountForRaster(self, list)
     }
     pub fn GetTargetColorParams(
         &self,
-        usage: cc_types::ContentColorUsage,
+        usage: crate::cc::trees::layer_tree_host_impl::services::ContentColorUsage,
         c: &LayerTreeContext<'_>,
-    ) -> cc_types::TargetColorParams {
+    ) -> crate::cc::trees::layer_tree_host_impl::services::HostTargetColorParams::<crate::runtime::resources::RasterColorSpace> {
         c.host.GetTargetColorParams(self, usage)
     }
     // Source: cc/trees/layer_tree_impl.cc:3227-3273.
@@ -4518,18 +4520,18 @@ impl LayerTreeImpl {
     ) -> Option<Box<crate::cc::input::page_scale_animation::PendingPageScaleAnimation>> {
         self.pending_page_scale_animation_.take()
     }
-    pub fn AppendEventsMetricsFromMainThread(&mut self, mut events: Vec<cc_types::EventMetrics>) {
+    pub fn AppendEventsMetricsFromMainThread(&mut self, mut events: Vec<compositor_values::event_metrics::EventMetrics>) {
         self.events_metrics_from_main_thread_.reserve(events.len());
         self.events_metrics_from_main_thread_.append(&mut events);
     }
-    pub fn AppendEventMetricsFromRasterThread(&mut self, mut events: Vec<cc_types::EventMetrics>) {
+    pub fn AppendEventMetricsFromRasterThread(&mut self, mut events: Vec<compositor_values::event_metrics::EventMetrics>) {
         self.event_metrics_from_raster_thread_.reserve(events.len());
         self.event_metrics_from_raster_thread_.append(&mut events);
     }
-    pub fn TakeEventsMetrics(&mut self) -> Vec<cc_types::EventMetrics> {
+    pub fn TakeEventsMetrics(&mut self) -> Vec<compositor_values::event_metrics::EventMetrics> {
         std::mem::take(&mut self.events_metrics_from_main_thread_)
     }
-    pub fn TakeRasterEventsMetrics(&mut self) -> Vec<cc_types::EventMetrics> {
+    pub fn TakeRasterEventsMetrics(&mut self) -> Vec<compositor_values::event_metrics::EventMetrics> {
         std::mem::take(&mut self.event_metrics_from_raster_thread_)
     }
     pub fn TakeForceSendMetadataRequest(&mut self) -> bool {
@@ -4545,10 +4547,9 @@ impl LayerTreeImpl {
         self.property_trees_.ResetAllChangeTracking();
     }
     pub fn LayerListAsJson(&mut self, context: &mut LayerTreeContext<'_>) -> String {
-        use crate::adapter::{
-            geometry::TracedValue,
-            property_types::{PropertyTrace, TracedValueJSON},
-        };
+        use layerize_commit::geometry::TracedValue;
+        use layerize_commit::property_types::PropertyTrace;
+        use layerize_commit::property_types::TracedValueJSON;
         let mut value = context.host.NewLayerTraceValue();
         value.BeginArray("LayerTreeImpl");
         self.ForEachLayerWithContext(false, context, |layer, layer_context| {
@@ -4557,12 +4558,12 @@ impl LayerTreeImpl {
             value.EndDictionary();
         });
         value.EndArray();
-        crate::adapter::layer_impl::LayerImplTraceValue::ToFormattedJSON(&value)
+        compositor_layers::cc::layers::layer_impl::context::LayerImplTraceValue::ToFormattedJSON(&value)
     }
     // Source: cc/trees/layer_tree_impl.cc:3294-3307.
     pub fn AddViewTransitionRequest(
         &mut self,
-        request: Box<cc_types::ViewTransitionRequest>,
+        request: Box<layerize_commit::view_transition_request::ViewTransitionRequest>,
         c: &mut LayerTreeContext<'_>,
     ) {
         if self.IsActiveTree(c) && request.IsSave() {
@@ -4575,7 +4576,7 @@ impl LayerTreeImpl {
     pub fn TakeViewTransitionRequests(
         &mut self,
         update: bool,
-    ) -> Vec<Box<cc_types::ViewTransitionRequest>> {
+    ) -> Vec<Box<layerize_commit::view_transition_request::ViewTransitionRequest>> {
         if self.HasViewTransitionRequests() && update {
             self.set_needs_update_draw_properties();
         }
@@ -4609,14 +4610,14 @@ impl LayerTreeImpl {
     pub fn GetCaptureViewTransitionTokens(
         &self,
         c: &LayerTreeContext<'_>,
-    ) -> BTreeSet<crate::adapter::draw_property::ViewTransitionToken> {
+    ) -> BTreeSet<compositor_layers::cc::trees::draw_property_utils::draw_property::ViewTransitionToken> {
         self.GetCaptureViewTransitionTokensWithFeature(|| c.host.ViewTransitionCaptureAndDisplay())
     }
     // Borrow-only entry; the canonical source body is shared with the full host.
     pub fn GetCaptureViewTransitionTokensWithHost(
         &self,
         host: &dyn draw_host::LayerTreeDrawHost,
-    ) -> BTreeSet<crate::adapter::draw_property::ViewTransitionToken> {
+    ) -> BTreeSet<compositor_layers::cc::trees::draw_property_utils::draw_property::ViewTransitionToken> {
         self.GetCaptureViewTransitionTokensWithFeature(|| host.ViewTransitionCaptureAndDisplay())
     }
     // Source: cc/trees/layer_tree_impl.cc:3339-3354. A lazy external feature
@@ -4624,7 +4625,7 @@ impl LayerTreeImpl {
     fn GetCaptureViewTransitionTokensWithFeature(
         &self,
         enabled: impl FnOnce() -> bool,
-    ) -> BTreeSet<crate::adapter::draw_property::ViewTransitionToken> {
+    ) -> BTreeSet<compositor_layers::cc::trees::draw_property_utils::draw_property::ViewTransitionToken> {
         let mut result = BTreeSet::new();
         if !enabled() {
             return result;
@@ -4639,7 +4640,7 @@ impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:3356-3368.
     pub fn SetViewTransitionContentRect(
         &self,
-        id: &crate::adapter::property_types::ViewTransitionElementResourceId,
+        id: &layerize_commit::property_types::ViewTransitionElementResourceId,
         rect: &RectF,
         c: &mut LayerTreeContext<'_>,
     ) {
@@ -4653,8 +4654,8 @@ impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:3355-3368. The request slice and host
     // map are unique live borrows; all native filtering stays in this body.
     pub fn SetViewTransitionContentRectForRequests(
-        requests: &[Box<cc_types::ViewTransitionRequest>],
-        id: &crate::adapter::property_types::ViewTransitionElementResourceId,
+        requests: &[Box<layerize_commit::view_transition_request::ViewTransitionRequest>],
+        id: &layerize_commit::property_types::ViewTransitionElementResourceId,
         rect: &RectF,
         host: &mut dyn draw_host::LayerTreeDrawHost,
     ) {
@@ -4685,7 +4686,7 @@ impl LayerTreeImpl {
     pub fn source_frame_number(&self) -> i32 {
         self.source_frame_number_
     }
-    pub fn trace_id(&self) -> crate::adapter::commit_types::BeginMainFrameTraceId {
+    pub fn trace_id(&self) -> compositor_tree::commit_types::BeginMainFrameTraceId {
         self.trace_id_
     }
     pub fn background_color(&self) -> Color4f {
@@ -4742,7 +4743,7 @@ impl LayerTreeImpl {
     pub fn set_source_frame_number(&mut self, value: i32) {
         self.source_frame_number_ = value;
     }
-    pub fn set_trace_id(&mut self, value: crate::adapter::commit_types::BeginMainFrameTraceId) {
+    pub fn set_trace_id(&mut self, value: compositor_tree::commit_types::BeginMainFrameTraceId) {
         self.trace_id_ = value;
     }
     pub fn set_background_color(&mut self, value: Color4f) {
@@ -4768,13 +4769,13 @@ impl LayerTreeImpl {
     }
 
     // Source: cc/trees/layer_tree_impl.h:143-146,182-183,307-313,333-337,389-396,414-416,440-443,475-500,610-615,665-702,745,749-760,788-793,815-820,830-835.
-    pub fn global_tile_state<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a cc_types::GlobalTileState {
+    pub fn global_tile_state<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority {
         c.host.global_tile_state()
     }
-    pub fn mutator_host<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a cc_types::MutatorHost {
+    pub fn mutator_host<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a crate::runtime::input::MutatorHost {
         c.host.mutator_host()
     }
-    pub fn hud_layer(&self) -> Option<&cc_types::Layer> {
+    pub fn hud_layer(&self) -> Option<&crate::runtime::layer::CompositorLayer> {
         self.hud_layer_.and_then(|id| self.LayerById(id))
     }
     pub fn set_hud_layer(&mut self, id: Option<i32>) {
@@ -4804,7 +4805,7 @@ impl LayerTreeImpl {
     pub fn selection(&self) -> &LayerSelection {
         &self.selection_
     }
-    pub fn local_surface_id_from_parent(&self) -> &cc_types::LocalSurfaceId {
+    pub fn local_surface_id_from_parent(&self) -> &compositor_values::surface_id::LocalSurfaceId {
         &self.local_surface_id_from_parent_
     }
     pub fn new_local_surface_id_request_for_testing(&self) -> bool {
@@ -4813,7 +4814,7 @@ impl LayerTreeImpl {
     pub fn internal_device_viewport(&self) -> Rect {
         self.device_viewport_rect_
     }
-    pub fn display_color_spaces(&self) -> &cc_types::DisplayColorSpaces {
+    pub fn display_color_spaces(&self) -> &compositor_values::display_color_spaces::RasterDisplayColorSpaces {
         &self.display_color_spaces_
     }
     pub fn page_scale_factor_for_scroll(&self, c: &LayerTreeContext<'_>) -> f32 {
@@ -4866,15 +4867,15 @@ impl LayerTreeImpl {
     }
     pub fn LayersThatShouldPushProperties(
         &self,
-    ) -> <cc_types::LayerList as LayerTreeLayerList>::Iter<'_> {
+    ) -> <crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer> as LayerTreeLayerList>::Iter<'_> {
         LayerTreeLayerList::LayersThatShouldPushProperties(&self.layer_list_)
     }
-    pub fn picture_layers(&self) -> <cc_types::LayerList as LayerTreeLayerList>::PictureIter<'_> {
+    pub fn picture_layers(&self) -> <crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer> as LayerTreeLayerList>::PictureIter<'_> {
         LayerTreeLayerList::PictureLayers(&self.layer_list_)
     }
     pub fn picture_layers_with_paint_worklets(
         &self,
-    ) -> <cc_types::LayerList as LayerTreeLayerList>::PictureIter<'_> {
+    ) -> <crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer> as LayerTreeLayerList>::PictureIter<'_> {
         LayerTreeLayerList::PictureLayersWithWorklets(&self.layer_list_)
     }
     pub fn HandleVisibilityChanged(&self) -> bool {
@@ -4932,10 +4933,10 @@ impl LayerTreeImpl {
     pub fn paint_worklet_tracker<'a>(
         &self,
         c: &'a mut LayerTreeContext<'_>,
-    ) -> &'a mut cc_types::PaintWorkletTracker {
+    ) -> &'a mut crate::cc::trees::animated_paint_worklet_tracker::AnimatedPaintWorkletTracker {
         c.host.paint_worklet_tracker()
     }
-    pub fn DrawTransform<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a cc_types::Transform {
+    pub fn DrawTransform<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion> {
         c.host.DrawTransform()
     }
     pub fn IsInSynchronousComposite(&self, c: &LayerTreeContext<'_>) -> bool {
@@ -4947,10 +4948,10 @@ impl LayerTreeImpl {
     ) -> crate::cc::input::actively_scrolling_type::ActivelyScrollingType {
         c.host.GetActivelyScrollingType(self)
     }
-    pub fn set_delegated_ink_metadata(&mut self, metadata: Option<Box<cc_types::DelegatedInkMetadata>>) {
+    pub fn set_delegated_ink_metadata(&mut self, metadata: Option<Box<viz_common::compositor_frame_metadata::DelegatedInkMetadata>>) {
         self.delegated_ink_metadata_ = metadata;
     }
-    pub fn delegated_ink_metadata(&self) -> Option<&cc_types::DelegatedInkMetadata> {
+    pub fn delegated_ink_metadata(&self) -> Option<&viz_common::compositor_frame_metadata::DelegatedInkMetadata> {
         self.delegated_ink_metadata_.as_deref()
     }
     pub fn clear_delegated_ink_metadata(&mut self) {
@@ -4969,7 +4970,7 @@ impl LayerTreeImpl {
         debug_assert!(c.host.settings().trees_in_viz_in_viz_process());
         self.is_animating_hud_contents_ = value;
     }
-    pub fn view_transition_requests(&self) -> &Vec<Box<cc_types::ViewTransitionRequest>> {
+    pub fn view_transition_requests(&self) -> &Vec<Box<layerize_commit::view_transition_request::ViewTransitionRequest>> {
         &self.view_transition_requests_
     }
     pub fn UpdateAllScrollbarGeometriesForTesting(&mut self, c: &mut LayerTreeContext<'_>) {
@@ -4987,13 +4988,13 @@ impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.h:307-313,344-378.
     // Rust names distinguish the C++ const/non-const overloads; all return the
     // resident object and retain exactly the source invalid-id/null convention.
-    pub fn hud_layer_mut(&mut self) -> Option<&mut cc_types::Layer> {
+    pub fn hud_layer_mut(&mut self) -> Option<&mut crate::runtime::layer::CompositorLayer> {
         let id = self.hud_layer_?;
         self.layer_list_.LayerByIdMut(id)
     }
     pub fn OverscrollElasticityTransformNodeMutable(
         &mut self,
-    ) -> Option<&mut TransformNode<cc_types::Transform>> {
+    ) -> Option<&mut TransformNode<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>> {
         let id = self.viewport_property_ids_.overscroll_elasticity_transform;
         if id == kInvalidPropertyNodeId {
             None
@@ -5005,7 +5006,7 @@ impl LayerTreeImpl {
             )
         }
     }
-    pub fn PageScaleTransformNodeMutable(&mut self) -> Option<&mut TransformNode<cc_types::Transform>> {
+    pub fn PageScaleTransformNodeMutable(&mut self) -> Option<&mut TransformNode<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>> {
         let id = self.viewport_property_ids_.page_scale_transform;
         if id == kInvalidPropertyNodeId {
             None
@@ -5046,7 +5047,7 @@ impl LayerTreeImpl {
 impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.h:542; cc/trees/layer_tree_impl.cc:2020-2022.
     // Pure live borrow for the translated TreeSynchronizer's source mutations.
-    pub fn LayerByIdMutable(&mut self, id: i32) -> Option<&mut cc_types::Layer> {
+    pub fn LayerByIdMutable(&mut self, id: i32) -> Option<&mut crate::runtime::layer::CompositorLayer> {
         self.layer_list_.LayerByIdMut(id)
     }
 }
@@ -5058,7 +5059,7 @@ impl LayerTreeImpl {
         &mut self,
         visit: impl FnOnce(
             &mut ScrollTree,
-            super::property_tree::ScrollTreeMutationContext<'_, cc_types::Transform>,
+            super::property_tree::ScrollTreeMutationContext<'_, layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>,
             &mut bool,
             &Rect,
         ) -> R,
@@ -5089,7 +5090,7 @@ impl LayerTreeImpl {
         &mut self,
         reverse: bool,
         context: &mut LayerTreeContext<'_>,
-        mut callback: impl FnMut(&mut cc_types::Layer, &mut cc_types::LayerContext<'_>),
+        mut callback: impl FnMut(&mut crate::runtime::layer::CompositorLayer, &mut crate::runtime::layer_context::FullLayerContext<'_>),
     ) {
         let count = self.layer_list_.len();
         for position in 0..count {
@@ -5099,14 +5100,14 @@ impl LayerTreeImpl {
                 position
             };
             let id = self.layer_list_.LayerAt(index).id();
-            cc_types::WithLayerContext(self, context, id, |layer, layer_context| {
+            crate::runtime::layer_context::WithLayerContext(self, context, id, |layer, layer_context| {
                 callback(layer, layer_context)
             });
         }
     }
 }
 
-struct LayerTreeWholeScrollStore<'a>(&'a mut cc_types::LayerList);
+struct LayerTreeWholeScrollStore<'a>(&'a mut crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>);
 impl LayerTreeScrollStore for LayerTreeWholeScrollStore<'_> {
     fn WithScrollbarGeometry(
         &mut self,
@@ -5125,7 +5126,7 @@ struct LayerTreeGeometryContext<'a, H: mutation::LayerTreeScrollHost + ?Sized>
     show_requests: &'a mut BTreeSet<ElementId>,
 }
 impl<H: mutation::LayerTreeScrollHost + ?Sized>
-    crate::adapter::layer_impl::LayerImplPushContext for LayerTreeGeometryContext<'_, H>
+    compositor_layers::cc::layers::layer_impl::context::LayerImplPushContext for LayerTreeGeometryContext<'_, H>
 {
     fn id(&self) -> LayerTreeId {
         self.id
@@ -5147,7 +5148,7 @@ impl<H: mutation::LayerTreeScrollHost + ?Sized>
     }
 }
 impl<H: mutation::LayerTreeScrollHost + ?Sized>
-    crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryStyle
+    compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryStyle
     for LayerTreeGeometryContext<'_, H>
 {
     fn ScrollbarAnimator(&self) -> ScrollbarAnimator {
@@ -5158,7 +5159,7 @@ impl<H: mutation::LayerTreeScrollHost + ?Sized>
     }
 }
 impl<H: mutation::LayerTreeScrollHost + ?Sized>
-    crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryContext
+    compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryContext
     for LayerTreeGeometryContext<'_, H>
 {
     fn RequestShowScrollbars(&mut self, id: ElementId) {
@@ -5190,7 +5191,7 @@ pub struct LayerTreeLayerFields<'a> {
     pub needs_update_draw_properties: &'a mut bool,
     pub lifecycle: &'a LayerTreeLifecycle,
     pub device_scale_factor: &'a f32,
-    pub display_color_spaces: &'a cc_types::DisplayColorSpaces,
+    pub display_color_spaces: &'a compositor_values::display_color_spaces::RasterDisplayColorSpaces,
     pub page_scale_factor: &'a Rc<RefCell<SyncedScale>>,
     pub external_page_scale_factor: &'a f32,
     pub device_viewport_rect: &'a Rect,
@@ -5202,7 +5203,7 @@ pub struct LayerTreeLayerFields<'a> {
 impl LayerTreeImpl {
     /// Pure split of the resident layer owner from its siblings. No owner moves,
     /// map rebuilds, aggregate copies or source callbacks occur in this projection.
-    pub fn SplitLayerTreeFields(&mut self) -> (&mut cc_types::LayerList, LayerTreeLayerFields<'_>) {
+    pub fn SplitLayerTreeFields(&mut self) -> (&mut crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>, LayerTreeLayerFields<'_>) {
         (
             &mut self.layer_list_,
             LayerTreeLayerFields {
@@ -5277,13 +5278,13 @@ impl LayerTreeLayerFields<'_> {
 // The test caller supplies its actual current Picture as an action/lookup; no
 // layer registry, snapshot or retained callback is introduced by this mapping.
 pub fn WithScopedPictureImageMapUpdater(
-    tree: &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTree,
-    action: &mut dyn crate::adapter::picture_layer_impl::DiscardableImageMapUpdateAction,
+    tree: &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTree,
+    action: &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::DiscardableImageMapUpdateAction,
 ) {
     tree.BeginDiscardableImageMapUpdate();
     struct Guard<'a> {
-        tree: &'a mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTree,
-        action: &'a mut dyn crate::adapter::picture_layer_impl::DiscardableImageMapUpdateAction,
+        tree: &'a mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTree,
+        action: &'a mut dyn compositor_layers::cc::layers::picture_layer_impl::context::DiscardableImageMapUpdateAction,
         updates: Vec<i32>,
     }
     impl Drop for Guard<'_> {
@@ -5355,7 +5356,7 @@ impl ScrollbarControllerTree for LayerTreeImpl {
 // is explicit; conflicting orientation unregisters this same current pointer.
 pub fn RegisterScrollbarWithContext(
     scrollbar: &mut crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase,
-    context: &mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarRegistrationContext,
+    context: &mut dyn compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarRegistrationContext,
 ) {
     let element = scrollbar.scroll_element_id();
     if element == ElementId::default() {
@@ -5396,7 +5397,7 @@ pub fn RegisterScrollbarWithContext(
 // Source: cc/trees/layer_tree_impl.cc:2494-2516.
 pub fn UnregisterScrollbarWithContext(
     scrollbar: &mut crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase,
-    context: &mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarRegistrationContext,
+    context: &mut dyn compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarRegistrationContext,
 ) {
     let element = scrollbar.scroll_element_id();
     if element == ElementId::default() {
@@ -5427,12 +5428,12 @@ pub struct CurrentScrollbarInitializationClient<'a> {
     pub remaining: &'a mut dyn LayerTreeRemainingStorage,
     pub registry: &'a BTreeMap<ElementId, ScrollbarLayerIds>,
     pub geometry:
-        &'a mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryContext,
+        &'a mut dyn compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryContext,
 }
 impl CurrentScrollbarInitializationClient<'_> {
     fn WithScrollbar<Output>(
         &mut self,
-        id: &crate::adapter::input_handler::InputLayerId,
+        id: &compositor_input::input_types::InputLayerId,
         callback: impl FnOnce(&mut dyn LayerTreeScrollbarGeometry) -> Output,
     ) -> Output {
         assert_eq!(
@@ -5455,14 +5456,14 @@ impl CurrentScrollbarInitializationClient<'_> {
     }
 }
 impl
-    crate::adapter::scrollbar::ScrollbarInitializationClient
+    compositor_input::scrollbar_controller_boundary::ScrollbarInitializationClient
     for CurrentScrollbarInitializationClient<'_>
 {
     // Source: cc/trees/layer_tree_impl.cc:2518-2535.
     fn ScrollbarsFor(
         &mut self,
         element: ElementId,
-    ) -> Vec<crate::adapter::input_handler::InputLayerId> {
+    ) -> Vec<compositor_input::input_types::InputLayerId> {
         let mut result = ScrollbarSet::new();
         if let Some(ids) = self.registry.get(&element) {
             for id in [ids.horizontal, ids.vertical] {
@@ -5483,7 +5484,7 @@ impl
         }
         result
             .into_iter()
-            .map(|layer| crate::adapter::input_handler::InputLayerId {
+            .map(|layer| compositor_input::input_types::InputLayerId {
                 tree: self.tree,
                 id: layer.layer_id,
             })
@@ -5491,13 +5492,13 @@ impl
     }
     fn Scrollbar_orientation(
         &mut self,
-        id: &crate::adapter::input_handler::InputLayerId,
+        id: &compositor_input::input_types::InputLayerId,
     ) -> ScrollbarOrientation {
         self.WithScrollbar(id, |layer| layer.orientation())
     }
     fn Scrollbar_is_overlay_scrollbar(
         &mut self,
-        id: &crate::adapter::input_handler::InputLayerId,
+        id: &compositor_input::input_types::InputLayerId,
     ) -> bool {
         assert_eq!(id.tree, self.tree);
         if id.id == self.current.base().id() {
@@ -5510,13 +5511,13 @@ impl
     }
     fn Scrollbar_thumb_thickness_scale_factor(
         &mut self,
-        id: &crate::adapter::input_handler::InputLayerId,
+        id: &compositor_input::input_types::InputLayerId,
     ) -> f32 {
         self.WithScrollbar(id, |layer| layer.thumb_thickness_scale_factor())
     }
     fn Scrollbar_SetThumbThicknessScaleFactor(
         &mut self,
-        id: &crate::adapter::input_handler::InputLayerId,
+        id: &compositor_input::input_types::InputLayerId,
         value: f32,
     ) {
         assert_eq!(id.tree, self.tree);

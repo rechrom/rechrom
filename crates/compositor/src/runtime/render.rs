@@ -1,12 +1,9 @@
 //! Native output-value allocation and diagnostics for canonical draw/surfaces.
 //! No layer, tree, surface or Host is retained by this independent capability.
 use super::{frame::CompositorRenderPass, services::EventSink};
-use crate::{
-    adapter::{
-        layer_tree_impl::draw_host::LayerTreeDrawServices, property_tree::PropertyTreeFeatures,
-        render_surface_impl::RenderSurfaceServices,
-    },
-};
+use compositor_trees::cc::trees::layer_tree_impl::services::draw_host::LayerTreeDrawServices;
+use layerize_commit::property_tree_services::PropertyTreeFeatures;
+use compositor_layers::cc::layers::render_surface_impl::services::RenderSurfaceServices;
 use std::sync::{
     atomic::{AtomicI32, Ordering},
     Arc,

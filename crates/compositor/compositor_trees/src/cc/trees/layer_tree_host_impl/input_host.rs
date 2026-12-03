@@ -6,14 +6,14 @@
             input_view: Option<&InputHandlerView<'_>>,
             callback: impl FnOnce(
                 &mut Viewport,
-                &mut crate::adapter::viewport::ViewportContext<'_>,
+                &mut compositor_input::viewport::ViewportContext<'_>,
             ) -> SkRegion,
         ) -> SkRegion {
             let viewport = self.viewport_.as_mut().expect("source viewport");
             let mut runtime = HostImplViewportRuntime {
                 animation_reentry: self.animation_reentry.as_mut().map(|receiver| {
                     &mut **receiver
-                        as &mut dyn crate::adapter::animation_host::ScrollAnimationReentry
+                        as &mut dyn layerize_commit::mutator_host::ScrollAnimationReentry
                 }),
                 core: self.core.reborrow(),
                 active_tree_: self.active_tree_.reborrow(),
@@ -25,7 +25,7 @@
                 input_view: input_view.map(InputHandlerView::reborrow),
                 context: &mut self.context,
             };
-            let mut context = crate::adapter::viewport::ViewportContext {
+            let mut context = compositor_input::viewport::ViewportContext {
                 runtime: &mut runtime,
             };
             callback(viewport, &mut context)
@@ -37,7 +37,7 @@
                 &mut HashSet<ElementId>,
                 &mut BTreeSet<ElementId>,
                 &mut dyn ScrollbarAnimationControllerClient<
-                    Transform = crate::runtime::owner_types::Transform,
+                    Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
                 >,
             ) -> SkRegion,
         ) -> SkRegion {
@@ -155,9 +155,22 @@
     }
 
     use super::*;
-    use crate::adapter::geometry::{PointF, Rect, SizeF, Vector2dF};
-    use crate::adapter::input_handler::*;
-    use crate::adapter::layer_tree_impl::{LayerTreeId, LayerTreeScrollbar};
+    use layerize_commit::geometry::PointF;
+    use layerize_commit::geometry::Rect;
+    use layerize_commit::geometry::SizeF;
+    use layerize_commit::geometry::Vector2dF;
+    use compositor_input::compositor_input_interfaces::InputScrollbarHost;
+    use compositor_input::input_handler::InputHandlerWeak;
+    use compositor_input::input_handler::InputTraceField;
+    use compositor_input::input_handler::InputTraceValue;
+    use compositor_input::input_handler_types::InputFeature;
+    use compositor_input::input_handler_types::ScrollInputType;
+    use compositor_input::input_handler_types::ScrollTrackingType;
+    use compositor_input::input_handler_types::ScrollingThread;
+    use compositor_input::input_types::InputLayerId;
+    use compositor_input::input_types::InputScrollNodeId;
+    use crate::cc::trees::layer_tree_impl::services::LayerTreeId;
+    use crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbar;
     use crate::cc::input::{
         browser_controls_offset_tag_modifications::BrowserControlsOffsetTagModifications,
         browser_controls_state::BrowserControlsState,
@@ -176,7 +189,7 @@
                 .as_mut()
                 .expect("source active_tree is nonnull")
         }
-        fn InputLayer(&self, layer: &InputLayerId) -> &crate::runtime::owner_types::Layer {
+        fn InputLayer(&self, layer: &InputLayerId) -> &crate::runtime::layer::CompositorLayer {
             let tree = self.InputActiveTree();
             assert_eq!(
                 layer.tree, tree.id,
@@ -222,7 +235,7 @@
             callback: impl FnOnce(
                 &mut BrowserControlsOffsetManager,
                 &mut dyn BrowserControlsOffsetManagerClient<
-                    BeginMainFrameReason = crate::runtime::owner_types::BeginMainFrameReason,
+                    BeginMainFrameReason = crate::runtime::input::BeginMainFrameReason,
                 >,
             ) -> SkRegion,
         ) -> SkRegion {
@@ -247,7 +260,7 @@
             callback: impl FnOnce(
                 Option<&mut ScrollbarAnimationController>,
                 &mut dyn ScrollbarAnimationControllerClient<
-                    Transform = crate::runtime::owner_types::Transform,
+                    Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
                 >,
             ) -> SkRegion,
         ) -> SkRegion {
@@ -258,7 +271,7 @@
             callback: impl FnOnce(
                 &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
                 &mut dyn ScrollbarAnimationControllerClient<
-                    Transform = crate::runtime::owner_types::Transform,
+                    Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
                 >,
             ) -> SkRegion,
         ) -> SkRegion {
@@ -364,7 +377,7 @@
                 )
                 .map(|layer| InputLayerId {
                     tree: id,
-                    id: crate::runtime::owner_types::Layer::id(layer),
+                    id: crate::runtime::layer::CompositorLayer::id(layer),
                 })
             })
         }
@@ -379,7 +392,7 @@
                 tree.FindLayerThatIsHitByPointInTouchHandlerRegionWithHost(&rect, &mut draw_host)
                     .map(|layer| InputLayerId {
                         tree: id,
-                        id: crate::runtime::owner_types::Layer::id(
+                        id: crate::runtime::layer::CompositorLayer::id(
                             layer,
                         ),
                     })
@@ -397,7 +410,7 @@
                 tree.FindLayerThatIsHitByPointWithHost(&point, &mut draw_host)
                     .map(|layer| InputLayerId {
                         tree: id,
-                        id: crate::runtime::owner_types::Layer::id(
+                        id: crate::runtime::layer::CompositorLayer::id(
                             layer,
                         ),
                     })
@@ -417,7 +430,7 @@
                     .into_iter()
                     .map(|layer| InputLayerId {
                         tree: id,
-                        id: crate::runtime::owner_types::Layer::id(
+                        id: crate::runtime::layer::CompositorLayer::id(
                             layer,
                         ),
                     })
@@ -518,7 +531,7 @@
             }
             *self.core.scroll_accumulated_this_frame_ += *scroll_delta;
             *self.core.frame_max_scroll_delta_ =
-                crate::adapter::geometry::cpp_max(scroll_delta.x().abs(), scroll_delta.y().abs());
+                layerize_commit::geometry::cpp_max(scroll_delta.x().abs(), scroll_delta.y().abs());
             if !self.MaybeFlashAllScrollbars(element_id, true) {
                 self.WithScrollbarAnimationController(element_id, |controller, client| {
                     if let Some(controller) = controller {
@@ -554,7 +567,7 @@
                                 let bounds =
                                     scroll_tree.container_bounds(scroll_node.id, trees.state());
                                 let mut visible_rect =
-                                    crate::adapter::geometry::RectF::from(Rect::new(
+                                    layerize_commit::geometry::RectF::from(Rect::new(
                                         scroll_node.container_origin.x(),
                                         scroll_node.container_origin.y(),
                                         bounds.width(),
@@ -576,7 +589,7 @@
                                 );
                                 let to_screen_cull_rect = MathUtil::MapClippedRect(
                                     transform_to_screen,
-                                    crate::adapter::geometry::RectF::from(*cull_rect),
+                                    layerize_commit::geometry::RectF::from(*cull_rect),
                                 );
                                 if !to_screen_cull_rect.Contains(visible_rect) {
                                     *self.core.prioritize_new_content_due_to_checkerboarding_ =
@@ -600,7 +613,7 @@
             self.InputLayer(layer).GetAllowedTouchAction(rect)
         }
         pub fn LayerScrollTreeIndex(&mut self, layer: &InputLayerId) -> i32 {
-            crate::adapter::layer_impl::LayerImplOwner::impl_base(self.InputLayer(layer)).scroll_tree_index()
+            compositor_layers::cc::layers::layer_impl::context::LayerImplOwner::impl_base(self.InputLayer(layer)).scroll_tree_index()
         }
         // Source: cc/trees/property_tree.cc:2073-2100.
         pub fn CollectScrollDeltas(
@@ -612,7 +625,7 @@
                 ElementId,
                 crate::cc::input::scroll_snap_data::TargetSnapAreaElementIds,
             >,
-            mutator: Option<&crate::runtime::owner_types::MutatorHost>,
+            mutator: Option<&crate::runtime::input::MutatorHost>,
             next_bmf: bool,
         ) {
             let trees = self.InputActiveTree().property_trees();
@@ -621,7 +634,7 @@
                 inner,
                 fractional,
                 &snapped,
-                mutator.map(|m| m as &dyn crate::adapter::property_tree::PropertyTreeMutatorHost),
+                mutator.map(|m| m as &dyn layerize_commit::property_tree_services::PropertyTreeMutatorHost),
                 next_bmf,
                 trees.state(),
             );
@@ -1315,7 +1328,7 @@
             *self.core.visual_device_viewport_size_
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        pub fn SetNeedsCommit(&mut self, reason: crate::runtime::owner_types::BeginMainFrameReason) {
+        pub fn SetNeedsCommit(&mut self, reason: crate::runtime::input::BeginMainFrameReason) {
             RequestCommitForHost(
                 self.core.settings_,
                 *self.core.delegate_,
@@ -1358,7 +1371,7 @@
             self.context.services.InputDrivingThread(thread)
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        pub fn ScrollBeginMainFrameReason(&self) -> crate::runtime::owner_types::BeginMainFrameReason {
+        pub fn ScrollBeginMainFrameReason(&self) -> crate::runtime::input::BeginMainFrameReason {
             self.context.services.BeginMainFrameReasonScroll()
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
@@ -1391,8 +1404,8 @@
         pub fn LayerScreenSpaceTransform(
             &mut self,
             layer: &InputLayerId,
-        ) -> crate::runtime::owner_types::Transform {
-            crate::runtime::owner_types::Layer::ScreenSpaceTransform(
+        ) -> layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion> {
+            crate::runtime::layer::CompositorLayer::ScreenSpaceTransform(
                 self.InputLayer(layer),
                 self.InputActiveTree().property_trees(),
             )
@@ -1401,7 +1414,7 @@
         pub fn ScrollTree_ScreenSpaceTransform(
             &mut self,
             id: i32,
-        ) -> crate::runtime::owner_types::Transform {
+        ) -> layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion> {
             let tree = self.InputActiveTree().property_trees();
             tree.scroll_tree()
                 .ScreenSpaceTransform(id, tree.transform_tree())

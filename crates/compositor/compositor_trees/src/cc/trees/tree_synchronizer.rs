@@ -15,19 +15,14 @@ use super::{
     commit_state::{CommitState, ThreadUnsafeCommitState},
     layer_tree_impl::{LayerTreeContext, LayerTreeImpl},
 };
-use crate::{
-    adapter::{
-        layer_impl::LayerImplOwner,
-        layer_tree_impl::LayerTreeLayerContext,
-    },
-    cc::layers::layer_collections::OwnedLayerImplList,
-    runtime::{
-        layer::CompositorLayer,
-        layer_context::{WithLayerContext, WithLayerSyncContext},
-        owner_types::WithLayerImplFactory,
-        sync::MainSynchronizationContext,
-    },
-};
+use compositor_layers::cc::layers::layer_impl::context::LayerImplOwner;
+use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerContext;
+use crate::cc::layers::layer_collections::OwnedLayerImplList;
+use crate::runtime::layer::CompositorLayer;
+use crate::runtime::layer_context::WithLayerContext;
+use crate::runtime::layer_context::WithLayerSyncContext;
+use crate::runtime::layer_factory::WithLayerImplFactory;
+use crate::runtime::sync::MainSynchronizationContext;
 #[cfg(debug_assertions)]
 use layerize_commit::{
     cc::layers::layer::{LayerBorrow, LayerContext as MainLayerContext},
