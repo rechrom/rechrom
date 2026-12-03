@@ -334,7 +334,7 @@ and lifecycle owner (`LayerizeEngine` and its doors, `mutation`, `queries`,
 paint services) → `layerize_layer_tree` (cc main layers and the main
 `LayerTreeHost`) → `layerize_commit` (the commit vocabulary). Each package
 names only packages after it and none names the facade. Until the commit
-vocabulary stops naming the main layers (the concrete `CommitFamily` layer
+vocabulary stops naming the main layers (the main layer
 handles, `ProtectedCommitLease` lending the `LayerTreeHost`, the impl
 `TreeSynchronizer` walking main layers), the layer tree lives inside
 `layerize_commit`, and `layerize_layer_tree` is not yet its own package. The
@@ -353,15 +353,16 @@ and, for now, `CreateVideoSurfaceForeignLayer`. The other public topics are
 `ProxyMain::Start/StopDeferringCommits`) and `layerize::commit`, the
 commit vocabulary shared with the impl side (`CommitState`,
 `ThreadUnsafeCommitState`, cc property trees, cc paint records and display
-lists, proxy messages, `CompletionEvent`, push-target traits, the one
-concrete `CommitFamily`, and the cc owners both hosts hold: the one
+lists, proxy messages, `CompletionEvent`, push-target traits, the main
+`MainPropertyTrees`, and the cc owners both hosts hold: the one
 `AnimationHost` class for the main and the impl instance, `MutatorHost`,
 `SwapPromise`, UI-resource and view-transition requests). There is no
-adapter or backend layer and no family generic on the main side: main code
-names the concrete cc and Blink types (Skia values are `SkRegion`). The
-commit traits the compositor's impl family implements (`CommitTypes`,
-`CommitStateTypes`, the push-target and Skia value facets) remain, marked
-`// Kept: impl family (compositor plan)`, until the Compositor plan. Blink
+adapter or backend layer and no type family on either side: CommitState
+and the commit values name the concrete cc and Blink types (Skia values
+are `SkRegion`). The push-target traits (`MainLayerImpl`,
+`MainLayerImplTree`, `LayerImplFactory`, the `*ImplTarget` facets) remain,
+marked `// Kept: boundary-6 push target`, because the impl LayerImpl
+lives in a crate above. Blink
 paint property nodes are read only here.
 Outside `crates/layerize` code names only the doors and the
 `layerize::{mutation, queries, host, commit}` topics (`layerize::testing`
