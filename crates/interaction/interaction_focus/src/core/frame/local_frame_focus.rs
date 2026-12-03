@@ -237,9 +237,11 @@ impl LocalFrameFocus {
     /// UpdateFocusDataForSnapAreas (element.cc SetFocused,
     /// snap_coordinator.cc), on the frame's resident Layout.
     pub fn UpdateFocusDataForSnapAreas(&self, update: FocusWithinSnapUpdate) {
+        // Layout reads the live Document through its call-scoped lease, so
+        // the shared borrow spans the Apply calls below.
+        let owner = self.document.borrow();
+        let document = owner.GetDocument();
         let editing_facts = {
-            let owner = self.document.borrow();
-            let document = owner.GetDocument();
             update
                 .editing_fact_nodes
                 .into_iter()
@@ -253,7 +255,7 @@ impl LocalFrameFocus {
         let snap_container_candidates = update.snap_container_candidates;
         self.Write(|layout| {
             for (node_id, facts) in editing_facts {
-                layout.Apply(layout::mutation::LayoutMutation::Selection(
+                layout.Apply(document, layout::mutation::LayoutMutation::Selection(
                     layout::queries::selection::SelectionMutation::UpdateEditingNodeFactsForFocus {
                         node_id,
                         facts,

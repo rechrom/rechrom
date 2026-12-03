@@ -119,7 +119,7 @@ fn run_matrix(smoke: bool) {
             attr(d, "g15", "style", "width:270px;gap:4px");
         }
         crate::style_services::ResolveLayoutStyles(&mut owner, &space);
-        engine.Apply(layout::mutation::LayoutMutation::Constraints(&space));
+        engine.Apply(owner.GetDocument(), layout::mutation::LayoutMutation::Constraints(&space));
         let root = crate::test_thread::BuildDOMProjection(
             &mut owner,
             &dom::UserInteractionState::default(),
@@ -152,7 +152,7 @@ fn run_matrix(smoke: bool) {
         collect(unsafe { &*root }, &mut grids);
         let fragments =
             if stage < 3 {
-                engine.Update(layout::lifecycle::Until::PrePaint);
+                engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
                 let fragments = engine
                     .GetLayoutResult()
                     .expect("successful layout has fragments")

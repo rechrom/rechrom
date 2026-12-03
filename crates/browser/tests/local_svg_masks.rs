@@ -445,13 +445,13 @@ fn inherited_mask_reference_keeps_originating_scope_across_shadow_root() {
         owner.UpdateSVGResources();
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
-        engine.Apply(LayoutMutation::Constraints(
+        engine.Apply(owner.GetDocument(), LayoutMutation::Constraints(
             &browser::CreateBrowserConstraints(320, 240),
         ));
-        owner.EmitLayoutMutations(&Default::default(), |mutation| {
-            !engine.Apply(mutation).is_empty()
+        owner.EmitLayoutMutations(&Default::default(), |document, mutation| {
+            !engine.Apply(document, mutation).is_empty()
         });
-        engine.Update(layout::lifecycle::Until::PrePaint);
+        engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
         let fragments = engine.GetLayoutResult().unwrap().Handle();
         let own_clip = find_fragment(fragments, own_id)
             .unwrap()

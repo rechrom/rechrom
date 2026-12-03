@@ -93,6 +93,7 @@ impl ResidentFrameSelectionHost {
         match effect {
             E::InvalidateInputCapsLockIndicatorPaint(node) => {
                 state.layout_engine.borrow_mut().Apply(
+                    state.document.borrow().GetDocument(),
                     layout::mutation::LayoutMutation::FormControl(
                         layout::queries::form_control::FormControlMutation::InvalidateInputCapsLockIndicatorPaint {
                             node_id: node,
@@ -105,7 +106,7 @@ impl ResidentFrameSelectionHost {
                 state
                     .layout_engine
                     .borrow_mut()
-                    .Apply(layout::mutation::LayoutMutation::Selection(
+                    .Apply(state.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Selection(
                         layout::queries::selection::SelectionMutation::MarkSelectionEndpointPaintingLayerNeedsRepaint {
                             node_id: node,
                         },
@@ -117,7 +118,7 @@ impl ResidentFrameSelectionHost {
                 state
                     .layout_engine
                     .borrow_mut()
-                    .Apply(layout::mutation::LayoutMutation::Selection(
+                    .Apply(state.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Selection(
                         layout::queries::selection::SelectionMutation::InvalidateDocumentMarkerPaint {
                             id: node,
                         },
@@ -328,6 +329,7 @@ impl FrameSelectionOwners {
         match effect {
             E::InvalidateInputCapsLockIndicatorPaint(node) => {
                 runtime.layout.borrow_mut().Apply(
+                    runtime.document.borrow().GetDocument(),
                     layout::mutation::LayoutMutation::FormControl(
                         layout::queries::form_control::FormControlMutation::InvalidateInputCapsLockIndicatorPaint {
                             node_id: node,
@@ -337,6 +339,7 @@ impl FrameSelectionOwners {
             }
             E::MarkSelectionEndpointPaintingLayerNeedsRepaint(node) => {
                 runtime.layout.borrow_mut().Apply(
+                    runtime.document.borrow().GetDocument(),
                     layout::mutation::LayoutMutation::Selection(
                         layout::queries::selection::SelectionMutation::MarkSelectionEndpointPaintingLayerNeedsRepaint {
                             node_id: node,
@@ -348,7 +351,7 @@ impl FrameSelectionOwners {
                 runtime
                     .layout
                     .borrow_mut()
-                    .Apply(layout::mutation::LayoutMutation::Selection(
+                    .Apply(runtime.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Selection(
                         layout::queries::selection::SelectionMutation::InvalidateDocumentMarkerPaint {
                             id: node,
                         },

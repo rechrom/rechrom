@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use crate::{UserInteractionState, DOM};
+use crate::{Document, UserInteractionState, DOM};
 use layout::values::LayoutEditingState;
 use layout::values::{CompatibilityMode as LayoutCompatibilityMode, ConstraintSpace, Offset};
 use layout::mutation::LayoutMutation;
@@ -15,40 +15,46 @@ use std::rc::Rc;
 // `dom_node`, below Layout, so the methods that hand LayoutMutations to the
 // LayoutEngine are this extension trait on it, in the crate above Layout.
 // Callers bring it into scope with `use dom::DOMLayoutMutations`.
+//
+// Each receiver gets the Document borrowed shared with the mutation, so the
+// caller passes it straight to `LayoutEngine::Apply(document, mutation)`:
+// Blink's Layout runs inside Document's lifecycle and reads the live nodes
+// (LayoutObject::GetNode) without mutating the DOM tree. The emitters hold
+// no `&mut` borrow of the Document while a receiver runs.
 pub trait DOMLayoutMutations {
-    fn DetachLayoutTree(&self, receive: impl FnMut(LayoutMutation<'_>));
+    fn DetachLayoutTree(&self, receive: impl FnMut(&Document, LayoutMutation<'_>));
     fn EmitLayoutMutations(
         &mut self,
         interaction: &UserInteractionState,
-        receive: impl FnMut(LayoutMutation<'_>) -> bool,
+        receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
     );
-    fn EmitPaintStyle(&self, node_id: u64, receive: impl FnMut(LayoutMutation<'_>)) -> bool;
+    fn EmitPaintStyle(&self, node_id: u64, receive: impl FnMut(&Document, LayoutMutation<'_>)) -> bool;
     fn EmitGeometryInput(
         &self,
         node_id: u64,
         interaction: &UserInteractionState,
-        receive: impl FnMut(LayoutMutation<'_>) -> bool,
+        receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
     ) -> bool;
     fn EmitPaintInputs(
         &self,
         node_id: u64,
         interaction: &UserInteractionState,
-        receive: impl FnMut(LayoutMutation<'_>) -> bool,
+        receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
     ) -> bool;
     fn EmitScrollOffset(
         &mut self,
         node_id: u64,
         offset: Offset,
         scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType,
-        receive: impl FnMut(LayoutMutation<'_>) -> bool,
+        receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
     ) -> bool;
-    fn EmitEditing(&self, node_id: u64, receive: impl FnMut(LayoutMutation<'_>)) -> bool;
+    fn EmitEditing(&self, node_id: u64, receive: impl FnMut(&Document, LayoutMutation<'_>)) -> bool;
     fn EmitEditingState(
         &self,
         state: Rc<LayoutEditingState>,
-        receive: impl FnMut(LayoutMutation<'_>),
+        receive: impl FnMut(&Document, LayoutMutation<'_>),
     );
-    fn EmitConstraints(&self, space: &ConstraintSpace, receive: impl FnMut(LayoutMutation<'_>));
+    fn EmitConstraints(&self, space: &ConstraintSpace, receive: impl FnMut(&Document, LayoutMutation<'_>));
 }
 
 impl DOMLayoutMutations for DOM {
@@ -56,8 +62,8 @@ impl DOMLayoutMutations for DOM {
     /// (core/dom/document.cc:3315-3428, DetachLayoutTree at 3428): Layout
     /// destroys the LayoutView and the whole resident tree now, before
     /// StyleEngine::DidDetach.
-    fn DetachLayoutTree(&self, mut receive: impl FnMut(LayoutMutation<'_>)) {
-        receive(LayoutMutation::TreeUpdate(&mut |update| {
+    fn DetachLayoutTree(&self, mut receive: impl FnMut(&Document, LayoutMutation<'_>)) {
+        receive(self.GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
             update.DetachDocumentLayoutTree()
         }));
     }
@@ -69,7 +75,7 @@ impl DOMLayoutMutations for DOM {
     fn EmitLayoutMutations(
         &mut self,
         interaction: &UserInteractionState,
-        mut receive: impl FnMut(LayoutMutation<'_>) -> bool,
+        mut receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
     ) {
         // Metadata follows the same local DOM mutation/recalc notification.
         // Absent objects need no cache entry: their next attachment receives
@@ -83,7 +89,7 @@ impl DOMLayoutMutations for DOM {
             .collect::<Vec<_>>();
         for id in editing_nodes {
             if let Some(node) = self.GetDocument().FindNodeById(id) {
-                receive(LayoutMutation::EditingNodeFacts {
+                receive(self.GetDocument(), LayoutMutation::EditingNodeFacts {
                     node_id: id,
                     facts: self.GetDocument().EditingNodeFacts(node),
                 });
@@ -122,7 +128,7 @@ impl DOMLayoutMutations for DOM {
             && state.geometry_input_nodes.is_empty()
         {
             let owner: &DOM = self;
-            receive(LayoutMutation::TreeUpdate(&mut |update| {
+            receive(owner.GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
                 if !update.HasLayoutView() {
                     super::AttachLayoutTree(owner, interaction, update);
                 }
@@ -197,13 +203,13 @@ impl DOMLayoutMutations for DOM {
                     && !state.layout_style_nodes.contains(&id);
                 let applied = geometry_has_no_layout_consumer
                     || if geometry_only {
-                        self.EmitGeometryInput(id, interaction, |mutation| match mutation {
+                        self.EmitGeometryInput(id, interaction, |document, mutation| match mutation {
                             LayoutMutation::PaintInput {
                                 node_id,
                                 style,
                                 resources,
                                 element,
-                            } => receive(LayoutMutation::NodeInput {
+                            } => receive(document, LayoutMutation::NodeInput {
                                 node_id,
                                 style,
                                 resources,
@@ -212,13 +218,13 @@ impl DOMLayoutMutations for DOM {
                             _ => unreachable!("EmitGeometryInput emits a typed node input"),
                         })
                     } else {
-                        self.EmitPaintInputs(id, interaction, |mutation| match mutation {
+                        self.EmitPaintInputs(id, interaction, |document, mutation| match mutation {
                             LayoutMutation::PaintInput {
                                 node_id,
                                 style,
                                 resources,
                                 element,
-                            } => receive(LayoutMutation::NodeInput {
+                            } => receive(document, LayoutMutation::NodeInput {
                                 node_id,
                                 style,
                                 resources,
@@ -260,7 +266,7 @@ impl DOMLayoutMutations for DOM {
         if !accepted {
             // The whole-document attach always applies.
             let owner: &DOM = self;
-            receive(LayoutMutation::TreeUpdate(&mut |update| {
+            receive(owner.GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
                 super::AttachLayoutTree(owner, interaction, update)
             }));
             accepted = true;
@@ -281,7 +287,7 @@ impl DOMLayoutMutations for DOM {
     fn EmitPaintStyle(
         &self,
         node_id: u64,
-        mut receive: impl FnMut(LayoutMutation<'_>),
+        mut receive: impl FnMut(&Document, LayoutMutation<'_>),
     ) -> bool {
         let document = self.GetDocument();
         let Some(resources) = document.SVGResources() else {
@@ -315,7 +321,7 @@ impl DOMLayoutMutations for DOM {
             &resolved_resources.svg_markers,
             &replaced_image_shader,
         );
-        receive(LayoutMutation::PaintStyle {
+        receive(document, LayoutMutation::PaintStyle {
             node_id,
             style,
             resources: &style_resources,
@@ -333,7 +339,7 @@ impl DOMLayoutMutations for DOM {
         &self,
         node_id: u64,
         interaction: &UserInteractionState,
-        receive: impl FnMut(LayoutMutation<'_>) -> bool,
+        receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
     ) -> bool {
         EmitPaintInputsWithTextChildren(self, node_id, interaction, false, receive)
     }
@@ -345,7 +351,7 @@ impl DOMLayoutMutations for DOM {
         &self,
         node_id: u64,
         interaction: &UserInteractionState,
-        receive: impl FnMut(LayoutMutation<'_>) -> bool,
+        receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
     ) -> bool {
         EmitPaintInputsWithTextChildren(self, node_id, interaction, true, receive)
     }
@@ -357,12 +363,12 @@ impl DOMLayoutMutations for DOM {
         node_id: u64,
         offset: Offset,
         scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType,
-        mut receive: impl FnMut(LayoutMutation<'_>) -> bool,
+        mut receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
     ) -> bool {
         if !self.SetScrollOffset(node_id, offset) {
             return false;
         }
-        let applied = receive(LayoutMutation::ScrollOffset {
+        let applied = receive(self.GetDocument(), LayoutMutation::ScrollOffset {
             node_id,
             offset,
             scroll_type,
@@ -381,26 +387,26 @@ impl DOMLayoutMutations for DOM {
         applied
     }
 
-    fn EmitEditing(&self, node_id: u64, mut receive: impl FnMut(LayoutMutation<'_>)) -> bool {
+    fn EmitEditing(&self, node_id: u64, mut receive: impl FnMut(&Document, LayoutMutation<'_>)) -> bool {
         if self.GetDocument().FindNodeById(node_id).is_none() {
             return false;
         }
-        receive(LayoutMutation::Editing { node_id });
+        receive(self.GetDocument(), LayoutMutation::Editing { node_id });
         true
     }
 
     fn EmitEditingState(
         &self,
         state: Rc<LayoutEditingState>,
-        mut receive: impl FnMut(LayoutMutation<'_>),
+        mut receive: impl FnMut(&Document, LayoutMutation<'_>),
     ) {
-        receive(LayoutMutation::EditingState(state));
+        receive(self.GetDocument(), LayoutMutation::EditingState(state));
     }
 
     fn EmitConstraints(
         &self,
         space: &ConstraintSpace,
-        mut receive: impl FnMut(LayoutMutation<'_>),
+        mut receive: impl FnMut(&Document, LayoutMutation<'_>),
     ) {
         // Document mode is parser-owned semantic state, while viewport and
         // platform inputs come from the Page host.  Resolve them at this DOM →
@@ -418,7 +424,7 @@ impl DOMLayoutMutations for DOM {
                 LayoutCompatibilityMode::kQuirks
             }
         };
-        receive(LayoutMutation::Constraints(&resolved));
+        receive(self.GetDocument(), LayoutMutation::Constraints(&resolved));
     }
 }
 
@@ -431,7 +437,7 @@ fn EmitPaintInputsWithTextChildren(
     node_id: u64,
     interaction: &UserInteractionState,
     include_text_children: bool,
-    mut receive: impl FnMut(LayoutMutation<'_>) -> bool,
+    mut receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
 ) -> bool {
     use crate::persistent_document::{DOMNamespace, DOMNodeType};
     let document = owner.GetDocument();
@@ -481,7 +487,7 @@ fn EmitPaintInputsWithTextChildren(
         style.ImageOrientation()
             == foundation::RespectImageOrientationEnum::kRespectImageOrientation,
     );
-    if !receive(LayoutMutation::PaintInput {
+    if !receive(document, LayoutMutation::PaintInput {
         node_id,
         style,
         resources: &style_resources,
@@ -496,7 +502,7 @@ fn EmitPaintInputsWithTextChildren(
         let node = document.Node(child);
         if node.Type() == DOMNodeType::kText
             && !node.Data().is_empty()
-            && !receive(LayoutMutation::PaintInput {
+            && !receive(document, LayoutMutation::PaintInput {
                 node_id: node.Id(),
                 style,
                 resources: &style_resources,
