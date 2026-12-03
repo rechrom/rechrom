@@ -12,7 +12,7 @@ use crate::core::editing::visible_position::DownstreamVisiblePositionContext;
 // PositionTree Node; folding the ~30 facets into inherent methods needs a
 // compiler pass (facets share method names such as IsEditable, and C::Node
 // becomes u64 across ~40 files).
-pub trait VisibleLineContext: TextOffsetMappingContext {
+pub trait VisibleLineContext: TextOffsetMappingContext + DownstreamVisiblePositionContext {
     fn InlineFormattingContextForPosition(
         &self,
         position: &Position<Self::Node>,
@@ -23,11 +23,6 @@ pub trait VisibleLineContext: TextOffsetMappingContext {
         b: &PositionWithAffinity<Self::Node>,
     ) -> bool;
     fn ToFlatPosition(&self, position: &Position<Self::Node>) -> Position<Self::Node>;
-    fn RootEditableElementOf(&self, position: &Position<Self::Node>) -> Option<Self::Node>;
-    fn StartOfLine(
-        &self,
-        position: &PositionWithAffinity<Self::Node>,
-    ) -> PositionWithAffinity<Self::Node>;
     fn CanonicalPositionOf(&self, position: &Position<Self::Node>) -> Position<Self::Node>;
     // FindForwardInlineContents always traverses the flat tree, even when the
     // positions and the enclosing InSameLine call use DOM strategy.
