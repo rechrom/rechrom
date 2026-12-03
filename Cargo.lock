@@ -437,6 +437,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cc_base"
+version = "0.0.1"
+dependencies = [
+ "gfx",
+]
+
+[[package]]
 name = "cc_paint"
 version = "0.0.1"
 dependencies = [
@@ -654,6 +661,7 @@ name = "compositor_tree"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "cc_base",
  "paint_artifact",
  "scroll_snap",
 ]
@@ -672,6 +680,7 @@ dependencies = [
  "compositor_animation",
  "compositor_tree",
  "foundation",
+ "gfx",
  "paint_artifact",
  "scroll_animation",
  "scroll_snap",
@@ -1485,6 +1494,13 @@ dependencies = [
  "cfg-if",
  "libc",
  "r-efi 6.0.0",
+]
+
+[[package]]
+name = "gfx"
+version = "0.0.1"
+dependencies = [
+ "foundation",
 ]
 
 [[package]]
@@ -3427,6 +3443,7 @@ version = "0.0.1"
 dependencies = [
  "canvas_record",
  "foundation",
+ "gfx",
  "image_resource",
  "paint_input_types",
  "scroll_snap",
@@ -3942,10 +3959,9 @@ dependencies = [
  "canvas",
  "cc_paint",
  "cc_raster",
- "compositor_tree",
- "compositor_values",
  "font_engine",
  "foundation",
+ "gfx",
  "image_resource",
  "paint",
  "paint_artifact",
@@ -4144,9 +4160,9 @@ name = "renderer"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "cc_paint",
- "compositor_tree",
+ "cc_base",
  "foundation",
+ "gfx",
  "viz",
  "viz_common",
 ]
@@ -4157,9 +4173,9 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "bytemuck",
- "compositor_tree",
- "compositor_values",
+ "cc_base",
  "foundation",
+ "gfx",
  "paint_artifact",
  "raster",
  "renderer",
@@ -4404,6 +4420,9 @@ dependencies = [
 [[package]]
 name = "scroll_snap"
 version = "0.0.1"
+dependencies = [
+ "gfx",
+]
 
 [[package]]
 name = "sec1"
@@ -5140,8 +5159,8 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "viz"
 version = "0.0.1"
 dependencies = [
- "compositor_tree",
- "compositor_values",
+ "cc_base",
+ "gfx",
  "viz_common",
 ]
 
@@ -5152,6 +5171,7 @@ dependencies = [
  "cc_paint",
  "compositor_tree",
  "compositor_values",
+ "gfx",
  "image_resource",
  "paint_artifact",
  "scroll_animation",
