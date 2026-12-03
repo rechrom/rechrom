@@ -197,7 +197,7 @@ impl<S: WindowFetchStore> AbortSignalContext for SignalContext<S> {
         &self,
         ms: u64,
         high_nesting: bool,
-        task: Rc<dyn AbortSignalTimeoutTask>,
+        task: Rc<AbortSignalTimeoutTask>,
     ) -> Rc<dyn CancellableAbortTask> {
         let owner = self.owner.upgrade().expect("live abort timeout context");
         let captures = task.Captures();

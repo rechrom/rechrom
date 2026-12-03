@@ -5,9 +5,11 @@
 use crate::core::navigation_api::navigation_api::NavigationHistoryEntry;
 pub use interaction_event_dispatch::bindings::script_invocation::*;
 use std::rc::Rc;
-pub trait NavigationScriptInvocation: ScriptInvocation {
-    fn HistoryEntryValue(&self, entry: Option<Rc<dyn NavigationHistoryEntry>>) -> Value {
-        entry.map_or_else(|| self.Null(), |entry| self.NativeObjectValue(entry))
-    }
+/// The NavigationHistoryEntry wrapper value (or null) a navigation promise
+/// resolves with.
+pub fn HistoryEntryValue(
+    invocation: &dyn ScriptInvocation,
+    entry: Option<Rc<dyn NavigationHistoryEntry>>,
+) -> Value {
+    entry.map_or_else(|| invocation.Null(), |entry| invocation.NativeObjectValue(entry))
 }
-impl<T: ScriptInvocation + ?Sized> NavigationScriptInvocation for T {}

@@ -31,7 +31,7 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/core/html/forms/reset_input_type.h:1-60
 // Source: third_party/blink/renderer/core/html/forms/reset_input_type.cc:1-70
-use super::base_button_input_type::{BaseButtonInputType, ButtonStyleAdjustment};
+use super::base_button_input_type::BaseButtonInputType;
 use super::html_input_element::HTMLInputElement;
 use super::input_type::Type;
 use crate::default_actions_unit::DefaultEvent;
@@ -67,12 +67,6 @@ impl<'a> ResetInputType<'a> {
         // HTMLFormElement::reset().
         crate::default_actions_unit::input_types::ResetForm(form, element.Context());
         event.SetDefaultHandled();
-    }
-    // Source: reset_input_type.cc:60-68.
-    pub fn AdjustStyle(&self, style: &mut dyn ButtonStyleAdjustment) {
-        style.SetShouldIgnoreOverflowPropertyForInlineBlockBaseline();
-        style.SetInlineBlockBaselineEdgeContentBox();
-        style.BaseInputAdjustStyle();
     }
 }
 super::base_button_input_type::button_input_type_view!(ResetInputType);

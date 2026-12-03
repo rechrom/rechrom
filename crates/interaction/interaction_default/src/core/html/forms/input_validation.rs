@@ -4,22 +4,20 @@
 //! number_input_type.cc:179-188; temporal subclasses' CreateStepRange.
 use super::{
     base_text_input_type::{
-        BaseTextInputType, NeedsToCheckDirtyFlag, PatternCache, ScriptRegexp, ScriptRegexpFactory,
+        BaseTextInputType, NeedsToCheckDirtyFlag, PatternCache, ScriptRegexpFactory,
     },
     email_input_type::EmailInputType,
     input_type::Type,
     listed_element::ValidityState,
     step_range::{
-        AnyStepHandling, NumberTypeParser, StepDescription, StepRange, StepValueShouldBe,
+        AnyStepHandling, StepDescription, StepRange, StepValueShouldBe,
     },
     temporal_input_type,
 };
+use crate::core::html::parser::html_parser_idioms::NumberTypeParser;
 use crate::platform::wtf::decimal::Decimal;
 use std::rc::Rc;
 
-pub trait ValidationPatternEngine: ScriptRegexpFactory {
-    fn EnsureEmailRegexp(&self) -> Rc<dyn ScriptRegexp>;
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ValidationRequired {
     PatternEngine,
@@ -65,7 +63,7 @@ fn decimal(value: i64) -> Decimal {
 pub(super) fn parse(
     facts: &InputValidationFacts<'_>,
     value: &[u16],
-    parser: &dyn NumberTypeParser<Decimal>,
+    parser: &NumberTypeParser,
 ) -> Decimal {
     if matches!(facts.kind, Type::kNumber | Type::kRange) {
         parser.ParseToDecimalForNumberType(&String::from_utf16_lossy(value), Decimal::Nan())
@@ -79,7 +77,7 @@ pub(super) fn parse(
 pub fn ValidationMessage(
     facts: &InputValidationFacts<'_>,
     validity: ValidityState,
-    parser: &dyn NumberTypeParser<Decimal>,
+    parser: &NumberTypeParser,
     locale: &dyn super::constraint_validation_message::ConstraintValidationLocale,
 ) -> Vec<u16> {
     use super::constraint_validation_message::{
@@ -183,7 +181,7 @@ pub fn TemporalPrecision(
     value: &[u16],
     minimum: &[u16],
     step: &str,
-    parser: &dyn NumberTypeParser<Decimal>,
+    parser: &NumberTypeParser,
 ) -> (bool, bool) {
     if !matches!(kind, Type::kTime | Type::kDateTimeLocal) {
         return (false, false);
@@ -215,7 +213,7 @@ pub fn TemporalEditorStep(
     minimum: &[u16],
     value_attribute: &[u16],
     step: &str,
-    parser: &dyn NumberTypeParser<Decimal>,
+    parser: &NumberTypeParser,
 ) -> (Decimal, Decimal) {
     let (default, base, scale, mode) = match kind {
         Type::kDate => (
@@ -254,8 +252,8 @@ pub fn TemporalEditorStep(
 }
 pub(super) fn range(
     facts: &InputValidationFacts<'_>,
-    parser: &dyn NumberTypeParser<Decimal>,
-) -> StepRange<Decimal> {
+    parser: &NumberTypeParser,
+) -> StepRange {
     use StepValueShouldBe::*;
     let (step, base, scale, mode, min, max, reversed) = match facts.kind {
         Type::kNumber => (
@@ -359,8 +357,8 @@ pub(super) fn range(
 pub fn Evaluate(
     facts: &InputValidationFacts<'_>,
     pattern: &PatternCache,
-    engine: Option<&dyn ValidationPatternEngine>,
-    parser: &dyn NumberTypeParser<Decimal>,
+    engine: Option<&dyn ScriptRegexpFactory>,
+    parser: &NumberTypeParser,
     valid_absolute_url: impl FnOnce(&[u16]) -> bool,
 ) -> Result<ValidityState, ValidationRequired> {
     let mut result = ValidityState::default();

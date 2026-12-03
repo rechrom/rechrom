@@ -7,6 +7,7 @@ pub use interaction_focus::core::dom::element::SelectionBehaviorOnFocus;
 /// retain canonical DOM positions; the Element algorithm owns neither a range
 /// cache nor a second selection owner. The subclass override for text controls
 /// is separate from this ordinary Element implementation.
+// TODO(I2): upward facet implemented by the interaction facade; merge into DefaultActionsHost.
 pub trait ElementSelectionOnFocus {
     type Selection;
     fn IsRootEditableElement(&self) -> bool;
@@ -145,18 +146,10 @@ pub enum AttributeModificationReason {
 
 // Source: third_party/blink/renderer/core/dom/element.cc:9184-9205.
 // The live DOM supplies identity/ancestry and source subclass facts only.
-pub trait ClickableControlOperations<N, L = N> {
-    fn IsElement(&self, node: &N) -> bool;
-    fn IsFormControlElement(&self, node: &N) -> bool;
-    fn OwnerShadowHost(&self, node: &N) -> Option<N>;
-    fn ParentOrShadowHostNode(&self, node: &N) -> Option<N>;
-    fn HasActivationBehavior(&self, node: &N) -> bool;
-    fn SameNode(&self, left: &L, right: &N) -> bool;
-}
-pub fn IsClickableControlWithOperations<N, L>(
-    element: &L,
-    node: Option<N>,
-    operations: &dyn ClickableControlOperations<N, L>,
+pub(crate) fn IsClickableControlWithOperations(
+    element: &u64,
+    node: Option<u64>,
+    operations: &crate::default_actions_unit::default_event_handler::ClickableControlNodes<'_, '_>,
 ) -> bool {
     let Some(mut node) = node.filter(|node| operations.IsElement(node)) else {
         return false;

@@ -34,10 +34,6 @@ pub trait AbortSignalInvocation {
         &self,
     ) -> &dyn interaction_event_dispatch::core::dom::events::event_target::ScopedEventListenerInvoker;
 }
-pub trait AbortSignalTimeoutTask {
-    fn Run(&self, invocation: &dyn AbortSignalInvocation);
-    fn Captures(&self) -> Vec<Rc<dyn ScriptNativeObject>>;
-}
 pub struct ScriptAbortInvocation<'a>(pub &'a dyn ScriptInvocation);
 impl AbortSignalInvocation for ScriptAbortInvocation<'_> {
     fn IsUndefined(&self, value: &Value) -> bool {
@@ -59,6 +55,8 @@ impl AbortSignalInvocation for ScriptAbortInvocation<'_> {
         self.0.EventListenerInvoker()
     }
 }
+// Kept: embedder service, the script ExecutionContext (clock, timers, registry, tracing) WebAPI
+// supplies.
 pub trait AbortSignalContext {
     fn IsContextDestroyed(&self) -> bool;
     fn Clock(&self) -> &dyn EventClock;
@@ -73,7 +71,7 @@ pub trait AbortSignalContext {
         &self,
         milliseconds: u64,
         high_nesting: bool,
-        task: Rc<dyn AbortSignalTimeoutTask>,
+        task: Rc<AbortSignalTimeoutTask>,
     ) -> Rc<dyn CancellableAbortTask>;
 }
 pub trait AbortAlgorithm {
@@ -193,7 +191,7 @@ impl AbortSignal {
         let handle = result.context.PostTimeout(
             milliseconds,
             milliseconds != 0,
-            Rc::new(TimeoutTask(result.clone())),
+            Rc::new(AbortSignalTimeoutTask(result.clone())),
         );
         *result.timeout_task.borrow_mut() = Some(handle);
         result
@@ -404,12 +402,13 @@ impl AbortSignal {
         }
     }
 }
-struct TimeoutTask(Rc<AbortSignal>);
-impl AbortSignalTimeoutTask for TimeoutTask {
-    fn Captures(&self) -> Vec<Rc<dyn ScriptNativeObject>> {
+/// AbortSignal::timeout's posted task (abort_signal.cc), retaining its signal.
+pub struct AbortSignalTimeoutTask(Rc<AbortSignal>);
+impl AbortSignalTimeoutTask {
+    pub fn Captures(&self) -> Vec<Rc<dyn ScriptNativeObject>> {
         vec![self.0.clone()]
     }
-    fn Run(&self, invocation: &dyn AbortSignalInvocation) {
+    pub fn Run(&self, invocation: &dyn AbortSignalInvocation) {
         let reason = invocation.DOMException("TimeoutError", "signal timed out");
         self.0.SignalAbort(invocation, reason);
     }

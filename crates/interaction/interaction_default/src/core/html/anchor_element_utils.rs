@@ -34,6 +34,8 @@ pub struct DownloadNavigateEventParams {
     /// present only for a trusted triggering event.
     pub activation: bool,
 }
+// TODO(I2): upward facet implemented by the browser frame; merge into one upward facet per
+// direction.
 pub trait AnchorElementUtilsEnvironment {
     fn HasTransientUserActivation(&self) -> bool;
     fn IsAdFrame(&self) -> bool;

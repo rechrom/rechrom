@@ -23,12 +23,12 @@ use crate::core::html::forms::{
         FormEntryListOperations, FormResetOperations, FormResetState, FormSubmissionState,
         HTMLFormElement, ImplicitSubmissionOperations, RequestSubmitOperations,
     },
-    html_input_element::{HTMLInputResetOperations, ResetInputElement},
+    html_input_element::ResetInputElement,
     html_select_element::{
         HTMLSelectElement, SelectElementKeyboardOperations, SelectOptionOperations,
         SelectResetOperations, SelectTypeAheadOperations,
     },
-    html_text_area_element::{HTMLTextAreaElement, TextAreaResetOperations},
+    html_text_area_element::HTMLTextAreaElement,
     input_type::{
         TextControlSetValueSelection, Type as SourceInputType, ValueMode, ValueModeForType,
     },
@@ -36,7 +36,6 @@ use crate::core::html::forms::{
     select_type::{
         ListBoxSelectionState, SelectEvent, SelectKeyboardOperations, SelectOptionStateOperations,
     },
-    step_range::NumberTypeParser,
     type_ahead::{TypeAhead, TypeAheadDataSource},
 };
 use crate::core::html::parser::html_parser_idioms::NumberTypeParser as HTMLNumberParser;
@@ -1430,7 +1429,9 @@ impl FormResetOperations<u64> for PageFormReset<'_, '_> {
         });
     }
 }
-struct PageControlReset<'a, 'b> {
+/// The live input / textarea a form reset reaches (HTMLInputElement::ResetImpl,
+/// HTMLTextAreaElement::ResetImpl over the DOM control-state owner).
+pub(crate) struct PageControlReset<'a, 'b> {
     c: &'a InputTypeContext<'b>,
     node: u64,
 }
@@ -1459,8 +1460,9 @@ impl PageControlReset<'_, '_> {
         }
     }
 }
-impl HTMLInputResetOperations for PageControlReset<'_, '_> {
-    fn ValueMode(&self) -> ValueMode {
+// HTMLInputElement::ResetImpl's virtuals, html_input_element.cc:1137-1147.
+impl PageControlReset<'_, '_> {
+    pub(crate) fn ValueMode(&self) -> ValueMode {
         let input_type = ReadNode(&self.c.document, self.node, |document, _, index| {
             document.InputType(index)
         })
@@ -1469,7 +1471,7 @@ impl HTMLInputResetOperations for PageControlReset<'_, '_> {
         let source = SourceType(input_type);
         ValueModeForType(source)
     }
-    fn DefaultValue(&self) -> foundation::NullableUTF16String {
+    pub(crate) fn DefaultValue(&self) -> foundation::NullableUTF16String {
         foundation::NullableUTF16String::FromAttribute(
             ReadNode(&self.c.document, self.node, |document, _, index| {
                 document.InputValueAttributeUTF16(index)
@@ -1477,10 +1479,10 @@ impl HTMLInputResetOperations for PageControlReset<'_, '_> {
             .flatten(),
         )
     }
-    fn SetNonDirtyValue(&self, value: &foundation::NullableUTF16String) {
+    pub(crate) fn SetNonDirtyValue(&self, value: &foundation::NullableUTF16String) {
         self.SetNonDirty(value.Owner());
     }
-    fn SetNeedsValidityCheck(&self) {
+    pub(crate) fn SetNeedsValidityCheck(&self) {
         EmitControlFlag(
             self.c,
             self.node,
@@ -1488,14 +1490,14 @@ impl HTMLInputResetOperations for PageControlReset<'_, '_> {
             false,
         );
     }
-    fn SetCheckedFromDefaultAttribute(&self) {
+    pub(crate) fn SetCheckedFromDefaultAttribute(&self) {
         SetChecked(
             self.c,
             self.node,
             HasAttribute(&self.c.document, self.node, "checked"),
         );
     }
-    fn ClearDirtyCheckedness(&self) {
+    pub(crate) fn ClearDirtyCheckedness(&self) {
         EmitControlFlag(
             self.c,
             self.node,
@@ -1503,22 +1505,19 @@ impl HTMLInputResetOperations for PageControlReset<'_, '_> {
             false,
         );
     }
-    fn BaseResetImpl(&self) {
+    pub(crate) fn BaseResetImpl(&self) {
         self.BaseReset();
     }
-}
-impl TextAreaResetOperations for PageControlReset<'_, '_> {
-    fn DefaultValue(&self) -> Rc<[u16]> {
+    // HTMLTextAreaElement::ResetImpl's default value, the textarea's text.
+    pub(crate) fn TextAreaDefaultValue(&self) -> Rc<[u16]> {
         ReadNode(&self.c.document, self.node, |document, _, index| {
             document.TextContentUTF16(index)
         })
         .unwrap_or_else(|| Rc::from([]))
     }
-    fn SetNonDirtyValue(&self, value: &[u16], _: TextControlSetValueSelection) {
+    // HTMLTextAreaElement::SetNonDirtyValue; the DOM owner places the caret.
+    pub(crate) fn TextAreaSetNonDirtyValue(&self, value: &[u16], _: TextControlSetValueSelection) {
         self.SetNonDirty(Rc::from(value));
-    }
-    fn BaseResetImpl(&self) {
-        self.BaseReset();
     }
 }
 
@@ -1865,7 +1864,9 @@ struct PageFormEntries<'a, 'b> {
     c: &'a InputTypeContext<'b>,
     form: u64,
 }
-struct PageControlFormData<'a, 'b> {
+/// The live control a form's entry list reads (ListedElement::AppendToFormData
+/// over the DOM control-state owner).
+pub(crate) struct PageControlFormData<'a, 'b> {
     c: &'a InputTypeContext<'b>,
     node: u64,
 }
@@ -2089,23 +2090,18 @@ impl crate::core::html::forms::html_select_element::SelectFormDataOperations
         .unwrap_or_default()
     }
 }
-impl crate::core::html::forms::html_text_area_element::TextAreaFormDataOperations
-    for PageControlFormData<'_, '_>
-{
-    type Error = FormDataAdmission;
-    fn NameForFormData(&self) -> Rc<[u16]> {
-        self.Attribute("name")
-    }
-    fn UpdateStyleAndLayoutForForm(&self) -> Result<(), Self::Error> {
+// HTMLTextAreaElement::AppendToFormData's reads, html_text_area_element.cc:363-377.
+impl PageControlFormData<'_, '_> {
+    pub(crate) fn UpdateStyleAndLayoutForForm(&self) -> Result<(), FormDataAdmission> {
         if !self.c.host.AssertEditingGeometryPrepared() {
             return Err(FormDataAdmission::NeedsFormDataLayout { control: self.node });
         }
         Ok(())
     }
-    fn WrapAttribute(&self) -> Rc<[u16]> {
+    pub(crate) fn WrapAttribute(&self) -> Rc<[u16]> {
         self.Attribute("wrap")
     }
-    fn ValueWithHardLineBreaks(&self) -> Result<Rc<[u16]>, Self::Error> {
+    pub(crate) fn ValueWithHardLineBreaks(&self) -> Result<Rc<[u16]>, FormDataAdmission> {
         if !self.c.host.HasEditingGeometry() {
             return Err(FormDataAdmission::NeedsFormDataLayout { control: self.node });
         }
@@ -2117,12 +2113,13 @@ impl crate::core::html::forms::html_text_area_element::TextAreaFormDataOperation
         .flatten();
         Ok(editor
             .and_then(|editor| self.c.host.TextControlValueWithHardLineBreaks(editor).flatten())
-            .unwrap_or_else(|| self.Value()))
+            .unwrap_or_else(|| {
+                crate::core::html::forms::input_type::InputFormDataOperations::ValueForFormData(
+                    self,
+                )
+            }))
     }
-    fn Value(&self) -> Rc<[u16]> {
-        crate::core::html::forms::input_type::InputFormDataOperations::ValueForFormData(self)
-    }
-    fn DirnameAndDirectionForFormData(&self) -> Option<(Rc<[u16]>, Rc<[u16]>)> {
+    pub(crate) fn DirnameAndDirectionForFormData(&self) -> Option<(Rc<[u16]>, Rc<[u16]>)> {
         self.Direction()
     }
 }

@@ -10,6 +10,8 @@ use std::{
     rc::{Rc, Weak},
 };
 
+// TODO(I2): upward facet implemented by the browser window; merge into one upward facet per
+// direction.
 pub trait NavigationHistoryEntryWindow {
     fn HasWindow(&self) -> bool;
     fn NavigationApi(&self) -> Rc<NavigationApi>;

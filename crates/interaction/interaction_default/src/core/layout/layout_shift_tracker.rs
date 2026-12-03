@@ -23,6 +23,7 @@ const kTimerDelay: Duration = Duration::from_millis(500);
 /// The document's kInternalDefault task runner owns this cancellable one-shot.
 /// Its source TimerFired callback is empty: IsActive becomes false when the
 /// ordinary timer task is taken, rather than when its wall-clock deadline passes.
+// Kept: embedder service, a one-shot timer on the document's task runner.
 pub trait LayoutShiftInputTimer {
     fn StartOneShot(&self, delay: Duration);
     fn IsActive(&self) -> bool;

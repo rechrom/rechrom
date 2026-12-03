@@ -6,10 +6,7 @@
 // Source: third_party/blink/renderer/core/html/forms/base_text_input_type.h:1-78
 // Source: third_party/blink/renderer/core/html/forms/base_text_input_type.cc:1-154
 
-use super::{
-    input_type::Type,
-    text_field_input_type::{TextFieldInputType, TextString, TextValue},
-};
+use super::text_field_input_type::{TextString, TextValue};
 use std::{cell::RefCell, rc::Rc};
 
 // Source: text_control_element.h:65-68.
@@ -20,50 +17,28 @@ pub enum NeedsToCheckDirtyFlag {
 }
 
 /// The canonical script regexp owner, including UnicodeSets mode and error.
+// Kept: embedder service. The script runtime's RegExp engine (Blink
+// ScriptRegexp in bindings/core/v8) is supplied by WebAPI, which owns the
+// JavaScript runtime this crate may not name.
 pub trait ScriptRegexp {
     fn IsValid(&self) -> bool;
     fn ExceptionMessage(&self) -> String;
     fn Match(&self, value: &[u16], start: usize) -> (i32, usize);
 }
+// Kept: embedder service, the script runtime's RegExp constructor (see
+// ScriptRegexp).
 pub trait ScriptRegexpFactory {
     fn CreateUnicodeSetsCaseSensitive(&self, pattern: &[u16]) -> Rc<dyn ScriptRegexp>;
     fn InvalidPatternConsoleMessage(&self, raw: &[u16], error: &str);
+    // Source: document.cc Document::EnsureEmailRegexp; the ASCII
+    // case-insensitive email_input_type.cc kEmailPattern, compiled once.
+    fn EnsureEmailRegexp(&self) -> Rc<dyn ScriptRegexp>;
 }
 
-// Source: base_text_input_type.h:42-67. Cache stays with this owner.
-pub struct BaseTextInputType {
-    pub text_field: TextFieldInputType,
-    pattern: PatternCache,
-    regexp_factory: Rc<dyn ScriptRegexpFactory>,
-}
+// Source: base_text_input_type.cc:58-88. The live validation path reads the
+// element's maxLength/minLength and dirty flags and calls these predicates.
+pub struct BaseTextInputType;
 impl BaseTextInputType {
-    // Source: base_text_input_type.cc:40-56. Rc/Drop supplies source tracing.
-    pub fn new(
-        text_field: TextFieldInputType,
-        regexp_factory: Rc<dyn ScriptRegexpFactory>,
-    ) -> Self {
-        Self {
-            text_field,
-            pattern: PatternCache::default(),
-            regexp_factory,
-        }
-    }
-    pub fn MaxLength(&self) -> i32 {
-        self.text_field.value.MaxLength()
-    }
-    pub fn MinLength(&self) -> i32 {
-        self.text_field.value.MinLength()
-    }
-    // Source: base_text_input_type.cc:58-71.
-    pub fn TooLong(&self, value: &[u16], check: NeedsToCheckDirtyFlag) -> bool {
-        Self::TooLongWithState(
-            value,
-            self.MaxLength(),
-            check,
-            self.text_field.value.HasDirtyValue(),
-            self.text_field.value.LastChangeWasUserEdit(),
-        )
-    }
     pub fn TooLongWithState(
         value: &[u16],
         max: i32,
@@ -74,16 +49,6 @@ impl BaseTextInputType {
         max >= 0
             && (check == NeedsToCheckDirtyFlag::kIgnoreDirtyFlag || (dirty && user_edit))
             && value.len() > max as usize
-    }
-    // Source: base_text_input_type.cc:73-88.
-    pub fn TooShort(&self, value: &[u16], check: NeedsToCheckDirtyFlag) -> bool {
-        Self::TooShortWithState(
-            value,
-            self.MinLength(),
-            check,
-            self.text_field.value.HasDirtyValue(),
-            self.text_field.value.LastChangeWasUserEdit(),
-        )
     }
     pub fn TooShortWithState(
         value: &[u16],
@@ -96,34 +61,6 @@ impl BaseTextInputType {
             && (check == NeedsToCheckDirtyFlag::kIgnoreDirtyFlag || (dirty && user_edit))
             && !value.is_empty()
             && value.len() < min as usize
-    }
-    // Source: base_text_input_type.cc:90-100.
-    pub fn PatternMismatch(&self, value: &[u16]) -> bool {
-        if self.text_field.input_type == Type::kEmail && self.text_field.value.Multiple() {
-            for value in super::email_input_type::EmailInputType::ParseMultipleValues(value) {
-                if self.PatternMismatchPerValue(value) {
-                    return true;
-                }
-            }
-            return false;
-        }
-        self.PatternMismatchPerValue(value)
-    }
-    fn PatternMismatchPerValue(&self, value: &[u16]) -> bool {
-        self.text_field.value.Pattern().is_some_and(|raw| {
-            self.pattern
-                .PatternMismatchPerValue(raw, value, self.regexp_factory.as_ref())
-        })
-    }
-    // Source: base_text_input_type.cc:142-152.
-    pub fn SupportsPlaceholder(&self) -> bool {
-        true
-    }
-    pub fn SupportsSelectionAPI(&self) -> bool {
-        true
-    }
-    pub fn IsAutoDirectionalityFormAssociated(&self) -> bool {
-        true
     }
 }
 

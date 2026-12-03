@@ -20,6 +20,7 @@ use std::{
     collections::{HashMap, VecDeque},
     rc::{Rc, Weak},
 };
+// Kept: embedder service, the widget's presentation-time and pseudo-wall clocks (browser Page).
 pub trait EventTimingEnvironment {
     fn MonotonicTimeToPseudoWallMicroseconds(&self, time: TimeTicks) -> Option<i64>;
     fn ResourceTimeToPseudoWallMicroseconds(&self, time: std::time::Instant) -> Option<i64>;
@@ -70,20 +71,9 @@ pub struct PresentationTimingDetails {
     pub ignore_unexpected_frame_source: bool,
 }
 pub struct WindowPerformance {
-    paint_timing_for_reporting:
-        RefCell<Option<Rc<super::performance_timing_for_reporting::PerformanceTimingForReporting>>>,
-    soft_navigation:
-        RefCell<Option<Weak<super::soft_navigation_heuristics::SoftNavigationHeuristics>>>,
     time_origin: TimeTicks,
     cross_origin_isolated: bool,
     time_clamper: super::time_clamper::TimeClamper,
-    soft_navigation_entries:
-        RefCell<Vec<Rc<super::performance_soft_navigation::PerformanceSoftNavigation>>>,
-    icp_entries: RefCell<Vec<Rc<super::interaction_contentful_paint::InteractionContentfulPaint>>>,
-    lcp_entries: RefCell<Vec<Rc<super::largest_contentful_paint::LargestContentfulPaint>>>,
-    dropped_soft_navigation_entries: Cell<u64>,
-    dropped_icp_entries: Cell<u64>,
-    paint_observers: RefCell<Vec<Weak<dyn PaintPerformanceObserver>>>,
     self_: Weak<Self>,
     pending_navigation_destination_url: RefCell<Option<String>>,
     navigation_destination_url: RefCell<Option<String>>,
@@ -117,17 +107,9 @@ impl WindowPerformance {
             | random.RandIntInclusive(0, u64::from(u32::MAX));
         Rc::new_cyclic(|self_| Self {
             self_: self_.clone(),
-            paint_timing_for_reporting: RefCell::new(None),
-            soft_navigation: RefCell::new(None),
             time_origin,
             cross_origin_isolated,
             time_clamper: super::time_clamper::TimeClamper::new(secret),
-            soft_navigation_entries: RefCell::new(Vec::new()),
-            icp_entries: RefCell::new(Vec::new()),
-            lcp_entries: RefCell::new(Vec::new()),
-            dropped_soft_navigation_entries: Cell::new(0),
-            dropped_icp_entries: Cell::new(0),
-            paint_observers: RefCell::new(Vec::new()),
             pending_navigation_destination_url: RefCell::new(None),
             navigation_destination_url: RefCell::new(None),
             clock,
@@ -501,17 +483,6 @@ impl WindowPerformance {
     }
 }
 
-/// Actual source performance entries, sharing the original retained objects.
-#[derive(Clone)]
-pub enum PaintPerformanceEntry {
-    SoftNavigation(Rc<super::performance_soft_navigation::PerformanceSoftNavigation>),
-    InteractionContentfulPaint(Rc<super::interaction_contentful_paint::InteractionContentfulPaint>),
-    LargestContentfulPaint(Rc<super::largest_contentful_paint::LargestContentfulPaint>),
-}
-pub trait PaintPerformanceObserver {
-    fn Observes(&self, entry: &PaintPerformanceEntry) -> bool;
-    fn Enqueue(&self, entry: PaintPerformanceEntry);
-}
 impl WindowPerformance {
     // window_performance.h:211-218.
     pub fn NavigationId(&self) -> Id {
@@ -520,33 +491,10 @@ impl WindowPerformance {
     pub fn IncrementNavigationId(&self) {
         self.navigation_id.IncrementId();
     }
-    pub fn BindSoftNavigationHeuristics(
-        &self,
-        owner: Option<&Rc<super::soft_navigation_heuristics::SoftNavigationHeuristics>>,
-    ) {
-        *self.soft_navigation.borrow_mut() = owner.map(Rc::downgrade);
-    }
-    pub fn SoftNavigationHeuristics(
-        &self,
-    ) -> Option<Rc<super::soft_navigation_heuristics::SoftNavigationHeuristics>> {
-        self.soft_navigation.borrow().as_ref()?.upgrade()
-    }
     // performance.cc:1328-1351. Clamp each absolute monotonic timestamp with
     // the same immutable random secret, before subtracting the time origin.
     pub fn CrossOriginIsolatedCapability(&self) -> bool {
         self.cross_origin_isolated
-    }
-    pub fn GetPerformanceTimingForReporting(
-        &self,
-    ) -> Rc<super::performance_timing_for_reporting::PerformanceTimingForReporting> {
-        self.paint_timing_for_reporting
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                super::performance_timing_for_reporting::PerformanceTimingForReporting::new(
-                    self.self_.clone(),
-                )
-            })
-            .clone()
     }
     pub(crate) fn ClampTimeResolutionMicroseconds(&self, time: i64) -> i64 {
         self.time_clamper
@@ -564,107 +512,6 @@ impl WindowPerformance {
                 .ClampTimeResolution(value.ToInternalValue(), self.cross_origin_isolated)
         };
         ((clamp(time) as f64 - clamp(self.time_origin) as f64) / 1000.0).max(0.0)
-    }
-    pub fn RegisterPaintPerformanceObserver(&self, observer: &Rc<dyn PaintPerformanceObserver>) {
-        self.paint_observers
-            .borrow_mut()
-            .push(Rc::downgrade(observer));
-    }
-    fn NotifyPaintObservers(&self, entry: PaintPerformanceEntry) {
-        let observers = self
-            .paint_observers
-            .borrow()
-            .iter()
-            .filter_map(Weak::upgrade)
-            .collect::<Vec<_>>();
-        for observer in observers {
-            if observer.Observes(&entry) {
-                observer.Enqueue(entry.clone());
-            }
-        }
-    }
-    // Performance::AddSoftNavigationToPerformanceTimeline, cc:805-814;
-    // WindowPerformance::AddSoftNavigation (base performance producer).
-    pub fn AddSoftNavigation(
-        &self,
-        context: Rc<super::soft_navigation_context::SoftNavigationContext>,
-    ) {
-        let entry = super::performance_soft_navigation::PerformanceSoftNavigation::new(
-            self.MonotonicTimeToDOMHighResTimeStamp(context.TimeOrigin()),
-            context.FirstContentfulPaintTimingInfo(),
-            context,
-        );
-        self.NotifyPaintObservers(PaintPerformanceEntry::SoftNavigation(entry.clone()));
-        let mut entries = self.soft_navigation_entries.borrow_mut();
-        if entries.len() < 50 {
-            let index = entries.partition_point(|old| old.start_time <= entry.start_time);
-            entries.insert(index, entry);
-        } else {
-            self.dropped_soft_navigation_entries
-                .set(self.dropped_soft_navigation_entries.get().wrapping_add(1));
-        }
-    }
-    // window_performance.cc:1770-1778; performance.cc:792-803.
-    pub fn OnInteractionContentfulPaintUpdated(
-        &self,
-        entry: Rc<super::interaction_contentful_paint::InteractionContentfulPaint>,
-    ) {
-        self.NotifyPaintObservers(PaintPerformanceEntry::InteractionContentfulPaint(
-            entry.clone(),
-        ));
-        let mut entries = self.icp_entries.borrow_mut();
-        if entries.len() < 150 {
-            let index = entries.partition_point(|old| old.start_time <= entry.start_time);
-            entries.insert(index, entry);
-        } else {
-            self.dropped_icp_entries
-                .set(self.dropped_icp_entries.get().wrapping_add(1));
-        }
-    }
-    pub fn OnLargestContentfulPaintUpdated(
-        &self,
-        info: super::paint_timing_record::DOMPaintTimingInfo,
-        size: u64,
-        load_time: TimeTicks,
-        id: foundation::AtomicString,
-        url: String,
-        element: Option<interaction_event_dispatch::core::dom::events::event::EventTargetRef>,
-    ) {
-        let start_time = info.presentation_time;
-        let entry = super::largest_contentful_paint::LargestContentfulPaint::new(
-            start_time,
-            info.presentation_time,
-            size,
-            self.MonotonicTimeToDOMHighResTimeStamp(load_time),
-            id,
-            url,
-            element,
-            self.NavigationId().web_exposed_id,
-            info,
-        );
-        self.NotifyPaintObservers(PaintPerformanceEntry::LargestContentfulPaint(entry.clone()));
-        let mut entries = self.lcp_entries.borrow_mut();
-        if entries.len() < 150 {
-            let index = entries.partition_point(|old| old.start_time <= entry.start_time);
-            entries.insert(index, entry);
-        }
-    }
-    pub fn SoftNavigationEntries(
-        &self,
-    ) -> std::cell::Ref<'_, Vec<Rc<super::performance_soft_navigation::PerformanceSoftNavigation>>>
-    {
-        self.soft_navigation_entries.borrow()
-    }
-    pub fn InteractionContentfulPaintEntries(
-        &self,
-    ) -> std::cell::Ref<'_, Vec<Rc<super::interaction_contentful_paint::InteractionContentfulPaint>>>
-    {
-        self.icp_entries.borrow()
-    }
-    pub fn LargestContentfulPaintEntries(
-        &self,
-    ) -> std::cell::Ref<'_, Vec<Rc<super::largest_contentful_paint::LargestContentfulPaint>>> {
-        self.lcp_entries.borrow()
     }
 }
 

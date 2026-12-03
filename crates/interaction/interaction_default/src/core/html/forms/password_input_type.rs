@@ -3,6 +3,7 @@
 // Source: core/html/forms/password_input_type.cc:127-150.
 //! The password view's indicator state belongs to its canonical control owner.
 //! The platform supplies caps-lock state; Layout owns paint invalidation.
+// TODO(I2): upward facet implemented by the interaction facade; merge into DefaultActionsHost.
 pub trait PasswordCapsLockContext {
     type Error;
     fn FrameIsFocusedAndActive(&self) -> bool;

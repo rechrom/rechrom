@@ -29,15 +29,8 @@ impl ValidityState {
             || self.custom_error)
     }
 }
-pub trait ListedElementValidationOperations {
-    fn WillValidate(&self) -> bool;
-    fn Valid(&self) -> bool;
-    fn DispatchInvalid(&self) -> bool;
-    fn IsConnected(&self) -> bool;
-    fn DocumentIdentity(&self) -> [u64; 2];
-}
-pub fn CheckValidity(
-    operations: &dyn ListedElementValidationOperations,
+pub(crate) fn CheckValidity(
+    operations: &crate::default_actions_unit::form_validation::Control<'_, '_>,
     collect_unhandled: bool,
 ) -> super::html_form_element::FormControlValidity {
     if !operations.WillValidate() || operations.Valid() {

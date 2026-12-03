@@ -191,10 +191,10 @@ impl SelectControlHost for ResidentSelectControlHost {
             })
             .unwrap_or(false)
     }
+    // No embedder AXObjectCache is attached: Document::ExistingAXObjectCache()
+    // is null.
     fn HasExistingAXObjectCache(&self) -> bool {
-        self.0
-            .Page()
-            .is_some_and(|page| page.client.borrow().SelectAccessibilityClient().is_some())
+        false
     }
     fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]> {
         let page = self.0.Page().expect("live select locale owner");
@@ -216,27 +216,12 @@ impl PageState {
                     .borrow_mut()
                     .DidChangeSelectionInSelectControl(document, select);
             }
-            EventHandlerChromeEffect::UpdatePopupFromElement { document, select } => {
-                let client = self.client.borrow().NativeSelectPopupClient();
-                if let Some(client) = client {
-                    client.UpdateFromElement(document, select);
-                }
-            }
-            EventHandlerChromeEffect::ControlAccessibility {
-                document,
-                notification,
-            } => {
-                let client = self.client.borrow().SelectAccessibilityClient();
-                if let Some(client) = client {
-                    client.Notify(document, notification);
-                }
-            }
-            EventHandlerChromeEffect::CancelActiveScriptTool { document, form } => {
-                let client = self.client.borrow().FormToolClient();
-                if let Some(client) = client {
-                    client.CancelActiveScriptTool(document, form);
-                }
-            }
+            // No native popup menu, AXObjectCache or script form tool is
+            // attached to this embedding, so these notifications have no
+            // receiver (the source's null-client branches).
+            EventHandlerChromeEffect::UpdatePopupFromElement { .. }
+            | EventHandlerChromeEffect::ControlAccessibility { .. }
+            | EventHandlerChromeEffect::CancelActiveScriptTool { .. } => {}
             EventHandlerChromeEffect::DidResetFormElement { document, form } => {
                 self.client.borrow_mut().DidResetFormElement(document, form);
             }

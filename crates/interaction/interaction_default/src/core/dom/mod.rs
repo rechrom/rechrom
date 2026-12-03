@@ -1,7 +1,6 @@
 pub mod element;
 pub mod node;
 
-pub mod native_mutation_observer;
 
 pub mod abort_controller;
 pub mod abort_signal;

@@ -2,9 +2,10 @@
 // Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 // input_type.cc:620-728; html_text_area_element.cc:728-750.
 use super::{
-    step_range::{Decimal, StepRange},
+    step_range::StepRange,
     text_field_input_type::TextString,
 };
+use crate::platform::wtf::decimal::Decimal;
 
 pub enum ConstraintValidationText {
     BadInputNumber,
@@ -31,6 +32,9 @@ pub enum ConstraintValidationText {
 }
 /// Locale/translated-resource formatting only. Constraint decisions and numeric
 /// candidates are made by the same retained InputType, never by this port.
+// Kept: embedder service, the platform's localized validation strings
+// (Platform::QueryLocalizedString / blink_strings.grd IDS_FORM_VALIDATION_*);
+// the built-in English catalog is the default backend.
 pub trait ConstraintValidationLocale {
     fn QueryValidationText(
         &self,
@@ -53,10 +57,10 @@ pub(super) enum NumericValidationText {
     Overflow,
     LocalizedValue,
 }
-pub(super) fn NumericValidationMessage<D: Decimal>(
-    numeric_value: D,
-    range: StepRange<D>,
-    mut text: impl FnMut(NumericValidationText, D, D) -> TextString,
+pub(super) fn NumericValidationMessage(
+    numeric_value: Decimal,
+    range: StepRange,
+    mut text: impl FnMut(NumericValidationText, Decimal, Decimal) -> TextString,
     locale: &dyn ConstraintValidationLocale,
 ) -> TextString {
     use NumericValidationText::*;

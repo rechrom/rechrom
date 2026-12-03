@@ -23,9 +23,9 @@ pub struct DragTargetOperation {
 }
 /// Page::GetDragCaret(): the drop caret over the frame's live Document.
 pub use interaction_editing::core::editing::drag_caret::DragCaret;
-pub trait DragFragment: std::any::Any {
-    fn AsAny(&self) -> &dyn std::any::Any;
-}
+/// The fragment a drop inserts: the retained DocumentFragment the drag data
+/// produced (DragController::DocumentFragmentFromDragData).
+pub type DragFragment = interaction_editing::core::editing::serializers::selection_markup::RetainedFragment;
 pub enum DragEditTarget {
     FileInput {
         element: EventTargetRef,
@@ -44,6 +44,8 @@ pub struct DragSelectionFacts {
     pub range: bool,
     pub word_granularity: bool,
 }
+// TODO(I2): upward facet implemented by interaction_event_handling; merge into one upward facet
+// per direction.
 pub trait DragTargetContext {
     fn HasView(&self) -> bool;
     fn HasDocumentAt(&self, event: &WebMouseEvent) -> bool;
@@ -141,7 +143,7 @@ fn DocumentFragmentFromDragData(
     data: &DragData,
     caret: &DragCaret,
     move_selection: bool,
-) -> Result<Option<(Rc<dyn DragFragment>, bool)>, &'static str> {
+) -> Result<Option<(Rc<DragFragment>, bool)>, &'static str> {
     use interaction_editing::core::editing::editing_position_context::{
         CompositionTextQuery as Q, CompositionTextResult as V,
     };
@@ -276,7 +278,7 @@ fn ReplaceSelectionAfterDraggingWithEvents(
     editing: &dyn EditingEventDispatch,
     target: &EventTargetRef,
     data: &DragData,
-    fragment: &dyn DragFragment,
+    fragment: &DragFragment,
     smart: bool,
     plain: bool,
 ) -> Result<bool, &'static str> {
@@ -310,10 +312,6 @@ fn ReplaceSelectionAfterDraggingWithEvents(
         return Ok(true);
     }
     if insert {
-        let fragment = fragment
-            .AsAny()
-            .downcast_ref::<interaction_editing::core::editing::serializers::selection_markup::RetainedFragment>()
-            .ok_or("DragData fragment owner mismatch")?;
         local_input_method_controller::ApplyDragReplacement(
             editing, fragment, smart, plain, transfer,
         )?;
@@ -745,10 +743,3 @@ impl DragController {
     }
 }
 
-// The retained selection fragment a drag source carries (DragController
-// keeps the DocumentFragment it serialized for the drag).
-impl DragFragment for interaction_editing::core::editing::serializers::selection_markup::RetainedFragment {
-    fn AsAny(&self) -> &dyn std::any::Any {
-        self
-    }
-}

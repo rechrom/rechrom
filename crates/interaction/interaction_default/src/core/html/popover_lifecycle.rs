@@ -5,6 +5,8 @@
 // owner. Event calls and focus calls may reenter every function below.
 use foundation::popup_types::*;
 
+// TODO(I2): one impl (PopupLifecycle); collapse the seven popup environments into inherent
+// methods once their overlapping method names are reconciled under a compile.
 pub trait PopoverLifecycleEnvironment {
     type Error;
     fn Ready(&self, node: u64, show: bool) -> bool;

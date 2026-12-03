@@ -12,6 +12,8 @@ use interaction_event_dispatch::bindings::script_invocation::{
 use navigation_history::{HistoryItemOwner, ScrollRestorationType, SerializedScriptValue};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
+// TODO(I2): upward facet implemented by the browser window; merge into one upward facet per
+// direction.
 pub trait HistoryEnvironment {
     fn IsFullyActive(&self) -> bool;
     fn CurrentHistoryItem(&self) -> Option<Rc<HistoryItemOwner>>;

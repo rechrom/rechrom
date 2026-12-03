@@ -12,8 +12,8 @@ use std::{cell::OnceCell, cell::RefCell, rc::Rc};
 
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use dom::DOM;
-use interaction::forms::{ScriptRegexp, ScriptRegexpFactory, ValidationPatternEngine};
 use interaction::forms::DefaultActionState;
+use interaction::forms::{ScriptRegexp, ScriptRegexpFactory};
 use javascript::javascript_runtime::{HostResult, HostValue};
 use javascript::script_regexp::{RegexpCaseSensitivity, RegexpUnicodeMode, ScriptRegexpContext};
 use webapi_bindings::host_result::{type_error, value};
@@ -44,8 +44,6 @@ impl ScriptRegexpFactory for Engine {
         )))
     }
     fn InvalidPatternConsoleMessage(&self, _: &[u16], _: &str) {}
-}
-impl ValidationPatternEngine for Engine {
     fn EnsureEmailRegexp(&self) -> Rc<dyn ScriptRegexp> {
         self.email
             .get_or_init(|| {
@@ -63,7 +61,7 @@ impl ValidationPatternEngine for Engine {
             .clone()
     }
 }
-pub fn CreateValidationPatternEngine() -> Rc<dyn ValidationPatternEngine> {
+pub fn CreateValidationPatternEngine() -> Rc<dyn ScriptRegexpFactory> {
     Rc::new(Engine {
         context: ScriptRegexpContext::new(),
         email: OnceCell::new(),

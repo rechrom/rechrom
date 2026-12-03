@@ -12,6 +12,8 @@ pub enum InterestSource {
     Blur,
 }
 
+// TODO(I2): one impl (PopupLifecycle); collapse the seven popup environments into inherent
+// methods once their overlapping method names are reconciled under a compile.
 pub trait InterestEnvironment {
     type Error;
     fn IsInActiveTreeScope(&self, node: u64) -> bool;

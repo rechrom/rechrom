@@ -15,6 +15,7 @@ impl PerformanceTimelineEntryIdInfo {
     pub const MAX_ID_FOR_RESET: u64 = 10000;
     pub const ID_INCREMENT: u64 = 7;
 }
+// Kept: embedder service, base::RandInt (WebAPI supplies the random source).
 pub trait PerformanceRandom {
     fn RandIntInclusive(&self, min: u64, max: u64) -> u64;
 }

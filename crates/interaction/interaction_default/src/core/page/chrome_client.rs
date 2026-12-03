@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 pub type DragImageResult = std::io::Result<Option<Arc<DragImageBitmap>>>;
 
+// Kept: embedder service, Blink ChromeClient (implemented by the page chrome client).
 pub trait ChromeClient {
     /// ChromeClient::StartDragging (chrome_client.h; drag_controller.cc
     /// DoSystemDrag): Unsupported when the platform has no drag session.

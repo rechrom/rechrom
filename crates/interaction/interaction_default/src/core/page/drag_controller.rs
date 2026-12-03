@@ -130,12 +130,16 @@ pub struct DragOverlay {
 /// A borrowed cursor over the actual LayoutObject parent chain. Anonymous and
 /// pseudo objects preserve the source traversal; no DOM ancestor approximation
 /// or second layout model is admitted here.
+// TODO(I2): upward facet implemented by interaction_event_handling; merge into one upward facet
+// per direction.
 pub trait DragLayoutCursor {
     fn NonPseudoNode(&self) -> Option<EventTargetRef>;
     fn Parent(&self) -> Option<Rc<dyn DragLayoutCursor>>;
     fn UserDrag(&self) -> EUserDrag;
     fn IsImage(&self) -> bool;
 }
+// TODO(I2): upward facet implemented by interaction_event_handling; merge into one upward facet
+// per direction.
 pub trait DraggableNodeContext {
     fn SelectionContains(&self, origin: PointF) -> bool;
     /// Node::GetLayoutObject() of one of the source frame Document's Nodes.
@@ -192,6 +196,8 @@ fn IsLiveHTMLAnchor(document: &DomEventTargets, node: &EventTargetRef) -> bool {
 /// drag overlay and starts the system drag through the Page's ChromeClient;
 /// each leaf here ends its layout loan before the controller returns to
 /// dispatch.
+// TODO(I2): upward facet implemented by interaction_event_handling; merge into one upward facet
+// per direction.
 pub trait DragSourceContext {
     /// src->View() && src->ContentLayoutObject().
     fn HasViewAndContentLayout(&self) -> bool;

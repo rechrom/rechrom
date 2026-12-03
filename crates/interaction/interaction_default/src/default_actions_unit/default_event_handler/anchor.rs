@@ -69,16 +69,16 @@ pub(super) fn HandleDefaultEvent(
     true
 }
 
-struct DefaultActions<'a, 'scope> {
+pub(crate) struct DefaultActions<'a, 'scope> {
     context: &'a InputTypeContext<'scope>,
     node: u64,
     event: DefaultEvent<'a>,
 }
-impl AnchorDefaultActions for DefaultActions<'_, '_> {
-    fn DispatchSimulatedClick(&self, _: &EventRef) {
+impl DefaultActions<'_, '_> {
+    pub(crate) fn DispatchSimulatedClick(&self, _: &EventRef) {
         self.context.host.DispatchSimulatedClick(self.node, self.event.Native());
     }
-    fn BaseDefaultEventHandler(&self, event: &EventRef) {
+    pub(crate) fn BaseDefaultEventHandler(&self, event: &EventRef) {
         // Node::DefaultEventHandler only runs the click default for RawTarget.
         if self.event.IsType("click") && self.event.TargetNodeId() == self.node {
             if node::HandleClickDefaultAction(|| {
@@ -88,7 +88,7 @@ impl AnchorDefaultActions for DefaultActions<'_, '_> {
             }
         }
     }
-    fn ServerMapPoint(&self, event: &EventRef) -> Option<(f32, f32, f32)> {
+    pub(crate) fn ServerMapPoint(&self, event: &EventRef) -> Option<(f32, f32, f32)> {
         let (target, point) = {
             let event = event.borrow();
             let mouse = event.AsMouseEvent()?;
@@ -111,7 +111,7 @@ impl AnchorDefaultActions for DefaultActions<'_, '_> {
     }
 }
 
-struct AnchorEnvironment {
+pub(crate) struct AnchorEnvironment {
     document: super::super::InteractionDocument,
     node: u64,
     targets: Rc<interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets>,
@@ -127,61 +127,61 @@ impl AnchorEnvironment {
         .flatten()
     }
 }
-impl AnchorElementEnvironment for AnchorEnvironment {
-    fn Target(&self) -> EventTargetRef {
+impl AnchorEnvironment {
+    pub(crate) fn Target(&self) -> EventTargetRef {
         self.targets
             .ResolveTarget(self.node)
             .expect("resident anchor target")
     }
-    fn IsLink(&self) -> bool {
+    pub(crate) fn IsLink(&self) -> bool {
         self.Attribute("href").is_some()
     }
-    fn IsFocused(&self) -> bool {
+    pub(crate) fn IsFocused(&self) -> bool {
         self.state
             .borrow()
             .focused_element
             .is_some_and(|focused| focused.Id() == self.node)
     }
-    fn IsEditable(&self) -> bool {
+    pub(crate) fn IsEditable(&self) -> bool {
         ReadNode(&self.document, self.node, |document, _, index| {
             document.IsEditableForEditing(index)
         })
         .unwrap_or(false)
     }
-    fn IsConnected(&self) -> bool {
+    pub(crate) fn IsConnected(&self) -> bool {
         ReadNode(&self.document, self.node, |document, _, index| {
             document.IsConnectedToDocument(index)
         })
         .unwrap_or(false)
     }
-    fn IsAreaElement(&self) -> bool {
+    pub(crate) fn IsAreaElement(&self) -> bool {
         ReadNode(&self.document, self.node, |_, node, _| {
             node.IsHTMLElement("area")
         })
         .unwrap_or(false)
     }
-    fn SetBaseActive(&self, active: bool) {
+    pub(crate) fn SetBaseActive(&self, active: bool) {
         let mut document = self.document.borrow_mut();
         let document = document.GetDocumentMut();
         if let Some(index) = document.FindNodeById(self.node) {
             document.SetElementActive(index, active);
         }
     }
-    fn KeyboardEvent(&self, event: &EventRef) -> Option<Rc<RefCell<KeyboardEvent>>> {
+    pub(crate) fn KeyboardEvent(&self, event: &EventRef) -> Option<Rc<RefCell<KeyboardEvent>>> {
         event.Typed()
     }
-    fn MouseButton(&self, event: &EventRef) -> Option<i16> {
+    pub(crate) fn MouseButton(&self, event: &EventRef) -> Option<i16> {
         event.borrow().AsMouseEvent().map(|mouse| mouse.button())
     }
-    fn HasDOMWindow(&self) -> bool {
+    pub(crate) fn HasDOMWindow(&self) -> bool {
         self.targets.WindowDocument().IsAttached()
     }
-    fn OnClickEvent(&self, _: &EventRef) { /* AnchorElementInteractionTracker metrics only. */
+    pub(crate) fn OnClickEvent(&self, _: &EventRef) { /* AnchorElementInteractionTracker metrics only. */
     }
-    fn HrefAttribute(&self) -> String {
+    pub(crate) fn HrefAttribute(&self) -> String {
         self.Attribute("href").unwrap_or_default()
     }
-    fn CompleteURL(&self, url: &str) -> String {
+    pub(crate) fn CompleteURL(&self, url: &str) -> String {
         self.document
             .borrow()
             .GetDocument()
@@ -190,16 +190,16 @@ impl AnchorElementEnvironment for AnchorEnvironment {
             .map(|url| url.into())
             .unwrap_or_default()
     }
-    fn PingAttribute(&self) -> Option<String> {
+    pub(crate) fn PingAttribute(&self) -> Option<String> {
         self.Attribute("ping")
     }
-    fn SendPings(&self, invocation: Option<&dyn ScriptInvocation>, url: &str, ping: Option<&str>) {
+    pub(crate) fn SendPings(&self, invocation: Option<&dyn ScriptInvocation>, url: &str, ping: Option<&str>) {
         self.host.SendPings(invocation, url, ping);
     }
-    fn CreateResourceRequest(&self, url: &str) -> Rc<dyn AnchorResourceRequest> {
+    pub(crate) fn CreateResourceRequest(&self, url: &str) -> Rc<dyn AnchorResourceRequest> {
         ResourceRequest::new(url)
     }
-    fn HandleReferrerPolicyAttribute(&self, request: &Rc<dyn AnchorResourceRequest>) {
+    pub(crate) fn HandleReferrerPolicyAttribute(&self, request: &Rc<dyn AnchorResourceRequest>) {
         let relations = self.LinkRelations();
         if let Some(policy) = self
             .Attribute("referrerpolicy")
@@ -212,7 +212,7 @@ impl AnchorElementEnvironment for AnchorEnvironment {
                 .Mutate(|request| request.referrer_policy = policy);
         }
     }
-    fn EventNavigationModifiers(&self, event: &EventRef) -> Option<NavigationEventModifiers> {
+    pub(crate) fn EventNavigationModifiers(&self, event: &EventRef) -> Option<NavigationEventModifiers> {
         let event = event.borrow();
         let keys = event.AsUIEventWithKeyState()?;
         let button = event.AsMouseEvent().map_or(0, |mouse| mouse.button());
@@ -224,22 +224,22 @@ impl AnchorElementEnvironment for AnchorEnvironment {
             meta: keys.metaKey(),
         })
     }
-    fn CurrentInputNavigationModifiers(&self) -> Option<NavigationEventModifiers> {
+    pub(crate) fn CurrentInputNavigationModifiers(&self) -> Option<NavigationEventModifiers> {
         self.host.CurrentInputNavigationModifiers()
     }
-    fn IsMac(&self) -> bool {
+    pub(crate) fn IsMac(&self) -> bool {
         cfg!(target_os = "macos")
     }
-    fn NewTabModifierSetFromIsolatedWorld(&self) -> bool {
+    pub(crate) fn NewTabModifierSetFromIsolatedWorld(&self) -> bool {
         self.host.NewTabModifierSetFromIsolatedWorld()
     }
-    fn DownloadAttribute(&self) -> Option<String> {
+    pub(crate) fn DownloadAttribute(&self) -> Option<String> {
         self.Attribute("download")
     }
-    fn CanReadContent(&self, url: &str) -> bool {
+    pub(crate) fn CanReadContent(&self, url: &str) -> bool {
         self.host.CanReadContent(url)
     }
-    fn HandleDownloadAttribute(
+    pub(crate) fn HandleDownloadAttribute(
         &self,
         invocation: Option<&dyn ScriptInvocation>,
         download: &str,
@@ -256,16 +256,16 @@ impl AnchorElementEnvironment for AnchorEnvironment {
             request,
         );
     }
-    fn PostDelayedNavigationTask(
+    pub(crate) fn PostDelayedNavigationTask(
         &self,
         task: Box<dyn FnOnce()>,
     ) -> Rc<dyn AnchorNavigationTaskHandle> {
         self.host.PostDelayedNavigationTask(task)
     }
-    fn SetDelayedNavigationTaskHandle(&self, handle: Rc<dyn AnchorNavigationTaskHandle>) {
+    pub(crate) fn SetDelayedNavigationTaskHandle(&self, handle: Rc<dyn AnchorNavigationTaskHandle>) {
         self.host.SetDelayedNavigationTaskHandle(handle);
     }
-    fn CreateHyperlinkFrameLoadRequest(
+    pub(crate) fn CreateHyperlinkFrameLoadRequest(
         &self,
         invocation: Option<&dyn ScriptInvocation>,
         request: Rc<dyn AnchorResourceRequest>,
@@ -273,7 +273,7 @@ impl AnchorElementEnvironment for AnchorEnvironment {
         self.host
             .CreateHyperlinkFrameLoadRequest(invocation, request)
     }
-    fn EffectiveTarget(&self) -> String {
+    pub(crate) fn EffectiveTarget(&self) -> String {
         self.Attribute("target").unwrap_or_else(|| {
             self.document
                 .borrow()
@@ -281,20 +281,20 @@ impl AnchorElementEnvironment for AnchorEnvironment {
                 .HTMLDocumentBaseTarget()
         })
     }
-    fn LinkRelations(&self) -> u32 {
+    pub(crate) fn LinkRelations(&self) -> u32 {
         ParseRelAttribute(&self.Attribute("rel").unwrap_or_default())
     }
-    fn FindOrCreateFrameForNavigation(
+    pub(crate) fn FindOrCreateFrameForNavigation(
         &self,
         request: &Rc<dyn AnchorFrameLoadRequest>,
         target: &str,
     ) -> AnchorNavigationLookup {
         self.host.FindOrCreateFrameForNavigation(request, target)
     }
-    fn HrefTranslateEnabled(&self) -> bool {
+    pub(crate) fn HrefTranslateEnabled(&self) -> bool {
         self.host.HrefTranslateEnabled()
     }
-    fn HrefTranslateAttribute(&self) -> Option<String> {
+    pub(crate) fn HrefTranslateAttribute(&self) -> Option<String> {
         self.Attribute("hreftranslate")
     }
 }

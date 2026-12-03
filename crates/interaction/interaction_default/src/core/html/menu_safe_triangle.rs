@@ -16,6 +16,8 @@ pub struct TriangleFacts {
     pub submenu_quad: QuadF,
 }
 
+// TODO(I2): one impl (PopupLifecycle); collapse the seven popup environments into inherent
+// methods once their overlapping method names are reconciled under a compile.
 pub trait MenuSafeTriangleEnvironment {
     type Error;
     fn OwningMenuIsList(&self, invoker: u64) -> bool;

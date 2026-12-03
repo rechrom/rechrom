@@ -34,7 +34,7 @@
 
 use super::base_checkable_input_type::BaseCheckableInputType;
 use super::html_input_element::HTMLInputElement;
-use super::input_type::{BaseAppearanceValue, CheckableLocale, TextFieldEventBehavior, Type};
+use super::input_type::{BaseAppearanceValue, TextFieldEventBehavior, Type};
 use super::input_type_view::{ClickHandlingState, InputTypeView};
 use crate::default_actions_unit::DefaultEvent;
 use std::ops::Deref;
@@ -60,10 +60,6 @@ impl<'a> CheckboxInputType<'a> {
     // Source: checkbox_input_type.cc:55-57.
     pub fn ValueMissingWithState(required: bool, checked: bool) -> bool {
         required && !checked
-    }
-    // Source: checkbox_input_type.cc:59-61; input_type.cc:745-747.
-    pub fn ValueMissingText(&self, locale: &dyn CheckableLocale) -> String {
-        locale.ValueMissingCheckbox()
     }
     // Source: checkbox_input_type.cc:127-129.
     pub fn ShouldAppearIndeterminate(&self) -> bool {
