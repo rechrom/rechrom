@@ -66,24 +66,12 @@ pub struct WheelEventWindow {
     pub view: AbstractViewRef,
     pub device_pixel_ratio: f64,
     pub coordinates: MouseCoordinateContext,
-    pub intervention: Option<Rc<dyn WheelInterventionReport>>,
+    /// The Window's frame owners Intervention::GenerateReport reports through
+    /// (wheel_event.cc:153-164); None when the event has no LocalDOMWindow.
+    pub intervention: Option<Rc<DomEventTargets>>,
 }
 
-// Source: wheel_event.cc:153-164
-// The embedding supplies the frame-owned report sink. Dispatch does not gain
-// access to the frame or its lifecycle through this effect interface.
-// TODO(I2): zero impls; the frame ReportingContext should report the intervention,
-// or WheelEventWindow.intervention goes with its facade/WebAPI initializers.
-pub trait WheelInterventionReport {
-    fn HasLocalFrame(&self, view: &AbstractViewRef) -> bool;
-    fn GenerateReport(
-        &self,
-        view: &AbstractViewRef,
-        id: &str,
-        message: &str,
-        location: crate::core::frame::reporting_context::ReportLocation,
-    );
-}
+use crate::core::dom::events::node_event_targets::DomEventTargets;
 
 // Source: wheel_event.h:39-40,93-100
 pub struct WheelEvent {
@@ -96,7 +84,7 @@ pub struct WheelEvent {
     delta_mode_: u32,
     native_event_: WebMouseWheelEvent,
     is_momentum_: bool,
-    intervention_: Option<Rc<dyn WheelInterventionReport>>,
+    intervention_: Option<Rc<DomEventTargets>>,
 }
 
 // Source: wheel_event.cc:41-49
@@ -193,7 +181,7 @@ impl WheelEvent {
         initializer: &WheelEventInit,
         clock: &dyn EventClock,
         coordinates: MouseCoordinateContext,
-        intervention: Option<Rc<dyn WheelInterventionReport>>,
+        intervention: Option<Rc<DomEventTargets>>,
     ) -> Self {
         Self::new(
             event_type,
@@ -210,7 +198,7 @@ impl WheelEvent {
         initializer: &WheelEventInit,
         platform_time_stamp: TimeTicks,
         coordinates: MouseCoordinateContext,
-        intervention: Option<Rc<dyn WheelInterventionReport>>,
+        intervention: Option<Rc<DomEventTargets>>,
     ) -> Self {
         Self {
             mouse_event: MouseEvent::new(
@@ -375,10 +363,11 @@ impl WheelEvent {
         if passive_mode == PassiveMode::kPassiveForcedDocumentLevel {
             let id = "PreventDefaultPassive";
             let message = "Unable to preventDefault inside passive event listener due to target being treated as passive. See https://www.chromestatus.com/feature/6662647093133312";
-            if let (Some(view), Some(report)) = (self.view(), &self.intervention_) {
-                if report.HasLocalFrame(&view) {
-                    report.GenerateReport(&view, id, message, location);
-                }
+            // Intervention::GenerateReport checks the LocalDOMWindow's frame.
+            if let (Some(view), Some(targets)) = (self.view(), &self.intervention_) {
+                crate::core::frame::intervention::Intervention::GenerateReport(
+                    targets, &view, id, message, location,
+                );
             }
         }
         // TODO: wheel_event.cc:166-176 document-level passive-wheel UseCounter.

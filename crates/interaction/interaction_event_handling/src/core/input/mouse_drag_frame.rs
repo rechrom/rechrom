@@ -15,10 +15,7 @@ use std::rc::Rc;
 use super::event_handler::{EventHandlerTurn, HitTestResult, LocalFrameEventDispatch};
 use super::event_handler_drag::EventHandlerDragState;
 use super::mouse_drag_layout;
-use super::mouse_event_manager::{
-    MouseDragEvent, MouseDragFramePort, MouseDragNodePort, MouseDragPort, MouseDragSelectionPort,
-    MouseDragTransactionPorts, MouseEventDispatchPort, MouseEventManager, MouseEventManagerState,
-};
+use super::mouse_event_manager::{MouseDragTransactionPorts, MouseEventManager, MouseEventManagerState};
 use crate::core::frame::local_frame_view::LocalFramePage;
 use foundation::gfx;
 use interaction_default::core::page::drag_controller::{
@@ -56,8 +53,8 @@ use interaction_scrolling::core::input::scroll_manager::ScrollManager;
 pub struct DragHit<'a> {
     pub event: &'a WebMouseEvent,
 }
-impl MouseDragEvent for DragHit<'_> {
-    fn DragEvent(&self) -> &WebMouseEvent {
+impl DragHit<'_> {
+    pub fn DragEvent(&self) -> &WebMouseEvent {
         self.event
     }
 }
@@ -88,14 +85,10 @@ impl<'d, 'scope> FrameMouseDrag<'d, 'scope> {
             selection,
         }
     }
-    pub fn Ports(&self) -> MouseDragTransactionPorts<'_, Self> {
+    pub fn Ports(&self) -> MouseDragTransactionPorts<'_, 'd, 'scope> {
         MouseDragTransactionPorts {
-            nodes: self,
-            dispatch: self,
-            view: self,
-            selection: self,
-            frame_selection: self.dispatcher.Selection(),
             drag: self,
+            frame_selection: self.dispatcher.Selection(),
             suppress_pointer_stream_after_drag:
                 foundation::RuntimeEnabledFeatures::SuppressPointerStreamAfterDragEnabled(),
         }
@@ -143,61 +136,56 @@ impl<'d, 'scope> FrameMouseDrag<'d, 'scope> {
         let view = self.dispatcher.View()?;
         mouse_drag_layout::WithFrameLayout(&*view, read).flatten()
     }
-    fn HasView(&self) -> bool {
+    pub fn HasView(&self) -> bool {
         self.dispatcher.View().is_some()
     }
 }
-impl MouseDragNodePort for FrameMouseDrag<'_, '_> {
-    fn SameDocument(&self, a: &EventTargetRef, b: &EventTargetRef) -> bool {
+// MouseEventManager's drag transaction leaves (mouse_event_manager.cc:
+// 90-111,936-1198): the frame's nodes, view, selection and event dispatch,
+// and the Page DragController's DragState and DataTransfer.
+impl FrameMouseDrag<'_, '_> {
+    pub fn SameDocument(&self, a: &EventTargetRef, b: &EventTargetRef) -> bool {
         let document = self.Document();
         document.DocumentArenaId(a) == document.DocumentArenaId(b)
     }
-}
-impl MouseDragFramePort for FrameMouseDrag<'_, '_> {
-    fn HasView(&self) -> bool {
-        FrameMouseDrag::HasView(self)
-    }
-    fn HasPage(&self) -> bool {
+    pub fn HasPage(&self) -> bool {
         self.dispatcher.HasFrame()
     }
-    fn ConvertIntPointFromRootFrame(&self, p: PointF) -> PointF {
+    // gfx::Point overload: preserve the view's integer conversion/rounding.
+    pub fn ConvertIntPointFromRootFrame(&self, p: PointF) -> PointF {
         self.dispatcher
             .View()
             .and_then(|view| view.ConvertFromRootFrame(p))
             .map(|p| PointF::new(p.x().round(), p.y().round()))
             .unwrap_or_default()
     }
-}
-impl MouseDragSelectionPort for FrameMouseDrag<'_, '_> {
     // frame_->GetEventHandler().GetSelectionController()
     // .MouseDownMayStartSelect().
-    fn MouseDownMayStartSelect(&self) -> bool {
+    pub fn MouseDownMayStartSelect(&self) -> bool {
         self.selection.MouseDownMayStartSelect()
     }
-}
-impl MouseEventDispatchPort for FrameMouseDrag<'_, '_> {
     // node->GetDocument().domWindow(): a node of the frame's Document while
     // the frame has a view.
-    fn DocumentWindow(&self, n: &EventTargetRef) -> Option<AbstractViewRef> {
+    pub fn DocumentWindow(&self, n: &EventTargetRef) -> Option<AbstractViewRef> {
         let document = self.Document();
         document.ReadNode(n, |_, _| ())?;
         self.HasView().then(|| document.WindowView())
     }
-    fn FrameDocumentWindow(&self) -> Option<AbstractViewRef> {
+    pub fn FrameDocumentWindow(&self) -> Option<AbstractViewRef> {
         self.HasView().then(|| self.Document().WindowView())
     }
-    fn CoordinateContext(&self) -> MouseCoordinateContext {
+    pub fn CoordinateContext(&self) -> MouseCoordinateContext {
         self.dispatcher.MouseCoordinateContext()
     }
-    fn SourceCapabilities(&self, _: &AbstractViewRef, touch: bool) -> InputDeviceCapabilitiesRef {
+    pub fn SourceCapabilities(&self, _: &AbstractViewRef, touch: bool) -> InputDeviceCapabilitiesRef {
         self.Document().InputDeviceCapabilities(touch)
     }
     // EventTarget::DispatchEvent of a trusted DragEvent.
-    fn DispatchEvent(&self, target: &EventTargetRef, event: &EventRef) -> DispatchEventResult {
+    pub fn DispatchEvent(&self, target: &EventTargetRef, event: &EventRef) -> DispatchEventResult {
         event.borrow_mut().BaseEventMut().SetTrusted(true);
         self.dispatcher.DispatchEvent(target, event.clone())
     }
-    fn CreateDragEvent(
+    pub fn CreateDragEvent(
         &self,
         kind: &str,
         init: &MouseEventInit,
@@ -214,30 +202,28 @@ impl MouseEventDispatchPort for FrameMouseDrag<'_, '_> {
             self.CoordinateContext(),
         ))
     }
-}
-impl MouseDragPort for FrameMouseDrag<'_, '_> {
-    fn DragSource(&self) -> Option<EventTargetRef> {
+    pub fn DragSource(&self) -> Option<EventTargetRef> {
         self.Drag().GetDragState().drag_src.borrow().clone()
     }
-    fn SetDragSource(&self, source: Option<&EventTargetRef>) {
+    pub fn SetDragSource(&self, source: Option<&EventTargetRef>) {
         if source.is_some() {
             self.ObserveFrameDocument();
         }
         self.Drag().GetDragState().drag_src.replace(source.cloned());
     }
-    fn DragSourceHasFrame(&self, source: &EventTargetRef) -> bool {
+    pub fn DragSourceHasFrame(&self, source: &EventTargetRef) -> bool {
         interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(source).is_some() && self.dispatcher.HasFrame()
     }
-    fn DragSourceFrameIsDescendantOfFrame(&self, source: &EventTargetRef) -> bool {
+    pub fn DragSourceFrameIsDescendantOfFrame(&self, source: &EventTargetRef) -> bool {
         interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(source).is_some()
     }
     // mouse_event_manager.cc:1033-1040: the read-only hit test at the mouse
     // down position.
-    fn HitTestMouseDownReadOnly(&self, p: PointF) -> Option<EventTargetRef> {
+    pub fn HitTestMouseDownReadOnly(&self, p: PointF) -> Option<EventTargetRef> {
         let hit = self.Hit(p);
         self.dispatcher.EventTargetForNode(hit.InnerNode()?)
     }
-    fn DraggableNode(
+    pub fn DraggableNode(
         &self,
         node: &EventTargetRef,
         p: PointF,
@@ -245,29 +231,29 @@ impl MouseDragPort for FrameMouseDrag<'_, '_> {
     ) -> Option<EventTargetRef> {
         self.Drag().DraggableNode(self, node, p, delayed)
     }
-    fn DataTransfer(&self) -> Option<Rc<DataTransfer>> {
+    pub fn DataTransfer(&self) -> Option<Rc<DataTransfer>> {
         self.Drag().GetDragState().drag_data_transfer.borrow().clone()
     }
-    fn SetDataTransfer(&self, t: &Rc<DataTransfer>) {
+    pub fn SetDataTransfer(&self, t: &Rc<DataTransfer>) {
         self.ObserveFrameDocument();
         self.Drag()
             .GetDragState()
             .drag_data_transfer
             .replace(Some(t.clone()));
     }
-    fn CreateWritableDragAndDropDataTransfer(&self) -> Rc<DataTransfer> {
+    pub fn CreateWritableDragAndDropDataTransfer(&self) -> Rc<DataTransfer> {
         DataTransfer::CreateWritableDragAndDrop()
     }
-    fn PopulateDragDataTransfer(&self, origin: PointF, current: PointF) -> bool {
+    pub fn PopulateDragDataTransfer(&self, origin: PointF, current: PointF) -> bool {
         self.Drag().PopulateDragDataTransfer(self, origin, current)
     }
-    fn DragTypeIsSelection(&self) -> bool {
+    pub fn DragTypeIsSelection(&self) -> bool {
         self.Drag().GetDragState().drag_type.get() == DragSourceAction::Selection
     }
-    fn StartDrag(&self, event: &WebMouseEvent, p: PointF) -> bool {
+    pub fn StartDrag(&self, event: &WebMouseEvent, p: PointF) -> bool {
         self.Drag().StartDrag(self, event, p)
     }
-    fn SetDestinationOperation(&self, op: DragOperation) {
+    pub fn SetDestinationOperation(&self, op: DragOperation) {
         if let Some(transfer) = self.DataTransfer() {
             transfer.SetDestinationOperation(op);
         }
@@ -275,7 +261,7 @@ impl MouseDragPort for FrameMouseDrag<'_, '_> {
     // frame_->GetEventHandler().HandlePointerEvent's pointer interruption
     // (mouse_event_manager.cc TryStartDrag:
     // WebPointerEvent::CreatePointerCausesUaActionEvent).
-    fn HandlePointerCausesUaAction(&self, ty: PointerType, stamp: TimeTicks) {
+    pub fn HandlePointerCausesUaAction(&self, ty: PointerType, stamp: TimeTicks) {
         let event = WebPointerEvent::CreatePointerCausesUaActionEvent(ty, stamp);
         self.turn
             .Frame(self.frame)
@@ -331,7 +317,7 @@ impl DragSourceContext for FrameMouseDrag<'_, '_> {
         self.dispatcher.View()?.ConvertToRootFrame(rect)
     }
     fn ConvertFromRootFrame(&self, p: PointF) -> PointF {
-        MouseDragFramePort::ConvertIntPointFromRootFrame(self, p)
+        FrameMouseDrag::ConvertIntPointFromRootFrame(self, p)
     }
     fn FrameToViewport(&self, p: gfx::Point) -> gfx::Point {
         self.dispatcher

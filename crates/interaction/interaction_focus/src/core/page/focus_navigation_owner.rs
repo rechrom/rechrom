@@ -35,7 +35,7 @@ use layout_style::style::computed_style_constants::PseudoId;
 
 use super::{
     focus_controller::{
-        FocusController, FocusDispatchScope, FocusDocumentRef, FocusEffectEmitter,
+        FocusController, FocusDispatchScope, FocusDocumentRef, FocusEffectEmitter, FocusEventDispatch,
         FocusFrame, FocusFrameRef, FocusPageRef,
     },
     focus_navigation::{FocusNavigationFacts, FocusNavigationNode as Node, FocusgroupSegment},
@@ -94,8 +94,10 @@ pub enum FocusNavigationFrameEffect {
 
 /// Native FrameTree relations and the Page-owned focus controller. Only retained
 /// Interaction identities cross this port; DOM nodes remain in their Document.
-// Kept: upward facet (FocusController -> Page FrameTree); implemented by the
-// browser Page. TODO(I2): merge with LocalFrameFocusHost into one Page facet.
+// Kept: upward facet (FocusController -> the Page's FrameTree), the one facet
+// of its implementing type (the browser's NativeFocusFrameTree);
+// LocalFrameFocusHost is the separate facet of the frame's Document services
+// (LocalFrameFocusServices).
 pub trait FocusNavigationFrameTree {
     fn PageIdentity(&self) -> Rc<()>;
     fn Frame(&self) -> Option<FocusFrameRef>;
@@ -107,18 +109,6 @@ pub trait FocusNavigationFrameTree {
     fn Controller(&self) -> Option<Rc<FocusController>>;
 }
 
-/// The keyboard event's LocalFrame leaves FocusgroupController reads
-/// (focusgroup_controller.cc HandleArrowKeyboardEvent): caret browsing, the
-/// active EditContext, and the keyboard focus transaction of the turn's
-/// dispatcher. Implemented by the facade's event dispatcher for one turn.
-// Kept: upward facet (FocusgroupController -> the turn's event dispatcher in
-// the facade). TODO(I2): merge with FocusEventDispatch and DocumentFocusClient
-// into one facet toward the units above.
-pub trait FocusgroupKeyboardTurn {
-    fn CaretBrowsingEnabled(&self) -> bool;
-    fn HasActiveEditContext(&self) -> bool;
-    fn FocusKeyboardTarget(&self, target: &EventTargetRef, params: &FocusParams);
-}
 
 /// Synchronous source focus actions of retained navigation: the frame and
 /// Document transaction leaves. Scope carries the current listener binding,
@@ -450,7 +440,7 @@ impl PageFocusNavigation {
     /// event (keyboard_event_manager.cc DefaultKeyboardEventHandler).
     pub fn HandleFocusgroupKeyboardEvent(
         &self,
-        turn: &dyn FocusgroupKeyboardTurn,
+        turn: &dyn FocusEventDispatch,
         event: &KeyboardEventRef,
     ) -> bool {
         focusgroup::HandleKeyboardEvent(self, turn, event)

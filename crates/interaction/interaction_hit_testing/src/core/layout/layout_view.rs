@@ -8,9 +8,9 @@
 use super::{
     hit_test_cache::HitTestCache,
     hit_test_location::HitTestLocation,
-    hit_test_result::{HitTestResult, HitTestNode, ScrollbarRef},
+    hit_test_result::HitTestResult,
 };
-use foundation::{gfx, PhysicalOffset, PhysicalRect, PhysicalSize};
+use foundation::{PhysicalRect, PhysicalSize};
 use layout_geometry::geometry::physical_rect::PhysicalRectExt;
 use std::cell::{Cell, RefCell};
 
@@ -49,37 +49,21 @@ impl LayoutViewHitTestState {
     }
 }
 
-/// Only the values read by LayoutView::HitTestNoLifecycleUpdate. The resident
-/// adapter borrows the original frame/view/layer owners and performs no update.
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
-pub trait LayoutViewHitTestSource<'r> {
-    type Error;
-    fn State(&self) -> &LayoutViewHitTestState;
-    fn DomTreeVersion(&self) -> u64;
-    fn FrameSize(&self) -> Option<gfx::Size>;
-    fn DocumentRect(&self) -> PhysicalRect;
-    fn DocumentToFrameOffset(&self) -> PhysicalOffset;
-    fn HasActiveUnboundedElements(&self) -> bool;
-    fn LayerHitTest(
-        &self,
-        location: &HitTestLocation,
-        result: &mut HitTestResult<'r, ()>,
-        area: &PhysicalRect,
-    ) -> Result<bool, Self::Error>;
-    /// Scrollbar::GetLayoutBox()->GetNode(), replacing a Document node by its
-    /// actual documentElement. None is a real ownerless scrollbar, not an error.
-    fn ScrollbarNode(&self, scrollbar: &ScrollbarRef) -> Result<Option<HitTestNode>, Self::Error>;
-}
+// The prepared resident LayoutView supplies only the values
+// LayoutView::HitTestNoLifecycleUpdate reads; it borrows the original
+// frame/view/layer owners and performs no update. Its ScrollbarNode is
+// Scrollbar::GetLayoutBox()->GetNode(), replacing a Document node by its
+// actual documentElement (None is a real ownerless scrollbar, not an error).
+use crate::core::layout::native_hit_test::NativeHitTestRequiredPort;
+use crate::resident::layout_view_query::PreparedResidentLayoutView;
 
 // Source: layout_view.cc:160-231. Rect/list semantics are retained by the
 // unchanged request and HitTestCache; only successful point hits enter cache.
-pub fn HitTestNoLifecycleUpdate<'r, S: LayoutViewHitTestSource<'r>>(
-    source: &S,
+pub fn HitTestNoLifecycleUpdate<'r>(
+    source: &PreparedResidentLayoutView<'_>,
     location: &HitTestLocation,
     result: &mut HitTestResult<'r, ()>,
-) -> Result<bool, S::Error> {
+) -> Result<bool, NativeHitTestRequiredPort> {
     let state = source.State();
     state
         .hit_test_count

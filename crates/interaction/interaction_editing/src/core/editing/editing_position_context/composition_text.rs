@@ -234,7 +234,7 @@ impl crate::core::editing::visible_units_commands::CommandPositionContext
     for EditingPositionContext<'_>
 {
     type CaretQuad = (foundation::gfx::QuadF, bool);
-    fn AbsoluteCaretBounds(&self, position: &PositionWithAffinity<u64>) -> foundation::gfx::Rect {
+    fn AbsoluteCaretBoundsOf(&self, position: &PositionWithAffinity<u64>) -> foundation::gfx::Rect {
         let Some(native) = NativePosition(&position.position, position.affinity) else {
             return Default::default();
         };

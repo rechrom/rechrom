@@ -35,6 +35,8 @@ impl<T: LocalChildFrameHitTest + ?Sized> LocalChildFrameHitTest for &T {
 
 /// Lookup through the embedding's existing same-local-root Frame owner. This
 /// port borrows prepared leases; it does not retain an alternate frame index.
+// Kept: embedder service; the Page (browser) prepares child frames (plus the
+// Unavailable impl for frames without children).
 pub trait PreparedLocalChildFrameQueries {
     fn ForFrame(
         &self,

@@ -285,7 +285,7 @@ mod tests {
             event::{EventTarget, EventTargetKind},
             event_dispatch_result::DispatchEventResult,
             event_dispatcher::{
-                EventDispatcher, SimulatedEventFactory, SimulatedNodeDefaultActions,
+                EventDispatcher, SimulatedClickHost,
             },
         },
         events::{
@@ -303,7 +303,7 @@ mod tests {
     struct Ports {
         active: Cell<bool>,
     }
-    impl SimulatedNodeDefaultActions for Ports {
+    impl SimulatedClickHost for Ports {
         fn IsDisabledFormControl(&self, _: &EventTargetRef) -> bool {
             false
         }
@@ -313,17 +313,6 @@ mod tests {
         fn SetActive(&self, _: &EventTargetRef, active: bool) {
             self.active.set(active);
         }
-    }
-    fn environment() -> SimulatedEventEnvironment {
-        SimulatedEventEnvironment {
-            view: None,
-            non_touch_capabilities: None,
-            coordinates: Default::default(),
-            now: None,
-            accessibility_coordinates: None,
-        }
-    }
-    impl SimulatedEventFactory for Ports {
         fn CreateEvent(
             &self,
             kind: &'static str,
@@ -332,6 +321,15 @@ mod tests {
             scope: SimulatedClickCreationScope,
         ) -> Result<EventRef, RequiredSimulatedEventInput> {
             SimulatedEventUtil::CreateEvent(kind, node, underlying, scope, &environment())
+        }
+    }
+    fn environment() -> SimulatedEventEnvironment {
+        SimulatedEventEnvironment {
+            view: None,
+            non_touch_capabilities: None,
+            coordinates: Default::default(),
+            now: None,
+            accessibility_coordinates: None,
         }
     }
     #[test]
@@ -414,7 +412,6 @@ mod tests {
             Some(&key),
             SimulatedClickCreationScope::kFromUserAgent,
             &ports,
-            &ports,
             &mut |event| {
                 calls.set(calls.get() + 1);
                 assert!(!ports.active.get());
@@ -444,7 +441,6 @@ mod tests {
                     node.clone(),
                     Some(&key),
                     SimulatedClickCreationScope::kFromUserAgent,
-                    &ports,
                     &ports,
                     &mut |_| {
                         calls.set(calls.get() + 1);

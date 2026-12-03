@@ -6,7 +6,7 @@
 //! `webapi_events`.
 
 use super::*;
-use interaction::events::{AbortAlgorithmHandle, EventListenerRef, EventRef, EventTarget};
+use interaction::events::{EventListenerRef, EventRef, EventTarget};
 use javascript::javascript_runtime::{JavaScriptException, JavaScriptRuntime};
 use webapi_events::realm_events::{RealmEventHost, RealmEvents, SyntheticEventHandler};
 pub(super) use webapi_events::event_listeners::{
@@ -29,7 +29,7 @@ impl ListenerBindingGraph for DOMHostGraph {
     fn RegisterListenerAbortAlgorithm(
         &self,
         listener: &EventListenerRef,
-        handle: Rc<dyn AbortAlgorithmHandle>,
+        handle: Rc<dyn std::any::Any>,
     ) {
         self.window_store
             .get()

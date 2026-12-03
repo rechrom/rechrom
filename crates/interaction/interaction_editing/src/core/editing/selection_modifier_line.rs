@@ -100,7 +100,7 @@ fn NodeInSameLine<C: LineMovementContext>(
     node: &C::Node,
     position: &PositionWithAffinity<C::Node>,
 ) -> bool {
-    if !DownstreamVisiblePositionContext::HasLayoutObject(ctx, node) {
+    if !crate::core::editing::position_iterator::PositionIteratorContext::HasLayoutObject(ctx, node) {
         return true;
     }
     let first = VisiblePosition::Create(ctx, pwa(Position::FirstPositionInOrBeforeNode(ctx, node)));
@@ -184,7 +184,7 @@ fn LinePosition<C: LineMovementContext>(
     let Some(node) = position.position.AnchorNode() else {
         return Default::default();
     };
-    if !DownstreamVisiblePositionContext::HasLayoutObject(ctx, node) {
+    if !crate::core::editing::position_iterator::PositionIteratorContext::HasLayoutObject(ctx, node) {
         return Default::default();
     }
     let editable = ctx.IsEditablePosition(&position.position);

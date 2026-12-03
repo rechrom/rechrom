@@ -169,7 +169,7 @@ fn MapKeyCodeForScroll(
 /// synchronous dispatcher and default handlers; focus and access-key actions
 /// finish before returning. Implementations must not retain borrowed Layout
 /// geometry or defer these operations beyond listener reentry.
-// Kept: upward facet (KeyboardEventManager -> the facade's Document services). TODO(I2): merge the keyboard facets into one per direction.
+// Kept: upward facet (KeyboardEventManager -> the facade's Document services). The one facet of its implementing type; the keyboard facets are the Blink objects LocalFrame, Page, Editor and Document KeyboardEventManager reaches.
 pub trait KeyboardDocumentServices {
     fn DispatchEvent(&self, target: &EventTargetRef, event: EventRef) -> DispatchEventResult;
     fn Focus(&self, element: &EventTargetRef, params: &FocusParams);
@@ -186,7 +186,7 @@ pub trait KeyboardDocumentServices {
 /// same resident ScrollManager owner wheel and logical scroll use. A
 /// target without a LayoutObject yields a node whose `has_layout_object` is
 /// false, so ScrollManager keeps its focused/mouse/default ordering.
-// Kept: upward facet (KeyboardEventManager -> the facade's scroll node owners). TODO(I2): merge the keyboard facets into one per direction.
+// Kept: upward facet (KeyboardEventManager -> the facade's scroll node owners). The one facet of its implementing type; the keyboard facets are the Blink objects LocalFrame, Page, Editor and Document KeyboardEventManager reaches.
 pub trait KeyboardScrollNodes {
     fn ScrollNode(&self, target: &EventTargetRef) -> ScrollNodeRef;
 }
@@ -416,7 +416,7 @@ pub enum KeyboardDisplayMode {
 // Source: keyboard_event_manager.cc:437,443,467,535,544,607,625,630,640,651
 // These ports call the real command/controller owners. No editor command is
 // projected into a string or interpreted by the keyboard manager.
-// Kept: upward facet (KeyboardEventManager -> Editor in the facade's editing unit). TODO(I2): merge the keyboard facets into one per direction.
+// Kept: upward facet (KeyboardEventManager -> Editor in the facade's editing unit). The one facet of its implementing type; the keyboard facets are the Blink objects LocalFrame, Page, Editor and Document KeyboardEventManager reaches.
 pub trait KeyboardEditor {
     fn HandleKeyboardEvent(&self, event: &KeyboardEventRef);
 }
@@ -426,7 +426,7 @@ pub trait KeyboardEditor {
 fn SpatialNavigationControllerUnavailable() -> ! {
     panic!("spatial navigation requires its source controller")
 }
-// Kept: upward facet (KeyboardEventManager -> Page). TODO(I2): merge the keyboard facets into one per direction.
+// Kept: upward facet (KeyboardEventManager -> Page). The one facet of its implementing type; the keyboard facets are the Blink objects LocalFrame, Page, Editor and Document KeyboardEventManager reaches.
 pub trait KeyboardPage<'scope> {
     fn IsFocusedOrMainFrame(&self, frame: &dyn KeyboardFrame<'scope>) -> bool;
     fn TabKeyCyclesThroughElements(&self) -> bool;
@@ -446,7 +446,7 @@ pub trait KeyboardPage<'scope> {
 // Frame has no rendering access here. Its getters return only the original
 // owners used by this source file, so fresh GetDocument/GetPage calls after
 // script observe navigation/detachment rather than a pre-dispatch snapshot.
-// Kept: upward facet (KeyboardEventManager -> LocalFrame). TODO(I2): merge the keyboard facets into one per direction.
+// Kept: upward facet (KeyboardEventManager -> LocalFrame). The one facet of its implementing type; the keyboard facets are the Blink objects LocalFrame, Page, Editor and Document KeyboardEventManager reaches.
 pub trait KeyboardFrame<'scope> {
     fn GetDocument(&self) -> Rc<KeyboardDocument<'scope>>;
     fn GetPage(&self) -> Option<Rc<dyn KeyboardPage<'scope> + 'scope>>;

@@ -2,7 +2,7 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: core/events/command_event.cc:17-61; command_event.h:22-61.
 use crate::core::dom::events::{
-    event::{Event, EventClock, EventInterface, EventRetargeting, EventTargetRef},
+    event::{Event, EventClock, EventInterface, EventTargetRef},
     event_dispatch_result::DispatchEventResult,
     event_dispatcher::{EventDispatchHook, EventDispatcher},
     event_init::EventInit,
@@ -55,7 +55,7 @@ impl CommandEvent {
     pub fn command(&self) -> &str {
         &self.command_
     }
-    pub fn source(&self, retargeting: &dyn EventRetargeting) -> Option<EventTargetRef> {
+    pub fn source(&self, targets: &crate::core::dom::events::node_event_targets::DomEventTargets) -> Option<EventTargetRef> {
         if self.source_.is_none() {
             debug_assert!(self.related_target_.is_none());
             return None;
@@ -63,7 +63,7 @@ impl CommandEvent {
         if self.reference_target_enabled {
             self.related_target_.clone()
         } else {
-            self.event.Retarget(self.source_.clone(), retargeting)
+            self.event.Retarget(self.source_.clone(), targets)
         }
     }
     pub fn OriginalSource(&self) -> Option<EventTargetRef> {

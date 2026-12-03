@@ -10,8 +10,7 @@ use std::rc::{Rc, Weak};
 
 use super::event::EventTargetRef;
 use super::event_path::{
-    DOMEventPathSnapshotRef, EventPath, EventPathScope, TouchEventContextFactory,
-    TouchEventContextRef, TreeScopeRef,
+    DOMEventPathSnapshotRef, EventPath, EventPathScope, TouchEventContextRef, TreeScopeRef,
 };
 use super::node_event_context::TreeScopeEventContextRef;
 
@@ -82,12 +81,9 @@ impl TreeScopeEventContext {
     pub fn GetTouchEventContext(&self) -> Option<TouchEventContextRef> {
         self.touch_event_context_.clone()
     }
-    pub fn EnsureTouchEventContext(
-        &mut self,
-        factory: &dyn TouchEventContextFactory,
-    ) -> TouchEventContextRef {
+    pub fn EnsureTouchEventContext(&mut self) -> TouchEventContextRef {
         self.touch_event_context_
-            .get_or_insert_with(|| factory.Create())
+            .get_or_insert_with(crate::core::events::touch_event::TouchEventContext::Create)
             .clone()
     }
 

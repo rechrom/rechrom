@@ -27,10 +27,8 @@ use interaction_event_dispatch::core::{
             event::{EventRef, EventTargetKind, EventTargetRef},
             event_dispatch_result::DispatchEventResult as NativeResult,
             event_dispatcher::{
-                DispatchDocument,
-                EventDispatchObserver, EventDispatcher, EventDispatcherContext,
-                ScopedEventQueue, SimulatedEventFactory,
-                SimulatedNodeDefaultActions,
+                EventDispatchHandlingStateRef, EventDispatcher, EventDispatcherContext,
+                ScopedEventQueue, SimulatedClickHost,
             },
             event_path::LocalEventDispatch,
             event_target::{EventTarget, ExternalEventListenerInvoker},
@@ -146,19 +144,16 @@ fn DispatchNative<'listener, 'frame>(
         |projection, node| {
             // The DefaultActionsUnit's Node default actions for this
             // dispatch, on its stack as Blink keeps them.
-            let defaults = DefaultActions::new(dispatcher.Context());
+            let frame = FrameDispatch {
+                frame: dispatcher,
+                defaults: DefaultActions::new(dispatcher.Context()),
+            };
             let in_flight = InFlightScope::Enter(&dispatcher.turn);
             let hook = projection.DispatchHook(dispatcher);
             let context = EventDispatcherContext {
                 paths: &dispatcher.paths,
-                defaults: &defaults,
-                document: dispatcher,
-                local_events: dispatcher,
-                scoped_queue: Some(dispatcher),
-                simulated_events: Some(dispatcher),
-                simulated_defaults: Some(dispatcher),
+                local_events: &frame,
                 event_dispatch: hook.as_ref(),
-                observer: Some(dispatcher),
             };
             let native = projection.EventRef();
             if node.Kind() == EventTargetKind::Window {
@@ -330,7 +325,6 @@ pub(crate) fn DispatchSimulated(
         Some(underlying),
         SimulatedClickCreationScope::kFromUserAgent,
         dispatcher,
-        dispatcher,
         &mut |event| DispatchCanonical(dispatcher, event, &target_node),
     )
 }
@@ -353,7 +347,6 @@ pub(crate) fn DispatchSimulatedWithoutUnderlying(
         node,
         None,
         creation_scope,
-        dispatcher,
         dispatcher,
         &mut |event| DispatchCanonical(dispatcher, event, &target_node),
     )
@@ -406,7 +399,9 @@ fn ListenerStep(
     (id(base.target()), id(base.currentTarget()), phase, capture)
 }
 
-impl LocalEventDispatch for PageEventDispatcher<'_, '_> {
+// The frame-side methods of EventDispatcher's LocalEventDispatch facet; the
+// per-dispatch FrameDispatch below adds the Node default actions.
+impl<'listener, 'frame> PageEventDispatcher<'listener, 'frame> {
     fn DispatchWindowEvent(&self, window: &EventTargetRef, event: &EventRef) -> NativeResult {
         EventTarget::DispatchEventAtTarget(event, window.clone(), window.clone(), true, self)
     }
@@ -427,6 +422,124 @@ impl LocalEventDispatch for PageEventDispatcher<'_, '_> {
         self.InvokeListeners(event);
     }
     fn DidFinishEvent(&self, _: &EventRef) {}
+    // The Document facts EventDispatcher reads (event_dispatcher.cc:76,161,
+    // 195-198,300-301,433-434,474).
+    fn BeginUIEventTiming(&self, event: &EventRef) -> Box<dyn std::any::Any> {
+        use interaction_default::core::timing::event_timing::UIEventTiming;
+        // A retired Document may retain its dispatcher after its initial
+        // Window was reused. Resolve frame availability on that Document,
+        // before consulting the retained Window's now-current environment.
+        let performance = self
+            .document
+            .borrow()
+            .GetDocument()
+            .IsActive()
+            .then(|| self.EventTiming())
+            .flatten();
+        Box::new(match performance {
+            Some(performance) => UIEventTiming::new(performance, event.clone()),
+            None => UIEventTiming::ForAbsentFrame(),
+        })
+    }
+    fn IsMainSequence(&self) -> bool {
+        true
+    }
+    // The old Page endpoint does not provide listener-interest summaries. Do
+    // not skip capture: WebAPI performs its own registration selection.
+    fn HasCaptureListener(&self, _: &EventTargetRef) -> bool {
+        true
+    }
+    fn SkipEventCaptureEnabled(&self) -> bool {
+        false
+    }
+    fn WideViewportQuirkEnabled(&self, _: &EventTargetRef) -> Option<bool> {
+        None
+    }
+    fn ClearPopoverPickerPointerdown(&self, _: &EventTargetRef) {}
+}
+
+/// EventDispatcher's one frame-side facet for one dispatch: this frame's
+/// dispatcher (Document facts, Window and local listener delivery) and the
+/// DefaultActionsUnit's Node default actions, kept on that dispatch's stack
+/// as Blink keeps them (event_dispatcher.cc:212-238).
+struct FrameDispatch<'dispatch, 'listener, 'frame> {
+    frame: &'dispatch PageEventDispatcher<'listener, 'frame>,
+    defaults: DefaultActions<'frame>,
+}
+impl LocalEventDispatch for FrameDispatch<'_, '_, '_> {
+    fn BeginUIEventTiming(&self, event: &EventRef) -> Box<dyn std::any::Any> {
+        self.frame.BeginUIEventTiming(event)
+    }
+    fn IsMainSequence(&self) -> bool {
+        self.frame.IsMainSequence()
+    }
+    fn HasCaptureListener(&self, node: &EventTargetRef) -> bool {
+        self.frame.HasCaptureListener(node)
+    }
+    fn SkipEventCaptureEnabled(&self) -> bool {
+        self.frame.SkipEventCaptureEnabled()
+    }
+    fn WideViewportQuirkEnabled(&self, node: &EventTargetRef) -> Option<bool> {
+        self.frame.WideViewportQuirkEnabled(node)
+    }
+    fn ClearPopoverPickerPointerdown(&self, node: &EventTargetRef) {
+        self.frame.ClearPopoverPickerPointerdown(node)
+    }
+    fn IsHTMLSelectElement(&self, node: &EventTargetRef) -> bool {
+        self.defaults.IsHTMLSelectElement(node)
+    }
+    fn HasActivationBehavior(&self, node: &EventTargetRef) -> bool {
+        self.defaults.HasActivationBehavior(node)
+    }
+    fn LegacyPreActivationBehavior(
+        &self,
+        node: &EventTargetRef,
+        event: &EventRef,
+    ) -> Option<EventDispatchHandlingStateRef> {
+        self.defaults.LegacyPreActivationBehavior(node, event)
+    }
+    fn RunActivationBehavior(
+        &self,
+        node: &EventTargetRef,
+        event: &EventRef,
+        state: Option<&EventDispatchHandlingStateRef>,
+    ) {
+        self.defaults.RunActivationBehavior(node, event, state)
+    }
+    fn DefaultEventHandler(
+        &self,
+        node: &EventTargetRef,
+        event: &EventRef,
+        invocation: Option<&dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation>,
+    ) {
+        self.defaults.DefaultEventHandler(node, event, invocation)
+    }
+    fn DispatchWindowEvent(&self, window: &EventTargetRef, event: &EventRef) -> NativeResult {
+        self.frame.DispatchWindowEvent(window, event)
+    }
+    fn DispatchWindowEventWithTarget(
+        &self,
+        window: &EventTargetRef,
+        event: &EventRef,
+        target: &EventTargetRef,
+    ) -> NativeResult {
+        self.frame.DispatchWindowEventWithTarget(window, event, target)
+    }
+    fn HandleNodeLocalEvents(&self, node: &EventTargetRef, event: &EventRef) {
+        self.frame.HandleNodeLocalEvents(node, event)
+    }
+    fn FireWindowEventListeners(&self, window: &EventTargetRef, event: &EventRef) {
+        self.frame.FireWindowEventListeners(window, event)
+    }
+    fn DidFinishEvent(&self, event: &EventRef) {
+        self.frame.DidFinishEvent(event)
+    }
+    fn DidFinishPropagation(&self, event: &EventRef) {
+        self.frame.DidFinishPropagation(event)
+    }
+    fn DidDispatch(&self, event: &EventRef) {
+        self.frame.DidDispatch(event)
+    }
 }
 impl ExternalEventListenerInvoker for PageEventDispatcher<'_, '_> {
     fn FireEventListeners(&self, event: &EventRef) -> NativeResult {
@@ -659,41 +772,9 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
     }
 }
 
-impl DispatchDocument for PageEventDispatcher<'_, '_> {
-    fn BeginUIEventTiming(&self, event: &EventRef) -> Box<dyn std::any::Any> {
-        use interaction_default::core::timing::event_timing::UIEventTiming;
-        // A retired Document may retain its dispatcher after its initial
-        // Window was reused. Resolve frame availability on that Document,
-        // before consulting the retained Window's now-current environment.
-        let performance = self
-            .document
-            .borrow()
-            .GetDocument()
-            .IsActive()
-            .then(|| self.EventTiming())
-            .flatten();
-        Box::new(match performance {
-            Some(performance) => UIEventTiming::new(performance, event.clone()),
-            None => UIEventTiming::ForAbsentFrame(),
-        })
-    }
-    fn IsMainSequence(&self) -> bool {
-        true
-    }
-    // The old Page endpoint does not provide listener-interest summaries. Do
-    // not skip capture: WebAPI performs its own registration selection.
-    fn HasCaptureListener(&self, _: &EventTargetRef) -> bool {
-        true
-    }
-    fn SkipEventCaptureEnabled(&self) -> bool {
-        false
-    }
-    fn WideViewportQuirkEnabled(&self, _: &EventTargetRef) -> Option<bool> {
-        None
-    }
-    fn ClearPopoverPickerPointerdown(&self, _: &EventTargetRef) {}
-}
-impl EventDispatchObserver for PageEventDispatcher<'_, '_> {
+// The dispatch-cleanup observations of the LocalEventDispatch facet, which
+// FrameDispatch forwards here.
+impl PageEventDispatcher<'_, '_> {
     fn DidFinishPropagation(&self, event: &EventRef) {
         let stopped = event.borrow().BaseEvent().PropagationStopped();
         self.InFlight(|entry| entry.propagation_stopped = stopped);
@@ -811,7 +892,7 @@ impl interaction_event_dispatch::core::events::simulated_event_util::Accessibili
 // events through SimulatedEventUtil::CreateEvent): with an underlying mouse
 // event its coordinates are reused, else the frame's view supplies them and
 // the event is stamped now.
-impl SimulatedEventFactory for PageEventDispatcher<'_, '_> {
+impl SimulatedClickHost for PageEventDispatcher<'_, '_> {
     fn CreateEvent(
         &self,
         event_type: &'static str,
@@ -853,9 +934,6 @@ impl SimulatedEventFactory for PageEventDispatcher<'_, '_> {
             },
         )
     }
-}
-
-impl SimulatedNodeDefaultActions for PageEventDispatcher<'_, '_> {
     fn IsDisabledFormControl(&self, node: &EventTargetRef) -> bool {
         crate::input_type::IsDisabledFormControl(&self.document, self.NodeId(node))
     }

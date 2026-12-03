@@ -36,7 +36,7 @@ use interaction_event_dispatch::{
             event::{Event as NativeEvent, EventClock, EventRef, EventTargetRef},
             event_dispatch_result::DispatchEventResult,
             event_dispatcher::{
-                EventDispatchHandlingState, EventDispatchHandlingStateRef, NodeDefaultActions,
+                EventDispatchHandlingState, EventDispatchHandlingStateRef,
             },
             node_event_targets::DomEventTargets,
         },
@@ -349,17 +349,19 @@ impl<'a> DefaultActions<'a> {
 struct ActivationToken;
 impl EventDispatchHandlingState for ActivationToken {}
 
-impl NodeDefaultActions for DefaultActions<'_> {
-    fn IsHTMLSelectElement(&self, node: &EventTargetRef) -> bool {
+// Node's default-action virtuals for this dispatch, which the facade's
+// FrameDispatch forwards through EventDispatcher's frame-side facet.
+impl DefaultActions<'_> {
+    pub fn IsHTMLSelectElement(&self, node: &EventTargetRef) -> bool {
         ReadNode(&self.Context().document, self.NodeId(node), |_, node, _| {
             IsElement(node, "select")
         })
         .unwrap_or(false)
     }
-    fn HasActivationBehavior(&self, node: &EventTargetRef) -> bool {
+    pub fn HasActivationBehavior(&self, node: &EventTargetRef) -> bool {
         self.handler.HasActivationBehavior(self.NodeId(node))
     }
-    fn LegacyPreActivationBehavior(
+    pub fn LegacyPreActivationBehavior(
         &self,
         node: &EventTargetRef,
         native: &EventRef,
@@ -376,7 +378,7 @@ impl NodeDefaultActions for DefaultActions<'_> {
         *self.activation.borrow_mut() = state;
         token
     }
-    fn RunActivationBehavior(
+    pub fn RunActivationBehavior(
         &self,
         node: &EventTargetRef,
         native: &EventRef,
@@ -390,7 +392,7 @@ impl NodeDefaultActions for DefaultActions<'_> {
     }
     // Source node.cc:3398-3437 (Node::DefaultEventHandler) after the element
     // class overrides in DefaultEventHandler::Handle.
-    fn DefaultEventHandler(
+    pub fn DefaultEventHandler(
         &self,
         node: &EventTargetRef,
         native: &EventRef,

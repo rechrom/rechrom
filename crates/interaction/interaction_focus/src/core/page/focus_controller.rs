@@ -40,8 +40,10 @@ use crate::public::mojom::input::focus_type::FocusType;
 /// Call-scoped Page bridge which creates a fresh canonical Event/projection for
 /// every focus/blur dispatch. It must not reuse the triggering key/mouse event's
 /// LocalEventDispatch because that owner is bound to a different Event.
-// Kept: upward facet (FocusController -> the facade's event dispatcher, which
-// owns Event construction for focus and blur).
+// Kept: upward facet (FocusController and FocusgroupController -> the turn's
+// event dispatcher in the facade, which owns Event construction for focus and
+// blur and the keyboard event's LocalFrame leaves), one for its one
+// implementing type.
 pub trait FocusEventDispatch {
     fn DispatchElementFocusEvent(
         &self,
@@ -66,6 +68,18 @@ pub trait FocusEventDispatch {
     }
 
     fn StopNodeAutoscroll(&self, _node: u64) {}
+
+    // The keyboard event's LocalFrame leaves FocusgroupController reads
+    // (focusgroup_controller.cc HandleArrowKeyboardEvent): caret browsing,
+    // the active EditContext, and the keyboard focus transaction of the
+    // turn's dispatcher.
+    fn CaretBrowsingEnabled(&self) -> bool;
+    fn HasActiveEditContext(&self) -> bool;
+    fn FocusKeyboardTarget(
+        &self,
+        target: &interaction_event_dispatch::core::dom::events::event::EventTargetRef,
+        params: &FocusParams,
+    );
 }
 
 /// Script-free dispatch context borrowed for a synchronous focus transaction.

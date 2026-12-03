@@ -71,48 +71,27 @@ pub trait MouseViewGeometry {
     fn PointerLockPosition(&self, view: &AbstractViewRef) -> Option<(PointF, PointF)>;
 }
 
-// Source: mouse_event.cc:63-76,479-500,510-522
-// These are borrowed operations on the canonical layout owner. The cursor is
-// restricted to the source's SVG-root walk and coordinate conversion; it does
-// not expose LayoutObject storage or a rendering lifecycle.
-pub type MouseLayoutRef = Rc<dyn MouseCoordinateLayout>;
-// TODO(I2): zero impls; Layout's resident geometry should answer these (or the
-// offsetX/layerX path and its public context field go) once WebAPI stops naming them.
-pub trait MouseCoordinateLayout {
-    fn IsSVG(&self) -> bool;
-    fn IsSVGRoot(&self) -> bool;
-    fn Parent(&self) -> Option<MouseLayoutRef>;
-    fn Node(&self) -> Option<EventTargetRef>;
-    fn AbsoluteToLocalPoint(&self, point: PointF) -> PointF;
-    fn BorderOffset(&self) -> Option<(f32, f32)>;
-    fn DocumentToFrame(&self, point: PointF) -> Option<PointF>;
-    fn EnclosingSelfPaintingLayerAbsoluteOrigin(&self) -> (f32, f32);
-}
-
-// Source: mouse_event.cc:458-479,506-508
-// The embedding satisfies Document::UpdateStyleAndLayout(kInput) before
-// admitting this synchronous query (cc:475-476). This interface then borrows
-// the resident result. It neither buffers the result nor drives lifecycle.
-// TODO(I2): zero impls; Layout's resident geometry should answer these (or the
-// offsetX/layerX path and its public context field go) once WebAPI stops naming them.
-pub trait MouseRelativeGeometry {
-    fn Layout(&self, node: &EventTargetRef) -> Option<MouseLayoutRef>;
-    fn ParentNode(&self, node: &EventTargetRef) -> Option<EventTargetRef>;
-    fn DocumentView(&self, node: &EventTargetRef) -> Option<AbstractViewRef>;
-}
-
 // Source: mouse_event.cc:98-119,276-278
-// TODO(I2): zero impls; every constructor caller passes None. Drop the parameter
-// with the WebAPI MouseEvent constructors.
-pub trait MouseScriptContext {
-    fn IsIsolatedWorld(&self) -> bool;
-    fn WindowExecutionContext(&self) -> Option<AbstractViewRef>;
+/// The two ScriptState facts MouseEvent::Create and initMouseEvent read:
+/// `script_state->World().IsIsolatedWorld()` and the Window of
+/// `ExecutionContext::From(script_state)` (null for a worker).
+#[derive(Clone, Default)]
+pub struct MouseScriptContext {
+    pub is_isolated_world: bool,
+    pub window_execution_context: Option<AbstractViewRef>,
+}
+impl MouseScriptContext {
+    pub fn IsIsolatedWorld(&self) -> bool {
+        self.is_isolated_world
+    }
+    pub fn WindowExecutionContext(&self) -> Option<AbstractViewRef> {
+        self.window_execution_context.clone()
+    }
 }
 
 #[derive(Clone, Default)]
 pub struct MouseCoordinateContext {
     pub views: Option<Rc<dyn MouseViewGeometry>>,
-    pub relative: Option<Rc<dyn MouseRelativeGeometry>>,
 }
 
 // Source: mouse_event.h:198-208,230-234
@@ -150,24 +129,6 @@ pub struct MouseEvent {
 fn LayoutZoomFactor(view: Option<&AbstractViewRef>, context: &MouseCoordinateContext) -> f32 {
     view.and_then(|view| context.views.as_ref()?.LayoutZoomFactor(view))
         .unwrap_or(1.0)
-}
-
-// Source: mouse_event.cc:63-77
-fn FindTargetLayoutObject(
-    target: &mut Option<EventTargetRef>,
-    geometry: &dyn MouseRelativeGeometry,
-) -> Option<MouseLayoutRef> {
-    let mut layout = geometry.Layout(target.as_ref()?)?;
-    if !layout.IsSVG() {
-        return Some(layout);
-    }
-    while !layout.IsSVGRoot() {
-        layout = layout
-            .Parent()
-            .expect("SVG layout ancestor chain reaches its root");
-    }
-    *target = layout.Node();
-    Some(layout)
 }
 
 // Source: mouse_event.cc:79-94
@@ -217,7 +178,7 @@ impl MouseEvent {
 
     // Source: mouse_event.h:67-69; mouse_event.cc:98-120
     pub fn CreateFromScript(
-        script: Option<&dyn MouseScriptContext>,
+        script: Option<&MouseScriptContext>,
         event_type: impl Into<String>,
         initializer: &MouseEventInit,
         clock: &dyn EventClock,
@@ -391,7 +352,7 @@ impl MouseEvent {
     #[allow(clippy::too_many_arguments)]
     pub fn initMouseEvent(
         &mut self,
-        script: Option<&dyn MouseScriptContext>,
+        script: Option<&MouseScriptContext>,
         event_type: impl Into<String>,
         bubbles: bool,
         cancelable: bool,
@@ -651,55 +612,16 @@ impl MouseEvent {
         else {
             return;
         };
-        let mut relative = RelativePosition {
-            offset_x: self.page_x_,
-            offset_y: self.page_y_,
-            layer_x: self.page_x_ as f32,
-            layer_y: self.page_y_ as f32,
-            cached: false,
-        };
-        let Some(geometry) = &self.coordinate_context_.relative else {
-            return;
-        };
-        let view = self.view();
-        let view = view
-            .filter(|view| {
-                self.coordinate_context_
-                    .views
-                    .as_ref()
-                    .is_some_and(|geometry| geometry.IsLocalDOMWindow(view))
-            })
-            .or_else(|| geometry.DocumentView(&target));
-        let zoom = LayoutZoomFactor(view.as_ref(), &self.coordinate_context_);
-        let inverse_zoom = 1.0 / zoom;
-        // Source cc:475-476 is an embedding precondition on this live query.
-        let mut target = Some(target);
-        if let Some(layout) = FindTargetLayoutObject(&mut target, geometry.as_ref()) {
-            let local = layout.AbsoluteToLocalPoint(self.absolute_location_);
-            // TODO: mouse_event.cc:483-487 UseCounter for inline layout.
-            let (border_x, border_y) = layout.BorderOffset().unwrap_or((0.0, 0.0));
-            relative.offset_x = ((local.x() - border_x) * inverse_zoom) as f64;
-            relative.offset_y = ((local.y() - border_y) * inverse_zoom) as f64;
-        }
-        let mut node = target;
-        let layer_layout = loop {
-            let Some(current) = node else {
-                break None;
-            };
-            if let Some(layout) = geometry.Layout(&current) {
-                break Some(layout);
-            }
-            node = geometry.ParentNode(&current);
-        };
-        if let Some(layout) = layer_layout {
-            let mut point = PointF::new(relative.layer_x * zoom, relative.layer_y * zoom);
-            point = layout.DocumentToFrame(point).unwrap_or(point);
-            let (x, y) = layout.EnclosingSelfPaintingLayerAbsoluteOrigin();
-            relative.layer_x = (point.x() - x) * inverse_zoom;
-            relative.layer_y = (point.y() - y) * inverse_zoom;
-        }
-        relative.cached = true;
-        self.relative_position_.set(relative);
+        // TODO(I3): mouse_event.cc:458-526 maps the absolute location into
+        // the target's LayoutObject (SVG-root walk FindTargetLayoutObject,
+        // AbsoluteToLocalPoint minus border, then the enclosing self-painting
+        // layer origin for layerX/Y). No Layout geometry reaches this crate
+        // yet (it would be `layout::scroll::NativeMouseCoordinateLayout`
+        // borrowed through the MouseViewGeometry facet under
+        // UpdateStyleAndLayout(kInput)); until then offsetX/layerX keep the
+        // page coordinates InitCoordinates stored and the cache stays unset,
+        // exactly as before this crate dropped its zero-impl geometry traits.
+        let _ = target;
     }
 
     // Source: mouse_event.h:226-227; mouse_event.cc:528-546

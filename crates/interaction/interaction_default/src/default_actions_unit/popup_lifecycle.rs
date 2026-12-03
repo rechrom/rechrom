@@ -39,7 +39,7 @@ use interaction_event_dispatch::core::events::pointer_event::PointerEventRef;
 use interaction_event_dispatch::core::events::toggle_event::ToggleEvent;
 use interaction_focus::core::dom::document_focus::DocumentFocus;
 use interaction_focus::core::dom::element_mouse_focus::DocumentFocusDelegates;
-use interaction_focus::core::dom::focus_delegate::{self, FocusDelegateEnvironment};
+use interaction_focus::core::dom::focus_delegate;
 use interaction_focus::core::page::focus_navigation_owner::PageFocusNavigation;
 use interaction_input::public::common::frame::history_user_activation_state::HistoryUserActivationState;
 use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
@@ -495,9 +495,9 @@ impl PopupLifecycle<'_> {
     pub(crate) fn SetFocusForDialog(&self, node: u64) {
         self.focus.lifecycle.UpdateStyleAndLayoutTreeForElement(node);
         if foundation::RuntimeEnabledFeatures::DialogNewFocusBehaviorEnabled() {
-            focus_delegate::SetFocusForDialog(&self.FocusDelegates(), self, node);
+            self.SetFocusForDialogNewBehavior(node);
         } else {
-            focus_delegate::SetFocusForDialogLegacy(&self.FocusDelegates(), self, node);
+            self.SetFocusForDialogLegacy(node);
         }
     }
     fn Toggle(
@@ -980,11 +980,12 @@ impl PopupLifecycle<'_> {
     }
 }
 
-impl FocusDelegateEnvironment for PopupLifecycle<'_> {
-    fn Connected(&self, node: u64) -> bool {
-        PopupLifecycle::Connected(self, node)
-    }
-    fn SetPreviousFocus(&self, dialog: u64, focused: Option<u64>) {
+// HTMLDialogElement's focus steps on the dialog owner. The steps read the
+// Document through DocumentFocusDelegates, which borrows it per query, so the
+// writes run between the reads.
+impl PopupLifecycle<'_> {
+    // dialog->previously_focused_element_ = document.FocusedElement().
+    fn SetDialogPreviouslyFocusedElement(&self, dialog: u64, focused: Option<u64>) {
         self.Write(|d| {
             d.PopupLifecycleStateMut()
                 .dialogs
@@ -993,22 +994,65 @@ impl FocusDelegateEnvironment for PopupLifecycle<'_> {
                 .previously_focused_element = focused
         });
     }
-    fn Focus(&self, node: u64) {
-        PopupLifecycle::Focus(self, node, false);
-    }
-    fn ClearFocusedElement(&self) {
-        // Document::ClearFocusedElement with this turn's focus events.
-        self.context.host.ClearFocusedElement();
-    }
-    fn IsModal(&self, node: u64) -> bool {
-        PopupLifecycle::DialogIsModal(self, node)
-    }
-    fn FinalizeAutofocus(&self, _node: u64) {
+    // Document::FinalizeAutofocus() of an active Document (the topmost
+    // autofocus candidates are done once a dialog or popover focuses).
+    fn FinalizeAutofocusIfActive(&self) {
         self.Write(|d| {
             if d.IsActive() {
                 d.FinalizeAutofocus();
             }
         });
+    }
+    // Source: html_dialog_element.cc:58-111 SetFocusForDialogLegacy.
+    // FlatTreeTraversal skips the children of nested dialogs, but still
+    // considers the nested dialog element itself.
+    fn SetFocusForDialogLegacy(&self, dialog: u64) {
+        let t = self.FocusDelegates();
+        if !PopupLifecycle::Connected(self, dialog) {
+            return;
+        }
+        self.SetDialogPreviouslyFocusedElement(dialog, t.FocusedElement());
+        let mut control = None;
+        let mut node = t.FirstFlatChild(dialog);
+        while let Some(current) = node {
+            node = t.NextFlatNode(current, dialog, t.IsDialog(current));
+            if !t.IsElement(current) {
+                continue;
+            }
+            if t.IsAutofocusable(current) && t.IsFocusable(current) {
+                control = Some(current);
+                break;
+            }
+            if control.is_none() && t.IsFocusable(current) {
+                control = Some(current);
+            }
+        }
+        let control = control.unwrap_or(dialog);
+        if t.IsFocusable(control) {
+            PopupLifecycle::Focus(self, control, false);
+        } else {
+            // Document::ClearFocusedElement with this turn's focus events.
+            self.context.host.ClearFocusedElement();
+        }
+        self.FinalizeAutofocusIfActive();
+    }
+    // Source: html_dialog_element.cc:672-705 HTMLDialogElement::
+    // SetFocusForDialog under DialogNewFocusBehavior.
+    fn SetFocusForDialogNewBehavior(&self, dialog: u64) {
+        let t = self.FocusDelegates();
+        self.SetDialogPreviouslyFocusedElement(dialog, t.FocusedElement());
+        let mut control = focus_delegate::GetFocusDelegate(&t, dialog, false);
+        if t.IsAutofocusable(dialog) {
+            control = Some(dialog);
+        }
+        let control = control.unwrap_or(dialog);
+        if t.IsFocusable(control) {
+            PopupLifecycle::Focus(self, control, false);
+        } else if PopupLifecycle::DialogIsModal(self, dialog) {
+            // Document::ClearFocusedElement with this turn's focus events.
+            self.context.host.ClearFocusedElement();
+        }
+        self.FinalizeAutofocusIfActive();
     }
 }
 
@@ -1515,7 +1559,7 @@ impl PopupLifecycle<'_> {
     pub(crate) fn FocusOnShow(&self, node: u64) {
         self.focus.lifecycle.UpdateStyleAndLayoutTreeForElement(node);
         if self.FocusDelegates().IsDialog(node) {
-            focus_delegate::SetFocusForDialog(&self.FocusDelegates(), self, node);
+            self.SetFocusForDialogNewBehavior(node);
             return;
         }
         let control = if self.FocusDelegates().IsAutofocusable(node) {
@@ -1524,8 +1568,8 @@ impl PopupLifecycle<'_> {
             focus_delegate::GetAutofocusDelegate(&self.FocusDelegates(), node)
         };
         if let Some(control) = control {
-            FocusDelegateEnvironment::Focus(self, control);
-            FocusDelegateEnvironment::FinalizeAutofocus(self, control);
+            PopupLifecycle::Focus(self, control, false);
+            self.FinalizeAutofocusIfActive();
         }
     }
     pub(crate) fn RestoreFocusOnHide(&self, node: u64, focus: HidePopoverFocusBehavior) {

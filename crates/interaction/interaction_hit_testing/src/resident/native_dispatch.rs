@@ -12,11 +12,10 @@ use crate::{
         layout::{
             hit_test_location::HitTestLocation,
             hit_test_phase::HitTestPhase,
-            hit_test_request::HitTestStopNode,
             hit_test_result::{HitTestResult, HitTestResultRequest, HitTestNode},
             layout_embedded_content_hit_test::{ChildFrameView, EmbeddedContentHitTestSource},
             layout_inline::{
-                self, InlineHitTestItem, InlineHitTestParentCursor, InlineHitTestRegion,
+                self, InlineHitTestItem,
                 LayoutInlineHitTestSource,
             },
             layout_text_control_hit_test::TextControlHitTestSource,
@@ -173,8 +172,8 @@ impl<'a> ResidentNativeHitTestSource<'a> {
 
 /// A parent cursor is scoped to the source inline adapter. The identity only
 /// verifies that the translated method is using that same borrowed scope.
-struct ResidentInlineParent(::layout::fragment::InlineCursor);
-impl InlineHitTestParentCursor for ResidentInlineParent {
+pub struct ResidentInlineParent(::layout::fragment::InlineCursor);
+impl ResidentInlineParent {
     fn Identity(&self) -> usize {
         self as *const _ as usize
     }
@@ -256,7 +255,7 @@ impl<'r> LayoutInlineHitTestSource<'r, ()> for ResidentNativeHitTestSource<'_> {
         self.source
             .VisibleToHitTestRequest(request.IgnorePointerEventsNone())
     }
-    fn IsDescendantOfParentBlock(&self, parent: &dyn InlineHitTestParentCursor) -> bool {
+    fn IsDescendantOfParentBlock(&self, parent: &ResidentInlineParent) -> bool {
         let native_parent = self
             .inline_parent
             .expect("culled inline retains its parent cursor");
@@ -276,7 +275,7 @@ impl<'r> LayoutInlineHitTestSource<'r, ()> for ResidentNativeHitTestSource<'_> {
     }
     fn CulledInlineItems<'s>(
         &'s self,
-        parent: &'s dyn InlineHitTestParentCursor,
+        parent: &'s ResidentInlineParent,
     ) -> Box<dyn Iterator<Item = Box<dyn InlineHitTestItem<'r, ()> + 's>> + 's> {
         let native_parent = self
             .inline_parent
@@ -290,7 +289,7 @@ impl<'r> LayoutInlineHitTestSource<'r, ()> for ResidentNativeHitTestSource<'_> {
             }) as Box<dyn InlineHitTestItem<'r, ()>>
         }))
     }
-    fn NewRegion(&self) -> Box<dyn InlineHitTestRegion> {
+    fn NewRegion(&self) -> crate::core::layout::hit_test_result::HitTestRegion {
         self.services.NewInlineHitTestRegion()
     }
     fn GetNode(&self) -> Option<HitTestNode> {
@@ -403,12 +402,6 @@ impl<'r> EmbeddedContentHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
                 .expect("embedded content retains its original node owner"),
         )
     }
-    fn MatchesStopNode(&self, result: &HitTestResult<'r, ()>) -> bool {
-        result
-            .GetHitTestRequest()
-            .GetStopNode()
-            .is_some_and(|stop| stop.Identity() == self.source.Identity())
-    }
     fn PointOverResizer(
         &self,
         touch: bool,
@@ -487,9 +480,6 @@ impl<'r> ReplacedHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
     fn HasBorderRadius(&self) -> bool {
         self.source.Style().HasBorderRadius()
     }
-    fn MatchesStopNode(&self, stop: &dyn HitTestStopNode<()>) -> bool {
-        stop.Identity() == self.source.Identity()
-    }
     fn ChildPaintBlockedByDisplayLock(&self) -> bool {
         self.source.ChildPaintBlockedByDisplayLock()
     }
@@ -542,7 +532,7 @@ impl<'r> ReplacedHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
         &self,
         rect: PhysicalRect,
         inner: bool,
-    ) -> Box<dyn ContouredRectHitTest + '_> {
+    ) -> Box<ContouredRectHitTest<'_>> {
         self.services
             .ContouredBorder(self.PaintCursor(), rect, inner, false)
     }

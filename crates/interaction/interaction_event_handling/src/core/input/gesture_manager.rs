@@ -2,12 +2,18 @@
 // Use of this source code is governed by a BSD-style license.
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/core/input/gesture_manager.{h,cc}
-// Source owners remain shared with EventHandler. Ports are synchronous DOM,
-// frame, selection, and ChromeClient leaves; no port handles a whole gesture.
+// Source owners remain shared with EventHandler. GestureManager's members are
+// the frame EventHandler's concrete members for one input turn
+// (event_handler_managers.rs): its LocalFrame, MouseEventManager,
+// PointerEventManager and SelectionController (gesture_manager.cc:62-77).
 use super::{
+    event_handler_managers::{
+        FrameGestureHit, GestureLocalFrame, GestureMouseMember, GestureSelectionMember,
+    },
     mouse_event_manager::DragHandlingResult,
     pointer_event_manager::PointerEventManager,
 };
+use interaction_scrolling::core::input::scroll_manager::ScrollManager;
 use interaction_event_dispatch::core::input::event_handling_util::{
     MergeEventResult, ToWebInputEventResult, WebInputEventResult,
 };
@@ -16,11 +22,7 @@ use interaction_event_dispatch::core::{
         event::{EventRef, EventTargetRef},
         event_dispatch_result::DispatchEventResult,
     },
-    events::{
-        gesture_event::GestureEvent,
-        pointer_event_factory::{PointerTarget, PointerTargetRef},
-        ui_event::AbstractViewRef,
-    },
+    events::{gesture_event::GestureEvent, pointer_event_factory::PointerTarget},
 };
 use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
 use interaction_hit_testing::core::layout::{
@@ -37,89 +39,11 @@ use std::{
     rc::Rc,
 };
 
-// TODO(I2): one impl (FrameGestureHit, event_handler_managers.rs); GestureManager is generic over R only for it.
-pub trait GestureHitResult: Clone {
-    fn InnerNode(&self) -> Option<EventTargetRef>;
-    fn InnerElement(&self) -> Option<EventTargetRef>;
-    fn InnerPossiblyPseudoElement(&self) -> Option<EventTargetRef>;
-    fn InnerPossiblyPseudoNode(&self) -> Option<EventTargetRef>;
-    fn HasScrollbar(&self) -> bool;
-    fn HandleScrollbarGestureTapOrPress(&self, event: &WebGestureEvent) -> bool;
-    fn SetToShadowHostIfInUAShadowRoot(&mut self);
-    fn HasURLElement(&self) -> bool;
-    fn HasImageURL(&self) -> bool;
-    fn HasMediaURL(&self) -> bool;
-    fn HasInnerNodeFrame(&self) -> bool;
-}
 #[derive(Clone)]
 pub struct GestureEventWithHitTestResults<R> {
     pub event: WebGestureEvent,
     pub location: HitTestLocation,
     pub result: R,
-}
-pub trait GesturePointer {
-    fn PrimaryPointerdownCanceled(&self, id: u32) -> bool;
-    fn GetPointerIdForTouchGesture(&self, id: u32) -> i32;
-    fn GetPointerDownTarget(&self, id: i32) -> Option<PointerTargetRef>;
-    fn GetPointerUpTarget(&self, id: i32) -> Option<PointerTargetRef>;
-    fn RemovePointerTargets(&self, id: i32);
-}
-impl GesturePointer for PointerEventManager<'_> {
-    fn PrimaryPointerdownCanceled(&self, id: u32) -> bool {
-        self.PrimaryPointerdownCanceled(id)
-    }
-    fn GetPointerIdForTouchGesture(&self, id: u32) -> i32 {
-        self.GetPointerIdForTouchGesture(id)
-    }
-    fn GetPointerDownTarget(&self, id: i32) -> Option<PointerTargetRef> {
-        self.GetPointerDownTarget(id)
-    }
-    fn GetPointerUpTarget(&self, id: i32) -> Option<PointerTargetRef> {
-        self.GetPointerUpTarget(id)
-    }
-    fn RemovePointerTargets(&self, id: i32) {
-        self.RemovePointerTargets(id)
-    }
-}
-// TODO(I2): one impl (GestureSelectionMember, event_handler_managers.rs); fold onto it.
-pub trait GestureSelection<R> {
-    fn InitializeSelectionState(&self);
-    fn HandleMousePressEvent(&self, event: &WebMouseEvent, location: &HitTestLocation, result: &R);
-    fn HandleGestureLongPress(&self, result: &R) -> bool;
-    fn HandleGestureTwoFingerTap(&self, event: &GestureEventWithHitTestResults<R>);
-}
-// TODO(I2): one impl (GestureMouseMember, event_handler_managers.rs); fold onto it.
-pub trait GestureMouse<R> {
-    fn SetElementUnderMouseAndDispatchMouseEvent(
-        &self,
-        node: Option<EventTargetRef>,
-        kind: &str,
-        event: &WebMouseEvent,
-        down: Option<PointerTargetRef>,
-        up: Option<PointerTargetRef>,
-    ) -> WebInputEventResult;
-    fn SetMouseDownElement(&self, node: Option<EventTargetRef>);
-    fn SetClickCount(&self, count: i32);
-    fn HandleMouseFocusWithTouchCapabilities(&self, result: &R) -> WebInputEventResult;
-    fn HandleMousePressEvent(
-        &self,
-        event: &WebMouseEvent,
-        location: &HitTestLocation,
-        result: &R,
-    ) -> WebInputEventResult;
-    fn HandleMouseReleaseEvent(
-        &self,
-        event: &WebMouseEvent,
-        location: &HitTestLocation,
-        result: &R,
-    ) -> WebInputEventResult;
-    fn ClearDragHeuristicState(&self);
-    fn FocusDocumentView(&self);
-    fn HandleDragDropIfPossible(
-        &self,
-        event: &GestureEventWithHitTestResults<R>,
-        pointer_id: i32,
-    ) -> DragHandlingResult;
 }
 // Values reflect original Settings and RuntimeEnabledFeatures, not a second
 // policy owner. The embedding supplies current values on each source query.
@@ -138,61 +62,26 @@ pub struct GestureFeatures {
     pub text_fragment_tap_opens_context_menu: bool,
     pub enable_unhandled_tap: bool,
 }
-// Kept: upward facet (GestureManager -> the browser's ScrollableArea owners). TODO(I2): merge per direction.
+// Kept: Blink ScrollableArea (gesture_manager.cc:662-665 reads
+// frame_->View()->ScrollableAreas()); its owners are the browser's
+// PaintLayerScrollableAreas, one impl per ScrollableArea kind.
 pub trait GestureScrollableArea {
     fn ScrollsOverflow(&self) -> bool;
     fn CancelScrollAnimation(&self);
 }
-// TODO(I2): one impl (GestureLocalFrame, event_handler_managers.rs); fold onto it.
-pub trait GestureFrame<R> {
-    fn ActiveElementExists(&self) -> bool;
-    fn Settings(&self) -> Option<GestureSettings>;
-    fn Features(&self) -> GestureFeatures;
-    fn HasView(&self) -> bool;
-    fn HasPage(&self) -> bool;
-    fn IsLocalRoot(&self) -> bool;
-    fn LocalRootGestureManager(&self) -> Rc<dyn GesturePointerIdLookup + '_>;
-    fn ConvertFromRootFrame(&self, point: PointF) -> HitTestLocation;
-    fn HitTestResultInFrame(&self, location: &HitTestLocation, request: u32) -> R;
-    fn HitTestResultAtLocation(&self, location: &HitTestLocation) -> R;
-    fn UpdateRootLifecycleExceptPaint(&self) -> bool;
-    fn RootHasView(&self) -> bool;
-    fn UpdateInnerNodeFrameLifecycleExceptPaint(&self, result: &R);
-    fn IsOverSharedHighlight(&self, result: &R) -> bool;
-    fn ViewForNode(&self, target: &EventTargetRef) -> Option<AbstractViewRef>;
-    fn DispatchEvent(&self, target: &EventTargetRef, event: &EventRef) -> DispatchEventResult;
-    fn NotifyUserActivation(&self, node: Option<&EventTargetRef>);
-    fn HasLayoutObject(&self, node: &EventTargetRef) -> bool;
-    fn DidDispatchMouseDown(&self, node: &EventTargetRef);
-    fn CommonAncestorForClick(
-        &self,
-        node: &EventTargetRef,
-        other: &EventTargetRef,
-    ) -> Option<EventTargetRef>;
-    fn ClientCoordinates(&self, event: &WebMouseEvent) -> (f64, f64);
-    fn RegisterTapEvent(&self, node: &EventTargetRef);
-    fn SendContextMenuEvent(&self, event: &WebMouseEvent) -> WebInputEventResult;
-    fn SendContextMenuEventInAllowedScope(&self, event: &WebMouseEvent);
-    fn ScrollableAreas(&self) -> Vec<Rc<dyn GestureScrollableArea>>;
-    fn IsInsideFocusableElementOrARIAWidget(&self, node: &EventTargetRef) -> bool;
-    fn RootFrameToViewport(&self, point: PointF) -> Option<PointF>;
-    fn ShowUnhandledTapUI(&self, position: PointF);
-}
-pub trait GesturePointerIdLookup {
-    fn GetPointerIdFromWebGestureEvent(&self, event: &WebGestureEvent) -> i32;
-}
-// S is the original ScrollManager owner supplied during EventHandler assembly.
-// Chromium retains it even though current gesture_manager.cc invokes no methods.
-pub struct GestureManager<'a, R, S: ?Sized> {
-    frame_: Rc<dyn GestureFrame<R> + 'a>,
+// The ScrollManager is the original owner supplied during EventHandler
+// assembly. Chromium retains it even though current gesture_manager.cc
+// invokes no methods.
+pub struct GestureManager<'a, 'p, 'scope> {
+    frame_: GestureLocalFrame<'a, 'scope>,
     /// frame_->GetDocument(): the frame's live Document with its Nodes'
     /// EventTargets, read directly (gesture_manager.cc:225-227,373,
     /// 449-452,680-681).
     document_: Rc<DomEventTargets>,
-    _scroll_manager_: Rc<S>,
-    mouse_event_manager_: Rc<dyn GestureMouse<R> + 'a>,
-    pointer_event_manager_: Rc<dyn GesturePointer + 'a>,
-    selection_controller_: Rc<dyn GestureSelection<R> + 'a>,
+    _scroll_manager_: Rc<ScrollManager>,
+    mouse_event_manager_: GestureMouseMember<'a, 'a, 'scope>,
+    pointer_event_manager_: &'a PointerEventManager<'p, 'scope>,
+    selection_controller_: GestureSelectionMember<'a, 'a, 'scope>,
     state: Rc<GestureManagerState>,
 }
 /// The original per-frame GestureManager members survive synchronous binding
@@ -237,28 +126,21 @@ impl GestureManagerState {
         self.drag_in_progress_.set(false);
     }
 }
-impl<R, S: ?Sized> std::ops::Deref for GestureManager<'_, R, S> {
+impl std::ops::Deref for GestureManager<'_, '_, '_> {
     type Target = GestureManagerState;
     fn deref(&self) -> &Self::Target {
         &self.state
     }
 }
-impl<R: GestureHitResult + 'static, S: ?Sized + 'static> GesturePointerIdLookup
-    for GestureManager<'_, R, S>
-{
-    fn GetPointerIdFromWebGestureEvent(&self, e: &WebGestureEvent) -> i32 {
-        self.GetPointerIdFromWebGestureEvent(e)
-    }
-}
-impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, R, S> {
-    pub fn WithState(
+impl<'a, 'p, 'scope> GestureManager<'a, 'p, 'scope> {
+    pub(crate) fn WithState(
         state: Rc<GestureManagerState>,
-        frame: Rc<dyn GestureFrame<R> + 'a>,
+        frame: GestureLocalFrame<'a, 'scope>,
         document: Rc<DomEventTargets>,
-        scroll: Rc<S>,
-        mouse: Rc<dyn GestureMouse<R> + 'a>,
-        pointer: Rc<dyn GesturePointer + 'a>,
-        selection: Rc<dyn GestureSelection<R> + 'a>,
+        scroll: Rc<ScrollManager>,
+        mouse: GestureMouseMember<'a, 'a, 'scope>,
+        pointer: &'a PointerEventManager<'p, 'scope>,
+        selection: GestureSelectionMember<'a, 'a, 'scope>,
     ) -> Self {
         Self {
             frame_: frame,
@@ -288,7 +170,7 @@ impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, 
     }
     pub fn HandleGestureEventInFrame(
         &self,
-        e: &GestureEventWithHitTestResults<R>,
+        e: &GestureEventWithHitTestResults<FrameGestureHit>,
     ) -> WebInputEventResult {
         debug_assert!(!e.event.IsScrollEvent());
         if e.result.HasScrollbar() && e.result.HandleScrollbarGestureTapOrPress(&e.event) {
@@ -344,7 +226,7 @@ pub fn GetHitTypeForGestureType(event_type: Type, active_element_exists: bool) -
         _ => panic!("invalid gesture hit-test type"),
     }
 }
-impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, R, S> {
+impl<'a, 'p, 'scope> GestureManager<'a, 'p, 'scope> {
     fn MouseFromGesture(
         &self,
         e: &WebGestureEvent,
@@ -378,7 +260,7 @@ impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, 
         self.mouse_event_manager_
             .SetElementUnderMouseAndDispatchMouseEvent(node, kind, e, None, None)
     }
-    fn HandleGestureTapDown(&self, e: &GestureEventWithHitTestResults<R>) -> WebInputEventResult {
+    fn HandleGestureTapDown(&self, e: &GestureEventWithHitTestResults<FrameGestureHit>) -> WebInputEventResult {
         self.suppress_mouse_events_from_gestures_.set(
             self.pointer_event_manager_
                 .PrimaryPointerdownCanceled(e.event.unique_touch_event_id),
@@ -404,7 +286,7 @@ impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, 
             .HandleMousePressEvent(&mouse, &e.location, &e.result);
         WebInputEventResult::kNotHandled
     }
-    fn HandleGestureTap(&self, e: &GestureEventWithHitTestResults<R>) -> WebInputEventResult {
+    fn HandleGestureTap(&self, e: &GestureEventWithHitTestResults<FrameGestureHit>) -> WebInputEventResult {
         let hit_type = self.GetHitTypeForGestureType(e.event.GetType());
         // Source: gesture_manager.cc:225-227: the Document's DomTreeVersion
         // and StyleVersion before the tap's events.
@@ -566,7 +448,7 @@ impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, 
     }
     fn HandleGestureShortPress(
         &self,
-        e: &GestureEventWithHitTestResults<R>,
+        e: &GestureEventWithHitTestResults<FrameGestureHit>,
     ) -> WebInputEventResult {
         if self
             .frame_
@@ -594,7 +476,7 @@ impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, 
     }
     fn HandleDragDropIfPossible(
         &self,
-        e: &GestureEventWithHitTestResults<R>,
+        e: &GestureEventWithHitTestResults<FrameGestureHit>,
     ) -> DragHandlingResult {
         let result = self
             .mouse_event_manager_
@@ -603,7 +485,7 @@ impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, 
             .set(result == DragHandlingResult::kHandledDragStarted);
         result
     }
-    fn HandleGestureLongPress(&self, e: &GestureEventWithHitTestResults<R>) -> WebInputEventResult {
+    fn HandleGestureLongPress(&self, e: &GestureEventWithHitTestResults<FrameGestureHit>) -> WebInputEventResult {
         self.long_press_position_in_root_frame_
             .set(e.event.PositionInRootFrame());
         let location = self.frame_.ConvertFromRootFrame(Self::FloorPoint(
@@ -651,7 +533,7 @@ impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, 
         self.frame_.NotifyUserActivation(node.as_ref());
         self.SendContextMenuEventForGesture(e)
     }
-    fn HandleGestureLongTap(&self, e: &GestureEventWithHitTestResults<R>) -> WebInputEventResult {
+    fn HandleGestureLongTap(&self, e: &GestureEventWithHitTestResults<FrameGestureHit>) -> WebInputEventResult {
         if self.gesture_context_menu_deferred_.get() {
             self.gesture_context_menu_deferred_.set(false);
             self.SendContextMenuEventForGesture(e)
@@ -661,7 +543,7 @@ impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, 
     }
     fn HandleGestureTwoFingerTap(
         &self,
-        e: &GestureEventWithHitTestResults<R>,
+        e: &GestureEventWithHitTestResults<FrameGestureHit>,
     ) -> WebInputEventResult {
         if e.result
             .InnerNode()
@@ -699,7 +581,7 @@ impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, 
     }
     fn SendContextMenuEventForGesture(
         &self,
-        e: &GestureEventWithHitTestResults<R>,
+        e: &GestureEventWithHitTestResults<FrameGestureHit>,
     ) -> WebInputEventResult {
         let modifiers = e.event.GetModifiers() | WebInputEvent::kIsCompatibilityEventForTouch;
         if !self.suppress_mouse_events_from_gestures_.get() {

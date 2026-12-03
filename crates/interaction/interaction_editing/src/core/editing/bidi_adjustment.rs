@@ -36,7 +36,7 @@ fn InlineAdjusted<C: BidiAdjustmentContext>(
     if !position
         .position
         .AnchorNode()
-        .is_some_and(|node| DownstreamVisiblePositionContext::HasLayoutObject(context, node))
+        .is_some_and(|node| crate::core::editing::position_iterator::PositionIteratorContext::HasLayoutObject(context, node))
     {
         return PositionWithAffinity::default();
     }

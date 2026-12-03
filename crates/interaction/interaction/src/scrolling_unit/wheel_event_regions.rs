@@ -9,10 +9,6 @@
 
 use std::sync::Arc;
 
-use interaction_event_handling::core::frame::event_handler_registry::{
-    EventHandlerClass, EventHandlerRegistry, EventListenerProperties, GetEventListenerProperties,
-};
-
 /// CSS client-space value; Page converts this value to its paint rectangle.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WheelEventRegionRect {
@@ -76,42 +72,13 @@ pub struct WheelEventRegionResolver {
 }
 
 impl WheelEventRegionResolver {
-    /// Resolve once per geometry/listener revision pair.
+    /// Resolve once per geometry/membership revision pair.
     ///
     /// `frame_revision` identifies the exact client-space geometry commit,
     /// including viewport, transform, clipping and relevant scroll changes.
-    /// `listener_revision` changes whenever blocking target membership changes,
-    /// even if aggregate listener properties stay `kBlocking`. Listener identity
-    /// and registration counts remain in EventHandlerRegistry, never here.
-    pub fn ResolvePlatform(
-        &mut self,
-        frame_revision: u64,
-        listener_revision: u64,
-        registry: &EventHandlerRegistry,
-        source: &CommittedRegionSource<'_>,
-    ) -> BlockingWheelEventRegions {
-        let properties = GetEventListenerProperties(
-            registry
-                .EventHandlerTargets(EventHandlerClass::kWheelEventBlocking)
-                .size()
-                != 0,
-            registry.HasEventHandlers(EventHandlerClass::kWheelEventPassive),
-        );
-        self.ResolveSelectedBlockingTargets(
-            frame_revision,
-            listener_revision,
-            matches!(
-                properties,
-                EventListenerProperties::kBlocking | EventListenerProperties::kBlockingAndPassive
-            ),
-            source,
-        )
-    }
-
-    /// Project already-selected blocking membership while the facade's native
-    /// dispatch target adapters are being connected. The caller supplies the
-    /// same distinct-target revision as EventHandlerRegistry's counted set;
-    /// this entry never constructs replacement EventTarget/registry owners.
+    /// The caller supplies the same distinct-target revision as
+    /// EventHandlerRegistry's counted set (`EventHandlerRegistryTargets`);
+    /// listener identity and registration counts remain there, never here.
     pub fn ResolveSelectedBlockingTargets(
         &mut self,
         frame_revision: u64,

@@ -42,20 +42,29 @@ use std::{
 };
 /// ExecutionContext's source feature and real ImageDecoder factory. File and
 /// Blob reads retain their canonical owning File API values below.
-// TODO(I2): zero impls; every caller passes None. Supply the ExecutionContext facts or
-// drop the parameter.
-pub trait WebDragDataContext {
-    fn DragAndDropJSFileObjectsEnabled(&self) -> bool;
-    fn IsImageDataValid(&self, data: Arc<[u8]>) -> bool;
+/// The values ToWebDragData reads from its ExecutionContext:
+/// RuntimeEnabledFeatures::DragAndDropJSFileObjectsEnabled(context) and
+/// whether ImageDecoder::Create(bytes, ...) yields a decoder.
+#[derive(Clone)]
+pub struct WebDragDataContext {
+    pub drag_and_drop_js_file_objects_enabled: bool,
+    pub image_decoder_accepts: Rc<dyn Fn(Arc<[u8]>) -> bool>,
 }
-// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
-pub trait DataObjectObserver {
-    fn OnItemListChanged(&self);
+impl WebDragDataContext {
+    pub fn DragAndDropJSFileObjectsEnabled(&self) -> bool {
+        self.drag_and_drop_js_file_objects_enabled
+    }
+    pub fn IsImageDataValid(&self, data: Arc<[u8]>) -> bool {
+        (self.image_decoder_accepts)(data)
+    }
 }
+/// DataObject::Observer (data_object.h:59-63); its one observer is
+/// DataTransfer (DataTransferItemList cache invalidation).
+type DataObjectObserver = super::data_transfer::DataTransfer;
 #[derive(Default)]
 pub struct DragDataObject {
     item_list_: RefCell<Vec<Rc<DataObjectItem>>>,
-    observers_: RefCell<Vec<Weak<dyn DataObjectObserver>>>,
+    observers_: RefCell<Vec<Weak<DataObjectObserver>>>,
     pub source_effect_allowed: RefCell<Option<String>>,
 }
 impl DragDataObject {
@@ -239,7 +248,7 @@ impl DragDataObject {
         self.item_list_.borrow_mut().push(new_item);
         self.NotifyItemListChanged();
     }
-    pub fn AddObserver(&self, observer: Weak<dyn DataObjectObserver>) {
+    pub fn AddObserver(&self, observer: Weak<DataObjectObserver>) {
         self.observers_.borrow_mut().push(observer);
     }
     fn NotifyItemListChanged(&self) {
@@ -259,7 +268,7 @@ impl DragDataObject {
         }
     }
     // Source data_object.cc:500-601. The output is the native immutable packet.
-    pub fn ToWebDragData(&self, context: Option<&dyn WebDragDataContext>) -> WebDragData {
+    pub fn ToWebDragData(&self, context: Option<&WebDragDataContext>) -> WebDragData {
         let mut result = WebDragData {
             strings: Vec::new(),
             utf16_strings: Vec::new(),

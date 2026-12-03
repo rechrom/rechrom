@@ -17,7 +17,7 @@
 //! ([`FrameFocusClient`], ◇ `DocumentFocusClient`), FrameSelection's
 //! SetFocusedNodeIfNeeded ([`SelectionFocusActions`]), cross-Document focus
 //! event delivery ([`FocusDocumentEventTarget`]) and the keyboard turn of
-//! FocusgroupController (◇ `FocusgroupKeyboardTurn`).
+//! FocusgroupController (the turn's ◇ `FocusEventDispatch`).
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -38,7 +38,7 @@ use interaction_focus::{
         page::{
             focus_controller::{FocusController, FocusDispatchScope, FocusEventDispatch},
             focus_navigation_owner::{
-                FocusgroupKeyboardTurn, PageFocusNavigation, PageFocusNavigationActions,
+                PageFocusNavigation, PageFocusNavigationActions,
             },
         },
     },
@@ -417,23 +417,3 @@ impl interaction_editing::core::editing::selection_focus::FocusedNodeSelectionSo
     }
 }
 
-/// ◇ FocusgroupKeyboardTurn: the keyboard event's LocalFrame leaves, read
-/// from the turn's dispatcher (keyboard_event_manager.cc
-/// DefaultKeyboardEventHandler → FocusgroupController).
-impl FocusgroupKeyboardTurn for EventDispatcher<'_, '_> {
-    fn CaretBrowsingEnabled(&self) -> bool {
-        self.InputFrame()
-            .as_ref()
-            .expect("keyboard LocalFrame input owner")
-            .caret_browsing_enabled
-            .get()
-    }
-    fn HasActiveEditContext(&self) -> bool {
-        self.InputMethodState()
-            .as_ref()
-            .is_some_and(|state| state.GetActiveEditContext().is_some())
-    }
-    fn FocusKeyboardTarget(&self, target: &EventTargetRef, params: &FocusParams) {
-        EventDispatcher::FocusKeyboardTarget(self, target, params)
-    }
-}

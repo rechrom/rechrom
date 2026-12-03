@@ -4,32 +4,13 @@
 //! resident clip owners in resident/svg_clip.rs.
 use super::transformed_hit_test_location::TransformedHitTestLocation;
 use crate::core::layout::hit_test_location::HitTestLocation;
-use foundation::{blink_geometry::transforms::affine_transform::AffineTransform, gfx::RectF};
+// The general container branch delegates children to the same native cursor
+// and original request (ResidentSvgSource, the resident LayoutSVGContainer).
+// ForeignObject children retain their source layer port.
+use crate::resident::svg_dispatch::ResidentSvgSource;
 
-/// The general container branch delegates children to the same native cursor
-/// and original request. ForeignObject children retain their source layer port.
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
-pub trait SVGContainer {
-    fn LocalToSVGParentTransform(&self) -> AffineTransform;
-    fn HasClipPath(&self) -> bool;
-    fn ClipPathHitTest(&self, local: &HitTestLocation) -> bool;
-    fn ChildPaintBlockedByDisplayLock(&self) -> bool;
-    fn PointerEventsBoundingBox(&self) -> bool;
-    fn ObjectBoundingBox(&self) -> RectF;
-    fn HitTestChildren<'r>(
-        &self,
-        result: &mut super::super::hit_test_result::HitTestResult<'r, ()>,
-        location: &HitTestLocation,
-        phase: super::super::hit_test_phase::HitTestPhase,
-    ) -> bool;
-    fn IsObjectBoundingBoxValid(&self) -> bool;
-    fn FilteredDecoratedBoundingBox(&self) -> RectF;
-    fn Node(&self) -> Option<super::super::hit_test_result::HitTestNode>;
-}
 pub fn NodeAtPoint<'r>(
-    container: &dyn SVGContainer,
+    container: &ResidentSvgSource<'_>,
     result: &mut super::super::hit_test_result::HitTestResult<'r, ()>,
     location: &HitTestLocation,
     phase: super::super::hit_test_phase::HitTestPhase,

@@ -107,7 +107,6 @@ impl ScriptNativeObject for AlgorithmHandle {
         self.algorithm.VisitNativeObjects(visit);
     }
 }
-impl interaction_event_dispatch::core::dom::events::add_event_listener_options_resolved::AbortAlgorithmHandle for AlgorithmHandle {}
 pub struct AbortSignal {
     self_: Weak<Self>,
     pub target: Rc<EventTarget>,
@@ -419,8 +418,8 @@ impl interaction_event_dispatch::core::dom::events::add_event_listener_options_r
     fn aborted(&self) -> bool {
         self.Aborted()
     }
-    fn AddAlgorithm(&self,callback:Box<dyn FnOnce()>)->Option<Rc<dyn interaction_event_dispatch::core::dom::events::add_event_listener_options_resolved::AbortAlgorithmHandle>>{
-        self.AddScopedAlgorithm(Rc::new(OnceAlgorithm(RefCell::new(Some(callback))))).map(|h|h as Rc<dyn interaction_event_dispatch::core::dom::events::add_event_listener_options_resolved::AbortAlgorithmHandle>)
+    fn AddAlgorithm(&self,callback:Box<dyn FnOnce()>)->Option<Rc<dyn std::any::Any>>{
+        self.AddScopedAlgorithm(Rc::new(OnceAlgorithm(RefCell::new(Some(callback))))).map(|h|h as Rc<dyn std::any::Any>)
     }
 }
 

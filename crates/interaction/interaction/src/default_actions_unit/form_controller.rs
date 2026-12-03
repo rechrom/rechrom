@@ -318,6 +318,12 @@ mod tests {
             None,
             Rc::new(crate::host_event_clock::HostEventClock),
         );
+        // The Page binds the frame's Document and its focus owners when it
+        // installs the frame's Interaction, before any form state is saved
+        // or restored (browser page/opening.rs, page/local_frame_focus.rs);
+        // the frame dispatcher the controller's save and restore run
+        // through is built over both.
+        crate::testing::BindTestFrame(&engine, &document);
         let controller = PageFormController::Install(document.clone(), engine);
         (document, controller, element)
     }

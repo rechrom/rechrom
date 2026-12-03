@@ -34,7 +34,7 @@ use crate::core::dom::events::{
         Event, EventPathRef, EventRef, EventTarget, EventTargetKind,
         EventTargetRef,
     },
-    event_dispatcher::{DispatchPathAccess, DispatchPathRef},
+    event_dispatcher::DispatchPathRef,
     event_path::{
         DOMEventPathSnapshotRef,
         DocumentIdentityRef, EventPath as DispatchEventPath, EventPathEntry, EventPathNodeFacts,
@@ -118,12 +118,6 @@ impl DomEventTarget {
         let owner = self._document.as_ref()?.borrow();
         let document = owner.GetDocument();
         document.PseudoElementFacts(self.node?.Index(document)?)
-    }
-}
-impl crate::core::dom::events::event::CSSPseudoElement for DomEventTarget {
-    fn Element(&self) -> EventTargetRef {
-        self.CorrespondingElement()
-            .expect("CSSPseudoElement retains its originating element")
     }
 }
 
@@ -452,6 +446,30 @@ impl DomEventTargets {
         .unwrap_or(false)
     }
 
+    /// TreeScope::Retarget (tree_scope.cc:662-689) of `node` against the
+    /// tree scope of `current`'s Node, or against `node`'s Document
+    /// (Document::Retarget) when there is no Node current target
+    /// (event.cc:280-291). A non-node or detached target is returned as is.
+    pub fn Retarget(
+        &self,
+        node: &EventTargetRef,
+        current: Option<&EventTargetRef>,
+    ) -> EventTargetRef {
+        let retargeted = {
+            let owner = self.document.borrow();
+            let document = owner.GetDocument();
+            let Some(index) = node.ToNode().and_then(|node| node.Index(document)) else {
+                return node.clone();
+            };
+            let context = current
+                .and_then(|current| current.ToNode())
+                .and_then(|current| current.Index(document))
+                .unwrap_or_else(|| document.Root());
+            document.NodeHandle(document.RetargetEventSource(index, context))
+        };
+        self.Target(retargeted)
+    }
+
     pub fn InputDeviceCapabilities(
         &self,
         fires_touch: bool,
@@ -566,8 +584,10 @@ impl DomEventPaths {
     }
 }
 
-impl DispatchPathAccess for DomEventPaths {
-    fn InitEventPath(&self, node: &EventTargetRef, event: &EventRef) -> DispatchPathRef {
+// EventDispatcher reaches the path factory directly (event_dispatcher.cc:82-93,
+// 253, 380).
+impl DomEventPaths {
+    pub fn InitEventPath(&self, node: &EventTargetRef, event: &EventRef) -> DispatchPathRef {
         let interface = {
             let mut event = event.borrow_mut();
             let base = event.BaseEventMut();
@@ -578,16 +598,15 @@ impl DispatchPathAccess for DomEventPaths {
         let effect = path.borrow_mut().TakeInitializationEffect();
         if let Some(pseudo) = effect.pseudo_element_target {
             // CSSPseudoElementInterface is stable in the source revision.
-            event.borrow_mut().BaseEventMut().SetPseudoElementTarget(
-                &pseudo,
-                true,
-                self.0.targets.as_ref(),
-            );
+            event
+                .borrow_mut()
+                .BaseEventMut()
+                .SetPseudoElementTarget(&pseudo, true);
         }
         path
     }
 
-    fn EventTargetRespectingTargetRules(&self, node: &EventTargetRef) -> EventTargetRef {
+    pub fn EventTargetRespectingTargetRules(&self, node: &EventTargetRef) -> EventTargetRef {
         if node.IsPseudoElement() && !node.HasActivationBehavior() && node.IsConnected() {
             node.CorrespondingElement()
                 .expect("pseudo target has an originating element")
@@ -794,19 +813,5 @@ impl DomEventPathProjection {
     pub fn PseudoElementTarget(&self) -> Option<EventTargetRef> {
         self.pseudo_element_target
             .map(|node| self.paths.0.targets.Target(node))
-    }
-}
-
-impl crate::core::dom::events::event::CSSPseudoElementFactory for DomEventTargets {
-    fn From(
-        &self,
-        pseudo: &EventTargetRef,
-    ) -> Rc<dyn crate::core::dom::events::event::CSSPseudoElement> {
-        let node = pseudo.ToNode().expect("canonical pseudo EventTarget");
-        self.nodes
-            .borrow()
-            .get(&node)
-            .expect("retained canonical pseudo owner")
-            .clone()
     }
 }

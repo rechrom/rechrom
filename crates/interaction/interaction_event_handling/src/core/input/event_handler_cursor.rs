@@ -288,17 +288,20 @@ impl Cursor {
 // Every reference borrows its canonical owner. GetCursor invokes the existing
 // LayoutObject virtual override; it must not implement CSS cursor selection.
 //
-// TODO(I2): the projection traits below (CursorHitTestLocation through
-// CursorImageContent, CursorPolicyFrame and CursorPage) each have their one
+// The HitTestLocation is its point (HitTestLocation::Point) and the
+// LocalFrame/Page facts are the concrete [`CursorPolicyFrame`].
+//
+// TODO(I3): the node/layout/scrollbar/style-image projection traits below
+// (CursorHitTestResult through CursorImageContent) each have their one
 // production impl in the `interaction` facade's resident cursor projection
-// (hit_testing_unit/cursor.rs, cursor_image.rs). Folding them needs that
-// projection moved down to the concrete hit-test/layout owners or
-// SelectCursor moved up beside it. CursorComputedStyle (several style owners
-// through one macro) and CursorImage (bitmap and SVG container images, Blink's
-// Image virtual) have several impls.
-pub trait CursorHitTestLocation {
-    fn Point(&self) -> PointF;
-}
+// (hit_testing_unit/cursor.rs, cursor_image.rs, ~1,100 lines over
+// interaction_hit_testing node handles and layout::views). Folding them
+// means moving that projection down here onto the concrete hit-test,
+// LayoutObject, PaintLayer and Scrollbar owners, rewriting its borrowed
+// `&dyn` returns as concrete lifetimes; that needs the compiler and the
+// hit_testing unit's owner. CursorComputedStyle (several style owners
+// through one macro) and CursorImage (bitmap and SVG container images,
+// Blink's Image virtual) have several impls and stay.
 pub trait CursorHitTestResult {
     fn InnerPossiblyPseudoNode(&self) -> Option<&dyn CursorNode>;
     fn GetScrollbar(&self) -> Option<&dyn CursorScrollbar>;
@@ -409,30 +412,96 @@ pub enum CursorDocumentUpdateReason {
     kInput,
     kSelection,
 }
-/// The exact LocalFrame facts consumed by SelectCursor/SelectAutoCursor.
-/// Keeping this policy projection separate from View/host cursor publication
-/// lets a prepared resident query borrow its real owners without fabricating a
-/// second EventHandler/View graph.
-pub trait CursorPolicyFrame {
-    fn Page(&self) -> Option<&dyn CursorPage>;
-    fn UpdateStyleAndLayout(&self, reason: CursorDocumentUpdateReason);
-    fn HTMLAreaElementDisplayNoneEnabled(&self) -> bool;
-    fn ResolveColorSchemeForEmbedding(&self, style: &dyn CursorComputedStyle) -> ColorScheme;
-    fn VisibleSelectionInDomTreeIsNone(&self) -> bool;
-    fn ContentLocalToRootAncestorPoint(&self, point: PointF) -> PointF;
-    fn MapContentRectToVisualRectInRootAncestorSpace(&self, rect: Rect) -> Rect;
+/// The exact LocalFrame and Page facts consumed by SelectCursor /
+/// SelectAutoCursor (event_handler.cc:546-854): the frame's editing owner
+/// answers each selection and geometry query, and the Page's ChromeClient
+/// screen info (event_handler.cc:668-687) and preferred color scheme are the
+/// embedding's values. Keeping this policy frame separate from View/host
+/// cursor publication lets a prepared resident query borrow its real owners
+/// without fabricating a second EventHandler/View graph.
+pub struct CursorPolicyFrame<'a> {
+    pub queries: &'a dyn interaction_editing::core::editing::editing_position_context::resident_editing_positions::ResidentEditingPositionQueries,
+    /// ChromeClient::GetScreenInfo(frame).device_scale_factor.
+    pub device_scale_factor: f32,
+    /// ChromeClient::GetScreenInfos(frame).system_cursor_size, in DIP.
+    pub system_cursor_size_dip: SizeF,
+    /// The preferred color scheme StyleEngine::ResolveColorSchemeForEmbedding
+    /// uses for a normal color-scheme.
+    pub preferred_color_scheme: ColorScheme,
 }
-pub trait CursorPage {
-    fn DeviceScaleFactor(&self, frame: &dyn CursorPolicyFrame) -> f32;
-    fn SystemCursorSize(&self, frame: &dyn CursorPolicyFrame) -> SizeF;
-    fn VisibleContentRectExcludingScrollbars(&self) -> Rect;
+impl CursorPolicyFrame<'_> {
+    // frame_->GetDocument()->UpdateStyleAndLayout(reason).
+    pub fn UpdateStyleAndLayout(&self, _: CursorDocumentUpdateReason) {
+        self.queries.UpdateCursorStyleAndLayout();
+    }
+    pub fn HTMLAreaElementDisplayNoneEnabled(&self) -> bool {
+        foundation::RuntimeEnabledFeatures::HTMLAreaElementDisplayNoneEnabled()
+    }
+    // Source: core/css/style_engine.cc:4659-4671
+    // StyleEngine::ResolveColorSchemeForEmbedding.
+    pub fn ResolveColorSchemeForEmbedding(&self, style: &dyn CursorComputedStyle) -> ColorScheme {
+        if style.ColorSchemeFlagsIsNormal() {
+            self.preferred_color_scheme
+        } else if style.DarkColorScheme() {
+            ColorScheme::kDark
+        } else {
+            ColorScheme::kLight
+        }
+    }
+    // frame_->Selection().ComputeVisibleSelectionInDOMTree().IsNone().
+    pub fn VisibleSelectionInDomTreeIsNone(&self) -> bool {
+        self.queries.VisibleSelectionInDomTreeIsNone()
+    }
+    // frame_->ContentLayoutObject()->LocalToAncestorPoint(point, nullptr).
+    pub fn ContentLocalToRootAncestorPoint(&self, point: PointF) -> PointF {
+        let point = self
+            .queries
+            .ContentLocalToRootAncestorPoint(foundation::gfx::PointF::new(point.x, point.y));
+        PointF {
+            x: point.x(),
+            y: point.y(),
+        }
+    }
+    // frame_->ContentLayoutObject()->MapToVisualRectInAncestorSpace(nullptr,
+    // frame_rect).
+    pub fn MapContentRectToVisualRectInRootAncestorSpace(&self, rect: Rect) -> Rect {
+        RectValue(self.queries.MapContentRectToRootAncestorSpace(foundation::gfx::RectF::new(
+            foundation::gfx::PointF::new(rect.origin.x, rect.origin.y),
+            foundation::gfx::SizeF::new(rect.size.width, rect.size.height),
+        )))
+    }
+    // page->GetChromeClient().GetScreenInfo(*frame_).device_scale_factor.
+    pub fn DeviceScaleFactor(&self) -> f32 {
+        self.device_scale_factor
+    }
+    // page->GetChromeClient().GetScreenInfos(*frame_).system_cursor_size.
+    pub fn SystemCursorSize(&self) -> SizeF {
+        self.system_cursor_size_dip
+    }
+    // frame_->View()->LayoutViewport()->VisibleContentRect(
+    // kExcludeScrollbars).
+    pub fn VisibleContentRectExcludingScrollbars(&self) -> Rect {
+        RectValue(self.queries.VisibleContentRectExcludingScrollbars())
+    }
+}
+fn RectValue(rect: foundation::gfx::RectF) -> Rect {
+    Rect {
+        origin: PointF {
+            x: rect.x(),
+            y: rect.y(),
+        },
+        size: SizeF {
+            width: rect.width(),
+            height: rect.height(),
+        },
+    }
 }
 
 // Source: event_handler.h:292-299,340-347,465.
 // The concrete managers are borrowed from the existing EventHandler, including
 // the capture slot and scale (not a second retained state store).
 pub struct EventHandlerCursorPolicy<'a> {
-    pub frame: &'a dyn CursorPolicyFrame,
+    pub frame: &'a CursorPolicyFrame<'a>,
     pub mouse_event_manager: &'a super::mouse_event_manager::MouseEventManagerState,
     pub scroll_manager: &'a interaction_scrolling::core::input::scroll_manager::ScrollManager,
     pub selection_controller:
@@ -500,9 +569,9 @@ impl EventHandlerCursorPolicy<'_> {
     fn ShouldShowResizeForNode(
         &self,
         layout_object: &dyn CursorLayoutObject,
-        location: &dyn CursorHitTestLocation,
+        location: PointF,
     ) -> bool {
-        let point = location.Point();
+        let point = location;
         layout_object
             .EnclosingLayer()
             .GetScrollableArea()
@@ -529,13 +598,14 @@ impl EventHandlerCursorPolicy<'_> {
     // Source: event_handler.h:343-344; event_handler.cc:573-844.
     pub fn SelectCursor(
         &self,
-        location: &dyn CursorHitTestLocation,
+        location: PointF,
         result: &dyn CursorHitTestResult,
     ) -> Option<Cursor> {
         if self.scroll_manager.InResizeMode() {
             return None;
         }
-        let page = self.frame.Page()?;
+        // frame_->GetPage(): a cursor query runs on a frame with its Page.
+        let page = self.frame;
         if self.scroll_manager.MiddleClickAutoscrollInProgress() {
             return None;
         }
@@ -601,11 +671,11 @@ impl EventHandlerCursorPolicy<'_> {
                     .CachedImage()
                     .expect("renderable cursor has CachedImage")
                     .GetImage();
-                let device_scale_factor = page.DeviceScaleFactor(self.frame);
+                let device_scale_factor = page.DeviceScaleFactor();
                 let svg_image_holder;
                 if image.IsSVGImage() {
                     scale *= device_scale_factor;
-                    let default_size = page.SystemCursorSize(self.frame);
+                    let default_size = page.SystemCursorSize();
                     let Some(size_in_device_pixels) = style_image.ImageSize(
                         device_scale_factor,
                         SizeF {
@@ -665,7 +735,7 @@ impl EventHandlerCursorPolicy<'_> {
                     || custom_bitmap_size.height > MAXIMUM_CURSOR_SIZE_WITHOUT_FALLBACK
                 {
                     let ancestor_location =
-                        self.frame.ContentLocalToRootAncestorPoint(location.Point());
+                        self.frame.ContentLocalToRootAncestorPoint(location);
                     let scale_factor = self.state.CursorAccessibilityScaleFactor()
                         * if image.IsSVGImage() {
                             1.0

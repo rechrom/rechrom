@@ -183,7 +183,6 @@ impl PreparedPointerHitTest<'_> {
                     0
                 },
             None,
-            None,
         );
         let mut result = PointerHitResult::new(&request, &location);
         let area = PhysicalRect::new(PhysicalOffset::default(), self.fragments.Cursor().Size());

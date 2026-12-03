@@ -18,7 +18,7 @@ use crate::core::input::pointer_event_manager_frame::{EventHandlerClass, MouseFr
 use interaction_event_dispatch::core::events::pointer_event::PointerEventRef;
 use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;
 use crate::core::frame::local_frame_view::{
-    LocalFramePage, LocalFrameView, LocalFrameViewOwners, VisualViewport,
+    LocalFramePage, LocalFrameView, LocalFrameViewOwners,
 };
 use crate::core::input::gesture_manager::{GestureScrollableArea, GestureSettings};
 use crate::event_dispatch_unit::dispatcher::MouseFrameGeometryRef;
@@ -627,9 +627,6 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
     fn CurrentModifierState(&self) -> i32 {
         self.bound.registry.Modifiers()
     }
-    fn GetVisualViewport(&self) -> &dyn VisualViewport {
-        self
-    }
     fn FocusDocumentView(&self) {
         if let Err(error) = self.bound.dispatcher.FocusNativeDocumentView() {
             self.bound.Fault(error);
@@ -685,6 +682,16 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
             frame.ScheduleAutoscrollAnimation();
         }
     }
+    fn ViewportToRootFrame(&self, point: PointF) -> Option<PointF> {
+        let coordinates = self.Frame()?.NonLocatedContextMenuCoordinates()?;
+        Some(PointF::new(
+            point.x() / coordinates.visual_viewport_scale + coordinates.visual_viewport_offset.x(),
+            point.y() / coordinates.visual_viewport_scale + coordinates.visual_viewport_offset.y(),
+        ))
+    }
+    fn RootFrameToViewport(&self, point: PointF) -> Option<PointF> {
+        self.Frame()?.RootFrameToViewport(point)
+    }
 }
 
 impl EventDispatcher<'_, '_> {
@@ -708,17 +715,5 @@ impl EventDispatcher<'_, '_> {
             },
         );
         Ok(())
-    }
-}
-impl VisualViewport for PageLocalFramePage<'_, '_> {
-    fn ViewportToRootFrame(&self, point: PointF) -> Option<PointF> {
-        let coordinates = self.Frame()?.NonLocatedContextMenuCoordinates()?;
-        Some(PointF::new(
-            point.x() / coordinates.visual_viewport_scale + coordinates.visual_viewport_offset.x(),
-            point.y() / coordinates.visual_viewport_scale + coordinates.visual_viewport_offset.y(),
-        ))
-    }
-    fn RootFrameToViewport(&self, point: PointF) -> Option<PointF> {
-        self.Frame()?.RootFrameToViewport(point)
     }
 }

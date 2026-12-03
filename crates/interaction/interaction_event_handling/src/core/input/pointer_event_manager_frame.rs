@@ -43,17 +43,15 @@ use interaction_input::public::common::input::{
 
 use super::event_handler::{EventHandlerTurn, HitTestResult as Hit, LocalFrameEventDispatch};
 use super::mouse_event_manager::{
-    MouseClickDispatchPort, MouseEventManager, MouseEventManagerState, MousePointerTarget,
+    MouseEventManager, MouseEventManagerState,
 };
 use super::pointer_event_manager::{
-    self as pointer, MousePointerEventDispatchPort, PointerAdjustment,
-    PointerAdjustmentCandidateType, PointerAdjustmentHitTest, PointerEventDOMPort,
-    PointerEventEnvironment, PointerEventTarget, PointerMouseManager, PointerNodeEventContexts,
-    PointerPanAction, PointerResizeArea, PointerTouchAction,
+    self as pointer, PointerAdjustment,
+    PointerAdjustmentCandidateType, PointerEventTarget, PointerPanAction, PointerResizeArea,
+    PointerTouchAction,
 };
 
 use super::touch_adjustment::{PointerAdjustmentDOMFacts, TouchAdjustmentCandidateType};
-use super::touch_event_manager::TouchEventEnvironment;
 use crate::core::frame::local_frame_view::{LocalFramePage, LocalFrameView};
 
 /// The EventHandlerRegistry event handler classes the pointer and touch
@@ -71,27 +69,8 @@ pub enum EventHandlerClass {
 
 /// MouseEventManager's dispatch of the frame's mouse, click and
 /// compatibility pointer events (mouse_event_manager.cc:197-374,
-/// pointer_event_manager.cc:1327-1410).
-// TODO(I2): combination alias over MouseClickDispatchPort + MousePointerEventDispatchPort; its only implementor is the facade's event dispatcher. Merge into the one upward dispatch facet.
-pub trait MouseFrameDispatch: MouseClickDispatchPort + MousePointerEventDispatchPort {}
-impl<T: MouseClickDispatchPort + MousePointerEventDispatchPort + ?Sized> MouseFrameDispatch for T {}
-
-/// Event::GetEventPath()'s NodeEventContexts as PointerEventManager reads
-/// them for its removal checks (pointer_event_manager.cc:1090-1096). The
-/// path owns the contexts; no node list is copied.
-fn EventPathContexts(event: &EventRef) -> Rc<dyn PointerNodeEventContexts> {
-    use interaction_event_dispatch::core::dom::events::event_dispatcher::DispatchPathRef;
-    struct Contexts(DispatchPathRef);
-    impl PointerNodeEventContexts for Contexts {
-        fn Len(&self) -> usize {
-            self.0.borrow().NodeEventContexts().len()
-        }
-        fn GetNode(&self, index: usize) -> EventTargetRef {
-            self.0.borrow().at(index).NodeTarget()
-        }
-    }
-    Rc::new(Contexts(event.borrow().BaseEvent().GetEventPath()))
-}
+/// pointer_event_manager.cc:1327-1410), lent by the frame's dispatcher.
+pub use super::mouse_event_manager::MouseFrameDispatch;
 
 /// PointerEventManager's frame_ (with touch_event_manager_'s frame and the
 /// frame EventHandler's mouse_event_manager_) for one member call.
@@ -216,75 +195,80 @@ impl BoundaryEventDOM for FramePointerFrame<'_, '_> {
     }
 }
 
-impl PointerEventDOMPort for FramePointerFrame<'_, '_> {
-    fn CoordinateContext(&self) -> MouseCoordinateContext {
+// PointerEventManager's frame_->GetDocument() and EventTarget leaves
+// (pointer_event_manager.cc:52-55,174-223,284-289,315-369,580-600,
+// 1081-1095,1173-1183,1261-1264,1382-1407,1499-1503,1537-1538). Synchronous
+// operations may execute script and reenter the manager: no RefCell or event
+// borrow is retained across them.
+impl FramePointerFrame<'_, '_> {
+    pub fn CoordinateContext(&self) -> MouseCoordinateContext {
         self.dispatcher.MouseCoordinateContext()
     }
     // frame_->GetEventHandlerRegistry().HasEventHandlers(kPointerEvent).
-    fn HasPointerEventHandlers(&self) -> bool {
+    pub fn HasPointerEventHandlers(&self) -> bool {
         self.dispatcher.HasEventHandlers(EventHandlerClass::kPointerEvent)
     }
     // ...HasEventHandlers(kPointerRawUpdateEvent).
-    fn HasPointerRawUpdateEventHandlers(&self) -> bool {
+    pub fn HasPointerRawUpdateEventHandlers(&self) -> bool {
         self.dispatcher
             .HasEventHandlers(EventHandlerClass::kPointerRawUpdateEvent)
     }
-    fn HasEventListeners(&self, target: &EventTargetRef, name: &str) -> bool {
+    pub fn HasEventListeners(&self, target: &EventTargetRef, name: &str) -> bool {
         self.dispatcher.HasEventListeners(target, name)
     }
     // The frame Document's tree relations, read on its live Document
     // (Node::parentNode, ParentOrShadowHostElement,
     // IsShadowIncludingInclusiveAncestorOf, IsElement).
-    fn IsElement(&self, node: &EventTargetRef) -> bool {
+    pub fn IsElement(&self, node: &EventTargetRef) -> bool {
         self.document.IsElement(node)
     }
-    fn ParentNode(&self, node: &EventTargetRef) -> Option<EventTargetRef> {
+    pub fn ParentNode(&self, node: &EventTargetRef) -> Option<EventTargetRef> {
         self.document.ParentNode(node)
     }
-    fn ParentOrShadowHostElement(&self, node: &EventTargetRef) -> Option<EventTargetRef> {
+    pub fn ParentOrShadowHostElement(&self, node: &EventTargetRef) -> Option<EventTargetRef> {
         self.document.ParentOrShadowHostElement(node)
     }
-    fn IsShadowIncludingInclusiveAncestorOf(
+    pub fn IsShadowIncludingInclusiveAncestorOf(
         &self,
         a: &EventTargetRef,
         node: &EventTargetRef,
     ) -> bool {
         self.document.IsShadowIncludingInclusiveAncestorOf(a, node)
     }
-    fn OwnerDocument(&self, node: &EventTargetRef) -> EventTargetRef {
+    pub fn OwnerDocument(&self, node: &EventTargetRef) -> EventTargetRef {
         self.document
             .OwnerDocumentTarget(node)
             .expect("pointer target belongs to the frame Document")
     }
     // node.GetDocument().GetFrame(): this frame for a node of its Document.
-    fn FrameForElement(&self, node: &EventTargetRef) -> Option<Rc<()>> {
+    pub fn FrameForElement(&self, node: &EventTargetRef) -> Option<Rc<()>> {
         self.document.ReadNode(node, |_, _| self.frame.clone())
     }
     // frame_->GetDocument()->domWindow(), present with the view.
-    fn View(&self) -> Option<AbstractViewRef> {
+    pub fn View(&self) -> Option<AbstractViewRef> {
         Some(self.document.WindowView())
     }
-    fn ViewForElement(&self, node: &EventTargetRef) -> Option<AbstractViewRef> {
+    pub fn ViewForElement(&self, node: &EventTargetRef) -> Option<AbstractViewRef> {
         self.FrameForElement(node).and_then(|_| self.View())
     }
     // frame_->DomWindow()->IsSecureContext().
-    fn IsSecureContext(&self) -> bool {
+    pub fn IsSecureContext(&self) -> bool {
         self.document
             .ReadDocument(|document| document.SecurityContext().IsSecureContext())
     }
     // HTMLCanvasElement::NeedsUnbufferedInputEvents (pointer_event_manager.cc:
     // 315-322).
-    fn NeedsUnbufferedInputEvents(&self, node: &EventTargetRef) -> bool {
+    pub fn NeedsUnbufferedInputEvents(&self, node: &EventTargetRef) -> bool {
         self.document
             .ReadNode(node, |document, index| {
                 document.CanvasNeedsUnbufferedInputEvents(index)
             })
             .unwrap_or(false)
     }
-    fn RequestUnbufferedInputEvents(&self) {
+    pub fn RequestUnbufferedInputEvents(&self) {
         self.dispatcher.RequestUnbufferedInputEvents()
     }
-    fn AnchorElementInteractionTrackerOnPointerEvent(
+    pub fn AnchorElementInteractionTrackerOnPointerEvent(
         &self,
         target: &EventTargetRef,
         event: &PointerEventRef,
@@ -292,18 +276,18 @@ impl PointerEventDOMPort for FramePointerFrame<'_, '_> {
         self.dispatcher
             .AnchorElementInteractionTrackerOnPointerEvent(target, event)
     }
-    fn HandlePopoverLightDismiss(&self, event: &PointerEventRef, target: &EventTargetRef) {
+    pub fn HandlePopoverLightDismiss(&self, event: &PointerEventRef, target: &EventTargetRef) {
         self.dispatcher.HandlePopoverLightDismiss(event, target)
     }
-    fn HandleDialogLightDismiss(&self, event: &PointerEventRef, target: &EventTargetRef) {
+    pub fn HandleDialogLightDismiss(&self, event: &PointerEventRef, target: &EventTargetRef) {
         self.dispatcher.HandleDialogLightDismiss(event, target)
     }
-    fn HandlePointerEventsForInterestFor(&self, target: &EventTargetRef, name: &str) {
+    pub fn HandlePointerEventsForInterestFor(&self, target: &EventTargetRef, name: &str) {
         self.dispatcher.HandlePointerEventsForInterestFor(target, name)
     }
     // EventTarget::DispatchEvent (pointer_event_manager.cc:288-340): a
     // trusted dispatch through the frame's dispatcher.
-    fn DispatchEvent(
+    pub fn DispatchEvent(
         &self,
         target: &EventTargetRef,
         _: &PointerEventRef,
@@ -313,7 +297,7 @@ impl PointerEventDOMPort for FramePointerFrame<'_, '_> {
     }
     // pointer_event_manager.cc:1174-1220: HitTestResultInFrame with
     // kTouchEvent | kReadOnly | kActive.
-    fn HitTestTouchPointer(&self, event: &WebPointerEvent) -> PointerEventTarget {
+    pub fn HitTestTouchPointer(&self, event: &WebPointerEvent) -> PointerEventTarget {
         self.Hit(
             *event.pointer_properties.PositionInWidget(),
             RequestType::kTouchEvent as u32
@@ -323,20 +307,17 @@ impl PointerEventDOMPort for FramePointerFrame<'_, '_> {
         .map_or_else(PointerEventTarget::default, |hit| self.Target(hit))
     }
     // pointer_event_manager.cc:1351-1360: the mouse release's kRelease hit.
-    fn HitTestMouseRelease(&self, event: &WebMouseEvent) -> Option<EventTargetRef> {
+    pub fn HitTestMouseRelease(&self, event: &WebMouseEvent) -> Option<EventTargetRef> {
         self.Hit(
             *event.pointer_properties.PositionInWidget(),
             RequestType::kRelease as u32,
         )
         .and_then(|hit| self.Target(hit).target_element)
     }
-    fn NodeEventContexts(&self, event: &EventRef) -> Rc<dyn PointerNodeEventContexts> {
-        EventPathContexts(event)
-    }
     // frame.GetEventHandler().GetPointerEventManager()
     // .AppendTouchIdForCanceledPointerDown: only this frame's member is
     // reachable from its turn.
-    fn AppendTouchIdForCanceledPointerDown(&self, frame: &Rc<()>, id: u32) {
+    pub fn AppendTouchIdForCanceledPointerDown(&self, frame: &Rc<()>, id: u32) {
         if Rc::ptr_eq(frame, &self.frame) {
             self.pointer.AppendTouchIdForCanceledPointerDown(id)
         } else {
@@ -346,26 +327,26 @@ impl PointerEventDOMPort for FramePointerFrame<'_, '_> {
     }
 }
 
-/// The rect-based hit test of one touch adjustment.
-struct AdjustmentHit(Option<(HitTestLocation, Hit)>);
-impl PointerAdjustmentHitTest for AdjustmentHit {
-    fn AsAny(&self) -> &dyn std::any::Any {
-        self
-    }
-}
+/// The rect-based hit test of one touch adjustment
+/// (pointer_event_manager.cc:503-542): the hit-test owner's location/result
+/// pair. The manager never stores or duplicates a hit tree.
+pub struct AdjustmentHit(Option<(HitTestLocation, Hit)>);
 
-impl PointerEventEnvironment for FramePointerFrame<'_, '_> {
-    fn CurrentFrame(&self) -> Rc<()> {
+// PointerEventManager's frame_, LocalFrameView, Page and widget leaves
+// (pointer_event_manager.cc:486-542,726-733,790-815,834-862,886-888,
+// 906-925,1038-1067).
+impl FramePointerFrame<'_, '_> {
+    pub fn CurrentFrame(&self) -> Rc<()> {
         self.frame.clone()
     }
-    fn PointerLockedElement(&self) -> Option<EventTargetRef> {
+    pub fn PointerLockedElement(&self) -> Option<EventTargetRef> {
         // The current native host has no PointerLockController owner.
         None
     }
     // The pointer event of a remote or other local frame
     // (pointer_event_manager.cc:788-796): this frame's turn routes only its
     // own events.
-    fn HandlePointerEventOnFrame(
+    pub fn HandlePointerEventOnFrame(
         &self,
         _: &Rc<()>,
         _: &WebPointerEvent,
@@ -375,17 +356,17 @@ impl PointerEventEnvironment for FramePointerFrame<'_, '_> {
         self.dispatcher
             .MissingSourceLeaf("PointerEventManager::HandlePointerEvent subframe routing")
     }
-    fn ShouldDiscardEventTargetingFrame(&self, _: &WebPointerEvent, frame: &Rc<()>) -> bool {
+    pub fn ShouldDiscardEventTargetingFrame(&self, _: &WebPointerEvent, frame: &Rc<()>) -> bool {
         // This Page's root frame has no embedding frame rectangle to move.
         !Rc::ptr_eq(frame, &self.frame)
     }
-    fn DomNodeId(&self, node: &EventTargetRef) -> i32 {
+    pub fn DomNodeId(&self, node: &EventTargetRef) -> i32 {
         interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node)
             .and_then(|id| i32::try_from(id).ok())
             .unwrap_or(0)
     }
     // LocalFrame::NotifyUserActivation(frame, kInteraction).
-    fn NotifyUserActivation(&self, frame: &Rc<()>) {
+    pub fn NotifyUserActivation(&self, frame: &Rc<()>) {
         if Rc::ptr_eq(frame, &self.frame) {
             self.dispatcher.NotifyUserActivation();
         } else {
@@ -393,7 +374,7 @@ impl PointerEventEnvironment for FramePointerFrame<'_, '_> {
                 .MissingSourceLeaf("LocalFrame::NotifyUserActivation subframe");
         }
     }
-    fn EffectiveTouchActionAtPointerDown(
+    pub fn EffectiveTouchActionAtPointerDown(
         &self,
         event: &WebPointerEvent,
         node: &EventTargetRef,
@@ -401,7 +382,7 @@ impl PointerEventEnvironment for FramePointerFrame<'_, '_> {
         self.EffectiveTouchActionAtPointer(event, node)
     }
     // TouchActionUtil::EffectiveTouchActionAtPointer (touch_action_util.cc).
-    fn EffectiveTouchActionAtPointer(
+    pub fn EffectiveTouchActionAtPointer(
         &self,
         event: &WebPointerEvent,
         node: &EventTargetRef,
@@ -416,39 +397,39 @@ impl PointerEventEnvironment for FramePointerFrame<'_, '_> {
             ),
         )
     }
-    fn SetTouchAction(&self, action: PointerTouchAction) {
+    pub fn SetTouchAction(&self, action: PointerTouchAction) {
         self.dispatcher.SetTouchAction(action)
     }
-    fn SetPanAction(&self, action: PointerPanAction) {
+    pub fn SetPanAction(&self, action: PointerPanAction) {
         self.dispatcher.SetPanAction(action)
     }
-    fn EnclosingLayerScrollableArea(
+    pub fn EnclosingLayerScrollableArea(
         &self,
         node: &EventTargetRef,
     ) -> Option<Rc<dyn PointerResizeArea>> {
         interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node)
             .and_then(|id| self.view.ScrollControls().EnclosingLayerScrollableArea(id))
     }
-    fn ConvertFromRootFrame(&self, _: &Rc<()>, point: PointF) -> PointF {
+    pub fn ConvertFromRootFrame(&self, _: &Rc<()>, point: PointF) -> PointF {
         self.FromRootFrame(point)
     }
-    fn DeviceScaleFactor(&self) -> f32 {
+    pub fn DeviceScaleFactor(&self) -> f32 {
         self.page.DeviceScaleFactor()
     }
-    fn PageScaleFactor(&self) -> f32 {
+    pub fn PageScaleFactor(&self) -> f32 {
         self.page.PageScaleFactor()
     }
-    fn HandwritingRadius(&self) -> i32 {
+    pub fn HandwritingRadius(&self) -> i32 {
         pointer::kStylusWritableAdjustmentSizeDip as i32
     }
-    fn GetHitTestRectForAdjustment(&self, width: f32, height: f32) -> (f32, f32) {
+    pub fn GetHitTestRectForAdjustment(&self, width: f32, height: f32) -> (f32, f32) {
         self.view.GetHitTestRectForAdjustment(width, height)
     }
-    fn HitTestAdjustmentRect(
+    pub fn HitTestAdjustmentRect(
         &self,
         point: PointF,
         size: (f32, f32),
-    ) -> Rc<dyn PointerAdjustmentHitTest> {
+    ) -> Rc<AdjustmentHit> {
         let point = self.FromRootFrame(point);
         let size = PhysicalSize::new(
             LayoutUnit::FromFloatRound(size.0),
@@ -456,17 +437,12 @@ impl PointerEventEnvironment for FramePointerFrame<'_, '_> {
         );
         Rc::new(AdjustmentHit(self.view.HitTestAdjustmentRect(point, size)))
     }
-    fn BestNodeForHitTestResult(
+    pub fn BestNodeForHitTestResult(
         &self,
         kind: PointerAdjustmentCandidateType,
-        hit: &dyn PointerAdjustmentHitTest,
+        hit: &AdjustmentHit,
     ) -> Option<PointerAdjustment> {
-        let (location, result) = hit
-            .AsAny()
-            .downcast_ref::<AdjustmentHit>()
-            .expect("the frame's adjustment hit")
-            .0
-            .as_ref()?;
+        let (location, result) = hit.0.as_ref()?;
         let kind = match kind {
             PointerAdjustmentCandidateType::kClickable => TouchAdjustmentCandidateType::kClickable,
             PointerAdjustmentCandidateType::kStylusWritable => {
@@ -482,7 +458,7 @@ impl PointerEventEnvironment for FramePointerFrame<'_, '_> {
     }
     // frame_->GetEventHandler().CacheTouchAdjustmentResult
     // (pointer_event_manager.cc:1015-1036).
-    fn CacheTouchAdjustmentResult(&self, id: u32, point: PointF) {
+    pub fn CacheTouchAdjustmentResult(&self, id: u32, point: PointF) {
         self.turn
             .Frame(&self.frame)
             .Handler()
@@ -490,22 +466,25 @@ impl PointerEventEnvironment for FramePointerFrame<'_, '_> {
     }
 }
 
-impl PointerMouseManager for FramePointerFrame<'_, '_> {
-    fn Clear(&self) {
+// The frame EventHandler's MouseEventManager as PointerEventManager's
+// mouse_event_manager_ (pointer_event_manager.cc:100,261,1012-1015,1214,
+// 1221-1226,1274-1284,1360).
+impl FramePointerFrame<'_, '_> {
+    pub fn Clear(&self) {
         self.mouse.ClearSourceInputState();
     }
-    fn SetElementUnderMouse(&self, target: Option<EventTargetRef>, event: &WebMouseEvent) {
-        MousePointerEventDispatchPort::SetElementUnderMouse(
+    pub fn SetElementUnderMouse(&self, target: Option<EventTargetRef>, event: &WebMouseEvent) {
+        MouseFrameDispatch::SetElementUnderMouse(
             &*self.dispatcher.MouseDispatch(),
             &self.mouse,
             target.as_ref(),
             event,
         );
     }
-    fn GetElementUnderMouse(&self) -> Option<EventTargetRef> {
+    pub fn GetElementUnderMouse(&self) -> Option<EventTargetRef> {
         MouseEventManager::WithState(self.mouse.clone()).GetElementUnderMouse()
     }
-    fn DispatchMouseEvent(
+    pub fn DispatchMouseEvent(
         &self,
         target: Option<EventTargetRef>,
         name: &str,
@@ -524,7 +503,7 @@ impl PointerMouseManager for FramePointerFrame<'_, '_> {
         )
     }
     // mouse_event_manager.cc:327-374; the click's own result.
-    fn DispatchMouseClickIfNeeded(
+    pub fn DispatchMouseClickIfNeeded(
         &self,
         target: Option<EventTargetRef>,
         captured: Option<EventTargetRef>,
@@ -535,8 +514,8 @@ impl PointerMouseManager for FramePointerFrame<'_, '_> {
         up: Option<PointerTargetRef>,
     ) -> WebInputEventResult {
         let dispatch = self.dispatcher.MouseDispatch();
-        let down = down.as_ref().map(|value| value as &dyn MousePointerTarget);
-        let up = up.as_ref().map(|value| value as &dyn MousePointerTarget);
+        let down = down.as_ref();
+        let up = up.as_ref();
         MouseEventManager::WithState(self.mouse.clone()).DispatchMouseClickIfNeededWithDispatch(
             &*dispatch,
             target.as_ref(),
@@ -550,70 +529,69 @@ impl PointerMouseManager for FramePointerFrame<'_, '_> {
     }
 }
 
-impl TouchEventEnvironment for FramePointerFrame<'_, '_> {
-    fn OwnerDocument(&self, node: &EventTargetRef) -> EventTargetRef {
-        PointerEventDOMPort::OwnerDocument(self, node)
-    }
+// TouchEventManager's frame_ and touch_sequence_document_ leaves
+// (touch_event_manager.cc:34-697).
+impl FramePointerFrame<'_, '_> {
     // touch_sequence_document_->GetFrame()->View().
-    fn FrameHasView(&self, document: &EventTargetRef) -> bool {
+    pub fn FrameHasView(&self, document: &EventTargetRef) -> bool {
         self.FrameForElement(document).is_some()
     }
     // touch_sequence_document_->GetPage().
-    fn DocumentHasPage(&self, document: &EventTargetRef) -> bool {
+    pub fn DocumentHasPage(&self, document: &EventTargetRef) -> bool {
         self.FrameForElement(document).is_some()
             && self.document.ReadDocument(|document| document.IsActive())
     }
     // touch_event_manager.cc:466-470: the frame's touch handler classes.
-    fn HasTouchHandlers(&self, _: &EventTargetRef) -> bool {
+    pub fn HasTouchHandlers(&self, _: &EventTargetRef) -> bool {
         self.dispatcher.HasEventHandlers(EventHandlerClass::kTouchEvent)
     }
-    fn ViewForDocument(&self, document: &EventTargetRef) -> Option<AbstractViewRef> {
+    pub fn ViewForDocument(&self, document: &EventTargetRef) -> Option<AbstractViewRef> {
         self.ViewForElement(document)
     }
-    fn TouchCapabilitiesForDocument(
+    pub fn TouchCapabilitiesForDocument(
         &self,
         document: &EventTargetRef,
     ) -> Option<InputDeviceCapabilitiesRef> {
         self.FrameForElement(document)
             .map(|_| self.document.InputDeviceCapabilities(true))
     }
-    fn LayoutZoomFactor(&self, _: &EventTargetRef) -> f32 {
+    pub fn LayoutZoomFactor(&self, _: &EventTargetRef) -> f32 {
         self.view.LayoutZoomFactor()
     }
     // touch_event_manager.cc:131-145: the root-frame point in the
     // Document's contents.
-    fn RootFrameToDocument(&self, _: &EventTargetRef, point: PointF) -> PointF {
+    pub fn RootFrameToDocument(&self, _: &EventTargetRef, point: PointF) -> PointF {
         let point = self.FromRootFrame(point);
         let offset = self.view.LayoutViewportScrollOffset();
         PointF::new(point.x() + offset.x(), point.y() + offset.y())
     }
-    fn LayoutViewportScrollOffset(&self, _: &EventTargetRef) -> PointF {
+    pub fn LayoutViewportScrollOffset(&self, _: &EventTargetRef) -> PointF {
         self.view.LayoutViewportScrollOffset()
     }
-    fn DocumentToFrame(&self, _: &EventTargetRef, point: PointF) -> PointF {
+    pub fn DocumentToFrame(&self, _: &EventTargetRef, point: PointF) -> PointF {
         let offset = self.view.LayoutViewportScrollOffset();
         PointF::new(point.x() - offset.x(), point.y() - offset.y())
     }
-    fn HitTestTouchNode(
+    pub fn HitTestTouchNode(
         &self,
         _: &EventTargetRef,
         event: &WebPointerEvent,
     ) -> Option<EventTargetRef> {
         self.HitTestTouchPointer(event).target_element
     }
-    fn IsVerticalScrollEnforced(&self, _: &EventTargetRef) -> bool {
+    pub fn IsVerticalScrollEnforced(&self, _: &EventTargetRef) -> bool {
         // No host policy currently enables Document's vertical-scroll
         // enforcement (document.cc IsVerticalScrollEnforced's permissions
         // policy default).
         false
     }
-    fn HasBlockingTouchHandlerInAncestorPath(&self, node: &EventTargetRef) -> bool {
+    pub fn HasBlockingTouchHandlerInAncestorPath(&self, node: &EventTargetRef) -> bool {
         self.dispatcher.HasBlockingTouchHandlerInAncestorPath(node)
     }
-    fn SetTouchAction(&self, action: PointerTouchAction) {
-        self.dispatcher.SetTouchAction(action)
-    }
-    fn DispatchEvent(&self, target: &EventTargetRef, event: EventRef) -> DispatchEventResult {
+    // touch_event_target->DispatchEvent(*touch_event) (touch_event_manager.cc
+    // DispatchTouchEventFromAccumulatdTouchPoints): a trusted dispatch through
+    // the frame's dispatcher.
+    pub fn DispatchTouchEvent(&self, target: &EventTargetRef, event: EventRef) -> DispatchEventResult {
         self.dispatcher.MouseDispatch().DispatchEvent(target, &event)
     }
 }

@@ -20,7 +20,7 @@ use std::{any::Any, rc::Weak};
 use dom::persistent_document::DOMNodeType;
 use dom::DOM;
 use interaction::events::{
-    AbortAlgorithmHandle, EventHandlerRegistryTarget, EventHandlerRegistryTargets, EventListener,
+    EventHandlerRegistryTarget, EventHandlerRegistryTargets, EventListener,
     EventListenerRef, EventRef, EventTarget, EventTargetHost, EventTargetKind, ExecutionContext,
     RegisteredEventListener, ScriptForbiddenScope, TaskAttributionState,
 };
@@ -43,7 +43,7 @@ pub trait ListenerBindingGraph {
     fn RegisterListenerAbortAlgorithm(
         &self,
         listener: &EventListenerRef,
-        handle: Rc<dyn AbortAlgorithmHandle>,
+        handle: Rc<dyn std::any::Any>,
     );
 }
 
@@ -352,7 +352,7 @@ impl EventTargetHost for ListenerTargetHost {
     fn RegisterAbortAlgorithm(
         &self,
         listener: EventListenerRef,
-        handle: Rc<dyn AbortAlgorithmHandle>,
+        handle: Rc<dyn std::any::Any>,
     ) {
         let graph = self.graph.upgrade().expect("live binding graph");
         graph.RegisterListenerAbortAlgorithm(&listener, handle);
@@ -365,7 +365,7 @@ impl EventTargetHost for ListenerTargetHost {
     fn PostEventTask(&self, _: u32, _: Box<dyn FnOnce()>) {
         panic!("queued DOM events require the Document task-runner port")
     }
-    fn CaptureCurrentTaskState(&self) -> Option<Rc<dyn TaskAttributionState>> {
+    fn CaptureCurrentTaskState(&self) -> Option<Rc<TaskAttributionState>> {
         None
     }
 }

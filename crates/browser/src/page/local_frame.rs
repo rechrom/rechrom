@@ -438,7 +438,6 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
                 let request = HitTestResultRequest::<()>::new(
                     RequestType::kReadOnly as u32 | RequestType::kActive as u32,
                     None,
-                    None,
                 );
                 let result = query
                     .HitTestNoLifecycleUpdate(&location, &request)
@@ -1470,7 +1469,6 @@ impl LocalFrame {
                 | RequestType::kReadOnly as u32
                 | RequestType::kActive as u32
                 | RequestType::kIgnoreClipping as u32,
-            None,
             None,
         );
         let hit = query.HitTestNoLifecycleUpdate(&location, &request).ok()?;

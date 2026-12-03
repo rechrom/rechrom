@@ -2,7 +2,7 @@
 //! Scrollbar algorithms stay in InteractionScroll; Layout owns resize used
 //! values and geometry. Page supplies only scoped native calls and effects.
 use crate::core::input::pointer_event_manager::{
-    PointerResizeArea, PointerResizeTransform, PointerScrollbar,
+    PointerResizeArea, PointerResizeTransform,
 };
 use foundation::{gfx, Persistent};
 use interaction_input::public::common::input::{
@@ -116,7 +116,7 @@ impl PagePointerScrollControlOwners {
         self.scrollbars.borrow_mut().clear();
         self.areas.borrow_mut().clear();
     }
-    pub fn Scrollbar(&self, owner: Persistent<Scrollbar>) -> Rc<dyn PointerScrollbar> {
+    pub fn Scrollbar(&self, owner: Persistent<Scrollbar>) -> Rc<dyn crate::core::input::event_handler::Scrollbar> {
         self.NativeScrollbar(owner)
     }
     fn NativeScrollbar(&self, owner: Persistent<Scrollbar>) -> Rc<NativePointerScrollbar> {
@@ -151,17 +151,17 @@ impl PagePointerScrollControlOwners {
     pub fn EventHandlerScrollbar(
         &self,
         owner: Persistent<Scrollbar>,
-    ) -> Rc<dyn crate::core::input::event_handler::EventHandlerScrollbar> {
+    ) -> Rc<dyn crate::core::input::event_handler::Scrollbar> {
         self.NativeScrollbar(owner)
     }
     /// Captured EventHandler results reuse the original overflow-control owner;
     /// converting back must never manufacture a different Scrollbar identity.
     pub(crate) fn HitTestScrollbar(
         &self,
-        scrollbar: &Rc<dyn crate::core::input::event_handler::EventHandlerScrollbar>,
+        scrollbar: &Rc<dyn crate::core::input::event_handler::Scrollbar>,
     ) -> Option<interaction_hit_testing::core::layout::hit_test_result::ScrollbarRef> {
         let native = self.scrollbars.borrow().values().find_map(|native| {
-            let candidate: Rc<dyn crate::core::input::event_handler::EventHandlerScrollbar> =
+            let candidate: Rc<dyn crate::core::input::event_handler::Scrollbar> =
                 native.clone();
             Rc::ptr_eq(&candidate, scrollbar).then(|| native.owner.clone())
         })?;
@@ -406,7 +406,7 @@ impl NativePointerScrollbar {
         }
     }
 }
-impl crate::core::input::event_handler::EventHandlerScrollbar for NativePointerScrollbar {
+impl crate::core::input::event_handler::Scrollbar for NativePointerScrollbar {
     fn HandleGestureTapOrPress(&self, event: &WebGestureEvent) -> bool {
         let handled = scrollbar::HandleGestureTapOrPress(self, event);
         self.CheckError();
@@ -441,8 +441,6 @@ impl crate::core::input::event_handler::EventHandlerScrollbar for NativePointerS
         scrollbar::MouseExited(self);
         self.CheckError();
     }
-}
-impl PointerScrollbar for NativePointerScrollbar {
     fn HandlePointerEvent(&self, event: &WebPointerEvent) -> bool {
         let handled = scrollbar::HandlePointerEvent(self, event);
         if let Some(error) = self.error.borrow_mut().take() {
@@ -714,7 +712,7 @@ impl PointerResizeArea for NativePointerResizeOwner {
 /// The frame view's Scrollbar and resize-area owners as PointerEventManager
 /// and GestureManager reach them (core `LocalFrameView::ScrollControls`).
 impl crate::core::frame::local_frame_view::FrameScrollControls for PagePointerScrollControlOwners {
-    fn Scrollbar(&self, owner: Persistent<Scrollbar>) -> Rc<dyn PointerScrollbar> {
+    fn Scrollbar(&self, owner: Persistent<Scrollbar>) -> Rc<dyn crate::core::input::event_handler::Scrollbar> {
         PagePointerScrollControlOwners::Scrollbar(self, owner)
     }
     fn HandleGestureTapOrPress(

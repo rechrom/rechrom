@@ -21,7 +21,7 @@ use crate::{
 };
 use crate::{
     core::input::event_handler::{
-        EventHandler, EventHandlerFrame, EventHandlerHitTest, EventHandlerScrollbar,
+        EventHandler, EventHandlerFrame, EventHandlerHitTest, Scrollbar,
         EventHandlerTurn, HitTestResult, },
     ownership::InteractionDocument,
 };
@@ -495,7 +495,7 @@ impl PageEventHandlerHitTest {
         }
     }
     fn NewResult(&self, hit_type: u32, location: &HitTestLocation) -> HitTestResult {
-        PointerHitResult::new(&HitTestResultRequest::new(hit_type, None, None), location)
+        PointerHitResult::new(&HitTestResultRequest::new(hit_type, None), location)
     }
     fn Query(
         &self,
@@ -560,7 +560,7 @@ impl EventHandlerHitTest for PageEventHandlerHitTest {
             Err(error) => std::panic::panic_any(error),
         }
     }
-    fn Scrollbar(&self, result: &HitTestResult) -> Option<Rc<dyn EventHandlerScrollbar>> {
+    fn Scrollbar(&self, result: &HitTestResult) -> Option<Rc<dyn Scrollbar>> {
         Some(
             self.controls.EventHandlerScrollbar(
                 result
@@ -573,7 +573,7 @@ impl EventHandlerHitTest for PageEventHandlerHitTest {
     }
     fn HitTestScrollbar(
         &self,
-        scrollbar: &Rc<dyn EventHandlerScrollbar>,
+        scrollbar: &Rc<dyn Scrollbar>,
     ) -> Option<interaction_hit_testing::core::layout::hit_test_result::ScrollbarRef> {
         self.controls.HitTestScrollbar(scrollbar)
     }

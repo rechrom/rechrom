@@ -31,39 +31,13 @@ use interaction_input::public::common::input::{
 
 use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
 
-use super::pointer_event_manager::{PointerEventTarget, PointerTouchAction, PointerTouchManager};
+use super::pointer_event_manager::{PointerEventTarget, PointerTouchAction};
+use super::pointer_event_manager_frame::FramePointerFrame;
 
-/// Source virtual operations on the existing Frame/Document/registry owners.
-/// Dispatch may synchronously reenter this manager; no state borrow crosses it.
-// TODO(I2): one impl (FramePointerFrame, pointer_event_manager_frame.rs); fold onto it once PointerEventManager takes the concrete frame (lifetime restructure).
-pub trait TouchEventEnvironment {
-    fn OwnerDocument(&self, node: &EventTargetRef) -> EventTargetRef;
-    fn FrameHasView(&self, document: &EventTargetRef) -> bool;
-    fn DocumentHasPage(&self, document: &EventTargetRef) -> bool;
-    fn HasTouchHandlers(&self, document: &EventTargetRef) -> bool;
-    fn ViewForDocument(&self, document: &EventTargetRef) -> Option<AbstractViewRef>;
-    fn TouchCapabilitiesForDocument(
-        &self,
-        document: &EventTargetRef,
-    ) -> Option<InputDeviceCapabilitiesRef>;
-    fn LayoutZoomFactor(&self, document: &EventTargetRef) -> f32;
-    fn RootFrameToDocument(&self, document: &EventTargetRef, point: PointF) -> PointF;
-    fn LayoutViewportScrollOffset(&self, document: &EventTargetRef) -> PointF;
-    fn DocumentToFrame(&self, document: &EventTargetRef, point: PointF) -> PointF;
-    /// kTouchEvent|kReadOnly|kActive, after ConvertFromRootFrame and LayoutUnit
-    /// rounding in that document's resident frame owner (cc:511-523).
-    fn HitTestTouchNode(
-        &self,
-        document: &EventTargetRef,
-        event: &WebPointerEvent,
-    ) -> Option<EventTargetRef>;
-    fn IsVerticalScrollEnforced(&self, document: &EventTargetRef) -> bool;
-    /// cc:34-51: consult the canonical EventHandlerRegistry target membership
-    /// for DOMWindow and NodeTraversal::InclusiveAncestorsOf(node).
-    fn HasBlockingTouchHandlerInAncestorPath(&self, node: &EventTargetRef) -> bool;
-    fn SetTouchAction(&self, action: PointerTouchAction);
-    fn DispatchEvent(&self, target: &EventTargetRef, event: EventRef) -> DispatchEventResult;
-}
+// The frame's Document, Frame, EventHandlerRegistry and resident hit-test
+// leaves are its FramePointerFrame (pointer_event_manager_frame.rs), lent for
+// one member call. Dispatch may synchronously reenter this manager; no state
+// borrow crosses it.
 
 // Source: touch_event_manager.h:77-97.
 #[derive(Clone)]
@@ -134,8 +108,8 @@ impl Default for TouchEventManagerState {
     }
 }
 
-pub struct TouchEventManager<'a> {
-    environment: Rc<dyn TouchEventEnvironment + 'a>,
+pub struct TouchEventManager<'a, 'scope> {
+    environment: Rc<FramePointerFrame<'a, 'scope>>,
     /// frame_->GetDocument(): the frame's live Document, whose Node facts
     /// (IsTextNode, FlatTreeTraversal::Parent, IsElement, IsPseudoElement,
     /// ParentOrShadowHostElement, IsShadowIncludingInclusiveAncestorOf;
@@ -187,10 +161,10 @@ fn SetWebTouchEventAttributesFromWebPointerEvent(
     touch.SetModifiers(pointer.GetModifiers());
 }
 
-impl<'a> TouchEventManager<'a> {
+impl<'a, 'scope> TouchEventManager<'a, 'scope> {
     // Source: touch_event_manager.cc:151-167.
     pub fn new(
-        environment: Rc<dyn TouchEventEnvironment + 'a>,
+        environment: Rc<FramePointerFrame<'a, 'scope>>,
         document: Rc<DomEventTargets>,
     ) -> Self {
         Self {
@@ -203,7 +177,7 @@ impl<'a> TouchEventManager<'a> {
     /// owner. Rebinding does not clear active touches or coalesced history.
     pub fn WithState(
         state: Rc<TouchEventManagerState>,
-        environment: Rc<dyn TouchEventEnvironment + 'a>,
+        environment: Rc<FramePointerFrame<'a, 'scope>>,
         document: Rc<DomEventTargets>,
     ) -> Self {
         Self {
@@ -455,7 +429,7 @@ impl<'a> TouchEventManager<'a> {
                 let event = EventRef::new(event);
                 result = MergeEventResult(
                     result,
-                    ToWebInputEventResult(self.environment.DispatchEvent(&target, event)),
+                    ToWebInputEventResult(self.environment.DispatchTouchEvent(&target, event)),
                 );
             }
         }
@@ -688,45 +662,4 @@ impl<'a> TouchEventManager<'a> {
 
 fn TargetKey(target: &EventTargetRef) -> usize {
     Rc::as_ptr(target) as *const () as usize
-}
-
-impl PointerTouchManager for TouchEventManager<'_> {
-    fn Clear(&self) {
-        Self::Clear(self);
-    }
-    fn HandlePseudoElementRemoval(&self, pseudo: &EventTargetRef) {
-        Self::HandlePseudoElementRemoval(self, pseudo);
-    }
-    fn FlushEvents(&self) -> WebInputEventResult {
-        Self::FlushEvents(self)
-    }
-    fn IsAnyTouchActive(&self) -> bool {
-        Self::IsAnyTouchActive(self)
-    }
-    fn CurrentTouchDownElement(&self) -> Option<EventTargetRef> {
-        Self::CurrentTouchDownElement(self)
-    }
-    fn GetTouchPointerNode(
-        &self,
-        event: &WebPointerEvent,
-        target: &PointerEventTarget,
-    ) -> Option<EventTargetRef> {
-        Self::GetTouchPointerNode(self, event, target)
-    }
-    fn UpdateTouchAttributeMapsForPointerDown(
-        &self,
-        event: &WebPointerEvent,
-        node: &EventTargetRef,
-        action: PointerTouchAction,
-    ) {
-        Self::UpdateTouchAttributeMapsForPointerDown(self, event, node, action);
-    }
-    fn HandleTouchPoint(
-        &self,
-        event: &WebPointerEvent,
-        coalesced: &[WebPointerEvent],
-        target: &PointerEventTarget,
-    ) {
-        Self::HandleTouchPoint(self, event, coalesced, target);
-    }
 }

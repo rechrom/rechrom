@@ -639,7 +639,7 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
                 *self.error.borrow_mut() = Some(MouseSelectionError::Geometry(
                     super::frame_selection_positions::SelectionPositionsError::HitTest(e),
                 ));
-                H::new(&HitTestResultRequest::new(flags, None, None), &location)
+                H::new(&HitTestResultRequest::new(flags, None), &location)
             }
         }
     }

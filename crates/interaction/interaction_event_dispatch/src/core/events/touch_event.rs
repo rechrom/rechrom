@@ -144,21 +144,21 @@ impl EventInterface for TouchEvent {
     }
 }
 
-// Source: touch.cc CloneWithNewTarget and touch_list.cc.
-impl crate::core::dom::events::event_path::Touch for Touch {
-    fn ClientX(&self) -> f64 {
+// Source: touch.cc CloneWithNewTarget and touch.h accessors.
+impl Touch {
+    /// Touch::clientX reads the original retained client_pos_, distinct from
+    /// page coordinates and AbsoluteLocation (touch.h:87, touch.cc:61-76).
+    pub fn ClientX(&self) -> f64 {
         self.client_position.x() as f64
     }
-    fn AbsoluteLocation(&self) -> PointF {
+    /// Touch::AbsoluteLocation, retained with this retargeted Touch.
+    pub fn AbsoluteLocation(&self) -> PointF {
         self.absolute_location
     }
-    fn target(&self) -> Option<EventTargetRef> {
+    pub fn target(&self) -> Option<EventTargetRef> {
         Some(self.target.clone())
     }
-    fn CloneWithNewTarget(
-        &self,
-        target: EventTargetRef,
-    ) -> crate::core::dom::events::event_path::TouchRef {
+    pub fn CloneWithNewTarget(&self, target: EventTargetRef) -> path::TouchRef {
         Rc::new(Self {
             target,
             ..self.clone()
@@ -166,58 +166,52 @@ impl crate::core::dom::events::event_path::Touch for Touch {
     }
 }
 
-struct TouchValues(Vec<path::TouchRef>);
-impl path::TouchList for TouchValues {
-    fn length(&self) -> usize {
+/// Blink's TouchList (touch_list.h): the Touch values one list view holds.
+pub struct TouchListValues(Vec<path::TouchRef>);
+impl TouchListValues {
+    pub fn length(&self) -> usize {
         self.0.len()
     }
-    fn item(&self, index: usize) -> path::TouchRef {
+    pub fn item(&self, index: usize) -> path::TouchRef {
         self.0[index].clone()
     }
-    fn Append(&mut self, touch: path::TouchRef) {
+    pub fn Append(&mut self, touch: path::TouchRef) {
         self.0.push(touch);
     }
 }
 fn list(values: TouchList) -> path::TouchListRef {
-    Rc::new(RefCell::new(TouchValues(
-        values
-            .iter()
-            .map(|touch| touch.clone() as path::TouchRef)
-            .collect(),
-    )))
+    Rc::new(RefCell::new(TouchListValues(values.iter().cloned().collect())))
 }
 fn empty_list() -> path::TouchListRef {
-    Rc::new(RefCell::new(TouchValues(Vec::new())))
-}
-impl path::TouchEvent for TouchEvent {
-    fn touches(&self) -> Option<path::TouchListRef> {
-        Some(self.touches.clone())
-    }
-    fn targetTouches(&self) -> Option<path::TouchListRef> {
-        Some(self.target_touches.clone())
-    }
-    fn changedTouches(&self) -> Option<path::TouchListRef> {
-        Some(self.changed_touches.clone())
-    }
+    Rc::new(RefCell::new(TouchListValues(Vec::new())))
 }
 // Source: touch_event_context.cc. Scope-specific lists replace the same event's
 // list views immediately before that scope's listeners are called.
-struct TouchContext {
+pub struct TouchEventContext {
     touches: path::TouchListRef,
     target: path::TouchListRef,
     changed: path::TouchListRef,
 }
-impl path::TouchEventContext for TouchContext {
-    fn Touches(&self) -> path::TouchListRef {
+impl TouchEventContext {
+    /// TreeScopeEventContext::EnsureTouchEventContext's
+    /// MakeGarbageCollected<TouchEventContext>() (touch_event_context.cc).
+    pub fn Create() -> path::TouchEventContextRef {
+        Rc::new(Self {
+            touches: empty_list(),
+            target: empty_list(),
+            changed: empty_list(),
+        })
+    }
+    pub fn Touches(&self) -> path::TouchListRef {
         self.touches.clone()
     }
-    fn TargetTouches(&self) -> path::TouchListRef {
+    pub fn TargetTouches(&self) -> path::TouchListRef {
         self.target.clone()
     }
-    fn ChangedTouches(&self) -> path::TouchListRef {
+    pub fn ChangedTouches(&self) -> path::TouchListRef {
         self.changed.clone()
     }
-    fn HandleLocalEvents(&self, event: &crate::core::dom::events::event::EventRef) {
+    pub fn HandleLocalEvents(&self, event: &crate::core::dom::events::event::EventRef) {
         let owner = event
             .Typed::<TouchEvent>()
             .expect("canonical TouchEvent owner");
@@ -225,16 +219,6 @@ impl path::TouchEventContext for TouchContext {
         touch.touches = self.touches.clone();
         touch.target_touches = self.target.clone();
         touch.changed_touches = self.changed.clone();
-    }
-}
-struct TouchContextFactory;
-impl path::TouchEventContextFactory for TouchContextFactory {
-    fn Create(&self) -> path::TouchEventContextRef {
-        Rc::new(TouchContext {
-            touches: empty_list(),
-            target: empty_list(),
-            changed: empty_list(),
-        })
     }
 }
 struct TouchDispatchHook;
@@ -248,7 +232,7 @@ impl EventDispatchHook for TouchDispatchHook {
             dispatcher
                 .GetEventPath()
                 .borrow()
-                .AdjustForTouchEvent(&*touch.borrow(), &TouchContextFactory);
+                .AdjustForTouchEvent(&*touch.borrow());
         }
         dispatcher.Dispatch()
     }

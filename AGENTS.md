@@ -569,8 +569,16 @@ swap/present are host responsibilities.
   `InteractionOutput`. Outside `crates/interaction` code names only
   `Interaction`, `InteractionEngine`, the Page topics
   `interaction::{mutation, queries, output, input_events, embedder}` and the
-  WebAPI topics (`events`, `script`, `editor`, `forms`, `navigation`, ...);
-  the unit modules are crate-private. These packages never
+  WebAPI topics `interaction::{events, script, clipboard, fileapi, abort,
+  navigation, forms, close_watcher, editor, pointer, performance}`, and
+  depends on no internal Interaction package; the unit modules, `core` and
+  `frame` are crate-private. Inside, packages depend one way in layers
+  (`interaction_input`, `interaction_output` → `_hit_testing` →
+  `_event_dispatch` → `_focus`, `_scrolling` → `_editing` → `_default` →
+  `_event_handling` → facade) and declare no adapter layer (`*Backend`,
+  `*Family`, `*Adapter`, `Production*`, `Persistent*`, `adapter`
+  modules). `tools/crate_ladder` (`interaction_three_doors`) enforces it.
+  These packages never
   invoke Style, Layout, Paint, Compositor or Renderer, never retain a copied
   interaction tree, never buffer synchronous DOM effects past listener
   reentry, and never depend back on the facade.
