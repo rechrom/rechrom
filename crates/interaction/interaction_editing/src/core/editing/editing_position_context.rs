@@ -113,6 +113,7 @@ fn IsElementFocusable(
     .IsFocusable(index)
 }
 mod clipboard_geometry;
+pub(crate) use clipboard_geometry::ClipboardEventTarget;
 mod markup_geometry;
 pub use markup_geometry::{
     SerializeMarkupBody, SerializeMarkupRange, SerializeMarkupRangeWithAncestor,

@@ -6,7 +6,7 @@ use std::{cell::RefCell, rc::Rc};
 use crate::core::editing::local_frame_selection::{CompositionTextQuery as Q, CompositionTextResult as V};
 use crate::core::editing::commands::{
     clipboard_commands::{
-        self as commands, ClipboardHtml, CopyCutCommands, PasteCommands, PrimaryClipboardSnapshot,
+        self as commands, ClipboardHtml, PrimaryClipboardSnapshot,
     },
     editor_command_table::{EditorCommandSource as Source, EnabledFunction, ExecuteFunction as F},
 };
@@ -98,7 +98,8 @@ pub fn ExecuteFromSource(
         _ => unreachable!(),
     })
 }
-struct ClipboardCommandsOwner<'a> {
+/// ClipboardCommands' paste, copy and cut leaves (clipboard_commands.cc).
+pub(crate) struct ClipboardCommandsOwner<'a> {
     dispatcher: &'a dyn EditingEventDispatch,
     identity: u128,
     transfer: RefCell<Option<Rc<DataTransfer>>>,
@@ -310,16 +311,15 @@ impl<'a> ClipboardCommandsOwner<'a> {
             .is_some_and(|s| s.GetActiveEditContext().is_some())
     }
 }
-impl PasteCommands for ClipboardCommandsOwner<'_> {
-    type Error = &'static str;
-    fn Source(&self) -> Source {
+impl ClipboardCommandsOwner<'_> {
+    pub(crate) fn Source(&self) -> Source {
         self.source
     }
-    fn Behavior(
+    pub(crate) fn Behavior(
         &self,
     ) -> Result<
         crate::core::editing::editing_behavior::EditingBehaviorType,
-        Self::Error,
+        &'static str,
     > {
         self.dispatcher
             .FrameSelection()
@@ -327,21 +327,21 @@ impl PasteCommands for ClipboardCommandsOwner<'_> {
             .map(|s| s.editing_behavior)
             .ok_or("ClipboardCommands EditingBehavior Settings")
     }
-    fn ReadPrimarySelection(&self) -> Result<PrimaryClipboardSnapshot, Self::Error> {
+    pub(crate) fn ReadPrimarySelection(&self) -> Result<PrimaryClipboardSnapshot, &'static str> {
         self.dispatcher
             .FrameSelection()
             .ReadPrimarySelection()
             .map(|snapshot| self.ClipboardSnapshot(snapshot))
             .map_err(|_| "ClipboardHost primary selection read")
     }
-    fn ReadClipboard(&self) -> Result<PrimaryClipboardSnapshot, Self::Error> {
+    pub(crate) fn ReadClipboard(&self) -> Result<PrimaryClipboardSnapshot, &'static str> {
         self.dispatcher
             .FrameSelection()
             .ReadClipboard()
             .map(|snapshot| self.ClipboardSnapshot(snapshot))
             .map_err(|_| "ClipboardHost standard read")
     }
-    fn DispatchPaste(&self, snapshot: &PrimaryClipboardSnapshot) -> Result<bool, Self::Error> {
+    pub(crate) fn DispatchPaste(&self, snapshot: &PrimaryClipboardSnapshot) -> Result<bool, &'static str> {
         let Some(target) = self.Target() else {
             return Ok(true);
         };
@@ -359,70 +359,59 @@ impl PasteCommands for ClipboardCommandsOwner<'_> {
         transfer.SetAccessPolicyNumb();
         Ok(result == interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult::kNotCanceled)
     }
-    fn FrameIsCurrent(&self) -> bool {
+    pub(crate) fn FrameIsCurrent(&self) -> bool {
         self.Current()
     }
-    fn CanPaste(&self) -> bool {
+    pub(crate) fn CanPaste(&self) -> bool {
         self.dispatcher.FrameSelection().PrepareEditing();
         self.dispatcher
             .FrameSelection()
             .VisibleSelectionRootEditableElement()
             .is_some()
     }
-    fn UpdateStyleAndLayoutForEditing(&self) -> Result<(), Self::Error> {
+    pub(crate) fn UpdateStyleAndLayoutForEditing(&self) -> Result<(), &'static str> {
         self.dispatcher.FrameSelection().PrepareEditing();
         Ok(())
     }
-    fn SelectionHasFocus(&self) -> bool {
+    pub(crate) fn SelectionHasFocus(&self) -> bool {
         self.Focus()
     }
-    fn CanEditRichly(&self) -> bool {
+    pub(crate) fn CanEditRichly(&self) -> bool {
         crate::core::editing::ime::local_input_method_controller::PasteCanEditRichly(self.dispatcher)
     }
-    fn DispatchBeforeInput(
+    pub(crate) fn DispatchBeforeInput(
         &self,
         snapshot: &PrimaryClipboardSnapshot,
         rich: bool,
-    ) -> Result<bool, Self::Error> {
+    ) -> Result<bool, &'static str> {
         let transfer = self.Transfer(snapshot, rich);
         *self.transfer.borrow_mut() = Some(transfer.clone());
         Ok(self.DispatchInput(InputType::kInsertFromPaste, Some(transfer)))
     }
-    fn HasActiveEditContext(&self) -> bool {
+    pub(crate) fn HasActiveEditContext(&self) -> bool {
         self.ActiveEditContext()
     }
-    fn PasteFromClipboard(&self, snapshot: &PrimaryClipboardSnapshot) -> Result<(), Self::Error> {
+    pub(crate) fn PasteFromClipboard(&self, snapshot: &PrimaryClipboardSnapshot) -> Result<(), &'static str> {
         crate::core::editing::ime::local_input_method_controller::PasteFromClipboard(
             self.dispatcher,
             snapshot,
             self.transfer.borrow_mut().take(),
         )
     }
-    fn PasteAsPlainText(&self, snapshot: &PrimaryClipboardSnapshot) -> Result<(), Self::Error> {
+    pub(crate) fn PasteAsPlainText(&self, snapshot: &PrimaryClipboardSnapshot) -> Result<(), &'static str> {
         crate::core::editing::ime::local_input_method_controller::PastePlainText(self.dispatcher, snapshot)
     }
 }
-impl CopyCutCommands for ClipboardCommandsOwner<'_> {
-    type Error = &'static str;
-    fn Source(&self) -> Source {
-        self.source
-    }
-    fn UpdateStyleAndLayoutForEditing(&self) -> Result<(), Self::Error> {
-        self.dispatcher.FrameSelection().PrepareEditing();
-        Ok(())
-    }
-    fn DispatchCopyOrCut(&self, cut: bool) -> Result<bool, Self::Error> {
+impl ClipboardCommandsOwner<'_> {
+    pub(crate) fn DispatchCopyOrCut(&self, cut: bool) -> Result<bool, &'static str> {
         self.DispatchWritableEvent(if cut { "cut" } else { "copy" })
     }
-    fn FrameIsCurrent(&self) -> bool {
-        self.Current()
-    }
-    fn CanCopy(&self) -> bool {
+    pub(crate) fn CanCopy(&self) -> bool {
         self.dispatcher.FrameSelection().PrepareEditing();
         self.Range() && !self.Password()
     }
-    fn CanCut(&self) -> bool {
-        if !CopyCutCommands::CanCopy(self) {
+    pub(crate) fn CanCut(&self) -> bool {
+        if !self.CanCopy() {
             return false;
         }
         let Some(selection) = self.dispatcher.FrameSelection().Current() else {
@@ -438,13 +427,10 @@ impl CopyCutCommands for ClipboardCommandsOwner<'_> {
                 })
             })
     }
-    fn SelectionIsHidden(&self) -> bool {
+    pub(crate) fn SelectionIsHidden(&self) -> bool {
         !self.Focus() && (!self.Range() || self.Control().is_some())
     }
-    fn SelectionHasFocus(&self) -> bool {
-        self.Focus()
-    }
-    fn WriteSelectionToClipboard(&self) -> Result<(), Self::Error> {
+    pub(crate) fn WriteSelectionToClipboard(&self) -> Result<(), &'static str> {
         let frame = self.dispatcher.FrameSelection();
         let Some(selection) = frame.Current() else {
             return Ok(());
@@ -491,13 +477,10 @@ impl CopyCutCommands for ClipboardCommandsOwner<'_> {
             })
             .map_err(|_| "ClipboardHost selection write")
     }
-    fn DispatchBeforeCut(&self) -> Result<bool, Self::Error> {
+    pub(crate) fn DispatchBeforeCut(&self) -> Result<bool, &'static str> {
         Ok(self.DispatchInput(InputType::kDeleteByCut, None))
     }
-    fn HasActiveEditContext(&self) -> bool {
-        self.ActiveEditContext()
-    }
-    fn DeleteSelection(&self) -> Result<(), Self::Error> {
+    pub(crate) fn DeleteSelection(&self) -> Result<(), &'static str> {
         crate::core::editing::ime::local_input_method_controller::DeleteCutSelection(
             self.dispatcher,
             self.Smart(),
