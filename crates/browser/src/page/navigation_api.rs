@@ -1325,13 +1325,10 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
     }
     fn BeginNavigationEventTiming(
         &self,
-        event: &Rc<dyn NavigateEvent>,
+        event: &Rc<NavigateEventOwner>,
     ) -> (Box<dyn Any>, Option<PerformanceTimelineEntryIdInfo>) {
         let timing = if let Some(performance) = self.performance.borrow().upgrade() {
-            let native = event
-                .AsAny()
-                .downcast_ref::<NavigateEventOwner>()
-                .expect("native NavigateEvent");
+            let native: &NavigateEventOwner = event;
             NavigationEventTiming::new(performance, event.EventRef(), native.data.user_initiated)
         } else {
             NavigationEventTiming::ForAbsentFrame()
@@ -1378,12 +1375,8 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
         _: &dyn ScriptInvocation,
         kind: NavigationType,
         current: Option<Rc<dyn NavigationHistoryEntry>>,
-        event: &Rc<dyn NavigateEvent>,
+        event: &Rc<NavigateEventOwner>,
     ) -> Rc<NavigationTransitionOwner> {
-        let event = event
-            .AsAny()
-            .downcast_ref::<NavigateEventOwner>()
-            .expect("native NavigateEvent");
         NavigationTransitionOwner::new(kind, current, event.destination.clone())
     }
     fn SkeletonLoaderNavigateIfPresent(&self, url: &str) {

@@ -73,26 +73,6 @@ pub struct NavigateEventInit {
     pub download_request: Option<String>,
     pub has_ua_visual_transition: bool,
 }
-/// Required native NavigateEvent (navigate_event.cc:236-582): the event owner
-/// retains AbortController, handlers, deferred-commit pipe and promise lists.
-/// Its Abort calls this same NavigationApi::ClearOngoingEventIf/DidAbort.
-// TODO(I2): one impl (NavigateEventOwner, sibling module); name the concrete owner (also used by
-// the browser window).
-pub trait NavigateEvent: ScriptNativeObject {
-    fn EventRef(&self) -> interaction_event_dispatch::core::dom::events::event::EventRef;
-    fn DefaultPrevented(&self) -> bool;
-    fn SignalAborted(&self) -> bool;
-    fn HasNavigationActions(&self) -> bool;
-    fn Abort(&self, invocation: &dyn ScriptInvocation, error: Rc<dyn ScriptValue>);
-    fn MaybeCommitImmediately(&self, invocation: &dyn ScriptInvocation);
-    fn MaybeDeferCrossDocumentCommit(
-        &self,
-        invocation: &dyn ScriptInvocation,
-        params: &Rc<NavigateEventDispatchParams>,
-    );
-    fn FinalizeNavigationActionPromisesList(&self, invocation: &dyn ScriptInvocation);
-    fn React(&self, invocation: &dyn ScriptInvocation);
-}
 // Kept: script callback, the V8 restore callback WebAPI binds.
 pub trait NavigationRestoreCallback {
     fn VisitScriptValues(&self, visit: &mut dyn FnMut(Rc<dyn ScriptValue>));
@@ -183,7 +163,7 @@ pub trait NavigationApiEnvironment {
     fn NavigateEventEnvironment(&self) -> Rc<dyn NavigateEventEnvironment>;
     fn BeginNavigationEventTiming(
         &self,
-        event: &Rc<dyn NavigateEvent>,
+        event: &Rc<NavigateEventOwner>,
     ) -> (
         Box<dyn std::any::Any>,
         Option<PerformanceTimelineEntryIdInfo>,
@@ -202,7 +182,7 @@ pub trait NavigationApiEnvironment {
         invocation: &dyn ScriptInvocation,
         kind: NavigationType,
         current: Option<Rc<dyn NavigationHistoryEntry>>,
-        event: &Rc<dyn NavigateEvent>,
+        event: &Rc<NavigateEventOwner>,
     ) -> Rc<super::navigation_transition::NavigationTransitionOwner>;
     fn SkeletonLoaderNavigateIfPresent(&self, url: &str);
     fn SkeletonLoaderCancelIfPresent(&self);
@@ -222,7 +202,7 @@ struct State {
     ongoing_tracker: Option<Rc<NavigationApiMethodTrackerOwner>>,
     upcoming_non_traverse: Option<Rc<NavigationApiMethodTrackerOwner>>,
     upcoming_traverse: HashMap<String, Rc<NavigationApiMethodTrackerOwner>>,
-    ongoing_event: Option<Rc<dyn NavigateEvent>>,
+    ongoing_event: Option<Rc<NavigateEventOwner>>,
     transition: Option<Rc<super::navigation_transition::NavigationTransitionOwner>>,
     restore_callbacks: Vec<Rc<dyn NavigationRestoreCallback>>,
 }
@@ -465,7 +445,9 @@ impl NavigationApi {
             }
             if let Some(event) = &event {
                 if self.environment.HasFrame() {
-                    event.React(invocation);
+                    if let Err(error) = event.React(invocation) {
+                        event.Abort(invocation, error);
+                    }
                 }
             }
         });
@@ -600,7 +582,7 @@ impl NavigationApi {
             download_request: params.download_filename.clone(),
             has_ua_visual_transition: params.has_ua_visual_transition,
         };
-        let event: Rc<dyn NavigateEvent> = NavigateEventOwner::new(
+        let event = NavigateEventOwner::new(
             e.NavigateEventEnvironment(),
             self.self_.clone(),
             invocation,
@@ -672,11 +654,15 @@ impl NavigationApi {
                 e.CreateTransition(invocation, navigation_type, self.CurrentEntry(), &event);
             self.state.borrow_mut().transition = Some(transition);
             invocation.TraceNativeObject(self.Retain());
-            event.MaybeCommitImmediately(invocation);
+            if let Err(error) = event.MaybeCommitImmediately(invocation) {
+                event.Abort(invocation, error);
+            }
         } else if params.event_type == NavigateEventType::CrossDocument {
             e.SkeletonLoaderNavigateIfPresent(&params.URL());
             e.StartNavigationPreviewIfNeeded();
-            event.MaybeDeferCrossDocumentCommit(invocation, &params);
+            if let Err(error) = event.MaybeDeferCrossDocumentCommit(invocation) {
+                event.Abort(invocation, error);
+            }
         }
         if event.HasNavigationActions() {
             NavigateDispatchResult::Intercept

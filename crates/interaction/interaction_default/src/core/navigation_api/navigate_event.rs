@@ -904,47 +904,6 @@ fn ScrollName(value: NavigationScrollBehavior) -> &'static str {
         NavigationScrollBehavior::Manual => "manual",
     }
 }
-
-impl super::navigation_api::NavigateEvent for NavigateEventOwner {
-    fn EventRef(&self) -> EventRef {
-        self.EventRef()
-    }
-    fn DefaultPrevented(&self) -> bool {
-        self.DefaultPrevented()
-    }
-    fn SignalAborted(&self) -> bool {
-        self.SignalAborted()
-    }
-    fn HasNavigationActions(&self) -> bool {
-        self.HasNavigationActions()
-    }
-    fn Abort(&self, i: &dyn ScriptInvocation, error: Value) {
-        self.Abort(i, error);
-    }
-    fn MaybeCommitImmediately(&self, i: &dyn ScriptInvocation) {
-        if let Err(error) = self.MaybeCommitImmediately(i) {
-            self.Abort(i, error);
-        }
-    }
-    fn MaybeDeferCrossDocumentCommit(
-        &self,
-        i: &dyn ScriptInvocation,
-        _: &Rc<NavigateEventDispatchParams>,
-    ) {
-        if let Err(error) = self.MaybeDeferCrossDocumentCommit(i) {
-            self.Abort(i, error);
-        }
-    }
-    fn FinalizeNavigationActionPromisesList(&self, i: &dyn ScriptInvocation) {
-        self.FinalizeNavigationActionPromisesList(i);
-    }
-    fn React(&self, i: &dyn ScriptInvocation) {
-        if let Err(error) = self.React(i) {
-            self.Abort(i, error);
-        }
-    }
-}
-
 impl ScriptNativeObject for NavigateEventOwner {
     fn AsAny(&self) -> &dyn std::any::Any {
         self
