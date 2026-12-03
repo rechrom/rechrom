@@ -848,9 +848,9 @@ struct ImplPresentation {
     /// The injected impl task runner's TimeTicks domain.
     clock: browser::page::PageCompositorClockMapping,
     /// Move-only frames cc submitted to this Page's LayerTreeFrameSink.
-    outbound_frames: VecDeque<compositor::CompositorFrameSubmission>,
+    outbound_frames: VecDeque<compositor::frame::CompositorFrameSubmission>,
     /// InputHandlerProxy results of outputs not returned to an input call.
-    input_effects: Vec<compositor::CompositorInputEffect>,
+    input_effects: Vec<compositor::output::CompositorInputEffect>,
     needs_begin_frames: bool,
     work_pending: bool,
     /// A budget-limited Poll left runnable typed impl tasks
@@ -971,7 +971,7 @@ impl ImplPresentation {
     /// queue, which acknowledges each submission (Chromium acknowledges at
     /// this boundary, before Viz draws the frame). Returns whether a frame
     /// was submitted.
-    fn accept_output(&mut self, first: compositor::CompositorOutput) -> io::Result<bool> {
+    fn accept_output(&mut self, first: compositor::output::CompositorOutput) -> io::Result<bool> {
         let mut pending = VecDeque::from([first]);
         let mut submitted = false;
         let mut turns = 0usize;
@@ -995,7 +995,7 @@ impl ImplPresentation {
             let compositor = self.compositor.as_mut().expect("initialized compositor");
             pending.push_back(
                 compositor
-                    .DidReceiveFrameAck()
+                    .Apply(compositor::mutation::CompositorMutation::DidReceiveCompositorFrameAck)
                     .map_err(|error| io::Error::other(error.to_string()))?,
             );
         }
@@ -1018,7 +1018,7 @@ impl ImplPresentation {
 
     fn output_result(
         &mut self,
-        output: compositor::CompositorOutput,
+        output: compositor::output::CompositorOutput,
     ) -> io::Result<CompositorWheelResult> {
         let submitted = self.accept_output(output)?;
         Ok(self.take_input_result(submitted))
@@ -1044,14 +1044,14 @@ impl ImplPresentation {
         &mut self,
         args: foundation::begin_frame::BeginFrameArgs,
     ) -> io::Result<CompositorWheelResult> {
-        use compositor::adapter::begin_frame::{BeginFrameArgs, BeginFrameArgsType, BeginFrameId};
+        use compositor::frame::{BeginFrameArgs, BeginFrameArgsType, BeginFrameId};
         let Some(compositor) = self.compositor.as_mut() else {
             return Ok(CompositorWheelResult::default());
         };
         let mut trace = browser_tracing::span("compositor", "PageCompositor.PhysicalBeginFrame");
         trace.set("source_id", args.source_id as f64);
         trace.set("sequence", args.sequence_number as f64);
-        let interval = compositor::adapter::time::TimeDelta::Microseconds(
+        let interval = compositor::frame::TimeDelta::Microseconds(
             args.interval.as_micros().min(i64::MAX as u128) as i64,
         );
         let output = compositor
@@ -1101,7 +1101,7 @@ impl ImplPresentation {
             return Ok(());
         };
         let output = compositor
-            .ReclaimResources(resources)
+            .Apply(compositor::mutation::CompositorMutation::ReclaimResources(resources))
             .map_err(|error| io::Error::other(error.to_string()))?;
         self.accept_output(output)?;
         Ok(())
@@ -1113,7 +1113,7 @@ impl ImplPresentation {
             .compositor
             .as_mut()
             .ok_or_else(|| io::Error::other("redraw requires a presentable compositor tree"))?
-            .RequestRedraw()
+            .Apply(compositor::mutation::CompositorMutation::SetNeedsRedraw)
             .map_err(|error| io::Error::other(error.to_string()))?;
         self.accept_output(output)?;
         Ok(())
@@ -1137,7 +1137,10 @@ impl ImplPresentation {
             .compositor
             .as_mut()
             .ok_or_else(|| io::Error::other("presentation feedback requires a compositor"))?
-            .DidPresentFrame(frame_token, details)
+            .Apply(compositor::mutation::CompositorMutation::DidPresentCompositorFrame {
+                frame_token,
+                details,
+            })
             .map_err(|error| io::Error::other(error.to_string()))?;
         self.output_result(output)
     }
@@ -1145,7 +1148,7 @@ impl ImplPresentation {
     /// InputHandlerProxy routing of an impl-side compositor mutation.
     fn compositor_input(
         &mut self,
-        input: compositor::CompositorMutation,
+        input: compositor::mutation::CompositorMutation,
     ) -> io::Result<CompositorWheelResult> {
         let output = self
             .compositor
@@ -1153,7 +1156,7 @@ impl ImplPresentation {
             .ok_or_else(|| {
                 io::Error::other("wheel input requires a committed resident compositor")
             })?
-            .Mutate(input)
+            .Apply(input)
             .map_err(|error| io::Error::other(error.to_string()))?;
         // External presentation receives its next frame opportunity from
         // the host's BeginFrames.
@@ -1169,20 +1172,18 @@ impl ImplPresentation {
             timestamp,
             browser::page::InputWidgetScale(self.input_scale),
         );
-        self.compositor_input(compositor::CompositorMutation::Input(input))
+        self.compositor_input(compositor::mutation::CompositorMutation::Input(input))
     }
 
     /// A mutation continued from the document's source owner (main-thread
     /// hit test, DOM wheel acknowledgement, scrollbar gestures).
+    /// `CompositorEngine::Apply` rejects a LayerTreeHost (main-thread) setter.
     fn continue_compositor_mutation(
         &mut self,
-        mutation: compositor::CompositorMutation,
+        mutation: compositor::mutation::CompositorMutation,
     ) -> io::Result<CompositorWheelResult> {
         if self.compositor.is_none() {
             return Err(io::Error::other("external Page compositor is not started"));
-        }
-        if mutation.IsMainThreadMutation() {
-            return Err(io::Error::other("main compositor mutation on the impl side"));
         }
         self.compositor_input(mutation)
     }
@@ -1229,7 +1230,7 @@ impl ImplPresentation {
                 GeneratedFlingEvent::Wheel(event) => {
                     let (mut wheel, input) = browser::page::CanonicalFlingWheelInput(&event);
                     let result =
-                        self.compositor_input(compositor::CompositorMutation::Input(input))?;
+                        self.compositor_input(compositor::mutation::CompositorMutation::Input(input))?;
                     wheel.compositor_owned = result.compositor_owned;
                     wheel.compositor_nonblocking = result.dom_ack.is_none();
                     if let Some(request) = result.dom_ack {
@@ -1327,7 +1328,7 @@ impl ImplPresentation {
                 &dispatch.event,
                 dispatch.dispatch_id,
             )?;
-            let result = self.compositor_input(compositor::CompositorMutation::Input(input))?;
+            let result = self.compositor_input(compositor::mutation::CompositorMutation::Input(input))?;
             self.gesture_acks(&result.gesture_acks);
             self.deliver_input_effects(result.effects, main);
         } else {
@@ -1980,7 +1981,7 @@ fn run_impl(
                     _ => unreachable!("input-handler task"),
                 };
                 let result = presentation
-                    .continue_compositor_mutation(compositor::CompositorMutation::Input(input))?;
+                    .continue_compositor_mutation(compositor::mutation::CompositorMutation::Input(input))?;
                 assert!(
                     result.dom_ack.is_none(),
                     "source continuation cannot redispatch its DOM wheel"

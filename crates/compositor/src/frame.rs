@@ -1,0 +1,19 @@
+//! The frame values of boundary 7 and of the frame door: the moved
+//! `CompositorFrameSubmission` (components/viz/common CompositorFrame with
+//! its LocalSurfaceId), the quad materials the embedding inspects, the
+//! viz::BeginFrameArgs of `CompositorEngine::BeginFrame` and the cc time
+//! values they carry.
+
+pub use crate::{
+    CompositorFrame, CompositorFrameMetadata, CompositorFrameSubmission, CompositorRenderPass,
+};
+// components/viz/common/quads/draw_quad.h material.
+pub use viz_common::draw_quad::QuadMaterial;
+// components/viz/common/surfaces/local_surface_id.h.
+pub use compositor_values::surface_id::LocalSurfaceId;
+// gfx::Rect (damage and output rects).
+pub use compositor_tree::geometry::Rect;
+// components/viz/common/frame_sinks/begin_frame_args.h.
+pub use compositor_values::begin_frame::{BeginFrameArgs, BeginFrameArgsType, BeginFrameId};
+// base::TimeDelta / base::TimeTicks of the cc clock.
+pub use compositor_scheduler::{TimeDelta, TimeTicks};
