@@ -3,32 +3,55 @@
 // Painter family: table. Names only its own family's modules, the
 // painter base, paint_artifact, prepaint, layout and value roots; other
 // families are reached through the PainterRegistry.
+//
+// TablePainter reads the table fragment and its live ComputedStyle as
+// Chromium does: the collapsed-border model (`TableCollapsedBorders()`,
+// `TableCollapsedBordersGeometry()`, the sections' row offsets), the grid
+// rect, the column geometries (each column's style is its LayoutBox's
+// `StyleRef()`) and the stitched columns rect, all borrowed from the
+// resident fragment for the paint walk.
 
 use std::cell::RefCell;
 
-use layout::result::{CollapsedTablePaintData, CollapsedTableSection, TablePaintColumn};
-use layout::values::Display;
-use paint_input_types::layout_input::{
-    BorderLineStyle, Offset, PaintImage, Size, TextDirection, WritingMode,
+use foundation::{EBorderStyle, LayoutUnit, To, WritingMode};
+use layout::result::{
+    BlockBreakToken, FindPreviousBreakToken, FragmentPaintData, IsBreakInside, PhysicalBoxFragment,
+    TableBorders,
 };
+use layout_geometry::geometry::writing_mode_converter::WritingModeConverter;
+use layout_style::style::color_scheme::mojom::blink::ColorScheme;
+use layout_style::style::computed_style::ComputedStyle;
+use layout_style_paint::paint_style_export::{Backgrounds, BorderStyle as PaintBorderStyle, ColorValue};
+use layout_style_paint::visited_dependent_color::{ColorLonghand, VisitedDependentColor};
+use paint_input_types::layout_input::{BorderLineStyle, Offset, PaintImage, Size};
 use paint_input_types::layout_input_types::Color;
 use paint_input_types::paint_input::{BackgroundImageLayer, PaintBlendMode};
 
-use crate::paint_object::FragmentPaintOffset;
 use crate::background_geometry::{ResolveBackgroundTile, ResolveBackgroundTileSize};
-use crate::box_painter_base::BackgroundForPainting;
 use crate::display_item_id::DisplayItemIdType;
 use crate::drawing_recorder::DrawingRecorder;
-use crate::paint_auto_dark_mode::{ElementRole, GetImageAutoDarkMode, InvertColorIfNeeded};
+use crate::paint_auto_dark_mode::{
+    ElementRole, GetImageAutoDarkModeForStyle, InvertColorIfNeededForStyle,
+};
 use crate::paint_context::PaintContext;
 use crate::paint_engine::{DisplayItem, DisplayItemType, ResolveDocumentImageContainerKey};
 use crate::paint_info::PaintInfo;
-use crate::paint_shader_resolver::ResolvePaintShader;
+use crate::paint_object::FragmentPaintOffset;
 use crate::paint_object::PaintObject;
+use crate::paint_shader_resolver::ResolvePaintShader;
 use crate::PaintRect;
 
-// cpp: paint/table_painters.cc:18
-type CollapsedData = CollapsedTablePaintData;
+#[inline]
+fn Px(value: LayoutUnit) -> f64 {
+    value.ToDouble()
+}
+
+/// The auto-dark pause PrePaint applied to the painted object: the
+/// GraphicsContext's ScopedAutoDarkModeState, not a ComputedStyle value.
+fn AutoDarkModePaused(node: PaintObject<'_, '_>) -> bool {
+    node.Fragment()
+        .is_some_and(|fragment| fragment.paint.style.auto_dark_mode_paused())
+}
 
 // cpp: paint/table_painters.cc:20-23
 #[derive(Default)]
@@ -37,142 +60,134 @@ struct LogicalSize {
     block_size: f64,
 }
 
-// cpp: paint/table_painters.cc:25-181
+// cpp: paint/table_painters.cc:35-233
+// TableCollapsedEdge represents collapsed border edge for painting.
 #[derive(Clone, Copy)]
 struct TableCollapsedEdge<'a> {
-    borders: &'a CollapsedData,
+    borders: &'a TableBorders,
     edge_index: usize,
+    // cache paint properties (.cc:229-231)
+    border_width: f64,
+    border_style: EBorderStyle,
 }
 
 impl<'a> TableCollapsedEdge<'a> {
     const INVALID: usize = usize::MAX;
 
-    // cpp: paint/table_painters.cc:27-31
-    fn new(borders: &'a CollapsedData, edge_index: usize) -> Self {
-        let edge_index = if edge_index >= borders.edges.len() {
-            Self::INVALID
-        } else {
+    // cpp: paint/table_painters.cc:40-44
+    fn new(borders: &'a TableBorders, edge_index: usize) -> Self {
+        let edge_index = if edge_index < borders.EdgeCount() as usize {
             edge_index
+        } else {
+            Self::INVALID
         };
-        Self {
+        Self::WithIndex(borders, edge_index)
+    }
+
+    fn WithIndex(borders: &'a TableBorders, edge_index: usize) -> Self {
+        let mut edge = Self {
             borders,
             edge_index,
-        }
+            border_width: 0.0,
+            border_style: EBorderStyle::kNone,
+        };
+        edge.InitCachedProps();
+        edge
     }
 
-    // cpp: paint/table_painters.cc:33-55
-    fn offset_from(source: Self, offset: i32) -> Self {
-        let mut result = Self {
-            borders: source.borders,
-            edge_index: Self::INVALID,
-        };
-        if !source.Exists() {
-            return result;
-        }
-        if offset < 0 {
-            let magnitude = (-offset) as usize;
-            result.edge_index = if source.edge_index < magnitude {
+    // cpp: paint/table_painters.cc:45-56
+    fn offset_from(source: Self, offset: i64) -> Self {
+        let edge_index = if offset < 0 && (source.edge_index as u64) < offset.unsigned_abs() {
+            Self::INVALID
+        } else {
+            let index = (source.edge_index as i64).wrapping_add(offset);
+            if index < 0 || index as usize >= source.borders.EdgeCount() as usize {
                 Self::INVALID
             } else {
-                source.edge_index - magnitude
-            };
-        } else {
-            let magnitude = offset as usize;
-            result.edge_index = source
-                .edge_index
-                .checked_add(magnitude)
-                .unwrap_or(Self::INVALID);
-        }
-        if result.edge_index >= result.borders.edges.len() {
-            result.edge_index = Self::INVALID;
-        }
-        result
+                index as usize
+            }
+        };
+        let edge_index = if source.Exists() { edge_index } else { Self::INVALID };
+        Self::WithIndex(source.borders, edge_index)
     }
 
-    // cpp: paint/table_painters.cc:57-60
+    // cpp: paint/table_painters.cc:61-66
     fn Assign(&mut self, other: Self) {
         self.edge_index = other.edge_index;
+        self.border_width = other.border_width;
+        self.border_style = other.border_style;
     }
 
-    // cpp: paint/table_painters.cc:62
+    // cpp: paint/table_painters.cc:68
     fn Exists(&self) -> bool {
         self.edge_index != Self::INVALID
     }
 
-    // cpp: paint/table_painters.cc:63-66
+    // cpp: paint/table_painters.cc:70-80
     fn CanPaint(&self) -> bool {
-        self.Exists()
-            && self.borders.edges[self.edge_index].can_paint
-            && self.borders.edges[self.edge_index].width > 0.0
+        if !self.Exists() {
+            return false;
+        }
+        if self.border_style == EBorderStyle::kNone || self.border_style == EBorderStyle::kHidden {
+            return false;
+        }
+        self.border_width != 0.0
     }
 
-    // cpp: paint/table_painters.cc:67-69
+    // cpp: paint/table_painters.cc:82
+    fn BorderStyle(&self) -> EBorderStyle {
+        self.border_style
+    }
+
+    // cpp: paint/table_painters.cc:84
     fn BorderWidth(&self) -> f64 {
-        if self.Exists() {
-            self.borders.edges[self.edge_index].width
-        } else {
-            0.0
-        }
+        self.border_width
     }
 
-    // cpp: paint/table_painters.cc:70-73
-    fn BorderStyle(&self) -> BorderLineStyle {
-        if self.Exists() {
-            self.borders.edges[self.edge_index].style
-        } else {
-            BorderLineStyle::kNone
-        }
+    // cpp: paint/table_painters.cc:86 (TableBorders::BorderColor,
+    // table_borders.cc:254-268: the edge's VisitedDependentColor).
+    fn BorderColor(&self) -> foundation::Color {
+        self.borders.BorderColor(self.edge_index as u32)
     }
 
-    // cpp: paint/table_painters.cc:74-76
-    fn StyleRank(&self) -> u8 {
-        if self.Exists() {
-            self.borders.edges[self.edge_index].style_rank
-        } else {
-            0
-        }
-    }
-
-    // cpp: paint/table_painters.cc:77-79
-    fn BorderColor(&self) -> Color {
-        if self.Exists() {
-            self.borders.edges[self.edge_index].color
-        } else {
-            Color::default()
-        }
-    }
-
-    // cpp: paint/table_painters.cc:81-89
+    // cpp: paint/table_painters.cc:88-96
     fn CompareBoxOrder(&self, other_edge_index: usize) -> i32 {
-        let order = self.borders.edges[self.edge_index].box_order;
-        let other_order = self.borders.edges[other_edge_index].box_order;
-        if order < other_order {
+        let box_order = self.borders.BoxOrder(self.edge_index as u32);
+        let other_box_order = self.borders.BoxOrder(other_edge_index as u32);
+        if box_order < other_box_order {
             return 1;
         }
-        if order > other_order {
+        if box_order > other_box_order {
             return -1;
         }
         0
     }
 
-    // cpp: paint/table_painters.cc:91-94
+    fn EdgesPerRow(&self) -> usize {
+        self.borders.EdgesPerRow() as usize
+    }
+
+    // cpp: paint/table_painters.cc:98-102
     fn IsInlineAxis(&self) -> bool {
-        self.Exists()
-            && self.borders.edges_per_row != 0
-            && self.edge_index % self.borders.edges_per_row % 2 != 0
+        debug_assert!(self.Exists());
+        self.edge_index % self.EdgesPerRow() % 2 != 0
     }
 
-    // cpp: paint/table_painters.cc:95-97
+    // cpp: paint/table_painters.cc:104-107
     fn TableColumn(&self) -> usize {
-        self.edge_index % self.borders.edges_per_row / 2
+        debug_assert!(self.Exists());
+        self.edge_index % self.EdgesPerRow() / 2
     }
 
-    // cpp: paint/table_painters.cc:98
+    // cpp: paint/table_painters.cc:109-112
     fn TableRow(&self) -> usize {
-        self.edge_index / self.borders.edges_per_row
+        debug_assert!(self.Exists());
+        self.edge_index / self.EdgesPerRow()
     }
 
-    // cpp: paint/table_painters.cc:102-126
+    // cpp: paint/table_painters.cc:114-147
+    // Which edge gets to paint the joint intersection?
+    // Returns -1 if this edge wins, 1 if other edge wins, 0 if tie.
     fn CompareForPaint(lhs: Self, rhs: Self) -> i32 {
         if lhs.edge_index == rhs.edge_index {
             return 0;
@@ -180,130 +195,111 @@ impl<'a> TableCollapsedEdge<'a> {
         let lhs_paints = lhs.CanPaint();
         let rhs_paints = rhs.CanPaint();
         if lhs_paints && rhs_paints {
-            if lhs.BorderWidth() > rhs.BorderWidth() {
+            // Compare widths.
+            if lhs.border_width > rhs.border_width {
                 return 1;
-            }
-            if lhs.BorderWidth() < rhs.BorderWidth() {
+            } else if lhs.border_width < rhs.border_width {
                 return -1;
             }
-            if lhs.StyleRank() == rhs.StyleRank() {
+            // Compare styles. Paint border style comparison for paint has
+            // different rules than for winning edge border (hidden does not
+            // win).
+            if lhs.border_style == rhs.border_style {
                 return lhs.CompareBoxOrder(rhs.edge_index);
             }
-            const HIDDEN_RANK: u8 = 1;
-            if rhs.StyleRank() == HIDDEN_RANK {
+            if rhs.border_style == EBorderStyle::kHidden {
                 return 1;
             }
-            if lhs.StyleRank() == HIDDEN_RANK {
+            if lhs.border_style == EBorderStyle::kHidden {
                 return -1;
             }
-            return if lhs.StyleRank() > rhs.StyleRank() {
-                1
-            } else {
-                -1
-            };
+            if lhs.border_style > rhs.border_style {
+                return 1;
+            }
+            return -1;
         }
         if !lhs_paints && !rhs_paints {
             return 0;
         }
-        if lhs_paints {
-            1
-        } else {
-            -1
+        if !lhs_paints {
+            return -1;
         }
+        1
     }
 
-    // cpp: paint/table_painters.cc:128-130
+    // cpp: paint/table_painters.cc:150-156
     fn EdgeBeforeStartIntersection(&self) -> Self {
         Self::offset_from(*self, if self.IsInlineAxis() { -2 } else { -1 })
     }
 
-    // cpp: paint/table_painters.cc:131-133
+    // cpp: paint/table_painters.cc:157-163
     fn EdgeAfterStartIntersection(&self) -> Self {
         Self::offset_from(*self, if self.IsInlineAxis() { 0 } else { 1 })
     }
 
-    // cpp: paint/table_painters.cc:134-139
+    // cpp: paint/table_painters.cc:164-170
     fn EdgeOverStartIntersection(&self) -> Self {
-        Self::offset_from(
-            *self,
-            if self.IsInlineAxis() {
-                -((self.borders.edges_per_row + 1) as i32)
-            } else {
-                -(self.borders.edges_per_row as i32)
-            },
-        )
+        let per_row = self.EdgesPerRow() as i64;
+        Self::offset_from(*self, if self.IsInlineAxis() { -(per_row + 1) } else { -per_row })
     }
 
-    // cpp: paint/table_painters.cc:140-142
+    // cpp: paint/table_painters.cc:171-177
     fn EdgeUnderStartIntersection(&self) -> Self {
         Self::offset_from(*self, if self.IsInlineAxis() { -1 } else { 0 })
     }
 
-    // cpp: paint/table_painters.cc:143-148
+    // cpp: paint/table_painters.cc:178-184
     fn EdgeBeforeEndIntersection(&self) -> Self {
-        Self::offset_from(
-            *self,
-            if self.IsInlineAxis() {
-                0
-            } else {
-                (self.borders.edges_per_row - 1) as i32
-            },
-        )
+        let per_row = self.EdgesPerRow() as i64;
+        Self::offset_from(*self, if self.IsInlineAxis() { 0 } else { per_row - 1 })
     }
 
-    // cpp: paint/table_painters.cc:149-154
+    // cpp: paint/table_painters.cc:185-191
     fn EdgeAfterEndIntersection(&self) -> Self {
-        Self::offset_from(
-            *self,
-            if self.IsInlineAxis() {
-                2
-            } else {
-                (self.borders.edges_per_row + 1) as i32
-            },
-        )
+        let per_row = self.EdgesPerRow() as i64;
+        Self::offset_from(*self, if self.IsInlineAxis() { 2 } else { per_row + 1 })
     }
 
-    // cpp: paint/table_painters.cc:155-160
+    // cpp: paint/table_painters.cc:192-198
     fn EdgeOverEndIntersection(&self) -> Self {
-        Self::offset_from(
-            *self,
-            if self.IsInlineAxis() {
-                -((self.borders.edges_per_row - 1) as i32)
-            } else {
-                0
-            },
-        )
+        let per_row = self.EdgesPerRow() as i64;
+        Self::offset_from(*self, if self.IsInlineAxis() { -(per_row - 1) } else { 0 })
     }
 
-    // cpp: paint/table_painters.cc:161-166
+    // cpp: paint/table_painters.cc:199-205
     fn EdgeUnderEndIntersection(&self) -> Self {
-        Self::offset_from(
-            *self,
-            if self.IsInlineAxis() {
-                1
-            } else {
-                self.borders.edges_per_row as i32
-            },
-        )
+        let per_row = self.EdgesPerRow() as i64;
+        Self::offset_from(*self, if self.IsInlineAxis() { 1 } else { per_row })
     }
 
-    // cpp: paint/table_painters.cc:167-169
+    // cpp: paint/table_painters.cc:206-208
     fn EmptyEdge(&self) -> Self {
         Self::new(self.borders, Self::INVALID)
     }
 
-    // cpp: paint/table_painters.cc:171-175
+    // cpp: paint/table_painters.cc:210-216
     fn Advance(&mut self) {
-        if self.Exists() {
-            self.edge_index += 1;
-            if self.edge_index >= self.borders.edges.len() {
-                self.edge_index = Self::INVALID;
-            }
+        debug_assert!(self.Exists());
+        self.edge_index += 1;
+        if self.edge_index >= self.borders.EdgeCount() as usize {
+            self.edge_index = Self::INVALID;
+        }
+        self.InitCachedProps();
+    }
+
+    // cpp: paint/table_painters.cc:222-230
+    fn InitCachedProps(&mut self) {
+        if self.edge_index == Self::INVALID {
+            self.border_width = 0.0;
+            self.border_style = EBorderStyle::kNone;
+        } else {
+            self.border_width = Px(self.borders.BorderWidth(self.edge_index as u32));
+            self.border_style = self.borders.BorderStyle(self.edge_index as u32);
         }
     }
 }
 
-// cpp: paint/table_painters.cc:183-251
+// cpp: paint/table_painters.cc:236-334
 fn ComputeEdgeJoints(
     edge: TableCollapsedEdge<'_>,
     over_fragmentation_boundary: bool,
@@ -393,44 +389,57 @@ fn ComputeEdgeJoints(
     }
 }
 
-// cpp: paint/table_painters.cc:253-278
+// WritingModeConverter(style.GetWritingDirection(), outer_size)
+// .ToPhysical(LogicalRect) (writing_mode_converter.cc), in the flat f64
+// replay space the table painter records in.
 fn ToPhysical(
     inline_start: f64,
     block_start: f64,
     inline_size: f64,
     block_size: f64,
-    section: &CollapsedTableSection,
-    writing_mode: WritingMode,
-    direction: TextDirection,
+    outer_width: f64,
+    outer_height: f64,
+    style: &ComputedStyle,
 ) -> PaintRect {
-    let ltr = direction == TextDirection::kLtr;
-    match writing_mode {
+    let writing_direction = style.GetWritingDirection();
+    let ltr = writing_direction.IsLtr();
+    match writing_direction.GetWritingMode() {
         WritingMode::kHorizontalTb => PaintRect {
             x: if ltr {
                 inline_start
             } else {
-                section.size.width - inline_start - inline_size
+                outer_width - inline_start - inline_size
             },
             y: block_start,
             width: inline_size,
             height: block_size,
         },
-        WritingMode::kVerticalRl => PaintRect {
-            x: section.size.width - block_start - block_size,
+        WritingMode::kVerticalRl | WritingMode::kSidewaysRl => PaintRect {
+            x: outer_width - block_start - block_size,
             y: if ltr {
                 inline_start
             } else {
-                section.size.height - inline_start - inline_size
+                outer_height - inline_start - inline_size
             },
             width: block_size,
             height: inline_size,
         },
-        WritingMode::kVerticalLr | WritingMode::kSidewaysLr => PaintRect {
+        WritingMode::kVerticalLr => PaintRect {
             x: block_start,
             y: if ltr {
                 inline_start
             } else {
-                section.size.height - inline_start - inline_size
+                outer_height - inline_start - inline_size
+            },
+            width: block_size,
+            height: inline_size,
+        },
+        WritingMode::kSidewaysLr => PaintRect {
+            x: block_start,
+            y: if ltr {
+                outer_height - inline_start - inline_size
+            } else {
+                inline_start
             },
             width: block_size,
             height: inline_size,
@@ -468,38 +477,95 @@ fn FindImage<'a>(node: PaintObject<'a, '_>, id: u64) -> Option<&'a PaintImage> {
     Some(found)
 }
 
-// cpp: paint/table_painters.cc:311-431
+/// BoxPainterBase's background color and image-layer selection
+/// (`BackgroundForPainting`, box_painter_base.rs) for a table part: the
+/// part's `VisitedDependentColor(GetCSSPropertyBackgroundColor())`
+/// (table_painters.cc:899-900) with the print-economy white replacement of
+/// BoxPainterBase::FillLayerInfo, under `PaintAutoDarkMode(style,
+/// kBackground)`. A column has no fragment, so no PrePaint auto-dark pause.
+fn TablePartBackgroundForPainting(
+    table_fragment: &FragmentPaintData,
+    style: &ComputedStyle,
+    background_images: &[BackgroundImageLayer],
+) -> (Color, bool) {
+    let color = ColorValue(VisitedDependentColor(style, ColorLonghand::kBackgroundColor, None));
+    let (color, paints_background_images) = if table_fragment.paint.IsPrinting()
+        && style.PrintColorAdjust() == foundation::EPrintColorAdjust::kEconomy
+        && !table_fragment.paint.ShouldPrintBackgrounds()
+    {
+        let paints_white = color.alpha > 0.0
+            || background_images
+                .iter()
+                .any(|layer| layer.paints_background_color);
+        (
+            if paints_white {
+                Color {
+                    red: 1.0,
+                    green: 1.0,
+                    blue: 1.0,
+                    alpha: 1.0,
+                }
+            } else {
+                Color::default()
+            },
+            false,
+        )
+    } else {
+        (color, true)
+    };
+    (
+        InvertColorIfNeededForStyle(style, false, color, ElementRole::kBackground),
+        paints_background_images,
+    )
+}
+
+// cpp: paint/table_painters.cc:883-913 (TableCellPainter::
+// PaintBackgroundForTablePart for a <col>/<colgroup> table part)
+#[allow(clippy::too_many_arguments)]
 fn PaintColumnStyle(
     table_node: PaintObject<'_, '_>,
+    cell_style: &ComputedStyle,
     context: &RefCell<PaintContext<'_>>,
     info: &PaintInfo<'_, '_>,
-    column: &TablePaintColumn,
+    column_node_id: u64,
+    style: &ComputedStyle,
     positioning: &PaintRect,
     cell_clip: &PaintRect,
 ) {
-    let style = &column.style;
+    // `fragment_.Style().Visibility()` of the cell (.cc:888-890).
+    if cell_style.Visibility() != foundation::EVisibility::kVisible {
+        return;
+    }
     let table_fragment = table_node
         .Fragment()
         .expect("table background requires a fragment");
-    let background_images = style.background_images();
+    // `table_part.StyleRef().BackgroundLayers()` (.cc:899-901), resolved at
+    // paint time from the column's live ComputedStyle.
+    let background_images = Backgrounds(style);
     let (background_color, paints_background_images) =
-        BackgroundForPainting(table_fragment, style, &background_images);
+        TablePartBackgroundForPainting(table_fragment, style, &background_images);
     let background_images = if paints_background_images {
         background_images.as_slice()
     } else {
         &[]
     };
-    if !style.visible()
-        || (background_color.alpha <= 0.0 && background_images.is_empty())
+    if (background_color.alpha <= 0.0 && background_images.is_empty())
         || !IsVisible(table_node, cell_clip)
     {
         return;
     }
+    let table_zoom = f64::from(table_node.Style().EffectiveZoom());
+    let respect_image_orientation = style.ImageOrientation()
+        == foundation::RespectImageOrientationEnum::kRespectImageOrientation;
+    let color_scheme_flags_is_normal = style.ColorSchemeFlagsIsNormal();
+    let used_dark_color_scheme = matches!(style.UsedColorScheme(), ColorScheme::kDark);
+    let image_interpolation_quality = style.GetInterpolationQuality();
+    let dynamic_range_limit = *style.GetDynamicRangeLimit();
     context.borrow_mut().Append(
         DisplayItem {
             r#type: DisplayItemType::kSave,
             phase: info.phase,
-            node_id: column.node_id,
+            node_id: column_node_id,
             ..Default::default()
         },
         table_node,
@@ -508,7 +574,7 @@ fn PaintColumnStyle(
         DisplayItem {
             r#type: DisplayItemType::kClipRect,
             phase: info.phase,
-            node_id: column.node_id,
+            node_id: column_node_id,
             rect: *cell_clip,
             ..Default::default()
         },
@@ -522,7 +588,7 @@ fn PaintColumnStyle(
             DisplayItem {
                 r#type: DisplayItemType::kSaveLayerBlend,
                 phase: info.phase,
-                node_id: column.node_id,
+                node_id: column_node_id,
                 blend_mode: PaintBlendMode::kNormal,
                 ..Default::default()
             },
@@ -534,7 +600,7 @@ fn PaintColumnStyle(
             DisplayItem {
                 r#type: DisplayItemType::kDrawRect,
                 phase: info.phase,
-                node_id: column.node_id,
+                node_id: column_node_id,
                 rect: *cell_clip,
                 color: background_color,
                 ..Default::default()
@@ -558,7 +624,7 @@ fn PaintColumnStyle(
             Some(image)
         };
         let image_orientation = image.map_or(image_resource::ImageOrientation::kDefault, |image| {
-            if style.respect_image_orientation() {
+            if respect_image_orientation {
                 image.orientation
             } else {
                 image_resource::ImageOrientation::kDefault
@@ -569,7 +635,7 @@ fn PaintColumnStyle(
             positioning,
             image,
             image_orientation,
-            f64::from(table_fragment.paint.EffectiveZoom()),
+            table_zoom,
         );
         let resolved = ResolveBackgroundTile(layer, positioning, tile_size);
         let tile = resolved.tile_rect;
@@ -592,10 +658,10 @@ fn PaintColumnStyle(
                     width: tile.width,
                     height: tile.height,
                 },
-                f64::from(table_fragment.paint.EffectiveZoom()),
+                table_zoom,
                 table_node.DocumentResources().map(|resources| &**resources),
-                (!style.color_scheme_flags_is_normal())
-                    .then_some(u8::from(style.used_dark_color_scheme())),
+                (!color_scheme_flags_is_normal)
+                    .then_some(u8::from(used_dark_color_scheme)),
             )
         });
         if let Some(shader) = layer.shader.as_ref() {
@@ -606,7 +672,7 @@ fn PaintColumnStyle(
                     DisplayItemType::kDrawGradientRect
                 },
                 phase: info.phase,
-                node_id: column.node_id,
+                node_id: column_node_id,
                 rect: if repeat_x || repeat_y {
                     *cell_clip
                 } else {
@@ -645,26 +711,27 @@ fn PaintColumnStyle(
                 width: source_width,
                 height: source_height,
             };
-            let use_dark_mode_for_image = GetImageAutoDarkMode(
+            let use_dark_mode_for_image = GetImageAutoDarkModeForStyle(
                 style,
                 table_node
                     .DocumentResources()
                     .map_or(1.0, |resources| resources.layout_zoom_factor),
                 *cell_clip,
                 source_rect,
+                ElementRole::kBackground,
             )
             .ShouldUseRasterDarkMode();
             context.borrow_mut().Append(
                 DisplayItem {
                     r#type: DisplayItemType::kDrawTiledImage,
                     phase: info.phase,
-                    node_id: column.node_id,
+                    node_id: column_node_id,
                     rect: *cell_clip,
                     source_rect,
                     tile_rect: tile,
                     resource_id: image.id,
-                    image_interpolation_quality: style.image_interpolation_quality(),
-                    dynamic_range_limit: style.dynamic_range_limit(),
+                    image_interpolation_quality,
+                    dynamic_range_limit,
                     image_orientation,
                     use_dark_mode_for_image,
                     document_image_container_key: document_image_container_key.clone(),
@@ -689,25 +756,26 @@ fn PaintColumnStyle(
                 width: source_width,
                 height: source_height,
             };
-            let use_dark_mode_for_image = GetImageAutoDarkMode(
+            let use_dark_mode_for_image = GetImageAutoDarkModeForStyle(
                 style,
                 table_node
                     .DocumentResources()
                     .map_or(1.0, |resources| resources.layout_zoom_factor),
                 tile,
                 source_rect,
+                ElementRole::kBackground,
             )
             .ShouldUseRasterDarkMode();
             context.borrow_mut().Append(
                 DisplayItem {
                     r#type: DisplayItemType::kDrawImageRect,
                     phase: info.phase,
-                    node_id: column.node_id,
+                    node_id: column_node_id,
                     rect: tile,
                     source_rect,
                     resource_id: image.id,
-                    image_interpolation_quality: style.image_interpolation_quality(),
-                    dynamic_range_limit: style.dynamic_range_limit(),
+                    image_interpolation_quality,
+                    dynamic_range_limit,
                     image_orientation,
                     use_dark_mode_for_image,
                     document_image_container_key,
@@ -727,7 +795,7 @@ fn PaintColumnStyle(
             DisplayItem {
                 r#type: DisplayItemType::kRestore,
                 phase: info.phase,
-                node_id: column.node_id,
+                node_id: column_node_id,
                 ..Default::default()
             },
             table_node,
@@ -737,7 +805,7 @@ fn PaintColumnStyle(
         DisplayItem {
             r#type: DisplayItemType::kRestore,
             phase: info.phase,
-            node_id: column.node_id,
+            node_id: column_node_id,
             ..Default::default()
         },
         table_node,
@@ -752,22 +820,23 @@ fn DrawEdge(
     edge: TableCollapsedEdge<'_>,
     rect: PaintRect,
 ) {
-    if rect.width <= 0.0
-        || rect.height <= 0.0
-        || edge.BorderColor().alpha <= 0.0
-        || !IsVisible(node, &rect)
+    let border_color = ColorValue(edge.BorderColor());
+    if rect.width <= 0.0 || rect.height <= 0.0 || border_color.alpha <= 0.0 || !IsVisible(node, &rect)
     {
         return;
     }
     let fragment = node
         .Fragment()
         .expect("paint tree node has a fragment");
-    let horizontal =
-        edge.IsInlineAxis() == (fragment.paint.WritingMode() == WritingMode::kHorizontalTb);
-    let style = edge.BorderStyle();
-    let color = InvertColorIfNeeded(
-        &fragment.paint.style,
-        edge.BorderColor(),
+    // `fragment_.Style()` of the table (table_painters.cc:533-534,701-706).
+    let table_style = node.Style();
+    let horizontal = edge.IsInlineAxis() == table_style.IsHorizontalWritingMode();
+    let style: BorderLineStyle = PaintBorderStyle(edge.BorderStyle());
+    // AutoDarkMode(PaintAutoDarkMode(fragment_.Style(), kBorder)) (.cc:533).
+    let color = InvertColorIfNeededForStyle(
+        table_style,
+        AutoDarkModePaused(node),
+        border_color,
         ElementRole::kBorder,
     );
     let thickness = if horizontal { rect.height } else { rect.width };
@@ -871,6 +940,56 @@ fn DrawEdge(
     );
 }
 
+// cpp: paint/table_painters.cc:468-476
+fn StartSection(table: &PhysicalBoxFragment) -> Option<*const layout::result::PhysicalFragment> {
+    table
+        .Children()
+        .iter()
+        .find(|child| child.IsTableSection())
+        .map(|child| child.get())
+}
+
+// cpp: paint/table_painters.cc:478-488
+fn EndSection(table: &PhysicalBoxFragment) -> Option<*const layout::result::PhysicalFragment> {
+    table
+        .Children()
+        .iter()
+        .rev()
+        .find(|child| child.IsTableSection())
+        .map(|child| child.get())
+}
+
+// cpp: paint/table_painters.cc:490-501
+fn IsStartRowFragmented(section: &PhysicalBoxFragment) -> bool {
+    for child in section.Children() {
+        if !child.IsTableRow() {
+            continue;
+        }
+        let row = unsafe { &*To::<PhysicalBoxFragment>(child.get()) };
+        return IsBreakInside(FindPreviousBreakToken(row));
+    }
+    false
+}
+
+// cpp: paint/table_painters.cc:503-513
+fn IsEndRowFragmented(section: &PhysicalBoxFragment) -> bool {
+    for child in section.Children().iter().rev() {
+        if !child.IsTableRow() {
+            continue;
+        }
+        let break_token = To::<BlockBreakToken>(child.GetBreakToken());
+        return IsBreakInside(break_token) && !unsafe { &*break_token }.IsAtBlockEnd();
+    }
+    false
+}
+
+/// The painted table's box fragment (`fragment_` of TablePainter).
+fn TableFragment<'n>(node: PaintObject<'n, '_>) -> Option<&'n PhysicalBoxFragment> {
+    node.SourceCursor()?
+        .BoxFragment()
+        .filter(|fragment| fragment.IsTable())
+}
+
 // cpp: paint/table_painters.h:10-22
 pub struct TablePainter<'n, 'f, 'c, 'o> {
     node: PaintObject<'n, 'f>,
@@ -884,114 +1003,129 @@ impl<'n, 'f, 'c, 'o> TablePainter<'n, 'f, 'c, 'o> {
     }
 
     // cpp: paint/table_painters.h:15
-    // cpp: paint/table_painters.cc:501-511
+    // cpp: paint/table_painters.cc:421-429 (the grid rect TablePainter::
+    // PaintBoxDecorationBackground paints the table background on:
+    // `WritingModeConverter(fragment_.Style().GetWritingDirection(),
+    // fragment_.Size()).ToPhysical(fragment_.TableGridRect())`).
     pub fn DecorationRect(node: PaintObject<'_, '_>) -> PaintRect {
         let fragment = node
             .Fragment()
             .expect("paint tree node has a fragment");
-        let Some(data) = fragment.ViewTable() else {
+        let paint_offset = FragmentPaintOffset(node);
+        let Some(table) = TableFragment(node) else {
             return PaintRect {
-                x: FragmentPaintOffset(node).x,
-                y: FragmentPaintOffset(node).y,
+                x: paint_offset.x,
+                y: paint_offset.y,
                 width: fragment.ViewSize().width,
                 height: fragment.ViewSize().height,
             };
         };
+        let grid = WritingModeConverter::new(node.Style().GetWritingDirection(), table.Size())
+            .ToPhysicalRect(table.TableGridRect());
         PaintRect {
-            x: FragmentPaintOffset(node).x + data.grid_offset.x,
-            y: FragmentPaintOffset(node).y + data.grid_offset.y,
-            width: data.grid_size.width,
-            height: data.grid_size.height,
+            x: paint_offset.x + Px(grid.offset.left),
+            y: paint_offset.y + Px(grid.offset.top),
+            width: Px(grid.size.width),
+            height: Px(grid.size.height),
         }
     }
 
     // cpp: paint/table_painters.h:16
-    // cpp: paint/table_painters.cc:513-568
+    // cpp: paint/table_painters.cc:436-466 (the <colgroup>/<col> part of
+    // TablePainter::PaintBoxDecorationBackground), with
+    // TableSectionPainter / TableRowPainter::PaintColumnsBackground
+    // (.cc:768-868) reaching every cell.
     pub fn PaintColumnBackgrounds(&self, info: &PaintInfo<'c, 'o>) {
         fn collect_cells<'n, 'f>(
             parent: PaintObject<'n, 'f>,
-            cells: &mut Vec<PaintObject<'n, 'f>>,
+            cells: &mut Vec<(PaintObject<'n, 'f>, &'n PhysicalBoxFragment)>,
         ) {
             for child in parent.Children() {
-                if child
-                    .Fragment()
-                    .expect("table child has a fragment")
-                    .paint
-                    .Display()
-                    == Display::kTableCell
-                {
-                    cells.push(child);
-                } else {
-                    collect_cells(child, cells);
+                match child.SourceCursor().and_then(|cursor| cursor.BoxFragment()) {
+                    Some(cell) if cell.IsTableCell() => cells.push((child, cell)),
+                    _ => collect_cells(child, cells),
                 }
             }
         }
-        let fragment = self
-            .node
-            .Fragment()
-            .expect("paint tree node has a fragment");
-        let Some(data) = fragment.ViewTable() else {
+        let Some(cursor) = self.node.SourceCursor() else {
             return;
         };
-        if data.columns.is_empty() {
+        let Some(column_geometries) = cursor.TableColumnGeometries() else {
+            return;
+        };
+        if column_geometries.is_empty() {
             return;
         }
+        // ComputeColumnsRect(fragment_) (.cc:336-401, 452-453).
+        let Some(columns) = cursor.TableColumnsRect() else {
+            return;
+        };
+        let paint_offset = FragmentPaintOffset(self.node);
         let columns_rect = PaintRect {
-            x: FragmentPaintOffset(self.node).x + data.columns_offset.x,
-            y: FragmentPaintOffset(self.node).y + data.columns_offset.y,
-            width: data.columns_size.width,
-            height: data.columns_size.height,
+            x: paint_offset.x + Px(columns.offset.left),
+            y: paint_offset.y + Px(columns.offset.top),
+            width: Px(columns.size.width),
+            height: Px(columns.size.height),
         };
         if columns_rect.width <= 0.0 || columns_rect.height <= 0.0 {
             return;
         }
         let mut cells = Vec::new();
         collect_cells(self.node, &mut cells);
-        let converter_space = CollapsedTableSection {
-            size: data.columns_size,
-            ..Default::default()
-        };
-        let logical_block_size = if fragment.paint.WritingMode() == WritingMode::kHorizontalTb {
+        let style = self.node.Style();
+        let logical_block_size = if style.IsHorizontalWritingMode() {
             columns_rect.height
         } else {
             columns_rect.width
         };
-        for column in &data.columns {
-            if column.span == 0 || column.inline_size <= 0.0 {
+        for column_geometry in column_geometries.iter() {
+            if column_geometry.span == 0 || column_geometry.inline_size <= LayoutUnit::default() {
                 continue;
             }
+            // `*column_geometry.node.GetLayoutBox()` (.cc:866): the table
+            // part whose `StyleRef()` paints. Anonymous columns have no DOM
+            // node to record under and are skipped.
+            let Some(column_box) = (unsafe { column_geometry.node.GetLayoutBox().as_ref() }) else {
+                continue;
+            };
+            let Some(column_node) = (unsafe { column_box.GetNode().as_ref() }) else {
+                continue;
+            };
+            let column_node_id = column_node.InputId();
+            let column_style = column_box.StyleRef();
+            let start_column = column_geometry.start_column as usize;
+            let span = column_geometry.span as usize;
             let mut positioning = ToPhysical(
-                column.inline_offset,
+                Px(column_geometry.inline_offset),
                 0.0,
-                column.inline_size,
+                Px(column_geometry.inline_size),
                 logical_block_size,
-                &converter_space,
-                fragment.paint.WritingMode(),
-                fragment.paint.Direction(),
+                columns_rect.width,
+                columns_rect.height,
+                style,
             );
             positioning.x += columns_rect.x;
             positioning.y += columns_rect.y;
-            for &cell in &cells {
-                let cell_fragment = cell.Fragment().expect("table cell has a fragment");
-                let Some(cell_column) = cell_fragment.ViewTableCellColumn() else {
-                    continue;
-                };
-                if cell_column < column.start_column
-                    || cell_column >= column.start_column.wrapping_add(column.span)
-                {
+            for &(cell, cell_fragment) in &cells {
+                let cell_column = cell_fragment.TableCellColumnIndex() as usize;
+                if cell_column < start_column || cell_column >= start_column.wrapping_add(span) {
                     continue;
                 }
+                let cell_offset = FragmentPaintOffset(cell);
+                let cell_size = cell_fragment.Size();
                 let cell_clip = PaintRect {
-                    x: FragmentPaintOffset(cell).x,
-                    y: FragmentPaintOffset(cell).y,
-                    width: cell_fragment.ViewSize().width,
-                    height: cell_fragment.ViewSize().height,
+                    x: cell_offset.x,
+                    y: cell_offset.y,
+                    width: Px(cell_size.width),
+                    height: Px(cell_size.height),
                 };
                 PaintColumnStyle(
                     self.node,
+                    cell.Style(),
                     self.context,
                     info,
-                    column,
+                    column_node_id,
+                    column_style,
                     &positioning,
                     &cell_clip,
                 );
@@ -1000,20 +1134,28 @@ impl<'n, 'f, 'c, 'o> TablePainter<'n, 'f, 'c, 'o> {
     }
 
     // cpp: paint/table_painters.h:17
-    // cpp: paint/table_painters.cc:570-708
+    // cpp: paint/table_painters.cc:518-708
     pub fn PaintCollapsedBorders(&self, info: &PaintInfo<'c, 'o>) {
-        let fragment = self
-            .node
-            .Fragment()
-            .expect("paint tree node has a fragment");
-        let Some(borders_data) = fragment.ViewCollapsedTable() else {
+        let Some(cursor) = self.node.SourceCursor() else {
             return;
         };
-        let borders = &*borders_data;
-        if borders.edges_per_row == 0
-            || borders.edges.is_empty()
-            || borders.columns.is_empty()
-            || borders.sections.is_empty()
+        let Some(collapsed_borders) = cursor.TableCollapsedBorders() else {
+            return;
+        };
+        let Some(collapsed_borders_geometry) = cursor.TableCollapsedBordersGeometry() else {
+            return;
+        };
+        let Some(table) = TableFragment(self.node) else {
+            return;
+        };
+        let edges_per_row = collapsed_borders.EdgesPerRow() as usize;
+        if edges_per_row == 0
+            || collapsed_borders.EdgeCount() == 0
+            || collapsed_borders_geometry.columns.is_empty()
+            || !table
+                .Children()
+                .iter()
+                .any(|child| child.IsTableSection())
         {
             return;
         }
@@ -1027,28 +1169,63 @@ impl<'n, 'f, 'c, 'o> TablePainter<'n, 'f, 'c, 'o> {
             DisplayItemIdType::PaintPhaseToDrawingType(info.phase),
             Self::DecorationRect(self.node),
         );
-        let total_row_count = borders.edges.len() / borders.edges_per_row;
+        let columns = &collapsed_borders_geometry.columns;
+        let total_row_count = collapsed_borders.EdgeCount() as usize / edges_per_row;
+
+        let start_section = StartSection(table);
+        let end_section = EndSection(table);
+
+        // We paint collapsed-borders section-by-section for fragmentation
+        // purposes. This means that we need to track the final row we've
+        // painted in each section to avoid double painting.
         let mut previous_painted_row: Option<usize> = None;
-        for (section_index, section) in borders.sections.iter().enumerate() {
-            if section.row_offsets.is_empty()
-                || section.start_row > usize::MAX / borders.edges_per_row
-            {
+
+        for child in table.Children() {
+            if !child.IsTableSection() {
                 continue;
             }
-            let start_edge_index = section.start_row * borders.edges_per_row;
-            let has_previous_fragmentainer = section_index == 0 && section.start_row > 0;
-            let has_next_fragmentainer = section_index + 1 == borders.sections.len()
-                && section.start_row.wrapping_add(section.row_offsets.len()) < total_row_count;
-            let mut edge = TableCollapsedEdge::new(borders, start_edge_index);
+            let section = unsafe { &*To::<PhysicalBoxFragment>(child.get()) };
+            let Some(section_start_row) = section.TableSectionStartRowIndex() else {
+                continue;
+            };
+            let section_start_row = section_start_row as usize;
+            let Some(section_row_offsets) = section.TableSectionRowOffsets() else {
+                continue;
+            };
+            if section_row_offsets.is_empty() || section_start_row > usize::MAX / edges_per_row {
+                continue;
+            }
+            let start_edge_index = section_start_row * edges_per_row;
+
+            // Determine if we have (table) content in the next/previous
+            // fragmentainer. We'll use this information to paint "half"
+            // borders if required.
+            let has_previous_fragmentainer =
+                start_section == Some(child.get()) && section_start_row > 0;
+            let has_next_fragmentainer = end_section == Some(child.get())
+                && section_start_row.wrapping_add(section_row_offsets.len()) < total_row_count;
+
+            // If our row was fragmented we skip painting the borders at that
+            // edge.
+            let start_row_fragmented = IsStartRowFragmented(section);
+            let end_row_fragmented = IsEndRowFragmented(section);
+
+            let section_size = section.Size();
+            let section_offset = child.Offset();
+
+            let mut edge = TableCollapsedEdge::new(collapsed_borders, start_edge_index);
             while edge.Exists() {
                 let table_row = edge.TableRow();
-                if table_row < section.start_row {
+                if table_row < section_start_row {
                     edge.Advance();
                     continue;
                 }
-                let fragment_row = table_row - section.start_row;
-                if fragment_row >= section.row_offsets.len() {
-                    previous_painted_row = if section.end_row_fragmented || table_row == 0 {
+                let fragment_row = table_row - section_start_row;
+                // Check if we've exhausted the rows in this section.
+                if fragment_row >= section_row_offsets.len() {
+                    // Store the final row which we painted (if it wasn't
+                    // fragmented).
+                    previous_painted_row = if end_row_fragmented || table_row == 0 {
                         None
                     } else {
                         Some(table_row - 1)
@@ -1060,37 +1237,43 @@ impl<'n, 'f, 'c, 'o> TablePainter<'n, 'f, 'c, 'o> {
                     continue;
                 }
                 let column = edge.TableColumn();
-                if column >= borders.columns.len() {
+                if column >= columns.len() {
                     edge.Advance();
                     continue;
                 }
                 let is_start_row = fragment_row == 0;
-                let start_fragmented = is_start_row && section.start_row_fragmented;
+                let start_fragmented = is_start_row && start_row_fragmented;
                 let start_at_boundary = is_start_row && has_previous_fragmentainer;
-                let row_start = section.row_offsets[fragment_row];
-                let column_start = borders.columns[column];
+                let row_start = Px(section_row_offsets[fragment_row]);
+                let column_start = Px(columns[column]);
                 let mut inline_start;
                 let mut block_start;
                 let mut inline_size;
                 let mut block_size;
                 if edge.IsInlineAxis() {
-                    if column + 1 >= borders.columns.len() {
+                    // NOTE: This crash has been observed, but we aren't able
+                    // to find a reproducible testcase. See: crbug.com/1179369.
+                    if column + 1 >= columns.len() {
                         edge.Advance();
                         continue;
                     }
+                    // Check if we have painted this inline border in a
+                    // previous section.
                     if previous_painted_row == Some(table_row) {
                         edge.Advance();
                         continue;
                     }
-                    let is_end_row = fragment_row == section.row_offsets.len() - 1;
-                    let end_fragmented = is_end_row && section.end_row_fragmented;
+                    let is_end_row = fragment_row == section_row_offsets.len() - 1;
+                    let end_fragmented = is_end_row && end_row_fragmented;
                     let end_at_boundary = is_end_row && has_next_fragmentainer;
+                    // If the current row has been fragmented, omit the inline
+                    // border.
                     if start_fragmented || end_fragmented {
                         edge.Advance();
                         continue;
                     }
                     inline_start = column_start;
-                    inline_size = borders.columns[column + 1] - column_start;
+                    inline_size = Px(columns[column + 1]) - column_start;
                     block_start = if start_at_boundary {
                         row_start
                     } else {
@@ -1124,15 +1307,16 @@ impl<'n, 'f, 'c, 'o> TablePainter<'n, 'f, 'c, 'o> {
                     inline_size +=
                         (if end_wins { 1.0 } else { -1.0 }) * end_joint.inline_size / 2.0;
                 } else {
-                    if fragment_row + 1 >= section.row_offsets.len() {
+                    // Check if this block border exists in this section.
+                    if fragment_row + 1 >= section_row_offsets.len() {
                         edge.Advance();
                         continue;
                     }
-                    let is_end_row = fragment_row + 1 == section.row_offsets.len() - 1;
-                    let end_fragmented = is_end_row && section.end_row_fragmented;
+                    let is_end_row = fragment_row + 1 == section_row_offsets.len() - 1;
+                    let end_fragmented = is_end_row && end_row_fragmented;
                     let end_at_boundary = is_end_row && has_next_fragmentainer;
                     block_start = row_start;
-                    block_size = section.row_offsets[fragment_row + 1] - row_start;
+                    block_size = Px(section_row_offsets[fragment_row + 1]) - row_start;
                     inline_start = column_start - edge.BorderWidth() / 2.0;
                     inline_size = edge.BorderWidth();
                     let mut start_joint = LogicalSize::default();
@@ -1148,6 +1332,8 @@ impl<'n, 'f, 'c, 'o> TablePainter<'n, 'f, 'c, 'o> {
                         &mut start_wins,
                         &mut end_wins,
                     );
+                    // No adjustment where the row was start / end fragmented:
+                    // there isn't a joint there.
                     if !start_fragmented {
                         if start_wins {
                             block_start -= start_joint.block_size / 2.0;
@@ -1162,17 +1348,20 @@ impl<'n, 'f, 'c, 'o> TablePainter<'n, 'f, 'c, 'o> {
                             (if end_wins { 1.0 } else { -1.0 }) * end_joint.block_size / 2.0;
                     }
                 }
+                // WritingModeConverter(fragment_.Style().GetWritingDirection(),
+                // section.Size()).ToPhysical(logical_border_rect) (.cc:576-577,
+                // 696-699).
                 let mut rect = ToPhysical(
                     inline_start,
                     block_start,
                     inline_size,
                     block_size,
-                    section,
-                    fragment.paint.WritingMode(),
-                    fragment.paint.Direction(),
+                    Px(section_size.width),
+                    Px(section_size.height),
+                    self.node.Style(),
                 );
-                rect.x += paint_offset.x + section.offset.x;
-                rect.y += paint_offset.y + section.offset.y;
+                rect.x += paint_offset.x + Px(section_offset.left);
+                rect.y += paint_offset.y + Px(section_offset.top);
                 DrawEdge(self.node, self.context, info, edge, rect);
                 edge.Advance();
             }

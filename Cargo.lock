@@ -3519,7 +3519,10 @@ dependencies = [
 name = "paint_painter_mathml"
 version = "0.0.1"
 dependencies = [
+ "foundation",
  "layout",
+ "layout_style",
+ "layout_style_paint",
  "paint_artifact",
  "paint_input_types",
  "paint_painter_base",
@@ -3556,8 +3559,12 @@ dependencies = [
 name = "paint_painter_table"
 version = "0.0.1"
 dependencies = [
+ "foundation",
  "image_resource",
  "layout",
+ "layout_geometry",
+ "layout_style",
+ "layout_style_paint",
  "paint_artifact",
  "paint_input_types",
  "paint_painter_base",

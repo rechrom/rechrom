@@ -16,7 +16,7 @@
 // painters name through the crate root.
 use paint_artifact::{display_item_id, drawing_recorder, PaintRect};
 use paint_painter_base::{
-    box_painter_base, paint_auto_dark_mode, paint_context, paint_engine, paint_info, paint_object,
+    paint_auto_dark_mode, paint_context, paint_engine, paint_info, paint_object,
 };
 use prepaint::{background_geometry, paint_shader_resolver};
 
