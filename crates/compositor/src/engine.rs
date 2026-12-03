@@ -155,14 +155,46 @@ pub enum CompositorInput {
     },
 }
 
-/// Ordered Page-to-compositor commands; raw input keeps its original Copy
-/// event semantics. PAC direct property and scrollbar-layer updates and the
-/// main AnimationHost's KeyframeModels are synchronous calls on the Page's
-/// own LayerizeEngine (S1b-8), not mutations.
+/// Every outside input of the impl half that is not a Proxy task
+/// (`CompositorEngine::RunMainThreadTask`) or a BeginFrame
+/// (`CompositorEngine::BeginFrame`): impl input, LayerTreeFrameSink
+/// feedback and embedder redraw requests. Visibility, viewport, device
+/// scale, page scale and event-listener state reach the impl half only as
+/// ProxyMain tasks or inside the commit, never here. PAC direct property
+/// and scrollbar-layer updates and the main AnimationHost's KeyframeModels
+/// are synchronous calls on the Page's own LayerizeEngine (S1b-8).
 #[derive(Clone, Debug)]
 pub enum CompositorMutation {
-    FrameLifecycle(FrameLifecycleMutation),
+    /// An impl input event or input-queue continuation:
+    /// InputHandlerProxy::HandleInputEventWithLatencyInfo
+    /// (third_party/blink/renderer/platform/widget/input/input_handler_proxy.cc:327-495)
+    /// and InputHandlerProxy::ContinueScrollBeginAfterMainThreadHitTest
+    /// (input_handler_proxy.cc:497-560). Main-thread setters
+    /// (`SetPageScaleFactorAndLimits`, `SetHaveScrollEventHandlers`,
+    /// `SetEventListenerProperties`) belong to LayerTreeHost and are rejected.
     Input(CompositorInput),
+    /// LayerTreeFrameSinkClient::DidReceiveCompositorFrameAck:
+    /// LayerTreeHostImpl::DidReceiveCompositorFrameAck
+    /// (cc/trees/layer_tree_host_impl.cc:2192-2194) ->
+    /// ProxyImpl::DidReceiveCompositorFrameAckOnImplThread
+    /// (cc/trees/proxy_impl.cc:514-519).
+    DidReceiveCompositorFrameAck,
+    /// Viz presentation feedback: LayerTreeHostImpl::DidPresentCompositorFrame
+    /// (cc/trees/layer_tree_host_impl.cc:2196-2214) ->
+    /// ProxyImpl::DidPresentCompositorFrameOnImplThread
+    /// (cc/trees/proxy_impl.cc:720-737).
+    DidPresentCompositorFrame {
+        frame_token: u32,
+        details: CompositorFrameTimingDetails,
+    },
+    /// Resources Viz returned: LayerTreeHostImpl::ReclaimResources
+    /// (cc/trees/layer_tree_host_impl.cc:2233-2263).
+    ReclaimResources(Vec<RasterReturnedResource>),
+    /// An embedder full redraw of the resident active tree without a main
+    /// frame: ProxyImpl::SetNeedsRedrawOnImpl with full viewport damage
+    /// (cc/trees/proxy_impl.cc:288-292; LayerTreeHostImpl::
+    /// SetFullViewportDamage, cc/trees/layer_tree_host_impl.cc:5228-5237).
+    SetNeedsRedraw,
 }
 /// The InputHandlerProxy results of one impl input call, returned to the
 /// input owner that made it (content/renderer/input/input_handler_proxy.cc:
@@ -339,91 +371,57 @@ impl CompositorEngine {
     pub fn Shutdown(&mut self) {
         self.assembly.Shutdown()
     }
-    /// ProxyImpl::NotifyReadyToCommitOnImpl (proxy_impl.cc:425-493).
-    pub fn ReadyToCommit(
-        &mut self,
-        commit_state: Box<layerize_commit::commit_state::CommitState>,
-        lease: layerize_commit::proxy::ProtectedCommitLease,
-        main_thread_start_time: TimeTicks,
-        scroll_and_viewport_changes_synced: bool,
-        commit_timeout: bool,
-    ) -> Result<CompositorOutput, CompositorError> {
-        self.assembly.ReadyToCommit(
-            commit_state,
-            lease,
-            main_thread_start_time,
-            scroll_and_viewport_changes_synced,
-            commit_timeout,
-        )
-    }
-    /// ProxyImpl::BeginMainFrameAbortedOnImpl (proxy_impl.cc:306-323).
-    pub fn BeginMainFrameAborted(
-        &mut self,
-        reason: crate::cc::scheduler::commit_earlyout_reason::CommitEarlyOutReason,
-        main_thread_start_time: TimeTicks,
-        swap_promises: Vec<Box<crate::runtime::host_owners::SwapPromise>>,
-        scroll_and_viewport_changes_synced: bool,
-    ) -> Result<CompositorOutput, CompositorError> {
-        self.assembly.BeginMainFrameAborted(
-            reason,
-            main_thread_start_time,
-            swap_promises,
-            scroll_and_viewport_changes_synced,
-        )
-    }
-    /// The other ProxyMain -> ProxyImpl tasks (SetNeedsCommitOnImpl,
-    /// SetDeferBeginMainFrameFromMain, SetVisibleOnImpl, ...). Initialize and
-    /// Stop belong to the embedder that owns this engine's lifetime.
+    /// The ProxyMain -> ProxyImpl tasks (boundary 6). ProxyMain posts each
+    /// ProxyImpl::*OnImpl method as a bound task on the impl task runner
+    /// (cc/trees/proxy_main.cc); `MainToImplTask` is the value of those
+    /// bound calls and this is the impl runner running one of them:
+    /// NotifyReadyToCommitOnImpl (cc/trees/proxy_impl.cc:425-493),
+    /// BeginMainFrameAbortedOnImpl (proxy_impl.cc:306-323),
+    /// SetNeedsCommitOnImpl (proxy_impl.cc:294-298), SetNeedsRedrawOnImpl
+    /// (proxy_impl.cc:288-292), SetVisibleOnImpl (proxy_impl.cc:325-335),
+    /// SetDeferBeginMainFrameFromMain (proxy_impl.cc:232-243), ...
+    /// Initialize and Stop belong to the embedder that owns this engine's
+    /// lifetime (`new`, `Shutdown`).
     pub fn RunMainThreadTask(
         &mut self,
         task: MainToImplTask,
     ) -> Result<CompositorOutput, CompositorError> {
         self.assembly.RunMainThreadTask(task)
     }
-    /// Requests a compositor frame from the resident active tree without
-    /// a main-tree commit.
-    pub fn RequestRedraw(&mut self) -> Result<CompositorOutput, CompositorError> {
-        self.assembly.RequestRedraw()
-    }
+    /// viz::BeginFrameObserver::OnBeginFrame on the impl Scheduler:
+    /// Scheduler::OnBeginFrameDerivedImpl (cc/scheduler/scheduler.cc:450-531).
     pub fn BeginFrame(&mut self, args: BeginFrameArgs) -> Result<CompositorOutput, CompositorError> {
         self.assembly.BeginFrame(args)
     }
-    pub fn Input(&mut self, input: CompositorInput) -> Result<CompositorOutput, CompositorError> {
-        self.assembly.Input(input)
-    }
-    /// Impl-side mutations only (input routing); main-side mutations
-    /// (`CompositorMutation::IsMainThreadMutation`) belong to the main half.
-    pub fn Mutate(
+    /// Every other outside input (see `CompositorMutation`; each variant
+    /// cites its Chromium call).
+    pub fn Apply(
         &mut self,
         mutation: CompositorMutation,
     ) -> Result<CompositorOutput, CompositorError> {
         match mutation {
-            CompositorMutation::Input(input) if !mutation_is_main_input(&input) => {
+            CompositorMutation::Input(input) => {
+                if mutation_is_main_input(&input) {
+                    return Err(CompositorError::NotReady {
+                        stage: "main-thread compositor mutation reached the impl half",
+                    });
+                }
                 self.assembly.Input(input)
             }
-            _ => Err(CompositorError::NotReady {
-                stage: "main-thread compositor mutation reached the impl half",
-            }),
+            CompositorMutation::DidReceiveCompositorFrameAck => self.assembly.DidReceiveFrameAck(),
+            CompositorMutation::DidPresentCompositorFrame {
+                frame_token,
+                details,
+            } => self.assembly.DidPresentFrame(frame_token, details),
+            CompositorMutation::ReclaimResources(resources) => {
+                self.assembly.ReclaimResources(resources)
+            }
+            CompositorMutation::SetNeedsRedraw => self.assembly.RequestRedraw(),
         }
     }
-    /// Signals that Viz accepted a submitted frame.
-    pub fn DidReceiveFrameAck(&mut self) -> Result<CompositorOutput, CompositorError> {
-        self.assembly.DidReceiveFrameAck()
-    }
-    /// Actual Viz presentation feedback.
-    pub fn DidPresentFrame(
-        &mut self,
-        frame_token: u32,
-        details: CompositorFrameTimingDetails,
-    ) -> Result<CompositorOutput, CompositorError> {
-        self.assembly.DidPresentFrame(frame_token, details)
-    }
-    pub fn ReclaimResources(
-        &mut self,
-        resources: Vec<RasterReturnedResource>,
-    ) -> Result<CompositorOutput, CompositorError> {
-        self.assembly.ReclaimResources(resources)
-    }
+    /// One owner-sequence turn of the work cc posted to its injected impl
+    /// task runner (`CompositorExecutor`); `CompositorOutput::work_pending`
+    /// asks the embedding for another turn.
     pub fn Poll(&mut self) -> Result<CompositorOutput, CompositorError> {
         self.assembly.Poll()
     }
@@ -437,14 +435,3 @@ fn mutation_is_main_input(input: &CompositorInput) -> bool {
             | CompositorInput::SetEventListenerProperties { .. }
     )
 }
-impl CompositorMutation {
-    /// The mutation targets the main LayerTreeHost or ProxyMain (main
-    /// thread), not InputHandlerProxy (impl).
-    pub fn IsMainThreadMutation(&self) -> bool {
-        match self {
-            Self::Input(input) => mutation_is_main_input(input),
-            Self::FrameLifecycle(_) => true,
-        }
-    }
-}
-
