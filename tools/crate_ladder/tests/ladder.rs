@@ -2344,3 +2344,305 @@ fn interaction_three_doors() {
         violations.join("\n")
     );
 }
+
+/// Root items of the `layout` facade other crates may name (AGENTS.md 1.3
+/// Layout): the engine (its doors `new`, `Apply`, `Update`,
+/// `GetLayoutResult` and `Query` are methods on it), `CreateLayoutRegistry`
+/// with the `LayoutPlatformServices` it takes and the `LayoutRegistry` it
+/// builds for `LayoutEngine::new`.
+const LAYOUT_DOORS: &[&str] = &["LayoutEngine", "CreateLayoutRegistry", "LayoutPlatformServices", "LayoutRegistry"];
+
+/// Topic modules of the `layout` facade: the registry, the `Apply` inputs,
+/// the lifecycle results, the borrowed result Paint and Interaction walk,
+/// the query views, the plain values and the LayoutObject-side types code
+/// outside core/layout reads directly.
+const LAYOUT_TOPICS: &[&str] = &["registry", "mutation", "lifecycle", "result", "queries", "values", "object"];
+
+/// The facade package and the base package every algorithm builds on.
+const LAYOUT_FACADE: &str = "layout";
+const LAYOUT_BASE: &str = "layout_base";
+
+/// The value roots under `crates/layout` any engine may name.
+const LAYOUT_SHARED_ROOTS: &[&str] = &["layout_geometry", "layout_style", "layout_style_paint", "paint_input_types"];
+
+/// Production edges between algorithm packages: (from, to, citation), each
+/// where Chromium calls across the two core/layout directories. Any other
+/// algorithm-to-algorithm production edge fails, and so does a stale entry.
+const LAYOUT_ALGO_EDGES: &[(&str, &str, &str)] = &[
+    // Block layout lays out its inline formatting context through the inline
+    // child layout context, ScoreLineBreakContext and text-fit scaling
+    // (core/layout/block_layout_algorithm.cc LayoutInlineChild,
+    // core/layout/inline/inline_child_layout_context.h).
+    ("layout_algo_block", "layout_algo_inline", "third_party/blink/renderer/core/layout/block_layout_algorithm.cc"),
+    // Each column fragmentainer runs BlockLayoutAlgorithm and
+    // AlignBlockContent (core/layout/column_layout_algorithm.cc).
+    ("layout_algo_multicol", "layout_algo_block", "third_party/blink/renderer/core/layout/column_layout_algorithm.cc"),
+    // Rows and sections walk their children with BlockChildIterator
+    // (core/layout/table/table_row_layout_algorithm.cc,
+    // table_section_layout_algorithm.cc).
+    ("layout_algo_table", "layout_algo_block", "third_party/blink/renderer/core/layout/table/table_row_layout_algorithm.cc"),
+];
+
+/// Names in `crates/layout` that match the adapter patterns but name a
+/// font_engine service Layout implements, not a Layout adapter layer.
+const LAYOUT_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
+    // platform/text/hyphenation.h Hyphenation, which the layout environment
+    // supplies from the embedder's provider (font_engine hyphenation).
+    "HyphenationBackend",
+    // platform/fonts/shaping/shaping_line_breaker.h ShapeCallback, which
+    // LineBreaker implements (core/layout/inline/line_breaker.cc).
+    "ShapeLineBackend",
+];
+
+/// Whether `layout::<segment>` may be named outside `crates/layout`.
+fn layout_item_allowed(segment: &str, in_test: bool) -> bool {
+    LAYOUT_DOORS.contains(&segment) || LAYOUT_TOPICS.contains(&segment) || (in_test && segment == "testing")
+}
+
+/// The package name and production (normal and build) path dependencies of
+/// the manifest in `dir`; dev-dependencies are left out.
+fn production_path_deps(dir: &Path) -> (Option<String>, Vec<PathBuf>) {
+    let Ok(text) = std::fs::read_to_string(dir.join("Cargo.toml")) else { return (None, Vec::new()) };
+    let mut name = None;
+    let mut section = String::new();
+    let mut deps = Vec::new();
+    for raw in text.lines() {
+        let line = strip_comment(raw).trim();
+        if line.starts_with('[') {
+            section = line.to_owned();
+            continue;
+        }
+        if section == "[package]" && name.is_none() {
+            name = quoted_value(line, "name");
+        }
+        if is_dependency_section(&section) {
+            if let Some(path) = quoted_value(line, "path") {
+                deps.push(normalize(&dir.join(path)));
+            }
+        }
+    }
+    (name, deps)
+}
+
+/// Whether `file` is a module its parent declares under `#[cfg(test)]`
+/// (`#[cfg(test)] mod test_thread;` in `lib.rs`), so all of it is test code.
+fn declared_under_cfg_test(file: &Path) -> bool {
+    let Some(stem) = file.file_stem().and_then(|stem| stem.to_str()) else { return false };
+    if matches!(stem, "mod" | "lib" | "main") {
+        return false;
+    }
+    let Some(dir) = file.parent() else { return false };
+    let mut parents = vec![dir.join("lib.rs"), dir.join("main.rs"), dir.join("mod.rs")];
+    if let (Some(up), Some(name)) = (dir.parent(), dir.file_name()) {
+        parents.push(up.join(format!("{}.rs", name.to_string_lossy())));
+    }
+    let declaration = format!("mod {stem};");
+    parents.iter().filter_map(|parent| std::fs::read_to_string(parent).ok()).any(|text| {
+        let lines: Vec<&str> = text.lines().map(|line| line.split("//").next().unwrap_or("").trim()).collect();
+        lines.iter().enumerate().any(|(index, code)| {
+            (*code == declaration || code.ends_with(&format!(" {declaration}")))
+                && lines[..index]
+                    .iter()
+                    .rev()
+                    .find(|line| !line.is_empty())
+                    .is_some_and(|line| line.contains("#[cfg(test)]"))
+        })
+    })
+}
+
+/// The Layout engine's doors (AGENTS.md 1.3 Layout):
+///
+/// (a) outside `crates/layout/**`, Rust source names the `layout` facade
+///     only through `LAYOUT_DOORS` and `LAYOUT_TOPICS`, and `layout::testing`
+///     from test code (the rules of `paint_three_doors`; a module its parent
+///     declares under `#[cfg(test)]` is test code, and a test may link the
+///     facade with `use layout as _;`). No outside manifest has a production
+///     edge (normal or build dependency) to `layout_base` or an algorithm
+///     package; dev-dependencies are exempt, as in
+///     `crates/layout/layout/tests/dependency_boundary.rs`;
+/// (b) `crates/layout` declares no adapter layer: no `*Backend`, `*Adapter`,
+///     `*Collaborators` or `Production*` names beyond
+///     `LAYOUT_ADAPTER_NAME_ALLOWANCES`, and no `adapter` module;
+/// (c) every package under `crates/layout` is the facade, `layout_base`, a
+///     `layout_algo_*` algorithm package or a `LAYOUT_SHARED_ROOTS` value
+///     root. Production edges: the shared roots name only each other,
+///     `layout_base` names only the shared roots, an algorithm names
+///     `layout_base`, the shared roots and only the `LAYOUT_ALGO_EDGES`
+///     algorithms, and none of them names the facade; an algorithm's other
+///     production dependencies are ladder roots.
+#[test]
+fn layout_three_doors() {
+    let family_root = normalize(&root().join("crates/layout"));
+    let tiers = tiers();
+    let mut violations = Vec::new();
+
+    let mut family_manifests = Vec::new();
+    manifests_under(&family_root, &mut family_manifests);
+    let family: BTreeMap<PathBuf, String> = family_manifests
+        .iter()
+        .map(|manifest| (normalize(manifest.parent().unwrap()), manifest_path_deps(manifest).0))
+        .collect();
+    assert!(
+        family.values().any(|name| name == LAYOUT_FACADE),
+        "crates/layout has no `layout` facade package"
+    );
+    let layout_engine = engine_packages("Layout");
+    let is_algo = |name: &str| name.starts_with("layout_algo_");
+    let is_internal = |name: &str| name == LAYOUT_BASE || is_algo(name);
+
+    // (c) Classification and production edges inside the family.
+    for name in family.values() {
+        let name = name.as_str();
+        if name != LAYOUT_FACADE && !is_internal(name) && !LAYOUT_SHARED_ROOTS.contains(&name) {
+            violations.push(format!(
+                "{name}: neither the facade, layout_base, a layout_algo_* package nor a LAYOUT_SHARED_ROOTS root"
+            ));
+        }
+        if (name == LAYOUT_FACADE || is_internal(name)) && !layout_engine.contains(&name) {
+            violations.push(format!("{name}: not a Layout package in ENGINES"));
+        }
+    }
+    let mut used_edges = BTreeSet::new();
+    for (dir, from) in &family {
+        let from = from.as_str();
+        if from == LAYOUT_FACADE {
+            continue;
+        }
+        for dep in production_path_deps(dir).1 {
+            let Some(to) = family.get(&dep) else {
+                // Outside the family, an algorithm names only ladder roots.
+                let to = production_path_deps(&dep).0.unwrap_or_else(|| dep.display().to_string());
+                if is_algo(from) && !matches!(tiers.get(to.as_str()), Some(Tier::Root(_))) {
+                    violations.push(format!(
+                        "{from} -> {to}: an algorithm package depends only on layout_base and value roots"
+                    ));
+                }
+                continue;
+            };
+            let to = to.as_str();
+            let ok = if to == LAYOUT_FACADE {
+                false
+            } else if LAYOUT_SHARED_ROOTS.contains(&from) || from == LAYOUT_BASE {
+                LAYOUT_SHARED_ROOTS.contains(&to)
+            } else if is_algo(from) {
+                if to == LAYOUT_BASE || LAYOUT_SHARED_ROOTS.contains(&to) {
+                    true
+                } else if let Some(entry) = LAYOUT_ALGO_EDGES.iter().find(|(f, t, _)| *f == from && *t == to) {
+                    used_edges.insert((entry.0, entry.1));
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if !ok {
+                violations.push(format!(
+                    "{from} -> {to}: shared roots and layout_base name only shared roots; an algorithm names \
+                     layout_base, the shared roots and only the LAYOUT_ALGO_EDGES algorithms; none names the \
+                     facade"
+                ));
+            }
+        }
+    }
+    for (from, to, _) in LAYOUT_ALGO_EDGES {
+        if !used_edges.contains(&(*from, *to)) {
+            violations.push(format!("stale LAYOUT_ALGO_EDGES entry {from} -> {to}: remove it"));
+        }
+    }
+
+    // (a) Outside manifests: no production edge to an internal package;
+    // outside source: the facade only through its doors and topics.
+    let mut manifests = Vec::new();
+    for top in ["crates", "apps", "tools"] {
+        manifests_under(&root().join(top), &mut manifests);
+    }
+    let mut found = Vec::new();
+    for manifest in manifests {
+        let dir = normalize(manifest.parent().unwrap());
+        if dir.starts_with(&family_root) {
+            continue;
+        }
+        let (from, all_deps) = manifest_path_deps(&manifest);
+        for to in production_path_deps(&dir).1.iter().filter_map(|dep| family.get(dep)) {
+            if is_internal(to.as_str()) {
+                violations.push(format!(
+                    "{from} -> {to}: outside crates/layout, depend on the `layout` facade or a shared root \
+                     (dev-dependencies excepted)"
+                ));
+            }
+        }
+        if !all_deps.iter().filter_map(|dep| family.get(dep)).any(|to| to == LAYOUT_FACADE) {
+            continue;
+        }
+        let mut files = Vec::new();
+        crate_rust_files(&dir, &mut files);
+        for file in files {
+            let test_module = declared_under_cfg_test(&file);
+            let name = file.file_name().unwrap().to_string_lossy().into_owned();
+            let test_file = test_module
+                || file.components().any(|c| c.as_os_str() == "tests")
+                || name == "tests.rs"
+                || name.ends_with("_tests.rs")
+                || name.ends_with("_test.rs");
+            let allowed = |segment: &str, in_test: bool| layout_item_allowed(segment, in_test || test_module);
+            let mut file_found = Vec::new();
+            check_facade_names(&file, LAYOUT_FACADE, &allowed, &mut file_found);
+            // A test binary may link the facade (the layout objects DOM
+            // retains) without naming an item.
+            file_found.retain(|entry| !(test_file && entry.ends_with(": use layout as _")));
+            found.extend(file_found);
+        }
+    }
+    if !found.is_empty() {
+        violations.push(format!(
+            "outside crates/layout, name the layout facade only through its doors (layout::{{{}}}) and topics \
+             (layout::{{{}}}::..; layout::testing only in tests):",
+            LAYOUT_DOORS.join(", "),
+            LAYOUT_TOPICS.join(", ")
+        ));
+        violations.extend(found);
+    }
+
+    // (b) No adapter names and no adapter module in the family.
+    let mut files = Vec::new();
+    all_rust_files(&family_root, &mut files);
+    for file in files {
+        let relative = file
+            .strip_prefix(&family_root)
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        if relative.split('/').any(|part| part == "adapter" || part == "adapter.rs") {
+            violations.push(format!("{}: no `adapter` module in crates/layout", file.display()));
+        }
+        let text = std::fs::read_to_string(&file).expect("read Rust source");
+        for (number, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            let tokens: Vec<&str> =
+                code.split(|c: char| !is_ident_char(c)).filter(|token| !token.is_empty()).collect();
+            for (index, token) in tokens.iter().enumerate() {
+                if *token == "mod" && tokens.get(index + 1) == Some(&"adapter") {
+                    violations.push(format!("{}:{}: no `adapter` module in crates/layout", file.display(), number + 1));
+                }
+                let production = token
+                    .strip_prefix("Production")
+                    .and_then(|rest| rest.chars().next())
+                    .is_some_and(char::is_uppercase);
+                let adapter = token.ends_with("Backend")
+                    || token.ends_with("Adapter")
+                    || token.ends_with("Collaborators")
+                    || production;
+                if adapter && !LAYOUT_ADAPTER_NAME_ALLOWANCES.contains(token) {
+                    violations.push(format!(
+                        "{}:{}: `{token}`: no backend / adapter / collaborator / Production names in \
+                         crates/layout; name the Blink class",
+                        file.display(),
+                        number + 1
+                    ));
+                }
+            }
+        }
+    }
+
+    assert!(violations.is_empty(), "Layout three doors (AGENTS.md 1.3 Layout):\n{}", violations.join("\n"));
+}
