@@ -45,7 +45,8 @@ URL / input
   -> Style       style_*
   -> Layout      layout (facade) over layout_base, layout_*
   -> Paint       prepaint, paint_*
-  -> Layerize    layerize, layerize_*            (cc main side: PaintArtifactCompositor, LayerTreeHost, commit)
+  -> Layerize    layerize (facade) over layerize_compositing, layerize_layer_tree, layerize_commit
+                                                  (cc main side: PaintArtifactCompositor, LayerTreeHost, commit)
   -> Compositor  compositor, compositor_*        (cc impl side: layers, tiles, raster scheduling, draw)
   -> Viz         viz                 (surface aggregation, display scheduling)
   -> Renderer    renderer, renderer_skia
@@ -78,7 +79,7 @@ document thread and pushes its artifact inside `ProxyMain::BeginMainFrame`; no
 | 3 | Style → Layout | `layout::LayoutEngine::ApplyMutation(LayoutMutation<'_>)` then `Layout()`; the `LayoutMutation::TreeUpdate(&mut dyn FnMut(&mut LayoutTreeUpdate))` variant lends Layout's tree builder for one synchronous attach transaction. Side commands (form controls, selection, scroll, pointer, event registry) are `LayoutMutation` family variants; engine queries are borrowed `layout::views::*` views. | DOM's `LayoutTreeBuilder` attaches layout objects in place, sharing the same `ComputedStyle` owner. |
 | 4 | Layout → Paint | Two doors on `PaintEngine`: `Apply(PaintMutation) -> LifecycleInvalidation` for every outside input (resources, viewport, cc layers, deferred property updates, scroll offsets) and `Update(PaintUpdateInput { layout, frames, editing, lifecycle, document }, Until) -> PaintUpdateResult` for the lifecycle (Blink `LocalFrameView::UpdateLifecyclePhases(target)`); Paint chooses how PrePaint starts from its own state. `LayoutPaintOutput` wraps a `LayoutResultHandle`, walked with `PaintFragmentCursor`. | Paint walks the resident fragments and their attached Paint sidecars in place. |
 | 5 | Paint → Layerize | Doors on `layerize::LayerizeEngine`: `Apply(LayerizeMutation) -> LifecycleInvalidation` for every outside input and `Update(LayerizeUpdateInput { artifact }) -> Result<LayerizeUpdateResult, LayerizeError>`, which runs Blink's `PaintArtifactCompositor::Update` over the `PaintArtifact`, viewport and scroll translations (Blink `LocalFrameView::PushPaintArtifactToCompositor`); cc's `UpdateLayers` / `WillCommit` run inside `ProxyMain::BeginMainFrame`; `Query()` is the borrowed read view. The Page names only `layerize::{LayerizeEngine, mutation, queries, host, commit}`. | Borrowed artifact on the document sequence. |
-| 6 | Layerize → Compositor | `layerize::commit` (the ProxyMain side is `layerize::host`; commit deferral is `ProxyMain::Start/StopDeferringCommits`): impl → main `BeginMainFrame` with impl deltas as values; main → impl `ReadyToCommit(CommitState)` or `BeginMainFrameAborted`; impl `FinishCommit` pushes dirty main-layer and animation properties through the push-target traits. | `CommitState` moved (cc property trees as a value inside it); main layers stay on main and are borrowed through `ThreadUnsafeCommitState` while main is parked (`ProtectedCommitLease`, `CompletionEvent`); display lists and paint records share their existing `Arc`. `compositor` may use only `layerize::commit`; `layerize` never depends on `compositor`. |
+| 6 | Layerize → Compositor | `layerize::commit` (the ProxyMain side is `layerize::host`; commit deferral is `ProxyMain::Start/StopDeferringCommits`): impl → main `BeginMainFrame` with impl deltas as values; main → impl `ReadyToCommit(CommitState)` or `BeginMainFrameAborted`; impl `FinishCommit` pushes dirty main-layer and animation properties through the push-target traits. | `CommitState` moved (cc property trees as a value inside it); main layers stay on main and are borrowed through `ThreadUnsafeCommitState` while main is parked (`ProtectedCommitLease`, `CompletionEvent`); display lists and paint records share their existing `Arc`. `compositor` may use only `layerize_commit` (re-exported to the Page as `layerize::commit`); no Layerize package depends on `compositor`. |
 | 7 | Compositor → Viz | `CompositorFrame { metadata, render_pass_list, resource_list }`, plus frame-scoped raster read leases; Viz returns `FrameSubmission` with returned resources. | Frame moved. |
 | 8 | Viz → Renderer | `Aggregate(DeviceRect, &[SurfacePlacement]) -> VizOutput` (an `AggregatedFrame` of `AggregatedRenderPass`es). | Aggregate moved. |
 | 9 | Renderer → display | `HostOutput::Render(&mut VizOutput, B::Target) -> (RenderUpdate, B::Target)`; backend injected through `DirectRendererBackend`. | Borrowed host render target; the host presents. |
@@ -323,13 +324,22 @@ outlive their former packages so traces stay comparable.
   `property_tree_update_generation`, never by comparing nodes.
 
 **Layerize** (`crates/layerize/`): cc's main side. `layerize` is the facade
-and lifecycle owner (`LayerizeEngine`) over `layerize_pac` (Blink
-platform/graphics/compositing and raster invalidation:
+and lifecycle owner (`LayerizeEngine` and its doors, `mutation`, `queries`,
+`ProxyMain` and the main-frame lifecycle) over `layerize_compositing`
+(Blink platform/graphics/compositing and raster invalidation:
 `PaintArtifactCompositor`, `PropertyTreeManager`, `PaintChunksToCcLayer`,
-`ContentLayerClientImpl`, `PendingLayer`, `RasterInvalidator`) →
-`layerize_cc` (cc main layers, the main `LayerTreeHost`, scroll callbacks
-and `ProxyMain`) → `layerize_commit` (the commit vocabulary). Each package
-names only packages after it and none names the facade.
+`ContentLayerClientImpl`, `PendingLayer`, `LayersAsJSON`,
+`RasterInvalidator`, `DisplayItemRasterInvalidator`,
+`RasterInvalidationTracking`, with the Paint-value bindings and the main
+paint services) → `layerize_layer_tree` (cc main layers and the main
+`LayerTreeHost`) → `layerize_commit` (the commit vocabulary). Each package
+names only packages after it and none names the facade. Until the commit
+vocabulary stops naming the main layers (the concrete `CommitFamily` layer
+handles, `ProtectedCommitLease` lending the `LayerTreeHost`, the impl
+`TreeSynchronizer` walking main layers), the layer tree lives inside
+`layerize_commit`, and `layerize_layer_tree` is not yet its own package. The
+cc main layers name only the cc-side `CcMainPaintServices`, never a Blink
+type.
 `LayerizeEngine` has three doors: `Apply(LayerizeMutation) ->
 LifecycleInvalidation` (every outside input), `Update(LayerizeUpdateInput {
 artifact }) -> Result<LayerizeUpdateResult, LayerizeError>` (Blink

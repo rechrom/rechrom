@@ -1,7 +1,9 @@
 //! Main/impl compositor split guard.
 //!
 //! `layerize` is the main-thread half and never depends on `compositor`.
-//! The impl half (`crates/compositor`) may name only `layerize::commit` and
+//! The impl half (`crates/compositor`) may name only `layerize_commit` (the
+//! commit vocabulary package), never the `layerize` facade or
+//! `layerize_compositing`, and
 //! must not name Blink paint property nodes, which stay on the main thread.
 //! Cargo cannot express either rule, so this scans manifests and sources.
 //!
@@ -87,12 +89,12 @@ fn compositor_names_only_the_commit_vocabulary() {
         let text = std::fs::read_to_string(&path).unwrap();
         for (number, line) in text.lines().enumerate() {
             let line = code(line);
-            for (index, _) in line.match_indices("layerize::") {
+            for (index, _) in line.match_indices("layerize::").chain(line.match_indices("layerize_compositing::")) {
                 let preceded = line[..index]
                     .chars()
                     .next_back()
                     .is_some_and(|c| c.is_alphanumeric() || c == '_');
-                if !preceded && !line[index..].starts_with("layerize::commit") {
+                if !preceded {
                     violations.push(format!("{relative}:{}: {}", number + 1, line.trim()));
                 }
             }
@@ -107,7 +109,7 @@ fn compositor_names_only_the_commit_vocabulary() {
     }
     assert!(
         violations.is_empty(),
-        "the impl compositor may use only layerize::commit and no paint property nodes:\n{}",
+        "the impl compositor may use only layerize_commit and no paint property nodes:\n{}",
         violations.join("\n")
     );
 }
@@ -161,6 +163,10 @@ const CLASSIFICATION: &[(&str, Class)] = &[
     ("compositor_resource", Impl),
     ("compositor_raster", Impl),
     ("compositor", ImplFacade),
+    // The commit vocabulary with the main cc layer tree (the only package the
+    // impl facade names), and Blink platform/graphics/compositing.
+    ("layerize_commit", Main),
+    ("layerize_compositing", Main),
     ("layerize", MainFacade),
 ];
 
@@ -373,9 +379,9 @@ fn impl_side_does_not_depend_on_main() {
         }
         for dependency in &manifest.dependencies {
             let main = matches!(class(dependency), Some(Main | MainFacade));
-            // The commit vocabulary; sources may name only layerize::commit
+            // The commit vocabulary package; sources name it as layerize_commit
             // (compositor_names_only_the_commit_vocabulary).
-            let commit = manifest.package == "compositor" && dependency == "layerize";
+            let commit = manifest.package == "compositor" && dependency == "layerize_commit";
             if main && !commit {
                 violations.push(format!(
                     "{}: `{}` depends on `{dependency}`",
