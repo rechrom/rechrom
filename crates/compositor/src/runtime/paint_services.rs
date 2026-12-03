@@ -3,7 +3,7 @@
 //! main Layer services) are owned by layerize's LayerizeEngine.
 use crate::runtime::skia::SkRegion;
 use super::types::{CpuCompositorTypes, CpuSkiaBackend};
-use layerize::commit::paint::CpuPaintValueServices;
+use layerize_commit::paint::CpuPaintValueServices;
 use std::sync::Arc;
 
 /// Impl-thread paint value services: the immutable cc/paint value

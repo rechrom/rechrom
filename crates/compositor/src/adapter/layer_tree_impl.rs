@@ -20,7 +20,7 @@ use crate::cc::{
 pub use compositor_draw::Color4f;
 pub use compositor_tree::LayerTreeHostId;
 pub use compositor_tree::LayerTreeId;
-pub use layerize::commit::values::{
+pub use layerize_commit::values::{
     OverlayTransform, PropertyChangeForcesCommitCriteria, UIResourceId, UnguessableToken,
 };
 pub use compositor_input::layer_selection_bound::{Selection, SelectionBoundType};
@@ -41,10 +41,10 @@ pub trait LayerTreeSelectionBound {
 pub use crate::cc::layers::picture_layer_impl::ImageInvalidationResult;
 pub use crate::cc::trees::swap_promise::{DidNotSwapAction, DidNotSwapReason, SwapPromise};
 
-pub use layerize::commit::CommitTypes;
+pub use layerize_commit::CommitTypes;
 /// The main LayerTreeHost's PropertyTrees (no render surfaces), as carried by
 /// CommitState and read by the main layers during the commit.
-pub use layerize::commit::PropertyTreesFor as MainPropertyTreesFor;
+pub use layerize_commit::PropertyTreesFor as MainPropertyTreesFor;
 /// The impl LayerTreeImpl's cc::PropertyTrees: the shared trees plus the
 /// EffectTree::render_surfaces_ only the impl side owns
 /// (cc/trees/property_tree.h; EffectTree::operator= does not copy them,
@@ -129,7 +129,7 @@ pub trait LayerTreeTypes:
 {
     /// The main family the commit is instantiated over (CommitState,
     /// ThreadUnsafeCommitState, the Proxy messages and the main layers the
-    /// commit pushes from; layerize::commit::CommitFamily). Chromium names
+    /// commit pushes from; layerize_commit::CommitFamily). Chromium names
     /// one type per commit value (cc/trees/commit_state.h), so these bounds
     /// equate each main value with this family's (LayerImplTypes adds the
     /// pushed layer values). They are the only equalities on the main
@@ -138,7 +138,7 @@ pub trait LayerTreeTypes:
     /// values would make every projection ambiguous; it names the narrow
     /// main-layer traits it calls (MainLayerTypes, DerivedLayerTypes, ...)
     /// instead.
-    type Main: layerize::commit::CommitStateTypes<
+    type Main: layerize_commit::CommitStateTypes<
             Transform = <Self as CommitTypes>::Transform,
             RegionBackend = <Self as CommitTypes>::RegionBackend,
             Filters = <Self as CommitTypes>::Filters,
@@ -156,7 +156,7 @@ pub trait LayerTreeTypes:
             CompositorFrameMetadata = <Self as CommitTypes>::CompositorFrameMetadata,
             UIResourceRequest = <Self as CommitTypes>::UIResourceRequest,
             UIResourceBitmap = <Self as CommitTypes>::UIResourceBitmap,
-        > + layerize::commit::surface_range::SurfaceRangeTypes;
+        > + layerize_commit::surface_range::SurfaceRangeTypes;
     /// The resident cc::LayerImpl (the push target of main
     /// Layer::PushPropertiesTo and the allocation of Layer::CreateLayerImpl).
     type Layer: LayerTreeLayer<Self>;
@@ -916,7 +916,7 @@ pub trait LayerTreeRenderSurface<B: LayerTreeTypes>: PropertyTreeRenderSurface {
 }
 
 // cc::MutatorHost's LayerTreeImpl queries (cc/trees/mutator_host.h), shared.
-pub use layerize::commit::mutator_host::LayerTreeMutatorHost;
+pub use layerize_commit::mutator_host::LayerTreeMutatorHost;
 
 /// Only borrowed owner fields required by draw_property_utils. This view never
 /// owns a layer, node, tree, raster result, or copied configuration aggregate.
@@ -940,7 +940,7 @@ pub trait LayerTreeSurfaceTransform {
 
 pub use crate::cc::trees::layer_tree_settings::ScrollbarAnimator;
 pub use compositor_resource::ResourceId;
-pub use layerize::commit::values::UIResourceRequestType;
+pub use layerize_commit::values::UIResourceRequestType;
 pub trait LayerTreeUIResourceRequest<B: LayerTreeTypes> {
     fn GetType(&self) -> UIResourceRequestType;
     fn GetId(&self) -> UIResourceId;

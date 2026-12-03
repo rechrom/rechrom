@@ -5,7 +5,7 @@
 //! and the Skia value backend they are generic over. Chromium's cc/paint is
 //! its own component below cc and viz (cc/paint/BUILD.gn): Blink records into
 //! it on the main thread, cc rasters and decodes it on the impl side, and
-//! viz's PictureDrawQuad carries its DisplayItemList. layerize::commit::paint
+//! viz's PictureDrawQuad carries its DisplayItemList. layerize_commit::paint
 //! re-exports it as commit vocabulary; producer conversions from the
 //! PaintArtifact stay with Paint and layerize.
 

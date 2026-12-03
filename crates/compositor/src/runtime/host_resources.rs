@@ -19,7 +19,7 @@ pub trait SharedMemoryMappingBackend {
 #[derive(Default)]
 pub struct SharedMemoryMapping(pub Option<Box<dyn SharedMemoryMappingBackend>>);
 // cc::UIResourceBitmap is a shared cc value (cc/resources/ui_resource_bitmap.h).
-pub use layerize::commit::ui_resource::{RawUIBitmap, UIBitmap};
+pub use layerize_commit::ui_resource::{RawUIBitmap, UIBitmap};
 // The UI-resource raster values the injected raster service produces
 // (cc_raster::ui_resource); the image-info facet is LayerTreeHostImpl's.
 pub use cc_raster::ui_resource::{SourceBitmap, UICanvas, UIImage, UIImageInfo, UISurface, UiImage};

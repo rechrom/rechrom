@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, Weak},
 };
 // cc/paint image values (commit vocabulary).
-pub use layerize::commit::paint::image_metadata::*;
+pub use layerize_commit::paint::image_metadata::*;
 // Source: cc/tiles/tile_priority.h:22-27. One canonical native enum.
 pub use crate::cc::tiles::tile_priority::WhichTree;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

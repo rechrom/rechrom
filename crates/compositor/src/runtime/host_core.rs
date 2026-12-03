@@ -50,9 +50,9 @@ pub(crate) trait SurfaceTokenSource: Send + Sync {
 
 pub(crate) struct OsSurfaceTokenSource;
 impl SurfaceTokenSource for OsSurfaceTokenSource {
-    // base::UnguessableToken::Create (layerize::commit::values).
+    // base::UnguessableToken::Create (layerize_commit::values).
     fn NextEmbedToken(&self) -> [u64; 2] {
-        layerize::commit::values::CreateUnguessableToken().0
+        layerize_commit::values::CreateUnguessableToken().0
     }
 }
 

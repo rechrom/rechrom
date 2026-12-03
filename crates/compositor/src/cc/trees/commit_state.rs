@@ -1,3 +1,3 @@
 // The translation lives in the commit vocabulary shared by the Layerize
 // (main) and compositor (impl) halves.
-pub use layerize::commit::commit_state::*;
+pub use layerize_commit::commit_state::*;

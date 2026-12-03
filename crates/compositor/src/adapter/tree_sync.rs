@@ -12,7 +12,7 @@ use crate::cc::trees::{
 /// The main side of the commit TreeSynchronizer pulls from is the one
 /// concrete main family: its cc::Layers are `layerize`'s concrete Layer
 /// classes, lent through the concrete `LayerContext`.
-pub use layerize::commit::MainFamily as SyncMain;
+pub use layerize_commit::MainFamily as SyncMain;
 /// The main-side context of a main-layer call.
 pub type MainLayerContext<'a> = super::main_layer::LayerContext<'a>;
 /// The impl family's main side is fixed to `MainFamily`, and its LayerImpl
@@ -20,8 +20,8 @@ pub type MainLayerContext<'a> = super::main_layer::LayerContext<'a>;
 pub trait SyncTypes:
     super::layer_impl::LayerImplTypes
     + super::layer_tree_impl::LayerTreeTypes<
-        Main = layerize::commit::MainFamily,
-        Layer: layerize::commit::layers::layer::MainLayerPushTarget,
+        Main = layerize_commit::MainFamily,
+        Layer: layerize_commit::layers::layer::MainLayerPushTarget,
     >
 {
     type MainLayer: SyncMainLayer<Self>;
@@ -43,22 +43,22 @@ pub trait SyncMainLayer<B: SyncTypes> {
     fn id(&self, c: &MainLayerContext<'_>) -> i32;
     fn transform_tree_index_is_valid(
         &self,
-        trees: &layerize::commit::PropertyTreesFor<layerize::commit::MainFamily>,
+        trees: &layerize_commit::PropertyTreesFor<layerize_commit::MainFamily>,
         c: &MainLayerContext<'_>,
     ) -> bool;
     fn effect_tree_index_is_valid(
         &self,
-        trees: &layerize::commit::PropertyTreesFor<layerize::commit::MainFamily>,
+        trees: &layerize_commit::PropertyTreesFor<layerize_commit::MainFamily>,
         c: &MainLayerContext<'_>,
     ) -> bool;
     fn clip_tree_index_is_valid(
         &self,
-        trees: &layerize::commit::PropertyTreesFor<layerize::commit::MainFamily>,
+        trees: &layerize_commit::PropertyTreesFor<layerize_commit::MainFamily>,
         c: &MainLayerContext<'_>,
     ) -> bool;
     fn scroll_tree_index_is_valid(
         &self,
-        trees: &layerize::commit::PropertyTreesFor<layerize::commit::MainFamily>,
+        trees: &layerize_commit::PropertyTreesFor<layerize_commit::MainFamily>,
         c: &MainLayerContext<'_>,
     ) -> bool;
     fn CreateLayerImpl(
@@ -95,7 +95,7 @@ pub trait SyncPictureLayer {
 pub trait SyncLayerList<B: SyncTypes>: LayerTreeLayerList<B> {
     fn ReleaseLayer(&mut self, id: i32) -> Option<Box<B::Layer>>;
 }
-pub use layerize::commit::main_callbacks::SynchronizationTrace;
+pub use layerize_commit::main_callbacks::SynchronizationTrace;
 pub trait SynchronizationContext<B: SyncTypes>: SynchronizationTrace {
     /// Scoped native LayerListConstIterator walk. Each callback gets the actual
     /// owner and current main context; neither reference may escape the call.

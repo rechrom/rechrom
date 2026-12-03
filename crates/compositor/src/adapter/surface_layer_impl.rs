@@ -10,7 +10,7 @@ use crate::cc::layers::surface_layer_impl::SurfaceLayerImpl;
 
 pub trait SurfaceLayerImplTypes:
     SolidColorLayerImplTypes<RenderPass: SurfaceRenderPass<Self>>
-    + layerize::commit::surface_range::SurfaceRangeTypes
+    + layerize_commit::surface_range::SurfaceRangeTypes
 {
     fn WrapSurfaceLayerImpl(layer: SurfaceLayerImpl<Self>) -> Self::Layer;
     fn SurfaceRangeEnd(range: &Self::SurfaceRange) -> Self::SurfaceId;

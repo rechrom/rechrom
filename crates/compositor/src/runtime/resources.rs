@@ -16,7 +16,7 @@ use crate::adapter::{
 };
 
 // Source vocabulary: ui/gfx/color_space.h:50-153,413-429.
-pub use layerize::commit::color_space::{
+pub use layerize_commit::color_space::{
     ColorMatrixId, ColorPrimaryId, ColorRangeId, ColorTransferId, RasterColorSpace,
 };
 // ui/gfx/display_color_spaces.h (a cc/viz shared value).

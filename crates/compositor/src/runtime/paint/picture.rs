@@ -1,6 +1,6 @@
 //! Impl-side facets of the cc recording values (PictureRasterSource,
 //! TileManagerRasterSource, discardable-image facets) and gfx AxisTransform2d.
-//! The values live in layerize::commit::paint; the micro-benchmark and the
+//! The values live in layerize_commit::paint; the micro-benchmark and the
 //! main Layer service bundle in layerize::runtime::paint.
 use crate::runtime::skia::SkRegion;
 use super::{ContentDisplayItemList, RasterDebugName, RasterSourceStorage};

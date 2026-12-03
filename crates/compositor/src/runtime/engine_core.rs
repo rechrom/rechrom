@@ -459,7 +459,7 @@ impl crate::cc::scheduler::scheduler::SchedulerClient for EngineCore {
     fn DidChangeBeginFrameSourcePaused(&mut self, paused: bool, _scheduler: &mut Scheduler) {
         // ProxyImpl -> ProxyMain::DidChangeBeginFrameSourcePaused.
         self.proxy_impl.PostToMain(
-            layerize::commit::proxy::ImplToMain::DidChangeBeginFrameSourcePaused(paused),
+            layerize_commit::proxy::ImplToMain::DidChangeBeginFrameSourcePaused(paused),
         );
     }
     // Source: cc/trees/proxy_impl.h:219 is an empty inline override.

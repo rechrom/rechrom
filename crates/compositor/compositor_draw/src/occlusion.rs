@@ -17,7 +17,7 @@ pub trait OcclusionTransform: Clone + Default + PartialEq {
 pub use compositor_values::sk_matrix::SkMatrix;
 
 // The occlusion facet of the shared gfx::Transform. Moved from
-// layerize::commit::transform with that value (coherence: the facet is this
+// layerize_commit::transform with that value (coherence: the facet is this
 // package's).
 impl<R: compositor_values::transform::RoundedRectTransformBackend> OcclusionTransform
     for compositor_values::transform::Transform<R>

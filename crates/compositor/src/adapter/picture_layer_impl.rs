@@ -16,8 +16,8 @@ pub trait PictureLayerImplTypes:
         PaintImageId = PaintImageId,
         Input: PicturePaintWorkletInput<Self::PropertyKey, Self::PropertyValue>,
     > + PictureLayerTilingTypes<
-        RegionBackend = <Self as layerize::commit::CommitTypes>::RegionBackend,
-        OcclusionTransform = <Self as layerize::commit::CommitTypes>::Transform,
+        RegionBackend = <Self as layerize_commit::CommitTypes>::RegionBackend,
+        OcclusionTransform = <Self as layerize_commit::CommitTypes>::Transform,
         RasterSource: PictureRasterSource<DisplayItemList: PictureDisplayItemListFor<Self>>,
         PaintWorkletRecordMap = PaintWorkletRecordMap<
             <Self as PaintWorkletTypes>::Input,
@@ -88,7 +88,7 @@ pub trait PictureDisplayItemListFor<B: PictureLayerImplTypes>: PictureDisplayIte
     ) -> Arc<B::DiscardableImageMap>;
 }
 // Source dependency: cc/paint/directly_composited_image_info.h:14-19.
-pub use layerize::commit::paint::display_item_list_types::DirectlyCompositedImageInfo;
+pub use layerize_commit::paint::display_item_list_types::DirectlyCompositedImageInfo;
 /// Source dependency: cc/paint/paint_worklet_input.h:101-106.
 /// The native flat_map's key is the actual scoped_refptr allocation identity.
 /// This directly owned sorted vector is the same flat storage, not a projection

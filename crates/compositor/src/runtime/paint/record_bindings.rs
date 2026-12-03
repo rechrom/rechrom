@@ -1,4 +1,4 @@
-//! Impl-side trait bindings of the cc/paint values in `layerize::commit::paint`
+//! Impl-side trait bindings of the cc/paint values in `layerize_commit::paint`
 //! (HostImpl/TileManager image facets, the PictureLayerImpl worklet facet and
 //! the PictureLayer NodeInfo facet). The values are shared by both halves; the
 //! traits are compositor-local, so their impls live here.

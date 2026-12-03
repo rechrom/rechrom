@@ -1,14 +1,14 @@
 //! Thin bindings to public canonical Skia value algorithms.
 //! The Skia region/path/rrect value backend lives in
-//! layerize::commit::skia_region; only the impl-side filter facets of the
+//! layerize_commit::skia_region; only the impl-side filter facets of the
 //! external FilterOperations type stay here.
-pub use layerize::commit::skia_region::*;
+pub use layerize_commit::skia_region::*;
 
 use crate::adapter::{geometry::Rect, occlusion::SkMatrix};
 
 // DrawFilters and the FilterOperation matrix binding moved to
-// layerize::commit::skia_filters (coherence with the DrawFilters trait).
-use layerize::commit::skia_filters::{filter_rect, sk_filter_rect, FilterMapTransform};
+// layerize_commit::skia_filters (coherence with the DrawFilters trait).
+use layerize_commit::skia_filters::{filter_rect, sk_filter_rect, FilterMapTransform};
 impl crate::adapter::damage_context::DamageFilters for FilterOperations {
     fn HasFilterThatMovesPixels(&self) -> bool {
         Self::HasFilterThatMovesPixels(self)

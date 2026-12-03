@@ -15,7 +15,7 @@ pub trait ScrollbarTransform: geometry::Transform + Clone + Default {
 }
 
 // The scrollbar facet of the shared gfx::Transform. Moved from
-// layerize::commit::transform with that value (coherence: the facet is this
+// layerize_commit::transform with that value (coherence: the facet is this
 // package's).
 impl<R: compositor_values::transform::RoundedRectTransformBackend> ScrollbarTransform
     for compositor_values::transform::Transform<R>

@@ -1,2 +1,2 @@
 // The main-thread translation lives in layerize.
-pub use layerize::commit::layers::scrollbar::*;
+pub use layerize_commit::layers::scrollbar::*;

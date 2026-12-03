@@ -7,12 +7,12 @@ pub use crate::cc::{
     input::scroll_snap_data::TargetSnapAreaElementIds, trees::scroll_source_type::ScrollSourceType,
 };
 pub use crate::runtime::host_metrics::CustomTrackerResults;
-pub use layerize::commit::main_effects::CompositorScrollState;
-pub use layerize::commit::paint_holding::{
+pub use layerize_commit::main_effects::CompositorScrollState;
+pub use layerize_commit::paint_holding::{
     CommitDeferralReason, FrameLifecycleMutation, PaintHoldingReason,
 };
 pub use crate::runtime::metadata::FrameTimingDetails as CompositorFrameTimingDetails;
-pub use layerize::commit::proxy::CompositorEmbedderNotification;
+pub use layerize_commit::proxy::CompositorEmbedderNotification;
 use crate::{
     adapter::{
         begin_frame::BeginFrameArgs,
@@ -256,9 +256,9 @@ impl From<io::Error> for CompositorError {
     }
 }
 
-impl From<layerize::commit::layerize_error::LayerizeError> for CompositorError {
-    fn from(error: layerize::commit::layerize_error::LayerizeError) -> Self {
-        use layerize::commit::layerize_error::LayerizeErrorKind as E;
+impl From<layerize_commit::layerize_error::LayerizeError> for CompositorError {
+    fn from(error: layerize_commit::layerize_error::LayerizeError) -> Self {
+        use layerize_commit::layerize_error::LayerizeErrorKind as E;
         let kind = match error.kind {
             E::MissingImageResource => CompositorPaintInputKind::MissingImageResource,
             E::ImageMetadata => CompositorPaintInputKind::ImageMetadata,
@@ -292,15 +292,15 @@ pub type ImmutablePaintRecord =
     crate::runtime::paint::CpuPaintRecord<crate::runtime::skia::SkRegion>;
 
 /// The main (Layerize) family of this compositor: the shared commit family
-/// (layerize::commit::CommitFamily) its impl family names as `Main`.
-pub type MainFamily = layerize::commit::MainFamily;
+/// (layerize_commit::CommitFamily) its impl family names as `Main`.
+pub type MainFamily = layerize_commit::MainFamily;
 /// ProxyMain -> ProxyImpl task of this family.
-pub type MainToImplTask = layerize::commit::proxy::MainToImpl;
+pub type MainToImplTask = layerize_commit::proxy::MainToImpl;
 /// ProxyImpl -> ProxyMain task of this family.
-pub type ImplToMainTask = layerize::commit::proxy::ImplToMain;
+pub type ImplToMainTask = layerize_commit::proxy::ImplToMain;
 /// The posted BeginMainFrameAndCommitState of this family.
-pub type BeginMainFrameState = layerize::commit::proxy::BeginMainFrameAndCommitState;
-pub type ProxyImplInit = layerize::commit::proxy::ProxyImplInit;
+pub type BeginMainFrameState = layerize_commit::proxy::BeginMainFrameAndCommitState;
+pub type ProxyImplInit = layerize_commit::proxy::ProxyImplInit;
 
 // Compile-time thread-safety of the commit values that cross to, or are read
 // by, the impl thread during the commit: the main
@@ -312,8 +312,8 @@ const _: () = {
     fn assert_send<T: Send>() {}
     fn assert_sync<T: Sync>() {}
     fn assertions() {
-        assert_sync::<layerize::commit::commit_state::ThreadUnsafeCommitState<MainFamily>>();
-        assert_send::<layerize::commit::commit_state::CommitState<MainFamily>>();
+        assert_sync::<layerize_commit::commit_state::ThreadUnsafeCommitState<MainFamily>>();
+        assert_send::<layerize_commit::commit_state::CommitState<MainFamily>>();
         assert_send::<MainToImplTask>();
         assert_send::<ImplToMainTask>();
     }
@@ -333,7 +333,7 @@ impl CompositorEngine {
         config: CompositorConfig,
         services: CompositorServices,
         init: Box<ProxyImplInit>,
-        to_main: layerize::commit::proxy::ProxyTaskQueue<ImplToMainTask>,
+        to_main: layerize_commit::proxy::ProxyTaskQueue<ImplToMainTask>,
     ) -> Result<Self, CompositorError> {
         crate::runtime::engine_factory::CreateImpl(config, services, init, to_main)
             .map(|assembly| Self { assembly })
@@ -345,8 +345,8 @@ impl CompositorEngine {
     /// ProxyImpl::NotifyReadyToCommitOnImpl (proxy_impl.cc:425-493).
     pub fn ReadyToCommit(
         &mut self,
-        commit_state: Box<layerize::commit::commit_state::CommitState<MainFamily>>,
-        lease: layerize::commit::proxy::ProtectedCommitLease,
+        commit_state: Box<layerize_commit::commit_state::CommitState<MainFamily>>,
+        lease: layerize_commit::proxy::ProtectedCommitLease,
         main_thread_start_time: TimeTicks,
         scroll_and_viewport_changes_synced: bool,
         commit_timeout: bool,

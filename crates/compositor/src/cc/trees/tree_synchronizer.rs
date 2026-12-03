@@ -21,7 +21,7 @@ use crate::adapter::{
 #[cfg(debug_assertions)]
 fn AssertValidMainPropertyTreeIndices<B: SyncTypes>(
     layer: &B::MainLayer,
-    trees: &layerize::commit::PropertyTreesFor<layerize::commit::MainFamily>,
+    trees: &layerize_commit::PropertyTreesFor<layerize_commit::MainFamily>,
     c: &MainLayerContext<'_>,
 ) {
     debug_assert!(layer.transform_tree_index_is_valid(trees, c));

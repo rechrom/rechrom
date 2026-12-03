@@ -484,7 +484,7 @@ impl CpuHostCoreServices<B> for CoreServices {
     fn ChildLocalSurfaceIdAllocatorCurrent<'a>(
         &self,
         allocator: &'a <B as HostImplTypes>::ChildLocalSurfaceIdAllocator,
-    ) -> &'a <B as layerize::commit::CommitTypes>::LocalSurfaceId {
+    ) -> &'a <B as layerize_commit::CommitTypes>::LocalSurfaceId {
         allocator.0.CurrentLocalSurfaceId()
     }
     fn FrameSequenceTrackerActiveTypes(

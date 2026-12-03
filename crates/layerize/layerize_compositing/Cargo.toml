@@ -1,0 +1,25 @@
+[package]
+name = "layerize_compositing"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# Blink platform/graphics/compositing and paint raster invalidation
+# (PaintArtifactCompositor, PendingLayer, PropertyTreeManager,
+# PaintChunksToCcLayer, ContentLayerClientImpl, RasterInvalidator) with the
+# Paint-value bindings and main paint services. Names the cc layer tree and
+# commit vocabulary below it, never the `layerize` facade or the compositor
+# (guard: ../tests/layerize_boundary.rs).
+[dependencies]
+layerize_commit = { path = "../layerize_commit" }
+cc_paint = { path = "../../compositor/cc_paint" }
+compositor_tree = { path = "../../compositor/compositor_tree" }
+compositor_values = { path = "../../compositor/compositor_values" }
+# The PaintArtifact handoff (boundary 5): display items and chunks.
+paint = { path = "../../paint" }
+# Property nodes, GeometryMapper, PaintRect, clip paths and cc/paint values.
+paint_artifact = { path = "../../paint/paint_artifact" }
+paint_input_types = { path = "../../layout/paint_input_types" }
+foundation = { path = "../../foundation" }
+browser_tracing = { path = "../../tracing" }
+serde_json = "1"

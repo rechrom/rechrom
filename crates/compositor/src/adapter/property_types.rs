@@ -6,4 +6,4 @@
 //! into one object.
 
 pub use compositor_tile::tile_priority::TilePriorityTrace;
-pub use layerize::commit::property_types::*;
+pub use layerize_commit::property_types::*;

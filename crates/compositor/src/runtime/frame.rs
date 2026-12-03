@@ -21,7 +21,7 @@ use crate::adapter::{
         TileBasedLayerImplTypes, TileBasedRenderPass, TileBasedSharedQuadState,
     },
 };
-use layerize::commit::CommitTypes;
+use layerize_commit::CommitTypes;
 use std::sync::Arc;
 pub use viz_common::compositor_render_pass::{
     CompositorFrame, CompositorRenderPass, FrameValueTypes, FrameValues,

@@ -164,7 +164,7 @@ where
     fn SetTouchActionRegion(
         &mut self,
         value: &crate::cc::layers::touch_action_region::TouchActionRegion<
-            <B as layerize::commit::CommitTypes>::RegionBackend,
+            <B as layerize_commit::CommitTypes>::RegionBackend,
         >,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
@@ -212,7 +212,7 @@ where
     fn SetMainThreadScrollHitTestRegion(
         &mut self,
         value: &crate::cc::base::region::Region<
-            <B as layerize::commit::CommitTypes>::RegionBackend,
+            <B as layerize_commit::CommitTypes>::RegionBackend,
         >,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
@@ -246,7 +246,7 @@ where
     fn SetWheelEventHandlerRegion(
         &mut self,
         value: &crate::cc::base::region::Region<
-            <B as layerize::commit::CommitTypes>::RegionBackend,
+            <B as layerize_commit::CommitTypes>::RegionBackend,
         >,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
@@ -654,17 +654,17 @@ where
     }
     fn GetAllTouchActionRegions(
         &self,
-    ) -> &crate::cc::base::region::Region<<B as layerize::commit::CommitTypes>::RegionBackend> {
+    ) -> &crate::cc::base::region::Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
         self.impl_base().GetAllTouchActionRegions()
     }
     fn wheel_event_handler_region(
         &self,
-    ) -> &crate::cc::base::region::Region<<B as layerize::commit::CommitTypes>::RegionBackend> {
+    ) -> &crate::cc::base::region::Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
         self.impl_base().wheel_event_handler_region()
     }
     fn main_thread_scroll_hit_test_region(
         &self,
-    ) -> &crate::cc::base::region::Region<<B as layerize::commit::CommitTypes>::RegionBackend> {
+    ) -> &crate::cc::base::region::Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
         self.impl_base().main_thread_scroll_hit_test_region()
     }
     fn non_composited_scroll_hit_test_rects(
@@ -1152,7 +1152,7 @@ where
         + SolidColorScrollbarLayerImplTypes
         + SurfaceLayerImplTypes
         + HostImplTypes
-        + layerize::commit::push_properties::PushPropertiesTypes<TrackedElementRects = TrackedElementRects>,
+        + layerize_commit::push_properties::PushPropertiesTypes<TrackedElementRects = TrackedElementRects>,
 {
     type TrackedRectLists<'a>
         = TrackedListIter<'a>
@@ -1260,7 +1260,7 @@ where
     B: PictureLayerImplTypes
         + SolidColorScrollbarLayerImplTypes
         + HostImplTypes
-        + layerize::commit::push_properties::PushPropertiesTypes<
+        + layerize_commit::push_properties::PushPropertiesTypes<
             TrackedElementRects = TrackedElementRects,
             RegionCaptureBounds = RegionCaptureBounds,
         > + RenderFrameMetadataTypes<TrackedElementRects = TrackedElementRects>
