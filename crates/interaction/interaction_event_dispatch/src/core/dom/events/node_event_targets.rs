@@ -34,7 +34,7 @@ use crate::core::dom::events::{
         Event, EventPathRef, EventRef, EventTarget, EventTargetKind,
         EventTargetRef,
     },
-    event_dispatcher::{DispatchPathAccess, DispatchPathRef},
+    event_dispatcher::DispatchPathRef,
     event_path::{
         DOMEventPathSnapshotRef,
         DocumentIdentityRef, EventPath as DispatchEventPath, EventPathEntry, EventPathNodeFacts,
@@ -584,8 +584,10 @@ impl DomEventPaths {
     }
 }
 
-impl DispatchPathAccess for DomEventPaths {
-    fn InitEventPath(&self, node: &EventTargetRef, event: &EventRef) -> DispatchPathRef {
+// EventDispatcher reaches the path factory directly (event_dispatcher.cc:82-93,
+// 253, 380).
+impl DomEventPaths {
+    pub fn InitEventPath(&self, node: &EventTargetRef, event: &EventRef) -> DispatchPathRef {
         let interface = {
             let mut event = event.borrow_mut();
             let base = event.BaseEventMut();
@@ -604,7 +606,7 @@ impl DispatchPathAccess for DomEventPaths {
         path
     }
 
-    fn EventTargetRespectingTargetRules(&self, node: &EventTargetRef) -> EventTargetRef {
+    pub fn EventTargetRespectingTargetRules(&self, node: &EventTargetRef) -> EventTargetRef {
         if node.IsPseudoElement() && !node.HasActivationBehavior() && node.IsConnected() {
             node.CorrespondingElement()
                 .expect("pseudo target has an originating element")

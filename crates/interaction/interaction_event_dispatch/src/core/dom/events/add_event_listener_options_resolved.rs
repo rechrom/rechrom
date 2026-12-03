@@ -16,7 +16,7 @@ pub trait AbortAlgorithmHandle: std::any::Any {}
 // Kept: upward facet; the only impl lives in interaction_default (core/dom/abort_signal).
 pub trait AbortSignal {
     fn aborted(&self) -> bool;
-    fn AddAlgorithm(&self, callback: Box<dyn FnOnce()>) -> Option<Rc<dyn AbortAlgorithmHandle>>;
+    fn AddAlgorithm(&self, callback: Box<dyn FnOnce()>) -> Option<Rc<dyn std::any::Any>>;
 }
 pub type AbortSignalRef = Rc<dyn AbortSignal>;
 

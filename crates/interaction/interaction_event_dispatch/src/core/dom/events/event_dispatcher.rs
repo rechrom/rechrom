@@ -55,17 +55,10 @@ pub enum EventDispatchContinuation {
 
 pub type DispatchPathRef = Rc<RefCell<EventPath>>;
 
-// Source: event_dispatcher.cc:82-93,253,380
-// The adapter initializes/reinitializes Event::GetEventPath using its existing
-// factory and returns that very same concrete owner. It applies the path's
-// TakeInitializationEffect at this initialization point. Neither operation
-// traverses the live DOM or constructs a second path.
-// Kept: upward facet; the only impl lives in the interaction facade.
-// TODO(I2): merge with DispatchDocument, NodeDefaultActions and LocalEventDispatch.
-pub trait DispatchPathAccess {
-    fn InitEventPath(&self, node: &EventTargetRef, event: &EventRef) -> DispatchPathRef;
-    fn EventTargetRespectingTargetRules(&self, node: &EventTargetRef) -> EventTargetRef;
-}
+// Source: event_dispatcher.cc:82-93,253,380: the concrete DomEventPaths
+// factory initializes Event::GetEventPath and applies the path's
+// TakeInitializationEffect (node_event_targets.rs).
+use super::node_event_targets::DomEventPaths;
 
 // Source: event_dispatcher.cc:107,115,132-148,228-249,284-287,413-457
 // interaction_default supplies these synchronous source activation/default
@@ -76,8 +69,10 @@ pub trait SimulatedNodeDefaultActions {
     fn SetActive(&self, node: &EventTargetRef, active: bool);
 }
 
-// Kept: upward facet; the only impl lives in interaction_default.
-// TODO(I2): merge with DispatchDocument, DispatchPathAccess and LocalEventDispatch.
+// Kept: Blink virtual class methods (Node::HasActivationBehavior,
+// LegacyPreActivationBehavior, ActivationBehavior, DefaultEventHandler with
+// their element overrides), implemented upward by interaction_default's
+// per-dispatch DefaultActions; the frame-side facet is LocalEventDispatch.
 pub trait NodeDefaultActions {
     fn IsHTMLSelectElement(&self, node: &EventTargetRef) -> bool;
     fn HasActivationBehavior(&self, node: &EventTargetRef) -> bool;
@@ -144,25 +139,6 @@ pub struct AXTextSelectionEndpoint {
     pub offset: usize,
     pub anchor: AXPositionAnchorKind,
 }
-// Source: event_dispatcher.cc:76,84,161,300-301,401-402,433-434,474
-// These individual document facts/effects keep document and rendering
-// ownership outside dispatch. They carry no propagation or activation policy.
-// The frame view (macOS keypress SyncSelectionForced, cc:464-470) and the
-// AXObjectCache (HandleClicked, cc:401-402) are absent in this embedding:
-// the Document has no LocalFrameView selection sync or accessibility cache.
-// Kept: upward facet; the Document and its frame live in the interaction
-// facade. TODO(I2): merge with DispatchPathAccess, NodeDefaultActions and
-// LocalEventDispatch into one dispatcher host facet.
-pub trait DispatchDocument {
-    /// EventDispatcher.cc:195-198. The returned stack scope performs source
-    /// processing-end bookkeeping after listener/default action reentry.
-    fn BeginUIEventTiming(&self, event: &EventRef) -> Box<dyn std::any::Any>;
-    fn IsMainSequence(&self) -> bool;
-    fn HasCaptureListener(&self, node: &EventTargetRef) -> bool;
-    fn SkipEventCaptureEnabled(&self) -> bool;
-    fn WideViewportQuirkEnabled(&self, node: &EventTargetRef) -> Option<bool>;
-    fn ClearPopoverPickerPointerdown(&self, node: &EventTargetRef);
-}
 
 // Source: event_dispatcher.cc:92
 // ScopedEventQueue retains the original event owner until its source flush.
@@ -209,9 +185,9 @@ pub trait EventDispatchObserver {
 
 // Distinct, small ports mirror the source owners called by the dispatcher.
 pub struct EventDispatcherContext<'a> {
-    pub paths: &'a dyn DispatchPathAccess,
+    pub paths: &'a DomEventPaths,
     pub defaults: &'a dyn NodeDefaultActions,
-    pub document: &'a dyn DispatchDocument,
+    // The frame-side facet: Document facts and local event delivery.
     pub local_events: &'a dyn LocalEventDispatch,
     // Ordinary dispatch needs neither the scoped queue nor simulated-event
     // host facts. Their separate source entry points require these extensions.
@@ -265,7 +241,7 @@ impl<'a> EventDispatcher<'a> {
     ) -> DispatchEventResult {
         // TODO: cc:73-74 disabled-by-default blink.debug tracing.
         debug_assert!(!EventDispatchForbiddenScope::IsEventDispatchForbidden(
-            context.document.IsMainSequence(),
+            context.local_events.IsMainSequence(),
         ));
         let mut dispatcher = Self::new(node, event.clone(), context);
         let result = context.event_dispatch.DispatchEvent(&mut dispatcher);
@@ -315,7 +291,7 @@ impl<'a> EventDispatcher<'a> {
     pub fn DispatchScopedEventWithQueue(
         node: &EventTargetRef,
         event: EventRef,
-        paths: &dyn DispatchPathAccess,
+        paths: &DomEventPaths,
         queue: &dyn ScopedEventQueue,
     ) {
         let target = paths.EventTargetRespectingTargetRules(node);
@@ -417,7 +393,7 @@ impl<'a> EventDispatcher<'a> {
         if self.path_.borrow().IsEmpty() {
             return DispatchEventResult::kNotCanceled;
         }
-        let _event_timing = self.context_.document.BeginUIEventTiming(&self.event_);
+        let _event_timing = self.context_.local_events.BeginUIEventTiming(&self.event_);
         // TODO: cc:200-203 trusted-change layout-shift tracking.
         self.path_.borrow().EnsureWindowEventContext();
         let is_click = {
@@ -454,7 +430,7 @@ impl<'a> EventDispatcher<'a> {
         }
         self.SetOriginalTarget();
         debug_assert!(!EventDispatchForbiddenScope::IsEventDispatchForbidden(
-            self.context_.document.IsMainSequence(),
+            self.context_.local_events.IsMainSequence(),
         ));
         debug_assert!(self.event_.borrow().BaseEvent().RawTarget().is_some());
         // TODO: cc:258-260 DevTools EventDispatch timeline instrumentation.
@@ -510,8 +486,8 @@ impl<'a> EventDispatcher<'a> {
             .borrow_mut()
             .BaseEventMut()
             .SetEventPhase(PhaseType::kCapturingPhase);
-        if !self.context_.document.HasCaptureListener(&self.node_) {
-            debug_assert!(self.context_.document.SkipEventCaptureEnabled());
+        if !self.context_.local_events.HasCaptureListener(&self.node_) {
+            debug_assert!(self.context_.local_events.SkipEventCaptureEnabled());
             return EventDispatchContinuation::kContinueDispatching;
         }
         let window = self.path_.borrow().GetWindowEventContext().clone();
@@ -642,7 +618,7 @@ impl<'a> EventDispatcher<'a> {
             && is_mouse_down
             && self.context_.defaults.IsHTMLSelectElement(&self.node_)
         {
-            if let Some(enabled) = self.context_.document.WideViewportQuirkEnabled(&self.node_) {
+            if let Some(enabled) = self.context_.local_events.WideViewportQuirkEnabled(&self.node_) {
                 is_trusted_or_click = enabled;
             }
         }

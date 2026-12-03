@@ -33,7 +33,7 @@ use std::cell::{Ref, RefCell, RefMut};
 use std::rc::{Rc, Weak};
 
 use super::add_event_listener_options_resolved::{
-    AbortAlgorithmHandle, AbortSignalRef, AddEventListenerOptionsResolved,
+    AbortSignalRef, AddEventListenerOptionsResolved,
 };
 use super::event::{Event, EventRef, EventTargetKind, EventTargetRef, PassiveMode, PhaseType};
 use super::event_dispatch_forbidden_scope::EventDispatchForbiddenScope;
@@ -174,7 +174,7 @@ pub trait EventTargetHost {
     fn RegisterAbortAlgorithm(
         &self,
         listener: EventListenerRef,
-        handle: Rc<dyn AbortAlgorithmHandle>,
+        handle: Rc<dyn std::any::Any>,
     );
     fn EnterScriptForbiddenScope(&self) -> Box<dyn ScriptForbiddenScope>;
     fn PostEventTask(&self, task_type: u32, task: Box<dyn FnOnce()>);

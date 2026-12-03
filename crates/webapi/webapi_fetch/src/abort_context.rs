@@ -12,7 +12,7 @@ use interaction::abort::{
     AbortSignal, AbortSignalContext, AbortSignalRegistry, AbortSignalRegistryObserver,
     AbortSignalTimeoutTask, AlgorithmHandle, CancellableAbortTask,
 };
-use interaction::events::{AbortAlgorithmHandle, EventClock, EventListenerRef, EventTarget};
+use interaction::events::{EventClock, EventListenerRef, EventTarget};
 use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::{HostObjectTraceChange as C, HostValue, JavaScriptHostRuntime};
 use std::any::Any;
@@ -67,7 +67,7 @@ impl AbortContextState {
         self.registry.get().unwrap()
     }
     /// AbortSignal::AddAlgorithm for an `addEventListener({signal})` entry.
-    pub fn RegisterAbortAlgorithm(&self, listener: &EventListenerRef, handle: Rc<dyn AbortAlgorithmHandle>) {
+    pub fn RegisterAbortAlgorithm(&self, listener: &EventListenerRef, handle: Rc<dyn std::any::Any>) {
         let handle: Rc<dyn Any> = handle;
         self.Registry().RegisterAbortAlgorithm(
             listener,

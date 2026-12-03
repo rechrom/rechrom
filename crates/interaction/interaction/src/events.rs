@@ -27,7 +27,7 @@ pub use interaction_event_dispatch::core::dom::events::event_listener::{
 pub use interaction_event_dispatch::core::dom::events::registered_event_listener::RegisteredEventListener;
 // core/dom/events/add_event_listener_options_resolved.h
 pub use interaction_event_dispatch::core::dom::events::add_event_listener_options_resolved::{
-    AbortAlgorithmHandle, AddEventListenerOptionsResolved,
+    AddEventListenerOptionsResolved,
 };
 // core/dom/events/event_modifier_init.idl
 pub use interaction_event_dispatch::core::dom::events::event_modifier_init::EventModifierInit;

@@ -27,7 +27,6 @@ use interaction_event_dispatch::core::{
             event::{EventRef, EventTargetKind, EventTargetRef},
             event_dispatch_result::DispatchEventResult as NativeResult,
             event_dispatcher::{
-                DispatchDocument,
                 EventDispatchObserver, EventDispatcher, EventDispatcherContext,
                 ScopedEventQueue, SimulatedEventFactory,
                 SimulatedNodeDefaultActions,
@@ -152,7 +151,6 @@ fn DispatchNative<'listener, 'frame>(
             let context = EventDispatcherContext {
                 paths: &dispatcher.paths,
                 defaults: &defaults,
-                document: dispatcher,
                 local_events: dispatcher,
                 scoped_queue: Some(dispatcher),
                 simulated_events: Some(dispatcher),
@@ -427,6 +425,40 @@ impl LocalEventDispatch for PageEventDispatcher<'_, '_> {
         self.InvokeListeners(event);
     }
     fn DidFinishEvent(&self, _: &EventRef) {}
+    // The Document facts EventDispatcher reads (event_dispatcher.cc:76,161,
+    // 195-198,300-301,433-434,474).
+    fn BeginUIEventTiming(&self, event: &EventRef) -> Box<dyn std::any::Any> {
+        use interaction_default::core::timing::event_timing::UIEventTiming;
+        // A retired Document may retain its dispatcher after its initial
+        // Window was reused. Resolve frame availability on that Document,
+        // before consulting the retained Window's now-current environment.
+        let performance = self
+            .document
+            .borrow()
+            .GetDocument()
+            .IsActive()
+            .then(|| self.EventTiming())
+            .flatten();
+        Box::new(match performance {
+            Some(performance) => UIEventTiming::new(performance, event.clone()),
+            None => UIEventTiming::ForAbsentFrame(),
+        })
+    }
+    fn IsMainSequence(&self) -> bool {
+        true
+    }
+    // The old Page endpoint does not provide listener-interest summaries. Do
+    // not skip capture: WebAPI performs its own registration selection.
+    fn HasCaptureListener(&self, _: &EventTargetRef) -> bool {
+        true
+    }
+    fn SkipEventCaptureEnabled(&self) -> bool {
+        false
+    }
+    fn WideViewportQuirkEnabled(&self, _: &EventTargetRef) -> Option<bool> {
+        None
+    }
+    fn ClearPopoverPickerPointerdown(&self, _: &EventTargetRef) {}
 }
 impl ExternalEventListenerInvoker for PageEventDispatcher<'_, '_> {
     fn FireEventListeners(&self, event: &EventRef) -> NativeResult {
@@ -645,40 +677,6 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
     }
 }
 
-impl DispatchDocument for PageEventDispatcher<'_, '_> {
-    fn BeginUIEventTiming(&self, event: &EventRef) -> Box<dyn std::any::Any> {
-        use interaction_default::core::timing::event_timing::UIEventTiming;
-        // A retired Document may retain its dispatcher after its initial
-        // Window was reused. Resolve frame availability on that Document,
-        // before consulting the retained Window's now-current environment.
-        let performance = self
-            .document
-            .borrow()
-            .GetDocument()
-            .IsActive()
-            .then(|| self.EventTiming())
-            .flatten();
-        Box::new(match performance {
-            Some(performance) => UIEventTiming::new(performance, event.clone()),
-            None => UIEventTiming::ForAbsentFrame(),
-        })
-    }
-    fn IsMainSequence(&self) -> bool {
-        true
-    }
-    // The old Page endpoint does not provide listener-interest summaries. Do
-    // not skip capture: WebAPI performs its own registration selection.
-    fn HasCaptureListener(&self, _: &EventTargetRef) -> bool {
-        true
-    }
-    fn SkipEventCaptureEnabled(&self) -> bool {
-        false
-    }
-    fn WideViewportQuirkEnabled(&self, _: &EventTargetRef) -> Option<bool> {
-        None
-    }
-    fn ClearPopoverPickerPointerdown(&self, _: &EventTargetRef) {}
-}
 impl EventDispatchObserver for PageEventDispatcher<'_, '_> {
     fn DidFinishPropagation(&self, event: &EventRef) {
         let stopped = event.borrow().BaseEvent().PropagationStopped();

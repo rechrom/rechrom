@@ -177,7 +177,7 @@ impl WindowWrapperStore {
 
     // ---- ... and fetch area (AbortSignal: core/dom; navigation, Trusted Types) ----
     pub(super) fn SignalFromValue(&self, value: &HostValue) -> Option<Rc<AbortSignal>> { webapi_fetch::abort_context::SignalFromValue(self, value) }
-    pub(super) fn RegisterAbortAlgorithm(&self, listener: &EventListenerRef, handle: Rc<dyn interaction::events::AbortAlgorithmHandle>) {
+    pub(super) fn RegisterAbortAlgorithm(&self, listener: &EventListenerRef, handle: Rc<dyn std::any::Any>) {
         self.fetch.abort.RegisterAbortAlgorithm(listener, handle)
     }
     pub(super) fn WeakKeysReleased(&self, ids: &[u64]) { webapi_fetch::abort_context::WeakKeysReleased(self, ids) }
