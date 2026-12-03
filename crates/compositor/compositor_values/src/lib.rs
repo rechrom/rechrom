@@ -41,6 +41,7 @@ pub mod swap_promise;
 
 // LayerTreeSettings fields, proxy and scheduler values named by both proxies.
 pub mod commit_earlyout_reason;
+pub mod draw_result;
 pub mod frame_sequence_metrics;
 pub mod frame_skipped_reason;
 pub mod gpu_memory_allocation;
