@@ -1,3 +1,67 @@
+// Borrowed paint inputs (Phase LC): superseded projections.
+//
+// Chromium's painters read the painted fragment's live `ComputedStyle`
+// (`PhysicalFragment::Style()`, core/layout/physical_fragment.h:300;
+// `LayoutObject::StyleRef()`, layout_object.h) and Layout's paint data off
+// the fragment's rare data. The borrowed accessors below replace the
+// projections on the left; each borrow lives as long as the
+// `LayoutPaintOutput<'_>` / `LayoutResultHandle` the cursor came from. The
+// old APIs keep working until the LC-1 painter slices have switched over;
+// LC-2 deletes them.
+//
+// Style (PaintStyleData, ~110 fields; PaintStyle accessors):
+//   ExportStyle, ExportDetachedStyle, ExportGeometryStyle,
+//   ExportStyleWithResourceBindings, ExportStyleWithInputResources,
+//   layout_style_paint::paint_style_export::{Export, ExportForPaint,
+//   ExportGeometryProperties}, FragmentPaintData::ViewStyle, `paint.style.*`
+//     -> PaintFragmentCursor::Style() / PaintObject::Style() /
+//        FragmentPaintData::Style() (`&ComputedStyle`, the LayoutObject's
+//        own owner for the fragment's style variant), read with the
+//        ComputedStyle getters.
+//   Resolved colors (`color()`, `background_color()`, border/outline/
+//   decoration/emphasis/text-fill/stroke colors, StyleColor)
+//     -> layout_style_paint::visited_dependent_color::{VisitedDependentColor,
+//        VisitedDependentColorFast}(style, ColorLonghand::k*)
+//        (ComputedStyle::VisitedDependentColor) and
+//        ComputedStyle::ResolvedColor(&StyleColor) for other StyleColors.
+//   ViewBoxDecorationBreak -> Style().BoxDecorationBreak().
+//   ExportAppliedTextDecorations -> Style().AppliedTextDecorations().
+//   ExportNinePieceImages / ExportNinePieceImageForFragment
+//     -> Style().BorderImage() / MaskBoxImage() at paint time.
+// Object facts (PaintProperties, ~50 fields; ExportProperties,
+// ExportRetainedPaintStyle):
+//   -> PaintFragmentCursor::ViewLayoutObject() (`&LayoutObject`),
+//      BoxFragment() (`&PhysicalBoxFragment`) and their Chromium getters.
+// Layout-computed paint data (group C):
+//   ExportCollapsedTablePaintData / ViewCollapsedTable
+//     -> PaintFragmentCursor::TableCollapsedBorders() (`&TableBorders`),
+//        TableCollapsedBordersGeometry(), and the section children's
+//        TableSectionStartRowIndex() / TableSectionRowOffsets().
+//   ExportTablePaintData / ViewTable
+//     -> BoxFragment()?.TableGridRect(), TableColumnsRect() (paint time, as
+//        TablePainter), TableColumnGeometries() (each column's style is its
+//        LayoutBox's StyleRef()).
+//   ExportMathMLPaintData / ViewMathML
+//     -> GetMathMLPaintInfo() (`&MathMLPaintInfo`), and at paint time
+//        MathMLAxisHeight / MathMLFractionLineThickness /
+//        MathMLRadicalVerticalGapAndRuleThickness(Style()).
+//   ExportFrameSetPaintData / ViewFrameSet -> GetFrameSetLayoutData().
+//   ExportScrollbarPaintData / ViewScrollbars
+//     -> PaintFragmentCursor::ScrollableArea() (`&PaintLayerScrollableArea`).
+//        The export also runs PositionOverflowControlsForPrePaint; that call
+//        must move to PrePaint (paint_property_tree_builder.cc:4172-4175)
+//        before the export goes.
+//   ExportInkRect over ViewInkOverflows / ViewInkOverflowAt /
+//   ViewSelfInkOverflow / ViewContentsInkOverflow / ViewInkOverflow
+//     -> InkOverflowRect() / SelfInkOverflowRect() / ContentsInkOverflowRect()
+//        (`PhysicalRect`, read from the fragment or item).
+// Not yet superseded (no borrowed accessor in LC-0): SelectionPaintStyle /
+// ExportSelectionPaintStyle (HighlightStyleUtils), SvgTextDecorationStyle,
+// ViewSelfOutline, ViewFieldset, ViewColumnRules, ViewGapRules, ViewSvgText,
+// ViewStitchedDecoration, ViewReplacedContent, ViewFilteredInkOverflow, and
+// the PrePaint-applied auto-dark pause (`auto_dark_mode_paused`), which is
+// GraphicsContext state rather than a ComputedStyle value.
+
 use std::sync::{Arc, OnceLock};
 
 pub use crate::boundary_types::{
@@ -886,6 +950,31 @@ pub fn InlineItemInstanceId(
 /// box fragment (text and line items, hand-built fixtures) keep the values
 /// exported from style.
 impl FragmentPaintData {
+    /// The live `ComputedStyle` of the slot's resident owner: the physical
+    /// fragment's or inline item's `Style()` (physical_fragment.h:300,
+    /// fragment_item.h), i.e. the LayoutObject's own owner for the fragment's
+    /// style variant. A slot without a resident owner (a hand-built fixture)
+    /// answers its projection's live source, if it has one. The borrow lives
+    /// as long as the slot, which the LayoutResult lease keeps resident.
+    pub fn Style(&self) -> Option<&layout_style::style::computed_style::ComputedStyle> {
+        use crate::boundary_types::ResidentFragmentOwner;
+        match self.resident_owner {
+            ResidentFragmentOwner::Physical(address) => {
+                let fragment =
+                    unsafe { &*(address as *const crate::physical_fragment::PhysicalFragment) };
+                if fragment.GetLayoutObject().is_null() {
+                    return self.paint.style.Source();
+                }
+                Some(fragment.Style())
+            }
+            ResidentFragmentOwner::InlineItem { items, index } => {
+                let items = unsafe { &*(items as *const crate::fragment_items::FragmentItems) };
+                items.Items().get(index).map(|item| item.Style())
+            }
+            ResidentFragmentOwner::None => self.paint.style.Source(),
+        }
+    }
+
     /// Whether this occurrence applies the box fragment's own paint state
     /// (its FragmentData properties, decorations and layer): every box
     /// fragment and every kBox inline item with a box fragment. Boxes reached

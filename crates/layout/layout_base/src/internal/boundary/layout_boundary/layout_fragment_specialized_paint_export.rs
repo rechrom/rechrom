@@ -14,7 +14,7 @@ use crate::internal::gap::gap_intersection::GapIntersection;
 use foundation::Vector;
 use layout_style::style::gap_data_list::GapDataListValueAccessor;
 
-fn ComputeTableColumnsRect(fragment: &PhysicalBoxFragment) -> PhysicalRect {
+pub(crate) fn ComputeTableColumnsRect(fragment: &PhysicalBoxFragment) -> PhysicalRect {
     let writing_direction = fragment.Style().GetWritingDirection();
     let mut columns_rect = LogicalRect::default();
     let mut stitched_block_size = LayoutUnit::default();

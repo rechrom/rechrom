@@ -176,7 +176,7 @@ pub(crate) use layout_fragment_scrollbar_paint_export::{
     LiveScrollingBackgroundClient,
 };
 mod layout_fragment_specialized_paint_export;
-pub(crate) use layout_fragment_specialized_paint_export::ExportTablePaintData;
+pub(crate) use layout_fragment_specialized_paint_export::{ComputeTableColumnsRect, ExportTablePaintData};
 pub(crate) use layout_fragment_specialized_paint_export::ExportOverflowClipMargin;
 pub(crate) use layout_fragment_specialized_paint_export::{
     ExportColumnRulePaintData, ExportFieldsetPaintData, ExportFrameSetPaintData,

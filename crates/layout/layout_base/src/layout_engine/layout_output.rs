@@ -26,6 +26,12 @@ use std::sync::Arc;
 mod hit_test;
 // PaintLayer facts PrePaint reads from the visited object (CullRectUpdater, PaintInvalidator).
 mod pre_paint_layer;
+// Borrowed live ComputedStyle and Layout-computed paint data painters read
+// from the painted fragment (PhysicalFragment::Style(), rare data).
+mod paint_style_access;
+pub use paint_style_access::{
+    MathMLAxisHeight, MathMLFractionLineThickness, MathMLRadicalVerticalGapAndRuleThickness,
+};
 #[cfg(feature = "translation_in_progress")]
 mod spatial_navigation_geometry;
 pub use hit_test::{

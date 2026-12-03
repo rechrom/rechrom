@@ -124,6 +124,23 @@ pub mod result {
     };
     // Read by prepaint (paint-resource invalidation).
     pub use layout_base::fragment_tree::paint_resource_usage::SamePaintResourcesFor;
+    // Layout-computed paint data Chromium's painters read off the painted
+    // fragment's rare data, borrowed through PaintFragmentCursor
+    // (TableCollapsedBorders, TableCollapsedBordersGeometry,
+    // TableColumnGeometries, GetMathMLPaintInfo, GetFrameSetLayoutData;
+    // core/paint/table_painters.cc, mathml_painter.cc, frame_set_painter.cc),
+    // and the MathML metrics MathMLPainter computes from the fragment's style
+    // at paint time (core/layout/mathml/math_layout_utils.h). Read by the
+    // painter families.
+    pub use layout_base::internal::frame_set_layout_data::FrameSetLayoutData;
+    pub use layout_base::internal::mathml_paint_info::MathMLPaintInfo;
+    pub use layout_base::internal::table_borders::TableBorders;
+    pub use layout_base::internal::table_fragment_data::{
+        CollapsedTableBordersGeometry, GCedTableColumnGeometries, TableColumnGeometry,
+    };
+    pub use layout_base::layout_engine::{
+        MathMLAxisHeight, MathMLFractionLineThickness, MathMLRadicalVerticalGapAndRuleThickness,
+    };
     // A LayoutObject's selection state as painters and selection bounds
     // recording read it (core/layout/selection_state.h:13-33). Read by
     // paint_painter_base and paint_painter_box.
