@@ -1088,10 +1088,11 @@ impl<'n, 'f, 'c, 'o> TablePainter<'n, 'f, 'c, 'o> {
             let Some(column_box) = (unsafe { column_geometry.node.GetLayoutBox().as_ref() }) else {
                 continue;
             };
-            let Some(column_node) = (unsafe { column_box.GetNode().as_ref() }) else {
+            // LayoutObject::GetNode(): the column's real node_.
+            let Some(column_node) = column_box.DOMNodeHandle() else {
                 continue;
             };
-            let column_node_id = column_node.InputId();
+            let column_node_id = column_node.Id();
             let column_style = column_box.StyleRef();
             let start_column = column_geometry.start_column as usize;
             let span = column_geometry.span as usize;

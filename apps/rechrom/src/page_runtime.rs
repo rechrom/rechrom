@@ -3302,6 +3302,7 @@ fn run_document(
             // embedding routes this small immutable size back to the overlay
             // owner; neither document reaches into the other's engine.
             if let Some(control) = find_id(&page, "container") {
+                let _document_lease = page.LeaseLayoutDocument();
                 let layout = page.GetLayoutEngine();
                 let size = layout
                     .Query().Output()

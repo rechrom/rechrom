@@ -381,6 +381,13 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
         let Some(owners) = self.Owners() else {
             return false;
         };
+        // Focus navigation reads each LayoutObject's node on the document's
+        // sequence (LayoutObject::GetNode).
+        let document = owners
+            .child
+            .as_ref()
+            .map_or(&owners.page.document, |(_, runtime)| &runtime.document);
+        let _document_lease = super::LeaseLayoutDocument(document);
         let layout = owners.Layout().borrow();
         read(&*layout);
         true
@@ -707,6 +714,7 @@ impl interaction::embedder::editing::FrameOwnerSelectionSource
         };
         let owner = self.runtime.document.borrow();
         let document = owner.GetDocument();
+        let _document_lease = layout::lifecycle::DocumentLease::new(document);
         let selection = interaction::embedder::editing::CurrentDOMSelectionForFocus(
             document,
             &self.runtime.editing.selections,

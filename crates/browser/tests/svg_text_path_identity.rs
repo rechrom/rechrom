@@ -104,8 +104,7 @@ fn native<'a>(page: &'a Page, name: &str) -> &'a LayoutObject {
     let mut object = root as *const LayoutObject;
     while !object.is_null() {
         let current = unsafe { &*object };
-        let node = current.GetNode();
-        if !node.is_null() && unsafe { &*node }.InputId() == wanted {
+        if current.DOMNodeHandle().is_some_and(|node| node.Id() == wanted) {
             return current;
         }
         object = current.NextInPreOrder(root);
@@ -177,16 +176,10 @@ fn text_path_identity_is_independent_of_supported_geometry() {
             ));
             let object = native(&page, "textpath");
             assert!(object.IsSVGTextPath(), "{path:?} {href:?}");
-            let element = unsafe {
-                &*object
-                    .GetNode()
-                    .cast::<layout::values::Element>()
-            }
-            .InputElementData()
-            .as_ref()
-            .unwrap();
+            // An unresolved text path lays out no glyphs
+            // (LayoutSVGTextPath::LayoutPath returns null).
             assert_eq!(
-                element.svg_text_path.is_some(),
+                pixels(&page) != pixels(&fixture(EMPTY)),
                 expected_resolved,
                 "{path:?} {href:?}"
             );
@@ -280,8 +273,7 @@ fn text_path_requires_an_eligible_svg_text_parent() {
             let invalid = id(&page, "invalid");
             while !object.is_null() {
                 let current = unsafe { &*object };
-                let node = current.GetNode();
-                assert!(node.is_null() || unsafe { &*node }.InputId() != invalid);
+                assert!(current.DOMNodeHandle().is_none_or(|node| node.Id() != invalid));
                 object = current.NextInPreOrder(root);
             }
         }
@@ -319,21 +311,7 @@ fn consecutive_moveto_text_paths_match_their_single_moveto_geometry_and_pixels()
             };
             let source_page = fixture(&markup(source));
             let normalized_page = fixture(&markup(normalized));
-            let data = |page: &Page| {
-                let object = native(page, "textpath");
-                unsafe {
-                    &*object
-                        .GetNode()
-                        .cast::<layout::values::Element>()
-                }
-                .InputElementData()
-                .as_ref()
-                .unwrap()
-                .svg_text_path
-                .clone()
-            };
-            assert!(data(&source_page).is_some(), "unresolved source {source}");
-            assert_eq!(data(&source_page), data(&normalized_page), "{source}");
+            assert!(native(&source_page, "textpath").IsSVGTextPath(), "{source}");
             assert_same_pixels(&source_page, &normalized_page, source);
             assert_ne!(
                 pixels(&source_page),

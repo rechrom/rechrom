@@ -136,9 +136,9 @@ fn run_matrix(smoke: bool) {
                 *const layout::testing::LayoutGrid,
             >,
         ) {
-            if o.IsLayoutGrid() && !o.GetNode().is_null() {
+            if let (true, Some(node)) = (o.IsLayoutGrid(), o.DOMNodeHandle()) {
                 out.insert(
-                    unsafe { &*o.GetNode() }.InputId(),
+                    node.Id(),
                     foundation::To::<layout::testing::LayoutGrid>(o),
                 );
             }
@@ -167,7 +167,7 @@ fn run_matrix(smoke: bool) {
                 let _heap = foundation::LayoutHeapScope::new();
                 let mut environment = LayoutEnvironment::new(unsafe { &mut *root }, &space);
                 let parent_space = PrepareConstraints(
-                    unsafe { &*(*root).GetNode() }.InputStyle(),
+                    unsafe { &*root }.StyleRef(),
                     &space,
                     false,
                 );

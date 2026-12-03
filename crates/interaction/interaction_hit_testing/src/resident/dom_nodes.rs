@@ -5,7 +5,7 @@
 //! directory or node tree is kept.
 use std::{rc::Rc, sync::Arc};
 
-use ::layout::values::Node as NativeNode;
+use ::layout::queries::hit_test::LayoutObject;
 use ::layout::result::PaintFragmentCursor;
 
 use super::child_frame_query::PreparedLocalChildFrameQueries;
@@ -55,20 +55,22 @@ impl<'a> ResidentDOMNodes<'a> {
     pub fn NodeForId(&self, id: u64) -> Option<dom::Node> {
         self.context.NodeForId(id)
     }
-    pub fn NodeForNative(&self, native: &NativeNode) -> Option<dom::Node> {
-        self.context.NodeForNative(native)
+    /// LayoutObject::GetNode() of `object` in this Document.
+    pub fn NodeForLayoutObject(&self, object: &LayoutObject) -> Option<dom::Node> {
+        self.context.NodeForLayoutObject(object)
     }
 
     // Source layout_embedded_content.cc:236: only a genuine absent or remote
     // Frame lacks a LocalFrameView. An iframe tag alone is no Frame.
+    // `owner` is the LayoutEmbeddedContent's GetNode() (its frame owner).
     pub fn EmbeddedChildFrameView(
         &self,
-        native: &NativeNode,
+        owner_node: dom::Node,
     ) -> Result<ChildFrameView<'_>, NativeHitTestRequiredPort> {
         let owner = self.document.borrow();
         let document = owner.GetDocument();
-        let index = document
-            .FindNodeById(native.InputId())
+        let index = owner_node
+            .Index(document)
             .ok_or(NativeHitTestRequiredPort::EmbeddedContent)?;
         let Some(frame) = document.ContentFrame(index) else {
             return Ok(ChildFrameView::NoLocalFrame);
@@ -87,8 +89,8 @@ impl<'a> ResidentDOMNodes<'a> {
     pub fn ResolveNode(&self, id: u64) -> Option<dom::Node> {
         self.NodeForId(id)
     }
-    pub fn ResolveNativeNode(&self, node: &NativeNode) -> Option<dom::Node> {
-        self.NodeForNative(node)
+    pub fn ResolveLayoutObject(&self, object: &LayoutObject) -> Option<dom::Node> {
+        self.NodeForLayoutObject(object)
     }
     /// Document::documentElement.
     pub fn DocumentElement(&self) -> Option<dom::Node> {
@@ -106,13 +108,16 @@ impl<'a> ResidentDOMNodes<'a> {
     pub fn TransitionFacts(&self, cursor: PaintFragmentCursor<'_>) -> (bool, bool) {
         let object = unsafe { cursor.Cursor().GetLayoutObject().as_ref() }
             .expect("resident layer LayoutObject");
-        let node = unsafe { object.GetNode().as_ref() }.map(|node| node.InputId());
+        // LayoutObject::GetNode(): the real node_.
+        let node = object.DOMNodeHandle();
         let owner = self.document.borrow();
         let document = owner.GetDocument();
-        let represented =
-            document.LayoutObjectRepresentedViaViewTransition(node, object.IsLayoutView());
+        let represented = document.LayoutObjectRepresentedViaViewTransition(
+            node.map(dom::Node::Id),
+            object.IsLayoutView(),
+        );
         let has_pseudo = node
-            .and_then(|id| document.FindNodeById(id))
+            .and_then(|node| node.Index(document))
             .is_some_and(|index| {
                 document
                     .GeneratedPseudoElement(

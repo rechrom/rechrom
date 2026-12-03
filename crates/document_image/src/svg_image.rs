@@ -605,6 +605,7 @@ impl SVGDocumentAnimation {
                 .Update(
                     paint::PaintUpdateInput {
                         layout: &layout_output,
+                        dom: self.document.GetDocument(),
                         frames: None,
                         editing: Default::default(),
                         lifecycle: None,

@@ -7,6 +7,12 @@
 //! `Copy` borrow: it owns no state, copies nothing, and every method is a
 //! forward to the core engine whose results borrow the engine itself (not the
 //! view), so `engine.Query().Output()?` lives as long as the engine borrow.
+//!
+//! Blink runs these reads on the document's sequence, where
+//! LayoutObject::GetNode reaches the live node. The reader therefore holds a
+//! `layout::lifecycle::DocumentLease` (or `HeldDocumentLease`) over the
+//! Document it borrows for as long as it reads through the view or the
+//! values it returns; without one `LayoutObject::GetDOMNode` answers None.
 
 use std::rc::Rc;
 

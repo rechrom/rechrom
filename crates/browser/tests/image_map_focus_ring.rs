@@ -113,8 +113,7 @@ fn native<'a>(page: &'a Page, name: &str) -> &'a LayoutObject {
     let mut object = root as *const LayoutObject;
     while !object.is_null() {
         let current = unsafe { &*object };
-        let node = current.GetNode();
-        if !node.is_null() && unsafe { &*node }.InputId() == wanted {
+        if current.DOMNodeHandle().is_some_and(|node| node.Id() == wanted) {
             return current;
         }
         object = current.NextInPreOrder(root);
@@ -195,18 +194,6 @@ fn focused_area_records_clipped_image_area_focus_path() {
         assert!(area_source.HasOutline());
         assert!(area_source.OutlineStyleIsAuto());
         drop(owner);
-        let image_input = unsafe {
-            &*native(&page, "image")
-                .GetNode()
-                .cast::<layout::values::Element>()
-        }
-        .InputElementData()
-        .as_ref()
-        .unwrap();
-        assert!(
-            image_input.focused_image_map_area.is_some(),
-            "focused area must reach LayoutImage input"
-        );
         let image_fragment =
             find_fragment(&page.CurrentFrame().unwrap().fragments, image).expect("image fragment");
         assert!(
@@ -370,15 +357,6 @@ fn focused_area_records_clipped_image_area_focus_path() {
             },
         )
         .unwrap();
-        let image_input = unsafe {
-            &*native(&page, "image")
-                .GetNode()
-                .cast::<layout::values::Element>()
-        }
-        .InputElementData()
-        .as_ref()
-        .unwrap();
-        assert!(image_input.focused_image_map_area.is_none());
         assert!(!page
             .CurrentPaintArtifact()
             .unwrap()

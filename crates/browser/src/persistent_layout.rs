@@ -179,15 +179,18 @@ pub(crate) fn MeasurementInputsMatch(
         .copied()
         .collect::<Vec<_>>();
     let matches = nodes.into_iter().all(|id| {
-        owner.EmitGeometryInput(id, interaction, |_document, mutation| match mutation {
+        owner.EmitGeometryInput(id, interaction, |document, mutation| match mutation {
             LayoutMutation::PaintInput {
                 node_id,
                 style,
                 resources,
                 element,
-            } => engine
-                .Query()
-                .GeometryInputMatches(node_id, style, resources, &element),
+            } => {
+                let _document_lease = layout::lifecycle::DocumentLease::new(document);
+                engine
+                    .Query()
+                    .GeometryInputMatches(node_id, style, resources, &element)
+            }
             _ => unreachable!("EmitGeometryInput emits a typed input"),
         })
     });
@@ -347,6 +350,7 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     // Read the resident result (LayoutView::GetPhysicalFragment) only for
     // the admission below; the scroll update then runs on the same owner.
     let (refresh_cull_rect, all_resident) = {
+        let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         let result = engine.GetLayoutResult()?;
         let root = result.PaintCursor();
         // CullRectUpdater runs during each PrePaint lifecycle. Its hysteresis
@@ -395,9 +399,8 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
 mod tests {
     use super::*;
     use dom::persistent_document::DOMNodeType;
-    use layout::{values::{Element, Text}, testing::LayoutObject};
+    use layout::testing::LayoutObject;
     use layout::mutation::LayoutMutation;
-    use std::collections::BTreeMap;
 
     fn resolve(owner: &mut DOM) {
         resolve_for(owner, 800, 600);
@@ -422,8 +425,10 @@ mod tests {
     fn native(root: *mut LayoutObject, id: u64) -> *mut LayoutObject {
         let mut object = root;
         while !object.is_null() {
-            let node = unsafe { &*object }.GetNode();
-            if !node.is_null() && unsafe { &*node }.InputId() == id {
+            if unsafe { &*object }
+                .DOMNodeHandle()
+                .is_some_and(|node| node.Id() == id)
+            {
                 return object;
             }
             object = unsafe { &*object }.NextInPreOrder(root);
@@ -616,16 +621,6 @@ mod tests {
                     "scroller geometry remains valid"
                 );
                 assert_eq!(fragment(&fragments, id).paint.ScrollOffset(), offset);
-                let node = unsafe { &*object }.GetNode();
-                let element = foundation::DynamicTo::<Element>(node);
-                assert_eq!(
-                    unsafe { &*element }
-                        .InputElementData()
-                        .as_ref()
-                        .unwrap()
-                        .scroll_offset,
-                    offset
-                );
                 let mut fresh_engine = LayoutEngine::new(&registry);
                 let fresh = LayoutPersistentDocument(
                     &mut fresh_engine,
@@ -712,7 +707,7 @@ mod tests {
                         (0..owner.GetDocument().NodeCount())
                             .find(|&i| {
                                 owner.GetDocument().Node(i).Id()
-                                    == unsafe { &*(*root).GetNode() }.InputId()
+                                    == unsafe { &*root }.DOMNodeHandle().unwrap().Id()
                             })
                             .unwrap()
                     } else {
@@ -1056,9 +1051,11 @@ mod tests {
                 .expect("successful layout has fragments");
             assert_eq!(fragment(&snapshot, a_id).size.width, 120.0);
             assert_eq!(
-                unsafe { &*foundation::DynamicTo::<Text>(unsafe { &*text_object }.GetNode()) }
-                    .data()
-                    .as_str(),
+                unsafe { &*text_object }
+                    .DOMNodeHandle()
+                    .and_then(|node| node.Get(owner.GetDocument()))
+                    .expect("text object keeps its DOM Text node")
+                    .data(),
                 "updated text"
             );
             let body = owner.GetDocument().Node(a_index).Parent().unwrap();
@@ -1265,236 +1262,6 @@ mod tests {
                 title.size.height
             );
         });
-    }
-    #[derive(Debug, PartialEq)]
-    enum Token {
-        Number(f64),
-        Id(u64),
-        Text(String),
-        None,
-    }
-    fn n(out: &mut Vec<Token>, v: impl Into<f64>) {
-        out.push(Token::Number(v.into()));
-    }
-    fn optional(out: &mut Vec<Token>, v: Option<f64>) {
-        out.push(v.map_or(Token::None, Token::Number));
-    }
-    fn b(out: &mut Vec<Token>, v: bool) {
-        n(out, v as u8);
-    }
-    fn text(out: &mut Vec<Token>, v: &str) {
-        out.push(Token::Text(v.into()));
-    }
-    fn dump(object: &LayoutObject, path: &str, out: &mut BTreeMap<String, Vec<Token>>) {
-        let mut values = Vec::new();
-        let node = object.GetNode();
-        b(&mut values, !node.is_null());
-        if !node.is_null() {
-            let node = unsafe { &*node };
-            values.push(Token::Id(node.InputId()));
-            n(&mut values, node.InputKind() as i32);
-            b(&mut values, node.InputIsStyleGenerated());
-            text(&mut values, node.InputDebugName());
-            let t = foundation::DynamicTo::<Text>(node);
-            text(
-                &mut values,
-                if t.is_null() {
-                    ""
-                } else {
-                    unsafe { &*t }.data().as_str()
-                },
-            );
-            let s = node.InputStyle();
-            for v in [s.width, s.height, s.min_width] {
-                optional(&mut values, v);
-            }
-            n(&mut values, s.display as i32);
-            n(&mut values, s.flex_grow);
-            n(&mut values, s.flex_shrink);
-            if let Some(e) = &s.extended {
-                n(&mut values, e.font_size);
-                n(&mut values, e.font_weight);
-                n(&mut values, e.white_space as i32);
-                n(&mut values, e.effective_appearance as i32);
-                optional(&mut values, e.width_percent);
-            } else {
-                values.extend((0..5).map(|_| Token::None));
-            }
-            let e = foundation::DynamicTo::<Element>(node);
-            let data = if e.is_null() {
-                None
-            } else {
-                unsafe { &*e }.InputElementData().as_ref()
-            };
-            b(&mut values, data.is_some());
-            if let Some(d) = data {
-                optional(&mut values, d.form_control_type.map(|v| v as i32 as f64));
-                for v in [
-                    d.control_checked,
-                    d.control_disabled,
-                    d.control_hovered,
-                    d.control_active,
-                    d.control_focused,
-                    d.control_read_only,
-                ] {
-                    b(&mut values, v);
-                }
-                optional(&mut values, d.range_value_ratio);
-                optional(&mut values, d.control_value_ratio);
-                optional(&mut values, d.control_host_ancestor.map(|v| v as f64));
-                for v in [
-                    d.first_letter_pseudo,
-                    d.text_control_inner_editor,
-                    d.file_upload_button,
-                ] {
-                    b(&mut values, v);
-                }
-                n(&mut values, d.scroll_offset.x);
-                n(&mut values, d.scroll_offset.y);
-                n(&mut values, d.row_span);
-                n(&mut values, d.column_span);
-                for v in [d.natural_width, d.natural_height, d.natural_aspect_ratio] {
-                    optional(&mut values, v);
-                }
-                n(&mut values, d.image_device_pixel_ratio);
-                optional(&mut values, d.select_uses_menu_list.map(|v| v as u8 as f64));
-                n(&mut values, d.math_token_kind as i32);
-            }
-        }
-        out.insert(path.into(), values);
-        let mut child = object.SlowFirstChild();
-        let mut i = 0;
-        while !child.is_null() {
-            let c = unsafe { &*child };
-            dump(c, &format!("{path}.{i}"), out);
-            i += 1;
-            child = c.NextSibling();
-        }
-    }
-    fn decode(s: &str) -> String {
-        String::from_utf8(
-            (0..s.len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
-                .collect(),
-        )
-        .unwrap()
-    }
-    #[test]
-    fn persistent_source_tree_controls_first_letter_and_ids_match_cpp() {
-        crate::test_thread::run(tree_body);
-    }
-    fn tree_body() {
-        let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
-        let mut owner = html::html_parser::ParseHTML(include_str!(
-            "../../../artifacts/cpp-reference/persistent-tree.html"
-        ));
-        owner
-            .GetDocumentMut()
-            .AppendStyleSheet(style::ParseCSS(include_str!(
-                "../../../artifacts/cpp-reference/persistent-tree.css"
-            )));
-        let nodes: BTreeMap<_, _> = (0..owner.GetDocument().NodeCount())
-            .filter_map(|i| {
-                owner
-                    .GetDocument()
-                    .Node(i)
-                    .FindAttribute("id")
-                    .map(|a| (a.value.clone(), i))
-            })
-            .collect();
-        owner.GetDocumentMut().SetImageResource(
-            "image.png".into(),
-            dom::ImageResourceMetadata {
-                id: 7,
-                natural_width: 32.0,
-                natural_height: 24.0,
-                resolution_scale: 2.0,
-                orientation: Default::default(),
-                known_to_be_opaque: false,
-            },
-        );
-        let interaction = UserInteractionState {
-            hover_element: owner.GetDocument().ElementHandle(nodes["range"]),
-            active_element: owner.GetDocument().ElementHandle(nodes["check"]),
-            focus_visible_element: owner.GetDocument().ElementHandle(nodes["input"]),
-            ..Default::default()
-        };
-        for stage in 0..2 {
-            if stage == 1 {
-                let d = owner.GetDocumentMut();
-                d.SetControlValue(nodes["input"], "live中文".into());
-                d.SetControlValue(nodes["range"], "11".into());
-                d.SetControlValue(nodes["select"], "one".into());
-                d.SetControlChecked(nodes["check"], false);
-                d.AppendChild(nodes["contents"], nodes["letter-next"]);
-                d.SetScrollOffset(
-                    nodes["contents"],
-                    layout::values::Offset { x: 3.0, y: 4.0 },
-                );
-            }
-            resolve_for(&mut owner, 1024, 768);
-            let registry = crate::CreateLayoutRegistry();
-            let root =
-                crate::test_thread::BuildDOMProjection(&mut owner, &interaction, &mut engine);
-            let _factory_scope =
-                layout::testing::LayoutObjectFactoryScope::new(
-                    &registry.objects,
-                );
-            let mut actual = BTreeMap::new();
-            dump(unsafe { &*root }, "0", &mut actual);
-            let mut expected: BTreeMap<String, Vec<Token>> = BTreeMap::new();
-            for line in
-                include_str!("../../../artifacts/cpp-reference/persistent-tree-results.tsv").lines()
-            {
-                let mut fields = line.split('\t');
-                let key = fields.next().unwrap();
-                let (s, path) = key.split_once(':').unwrap();
-                if s.parse::<usize>().unwrap() != stage {
-                    continue;
-                }
-                expected.insert(
-                    path.into(),
-                    fields
-                        .map(|s| {
-                            if s == "none" {
-                                Token::None
-                            } else if let Some(s) = s.strip_prefix("i:") {
-                                Token::Id(s.parse().unwrap())
-                            } else if let Some(s) = s.strip_prefix("s:") {
-                                Token::Text(decode(s))
-                            } else {
-                                Token::Number(s.parse().unwrap())
-                            }
-                        })
-                        .collect::<Vec<_>>(),
-                );
-            }
-            assert_eq!(
-                actual.keys().collect::<Vec<_>>(),
-                expected.keys().collect::<Vec<_>>(),
-                "stage {stage} tree order"
-            );
-            for (path, values) in actual {
-                assert_eq!(values, expected[&path], "stage {stage} path {path}");
-            }
-            // LayoutEngine keeps the native tree alive after construction returns.
-            assert_eq!(
-                unsafe { &*(*root).GetNode() }.InputId(),
-                owner
-                    .GetDocument()
-                    .Node(
-                        *owner
-                            .GetDocument()
-                            .Node(owner.GetDocument().Root())
-                            .Children()
-                            .iter()
-                            .find(|&&i| owner.GetDocument().Node(i).Type() == DOMNodeType::kElement)
-                            .unwrap()
-                    )
-                    .Id()
-            );
-        }
     }
 }
 

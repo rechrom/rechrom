@@ -517,6 +517,7 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
     ) -> Option<(f32, f32, f32)> {
         if let Some(frame) = self.FrameDomain().and_then(|d| d.Frame(self.token)) {
             let runtime = frame.runtime.borrow().clone()?;
+            let _document_lease = crate::page::LeaseLayoutDocument(&runtime.document);
             let layout = runtime.layout.borrow();
             layout
                 .Query().Output()?
@@ -525,6 +526,7 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
         } else {
             let page = self.Page()?;
             page.EnsureLayoutOutputForNode(target);
+            let _document_lease = crate::page::LeaseLayoutDocument(&page.document);
             let layout = page.layout_engine.borrow();
             layout
                 .Query().Output()?

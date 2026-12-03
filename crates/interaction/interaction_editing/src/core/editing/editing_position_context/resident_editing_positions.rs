@@ -4,19 +4,28 @@ use foundation::PhysicalOffset;
 use interaction_hit_testing::core::layout::hit_test_result::{
     self as hit, CaretPositionQuery, HitTestPositionData,
 };
-use layout::values::Node;
+use layout::queries::hit_test::LayoutObject;
 use layout::result::LayoutOutput;
 /// The frame editing owner hit nodes read; declared with the hit nodes.
 pub use interaction_hit_testing::resident::editing_positions::ResidentEditingPositionQueries;
+/// LayoutObject::PositionForPoint on the LayoutObject the hit came through
+/// (hit_test_result.cc:203-251).
 pub fn QueryPositionForPoint(
     document: &dom::Document,
     layout: LayoutOutput<'_>,
-    node: &Node,
+    object: &LayoutObject,
     point: &PhysicalOffset,
     options: layout::values::EditingPositionOptions,
     ui_locale: &std::ffi::CStr,
 ) -> Option<HitTestPositionData> {
-    let native = layout.PositionForNativeNode(node, point, options)?;
+    // LB-2 leftover: LayoutOutput::PositionForNativeNode still keys the
+    // object by its Layout-side node record; it is passed through untouched
+    // (no fact is read from it here) until Layout takes the LayoutObject.
+    let native = layout.PositionForNativeNode(
+        unsafe { object.GetNode().as_ref() }?,
+        point,
+        options,
+    )?;
     let adjusted = super::AdjustResidentPointPosition(
         document, layout, native, ui_locale,
     )?;

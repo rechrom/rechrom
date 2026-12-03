@@ -108,12 +108,11 @@ impl<'a> ResidentFragment<'a> {
             }
         }
     }
-    fn Node(
-        &self,
-        node: *mut ::layout::values::Node,
-    ) -> Option<HitTestNode> {
-        let node = unsafe { node.as_ref() }?;
-        self.services.ResolveNativeNode(node)
+    /// The LayoutObject PhysicalFragment::GetNode / NodeForHitTest read
+    /// (physical_fragment_data.cc:89-101: `layout_object_`, the box's own
+    /// object or a line box's container).
+    fn FragmentObject(fragment: &'a NativePhysicalFragment) -> Option<&'a LayoutObject> {
+        unsafe { fragment.GetSelfOrContainerLayoutObject().as_ref() }
     }
     // The fragment's ComputedStyle (physical_fragment.h Style()); an inline
     // item cursor reads the item's style.
@@ -169,18 +168,25 @@ impl<'a> ResidentFragment<'a> {
     pub fn ResultFragment(&self) -> Option<&'a PhysicalBoxFragment> {
         self.Box()
     }
+    // PhysicalFragment::NodeForHitTest (physical_fragment_data.cc:94-97):
+    // none for a fragmentainer box, else its LayoutObject's NodeForHitTest.
     pub fn NodeForHitTest(&self) -> Option<HitTestNode> {
-        let node = self.Physical().map_or_else(
-            || self.Object().NodeForHitTest(),
-            |fragment| fragment.NodeForHitTest(),
-        );
-        self.Node(node)
+        let object = match self.Physical() {
+            Some(fragment) if fragment.IsFragmentainerBox() => return None,
+            Some(fragment) => Self::FragmentObject(fragment)?,
+            None => self.Object(),
+        };
+        self.services.ResolveNodeForHitTest(object)
     }
+    // PhysicalFragment::GetNode (physical_fragment.h:298-300): the CSS box's
+    // LayoutObject's node, none for line and fragmentainer boxes.
     pub fn GetNode(&self) -> Option<HitTestNode> {
-        let node = self
-            .Physical()
-            .map_or_else(|| self.Object().GetNode(), NativePhysicalFragment::GetNode);
-        self.Node(node)
+        let object = match self.Physical() {
+            Some(fragment) if !fragment.IsCSSBox() => return None,
+            Some(fragment) => Self::FragmentObject(fragment)?,
+            None => self.Object(),
+        };
+        self.services.ResolveLayoutObject(object)
     }
     pub fn SelfOrContainerLayoutObject(&self) -> &'a LayoutObject {
         let object = self
@@ -311,7 +317,9 @@ impl<'a> ResidentFragmentItem<'a> {
         self.0.Style()
     }
     pub fn NodeForHitTest(&self) -> Option<HitTestNode> {
-        self.0.Node(self.0.Item().NodeForHitTest())
+        // FragmentItem::NodeForHitTest: its LayoutObject's NodeForHitTest.
+        let object = unsafe { self.0.Item().GetLayoutObject().as_ref() }?;
+        self.0.services.ResolveNodeForHitTest(object)
     }
     pub fn LayoutObject(&self) -> &'a LayoutObject {
         self.0.Object()
@@ -653,7 +661,19 @@ impl<'a> ResidentLayer<'a> {
             replaced_normal_flow_stacking_context: object
                 .IsReplacedNormalFlowStackingContext(object.StyleRef()),
             canvas: object.IsCanvas(),
-            canvas_layout_subtree: object.InputCanvasLayoutSubtree(),
+            // HTMLCanvasElement's layoutsubtree attribute, read on the
+            // canvas element itself (html_canvas_element.h).
+            canvas_layout_subtree: object.IsCanvas()
+                && object.DOMNodeHandle().is_some_and(|node| {
+                    self.services
+                        .nodes
+                        .Context()
+                        .Read(node, |document, index| {
+                            let node = document.LiveNodeAt(index);
+                            node.IsHTMLElement("canvas") && node.FastHasAttribute("layoutsubtree")
+                        })
+                        .unwrap_or(false)
+                }),
             view_transition_root: object.IsViewTransitionRoot(),
             has_view_transition_pseudo,
         }
@@ -668,7 +688,12 @@ impl<'a> ResidentLayer<'a> {
     pub fn NearestAncestorElementLayoutIdentity(&self) -> Option<usize> {
         let mut object = unsafe { self.Object().Parent().as_ref() };
         while let Some(current) = object {
-            if unsafe { current.GetNode().as_ref() }.is_some_and(|node| node.IsElementNode()) {
+            // LayoutObject::GetNode() && IsElementNode(), read through the
+            // real node_.
+            if current
+                .DOMNodeHandle()
+                .is_some_and(|node| self.services.nodes.Context().IsElementNode(node))
+            {
                 return Some(current as *const _ as usize);
             }
             object = unsafe { current.Parent().as_ref() };
@@ -785,8 +810,7 @@ impl<'a> ResidentLayer<'a> {
     // LayoutObject::UpdateHitTestResult (layout_object.cc:4590-4600).
     pub fn UpdateHitTestResult(&self, result: &mut ResidentLayerResult<'_>, point: PhysicalOffset) {
         if result.InnerNode().is_none() {
-            let node = unsafe { self.Object().NodeForHitTest().as_ref() }
-                .and_then(|node| self.services.ResolveNativeNode(node));
+            let node = self.services.ResolveNodeForHitTest(self.Object());
             if node.is_some() {
                 result.SetNodeAndPosition(node, point);
             }
@@ -797,10 +821,7 @@ impl<'a> ResidentLayer<'a> {
             std::iter::successors(Some(self.Object()), |object| unsafe {
                 object.Parent().as_ref()
             })
-            .map(|object| {
-                unsafe { object.NodeForHitTest().as_ref() }
-                    .and_then(|node| self.services.ResolveNativeNode(node))
-            }),
+            .map(|object| self.services.ResolveNodeForHitTest(object)),
         )
     }
     pub fn EnclosingLinkEventParentOrSelf(&self, node: &HitTestNode) -> Option<dom::Element> {

@@ -536,6 +536,7 @@ pub(crate) fn CreateLayoutBindingsHost(
     let resolve_document = document.clone();
     let resolve_constraints = constraints.clone();
     let geometry_document = document.clone();
+    let metric_document = document.clone();
     let geometry_constraints = constraints.clone();
     let engine = Rc::new(RefCell::new(crate::LayoutEngine::new(
         &crate::CreateLayoutRegistry(),
@@ -570,6 +571,8 @@ pub(crate) fn CreateLayoutBindingsHost(
         read_metric: Some(Box::new(move |element: dom::Element, name: &str| {
             let id = element.Id();
             let layout = measure();
+            let _document_lease =
+                layout::lifecycle::HeldDocumentLease::TryNew(&metric_document);
             let layout = layout.borrow();
             let metric = layout::result::LayoutMetric::try_from(name).ok()?;
             layout
@@ -586,6 +589,8 @@ pub(crate) fn CreateLayoutBindingsHost(
                 .borrow()
                 .GetDocument()
                 .StandardizedBrowserZoomEnabled();
+            let _document_lease =
+                layout::lifecycle::HeldDocumentLease::TryNew(&geometry_document);
             layout
                 .Query().Output()
                 .and_then(|output| output.Node(id))
