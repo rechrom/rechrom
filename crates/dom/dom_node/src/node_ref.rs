@@ -260,6 +260,18 @@ impl<'a> NodeRef<'a> {
         self.Data().LayoutObjectSlot()
     }
 
+    // Display locking (core/display_lock).
+
+    /// Element::GetDisplayLockContext's ShouldLayoutChildren /
+    /// ShouldPrePaintChildren / ShouldPaintChildren facts, read live; None
+    /// when the element has no DisplayLockContext.
+    pub fn DisplayLockContentState(self) -> Option<crate::node_layout_facts::ContentLockState> {
+        if !self.IsElementNode() {
+            return None;
+        }
+        self.document.DisplayLockContentState(self.index)
+    }
+
     // Form controls, images and media (html/).
 
     /// HTMLFormControlElement::IsFormControlElement.
