@@ -396,9 +396,6 @@ pub trait KeyboardManagerKeycodeConverter: KeyboardEventKeycodeConverter {
     fn IsEscapeDomKey(&self, dom_key: u32) -> bool;
     fn EventKeycodeConverter(&self) -> &dyn KeyboardEventKeycodeConverter;
 }
-pub trait KeyboardStringOperations {
-    fn DeprecatedLower(&self, text: &[u16]) -> Vec<u16>;
-}
 
 // Source: keyboard_event_manager.cc:273-280. This is only the widget's typed
 // display-mode fact; the manager does not retain or drive a widget.
@@ -483,7 +480,6 @@ pub struct KeyboardEventManager<'scope> {
     frame_: Rc<dyn KeyboardFrame<'scope> + 'scope>,
     scroll_manager_: Rc<ScrollManager>,
     keycodes_: Rc<dyn KeyboardManagerKeycodeConverter>,
-    strings_: Rc<dyn KeyboardStringOperations>,
     state: Rc<KeyboardEventManagerState>,
 }
 
@@ -536,13 +532,11 @@ impl<'scope> KeyboardEventManager<'scope> {
         frame: Rc<dyn KeyboardFrame<'scope> + 'scope>,
         scroll_manager: Rc<ScrollManager>,
         keycodes: Rc<dyn KeyboardManagerKeycodeConverter>,
-        strings: Rc<dyn KeyboardStringOperations>,
     ) -> Self {
         Self::WithState(
             frame,
             scroll_manager,
             keycodes,
-            strings,
             Rc::new(KeyboardEventManagerState::default()),
         )
     }
@@ -550,14 +544,12 @@ impl<'scope> KeyboardEventManager<'scope> {
         frame: Rc<dyn KeyboardFrame<'scope> + 'scope>,
         scroll_manager: Rc<ScrollManager>,
         keycodes: Rc<dyn KeyboardManagerKeycodeConverter>,
-        strings: Rc<dyn KeyboardStringOperations>,
         state: Rc<KeyboardEventManagerState>,
     ) -> Self {
         Self {
             frame_: frame,
             scroll_manager_: scroll_manager,
             keycodes_: keycodes,
-            strings_: strings,
             state,
         }
     }
@@ -576,9 +568,13 @@ impl<'scope> KeyboardEventManager<'scope> {
             .iter()
             .position(|unit| *unit == 0)
             .unwrap_or(evt.unmodified_text.len());
-        let key = self
-            .strings_
-            .DeprecatedLower(&evt.unmodified_text[..length]);
+        // String::DeprecatedLower; foundation's ICU translation keeps
+        // expanding/contextual mappings and unpaired UTF-16 surrogates.
+        let key = foundation::String::from_utf16(&evt.unmodified_text[..length])
+            .DeprecatedLower()
+            .Span16()
+            .unwrap_or_default()
+            .to_vec();
         let Some(elem) = self.frame_.GetDocument().GetElementByAccessKey(&key) else {
             return false;
         };

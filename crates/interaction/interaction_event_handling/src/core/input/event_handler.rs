@@ -404,7 +404,7 @@ pub struct EventHandlerTimerTask {
 pub struct EventHandlerMembers {
     pub frame_identity: Rc<()>,
     pub timers: Rc<EventHandlerTimers>,
-    pub event_handler_registry: Rc<dyn EventHandlerRegistry>,
+    pub event_handler_registry: Rc<dyn std::any::Any>,
     pub scroll_manager: Rc<ScrollManager>,
     /// EventHandler's scroll slice (interaction_scrolling), which owns
     /// mouse_wheel_event_manager_ over the same ScrollManager.
@@ -419,7 +419,9 @@ pub use super::event_handler_managers::{
     FrameSelectionController,
 };
 
-pub trait EventHandlerRegistry {}
+// frame_->GetEventHandlerRegistry() is held by identity only: the frame's
+// listener registry owner (the facade's PageDispatchState); listener and path
+// state stay there.
 // ScrollManager::SetResizeScrollableArea takes the PaintLayer and its
 // ScrollableArea (scroll_manager.h); the hit node's enclosing layer resizer
 // (PointerResizeArea, the LayoutBox's PaintLayerScrollableArea) stands for both.
@@ -910,7 +912,7 @@ pub struct EventHandler {
     selection_controller_: Rc<FrameSelectionController>,
     hover_timer_: Rc<EventHandlerTimer>,
     cursor_update_timer_: Rc<EventHandlerTimer>,
-    event_handler_registry_: Rc<dyn EventHandlerRegistry>,
+    event_handler_registry_: Rc<dyn std::any::Any>,
     scroll_manager_: Rc<ScrollManager>,
     mouse_event_manager_: Rc<FrameMouseEventManager>,
     scroll_routing_: Rc<EventHandlerScrollRouting>,
@@ -1349,7 +1351,7 @@ impl<'scope> EventHandler {
     }
 
     // Source: event_handler.h:268-270.
-    pub fn GetEventHandlerRegistry(&self) -> &Rc<dyn EventHandlerRegistry> {
+    pub fn GetEventHandlerRegistry(&self) -> &Rc<dyn std::any::Any> {
         &self.event_handler_registry_
     }
 

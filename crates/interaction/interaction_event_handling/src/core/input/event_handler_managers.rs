@@ -35,11 +35,10 @@ use super::mouse_event_manager::DragHandlingResult;
 use super::mouse_drag_frame::{DragHit, FrameMouseDrag};
 use super::keyboard_event_manager::{
     KeyboardEventManager, KeyboardEventManagerState, KeyboardFrame, KeyboardManagerKeycodeConverter,
-    KeyboardStringOperations,
 };
 use super::mouse_event_manager::{
     MouseDefaultHitTest,
-    MouseDraggedDefaultPort, MouseEventManager, MouseEventManagerState, MouseFeatures,
+    MouseDraggedDefaultPort, MouseEventManager, MouseEventManagerState,
     MouseFrameViewPort, MousePressDefaultPort, MousePressFrame,
     MouseReleaseDefaultPort, PointerTypeName,
 };
@@ -333,31 +332,6 @@ impl MouseFrameViewPort for FrameMouseView<'_, '_> {
             return point;
         };
         self.Coordinates(root, false)
-    }
-}
-
-/// The RuntimeEnabledFeatures MouseEventManager reads
-/// (mouse_event_manager.cc:541-639,727,811-815).
-pub struct RuntimeMouseFeatures;
-impl MouseFeatures for RuntimeMouseFeatures {
-    fn LightDismissFromClickEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::LightDismissFromClickEnabled()
-    }
-    fn SyntheticMouseHoverOverInactivePageEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::SyntheticMouseHoverOverInactivePageEnabled()
-    }
-    fn SuppressPointerStreamAfterDragEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::SuppressPointerStreamAfterDragEnabled()
-    }
-    fn BoundaryEventDispatchTracksNodeRemovalEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled()
-    }
-    fn PseudoElementsFocusableEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::PseudoElementsFocusableEnabled()
-    }
-    fn BarrelButtonForDragEnabled(&self) -> bool {
-        // Source Settings.json5:354-355. The embedding has no overriding setter.
-        false
     }
 }
 
@@ -875,20 +849,6 @@ impl GestureFrame<FrameGestureHit> for GestureLocalFrame<'_, '_> {
     fn ShowUnhandledTapUI(&self, _: PointF) {}
 }
 
-/// String::DeprecatedLower for the access-key lookup
-/// (keyboard_event_manager.cc:214-216); foundation's ICU translation keeps
-/// expanding/contextual mappings and unpaired UTF-16 surrogates.
-struct KeyboardStrings;
-impl KeyboardStringOperations for KeyboardStrings {
-    fn DeprecatedLower(&self, text: &[u16]) -> Vec<u16> {
-        foundation::String::from_utf16(text)
-            .DeprecatedLower()
-            .Span16()
-            .unwrap_or_default()
-            .to_vec()
-    }
-}
-
 impl FrameSelectionController {
     pub fn MouseDownWasSingleClickInSelection<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> bool {
         self.state_.MouseDownWasSingleClickInSelection()
@@ -1304,7 +1264,6 @@ impl FrameMouseEventManager {
             turn,
             &self.frame_,
             &FrameMouseView::new(&*dispatcher),
-            &RuntimeMouseFeatures,
             &drag,
             dispatcher.Clock(),
         );
@@ -1364,7 +1323,6 @@ impl FrameKeyboardEventManager {
             frame.Frame(),
             frame.ScrollManager(),
             frame.KeycodeConverter(),
-            Rc::new(KeyboardStrings),
             self.state_.clone(),
         );
         run(&manager, &*frame)

@@ -447,18 +447,6 @@ pub struct MouseDragTransactionPorts<'a, D: MouseDragPort + ?Sized> {
     pub drag: &'a D,
     pub suppress_pointer_stream_after_drag: bool,
 }
-// Source: mouse_event_manager.cc:259,392-395,410,445-447,488-489,516,573-574,829-831,988
-// Runtime feature/settings inputs are read live rather than frozen across a
-// dispatch. Platform conditions use cfg! and keep the upstream branches.
-pub trait MouseFeatures {
-    fn LightDismissFromClickEnabled(&self) -> bool;
-    fn SyntheticMouseHoverOverInactivePageEnabled(&self) -> bool;
-    fn SuppressPointerStreamAfterDragEnabled(&self) -> bool;
-    fn BoundaryEventDispatchTracksNodeRemovalEnabled(&self) -> bool;
-    fn PseudoElementsFocusableEnabled(&self) -> bool;
-    fn BarrelButtonForDragEnabled(&self) -> bool;
-}
-
 // Source: mouse_event_manager.h:224-267
 pub struct MouseEventManagerState {
     element_under_mouse_: RefCell<Option<EventTargetRef>>,
@@ -905,7 +893,6 @@ impl MouseEventManager {
         turn: &dyn crate::core::input::event_handler::EventHandlerTurn<'scope>,
         frame: &Rc<()>,
         view: &dyn MouseFrameViewPort,
-        features: &dyn MouseFeatures,
         drag: &D,
         clock: &dyn EventClock,
     ) {
@@ -919,14 +906,14 @@ impl MouseEventManager {
             return;
         }
         if !view.HasPage()
-            || !(features.SyntheticMouseHoverOverInactivePageEnabled() || view.IsPageActive())
+            || !(foundation::RuntimeEnabledFeatures::SyntheticMouseHoverOverInactivePageEnabled() || view.IsPageActive())
         {
             return;
         }
         if !view.IsCursorVisible() || view.IsPointerLocked() {
             return;
         }
-        if features.SuppressPointerStreamAfterDragEnabled() && drag.DragSource().is_some() {
+        if foundation::RuntimeEnabledFeatures::SuppressPointerStreamAfterDragEnabled() && drag.DragSource().is_some() {
             return;
         }
         let mut button = Button::kNoButton;
