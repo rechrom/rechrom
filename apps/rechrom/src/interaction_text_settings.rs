@@ -2,7 +2,7 @@
 //! Source RendererBlinkPlatformImpl::DefaultLocale, cc:416-418;
 //! text_break_iterator_internal_icu.cc:30-44; web_preferences.h:147-160.
 //! These are application/platform settings, never inferred from document lang.
-use interaction::editing::core::editing::editing_behavior::EditingBehaviorType;
+use interaction::embedder::editing::EditingBehaviorType;
 use std::{ffi::CString, io};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct InteractionTextSettings {
@@ -10,7 +10,7 @@ pub(crate) struct InteractionTextSettings {
     pub smart_insert_delete_enabled: bool,
     pub ui_locale: CString,
     pub temporal_locale:
-        Option<interaction::default_actions_unit::temporal_input_locale::TemporalInputLocaleData>,
+        Option<interaction::embedder::forms::TemporalInputLocaleData>,
 }
 pub(crate) fn current() -> io::Result<InteractionTextSettings> {
     let ui_locale = platform_locale()?;

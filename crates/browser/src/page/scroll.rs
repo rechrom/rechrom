@@ -2,7 +2,7 @@
 //! Interaction calculates main-thread updates from the resident fragments;
 //! Page applies their typed mutations and routes compositor continuations.
 use super::*;
-use interaction::input_event::{WheelEvent, WheelPhase};
+use interaction::input_events::{WheelEvent, WheelPhase};
 
 impl PageState {
     /// ChromeClientImpl::InjectScrollbarGestureScroll, cc:442-449, and
@@ -19,13 +19,12 @@ impl PageState {
     /// as a main-thread task (cc:1257-1258).
     pub(super) fn InjectScrollbarGesture(
         &self,
-        request: interaction::scroll::core::scroll::scrollbar::ScrollbarGesture,
+        request: interaction::embedder::scroll::ScrollbarGesture,
     ) -> io::Result<()> {
         use compositor_values::input_types::{ElementId, ScrollGranularity};
-        use interaction::input::{
-            base::time::time::TimeTicks,
-            public::common::input::{web_gesture_event::WebGestureEvent, web_input_event::Type},
-            ui::events::types::scroll_types::ScrollGranularity as SourceGranularity,
+        use interaction::{
+            events::TimeTicks,
+            input_events::web::{WebGestureEvent, Type, ScrollGranularity as SourceGranularity},
         };
 
         let element = request.scroll_element_id.GetInternalValue();
@@ -177,7 +176,7 @@ impl Page {
         point: Offset,
         kind: WidgetPointQuery,
     ) -> io::Result<WidgetPointResult> {
-        use interaction::hit_testing_unit::cursor::{
+        use interaction::embedder::hit_test::{
             PreparedResidentCursorQuery, QueryPreparedResidentBlockBounds,
             QueryPreparedResidentScrollContainer,
         };
@@ -678,7 +677,7 @@ impl Page {
             return Ok(());
         }
         if !wheel.compositor_ack.is_empty() {
-            for acknowledgement in ::interaction::WheelDOMAcknowledgements(wheel, false) {
+            for acknowledgement in ::interaction::output::WheelDOMAcknowledgements(wheel, false) {
                 self.RouteImplInput(InputToImpl::WheelDOMAcknowledgement {
                     request: acknowledgement.request,
                     default_prevented: acknowledgement.default_prevented,
@@ -728,7 +727,7 @@ impl Page {
     /// handler, through the same ordered ingress.
     pub(super) fn RouteGestureScrollToImpl(
         &mut self,
-        gesture: &interaction::input_event::WebGestureEvent,
+        gesture: &interaction::input_events::WebGestureEvent,
     ) -> io::Result<()> {
         compositor_input::ValidateGestureCompositorInput(gesture)?;
         if self.external_compositor {

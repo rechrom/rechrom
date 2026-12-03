@@ -1,10 +1,11 @@
 //! Leaf assembly of native scroll-control queries and source-owned effects.
 use super::*;
 use foundation::{gfx, Persistent};
-use interaction::scrolling_unit::pointer_scroll_controls::{
-    PagePointerScrollControls, ScrollbarTimerKind, ScrollbarTimerTask,
+use interaction::{
+    embedder::scroll::{PagePointerScrollControls, ScrollbarTimerKind},
+    mutation::ScrollbarTimerTask,
 };
-use interaction::scroll::core::scroll::scrollbar::{ScrollbarGesture, ScrollbarThumbUse};
+use interaction::embedder::scroll::{ScrollbarGesture, ScrollbarThumbUse};
 use layout::mutation::{LayoutMutation, PointerMutation};
 use layout::scroll::{Scrollbar, NativePointerResizeArea};
 impl PageState {
@@ -38,14 +39,14 @@ pub(super) struct PagePointerScrollControlsProvider {
         Weak<super::local_frame::LocalFrame>,
         Weak<super::local_frame::LocalFrameRuntime>,
     )>,
-    mouse: Rc<interaction::core::input::mouse_event_manager::MouseEventManagerState>,
+    mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
     overlay: RefCell<HashMap<usize, OverlayTimer>>,
     generation: Cell<u64>,
 }
 impl PagePointerScrollControlsProvider {
     pub(super) fn new(
         page: Weak<PageState>,
-        mouse: Rc<interaction::core::input::mouse_event_manager::MouseEventManagerState>,
+        mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
     ) -> Self {
         Self {
             page,
@@ -58,7 +59,7 @@ impl PagePointerScrollControlsProvider {
     pub(super) fn ForChild(
         frame: &Rc<super::local_frame::LocalFrame>,
         runtime: &Rc<super::local_frame::LocalFrameRuntime>,
-        mouse: Rc<interaction::core::input::mouse_event_manager::MouseEventManagerState>,
+        mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
     ) -> Self {
         let mut provider = Self::new(frame.domain.upgrade().unwrap().page.Downgrade(), mouse);
         provider.child = Some((Rc::downgrade(frame), Rc::downgrade(runtime)));

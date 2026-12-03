@@ -5,16 +5,14 @@
 //! (root or child). No root-document node id crosses a child.
 use super::local_frame::{LocalFrame, LocalFrameDomain, LocalFrameRuntime};
 use super::*;
-use interaction::focus::core::{
-    frame::local_frame_focus::LocalFrameFocusHost,
-    page::focus_navigation_owner::{FocusNavigationFrameEffect, FocusNavigationFrameTree},
+use interaction::embedder::focus::{
+    LocalFrameFocusHost, FocusNavigationFrameEffect, FocusNavigationFrameTree,
 };
-use interaction::focus_unit::{FocusDocumentEventTarget, FrameFocusEmbedder};
-use interaction::focus::core::page::focus_controller::{
-    FocusController, FocusDispatchScope, FocusDocumentRef, FocusFrame,
-    FocusFrameRef,
+use interaction::embedder::focus::{FocusDocumentEventTarget, FrameFocusEmbedder};
+use interaction::embedder::focus::{
+    FocusController, FocusDispatchScope, FocusDocumentRef, FocusFrame, FocusFrameRef,
 };
-use interaction::default::public::mojom::input::focus_type::FocusType;
+use interaction::embedder::focus::FocusType;
 
 /// An identity view of the native Frame, retained across Document replacement.
 /// Relations are always resolved from the original FrameTree links.
@@ -215,7 +213,7 @@ impl FocusNavigationFrameTree for NativeFocusFrameTree {
 impl NativeFocusFrameTree {
     /// The Page's Document with this identity as a focus event destination
     /// (FrameFocusEmbedder::DocumentEvents).
-    fn DocumentEvents(&self, identity: u128) -> Option<Rc<dyn FocusDocumentEventTarget>> {
+    fn DocumentEvents(&self, identity: u128) -> Option<Rc<FocusDocumentEventTarget>> {
         let domain = self.domain.upgrade()?;
         let tokens = std::iter::once(domain.root)
             .chain(domain.frames.borrow().keys().copied().collect::<Vec<_>>());
@@ -297,7 +295,7 @@ impl LocalFrameDomain {
             })
             .ok_or_else(|| io::Error::other("child frame owner has no LayoutObject"))?;
         if let Some(interaction) = self.FocusInteraction(token) {
-            interaction::default_actions_unit::form_validation::RefreshControlValidity(
+            interaction::forms::RefreshControlValidity(
                 &runtime.document.Handle(),
                 &interaction.FormControlState(),
             )
@@ -480,7 +478,7 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
             }
             FocusNavigationFrameEffect::StopAutoscroll => {
                 if let Some(owner) = owners.page.mouse_autoscroll.borrow().upgrade() {
-                    use interaction::scroll::core::input::scroll_manager::ScrollAutoscrollController;
+                    use interaction::embedder::scroll::ScrollAutoscrollController;
                     owner.StopAutoscroll();
                 }
             }
@@ -539,7 +537,7 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
 impl FrameFocusEmbedder for LocalFrameFocusServices {
     fn FrameSelectionHost(
         &self,
-    ) -> Rc<dyn interaction::editing_unit::frame_selection::PageFrameSelectionHost> {
+    ) -> Rc<dyn interaction::embedder::editing::PageFrameSelectionHost> {
         match &self.child {
             Some((frame, runtime)) => super::frame_selection_host::ResidentFrameSelectionHost::Child(
                 &frame.upgrade().expect("retained Frame"),
@@ -548,7 +546,7 @@ impl FrameFocusEmbedder for LocalFrameFocusServices {
             None => super::frame_selection_host::ResidentFrameSelectionHost::Root(self.page.clone()),
         }
     }
-    fn DocumentEvents(&self, identity: u128) -> Option<Rc<dyn FocusDocumentEventTarget>> {
+    fn DocumentEvents(&self, identity: u128) -> Option<Rc<FocusDocumentEventTarget>> {
         let (domain, token) = self.Domain()?;
         NativeFocusFrameTree::ForFrame(&domain, token).DocumentEvents(identity)
     }
@@ -634,11 +632,11 @@ impl LocalFrame {
             let document = owner.GetDocumentMut();
             let target = if text_control {
                 let selection =
-                    interaction::editing_unit::frame_selection::CurrentDOMSelectionForFocus(
+                    interaction::embedder::editing::CurrentDOMSelectionForFocus(
                         document,
                         &runtime.editing.selections,
                     );
-                interaction::editing::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(document, selection)
+                interaction::embedder::editing::EnclosingTextControlForSelectionForFocus(document, selection)
             } else {
                 Some(document.Node(document.Root()).Id())
             };
@@ -655,7 +653,7 @@ impl LocalFrame {
         let Some(domain) = self.domain.upgrade() else {
             return;
         };
-        interaction::editing::core::editing::frame_selection::SelectFrameElementInParentIfFullySelected(
+        interaction::embedder::editing::SelectFrameElementInParentIfFullySelected(
             &NativeFrameOwnerSelection { frame: self, runtime, domain },
         );
     }
@@ -675,7 +673,7 @@ struct NativeParentSelectionOwner {
     element: dom::Node,
     parent: dom::Node,
 }
-impl interaction::editing::core::editing::frame_selection::FrameOwnerSelectionSource
+impl interaction::embedder::editing::FrameOwnerSelectionSource
     for NativeFrameOwnerSelection<'_>
 {
     type Frame = u64;
@@ -690,7 +688,7 @@ impl interaction::editing::core::editing::frame_selection::FrameOwnerSelectionSo
     }
     fn SelectionIsRange(&self) -> bool {
         let owner = self.runtime.document.borrow();
-        interaction::editing_unit::frame_selection::CurrentDOMSelectionForFocus(
+        interaction::embedder::editing::CurrentDOMSelectionForFocus(
             owner.GetDocument(),
             &self.runtime.editing.selections,
         )
@@ -709,11 +707,11 @@ impl interaction::editing::core::editing::frame_selection::FrameOwnerSelectionSo
         };
         let owner = self.runtime.document.borrow();
         let document = owner.GetDocument();
-        let selection = interaction::editing_unit::frame_selection::CurrentDOMSelectionForFocus(
+        let selection = interaction::embedder::editing::CurrentDOMSelectionForFocus(
             document,
             &self.runtime.editing.selections,
         );
-        interaction::editing::core::editing::editing_position_context::VisibleDOMSelectionCoversDocumentForFocus(
+        interaction::embedder::editing::VisibleDOMSelectionCoversDocumentForFocus(
             document, output, selection,
         )
     }
@@ -973,8 +971,8 @@ impl LocalFrameRuntime {
 pub(super) struct FrameInteraction {
     pub(super) engine: interaction::Interaction<'static>,
     pub(super) pending_submissions:
-        Rc<RefCell<std::collections::VecDeque<interaction::PreparedFormSubmission>>>,
-    pub(super) controller: Rc<interaction::default_actions_unit::form_controller::PageFormController>,
+        Rc<RefCell<std::collections::VecDeque<interaction::output::PreparedFormSubmission>>>,
+    pub(super) controller: Rc<interaction::embedder::forms::PageFormController>,
 }
 impl LocalFrameRuntime {
     pub(super) fn InstallFrameInteraction(self: &Rc<Self>, frame: &Rc<LocalFrame>) {
@@ -993,14 +991,14 @@ impl LocalFrameRuntime {
                     return;
                 }
                 match output {
-                    interaction::InteractionOutput::DocumentMutation(mutation) => {
+                    interaction::output::InteractionOutput::DocumentMutation(mutation) => {
                         runtime
                             .document
                             .ApplyDOMMutation(&mutation)
                             .unwrap_or_else(|error| std::panic::panic_any(error));
                         frame.MarkNavigationDirty();
                     }
-                    interaction::InteractionOutput::StateMutation(mutation) => {
+                    interaction::output::InteractionOutput::StateMutation(mutation) => {
                         *runtime.interaction_state.borrow_mut() = mutation.state;
                         if let Some(window) = frame
                             .navigation
@@ -1028,7 +1026,7 @@ impl LocalFrameRuntime {
                             });
                         frame.MarkNavigationDirty();
                     }
-                    interaction::InteractionOutput::Effect(effect) => {
+                    interaction::output::InteractionOutput::Effect(effect) => {
                         frame.ApplyFrameInteractionEffect(&runtime, &effect_pending, effect);
                     }
                 }
@@ -1055,32 +1053,32 @@ impl LocalFrameRuntime {
             .DidBindDocument(frame.state.Identity(), false, &self.document.Handle());
         self.BindNativeInput(frame, &engine);
         if let Some(domain) = frame.domain.upgrade() {
-            engine.SetFormNavigationPreparation(Some(Rc::new(
-                super::local_frame_navigation::FormNavigationPreparation::new(
+            engine.Bind(interaction::mutation::InteractionBinding::FormNavigationPreparation(
+                Some(Rc::new(super::local_frame_navigation::FormNavigationPreparation::new(
                     &domain,
                     frame.state.Identity(),
-                ),
-            )));
+                ))),
+            ));
         }
         engine
             .FormControlState()
             .SetValidationPatternEngine(webapi::form_validation::CreateValidationPatternEngine());
         let services = LocalFrameFocusServices::Child(frame, self);
         let focus_frame = Rc::downgrade(frame);
-        assert!(engine.BindFocusNavigation(
-            services.clone(),
-            services,
-            interaction::focus::core::page::focus_navigation_owner::FocusNavigationPolicy {
+        assert!(engine.Bind(interaction::mutation::InteractionBinding::FocusNavigation {
+            host: services.clone(),
+            embedder: services,
+            policy: interaction::embedder::focus::FocusNavigationPolicy {
                 tabs_to_links: true,
                 spatial_navigation_enabled: false
             },
-            Rc::new(move |_| {
+            effects: Rc::new(move |_| {
                 if let Some(frame) = focus_frame.upgrade() {
                     frame.MarkNavigationDirty();
                 }
-            })
-        ));
-        let controller = interaction::default_actions_unit::form_controller::PageFormController::Install(
+            }),
+        }));
+        let controller = interaction::embedder::forms::PageFormController::Install(
             self.document.Handle(),
             engine.clone(),
         );
@@ -1101,7 +1099,7 @@ impl LocalFrameRuntime {
             controller.SetFileReader(reader);
         }
         if let Some(ring) = page.kill_ring.borrow().clone() {
-            engine.SetKillRing(ring);
+            engine.Bind(interaction::mutation::InteractionBinding::KillRing(ring));
         }
         assert!(self
             .frame_interaction
@@ -1152,8 +1150,10 @@ impl LocalFrameDomain {
         }
         let engine = self.FocusInteraction(token)?;
         Some(webapi::dom_bindings::DocumentFocusState {
-            active_element: engine.DocumentActiveElementNode(),
-            has_focus: engine.DocumentHasFocus(page.page_focused.get(), page.page_focused.get()),
+            active_element: engine.Query().DocumentActiveElementNode(),
+            has_focus: engine
+                .Query()
+                .DocumentHasFocus(page.page_focused.get(), page.page_focused.get()),
         })
     }
 }

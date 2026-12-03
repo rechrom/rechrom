@@ -202,9 +202,9 @@ impl App {
                 | Command::Forward
                 | Command::FocusAddress
                 | Command::SetActive(false)
-        ) || matches!(&command, Command::Input(interaction::input_event::InputEvent::Mouse(event))
-                if event.r#type == interaction::input_event::MouseEventType::kDown && event.position.y < crate::chrome::HEIGHT)
-            || matches!(&command, Command::Input(interaction::input_event::InputEvent::Key(event)) if event.key == "Enter");
+        ) || matches!(&command, Command::Input(interaction::input_events::InputEvent::Mouse(event))
+                if event.r#type == interaction::input_events::MouseEventType::kDown && event.position.y < crate::chrome::HEIGHT)
+            || matches!(&command, Command::Input(interaction::input_events::InputEvent::Key(event)) if event.key == "Enter");
         if changes_chrome {
             self.drag_geometry_valid.set(false);
         }
@@ -511,7 +511,7 @@ impl ApplicationHandler<UserEvent> for App {
                     if let Err(error) = crate::input::set_cursor(
                         event_loop,
                         window,
-                        &interaction::Cursor::default(),
+                        &interaction::output::Cursor::default(),
                     ) {
                         eprintln!("window-cursor-error {error}");
                     }
@@ -563,7 +563,7 @@ impl ApplicationHandler<UserEvent> for App {
                     if let Err(error) = crate::input::set_cursor(
                         event_loop,
                         window,
-                        &interaction::Cursor::default(),
+                        &interaction::output::Cursor::default(),
                     ) {
                         eprintln!("window-cursor-error {error}");
                     }

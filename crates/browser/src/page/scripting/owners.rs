@@ -315,7 +315,7 @@ impl PageWindowScriptSnapshot {
                 });
                 if let Some(page) = active {
                     page.ApplyInteractionOutput(output);
-                } else if let ::interaction::InteractionOutput::DocumentMutation(mutation) = output
+                } else if let ::interaction::output::InteractionOutput::DocumentMutation(mutation) = output
                 {
                     original
                         .ApplyDOMMutation(&mutation)
@@ -337,9 +337,9 @@ impl PageWindowScriptSnapshot {
                 .interaction_engine
                 .DidBindDocument(root, true, &document.Handle());
         }
-        interaction
-            .Engine()
-            .BindWindowPerformance(state.window_performance_timing.EventTimingSource());
+        interaction.Engine().Bind(::interaction::mutation::InteractionBinding::WindowPerformance(
+            state.window_performance_timing.EventTimingSource(),
+        ));
         interaction.BindFrameDomain(Rc::downgrade(state.local_frames.get().unwrap()));
         if initial {
             interaction.BindRealm(script.borrow().Realm());
@@ -349,7 +349,7 @@ impl PageWindowScriptSnapshot {
         }
         let form_data_page = Rc::downgrade(state);
         interaction.SetFormDataTransaction(Rc::new(move |engine, document, token| {
-            use interaction::dispatch::core::fileapi::form_data_object::FormDataConstructionError;
+            use interaction::fileapi::FormDataConstructionError;
             let page = form_data_page
                 .upgrade()
                 .ok_or(FormDataConstructionError::InvalidState(

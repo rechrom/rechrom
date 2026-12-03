@@ -4,16 +4,15 @@
 use super::local_frame::{LocalFrame, LocalFrameDomain, LocalFrameRuntime};
 use super::*;
 use foundation::{gfx, LayoutUnit, PhysicalSize, TouchAction};
-use interaction::hit_testing_unit::pointer_hit_test::{
+use interaction::embedder::hit_test::{
     PagePointerGeometry, PointerAdjustmentDOMFacts, PointerGeometryError, PointerHit,
     PreparedPointerHitTest,
 };
-use interaction::hit_test::{
-    core::{
-        layout::hit_test_location::HitTestLocation,
-        page::touch_adjustment::{self, TouchAdjustmentCandidateType},
-    },
-    resident::query_services::ResidentQueryViewport,
+use interaction::embedder::hit_test::{
+    HitTestLocation,
+    TouchAdjustmentCandidateType,
+    ResidentQueryViewport,
+    touch_adjustment::{self},
 };
 
 pub(super) struct ChildInputGeometry {
@@ -101,11 +100,11 @@ impl ResidentQueryViewport for ChildInputGeometry {
         point
     }
     fn LocalFramePointToRootFrame(&self, point: gfx::Point) -> gfx::Point {
-        interaction::event_dispatcher::MouseFrameGeometry::NonLocatedPointToRootFrame(self, point)
+        interaction::embedder::event_handler::MouseFrameGeometry::NonLocatedPointToRootFrame(self, point)
             .expect("prepared child FrameView")
     }
     fn LocalFrameRectToRootFrame(&self, rect: gfx::Rect) -> gfx::Rect {
-        interaction::event_dispatcher::MouseFrameGeometry::NonLocatedRectToRootFrame(self, rect)
+        interaction::embedder::event_handler::MouseFrameGeometry::NonLocatedRectToRootFrame(self, rect)
             .expect("prepared child FrameView")
     }
 }
@@ -114,7 +113,7 @@ impl PagePointerGeometry for ChildInputGeometry {
         &self,
         node: u64,
     ) -> Result<
-        Option<interaction::hit_test::core::layout::hit_test_result::HitTestNode>,
+        Option<interaction::embedder::hit_test::HitTestNode>,
         PointerGeometryError,
     > {
         self.QueryNoLifecycleUpdate(|query| query.EventHandlerHitTestNode(node))
@@ -139,7 +138,7 @@ impl PagePointerGeometry for ChildInputGeometry {
     }
     fn InteractionTextSettings(
         &self,
-    ) -> Option<interaction::hit_testing_unit::pointer_hit_test::InteractionTextSettings> {
+    ) -> Option<interaction::embedder::hit_test::InteractionTextSettings> {
         let (_, _, page) = self.Owners().ok()?;
         let settings = page.interaction_text_settings.borrow().clone();
         settings
@@ -208,7 +207,7 @@ impl PagePointerGeometry for ChildInputGeometry {
     }
 }
 
-impl interaction::event_dispatcher::MouseFrameGeometry for ChildInputGeometry {
+impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeometry {
     fn AcceptsLoadDrops(&self) -> bool {
         self.Owners()
             .is_ok_and(|(_, _, page)| page.client.borrow().AcceptsLoadDrops())
@@ -219,7 +218,7 @@ impl interaction::event_dispatcher::MouseFrameGeometry for ChildInputGeometry {
         };
         // DragController::PerformDrag navigates the local root, opening the
         // first dropped URL in the foreground and later URLs in background.
-        interaction::event_dispatcher::MouseFrameGeometry::LoadDroppedURL(
+        interaction::embedder::event_handler::MouseFrameGeometry::LoadDroppedURL(
             &PageMouseFrameGeometry(Rc::downgrade(&page)),
             url,
             foreground,
@@ -241,7 +240,7 @@ impl interaction::event_dispatcher::MouseFrameGeometry for ChildInputGeometry {
     fn AutoscrollLayoutForNode(
         &self,
         node: u64,
-    ) -> Option<Rc<dyn interaction::default::core::page::autoscroll_controller::AutoscrollLayout>>
+    ) -> Option<Rc<dyn interaction::embedder::event_handler::AutoscrollLayout>>
     {
         let (frame, runtime, _) = self.Owners().ok()?;
         super::mouse_autoscroll::LayoutForChildNode(&frame, &runtime, node)
@@ -377,10 +376,10 @@ impl interaction::event_dispatcher::MouseFrameGeometry for ChildInputGeometry {
     fn PointerLockPosition(&self) -> Option<(gfx::PointF, gfx::PointF)> {
         None
     }
-    fn NonLocatedContextMenuCoordinates(&self) -> Option<interaction::event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuFrameCoordinates>{
+    fn NonLocatedContextMenuCoordinates(&self) -> Option<interaction::embedder::event_handler::NativeContextMenuFrameCoordinates>{
         let (_, _, page) = self.Owners().ok()?;
         let mut result =
-            interaction::event_dispatcher::MouseFrameGeometry::NonLocatedContextMenuCoordinates(
+            interaction::embedder::event_handler::MouseFrameGeometry::NonLocatedContextMenuCoordinates(
                 &PageMouseFrameGeometry(Rc::downgrade(&page)),
             )?;
         result.outermost_main_frame = false;
@@ -456,17 +455,19 @@ impl LocalFrameRuntime {
     ) {
         super::select_control_host::ResidentSelectControlHost::Child(frame, self, engine);
         let geometry = ChildInputGeometry::new(frame, self);
-        engine.SetMouseFrameGeometry(Some(geometry.clone()));
-        engine.BindPointerInput(
+        engine.Bind(interaction::mutation::InteractionBinding::MouseFrameGeometry(Some(
+            geometry.clone(),
+        )));
+        engine.Bind(interaction::mutation::InteractionBinding::PointerInput {
             geometry,
-            Rc::new(
+            controls: Rc::new(
                 super::pointer_scroll_controls::PagePointerScrollControlsProvider::ForChild(
                     frame,
                     self,
                     engine.SourceInputOwners().mouse.clone(),
                 ),
             ),
-        );
+        });
     }
     pub(super) fn CompleteNoScriptFormSubmissions(
         self: &Rc<Self>,
@@ -500,21 +501,21 @@ impl LocalFrameRuntime {
                     engine.ResumeFormSubmission(
                         &document,
                         submission.token,
-                        interaction::editing::core::editing::editing_position_context::PreparedEditingGeometry::new(
+                        interaction::embedder::editing::PreparedEditingGeometry::new(
                             output,
                         ),
                     )
                 })
             };
             match prepared {
-                Some(Ok(Some(interaction::input_type::PrepareFormEntryListResult::Ready(
+                Some(Ok(Some(interaction::output::PrepareFormEntryListResult::Ready(
                     pending,
                 )))) => engine.FinishFormSubmission(&document, pending, submission.parameters),
                 Some(Ok(None)) => {}
                 Some(Err(error)) => frame.ApplyFrameInteractionEffect(
                     self,
                     &owner.pending_submissions,
-                    interaction::InteractionEffect::FormSubmissionError(error),
+                    interaction::output::InteractionEffect::FormSubmissionError(error),
                 ),
                 _ => {
                     if let Some(page) = frame
@@ -536,8 +537,8 @@ impl LocalFrame {
     pub(super) fn ApplyFrameInteractionEffect(
         &self,
         runtime: &Rc<LocalFrameRuntime>,
-        pending: &Rc<RefCell<std::collections::VecDeque<interaction::PreparedFormSubmission>>>,
-        effect: interaction::InteractionEffect,
+        pending: &Rc<RefCell<std::collections::VecDeque<interaction::output::PreparedFormSubmission>>>,
+        effect: interaction::output::InteractionEffect,
     ) {
         let Some(domain) = self.domain.upgrade() else {
             return;
@@ -546,7 +547,7 @@ impl LocalFrame {
             return;
         };
         match effect {
-            interaction::InteractionEffect::MouseClickActivation { target_node_id } => {
+            interaction::output::InteractionEffect::MouseClickActivation { target_node_id } => {
                 let document = runtime
                     .document
                     .borrow()
@@ -557,23 +558,23 @@ impl LocalFrame {
                     .borrow_mut()
                     .DidDispatchClick(document, target_node_id);
             }
-            interaction::InteractionEffect::SignalCloseWatchers => {
+            interaction::output::InteractionEffect::SignalCloseWatchers => {
                 domain.WithInputListeners(self.state.Identity(), |engine, document| {
                     engine
                         .SignalCloseWatchers(document)
                         .unwrap_or_else(|error| std::panic::panic_any(error))
                 });
             }
-            interaction::InteractionEffect::NotifyHistoryUserActivation(now) => {
+            interaction::output::InteractionEffect::NotifyHistoryUserActivation(now) => {
                 domain.NotifyHistoryUserActivation(self.state.Identity(), now)
             }
-            interaction::InteractionEffect::ConsumeHistoryUserActivation => {
+            interaction::output::InteractionEffect::ConsumeHistoryUserActivation => {
                 domain.ConsumeHistoryUserActivation()
             }
-            interaction::InteractionEffect::PrepareFormSubmission(submission) => {
+            interaction::output::InteractionEffect::PrepareFormSubmission(submission) => {
                 pending.borrow_mut().push_back(submission)
             }
-            interaction::InteractionEffect::SubmitForm {
+            interaction::output::InteractionEffect::SubmitForm {
                 parameters,
                 entries,
             } => {
@@ -593,17 +594,17 @@ impl LocalFrame {
                     Err(error) => page.client.borrow_mut().DidFail(&error.to_string()),
                 }
             }
-            interaction::InteractionEffect::FormSubmissionError(error) => {
+            interaction::output::InteractionEffect::FormSubmissionError(error) => {
                 if !matches!(
                     error,
-                    interaction::input_type::FormDataAdmission::StaleSubmission { .. }
+                    interaction::output::FormDataAdmission::StaleSubmission { .. }
                 ) {
                     page.client
                         .borrow_mut()
                         .DidFail(&format!("form submission: {error:?}"));
                 }
             }
-            interaction::InteractionEffect::CaptureMouseEventsToWidget(capture) => {
+            interaction::output::InteractionEffect::CaptureMouseEventsToWidget(capture) => {
                 page.client.borrow_mut().CaptureMouseEventsToWidget(capture)
             }
         }
@@ -636,13 +637,20 @@ impl LocalFrameDomain {
     pub(super) fn NotifyHistoryUserActivation(
         &self,
         source: u64,
-        now: interaction::input::base::time::time::TimeTicks,
+        now: interaction::events::TimeTicks,
     ) {
         let notify = |token| {
             if let (Some(engine), Some(document)) =
                 (self.FocusInteraction(token), self.Document(token))
             {
-                engine.NotifyHistoryUserActivationForFrame(&document.Handle(), now);
+                engine
+                    .Apply(
+                        interaction::mutation::InteractionMutation::NotifyHistoryUserActivation(
+                            now,
+                        ),
+                        interaction::mutation::TurnScope::Document(&document.Handle()),
+                    )
+                    .unwrap_or_else(|error| panic!("{error}"));
             }
         };
         let mut ancestor = Some(source);
@@ -690,15 +698,22 @@ impl LocalFrameDomain {
             .chain(self.frames.borrow().keys().copied())
             .collect();
         for token in tokens {
-            if let Some(interaction) = self.FocusInteraction(token) {
-                interaction.ConsumeHistoryUserActivationForFrame();
+            if let (Some(interaction), Some(document)) =
+                (self.FocusInteraction(token), self.Document(token))
+            {
+                interaction
+                    .Apply(
+                        interaction::mutation::InteractionMutation::ConsumeHistoryUserActivationForFrame,
+                        interaction::mutation::TurnScope::Document(&document.Handle()),
+                    )
+                    .unwrap_or_else(|error| panic!("{error}"));
             }
         }
     }
     pub(super) fn WithInputListeners<T>(
         &self,
         token: u64,
-        run: impl FnOnce(&interaction::Interaction<'_>, &interaction::InteractionDocument) -> T,
+        run: impl FnOnce(&interaction::Interaction<'_>, &interaction::mutation::InteractionDocument) -> T,
     ) -> Option<T> {
         let engine = self.FocusInteraction(token)?;
         let document = self.Document(token)?.Handle();
@@ -736,21 +751,21 @@ impl LocalFrameDomain {
     pub(super) fn AdvanceInteraction(
         &self,
         token: u64,
-        mutation: interaction::InteractionMutation<'_>,
-    ) -> Result<interaction::InteractionResult, interaction::native_interaction::InteractionError>
+        mutation: interaction::mutation::InteractionMutation<'_>,
+    ) -> Result<interaction::output::InteractionResult, interaction::output::InteractionError>
     {
         let page = self
             .page
             .upgrade()
-            .ok_or(interaction::native_interaction::InteractionError::DetachedFrame)?;
+            .ok_or(interaction::output::InteractionError::DetachedFrame)?;
         let document = self
             .Document(token)
-            .ok_or(interaction::native_interaction::InteractionError::DetachedFrame)?
+            .ok_or(interaction::output::InteractionError::DetachedFrame)?
             .Handle();
         page.interaction_engine.Advance(
             &token,
             mutation,
-            interaction::TurnScope {
+            interaction::mutation::TurnScope {
                 document: &document,
                 fragments: None,
             },
@@ -821,7 +836,7 @@ impl LocalFrameDomain {
         let hit = super::pointer_geometry::PagePointerGeometryProvider(Rc::downgrade(&page))
             .HitTest(
                 location,
-                interaction::hit_test::core::layout::hit_test_request::RequestType::kReadOnly
+                interaction::embedder::hit_test::RequestType::kReadOnly
                     as u32,
             )
             .map_err(|error| io::Error::other(format!("local frame input hit: {error:?}")))?;
@@ -866,7 +881,7 @@ pub(super) struct FrameDispatchHost<'a> {
     pub(super) token: u64,
 }
 
-impl interaction::DispatchHost for FrameDispatchHost<'_> {
+impl interaction::mutation::DispatchHost for FrameDispatchHost<'_> {
     fn RunWithListeners(
         &mut self,
         _frame: &interaction::Interaction<'static>,

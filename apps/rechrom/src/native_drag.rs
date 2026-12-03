@@ -1,9 +1,6 @@
 //! Native drag-session transport. DOM/DataTransfer owners never leave Page.
 use crate::page_presentation::Document;
-use interaction::{
-    default::core::page::drag_controller::{SystemDragRequest, SystemDragSupport},
-    dispatch::core::clipboard::data_transfer::DragOperation,
-};
+use interaction::{embedder::drag::{SystemDragRequest, SystemDragSupport}, mutation::DragOperation};
 use std::{
     sync::{mpsc, Arc},
     time::Instant,
@@ -433,7 +430,7 @@ mod macos {
 #[derive(Clone)]
 pub(crate) struct Target {
     pub phase: winit::event::NativeDragDropPhase,
-    pub data: Option<Arc<interaction::dispatch::core::clipboard::data_transfer::WebDragData>>,
+    pub data: Option<Arc<interaction::embedder::drag::WebDragData>>,
     pub position: (f32, f32),
     pub screen_position: Option<(f32, f32)>,
     pub modifiers: i32,
@@ -484,7 +481,7 @@ impl Target {
                 )
                 .collect::<std::io::Result<Vec<_>>>()?;
             Some(Arc::new(
-                interaction::dispatch::core::clipboard::data_transfer::WebDragData {
+                interaction::embedder::drag::WebDragData {
                     strings: Vec::new(),
                     utf16_strings: event
                         .strings

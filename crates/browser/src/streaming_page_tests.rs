@@ -708,7 +708,7 @@ fn post_body_stylesheets_do_not_freeze_typing_or_caret() {
                 let owner = page.Document();
                 editor(owner.GetDocument(), owner.GetDocument().Root()).unwrap()
             };
-            use interaction::input_event::*;
+            use interaction::input_events::*;
             page.Dispatch(&InputEvent::Mouse(MouseEvent {
                 r#type: MouseEventType::kDown,
                 button: MouseButton::kPrimary,

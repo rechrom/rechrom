@@ -196,7 +196,7 @@ impl PageDomainServices {
     /// A browser-dispatched scroll or pinch gesture on the internal impl half.
     pub(super) fn ContinueGestureScroll(
         &self,
-        gesture: &interaction::input_event::WebGestureEvent,
+        gesture: &interaction::input_events::WebGestureEvent,
     ) -> io::Result<CompositorWheelResult> {
         self.ContinueImplCompositorInput(compositor_input::GestureCompositorInput(gesture)?)
     }
@@ -620,7 +620,7 @@ impl SynchronousPresenter {
     pub(super) fn Wheel(
         &mut self,
         main: &PageDomainServices,
-        wheel: &::interaction::input_event::WheelEvent,
+        wheel: &::interaction::input_events::WheelEvent,
     ) -> io::Result<CompositorWheelResult> {
         let timestamp = main
             .compositor_executor

@@ -3,12 +3,8 @@
 //! document. This lifecycle has a fixed viewport and no resource/script loader,
 //! Paint, Compositor, render target, scheduler, or Page presentation owner.
 use dom::{Document, DOM};
-use interaction::editing::core::editing::serializers::markup_sanitization::{
-    MarkupSanitizationHost, MarkupSanitizationLifecycle,
-};
-use interaction::editing::core::editing::serializers::selection_markup::{
-    FragmentError, MarkupStyleQueries, SerializeMarkupBody,
-};
+use interaction::embedder::editing::{MarkupSanitizationHost, MarkupSanitizationLifecycle};
+use interaction::embedder::editing::{FragmentError, MarkupStyleQueries, SerializeMarkupBody};
 use layout::{LayoutEngine, input::ConstraintSpace};
 use std::{cell::RefCell, rc::Rc};
 
@@ -114,7 +110,7 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
         };
         SerializeMarkupBody(document.GetDocument(), output, &styles, body)
             .map_err(|error| match error {
-                interaction::editing::core::editing::serializers::styled_markup_serializer::SerializationError::UnsupportedResource => FragmentError::UnsupportedResource,
+                interaction::embedder::editing::SerializationError::UnsupportedResource => FragmentError::UnsupportedResource,
                 _ => FragmentError::RequiresStyleSanitization,
             })
     }

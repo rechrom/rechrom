@@ -17,10 +17,10 @@ impl ResidentFrameSelectionHost {
     fn SerializeEditingRange(
         &self,
         selection: layout::editing::DOMSelection,
-        options: interaction::editing::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions,
+        options: interaction::embedder::editing::CreateMarkupOptions,
         constraining_ancestor: Option<u64>,
-    ) -> Result<Vec<u16>, interaction::editing::core::editing::serializers::styled_markup_serializer::SerializationError>{
-        use interaction::editing::core::editing::serializers::styled_markup_serializer::SerializationError;
+    ) -> Result<Vec<u16>, interaction::embedder::editing::SerializationError>{
+        use interaction::embedder::editing::SerializationError;
         let state = self.Owners().ok_or(SerializationError::MissingLayout)?;
         state.EnsureLayoutOutput();
         let layout = state.Layout().borrow();
@@ -30,7 +30,7 @@ impl ResidentFrameSelectionHost {
             engine: &'a RefCell<style::StyleEngine>,
             document: &'a dom::Document,
         }
-        impl interaction::editing::core::editing::serializers::selection_markup::MarkupStyleQueries for Styles<'_> {
+        impl interaction::embedder::editing::MarkupStyleQueries for Styles<'_> {
             fn Query(
                 &self,
                 operation: cssom::editing_style::SerializationStyleOperation,
@@ -44,7 +44,7 @@ impl ResidentFrameSelectionHost {
                 )
             }
         }
-        interaction::editing::core::editing::serializers::selection_markup::SerializeMarkupRangeWithAncestor(
+        interaction::embedder::editing::SerializeMarkupRangeWithAncestor(
             owner.GetDocument(),
             output,
             &Styles {
@@ -84,9 +84,9 @@ impl ResidentFrameSelectionHost {
     }
     fn RootApplyEffect(
         &self,
-        effect: interaction::editing_unit::frame_selection::FrameSelectionEffect,
+        effect: interaction::embedder::editing::FrameSelectionEffect,
     ) {
-        use interaction::editing_unit::frame_selection::FrameSelectionEffect as E;
+        use interaction::embedder::editing::FrameSelectionEffect as E;
         let Some(state) = self.page.upgrade() else {
             return;
         };
@@ -126,7 +126,7 @@ impl ResidentFrameSelectionHost {
             }
             E::NotifyDisplayLock { old, new } => {
                 let mut owner = state.document.borrow_mut();
-                interaction::editing::core::editing::editing_position_context::NotifyDisplayLockForSelectionChangeForFocus(
+                interaction::embedder::editing::NotifyDisplayLockForSelectionChangeForFocus(
                     owner.GetDocumentMut(),
                     old,
                     new,
@@ -181,7 +181,7 @@ impl ResidentFrameSelectionHost {
                 let selection = PageMouseFrameGeometry::CurrentSelection(&state);
                 let mut owner = state.document.borrow_mut();
                 let document = owner.GetDocumentMut();
-                if let Some(target) = interaction::editing::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(
+                if let Some(target) = interaction::embedder::editing::EnclosingTextControlForSelectionForFocus(
                     document,
                     selection,
                 ) {
@@ -284,7 +284,7 @@ impl FrameSelectionOwners {
     }
     fn CurrentSelection(&self) -> Option<layout::editing::DOMSelection> {
         let owner = self.Document().borrow();
-        interaction::editing_unit::frame_selection::CurrentDOMSelectionForFocus(
+        interaction::embedder::editing::CurrentDOMSelectionForFocus(
             owner.GetDocument(),
             &self.Editing().selections,
         )
@@ -292,7 +292,7 @@ impl FrameSelectionOwners {
     fn CaretBounds(
         &self,
         selection: Option<layout::editing::DOMSelection>,
-        extent: interaction::editing::core::editing::frame_selection::RevealExtentOption,
+        extent: interaction::embedder::editing::RevealExtentOption,
     ) -> foundation::gfx::Rect {
         self.EnsureLayoutOutput();
         let layout = self.Layout().borrow();
@@ -300,7 +300,7 @@ impl FrameSelectionOwners {
             return Default::default();
         };
         let owner = self.Document().borrow();
-        interaction::editing::core::editing::editing_position_context::CaretBoundsForSelectionForFocus(
+        interaction::embedder::editing::CaretBoundsForSelectionForFocus(
             owner.GetDocument(),
             output,
             selection,
@@ -321,9 +321,9 @@ impl FrameSelectionOwners {
     }
     fn ApplyChildEffect(
         &self,
-        effect: interaction::editing_unit::frame_selection::FrameSelectionEffect,
+        effect: interaction::embedder::editing::FrameSelectionEffect,
     ) {
-        use interaction::editing_unit::frame_selection::FrameSelectionEffect as E;
+        use interaction::embedder::editing::FrameSelectionEffect as E;
         let (frame, runtime) = self.child.as_ref().expect("child effects owner");
         match effect {
             E::InvalidateInputCapsLockIndicatorPaint(node) => {
@@ -355,7 +355,7 @@ impl FrameSelectionOwners {
                     ));
             }
             E::SetPointerCursor => self.page.client.borrow_mut().DidChangeCursor(Cursor::default()),
-            E::NotifyDisplayLock { old, new } => interaction::editing::core::editing::editing_position_context::NotifyDisplayLockForSelectionChangeForFocus(runtime.document.borrow_mut().GetDocumentMut(), old, new),
+            E::NotifyDisplayLock { old, new } => interaction::embedder::editing::NotifyDisplayLockForSelectionChangeForFocus(runtime.document.borrow_mut().GetDocumentMut(), old, new),
             E::SetContainsSelectionFocusFlag { owner, contains_focus } => {
                 if let Some(node) = runtime.layout.borrow_mut().SelectionMut().SetContainsSelectionFocusByIdentity(owner.0, contains_focus) {
                     runtime.pending_text_overflow_layout_invalidations.borrow_mut().push(node);
@@ -373,8 +373,8 @@ impl FrameSelectionOwners {
     }
 }
 impl
-    interaction::editing::core::editing::frame_selection::SelectionFocusEffects<
-        interaction::editing_unit::frame_selection::FrameSelectionValue,
+    interaction::embedder::editing::SelectionFocusEffects<
+        interaction::embedder::editing::FrameSelectionValue,
     > for ResidentFrameSelectionHost
 {
     fn PageIsActive(&self) -> bool {
@@ -469,7 +469,7 @@ impl
     }
     fn SelectionAtBodyStart(
         &self,
-    ) -> Option<interaction::editing_unit::frame_selection::FrameSelectionValue> {
+    ) -> Option<interaction::embedder::editing::FrameSelectionValue> {
         let owners = self.Owners()?;
         let owner = owners.Document().borrow();
         let document = owner.GetDocument();
@@ -477,12 +477,12 @@ impl
         if !document.Node(body).IsHTMLElement("body") {
             return None;
         }
-        interaction::editing::core::editing::editing_position_context::SelectionAtFirstPositionInOrBeforeNodeForFocus(
+        interaction::embedder::editing::SelectionAtFirstPositionInOrBeforeNodeForFocus(
             document,
             document.Node(body).Id(),
         )
         .map(|selection| {
-            interaction::editing_unit::frame_selection::FrameSelectionValue(Some(selection))
+            interaction::embedder::editing::FrameSelectionValue(Some(selection))
         })
     }
     fn SetCaretEnabled(&self, enabled: bool) {
@@ -501,7 +501,7 @@ impl
             || owners.page.interaction.borrow().focused_element.map(dom::Element::Id),
             |(_, runtime)| runtime.interaction_state.borrow().focused_element.map(dom::Element::Id),
         );
-        interaction::event_handling_unit::keyboard_event_manager::UpdatePasswordCapsLockIndicator(
+        interaction::embedder::event_handler::UpdatePasswordCapsLockIndicator(
             &owners.Document().Handle(),
             focused,
             frame_focused_and_active,
@@ -510,13 +510,13 @@ impl
         .unwrap_or_else(|port| panic!("required keyboard port: {port}"));
     }
 }
-impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
+impl interaction::embedder::editing::PageFrameSelectionHost
     for ResidentFrameSelectionHost
 {
     fn CurrentKeyboardModifiers(
         &self,
     ) -> Result<
-        interaction::core::input::keyboard_event_manager::NativeKeyboardModifiers,
+        interaction::embedder::event_handler::NativeKeyboardModifiers,
         &'static str,
     > {
         let owners = self
@@ -528,15 +528,15 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
     fn FocusEffects(
         &self,
     ) -> Rc<
-        dyn interaction::editing::core::editing::frame_selection::SelectionFocusEffects<
-            interaction::editing_unit::frame_selection::FrameSelectionValue,
+        dyn interaction::embedder::editing::SelectionFocusEffects<
+            interaction::embedder::editing::FrameSelectionValue,
         >,
     > {
         Rc::new(self.clone())
     }
     fn InteractionTextSettings(
         &self,
-    ) -> Option<interaction::hit_testing_unit::pointer_hit_test::InteractionTextSettings> {
+    ) -> Option<interaction::embedder::hit_test::InteractionTextSettings> {
         let owners = self.Owners()?;
         let settings = owners.page.interaction_text_settings.borrow().clone();
         settings
@@ -556,13 +556,11 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
 
     fn MarkupSanitizationHost(
         &self,
-    ) -> Rc<dyn interaction::editing::core::editing::serializers::markup_sanitization::MarkupSanitizationHost> {
+    ) -> Rc<dyn interaction::embedder::editing::MarkupSanitizationHost> {
         Rc::new(crate::markup_sanitization::BrowserMarkupSanitizationHost)
     }
-    fn SelectedHtmlForClipboard(&self,selection:layout::editing::DOMSelection)->Result<Vec<u16>,interaction::editing::core::editing::serializers::styled_markup_serializer::SerializationError>{
-        use interaction::editing::core::editing::serializers::{
-            markup_formatter::ResolveUrls, styled_markup_accumulator::CreateMarkupOptions,
-        };
+    fn SelectedHtmlForClipboard(&self,selection:layout::editing::DOMSelection)->Result<Vec<u16>,interaction::embedder::editing::SerializationError>{
+        use interaction::embedder::editing::{ResolveUrls, CreateMarkupOptions};
         self.SerializeEditingRange(
             selection,
             CreateMarkupOptions {
@@ -575,16 +573,16 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
             None,
         )
     }
-    fn SerializeParagraphForMove(&self, selection: layout::editing::DOMSelection, constraining_ancestor: Option<u64>) -> Result<Vec<u16>, interaction::editing::core::editing::serializers::styled_markup_serializer::SerializationError>{
-        self.SerializeEditingRange(selection, interaction::editing::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions { convert_blocks_to_inlines: true, ..Default::default() }, constraining_ancestor)
+    fn SerializeParagraphForMove(&self, selection: layout::editing::DOMSelection, constraining_ancestor: Option<u64>) -> Result<Vec<u16>, interaction::embedder::editing::SerializationError>{
+        self.SerializeEditingRange(selection, interaction::embedder::editing::CreateMarkupOptions { convert_blocks_to_inlines: true, ..Default::default() }, constraining_ancestor)
     }
     fn ReadPrimarySelection(
         &self,
     ) -> Result<
-        interaction::editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction::embedder::editing::PrimaryClipboardSnapshot,
+        interaction::embedder::editing::ClipboardHostError,
     > {
-        use interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError;
+        use interaction::embedder::editing::ClipboardHostError;
         let state = self.Owners().ok_or(ClipboardHostError::Unavailable)?;
         let result = state.page.client.borrow().ReadPrimarySelection();
         result
@@ -592,7 +590,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
 
     fn ClipboardAccessPolicy(
         &self,
-    ) -> interaction::editing::core::editing::commands::clipboard_commands::ClipboardAccessPolicy
+    ) -> interaction::embedder::editing::ClipboardAccessPolicy
     {
         let Some(state) = self.Owners() else {
             return Default::default();
@@ -603,22 +601,22 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
     fn ReadClipboard(
         &self,
     ) -> Result<
-        interaction::editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction::embedder::editing::PrimaryClipboardSnapshot,
+        interaction::embedder::editing::ClipboardHostError,
     > {
-        use interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError;
+        use interaction::embedder::editing::ClipboardHostError;
         let state = self.Owners().ok_or(ClipboardHostError::Unavailable)?;
         let result = state.page.client.borrow().ReadClipboard();
         result
     }
     fn WriteClipboard(
         &self,
-        snapshot: &interaction::editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        snapshot: &interaction::embedder::editing::PrimaryClipboardSnapshot,
     ) -> Result<
         (),
-        interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction::embedder::editing::ClipboardHostError,
     > {
-        use interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError;
+        use interaction::embedder::editing::ClipboardHostError;
         let state = self.Owners().ok_or(ClipboardHostError::Unavailable)?;
         let result = state.page.client.borrow().WriteClipboard(snapshot);
         result
@@ -704,10 +702,10 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
             .is_some_and(|state| state.Document().borrow().GetDocument().IsActive())
     }
 
-    fn Settings(&self) -> interaction::editing_unit::frame_selection::FrameSelectionSettings {
-        interaction::editing_unit::frame_selection::FrameSelectionSettings {
+    fn Settings(&self) -> interaction::embedder::editing::FrameSelectionSettings {
+        interaction::embedder::editing::FrameSelectionSettings {
             features:
-                interaction::editing::core::editing::frame_selection::FrameSelectionFeatures {
+                interaction::embedder::editing::FrameSelectionFeatures {
                     bidi_visual_order_caret_movement:
                         foundation::RuntimeEnabledFeatures::BidiVisualOrderCaretMovementEnabled(),
                     notify_unchanged: true,
@@ -725,7 +723,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
 
     fn ApplyEffect(
         &self,
-        effect: interaction::editing_unit::frame_selection::FrameSelectionEffect,
+        effect: interaction::embedder::editing::FrameSelectionEffect,
     ) {
         if self.child.is_none() {
             self.RootApplyEffect(effect);
@@ -743,7 +741,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
 
     fn EditorFrameClient(
         &self,
-    ) -> Option<Rc<dyn interaction::editing::core::editing::editor::EditorFrameClient>> {
+    ) -> Option<Rc<dyn interaction::embedder::editing::EditorFrameClient>> {
         None
     }
 
@@ -756,7 +754,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
         };
         let owner = state.Document().borrow();
         let document = owner.GetDocument();
-        interaction::editing::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(
+        interaction::embedder::editing::EnclosingTextControlForSelectionForFocus(
             document, selection,
         )
         .and_then(|id| document.FindNodeById(id))
@@ -794,9 +792,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
         &self,
         point: (i32, i32),
     ) -> Option<layout::editing::DOMSelection> {
-        use interaction::hit_test::core::layout::{
-            hit_test_location::HitTestLocation, hit_test_request::RequestType,
-        };
+        use interaction::embedder::hit_test::{HitTestLocation, RequestType};
         let state = self.Owners()?;
         if let Some((frame, runtime)) = state.child.as_ref() {
             return frame.CaretSelectionForContentsPoint(runtime, point);
@@ -826,7 +822,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
         let selection = state.CurrentSelection()?;
         let layout = state.Layout().borrow();
         let owner = state.Document().borrow();
-        interaction::editing_unit::frame_selection::CaretSelectionForContentsHit(
+        interaction::embedder::editing::CaretSelectionForContentsHit(
             owner.GetDocument(),
             layout.Output()?,
             selection,
@@ -856,7 +852,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
         let state = self.Owners()?;
         let forced = {
             let mut owner = state.Document().borrow_mut();
-            interaction::editing::core::editing::editing_position_context::BeginDisplayLockForcedSelectionForFocus(
+            interaction::embedder::editing::BeginDisplayLockForcedSelectionForFocus(
                 owner.GetDocumentMut(),
                 selection,
                 false,
@@ -868,7 +864,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
             let layout = state.Layout().borrow();
             let owner = state.Document().borrow();
             layout.Output().and_then(|output| {
-                interaction::editing::core::editing::editing_position_context::VisibleDOMSelectionRootEditableElementForFocus(
+                interaction::embedder::editing::VisibleDOMSelectionRootEditableElementForFocus(
                     owner.GetDocument(),
                     output,
                     current_selection,
@@ -876,7 +872,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
             })
         };
         let mut owner = state.Document().borrow_mut();
-        interaction::editing::core::editing::editing_position_context::EndDisplayLockForcedSelectionForFocus(
+        interaction::embedder::editing::EndDisplayLockForcedSelectionForFocus(
             owner.GetDocumentMut(),
             forced,
         );
@@ -892,7 +888,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
         let layout = state.Layout().borrow();
         let output = layout.Output()?;
         let owner = state.Document().borrow();
-        interaction::editing::core::editing::editing_position_context::CreateVisibleDOMSelectionForFocus(
+        interaction::embedder::editing::CreateVisibleDOMSelectionForFocus(
             owner.GetDocument(),
             output,
             selection,
@@ -908,7 +904,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
         let layout = state.Layout().borrow();
         let output = layout.Output()?;
         let owner = state.Document().borrow();
-        interaction::editing::core::editing::editing_position_context::VisibleDOMSelectionRootEditableElementForFocus(
+        interaction::embedder::editing::VisibleDOMSelectionRootEditableElementForFocus(
             owner.GetDocument(),
             output,
             selection,
@@ -921,7 +917,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
     ) -> Option<u64> {
         let state = self.Owners()?;
         let owner = state.Document().borrow();
-        interaction::editing::core::editing::editing_position_context::VisibleDOMSelectionStartAnchorForFocus(
+        interaction::embedder::editing::VisibleDOMSelectionStartAnchorForFocus(
             owner.GetDocument(),
             selection,
         )
@@ -933,7 +929,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
     ) -> Option<layout::editing::DOMSelection> {
         let state = self.Owners()?;
         let owner = state.Document().borrow();
-        interaction::editing::core::editing::editing_position_context::SelectionAtFirstPositionInOrBeforeNodeForFocus(
+        interaction::embedder::editing::SelectionAtFirstPositionInOrBeforeNodeForFocus(
             owner.GetDocument(),
             node_id,
         )
@@ -953,7 +949,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
     fn ContainingBlockForTextOverflow(
         &self,
         node_id: u64,
-    ) -> Option<interaction::editing_unit::frame_selection::SelectionTextOverflowOwner> {
+    ) -> Option<interaction::embedder::editing::SelectionTextOverflowOwner> {
         let state = self.Owners()?;
         state.EnsureLayoutOutput();
         let owner = state
@@ -961,7 +957,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
             .borrow()
             .Selection()
             .SelectionTextOverflowOwnerIdentity(node_id)
-            .map(interaction::editing_unit::frame_selection::SelectionTextOverflowOwner);
+            .map(interaction::embedder::editing::SelectionTextOverflowOwner);
         owner
     }
 
@@ -977,20 +973,20 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
         };
         state.CaretBounds(
             state.CurrentSelection(),
-            interaction::editing::core::editing::frame_selection::RevealExtentOption::kDoNotRevealExtent,
+            interaction::embedder::editing::RevealExtentOption::kDoNotRevealExtent,
         )
     }
 
     fn CompositionText(
         &self,
-        query: interaction::editing_unit::frame_selection::CompositionTextQuery,
-    ) -> Option<interaction::editing_unit::frame_selection::CompositionTextResult> {
+        query: interaction::embedder::editing::CompositionTextQuery,
+    ) -> Option<interaction::embedder::editing::CompositionTextResult> {
         let state = self.Owners()?;
         state.EnsureLayoutOutput();
         let layout = state.Layout().borrow();
         let output = layout.Output()?;
         let owner = state.Document().borrow();
-        interaction::editing::core::editing::editing_position_context::QueryCompositionText(
+        interaction::embedder::editing::QueryCompositionText(
             owner.GetDocument(),
             output,
             query,
@@ -1006,7 +1002,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
         };
         state.CaretBounds(
             selection,
-            interaction::editing::core::editing::frame_selection::RevealExtentOption::kRevealExtent,
+            interaction::embedder::editing::RevealExtentOption::kRevealExtent,
         )
     }
 
@@ -1018,7 +1014,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
         let selection = state.CurrentSelection();
         let owner = state.Document().borrow();
         let mut layout = state.Layout().borrow_mut();
-        interaction::editing::core::editing::editing_position_context::CommitLayoutSelectionForFocus(
+        interaction::embedder::editing::CommitLayoutSelectionForFocus(
             owner.GetDocument(),
             &mut layout,
             selection,
@@ -1031,9 +1027,9 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
         &self,
         node_id: u64,
         rect: foundation::gfx::Rect,
-        alignment: interaction::editing::core::editing::frame_selection::SelectionAlignment,
+        alignment: interaction::embedder::editing::SelectionAlignment,
     ) {
-        use interaction::editing::core::editing::frame_selection::SelectionAlignment as A;
+        use interaction::embedder::editing::SelectionAlignment as A;
         use layout::scroll::{ScrollAlignment, ScrollAlignmentBehavior, ScrollIntoViewParams};
         let Some(state) = self.Owners() else {
             return;

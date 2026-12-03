@@ -32,9 +32,9 @@ use foundation::content_security_policy::CSPRequestPolicy;
 use foundation::LifecycleInvalidation;
 use image_decoder::image_decoder::ImageDecoder;
 use image_resource::DocumentImageDecoder;
-pub use interaction::cursor::Cursor;
-use interaction::event::{EventListenerInvocation, EventType};
-pub use interaction::frame_aligned_input_queue::DispatchedFrameInput;
+pub use interaction::output::Cursor;
+use interaction::{events::EventListenerInvocation, embedder::events::EventType};
+pub use interaction::input_events::DispatchedFrameInput;
 use javascript::javascript_runtime::{
     JavaScriptException, JavaScriptHostRuntime, JavaScriptRealm, JavaScriptResult,
     JavaScriptRuntime,
@@ -155,24 +155,24 @@ impl PageCompositorExecutor {
     }
 }
 struct PageInteractionEventClock(Arc<PageCompositorExecutor>);
-impl interaction::host_event_clock::HostInputClock for PageCompositorExecutor {
+impl interaction::input_events::HostInputClock for PageCompositorExecutor {
     fn TimeForInstant(
         &self,
         instant: std::time::Instant,
-    ) -> interaction::input::base::time::time::TimeTicks {
-        interaction::input::base::time::time::TimeTicks::FromInternalValue(
+    ) -> interaction::events::TimeTicks {
+        interaction::events::TimeTicks::FromInternalValue(
             self.TimeTicks(instant).since_origin().InMicroseconds(),
         )
     }
 }
-impl interaction::dispatch::core::dom::events::event::EventClock for PageInteractionEventClock {
-    fn Now(&self) -> interaction::input::base::time::time::TimeTicks {
+impl interaction::events::EventClock for PageInteractionEventClock {
+    fn Now(&self) -> interaction::events::TimeTicks {
         let micros = self
             .0
             .TimeTicks(std::time::Instant::now())
             .since_origin()
             .InMicroseconds();
-        interaction::input::base::time::time::TimeTicks::FromInternalValue(micros)
+        interaction::events::TimeTicks::FromInternalValue(micros)
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -184,8 +184,8 @@ impl PageCompositorClockMapping {
     pub fn InputTime(
         self,
         instant: std::time::Instant,
-    ) -> interaction::input::base::time::time::TimeTicks {
-        interaction::input::base::time::time::TimeTicks::FromInternalValue(
+    ) -> interaction::events::TimeTicks {
+        interaction::events::TimeTicks::FromInternalValue(
             self.TimeTicks(instant).since_origin().InMicroseconds(),
         )
     }
@@ -272,14 +272,14 @@ pub enum CompositorThreadTask {
     /// handler (WidgetInputHandlerManager::DispatchScrollGestureToCompositor,
     /// widget_input_handler_manager.cc:626-638); the input router converts
     /// it to its InputHandlerProxy call.
-    GestureScroll(interaction::input_event::WebGestureEvent),
+    GestureScroll(interaction::input_events::WebGestureEvent),
     /// A Page-generated gesture for the input router.
-    Gesture(interaction::input_event::WebGestureEvent),
+    Gesture(interaction::input_events::WebGestureEvent),
     /// DidHandleInputEventSentToMain of a queued wheel
     /// (widget_input_handler_manager.cc:1171-1230).
     WheelEventAck {
         document_generation: u64,
-        result: interaction::input::public::mojom::input::input_event_result::InputEventResultState,
+        result: interaction::input_events::web::InputEventResultState,
     },
     /// DidHandleInputEventSentToMain of a browser-dispatched gesture.
     GestureEventAck { dispatch_id: u64, consumed: bool },
@@ -309,10 +309,10 @@ pub type CompositorTaskRunner = layerize::commit::proxy::ProxyTaskQueue<Composit
 pub type CompositorInputBlockingTaskRunner = CompositorTaskRunner;
 fn PostMainThreadEventAck(
     runner: &CompositorTaskRunner,
-    ack: interaction::frame_aligned_input_queue::MainThreadEventAck,
+    ack: interaction::input_events::MainThreadEventAck,
 ) {
-    use interaction::frame_aligned_input_queue::MainThreadEventAck;
-    use interaction::input::public::mojom::input::input_event_result::InputEventResultState;
+    use interaction::input_events::MainThreadEventAck;
+    use interaction::input_events::web::InputEventResultState;
     // A stopped compositor thread drops the posted task, as a deleted
     // task runner does.
     match ack {
@@ -398,7 +398,7 @@ pub struct DropNavigationRequest {
     pub request: URLRequest,
     pub foreground: bool,
 }
-pub use interaction::default::core::loader::frame_load_request::FrameNavigationTarget as NavigationTarget;
+pub use interaction::embedder::navigation::FrameNavigationTarget as NavigationTarget;
 /// Local document navigation request; tab/window policy belongs to the host.
 #[derive(Clone, Debug)]
 pub struct NavigationRequest {
@@ -412,7 +412,7 @@ pub struct NavigationRequest {
 }
 #[derive(Clone, Debug)]
 pub struct NavigationHostMetadata {
-    pub policy: interaction::default::core::loader::navigation_policy::NavigationPolicy,
+    pub policy: interaction::embedder::navigation::NavigationPolicy,
     pub auxiliary_target: Option<u64>,
     pub noopener: bool,
     pub explicit_opener: bool,
@@ -420,14 +420,14 @@ pub struct NavigationHostMetadata {
     pub href_translate: Option<String>,
     pub suggested_filename: Option<String>,
     pub triggering_event_info:
-        interaction::default::core::loader::frame_load_request::TriggeringEventInfo,
-    pub input_start_time: interaction::input::base::time::time::TimeTicks,
+        interaction::embedder::navigation::TriggeringEventInfo,
+    pub input_start_time: interaction::events::TimeTicks,
     pub client_navigation_reason:
-        interaction::default::core::loader::frame_load_request::ClientNavigationReason,
+        interaction::embedder::navigation::ClientNavigationReason,
     pub initiator:
-        Option<interaction::default::core::loader::frame_load_request::NavigationInitiator>,
+        Option<interaction::embedder::navigation::NavigationInitiator>,
     pub blob_url_token:
-        Option<Arc<interaction::dispatch::core::fileapi::blob_url_registry::BlobURLToken>>,
+        Option<Arc<interaction::embedder::events::BlobURLToken>>,
 }
 #[derive(Clone, Debug)]
 pub struct AuxiliaryNavigationTargetRequest {
@@ -449,14 +449,14 @@ pub trait PageClient {
     fn CurrentKeyboardModifiers(
         &self,
     ) -> Result<
-        interaction::core::input::keyboard_event_manager::NativeKeyboardModifiers,
+        interaction::embedder::event_handler::NativeKeyboardModifiers,
         &'static str,
     > {
         Err("native keyboard modifiers")
     }
     fn ClipboardAccessPolicy(
         &self,
-    ) -> interaction::editing::core::editing::commands::clipboard_commands::ClipboardAccessPolicy
+    ) -> interaction::embedder::editing::ClipboardAccessPolicy
     {
         Default::default()
     }
@@ -478,43 +478,43 @@ pub trait PageClient {
     /// completion returns to this Page's document task queue.
     fn StartSystemDrag(
         &self,
-        _request: interaction::default::core::page::drag_controller::SystemDragRequest,
-    ) -> interaction::default::core::page::drag_controller::SystemDragSupport {
-        interaction::default::core::page::drag_controller::SystemDragSupport::Unsupported
+        _request: interaction::embedder::drag::SystemDragRequest,
+    ) -> interaction::embedder::drag::SystemDragSupport {
+        interaction::embedder::drag::SystemDragSupport::Unsupported
     }
     /// The embedding reads the actual platform primary selection during the
     /// current editing transaction. A standalone Page has no clipboard host.
     fn ReadPrimarySelection(
         &self,
     ) -> Result<
-        interaction::editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction::embedder::editing::PrimaryClipboardSnapshot,
+        interaction::embedder::editing::ClipboardHostError,
     > {
-        Err(interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError::Unavailable)
+        Err(interaction::embedder::editing::ClipboardHostError::Unavailable)
     }
     fn ReadClipboard(
         &self,
     ) -> Result<
-        interaction::editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction::embedder::editing::PrimaryClipboardSnapshot,
+        interaction::embedder::editing::ClipboardHostError,
     > {
-        Err(interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError::Unavailable)
+        Err(interaction::embedder::editing::ClipboardHostError::Unavailable)
     }
     fn WriteClipboard(
         &self,
-        _snapshot: &interaction::editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        _snapshot: &interaction::embedder::editing::PrimaryClipboardSnapshot,
     ) -> Result<
         (),
-        interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction::embedder::editing::ClipboardHostError,
     > {
-        Err(interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError::Unavailable)
+        Err(interaction::embedder::editing::ClipboardHostError::Unavailable)
     }
     /// LocalFrameClient/ChromeClient input-host notifications. Standalone
     /// Pages have no remote widget; the application implementation routes the
     /// value with its original Document generation.
     fn DidAutoscroll(
         &mut self,
-        _effect: interaction::event_handling_unit::mouse_autoscroll::AutoscrollHostEffect,
+        _effect: interaction::embedder::event_handler::AutoscrollHostEffect,
     ) {
     }
     /// The embedding host schedules navigation after the active Page call returns.
@@ -561,7 +561,7 @@ pub trait PageClient {
         &mut self,
         _old_node_id: Option<u64>,
         _new_node_id: Option<u64>,
-        _focus_type: interaction::default::public::mojom::input::focus_type::FocusType,
+        _focus_type: interaction::embedder::focus::FocusType,
     ) {
     }
     /// ValidationMessageClient's browser-owned overlay state. Coordinates are
@@ -572,17 +572,17 @@ pub trait PageClient {
     fn DidChangeValidationMessageVisibility(&mut self, _event: ValidationMessageVisibility) {}
     fn SelectAccessibilityClient(
         &self,
-    ) -> Option<Rc<dyn interaction::default_actions_unit::select_control::SelectAccessibilityClient>> {
+    ) -> Option<Rc<dyn interaction::embedder::forms::SelectAccessibilityClient>> {
         None
     }
     fn NativeSelectPopupClient(
         &self,
-    ) -> Option<Rc<dyn interaction::default_actions_unit::select_control::NativeSelectPopupClient>> {
+    ) -> Option<Rc<dyn interaction::embedder::forms::NativeSelectPopupClient>> {
         None
     }
     fn FormToolClient(
         &self,
-    ) -> Option<Rc<dyn interaction::default_actions_unit::select_control::FormToolClient>> {
+    ) -> Option<Rc<dyn interaction::embedder::forms::FormToolClient>> {
         None
     }
     fn DidResetFormElement(&mut self, _document: u128, _form: u64) {}
@@ -749,11 +749,11 @@ impl paint::PaintLifecycleObserver for PagePaintLifecycle {
 /// widget, rendering service and host policy; document engines and bindings
 /// remain on the original PageState for as long as their Window is retained.
 struct PageDomainServices {
-    web_view_zoom: RefCell<interaction::default::core::exported::web_view_zoom::WebViewZoom>,
+    web_view_zoom: RefCell<interaction::embedder::timing::WebViewZoom>,
     native_event_handler_host: native_event_handler_host::NativeEventHandlerHostState,
     native_file_reader: RefCell<Option<Arc<dyn fileapi::NativeFileReader>>>,
-    kill_ring: RefCell<Option<Rc<dyn interaction::editing::core::editing::kill_ring::KillRingPlatform>>>,
-    context_menu_widget_geometry: Cell<Option<interaction::event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuWidgetGeometry>>,
+    kill_ring: RefCell<Option<Rc<dyn interaction::embedder::editing::KillRingPlatform>>>,
+    context_menu_widget_geometry: Cell<Option<interaction::embedder::event_handler::NativeContextMenuWidgetGeometry>>,
     frame_owner_loading_client: std::cell::OnceCell<Rc<dyn dom::frame_owner_loading::FrameOwnerLoadingClient>>,
     local_frames: std::cell::OnceCell<Rc<local_frame::LocalFrameDomain>>,
     // The Page's compositor clock and task runners (cc's injected
@@ -1038,7 +1038,7 @@ struct PageState {
     directory_drop_requests: RefCell<HashMap<u64, u64>>,
     // Continuations contain form identity/attributes only, never Interaction
     // or borrowed fragments. The current Page transaction drains them.
-    pending_form_submissions: RefCell<std::collections::VecDeque<interaction::PreparedFormSubmission>>,
+    pending_form_submissions: RefCell<std::collections::VecDeque<interaction::output::PreparedFormSubmission>>,
     popup_tasks: popup_tasks::PagePopupTasks,
     popup_interaction: RefCell<Weak<PageInteraction>>,
     /// The Page's one interaction engine; frames attach as their documents
@@ -1055,7 +1055,7 @@ struct PageState {
     interaction: Rc<RefCell<UserInteractionState>>,
     layout_editing: Rc<layout::editing::LayoutEditingState>,
     interaction_text_settings:
-        RefCell<Option<interaction::hit_testing_unit::pointer_hit_test::InteractionTextSettings>>,
+        RefCell<Option<interaction::embedder::hit_test::InteractionTextSettings>>,
     blocking_wheel_registry_dirty: Cell<bool>,
     /// The root frame's blocking wheel target identities, as Blink's
     /// EventHandlerRegistry holds them between listener changes
@@ -1067,7 +1067,7 @@ struct PageState {
     /// reaches this Page; 0 when none was bound.
     blocking_wheel_invalidation_bindings: Cell<usize>,
     mouse_autoscroll:
-        RefCell<Weak<interaction::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll>>,
+        RefCell<Weak<interaction::embedder::event_handler::PageMouseAutoscroll>>,
     autoscroll_cursor_overridden: Cell<bool>,
     bindings: RefCell<Weak<RefCell<DOMJavaScriptBindings>>>,
     resources: RefCell<Option<Rc<DocumentResourceFetcher>>>,
@@ -1128,11 +1128,11 @@ struct PageMouseFrameGeometry(std::rc::Weak<PageState>);
 /// Unsupported source owners remain explicit `None`.
 struct PageInteractionScrollHost {
     owner: local_frame_scroll::InteractionScrollOwner,
-    mouse: Rc<interaction::core::input::mouse_event_manager::MouseEventManagerState>,
-    keyboard: Rc<interaction::core::input::keyboard_event_manager::KeyboardEventManagerState>,
+    mouse: Rc<interaction::embedder::event_handler::MouseEventManagerState>,
+    keyboard: Rc<interaction::embedder::event_handler::KeyboardEventManagerState>,
 }
 
-impl interaction::scroll::core::frame::local_frame_scroll::LocalFrameScrollHost
+impl interaction::embedder::scroll::LocalFrameScrollHost
     for PageInteractionScrollHost
 {
     fn WithLayout(&self, query: &mut dyn FnMut(&mut layout::LayoutEngine)) -> bool {
@@ -1152,7 +1152,7 @@ impl interaction::scroll::core::frame::local_frame_scroll::LocalFrameScrollHost
 
     fn ProgrammaticScrollAnimators(
         &self,
-    ) -> Option<Rc<interaction::scroll::core::scroll::programmatic_scroll_animator::ProgrammaticScrollAnimatorRegistry>>
+    ) -> Option<Rc<interaction::embedder::scroll::ProgrammaticScrollAnimatorRegistry>>
     {
         self.owner.ProgrammaticAnimators()
     }
@@ -1167,8 +1167,8 @@ impl interaction::scroll::core::frame::local_frame_scroll::LocalFrameScrollHost
 
     fn BubbleLogicalScrollInParentFrame(
         &self,
-        direction: interaction::scroll::core::input::scroll_manager::ScrollDirection,
-        granularity: interaction::scroll::core::input::scroll_manager::ScrollGranularity,
+        direction: interaction::embedder::scroll::ScrollDirection,
+        granularity: interaction::embedder::scroll::ScrollGranularity,
     ) -> bool {
         self.owner
             .BubbleLogicalScrollInParentFrame(direction, granularity)
@@ -1176,20 +1176,20 @@ impl interaction::scroll::core::frame::local_frame_scroll::LocalFrameScrollHost
 
     fn AutoscrollController(
         &self,
-    ) -> Option<Rc<dyn interaction::scroll::core::input::scroll_manager::ScrollAutoscrollController>>
+    ) -> Option<Rc<dyn interaction::embedder::scroll::ScrollAutoscrollController>>
     {
         self.owner.AutoscrollController()
     }
 
     fn KeyboardEventManager(
         &self,
-    ) -> Option<Rc<dyn interaction::scroll::core::input::scroll_manager::ScrollKeyboardEventManager>>
+    ) -> Option<Rc<dyn interaction::embedder::scroll::ScrollKeyboardEventManager>>
     {
         Some(self.keyboard.clone())
     }
 }
 
-impl interaction::event_dispatcher::MouseFrameGeometry for PageMouseFrameGeometry {
+impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrameGeometry {
     fn AcceptsLoadDrops(&self) -> bool {
         self.0
             .upgrade()
@@ -1271,13 +1271,13 @@ impl interaction::event_dispatcher::MouseFrameGeometry for PageMouseFrameGeometr
         &self,
         node: u64,
     ) -> io::Result<
-        Option<Arc<interaction::dispatch::core::clipboard::data_transfer::DragImageBitmap>>,
+        Option<Arc<interaction::embedder::drag::DragImageBitmap>>,
     > {
         PageMouseFrameGeometry::NodeDragImage(self, node)
     }
     fn SelectionDragOverlay(
         &self,
-    ) -> io::Result<interaction::default::core::page::drag_controller::DragOverlay> {
+    ) -> io::Result<interaction::embedder::drag::DragOverlay> {
         PageMouseFrameGeometry::SelectionDragOverlay(self)
     }
     fn ResourceDragImage(
@@ -1285,7 +1285,7 @@ impl interaction::event_dispatcher::MouseFrameGeometry for PageMouseFrameGeometr
         node: u64,
         size: (i32, i32),
     ) -> io::Result<
-        Option<Arc<interaction::dispatch::core::clipboard::data_transfer::DragImageBitmap>>,
+        Option<Arc<interaction::embedder::drag::DragImageBitmap>>,
     > {
         PageMouseFrameGeometry::ResourceDragImage(self, node, size)
     }
@@ -1294,7 +1294,7 @@ impl interaction::event_dispatcher::MouseFrameGeometry for PageMouseFrameGeometr
         url: &str,
         label: &[u16],
     ) -> io::Result<
-        Option<Arc<interaction::dispatch::core::clipboard::data_transfer::DragImageBitmap>>,
+        Option<Arc<interaction::embedder::drag::DragImageBitmap>>,
     > {
         PageMouseFrameGeometry::LinkDragImage(self, url, label)
     }
@@ -1318,7 +1318,7 @@ impl interaction::event_dispatcher::MouseFrameGeometry for PageMouseFrameGeometr
     fn AutoscrollLayoutForNode(
         &self,
         node: u64,
-    ) -> Option<Rc<dyn interaction::default::core::page::autoscroll_controller::AutoscrollLayout>>
+    ) -> Option<Rc<dyn interaction::embedder::event_handler::AutoscrollLayout>>
     {
         mouse_autoscroll::LayoutForNode(&self.0.upgrade()?, node)
     }
@@ -1330,10 +1330,10 @@ impl interaction::event_dispatcher::MouseFrameGeometry for PageMouseFrameGeometr
 
     fn StartSystemDrag(
         &self,
-        request: interaction::default::core::page::drag_controller::SystemDragRequest,
-    ) -> interaction::default::core::page::drag_controller::SystemDragSupport {
+        request: interaction::embedder::drag::SystemDragRequest,
+    ) -> interaction::embedder::drag::SystemDragSupport {
         let Some(state) = self.0.upgrade() else {
-            return interaction::default::core::page::drag_controller::SystemDragSupport::Unsupported;
+            return interaction::embedder::drag::SystemDragSupport::Unsupported;
         };
         let result = state.client.borrow().StartSystemDrag(request);
         result
@@ -1428,8 +1428,8 @@ impl interaction::event_dispatcher::MouseFrameGeometry for PageMouseFrameGeometr
 
     fn ConvertFromRootFrame(
         &self,
-        point: interaction::input::public::common::input::web_pointer_properties::PointF,
-    ) -> Option<interaction::input::public::common::input::web_pointer_properties::PointF> {
+        point: interaction::input_events::web::PointF,
+    ) -> Option<interaction::input_events::web::PointF> {
         self.HasFrameView().then_some(point)
     }
 
@@ -1445,7 +1445,7 @@ impl interaction::event_dispatcher::MouseFrameGeometry for PageMouseFrameGeometr
         Some(point)
     }
 
-    fn NonLocatedContextMenuCoordinates(&self) -> Option<interaction::event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuFrameCoordinates>{
+    fn NonLocatedContextMenuCoordinates(&self) -> Option<interaction::embedder::event_handler::NativeContextMenuFrameCoordinates>{
         if !self.HasFrameView() {
             return None;
         }
@@ -1455,7 +1455,7 @@ impl interaction::event_dispatcher::MouseFrameGeometry for PageMouseFrameGeometr
         // This provider is constructed for the Page domain's actual local
         // root. Its VisualViewport currently has no pinch scale/offset, as
         // recorded by the same compositor metadata producer.
-        let coordinates = interaction::event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuFrameCoordinates {
+        let coordinates = interaction::embedder::event_handler::NativeContextMenuFrameCoordinates {
             visual_viewport_offset: foundation::gfx::PointF::default(),
             visual_viewport_scale: 1.0,
             visual_viewport_size: foundation::gfx::Size::new(
@@ -1493,8 +1493,8 @@ impl interaction::event_dispatcher::MouseFrameGeometry for PageMouseFrameGeometr
     fn PointerLockPosition(
         &self,
     ) -> Option<(
-        interaction::input::public::common::input::web_pointer_properties::PointF,
-        interaction::input::public::common::input::web_pointer_properties::PointF,
+        interaction::input_events::web::PointF,
+        interaction::input_events::web::PointF,
     )> {
         // Browser has no pointer-lock controller owner yet.
         None
@@ -1506,7 +1506,7 @@ impl PageMouseFrameGeometry {
         state: &PageState,
     ) -> Option<layout::editing::DOMSelection> {
         let owner = state.document.borrow();
-        interaction::editing_unit::frame_selection::CurrentDOMSelectionForFocus(
+        interaction::embedder::editing::CurrentDOMSelectionForFocus(
             owner.GetDocument(),
             &state.layout_editing.selections,
         )
@@ -1517,18 +1517,18 @@ impl PageState {
     /// ChromeClient::GetScreenInfo and the preferred color scheme, as cursor
     /// selection reads them. None until the native widget installs its
     /// cursor metrics.
-    fn CursorScreenInfo(&self) -> Option<interaction::hit_testing_unit::cursor::CursorScreenInfo> {
-        Some(interaction::hit_testing_unit::cursor::CursorScreenInfo {
-            host_metrics: interaction::hit_testing_unit::cursor::ResidentCursorHostMetrics {
+    fn CursorScreenInfo(&self) -> Option<interaction::embedder::hit_test::CursorScreenInfo> {
+        Some(interaction::embedder::hit_test::CursorScreenInfo {
+            host_metrics: interaction::embedder::hit_test::ResidentCursorHostMetrics {
                 device_scale_factor: self.constraints.borrow().device_pixel_ratio as f32,
                 system_cursor_size_dip: self.native_event_handler_host.system_cursor_size_dip.get()?,
             },
             preferred_color_scheme: match self.preferred_color_scheme.get() {
                 PreferredColorScheme::kDark => {
-                    interaction::core::input::event_handler_cursor::ColorScheme::kDark
+                    interaction::output::ColorScheme::kDark
                 }
                 PreferredColorScheme::kLight => {
-                    interaction::core::input::event_handler_cursor::ColorScheme::kLight
+                    interaction::output::ColorScheme::kLight
                 }
             },
         })
@@ -1581,7 +1581,7 @@ impl PageState {
 
     fn InteractionEventClock(
         &self,
-    ) -> Rc<dyn interaction::dispatch::core::dom::events::event::EventClock> {
+    ) -> Rc<dyn interaction::events::EventClock> {
         Rc::new(PageInteractionEventClock(
             self.compositor_executor.clone(),
         ))
@@ -2677,18 +2677,18 @@ impl PageState {
         }
         self.ApplyAnimationOutput(output);
     }
-    fn ApplyInteractionOutput(&self, output: ::interaction::InteractionOutput) {
+    fn ApplyInteractionOutput(&self, output: ::interaction::output::InteractionOutput) {
         match output {
-            ::interaction::InteractionOutput::Effect(
-                ::interaction::InteractionEffect::MouseClickActivation { target_node_id },
+            ::interaction::output::InteractionOutput::Effect(
+                ::interaction::output::InteractionEffect::MouseClickActivation { target_node_id },
             ) => {
                 let document = self.document.borrow().GetDocument().RootHandle().Identity();
                 self.client
                     .borrow_mut()
                     .DidDispatchClick(document, target_node_id);
             }
-            ::interaction::InteractionOutput::Effect(
-                ::interaction::InteractionEffect::SignalCloseWatchers,
+            ::interaction::output::InteractionOutput::Effect(
+                ::interaction::output::InteractionEffect::SignalCloseWatchers,
             ) => {
                 let domain = self.local_frames.get().expect("Page LocalFrame domain");
                 domain.WithInputListeners(domain.root, |engine, document| {
@@ -2697,54 +2697,54 @@ impl PageState {
                         .unwrap_or_else(|error| std::panic::panic_any(error))
                 });
             }
-            ::interaction::InteractionOutput::Effect(
-                ::interaction::InteractionEffect::NotifyHistoryUserActivation(now),
+            ::interaction::output::InteractionOutput::Effect(
+                ::interaction::output::InteractionEffect::NotifyHistoryUserActivation(now),
             ) => {
                 let domain = self.local_frames.get().expect("Page LocalFrame domain");
                 domain.NotifyHistoryUserActivation(domain.root, now);
             }
-            ::interaction::InteractionOutput::Effect(
-                ::interaction::InteractionEffect::ConsumeHistoryUserActivation,
+            ::interaction::output::InteractionOutput::Effect(
+                ::interaction::output::InteractionEffect::ConsumeHistoryUserActivation,
             ) => {
                 self.local_frames
                     .get()
                     .expect("Page LocalFrame domain")
                     .ConsumeHistoryUserActivation();
             }
-            ::interaction::InteractionOutput::Effect(
-                ::interaction::InteractionEffect::CaptureMouseEventsToWidget(capture),
+            ::interaction::output::InteractionOutput::Effect(
+                ::interaction::output::InteractionEffect::CaptureMouseEventsToWidget(capture),
             ) => {
                 self.client.borrow_mut().CaptureMouseEventsToWidget(capture);
             }
-            ::interaction::InteractionOutput::DocumentMutation(mutation) => {
+            ::interaction::output::InteractionOutput::DocumentMutation(mutation) => {
                 self.ApplyDOMMutationWithoutScript(&mutation);
             }
-            ::interaction::InteractionOutput::StateMutation(mutation) => {
+            ::interaction::output::InteractionOutput::StateMutation(mutation) => {
                 self.SetUserInteractionState(mutation);
             }
-            ::interaction::InteractionOutput::Effect(
-                ::interaction::InteractionEffect::PrepareFormSubmission(submission),
+            ::interaction::output::InteractionOutput::Effect(
+                ::interaction::output::InteractionEffect::PrepareFormSubmission(submission),
             ) => {
                 self.pending_form_submissions
                     .borrow_mut()
                     .push_back(submission);
             }
-            ::interaction::InteractionOutput::Effect(
-                ::interaction::InteractionEffect::FormSubmissionError(error),
+            ::interaction::output::InteractionOutput::Effect(
+                ::interaction::output::InteractionEffect::FormSubmissionError(error),
             ) => {
                 // Removal/document replacement during synchronous listeners
                 // abandons this source transaction without navigating.
                 if !matches!(
                     error,
-                    interaction::input_type::FormDataAdmission::StaleSubmission { .. }
+                    interaction::output::FormDataAdmission::StaleSubmission { .. }
                 ) {
                     self.client
                         .borrow_mut()
                         .DidFail(&format!("form submission: {error:?}"));
                 }
             }
-            ::interaction::InteractionOutput::Effect(
-                ::interaction::InteractionEffect::SubmitForm {
+            ::interaction::output::InteractionOutput::Effect(
+                ::interaction::output::InteractionEffect::SubmitForm {
                     parameters,
                     entries,
                 },
@@ -2773,15 +2773,14 @@ impl PageState {
     fn CompleteFormDataConstruction(
         &self,
         interaction: &interaction::Interaction<'_>,
-        document: &interaction::InteractionDocument,
-        token: interaction::input_type::FormSubmissionToken,
+        document: &interaction::mutation::InteractionDocument,
+        token: interaction::output::FormSubmissionToken,
     ) -> Result<
-        Rc<interaction::dispatch::core::fileapi::form_data_object::FormDataObject>,
-        interaction::dispatch::core::fileapi::form_data_object::FormDataConstructionError,
+        Rc<interaction::fileapi::FormDataObject>,
+        interaction::fileapi::FormDataConstructionError,
     > {
         use interaction::{
-            dispatch::core::fileapi::form_data_object::FormDataConstructionError as E,
-            input_type::PrepareFormEntryListResult,
+            fileapi::FormDataConstructionError as E, output::PrepareFormEntryListResult,
         };
         if !Rc::ptr_eq(document, &self.document.Handle()) {
             return Err(E::InvalidState("The form belongs to a different Document."));
@@ -2796,11 +2795,11 @@ impl PageState {
                 .ResumeFormSubmission(
                     document,
                     token,
-                    interaction::editing::core::editing::editing_position_context::PreparedEditingGeometry::new(
+                    interaction::embedder::editing::PreparedEditingGeometry::new(
                         output,
                     ),
                 )
-                .map_err(interaction::input_type::FormDataConstructionErrorFor)?
+                .map_err(interaction::output::FormDataConstructionErrorFor)?
         };
         // The resident Layout borrow above is gone before author formdata
         // listeners run, in this same constructor binding invocation.
@@ -2817,7 +2816,7 @@ impl PageState {
     fn CompleteFormSubmissions(
         &self,
         interaction: &interaction::Interaction<'_>,
-        document: &interaction::InteractionDocument,
+        document: &interaction::mutation::InteractionDocument,
     ) {
         loop {
             let Some(submission) = self.pending_form_submissions.borrow_mut().pop_front() else {
@@ -2830,26 +2829,26 @@ impl PageState {
                     interaction.ResumeFormSubmission(
                         document,
                         submission.token,
-                        interaction::editing::core::editing::editing_position_context::PreparedEditingGeometry::new(
+                        interaction::embedder::editing::PreparedEditingGeometry::new(
                             output,
                         ),
                     )
                 })
             };
             match prepared {
-                Some(Ok(Some(interaction::input_type::PrepareFormEntryListResult::Ready(
+                Some(Ok(Some(interaction::output::PrepareFormEntryListResult::Ready(
                     pending,
                 )))) => {
                     interaction.FinishFormSubmission(document, pending, submission.parameters);
                 }
                 Some(Ok(None)) => {}
                 Some(Err(error)) => {
-                    self.ApplyInteractionOutput(interaction::InteractionOutput::Effect(
-                        interaction::InteractionEffect::FormSubmissionError(error),
+                    self.ApplyInteractionOutput(interaction::output::InteractionOutput::Effect(
+                        interaction::output::InteractionEffect::FormSubmissionError(error),
                     ))
                 }
                 Some(Ok(Some(
-                    interaction::input_type::PrepareFormEntryListResult::NeedsLifecycle(_),
+                    interaction::output::PrepareFormEntryListResult::NeedsLifecycle(_),
                 )))
                 | None => {
                     self.client
@@ -3572,7 +3571,7 @@ impl PageState {
         // InputType and may synchronously mutate the same document.
         dom::attribute_lifecycle::DrainAttributeLifecycle(&self.document.Handle());
         if let Some(interaction) = self.RootInteraction() {
-            interaction::default_actions_unit::form_validation::RefreshControlValidity(
+            interaction::forms::RefreshControlValidity(
                 &self.document.Handle(),
                 &interaction.FormControlState(),
             )
@@ -4291,7 +4290,7 @@ impl Default for PageThreads {
 /// One persistent Page lifecycle, independent of whether scripts are enabled.
 pub struct Page {
     previous_document_frame_sequence: u64,
-    form_controller: Option<Rc<interaction::default_actions_unit::form_controller::PageFormController>>,
+    form_controller: Option<Rc<interaction::embedder::forms::PageFormController>>,
     threads: PageThreads,
     begin_frame: begin_frame::PageBeginFrame,
     state: Rc<PageState>,
@@ -4770,7 +4769,7 @@ impl Page {
     /// Fragment tree. A document/window target covers the viewport; element
     /// targets include painted descendants because wheel events bubble through
     /// their DOM ancestors.
-    pub fn BlockingWheelEventRegions(&self) -> ::interaction::BlockingWheelEventRegions {
+    pub fn BlockingWheelEventRegions(&self) -> ::interaction::output::BlockingWheelEventRegions {
         let frame_sequence = self.frame.as_ref().map_or(0, |frame| frame.sequence);
         let (child_targets, child_pending) = self.state.local_frames.get().map_or_else(
             || (Vec::new(), false),
@@ -4955,7 +4954,7 @@ impl Page {
         let autoscroll = {
             let mut slot = input.autoscroll_services.borrow_mut();
             slot.get_or_insert_with(|| {
-                interaction::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll::new(
+                interaction::embedder::event_handler::PageMouseAutoscroll::new(
                     input.autoscroll_controller.clone(),
                     Rc::new(mouse_autoscroll::PageAutoscrollStop(Rc::downgrade(
                         &self.state,
@@ -5970,8 +5969,8 @@ impl Page {
     // cpp: browser/browser.cc:894-903
     pub fn Dispatch(
         &mut self,
-        input: &::interaction::input_event::InputEvent,
-    ) -> io::Result<::interaction::InteractionResult> {
+        input: &::interaction::input_events::InputEvent,
+    ) -> io::Result<::interaction::output::InteractionResult> {
         // Blink input dispatch runs on the Oilpan-owning main thread. Hit
         // testing editable text may materialize a ShapeResult while resolving
         // the caret offset, so the complete input/default-action lifecycle is
@@ -6000,8 +5999,8 @@ impl Page {
     }
     fn DispatchInputWithoutLifecycle(
         &mut self,
-        input: &::interaction::input_event::InputEvent,
-    ) -> io::Result<::interaction::InteractionResult> {
+        input: &::interaction::input_events::InputEvent,
+    ) -> io::Result<::interaction::output::InteractionResult> {
         self.DispatchInputWithoutLifecyclePacket(input, None)
     }
 
@@ -6009,22 +6008,22 @@ impl Page {
     /// frame's own listeners are in scope.
     fn AdvanceRootInteractionWithoutScript(
         &self,
-        mutation: interaction::InteractionMutation<'_>,
+        mutation: interaction::mutation::InteractionMutation<'_>,
         fragments: PaintFragmentCursor<'_>,
-    ) -> Result<interaction::InteractionResult, interaction::native_interaction::InteractionError>
+    ) -> Result<interaction::output::InteractionResult, interaction::output::InteractionError>
     {
         let root = self.state.local_frames.get().expect("Page LocalFrame domain").root;
         self.state.interaction_engine.Advance(
             &root,
             mutation,
-            interaction::TurnScope {
+            interaction::mutation::TurnScope {
                 document: &self.state.document.Handle(),
-                fragments: Some(interaction::frame::InteractionFragmentSource::new(
+                fragments: Some(interaction::mutation::InteractionFragmentSource::new(
                     fragments,
                     &paint_skia::path_hit_test::SkiaPathHitTestFactory,
                 )),
             },
-            &mut interaction::NoScriptDispatchHost,
+            &mut interaction::mutation::NoScriptDispatchHost,
         )
     }
     fn RecomputeMouseHoverStateWithoutLifecycle(&mut self) -> io::Result<()> {
@@ -6038,7 +6037,7 @@ impl Page {
             scripts.RecomputeMouseHoverState(fragments)?;
         } else {
             self.AdvanceRootInteractionWithoutScript(
-                interaction::InteractionMutation::RecomputeMouseHoverState,
+                interaction::mutation::InteractionMutation::RecomputeMouseHoverState,
                 fragments,
             )
             .map_err(|error| io::Error::other(format!("native synthetic hover: {error:?}")))?;
@@ -6065,41 +6064,41 @@ impl Page {
 
     fn DispatchInputWithoutLifecyclePacket(
         &mut self,
-        input: &::interaction::input_event::InputEvent,
-        packet: Option<interaction::frame_aligned_input_queue::BorrowedInputPacket<'_>>,
-    ) -> io::Result<::interaction::InteractionResult> {
+        input: &::interaction::input_events::InputEvent,
+        packet: Option<interaction::input_events::BorrowedInputPacket<'_>>,
+    ) -> io::Result<::interaction::output::InteractionResult> {
         self.DispatchInputWithoutLifecyclePacketFromBrowser(input, packet, false)
     }
     fn DispatchInputWithoutLifecyclePacketFromBrowser(
         &mut self,
-        input: &::interaction::input_event::InputEvent,
-        packet: Option<interaction::frame_aligned_input_queue::BorrowedInputPacket<'_>>,
+        input: &::interaction::input_events::InputEvent,
+        packet: Option<interaction::input_events::BorrowedInputPacket<'_>>,
         browser_gesture_dispatched: bool,
-    ) -> io::Result<::interaction::InteractionResult> {
-        if let interaction::input_event::InputEvent::Gesture(gesture) = input {
+    ) -> io::Result<::interaction::output::InteractionResult> {
+        if let interaction::input_events::InputEvent::Gesture(gesture) = input {
             if self.external_compositor && !browser_gesture_dispatched {
                 self.state
                     .PostCompositorTask(CompositorThreadTask::Gesture(gesture.clone()));
-                return Ok(interaction::InteractionResult::default());
+                return Ok(interaction::output::InteractionResult::default());
             }
             if self.interaction.WillHandleCursorControlGesture(gesture) {
-                return Ok(interaction::InteractionResult { input_result: Some(interaction::dispatch::public::platform::web_input_event_result::WebInputEventResult::kHandledSuppressed), ..Default::default() });
+                return Ok(interaction::output::InteractionResult { input_result: Some(interaction::output::WebInputEventResult::kHandledSuppressed), ..Default::default() });
             }
-            if gesture.GetType() == interaction::input::public::common::input::web_input_event::Type::kGestureDoubleTap {
+            if gesture.GetType() == interaction::input_events::web::Type::kGestureDoubleTap {
                 self.HandleDoubleTapZoom(gesture)?;
-                return Ok(interaction::InteractionResult { input_result: Some(interaction::dispatch::public::platform::web_input_event_result::WebInputEventResult::kHandledSystem), ..Default::default() });
+                return Ok(interaction::output::InteractionResult { input_result: Some(interaction::output::WebInputEventResult::kHandledSystem), ..Default::default() });
             }
             if gesture.IsScrollEvent() {
                 self.RouteGestureScrollToImpl(gesture)?;
-                return Ok(interaction::InteractionResult::default());
+                return Ok(interaction::output::InteractionResult::default());
             }
         }
         self.interaction.ValidateInput(input).map_err(|error| {
             io::Error::other(format!("required native interaction input port: {error:?}"))
         })?;
-        if let ::interaction::input_event::InputEvent::Mouse(event) = input {
+        if let ::interaction::input_events::InputEvent::Mouse(event) = input {
             self.cursor_position =
-                if event.r#type == ::interaction::input_event::MouseEventType::kLeave {
+                if event.r#type == ::interaction::input_events::MouseEventType::kLeave {
                     None
                 } else {
                     Some(event.position)
@@ -6114,7 +6113,7 @@ impl Page {
             .then(std::time::Instant::now);
         let mut routed_input = input.clone();
         let mut compositor_wheel = CompositorWheelResult::default();
-        if let ::interaction::input_event::InputEvent::Wheel(wheel) = &mut routed_input {
+        if let ::interaction::input_events::InputEvent::Wheel(wheel) = &mut routed_input {
             // A browser/compositor ingress may already carry the impl-thread
             // disposition.  DOM dispatch must observe that same event without
             // injecting its delta into cc a second time; the later typed
@@ -6145,7 +6144,7 @@ impl Page {
             scripts.Dispatch(&routed_input, fragments, packet)?
         } else {
             let result = self.AdvanceRootInteractionWithoutScript(
-                interaction::InteractionMutation::Input {
+                interaction::mutation::InteractionMutation::Input {
                     input: &routed_input,
                     packet,
                 },
@@ -6182,7 +6181,7 @@ impl Page {
         }
 
         if !result.default_prevented {
-            if let ::interaction::input_event::InputEvent::Wheel(_) = &routed_input {
+            if let ::interaction::input_events::InputEvent::Wheel(_) = &routed_input {
                 if compositor_wheel.compositor_owned {
                     self.ApplyCompositorWheelEffects(compositor_wheel.effects)?;
                     if compositor_wheel.submitted {
@@ -6191,13 +6190,13 @@ impl Page {
                 }
             }
         }
-        if let ::interaction::input_event::InputEvent::Wheel(wheel) = &routed_input {
+        if let ::interaction::input_events::InputEvent::Wheel(wheel) = &routed_input {
             // Production queued wheels ACK each original callback through
             // MainThreadEventQueue, including a detached/no-consumer packet.
             // Inline/direct ingress creates its cc request here instead.
             if packet.is_none() || !self.external_compositor {
                 for acknowledgement in
-                    ::interaction::WheelDOMAcknowledgements(wheel, result.default_prevented)
+                    ::interaction::output::WheelDOMAcknowledgements(wheel, result.default_prevented)
                 {
                     self.RouteImplInput(InputToImpl::WheelDOMAcknowledgement {
                         request: acknowledgement.request,
@@ -6211,7 +6210,7 @@ impl Page {
         {
             if matches!(
                 routed_input,
-                ::interaction::input_event::InputEvent::Wheel(_)
+                ::interaction::input_events::InputEvent::Wheel(_)
             ) {
                 eprintln!(
                     "page-wheel-dispatch-profile compositor_ms={:.3} dom_ms={:.3} reflect_ms={:.3} total_ms={:.3}",
@@ -6225,26 +6224,36 @@ impl Page {
 
         let restart = matches!(
             routed_input,
-            ::interaction::input_event::InputEvent::Key(_)
-                | ::interaction::input_event::InputEvent::TextInput(_)
-                | ::interaction::input_event::InputEvent::Composition(_)
-                | ::interaction::input_event::InputEvent::Focus(_)
-        ) || matches!(&routed_input, ::interaction::input_event::InputEvent::Mouse(event)
-                if event.r#type == ::interaction::input_event::MouseEventType::kDown);
+            ::interaction::input_events::InputEvent::Key(_)
+                | ::interaction::input_events::InputEvent::TextInput(_)
+                | ::interaction::input_events::InputEvent::Composition(_)
+                | ::interaction::input_events::InputEvent::Focus(_)
+        ) || matches!(&routed_input, ::interaction::input_events::InputEvent::Mouse(event)
+                if event.r#type == ::interaction::input_events::MouseEventType::kDown);
         self.UpdateCaret(restart);
         Ok(result)
     }
     /// Host view activation is independent of the DOM's focused element.
     pub fn SetActive(&mut self, active: bool) -> io::Result<()> {
         if !active {
-            self.interaction.CaptureMouseEventsToWidget(false);
+            self.interaction
+                .Apply(
+                    interaction::mutation::InteractionMutation::CaptureMouseEventsToWidget(false),
+                    interaction::mutation::TurnScope::Document(&self.state.document.Handle()),
+                )
+                .unwrap_or_else(|error| panic!("{error}"));
         }
         if self.active != active || !self.active_state_published {
             self.active = active;
             self.active_state_published = true;
             self.state.page_focused.set(active);
             let document = self.state.document.Handle();
-            self.interaction.SetPageActive(&document, active);
+            self.interaction
+                .Apply(
+                    interaction::mutation::InteractionMutation::SetPageActive(active),
+                    interaction::mutation::TurnScope::Document(&document),
+                )
+                .unwrap_or_else(|error| panic!("{error}"));
             if !active {
                 self.state.HideValidationMessage();
             }
@@ -6257,8 +6266,9 @@ impl Page {
         self.CurrentPaintArtifact()
             .and_then(|artifact| artifact.caret)
     }
-    pub fn TextInputState(&self) -> Option<interaction::frame::TextInputState> {
+    pub fn TextInputState(&self) -> Option<interaction::queries::TextInputState> {
         self.interaction
+            .Query()
             .TextInputState(&self.state.document.Handle())
     }
     fn UpdateCaret(&mut self, restart: bool) {
@@ -6268,11 +6278,11 @@ impl Page {
         // BeginFrame-only blink path does not.
         let mut heap_scope = foundation::LayoutHeapScope::new();
         heap_scope.DeferCollection();
-        let drag_position = self.interaction.DragCaretSelection().and_then(|selection| {
+        let drag_position = self.interaction.Query().DragCaretSelection().and_then(|selection| {
             self.state.EnsureLayoutOutput();
             let layout = self.state.layout_engine.borrow();
             let document = self.state.document.borrow();
-            interaction::editing_unit::frame_selection::DragCaretForSelection(
+            interaction::embedder::editing::DragCaretForSelection(
                 document.GetDocument(),
                 layout.Output()?,
                 Some(selection),
@@ -6305,6 +6315,7 @@ impl Page {
         let has_document_selection = self.state.layout_editing.selections.Document().is_some();
         let has_text_control_selection = self
             .interaction
+            .Query()
             .HasTextInputState(&self.state.document.Handle());
         self.caret_focused_node = focused_node;
         let needs_caret_geometry =
@@ -6314,7 +6325,7 @@ impl Page {
             let layout = self.state.layout_engine.borrow();
             let document = self.state.document.borrow();
             layout.Output().and_then(|output| {
-                interaction::editing::core::editing::editing_position_context::FrameCaretForSelection(
+                interaction::embedder::editing::FrameCaretForSelection(
                     document.GetDocument(),
                     output,
                     &self.state.layout_editing.selections,
@@ -6510,19 +6521,20 @@ impl Page {
     }
     pub fn SetKillRing(
         &self,
-        ring: Rc<dyn interaction::editing::core::editing::kill_ring::KillRingPlatform>,
+        ring: Rc<dyn interaction::embedder::editing::KillRingPlatform>,
     ) {
         *self.state.kill_ring.borrow_mut() = Some(ring.clone());
-        self.interaction.SetKillRing(ring);
+        self.interaction
+            .Bind(interaction::mutation::InteractionBinding::KillRing(ring));
     }
     pub fn SetInteractionTextSettings(
         &mut self,
-        editing_behavior: interaction::editing::core::editing::editing_behavior::EditingBehaviorType,
+        editing_behavior: interaction::embedder::editing::EditingBehaviorType,
         ui_locale: &std::ffi::CStr,
         smart_insert_delete_enabled: bool,
     ) {
         *self.state.interaction_text_settings.borrow_mut() = Some(
-            interaction::hit_testing_unit::pointer_hit_test::InteractionTextSettings {
+            interaction::embedder::hit_test::InteractionTextSettings {
                 editing_behavior,
                 smart_insert_delete_enabled,
                 ui_locale: ui_locale.to_owned(),
@@ -6533,7 +6545,7 @@ impl Page {
     /// partial values remain owned by Interaction, independent of this host.
     pub fn SetTemporalInputLocale(
         &mut self,
-        locale: interaction::default_actions_unit::temporal_input_locale::TemporalInputLocaleData,
+        locale: interaction::embedder::forms::TemporalInputLocaleData,
     ) {
         self.interaction
             .FormControlState()
@@ -6543,7 +6555,7 @@ impl Page {
     /// the host on moves, display-scale changes and visual-properties updates.
     pub fn SetContextMenuWidgetGeometry(
         &mut self,
-        geometry: interaction::event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuWidgetGeometry,
+        geometry: interaction::embedder::event_handler::NativeContextMenuWidgetGeometry,
     ) -> io::Result<()> {
         if !geometry.blink_to_dip_scale.is_finite() || geometry.blink_to_dip_scale <= 0.0 {
             return Err(io::Error::new(
@@ -6566,7 +6578,7 @@ impl Page {
                 "invalid native cursor size",
             ));
         }
-        let size = interaction::core::input::event_handler_cursor::SizeF {
+        let size = interaction::output::SizeF {
             width: width_dip,
             height: height_dip,
         };
@@ -6611,8 +6623,11 @@ impl Page {
             .ScrollMut()
             .TakeNativeScrollbarActivities();
         self.interaction
-            .HandleNativeScrollbarActivities(activities)
-            .unwrap_or_else(|error| std::panic::panic_any(error));
+            .Apply(
+                interaction::mutation::InteractionMutation::NativeScrollbarActivities(activities),
+                interaction::mutation::TurnScope::Document(&self.state.document.Handle()),
+            )
+            .unwrap_or_else(|error| panic!("{error}"));
         if self.state.autoscroll_cursor_overridden.get() {
             return;
         }
@@ -6673,7 +6688,7 @@ impl Page {
         let mut image_failures = Vec::new();
         let selected = match (self.cursor_position, self.frame.as_ref()) {
             (Some(point), Some(frame)) => (|| {
-                use interaction::hit_testing_unit::cursor::{
+                use interaction::embedder::hit_test::{
                     PreparedResidentCursorQuery, ResidentCursorError,
                 };
                 let screen = self
@@ -6748,7 +6763,7 @@ impl Page {
             // the cheap lifecycle check above but before the resident layer
             // query completes. Chromium defers cursor selection until the next
             // clean lifecycle in this case; it is not a terminal query error.
-            Err(interaction::hit_testing_unit::cursor::ResidentCursorError::PrePaintNotReady) => {
+            Err(interaction::embedder::hit_test::ResidentCursorError::PrePaintNotReady) => {
                 self.cursor_hit_test = None;
                 self.hover_state_dirty = true;
                 self.RequestBeginFrameIfNeeded();
@@ -7143,7 +7158,7 @@ impl Page {
             || editing.selections.Revision() != self.selection_revision
             || self.state.interaction.borrow().focused_element != self.caret_focused_node
             || editing.drag_caret.borrow().paint_state().is_some()
-            || self.interaction.DragCaretSelection().is_some()
+            || self.interaction.Query().DragCaretSelection().is_some()
     }
 
     // Blink's CancelAnimationOnCompositor / restart of a changed compositor
@@ -7866,7 +7881,7 @@ impl Page {
             let selection = PageMouseFrameGeometry::CurrentSelection(&self.state);
             let document = self.state.document.borrow();
             let committed =
-                interaction::editing::core::editing::editing_position_context::CommitLayoutSelectionForFocus(
+                interaction::embedder::editing::CommitLayoutSelectionForFocus(
                     document.GetDocument(),
                     &mut self.state.layout_engine.borrow_mut(),
                     selection,
@@ -8356,9 +8371,9 @@ impl DocumentResourceFetcherClient for ScopedResourceClient<'_> {
 fn ResourceElementEvent(
     engine: &::interaction::Interaction<'_>,
     loaded: bool,
-) -> ::interaction::dispatch::core::dom::events::event::EventRef {
-    use ::interaction::dispatch::core::dom::events::event::{Event, EventRef};
-    let clock = engine.EventClock();
+) -> ::interaction::events::EventRef {
+    use ::interaction::events::{Event, EventRef};
+    let clock = engine.Query().EventClock();
     EventRef::new(Event::CreateWithType(
         if loaded { "load" } else { "error" },
         clock.as_ref(),
@@ -8392,8 +8407,8 @@ impl JavaScriptResourceClient<'_> {
         // (FrameSelection / TextControlElement selectionchange scheduling)
         // is translated.
         let event = {
-            use ::interaction::dispatch::core::dom::events::event::{Event, EventInit, EventRef};
-            let clock = self.engine.EventClock();
+            use ::interaction::events::{Event, EventInit, EventRef};
+            let clock = self.engine.Query().EventClock();
             EventRef::new(Event::CreateWithInitializer(
                 "selectionchange",
                 &EventInit {
@@ -8407,8 +8422,8 @@ impl JavaScriptResourceClient<'_> {
         let runtime = RefCell::new(&mut *self.runtime);
         let listeners = Rc::new(
             |invocation: &EventListenerInvocation<'_>,
-             _: &::interaction::ownership::InteractionDocument,
-             _: &::interaction::ownership::InteractionDOMMutationEmitter| {
+             _: &::interaction::mutation::InteractionDocument,
+             _: &::interaction::output::InteractionDOMMutationEmitter| {
                 DispatchListeners(
                     &self.state,
                     &self.bindings,
@@ -8430,8 +8445,8 @@ impl JavaScriptResourceClient<'_> {
         let runtime = RefCell::new(&mut *self.runtime);
         let listeners = Rc::new(
             |invocation: &EventListenerInvocation<'_>,
-             _: &::interaction::ownership::InteractionDocument,
-             _: &::interaction::ownership::InteractionDOMMutationEmitter| {
+             _: &::interaction::mutation::InteractionDocument,
+             _: &::interaction::output::InteractionDOMMutationEmitter| {
                 DispatchListeners(
                     &self.state,
                     &self.bindings,
@@ -8455,8 +8470,8 @@ impl JavaScriptResourceClient<'_> {
         let runtime = RefCell::new(&mut *self.runtime);
         let listeners = Rc::new(
             |invocation: &EventListenerInvocation<'_>,
-             _: &::interaction::ownership::InteractionDocument,
-             _: &::interaction::ownership::InteractionDOMMutationEmitter| {
+             _: &::interaction::mutation::InteractionDocument,
+             _: &::interaction::output::InteractionDOMMutationEmitter| {
                 DispatchListeners(
                     &self.state,
                     &self.bindings,
@@ -8664,7 +8679,7 @@ fn DispatchListeners(
     invocation: &EventListenerInvocation<'_>,
     runtime: &mut dyn JavaScriptRuntime,
     realm: &JavaScriptRealm,
-) -> ::interaction::event::EventListenerResult {
+) -> ::interaction::events::EventListenerResult {
     DOMJavaScriptBindings::DispatchEventListeners(
         bindings,
         invocation,

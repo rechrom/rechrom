@@ -1,16 +1,15 @@
 //! Page assembly of call-scoped resident pointer geometry queries.
 use super::*;
 use foundation::{gfx, LayoutUnit, PhysicalSize, TouchAction};
-use interaction::hit_testing_unit::pointer_hit_test::{
+use interaction::embedder::hit_test::{
     PagePointerGeometry, PointerAdjustmentDOMFacts, PointerGeometryError, PointerHit,
     PreparedPointerHitTest,
 };
-use interaction::hit_test::{
-    core::{
-        layout::hit_test_location::HitTestLocation,
-        page::touch_adjustment::{self, TouchAdjustmentCandidateType},
-    },
-    resident::query_services::ResidentQueryViewport,
+use interaction::embedder::hit_test::{
+    HitTestLocation,
+    TouchAdjustmentCandidateType,
+    ResidentQueryViewport,
+    touch_adjustment::{self},
 };
 
 pub(super) struct PagePointerGeometryProvider(pub(super) std::rc::Weak<PageState>);
@@ -43,7 +42,7 @@ impl PagePointerGeometryProvider {
         if pending_selection {
             let selection = PageMouseFrameGeometry::CurrentSelection(&state);
             let document = state.document.borrow();
-            interaction::editing::core::editing::editing_position_context::CommitLayoutSelectionForFocus(
+            interaction::embedder::editing::CommitLayoutSelectionForFocus(
                 document.GetDocument(),
                 &mut state.layout_engine.borrow_mut(),
                 selection,
@@ -204,7 +203,7 @@ impl PagePointerGeometry for PagePointerGeometryProvider {
         &self,
         node: u64,
     ) -> Result<
-        Option<interaction::hit_test::core::layout::hit_test_result::HitTestNode>,
+        Option<interaction::embedder::hit_test::HitTestNode>,
         PointerGeometryError,
     > {
         self.QueryNoLifecycleUpdate(|query| query.EventHandlerHitTestNode(node))
@@ -229,7 +228,7 @@ impl PagePointerGeometry for PagePointerGeometryProvider {
     }
     fn InteractionTextSettings(
         &self,
-    ) -> Option<interaction::hit_testing_unit::pointer_hit_test::InteractionTextSettings> {
+    ) -> Option<interaction::embedder::hit_test::InteractionTextSettings> {
         let state = self.0.upgrade()?;
         let settings = state.interaction_text_settings.borrow().clone();
         settings

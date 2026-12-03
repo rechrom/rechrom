@@ -2,9 +2,10 @@
 
 use dom::{InteractionStateMutation, UserInteractionState, DOM};
 use interaction::{
-    event::{EventListenerInvocation, EventListenerResult},
-    input_event::{FocusEvent, FocusEventType, InputEvent},
-    Interaction, InteractionOutput,
+    Interaction,
+    events::{EventListenerInvocation, EventListenerResult},
+    input_events::{FocusEvent, FocusEventType, InputEvent},
+    output::InteractionOutput,
 };
 use javascript::javascript_runtime::{
     JavaScriptException, JavaScriptHostRuntime, JavaScriptRealm, JavaScriptRuntime,
@@ -17,11 +18,11 @@ use std::{
 use webapi::dom_bindings::DOMJavaScriptBindings;
 
 pub(crate) struct MonotonicEventClock;
-impl interaction::dispatch::core::dom::events::event::EventClock for MonotonicEventClock {
-    fn Now(&self) -> interaction::input::base::time::time::TimeTicks {
+impl interaction::events::EventClock for MonotonicEventClock {
+    fn Now(&self) -> interaction::events::TimeTicks {
         static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
         let elapsed = ORIGIN.get_or_init(std::time::Instant::now).elapsed();
-        interaction::input::base::time::time::TimeTicks::FromInternalValue(
+        interaction::events::TimeTicks::FromInternalValue(
             elapsed.as_micros().min((i64::MAX - 1) as u128) as i64 + 1,
         )
     }
@@ -33,22 +34,22 @@ impl interaction::dispatch::core::dom::events::event::EventClock for MonotonicEv
 /// Page-owned continuation entry, invoked by the binding before returning to
 /// author script. It borrows this call's Interaction/listener scope only.
 pub(crate) type FormSubmissionTransaction =
-    Rc<dyn for<'scope> Fn(&Interaction<'scope>, &interaction::InteractionDocument)>;
+    Rc<dyn for<'scope> Fn(&Interaction<'scope>, &interaction::mutation::InteractionDocument)>;
 
 pub(crate) type FormDataTransaction = Rc<
     dyn for<'scope> Fn(
         &Interaction<'scope>,
-        &interaction::InteractionDocument,
-        interaction::input_type::FormSubmissionToken,
+        &interaction::mutation::InteractionDocument,
+        interaction::output::FormSubmissionToken,
     ) -> Result<
-        Rc<interaction::dispatch::core::fileapi::form_data_object::FormDataObject>,
-        interaction::dispatch::core::fileapi::form_data_object::FormDataConstructionError,
+        Rc<interaction::fileapi::FormDataObject>,
+        interaction::fileapi::FormDataConstructionError,
     >,
 >;
 
 pub struct PageInteraction {
     form_data_transaction: Rc<RefCell<Option<FormDataTransaction>>>,
-    form_controller: Rc<interaction::default_actions_unit::form_controller::PageFormController>,
+    form_controller: Rc<interaction::embedder::forms::PageFormController>,
     form_submission_transaction: Rc<RefCell<Option<FormSubmissionTransaction>>>,
     engine: Interaction<'static>,
     listeners: Rc<PageListenerRouting>,
@@ -88,8 +89,8 @@ impl PageListenerRouting {
         DOMJavaScriptBindings::RunNavigationInvocation(&bindings, runtime, &mut |script| {
             let listeners = Rc::new(
                 |event: &EventListenerInvocation<'_>,
-                 document: &interaction::InteractionDocument,
-                 _: &interaction::InteractionDOMMutationEmitter| {
+                 document: &interaction::mutation::InteractionDocument,
+                 _: &interaction::output::InteractionDOMMutationEmitter| {
                     let Some(bindings) = self.Bindings(document) else {
                         return EventListenerResult::default();
                     };
@@ -105,21 +106,21 @@ impl PageListenerRouting {
 
     fn ForDocument(
         &self,
-        document: &interaction::InteractionDocument,
+        document: &interaction::mutation::InteractionDocument,
     ) -> Option<Rc<PageInteraction>> {
         self.frames
             .borrow()
             .upgrade()?
             .InteractionForDocument(document)
     }
-    fn Owns(&self, document: &interaction::InteractionDocument) -> bool {
+    fn Owns(&self, document: &interaction::mutation::InteractionDocument) -> bool {
         self.document
             .upgrade()
             .is_some_and(|owner| Rc::ptr_eq(&owner, document))
     }
     fn Bindings(
         &self,
-        document: &interaction::InteractionDocument,
+        document: &interaction::mutation::InteractionDocument,
     ) -> Option<Rc<RefCell<DOMJavaScriptBindings>>> {
         if self.Owns(document) {
             self.bindings.upgrade()
@@ -129,7 +130,7 @@ impl PageListenerRouting {
     }
     fn Dispatch(
         &self,
-        document: &interaction::InteractionDocument,
+        document: &interaction::mutation::InteractionDocument,
         invocation: &EventListenerInvocation<'_>,
         runtime: &mut dyn JavaScriptHostRuntime,
         report_error: &mut dyn FnMut(&JavaScriptException),
@@ -181,14 +182,15 @@ impl PageInteraction {
     }
     pub(crate) fn WindowView(
         &self,
-    ) -> Option<interaction::dispatch::core::events::ui_event::AbstractViewRef> {
+    ) -> Option<interaction::events::AbstractViewRef> {
         self.engine
+            .Query()
             .ResolveDOMEventTarget(&self.document, 0)?
             .AsAbstractView()
     }
     pub fn SetFormStateTaskRunner(
         &self,
-        runner: interaction::default_actions_unit::form_controller::FormStateTaskRunner,
+        runner: interaction::embedder::forms::FormStateTaskRunner,
     ) {
         self.form_controller.SetTaskRunner(runner);
     }
@@ -220,9 +222,9 @@ impl PageInteraction {
         document: Rc<RefCell<DOM>>,
         bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
         state: Rc<RefCell<UserInteractionState>>,
-        emitter: Option<interaction::InteractionOutputEmitter>,
+        emitter: Option<interaction::output::InteractionOutputEmitter>,
         selections: Rc<layout::editing::SelectionState>,
-        clock: Rc<dyn interaction::dispatch::core::dom::events::event::EventClock>,
+        clock: Rc<dyn interaction::events::EventClock>,
     ) -> Self {
         Self::InstallWithRetainedOwner(document, bindings, state, emitter, selections, clock, None)
     }
@@ -232,9 +234,9 @@ impl PageInteraction {
         bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
         state: Rc<RefCell<UserInteractionState>>,
         selections: Rc<layout::editing::SelectionState>,
-        clock: Rc<dyn interaction::dispatch::core::dom::events::event::EventClock>,
+        clock: Rc<dyn interaction::events::EventClock>,
         engine: Interaction<'static>,
-        controller: Rc<interaction::default_actions_unit::form_controller::PageFormController>,
+        controller: Rc<interaction::embedder::forms::PageFormController>,
     ) -> Self {
         Self::InstallWithRetainedOwner(
             document,
@@ -251,12 +253,12 @@ impl PageInteraction {
         document: Rc<RefCell<DOM>>,
         bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
         state: Rc<RefCell<UserInteractionState>>,
-        emitter: Option<interaction::InteractionOutputEmitter>,
+        emitter: Option<interaction::output::InteractionOutputEmitter>,
         selections: Rc<layout::editing::SelectionState>,
-        clock: Rc<dyn interaction::dispatch::core::dom::events::event::EventClock>,
+        clock: Rc<dyn interaction::events::EventClock>,
         retained: Option<(
             Interaction<'static>,
-            Rc<interaction::default_actions_unit::form_controller::PageFormController>,
+            Rc<interaction::embedder::forms::PageFormController>,
         )>,
     ) -> Self {
         let weak = Rc::downgrade(bindings);
@@ -330,7 +332,9 @@ impl PageInteraction {
         // EventTarget listener interest is a retained read-only owner, separate
         // from the call-scoped JavaScript listener dispatcher. Boundary event
         // phases re-query it after synchronous listener mutation.
-        engine.SetEventListenerInterest(Some(Rc::new(bindings.borrow().EventListenerInterest())));
+        engine.Bind(interaction::mutation::InteractionBinding::EventListenerInterest(Some(
+            Rc::new(bindings.borrow().EventListenerInterest()),
+        )));
         let selection_read_engine = engine.clone();
         let selection_read_document = document.clone();
         let selection_write_engine = engine.clone();
@@ -339,10 +343,10 @@ impl PageInteraction {
             .borrow_mut()
             .SetDOMSelectionHost(Some(webapi::dom_bindings::DOMSelectionHost {
                 read: Rc::new(move || {
-                    selection_read_engine.DOMSelectionSnapshot(&selection_read_document)
+                    selection_read_engine.Query().DOMSelectionSnapshot(&selection_read_document)
                 }),
                 write: Rc::new(move |range| selection_write_engine.SetDOMSelectionFromRange(range)),
-                text: Rc::new(move || selection_text_engine.DOMSelectionText()),
+                text: Rc::new(move || selection_text_engine.Query().DOMSelectionText()),
             }));
         let text_selection_read_engine = engine.clone();
         let text_selection_read_document = document.clone();
@@ -352,6 +356,7 @@ impl PageInteraction {
             webapi::dom_bindings::TextControlSelectionHost {
                 read: Rc::new(move |id| {
                     text_selection_read_engine
+                        .Query()
                         .TextControlSelectionSnapshot(&text_selection_read_document, id)
                 }),
                 write: Rc::new(move |id, start, end, backward| {
@@ -370,10 +375,10 @@ impl PageInteraction {
         bindings
             .borrow_mut()
             .SetDOMEventTargetResolver(Rc::new(move |id| {
-                target_engine.ResolveDOMEventTarget(&target_document, id)
+                target_engine.Query().ResolveDOMEventTarget(&target_document, id)
             }));
         let form_controller = retained_controller.unwrap_or_else(|| {
-            interaction::default_actions_unit::form_controller::PageFormController::Install(
+            interaction::embedder::forms::PageFormController::Install(
                 document.clone(),
                 engine.clone(),
             )
@@ -401,7 +406,7 @@ impl PageInteraction {
                 let listeners = close_listeners.clone();
                 let errors = close_errors.clone();
                 let reporter = close_reporter.clone();
-                let scoped_listeners = Rc::new(move |invocation: &EventListenerInvocation<'_>, source_document: &interaction::InteractionDocument, _: &interaction::InteractionDOMMutationEmitter| {
+                let scoped_listeners = Rc::new(move |invocation: &EventListenerInvocation<'_>, source_document: &interaction::mutation::InteractionDocument, _: &interaction::output::InteractionDOMMutationEmitter| {
                     listeners.Dispatch(source_document, invocation, &mut **shared_runtime.borrow_mut(), &mut |error| {
                         if let Some(report) = reporter.borrow().clone() { report(error); }
                         else { errors.borrow_mut().push(error.clone()); }
@@ -424,7 +429,7 @@ impl PageInteraction {
                     Ok(false)
                 }
                 webapi::dom_bindings::PointerCaptureOperation::Has => {
-                    Ok(capture_engine.HasPointerCapture(&capture_document, pointer_id, target))
+                    Ok(capture_engine.Query().HasPointerCapture(&capture_document, pointer_id, target))
                 }
             },
         )));
@@ -438,7 +443,7 @@ impl PageInteraction {
             let listeners = command_listeners.clone();
             let reporter = command_reporter.clone();
             let errors = command_errors.clone();
-            let scoped_listeners = Rc::new(move |invocation: &EventListenerInvocation<'_>, source_document: &interaction::InteractionDocument, _: &interaction::InteractionDOMMutationEmitter| {
+            let scoped_listeners = Rc::new(move |invocation: &EventListenerInvocation<'_>, source_document: &interaction::mutation::InteractionDocument, _: &interaction::output::InteractionDOMMutationEmitter| {
                 listeners.Dispatch(source_document, invocation, &mut **scoped_runtime.borrow_mut(), &mut |error| {
                     if let Some(report) = reporter.borrow().clone() { report(error); }
                     else { errors.borrow_mut().push(error.clone()); }
@@ -465,8 +470,8 @@ impl PageInteraction {
                 let reporter = execute_reporter.clone();
                 let scoped_listeners = Rc::new(
                     move |invocation: &EventListenerInvocation<'_>,
-                          source_document: &interaction::InteractionDocument,
-                          _: &interaction::InteractionDOMMutationEmitter| {
+                          source_document: &interaction::mutation::InteractionDocument,
+                          _: &interaction::output::InteractionDOMMutationEmitter| {
                         listeners.Dispatch(
                             source_document,
                             invocation,
@@ -529,8 +534,8 @@ impl PageInteraction {
                 };
                 let scoped_runtime = RefCell::new(runtime);
                 let listeners = Rc::new(|invocation: &EventListenerInvocation<'_>,
-                source_document: &interaction::ownership::InteractionDocument,
-                _: &interaction::ownership::InteractionDOMMutationEmitter| {
+                source_document: &interaction::mutation::InteractionDocument,
+                _: &interaction::output::InteractionDOMMutationEmitter| {
                 focus_listeners.Dispatch(source_document, invocation,
                     &mut **scoped_runtime.borrow_mut(), &mut |error| {
                         let reporter = focus_reporter.borrow().clone();
@@ -568,8 +573,8 @@ impl PageInteraction {
                 };
                 let scoped_runtime = RefCell::new(runtime);
                 let listeners = Rc::new(|invocation: &EventListenerInvocation<'_>,
-                source_document: &interaction::ownership::InteractionDocument,
-                _: &interaction::ownership::InteractionDOMMutationEmitter| {
+                source_document: &interaction::mutation::InteractionDocument,
+                _: &interaction::output::InteractionDOMMutationEmitter| {
                 click_listeners.Dispatch(source_document, invocation,
                     &mut **scoped_runtime.borrow_mut(), &mut |error| {
                         let reporter = click_reporter.borrow().clone();
@@ -610,12 +615,12 @@ impl PageInteraction {
         let validation_errors = errors.clone();
         let validation_reporter = error_reporter.clone();
         bindings.borrow_mut().SetFormValidationHandler(Some(Rc::new(move |id, report, runtime| {
-            let Some(_bindings) = validation_bindings.upgrade() else {return Err(interaction::default_actions_unit::form_validation::ValidationRequired::PatternEngine);};
+            let Some(_bindings) = validation_bindings.upgrade() else {return Err(interaction::forms::ValidationRequired::PatternEngine);};
             let scoped_runtime = RefCell::new(runtime);
             let scoped_listeners = validation_listeners.clone();
             let scoped_reporter = validation_reporter.clone();
             let scoped_errors = validation_errors.clone();
-            let listeners = Rc::new(move |invocation: &EventListenerInvocation<'_>, source_document: &interaction::ownership::InteractionDocument, _: &interaction::ownership::InteractionDOMMutationEmitter| {
+            let listeners = Rc::new(move |invocation: &EventListenerInvocation<'_>, source_document: &interaction::mutation::InteractionDocument, _: &interaction::output::InteractionDOMMutationEmitter| {
                 scoped_listeners.Dispatch(source_document, invocation, &mut **scoped_runtime.borrow_mut(), &mut |error| {
                     if let Some(reporter) = scoped_reporter.borrow().clone() {reporter(error);} else {scoped_errors.borrow_mut().push(error.clone());}
                 })
@@ -635,7 +640,7 @@ impl PageInteraction {
         bindings.borrow_mut().SetFormSubmissionHandler(Some(Rc::new(move |id, submitter, dispatch_event, runtime| {
             let Some(_bindings) = submit_bindings.upgrade() else { return; };
             let scoped_runtime = RefCell::new(runtime);
-            let listeners = Rc::new(|invocation: &EventListenerInvocation<'_>, source_document: &interaction::ownership::InteractionDocument, _: &interaction::ownership::InteractionDOMMutationEmitter| {
+            let listeners = Rc::new(|invocation: &EventListenerInvocation<'_>, source_document: &interaction::mutation::InteractionDocument, _: &interaction::output::InteractionDOMMutationEmitter| {
                 submit_listeners.Dispatch(source_document, invocation, &mut **scoped_runtime.borrow_mut(), &mut |error| {
                     if let Some(reporter) = submit_reporter.borrow().clone() { reporter(error); }
                     else { submit_errors.borrow_mut().push(error.clone()); }
@@ -654,7 +659,7 @@ impl PageInteraction {
         let construct_reporter = error_reporter.clone();
         bindings.borrow_mut().SetFormDataConstructor(Some(Rc::new(move |form, submitter, runtime| {
             let scoped_runtime = RefCell::new(runtime);
-            let listeners = Rc::new(|invocation: &EventListenerInvocation<'_>, source_document: &interaction::ownership::InteractionDocument, _: &interaction::ownership::InteractionDOMMutationEmitter| {
+            let listeners = Rc::new(|invocation: &EventListenerInvocation<'_>, source_document: &interaction::mutation::InteractionDocument, _: &interaction::output::InteractionDOMMutationEmitter| {
                 construct_listeners.Dispatch(source_document, invocation, &mut **scoped_runtime.borrow_mut(), &mut |error| {
                     if let Some(reporter) = construct_reporter.borrow().clone() { reporter(error); }
                     else { construct_errors.borrow_mut().push(error.clone()); }
@@ -662,10 +667,10 @@ impl PageInteraction {
             });
             let scoped = construct_engine.WithScopedListeners(listeners);
             match scoped.CreateFormData(&construct_document, form, submitter)? {
-                interaction::FormDataCreation::Ready(data) => Ok(data),
-                interaction::FormDataCreation::NeedsLifecycle(token) => {
+                interaction::output::FormDataCreation::Ready(data) => Ok(data),
+                interaction::output::FormDataCreation::NeedsLifecycle(token) => {
                     let transaction = construct_transaction.borrow().clone().ok_or(
-                        interaction::dispatch::core::fileapi::form_data_object::FormDataConstructionError::InvalidState("FormData lifecycle service is unavailable."),
+                        interaction::fileapi::FormDataConstructionError::InvalidState("FormData lifecycle service is unavailable."),
                     )?;
                     transaction(&scoped, &construct_document, token)
                 }
@@ -696,18 +701,18 @@ impl PageInteraction {
     pub(crate) fn BindRealm(&self, realm: &JavaScriptRealm) {
         *self.listeners.realm.borrow_mut() = realm.Downgrade();
     }
-    pub(crate) fn OwnsDocument(&self, document: &interaction::InteractionDocument) -> bool {
+    pub(crate) fn OwnsDocument(&self, document: &interaction::mutation::InteractionDocument) -> bool {
         self.listeners.Owns(document)
     }
     pub(crate) fn BindingsForDocument(
         &self,
-        document: &interaction::InteractionDocument,
+        document: &interaction::mutation::InteractionDocument,
     ) -> Option<Rc<RefCell<DOMJavaScriptBindings>>> {
         self.listeners.Bindings(document)
     }
     pub(crate) fn DispatchListeners(
         &self,
-        document: &interaction::InteractionDocument,
+        document: &interaction::mutation::InteractionDocument,
         invocation: &EventListenerInvocation<'_>,
         runtime: &mut dyn JavaScriptRuntime,
         realm: &JavaScriptRealm,
@@ -779,6 +784,15 @@ impl PageInteraction {
     pub fn Engine(&self) -> &Interaction<'static> {
         &self.engine
     }
+    /// The engine's input door over this owner's Document, outside any
+    /// script turn.
+    pub(crate) fn Apply(
+        &self,
+        mutation: interaction::mutation::InteractionMutation<'_>,
+    ) -> Result<interaction::output::InteractionResult, interaction::output::InteractionError> {
+        self.engine
+            .Apply(mutation, interaction::mutation::TurnScope::Document(&self.document))
+    }
 
     /// Lend the current host invocation to popup lifecycle dispatch. This
     /// scope can synchronously reenter DOM bindings and never retains runtime.
@@ -802,7 +816,15 @@ impl PageInteraction {
         among_children_only: bool,
     ) {
         self.WithScriptRuntime(runtime, |scoped| {
-            scoped.RemoveFocusedElementOfSubtree(&self.document, node_id, among_children_only)
+            scoped
+                .Apply(
+                    interaction::mutation::InteractionMutation::RemoveFocusedElementOfSubtree {
+                        node: node_id,
+                        among_children_only,
+                    },
+                    interaction::mutation::TurnScope::Document(&self.document),
+                )
+                .unwrap_or_else(|error| panic!("{error}"));
         });
     }
 }
@@ -828,7 +850,7 @@ impl PageInteraction {
         runtime: &mut dyn JavaScriptHostRuntime,
     ) -> Result<
         bool,
-        interaction::popup_lifecycle::PointerDomError,
+        interaction::embedder::popup::PointerDomError,
     > {
         // PopupLifecycle::ApplyPopupMutation owns only the popover and
         // dialog method mutations (HTMLElement::ShowPopoverInternal,
@@ -849,7 +871,7 @@ impl PageInteraction {
     pub(crate) fn DrainPopupLifecycle(
         &self,
         runtime: &mut dyn JavaScriptHostRuntime,
-    ) -> Result<(), interaction::popup_lifecycle::PointerDomError>
+    ) -> Result<(), interaction::embedder::popup::PointerDomError>
     {
         // Popover/dialog attribute hooks run only for a recorded lifecycle
         // fact (HTMLElement::AttributeChanged popover branch,

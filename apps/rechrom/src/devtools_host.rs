@@ -224,8 +224,8 @@ fn attach_commands_with_expected_viewport(
     }));
     let wheel_commands = commands.clone();
     devtools::set_wheel_handler(Arc::new(move |wheel| {
-        use interaction::input_event::EventModifiers;
-        use interaction::input_event::Offset;
+        use interaction::input_events::EventModifiers;
+        use interaction::input_events::Offset;
         let phase = match wheel.phase.as_str() {
             "began" => winit::event::TouchPhase::Started,
             "changed" | "none" => winit::event::TouchPhase::Moved,
@@ -285,8 +285,8 @@ fn attach_commands_with_expected_viewport(
     }));
     let mouse_commands = commands.clone();
     devtools::set_mouse_handler(Arc::new(move |mouse| {
-        use interaction::input_event::Offset;
-        use interaction::input_event::{InputEvent, MouseButton, MouseEvent, MouseEventType};
+        use interaction::input_events::Offset;
+        use interaction::input_events::{InputEvent, MouseButton, MouseEvent, MouseEventType};
         let button = match mouse.button.as_str() {
             "none" => MouseButton::kNone,
             "left" => MouseButton::kPrimary,
@@ -343,7 +343,7 @@ fn attach_commands_with_expected_viewport(
     }));
     let text_commands = commands.clone();
     devtools::set_insert_text_handler(Arc::new(move |text| {
-        use interaction::input_event::{InputEvent, TextInputEvent};
+        use interaction::input_events::{InputEvent, TextInputEvent};
         text_commands
             .send(Command::QueuedInput {
                 input: InputEvent::TextInput(TextInputEvent {
@@ -357,7 +357,7 @@ fn attach_commands_with_expected_viewport(
     }));
     let composition_commands = commands.clone();
     devtools::set_ime_composition_handler(Arc::new(move |composition| {
-        use interaction::input_event::{CompositionEvent, CompositionEventType, InputEvent};
+        use interaction::input_events::{CompositionEvent, CompositionEventType, InputEvent};
 
         // CDP already uses Blink's UTF-16 composition-selection contract.
         let selection = Some((composition.selection_start, composition.selection_end));
@@ -376,7 +376,7 @@ fn attach_commands_with_expected_viewport(
     }));
     let key_commands = commands.clone();
     devtools::set_key_handler(Arc::new(move |key| {
-        use interaction::input_event::{
+        use interaction::input_events::{
             DomCodeForKey, EventModifiers, InputEvent, KeyEvent, KeyEventType, LegacyKeyCode,
         };
         let modifiers = EventModifiers {
@@ -390,7 +390,7 @@ fn attach_commands_with_expected_viewport(
         let mut input = KeyEvent {
             is_standalone_char: key.event_type == "char",
             timestamp: Some(queued_at),
-                    edit_commands: key.commands.iter().map(|command| interaction::input::public::mojom::input::input_handler::EditCommand::new(command.to_string())).collect(),
+                    edit_commands: key.commands.iter().map(|command| interaction::input_events::web::EditCommand::new(command.to_string())).collect(),
                     r#type: match key.event_type.as_str() {
                         "keyUp" => KeyEventType::kUp,
                         "char" => KeyEventType::kChar,

@@ -2,15 +2,16 @@
 //! web_frame_widget_impl.cc:3507-3509. Retained services contain no Page loan.
 use super::local_frame::LocalFrameDomain;
 use super::*;
-use interaction::input_event::{ConvertedWebInputEvent, InputEvent, WebGestureEvent};
-use interaction::native_interaction::{InteractionError, InteractionHost};
-use interaction::core::events::web_input_event_conversion::{self as conversion, LocalFrameView};
-use interaction::input::{
-    base::time::time::TimeTicks,
-    public::common::input::{
-        web_input_event::WebInputEventPayload, web_keyboard_event::WebKeyboardEvent,
-        web_mouse_event::WebMouseEvent, web_mouse_wheel_event::WebMouseWheelEvent,
-        web_pointer_event::WebPointerEvent,
+use interaction::input_events::{ConvertedWebInputEvent, InputEvent, WebGestureEvent};
+use interaction::{output::InteractionError, embedder::event_handler::InteractionHost};
+use interaction::embedder::event_handler::{
+    LocalFrameView,
+    web_input_event_conversion::{self as conversion},
+};
+use interaction::{
+    events::TimeTicks,
+    input_events::web::{
+        WebInputEventPayload, WebKeyboardEvent, WebMouseEvent, WebMouseWheelEvent, WebPointerEvent,
     },
 };
 
@@ -43,7 +44,7 @@ pub(super) struct NativeEventHandlerHostState {
     pub plugins: crate::plugin_registry::PagePluginRegistry,
     pub layout_shift_trackers: RefCell<HashMap<u64, Rc<dyn LayoutShiftInputTracker>>>,
     pub accessibility_caches: RefCell<HashMap<u64, Rc<dyn TouchAccessibilityCache>>>,
-    pub system_cursor_size_dip: Cell<Option<interaction::core::input::event_handler_cursor::SizeF>>,
+    pub system_cursor_size_dip: Cell<Option<interaction::output::SizeF>>,
     pub autofill_clients: RefCell<HashMap<u64, Rc<dyn AutofillInputClient>>>,
     pub record_replay_clients: RefCell<HashMap<u64, Rc<dyn RecordReplayInputClient>>>,
     pub prescient_networking: RefCell<HashMap<u64, Rc<dyn PrescientNetworking>>>,
@@ -72,8 +73,8 @@ pub(super) fn CurrentInputStartTime() -> Option<TimeTicks> {
     })
 }
 pub(super) fn CurrentInputNavigationModifiers(
-) -> Option<interaction::default::core::loader::navigation_policy::NavigationEventModifiers> {
-    use interaction::default::core::loader::navigation_policy::CurrentInputNavigationModifiers;
+) -> Option<interaction::embedder::navigation::NavigationEventModifiers> {
+    use interaction::embedder::navigation::CurrentInputNavigationModifiers;
     CURRENT_INPUT.with(|current| {
         let event = current.borrow();
         match event.as_ref()? {
@@ -94,7 +95,7 @@ impl Drop for CurrentInputScope {
 
 pub(super) struct NativeEventHandlerHost {
     domain: Weak<LocalFrameDomain>,
-    document: interaction::InteractionDocument,
+    document: interaction::mutation::InteractionDocument,
 }
 impl NativeEventHandlerHost {
     pub(super) fn new(domain: &Rc<LocalFrameDomain>, token: u64) -> Rc<Self> {
@@ -152,7 +153,7 @@ impl InteractionHost for NativeEventHandlerHost {
         _event: &WebKeyboardEvent,
     ) -> Result<
         Option<
-            interaction::dispatch::public::platform::web_input_event_result::WebInputEventResult,
+            interaction::output::WebInputEventResult,
         >,
         InteractionError,
     > {
@@ -168,10 +169,10 @@ impl InteractionHost for NativeEventHandlerHost {
     fn FocusedPluginKeyboardState(
         &self,
     ) -> Result<
-        interaction::core::frame::web_frame_widget_impl::FocusedPluginKeyboardState,
+        interaction::embedder::event_handler::FocusedPluginKeyboardState,
         InteractionError,
     > {
-        use interaction::core::frame::web_frame_widget_impl::FocusedPluginKeyboardState;
+        use interaction::embedder::event_handler::FocusedPluginKeyboardState;
         let domain = self.Domain()?;
         let root =
             super::local_frame_event_handler::NativeEventHandlerFrame::new(&domain, domain.root);
@@ -183,7 +184,7 @@ impl InteractionHost for NativeEventHandlerHost {
         };
         let Some(focused) = domain
             .FocusInteraction(token)
-            .and_then(|interaction| interaction.DocumentActiveElementNode())
+            .and_then(|interaction| interaction.Query().DocumentActiveElementNode())
         else {
             return Ok(FocusedPluginKeyboardState::NotEmbeddedObject);
         };
@@ -242,7 +243,7 @@ impl InteractionHost for NativeEventHandlerHost {
             _ => None,
         }
         .unwrap_or_else(std::time::Instant::now);
-        use interaction::host_event_clock::HostInputClock;
+        use interaction::input_events::HostInputClock;
         let timestamp = page.compositor_executor.TimeForInstant(instant);
         Ok(timestamp)
     }
@@ -294,16 +295,16 @@ impl InteractionHost for NativeEventHandlerHost {
         let transformed = self.TransformMouseEvent(event)?;
         let point = transformed.PositionInRootFrame();
         let location =
-            interaction::hit_test::core::layout::hit_test_location::HitTestLocation::FromPoint(
+            interaction::embedder::hit_test::HitTestLocation::FromPoint(
                 foundation::gfx::Point::new(point.x().floor() as i32, point.y().floor() as i32),
             );
-        use interaction::hit_testing_unit::pointer_hit_test::PagePointerGeometry;
+        use interaction::embedder::hit_test::PagePointerGeometry;
         let mut hit = super::pointer_geometry::PagePointerGeometryProvider(Rc::downgrade(&page))
             .HitTest(
                 location,
-                interaction::hit_test::core::layout::hit_test_request::RequestType::kReadOnly
+                interaction::embedder::hit_test::RequestType::kReadOnly
                     as u32
-                    | interaction::hit_test::core::layout::hit_test_request::RequestType::kActive
+                    | interaction::embedder::hit_test::RequestType::kActive
                         as u32,
             )
             .map_err(|error| {
@@ -380,20 +381,14 @@ impl InteractionHost for NativeEventHandlerHost {
     }
 }
 
-use interaction::event_handling_unit::{
-    event_handler_binding::{PageEventHandlerEmbedding, PageEventHandlerSource},
-    event_handler_frame::{
-        PageEventHandlerCoordinates, PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient,
-        PageEventHandlerChromeClient, PageEventHandlerCursorClient,
-        PageEventHandlerHitTestLifecycle,
-    },
+use interaction::embedder::event_handler::{
+    PageEventHandlerEmbedding, PageEventHandlerSource, PageEventHandlerCoordinates,
+    PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient, PageEventHandlerChromeClient,
+    PageEventHandlerCursorClient, PageEventHandlerHitTestLifecycle,
 };
-use interaction::{
-    event_handling_unit::event_handler_services::EventHandlerTaskRunner,
-    hit_testing_unit::pointer_hit_test::PagePointerGeometry,
-};
-use interaction::dispatch::core::dom::events::event::EventTargetRef;
-use interaction::hit_test::core::layout::hit_test_location::HitTestLocation;
+use interaction::embedder::{event_handler::EventHandlerTaskRunner, hit_test::PagePointerGeometry};
+use interaction::events::EventTargetRef;
+use interaction::embedder::hit_test::HitTestLocation;
 
 /// Stable frame connections only. The native binder lends listener/manager
 /// projections synchronously and retains neither Page nor its mutable engines.
@@ -476,7 +471,7 @@ impl PageEventHandlerEmbedding for NativeEventHandlerEmbedding {
     }
     fn MiddleClickAutoscrollFrame(
         &self,
-    ) -> Option<Rc<dyn interaction::default::core::page::autoscroll_controller::AutoscrollFrame>>
+    ) -> Option<Rc<dyn interaction::embedder::event_handler::AutoscrollFrame>>
     {
         Some(super::middle_click_autoscroll::MiddleClickFrame::new(
             &self.Domain(),
@@ -530,7 +525,7 @@ impl NativeEventHandlerChrome {
     }
     // Element::DefaultToolTip and the form-control overrides. Validity and
     // FileList remain with their existing owners; this computes no new state.
-    fn DefaultToolTip(&self, result: &interaction::core::input::event_handler::HitTestResult) -> Option<String> {
+    fn DefaultToolTip(&self, result: &interaction::embedder::event_handler::HitTestResult) -> Option<String> {
         let id = result.InnerNode()?.Id();
         let (domain, _) = self.Owners();
         let identity =
@@ -586,7 +581,7 @@ impl NativeEventHandlerChrome {
         let engine = domain
             .FocusInteraction(token)
             .expect("tooltip control Interaction");
-        let validation = interaction::default_actions_unit::form_validation::ControlValidity(
+        let validation = interaction::forms::ControlValidity(
             &document.Handle(),
             &engine.FormControlState(),
             control,
@@ -601,7 +596,7 @@ impl NativeEventHandlerChrome {
     fn SelectNativeCursor(
         &self,
         location: &HitTestLocation,
-        result: &interaction::hit_testing_unit::pointer_hit_test::PointerHitResult,
+        result: &interaction::embedder::hit_test::PointerHitResult,
     ) {
         let (domain, page) = self.Owners();
         let frame =
@@ -688,7 +683,7 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
     fn MouseDidMoveOverElement(
         &self,
         location: &HitTestLocation,
-        result: &interaction::core::input::event_handler::HitTestResult,
+        result: &interaction::embedder::event_handler::HitTestResult,
     ) {
         let (_, page) = self.Owners();
         let url = result
@@ -750,7 +745,7 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
     }
 }
 impl PageEventHandlerCursorClient for NativeEventHandlerChrome {
-    fn SelectAndSetCursor(&self, location: &HitTestLocation, result: &interaction::core::input::event_handler::HitTestResult) {
+    fn SelectAndSetCursor(&self, location: &HitTestLocation, result: &interaction::embedder::event_handler::HitTestResult) {
         self.SelectNativeCursor(location, result);
     }
     fn CursorUpdateTimerFired(&self) {
@@ -773,8 +768,8 @@ impl PageEventHandlerCursorClient for NativeEventHandlerChrome {
         let point = page.web_view_zoom.borrow().ViewportToRootFrame(point);
         let location = HitTestLocation::FromPointF(point);
         let result = super::pointer_geometry::PagePointerGeometryProvider(Rc::downgrade(&page))
-            .HitTest(location.clone(), interaction::hit_test::core::layout::hit_test_request::RequestType::kReadOnly as u32
-                | interaction::hit_test::core::layout::hit_test_request::RequestType::kAllowChildFrameContent as u32)
+            .HitTest(location.clone(), interaction::embedder::hit_test::RequestType::kReadOnly as u32
+                | interaction::embedder::hit_test::RequestType::kAllowChildFrameContent as u32)
             .unwrap_or_else(|error| std::panic::panic_any(InteractionError::SourceInput(format!("cursor timer: {error:?}"))));
         self.SelectNativeCursor(&location, &result.result);
     }

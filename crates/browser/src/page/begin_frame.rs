@@ -2,7 +2,7 @@
 //! interaction owns coalescing, and Page owns dispatch and lifecycle ordering.
 use super::*;
 use foundation::begin_frame::{BeginFrameArgs, BeginFrameSource};
-use interaction::{frame_aligned_input_queue::FrameAlignedInputQueue, input_event::InputEvent};
+use interaction::input_events::{FrameAlignedInputQueue, InputEvent};
 use std::time::Instant;
 
 #[derive(Default)]
@@ -25,9 +25,9 @@ impl Page {
     }
     pub fn DiscardWheelForDetachedDocument(
         &mut self,
-        wheel: &interaction::input_event::WheelEvent,
+        wheel: &interaction::input_events::WheelEvent,
     ) -> io::Result<()> {
-        for acknowledgement in interaction::WheelDOMAcknowledgements(wheel, false) {
+        for acknowledgement in interaction::output::WheelDOMAcknowledgements(wheel, false) {
             self.RouteImplInput(InputToImpl::WheelDOMAcknowledgement {
                 request: acknowledgement.request,
                 default_prevented: false,
@@ -35,7 +35,7 @@ impl Page {
         }
         Ok(())
     }
-    pub fn GestureTouchActionFilterHandle(&self) -> interaction::input::ui::events::gesture_detection::filtered_gesture_provider::GestureTouchActionFilterHandle{
+    pub fn GestureTouchActionFilterHandle(&self) -> interaction::input_events::web::GestureTouchActionFilterHandle{
         self.MainThreadEventQueue().TouchActionFilterHandle()
     }
     pub(super) fn NextGestureDeadline(&self, now: Instant) -> Option<Instant> {
@@ -50,8 +50,8 @@ impl Page {
     }
     fn DispatchGeneratedGestures(&mut self, inputs: &FrameAlignedInputQueue) -> io::Result<()> {
         for gesture in inputs.TakeGeneratedGestures() {
-            let packet = interaction::frame_aligned_input_queue::OwnedInputPacket::FromCanonical(
-                interaction::input_event::ConvertedWebInputEvent::Gesture(gesture.clone()),
+            let packet = interaction::input_events::OwnedInputPacket::FromCanonical(
+                interaction::input_events::ConvertedWebInputEvent::Gesture(gesture.clone()),
             );
             self.DispatchInputWithoutLifecyclePacket(
                 &InputEvent::Gesture(gesture),
@@ -123,7 +123,7 @@ impl Page {
     pub fn QueueCanonicalFrameInput(
         &mut self,
         input: InputEvent,
-        packet: interaction::frame_aligned_input_queue::OwnedInputPacket,
+        packet: interaction::input_events::OwnedInputPacket,
         queued_at: Instant,
         samples: usize,
     ) -> io::Result<()> {
@@ -131,12 +131,12 @@ impl Page {
     }
     pub fn QueueBrowserGesture(
         &mut self,
-        gesture: interaction::input_event::WebGestureEvent,
+        gesture: interaction::input_events::WebGestureEvent,
         dispatch_id: u64,
         queued_at: Instant,
     ) -> io::Result<()> {
-        let packet = interaction::frame_aligned_input_queue::OwnedInputPacket::FromCanonical(
-            interaction::input_event::ConvertedWebInputEvent::Gesture(gesture.clone()),
+        let packet = interaction::input_events::OwnedInputPacket::FromCanonical(
+            interaction::input_events::ConvertedWebInputEvent::Gesture(gesture.clone()),
         );
         self.QueueFrameInputWithPacket(
             InputEvent::Gesture(gesture),
@@ -149,7 +149,7 @@ impl Page {
     fn QueueFrameInputWithPacket(
         &mut self,
         input: InputEvent,
-        packet: Option<interaction::frame_aligned_input_queue::OwnedInputPacket>,
+        packet: Option<interaction::input_events::OwnedInputPacket>,
         queued_at: Instant,
         samples: usize,
         browser_gesture_dispatch_id: Option<u64>,
@@ -379,7 +379,7 @@ impl Page {
                     let geometry = super::pointer_geometry::PagePointerGeometryProvider(
                         Rc::downgrade(&self.state),
                     );
-                    interaction::hit_testing_unit::pointer_hit_test::PagePointerGeometry::PrepareLifecycleExceptPaint(&geometry)
+                    interaction::embedder::hit_test::PagePointerGeometry::PrepareLifecycleExceptPaint(&geometry)
                         .map_err(|error| io::Error::other(format!(
                             "synthetic hover geometry: {error:?}"
                         )))?;
@@ -429,7 +429,7 @@ impl Page {
                 // Preserve the compositor clock origin while crossing into
                 // Blink's independent source input timestamp value type.
                 let autoscroll_now =
-                    interaction::input::base::time::time::TimeTicks::FromInternalValue(
+                    interaction::events::TimeTicks::FromInternalValue(
                         compositor_now.since_origin().InMicroseconds(),
                     );
                 if let Some(scripts) = &mut self.scripts {
@@ -440,8 +440,15 @@ impl Page {
                     )?;
                 } else {
                     self.interaction
-                        .AnimateSelectionAutoscroll(&self.state.document.Handle(), autoscroll_now)
-                        .map_err(io::Error::other)?;
+                        .Apply(
+                            interaction::mutation::InteractionMutation::SelectionAutoscroll(
+                                autoscroll_now,
+                            ),
+                            interaction::mutation::TurnScope::Document(
+                                &self.state.document.Handle(),
+                            ),
+                        )
+                        .map_err(|error| io::Error::other(error.to_string()))?;
                 }
             }
             self.state
@@ -666,8 +673,8 @@ impl Page {
         // acknowledgement lifetime; no second host queue is materialized.
         let inputs = self.MainThreadEventQueue().clone();
         let dispatch =
-            |entry: interaction::frame_aligned_input_queue::QueuedFrameInput,
-             packet: interaction::frame_aligned_input_queue::BorrowedInputPacket<'_>| {
+            |entry: interaction::input_events::QueuedFrameInput,
+             packet: interaction::input_events::BorrowedInputPacket<'_>| {
                 let dispatch_started = Instant::now();
                 let _input_context = browser_tracing::enabled().then(|| {
                     browser_tracing::scope(browser_tracing::Context {
@@ -697,7 +704,7 @@ impl Page {
                         .Event()
                         .AsAny()
                         .downcast_ref::<
-                            interaction::input::public::common::input::web_mouse_event::WebMouseEvent,
+                            interaction::input_events::web::WebMouseEvent,
                         >()
                     {
                         input_trace.set("web_button", web.pointer_properties.button as i16 as f64);
@@ -718,11 +725,11 @@ impl Page {
                     entry.browser_gesture_dispatch_id.is_some(),
                 );
                 if result.is_ok() && matches!(&entry.input, InputEvent::Touch(_)) {
-                    inputs.SetTouchAction(self.interaction.CurrentTouchActionForGesture());
+                    inputs.SetTouchAction(self.interaction.Query().CurrentTouchActionForGesture());
                 }
                 let consumed = result.as_ref().is_ok_and(|result| {
                 if matches!(&entry.input, InputEvent::Gesture(_)) {
-                    result.input_result.map_or(result.default_prevented, |result| result != interaction::dispatch::public::platform::web_input_event_result::WebInputEventResult::kNotHandled)
+                    result.input_result.map_or(result.default_prevented, |result| result != interaction::output::WebInputEventResult::kNotHandled)
                 } else {
                     result.default_prevented
                 }

@@ -87,7 +87,7 @@ pub(super) fn InstallRootDocumentInteraction(
     scripts: &Option<Box<PageScripts>>,
 ) -> (
     interaction::Interaction<'static>,
-    Option<Rc<interaction::default_actions_unit::form_controller::PageFormController>>,
+    Option<Rc<interaction::embedder::forms::PageFormController>>,
 ) {
     let interaction = if let Some(scripts) = &scripts {
         scripts.Engine()
@@ -114,9 +114,11 @@ pub(super) fn InstallRootDocumentInteraction(
             .DidBindDocument(domain.root, true, &state.document.Handle());
         interaction
     };
-    interaction.BindWindowPerformance(state.window_performance_timing.EventTimingSource());
+    interaction.Bind(interaction::mutation::InteractionBinding::WindowPerformance(
+        state.window_performance_timing.EventTimingSource(),
+    ));
     let form_controller = if scripts.is_none() {
-        let controller = interaction::default_actions_unit::form_controller::PageFormController::Install(
+        let controller = interaction::embedder::forms::PageFormController::Install(
             state.document.Handle(),
             interaction.clone(),
         );
@@ -138,21 +140,19 @@ pub(super) fn InstallRootDocumentInteraction(
         None
     };
     let interaction_geometry = state.InteractionMouseFrameGeometry();
-    interaction.SetMouseFrameGeometry(Some(interaction_geometry.clone()));
-    interaction.BindPointerInput(
-        Rc::new(pointer_geometry::PagePointerGeometryProvider(
+    interaction.Bind(interaction::mutation::InteractionBinding::MouseFrameGeometry(Some(
+        interaction_geometry.clone(),
+    )));
+    interaction.Bind(interaction::mutation::InteractionBinding::PointerInput {
+        geometry: Rc::new(pointer_geometry::PagePointerGeometryProvider(Rc::downgrade(&state))),
+        controls: Rc::new(pointer_scroll_controls::PagePointerScrollControlsProvider::new(
             Rc::downgrade(&state),
+            interaction.SourceInputOwners().mouse.clone(),
         )),
-        Rc::new(
-            pointer_scroll_controls::PagePointerScrollControlsProvider::new(
-                Rc::downgrade(&state),
-                interaction.SourceInputOwners().mouse.clone(),
-            ),
-        ),
-    );
+    });
     select_control_host::ResidentSelectControlHost::Root(&state, &interaction);
     let focus_effect_state = Rc::downgrade(&state);
-    let focus_effects: interaction::focus::core::page::focus_controller::FocusEffectEmitter =
+    let focus_effects: interaction::embedder::focus::FocusEffectEmitter =
         Rc::new(move |_effect| {
             if let Some(state) = focus_effect_state.upgrade() {
                 // FocusController's current emitted effect is active-state
@@ -162,20 +162,20 @@ pub(super) fn InstallRootDocumentInteraction(
             }
         });
     let focus_services = local_frame_focus::LocalFrameFocusServices::Root(Rc::downgrade(&state));
-    assert!(interaction.BindFocusNavigation(
-        focus_services.clone(),
-        focus_services,
-        interaction::focus::core::page::focus_navigation_owner::FocusNavigationPolicy {
+    assert!(interaction.Bind(interaction::mutation::InteractionBinding::FocusNavigation {
+        host: focus_services.clone(),
+        embedder: focus_services,
+        policy: interaction::embedder::focus::FocusNavigationPolicy {
             tabs_to_links: true,
             spatial_navigation_enabled: false,
         },
-        focus_effects,
-    ));
-    interaction.SetFormNavigationPreparation(Some(Rc::new(
-        local_frame_navigation::FormNavigationPreparation::new(
+        effects: focus_effects,
+    }));
+    interaction.Bind(interaction::mutation::InteractionBinding::FormNavigationPreparation(Some(
+        Rc::new(local_frame_navigation::FormNavigationPreparation::new(
             state.local_frames.get().unwrap(),
             state.local_frames.get().unwrap().root,
-        ),
+        )),
     )));
     state
         .interaction_engine
@@ -191,14 +191,15 @@ pub(super) fn InstallRootDocumentInteraction(
             &state.document.Handle(),
             native_event_handler_host::NativeEventHandlerEmbedding::new(domain, domain.root),
         );
-        interaction.SetAnchorNavigationHost(domain.AnchorNavigationHost(domain.root).map(|host| {
-            host as Rc<
-                dyn interaction::default::core::html::html_anchor_element::AnchorNavigationHost,
-            >
-        }));
+        interaction.Bind(interaction::mutation::InteractionBinding::AnchorNavigationHost(
+            domain
+                .AnchorNavigationHost(domain.root)
+                .map(|host| host as Rc<dyn interaction::mutation::AnchorNavigationHost>),
+        ));
     }
-    interaction
-        .SetFrameViewScrollableAreas(Rc::new(popup_tasks::PageFrameViewScrollableAreas::new(&state)));
+    interaction.Bind(interaction::mutation::InteractionBinding::FrameViewScrollableAreas(
+        Rc::new(popup_tasks::PageFrameViewScrollableAreas::new(&state)),
+    ));
     (interaction, form_controller)
 }
 
@@ -416,7 +417,7 @@ pub(super) struct PageLoaderHost<'a> {
     resources: &'a mut Rc<DocumentResourceFetcher>,
     interaction: &'a mut interaction::Interaction<'static>,
     form_controller:
-        &'a mut Option<Rc<interaction::default_actions_unit::form_controller::PageFormController>>,
+        &'a mut Option<Rc<interaction::embedder::forms::PageFormController>>,
     scripts: &'a mut Option<Box<PageScripts>>,
     script_client: &'a mut Rc<RefCell<dyn ScriptLoadClient>>,
 }
@@ -427,7 +428,7 @@ impl<'a> PageLoaderHost<'a> {
         resources: &'a mut Rc<DocumentResourceFetcher>,
         interaction: &'a mut interaction::Interaction<'static>,
         form_controller: &'a mut Option<
-            Rc<interaction::default_actions_unit::form_controller::PageFormController>,
+            Rc<interaction::embedder::forms::PageFormController>,
         >,
         scripts: &'a mut Option<Box<PageScripts>>,
         script_client: &'a mut Rc<RefCell<dyn ScriptLoadClient>>,
@@ -553,7 +554,12 @@ impl PageLoaderHost<'_> {
         previous.local_frames.get().unwrap().DetachChildren();
         let previous_interaction = previous.RootInteraction();
         if let Some(interaction) = previous_interaction {
-            interaction.CaptureMouseEventsToWidget(false);
+            interaction
+                .Apply(
+                    interaction::mutation::InteractionMutation::CaptureMouseEventsToWidget(false),
+                    interaction::mutation::TurnScope::Document(&previous.document.Handle()),
+                )
+                .unwrap_or_else(|error| panic!("{error}"));
         }
         // Document::Shutdown detaches the resident LayoutObject tree before
         // disposing StyleEngine's resolver and selector owners. The Page

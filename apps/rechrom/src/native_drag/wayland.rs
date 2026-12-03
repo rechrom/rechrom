@@ -184,7 +184,7 @@ impl Drop for Session {
 fn make_icon(
     globals: &wayland_client::globals::GlobalList,
     qh: &QueueHandle<State>,
-    image: &interaction::dispatch::core::clipboard::data_transfer::DragImageBitmap,
+    image: &interaction::embedder::drag::DragImageBitmap,
     offset: (i32, i32),
     scale: f64,
 ) -> Result<(wl_surface::WlSurface, wl_buffer::WlBuffer), Failure> {

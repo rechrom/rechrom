@@ -2,12 +2,8 @@
 //! dragend, touch cleanup and DataTransfer policy; Page lends its live runtime.
 use super::*;
 use interaction::{
-    dispatch::core::clipboard::data_transfer::DragOperation,
-    input::public::common::input::{
-        web_input_event::Type,
-        web_mouse_event::WebMouseEvent,
-        web_pointer_properties::{Button, PointF},
-    },
+    mutation::DragOperation,
+    input_events::web::{Type, WebMouseEvent, Button, PointF},
 };
 impl Page {
     /// WebFrameWidgetImpl::DragSourceEndedAt (cc:752-780): completion belongs to
@@ -43,7 +39,7 @@ impl Page {
             0,
             self.state
                 .CompositorClock().InputTime(completed_at),
-            interaction::input::ui::base::mojom::menu_source_type::MenuSourceType::kNone,
+            interaction::input_events::web::MenuSourceType::kNone,
             pointer_id,
         );
         event.SetFrameScale(1.);
@@ -54,7 +50,13 @@ impl Page {
             })?;
         } else {
             self.interaction
-                .DragSourceEndedAt(&self.state.document.Handle(), &event, operation)
+                .Apply(
+                    interaction::mutation::InteractionMutation::DragSourceEnded {
+                        event: &event,
+                        operation,
+                    },
+                    interaction::mutation::TurnScope::Document(&self.state.document.Handle()),
+                )
                 .map_err(|error| io::Error::other(error.to_string()))?;
         }
         self.UpdateFrameAndStartVisibleDeferredImages()?;
@@ -70,8 +72,8 @@ impl Page {
     pub fn HandleTargetDrag(
         &mut self,
         event: WebMouseEvent,
-        action: interaction::default::core::page::drag_controller::DragTargetAction,
-    ) -> io::Result<interaction::default::core::page::drag_controller::DragTargetOperation> {
+        action: interaction::mutation::DragTargetAction,
+    ) -> io::Result<interaction::mutation::DragTargetOperation> {
         let mut heap_scope = foundation::LayoutHeapScope::new();
         heap_scope.DeferCollection();
         self.FlushFrameInputs()?;
@@ -88,9 +90,20 @@ impl Page {
                 .take()
                 .ok_or_else(|| io::Error::other("drag target task did not complete"))?
         } else {
+            let result = Cell::new(None);
             self.interaction
-                .HandleTargetDrag(&self.state.document.Handle(), &event, &action)
-                .map_err(|error| io::Error::other(error.to_string()))?
+                .Apply(
+                    interaction::mutation::InteractionMutation::DragTarget {
+                        event: &event,
+                        action: &action,
+                        result: &result,
+                    },
+                    interaction::mutation::TurnScope::Document(&self.state.document.Handle()),
+                )
+                .map_err(|error| io::Error::other(error.to_string()))?;
+            result
+                .take()
+                .ok_or_else(|| io::Error::other("drag target did not complete"))?
         };
         self.UpdateFrameAndStartVisibleDeferredImages()?;
         self.UpdateCursor();
@@ -101,12 +114,12 @@ impl Page {
 impl Page {
     pub fn TargetSystemDrag(
         &mut self,
-        action: interaction::default::core::page::drag_controller::DragTargetAction,
+        action: interaction::mutation::DragTargetAction,
         position: (f32, f32),
         screen: Option<(f32, f32)>,
         modifiers: i32,
         observed_at: std::time::Instant,
-    ) -> io::Result<interaction::default::core::page::drag_controller::DragTargetOperation> {
+    ) -> io::Result<interaction::mutation::DragTargetOperation> {
         let point = PointF::new(position.0, position.1);
         let screen = screen.map(|p| PointF::new(p.0, p.1)).unwrap_or_else(|| {
             self.interaction
@@ -123,7 +136,7 @@ impl Page {
             modifiers,
             self.state
                 .CompositorClock().InputTime(observed_at),
-            interaction::input::ui::base::mojom::menu_source_type::MenuSourceType::kNone,
+            interaction::input_events::web::MenuSourceType::kNone,
             0,
         );
         event.SetFrameScale(1.);
@@ -164,11 +177,15 @@ impl Page {
                 files: result.files,
             })?;
         } else {
-            self.interaction.DirectoryFilesChosen(
-                &self.state.document.Handle(),
-                request.target,
-                result.files,
-            );
+            self.interaction
+                .Apply(
+                    interaction::mutation::InteractionMutation::DirectoryFilesChosen {
+                        node: request.target,
+                        files: result.files,
+                    },
+                    interaction::mutation::TurnScope::Document(&self.state.document.Handle()),
+                )
+                .map_err(|error| io::Error::other(error.to_string()))?;
         }
         self.UpdateFrameAndStartVisibleDeferredImages()
     }

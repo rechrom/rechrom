@@ -1,6 +1,6 @@
 //! Optional JavaScript/Web API runtime used by LoaderEngine's loading scheduler.
 use super::*;
-use interaction::event::EventListenerInvocation;
+use interaction::events::EventListenerInvocation;
 use javascript::script_engine::ScriptExecutor;
 use script_loading::{
     dynamic_scripts::DynamicScriptTasks,
@@ -356,8 +356,8 @@ impl PageScripts {
             // Source scroll_event_dispatch: the Document's scroll event is
             // Event::CreateBubble(kScroll), an element's Event::Create(kScroll).
             let event = {
-                use ::interaction::dispatch::core::dom::events::event::{Event, EventRef};
-                let clock = engine.EventClock();
+                use ::interaction::events::{Event, EventRef};
+                let clock = engine.Query().EventClock();
                 EventRef::new(if is_document {
                     Event::CreateBubble("scroll", clock.as_ref())
                 } else {
@@ -369,8 +369,8 @@ impl PageScripts {
             let runtime = RefCell::new(script.RuntimeMut());
             let listeners = Rc::new(
                 |invocation: &EventListenerInvocation<'_>,
-                 source_document: &::interaction::ownership::InteractionDocument,
-                 _: &::interaction::ownership::InteractionDOMMutationEmitter| {
+                 source_document: &::interaction::mutation::InteractionDocument,
+                 _: &::interaction::output::InteractionDOMMutationEmitter| {
                     self.owners.interaction.DispatchListeners(
                         source_document,
                         invocation,
@@ -645,7 +645,7 @@ impl PageScripts {
                 .unwrap_or_else(|error| {
                     let message = error.to_string();
                     failure = Some(error);
-                    Err(interaction::native_interaction::InteractionError::SourceInput(
+                    Err(interaction::output::InteractionError::SourceInput(
                         message,
                     ))
                 })
@@ -689,10 +689,10 @@ impl PageScripts {
     /// by the task-end microtask checkpoint.
     fn AdvanceRootInteraction(
         &mut self,
-        mutation: ::interaction::InteractionMutation<'_>,
-        fragments: Option<interaction::frame::InteractionFragmentSource<'_>>,
+        mutation: ::interaction::mutation::InteractionMutation<'_>,
+        fragments: Option<interaction::mutation::InteractionFragmentSource<'_>>,
     ) -> io::Result<
-        Result<::interaction::InteractionResult, interaction::native_interaction::InteractionError>,
+        Result<::interaction::output::InteractionResult, interaction::output::InteractionError>,
     > {
         let interaction = self.owners.interaction.clone();
         let state = self.owners.state.clone();
@@ -711,7 +711,7 @@ impl PageScripts {
             result = Some(state.interaction_engine.Advance(
                 &root,
                 mutation.take().expect("one interaction turn"),
-                ::interaction::TurnScope {
+                ::interaction::mutation::TurnScope {
                     document: &document,
                     fragments: fragments.take(),
                 },
@@ -779,13 +779,13 @@ impl PageScripts {
     // cpp: browser/browser.cc:894-903
     pub(super) fn Dispatch(
         &mut self,
-        input: &::interaction::input_event::InputEvent,
+        input: &::interaction::input_events::InputEvent,
         fragments: PaintFragmentCursor<'_>,
-        packet: Option<interaction::frame_aligned_input_queue::BorrowedInputPacket<'_>>,
-    ) -> io::Result<::interaction::InteractionResult> {
+        packet: Option<interaction::input_events::BorrowedInputPacket<'_>>,
+    ) -> io::Result<::interaction::output::InteractionResult> {
         self.AdvanceRootInteraction(
-            ::interaction::InteractionMutation::Input { input, packet },
-            Some(interaction::frame::InteractionFragmentSource::new(
+            ::interaction::mutation::InteractionMutation::Input { input, packet },
+            Some(interaction::mutation::InteractionFragmentSource::new(
                 fragments,
                 &paint_skia::path_hit_test::SkiaPathHitTestFactory,
             )),
@@ -798,8 +798,8 @@ impl PageScripts {
         fragments: PaintFragmentCursor<'_>,
     ) -> io::Result<()> {
         self.AdvanceRootInteraction(
-            ::interaction::InteractionMutation::RecomputeMouseHoverState,
-            Some(interaction::frame::InteractionFragmentSource::new(
+            ::interaction::mutation::InteractionMutation::RecomputeMouseHoverState,
+            Some(interaction::mutation::InteractionFragmentSource::new(
                 fragments,
                 &paint_skia::path_hit_test::SkiaPathHitTestFactory,
             )),
@@ -817,7 +817,7 @@ struct RootScriptDispatchHost<'a, 'r> {
     runtime: &'a mut (dyn JavaScriptHostRuntime + 'r),
 }
 
-impl ::interaction::DispatchHost for RootScriptDispatchHost<'_, '_> {
+impl ::interaction::mutation::DispatchHost for RootScriptDispatchHost<'_, '_> {
     fn RunWithListeners(
         &mut self,
         _frame: &::interaction::Interaction<'static>,

@@ -197,7 +197,7 @@ struct FormTaskRunner {
     page: Weak<PageState>,
 }
 struct FormTask(Rc<RefCell<Option<Box<dyn FnOnce()>>>>);
-impl interaction::default::core::loader::frame_navigation_lifecycle::CancellableNavigationTask
+impl interaction::embedder::navigation::CancellableNavigationTask
     for FormTask
 {
     fn IsActive(&self) -> bool {
@@ -207,10 +207,10 @@ impl interaction::default::core::loader::frame_navigation_lifecycle::Cancellable
         self.0.borrow_mut().take();
     }
 }
-impl interaction::default::core::loader::frame_navigation_lifecycle::FormSubmissionTaskRunner
+impl interaction::embedder::navigation::FormSubmissionTaskRunner
     for FormTaskRunner
 {
-    fn PostDOMManipulationTask(&self, task: Box<dyn FnOnce()>) -> Rc<dyn interaction::default::core::loader::frame_navigation_lifecycle::CancellableNavigationTask>{
+    fn PostDOMManipulationTask(&self, task: Box<dyn FnOnce()>) -> Rc<dyn interaction::embedder::navigation::CancellableNavigationTask>{
         let task = Rc::new(RefCell::new(Some(task)));
         if let Some(task_runner) = self
             .task_runner
@@ -250,11 +250,11 @@ impl FormNavigationPreparation {
         }
     }
 }
-impl interaction::FormNavigationPreparation for FormNavigationPreparation {
+impl interaction::output::FormNavigationPreparation for FormNavigationPreparation {
     fn Prepare(
         &self,
         target: &super::NavigationTarget,
-        events: &dyn interaction::default::core::loader::frame_navigation_lifecycle::FrameLifecycleEventDispatcher,
+        events: &dyn interaction::embedder::navigation::FrameLifecycleEventDispatcher,
     ) -> bool {
         let Some(domain) = self.domain.upgrade() else {
             return false;
@@ -340,7 +340,7 @@ impl LocalFrameDomain {
         &self,
         source: u64,
         mut request: NavigationRequest,
-        scheduling: Option<interaction::FormSubmissionScheduling>,
+        scheduling: Option<interaction::output::FormSubmissionScheduling>,
     ) {
         let target = self.ResolveNavigationTarget(source, &request.target);
         let external = target.is_none();
@@ -443,7 +443,7 @@ impl LocalFrameDomain {
             }
         });
         if external {
-            interaction::default::core::loader::frame_navigation_lifecycle::FrameNavigationLifecycle::PostFormSubmissionTask(&runner, task_token, navigate);
+            interaction::embedder::navigation::FrameNavigationLifecycle::PostFormSubmissionTask(&runner, task_token, navigate);
         } else {
             // The target Frame and originating form independently version the
             // task, matching replacement and cross-target cancellation.

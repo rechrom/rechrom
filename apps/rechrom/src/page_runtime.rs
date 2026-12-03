@@ -18,20 +18,15 @@ use browser::page::{
 use browser::page::{Page, PageClient};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use foundation::begin_frame::BeginFrameSource;
-use interaction::input::ui::events::gesture_detection::filtered_gesture_provider::GestureTouchActionFilterHandle;
-use interaction::input::{
-    components::input::{
-        fling_controller::{FlingControllerOutput, GeneratedFlingEvent},
-        gesture_event_queue::{
-            DebounceEffect, ForwardedGesture, GestureEventAck, GestureEventQueue,
-        },
+use interaction::input_events::web::GestureTouchActionFilterHandle;
+use interaction::input_events::{
+    router::{
+        FlingControllerOutput, GeneratedFlingEvent, DebounceEffect, ForwardedGesture,
+        GestureEventAck, GestureEventQueue,
     },
-    public::{
-        common::input::web_mouse_wheel_event::WebMouseWheelEvent,
-        mojom::input::input_event_result::{InputEventResultSource, InputEventResultState},
-    },
+    web::{WebMouseWheelEvent, InputEventResultSource, InputEventResultState},
 };
-use interaction::input_event::*;
+use interaction::input_events::*;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
@@ -101,13 +96,13 @@ pub(crate) enum Event {
         width: f64,
         height: f64,
     },
-    CursorChanged(interaction::Cursor),
+    CursorChanged(interaction::output::Cursor),
     ControlActivated {
         target: Option<String>,
     },
     EventHandlerChrome(browser::page::EventHandlerChromeEffect),
     CaptureMouseEventsToWidget(bool),
-    Autoscroll(interaction::event_handling_unit::mouse_autoscroll::AutoscrollHostEffect),
+    Autoscroll(interaction::embedder::event_handler::AutoscrollHostEffect),
     TouchDisposition {
         unique_touch_event_id: u32,
         consumed: bool,
@@ -123,7 +118,7 @@ pub(crate) enum Event {
     },
     Feedback {
         caret: Option<browser::page::CaretRect>,
-        text_input: Option<interaction::frame::TextInputState>,
+        text_input: Option<interaction::queries::TextInputState>,
     },
     DragRegions {
         regions: Vec<crate::chrome::DragRegion>,
@@ -164,7 +159,7 @@ pub(crate) enum Command {
     DirectoryFilesChosen(browser::page::DirectoryEnumerationResult),
     SystemDragTarget {
         target: crate::native_drag::Target,
-        action: interaction::default::core::page::drag_controller::DragTargetAction,
+        action: interaction::mutation::DragTargetAction,
     },
     SystemDragEnded(crate::native_drag::Completion),
     BindCompositorPresentationClock(browser::page::PageCompositorClockMapping),
@@ -210,7 +205,7 @@ pub(crate) enum Command {
     ProxyMain(compositor::ImplToMainTask),
     Resize(ResizeRequest),
     SystemCursorSize(crate::cursor_screen_info::SystemCursorSize),
-    ContextMenuWidgetGeometry(interaction::event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuWidgetGeometry),
+    ContextMenuWidgetGeometry(interaction::embedder::event_handler::NativeContextMenuWidgetGeometry),
     InteractionTextSettings(crate::interaction_text_settings::InteractionTextSettings),
     ResizeTask,
     Active(bool),
@@ -290,7 +285,7 @@ pub(crate) enum ImplCommand {
         samples: usize,
     },
     Gesture {
-        gesture: interaction::input_event::WebGestureEvent,
+        gesture: interaction::input_events::WebGestureEvent,
         queued_at: Instant,
         samples: usize,
     },
@@ -837,7 +832,7 @@ impl From<io::Error> for RuntimeFailure {
 struct ImplPresentation {
     input_document_generation: u64,
     cursor_control:
-        interaction::input::platform::widget::input::cursor_control_handler::CursorControlHandler,
+        interaction::input_events::web::CursorControlHandler,
     gestures: GestureEventQueue,
     gesture_touch_action: Option<GestureTouchActionFilterHandle>,
     /// The impl compositor half (cc ProxyImpl, LayerTreeHostImpl,
@@ -934,7 +929,7 @@ impl ImplPresentation {
 
     // --- The impl compositor half (CompositorEngine) on this sequence. ---
 
-    fn input_time(&self, instant: Instant) -> interaction::input::base::time::time::TimeTicks {
+    fn input_time(&self, instant: Instant) -> interaction::events::TimeTicks {
         self.clock.InputTime(instant)
     }
 
@@ -1303,7 +1298,7 @@ impl ImplPresentation {
         dispatch: ForwardedGesture<()>,
         main: &mpsc::Sender<Command>,
     ) -> Result<(), RuntimeFailure> {
-        use interaction::input::platform::widget::input::cursor_control_handler::CursorControlDisposition;
+        use interaction::input_events::web::CursorControlDisposition;
         match self.cursor_control.ObserveInputEvent(&dispatch.event) {
             Some(CursorControlDisposition::MainThread) => {
                 let _ = main.send(Command::ExternalGesture {
@@ -1342,7 +1337,7 @@ impl ImplPresentation {
     }
     fn expire_gesture_debounce(
         &mut self,
-        now: interaction::input::base::time::time::TimeTicks,
+        now: interaction::events::TimeTicks,
         main: &mpsc::Sender<Command>,
     ) -> Result<(), RuntimeFailure> {
         let effects = self.gestures.ExpireDebounce(now, !self.viewport.valid());
@@ -2349,7 +2344,7 @@ impl PageClient for Client {
     fn CurrentKeyboardModifiers(
         &self,
     ) -> Result<
-        interaction::core::input::keyboard_event_manager::NativeKeyboardModifiers,
+        interaction::embedder::event_handler::NativeKeyboardModifiers,
         &'static str,
     > {
         crate::native_keyboard_modifiers::current()
@@ -2383,9 +2378,9 @@ impl PageClient for Client {
     }
     fn StartSystemDrag(
         &self,
-        request: interaction::default::core::page::drag_controller::SystemDragRequest,
-    ) -> interaction::default::core::page::drag_controller::SystemDragSupport {
-        use interaction::default::core::page::drag_controller::SystemDragSupport;
+        request: interaction::embedder::drag::SystemDragRequest,
+    ) -> interaction::embedder::drag::SystemDragSupport {
+        use interaction::embedder::drag::SystemDragSupport;
         let support = crate::native_drag::support(self.native_drag_window, &request);
         if support == SystemDragSupport::Supported {
             (self.events)(
@@ -2403,38 +2398,38 @@ impl PageClient for Client {
     fn ReadPrimarySelection(
         &self,
     ) -> Result<
-        interaction::editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction::embedder::editing::PrimaryClipboardSnapshot,
+        interaction::embedder::editing::ClipboardHostError,
     > {
-        use interaction::editing::core::editing::commands::clipboard_commands::ClipboardHost;
+        use interaction::embedder::editing::ClipboardHost;
         self.primary_clipboard.ReadPrimarySelection()
     }
     fn ReadClipboard(
         &self,
     ) -> Result<
-        interaction::editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction::embedder::editing::PrimaryClipboardSnapshot,
+        interaction::embedder::editing::ClipboardHostError,
     > {
-        use interaction::editing::core::editing::commands::clipboard_commands::ClipboardHost;
+        use interaction::embedder::editing::ClipboardHost;
         self.primary_clipboard.ReadClipboard()
     }
     fn WriteClipboard(
         &self,
-        snapshot: &interaction::editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        snapshot: &interaction::embedder::editing::PrimaryClipboardSnapshot,
     ) -> Result<
         (),
-        interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction::embedder::editing::ClipboardHostError,
     > {
-        use interaction::editing::core::editing::commands::clipboard_commands::ClipboardHost;
+        use interaction::embedder::editing::ClipboardHost;
         self.primary_clipboard.WriteClipboard(snapshot)
     }
     fn DidAutoscroll(
         &mut self,
-        effect: interaction::event_handling_unit::mouse_autoscroll::AutoscrollHostEffect,
+        effect: interaction::embedder::event_handler::AutoscrollHostEffect,
     ) {
         (self.events)(self.document, Event::Autoscroll(effect));
     }
-    fn DidChangeCursor(&mut self, cursor: interaction::Cursor) {
+    fn DidChangeCursor(&mut self, cursor: interaction::output::Cursor) {
         (self.events)(self.document, Event::CursorChanged(cursor));
     }
     fn AcceptsLoadDrops(&self) -> bool {
@@ -2831,7 +2826,7 @@ fn run_document(
                     let operation = match completion.outcome {
                         crate::native_drag::Outcome::Ended(operation) => operation,
                         crate::native_drag::Outcome::Cancelled | crate::native_drag::Outcome::Failed(_) =>
-                            interaction::dispatch::core::clipboard::data_transfer::DragOperation::None,
+                            interaction::mutation::DragOperation::None,
                     };
                     if let crate::native_drag::Outcome::Failed(failure) = completion.outcome {
                         eprintln!(
@@ -3149,7 +3144,7 @@ fn run_document(
                 } else {
                     page.ApplyCompositorWheelEffects(effects)?;
                     let packet =
-                        interaction::frame_aligned_input_queue::OwnedInputPacket::FromCanonical(
+                        interaction::input_events::OwnedInputPacket::FromCanonical(
                             ConvertedWebInputEvent::Wheel(event),
                         );
                     page.QueueCanonicalFrameInput(InputEvent::Wheel(wheel), packet, queued_at, 1)?;

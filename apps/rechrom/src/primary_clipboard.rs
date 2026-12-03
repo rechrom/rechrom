@@ -1,8 +1,6 @@
 //! ClipboardHost's platform-owned standard clipboard and PRIMARY selection. A read stays
 //! inside the Page's editing transaction; no copied selection is kept by App.
-use interaction::editing::core::editing::commands::clipboard_commands::{
-    ClipboardHost, ClipboardHostError, PrimaryClipboardSnapshot,
-};
+use interaction::embedder::editing::{ClipboardHost, ClipboardHostError, PrimaryClipboardSnapshot};
 use std::sync::Arc;
 
 pub(crate) struct PrimaryClipboard {
@@ -160,7 +158,7 @@ impl ClipboardHost for PrimaryClipboard {
 #[cfg(target_os = "macos")]
 mod standard {
     use super::*;
-    use interaction::editing::core::editing::commands::clipboard_commands::ClipboardHtml;
+    use interaction::embedder::editing::ClipboardHtml;
     #[repr(C)]
     #[derive(Clone, Copy)]
     struct Bytes {

@@ -67,13 +67,13 @@ fn editing_fixture() -> Page {
         None,
     );
     let editing_behavior = if cfg!(target_vendor = "apple") {
-        interaction::editing::core::editing::editing_behavior::EditingBehaviorType::Mac
+        interaction::embedder::editing::EditingBehaviorType::Mac
     } else if cfg!(target_os = "windows") {
-        interaction::editing::core::editing::editing_behavior::EditingBehaviorType::Windows
+        interaction::embedder::editing::EditingBehaviorType::Windows
     } else if cfg!(target_os = "android") {
-        interaction::editing::core::editing::editing_behavior::EditingBehaviorType::Android
+        interaction::embedder::editing::EditingBehaviorType::Android
     } else {
-        interaction::editing::core::editing::editing_behavior::EditingBehaviorType::Unix
+        interaction::embedder::editing::EditingBehaviorType::Unix
     };
     page.SetInteractionTextSettings(editing_behavior, c"en-US", cfg!(target_os = "macos"));
     page.SetSystemCursorSize(0.0, 0.0).unwrap();
@@ -137,8 +137,8 @@ fn text_control_value_text_id(page: &Page, name: &str) -> u64 {
         .expect("text control value text owner")
 }
 fn edit_focus(page: &mut Page, id: u64) {
-    page.Dispatch(&interaction::input_event::InputEvent::Focus(
-        interaction::input_event::FocusEvent {
+    page.Dispatch(&interaction::input_events::InputEvent::Focus(
+        interaction::input_events::FocusEvent {
             target_node_id: id,
             ..Default::default()
         },
@@ -146,9 +146,9 @@ fn edit_focus(page: &mut Page, id: u64) {
     .unwrap();
 }
 fn edit_key(page: &mut Page, key: &str, shift: bool, control: bool) {
-    use interaction::input_event::*;
+    use interaction::input_events::*;
     let edit_commands = if cfg!(target_os = "macos") && control && key.eq_ignore_ascii_case("a") {
-        vec![interaction::input::public::mojom::input::input_handler::EditCommand::new("SelectAll")]
+        vec![interaction::input_events::web::EditCommand::new("SelectAll")]
     } else {
         Vec::new()
     };
@@ -185,7 +185,7 @@ fn edit_selection(page: &Page, id: u64) -> layout::editing::Selection {
         .unwrap()
 }
 fn edit_insert(page: &mut Page, text: &str) {
-    use interaction::input_event::*;
+    use interaction::input_events::*;
     page.Dispatch(&InputEvent::TextInput(TextInputEvent {
         text: text.into(),
         ..Default::default()
@@ -212,7 +212,7 @@ fn first_active_publication_enables_the_focused_caret() {
 fn mouse_refocus_reactivates_the_text_control_selection_owner() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();
-        use interaction::input_event::MouseEventType as M;
+        use interaction::input_events::MouseEventType as M;
         use layout::input::Offset;
 
         let mut page = editing_fixture();
@@ -330,11 +330,11 @@ fn document_editor_insert_link_and_format_commands_use_native_undo() {
 }
 fn edit_mouse(
     page: &mut Page,
-    kind: interaction::input_event::MouseEventType,
+    kind: interaction::input_events::MouseEventType,
     point: layout::input::Offset,
     shift: bool,
 ) {
-    use interaction::input_event::*;
+    use interaction::input_events::*;
     let dragging = kind == MouseEventType::kMove;
     page.Dispatch(&InputEvent::Mouse(MouseEvent {
         r#type: kind,
@@ -732,7 +732,7 @@ fn hydration_replacement_retires_old_text_fragments_before_late_style() {
 fn text_control_hit_test_round_trips_shaped_unicode_positions_and_transforms() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();
-        use interaction::input_event::MouseEventType as M;
+        use interaction::input_events::MouseEventType as M;
         use layout::input::Offset;
         let mut page = editing_fixture();
         let id = edit_id(&page, "edit");
@@ -777,7 +777,7 @@ fn text_control_hit_test_round_trips_shaped_unicode_positions_and_transforms() {
 fn text_control_preedit_replaces_previous_range_and_preserves_source_selection() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();
-        use interaction::input_event::*;
+        use interaction::input_events::*;
         let mut page = editing_fixture();
         let id = edit_id(&page, "edit");
         edit_focus(&mut page, id);
@@ -852,7 +852,7 @@ fn text_control_preedit_replaces_previous_range_and_preserves_source_selection()
 fn text_control_selection_paints_blue_and_tracks_drag_shift_and_collapse() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();
-        use interaction::input_event::MouseEventType as M;
+        use interaction::input_events::MouseEventType as M;
         use layout::input::Offset;
         let mut page = editing_fixture();
         page.SetActive(true).unwrap();
@@ -881,11 +881,11 @@ fn text_control_selection_paints_blue_and_tracks_drag_shift_and_collapse() {
         })
         .unwrap();
         page.QueueFrameInput(
-            interaction::input_event::InputEvent::Mouse(interaction::input_event::MouseEvent {
+            interaction::input_events::InputEvent::Mouse(interaction::input_events::MouseEvent {
                 r#type: M::kMove,
-                position: interaction::input_event::Offset { x: b.x, y: b.y },
-                button: interaction::input_event::MouseButton::kNone,
-                buttons: interaction::input_event::MouseButton::kPrimary.ButtonsMask(),
+                position: interaction::input_events::Offset { x: b.x, y: b.y },
+                button: interaction::input_events::MouseButton::kNone,
+                buttons: interaction::input_events::MouseButton::kPrimary.ButtonsMask(),
                 ..Default::default()
             }),
             std::time::Instant::now(),
@@ -967,7 +967,7 @@ fn text_control_selection_paints_blue_and_tracks_drag_shift_and_collapse() {
 fn text_control_multiline_hit_test_and_trailing_newline_caret() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();
-        use interaction::input_event::MouseEventType as M;
+        use interaction::input_events::MouseEventType as M;
         use layout::input::Offset;
         let mut page = editing_fixture();
         let id = edit_id(&page, "area");

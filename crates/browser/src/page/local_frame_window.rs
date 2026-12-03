@@ -155,14 +155,14 @@ impl LocalFrameScriptFactory {
             ),
         );
         if let Some(domain) = frame.domain.upgrade() {
-            interaction
-                .Engine()
-                .SetFormNavigationPreparation(Some(Rc::new(
-                    super::local_frame_navigation::FormNavigationPreparation::new(
+            interaction.Engine().Bind(
+                interaction::mutation::InteractionBinding::FormNavigationPreparation(Some(
+                    Rc::new(super::local_frame_navigation::FormNavigationPreparation::new(
                         &domain,
                         frame.state.Identity(),
-                    ),
-                )));
+                    )),
+                )),
+            );
         }
         interaction.BindFrameDomain(frame.domain.clone());
         interaction.BindRealm(&realm);
@@ -177,14 +177,15 @@ impl LocalFrameScriptFactory {
             .and_then(|domain| domain.page.upgrade())
             .and_then(|page| page.kill_ring.borrow().clone())
         {
-            interaction.Engine().SetKillRing(ring);
+            interaction
+                .Engine()
+                .Bind(interaction::mutation::InteractionBinding::KillRing(ring));
         }
         let form_data_frame = Rc::downgrade(frame);
         let form_data_runtime = Rc::downgrade(runtime);
         interaction.SetFormDataTransaction(Rc::new(move |engine, document, token| {
             use interaction::{
-                dispatch::core::fileapi::form_data_object::FormDataConstructionError as E,
-                input_type::PrepareFormEntryListResult,
+                fileapi::FormDataConstructionError as E, output::PrepareFormEntryListResult,
             };
             let frame = form_data_frame
                 .upgrade()
@@ -222,11 +223,11 @@ impl LocalFrameScriptFactory {
                     .ResumeFormSubmission(
                         document,
                         token,
-                        interaction::editing::core::editing::editing_position_context::PreparedEditingGeometry::new(
+                        interaction::embedder::editing::PreparedEditingGeometry::new(
                             output,
                         ),
                     )
-                    .map_err(interaction::input_type::FormDataConstructionErrorFor)?
+                    .map_err(interaction::output::FormDataConstructionErrorFor)?
             };
             match prepared {
                 Some(PrepareFormEntryListResult::Ready(pending)) => {
@@ -254,10 +255,10 @@ impl LocalFrameScriptFactory {
                 }
                 let prepared = {
                     let layout = runtime.layout.borrow();
-                    layout.Output().map(|output| engine.ResumeFormSubmission(document, submission.token, interaction::editing::core::editing::editing_position_context::PreparedEditingGeometry::new(output)))
+                    layout.Output().map(|output| engine.ResumeFormSubmission(document, submission.token, interaction::embedder::editing::PreparedEditingGeometry::new(output)))
                 };
                 match prepared {
-                    Some(Ok(Some(interaction::input_type::PrepareFormEntryListResult::Ready(pending)))) => engine.FinishFormSubmission(document, pending, submission.parameters),
+                    Some(Ok(Some(interaction::output::PrepareFormEntryListResult::Ready(pending)))) => engine.FinishFormSubmission(document, pending, submission.parameters),
                     Some(Ok(None)) => {},
                     Some(Err(error)) => page.client.borrow_mut().DidFail(&format!("form submission: {error:?}")),
                     _ => page.client.borrow_mut().DidFail("form submission has no prepared child layout output"),
@@ -869,7 +870,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
                 return;
             };
             if let Some(interaction) = domain.FocusInteraction(frame.state.Identity()) {
-                if interaction::default_actions_unit::form_validation::RefreshControlValidity(
+                if interaction::forms::RefreshControlValidity(
                     &style_runtime.document.Handle(),
                     &interaction.FormControlState(),
                 )
@@ -1171,8 +1172,8 @@ fn DispatchDOMEvent(
     let runtime = RefCell::new(runtime);
     let listeners = Rc::new(
         |invocation: &EventListenerInvocation<'_>,
-         source_document: &interaction::ownership::InteractionDocument,
-         _: &interaction::ownership::InteractionDOMMutationEmitter| {
+         source_document: &interaction::mutation::InteractionDocument,
+         _: &interaction::output::InteractionDOMMutationEmitter| {
             let Some(page) = page.upgrade() else {
                 return Default::default();
             };
@@ -1203,9 +1204,9 @@ fn DispatchDOMEvent(
 fn LoadOrErrorEvent(
     engine: &interaction::Interaction<'_>,
     kind: EventType,
-) -> interaction::dispatch::core::dom::events::event::EventRef {
-    use interaction::dispatch::core::dom::events::event::{Event, EventRef};
-    let clock = engine.EventClock();
+) -> interaction::events::EventRef {
+    use interaction::events::{Event, EventRef};
+    let clock = engine.Query().EventClock();
     EventRef::new(Event::CreateWithType(
         if kind == EventType::kLoad { "load" } else { "error" },
         clock.as_ref(),
@@ -1270,7 +1271,7 @@ impl LocalFrameDomain {
     /// registry. No DOM/layout projection or borrowed registry entry crosses JS.
     pub(crate) fn InteractionForDocument(
         &self,
-        document: &interaction::InteractionDocument,
+        document: &interaction::mutation::InteractionDocument,
     ) -> Option<Rc<crate::interaction_services::PageInteraction>> {
         if let Some(page) = self.page.upgrade() {
             if Rc::ptr_eq(&page.document.Handle(), document) {
@@ -1313,15 +1314,15 @@ impl LocalFrameWindow {
             };
             if connected {
                 let runtime = RefCell::new(runtime);
-                let listeners = Rc::new(|invocation: &EventListenerInvocation<'_>, source_document: &interaction::ownership::InteractionDocument, _: &interaction::ownership::InteractionDOMMutationEmitter| {
+                let listeners = Rc::new(|invocation: &EventListenerInvocation<'_>, source_document: &interaction::mutation::InteractionDocument, _: &interaction::output::InteractionDOMMutationEmitter| {
                     interaction.DispatchListeners(source_document, invocation, &mut **runtime.borrow_mut(), realm, &mut |error| { if let Some(page) = page.upgrade() { page.client.borrow_mut().DidReportScriptError(error); } })
                 });
                 // The compatibility Event's flags (bubbling, cancelable,
                 // composed) are kept until the Blink selectionchange creator
                 // is translated.
                 let event = {
-                    use interaction::dispatch::core::dom::events::event::{Event, EventInit, EventRef};
-                    let clock = engine.EventClock();
+                    use interaction::events::{Event, EventInit, EventRef};
+                    let clock = engine.Query().EventClock();
                     EventRef::new(Event::CreateWithInitializer(
                         "selectionchange",
                         &EventInit { bubbles: true, cancelable: true, composed: true },
@@ -1343,9 +1344,7 @@ pub(crate) fn ElementInnerTextFromLayout(
     document: &dom::Document,
     element: dom::Element,
 ) -> Option<Vec<u16>> {
-    use interaction::editing::core::editing::element_inner_text::{
-        ElementInnerText, InnerTextFacts, InnerTextLayoutFns,
-    };
+    use interaction::embedder::editing::{ElementInnerText, InnerTextFacts, InnerTextLayoutFns};
     let facts = |node: u64| {
         let node = output?.Node(node)?;
         let facts = node.InnerTextLayoutFacts();

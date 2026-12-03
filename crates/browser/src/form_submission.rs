@@ -6,10 +6,10 @@ use url_loader::URLRequest;
 
 pub(crate) fn BuildRequest(
     document_url: &str,
-    parameters: &interaction::FormSubmissionParameters,
-    entries: &interaction::dispatch::core::fileapi::form_data::FormData,
+    parameters: &interaction::output::FormSubmissionParameters,
+    entries: &interaction::fileapi::FormData,
 ) -> io::Result<Option<NavigationRequest>> {
-    use interaction::default::core::html::forms::html_form_element::SubmitMethod;
+    use interaction::embedder::forms::SubmitMethod;
     if parameters.method == SubmitMethod::Dialog {
         return Ok(None);
     }
@@ -42,7 +42,7 @@ pub(crate) fn BuildRequest(
                 .headers
                 .push(("Content-Type".into(), "text/plain".into()));
         } else if enctype == "multipart/form-data" {
-            let boundary = format!("----RechromForm{}", interaction::event::NextEventIdentity());
+            let boundary = format!("----RechromForm{}", interaction::embedder::events::NextEventIdentity());
             let encoded = entries.EncodeMultiPartFormData(&boundary);
             request.encoded_body = Some(encoded);
             request.headers.push((
@@ -74,8 +74,7 @@ pub(crate) fn BuildRequest(
 mod tests {
     use super::*;
     use interaction::{
-        default::core::html::forms::html_form_element::SubmitMethod,
-        dispatch::core::fileapi::form_data::FormData, FormSubmissionParameters,
+        embedder::forms::SubmitMethod, fileapi::FormData, output::FormSubmissionParameters,
     };
     fn parameters() -> FormSubmissionParameters {
         FormSubmissionParameters {

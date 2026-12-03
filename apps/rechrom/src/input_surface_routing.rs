@@ -1,12 +1,8 @@
 //! Window placement routing for typed input. Pages remain independent domains;
 //! retained targets are document identities, never Page/DOM/rendering owners.
 use crate::page_presentation::Document;
-use interaction::input::public::common::input::{
-    web_gesture_event::{GestureDevice, WebGestureEvent},
-    web_input_event::Type,
-    web_mouse_wheel_event::Phase,
-};
-use interaction::input_event::{
+use interaction::input_events::web::{GestureDevice, WebGestureEvent, Type, Phase};
+use interaction::input_events::{
     KeyEvent, KeyEventType, MouseEvent, MouseEventType, Offset, PointerEvent, PointerEventType,
     TouchEvent, TouchEventType, TouchPointState, WheelEvent,
 };
@@ -41,7 +37,7 @@ struct AutoscrollHostState {
     selection_active: bool,
     ended: bool,
     middle_click:
-        interaction::input::components::input::middle_click_autoscroll::MiddleClickAutoscroll,
+        interaction::input_events::router::MiddleClickAutoscroll,
 }
 
 impl InputSurfaceRouting {
@@ -163,11 +159,11 @@ impl InputSurfaceRouting {
     pub fn Autoscroll(
         &mut self,
         document: Document,
-        effect: interaction::event_handling_unit::mouse_autoscroll::AutoscrollHostEffect,
+        effect: interaction::embedder::event_handler::AutoscrollHostEffect,
     ) -> Vec<WebGestureEvent> {
-        use interaction::event_handling_unit::mouse_autoscroll::AutoscrollHostEffect;
+        use interaction::embedder::event_handler::AutoscrollHostEffect;
         let state = self.autoscroll.entry(document).or_default();
-        let now = interaction::host_event_clock::HostEventClock::TimeForInstant(
+        let now = interaction::input_events::HostEventClock::TimeForInstant(
             std::time::Instant::now(),
         );
         match effect {
@@ -479,8 +475,8 @@ mod tests {
             origin: Offset { x: 4.0, y: 8.0 },
         };
         let event = WheelEvent {
-            phase: interaction::input_event::WheelPhase::kBegan,
-            native: Some(interaction::input_event::WheelMetadata {
+            phase: interaction::input_events::WheelPhase::kBegan,
+            native: Some(interaction::input_events::WheelMetadata {
                 timestamp_seconds: 1.0,
                 phase: 0,
                 momentum_phase: 0,
@@ -505,7 +501,7 @@ mod tests {
         let mut routes = InputSurfaceRouting::default();
         let down = MouseEvent {
             r#type: MouseEventType::kDown,
-            button: interaction::input_event::MouseButton::kPrimary,
+            button: interaction::input_events::MouseButton::kPrimary,
             buttons: 1,
             ..Default::default()
         };

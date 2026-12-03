@@ -9,7 +9,7 @@ use crate::{
     window_runtime,
 };
 use foundation::begin_frame::BeginFrameSource;
-use interaction::input_event::*;
+use interaction::input_events::*;
 use navigation_history::FrameLoadType;
 use std::{
     collections::BTreeMap,
@@ -77,7 +77,7 @@ struct ValidationOverlay {
     page: Handle,
 }
 struct NativeDropRoute {
-    data: Arc<interaction::dispatch::core::clipboard::data_transfer::WebDragData>,
+    data: Arc<interaction::embedder::drag::WebDragData>,
     route: Option<SurfaceRoute>,
     last: crate::native_drag::Target,
 }
@@ -585,7 +585,7 @@ impl Host {
             return;
         };
         let geometry = |content: bool| {
-            interaction::event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuWidgetGeometry {
+            interaction::embedder::event_handler::NativeContextMenuWidgetGeometry {
             screen_origin_dip: foundation::gfx::Point::new(x, y.saturating_add(if content { TOOLBAR_HEIGHT.round() as i32 } else { 0 })),
             blink_to_dip_scale: (1.0 / scale) as f32,
         }
@@ -646,7 +646,7 @@ impl Host {
         })?;
         if let Some((x, y, scale)) = self.widget_screen_origin {
             page.send(page::Command::ContextMenuWidgetGeometry(
-                interaction::event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuWidgetGeometry {
+                interaction::embedder::event_handler::NativeContextMenuWidgetGeometry {
                     screen_origin_dip: foundation::gfx::Point::new(x, y.saturating_add(TOOLBAR_HEIGHT.round() as i32)),
                     blink_to_dip_scale: (1.0 / scale) as f32,
                 },
@@ -1121,7 +1121,7 @@ impl Host {
         lookup: browser::page::AuxiliaryNavigationTargetRequest,
     ) -> io::Result<bool> {
         use browser::page::NavigationTarget;
-        use interaction::default::core::loader::navigation_policy::NavigationPolicy::*;
+        use interaction::embedder::navigation::NavigationPolicy::*;
         let Some(mut metadata) = lookup.request.host else {
             return Ok(false);
         };
@@ -2135,7 +2135,7 @@ impl Host {
         &self,
         route: SurfaceRoute,
         target: crate::native_drag::Target,
-        action: interaction::default::core::page::drag_controller::DragTargetAction,
+        action: interaction::mutation::DragTargetAction,
     ) {
         let mut target = target.for_request();
         target.position.0 -= route.origin.x as f32;
@@ -2149,7 +2149,7 @@ impl Host {
         }
     }
     fn target_drag(&mut self, target: crate::native_drag::Target) {
-        use interaction::default::core::page::drag_controller::DragTargetAction as A;
+        use interaction::mutation::DragTargetAction as A;
         use winit::event::NativeDragDropPhase as P;
         if target.phase == P::Enter {
             if let Some(old) = self.target_drag.take() {
@@ -2214,12 +2214,12 @@ impl Host {
         if target.phase == P::Drop {
             if let Some(route) = hit {
                 let operation = match target.operation.load(std::sync::atomic::Ordering::Acquire) {
-                    1 => interaction::dispatch::core::clipboard::data_transfer::DragOperation::Copy,
-                    2 => interaction::dispatch::core::clipboard::data_transfer::DragOperation::Link,
+                    1 => interaction::mutation::DragOperation::Copy,
+                    2 => interaction::mutation::DragOperation::Link,
                     16 => {
-                        interaction::dispatch::core::clipboard::data_transfer::DragOperation::Move
+                        interaction::mutation::DragOperation::Move
                     }
-                    _ => interaction::dispatch::core::clipboard::data_transfer::DragOperation::None,
+                    _ => interaction::mutation::DragOperation::None,
                 };
                 self.send_target_drag(route, target, A::Drop { operation });
             }
@@ -2755,7 +2755,7 @@ impl Host {
             }
             Event::Navigate(mut request) if !toolbar && !popup => {
                 use browser::page::NavigationTarget;
-                use interaction::default::core::loader::navigation_policy::NavigationPolicy;
+                use interaction::embedder::navigation::NavigationPolicy;
                 if request
                     .host
                     .as_ref()

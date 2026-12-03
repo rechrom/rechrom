@@ -1,7 +1,7 @@
 //! Native Locale formatter data, sampled by the embedding. Only immutable
 //! format/symbol values cross Page; Interaction retains all field behavior.
 //! Chromium locale_mac.mm:54-84,96-140,173-251,255-323.
-use interaction::default_actions_unit::temporal_input_locale::TemporalInputLocaleData;
+use interaction::embedder::forms::TemporalInputLocaleData;
 use std::{ffi::CStr, io};
 
 #[cfg(target_vendor = "apple")]

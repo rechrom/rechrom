@@ -2,7 +2,7 @@
 //! Source: blink/core/editing/kill_ring_mac.mm:30-84 and kill_ring_none.cc:32-47.
 //! The kill ring is AppKit process state, never the ordinary clipboard.
 use foundation::String;
-use interaction::editing::core::editing::kill_ring::{KillRingPlatform, RequiredKillRingPlatform};
+use interaction::embedder::editing::{KillRingPlatform, RequiredKillRingPlatform};
 
 pub(crate) struct NativeKillRing;
 
@@ -76,10 +76,10 @@ impl KillRingPlatform for NativeKillRing {
 /// Winit already runs interpretKeyEvents; consume its original callbacks once.
 pub(crate) fn editing_commands(
     event: &winit::event::KeyEvent,
-) -> Vec<interaction::input::public::mojom::input::input_handler::EditCommand> {
+) -> Vec<interaction::input_events::web::EditCommand> {
     #[cfg(target_os = "macos")]
     {
-        use interaction::input::public::mojom::input::input_handler::EditCommand;
+        use interaction::input_events::web::EditCommand;
         use winit::platform::macos::KeyEventExtMacOS;
         event
             .edit_commands()
