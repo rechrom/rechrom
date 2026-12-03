@@ -119,7 +119,8 @@ pub mod result {
         ReplacedContentPaintData, ResidentPaintSourceScope, ScrollbarPaintAxis,
         ScrollbarPaintData, ScrollContainerPaintData, ScrollSnapAxisPaintData,
         ScrollSnapStrictnessPaintData, SelfOutlinePaintData, StickyPositionPaintData,
-        SvgTextPaintData, SvgViewportGeometry, TablePaintColumn, TextCombineEmphasisPaintData,
+        SvgTextDecorationSource, SvgTextPaintData, SvgViewportGeometry, TablePaintColumn,
+        TextCombineEmphasisPaintData,
         TextCombinePaintData,
     };
     // Read by prepaint (paint-resource invalidation).

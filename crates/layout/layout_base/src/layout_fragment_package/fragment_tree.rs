@@ -2348,6 +2348,41 @@ impl PaintProperties {
         style.auto_dark_mode_paused = self.style.auto_dark_mode_paused();
         Some(std::borrow::Cow::Owned(style))
     }
+
+    /// Borrowed replacement of `SvgTextDecorationStyle`
+    /// (text_painter.cc:743-787, SvgTextPaintState::TextDecorationObject):
+    /// the decorating ancestor's live ComputedStyle, its ::first-line style
+    /// when `fragment_style` (the painted fragment's `Style()`) is the text's
+    /// first-line variant, with the decorating node's document-resolved SVG
+    /// paint servers. None for non-SVG text, a fixture without a live source,
+    /// or when no ancestor declares a decoration.
+    pub fn SvgTextDecorationSource<'a>(
+        &'a self,
+        fragment_style: &layout_style::style::computed_style::ComputedStyle,
+    ) -> Option<SvgTextDecorationSource<'a>> {
+        let object = self.SourceObject()?;
+        let (style, resources) =
+            crate::internal::boundary::layout_boundary::LiveSvgTextDecorationSource(
+                object,
+                fragment_style,
+            )?;
+        Some(SvgTextDecorationSource {
+            style,
+            fill_server: resources.svg_fill_server.as_ref(),
+            stroke_server: resources.svg_stroke_server.as_ref(),
+        })
+    }
+}
+
+/// The decorating object of an SVG inline text, borrowed for one paint
+/// (PaintProperties::SvgTextDecorationSource): its live ComputedStyle and the
+/// SVG paint servers the document resolved for that style (SVGResources;
+/// not ComputedStyle values).
+#[derive(Clone, Copy)]
+pub struct SvgTextDecorationSource<'a> {
+    pub style: &'a layout_style::style::computed_style::ComputedStyle,
+    pub fill_server: Option<&'a crate::internal::paint_input::SvgPaintServer>,
+    pub stroke_server: Option<&'a crate::internal::paint_input::SvgPaintServer>,
 }
 
 impl PaintProperties {

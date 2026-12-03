@@ -6,6 +6,8 @@
 
 use std::cell::RefCell;
 
+use foundation::EVisibility;
+
 use crate::box_decoration_data::BoxDecorationData;
 use crate::paint_object::FragmentPaintOffset;
 use crate::box_painter_base::DecorationVisualRect;
@@ -39,7 +41,10 @@ impl<'n, 'f, 'c, 'o> InlineBoxFragmentPainter<'n, 'f, 'c, 'o> {
             .node
             .Fragment()
             .expect("inline box paint requires a fragment");
-        if !fragment.paint.style.visible() || fragment.ViewHidden() {
+        // PaintBackgroundBorderShadow (inline_box_fragment_painter.cc:152-214)
+        // reads the inline box fragment's own
+        // `Style().Visibility()` and FragmentItem::IsHiddenForPaint().
+        if self.node.Style().Visibility() != EVisibility::kVisible || fragment.ViewHidden() {
             return;
         }
 
@@ -113,7 +118,7 @@ impl<'n, 'f, 'c, 'o> LineBoxFragmentPainter<'n, 'f, 'c, 'o> {
         record(self.node, self.context);
         if fragment.ViewFirstLineDecorationRect().is_none()
             || fragment.ViewHidden()
-            || !fragment.paint.style.visible()
+            || self.node.Style().Visibility() != EVisibility::kVisible
         {
             return;
         }
