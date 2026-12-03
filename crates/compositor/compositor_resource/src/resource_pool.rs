@@ -9,10 +9,10 @@
 // to the source disabled-by-default feature). No GPU implementation lives here.
 use crate::{
     resource_pool_boundary::*,
-    resource_types::{SharedImageFormat, TileDrawResource},
+    resource_types::SharedImageFormat,
     ResourceId,
 };
-use compositor_scheduler::{TimeDelta, TimeTicks};
+use scroll_animation::{TimeDelta, TimeTicks};
 use compositor_tree::geometry::{Rect, Size};
 // The concrete viz / gfx values cc names in resource_pool.h: gfx::ColorSpace,
 // gpu::SyncToken, gpu::ClientSharedImage, gfx::BufferUsage,
@@ -546,32 +546,6 @@ impl InUsePoolResource {
         self.resource_ = None;
     }
 }
-// The existing draw-info contract now accepts this canonical move-only lease;
-// it retains direct resident metadata access instead of a resource projection.
-impl TileDrawResource for InUsePoolResource {
-    type ResourceId = ResourceId;
-    type Format = SharedImageFormat;
-
-    fn EstimatedSizeInBytes(&self, format: &SharedImageFormat, size: &Size) -> usize {
-        format.EstimatedSizeInBytes(size)
-    }
-    fn memory_usage(&self) -> usize {
-        self.memory_usage()
-    }
-    fn IsValid(&self) -> bool {
-        self.IsValid()
-    }
-    fn resource_id_for_export(&self) -> ResourceId {
-        self.resource_id_for_export()
-    }
-    fn size(&self) -> &Size {
-        self.size()
-    }
-    fn format(&self) -> &SharedImageFormat {
-        self.format()
-    }
-}
-
 // Source: cc/resources/resource_pool.cc:137-167
 fn ResourceMeetsSizeRequirements(
     requested_size: &Size,

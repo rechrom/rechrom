@@ -3,7 +3,7 @@
 //! Callback/task registration carries weak identity and payload only; the root
 //! routes them to the current live canonical owner on its sequence.
 use crate::{resource_pool::ResourcePool, resource_types::SharedImageFormat, ResourceId};
-use compositor_scheduler::{TimeDelta, TimeTicks};
+use scroll_animation::{TimeDelta, TimeTicks};
 use compositor_tree::geometry::Size;
 use compositor_values::color_space::RasterColorSpace;
 use std::sync::Weak;

@@ -2,7 +2,7 @@
 //! retained owner storage and all queries are synchronous; no layer, property
 //! tree, or surface snapshot is materialized here.
 
-use crate::{
+use compositor_tile::{
     occlusion::{OcclusionTransform as BaseOcclusionTransform, SkMatrix},
     simple_enclosed_region::SimpleEnclosedRegion,
 };

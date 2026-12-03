@@ -16,7 +16,6 @@ pub mod scheduler_host;
 pub mod scheduler_state_machine;
 pub mod services;
 pub mod slim_scheduler_state_machine;
-pub mod throttle_decider;
 pub mod trace_sink;
 pub mod webview_scheduler_state_machine;
 

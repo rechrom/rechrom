@@ -34,15 +34,9 @@ pub use compositor_animation::keyframed_animation_curve::{
 pub use compositor_tree::target_property::Type as AnimationTargetProperty;
 use std::{fmt, io, sync::Arc};
 
-/// Independent sequenced execution capability. The embedding may execute
-/// directly or enqueue on its own thread; the compositor creates no OS thread.
-/// Tasks capture independent work or typed completions, never a Host/Page.
-pub trait CompositorExecutor: Send + Sync {
-    fn Now(&self) -> TimeTicks;
-    fn Execute(&self, task: Box<dyn FnOnce() + Send>);
-    fn ExecuteAfter(&self, delay: TimeDelta, task: Box<dyn FnOnce() + Send>);
-    fn RunsTasksInCurrentSequence(&self) -> bool;
-}
+/// Independent sequenced execution capability (an embedder service, defined
+/// next to the task runners that use it in `compositor_trees`).
+pub use compositor_trees::CompositorExecutor;
 
 /// Resource allocation and replay primitives, implemented by the raster
 /// package. Selection, dependency graphs and completion accounting stay inside

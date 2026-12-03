@@ -13,7 +13,7 @@ use crate::{
     },
     tiling_internal::TileLike,
 };
-use compositor_draw::Color4f;
+use compositor_values::color4f::Color4f;
 use compositor_tree::{
     geometry::{cpp_max, AxisTransform2d, Rect, Size},
     property_types::PropertyTrace,

@@ -380,14 +380,31 @@ full and fast-path updates, pending layers, property-tree conversion).
 with `ProxyImpl` receiving the commit.
 
 - Main-frame commit: `ProxyImpl` takes the moved `CommitState` and runs
-  `FinishCommit` into the pending tree (`compositor_tree_sync` over the
-  shared `compositor_tree` property trees) while main is parked.
+  `FinishCommit` into the pending tree (`compositor_trees::tree_sync` over
+  the shared `compositor_tree` property trees) while main is parked.
 - Impl frame, each BeginFrame: `compositor_input` (impl scroll/pinch) and
   `compositor_animation` tick → `compositor_tile` (tilings, priority,
-  PrepareTiles) → `compositor_raster` (raster task graph and completion
-  accounting) → `compositor_resource` (pooling, budget, export) → activation
-  (`compositor_tree_sync`) → `compositor_draw` (draw properties, damage, occlusion,
-  render surfaces, quads) → `compositor_frame` (the moved `CompositorFrame`).
+  occlusion, PrepareTiles) → `compositor_raster` (raster task graph and
+  completion accounting) → `compositor_resource` (pooling, budget, export) →
+  activation (`compositor_trees`) → `compositor_draw` (draw properties,
+  damage, render surfaces, quads, throttling, and the moved
+  `CompositorFrame` built from them).
+- Packages, top down; each names only packages below it:
+  `compositor` (facade: `CompositorEngine`, `ProxyImpl`, the engine/host
+  runtime, `CompositorOutput`) → `compositor_trees` (cc/trees:
+  LayerTreeHostImpl, split into one module file per Chromium section,
+  LayerTreeImpl, TreeSynchronizer, tree sync and activation,
+  draw_property_utils; for now also the cc/layers LayerImpl family,
+  TileManager, InputHandler and the owner glue under `runtime`, which still
+  reach LayerTreeImpl directly) → `compositor_draw` → `compositor_tile` →
+  `compositor_resource` → `compositor_raster`; `compositor_input` and
+  `compositor_scheduler` (the leaf: it names no other impl package). The
+  target splits `compositor_layers` (LayerImpl, PictureLayerImpl,
+  scrollbar/surface/solid-color layers, RenderSurfaceImpl) out of
+  `compositor_trees` and moves TileManager and InputHandler down into
+  `compositor_tile` / `compositor_input` once their LayerTreeImpl facets
+  (`adapter::layer_tree_impl`, `runtime::owner_types`) are split from the
+  values they share.
 - `compositor` is the Page-facing facade of the impl side. The cc shared
   roots `scroll_snap`, `scroll_animation`, `compositor_tree` (cc property
   trees and their nodes), `compositor_animation` (cc/animation: animations,

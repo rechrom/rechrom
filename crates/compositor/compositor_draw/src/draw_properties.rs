@@ -6,7 +6,7 @@
 // Source: cc/layers/draw_properties.h:1-18,65-69;
 //         cc/layers/draw_properties.cc:1-8,12-13.
 // Includes, export guards and namespace are represented by this Rust module.
-use crate::occlusion::{Occlusion, OcclusionTransform};
+use compositor_tile::occlusion::{Occlusion, OcclusionTransform};
 use compositor_tree::{geometry::Rect, property_types::MaskFilterInfo};
 
 // Source: cc/layers/draw_properties.h:19-64.

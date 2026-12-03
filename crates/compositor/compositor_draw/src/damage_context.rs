@@ -2,7 +2,8 @@
 //! resident tracker owned by its render surface; no tree, surface, layer, or
 //! tracker state is copied into an adapter projection.
 
-use crate::{damage_tracker::DamageTracker, occlusion::SkMatrix};
+use crate::damage_tracker::DamageTracker;
+use compositor_tile::occlusion::SkMatrix;
 use compositor_tree::{
     damage_reason::DamageReasonSet,
     geometry::{Rect, RectF, Size, Transform},

@@ -5,7 +5,7 @@
 // Source: cc/tiles/tile_draw_info.h:1-18,120-122;
 //         cc/tiles/tile_draw_info.cc:1-11,50.
 // Rust modules replace include guards, includes, namespaces and export macros.
-use compositor_draw::Color4f;
+use compositor_values::color4f::Color4f;
 use compositor_tree::{geometry::Size, property_types::PropertyTrace};
 
 /// Minimal move-only lease contract consumed by tile lifecycle state.
@@ -185,5 +185,32 @@ impl<R: TileDrawResource> TileDrawInfo<R> {
     // Source: cc/tiles/tile_draw_info.h:108.
     pub fn set_oom(&mut self) {
         self.mode_ = Mode::OOM_MODE
+    }
+}
+
+// The one TileDrawResource: the pool's move-only in-use lease
+// (cc::ResourcePool::InUsePoolResource, cc/resources/resource_pool.h), read
+// through its resident metadata instead of a resource projection.
+impl TileDrawResource for compositor_resource::resource_pool::InUsePoolResource {
+    type ResourceId = compositor_resource::ResourceId;
+    type Format = compositor_resource::resource_types::SharedImageFormat;
+
+    fn EstimatedSizeInBytes(&self, format: &Self::Format, size: &Size) -> usize {
+        format.EstimatedSizeInBytes(size)
+    }
+    fn memory_usage(&self) -> usize {
+        compositor_resource::resource_pool::InUsePoolResource::memory_usage(self)
+    }
+    fn IsValid(&self) -> bool {
+        compositor_resource::resource_pool::InUsePoolResource::IsValid(self)
+    }
+    fn resource_id_for_export(&self) -> Self::ResourceId {
+        compositor_resource::resource_pool::InUsePoolResource::resource_id_for_export(self)
+    }
+    fn size(&self) -> &Size {
+        compositor_resource::resource_pool::InUsePoolResource::size(self)
+    }
+    fn format(&self) -> &Self::Format {
+        compositor_resource::resource_pool::InUsePoolResource::format(self)
     }
 }

@@ -4,12 +4,12 @@
 // found in the LICENSE file.
 // Source: cc/trees/occlusion_tracker.h:1-119
 // Source: cc/trees/occlusion_tracker.cc:1-407
-use crate::{
+use crate::occlusion_context::{
+    EffectTreeLayerListIteratorPosition, EffectTreeLayerListIteratorState, OcclusionContext,
+    OcclusionLayerTree, OcclusionTransform, SkBlendMode,
+};
+use compositor_tile::{
     occlusion::{Occlusion, SkMatrix},
-    occlusion_context::{
-        EffectTreeLayerListIteratorPosition, EffectTreeLayerListIteratorState, OcclusionContext,
-        OcclusionLayerTree, OcclusionTransform, SkBlendMode,
-    },
     simple_enclosed_region::SimpleEnclosedRegion,
 };
 use compositor_tree::{

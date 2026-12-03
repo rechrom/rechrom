@@ -6,19 +6,14 @@ publish = false
 
 [features]
 default = []
-chromeos = ["compositor_values/chromeos"]
+chromeos = ["compositor_values/chromeos", "compositor_trees/chromeos"]
 
 [dependencies]
-scroll_animation = { path = "scroll_animation" }
-canvas = { path = "../canvas" }
-browser_tracing = { path = "../tracing" }
 layerize_commit = { path = "../layerize/layerize_commit" }
+compositor_trees = { path = "compositor_trees" }
 compositor_tree = { path = "compositor_tree" }
-compositor_tree_sync = { path = "compositor_tree_sync" }
 compositor_tile = { path = "compositor_tile" }
-compositor_raster = { path = "compositor_raster" }
 compositor_draw = { path = "compositor_draw" }
-compositor_frame = { path = "compositor_frame" }
 compositor_resource = { path = "compositor_resource" }
 compositor_scheduler = { path = "compositor_scheduler" }
 compositor_input = { path = "compositor_input" }
@@ -26,11 +21,8 @@ compositor_animation = { path = "compositor_animation" }
 compositor_values = { path = "compositor_values" }
 viz_common = { path = "../viz/viz_common" }
 cc_raster = { path = "cc_raster" }
-paint_artifact = { path = "../paint/paint_artifact" }
-paint_skia = { path = "../paint/paint_skia" }
 foundation = { path = "../foundation" }
 skia = { path = "../skia" }
-serde_json = "1"
 getrandom = "0.4"
 
 [dev-dependencies]
