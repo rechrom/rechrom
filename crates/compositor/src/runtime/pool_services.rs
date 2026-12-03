@@ -13,12 +13,12 @@ use super::{
 use crate::{
     adapter::{
         layer_tree_impl::ResourceId,
-        resource_pool::*,
         time::{TimeDelta, TimeTicks},
     },
     engine::CompositorExecutor,
     CompositorTypes,
 };
+use compositor_resource::resource_pool_boundary::*;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc,

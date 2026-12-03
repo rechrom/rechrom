@@ -108,7 +108,7 @@ impl HostImplTypes for CpuCompositorTypes<SkRegion> {
         settings: crate::cc::tiles::tile_manager_settings::TileManagerSettings,
     ) -> Self::TileManager {
         execution.CreateManager(
-            crate::adapter::tile::TileManagerId(owner.0),
+            compositor_tile::tile_types::TileManagerId(owner.0),
             crate::adapter::tile_manager::TileManagerClientId(owner.0),
             origin,
             worker,

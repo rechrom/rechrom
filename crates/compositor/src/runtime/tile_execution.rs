@@ -9,9 +9,7 @@ use super::{
 };
 use crate::{
     adapter::{
-        raster_task::*,
         task_runner::{RepeatingClosure, SequencedTaskRunner},
-        tile::{TileManagerId, TileTraceContext, TileTraceId},
         tile_manager::*,
     },
     cc::tiles::{
@@ -25,6 +23,8 @@ use crate::{
     engine::{CompositorExecutor, CompositorRasterProvider},
     runtime::skia::SkRegion,
 };
+use compositor_raster::raster_task::*;
+use compositor_tile::tile_types::{TileManagerId, TileTraceContext, TileTraceId};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, Weak,

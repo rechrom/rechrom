@@ -77,10 +77,10 @@ impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes, F>
     }
 }
 
-impl<B: crate::adapter::tile::TileTypes> crate::adapter::layer_tree_host_impl::HostTile
+impl<B: compositor_tile::tile_types::TileTypes> crate::adapter::layer_tree_host_impl::HostTile
     for crate::cc::tiles::tile::Tile<B>
 {
-    fn tiling_id(&self) -> Option<crate::adapter::tile::PictureLayerTilingId> {
+    fn tiling_id(&self) -> Option<compositor_tile::tile_types::PictureLayerTilingId> {
         self.tiling()
     }
     fn layer_id(&self) -> i32 {
@@ -105,7 +105,7 @@ impl crate::adapter::layer_tree_host_impl::PictureLayerDisplayRead
         crate::cc::layers::layer_impl::LayerImplTileClient::id(self)
     }
 }
-impl<B: crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>
+impl<B: compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>
     crate::adapter::layer_tree_host_impl::HostDisplayTileTiling
     for crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>
 {

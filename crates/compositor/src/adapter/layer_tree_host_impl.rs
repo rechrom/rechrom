@@ -5,8 +5,8 @@ use super::{
     geometry::{Rect, Size, SizeF},
     property_tree::PropertyTreeTransform,
     region_backend::SkRegionBackend,
-    resource_types::SharedImageFormat,
 };
+use compositor_resource::resource_types::SharedImageFormat;
 use crate::cc::base::region::Region;
 // Source dependency: ui/gfx/display_color_spaces.h:36-45.
 pub use compositor_frame::surface_id::ContentColorUsage;
@@ -579,7 +579,7 @@ pub trait HostImplGlobalTileState {
     fn set_hard_memory_limit_in_bytes(&mut self, value: usize);
     fn set_soft_memory_limit_in_bytes(&mut self, value: usize);
     fn set_num_resources_limit(&mut self, value: usize);
-    fn set_memory_limit_policy(&mut self, value: super::resource_types::TileMemoryLimitPolicy);
+    fn set_memory_limit_policy(&mut self, value: compositor_resource::resource_types::TileMemoryLimitPolicy);
 }
 
 // HostImpl chunk I adapter proposal. Merge these type/capability declarations
@@ -872,7 +872,7 @@ pub trait HostImplHServices<B: HostImplTypes> {
         &self,
         category: &str,
         event: &str,
-        id: crate::adapter::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
         flow: &str,
     );
     fn TraceTileSnapshot(
@@ -880,11 +880,11 @@ pub trait HostImplHServices<B: HostImplTypes> {
         category: &str,
         value: &mut dyn crate::adapter::property_types::PropertyTrace,
         name: &str,
-        id: crate::adapter::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
     );
     fn TraceRasterSourceIdRef(
         &self,
-        id: crate::adapter::prioritized_tile::RasterSourceTraceId,
+        id: compositor_tile::prioritized_tile_types::RasterSourceTraceId,
         value: &mut dyn crate::adapter::property_types::PropertyTrace,
         name: &str,
     );
@@ -1306,12 +1306,12 @@ pub enum HostGpuFeatureType {
 // Source consumer: cc/trees/layer_tree_host_impl.cc:3537-3579.
 pub trait HostRasterContextLock {
     fn max_texture_size(&self) -> i32;
-    fn BestSupportedTextureFormat(&self) -> crate::adapter::resource_types::SharedImageFormat;
+    fn BestSupportedTextureFormat(&self) -> compositor_resource::resource_types::SharedImageFormat;
     fn supports_scanout_shared_images(&self) -> bool;
     fn FeatureStatus(&self, feature: HostGpuFeatureType) -> HostGpuFeatureStatus;
     fn msaa_is_slow(&self) -> bool;
     fn avoid_stencil_buffers(&self) -> bool;
-    fn BestSupportedRenderbufferFormat(&self) -> crate::adapter::resource_types::SharedImageFormat;
+    fn BestSupportedRenderbufferFormat(&self) -> compositor_resource::resource_types::SharedImageFormat;
 }
 // Extend HostImplServices with this live facet. No callback below makes cc state
 // decisions; canonical frame/damage/input/animation code owns all sequencing.
@@ -1853,7 +1853,7 @@ pub mod host_impl_chunk_c {
     // A resident paint-owned tile, not a copied tiling/tree record.
     // Source dependency: cc/tiles/tile.h:94,126,169; cc/tiles/picture_layer_tiling.h:435.
     pub trait HostTile {
-        fn tiling_id(&self) -> Option<crate::adapter::tile::PictureLayerTilingId>;
+        fn tiling_id(&self) -> Option<compositor_tile::tile_types::PictureLayerTilingId>;
         fn layer_id(&self) -> i32;
         fn required_for_draw(&self) -> bool;
     }
@@ -1879,13 +1879,13 @@ pub mod host_impl_chunk_c {
     pub trait HostTilePictureLayer: PictureLayerDisplayRead {
         fn ResidentDisplayTiling(
             &self,
-            id: crate::adapter::tile::PictureLayerTilingId,
+            id: compositor_tile::tile_types::PictureLayerTilingId,
         ) -> Option<&dyn HostDisplayTileTiling>;
         fn should_batch_updated_tiles(&self) -> bool;
         /// Pure live query on this PictureLayerImpl's own resident tiling set.
         fn ResidentTilingTree(
             &self,
-            id: crate::adapter::tile::PictureLayerTilingId,
+            id: compositor_tile::tile_types::PictureLayerTilingId,
         ) -> Option<WhichTree>;
     }
     // Source dependency: components/viz/common/view_transition_element_resource_id.h.

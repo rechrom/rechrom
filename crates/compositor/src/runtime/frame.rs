@@ -615,13 +615,13 @@ pub trait ViewTransitionGeometry {
 
 impl<B> crate::adapter::picture_layer_impl::PictureRenderPass<B> for CompositorRenderPass<Values<B>>
 where B:FrameTypes+crate::adapter::picture_layer_impl::PictureLayerImplTypes,
-      Values<B>: FrameValueTypes<PictureDisplayItemList=<<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList>
+      Values<B>: FrameValueTypes<PictureDisplayItemList=<<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList>
 {
  fn CreateAndAppendPictureDrawQuad(&mut self)->DrawQuadHandle {
   // Native default construction before SetNew. No fabricated display content.
   self.AppendMaterial(QuadMaterial::Picture{tex_coord_rect:RectF::default(),nearest_neighbor:false,content_rect:Rect::default(),contents_scale:0.0,image_animation_map:Default::default(),display_item_list:None,raster_inducing_scroll_offsets:Default::default()})
  }
- fn PictureDrawQuadSetNew(&mut self,quad:DrawQuadHandle,shared:SharedQuadStateHandle,geometry:Rect,visible:Rect,needs_blending:bool,texture:RectF,nearest:bool,quad_content:Rect,scale:f32,image_animation:std::collections::BTreeMap<crate::adapter::image_animation::PaintImageId,usize>,display_list:Option<Arc<<<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList>>,scroll_offsets:crate::adapter::prioritized_tile::ScrollOffsetMap){
+ fn PictureDrawQuadSetNew(&mut self,quad:DrawQuadHandle,shared:SharedQuadStateHandle,geometry:Rect,visible:Rect,needs_blending:bool,texture:RectF,nearest:bool,quad_content:Rect,scale:f32,image_animation:std::collections::BTreeMap<crate::adapter::image_animation::PaintImageId,usize>,display_list:Option<Arc<<<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList>>,scroll_offsets:compositor_tile::prioritized_tile_types::ScrollOffsetMap){
   self.SetQuad(quad,shared,geometry,visible,needs_blending,QuadMaterial::Picture{tex_coord_rect:texture,nearest_neighbor:nearest,content_rect:quad_content,contents_scale:scale,image_animation_map:image_animation,display_item_list:display_list,raster_inducing_scroll_offsets:scroll_offsets});
  }
 }

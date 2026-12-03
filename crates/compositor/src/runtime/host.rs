@@ -110,7 +110,7 @@ impl crate::adapter::layer_tree_host_impl::HostImplGlobalTileState
     }
     fn set_memory_limit_policy(
         &mut self,
-        value: crate::adapter::resource_types::TileMemoryLimitPolicy,
+        value: compositor_resource::resource_types::TileMemoryLimitPolicy,
     ) {
         self.memory_limit_policy = value
     }

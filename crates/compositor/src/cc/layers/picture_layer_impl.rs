@@ -46,7 +46,6 @@ use crate::{
             LCDTextDisallowedReason, PaintWorkletRecordMap, PictureLayerImplTypes,
             PictureRasterSource,
         },
-        picture_layer_tiling::{PictureLayerTilingClientId, TilingRasterSource},
     },
     cc::{
         base::region::Region,
@@ -56,6 +55,7 @@ use crate::{
         },
     },
 };
+use compositor_tile::picture_layer_tiling_types::{PictureLayerTilingClientId, TilingRasterSource};
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
@@ -577,7 +577,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     pub(crate) fn Destroy(
         &mut self,
         twins: &mut dyn PictureLayerTwinAccess<B>,
-        tiles: &mut dyn crate::adapter::picture_layer_tiling::PictureLayerTileDestroyer<B>,
+        tiles: &mut dyn compositor_tile::picture_layer_tiling_types::PictureLayerTileDestroyer<B>,
     ) {
         assert!(
             !self.destroyed_,
@@ -595,7 +595,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     /// disconnected the other-tree raw twin pointer.
     pub(crate) fn DestroyAfterTwinDetached(
         &mut self,
-        tiles: &mut dyn crate::adapter::picture_layer_tiling::PictureLayerTileDestroyer<B>,
+        tiles: &mut dyn compositor_tile::picture_layer_tiling_types::PictureLayerTileDestroyer<B>,
     ) {
         assert!(
             self.state_.twin_layer_.is_none(),
@@ -1424,7 +1424,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     pub fn GetDiscardableImagesInRect(
         &self,
         rect: &Rect,
-    ) -> Vec<&<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::DrawImage> {
+    ) -> Vec<&<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::DrawImage> {
         use crate::adapter::picture_layer_impl::PictureDiscardableImageMap;
         self.state_
             .discardable_image_map_
@@ -1437,7 +1437,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     pub fn GetRasterInducingScrollOffsets(
         &self,
         c: &LayerImplContext<'_, B>,
-    ) -> crate::adapter::prioritized_tile::ScrollOffsetMap {
+    ) -> compositor_tile::prioritized_tile_types::ScrollOffsetMap {
         RasterInducingScrollOffsetsForSource(self.state_.raster_source_.as_deref(), c.tree)
     }
     // Source: cc/layers/picture_layer_impl.cc:2076-2085.
@@ -1555,12 +1555,12 @@ impl<B: PictureLayerImplTypes> super::tile_size_calculator::TileSizeCalculatorCo
 fn RasterInducingScrollOffsetsForSource<B: PictureLayerImplTypes>(
     source: Option<&B::RasterSource>,
     tree: &dyn crate::adapter::layer_impl::LayerImplReadTree<B>,
-) -> crate::adapter::prioritized_tile::ScrollOffsetMap {
+) -> compositor_tile::prioritized_tile_types::ScrollOffsetMap {
     use crate::adapter::{
         geometry::{PointF, Transform},
         picture_layer_impl::PictureDisplayItemList,
     };
-    let mut map = crate::adapter::prioritized_tile::ScrollOffsetMap::new();
+    let mut map = compositor_tile::prioritized_tile_types::ScrollOffsetMap::new();
     if let Some(source) = source {
         let scrolls = tree.property_trees().scroll_tree();
         let transforms = tree.property_trees().transform_tree();
@@ -1611,8 +1611,8 @@ impl<B: PictureLayerImplTypes>
     // Source: cc/layers/picture_layer_impl.h:77-77.
     fn GetPendingInvalidation(
         &self,
-        queries: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>,
-    ) -> Option<crate::adapter::picture_layer_tiling::PendingInvalidationId> {
+        queries: &dyn compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<B>,
+    ) -> Option<compositor_tile::picture_layer_tiling_types::PendingInvalidationId> {
         PendingInvalidationForIdentity(self.identity, *self.state.twin_layer_, self.tree, queries)
     }
     // Source: cc/layers/picture_layer_impl.cc:885-897.
@@ -1620,11 +1620,11 @@ impl<B: PictureLayerImplTypes>
     fn GetPendingOrActiveTwinTiling(
         &self,
         tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
-        queries: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>,
+        queries: &dyn compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<B>,
         selected: Option<
             &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
         >,
-    ) -> Option<crate::adapter::tile::PictureLayerTilingId> {
+    ) -> Option<compositor_tile::tile_types::PictureLayerTilingId> {
         TwinTilingForIdentity(*self.state.twin_layer_, tiling, queries, selected)
     }
     // Source: cc/layers/picture_layer_impl.cc:1887-1890.
@@ -1651,7 +1651,7 @@ impl<B: PictureLayerImplTypes>
     fn GetDiscardableImagesInRect(
         &self,
         rect: Rect,
-    ) -> Vec<&<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::DrawImage> {
+    ) -> Vec<&<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::DrawImage> {
         use crate::adapter::picture_layer_impl::PictureDiscardableImageMap;
         self.state
             .discardable_image_map_
@@ -1661,7 +1661,7 @@ impl<B: PictureLayerImplTypes>
     }
     // Source: cc/layers/picture_layer_impl.cc:920-946.
     // Source: cc/layers/picture_layer_impl.h:85-85.
-    fn GetRasterInducingScrollOffsets(&self) -> crate::adapter::prioritized_tile::ScrollOffsetMap {
+    fn GetRasterInducingScrollOffsets(&self) -> compositor_tile::prioritized_tile_types::ScrollOffsetMap {
         RasterInducingScrollOffsetsForSource::<B>(self.state.raster_source_.as_deref(), self.tree)
     }
     // Source: cc/layers/picture_layer_impl.cc:948-951.
@@ -1672,7 +1672,7 @@ impl<B: PictureLayerImplTypes>
         self.tree.global_tile_state()
     }
 }
-impl<B: PictureLayerImplTypes> crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>
+impl<B: PictureLayerImplTypes> compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<B>
     for PictureTilingClient<'_, B>
 {
     fn WithClient(
@@ -1698,7 +1698,7 @@ impl<B: PictureLayerImplTypes> crate::adapter::picture_layer_tiling::PictureLaye
             self.environment.PaintWorkletRecordsForClient(id)
         }
     }
-    fn TilingById(&self, id: crate::adapter::tile::PictureLayerTilingId) -> &PictureLayerTiling<B> {
+    fn TilingById(&self, id: compositor_tile::tile_types::PictureLayerTilingId) -> &PictureLayerTiling<B> {
         self.environment.TilingById(id)
     }
     fn IsClientOnActiveOrPendingTree(&self, id: PictureLayerTilingClientId) -> bool {
@@ -1718,7 +1718,7 @@ impl<B: PictureLayerImplTypes> crate::adapter::picture_layer_tiling::PictureLaye
     }
     fn PendingInvalidationById(
         &self,
-        id: crate::adapter::picture_layer_tiling::PendingInvalidationId,
+        id: compositor_tile::picture_layer_tiling_types::PendingInvalidationId,
     ) -> &Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
         if id.0 == self.identity.0 {
             &self.state.invalidation_
@@ -1727,19 +1727,19 @@ impl<B: PictureLayerImplTypes> crate::adapter::picture_layer_tiling::PictureLaye
         }
     }
 }
-impl<B: PictureLayerImplTypes> crate::adapter::picture_layer_tiling::PictureLayerTileDestroyer<B>
+impl<B: PictureLayerImplTypes> compositor_tile::picture_layer_tiling_types::PictureLayerTileDestroyer<B>
     for PictureTilingClient<'_, B>
 {
     fn RebindTileWithManager(
         &mut self,
-        old: crate::adapter::tile::TileId,
-        new: crate::adapter::tile::TileId,
+        old: compositor_tile::tile_types::TileId,
+        new: compositor_tile::tile_types::TileId,
     ) {
         self.environment.RebindTileWithManager(old, new)
     }
     fn DestroyTileWithManager(
         &mut self,
-        id: crate::adapter::tile::TileManagerId,
+        id: compositor_tile::tile_types::TileManagerId,
         tile: &mut crate::cc::tiles::tile::Tile<B>,
         tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
     ) {
@@ -1777,7 +1777,7 @@ impl<B: PictureLayerImplTypes>
     fn IsCCSlimmingEnabled(&self) -> bool {
         self.tree.IsCCSlimmingEnabled()
     }
-    fn AllocateTilingId(&mut self) -> crate::adapter::tile::PictureLayerTilingId {
+    fn AllocateTilingId(&mut self) -> compositor_tile::tile_types::PictureLayerTilingId {
         self.environment.AllocateTilingId()
     }
 }
@@ -2005,7 +2005,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         &mut self,
         transform: &B::RasterTransform,
         c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
-    ) -> crate::adapter::tile::PictureLayerTilingId {
+    ) -> compositor_tile::tile_types::PictureLayerTilingId {
         debug_assert!(self.CanHaveTilings(&c.BaseContext()));
         use crate::adapter::geometry::AxisTransform2d;
         debug_assert!(transform.scale().x() >= self.MinimumContentsScale());
@@ -3034,7 +3034,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
             MathUtil::AddToTracedValue("geometry_rect", &iter.geometry_rect(), state);
             if let Some(tile) = iter.current_tile() {
                 c.services.SetTileIDRef(
-                    crate::adapter::tile::TileTraceId(std::ptr::from_ref(tile) as usize),
+                    compositor_tile::tile_types::TileTraceId(std::ptr::from_ref(tile) as usize),
                     state,
                     "tile",
                 );
@@ -3696,7 +3696,7 @@ impl<B: PictureLayerImplTypes> PictureTilingClient<'_, B> {
 // its existing field-split client, never a second borrow of the whole owner.
 fn PendingOrActiveTwinId<B: PictureLayerImplTypes>(
     twin: Option<PictureLayerImplId>,
-    q: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>,
+    q: &dyn compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<B>,
 ) -> Option<PictureLayerImplId> {
     let twin = twin?;
     if !q.IsClientOnActiveOrPendingTree(PictureLayerTilingClientId(twin.stable as u64)) {
@@ -3709,10 +3709,10 @@ fn PendingInvalidationForIdentity<B: PictureLayerImplTypes>(
     identity: PictureLayerTilingClientId,
     twin: Option<PictureLayerImplId>,
     tree: &dyn crate::adapter::picture_layer_impl::PictureLayerImplReadTree<B>,
-    q: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>,
-) -> Option<crate::adapter::picture_layer_tiling::PendingInvalidationId> {
+    q: &dyn compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<B>,
+) -> Option<compositor_tile::picture_layer_tiling_types::PendingInvalidationId> {
     if tree.IsPendingTree() {
-        return Some(crate::adapter::picture_layer_tiling::PendingInvalidationId(
+        return Some(compositor_tile::picture_layer_tiling_types::PendingInvalidationId(
             identity.0,
         ));
     }
@@ -3721,17 +3721,17 @@ fn PendingInvalidationForIdentity<B: PictureLayerImplTypes>(
     }
     debug_assert!(tree.IsActiveTree());
     PendingOrActiveTwinId(twin, q)
-        .map(|twin| crate::adapter::picture_layer_tiling::PendingInvalidationId(twin.stable as u64))
+        .map(|twin| compositor_tile::picture_layer_tiling_types::PendingInvalidationId(twin.stable as u64))
 }
 // Source: cc/layers/picture_layer_impl.cc:885-897.
 fn TwinTilingForIdentity<B: PictureLayerImplTypes>(
     twin: Option<PictureLayerImplId>,
     tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
-    q: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>,
+    q: &dyn compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<B>,
     selected: Option<
         &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
     >,
-) -> Option<crate::adapter::tile::PictureLayerTilingId> {
+) -> Option<compositor_tile::tile_types::PictureLayerTilingId> {
     let twin = PendingOrActiveTwinId(twin, q)?;
     let client = PictureLayerTilingClientId(twin.stable as u64);
     let twin_tiling = if let Some(selected) = selected.filter(|selected| {
@@ -3763,8 +3763,8 @@ impl<B: PictureLayerImplTypes>
 {
     fn GetPendingInvalidation(
         &self,
-        q: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>,
-    ) -> Option<crate::adapter::picture_layer_tiling::PendingInvalidationId> {
+        q: &dyn compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<B>,
+    ) -> Option<compositor_tile::picture_layer_tiling_types::PendingInvalidationId> {
         PendingInvalidationForIdentity(
             PictureLayerTilingClientId(self.view.identity.stable as u64),
             self.view.state.twin_layer_,
@@ -3775,11 +3775,11 @@ impl<B: PictureLayerImplTypes>
     fn GetPendingOrActiveTwinTiling(
         &self,
         tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
-        q: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>,
+        q: &dyn compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<B>,
         selected: Option<
             &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
         >,
-    ) -> Option<crate::adapter::tile::PictureLayerTilingId> {
+    ) -> Option<compositor_tile::tile_types::PictureLayerTilingId> {
         TwinTilingForIdentity(self.view.state.twin_layer_, tiling, q, selected)
     }
     fn HasValidTilePriorities(&self) -> bool {
@@ -3798,7 +3798,7 @@ impl<B: PictureLayerImplTypes>
     fn GetDiscardableImagesInRect(
         &self,
         rect: Rect,
-    ) -> Vec<&<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::DrawImage> {
+    ) -> Vec<&<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::DrawImage> {
         use crate::adapter::picture_layer_impl::PictureDiscardableImageMap;
         self.view
             .state
@@ -3807,7 +3807,7 @@ impl<B: PictureLayerImplTypes>
             .unwrap()
             .GetDiscardableImagesInRect(&rect)
     }
-    fn GetRasterInducingScrollOffsets(&self) -> crate::adapter::prioritized_tile::ScrollOffsetMap {
+    fn GetRasterInducingScrollOffsets(&self) -> compositor_tile::prioritized_tile_types::ScrollOffsetMap {
         RasterInducingScrollOffsetsForSource::<B>(
             self.view.state.raster_source_.as_deref(),
             self.view.tree,
@@ -4064,7 +4064,7 @@ impl<B: PictureLayerImplTypes> PictureTileNotificationParts<'_, B> {
     pub(crate) fn layer(&self)->&dyn crate::adapter::layer_tree_host_impl::PictureLayerDisplayRead {&self.base}
     pub(crate) fn should_batch_updated_tiles(&self)->bool {*self.should_batch}
     pub(crate) fn WithTileTilingState<Output>(
-        &mut self,id:crate::adapter::tile::PictureLayerTilingId,
+        &mut self,id:compositor_tile::tile_types::PictureLayerTilingId,
         body:impl FnOnce(&crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,&mut Self)->Output,
     )->Option<Output> {
         let tilings=self.set.as_ref()?.0;
@@ -4072,7 +4072,7 @@ impl<B: PictureLayerImplTypes> PictureTileNotificationParts<'_, B> {
         Some(body(tiling,self))
     }
     pub(crate) fn WithResidentTile<Output>(
-        &mut self,id:crate::adapter::tile::TileId,
+        &mut self,id:compositor_tile::tile_types::TileId,
         body:impl FnOnce(
             &crate::cc::tiles::tile::Tile<B>,
             &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
@@ -4105,7 +4105,7 @@ impl<B: PictureLayerImplTypes> PictureTileNotificationParts<'_, B> {
     }
     pub(crate) fn NotifyResident(
         &mut self,
-        id: crate::adapter::tile::TileId,
+        id: compositor_tile::tile_types::TileId,
         update_damage: bool,
         tree: &mut dyn crate::adapter::layer_impl::LayerImplPushContext<Types = B>,
     ) {
@@ -4179,7 +4179,7 @@ impl PictureResourceTileNotificationParts<'_> {
     pub(crate) fn IsTileOccluded<B:PictureLayerImplTypes>(
         &self, tile:&crate::cc::tiles::tile::Tile<B>,
         state:&crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
-        queries:&dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>,
+        queries:&dyn compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<B>,
     )->bool {
         state.IsTileOccludedWithResolvedTwin(tile, || {
             let twin=TwinTilingForIdentity(*self.twin_layer,state,queries,None)?;

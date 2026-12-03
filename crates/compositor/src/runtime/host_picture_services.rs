@@ -34,9 +34,9 @@ use crate::adapter::{
     picture_layer_impl::PictureLayerImplServices,
     property_types::{PropertyTrace, TracedValueJSON},
     settings::LayerTreeSettingsFeatures,
-    tile::{PictureLayerTilingId, TileTraceId},
     tile_based_layer_impl::TileBasedTrace,
 };
+use compositor_tile::tile_types::{PictureLayerTilingId, TileTraceId};
 use std::sync::{
     atomic::{AtomicI32, AtomicU64, Ordering},
     Arc, Mutex,

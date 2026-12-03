@@ -30,7 +30,7 @@ impl CpuImplPaintServices {
 const _: fn() = || {
     fn require_impl<
         B: crate::adapter::picture_layer_impl::PictureLayerImplTypes
-            + crate::adapter::picture_layer_tiling::PictureLayerTilingTypes
+            + compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes
             + crate::adapter::tile_manager::TileManagerTypes,
     >() {
     }

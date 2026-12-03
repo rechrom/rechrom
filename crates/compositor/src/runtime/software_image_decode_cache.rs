@@ -7,12 +7,12 @@ use crate::{
     adapter::{
         geometry::{Size, SizeF, Vector2dF},
         layer_tree_host_impl::HostImplImageDecodeCache,
-        resource_types::SharedImageFormat,
         tile_manager::{ImageDecodeCacheId, ImageTracingInfo},
     },
     cc::{raster::tile_task::TileTaskRef, tiles::tile_manager::RasterCompletion},
     CompositorTypes as B,
 };
+use compositor_resource::resource_types::SharedImageFormat;
 use std::{
     collections::{HashMap, VecDeque},
     io,
@@ -108,9 +108,9 @@ impl CpuDecodedImageLease for SoftwareImageLease {
         if skia::include::core::SkColorType::kN32_SkColorType
             == skia::include::core::SkColorType::SkColorType::kBGRA_8888_SkColorType
         {
-            &crate::adapter::resource_types::SinglePlaneFormat::BGRA_8888
+            &compositor_resource::resource_types::SinglePlaneFormat::BGRA_8888
         } else {
-            &crate::adapter::resource_types::SinglePlaneFormat::RGBA_8888
+            &compositor_resource::resource_types::SinglePlaneFormat::RGBA_8888
         }
     }
     fn row_bytes(&self) -> usize {
@@ -556,55 +556,55 @@ impl ImageDecodeFactoryBackend for CpuSoftwareImageDecodeFactory {
 // third_party/skia/include/core/SkColorType.h:32-145. Native enum values.
 fn ClosestColorType(format: SharedImageFormat) -> SkColorType {
     assert!(format.is_single_plane());
-    if format == crate::adapter::resource_types::SinglePlaneFormat::RGBA_4444 {
+    if format == compositor_resource::resource_types::SinglePlaneFormat::RGBA_4444 {
         return SkColorType(3);
     }
-    if format == crate::adapter::resource_types::SinglePlaneFormat::RGBA_8888 {
+    if format == compositor_resource::resource_types::SinglePlaneFormat::RGBA_8888 {
         return SkColorType(4);
     }
-    if format == crate::adapter::resource_types::SinglePlaneFormat::BGRA_8888 {
+    if format == compositor_resource::resource_types::SinglePlaneFormat::BGRA_8888 {
         return SkColorType(6);
     }
-    if format == crate::adapter::resource_types::SinglePlaneFormat::ALPHA_8 {
+    if format == compositor_resource::resource_types::SinglePlaneFormat::ALPHA_8 {
         return SkColorType(1);
     }
-    if format == crate::adapter::resource_types::SinglePlaneFormat::BGR_565 {
+    if format == compositor_resource::resource_types::SinglePlaneFormat::BGR_565 {
         return SkColorType(2);
     }
-    if format == crate::adapter::resource_types::SinglePlaneFormat::RGBX_8888 {
+    if format == compositor_resource::resource_types::SinglePlaneFormat::RGBX_8888 {
         return SkColorType(5);
     }
-    if format == crate::adapter::resource_types::SinglePlaneFormat::BGRX_8888 {
+    if format == compositor_resource::resource_types::SinglePlaneFormat::BGRX_8888 {
         return SkColorType(5);
     }
-    if format == crate::adapter::resource_types::SinglePlaneFormat::ETC1 {
+    if format == compositor_resource::resource_types::SinglePlaneFormat::ETC1 {
         return SkColorType(5);
     }
-    if format == crate::adapter::resource_types::SinglePlaneFormat::RGBA_1010102 {
+    if format == compositor_resource::resource_types::SinglePlaneFormat::RGBA_1010102 {
         return SkColorType(7);
     }
-    if format == crate::adapter::resource_types::SinglePlaneFormat::BGRA_1010102 {
+    if format == compositor_resource::resource_types::SinglePlaneFormat::BGRA_1010102 {
         return SkColorType(7);
     }
-    if format == crate::adapter::resource_types::SinglePlaneFormat::R_8 {
+    if format == compositor_resource::resource_types::SinglePlaneFormat::R_8 {
         return SkColorType(28);
     }
-    if format == crate::adapter::resource_types::SinglePlaneFormat::R_16 {
+    if format == compositor_resource::resource_types::SinglePlaneFormat::R_16 {
         return SkColorType(24);
     }
-    if format == crate::adapter::resource_types::SinglePlaneFormat::RG_1616 {
+    if format == compositor_resource::resource_types::SinglePlaneFormat::RG_1616 {
         return SkColorType(25);
     }
-    if format == crate::adapter::resource_types::SinglePlaneFormat::LUMINANCE_F16 {
+    if format == compositor_resource::resource_types::SinglePlaneFormat::LUMINANCE_F16 {
         return SkColorType(20);
     }
-    if format == crate::adapter::resource_types::SinglePlaneFormat::R_F16 {
+    if format == compositor_resource::resource_types::SinglePlaneFormat::R_F16 {
         return SkColorType(20);
     }
-    if format == crate::adapter::resource_types::SinglePlaneFormat::RG_88 {
+    if format == compositor_resource::resource_types::SinglePlaneFormat::RG_88 {
         return SkColorType(19);
     }
-    if format == crate::adapter::resource_types::SinglePlaneFormat::RGBA_F16 {
+    if format == compositor_resource::resource_types::SinglePlaneFormat::RGBA_F16 {
         return SkColorType(16);
     }
     panic!("source NOTREACHED: unrepresentable single-plane image format")

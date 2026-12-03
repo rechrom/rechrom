@@ -4,9 +4,6 @@
 use crate::{
     adapter::{
         layer_tree_impl::ResourceId,
-        resource_pool::{
-            PoolSharedImageInterface, SharedImageDescriptor, SharedImageTestDescriptor,
-        },
         tile_manager::RasterBufferProvider,
     },
     cc::resources::resource_pool::{InUsePoolResource, ResourcePool},
@@ -18,6 +15,9 @@ use crate::{
         resources::{RasterBufferUsage, RasterColorSpace, RasterSharedImage},
         skia::SkRegion,
     },
+};
+use compositor_resource::resource_pool_boundary::{
+    PoolSharedImageInterface, SharedImageDescriptor, SharedImageTestDescriptor,
 };
 use std::{
     io,
@@ -72,7 +72,7 @@ impl RasterPoolImages {
     fn Allocate(
         &self,
         size: crate::adapter::geometry::Size,
-        format: &crate::adapter::resource_types::SharedImageFormat,
+        format: &compositor_resource::resource_types::SharedImageFormat,
         color_space: &RasterColorSpace,
     ) -> Option<RasterSharedImage> {
         match self

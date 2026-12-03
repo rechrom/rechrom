@@ -1076,7 +1076,7 @@ impl<B: PictureLayerImplTypes> crate::adapter::layer_tree_host_impl::HostTilePic
 {
     fn ResidentDisplayTiling(
         &self,
-        id: crate::adapter::tile::PictureLayerTilingId,
+        id: compositor_tile::tile_types::PictureLayerTilingId,
     ) -> Option<&dyn crate::adapter::layer_tree_host_impl::HostDisplayTileTiling> {
         self.picture_layer_tiling_set()
             .TilingByIdIfPresent(id)
@@ -1089,7 +1089,7 @@ impl<B: PictureLayerImplTypes> crate::adapter::layer_tree_host_impl::HostTilePic
     }
     fn ResidentTilingTree(
         &self,
-        id: crate::adapter::tile::PictureLayerTilingId,
+        id: compositor_tile::tile_types::PictureLayerTilingId,
     ) -> Option<crate::cc::tiles::tile_priority::WhichTree> {
         self.picture_layer_tiling_set()
             .TilingByIdIfPresent(id)

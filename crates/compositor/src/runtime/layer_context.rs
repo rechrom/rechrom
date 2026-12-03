@@ -96,7 +96,7 @@ impl<B: PictureLayerImplTypes, E> PictureLayerImplReadTree<B> for LayerContextTr
     }
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&<<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as PictureRasterSource>::DisplayItemList,
+        list:&<<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as PictureRasterSource>::DisplayItemList,
     ) -> i32 {
         self.read_host.GetMSAASampleCountForRaster(
             list,
@@ -316,7 +316,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImplReadTree<B> for SourceContext<'_,
     }
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&<<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as PictureRasterSource>::DisplayItemList,
+        list:&<<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as PictureRasterSource>::DisplayItemList,
     ) -> i32 {
         self.read_host.GetMSAASampleCountForRaster(
             list,

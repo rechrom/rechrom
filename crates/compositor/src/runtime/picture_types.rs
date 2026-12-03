@@ -11,8 +11,8 @@ use super::{
 use crate::adapter::{
     paint_worklet::PaintWorkletTypes,
     picture_layer_impl::PictureLayerImplTypes,
-    tile::TileTypes,
 };
+use compositor_tile::tile_types::TileTypes;
 impl TileTypes for CpuCompositorTypes<SkRegion> {
     type ResourceId = crate::adapter::layer_tree_impl::ResourceId;
     type Resource = crate::cc::resources::resource_pool::InUsePoolResource<Self>;

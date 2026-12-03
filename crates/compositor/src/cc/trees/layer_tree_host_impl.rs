@@ -1123,7 +1123,7 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
             ManagedMemoryPolicy::PriorityCutoffToTileMemoryLimitPolicy(if self.visible_ {
                 policy.priority_cutoff_when_visible
             } else {
-                crate::adapter::resource_types::PriorityCutoff::CUTOFF_ALLOW_NOTHING
+                compositor_resource::resource_types::PriorityCutoff::CUTOFF_ALLOW_NOTHING
             }),
         );
         self.global_tile_state_
@@ -1169,7 +1169,7 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
         &self,
         _context: &HostImplContext<'_, B>,
     ) -> ManagedMemoryPolicy {
-        use crate::adapter::resource_types::PriorityCutoff;
+        use compositor_resource::resource_types::PriorityCutoff;
         let mut actual = self.cached_managed_memory_policy_;
         if self.debug_state_.rasterize_only_visible_content {
             actual.priority_cutoff_when_visible = PriorityCutoff::CUTOFF_ALLOW_REQUIRED_ONLY;
@@ -1254,7 +1254,7 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
 // This file is temporary assembly input; final output remains the same-stem
 // cc/trees/layer_tree_host_impl.rs module.
 
-use crate::adapter::resource_types::SinglePlaneFormat;
+use compositor_resource::resource_types::SinglePlaneFormat;
 
 // Source: cc/trees/layer_tree_host_impl.cc:578-583 (native defaulted moves).
 // C++ scalar members retain their values after a move; only owning class fields
@@ -6022,7 +6022,7 @@ mod source_chunk_c {
         where
             B: crate::adapter::picture_layer_impl::PictureLayerImplTypes<PictureTargetColorParams=HostTargetColorParams<B::ColorSpace>>
                 +LayerTreeTypes<PictureLayer=crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,GlobalTileState=crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority>,
-            <<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
+            <<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
         {
             context.services.TraceHostImplCEvent(
                 "disabled-by-default-cc.debug",
@@ -6042,7 +6042,7 @@ mod source_chunk_c {
         where
             B: crate::adapter::picture_layer_impl::PictureLayerImplTypes<PictureTargetColorParams=HostTargetColorParams<B::ColorSpace>>
                 +LayerTreeTypes<PictureLayer=crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,GlobalTileState=crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority>,
-            <<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
+            <<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
         {
             context.services.TraceHostImplCEvent(
                 "disabled-by-default-cc.debug",
@@ -6093,7 +6093,7 @@ mod source_chunk_c {
             self.is_likely_to_require_a_draw_ = value;
         }
         // Source: cc/trees/layer_tree_host_impl.cc:1943-1945.
-        pub fn GetTileFormat(&self) -> crate::adapter::resource_types::SharedImageFormat {
+        pub fn GetTileFormat(&self) -> compositor_resource::resource_types::SharedImageFormat {
             self.raster_caps_.tile_format
         }
         // Source: cc/trees/layer_tree_host_impl.cc:1947-1968.
@@ -16787,12 +16787,12 @@ struct HostPictureReadHost<'a, B: HostImplTypes> {
 }
 impl<B> crate::adapter::picture_layer_impl::PictureLayerReadHost<B> for HostPictureReadHost<'_,B>
 where B:HostImplTypes + crate::adapter::picture_layer_impl::PictureLayerImplTypes<PictureTargetColorParams=HostTargetColorParams<B::ColorSpace>>,
-    <<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
+    <<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
 {
     fn ResourceIdForUIResource(&self,id:crate::adapter::layer_tree_impl::UIResourceId)->crate::adapter::layer_tree_impl::ResourceId{self.ui_resources.ResourceIdForUIResource(id)}
     fn GetUIResourceSize(&self,id:crate::adapter::layer_tree_impl::UIResourceId)->Size{self.ui_resources.GetUIResourceSize(id)}
     // Source: cc/trees/layer_tree_host_impl.cc:2009-2024,3492-3514.
-    fn GetMSAASampleCountForRaster(&self,list:&<<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList,selected:LayerTreeId,device_scale:&f32)->i32{
+    fn GetMSAASampleCountForRaster(&self,list:&<<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList,selected:LayerTreeId,device_scale:&f32)->i32{
         RasterMSAASampleCountForHost(list,self.caps,self.settings,||self.environment.IsLowEndDevice(),||{
             let scale_tree=if self.pending.id.is_some(){self.pending}else{self.active};
             if scale_tree.id==Some(selected){*device_scale}else{scale_tree.tree.expect("actual native scale tree").device_scale_factor()}
@@ -17002,7 +17002,7 @@ impl<B: HostImplTypes + crate::adapter::picture_layer_impl::PictureLayerImplType
     }
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&<<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList,
+        list:&<<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList,
     ) -> i32 {
         self.host
             .GetMSAASampleCountForRaster(list, self.tree.id, &self.tree.device_scale_factor())
@@ -17098,7 +17098,7 @@ where
 {
     fn PictureByClient(
         &self,
-        id: crate::adapter::picture_layer_tiling::PictureLayerTilingClientId,
+        id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
     ) -> (
         &crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,
         &HostPictureSiblingTree<'_, B>,
@@ -17125,13 +17125,13 @@ where
         &HostPictureSiblingTree<'_, B>,
     ) {
         let (picture, tree) = self.PictureByClient(
-            crate::adapter::picture_layer_tiling::PictureLayerTilingClientId(id.stable as u64),
+            compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId(id.stable as u64),
         );
         assert_eq!(picture.identity(), id, "native stable Picture identity");
         (picture, tree)
     }
 }
-impl<B> crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>
+impl<B> compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<B>
     for HostPictureSiblingQueries<'_, B>
 where
     B: HostImplTypes
@@ -17140,7 +17140,7 @@ where
 {
     fn WithClient(
         &self,
-        id: crate::adapter::picture_layer_tiling::PictureLayerTilingClientId,
+        id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
         callback: &mut dyn FnMut(
             &dyn crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient<B>,
         ),
@@ -17153,13 +17153,13 @@ where
     }
     fn PaintWorkletRecordsForClient(
         &self,
-        id: crate::adapter::picture_layer_tiling::PictureLayerTilingClientId,
+        id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
     ) -> &B::PaintWorkletRecordMap {
         self.PictureByClient(id).0.GetPaintWorkletRecordMap()
     }
     fn TilingById(
         &self,
-        id: crate::adapter::tile::PictureLayerTilingId,
+        id: compositor_tile::tile_types::PictureLayerTilingId,
     ) -> &crate::cc::tiles::picture_layer_tiling::PictureLayerTiling<B> {
         for sibling in [&self.active, &self.pending, &self.recycle]
             .into_iter()
@@ -17175,7 +17175,7 @@ where
     }
     fn IsClientOnActiveOrPendingTree(
         &self,
-        id: crate::adapter::picture_layer_tiling::PictureLayerTilingClientId,
+        id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
     ) -> bool {
         [&self.active, &self.pending]
             .into_iter()
@@ -17189,7 +17189,7 @@ where
     }
     fn TilingStateForClientAndScale(
         &self,
-        id: crate::adapter::picture_layer_tiling::PictureLayerTilingClientId,
+        id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
         scale: f32,
     ) -> Option<&crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>> {
         self.PictureByClient(id)
@@ -17200,9 +17200,9 @@ where
     }
     fn PendingInvalidationById(
         &self,
-        id: crate::adapter::picture_layer_tiling::PendingInvalidationId,
+        id: compositor_tile::picture_layer_tiling_types::PendingInvalidationId,
     ) -> &Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
-        self.PictureByClient(crate::adapter::picture_layer_tiling::PictureLayerTilingClientId(id.0))
+        self.PictureByClient(compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId(id.0))
             .0
             .InvalidationForTesting()
     }
@@ -17244,13 +17244,13 @@ impl<B: HostImplTypes + crate::adapter::picture_layer_impl::PictureLayerImplType
     }
 }
 struct HostPictureTileTrace<'a>(&'a dyn crate::adapter::host_picture::HostPictureTileServices);
-impl crate::adapter::tile::TileTraceContext for HostPictureTileTrace<'_> {
+impl compositor_tile::tile_types::TileTraceContext for HostPictureTileTrace<'_> {
     fn MakeDictIntoImplicitSnapshotWithCategory<V: PropertyTrace>(
         &self,
         category: &str,
         value: &mut V,
         name: &str,
-        id: crate::adapter::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
     ) {
         self.0.MakeTileTrace(category, value, name, id)
     }
@@ -17258,7 +17258,7 @@ impl crate::adapter::tile::TileTraceContext for HostPictureTileTrace<'_> {
         &self,
         category: &str,
         event: &str,
-        id: crate::adapter::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
         flow: &str,
     ) {
         self.0.TraceTileDeleted(category, event, id, flow)
@@ -17359,14 +17359,14 @@ impl<
         B: HostImplTypes
             + crate::adapter::picture_layer_impl::PictureLayerImplTypes
             + crate::adapter::tile_manager::TileManagerTypes,
-    > crate::adapter::tile::TileTraceContext for HostPictureTileRelease<'_, '_, B>
+    > compositor_tile::tile_types::TileTraceContext for HostPictureTileRelease<'_, '_, B>
 {
     fn MakeDictIntoImplicitSnapshotWithCategory<V: PropertyTrace>(
         &self,
         category: &str,
         value: &mut V,
         name: &str,
-        id: crate::adapter::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
     ) {
         self.trace.MakeTileTrace(category, value, name, id)
     }
@@ -17374,7 +17374,7 @@ impl<
         &self,
         category: &str,
         event: &str,
-        id: crate::adapter::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
         flow: &str,
     ) {
         self.trace.TraceTileDeleted(category, event, id, flow)
@@ -17388,7 +17388,7 @@ impl<
 {
     fn ResourcePoolMutable(
         &mut self,
-        id: crate::adapter::resource_pool::ResourcePoolId,
+        id: compositor_resource::resource_pool_boundary::ResourcePoolId,
     ) -> &mut crate::cc::resources::resource_pool::ResourcePool<B> {
         let pool = self
             .parts
@@ -17434,7 +17434,7 @@ struct HostPictureTilingEnvironment<
     tile_services: &'a mut dyn crate::adapter::host_picture::HostPictureTileServices,
     release: HostPictureReleaseParts<'a, B>,
 }
-impl<B> crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>
+impl<B> compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<B>
     for HostPictureTilingEnvironment<'_, B>
 where
     B: HostImplTypes
@@ -17444,7 +17444,7 @@ where
 {
     fn WithClient(
         &self,
-        id: crate::adapter::picture_layer_tiling::PictureLayerTilingClientId,
+        id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
         callback: &mut dyn FnMut(
             &dyn crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient<B>,
         ),
@@ -17453,38 +17453,38 @@ where
     }
     fn PaintWorkletRecordsForClient(
         &self,
-        id: crate::adapter::picture_layer_tiling::PictureLayerTilingClientId,
-    ) -> &<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::PaintWorkletRecordMap
+        id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
+    ) -> &<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::PaintWorkletRecordMap
     {
         self.queries.PaintWorkletRecordsForClient(id)
     }
     fn TilingById(
         &self,
-        id: crate::adapter::tile::PictureLayerTilingId,
+        id: compositor_tile::tile_types::PictureLayerTilingId,
     ) -> &crate::cc::tiles::picture_layer_tiling::PictureLayerTiling<B> {
         self.queries.TilingById(id)
     }
     fn IsClientOnActiveOrPendingTree(
         &self,
-        id: crate::adapter::picture_layer_tiling::PictureLayerTilingClientId,
+        id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
     ) -> bool {
         self.queries.IsClientOnActiveOrPendingTree(id)
     }
     fn TilingStateForClientAndScale(
         &self,
-        id: crate::adapter::picture_layer_tiling::PictureLayerTilingClientId,
+        id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
         scale: f32,
     ) -> Option<&crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>> {
         self.queries.TilingStateForClientAndScale(id, scale)
     }
     fn PendingInvalidationById(
         &self,
-        id: crate::adapter::picture_layer_tiling::PendingInvalidationId,
+        id: compositor_tile::picture_layer_tiling_types::PendingInvalidationId,
     ) -> &Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
         self.queries.PendingInvalidationById(id)
     }
 }
-impl<B> crate::adapter::picture_layer_tiling::PictureLayerTileDestroyer<B>
+impl<B> compositor_tile::picture_layer_tiling_types::PictureLayerTileDestroyer<B>
     for HostPictureTilingEnvironment<'_, B>
 where
     B: HostImplTypes
@@ -17493,14 +17493,14 @@ where
 {
     fn RebindTileWithManager(
         &mut self,
-        old: crate::adapter::tile::TileId,
-        new: crate::adapter::tile::TileId,
+        old: compositor_tile::tile_types::TileId,
+        new: compositor_tile::tile_types::TileId,
     ) {
         self.manager.RebindTile(old, new)
     }
     fn DestroyTileWithManager(
         &mut self,
-        id: crate::adapter::tile::TileManagerId,
+        id: compositor_tile::tile_types::TileManagerId,
         tile: &mut crate::cc::tiles::tile::Tile<B>,
         tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
     ) {
@@ -17535,13 +17535,13 @@ where
         let (picture, tree) = self.queries.PictureByIdentity(id);
         picture.ReadView(tree)
     }
-    fn AllocateTilingId(&mut self) -> crate::adapter::tile::PictureLayerTilingId {
+    fn AllocateTilingId(&mut self) -> compositor_tile::tile_types::PictureLayerTilingId {
         self.tile_services.AllocateTilingId()
     }
     fn CreateTileWithManager(
         &mut self,
         info: &crate::cc::tiles::tile::CreateInfo<
-            <B as crate::adapter::tile::TileTypes>::RasterTransform,
+            <B as compositor_tile::tile_types::TileTypes>::RasterTransform,
         >,
         layer: i32,
         source_frame: i32,
@@ -17557,7 +17557,7 @@ where
     }
     fn DestroyTileWithManagerForSelected(
         &mut self,
-        id: crate::adapter::tile::TileManagerId,
+        id: compositor_tile::tile_types::TileManagerId,
         tile: &mut crate::cc::tiles::tile::Tile<B>,
         tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
         notification: &mut dyn crate::adapter::picture_layer_impl::PictureReleasedTileClient<B>,
@@ -17592,7 +17592,7 @@ where B:HostImplTypes<ResourcePool=crate::cc::resources::resource_pool::Resource
     +crate::adapter::picture_layer_impl::PictureLayerImplTypes<PictureTargetColorParams=HostTargetColorParams<<B as HostImplTypes>::ColorSpace>>
     +crate::adapter::tile_manager::TileManagerTypes
     +LayerTreeTypes<PictureLayer=crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,TileManager=crate::cc::tiles::tile_manager::TileManager<B>,GlobalTileState=crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority>,
-    <<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
+    <<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
 {
     let crate::adapter::host_picture::HostPictureFields {
         owner_id: _,
@@ -17723,7 +17723,7 @@ where B:HostImplTypes<ResourcePool=crate::cc::resources::resource_pool::Resource
     +crate::adapter::picture_layer_impl::PictureLayerImplTypes<PictureTargetColorParams=HostTargetColorParams<<B as HostImplTypes>::ColorSpace>>
     +crate::adapter::tile_manager::TileManagerTypes
     +LayerTreeTypes<PictureLayer=crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,TileManager=crate::cc::tiles::tile_manager::TileManager<B>,GlobalTileState=crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority>,
-    <<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
+    <<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
 {
     WithHostPictureParts(
         fields,
@@ -17741,7 +17741,7 @@ where B:HostImplTypes<ResourcePool=crate::cc::resources::resource_pool::Resource
     +crate::adapter::picture_layer_impl::PictureLayerImplTypes<PictureTargetColorParams=HostTargetColorParams<<B as HostImplTypes>::ColorSpace>>
     +crate::adapter::tile_manager::TileManagerTypes
     +LayerTreeTypes<PictureLayer=crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,TileManager=crate::cc::tiles::tile_manager::TileManager<B>,GlobalTileState=crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority>,
-    <<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
+    <<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
 {
     WithHostPictureParts(
         fields,
@@ -17837,7 +17837,7 @@ where
 impl<B> LayerTreeHostImpl<B>
 where B:HostImplTypes+crate::adapter::picture_layer_impl::PictureLayerImplTypes<PictureTargetColorParams=HostTargetColorParams<B::ColorSpace>>
     +LayerTreeTypes<PictureLayer=crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,GlobalTileState=crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority>,
-    <<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
+    <<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
 {
     // Source: cc/trees/layer_tree_host_impl.cc:1887-1912. The source raw tree
     // pointers become these call-scoped references to the same live owners.
@@ -18301,8 +18301,9 @@ fn GetFrameIndexForImageForLiveParts<P: HostPaintImage>(
 // queries coexist on the stack; no current owner is removed or relooked up.
 pub(crate) mod source_tile_manager_runtime {
     use super::*;
-    use crate::adapter::tile::TileManagerId;
+    use compositor_tile::tile_types::TileManagerId;
     use crate::cc::tiles::tile_manager::TileManagerCommand;
+    use compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries;
     use crate::{
         adapter::{
             host_picture::{HostPictureReadEnvironment, HostPictureTileServices},
@@ -18310,7 +18311,6 @@ pub(crate) mod source_tile_manager_runtime {
             picture_layer_impl::{
                 PictureLayerImplTypes, PictureLayerReadHost, PictureReleasedTileClient,
             },
-            picture_layer_tiling::PictureLayerTilingQueries,
             tile_manager::{ResourceTileReleaseTraversal, TileStateNotification},
         },
         cc::{
@@ -18451,7 +18451,7 @@ pub(crate) mod source_tile_manager_runtime {
         read: &TileReadFields<'_>,
         queries: &dyn PictureLayerTilingQueries<Cpu>,
         notification: &mut HostPictureNotificationParts<'_, Cpu>,
-        visited: &mut HashSet<crate::adapter::tile::TileId>,
+        visited: &mut HashSet<compositor_tile::tile_types::TileId>,
         callback: &mut dyn FnMut(
             &mut Tile<Cpu>,
             bool,
@@ -18580,10 +18580,10 @@ pub(crate) mod source_tile_manager_runtime {
             ControlFlow::Continue(())
         }
     }
-    use crate::adapter::{
-        picture_layer_tiling::{PendingInvalidationId, PictureLayerTilingClientId},
-        tile::{PictureLayerTilingId, TileId},
-        tile_manager::TileManagerImageFrameClient,
+    use crate::adapter::tile_manager::TileManagerImageFrameClient;
+    use compositor_tile::{
+        picture_layer_tiling_types::{PendingInvalidationId, PictureLayerTilingClientId},
+        tile_types::{PictureLayerTilingId, TileId},
     };
     use crate::cc::tiles::{
         picture_layer_tiling::PictureLayerTiling,
@@ -18765,7 +18765,7 @@ pub(crate) mod source_tile_manager_runtime {
         ) {
             self.WithQueries(|queries| queries.WithClient(id, callback))
         }
-        fn PaintWorkletRecordsForClient(&self,id:PictureLayerTilingClientId)->&<Cpu as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::PaintWorkletRecordMap{
+        fn PaintWorkletRecordsForClient(&self,id:PictureLayerTilingClientId)->&<Cpu as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::PaintWorkletRecordMap{
             Self::FindPictureIn(
                 [
                     self.active.as_deref(),
@@ -18875,10 +18875,12 @@ pub(crate) mod source_tile_manager_runtime {
         }
     }
 
+    use compositor_resource::resource_pool_boundary::{
+        PoolClockId, PoolSharedImageInterface, ResourcePoolId,
+    };
+    use compositor_tile::tile_types::{TileTraceContext, TileTraceId};
     use crate::adapter::{
-        resource_pool::{PoolClockId, PoolSharedImageInterface, ResourcePoolId},
         task_runner::{OnceClosure, RepeatingClosure, SequencedTaskRunner},
-        tile::{TileTraceContext, TileTraceId},
         tile_manager::*,
         time::{TimeDelta, TimeTicks},
     };
@@ -18894,7 +18896,7 @@ pub(crate) mod source_tile_manager_runtime {
             &mut self,
             origin: Arc<dyn SequencedTaskRunner>,
             worker: Arc<dyn SequencedTaskRunner>,
-            owner: crate::adapter::tile::TileManagerId,
+            owner: compositor_tile::tile_types::TileManagerId,
         ) -> ImageControllerId {
             self.execution.CreateImageController(origin, worker, owner)
         }
@@ -18908,7 +18910,7 @@ pub(crate) mod source_tile_manager_runtime {
         fn CreateCheckerImageTracker(
             &mut self,
             controller: ImageControllerId,
-            owner: crate::adapter::tile::TileManagerId,
+            owner: compositor_tile::tile_types::TileManagerId,
             enabled: bool,
             min: usize,
         ) -> CheckerImageTrackerId {
@@ -18918,12 +18920,12 @@ pub(crate) mod source_tile_manager_runtime {
         fn HasCurrentDefaultTaskRunner(&self) -> bool {
             self.execution.HasCurrentDefaultTaskRunner()
         }
-        fn RegisterDumpProvider(&mut self, owner: crate::adapter::tile::TileManagerId, name: &str) {
+        fn RegisterDumpProvider(&mut self, owner: compositor_tile::tile_types::TileManagerId, name: &str) {
             self.execution.RegisterDumpProvider(owner, name)
         }
         fn RepeatingCommand(
             &self,
-            owner: crate::adapter::tile::TileManagerId,
+            owner: compositor_tile::tile_types::TileManagerId,
             alive: Weak<()>,
             command: crate::cc::tiles::tile_manager::TileManagerCommand,
         ) -> RepeatingClosure {
@@ -19015,7 +19017,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn CreatePaintWorkletImageProvider(
             &mut self,
-            records:<Cpu as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::PaintWorkletRecordMap,
+            records:<Cpu as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::PaintWorkletRecordMap,
         ) -> CpuWorkletProvider<SkRegion> {
             self.execution
                 .images
@@ -19067,7 +19069,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn TaskManagerServices(
             &self,
-        ) -> Arc<dyn crate::adapter::raster_task::TileTaskManagerServices> {
+        ) -> Arc<dyn compositor_raster::raster_task::TileTaskManagerServices> {
             self.execution.diagnostics.clone()
         }
         fn WorkerDiagnostics(
@@ -19080,7 +19082,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn OnceCommand(
             &self,
-            owner: crate::adapter::tile::TileManagerId,
+            owner: compositor_tile::tile_types::TileManagerId,
             alive: Weak<()>,
             command: crate::cc::tiles::tile_manager::TileManagerCommand,
         ) -> OnceClosure {
@@ -19097,7 +19099,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn AllTilesDoneCommand(
             &self,
-            owner: crate::adapter::tile::TileManagerId,
+            owner: compositor_tile::tile_types::TileManagerId,
             alive: Weak<()>,
             start: TimeTicks,
         ) -> Box<dyn FnOnce(bool) + Send> {
@@ -19140,7 +19142,7 @@ pub(crate) mod source_tile_manager_runtime {
         fn ShouldRecordSubsampledMetric(&self, rate: f32) -> bool {
             self.services.ShouldRecordSubsampledMetric(rate as f64)
         }
-        fn UnregisterDumpProvider(&mut self, owner: crate::adapter::tile::TileManagerId) {
+        fn UnregisterDumpProvider(&mut self, owner: compositor_tile::tile_types::TileManagerId) {
             self.execution.diagnostics.events.Emit(
                 "compositor.tile_manager",
                 format!("unregister_dump owner={}", owner.0),
@@ -19323,7 +19325,7 @@ pub(crate) mod source_tile_manager_runtime {
             );
             (tiling.TileByIdMutable(id), pool_ref)
         }
-        fn TileRasterSourceAndPool(&mut self,id:TileId,source:PictureLayerTilingId,pool:ResourcePoolId)->(&Tile<Cpu>,&<Cpu as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource,&mut ResourcePool<Cpu>){
+        fn TileRasterSourceAndPool(&mut self,id:TileId,source:PictureLayerTilingId,pool:ResourcePoolId)->(&Tile<Cpu>,&<Cpu as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource,&mut ResourcePool<Cpu>){
             let pool_ref = self.pool.as_deref_mut().expect("source pool");
             assert_eq!(pool_ref.identity(), pool);
             let trees = [
@@ -19385,7 +19387,7 @@ pub(crate) mod source_tile_manager_runtime {
         fn GetTileFormat(
             &self,
             client: TileManagerClientId,
-        ) -> crate::adapter::resource_types::SharedImageFormat {
+        ) -> compositor_resource::resource_types::SharedImageFormat {
             self.CheckClient(client);
             self.caps.tile_format
         }
@@ -19806,7 +19808,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn TaskManagerServices(
             &self,
-        ) -> Arc<dyn crate::adapter::raster_task::TileTaskManagerServices> {
+        ) -> Arc<dyn compositor_raster::raster_task::TileTaskManagerServices> {
             Runtime::TaskManagerServices(self)
         }
         fn DestroyCheckerImageTracker(&mut self, id: CheckerImageTrackerId) {
@@ -19820,7 +19822,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn ImagePartitionParts(
             &mut self,
-            source_tiling: crate::adapter::tile::PictureLayerTilingId,
+            source_tiling: compositor_tile::tile_types::PictureLayerTilingId,
             tile: TileId,
             enclosing_rect: Rect,
             client: TileManagerClientId,
@@ -19853,7 +19855,7 @@ pub(crate) mod source_tile_manager_runtime {
         fn GetTileFormat(
             &self,
             client: TileManagerClientId,
-        ) -> crate::adapter::resource_types::SharedImageFormat {
+        ) -> compositor_resource::resource_types::SharedImageFormat {
             Runtime::GetTileFormat(self, client)
         }
         fn GraphTrace(&self) -> &dyn crate::cc::tiles::tile_manager::TileManagerGraphTrace {
@@ -19896,7 +19898,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn TestSharedImageInterface(
             &self,
-        ) -> &dyn crate::adapter::resource_pool::PoolSharedImageInterface<Cpu> {
+        ) -> &dyn compositor_resource::resource_pool_boundary::PoolSharedImageInterface<Cpu> {
             Runtime::TestSharedImageInterface(self)
         }
         fn TraceScopeWithArgs(
@@ -19964,15 +19966,15 @@ pub(crate) mod source_tile_manager_runtime {
         fn TileRasterSourceAndPool(
         &mut self,
         tile: TileId,
-        source_tiling: crate::adapter::tile::PictureLayerTilingId,
+        source_tiling: compositor_tile::tile_types::PictureLayerTilingId,
         pool: ResourcePoolId,
-        ) -> (&Tile<Cpu>, &<Cpu as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource, &mut ResourcePool<Cpu>){
+        ) -> (&Tile<Cpu>, &<Cpu as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource, &mut ResourcePool<Cpu>){
             Runtime::TileRasterSourceAndPool(self, tile, source_tiling, pool)
         }
         fn GetMSAASampleCountForRaster(
             &self,
             client: TileManagerClientId,
-            display_list: &<<Cpu as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as TileManagerRasterSource<Cpu>>::DisplayItemList,
+            display_list: &<<Cpu as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as TileManagerRasterSource<Cpu>>::DisplayItemList,
         ) -> i32 {
             Runtime::GetMSAASampleCountForRaster(self, client, display_list)
         }
@@ -19991,7 +19993,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn CreatePaintWorkletImageProvider(
             &mut self,
-            records: <Cpu as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::PaintWorkletRecordMap,
+            records: <Cpu as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::PaintWorkletRecordMap,
         ) -> <Cpu as TileManagerTypes>::PaintWorkletImageProvider {
             Runtime::CreatePaintWorkletImageProvider(self, records)
         }
@@ -20154,7 +20156,7 @@ pub(crate) fn WithCpuTileManagerContext<Output>(
             let layer_id = picture.base().id();
             let location = (tree.id, layer_id);
             picture_locations.insert(
-                crate::adapter::picture_layer_tiling::PictureLayerTilingClientId(
+                compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId(
                     picture.identity().stable as u64,
                 ),
                 location,
@@ -20436,7 +20438,7 @@ pub(crate) fn TraceCpuPrioritizedTile(
 ) {
     type Cpu = crate::runtime::types::CpuCompositorTypes<SkRegion>;
     struct Trace<'a, B: HostImplTypes>(&'a dyn HostImplHServices<B>);
-    impl<B: HostImplTypes> crate::adapter::tile::TileTraceContext for Trace<'_, B> {
+    impl<B: HostImplTypes> compositor_tile::tile_types::TileTraceContext for Trace<'_, B> {
         fn MakeDictIntoImplicitSnapshotWithCategory<
             V: crate::adapter::property_types::PropertyTrace,
         >(
@@ -20444,7 +20446,7 @@ pub(crate) fn TraceCpuPrioritizedTile(
             category: &str,
             value: &mut V,
             name: &str,
-            id: crate::adapter::tile::TileTraceId,
+            id: compositor_tile::tile_types::TileTraceId,
         ) {
             self.0.TraceTileSnapshot(category, value, name, id);
         }
@@ -20452,18 +20454,18 @@ pub(crate) fn TraceCpuPrioritizedTile(
             &self,
             category: &str,
             event: &str,
-            id: crate::adapter::tile::TileTraceId,
+            id: compositor_tile::tile_types::TileTraceId,
             flow: &str,
         ) {
             self.0.TraceTileDeletion(category, event, id, flow)
         }
     }
-    impl<B: HostImplTypes> crate::adapter::prioritized_tile::PrioritizedTileTraceContext
+    impl<B: HostImplTypes> compositor_tile::prioritized_tile_types::PrioritizedTileTraceContext
         for Trace<'_, B>
     {
         fn SetIDRef<V: crate::adapter::property_types::PropertyTrace>(
             &self,
-            id: crate::adapter::prioritized_tile::RasterSourceTraceId,
+            id: compositor_tile::prioritized_tile_types::RasterSourceTraceId,
             value: &mut V,
             name: &str,
         ) {

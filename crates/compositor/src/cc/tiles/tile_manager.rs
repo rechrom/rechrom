@@ -4,10 +4,9 @@
 // found in the LICENSE file.
 // Source: cc/tiles/tile_manager.h:1-59
 // Source: cc/tiles/tile_manager.cc:1-55
-use crate::{
-    adapter::{prioritized_tile::PrioritizedTileResidentExt, resource_pool::ResourcePoolTypes},
-    cc::{resources::resource_pool::InUsePoolResource, tiles::tile::Tile},
-};
+use crate::cc::{resources::resource_pool::InUsePoolResource, tiles::tile::Tile};
+use compositor_resource::resource_pool_boundary::ResourcePoolTypes;
+use compositor_tile::prioritized_tile_types::PrioritizedTileResidentExt;
 use compositor_raster::completion_stats::{
     RasterCompletionToken as RasterCompletionTokenValue, RasterCompletionTokenError,
     RasterTaskCompletionStats, ValidateRasterCompletionToken,
@@ -75,7 +74,7 @@ pub(crate) trait TileManagerWorkerDiagnostics:
     ) -> Box<dyn crate::adapter::tile_manager::TileManagerTraceScope>;
     fn ScopedRasterTask(
         &self,
-        tile: crate::adapter::tile::TileTraceId,
+        tile: compositor_tile::tile_types::TileTraceId,
         resolution: TileResolution,
         source_frame_number: i32,
         layer_id: i32,
@@ -107,9 +106,9 @@ use super::{
     tile::Id, tile_manager_settings::TileManagerSettings,
     tile_priority::GlobalStateThatImpactsTilePriority, tile_task_manager::TileTaskManager,
 };
+use compositor_resource::resource_pool_boundary::{PoolClockId, ResourcePoolId};
+use compositor_tile::tile_types::{TileId, TileIdAllocator, TileManagerId, TileTraceContext};
 use crate::adapter::{
-    resource_pool::{PoolClockId, ResourcePoolId},
-    tile::{TileId, TileIdAllocator, TileManagerId, TileTraceContext},
     tile_manager::{
         CheckerImageTrackerId, DecodedImageTrackerId, ImageControllerId, RasterBufferProviderId,
         RasterQueryQueueId, TileManagerClientId, TileManagerTypes,
@@ -813,7 +812,7 @@ impl<B: TileManagerTypes, C: TileTraceContext> TileTraceContext
         category: &str,
         value: &mut V,
         name: &str,
-        id: crate::adapter::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
     ) {
         self.trace
             .MakeDictIntoImplicitSnapshotWithCategory(category, value, name, id);
@@ -822,7 +821,7 @@ impl<B: TileManagerTypes, C: TileTraceContext> TileTraceContext
         &self,
         category: &str,
         event: &str,
-        id: crate::adapter::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
         flow_scope: &str,
     ) {
         self.trace.TraceTileDeleted(category, event, id, flow_scope);
@@ -2138,9 +2137,8 @@ impl<B: TileManagerTypes> TileManager<B> {
     }
 }
 
+use compositor_tile::{prioritized_tile_types::ScrollOffsetMap, tile_types::TileTraceId};
 use crate::adapter::{
-    prioritized_tile::ScrollOffsetMap,
-    tile::TileTraceId,
     tile_manager::{
         RasterImageProvider, RasterPlaybackRequest, RasterPlaybackSettings,
         RasterPlaybackSettingsView, TileManagerRasterBuffer, WorkletImageProvider,
@@ -2378,7 +2376,7 @@ impl<B: TileManagerTypes> TileManager<B> {
             && GetContentColorUsageForPrioritizedTile(prioritized_tile, context)
                 == B::HdrContentColorUsage()
         {
-            format = crate::adapter::resource_types::SinglePlaneFormat::RGBA_F16;
+            format = compositor_resource::resource_types::SinglePlaneFormat::RGBA_F16;
         }
         let mut resource = InUsePoolResource::<B>::default();
         let mut resource_content_id = 0;
@@ -3348,7 +3346,7 @@ impl<B: TileManagerTypes, C: crate::adapter::tile_manager::TileReleaseRuntime<B>
     }
 }
 impl<B: TileManagerTypes, C: crate::adapter::tile_manager::TileReleaseRuntime<B>>
-    crate::adapter::tile::TileManagerContext<B> for TileReleaseContext<'_, '_, B, C>
+    compositor_tile::tile_types::TileManagerContext<B> for TileReleaseContext<'_, '_, B, C>
 {
     fn Release(&mut self, tile: &mut Tile<B>) {
         self.manager.Release(tile, self.context);

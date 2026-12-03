@@ -11,8 +11,9 @@ use super::types::{CpuCompositorTypes, CpuSkiaBackend};
 use crate::adapter::{
     geometry::Size,
     layer_tree_host_impl::{ContentColorUsage, HostDisplayColorSpaces},
-    resource_pool::ResourcePoolTypes,
-    resource_types::SharedImageFormat,
+};
+use compositor_resource::{
+    resource_pool_boundary::ResourcePoolTypes, resource_types::SharedImageFormat,
 };
 
 // Source vocabulary: ui/gfx/color_space.h:50-153,413-429.

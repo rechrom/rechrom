@@ -1660,7 +1660,7 @@ pub trait LayerImplVirtual<B: LayerImplTypes> {
     fn NotifyTileStateChanged(
         &mut self,
         _base: &mut LayerImpl<B>,
-        _tile: crate::adapter::tile::TileId,
+        _tile: compositor_tile::tile_types::TileId,
         _damage: bool,
         _c: &mut LayerImplContext<'_, B>,
     ) {

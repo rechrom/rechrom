@@ -5,9 +5,9 @@
 use super::{
     geometry::Rect,
     layer_tree_impl::Color4f,
-    picture_layer_tiling::{PictureLayerTilingTypes, TilingRasterSource},
-    resource_pool::ResourcePoolTypes,
 };
+use compositor_resource::resource_pool_boundary::ResourcePoolTypes;
+use compositor_tile::picture_layer_tiling_types::{PictureLayerTilingTypes, TilingRasterSource};
 use crate::cc::{
     raster::tile_task::{TileTaskImpl, TileTaskRef},
     resources::resource_pool::InUsePoolResource,
@@ -166,11 +166,11 @@ pub(crate) trait CheckerImageTracker<B: TileManagerTypes> {
 }
 
 use super::{
-    resource_pool::{PoolClockId, ResourcePoolId},
     task_runner::{RepeatingClosure, SequencedTaskRunner},
-    tile::{TileId, TileManagerId, TileTraceContext},
     time::{TimeDelta, TimeTicks},
 };
+use compositor_resource::resource_pool_boundary::{PoolClockId, ResourcePoolId};
+use compositor_tile::tile_types::{TileId, TileManagerId, TileTraceContext};
 use crate::cc::{
     resources::resource_pool::ResourcePool,
     tiles::{
@@ -256,7 +256,7 @@ pub(crate) trait TileManagerRuntime<B: TileManagerTypes>:
         callback: super::task_runner::OnceClosure,
         previous_callback_id: u64,
     ) -> u64;
-    fn TaskManagerServices(&self) -> Arc<dyn super::raster_task::TileTaskManagerServices>;
+    fn TaskManagerServices(&self) -> Arc<dyn compositor_raster::raster_task::TileTaskManagerServices>;
     fn DestroyCheckerImageTracker(&mut self, id: CheckerImageTrackerId);
     fn DestroyDecodedImageTracker(&mut self, id: DecodedImageTrackerId);
     fn DestroyImageController(&mut self, id: ImageControllerId);
@@ -265,7 +265,7 @@ pub(crate) trait TileManagerRuntime<B: TileManagerTypes>:
     // exactly once and never retain a borrow or implement iteration/policy.
     fn ImagePartitionParts(
         &mut self,
-        source_tiling: super::tile::PictureLayerTilingId,
+        source_tiling: compositor_tile::tile_types::PictureLayerTilingId,
         tile: TileId,
         enclosing_rect: Rect,
         client: TileManagerClientId,
@@ -285,7 +285,7 @@ pub(crate) trait TileManagerRuntime<B: TileManagerTypes>:
     fn GetTileFormat(
         &self,
         client: TileManagerClientId,
-    ) -> super::resource_types::SharedImageFormat;
+    ) -> compositor_resource::resource_types::SharedImageFormat;
     fn GraphTrace(&self) -> &dyn crate::cc::tiles::tile_manager::TileManagerGraphTrace;
     fn ShouldRecordSubsampledMetric(&self, sampling_rate: f32) -> bool;
     fn TraceBeginDefault(&self, event: &'static str);
@@ -301,7 +301,7 @@ pub(crate) trait TileManagerRuntime<B: TileManagerTypes>:
         track: TileManagerTraceTrack,
         state: impl FnOnce() -> Option<super::property_types::TracedValueJSON>,
     );
-    fn TestSharedImageInterface(&self) -> &dyn super::resource_pool::PoolSharedImageInterface<B>;
+    fn TestSharedImageInterface(&self) -> &dyn compositor_resource::resource_pool_boundary::PoolSharedImageInterface<B>;
     fn TraceScopeWithArgs(
         &self,
         event: &'static str,
@@ -344,7 +344,7 @@ pub(crate) trait TileManagerRuntime<B: TileManagerTypes>:
     fn TileRasterSourceAndPool(
         &mut self,
         tile: TileId,
-        source_tiling: super::tile::PictureLayerTilingId,
+        source_tiling: compositor_tile::tile_types::PictureLayerTilingId,
         pool: ResourcePoolId,
     ) -> (&Tile<B>, &B::RasterSource, &mut ResourcePool<B>);
     fn GetMSAASampleCountForRaster(
@@ -467,7 +467,7 @@ pub trait ResourceTileIterator<B: TileManagerTypes> {
     fn Next(&mut self);
     fn IsCurrentTileOccluded(
         &mut self,
-        queries: &dyn super::picture_layer_tiling::PictureLayerTilingQueries<B>,
+        queries: &dyn compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<B>,
     ) -> bool;
 }
 /// A synchronous traversal of actual resident tiles. The leaf and its tiling
@@ -526,7 +526,7 @@ pub(crate) struct RasterPlaybackSettings {
 pub(crate) struct RasterPlaybackSettingsView<'a, B: TileManagerTypes> {
     pub values: &'a RasterPlaybackSettings,
     pub image_provider: &'a mut dyn RasterImageProvider<B>,
-    pub raster_inducing_scroll_offsets: &'a super::prioritized_tile::ScrollOffsetMap,
+    pub raster_inducing_scroll_offsets: &'a compositor_tile::prioritized_tile_types::ScrollOffsetMap,
 }
 pub(crate) struct RasterPlaybackRequest<'a, B: TileManagerTypes> {
     pub source: &'a B::RasterSource,

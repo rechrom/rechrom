@@ -90,7 +90,7 @@ impl
 {
     fn GenerateDiscardableImageMap(
         &self,
-        offsets: crate::adapter::prioritized_tile::ScrollOffsetMap,
+        offsets: compositor_tile::prioritized_tile_types::ScrollOffsetMap,
         decoding: Option<&mut crate::adapter::picture_layer_impl::PictureImageDecodingModeMap>,
         worklets: Option<
             &mut crate::adapter::picture_layer_impl::PicturePaintWorkletInputs<

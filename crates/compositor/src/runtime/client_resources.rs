@@ -12,13 +12,13 @@ use crate::{
             HostUIResourceReleaseTask,
         },
         layer_tree_impl::ResourceId,
-        resource_pool::{
-            PoolReleaseClient as ResourcePoolReleaseClient, ResourcePoolId,
-            ResourcePoolReleaseCallback, ResourceSyncToken,
-        },
     },
     cc::resources::resource_pool::ResourcePool,
     CompositorTypes,
+};
+use compositor_resource::resource_pool_boundary::{
+    PoolReleaseClient as ResourcePoolReleaseClient, ResourcePoolId, ResourcePoolReleaseCallback,
+    ResourceSyncToken,
 };
 use compositor_resource::client_resource_lifecycle::{
     ApplyReturnedClientResources, ClientResourceImport, DrainClientResourcesForShutdown,

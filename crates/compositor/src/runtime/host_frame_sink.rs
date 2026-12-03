@@ -403,7 +403,7 @@ impl HostImplGServices<CompositorTypes> for HostFrameSinkServices {
         expiration: TimeDelta,
         disallow_non_exact_reuse: bool,
     ) -> Box<crate::cc::resources::resource_pool::ResourcePool<CompositorTypes>> {
-        let id = crate::adapter::resource_pool::ResourcePoolId(
+        let id = compositor_resource::resource_pool_boundary::ResourcePoolId(
             NEXT_POOL_ID.fetch_add(1, Ordering::Relaxed),
         );
         assert_ne!(id.0, 0, "resource-pool identity exhausted");

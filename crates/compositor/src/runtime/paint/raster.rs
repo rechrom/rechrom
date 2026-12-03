@@ -5,7 +5,6 @@ use crate::runtime::skia::SkRegion;
 use super::*;
 use crate::{
     adapter::{
-        prioritized_tile::ScrollOffsetMap,
         tile_manager::{
             RasterImageProvider, RasterPlaybackRequest, TileManagerRasterBuffer,
             WorkletImageProvider,
@@ -16,6 +15,7 @@ use crate::{
         types::{CpuCompositorTypes, CpuSkiaBackend},
     },
 };
+use compositor_tile::prioritized_tile_types::ScrollOffsetMap;
 use std::{io, sync::Arc};
 pub trait RasterFailureHandler: Send + Sync {
     fn OnRasterFailure(&self, error: io::Error);
