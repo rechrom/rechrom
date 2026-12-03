@@ -6,7 +6,7 @@ use crate::{
     tile::{CreateInfo, Tile},
     tile_types::{PictureLayerTilingId, TileId, TileManagerId, TileTypes},
 };
-use compositor_draw::occlusion::OcclusionTransform;
+use crate::occlusion::OcclusionTransform;
 use compositor_tree::{
     geometry::Size,
     region::Region,

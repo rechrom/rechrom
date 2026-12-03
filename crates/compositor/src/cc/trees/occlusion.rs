@@ -1,1 +1,1 @@
-pub use compositor_draw::occlusion::*;
+pub use compositor_tile::occlusion::*;

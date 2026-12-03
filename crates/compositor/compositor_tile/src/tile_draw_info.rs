@@ -5,7 +5,7 @@
 // Source: cc/tiles/tile_draw_info.h:1-18,120-122;
 //         cc/tiles/tile_draw_info.cc:1-11,50.
 // Rust modules replace include guards, includes, namespaces and export macros.
-use compositor_draw::Color4f;
+use compositor_values::color4f::Color4f;
 use compositor_tree::{geometry::Size, property_types::PropertyTrace};
 
 /// Minimal move-only lease contract consumed by tile lifecycle state.

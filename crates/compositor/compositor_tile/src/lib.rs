@@ -37,6 +37,8 @@ pub mod tile_types;
 pub mod tiles_with_resource_iterator;
 pub mod tiling_coverage_iterator;
 pub mod tiling_data;
+pub mod occlusion;
+pub mod simple_enclosed_region;
 pub mod tiling_internal;
 pub mod tiling_set_coverage_iterator;
 pub mod tiling_set_eviction_queue;

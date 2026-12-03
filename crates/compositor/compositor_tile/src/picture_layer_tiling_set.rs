@@ -261,7 +261,7 @@ use crate::{
     tiling_set_coverage_iterator::TilingSetCoverageIterator,
     PictureLayerTilingSetId, WhichTree,
 };
-use compositor_draw::occlusion::Occlusion;
+use crate::occlusion::Occlusion;
 #[cfg(debug_assertions)]
 use compositor_tree::geometry::AxisTransform2d;
 use compositor_tree::{property_types::PropertyTrace, region::Region};

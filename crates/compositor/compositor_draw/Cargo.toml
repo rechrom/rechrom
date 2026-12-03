@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 browser_tracing = { path = "../../tracing" }
+compositor_tile = { path = "../compositor_tile" }
 compositor_tree = { path = "../compositor_tree" }
 compositor_values = { path = "../compositor_values" }
 # The viz frame values whose throttling facets this package implements, the

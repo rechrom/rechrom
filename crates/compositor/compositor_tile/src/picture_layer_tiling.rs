@@ -66,7 +66,7 @@ use crate::{
     tile_types::{PictureLayerTilingId, TileId},
     tiling_data::{DifferenceIterator, Iterator as DataIterator, TilingData},
 };
-use compositor_draw::{occlusion::Occlusion, simple_enclosed_region::SimpleEnclosedRegion};
+use crate::{occlusion::Occlusion, simple_enclosed_region::SimpleEnclosedRegion};
 #[cfg(debug_assertions)]
 use compositor_tree::geometry::SizeF;
 use compositor_tree::{
