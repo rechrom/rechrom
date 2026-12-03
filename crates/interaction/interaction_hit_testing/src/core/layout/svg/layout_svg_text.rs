@@ -8,23 +8,13 @@ use crate::core::{
         hit_test_request::HitTestRequest,
         hit_test_result::{HitTestResult, HitTestResultRequest},
     },
-    paint::box_fragment_painter::{BoxFragmentPainter, PhysicalFragment},
+    paint::box_fragment_painter::BoxFragmentPainter,
 };
-use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
+// The resident LayoutSVGText, whose PhysicalFragments are its first resident
+// physical fragment (LayoutSVGBlock).
+use crate::resident::svg_dispatch::ResidentSvgSource;
 
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
-pub trait SVGClipText<L: ?Sized> {
-    fn LocalToSVGParentTransform(&self) -> AffineTransform;
-    fn HasClipPath(&self) -> bool;
-    fn ClipPathHitTest(&self, local: &HitTestLocation) -> bool;
-    fn PhysicalFragments(&self) -> Box<dyn Iterator<Item = &dyn PhysicalFragment<L>> + '_>;
-}
-pub fn NodeAtPointForSvgClipContent<L: ?Sized>(
-    text: &dyn SVGClipText<L>,
-    location: &HitTestLocation,
-) -> bool {
+pub fn NodeAtPointForSvgClipContent(text: &ResidentSvgSource<'_>, location: &HitTestLocation) -> bool {
     let local = TransformedHitTestLocation::new(location, &text.LocalToSVGParentTransform());
     if !local.IsValid() {
         return false;
@@ -33,9 +23,9 @@ pub fn NodeAtPointForSvgClipContent<L: ?Sized>(
     if text.HasClipPath() && !text.ClipPathHitTest(local) {
         return false;
     }
-    let request: HitTestResultRequest<'_, L> =
-        HitTestRequest::new(HitTestResultRequest::<L>::kSVGClipContent, None);
-    let mut result = HitTestResult::<L>::new(&request, local);
+    let request: HitTestResultRequest<'_, ()> =
+        HitTestRequest::new(HitTestResultRequest::<()>::kSVGClipContent, None);
+    let mut result = HitTestResult::<()>::new(&request, local);
     for fragment in text.PhysicalFragments() {
         if BoxFragmentPainter::new(fragment).NodeAtPoint(
             &mut result,
@@ -51,7 +41,7 @@ pub fn NodeAtPointForSvgClipContent<L: ?Sized>(
 
 /// Preserve the caller's request and result for the general SVGText branch.
 pub fn NodeAtPoint<'r>(
-    text: &dyn SVGClipText<()>,
+    text: &ResidentSvgSource<'_>,
     result: &mut HitTestResult<'r, ()>,
     location: &HitTestLocation,
     phase: HitTestPhase,
