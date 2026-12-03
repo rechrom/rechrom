@@ -26,6 +26,7 @@ impl ResidentFrameSelectionHost {
         let layout = state.Layout().borrow();
         let output = layout.Query().Output().ok_or(SerializationError::MissingLayout)?;
         let owner = state.Document().borrow();
+        let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         struct Styles<'a> {
             engine: &'a RefCell<style::StyleEngine>,
             document: &'a dom::Document,
@@ -301,6 +302,7 @@ impl FrameSelectionOwners {
             return Default::default();
         };
         let owner = self.Document().borrow();
+        let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         interaction::embedder::editing::CaretBoundsForSelectionForFocus(
             owner.GetDocument(),
             output,
@@ -825,6 +827,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         let selection = state.CurrentSelection()?;
         let layout = state.Layout().borrow();
         let owner = state.Document().borrow();
+        let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         interaction::embedder::editing::CaretSelectionForContentsHit(
             owner.GetDocument(),
             layout.Query().Output()?,
@@ -866,6 +869,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         let result = {
             let layout = state.Layout().borrow();
             let owner = state.Document().borrow();
+            let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
             layout.Query().Output().and_then(|output| {
                 interaction::embedder::editing::VisibleDOMSelectionRootEditableElementForFocus(
                     owner.GetDocument(),
@@ -891,6 +895,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         let layout = state.Layout().borrow();
         let output = layout.Query().Output()?;
         let owner = state.Document().borrow();
+        let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         interaction::embedder::editing::CreateVisibleDOMSelectionForFocus(
             owner.GetDocument(),
             output,
@@ -907,6 +912,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         let layout = state.Layout().borrow();
         let output = layout.Query().Output()?;
         let owner = state.Document().borrow();
+        let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         interaction::embedder::editing::VisibleDOMSelectionRootEditableElementForFocus(
             owner.GetDocument(),
             output,
@@ -989,6 +995,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
         let layout = state.Layout().borrow();
         let output = layout.Query().Output()?;
         let owner = state.Document().borrow();
+        let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         interaction::embedder::editing::QueryCompositionText(
             owner.GetDocument(),
             output,
@@ -1023,6 +1030,7 @@ impl interaction::embedder::editing::PageFrameSelectionHost
             selection,
             false,
         );
+        let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         layout.Query().AbsoluteLayoutSelectionBounds()
     }
 

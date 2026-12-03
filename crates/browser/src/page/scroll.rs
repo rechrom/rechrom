@@ -188,6 +188,7 @@ impl Page {
             .frame
             .as_ref()
             .ok_or_else(|| io::Error::other("scroll hit test requires a frame"))?;
+        let _document_lease = super::LeaseLayoutDocument(&self.state.document);
         let layout = self.state.layout_engine.borrow();
         let output = layout
             .Query().Output()
@@ -559,14 +560,18 @@ impl Page {
         }
         // Consume the resident committed output.  Pulling layout forward here
         // would put style recalculation and layout on the wheel dispatch path.
-        let range = self
-            .state
-            .layout_engine
-            .borrow()
-            .Query().Output()
-            .map(|output| output.Root())
-            .filter(|node| node.PaintClientId() == owner_client_id)
-            .map(|node| node.ScrollRange());
+        let range = {
+            let _document_lease = super::LeaseLayoutDocument(&self.state.document);
+            let range = self
+                .state
+                .layout_engine
+                .borrow()
+                .Query().Output()
+                .map(|output| output.Root())
+                .filter(|node| node.PaintClientId() == owner_client_id)
+                .map(|node| node.ScrollRange());
+            range
+        };
         let Some(range) = range else {
             self.processed_compositor_scroll_sequence = sequence;
             return Ok(());

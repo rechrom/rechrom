@@ -179,15 +179,18 @@ pub(crate) fn MeasurementInputsMatch(
         .copied()
         .collect::<Vec<_>>();
     let matches = nodes.into_iter().all(|id| {
-        owner.EmitGeometryInput(id, interaction, |_document, mutation| match mutation {
+        owner.EmitGeometryInput(id, interaction, |document, mutation| match mutation {
             LayoutMutation::PaintInput {
                 node_id,
                 style,
                 resources,
                 element,
-            } => engine
-                .Query()
-                .GeometryInputMatches(node_id, style, resources, &element),
+            } => {
+                let _document_lease = layout::lifecycle::DocumentLease::new(document);
+                engine
+                    .Query()
+                    .GeometryInputMatches(node_id, style, resources, &element)
+            }
             _ => unreachable!("EmitGeometryInput emits a typed input"),
         })
     });
@@ -347,6 +350,7 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     // Read the resident result (LayoutView::GetPhysicalFragment) only for
     // the admission below; the scroll update then runs on the same owner.
     let (refresh_cull_rect, all_resident) = {
+        let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         let result = engine.GetLayoutResult()?;
         let root = result.PaintCursor();
         // CullRectUpdater runs during each PrePaint lifecycle. Its hysteresis
