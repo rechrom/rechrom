@@ -5,7 +5,7 @@
 //! geometry. This boundary only maps their completed values for the host.
 
 use super::wheel_event_regions::{
-    self as source, BlockingWheelEventRegionSource, CommittedBlockingWheelEventRegions,
+    self as source, CommittedBlockingWheelEventRegions,
     WheelEventRegion, WheelEventRegionAttachment, WheelEventRegionRect,
 };
 use dom::{persistent_document::DOMNodeType, Document};
@@ -29,13 +29,15 @@ pub struct WheelEventRegionResolver {
 
 /// The source Window/document target classification and canonical Paint commit
 /// are supplied together; no fragment or descendant index is reconstructed.
-struct CommittedRegionSource<'a> {
+pub struct CommittedRegionSource<'a> {
     covers_viewport: bool,
     artifact: Option<&'a PaintArtifact>,
 }
 
-impl BlockingWheelEventRegionSource for CommittedRegionSource<'_> {
-    fn CommittedBlockingWheelEventRegions(&self) -> Option<CommittedBlockingWheelEventRegions<'_>> {
+impl CommittedRegionSource<'_> {
+    /// `None` means no coherent geometry commit is available. A pending
+    /// listener invalidation must not expose an older commit as current.
+    pub(super) fn CommittedBlockingWheelEventRegions(&self) -> Option<CommittedBlockingWheelEventRegions<'_>> {
         Some(CommittedBlockingWheelEventRegions {
             covers_viewport: self.covers_viewport,
             regions: Box::new(self.artifact?.CommittedBlockingWheelEventRegions()?.map(

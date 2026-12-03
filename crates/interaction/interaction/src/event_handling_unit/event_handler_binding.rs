@@ -15,6 +15,8 @@ use crate::native_interaction::InteractionHost;
 /// Durable scalar and geometry connections to the embedding's live frame.
 /// The per-call Domain view resolves only bindings in this input transaction;
 /// it must not keep a scoped EventHandler after the transaction returns.
+// Kept: embedder service (the Page's LocalFrame / WebFrameWidget embedding
+// of EventHandler; implemented in browser).
 pub trait PageEventHandlerEmbedding {
     fn HitTestLifecycle(&self) -> Rc<dyn PageEventHandlerHitTestLifecycle>;
     fn Coordinates(&self) -> Rc<dyn PageEventHandlerCoordinates>;
@@ -43,22 +45,19 @@ pub struct PageEventHandlerSource {
 }
 
 use crate::frame_aligned_input_queue::BorrowedInputPacket;
-use crate::input_event::{
-    CompositionEvent, ConvertedWebInputEvent, FocusEvent, InputEvent, TextInputEvent, WheelEvent,
-};
+use crate::input_event::{ConvertedWebInputEvent, InputEvent, WheelEvent};
 use crate::native_interaction::{
     Interaction as NativeInteraction, InteractionAssembly, InteractionError,
-    InteractionFocusInput, InteractionInputCompletion, InteractionInputMethod,
-    InteractionInputResult, InteractionWheelInput, InteractionWidgetKeyboardInput,
+    InteractionInputResult,
 };
 use crate::{
     event_dispatch_unit::event::EventListenerDispatcher,
     frame::InteractionFragmentSource,
-    interaction_contract::{InteractionOutputEmitter, InteractionResult},
+    interaction_contract::InteractionResult,
     event_dispatch_unit::dispatcher::{DispatchEventResult, EventDispatcher},
 };
 use crate::event_handling_unit::event_handler_frame::{
-    PageEventHandlerFrame, PageEventHandlerFrameOwners, PageEventHandlerFrameRegistry,
+    PageEventHandlerFrame, PageEventHandlerFrameOwners,
     RequiredEventHandlerPort,
 };
 use crate::core::frame::web_frame_widget_impl::{
@@ -75,71 +74,16 @@ use interaction_input::public::common::input::{
 };
 use std::{cell::Cell, collections::HashMap, rc::Weak};
 
-struct NativeFocusBinding<'listener, 'frame>(EventDispatcher<'listener, 'frame>);
-impl InteractionFocusInput for NativeFocusBinding<'_, '_> {
-    fn HandleFocus(
-        &self,
-        event: &FocusEvent,
-        _output: &InteractionOutputEmitter,
-    ) -> Result<InteractionResult, InteractionError> {
-        let result = self.0.DispatchHostFocus(event);
-        Ok(InteractionResult {
-            target_node_id: result.target_node_id,
-            default_prevented: result.default_prevented,
-            propagation_stopped: result.propagation_stopped,
-            input_result: None,
-        })
-    }
-
-    fn HandleFocusWithLocalEvents(
-        &self,
-        event: &FocusEvent,
-        output: &InteractionOutputEmitter,
-        _local_events: &dyn interaction_event_dispatch::core::dom::events::event_path::LocalEventDispatch,
-    ) -> Result<InteractionResult, InteractionError> {
-        self.HandleFocus(event, output)
-    }
-}
-
-struct NativeInputMethodBinding<'listener, 'frame>(EventDispatcher<'listener, 'frame>);
-impl InteractionInputMethod for NativeInputMethodBinding<'_, '_> {
-    fn HandleComposition(
-        &self,
-        event: &CompositionEvent,
-        _output: &InteractionOutputEmitter,
-    ) -> Result<InteractionInputResult, InteractionError> {
-        let result = self.0.DispatchHostComposition(event);
-        Ok(InteractionInputResult::DOM(InteractionResult {
-            target_node_id: result.target_node_id,
-            default_prevented: result.default_prevented,
-            propagation_stopped: result.propagation_stopped,
-            input_result: None,
-        }))
-    }
-
-    fn HandleTextInput(
-        &self,
-        event: &TextInputEvent,
-        _output: &InteractionOutputEmitter,
-    ) -> Result<InteractionInputResult, InteractionError> {
-        let result = self.0.DispatchHostTextInput(event);
-        Ok(InteractionInputResult::DOM(InteractionResult {
-            target_node_id: result.target_node_id,
-            default_prevented: result.default_prevented,
-            propagation_stopped: result.propagation_stopped,
-            input_result: None,
-        }))
-    }
-}
-
-struct WidgetKeyboardBinding<'scope> {
+/// WebFrameWidgetImpl::HandleKeyboardEvent's widget half for one input
+/// (web_frame_widget_impl.cc), over the local root's keyboard state.
+pub(crate) struct WidgetKeyboardBinding<'scope> {
     registry: Weak<BindingRegistry<'scope>>,
     domain: Rc<dyn PageEventHandlerFrameDomain>,
     host: Rc<dyn InteractionHost>,
     state: Rc<WidgetKeyboardState>,
 }
-impl InteractionWidgetKeyboardInput for WidgetKeyboardBinding<'_> {
-    fn HandleKeyboardEvent(
+impl WidgetKeyboardBinding<'_> {
+    pub(crate) fn HandleKeyboardEvent(
         &self,
         event: &WebKeyboardEvent,
     ) -> Result<WebInputEventResult, InteractionError> {
@@ -210,17 +154,17 @@ impl From<RequiredEventHandlerPort> for InteractionError {
     }
 }
 
-struct WheelInput<'scope> {
+/// EventHandler's MouseWheelEventManager entry for one input.
+pub(crate) struct WheelInput<'scope> {
     dispatcher: EventDispatcher<'scope, 'scope>,
     routing: Rc<interaction_scrolling::core::input::event_handler::EventHandlerScrollRouting>,
     fragments: Option<InteractionFragmentSource<'scope>>,
 }
-impl InteractionWheelInput for WheelInput<'_> {
-    fn HandleWheelEvent(
+impl WheelInput<'_> {
+    pub(crate) fn HandleWheelEvent(
         &self,
         event: &WebMouseWheelEvent,
         _: &WheelEvent,
-        _: &InteractionOutputEmitter,
     ) -> Result<WebInputEventResult, InteractionError> {
         let (_, input) = self
             .dispatcher
@@ -239,11 +183,11 @@ impl InteractionWheelInput for WheelInput<'_> {
 }
 
 /// Drains the frame's EventHandler members' failures of this input.
-struct Completion {
+pub(crate) struct Completion {
     operations: Rc<crate::event_handling_unit::event_handler_operations::PageEventHandlerOperations>,
 }
-impl InteractionInputCompletion for Completion {
-    fn Finish(&self) -> Result<(), InteractionError> {
+impl Completion {
+    pub(crate) fn Finish(&self) -> Result<(), InteractionError> {
         crate::event_handling_unit::event_handler_operations::EventHandlerManagersFinish(
             &self.operations,
         )
@@ -254,7 +198,7 @@ struct BoundFrame<'scope> {
     /// The frame's LocalFrame (constructed once per frame Document).
     frame: Rc<PageEventHandlerFrame>,
     handler: Rc<EventHandler>,
-    input: NativeInteraction<'scope, crate::editing_unit::editing_owners::PageEditingOwners>,
+    input: NativeInteraction<'scope>,
     completion: Rc<Completion>,
     /// The frame's dispatcher bound to this input.
     dispatcher: EventDispatcher<'scope, 'scope>,
@@ -264,7 +208,11 @@ struct BoundFrame<'scope> {
 
 /// The only scoped frame cache. Entries retain existing state handles and the
 /// current listener scope, never fragment snapshots or another interaction tree.
-struct BindingRegistry<'scope> {
+/// It also serves the input's facade services the frame interfaces of
+/// EventHandler's members read (the dispatcher's frame leaves): each frame's
+/// dispatcher bound to the input, the input's modifiers and key, and the
+/// frame's Page activity, cursor visibility and LocalFrame domain.
+pub(crate) struct BindingRegistry<'scope> {
     script_invocation:
         Option<&'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation>,
     root: Rc<PageEventHandlerSource>,
@@ -418,8 +366,7 @@ impl<'scope> BindingRegistry<'scope> {
             handler: handler.clone(),
             turn: self.self_.clone(),
             host: source.embedding.Host(),
-            editor: stage.units.editing.editor.clone(),
-            dom_events: Rc::new(dispatcher.clone()),
+            dispatcher: dispatcher.clone(),
             output: stage.units.emit.clone(),
             completion: completion.clone(),
             keyboard: Rc::new(WidgetKeyboardBinding {
@@ -433,10 +380,7 @@ impl<'scope> BindingRegistry<'scope> {
                     .widget_keyboard
                     .clone(),
             }),
-            wheel: Some(wheel.clone()),
-            input_method: Some(Rc::new(NativeInputMethodBinding(dispatcher.clone()))),
-            focus: Some(Rc::new(NativeFocusBinding(dispatcher.clone()))),
-            forms: None,
+            wheel,
         });
         let bound = Rc::new(BoundFrame {
             frame,
@@ -472,30 +416,30 @@ impl Drop for RegistryCleanup<'_> {
         self.0.bindings.borrow_mut().clear();
     }
 }
-impl<'scope> PageEventHandlerFrameRegistry<'scope> for BindingRegistry<'scope> {
-    fn Turn(&self) -> &dyn EventHandlerTurn<'scope> {
+impl<'scope> BindingRegistry<'scope> {
+    pub(crate) fn Turn(&self) -> &dyn EventHandlerTurn<'scope> {
         self
     }
-    fn InputDispatcher(&self, identity: &Rc<()>) -> EventDispatcher<'scope, 'scope> {
+    pub(crate) fn InputDispatcher(&self, identity: &Rc<()>) -> EventDispatcher<'scope, 'scope> {
         self.Bound(identity).dispatcher.clone()
     }
-    fn Modifiers(&self) -> i32 {
+    pub(crate) fn Modifiers(&self) -> i32 {
         self.packet
             .map_or(0, |packet| packet.Event().Event().GetModifiers())
     }
-    fn CurrentKey(&self) -> Option<(&crate::input_event::KeyEvent, &WebKeyboardEvent)> {
+    pub(crate) fn CurrentKey(&self) -> Option<(&crate::input_event::KeyEvent, &WebKeyboardEvent)> {
         match (self.input, self.key.as_ref()) {
             (Some(InputEvent::Key(host)), Some(web)) => Some((host, web)),
             _ => None,
         }
     }
-    fn PageActive(&self, identity: &Rc<()>) -> bool {
+    pub(crate) fn PageActive(&self, identity: &Rc<()>) -> bool {
         self.FrameSource(identity).embedding.PageActive()
     }
-    fn CursorVisible(&self, identity: &Rc<()>) -> Option<bool> {
+    pub(crate) fn CursorVisible(&self, identity: &Rc<()>) -> Option<bool> {
         self.FrameSource(identity).embedding.CursorVisible()
     }
-    fn FrameDomain(&self, identity: &Rc<()>) -> Rc<dyn PageEventHandlerFrameDomain> {
+    pub(crate) fn FrameDomain(&self, identity: &Rc<()>) -> Rc<dyn PageEventHandlerFrameDomain> {
         self.FrameSource(identity).embedding.FrameDomain()
     }
 }

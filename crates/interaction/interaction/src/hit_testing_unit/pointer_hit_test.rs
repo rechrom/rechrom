@@ -37,6 +37,8 @@ pub enum PointerGeometryError {
 pub use interaction_editing::core::editing::editing_behavior::InteractionTextSettings;
 /// Page lends its resident owners for one method call and releases them before
 /// this value returns to dispatch. Results retain only canonical source nodes.
+// Kept: embedder service (the Page's LocalFrameView hit-test geometry and
+// lifecycle; implemented in browser).
 pub trait PagePointerGeometry {
     fn PrepareLifecycleExceptPaint(&self) -> Result<(), PointerGeometryError>;
     /// LayoutView::HitTestNoLifecycleUpdate over the already prepared resident

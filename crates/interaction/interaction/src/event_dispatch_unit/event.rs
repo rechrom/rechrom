@@ -166,6 +166,8 @@ pub type EventListenerDispatcher<'a> = GenericEventListenerDispatcher<
 ///
 /// Chromium: core/dom/events/event_target.h:414-438;
 /// core/dom/events/event_listener_map.cc:56-76.
+// Kept: upward facet (WebAPI's EventTarget listener map, event_target.cc
+// GetEventListeners; implemented in webapi_events).
 pub trait EventListenerInterest {
     fn HasPointerEventHandlers(&self) -> bool;
     fn HasPointerRawUpdateEventHandlers(&self) -> bool;

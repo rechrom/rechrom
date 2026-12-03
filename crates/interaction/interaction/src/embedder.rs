@@ -1,0 +1,260 @@
+//! Page topic: the embedder services and values of the Page's LocalFrame,
+//! LocalFrameView, WebFrameWidget and ChromeClient implementation. Blink
+//! calls these classes directly inside one target; here the Page implements
+//! the traits (each an embedder service or an upward facet of a Blink
+//! virtual class) and builds the values. One submodule per Blink area.
+//!
+//! Each item is listed by name; this topic never re-exports a whole crate.
+
+/// DragController and DataTransfer values of a system drag the embedding starts or
+    /// receives (core/page/drag_controller.cc, drag_image.cc; core/clipboard).
+pub mod drag {
+    pub use interaction_default::core::page::drag_image;
+    pub use interaction_default::core::page::drag_controller::{
+        DragOverlay, SystemDragRequest, SystemDragSupport,
+    };
+    pub use interaction_default::core::page::drag_image::DragLabelFontContext;
+    pub use interaction_event_dispatch::core::clipboard::data_transfer::{
+        DragImageBitmap, DragVisualViewportClip, WebDragData,
+    };
+}
+
+/// Editor, FrameSelection, clipboard commands, kill ring and markup
+    /// serialization services the embedding implements or reads
+    /// (core/editing).
+pub mod editing {
+    pub use interaction_editing::core::editing::commands::clipboard_commands::{
+        ClipboardAccessPolicy, ClipboardHost, ClipboardHostError, ClipboardHtml,
+        PrimaryClipboardSnapshot,
+    };
+    pub use interaction_editing::core::editing::editing_behavior::EditingBehaviorType;
+    pub use interaction_editing::core::editing::editing_position_context::{
+        BeginDisplayLockForcedSelectionForFocus, CaretBoundsForSelectionForFocus,
+        CommitLayoutSelectionForFocus, CreateVisibleDOMSelectionForFocus,
+        EnclosingTextControlForSelectionForFocus, EndDisplayLockForcedSelectionForFocus,
+        FrameCaretForSelection, NotifyDisplayLockForSelectionChangeForFocus, PreparedEditingGeometry,
+        QueryCompositionText, SelectionAtFirstPositionInOrBeforeNodeForFocus,
+        VisibleDOMSelectionCoversDocumentForFocus, VisibleDOMSelectionRootEditableElementForFocus,
+        VisibleDOMSelectionStartAnchorForFocus, resident_editing_positions,
+    };
+    pub use interaction_editing::core::editing::editing_position_context::resident_editing_positions::{
+        QueryCaretPosition, QueryPositionForPoint, QuerySelectionContains,
+        ResidentEditingPositionQueries,
+    };
+    pub use interaction_editing::core::editing::editor::EditorFrameClient;
+    pub use interaction_editing::core::editing::element_inner_text::{
+        ElementInnerText, InnerTextFacts, InnerTextLayoutFns,
+    };
+    pub use interaction_editing::core::editing::frame_selection::{
+        FrameOwnerSelectionSource, FrameSelectionFeatures, RevealExtentOption,
+        SelectFrameElementInParentIfFullySelected, SelectionAlignment, SelectionFocusEffects,
+    };
+    pub use interaction_editing::core::editing::frame_selection_positions::ContainsPoint;
+    pub use interaction_editing::core::editing::kill_ring::{KillRingPlatform, RequiredKillRingPlatform};
+    pub use interaction_editing::core::editing::local_frame_selection::{
+        CaretSelectionForContentsHit, CompositionTextQuery, CompositionTextResult,
+        CurrentDOMSelectionForFocus, DragCaretForSelection, FrameSelectionEffect,
+        FrameSelectionSettings, FrameSelectionValue, PageFrameSelectionHost, SelectionTextOverflowOwner,
+    };
+    pub use interaction_editing::core::editing::serializers::markup_formatter::ResolveUrls;
+    pub use interaction_editing::core::editing::serializers::markup_sanitization::{
+        MarkupSanitizationHost, MarkupSanitizationLifecycle,
+    };
+    pub use interaction_editing::core::editing::serializers::selection_markup::{
+        FragmentError, MarkupStyleQueries, SerializeMarkupBody, SerializeMarkupRangeWithAncestor,
+    };
+    pub use interaction_editing::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions;
+    pub use interaction_editing::core::editing::serializers::styled_markup_serializer::SerializationError;
+}
+
+/// EventHandler embedding: the LocalFrame / WebFrameWidget services the
+    /// EventHandler managers call (core/input, core/frame, core/events input
+    /// conversion; AutoscrollController).
+pub mod event_handler {
+    pub use crate::event_dispatch_unit::dispatcher::MouseFrameGeometry;
+    pub use crate::event_handling_unit::event_handler_binding::{
+        PageEventHandlerEmbedding, PageEventHandlerSource,
+    };
+    pub use crate::event_handling_unit::event_handler_frame::{
+        PageEventHandlerChromeClient, PageEventHandlerCoordinates, PageEventHandlerCursorClient,
+        PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient, PageEventHandlerHitTestLifecycle,
+        PageEventHandlerSubframe,
+    };
+    pub use crate::event_handling_unit::event_handler_services::{
+        EventHandlerTaskRunner, EventHandlerTimerKind,
+    };
+    pub use crate::event_handling_unit::keyboard_event_manager::UpdatePasswordCapsLockIndicator;
+    pub use crate::event_handling_unit::mouse_autoscroll::{AutoscrollHostEffect, PageMouseAutoscroll};
+    pub use crate::event_handling_unit::nonlocated_context_menu_coordinates::{
+        NativeContextMenuFrameCoordinates, NativeContextMenuWidgetGeometry,
+    };
+    pub use crate::native_interaction::InteractionHost;
+    pub use interaction_default::core::page::autoscroll_controller::{
+        AutoscrollFrame, AutoscrollLayout, AutoscrollStopServices, PanningCursor,
+    };
+    pub use interaction_event_dispatch::core::input::event_handling_util;
+    pub use interaction_event_dispatch::core::input::event_handling_util::{
+        FrameDiscardInput, FrameStability,
+    };
+    pub use interaction_event_handling::core::events::web_input_event_conversion;
+    pub use interaction_event_handling::core::events::web_input_event_conversion::LocalFrameView;
+    pub use interaction_event_handling::core::frame::local_frame_view::LocalFrameViewScrollableAreas;
+    pub use interaction_event_handling::core::frame::web_frame_widget_impl::FocusedPluginKeyboardState;
+    pub use interaction_event_handling::core::input::event_handler::HitTestResult;
+    pub use interaction_event_handling::core::input::gesture_manager::GestureScrollableArea;
+    pub use interaction_event_handling::core::input::keyboard_event_manager::{
+        KeyboardEventManagerState, NativeKeyboardModifiers,
+    };
+    pub use interaction_event_handling::core::input::mouse_event_manager::MouseEventManagerState;
+}
+
+/// Event identities the embedding names beside the `events` topic
+    /// (EventDispatchUnit event types; core/fileapi blob URL tokens).
+pub mod events {
+    pub use crate::event_dispatch_unit::event::{EventType, NextEventIdentity};
+    pub use interaction_event_dispatch::core::fileapi::blob_url_registry::BlobURLToken;
+}
+
+/// FocusController and focus navigation services (core/page/
+    /// focus_controller.cc, core/frame/local_frame focus host).
+pub mod focus {
+    pub use crate::focus_unit::{FocusDocumentEventTarget, FrameFocusEmbedder};
+    pub use interaction_default::public::mojom::input::focus_type::FocusType;
+    pub use interaction_focus::core::frame::local_frame_focus::LocalFrameFocusHost;
+    pub use interaction_focus::core::page::focus_controller::{
+        FocusController, FocusDispatchScope, FocusDocumentRef, FocusEffectEmitter, FocusFrame,
+        FocusFrameRef,
+    };
+    pub use interaction_focus::core::page::focus_navigation_owner::{
+        FocusNavigationFrameEffect, FocusNavigationFrameTree, FocusNavigationPolicy,
+    };
+}
+
+/// FormController, select-control and temporal-input services
+    /// (core/html/forms).
+pub mod forms {
+    pub use crate::default_actions_unit::form_controller::{FormStateTaskRunner, PageFormController};
+    pub use interaction_default::core::html::forms::html_form_element::SubmitMethod;
+    pub use interaction_default::default_actions_unit::select_control::{
+        FormToolClient, NativeSelectPopupClient, SelectAccessibilityClient, SelectControlHost,
+    };
+    pub use interaction_default::default_actions_unit::temporal_input_locale::TemporalInputLocaleData;
+}
+
+/// Hit testing and cursor queries over the resident fragments the
+    /// embedding prepares (core/layout hit_test_*, core/page/touch_adjustment).
+pub mod hit_test {
+    pub use crate::hit_testing_unit::cursor::{
+        CursorScreenInfo, PreparedResidentCursorQuery, QueryPreparedResidentBlockBounds,
+        QueryPreparedResidentScrollContainer, ResidentCursorError, ResidentCursorHostMetrics,
+        ResidentDOMNodes,
+    };
+    pub use crate::hit_testing_unit::pointer_hit_test::{
+        InteractionTextSettings, PagePointerGeometry, PointerAdjustmentDOMFacts, PointerGeometryError,
+        PointerGeometrySelectionView, PointerHit, PointerHitResult, PreparedPointerHitTest,
+    };
+    pub use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;
+    pub use interaction_hit_testing::core::layout::hit_test_request::RequestType;
+    pub use interaction_hit_testing::core::layout::hit_test_result::{
+        CaretPositionQuery, HitTestNode, HitTestPositionAnchor, HitTestPositionData,
+        HitTestResultRequest, HitTestTextAffinity,
+    };
+    pub use interaction_hit_testing::core::layout::layout_embedded_content_hit_test::{
+        ChildFrameHitTestResult, LocalChildFrameFacts, LocalChildFrameHitTest,
+    };
+    pub use interaction_hit_testing::core::layout::layout_view::LayoutViewHitTestState;
+    pub use interaction_hit_testing::core::layout::native_hit_test::NativeHitTestRequiredPort;
+    pub use interaction_hit_testing::core::page::touch_adjustment;
+    pub use interaction_hit_testing::core::page::touch_adjustment::TouchAdjustmentCandidateType;
+    pub use interaction_hit_testing::resident::child_frame_query::{
+        LocalChildFrameIdentity, PreparedLocalChildFrameQueries, PreparedLocalChildLayoutView,
+    };
+    pub use interaction_hit_testing::resident::layout_view_query::{
+        PreparedLayoutViewLifecycle, PreparedResidentLayoutView,
+    };
+    pub use interaction_hit_testing::resident::query_services::{
+        ResidentQueryServices, ResidentQueryViewport,
+    };
+}
+
+/// LocalFrame navigation: anchor navigation, FrameLoadRequest,
+    /// FrameNavigationLifecycle, NavigationPolicy and the NavigateEvent dispatch
+    /// the embedding hosts (core/html, core/loader, core/navigation_api).
+pub mod navigation {
+    pub use interaction_default::bindings::core::v8::script_promise::ScriptInvocation;
+    pub use interaction_default::core::frame::local_frame_navigation::{
+        CanNavigate, LocalFrameNavigationContext, NavigationBlockedReason, NavigationDestination,
+        NavigationError,
+    };
+    pub use interaction_default::core::html::{anchor_element_utils, html_anchor_element};
+    pub use interaction_default::core::html::anchor_element_utils::{
+        AnchorElementUtilsEnvironment, AnchorNavigationApi, DownloadNavigateEventParams,
+        NavigateDispatchResult,
+    };
+    pub use interaction_default::core::html::html_anchor_element::AnchorNavigationHost;
+    pub use interaction_default::core::loader::frame_load_request::{
+        ClientNavigationReason, FrameLoadRequest, FrameLoadRequestEnvironment, FrameNavigationTarget,
+        NavigationInitiator, TriggeringEventInfo,
+    };
+    pub use interaction_default::core::loader::frame_navigation_lifecycle::{
+        CancellableNavigationTask, FormSubmissionTaskRunner, FrameLifecycleEventDispatcher,
+        FrameNavigationLifecycle, ShouldPerformFragmentNavigation,
+    };
+    pub use interaction_default::core::loader::navigation_policy::{
+        CurrentInputNavigationModifiers, NavigationEventModifiers, NavigationPolicy,
+    };
+    pub use interaction_default::core::loader::resource_request::{
+        ReferrerPolicy, RequestContext, RequestorOrigin, ResourceRequest,
+    };
+    pub use interaction_default::core::navigation_api::{navigate_event_dispatch_params, navigation_api};
+    pub use interaction_default::core::navigation_api::navigate_event::{
+        NavigateEventEnvironment, NavigateEventTask,
+    };
+    pub use interaction_default::core::navigation_api::navigation_api::CancelNavigationReason;
+    pub use interaction_default::core::navigation_api::navigation_history_entry::NavigationHistoryEntryWindow;
+}
+
+/// Popover / dialog / CloseWatcher lifecycle services
+    /// (core/html popover and dialog, closewatcher).
+pub mod popup {
+    pub use interaction_default::default_actions_unit::popup_lifecycle::{
+        InstallPopupLifecycleServices, PointerDomError, PopupLifecycleServices,
+    };
+}
+
+/// LocalFrame scroll owners, ScrollManager and scrollbar values
+    /// (core/scroll, core/input/scroll_manager.cc).
+pub mod scroll {
+    pub use crate::scrolling_unit::pointer_scroll_controls::{
+        PagePointerScrollControls, ScrollbarTimerKind,
+    };
+    pub use interaction_scrolling::core::frame::local_frame_scroll::{
+        LocalFrameScrollHost, LocalFrameScrollOwners, ProgrammaticScrollFrameHost,
+    };
+    pub use interaction_scrolling::core::input::mouse_wheel_event_manager::MouseWheelFeatures;
+    pub use interaction_scrolling::core::input::scroll_manager::{
+        ScrollAutoscrollController, ScrollDirection, ScrollEffect, ScrollEffectEmitter,
+        ScrollGranularity, ScrollKeyboardEventManager, ScrollSourceType,
+    };
+    pub use interaction_scrolling::core::scroll::programmatic_scroll_animator::{
+        ProgrammaticScrollAnimatorRegistry, ProgrammaticScrollRequest,
+    };
+    pub use interaction_scrolling::core::scroll::scroll_animator::UserScrollAnimatorRegistry;
+    pub use interaction_scrolling::core::scroll::scrollbar::{ScrollbarGesture, ScrollbarThumbUse};
+}
+
+/// Event timing, layout-shift input and page-zoom values
+    /// (core/timing, core/layout/layout_shift_tracker.cc, WebViewZoom).
+pub mod timing {
+    pub use interaction_default::core::exported::web_view_zoom::{
+        PageScaleSettings, ViewportFacts, WebViewZoom,
+    };
+    pub use interaction_default::core::layout::layout_shift_tracker::{
+        LayoutShiftInputTimer, LayoutShiftInputTracker,
+    };
+    pub use interaction_default::core::timing::event_timing::NavigationEventTiming;
+    pub use interaction_default::core::timing::widget_presentation_timing::WidgetPresentationTiming;
+    pub use interaction_default::core::timing::window_performance::{
+        PresentationTimeRequest, PresentationTimingDetails,
+    };
+}

@@ -36,6 +36,8 @@ pub enum ScrollbarTimerKind {
 }
 /// Each method enters the existing native Layout scope or publishes an effect;
 /// no method owns an input algorithm or a projected layout/scroll tree.
+// Kept: embedder service (the Page's LocalFrameView ScrollableArea
+// scrollbar controls, core/scroll/scrollbar.cc; implemented in browser).
 pub trait PagePointerScrollControls {
     fn MouseInScrollbarFrameRect(&self, scrollbar: &Persistent<Scrollbar>) -> bool;
     fn MonotonicTimeMicros(&self) -> i64;

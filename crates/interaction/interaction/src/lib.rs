@@ -2,24 +2,40 @@
 //!
 //! Page retains the existing source state owners and binds translated native
 //! EventHandler/managers for each synchronous raw-input transaction.
+//!
+//! Doors (AGENTS.md 1.4 `interaction`): the frame's [`Interaction`] takes
+//! every outside input through `Apply(InteractionMutation, TurnScope)`, every
+//! construction-time service through `Bind(InteractionBinding)`, and answers
+//! reads through `Query()`; [`InteractionEngine`] owns the Page's frames and
+//! runs `Apply` inside the frame's script realm (`Advance`). Outside code
+//! names only these owners and the topics below.
 
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
 /// Blink core/input, core/frame and core/events input conversion
 /// (crate `interaction_event_handling`).
-pub use interaction_event_handling::core;
-pub mod default_actions_unit;
-pub mod editing_unit;
-pub mod engine;
-pub mod event_dispatch_unit;
-pub mod event_handling_unit;
-pub mod focus_unit;
-pub mod frame;
-pub mod hit_testing_unit;
-pub mod interaction_contract;
-pub mod native_interaction;
-pub mod page_interaction;
-pub mod scrolling_unit;
+pub(crate) use interaction_event_handling::core;
+pub(crate) mod default_actions_unit;
+pub(crate) mod editing_unit;
+pub(crate) mod engine;
+pub(crate) mod event_dispatch_unit;
+pub(crate) mod event_handling_unit;
+pub(crate) mod focus_unit;
+pub(crate) mod frame;
+pub(crate) mod hit_testing_unit;
+pub(crate) mod interaction_contract;
+pub(crate) mod native_interaction;
+pub(crate) mod page_interaction;
+pub(crate) mod scrolling_unit;
+
+// Page topics: the doors' values (`mutation`, `queries`, `output`), the host
+// input values (`input_events`) and the embedder services the Page
+// implements (`embedder`).
+pub mod embedder;
+pub mod input_events;
+pub mod mutation;
+pub mod output;
+pub mod queries;
 
 // WebAPI topics: the Blink core classes the bindings call, each listed by
 // item (AGENTS.md 1.4 `javascript / webapi`). WebAPI names only these.
@@ -35,68 +51,31 @@ pub mod performance;
 pub mod pointer;
 pub mod script;
 
-pub use engine::{
-    DispatchHost, InteractionEngine, InteractionFrameId, InteractionMutation, NoScriptDispatchHost,
-    TurnScope,
-};
-
-pub use event_dispatch_unit::dom_event::{DomEventListenerQuery, DomEventPaths, DomEventTargets};
-pub use frame::{
-    DOMSelectionSnapshot, DocumentEditorCommandOperation, DocumentEditorCommandResult,
-    FormDataCreation, PointerCaptureError, TextControlSelectionSnapshot,
-};
-pub use interaction_contract::{
-    FormNavigationPreparation, FormSubmissionParameters, FormSubmissionScheduling,
-    InteractionDOMMutationEmitter, InteractionDocument, InteractionEffect, InteractionOutput,
-    InteractionOutputEmitter, InteractionResult, InteractionState, InteractionStateMutation,
-    PreparedFormSubmission,
-};
-pub use native_interaction::{
-    Interaction as NativeInteraction, InteractionAssembly, InteractionDOMAssembly,
-    InteractionDOMDispatch, InteractionDOMEvents, InteractionError, InteractionFocusInput,
-    InteractionFormSubmission, InteractionHost, InteractionInputCompletion, InteractionInputMethod,
-    InteractionInputResult, InteractionPort, InteractionStateOwner, InteractionWheelInput,
-};
+/// The Page's interaction entity and the frame owner it holds.
+pub use engine::InteractionEngine;
 pub use page_interaction::Interaction;
-pub use scrolling_unit::blocking_wheel_event_regions::BlockingWheelEventRegions;
-pub use scrolling_unit::wheel_dom_acknowledgement::{
-    WheelDOMAcknowledgement, WheelDOMAcknowledgements,
-};
-pub use event_handling_unit::{
-    frame_aligned_input_queue, generated_fling_input, host_event_clock, input_event,
-};
-pub(crate) use editing_unit::editing_owners;
-pub use default_actions_unit::input_type;
-pub use event_dispatch_unit::{dispatcher as event_dispatcher, event};
-/// The translated EventPath (crate `interaction_event_dispatch`).
-pub use interaction_event_dispatch::core::dom::events::event_path;
 
-pub mod ownership {
-    pub use crate::interaction_contract::{
+// Crate-internal names the units reach through the crate root.
+pub(crate) use engine::InteractionFrameId;
+pub(crate) use interaction_contract::{
+    InteractionDocument, InteractionEffect, InteractionOutput, InteractionResult,
+    InteractionState,
+};
+pub(crate) use event_handling_unit::{frame_aligned_input_queue, host_event_clock, input_event};
+pub(crate) use editing_unit::editing_owners;
+pub(crate) use default_actions_unit::input_type;
+pub(crate) use event_dispatch_unit::{dispatcher as event_dispatcher, event};
+
+pub(crate) mod ownership {
+    pub(crate) use crate::interaction_contract::{
         Attribute, HasAttribute, InteractionDOMMutationEmitter, InteractionDocument, IsElement,
         ReadNode,
     };
 }
-// I1-A: still used by the Page (WebAPI names the topic modules above).
-pub use interaction_default as default;
-pub use interaction_editing as editing;
-pub use interaction_event_dispatch as dispatch;
-pub use interaction_focus as focus;
-pub use interaction_hit_testing as hit_test;
-pub use interaction_input as input;
-pub use interaction_scrolling as scroll;
-pub use interaction_output as output;
-/// The DefaultActionsUnit's popup lifecycle (popover, dialog, CloseWatcher,
-/// details toggle task, user activation; D2 (f)): its posted task values,
-/// error and the Page's task / geometry services.
-pub use interaction_default::default_actions_unit::popup_lifecycle;
+/// The ScrollingUnit's crate (`interaction_scrolling`), under its unit name.
+pub(crate) use interaction_scrolling as scroll;
 
 /// Canonical selected cursor values; native cursor construction belongs to the host.
-pub mod cursor {
-    pub use crate::core::input::event_handler_cursor::{Cursor, CursorBitmap, CursorType};
+pub(crate) mod cursor {
+    pub(crate) use crate::core::input::event_handler_cursor::{Cursor, CursorBitmap, CursorType};
 }
-pub use cursor::{Cursor, CursorType};
-
-pub use crate::event_handling_unit::keyboard_event_manager::{
-    PageKeyboardKeycodeConverter, PageKeyboardScrollNodesForPage,
-};

@@ -72,36 +72,58 @@ impl FocusUnit {
 /// the frame's FrameSelection host (bound with the Document's FrameSelection)
 /// and the Page's Documents as focus event destinations (FocusController
 /// dispatches focus/blur into another frame's Document).
+// Kept: embedder service (the Page's LocalFrame / FrameTree implements it).
 pub trait FrameFocusEmbedder {
     fn FrameSelectionHost(&self) -> Rc<dyn PageFrameSelectionHost>;
     /// The Page's Document with this dom::Node identity.
-    fn DocumentEvents(&self, document: u128) -> Option<Rc<dyn FocusDocumentEventTarget>>;
+    fn DocumentEvents(&self, document: u128) -> Option<Rc<FocusDocumentEventTarget>>;
 }
 
-/// A narrow retained destination for a call-scoped focus event. The listener
-/// invoker is lent by the current script call, while the original destination
-/// owns event paths, default actions and its Document identity.
-pub trait FocusDocumentEventTarget {
+/// A narrow retained destination for a call-scoped focus event: the
+/// Page's Document a FocusController dispatches focus or blur into
+/// (focus_controller.cc FocusDocumentView / DispatchFocusEvent). The listener
+/// invoker is lent by the current script call, while the original
+/// destination owns event paths, default actions and its Document identity.
+pub struct FocusDocumentEventTarget {
+    pub(crate) engine: crate::frame::Interaction<'static>,
+    pub(crate) document: InteractionDocument,
+}
+
+impl FocusDocumentEventTarget {
     /// Borrow-free dispatcher over this original Document. Native selection
     /// focus creates it for the current synchronous call, never retaining an
     /// event-time Layout loan or a previous listener invocation.
-    fn FocusEvents(&self) -> Rc<dyn FocusEventDispatch>;
+    pub(crate) fn FocusEvents(&self) -> Rc<dyn FocusEventDispatch> {
+        Rc::new(self.engine.Dispatcher(&self.document, None))
+    }
     /// The destination Document creates and dispatches the Blink FocusEvent
     /// (its own targets resolve `target` and `related_target`), with the
     /// current script call's listener invoker when one is lent.
-    fn DispatchElementFocusEvent(
+    pub(crate) fn DispatchElementFocusEvent(
         &self,
         target: u64,
         event_type: &'static str,
         related_target: Option<u64>,
         focus_type: FocusType,
         listeners: Option<crate::event::EventListenerDispatcher<'_>>,
-    );
-    fn DispatchWindowFocusEvent(
+    ) {
+        let engine = self.engine.WithOptionalScopedListeners(listeners);
+        let _emit_state = engine.ExitGuard();
+        engine
+            .Dispatcher(&self.document, None)
+            .DispatchElementFocusEvent(target, event_type, related_target, focus_type);
+    }
+    pub(crate) fn DispatchWindowFocusEvent(
         &self,
         event_type: &'static str,
         listeners: Option<crate::event::EventListenerDispatcher<'_>>,
-    );
+    ) {
+        let engine = self.engine.WithOptionalScopedListeners(listeners);
+        let _emit_state = engine.ExitGuard();
+        engine
+            .Dispatcher(&self.document, None)
+            .DispatchWindowFocusEvent(event_type);
+    }
 }
 
 /// The frame's part of the FocusUnit, for its current Document: the
@@ -132,7 +154,7 @@ impl FrameFocus {
     }
 
     /// The Page's Document with this identity, as a focus event destination.
-    pub(crate) fn DocumentEvents(&self, document: u128) -> Option<Rc<dyn FocusDocumentEventTarget>> {
+    pub(crate) fn DocumentEvents(&self, document: u128) -> Option<Rc<FocusDocumentEventTarget>> {
         let embedder = self.embedder.borrow().clone()?;
         embedder.DocumentEvents(document)
     }
