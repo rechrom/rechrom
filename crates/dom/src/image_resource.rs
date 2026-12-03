@@ -115,18 +115,9 @@ pub fn ImageNotifyFinished(
     LifecycleInvalidation::STYLE | LifecycleInvalidation::LAYOUT
 }
 
-/// ImageLoader::ImageNotifyFinished with an errored content
-/// (core/loader/image_loader.cc:763) after ResourceFetcher::HandleLoaderError
-/// (platform/loader/fetch/resource_fetcher.cc:2680). Like successful
-/// completion, the document marks the actual image clients for an
-/// immutable-style refresh when the failure changed them.
-pub fn ImageNotifyFailed(owner: &mut DOM, source: String) -> LifecycleInvalidation {
-    if owner.GetDocumentMut().SetImageResourceFailed(source) {
-        LifecycleInvalidation::STYLE | LifecycleInvalidation::LAYOUT
-    } else {
-        LifecycleInvalidation::NONE
-    }
-}
+// The failure completion writes no image catalog entry; it lives below
+// Layout with the document it changes.
+pub use dom_node::image_resource::ImageNotifyFailed;
 
 /// SVGImage animation frame (core/svg/graphics/svg_image.cc:732
 /// ServiceAnimations) -> ImageResourceContent::Changed

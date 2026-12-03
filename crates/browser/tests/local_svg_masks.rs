@@ -1,6 +1,7 @@
 //! Local SVG masks use scoped immutable resources, not image requests.
 mod support;
 use support::test_thread;
+use dom::DOMLayoutMutations;
 use browser::page::Page;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};

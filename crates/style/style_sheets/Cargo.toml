@@ -10,6 +10,8 @@ style_model = { path = "../style_model" }
 layout_style = { path = "../../layout/layout_style" }
 style_invalidation = { path = "../style_invalidation" }
 style_parser = { path = "../style_parser" }
-dom = { path = "../../dom" }
+# The node tree below Layout (`dom_node`), named `dom` in source; Style no
+# longer sits above Layout through the LayoutTreeBuilder host.
+dom = { package = "dom_node", path = "../../dom/dom_node" }
 cssom = { path = "../../cssom" }
 url = "2"

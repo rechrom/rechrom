@@ -80,6 +80,7 @@ members = [
     "crates/renderer",
     "crates/renderer_skia",
     "crates/dom",
+    "crates/dom/dom_node",
     "crates/document/navigation_history",
     "crates/document/html",
     "vendor/xml",
