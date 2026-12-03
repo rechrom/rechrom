@@ -46,7 +46,7 @@ use interaction_focus::core::page::focus_controller::FocusDispatchScope;
 use interaction_scrolling::core::input::scroll_manager::ScrollManager;
 use super::pointer_event_manager::{
     PointerEventFeatures, PointerEventManager,
-    PointerEventManagerState, PointerMouseManager,
+    PointerEventManagerState,
 };
 use super::pointer_event_manager::MousePointerEventDispatchPort;
 use super::pointer_event_manager_frame::FramePointerFrame;
@@ -413,7 +413,7 @@ impl FrameGestureHitResolver {
 pub(crate) struct GestureMouseMember<'a, 't, 'scope> {
     /// The frame's pointer frame as PointerEventManager's
     /// mouse_event_manager_ (its mouse dispatch).
-    pointer: &'a (dyn PointerMouseManager + 'a),
+    pointer: &'a FramePointerFrame<'a, 'scope>,
     handler: Rc<super::event_handler::EventHandler>,
     turn: &'t dyn EventHandlerTurn<'scope>,
     dispatcher: Rc<dyn LocalFrameEventDispatch<'scope> + 'scope>,
@@ -1334,7 +1334,7 @@ impl FramePointerEventManager {
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
         rejected: T,
-        run: impl FnOnce(&PointerEventManager<'_>, &FramePointerFrame<'_, 'scope>) -> T,
+        run: impl FnOnce(&PointerEventManager<'_, 'scope>, &FramePointerFrame<'_, 'scope>) -> T,
     ) -> T {
         let dispatcher = turn.Dispatcher(&self.frame_);
         let Some(frame) = FramePointerFrame::new(
@@ -1356,8 +1356,6 @@ impl FramePointerEventManager {
             self.state_.clone(),
             frame.clone(),
             touch,
-            frame.clone(),
-            frame.clone(),
             PointerEventFeatures::FromRuntimeEnabledFeatures(),
         );
         run(&manager, &frame)
@@ -1366,7 +1364,7 @@ impl FramePointerEventManager {
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
         rejected: T,
-        run: impl FnOnce(&PointerEventManager<'_>) -> T,
+        run: impl FnOnce(&PointerEventManager<'_, 'scope>) -> T,
     ) -> T {
         self.WithFrame(turn, rejected, |manager, _| run(manager))
     }

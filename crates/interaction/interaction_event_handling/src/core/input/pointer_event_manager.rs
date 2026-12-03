@@ -37,123 +37,19 @@ use interaction_input::public::common::input::web_pointer_event::WebPointerEvent
 use interaction_input::public::common::input::web_pointer_properties::{PointF, PointerType};
 
 use super::mouse_event_manager::MouseEventManagerState;
+use super::pointer_event_manager_frame::FramePointerFrame;
+use super::touch_event_manager::TouchEventManager;
+
+// PointerEventManager's frame_ (its Document, EventHandlerRegistry,
+// LocalFrameView, Page and widget leaves) and mouse_event_manager_
+// (pointer_event_manager.cc:52-1557) are the frame's FramePointerFrame
+// (pointer_event_manager_frame.rs), and touch_event_manager_ is the
+// TouchEventManager over it, both lent for one member call. Synchronous
+// operations may execute script and reenter this manager: no RefCell or event
+// borrow is retained across them.
 
 // Source: pointer_event_manager.h:25-28
 pub const kStylusWritableAdjustmentSizeDip: usize = 30;
-
-// Source: pointer_event_manager.cc:99,343-347,693-695,1506-1509,1555-1557
-// TODO(I2): one impl (TouchEventManager); fold once PointerEventManager stores its concrete managers (lifetime restructure).
-pub trait PointerTouchManager {
-    fn Clear(&self);
-    fn HandlePseudoElementRemoval(&self, pseudo: &EventTargetRef);
-    fn FlushEvents(&self) -> WebInputEventResult;
-    fn IsAnyTouchActive(&self) -> bool;
-    fn CurrentTouchDownElement(&self) -> Option<EventTargetRef>;
-    // Source: pointer_event_manager.cc:816-817,852-861,867-868
-    fn GetTouchPointerNode(
-        &self,
-        event: &WebPointerEvent,
-        target: &PointerEventTarget,
-    ) -> Option<EventTargetRef>;
-    fn UpdateTouchAttributeMapsForPointerDown(
-        &self,
-        event: &WebPointerEvent,
-        node: &EventTargetRef,
-        action: PointerTouchAction,
-    );
-    fn HandleTouchPoint(
-        &self,
-        event: &WebPointerEvent,
-        coalesced: &[WebPointerEvent],
-        target: &PointerEventTarget,
-    );
-}
-
-// Source: pointer_event_manager.cc:100,261,1012-1015,1214,1221-1226,
-// 1274-1284,1360
-// TODO(I2): one impl (FramePointerFrame); fold with PointerEventDOMPort and PointerEventEnvironment onto the frame binding.
-pub trait PointerMouseManager {
-    fn Clear(&self);
-    fn SetElementUnderMouse(&self, target: Option<EventTargetRef>, event: &WebMouseEvent);
-    fn GetElementUnderMouse(&self) -> Option<EventTargetRef>;
-    fn DispatchMouseEvent(
-        &self,
-        target: Option<EventTargetRef>,
-        event_type: &str,
-        event: &WebMouseEvent,
-        last_position: &PointF,
-    ) -> (Option<EventRef>, WebInputEventResult);
-    fn DispatchMouseClickIfNeeded(
-        &self,
-        target: Option<EventTargetRef>,
-        captured_target: Option<EventTargetRef>,
-        event: &WebMouseEvent,
-        pointer_id: PointerId,
-        pointer_type: &str,
-        down_target: Option<PointerTargetRef>,
-        up_target: Option<PointerTargetRef>,
-    ) -> WebInputEventResult;
-}
-
-// Source: pointer_event_manager.cc:52-55,174-223,284-289,315-369,580-600,
-// 1081-1095,1173-1183,1261-1264,1382-1407,1499-1503,1537-1538
-// Read-only queries borrow the live owning subsystems. Synchronous operations
-// below may execute script and reenter this manager: no RefCell or event borrow
-// may be retained across them.
-// TODO(I2): one impl (FramePointerFrame); fold with PointerMouseManager and PointerEventEnvironment onto the frame binding.
-pub trait PointerEventDOMPort: BoundaryEventDOM {
-    fn CoordinateContext(
-        &self,
-    ) -> interaction_event_dispatch::core::events::mouse_event::MouseCoordinateContext;
-    fn HasPointerEventHandlers(&self) -> bool;
-    fn HasPointerRawUpdateEventHandlers(&self) -> bool;
-    fn HasEventListeners(&self, target: &EventTargetRef, event_type: &str) -> bool;
-    fn IsElement(&self, target: &EventTargetRef) -> bool;
-    fn ParentNode(&self, target: &EventTargetRef) -> Option<EventTargetRef>;
-    fn ParentOrShadowHostElement(&self, target: &EventTargetRef) -> Option<EventTargetRef>;
-    fn IsShadowIncludingInclusiveAncestorOf(
-        &self,
-        ancestor: &EventTargetRef,
-        target: &EventTargetRef,
-    ) -> bool;
-    fn OwnerDocument(&self, target: &EventTargetRef) -> EventTargetRef;
-    fn FrameForElement(&self, target: &EventTargetRef) -> Option<Rc<()>>;
-    fn View(&self) -> Option<AbstractViewRef>;
-    fn ViewForElement(&self, target: &EventTargetRef) -> Option<AbstractViewRef>;
-    fn IsSecureContext(&self) -> bool;
-    fn NeedsUnbufferedInputEvents(&self, target: &EventTargetRef) -> bool;
-    fn RequestUnbufferedInputEvents(&self);
-    fn AnchorElementInteractionTrackerOnPointerEvent(
-        &self,
-        target: &EventTargetRef,
-        event: &PointerEventRef,
-    );
-    fn HandlePopoverLightDismiss(&self, event: &PointerEventRef, target: &EventTargetRef);
-    fn HandleDialogLightDismiss(&self, event: &PointerEventRef, target: &EventTargetRef);
-    fn HandlePointerEventsForInterestFor(&self, target: &EventTargetRef, event_type: &str);
-    // Concrete virtual dispatch needs PointerEvent::DispatchHook, including
-    // its coalesced/predicted target updates. event_ref projects that very
-    // same owner; implementations release the concrete borrow before entry.
-    fn DispatchEvent(
-        &self,
-        target: &EventTargetRef,
-        pointer_event: &PointerEventRef,
-        event_ref: EventRef,
-    ) -> DispatchEventResult;
-    fn HitTestTouchPointer(&self, event: &WebPointerEvent) -> PointerEventTarget;
-    fn HitTestMouseRelease(&self, event: &WebMouseEvent) -> Option<EventTargetRef>;
-    fn NodeEventContexts(&self, event: &EventRef) -> Rc<dyn PointerNodeEventContexts>;
-    fn AppendTouchIdForCanceledPointerDown(&self, frame: &Rc<()>, unique_touch_event_id: u32);
-}
-
-// Source: pointer_event_manager.cc:1090-1096
-// Contexts belong to the dispatched EventPath. Indexed projection avoids
-// constructing a second vector of nodes from its resident NodeEventContexts.
-// TODO(I2): one impl (the event path's Contexts in pointer_event_manager_frame.rs); return the DispatchPathRef directly.
-pub trait PointerNodeEventContexts {
-    fn Len(&self) -> usize;
-    fn GetNode(&self, index: usize) -> EventTargetRef;
-}
 
 // Source: cc/input/touch_action.h:22-58
 // The canonical bit value crosses this port unchanged. This local value-only
@@ -199,13 +95,6 @@ pub trait PointerResizeArea {
     fn Resize(&self, point: PointF, transform: &dyn PointerResizeTransform);
 }
 
-// Source: pointer_event_manager.cc:503-542
-// The hit-test owner retains its existing location/result pair and returns only
-// its narrow result owner. The manager never stores or duplicates a hit tree.
-// TODO(I2): one impl (AdjustmentHit, pointer_event_manager_frame.rs); fold onto it.
-pub trait PointerAdjustmentHitTest {
-    fn AsAny(&self) -> &dyn std::any::Any;
-}
 #[derive(Clone, Copy)]
 pub enum PointerAdjustmentCandidateType {
     kClickable,
@@ -214,62 +103,6 @@ pub enum PointerAdjustmentCandidateType {
 pub struct PointerAdjustment {
     pub point: PointF,
     pub node: Option<EventTargetRef>,
-}
-
-// Source: pointer_event_manager.cc:486-542,726-733,790-815,834-862,
-// 886-888,906-925,1038-1067
-// The embedding supplies native/frame and existing hit-test/touch-action leaf
-// operations. All event ordering and manager-owned state stay in this module.
-// TODO(I2): one impl (FramePointerFrame); fold with PointerEventDOMPort and PointerMouseManager onto the frame binding.
-pub trait PointerEventEnvironment {
-    fn CurrentFrame(&self) -> Rc<()>;
-    fn PointerLockedElement(&self) -> Option<EventTargetRef>;
-    fn HandlePointerEventOnFrame(
-        &self,
-        frame: &Rc<()>,
-        event: &WebPointerEvent,
-        coalesced: &[WebPointerEvent],
-        predicted: &[WebPointerEvent],
-    );
-    fn ShouldDiscardEventTargetingFrame(&self, event: &WebPointerEvent, frame: &Rc<()>) -> bool;
-    fn DomNodeId(&self, node: &EventTargetRef) -> i32;
-    fn NotifyUserActivation(&self, frame: &Rc<()>);
-    fn EffectiveTouchActionAtPointerDown(
-        &self,
-        event: &WebPointerEvent,
-        node: &EventTargetRef,
-    ) -> PointerTouchAction;
-    fn EffectiveTouchActionAtPointer(
-        &self,
-        event: &WebPointerEvent,
-        node: &EventTargetRef,
-    ) -> PointerTouchAction;
-    fn SetTouchAction(&self, action: PointerTouchAction);
-    fn SetPanAction(&self, action: PointerPanAction);
-    fn EnclosingLayerScrollableArea(
-        &self,
-        node: &EventTargetRef,
-    ) -> Option<Rc<dyn PointerResizeArea>>;
-    fn ConvertFromRootFrame(&self, frame: &Rc<()>, point: PointF) -> PointF;
-    fn DeviceScaleFactor(&self) -> f32;
-    fn PageScaleFactor(&self) -> f32;
-    fn HandwritingRadius(&self) -> i32;
-    // LayoutUnit rounding and source GetHitTestRectForAdjustment occur at this
-    // typed geometry boundary, before the manager's emptiness check.
-    fn GetHitTestRectForAdjustment(&self, width: f32, height: f32) -> (f32, f32);
-    // Performs root-frame kTouchEvent|kReadOnly|kActive|kListBased hit testing,
-    // at the rounded input point minus half the supplied hit rectangle.
-    fn HitTestAdjustmentRect(
-        &self,
-        point: PointF,
-        size: (f32, f32),
-    ) -> Rc<dyn PointerAdjustmentHitTest>;
-    fn BestNodeForHitTestResult(
-        &self,
-        candidate_type: PointerAdjustmentCandidateType,
-        hit: &dyn PointerAdjustmentHitTest,
-    ) -> Option<PointerAdjustment>;
-    fn CacheTouchAdjustmentResult(&self, unique_touch_event_id: u32, point: PointF);
 }
 
 // Source: pointer_event_manager.cc:567-604,606-647
@@ -958,16 +791,16 @@ impl Default for MousePointerEventManager {
 // Interior mutability is limited to manager-owned scalar/maps. Every dispatch
 // releases those borrows first, so set/release capture during a listener acts
 // synchronously on this same manager and uses the same target identities.
-pub struct PointerEventManager<'a> {
-    dom: Rc<dyn PointerEventDOMPort + 'a>,
+pub struct PointerEventManager<'a, 'scope> {
+    /// frame_, and the frame EventHandler's mouse_event_manager_.
+    frame: Rc<FramePointerFrame<'a, 'scope>>,
     factory: Rc<PointerEventManagerState>,
-    touch: Rc<dyn PointerTouchManager + 'a>,
-    mouse: Rc<dyn PointerMouseManager + 'a>,
+    /// touch_event_manager_.
+    touch: Rc<TouchEventManager<'a, 'scope>>,
     features: PointerEventFeatures,
-    environment: Rc<dyn PointerEventEnvironment + 'a>,
 }
 
-impl std::ops::Deref for PointerEventManager<'_> {
+impl std::ops::Deref for PointerEventManager<'_, '_> {
     type Target = PointerEventManagerState;
     fn deref(&self) -> &Self::Target {
         self.factory.as_ref()
@@ -980,7 +813,7 @@ fn ToPointerTypeIndex(t: PointerType) -> usize {
 }
 
 // Source: pointer_event_manager.cc:52-56
-fn HasPointerEventListener(dom: &dyn PointerEventDOMPort) -> bool {
+fn HasPointerEventListener(dom: &FramePointerFrame<'_, '_>) -> bool {
     dom.HasPointerEventHandlers() || dom.HasPointerRawUpdateEventHandlers()
 }
 
@@ -994,37 +827,21 @@ fn MouseEventNameForPointerEventInputType(event_type: Type) -> &'static str {
     }
 }
 
-impl<'a> PointerEventManager<'a> {
-    // Source: pointer_event_manager.h:35-37; pointer_event_manager.cc:74-80
-    // Features are the already resolved field-trial values, supplied at assembly.
-    pub fn new(
-        dom: Rc<dyn PointerEventDOMPort + 'a>,
-        touch: Rc<dyn PointerTouchManager + 'a>,
-        mouse: Rc<dyn PointerMouseManager + 'a>,
-        environment: Rc<dyn PointerEventEnvironment + 'a>,
-        features: PointerEventFeatures,
-    ) -> Self {
-        let state = Rc::new(PointerEventManagerState::new(
-            features.light_dismiss_from_click,
-        ));
-        Self::WithState(state, dom, touch, mouse, environment, features)
-    }
-
+impl<'a, 'scope> PointerEventManager<'a, 'scope> {
+    // Source: pointer_event_manager.h:35-37; pointer_event_manager.cc:74-92.
+    // The member's retained state over the frame's interfaces for one call;
+    // features are the already resolved field-trial values.
     pub fn WithState(
         state: Rc<PointerEventManagerState>,
-        dom: Rc<dyn PointerEventDOMPort + 'a>,
-        touch: Rc<dyn PointerTouchManager + 'a>,
-        mouse: Rc<dyn PointerMouseManager + 'a>,
-        environment: Rc<dyn PointerEventEnvironment + 'a>,
+        frame: Rc<FramePointerFrame<'a, 'scope>>,
+        touch: Rc<TouchEventManager<'a, 'scope>>,
         features: PointerEventFeatures,
     ) -> Self {
-        state.EnsureFactoryWithCoordinates(dom.CoordinateContext());
+        state.EnsureFactoryWithCoordinates(frame.CoordinateContext());
         let manager = Self {
-            dom,
+            frame,
             factory: state,
             touch,
-            mouse,
-            environment,
             features,
         };
         // Source: pointer_event_manager.cc:81-92 (resolved field-trial values).
@@ -1045,7 +862,7 @@ impl<'a> PointerEventManager<'a> {
             .borrow_mut()
             .fill(false);
         self.touch.Clear();
-        self.mouse.Clear();
+        self.frame.Clear();
         self.non_hovering_pointers_canceled_.set(false);
         self.factory.borrow_mut().Clear();
         self.touch_ids_for_canceled_pointerdowns_
@@ -1069,11 +886,11 @@ impl<'a> PointerEventManager<'a> {
 }
 
 // Source: pointer_event_manager.h:161-180; pointer_event_manager.cc:128-149
-struct PointerEventBoundaryEventDispatcher<'a> {
-    pointer_event_manager_: &'a PointerEventManager<'a>,
+struct PointerEventBoundaryEventDispatcher<'a, 'm, 'scope> {
+    pointer_event_manager_: &'a PointerEventManager<'m, 'scope>,
     pointer_event_: &'a PointerEventRef,
 }
-impl BoundaryEventDispatch for PointerEventBoundaryEventDispatcher<'_> {
+impl BoundaryEventDispatch for PointerEventBoundaryEventDispatcher<'_, '_, '_> {
     fn Dispatch(
         &self,
         target: &EventTargetRef,
@@ -1098,7 +915,7 @@ impl BoundaryEventDispatch for PointerEventBoundaryEventDispatcher<'_> {
     }
 }
 
-impl PointerEventManager<'_> {
+impl PointerEventManager<'_, '_> {
     // Source: pointer_event_manager.cc:151-226
     pub fn DispatchPointerEvent(
         &self,
@@ -1117,7 +934,7 @@ impl PointerEventManager<'_> {
             event_type.as_str(),
             "pointerdown" | "pointerover" | "pointerout"
         ) {
-            self.dom
+            self.frame
                 .AnchorElementInteractionTrackerOnPointerEvent(&target, pointer_event);
         }
         if target.Kind() == EventTargetKind::Node {
@@ -1140,28 +957,28 @@ impl PointerEventManager<'_> {
                         .SetPointerUpTarget(id, Some(pointer_target));
                 }
             } else if matches!(event_type.as_str(), "pointerdown" | "pointerup") {
-                self.dom.HandlePopoverLightDismiss(pointer_event, &target);
-                self.dom.HandleDialogLightDismiss(pointer_event, &target);
+                self.frame.HandlePopoverLightDismiss(pointer_event, &target);
+                self.frame.HandleDialogLightDismiss(pointer_event, &target);
             }
             let from_touch = pointer_event.borrow().FromTouch();
-            if self.dom.IsElement(&target)
+            if self.frame.IsElement(&target)
                 && !from_touch
                 && matches!(event_type.as_str(), "pointerover" | "pointerout")
             {
-                self.dom
+                self.frame
                     .HandlePointerEventsForInterestFor(&target, &event_type);
             }
         }
-        if should_filter && !HasPointerEventListener(self.dom.as_ref()) {
+        if should_filter && !HasPointerEventListener(self.frame.as_ref()) {
             return WebInputEventResult::kNotHandled;
         }
-        if event_type == "pointerdown" && self.dom.NeedsUnbufferedInputEvents(&target) {
-            self.dom.RequestUnbufferedInputEvents();
+        if event_type == "pointerdown" && self.frame.NeedsUnbufferedInputEvents(&target) {
+            self.frame.RequestUnbufferedInputEvents();
         }
         let listeners_exist =
-            !check_for_listener || self.dom.HasEventListeners(&target, &event_type);
+            !check_for_listener || self.frame.HasEventListeners(&target, &event_type);
         if !should_filter || listeners_exist {
-            return ToWebInputEventResult(self.dom.DispatchEvent(
+            return ToWebInputEventResult(self.frame.DispatchEvent(
                 &target,
                 pointer_event,
                 EventRef::FromShared(pointer_event.clone()),
@@ -1193,7 +1010,7 @@ impl PointerEventManager<'_> {
         let dummy_pointer_event = self
             .factory
             .borrow_mut()
-            .Create(&web_pointer_event, &[], &[], self.dom.View())
+            .Create(&web_pointer_event, &[], &[], self.frame.View())
             .expect("mouse pointer event");
         let reset = {
             let event = dummy_pointer_event.borrow();
@@ -1224,7 +1041,7 @@ impl PointerEventManager<'_> {
         };
         BoundaryEventDispatcher::new("pointerover", "pointerout", "pointerenter", "pointerleave")
             .SendBoundaryEvents(
-                self.dom.as_ref(),
+                self.frame.as_ref(),
                 &sender,
                 exited_target.as_ref(),
                 original_exited_target_removed,
@@ -1270,13 +1087,13 @@ impl PointerEventManager<'_> {
 
     // Source: pointer_event_manager.cc:315-349
     pub fn HandlePseudoElementRemoval(&self, pseudo: &EventTargetRef) {
-        let parent = self.dom.ParentOrShadowHostElement(pseudo);
+        let parent = self.frame.ParentOrShadowHostElement(pseudo);
         self.element_under_pointer_
             .borrow_mut()
             .retain(|id, target| {
                 if target.IsPseudoElement()
                     && self
-                        .dom
+                        .frame
                         .IsShadowIncludingInclusiveAncestorOf(pseudo, target)
                 {
                     if self.features.boundary_event_dispatch_tracks_node_removal {
@@ -1299,7 +1116,7 @@ impl PointerEventManager<'_> {
             map.borrow_mut().retain(|_, target| {
                 if target.IsPseudoElement()
                     && self
-                        .dom
+                        .frame
                         .IsShadowIncludingInclusiveAncestorOf(pseudo, target)
                 {
                     if let Some(parent) = &parent {
@@ -1314,7 +1131,7 @@ impl PointerEventManager<'_> {
         self.factory
             .borrow_mut()
             .HandlePseudoElementRemoved(&PointerPseudoProjection {
-                dom: self.dom.as_ref(),
+                frame: self.frame.as_ref(),
                 pseudo,
             });
         self.touch.HandlePseudoElementRemoval(pseudo);
@@ -1326,21 +1143,21 @@ impl PointerEventManager<'_> {
             return;
         }
         let remaining = if include_root {
-            self.dom.ParentNode(node)
+            self.frame.ParentNode(node)
         } else {
             Some(node.clone())
         };
         let remaining_element = remaining.and_then(|remaining| {
-            if self.dom.IsElement(&remaining) {
+            if self.frame.IsElement(&remaining) {
                 Some(remaining)
             } else {
-                self.dom.ParentOrShadowHostElement(&remaining)
+                self.frame.ParentOrShadowHostElement(&remaining)
             }
         });
         self.element_under_pointer_
             .borrow_mut()
             .retain(|id, element| {
-                if self.dom.IsShadowIncludingInclusiveAncestorOf(node, element) {
+                if self.frame.IsShadowIncludingInclusiveAncestorOf(node, element) {
                     self.original_element_under_pointer_removed_
                         .borrow_mut()
                         .insert(*id);
@@ -1432,24 +1249,24 @@ impl PointerEventManager<'_> {
         let (width, height) = if event.pointer_properties.pointer_type == PointerType::kTouch {
             (event.width, event.height)
         } else {
-            let scale = self.environment.DeviceScaleFactor();
-            self.SetHandwritingRadius(self.environment.HandwritingRadius());
+            let scale = self.frame.DeviceScaleFactor();
+            self.SetHandwritingRadius(self.frame.HandwritingRadius());
             debug_assert!(self.ShouldAdjustStylusPointerEvent(event));
             let size = self.handwriting_radius_.get() as f32
-                * (scale / self.environment.PageScaleFactor());
+                * (scale / self.frame.PageScaleFactor());
             (size, size)
         };
-        let size = self.environment.GetHitTestRectForAdjustment(width, height);
+        let size = self.frame.GetHitTestRectForAdjustment(width, height);
         if size.0 <= 0.0 || size.1 <= 0.0 {
             return None;
         }
         let hit = self
-            .environment
+            .frame
             .HitTestAdjustmentRect(*event.pointer_properties.PositionInWidget(), size);
         let mut adjusted_node = None;
         if event.pointer_properties.pointer_type == PointerType::kTouch {
             if let Some(adjustment) = self
-                .environment
+                .frame
                 .BestNodeForHitTestResult(PointerAdjustmentCandidateType::kClickable, hit.as_ref())
             {
                 event
@@ -1457,12 +1274,12 @@ impl PointerEventManager<'_> {
                     .SetPositionInWidget(adjustment.point);
                 adjusted_node = adjustment.node;
             }
-            self.environment.CacheTouchAdjustmentResult(
+            self.frame.CacheTouchAdjustmentResult(
                 event.unique_touch_event_id,
                 *event.pointer_properties.PositionInWidget(),
             );
         } else if self.ShouldAdjustStylusPointerEvent(event) {
-            if let Some(adjustment) = self.environment.BestNodeForHitTestResult(
+            if let Some(adjustment) = self.frame.BestNodeForHitTestResult(
                 PointerAdjustmentCandidateType::kStylusWritable,
                 hit.as_ref(),
             ) {
@@ -1499,11 +1316,11 @@ impl PointerEventManager<'_> {
             .get(&id)
             .cloned();
         if event.GetType() == Type::kPointerDown || pending.is_none() {
-            self.dom.HitTestTouchPointer(event)
+            self.frame.HitTestTouchPointer(event)
         } else {
             let frame = pending
                 .as_ref()
-                .and_then(|target| self.dom.FrameForElement(target));
+                .and_then(|target| self.frame.FrameForElement(target));
             PointerEventTarget {
                 target_element: pending,
                 target_frame: frame,
@@ -1529,7 +1346,7 @@ impl PointerEventManager<'_> {
                     event,
                     coalesced,
                     predicted,
-                    self.dom.ViewForElement(element),
+                    self.frame.ViewForElement(element),
                 );
                 result = if let Some(pointer) = &pointer {
                     self.SendTouchPointerEvent(Some(element.clone()), pointer, event.hovering)
@@ -1544,7 +1361,7 @@ impl PointerEventManager<'_> {
                             && pointer.isPrimary()
                     };
                     if canceled_down {
-                        self.dom.AppendTouchIdForCanceledPointerDown(
+                        self.frame.AppendTouchIdForCanceledPointerDown(
                             frame,
                             event.unique_touch_event_id,
                         );
@@ -1601,25 +1418,25 @@ impl PointerEventManager<'_> {
         predicted: &[WebPointerEvent],
     ) -> WebInputEventResult {
         if event.GetType() == Type::kPointerRawUpdate {
-            if !self.dom.HasPointerRawUpdateEventHandlers() {
+            if !self.frame.HasPointerRawUpdateEventHandlers() {
                 return WebInputEventResult::kHandledSystem;
             }
-            let secure = self.dom.IsSecureContext();
+            let secure = self.frame.IsSecureContext();
             if !secure {
                 // TODO: .cc:712-713 insecure-context UseCounter.
                 if self.features.pointer_raw_update_only_in_secure_context {
                     return WebInputEventResult::kHandledSystem;
                 }
             }
-            let locked = self.environment.PointerLockedElement();
+            let locked = self.frame.PointerLockedElement();
             let target = if let Some(locked) =
                 locked.filter(|_| event.pointer_properties.pointer_type == PointerType::kMouse)
             {
-                let Some(frame) = self.dom.FrameForElement(&locked) else {
+                let Some(frame) = self.frame.FrameForElement(&locked) else {
                     return WebInputEventResult::kHandledSystem;
                 };
-                if !Rc::ptr_eq(&frame, &self.environment.CurrentFrame()) {
-                    self.environment
+                if !Rc::ptr_eq(&frame, &self.frame.CurrentFrame()) {
+                    self.frame
                         .HandlePointerEventOnFrame(&frame, event, coalesced, predicted);
                     return WebInputEventResult::kHandledSystem;
                 }
@@ -1630,7 +1447,7 @@ impl PointerEventManager<'_> {
             let pointer =
                 self.factory
                     .borrow_mut()
-                    .Create(event, coalesced, predicted, self.dom.View());
+                    .Create(event, coalesced, predicted, self.frame.View());
             // Create must precede relative-motion filtering: it updates position.
             if event.GetModifiers() & WebInputEvent::kRelativeMotionEvent != 0 {
                 return WebInputEventResult::kHandledSuppressed;
@@ -1653,7 +1470,7 @@ impl PointerEventManager<'_> {
         // TODO: .cc:783-790 recently moved iframe mistaken-discard UseCounter.
         // Its retained target/time state is still updated below in source order.
         let discard = target.target_frame.as_ref().is_some_and(|frame| {
-            self.environment
+            self.frame
                 .ShouldDiscardEventTargetingFrame(event, frame)
         });
         if discard {
@@ -1661,7 +1478,7 @@ impl PointerEventManager<'_> {
                 let id = target
                     .target_element
                     .as_ref()
-                    .map(|target| self.environment.DomNodeId(target));
+                    .map(|target| self.frame.DomNodeId(target));
                 self.discarded_event_.set((id, pointer.TimeStamp()));
             }
             let core = self.factory.borrow_mut().Create(
@@ -1671,7 +1488,7 @@ impl PointerEventManager<'_> {
                 target
                     .target_element
                     .as_ref()
-                    .and_then(|target| self.dom.ViewForElement(target)),
+                    .and_then(|target| self.frame.ViewForElement(target)),
             );
             if let Some(core) = core {
                 let (id, device) = {
@@ -1703,7 +1520,7 @@ impl PointerEventManager<'_> {
         }
         if event.GetType() == Type::kPointerUp && !self.non_hovering_pointers_canceled_.get() {
             if let Some(frame) = &target.target_frame {
-                self.environment.NotifyUserActivation(frame);
+                self.frame.NotifyUserActivation(frame);
             }
         }
         if !event.hovering && !self.IsAnyTouchActive() {
@@ -1716,7 +1533,7 @@ impl PointerEventManager<'_> {
         };
         if let Some(node) = pointerdown_node {
             let action = self
-                .environment
+                .frame
                 .EffectiveTouchActionAtPointerDown(event, &node);
             self.touch
                 .UpdateTouchAttributeMapsForPointerDown(event, &node, action);
@@ -1743,7 +1560,7 @@ impl PointerEventManager<'_> {
         }
         if event.GetType() == Type::kPointerDown {
             *self.captured_scrollbar_.borrow_mut() = Some(Rc::downgrade(scrollbar));
-            self.environment.SetTouchAction(PointerTouchAction::kNone);
+            self.frame.SetTouchAction(PointerTouchAction::kNone);
         }
         let captured = self
             .captured_scrollbar_
@@ -1767,18 +1584,18 @@ impl PointerEventManager<'_> {
                 let Some(node) = &target.target_element else {
                     return false;
                 };
-                let Some(area) = self.environment.EnclosingLayerScrollableArea(node) else {
+                let Some(area) = self.frame.EnclosingLayerScrollableArea(node) else {
                     return false;
                 };
                 let frame = target.target_frame.as_ref().expect("layout resizer frame");
                 let point = event.pointer_properties.PositionInWidget();
                 let point = self
-                    .environment
+                    .frame
                     .ConvertFromRootFrame(frame, PointF::new(point.x().floor(), point.y().floor()));
                 if area.IsAbsolutePointInResizeControl(point) {
                     *self.resize_scrollable_area_.borrow_mut() = Some(Rc::downgrade(&area));
                     area.SetInResizeMode(true);
-                    self.environment.SetTouchAction(PointerTouchAction::kNone);
+                    self.frame.SetTouchAction(PointerTouchAction::kNone);
                     let transform = area.InitializeResizeTransform(point);
                     *self.resize_position_to_size_transform_.borrow_mut() = Some(transform);
                     return true;
@@ -1853,7 +1670,7 @@ impl PointerEventManager<'_> {
                 &pointer,
                 &coalesced,
                 &predicted,
-                self.dom.ViewForElement(&target),
+                self.frame.ViewForElement(&target),
             )
             .expect("mouse pointer event");
         self.ProcessCaptureAndPositionOfPointerEvent(&pointer, Some(target.clone()), Some(event));
@@ -1884,7 +1701,7 @@ impl PointerEventManager<'_> {
             );
             return MergeEventResult(
                 result,
-                self.mouse
+                self.frame
                     .DispatchMouseEvent(Some(target), event_type, event, &last)
                     .1,
             );
@@ -1918,7 +1735,7 @@ impl PointerEventManager<'_> {
             }
         }
         let action = if let Some(node) = node {
-            self.environment.EffectiveTouchActionAtPointer(event, &node)
+            self.frame.EffectiveTouchActionAtPointer(event, &node)
         } else {
             PointerTouchAction::kAuto
         };
@@ -1935,13 +1752,13 @@ impl PointerEventManager<'_> {
         } else {
             PointerPanAction::kScroll
         };
-        self.environment.SetPanAction(pan);
+        self.frame.SetPanAction(pan);
     }
 }
 
 // Source: pointer_event_manager.cc:1072-1099
 fn NonDeletedElementTarget(
-    dom: &dyn PointerEventDOMPort,
+    dom: &FramePointerFrame<'_, '_>,
     target: Option<EventTargetRef>,
     pointer: &PointerEventRef,
     mouse: Option<&EventRef>,
@@ -1958,9 +1775,13 @@ fn NonDeletedElementTarget(
         .is_some_and(|target| dom.IsInDocument(target))
     {
         if let Some(event) = dispatched {
-            let contexts = dom.NodeEventContexts(event);
-            for index in 0..contexts.Len() {
-                let node = contexts.GetNode(index);
+            // event->GetEventPath().NodeEventContexts(): the dispatched
+            // path owns the contexts; no node list is copied, and no path
+            // borrow is held across the node queries.
+            let path = event.borrow().BaseEvent().GetEventPath();
+            let len = path.borrow().NodeEventContexts().len();
+            for index in 0..len {
+                let node = path.borrow().at(index).NodeTarget();
                 if dom.IsElement(&node) && dom.IsInDocument(&node) {
                     return Some(node);
                 }
@@ -1970,7 +1791,7 @@ fn NonDeletedElementTarget(
     target
 }
 
-impl PointerEventManager<'_> {
+impl PointerEventManager<'_, '_> {
     // Source: pointer_event_manager.cc:1103-1325
     pub fn SendMousePointerEvent(
         &self,
@@ -2006,7 +1827,7 @@ impl PointerEventManager<'_> {
         let pointer = self
             .factory
             .borrow_mut()
-            .Create(&web_pointer, &coalesced, &predicted, self.dom.View())
+            .Create(&web_pointer, &coalesced, &predicted, self.frame.View())
             .expect("mouse pointer event");
         let id = pointer.borrow().pointerId();
         let pointer_type_index = ToPointerTypeIndex(mouse_event.pointer_properties.pointer_type);
@@ -2029,9 +1850,9 @@ impl PointerEventManager<'_> {
         let is_move = pointer.borrow().r#type() == "pointermove";
         if matches!(event_type, Type::kPointerDown | Type::kPointerUp)
             && is_move
-            && self.dom.HasPointerRawUpdateEventHandlers()
+            && self.frame.HasPointerRawUpdateEventHandlers()
         {
-            let secure = self.dom.IsSecureContext();
+            let secure = self.frame.IsSecureContext();
             // TODO: .cc:1177-1179 insecure-context UseCounter.
             if !self.features.pointer_raw_update_only_in_secure_context || secure {
                 let raw = self
@@ -2058,16 +1879,16 @@ impl PointerEventManager<'_> {
             !skip_click_dispatch && is_primary && event_type == Type::kPointerUp;
         let mouse_target = if send_compat || consider_click {
             if self.features.boundary_event_dispatch_tracks_node_removal {
-                self.mouse.GetElementUnderMouse()
+                self.frame.GetElementUnderMouse()
             } else {
-                NonDeletedElementTarget(self.dom.as_ref(), effective, &pointer, None)
+                NonDeletedElementTarget(self.frame.as_ref(), effective, &pointer, None)
             }
         } else {
             None
         };
         let mut dispatched_mouse = None;
         if send_compat {
-            let dispatch = self.mouse.DispatchMouseEvent(
+            let dispatch = self.frame.DispatchMouseEvent(
                 mouse_target.clone(),
                 MouseEventNameForPointerEventInputType(event_type),
                 mouse_event,
@@ -2093,10 +1914,10 @@ impl PointerEventManager<'_> {
         if pointer_event_type == "pointerup" {
             let has_capture = self.pointer_capture_target_.borrow().contains_key(&id);
             if has_capture {
-                target = self.dom.HitTestMouseRelease(mouse_event);
+                target = self.frame.HitTestMouseRelease(mouse_event);
             } else if self.features.boundary_event_dispatch_tracks_node_removal {
                 target = NonDeletedElementTarget(
-                    self.dom.as_ref(),
+                    self.frame.as_ref(),
                     target,
                     &pointer,
                     dispatched_mouse.as_ref(),
@@ -2108,14 +1929,14 @@ impl PointerEventManager<'_> {
             let mut click_target = mouse_target;
             if click_target
                 .as_ref()
-                .is_some_and(|target| target.IsPseudoElement() && !self.dom.IsInDocument(target))
+                .is_some_and(|target| target.IsPseudoElement() && !self.frame.IsInDocument(target))
             {
-                click_target = self.mouse.GetElementUnderMouse();
+                click_target = self.frame.GetElementUnderMouse();
             }
             let pointer_type = pointer.borrow().pointerType().to_owned();
             let down_target = self.factory.borrow().GetPointerDownTarget(id);
             let up_target = self.factory.borrow().GetPointerUpTarget(id);
-            self.mouse.DispatchMouseClickIfNeeded(
+            self.frame.DispatchMouseClickIfNeeded(
                 click_target,
                 captured_click_target,
                 mouse_event,
@@ -2129,7 +1950,7 @@ impl PointerEventManager<'_> {
         if pointer_event_type == "pointerup" {
             if consider_click && self.features.boundary_event_dispatch_tracks_node_removal {
                 target = NonDeletedElementTarget(
-                    self.dom.as_ref(),
+                    self.frame.as_ref(),
                     target,
                     &pointer,
                     dispatched_mouse.as_ref(),
@@ -2180,7 +2001,7 @@ impl PointerEventManager<'_> {
         let effective = self.GetEffectiveTargetForPointerEvent(hit_test_target, id);
         self.SetElementUnderPointer(pointer, effective.clone());
         if let Some(mouse_event) = mouse_event {
-            self.mouse
+            self.frame
                 .SetElementUnderMouse(effective.clone(), mouse_event);
         }
         effective
@@ -2194,10 +2015,10 @@ impl PointerEventManager<'_> {
             return;
         }
         if let Some(capture) = capture {
-            let target = if self.dom.IsInDocument(&capture) {
+            let target = if self.frame.IsInDocument(&capture) {
                 capture.clone()
             } else {
-                self.dom.OwnerDocument(&capture)
+                self.frame.OwnerDocument(&capture)
             };
             self.pointer_capture_target_.borrow_mut().remove(&id);
             let lost = self
@@ -2206,14 +2027,14 @@ impl PointerEventManager<'_> {
                 .CreatePointerCaptureEvent(&pointer.borrow(), "lostpointercapture");
             self.DispatchPointerEvent(Some(target), &lost, false);
         }
-        if let Some(pending) = pending.filter(|pending| self.dom.IsInDocument(pending)) {
+        if let Some(pending) = pending.filter(|pending| self.frame.IsInDocument(pending)) {
             self.SetElementUnderPointer(pointer, Some(pending.clone()));
             let got = self
                 .factory
                 .borrow()
                 .CreatePointerCaptureEvent(&pointer.borrow(), "gotpointercapture");
             self.DispatchPointerEvent(Some(pending.clone()), &got, false);
-            if self.dom.IsInDocument(&pending) {
+            if self.frame.IsInDocument(&pending) {
                 self.pointer_capture_target_
                     .borrow_mut()
                     .insert(id, pending);
@@ -2222,7 +2043,7 @@ impl PointerEventManager<'_> {
                     .factory
                     .borrow()
                     .CreatePointerCaptureEvent(&pointer.borrow(), "lostpointercapture");
-                self.DispatchPointerEvent(Some(self.dom.OwnerDocument(&pending)), &lost, false);
+                self.DispatchPointerEvent(Some(self.frame.OwnerDocument(&pending)), &lost, false);
             }
         }
     }
@@ -2324,7 +2145,7 @@ impl PointerEventManager<'_> {
         self.element_under_pointer_
             .borrow()
             .get(&id)
-            .and_then(|target| self.dom.FrameForElement(target))
+            .and_then(|target| self.frame.FrameForElement(target))
             .is_some_and(|target_frame| Rc::ptr_eq(&target_frame, frame))
     }
 
@@ -2360,10 +2181,10 @@ impl PointerEventManager<'_> {
             .GetPointerEventId(&event.pointer_properties);
         let last = self.element_under_pointer_.borrow().get(&id).cloned();
         if let Some(new_target) = new_target {
-            let new_frame = self.dom.FrameForElement(&new_target);
+            let new_frame = self.frame.FrameForElement(&new_target);
             let last_frame = last
                 .as_ref()
-                .and_then(|last| self.dom.FrameForElement(last));
+                .and_then(|last| self.frame.FrameForElement(last));
             if last.is_none() || !same_frame(new_frame.as_ref(), last_frame.as_ref()) {
                 self.factory.borrow_mut().SetLastPosition(
                     id,
@@ -2410,16 +2231,16 @@ impl PointerEventManager<'_> {
 }
 
 // Source: pointer_event_manager.cc:342-344
-struct PointerPseudoProjection<'a> {
-    dom: &'a dyn PointerEventDOMPort,
+struct PointerPseudoProjection<'a, 'd, 'scope> {
+    frame: &'a FramePointerFrame<'d, 'scope>,
     pseudo: &'a EventTargetRef,
 }
-impl PointerPseudoElement for PointerPseudoProjection<'_> {
+impl PointerPseudoElement for PointerPseudoProjection<'_, '_, '_> {
     fn ParentOrShadowHostElement(&self) -> Option<EventTargetRef> {
-        self.dom.ParentOrShadowHostElement(self.pseudo)
+        self.frame.ParentOrShadowHostElement(self.pseudo)
     }
     fn IsShadowIncludingInclusiveAncestorOf(&self, target: &EventTargetRef) -> bool {
-        self.dom
+        self.frame
             .IsShadowIncludingInclusiveAncestorOf(self.pseudo, target)
     }
 }

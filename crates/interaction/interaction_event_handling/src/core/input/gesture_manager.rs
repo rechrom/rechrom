@@ -80,7 +80,7 @@ pub struct GestureManager<'a, 'p, 'scope> {
     document_: Rc<DomEventTargets>,
     _scroll_manager_: Rc<ScrollManager>,
     mouse_event_manager_: GestureMouseMember<'a, 'a, 'scope>,
-    pointer_event_manager_: &'a PointerEventManager<'p>,
+    pointer_event_manager_: &'a PointerEventManager<'p, 'scope>,
     selection_controller_: GestureSelectionMember<'a, 'a, 'scope>,
     state: Rc<GestureManagerState>,
 }
@@ -139,7 +139,7 @@ impl<'a, 'p, 'scope> GestureManager<'a, 'p, 'scope> {
         document: Rc<DomEventTargets>,
         scroll: Rc<ScrollManager>,
         mouse: GestureMouseMember<'a, 'a, 'scope>,
-        pointer: &'a PointerEventManager<'p>,
+        pointer: &'a PointerEventManager<'p, 'scope>,
         selection: GestureSelectionMember<'a, 'a, 'scope>,
     ) -> Self {
         Self {
