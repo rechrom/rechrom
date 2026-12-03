@@ -1641,11 +1641,6 @@ impl NavigateEventEnvironment for NavigationWindowEnvironment {
     fn NavigateEventDeferCrossDocumentCommitEnabled(&self) -> bool {
         false
     }
-    fn BindResumeDeferredCommitListener(&self) -> Rc<dyn NavigationResumeDeferredCommitListener> {
-        unreachable!(
-            "deferPageSwap is disabled until the embedding supplies the deferred commit pipe"
-        )
-    }
     fn TryCreateFragmentAnchor(&self, url: &str) -> bool {
         self.ScrollToFragment(url)
     }

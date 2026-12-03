@@ -164,7 +164,6 @@ pub trait NavigateEventEnvironment {
     fn AXHandleLoadComplete(&self);
     fn StartLoadingForAsyncNavigationApiCommit(&self);
     fn NavigateEventDeferCrossDocumentCommitEnabled(&self) -> bool;
-    fn BindResumeDeferredCommitListener(&self) -> Rc<dyn NavigationResumeDeferredCommitListener>;
     fn TryCreateFragmentAnchor(&self, url: &str) -> bool;
     fn SetProgrammaticScrollOffsetToOrigin(&self);
     fn ProcessScrollForSameDocumentNavigation(
@@ -233,7 +232,6 @@ pub struct NavigateEventOwner {
     deferred_handlers: RefCell<Vec<Rc<dyn NavigationHandler>>>,
     did_change_focus: Cell<bool>,
     delayed_load_start: RefCell<Option<Rc<dyn NavigateEventTask>>>,
-    resume_deferred_commit: RefCell<Option<Rc<dyn NavigationResumeDeferredCommitListener>>>,
 }
 impl NavigateEventOwner {
     pub fn VisitScriptValues(&self, visit: &mut dyn FnMut(Value)) {
@@ -364,7 +362,6 @@ impl NavigateEventOwner {
             deferred_handlers: RefCell::new(Vec::new()),
             did_change_focus: Cell::new(false),
             delayed_load_start: RefCell::new(None),
-            resume_deferred_commit: RefCell::new(None),
         })
     }
     // LocalDOMWindow owns navigation_. The weak link mirrors the event's
@@ -519,9 +516,9 @@ impl NavigateEventOwner {
         assert!(self
             .environment
             .NavigateEventDeferCrossDocumentCommitEnabled());
-        let listener = self.environment.BindResumeDeferredCommitListener();
-        *self.params.resume_deferred_commit_listener.borrow_mut() = Some(listener.clone());
-        *self.resume_deferred_commit.borrow_mut() = Some(listener);
+        // navigate_event.cc:249-252 binds the deferred-commit receiver pipe
+        // here; no embedding supplies that pipe, so deferral stays disabled
+        // (the assertion above).
         let handlers = std::mem::take(&mut *self.deferred_handlers.borrow_mut());
         let _handler_roots = Self::KeepHandlersAlive(i, &handlers);
         i.TraceNativeObject(self.Retain());
@@ -705,15 +702,9 @@ impl NavigateEventOwner {
         }
         Ok(())
     }
-    pub fn ResumeDeferredCommit(&self) {
-        let listener = self.resume_deferred_commit.borrow().clone();
-        if let Some(listener) = listener {
-            assert!(self
-                .environment
-                .NavigateEventDeferCrossDocumentCommitEnabled());
-            listener.ResumeDeferredCommit();
-        }
-    }
+    // navigate_event.cc:259-269. No deferred-commit receiver is ever bound
+    // (see MaybeDeferCrossDocumentCommit), the source's unbound branch.
+    pub fn ResumeDeferredCommit(&self) {}
     fn KeepHandlersAlive(
         i: &dyn ScriptInvocation,
         handlers: &[Rc<dyn NavigationHandler>],

@@ -17,11 +17,6 @@ pub enum NavigateEventType {
 pub use crate::core::timing::performance_timeline_entry_id_generator::PerformanceTimelineEntryIdInfo;
 pub use navigation_history::FrameLoadType;
 pub use navigation_history::UserNavigationInvolvement;
-pub trait NavigationResumeDeferredCommitListener {
-    /// Immutable receiver endpoint transported with the original navigation request.
-    fn EndpointId(&self) -> u64;
-    fn ResumeDeferredCommit(&self);
-}
 pub struct NavigateEventDispatchParams {
     url: RefCell<String>,
     pub event_type: NavigateEventType,
@@ -40,9 +35,6 @@ pub struct NavigateEventDispatchParams {
     pub is_synchronously_committed_same_document: bool,
     pub download_filename: Option<String>,
     pub interaction_id: Cell<Option<PerformanceTimelineEntryIdInfo>>,
-    /// Native pipe/promise owners are retained as their original identities.
-    pub resume_deferred_commit_listener:
-        RefCell<Option<Rc<dyn NavigationResumeDeferredCommitListener>>>,
 }
 impl NavigateEventDispatchParams {
     pub fn URL(&self) -> String {
@@ -67,7 +59,6 @@ impl NavigateEventDispatchParams {
             is_synchronously_committed_same_document: true,
             download_filename: None,
             interaction_id: Cell::new(None),
-            resume_deferred_commit_listener: RefCell::new(None),
         }
     }
 }
