@@ -30,6 +30,10 @@ pub use crate::cc::trees::swap_promise::{DidNotSwapAction, DidNotSwapReason, Swa
 
 /// Borrowed resident layer storage, excluding the three independently mutated
 /// push/animated-image/worklet tracking sets. No owner, index or layer is copied.
+// C6 (not folded yet): one impl, OwnedLayerImplList<CompositorLayer>. Its
+// iter/PictureLayers/ForEachPictureLayer/ReleaseLayerForTesting names collide
+// with inherent OwnedLayerImplList methods of other return types, so folding
+// needs those renamed at every implicit call site.
 pub trait LayerTreeLayerList {
     type Iter<'a>: DoubleEndedIterator<Item = &'a crate::runtime::layer::CompositorLayer> where Self: 'a ;
     type IterMut<'a>: DoubleEndedIterator<Item = &'a mut crate::runtime::layer::CompositorLayer> where Self: 'a ;
@@ -71,6 +75,9 @@ pub trait LayerTreeLayerList {
     fn ClearLayersThatShouldPushProperties(&mut self);
     fn RemainingLayerIds(&self) -> Vec<i32>;
 }
+// C6 (not folded yet): one impl, HostImplTreeHostFacade<'a, 'c>. The dyn erases
+// the facade's two invariant lifetimes; the concrete type needs them added to
+// LayerTreeContext and every context that stores the host.
 pub trait LayerTreeHost:
     compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerContextHost
 {
@@ -571,6 +578,9 @@ pub mod draw_host {
     }
 }
 
+// C6 (not folded yet): one impl, LayerStorageRemaining<'_, CompositorLayer>; the
+// concrete type needs a second lifetime on CurrentScrollbarInitializationClient
+// and CurrentScrollStore (&mut is invariant in the storage lifetime).
 pub trait LayerTreeRemainingStorage {
     fn LayerObjectIdentity(&self, id: i32) -> Option<usize>;
     fn selected_id(&self) -> i32;
@@ -605,6 +615,8 @@ impl ScrollbarControllerTree for ScrollbarControllerTreeFields<'_> {
 }
 /// Full-lifecycle-only host callbacks. cc registration/map/opacity decisions
 /// remain in canonical LTI; the client resolves actual current/rest storage.
+// C6 (not folded yet): one impl, HostPictureRegistration<'_> (invariant); the
+// concrete type needs a second lifetime on RegistrationParts and FullLayerContext.
 pub trait LayerTreeScrollbarRegistrationHost {
     fn DidRegisterScrollbarLayer(&mut self, id: ElementId, orientation: ScrollbarOrientation);
     fn DidUnregisterScrollbarLayer(

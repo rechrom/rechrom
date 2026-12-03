@@ -151,7 +151,10 @@ pub trait LayerTreeScrollbarGeometry {
         c: &mut dyn crate::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryContext,
     );
 }
-// Kept: LayerImpl::layer_tree_impl() upward call
+// C6 (not folded yet): one impl, ScrollbarLayerImplBase (runtime/layer.rs).
+// id, GetScrollbarAnimator and SetOverlayScrollbarLayerOpacityAnimated collide
+// with inherent ScrollbarLayerImplBase methods of other signatures, so folding
+// needs the compositor_trees call sites renamed.
 pub trait LayerTreeScrollbar: LayerTreeScrollbarGeometry {
     fn id(&self) -> i32;
     fn scroll_element_id(&self) -> ElementId;
@@ -191,7 +194,9 @@ pub use crate::cc::layers::scroll_hit_test_rect::ScrollHitTestRect;
 /// Explicit receiver of a source LayerImpl -> owning-tree synchronous callback.
 /// The receiver stays in its original resident slot; the remaining-storage view
 /// cannot resolve that slot without this live argument.
-// Kept: LayerImpl::layer_tree_impl() upward call
+// C6 (not folded yet): one impl, LayerImplCurrentReceiver in layer_impl.rs.
+// compositor_trees stores it as dyn in CurrentScrollStore; the concrete type
+// needs a second lifetime there (&mut is invariant).
 pub trait LayerTreeCurrentReceiver {
     fn id(&self) -> i32;
     fn WithScrollbarGeometry(

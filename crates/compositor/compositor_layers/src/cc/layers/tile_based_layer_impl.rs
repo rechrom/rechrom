@@ -57,6 +57,9 @@ pub enum IterationStatus {
 }
 // Native TileLike plus the exact Tile queries consumed by this template. This
 // same-package concept is implemented by canonical Tile, never a raster owner.
+// Kept: the tile concept of the TileBasedLayerImpl template
+// (cc/layers/tile_based_layer_impl.h), over the PictureLayerImpl and
+// TileDisplayLayerImpl tilings in Chromium.
 pub trait TileBasedTile: TileLike {
     fn draw_mode(&self) -> Mode;
     fn GetResourceId(&self) -> Option<ResourceId>;
@@ -69,6 +72,8 @@ pub trait TileBasedTile: TileLike {
 // The derived receiver is a call-scoped borrow of the actual fields beside the
 // base. Cover borrows its resident tilings; hooks keep native virtual dispatch.
 // Default no-op/false bodies below are the source's actual base virtual bodies.
+// Kept: the TileBasedLayerImpl virtuals; Chromium overrides them in
+// PictureLayerImpl and TileDisplayLayerImpl.
 pub trait TileBasedLayerDelegate<T: TilingWithCover> {
     // A context lifetime is independent of the resident derived-field borrow.
     type Context<'context>: TileBasedLayerContext;

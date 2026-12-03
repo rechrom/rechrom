@@ -38,9 +38,11 @@ pub enum LayerType {
 /// Source cc/layers/layer_impl.cc:133-137 TRACE_EVENT_INSTANT/TerminatingFlow.
 /// This capability may retain only the external trace sink and native IDs. It
 /// must not hold Layer/tree/host or expose a general logger/owner lookup.
+// Kept: embedder service (two impls: the layer DeletionTrace and the facade sink).
 pub trait LayerImplDeletionTrace {
     fn LayerDeleted(&self, layer_id: i32, stable_id: i32);
 }
+// Kept: LayerImpl::layer_tree_impl() upward call; four impls in compositor_trees.
 pub trait LayerImplReadTree: MainLayerImplTree {
     fn id(&self) -> LayerTreeId;
     fn IsActiveTree(&self) -> bool;
@@ -54,6 +56,7 @@ pub trait LayerImplReadTree: MainLayerImplTree {
     fn current_page_scale_factor(&self) -> f32;
     fn LifecycleAllowsPropertyTreeAccess(&self) -> bool;
 }
+// Kept: LayerImpl::layer_tree_impl() upward call; two impls in compositor_trees.
 pub trait LayerImplTree: LayerImplReadTree {
     fn ResourceIdForUIResource(&self, _id: crate::cc::layers::layer_impl::layer_tree_impl::UIResourceId) -> ResourceId {
         ResourceId::default()
@@ -67,6 +70,8 @@ pub trait LayerImplTree: LayerImplReadTree {
 }
 /// ScrollTree callbacks also need the actual selected receiver and remaining
 /// storage. Picture/property-only contexts do not claim this unrelated ability.
+// Kept: LayerImpl::layer_tree_impl() upward call (ScrollTree callbacks into
+// LayerTreeImpl, implemented in compositor_trees).
 pub trait LayerImplScrollTree: LayerImplTree {
     fn ScrollTreeScrollBy(
         &mut self,
@@ -125,6 +130,7 @@ pub struct LayerImplContext<'a> {
     pub tree: &'a mut dyn LayerImplTree,
     pub services: &'a mut dyn LayerImplServices,
 }
+// Kept: two impls (the layer TraceValue and the facade trace value).
 pub trait LayerImplTraceValue: layerize_commit::property_types::PropertyTrace {
     fn MakeDictIntoImplicitSnapshotWithCategory(
         &mut self,
@@ -140,6 +146,7 @@ pub trait LayerImplTraceValue: layerize_commit::property_types::PropertyTrace {
 
 /// Native LayerImpl* points to the actual most-derived owned layer. This pure
 /// same-package projection exposes its resident base without an owner lookup.
+// Kept: four impls (LayerImpl and its most-derived owners).
 pub trait LayerImplOwner {
     fn impl_base(&self) -> &LayerImpl;
     fn impl_base_mut(&mut self) -> &mut LayerImpl;

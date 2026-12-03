@@ -42,9 +42,11 @@ impl LCDTextDisallowedReason {
 }
 /// Read-only live tree classification consumed by native image animation and
 /// tile-priority queries. It cannot carry copied flags or a cached decision.
+// Kept: six impls (the tree, host and source picture contexts).
 pub trait PictureLayerReadContext {
     fn IsRecycleTree(&self) -> bool;
 }
+// Kept: three impls (LayerContextTree, SourceContext, HostPictureSiblingTree).
 pub trait PictureLayerImplReadTree:
     crate::cc::layers::layer_impl::context::LayerImplReadTree + PictureLayerReadContext
 {
@@ -80,6 +82,8 @@ pub trait PictureLayerImplReadTree:
     ) -> Option<&crate::cc::trees::transform_node::TransformNode<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>>;
     fn external_page_scale_factor(&self) -> f32;
 }
+// Kept: LayerImpl::layer_tree_impl() upward call (PictureLayerImpl's LayerTreeImpl,
+// implemented in compositor_trees).
 pub trait PictureLayerImplTree:
     crate::cc::layers::layer_impl::context::LayerImplTree + PictureLayerImplReadTree
 {
@@ -128,6 +132,8 @@ impl PictureLayerImplContext<'_> {
 /// These are short borrows of other resident owners. Tile creation/destruction
 /// must synchronously enter canonical TileManager; no registry or priority state
 /// is retained or mirrored by this capability.
+// Kept: LayerImpl::layer_tree_impl() upward call (the host TileManager,
+// implemented in compositor_trees).
 pub trait PictureLayerImplTilingEnvironment:
     compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
     + compositor_tile::picture_layer_tiling_types::PictureLayerTileDestroyer
@@ -185,6 +191,8 @@ impl crate::cc::layers::tile_based_layer_impl::render_pass::TileBasedLayerContex
 /// Host facts and live owners consumed by PictureLayerImpl; selected-tree
 /// property/viewport/lifecycle fields remain in the separate resident borrow.
 /// Methods are native source queries/callbacks, never cached decisions.
+// Kept: LayerImpl::layer_tree_impl() upward call (LayerTreeImpl::host_impl()
+// reads, implemented in compositor_trees).
 pub trait PictureLayerReadHost {
     fn ResourceIdForUIResource(
         &self,
@@ -230,6 +238,8 @@ pub trait PictureLayerReadHost {
     fn IsPinchGestureActive(&self) -> bool;
     fn external_viewport(&self) -> layerize_commit::geometry::Rect;
 }
+// Kept: LayerImpl::layer_tree_impl() upward call (LayerTreeImpl::host_impl()
+// mutations, implemented in compositor_trees).
 pub trait PictureLayerTreeHost {
     fn RequestImplSideInvalidationForRerasterTiling(&mut self);
     fn image_animation_controller(
@@ -242,6 +252,7 @@ pub trait PictureLayerTreeHost {
 }
 /// Pure short factory boundary implemented by full and input draw host facets.
 /// It cannot retain the callback or any selected/other tree reference.
+// Kept: four impls (the tree, draw and input host facades).
 pub trait PictureLayerContextHost {
     fn WithPictureContextParts(
         &mut self,
@@ -258,6 +269,7 @@ pub trait PictureLayerContextHost {
 
 /// Source PictureLayerImpl::NotifyTileStateChanged(update_damage=false) during
 /// Tile destruction, followed by the exact native Viz read and redraw phase.
+// Kept: two impls (the picture and the tile-manager release notifications).
 pub trait PictureReleasedTileClient {
     fn NotifyReleasedTile(&mut self, tile: &crate::cc::tiles::tile::Tile);
     fn layer(&self) -> &dyn crate::cc::layers::layer_impl::layer_tree_host_impl::PictureLayerDisplayRead;
