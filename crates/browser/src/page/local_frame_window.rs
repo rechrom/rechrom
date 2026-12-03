@@ -213,7 +213,7 @@ impl LocalFrameScriptFactory {
             let children = domain
                 .PreparePaint(&page.layout_engine.borrow())
                 .map_err(|_| E::InvalidState("FormData child layout preparation failed."))?;
-            LocalFrameDomain::ReturnPrePaint(children);
+            drop(children);
             let prepared = {
                 let layout = runtime.layout.borrow();
                 let output = layout
@@ -250,7 +250,7 @@ impl LocalFrameScriptFactory {
                 page.EnsureLayoutOutput();
                 let prepared_children = domain.PreparePaint(&page.layout_engine.borrow());
                 match prepared_children {
-                    Ok(children) => LocalFrameDomain::ReturnPrePaint(children),
+                    Ok(children) => drop(children),
                     Err(error) => { page.client.borrow_mut().DidFail(&error.to_string()); continue; }
                 }
                 let prepared = {

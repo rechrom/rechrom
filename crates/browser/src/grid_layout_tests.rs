@@ -155,8 +155,10 @@ fn run_matrix(smoke: bool) {
             if stage < 3 {
                 engine.Layout();
                 let fragments = engine
-                    .TakeLayoutResult()
-                    .expect("successful layout has fragments");
+                    .GetLayoutResult()
+                    .expect("successful layout has fragments")
+                    .Handle()
+                    .clone();
                 fragments
             } else {
                 use layout::{testing::{BlockNode, LayoutPassScope}, input::{FragmentationType, ConstraintSpaceBuilder}};

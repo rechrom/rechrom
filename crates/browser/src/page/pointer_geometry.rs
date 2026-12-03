@@ -53,7 +53,7 @@ impl PagePointerGeometryProvider {
             let layout = state.layout_engine.borrow();
             layout
                 .GetLayoutResult()
-                .and_then(PaintFragmentCursor::TryFromHandle)
+                .and_then(|result| PaintFragmentCursor::TryFromHandle(result.Handle()))
                 .is_some_and(|fragments| {
                     // PrePaint clears the flags of every object it visits
                     // (pre_paint_tree_walk.cc:1584-1585), so a descendant
@@ -83,13 +83,13 @@ impl PagePointerGeometryProvider {
             || !resident_hit_test_ready
         {
             let mut layout = state.layout_engine.borrow_mut();
-            let retained = crate::persistent_layout::PublishPaintDataWithEngine(
+            if !crate::persistent_layout::PublishPaintDataWithEngine(
                 &mut layout,
                 &mut state.document.borrow_mut(),
                 &state.interaction.borrow(),
-            )
-            .ok_or(PointerGeometryError::NoLayout)?;
-            let output = layout.TakePublishedPaintOutput(retained);
+            ) {
+                return Err(PointerGeometryError::NoLayout);
+            }
             drop(layout);
             let children = state
                 .local_frames
@@ -99,16 +99,22 @@ impl PagePointerGeometryProvider {
                 .map_err(|_| PointerGeometryError::NoLayout)?;
             {
                 let layout = state.layout_engine.borrow();
-                let _layout_paint_scope = layout.PaintScope();
+                // LayoutView::GetPhysicalFragment(0), borrowed for this PrePaint.
+                let output = layout
+                    .GetLayoutResult()
+                    .ok_or(PointerGeometryError::NoLayout)?;
                 let child_layouts = children
                     .iter()
                     .map(|child| child.runtime.layout.borrow())
                     .collect::<Vec<_>>();
+                let child_outputs =
+                    super::local_frame::LocalFrameDomain::ChildLayoutResults(&child_layouts);
                 let views = super::local_frame::LocalFrameDomain::PaintInputs(
                     &output,
                     &layout,
                     &children,
                     &child_layouts,
+                    &child_outputs,
                 );
                 state.SyncVisualViewportPaintState();
                 // The PrePaint below consumes the dirty bits Paint marks for
@@ -148,11 +154,7 @@ impl PagePointerGeometryProvider {
                     paint::Until::PrePaint,
                 );
             }
-            super::local_frame::LocalFrameDomain::ReturnPrePaint(children);
-            state
-                .layout_engine
-                .borrow_mut()
-                .ReturnPrePaintOutput(output);
+            drop(children);
         }
         Ok(state)
     }
@@ -174,8 +176,8 @@ impl PagePointerGeometryProvider {
         let retained = layout
             .GetLayoutResult()
             .ok_or(PointerGeometryError::NoLayout)?;
-        let fragments =
-            PaintFragmentCursor::TryFromHandle(retained).ok_or(PointerGeometryError::NoLayout)?;
+        let fragments = PaintFragmentCursor::TryFromHandle(retained.Handle())
+            .ok_or(PointerGeometryError::NoLayout)?;
         let paint = state.paint_engine.borrow();
         let text_settings = state.interaction_text_settings.borrow();
         let query = PreparedPointerHitTest {

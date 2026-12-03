@@ -2356,13 +2356,39 @@ impl PageState {
     /// LayoutView and the prepared child LocalFrameViews
     /// (ForAllNonThrottledLocalFrameViews), with the PaintController held
     /// open until the commit. Paint picks how its PrePaint starts.
+    /// The owner PageFrame names: the handle of the root fragment Layout
+    /// keeps resident (LayoutView::GetPhysicalFragment(0)). A second owner of
+    /// the same LayoutResult, not a copy.
+    fn ResidentLayoutResultHandle(&self) -> LayoutResultHandle {
+        self.layout_engine
+            .borrow()
+            .GetLayoutResult()
+            .expect("committed frame has a resident layout result")
+            .Handle()
+            .clone()
+    }
+
     fn RecordPaintKeepingCycleOpen(
         &self,
-        layout_output: &LayoutPaintOutput,
         child_paint: &[local_frame::LocalFramePaint],
     ) -> paint::PaintUpdateResult {
+        self.UpdatePaintWithChildFrames(child_paint, paint::Until::PaintRecorded)
+    }
+
+    /// One Update of the rendering update's Paint over the root LayoutView
+    /// and the prepared child LocalFrameViews
+    /// (ForAllNonThrottledLocalFrameViews). Every LayoutView's root fragment
+    /// is borrowed for the call (LayoutView::GetPhysicalFragment(0)); the
+    /// commit (Until::Paint) validates the clients of every painted frame.
+    fn UpdatePaintWithChildFrames(
+        &self,
+        child_paint: &[local_frame::LocalFramePaint],
+        until: paint::Until,
+    ) -> paint::PaintUpdateResult {
         let layout = self.layout_engine.borrow();
-        let _layout_paint_scope = layout.PaintScope();
+        let layout_output = layout
+            .GetLayoutResult()
+            .expect("Paint borrows the resident LayoutView result");
         let _svg_resources = layout
             .Pointer()
             .SVGResourceQueryScope()
@@ -2372,24 +2398,37 @@ impl PageState {
             .iter()
             .map(|child| child.runtime.layout.borrow())
             .collect::<Vec<_>>();
+        let child_outputs = local_frame::LocalFrameDomain::ChildLayoutResults(&child_layouts);
         let views = local_frame::LocalFrameDomain::PaintInputs(
-            layout_output,
+            &layout_output,
             &layout,
             child_paint,
             &child_layouts,
+            &child_outputs,
         );
-        let document = self.document.borrow().GetDocument().CanvasDocumentIdentity();
-        self.SyncVisualViewportPaintState();
-        self.paint_engine.borrow_mut().Update(
+        // Until::Paint here only ends the PaintController cycle the
+        // PaintRecorded updates held open: nothing is recorded, so no
+        // recording input is supplied.
+        let records = !matches!(until, paint::Until::Paint);
+        let document = records.then(|| self.document.borrow().GetDocument().CanvasDocumentIdentity());
+        if records {
+            self.SyncVisualViewportPaintState();
+        }
+        let result = self.paint_engine.borrow_mut().Update(
             paint::PaintUpdateInput {
-                layout: layout_output,
+                layout: &layout_output,
                 frames: Some(views.as_slice()),
-                editing: self.layout_editing.PaintState(),
-                lifecycle: Some(&lifecycle),
-                document: Some(document),
+                editing: if records {
+                    self.layout_editing.PaintState()
+                } else {
+                    Default::default()
+                },
+                lifecycle: records.then_some(&lifecycle as &dyn paint::PaintLifecycleObserver),
+                document,
             },
-            paint::Until::PaintRecorded,
-        )
+            until,
+        );
+        result
     }
 
     /// Resource-only update of the PaintController-owned artifact, in place
@@ -3293,7 +3332,9 @@ impl PageState {
                 .layout_engine
                 .borrow()
                 .GetLayoutResult()
-                .is_some_and(|fragments| PaintFragmentCursor::TryFromHandle(fragments).is_some());
+                .is_some_and(|fragments| {
+                    PaintFragmentCursor::TryFromHandle(fragments.Handle()).is_some()
+                });
             trace.set(
                 "resident_paint_current",
                 resident_paint_current as u8 as f64,
@@ -3301,18 +3342,8 @@ impl PageState {
             if !resident_paint_current {
                 return false;
             }
-            // Move Page's published owner back through Layout. A synchronous
-            // CSSOM measurement may already have advanced the resident result;
-            // in that case AdoptPublishedLayoutResult keeps that newer owner
-            // and retires the stale presented handle. Both paths only move the
-            // original LayoutResult owner; they do not copy fragment data.
-            let mut layout_output = {
-                let mut layout = self.layout_engine.borrow_mut();
-                layout.AdoptPublishedLayoutResult(std::mem::take(&mut frame.fragments));
-                layout
-                    .TakePaintOutput()
-                    .expect("scroll update has a resident layout result")
-            };
+            // The scroll update runs on Layout's resident result
+            // (LayoutView::GetPhysicalFragment(0)); nothing leaves the engine.
             let lifecycle = self.DocumentLifecycle();
             lifecycle.EnsureStateAtMost(dom::document_lifecycle::LifecycleState::StyleClean);
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::InPerformLayout);
@@ -3323,18 +3354,17 @@ impl PageState {
                     &mut self.document.borrow_mut(),
                     &self.constraints.borrow(),
                     &updates,
-                    layout_output.ResultHandleMut(),
                     offset_only,
                 )
             };
+
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::AfterPerformLayout);
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::LayoutClean);
             let Some(scroll_layout) = scroll_layout else {
                 lifecycle.ScheduleLayout();
-                frame.fragments = self
-                    .layout_engine
-                    .borrow_mut()
-                    .CommitRetainedPaint(layout_output);
+                if let Some(result) = self.layout_engine.borrow().GetLayoutResult() {
+                    frame.fragments = result.Handle().clone();
+                }
                 return false;
             };
             let style_or_paint_pending = !self.styles_resolved.get() || style_impact.paint;
@@ -3344,10 +3374,7 @@ impl PageState {
                 // and Paint work. Return the resident owner without declaring
                 // the lifecycle PaintClean. A cull refresh specifically needs
                 // a later Paint even if style recalc proves visually identical.
-                frame.fragments = self
-                    .layout_engine
-                    .borrow_mut()
-                    .CommitRetainedPaint(layout_output);
+                frame.fragments = self.ResidentLayoutResultHandle();
                 self.MarkLayoutCurrent();
                 if scroll_layout != crate::persistent_layout::ScrollLayoutUpdate::RetainedGeometry
                     && style_impact.IsEmpty()
@@ -3402,10 +3429,7 @@ impl PageState {
             if compositor_owned
                 && scroll_layout == crate::persistent_layout::ScrollLayoutUpdate::RetainedGeometry
             {
-                frame.fragments = self
-                    .layout_engine
-                    .borrow_mut()
-                    .CommitRetainedPaint(layout_output);
+                frame.fragments = self.ResidentLayoutResultHandle();
                 self.MarkLayoutCurrent();
                 self.CommitRetainedPaintLifecycle();
                 trace.set("compositor_geometry_only", 1.0);
@@ -3432,11 +3456,14 @@ impl PageState {
             }
             let paint_update = {
                 let layout = self.layout_engine.borrow();
+                let layout_output = layout
+                    .GetLayoutResult()
+                    .expect("scroll update keeps a resident layout result");
                 // Held for the fallback Paint only; the direct scroll update
                 // reads no SVG resource.
                 let _svg_resources = layout.Pointer().SVGResourceQueryScope();
                 let lifecycle = PagePaintLifecycle(self.DocumentLifecycle());
-                paint.Update(
+                let update = paint.Update(
                     paint::PaintUpdateInput {
                         layout: &layout_output,
                         frames: None,
@@ -3450,7 +3477,8 @@ impl PageState {
                         ),
                     },
                     paint::Until::Paint,
-                )
+                );
+                update
             };
             reused_recordings = matches!(&paint_update.scroll_update, Some(Ok(_)));
             if reused_recordings {
@@ -3467,23 +3495,17 @@ impl PageState {
             debug_assert_eq!(paint_output.is_some(), !reused_recordings);
             drop(paint);
             if let Some(paint_output) = paint_output {
-                // Layout's commit hands back the committed artifact handle;
-                // Page only inspects it here and leaves ownership with
+                // Paint's commit validated its clients; Page only inspects
+                // the committed artifact here and leaves ownership with
                 // PaintEngine (local_frame_view.cc:3185-3227).
-                let (fragments, artifact) = self
-                    .layout_engine
-                    .borrow_mut()
-                    .CommitPaint(layout_output, paint_output, Some(&self.layout_editing));
-                frame.fragments = fragments;
+                let artifact = paint_output.Artifact();
                 frame.document_image_records_complete =
                     artifact.HasExactDocumentImageContainerRecords();
-                self.CountPaintUseCounters(&artifact);
-            } else {
-                frame.fragments = self
-                    .layout_engine
-                    .borrow_mut()
-                    .CommitRetainedPaint(layout_output);
+                self.CountPaintUseCounters(artifact);
             }
+            // PageFrame names the same resident owner Layout keeps published
+            // (a scroll that relaid out replaced it in place).
+            frame.fragments = self.ResidentLayoutResultHandle();
             // Share the immutable post-scroll output. Every mutation clears
             // measurement first, so callers retaining an older frame are the
             // only reason a later update performs copy-on-write.
@@ -3792,7 +3814,9 @@ impl PageState {
                     if completed == 0 {
                         break;
                     }
-                    self.layout_engine.borrow_mut().ReleaseLayoutResult();
+                    self.layout_engine.borrow_mut().ApplyMutation(
+                        layout::mutation::LayoutMutation::InvalidateLayoutForFontUpdates,
+                    );
                 }
                 let layout = self.layout_engine.borrow();
                 if !self.style_engine.borrow().Query().HasContainerQueries() {
@@ -4409,10 +4433,7 @@ impl Page {
     /// source reselection that ResizeObserver::OnResize triggers in Blink.
     /// The content-box width is unzoomed and rounded before it becomes the
     /// retained `last auto-sizes width`.
-    fn ReconcileResponsiveAutoSizes(
-        &mut self,
-        mut output: LayoutPaintOutput,
-    ) -> io::Result<LayoutPaintOutput> {
+    fn ReconcileResponsiveAutoSizes(&mut self) -> io::Result<()> {
         let mut trace = browser_tracing::span("lifecycle", "Page.ReconcileResponsiveAutoSizes");
         // ResizeObserverController::GatherObservations visits observer
         // targets only. Without a lazy-loaded auto-sized <img> target
@@ -4427,7 +4448,7 @@ impl Page {
         {
             trace.set("iterations", 0.0);
             trace.set("responsive_images", 0.0);
-            return Ok(output);
+            return Ok(());
         }
         fn collect(
             document: &Document,
@@ -4460,6 +4481,10 @@ impl Page {
             let widths = {
                 let _trace = browser_tracing::span("lifecycle", "Page.CollectResponsiveAutoSizes");
                 let owner = self.state.document.borrow();
+                let layout = self.state.layout_engine.borrow();
+                let output = layout
+                    .GetLayoutResult()
+                    .expect("responsive auto-size layout has fragments");
                 let mut widths = Vec::new();
                 collect(owner.GetDocument(), output.PaintCursor(), &mut widths);
                 widths
@@ -4497,16 +4522,10 @@ impl Page {
             let _trace = browser_tracing::span("lifecycle", "Page.RelayoutResponsiveImages");
             self.state
                 .LayoutWithContainerQueries(LayoutUpdateKind::Paint);
-            output = self
-                .state
-                .layout_engine
-                .borrow_mut()
-                .TakePaintOutput()
-                .expect("responsive auto-size relayout has fragments");
         }
         trace.set("iterations", iterations as f64);
         trace.set("responsive_images", responsive_images as f64);
-        Ok(output)
+        Ok(())
     }
 
     /// Resolve the per-use SVG viewport after Layout has produced the replaced
@@ -4515,10 +4534,7 @@ impl Page {
     /// Each distinct ContainerKey is retained as an immutable resource
     /// variant. Paint binds each image display item to its exact key, avoiding
     /// the resource-wide last-use-wins behavior.
-    fn ConfigureDocumentImageContainers(
-        &mut self,
-        output: &mut LayoutPaintOutput,
-    ) -> io::Result<bool> {
+    fn ConfigureDocumentImageContainers(&mut self) -> io::Result<bool> {
         fn collect(
             node: PaintFragmentCursor<'_>,
             images: &[layout::input::PaintImage],
@@ -4575,6 +4591,10 @@ impl Page {
             // Only document (SVG) images have per-container variants
             // (SVGImageForContainer); without one the walk finds nothing.
             if constraints.images.iter().any(|image| image.IsDocumentImage()) {
+                let layout = self.state.layout_engine.borrow();
+                let output = layout
+                    .GetLayoutResult()
+                    .expect("document image containers need the resident layout result");
                 collect(
                     output.PaintCursor(),
                     &constraints.images,
@@ -4637,15 +4657,21 @@ impl Page {
                 viewport: constraints.viewport,
             });
             let mut trace = browser_tracing::span("resource", "Page.BindPaintResources");
-            // The document's catalog is held once by the Layout output, as
+            // The document's catalog is held once by the Layout result, as
             // ImageResourceContent/Font retain their identity when current.
-            let previous = output.DocumentResources().cloned();
-            let rebound = output.SetDocumentResources(resources.clone());
+            let (previous, rebound) = {
+                let layout = self.state.layout_engine.borrow();
+                let output = layout
+                    .GetLayoutResult()
+                    .expect("paint resources bind to the resident layout result");
+                let previous = output.DocumentResources().cloned();
+                (previous, output.SetDocumentResources(resources.clone()))
+            };
             trace.set("rebound", rebound as u8 as f64);
             drop(constraints);
             // ImageResourceObserver::ImageChanged and the frame-view resource
-            // notifications reach their LayoutObjects; the caller's
-            // RefreshOutputPrePaintInputs exports the resulting dirty bits.
+            // notifications reach their LayoutObjects, which the next
+            // PrePaint reads at each visit.
             if let Some(previous) = previous.filter(|_| rebound) {
                 let clients = self
                     .state
@@ -4661,7 +4687,6 @@ impl Page {
 
     fn ConfigurePaintDocumentImageContainers(
         &mut self,
-        output: &mut LayoutPaintOutput,
         requirements: Vec<(image_resource::ImageId, image_resource::ContainerKey)>,
     ) -> io::Result<bool> {
         if requirements.is_empty() {
@@ -4724,11 +4749,17 @@ impl Page {
         // variant is already present in Page's current catalog, bind that
         // catalog and re-record once so the immutable artifact publishes the
         // exact record named by its display items.
-        let previous = output.DocumentResources().cloned();
-        let rebound = output.SetDocumentResources(resources.clone());
+        let (previous, rebound) = {
+            let layout = self.state.layout_engine.borrow();
+            let output = layout
+                .GetLayoutResult()
+                .expect("paint resources bind to the resident layout result");
+            let previous = output.DocumentResources().cloned();
+            (previous, output.SetDocumentResources(resources.clone()))
+        };
         drop(constraints);
         // Deliver the catalog change to its LayoutObject clients before the
-        // caller republishes PrePaint inputs (RefreshOutputPrePaintInputs).
+        // re-recording PrePaint reads their dirty bits.
         if let Some(previous) = previous.filter(|_| rebound) {
             self.state
                 .layout_engine
@@ -7708,8 +7739,7 @@ impl Page {
             "targeted_animation_paint",
             (!animation_paint_nodes.is_empty()) as u8 as f64,
         );
-        let paint_only_fragments = paint_only_style
-            .then(|| {
+        let paint_only_current = paint_only_style && {
                 let mut layout = self.state.layout_engine.borrow_mut();
                 if animation_paint_nodes.is_empty() {
                     crate::persistent_layout::PublishPaintDataWithEngine(
@@ -7724,43 +7754,26 @@ impl Page {
                         &animation_paint_nodes,
                     )
                 }
-            })
-            .flatten();
+            };
         trace.set(
             "paint_only_geometry_reused",
-            paint_only_fragments.is_some() as u8 as f64,
+            paint_only_current as u8 as f64,
         );
-        let (mut layout_output, layout_advanced) = if let Some(fragments) = paint_only_fragments {
-            (
-                self.state
-                    .layout_engine
-                    .borrow_mut()
-                    .TakePublishedPaintOutput(fragments),
-                true,
-            )
+        // LocalFrameView and LayoutObject share one resident FragmentData
+        // lifecycle: the root fragment stays on Layout's LayoutView, and
+        // PrePaint/Paint below borrow it (LayoutView::GetPhysicalFragment).
+        let layout_advanced = if paint_only_current {
+            true
         } else {
             trace.set("full_layout", 1.0);
-            if let Some(frame) = self.frame.as_mut() {
-                // LocalFrameView and LayoutObject share one resident
-                // FragmentData lifecycle. Transfer Page's published owner
-                // before synchronizing mutations so a pure viewport resize can
-                // retain exact native fragment pointers.
-                self.state
-                    .layout_engine
-                    .borrow_mut()
-                    .AdoptPublishedLayoutResult(std::mem::take(&mut frame.fragments));
-            }
             let layout_advanced = self
                 .state
                 .LayoutWithContainerQueries(LayoutUpdateKind::Paint);
-            (
-                self.state
-                    .layout_engine
-                    .borrow_mut()
-                    .TakePaintOutput()
-                    .expect("successful layout has fragments"),
-                layout_advanced,
-            )
+            assert!(
+                self.state.layout_engine.borrow().GetLayoutResult().is_some(),
+                "successful layout has fragments"
+            );
+            layout_advanced
         };
         // A paint-only style update resolves at StyleClean, then
         // PublishPaintDataWithEngine proves that the resident LayoutResult is
@@ -7790,11 +7803,7 @@ impl Page {
             // to LocalFrameView and keep its committed display list.
             trace.set("layout_clean_frame_retained", 1.0);
             self.state.CommitRetainedPaintLifecycle();
-            let fragments = self
-                .state
-                .layout_engine
-                .borrow_mut()
-                .CommitRetainedPaint(layout_output);
+            let fragments = self.state.ResidentLayoutResultHandle();
             let frame = self.frame.as_mut().unwrap();
             frame.fragments = fragments;
             if self.state.paint_resources_dirty.get() {
@@ -7833,21 +7842,15 @@ impl Page {
             self.UpdateCursor();
             return Ok(());
         }
-        layout_output = self.ReconcileResponsiveAutoSizes(layout_output)?;
-        if self.state.blocking_wheel_registry_dirty.replace(false) {
-            self.state
-                .layout_engine
-                .borrow_mut()
-                .RefreshOutputPrePaintInputs(&mut layout_output);
-        }
+        self.ReconcileResponsiveAutoSizes()?;
+        // The blocking wheel registry and the paint-resource notifications
+        // set dirty bits on the resident LayoutObjects (through
+        // LayoutMutation::EventRegistry and NotifyPaintResourcesChanged);
+        // PrePaint reads them at each visit, so nothing is republished.
+        self.state.blocking_wheel_registry_dirty.set(false);
         let document_image_trace =
             browser_tracing::span("lifecycle", "Page.ConfigureDocumentImageContainers");
-        if self.ConfigureDocumentImageContainers(&mut layout_output)? {
-            self.state
-                .layout_engine
-                .borrow_mut()
-                .RefreshOutputPrePaintInputs(&mut layout_output);
-        }
+        self.ConfigureDocumentImageContainers()?;
         drop(document_image_trace);
         let editing_trace = browser_tracing::span("lifecycle", "Page.CommitEditingState");
         // LocalFrameView::RunPrePaintLifecyclePhase commits FrameSelection's
@@ -7948,7 +7951,7 @@ impl Page {
         // updates Paint's PrePaint starts with
         // LocalFrameView::ExecuteAllPendingUpdates (pre_paint_tree_walk.cc:109)
         // and returns their values before recording.
-        let mut recorded = self.state.RecordPaintKeepingCycleOpen(&layout_output, &child_paint);
+        let mut recorded = self.state.RecordPaintKeepingCycleOpen(&child_paint);
         if let Some(update) = recorded.composited_animation_update.take() {
             // PaintArtifactCompositor::DirectlyUpdate* in this lifecycle task,
             // on the main half (S1b-8). A rejected node is not an error: as in
@@ -7974,11 +7977,7 @@ impl Page {
                 // commit carries both (animation_host.cc:485-518).
                 self.InstallCompositorPropertyAnimations(&update.bindings)?;
                 self.state.CommitRetainedPaintLifecycle();
-                let fragments = self
-                    .state
-                    .layout_engine
-                    .borrow_mut()
-                    .CommitRetainedPaint(layout_output);
+                let fragments = self.state.ResidentLayoutResultHandle();
                 let frame = self.frame.as_mut().unwrap();
                 frame.fragments = fragments;
                 frame.compositor_scroll_sequence = self.processed_compositor_scroll_sequence;
@@ -8004,7 +8003,7 @@ impl Page {
             }
             // Rejected: continue this rendering update's Paint from the
             // PrePaint that Paint retained.
-            recorded = self.state.RecordPaintKeepingCycleOpen(&layout_output, &child_paint);
+            recorded = self.state.RecordPaintKeepingCycleOpen(&child_paint);
         }
         debug_assert!(recorded.composited_animation_update.is_none());
         let candidates_trace = browser_tracing::span("lifecycle", "Page.CompositorAnimationNodes");
@@ -8031,32 +8030,20 @@ impl Page {
                 .Artifact()
                 .expect("successful paint has artifact")
                 .DocumentImageContainerRequirements();
-            let rerecord = self.ConfigurePaintDocumentImageContainers(
-                &mut layout_output,
-                document_image_requirements,
-            )?;
+            let rerecord =
+                self.ConfigurePaintDocumentImageContainers(document_image_requirements)?;
             drop(paint_document_image_trace);
             if rerecord {
-                self.state
-                    .layout_engine
-                    .borrow_mut()
-                    .RefreshOutputPrePaintInputs(&mut layout_output);
                 // Background, mask and border-image target sizes are owned by
                 // Paint geometry. Re-record once after their typed SVG
                 // variants arrive so every display item names its exact key.
-                self.state.RecordPaintKeepingCycleOpen(&layout_output, &child_paint);
+                self.state.RecordPaintKeepingCycleOpen(&child_paint);
             }
-            // End the held PaintController cycle (kPaintClean).
-            let update = self.state.paint_engine.borrow_mut().Update(
-                paint::PaintUpdateInput {
-                    layout: &layout_output,
-                    frames: None,
-                    editing: Default::default(),
-                    lifecycle: None,
-                    document: None,
-                },
-                paint::Until::Paint,
-            );
+            // End the held PaintController cycle (kPaintClean); its commit
+            // validates the clients of the root and every child LayoutView.
+            let update = self
+                .state
+                .UpdatePaintWithChildFrames(&child_paint, paint::Until::Paint);
             // The bindings of the compositor KeyframeModels to the property
             // nodes this Paint committed.
             full_paint_animation_bindings = self
@@ -8073,12 +8060,9 @@ impl Page {
             .local_frames
             .get()
             .unwrap()
-            .CommitPaint(child_paint, &paint_output);
-        let (fragments, artifact) = self.state.layout_engine.borrow_mut().CommitPaint(
-            layout_output,
-            paint_output,
-            Some(&self.state.layout_editing),
-        );
+            .CommitPaint(child_paint);
+        let fragments = self.state.ResidentLayoutResultHandle();
+        let artifact = paint_output.IntoArtifact();
         drop(commit_trace);
         self.state
             .window_performance_timing

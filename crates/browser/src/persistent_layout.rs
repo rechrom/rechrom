@@ -4,6 +4,7 @@ use dom::{UserInteractionState, DOM};
 use layout::fragment::LayoutResultHandle;
 #[cfg(test)]
 use layout::paint::FragmentPaintData;
+use layout::lifecycle::PrePaintInputUpdate;
 use layout::{LayoutEngine, input::ConstraintSpace, paint::PaintFragmentCursor};
 /// Document::UpdateStyleAndLayoutTree's attachment stage. The document emits
 /// its existing incremental mutations into the same resident LayoutObject tree;
@@ -50,9 +51,13 @@ pub fn LayoutPersistentDocument(
     constraints: &ConstraintSpace,
 ) -> LayoutResultHandle {
     LayoutDocumentWithEngine(engine, owner, interaction, constraints);
+    // A second owner of the same resident result for the embedder API; the
+    // engine keeps it published.
     engine
-        .TakeLayoutResult()
+        .GetLayoutResult()
         .expect("successful layout has fragments")
+        .Handle()
+        .clone()
 }
 
 /// Synchronize the document's resident tree, then update the retained engine's
@@ -196,12 +201,14 @@ pub(crate) fn MeasurementInputsMatch(
 /// Synchronize paint-only style inputs on the current native fragment owners
 /// from the resident layout result. This is Blink's ordinary paint-only style
 /// lifecycle: style and PrePaint/Paint advance, while layout geometry remains
-/// the previously committed result.
+/// the previously committed result. Returns whether the resident result is
+/// current for PrePaint (`LayoutEngine::GetLayoutResult`); false means the
+/// caller must run layout.
 pub(crate) fn PublishPaintDataWithEngine(
     engine: &mut LayoutEngine,
     owner: &mut DOM,
     interaction: &UserInteractionState,
-) -> Option<LayoutResultHandle> {
+) -> bool {
     let mut trace = browser_tracing::span("layout", "Page.PublishPaintDataWithEngine");
     let mut heap_scope = foundation::LayoutHeapScope::new();
     heap_scope.DeferCollection();
@@ -233,30 +240,31 @@ pub(crate) fn PublishPaintDataWithEngine(
         && nodes.iter().all(|&id| {
             owner.EmitPaintInputs(id, interaction, |mutation| engine.ApplyMutation(mutation))
         })
-        && engine.RefreshTargetedPaintInputs();
+        && engine.UpdatePrePaintInputs(PrePaintInputUpdate::PendingNodes);
     if targeted {
-        return engine.TakeLayoutResult();
+        return true;
     }
     owner.EmitLayoutMutations(interaction, |mutation| engine.ApplyMutation(mutation));
     RecordLayoutDetachEffects(engine, owner);
-    if !engine.PublishPaintData() {
-        return None;
+    if !engine.UpdatePrePaintInputs(PrePaintInputUpdate::Document) {
+        return false;
     }
     heap_scope.DeferCollection();
-    engine.TakeLayoutResult()
+    true
 }
 
 /// Direct animation update for compositor-friendly paint properties. The Page
 /// supplies only nodes sampled in the current animation batch; any missing or
-/// geometry-dirty native object rejects the whole fast path.
+/// geometry-dirty native object rejects the whole fast path. Returns whether
+/// the resident result is current for PrePaint.
 pub(crate) fn RefreshTargetedPaintDataWithEngine(
     engine: &mut LayoutEngine,
     owner: &DOM,
     nodes: &[u64],
-) -> Option<LayoutResultHandle> {
+) -> bool {
     let _trace = browser_tracing::span("layout", "Page.RefreshTargetedPaintDataWithEngine");
     if nodes.is_empty() {
-        return None;
+        return false;
     }
     for &node_id in nodes {
         let mut applied = false;
@@ -264,13 +272,10 @@ pub(crate) fn RefreshTargetedPaintDataWithEngine(
             applied = engine.ApplyMutation(mutation);
         }) || !applied
         {
-            return None;
+            return false;
         }
     }
-    if !engine.RefreshTargetedPaintData() {
-        return None;
-    }
-    engine.TakeLayoutResult()
+    engine.UpdatePrePaintInputs(PrePaintInputUpdate::AnimatedNodes)
 }
 
 /// A proven offset-only change retains the completed frame's geometry. Mixed
@@ -288,7 +293,6 @@ pub(crate) fn LayoutPersistentScrollDocument(
         layout::input::Offset,
         layout_style::style::scroll_enums::mojom::blink::ScrollType,
     )],
-    fragments: &mut LayoutResultHandle,
     scroll_only: bool,
 ) -> bool {
     LayoutPersistentScrollDocumentWithMode(
@@ -296,7 +300,6 @@ pub(crate) fn LayoutPersistentScrollDocument(
         owner,
         constraints,
         changes,
-        fragments,
         scroll_only,
     )
     .is_some()
@@ -311,7 +314,6 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
         layout::input::Offset,
         layout_style::style::scroll_enums::mojom::blink::ScrollType,
     )],
-    fragments: &mut LayoutResultHandle,
     scroll_only: bool,
 ) -> Option<ScrollLayoutUpdate> {
     // Source: platform/graphics/paint/cull_rect.cc. Chromium keeps the old
@@ -334,22 +336,27 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
                 .into_iter()
                 .any(|child| changed_enough(child, id, offset))
     }
-    let root = PaintFragmentCursor::FromHandle(fragments);
-    let cull_rect_changed_enough = changes
-        .iter()
-        .any(|&(id, offset, _)| changed_enough(root, id, offset));
-    // CullRectUpdater runs during each PrePaint lifecycle. Its hysteresis
-    // decides whether the changed offset requires a fresh projection; a wheel
-    // phase does not defer that decision until the gesture ends.
-    let refresh_cull_rect = cull_rect_changed_enough;
     fn contains(node: PaintFragmentCursor<'_>, id: u64) -> bool {
         node.ViewNodeId() == id || node.Children().into_iter().any(|child| contains(child, id))
     }
+    // Read the resident result (LayoutView::GetPhysicalFragment) only for
+    // the admission below; the scroll update then runs on the same owner.
+    let (refresh_cull_rect, all_resident) = {
+        let result = engine.GetLayoutResult()?;
+        let root = result.PaintCursor();
+        // CullRectUpdater runs during each PrePaint lifecycle. Its hysteresis
+        // decides whether the changed offset requires a fresh projection; a
+        // wheel phase does not defer that decision until the gesture ends.
+        let cull_rect_changed_enough = changes
+            .iter()
+            .any(|&(id, offset, _)| changed_enough(root, id, offset));
+        (
+            cull_rect_changed_enough,
+            changes.iter().all(|&(id, _, _)| contains(root, id)),
+        )
+    };
     let style_impact = owner.GetDocument().StyleState().impact;
-    if style_impact.layout
-        || style_impact.reattach
-        || !changes.iter().all(|&(id, _, _)| contains(root, id))
-    {
+    if style_impact.layout || style_impact.reattach || !all_resident {
         return None;
     }
     // Chromium's CullRectUpdater may rebuild paint properties while scrolling,
@@ -371,7 +378,7 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
             engine.ApplyMutation(mutation);
         });
     }
-    engine.UpdateScrollLayout(fragments, scroll_only, refresh_cull_rect)
+    engine.UpdateScrollLayout(scroll_only, refresh_cull_rect)
 }
 
 #[cfg(test)]
@@ -457,7 +464,6 @@ mod tests {
                     &mut owner,
                     &cs,
                     &[((id), offset, layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic)],
-                    &mut fragments,
                     true,
                 ),
                 Some(ScrollLayoutUpdate::RefreshedLayout)
@@ -500,7 +506,7 @@ mod tests {
                 root.cast_const()
             );
             engine.Layout();
-            assert_eq!(engine.GetLayoutResult().unwrap().size.width, 320.0);
+            assert_eq!(engine.GetLayoutResult().unwrap().Handle().size.width, 320.0);
             assert!(!engine
                 .Pointer().ResidentLayoutTree()
                 .unwrap()
@@ -528,7 +534,7 @@ mod tests {
                 &constraints,
                 layout::lifecycle::LayoutUpdateKind::Paint,
             ));
-            let first = engine.GetLayoutResult().unwrap().RootPointer();
+            let first = engine.GetLayoutResult().unwrap().Handle().RootPointer();
             owner.GetDocumentMut().StyleStateMut().impact = Default::default();
 
             assert!(!LayoutDocumentWithEngineAtStage(
@@ -538,7 +544,7 @@ mod tests {
                 &constraints,
                 layout::lifecycle::LayoutUpdateKind::Paint,
             ));
-            let second = engine.GetLayoutResult().unwrap().RootPointer();
+            let second = engine.GetLayoutResult().unwrap().Handle().RootPointer();
             assert_eq!(
                 first, second,
                 "layout-clean lifecycle must retain the published native result"
@@ -585,7 +591,6 @@ mod tests {
                     &mut owner,
                     &cs,
                     &[((id), offset, layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic)],
-                    &mut fragments,
                     false,
                 ));
                 assert_eq!(
@@ -650,7 +655,6 @@ mod tests {
                         &mut owner,
                         &cs,
                         &[((id), offset, layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic)],
-                        &mut fragments,
                         false,
                     ),
                     "{position} refreshes paint properties through the layout entry"
@@ -728,7 +732,6 @@ mod tests {
                                 &mut owner,
                                 &cs,
                                 &[(scroller_id, offset, layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic)],
-                                &mut persistent,
                                 true,
                             ));
                         }

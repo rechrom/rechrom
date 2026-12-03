@@ -178,7 +178,6 @@ impl LocalFrameView {
 pub(super) struct LocalFramePaint {
     frame: Rc<LocalFrame>,
     pub runtime: Rc<LocalFrameRuntime>,
-    pub output: Option<LayoutPaintOutput>,
     lifecycle: PagePaintLifecycle,
     parent_index: Option<usize>,
     is_cross_origin: bool,
@@ -251,7 +250,7 @@ impl LocalChildFrameHitTest for CurrentLocalFrameQuery<'_> {
         let runtime = self.Validate()?;
         let layout = runtime.layout.borrow();
         let result = layout.GetLayoutResult().ok_or_else(|| self.Required())?;
-        let cursor = PaintFragmentCursor::FromHandle(result);
+        let cursor = result.PaintCursor();
         let view = layout
             .Pointer()
             .ResidentLayoutView()
@@ -716,16 +715,12 @@ impl LocalFrameDomain {
                 })?;
             }
             runtime.UpdateFocusLayout(size, page)?;
-            let mut output = runtime
-                .layout
-                .borrow_mut()
-                .TakePaintOutput()
-                .ok_or_else(|| io::Error::other("child LayoutView result required"))?;
-            if runtime.blocking_wheel_registry_dirty.get() {
-                runtime
-                    .layout
-                    .borrow_mut()
-                    .RefreshOutputPrePaintInputs(&mut output);
+            // The child LayoutView's root fragment stays resident; Paint
+            // borrows it (PaintInputs). The blocking wheel registry marked
+            // its LayoutObjects through LayoutMutation::EventRegistry, which
+            // PrePaint reads at each visit.
+            if runtime.layout.borrow().GetLayoutResult().is_none() {
+                return Err(io::Error::other("child LayoutView result required"));
             }
             let parent_document = self
                 .Document(parent)
@@ -749,7 +744,6 @@ impl LocalFrameDomain {
             prepared.push(LocalFramePaint {
                 frame: frame.clone(),
                 runtime: runtime.clone(),
-                output: Some(output),
                 lifecycle: PagePaintLifecycle(lifecycle),
                 parent_index,
                 is_cross_origin,
@@ -769,17 +763,33 @@ impl LocalFrameDomain {
         }
         Ok(())
     }
+    /// The prepared child LayoutViews' borrowed root fragments, in
+    /// `prepared` order (LayoutView::GetPhysicalFragment(0) of each child).
+    pub fn ChildLayoutResults<'a>(
+        layouts: &'a [std::cell::Ref<'_, layout::LayoutEngine>],
+    ) -> Vec<LayoutPaintOutput<'a>> {
+        layouts
+            .iter()
+            .map(|layout| {
+                layout
+                    .GetLayoutResult()
+                    .expect("prepared child LayoutView result")
+            })
+            .collect()
+    }
     pub fn PaintInputs<'a>(
-        root: &'a LayoutPaintOutput,
+        root: &'a LayoutPaintOutput<'a>,
         root_layout: &'a layout::LayoutEngine,
         prepared: &'a [LocalFramePaint],
         layouts: &'a [std::cell::Ref<'_, layout::LayoutEngine>],
+        outputs: &'a [LayoutPaintOutput<'a>],
     ) -> Vec<paint::LocalFrameViewPaintInput<'a>> {
         prepared
             .iter()
-            .map(|child| {
+            .enumerate()
+            .map(|(child_index, child)| {
                 let (output, layout) = child.parent_index.map_or((root, root_layout), |index| {
-                    (prepared[index].output.as_ref().unwrap(), &*layouts[index])
+                    (&outputs[index], &*layouts[index])
                 });
                 let node = layout
                     .Output()
@@ -791,7 +801,7 @@ impl LocalFrameDomain {
                         .PaintCursor()
                         .ForPaintObject(node.PaintObjectIdentity())
                         .expect("original embedded owner fragment"),
-                    layout: child.output.as_ref().unwrap(),
+                    layout: &outputs[child_index],
                     is_cross_origin_to_parent: child.is_cross_origin,
                     blocking_wheel_targets: child.blocking_wheel_targets.clone(),
                     lifecycle: &child.lifecycle,
@@ -799,17 +809,10 @@ impl LocalFrameDomain {
             })
             .collect()
     }
-    pub fn CommitPaint(
-        &self,
-        prepared: Vec<LocalFramePaint>,
-        receipt: &paint::PaintOutput,
-    ) {
-        for mut child in prepared {
-            child.runtime.layout.borrow_mut().CommitPaint(
-                child.output.take().unwrap(),
-                receipt.clone(),
-                None,
-            );
+    /// After Paint's commit, which validated the clients of every painted
+    /// child LayoutView itself: the child documents' post-paint steps.
+    pub fn CommitPaint(&self, prepared: Vec<LocalFramePaint>) {
+        for child in prepared {
             child.runtime.document.borrow_mut().DidCommitPaint();
             if let Some(performance) = child
                 .frame
@@ -823,15 +826,7 @@ impl LocalFrameDomain {
         }
         self.dirty.set(false);
     }
-    pub fn ReturnPrePaint(prepared: Vec<LocalFramePaint>) {
-        for mut child in prepared {
-            child
-                .runtime
-                .layout
-                .borrow_mut()
-                .ReturnPrePaintOutput(child.output.take().unwrap());
-        }
-    }
+
     pub fn new(page: Weak<PageState>) -> Rc<Self> {
         Rc::new(Self {
             page: LocalFramePageOwner(Rc::new(RefCell::new(page))),

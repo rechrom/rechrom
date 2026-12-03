@@ -417,7 +417,7 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
             engine.ApplyMutation(mutation)
         });
         engine.Layout();
-        let old = engine.GetLayoutResult().unwrap().clone();
+        let old = engine.GetLayoutResult().unwrap().Handle().clone();
         let graph = find_fragment(&old, target_id)
             .unwrap()
             .paint
@@ -451,8 +451,8 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
             applied = engine.ApplyMutation(mutation);
         }));
         assert!(applied);
-        assert!(engine.RefreshTargetedPaintData());
-        let result = find_fragment(engine.GetLayoutResult().unwrap(), target_id).unwrap();
+        assert!(engine.UpdatePrePaintInputs(layout::lifecycle::PrePaintInputUpdate::AnimatedNodes));
+        let result = find_fragment(engine.GetLayoutResult().unwrap().Handle(), target_id).unwrap();
         assert!(std::sync::Arc::ptr_eq(
             &graph,
             result
@@ -598,7 +598,7 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
             engine.ApplyMutation(mutation)
         });
         engine.Layout();
-        let fragments = engine.GetLayoutResult().unwrap();
+        let fragments = engine.GetLayoutResult().unwrap().Handle();
         let own_clip = find_fragment(fragments, own_id)
             .unwrap()
             .paint
@@ -767,7 +767,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
         owner.EmitLayoutMutations(&Default::default(), |m| engine.ApplyMutation(m));
         engine.Layout();
         owner.DidCommitPaint();
-        let old = engine.GetLayoutResult().unwrap().clone();
+        let old = engine.GetLayoutResult().unwrap().Handle().clone();
         let catalog = owner.GetDocument().SVGResources().unwrap().clone();
         let label = (0..owner.GetDocument().NodeCount())
             .find(|&i| {
@@ -831,8 +831,8 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
             owner.GetDocument().SVGResources().unwrap()
         ));
         assert!(owner.EmitPaintInputs(label_id, &Default::default(), |m| engine.ApplyMutation(m)));
-        assert!(engine.RefreshTargetedPaintInputs());
-        let current = engine.GetLayoutResult().unwrap();
+        assert!(engine.UpdatePrePaintInputs(layout::lifecycle::PrePaintInputUpdate::PendingNodes));
+        let current = engine.GetLayoutResult().unwrap().Handle();
         let text = find_fragment(current, text_id).unwrap();
         assert_eq!(text.paint.style.color.blue, 1.0);
         assert_eq!(text.paint.style.color.red, 0.0);
@@ -859,8 +859,8 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
             .unwrap();
         owner.UpdateSVGResources();
         assert!(owner.EmitPaintInputs(label_id, &Default::default(), |m| engine.ApplyMutation(m)));
-        assert!(engine.RefreshTargetedPaintInputs());
-        let retained = engine.GetLayoutResult().unwrap().clone();
+        assert!(engine.UpdatePrePaintInputs(layout::lifecycle::PrePaintInputUpdate::PendingNodes));
+        let retained = engine.GetLayoutResult().unwrap().Handle().clone();
         let text = find_fragment(&retained, text_id).unwrap();
         assert!(
             text.paint.style.text_decoration.underline
@@ -872,8 +872,8 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
                     .any(|decoration| decoration.underline)
         );
         assert!(text.paint.glyph_runs == glyphs);
-        assert!(engine.PublishPaintData());
-        let exported = find_fragment(engine.GetLayoutResult().unwrap(), text_id).unwrap();
+        assert!(engine.UpdatePrePaintInputs(layout::lifecycle::PrePaintInputUpdate::Document));
+        let exported = find_fragment(engine.GetLayoutResult().unwrap().Handle(), text_id).unwrap();
         assert!(exported.paint.style == text.paint.style);
         assert_eq!(
             exported.paint.self_ink_overflow,
@@ -1011,7 +1011,7 @@ mod active_filter_inventory {
             layout.ApplyMutation(mutation)
         });
         layout.Layout();
-        PaintFragmentCursor::FromHandle(layout.GetLayoutResult().unwrap())
+        PaintFragmentCursor::FromHandle(layout.GetLayoutResult().unwrap().Handle())
             .PaintData()
             .paint
             .style

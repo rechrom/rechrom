@@ -66,7 +66,7 @@ impl ChildInputGeometry {
             .GetLayoutResult()
             .ok_or(PointerGeometryError::NoLayout)?;
         let fragments =
-            PaintFragmentCursor::TryFromHandle(retained).ok_or(PointerGeometryError::NoLayout)?;
+            PaintFragmentCursor::TryFromHandle(retained.Handle()).ok_or(PointerGeometryError::NoLayout)?;
         let paint = page.paint_engine.borrow();
         let domain = frame
             .domain

@@ -451,7 +451,7 @@ fn inherited_mask_reference_keeps_originating_scope_across_shadow_root() {
             engine.ApplyMutation(mutation)
         });
         engine.Layout();
-        let fragments = engine.GetLayoutResult().unwrap();
+        let fragments = engine.GetLayoutResult().unwrap().Handle();
         let own_clip = find_fragment(fragments, own_id)
             .unwrap()
             .paint

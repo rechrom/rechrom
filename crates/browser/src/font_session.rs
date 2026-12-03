@@ -331,7 +331,7 @@ fn LayoutWithSystemFontsAtStageImpl(
             {
                 layout.FinishLayoutWithoutPaintPublication()
             } else {
-                layout.PublishPaintData()
+                layout.UpdatePrePaintInputs(layout::lifecycle::PrePaintInputUpdate::Document)
             };
             if finished {
                 updated = true;
@@ -466,7 +466,7 @@ mod tests {
                 .iter()
                 .any(|f| f.family == "RequestedFont" && !f.bytes.is_empty()));
             let final_result = layout
-                .TakeLayoutResult()
+                .GetLayoutResult()
                 .expect("only settled layout returned");
             fn selected(node: &layout::paint::FragmentPaintData) -> bool {
                 node.paint

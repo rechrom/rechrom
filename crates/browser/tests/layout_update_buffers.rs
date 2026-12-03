@@ -426,7 +426,7 @@ fn dirty_subtree_updates_match_fresh_and_retain_clean_sibling_identity() {
             update: &mut |_, _| panic!("invalid parent was admitted"),
         }));
         let mut unchanged = Vec::new();
-        geometry(engine.GetLayoutResult().unwrap(), &mut unchanged);
+        geometry(engine.GetLayoutResult().unwrap().Handle(), &mut unchanged);
         assert_eq!(before, unchanged);
         for (ids, width) in [
             (&[7, 8][..], 80.),
