@@ -5,6 +5,7 @@ pub use foundation::anchor_element_utils::ParseRelAttribute;
 
 // Source .cc:43-97,120-194,233-277; PingLoader.cc:132-169.
 use crate::bindings::core::v8::script_promise::ScriptInvocation;
+use crate::core::html::html_anchor_element::AnchorNavigationHost;
 use crate::core::loader::resource_request::*;
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use std::{collections::HashSet, rc::Rc};
@@ -34,36 +35,7 @@ pub struct DownloadNavigateEventParams {
     /// present only for a trusted triggering event.
     pub activation: bool,
 }
-// TODO(I2): upward facet implemented by the browser frame; merge into one upward facet per
-// direction.
-pub trait AnchorElementUtilsEnvironment {
-    fn HasTransientUserActivation(&self) -> bool;
-    fn IsAdFrame(&self) -> bool;
-    fn IsAdScriptInStack(&self) -> bool;
-    fn SandboxedDownloads(&self) -> bool;
-    fn RequestorOrigin(&self) -> RequestorOrigin;
-    fn DocumentReferrerPolicy(&self) -> ReferrerPolicy;
-    fn OutgoingReferrer(&self) -> String;
-    fn GenerateReferrer(&self, policy: ReferrerPolicy, url: &str, source: &str) -> String;
-    fn NavigationApi(&self) -> &dyn AnchorNavigationApi;
-    fn DownloadURL(&self, request: Rc<ResourceRequest>);
-    fn HyperlinkAuditingEnabled(&self) -> bool;
-    fn HasArchive(&self) -> bool;
-    fn CompleteURL(&self, url: &str) -> String;
-    fn DocumentURL(&self) -> String;
-    fn IsHTTPFamily(&self, url: &str) -> bool;
-    fn IsHTTP(&self, url: &str) -> bool;
-    fn CanAccessPingOrigin(&self, url: &str) -> bool;
-    fn FetchLinkAuditPing(
-        &self,
-        invocation: Option<&dyn ScriptInvocation>,
-        request: Rc<ResourceRequest>,
-    );
-    fn CountUse(&self, feature: &'static str);
-    fn CountDeprecation(&self, feature: &'static str);
-    fn DownloadAttributeTooLong(&self, length: usize);
-}
-pub fn ShouldInterveneDownloadByFramePolicy(e: &dyn AnchorElementUtilsEnvironment) -> bool {
+pub fn ShouldInterveneDownloadByFramePolicy(e: &dyn AnchorNavigationHost) -> bool {
     e.CountUse("DownloadPrePolicyCheck");
     let has_gesture = e.HasTransientUserActivation();
     if !has_gesture {
@@ -90,7 +62,7 @@ pub fn ShouldInterveneDownloadByFramePolicy(e: &dyn AnchorElementUtilsEnvironmen
 }
 pub fn HandleDownloadAttribute(
     invocation: &dyn ScriptInvocation,
-    e: &dyn AnchorElementUtilsEnvironment,
+    e: &dyn AnchorNavigationHost,
     source: EventTargetRef,
     download: &str,
     url: &str,
@@ -109,7 +81,7 @@ pub fn HandleDownloadAttribute(
 }
 pub fn HandleDownloadAttributeWithInvocation(
     invocation: Option<&dyn ScriptInvocation>,
-    e: &dyn AnchorElementUtilsEnvironment,
+    e: &dyn AnchorNavigationHost,
     source: EventTargetRef,
     download: &str,
     url: &str,
@@ -173,7 +145,7 @@ pub fn ReferrerPolicyFromStringLegacy(value: &str) -> Option<ReferrerPolicy> {
     })
 }
 pub fn HandleReferrerPolicyAttribute(
-    e: &dyn AnchorElementUtilsEnvironment,
+    e: &dyn AnchorNavigationHost,
     request: &ResourceRequest,
     value: &str,
     relations: u32,
@@ -192,7 +164,7 @@ pub fn ReferrerPolicyForAttribute(value: &str, relations: u32) -> Option<Referre
     ReferrerPolicyFromStringLegacy(value)
 }
 pub fn SendPings(
-    e: &dyn AnchorElementUtilsEnvironment,
+    e: &dyn AnchorNavigationHost,
     invocation: Option<&dyn ScriptInvocation>,
     destination: &str,
     ping: Option<&str>,
@@ -220,7 +192,7 @@ pub fn SendPings(
     }
 }
 pub fn SendLinkAuditPing(
-    e: &dyn AnchorElementUtilsEnvironment,
+    e: &dyn AnchorNavigationHost,
     invocation: Option<&dyn ScriptInvocation>,
     ping: &str,
     destination: &str,

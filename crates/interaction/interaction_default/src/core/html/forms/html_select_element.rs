@@ -32,22 +32,14 @@
 // same owners and keeps no second option tree or selected-option cache.
 
 use super::select_type::SelectEvent;
-use super::type_ahead::{kCycleFirstChar, kMatchPrefix, TypeAhead, TypeAheadDataSource};
+use super::type_ahead::{kCycleFirstChar, kMatchPrefix, TypeAhead};
+// The select's live DOM owner for one synchronous default-action transaction
+// (the HTMLSelectElement members these algorithms call), and its form-data
+// reads. Borrowed indexed access is the retained DOM collection itself,
+// including non-option list entries; no Vec of DOM nodes crosses here.
+use crate::default_actions_unit::input_types::{PageSelectFormData, PageSelectOperations};
 use std::rc::Rc;
 
-// Borrowed indexed access is the retained DOM collection itself, including
-// non-option list entries. No Vec of DOM nodes crosses this boundary.
-// TODO(I2): one impl after the dead native select owners were removed (Page, O = u64); collapse
-// the O-generic select operation family.
-pub trait SelectFormDataOperations {
-    type Option;
-    fn NameForFormData(&self) -> Rc<[u16]>;
-    fn OptionLen(&self) -> usize;
-    fn Option(&self, index: usize) -> Self::Option;
-    fn Selected(&self, option: &Self::Option) -> bool;
-    fn IsDisabled(&self, option: &Self::Option) -> bool;
-    fn ValueForFormData(&self, option: &Self::Option) -> Rc<[u16]>;
-}
 // Source: html_select_element.h:493-504.
 pub const kDeselectOtherOptionsFlag: u32 = 1;
 pub const kDispatchInputAndChangeEventFlag: u32 = 2;
@@ -67,8 +59,8 @@ pub struct HTMLSelectElement;
 impl HTMLSelectElement {
     /// html_select_element.cc:1328-1338. Iterate the canonical option list,
     /// using each option's own disabledness rather than select list indexes.
-    pub fn AppendWithOperations<O: SelectFormDataOperations>(
-        owner: &O,
+    pub(crate) fn AppendWithOperations(
+        owner: &PageSelectFormData<'_, '_>,
         data: &mut interaction_event_dispatch::core::fileapi::form_data::FormData,
     ) {
         let name = owner.NameForFormData();
@@ -96,26 +88,15 @@ impl HTMLSelectElement {
 // (interaction_focus core/html/forms/html_select_element.rs).
 pub use interaction_focus::core::html::forms::html_select_element::NativeArrowKeyAxes;
 
-/// Borrowed HTMLSelectElement control facts. Persistent keyboard selection
-/// fields remain in ListBoxSelectionState, and last-on-change identity remains
-/// on the canonical DOM select owner.
-// TODO(I2): one impl (Page select operations, O = u64); collapse with the O-generic select
-// operation family.
-pub trait SelectElementKeyboardOperations<O: Clone>:
-    super::select_type::SelectKeyboardOperations<O> + SelectResetOperations<O>
-{
-    fn HasLayoutObject(&self) -> bool;
-    fn IsDisabledFormControl(&self) -> bool;
-    fn IsAppearanceBase(&self) -> bool;
-    fn SetUserHasEditedTheField(&self);
-}
+// Persistent keyboard selection fields remain in ListBoxSelectionState, and
+// last-on-change identity remains on the canonical DOM select owner.
 impl HTMLSelectElement {
     // Source html_select_element.cc:1380-1416; select_type.cc:358-437,
     // 1444-1596. Only the reachable keyboard/default-action ranges use this
     // borrowed entry; popup host lifecycle remains a separate capability.
-    pub fn HandleKeyboardWithOperations<O: Clone>(
-        owner: &impl SelectTypeAheadOperations<O>,
-        state: &super::select_type::ListBoxSelectionState<O>,
+    pub(crate) fn HandleKeyboardWithOperations(
+        owner: &PageSelectOperations<'_, '_>,
+        state: &super::select_type::ListBoxSelectionState,
         type_ahead: &TypeAhead,
         input: &SelectEvent,
     ) -> bool {
@@ -156,14 +137,14 @@ impl HTMLSelectElement {
     // This is the source menu-list selection transaction, including pointer
     // identity comparison before input/change dispatch (equal values are not
     // equal options).
-    pub fn SelectMenuOptionWithOperations<O: Clone>(
-        owner: &impl SelectElementKeyboardOperations<O>,
-        option: O,
+    pub(crate) fn SelectMenuOptionWithOperations(
+        owner: &PageSelectOperations<'_, '_>,
+        option: u64,
     ) {
         Self::SelectOptionWithOperations(owner, Some(option), USER_SELECTION_FLAGS, 0);
     }
-    pub fn DispatchEventsIfSelectedOptionChangedWithOperations<O: Clone>(
-        owner: &impl SelectElementKeyboardOperations<O>,
+    pub(crate) fn DispatchEventsIfSelectedOptionChangedWithOperations(
+        owner: &PageSelectOperations<'_, '_>,
     ) {
         let selected = owner.SelectedOption();
         if !owner.Same(owner.LastOnChangeOption().as_ref(), selected.as_ref()) {
@@ -174,41 +155,9 @@ impl HTMLSelectElement {
     }
 }
 
-/// Source selection transaction's live state/effect leaves. The native
-/// retained owner and the borrowed DOM adapter use this same implementation.
-// TODO(I2): one impl after the dead native select owners were removed (Page, O = u64); collapse
-// the O-generic select operation family.
-pub trait SelectOptionOperations<O: Clone>:
-    super::select_type::SelectOptionStateOperations<O>
-{
-    fn SetSelectionAutofillState(&self, state: u8);
-    fn SelectedcontentSpecEnabled(&self) -> bool;
-    fn UpdateSelectedcontentsSingle(&self, option: Option<&O>);
-    fn UpdateSelectedcontentsMultiple(&self);
-    fn DidSelectOption(&self, option: Option<O>, flags: u32, update_popup: bool);
-    fn UpdateOptionMutationObserver(&self, option: &O);
-    fn DocumentIsActive(&self) -> bool;
-    fn DidChangeSelectionInSelectControl(&self);
-}
-// TODO(I2): one impl after the dead native select owners were removed (Page, O = u64); collapse
-// the O-generic select operation family.
-pub trait SelectResetOperations<O: Clone>: SelectOptionOperations<O> {
-    fn DefaultSelected(&self, option: &O) -> bool;
-    fn SetDirtyState(&self, option: &O, dirty: bool);
-    fn Size(&self) -> u32;
-    fn SetLastOnChangeOption(&self, option: Option<&O>);
-    fn UpdateTextStyleAndContent(&self);
-    fn SetResetNeedsValidityCheck(&self);
-    fn BaseResetImpl(&self);
-}
-// TODO(I2): one impl after the dead native select owners were removed (Page, O = u64); collapse
-// the O-generic select operation family.
-pub trait SelectFormStateOperations<O: Clone>: SelectResetOperations<O> {
-    fn ValueForFormState(&self, option: &O) -> Rc<[u16]>;
-}
 impl HTMLSelectElement {
-    pub fn SaveFormControlStateWithOperations<O: Clone>(
-        owner: &impl SelectFormStateOperations<O>,
+    pub(crate) fn SaveFormControlStateWithOperations(
+        owner: &PageSelectOperations<'_, '_>,
     ) -> Vec<Rc<[u16]>> {
         let mut state = Vec::new();
         for index in 0..owner.ListLen() {
@@ -226,8 +175,8 @@ impl HTMLSelectElement {
         }
         state
     }
-    pub fn RestoreFormControlStateWithOperations<O: Clone>(
-        owner: &impl SelectFormStateOperations<O>,
+    pub(crate) fn RestoreFormControlStateWithOperations(
+        owner: &PageSelectOperations<'_, '_>,
         state: &[Rc<[u16]>],
     ) {
         use crate::platform::wtf::text::string_to_number::StringToUintLoose;
@@ -286,9 +235,9 @@ impl HTMLSelectElement {
 }
 impl HTMLSelectElement {
     // Source html_select_element.cc:1050-1111.
-    pub fn SelectOptionWithOperations<O: Clone>(
-        owner: &impl SelectOptionOperations<O>,
-        option: Option<O>,
+    pub(crate) fn SelectOptionWithOperations(
+        owner: &PageSelectOperations<'_, '_>,
+        option: Option<u64>,
         flags: u32,
         autofill_state: u8,
     ) {
@@ -325,9 +274,9 @@ impl HTMLSelectElement {
     // Source html_select_element.h:508-509; cc:1165-1187.
     // LastOnChangeOption is the canonical select-owned identity. Preserve its
     // single-menu fast path and the fallback's owner check and update order.
-    pub fn DeselectItemsWithoutValidationWithOperations<O: Clone>(
-        owner: &impl super::select_type::SelectOptionStateOperations<O>,
-        exclude: Option<&O>,
+    pub(crate) fn DeselectItemsWithoutValidationWithOperations(
+        owner: &PageSelectOperations<'_, '_>,
+        exclude: Option<&u64>,
     ) -> bool {
         if !owner.IsMultiple() && owner.UsesMenuList() {
             if let Some(last) = owner.LastOnChangeOption() {
@@ -349,8 +298,8 @@ impl HTMLSelectElement {
         changed
     }
     // Source html_select_element.cc:778-821.
-    pub fn ResetToDefaultSelectionWithOperations<O: Clone>(
-        owner: &impl SelectResetOperations<O>,
+    pub(crate) fn ResetToDefaultSelectionWithOperations(
+        owner: &PageSelectOperations<'_, '_>,
         reason: ResetReason,
     ) {
         if owner.IsMultiple() {
@@ -396,7 +345,7 @@ impl HTMLSelectElement {
         owner.SetLastOnChangeOption(last_selected.as_ref());
     }
     // Source html_select_element.cc:1340-1348.
-    pub fn ResetWithOperations<O: Clone>(owner: &impl SelectResetOperations<O>) {
+    pub(crate) fn ResetWithOperations(owner: &PageSelectOperations<'_, '_>) {
         for i in 0..owner.OptionLen() {
             let option = owner.Option(i);
             owner.SetSelected(&option, owner.DefaultSelected(&option), false);
@@ -411,34 +360,24 @@ impl HTMLSelectElement {
 // Source html_select_element.h:527-530; html_select_element.cc:1469-1510.
 // The TypeAheadDataSource reads the same live list/labels as SelectType; only
 // the source focus and final change callbacks are added to the transaction.
-// TODO(I2): one impl (Page select operations, O = u64); collapse with the O-generic select
-// operation family.
-pub trait SelectTypeAheadOperations<O: Clone>:
-    SelectElementKeyboardOperations<O> + TypeAheadDataSource
-{
-    fn TypeAheadCustomizablePopupVisible(&self) -> bool;
-    fn OptionDisplayLabel(&self, option: &O) -> Rc<[u16]>;
-    fn FocusOptionWithScriptTrigger(&self, option: &O);
-    fn TypeAheadListBoxOnChange(&self);
-}
 impl HTMLSelectElement {
     // Source html_select_element.cc:1469-1483. Use list indices, including
     // optgroup/hr slots; disabled option labels deliberately do not match.
-    pub fn TypeAheadSelectedListIndexWithOperations<O: Clone>(
-        owner: &impl SelectTypeAheadOperations<O>,
+    pub(crate) fn TypeAheadSelectedListIndexWithOperations(
+        owner: &PageSelectOperations<'_, '_>,
     ) -> i32 {
         owner
             .SelectedOption()
             .as_ref()
             .map_or(-1, |option| owner.ListIndex(option))
     }
-    pub fn TypeAheadOptionCountWithOperations<O: Clone>(
-        owner: &impl SelectTypeAheadOperations<O>,
+    pub(crate) fn TypeAheadOptionCountWithOperations(
+        owner: &PageSelectOperations<'_, '_>,
     ) -> i32 {
         owner.ListLen() as i32
     }
-    pub fn TypeAheadOptionAtIndexWithOperations<O: Clone>(
-        owner: &impl SelectTypeAheadOperations<O>,
+    pub(crate) fn TypeAheadOptionAtIndexWithOperations(
+        owner: &PageSelectOperations<'_, '_>,
         index: i32,
     ) -> Rc<[u16]> {
         if let Some(option) = usize::try_from(index)
@@ -453,8 +392,8 @@ impl HTMLSelectElement {
     }
     // Source html_select_element.cc:1485-1510. Session matching completes
     // before selection/focus callbacks, so listener reentry borrows live owners.
-    pub fn TypeAheadFindWithOperations<O: Clone>(
-        owner: &impl SelectTypeAheadOperations<O>,
+    pub(crate) fn TypeAheadFindWithOperations(
+        owner: &PageSelectOperations<'_, '_>,
         type_ahead: &TypeAhead,
         event: &SelectEvent,
     ) {

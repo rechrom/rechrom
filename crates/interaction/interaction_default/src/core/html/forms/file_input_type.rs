@@ -43,7 +43,10 @@ impl FileInputType {
         Ok(())
     }
 }
-// TODO(I2): upward facet implemented by the interaction facade; merge into DefaultActionsHost.
+// Kept: documented upward facet, the one facet of the facade's drop target
+// (DropFiles) for one file input during DragController::PerformDrop; it is
+// bound to that element and the drop's EventHandler, not the dispatcher's
+// DefaultActionsHost.
 pub trait FileInputDropOperations {
     fn Multiple(&self) -> bool;
     fn Directory(&self) -> bool;

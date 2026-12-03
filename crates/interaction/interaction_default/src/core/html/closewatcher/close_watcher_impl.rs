@@ -3,32 +3,33 @@
 // Source: third_party/blink/renderer/core/html/closewatcher/close_watcher.cc
 use super::close_watcher::*;
 use foundation::popup_types::CloseWatcherId;
+use crate::default_actions_unit::popup_lifecycle::{PointerDomError, PopupLifecycle};
 use interaction_event_dispatch::core::dom::events::event::EventInterface;
 use interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef;
 
 impl WatcherStack {
     // Source: close_watcher.cc:46-55.
-    pub fn AnyEnabledWatchers(e: &impl CloseWatcherEnvironment) -> bool {
+    pub fn AnyEnabledWatchers(e: &PopupLifecycle<'_>) -> bool {
         e.ReadGroups(|groups| {
             groups
                 .iter()
                 .flatten()
-                .any(|&watcher| e.State(watcher).enabled)
+                .any(|&watcher| e.CloseWatcherState(watcher).enabled)
         })
     }
     // Source: close_watcher.cc:57-67. The embedding's typed close-signal
     // connection replaces Mojo transport; registration lifetime is identical.
-    pub fn MaybeCloseReceiver(e: &impl CloseWatcherEnvironment) {
+    pub fn MaybeCloseReceiver(e: &PopupLifecycle<'_>) {
         if !Self::AnyEnabledWatchers(e) {
             e.ResetCloseListener();
         }
     }
-    pub fn BindNewPipe(e: &impl CloseWatcherEnvironment) {
+    pub fn BindNewPipe(e: &PopupLifecycle<'_>) {
         e.BindCloseListener();
     }
     // Source: close_watcher.cc:82-99 (group insertion).
-    pub fn Add(e: &impl CloseWatcherEnvironment, watcher: CloseWatcherId) {
-        if !Self::AnyEnabledWatchers(e) && e.State(watcher).enabled {
+    pub fn Add(e: &PopupLifecycle<'_>, watcher: CloseWatcherId) {
+        if !Self::AnyEnabledWatchers(e) && e.CloseWatcherState(watcher).enabled {
             Self::BindNewPipe(e);
         }
         let allowed = e.AllowedGroups();
@@ -45,7 +46,7 @@ impl WatcherStack {
         e.SetNextUserInteractionCreatesANewAllowedGroup(true);
     }
     // Source: close_watcher.cc:101-116 (group removal).
-    pub fn Remove(e: &impl CloseWatcherEnvironment, watcher: CloseWatcherId) {
+    pub fn Remove(e: &PopupLifecycle<'_>, watcher: CloseWatcherId) {
         e.WriteGroups(|groups| {
             for index in 0..groups.len() {
                 if let Some(position) = groups[index].iter().position(|&id| id == watcher) {
@@ -60,7 +61,7 @@ impl WatcherStack {
         Self::MaybeCloseReceiver(e);
     }
     // Source: close_watcher.cc:118-151.
-    pub fn SetHadUserInteraction(e: &impl CloseWatcherEnvironment, had_user_interaction: bool) {
+    pub fn SetHadUserInteraction(e: &PopupLifecycle<'_>, had_user_interaction: bool) {
         if had_user_interaction {
             if e.NextUserInteractionCreatesANewAllowedGroup() {
                 e.SetAllowedGroups(e.AllowedGroups() + 1);
@@ -72,14 +73,14 @@ impl WatcherStack {
         }
     }
     // Source: close_watcher.cc:153-156.
-    pub fn CancelEventCanBeCancelable(e: &impl CloseWatcherEnvironment) -> bool {
+    pub fn CancelEventCanBeCancelable(e: &PopupLifecycle<'_>) -> bool {
         e.ReadGroups(|groups| groups.len()) < e.AllowedGroups() && e.IsHistoryUserActivationActive()
     }
     // Source: close_watcher.cc:158-163. Do not mark Escape default-handled.
-    pub fn EscapeKeyHandler<E: CloseWatcherEnvironment>(
-        e: &E,
+    pub fn EscapeKeyHandler(
+        e: &PopupLifecycle<'_>,
         event: &KeyboardEventRef,
-    ) -> Result<(), E::Error> {
+    ) -> Result<(), PointerDomError> {
         let signal = {
             let event = event.borrow();
             Self::AnyEnabledWatchers(e)
@@ -94,7 +95,7 @@ impl WatcherStack {
     }
     // Source: close_watcher.cc:165-179. The last group's identity snapshot is
     // intentional: cancel/close listeners can synchronously mutate the stack.
-    pub fn Signal<E: CloseWatcherEnvironment>(e: &E) -> Result<(), E::Error> {
+    pub fn Signal(e: &PopupLifecycle<'_>) -> Result<(), PointerDomError> {
         debug_assert!(Self::AnyEnabledWatchers(e));
         let group = e.ReadGroups(|groups| groups.last().expect("enabled watcher group").clone());
         let result = (|| {
@@ -112,16 +113,16 @@ impl WatcherStack {
     }
 }
 
-struct DispatchingCancel<'a, E: CloseWatcherEnvironment>(&'a E, CloseWatcherId);
-impl<E: CloseWatcherEnvironment> Drop for DispatchingCancel<'_, E> {
+struct DispatchingCancel<'a, 'p>(&'a PopupLifecycle<'p>, CloseWatcherId);
+impl Drop for DispatchingCancel<'_, '_> {
     fn drop(&mut self) {
         self.0.SetDispatchingCancel(self.1, false);
     }
 }
 impl CloseWatcher {
     // Source: close_watcher.cc:69-80.
-    pub fn setEnabled(e: &impl CloseWatcherEnvironment, watcher: CloseWatcherId, enabled: bool) {
-        if e.State(watcher).enabled == enabled {
+    pub fn setEnabled(e: &PopupLifecycle<'_>, watcher: CloseWatcherId, enabled: bool) {
+        if e.CloseWatcherState(watcher).enabled == enabled {
             return;
         }
         if enabled && !WatcherStack::AnyEnabledWatchers(e) {
@@ -133,12 +134,12 @@ impl CloseWatcher {
         }
     }
     // Source: close_watcher.cc:242-271.
-    pub fn RequestClose<E: CloseWatcherEnvironment>(
-        e: &E,
+    pub fn RequestClose(
+        e: &PopupLifecycle<'_>,
         watcher: CloseWatcherId,
         allow_cancel: AllowCancel,
-    ) -> Result<bool, E::Error> {
-        let state = e.State(watcher);
+    ) -> Result<bool, PointerDomError> {
+        let state = e.CloseWatcherState(watcher);
         if state.closed || state.dispatching_cancel || !e.HasWindow() || !state.enabled {
             return Ok(true);
         }
@@ -159,11 +160,11 @@ impl CloseWatcher {
         Ok(true)
     }
     // Source: close_watcher.cc:273-284.
-    pub fn close<E: CloseWatcherEnvironment>(
-        e: &E,
+    pub fn close(
+        e: &PopupLifecycle<'_>,
         watcher: CloseWatcherId,
-    ) -> Result<(), E::Error> {
-        let state = e.State(watcher);
+    ) -> Result<(), PointerDomError> {
+        let state = e.CloseWatcherState(watcher);
         if state.closed || !e.HasWindow() || !e.IsDocumentActive() || !state.enabled {
             return Ok(());
         }
@@ -171,8 +172,8 @@ impl CloseWatcher {
         e.DispatchClose(watcher)
     }
     // Source: close_watcher.cc:286-295.
-    pub fn destroy(e: &impl CloseWatcherEnvironment, watcher: CloseWatcherId) {
-        if e.State(watcher).closed {
+    pub fn destroy(e: &PopupLifecycle<'_>, watcher: CloseWatcherId) {
+        if e.CloseWatcherState(watcher).closed {
             return;
         }
         if e.HasWindow() {

@@ -608,6 +608,20 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
     fn CloseDialog(&self, dialog: u64, result: Rc<[u16]>) {
         self.PopupLifecycle().CloseDialogForForm(dialog, &result);
     }
+    fn DispatchReadyStateChanged(&self) {
+        let target = {
+            let document = self.document.borrow().GetDocument().RootHandle();
+            self.targets.Target(document)
+        };
+        // Source document.cc SetReadyState:
+        // DispatchEvent(*Event::Create(event_type_names::kReadystatechange)).
+        let mut event = interaction_event_dispatch::core::dom::events::event::Event::CreateWithType(
+            "readystatechange",
+            self.units.event_dispatch.clock.as_ref(),
+        );
+        event.SetTrusted(true);
+        DispatchCanonical(self, EventRef::new(event), &target);
+    }
     fn DispatchCloseWatcherEvent(
         &self,
         watcher: &Rc<interaction_default::core::html::closewatcher::close_watcher::NativeCloseWatcher>,

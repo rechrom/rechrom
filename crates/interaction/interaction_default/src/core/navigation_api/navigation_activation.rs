@@ -1,14 +1,14 @@
 //! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 //! navigation_activation.h:20-51. The same retained owner is projected to JS.
-use super::navigation_api::{NavigationHistoryEntry, NavigationType};
+use super::{navigation_api::NavigationType, navigation_history_entry::NavigationHistoryEntryOwner};
 use crate::bindings::core::v8::script_promise::ScriptNativeObject;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 pub struct NavigationActivation {
-    entry: RefCell<Option<Rc<dyn NavigationHistoryEntry>>>,
-    from: RefCell<Option<Rc<dyn NavigationHistoryEntry>>>,
+    entry: RefCell<Option<Rc<NavigationHistoryEntryOwner>>>,
+    from: RefCell<Option<Rc<NavigationHistoryEntryOwner>>>,
     navigation_type: Cell<NavigationType>,
 }
 impl NavigationActivation {
@@ -21,18 +21,18 @@ impl NavigationActivation {
     }
     pub fn Update(
         &self,
-        entry: Option<Rc<dyn NavigationHistoryEntry>>,
-        from: Option<Rc<dyn NavigationHistoryEntry>>,
+        entry: Option<Rc<NavigationHistoryEntryOwner>>,
+        from: Option<Rc<NavigationHistoryEntryOwner>>,
         navigation_type: NavigationType,
     ) {
         *self.entry.borrow_mut() = entry;
         *self.from.borrow_mut() = from;
         self.navigation_type.set(navigation_type);
     }
-    pub fn Entry(&self) -> Option<Rc<dyn NavigationHistoryEntry>> {
+    pub fn Entry(&self) -> Option<Rc<NavigationHistoryEntryOwner>> {
         self.entry.borrow().clone()
     }
-    pub fn From(&self) -> Option<Rc<dyn NavigationHistoryEntry>> {
+    pub fn From(&self) -> Option<Rc<NavigationHistoryEntryOwner>> {
         self.from.borrow().clone()
     }
     pub fn NavigationType(&self) -> NavigationType {

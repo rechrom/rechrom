@@ -44,8 +44,9 @@ pub struct DragSelectionFacts {
     pub range: bool,
     pub word_granularity: bool,
 }
-// TODO(I2): upward facet implemented by interaction_event_handling; merge into one upward facet
-// per direction.
+// Kept: documented upward facet, the one drag-target facet the event-handling
+// drop target frame (FrameDragTarget) implements; it lends that frame's
+// EventHandler, Document and layout during DragEnteredOrUpdated / PerformDrop.
 pub trait DragTargetContext {
     fn HasView(&self) -> bool;
     fn HasDocumentAt(&self, event: &WebMouseEvent) -> bool;

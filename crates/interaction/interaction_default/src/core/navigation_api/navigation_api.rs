@@ -5,7 +5,9 @@
 // this Rc. Script/event/promise/history collaborators are REQUIRED source owners;
 // this slice never manufactures a successful dispatch when one is absent.
 use super::{
-    navigate_event::{NavigateEventEnvironment, NavigateEventOwner},
+    navigate_event::NavigateEventOwner,
+    navigation_api_method_tracker::NavigationApiMethodTrackerOwner,
+    navigation_history_entry::NavigationHistoryEntryOwner,
     navigate_event_dispatch_params::*,
 };
 mod methods;
@@ -22,51 +24,6 @@ use std::{
     collections::HashMap,
     rc::{Rc, Weak},
 };
-// TODO(I2): one impl (NavigationHistoryEntryOwner); name the concrete owner (also used by the
-// browser and bindings).
-pub trait NavigationHistoryEntry: ScriptNativeObject {
-    fn Url(&self) -> Option<String>;
-    fn SameDocument(&self) -> bool;
-    fn Index(&self) -> i32;
-    fn SerializedState(&self) -> Option<Rc<dyn SerializedScriptValue>>;
-    fn SetAndSaveState(&self, state: Option<Rc<dyn SerializedScriptValue>>);
-    fn Key(&self) -> String;
-    fn Id(&self) -> String;
-    fn CloneForWindow(&self, window: u64) -> Rc<dyn NavigationHistoryEntry>;
-}
-// TODO(I2): one impl (sibling module owner); name the concrete owner.
-pub trait NavigationApiMethodTracker: ScriptNativeObject {
-    fn NavigationResult(&self) -> super::navigation_api_method_tracker::NavigationResult;
-    fn SerializedState(&self) -> Option<Rc<dyn SerializedScriptValue>>;
-    fn SetSerializedState(&self, state: Option<Rc<dyn SerializedScriptValue>>);
-    fn Info(&self) -> Rc<dyn ScriptValue>;
-    fn Key(&self) -> String;
-    fn RejectFinishedPromise(&self, invocation: &dyn ScriptInvocation, error: Rc<dyn ScriptValue>);
-    fn ResolveFinishedPromise(&self, invocation: &dyn ScriptInvocation);
-    fn NotifyAboutTheCommittedToEntry(
-        &self,
-        invocation: &dyn ScriptInvocation,
-        entry: Rc<dyn NavigationHistoryEntry>,
-        load: FrameLoadType,
-    );
-}
-// TODO(I2): one impl (NavigationTransitionOwner); name the concrete owner.
-pub trait NavigationTransition: ScriptNativeObject {
-    fn NavigationType(&self) -> NavigationType;
-    fn From(&self) -> Option<Rc<dyn NavigationHistoryEntry>>;
-    fn Destination(&self) -> Rc<super::navigation_destination::NavigationDestination>;
-    fn Committed(
-        &self,
-        invocation: &dyn ScriptInvocation,
-    ) -> Result<crate::bindings::core::v8::script_promise::ScriptPromise, Rc<dyn ScriptValue>>;
-    fn Finished(
-        &self,
-        invocation: &dyn ScriptInvocation,
-    ) -> Result<crate::bindings::core::v8::script_promise::ScriptPromise, Rc<dyn ScriptValue>>;
-    fn RejectFinishedPromise(&self, invocation: &dyn ScriptInvocation, error: Rc<dyn ScriptValue>);
-    fn ResolveFinishedPromise(&self, invocation: &dyn ScriptInvocation);
-    fn ResolveCommittedPromise(&self, invocation: &dyn ScriptInvocation);
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavigationType {
     Push,
@@ -94,7 +51,7 @@ pub struct NavigateEventInit {
     pub navigation_type: NavigationType,
     pub destination: Rc<NavigateEventDispatchParams>,
     pub destination_state: Option<Rc<dyn SerializedScriptValue>>,
-    pub destination_entry: Option<Rc<dyn NavigationHistoryEntry>>,
+    pub destination_entry: Option<Rc<NavigationHistoryEntryOwner>>,
     pub cancelable: bool,
     pub can_intercept: bool,
     pub hash_change: bool,
@@ -104,26 +61,6 @@ pub struct NavigateEventInit {
     pub source_element: Option<EventTargetRef>,
     pub download_request: Option<String>,
     pub has_ua_visual_transition: bool,
-}
-/// Required native NavigateEvent (navigate_event.cc:236-582): the event owner
-/// retains AbortController, handlers, deferred-commit pipe and promise lists.
-/// Its Abort calls this same NavigationApi::ClearOngoingEventIf/DidAbort.
-// TODO(I2): one impl (NavigateEventOwner, sibling module); name the concrete owner (also used by
-// the browser window).
-pub trait NavigateEvent: ScriptNativeObject {
-    fn EventRef(&self) -> interaction_event_dispatch::core::dom::events::event::EventRef;
-    fn DefaultPrevented(&self) -> bool;
-    fn SignalAborted(&self) -> bool;
-    fn HasNavigationActions(&self) -> bool;
-    fn Abort(&self, invocation: &dyn ScriptInvocation, error: Rc<dyn ScriptValue>);
-    fn MaybeCommitImmediately(&self, invocation: &dyn ScriptInvocation);
-    fn MaybeDeferCrossDocumentCommit(
-        &self,
-        invocation: &dyn ScriptInvocation,
-        params: &Rc<NavigateEventDispatchParams>,
-    );
-    fn FinalizeNavigationActionPromisesList(&self, invocation: &dyn ScriptInvocation);
-    fn React(&self, invocation: &dyn ScriptInvocation);
 }
 // Kept: script callback, the V8 restore callback WebAPI binds.
 pub trait NavigationRestoreCallback {
@@ -145,8 +82,9 @@ pub enum TraverseCancelledReason {
 }
 /// Each operation belongs to the named native Script/Window/History/DOM owner.
 /// None runs the navigation selection or returns a synthesized dispatch result.
-// TODO(I2): upward facet implemented by the browser window; merge into one upward facet per
-// direction.
+/// History, NavigationHistoryEntry and NavigateEvent read the same Window.
+// Kept: documented upward facet, the one navigation facet of the browser's
+// LocalDOMWindow (NavigationWindowEnvironment).
 pub trait NavigationApiEnvironment {
     fn CompleteURL(&self, url: &str) -> Option<String>;
     fn PageDismissalEventBeingDispatched(&self) -> bool;
@@ -185,13 +123,13 @@ pub trait NavigationApiEnvironment {
     fn DispatchCurrentEntryChange(
         &self,
         invocation: &dyn ScriptInvocation,
-        from: Option<Rc<dyn NavigationHistoryEntry>>,
+        from: Option<Rc<NavigationHistoryEntryOwner>>,
         kind: Option<NavigationType>,
     );
     fn DispatchDispose(
         &self,
         invocation: &dyn ScriptInvocation,
-        entry: &Rc<dyn NavigationHistoryEntry>,
+        entry: &Rc<NavigationHistoryEntryOwner>,
     );
     fn MarkNavigationStateCommittedIfPresent(&self);
     fn CurrentURL(&self) -> String;
@@ -201,7 +139,7 @@ pub trait NavigationApiEnvironment {
     fn CurrentHistoryItem(&self) -> Rc<HistoryItem>;
     fn SameOriginWithWindow(&self, window: u64) -> bool;
     fn IsPrerendering(&self) -> bool;
-    fn MakeEntryFromItem(&self, item: &Rc<HistoryItem>) -> Rc<dyn NavigationHistoryEntry>;
+    fn MakeEntryFromItem(&self, item: &Rc<HistoryItem>) -> Rc<NavigationHistoryEntryOwner>;
     /// Returns None for non-form, non-POST or absent source. FormData::Create may
     /// dispatch synchronously; the caller checks navigation/window/frame again.
     fn CreatePostFormData(
@@ -212,10 +150,10 @@ pub trait NavigationApiEnvironment {
     /// Native Document/Frame services used by NavigateEvent. Event construction,
     /// NavigationApi callbacks and dispatch stay in this package, so assembly
     /// cannot replace the event or synthesize a successful dispatch.
-    fn NavigateEventEnvironment(&self) -> Rc<dyn NavigateEventEnvironment>;
+    fn NavigateEventEnvironment(&self) -> Rc<dyn NavigationApiEnvironment>;
     fn BeginNavigationEventTiming(
         &self,
-        event: &Rc<dyn NavigateEvent>,
+        event: &Rc<NavigateEventOwner>,
     ) -> (
         Box<dyn std::any::Any>,
         Option<PerformanceTimelineEntryIdInfo>,
@@ -233,9 +171,9 @@ pub trait NavigationApiEnvironment {
         &self,
         invocation: &dyn ScriptInvocation,
         kind: NavigationType,
-        current: Option<Rc<dyn NavigationHistoryEntry>>,
-        event: &Rc<dyn NavigateEvent>,
-    ) -> Rc<dyn NavigationTransition>;
+        current: Option<Rc<NavigationHistoryEntryOwner>>,
+        event: &Rc<NavigateEventOwner>,
+    ) -> Rc<super::navigation_transition::NavigationTransitionOwner>;
     fn SkeletonLoaderNavigateIfPresent(&self, url: &str);
     fn SkeletonLoaderCancelIfPresent(&self);
     fn StartNavigationPreviewIfNeeded(&self);
@@ -246,16 +184,99 @@ pub trait NavigationApiEnvironment {
     fn DispatchNavigateError(&self, invocation: &dyn ScriptInvocation, error: Rc<dyn ScriptValue>);
     fn DispatchNavigateSuccess(&self, invocation: &dyn ScriptInvocation);
     fn NavigateEventDeferCrossDocumentCommitEnabled(&self) -> bool;
+
+    // History's LocalFrame / DocumentLoader edge (history.cc:87-197,246-372;
+    // formerly `HistoryEnvironment`).
+    fn IsFullyActive(&self) -> bool;
+    /// DocumentLoader::GetHistoryItem(), null before the first commit.
+    fn GetHistoryItem(&self) -> Option<Rc<HistoryItem>>;
+    fn BackForwardLength(&self) -> usize;
+    fn Go(&self, invocation: &dyn ScriptInvocation, delta: i32);
+    fn URL(&self) -> String;
+    fn DispatchNavigateEvent(
+        &self,
+        invocation: &dyn ScriptInvocation,
+        params: Rc<NavigateEventDispatchParams>,
+    ) -> NavigateDispatchResult;
+    /// DocumentLoader::RunURLAndHistoryUpdateSteps for
+    /// SameDocumentNavigationType::kHistoryApi (pushState / replaceState).
+    fn RunURLAndHistoryUpdateStepsForHistoryApi(
+        &self,
+        invocation: &dyn ScriptInvocation,
+        params: &Rc<NavigateEventDispatchParams>,
+        load: FrameLoadType,
+    );
+
+    // NavigationHistoryEntry's Window (navigation_history_entry.cc:23-98;
+    // formerly `NavigationHistoryEntryWindow`).
+    fn NavigationApi(&self) -> Rc<NavigationApi>;
+    fn NotifyCurrentHistoryItemChanged(&self);
+    fn EntryWindow(&self, identity: u64) -> Rc<dyn NavigationApiEnvironment>;
+    fn CreateEntryEventTarget(
+        &self,
+    ) -> Rc<interaction_event_dispatch::core::dom::events::event_target::EventTarget>;
+
+    // NavigateEvent's Window, Document and Frame (navigate_event.cc:76-720;
+    // formerly `NavigateEventEnvironment`).
+    fn Clock(&self) -> &dyn interaction_event_dispatch::core::dom::events::event::EventClock;
+    fn AbortContext(&self) -> Rc<dyn crate::core::dom::abort_signal::AbortSignalContext>;
+    fn OriginString(&self) -> String;
+    fn CaptureCurrentTaskState(&self) -> Option<Rc<dyn std::any::Any>>;
+    fn EnterTaskAttributionScope(&self, override_current: bool) -> Box<dyn std::any::Any>;
+    fn ConsoleWarning(&self, message: String);
+    fn AddFocusedElementChangeObserver(&self, event: Weak<NavigateEventOwner>);
+    fn RemoveFocusedElementChangeObserver(&self, event: usize);
+    fn AutofocusDelegate(&self) -> Option<u64>;
+    fn FocusAutofocusDelegate(
+        &self,
+        invocation: &dyn ScriptInvocation,
+        element: u64,
+        user_gesture: bool,
+    );
+    fn ClearFocusedElement(&self, invocation: &dyn ScriptInvocation);
+    fn ClearSequentialFocusNavigationStartingPoint(&self);
+    fn PostDelayedLoadStart(
+        &self,
+        event: Weak<NavigateEventOwner>,
+        delay: std::time::Duration,
+    ) -> Rc<dyn super::navigate_event::NavigateEventTask>;
+    fn ProgressStarted(&self);
+    fn ProgressCompleted(&self);
+    fn FrameIsLoading(&self) -> bool;
+    fn DidFailAsyncSameDocumentCommit(&self);
+    fn WillNavigateEventCommitNow(&self, interaction: Option<PerformanceTimelineEntryIdInfo>);
+    /// DocumentLoader::RunURLAndHistoryUpdateSteps for
+    /// SameDocumentNavigationType::kNavigationApiIntercept.
+    fn RunURLAndHistoryUpdateSteps(
+        &self,
+        invocation: &dyn ScriptInvocation,
+        params: &Rc<NavigateEventDispatchParams>,
+        load: FrameLoadType,
+        fire_popstate: bool,
+    );
+    fn DidNavigationApiIntercept(&self);
+    fn DidFinishNavigation(&self, success: bool);
+    fn AXHandleLoadStart(&self);
+    fn AXHandleLoadComplete(&self);
+    fn StartLoadingForAsyncNavigationApiCommit(&self);
+    fn TryCreateFragmentAnchor(&self, url: &str) -> bool;
+    fn SetProgrammaticScrollOffsetToOrigin(&self);
+    fn ProcessScrollForSameDocumentNavigation(
+        &self,
+        params: &Rc<NavigateEventDispatchParams>,
+        load: FrameLoadType,
+        instant: bool,
+    );
 }
 struct State {
-    entries: Vec<Rc<dyn NavigationHistoryEntry>>,
+    entries: Vec<Rc<NavigationHistoryEntryOwner>>,
     keys: HashMap<String, usize>,
     current_index: Option<usize>,
-    ongoing_tracker: Option<Rc<dyn NavigationApiMethodTracker>>,
-    upcoming_non_traverse: Option<Rc<dyn NavigationApiMethodTracker>>,
-    upcoming_traverse: HashMap<String, Rc<dyn NavigationApiMethodTracker>>,
-    ongoing_event: Option<Rc<dyn NavigateEvent>>,
-    transition: Option<Rc<dyn NavigationTransition>>,
+    ongoing_tracker: Option<Rc<NavigationApiMethodTrackerOwner>>,
+    upcoming_non_traverse: Option<Rc<NavigationApiMethodTrackerOwner>>,
+    upcoming_traverse: HashMap<String, Rc<NavigationApiMethodTrackerOwner>>,
+    ongoing_event: Option<Rc<NavigateEventOwner>>,
+    transition: Option<Rc<super::navigation_transition::NavigationTransitionOwner>>,
     restore_callbacks: Vec<Rc<dyn NavigationRestoreCallback>>,
 }
 pub struct NavigationApi {
@@ -313,14 +334,14 @@ impl NavigationApi {
     pub fn Activation(&self) -> Option<Rc<super::navigation_activation::NavigationActivation>> {
         (!self.HasEntriesAndEventsDisabled()).then(|| self.activation.clone())
     }
-    pub fn CurrentEntry(&self) -> Option<Rc<dyn NavigationHistoryEntry>> {
+    pub fn CurrentEntry(&self) -> Option<Rc<NavigationHistoryEntryOwner>> {
         if self.HasEntriesAndEventsDisabled() {
             return None;
         }
         let state = self.state.borrow();
         state.current_index.map(|i| state.entries[i].clone())
     }
-    pub fn Entries(&self) -> Vec<Rc<dyn NavigationHistoryEntry>> {
+    pub fn Entries(&self) -> Vec<Rc<NavigationHistoryEntryOwner>> {
         if self.HasEntriesAndEventsDisabled() {
             Vec::new()
         } else {
@@ -337,7 +358,7 @@ impl NavigationApi {
         &self,
         key: &str,
         id: &str,
-    ) -> Option<Rc<dyn NavigationHistoryEntry>> {
+    ) -> Option<Rc<NavigationHistoryEntryOwner>> {
         let s = self.state.borrow();
         s.keys
             .get(key)
@@ -497,18 +518,20 @@ impl NavigationApi {
             }
             if let Some(event) = &event {
                 if self.environment.HasFrame() {
-                    event.React(invocation);
+                    if let Err(error) = event.React(invocation) {
+                        event.Abort(invocation, error);
+                    }
                 }
             }
         });
     }
-    pub fn SetUpcomingNonTraverseTracker(&self, tracker: Rc<dyn NavigationApiMethodTracker>) {
+    pub fn SetUpcomingNonTraverseTracker(&self, tracker: Rc<NavigationApiMethodTrackerOwner>) {
         self.state.borrow_mut().upcoming_non_traverse = Some(tracker);
     }
     pub fn SetUpcomingTraverseTracker(
         &self,
         key: String,
-        tracker: Rc<dyn NavigationApiMethodTracker>,
+        tracker: Rc<NavigationApiMethodTrackerOwner>,
     ) {
         self.state
             .borrow_mut()
@@ -577,7 +600,7 @@ impl NavigationApi {
         let destination_state = if let Some(item) = &params.destination_item {
             item.NavigationApiState()
         } else if let Some(tracker) = &tracker {
-            tracker.SerializedState()
+            tracker.GetSerializedState()
         } else if navigation_type == NavigationType::Reload {
             e.CurrentHistoryItem().NavigationApiState()
         } else {
@@ -616,7 +639,7 @@ impl NavigationApi {
             .borrow()
             .ongoing_tracker
             .clone()
-            .map(|t| t.Info());
+            .map(|t| t.GetInfo());
         let init = NavigateEventInit {
             navigation_type,
             destination: params.clone(),
@@ -632,7 +655,7 @@ impl NavigationApi {
             download_request: params.download_filename.clone(),
             has_ua_visual_transition: params.has_ua_visual_transition,
         };
-        let event: Rc<dyn NavigateEvent> = NavigateEventOwner::new(
+        let event = NavigateEventOwner::new(
             e.NavigateEventEnvironment(),
             self.self_.clone(),
             invocation,
@@ -704,11 +727,15 @@ impl NavigationApi {
                 e.CreateTransition(invocation, navigation_type, self.CurrentEntry(), &event);
             self.state.borrow_mut().transition = Some(transition);
             invocation.TraceNativeObject(self.Retain());
-            event.MaybeCommitImmediately(invocation);
+            if let Err(error) = event.MaybeCommitImmediately(invocation) {
+                event.Abort(invocation, error);
+            }
         } else if params.event_type == NavigateEventType::CrossDocument {
             e.SkeletonLoaderNavigateIfPresent(&params.URL());
             e.StartNavigationPreviewIfNeeded();
-            event.MaybeDeferCrossDocumentCommit(invocation, &params);
+            if let Err(error) = event.MaybeDeferCrossDocumentCommit(invocation) {
+                event.Abort(invocation, error);
+            }
         }
         if event.HasNavigationActions() {
             NavigateDispatchResult::Intercept
@@ -749,7 +776,7 @@ impl NavigationApi {
             for tracker in trackers {
                 self.TraverseCancelled(
                     invocation,
-                    &tracker.Key(),
+                    tracker.GetKey(),
                     TraverseCancelledReason::AbortedBeforeCommit,
                 );
             }
@@ -811,7 +838,7 @@ impl NavigationApi {
             .borrow()
             .ongoing_tracker
             .clone()
-            .and_then(|tracker| tracker.SerializedState())
+            .and_then(|tracker| tracker.GetSerializedState())
     }
     pub fn HasOngoingMethodTracker(&self) -> bool {
         self.state.borrow().ongoing_tracker.is_some()
@@ -839,7 +866,7 @@ impl NavigationApi {
             tracker.SetSerializedState(Some(state));
         }
     }
-    pub fn GetIndexFor(&self, entry: &Rc<dyn NavigationHistoryEntry>) -> i32 {
+    pub fn GetIndexFor(&self, entry: &Rc<NavigationHistoryEntryOwner>) -> i32 {
         let s = self.state.borrow();
         s.keys
             .get(&entry.Key())

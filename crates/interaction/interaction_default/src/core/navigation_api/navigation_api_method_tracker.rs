@@ -4,7 +4,8 @@
 // owner never retains ScriptEngine/JavaScriptHostRuntime or a reusable token.
 use super::{
     navigate_event_dispatch_params::FrameLoadType,
-    navigation_api::{NavigationHistoryEntry, SerializedScriptValue},
+    navigation_api::SerializedScriptValue,
+    navigation_history_entry::NavigationHistoryEntryOwner,
 };
 use crate::bindings::core::v8::{
     script_promise::*, script_promise_resolver::ScriptPromiseResolver,
@@ -23,7 +24,7 @@ pub struct NavigationApiMethodTrackerOwner {
     serialized_state: RefCell<Option<Rc<dyn SerializedScriptValue>>>,
     info: Value,
     key: String,
-    committed_to_entry: RefCell<Option<Rc<dyn NavigationHistoryEntry>>>,
+    committed_to_entry: RefCell<Option<Rc<NavigationHistoryEntryOwner>>>,
     committed: Rc<ScriptPromiseResolver>,
     finished: Rc<ScriptPromiseResolver>,
     result: NavigationResult,
@@ -76,7 +77,7 @@ impl NavigationApiMethodTrackerOwner {
     pub fn NotifyAboutTheCommittedToEntry(
         &self,
         invocation: &dyn ScriptInvocation,
-        entry: Rc<dyn NavigationHistoryEntry>,
+        entry: Rc<NavigationHistoryEntryOwner>,
         load: FrameLoadType,
     ) {
         assert!(self.committed_to_entry.borrow().is_none());
@@ -106,39 +107,6 @@ impl NavigationApiMethodTrackerOwner {
         self.serialized_state.borrow_mut().take();
     }
 }
-
-impl super::navigation_api::NavigationApiMethodTracker for NavigationApiMethodTrackerOwner {
-    fn NavigationResult(&self) -> NavigationResult {
-        self.result.clone()
-    }
-    fn SerializedState(&self) -> Option<Rc<dyn SerializedScriptValue>> {
-        self.GetSerializedState()
-    }
-    fn SetSerializedState(&self, state: Option<Rc<dyn SerializedScriptValue>>) {
-        self.SetSerializedState(state);
-    }
-    fn Info(&self) -> Value {
-        self.GetInfo()
-    }
-    fn Key(&self) -> String {
-        self.GetKey().to_owned()
-    }
-    fn RejectFinishedPromise(&self, i: &dyn ScriptInvocation, error: Value) {
-        self.RejectFinishedPromise(i, error);
-    }
-    fn ResolveFinishedPromise(&self, i: &dyn ScriptInvocation) {
-        self.ResolveFinishedPromise(i);
-    }
-    fn NotifyAboutTheCommittedToEntry(
-        &self,
-        i: &dyn ScriptInvocation,
-        entry: Rc<dyn NavigationHistoryEntry>,
-        load: FrameLoadType,
-    ) {
-        self.NotifyAboutTheCommittedToEntry(i, entry, load);
-    }
-}
-
 impl ScriptNativeObject for NavigationApiMethodTrackerOwner {
     fn AsAny(&self) -> &dyn std::any::Any {
         self

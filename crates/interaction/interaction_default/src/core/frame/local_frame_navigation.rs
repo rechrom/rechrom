@@ -56,8 +56,9 @@ impl NavigationError {
 /// navigation check; missing frame/security/policy owners must be rejected by
 /// its constructor, never replaced with a permissive answer here. Frame values
 /// are canonical identities, not a copied frame tree or a URL-based relation.
-// TODO(I2): upward facet implemented by the browser frame; merge into one upward facet per
-// direction.
+// Kept: documented upward facet, the one facet of the browser's per-check
+// frame-tree view (NativeNavigationContext) Frame::CanNavigate reads; its
+// Frame type is the embedding's frame token.
 pub trait LocalFrameNavigationContext {
     type Frame: Clone + Eq;
     fn SourceFrame(&self) -> Self::Frame;

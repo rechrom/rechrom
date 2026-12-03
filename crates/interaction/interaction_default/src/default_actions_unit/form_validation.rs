@@ -15,7 +15,7 @@ pub use crate::core::html::forms::constraint_validation_message::{
 pub use crate::core::html::forms::temporal_input_type::DateTimeField;
 use crate::core::html::forms::{
     base_text_input_type::{NeedsToCheckDirtyFlag::kCheckDirtyFlag, PatternCache},
-    html_form_element::{FormControlValidity, FormValidationOperations, HTMLFormElement},
+    html_form_element::{FormControlValidity, HTMLFormElement},
     html_text_area_element::HTMLTextAreaElement,
     input_validation::{self, InputValidationFacts},
     listed_element::{self, ValidityState},
@@ -437,26 +437,26 @@ pub fn CheckControlValidityForForm(
         collect,
     ))
 }
-struct Form<'a, 'b> {
+pub(crate) struct Form<'a, 'b> {
     c: &'a InputTypeContext<'b>,
     id: u64,
     error: Cell<Option<ValidationRequired>>,
 }
-impl FormValidationOperations<u64> for Form<'_, '_> {
-    fn ListedElements(&self) -> Box<dyn Iterator<Item = u64> + '_> {
+impl Form<'_, '_> {
+    pub(crate) fn ListedElements(&self) -> Box<dyn Iterator<Item = u64> + '_> {
         let ids = ReadNode(&self.c.document, self.id, |d, _, i| {
             d.ListedFormControlNodeIds(i)
         })
         .unwrap_or_default();
         Box::new((0..ids.len()).map(move |i| ids[i]))
     }
-    fn IsOwnedByForm(&self, id: &u64) -> bool {
+    pub(crate) fn IsOwnedByForm(&self, id: &u64) -> bool {
         ReadNode(&self.c.document, *id, |d, _, i| {
             d.FormOwner(i).is_some_and(|f| d.Node(f).Id() == self.id)
         })
         .unwrap_or(false)
     }
-    fn ShouldCheckValidity(&self, id: &u64) -> bool {
+    pub(crate) fn ShouldCheckValidity(&self, id: &u64) -> bool {
         ReadNode(&self.c.document, *id, |d, _, i| {
             d.IsFormAssociatedCustomElement(i)
                 || matches!(
@@ -466,7 +466,7 @@ impl FormValidationOperations<u64> for Form<'_, '_> {
         })
         .unwrap_or(false)
     }
-    fn CheckValidity(&self, id: &u64, collect: bool) -> FormControlValidity {
+    pub(crate) fn CheckValidity(&self, id: &u64, collect: bool) -> FormControlValidity {
         match CheckControlValidityForForm(self.c, *id, collect) {
             Ok(value) => value,
             Err(error) => {
@@ -478,16 +478,16 @@ impl FormValidationOperations<u64> for Form<'_, '_> {
             }
         }
     }
-    fn HideVisibleValidationMessage(&self, id: &u64) {
+    pub(crate) fn HideVisibleValidationMessage(&self, id: &u64) {
         if let Err(error) = HideValidationMessage(self.c, *id) {
             self.error.set(Some(error));
         }
     }
-    fn PrepareValidation(&self) {}
-    fn ValidationAnchorOrHostIsFocusable(&self, id: &u64) -> bool {
+    pub(crate) fn PrepareValidation(&self) {}
+    pub(crate) fn ValidationAnchorOrHostIsFocusable(&self, id: &u64) -> bool {
         self.c.host.ValidationAnchorIsFocusable(*id)
     }
-    fn ShowValidationMessage(&self, id: &u64) {
+    pub(crate) fn ShowValidationMessage(&self, id: &u64) {
         if let Err(error) = ShowValidationMessage(self.c, *id) {
             self.error.set(Some(error));
         }

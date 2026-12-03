@@ -4,6 +4,8 @@
 use super::super::{
     navigate_event::{NavigationHistoryBehavior, NavigationNavigateOptions},
     navigation_api_method_tracker::{NavigationApiMethodTrackerOwner, NavigationResult},
+    navigation_history_entry::NavigationHistoryEntryOwner,
+    navigation_transition::NavigationTransitionOwner,
 };
 use super::*;
 use crate::bindings::core::v8::script_promise::{HistoryEntryValue, Value};
@@ -43,7 +45,7 @@ fn error(
 }
 fn success(
     i: &dyn ScriptInvocation,
-    entry: Rc<dyn NavigationHistoryEntry>,
+    entry: Rc<NavigationHistoryEntryOwner>,
 ) -> Result<NavigationResult, Value> {
     let value = HistoryEntryValue(i, Some(entry));
     Ok(NavigationResult {
@@ -63,7 +65,7 @@ impl NavigationApi {
         let s = self.state.borrow();
         s.current_index.is_some_and(|n| n + 1 < s.entries.len())
     }
-    pub fn Transition(&self) -> Option<Rc<dyn NavigationTransition>> {
+    pub fn Transition(&self) -> Option<Rc<NavigationTransitionOwner>> {
         self.state.borrow().transition.clone()
     }
     pub fn UpdateCurrentEntry(&self, i: &dyn ScriptInvocation, state: Value) -> Result<(), Value> {
@@ -226,7 +228,7 @@ impl NavigationApi {
             return success(i, current);
         }
         if let Some(tracker) = self.state.borrow().upcoming_traverse.get(key) {
-            return Ok(tracker.NavigationResult());
+            return Ok(tracker.GetNavigationResult().clone());
         }
         let tracker = NavigationApiMethodTrackerOwner::new(i, options.info, key.into(), None)?;
         self.state

@@ -30,6 +30,16 @@
 
 use interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
 use interaction_event_dispatch::core::fileapi::{form_data::FormData, form_data_object::FormDataObject};
+// The live DOM form for one synchronous transaction, as each algorithm below
+// reads it: its listed-elements collection (identities stay with the DOM
+// collection owner; controls are named by DOM id) and the individual control,
+// event and frame effects. Source validation order is independent of DOM
+// storage; identities are snapshotted before invalid listeners reenter.
+use crate::default_actions_unit::form_validation::Form as FormValidation;
+use crate::default_actions_unit::input_types::{
+    FormDataAdmission, PageFormEntries, PageFormReset, PageFormUserValidity,
+    PageImplicitSubmission, PageRequestSubmit,
+};
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
 
@@ -140,76 +150,14 @@ impl Drop for PendingFormEntryList {
     }
 }
 impl PendingFormEntryList {
-    pub fn Finish<C, O: FormEntryListOperations<C>>(self, operations: &O) -> Rc<FormData> {
+    pub(crate) fn Finish(self, operations: &PageFormEntries<'_, '_>) -> Rc<FormData> {
         operations.DispatchFormData(self.data.clone());
         self.data.Read(|data| Rc::new(data.clone()))
     }
 }
-// TODO(I2): one impl after the dead HTMLFormElement owner was removed (Page form, C = u64); take
-// the Page owner directly.
-pub trait FormEntryListOperations<C> {
-    type Error;
-    type Submitter;
-    fn ListedElements(&self) -> Box<dyn Iterator<Item = C> + '_>;
-    fn SetActivatedSubmit(&self, control: &Self::Submitter, value: bool);
-    fn IsDisabledForFormData(&self, control: &C) -> bool;
-    fn AppendToFormData(&self, control: &C, data: &mut FormData) -> Result<(), Self::Error>;
-    fn IsNonEmptyPasswordControl(&self, control: &C) -> bool;
-    fn DispatchFormData(&self, data: Rc<FormDataObject>);
-}
-// TODO(I2): one impl after the dead HTMLFormElement owner was removed (Page form, C = u64); take
-// the Page owner directly.
-pub trait FormUserValidityOperations<C> {
-    fn ListedElements(&self) -> Box<dyn Iterator<Item = C> + '_>;
-    fn HasState(&self, control: &C) -> bool;
-    fn ForceUserValid(&self, control: &C);
-}
-/// Source validation order, independent of DOM/control storage and thread.
-/// Snapshot only listed identities before invalid listeners reenter the form.
-// TODO(I2): one impl after the dead HTMLFormElement owner was removed (Page form, C = u64); take
-// the Page owner directly.
-pub trait FormValidationOperations<C> {
-    fn ListedElements(&self) -> Box<dyn Iterator<Item = C> + '_>;
-    fn IsOwnedByForm(&self, control: &C) -> bool;
-    fn ShouldCheckValidity(&self, control: &C) -> bool;
-    fn CheckValidity(&self, control: &C, collect_unhandled: bool) -> FormControlValidity;
-    fn HideVisibleValidationMessage(&self, control: &C);
-    fn PrepareValidation(&self);
-    fn ValidationAnchorOrHostIsFocusable(&self, control: &C) -> bool;
-    fn ShowValidationMessage(&self, control: &C);
-}
 #[derive(Default)]
 pub struct FormResetState {
     in_reset: Cell<bool>,
-}
-// TODO(I2): one impl after the dead HTMLFormElement owner was removed (Page form, C = u64); take
-// the Page owner directly.
-pub trait FormResetOperations<C> {
-    fn HasFrame(&self) -> bool;
-    fn DispatchReset(&self) -> DispatchEventResult;
-    fn ListedElements(&self) -> Box<dyn Iterator<Item = C> + '_>;
-    fn IsNativeFormControl(&self, control: &C) -> bool;
-    fn ResetControl(&self, control: &C);
-    fn IsElementInternals(&self, control: &C) -> bool;
-    fn EnqueueFormResetCallback(&self, control: &C);
-    fn CancelActiveTool(&self);
-    fn HasPage(&self) -> bool;
-    fn FormElementReset(&self);
-}
-
-/// Only source implicit-submission primitives. Listed elements and their
-/// identities remain with the existing DOM collection owner.
-// TODO(I2): one impl after the dead HTMLFormElement owner was removed (Page form, C = u64); take
-// the Page owner directly.
-pub trait ImplicitSubmissionOperations<C> {
-    fn ListedElements(&self) -> Box<dyn Iterator<Item = C> + '_>;
-    fn IsNativeFormControl(&self, control: &C) -> bool;
-    fn CanBeSuccessfulSubmitButton(&self, control: &C) -> bool;
-    fn IsSuccessfulSubmitButton(&self, control: &C) -> bool;
-    fn CanTriggerImplicitSubmission(&self, control: &C) -> bool;
-    fn SubmitBehaviorIsEffectivelyDisabled(&self, control: &C) -> Option<bool>;
-    fn DispatchSimulatedClick(&self, control: &C);
-    fn PrepareForSubmission(&self);
 }
 
 pub struct FormControlValidity {
@@ -224,16 +172,6 @@ pub enum SubmitMethod {
 }
 pub type CancelSubmission = Box<dyn FnOnce()>;
 
-/// Source html_form_element.cc:850-873. Admission reads the same control and
-/// form identities that preparation will receive, before any script dispatch.
-// TODO(I2): one impl after the dead HTMLFormElement owner was removed (Page form, C = u64); take
-// the Page owner directly.
-pub trait RequestSubmitOperations<C> {
-    fn IsNativeFormControl(&self, control: &C) -> bool;
-    fn CanBeSuccessfulSubmitButton(&self, control: &C) -> bool;
-    fn IsOwnedByForm(&self, control: &C) -> bool;
-    fn PrepareForSubmission(&self, submitter: Option<C>);
-}
 /// HTMLFormElement's submission, validation and reset algorithms over the
 /// live DOM form; the per-form transaction state lives in FormSubmissionState
 /// and FormResetState, retained by the default-action state.
@@ -258,23 +196,19 @@ impl Drop for FlagScope<'_> {
 impl HTMLFormElement {
     // Source html_form_element.cc:1045-1074. The admission error is a typed
     // missing host input; the native projection above is infallible.
-    pub fn ConstructEntryListWithOperations<C, O: FormEntryListOperations<C>>(
+    pub(crate) fn ConstructEntryListWithOperations(
         state: &FormEntryListState,
-        submitter: Option<O::Submitter>,
+        submitter: Option<u64>,
         encoding: &str,
-        operations: &O,
-    ) -> Result<Option<Rc<FormDataObject>>, O::Error> {
+        operations: &PageFormEntries<'_, '_>,
+    ) -> Result<Option<Rc<FormDataObject>>, FormDataAdmission> {
         if state.constructing.get() {
             return Ok(None);
         }
         let data = FormDataObject::new(FormData::WithEncoding(encoding));
         let _scope = FlagScope::Set(&state.constructing, true);
-        struct Activated<'a, C, O: FormEntryListOperations<C>>(
-            &'a O,
-            Option<O::Submitter>,
-            std::marker::PhantomData<C>,
-        );
-        impl<C, O: FormEntryListOperations<C>> Drop for Activated<'_, C, O> {
+        struct Activated<'a, 'b, 'c>(&'a PageFormEntries<'b, 'c>, Option<u64>);
+        impl Drop for Activated<'_, '_, '_> {
             fn drop(&mut self) {
                 if let Some(control) = &self.1 {
                     self.0.SetActivatedSubmit(control, false);
@@ -284,19 +218,19 @@ impl HTMLFormElement {
         if let Some(control) = &submitter {
             operations.SetActivatedSubmit(control, true);
         }
-        let _activated = Activated::<C, O>(operations, submitter, std::marker::PhantomData);
+        let _activated = Activated(operations, submitter);
         Self::AppendEntryListWithOperations(&data, operations)?;
         operations.DispatchFormData(data.clone());
         Ok(Some(data))
     }
     /// Same source entry loop as ConstructEntryList, with the original flag
     /// lifetime retained through the later formdata dispatch.
-    pub fn PrepareEntryListWithOperations<C, O: FormEntryListOperations<C>>(
+    pub(crate) fn PrepareEntryListWithOperations(
         state: Rc<FormSubmissionState>,
         activated: Option<Rc<Cell<bool>>>,
         encoding: &str,
-        operations: &O,
-    ) -> Result<Option<PendingFormEntryList>, O::Error> {
+        operations: &PageFormEntries<'_, '_>,
+    ) -> Result<Option<PendingFormEntryList>, FormDataAdmission> {
         if state.entry_list.constructing.replace(true) {
             return Ok(None);
         }
@@ -311,10 +245,10 @@ impl HTMLFormElement {
         Self::AppendEntryListWithOperations(&pending.data, operations)?;
         Ok(Some(pending))
     }
-    fn AppendEntryListWithOperations<C, O: FormEntryListOperations<C>>(
+    fn AppendEntryListWithOperations(
         data: &FormDataObject,
-        operations: &O,
-    ) -> Result<(), O::Error> {
+        operations: &PageFormEntries<'_, '_>,
+    ) -> Result<(), FormDataAdmission> {
         for control in operations.ListedElements() {
             if !operations.IsDisabledForFormData(&control) {
                 data.Mutate(|data| operations.AppendToFormData(&control, data))?;
@@ -327,8 +261,8 @@ impl HTMLFormElement {
     }
     // Source: html_form_element.cc:552-590. Shared by resident form owners and
     // opaque live-DOM ids; no form tree or validation algorithm is copied.
-    pub fn SubmitImplicitlyWithOperations<C>(
-        operations: &dyn ImplicitSubmissionOperations<C>,
+    pub(crate) fn SubmitImplicitlyWithOperations(
+        operations: &PageImplicitSubmission<'_, '_>,
         from_implicit_submission_trigger: bool,
     ) {
         let mut submission_trigger_count = 0;
@@ -361,8 +295,8 @@ impl HTMLFormElement {
             operations.PrepareForSubmission();
         }
     }
-    pub fn ValidateInteractivelyWithOperations<C: Clone>(
-        operations: &dyn FormValidationOperations<C>,
+    pub(crate) fn ValidateInteractivelyWithOperations(
+        operations: &FormValidation<'_, '_>,
     ) -> bool {
         for control in operations.ListedElements() {
             operations.HideVisibleValidationMessage(&control);
@@ -383,7 +317,7 @@ impl HTMLFormElement {
 
     // Source cc:692-698: expose user-valid/user-invalid before the validation
     // bypass decision, including forms carrying novalidate.
-    pub fn ExposeUserValidityWithOperations<C>(operations: &dyn FormUserValidityOperations<C>) {
+    pub(crate) fn ExposeUserValidityWithOperations(operations: &PageFormUserValidity<'_, '_>) {
         for control in operations.ListedElements() {
             if operations.HasState(&control) {
                 operations.ForceUserValid(&control);
@@ -391,9 +325,9 @@ impl HTMLFormElement {
         }
     }
 
-    pub fn RequestSubmitWithOperations<C>(
-        submitter: Option<C>,
-        operations: &dyn RequestSubmitOperations<C>,
+    pub(crate) fn RequestSubmitWithOperations(
+        submitter: Option<u64>,
+        operations: &PageRequestSubmit<'_, '_>,
     ) -> Result<(), RequestSubmitError> {
         if let Some(control) = &submitter {
             if !operations.IsNativeFormControl(control)
@@ -410,7 +344,7 @@ impl HTMLFormElement {
     }
     // Source: html_form_element.cc:1077-1110. Retain the source reentry flag,
     // freeze listed-element identities before the first control reset callback.
-    pub fn ResetWithOperations<C>(state: &FormResetState, operations: &dyn FormResetOperations<C>) {
+    pub(crate) fn ResetWithOperations(state: &FormResetState, operations: &PageFormReset<'_, '_>) {
         if state.in_reset.get() || !operations.HasFrame() {
             return;
         }
@@ -435,9 +369,9 @@ impl HTMLFormElement {
     }
     // Source cc:1497-1532: ownership is checked again after each invalid
     // callback; a listener may move a control into a different form.
-    pub fn CheckInvalidControlsWithOperations<C: Clone>(
-        operations: &dyn FormValidationOperations<C>,
-        mut unhandled: Option<&mut Vec<C>>,
+    pub(crate) fn CheckInvalidControlsWithOperations(
+        operations: &FormValidation<'_, '_>,
+        mut unhandled: Option<&mut Vec<u64>>,
     ) -> bool {
         let elements: Vec<_> = operations.ListedElements().collect();
         let mut invalid_controls_count = 0;

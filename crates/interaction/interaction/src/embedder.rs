@@ -188,7 +188,7 @@ pub mod navigation {
     };
     pub use interaction_default::core::html::{anchor_element_utils, html_anchor_element};
     pub use interaction_default::core::html::anchor_element_utils::{
-        AnchorElementUtilsEnvironment, AnchorNavigationApi, DownloadNavigateEventParams,
+        AnchorNavigationApi, DownloadNavigateEventParams,
         NavigateDispatchResult,
     };
     pub use interaction_default::core::html::html_anchor_element::AnchorNavigationHost;
@@ -197,9 +197,12 @@ pub mod navigation {
         NavigationInitiator, TriggeringEventInfo,
     };
     pub use interaction_default::core::loader::frame_navigation_lifecycle::{
-        CancellableNavigationTask, FormSubmissionTaskRunner, FrameLifecycleEventDispatcher,
-        FrameNavigationLifecycle, ShouldPerformFragmentNavigation,
+        CancellableNavigationTask, FormSubmissionTaskRunner, FrameNavigationLifecycle,
+        ShouldPerformFragmentNavigation,
     };
+    /// The source frame's dispatcher a form navigation's preparation
+    /// dispatches readystatechange through (FrameLoader::CancelParsing).
+    pub use interaction_default::default_actions_unit::DefaultActionsHost;
     pub use interaction_default::core::loader::navigation_policy::{
         CurrentInputNavigationModifiers, NavigationEventModifiers, NavigationPolicy,
     };
@@ -208,10 +211,9 @@ pub mod navigation {
     };
     pub use interaction_default::core::navigation_api::{navigate_event_dispatch_params, navigation_api};
     pub use interaction_default::core::navigation_api::navigate_event::{
-        NavigateEventEnvironment, NavigateEventTask,
+        NavigateEventTask,
     };
     pub use interaction_default::core::navigation_api::navigation_api::CancelNavigationReason;
-    pub use interaction_default::core::navigation_api::navigation_history_entry::NavigationHistoryEntryWindow;
 }
 
 /// Popover / dialog / CloseWatcher lifecycle services

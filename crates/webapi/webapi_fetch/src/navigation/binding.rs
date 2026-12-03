@@ -30,9 +30,9 @@ use crate::wrapper_store::FetchBindingsHost;
 use interaction::navigation::{
     NavigateEventOwner, NavigationActivation, NavigationApi, NavigationController,
     NavigationDestination, NavigationFocusReset, NavigationHandler, NavigationHistoryBehavior,
-    NavigationHistoryEntry, NavigationHistoryEntryOwner, NavigationInterceptOptions,
+    NavigationHistoryEntryOwner, NavigationInterceptOptions,
     NavigationNavigateOptions, NavigationOptions, NavigationReloadOptions,
-    NavigationScrollBehavior, NavigationTransition, NavigationTransitionOwner, NavigationType,
+    NavigationScrollBehavior, NavigationTransitionOwner, NavigationType,
 };
 use interaction::script::{
     ScriptInvocation, ScriptNativeObject, Value,
@@ -107,7 +107,7 @@ impl NavigationBinding<'_> {
         self.store.Trace(object);
         HostObjectRef { id }
     }
-    fn WrapEntry(&self, entry: Option<Rc<dyn NavigationHistoryEntry>>) -> Option<HostObjectRef> {
+    fn WrapEntry(&self, entry: Option<Rc<NavigationHistoryEntryOwner>>) -> Option<HostObjectRef> {
         entry.map(|entry| self.Wrap(entry))
     }
     /// A thrown script value (TypeError, DOMException, a rejected

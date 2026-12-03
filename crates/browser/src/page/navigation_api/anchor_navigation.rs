@@ -4,7 +4,6 @@
 //! embedding has admitted the actual auxiliary context.
 use super::*;
 use interaction::embedder::navigation::{
-    AnchorElementUtilsEnvironment,
     AnchorNavigationApi,
     DownloadNavigateEventParams,
     NavigateDispatchResult,
@@ -426,10 +425,7 @@ impl AnchorNavigationTarget for AuxiliaryNavigationTarget {
     fn IsCurrentFrame(&self) -> bool {
         false
     }
-    fn NavigateStandard(&self, request: Rc<dyn AnchorFrameLoadRequest>) {
-        let Ok(request) = request.IntoAny().downcast::<FrameLoadRequest>() else {
-            return;
-        };
+    fn NavigateStandard(&self, request: Rc<FrameLoadRequest>) {
         let Some(environment) = self.environment.upgrade().filter(|e| e.Live()) else {
             return;
         };
@@ -450,17 +446,14 @@ impl AnchorNavigationTarget for LocalNavigationTarget {
     fn IsCurrentFrame(&self) -> bool {
         self.current
     }
-    fn NavigateStandard(&self, request: Rc<dyn AnchorFrameLoadRequest>) {
+    fn NavigateStandard(&self, request: Rc<FrameLoadRequest>) {
         self.NavigateStandardWithInvocation(request, None);
     }
     fn NavigateStandardWithInvocation(
         &self,
-        request: Rc<dyn AnchorFrameLoadRequest>,
+        request: Rc<FrameLoadRequest>,
         invocation: Option<&dyn ScriptInvocation>,
     ) {
-        let Ok(request) = request.IntoAny().downcast::<FrameLoadRequest>() else {
-            return;
-        };
         let Some(destination) = self.destination.upgrade().filter(|e| e.Live()) else {
             return;
         };
@@ -567,11 +560,8 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
         download: &str,
         completed_url: &str,
         is_trusted: bool,
-        request: Rc<dyn AnchorResourceRequest>,
+        request: Rc<ResourceRequest>,
     ) {
-        let Ok(request) = request.IntoAny().downcast::<ResourceRequest>() else {
-            return;
-        };
         anchor_element_utils::HandleDownloadAttributeWithInvocation(
             invocation,
             self,
@@ -627,12 +617,11 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
     fn CreateHyperlinkFrameLoadRequest(
         &self,
         invocation: Option<&dyn ScriptInvocation>,
-        request: Rc<dyn AnchorResourceRequest>,
-    ) -> Option<Rc<dyn AnchorFrameLoadRequest>> {
+        request: Rc<ResourceRequest>,
+    ) -> Option<Rc<FrameLoadRequest>> {
         if !self.Live() {
             return None;
         }
-        let request = request.IntoAny().downcast::<ResourceRequest>().ok()?;
         request.Mutate(|r| r.context = RequestContext::Hyperlink);
         let document = self.Document();
         let document = document.borrow();
@@ -652,12 +641,10 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
     }
     fn FindOrCreateFrameForNavigation(
         &self,
-        request: &Rc<dyn AnchorFrameLoadRequest>,
+        request: &Rc<FrameLoadRequest>,
         target: &str,
     ) -> AnchorNavigationLookup {
-        let Ok(request) = request.clone().IntoAny().downcast::<FrameLoadRequest>() else {
-            return AnchorNavigationLookup::Denied;
-        };
+        let request = request.clone();
         let Some(domain) = self.FrameDomain() else {
             return AnchorNavigationLookup::Denied;
         };
@@ -722,138 +709,6 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
     fn HrefTranslateEnabled(&self) -> bool {
         false
     }
-}
-struct NativeNavigationContext<'a> {
-    host: &'a NativeAnchorNavigationHost,
-    domain: Rc<super::super::local_frame::LocalFrameDomain>,
-}
-impl interaction::embedder::navigation::LocalFrameNavigationContext
-    for NativeNavigationContext<'_>
-{
-    type Frame = u64;
-    fn SourceFrame(&self) -> u64 {
-        self.host.token
-    }
-    fn Parent(&self, frame: &u64) -> Option<u64> {
-        self.domain.Frame(*frame).map(|frame| frame.parent)
-    }
-    // The native FrameTree currently has no cross-Page opener Frame owner.
-    // Auxiliary context creation and its opener policy stay with the embedding.
-    fn Opener(&self, _frame: &u64) -> Option<u64> {
-        None
-    }
-    fn IsInSamePage(&self, a: &u64, b: &u64) -> bool {
-        self.domain.Document(*a).is_some() && self.domain.Document(*b).is_some()
-    }
-    fn SecurityOrigin(&self, frame: &u64) -> Rc<dyn foundation::security::SecurityOriginOwner> {
-        self.domain
-            .Document(*frame)
-            .expect("live target Frame")
-            .borrow()
-            .GetDocument()
-            .SecurityContext()
-            .Origin()
-            .clone()
-    }
-    fn IsMainFrame(&self, frame: &u64) -> bool {
-        *frame == self.domain.root
-    }
-    fn IsPageMainFrameFencedFrameRoot(&self, _frame: &u64) -> bool {
-        false
-    }
-    fn IsInFencedFrameTree(&self) -> bool {
-        false
-    }
-    fn SandboxFlags(&self) -> foundation::security::SandboxFlags {
-        self.host
-            .Document()
-            .borrow()
-            .GetDocument()
-            .SecurityContext()
-            .SandboxFlags()
-    }
-    fn HasTransientUserActivation(&self) -> bool {
-        self.host.Active()
-    }
-    fn HasStickyUserActivation(&self) -> bool {
-        self.host
-            .Engine()
-            .is_some_and(|e| e.Query().HasStickyUserActivation())
-    }
-    fn CanNavigateTopWithoutUserGesture(&self) -> bool {
-        self.host
-            .Document()
-            .borrow()
-            .GetDocument()
-            .SecurityContext()
-            .CanNavigateTopWithoutUserGesture()
-    }
-    fn AllowPopup(&self) -> bool {
-        self.host
-            .Page()
-            .is_some_and(|page| page.client.borrow().AllowsPopupNavigation())
-    }
-    fn CountOpenerNavigationWithoutGesture(&self) {
-        browser_tracing::instant("navigation", "OpenerNavigationWithoutGesture", &[]);
-    }
-    fn ReportNavigationError(
-        &self,
-        target: &u64,
-        reason: interaction::embedder::navigation::NavigationError,
-    ) {
-        browser_tracing::instant_with_text(
-            "navigation",
-            "NavigationError",
-            reason.Message(),
-            &[
-                ("source_frame", self.host.token as f64),
-                ("target_frame", *target as f64),
-            ],
-        );
-    }
-    fn DidBlockNavigation(
-        &self,
-        reason: interaction::embedder::navigation::NavigationBlockedReason,
-    ) {
-        if !browser_tracing::enabled() {
-            return;
-        }
-        browser_tracing::instant_with_text(
-            "navigation",
-            "DidBlockNavigation",
-            &format!("{reason:?}"),
-            &[("source_frame", self.host.token as f64)],
-        );
-    }
-}
-impl AnchorNavigationApi for NativeAnchorNavigationHost {
-    fn DispatchNavigateEvent(
-        &self,
-        invocation: &dyn ScriptInvocation,
-        params: DownloadNavigateEventParams,
-    ) -> NavigateDispatchResult {
-        let mut event = NavigateEventDispatchParams::new(
-            params.url,
-            NavigateEventType::CrossDocument,
-            FrameLoadType::Standard,
-        );
-        *event.source_element.borrow_mut() = Some(params.source_element);
-        event.download_filename = Some(params.download_filename);
-        event.involvement = if params.activation {
-            UserNavigationInvolvement::Activation
-        } else {
-            UserNavigationInvolvement::None
-        };
-        self.WindowEnvironment()
-            .expect("script invocation Window")
-            .Api()
-            .Dispatch(invocation, Rc::new(event))
-    }
-    fn InformAboutCanceledNavigationDropped(&self, invocation: &dyn ScriptInvocation) {
-        self.WindowEnvironment().expect("script invocation Window").Api().InformAboutCanceledNavigation(invocation, interaction::embedder::navigation::CancelNavigationReason::Dropped);
-    }
-}
-impl AnchorElementUtilsEnvironment for NativeAnchorNavigationHost {
     fn HasTransientUserActivation(&self) -> bool {
         self.Active()
     }
@@ -984,6 +839,136 @@ impl AnchorElementUtilsEnvironment for NativeAnchorNavigationHost {
     fn CountUse(&self, _feature: &'static str) {}
     fn CountDeprecation(&self, _feature: &'static str) {}
     fn DownloadAttributeTooLong(&self, _length: usize) {}
+}
+struct NativeNavigationContext<'a> {
+    host: &'a NativeAnchorNavigationHost,
+    domain: Rc<super::super::local_frame::LocalFrameDomain>,
+}
+impl interaction::embedder::navigation::LocalFrameNavigationContext
+    for NativeNavigationContext<'_>
+{
+    type Frame = u64;
+    fn SourceFrame(&self) -> u64 {
+        self.host.token
+    }
+    fn Parent(&self, frame: &u64) -> Option<u64> {
+        self.domain.Frame(*frame).map(|frame| frame.parent)
+    }
+    // The native FrameTree currently has no cross-Page opener Frame owner.
+    // Auxiliary context creation and its opener policy stay with the embedding.
+    fn Opener(&self, _frame: &u64) -> Option<u64> {
+        None
+    }
+    fn IsInSamePage(&self, a: &u64, b: &u64) -> bool {
+        self.domain.Document(*a).is_some() && self.domain.Document(*b).is_some()
+    }
+    fn SecurityOrigin(&self, frame: &u64) -> Rc<dyn foundation::security::SecurityOriginOwner> {
+        self.domain
+            .Document(*frame)
+            .expect("live target Frame")
+            .borrow()
+            .GetDocument()
+            .SecurityContext()
+            .Origin()
+            .clone()
+    }
+    fn IsMainFrame(&self, frame: &u64) -> bool {
+        *frame == self.domain.root
+    }
+    fn IsPageMainFrameFencedFrameRoot(&self, _frame: &u64) -> bool {
+        false
+    }
+    fn IsInFencedFrameTree(&self) -> bool {
+        false
+    }
+    fn SandboxFlags(&self) -> foundation::security::SandboxFlags {
+        self.host
+            .Document()
+            .borrow()
+            .GetDocument()
+            .SecurityContext()
+            .SandboxFlags()
+    }
+    fn HasTransientUserActivation(&self) -> bool {
+        self.host.Active()
+    }
+    fn HasStickyUserActivation(&self) -> bool {
+        self.host
+            .Engine()
+            .is_some_and(|e| e.Query().HasStickyUserActivation())
+    }
+    fn CanNavigateTopWithoutUserGesture(&self) -> bool {
+        self.host
+            .Document()
+            .borrow()
+            .GetDocument()
+            .SecurityContext()
+            .CanNavigateTopWithoutUserGesture()
+    }
+    fn AllowPopup(&self) -> bool {
+        self.host
+            .Page()
+            .is_some_and(|page| page.client.borrow().AllowsPopupNavigation())
+    }
+    fn CountOpenerNavigationWithoutGesture(&self) {
+        browser_tracing::instant("navigation", "OpenerNavigationWithoutGesture", &[]);
+    }
+    fn ReportNavigationError(
+        &self,
+        target: &u64,
+        reason: interaction::embedder::navigation::NavigationError,
+    ) {
+        browser_tracing::instant_with_text(
+            "navigation",
+            "NavigationError",
+            reason.Message(),
+            &[
+                ("source_frame", self.host.token as f64),
+                ("target_frame", *target as f64),
+            ],
+        );
+    }
+    fn DidBlockNavigation(
+        &self,
+        reason: interaction::embedder::navigation::NavigationBlockedReason,
+    ) {
+        if !browser_tracing::enabled() {
+            return;
+        }
+        browser_tracing::instant_with_text(
+            "navigation",
+            "DidBlockNavigation",
+            &format!("{reason:?}"),
+            &[("source_frame", self.host.token as f64)],
+        );
+    }
+}
+impl AnchorNavigationApi for NativeAnchorNavigationHost {
+    fn DispatchNavigateEvent(
+        &self,
+        invocation: &dyn ScriptInvocation,
+        params: DownloadNavigateEventParams,
+    ) -> NavigateDispatchResult {
+        let mut event = NavigateEventDispatchParams::new(
+            params.url,
+            NavigateEventType::CrossDocument,
+            FrameLoadType::Standard,
+        );
+        *event.source_element.borrow_mut() = Some(params.source_element);
+        event.download_filename = Some(params.download_filename);
+        event.involvement = if params.activation {
+            UserNavigationInvolvement::Activation
+        } else {
+            UserNavigationInvolvement::None
+        };
+        self.WindowEnvironment()
+            .expect("script invocation Window")
+            .Api()
+            .Dispatch(invocation, Rc::new(event))
+    }
+    fn InformAboutCanceledNavigationDropped(&self, invocation: &dyn ScriptInvocation) {
+        self.WindowEnvironment().expect("script invocation Window").Api().InformAboutCanceledNavigation(invocation, interaction::embedder::navigation::CancelNavigationReason::Dropped);
+    }
 }
 impl Page {
     pub fn CompleteAuxiliaryNavigationTarget(&self, request_id: u64, accepted: bool) {

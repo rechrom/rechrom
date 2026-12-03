@@ -24,7 +24,7 @@
 // accessors (`window_global::WindowEventHandlerAccess` answers the realm's
 // fixed `on*` globals before the bootstrap replaces them).
 // History (history.idl) is bound in full (`history::HistoryBinding` over
-// interaction's History, whose HistoryEnvironment the Page implements). Its
+// interaction's History, whose NavigationApiEnvironment the Page implements). Its
 // receiver is the Window's History wrapper in the native wrapper store, not
 // a Window-owned object id, so the facade selects it by the wrapper's
 // native owner (`bindings::DispatchHistory`). Not routed yet: the bootstrap

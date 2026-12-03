@@ -2,6 +2,7 @@
 //! owner; the frame lends its current loader and routes browser traversals.
 use crate::core::{
     html::anchor_element_utils::NavigateDispatchResult,
+    navigation_api::navigation_api::NavigationApiEnvironment,
     navigation_api::navigate_event_dispatch_params::{
         FrameLoadType, NavigateEventDispatchParams, NavigateEventType,
     },
@@ -12,41 +13,18 @@ use interaction_event_dispatch::bindings::script_invocation::{
 use navigation_history::{HistoryItemOwner, ScrollRestorationType, SerializedScriptValue};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-// TODO(I2): upward facet implemented by the browser window; merge into one upward facet per
-// direction.
-pub trait HistoryEnvironment {
-    fn IsFullyActive(&self) -> bool;
-    fn CurrentHistoryItem(&self) -> Option<Rc<HistoryItemOwner>>;
-    fn BackForwardLength(&self) -> usize;
-    fn Go(&self, invocation: &dyn ScriptInvocation, delta: i32);
-    fn NotifyCurrentHistoryItemChanged(&self);
-    fn URL(&self) -> String;
-    fn CompleteURL(&self, url: &str) -> Option<String>;
-    fn CanChangeToURLForHistoryApi(&self, url: &str) -> bool;
-    fn DispatchNavigateEvent(
-        &self,
-        invocation: &dyn ScriptInvocation,
-        params: Rc<NavigateEventDispatchParams>,
-    ) -> NavigateDispatchResult;
-    fn RunURLAndHistoryUpdateSteps(
-        &self,
-        invocation: &dyn ScriptInvocation,
-        params: &Rc<NavigateEventDispatchParams>,
-        load: FrameLoadType,
-    );
-}
 struct CachedState {
     serialized: Option<Rc<dyn SerializedScriptValue>>,
     value: Value,
 }
 pub struct History {
-    environment: Rc<dyn HistoryEnvironment>,
+    environment: Rc<dyn NavigationApiEnvironment>,
     // V8 private History state cache is per wrapper/world. Retain the exact
     // serialization identity, even when a replace reuses its HistoryItem.
     states: RefCell<HashMap<u64, CachedState>>,
 }
 impl History {
-    pub fn new(environment: Rc<dyn HistoryEnvironment>) -> Rc<Self> {
+    pub fn new(environment: Rc<dyn NavigationApiEnvironment>) -> Rc<Self> {
         Rc::new(Self {
             environment,
             states: Default::default(),
@@ -67,7 +45,7 @@ impl History {
             return None;
         }
         self.environment
-            .CurrentHistoryItem()
+            .GetHistoryItem()
             .and_then(|item| item.StateObject())
     }
     pub fn IsSameAsCurrentState(&self, state: &Option<Rc<dyn SerializedScriptValue>>) -> bool {
@@ -106,7 +84,7 @@ impl History {
         self.CheckActive(invocation)?;
         Ok(self
             .environment
-            .CurrentHistoryItem()
+            .GetHistoryItem()
             .map_or(ScrollRestorationType::Auto, |item| {
                 item.ScrollRestorationType()
             }))
@@ -117,7 +95,7 @@ impl History {
         value: ScrollRestorationType,
     ) -> Result<(), Value> {
         self.CheckActive(invocation)?;
-        let item = self.environment.CurrentHistoryItem().ok_or_else(|| {
+        let item = self.environment.GetHistoryItem().ok_or_else(|| {
             invocation.DOMException(
                 "SecurityError",
                 "May not use a History object associated with a Document that is not fully active",
@@ -169,7 +147,7 @@ impl History {
             == NavigateDispatchResult::Continue
         {
             self.environment
-                .RunURLAndHistoryUpdateSteps(invocation, &params, load);
+                .RunURLAndHistoryUpdateStepsForHistoryApi(invocation, &params, load);
         }
         Ok(())
     }

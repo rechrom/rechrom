@@ -130,32 +130,20 @@ pub struct DragOverlay {
 /// A borrowed cursor over the actual LayoutObject parent chain. Anonymous and
 /// pseudo objects preserve the source traversal; no DOM ancestor approximation
 /// or second layout model is admitted here.
-// TODO(I2): upward facet implemented by interaction_event_handling; merge into one upward facet
-// per direction.
+// Kept: documented upward facet, the resident LayoutObject parent chain the
+// event-handling layout loan (FrameDragLayoutObject) walks; LayoutObject lives
+// in a higher crate.
 pub trait DragLayoutCursor {
     fn NonPseudoNode(&self) -> Option<EventTargetRef>;
     fn Parent(&self) -> Option<Rc<dyn DragLayoutCursor>>;
     fn UserDrag(&self) -> EUserDrag;
     fn IsImage(&self) -> bool;
 }
-// TODO(I2): upward facet implemented by interaction_event_handling; merge into one upward facet
-// per direction.
-pub trait DraggableNodeContext {
-    fn SelectionContains(&self, origin: PointF) -> bool;
-    /// Node::GetLayoutObject() of one of the source frame Document's Nodes.
-    fn LayoutObject(&self, node: &EventTargetRef) -> Option<Rc<dyn DragLayoutCursor>>;
-    /// The source frame's live Document with its Nodes' EventTargets.
-    fn GetDocument(&self) -> Rc<DomEventTargets>;
-    /// Node::CanStartSelection() (node.cc), which reads the Node's
-    /// LayoutObject and its ancestors' user-select.
-    fn CanStartSelection(&self, node: &EventTargetRef) -> bool;
-    fn LoadsImagesAutomatically(&self) -> bool;
-}
 
 // Source: drag_controller.cc SelectTextInsteadOfDrag: a text node starts a
 // selection instead of a drag when it is editable, or when no inclusive
 // ancestor is a draggable HTMLElement and the node can start a selection.
-fn SelectTextInsteadOfDrag(context: &dyn DraggableNodeContext, node: &EventTargetRef) -> bool {
+fn SelectTextInsteadOfDrag(context: &dyn DragSourceContext, node: &EventTargetRef) -> bool {
     let document = context.GetDocument();
     let facts = document
         .ReadNode(node, |d, index| {
@@ -195,10 +183,18 @@ fn IsLiveHTMLAnchor(document: &DomEventTargets, node: &EventTargetRef) -> bool {
 /// HitTestResult, serializes the source with CreateMarkup, determines the
 /// drag overlay and starts the system drag through the Page's ChromeClient;
 /// each leaf here ends its layout loan before the controller returns to
-/// dispatch.
-// TODO(I2): upward facet implemented by interaction_event_handling; merge into one upward facet
-// per direction.
+/// dispatch. DraggableNode reads the same source frame (formerly
+/// `DraggableNodeContext`).
+// Kept: documented upward facet, the one drag-source facet the event-handling
+// MouseEventManager's source frame (FrameMouseDrag) implements.
 pub trait DragSourceContext {
+    fn SelectionContains(&self, origin: PointF) -> bool;
+    /// Node::GetLayoutObject() of one of the source frame Document's Nodes.
+    fn LayoutObject(&self, node: &EventTargetRef) -> Option<Rc<dyn DragLayoutCursor>>;
+    /// Node::CanStartSelection() (node.cc), which reads the Node's
+    /// LayoutObject and its ancestors' user-select.
+    fn CanStartSelection(&self, node: &EventTargetRef) -> bool;
+    fn LoadsImagesAutomatically(&self) -> bool;
     /// src->View() && src->ContentLayoutObject().
     fn HasViewAndContentLayout(&self) -> bool;
     fn GenerateOverlayBeforeDragStart(&self) -> bool;
@@ -241,7 +237,7 @@ impl DragController {
     // resolution are source policy, not a DOM/style adapter heuristic.
     pub fn DraggableNode(
         &self,
-        context: &dyn DraggableNodeContext,
+        context: &dyn DragSourceContext,
         start: &EventTargetRef,
         origin: PointF,
         delayed: bool,
