@@ -2,11 +2,9 @@
 // Source: core/loader/frame_load_request.cc:33-79,87-165,169-190;
 // .h:70-245. Source-window/script and blob capabilities retain native identity.
 use super::{navigation_policy::NavigationPolicy, resource_request::*};
-use crate::core::html::html_anchor_element::{AnchorFrameLoadRequest, AnchorResourceRequest};
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_input::base::time::time::TimeTicks;
 use std::{
-    any::Any,
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
 };
@@ -212,33 +210,21 @@ impl FrameLoadRequest {
         }
     }
 }
-impl AnchorResourceRequest for ResourceRequest {
-    fn AsAny(&self) -> &dyn Any {
-        self
-    }
-    fn IntoAny(self: Rc<Self>) -> Rc<dyn Any> {
-        self
-    }
-}
-impl AnchorFrameLoadRequest for FrameLoadRequest {
-    fn AsAny(&self) -> &dyn Any {
-        self
-    }
-    fn IntoAny(self: Rc<Self>) -> Rc<dyn Any> {
-        self
-    }
-    fn SetNavigationPolicy(&self, policy: NavigationPolicy) {
+// The HTMLAnchorElement navigation steps (html_anchor_element.cc:441-531)
+// on the loader request.
+impl FrameLoadRequest {
+    pub fn SetNavigationPolicy(&self, policy: NavigationPolicy) {
         self.navigation_policy.set(policy);
     }
-    fn SetClientNavigationReasonAnchorClick(&self) {
+    pub fn SetClientNavigationReasonAnchorClick(&self) {
         self.anchor_click.set(true);
         self.client_navigation_reason
             .set(ClientNavigationReason::AnchorClick);
     }
-    fn SetSourceElement(&self, source: &EventTargetRef) {
+    pub fn SetSourceElement(&self, source: &EventTargetRef) {
         *self.source_element.borrow_mut() = Some(source.clone());
     }
-    fn CleanNavigationTarget(&self, target: &str) -> String {
+    pub fn CleanNavigationTarget(&self, target: &str) -> String {
         if target.contains(['\n', '\r', '\t']) && target.contains('<') {
             self.Environment().CountUse("DanglingMarkupInTarget");
             if !target.ends_with('>') {
@@ -255,7 +241,7 @@ impl AnchorFrameLoadRequest for FrameLoadRequest {
         }
         target.into()
     }
-    fn HandleRelAttribute(&self, target: &str, relations: u32) {
+    pub fn HandleRelAttribute(&self, target: &str, relations: u32) {
         if relations & 0x1000 != 0 {
             self.never_send_referrer.set(true);
             self.resource.Mutate(|r| {
@@ -279,7 +265,7 @@ impl AnchorFrameLoadRequest for FrameLoadRequest {
             self.explicit_opener.set(true);
         }
     }
-    fn EnforceBlobUrlNoopenerIfNeeded(&self, url: &str) {
+    pub fn EnforceBlobUrlNoopenerIfNeeded(&self, url: &str) {
         if !url.starts_with("blob:") {
             return;
         }
@@ -294,7 +280,7 @@ impl AnchorFrameLoadRequest for FrameLoadRequest {
             self.Environment().ReportPartitioningBlobURLIssue(url);
         }
     }
-    fn SetTriggeringEventInfo(&self, trusted: bool) {
+    pub fn SetTriggeringEventInfo(&self, trusted: bool) {
         self.triggering_event_trusted.set(trusted);
         self.triggering_event_info.set(if trusted {
             TriggeringEventInfo::Trusted
@@ -302,13 +288,13 @@ impl AnchorFrameLoadRequest for FrameLoadRequest {
             TriggeringEventInfo::Untrusted
         });
     }
-    fn SetInputStartTime(&self, time: TimeTicks) {
+    pub fn SetInputStartTime(&self, time: TimeTicks) {
         self.input_start_time.set(time);
     }
-    fn Noopener(&self) -> bool {
+    pub fn Noopener(&self) -> bool {
         self.noopener.get()
     }
-    fn SetHrefTranslate(&self, value: &str) {
+    pub fn SetHrefTranslate(&self, value: &str) {
         *self.href_translate.borrow_mut() = Some(value.into());
     }
 }

@@ -6,6 +6,8 @@ use crate::default_actions_unit::default_event_handler::anchor::{AnchorEnvironme
 // ResourceRequest/FrameLoadRequest remain with the loader owner. These narrow
 // host calls preserve their source order and identity, including delayed tasks.
 
+use crate::core::loader::frame_load_request::FrameLoadRequest;
+use crate::core::loader::resource_request::ResourceRequest;
 use crate::core::loader::navigation_policy::{
     NavigationEventModifiers, NavigationPolicy, NavigationPolicyFromEvent,
 };
@@ -16,31 +18,8 @@ use interaction_event_dispatch::core::{
 use interaction_input::base::time::time::TimeTicks;
 use std::{cell::RefCell, rc::Rc};
 
-/// Opaque resident loader request. Mutations below run on that same owner.
-// TODO(I2): one impl (loader ResourceRequest); name the concrete owner once the browser anchor
-// host takes it.
-pub trait AnchorResourceRequest {
-    fn AsAny(&self) -> &dyn std::any::Any;
-    fn IntoAny(self: Rc<Self>) -> Rc<dyn std::any::Any>;
-}
 // Kept: embedder service, the handle of a task posted on the frame's task runner.
 pub trait AnchorNavigationTaskHandle {}
-// TODO(I2): one impl (loader FrameLoadRequest); name the concrete owner once the browser anchor
-// host takes it.
-pub trait AnchorFrameLoadRequest {
-    fn AsAny(&self) -> &dyn std::any::Any;
-    fn IntoAny(self: Rc<Self>) -> Rc<dyn std::any::Any>;
-    fn SetNavigationPolicy(&self, policy: NavigationPolicy);
-    fn SetClientNavigationReasonAnchorClick(&self);
-    fn SetSourceElement(&self, source: &EventTargetRef);
-    fn CleanNavigationTarget(&self, target: &str) -> String;
-    fn HandleRelAttribute(&self, target: &str, relations: u32);
-    fn EnforceBlobUrlNoopenerIfNeeded(&self, completed_url: &str);
-    fn SetTriggeringEventInfo(&self, is_trusted: bool);
-    fn SetInputStartTime(&self, time: TimeTicks);
-    fn Noopener(&self) -> bool;
-    fn SetHrefTranslate(&self, value: &str);
-}
 pub enum AnchorNavigationLookup {
     Ready(Rc<dyn AnchorNavigationTarget>),
     Pending(Rc<dyn AnchorNavigationPending>),
@@ -55,10 +34,10 @@ pub trait AnchorNavigationPending {
 }
 pub trait AnchorNavigationTarget {
     fn IsCurrentFrame(&self) -> bool;
-    fn NavigateStandard(&self, request: Rc<dyn AnchorFrameLoadRequest>);
+    fn NavigateStandard(&self, request: Rc<FrameLoadRequest>);
     fn NavigateStandardWithInvocation(
         &self,
-        request: Rc<dyn AnchorFrameLoadRequest>,
+        request: Rc<FrameLoadRequest>,
         invocation: Option<&dyn ScriptInvocation>,
     ) {
         let _ = invocation;
@@ -93,7 +72,7 @@ pub trait AnchorNavigationHost {
         download: &str,
         completed_url: &str,
         is_trusted: bool,
-        request: Rc<dyn AnchorResourceRequest>,
+        request: Rc<ResourceRequest>,
     );
     fn PostDelayedNavigationTask(
         &self,
@@ -103,11 +82,11 @@ pub trait AnchorNavigationHost {
     fn CreateHyperlinkFrameLoadRequest(
         &self,
         invocation: Option<&dyn ScriptInvocation>,
-        request: Rc<dyn AnchorResourceRequest>,
-    ) -> Option<Rc<dyn AnchorFrameLoadRequest>>;
+        request: Rc<ResourceRequest>,
+    ) -> Option<Rc<FrameLoadRequest>>;
     fn FindOrCreateFrameForNavigation(
         &self,
-        request: &Rc<dyn AnchorFrameLoadRequest>,
+        request: &Rc<FrameLoadRequest>,
         target: &str,
     ) -> AnchorNavigationLookup;
     fn HrefTranslateEnabled(&self) -> bool;
@@ -248,7 +227,7 @@ impl HTMLAnchorElementBase {
     pub fn NavigateToHyperlink(
         self: &Rc<Self>,
         invocation: Option<&dyn ScriptInvocation>,
-        request: Rc<dyn AnchorResourceRequest>,
+        request: Rc<ResourceRequest>,
         policy: NavigationPolicy,
         is_trusted: bool,
         time: TimeTicks,
@@ -290,7 +269,7 @@ impl HTMLAnchorElementBase {
     }
     fn FinishHyperlinkNavigation(
         &self,
-        request: Rc<dyn AnchorFrameLoadRequest>,
+        request: Rc<FrameLoadRequest>,
         frame: Option<Rc<dyn AnchorNavigationTarget>>,
         invocation: Option<&dyn ScriptInvocation>,
     ) {

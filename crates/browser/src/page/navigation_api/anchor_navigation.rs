@@ -426,10 +426,7 @@ impl AnchorNavigationTarget for AuxiliaryNavigationTarget {
     fn IsCurrentFrame(&self) -> bool {
         false
     }
-    fn NavigateStandard(&self, request: Rc<dyn AnchorFrameLoadRequest>) {
-        let Ok(request) = request.IntoAny().downcast::<FrameLoadRequest>() else {
-            return;
-        };
+    fn NavigateStandard(&self, request: Rc<FrameLoadRequest>) {
         let Some(environment) = self.environment.upgrade().filter(|e| e.Live()) else {
             return;
         };
@@ -450,17 +447,14 @@ impl AnchorNavigationTarget for LocalNavigationTarget {
     fn IsCurrentFrame(&self) -> bool {
         self.current
     }
-    fn NavigateStandard(&self, request: Rc<dyn AnchorFrameLoadRequest>) {
+    fn NavigateStandard(&self, request: Rc<FrameLoadRequest>) {
         self.NavigateStandardWithInvocation(request, None);
     }
     fn NavigateStandardWithInvocation(
         &self,
-        request: Rc<dyn AnchorFrameLoadRequest>,
+        request: Rc<FrameLoadRequest>,
         invocation: Option<&dyn ScriptInvocation>,
     ) {
-        let Ok(request) = request.IntoAny().downcast::<FrameLoadRequest>() else {
-            return;
-        };
         let Some(destination) = self.destination.upgrade().filter(|e| e.Live()) else {
             return;
         };
@@ -567,11 +561,8 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
         download: &str,
         completed_url: &str,
         is_trusted: bool,
-        request: Rc<dyn AnchorResourceRequest>,
+        request: Rc<ResourceRequest>,
     ) {
-        let Ok(request) = request.IntoAny().downcast::<ResourceRequest>() else {
-            return;
-        };
         anchor_element_utils::HandleDownloadAttributeWithInvocation(
             invocation,
             self,
@@ -627,12 +618,11 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
     fn CreateHyperlinkFrameLoadRequest(
         &self,
         invocation: Option<&dyn ScriptInvocation>,
-        request: Rc<dyn AnchorResourceRequest>,
-    ) -> Option<Rc<dyn AnchorFrameLoadRequest>> {
+        request: Rc<ResourceRequest>,
+    ) -> Option<Rc<FrameLoadRequest>> {
         if !self.Live() {
             return None;
         }
-        let request = request.IntoAny().downcast::<ResourceRequest>().ok()?;
         request.Mutate(|r| r.context = RequestContext::Hyperlink);
         let document = self.Document();
         let document = document.borrow();
@@ -652,12 +642,10 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
     }
     fn FindOrCreateFrameForNavigation(
         &self,
-        request: &Rc<dyn AnchorFrameLoadRequest>,
+        request: &Rc<FrameLoadRequest>,
         target: &str,
     ) -> AnchorNavigationLookup {
-        let Ok(request) = request.clone().IntoAny().downcast::<FrameLoadRequest>() else {
-            return AnchorNavigationLookup::Denied;
-        };
+        let request = request.clone();
         let Some(domain) = self.FrameDomain() else {
             return AnchorNavigationLookup::Denied;
         };

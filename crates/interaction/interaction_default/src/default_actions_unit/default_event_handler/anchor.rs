@@ -8,7 +8,10 @@ use crate::core::{
         anchor_element_utils::{ParseRelAttribute, ReferrerPolicyForAttribute},
         html_anchor_element::*,
     },
-    loader::{navigation_policy::NavigationEventModifiers, resource_request::ResourceRequest},
+    loader::{
+        frame_load_request::FrameLoadRequest, navigation_policy::NavigationEventModifiers,
+        resource_request::ResourceRequest,
+    },
 };
 use interaction_event_dispatch::{
     bindings::script_invocation::ScriptInvocation,
@@ -196,19 +199,16 @@ impl AnchorEnvironment {
     pub(crate) fn SendPings(&self, invocation: Option<&dyn ScriptInvocation>, url: &str, ping: Option<&str>) {
         self.host.SendPings(invocation, url, ping);
     }
-    pub(crate) fn CreateResourceRequest(&self, url: &str) -> Rc<dyn AnchorResourceRequest> {
+    pub(crate) fn CreateResourceRequest(&self, url: &str) -> Rc<ResourceRequest> {
         ResourceRequest::new(url)
     }
-    pub(crate) fn HandleReferrerPolicyAttribute(&self, request: &Rc<dyn AnchorResourceRequest>) {
+    pub(crate) fn HandleReferrerPolicyAttribute(&self, request: &Rc<ResourceRequest>) {
         let relations = self.LinkRelations();
         if let Some(policy) = self
             .Attribute("referrerpolicy")
             .and_then(|value| ReferrerPolicyForAttribute(&value, relations))
         {
             request
-                .AsAny()
-                .downcast_ref::<ResourceRequest>()
-                .expect("source anchor ResourceRequest")
                 .Mutate(|request| request.referrer_policy = policy);
         }
     }
@@ -245,7 +245,7 @@ impl AnchorEnvironment {
         download: &str,
         url: &str,
         trusted: bool,
-        request: Rc<dyn AnchorResourceRequest>,
+        request: Rc<ResourceRequest>,
     ) {
         self.host.HandleDownloadAttribute(
             invocation,
@@ -268,8 +268,8 @@ impl AnchorEnvironment {
     pub(crate) fn CreateHyperlinkFrameLoadRequest(
         &self,
         invocation: Option<&dyn ScriptInvocation>,
-        request: Rc<dyn AnchorResourceRequest>,
-    ) -> Option<Rc<dyn AnchorFrameLoadRequest>> {
+        request: Rc<ResourceRequest>,
+    ) -> Option<Rc<FrameLoadRequest>> {
         self.host
             .CreateHyperlinkFrameLoadRequest(invocation, request)
     }
@@ -286,7 +286,7 @@ impl AnchorEnvironment {
     }
     pub(crate) fn FindOrCreateFrameForNavigation(
         &self,
-        request: &Rc<dyn AnchorFrameLoadRequest>,
+        request: &Rc<FrameLoadRequest>,
         target: &str,
     ) -> AnchorNavigationLookup {
         self.host.FindOrCreateFrameForNavigation(request, target)
