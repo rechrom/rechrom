@@ -3463,6 +3463,7 @@ dependencies = [
  "foundation",
  "layout",
  "layout_style",
+ "layout_style_paint",
  "paint_artifact",
  "paint_input_types",
  "prepaint",
