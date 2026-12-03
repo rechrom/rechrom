@@ -23,6 +23,7 @@ pub enum FocusedPluginKeyboardState {
     },
 }
 
+// Kept: upward facet (WebFrameWidgetImpl -> the facade's frame binding). TODO(I2): merge per direction.
 pub trait WidgetKeyboardContext {
     type Frame;
     type Error;

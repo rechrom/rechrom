@@ -36,27 +36,10 @@ pub struct EventHandlerDragState {
     target: RefCell<Option<EventTargetRef>>,
     only_drag_over: Cell<bool>,
 }
-pub trait DragTargetPort {
-    fn HasView(&self) -> bool;
-    /// frame_->GetDocument(): the frame's live Document with its Nodes'
-    /// EventTargets.
-    fn GetDocument(&self) -> Rc<DomEventTargets>;
-    /// The inner element of event_handling_util::PerformMouseEventHitTest
-    /// at the event (event_handler.cc:1386-1390); the hit owner already
-    /// resolves decorative pseudo-elements.
-    fn HitTestInnerElement(&self, event: &WebMouseEvent) -> Option<EventTargetRef>;
-    fn UpdateAutoscroll(&self, target: Option<&EventTargetRef>, event: &WebMouseEvent);
-    fn DispatchSourceDrag(&self, event: &WebMouseEvent);
-    fn DispatchDrag(
-        &self,
-        kind: &str,
-        target: &EventTargetRef,
-        related: Option<&EventTargetRef>,
-        event: &WebMouseEvent,
-        data: &Rc<DataTransfer>,
-    ) -> WebInputEventResult;
-    fn ClearDragState(&self);
-}
+// The drop target port is the local root's FrameDragTarget
+// (mouse_drag_frame.rs): its frame, Document, hit test, autoscroll and drag
+// event dispatch.
+use super::mouse_drag_frame::FrameDragTarget;
 impl EventHandlerDragState {
     pub fn Clear(&self) {
         self.target.borrow_mut().take();
@@ -64,7 +47,7 @@ impl EventHandlerDragState {
     }
     pub fn UpdateDragAndDrop(
         &self,
-        port: &dyn DragTargetPort,
+        port: &FrameDragTarget<'_, '_>,
         event: &WebMouseEvent,
         data: &Rc<DataTransfer>,
     ) -> WebInputEventResult {
@@ -106,7 +89,7 @@ impl EventHandlerDragState {
     }
     pub fn CancelDragAndDrop(
         &self,
-        port: &dyn DragTargetPort,
+        port: &FrameDragTarget<'_, '_>,
         event: &WebMouseEvent,
         data: &Rc<DataTransfer>,
     ) {
@@ -120,7 +103,7 @@ impl EventHandlerDragState {
     }
     pub fn PerformDragAndDrop(
         &self,
-        port: &dyn DragTargetPort,
+        port: &FrameDragTarget<'_, '_>,
         event: &WebMouseEvent,
         data: &Rc<DataTransfer>,
     ) -> WebInputEventResult {

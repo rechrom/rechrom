@@ -147,6 +147,7 @@ fn DomNodeId(node: &dom::Node) -> i32 {
 }
 
 // Source: event_handler.cc:1120-1122,1140-1142,1199-1202,1298-1301,2547-2577.
+// Kept: upward facet (EventHandler -> the frame's Scrollbar owners in the facade's scrolling unit). TODO(I2): merge per direction.
 pub trait EventHandlerScrollbar {
     fn HandleGestureTapOrPress(
         &self,
@@ -162,28 +163,13 @@ pub trait EventHandlerScrollbar {
     fn MouseExited(&self);
 }
 
-/// The located context-menu transaction, shared by the full EventHandler and
-/// its call-scoped production binder. Hit results retain the original target.
-pub trait LocatedContextMenuSource {
-    type Target;
-    type Hit;
-    fn HasView(&self) -> bool;
-    fn ReleaseMousePress(&self);
-    fn LastScrollbarMouseUp(&self, event: &WebMouseEvent);
-    fn HitTestContextMenu(&self, event: &WebMouseEvent) -> Self::Hit;
-    fn UpdateStyleAndLayoutForContextMenu(&self);
-    fn InnerPossiblyPseudoElement(&self, hit: &Self::Hit) -> Option<Self::Target>;
-    fn DispatchContextMenuEvent(
-        &self,
-        target: Option<Self::Target>,
-        event: &WebMouseEvent,
-    ) -> WebInputEventResult;
-}
-// Source: event_handler.cc:2184-2223.
-pub fn SendLocatedContextMenu<S: LocatedContextMenuSource>(
-    source: &S,
+// Source: event_handler.cc:2184-2223. The located context-menu transaction
+// over the EventHandler and its input turn. Hit results retain the original
+// target.
+pub fn SendLocatedContextMenu(
+    source: &LocatedContextMenu<'_, '_>,
     event: &WebMouseEvent,
-    override_target: Option<S::Target>,
+    override_target: Option<dom::Node>,
 ) -> WebInputEventResult {
     if !source.HasView() {
         return WebInputEventResult::kNotHandled;
@@ -288,6 +274,7 @@ pub fn HandleLastScrollbarMouseMove(
 // ordered task runner: it holds the cancellable token and delivers the task
 // back as InteractionMutation::EventHandlerTimer. No clock or event pump is
 // owned by the translated EventHandler.
+// Kept: embedder service (the frame's task runner, implemented by the browser Page).
 pub trait EventHandlerTaskRunner {
     fn Stop(&self, timer: EventHandlerTimerKind);
     fn IsActive(&self, timer: EventHandlerTimerKind) -> bool;
@@ -404,7 +391,7 @@ pub struct EventHandlerTimerTask {
 pub struct EventHandlerMembers {
     pub frame_identity: Rc<()>,
     pub timers: Rc<EventHandlerTimers>,
-    pub event_handler_registry: Rc<dyn EventHandlerRegistry>,
+    pub event_handler_registry: Rc<dyn std::any::Any>,
     pub scroll_manager: Rc<ScrollManager>,
     /// EventHandler's scroll slice (interaction_scrolling), which owns
     /// mouse_wheel_event_manager_ over the same ScrollManager.
@@ -419,7 +406,9 @@ pub use super::event_handler_managers::{
     FrameSelectionController,
 };
 
-pub trait EventHandlerRegistry {}
+// frame_->GetEventHandlerRegistry() is held by identity only: the frame's
+// listener registry owner (the facade's PageDispatchState); listener and path
+// state stay there.
 // ScrollManager::SetResizeScrollableArea takes the PaintLayer and its
 // ScrollableArea (scroll_manager.h); the hit node's enclosing layer resizer
 // (PointerResizeArea, the LayoutBox's PaintLayerScrollableArea) stands for both.
@@ -464,6 +453,7 @@ impl ResizeScrollableArea for ResizeArea {
 // TextEventInputType stay with their event/editor owners. This port creates
 // the original event and synchronously dispatches it, retaining EventRef's
 // underlying-event identity across listener reentry.
+// Kept: upward facet (EventHandler -> InputMethodController in the facade's editing unit). TODO(I2): merge per direction.
 pub trait EventHandlerTextInput {
     type InputType;
     fn EventTargetNodeForDocument(&self) -> Option<EventTargetRef>;
@@ -513,6 +503,7 @@ pub fn DefaultTextInputEventHandler<T: EventHandlerTextInput>(event: &EventRef, 
 // Source: event_handler.cc:371-451. The readiness port describes the live
 // LayoutView, not a copied fragment tree. Lifecycle preparation is supplied
 // synchronously by Page at the source HitTest call, before the borrowed query.
+// Kept: upward facet (EventHandler -> the frame's resident hit test, implemented by the facade). TODO(I2): merge with EventHandlerFrame.
 pub trait EventHandlerHitTest {
     fn HasContentLayoutObject(&self) -> bool;
     fn HasView(&self) -> bool;
@@ -562,6 +553,7 @@ pub trait EventHandlerHitTest {
 // 1208-1245,1280-1286,1319-1339,1563-1640,2615-2631,2680-2690.
 // Frame identity and existing EventHandler handles are retained. These ports
 // do not expose mutable DOM/Layout storage or perform hit traversal policy.
+// Kept: upward facet (EventHandler -> LocalFrame, implemented by the facade's frame binding). TODO(I2): merge the frame facets into one.
 pub trait EventHandlerFrame<'scope> {
     /// Stable LocalFrame identity shared across call-scoped projections.
     fn Identity(&self) -> Rc<()>;
@@ -910,7 +902,7 @@ pub struct EventHandler {
     selection_controller_: Rc<FrameSelectionController>,
     hover_timer_: Rc<EventHandlerTimer>,
     cursor_update_timer_: Rc<EventHandlerTimer>,
-    event_handler_registry_: Rc<dyn EventHandlerRegistry>,
+    event_handler_registry_: Rc<dyn std::any::Any>,
     scroll_manager_: Rc<ScrollManager>,
     mouse_event_manager_: Rc<FrameMouseEventManager>,
     scroll_routing_: Rc<EventHandlerScrollRouting>,
@@ -995,6 +987,7 @@ pub trait LocalFrameDOMDispatch {
 /// the frame interfaces each EventHandler manager member is constructed over
 /// for one call. Lent by [`EventHandlerTurn::Dispatcher`]; never stored past
 /// the input.
+// Kept: upward facet (managers -> the frame's event dispatcher in the facade). TODO(I2): merge the dispatch facets into one.
 pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     /// The frame's interfaces KeyboardEventManager is constructed over for
     /// this call (keyboard_event_manager.cc:193-201).
@@ -1142,6 +1135,7 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
 /// never stored. It lends each frame's LocalFrame and dispatcher bound to
 /// this input, by the frame's identity; the frame's managers are
 /// EventHandler's own members and take the turn per call.
+// Kept: upward facet (the input turn that lends the frame facets, implemented by the facade's binding).
 pub trait EventHandlerTurn<'scope> {
     fn Frame(&self, frame: &Rc<()>) -> Rc<dyn EventHandlerFrame<'scope> + 'scope>;
     /// The frame with this identity bound to this input; None (failing the
@@ -1349,7 +1343,7 @@ impl<'scope> EventHandler {
     }
 
     // Source: event_handler.h:268-270.
-    pub fn GetEventHandlerRegistry(&self) -> &Rc<dyn EventHandlerRegistry> {
+    pub fn GetEventHandlerRegistry(&self) -> &Rc<dyn std::any::Any> {
         &self.event_handler_registry_
     }
 
@@ -2517,13 +2511,11 @@ fn same_frame<'scope>(
 }
 
 /// EventHandler with the current input, as the located context-menu source.
-struct LocatedContextMenu<'a, 'scope> {
+pub struct LocatedContextMenu<'a, 'scope> {
     handler: &'a EventHandler,
     turn: &'a dyn EventHandlerTurn<'scope>,
 }
-impl<'scope> LocatedContextMenuSource for LocatedContextMenu<'_, 'scope> {
-    type Target = dom::Node;
-    type Hit = HitTestResult;
+impl<'scope> LocatedContextMenu<'_, 'scope> {
     fn HasView(&self) -> bool {
         self.handler.Frame(self.turn).HitTesting().HasView()
     }

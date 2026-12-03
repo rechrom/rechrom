@@ -303,24 +303,22 @@ impl<'scope> EventHandler {
         }
     }
 }
-impl<'scope>
-    crate::core::input::gesture_targeting::GestureTargetingQuery<HitTestResult>
-    for SourceGestureQuery<'_, 'scope>
-{
-    fn HitTypeForGesture(&self, kind: Type) -> u32 {
+// Source: event_handler.cc:2028-2075 (TargetGestureEvent's frame reads).
+impl<'scope> SourceGestureQuery<'_, 'scope> {
+    pub(crate) fn HitTypeForGesture(&self, kind: Type) -> u32 {
         self.0.GestureManager().GetHitTypeForGestureType(self.1, kind)
     }
-    fn Now(&self) -> TimeTicks {
+    pub(crate) fn Now(&self) -> TimeTicks {
         self.0.GestureTargeting().Now(self.1)
     }
-    fn LastShowPressTimestamp(&self) -> Option<TimeTicks> {
+    pub(crate) fn LastShowPressTimestamp(&self) -> Option<TimeTicks> {
         self.0.last_show_press_timestamp_.get()
     }
-    fn UpdateHoverActiveState(&self, active: bool, result: &HitTestResult) {
+    pub(crate) fn UpdateHoverActiveState(&self, active: bool, result: &HitTestResult) {
         self.0
             .UpdateCrossFrameHoverActiveState(self.1, active, result.InnerPossiblyPseudoElement());
     }
-    fn DeferTapActiveState(&self, result: &HitTestResult, delay: u64) -> Result<(), Self::Error> {
+    pub(crate) fn DeferTapActiveState(&self, result: &HitTestResult, delay: u64) -> Result<(), std::convert::Infallible> {
         self.0
             .last_deferred_tap_element_
             .replace(result.InnerElement().map(|element| element.AsNode()));
@@ -331,21 +329,20 @@ impl<'scope>
     }
 }
 
-struct SourceGestureQuery<'a, 'scope>(&'a EventHandler, &'a dyn EventHandlerTurn<'scope>);
-impl<'scope> crate::core::input::gesture_targeting::GestureTargetQuery<HitTestResult>
-    for SourceGestureQuery<'_, 'scope>
-{
-    type Error = std::convert::Infallible;
-    fn ShouldApplyTouchAdjustment(&self, event: &WebGestureEvent) -> bool {
+/// The EventHandler's gesture targeting turn (event_handler.cc:2028-2182).
+pub struct SourceGestureQuery<'a, 'scope>(&'a EventHandler, &'a dyn EventHandlerTurn<'scope>);
+// Source: event_handler.cc:2077-2145 (HitTestResultForGestureEvent's reads).
+impl<'scope> SourceGestureQuery<'_, 'scope> {
+    pub(crate) fn ShouldApplyTouchAdjustment(&self, event: &WebGestureEvent) -> bool {
         self.0.ShouldApplyTouchAdjustment(event)
     }
-    fn GestureCorrespondsToAdjustedTouch(&self, event: &WebGestureEvent) -> bool {
+    pub(crate) fn GestureCorrespondsToAdjustedTouch(&self, event: &WebGestureEvent) -> bool {
         self.0.GestureCorrespondsToAdjustedTouch(event)
     }
-    fn AdjustedTouchPoint(&self) -> gfx::PointF {
+    pub(crate) fn AdjustedTouchPoint(&self) -> gfx::PointF {
         self.0.cursor_state_.touch_adjustment_point_.get()
     }
-    fn HitTestRectSize(&self, width: f32, height: f32) -> PhysicalSize {
+    pub(crate) fn HitTestRectSize(&self, width: f32, height: f32) -> PhysicalSize {
         let (device, inspector, page) = self.0.GestureTargeting().AdjustmentScales(self.1);
         touch_adjustment::GetHitTestRectForAdjustment(
             PhysicalSize::new(LayoutUnit::from_f32(width), LayoutUnit::from_f32(height)),
@@ -354,7 +351,7 @@ impl<'scope> crate::core::input::gesture_targeting::GestureTargetQuery<HitTestRe
             page,
         )
     }
-    fn HitTest(&self, location: HitTestLocation, bits: u32) -> Result<HitTestResult, Self::Error> {
+    pub(crate) fn HitTest(&self, location: HitTestLocation, bits: u32) -> Result<HitTestResult, std::convert::Infallible> {
         Ok(self
             .0
             .Frame(self.1)
@@ -362,12 +359,12 @@ impl<'scope> crate::core::input::gesture_targeting::GestureTargetQuery<HitTestRe
             .Handler()
             .HitTestResultAtLocation(self.1, &location, bits, false))
     }
-    fn BestNodeForHitTestResult(
+    pub(crate) fn BestNodeForHitTestResult(
         &self,
         candidate: TouchAdjustmentCandidateType,
         location: &HitTestLocation,
         result: &HitTestResult,
-    ) -> Result<Option<gfx::Point>, Self::Error> {
+    ) -> Result<Option<gfx::Point>, std::convert::Infallible> {
         Ok(self
             .0
             .BestNodeForHitTestResult(self.1, candidate, location, result)

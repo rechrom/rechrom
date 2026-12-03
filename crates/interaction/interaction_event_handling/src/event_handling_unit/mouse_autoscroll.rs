@@ -117,30 +117,3 @@ impl ScrollAutoscrollController for PageMouseAutoscroll {
     }
 }
 
-/// MouseEventManager's complete autoscroll port borrows the current selection
-/// transaction; the retained controller never owns its listener dispatcher.
-pub struct PageMouseAutoscrollPort<'a> {
-    pub owner: &'a PageMouseAutoscroll,
-    pub frame: &'a dyn SelectionAutoscrollFrame,
-}
-impl crate::core::input::mouse_event_manager::MouseAutoscrollPort for PageMouseAutoscrollPort<'_> {
-    fn SelectionAutoscrollInProgress(&self) -> bool {
-        self.owner.SelectionAutoscrollInProgress()
-    }
-    fn StopAutoscroll(&self) {
-        self.owner.state.StopAutoscroll(self.frame);
-    }
-    fn MiddleClickAutoscrollInProgress(&self) -> bool {
-        self.owner.MiddleClickAutoscrollInProgress()
-    }
-    fn HasAutoscrollController(&self) -> bool {
-        true
-    }
-    fn StartAutoscrollForSelection(
-        &self,
-        layout: &crate::core::input::mouse_event_manager::MouseDragLayoutRef,
-    ) {
-        self.owner
-            .StartAutoscrollForSelection(self.frame, layout.AutoscrollLayout());
-    }
-}

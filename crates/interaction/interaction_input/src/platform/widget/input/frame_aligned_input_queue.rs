@@ -16,8 +16,7 @@ use crate::base::time::time::TimeTicks;
 use crate::platform::widget::input::main_thread_event_queue::{
     AsyncTouchMoveThrottlingPolicy, BeginMainFrameReason, DispatchType as QueueDispatchType,
     HandledEventCallback, InputEventResultState, IsRafAlignedInputEvent, MainThreadEventQueue,
-    MainThreadEventQueueClient, MainThreadEventQueueFeatures, MainThreadEventQueueServices,
-    QueueEventMetrics, QueueLatencyInfo, QueuePayloadAccess,
+    MainThreadEventQueueFeatures,
 };
 use crate::public::common::input::web_coalesced_input_event::WebCoalescedInputEvent;
 use crate::public::common::input::web_input_event::{
@@ -25,7 +24,7 @@ use crate::public::common::input::web_input_event::{
 };
 use crate::public::common::input::web_mouse_event::WebMouseEvent;
 use crate::public::common::input::web_mouse_wheel_event::{Phase, WebMouseWheelEvent};
-use crate::public::common::input::web_pointer_event::WebPointerEvent;
+use crate::public::common::input::web_pointer_event::{TouchState, WebPointerEvent};
 use crate::public::common::input::web_touch_event::WebTouchEvent;
 use crate::ui::events::gesture_detection::filtered_gesture_provider::{
     FilteredGestureProvider, GestureTouchActionFilterHandle, TouchAction,
@@ -192,7 +191,7 @@ pub type DidHandleInputEventSentToMain = Arc<dyn Fn(MainThreadEventAck) + Send +
 
 #[derive(Clone)]
 pub struct FrameAlignedInputQueue {
-    queue: Arc<MainThreadEventQueue<HostPorts>>,
+    queue: Arc<MainThreadEventQueue>,
     ports: Arc<HostPorts>,
 }
 
@@ -217,8 +216,6 @@ impl Default for FrameAlignedInputQueue {
             Some(ports.clone()),
             ports.clone(),
             true,
-            None,
-            None,
             MainThreadEventQueueFeatures {
                 resampling_input_events: false,
                 eligible_for_throttle_main_frame_to_60hz: false,
@@ -438,7 +435,7 @@ impl FrameAlignedInputQueue {
     ) -> Result<(), E> {
         let mut handle = |event: &WebCoalescedInputEvent<FrameLatency>,
                           _,
-                          callback: HandledEventCallback<HostPorts>| {
+                          callback: HandledEventCallback| {
             let payload = event
                 .Event()
                 .AsAny()
@@ -599,7 +596,7 @@ impl FrameAlignedInputQueue {
         };
         // Keep each original acknowledgement on MainThreadEventQueue's own
         // callback list, including events merged into a later touch move.
-        let callback: Option<HandledEventCallback<HostPorts>> = match &queued.input {
+        let callback: Option<HandledEventCallback> = match &queued.input {
             InputEvent::Wheel(wheel) => {
                 let requests = wheel.compositor_ack.clone();
                 let ports = self.ports.clone();
@@ -874,35 +871,38 @@ impl WebInputEventPayload for HostPayload {
 // Host tracing keeps the original Instant and sample count on HostPayload;
 // these source-associated values preserve acknowledgement and metrics types.
 #[derive(Clone, Default)]
-struct FrameLatency {
+pub struct FrameLatency {
     trace_id: i64,
     coalesced: bool,
 }
 
-impl QueueLatencyInfo for FrameLatency {
-    fn trace_id(&self) -> i64 {
+// The ui::LatencyInfo facts MainThreadEventQueue reads and writes.
+impl FrameLatency {
+    pub(crate) fn trace_id(&self) -> i64 {
         self.trace_id
     }
-    fn set_trace_id(&mut self, id: i64) {
+    pub(crate) fn set_trace_id(&mut self, id: i64) {
         self.trace_id = id;
     }
-    fn set_coalesced(&mut self) {
+    pub(crate) fn set_coalesced(&mut self) {
         self.coalesced = true;
     }
 }
 
-struct FrameMetrics;
-impl QueueEventMetrics for FrameMetrics {
-    fn CreateFromExistingForRawEvent(_: EventType, _: Option<&Self>) -> Option<Self> {
+pub struct FrameMetrics;
+// cc::EventMetrics: the host binding records no event metrics
+// (main_thread_event_queue.cc:91-95 CreateFromExisting yields none).
+impl FrameMetrics {
+    pub(crate) fn CreateFromExistingForRawEvent(_: EventType, _: Option<&Self>) -> Option<Self> {
         None
     }
-    fn IsScrollUpdate(&self) -> bool {
+    pub(crate) fn IsScrollUpdate(&self) -> bool {
         false
     }
-    fn CoalesceWith(&mut self, _: &Self) {}
+    pub(crate) fn CoalesceWith(&mut self, _: &Self) {}
 }
 
-struct HostPorts {
+pub struct HostPorts {
     document_generation: AtomicU64,
     needs_main_frame: AtomicBool,
     owner_thread: std::thread::ThreadId,
@@ -938,54 +938,51 @@ impl HostPorts {
     }
 }
 
-impl MainThreadEventQueueClient<HostPorts> for HostPorts {
-    fn HandleInputEvent(
+// Source: main_thread_event_queue.h:40-64 (MainThreadEventQueueClient).
+impl HostPorts {
+    pub(crate) fn HandleInputEvent(
         &self,
         _: &WebCoalescedInputEvent<FrameLatency>,
         _: Option<FrameMetrics>,
-        _: HandledEventCallback<HostPorts>,
+        _: HandledEventCallback,
     ) -> bool {
         unreachable!("Page supplies the synchronous borrowed dispatch port")
     }
-    fn InputEventsDispatched(&self, _: bool) {}
-    fn SetNeedsMainFrame(&self, _: BeginMainFrameReason, _: bool) {
+    pub(crate) fn InputEventsDispatched(&self, _: bool) {}
+    pub(crate) fn SetNeedsMainFrame(&self, _: BeginMainFrameReason, _: bool) {
         self.needs_main_frame.store(true, Ordering::Relaxed);
     }
-    fn RequestedMainFramePending(&self) -> bool {
+    pub(crate) fn RequestedMainFramePending(&self) -> bool {
         self.needs_main_frame.load(Ordering::Relaxed)
     }
 }
-impl MainThreadEventQueueServices for HostPorts {
-    type Latency = FrameLatency;
-    type Attribution = ();
-    type Metrics = FrameMetrics;
-    type Overscroll = ();
-    type TouchAction = ();
-    type PayloadAccess = Self;
-
-    fn Now(&self) -> TimeTicks {
+// The injected main-thread task runner, clock and scheduler hooks.
+impl HostPorts {
+    pub(crate) fn Now(&self) -> TimeTicks {
         self.TimeForInstant(Instant::now())
     }
-    fn MainThreadBelongsToCurrentThread(&self) -> bool {
+    pub(crate) fn MainThreadBelongsToCurrentThread(&self) -> bool {
         self.owner_thread == std::thread::current().id()
     }
-    fn CompositorThreadBelongsToCurrentThread(&self) -> bool {
+    pub(crate) fn CompositorThreadBelongsToCurrentThread(&self) -> bool {
         self.MainThreadBelongsToCurrentThread()
     }
-    fn PostTaskToMainThread(&self, _: Box<dyn FnOnce() + Send>) {
+    pub(crate) fn PostTaskToMainThread(&self, _: Box<dyn FnOnce() + Send>) {
         // Page executes this queue's task through DispatchEventsWith so it can
         // borrow the document executor synchronously. Retain the task request,
         // rather than an Arc callback cycle back to this queue owner.
         debug_assert!(self.MainThreadBelongsToCurrentThread());
         self.needs_dispatch_task.store(true, Ordering::Relaxed);
     }
-    fn WillPostInputEventToMainThread(&self, _: Type, _: &()) {}
-    fn WillHandleInputEventOnMainThread(&self, _: Type, _: &()) {}
-    fn DidHandleInputEventOnMainThread(&self, _: &WebInputEvent, _: bool, _: bool) {}
+    pub(crate) fn WillPostInputEventToMainThread(&self, _: Type, _: &()) {}
+    pub(crate) fn WillHandleInputEventOnMainThread(&self, _: Type, _: &()) {}
+    pub(crate) fn DidHandleInputEventOnMainThread(&self, _: &WebInputEvent, _: bool, _: bool) {}
 }
 
-impl QueuePayloadAccess for HostPorts {
-    fn TouchEvent(event: &dyn WebInputEventPayload) -> &WebTouchEvent {
+// Source: main_thread_event_queue.cc:380-383,468-510,543-554,693-696,897-901,
+// 987-1000: the queue's projections of the host input payloads.
+impl HostPorts {
+    pub(crate) fn TouchEvent(event: &dyn WebInputEventPayload) -> &WebTouchEvent {
         event
             .AsAny()
             .downcast_ref::<HostPayload>()
@@ -995,7 +992,7 @@ impl QueuePayloadAccess for HostPorts {
             .downcast_ref::<WebTouchEvent>()
             .expect("touch payload")
     }
-    fn TouchEventMut(event: &mut dyn WebInputEventPayload) -> &mut WebTouchEvent {
+    pub(crate) fn TouchEventMut(event: &mut dyn WebInputEventPayload) -> &mut WebTouchEvent {
         event
             .AsAnyMut()
             .downcast_mut::<HostPayload>()
@@ -1005,7 +1002,7 @@ impl QueuePayloadAccess for HostPorts {
             .downcast_mut::<WebTouchEvent>()
             .expect("touch payload")
     }
-    fn PointerFromMouse(event: &dyn WebInputEventPayload) -> WebPointerEvent {
+    pub(crate) fn PointerFromMouse(event: &dyn WebInputEventPayload) -> WebPointerEvent {
         let mouse = event
             .AsAny()
             .downcast_ref::<HostPayload>()
@@ -1016,7 +1013,7 @@ impl QueuePayloadAccess for HostPorts {
             .expect("mouse payload");
         WebPointerEvent::FromMouse(Type::kPointerRawUpdate, mouse)
     }
-    fn WrapPointerRawUpdate(
+    pub(crate) fn WrapPointerRawUpdate(
         event: &dyn WebInputEventPayload,
         pointer: WebPointerEvent,
     ) -> Box<dyn WebInputEventPayload> {
@@ -1059,7 +1056,7 @@ impl QueuePayloadAccess for HostPorts {
             },
         })
     }
-    fn WheelDispatchType(event: &dyn WebInputEventPayload) -> DispatchType {
+    pub(crate) fn WheelDispatchType(event: &dyn WebInputEventPayload) -> DispatchType {
         event
             .AsAny()
             .downcast_ref::<HostPayload>()
@@ -1070,7 +1067,7 @@ impl QueuePayloadAccess for HostPorts {
             .expect("wheel payload")
             .dispatch_type
     }
-    fn SetWheelDispatchType(event: &mut dyn WebInputEventPayload, value: DispatchType) {
+    pub(crate) fn SetWheelDispatchType(event: &mut dyn WebInputEventPayload, value: DispatchType) {
         event
             .AsAnyMut()
             .downcast_mut::<HostPayload>()
@@ -1081,7 +1078,7 @@ impl QueuePayloadAccess for HostPorts {
             .expect("wheel payload")
             .dispatch_type = value;
     }
-    fn GestureScrollBeginCursorControl(event: &dyn WebInputEventPayload) -> bool {
+    pub(crate) fn GestureScrollBeginCursorControl(event: &dyn WebInputEventPayload) -> bool {
         event
             .AsAny()
             .downcast_ref::<HostPayload>()
@@ -1093,6 +1090,32 @@ impl QueuePayloadAccess for HostPorts {
             .data
             .scroll_begin
             .cursor_control
+    }
+    pub(crate) fn TouchDispatchType(event: &dyn WebInputEventPayload) -> DispatchType {
+        Self::TouchEvent(event).dispatch_type
+    }
+    pub(crate) fn SetTouchDispatchType(event: &mut dyn WebInputEventPayload, value: DispatchType) {
+        Self::TouchEventMut(event).dispatch_type = value;
+    }
+    pub(crate) fn TouchStartOrFirstTouchMove(event: &dyn WebInputEventPayload) -> bool {
+        Self::TouchEvent(event).touch_start_or_first_touch_move
+    }
+    pub(crate) fn IsTouchSequenceStart(event: &dyn WebInputEventPayload) -> bool {
+        Self::TouchEvent(event).IsTouchSequenceStart()
+    }
+    pub(crate) fn TouchMovedBeyondSlopRegion(event: &dyn WebInputEventPayload) -> bool {
+        Self::TouchEvent(event).moved_beyond_slop_region
+    }
+    pub(crate) fn TouchesLength(event: &dyn WebInputEventPayload) -> usize {
+        Self::TouchEvent(event).touches_length
+    }
+    pub(crate) fn TouchPointState(event: &dyn WebInputEventPayload, index: usize) -> TouchState {
+        Self::TouchEvent(event).touches[index].state
+    }
+    // Calls the source WebPointerEvent(touch_event, touch_point) constructor.
+    pub(crate) fn PointerFromTouch(event: &dyn WebInputEventPayload, index: usize) -> WebPointerEvent {
+        let event = Self::TouchEvent(event);
+        WebPointerEvent::FromTouch(event, &event.touches[index])
     }
 }
 

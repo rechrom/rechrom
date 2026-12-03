@@ -1363,14 +1363,6 @@ impl<'a> Interaction<'a> {
     ) {
         self.units.event_handling.source_input.frame_view.settings.set(settings);
     }
-    /// The LocalFrameView's TapFriendlinessChecker, when the embedding has one.
-    pub(crate) fn SetTapFriendlinessChecker(
-        &self,
-        checker: Option<Rc<dyn crate::core::frame::local_frame_view::TapFriendlinessChecker>>,
-    ) {
-        *self.units.event_handling.source_input.frame_view.tap_friendliness_checker.borrow_mut() =
-            checker;
-    }
     pub(crate) fn DirectoryFilesChosen(
         &self,
         document: &InteractionDocument,

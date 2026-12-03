@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use foundation::focusgroup_flags::{FocusgroupBehavior, FocusgroupData, FocusgroupFlags};
 
 use super::focus_navigation::{FocusNavigationNode as Node, FocusgroupSegment};
+use super::focus_navigation_owner::KeyboardFocusgroup;
 
 // Source: focusgroup_controller_utils.h:26-43; .cc:172-300.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,14 +32,10 @@ pub enum FocusgroupItemPosition {
     kFirst,
     kLast,
 }
-pub trait DirectionalFocusgroupTree: FocusgroupTree {
-    fn V2Enabled(&self) -> bool;
-    fn WritingDirection(&self, node: Node) -> Option<foundation::WritingDirectionMode>;
-    fn IsTable(&self, node: Node) -> bool;
-    fn IsTableCell(&self, node: Node) -> bool;
-}
+// The directional queries (V2Enabled, WritingDirection, IsTable,
+// IsTableCell) are answered by the keyboard focusgroup turn itself.
 pub fn FocusgroupDirectionForEvent(
-    tree: &dyn DirectionalFocusgroupTree,
+    tree: &KeyboardFocusgroup<'_, '_>,
     element: Node,
     key: &str,
     modifiers: bool,
@@ -98,7 +95,7 @@ pub fn WrapsInDirection(flags: FocusgroupFlags, direction: FocusgroupDirection) 
         || flags.Intersects(FocusgroupFlags::kWrapBlock) && IsDirectionBlock(direction)
 }
 pub fn FindNearestFocusgroupAncestor(
-    tree: &dyn DirectionalFocusgroupTree,
+    tree: &KeyboardFocusgroup<'_, '_>,
     element: Node,
     kind: FocusgroupType,
 ) -> Option<Node> {
@@ -288,7 +285,7 @@ pub fn NextFocusgroupItemInDirection(
     }
     None
 }
-pub fn IsGridFocusgroupItem(tree: &dyn DirectionalFocusgroupTree, node: Node) -> bool {
+pub fn IsGridFocusgroupItem(tree: &KeyboardFocusgroup<'_, '_>, node: Node) -> bool {
     assert!(tree.V2Enabled());
     tree.IsFocusable(node) && tree.IsTableCell(node)
 }

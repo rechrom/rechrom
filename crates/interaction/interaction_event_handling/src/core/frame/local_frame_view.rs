@@ -26,9 +26,6 @@ pub trait LocalFrameView {
     /// LocalFrameView::ScrollableAreas() (local_frame_view.h
     /// scrollable_areas_).
     fn ScrollableAreas(&self) -> Vec<Rc<dyn GestureScrollableArea>>;
-    /// LocalFrameView::GetTapFriendlinessChecker() (local_frame_view.h);
-    /// None when the view has none.
-    fn GetTapFriendlinessChecker(&self) -> Option<Rc<dyn TapFriendlinessChecker>>;
     /// The frame's resident LayoutView (LocalFrameView::GetLayoutView() and
     /// the LayoutObjects its Nodes own), lent for one call as the borrowed
     /// `layout::output::LayoutOutput` after the frame's layout is current, as
@@ -124,6 +121,7 @@ pub trait LocalFrameView {
 /// The frame view's Scrollbars and resize areas as PointerEventManager and
 /// GestureManager reach them (scrollbar.h HandlePointerEvent /
 /// HandleGestureTapOrPress, paint_layer_scrollable_area.h resize).
+// Kept: upward facet (LocalFrameView -> the facade's scroll controls). TODO(I2): merge the LocalFrameView facets into one.
 pub trait FrameScrollControls {
     /// The pointer interface of a HitTestResult's Scrollbar.
     fn Scrollbar(
@@ -148,12 +146,8 @@ pub trait FrameScrollControls {
     fn Clear(&self);
 }
 
-/// TapFriendlinessChecker::RegisterTapEvent (tap_friendliness_checker.cc).
-pub trait TapFriendlinessChecker {
-    fn RegisterTapEvent(&self, node: u64);
-}
-
 /// The frame's Page (page.h) as the input managers read it.
+// Kept: upward facet (LocalFrame -> Page, implemented by the facade). TODO(I2): merge the LocalFrameView facets into one.
 pub trait LocalFramePage {
     /// Page::GetSettings() (settings.h), the fields GestureManager and
     /// SelectionController read; None without Settings.
@@ -229,18 +223,17 @@ pub trait LocalFramePage {
 
 /// VisualViewport's point conversions (visual_viewport.cc); None when the
 /// viewport's scale/offset owner is unavailable.
+// Kept: upward facet (LocalFrameView -> the Page's VisualViewport, implemented by the facade). TODO(I2): merge the LocalFrameView facets into one.
 pub trait VisualViewport {
     fn ViewportToRootFrame(&self, point: PointF) -> Option<PointF>;
     fn RootFrameToViewport(&self, point: PointF) -> Option<PointF>;
 }
 
 /// The embedding's owners of the LocalFrameView and Settings leaves above
-/// (the view's registered scrollable areas, its TapFriendlinessChecker and
-/// the Page's gesture Settings), set once per frame by the embedding.
+/// (the view's registered scrollable areas and the Page's gesture Settings), set once per frame by the embedding.
 pub struct LocalFrameViewOwners {
     pub scrollable_areas: RefCell<Option<Rc<dyn LocalFrameViewScrollableAreas>>>,
     pub settings: Cell<GestureSettings>,
-    pub tap_friendliness_checker: RefCell<Option<Rc<dyn TapFriendlinessChecker>>>,
 }
 impl Default for LocalFrameViewOwners {
     fn default() -> Self {
@@ -250,13 +243,13 @@ impl Default for LocalFrameViewOwners {
                 modal_context_menu: true,
                 ..Default::default()
             }),
-            tap_friendliness_checker: Default::default(),
         }
     }
 }
 
 /// The embedding's LocalFrameView::ScrollableAreas owner (the frame view's
 /// registered scrollable areas, local_frame_view.h scrollable_areas_).
+// Kept: upward facet (LocalFrameView -> the browser's registered ScrollableAreas). TODO(I2): merge the LocalFrameView facets into one.
 pub trait LocalFrameViewScrollableAreas {
     fn ScrollableAreas(&self) -> Vec<Rc<dyn GestureScrollableArea>>;
 }

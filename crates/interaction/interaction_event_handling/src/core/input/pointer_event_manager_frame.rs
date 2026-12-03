@@ -72,6 +72,7 @@ pub enum EventHandlerClass {
 /// MouseEventManager's dispatch of the frame's mouse, click and
 /// compatibility pointer events (mouse_event_manager.cc:197-374,
 /// pointer_event_manager.cc:1327-1410).
+// TODO(I2): combination alias over MouseClickDispatchPort + MousePointerEventDispatchPort; its only implementor is the facade's event dispatcher. Merge into the one upward dispatch facet.
 pub trait MouseFrameDispatch: MouseClickDispatchPort + MousePointerEventDispatchPort {}
 impl<T: MouseClickDispatchPort + MousePointerEventDispatchPort + ?Sized> MouseFrameDispatch for T {}
 

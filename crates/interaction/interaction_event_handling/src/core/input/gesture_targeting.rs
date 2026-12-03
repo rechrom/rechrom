@@ -14,6 +14,10 @@ use interaction_input::public::common::input::{
     web_gesture_event::WebGestureEvent, web_input_event::Type,
 };
 use std::cell::Cell;
+use std::convert::Infallible;
+
+// The query is the LocalFrame EventHandler's own targeting turn.
+use super::event_handler::{gesture::SourceGestureQuery, HitTestResult};
 
 // Source EventHandler.cc:1782-1824, shared by the original source facade and
 // its call-scoped production binding over the same touch adjustment cache.
@@ -47,20 +51,13 @@ pub fn GestureCorrespondsToAdjustedTouch(
     use_adjusted.get()
 }
 
-pub trait GestureTargetingQuery<R>: GestureTargetQuery<R> {
-    fn HitTypeForGesture(&self, kind: Type) -> u32;
-    fn Now(&self) -> TimeTicks;
-    fn LastShowPressTimestamp(&self) -> Option<TimeTicks>;
-    fn UpdateHoverActiveState(&self, active: bool, result: &R);
-    fn DeferTapActiveState(&self, result: &R, delay_microseconds: u64) -> Result<(), Self::Error>;
-}
 // Source EventHandler.cc:2028-2075. The source minimum interval and lifecycle
 // order are identical for both callers; host services only schedule the task.
-pub fn TargetGestureEvent<R, Q: GestureTargetingQuery<R>>(
-    query: &Q,
+pub fn TargetGestureEvent(
+    query: &SourceGestureQuery<'_, '_>,
     event: &WebGestureEvent,
     read_only: bool,
-) -> Result<GestureEventWithHitTestResults<R>, Q::Error> {
+) -> Result<GestureEventWithHitTestResults<HitTestResult>, Infallible> {
     let mut bits = query.HitTypeForGesture(event.GetType());
     let mut remaining = None;
     if read_only {
@@ -84,26 +81,11 @@ pub fn TargetGestureEvent<R, Q: GestureTargetingQuery<R>>(
     Ok(targeted)
 }
 
-pub trait GestureTargetQuery<R> {
-    type Error;
-    fn ShouldApplyTouchAdjustment(&self, event: &WebGestureEvent) -> bool;
-    fn GestureCorrespondsToAdjustedTouch(&self, event: &WebGestureEvent) -> bool;
-    fn AdjustedTouchPoint(&self) -> gfx::PointF;
-    fn HitTestRectSize(&self, width: f32, height: f32) -> PhysicalSize;
-    fn HitTest(&self, location: HitTestLocation, bits: u32) -> Result<R, Self::Error>;
-    fn BestNodeForHitTestResult(
-        &self,
-        candidate: TouchAdjustmentCandidateType,
-        location: &HitTestLocation,
-        result: &R,
-    ) -> Result<Option<gfx::Point>, Self::Error>;
-}
-
-pub fn HitTestResultForGestureEvent<R, Q: GestureTargetQuery<R>>(
-    query: &Q,
+pub fn HitTestResultForGestureEvent(
+    query: &SourceGestureQuery<'_, '_>,
     event: &WebGestureEvent,
     mut bits: u32,
-) -> Result<GestureEventWithHitTestResults<R>, Q::Error> {
+) -> Result<GestureEventWithHitTestResults<HitTestResult>, Infallible> {
     bits |= RequestType::kReadOnly as u32;
     let mut adjusted = event.clone();
     let mut size = PhysicalSize::default();

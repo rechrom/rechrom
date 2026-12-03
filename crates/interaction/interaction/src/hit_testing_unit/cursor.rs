@@ -504,7 +504,7 @@ pub struct CursorScreenInfo {
     pub preferred_color_scheme: source_cursor::ColorScheme,
 }
 
-/// ScrollManager already implements CursorScrollManager by reading its actual
+/// SelectCursor reads the concrete ScrollManager and its actual
 /// resize-area and frame AutoscrollController owners. Borrow that manager
 /// directly; no compatibility boolean or replacement scroll state is accepted.
 pub type ResidentCursorScrollOwner = interaction_scrolling::core::input::scroll_manager::ScrollManager;

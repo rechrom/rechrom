@@ -13,7 +13,7 @@
 use std::rc::Rc;
 
 use super::event_handler::{EventHandlerTurn, HitTestResult, LocalFrameEventDispatch};
-use super::event_handler_drag::{DragTargetPort, EventHandlerDragState};
+use super::event_handler_drag::EventHandlerDragState;
 use super::mouse_drag_layout;
 use super::mouse_event_manager::{
     MouseDragEvent, MouseDragFramePort, MouseDragNodePort, MouseDragPort, MouseDragSelectionPort,
@@ -456,20 +456,21 @@ impl DragTargetContext for FrameDragTarget<'_, '_> {
         self.state.PerformDragAndDrop(self, event, data) != WebInputEventResult::kNotHandled
     }
 }
-impl DragTargetPort for FrameDragTarget<'_, '_> {
-    fn HasView(&self) -> bool {
+// EventHandler's drop target reads (event_handler.cc:1376-1523).
+impl FrameDragTarget<'_, '_> {
+    pub(crate) fn HasView(&self) -> bool {
         self.source.HasView()
     }
-    fn GetDocument(&self) -> Rc<DomEventTargets> {
+    pub(crate) fn GetDocument(&self) -> Rc<DomEventTargets> {
         self.source.Document()
     }
     // event_handling_util::PerformMouseEventHitTest's inner element
     // (event_handler.cc:1386-1390).
-    fn HitTestInnerElement(&self, event: &WebMouseEvent) -> Option<EventTargetRef> {
+    pub(crate) fn HitTestInnerElement(&self, event: &WebMouseEvent) -> Option<EventTargetRef> {
         self.source
             .InnerElementAt(self.source.FromRootFrame(event.PositionInRootFrame()))
     }
-    fn UpdateAutoscroll(&self, target: Option<&EventTargetRef>, event: &WebMouseEvent) {
+    pub(crate) fn UpdateAutoscroll(&self, target: Option<&EventTargetRef>, event: &WebMouseEvent) {
         super::mouse_selection_frame::UpdateDragAndDropAutoscroll(
             self.source.turn,
             self.source.frame,
@@ -478,13 +479,13 @@ impl DragTargetPort for FrameDragTarget<'_, '_> {
             event,
         );
     }
-    fn DispatchSourceDrag(&self, event: &WebMouseEvent) {
+    pub(crate) fn DispatchSourceDrag(&self, event: &WebMouseEvent) {
         if self.source.DragSource().is_some() {
             self.Mouse()
                 .DispatchDragSrcEventWithPorts(&self.source.Ports(), "drag", event);
         }
     }
-    fn DispatchDrag(
+    pub(crate) fn DispatchDrag(
         &self,
         kind: &str,
         target: &EventTargetRef,
@@ -503,7 +504,7 @@ impl DragTargetPort for FrameDragTarget<'_, '_> {
     }
     // EventHandler::ClearDragState (event_handler.cc:1516-1523): the
     // ScrollManager's StopAutoscroll and the mouse capture.
-    fn ClearDragState(&self) {
+    pub(crate) fn ClearDragState(&self) {
         let dispatcher = self.source.dispatcher;
         self.scroll
             .StopAutoscrollWithNodeRelease(&|node| dispatcher.StopNodeAutoscroll(node));

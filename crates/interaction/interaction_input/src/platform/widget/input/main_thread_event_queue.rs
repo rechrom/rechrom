@@ -21,12 +21,8 @@ use crate::public::common::input::web_coalesced_input_event::WebCoalescedInputEv
 use crate::public::common::input::web_input_event::{
     DispatchType as EventDispatchType, Type, WebInputEvent, WebInputEventPayload,
 };
-use crate::public::common::input::web_mouse_event::WebMouseEvent;
-use crate::public::common::input::web_mouse_wheel_event::WebMouseWheelEvent;
-use crate::public::common::input::web_pointer_event::{TouchState, WebPointerEvent};
-use crate::public::common::input::web_touch_event::WebTouchEvent;
+use crate::public::common::input::web_pointer_event::TouchState;
 pub use crate::public::mojom::input::input_event_result::InputEventResultState;
-use crate::ui::events::types::event_type::EventType as UiEventType;
 
 // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:357-361,833-835,1081-1093
 // The embedding resolves Chromium feature values before constructing the
@@ -40,171 +36,26 @@ pub struct MainThreadEventQueueFeatures {
     pub async_touch_move_throttling_policy: AsyncTouchMoveThrottlingPolicy,
 }
 
-// Rust ports for the source's injected platform services and opaque owners.
-// Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.h:14-26,34-38,104-109,242-250
-pub trait QueueLatencyInfo: Clone + Send + Sync + 'static {
-    // Clone must copy the source latency value, including its component state;
-    // it may not turn a copied ui::LatencyInfo into a second mutable alias.
-    fn trace_id(&self) -> i64;
-    fn set_trace_id(&mut self, id: i64);
-    fn set_coalesced(&mut self);
-}
-
-pub trait QueueEventMetrics: Send + 'static {
-    // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:91-95
-    // Calls EventMetrics::CreateFromExisting with the source's
-    // kRendererCompositorFinished dispatch stage.
-    fn CreateFromExistingForRawEvent(
-        event_type: UiEventType,
-        original: Option<&Self>,
-    ) -> Option<Self>
-    where
-        Self: Sized;
-    fn IsScrollUpdate(&self) -> bool;
-    fn CoalesceWith(&mut self, other: &Self);
-}
-
-pub trait QueueInputPrediction<L: QueueLatencyInfo>: Send {
-    // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:360-361,885-888
-    fn SetResamplingEnabled(&mut self, enabled: bool);
-    fn HandleEvents(&mut self, event: &mut WebCoalescedInputEvent<L>, frame_time: TimeTicks);
-}
-
-pub trait QueueOneShotTimer: Send {
-    // The injected timer is bound to the same main runner as the queue. Start
-    // schedules a single callback; Stop and Drop invalidate that callback.
-    fn Start(&mut self, delay_microseconds: i64, callback: Box<dyn FnOnce() + Send>);
-    fn Stop(&mut self);
-}
-
-// Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:380-383,468-510,543-554,693-696,897-901,987-1000
-// These are borrowed projections of input payloads owned by this input crate.
-// They carry the source's fields and constructors while concrete touch and
-// gesture translation is admitted. Queue policy remains in this module.
-pub trait QueuePayloadAccess: Send + Sync + 'static {
-    fn TouchEvent(event: &dyn WebInputEventPayload) -> &WebTouchEvent {
-        event
-            .AsAny()
-            .downcast_ref::<WebTouchEvent>()
-            .expect("touch payload")
-    }
-    fn TouchEventMut(event: &mut dyn WebInputEventPayload) -> &mut WebTouchEvent {
-        event
-            .AsAnyMut()
-            .downcast_mut::<WebTouchEvent>()
-            .expect("touch payload")
-    }
-    fn PointerFromMouse(event: &dyn WebInputEventPayload) -> WebPointerEvent {
-        WebPointerEvent::FromMouse(
-            Type::kPointerRawUpdate,
-            event
-                .AsAny()
-                .downcast_ref::<WebMouseEvent>()
-                .expect("mouse payload"),
-        )
-    }
-    // Preserve embedding-only attribution around the source-generated raw
-    // payload. This hook does not select, coalesce, schedule or dispatch input.
-    fn WrapPointerRawUpdate(
-        _: &dyn WebInputEventPayload,
-        pointer: WebPointerEvent,
-    ) -> Box<dyn WebInputEventPayload> {
-        Box::new(pointer)
-    }
-    fn WheelDispatchType(event: &dyn WebInputEventPayload) -> EventDispatchType {
-        event
-            .AsAny()
-            .downcast_ref::<WebMouseWheelEvent>()
-            .expect("wheel payload")
-            .dispatch_type
-    }
-    fn SetWheelDispatchType(event: &mut dyn WebInputEventPayload, value: EventDispatchType) {
-        event
-            .AsAnyMut()
-            .downcast_mut::<WebMouseWheelEvent>()
-            .expect("wheel payload")
-            .dispatch_type = value;
-    }
-    fn GestureScrollBeginCursorControl(event: &dyn WebInputEventPayload) -> bool;
-    fn TouchDispatchType(event: &dyn WebInputEventPayload) -> EventDispatchType {
-        Self::TouchEvent(event).dispatch_type
-    }
-    fn SetTouchDispatchType(event: &mut dyn WebInputEventPayload, value: EventDispatchType) {
-        Self::TouchEventMut(event).dispatch_type = value;
-    }
-    fn TouchStartOrFirstTouchMove(event: &dyn WebInputEventPayload) -> bool {
-        Self::TouchEvent(event).touch_start_or_first_touch_move
-    }
-    fn IsTouchSequenceStart(event: &dyn WebInputEventPayload) -> bool {
-        Self::TouchEvent(event).IsTouchSequenceStart()
-    }
-    fn TouchMovedBeyondSlopRegion(event: &dyn WebInputEventPayload) -> bool {
-        Self::TouchEvent(event).moved_beyond_slop_region
-    }
-    fn TouchesLength(event: &dyn WebInputEventPayload) -> usize {
-        Self::TouchEvent(event).touches_length
-    }
-    fn TouchPointState(event: &dyn WebInputEventPayload, index: usize) -> TouchState {
-        Self::TouchEvent(event).touches[index].state
-    }
-    // Calls the source WebPointerEvent(touch_event, touch_point) constructor.
-    fn PointerFromTouch(event: &dyn WebInputEventPayload, index: usize) -> WebPointerEvent {
-        let event = Self::TouchEvent(event);
-        WebPointerEvent::FromTouch(event, &event.touches[index])
-    }
-}
-
-pub trait MainThreadEventQueueServices: Send + Sync + Sized + 'static {
-    type Latency: QueueLatencyInfo;
-    type Attribution: Clone + Default + Send + Sync + 'static;
-    type Metrics: QueueEventMetrics;
-    type Overscroll: Send + 'static;
-    type TouchAction: Copy + Send + 'static;
-    type PayloadAccess: QueuePayloadAccess;
-
-    fn Now(&self) -> TimeTicks;
-    fn MainThreadBelongsToCurrentThread(&self) -> bool;
-    fn CompositorThreadBelongsToCurrentThread(&self) -> bool;
-    // Preserve SingleThreadTaskRunner::PostTask: enqueue, never invoke inline.
-    fn PostTaskToMainThread(&self, task: Box<dyn FnOnce() + Send>);
-    fn WillPostInputEventToMainThread(&self, event_type: Type, attribution: &Self::Attribution);
-    fn WillHandleInputEventOnMainThread(&self, event_type: Type, attribution: &Self::Attribution);
-    fn DidHandleInputEventOnMainThread(
-        &self,
-        event: &WebInputEvent,
-        handled_application: bool,
-        requested_main_frame_pending: bool,
-    );
-}
+// Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.h:14-26,34-38,40-64,104-109,242-250
+// The source's injected task runners, scheduler, client, ui::LatencyInfo and
+// cc::EventMetrics owners are the frame-aligned host binding's concrete
+// owners (frame_aligned_input_queue.rs): HostPorts is the queue's services and
+// its MainThreadEventQueueClient, FrameLatency its latency value and
+// FrameMetrics its event metrics. Payload projections (cc:380-383,468-510,
+// 543-554,693-696,897-901,987-1000) are HostPorts' associated functions.
+// The source's InputEventPrediction (cc:360-361,885-888) and
+// raf_fallback_timer_ (cc:943-946) are not constructed: the Page's
+// rendering-opportunity owner guarantees delivery and input resampling is
+// disabled (FrameAlignedInputQueue).
+use super::frame_aligned_input_queue::{FrameLatency, FrameMetrics, HostPorts};
 
 // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.h:34-38
-pub type HandledEventCallback<B> = Box<
-    dyn FnOnce(
-            InputEventResultState,
-            &<B as MainThreadEventQueueServices>::Latency,
-            Option<<B as MainThreadEventQueueServices>::Overscroll>,
-            Option<<B as MainThreadEventQueueServices>::TouchAction>,
-        ) + Send,
->;
+// The host binding carries no overscroll or touch-action acknowledgement.
+pub type HandledEventCallback =
+    Box<dyn FnOnce(InputEventResultState, &FrameLatency, Option<()>, Option<()>) + Send>;
 
-// Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.h:40-64
-pub trait MainThreadEventQueueClient<B: MainThreadEventQueueServices>: Send + Sync {
-    fn HandleInputEvent(
-        &self,
-        event: &WebCoalescedInputEvent<B::Latency>,
-        metrics: Option<B::Metrics>,
-        handled_callback: HandledEventCallback<B>,
-    ) -> bool;
-    fn InputEventsDispatched(&self, raf_aligned: bool);
-    fn SetNeedsMainFrame(&self, reason: BeginMainFrameReason, urgent: bool);
-    fn RequestedMainFramePending(&self) -> bool;
-}
-
-type QueueOwner<B> = Arc<MainThreadEventQueue<B>>;
-type QueueTask<B> = dyn MainThreadEventQueueTask<QueueOwner<B>>;
-
-// Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:30
-const kMaxRafDelay: i64 = 5_000_000;
+type QueueOwner = Arc<MainThreadEventQueue>;
+type QueueTask = dyn MainThreadEventQueueTask<QueueOwner>;
 
 // Source: main_thread_event_queue.cc:861-880. Shared value-only admission rule.
 pub fn IsRafAlignedInputEvent(
@@ -226,8 +77,8 @@ pub fn IsRafAlignedInputEvent(
 // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:32-49
 struct QueuedClosure(Option<Box<dyn FnOnce() + Send>>);
 
-impl<B: MainThreadEventQueueServices> MainThreadEventQueueTask<QueueOwner<B>> for QueuedClosure {
-    fn FilterNewEvent(&mut self, other: &mut QueueTask<B>) -> FilterResult {
+impl MainThreadEventQueueTask<QueueOwner> for QueuedClosure {
+    fn FilterNewEvent(&mut self, other: &mut QueueTask) -> FilterResult {
         if other.IsWebInputEvent() {
             FilterResult::KeepIterating
         } else {
@@ -237,7 +88,7 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueueTask<QueueOwner<B>> fo
     fn IsWebInputEvent(&self) -> bool {
         false
     }
-    fn Dispatch(&mut self, _queue: &mut QueueOwner<B>) {
+    fn Dispatch(&mut self, _queue: &mut QueueOwner) {
         self.0.take().expect("closure dispatch is single-shot")();
     }
     fn AsAny(&self) -> &dyn Any {
@@ -260,39 +111,39 @@ fn IsGestureScroll(event_type: Type) -> bool {
 }
 
 // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:228-231
-struct CallbackInfo<B: MainThreadEventQueueServices> {
-    callback: HandledEventCallback<B>,
-    latency_info: B::Latency,
+struct CallbackInfo {
+    callback: HandledEventCallback,
+    latency_info: FrameLatency,
 }
 
 // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:324-327,336
-struct CallbackState<B: MainThreadEventQueueServices> {
-    callback: Option<HandledEventCallback<B>>,
-    blocking_coalesced_callbacks: VecDeque<(HandledEventCallback<B>, i64)>,
+struct CallbackState {
+    callback: Option<HandledEventCallback>,
+    blocking_coalesced_callbacks: VecDeque<(HandledEventCallback, i64)>,
 }
 
 // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:68-83,322-343
-struct QueuedWebInputEvent<B: MainThreadEventQueueServices> {
+struct QueuedWebInputEvent {
     // Before dispatch this Arc has one owner. The handled callback retains the
     // same frozen event owner, expressing source Unretained(this)+RetainedRef
     // without a pointer into a task that Rust would otherwise drop.
-    event_: Arc<WebCoalescedInputEvent<B::Latency>>,
+    event_: Arc<WebCoalescedInputEvent<FrameLatency>>,
     originally_cancelable_: bool,
-    callbacks_: Arc<Mutex<CallbackState<B>>>,
+    callbacks_: Arc<Mutex<CallbackState>>,
     known_by_scheduler_count_: usize,
-    attribution_: B::Attribution,
-    metrics_: Option<B::Metrics>,
+    attribution_: (),
+    metrics_: Option<FrameMetrics>,
 }
 
-impl<B: MainThreadEventQueueServices> QueuedWebInputEvent<B> {
+impl QueuedWebInputEvent {
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:70-83
     fn new(
-        event: WebCoalescedInputEvent<B::Latency>,
+        event: WebCoalescedInputEvent<FrameLatency>,
         originally_cancelable: bool,
-        callback: Option<HandledEventCallback<B>>,
+        callback: Option<HandledEventCallback>,
         known_by_scheduler: bool,
-        attribution: B::Attribution,
-        metrics: Option<B::Metrics>,
+        attribution: (),
+        metrics: Option<FrameMetrics>,
     ) -> Self {
         Self {
             event_: Arc::new(event),
@@ -309,12 +160,12 @@ impl<B: MainThreadEventQueueServices> QueuedWebInputEvent<B> {
 
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:85-99
     fn CreateForRawEvent(
-        event: WebCoalescedInputEvent<B::Latency>,
-        attribution: B::Attribution,
-        original_metrics: Option<&B::Metrics>,
+        event: WebCoalescedInputEvent<FrameLatency>,
+        attribution: (),
+        original_metrics: Option<&FrameMetrics>,
     ) -> Self {
         debug_assert_eq!(event.Event().Event().GetType(), Type::kPointerRawUpdate);
-        let metrics = B::Metrics::CreateFromExistingForRawEvent(
+        let metrics = FrameMetrics::CreateFromExistingForRawEvent(
             event.Event().Event().GetTypeAsUiEventType(),
             original_metrics,
         );
@@ -367,11 +218,11 @@ impl<B: MainThreadEventQueueServices> QueuedWebInputEvent<B> {
     }
 }
 
-impl<B: MainThreadEventQueueServices> MainThreadEventQueueTask<QueueOwner<B>>
-    for QueuedWebInputEvent<B>
+impl MainThreadEventQueueTask<QueueOwner>
+    for QueuedWebInputEvent
 {
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:122-169
-    fn FilterNewEvent(&mut self, other_task: &mut QueueTask<B>) -> FilterResult {
+    fn FilterNewEvent(&mut self, other_task: &mut QueueTask) -> FilterResult {
         if !other_task.IsWebInputEvent() {
             return FilterResult::StopIterating;
         }
@@ -388,7 +239,7 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueueTask<QueueOwner<B>>
     }
 
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:173-204
-    fn Dispatch(&mut self, queue: &mut QueueOwner<B>) {
+    fn Dispatch(&mut self, queue: &mut QueueOwner) {
         let owner = Arc::clone(queue);
         let result = self.DispatchWith(queue, &mut |event, metrics, callback| {
             Ok::<_, std::convert::Infallible>(
@@ -407,28 +258,28 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueueTask<QueueOwner<B>>
     }
 }
 
-impl<B: MainThreadEventQueueServices> QueuedWebInputEvent<B> {
+impl QueuedWebInputEvent {
     // The embedding borrows its document executor for this synchronous client
     // call. Queue ownership and acknowledgement order remain unchanged.
     fn DispatchWith<E>(
         &mut self,
-        queue: &QueueOwner<B>,
+        queue: &QueueOwner,
         dispatch: &mut impl FnMut(
-            &WebCoalescedInputEvent<B::Latency>,
-            Option<B::Metrics>,
-            HandledEventCallback<B>,
+            &WebCoalescedInputEvent<FrameLatency>,
+            Option<FrameMetrics>,
+            HandledEventCallback,
         ) -> Result<bool, E>,
     ) -> Result<(), E> {
         if self.originally_cancelable_
             && matches!(self.Event().GetType(), Type::kTouchMove | Type::kTouchEnd)
         {
             if queue.GetMainThreadOnly().should_unblock_touch_sequence {
-                B::PayloadAccess::SetTouchDispatchType(
+                HostPorts::SetTouchDispatchType(
                     self.mutable_coalesced_event().EventPointer(),
                     EventDispatchType::kEventNonBlocking,
                 );
             }
-            if B::PayloadAccess::TouchDispatchType(self.event_.Event())
+            if HostPorts::TouchDispatchType(self.event_.Event())
                 == EventDispatchType::kEventNonBlocking
             {
                 Self::RunCallbacks(
@@ -444,7 +295,7 @@ impl<B: MainThreadEventQueueServices> QueuedWebInputEvent<B> {
         let event = Arc::clone(&self.event_);
         let callbacks = Arc::clone(&self.callbacks_);
         let count = self.known_by_scheduler_count_;
-        let callback = Box::new(move |ack, latency: &B::Latency, overscroll, touch_action| {
+        let callback = Box::new(move |ack, latency: &FrameLatency, overscroll, touch_action| {
             Self::HandledEvent(
                 &queue_owner,
                 &event,
@@ -479,17 +330,17 @@ impl<B: MainThreadEventQueueServices> QueuedWebInputEvent<B> {
     }
 }
 
-impl<B: MainThreadEventQueueServices> QueuedWebInputEvent<B> {
+impl QueuedWebInputEvent {
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:206-226
     fn HandledEvent(
-        queue: &QueueOwner<B>,
-        event: &WebCoalescedInputEvent<B::Latency>,
-        callbacks: &Mutex<CallbackState<B>>,
+        queue: &QueueOwner,
+        event: &WebCoalescedInputEvent<FrameLatency>,
+        callbacks: &Mutex<CallbackState>,
         known_by_scheduler_count: usize,
         ack_result: InputEventResultState,
-        latency: &B::Latency,
-        overscroll: Option<B::Overscroll>,
-        touch_action: Option<B::TouchAction>,
+        latency: &FrameLatency,
+        overscroll: Option<()>,
+        touch_action: Option<()>,
     ) {
         Self::RunCallbacks(callbacks, ack_result, latency, overscroll, touch_action);
         for _ in 0..known_by_scheduler_count {
@@ -506,7 +357,7 @@ impl<B: MainThreadEventQueueServices> QueuedWebInputEvent<B> {
     }
 
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:232-247
-    fn TakeCallbacksInto(&mut self, callbacks: &mut Vec<CallbackInfo<B>>) {
+    fn TakeCallbacksInto(&mut self, callbacks: &mut Vec<CallbackInfo>) {
         let mut state = self.callbacks_.lock().unwrap();
         if let Some(callback) = state.callback.take() {
             callbacks.push(CallbackInfo {
@@ -528,7 +379,7 @@ impl<B: MainThreadEventQueueServices> QueuedWebInputEvent<B> {
     }
 
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:248-259
-    fn Unblock(&mut self) -> Option<CallbackInfo<B>> {
+    fn Unblock(&mut self) -> Option<CallbackInfo> {
         debug_assert!(matches!(
             self.Event().GetType(),
             Type::kTouchMove | Type::kTouchEnd
@@ -541,7 +392,7 @@ impl<B: MainThreadEventQueueServices> QueuedWebInputEvent<B> {
             debug_assert!(state.blocking_coalesced_callbacks.is_empty());
             state.callback.take().unwrap()
         };
-        B::PayloadAccess::SetTouchDispatchType(
+        HostPorts::SetTouchDispatchType(
             self.mutable_coalesced_event().EventPointer(),
             EventDispatchType::kEventNonBlocking,
         );
@@ -557,7 +408,7 @@ impl<B: MainThreadEventQueueServices> QueuedWebInputEvent<B> {
     }
 
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:263
-    fn attribution(&self) -> &B::Attribution {
+    fn attribution(&self) -> &() {
         &self.attribution_
     }
 
@@ -566,7 +417,7 @@ impl<B: MainThreadEventQueueServices> QueuedWebInputEvent<B> {
         self.event_.Event().Event()
     }
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:267
-    fn mutable_coalesced_event(&mut self) -> &mut WebCoalescedInputEvent<B::Latency> {
+    fn mutable_coalesced_event(&mut self) -> &mut WebCoalescedInputEvent<FrameLatency> {
         Arc::get_mut(&mut self.event_)
             .expect("queued event remains uniquely mutable until dispatch")
     }
@@ -580,11 +431,11 @@ impl<B: MainThreadEventQueueServices> QueuedWebInputEvent<B> {
 
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:274-298
     fn RunCallbacks(
-        callbacks: &Mutex<CallbackState<B>>,
+        callbacks: &Mutex<CallbackState>,
         ack_result: InputEventResultState,
-        latency: &B::Latency,
-        overscroll: Option<B::Overscroll>,
-        touch_action: Option<B::TouchAction>,
+        latency: &FrameLatency,
+        overscroll: Option<()>,
+        touch_action: Option<()>,
     ) {
         let (callback, coalesced) = {
             let mut state = callbacks.lock().unwrap();
@@ -610,10 +461,10 @@ impl<B: MainThreadEventQueueServices> QueuedWebInputEvent<B> {
     fn HandleTouchScrollStartQueued(&mut self) -> FilterResult {
         match self.Event().GetType() {
             Type::kTouchMove => {
-                if B::PayloadAccess::TouchDispatchType(self.event_.Event())
+                if HostPorts::TouchDispatchType(self.event_.Event())
                     == EventDispatchType::kBlocking
                 {
-                    B::PayloadAccess::SetTouchDispatchType(
+                    HostPorts::SetTouchDispatchType(
                         self.mutable_coalesced_event().EventPointer(),
                         EventDispatchType::kEventNonBlocking,
                     );
@@ -647,8 +498,8 @@ struct CompositorThreadOnly {
 }
 
 // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.h:221-237
-struct SharedState<B: MainThreadEventQueueServices> {
-    events_: MainThreadEventQueueTaskList<QueueOwner<B>>,
+struct SharedState {
+    events_: MainThreadEventQueueTaskList<QueueOwner>,
     sent_main_frame_request_: bool,
     sent_post_task_: bool,
     any_gsu_acked_as_consumed_: Option<bool>,
@@ -656,7 +507,7 @@ struct SharedState<B: MainThreadEventQueueServices> {
     last_async_touch_move_timestamp_: TimeTicks,
     unblock_touch_sequence_start_count_: i64,
 }
-impl<B: MainThreadEventQueueServices> Default for SharedState<B> {
+impl Default for SharedState {
     fn default() -> Self {
         Self {
             events_: MainThreadEventQueueTaskList::new(),
@@ -671,8 +522,8 @@ impl<B: MainThreadEventQueueServices> Default for SharedState<B> {
 }
 
 // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.h:66-111,189-267
-pub struct MainThreadEventQueue<B: MainThreadEventQueueServices> {
-    client_: Mutex<Option<Arc<dyn MainThreadEventQueueClient<B>>>>,
+pub struct MainThreadEventQueue {
+    client_: Mutex<Option<Arc<HostPorts>>>,
     allow_raf_aligned_input_: bool,
     main_thread_only_: Mutex<MainThreadOnly>,
     compositor_thread_only_: Mutex<CompositorThreadOnly>,
@@ -680,29 +531,22 @@ pub struct MainThreadEventQueue<B: MainThreadEventQueueServices> {
     needs_low_latency_: AtomicBool,
     needs_unbuffered_input_for_debugger_: AtomicBool,
     needs_low_latency_until_pointer_up_: AtomicBool,
-    shared_state_: Mutex<SharedState<B>>,
-    services_: Arc<B>,
-    raf_fallback_timer_: Mutex<Option<Box<dyn QueueOneShotTimer>>>,
-    event_predictor_: Mutex<Option<Box<dyn QueueInputPrediction<B::Latency>>>>,
+    shared_state_: Mutex<SharedState>,
+    services_: Arc<HostPorts>,
     features_: MainThreadEventQueueFeatures,
     cursor_control_in_progress_: Mutex<bool>,
 }
 
-impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
+impl MainThreadEventQueue {
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:345-367
-    // Services retain the injected task runners and scheduler. Timer and
-    // predictor are queue-owned, as in Chromium; neither is a global service.
+    // Services retain the injected task runners and scheduler. No fallback
+    // timer or input predictor is constructed (see above).
     pub fn new(
-        client: Option<Arc<dyn MainThreadEventQueueClient<B>>>,
-        services: Arc<B>,
+        client: Option<Arc<HostPorts>>,
+        services: Arc<HostPorts>,
         allow_raf_aligned_input: bool,
-        timer: Option<Box<dyn QueueOneShotTimer>>,
-        mut predictor: Option<Box<dyn QueueInputPrediction<B::Latency>>>,
         features: MainThreadEventQueueFeatures,
-    ) -> QueueOwner<B> {
-        if let Some(predictor) = predictor.as_mut() {
-            predictor.SetResamplingEnabled(features.resampling_input_events);
-        }
+    ) -> QueueOwner {
         Arc::new(Self {
             client_: Mutex::new(client),
             allow_raf_aligned_input_: allow_raf_aligned_input,
@@ -714,8 +558,6 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
             needs_low_latency_until_pointer_up_: AtomicBool::new(false),
             shared_state_: Mutex::new(SharedState::default()),
             services_: services,
-            raf_fallback_timer_: Mutex::new(timer),
-            event_predictor_: Mutex::new(predictor),
             features_: features,
             cursor_control_in_progress_: Mutex::new(false),
         })
@@ -723,7 +565,7 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
 
     // Rust borrow of the source nullable client pointer. No queue lock is held
     // across a client invocation, preserving synchronous listener reentry.
-    fn Client(&self) -> Option<Arc<dyn MainThreadEventQueueClient<B>>> {
+    fn Client(&self) -> Option<Arc<HostPorts>> {
         self.client_.lock().unwrap().clone()
     }
 
@@ -738,7 +580,7 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
         }
         let mut cursor_control = self.cursor_control_in_progress_.lock().unwrap();
         if event_type == Type::kGestureScrollBegin
-            && B::PayloadAccess::GestureScrollBeginCursorControl(event)
+            && HostPorts::GestureScrollBeginCursorControl(event)
         {
             *cursor_control = true;
         }
@@ -783,13 +625,13 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
 
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:442-577
     pub fn HandleEvent(
-        self: &QueueOwner<B>,
-        mut event: WebCoalescedInputEvent<B::Latency>,
+        self: &QueueOwner,
+        mut event: WebCoalescedInputEvent<FrameLatency>,
         original_dispatch_type: DispatchType,
         ack_result: InputEventResultState,
-        attribution: &B::Attribution,
-        metrics: Option<B::Metrics>,
-        mut callback: Option<HandledEventCallback<B>>,
+        attribution: &(),
+        metrics: Option<FrameMetrics>,
+        mut callback: Option<HandledEventCallback>,
         allow_main_gesture_scroll: bool,
     ) {
         // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:450-451
@@ -808,9 +650,9 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
         let mut originally_cancelable = false;
         if is_touch {
             originally_cancelable =
-                B::PayloadAccess::TouchDispatchType(event.Event()) == EventDispatchType::kBlocking;
+                HostPorts::TouchDispatchType(event.Event()) == EventDispatchType::kBlocking;
             if !is_blocking {
-                B::PayloadAccess::SetTouchDispatchType(
+                HostPorts::SetTouchDispatchType(
                     event.EventPointer(),
                     EventDispatchType::kListenersNonBlockingPassive,
                 );
@@ -819,14 +661,14 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
             if event.Event().Event().GetType() == Type::kTouchStart {
                 compositor.last_touch_start_forced_nonblocking_due_to_fling = false;
             }
-            if B::PayloadAccess::TouchStartOrFirstTouchMove(event.Event())
-                && B::PayloadAccess::TouchDispatchType(event.Event())
+            if HostPorts::TouchStartOrFirstTouchMove(event.Event())
+                && HostPorts::TouchDispatchType(event.Event())
                     == EventDispatchType::kBlocking
             {
                 if ack_result == InputEventResultState::kSetNonBlockingDueToFling
                     || compositor.last_touch_start_forced_nonblocking_due_to_fling
                 {
-                    B::PayloadAccess::SetTouchDispatchType(
+                    HostPorts::SetTouchDispatchType(
                         event.EventPointer(),
                         EventDispatchType::kListenersForcedNonBlockingDueToFling,
                     );
@@ -834,11 +676,11 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
                     compositor.last_touch_start_forced_nonblocking_due_to_fling = true;
                 }
             }
-            if B::PayloadAccess::IsTouchSequenceStart(event.Event()) {
+            if HostPorts::IsTouchSequenceStart(event.Event()) {
                 compositor.touch_sequence_start_enqueued_count += 1;
             }
             if is_blocking
-                && B::PayloadAccess::TouchDispatchType(event.Event())
+                && HostPorts::TouchDispatchType(event.Event())
                     != EventDispatchType::kBlocking
             {
                 is_blocking = false;
@@ -846,9 +688,9 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
         }
         if is_wheel {
             originally_cancelable =
-                B::PayloadAccess::WheelDispatchType(event.Event()) == EventDispatchType::kBlocking;
+                HostPorts::WheelDispatchType(event.Event()) == EventDispatchType::kBlocking;
             if !is_blocking {
-                B::PayloadAccess::SetWheelDispatchType(
+                HostPorts::SetWheelDispatchType(
                     event.EventPointer(),
                     EventDispatchType::kListenersNonBlockingPassive,
                 );
@@ -860,29 +702,29 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
         if self.has_pointerrawupdate_handlers_.load(Ordering::Relaxed) {
             if event.Event().Event().GetType() == Type::kMouseMove {
                 let raw = WebCoalescedInputEvent::FromOwnedEvent(
-                    B::PayloadAccess::WrapPointerRawUpdate(
+                    HostPorts::WrapPointerRawUpdate(
                         event.Event(),
-                        B::PayloadAccess::PointerFromMouse(event.Event()),
+                        HostPorts::PointerFromMouse(event.Event()),
                     ),
                     event.latency_info(),
                 );
-                self.QueueEvent(Box::new(QueuedWebInputEvent::<B>::CreateForRawEvent(
+                self.QueueEvent(Box::new(QueuedWebInputEvent::CreateForRawEvent(
                     raw,
                     attribution.clone(),
                     metrics.as_ref(),
                 )));
             } else if event.Event().Event().GetType() == Type::kTouchMove {
-                for index in 0..B::PayloadAccess::TouchesLength(event.Event()) {
-                    if B::PayloadAccess::TouchPointState(event.Event(), index)
+                for index in 0..HostPorts::TouchesLength(event.Event()) {
+                    if HostPorts::TouchPointState(event.Event(), index)
                         == TouchState::kStateMoved
                     {
-                        let mut pointer = B::PayloadAccess::PointerFromTouch(event.Event(), index);
+                        let mut pointer = HostPorts::PointerFromTouch(event.Event(), index);
                         pointer.SetType(Type::kPointerRawUpdate);
                         let raw = WebCoalescedInputEvent::FromOwnedEvent(
-                            B::PayloadAccess::WrapPointerRawUpdate(event.Event(), pointer),
+                            HostPorts::WrapPointerRawUpdate(event.Event(), pointer),
                             event.latency_info(),
                         );
-                        self.QueueEvent(Box::new(QueuedWebInputEvent::<B>::CreateForRawEvent(
+                        self.QueueEvent(Box::new(QueuedWebInputEvent::CreateForRawEvent(
                             raw,
                             attribution.clone(),
                             metrics.as_ref(),
@@ -892,7 +734,7 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
             }
         }
         let cloned_latency_info = callback.as_ref().map(|_| event.latency_info().clone());
-        let queued = QueuedWebInputEvent::<B>::new(
+        let queued = QueuedWebInputEvent::new(
             event,
             originally_cancelable,
             event_callback,
@@ -912,7 +754,7 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
     }
 
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:579-591
-    pub fn QueueClosure(self: &QueueOwner<B>, closure: Box<dyn FnOnce() + Send>) {
+    pub fn QueueClosure(self: &QueueOwner, closure: Box<dyn FnOnce() + Send>) {
         let needs_post_task = {
             let mut state = self.shared_state_.lock().unwrap();
             state
@@ -928,7 +770,7 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
     }
 
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:593-607
-    fn PossiblyScheduleMainFrame(self: &QueueOwner<B>) {
+    fn PossiblyScheduleMainFrame(self: &QueueOwner) {
         let needs_main_frame = {
             let mut state = self.shared_state_.lock().unwrap();
             if !state.sent_main_frame_request_
@@ -947,7 +789,7 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
     }
 
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:609-683
-    pub fn DispatchEvents(self: &QueueOwner<B>) {
+    pub fn DispatchEvents(self: &QueueOwner) {
         let result = self.DispatchEventsWith(&mut |event, metrics, callback| {
             Ok::<_, std::convert::Infallible>(
                 self.Client()
@@ -958,11 +800,11 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
     }
 
     pub fn DispatchEventsWith<E>(
-        self: &QueueOwner<B>,
+        self: &QueueOwner,
         dispatch: &mut impl FnMut(
-            &WebCoalescedInputEvent<B::Latency>,
-            Option<B::Metrics>,
-            HandledEventCallback<B>,
+            &WebCoalescedInputEvent<FrameLatency>,
+            Option<FrameMetrics>,
+            HandledEventCallback,
         ) -> Result<bool, E>,
     ) -> Result<(), E> {
         let mut events_to_process = {
@@ -1021,26 +863,22 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
     }
 
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:685-697
-    fn IsAsyncTouchMove(item: &QueueTask<B>) -> bool {
+    fn IsAsyncTouchMove(item: &QueueTask) -> bool {
         if !item.IsWebInputEvent() {
             return false;
         }
         let event = item
             .AsAny()
-            .downcast_ref::<QueuedWebInputEvent<B>>()
+            .downcast_ref::<QueuedWebInputEvent>()
             .expect("input task");
         event.Event().GetType() == Type::kTouchMove
-            && B::PayloadAccess::TouchMovedBeyondSlopRegion(event.event_.Event())
+            && HostPorts::TouchMovedBeyondSlopRegion(event.event_.Event())
             && !event.originally_cancelable()
     }
 
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:699-704
-    pub fn RafFallbackTimerFired(self: &QueueOwner<B>) {
+    pub fn RafFallbackTimerFired(self: &QueueOwner) {
         self.DispatchRafAlignedInput(self.services_.Now());
-    }
-    // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:706-708
-    pub fn ClearRafFallbackTimerForTesting(&self) {
-        self.raf_fallback_timer_.lock().unwrap().take();
     }
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:710-713
     pub fn IsEmptyForTesting(&self) -> bool {
@@ -1057,13 +895,13 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
                 .events_
                 .at(index)
                 .AsAny()
-                .downcast_ref::<QueuedWebInputEvent<B>>()
+                .downcast_ref::<QueuedWebInputEvent>()
                 .is_some_and(|event| event.Event().GetType() == event_type)
         })
     }
 
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:715-759
-    pub fn DispatchRafAlignedInput(self: &QueueOwner<B>, frame_time: TimeTicks) {
+    pub fn DispatchRafAlignedInput(self: &QueueOwner, frame_time: TimeTicks) {
         let result =
             self.DispatchRafAlignedInputWith(frame_time, &mut |event, metrics, callback| {
                 Ok::<_, std::convert::Infallible>(
@@ -1077,17 +915,14 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
     /// Run the source snapshot and dispatch path with a borrowed synchronous
     /// document executor. No input is buffered past its client callback.
     pub fn DispatchRafAlignedInputWith<E>(
-        self: &QueueOwner<B>,
+        self: &QueueOwner,
         frame_time: TimeTicks,
         dispatch: &mut impl FnMut(
-            &WebCoalescedInputEvent<B::Latency>,
-            Option<B::Metrics>,
-            HandledEventCallback<B>,
+            &WebCoalescedInputEvent<FrameLatency>,
+            Option<FrameMetrics>,
+            HandledEventCallback,
         ) -> Result<bool, E>,
     ) -> Result<(), E> {
-        if let Some(timer) = self.raf_fallback_timer_.lock().unwrap().as_mut() {
-            timer.Stop();
-        }
         let mut count = {
             let mut state = self.shared_state_.lock().unwrap();
             state.sent_main_frame_request_ = false;
@@ -1129,17 +964,17 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
     }
 
     fn DispatchTaskWith<E>(
-        self: &QueueOwner<B>,
-        task: &mut QueueTask<B>,
+        self: &QueueOwner,
+        task: &mut QueueTask,
         dispatch: &mut impl FnMut(
-            &WebCoalescedInputEvent<B::Latency>,
-            Option<B::Metrics>,
-            HandledEventCallback<B>,
+            &WebCoalescedInputEvent<FrameLatency>,
+            Option<FrameMetrics>,
+            HandledEventCallback,
         ) -> Result<bool, E>,
     ) -> Result<(), E> {
         if task.IsWebInputEvent() {
             task.AsAnyMut()
-                .downcast_mut::<QueuedWebInputEvent<B>>()
+                .downcast_mut::<QueuedWebInputEvent>()
                 .expect("input task")
                 .DispatchWith(self, dispatch)
         } else {
@@ -1149,25 +984,25 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
     }
 
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:761-764
-    fn PostTaskToMainThread(self: &QueueOwner<B>) {
+    fn PostTaskToMainThread(self: &QueueOwner) {
         let queue = Arc::clone(self);
         self.services_
             .PostTaskToMainThread(Box::new(move || queue.DispatchEvents()));
     }
 
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:766-844
-    fn QueueEvent(self: &QueueOwner<B>, mut event: Box<QueueTask<B>>) {
+    fn QueueEvent(self: &QueueOwner, mut event: Box<QueueTask>) {
         let is_raf_aligned = self.IsRafAlignedEvent(event.as_ref());
         let mut needs_main_frame = false;
         let mut needs_post_task = false;
         let mut unblocked_callback = None;
         let is_input_event = event.IsWebInputEvent();
         let mut input_event_type = Type::kUndefined;
-        let mut attribution = B::Attribution::default();
+        let mut attribution = ();
         if is_input_event {
             let queued = event
                 .AsAnyMut()
-                .downcast_mut::<QueuedWebInputEvent<B>>()
+                .downcast_mut::<QueuedWebInputEvent>()
                 .expect("input task");
             input_event_type = queued.Event().GetType();
             attribution = queued.attribution().clone();
@@ -1185,7 +1020,7 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
             {
                 unblocked_callback = event
                     .AsAnyMut()
-                    .downcast_mut::<QueuedWebInputEvent<B>>()
+                    .downcast_mut::<QueuedWebInputEvent>()
                     .expect("input task")
                     .Unblock();
             }
@@ -1222,31 +1057,31 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
     }
 
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:846-852
-    fn IsRawUpdateEvent(&self, item: &QueueTask<B>) -> bool {
+    fn IsRawUpdateEvent(&self, item: &QueueTask) -> bool {
         item.IsWebInputEvent()
             && item
                 .AsAny()
-                .downcast_ref::<QueuedWebInputEvent<B>>()
+                .downcast_ref::<QueuedWebInputEvent>()
                 .expect("input task")
                 .Event()
                 .GetType()
                 == Type::kPointerRawUpdate
     }
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:854-859
-    fn ShouldFlushQueue(&self, item: &QueueTask<B>) -> bool {
+    fn ShouldFlushQueue(&self, item: &QueueTask) -> bool {
         if self.IsRawUpdateEvent(item) {
             return false;
         }
         !self.IsRafAlignedEvent(item)
     }
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:861-880
-    fn IsRafAlignedEvent(&self, item: &QueueTask<B>) -> bool {
+    fn IsRafAlignedEvent(&self, item: &QueueTask) -> bool {
         if !item.IsWebInputEvent() {
             return false;
         }
         let event = item
             .AsAny()
-            .downcast_ref::<QueuedWebInputEvent<B>>()
+            .downcast_ref::<QueuedWebInputEvent>()
             .expect("input task");
         self.ShouldAlignEventType(event.Event().GetType())
     }
@@ -1263,32 +1098,24 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
         )
     }
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:882-890
-    pub fn HandleEventResampling(&self, item: &mut QueueTask<B>, frame_time: TimeTicks) {
-        if item.IsWebInputEvent() && self.allow_raf_aligned_input_ {
-            if let Some(predictor) = self.event_predictor_.lock().unwrap().as_mut() {
-                let event = item
-                    .AsAnyMut()
-                    .downcast_mut::<QueuedWebInputEvent<B>>()
-                    .expect("input task");
-                predictor.HandleEvents(event.mutable_coalesced_event(), frame_time);
-            }
-        }
-    }
+    // No event predictor is constructed, so the source's resampling branch
+    // (event_predictor_->HandleEvents) never runs.
+    pub fn HandleEventResampling(&self, _item: &mut QueueTask, _frame_time: TimeTicks) {}
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:892-930
     fn HandleEventOnMainThreadWith<E>(
         &self,
-        event: &WebCoalescedInputEvent<B::Latency>,
-        attribution: &B::Attribution,
-        metrics: Option<B::Metrics>,
-        callback: HandledEventCallback<B>,
+        event: &WebCoalescedInputEvent<FrameLatency>,
+        attribution: &(),
+        metrics: Option<FrameMetrics>,
+        callback: HandledEventCallback,
         dispatch: &mut impl FnMut(
-            &WebCoalescedInputEvent<B::Latency>,
-            Option<B::Metrics>,
-            HandledEventCallback<B>,
+            &WebCoalescedInputEvent<FrameLatency>,
+            Option<FrameMetrics>,
+            HandledEventCallback,
         ) -> Result<bool, E>,
     ) -> Result<bool, E> {
         if WebInputEvent::IsTouchEventType(event.Event().Event().GetType())
-            && B::PayloadAccess::IsTouchSequenceStart(event.Event())
+            && HostPorts::IsTouchSequenceStart(event.Event())
         {
             self.GetMainThreadOnly().touch_sequence_start_dequeued_count += 1;
         }
@@ -1321,21 +1148,10 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
         }
     }
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:932-949
-    fn SetNeedsMainFrame(self: &QueueOwner<B>, reason: BeginMainFrameReason, urgent: bool) {
+    fn SetNeedsMainFrame(self: &QueueOwner, reason: BeginMainFrameReason, urgent: bool) {
         if self.services_.MainThreadBelongsToCurrentThread() {
-            if let Some(timer) = self.raf_fallback_timer_.lock().unwrap().as_mut() {
-                // A queue-owned timer may not keep its owner alive forever.
-                // The source's this pointer is invalidated with that timer.
-                let queue = Arc::downgrade(self);
-                timer.Start(
-                    kMaxRafDelay,
-                    Box::new(move || {
-                        if let Some(queue) = queue.upgrade() {
-                            queue.RafFallbackTimerFired();
-                        }
-                    }),
-                );
-            }
+            // cc:30,943-946 restarts raf_fallback_timer_ (kMaxRafDelay); no
+            // fallback timer is constructed here (see above).
             if let Some(client) = self.Client() {
                 client.SetNeedsMainFrame(reason, urgent);
             }
@@ -1349,7 +1165,6 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
     pub fn ClearClient(&self) {
         debug_assert!(self.services_.MainThreadBelongsToCurrentThread());
         self.client_.lock().unwrap().take();
-        self.raf_fallback_timer_.lock().unwrap().take();
     }
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:957-959
     pub fn SetNeedsLowLatency(&self, value: bool) {
@@ -1390,8 +1205,8 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
         }
         {
             let mut main = self.GetMainThreadOnly();
-            if B::PayloadAccess::TouchStartOrFirstTouchMove(dispatched_event) {
-                let not_consumed_blocking = B::PayloadAccess::TouchDispatchType(dispatched_event)
+            if HostPorts::TouchStartOrFirstTouchMove(dispatched_event) {
+                let not_consumed_blocking = HostPorts::TouchDispatchType(dispatched_event)
                     == EventDispatchType::kBlocking
                     && ack_result == InputEventResultState::kNotConsumed;
                 if dispatched_event.Event().GetType() == Type::kTouchStart {
@@ -1419,28 +1234,28 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
                 }
                 let queued = task
                     .AsAnyMut()
-                    .downcast_mut::<QueuedWebInputEvent<B>>()
+                    .downcast_mut::<QueuedWebInputEvent>()
                     .expect("input task");
                 let event_type = queued.Event().GetType();
                 if event_type == Type::kTouchStart {
                     break;
                 }
                 if event_type == Type::kTouchMove
-                    && !B::PayloadAccess::TouchStartOrFirstTouchMove(queued.event_.Event())
-                    && B::PayloadAccess::TouchDispatchType(queued.event_.Event())
+                    && !HostPorts::TouchStartOrFirstTouchMove(queued.event_.Event())
+                    && HostPorts::TouchDispatchType(queued.event_.Event())
                         == EventDispatchType::kBlocking
                 {
-                    B::PayloadAccess::SetTouchDispatchType(
+                    HostPorts::SetTouchDispatchType(
                         queued.mutable_coalesced_event().EventPointer(),
                         EventDispatchType::kEventNonBlocking,
                     );
                     queued.TakeCallbacksInto(&mut callbacks);
                 }
                 if event_type == Type::kTouchEnd {
-                    if B::PayloadAccess::TouchDispatchType(queued.event_.Event())
+                    if HostPorts::TouchDispatchType(queued.event_.Event())
                         == EventDispatchType::kBlocking
                     {
-                        B::PayloadAccess::SetTouchDispatchType(
+                        HostPorts::SetTouchDispatchType(
                             queued.mutable_coalesced_event().EventPointer(),
                             EventDispatchType::kEventNonBlocking,
                         );
@@ -1470,7 +1285,7 @@ impl<B: MainThreadEventQueueServices> MainThreadEventQueue<B> {
         self.compositor_thread_only_.lock().unwrap()
     }
     // Source: third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc:1079-1101
-    fn ShouldThrottleAsyncTouchMoves(&self, state: &SharedState<B>) -> bool {
+    fn ShouldThrottleAsyncTouchMoves(&self, state: &SharedState) -> bool {
         if self.features_.unthrottle_async_touch_moves {
             if self.features_.async_touch_move_throttling_policy
                 == AsyncTouchMoveThrottlingPolicy::kUnthrottledAlways

@@ -4,27 +4,17 @@
 // html_dialog_element.cc:58-111,672-705.
 // Traversal operations borrow the existing DOM/flat-tree owner one node at a
 // time. These routines never retain a copied subtree or computed style.
-/// The DOM / flat-tree and focusability reads of the focus-delegate lookups
-/// (Element::GetFocusableArea / GetFocusDelegate, ContainerNode::
-/// GetAutofocusDelegate).
-pub trait FocusDelegateTree {
-    fn ShadowRoot(&self, node: u64) -> Option<u64>;
-    fn ShadowRootIsUserAgent(&self, root: u64) -> bool;
-    fn DelegatesFocus(&self, node: u64) -> bool;
-    fn FocusedElement(&self) -> Option<u64>;
-    fn ShadowIncludingInclusiveAncestor(&self, ancestor: u64, node: u64) -> bool;
-    fn NextElement(&self, root: u64, after: Option<u64>) -> Option<u64>;
-    fn FirstFlatChild(&self, node: u64) -> Option<u64>;
-    fn NextFlatNode(&self, node: u64, root: u64, skip_children: bool) -> Option<u64>;
-    fn IsElement(&self, node: u64) -> bool;
-    fn IsDialog(&self, node: u64) -> bool;
-    fn IsAutofocusable(&self, node: u64) -> bool;
-    fn IsFocusable(&self, node: u64) -> bool;
-    fn AdjustedTabIndex(&self, node: u64) -> i32;
-}
-/// The dialog focus steps' writes. The steps read the Document through a
-/// [`FocusDelegateTree`] that borrows it per query (the Document's
-/// `DocumentFocusDelegates`), so these writes run between the reads.
+// The DOM / flat-tree and focusability reads of the focus-delegate lookups
+// (Element::GetFocusableArea / GetFocusDelegate, ContainerNode::
+// GetAutofocusDelegate) are the Document's DocumentFocusDelegates.
+use super::element_mouse_focus::DocumentFocusDelegates;
+
+/// The dialog focus steps' writes. The steps read the Document through
+/// `DocumentFocusDelegates`, which borrows it per query, so these writes run
+/// between the reads.
+// TODO(I2): the one impl is interaction_default's PopupLifecycle (the
+// HTMLDialogElement owner). Move SetFocusForDialog / SetFocusForDialogLegacy
+// (html_dialog_element.cc) beside it and delete this trait.
 pub trait FocusDelegateEnvironment {
     fn Connected(&self, node: u64) -> bool;
     fn SetPreviousFocus(&self, dialog: u64, focused: Option<u64>);
@@ -35,8 +25,8 @@ pub trait FocusDelegateEnvironment {
 }
 
 // Source: element.cc:8345-8370.
-pub fn GetFocusableArea<E: FocusDelegateTree + ?Sized>(
-    e: &E,
+pub fn GetFocusableArea(
+    e: &DocumentFocusDelegates<'_>,
     node: u64,
     in_descendant_traversal: bool,
 ) -> Option<u64> {
@@ -53,7 +43,7 @@ pub fn GetFocusableArea<E: FocusDelegateTree + ?Sized>(
 }
 
 // Source: container_node.cc:1873-1901.
-pub fn GetAutofocusDelegate<E: FocusDelegateTree + ?Sized>(e: &E, root: u64) -> Option<u64> {
+pub fn GetAutofocusDelegate(e: &DocumentFocusDelegates<'_>, root: u64) -> Option<u64> {
     let mut element = e.NextElement(root, None);
     while let Some(node) = element {
         if e.IsAutofocusable(node) {
@@ -73,8 +63,8 @@ pub fn GetAutofocusDelegate<E: FocusDelegateTree + ?Sized>(e: &E, root: u64) -> 
 
 // Source: element.cc:8372-8403. The parameter participates in the source
 // virtual call chain; the current source body forwards it only recursively.
-pub fn GetFocusDelegate<E: FocusDelegateTree + ?Sized>(
-    e: &E,
+pub fn GetFocusDelegate(
+    e: &DocumentFocusDelegates<'_>,
     node: u64,
     _in_descendant_traversal: bool,
 ) -> Option<u64> {
@@ -105,9 +95,8 @@ pub fn GetFocusDelegate<E: FocusDelegateTree + ?Sized>(
 
 // Source: html_dialog_element.cc:58-111. FlatTreeTraversal skips the children
 // of nested dialogs, but still considers the nested dialog element itself.
-pub fn SetFocusForDialogLegacy<T, E>(t: &T, e: &E, dialog: u64)
+pub fn SetFocusForDialogLegacy<E>(t: &DocumentFocusDelegates<'_>, e: &E, dialog: u64)
 where
-    T: FocusDelegateTree + ?Sized,
     E: FocusDelegateEnvironment + ?Sized,
 {
     if !e.Connected(dialog) {
@@ -139,9 +128,8 @@ where
 }
 
 // Source: html_dialog_element.cc:672-705.
-pub fn SetFocusForDialog<T, E>(t: &T, e: &E, dialog: u64)
+pub fn SetFocusForDialog<E>(t: &DocumentFocusDelegates<'_>, e: &E, dialog: u64)
 where
-    T: FocusDelegateTree + ?Sized,
     E: FocusDelegateEnvironment + ?Sized,
 {
     e.SetPreviousFocus(dialog, t.FocusedElement());

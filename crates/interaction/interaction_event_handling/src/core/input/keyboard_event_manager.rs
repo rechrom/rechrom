@@ -169,6 +169,7 @@ fn MapKeyCodeForScroll(
 /// synchronous dispatcher and default handlers; focus and access-key actions
 /// finish before returning. Implementations must not retain borrowed Layout
 /// geometry or defer these operations beyond listener reentry.
+// Kept: upward facet (KeyboardEventManager -> the facade's Document services). TODO(I2): merge the keyboard facets into one per direction.
 pub trait KeyboardDocumentServices {
     fn DispatchEvent(&self, target: &EventTargetRef, event: EventRef) -> DispatchEventResult;
     fn Focus(&self, element: &EventTargetRef, params: &FocusParams);
@@ -185,6 +186,7 @@ pub trait KeyboardDocumentServices {
 /// same resident ScrollManager owner wheel and logical scroll use. A
 /// target without a LayoutObject yields a node whose `has_layout_object` is
 /// false, so ScrollManager keeps its focused/mouse/default ordering.
+// Kept: upward facet (KeyboardEventManager -> the facade's scroll node owners). TODO(I2): merge the keyboard facets into one per direction.
 pub trait KeyboardScrollNodes {
     fn ScrollNode(&self, target: &EventTargetRef) -> ScrollNodeRef;
 }
@@ -391,13 +393,11 @@ impl KeyboardEventWindow for KeyboardDocument<'_> {
 // Source: keyboard_event_manager.cc:253-254; DOM string operation at 214-216.
 // Both services use their original Unicode/keycode implementation; UTF-16 is
 // kept intact (including unpaired surrogates) instead of a lossy UTF-8 model.
+// Kept: embedder service (the host's KeycodeConverter for the current event).
 pub trait KeyboardManagerKeycodeConverter: KeyboardEventKeycodeConverter {
     fn IsDomKeyForModifier(&self, dom_key: u32) -> bool;
     fn IsEscapeDomKey(&self, dom_key: u32) -> bool;
     fn EventKeycodeConverter(&self) -> &dyn KeyboardEventKeycodeConverter;
-}
-pub trait KeyboardStringOperations {
-    fn DeprecatedLower(&self, text: &[u16]) -> Vec<u16>;
 }
 
 // Source: keyboard_event_manager.cc:273-280. This is only the widget's typed
@@ -416,15 +416,17 @@ pub enum KeyboardDisplayMode {
 // Source: keyboard_event_manager.cc:437,443,467,535,544,607,625,630,640,651
 // These ports call the real command/controller owners. No editor command is
 // projected into a string or interpreted by the keyboard manager.
+// Kept: upward facet (KeyboardEventManager -> Editor in the facade's editing unit). TODO(I2): merge the keyboard facets into one per direction.
 pub trait KeyboardEditor {
     fn HandleKeyboardEvent(&self, event: &KeyboardEventRef);
 }
-pub trait KeyboardSpatialNavigation {
-    fn HandleArrowKeyboardEvent(&self, event: &KeyboardEventRef) -> bool;
-    fn HandleEscapeKeyboardEvent(&self, event: &KeyboardEventRef);
-    fn HandleEnterKeyboardEvent(&self, event: &KeyboardEventRef);
-    fn HandleImeSubmitKeyboardEvent(&self, event: &KeyboardEventRef);
+// Page::GetSpatialNavigationController (spatial_navigation_controller.cc) is
+// not translated. Every call sits behind IsSpatialNavigationEnabled(), which
+// the embedding does not enable until it supplies that controller.
+fn SpatialNavigationControllerUnavailable() -> ! {
+    panic!("spatial navigation requires its source controller")
 }
+// Kept: upward facet (KeyboardEventManager -> Page). TODO(I2): merge the keyboard facets into one per direction.
 pub trait KeyboardPage<'scope> {
     fn IsFocusedOrMainFrame(&self, frame: &dyn KeyboardFrame<'scope>) -> bool;
     fn TabKeyCyclesThroughElements(&self) -> bool;
@@ -439,12 +441,12 @@ pub trait KeyboardPage<'scope> {
         let _ = scope;
         self.AdvanceFocus(focus_type, capabilities)
     }
-    fn SpatialNavigationController(&self) -> &dyn KeyboardSpatialNavigation;
 }
 // Source: keyboard_event_manager.cc:258-259,269,367-369,437,443,540,630
 // Frame has no rendering access here. Its getters return only the original
 // owners used by this source file, so fresh GetDocument/GetPage calls after
 // script observe navigation/detachment rather than a pre-dispatch snapshot.
+// Kept: upward facet (KeyboardEventManager -> LocalFrame). TODO(I2): merge the keyboard facets into one per direction.
 pub trait KeyboardFrame<'scope> {
     fn GetDocument(&self) -> Rc<KeyboardDocument<'scope>>;
     fn GetPage(&self) -> Option<Rc<dyn KeyboardPage<'scope> + 'scope>>;
@@ -484,7 +486,6 @@ pub struct KeyboardEventManager<'scope> {
     frame_: Rc<dyn KeyboardFrame<'scope> + 'scope>,
     scroll_manager_: Rc<ScrollManager>,
     keycodes_: Rc<dyn KeyboardManagerKeycodeConverter>,
-    strings_: Rc<dyn KeyboardStringOperations>,
     state: Rc<KeyboardEventManagerState>,
 }
 
@@ -537,13 +538,11 @@ impl<'scope> KeyboardEventManager<'scope> {
         frame: Rc<dyn KeyboardFrame<'scope> + 'scope>,
         scroll_manager: Rc<ScrollManager>,
         keycodes: Rc<dyn KeyboardManagerKeycodeConverter>,
-        strings: Rc<dyn KeyboardStringOperations>,
     ) -> Self {
         Self::WithState(
             frame,
             scroll_manager,
             keycodes,
-            strings,
             Rc::new(KeyboardEventManagerState::default()),
         )
     }
@@ -551,14 +550,12 @@ impl<'scope> KeyboardEventManager<'scope> {
         frame: Rc<dyn KeyboardFrame<'scope> + 'scope>,
         scroll_manager: Rc<ScrollManager>,
         keycodes: Rc<dyn KeyboardManagerKeycodeConverter>,
-        strings: Rc<dyn KeyboardStringOperations>,
         state: Rc<KeyboardEventManagerState>,
     ) -> Self {
         Self {
             frame_: frame,
             scroll_manager_: scroll_manager,
             keycodes_: keycodes,
-            strings_: strings,
             state,
         }
     }
@@ -577,9 +574,13 @@ impl<'scope> KeyboardEventManager<'scope> {
             .iter()
             .position(|unit| *unit == 0)
             .unwrap_or(evt.unmodified_text.len());
-        let key = self
-            .strings_
-            .DeprecatedLower(&evt.unmodified_text[..length]);
+        // String::DeprecatedLower; foundation's ICU translation keeps
+        // expanding/contextual mappings and unpaired UTF-16 surrogates.
+        let key = foundation::String::from_utf16(&evt.unmodified_text[..length])
+            .DeprecatedLower()
+            .Span16()
+            .unwrap_or_default()
+            .to_vec();
         let Some(elem) = self.frame_.GetDocument().GetElementByAccessKey(&key) else {
             return false;
         };
@@ -920,7 +921,7 @@ impl<'scope> KeyboardEventManager<'scope> {
         possible_focused_node: Option<&KeyboardNode<'_>>,
     ) {
         debug_assert_eq!(event.borrow().r#type(), "keydown");
-        let Some(page) = self.frame_.GetPage() else {
+        let Some(_page) = self.frame_.GetPage() else {
             return;
         };
         if self.frame_.HandleFocusgroupKeyboardEvent(event) {
@@ -931,13 +932,8 @@ impl<'scope> KeyboardEventManager<'scope> {
             && !self.frame_.GetDocument().InDesignMode()
             && !IsPageUpOrDownKeyEvent(event.borrow().keyCode(), event.borrow().GetModifiers())
         {
-            if page
-                .SpatialNavigationController()
-                .HandleArrowKeyboardEvent(event)
-            {
-                event.borrow_mut().SetDefaultHandled();
-                return;
-            }
+            // page->GetSpatialNavigationController().HandleArrowKeyboardEvent.
+            SpatialNavigationControllerUnavailable();
         }
         if event
             .borrow()
@@ -1017,13 +1013,13 @@ impl<'scope> KeyboardEventManager<'scope> {
 
     // Source: keyboard_event_manager.cc:618-631
     fn DefaultEscapeEventHandler(&self, event: &KeyboardEventRef) {
-        let Some(page) = self.frame_.GetPage() else {
+        let Some(_page) = self.frame_.GetPage() else {
             return;
         };
         let document = self.frame_.GetDocument();
         if self.frame_.IsSpatialNavigationEnabled() && !document.InDesignMode() {
-            page.SpatialNavigationController()
-                .HandleEscapeKeyboardEvent(event);
+            // page->GetSpatialNavigationController().HandleEscapeKeyboardEvent.
+            SpatialNavigationControllerUnavailable();
         }
         document.LoseInterestInAllElements();
         self.frame_.CloseWatcherEscapeKeyHandler(event);
@@ -1031,23 +1027,23 @@ impl<'scope> KeyboardEventManager<'scope> {
 
     // Source: keyboard_event_manager.cc:633-642
     fn DefaultEnterEventHandler(&self, event: &KeyboardEventRef) {
-        let Some(page) = self.frame_.GetPage() else {
+        let Some(_page) = self.frame_.GetPage() else {
             return;
         };
         if self.frame_.IsSpatialNavigationEnabled() && !self.frame_.GetDocument().InDesignMode() {
-            page.SpatialNavigationController()
-                .HandleEnterKeyboardEvent(event);
+            // page->GetSpatialNavigationController().HandleEnterKeyboardEvent.
+            SpatialNavigationControllerUnavailable();
         }
     }
 
     // Source: keyboard_event_manager.cc:644-653
     fn DefaultImeSubmitHandler(&self, event: &KeyboardEventRef) {
-        let Some(page) = self.frame_.GetPage() else {
+        let Some(_page) = self.frame_.GetPage() else {
             return;
         };
         if self.frame_.IsSpatialNavigationEnabled() && !self.frame_.GetDocument().InDesignMode() {
-            page.SpatialNavigationController()
-                .HandleImeSubmitKeyboardEvent(event);
+            // page->GetSpatialNavigationController().HandleImeSubmitKeyboardEvent.
+            SpatialNavigationControllerUnavailable();
         }
     }
 
@@ -1125,6 +1121,7 @@ static g_override_caps_lock_state: AtomicU8 = AtomicU8::new(OverrideCapsLockStat
 // Source: keyboard_event_manager.cc:665-666,681-692. The source non-Mac
 // zero/false branches are retained above.
 pub use interaction_input::ui::events::keyboard_modifiers::NativeKeyboardModifiers;
+// Kept: embedder service (platform modifier and caps-lock state).
 pub trait KeyboardPlatformModifiers {
     fn GetCurrentKeyModifiers(&self) -> Result<NativeKeyboardModifiers, &'static str>;
 }

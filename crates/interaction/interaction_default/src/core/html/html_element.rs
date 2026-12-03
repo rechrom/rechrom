@@ -43,7 +43,7 @@ pub struct HTMLElement;
 // HTMLElement's native arrow-key virtual (html_element.cc:4163-4169) is
 // FocusUnit code: interaction_focus core/html/html_element.rs.
 pub use interaction_focus::core::html::html_element::{
-    HTMLElementNativeArrowKeyState, NativeArrowKeyAxes,
+    NativeArrowKeyAxes,
 };
 
 impl HTMLElement {

@@ -38,6 +38,8 @@ use crate::public::mojom::input::focus_type::FocusType;
 /// The Page -> engine edges of one LocalFrame's focus owners. Each call is
 /// answered at the time it is made; nothing is queued past a focus/blur
 /// listener, and none has a successful missing-owner default.
+// Kept: upward facet (LocalFrame focus owners -> the browser Page's Document
+// lifecycle and LayoutView).
 pub trait LocalFrameFocusHost {
     /// LocalFrameView's LayoutView, lent for one read. False when the frame
     /// no longer has a live Layout owner (the read did not run).

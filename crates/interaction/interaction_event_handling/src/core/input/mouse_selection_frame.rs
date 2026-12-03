@@ -41,7 +41,7 @@ use interaction_input::ui::base::mojom::menu_source_type::MenuSourceType;
 use super::event_handler::{EventHandlerTurn, HitTestResult as Hit, LocalFrameEventDispatch};
 use super::event_handler_managers::{MouseDefaultEvent, MouseDefaultFramePorts};
 use super::mouse_event_manager::{
-    MouseDragLayout, MouseDragLayoutRef, MouseDraggedDefaultPort, MouseEventManagerState,
+    MouseDragLayoutRef, MouseDraggedDefaultPort, MouseEventManagerState,
     MousePressDefaultPort, MouseReleaseDefaultPort,
 };
 use crate::core::frame::local_frame_view::{LocalFramePage, LocalFrameView};
@@ -239,9 +239,11 @@ impl FrameMouseDefaults<'_, '_> {
 }
 
 /// The node's LayoutObject as the AutoscrollController's LayoutBox.
-struct FrameDragLayout(Rc<dyn AutoscrollLayout>);
-impl MouseDragLayout for FrameDragLayout {
-    fn AutoscrollLayout(&self) -> Rc<dyn AutoscrollLayout> {
+pub struct FrameDragLayout(Rc<dyn AutoscrollLayout>);
+impl FrameDragLayout {
+    /// Same resident layout owner consumed by Chromium's selection
+    /// autoscroll; it carries identity, never a copied layout input tree.
+    pub fn AutoscrollLayout(&self) -> Rc<dyn AutoscrollLayout> {
         self.0.clone()
     }
 }

@@ -78,7 +78,7 @@ pub fn UpdateSelectionOnFocus<E: ElementSelectionOnFocus>(
 // element.cc:8954-9042) are FocusUnit code: interaction_focus
 // core/dom/element.rs.
 pub use interaction_focus::core::dom::element::{
-    ElementMouseFocusability, ElementNativeArrowKeyState, FocusableState, IsFocusableState,
+    FocusableState, IsFocusableState,
     IsMouseFocusable, NativeArrowKeyAxes,
 };
 

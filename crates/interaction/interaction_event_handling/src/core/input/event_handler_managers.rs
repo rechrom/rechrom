@@ -35,11 +35,10 @@ use super::mouse_event_manager::DragHandlingResult;
 use super::mouse_drag_frame::{DragHit, FrameMouseDrag};
 use super::keyboard_event_manager::{
     KeyboardEventManager, KeyboardEventManagerState, KeyboardFrame, KeyboardManagerKeycodeConverter,
-    KeyboardStringOperations,
 };
 use super::mouse_event_manager::{
     MouseDefaultHitTest,
-    MouseDraggedDefaultPort, MouseEventManager, MouseEventManagerState, MouseFeatures,
+    MouseDraggedDefaultPort, MouseEventManager, MouseEventManagerState,
     MouseFrameViewPort, MousePressDefaultPort, MousePressFrame,
     MouseReleaseDefaultPort, PointerTypeName,
 };
@@ -190,6 +189,7 @@ pub struct FrameGestureTargeting {
 /// the KeycodeConverter of the input's key), lent by the input's turn for one
 /// member call ([`LocalFrameEventDispatch::KeyboardFrame`]). The member keeps
 /// the manager's retained state.
+// Kept: upward facet (the keyboard manager's frame turn, implemented by the facade). TODO(I2): merge the keyboard facets into one per direction.
 pub trait KeyboardEventManagerFrame<'f> {
     /// The LocalFrame the manager reaches (its Document, Page and Editor).
     fn Frame(&self) -> Rc<dyn KeyboardFrame<'f> + 'f>;
@@ -243,6 +243,7 @@ impl MouseDefaultHitTest for MouseDefaultEvent<'_> {
 /// The frame's interfaces MouseEventManager's press, release and drag
 /// defaults run over (mouse_event_manager.cc:684-939: the frame's view,
 /// selection controller, drag and autoscroll).
+// TODO(I2): one impl (FrameMouseDefaults, mouse_selection_frame.rs); fold onto it.
 pub trait MouseDefaultFramePorts<'h>:
     MousePressDefaultPort<MouseDefaultEvent<'h>>
     + MouseReleaseDefaultPort<MouseDefaultEvent<'h>>
@@ -336,31 +337,6 @@ impl MouseFrameViewPort for FrameMouseView<'_, '_> {
     }
 }
 
-/// The RuntimeEnabledFeatures MouseEventManager reads
-/// (mouse_event_manager.cc:541-639,727,811-815).
-pub struct RuntimeMouseFeatures;
-impl MouseFeatures for RuntimeMouseFeatures {
-    fn LightDismissFromClickEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::LightDismissFromClickEnabled()
-    }
-    fn SyntheticMouseHoverOverInactivePageEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::SyntheticMouseHoverOverInactivePageEnabled()
-    }
-    fn SuppressPointerStreamAfterDragEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::SuppressPointerStreamAfterDragEnabled()
-    }
-    fn BoundaryEventDispatchTracksNodeRemovalEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled()
-    }
-    fn PseudoElementsFocusableEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::PseudoElementsFocusableEnabled()
-    }
-    fn BarrelButtonForDragEnabled(&self) -> bool {
-        // Source Settings.json5:354-355. The embedding has no overriding setter.
-        false
-    }
-}
-
 /// GestureManager's hit-test result (gesture_manager.cc): the frame's
 /// HitTestResult with the frame's node and scrollbar resolution.
 #[derive(Clone)]
@@ -377,6 +353,7 @@ impl FrameGestureHit {
     }
 }
 /// The frame's resolution of a gesture HitTestResult's nodes and scrollbar.
+// TODO(I2): one impl (FrameGestureHitResolver, event_handler_managers.rs); fold onto it.
 pub trait GestureHitFrame {
     /// The EventTarget of a node of the result (None for another Document's).
     fn EventTarget(&self, node: Option<dom::Node>) -> Option<EventTargetRef>;
@@ -824,19 +801,10 @@ impl GestureFrame<FrameGestureHit> for GestureLocalFrame<'_, '_> {
     }
     // Source: gesture_manager.cc:414-415: frame_->View()->
     // RegisterTapEvent(tapped_element), which reports to the view's
-    // TapFriendlinessChecker when it has one (local_frame_view.cc).
-    fn RegisterTapEvent(&self, node: &EventTargetRef) {
-        let Some(id) = interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node) else {
-            return;
-        };
-        if let Some(checker) = self
-            .dispatcher
-            .View()
-            .and_then(|view| view.GetTapFriendlinessChecker())
-        {
-            checker.RegisterTapEvent(id);
-        }
-    }
+    // TapFriendlinessChecker when it has one (local_frame_view.cc). No
+    // TapFriendlinessChecker is created in this embedding (it is a UKM
+    // metrics recorder), so the view has none.
+    fn RegisterTapEvent(&self, _node: &EventTargetRef) {}
     // Source: gesture_manager.cc:575-577,619-621:
     // frame_->GetEventHandler().SendContextMenuEvent(mouse_event).
     fn SendContextMenuEvent(&self, event: &WebMouseEvent) -> WebInputEventResult {
@@ -882,20 +850,6 @@ impl GestureFrame<FrameGestureHit> for GestureLocalFrame<'_, '_> {
     // (Android; `enable_unhandled_tap` is false on the supported desktop
     // platforms), so the host receives no message.
     fn ShowUnhandledTapUI(&self, _: PointF) {}
-}
-
-/// String::DeprecatedLower for the access-key lookup
-/// (keyboard_event_manager.cc:214-216); foundation's ICU translation keeps
-/// expanding/contextual mappings and unpaired UTF-16 surrogates.
-struct KeyboardStrings;
-impl KeyboardStringOperations for KeyboardStrings {
-    fn DeprecatedLower(&self, text: &[u16]) -> Vec<u16> {
-        foundation::String::from_utf16(text)
-            .DeprecatedLower()
-            .Span16()
-            .unwrap_or_default()
-            .to_vec()
-    }
 }
 
 impl FrameSelectionController {
@@ -1313,7 +1267,6 @@ impl FrameMouseEventManager {
             turn,
             &self.frame_,
             &FrameMouseView::new(&*dispatcher),
-            &RuntimeMouseFeatures,
             &drag,
             dispatcher.Clock(),
         );
@@ -1373,7 +1326,6 @@ impl FrameKeyboardEventManager {
             frame.Frame(),
             frame.ScrollManager(),
             frame.KeycodeConverter(),
-            Rc::new(KeyboardStrings),
             self.state_.clone(),
         );
         run(&manager, &*frame)

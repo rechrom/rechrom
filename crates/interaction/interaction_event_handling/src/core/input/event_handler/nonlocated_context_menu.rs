@@ -25,41 +25,8 @@ use interaction_input::{
 pub use interaction_editing::core::editing::editing_position_context::{
     NonLocatedCaret, NonLocatedSelectionFlags,
 };
-pub trait NonLocatedContextMenuSource<N: Clone = dom::Node> {
-    fn HasDocument(&self) -> bool;
-    fn FocusedElement(&self) -> Option<N>;
-    fn SelectionFlags(&self) -> NonLocatedSelectionFlags;
-    fn SelectionHasFocus(&self) -> bool;
-    fn SelectionStartCaret(&self) -> Option<NonLocatedCaret>;
-    fn SelectionEndCaret(&self) -> Option<NonLocatedCaret>;
-    fn EnclosingAnchorAtSelectionStart(&self) -> Option<N>;
-    fn ElementVisibleBoundsInLocalRoot(&self, element: &N) -> gfx::Rect;
-    fn ElementOutlineRectsInWidget(&self, element: &N) -> Vec<gfx::Rect>;
-    fn ConvertRectFromRootFrame(&self, rect: gfx::Rect) -> gfx::Rect;
-    fn ConvertPointToRootFrame(&self, point: gfx::Point) -> gfx::Point;
-    fn RootFrameToViewport(&self, rect: gfx::Rect) -> gfx::Rect;
-    fn ViewportToRootFrame(&self, rect: gfx::Rect) -> gfx::Rect;
-    fn VisualViewportSize(&self) -> gfx::Size;
-    fn VisualViewportScrollOffset(&self) -> gfx::PointF;
-    fn SetPointerCursor(&self);
-    fn RootFramePointToScreenDIPs(&self, point: gfx::Point) -> gfx::Point;
-    fn ShowContextMenuOnMouseUp(&self) -> bool;
-    fn Now(&self) -> TimeTicks;
-}
-/// The source placement algorithm needs only these EventHandler leaves.
-/// Native assembly can borrow its retained managers without recreating the
-/// broad EventHandler frame interface or a parallel placement algorithm.
-pub trait NonLocatedEventHandler<N: Clone> {
-    fn HasView(&self) -> bool;
-    fn IsOutermostMainFrame(&self) -> bool;
-    fn UpdateStyleAndLayoutForContextMenu(&self);
-    fn UpdateHoverActiveState(&self, focused: Option<N>);
-    fn SendContextMenuEvent(
-        &self,
-        event: &WebMouseEvent,
-        focused: Option<N>,
-    ) -> WebInputEventResult;
-}
+// The placement reads the frame's FrameNonLocatedContextMenuSource and the
+// EventHandler leaves of NonLocatedHandler (below).
 fn MiddleSelectionCaret(caret: Option<NonLocatedCaret>) -> gfx::Point {
     let Some(caret) = caret else {
         return gfx::Point::default();
@@ -77,10 +44,10 @@ fn ContainsEvenAtEdge(rect: gfx::Rect, point: gfx::Point) -> bool {
         && point.y() >= rect.y()
         && point.y() <= rect.bottom()
 }
-fn FocusedElementRect<N: Clone>(
-    handler: &dyn NonLocatedEventHandler<N>,
-    ctx: &dyn NonLocatedContextMenuSource<N>,
-    element: &N,
+fn FocusedElementRect(
+    handler: &NonLocatedHandler<'_, '_>,
+    ctx: &FrameNonLocatedContextMenuSource<'_>,
+    element: &dom::Node,
 ) -> gfx::Rect {
     let mut visible = ctx.ElementVisibleBoundsInLocalRoot(element);
     if handler.IsOutermostMainFrame() {
@@ -211,7 +178,8 @@ impl FrameNonLocatedContextMenuSource<'_> {
         value
     }
 }
-impl NonLocatedContextMenuSource for FrameNonLocatedContextMenuSource<'_> {
+// The placement's frame facts (event_handler.cc:2226-2382).
+impl FrameNonLocatedContextMenuSource<'_> {
     fn HasDocument(&self) -> bool {
         self.dispatcher.Selection().IsAvailable()
     }
@@ -342,7 +310,8 @@ struct NonLocatedHandler<'a, 'scope> {
     handler: &'a EventHandler,
     turn: &'a dyn EventHandlerTurn<'scope>,
 }
-impl<'scope> NonLocatedEventHandler<dom::Node> for NonLocatedHandler<'_, 'scope> {
+// The placement's EventHandler leaves (event_handler.cc:2226-2382).
+impl<'scope> NonLocatedHandler<'_, 'scope> {
     fn HasView(&self) -> bool {
         self.handler.Frame(self.turn).HitTesting().HasView()
     }
@@ -364,11 +333,11 @@ impl<'scope> NonLocatedEventHandler<dom::Node> for NonLocatedHandler<'_, 'scope>
         self.handler.SendContextMenuEvent(self.turn, event, focused)
     }
 }
-pub fn ShowNonLocatedContextMenu<N: Clone>(
-    handler: &dyn NonLocatedEventHandler<N>,
-    override_target: Option<N>,
+fn ShowNonLocatedContextMenu(
+    handler: &NonLocatedHandler<'_, '_>,
+    override_target: Option<dom::Node>,
     source_type: MenuSourceType,
-    ctx: &dyn NonLocatedContextMenuSource<N>,
+    ctx: &FrameNonLocatedContextMenuSource<'_>,
 ) -> WebInputEventResult {
     if !handler.HasView() || !ctx.HasDocument() {
         return WebInputEventResult::kNotHandled;

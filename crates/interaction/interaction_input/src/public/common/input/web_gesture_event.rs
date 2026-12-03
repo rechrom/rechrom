@@ -6,7 +6,6 @@
 // The C++ union is represented by independent zero-initialized payload structs;
 // callers select the active member using the original event type.
 use super::web_input_event::{Type, WebInputEvent, WebInputEventPayload};
-use super::web_mouse_event::WebGestureEventView;
 use super::web_pointer_properties::PointerType;
 use crate::base::time::time::TimeTicks;
 use crate::ui::events::types::scroll_types::ScrollGranularity;
@@ -701,23 +700,6 @@ impl WebGestureEvent {
         }
         e.SetPositionInWidget(position);
         e
-    }
-}
-impl WebGestureEventView for WebGestureEvent {
-    fn PositionInWidget(&self) -> PointF {
-        self.PositionInWidget()
-    }
-    fn PositionInScreen(&self) -> PointF {
-        self.PositionInScreen()
-    }
-    fn FrameScale(&self) -> f32 {
-        self.event.FrameScale()
-    }
-    fn FrameTranslate(&self) -> Vector2dF {
-        self.event.FrameTranslate()
-    }
-    fn GetType(&self) -> Type {
-        self.event.GetType()
     }
 }
 impl WebInputEventPayload for WebGestureEvent {

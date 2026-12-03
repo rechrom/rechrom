@@ -29,8 +29,7 @@
 // Scope/tabindex traversal is translated in focus_navigation.rs.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 
 use dom::Element;
 
@@ -41,6 +40,8 @@ use crate::public::mojom::input::focus_type::FocusType;
 /// Call-scoped Page bridge which creates a fresh canonical Event/projection for
 /// every focus/blur dispatch. It must not reuse the triggering key/mouse event's
 /// LocalEventDispatch because that owner is bound to a different Event.
+// Kept: upward facet (FocusController -> the facade's event dispatcher, which
+// owns Event construction for focus and blur).
 pub trait FocusEventDispatch {
     fn DispatchElementFocusEvent(
         &self,
@@ -78,20 +79,11 @@ pub struct FocusDispatchScope<'a> {
 }
 
 // Source: focus_controller.h:39-49,153-154. Documents are the concrete DOM
-// view (core/dom/document.rs) and elements the one `dom::Element`; Page and
-// Frame stay interfaces over the Page's FrameTree, which DOM does not own.
-pub type FocusPageRef = Rc<dyn FocusPage>;
+// view (core/dom/document.rs), elements the one `dom::Element` and the Page
+// the focus navigation owner; Frame stays an interface over the FrameTree.
+pub type FocusPageRef = Rc<super::focus_navigation_owner::PageFocusNavigationOwner>;
 pub type FocusFrameRef = Rc<dyn FocusFrame>;
 pub type FocusDocumentRef = crate::core::dom::document::DocumentRef;
-
-// Source: focus_controller.cc:1785,1858,1901-1908,1989,2001-2005
-pub trait FocusPage {
-    fn Identity(&self) -> Rc<()>;
-    fn MainFrame(&self) -> Option<FocusFrameRef>;
-    fn IsMainFrameFencedFrameRoot(&self) -> bool;
-    fn CanTakeFocus(&self, direction: FocusType) -> bool;
-    fn TakeFocus(&self, direction: FocusType);
-}
 
 // Source: focus_controller.cc:1808-1852,1862-1908,1918-1950,1957-1972,2397-2405,2433-2443
 // The frame port is limited to focus ownership and the existing frame tree.
@@ -128,11 +120,6 @@ pub enum FocusEffect {
     InvalidateAllCustomScrollbarsOnActiveChanged { document: FocusDocumentRef },
 }
 pub type FocusEffectEmitter = Rc<dyn Fn(FocusEffect)>;
-
-// Source: focus_controller.h:43,131,159; focus_controller.cc:2456-2471
-pub trait FocusChangedObserver {
-    fn FocusedFrameChanged(&self);
-}
 
 fn SameFrame(a: Option<&FocusFrameRef>, b: Option<&FocusFrameRef>) -> bool {
     match (a, b) {
@@ -220,7 +207,6 @@ pub struct FocusController {
     is_focused_: Cell<bool>,
     is_changing_focused_frame_: Cell<bool>,
     is_emulating_focus_: Cell<bool>,
-    focus_changed_observers_: RefCell<HashMap<usize, Weak<dyn FocusChangedObserver>>>,
     emit_: FocusEffectEmitter,
 }
 
@@ -234,7 +220,6 @@ impl FocusController {
             is_focused_: Cell::new(false),
             is_changing_focused_frame_: Cell::new(false),
             is_emulating_focus_: Cell::new(false),
-            focus_changed_observers_: RefCell::new(HashMap::new()),
             emit_: emit,
         }
     }
@@ -308,7 +293,8 @@ impl FocusController {
                 frame.DidFocus();
             }
         }
-        self.NotifyFocusChangedObservers();
+        // focus_controller.cc NotifyFocusChangedObservers: no FocusChangedObserver
+        // is registered in this embedding.
     }
 
     // Source: focus_controller.h:70; focus_controller.cc:1857-1884
@@ -475,7 +461,8 @@ impl FocusController {
                 .expect("local frame with view has document");
             DispatchEventsOnWindowAndFocusedElement(&document, focused, scope);
         }
-        self.NotifyFocusChangedObservers();
+        // focus_controller.cc NotifyFocusChangedObservers: no FocusChangedObserver
+        // is registered in this embedding.
     }
     // Source: focus_controller.h:124; focus_controller.cc:1978-1992
     pub fn SetFocused(&self, focused: bool) {
@@ -677,26 +664,11 @@ impl FocusController {
     pub fn IsActive(&self) -> bool {
         self.is_active_.get() || self.is_emulating_focus_.get()
     }
-    // Source: focus_controller.h:131; focus_controller.cc:2456-2461
-    pub fn RegisterFocusChangedObserver(&self, observer: Rc<dyn FocusChangedObserver>) {
-        let key = Rc::as_ptr(&observer) as *const () as usize;
-        let mut observers = self.focus_changed_observers_.borrow_mut();
-        debug_assert!(!observers
-            .get(&key)
-            .is_some_and(|observer| observer.strong_count() > 0));
-        observers.insert(key, Rc::downgrade(&observer));
-    }
-    // Source: focus_controller.h:148; focus_controller.cc:2463-2471
-    fn NotifyFocusChangedObservers(&self) {
-        let observers = self.focus_changed_observers_.borrow().clone();
-        for observer in observers.values() {
-            if let Some(observer) = observer.upgrade() {
-                observer.FocusedFrameChanged();
-            }
-        }
-    }
+    // Source: focus_controller.h:131,148; focus_controller.cc:2456-2471
+    // FocusChangedObserver registration and notification are omitted: no
+    // observer class is registered in this embedding.
     // Source: focus_controller.h:135; focus_controller.cc:2489-2493
-    // Rc/Weak field ownership and Drop replace tracing; no live tree is copied.
+    // Rc field ownership and Drop replace tracing; no live tree is copied.
 }
 
 // Source: focus_controller.cc:2044-2068,2100-2274. The scope owner performs
