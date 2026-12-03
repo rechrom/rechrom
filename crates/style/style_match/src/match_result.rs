@@ -46,7 +46,7 @@ pub trait MatchedPropertySet {
     fn ModifiedSinceHashing(&self) -> bool;
 }
 
-// The bindings class belongs to the rule (style_rule.h); MatchResult only
+// The bindings class belongs to the rule (style_rule.h:314-316, 356); MatchResult only
 // stores and hashes it.
 pub use style_sheets::style_rule::MixinParameterBindings;
 

@@ -242,7 +242,7 @@ pub(super) fn ResolvePageStylesAndLoadResources(
     if rendering_opportunity {
         state.ResolveStyles();
         // ElementStyleResources::LoadPendingImages
-        // (core/css/resolver/element_style_resources.cc) requests a resolved
+        // (core/css/resolver/element_style_resources.cc:393-518) requests a resolved
         // style's images from that element's recalc. Style recorded whether
         // any element (including one recalculated by a synchronous script
         // query since the last pass) newly references image sources; only

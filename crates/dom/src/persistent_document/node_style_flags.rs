@@ -1,8 +1,8 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // cpp: third_party/blink/renderer/core/dom/node.h:640-646,667,744-765,1251-1252
-// cpp: third_party/blink/renderer/core/dom/node.cc (Node::SetNeedsStyleRecalc,
-// Node::SetNeedsStyleInvalidation,
-// Node::MarkAncestorsWithChildNeedsStyleInvalidation)
+// cpp: third_party/blink/renderer/core/dom/node.cc (Node::SetNeedsStyleRecalc 1687-1720,
+// Node::SetNeedsStyleInvalidation 1460-1465,
+// Node::MarkAncestorsWithChildNeedsStyleInvalidation 1467-1487)
 //
 // Blink keeps StyleChangeType and the kNeedsStyleInvalidation /
 // kChildNeedsStyleInvalidation bits in Node::node_flags_. They live here on
@@ -21,7 +21,7 @@
 
 use super::PersistentDocument;
 
-/// cpp: node.h StyleChangeType (kNoStyleChange .. kSubtreeStyleChange),
+/// cpp: node.h:114-134 StyleChangeType (kNoStyleChange .. kSubtreeStyleChange),
 /// ordered as the invalidation scheduler compares it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
@@ -33,7 +33,7 @@ pub enum StyleChangeType {
     SubtreeStyleChange = 3,
 }
 
-// cpp: node.h NodeFlags kStyleChangeMask, kNeedsStyleInvalidationFlag,
+// cpp: node.h:1252-1254 NodeFlags kStyleChangeMask, kNeedsStyleInvalidationFlag,
 // kChildNeedsStyleInvalidationFlag.
 const STYLE_CHANGE_MASK: u8 = 0b11;
 const NEEDS_STYLE_INVALIDATION: u8 = 1 << 2;
@@ -70,7 +70,7 @@ impl PersistentDocument {
     pub fn NeedsStyleRecalc(&self, node: usize) -> bool {
         self.GetStyleChangeType(node) != StyleChangeType::NoStyleChange
     }
-    // cpp: node.cc Node::SetNeedsStyleRecalc: the stored change type only
+    // cpp: node.cc:1687-1720 Node::SetNeedsStyleRecalc: the stored change type only
     // grows. Ancestor ChildNeedsStyleRecalc marking belongs to the style
     // engine's recalc, which consumes TakeStyleChanges().
     pub fn SetNeedsStyleRecalc(&self, node: usize, change: StyleChangeType) {
@@ -97,13 +97,13 @@ impl PersistentDocument {
         let flags = self.NodeStyleFlags(node);
         self.SetNodeStyleFlags(node, flags & !CHILD_NEEDS_STYLE_INVALIDATION);
     }
-    // cpp: node.cc Node::SetNeedsStyleInvalidation
+    // cpp: node.cc:1460-1465 Node::SetNeedsStyleInvalidation
     pub fn SetNeedsStyleInvalidation(&self, node: usize) {
         let flags = self.NodeStyleFlags(node);
         self.SetNodeStyleFlags(node, flags | NEEDS_STYLE_INVALIDATION);
         self.MarkAncestorsWithChildNeedsStyleInvalidation(node);
     }
-    // cpp: node.cc Node::MarkAncestorsWithChildNeedsStyleInvalidation: walk
+    // cpp: node.cc:1467-1487 Node::MarkAncestorsWithChildNeedsStyleInvalidation: walk
     // ParentOrShadowHostNode until an ancestor already carries the bit, and
     // stop after an ancestor that itself needs invalidation.
     fn MarkAncestorsWithChildNeedsStyleInvalidation(&self, node: usize) {

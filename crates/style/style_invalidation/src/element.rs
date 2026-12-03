@@ -9,12 +9,12 @@ use dom::persistent_document::{CompatibilityMode, DOMAttribute, DOMNodeType};
 use dom::Document;
 use foundation::AtomicString;
 
-// cpp: third_party/blink/renderer/core/dom/node.h IsElementNode
+// cpp: third_party/blink/renderer/core/dom/node.h:405-407 IsElementNode
 pub(crate) fn IsElementNode(document: &Document, node: usize) -> bool {
     document.Node(node).Type() == DOMNodeType::kElement
 }
 
-// cpp: third_party/blink/renderer/core/dom/node.h IsDocumentNode
+// cpp: third_party/blink/renderer/core/dom/document.h:3347-3349 IsDocumentNode
 pub(crate) fn IsDocumentNode(document: &Document, node: usize) -> bool {
     document.Node(node).Type() == DOMNodeType::kDocument
 }
@@ -28,7 +28,7 @@ pub(crate) fn ParentOrShadowHostNode(document: &Document, node: usize) -> Option
         .or_else(|| document.ShadowHost(node))
 }
 
-// cpp: third_party/blink/renderer/core/dom/element_traversal.h
+// cpp: third_party/blink/renderer/core/dom/element_traversal.h:718-725
 // ElementTraversal::NextSibling(const Node&)
 pub(crate) fn NextElementSibling(document: &Document, node: usize) -> Option<usize> {
     let mut next = document.Node(node).NextSibling();
@@ -41,7 +41,7 @@ pub(crate) fn NextElementSibling(document: &Document, node: usize) -> Option<usi
     None
 }
 
-// cpp: third_party/blink/renderer/core/dom/element_traversal.h
+// cpp: third_party/blink/renderer/core/dom/element_traversal.h:96-98, 348-356
 // ElementTraversal::FirstChild(const ContainerNode&)
 pub(crate) fn FirstElementChild(document: &Document, node: usize) -> Option<usize> {
     document
@@ -52,21 +52,21 @@ pub(crate) fn FirstElementChild(document: &Document, node: usize) -> Option<usiz
         .find(|&child| IsElementNode(document, child))
 }
 
-// cpp: third_party/blink/renderer/core/dom/element.h
+// cpp: third_party/blink/renderer/core/dom/element.cc:4157-4162
 // Element::LocalNameForSelectorMatching (the tag QualifiedName's local name).
 pub(crate) fn LocalNameForSelectorMatching(document: &Document, element: usize) -> &AtomicString {
     document.Node(element).TagQName().LocalName()
 }
 
-// cpp: third_party/blink/renderer/core/dom/document.h Document::InQuirksMode.
-// Quirks mode folds class tokens to ASCII lowercase (element.cc
+// cpp: third_party/blink/renderer/core/dom/document.h:1121 Document::InQuirksMode.
+// Quirks mode folds class tokens to ASCII lowercase (element.cc:3934-3955
 // Element::ClassAttributeChanged, SpaceSplitString::kShouldFoldCase); the id
 // is folded the same way for set matching, as the compiled sets store it.
 pub(crate) fn InQuirksMode(document: &Document) -> bool {
     document.GetCompatibilityMode() == CompatibilityMode::kQuirks
 }
 
-// cpp: third_party/blink/renderer/core/dom/element.h
+// cpp: third_party/blink/renderer/core/dom/element.h:2886-2889
 // Element::IdForStyleResolution (the raw id attribute value).
 pub(crate) fn IdForStyleResolution(document: &Document, element: usize) -> Option<&str> {
     document
@@ -75,7 +75,7 @@ pub(crate) fn IdForStyleResolution(document: &Document, element: usize) -> Optio
         .map(|attribute| attribute.value.as_str())
 }
 
-// cpp: third_party/blink/renderer/core/dom/element.h Element::ClassNames
+// cpp: third_party/blink/renderer/core/dom/element.h:2913-2917 Element::ClassNames
 // (the class attribute's SpaceSplitString tokens).
 pub(crate) fn ClassNames(document: &Document, element: usize) -> std::str::SplitAsciiWhitespace<'_> {
     document
@@ -85,20 +85,20 @@ pub(crate) fn ClassNames(document: &Document, element: usize) -> std::str::Split
         .split_ascii_whitespace()
 }
 
-// cpp: third_party/blink/renderer/core/dom/element.h Element::ShadowPseudoId
+// cpp: third_party/blink/renderer/core/dom/element.cc:10188-10195 Element::ShadowPseudoId
 pub(crate) fn ShadowPseudoId(document: &Document, element: usize) -> Option<&str> {
     document
         .ShadowPseudoId(element)
         .filter(|pseudo| !pseudo.is_empty())
 }
 
-// cpp: third_party/blink/renderer/core/dom/element.h
+// cpp: third_party/blink/renderer/core/dom/element.h:2867-2872, 2882-2884
 // Element::AttributesWithoutUpdate / HasAttributes
 pub(crate) fn AttributesWithoutUpdate(document: &Document, element: usize) -> &[DOMAttribute] {
     document.Node(element).AttributesWithoutUpdate()
 }
 
-// cpp: third_party/blink/renderer/core/dom/element.cc
+// cpp: third_party/blink/renderer/core/dom/element.cc:2194-2210
 // Element::HasAttributeIgnoringNamespace (local-name comparison).
 pub(crate) fn HasAttributeIgnoringNamespace(
     document: &Document,
@@ -110,7 +110,7 @@ pub(crate) fn HasAttributeIgnoringNamespace(
         .any(|attribute| name.EqualsUtf8(&attribute.local_name))
 }
 
-// cpp: third_party/blink/renderer/core/dom/element.h Element::HasPart
+// cpp: third_party/blink/renderer/core/dom/element.cc:12829-12836 Element::HasPart
 // (a non-empty part attribute token list).
 pub(crate) fn HasPart(document: &Document, element: usize) -> bool {
     document
@@ -119,7 +119,7 @@ pub(crate) fn HasPart(document: &Document, element: usize) -> bool {
         .is_some_and(|attribute| attribute.value.split_ascii_whitespace().next().is_some())
 }
 
-// cpp: third_party/blink/renderer/core/dom/element.h Element::GetComputedStyle
+// cpp: third_party/blink/renderer/core/dom/element.h:984-986 Element::GetComputedStyle
 // / Node::GetComputedStyle != nullptr.
 pub(crate) fn HasComputedStyle(document: &Document, element: usize) -> bool {
     document
@@ -127,8 +127,8 @@ pub(crate) fn HasComputedStyle(document: &Document, element: usize) -> bool {
         .is_some_and(|style| !style.computed_style_owner.Get().is_null())
 }
 
-// cpp: third_party/blink/renderer/core/style/computed_style.h
-// ComputedStyle::HasSiblingFunctions, read on the element's computed style.
+// cpp: core/style/computed_style_base.h (generated at build time; no
+// checked-in source lines) ComputedStyle::HasSiblingFunctions, read on the element's computed style.
 pub(crate) fn HasSiblingFunctions(document: &Document, element: usize) -> bool {
     document.ResolvedStyleFor(element).is_some_and(|style| {
         // The Persistent roots the style while the immutable document borrow

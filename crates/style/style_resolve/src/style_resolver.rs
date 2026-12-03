@@ -445,7 +445,7 @@ impl AsRef<Persistent<ComputedStyle>> for BaseStyleOutput {
 }
 
 /// The StyleResolver-side members of Blink's StyleResolverState
-/// (style_resolver_state.h) for one element: its builder and parents and the
+/// (style_resolver_state.h:51-408) for one element: its builder and parents and the
 /// flags StyleResolver reads. The cascade's own StyleResolverState
 /// (style_resolver_state.rs) is built by StyleCascade::Apply.
 struct StyleResolverState {
@@ -508,7 +508,7 @@ impl CacheSuccess {
     }
 }
 
-// CSSToLengthConversionData::Flag bits (css_to_length_conversion_data.h)
+// CSSToLengthConversionData::Flag bits (css_to_length_conversion_data.h:296-342)
 // StyleCascade reports through StyleResolverState.
 const kLengthFlagEm: u32 = 1 << 0;
 const kLengthFlagRootFontRelative: u32 = 1 << 1;
@@ -936,7 +936,7 @@ impl<'d> StyleResolver<'d> {
         )
     }
 
-    // cpp: Element::IsAtShadowBoundary (style_resolver.cc
+    // cpp: Element::IsAtShadowBoundary (style_resolver.cc:1553-1557
     // ComputedStyleBuilder at-shadow-boundary inheritance).
     fn IsAtShadowBoundary(&self, element: usize) -> bool {
         self.document
@@ -1008,7 +1008,7 @@ impl<'d> StyleResolver<'d> {
 
     // ---- StyleRequest / StyleRecalcContext / StyleResolverState ----
 
-    // cpp: StyleRequest for this resolution (style_request.h).
+    // cpp: StyleRequest for this resolution (style_request.h:38-103).
     fn NewStyleRequest(&self) -> StyleRequest {
         let collaborators = &self.collaborators;
         if collaborators.pseudo_id == PseudoId::kPseudoIdNone {
@@ -1025,7 +1025,7 @@ impl<'d> StyleResolver<'d> {
         }
     }
 
-    // cpp: StyleRecalcContext for this resolution (style_recalc_context.cc).
+    // cpp: StyleRecalcContext for this resolution (style_recalc_context.cc:15-71).
     fn NewStyleRecalcContext(&self) -> StyleRecalcContext {
         let mut context = self.collaborators.subject_node.map_or_else(
             StyleRecalcContext::default,
@@ -1045,7 +1045,7 @@ impl<'d> StyleResolver<'d> {
         context
     }
 
-    // cpp: StyleResolverState::StyleResolverState (style_resolver_state.cc).
+    // cpp: StyleResolverState::StyleResolverState (style_resolver_state.cc:98-139).
     fn NewStyleResolverState(&self, element: usize, request: &StyleRequest) -> StyleResolverState {
         StyleResolverState {
             element,
@@ -1465,7 +1465,7 @@ impl<'d> StyleResolver<'d> {
         self.FinishResolveStyleBuilder(element, context, request, state, cascade);
     }
 
-    // cpp: StyleResolver::ResolveStyle (style_resolver.cc), everything after
+    // cpp: StyleResolver::ResolveStyle (style_resolver.cc:1378-1505), everything after
     // ApplyBaseStyle up to its final `state.TakeStyle()`.
     fn FinishResolveStyleBuilder(
         &self,
@@ -1690,7 +1690,7 @@ impl<'d> StyleResolver<'d> {
         }
     }
 
-    // cpp: StyleAdjuster::AdjustComputedStyle (style_adjuster.cc). The
+    // cpp: StyleAdjuster::AdjustComputedStyle (style_adjuster.cc:1135-1387). The
     // shared display adjustment, the z-index stacking context, the image
     // layer finalization and the forced-colors adjustment.
     fn AdjustComputedStyle(&self, state: &mut StyleResolverState, element_if_not_pseudo: Option<usize>) {
@@ -2327,8 +2327,8 @@ impl<'d> StyleResolver<'d> {
         entry.map(Rc::new)
     }
 
-    // cpp: MatchedPropertiesCache::IsCacheable (matched_properties_cache.cc)
-    // with StyleResolverState::HasTreeScopedReference. The resource boundary
+    // cpp: MatchedPropertiesCache::IsCacheable (matched_properties_cache.cc:369-409)
+    // with StyleResolverState::HasTreeScopedReference (style_resolver_state.h:269). The resource boundary
     // installs an SVG clip-path reference directly; exclude that result too so
     // the cache cannot transplant it into a different scope.
     fn MatchedPropertiesIsCacheable(&self, state: &StyleResolverState) -> bool {
@@ -2703,7 +2703,7 @@ impl<'d> StyleResolver<'d> {
         let request = resolver.NewStyleRequest();
         drop(setup_trace);
         let context = {
-            // The nearest-size-container ancestor walk (style_recalc_context.cc).
+            // The nearest-size-container ancestor walk (style_recalc_context.cc:15-64).
             let _trace =
                 browser_tracing::span("style_resolve", "StyleResolver.NewStyleRecalcContext");
             resolver.NewStyleRecalcContext()

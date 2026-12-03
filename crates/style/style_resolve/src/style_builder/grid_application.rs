@@ -102,7 +102,7 @@ fn List(
         _ => Err(LonghandApplicationError::InvalidValue(id)),
     }
 }
-// cpp: style_builder_converter.cc ConvertGridTrackBreadth:123-143.
+// cpp: style_builder_converter.cc:123-143 ConvertGridTrackBreadth.
 fn Breadth(
     id: CSSPropertyID,
     b: &ComputedStyleBuilder,

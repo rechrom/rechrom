@@ -70,7 +70,7 @@ impl<'a> StyleQuery<'a> {
     }
 
     /// The Document's CSSOM parser/execution context owner (Document::
-    /// elem_sheet_ and the CSSParserContext inputs, style_element.cc). The
+    /// elem_sheet_ and the CSSParserContext inputs, style_element.cc:190-283). The
     /// fetcher binds its referrer-policy slot into it.
     pub fn CSSOMSource(self) -> Rc<crate::cssom_execution_context::DocumentCSSOMSource> {
         self.engine.cssom_document.clone()
@@ -82,7 +82,7 @@ impl<'a> StyleQuery<'a> {
         &self.engine.diagnostics
     }
 
-    /// cpp: document.h Document::GetPropertyRegistry (property_registry.h).
+    /// cpp: document.h:1928-1930 Document::GetPropertyRegistry (property_registry.h).
     pub fn PropertyRegistry(self) -> &'a crate::property_registry::PropertyRegistry {
         &self.engine.property_registry
     }
@@ -99,7 +99,7 @@ impl<'a> StyleQuery<'a> {
             || selectors.ElementHasInvalidationFlag(index, F::ChildrenOrSiblingsAffectedByHover)
     }
 
-    // Source: StyleEngine::UsesWindowInactiveSelector, style_engine.cc/h.
+    // Source: StyleEngine::UsesWindowInactiveSelector, style_engine.h:381-385.
     // The active production RuleSets retain this metadata; no CSSOM projection
     // is reparsed at focus/activation time.
     pub fn UsesWindowInactiveSelector(self) -> bool {

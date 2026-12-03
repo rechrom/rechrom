@@ -1086,9 +1086,9 @@ impl<'d> StyleResolver<'d> {
         (!self.PropertyValueSetIsEmpty(&properties)).then_some(properties)
     }
 
-    // cpp: MathMLElement::AddMathBaselineIfNeeded and siblings
-    // (mathml_element.cc, mathml_space_element.cc, mathml_padded_element.cc,
-    // mathml_fraction_element.cc, mathml_operator_element.cc).
+    // cpp: MathMLSpaceElement / MathMLPaddedElement::AddMathBaselineIfNeeded and siblings
+    // (mathml_element.cc:186-196, mathml_space_element.cc:14-22, mathml_padded_element.cc:15-52,
+    // mathml_fraction_element.cc:16-22, mathml_operator_element.cc:255-289).
     pub(super) fn AddMathPropertyIfNeeded(
         &self,
         element: usize,

@@ -46,7 +46,7 @@ pub(super) struct ResolverRuleSets {
         Rc<Vec<crate::resolver::style_resolver::ActiveStyleSheetRuleSet>>,
 }
 
-/// cpp: StyleEngine::UpdateActiveStyle (style_engine.cc) rebuilds the
+/// cpp: StyleEngine::UpdateActiveStyle (style_engine.cc:829-836) rebuilds the
 /// ScopedStyleResolver RuleSet owners only from
 /// UpdateActiveStyleSheetsInShadow / UpdateActiveStyleSheetsInDocument, and
 /// ScopedStyleResolver::AppendActiveStyleSheets keeps them until the active
@@ -586,8 +586,8 @@ impl DocumentStyleEngine {
         changed
     }
 
-    /// cpp: StyleEngine::UpdateActiveStyle (style_engine.cc) and
-    /// ScopedStyleResolver::AppendActiveStyleSheets (scoped_style_resolver.cc).
+    /// cpp: StyleEngine::UpdateActiveStyle (style_engine.cc:829-836) and
+    /// ScopedStyleResolver::AppendActiveStyleSheets (scoped_style_resolver.cc:115-154).
     /// Blink keeps one ScopedStyleResolver and its RuleSets per active
     /// TreeScope and touches them only when that scope's active sheets
     /// change; an ordinary style recalc reads the retained owners. Reuse the
@@ -948,7 +948,7 @@ impl DocumentStyleEngine {
                             && contents.contents.ParserContext() == &parser_context
                     });
                 let mut sheet = if document.IsForMarkupSanitization() {
-                    // serialization.cc's staging Document must retain its parser
+                    // serialization.cc:783-824's staging Document must retain its parser
                     // profile: CSSParserImpl rejects @import in this context.
                     // The ordinary inline-sheet cache has a different context.
                     fn collect_utf16(document: &Document, index: usize, result: &mut Vec<u16>) {

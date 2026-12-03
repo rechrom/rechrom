@@ -275,8 +275,8 @@ fn SupportedResponsiveImageType(value: Option<&str>) -> bool {
     )
 }
 
-// cpp: html_image_element.cc SelectSourceURL/ImageSourceURL and
-// html_srcset_parser.cc BestFitSourceForImageAttributes. Browser is the
+// cpp: html_image_element.cc:1052-1082 SelectSourceURL / 254-257 ImageSourceURL and
+// html_srcset_parser.cc:500-545 BestFitSourceForImageAttributes. Browser is the
 // composition root: HTML owns source-list parsing, Style owns CSS media and
 // length evaluation, and DocumentResourceFetcher receives only the selected URL/DPR.
 pub(crate) fn SelectResponsiveImage(
@@ -448,8 +448,8 @@ pub(crate) fn MenuListNativeThemeMetricsFor(
 }
 
 /// Document::MediaQueryAffectingValueChanged -> StyleEngine::
-/// MediaQueryAffectingValueChanged (cpp: core/dom/document.cc; core/css/
-/// style_engine.cc): a frame hands its current MediaValues to its Document's
+/// MediaQueryAffectingValueChanged (cpp: core/dom/document.cc:1204-1211; core/css/
+/// style_engine.cc:636-646): a frame hands its current MediaValues to its Document's
 /// StyleEngine at the moment a media-affecting fact changes
 /// (LocalFrameView::SetLayoutSizeInternal / ViewportSizeChanged, device scale
 /// and zoom, preferred color scheme, forced colors). StyleEngine keeps the
@@ -463,7 +463,7 @@ pub(crate) fn MediaQueryAffectingValueChanged(
 }
 
 /// LayoutTheme's platform change (web theme part sizes, device scale) ->
-/// StyleEngine::PlatformColorsChanged (cpp: core/css/style_engine.cc): a
+/// StyleEngine::PlatformColorsChanged (cpp: core/css/style_engine.cc:1388-1402): a
 /// frame hands its current native-theme metrics to StyleEngine when a fact
 /// they derive from changes. StyleEngine restyles only on a real change.
 pub(crate) fn NativeThemeChanged(
@@ -477,7 +477,7 @@ pub(crate) fn NativeThemeChanged(
     )
 }
 
-/// A Document's StyleEngine construction (cpp: core/css/style_engine.cc
+/// A Document's StyleEngine construction (cpp: core/css/style_engine.cc:251-286
 /// StyleEngine::StyleEngine creates the Document's CSSFontSelector; the
 /// frame's MediaValues and LayoutTheme are read from the frame the Document
 /// is attached to): bind the font selector, native theme and media values

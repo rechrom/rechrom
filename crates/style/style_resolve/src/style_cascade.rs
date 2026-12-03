@@ -2366,7 +2366,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
 }
 // cpp: style_cascade.cc:2867-2919. The source local Handler is the
 // ConditionalExpNodeVisitor that evaluates one parsed if() condition; the
-// if_condition.cc node walk (Kleene short-circuit) runs here, on the handler.
+// if_condition.cc (IfTest*::Evaluate, 14-16/27-29/40-42) node walk (Kleene short-circuit) runs here, on the handler.
 struct IfHandler<'c, 'r, 'a, 's> {
     cascade: &'c mut StyleCascade<'a, 's>,
     resolver: &'r mut CascadeResolver,
@@ -2376,7 +2376,7 @@ struct IfHandler<'c, 'r, 'a, 's> {
     attr_tainted: &'r mut bool,
 }
 impl IfHandler<'_, '_, '_, '_> {
-    // cpp: if_condition.cc. Compound nodes keep Kleene short-circuit order.
+    // cpp: if_condition.cc:14-16, 27-29, 40-42. Compound nodes keep Kleene short-circuit order.
     fn Evaluate(&mut self, condition: &IfCondition) -> KleeneValue {
         match condition {
             IfCondition::Supports(value) => {

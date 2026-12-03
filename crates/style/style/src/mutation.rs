@@ -15,34 +15,36 @@ use dom::UserInteractionState;
 pub enum StyleMutation<'a> {
     /// The media environment (viewport, DPR, preferred/forced color scheme,
     /// pointer/hover, ...) the Page computed for this Document.
-    /// cpp: style_engine.cc StyleEngine::MediaQueryAffectingValueChanged;
-    /// document.cc Document::MediaQueryAffectingValueChanged. The new values
+    /// cpp: style_engine.cc:636-646 StyleEngine::MediaQueryAffectingValueChanged;
+    /// document.cc:1204-1211 Document::MediaQueryAffectingValueChanged. The new values
     /// are compared against the RuleSets' media results at the next Update
     /// (StyleEngine::UpdateActiveStyle / MediaQueryEvaluator::DidResultsChange).
     MediaChanged(MediaValuesCachedData),
     /// The font metrics owner used for font-relative units (ex, ch, ic, cap,
     /// rex, ...). cpp: CSSFontSelector / FontSizeFunctions reached through
-    /// StyleResolverState::FontBuilder (font_builder.cc).
+    /// StyleResolverState::FontBuilder (font_builder.cc:656-684 FontBuilder::CreateFont).
     FontMetricsChanged(Rc<dyn FontMetricsResolver>),
     /// The web theme's menu-list metrics. cpp: layout_theme_default.cc:91-121
     /// LayoutThemeDefault::ClampedMenuListArrowPaddingSize; a theme change
     /// reaches style through StyleEngine::PlatformColorsChanged
-    /// (style_engine.cc), which recalcs every element.
+    /// (style_engine.cc:1388-1402), which recalcs every element.
     ThemeChanged(MenuListNativeThemeMetrics),
     /// Focus, hover, active and focus-visible elements. cpp: document.cc
-    /// Document::SetHoverElement / SetActiveElement / SetFocusedElement ->
-    /// Element::PseudoStateChanged -> StyleEngine::PseudoStateChangedForElement.
+    /// Document::SetHoverElement / SetActiveElement / SetFocusedElement
+    /// (5775-5777, 5779-5786, 5896-6120) -> element.cc:6981-7000
+    /// Element::PseudoStateChanged -> style_engine.cc:1982-2021
+    /// StyleEngine::PseudoStateChangedForElement.
     InteractionStateChanged(UserInteractionState),
     /// Frame focus and page activity read by :focus and :window-inactive.
-    /// cpp: frame_selection.cc FrameSelection::FocusedOrActiveStateChanged ->
+    /// cpp: frame_selection.cc:1206-1231 FrameSelection::FocusedOrActiveStateChanged ->
     /// StyleEngine::PseudoStateChangedForElement(kPseudoFocus...);
-    /// focus_controller.cc FocusController::SetActive.
+    /// focus_controller.cc:2447-2454 FocusController::SetActive.
     PageFocusChanged {
         focused_and_active: bool,
         page_active: bool,
     },
     /// The completed layout's container sizes (element, width, height).
-    /// cpp: container_query_evaluator.cc ContainerQueryEvaluator::SizeContainerChanged,
+    /// cpp: container_query_evaluator.cc:369-384 ContainerQueryEvaluator::SizeContainerChanged,
     /// called from LayoutBox::UpdateContainerQueryContainerSize via
     /// StyleEngine::UpdateStyleAndLayoutTreeForContainer.
     ContainerSizesChanged(&'a [(dom::Element, f64, f64)]),

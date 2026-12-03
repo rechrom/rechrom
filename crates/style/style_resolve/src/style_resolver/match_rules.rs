@@ -114,7 +114,7 @@ impl ScopedRuleCollection {
             .map(|input| (input.sheet_identity, input.sheet_revision))
     }
 
-    // cpp: scoped_style_resolver.cc ScopedStyleResolver::
+    // cpp: scoped_style_resolver.cc:306-315 ScopedStyleResolver::
     // CollectMatchingElementScopeRules: one MatchRequest per RuleSetGroup,
     // ordinary rules and then, for an outer scope, ::part rules.
     fn CollectMatchingElementScopeRules(
@@ -198,7 +198,7 @@ impl ScopedRuleCollectionCache {
     }
 }
 
-/// cpp: CSSDefaultStyleSheets (css_default_style_sheets.h): the media-controls
+/// cpp: CSSDefaultStyleSheets (css_default_style_sheets.h:44-223): the media-controls
 /// UA sheets and the RuleSetGroupCache shared by every StyleResolver of a
 /// style-update batch, plus the empty RuleSet returned for absent optional
 /// UA sheets. The sheet owner releases it when rule-set pointers change.
@@ -472,7 +472,7 @@ impl<'d> StyleResolver<'d> {
 
     // ---- ElementRuleCollector setup and transfer ----
 
-    // cpp: selector_checker.cc MatchesUAShadowElement. ::placeholder is not a
+    // cpp: selector_checker.cc:3239-3247 MatchesUAShadowElement. ::placeholder is not a
     // virtual pseudo request: Blink styles the retained implementation element
     // in the text control's UA shadow tree, and the ElementRuleCollector
     // matches that element as a normal element (crossing kUAShadow to the

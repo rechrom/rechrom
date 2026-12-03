@@ -9,7 +9,8 @@ pub(super) struct StyleSelector {
     pub(super) compiled_subject: Rc<CSSSelectorList>,
     pub(super) pseudo: Option<PseudoStyleKind>,
     pub(super) specificity: u32,
-    // cpp: rule_set.cc:ExtractBestBucketingValues/AddRuleToRuleSet.
+    // cpp: rule_set.cc:506-548 ExtractBestBucketingValues, rule_set.cc:588-834
+    // RuleSet::FindBestBucketAndAdd, called from RuleSet::AddRule (836-890).
     // RuleSet indexes a selector by the strongest key in its subject compound
     // before invoking SelectorChecker.  The CSSOM projection currently owns
     // rules as source strings, so retain the same precondition beside the

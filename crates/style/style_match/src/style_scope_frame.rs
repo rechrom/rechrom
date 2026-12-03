@@ -50,19 +50,19 @@ impl crate::selector_filter::SelectorFilterScope for StyleScope {
     }
 }
 
-// cpp: style_scope_frame.h StyleScopeActivation.
+// cpp: style_scope_frame.h:32-48 StyleScopeActivation.
 pub struct StyleScopeActivation {
     pub root: Option<usize>,
     pub proximity: u32,
 }
 
-// cpp: style_scope_frame.h StyleScopeActivations.
+// cpp: style_scope_frame.h:50-68 StyleScopeActivations.
 pub struct StyleScopeActivations {
     pub vector: Vec<StyleScopeActivation>,
     pub match_flags: MatchFlags,
 }
 
-// cpp: style_scope_frame.h StyleScopeFrame.
+// cpp: style_scope_frame.h:82-119 StyleScopeFrame.
 pub struct StyleScopeFrame {
     element: usize,
     parent: Option<Rc<StyleScopeFrame>>,
@@ -81,7 +81,7 @@ impl StyleScopeFrame {
         self.element
     }
 
-    // cpp: style_scope_frame.h GetParentFrameOrNull.
+    // cpp: style_scope_frame.cc:20-26 GetParentFrameOrNull.
     pub fn GetParentFrameOrNull(&self, parent_element: usize) -> Option<Rc<StyleScopeFrame>> {
         self.parent
             .as_ref()
@@ -89,7 +89,8 @@ impl StyleScopeFrame {
             .cloned()
     }
 
-    // cpp: style_scope_frame.h data_ lookup in SelectorChecker::EnsureActivations.
+    // cpp: style_scope_frame.h:116-117 data_ lookup in SelectorChecker::EnsureActivations
+    // (selector_checker.cc:3897-3939).
     pub(crate) fn CachedActivations(&self, scope: &StyleScope) -> Option<Rc<StyleScopeActivations>> {
         self.data.borrow().get(&(scope as *const StyleScope)).cloned()
     }

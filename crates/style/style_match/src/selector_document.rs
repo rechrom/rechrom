@@ -91,7 +91,7 @@ impl From<SelectorQuerySyntaxError> for SelectorQueryError {
     }
 }
 
-// cpp: Attribute::Matches (core/dom/attribute.h). Blink's AttributeCollection
+// cpp: Attribute::Matches (core/dom/attribute.h:107-111). Blink's AttributeCollection
 // is a borrowed view over ElementData: read the document's resident attributes
 // instead of copying their strings per attribute revision.
 pub fn AttributeMatches(data: &DOMAttribute, name: &QualifiedName, ignore_case: bool) -> bool {
@@ -443,7 +443,7 @@ impl<'d> SelectorDocument<'d> {
         classes
     }
 
-    // cpp: selector_filter.cc CollectElementIdentifierHashes.
+    // cpp: selector_filter.cc:48-73 CollectElementIdentifierHashes.
     fn ElementIdentifierHashes(&self, index: usize) -> Rc<Vec<u32>> {
         let revision = self.document.SelectorFilterRevisions(index).0;
         if let Some((_, hashes)) = NodeCacheGet(&self.element_data.borrow().identifiers, index)
@@ -601,7 +601,7 @@ impl<'d> SelectorDocument<'d> {
     pub fn InQuirksMode(&self, _e: &usize) -> bool {
         self.document.GetCompatibilityMode() == CompatibilityMode::kQuirks
     }
-    /// cpp: Element::IsLink (element.h) via HTMLAnchorElement/link href.
+    /// cpp: Element::IsLink (node.h:652) via HTMLAnchorElement/link href.
     pub fn IsLink(&self, e: &usize) -> bool {
         matches!(self.document.Node(*e).Name(), "a" | "area" | "link")
             && self.FastGetAttribute(*e, "href").is_some()
@@ -647,7 +647,7 @@ impl<'d> SelectorDocument<'d> {
     pub fn ElementViewTransitionClasses(&self, _e: &usize) -> Vec<AtomicString> {
         panic!("Chromium DOM/runtime collaborator pending: ElementViewTransitionClasses")
     }
-    // Element::SynchronizeAttribute(const AtomicString&) (core/dom/element.cc
+    // Element::SynchronizeAttributeHinted, the AtomicString overload (core/dom/element.cc:13522-13549
     // at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15): a CSSOM write leaves only
     // the style attribute lazily dirty; [style] matching projects it before
     // AttributesWithoutUpdate is read. Every other attribute is committed
@@ -1636,7 +1636,7 @@ impl SelectorDocumentState {
             .MatchingCompiledSpecificity(index, list)
     }
 
-    // cpp: Element::matches (element.cc) -> SelectorQuery::Matches.
+    // cpp: Element::matches (element.cc:11549-11561; selector_query.cc:115-127) -> SelectorQuery::Matches.
     pub fn Matches(
         &mut self,
         document: &Document,
@@ -1646,7 +1646,7 @@ impl SelectorDocumentState {
         let (q, b) = self.Prepare(document, selector)?;
         Ok(q.Matches(&b, index))
     }
-    // cpp: Element::closest (element.cc) -> SelectorQuery::Closest.
+    // cpp: Element::closest (element.cc:11563-11575; selector_query.cc:129-160) -> SelectorQuery::Closest.
     pub fn Closest(
         &mut self,
         document: &Document,

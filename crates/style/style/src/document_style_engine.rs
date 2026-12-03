@@ -210,8 +210,9 @@ impl<'a> UserAgentStyleSheetInput<'a> {
     }
 }
 
-// cpp: document.h:729,2856; document.cc:1103; style_engine.cc:StyleEngine,
-// UpdateActiveStyleSheets/UpdateStyleAndLayoutTree; style_resolver.cc:ResolveStyle.
+// cpp: document.h:729,2856; document.cc:1103; style_engine.cc:251-286 StyleEngine,
+// 673-734 UpdateActiveStyleSheets / 4195-4238 UpdateStyleAndLayoutTree;
+// style_resolver.cc:1378-1505 ResolveStyle.
 // The source's platform/page services are outside this document-only assembly.
 // Unsupported declarations are retained as typed diagnostics and skipped.
 // Structural errors keep all previously rooted document styles.
@@ -260,7 +261,7 @@ pub struct DocumentStyleEngine {
     // document-author registry, never from Layout or a Page-side CSS scan.
     font_feature_values: crate::font_feature_values_registry::FontFeatureValuesRegistry,
     translated_rule_set_environment: Option<MediaValuesCachedData>,
-    // cpp: StyleEngine::UpdateActiveStyle (style_engine.cc) returns before
+    // cpp: StyleEngine::UpdateActiveStyle (style_engine.cc:829-836) returns before
     // UpdateActiveStyleSheets when no TreeScope collection is dirty, and
     // StyleSheetContents::EnsureRuleSet keeps each RuleSet until its media
     // results change. The active-sheet owners, compatibility mode and media
@@ -300,7 +301,7 @@ pub struct DocumentStyleEngine {
     /// The active-sheet global rules collected by the last update and the
     /// inputs they were collected under (StyleEngine::UpdateActiveStyle).
     global_style_inputs: Option<GlobalStyleInputs>,
-    /// StyleResolver::initial_style_ (style_resolver.cc): rebuilt only when
+    /// StyleResolver::initial_style_ (style_resolver.h:421; style_resolver.cc:2352-2361): rebuilt only when
     /// the media environment or the color-scheme settings it reads change.
     initial_style: Option<(
         MediaValuesCachedData,

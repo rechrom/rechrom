@@ -143,7 +143,7 @@ pub(super) fn Apply(
         kBorderTopWidth | kBorderRightWidth | kBorderBottomWidth | kBorderLeftWidth
     ) {
         // cpp: longhands_custom.cc:1408-1426,1642-1660,1729-1747,1834-1852;
-        // style_builder_converter.cc ConvertBorderWidth / ClampLineWidth.
+        // style_builder_converter.cc:1962-1990 ConvertBorderWidth / 1953-1960 ClampLineWidth.
         let width = if initial {
             let nominal = match id {
                 kBorderTopWidth => ComputedStyleInitialValues::InitialBorderTopWidth(),

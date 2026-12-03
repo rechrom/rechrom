@@ -539,7 +539,7 @@ struct VariableResolver<'env> {
     diagnostics: Vec<(std::string::String, VariableResolutionError)>,
 }
 impl VariableResolver<'_> {
-    // cpp: style_cascade.cc:1775-1824; cascade_resolver.cc DetectCycle/AutoLock.
+    // cpp: style_cascade.cc:1775-1824; cascade_resolver.cc:31-39 DetectCycle, cascade_resolver.h:164-177 AutoLock.
     fn ResolveName(&mut self, name: &str) -> ComputedVariableValue {
         if let Some(index) = self.stack.iter().position(|entry| entry == name) {
             self.cyclic.extend(self.stack[index..].iter().cloned());

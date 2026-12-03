@@ -1,7 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-// cpp: third_party/blink/renderer/core/dom/element.cc Element::RecalcOwnStyle
+// cpp: third_party/blink/renderer/core/dom/element.cc:5619-6056 Element::RecalcOwnStyle
 // (ComputedStyle::ComputeDifference of the old and new style) and
-// Element::SetComputedStyle field invalidation.
+// Element::SetComputedStyle (element.cc:5771, element.h:992-994) field invalidation.
 //
 // Comparison of old and newly resolved canonical styles. ComputedStyle stays
 // the value owner; this returns Chromium's difference category without

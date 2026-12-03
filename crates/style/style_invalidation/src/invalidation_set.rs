@@ -716,8 +716,10 @@ impl InvalidationSet {
             if element::HasSiblingFunctions(document, element) {
                 return true;
             }
-            // cpp: invalidation_set.cc Element::PseudoElementStylesDependOnFunc
-            // and ContainerQueryEvaluator::DependsOnTreeCounting. Tree-counting
+            // cpp: invalidation_set.cc:176-193 (InvalidationSet::InvalidatesElement)
+            // -> Element::PseudoElementStylesDependOnFunc (element.cc:11266-11300)
+            // and ContainerQueryEvaluator::DependsOnTreeCounting
+            // (container_query_evaluator.h:64-66). Tree-counting
             // sets are scheduled only by StyleEngine's nth path, which is not
             // admitted to this scheduler (see PendingInvalidations).
             unreachable!("tree-counting invalidation sets are not admitted on this path");

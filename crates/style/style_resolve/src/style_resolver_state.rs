@@ -89,7 +89,7 @@ pub struct CSSToLengthConversionData {
     pub media: MediaValuesCachedData,
 }
 impl CSSToLengthConversionData {
-    // cpp: css_to_length_conversion_data.cc SubtractScrollbars.
+    // cpp: css_to_length_conversion_data.h:176-183 SubtractScrollbars.
     fn SubtractScrollbars(&mut self, scrollbars: &gfx::Size) {
         let width = f64::from(scrollbars.width());
         let height = f64::from(scrollbars.height());
@@ -103,7 +103,7 @@ impl CSSToLengthConversionData {
         self.media.dynamic_viewport_height -= height;
     }
 }
-/// cpp: css_to_length_conversion_data.h ContainerSizes.
+/// cpp: css_to_length_conversion_data.h:223-263 ContainerSizes.
 #[derive(Clone, Copy, Default)]
 pub struct ContainerSizes {
     width: Option<f64>,
@@ -405,7 +405,7 @@ impl<'a> StyleResolverState<'a> {
             PseudoId::kPseudoIdNone,
         )))
     }
-    // cpp: css_to_length_conversion_data.cc ContainerSizes(Element*).
+    // cpp: css_to_length_conversion_data.h:233-234 ContainerSizes(Element*).
     fn NewContainerSizes(&self, element: Option<Rc<ElementResolveContext>>) -> ContainerSizes {
         let Some((runtime, node)) = self
             .container_runtime
@@ -536,7 +536,7 @@ impl<'a> StyleResolverState<'a> {
     // the FontDescription; the conversion data reads font sizes from the
     // builder, so there is no cached font-size slot to refresh.
     pub fn UpdateFont(&self) {}
-    // cpp: style_resolver_state.cc UpdateLineHeight. Line-height units read
+    // cpp: style_resolver_state.cc:528-539 UpdateLineHeight. Line-height units read
     // the builder at conversion time (see UpdateFont).
     pub fn UpdateLineHeight(&self) {}
     pub fn CanAffectAnimations(&self) -> bool {
@@ -642,7 +642,7 @@ impl<'a> StyleResolverState<'a> {
         }
         self.css_to_length_conversion_data_.borrow_mut()
     }
-    // cpp: style_resolver_state.h TakeLengthConversionFlags. Blink only
+    // cpp: style_resolver_state.h:134-141 TakeLengthConversionFlags. Blink only
     // exchanges the accumulated flags with zero. Flags are added while a
     // value is converted, never while the conversion data is rebuilt, so a
     // dirty conversion data object is not recomputed (with its container
@@ -661,7 +661,7 @@ impl<'a> StyleResolverState<'a> {
     pub fn ParentStyle(&self) -> Option<ComputedStyleHandle> {
         self.parent_style_.borrow().clone()
     }
-    /// cpp: style_resolver_state.h `const ComputedStyle* ParentStyle() const`.
+    /// cpp: style_resolver_state.h:160 `const ComputedStyle* ParentStyle() const`.
     /// Borrow the retained parent for the duration of one property
     /// application without allocating another Persistent root. Callers must
     /// not hold it across SetParentStyle.
@@ -722,7 +722,7 @@ impl<'a> StyleResolverState<'a> {
     pub fn HasUnsupportedGuaranteedInvalid(&self) -> bool {
         self.has_unsupported_guaranteed_invalid_.get()
     }
-    // cpp: style_resolver_state.h NearestSizeContainer (from the
+    // cpp: style_resolver_state.h:279-282 NearestSizeContainer (from the
     // StyleRecalcContext). Container queries find the container through the
     // flat tree instead (ContainerQueryEvaluator).
     pub fn NearestSizeContainer(&self) -> Option<Rc<ElementResolveContext>> {

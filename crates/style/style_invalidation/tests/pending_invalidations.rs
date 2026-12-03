@@ -131,7 +131,7 @@ fn document_schedule_matches_only_descendants_and_clears_all_flags() {
 
 #[test]
 fn no_map_entry_for_sibling_set_without_next_sibling() {
-    // cpp: pending_invalidations.cc (crbug 40257823): no entry is allocated
+    // cpp: pending_invalidations.cc:85-88 (crbug 40257823): no entry is allocated
     // before a schedulable sibling set is found.
     let mut dom = dom::DOM::new();
     let document = dom.GetDocumentMut();

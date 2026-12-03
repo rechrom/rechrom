@@ -243,7 +243,7 @@ fn ResolveSystemFontLonghand(
     }
 }
 
-// cpp: layout_theme_font_provider_win.cc:36-40 and _default.cc. One point is
+// cpp: layout_theme_font_provider_win.cc:36-40 and _default.cc:52-53. One point is
 // 1/72 of an inch.
 fn PointsToPixels(points: f32) -> f32 {
     const kPixelsPerInch: f32 = 96.0;
@@ -2170,7 +2170,7 @@ impl<'a> StyleResolverState<'a> {
             };
             let value = resolved_light_dark.as_deref().unwrap_or(value);
             state.AddLengthConversionFlags(Self::viewport_length_flags(value));
-            // cpp: longhands_custom.cc Color::ApplyValue and generated color
+            // cpp: longhands_custom.cc:2396-2430 Color::ApplyValue and generated color
             // longhands resolve system colors through StyleResolverState before
             // storing the retained keyword and platform color. Keep that
             // document-owned decision at the cascade boundary for every color

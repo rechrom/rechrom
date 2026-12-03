@@ -1564,8 +1564,8 @@ impl PageState {
                     &document,
                 );
             }
-            // cpp: core/dom/document.cc Document::Shutdown -> StyleEngine
-            // ::DidDetach. The Document is retired; no lifecycle follows.
+            // cpp: core/dom/document.cc:3315-3478 Document::Shutdown -> StyleEngine
+            // ::DidDetach (core/css/style_engine.cc:1058-1081). The Document is retired; no lifecycle follows.
             let _ = self.style_engine.borrow_mut().Apply(
                 &mut self.document.borrow_mut(),
                 style::mutation::StyleMutation::Detach,
@@ -3541,7 +3541,7 @@ impl PageState {
         reused_recordings
     }
 
-    /// Document::UpdateStyleAndLayoutTreeForElement (document.cc): the
+    /// Document::UpdateStyleAndLayoutTreeForElement (document.cc:2933-2954): the
     /// Page's one style update, then the element's ensured style when it is
     /// outside the flat tree (Element::EnsureComputedStyle).
     fn UpdateStyleAndLayoutTreeForNode(&self, node: dom::Node) {
@@ -3560,9 +3560,9 @@ impl PageState {
 
     // cpp: browser/browser.cc:1748-1758
     // The Page's one style update: Document::UpdateStyleAndLayoutTree's style
-    // half (document.cc), StyleEngine::Update over the live Document.
+    // half (document.cc:2630-2670), StyleEngine::Update over the live Document.
     fn ResolveStyles(&self) {
-        // Document.cc2630-2636: a retained, stopped Document has no live View
+        // document.cc:2633-2636: a retained, stopped Document has no live View
         // to update after its Window/DocumentLoader is replaced.
         if !self.document.borrow().GetDocument().IsActive() {
             return;
@@ -4017,7 +4017,8 @@ impl PageState {
             .ResizeViewport(&mut self.constraints.borrow_mut(), m.size);
         // LocalFrameView::SetLayoutSizeInternal -> Document::
         // LayoutViewportWasResized / MediaQueryAffectingValueChanged(
-        // kViewport) (core/frame/local_frame_view.cc; core/dom/document.cc):
+        // kViewport) (core/frame/local_frame_view.cc:4075-4085;
+        // core/dom/document.cc:5717-5745, 1204-1211):
         // the new size reaches StyleEngine's MediaValues now.
         self.MediaQueryAffectingValueChanged();
         self.ApplyInvalidation(invalidation);
@@ -4055,7 +4056,7 @@ impl PageState {
             self.forced_colors.get(),
         )
     }
-    /// StyleEngine::StyleEngine (core/css/style_engine.cc): a new Document's
+    /// StyleEngine::StyleEngine (core/css/style_engine.cc:251-286): a new Document's
     /// StyleEngine binds its CSSFontSelector, LayoutTheme and MediaValues.
     fn AttachStyleEnvironment(&self) {
         let media = self.FrameMediaValues();
@@ -4067,7 +4068,7 @@ impl PageState {
             &self.style_font_metrics,
         );
     }
-    /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc).
+    /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc:1204-1211).
     pub(super) fn MediaQueryAffectingValueChanged(&self) {
         let media = self.FrameMediaValues();
         let _ = crate::style_services::MediaQueryAffectingValueChanged(
@@ -4077,7 +4078,7 @@ impl PageState {
         );
     }
     /// LocalFrame::MediaQueryAffectingValueChangedForLocalSubtree
-    /// (core/frame/local_frame.cc): a Page-wide media fact (preferred color
+    /// (core/frame/local_frame.cc:1824-1833): a Page-wide media fact (preferred color
     /// scheme, forced colors) reaches the root Document and every local child
     /// frame's Document.
     pub(super) fn MediaQueryAffectingValueChangedForLocalSubtree(&self) {
@@ -4087,7 +4088,7 @@ impl PageState {
         }
     }
     /// LayoutTheme platform change -> StyleEngine::PlatformColorsChanged
-    /// (core/css/style_engine.cc).
+    /// (core/css/style_engine.cc:1388-1402).
     fn NativeThemeChanged(&self) {
         let _ = crate::style_services::NativeThemeChanged(
             &mut self.style_engine.borrow_mut(),
@@ -7040,7 +7041,7 @@ impl Page {
         // lifecycle: it only schedules the rendering opportunity
         // (Document::ScheduleLayoutTreeUpdate -> LocalFrameView::
         // ScheduleAnimation; third_party/blink/renderer/core/dom/
-        // document.cc, core/frame/local_frame_view.cc). The post-lifecycle
+        // document.cc:2500-2521, core/frame/local_frame_view.cc:3906-3914). The post-lifecycle
         // steps below belong to that lifecycle update
         // (LocalFrameView::RunPostLifecycleSteps -> ComputeIntersections;
         // ValidationMessageClientImpl::UpdatePrePaint), so a deferred task
@@ -7391,7 +7392,7 @@ impl Page {
             trace.set("clean", 1.0);
             return Ok(());
         }
-        // Document::RenderingHasBegun (document.h): once the first frame is
+        // Document::RenderingHasBegun (document.h:2147): once the first frame is
         // presented, Blink no longer consults the render-blocking or
         // renderable-root gates (a document-tree search for <body>), so a
         // presented Page neither evaluates nor traces them.

@@ -209,7 +209,7 @@ impl FetchedImageBinding {
         self.image
     }
 }
-// cpp: element_style_resources.h. The element's image resources.
+// cpp: element_style_resources.h:64-95. The element's image resources.
 pub use crate::element_style_resources::ElementStyleResources;
 // css_to_style_map.cc:119-131, StyleResolverState::GetStyleImage. The calling
 // document/resource service installs genuine fetched objects through this
@@ -343,7 +343,8 @@ pub fn ApplyWithImageResolverColorSchemeAndRootStyle(
     ApplyWithPropertyContext(id, b, parent, v, root, media, length_context)
 }
 
-// cpp: css_gradient_value.cc AddStops and the three CreateGradient methods.
+// cpp: css_gradient_value.cc:656-837 AddStops and the three CreateGradient methods
+// (1371-1465 linear, 1924-2021 radial, 2241-2273 conic).
 // Keep target-size-dependent geometry and stop positions symbolic here; Paint
 // owns their final normalization against the generated image tile.
 fn GradientLengthParts(value: &foundation::Length) -> Option<(f64, f64)> {
@@ -916,7 +917,8 @@ fn ApplyLayerImages(
     Ok(())
 }
 
-// cpp: css_primitive_value.cc:ComputeLengthDouble; css_numeric_literal_value.cc:ComputeLengthDouble.
+// cpp: css_primitive_value.cc:418-424 ComputeLengthDouble; css_numeric_literal_value.cc:131-135
+// ComputeLengthPx (the literal has no ComputeLengthDouble).
 // Font metric-dependent units are intentionally not approximated with media-query metrics.
 pub fn Pixels(
     id: CSSPropertyID,
@@ -1070,8 +1072,8 @@ pub fn Pixels(
     Ok(value * factor)
 }
 
-// cpp: css_to_length_conversion_data.cc:FontSizes::{Ex,Ch,Rex,Rch,Cap,Rcap}
-// and css_length_resolver.cc:ComputeLength. Glyph-relative units use the
+// cpp: css_to_length_conversion_data.cc:101-195 FontSizes::{Ex,Ch,Rex,Rch,Cap,Rcap}
+// and css_length_resolver.cc:153-311 ZoomedComputedPixels (no ComputeLength there). Glyph-relative units use the
 // selected font's metrics, not the media-query initial-font approximation.
 fn PixelsForStyle(
     id: CSSPropertyID,
@@ -1940,7 +1942,7 @@ fn FontRelativeMetrics(
     }
 }
 
-// cpp: style_builder.cc:ApplyPhysicalProperty, generated longhands.cc Apply*.
+// cpp: style_builder.cc:78-134 ApplyPhysicalProperty, generated longhands.cc Apply* (no source lines).
 fn ApplyResolved(
     id: CSSPropertyID,
     b: &mut ComputedStyleBuilder,
@@ -2824,7 +2826,8 @@ fn ApplyColor(
 ) -> Result {
     ApplyConvertedColor(id, b, c)
 }
-// cpp: longhands.cc Font* Apply*; style_builder_converter.cc ConvertFontSize/Weight;
+// cpp: generated longhands.cc Font* Apply*; style_builder_converter.cc:913-979 ConvertFontSize,
+// 1143-1183 ConvertFontWeight;
 // font_builder.cc:116-131,284-292,426-633 (unzoomed scalar-font branches).
 fn ApplyFont(
     id: CSSPropertyID,
@@ -3014,7 +3017,7 @@ fn ConvertFontVariationSettings(
     Ok(std::sync::Arc::new(settings))
 }
 
-// cpp: platform/fonts/font_data.cc:33; computed style_base.h:SetFont.
+// cpp: platform/fonts/font_data.cc:33; generated computed_style_base.h SetFont (no source lines).
 // This document assembly runs before Layout's font-resolver scope. Its complete
 // FontDescription is installed in an actual Font; layout binds font data from
 // ConstraintSpace before using font metrics. No metric-dependent CSS unit is

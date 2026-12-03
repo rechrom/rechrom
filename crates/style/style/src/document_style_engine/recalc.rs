@@ -47,7 +47,7 @@ pub(super) fn PatchInheritedCustomProperties(
 }
 
 impl DocumentStyleEngine {
-    /// cpp: style_engine.cc StyleEngine::UpdateStyleAndLayoutTree (from
+    /// cpp: style_engine.cc:4195-4238 StyleEngine::UpdateStyleAndLayoutTree (from
     /// Document::UpdateStyleAndLayoutTree): UpdateActiveStyle, InvalidateStyle,
     /// then RecalcStyle, whose end hands the reattach roots to Layout
     /// (RebuildLayoutTree). The new active-sheet owners are committed once the
@@ -143,8 +143,9 @@ impl DocumentStyleEngine {
         Ok(impact)
     }
 
-    /// cpp: style_engine.cc StyleEngine::RecalcStyle -> Element::RecalcStyle /
-    /// RecalcOwnStyle / RecalcDescendantStyles over the marked paths, then the
+    /// cpp: style_engine.cc:4073-4100 StyleEngine::RecalcStyle -> Element::RecalcStyle /
+    /// RecalcOwnStyle / RecalcDescendantStyles (element.cc:5248-5509,
+    /// 5619-6056; container_node.cc:1588-1621) over the marked paths, then the
     /// SVG resource publication and the reattach handoff to Layout.
     pub(super) fn RecalcStyle(
         &mut self,

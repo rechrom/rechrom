@@ -50,7 +50,7 @@ fn Identifiers(
 // 753-761,782-790,811-819,840-848,869-877,898-906; each covers 6 effective
 // lines, all mapped. LineHeight:10125-10138 covers 9 effective lines, mapped=6,
 // remaining=3 (10129-10131 standardized-zoom reapplication).
-// font_builder.cc UpdateFontDescription uses the same setters/initial values.
+// font_builder.cc:426-633 UpdateFontDescription uses the same setters/initial values.
 pub(super) fn Apply(
     id: CSSPropertyID,
     b: &mut ComputedStyleBuilder,

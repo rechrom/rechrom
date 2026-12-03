@@ -878,7 +878,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
                     return;
                 }
             }
-            // Document::UpdateStyleAndLayoutTreeForElement (document.cc).
+            // Document::UpdateStyleAndLayoutTreeForElement (document.cc:2933-2954).
             let mut document = style_runtime.document.borrow_mut();
             let _ = style_runtime.UpdateStyle(
                 &page,
