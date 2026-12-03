@@ -754,28 +754,10 @@ impl NavigationWindowEnvironment {
                         user_initiated,
                     );
                 }
-                Stage::SoftNavigationCommitted {
-                    old_url,
-                    new_url,
-                    load_type,
-                    metrics_token,
-                    interaction_id,
-                } => {
-                    if let Some(performance) = self.performance.borrow().upgrade() {
-                        if let Some(heuristics) = performance.SoftNavigationHeuristics() {
-                            heuristics.SameDocumentNavigationCommitted(
-                                &old_url,
-                                &new_url,
-                                load_type,
-                                metrics_token,
-                                interaction_id.map(|id| PerformanceTimelineEntryIdInfo {
-                                    web_exposed_id: id[0],
-                                    non_web_exposed_id: id[1],
-                                }),
-                            );
-                        }
-                    }
-                }
+                // SoftNavigationHeuristics::SameDocumentNavigationCommitted:
+                // the soft-navigation heuristics are not connected (no
+                // heuristics owner exists), the source's null-owner branch.
+                Stage::SoftNavigationCommitted { .. } => {}
                 Stage::DidCommitProvisionalLoad { .. } => {
                     if let Some(page) = self.page.borrow().upgrade() {
                         page.client.borrow_mut().DidCommit(&self.URL());

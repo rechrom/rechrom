@@ -13,10 +13,6 @@ enum Registration {
         performance: Weak<WindowPerformance>,
         request: PresentationTimeRequest,
     },
-    Paint {
-        client: Weak<dyn super::paint_timing_presentation::PaintTimingPresentationClient>,
-        request: u64,
-    },
 }
 impl Registration {
     fn Resolve(self, details: PresentationTimingDetails) {
@@ -27,11 +23,6 @@ impl Registration {
             } => {
                 if let Some(performance) = performance.upgrade() {
                     performance.OnPresentationPromiseResolved(request, details);
-                }
-            }
-            Self::Paint { client, request } => {
-                if let Some(client) = client.upgrade() {
-                    client.OnPaintPresentation(request, details);
                 }
             }
         }
@@ -83,20 +74,6 @@ impl WidgetPresentationTiming {
                 request,
             },
         );
-        id
-    }
-    pub fn RegisterPaint(
-        &mut self,
-        client: Weak<dyn super::paint_timing_presentation::PaintTimingPresentationClient>,
-        request: u64,
-    ) -> u64 {
-        self.next_request = self
-            .next_request
-            .checked_add(1)
-            .expect("widget presentation request identity");
-        let id = self.next_request;
-        self.unswapped
-            .insert(id, Registration::Paint { client, request });
         id
     }
     pub fn DidSwap(&mut self, request: u64, frame_token: u32, swap_time: TimeTicks) {
