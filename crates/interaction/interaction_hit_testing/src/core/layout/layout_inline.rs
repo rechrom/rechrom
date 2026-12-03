@@ -36,9 +36,12 @@ use super::hit_test_result::{HitTestRegion, HitTestResult, HitTestResultRequest,
 // The iterator borrows the existing InlineCursor/FragmentItems owner. Its
 // items are call-scoped adapters borrowing native entries, rather than a
 // copied fragment list. Each adapter is produced lazily as the cursor advances.
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl, resident::native_dispatch (ResidentNativeHitTestSource /
+// ResidentInlineItem), the per-LayoutObject-class adapter. Folding needs a
+// compiler: that one adapter implements five of these source traits whose
+// methods clash by name with different signatures (Replaced, MayIntersect,
+// HasSelfPaintingLayer, VisibleToHitTestRequest(bool) vs (request)), so they
+// merge per Blink class with renames and the &dyn returns change lifetimes.
 pub trait InlineHitTestItem<'a, L: ?Sized> {
     fn ContainerFragmentIndex(&self) -> usize;
     fn HasBoxFragment(&self) -> bool;
@@ -57,26 +60,20 @@ pub trait InlineHitTestItem<'a, L: ?Sized> {
     ) -> bool;
 }
 
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
-pub trait InlineHitTestParentCursor {
-    fn Identity(&self) -> usize;
-}
+// The parent InlineCursor scope (layout_inline.cc:671-688), the resident
+// ResidentInlineParent.
+use crate::resident::native_dispatch::ResidentInlineParent;
 
-// The existing cc::Region implementation supplies union/containment; Layout
-// traverses element by element and does not retain a second geometric model.
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
-pub trait InlineHitTestRegion: HitTestRegion {
-    fn Union(&mut self, rect: gfx::Rect);
-    fn AsRegion(&self) -> &dyn HitTestRegion;
-}
+// The existing cc::Region implementation (HitTestRegion) supplies
+// union/containment; Layout traverses element by element and does not retain
+// a second geometric model.
 
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl, resident::native_dispatch (ResidentNativeHitTestSource /
+// ResidentInlineItem), the per-LayoutObject-class adapter. Folding needs a
+// compiler: that one adapter implements five of these source traits whose
+// methods clash by name with different signatures (Replaced, MayIntersect,
+// HasSelfPaintingLayer, VisibleToHitTestRequest(bool) vs (request)), so they
+// merge per Blink class with renames and the &dyn returns change lifetimes.
 pub trait LayoutInlineHitTestSource<'a, L: ?Sized> {
     fn IsInLayoutNGInlineFormattingContext(&self) -> bool;
     fn NeedsLayout(&self) -> bool;
@@ -84,15 +81,15 @@ pub trait LayoutInlineHitTestSource<'a, L: ?Sized> {
     fn CanTraversePhysicalFragments(&self) -> bool;
     fn IsFragmented(&self) -> bool;
     fn VisibleToHitTestRequest(&self, request: &HitTestResultRequest<'a, L>) -> bool;
-    fn IsDescendantOfParentBlock(&self, parent: &dyn InlineHitTestParentCursor) -> bool;
+    fn IsDescendantOfParentBlock(&self, parent: &ResidentInlineParent) -> bool;
     fn SameLayoutObjectItems(
         &self,
     ) -> Box<dyn Iterator<Item = Box<dyn InlineHitTestItem<'a, L> + '_>> + '_>;
     fn CulledInlineItems<'s>(
         &'s self,
-        parent: &'s dyn InlineHitTestParentCursor,
+        parent: &'s ResidentInlineParent,
     ) -> Box<dyn Iterator<Item = Box<dyn InlineHitTestItem<'a, L> + 's>> + 's>;
-    fn NewRegion(&self) -> Box<dyn InlineHitTestRegion>;
+    fn NewRegion(&self) -> HitTestRegion;
     fn GetNode(&self) -> Option<HitTestNode>;
 }
 
@@ -153,7 +150,7 @@ pub fn HitTestCulledInline<'a, L: ?Sized>(
     result: &mut HitTestResult<'a, L>,
     hit_test_location: &HitTestLocation,
     accumulated_offset: PhysicalOffset,
-    parent_cursor: &dyn InlineHitTestParentCursor,
+    parent_cursor: &ResidentInlineParent,
 ) -> bool {
     if !inline.VisibleToHitTestRequest(result.GetHitTestRequest()) {
         return false;
@@ -177,7 +174,7 @@ pub fn HitTestCulledInline<'a, L: ?Sized>(
         if result.AddNodeToListBasedTestResultRegion(
             inline.GetNode(),
             &adjusted_location,
-            region_result.AsRegion(),
+            &region_result,
         ) == ListBasedHitTestBehavior::kStopHitTesting
         {
             return true;

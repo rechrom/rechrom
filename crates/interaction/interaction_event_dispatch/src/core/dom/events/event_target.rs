@@ -33,7 +33,7 @@ use std::cell::{Ref, RefCell, RefMut};
 use std::rc::{Rc, Weak};
 
 use super::add_event_listener_options_resolved::{
-    AbortAlgorithmHandle, AbortSignalRef, AddEventListenerOptionsResolved,
+    AbortSignalRef, AddEventListenerOptionsResolved,
 };
 use super::event::{Event, EventRef, EventTargetKind, EventTargetRef, PassiveMode, PhaseType};
 use super::event_dispatch_forbidden_scope::EventDispatchForbiddenScope;
@@ -111,9 +111,9 @@ pub trait ScopedEventListenerInvoker {
 
 // Kept: upward facet; the only impl lives in webapi_events (the V8 binding).
 pub trait ScriptForbiddenScope {}
-// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
-pub trait TaskAttributionState: std::any::Any {}
-impl TaskAttributionState for foundation::task_attribution::TaskAttributionInfo {}
+/// scheduler::TaskAttributionInfo, the state captured for an enqueued event
+/// (event_target.cc:1137-1148).
+pub type TaskAttributionState = foundation::task_attribution::TaskAttributionInfo;
 pub trait EventTargetHost {
     /// EventTarget.cc:1163-1167. The scope is provided by the actual executing
     /// Window's performance owner; dispatch never imports the default package.
@@ -174,11 +174,11 @@ pub trait EventTargetHost {
     fn RegisterAbortAlgorithm(
         &self,
         listener: EventListenerRef,
-        handle: Rc<dyn AbortAlgorithmHandle>,
+        handle: Rc<dyn std::any::Any>,
     );
     fn EnterScriptForbiddenScope(&self) -> Box<dyn ScriptForbiddenScope>;
     fn PostEventTask(&self, task_type: u32, task: Box<dyn FnOnce()>);
-    fn CaptureCurrentTaskState(&self) -> Option<Rc<dyn TaskAttributionState>>;
+    fn CaptureCurrentTaskState(&self) -> Option<Rc<TaskAttributionState>>;
     // A derived source EventTarget (Node/Window) supplies its translated
     // DispatchEventInternal override, retaining this same target identity.
     fn DispatchEventInternal(
@@ -239,19 +239,19 @@ fn IsScrollBlockingEvent(event_type: &str) -> bool {
 // source helpers do not select listeners or change event cancellation.
 
 // Source: event_target.cc:221-244
-// TODO(I2): zero impls; the Observable API (EventTarget.when) is not bound yet.
-pub trait ObservableScriptState {
-    fn ContextIsValid(&self) -> bool;
-    fn EnterScope(&self) -> Box<dyn ObservableScriptScope>;
-}
-// TODO(I2): zero impls; the Observable API (EventTarget.when) is not bound yet.
-pub trait ObservableScriptScope {}
-// TODO(I2): zero impls; the Observable API (EventTarget.when) is not bound yet.
+/// Blink's Subscriber (core/dom/observable.h) and the ScriptState it was
+/// subscribed in, as ObservableEventListener reads them.
+// Kept: upward facet; Subscriber and ScriptState are script objects of the
+// binding above this crate (EventTarget.when is not bound yet).
 pub trait ObservableSubscriber {
     fn active(&self) -> bool;
     fn signal(&self) -> AbortSignalRef;
     // The binding converts the same EventRef to its ScriptValue projection.
     fn next(&self, event: &EventRef);
+    /// ScriptState::ContextIsValid.
+    fn ContextIsValid(&self) -> bool;
+    /// ScriptState::Scope, held while the subscriber's next() runs.
+    fn EnterScope(&self) -> Box<dyn std::any::Any>;
 }
 #[derive(Clone, Default)]
 pub struct ObservableEventListenerOptions {
@@ -259,14 +259,13 @@ pub struct ObservableEventListenerOptions {
     pub passive: Option<bool>,
 }
 struct ObservableEventListener {
+    // Blink keeps subscriber_ and script_state_; the facet carries both.
     subscriber_: Rc<dyn ObservableSubscriber>,
-    script_state_: Rc<dyn ObservableScriptState>,
 }
 impl ObservableEventListener {
     // Source: event_target.cc:246-276
     fn Create(
         subscriber: Rc<dyn ObservableSubscriber>,
-        script_state: Rc<dyn ObservableScriptState>,
         event_type: &str,
         target: &EventTarget,
         options: &ObservableEventListenerOptions,
@@ -282,7 +281,6 @@ impl ObservableEventListener {
         resolved.setSignal(subscriber.signal());
         let listener: EventListenerRef = Rc::new(Self {
             subscriber_: subscriber,
-            script_state_: script_state,
         });
         target.addEventListenerWithOptions(event_type, Some(listener), resolved);
     }
@@ -290,8 +288,8 @@ impl ObservableEventListener {
 impl EventListener for ObservableEventListener {
     // Source: event_target.cc:278-288
     fn Invoke(&self, _context: Option<&dyn ExecutionContext>, event: &EventRef) {
-        debug_assert!(self.script_state_.ContextIsValid());
-        let _scope = self.script_state_.EnterScope();
+        debug_assert!(self.subscriber_.ContextIsValid());
+        let _scope = self.subscriber_.EnterScope();
         self.subscriber_.next(event);
     }
     fn Matches(&self, other: &dyn EventListener) -> bool {
@@ -315,9 +313,8 @@ impl ObservableSubscribeDelegate {
     pub fn OnSubscribe(
         &self,
         subscriber: Rc<dyn ObservableSubscriber>,
-        script_state: Rc<dyn ObservableScriptState>,
     ) {
-        assert!(script_state.ContextIsValid());
+        assert!(subscriber.ContextIsValid());
         let Some(target) = self.event_target_.upgrade() else {
             return;
         };
@@ -326,7 +323,6 @@ impl ObservableSubscribeDelegate {
         }
         ObservableEventListener::Create(
             subscriber,
-            script_state,
             &self.event_type_,
             &target,
             &self.options_,
@@ -992,7 +988,7 @@ impl EventTarget {
         &self,
         event: EventRef,
         _context: Rc<dyn ExecutionContext>,
-        _task_state: Option<Rc<dyn TaskAttributionState>>,
+        _task_state: Option<Rc<TaskAttributionState>>,
     ) {
         if self.GetExecutionContext().is_none() {
             // TODO: event_target.cc:1155 AsyncTaskContext Cancel instrumentation.
@@ -1205,13 +1201,3 @@ attribute_event_listeners! {
     (onwheel, setOnwheel, "wheel"),
 }
 
-impl super::event_listener_map::EventListenerCopyTarget for EventTarget {
-    fn addEventListener(
-        &self,
-        event_type: &str,
-        listener: EventListenerRef,
-        options: &AddEventListenerOptionsResolved,
-    ) {
-        self.addEventListenerWithOptions(event_type, Some(listener), options.clone());
-    }
-}

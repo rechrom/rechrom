@@ -41,6 +41,7 @@ impl<'r> ChildFrameHitTestResult<'r> {
 /// A same-local-root, already prepared read lease. This interface must never
 /// be implemented by a synchronous cross-Page or IPC call. Remote children
 /// are admitted by the host's frame routing and expose NoLocalFrame here.
+// Kept: embedder service; the Page (browser) lends the prepared child frame.
 pub trait LocalChildFrameHitTest {
     fn Facts(&self) -> Result<LocalChildFrameFacts, NativeHitTestRequiredPort>;
     fn HitTestNoLifecycleUpdate<'r>(
@@ -49,13 +50,15 @@ pub trait LocalChildFrameHitTest {
         request: &HitTestResultRequest<'r, ()>,
     ) -> Result<ChildFrameHitTestResult<'r>, NativeHitTestRequiredPort>;
 }
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl, resident::native_dispatch (ResidentNativeHitTestSource /
+// ResidentInlineItem), the per-LayoutObject-class adapter. Folding needs a
+// compiler: that one adapter implements five of these source traits whose
+// methods clash by name with different signatures (Replaced, MayIntersect,
+// HasSelfPaintingLayer, VisibleToHitTestRequest(bool) vs (request)), so they
+// merge per Blink class with renames and the &dyn returns change lifetimes.
 pub trait EmbeddedContentHitTestSource<'r> {
     fn Replaced(&self) -> &dyn ReplacedHitTestSource<'r>;
     fn ChildFrameView(&self) -> Result<ChildFrameView<'_>, NativeHitTestRequiredPort>;
-    fn MatchesStopNode(&self, result: &HitTestResult<'r, ()>) -> bool;
     fn PointOverResizer(
         &self,
         touch: bool,
@@ -99,8 +102,8 @@ pub fn NodeAtPoint<'r>(
     phase: HitTestPhase,
 ) -> NativeHitTestResult {
     let child = source.ChildFrameView();
-    let skip = source.MatchesStopNode(result)
-        || !result.GetHitTestRequest().AllowsChildFrameContent()
+    // Source cc:249-254; the request never has a stop node (hit_test_request.rs).
+    let skip = !result.GetHitTestRequest().AllowsChildFrameContent()
         || source.PointOverResizer(result.GetHitTestRequest().TouchEvent(), location, offset);
     if skip {
         return NodeAtPointOverEmbeddedContentView(source, result, location, offset, phase);
@@ -125,7 +128,6 @@ pub fn NodeAtPoint<'r>(
         let request = HitTestRequest::new(
             result.GetHitTestRequest().GetType()
                 | HitTestRequest::<(), dom::Node>::kChildFrameHitTest,
-            result.GetHitTestRequest().GetStopNode(),
             None,
         );
         let ChildFrameHitTestResult {

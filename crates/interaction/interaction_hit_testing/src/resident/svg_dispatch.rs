@@ -12,9 +12,7 @@ use crate::core::{
         hit_test_result::{HitTestResult, HitTestNode},
         native_hit_test::{NativeHitTestRequiredPort, NativeHitTestResult},
         svg::{
-            layout_svg_container::{self, SVGContainer},
-            layout_svg_shape::{self, SVGClipShape, SVGShape},
-            layout_svg_text::{self, SVGClipText},
+            layout_svg_container, layout_svg_shape, layout_svg_text,
             transformed_hit_test_location::TransformedHitTestLocation,
         },
     },
@@ -69,99 +67,80 @@ impl<'a> ResidentSvgSource<'a> {
             .and_then(|id| self.services.ResolveNode(id))
     }
 }
-impl SVGClipShape for ResidentSvgSource<'_> {
-    fn GetPath(&self) -> Option<&dyn NativePath> {
+// The LayoutSVGShape / LayoutSVGContainer / LayoutSVGText virtuals the core
+// SVG hit tests read (layout_svg_shape.cc:530-602; layout_svg_container.cc
+// :227-277; layout_svg_text.cc:355-374), over the same native cursor.
+impl<'a> ResidentSvgSource<'a> {
+    pub fn GetPath(&self) -> Option<&dyn NativePath> {
         self.source.SvgPath()
     }
-    fn IsShapeEmpty(&self) -> bool {
+    pub fn IsShapeEmpty(&self) -> bool {
         self.source.SvgShapeEmpty()
     }
-    fn FillGeometry(&self) -> ShapeFillGeometry {
+    pub fn FillGeometry(&self) -> ShapeFillGeometry {
         self.source.SvgFillGeometry()
     }
-    fn LocalToSVGParentTransform(&self) -> AffineTransform {
+    pub fn LocalToSVGParentTransform(&self) -> AffineTransform {
         self.source.SvgLocalToParentTransform()
     }
-    fn ClipRule(&self) -> WindRule {
+    pub fn ClipRule(&self) -> WindRule {
         self.source.Style().ClipRule()
     }
-    fn HasClipPath(&self) -> bool {
+    pub fn HasClipPath(&self) -> bool {
         self.source.HasClipPath()
     }
-    fn ClipPathHitTest(&self, local: &HitTestLocation) -> bool {
+    pub fn ClipPathHitTest(&self, local: &HitTestLocation) -> bool {
         self.services.NativeClipPathHitTest(self.source, local)
     }
-}
-impl SVGShape for ResidentSvgSource<'_> {
-    fn PointerEvents(&self) -> EPointerEvents {
+    pub fn PointerEvents(&self) -> EPointerEvents {
         self.source.Style().UsedPointerEvents()
     }
-    fn Visible(&self) -> bool {
+    pub fn Visible(&self) -> bool {
         self.source.Style().Visibility() == EVisibility::kVisible
     }
-    fn HasFill(&self) -> bool {
+    pub fn HasFill(&self) -> bool {
         self.source.Style().HasFill()
     }
-    fn HasStroke(&self) -> bool {
+    pub fn HasStroke(&self) -> bool {
         self.source.Style().HasStroke()
     }
-    fn StrokeWidthIsZero(&self) -> bool {
+    pub fn StrokeWidthIsZero(&self) -> bool {
         self.source.SvgStrokeWidth() == 0.
     }
-    fn HasPaintServer(&self, stroke: bool) -> bool {
+    pub fn HasPaintServer(&self, stroke: bool) -> bool {
         self.source.SvgHasPaintServer(stroke)
     }
-    fn FillRule(&self) -> WindRule {
+    pub fn FillRule(&self) -> WindRule {
         self.source.Style().FillRule()
     }
-    fn ObjectBoundingBox(&self) -> gfx::RectF {
+    pub fn ObjectBoundingBox(&self) -> gfx::RectF {
         self.source.SvgObjectBoundingBox()
     }
-    fn DecoratedBoundingBox(&self) -> gfx::RectF {
+    pub fn DecoratedBoundingBox(&self) -> gfx::RectF {
         self.source.SvgDecoratedBoundingBox()
     }
-    fn FilteredDecoratedBoundingBox(&self) -> gfx::RectF {
+    pub fn FilteredDecoratedBoundingBox(&self) -> gfx::RectF {
         self.source.SvgFilteredDecoratedBoundingBox()
     }
-    fn HitTestStrokeBoundingBox(&self) -> gfx::RectF {
+    pub fn HitTestStrokeBoundingBox(&self) -> gfx::RectF {
         self.source.SvgHitTestStrokeBounds()
     }
-    fn StrokeGeometry(&self) -> ShapeStrokeGeometry {
+    pub fn StrokeGeometry(&self) -> ShapeStrokeGeometry {
         self.source.SvgStrokeGeometry()
     }
-    fn Node(&self) -> Option<HitTestNode> {
+    pub fn Node(&self) -> Option<HitTestNode> {
         self.NodeValue()
     }
-}
-impl SVGContainer for ResidentSvgSource<'_> {
-    fn LocalToSVGParentTransform(&self) -> AffineTransform {
-        self.source.SvgLocalToParentTransform()
-    }
-    fn HasClipPath(&self) -> bool {
-        self.source.HasClipPath()
-    }
-    fn ClipPathHitTest(&self, local: &HitTestLocation) -> bool {
-        self.services.NativeClipPathHitTest(self.source, local)
-    }
-    fn ChildPaintBlockedByDisplayLock(&self) -> bool {
+    pub fn ChildPaintBlockedByDisplayLock(&self) -> bool {
         self.source.ChildPaintBlockedByDisplayLock()
     }
-    fn PointerEventsBoundingBox(&self) -> bool {
+    pub fn PointerEventsBoundingBox(&self) -> bool {
         self.source.Style().UsedPointerEvents() == EPointerEvents::kBoundingBox
     }
-    fn ObjectBoundingBox(&self) -> gfx::RectF {
-        self.source.SvgObjectBoundingBox()
-    }
-    fn IsObjectBoundingBoxValid(&self) -> bool {
+    pub fn IsObjectBoundingBoxValid(&self) -> bool {
         self.source.SvgObjectBoundsValid()
     }
-    fn FilteredDecoratedBoundingBox(&self) -> gfx::RectF {
-        self.source.SvgFilteredDecoratedBoundingBox()
-    }
-    fn Node(&self) -> Option<HitTestNode> {
-        self.NodeValue()
-    }
-    fn HitTestChildren<'r>(
+    pub fn HitTestChildren<'r>(
         &self,
         result: &mut HitTestResult<'r, ()>,
         location: &HitTestLocation,
@@ -177,18 +156,7 @@ impl SVGContainer for ResidentSvgSource<'_> {
             phase,
         ))
     }
-}
-impl SVGClipText<()> for ResidentSvgSource<'_> {
-    fn LocalToSVGParentTransform(&self) -> AffineTransform {
-        self.source.SvgLocalToParentTransform()
-    }
-    fn HasClipPath(&self) -> bool {
-        self.source.HasClipPath()
-    }
-    fn ClipPathHitTest(&self, local: &HitTestLocation) -> bool {
-        self.services.NativeClipPathHitTest(self.source, local)
-    }
-    fn PhysicalFragments(&self) -> Box<dyn Iterator<Item = &dyn PhysicalFragment<()>> + '_> {
+    pub fn PhysicalFragments(&self) -> Box<dyn Iterator<Item = &dyn PhysicalFragment<()>> + '_> {
         Box::new(
             self.text_fragment
                 .iter()

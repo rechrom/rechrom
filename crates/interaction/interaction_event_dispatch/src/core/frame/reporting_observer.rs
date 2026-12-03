@@ -10,24 +10,18 @@ use super::{report::Report, reporting_context::ReportingContext};
 
 /// Source reporting_observer.cc:27-91. The script binding supplies its original
 /// callback and MiscPlatformAPI task runner, never a report-selection algorithm.
-// TODO(I2): zero impls; WebAPI's ReportingObserver binding should supply the
-// callback and task runner (embedder services), or the owner goes.
-pub trait ReportingObserverCallback {
-    fn InvokeAndReportException(
-        &self,
-        reports: Vec<Rc<Report>>,
-        observer: Rc<ReportingObserverOwner>,
-    );
-}
-// TODO(I2): zero impls; see ReportingObserverCallback.
-pub trait ReportingObserverTaskRunner {
-    fn PostMiscPlatformTask(&self, task: Box<dyn FnOnce()>);
-}
+/// V8ReportingObserverCallback::InvokeAndReportException(observer, reports,
+/// observer) (reporting_observer.cc:47-50): the script function the binding
+/// passed to the constructor.
+pub type ReportingObserverCallback = Rc<dyn Fn(Vec<Rc<Report>>, Rc<ReportingObserverOwner>)>;
+/// ExecutionContext::GetTaskRunner(TaskType::kMiscPlatformAPI)->PostTask
+/// (reporting_observer.cc:75-80).
+pub type ReportingObserverTaskRunner = Rc<dyn Fn(Box<dyn FnOnce()>)>;
 pub struct ReportingObserverOwner {
     self_: std::rc::Weak<Self>,
     context: std::rc::Weak<ReportingContext>,
-    callback: Rc<dyn ReportingObserverCallback>,
-    tasks: Rc<dyn ReportingObserverTaskRunner>,
+    callback: ReportingObserverCallback,
+    tasks: ReportingObserverTaskRunner,
     types: Option<Vec<String>>,
     buffered: Cell<bool>,
     registered: Cell<bool>,
@@ -36,8 +30,8 @@ pub struct ReportingObserverOwner {
 impl ReportingObserverOwner {
     pub fn new(
         context: &Rc<ReportingContext>,
-        callback: Rc<dyn ReportingObserverCallback>,
-        tasks: Rc<dyn ReportingObserverTaskRunner>,
+        callback: ReportingObserverCallback,
+        tasks: ReportingObserverTaskRunner,
         types: Option<Vec<String>>,
         buffered: bool,
     ) -> Rc<Self> {
@@ -72,8 +66,7 @@ impl ReportingObserverOwner {
     }
     pub fn ReportToCallback(self: &Rc<Self>) {
         let reports = self.TakeRecords();
-        self.callback
-            .InvokeAndReportException(reports, self.clone());
+        (self.callback)(reports, self.clone());
     }
 }
 // Source: reporting_observer.cc:56-82 (Buffered, ClearBuffered, QueueReport).
@@ -97,7 +90,7 @@ impl ReportingObserverOwner {
         };
         if first {
             let owner = self.self_.clone();
-            self.tasks.PostMiscPlatformTask(Box::new(move || {
+            (self.tasks)(Box::new(move || {
                 if let Some(owner) = owner.upgrade() {
                     owner.ReportToCallback();
                 }

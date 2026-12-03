@@ -23,6 +23,7 @@ pub enum ResidentQueryError {
 
 /// DOM supplies identities and transition participation from its live owners.
 pub use super::dom_nodes::ResidentDOMNodes;
+// Kept: embedder service; the Page (browser) owns the viewport geometry.
 pub trait ResidentQueryViewport {
     fn RootFrameToVisualViewport(&self, point: gfx::Point) -> gfx::Point;
     fn LocalFramePointToRootFrame(&self, point: gfx::Point) -> gfx::Point {
@@ -111,20 +112,6 @@ impl PathHitTest for RejectedPath {
         false
     }
 }
-struct ResidentInlineRegion(Box<dyn paint_shape::path_hit_test::PaintHitTestRegion>);
-impl crate::core::layout::hit_test_result::HitTestRegion for ResidentInlineRegion {
-    fn Contains(&self, rect: &gfx::Rect) -> bool {
-        self.0.contains(rect)
-    }
-}
-impl crate::core::layout::layout_inline::InlineHitTestRegion for ResidentInlineRegion {
-    fn Union(&mut self, rect: gfx::Rect) {
-        self.0.union(rect);
-    }
-    fn AsRegion(&self) -> &dyn crate::core::layout::hit_test_result::HitTestRegion {
-        self
-    }
-}
 impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
     fn RecordNativeHitTestResult(&self, result: NativeHitTestResult) -> bool {
         self.Result(result)
@@ -180,8 +167,8 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
     }
     fn NewInlineHitTestRegion(
         &self,
-    ) -> Box<dyn crate::core::layout::layout_inline::InlineHitTestRegion> {
-        Box::new(ResidentInlineRegion(self.geometry.paths.new_region()))
+    ) -> crate::core::layout::hit_test_result::HitTestRegion {
+        crate::core::layout::hit_test_result::HitTestRegion(self.geometry.paths.new_region())
     }
     fn MayIntersect(
         &self,
@@ -274,7 +261,7 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
         rect: PhysicalRect,
         inner: bool,
         sides: bool,
-    ) -> Box<dyn ContouredRectHitTest + '_> {
+    ) -> Box<ContouredRectHitTest<'_>> {
         self.geometry.ContouredBorder(cursor, rect, inner, sides)
     }
     fn BorderShapeOuterPath(

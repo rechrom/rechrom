@@ -6,25 +6,15 @@ use super::transformed_hit_test_location::TransformedHitTestLocation;
 use crate::core::layout::hit_test_location::HitTestLocation;
 use crate::platform::geometry::path::PathHitTest;
 use foundation::{
-    blink_geometry::transforms::affine_transform::AffineTransform,
     native_path::{NativePath, ShapeFillGeometry},
     WindRule,
 };
 
-/// Borrow the same native Path/Style/clip identity used by the Layout object.
-/// The nested clip query resolves the child's own canonical operation.
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
-pub trait SVGClipShape {
-    fn GetPath(&self) -> Option<&dyn NativePath>;
-    fn IsShapeEmpty(&self) -> bool;
-    fn FillGeometry(&self) -> ShapeFillGeometry;
-    fn LocalToSVGParentTransform(&self) -> AffineTransform;
-    fn ClipRule(&self) -> WindRule;
-    fn HasClipPath(&self) -> bool;
-    fn ClipPathHitTest(&self, local: &HitTestLocation) -> bool;
-}
+// The resident LayoutSVGShape borrows the same native Path/Style/clip
+// identity used by the Layout object. The nested clip query resolves the
+// child's own canonical operation.
+use crate::resident::svg_dispatch::ResidentSvgSource;
+
 struct BorrowedPath<'a>(&'a dyn NativePath);
 impl PathHitTest for BorrowedPath<'_> {
     fn CountVerbs(&self) -> i32 {
@@ -45,7 +35,7 @@ impl PathHitTest for BorrowedPath<'_> {
 }
 /// NodeAtPoint with kSVGClipContent, zero offset and kForeground. The caller
 /// only consumes the hit boolean, so no result-node projection is required.
-pub fn NodeAtPointForSvgClipContent(shape: &dyn SVGClipShape, location: &HitTestLocation) -> bool {
+pub fn NodeAtPointForSvgClipContent(shape: &ResidentSvgSource<'_>, location: &HitTestLocation) -> bool {
     if shape.IsShapeEmpty() {
         return false;
     }
@@ -74,26 +64,8 @@ pub fn NodeAtPointForSvgClipContent(shape: &dyn SVGClipShape, location: &HitTest
 
 /// General LayoutSVGShape source branch (cc:530-602). These inputs borrow
 /// the native Layout shape; only StrokeGeometry may populate its Path cache.
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
-pub trait SVGShape: SVGClipShape {
-    fn PointerEvents(&self) -> foundation::EPointerEvents;
-    fn Visible(&self) -> bool;
-    fn HasFill(&self) -> bool;
-    fn HasStroke(&self) -> bool;
-    fn StrokeWidthIsZero(&self) -> bool;
-    fn HasPaintServer(&self, stroke: bool) -> bool;
-    fn FillRule(&self) -> WindRule;
-    fn ObjectBoundingBox(&self) -> foundation::gfx::RectF;
-    fn DecoratedBoundingBox(&self) -> foundation::gfx::RectF;
-    fn FilteredDecoratedBoundingBox(&self) -> foundation::gfx::RectF;
-    fn HitTestStrokeBoundingBox(&self) -> foundation::gfx::RectF;
-    fn StrokeGeometry(&self) -> foundation::native_path::ShapeStrokeGeometry;
-    fn Node(&self) -> Option<super::super::hit_test_result::HitTestNode>;
-}
 pub fn NodeAtPoint<'r>(
-    shape: &dyn SVGShape,
+    shape: &ResidentSvgSource<'_>,
     result: &mut super::super::hit_test_result::HitTestResult<'r, ()>,
     location: &HitTestLocation,
     phase: super::super::hit_test_phase::HitTestPhase,
@@ -155,7 +127,7 @@ pub fn NodeAtPoint<'r>(
         == super::super::hit_test_request::ListBasedHitTestBehavior::kStopHitTesting
 }
 fn FillContains(
-    shape: &dyn SVGShape,
+    shape: &ResidentSvgSource<'_>,
     local: &HitTestLocation,
     requires_fill: bool,
     rule: WindRule,
@@ -173,7 +145,7 @@ fn FillContains(
             .is_some_and(|path| local.IntersectsPathWithWindRule(&BorrowedPath(path), rule)),
     }
 }
-fn StrokeContains(shape: &dyn SVGShape, local: &HitTestLocation, requires_stroke: bool) -> bool {
+fn StrokeContains(shape: &ResidentSvgSource<'_>, local: &HitTestLocation, requires_stroke: bool) -> bool {
     use foundation::native_path::ShapeStrokeGeometry;
     if shape.StrokeWidthIsZero() {
         return false;

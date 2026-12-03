@@ -16,11 +16,6 @@ impl InputDeviceCapabilities {
         self.fires_touch_events
     }
 }
-impl crate::core::events::ui_event::InputDeviceCapabilities for InputDeviceCapabilities {
-    fn firesTouchEvents(&self) -> bool {
-        self.fires_touch_events
-    }
-}
 #[derive(Default)]
 pub struct InputDeviceCapabilitiesConstants {
     fires_touch_events: RefCell<Option<InputDeviceCapabilitiesRef>>,

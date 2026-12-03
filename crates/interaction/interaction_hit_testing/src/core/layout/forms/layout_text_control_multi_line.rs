@@ -16,13 +16,8 @@ pub fn NodeAtPoint<'r>(
 ) -> bool {
     let stop = source.BlockNodeAtPoint(result, location, offset, phase);
     let inner = result.InnerNode().and_then(|node| result.HitFor(*node));
-    if result
-        .GetHitTestRequest()
-        .GetStopNode()
-        .is_some_and(|stop| SameNode(stop.NodeForHitTest().as_ref(), inner.as_ref()))
-    {
-        return stop;
-    }
+    // Source cc:40-42's stop-node return is absent: the request never has a
+    // stop node (hit_test_request.rs).
     let node = inner.as_ref();
     let editor = source.InnerEditorNode();
     if SameNode(node, source.ControlNode().as_ref()) || SameNode(node, Some(&editor)) {

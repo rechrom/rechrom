@@ -42,8 +42,8 @@ pub enum ItemKind {
 }
 /// The original SystemClipboard data owner. These are native data reads, not
 /// command/event/DOM callbacks. Item reads validate its actual sequence token.
-// TODO(I2): zero impls; the embedder SystemClipboard should implement it (embedder
-// service) or the clipboard-backed DataObjectItem kind goes.
+// Kept: embedder service (Blink SystemClipboard over the platform
+// ClipboardHost); the embedder's clipboard implements it, none is bound yet.
 pub trait ClipboardDataSource {
     fn SequenceNumber(&self) -> u64;
     fn ReadPlainText(&self) -> foundation::String;

@@ -19,21 +19,15 @@
 // Source: third_party/blink/renderer/core/layout/hit_test_request.h:1-154
 // Source: third_party/blink/renderer/core/layout/hit_test_request.cc:1-23
 
-use std::cell::Cell;
+use std::marker::PhantomData;
 use std::rc::Rc;
 
-// Source: hit_test_request.h:36-38,119-120; hit_test_request.cc:11-16
-// Borrow the resident LayoutObject identity for stop comparisons and its
-// PaintingLayer identity for the source request's lazy layer cache.
-// TODO(I2): zero impls; Blink stop_node is the LayoutObject. Replace with the resident
-// layout::LayoutObject (or drop the parameter at every HitTestRequest::new call site) with a build.
-pub trait HitTestStopNode<L: ?Sized> {
-    /// Identity of the canonical resident LayoutObject, matching the source
-    /// stop-node pointer comparison independently of its painting layer.
-    fn Identity(&self) -> usize;
-    fn NodeForHitTest(&self) -> Option<super::hit_test_result::HitTestNode>;
-    fn PaintingLayer(&self) -> Option<&L>;
-}
+// Source: hit_test_request.h:36-38,76-87,119-120; hit_test_request.cc:11-16.
+// No caller in this embedding passes a stop node (the source parameter
+// defaults to nullptr; only LocalFrame::HitTestForOcclusion and
+// IntersectionObserver occlusion pass one, and neither is translated), so the
+// request carries none: GetStopNode() and GetStopLayer() are always null and
+// every `if (stop_node)` branch of the hit-test walk is absent.
 
 // Source: hit_test_request.h:40-44
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,19 +66,18 @@ pub type HitNodeCb<'a, N> = Rc<dyn Fn(&N) -> ListBasedHitTestBehavior + 'a>;
 // exposing either owning engine. N is the existing DOM node passed to the cb.
 pub struct HitTestRequest<'a, L: ?Sized, N: ?Sized> {
     request_type_: HitTestRequestType,
-    stop_node_: Option<&'a dyn HitTestStopNode<L>>,
-    stop_layer_: Cell<Option<&'a L>>,
+    // The painting-layer type the request is used with (no stop layer).
+    layer_: PhantomData<&'a L>,
     hit_node_cb_: Option<HitNodeCb<'a, N>>,
 }
 
 // Source: hit_test_request.h:46-150 (implicit memberwise copy).
-// Copy the borrowed identities and repeating callback owner, not L or N.
+// Copy the repeating callback owner, not L or N.
 impl<L: ?Sized, N: ?Sized> Clone for HitTestRequest<'_, L, N> {
     fn clone(&self) -> Self {
         Self {
             request_type_: self.request_type_,
-            stop_node_: self.stop_node_,
-            stop_layer_: Cell::new(self.stop_layer_.get()),
+            layer_: PhantomData,
             hit_node_cb_: self.hit_node_cb_.clone(),
         }
     }
@@ -111,7 +104,6 @@ impl<'a, L: ?Sized, N: ?Sized> HitTestRequest<'a, L, N> {
     // Source: hit_test_request.h:76-87
     pub fn new(
         request_type: HitTestRequestType,
-        stop_node: Option<&'a dyn HitTestStopNode<L>>,
         hit_node_cb: Option<HitNodeCb<'a, N>>,
     ) -> Self {
         debug_assert!(
@@ -124,8 +116,7 @@ impl<'a, L: ?Sized, N: ?Sized> HitTestRequest<'a, L, N> {
         );
         Self {
             request_type_: request_type,
-            stop_node_: stop_node,
-            stop_layer_: Cell::new(None),
+            layer_: PhantomData,
             hit_node_cb_: hit_node_cb,
         }
     }
@@ -185,9 +176,6 @@ impl<'a, L: ?Sized, N: ?Sized> HitTestRequest<'a, L, N> {
     pub fn GetType(&self) -> HitTestRequestType {
         self.request_type_
     }
-    pub fn GetStopNode(&self) -> Option<&'a dyn HitTestStopNode<L>> {
-        self.stop_node_
-    }
 
     // Source: hit_test_request.h:122-125
     pub fn RunHitNodeCb(&self, node: &N) -> ListBasedHitTestBehavior {
@@ -199,26 +187,11 @@ impl<'a, L: ?Sized, N: ?Sized> HitTestRequest<'a, L, N> {
     // Source: hit_test_request.h:127-137
     pub const kCacheabilityBits: u32 =
         Self::kReadOnly | Self::kActive | Self::kMove | Self::kRelease | Self::kTouchEvent;
+    // Both stop nodes are null, so the source's stop_node_ comparison holds.
     pub fn EqualForCacheability(&self, value: &HitTestRequest<'_, L, N>) -> bool {
         (self.request_type_ | Self::kCacheabilityBits)
             == (value.request_type_ | Self::kCacheabilityBits)
-            && match (self.stop_node_, value.stop_node_) {
-                (Some(a), Some(b)) => std::ptr::eq(a, b),
-                (None, None) => true,
-                _ => false,
-            }
-    }
-
-    // Source: hit_test_request.cc:11-16
-    pub fn GetStopLayer(&self) -> Option<&'a L> {
-        if let Some(stop_node) = self.stop_node_ {
-            if self.stop_layer_.get().is_none() {
-                self.stop_layer_.set(stop_node.PaintingLayer());
-            }
-        }
-        self.stop_layer_.get()
     }
     // Source: hit_test_request.h:139; hit_test_request.cc:18-21
-    // The GC Trace edges are represented by the live borrowed stop node/layer.
-    // The embedding keeps their original owners alive for the request lifetime.
+    // The GC Trace edges were the stop node/layer, absent here.
 }

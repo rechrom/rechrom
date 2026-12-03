@@ -19,13 +19,8 @@ pub fn NodeAtPoint<'r>(
     let Some(node) = inner.as_ref() else {
         return stop;
     };
-    if result
-        .GetHitTestRequest()
-        .GetStopNode()
-        .is_some_and(|stop| SameNode(stop.NodeForHitTest().as_ref(), inner.as_ref()))
-    {
-        return stop;
-    }
+    // Source cc:56-58's stop-node return is absent: the request never has a
+    // stop node (hit_test_request.rs).
     if source.IsDescendantOfInnerEditor(node)
         || SameNode(Some(node), source.ControlNode().as_ref())
         || source

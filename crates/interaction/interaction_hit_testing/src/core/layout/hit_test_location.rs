@@ -327,7 +327,7 @@ impl HitTestLocation {
     }
 
     // Source: hit_test_location.h:94; hit_test_location.cc:246-248
-    pub fn IntersectsContouredRect(&self, rect: &(impl ContouredRectHitTest + ?Sized)) -> bool {
+    pub fn IntersectsContouredRect(&self, rect: &ContouredRectHitTest<'_>) -> bool {
         rect.IntersectsQuad(&self.transformed_rect_)
     }
 
@@ -406,6 +406,8 @@ impl HitTestLocation {
 }
 
 // Rust overload routing only: the methods above own all source decisions.
+// Kept: the Intersects overloads of hit_test_location.h over three foreign
+// geometry values (PhysicalRect, gfx::RectF, gfx::QuadF).
 pub trait HitTestLocationIntersects {
     fn IntersectsLocation(&self, location: &HitTestLocation) -> bool;
 }

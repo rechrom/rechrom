@@ -8,7 +8,6 @@
 use std::ops::Deref;
 use std::rc::Rc;
 
-use super::add_event_listener_options_resolved::AbortAlgorithmHandle;
 use super::event::{EventTargetKind, EventTargetRef};
 use super::event_listener::{EventListenerRef, ExecutionContext};
 use super::event_target::{
@@ -73,7 +72,7 @@ impl EventTargetHost for EventTargetImplHost {
     fn RegisterAbortAlgorithm(
         &self,
         listener: EventListenerRef,
-        handle: Rc<dyn AbortAlgorithmHandle>,
+        handle: Rc<dyn std::any::Any>,
     ) {
         self.context_client_
             .RegisterAbortAlgorithm(listener, handle);
@@ -84,7 +83,7 @@ impl EventTargetHost for EventTargetImplHost {
     fn PostEventTask(&self, task_type: u32, task: Box<dyn FnOnce()>) {
         self.context_client_.PostEventTask(task_type, task);
     }
-    fn CaptureCurrentTaskState(&self) -> Option<Rc<dyn TaskAttributionState>> {
+    fn CaptureCurrentTaskState(&self) -> Option<Rc<TaskAttributionState>> {
         self.context_client_.CaptureCurrentTaskState()
     }
 }

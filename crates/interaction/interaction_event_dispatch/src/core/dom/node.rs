@@ -5,7 +5,8 @@
 use super::events::{
     event::{EventClock, EventInterface, EventRef, EventTargetRef},
     event_dispatch_result::DispatchEventResult,
-    event_dispatcher::{DispatchPathAccess, EventDispatcher, ScopedEventQueue},
+    event_dispatcher::{EventDispatcher, ScopedEventQueue},
+    node_event_targets::DomEventPaths,
     event_target::EventTarget,
 };
 use crate::core::events::ui_event::{AbstractViewRef, UIEvent};
@@ -20,7 +21,7 @@ impl Node {
     pub fn DispatchScopedEvent(
         node: &EventTargetRef,
         event: EventRef,
-        paths: &dyn DispatchPathAccess,
+        paths: &DomEventPaths,
         queue: &dyn ScopedEventQueue,
     ) {
         event.borrow_mut().BaseEventMut().SetTrusted(true);
@@ -69,7 +70,7 @@ impl Node {
         underlying: &EventRef,
         view: Option<AbstractViewRef>,
         clock: &dyn EventClock,
-        paths: &dyn DispatchPathAccess,
+        paths: &DomEventPaths,
         queue: &dyn ScopedEventQueue,
     ) -> DispatchEventResult {
         let detail = underlying

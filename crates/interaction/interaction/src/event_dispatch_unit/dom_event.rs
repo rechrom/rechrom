@@ -12,7 +12,6 @@ mod tests {
     use dom::persistent_document::DOMNamespace;
     use interaction_event_dispatch::core::dom::events::{
         event::{Event, EventPathRef, EventRef},
-        event_dispatcher::DispatchPathAccess,
     };
     use std::cell::RefCell;
     use dom::DOM;

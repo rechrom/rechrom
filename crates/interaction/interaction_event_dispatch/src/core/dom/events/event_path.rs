@@ -71,9 +71,50 @@ pub struct EventPathNodeFacts {
 // Source: node_event_context.cc:62; window_event_context.cc:71
 // Listener invocation receives the same Event owner with no borrow held by
 // these contexts, preserving synchronous nested dispatch and script reentry.
-// Kept: upward facet; the only impl lives in the interaction facade.
-// TODO(I2): merge with DispatchDocument, DispatchPathAccess and NodeDefaultActions.
+// Kept: upward facet (the one frame-side facet of EventDispatcher, merging
+// the former DispatchDocument, NodeDefaultActions, EventDispatchObserver and
+// LocalEventDispatch);
+// the Document, its Window, its frame and the element default-action
+// classes live above this crate, and the interaction facade's per-dispatch
+// FrameDispatch is the only impl. It carries the individual Document facts
+// of event_dispatcher.cc:76,84,161,300-301,433-434,474; the frame view
+// (macOS keypress SyncSelectionForced, cc:464-470) and the AXObjectCache
+// (HandleClicked, cc:401-402) are absent in this embedding.
 pub trait LocalEventDispatch {
+    /// EventDispatcher.cc:195-198. The returned stack scope performs source
+    /// processing-end bookkeeping after listener/default action reentry.
+    fn BeginUIEventTiming(&self, event: &EventRef) -> Box<dyn std::any::Any>;
+    fn IsMainSequence(&self) -> bool;
+    fn HasCaptureListener(&self, node: &EventTargetRef) -> bool;
+    fn SkipEventCaptureEnabled(&self) -> bool;
+    fn WideViewportQuirkEnabled(&self, node: &EventTargetRef) -> Option<bool>;
+    fn ClearPopoverPickerPointerdown(&self, node: &EventTargetRef);
+
+    // Node's virtual default-action methods with their element overrides
+    // (Node::HasActivationBehavior, LegacyPreActivationBehavior,
+    // ActivationBehavior, DefaultEventHandler; IsA<HTMLSelectElement>), as
+    // EventDispatcher calls them at event_dispatcher.cc:228-249,284-287,
+    // 413-457.
+    fn IsHTMLSelectElement(&self, node: &EventTargetRef) -> bool;
+    fn HasActivationBehavior(&self, node: &EventTargetRef) -> bool;
+    fn LegacyPreActivationBehavior(
+        &self,
+        node: &EventTargetRef,
+        event: &EventRef,
+    ) -> Option<super::event_dispatcher::EventDispatchHandlingStateRef>;
+    fn RunActivationBehavior(
+        &self,
+        node: &EventTargetRef,
+        event: &EventRef,
+        state: Option<&super::event_dispatcher::EventDispatchHandlingStateRef>,
+    );
+    fn DefaultEventHandler(
+        &self,
+        node: &EventTargetRef,
+        event: &EventRef,
+        invocation: Option<&dyn crate::bindings::script_invocation::ScriptInvocation>,
+    );
+
     /// Default actions borrow the current ScriptState after listener borrows
     /// have ended. Native-only dispatch has no VM scope to lend.
     fn WithScriptInvocation(
@@ -103,49 +144,22 @@ pub trait LocalEventDispatch {
     /// Release the script binding projection created for this canonical event.
     /// This runs once at the outer dispatch boundary, after source postprocess.
     fn DidFinishEvent(&self, event: &EventRef);
+    /// Embedding observation at the source dispatch cleanup boundary
+    /// (event_dispatcher.cc:377-380): propagation flags are read before
+    /// PostProcess clears them. The event is the canonical owner; no Event
+    /// borrow may cross this callback.
+    fn DidFinishPropagation(&self, event: &EventRef);
+    /// Embedding observation after EventDispatcher::DispatchEvent returns
+    /// (event_dispatcher.cc:79), before DidFinishEvent.
+    fn DidDispatch(&self, event: &EventRef);
 }
 
 // Source: event_path.cc:342-405 and core/input/touch.h: CloneWithNewTarget.
-// These narrow ports retain the concrete Touch/TouchList/TouchEventContext
-// owners. All retarget iteration and append ordering remains below.
-pub type TouchRef = Rc<dyn Touch>;
-pub type TouchListRef = Rc<RefCell<dyn TouchList>>;
-pub type TouchEventContextRef = Rc<dyn TouchEventContext>;
-// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
-pub trait Touch {
-    /// Touch::clientX reads the original retained client_pos_, distinct from
-    /// page coordinates and AbsoluteLocation (touch.h:87, touch.cc:61-76).
-    fn ClientX(&self) -> f64;
-    // Source: Touch::AbsoluteLocation, retained with this retargeted Touch.
-    fn AbsoluteLocation(
-        &self,
-    ) -> interaction_input::public::common::input::web_pointer_properties::PointF;
-    fn target(&self) -> Option<EventTargetRef>;
-    fn CloneWithNewTarget(&self, target: EventTargetRef) -> TouchRef;
-}
-// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
-pub trait TouchList {
-    fn length(&self) -> usize;
-    fn item(&self, index: usize) -> TouchRef;
-    fn Append(&mut self, touch: TouchRef);
-}
-// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
-pub trait TouchEventContext {
-    fn Touches(&self) -> TouchListRef;
-    fn TargetTouches(&self) -> TouchListRef;
-    fn ChangedTouches(&self) -> TouchListRef;
-    fn HandleLocalEvents(&self, event: &EventRef);
-}
-// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
-pub trait TouchEventContextFactory {
-    fn Create(&self) -> TouchEventContextRef;
-}
-// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
-pub trait TouchEvent {
-    fn touches(&self) -> Option<TouchListRef>;
-    fn targetTouches(&self) -> Option<TouchListRef>;
-    fn changedTouches(&self) -> Option<TouchListRef>;
-}
+// The concrete Touch, TouchList and TouchEventContext owners (core/events
+// touch_event.rs). All retarget iteration and append ordering remains below.
+pub type TouchRef = Rc<crate::core::events::touch_event::Touch>;
+pub type TouchListRef = Rc<RefCell<crate::core::events::touch_event::TouchListValues>>;
+pub type TouchEventContextRef = Rc<crate::core::events::touch_event::TouchEventContext>;
 
 // Source: event_path.cc:118-121
 // Apply this effect through Event::SetPseudoElementTarget at initialization,
@@ -518,8 +532,7 @@ impl EventPath {
     // Source: event_path.h:104; event_path.cc:342-377
     pub fn AdjustForTouchEvent(
         &self,
-        event: &dyn TouchEvent,
-        factory: &dyn TouchEventContextFactory,
+        event: &crate::core::events::touch_event::TouchEvent,
     ) {
         let mut touches = Vec::new();
         let mut target_touches = Vec::new();
@@ -527,15 +540,15 @@ impl EventPath {
         let mut scopes = Vec::new();
         for context in &self.tree_scope_event_contexts_ {
             let mut context = context.borrow_mut();
-            let touch = context.EnsureTouchEventContext(factory);
+            let touch = context.EnsureTouchEventContext();
             touches.push(touch.Touches());
             target_touches.push(touch.TargetTouches());
             changed_touches.push(touch.ChangedTouches());
             scopes.push(context.GetTreeScope());
         }
-        self.AdjustTouchList(event.touches(), touches, &scopes);
-        self.AdjustTouchList(event.targetTouches(), target_touches, &scopes);
-        self.AdjustTouchList(event.changedTouches(), changed_touches, &scopes);
+        self.AdjustTouchList(Some(event.touches().clone()), touches, &scopes);
+        self.AdjustTouchList(Some(event.targetTouches().clone()), target_touches, &scopes);
+        self.AdjustTouchList(Some(event.changedTouches().clone()), changed_touches, &scopes);
         #[cfg(debug_assertions)]
         for context in &self.tree_scope_event_contexts_ {
             let context = context.borrow();

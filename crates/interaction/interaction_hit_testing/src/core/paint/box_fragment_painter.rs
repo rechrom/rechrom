@@ -16,7 +16,7 @@ use foundation::{
 
 use crate::core::layout::hit_test_location::HitTestLocation;
 use crate::core::layout::hit_test_phase::HitTestPhase;
-use crate::core::layout::hit_test_request::{HitTestStopNode, ListBasedHitTestBehavior};
+use crate::core::layout::hit_test_request::ListBasedHitTestBehavior;
 use crate::core::layout::hit_test_result::{
     HitTestBoxFragment, HitTestResult, HitTestResultRequest, HitTestNode,
 };
@@ -75,9 +75,12 @@ pub struct ItemFlags {
 
 // Source: .cc:102-183,2298-2313,2338-2367,2539-2547,2655
 // Borrow the canonical ComputedStyle owner and read only the source properties.
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl, resident::ResidentFragment<'_, L> (LayoutObject for
+// CulledInlineLayout). Folding needs a compiler: ResidentFragment implements
+// PhysicalFragment and FragmentItem with same-named methods of different types
+// (Flags, Style, NodeForHitTest, ObjectBoundingBox), and PhysicalFragmentRef /
+// FragmentItemRef deref to these trait objects through the whole
+// BoxFragmentPainter walk, generic over L.
 pub trait HitTestStyle {
     fn Visibility(&self) -> EVisibility;
     fn UsedPointerEvents(&self) -> EPointerEvents;
@@ -90,9 +93,12 @@ pub trait HitTestStyle {
 
 // Source: .cc:188-258. These are borrowed LayoutObject identities for the
 // culled-inline ancestor walk; Layout retains all storage and sibling links.
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl, resident::ResidentFragment<'_, L> (LayoutObject for
+// CulledInlineLayout). Folding needs a compiler: ResidentFragment implements
+// PhysicalFragment and FragmentItem with same-named methods of different types
+// (Flags, Style, NodeForHitTest, ObjectBoundingBox), and PhysicalFragmentRef /
+// FragmentItemRef deref to these trait objects through the whole
+// BoxFragmentPainter walk, generic over L.
 pub trait CulledInlineLayout: std::any::Any {
     fn Identity(&self) -> usize;
     fn Parent(&self) -> Option<&dyn CulledInlineLayout>;
@@ -104,9 +110,12 @@ pub trait CulledInlineLayout: std::any::Any {
 // Source: .cc:323-393,598-607,2280-2313,2430-2443,2492-2503,3000-3018
 // These independent synchronous geometry operations project existing Layout
 // and Paint queries. They never mutate a sending engine or select traversal.
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl, resident::ResidentFragment<'_, L> (LayoutObject for
+// CulledInlineLayout). Folding needs a compiler: ResidentFragment implements
+// PhysicalFragment and FragmentItem with same-named methods of different types
+// (Flags, Style, NodeForHitTest, ObjectBoundingBox), and PhysicalFragmentRef /
+// FragmentItemRef deref to these trait objects through the whole
+// BoxFragmentPainter walk, generic over L.
 pub trait FragmentGeometryQueries<L: ?Sized> {
     fn MayIntersect(
         &self,
@@ -114,7 +123,6 @@ pub trait FragmentGeometryQueries<L: ?Sized> {
         location: &HitTestLocation,
         offset: PhysicalOffset,
     ) -> bool;
-    fn MatchesStopNode(&self, stop: &dyn HitTestStopNode<L>) -> bool;
     fn ChildPaintBlockedByDisplayLock(&self) -> bool;
     fn AtomicInlineItemHiddenForPaint(&self) -> bool;
     fn IsLayoutView(&self) -> bool;
@@ -123,12 +131,12 @@ pub trait FragmentGeometryQueries<L: ?Sized> {
     fn OverflowClipRect(&self) -> PhysicalRect;
     fn OverflowClipMarginOutsets(&self) -> Option<[LayoutUnit; 4]>;
     fn BorderShapeOuterPath(&self, rect: PhysicalRect) -> Box<dyn PathHitTest + '_>;
-    fn ContouredInnerBorder(&self, rect: PhysicalRect) -> Box<dyn ContouredRectHitTest + '_>;
+    fn ContouredInnerBorder(&self, rect: PhysicalRect) -> Box<ContouredRectHitTest<'_>>;
     fn ContouredBorder(
         &self,
         rect: PhysicalRect,
         include_fragment_sides: bool,
-    ) -> Box<dyn ContouredRectHitTest + '_>;
+    ) -> Box<ContouredRectHitTest<'_>>;
     fn ApplyFiltersToRect(&self, rect: PhysicalRect) -> PhysicalRect;
     fn VisualOverflowRectIncludingFilters(&self) -> PhysicalRect;
     fn TextCombineBounds(
@@ -173,9 +181,12 @@ pub trait FragmentGeometryQueries<L: ?Sized> {
 }
 
 // Source: .h:263-340; .cc:2715-2716,2890-2891. Borrow the resident child slice.
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl, resident::ResidentFragment<'_, L> (LayoutObject for
+// CulledInlineLayout). Folding needs a compiler: ResidentFragment implements
+// PhysicalFragment and FragmentItem with same-named methods of different types
+// (Flags, Style, NodeForHitTest, ObjectBoundingBox), and PhysicalFragmentRef /
+// FragmentItemRef deref to these trait objects through the whole
+// BoxFragmentPainter walk, generic over L.
 pub trait FragmentChildren<L: ?Sized> {
     fn len(&self) -> usize;
     fn at(&self, index: usize) -> FragmentLink<'_, L>;
@@ -212,9 +223,12 @@ impl<'a, L: ?Sized> std::ops::Deref for FragmentItemRef<'a, L> {
         }
     }
 }
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl, resident::ResidentFragment<'_, L> (LayoutObject for
+// CulledInlineLayout). Folding needs a compiler: ResidentFragment implements
+// PhysicalFragment and FragmentItem with same-named methods of different types
+// (Flags, Style, NodeForHitTest, ObjectBoundingBox), and PhysicalFragmentRef /
+// FragmentItemRef deref to these trait objects through the whole
+// BoxFragmentPainter walk, generic over L.
 pub trait PhysicalFragment<L: ?Sized> {
     fn Flags(&self) -> FragmentFlags;
     fn Size(&self) -> PhysicalSize;
@@ -231,9 +245,12 @@ pub trait PhysicalFragment<L: ?Sized> {
     fn IsInSelfHitTestingPhase(&self, phase: HitTestPhase) -> bool;
 }
 
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl, resident::ResidentFragment<'_, L> (LayoutObject for
+// CulledInlineLayout). Folding needs a compiler: ResidentFragment implements
+// PhysicalFragment and FragmentItem with same-named methods of different types
+// (Flags, Style, NodeForHitTest, ObjectBoundingBox), and PhysicalFragmentRef /
+// FragmentItemRef deref to these trait objects through the whole
+// BoxFragmentPainter walk, generic over L.
 pub trait FragmentItem<L: ?Sized> {
     fn Flags(&self) -> ItemFlags;
     fn Style(&self) -> &dyn HitTestStyle;
@@ -255,9 +272,12 @@ pub trait FragmentItem<L: ?Sized> {
 
 // Source: .cc:2487-2489,2518-2525,2613-2616,2805-2807,2854,2945-2946
 // A cursor is a borrowed owner and an item position, never an item vector copy.
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl, resident::ResidentFragment<'_, L> (LayoutObject for
+// CulledInlineLayout). Folding needs a compiler: ResidentFragment implements
+// PhysicalFragment and FragmentItem with same-named methods of different types
+// (Flags, Style, NodeForHitTest, ObjectBoundingBox), and PhysicalFragmentRef /
+// FragmentItemRef deref to these trait objects through the whole
+// BoxFragmentPainter walk, generic over L.
 pub trait FragmentItems<L: ?Sized> {
     fn ContainerFragment(&self) -> &dyn PhysicalFragment<L>;
     fn At(&self, position: usize) -> FragmentItemRef<'_, L>;
@@ -474,6 +494,8 @@ pub struct HitTestContext<'l, 'r, 'q, L: ?Sized> {
     pub inline_root_offset: PhysicalOffset,
     pub result: &'r mut HitTestResult<'q, L>,
 }
+// Kept: two impls (PhysicalRect, gfx::QuadF) for the source's overloaded
+// hit-test bounds.
 pub trait HitTestBounds {
     fn Add<L: ?Sized>(
         &self,
@@ -626,12 +648,8 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
         }
         let style = fragment.Style();
         let size = fragment.Size();
-        let mut skip_children = hit
-            .result
-            .GetHitTestRequest()
-            .GetStopNode()
-            .is_some_and(|stop| geometry.MatchesStopNode(stop))
-            || geometry.ChildPaintBlockedByDisplayLock();
+        // The request never has a stop node (hit_test_request.rs).
+        let mut skip_children = geometry.ChildPaintBlockedByDisplayLock();
         if !skip_children && flags.clip_overflow {
             if !flags.self_painting_layer {
                 let mut clip = geometry.OverflowClipRect();

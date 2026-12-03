@@ -45,19 +45,6 @@ use super::registered_event_listener::{
 pub type EventListenerVector = Rc<RefCell<Vec<RegisteredEventListenerRef>>>;
 pub type EventListenerVectorSnapshot = Vec<RegisteredEventListenerRef>;
 
-// Source: event_listener_map.cc:208-218
-// This is precisely the receiving target operation used by source copying.
-// The target owns registration, signal handling and mutation notification.
-// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
-pub trait EventListenerCopyTarget {
-    fn addEventListener(
-        &self,
-        event_type: &str,
-        listener: EventListenerRef,
-        options: &AddEventListenerOptionsResolved,
-    );
-}
-
 // Source: event_listener_map.h:53-59,96-104
 // Preserve the small vector of event types and each live vector owner.
 // Copying this map is deliberately unsupported, as in the source.
@@ -222,7 +209,7 @@ impl EventListenerMap {
     // Source: event_listener_map.cc:221-227
     pub fn CopyEventListenersNotCreatedFromMarkupToTarget(
         &self,
-        target: &dyn EventListenerCopyTarget,
+        target: &super::event_target::EventTarget,
     ) {
         for (event_type, listeners) in &self.entries_ {
             CopyListenersNotCreatedFromMarkupToTarget(event_type, listeners, target);
@@ -281,7 +268,7 @@ fn RemoveListenerFromVector(
 fn CopyListenersNotCreatedFromMarkupToTarget(
     event_type: &str,
     listeners: &EventListenerVector,
-    target: &dyn EventListenerCopyTarget,
+    target: &super::event_target::EventTarget,
 ) {
     let mut index = 0;
     loop {
@@ -295,6 +282,6 @@ fn CopyListenersNotCreatedFromMarkupToTarget(
             continue;
         }
         let options = listener.Options();
-        target.addEventListener(event_type, callback, &options);
+        target.addEventListenerWithOptions(event_type, Some(callback), options.clone());
     }
 }

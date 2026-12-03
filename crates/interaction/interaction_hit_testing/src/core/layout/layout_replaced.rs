@@ -8,22 +8,24 @@ use super::{
 use foundation::PhysicalOffset;
 
 use super::{
-    hit_test_request::{HitTestStopNode, ListBasedHitTestBehavior},
+    hit_test_request::ListBasedHitTestBehavior,
     hit_test_result::HitTestNode,
 };
 use crate::platform::geometry::{contoured_rect::ContouredRectHitTest, path::PathHitTest};
 use foundation::{PhysicalRect, PhysicalSize};
 
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl, resident::native_dispatch (ResidentNativeHitTestSource /
+// ResidentInlineItem), the per-LayoutObject-class adapter. Folding needs a
+// compiler: that one adapter implements five of these source traits whose
+// methods clash by name with different signatures (Replaced, MayIntersect,
+// HasSelfPaintingLayer, VisibleToHitTestRequest(bool) vs (request)), so they
+// merge per Blink class with renames and the &dyn returns change lifetimes.
 pub trait ReplacedHitTestSource<'r> {
     // Source layout_replaced.cc:138-183 reads the LayoutBox owner, not
     // PhysicalFragment flags or fragment-local overflow geometry.
     fn HasSelfPaintingLayer(&self) -> bool;
     fn HasBorderShape(&self) -> bool;
     fn HasBorderRadius(&self) -> bool;
-    fn MatchesStopNode(&self, stop: &dyn HitTestStopNode<()>) -> bool;
     fn ChildPaintBlockedByDisplayLock(&self) -> bool;
     fn ShouldClipOverflowAlongEitherAxis(&self) -> bool;
     fn OverflowClipRect(&self) -> PhysicalRect;
@@ -55,7 +57,7 @@ pub trait ReplacedHitTestSource<'r> {
         &self,
         rect: PhysicalRect,
         inner: bool,
-    ) -> Box<dyn ContouredRectHitTest + '_>;
+    ) -> Box<ContouredRectHitTest<'_>>;
     fn NodeForHitTest(&self) -> Option<HitTestNode>;
     fn HitTestChildren(
         &self,
@@ -87,11 +89,8 @@ pub fn NodeAtPoint<'r>(
         source.ExpandBorderShapeRectForOverflowClipMargin(&mut border);
         border
     };
-    let mut skip = result
-        .GetHitTestRequest()
-        .GetStopNode()
-        .is_some_and(|stop| source.MatchesStopNode(stop))
-        || source.ChildPaintBlockedByDisplayLock();
+    // The request never has a stop node (hit_test_request.rs).
+    let mut skip = source.ChildPaintBlockedByDisplayLock();
     if !skip && source.ShouldClipOverflowAlongEitherAxis() {
         if !source.HasSelfPaintingLayer() {
             let mut clip = source.OverflowClipRect();

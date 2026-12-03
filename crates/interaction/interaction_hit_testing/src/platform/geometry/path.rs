@@ -6,6 +6,8 @@
 use foundation::gfx::{PointF, QuadF};
 pub use foundation::WindRule;
 
+// Kept: several real impls over the paint_shape path service (owned resident
+// path, borrowed paint path, borrowed native SVG path, rejected shape).
 pub trait PathHitTest {
     fn CountVerbs(&self) -> i32;
     fn Intersects(&self, quad: &QuadF) -> bool;

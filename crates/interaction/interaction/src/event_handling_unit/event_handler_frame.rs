@@ -495,7 +495,7 @@ impl PageEventHandlerHitTest {
         }
     }
     fn NewResult(&self, hit_type: u32, location: &HitTestLocation) -> HitTestResult {
-        PointerHitResult::new(&HitTestResultRequest::new(hit_type, None, None), location)
+        PointerHitResult::new(&HitTestResultRequest::new(hit_type, None), location)
     }
     fn Query(
         &self,

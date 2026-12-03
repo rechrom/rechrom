@@ -30,11 +30,13 @@
 use foundation::{gfx, InfiniteIntRect, PhysicalRect};
 
 // Source: hit_testing_transform_state.h:41,65; .cc:36-39
-// Borrow the canonical property node only for its origin-adjusted matrix.
-// TODO(I2): one impl (Arc<paint_artifact TransformPaintPropertyNode>, resident.rs); use the
-// concrete live property node here with a build.
-pub trait TransformPaintPropertyNode {
-    fn MatrixWithOriginApplied(&self) -> gfx::Transform;
+// The live property node, borrowed only for its origin-adjusted matrix.
+pub use paint_artifact::paint_property_tree::TransformPaintPropertyNode;
+
+/// TransformPaintPropertyNode::MatrixWithOriginApplied, read under the
+/// document-sequence proof the live node's members require.
+pub fn MatrixWithOriginApplied(transform: &TransformPaintPropertyNode) -> gfx::Transform {
+    paint_artifact::property_cell::with_access(|a| transform.MatrixWithOriginApplied(a))
 }
 
 // Source: hit_testing_transform_state.h:43-44,60-62,77-83
@@ -68,9 +70,9 @@ impl HitTestingTransformState {
     }
 
     // Source: hit_testing_transform_state.h:65; .cc:36-39
-    pub fn ApplyPropertyTransform(&mut self, transform: &dyn TransformPaintPropertyNode) {
+    pub fn ApplyPropertyTransform(&mut self, transform: &TransformPaintPropertyNode) {
         self.accumulated_transform_
-            .PreConcat(&transform.MatrixWithOriginApplied());
+            .PreConcat(&MatrixWithOriginApplied(transform));
     }
 
     // Source: hit_testing_transform_state.h:66; .cc:41-43
