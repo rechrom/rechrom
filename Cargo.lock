@@ -538,28 +538,20 @@ dependencies = [
 name = "compositor"
 version = "0.0.1"
 dependencies = [
- "browser_tracing",
- "canvas",
  "cc_raster",
  "compositor_animation",
  "compositor_draw",
- "compositor_frame",
  "compositor_input",
- "compositor_raster",
  "compositor_resource",
  "compositor_scheduler",
  "compositor_tile",
  "compositor_tree",
- "compositor_tree_sync",
+ "compositor_trees",
  "compositor_values",
  "foundation",
  "getrandom 0.4.3",
  "layerize_commit",
- "paint_artifact",
  "paint_input_types",
- "paint_skia",
- "scroll_animation",
- "serde_json",
  "skia",
  "viz_common",
 ]
@@ -579,24 +571,11 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "cc_paint",
- "compositor_tree",
- "compositor_values",
- "paint_artifact",
- "viz_common",
-]
-
-[[package]]
-name = "compositor_frame"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "compositor_draw",
- "compositor_resource",
  "compositor_scheduler",
  "compositor_tile",
  "compositor_tree",
  "compositor_values",
- "image_resource",
+ "paint_artifact",
  "viz_common",
 ]
 
@@ -627,10 +606,9 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "compositor_raster",
- "compositor_scheduler",
- "compositor_tile",
  "compositor_tree",
  "compositor_values",
+ "scroll_animation",
  "viz_common",
 ]
 
@@ -639,7 +617,6 @@ name = "compositor_scheduler"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "compositor_draw",
  "compositor_tree",
  "compositor_values",
  "scroll_animation",
@@ -650,8 +627,8 @@ name = "compositor_tile"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "compositor_draw",
  "compositor_raster",
+ "compositor_resource",
  "compositor_tree",
  "compositor_values",
 ]
@@ -667,10 +644,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "compositor_tree_sync"
+name = "compositor_trees"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "cc_raster",
+ "compositor_animation",
+ "compositor_draw",
+ "compositor_input",
+ "compositor_raster",
+ "compositor_resource",
+ "compositor_scheduler",
+ "compositor_tile",
+ "compositor_tree",
+ "compositor_values",
+ "layerize_commit",
+ "paint_artifact",
+ "skia",
+ "viz_common",
 ]
 
 [[package]]

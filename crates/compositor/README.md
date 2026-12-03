@@ -63,11 +63,10 @@ expose accidental reverse dependencies. The external command/effect protocol and
 | Package | Owns | Primary performance evidence |
 | --- | --- | --- |
 | `compositor_tree` (shared) | cc property trees, nodes, ids and their shared update helpers | property-tree update duration |
-| `compositor_tree_sync` | pending/active synchronization: commit into the sync tree, activation, property pushes, impl property-tree, clip and render-target updates | nodes synchronized, changed nodes, activation wait, duration |
-| `compositor_tile` | tilings, tile size/lifecycle/coverage/priority and raster-work selection | visible/required tiles, selection queue depth, reuse/drop counts, duration |
+| `compositor_trees` | LayerTreeHostImpl (split by Chromium section), LayerTreeImpl, TreeSynchronizer, draw_property_utils and pending/active synchronization (`tree_sync`: commit into the sync tree, activation, property pushes, impl property-tree, clip and render-target updates); for now also the LayerImpl family, TileManager and InputHandler, which still reach LayerTreeImpl directly | nodes synchronized, changed nodes, activation wait, duration |
+| `compositor_tile` | tilings, tile size/lifecycle/coverage/priority, cc::Occlusion and raster-work selection | visible/required tiles, selection queue depth, reuse/drop counts, duration |
 | `compositor_raster` | raster capabilities, task graphs, paint-op playback execution and completion | graph nodes/edges, queued/running/completed tasks, pixels/bytes, wait and worker duration |
-| `compositor_draw` | draw properties, damage, visibility, occlusion, culling, surfaces and quad/render-pass content | visited/culled layers, damage area, surfaces/quads, duration |
-| `compositor_frame` | frame token/metadata, render-pass containers, SwapPromise/presentation callbacks and immutable submission payload | passes/quads/resources, frame bytes, build/submit/presentation duration |
+| `compositor_draw` | draw properties, damage, visibility, ThrottleDecider, culling, surfaces, quad/render-pass content and the frame built from them: frame token/metadata, render-pass containers, SwapPromise/presentation callbacks and the immutable submission payload | visited/culled layers, damage area, surfaces/quads, passes/resources, frame bytes, build/submit/presentation duration |
 | `compositor_resource` | resource IDs, budgets, pools, leases, allocation/reuse, export/return and actual reclamation | live/available bytes, allocation/reuse/reclamation/return counts, duration |
 | `compositor_scheduler` | BeginFrame/deadline state machine, action selection and compositor throttling | actions, deadline misses, throttling/defer reasons, duration |
 | `compositor_input` | hit testing/routing, scroll latching/snap, browser controls and interaction-driven viewport changes | event route/disposition, scroll/pinch/snap work, main-thread fallback, input-to-mutation duration |
