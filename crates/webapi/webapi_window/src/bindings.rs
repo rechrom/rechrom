@@ -19,8 +19,8 @@ use webapi_bindings::idl::{DOMString, IDLException, IDLOperation, IDLResult};
 use crate::doors::LocationNavigation;
 use crate::history::{HistoryBinding, HistoryScriptValues};
 use crate::location::{Location, LocationBinding};
-use interaction::default::core::frame::history::History;
-use interaction::dispatch::bindings::script_invocation::ScriptInvocation;
+use interaction::navigation::History;
+use interaction::script::ScriptInvocation;
 use crate::navigator::{EmptyPluginArray, NavigatorBinding, ScreenBinding};
 use crate::window_objects::{
     CRYPTO, LOCATION, MIME_TYPES, NAVIGATOR, PERFORMANCE_TIMING, PLUGINS, SCREEN,

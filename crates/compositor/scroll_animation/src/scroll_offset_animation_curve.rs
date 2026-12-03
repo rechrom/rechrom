@@ -185,7 +185,9 @@ impl ScrollOffsetAnimationCurve {
         behavior: DurationBehavior,
         delayed_by: TimeDelta,
     ) -> TimeDelta {
-        let mut duration = kConstantDuration;
+        // C++ initializes duration = kConstantDuration; every branch below
+        // assigns it, so the declaration carries no value here.
+        let mut duration: f64;
         if let Some(testing) = animation_duration_for_testing_.get() {
             duration = testing;
         } else {

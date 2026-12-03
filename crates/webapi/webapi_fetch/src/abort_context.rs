@@ -8,18 +8,12 @@
 
 use crate::doors::AbortTaskScheduler;
 use crate::window_fetch::WindowFetchStore;
-use interaction::default::core::dom::abort_signal::{
-    AbortSignal, AbortSignalContext, AbortSignalTimeoutTask, AlgorithmHandle,
-    CancellableAbortTask,
+use interaction::abort::{
+    AbortSignal, AbortSignalContext, AbortSignalRegistry, AbortSignalRegistryObserver,
+    AbortSignalTimeoutTask, AlgorithmHandle, CancellableAbortTask,
 };
-use interaction::default::core::dom::abort_signal_registry::{
-    AbortSignalRegistry, AbortSignalRegistryObserver,
-};
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
-use interaction::dispatch::core::dom::events::{
-    add_event_listener_options_resolved::AbortAlgorithmHandle, event::EventClock,
-    event_listener::EventListenerRef, event_target::EventTarget,
-};
+use interaction::events::{AbortAlgorithmHandle, EventClock, EventListenerRef, EventTarget};
+use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::{HostObjectTraceChange as C, HostValue, JavaScriptHostRuntime};
 use std::any::Any;
 use std::cell::{Cell, OnceCell};

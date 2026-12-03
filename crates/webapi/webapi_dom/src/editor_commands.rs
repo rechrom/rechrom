@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use dom::persistent_document::DOMNodeType;
 use dom::DOM;
-use interaction::{DocumentEditorCommandOperation as Op, DocumentEditorCommandResult as Out};
+use interaction::editor::{DocumentEditorCommandOperation as Op, DocumentEditorCommandResult as Out};
 use javascript::javascript_runtime::{HostContinuation, HostResult, HostValue, JavaScriptHostRuntime};
 use webapi_bindings::host_result::{type_error, value};
 

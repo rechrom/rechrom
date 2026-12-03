@@ -21,7 +21,7 @@ use super::timeline::{
 use super::WindowPerformanceTiming;
 use crate::history::HistoryScriptValues;
 use crate::idl;
-use interaction::dispatch::bindings::script_invocation::{
+use interaction::script::{
     ScriptInvocation, ScriptNativeObject, Value,
 };
 use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue, JavaScriptFunction};

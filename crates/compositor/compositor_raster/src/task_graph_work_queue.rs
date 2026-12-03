@@ -7,7 +7,7 @@
 // Source: cc/raster/task_graph_work_queue.cc:5-21
 use super::task::{TaskGraph, TaskRef, TaskVector};
 use super::task_graph_runner::NamespaceToken;
-use crate::raster_task::TaskGraphTrace;
+use crate::raster_task::TraceRasterScope;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -214,7 +214,6 @@ impl<C> TaskGraphWorkQueue<C> {
         &mut self,
         token: NamespaceToken,
         graph: &mut TaskGraph<C>,
-        trace: &dyn TaskGraphTrace,
     ) {
         let task_namespace = self.namespaces_.entry(token).or_default();
         for task in &task_namespace.completed_tasks {
@@ -229,15 +228,17 @@ impl<C> TaskGraphWorkQueue<C> {
             tasks.clear();
         }
         {
-            let mut event = trace.TraceWorkQueueSchedule();
+            // TRACE_EVENT("disabled-by-default-cc.debug", ...) with one flow
+            // id per node; the span records how many flows it starts.
+            let mut event = TraceRasterScope("TaskGraphWorkQueue::ScheduleTasks");
             for node in &graph.nodes {
                 let id = node.task.task().trace_task_id();
                 debug_assert_ne!(
                     id, 0,
                     "Every raster task should be associated with a task id."
                 );
-                event.AddFlowId(id);
             }
+            event.set("flows", graph.nodes.len() as f64);
         }
         // Source: cc/raster/task_graph_work_queue.cc:179-223
         for node in &graph.nodes {

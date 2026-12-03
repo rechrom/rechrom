@@ -2,8 +2,8 @@
 //! (crates/webapi/README.md "Doors only for backward edges").
 
 use crate::xml_http_request::XMLHttpRequest;
-use interaction::default::core::dom::abort_signal::CancellableAbortTask;
-use interaction::dispatch::core::dom::events::event_target::EventTarget;
+use interaction::abort::CancellableAbortTask;
+use interaction::events::EventTarget;
 use javascript::javascript_runtime::JavaScriptHostRuntime;
 use std::rc::{Rc, Weak};
 use xhr_transport::{XMLHttpRequestData, XMLHttpResponseData};

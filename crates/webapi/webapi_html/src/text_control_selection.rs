@@ -7,7 +7,7 @@
 //! TextControlSelectionHost door with [`Run`] once the document borrow is
 //! released. WebAPI never stores a second selection.
 
-use interaction::TextControlSelectionSnapshot;
+use interaction::editor::TextControlSelectionSnapshot;
 use javascript::javascript_runtime::{HostResult, HostValue, JavaScriptNull};
 use webapi_bindings::host_result::value;
 use webapi_bindings::idl::{DOMString, IDLException};

@@ -38,9 +38,11 @@ pub enum LayerType {
 /// Source cc/layers/layer_impl.cc:133-137 TRACE_EVENT_INSTANT/TerminatingFlow.
 /// This capability may retain only the external trace sink and native IDs. It
 /// must not hold Layer/tree/host or expose a general logger/owner lookup.
+// Kept: embedder service (two impls: the layer DeletionTrace and the facade sink).
 pub trait LayerImplDeletionTrace {
     fn LayerDeleted(&self, layer_id: i32, stable_id: i32);
 }
+// Kept: LayerImpl::layer_tree_impl() upward call; four impls in compositor_trees.
 pub trait LayerImplReadTree: MainLayerImplTree {
     fn id(&self) -> LayerTreeId;
     fn IsActiveTree(&self) -> bool;
@@ -54,6 +56,7 @@ pub trait LayerImplReadTree: MainLayerImplTree {
     fn current_page_scale_factor(&self) -> f32;
     fn LifecycleAllowsPropertyTreeAccess(&self) -> bool;
 }
+// Kept: LayerImpl::layer_tree_impl() upward call; two impls in compositor_trees.
 pub trait LayerImplTree: LayerImplReadTree {
     fn ResourceIdForUIResource(&self, _id: crate::cc::layers::layer_impl::layer_tree_impl::UIResourceId) -> ResourceId {
         ResourceId::default()
@@ -67,6 +70,8 @@ pub trait LayerImplTree: LayerImplReadTree {
 }
 /// ScrollTree callbacks also need the actual selected receiver and remaining
 /// storage. Picture/property-only contexts do not claim this unrelated ability.
+// Kept: LayerImpl::layer_tree_impl() upward call (ScrollTree callbacks into
+// LayerTreeImpl, implemented in compositor_trees).
 pub trait LayerImplScrollTree: LayerImplTree {
     fn ScrollTreeScrollBy(
         &mut self,
@@ -89,9 +94,29 @@ pub struct LayerImplScrollContext<'a> {
 pub struct LayerImplReadContext<'a> {
     pub tree: &'a dyn LayerImplReadTree,
 }
-pub trait LayerImplServices:
-    crate::cc::layers::tile_based_layer_impl::render_pass::TileBasedTrace
-{
+// Kept: embedder service. The process-global sequence numbers, trace and
+// histogram sinks, resource validation and gfx helpers every LayerImpl class
+// (LayerImpl, TileBasedLayerImpl, PictureLayerImpl) calls; the compositor
+// facade injects its one implementation (CpuPictureLayerServices).
+pub trait LayerImplServices {
+    // TileBasedLayerImpl: UMA_HISTOGRAM_COUNTS_100(
+    // "Compositing.Renderer.CheckerboardedTiles").
+    fn CheckerboardTrace(&self, missing_tile_count: i32);
+    // PictureLayerImpl services.
+    fn AllocateTilingSetId(
+        &mut self,
+    ) -> crate::cc::tiles::raster_tile_priority_queue::PictureLayerTilingSetId;
+    fn ComputeRasterTranslateForExternalScale(&self) -> bool;
+    fn MissedLCPCandidateImageDeadline(&self, missed: bool);
+    fn SetTileIDRef(
+        &self,
+        tile: compositor_tile::tile_types::TileTraceId,
+        value: &mut crate::runtime::host::TraceValue,
+        name: &str,
+    );
+    fn IsUsingRawDraw(&self) -> bool;
+    fn RawDrawTileSizeFactor(&self) -> f64;
+    // LayerImpl services.
     fn NextStableIdSequenceValue(&self) -> i32;
     fn DeletionTrace(&self) -> crate::runtime::types::DeletionTrace;
     fn TraceElement(&self, event: &str, element: ElementId);
@@ -105,42 +130,7 @@ pub struct LayerImplContext<'a> {
     pub tree: &'a mut dyn LayerImplTree,
     pub services: &'a mut dyn LayerImplServices,
 }
-pub trait LayerImplSharedQuadState<T> {
-    fn opacity(&self) -> f32;
-    fn MultiplyOpacity(&mut self, value: f32);
-    fn SetAll(
-        &mut self,
-        transform: &T,
-        rect: Rect,
-        visible: Rect,
-        mask: &MaskFilterInfo,
-        clip: Option<Rect>,
-        opaque: bool,
-        opacity: f32,
-        blend: SkBlendMode,
-        sorting_context_id: i32,
-        layer_id: u32,
-        fast_rounded_corner: bool,
-    );
-}
-pub trait LayerImplDrawQuad {
-    fn resource_id(&self) -> ResourceId;
-}
-pub trait LayerImplRenderPass {
-    fn AppendDebugBorderQuad(
-        &mut self,
-        shared: crate::runtime::frame::SharedQuadStateHandle,
-        rect: Rect,
-        visible: Rect,
-        color: crate::cc::layers::layer_impl::layer_tree_impl::Color4f,
-        width: f32,
-    );
-}
-/// Native NodeId's integer trace operations (no layer lookup).
-pub trait LayerImplNodeId {
-    fn IsNonzero(&self) -> bool;
-    fn AsInteger(&self) -> i32;
-}
+// Kept: two impls (the layer TraceValue and the facade trace value).
 pub trait LayerImplTraceValue: layerize_commit::property_types::PropertyTrace {
     fn MakeDictIntoImplicitSnapshotWithCategory(
         &mut self,
@@ -152,17 +142,11 @@ pub trait LayerImplTraceValue: layerize_commit::property_types::PropertyTrace {
     fn ElementIdInto(&mut self, element: ElementId);
     fn ToFormattedJSON(&self) -> String;
 }
-pub trait LayerImplBenchmark {
-    fn RunOnLayer(&mut self, layer: &mut LayerImpl, c: &mut LayerImplContext<'_>);
-}
 
-/// External gfx::Transform identity query consumed by native tracing only.
-pub trait LayerImplTransform: crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeTransform {
-    fn IsIdentity(&self) -> bool;
-}
 
 /// Native LayerImpl* points to the actual most-derived owned layer. This pure
 /// same-package projection exposes its resident base without an owner lookup.
+// Kept: four impls (LayerImpl and its most-derived owners).
 pub trait LayerImplOwner {
     fn impl_base(&self) -> &LayerImpl;
     fn impl_base_mut(&mut self) -> &mut LayerImpl;

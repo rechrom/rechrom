@@ -24,18 +24,6 @@ pub const REQUIRED_FOR_DRAW_DONE_TASK_PRIORITY: u16 = 2;
 pub const ALL_DONE_TASK_PRIORITY: u16 = 3;
 pub const TILE_TASK_PRIORITY_BASE: u16 = 10;
 
-pub trait TileTaskGraphTraceScope {}
-
-/// Diagnostics are injected without giving raster graph construction access to
-/// a TileManager, layer tree, resource pool, or compositor facade.
-pub trait TileTaskGraphTrace {
-    fn InsertNodeForTask(
-        &self,
-        category: u16,
-        dependencies: usize,
-    ) -> Box<dyn TileTaskGraphTraceScope>;
-}
-
 // Source: cc/tiles/tile_manager.cc:213-225
 fn TaskCategoryForTileTask<C>(task: &dyn TileTaskImpl<C>, use_foreground_category: bool) -> u16 {
     if !task.tile_task().supports_concurrent_execution() {
@@ -67,9 +55,12 @@ pub fn InsertNodeForTask<C>(
     priority: u16,
     dependencies: usize,
     has_external_dependency: bool,
-    trace: &dyn TileTaskGraphTrace,
 ) {
-    let _trace = trace.InsertNodeForTask(category, dependencies);
+    // TRACE_EVENT("cc", __PRETTY_FUNCTION__, "category", category, "deps",
+    // dependencies) (cc/tiles/tile_manager.cc:256-257).
+    let mut _trace = crate::raster_task::TraceRasterScope("InsertNodeForTask");
+    _trace.set("category", category as f64);
+    _trace.set("deps", dependencies as f64);
     debug_assert!(!graph
         .nodes
         .iter()
@@ -90,7 +81,6 @@ pub fn InsertNodeForDecodeTask<C>(
     task: TileTaskRef<C>,
     priority: u16,
     use_foreground_category: bool,
-    trace: &dyn TileTaskGraphTrace,
 ) {
     let mut dependency_count = 0u32;
     let mut has_external_dependency = false;
@@ -105,7 +95,6 @@ pub fn InsertNodeForDecodeTask<C>(
                         dependency.clone(),
                         priority,
                         use_foreground_category,
-                        trace,
                     );
                     let dependency_base: TaskRef<C> = dependency.clone();
                     let task_base: TaskRef<C> = task.clone();
@@ -125,7 +114,6 @@ pub fn InsertNodeForDecodeTask<C>(
         priority,
         dependency_count as usize,
         has_external_dependency,
-        trace,
     );
 }
 
@@ -135,7 +123,6 @@ pub fn InsertNodesForRasterTask<C>(
     raster_task: TileTaskRef<C>,
     priority: u16,
     use_foreground_category: bool,
-    trace: &dyn TileTaskGraphTrace,
 ) {
     let mut dependencies = 0usize;
     raster_task.tile_task().WithDependencies(|tasks| {
@@ -159,7 +146,6 @@ pub fn InsertNodesForRasterTask<C>(
                     decode_task.clone(),
                     priority,
                     use_foreground_category,
-                    trace,
                 );
             }
             let decode_base: TaskRef<C> = decode_task.clone();
@@ -175,7 +161,6 @@ pub fn InsertNodesForRasterTask<C>(
         priority,
         dependencies,
         false,
-        trace,
     );
 }
 
@@ -225,7 +210,6 @@ pub fn InsertRasterTaskBatchWithCompletionEdges<C>(
     candidates: impl IntoIterator<Item = RasterTaskGraphCandidate<C>>,
     first_priority: usize,
     completion_tasks: CompletionTasks<'_, C>,
-    graph_trace: &dyn TileTaskGraphTrace,
 ) -> RasterTaskBatchResult {
     let mut trace =
         browser_tracing::span("compositor.raster", "Compositor.Raster.InsertRasterTasks");
@@ -240,7 +224,6 @@ pub fn InsertRasterTaskBatchWithCompletionEdges<C>(
             result.next_priority as u16,
             candidate.membership,
             completion_tasks,
-            graph_trace,
         );
         result.completion_counts.required_for_activation += counts.required_for_activation;
         result.completion_counts.required_for_draw += counts.required_for_draw;
@@ -269,7 +252,6 @@ pub fn InsertRasterTaskWithCompletionEdges<C>(
     priority: u16,
     membership: RasterTaskGraphMembership,
     completion_tasks: CompletionTasks<'_, C>,
-    trace: &dyn TileTaskGraphTrace,
 ) -> CompletionDependencyCounts {
     let base: TaskRef<C> = task.clone();
     let mut counts = CompletionDependencyCounts {
@@ -293,7 +275,6 @@ pub fn InsertRasterTaskWithCompletionEdges<C>(
         task,
         priority,
         membership.required_for_draw || membership.required_for_activation || membership.needed_now,
-        trace,
     );
     counts
 }
@@ -305,7 +286,6 @@ pub fn InsertStandaloneDecodeTaskWithCompletionEdge<C>(
     task: TileTaskRef<C>,
     priority: u16,
     all_done_task: &TileTaskRef<C>,
-    trace: &dyn TileTaskGraphTrace,
 ) -> bool {
     if graph
         .nodes
@@ -314,7 +294,7 @@ pub fn InsertStandaloneDecodeTaskWithCompletionEdge<C>(
     {
         return false;
     }
-    InsertNodeForDecodeTask(graph, task.clone(), priority, false, trace);
+    InsertNodeForDecodeTask(graph, task.clone(), priority, false);
     let base: TaskRef<C> = task;
     let dependent: TaskRef<C> = all_done_task.clone();
     graph.edges.push(Edge::new(&base, &dependent));
@@ -332,7 +312,6 @@ pub fn InsertStandaloneDecodeTaskBatchWithCompletionEdge<C>(
     tasks: impl IntoIterator<Item = TileTaskRef<C>>,
     first_priority: usize,
     all_done_task: &TileTaskRef<C>,
-    graph_trace: &dyn TileTaskGraphTrace,
 ) -> StandaloneDecodeBatchResult {
     let mut trace =
         browser_tracing::span("compositor.raster", "Compositor.Raster.InsertDecodeTasks");
@@ -346,7 +325,6 @@ pub fn InsertStandaloneDecodeTaskBatchWithCompletionEdge<C>(
             task,
             result.next_priority as u16,
             all_done_task,
-            graph_trace,
         ) {
             continue;
         }
@@ -363,7 +341,6 @@ pub fn FinalizeCompletionGraph<C>(
     graph: &mut TaskGraph<C>,
     tasks: CompletionTasks<'_, C>,
     counts: CompletionDependencyCounts,
-    trace: &dyn TileTaskGraphTrace,
 ) -> bool {
     let mut package_trace =
         browser_tracing::span("compositor.raster", "Compositor.Raster.FinalizeTaskGraph");
@@ -377,7 +354,6 @@ pub fn FinalizeCompletionGraph<C>(
         REQUIRED_FOR_ACTIVATION_DONE_TASK_PRIORITY,
         counts.required_for_activation,
         false,
-        trace,
     );
     InsertNodeForTask(
         graph,
@@ -386,7 +362,6 @@ pub fn FinalizeCompletionGraph<C>(
         REQUIRED_FOR_DRAW_DONE_TASK_PRIORITY,
         counts.required_for_draw,
         false,
-        trace,
     );
     InsertNodeForTask(
         graph,
@@ -395,7 +370,6 @@ pub fn FinalizeCompletionGraph<C>(
         ALL_DONE_TASK_PRIORITY,
         counts.all,
         false,
-        trace,
     );
     package_trace.set("worker_nodes", worker_nodes as f64);
     package_trace.set("worker_edges", worker_edges as f64);

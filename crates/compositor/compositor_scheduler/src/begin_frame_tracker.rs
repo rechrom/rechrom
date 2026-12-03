@@ -17,7 +17,7 @@ use crate::{
 // ownership at the host boundary. TRACE_EVENT macros use the typed TraceSink.
 #[derive(Debug)]
 pub struct BeginFrameTracker {
-    location_: SourceLocation,
+    // location_ (begin_frame_tracker.h) is only ever read as location_string_.
     location_string_: String,
     current_updated_at_: TimeTicks,
     current_args_: BeginFrameArgs,
@@ -29,7 +29,6 @@ impl BeginFrameTracker {
     pub fn new(location: SourceLocation) -> Self {
         let location_string = location.ToString();
         Self {
-            location_: location,
             location_string_: location_string,
             current_updated_at_: TimeTicks::default(),
             current_args_: BeginFrameArgs::default(),

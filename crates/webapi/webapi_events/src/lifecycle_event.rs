@@ -7,10 +7,10 @@
 //! parser runtime. Chromium still creates one native Event before capture,
 //! target and bubble listener selection; every phase and retained wrapper
 //! observes that same owner.
-use interaction::dispatch::core::dom::events::event::{
+use interaction::events::{
     Bubbles, Cancelable, ComposedMode, Event as NativeEvent, EventClock, EventRef, PhaseType,
 };
-use interaction::event::EventPhase;
+use interaction::events::EventPhase;
 
 /// Creates the trusted Blink Event of a document lifecycle step, as
 /// Document / LocalDOMWindow / ScriptLoader create it:

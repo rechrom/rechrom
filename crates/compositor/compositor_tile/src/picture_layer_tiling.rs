@@ -11,7 +11,7 @@ use crate::{
         PictureLayerTilingQueries, TilingRasterSource, WithTilingClient,
     },
     prioritized_tile::PrioritizedTile,
-    prioritized_tile_types::{PrioritizedTileContext, PrioritizedTileTiling, ScrollOffsetMap},
+    prioritized_tile_types::ScrollOffsetMap,
     tile::{CreateInfo, Tile},
     tile_index::TileIndex,
     tile_priority::{PriorityBin, TilePriority, TileResolution},
@@ -23,41 +23,6 @@ use crate::{
 impl TilingWithCover for PictureLayerTiling {
     fn resolution(&self) -> TileResolution {
         self.state_.resolution()
-    }
-}
-
-impl PrioritizedTileTiling for PictureLayerTiling {
-    type RasterSource = crate::tile_types::RasterSource;
-    type PaintWorkletRecordMap = crate::tile_types::PaintWorkletRecordMap;
-    fn raster_source(&self) -> &Option<Arc<crate::tile_types::RasterSource>> {
-        self.state_.raster_source()
-    }
-}
-
-impl<C: PictureLayerTilingQueries + ?Sized>
-    PrioritizedTileContext<PictureLayerTiling> for C
-{
-    fn TileById(&self, id: TileId) -> &Tile {
-        PictureLayerTilingQueries::TileById(self, id)
-    }
-    fn PrioritizedTilingById(&self, id: PictureLayerTilingId) -> &PictureLayerTiling {
-        PictureLayerTilingQueries::TilingById(self, id)
-    }
-    fn GetPaintWorkletRecords<'a>(
-        &'a self,
-        id: PictureLayerTilingId,
-    ) -> &'a crate::tile_types::PaintWorkletRecordMap
-    where
-        PictureLayerTiling: 'a,
-    {
-        let tiling = PictureLayerTilingQueries::TilingById(self, id);
-        self.PaintWorkletRecordsForClient(tiling.client())
-    }
-    fn GetRasterInducingScrollOffsets(&self, id: PictureLayerTilingId) -> ScrollOffsetMap {
-        let tiling = PictureLayerTilingQueries::TilingById(self, id);
-        WithTilingClient(self, tiling.client(), |client| {
-            client.GetRasterInducingScrollOffsets()
-        })
     }
 }
 use crate::{
@@ -161,7 +126,7 @@ pub struct PictureLayerTilingState {
     current_eventually_rect_in_layer_space_: Rect,
     // Source: cc/tiles/picture_layer_tiling.h:475-484.
     current_content_to_screen_scale_: f32,
-    current_occlusion_in_layer_space_: Occlusion<crate::tile_types::OcclusionTransform>,
+    current_occlusion_in_layer_space_: Occlusion,
     max_skewport_extent_in_screen_space_: f32,
     has_visible_rect_tiles_: bool,
     has_skewport_rect_tiles_: bool,
@@ -748,7 +713,7 @@ impl PictureLayerTiling {
         soon: &Rect,
         eventually: &Rect,
         ideal_scale: f32,
-        occlusion: &Occlusion<crate::tile_types::OcclusionTransform>,
+        occlusion: &Occlusion,
         context: &mut dyn PictureLayerTilingContext,
     ) {
         if occlusion.HasOcclusion() || self.current_occlusion_in_layer_space_.HasOcclusion() {

@@ -6,12 +6,9 @@
 //! (`native_store`), the Page's dispatch-target resolver, the Event wrapper
 //! table (`services`) and the host graph.
 use super::*;
-use interaction::dispatch::core::{
-    dom::events::event::{EventClock, EventRef, EventTargetRef, EventTimeStampContext},
-    events::{
-        input_event::DataTransferRef,
-        ui_event::{AbstractViewRef, InputDeviceCapabilitiesRef},
-    },
+use interaction::events::{
+    AbstractViewRef, DataTransferRef, EventClock, EventRef, EventTargetRef, EventTimeStampContext,
+    InputDeviceCapabilitiesRef,
 };
 use webapi_events::bindings::EventBindingHost;
 use webapi_events::script_event::ScriptEventHost;

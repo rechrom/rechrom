@@ -44,12 +44,12 @@ use crate::xml_http_request::{
     LoaderClient, NativeCompletion, NativeResult, XMLHttpRequest, XMLHttpRequestLoader,
     XMLHttpResponseValue,
 };
-use interaction::default::core::dom::abort_signal::{
+use interaction::abort::{
     AbortAlgorithm, AbortSignal, AbortSignalInvocation, AlgorithmHandle,
 };
-use interaction::dispatch::bindings::script_invocation::{ScriptInvocation, ScriptNativeObject};
-use interaction::dispatch::core::dom::events::event::{Event, EventClock, EventRef, EventTargetRef};
-use interaction::dispatch::core::dom::events::event_target::EventTarget;
+use interaction::script::{ScriptInvocation, ScriptNativeObject};
+use interaction::events::{Event, EventClock, EventRef, EventTargetRef};
+use interaction::events::EventTarget;
 use javascript::javascript_runtime::{
     HostObjectRef, HostObjectTraceChange as C, HostResult, HostValue, JavaScriptExceptionKind,
     JavaScriptFunction, JavaScriptHostRuntime, JavaScriptNull,
@@ -168,7 +168,7 @@ pub trait WindowFetchStore: FetchBindingsHost + 'static {
     /// The store's host object namespace, while it lives.
     fn WindowNamespace(&self) -> Option<javascript::javascript_runtime::JavaScriptHostObjectNamespace>;
     /// LocalDOMWindow::history() (the Window area's History).
-    fn CurrentHistory(&self) -> Option<Rc<interaction::default::core::frame::history::History>>;
+    fn CurrentHistory(&self) -> Option<Rc<interaction::navigation::History>>;
 }
 
 /// v8::JSON::Parse / Stringify over the realm's intrinsic JSON functions,

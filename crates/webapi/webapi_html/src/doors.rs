@@ -10,10 +10,10 @@
 use std::rc::Rc;
 
 use foundation::popup_types::CloseWatcherId;
-use interaction::default::core::html::closewatcher::close_watcher::NativeCloseWatcher;
-use interaction::default_actions_unit::form_validation::ValidationRequired;
-use interaction::dispatch::core::dom::events::event_target::EventTarget;
-use interaction::dispatch::core::fileapi::form_data_object::{
+use interaction::close_watcher::NativeCloseWatcher;
+use interaction::forms::ValidationRequired;
+use interaction::events::EventTarget;
+use interaction::fileapi::{
     FormDataConstructionError, FormDataObject,
 };
 use javascript::javascript_runtime::{HostObjectId, JavaScriptHostRuntime};

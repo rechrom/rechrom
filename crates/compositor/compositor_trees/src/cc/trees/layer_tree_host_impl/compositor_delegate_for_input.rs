@@ -550,7 +550,7 @@
     fn HistogramTimes(&self, name: &str, value: TimeDelta) {
         HostImplInputFacade::HistogramTimes(self, name, value)
     }
-    fn BeginTrace(&self, event: &str, fields: &[InputTraceField]) -> Box<dyn InputTraceSpan> {
+    fn BeginTrace(&self, event: &'static str, fields: &[InputTraceField]) -> InputTraceSpan {
         HostImplInputFacade::BeginTrace(self, event, fields)
     }
     fn InstantTrace(&self, event: &str, fields: &[InputTraceField]) {

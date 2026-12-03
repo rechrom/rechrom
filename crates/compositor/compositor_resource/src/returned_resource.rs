@@ -6,17 +6,11 @@ pub use viz_common::returned_resource::{
 
 
 use crate::client_resource_lifecycle::ReturnedClientResource;
-use crate::resource_pool_boundary::ResourceSyncToken;
+
 use crate::ResourceId;
 
-impl ResourceSyncToken for RasterSyncToken {
-    // Source: gpu/command_buffer/common/sync_token.h:66-68.
-    fn HasData(&self) -> bool {
-        RasterSyncToken::HasData(self)
-    }
-}
 
-impl ReturnedClientResource<RasterSyncToken> for RasterReturnedResource {
+impl ReturnedClientResource for RasterReturnedResource {
     fn Id(&self) -> ResourceId {
         self.id
     }
