@@ -14,35 +14,22 @@ use compositor_raster::{
 
 // Source: cc/tiles/tile_task_manager.h:17-40
 // Source: cc/tiles/tile_task_manager.cc:15-17
-// The native default construction/virtual destruction map to a Rust trait.
+// The abstract cc::TileTaskManager has one production subclass,
+// TileTaskManagerImpl (FakeTileTaskManagerImpl is test-only), so its virtual
+// methods are TileTaskManagerImpl's inherent methods below.
 // Trace/allowance macros receive a per-call live service; all scheduling and
 // completion decisions remain in the canonical implementation below.
 // Rust boundary: C explicitly carries the result of the source origin-thread
 // completion callback through the existing Page command/effect contract. It
 // does not alter worker execution or completion -> DidComplete -> dependency
 // ordering. Tasks without a completion value use the default C = ().
-pub trait TileTaskManager<C = ()> {
-    // Source: cc/tiles/tile_task_manager.h:26-30
-    fn ScheduleTasks(&self, graph: &mut TaskGraph<C>, services: &dyn TileTaskManagerServices);
-
-    // Source: cc/tiles/tile_task_manager.h:32-33
-    fn ExternalDependencyCompletedForTask(&self, task: TileTaskRef<C>);
-
-    // Source: cc/tiles/tile_task_manager.h:35-36
-    fn CheckForCompletedTasks(
-        &self,
-        services: &dyn TileTaskManagerServices,
-        consumer: &mut dyn TileTaskCompletionConsumer<C>,
-    );
-
-    // Source: cc/tiles/tile_task_manager.h:38-39
-    fn Shutdown(&self, services: &dyn TileTaskManagerServices);
-}
 
 // Source: cc/tiles/tile_task_manager.h:49-52,61-68
 // The source bound owner callback becomes an explicit call-scoped consumer.
 // Neither worker nor manager retains a callable owner or captures a Page.
 // The original dependent owning reference is transferred at callback.Run.
+// C2: moves with TileManager (its only impl is the facade's
+// TileManagerCompletionParts).
 pub trait TileTaskCompletionConsumer<C> {
     fn OnRasterCompletion(&mut self, completion: C);
     fn ExternalDependencyCompleted(&mut self, dependent: TileTaskRef<C>);
@@ -76,12 +63,10 @@ impl<C> TileTaskManagerImpl<C> {
             task_graph_runner_: task_graph_runner,
         }
     }
-}
 
-impl<C> TileTaskManager<C> for TileTaskManagerImpl<C> {
     // Source: cc/tiles/tile_task_manager.h:54-55
     // Source: cc/tiles/tile_task_manager.cc:38-41
-    fn ScheduleTasks(&self, graph: &mut TaskGraph<C>, services: &dyn TileTaskManagerServices) {
+    pub fn ScheduleTasks(&self, graph: &mut TaskGraph<C>, services: &dyn TileTaskManagerServices) {
         let _trace = services.TraceTileTaskManager(TileTaskManagerTraceEvent::ScheduleTasks);
         self.task_graph_runner_
             .ScheduleTasks(self.namespace_token_, graph);
@@ -89,14 +74,14 @@ impl<C> TileTaskManager<C> for TileTaskManagerImpl<C> {
 
     // Source: cc/tiles/tile_task_manager.h:56
     // Source: cc/tiles/tile_task_manager.cc:43-47
-    fn ExternalDependencyCompletedForTask(&self, task: TileTaskRef<C>) {
+    pub fn ExternalDependencyCompletedForTask(&self, task: TileTaskRef<C>) {
         self.task_graph_runner_
             .ExternalDependencyCompletedForTask(self.namespace_token_, task);
     }
 
     // Source: cc/tiles/tile_task_manager.h:57
     // Source: cc/tiles/tile_task_manager.cc:49-67
-    fn CheckForCompletedTasks(
+    pub fn CheckForCompletedTasks(
         &self,
         services: &dyn TileTaskManagerServices,
         consumer: &mut dyn TileTaskCompletionConsumer<C>,
@@ -145,7 +130,7 @@ impl<C> TileTaskManager<C> for TileTaskManagerImpl<C> {
 
     // Source: cc/tiles/tile_task_manager.h:58
     // Source: cc/tiles/tile_task_manager.cc:69-79
-    fn Shutdown(&self, services: &dyn TileTaskManagerServices) {
+    pub fn Shutdown(&self, services: &dyn TileTaskManagerServices) {
         let _trace = services.TraceTileTaskManager(TileTaskManagerTraceEvent::Shutdown);
         // Cancel non-scheduled tasks, then wait for running tasks to finish.
         let mut empty = TaskGraph::new();

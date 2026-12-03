@@ -13,7 +13,7 @@ use crate::adapter::layer_tree_host_impl::*;
 use crate::adapter::layer_tree_impl::*;
 use crate::adapter::picture_layer_impl::{PictureLayerImplServices, PictureLayerImplTypes};
 use crate::adapter::property_types::*;
-use crate::adapter::resource_types::SharedImageFormat;
+use compositor_resource::resource_types::SharedImageFormat;
 use crate::adapter::time::*;
 use crate::adapter::{image_animation::PaintImageId, input_types::ElementId};
 use crate::cc::trees::layer_tree_impl::LayerTreeImpl;
@@ -1154,7 +1154,7 @@ impl<B: HostImplTypes + PictureLayerImplTypes> HostImplHServices<B> for CpuHostS
         &self,
         category: &str,
         event: &str,
-        id: crate::adapter::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
         flow: &str,
     ) {
         self.animation
@@ -1167,7 +1167,7 @@ impl<B: HostImplTypes + PictureLayerImplTypes> HostImplHServices<B> for CpuHostS
         category: &str,
         value: &mut dyn crate::adapter::property_types::PropertyTrace,
         name: &str,
-        id: crate::adapter::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
     ) {
         self.animation
             .as_ref()
@@ -1176,7 +1176,7 @@ impl<B: HostImplTypes + PictureLayerImplTypes> HostImplHServices<B> for CpuHostS
     }
     fn TraceRasterSourceIdRef(
         &self,
-        id: crate::adapter::prioritized_tile::RasterSourceTraceId,
+        id: compositor_tile::prioritized_tile_types::RasterSourceTraceId,
         value: &mut dyn crate::adapter::property_types::PropertyTrace,
         name: &str,
     ) {

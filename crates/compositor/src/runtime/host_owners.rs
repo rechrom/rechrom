@@ -34,7 +34,7 @@ impl HostImplImageDecodeCache for ImageDecodeCache {
 pub trait PoolReleaseClient {
     fn OnPoolResourceReleased(
         &mut self,
-        callback: crate::adapter::resource_pool::ResourcePoolReleaseCallback,
+        callback: compositor_resource::resource_pool_boundary::ResourcePoolReleaseCallback,
         token: &RasterSyncToken,
         lost: bool,
     );
@@ -282,7 +282,7 @@ pub trait DarkModeFilterBackend: Send + Sync {
 pub trait ImageDecodeFactoryBackend {
     fn ToClosestSkColorType(
         &self,
-        format: crate::adapter::resource_types::SharedImageFormat,
+        format: compositor_resource::resource_types::SharedImageFormat,
     ) -> SkColorType;
     fn CreateGpuImageDecodeCache(
         &self,
@@ -308,7 +308,7 @@ impl crate::adapter::layer_tree_host_impl::HostImplImageDecodeFactory for ImageD
     type ColorType = SkColorType;
     fn ToClosestSkColorType(
         &self,
-        format: crate::adapter::resource_types::SharedImageFormat,
+        format: compositor_resource::resource_types::SharedImageFormat,
     ) -> SkColorType {
         self.0.ToClosestSkColorType(format)
     }
@@ -336,7 +336,7 @@ impl HostRasterContextLock for RasterContextLock {
     fn max_texture_size(&self) -> i32 {
         self.0.max_texture_size()
     }
-    fn BestSupportedTextureFormat(&self) -> crate::adapter::resource_types::SharedImageFormat {
+    fn BestSupportedTextureFormat(&self) -> compositor_resource::resource_types::SharedImageFormat {
         self.0.BestSupportedTextureFormat()
     }
     fn supports_scanout_shared_images(&self) -> bool {
@@ -354,7 +354,7 @@ impl HostRasterContextLock for RasterContextLock {
     fn avoid_stencil_buffers(&self) -> bool {
         self.0.avoid_stencil_buffers()
     }
-    fn BestSupportedRenderbufferFormat(&self) -> crate::adapter::resource_types::SharedImageFormat {
+    fn BestSupportedRenderbufferFormat(&self) -> compositor_resource::resource_types::SharedImageFormat {
         self.0.BestSupportedRenderbufferFormat()
     }
 }

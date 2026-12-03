@@ -14,6 +14,13 @@ use crate::{
 };
 use compositor_scheduler::{TimeDelta, TimeTicks};
 use compositor_tree::geometry::{Rect, Size};
+// The concrete viz / gfx values cc names in resource_pool.h: gfx::ColorSpace,
+// gpu::SyncToken, gpu::ClientSharedImage, gfx::BufferUsage,
+// viz::TransferableResource::ResourceSource.
+use compositor_values::color_space::RasterColorSpace;
+use viz_common::returned_resource::RasterSyncToken;
+use viz_common::shared_image::{RasterBufferUsage, RasterDumpGuid, RasterSharedImage};
+use viz_common::transferable_resource::RasterResourceSource;
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{
@@ -41,30 +48,30 @@ fn size_key(size: &Size) -> (i32, i32) {
 // SharedImage construction happens outside the cell, so worker creation does
 // not block compositor metadata/flag queries. Access follows the source's
 // can_access_shared_image_on_compositor_thread protocol.
-pub struct Backing<B: ResourcePoolTypes> {
-    shared_image_: Mutex<Option<B::SharedImage>>,
+pub struct Backing {
+    shared_image_: Mutex<Option<RasterSharedImage>>,
     size_: Size,
     format_: SharedImageFormat,
-    color_space_: B::ColorSpace,
+    color_space_: RasterColorSpace,
     can_access_shared_image_on_compositor_thread_: AtomicBool,
-    mailbox_sync_token_: Mutex<B::SyncToken>,
+    mailbox_sync_token_: Mutex<RasterSyncToken>,
     wait_on_fence_required_: AtomicBool,
-    returned_sync_token_: Mutex<B::SyncToken>,
+    returned_sync_token_: Mutex<RasterSyncToken>,
     is_using_raw_draw_: AtomicBool,
 }
-impl<B: ResourcePoolTypes> Backing<B> {
+impl Backing {
     // Source: cc/resources/resource_pool.h:72-75,125-156
     // Source: cc/resources/resource_pool.cc:46-49
-    pub fn new(size: &Size, format: SharedImageFormat, color_space: &B::ColorSpace) -> Self {
+    pub fn new(size: &Size, format: SharedImageFormat, color_space: &RasterColorSpace) -> Self {
         Self {
             shared_image_: Mutex::new(None),
             size_: *size,
             format_: format,
             color_space_: color_space.clone(),
             can_access_shared_image_on_compositor_thread_: AtomicBool::new(true),
-            mailbox_sync_token_: Mutex::new(B::SyncToken::default()),
+            mailbox_sync_token_: Mutex::new(RasterSyncToken::default()),
             wait_on_fence_required_: AtomicBool::new(false),
-            returned_sync_token_: Mutex::new(B::SyncToken::default()),
+            returned_sync_token_: Mutex::new(RasterSyncToken::default()),
             is_using_raw_draw_: AtomicBool::new(false),
         }
     }
@@ -72,7 +79,7 @@ impl<B: ResourcePoolTypes> Backing<B> {
     // Source: cc/resources/resource_pool.cc:64-72
     pub fn CreateSharedImage(
         &self,
-        sii: &dyn PoolSharedImageInterface<B>,
+        sii: &dyn PoolSharedImageInterface,
         usage: SharedImageUsageSet,
         debug_label: &str,
     ) {
@@ -93,7 +100,7 @@ impl<B: ResourcePoolTypes> Backing<B> {
     // Source: cc/resources/resource_pool.cc:91-98
     pub fn CreateSharedImageForSoftwareCompositor(
         &self,
-        sii: &dyn PoolSharedImageInterface<B>,
+        sii: &dyn PoolSharedImageInterface,
         debug_label: &str,
     ) {
         let image = sii.CreateSharedImageForSoftwareCompositor(SharedImageDescriptor {
@@ -110,10 +117,10 @@ impl<B: ResourcePoolTypes> Backing<B> {
     // Source: cc/resources/resource_pool.cc:100-109
     pub fn CreateMappableSharedImage(
         &self,
-        sii: &dyn PoolSharedImageInterface<B>,
+        sii: &dyn PoolSharedImageInterface,
         usage: SharedImageUsageSet,
         debug_label: &str,
-        buffer_usage: B::BufferUsage,
+        buffer_usage: RasterBufferUsage,
     ) -> bool {
         let image = sii.CreateSharedImage(
             SharedImageDescriptor {
@@ -130,14 +137,14 @@ impl<B: ResourcePoolTypes> Backing<B> {
     }
     // Source: cc/resources/resource_pool.h:106
     // Source: cc/resources/resource_pool.cc:74-76
-    pub fn CreateSharedImageForTesting(&self, sii: &dyn PoolSharedImageInterface<B>) {
+    pub fn CreateSharedImageForTesting(&self, sii: &dyn PoolSharedImageInterface) {
         self.CreateSharedImageForTestingWithTarget(sii, 0x0de1); // GL_TEXTURE_2D.
     }
     // Source: cc/resources/resource_pool.h:107
     // Source: cc/resources/resource_pool.cc:78-89
     pub fn CreateSharedImageForTestingWithTarget(
         &self,
-        sii: &dyn PoolSharedImageInterface<B>,
+        sii: &dyn PoolSharedImageInterface,
         texture_target: u32,
     ) {
         let image = sii.CreateSharedImageForTesting(
@@ -157,7 +164,7 @@ impl<B: ResourcePoolTypes> Backing<B> {
     pub fn clear_shared_image(&self) {
         *self.shared_image_.lock().unwrap() = None;
     }
-    pub fn shared_image(&self) -> Option<B::SharedImage> {
+    pub fn shared_image(&self) -> Option<RasterSharedImage> {
         self.shared_image_.lock().unwrap().clone()
     }
     // Source: cc/resources/resource_pool.h:125-145
@@ -169,10 +176,10 @@ impl<B: ResourcePoolTypes> Backing<B> {
         self.can_access_shared_image_on_compositor_thread_
             .store(value, Ordering::Relaxed);
     }
-    pub fn mailbox_sync_token(&self) -> B::SyncToken {
+    pub fn mailbox_sync_token(&self) -> RasterSyncToken {
         self.mailbox_sync_token_.lock().unwrap().clone()
     }
-    pub fn set_mailbox_sync_token(&self, value: B::SyncToken) {
+    pub fn set_mailbox_sync_token(&self, value: RasterSyncToken) {
         *self.mailbox_sync_token_.lock().unwrap() = value;
     }
     pub fn wait_on_fence_required(&self) -> bool {
@@ -181,10 +188,10 @@ impl<B: ResourcePoolTypes> Backing<B> {
     pub fn set_wait_on_fence_required(&self, value: bool) {
         self.wait_on_fence_required_.store(value, Ordering::Relaxed);
     }
-    pub fn returned_sync_token(&self) -> B::SyncToken {
+    pub fn returned_sync_token(&self) -> RasterSyncToken {
         self.returned_sync_token_.lock().unwrap().clone()
     }
-    pub fn set_returned_sync_token(&self, value: B::SyncToken) {
+    pub fn set_returned_sync_token(&self, value: RasterSyncToken) {
         *self.returned_sync_token_.lock().unwrap() = value;
     }
     pub fn is_using_raw_draw(&self) -> bool {
@@ -200,11 +207,11 @@ impl<B: ResourcePoolTypes> Backing<B> {
     pub fn format(&self) -> &SharedImageFormat {
         &self.format_
     }
-    pub fn color_space(&self) -> &B::ColorSpace {
+    pub fn color_space(&self) -> &RasterColorSpace {
         &self.color_space_
     }
 }
-impl<B: ResourcePoolTypes> Drop for Backing<B> {
+impl Drop for Backing {
     // Source: cc/resources/resource_pool.cc:51-62
     fn drop(&mut self) {
         let Some(image) = self.shared_image_.get_mut().unwrap().as_ref() else {
@@ -234,18 +241,18 @@ enum State {
 // One resident allocation owns the immutable configuration and mutable fields.
 // The pool's lists are authoritative membership; a lease's Arc is only a safe
 // lifetime anchor for the source non-owning pointer, never a copied resource.
-struct PoolResource<B: ResourcePoolTypes> {
-    mutable_: Mutex<PoolResourceMutable<B>>,
-    color_space_: B::ColorSpace,
+struct PoolResource {
+    mutable_: Mutex<PoolResourceMutable>,
+    color_space_: RasterColorSpace,
     format_: SharedImageFormat,
     size_: Size,
     unique_id_: usize,
     resource_pool_: ResourcePoolId,
 }
-struct PoolResourceMutable<B: ResourcePoolTypes> {
+struct PoolResourceMutable {
     // Native destruction releases debug-name storage before the backing.
     debug_name_: String,
-    backing_: Option<Arc<Backing<B>>>,
+    backing_: Option<Arc<Backing>>,
     content_id_: u64,
     last_usage_: TimeTicks,
     invalidated_rect_: Rect,
@@ -253,7 +260,7 @@ struct PoolResourceMutable<B: ResourcePoolTypes> {
     resource_id_: ResourceId,
     state_: State,
 }
-impl<B: ResourcePoolTypes> PoolResource<B> {
+impl PoolResource {
     // Source: cc/resources/resource_pool.h:328-333,413-440
     // Source: cc/resources/resource_pool.cc:779-790
     fn new(
@@ -261,7 +268,7 @@ impl<B: ResourcePoolTypes> PoolResource<B> {
         unique_id: usize,
         size: &Size,
         format: SharedImageFormat,
-        color_space: &B::ColorSpace,
+        color_space: &RasterColorSpace,
     ) -> Self {
         Self {
             mutable_: Mutex::new(PoolResourceMutable {
@@ -291,7 +298,7 @@ impl<B: ResourcePoolTypes> PoolResource<B> {
     fn format(&self) -> &SharedImageFormat {
         &self.format_
     }
-    fn color_space(&self) -> &B::ColorSpace {
+    fn color_space(&self) -> &RasterColorSpace {
         &self.color_space_
     }
     fn resource_id(&self) -> ResourceId {
@@ -344,10 +351,10 @@ impl<B: ResourcePoolTypes> PoolResource<B> {
     // Source: cc/resources/resource_pool.h:343-349
     // The short Arc clone is an identity/lifetime borrow of this same backing,
     // not a state snapshot. No external callback is called while a cell is held.
-    fn backing(&self) -> Option<Arc<Backing<B>>> {
+    fn backing(&self) -> Option<Arc<Backing>> {
         self.mutable_.lock().unwrap().backing_.clone()
     }
-    fn set_backing(&self, backing: Box<Backing<B>>, pool: &mut ResourcePool<B>) {
+    fn set_backing(&self, backing: Box<Backing>, pool: &mut ResourcePool) {
         debug_assert!(self.backing().is_none());
         pool.ValidateResident(self);
         self.mutable_.lock().unwrap().backing_ = Some(Arc::from(backing));
@@ -358,7 +365,7 @@ impl<B: ResourcePoolTypes> PoolResource<B> {
         let Some(backing) = self.backing() else {
             return 0;
         };
-        let mut memory_usage = B::EstimatedSizeInBytes(self.format(), self.size());
+        let mut memory_usage = self.format().EstimatedSizeInBytes(self.size());
         if backing.is_using_raw_draw() {
             memory_usage /= 2;
         }
@@ -367,7 +374,7 @@ impl<B: ResourcePoolTypes> PoolResource<B> {
     // Source: cc/resources/resource_pool.cc:792-824
     fn OnMemoryDump(
         &self,
-        pmd: &mut dyn ResourcePoolMemoryDump<B::DumpGuid>,
+        pmd: &mut dyn ResourcePoolMemoryDump<RasterDumpGuid>,
         tracing_id: i32,
         is_free: bool,
         is_busy: bool,
@@ -403,16 +410,16 @@ impl<B: ResourcePoolTypes> PoolResource<B> {
 // No Clone: a live lease must be consumed by its original pool. Ordinary Rust
 // moves replace the native move constructor; explicit MoveFrom/MoveAssign also
 // expose the native moved-from-empty behavior without releasing the resource.
-pub struct InUsePoolResource<B: ResourcePoolTypes> {
-    resource_: Option<Arc<PoolResource<B>>>,
+pub struct InUsePoolResource {
+    resource_: Option<Arc<PoolResource>>,
 }
-impl<B: ResourcePoolTypes> Default for InUsePoolResource<B> {
+impl Default for InUsePoolResource {
     // Source: cc/resources/resource_pool.h:163
     fn default() -> Self {
         Self { resource_: None }
     }
 }
-impl<B: ResourcePoolTypes> Drop for InUsePoolResource<B> {
+impl Drop for InUsePoolResource {
     // Source: cc/resources/resource_pool.h:164-166
     fn drop(&mut self) {
         debug_assert!(
@@ -421,7 +428,7 @@ impl<B: ResourcePoolTypes> Drop for InUsePoolResource<B> {
         );
     }
 }
-impl<B: ResourcePoolTypes> InUsePoolResource<B> {
+impl InUsePoolResource {
     // Source: cc/resources/resource_pool.h:168-179
     pub fn MoveFrom(other: &mut Self) -> Self {
         Self {
@@ -447,7 +454,7 @@ impl<B: ResourcePoolTypes> InUsePoolResource<B> {
             .expect("nonempty resource lease")
             .format()
     }
-    pub fn color_space(&self) -> &B::ColorSpace {
+    pub fn color_space(&self) -> &RasterColorSpace {
         self.resource_
             .as_ref()
             .expect("nonempty resource lease")
@@ -463,7 +470,7 @@ impl<B: ResourcePoolTypes> InUsePoolResource<B> {
         id
     }
     // Source: cc/resources/resource_pool.h:196-199
-    pub fn WithBacking<R>(&self, callback: impl FnOnce(Option<&Backing<B>>) -> R) -> R {
+    pub fn WithBacking<R>(&self, callback: impl FnOnce(Option<&Backing>) -> R) -> R {
         let backing = self
             .resource_
             .as_ref()
@@ -471,7 +478,7 @@ impl<B: ResourcePoolTypes> InUsePoolResource<B> {
             .backing();
         callback(backing.as_deref())
     }
-    pub fn set_backing(&self, backing: Box<Backing<B>>, pool: &mut ResourcePool<B>) {
+    pub fn set_backing(&self, backing: Box<Backing>, pool: &mut ResourcePool) {
         self.resource_
             .as_ref()
             .expect("nonempty resource lease")
@@ -481,10 +488,10 @@ impl<B: ResourcePoolTypes> InUsePoolResource<B> {
     // Source: cc/resources/resource_pool.cc:111-125
     pub fn InstallGpuBacking(
         &self,
-        sii: &dyn PoolSharedImageInterface<B>,
+        sii: &dyn PoolSharedImageInterface,
         is_overlay_candidate: bool,
         debug_label: &str,
-        pool: &mut ResourcePool<B>,
+        pool: &mut ResourcePool,
     ) {
         let backing = Box::new(Backing::new(
             self.size(),
@@ -502,9 +509,9 @@ impl<B: ResourcePoolTypes> InUsePoolResource<B> {
     // Source: cc/resources/resource_pool.cc:127-135
     pub fn InstallSoftwareBacking(
         &self,
-        sii: &dyn PoolSharedImageInterface<B>,
+        sii: &dyn PoolSharedImageInterface,
         debug_label: &str,
-        pool: &mut ResourcePool<B>,
+        pool: &mut ResourcePool,
     ) {
         assert!(self.WithBacking(|backing| backing.is_none()));
         let backing = Box::new(Backing::new(
@@ -529,7 +536,7 @@ impl<B: ResourcePoolTypes> InUsePoolResource<B> {
             .unique_id()
     }
     // Source: cc/resources/resource_pool.h:222-231
-    fn new(resource: Arc<PoolResource<B>>) -> Self {
+    fn new(resource: Arc<PoolResource>) -> Self {
         debug_assert_eq!(resource.state(), State::kInUse);
         Self {
             resource_: Some(resource),
@@ -541,12 +548,12 @@ impl<B: ResourcePoolTypes> InUsePoolResource<B> {
 }
 // The existing draw-info contract now accepts this canonical move-only lease;
 // it retains direct resident metadata access instead of a resource projection.
-impl<B: ResourcePoolTypes> TileDrawResource for InUsePoolResource<B> {
+impl TileDrawResource for InUsePoolResource {
     type ResourceId = ResourceId;
     type Format = SharedImageFormat;
 
     fn EstimatedSizeInBytes(&self, format: &SharedImageFormat, size: &Size) -> usize {
-        B::EstimatedSizeInBytes(format, size)
+        format.EstimatedSizeInBytes(size)
     }
     fn memory_usage(&self) -> usize {
         self.memory_usage()
@@ -600,16 +607,16 @@ fn ResourceMeetsSizeRequirements(
 // services, never Page/Host/Pool backreferences. PoolResource keeps only PoolId;
 // its backing-allocation notification explicitly receives this live owner.
 // Owning fields are in reverse native order for C++ member destruction.
-pub struct ResourcePool<B: ResourcePoolTypes> {
+pub struct ResourcePool {
     lifetime_: Arc<()>,
     clock_: PoolClockId,
     flush_evicted_resources_deadline_: TimeTicks,
     // Option preserves a source unique_ptr's transient moved-from null slot;
     // its original container erase still occurs after canonical transfer/delete.
-    in_use_resources_: BTreeMap<usize, Option<Arc<PoolResource<B>>>>,
+    in_use_resources_: BTreeMap<usize, Option<Arc<PoolResource>>>,
     unused_resources_by_size_: BTreeMap<(i32, i32), usize>,
-    busy_resources_: VecDeque<Option<Arc<PoolResource<B>>>>,
-    unused_resources_: VecDeque<Arc<PoolResource<B>>>,
+    busy_resources_: VecDeque<Option<Arc<PoolResource>>>,
+    unused_resources_: VecDeque<Arc<PoolResource>>,
     evict_busy_resources_when_unused_: bool,
     evict_expired_resources_pending_: bool,
     peak_total_resource_count_: usize,
@@ -625,10 +632,10 @@ pub struct ResourcePool<B: ResourcePoolTypes> {
     disallow_non_exact_reuse_: bool,
     resource_expiration_delay_: TimeDelta,
     has_context_provider_: bool,
-    services_: Arc<dyn ResourcePoolServices<B>>,
+    services_: Arc<dyn ResourcePoolServices>,
     identity_: ResourcePoolId,
 }
-impl<B: ResourcePoolTypes> ResourcePool<B> {
+impl ResourcePool {
     // Source: cc/resources/resource_pool.h:64-67
     // Source: cc/resources/resource_pool.cc:179-180
     pub const kDefaultExpirationDelay: TimeDelta = TimeDelta::Seconds(5);
@@ -638,7 +645,7 @@ impl<B: ResourcePoolTypes> ResourcePool<B> {
     // Source: cc/resources/resource_pool.cc:182-200
     pub fn new(
         identity: ResourcePoolId,
-        services: Arc<dyn ResourcePoolServices<B>>,
+        services: Arc<dyn ResourcePoolServices>,
         has_context_provider: bool,
         expiration_delay: TimeDelta,
         disallow_non_exact_reuse: bool,
@@ -689,7 +696,7 @@ impl<B: ResourcePoolTypes> ResourcePool<B> {
     }
     // Source: cc/resources/resource_pool.h:224-225,374
     // Borrow-only resident validation replaces native raw owner/pointer checks.
-    fn ValidateResident(&self, resource: &PoolResource<B>) {
+    fn ValidateResident(&self, resource: &PoolResource) {
         assert_eq!(resource.resource_pool(), self.identity_);
         let present = self
             .in_use_resources_
@@ -725,8 +732,8 @@ impl<B: ResourcePoolTypes> ResourcePool<B> {
         &mut self,
         size: &Size,
         format: SharedImageFormat,
-        color_space: &B::ColorSpace,
-    ) -> Option<Arc<PoolResource<B>>> {
+        color_space: &RasterColorSpace,
+    ) -> Option<Arc<PoolResource>> {
         let could_have_exact_match = self.unused_resources_by_size_.contains_key(&size_key(size));
         let prefer_exact_reuse = self.services_.ResourcePoolPreferExactSizeReuse();
         if self.disallow_non_exact_reuse_ && !could_have_exact_match {
@@ -778,9 +785,9 @@ impl<B: ResourcePoolTypes> ResourcePool<B> {
         &mut self,
         size: &Size,
         format: SharedImageFormat,
-        color_space: &B::ColorSpace,
-    ) -> Arc<PoolResource<B>> {
-        debug_assert!(B::VerifySizeInBytes(&format, size));
+        color_space: &RasterColorSpace,
+    ) -> Arc<PoolResource> {
+        debug_assert!(format.VerifySizeInBytes(size));
         let unique_id = self.next_resource_unique_id_;
         self.next_resource_unique_id_ += 1;
         let pool_resource = Arc::new(PoolResource::new(
@@ -806,9 +813,9 @@ impl<B: ResourcePoolTypes> ResourcePool<B> {
         &mut self,
         size: &Size,
         format: SharedImageFormat,
-        color_space: &B::ColorSpace,
+        color_space: &RasterColorSpace,
         debug_name: &str,
-    ) -> InUsePoolResource<B> {
+    ) -> InUsePoolResource {
         let mut trace = browser_tracing::span("compositor.resource", "Compositor.Resource.Acquire");
         let mut reused = false;
         let resource = match self.ReuseResource(size, format, color_space) {
@@ -834,9 +841,9 @@ impl<B: ResourcePoolTypes> ResourcePool<B> {
         previous_content_id: u64,
         total_invalidated_rect: &mut Rect,
         unavailable_previous_content: &mut bool,
-        raster_color_space: &B::ColorSpace,
+        raster_color_space: &RasterColorSpace,
         debug_name: &str,
-    ) -> InUsePoolResource<B> {
+    ) -> InUsePoolResource {
         debug_assert!(new_content_id != 0);
         debug_assert!(previous_content_id != 0);
         *total_invalidated_rect = Rect::default();
@@ -917,7 +924,7 @@ impl<B: ResourcePoolTypes> ResourcePool<B> {
     }
     // Source: cc/resources/resource_pool.h:443-444
     // Source: cc/resources/resource_pool.cc:425-433
-    fn OnBackingAllocated(&mut self, resource: &PoolResource<B>) {
+    fn OnBackingAllocated(&mut self, resource: &PoolResource) {
         let size = resource.memory_usage();
         self.total_memory_usage_bytes_ += size;
         self.peak_total_memory_usage_bytes_ = self
@@ -946,7 +953,7 @@ impl<B: ResourcePoolTypes> ResourcePool<B> {
     pub fn RunReleaseCallback(
         &mut self,
         callback: ResourcePoolReleaseCallback,
-        sync_token: &B::SyncToken,
+        sync_token: &RasterSyncToken,
         lost: bool,
     ) {
         if !callback.owner.IsValid() {
@@ -965,7 +972,7 @@ impl<B: ResourcePoolTypes> ResourcePool<B> {
         );
         self.OnResourceReleased(callback.unique_id, sync_token, lost);
     }
-    pub fn OnResourceReleased(&mut self, unique_id: usize, sync_token: &B::SyncToken, lost: bool) {
+    pub fn OnResourceReleased(&mut self, unique_id: usize, sync_token: &RasterSyncToken, lost: bool) {
         let services = Arc::clone(&self.services_);
         let _trace = services.Trace(ResourcePoolTraceEvent::OnResourceReleased);
         debug_assert!(!self.in_use_resources_.contains_key(&unique_id));
@@ -1002,8 +1009,8 @@ impl<B: ResourcePoolTypes> ResourcePool<B> {
     // Source: cc/resources/resource_pool.cc:477-503
     pub fn PrepareForExport(
         &mut self,
-        in_use_resource: &InUsePoolResource<B>,
-        resource_source: B::ResourceSource,
+        in_use_resource: &InUsePoolResource,
+        resource_source: RasterResourceSource,
     ) -> bool {
         let resource = in_use_resource
             .resource_
@@ -1070,7 +1077,7 @@ impl<B: ResourcePoolTypes> ResourcePool<B> {
     }
     // Source: cc/resources/resource_pool.h:288
     // Source: cc/resources/resource_pool.cc:537-603
-    pub fn ReleaseResource(&mut self, mut in_use_resource: InUsePoolResource<B>) {
+    pub fn ReleaseResource(&mut self, mut in_use_resource: InUsePoolResource) {
         let mut trace = browser_tracing::span("compositor.resource", "Compositor.Resource.Release");
         let pool_resource = in_use_resource
             .resource_
@@ -1135,7 +1142,7 @@ impl<B: ResourcePoolTypes> ResourcePool<B> {
     }
     // Source: cc/resources/resource_pool.h:284-287
     // Source: cc/resources/resource_pool.cc:605-611
-    pub fn OnContentReplaced(&mut self, in_use_resource: &InUsePoolResource<B>, content_id: u64) {
+    pub fn OnContentReplaced(&mut self, in_use_resource: &InUsePoolResource, content_id: u64) {
         let resource = in_use_resource
             .resource_
             .as_ref()
@@ -1197,7 +1204,7 @@ impl<B: ResourcePoolTypes> ResourcePool<B> {
     }
     // Source: cc/resources/resource_pool.h:467
     // Source: cc/resources/resource_pool.cc:649-658
-    fn DeleteResource(&mut self, resource: Arc<PoolResource<B>>) {
+    fn DeleteResource(&mut self, resource: Arc<PoolResource>) {
         debug_assert!(self.total_memory_usage_bytes_ >= resource.memory_usage());
         self.total_memory_usage_bytes_ -= resource.memory_usage();
         self.total_resource_count_ -= 1;
@@ -1212,7 +1219,7 @@ impl<B: ResourcePoolTypes> ResourcePool<B> {
     // Source: cc/resources/resource_pool.h:468-471
     // Source: cc/resources/resource_pool.cc:660-670
     fn UpdateResourceContentIdAndInvalidation(
-        resource: &PoolResource<B>,
+        resource: &PoolResource,
         new_content_id: u64,
         new_invalidated_rect: &Rect,
     ) {
@@ -1225,7 +1232,7 @@ impl<B: ResourcePoolTypes> ResourcePool<B> {
     }
     // Source: cc/resources/resource_pool.h:466
     // Source: cc/resources/resource_pool.cc:672-677
-    fn DidFinishUsingResource(&mut self, resource: Arc<PoolResource<B>>) {
+    fn DidFinishUsingResource(&mut self, resource: Arc<PoolResource>) {
         self.unused_memory_usage_bytes_ += resource.memory_usage();
         *self
             .unused_resources_by_size_
@@ -1317,7 +1324,7 @@ impl<B: ResourcePoolTypes> ResourcePool<B> {
     pub fn OnMemoryDump(
         &self,
         level_of_detail: MemoryDumpLevelOfDetail,
-        pmd: &mut dyn ResourcePoolMemoryDump<B::DumpGuid>,
+        pmd: &mut dyn ResourcePoolMemoryDump<RasterDumpGuid>,
     ) -> bool {
         if level_of_detail == MemoryDumpLevelOfDetail::Background {
             let dump_name = format!("cc/tile_memory/provider_0x{:x}", self.tracing_id_ as u32);
@@ -1367,15 +1374,7 @@ impl<B: ResourcePoolTypes> ResourcePool<B> {
         self.tracing_id_
     }
 }
-// Source: cc/resources/resource_pool.h:446-450
-// The synchronous callback receives only a call-scoped live client. No service
-// retains a host/pool reference, and the canonical callback body exists once.
-impl<B: ResourcePoolTypes> PoolReleaseClient<B> for ResourcePool<B> {
-    fn OnResourceReleased(&mut self, unique_id: usize, sync_token: &B::SyncToken, lost: bool) {
-        ResourcePool::OnResourceReleased(self, unique_id, sync_token, lost);
-    }
-}
-impl<B: ResourcePoolTypes> Drop for ResourcePool<B> {
+impl Drop for ResourcePool {
     // Source: cc/resources/resource_pool.h:244
     // Source: cc/resources/resource_pool.cc:202-228
     fn drop(&mut self) {
@@ -1409,12 +1408,9 @@ impl<B: ResourcePoolTypes> Drop for ResourcePool<B> {
     }
 }
 // Source: cc/resources/resource_pool.h:477
-// This pinned revision only declares this unused private method: resource_pool.cc
-// has neither definition nor caller. Preserve its signature without inventing an
-// algorithm or providing a callable stand-in on the canonical ResourcePool.
-trait HasEvictableResourcesDeclaration {
-    fn HasEvictableResources(&self) -> bool;
-}
+// This pinned revision only declares the unused private method
+// `bool HasEvictableResources() const;`: resource_pool.cc has neither
+// definition nor caller, so nothing is translated for it.
 // Source: cc/resources/resource_pool.h:323-325
 // Native FRIEND_TEST declarations grant no production capability; Rust module
 // privacy replaces that declaration without adding repository tests.
@@ -1422,14 +1418,14 @@ trait HasEvictableResourcesDeclaration {
 // Source: cc/resources/resource_pool.cc:826
 // Namespace and include guard closures map to this Rust module boundary.
 
-impl<B: ResourcePoolTypes> ResourcePool<B> {
+impl ResourcePool {
     /// The same pool's non-owning identity, used to validate a live release borrow.
     pub fn identity(&self) -> ResourcePoolId {
         self.identity_
     }
 }
 
-impl<B: ResourcePoolTypes> ResourcePool<B> {
+impl ResourcePool {
     /// Source: cc/resources/resource_pool.cc:686-690. Resolve the original
     /// weak-bound eviction task to this same resident pool generation.
     pub fn RunEvictionTask(&mut self, owner: WeakResourcePoolId) {

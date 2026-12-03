@@ -6,14 +6,7 @@
 //! behind `SharedImageBackend`. This module does not allocate pixels or
 //! implement a second resource pool.
 
-use crate::runtime::skia::SkRegion;
-use super::types::{CpuCompositorTypes, CpuSkiaBackend};
-use crate::adapter::{
-    geometry::Size,
-    layer_tree_host_impl::{ContentColorUsage, HostDisplayColorSpaces},
-    resource_pool::ResourcePoolTypes,
-    resource_types::SharedImageFormat,
-};
+use crate::adapter::layer_tree_host_impl::{ContentColorUsage, HostDisplayColorSpaces};
 
 // Source vocabulary: ui/gfx/color_space.h:50-153,413-429.
 pub use layerize_commit::color_space::{
@@ -54,26 +47,3 @@ impl crate::adapter::layer_tree_host_impl::HostUISharedImage<RasterSyncToken>
     }
 }
 
-impl ResourcePoolTypes for CpuCompositorTypes<SkRegion> {
-    type ColorSpace = RasterColorSpace;
-    type SyncToken = RasterSyncToken;
-    type SharedImage = RasterSharedImage;
-    type DumpGuid = RasterDumpGuid;
-    type BufferUsage = RasterBufferUsage;
-    type ResourceSource = RasterResourceSource;
-    type TransferableResource = RasterTransferableResource;
-
-    fn EstimatedSizeInBytes(format: &SharedImageFormat, size: &Size) -> usize {
-        format.EstimatedSizeInBytes(size)
-    }
-    fn VerifySizeInBytes(format: &SharedImageFormat, size: &Size) -> bool {
-        format.VerifySizeInBytes(size)
-    }
-}
-
-// Production compile assertion: the canonical native family, with the public
-// SkRegion backend, supplies the complete resource-pool value contract.
-const _: fn() = || {
-    fn assert_resource_pool_types<T: ResourcePoolTypes>() {}
-    assert_resource_pool_types::<CpuCompositorTypes<crate::runtime::skia::SkRegion>>();
-};

@@ -30,14 +30,10 @@ pub mod occlusion;
 pub mod paint_worklet;
 pub mod picture_layer_impl;
 pub mod presentation;
-pub mod prioritized_tile;
 pub mod property_tree;
 pub mod property_types;
-pub mod raster_task;
 pub mod region_backend;
 pub mod render_metadata;
-pub mod resource_pool;
-pub mod resource_types;
 pub mod scheduler;
 pub mod scheduler_host;
 pub mod scroll_elasticity;
@@ -51,7 +47,6 @@ pub mod subnormal_float;
 pub mod surface_layer_impl;
 pub mod task_runner;
 pub mod throttle;
-pub mod tile;
 pub mod tile_based_layer_impl;
 pub mod time;
 pub mod trace_sink;
@@ -62,7 +57,6 @@ pub mod viewport;
 /// Compatibility export for the platform-neutral structured trace value now
 /// owned by the scheduler package.
 pub use compositor_scheduler::TraceValue;
-pub mod picture_layer_tiling;
 pub mod tile_manager;
 
 

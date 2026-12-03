@@ -4,11 +4,8 @@
 use crate::{
     adapter::{
         layer_tree_host_impl::HostImplTask,
-        raster_task::TaskGraphTrace,
-        resource_pool::WeakResourcePoolId,
         scheduler_host::SchedulerTask,
         task_runner::{OnceClosure, SequencedTaskRunner, TaskLocation},
-        tile::TileManagerId,
         time::{TimeDelta, TimeTicks},
     },
     cc::{
@@ -21,6 +18,9 @@ use crate::{
     },
     engine::CompositorExecutor,
 };
+use compositor_raster::raster_task::TaskGraphTrace;
+use compositor_resource::resource_pool_boundary::WeakResourcePoolId;
+use compositor_tile::tile_types::TileManagerId;
 use compositor_raster::worker_dispatch::{
     DispatchRasterWorkerLanes, RunRasterWorkerUntilIdle, ScheduleRasterTaskGraph,
 };

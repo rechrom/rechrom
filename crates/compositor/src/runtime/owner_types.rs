@@ -71,11 +71,11 @@ pub mod traits {
         draw_property::{DrawFilters as _, DrawSurface as _, DrawTransform as _},
         occlusion::OcclusionTransform as _,
         paint_worklet::PaintWorkletInput as _,
-        picture_layer_tiling::TilingRasterSource as _,
         property_tree::PropertyTreeRenderSurface as _,
         region_backend::SkRegionBackend as _,
         scrollbar::ScrollbarTransform as _,
     };
+    pub use compositor_tile::picture_layer_tiling_types::TilingRasterSource as _;
     pub use crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplOwner as _;
 }
 // --- Commit values (layerize_commit::CommitFamily). ---------------------------

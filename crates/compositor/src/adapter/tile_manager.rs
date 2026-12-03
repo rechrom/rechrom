@@ -5,9 +5,10 @@
 use super::{
     geometry::Rect,
     layer_tree_impl::Color4f,
-    picture_layer_tiling::{PictureLayerTilingTypes, TilingRasterSource},
-    resource_pool::ResourcePoolTypes,
 };
+use compositor_values::color_space::RasterColorSpace;
+use viz_common::{returned_resource::RasterSyncToken, transferable_resource::RasterResourceSource};
+use compositor_tile::picture_layer_tiling_types::{PictureLayerTilingTypes, TilingRasterSource};
 use crate::cc::{
     raster::tile_task::{TileTaskImpl, TileTaskRef},
     resources::resource_pool::InUsePoolResource,
@@ -74,10 +75,9 @@ pub(crate) trait TileManagerRasterSource<B: TileManagerTypes>: TilingRasterSourc
     fn debug_name(&self) -> Self::DebugName<'_>;
 }
 pub(crate) trait TileManagerTypes:
-    ResourcePoolTypes
-    + PictureLayerTilingTypes<
-        Resource = InUsePoolResource<Self>,
-        RasterTask = dyn TileTaskImpl<RasterCompletion<Self>>,
+    PictureLayerTilingTypes<
+        Resource = InUsePoolResource,
+        RasterTask = dyn TileTaskImpl<RasterCompletion>,
         RasterSource: TileManagerRasterSource<Self> + Send + Sync,
         RasterTransform: Send + Sync,
         DrawImage: Sized + TileManagerDrawImage<Self> + Send + Sync + 'static,
@@ -86,19 +86,19 @@ pub(crate) trait TileManagerTypes:
 {
     type PaintImage: TileManagerPaintImage<Id = Self::PaintImageId>;
     type PaintImageId: Clone + Eq + Ord + Hash + Send + Sync + 'static;
-    type TargetColorParams: TileManagerTargetColorParams<Self::ColorSpace>;
+    type TargetColorParams: TileManagerTargetColorParams<RasterColorSpace>;
     type ContentColorUsage: Copy + Eq;
     type RasterBuffer: TileManagerRasterBuffer<Self>;
     type PlaybackImageProvider: RasterImageProvider<Self> + Send;
     type PaintWorkletImageProvider: WorkletImageProvider<Self> + Send;
     type ScopedRasterResult;
-    fn TileRasterTaskResourceSource() -> Self::ResourceSource;
+    fn TileRasterTaskResourceSource() -> RasterResourceSource;
     fn HdrContentColorUsage() -> Self::ContentColorUsage;
     fn SrgbContentColorUsage() -> Self::ContentColorUsage;
-    fn TestResourceSource() -> Self::ResourceSource;
+    fn TestResourceSource() -> RasterResourceSource;
     // Native test-only SyncToken(gpu::GPU_IO, CommandBufferId(1), 1).
-    fn TestRasterSyncToken() -> Self::SyncToken;
-    fn IsHDR(color_space: &Self::ColorSpace) -> bool;
+    fn TestRasterSyncToken() -> RasterSyncToken;
+    fn IsHDR(color_space: &RasterColorSpace) -> bool;
 }
 // Value vocabulary of the external image-checkering API, not its policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,17 +123,17 @@ pub(crate) struct ImageTracingInfo {
 /// selection is performed by TileManager before these calls.
 pub(crate) trait ImageController<B: TileManagerTypes> {
     fn SetImageDecodeCache(&mut self, cache: Option<ImageDecodeCacheId>);
-    fn ExternalDependencyCompletedForTask(&mut self, dependent: TileTaskRef<RasterCompletion<B>>);
+    fn ExternalDependencyCompletedForTask(&mut self, dependent: TileTaskRef<RasterCompletion>);
     fn SetPredecodeImages(
         &mut self,
         images: &[B::DrawImage],
         tracing: ImageTracingInfo,
-    ) -> Vec<TileTaskRef<RasterCompletion<B>>>;
+    ) -> Vec<TileTaskRef<RasterCompletion>>;
     fn ReduceMemoryUsage(&mut self);
     fn ConvertImagesToTasks(
         &mut self,
         images: &mut Vec<B::DrawImage>,
-        tasks: &mut Vec<TileTaskRef<RasterCompletion<B>>>,
+        tasks: &mut Vec<TileTaskRef<RasterCompletion>>,
         has_at_raster_images: &mut bool,
         tracing: ImageTracingInfo,
     );
@@ -166,11 +166,11 @@ pub(crate) trait CheckerImageTracker<B: TileManagerTypes> {
 }
 
 use super::{
-    resource_pool::{PoolClockId, ResourcePoolId},
     task_runner::{RepeatingClosure, SequencedTaskRunner},
-    tile::{TileId, TileManagerId, TileTraceContext},
     time::{TimeDelta, TimeTicks},
 };
+use compositor_resource::resource_pool_boundary::{PoolClockId, ResourcePoolId};
+use compositor_tile::tile_types::{TileId, TileManagerId, TileTraceContext};
 use crate::cc::{
     resources::resource_pool::ResourcePool,
     tiles::{
@@ -256,7 +256,7 @@ pub(crate) trait TileManagerRuntime<B: TileManagerTypes>:
         callback: super::task_runner::OnceClosure,
         previous_callback_id: u64,
     ) -> u64;
-    fn TaskManagerServices(&self) -> Arc<dyn super::raster_task::TileTaskManagerServices>;
+    fn TaskManagerServices(&self) -> Arc<dyn compositor_raster::raster_task::TileTaskManagerServices>;
     fn DestroyCheckerImageTracker(&mut self, id: CheckerImageTrackerId);
     fn DestroyDecodedImageTracker(&mut self, id: DecodedImageTrackerId);
     fn DestroyImageController(&mut self, id: ImageControllerId);
@@ -265,7 +265,7 @@ pub(crate) trait TileManagerRuntime<B: TileManagerTypes>:
     // exactly once and never retain a borrow or implement iteration/policy.
     fn ImagePartitionParts(
         &mut self,
-        source_tiling: super::tile::PictureLayerTilingId,
+        source_tiling: compositor_tile::tile_types::PictureLayerTilingId,
         tile: TileId,
         enclosing_rect: Rect,
         client: TileManagerClientId,
@@ -285,7 +285,7 @@ pub(crate) trait TileManagerRuntime<B: TileManagerTypes>:
     fn GetTileFormat(
         &self,
         client: TileManagerClientId,
-    ) -> super::resource_types::SharedImageFormat;
+    ) -> compositor_resource::resource_types::SharedImageFormat;
     fn GraphTrace(&self) -> &dyn crate::cc::tiles::tile_manager::TileManagerGraphTrace;
     fn ShouldRecordSubsampledMetric(&self, sampling_rate: f32) -> bool;
     fn TraceBeginDefault(&self, event: &'static str);
@@ -301,7 +301,7 @@ pub(crate) trait TileManagerRuntime<B: TileManagerTypes>:
         track: TileManagerTraceTrack,
         state: impl FnOnce() -> Option<super::property_types::TracedValueJSON>,
     );
-    fn TestSharedImageInterface(&self) -> &dyn super::resource_pool::PoolSharedImageInterface<B>;
+    fn TestSharedImageInterface(&self) -> &dyn compositor_resource::resource_pool_boundary::PoolSharedImageInterface;
     fn TraceScopeWithArgs(
         &self,
         event: &'static str,
@@ -336,7 +336,7 @@ pub(crate) trait TileManagerRuntime<B: TileManagerTypes>:
         &mut self,
         provider: RasterBufferProviderId,
         pool: ResourcePoolId,
-        resource: &InUsePoolResource<B>,
+        resource: &InUsePoolResource,
         resource_content_id: u64,
         previous_content_id: u64,
     ) -> Option<B::RasterBuffer>;
@@ -344,9 +344,9 @@ pub(crate) trait TileManagerRuntime<B: TileManagerTypes>:
     fn TileRasterSourceAndPool(
         &mut self,
         tile: TileId,
-        source_tiling: super::tile::PictureLayerTilingId,
+        source_tiling: compositor_tile::tile_types::PictureLayerTilingId,
         pool: ResourcePoolId,
-    ) -> (&Tile<B>, &B::RasterSource, &mut ResourcePool<B>);
+    ) -> (&Tile<B>, &B::RasterSource, &mut ResourcePool);
     fn GetMSAASampleCountForRaster(
         &self,
         client: TileManagerClientId,
@@ -354,7 +354,7 @@ pub(crate) trait TileManagerRuntime<B: TileManagerTypes>:
     ) -> i32;
     fn WorkerDiagnostics(
         &self,
-    ) -> Arc<dyn crate::cc::tiles::tile_manager::TileManagerWorkerDiagnostics>;
+    ) -> Arc<crate::runtime::tile_execution::TileDiagnostics>;
     fn CreatePlaybackImageProvider(
         &mut self,
         cache: Option<ImageDecodeCacheId>,
@@ -369,7 +369,7 @@ pub(crate) trait TileManagerRuntime<B: TileManagerTypes>:
         &mut self,
         tile: TileId,
         pool: ResourcePoolId,
-    ) -> (&mut Tile<B>, &mut ResourcePool<B>);
+    ) -> (&mut Tile<B>, &mut ResourcePool);
     // Source client methods are forwarded synchronously. ById variants only
     // resolve a current resident pointer, retaining source call/read ordering.
     fn NotifyTileStateChanged(
@@ -398,8 +398,8 @@ pub(crate) trait TileManagerRuntime<B: TileManagerTypes>:
     );
     fn SetIsLikelyToRequireADraw(&mut self, client: TileManagerClientId, value: bool);
     fn RequestImplSideInvalidationForCheckerImagedTiles(&mut self, client: TileManagerClientId);
-    fn ResourcePool(&self, id: ResourcePoolId) -> &ResourcePool<B>;
-    fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool<B>;
+    fn ResourcePool(&self, id: ResourcePoolId) -> &ResourcePool;
+    fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool;
     fn TileByIdMutable(&mut self, id: TileId) -> &mut Tile<B>;
     // Exact canonical client calls, forwarded synchronously by the live owner.
     fn BuildRasterQueue(
@@ -433,12 +433,12 @@ pub(crate) trait TileManagerRuntime<B: TileManagerTypes>:
 pub(crate) trait RasterBufferProvider<B: TileManagerTypes> {
     fn Shutdown(&mut self);
     fn NotifyWorkSubmitted(&mut self);
-    fn IsResourceReadyToDraw(&self, resource: &InUsePoolResource<B>) -> bool;
+    fn IsResourceReadyToDraw(&self, resource: &InUsePoolResource) -> bool;
     fn CanPartialRasterIntoProvidedResource(&self) -> bool;
     fn AcquireBufferForRaster(
         &mut self,
-        resource: &InUsePoolResource<B>,
-        pool: &mut ResourcePool<B>,
+        resource: &InUsePoolResource,
+        pool: &mut ResourcePool,
         resource_content_id: u64,
         previous_content_id: u64,
     ) -> Option<B::RasterBuffer>;
@@ -467,7 +467,7 @@ pub trait ResourceTileIterator<B: TileManagerTypes> {
     fn Next(&mut self);
     fn IsCurrentTileOccluded(
         &mut self,
-        queries: &dyn super::picture_layer_tiling::PictureLayerTilingQueries<B>,
+        queries: &dyn compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<B>,
     ) -> bool;
 }
 /// A synchronous traversal of actual resident tiles. The leaf and its tiling
@@ -504,7 +504,7 @@ pub(crate) trait ResourceTileReleaseTraversal<B: TileManagerTypes> {
 }
 pub(crate) struct ResourceIterationParts<'a, B: TileManagerTypes> {
     pub traversal: Box<dyn ResourceTileReleaseTraversal<B> + 'a>,
-    pub pool: &'a mut ResourcePool<B>,
+    pub pool: &'a mut ResourcePool,
 }
 
 pub(crate) trait RasterImageProvider<B: TileManagerTypes> {
@@ -526,7 +526,7 @@ pub(crate) struct RasterPlaybackSettings {
 pub(crate) struct RasterPlaybackSettingsView<'a, B: TileManagerTypes> {
     pub values: &'a RasterPlaybackSettings,
     pub image_provider: &'a mut dyn RasterImageProvider<B>,
-    pub raster_inducing_scroll_offsets: &'a super::prioritized_tile::ScrollOffsetMap,
+    pub raster_inducing_scroll_offsets: &'a compositor_tile::prioritized_tile_types::ScrollOffsetMap,
 }
 pub(crate) struct RasterPlaybackRequest<'a, B: TileManagerTypes> {
     pub source: &'a B::RasterSource,
@@ -577,7 +577,7 @@ pub(crate) enum TileManagerTraceArgument {
 /// This call-scoped subset deliberately does not require a raster-queue context
 /// or retain any host, tree, tile or pool owner.
 pub(crate) trait TileReleaseRuntime<B: TileManagerTypes>: TileTraceContext {
-    fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool<B>;
+    fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool;
     fn NotifyTileStateChanged(
         &mut self,
         client: TileManagerClientId,

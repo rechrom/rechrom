@@ -2,10 +2,14 @@
 //! These interfaces neither own nor query Page/Host/Layer/Tile/ResourcePool.
 //! Callback/task registration carries weak identity and payload only; the root
 //! routes them to the current live canonical owner on its sequence.
-use crate::{resource_types::SharedImageFormat, ResourceId};
+use crate::{resource_pool::ResourcePool, resource_types::SharedImageFormat, ResourceId};
 use compositor_scheduler::{TimeDelta, TimeTicks};
 use compositor_tree::geometry::Size;
+use compositor_values::color_space::RasterColorSpace;
 use std::sync::Weak;
+use viz_common::returned_resource::RasterSyncToken;
+use viz_common::shared_image::{RasterBufferUsage, RasterSharedImage};
+use viz_common::transferable_resource::{RasterResourceSource, RasterTransferableResource};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResourcePoolId(pub u64);
@@ -69,77 +73,65 @@ pub struct SharedImageTestDescriptor<'a, C> {
     pub alpha_type: TestAlphaType,
     pub usage: SharedImageUsageSet,
 }
+// The client-resource lifecycle (client_resource_lifecycle.rs) is still generic
+// over the imported record the facade's ClientResourceProvider owns.
+// C2: moves with ClientResourceProvider (runtime/client_resources.rs).
 pub trait ResourceSyncToken: Clone + Default + Send + Sync {
     fn HasData(&self) -> bool;
 }
 // base::trace_event::ProcessMemoryDump and gpu::TracingImportance, named by
 // the shared-image values (viz_common::shared_image).
 pub use viz_common::shared_image::{ResourcePoolMemoryDump, SharedImageTracingImportance};
-pub trait PoolSharedImage<T: ResourceSyncToken, G>: Clone + Send + Sync {
-    fn UpdateDestructionSyncToken(&self, token: &T);
-    fn OnMemoryDump(
-        &self,
-        dump: &mut dyn ResourcePoolMemoryDump<G>,
-        guid: &G,
-        importance: SharedImageTracingImportance,
-    );
-}
-pub trait PoolTransferableResource {
-    fn SetGpuCommandsCompletedSynchronization(&mut self);
-}
-pub trait ResourcePoolTypes: Send + Sync + 'static {
-    type ColorSpace: Clone + PartialEq + Send + Sync;
-    type SyncToken: ResourceSyncToken;
-    type SharedImage: PoolSharedImage<Self::SyncToken, Self::DumpGuid>;
-    type DumpGuid;
-    type BufferUsage;
-    type ResourceSource;
-    type TransferableResource: PoolTransferableResource;
-    // Value operations supplied by the owner of viz::SharedImageFormat.
-    fn EstimatedSizeInBytes(format: &SharedImageFormat, size: &Size) -> usize;
-    fn VerifySizeInBytes(format: &SharedImageFormat, size: &Size) -> bool;
-}
-pub trait PoolSharedImageInterface<B: ResourcePoolTypes> {
+// Source: gpu/command_buffer/client/shared_image_interface.h (the calls made by
+// cc/resources/resource_pool.cc:64-109).
+// Kept: embedder service (gpu::SharedImageInterface; the injected raster
+// service allocates the images).
+pub trait PoolSharedImageInterface {
     fn CreateSharedImage(
         &self,
-        descriptor: SharedImageDescriptor<'_, B::ColorSpace>,
-        buffer_usage: Option<B::BufferUsage>,
-    ) -> Option<B::SharedImage>;
+        descriptor: SharedImageDescriptor<'_, RasterColorSpace>,
+        buffer_usage: Option<RasterBufferUsage>,
+    ) -> Option<RasterSharedImage>;
     fn CreateSharedImageForSoftwareCompositor(
         &self,
-        descriptor: SharedImageDescriptor<'_, B::ColorSpace>,
-    ) -> Option<B::SharedImage>;
+        descriptor: SharedImageDescriptor<'_, RasterColorSpace>,
+    ) -> Option<RasterSharedImage>;
     fn CreateSharedImageForTesting(
         &self,
-        descriptor: SharedImageTestDescriptor<'_, B::ColorSpace>,
+        descriptor: SharedImageTestDescriptor<'_, RasterColorSpace>,
         texture_target: u32,
-    ) -> Option<B::SharedImage>;
+    ) -> Option<RasterSharedImage>;
 }
-pub trait PoolReleaseClient<B: ResourcePoolTypes> {
-    fn OnResourceReleased(&mut self, unique_id: usize, sync_token: &B::SyncToken, lost: bool);
-}
-pub trait ResourcePoolPlatform<B: ResourcePoolTypes> {
+// Source: components/viz/client/client_resource_provider.h (ImportResource,
+// RemoveImportedResource) as called by cc/resources/resource_pool.cc:477-503.
+// C2: moves with ResourcePool's services (the only impl is the facade's
+// RasterPoolServices over the facade ClientResourceProvider).
+pub trait ResourcePoolPlatform {
     fn MakeTransferableResource(
         &self,
-        image: B::SharedImage,
-        source: B::ResourceSource,
-        sync_token: B::SyncToken,
-    ) -> B::TransferableResource;
+        image: RasterSharedImage,
+        source: RasterResourceSource,
+        sync_token: RasterSyncToken,
+    ) -> RasterTransferableResource;
     fn ImportResource(
         &self,
-        resource: B::TransferableResource,
+        resource: RasterTransferableResource,
         callback: ResourcePoolReleaseCallback,
     ) -> ResourceId;
-    /// May synchronously invoke client; must not retain this call's client.
-    fn RemoveImportedResource(&self, id: ResourceId, client: &mut dyn PoolReleaseClient<B>);
+    /// May synchronously run the release callback on `pool` (the source's
+    /// weak-bound ResourcePool::OnResourceReleased); must not retain it.
+    fn RemoveImportedResource(&self, id: ResourceId, pool: &mut ResourcePool);
     fn FlushPendingWork(&self);
 }
+// C2: moves with ResourcePool's services (base::TickClock and the injected
+// SequencedTaskRunner).
 pub trait ResourcePoolTiming {
     fn DefaultTickClock(&self) -> PoolClockId;
     fn NowTicks(&self, clock: PoolClockId) -> TimeTicks;
     /// Enqueue-only; execute canonical EvictExpiredResources on the live owner.
     fn PostDelayedEviction(&self, owner: WeakResourcePoolId, delay: TimeDelta);
 }
+// C2: the trace guards move with RasterPoolServices (their only impls).
 pub trait PoolTraceScope {}
 pub trait PoolTracingTrack {}
 #[derive(Clone, Copy)]
@@ -148,6 +140,8 @@ pub enum ResourcePoolTraceEvent {
     NotifyOfViewportSizeChange { old_size: Size, new_size: Size },
     InvalidateResources,
 }
+// C2: moves with ResourcePool's services (tracing, dump registration,
+// histograms and feature queries the embedding injects).
 pub trait ResourcePoolDiagnostics {
     fn GetNextGlobalTraceId(&self) -> u64;
     fn RegisterTracingTrack(
@@ -165,14 +159,12 @@ pub trait ResourcePoolDiagnostics {
     fn ResourcePoolPreferExactSizeReuse(&self) -> bool;
     fn InvalidateResourcesOnSizeChange(&self) -> bool;
 }
-pub trait ResourcePoolServices<B: ResourcePoolTypes>:
-    ResourcePoolPlatform<B> + ResourcePoolTiming + ResourcePoolDiagnostics
+pub trait ResourcePoolServices:
+    ResourcePoolPlatform + ResourcePoolTiming + ResourcePoolDiagnostics
 {
 }
-impl<
-        B: ResourcePoolTypes,
-        T: ResourcePoolPlatform<B> + ResourcePoolTiming + ResourcePoolDiagnostics,
-    > ResourcePoolServices<B> for T
+impl<T: ResourcePoolPlatform + ResourcePoolTiming + ResourcePoolDiagnostics> ResourcePoolServices
+    for T
 {
 }
 #[derive(Clone, Copy, PartialEq, Eq)]

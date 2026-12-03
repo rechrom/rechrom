@@ -108,7 +108,7 @@ impl HostImplTypes for CpuCompositorTypes<SkRegion> {
         settings: crate::cc::tiles::tile_manager_settings::TileManagerSettings,
     ) -> Self::TileManager {
         execution.CreateManager(
-            crate::adapter::tile::TileManagerId(owner.0),
+            compositor_tile::tile_types::TileManagerId(owner.0),
             crate::adapter::tile_manager::TileManagerClientId(owner.0),
             origin,
             worker,
@@ -289,7 +289,7 @@ impl HostImplTypes for CpuCompositorTypes<SkRegion> {
     type ImageWorkerTaskRunner =
         std::sync::Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>;
     type ImageDecodeFactory = super::host_owners::ImageDecodeFactory;
-    type ResourcePool = crate::cc::resources::resource_pool::ResourcePool<Self>;
+    type ResourcePool = crate::cc::resources::resource_pool::ResourcePool;
     type RasterBufferProvider = super::host_owners::RasterBufferProvider<Self>;
     type RasterQueryQueue = super::host_owners::RasterQueryQueue;
     type ContextVisibility = super::host_owners::ContextVisibility;
@@ -298,7 +298,7 @@ impl HostImplTypes for CpuCompositorTypes<SkRegion> {
     type HostMutatorEvents = super::host_owners::MutatorEvents;
     type SynchronousTaskGraphRunner = std::sync::Arc<
         crate::cc::raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner<
-            crate::cc::tiles::tile_manager::RasterCompletion<Self>,
+            crate::cc::tiles::tile_manager::RasterCompletion,
         >,
     >;
     type RepeatingClosure = crate::adapter::task_runner::RepeatingClosure;

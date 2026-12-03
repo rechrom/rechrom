@@ -150,14 +150,14 @@ impl HostImplHServices<CompositorTypes> for AnimationServices {
         category: &str,
         value: &mut dyn PropertyTrace,
         name: &str,
-        id: crate::adapter::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
     ) {
         value.SetString("cat", category);
         value.SetString("id", &format!("{name}/0x{:x}", id.0))
     }
     fn TraceRasterSourceIdRef(
         &self,
-        id: crate::adapter::prioritized_tile::RasterSourceTraceId,
+        id: compositor_tile::prioritized_tile_types::RasterSourceTraceId,
         value: &mut dyn PropertyTrace,
         name: &str,
     ) {
@@ -169,7 +169,7 @@ impl HostImplHServices<CompositorTypes> for AnimationServices {
         &self,
         category: &str,
         event: &str,
-        id: crate::adapter::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
         flow: &str,
     ) {
         self.events.Emit(

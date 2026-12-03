@@ -4,9 +4,6 @@
 use crate::{
     adapter::{
         layer_tree_impl::ResourceId,
-        resource_pool::{
-            PoolSharedImageInterface, SharedImageDescriptor, SharedImageTestDescriptor,
-        },
         tile_manager::RasterBufferProvider,
     },
     cc::resources::resource_pool::{InUsePoolResource, ResourcePool},
@@ -14,10 +11,13 @@ use crate::{
     runtime::types::{CpuCompositorTypes, CpuSkiaBackend},
     runtime::{
         execution::{EngineTask, EngineTaskQueue},
-        paint::{RasterFailureHandler, TileRasterBuffer},
+        paint::TileRasterBuffer,
         resources::{RasterBufferUsage, RasterColorSpace, RasterSharedImage},
         skia::SkRegion,
     },
+};
+use compositor_resource::resource_pool_boundary::{
+    PoolSharedImageInterface, SharedImageDescriptor, SharedImageTestDescriptor,
 };
 use std::{
     io,
@@ -44,8 +44,8 @@ impl RasterAllocationIds {
 }
 
 pub(crate) struct EngineRasterFailure(pub(crate) EngineTaskQueue);
-impl RasterFailureHandler for EngineRasterFailure {
-    fn OnRasterFailure(&self, error: io::Error) {
+impl EngineRasterFailure {
+    pub(crate) fn OnRasterFailure(&self, error: io::Error) {
         self.0.Push(EngineTask::RasterFailure(error));
     }
 }
@@ -55,13 +55,13 @@ impl RasterFailureHandler for EngineRasterFailure {
 pub(crate) struct RasterPoolImages {
     provider: Arc<dyn CompositorRasterProvider>,
     ids: Arc<RasterAllocationIds>,
-    failure: Arc<dyn RasterFailureHandler>,
+    failure: Arc<EngineRasterFailure>,
 }
 impl RasterPoolImages {
     pub(crate) fn new(
         provider: Arc<dyn CompositorRasterProvider>,
         ids: Arc<RasterAllocationIds>,
-        failure: Arc<dyn RasterFailureHandler>,
+        failure: Arc<EngineRasterFailure>,
     ) -> Self {
         Self {
             provider,
@@ -72,7 +72,7 @@ impl RasterPoolImages {
     fn Allocate(
         &self,
         size: crate::adapter::geometry::Size,
-        format: &crate::adapter::resource_types::SharedImageFormat,
+        format: &compositor_resource::resource_types::SharedImageFormat,
         color_space: &RasterColorSpace,
     ) -> Option<RasterSharedImage> {
         match self
@@ -87,7 +87,7 @@ impl RasterPoolImages {
         }
     }
 }
-impl PoolSharedImageInterface<CpuCompositorTypes<SkRegion>> for RasterPoolImages {
+impl PoolSharedImageInterface for RasterPoolImages {
     fn CreateSharedImage(
         &self,
         descriptor: SharedImageDescriptor<'_, RasterColorSpace>,
@@ -113,13 +113,13 @@ impl PoolSharedImageInterface<CpuCompositorTypes<SkRegion>> for RasterPoolImages
 pub(crate) struct ExternalRasterBufferProvider {
     provider: Arc<dyn CompositorRasterProvider>,
     images: RasterPoolImages,
-    failure: Arc<dyn RasterFailureHandler>,
+    failure: Arc<EngineRasterFailure>,
 }
 impl ExternalRasterBufferProvider {
     pub(crate) fn new(
         provider: Arc<dyn CompositorRasterProvider>,
         ids: Arc<RasterAllocationIds>,
-        failure: Arc<dyn RasterFailureHandler>,
+        failure: Arc<EngineRasterFailure>,
     ) -> Self {
         Self {
             images: RasterPoolImages::new(provider.clone(), ids, failure.clone()),
@@ -142,7 +142,7 @@ impl RasterBufferProvider<CpuCompositorTypes<SkRegion>> for ExternalRasterBuffer
     // completed zero-copy resources have no deferred GPU work to wait for.
     fn IsResourceReadyToDraw(
         &self,
-        _resource: &InUsePoolResource<CpuCompositorTypes<SkRegion>>,
+        _resource: &InUsePoolResource,
     ) -> bool {
         true
     }
@@ -152,8 +152,8 @@ impl RasterBufferProvider<CpuCompositorTypes<SkRegion>> for ExternalRasterBuffer
     }
     fn AcquireBufferForRaster(
         &mut self,
-        resource: &InUsePoolResource<CpuCompositorTypes<SkRegion>>,
-        pool: &mut ResourcePool<CpuCompositorTypes<SkRegion>>,
+        resource: &InUsePoolResource,
+        pool: &mut ResourcePool,
         resource_content_id: u64,
         previous_content_id: u64,
     ) -> Option<TileRasterBuffer> {
@@ -205,7 +205,7 @@ impl ExternalRasterBufferProvider {
     // Source: cc/raster/zero_copy_raster_buffer_provider.cc:203-209.
     pub(crate) fn SetReadyToDrawCallback(
         &self,
-        _resources: &[&InUsePoolResource<CpuCompositorTypes<SkRegion>>],
+        _resources: &[&InUsePoolResource],
         _callback: crate::adapter::task_runner::OnceClosure,
         _previous: u64,
     ) -> u64 {

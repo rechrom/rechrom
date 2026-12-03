@@ -10,14 +10,14 @@ use super::{
 };
 use crate::adapter::{
     paint_worklet::PaintWorkletTypes,
-    tile::TileTypes,
 };
+use compositor_tile::tile_types::TileTypes;
 impl TileTypes for CpuCompositorTypes<SkRegion> {
     type ResourceId = crate::adapter::layer_tree_impl::ResourceId;
-    type Resource = crate::cc::resources::resource_pool::InUsePoolResource<Self>;
+    type Resource = crate::cc::resources::resource_pool::InUsePoolResource;
     type RasterTransform = paint::RasterTransform;
     type RasterTask = dyn crate::cc::raster::tile_task::TileTaskImpl<
-        crate::cc::tiles::tile_manager::RasterCompletion<Self>,
+        crate::cc::tiles::tile_manager::RasterCompletion,
     >;
     fn TaskContainsLCPCandidateImages(task: &Self::RasterTask) -> bool {
         crate::cc::raster::tile_task::TileTaskImpl::TaskContainsLCPCandidateImages(task)
@@ -50,7 +50,7 @@ impl crate::adapter::tile_manager::TileManagerTypes for CpuCompositorTypes<SkReg
     type PlaybackImageProvider = paint::CpuPlaybackImageProvider<SkRegion>;
     type PaintWorkletImageProvider = paint::CpuWorkletProvider<SkRegion>;
     type ScopedRasterResult = paint::CpuScopedRasterResult<SkRegion>;
-    fn TileRasterTaskResourceSource() -> Self::ResourceSource {
+    fn TileRasterTaskResourceSource() -> super::resources::RasterResourceSource {
         super::resources::RasterResourceSource::TileRasterTask
     }
     fn HdrContentColorUsage() -> Self::ContentColorUsage {
@@ -59,17 +59,17 @@ impl crate::adapter::tile_manager::TileManagerTypes for CpuCompositorTypes<SkReg
     fn SrgbContentColorUsage() -> Self::ContentColorUsage {
         crate::adapter::layer_tree_host_impl::ContentColorUsage::kSRGB
     }
-    fn TestResourceSource() -> Self::ResourceSource {
+    fn TestResourceSource() -> super::resources::RasterResourceSource {
         super::resources::RasterResourceSource::Test
     }
-    fn TestRasterSyncToken() -> Self::SyncToken {
+    fn TestRasterSyncToken() -> super::resources::RasterSyncToken {
         super::resources::RasterSyncToken::new(
             super::resources::CommandBufferNamespace::GpuIo,
             1,
             1,
         )
     }
-    fn IsHDR(space: &Self::ColorSpace) -> bool {
+    fn IsHDR(space: &super::resources::RasterColorSpace) -> bool {
         space.IsHDR()
     }
 }
