@@ -28,7 +28,6 @@ pub mod spiral_iterator;
 pub mod tile;
 pub mod tile_assignment;
 pub mod tile_draw_info;
-pub mod tile_manager_client;
 pub mod tile_manager_policy;
 pub use compositor_values::tile_manager_settings;
 pub mod tile_priority;

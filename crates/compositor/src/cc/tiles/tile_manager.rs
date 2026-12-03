@@ -61,24 +61,9 @@ use crate::cc::raster::{
 };
 use std::sync::{Arc, Mutex};
 
-// External diagnostics and raster-execution capabilities only. They contain no
-// manager/layer/tile queries, owner routes or scheduling/completion decisions.
-pub(crate) trait TileManagerWorkerDiagnostics:
-    compositor_raster::completion_task::RasterWorkerTaskDiagnostics
-{
-    fn CalledOnOriginThread(&self) -> bool;
-    fn TraceRasterWorker(
-        &self,
-        source_prepare_tiles_id: u64,
-    ) -> Box<dyn crate::adapter::tile_manager::TileManagerTraceScope>;
-    fn ScopedRasterTask(
-        &self,
-        tile: compositor_tile::tile_types::TileTraceId,
-        resolution: TileResolution,
-        source_frame_number: i32,
-        layer_id: i32,
-    ) -> Box<dyn crate::adapter::tile_manager::TileManagerTraceScope>;
-}
+// The worker diagnostics are the embedding's tracing service, bound once in
+// runtime::tile_execution::TileDiagnostics (its only implementation).
+use crate::runtime::tile_execution::TileDiagnostics;
 pub(crate) use compositor_raster::completion_task::{
     RasterCommandFlush as TileManagerRasterFlush, RasterQueryQueue as TileManagerRasterQueryQueue,
 };
@@ -103,7 +88,7 @@ impl compositor_raster::completion_task::RasterOriginTaskRunner for dyn Sequence
 
 use super::{
     tile::Id, tile_manager_settings::TileManagerSettings,
-    tile_priority::GlobalStateThatImpactsTilePriority, tile_task_manager::TileTaskManager,
+    tile_priority::GlobalStateThatImpactsTilePriority, tile_task_manager::TileTaskManagerImpl,
 };
 use compositor_resource::resource_pool_boundary::{PoolClockId, ResourcePoolId};
 use compositor_tile::tile_types::{TileId, TileIdAllocator, TileManagerId, TileTraceContext};
@@ -176,7 +161,7 @@ pub struct TileManager<B: TileManagerTypes> {
     scheduled_raster_task_limit_: usize,
     global_state_: GlobalStateThatImpactsTilePriority,
     raster_buffer_provider_: Option<RasterBufferProviderId>,
-    tile_task_manager_: Option<Box<dyn TileTaskManager<RasterCompletion>>>,
+    tile_task_manager_: Option<Box<TileTaskManagerImpl<RasterCompletion>>>,
     resource_pool_: Option<ResourcePoolId>,
     task_runner_: Arc<dyn SequencedTaskRunner>,
     client_: TileManagerClientId,
@@ -790,7 +775,7 @@ impl<B: TileManagerTypes> TileManager<B> {
     // Source: cc/tiles/tile_manager.cc:834-837
     pub(crate) fn SetTileTaskManagerForTesting(
         &mut self,
-        manager: Option<Box<dyn TileTaskManager<RasterCompletion>>>,
+        manager: Option<Box<TileTaskManagerImpl<RasterCompletion>>>,
     ) {
         self.tile_task_manager_ = manager;
     }
@@ -1407,7 +1392,7 @@ impl<B: TileManagerTypes> TileManager<B> {
         // The source bound ExternalDependencyCompletedForNonRasterTask is
         // explicit in the current call-scoped completion consumer, not stored
         // as a closure with a manager backreference.
-        self.tile_task_manager_ = Some(super::tile_task_manager::TileTaskManagerImpl::Create(
+        self.tile_task_manager_ = Some(TileTaskManagerImpl::Create(
             task_graph_runner,
         ));
         self.raster_buffer_provider_ = raster_buffer_provider;
@@ -2198,7 +2183,7 @@ struct RasterTaskImpl<B: TileManagerTypes> {
     resource_: Mutex<InUsePoolResource>,
     tile_id_: Id,
     manager_: TileManagerId,
-    diagnostics_: Arc<dyn TileManagerWorkerDiagnostics>,
+    diagnostics_: Arc<TileDiagnostics>,
     base_: TileTask<RasterCompletion>,
 }
 impl<B: TileManagerTypes> RasterTaskImpl<B> {
@@ -2217,7 +2202,7 @@ impl<B: TileManagerTypes> RasterTaskImpl<B> {
         image_provider: DispatchingImageProvider<B>,
         url: String,
         raster_inducing_scroll_offsets: ScrollOffsetMap,
-        diagnostics: Arc<dyn TileManagerWorkerDiagnostics>,
+        diagnostics: Arc<TileDiagnostics>,
     ) -> Self {
         let base = TileTask::new(
             diagnostics.as_ref(),

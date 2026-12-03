@@ -11,7 +11,7 @@ use crate::{
     runtime::types::{CpuCompositorTypes, CpuSkiaBackend},
     runtime::{
         execution::{EngineTask, EngineTaskQueue},
-        paint::{RasterFailureHandler, TileRasterBuffer},
+        paint::TileRasterBuffer,
         resources::{RasterBufferUsage, RasterColorSpace, RasterSharedImage},
         skia::SkRegion,
     },
@@ -44,8 +44,8 @@ impl RasterAllocationIds {
 }
 
 pub(crate) struct EngineRasterFailure(pub(crate) EngineTaskQueue);
-impl RasterFailureHandler for EngineRasterFailure {
-    fn OnRasterFailure(&self, error: io::Error) {
+impl EngineRasterFailure {
+    pub(crate) fn OnRasterFailure(&self, error: io::Error) {
         self.0.Push(EngineTask::RasterFailure(error));
     }
 }
@@ -55,13 +55,13 @@ impl RasterFailureHandler for EngineRasterFailure {
 pub(crate) struct RasterPoolImages {
     provider: Arc<dyn CompositorRasterProvider>,
     ids: Arc<RasterAllocationIds>,
-    failure: Arc<dyn RasterFailureHandler>,
+    failure: Arc<EngineRasterFailure>,
 }
 impl RasterPoolImages {
     pub(crate) fn new(
         provider: Arc<dyn CompositorRasterProvider>,
         ids: Arc<RasterAllocationIds>,
-        failure: Arc<dyn RasterFailureHandler>,
+        failure: Arc<EngineRasterFailure>,
     ) -> Self {
         Self {
             provider,
@@ -113,13 +113,13 @@ impl PoolSharedImageInterface for RasterPoolImages {
 pub(crate) struct ExternalRasterBufferProvider {
     provider: Arc<dyn CompositorRasterProvider>,
     images: RasterPoolImages,
-    failure: Arc<dyn RasterFailureHandler>,
+    failure: Arc<EngineRasterFailure>,
 }
 impl ExternalRasterBufferProvider {
     pub(crate) fn new(
         provider: Arc<dyn CompositorRasterProvider>,
         ids: Arc<RasterAllocationIds>,
-        failure: Arc<dyn RasterFailureHandler>,
+        failure: Arc<EngineRasterFailure>,
     ) -> Self {
         Self {
             images: RasterPoolImages::new(provider.clone(), ids, failure.clone()),

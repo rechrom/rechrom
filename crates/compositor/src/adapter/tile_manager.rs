@@ -354,7 +354,7 @@ pub(crate) trait TileManagerRuntime<B: TileManagerTypes>:
     ) -> i32;
     fn WorkerDiagnostics(
         &self,
-    ) -> Arc<dyn crate::cc::tiles::tile_manager::TileManagerWorkerDiagnostics>;
+    ) -> Arc<crate::runtime::tile_execution::TileDiagnostics>;
     fn CreatePlaybackImageProvider(
         &mut self,
         cache: Option<ImageDecodeCacheId>,

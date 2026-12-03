@@ -17,24 +17,24 @@ use crate::{
 };
 use compositor_tile::prioritized_tile_types::ScrollOffsetMap;
 use std::{io, sync::Arc};
-pub trait RasterFailureHandler: Send + Sync {
-    fn OnRasterFailure(&self, error: io::Error);
-}
+// The engine-side raster failure route (its only implementation); the injected
+// raster service reports failures through it.
+pub(crate) use crate::runtime::raster_resources::EngineRasterFailure;
 // The tile raster buffer values of the cc/raster interface (cc_raster).
 pub use cc_raster::raster_buffer_provider::{CpuTileRasterBufferValueFor, TileRasterBufferValue};
 pub struct TileRasterBuffer {
     external: Box<CpuTileRasterBufferValueFor<SkRegion>>,
-    failure: Arc<dyn RasterFailureHandler>,
+    failure: Arc<EngineRasterFailure>,
 }
 impl TileRasterBuffer {
     pub(crate) fn FromBoxed(
         external: Box<CpuTileRasterBufferValueFor<SkRegion>>,
-        failure: Arc<dyn RasterFailureHandler>,
+        failure: Arc<EngineRasterFailure>,
     ) -> Self {
         Self { external, failure }
     }
 
-    pub fn new<T>(external: T, failure: Arc<dyn RasterFailureHandler>) -> Self
+    pub fn new<T>(external: T, failure: Arc<EngineRasterFailure>) -> Self
     where
         T: for<'a> RasterBuffer<
                 RasterSourceStorage<SkRegion>,

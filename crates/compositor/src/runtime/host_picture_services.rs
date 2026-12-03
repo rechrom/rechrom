@@ -42,15 +42,10 @@ use std::sync::{
     Arc, Mutex,
 };
 
-/// The embedder's live scheduler/frame-sink queries. An implementation may
-/// share the scheduler's own atomics, but may not retain a compositor owner.
-pub(crate) trait HostPictureState {
-    fn FrameSinkContextProvider(
-        &self,
-        sink: HostImplFrameSinkId,
-    ) -> Option<HostImplContextProviderId>;
-    fn IsReadyToActivate(&self, delegate: HostImplDelegateId) -> bool;
-}
+// The live scheduler/frame-sink queries are FactoryPictureState (its only
+// implementation), which shares the scheduler's own atomics and retains no
+// compositor owner.
+use super::engine_queries::FactoryPictureState;
 
 /// Explicit process feature values. There is no `Default`: Engine assembly
 /// must pass the actual configured values used by this Page's compositor.
@@ -98,13 +93,13 @@ impl LayerTreeSettingsFeatures for HostPictureFeatures {
 
 pub(crate) struct HostPictureEnvironment {
     features: Arc<HostPictureFeatures>,
-    state: Arc<dyn HostPictureState>,
+    state: Arc<FactoryPictureState>,
 }
 
 impl HostPictureEnvironment {
     pub(crate) fn new(
         features: Arc<HostPictureFeatures>,
-        state: Arc<dyn HostPictureState>,
+        state: Arc<FactoryPictureState>,
     ) -> Self {
         Self { features, state }
     }

@@ -57,7 +57,6 @@ pub mod tiles {
     pub mod tile_draw_info;
     pub mod tiles_with_resource_iterator;
     pub mod tile_manager;
-    pub mod tile_manager_client;
     pub mod tiling_coverage_iterator;
     pub mod tiling_internal;
     pub mod mipmap_util;

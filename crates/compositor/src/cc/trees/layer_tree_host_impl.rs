@@ -19074,7 +19074,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn WorkerDiagnostics(
             &self,
-        ) -> Arc<dyn crate::cc::tiles::tile_manager::TileManagerWorkerDiagnostics> {
+        ) -> Arc<crate::runtime::tile_execution::TileDiagnostics> {
             self.execution.diagnostics.clone()
         }
         fn GraphTrace(&self) -> &dyn crate::cc::tiles::tile_manager::TileManagerGraphTrace {
@@ -19980,7 +19980,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn WorkerDiagnostics(
             &self,
-        ) -> Arc<dyn crate::cc::tiles::tile_manager::TileManagerWorkerDiagnostics> {
+        ) -> Arc<crate::runtime::tile_execution::TileDiagnostics> {
             Runtime::WorkerDiagnostics(self)
         }
         fn CreatePlaybackImageProvider(

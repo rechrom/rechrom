@@ -15,7 +15,6 @@ use crate::{
     cc::tiles::{
         tile_manager::{
             RasterCompletion, TileManager, TileManagerCommand, TileManagerGraphTrace,
-            TileManagerWorkerDiagnostics,
         },
         tile_manager_settings::TileManagerSettings,
         tile_priority::TileResolution,
@@ -36,7 +35,7 @@ pub struct TileExecution {
     pub(crate) raster_provider: Arc<dyn CompositorRasterProvider>,
     pub(crate) shared_images: crate::runtime::raster_resources::RasterPoolImages,
     pub(crate) allocations: Arc<RasterAllocationIds>,
-    pub(crate) failure: Arc<dyn crate::runtime::paint::RasterFailureHandler>,
+    pub(crate) failure: Arc<EngineRasterFailure>,
     pub(crate) task_graph: Arc<ExecutorTaskGraphRunner<RasterCompletion>>,
     pub(crate) diagnostics: Arc<TileDiagnostics>,
     pub(crate) origin: Arc<dyn CompositorExecutor>,
@@ -58,7 +57,7 @@ impl TileExecution {
             events,
         });
         let allocations = Arc::new(RasterAllocationIds::new());
-        let failure: Arc<dyn crate::runtime::paint::RasterFailureHandler> =
+        let failure: Arc<EngineRasterFailure> =
             Arc::new(EngineRasterFailure(commands.clone()));
         Self {
             shared_images: crate::runtime::raster_resources::RasterPoolImages::new(
@@ -221,18 +220,20 @@ impl compositor_raster::completion_task::RasterWorkerTaskDiagnostics for TileDia
         Box::new(self.Scope(event))
     }
 }
-impl TileManagerWorkerDiagnostics for TileDiagnostics {
-    fn CalledOnOriginThread(&self) -> bool {
+// The worker-side diagnostics TileManager's raster tasks call (source TRACE_EVENT
+// scopes and origin-thread DCHECKs in cc/tiles/tile_manager.cc:140-180).
+impl TileDiagnostics {
+    pub(crate) fn CalledOnOriginThread(&self) -> bool {
         self.origin.RunsTasksInCurrentSequence()
     }
-    fn TraceRasterWorker(&self, source_prepare_tiles_id: u64) -> Box<dyn TileManagerTraceScope> {
+    pub(crate) fn TraceRasterWorker(&self, source_prepare_tiles_id: u64) -> Box<dyn TileManagerTraceScope> {
         self.events.Emit(
             "compositor.raster",
             format!("prepare_tiles={source_prepare_tiles_id}"),
         );
         Box::new(self.Scope("RasterWorker"))
     }
-    fn ScopedRasterTask(
+    pub(crate) fn ScopedRasterTask(
         &self,
         tile: TileTraceId,
         resolution: TileResolution,

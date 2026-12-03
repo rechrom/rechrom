@@ -24,13 +24,13 @@ use std::{
 
 pub(crate) struct CpuSoftwareImageDecodeFactory {
     registry: ImageDecodeCacheRegistry<B>,
-    failure: Arc<dyn RasterFailureHandler>,
+    failure: Arc<super::raster_resources::EngineRasterFailure>,
     values: Arc<dyn CpuPaintValueServices<super::skia::SkRegion>>,
 }
 impl CpuSoftwareImageDecodeFactory {
     pub(crate) fn new(
         registry: ImageDecodeCacheRegistry<B>,
-        failure: Arc<dyn RasterFailureHandler>,
+        failure: Arc<super::raster_resources::EngineRasterFailure>,
         values: Arc<dyn CpuPaintValueServices<super::skia::SkRegion>>,
     ) -> Self {
         Self {
@@ -42,7 +42,7 @@ impl CpuSoftwareImageDecodeFactory {
 }
 struct SoftwareImages {
     budget: usize,
-    failure: Arc<dyn RasterFailureHandler>,
+    failure: Arc<super::raster_resources::EngineRasterFailure>,
     values: Arc<dyn CpuPaintValueServices<super::skia::SkRegion>>,
     next_request: AtomicU64,
     scaled_images: Mutex<ScaledImageCache>,
