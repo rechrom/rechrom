@@ -39,11 +39,8 @@ use interaction_input::public::common::input::{
 use interaction_input::ui::base::mojom::menu_source_type::MenuSourceType;
 
 use super::event_handler::{EventHandlerTurn, HitTestResult as Hit, LocalFrameEventDispatch};
-use super::event_handler_managers::{MouseDefaultEvent, MouseDefaultFramePorts};
-use super::mouse_event_manager::{
-    MouseDragLayoutRef, MouseDraggedDefaultPort, MouseEventManagerState,
-    MousePressDefaultPort, MouseReleaseDefaultPort,
-};
+use super::event_handler_managers::MouseDefaultEvent;
+use super::mouse_event_manager::{MouseDragLayoutRef, MouseEventManagerState};
 use crate::core::frame::local_frame_view::{LocalFramePage, LocalFrameView};
 
 /// The frame's LocalFrameView, Settings and resident hit test as its
@@ -248,31 +245,30 @@ impl FrameDragLayout {
     }
 }
 
-impl<'h> MouseDefaultFramePorts<'h> for FrameMouseDefaults<'_, '_> {
-    fn InnerNode(&self, result: &Hit) -> Option<EventTargetRef> {
+// MouseEventManager's press, release and drag default leaves
+// (mouse_event_manager.cc:684-939) over the frame's SelectionController.
+impl FrameMouseDefaults<'_, '_> {
+    pub fn InnerNode(&self, result: &Hit) -> Option<EventTargetRef> {
         self.document.LiveTarget(*result.InnerNode()?)
     }
-    fn IsUserNodeDraggable(&self, result: &Hit) -> bool {
+    pub fn IsUserNodeDraggable(&self, result: &Hit) -> bool {
         self.selection.IsUserNodeDraggable(result)
     }
-}
-
-impl MousePressDefaultPort<MouseDefaultEvent<'_>> for FrameMouseDefaults<'_, '_> {
-    fn ConvertFromRootFrame(&self, p: PointF) -> PointF {
+    pub fn ConvertFromRootFrame(&self, p: PointF) -> PointF {
         let p = self
             .selection
             .ConvertRootPointToContents((p.x() as f64, p.y() as f64));
         PointF::new(p.0 as f32, p.1 as f32)
     }
     // Document::SetSequentialFocusNavigationStartingPoint (document.cc).
-    fn SetSequentialFocusNavigationStartingPoint(&self, n: Option<&EventTargetRef>) {
+    pub fn SetSequentialFocusNavigationStartingPoint(&self, n: Option<&EventTargetRef>) {
         let id = n.and_then(|n| interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(n));
         interaction_focus::core::dom::document_focus::SetSequentialFocusNavigationStartingPoint(
             self.dispatcher.GetDocumentFocus().DOMOwner(),
             id,
         )
     }
-    fn HandleSelectionMousePress(&self, h: &MouseDefaultEvent<'_>) -> bool {
+    pub fn HandleSelectionMousePress(&self, h: &MouseDefaultEvent<'_>) -> bool {
         self.selection.Controller().HandleMousePressEvent(
             &MouseEventWithSelectionHit {
                 event: h.event,
@@ -281,26 +277,23 @@ impl MousePressDefaultPort<MouseDefaultEvent<'_>> for FrameMouseDefaults<'_, '_>
             self.selection.as_ref(),
         )
     }
-    fn MouseDownMayStartSelect(&self) -> bool {
+    pub fn MouseDownMayStartSelect(&self) -> bool {
         self.selection.positions.selection.MouseDownMayStartSelect()
     }
-    fn HasUserScrollableLayoutBox(&self, n: &EventTargetRef) -> bool {
+    pub fn HasUserScrollableLayoutBox(&self, n: &EventTargetRef) -> bool {
         interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(n)
             .is_some_and(|id| self.dispatcher.GetDocumentFocus().layout.IsUserScrollable(id))
     }
-}
-
-impl MouseReleaseDefaultPort<MouseDefaultEvent<'_>> for FrameMouseDefaults<'_, '_> {
     // mouse_event_manager.cc:1205-1230: frame_->GetPage()->
     // GetAutoscrollController().StopAutoscroll() during a selection
     // autoscroll.
-    fn StopSelectionAutoscrollIfNeeded(&self) {
+    pub fn StopSelectionAutoscrollIfNeeded(&self) {
         let autoscroll = self.page.GetAutoscrollController();
         if autoscroll.SelectionAutoscrollInProgress() {
             autoscroll.StopAutoscroll(self);
         }
     }
-    fn HandleSelectionMouseRelease(&self, h: &MouseDefaultEvent<'_>, p: PointF) -> bool {
+    pub fn HandleSelectionMouseRelease(&self, h: &MouseDefaultEvent<'_>, p: PointF) -> bool {
         self.selection.Controller().HandleMouseReleaseEvent(
             &MouseEventWithSelectionHit {
                 event: h.event,
@@ -310,30 +303,27 @@ impl MouseReleaseDefaultPort<MouseDefaultEvent<'_>> for FrameMouseDefaults<'_, '
             self.selection.as_ref(),
         )
     }
-}
-
-impl MouseDraggedDefaultPort<MouseDefaultEvent<'_>> for FrameMouseDefaults<'_, '_> {
     // Source Settings.json5:354-355; this Page has no overriding mutation.
-    fn BarrelButtonForDragEnabled(&self) -> bool {
+    pub fn BarrelButtonForDragEnabled(&self) -> bool {
         false
     }
-    fn FlatTreeParent(&self, n: &EventTargetRef) -> Option<EventTargetRef> {
+    pub fn FlatTreeParent(&self, n: &EventTargetRef) -> Option<EventTargetRef> {
         self.document.FlatTreeParent(n)
     }
-    fn GetLayoutObject(&self, n: &EventTargetRef) -> Option<MouseDragLayoutRef> {
+    pub fn GetLayoutObject(&self, n: &EventTargetRef) -> Option<MouseDragLayoutRef> {
         let id = interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(n)?;
         let layout = self.view.as_ref()?.AutoscrollLayoutForNode(id)?;
         Some(Rc::new(FrameDragLayout(layout)))
     }
-    fn IsMenuListSelect(&self, n: &EventTargetRef) -> bool {
+    pub fn IsMenuListSelect(&self, n: &EventTargetRef) -> bool {
         self.document
             .ReadNode(n, |d, i| d.Node(i).IsHTMLElement("select") && d.SelectUsesMenuList(i))
             .unwrap_or(false)
     }
-    fn PrepareForMouseDrag(&self) {
+    pub fn PrepareForMouseDrag(&self) {
         self.UpdateLifecycleExceptPaint();
     }
-    fn HandleSelectionMouseDragged(
+    pub fn HandleSelectionMouseDragged(
         &self,
         h: &MouseDefaultEvent<'_>,
         down: PointF,
@@ -348,12 +338,12 @@ impl MouseDraggedDefaultPort<MouseDefaultEvent<'_>> for FrameMouseDefaults<'_, '
             self.selection.as_ref(),
         )
     }
-    fn MiddleClickAutoscrollInProgress(&self) -> bool {
+    pub fn MiddleClickAutoscrollInProgress(&self) -> bool {
         self.page
             .GetAutoscrollController()
             .MiddleClickAutoscrollInProgress()
     }
-    fn SelectedHtmlForClipboardIsEmpty(&self) -> bool {
+    pub fn SelectedHtmlForClipboardIsEmpty(&self) -> bool {
         match self.dispatcher.Selection().SelectedHtmlForClipboard() {
             Ok(html) => html.is_empty(),
             // Chromium's FrameSelection::SelectedHtmlForClipboard returns a
@@ -371,15 +361,15 @@ impl MouseDraggedDefaultPort<MouseDefaultEvent<'_>> for FrameMouseDefaults<'_, '
             }
         }
     }
-    fn HasAutoscrollController(&self) -> bool {
+    pub fn HasAutoscrollController(&self) -> bool {
         self.AutoscrollHost().is_some()
     }
-    fn PrepareForSelectionAutoscroll(&self, _: &MouseDragLayoutRef) {
+    pub fn PrepareForSelectionAutoscroll(&self, _: &MouseDragLayoutRef) {
         self.UpdateLifecycleExceptPaint();
     }
     // mouse_event_manager.cc:918-925: frame_->GetPage()->
     // GetAutoscrollController().StartAutoscrollForSelection(layout_object).
-    fn StartAutoscrollForSelection(&self, layout: &MouseDragLayoutRef) {
+    pub fn StartAutoscrollForSelection(&self, layout: &MouseDragLayoutRef) {
         if self.AutoscrollHost().is_some() {
             AutoscrollController::WithState(self, &self.page.GetAutoscrollController())
                 .StartAutoscrollForSelection(layout.AutoscrollLayout());

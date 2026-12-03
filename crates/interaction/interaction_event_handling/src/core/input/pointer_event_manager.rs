@@ -36,7 +36,7 @@ use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
 use interaction_input::public::common::input::web_pointer_event::WebPointerEvent;
 use interaction_input::public::common::input::web_pointer_properties::{PointF, PointerType};
 
-use super::mouse_event_manager::{MouseEventManagerState, MousePointerTarget};
+use super::mouse_event_manager::MouseEventManagerState;
 
 // Source: pointer_event_manager.h:25-28
 pub const kStylusWritableAdjustmentSizeDip: usize = 30;
@@ -349,21 +349,11 @@ pub trait MousePointerEventDispatchPort {
         event: &WebMouseEvent,
         pointer_id: PointerId,
         pointer_type: &str,
-        down_target: Option<&dyn MousePointerTarget>,
-        up_target: Option<&dyn MousePointerTarget>,
+        down_target: Option<&PointerTargetRef>,
+        up_target: Option<&PointerTargetRef>,
     );
 }
 
-impl MousePointerTarget for PointerTargetRef {
-    fn Node(&self) -> Option<EventTargetRef> {
-        self.borrow().node.as_ref().and_then(Weak::upgrade)
-    }
-
-    fn ClientPosition(&self) -> (f64, f64) {
-        let target = self.borrow();
-        (target.client_x, target.client_y)
-    }
-}
 
 // Source: pointer_event_manager.h:161-180; pointer_event_manager.cc:128-149
 struct MousePointerBoundaryEventDispatcher<'a> {
@@ -881,11 +871,9 @@ impl MousePointerEventManager {
                 pointer_id,
                 &pointer_type,
                 down_target
-                    .as_ref()
-                    .map(|target| target as &dyn MousePointerTarget),
+                    .as_ref(),
                 up_target
-                    .as_ref()
-                    .map(|target| target as &dyn MousePointerTarget),
+                    .as_ref(),
             );
             self.factory
                 .borrow_mut()

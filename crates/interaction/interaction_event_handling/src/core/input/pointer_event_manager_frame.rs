@@ -43,7 +43,7 @@ use interaction_input::public::common::input::{
 
 use super::event_handler::{EventHandlerTurn, HitTestResult as Hit, LocalFrameEventDispatch};
 use super::mouse_event_manager::{
-    MouseClickDispatchPort, MouseEventManager, MouseEventManagerState, MousePointerTarget,
+    MouseClickDispatchPort, MouseEventManager, MouseEventManagerState,
 };
 use super::pointer_event_manager::{
     self as pointer, MousePointerEventDispatchPort, PointerAdjustment,
@@ -535,8 +535,8 @@ impl PointerMouseManager for FramePointerFrame<'_, '_> {
         up: Option<PointerTargetRef>,
     ) -> WebInputEventResult {
         let dispatch = self.dispatcher.MouseDispatch();
-        let down = down.as_ref().map(|value| value as &dyn MousePointerTarget);
-        let up = up.as_ref().map(|value| value as &dyn MousePointerTarget);
+        let down = down.as_ref();
+        let up = up.as_ref();
         MouseEventManager::WithState(self.mouse.clone()).DispatchMouseClickIfNeededWithDispatch(
             &*dispatch,
             target.as_ref(),

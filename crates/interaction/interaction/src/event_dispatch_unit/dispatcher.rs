@@ -636,8 +636,8 @@ impl crate::core::input::mouse_event_manager::MouseClickDispatchPort
 
     fn HandleDialogLightDismissForClick(
         &self,
-        _: &dyn crate::core::input::mouse_event_manager::MousePointerTarget,
-        _: &dyn crate::core::input::mouse_event_manager::MousePointerTarget,
+        _: &interaction_event_dispatch::core::events::pointer_event_factory::PointerTargetRef,
+        _: &interaction_event_dispatch::core::events::pointer_event_factory::PointerTargetRef,
     ) {
         debug_assert!(!self.LightDismissFromClickEnabled());
     }
@@ -747,8 +747,8 @@ impl crate::core::input::pointer_event_manager::MousePointerEventDispatchPort
         event: &WebMouseEvent,
         pointer_id: interaction_input::public::common::input::pointer_id::PointerId,
         pointer_type: &str,
-        down_target: Option<&dyn crate::core::input::mouse_event_manager::MousePointerTarget>,
-        up_target: Option<&dyn crate::core::input::mouse_event_manager::MousePointerTarget>,
+        down_target: Option<&interaction_event_dispatch::core::events::pointer_event_factory::PointerTargetRef>,
+        up_target: Option<&interaction_event_dispatch::core::events::pointer_event_factory::PointerTargetRef>,
     ) {
         // PointerEventManager returns the merged pointerup/mouseup disposition;
         // click is synchronously dispatched afterwards but does not replace it.

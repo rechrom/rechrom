@@ -35,12 +35,8 @@ use super::mouse_drag_frame::{DragHit, FrameMouseDrag};
 use super::keyboard_event_manager::{
     KeyboardEventManager, KeyboardEventManagerState, KeyboardFrame, KeyboardManagerKeycodeConverter,
 };
-use super::mouse_event_manager::{
-    MouseDefaultHitTest,
-    MouseDraggedDefaultPort, MouseEventManager, MouseEventManagerState,
-    MouseFrameViewPort, MousePressDefaultPort, MousePressFrame,
-    MouseReleaseDefaultPort, PointerTypeName,
-};
+use super::mouse_event_manager::{MouseEventManager, MouseEventManagerState, PointerTypeName};
+use super::mouse_selection_frame::FrameMouseDefaults;
 use interaction_editing::core::editing::selection_controller::{
     MouseEventWithSelectionHit, PreparedSelectionGeometry, SelectionControllerEntry,
 };
@@ -216,20 +212,20 @@ pub struct MouseDefaultEvent<'a> {
     /// The hit's node is user-draggable (IsUserNodeDraggable).
     pub draggable: bool,
 }
-impl MouseDefaultHitTest for MouseDefaultEvent<'_> {
-    fn DefaultEvent(&self) -> &WebMouseEvent {
+impl MouseDefaultEvent<'_> {
+    pub fn DefaultEvent(&self) -> &WebMouseEvent {
         self.event
     }
-    fn DefaultInnerNode(&self) -> Option<EventTargetRef> {
+    pub fn DefaultInnerNode(&self) -> Option<EventTargetRef> {
         self.inner_node.clone()
     }
-    fn DefaultIsSelectionOverLink(&self) -> bool {
+    pub fn DefaultIsSelectionOverLink(&self) -> bool {
         interaction_editing::core::editing::selection_controller::IsSelectionOverLink(
             self.event,
             self.result.IsOverLink(),
         )
     }
-    fn DefaultIsExtendingSelection(&self) -> bool {
+    pub fn DefaultIsExtendingSelection(&self) -> bool {
         interaction_editing::core::editing::selection_controller::IsExtendingSelection(
             self.event,
             self.result.IsOverLink(),
@@ -237,21 +233,6 @@ impl MouseDefaultHitTest for MouseDefaultEvent<'_> {
             self.draggable,
         )
     }
-}
-
-/// The frame's interfaces MouseEventManager's press, release and drag
-/// defaults run over (mouse_event_manager.cc:684-939: the frame's view,
-/// selection controller, drag and autoscroll).
-// TODO(I2): one impl (FrameMouseDefaults, mouse_selection_frame.rs); fold onto it.
-pub trait MouseDefaultFramePorts<'h>:
-    MousePressDefaultPort<MouseDefaultEvent<'h>>
-    + MouseReleaseDefaultPort<MouseDefaultEvent<'h>>
-    + MouseDraggedDefaultPort<MouseDefaultEvent<'h>>
-{
-    /// The hit's inner node as the frame's EventTarget.
-    fn InnerNode(&self, result: &Hit) -> Option<EventTargetRef>;
-    /// IsUserNodeDraggable(hit) (selection_controller.cc).
-    fn IsUserNodeDraggable(&self, result: &Hit) -> bool;
 }
 
 /// MouseEventManager's frame_->View() and frame_->GetPage() leaves
@@ -290,42 +271,42 @@ impl<'d, 'scope> FrameMouseView<'d, 'scope> {
         }
     }
 }
-impl MouseFrameViewPort for FrameMouseView<'_, '_> {
-    fn HasView(&self) -> bool {
+impl FrameMouseView<'_, '_> {
+    pub fn HasView(&self) -> bool {
         self.dispatcher.View().is_some()
     }
     // frame_->GetPage(): the frame's Document has its frame.
-    fn HasPage(&self) -> bool {
+    pub fn HasPage(&self) -> bool {
         self.dispatcher.HasFrame()
     }
-    fn IsPageActive(&self) -> bool {
+    pub fn IsPageActive(&self) -> bool {
         self.dispatcher.GetPage().IsPageActive()
     }
-    fn IsCursorVisible(&self) -> bool {
+    pub fn IsCursorVisible(&self) -> bool {
         self.dispatcher.GetPage().IsCursorVisible().unwrap_or_else(|| {
             self.dispatcher.MissingSourceLeaf("ChromeClient::IsCursorVisible");
             false
         })
     }
-    fn IsPointerLocked(&self) -> bool {
+    pub fn IsPointerLocked(&self) -> bool {
         self.dispatcher.GetPage().IsPointerLocked().unwrap_or_else(|| {
             self.dispatcher
                 .MissingSourceLeaf("PointerLockController::GetElement");
             false
         })
     }
-    fn CurrentModifierState(&self) -> i32 {
+    pub fn CurrentModifierState(&self) -> i32 {
         self.dispatcher.GetPage().CurrentModifierState()
     }
-    fn ConvertFromRootFrame(&self, point: PointF) -> PointF {
+    pub fn ConvertFromRootFrame(&self, point: PointF) -> PointF {
         self.Coordinates(point, false)
     }
-    fn ConvertIntPointFromRootFrame(&self, point: PointF) -> PointF {
+    pub fn ConvertIntPointFromRootFrame(&self, point: PointF) -> PointF {
         self.Coordinates(point, true)
     }
     // VisualViewport first maps viewport CSS coordinates into root-frame
     // space; LocalFrameView then maps that result into this frame.
-    fn ViewportToFrame(&self, point: PointF) -> PointF {
+    pub fn ViewportToFrame(&self, point: PointF) -> PointF {
         let page = self.dispatcher.GetPage();
         let Some(root) = page.GetVisualViewport().ViewportToRootFrame(point) else {
             self.dispatcher
@@ -912,17 +893,17 @@ impl FrameSelectionController {
 /// over the frame's dispatcher: ResetDragSource over the frame's drag
 /// transaction (DragController's DragState, mouse_event_manager.cc:
 /// 1205-1230) and the Page FocusController's FocusDocumentView.
-struct FrameMousePress<'d, 'scope> {
+pub(crate) struct FrameMousePress<'d, 'scope> {
     dispatcher: &'d dyn LocalFrameEventDispatch<'scope>,
     drag: FrameMouseDrag<'d, 'scope>,
 }
-impl MousePressFrame for FrameMousePress<'_, '_> {
-    fn ResetDragSource(&self) {
+impl FrameMousePress<'_, '_> {
+    pub(crate) fn ResetDragSource(&self) {
         MouseEventManager::ResetDragSourceWithDragPorts(&self.drag.Ports());
     }
     // frame_->GetPage()->GetFocusController().FocusDocumentView(frame_,
     // true).
-    fn FocusDocumentView(&self) {
+    pub(crate) fn FocusDocumentView(&self) {
         self.dispatcher.GetPage().FocusDocumentView();
     }
 }
@@ -937,7 +918,7 @@ impl FrameMouseEventManager {
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
         event: &MouseEventWithHitTestResults,
-        run: impl for<'h> Fn(&MouseEventManager, &dyn MouseDefaultFramePorts<'h>, &MouseDefaultEvent<'h>) -> WebInputEventResult,
+        run: impl Fn(&MouseEventManager, &FrameMouseDefaults<'_, 'scope>, &MouseDefaultEvent<'_>) -> WebInputEventResult,
     ) -> WebInputEventResult {
         let dispatcher = turn.Dispatcher(&self.frame_);
         let manager = self.Manager();
@@ -1129,7 +1110,7 @@ impl FrameMouseEventManager {
             over_scrollbar: result.GetScrollbar().is_some(),
             frame_view_scrollbar,
         };
-        manager.HandleMouseFocusWithPorts(&ports.Ports(), &hit, Some(capabilities))
+        manager.HandleMouseFocusWithPorts(&ports, &hit, Some(capabilities))
     }
     // Source: autoscroll_controller.cc AutoscrollController::Animate, which
     // the Page animates in the frame of its autoscrolling LayoutObject
