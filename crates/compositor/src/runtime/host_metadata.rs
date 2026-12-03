@@ -287,7 +287,7 @@ impl HostImplDServices for HostMetadataServices {
 
     fn ObserveRenderFrameSubmission(
         &mut self,
-        observer: &mut RenderFrameMetadataObserver<SkRegion>,
+        observer: &mut RenderFrameMetadataObserver,
         render_metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorTypes,
         >,
         metadata: &mut super::metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,

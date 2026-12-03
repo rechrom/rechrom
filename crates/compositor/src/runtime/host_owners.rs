@@ -251,13 +251,13 @@ pub trait EventsMetricsManagerBackend {
 pub struct EventsMetricsManager(pub Box<dyn EventsMetricsManagerBackend>);
 /// Type-only throttle configuration. A native frame is borrowed separately by
 /// BorrowedFrameThrottle; this marker has no `pass()` method or fake pass owner.
-pub struct ThrottleTypes<R: super::types::CpuSkiaBackend>(std::marker::PhantomData<fn() -> R>);
-impl<R: super::types::CpuSkiaBackend> crate::adapter::throttle::ThrottleTypes for ThrottleTypes<R> {
-    type Transform = super::geometry::Transform<R>;
+pub struct ThrottleTypes;
+impl crate::adapter::throttle::ThrottleTypes for ThrottleTypes {
+    type Transform = super::geometry::Transform<super::skia::SkRegion>;
     type PassId = super::frame::RenderPassId;
     type FrameSinkId = super::types::FrameSinkId;
     type PassHandle = crate::adapter::layer_tree_host_impl::HostRenderPassLocation;
-    type Pass = super::frame::CompositorRenderPass<super::types::CpuFrameValues<R>>;
+    type Pass = super::frame::CompositorRenderPass<super::types::CpuFrameValues<super::skia::SkRegion>>;
 }
 
 /// Native SkColorType enum value returned by the external format conversion.
@@ -348,28 +348,24 @@ impl HostRasterContextLock for RasterContextLock {
         self.0.BestSupportedRenderbufferFormat()
     }
 }
-pub trait RenderFrameMetadataObserverBackend<R: super::types::CpuSkiaBackend> {
+pub trait RenderFrameMetadataObserverBackend {
     fn BindToCurrentSequence(&mut self);
     fn DidEndScroll(&mut self);
     fn ReportScrollJankStats(&mut self, total: u32, janky: u32);
     fn ObserveRenderFrameSubmission(
         &mut self,
-        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<
-            super::types::CpuCompositorTypes<R>,
-        >,
+        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorTypes>,
         frame: &mut super::metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
         force: bool,
     );
 }
-pub struct RenderFrameMetadataObserver<R: super::types::CpuSkiaBackend>(
-    pub Box<dyn RenderFrameMetadataObserverBackend<R>>,
+pub struct RenderFrameMetadataObserver(
+    pub Box<dyn RenderFrameMetadataObserverBackend>,
 );
-impl<R: super::types::CpuSkiaBackend> RenderFrameMetadataObserver<R> {
+impl RenderFrameMetadataObserver {
     pub(crate) fn ObserveRenderFrameSubmission(
         &mut self,
-        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<
-            super::types::CpuCompositorTypes<R>,
-        >,
+        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorTypes>,
         frame: &mut super::metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
         force: bool,
     ) {
@@ -392,14 +388,10 @@ pub use compositor_values::layer_tree_mutator::{LayerTreeMutator, LayerTreeMutat
 pub trait PaintWorkletLayerPainterBackend {
     fn DispatchWorklets(
         &mut self,
-        jobs: crate::adapter::client_layer_tree_host_impl::PaintWorkletJobMap<
-            super::types::CpuCompositorTypes<super::skia::SkRegion>,
-        >,
+        jobs: crate::adapter::client_layer_tree_host_impl::PaintWorkletJobMap,
         owner: crate::adapter::layer_tree_host_impl::HostImplWeak,
     ) -> Option<
-        crate::adapter::client_layer_tree_host_impl::PaintWorkletJobMap<
-            super::types::CpuCompositorTypes<super::skia::SkRegion>,
-        >,
+        crate::adapter::client_layer_tree_host_impl::PaintWorkletJobMap,
     >;
     fn HasOngoingDispatch(&self) -> bool;
 }
