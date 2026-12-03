@@ -292,7 +292,6 @@ impl<'scope> InteractionDOMDispatch<'scope> {
                     local_events,
                     scoped_queue: Some(self.ports.scoped_queue.as_ref()),
                     simulated_events: Some(self.ports.simulated_events.as_ref()),
-                    simulated_keyboard_events: None,
                     simulated_defaults: self.ports.simulated_defaults.as_deref(),
                     event_dispatch: hook.as_ref(),
                     observer: Some(&observer),

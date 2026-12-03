@@ -123,11 +123,8 @@ impl DerefMut for ErrorEvent {
 }
 impl EventInterface for ErrorEvent {
     // error_event.cc:112-114: script errors remain in their originating world.
-    fn CanBeDispatchedInWorld(
-        &self,
-        world: &dyn crate::core::dom::events::event::DOMWrapperWorld,
-    ) -> bool {
-        self.world.is_none_or(|id| id == world.WorldId())
+    fn CanBeDispatchedInWorld(&self, world_id: i32) -> bool {
+        self.world.is_none_or(|id| id == world_id)
     }
     fn BaseEvent(&self) -> &Event {
         &self.event
