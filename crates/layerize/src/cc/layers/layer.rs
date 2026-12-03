@@ -4,15 +4,33 @@
 // found in the LICENSE file.
 // Source: cc/layers/layer.h:1-62; cc/layers/layer.cc:1-46.
 // Includes, export guards, forward declarations and namespaces map to modules.
+use crate::commit::transform::Transform;
+use crate::commit::skia_region::SkRegion;
+use paint_artifact::cc::paint::filter_operations::FilterOperations;
+use skia::src::core::SkPath::SkPath;
+use viz_common::copy_output_request::CopyOutputRequest;
+use compositor_values::surface_id::SurfaceRange;
+use crate::commit::main_callbacks::DidScrollCallback;
+use crate::commit::paint::node_info::NodeInfo;
+use crate::commit::paint::NodeId;
+use crate::commit::paint::CpuFilterQuality;
+use crate::commit::paint::DynamicRangeLimit;
+use crate::commit::viz_metadata::RegionCaptureBounds;
+use crate::commit::viz_metadata::TrackedElementRects;
+use crate::commit::MainFamily;
+use crate::commit::paint::Picture;
+use crate::runtime::paint::MicroBenchmark;
+use crate::runtime::paint::Scrollbar;
 use crate::{
     adapter::{
         geometry::{LinearGradient, Point3F, PointF, Rect, Size, Vector2dF},
         input_types::ElementId,
         layer_tree_impl::Color4f,
-        main_layer::*,
         occlusion::SkBlendMode,
         property_types::SubtreeCaptureId,
     },
+    commit::{layer_impl_factory::LayerImplFactory, push_properties::MainLayerImpl},
+    runtime::{main_host::LayerTreeHost, paint_services::CpuMainPaintServices},
     cc::{
         base::{protected_sequence_synchronizer::*, region::Region},
         input::hit_test_opaqueness::HitTestOpaqueness,
@@ -28,22 +46,216 @@ use std::sync::{
 /// `Layer::layer_tree_host_` value of a detached layer (native nullptr).
 const NO_LAYER_TREE_HOST: u64 = u64::MAX;
 
+// Per-call live host and paint capabilities of the main-thread Layer (moved
+// from adapter/main_layer.rs). No host object or service pointer is stored in
+// a Layer; the native weak host pointer is a stable identity resolved only
+// through the current context.
+
+/// Source: cc/layers/layer.h `raw_ptr<LayerTreeHost> layer_tree_host_`, as a
+/// stable identity of the one LayerTreeHost that owns the layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MainLayerHostId(pub u64);
+
+/// The LayerTreeHost reads a Layer makes (cc/trees/layer_tree_host.h).
+// Kept: two production implementations. The LayerTreeHost itself while the
+// main thread runs, and its read-only view lent to the impl thread while
+// FinishCommit pulls the commit (main parked in the protected sequence).
+pub trait MainLayerHostRead: ProtectedSequenceSynchronizer {
+    fn device_scale_factor(&self) -> f32;
+    fn device_viewport_rect(&self) -> Rect;
+    fn IsMainThread(&self) -> bool;
+    fn CommitRequested(&self) -> bool;
+    fn SourceFrameNumber(&self) -> i32;
+    fn GetId(&self) -> i32;
+    fn recording_scale_factor(&self) -> f32;
+    fn GetSettings(&self) -> &crate::cc::trees::layer_tree_settings::LayerTreeSettings;
+    fn GetDebugState(&self) -> &crate::cc::debug::layer_tree_debug_state::LayerTreeDebugState;
+    fn OuterViewportScrollElementId(&self) -> ElementId;
+    fn LayerByElementId(&self, id: ElementId) -> Option<LayerBorrow>;
+    /// Source cc/trees/layer_tree_host.h:710. Actual resident layer lookup;
+    /// the returned raw-pointer-equivalent cannot acquire native ownership.
+    fn LayerById(&self, id: i32) -> Option<LayerBorrow>;
+    fn IsUsingLayerLists(&self) -> bool;
+    fn in_paint_layer_contents(&self) -> bool;
+    fn in_will_commit(&self) -> bool;
+    fn MainThreadTaskRunner(&self) -> crate::commit::main_callbacks::TaskRunner;
+    fn property_trees(&self) -> &crate::commit::PropertyTreesFor<MainFamily>;
+    fn IsElementAnimating(&self, element: ElementId) -> bool;
+}
+
+/// The live host a LayerContext lends: the LayerTreeHost itself, or its
+/// read-only commit view.
+pub enum LayerHosts<'a> {
+    Read(&'a dyn MainLayerHostRead),
+    Write(&'a mut LayerTreeHost),
+}
+
+/// The current host and paint services lent to one Layer call.
+pub struct LayerContext<'a> {
+    hosts: Option<LayerHosts<'a>>,
+    services: Option<&'a CpuMainPaintServices>,
+    pub(crate) destruction_layer: Option<i32>,
+}
+impl<'a> LayerContext<'a> {
+    pub fn new(host: &'a mut LayerTreeHost, services: &'a CpuMainPaintServices) -> Self {
+        Self {
+            hosts: Some(LayerHosts::Write(host)),
+            services: Some(services),
+            destruction_layer: None,
+        }
+    }
+    pub fn new_read_only(
+        host: &'a dyn MainLayerHostRead,
+        services: &'a CpuMainPaintServices,
+    ) -> Self {
+        Self {
+            hosts: Some(LayerHosts::Read(host)),
+            services: Some(services),
+            destruction_layer: None,
+        }
+    }
+    pub(crate) fn DetachedForDestruction(id: i32) -> Self {
+        Self {
+            hosts: None,
+            services: None,
+            destruction_layer: Some(id),
+        }
+    }
+    pub fn Host(&self, id: MainLayerHostId) -> &dyn MainLayerHostRead {
+        let host: &dyn MainLayerHostRead = match self
+            .hosts
+            .as_ref()
+            .expect("attached Layer requires a live current host capability")
+        {
+            LayerHosts::Read(host) => *host,
+            LayerHosts::Write(host) => &**host,
+        };
+        assert_eq!(host.GetId(), id.0 as i32);
+        host
+    }
+    pub fn HostMut(&mut self, id: MainLayerHostId) -> &mut LayerTreeHost {
+        match self
+            .hosts
+            .as_mut()
+            .expect("attached Layer requires a live current host capability")
+        {
+            LayerHosts::Write(host) => {
+                assert_eq!(MainLayerHostRead::GetId(&**host), id.0 as i32);
+                &mut **host
+            }
+            LayerHosts::Read(_) => {
+                panic!("commit synchronization receives a read-only main Layer host")
+            }
+        }
+    }
+    /// The main paint services (Layer, PictureLayer, SolidColorLayer and
+    /// RecordingSource capabilities).
+    pub fn Services(&self) -> &'a CpuMainPaintServices {
+        self.services
+            .expect("this native Layer branch requires injected services")
+    }
+}
+
+// External gfx value: ui/gfx/geometry/rounded_corners_f.h:18-96.
+// Native constructor clamp and four scalar radii; no compositor decisions.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RoundedCornersF([f32; 4]);
+impl RoundedCornersF {
+    pub fn new(upper_left: f32, upper_right: f32, lower_right: f32, lower_left: f32) -> Self {
+        Self(
+            [upper_left, upper_right, lower_right, lower_left].map(|value| {
+                if value > 8. * f32::EPSILON {
+                    value
+                } else {
+                    0.
+                }
+            }),
+        )
+    }
+    pub fn IsEmpty(&self) -> bool {
+        self.0.iter().all(|radius| *radius == 0.)
+    }
+    pub fn radii(&self) -> [f32; 4] {
+        self.0
+    }
+}
+
+// Rust-only field borrow projections. The original guard stays held and both
+// projections resolve the same field; neither projection allocates or copies it.
+pub struct LiveFieldRead<G: std::ops::Deref, T: ?Sized> {
+    guard: G,
+    project: fn(&G::Target) -> &T,
+}
+impl<G: std::ops::Deref, T: ?Sized> LiveFieldRead<G, T> {
+    pub fn new(guard: G, project: fn(&G::Target) -> &T) -> Self {
+        Self { guard, project }
+    }
+}
+impl<G: std::ops::Deref, T: ?Sized> std::ops::Deref for LiveFieldRead<G, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        (self.project)(&self.guard)
+    }
+}
+pub struct LiveFieldWrite<G: std::ops::DerefMut, T: ?Sized> {
+    guard: G,
+    read: fn(&G::Target) -> &T,
+    write: fn(&mut G::Target) -> &mut T,
+}
+impl<G: std::ops::DerefMut, T: ?Sized> LiveFieldWrite<G, T> {
+    pub fn new(guard: G, read: fn(&G::Target) -> &T, write: fn(&mut G::Target) -> &mut T) -> Self {
+        Self { guard, read, write }
+    }
+}
+impl<G: std::ops::DerefMut, T: ?Sized> std::ops::Deref for LiveFieldWrite<G, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        (self.read)(&self.guard)
+    }
+}
+impl<G: std::ops::DerefMut, T: ?Sized> std::ops::DerefMut for LiveFieldWrite<G, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        (self.write)(&mut self.guard)
+    }
+}
+
+// External gfx::MaskFilterInfo value constructor (ui/gfx/geometry/mask_filter_info.h).
+// This constructs the requested owned value; source decisions remain above.
+pub fn MaskFilterInfoForLayer(
+    rect: crate::adapter::geometry::RectF,
+    corners: RoundedCornersF,
+    gradient: &LinearGradient,
+) -> crate::adapter::property_types::MaskFilterInfo {
+    crate::adapter::property_types::MaskFilterInfo {
+        rounded_corner_bounds: crate::adapter::geometry::RRectF {
+            rect,
+            corner_radii: corners.radii().map(|r| Vector2dF::new(r, r)),
+        },
+        gradient_mask: if gradient.steps.is_empty() {
+            None
+        } else {
+            Some(gradient.clone())
+        },
+        clip_id: None,
+    }
+}
+
 // Source: cc/layers/layer.h:63-80. Pushed to LayerImpl, so it is a commit value.
 pub use crate::commit::push_properties::{Invalidation, LayerDebugInfo};
 // Source: cc/layers/layer.h:1044-1064; cc/layers/layer.cc:88-89.
-struct RareInputs<B: MainLayerTypes> {
-    capture_bounds: B::RegionCaptureBounds,
-    tracked_element_rects: B::TrackedElementRects,
-    main_thread_scroll_hit_test_region: Region<B::RegionBackend>,
+struct RareInputs {
+    capture_bounds: RegionCaptureBounds,
+    tracked_element_rects: TrackedElementRects,
+    main_thread_scroll_hit_test_region: Region<SkRegion>,
     non_composited_scroll_hit_test_rects: Vec<ScrollHitTestRect>,
-    wheel_event_region: Region<B::RegionBackend>,
+    wheel_event_region: Region<SkRegion>,
     #[cfg(target_os = "android")]
     xr_hit_test_order: Vec<ElementId>,
     canvas_child_id: ElementId,
-    filter_quality: B::FilterQuality,
-    dynamic_range_limit: B::DynamicRangeLimit,
+    filter_quality: CpuFilterQuality,
+    dynamic_range_limit: DynamicRangeLimit,
 }
-impl<B: MainLayerTypes> Default for RareInputs<B> {
+impl Default for RareInputs {
     fn default() -> Self {
         Self {
             capture_bounds: Default::default(),
@@ -60,8 +272,8 @@ impl<B: MainLayerTypes> Default for RareInputs<B> {
     }
 }
 // Source: cc/layers/layer.h:1073-1098; cc/layers/layer.cc:91-92.
-struct Inputs<B: MainLayerTypes> {
-    children: Vec<LayerRef<B>>,
+struct Inputs {
+    children: Vec<LayerRef>,
     bounds: Size,
     hit_test_opaqueness: HitTestOpaqueness,
     contents_opaque: bool,
@@ -69,11 +281,11 @@ struct Inputs<B: MainLayerTypes> {
     is_drawable: bool,
     double_sided: bool,
     background_color: Color4f,
-    touch_action_region: TouchActionRegion<B::RegionBackend>,
+    touch_action_region: TouchActionRegion<SkRegion>,
     element_id: ElementId,
-    rare_inputs: Option<Box<RareInputs<B>>>,
+    rare_inputs: Option<Box<RareInputs>>,
 }
-impl<B: MainLayerTypes> Default for Inputs<B> {
+impl Default for Inputs {
     fn default() -> Self {
         Self {
             children: Vec::new(),
@@ -91,9 +303,9 @@ impl<B: MainLayerTypes> Default for Inputs<B> {
     }
 }
 // Source: cc/layers/layer.h:1100-1167; cc/layers/layer.cc:94-95.
-struct LayerTreeInputs<B: MainLayerTypes> {
+struct LayerTreeInputs {
     clip_rect: Rect,
-    mask_layer: Option<Weak<dyn LayerObject<B>>>,
+    mask_layer: Option<Weak<dyn LayerObject>>,
     opacity: f32,
     blend_mode: SkBlendMode,
     masks_to_bounds: bool,
@@ -102,23 +314,23 @@ struct LayerTreeInputs<B: MainLayerTypes> {
     hide_layer_and_subtree: bool,
     scrollable: bool,
     position: PointF,
-    transform: B::Transform,
+    transform: Transform<SkRegion>,
     transform_origin: Point3F,
     subtree_capture_id: SubtreeCaptureId,
     safe_opaque_background_color: Color4f,
-    filters: B::Filters,
-    backdrop_filters: B::Filters,
-    backdrop_filter_bounds: Option<B::Path>,
+    filters: FilterOperations,
+    backdrop_filters: FilterOperations,
+    backdrop_filter_bounds: Option<SkPath>,
     backdrop_filter_quality: f32,
     mirror_count: i32,
     scroll_offset: PointF,
     scroll_container_bounds: Size,
     corner_radii: RoundedCornersF,
     gradient_mask: LinearGradient,
-    did_scroll_callback: B::DidScrollCallback,
-    copy_requests: Vec<Option<Box<B::CopyOutputRequest>>>,
+    did_scroll_callback: DidScrollCallback,
+    copy_requests: Vec<Option<Box<CopyOutputRequest>>>,
 }
-impl<B: MainLayerTypes> Default for LayerTreeInputs<B> {
+impl Default for LayerTreeInputs {
     fn default() -> Self {
         Self {
             clip_rect: Default::default(),
@@ -153,20 +365,20 @@ impl<B: MainLayerTypes> Default for LayerTreeInputs<B> {
 // Source: cc/layers/layer.h:82-95,1176-1234.
 // Arc is the source's strong per-Layer ownership; Weak is the parent backlink.
 // Every protected field has its own canonical guard, never a whole-tree lock.
-pub struct Layer<B: MainLayerTypes> {
+pub struct Layer {
     // Native base::RefCounted lifecycle, distinct from temporary Rust pointer
     // liveness. 0=live, 1=derived destruction, 2=base destruction, 3=dead.
     owners_: AtomicUsize,
     lifecycle_: AtomicU8,
-    parent_: ProtectedSequenceReadable<Option<Weak<dyn LayerObject<B>>>>,
+    parent_: ProtectedSequenceReadable<Option<Weak<dyn LayerObject>>>,
     // Source: cc/layers/layer.h `raw_ptr<LayerTreeHost> layer_tree_host_`: a
     // plain pointer read by every protected-field access (IsOwnerThread,
     // WaitForProtectedSequenceCompletion). The weak host identity is one
     // atomic word (NO_LAYER_TREE_HOST = detached), never a lock.
     layer_tree_host_: AtomicU64,
-    layer_tree_inputs_: ProtectedSequenceReadableBox<LayerTreeInputs<B>>,
-    debug_info_: ProtectedSequenceWritableBox<LayerDebugInfo<B::NodeId>>,
-    inputs_: ProtectedSequenceReadable<Inputs<B>>,
+    layer_tree_inputs_: ProtectedSequenceReadableBox<LayerTreeInputs>,
+    debug_info_: ProtectedSequenceWritableBox<LayerDebugInfo<NodeId>>,
+    inputs_: ProtectedSequenceReadable<Inputs>,
     update_rect_: RwLock<Rect>,
     layer_id_: i32,
     num_descendants_that_draw_content_: ProtectedSequenceReadable<i32>,
@@ -188,8 +400,9 @@ pub struct Layer<B: MainLayerTypes> {
 // Source: cc/layers/layer.h virtual interface. Derived canonical layer owners
 // compose this resident base and override their actual native virtual methods.
 // This Rust vtable carries no host/service/backpointer or cloned base state.
-pub trait LayerObject<B: MainLayerTypes>: Send + Sync {
-    fn base(&self) -> &Layer<B>;
+// Kept: cc::Layer virtual (one implementation per derived Layer class).
+pub trait LayerObject: Send + Sync {
+    fn base(&self) -> &Layer;
     /// Rechrom's paint package crosses this boundary with immutable scrollbar
     /// snapshots instead of Blink's live WebScrollbar adapter. Preserve the
     /// native PaintedScrollbarLayer allocation when PAC offers the matching
@@ -197,13 +410,8 @@ pub trait LayerObject<B: MainLayerTypes>: Send + Sync {
     /// snapshot. Other layer kinds reject the operation.
     fn ReusePaintedScrollbarSnapshot(
         &self,
-        _scrollbar: Arc<
-            <B as crate::adapter::scrollbar_layer_base::ScrollbarLayerTypes>::Scrollbar,
-        >,
-    ) -> bool
-    where
-        B: crate::adapter::scrollbar_layer_base::ScrollbarLayerTypes,
-    {
+        _scrollbar: Arc<Scrollbar>,
+    ) -> bool {
         false
     }
     /// Package-boundary equivalent of Blink's resident WebScrollbar adapter
@@ -214,53 +422,50 @@ pub trait LayerObject<B: MainLayerTypes>: Send + Sync {
         _opacity: f32,
         _thumb_width: i32,
         _needs_repaint: bool,
-    ) -> bool
-    where
-        B: crate::adapter::scrollbar_layer_base::ScrollbarLayerTypes,
-    {
+    ) -> bool {
         false
     }
     fn AsScrollbarLayer(
         &self,
-    ) -> Option<&dyn super::scrollbar_layer_base::ScrollbarLayerObject<B>> {
+    ) -> Option<&dyn super::scrollbar_layer_base::ScrollbarLayerObject> {
         None
     }
-    fn AsPictureLayer(&self) -> Option<&dyn PictureLayerObject<B>> {
+    fn AsPictureLayer(&self) -> Option<&super::picture_layer::PictureLayer> {
         None
     }
-    fn AsSurfaceLayer(&self) -> Option<&dyn super::surface_layer::SurfaceLayerObject<B>> {
+    fn AsSurfaceLayer(&self) -> Option<&super::surface_layer::SurfaceLayer> {
         None
     }
-    fn HasDrawableContent(&self, c: &LayerContext<'_, B>) -> bool {
+    fn HasDrawableContent(&self, c: &LayerContext<'_>) -> bool {
         self.base().HasDrawableContent(c)
     }
     // Rust destructor dispatch for the native most-derived destructor chain.
     // Derived owners release their own members and invoke the canonical base.
-    fn ShutdownLayer(&self, c: &mut LayerContext<'_, B>) {
+    fn ShutdownLayer(&self, c: &mut LayerContext<'_>) {
         self.base().Shutdown(c);
     }
     // Source: cc/layers/layer.h:795. Virtual dispatch only; canonical base
     // lifecycle remains in Layer::SetLayerTreeHost.
     fn SetLayerTreeHost(
         &self,
-        allocation: &LayerBorrow<B>,
+        allocation: &LayerBorrow,
         host: Option<MainLayerHostId>,
-        c: &mut LayerContext<'_, B>,
+        c: &mut LayerContext<'_>,
     ) {
         self.base().SetLayerTreeHost(allocation, host, c);
     }
     // Source: cc/layers/layer.h:182,270,290,342,488,726-727,733,735,746,751-752,766,770,775,782,855,908,918-920,934.
     // Native virtual slots; each default calls the single canonical base body.
-    fn SetBackgroundColor(&self, value: Color4f, c: &mut LayerContext<'_, B>) {
+    fn SetBackgroundColor(&self, value: Color4f, c: &mut LayerContext<'_>) {
         self.base().SetBackgroundColor(value, c);
     }
-    fn SetOpacity(&self, value: f32, c: &mut LayerContext<'_, B>) {
+    fn SetOpacity(&self, value: f32, c: &mut LayerContext<'_>) {
         self.base().SetOpacity(value, c);
     }
-    fn SetNeedsDisplayRect(&self, rect: &Rect, c: &mut LayerContext<'_, B>) {
+    fn SetNeedsDisplayRect(&self, rect: &Rect, c: &mut LayerContext<'_>) {
         self.base().SetNeedsDisplayRect(self, rect, c);
     }
-    fn RequiresSetNeedsDisplayOnHdrHeadroomChange(&self, _c: &LayerContext<'_, B>) -> bool {
+    fn RequiresSetNeedsDisplayOnHdrHeadroomChange(&self, _c: &LayerContext<'_>) -> bool {
         self.base().RequiresSetNeedsDisplayOnHdrHeadroomChange()
     }
     fn IsScrollbarLayerForTesting(&self) -> bool {
@@ -275,15 +480,15 @@ pub trait LayerObject<B: MainLayerTypes>: Send + Sync {
     fn CaptureContent(
         &self,
         rect: &Rect,
-        content: &mut Vec<B::NodeInfo>,
-        _c: &mut LayerContext<'_, B>,
+        content: &mut Vec<NodeInfo>,
+        _c: &mut LayerContext<'_>,
     ) {
         self.base().CaptureContent(*rect, content);
     }
-    fn GetPicture(&self, _c: &mut LayerContext<'_, B>) -> Option<Arc<B::Picture>> {
+    fn GetPicture(&self, _c: &mut LayerContext<'_>) -> Option<Arc<Picture>> {
         self.base().GetPicture()
     }
-    fn RunMicroBenchmark(&self, benchmark: &mut B::MicroBenchmark, _c: &mut LayerContext<'_, B>) {
+    fn RunMicroBenchmark(&self, benchmark: &mut MicroBenchmark, _c: &mut LayerContext<'_>) {
         self.base().RunMicroBenchmark(benchmark);
     }
     /// The most-derived Layer class, for the two virtuals whose argument is
@@ -293,19 +498,16 @@ pub trait LayerObject<B: MainLayerTypes>: Send + Sync {
     /// `LayerTreeImpl*`; here the target is a type parameter of the push
     /// (static dispatch), so the one virtual call selects the derived class
     /// and the push itself is monomorphic.
-    fn DerivedLayer(&self) -> DerivedLayerRef<'_, B>
-    where
-        B: DerivedLayerTypes,
-    {
+    fn DerivedLayer(&self) -> DerivedLayerRef<'_> {
         DerivedLayerRef::Layer(self.base())
     }
-    fn Update(&self, c: &mut LayerContext<'_, B>) -> bool {
+    fn Update(&self, c: &mut LayerContext<'_>) -> bool {
         self.base().Update(c)
     }
     fn MayUpdateAfterPaintEvent(&self) -> bool {
         self.base().MayUpdateAfterPaintEvent()
     }
-    fn UpdateAfterPaintEvent(&self, c: &mut LayerContext<'_, B>) -> bool {
+    fn UpdateAfterPaintEvent(&self, c: &mut LayerContext<'_>) -> bool {
         self.base().UpdateAfterPaintEvent(c)
     }
     fn IsSnappedToPixelGridInTarget(&self) -> bool {
@@ -317,69 +519,52 @@ pub trait LayerObject<B: MainLayerTypes>: Send + Sync {
         self.base().ViewTransitionResourceId()
     }
 }
-impl<B: MainLayerTypes> LayerObject<B> for Layer<B> {
-    fn base(&self) -> &Layer<B> {
+impl LayerObject for Layer {
+    fn base(&self) -> &Layer {
         self
     }
 }
 
-/// The type families of every concrete main Layer class.
-pub trait DerivedLayerTypes:
-    crate::adapter::picture_layer::PictureLayerTypes
-    + crate::adapter::solid_color_layer::SolidColorLayerTypes
-    + crate::adapter::painted_scrollbar_layer::PaintedScrollbarLayerTypes
-    + crate::adapter::solid_color_scrollbar_layer::SolidColorScrollbarLayerTypes
-    + crate::adapter::surface_layer::SurfaceLayerTypes
-{
-}
-impl<B> DerivedLayerTypes for B where
-    B: crate::adapter::picture_layer::PictureLayerTypes
-        + crate::adapter::solid_color_layer::SolidColorLayerTypes
-        + crate::adapter::painted_scrollbar_layer::PaintedScrollbarLayerTypes
-        + crate::adapter::solid_color_scrollbar_layer::SolidColorScrollbarLayerTypes
-        + crate::adapter::surface_layer::SurfaceLayerTypes
-{
-}
 /// The LayerImpl a main Layer pushes into: every setter the Layer
 /// PushPropertiesTo overrides call (cc/layers/layer.cc:1510-1594,
 /// picture_layer.cc:43-74, painted_scrollbar_layer.cc, solid_color_scrollbar_layer.cc,
 /// surface_layer.cc, scrollbar_layer_base.cc PushPropertiesTo). Chromium's
 /// overrides static_cast the `LayerImpl*` to their impl class; the impl
 /// layer implements every facet.
-pub trait MainLayerPushTarget<B: DerivedLayerTypes>:
-    crate::adapter::picture_layer::PictureLayerImplTarget<B>
-    + crate::adapter::solid_color_layer::SolidColorLayerImplTarget<B>
-    + crate::adapter::painted_scrollbar_layer::PaintedScrollbarLayerImplTarget<B>
-    + crate::adapter::solid_color_scrollbar_layer::SolidColorScrollbarLayerImplTarget<B>
-    + crate::adapter::surface_layer::SurfaceLayerImplTarget<B>
+// Kept: the union of the push-target facets the compositor's LayerImpl
+// implements (one blanket impl); each facet is a separate cc class.
+pub trait MainLayerPushTarget:
+    super::picture_layer::PictureLayerImplTarget
+    + super::painted_scrollbar_layer::PaintedScrollbarLayerImplTarget
+    + super::solid_color_scrollbar_layer::SolidColorScrollbarLayerImplTarget
+    + super::surface_layer::SurfaceLayerImplTarget
 {
 }
-impl<B: DerivedLayerTypes, T> MainLayerPushTarget<B> for T where
-    T: crate::adapter::picture_layer::PictureLayerImplTarget<B>
-        + crate::adapter::solid_color_layer::SolidColorLayerImplTarget<B>
-        + crate::adapter::painted_scrollbar_layer::PaintedScrollbarLayerImplTarget<B>
-        + crate::adapter::solid_color_scrollbar_layer::SolidColorScrollbarLayerImplTarget<B>
-        + crate::adapter::surface_layer::SurfaceLayerImplTarget<B>
+impl<T> MainLayerPushTarget for T where
+    T: super::picture_layer::PictureLayerImplTarget
+        + super::painted_scrollbar_layer::PaintedScrollbarLayerImplTarget
+        + super::solid_color_scrollbar_layer::SolidColorScrollbarLayerImplTarget
+        + super::surface_layer::SurfaceLayerImplTarget
 {
 }
 /// The most-derived class of a resident main Layer (LayerObject::DerivedLayer).
-pub enum DerivedLayerRef<'a, B: DerivedLayerTypes> {
-    Layer(&'a Layer<B>),
-    Picture(&'a super::picture_layer::PictureLayer<B>),
-    SolidColor(&'a super::solid_color_layer::SolidColorLayer<B>),
-    PaintedScrollbar(&'a super::painted_scrollbar_layer::PaintedScrollbarLayer<B>),
-    SolidColorScrollbar(&'a super::solid_color_scrollbar_layer::SolidColorScrollbarLayer<B>),
-    Surface(&'a super::surface_layer::SurfaceLayer<B>),
+pub enum DerivedLayerRef<'a> {
+    Layer(&'a Layer),
+    Picture(&'a super::picture_layer::PictureLayer),
+    SolidColor(&'a super::solid_color_layer::SolidColorLayer),
+    PaintedScrollbar(&'a super::painted_scrollbar_layer::PaintedScrollbarLayer),
+    SolidColorScrollbar(&'a super::solid_color_scrollbar_layer::SolidColorScrollbarLayer),
+    Surface(&'a super::surface_layer::SurfaceLayer),
 }
-impl<B: DerivedLayerTypes> dyn LayerObject<B> + '_ {
+impl dyn LayerObject + '_ {
     // Source: cc/layers/layer.h:1012-1013 (virtual CreateLayerImpl) and the
     // overrides in picture_layer.cc:38-41, solid_color_layer.cc:14-17,
     // surface_layer.cc, painted_scrollbar_layer.cc and
     // solid_color_scrollbar_layer.cc:16-21.
     pub fn CreateLayerImpl<L>(
         &self,
-        tree: &mut dyn crate::adapter::main_layer::LayerImplFactory<L>,
-        _c: &mut LayerContext<'_, B>,
+        tree: &mut dyn LayerImplFactory<L>,
+        _c: &mut LayerContext<'_>,
     ) -> Box<L> {
         match self.DerivedLayer() {
             DerivedLayerRef::Layer(layer) => layer.CreateLayerImpl(tree),
@@ -392,12 +577,12 @@ impl<B: DerivedLayerTypes> dyn LayerObject<B> + '_ {
     }
     // Source: cc/layers/layer.h:1006-1008 (virtual PushPropertiesTo, whose
     // overrides each start with the base Layer::PushDirtyPropertiesTo).
-    pub fn PushDirtyPropertiesTo<T: MainLayerPushTarget<B>>(
+    pub fn PushDirtyPropertiesTo<T: MainLayerPushTarget>(
         &self,
         target: &mut T,
         dirty: u8,
-        commit: &mut crate::cc::trees::commit_state::CommitState<B>,
-        c: &mut LayerContext<'_, B>,
+        commit: &mut crate::cc::trees::commit_state::CommitState<MainFamily>,
+        c: &mut LayerContext<'_>,
         impl_tree: &mut T::ImplContext<'_>,
     ) {
         match self.DerivedLayer() {
@@ -422,11 +607,11 @@ impl<B: DerivedLayerTypes> dyn LayerObject<B> + '_ {
         }
     }
     // Source: cc/layers/layer.cc:1583-1594.
-    pub fn PushPropertiesTo<T: MainLayerPushTarget<B>>(
+    pub fn PushPropertiesTo<T: MainLayerPushTarget>(
         &self,
         target: &mut T,
-        commit: &mut crate::cc::trees::commit_state::CommitState<B>,
-        c: &mut LayerContext<'_, B>,
+        commit: &mut crate::cc::trees::commit_state::CommitState<MainFamily>,
+        c: &mut LayerContext<'_>,
         impl_tree: &mut T::ImplContext<'_>,
     ) {
         let base = self.base();
@@ -437,8 +622,8 @@ impl<B: DerivedLayerTypes> dyn LayerObject<B> + '_ {
         *base.changed_properties_.Write(&base.sync(c)) = 0;
     }
 }
-pub struct LayerRef<B: MainLayerTypes>(Arc<dyn LayerObject<B>>);
-impl<B: MainLayerTypes> Clone for LayerRef<B> {
+pub struct LayerRef(Arc<dyn LayerObject>);
+impl Clone for LayerRef {
     fn clone(&self) -> Self {
         self.0
             .base()
@@ -454,9 +639,9 @@ impl<B: MainLayerTypes> Clone for LayerRef<B> {
         Self(Arc::clone(&self.0))
     }
 }
-impl<B: MainLayerTypes> std::ops::Deref for LayerRef<B> {
-    type Target = Layer<B>;
-    fn deref(&self) -> &Layer<B> {
+impl std::ops::Deref for LayerRef {
+    type Target = Layer;
+    fn deref(&self) -> &Layer {
         assert_eq!(
             self.0.base().lifecycle_.load(Ordering::Acquire),
             0,
@@ -465,13 +650,13 @@ impl<B: MainLayerTypes> std::ops::Deref for LayerRef<B> {
         self.0.base()
     }
 }
-impl<B: MainLayerTypes> PartialEq for LayerRef<B> {
+impl PartialEq for LayerRef {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
-impl<B: MainLayerTypes> Eq for LayerRef<B> {}
-impl<B: MainLayerTypes> Layer<B> {
+impl Eq for LayerRef {}
+impl Layer {
     // Source: cc/layers/layer.h:93-96.
     pub const INVALID_ID: i32 = -1;
     // Source: cc/layers/layer.h:959-963.
@@ -488,15 +673,15 @@ impl<B: MainLayerTypes> Layer<B> {
     const kHasClipNodeFlagMask: u8 = 1 << 6;
     const kSubtreeHasCopyRequestFlagMask: u8 = 1 << 7;
     // Source: cc/layers/layer.cc:97-100. Atomic generation is supplied by the owner.
-    pub fn GetNextLayerId(services: &dyn MainLayerServices) -> i32 {
+    pub fn GetNextLayerId(services: &CpuMainPaintServices) -> i32 {
         services.NextLayerIdSequenceValue() + 1
     }
     // Source: cc/layers/layer.cc:102-104.
-    pub fn Create(services: &dyn MainLayerServices) -> LayerRef<B> {
+    pub fn Create(services: &CpuMainPaintServices) -> LayerRef {
         LayerRef(Arc::new(Self::new(services)))
     }
     // Source: cc/layers/layer.cc:106-119.
-    pub(crate) fn new(services: &dyn MainLayerServices) -> Self {
+    pub(crate) fn new(services: &CpuMainPaintServices) -> Self {
         Self {
             owners_: AtomicUsize::new(1),
             lifecycle_: AtomicU8::new(0),
@@ -534,7 +719,7 @@ impl<B: MainLayerTypes> Layer<B> {
             id => Some(MainLayerHostId(id)),
         }
     }
-    fn sync<'a, 'c>(&self, c: &'a LayerContext<'c, B>) -> LayerSynchronization<'a, 'c, B> {
+    fn sync<'a, 'c>(&self, c: &'a LayerContext<'c>) -> LayerSynchronization<'a, 'c> {
         LayerSynchronization {
             host: self.host_id(),
             context: c,
@@ -548,11 +733,11 @@ impl<B: MainLayerTypes> Layer<B> {
 
 // Read-only synchronization view of the same current host capability. It keeps
 // no copied flags and cannot outlive the calling method's context borrow.
-struct LayerSynchronization<'a, 'c, B: MainLayerTypes> {
+struct LayerSynchronization<'a, 'c> {
     host: Option<MainLayerHostId>,
-    context: &'a LayerContext<'c, B>,
+    context: &'a LayerContext<'c>,
 }
-impl<B: MainLayerTypes> ProtectedSequenceSynchronizer for LayerSynchronization<'_, '_, B> {
+impl ProtectedSequenceSynchronizer for LayerSynchronization<'_, '_> {
     // Source: cc/layers/layer.cc:1662-1664.
     fn IsOwnerThread(&self) -> bool {
         self.host
@@ -571,12 +756,12 @@ impl<B: MainLayerTypes> ProtectedSequenceSynchronizer for LayerSynchronization<'
     }
 }
 
-impl<B: MainLayerTypes> Layer<B> {
+impl Layer {
     // Source: cc/layers/layer.cc:133-139.
     fn EnsureLayerTreeInputsAccess(
         &self,
-        c: &LayerContext<'_, B>,
-    ) -> WriteAccess<'_, Option<Box<LayerTreeInputs<B>>>> {
+        c: &LayerContext<'_>,
+    ) -> WriteAccess<'_, Option<Box<LayerTreeInputs>>> {
         debug_assert!(!self.IsAttached() || !self.IsUsingLayerLists(c));
         let inputs = self.layer_tree_inputs_.WriteAccess(&self.sync(c));
         {
@@ -591,10 +776,10 @@ impl<B: MainLayerTypes> Layer<B> {
     // only in EnsureLayerTreeInputsAccess, never duplicated here.
     fn EnsureLayerTreeInputs(
         &self,
-        c: &LayerContext<'_, B>,
+        c: &LayerContext<'_>,
     ) -> LiveFieldWrite<
-        std::sync::RwLockWriteGuard<'_, Option<Box<LayerTreeInputs<B>>>>,
-        LayerTreeInputs<B>,
+        std::sync::RwLockWriteGuard<'_, Option<Box<LayerTreeInputs>>>,
+        LayerTreeInputs,
     > {
         LiveFieldWrite::new(
             self.EnsureLayerTreeInputsAccess(c).Write(),
@@ -605,9 +790,9 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:141-146; cc/layers/layer.h:974-980.
     fn layer_tree_inputs(
         &self,
-        c: &LayerContext<'_, B>,
+        c: &LayerContext<'_>,
     ) -> Option<
-        LiveFieldRead<RwLockReadGuard<'_, Option<Box<LayerTreeInputs<B>>>>, LayerTreeInputs<B>>,
+        LiveFieldRead<RwLockReadGuard<'_, Option<Box<LayerTreeInputs>>>, LayerTreeInputs>,
     > {
         #[cfg(debug_assertions)]
         debug_assert!(!self.IsAttached() || !self.IsUsingLayerLists(c));
@@ -621,9 +806,9 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:148-199.
     fn SetLayerTreeHost(
         &self,
-        allocation: &LayerBorrow<B>,
+        allocation: &LayerBorrow,
         host: Option<MainLayerHostId>,
-        c: &mut LayerContext<'_, B>,
+        c: &mut LayerContext<'_>,
     ) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         if self.host_id() == host {
@@ -680,7 +865,7 @@ impl<B: MainLayerTypes> Layer<B> {
         }
     }
     // Source: cc/layers/layer.cc:201-212.
-    pub fn SetNeedsCommit(&self, c: &mut LayerContext<'_, B>) {
+    pub fn SetNeedsCommit(&self, c: &mut LayerContext<'_>) {
         let Some(host) = self.host_id() else {
             return;
         };
@@ -695,7 +880,7 @@ impl<B: MainLayerTypes> Layer<B> {
         c.HostMut(host).SetNeedsCommit();
     }
     // Source: cc/layers/layer.cc:214-218.
-    pub fn SetDebugName(&self, name: String, c: &mut LayerContext<'_, B>) {
+    pub fn SetDebugName(&self, name: String, c: &mut LayerContext<'_>) {
         if !name.is_empty() || self.debug_info_.Read(&self.sync(c)).is_some() {
             self.EnsureDebugInfo(c).name = name;
         }
@@ -711,13 +896,13 @@ impl<B: MainLayerTypes> Layer<B> {
         false
     }
     // Source: cc/layers/layer.cc:228-233.
-    fn SetNeedsFullTreeSync(&self, c: &mut LayerContext<'_, B>) {
+    fn SetNeedsFullTreeSync(&self, c: &mut LayerContext<'_>) {
         if let Some(host) = self.host_id() {
             c.HostMut(host).SetNeedsFullTreeSync();
         }
     }
     // Source: cc/layers/layer.cc:235-246.
-    pub fn SetNeedsPushProperties(&self, mut changed_props: u8, c: &mut LayerContext<'_, B>) {
+    pub fn SetNeedsPushProperties(&self, mut changed_props: u8, c: &mut LayerContext<'_>) {
         let changed = self.changed_properties_.WriteAccess(&self.sync(c));
         if !c.Services().IsCCSlimmingEnabled() {
             changed_props = Self::kChangedAllProperties;
@@ -733,7 +918,7 @@ impl<B: MainLayerTypes> Layer<B> {
     }
 
     // Source: cc/layers/layer.cc:248-254.
-    pub fn IsPropertyChangeAllowed(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn IsPropertyChangeAllowed(&self, c: &LayerContext<'_>) -> bool {
         let Some(host) = self.host_id() else {
             return true;
         };
@@ -741,24 +926,24 @@ impl<B: MainLayerTypes> Layer<B> {
         !c.Host(host).in_paint_layer_contents()
     }
     // Source: cc/layers/layer.cc:256-257.
-    pub fn CaptureContent(&self, _rect: Rect, _content: &mut Vec<B::NodeInfo>) {}
+    pub fn CaptureContent(&self, _rect: Rect, _content: &mut Vec<NodeInfo>) {}
     // Source: cc/layers/layer.cc:259-261.
-    pub fn GetPicture(&self) -> Option<Arc<B::Picture>> {
+    pub fn GetPicture(&self) -> Option<Arc<Picture>> {
         None
     }
     // Source: cc/layers/layer.cc:1666-1668.
-    pub fn IsMainThread(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn IsMainThread(&self, c: &LayerContext<'_>) -> bool {
         self.host_id().is_some_and(|id| c.Host(id).IsMainThread())
     }
     // Source: cc/layers/layer.cc:1679-1681.
-    pub fn IsUsingLayerLists(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn IsUsingLayerLists(&self, c: &LayerContext<'_>) -> bool {
         self.host_id()
             .is_some_and(|id| c.Host(id).IsUsingLayerLists())
     }
 }
-impl<B: MainLayerTypes> Layer<B> {
+impl Layer {
     // Source: cc/layers/layer.cc:342-344.
-    fn GetBitFlag(&self, mask: u8, c: &LayerContext<'_, B>) -> bool {
+    fn GetBitFlag(&self, mask: u8, c: &LayerContext<'_>) -> bool {
         *self.bitflags_.Read(&self.sync(c)) & mask != 0
     }
     // Source: cc/layers/layer.cc:346-363.
@@ -768,7 +953,7 @@ impl<B: MainLayerTypes> Layer<B> {
         mask: u8,
         invalidate: bool,
         needs_push: bool,
-        c: &mut LayerContext<'_, B>,
+        c: &mut LayerContext<'_>,
     ) -> bool {
         if self.GetBitFlag(mask, c) == value {
             return false;
@@ -788,11 +973,11 @@ impl<B: MainLayerTypes> Layer<B> {
         true
     }
     // Source: cc/layers/layer.h:689-691.
-    pub fn SetHasTransformNode(&self, value: bool, c: &mut LayerContext<'_, B>) {
+    pub fn SetHasTransformNode(&self, value: bool, c: &mut LayerContext<'_>) {
         self.SetBitFlag(value, Self::kHasTransformNodeFlagMask, false, false, c);
     }
     // Source: cc/layers/layer.cc:1283-1290.
-    pub fn SetTransformTreeIndex(&self, index: i32, c: &mut LayerContext<'_, B>) {
+    pub fn SetTransformTreeIndex(&self, index: i32, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         if *self.transform_tree_index_.Read(&self.sync(c)) == index {
             return;
@@ -802,7 +987,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsPushProperties(Self::kChangedPropertyTreeIndex, c);
     }
     // Source: cc/layers/layer.cc:1313-1319.
-    pub fn SetClipTreeIndex(&self, index: i32, c: &mut LayerContext<'_, B>) {
+    pub fn SetClipTreeIndex(&self, index: i32, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         if *self.clip_tree_index_.Read(&self.sync(c)) == index {
             return;
@@ -811,7 +996,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsPushProperties(Self::kChangedPropertyTreeIndex, c);
     }
     // Source: cc/layers/layer.cc:1342-1348.
-    pub fn SetEffectTreeIndex(&self, index: i32, c: &mut LayerContext<'_, B>) {
+    pub fn SetEffectTreeIndex(&self, index: i32, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         if *self.effect_tree_index_.Read(&self.sync(c)) == index {
             return;
@@ -820,7 +1005,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsPushProperties(Self::kChangedPropertyTreeIndex, c);
     }
     // Source: cc/layers/layer.cc:1371-1377.
-    pub fn SetScrollTreeIndex(&self, index: i32, c: &mut LayerContext<'_, B>) {
+    pub fn SetScrollTreeIndex(&self, index: i32, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         if *self.scroll_tree_index_.Read(&self.sync(c)) == index {
             return;
@@ -829,14 +1014,14 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsPushProperties(Self::kChangedPropertyTreeIndex, c);
     }
     // Source: cc/layers/layer.cc:1408-1413.
-    fn InvalidatePropertyTreesIndices(&self, c: &mut LayerContext<'_, B>) {
+    fn InvalidatePropertyTreesIndices(&self, c: &mut LayerContext<'_>) {
         self.SetTransformTreeIndex(kInvalidPropertyNodeId, c);
         self.SetClipTreeIndex(kInvalidPropertyNodeId, c);
         self.SetEffectTreeIndex(kInvalidPropertyNodeId, c);
         self.SetScrollTreeIndex(kInvalidPropertyNodeId, c);
     }
     // Source: cc/layers/layer.cc:1415-1418.
-    fn SetPropertyTreesNeedRebuild(&self, c: &mut LayerContext<'_, B>) {
+    fn SetPropertyTreesNeedRebuild(&self, c: &mut LayerContext<'_>) {
         if let Some(host) = self.host_id() {
             c.HostMut(host).property_trees_mut().set_needs_rebuild(true);
         }
@@ -844,10 +1029,10 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:1420-1430.
     pub fn EnsureDebugInfo(
         &self,
-        c: &mut LayerContext<'_, B>,
+        c: &mut LayerContext<'_>,
     ) -> LiveFieldWrite<
-        std::sync::RwLockWriteGuard<'_, Option<Box<LayerDebugInfo<B::NodeId>>>>,
-        LayerDebugInfo<B::NodeId>,
+        std::sync::RwLockWriteGuard<'_, Option<Box<LayerDebugInfo<NodeId>>>>,
+        LayerDebugInfo<NodeId>,
     > {
         let info = self.debug_info_.WriteAccess(&self.sync(c));
         if info.Read().is_none() {
@@ -864,27 +1049,27 @@ impl<B: MainLayerTypes> Layer<B> {
 
 // A raw/Weak source pointer is an allocation borrow, not a scoped_refptr owner.
 // It cannot revive a source object after its last native owner was released.
-pub struct LayerBorrow<B: MainLayerTypes>(Arc<dyn LayerObject<B>>);
-impl<B: MainLayerTypes> LayerBorrow<B> {
+pub struct LayerBorrow(Arc<dyn LayerObject>);
+impl LayerBorrow {
     /// Call-scoped raw allocation dispatch; acquiring this borrow does not add
     /// a native scoped_refptr owner or discover a containing most-derived type.
-    pub fn SetLayerTreeHost(&self, host: Option<MainLayerHostId>, c: &mut LayerContext<'_, B>) {
+    pub fn SetLayerTreeHost(&self, host: Option<MainLayerHostId>, c: &mut LayerContext<'_>) {
         self.object(c).SetLayerTreeHost(self, host, c);
     }
     pub fn id(&self) -> i32 {
         self.0.base().id()
     }
-    pub fn Update(&self, c: &mut LayerContext<'_, B>) -> bool {
+    pub fn Update(&self, c: &mut LayerContext<'_>) -> bool {
         self.object(c).Update(c)
     }
-    pub fn MatchesBase(&self, base: &Layer<B>) -> bool {
+    pub fn MatchesBase(&self, base: &Layer) -> bool {
         std::ptr::eq(self.0.base(), base)
     }
     pub fn IsAlive(&self) -> bool {
         self.0.base().lifecycle_.load(Ordering::Acquire) == 0
             && self.0.base().owners_.load(Ordering::Acquire) > 0
     }
-    fn object(&self, c: &LayerContext<'_, B>) -> &dyn LayerObject<B> {
+    fn object(&self, c: &LayerContext<'_>) -> &dyn LayerObject {
         let base = self.0.base();
         let state = base.lifecycle_.load(Ordering::Acquire);
         assert!(
@@ -894,19 +1079,19 @@ impl<B: MainLayerTypes> LayerBorrow<B> {
         );
         self.0.as_ref()
     }
-    fn layer(&self, c: &LayerContext<'_, B>) -> &Layer<B> {
+    fn layer(&self, c: &LayerContext<'_>) -> &Layer {
         self.object(c).base()
     }
 }
-impl<B: MainLayerTypes> LayerRef<B> {
-    pub fn borrow(&self) -> LayerBorrow<B> {
+impl LayerRef {
+    pub fn borrow(&self) -> LayerBorrow {
         LayerBorrow(Arc::clone(&self.0))
     }
-    fn weak(&self) -> Weak<dyn LayerObject<B>> {
+    fn weak(&self) -> Weak<dyn LayerObject> {
         Arc::downgrade(&self.0)
     }
 }
-impl<B: MainLayerTypes> Drop for LayerRef<B> {
+impl Drop for LayerRef {
     fn drop(&mut self) {
         let base = self.0.base();
         let previous = base
@@ -936,9 +1121,9 @@ enum RemovalReason {
     kNormal,
     kForReadd,
 }
-impl<B: MainLayerTypes> Layer<B> {
+impl Layer {
     // Source: cc/layers/layer.h:120-120. Raw parent queries never add native owners.
-    pub fn parent(&self, c: &LayerContext<'_, B>) -> Option<LayerBorrow<B>> {
+    pub fn parent(&self, c: &LayerContext<'_>) -> Option<LayerBorrow> {
         self.parent_
             .Read(&self.sync(c))
             .as_ref()
@@ -946,15 +1131,15 @@ impl<B: MainLayerTypes> Layer<B> {
             .map(LayerBorrow)
     }
     // Source: cc/layers/layer.h:654-654.
-    pub fn draws_content(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn draws_content(&self, c: &LayerContext<'_>) -> bool {
         self.GetBitFlag(Self::kDrawsContentFlagMask, c)
     }
     // Source: cc/layers/layer.cc:1637-1639.
-    pub fn NumDescendantsThatDrawContent(&self, c: &LayerContext<'_, B>) -> i32 {
+    pub fn NumDescendantsThatDrawContent(&self, c: &LayerContext<'_>) -> i32 {
         *self.num_descendants_that_draw_content_.Read(&self.sync(c))
     }
     // Source: cc/layers/layer.cc:1655-1660.
-    pub fn SetSubtreePropertyChanged(&self, c: &mut LayerContext<'_, B>) {
+    pub fn SetSubtreePropertyChanged(&self, c: &mut LayerContext<'_>) {
         if *self.subtree_property_changed_.Read(&self.sync(c)) {
             return;
         }
@@ -962,7 +1147,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsPushProperties(Self::kChangedGeneralProperty, c);
     }
     // Source: cc/layers/layer.cc:1742-1751.
-    fn AddDrawableDescendants(&self, num: i32, c: &mut LayerContext<'_, B>) {
+    fn AddDrawableDescendants(&self, num: i32, c: &mut LayerContext<'_>) {
         debug_assert!(*self.num_descendants_that_draw_content_.Read(&self.sync(c)) >= 0);
         debug_assert!(*self.num_descendants_that_draw_content_.Read(&self.sync(c)) + num >= 0);
         if num == 0 {
@@ -977,10 +1162,10 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:263-282.
     fn SetParent(
         &self,
-        receiver: &LayerBorrow<B>,
-        layer: Option<&LayerRef<B>>,
+        receiver: &LayerBorrow,
+        layer: Option<&LayerRef>,
         reason: RemovalReason,
-        c: &mut LayerContext<'_, B>,
+        c: &mut LayerContext<'_>,
     ) {
         debug_assert!(layer.is_none_or(|layer| !layer.HasAncestor(self, c)));
         debug_assert!(reason == RemovalReason::kNormal || layer.is_none());
@@ -1000,9 +1185,9 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:284-286.
     pub fn AddChild(
         &self,
-        receiver: &LayerRef<B>,
-        child: LayerRef<B>,
-        c: &mut LayerContext<'_, B>,
+        receiver: &LayerRef,
+        child: LayerRef,
+        c: &mut LayerContext<'_>,
     ) {
         let len = self.inputs_.Read(&self.sync(c)).children.len();
         self.InsertChild(receiver, child.clone(), len, c);
@@ -1010,10 +1195,10 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:288-308.
     pub fn InsertChild(
         &self,
-        receiver: &LayerRef<B>,
-        child: LayerRef<B>,
+        receiver: &LayerRef,
+        child: LayerRef,
         mut index: usize,
-        c: &mut LayerContext<'_, B>,
+        c: &mut LayerContext<'_>,
     ) {
         debug_assert!(std::ptr::eq(self, receiver.0.base()));
         debug_assert!(self.IsPropertyChangeAllowed(c));
@@ -1047,7 +1232,7 @@ impl<B: MainLayerTypes> Layer<B> {
         allow.Finish(c);
     }
     // Source: cc/layers/layer.cc:310-314.
-    pub fn RemoveFromParent(&self, receiver: &LayerBorrow<B>, c: &mut LayerContext<'_, B>) {
+    pub fn RemoveFromParent(&self, receiver: &LayerBorrow, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         if self.parent_.Read(&self.sync(c)).is_some() {
             let parent = self
@@ -1063,7 +1248,7 @@ impl<B: MainLayerTypes> Layer<B> {
         }
     }
     // Source: cc/layers/layer.cc:316-320.
-    fn RemoveFromParentForReadd(&self, receiver: &LayerBorrow<B>, c: &mut LayerContext<'_, B>) {
+    fn RemoveFromParentForReadd(&self, receiver: &LayerBorrow, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         if self.parent_.Read(&self.sync(c)).is_some() {
             let parent = self
@@ -1081,9 +1266,9 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:322-340.
     fn RemoveChild(
         &self,
-        child_object: &LayerBorrow<B>,
+        child_object: &LayerBorrow,
         reason: RemovalReason,
-        c: &mut LayerContext<'_, B>,
+        c: &mut LayerContext<'_>,
     ) {
         let child = child_object.layer(c);
         let has_mask = self
@@ -1124,8 +1309,8 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:365-385.
     pub fn ReorderChildren(
         &self,
-        new_children_order: &mut Vec<LayerRef<B>>,
-        c: &mut LayerContext<'_, B>,
+        new_children_order: &mut Vec<LayerRef>,
+        c: &mut LayerContext<'_>,
     ) {
         let mut inputs = self.inputs_.Write(&self.sync(c));
         #[cfg(debug_assertions)]
@@ -1151,10 +1336,10 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:387-406.
     pub fn ReplaceChild(
         &self,
-        receiver: &LayerRef<B>,
-        reference_object: &LayerBorrow<B>,
-        new_layer: Option<LayerRef<B>>,
-        c: &mut LayerContext<'_, B>,
+        receiver: &LayerRef,
+        reference_object: &LayerBorrow,
+        new_layer: Option<LayerRef>,
+        c: &mut LayerContext<'_>,
     ) {
         let reference = reference_object.layer(c);
         debug_assert!(reference
@@ -1182,12 +1367,12 @@ impl<B: MainLayerTypes> Layer<B> {
 }
 // Source: cc/layers/layer.h:1236-1270. The guard keeps only the source raw
 // layer pointer's allocation borrow, without changing native ownership.
-struct AllowRemoveForReadd<'a, B: MainLayerTypes> {
-    layer: &'a Layer<B>,
+struct AllowRemoveForReadd<'a> {
+    layer: &'a Layer,
     finished: bool,
 }
-impl<'a, B: MainLayerTypes> AllowRemoveForReadd<'a, B> {
-    fn new(layer: &'a Layer<B>, _c: &LayerContext<'_, B>) -> Self {
+impl<'a> AllowRemoveForReadd<'a> {
+    fn new(layer: &'a Layer, _c: &LayerContext<'_>) -> Self {
         #[cfg(debug_assertions)]
         {
             let mut allow = layer.allow_remove_for_readd_.write().unwrap();
@@ -1201,7 +1386,7 @@ impl<'a, B: MainLayerTypes> AllowRemoveForReadd<'a, B> {
     }
     // The lexical source destructor runs before its current per-call context
     // expires; no host/context is stored in the guard or resident Layer.
-    fn Finish(mut self, c: &LayerContext<'_, B>) {
+    fn Finish(mut self, c: &LayerContext<'_>) {
         #[cfg(debug_assertions)]
         {
             debug_assert!(self.layer.parent(c).is_some());
@@ -1212,7 +1397,7 @@ impl<'a, B: MainLayerTypes> AllowRemoveForReadd<'a, B> {
         self.finished = true;
     }
 }
-impl<B: MainLayerTypes> Drop for AllowRemoveForReadd<'_, B> {
+impl Drop for AllowRemoveForReadd<'_> {
     fn drop(&mut self) {
         debug_assert!(
             self.finished || std::thread::panicking(),
@@ -1220,10 +1405,10 @@ impl<B: MainLayerTypes> Drop for AllowRemoveForReadd<'_, B> {
         );
     }
 }
-impl<B: MainLayerTypes> Layer<B> {
+impl Layer {
     // Source: cc/layers/layer.cc:121-131. Native destructor executes synchronously
     // at the last LayerRef release while raw Rust borrows may still keep allocation.
-    pub(crate) fn Shutdown(&self, c: &mut LayerContext<'_, B>) {
+    pub(crate) fn Shutdown(&self, c: &mut LayerContext<'_>) {
         assert_eq!(
             c.destruction_layer,
             Some(self.id()),
@@ -1252,7 +1437,7 @@ impl<B: MainLayerTypes> Layer<B> {
         drop(self.layer_tree_inputs_.Write(&self.sync(c)).take());
     }
     // Source: cc/layers/layer.cc:446-451.
-    pub fn RootLayer(&self, receiver: &LayerRef<B>, c: &LayerContext<'_, B>) -> LayerBorrow<B> {
+    pub fn RootLayer(&self, receiver: &LayerRef, c: &LayerContext<'_>) -> LayerBorrow {
         debug_assert!(std::ptr::eq(self, receiver.0.base()));
         let mut layer = receiver.borrow();
         while let Some(parent) = layer.layer(c).parent(c) {
@@ -1261,7 +1446,7 @@ impl<B: MainLayerTypes> Layer<B> {
         layer
     }
     // Source: cc/layers/layer.cc:453-461.
-    pub fn RemoveAllChildren(&self, c: &mut LayerContext<'_, B>) {
+    pub fn RemoveAllChildren(&self, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         while !self.inputs_.Read(&self.sync(c)).children.is_empty() {
             let layer = self.inputs_.Read(&self.sync(c)).children[0].borrow();
@@ -1275,9 +1460,9 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:463-513.
     pub fn SetChildLayerList(
         &self,
-        receiver: &LayerRef<B>,
-        new_children: Vec<LayerRef<B>>,
-        c: &mut LayerContext<'_, B>,
+        receiver: &LayerRef,
+        new_children: Vec<LayerRef>,
+        c: &mut LayerContext<'_>,
     ) {
         debug_assert!(self.IsUsingLayerLists(c));
         if self.inputs_.Read(&self.sync(c)).children == new_children {
@@ -1345,7 +1530,7 @@ impl<B: MainLayerTypes> Layer<B> {
         c.HostMut(self.host_id().unwrap()).SetNeedsFullTreeSync();
     }
     // Source: cc/layers/layer.cc:515-521.
-    pub fn HasAncestor(&self, ancestor: &Layer<B>, c: &LayerContext<'_, B>) -> bool {
+    pub fn HasAncestor(&self, ancestor: &Layer, c: &LayerContext<'_>) -> bool {
         let mut layer = self.parent(c);
         while let Some(current) = layer {
             if std::ptr::eq(current.layer(c), ancestor) {
@@ -1356,19 +1541,19 @@ impl<B: MainLayerTypes> Layer<B> {
         false
     }
 }
-impl<B: MainLayerTypes> Layer<B> {
+impl Layer {
     // Source: cc/layers/layer.h:230-230.
-    pub fn bounds(&self, c: &LayerContext<'_, B>) -> impl std::ops::Deref<Target = Size> + '_ {
+    pub fn bounds(&self, c: &LayerContext<'_>) -> impl std::ops::Deref<Target = Size> + '_ {
         LiveFieldRead::new(self.inputs_.Read(&self.sync(c)), |inputs| &inputs.bounds)
     }
     // Source: cc/layers/layer.h:236-238.
-    pub fn masks_to_bounds(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn masks_to_bounds(&self, c: &LayerContext<'_>) -> bool {
         self.layer_tree_inputs(c)
             .is_some_and(|inputs| inputs.masks_to_bounds)
     }
     // Source: cc/layers/layer.h:258-266. Both native const/mutable raw accessors
     // resolve one resident allocation borrow; they never create a native owner.
-    pub fn mask_layer(&self, c: &LayerContext<'_, B>) -> Option<LayerBorrow<B>> {
+    pub fn mask_layer(&self, c: &LayerContext<'_>) -> Option<LayerBorrow> {
         self.layer_tree_inputs(c).and_then(|inputs| {
             inputs
                 .mask_layer
@@ -1378,12 +1563,12 @@ impl<B: MainLayerTypes> Layer<B> {
         })
     }
     // Source: cc/layers/layer.h:480-482.
-    pub fn scrollable(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn scrollable(&self, c: &LayerContext<'_>) -> bool {
         self.layer_tree_inputs(c)
             .is_some_and(|inputs| inputs.scrollable)
     }
     // Source: cc/layers/layer.cc:408-444.
-    pub fn SetBounds(&self, size: Size, c: &mut LayerContext<'_, B>) {
+    pub fn SetBounds(&self, size: Size, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         if *self.bounds(c) == size {
             return;
@@ -1419,8 +1604,8 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:523-543.
     pub fn RequestCopyOfOutput(
         &self,
-        request: Box<B::CopyOutputRequest>,
-        c: &mut LayerContext<'_, B>,
+        request: Box<CopyOutputRequest>,
+        c: &mut LayerContext<'_>,
     ) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         let inputs = self.EnsureLayerTreeInputsAccess(c);
@@ -1458,73 +1643,73 @@ impl<B: MainLayerTypes> Layer<B> {
 }
 // Each entry preserves the actual most-derived receiver in the lexical base
 // operation; these wrappers do not create another native owning reference.
-impl<B: MainLayerTypes> LayerRef<B> {
-    pub fn SetLayerTreeHost(&self, host: Option<MainLayerHostId>, c: &mut LayerContext<'_, B>) {
+impl LayerRef {
+    pub fn SetLayerTreeHost(&self, host: Option<MainLayerHostId>, c: &mut LayerContext<'_>) {
         self.0.SetLayerTreeHost(&self.borrow(), host, c);
     }
     fn SetParent(
         &self,
-        parent: Option<&LayerRef<B>>,
+        parent: Option<&LayerRef>,
         reason: RemovalReason,
-        c: &mut LayerContext<'_, B>,
+        c: &mut LayerContext<'_>,
     ) {
         self.0.base().SetParent(&self.borrow(), parent, reason, c);
     }
-    pub fn RemoveFromParent(&self, c: &mut LayerContext<'_, B>) {
+    pub fn RemoveFromParent(&self, c: &mut LayerContext<'_>) {
         self.0.base().RemoveFromParent(&self.borrow(), c);
     }
-    fn RemoveFromParentForReadd(&self, c: &mut LayerContext<'_, B>) {
+    fn RemoveFromParentForReadd(&self, c: &mut LayerContext<'_>) {
         self.0.base().RemoveFromParentForReadd(&self.borrow(), c);
     }
-    pub fn AddChild(&self, child: LayerRef<B>, c: &mut LayerContext<'_, B>) {
+    pub fn AddChild(&self, child: LayerRef, c: &mut LayerContext<'_>) {
         self.0.base().AddChild(self, child, c);
     }
-    pub fn InsertChild(&self, child: LayerRef<B>, index: usize, c: &mut LayerContext<'_, B>) {
+    pub fn InsertChild(&self, child: LayerRef, index: usize, c: &mut LayerContext<'_>) {
         self.0.base().InsertChild(self, child, index, c);
     }
     pub fn ReplaceChild(
         &self,
-        reference: &LayerRef<B>,
-        new_layer: Option<LayerRef<B>>,
-        c: &mut LayerContext<'_, B>,
+        reference: &LayerRef,
+        new_layer: Option<LayerRef>,
+        c: &mut LayerContext<'_>,
     ) {
         self.0
             .base()
             .ReplaceChild(self, &reference.borrow(), new_layer, c);
     }
-    pub fn SetChildLayerList(&self, children: Vec<LayerRef<B>>, c: &mut LayerContext<'_, B>) {
+    pub fn SetChildLayerList(&self, children: Vec<LayerRef>, c: &mut LayerContext<'_>) {
         self.0.base().SetChildLayerList(self, children, c);
     }
-    pub fn RootLayer(&self, c: &LayerContext<'_, B>) -> LayerBorrow<B> {
+    pub fn RootLayer(&self, c: &LayerContext<'_>) -> LayerBorrow {
         self.0.base().RootLayer(self, c)
     }
 }
-impl<B: MainLayerTypes> LayerBorrow<B> {
-    fn RemoveFromParent(&self, c: &mut LayerContext<'_, B>) {
+impl LayerBorrow {
+    fn RemoveFromParent(&self, c: &mut LayerContext<'_>) {
         self.object(c).base().RemoveFromParent(self, c);
     }
 }
 
-impl<B: MainLayerTypes> Layer<B> {
+impl Layer {
     // Source: cc/layers/layer.h:183-185.
-    pub fn background_color(&self, c: &LayerContext<'_, B>) -> Color4f {
+    pub fn background_color(&self, c: &LayerContext<'_>) -> Color4f {
         self.inputs_.Read(&self.sync(c)).background_color
     }
     // Source: cc/layers/layer.h:409-409.
-    pub fn contents_opaque(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn contents_opaque(&self, c: &LayerContext<'_>) -> bool {
         self.inputs_.Read(&self.sync(c)).contents_opaque
     }
     // Source: cc/layers/layer.h:245-247.
-    pub fn clip_rect(&self, c: &LayerContext<'_, B>) -> Rect {
+    pub fn clip_rect(&self, c: &LayerContext<'_>) -> Rect {
         self.layer_tree_inputs(c)
             .map_or_else(Rect::default, |inputs| inputs.clip_rect)
     }
     // Source: cc/layers/layer.h:830-832.
-    pub fn offset_to_transform_parent(&self, c: &LayerContext<'_, B>) -> Vector2dF {
+    pub fn offset_to_transform_parent(&self, c: &LayerContext<'_>) -> Vector2dF {
         *self.offset_to_transform_parent_.Read(&self.sync(c))
     }
     // Source: cc/layers/layer.cc:545-553.
-    pub fn SetBackgroundColor(&self, color: Color4f, c: &mut LayerContext<'_, B>) {
+    pub fn SetBackgroundColor(&self, color: Color4f, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         let mut inputs = self.inputs_.Write(&self.sync(c));
         if inputs.background_color == color {
@@ -1536,7 +1721,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:555-563.
-    pub fn SetSafeOpaqueBackgroundColor(&self, color: Color4f, c: &mut LayerContext<'_, B>) {
+    pub fn SetSafeOpaqueBackgroundColor(&self, color: Color4f, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         let mut opaque = color;
         opaque.alpha = 1.;
@@ -1549,7 +1734,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsPushProperties(Self::kChangedGeneralProperty, c);
     }
     // Source: cc/layers/layer.cc:565-587.
-    pub fn SafeOpaqueBackgroundColor(&self, c: &LayerContext<'_, B>) -> Color4f {
+    pub fn SafeOpaqueBackgroundColor(&self, c: &LayerContext<'_>) -> Color4f {
         if self.contents_opaque(c) {
             if !self.IsUsingLayerLists(c) {
                 let inputs = self.layer_tree_inputs(c).expect("source layer-tree inputs");
@@ -1566,7 +1751,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.background_color(c)
     }
     // Source: cc/layers/layer.cc:589-598.
-    pub fn SetMasksToBounds(&self, value: bool, c: &mut LayerContext<'_, B>) {
+    pub fn SetMasksToBounds(&self, value: bool, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         let mut inputs = self.EnsureLayerTreeInputs(c);
         if inputs.masks_to_bounds == value {
@@ -1579,7 +1764,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetSubtreePropertyChanged(c);
     }
     // Source: cc/layers/layer.cc:600-634.
-    pub fn SetClipRect(&self, rect: Rect, c: &mut LayerContext<'_, B>) {
+    pub fn SetClipRect(&self, rect: Rect, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         let inputs = self.EnsureLayerTreeInputsAccess(c);
         {
@@ -1621,7 +1806,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:636-652.
-    pub fn EffectiveClipRect(&self, c: &LayerContext<'_, B>) -> crate::adapter::geometry::RectF {
+    pub fn EffectiveClipRect(&self, c: &LayerContext<'_>) -> crate::adapter::geometry::RectF {
         use crate::adapter::draw_property::DrawFilters;
         let size = *self.bounds(c);
         let bounds = crate::adapter::geometry::RectF::FromSize(
@@ -1648,7 +1833,7 @@ impl<B: MainLayerTypes> Layer<B> {
         clip
     }
     // Source: cc/layers/layer.cc:681-690.
-    pub fn SetFilters(&self, filters: &B::Filters, c: &mut LayerContext<'_, B>) {
+    pub fn SetFilters(&self, filters: &FilterOperations, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         let mut inputs = self.EnsureLayerTreeInputs(c);
         if inputs.filters == *filters {
@@ -1661,7 +1846,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:692-702.
-    pub fn SetBackdropFilters(&self, filters: &B::Filters, c: &mut LayerContext<'_, B>) {
+    pub fn SetBackdropFilters(&self, filters: &FilterOperations, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         let mut inputs = self.EnsureLayerTreeInputs(c);
         if inputs.backdrop_filters == *filters {
@@ -1674,11 +1859,11 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:704-706.
-    pub fn SetBackdropFilterBounds(&self, bounds: &B::Path, c: &LayerContext<'_, B>) {
+    pub fn SetBackdropFilterBounds(&self, bounds: &SkPath, c: &LayerContext<'_>) {
         self.EnsureLayerTreeInputs(c).backdrop_filter_bounds = Some(bounds.clone());
     }
     // Source: cc/layers/layer.cc:708-711.
-    pub fn ClearBackdropFilterBounds(&self, c: &LayerContext<'_, B>) {
+    pub fn ClearBackdropFilterBounds(&self, c: &LayerContext<'_>) {
         if self.layer_tree_inputs(c).is_some() {
             self.layer_tree_inputs_
                 .Write(&self.sync(c))
@@ -1688,7 +1873,7 @@ impl<B: MainLayerTypes> Layer<B> {
         }
     }
     // Source: cc/layers/layer.cc:713-715.
-    pub fn SetBackdropFilterQuality(&self, quality: f32, c: &LayerContext<'_, B>) {
+    pub fn SetBackdropFilterQuality(&self, quality: f32, c: &LayerContext<'_>) {
         self.EnsureLayerTreeInputs(c).backdrop_filter_quality = quality;
     }
     // Source: cc/layers/layer.cc:717-745.
@@ -1696,7 +1881,7 @@ impl<B: MainLayerTypes> Layer<B> {
         &self,
         corners: Option<RoundedCornersF>,
         gradient: Option<&LinearGradient>,
-        c: &mut LayerContext<'_, B>,
+        c: &mut LayerContext<'_>,
     ) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         let inputs = self.EnsureLayerTreeInputsAccess(c);
@@ -1727,21 +1912,21 @@ impl<B: MainLayerTypes> Layer<B> {
         }
     }
     // Source: cc/layers/layer.cc:747-752.
-    pub fn SetRoundedCorner(&self, corners: RoundedCornersF, c: &mut LayerContext<'_, B>) {
+    pub fn SetRoundedCorner(&self, corners: RoundedCornersF, c: &mut LayerContext<'_>) {
         if self.EnsureLayerTreeInputs(c).corner_radii == corners {
             return;
         }
         self.UpdateMaskFilterInfo(Some(corners), None, c);
     }
     // Source: cc/layers/layer.cc:754-759.
-    pub fn SetGradientMask(&self, gradient: &LinearGradient, c: &mut LayerContext<'_, B>) {
+    pub fn SetGradientMask(&self, gradient: &LinearGradient, c: &mut LayerContext<'_>) {
         if self.EnsureLayerTreeInputs(c).gradient_mask == *gradient {
             return;
         }
         self.UpdateMaskFilterInfo(None, Some(gradient), c);
     }
     // Source: cc/layers/layer.cc:761-776.
-    pub fn SetIsFastRoundedCorner(&self, enable: bool, c: &mut LayerContext<'_, B>) {
+    pub fn SetIsFastRoundedCorner(&self, enable: bool, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         let mut inputs = self.EnsureLayerTreeInputs(c);
         if inputs.is_fast_rounded_corner == enable {
@@ -1757,7 +1942,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetPropertyTreesNeedRebuild(c);
     }
     // Source: cc/layers/layer.cc:778-809.
-    pub fn SetOpacity(&self, opacity: f32, c: &mut LayerContext<'_, B>) {
+    pub fn SetOpacity(&self, opacity: f32, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         debug_assert!(opacity >= 0.);
         debug_assert!(opacity <= 1.);
@@ -1786,7 +1971,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:811-817.
-    pub fn EffectiveOpacity(&self, c: &LayerContext<'_, B>) -> f32 {
+    pub fn EffectiveOpacity(&self, c: &LayerContext<'_>) -> f32 {
         let Some(inputs) = self.layer_tree_inputs(c) else {
             return 1.;
         };
@@ -1801,7 +1986,7 @@ impl<B: MainLayerTypes> Layer<B> {
         false
     }
     // Source: cc/layers/layer.cc:875-884.
-    pub fn SetHitTestOpaqueness(&self, value: HitTestOpaqueness, c: &mut LayerContext<'_, B>) {
+    pub fn SetHitTestOpaqueness(&self, value: HitTestOpaqueness, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         let mut inputs = self.inputs_.Write(&self.sync(c));
         if inputs.hit_test_opaqueness == value {
@@ -1813,7 +1998,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:886-889.
-    pub fn SetHitTestable(&self, value: bool, c: &mut LayerContext<'_, B>) {
+    pub fn SetHitTestable(&self, value: bool, c: &mut LayerContext<'_>) {
         self.SetHitTestOpaqueness(
             if value {
                 HitTestOpaqueness::kMixed
@@ -1824,7 +2009,7 @@ impl<B: MainLayerTypes> Layer<B> {
         );
     }
     // Source: cc/layers/layer.cc:891-901.
-    pub fn SetContentsOpaque(&self, value: bool, c: &mut LayerContext<'_, B>) {
+    pub fn SetContentsOpaque(&self, value: bool, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         if self.inputs_.Read(&self.sync(c)).contents_opaque == value {
             return;
@@ -1839,12 +2024,12 @@ impl<B: MainLayerTypes> Layer<B> {
     }
 }
 
-impl<B: MainLayerTypes> Layer<B> {
+impl Layer {
     // Source: cc/layers/layer.cc:1292-1298.
     fn transform_tree_index_for_trees(
         &self,
-        trees: &crate::adapter::layer_tree_impl::PropertyTreesFor<B>,
-        c: &LayerContext<'_, B>,
+        trees: &crate::commit::PropertyTreesFor<MainFamily>,
+        c: &LayerContext<'_>,
     ) -> i32 {
         if trees.sequence_number() != *self.property_tree_sequence_number_.Read(&self.sync(c)) {
             return kInvalidPropertyNodeId;
@@ -1854,14 +2039,14 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:1300-1305.
     pub fn transform_tree_index_is_valid(
         &self,
-        trees: &crate::adapter::layer_tree_impl::PropertyTreesFor<B>,
-        c: &LayerContext<'_, B>,
+        trees: &crate::commit::PropertyTreesFor<MainFamily>,
+        c: &LayerContext<'_>,
     ) -> bool {
         *self.transform_tree_index_.Read(&self.sync(c)) != kInvalidPropertyNodeId
             && trees.sequence_number() == *self.property_tree_sequence_number_.Read(&self.sync(c))
     }
     // Source: cc/layers/layer.cc:1307-1311.
-    pub fn transform_tree_index(&self, c: &LayerContext<'_, B>) -> i32 {
+    pub fn transform_tree_index(&self, c: &LayerContext<'_>) -> i32 {
         let Some(host) = self.host_id() else {
             return kInvalidPropertyNodeId;
         };
@@ -1870,8 +2055,8 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:1321-1327.
     fn clip_tree_index_for_trees(
         &self,
-        trees: &crate::adapter::layer_tree_impl::PropertyTreesFor<B>,
-        c: &LayerContext<'_, B>,
+        trees: &crate::commit::PropertyTreesFor<MainFamily>,
+        c: &LayerContext<'_>,
     ) -> i32 {
         if trees.sequence_number() != *self.property_tree_sequence_number_.Read(&self.sync(c)) {
             return kInvalidPropertyNodeId;
@@ -1881,14 +2066,14 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:1329-1334.
     pub fn clip_tree_index_is_valid(
         &self,
-        trees: &crate::adapter::layer_tree_impl::PropertyTreesFor<B>,
-        c: &LayerContext<'_, B>,
+        trees: &crate::commit::PropertyTreesFor<MainFamily>,
+        c: &LayerContext<'_>,
     ) -> bool {
         *self.clip_tree_index_.Read(&self.sync(c)) != kInvalidPropertyNodeId
             && trees.sequence_number() == *self.property_tree_sequence_number_.Read(&self.sync(c))
     }
     // Source: cc/layers/layer.cc:1336-1340.
-    pub fn clip_tree_index(&self, c: &LayerContext<'_, B>) -> i32 {
+    pub fn clip_tree_index(&self, c: &LayerContext<'_>) -> i32 {
         let Some(host) = self.host_id() else {
             return kInvalidPropertyNodeId;
         };
@@ -1897,8 +2082,8 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:1350-1356.
     fn effect_tree_index_for_trees(
         &self,
-        trees: &crate::adapter::layer_tree_impl::PropertyTreesFor<B>,
-        c: &LayerContext<'_, B>,
+        trees: &crate::commit::PropertyTreesFor<MainFamily>,
+        c: &LayerContext<'_>,
     ) -> i32 {
         if trees.sequence_number() != *self.property_tree_sequence_number_.Read(&self.sync(c)) {
             return kInvalidPropertyNodeId;
@@ -1908,14 +2093,14 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:1358-1363.
     pub fn effect_tree_index_is_valid(
         &self,
-        trees: &crate::adapter::layer_tree_impl::PropertyTreesFor<B>,
-        c: &LayerContext<'_, B>,
+        trees: &crate::commit::PropertyTreesFor<MainFamily>,
+        c: &LayerContext<'_>,
     ) -> bool {
         *self.effect_tree_index_.Read(&self.sync(c)) != kInvalidPropertyNodeId
             && trees.sequence_number() == *self.property_tree_sequence_number_.Read(&self.sync(c))
     }
     // Source: cc/layers/layer.cc:1365-1369.
-    pub fn effect_tree_index(&self, c: &LayerContext<'_, B>) -> i32 {
+    pub fn effect_tree_index(&self, c: &LayerContext<'_>) -> i32 {
         let Some(host) = self.host_id() else {
             return kInvalidPropertyNodeId;
         };
@@ -1924,8 +2109,8 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:1379-1385.
     fn scroll_tree_index_for_trees(
         &self,
-        trees: &crate::adapter::layer_tree_impl::PropertyTreesFor<B>,
-        c: &LayerContext<'_, B>,
+        trees: &crate::commit::PropertyTreesFor<MainFamily>,
+        c: &LayerContext<'_>,
     ) -> i32 {
         if trees.sequence_number() != *self.property_tree_sequence_number_.Read(&self.sync(c)) {
             return kInvalidPropertyNodeId;
@@ -1935,50 +2120,39 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:1387-1392.
     pub fn scroll_tree_index_is_valid(
         &self,
-        trees: &crate::adapter::layer_tree_impl::PropertyTreesFor<B>,
-        c: &LayerContext<'_, B>,
+        trees: &crate::commit::PropertyTreesFor<MainFamily>,
+        c: &LayerContext<'_>,
     ) -> bool {
         *self.scroll_tree_index_.Read(&self.sync(c)) != kInvalidPropertyNodeId
             && trees.sequence_number() == *self.property_tree_sequence_number_.Read(&self.sync(c))
     }
     // Source: cc/layers/layer.cc:1394-1398.
-    pub fn scroll_tree_index(&self, c: &LayerContext<'_, B>) -> i32 {
+    pub fn scroll_tree_index(&self, c: &LayerContext<'_>) -> i32 {
         let Some(host) = self.host_id() else {
             return kInvalidPropertyNodeId;
         };
         self.scroll_tree_index_for_trees(c.Host(host).property_trees(), c)
     }
 }
-// Typed canonical subclass vtable: cc/layers/layer.h:55 and
-// cc/layers/picture_layer.h (SetIsBackdropFilterMask). No PictureLayer state or
-// algorithm is manufactured here; the real composed owner implements this.
-pub trait PictureLayerObject<B: MainLayerTypes>: LayerObject<B> {
-    /// Typed native subclass projection. It borrows the same most-derived
-    /// allocation; no state copy or runtime downcast is introduced.
-    fn picture(&self) -> &super::picture_layer::PictureLayer<B>
-    where
-        B: crate::adapter::picture_layer::PictureLayerTypes;
-    fn SetIsBackdropFilterMask(&self, value: bool, c: &mut LayerContext<'_, B>);
+pub struct PictureLayerRef {
+    layer: LayerRef,
 }
-pub struct PictureLayerRef<B: MainLayerTypes> {
-    layer: LayerRef<B>,
-}
-impl<B: MainLayerTypes> Clone for PictureLayerRef<B> {
+impl Clone for PictureLayerRef {
     fn clone(&self) -> Self {
         Self {
             layer: self.layer.clone(),
         }
     }
 }
-impl<B: crate::adapter::picture_layer::PictureLayerTypes> PictureLayerRef<B> {
+impl PictureLayerRef {
     /// Call-scoped source PictureLayer pointer access, retaining the native
     /// strong owner throughout and preventing its concrete borrow escaping.
     pub fn WithPictureLayer<R>(
         &self,
-        c: &mut LayerContext<'_, B>,
+        c: &mut LayerContext<'_>,
         f: impl for<'s> FnOnce(
-            &'s super::picture_layer::PictureLayer<B>,
-            &'s mut LayerContext<'_, B>,
+            &'s super::picture_layer::PictureLayer,
+            &'s mut LayerContext<'_>,
         ) -> R,
     ) -> R {
         let _ = &*self.layer;
@@ -1986,17 +2160,16 @@ impl<B: crate::adapter::picture_layer::PictureLayerTypes> PictureLayerRef<B> {
             self.layer
                 .0
                 .AsPictureLayer()
-                .expect("typed PictureLayer owner")
-                .picture(),
+                .expect("typed PictureLayer owner"),
             c,
         )
     }
-    pub fn LayerRef(&self) -> &LayerRef<B> {
+    pub fn LayerRef(&self) -> &LayerRef {
         &self.layer
     }
 }
-impl<B: MainLayerTypes> LayerRef<B> {
-    pub fn IntoPicture(self) -> Result<PictureLayerRef<B>, Self> {
+impl LayerRef {
+    pub fn IntoPicture(self) -> Result<PictureLayerRef, Self> {
         if self.0.AsPictureLayer().is_some() {
             Ok(PictureLayerRef { layer: self })
         } else {
@@ -2004,48 +2177,43 @@ impl<B: MainLayerTypes> LayerRef<B> {
         }
     }
     // Source static upcast of a native most-derived allocation; no owner clone.
-    pub(crate) fn FromObject(object: impl LayerObject<B> + 'static) -> Self {
+    pub(crate) fn FromObject(object: impl LayerObject + 'static) -> Self {
         Self(Arc::new(object))
     }
-    pub fn SetMaskLayer(&self, mask: Option<PictureLayerRef<B>>, c: &mut LayerContext<'_, B>) {
+    pub fn SetMaskLayer(&self, mask: Option<PictureLayerRef>, c: &mut LayerContext<'_>) {
         self.0.base().SetMaskLayer(self, mask, c);
     }
-    pub fn SetIsDrawable(&self, value: bool, c: &mut LayerContext<'_, B>) {
+    pub fn SetIsDrawable(&self, value: bool, c: &mut LayerContext<'_>) {
         self.0.base().SetIsDrawable(self.0.as_ref(), value, c);
     }
-    pub fn SetHitTestable(&self, value: bool, c: &mut LayerContext<'_, B>) {
+    pub fn SetHitTestable(&self, value: bool, c: &mut LayerContext<'_>) {
         self.0.base().SetHitTestable(value, c);
     }
     pub fn SetSurfaceRange(
         &self,
-        range: B::SurfaceRange,
+        range: SurfaceRange,
         deadline: Option<u32>,
-        c: &mut LayerContext<'_, B>,
-    ) where
-        B: crate::adapter::surface_layer::SurfaceLayerTypes,
-    {
+        c: &mut LayerContext<'_>,
+    ) {
         self.0
             .AsSurfaceLayer()
             .expect("typed SurfaceLayer owner")
-            .SetSurfaceRange(range, deadline, c);
+            .SetRange(range, deadline, c);
     }
-    pub fn SetStretchContentToFillBounds(&self, value: bool, c: &mut LayerContext<'_, B>)
-    where
-        B: crate::adapter::surface_layer::SurfaceLayerTypes,
-    {
+    pub fn SetStretchContentToFillBounds(&self, value: bool, c: &mut LayerContext<'_>) {
         self.0
             .AsSurfaceLayer()
             .expect("typed SurfaceLayer owner")
-            .SetStretchContentToFillBounds(value, c);
+            .SetStretch(value, c);
     }
 }
-impl<B: MainLayerTypes> Layer<B> {
+impl Layer {
     // Source: cc/layers/layer.cc:654-679.
     pub fn SetMaskLayer(
         &self,
-        receiver: &LayerRef<B>,
-        mask: Option<PictureLayerRef<B>>,
-        c: &mut LayerContext<'_, B>,
+        receiver: &LayerRef,
+        mask: Option<PictureLayerRef>,
+        c: &mut LayerContext<'_>,
     ) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         let inputs = self.EnsureLayerTreeInputsAccess(c);
@@ -2093,7 +2261,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetSubtreePropertyChanged(c);
     }
     // Source: cc/layers/layer.cc:823-873.
-    pub fn SetBlendMode(&self, mode: SkBlendMode, c: &mut LayerContext<'_, B>) {
+    pub fn SetBlendMode(&self, mode: SkBlendMode, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         let mut inputs = self.EnsureLayerTreeInputs(c);
         if inputs.blend_mode == mode {
@@ -2141,9 +2309,9 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:1464-1471.
     pub fn SetIsDrawable(
         &self,
-        receiver: &dyn LayerObject<B>,
+        receiver: &dyn LayerObject,
         value: bool,
-        c: &mut LayerContext<'_, B>,
+        c: &mut LayerContext<'_>,
     ) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         if self.inputs_.Read(&self.sync(c)).is_drawable == value {
@@ -2153,11 +2321,11 @@ impl<B: MainLayerTypes> Layer<B> {
         self.UpdateDrawsContent(receiver, c);
     }
     // Source: cc/layers/layer.cc:1624-1626.
-    pub fn HasDrawableContent(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn HasDrawableContent(&self, c: &LayerContext<'_>) -> bool {
         self.inputs_.Read(&self.sync(c)).is_drawable
     }
     // Source: cc/layers/layer.cc:1628-1635.
-    pub fn UpdateDrawsContent(&self, receiver: &dyn LayerObject<B>, c: &mut LayerContext<'_, B>) {
+    pub fn UpdateDrawsContent(&self, receiver: &dyn LayerObject, c: &mut LayerContext<'_>) {
         let value = receiver.HasDrawableContent(c);
         debug_assert!(self.inputs_.Read(&self.sync(c)).is_drawable || !value);
         if !self.SetBitFlag(value, Self::kDrawsContentFlagMask, true, false, c) {
@@ -2187,27 +2355,27 @@ pub fn Are2dAxisAligned<T: crate::adapter::property_tree::PropertyTreeTransform>
         a.Preserves2dAxisAlignment()
     }
 }
-impl<B: MainLayerTypes> Layer<B> {
+impl Layer {
     // Source: cc/layers/layer.h:692-694.
-    pub fn has_transform_node(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn has_transform_node(&self, c: &LayerContext<'_>) -> bool {
         self.GetBitFlag(Self::kHasTransformNodeFlagMask, c)
     }
     // Source: cc/layers/layer.h:213-215.
-    pub fn position(&self, c: &LayerContext<'_, B>) -> PointF {
+    pub fn position(&self, c: &LayerContext<'_>) -> PointF {
         self.layer_tree_inputs(c)
             .map_or_else(PointF::default, |inputs| inputs.position)
     }
     // Source: cc/layers/layer.h:464-467.
-    pub fn scroll_offset(&self, c: &LayerContext<'_, B>) -> PointF {
+    pub fn scroll_offset(&self, c: &LayerContext<'_>) -> PointF {
         self.layer_tree_inputs(c)
             .map_or_else(PointF::default, |inputs| inputs.scroll_offset)
     }
     // Source: cc/layers/layer.h:702-702.
-    pub fn element_id(&self, c: &LayerContext<'_, B>) -> ElementId {
+    pub fn element_id(&self, c: &LayerContext<'_>) -> ElementId {
         self.inputs_.Read(&self.sync(c)).element_id
     }
     // Source: cc/layers/layer.cc:903-910.
-    pub fn SetContentsOpaqueForText(&self, value: bool, c: &mut LayerContext<'_, B>) {
+    pub fn SetContentsOpaqueForText(&self, value: bool, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         if self.inputs_.Read(&self.sync(c)).contents_opaque_for_text == value {
             return;
@@ -2217,7 +2385,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:912-954.
-    pub fn SetPosition(&self, position: PointF, c: &mut LayerContext<'_, B>) {
+    pub fn SetPosition(&self, position: PointF, c: &mut LayerContext<'_>) {
         debug_assert!(!self.IsAttached() || !self.IsUsingLayerLists(c));
         if let Some(parent) = self.parent(c) {
             if parent
@@ -2265,7 +2433,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:971-1007.
-    pub fn SetTransform(&self, transform: &B::Transform, c: &mut LayerContext<'_, B>) {
+    pub fn SetTransform(&self, transform: &Transform<SkRegion>, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         let inputs = self.EnsureLayerTreeInputsAccess(c);
         if inputs.Read().as_ref().unwrap().transform == *transform {
@@ -2300,7 +2468,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:1009-1040.
-    pub fn SetTransformOrigin(&self, origin: Point3F, c: &mut LayerContext<'_, B>) {
+    pub fn SetTransformOrigin(&self, origin: Point3F, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         let inputs = self.EnsureLayerTreeInputsAccess(c);
         {
@@ -2334,7 +2502,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:1042-1059.
-    pub fn SetScrollOffset(&self, offset: PointF, c: &mut LayerContext<'_, B>) {
+    pub fn SetScrollOffset(&self, offset: PointF, c: &mut LayerContext<'_>) {
         if !offset.x().is_finite() || !offset.y().is_finite() {
             return;
         }
@@ -2355,7 +2523,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:1061-1082.
-    pub fn SetScrollOffsetFromImplSide(&self, offset: PointF, c: &mut LayerContext<'_, B>) {
+    pub fn SetScrollOffsetFromImplSide(&self, offset: PointF, c: &mut LayerContext<'_>) {
         if !offset.x().is_finite() || !offset.y().is_finite() {
             return;
         }
@@ -2375,13 +2543,13 @@ impl<B: MainLayerTypes> Layer<B> {
         // Clone only that shared callback capability, then release the field guard;
         // the source explicitly permits this callback to destroy/restructure Layer.
         let callback = inputs.Read().as_ref().unwrap().did_scroll_callback.clone();
-        if !callback.is_null() {
-            callback.Run(offset, self.element_id(c));
+        if let Some(run) = callback.0 {
+            run(offset, self.element_id(c));
         }
         // No Layer access after the native callback.
     }
     // Source: cc/layers/layer.cc:1084-1107.
-    fn UpdatePropertyTreeScrollOffset(&self, c: &mut LayerContext<'_, B>) {
+    fn UpdatePropertyTreeScrollOffset(&self, c: &mut LayerContext<'_>) {
         debug_assert!(self.scrollable(c));
         debug_assert!(!self.IsUsingLayerLists(c));
         if self.scroll_tree_index(c) == kInvalidPropertyNodeId {
@@ -2413,11 +2581,11 @@ impl<B: MainLayerTypes> Layer<B> {
         }
     }
     // Source: cc/layers/layer.cc:1109-1113.
-    pub fn SetDidScrollCallback(&self, callback: B::DidScrollCallback, c: &LayerContext<'_, B>) {
+    pub fn SetDidScrollCallback(&self, callback: DidScrollCallback, c: &LayerContext<'_>) {
         self.EnsureLayerTreeInputs(c).did_scroll_callback = callback;
     }
     // Source: cc/layers/layer.cc:1115-1129.
-    pub fn SetSubtreeCaptureId(&self, id: SubtreeCaptureId, c: &mut LayerContext<'_, B>) {
+    pub fn SetSubtreeCaptureId(&self, id: SubtreeCaptureId, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         let mut inputs = self.EnsureLayerTreeInputs(c);
         if inputs.subtree_capture_id == id {
@@ -2433,7 +2601,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:1131-1154.
-    pub fn SetScrollable(&self, bounds: Size, c: &mut LayerContext<'_, B>) {
+    pub fn SetScrollable(&self, bounds: Size, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         let mut inputs = self.EnsureLayerTreeInputs(c);
         if inputs.scrollable && inputs.scroll_container_bounds == bounds {
@@ -2463,12 +2631,12 @@ impl<B: MainLayerTypes> Layer<B> {
         false
     }
 }
-impl<B: MainLayerTypes> Layer<B> {
+impl Layer {
     // Source: cc/layers/layer.h:1066-1071.
     fn EnsureRareInputs(
         &self,
-        c: &LayerContext<'_, B>,
-    ) -> LiveFieldWrite<std::sync::RwLockWriteGuard<'_, Inputs<B>>, RareInputs<B>> {
+        c: &LayerContext<'_>,
+    ) -> LiveFieldWrite<std::sync::RwLockWriteGuard<'_, Inputs>, RareInputs> {
         let mut inputs = self.inputs_.Write(&self.sync(c));
         if inputs.rare_inputs.is_none() {
             inputs.rare_inputs = Some(Box::new(RareInputs::default()));
@@ -2482,8 +2650,8 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:1160-1172.
     pub fn SetMainThreadScrollHitTestRegion(
         &self,
-        region: &Region<B::RegionBackend>,
-        c: &mut LayerContext<'_, B>,
+        region: &Region<SkRegion>,
+        c: &mut LayerContext<'_>,
     ) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         {
@@ -2507,7 +2675,7 @@ impl<B: MainLayerTypes> Layer<B> {
     pub fn SetNonCompositedScrollHitTestRects(
         &self,
         rects: Vec<ScrollHitTestRect>,
-        c: &mut LayerContext<'_, B>,
+        c: &mut LayerContext<'_>,
     ) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         {
@@ -2530,8 +2698,8 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:1189-1197.
     pub fn SetTouchActionRegion(
         &self,
-        region: TouchActionRegion<B::RegionBackend>,
-        c: &mut LayerContext<'_, B>,
+        region: TouchActionRegion<SkRegion>,
+        c: &mut LayerContext<'_>,
     ) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         if self.inputs_.Read(&self.sync(c)).touch_action_region == region {
@@ -2542,7 +2710,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:1199-1210.
-    pub fn SetCaptureBounds(&self, bounds: B::RegionCaptureBounds, c: &mut LayerContext<'_, B>) {
+    pub fn SetCaptureBounds(&self, bounds: RegionCaptureBounds, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         {
             let inputs = self.inputs_.Read(&self.sync(c));
@@ -2562,8 +2730,8 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:1212-1225.
     pub fn SetTrackedElementRects(
         &self,
-        rects: B::TrackedElementRects,
-        c: &mut LayerContext<'_, B>,
+        rects: TrackedElementRects,
+        c: &mut LayerContext<'_>,
     ) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         {
@@ -2587,8 +2755,8 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:1227-1236.
     pub fn SetWheelEventRegion(
         &self,
-        region: Region<B::RegionBackend>,
-        c: &mut LayerContext<'_, B>,
+        region: Region<SkRegion>,
+        c: &mut LayerContext<'_>,
     ) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         {
@@ -2609,7 +2777,7 @@ impl<B: MainLayerTypes> Layer<B> {
     }
     // Source: cc/layers/layer.cc:1238-1250 (BUILDFLAG(IS_ANDROID)).
     #[cfg(target_os = "android")]
-    pub fn SetXrHitTestOrder(&self, order: Vec<ElementId>, c: &LayerContext<'_, B>) {
+    pub fn SetXrHitTestOrder(&self, order: Vec<ElementId>, c: &LayerContext<'_>) {
         assert!(self.IsPropertyChangeAllowed(c));
         {
             let inputs = self.inputs_.Read(&self.sync(c));
@@ -2624,7 +2792,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.EnsureRareInputs(c).xr_hit_test_order = order;
     }
     // Source: cc/layers/layer.cc:1252-1263.
-    pub fn SetCanvasChildId(&self, id: ElementId, c: &mut LayerContext<'_, B>) {
+    pub fn SetCanvasChildId(&self, id: ElementId, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         {
             let inputs = self.inputs_.Read(&self.sync(c));
@@ -2642,7 +2810,7 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:1265-1281.
     pub fn GetRenderSurfaceReason(
         &self,
-        c: &LayerContext<'_, B>,
+        c: &LayerContext<'_>,
     ) -> crate::cc::trees::effect_node::RenderSurfaceReason {
         use crate::cc::trees::effect_node::RenderSurfaceReason;
         let Some(host) = self.host_id() else {
@@ -2661,7 +2829,7 @@ impl<B: MainLayerTypes> Layer<B> {
         trees.effect_tree().Node(index).render_surface_reason
     }
     // Source: cc/layers/layer.cc:1400-1406.
-    pub fn SetOffsetToTransformParent(&self, offset: Vector2dF, c: &mut LayerContext<'_, B>) {
+    pub fn SetOffsetToTransformParent(&self, offset: Vector2dF, c: &mut LayerContext<'_>) {
         if *self.offset_to_transform_parent_.Read(&self.sync(c)) == offset {
             return;
         }
@@ -2670,7 +2838,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetSubtreePropertyChanged(c);
     }
     // Source: cc/layers/layer.cc:1432-1438.
-    pub fn ClearDebugInfo(&self, c: &mut LayerContext<'_, B>) {
+    pub fn ClearDebugInfo(&self, c: &mut LayerContext<'_>) {
         if self.debug_info_.Read(&self.sync(c)).is_none() {
             return;
         }
@@ -2678,14 +2846,14 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsPushProperties(Self::kChangedGeneralProperty, c);
     }
     // Source: cc/layers/layer.cc:1440-1443.
-    pub fn DebugName(&self, c: &LayerContext<'_, B>) -> String {
+    pub fn DebugName(&self, c: &LayerContext<'_>) -> String {
         self.debug_info_
             .Read(&self.sync(c))
             .as_ref()
             .map_or_else(String::new, |info| info.name.clone())
     }
     // Source: cc/layers/layer.cc:1473-1483.
-    pub fn SetHideLayerAndSubtree(&self, hide: bool, c: &mut LayerContext<'_, B>) {
+    pub fn SetHideLayerAndSubtree(&self, hide: bool, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         let inputs = self.EnsureLayerTreeInputsAccess(c);
         if inputs.Read().as_ref().unwrap().hide_layer_and_subtree == hide {
@@ -2705,7 +2873,7 @@ impl<B: MainLayerTypes> Layer<B> {
         false
     }
     // Source: cc/layers/layer.cc:1641-1644.
-    pub fn Update(&self, _c: &LayerContext<'_, B>) -> bool {
+    pub fn Update(&self, _c: &LayerContext<'_>) -> bool {
         debug_assert!(self.IsAttached());
         false
     }
@@ -2714,28 +2882,28 @@ impl<B: MainLayerTypes> Layer<B> {
         false
     }
     // Source: cc/layers/layer.cc:1650-1653.
-    pub fn UpdateAfterPaintEvent(&self, _c: &LayerContext<'_, B>) -> bool {
+    pub fn UpdateAfterPaintEvent(&self, _c: &LayerContext<'_>) -> bool {
         debug_assert!(self.IsAttached());
         false
     }
     // Source: cc/layers/layer.cc:1687-1689.
-    pub fn OnFilterAnimated(&self, filters: &B::Filters, c: &LayerContext<'_, B>) {
+    pub fn OnFilterAnimated(&self, filters: &FilterOperations, c: &LayerContext<'_>) {
         self.EnsureLayerTreeInputs(c).filters = filters.clone();
     }
     // Source: cc/layers/layer.cc:1691-1693.
-    pub fn OnBackdropFilterAnimated(&self, filters: &B::Filters, c: &LayerContext<'_, B>) {
+    pub fn OnBackdropFilterAnimated(&self, filters: &FilterOperations, c: &LayerContext<'_>) {
         self.EnsureLayerTreeInputs(c).backdrop_filters = filters.clone();
     }
     // Source: cc/layers/layer.cc:1695-1697.
-    pub fn OnOpacityAnimated(&self, opacity: f32, c: &LayerContext<'_, B>) {
+    pub fn OnOpacityAnimated(&self, opacity: f32, c: &LayerContext<'_>) {
         self.EnsureLayerTreeInputs(c).opacity = opacity;
     }
     // Source: cc/layers/layer.cc:1699-1701.
-    pub fn OnTransformAnimated(&self, transform: &B::Transform, c: &LayerContext<'_, B>) {
+    pub fn OnTransformAnimated(&self, transform: &Transform<SkRegion>, c: &LayerContext<'_>) {
         self.EnsureLayerTreeInputs(c).transform = transform.clone();
     }
     // Source: cc/layers/layer.cc:1703-1714.
-    pub fn SetTrilinearFiltering(&self, value: bool, c: &mut LayerContext<'_, B>) {
+    pub fn SetTrilinearFiltering(&self, value: bool, c: &mut LayerContext<'_>) {
         let inputs = self.EnsureLayerTreeInputsAccess(c);
         if inputs.Read().as_ref().unwrap().trilinear_filtering == value {
             return;
@@ -2746,19 +2914,19 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.h:720-722.
-    pub fn mirror_count(&self, c: &LayerContext<'_, B>) -> i32 {
+    pub fn mirror_count(&self, c: &LayerContext<'_>) -> i32 {
         self.layer_tree_inputs(c).map_or(0, |v| v.mirror_count)
     }
     // Source: cc/layers/layer.cc:1716-1718.
-    pub fn IncrementMirrorCount(&self, c: &mut LayerContext<'_, B>) {
+    pub fn IncrementMirrorCount(&self, c: &mut LayerContext<'_>) {
         self.SetMirrorCount(self.mirror_count(c) + 1, c);
     }
     // Source: cc/layers/layer.cc:1720-1722.
-    pub fn DecrementMirrorCount(&self, c: &mut LayerContext<'_, B>) {
+    pub fn DecrementMirrorCount(&self, c: &mut LayerContext<'_>) {
         self.SetMirrorCount(self.mirror_count(c) - 1, c);
     }
     // Source: cc/layers/layer.cc:1724-1736.
-    fn SetMirrorCount(&self, count: i32, c: &mut LayerContext<'_, B>) {
+    fn SetMirrorCount(&self, count: i32, c: &mut LayerContext<'_>) {
         let inputs = self.EnsureLayerTreeInputsAccess(c);
         let old = inputs.Read().as_ref().unwrap().mirror_count;
         if old == count {
@@ -2778,15 +2946,15 @@ impl<B: MainLayerTypes> Layer<B> {
         crate::adapter::layer_tree_impl::ElementListType::ACTIVE
     }
     // Source: cc/layers/layer.cc:1753.
-    pub fn RunMicroBenchmark(&self, _benchmark: &mut B::MicroBenchmark) {}
+    pub fn RunMicroBenchmark(&self, _benchmark: &mut MicroBenchmark) {}
     // Source: cc/layers/layer.cc:1779-1788.
-    pub fn SetFilterQuality(&self, quality: B::FilterQuality, c: &mut LayerContext<'_, B>) {
+    pub fn SetFilterQuality(&self, quality: CpuFilterQuality, c: &mut LayerContext<'_>) {
         let old = self
             .inputs_
             .Read(&self.sync(c))
             .rare_inputs
             .as_ref()
-            .map_or_else(B::FilterQuality::default, |v| v.filter_quality);
+            .map_or_else(CpuFilterQuality::default, |v| v.filter_quality);
         if old == quality {
             return;
         }
@@ -2794,13 +2962,13 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:1790-1802.
-    pub fn SetDynamicRangeLimit(&self, limit: B::DynamicRangeLimit, c: &mut LayerContext<'_, B>) {
+    pub fn SetDynamicRangeLimit(&self, limit: DynamicRangeLimit, c: &mut LayerContext<'_>) {
         let old = self
             .inputs_
             .Read(&self.sync(c))
             .rare_inputs
             .as_ref()
-            .map_or_else(B::DynamicRangeLimit::default, |v| v.dynamic_range_limit);
+            .map_or_else(DynamicRangeLimit::default, |v| v.dynamic_range_limit);
         if old == limit {
             return;
         }
@@ -2808,13 +2976,13 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsCommit(c);
     }
 }
-impl<B: MainLayerTypes> Layer<B> {
+impl Layer {
     // Source: cc/layers/layer.cc:1485-1500.
     pub fn SetNeedsDisplayRect(
         &self,
-        receiver: &(impl LayerObject<B> + ?Sized),
+        receiver: &(impl LayerObject + ?Sized),
         rect: &Rect,
-        c: &mut LayerContext<'_, B>,
+        c: &mut LayerContext<'_>,
     ) {
         if rect.IsEmpty() {
             return;
@@ -2834,12 +3002,12 @@ impl<B: MainLayerTypes> Layer<B> {
         }
     }
     // Source: cc/layers/layer.cc:1510-1581.
-    pub fn PushDirtyPropertiesTo<T: MainLayerImpl<B>>(
+    pub fn PushDirtyPropertiesTo<T: MainLayerImpl<MainFamily>>(
         &self,
         layer: &mut T,
         dirty: u8,
-        commit: &mut crate::cc::trees::commit_state::CommitState<B>,
-        c: &mut LayerContext<'_, B>,
+        commit: &mut crate::cc::trees::commit_state::CommitState<MainFamily>,
+        c: &mut LayerContext<'_>,
         impl_tree: &mut T::ImplContext<'_>,
     ) {
         let trees = &commit.property_trees;
@@ -2909,8 +3077,8 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:1596-1617.
     pub fn TakeCopyRequests(
         &self,
-        requests: &mut Vec<Option<Box<B::CopyOutputRequest>>>,
-        c: &LayerContext<'_, B>,
+        requests: &mut Vec<Option<Box<CopyOutputRequest>>>,
+        c: &LayerContext<'_>,
     ) {
         if self.layer_tree_inputs(c).is_none() {
             return;
@@ -2940,12 +3108,12 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.cc:1619-1622.
     pub fn CreateLayerImpl<L>(
         &self,
-        tree: &mut dyn crate::adapter::main_layer::LayerImplFactory<L>,
+        tree: &mut dyn LayerImplFactory<L>,
     ) -> Box<L> {
         tree.CreateLayer(self.id())
     }
     // Source: cc/layers/layer.cc:1755-1771.
-    pub fn SetElementId(&self, id: ElementId, c: &mut LayerContext<'_, B>) {
+    pub fn SetElementId(&self, id: ElementId, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         if self.inputs_.Read(&self.sync(c)).element_id == id {
             return;
@@ -2968,7 +3136,7 @@ impl<B: MainLayerTypes> Layer<B> {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:1773-1777.
-    pub fn ScreenSpaceTransform(&self, c: &LayerContext<'_, B>) -> B::Transform {
+    pub fn ScreenSpaceTransform(&self, c: &LayerContext<'_>) -> Transform<SkRegion> {
         debug_assert_ne!(
             *self.transform_tree_index_.Read(&self.sync(c)),
             kInvalidPropertyNodeId
@@ -2982,41 +3150,41 @@ impl<B: MainLayerTypes> Layer<B> {
         )
     }
 }
-impl<B: MainLayerTypes> Layer<B> {
+impl Layer {
     // Source: cc/layers/layer.h:146-146.
     pub fn children(
         &self,
-        c: &LayerContext<'_, B>,
-    ) -> impl std::ops::Deref<Target = Vec<LayerRef<B>>> + '_ {
+        c: &LayerContext<'_>,
+    ) -> impl std::ops::Deref<Target = Vec<LayerRef>> + '_ {
         LiveFieldRead::new(self.inputs_.Read(&self.sync(c)), |v| &v.children)
     }
     // Source: cc/layers/layer.h:162-165. Native raw_ptr is resolved per call.
     pub fn layer_tree_host<'a>(
         &self,
-        c: &'a LayerContext<'_, B>,
-    ) -> Option<&'a dyn MainLayerHostRead<B>> {
+        c: &'a LayerContext<'_>,
+    ) -> Option<&'a dyn MainLayerHostRead> {
         debug_assert!(!self.IsAttached() || self.IsMainThread(c));
         self.host_id().map(|id| c.Host(id))
     }
     // Source: cc/layers/layer.h:175-177.
-    pub fn HasCopyRequest(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn HasCopyRequest(&self, c: &LayerContext<'_>) -> bool {
         self.layer_tree_inputs(c)
             .is_some_and(|v| !v.copy_requests.is_empty())
     }
     // Source: cc/layers/layer.h:279-282.
-    pub fn update_rect(&self, c: &LayerContext<'_, B>) -> impl std::ops::Deref<Target = Rect> + '_ {
+    pub fn update_rect(&self, c: &LayerContext<'_>) -> impl std::ops::Deref<Target = Rect> + '_ {
         debug_assert!(!self.IsAttached() || self.IsMainThread(c));
         self.update_rect_.read().unwrap()
     }
     // Source: cc/layers/layer.h:283-286.
-    pub fn ResetUpdateRect(&self, c: &LayerContext<'_, B>) {
+    pub fn ResetUpdateRect(&self, c: &LayerContext<'_>) {
         debug_assert!(!self.IsAttached() || self.IsMainThread(c));
         *self.update_rect_.write().unwrap() = Rect::default();
     }
     // Source: cc/layers/layer.h:302-305.
     pub fn corner_radii(
         &self,
-        c: &LayerContext<'_, B>,
+        c: &LayerContext<'_>,
     ) -> impl std::ops::Deref<Target = RoundedCornersF> + '_ {
         match self.layer_tree_inputs(c) {
             Some(v) => ReadOrDefault::Read(LiveFieldRead::new(v, |v| &v.corner_radii)),
@@ -3024,18 +3192,18 @@ impl<B: MainLayerTypes> Layer<B> {
         }
     }
     // Source: cc/layers/layer.h:307-307.
-    pub fn HasRoundedCorner(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn HasRoundedCorner(&self, c: &LayerContext<'_>) -> bool {
         !self.corner_radii(c).IsEmpty()
     }
     // Source: cc/layers/layer.h:315-317.
-    pub fn is_fast_rounded_corner(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn is_fast_rounded_corner(&self, c: &LayerContext<'_>) -> bool {
         self.layer_tree_inputs(c)
             .is_some_and(|v| v.is_fast_rounded_corner)
     }
     // Source: cc/layers/layer.h:328-331.
     pub fn gradient_mask(
         &self,
-        c: &LayerContext<'_, B>,
+        c: &LayerContext<'_>,
     ) -> impl std::ops::Deref<Target = LinearGradient> + '_ {
         match self.layer_tree_inputs(c) {
             Some(v) => ReadOrDefault::Read(LiveFieldRead::new(v, |v| &v.gradient_mask)),
@@ -3043,75 +3211,75 @@ impl<B: MainLayerTypes> Layer<B> {
         }
     }
     // Source: cc/layers/layer.h:332-332.
-    pub fn HasGradientMask(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn HasGradientMask(&self, c: &LayerContext<'_>) -> bool {
         !self.gradient_mask(c).steps.is_empty()
     }
     // Source: cc/layers/layer.h:334-334.
-    pub fn HasMaskFilter(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn HasMaskFilter(&self, c: &LayerContext<'_>) -> bool {
         self.HasRoundedCorner(c) || self.HasGradientMask(c)
     }
     // Source: cc/layers/layer.h:343-345.
-    pub fn opacity(&self, c: &LayerContext<'_, B>) -> f32 {
+    pub fn opacity(&self, c: &LayerContext<'_>) -> f32 {
         self.layer_tree_inputs(c).map_or(1., |v| v.opacity)
     }
     // Source: cc/layers/layer.h:357-360.
-    pub fn blend_mode(&self, c: &LayerContext<'_, B>) -> SkBlendMode {
+    pub fn blend_mode(&self, c: &LayerContext<'_>) -> SkBlendMode {
         self.layer_tree_inputs(c)
             .map_or(SkBlendMode::kSrcOver, |v| v.blend_mode)
     }
     // Source: cc/layers/layer.h:367-370. Native getter returns a value copy.
-    pub fn filters(&self, c: &LayerContext<'_, B>) -> B::Filters {
+    pub fn filters(&self, c: &LayerContext<'_>) -> FilterOperations {
         self.layer_tree_inputs(c)
-            .map_or_else(B::Filters::default, |v| v.filters.clone())
+            .map_or_else(FilterOperations::default, |v| v.filters.clone())
     }
     // Source: cc/layers/layer.h:377-380. Native getter returns a value copy.
-    pub fn backdrop_filters(&self, c: &LayerContext<'_, B>) -> B::Filters {
+    pub fn backdrop_filters(&self, c: &LayerContext<'_>) -> FilterOperations {
         self.layer_tree_inputs(c)
-            .map_or_else(B::Filters::default, |v| v.backdrop_filters.clone())
+            .map_or_else(FilterOperations::default, |v| v.backdrop_filters.clone())
     }
     // Source: cc/layers/layer.h:388-391. Native getter returns an optional value copy.
-    pub fn backdrop_filter_bounds(&self, c: &LayerContext<'_, B>) -> Option<B::Path> {
+    pub fn backdrop_filter_bounds(&self, c: &LayerContext<'_>) -> Option<SkPath> {
         self.layer_tree_inputs(c)
             .and_then(|v| v.backdrop_filter_bounds.clone())
     }
     // Source: cc/layers/layer.h:395-398.
-    pub fn backdrop_filter_quality(&self, c: &LayerContext<'_, B>) -> f32 {
+    pub fn backdrop_filter_quality(&self, c: &LayerContext<'_>) -> f32 {
         self.layer_tree_inputs(c)
             .map_or(1., |v| v.backdrop_filter_quality)
     }
     // Source: cc/layers/layer.h:419-421.
-    pub fn contents_opaque_for_text(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn contents_opaque_for_text(&self, c: &LayerContext<'_>) -> bool {
         self.inputs_.Read(&self.sync(c)).contents_opaque_for_text
     }
     // Source: cc/layers/layer.h:426-428.
-    pub fn hit_test_opaqueness(&self, c: &LayerContext<'_, B>) -> HitTestOpaqueness {
+    pub fn hit_test_opaqueness(&self, c: &LayerContext<'_>) -> HitTestOpaqueness {
         self.inputs_.Read(&self.sync(c)).hit_test_opaqueness
     }
     // Source: cc/layers/layer.h:434-437.
     pub fn transform(
         &self,
-        c: &LayerContext<'_, B>,
-    ) -> impl std::ops::Deref<Target = B::Transform> + '_ {
+        c: &LayerContext<'_>,
+    ) -> impl std::ops::Deref<Target = Transform<SkRegion>> + '_ {
         match self.layer_tree_inputs(c) {
             Some(v) => ReadOrDefault::Read(LiveFieldRead::new(v, |v| &v.transform)),
-            None => ReadOrDefault::Default(B::Transform::default()),
+            None => ReadOrDefault::Default(Transform<SkRegion>::default()),
         }
     }
     // Source: cc/layers/layer.h:453-456.
-    pub fn transform_origin(&self, c: &LayerContext<'_, B>) -> Point3F {
+    pub fn transform_origin(&self, c: &LayerContext<'_>) -> Point3F {
         self.layer_tree_inputs(c)
             .map_or_else(Point3F::default, |v| v.transform_origin)
     }
     // Source: cc/layers/layer.h:483-486.
-    pub fn scroll_container_bounds(&self, c: &LayerContext<'_, B>) -> Size {
+    pub fn scroll_container_bounds(&self, c: &LayerContext<'_>) -> Size {
         self.layer_tree_inputs(c)
             .map_or_else(Size::default, |v| v.scroll_container_bounds)
     }
     // Source: cc/layers/layer.h:497-501.
     pub fn main_thread_scroll_hit_test_region(
         &self,
-        c: &LayerContext<'_, B>,
-    ) -> impl std::ops::Deref<Target = Region<B::RegionBackend>> + '_ {
+        c: &LayerContext<'_>,
+    ) -> impl std::ops::Deref<Target = Region<SkRegion>> + '_ {
         let inputs = self.inputs_.Read(&self.sync(c));
         if inputs.rare_inputs.is_some() {
             ReadOrDefault::Read(LiveFieldRead::new(inputs, |v| {
@@ -3127,7 +3295,7 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.h:508-514.
     pub fn non_composited_scroll_hit_test_rects(
         &self,
-        c: &LayerContext<'_, B>,
+        c: &LayerContext<'_>,
     ) -> Option<impl std::ops::Deref<Target = Vec<ScrollHitTestRect>> + '_> {
         let inputs = self.inputs_.Read(&self.sync(c));
         if inputs.rare_inputs.is_some() {
@@ -3144,43 +3312,43 @@ impl<B: MainLayerTypes> Layer<B> {
     // Source: cc/layers/layer.h:522-524.
     pub fn touch_action_region(
         &self,
-        c: &LayerContext<'_, B>,
-    ) -> impl std::ops::Deref<Target = TouchActionRegion<B::RegionBackend>> + '_ {
+        c: &LayerContext<'_>,
+    ) -> impl std::ops::Deref<Target = TouchActionRegion<SkRegion>> + '_ {
         LiveFieldRead::new(self.inputs_.Read(&self.sync(c)), |v| &v.touch_action_region)
     }
     // Source: cc/layers/layer.h:528-532.
     pub fn capture_bounds(
         &self,
-        c: &LayerContext<'_, B>,
-    ) -> impl std::ops::Deref<Target = B::RegionCaptureBounds> + '_ {
+        c: &LayerContext<'_>,
+    ) -> impl std::ops::Deref<Target = RegionCaptureBounds> + '_ {
         let inputs = self.inputs_.Read(&self.sync(c));
         if inputs.rare_inputs.is_some() {
             ReadOrDefault::Read(LiveFieldRead::new(inputs, |v| {
                 &v.rare_inputs.as_ref().unwrap().capture_bounds
             }))
         } else {
-            ReadOrDefault::Default(B::RegionCaptureBounds::default())
+            ReadOrDefault::Default(RegionCaptureBounds::default())
         }
     }
     // Source: cc/layers/layer.h:537-542.
     pub fn tracked_element_rects(
         &self,
-        c: &LayerContext<'_, B>,
-    ) -> impl std::ops::Deref<Target = B::TrackedElementRects> + '_ {
+        c: &LayerContext<'_>,
+    ) -> impl std::ops::Deref<Target = TrackedElementRects> + '_ {
         let inputs = self.inputs_.Read(&self.sync(c));
         if inputs.rare_inputs.is_some() {
             ReadOrDefault::Read(LiveFieldRead::new(inputs, |v| {
                 &v.rare_inputs.as_ref().unwrap().tracked_element_rects
             }))
         } else {
-            ReadOrDefault::Default(B::TrackedElementRects::default())
+            ReadOrDefault::Default(TrackedElementRects::default())
         }
     }
     // Source: cc/layers/layer.h:550-554.
     pub fn wheel_event_region(
         &self,
-        c: &LayerContext<'_, B>,
-    ) -> impl std::ops::Deref<Target = Region<B::RegionBackend>> + '_ {
+        c: &LayerContext<'_>,
+    ) -> impl std::ops::Deref<Target = Region<SkRegion>> + '_ {
         let inputs = self.inputs_.Read(&self.sync(c));
         if inputs.rare_inputs.is_some() {
             ReadOrDefault::Read(LiveFieldRead::new(inputs, |v| {
@@ -3194,7 +3362,7 @@ impl<B: MainLayerTypes> Layer<B> {
     #[cfg(target_os = "android")]
     pub fn xr_hit_test_order(
         &self,
-        c: &LayerContext<'_, B>,
+        c: &LayerContext<'_>,
     ) -> Option<impl std::ops::Deref<Target = Vec<ElementId>> + '_> {
         let inputs = self.inputs_.Read(&self.sync(c));
         if inputs.rare_inputs.is_some() {
@@ -3206,7 +3374,7 @@ impl<B: MainLayerTypes> Layer<B> {
         }
     }
     // Source: cc/layers/layer.h:569-574.
-    pub fn canvas_child_id(&self, c: &LayerContext<'_, B>) -> ElementId {
+    pub fn canvas_child_id(&self, c: &LayerContext<'_>) -> ElementId {
         self.inputs_
             .Read(&self.sync(c))
             .rare_inputs
@@ -3214,21 +3382,21 @@ impl<B: MainLayerTypes> Layer<B> {
             .map_or_else(ElementId::default, |v| v.canvas_child_id)
     }
     // Source: cc/layers/layer.h:602-606.
-    pub fn subtree_capture_id(&self, c: &LayerContext<'_, B>) -> SubtreeCaptureId {
+    pub fn subtree_capture_id(&self, c: &LayerContext<'_>) -> SubtreeCaptureId {
         self.layer_tree_inputs(c)
             .map_or_else(SubtreeCaptureId::default, |v| v.subtree_capture_id)
     }
     // Source: cc/layers/layer.h:618-621.
-    pub fn SetCacheRenderSurface(&self, value: bool, c: &mut LayerContext<'_, B>) {
+    pub fn SetCacheRenderSurface(&self, value: bool, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         self.SetBitFlag(value, Self::kCacheRenderSurfaceFlagMask, true, false, c);
     }
     // Source: cc/layers/layer.h:622-624.
-    pub fn cache_render_surface(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn cache_render_surface(&self, c: &LayerContext<'_>) -> bool {
         self.GetBitFlag(Self::kCacheRenderSurfaceFlagMask, c)
     }
     // Source: cc/layers/layer.h:635-639.
-    pub fn SetForceRenderSurfaceForTesting(&self, value: bool, c: &mut LayerContext<'_, B>) {
+    pub fn SetForceRenderSurfaceForTesting(&self, value: bool, c: &mut LayerContext<'_>) {
         debug_assert!(self.IsPropertyChangeAllowed(c));
         self.SetBitFlag(
             value,
@@ -3239,32 +3407,32 @@ impl<B: MainLayerTypes> Layer<B> {
         );
     }
     // Source: cc/layers/layer.h:640-642.
-    pub fn force_render_surface_for_testing(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn force_render_surface_for_testing(&self, c: &LayerContext<'_>) -> bool {
         self.GetBitFlag(Self::kForceRenderSurfaceForTestingFlagMask, c)
     }
     // Source: cc/layers/layer.h:668-670.
-    pub fn hide_layer_and_subtree(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn hide_layer_and_subtree(&self, c: &LayerContext<'_>) -> bool {
         self.layer_tree_inputs(c)
             .is_some_and(|v| v.hide_layer_and_subtree)
     }
     // Source: cc/layers/layer.h:697-697.
-    pub fn SetHasClipNode(&self, value: bool, c: &mut LayerContext<'_, B>) {
+    pub fn SetHasClipNode(&self, value: bool, c: &mut LayerContext<'_>) {
         self.SetBitFlag(value, Self::kHasClipNodeFlagMask, false, false, c);
     }
     // Source: cc/layers/layer.h:698-698.
-    pub fn has_clip_node(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn has_clip_node(&self, c: &LayerContext<'_>) -> bool {
         self.GetBitFlag(Self::kHasClipNodeFlagMask, c)
     }
     // Source: cc/layers/layer.h:712-714.
-    pub fn trilinear_filtering(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn trilinear_filtering(&self, c: &LayerContext<'_>) -> bool {
         self.layer_tree_inputs(c)
             .is_some_and(|v| v.trilinear_filtering)
     }
     // Source: cc/layers/layer.h:737-737.
     pub fn debug_info(
         &self,
-        c: &LayerContext<'_, B>,
-    ) -> Option<impl std::ops::Deref<Target = LayerDebugInfo<B::NodeId>> + '_> {
+        c: &LayerContext<'_>,
+    ) -> Option<impl std::ops::Deref<Target = LayerDebugInfo<NodeId>> + '_> {
         let info = self.debug_info_.Read(&self.sync(c));
         if info.is_some() {
             Some(LiveFieldRead::new(info, |v| v.as_ref().unwrap().as_ref()))
@@ -3273,27 +3441,27 @@ impl<B: MainLayerTypes> Layer<B> {
         }
     }
     // Source: cc/layers/layer.h:804-806.
-    pub fn ClearChangedPushPropertiesForTesting(&self, c: &LayerContext<'_, B>) {
+    pub fn ClearChangedPushPropertiesForTesting(&self, c: &LayerContext<'_>) {
         *self.changed_properties_.Write(&self.sync(c)) = 0;
     }
     // Source: cc/layers/layer.h:839-841.
-    pub fn ClearSubtreePropertyChangedForTesting(&self, c: &LayerContext<'_, B>) {
+    pub fn ClearSubtreePropertyChangedForTesting(&self, c: &LayerContext<'_>) {
         *self.subtree_property_changed_.Write(&self.sync(c)) = false;
     }
     // Source: cc/layers/layer.h:842-844.
-    pub fn subtree_property_changed(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn subtree_property_changed(&self, c: &LayerContext<'_>) -> bool {
         *self.subtree_property_changed_.Read(&self.sync(c))
     }
     // Source: cc/layers/layer.h:861-863.
-    pub fn SetSubtreeHasCopyRequest(&self, value: bool, c: &mut LayerContext<'_, B>) {
+    pub fn SetSubtreeHasCopyRequest(&self, value: bool, c: &mut LayerContext<'_>) {
         self.SetBitFlag(value, Self::kSubtreeHasCopyRequestFlagMask, false, false, c);
     }
     // Source: cc/layers/layer.h:864-866.
-    pub fn subtree_has_copy_request(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn subtree_has_copy_request(&self, c: &LayerContext<'_>) -> bool {
         self.GetBitFlag(Self::kSubtreeHasCopyRequestFlagMask, c)
     }
     // Source: cc/layers/layer.h:875-878.
-    pub fn SetShouldCheckBackfaceVisibility(&self, value: bool, c: &mut LayerContext<'_, B>) {
+    pub fn SetShouldCheckBackfaceVisibility(&self, value: bool, c: &mut LayerContext<'_>) {
         self.SetBitFlag(
             value,
             Self::kShouldCheckBackfaceVisibilityFlagMask,
@@ -3303,11 +3471,11 @@ impl<B: MainLayerTypes> Layer<B> {
         );
     }
     // Source: cc/layers/layer.h:879-881.
-    pub fn should_check_backface_visibility(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn should_check_backface_visibility(&self, c: &LayerContext<'_>) -> bool {
         self.GetBitFlag(Self::kShouldCheckBackfaceVisibilityFlagMask, c)
     }
     // Source: cc/layers/layer.h:950-953.
-    pub fn IncreasePaintCount(&self, c: &LayerContext<'_, B>) {
+    pub fn IncreasePaintCount(&self, c: &LayerContext<'_>) {
         if self.debug_info_.Read(&self.sync(c)).is_some() {
             self.debug_info_
                 .Write(&self.sync(c))
@@ -3352,9 +3520,9 @@ impl Drop for IgnoreSetNeedsCommit<'_> {
         *self.value.write().unwrap() = self.old;
     }
 }
-impl<B: MainLayerTypes> Layer<B> {
+impl Layer {
     // Source: cc/layers/layer.cc:1445-1462. Native diagnostic formatting.
-    pub fn ToString(&self, c: &LayerContext<'_, B>) -> String {
+    pub fn ToString(&self, c: &LayerContext<'_>) -> String {
         let bounds = self.bounds(c);
         let offset = self.offset_to_transform_parent(c);
         format!(
@@ -3377,41 +3545,41 @@ impl<B: MainLayerTypes> Layer<B> {
     /// Rust-only scoped synchronization view, not a cached thread/host state.
     pub fn Synchronization<'a, 'c>(
         &self,
-        c: &'a LayerContext<'c, B>,
-    ) -> impl ProtectedSequenceSynchronizer + 'a + use<'a, 'c, B> {
+        c: &'a LayerContext<'c>,
+    ) -> impl ProtectedSequenceSynchronizer + 'a + use<'a, 'c> {
         self.sync(c)
     }
 }
-impl<B: MainLayerTypes> LayerRef<B> {
+impl LayerRef {
     // Source: cc/layers/layer.h:276-276. Dispatch the most-derived native slot.
-    pub fn SetNeedsDisplay(&self, c: &mut LayerContext<'_, B>) {
+    pub fn SetNeedsDisplay(&self, c: &mut LayerContext<'_>) {
         let bounds = self.bounds(c);
         let rect = Rect::new(0, 0, bounds.width(), bounds.height());
         drop(bounds);
         self.0.SetNeedsDisplayRect(&rect, c);
     }
-    pub fn SetNeedsDisplayRect(&self, rect: &Rect, c: &mut LayerContext<'_, B>) {
+    pub fn SetNeedsDisplayRect(&self, rect: &Rect, c: &mut LayerContext<'_>) {
         self.0.SetNeedsDisplayRect(rect, c);
     }
-    pub fn SetBackgroundColor(&self, value: Color4f, c: &mut LayerContext<'_, B>) {
+    pub fn SetBackgroundColor(&self, value: Color4f, c: &mut LayerContext<'_>) {
         self.0.SetBackgroundColor(value, c);
     }
-    pub fn SetOpacity(&self, value: f32, c: &mut LayerContext<'_, B>) {
+    pub fn SetOpacity(&self, value: f32, c: &mut LayerContext<'_>) {
         self.0.SetOpacity(value, c);
     }
-    pub fn RequiresSetNeedsDisplayOnHdrHeadroomChange(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn RequiresSetNeedsDisplayOnHdrHeadroomChange(&self, c: &LayerContext<'_>) -> bool {
         self.0.RequiresSetNeedsDisplayOnHdrHeadroomChange(c)
     }
-    pub fn GetPicture(&self, c: &mut LayerContext<'_, B>) -> Option<Arc<B::Picture>> {
+    pub fn GetPicture(&self, c: &mut LayerContext<'_>) -> Option<Arc<Picture>> {
         self.0.GetPicture(c)
     }
-    pub fn Update(&self, c: &mut LayerContext<'_, B>) -> bool {
+    pub fn Update(&self, c: &mut LayerContext<'_>) -> bool {
         self.0.Update(c)
     }
     pub fn MayUpdateAfterPaintEvent(&self) -> bool {
         self.0.MayUpdateAfterPaintEvent()
     }
-    pub fn UpdateAfterPaintEvent(&self, c: &mut LayerContext<'_, B>) -> bool {
+    pub fn UpdateAfterPaintEvent(&self, c: &mut LayerContext<'_>) -> bool {
         self.0.UpdateAfterPaintEvent(c)
     }
     pub fn IsSnappedToPixelGridInTarget(&self) -> bool {
@@ -3434,52 +3602,52 @@ impl<B: MainLayerTypes> LayerRef<B> {
     pub fn CaptureContent(
         &self,
         rect: &Rect,
-        content: &mut Vec<B::NodeInfo>,
-        c: &mut LayerContext<'_, B>,
+        content: &mut Vec<NodeInfo>,
+        c: &mut LayerContext<'_>,
     ) {
         self.0.CaptureContent(rect, content, c);
     }
     pub fn RunMicroBenchmark(
         &self,
-        benchmark: &mut B::MicroBenchmark,
-        c: &mut LayerContext<'_, B>,
+        benchmark: &mut MicroBenchmark,
+        c: &mut LayerContext<'_>,
     ) {
         self.0.RunMicroBenchmark(benchmark, c);
     }
 }
-impl<B: DerivedLayerTypes> LayerRef<B> {
+impl LayerRef {
     pub fn CreateLayerImpl<L>(
         &self,
-        tree: &mut dyn crate::adapter::main_layer::LayerImplFactory<L>,
-        c: &mut LayerContext<'_, B>,
+        tree: &mut dyn LayerImplFactory<L>,
+        c: &mut LayerContext<'_>,
     ) -> Box<L> {
         self.0.CreateLayerImpl(tree, c)
     }
-    pub fn PushDirtyPropertiesTo<T: MainLayerPushTarget<B>>(
+    pub fn PushDirtyPropertiesTo<T: MainLayerPushTarget>(
         &self,
         target: &mut T,
         dirty: u8,
-        commit: &mut crate::cc::trees::commit_state::CommitState<B>,
-        c: &mut LayerContext<'_, B>,
+        commit: &mut crate::cc::trees::commit_state::CommitState<MainFamily>,
+        c: &mut LayerContext<'_>,
         impl_tree: &mut T::ImplContext<'_>,
     ) {
         self.0
             .PushDirtyPropertiesTo(target, dirty, commit, c, impl_tree);
     }
-    pub fn PushPropertiesTo<T: MainLayerPushTarget<B>>(
+    pub fn PushPropertiesTo<T: MainLayerPushTarget>(
         &self,
         target: &mut T,
-        commit: &mut crate::cc::trees::commit_state::CommitState<B>,
-        c: &mut LayerContext<'_, B>,
+        commit: &mut crate::cc::trees::commit_state::CommitState<MainFamily>,
+        c: &mut LayerContext<'_>,
         impl_tree: &mut T::ImplContext<'_>,
     ) {
         self.0.PushPropertiesTo(target, commit, c, impl_tree);
     }
 }
 
-impl<B: MainLayerTypes> Layer<B> {
+impl Layer {
     // Source: cc/layers/layer.h:119-119. Writable raw parent query has the source wait.
-    pub fn mutable_parent(&self, c: &LayerContext<'_, B>) -> Option<LayerBorrow<B>> {
+    pub fn mutable_parent(&self, c: &LayerContext<'_>) -> Option<LayerBorrow> {
         self.parent_
             .Write(&self.sync(c))
             .as_ref()
@@ -3487,29 +3655,29 @@ impl<B: MainLayerTypes> Layer<B> {
             .map(LayerBorrow)
     }
     // Source: cc/layers/layer.h:812-814.
-    pub fn set_property_tree_sequence_number(&self, sequence: i32, c: &LayerContext<'_, B>) {
+    pub fn set_property_tree_sequence_number(&self, sequence: i32, c: &LayerContext<'_>) {
         *self.property_tree_sequence_number_.Write(&self.sync(c)) = sequence;
     }
     // Source: cc/layers/layer.h:815-817.
-    pub fn property_tree_sequence_number(&self, c: &LayerContext<'_, B>) -> i32 {
+    pub fn property_tree_sequence_number(&self, c: &LayerContext<'_>) -> i32 {
         *self.property_tree_sequence_number_.Read(&self.sync(c))
     }
     // Source: cc/layers/layer.h:384-386. Rust overload name preserves its gfx input.
     pub fn SetBackdropFilterBoundsRRect(
         &self,
         bounds: &crate::adapter::geometry::RRectF,
-        c: &LayerContext<'_, B>,
+        c: &LayerContext<'_>,
     ) {
-        self.SetBackdropFilterBounds(&B::Path::FromRRect(bounds), c);
+        self.SetBackdropFilterBounds(&crate::skia_path::SkPathFromRRect(bounds), c);
     }
 }
-impl<B: MainLayerTypes> LayerBorrow<B> {
+impl LayerBorrow {
     /// The native raw pointer is usable only within this synchronous source
     /// scope. The higher-ranked lifetime prevents a resident reference escaping.
     pub fn WithSource<R>(
         &self,
-        c: &mut LayerContext<'_, B>,
-        f: impl for<'s> FnOnce(&'s dyn LayerObject<B>, &'s mut LayerContext<'_, B>) -> R,
+        c: &mut LayerContext<'_>,
+        f: impl for<'s> FnOnce(&'s dyn LayerObject, &'s mut LayerContext<'_>) -> R,
     ) -> R {
         f(self.object(c), c)
     }
@@ -3525,32 +3693,32 @@ impl<B: MainLayerTypes> LayerBorrow<B> {
 // sequence capability; kIdentityTransform/kNoRoundedCornersF and external Empty
 // constants are the absent ReadOrDefault branches. Their native identity/zero
 // defaults are value semantics; present fields always stay borrowed resident.
-impl<B: MainLayerTypes> Clone for LayerBorrow<B> {
+impl Clone for LayerBorrow {
     // Native raw pointer copy; deliberately leaves the native owner count alone.
     fn clone(&self) -> Self {
         Self(Arc::clone(&self.0))
     }
 }
-impl<B: MainLayerTypes> PartialEq for LayerBorrow<B> {
+impl PartialEq for LayerBorrow {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
-impl<B: MainLayerTypes> Eq for LayerBorrow<B> {}
-impl<B: MainLayerTypes> LayerBorrow<B> {
+impl Eq for LayerBorrow {}
+impl LayerBorrow {
     pub fn WithSourceRef<R>(
         &self,
-        c: &LayerContext<'_, B>,
-        f: impl for<'s> FnOnce(&'s dyn LayerObject<B>, &'s LayerContext<'_, B>) -> R,
+        c: &LayerContext<'_>,
+        f: impl for<'s> FnOnce(&'s dyn LayerObject, &'s LayerContext<'_>) -> R,
     ) -> R {
         f(self.object(c), c)
     }
 }
 
-impl<B: MainLayerTypes> LayerBorrow<B> {
+impl LayerBorrow {
     /// Native raw Layer* -> scoped_refptr assignment. Only this actual live
     /// allocation gains one native owner; a borrow cannot resurrect Shutdown.
-    pub fn ToSourceRef(&self, c: &LayerContext<'_, B>) -> LayerRef<B> {
+    pub fn ToSourceRef(&self, c: &LayerContext<'_>) -> LayerRef {
         self.object(c)
             .base()
             .owners_

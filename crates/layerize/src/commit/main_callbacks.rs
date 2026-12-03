@@ -1,7 +1,6 @@
 //! Main-thread callback values named by cc::Layer and viz::CopyOutputRequest.
 //! Moved from compositor/src/runtime/types.rs, which re-exports them.
 use crate::{
-    adapter::main_layer::LayerDidScrollCallback,
     commit::{geometry::PointF, input_types::ElementId},
 };
 use std::sync::Arc;
@@ -15,11 +14,11 @@ pub use viz_common::copy_output_request::{ResultTaskRunner, TaskRunner};
 // Source: cc/layers/layer.h did_scroll_callback_.
 #[derive(Clone, Default)]
 pub struct DidScrollCallback(pub Option<Arc<dyn Fn(PointF, ElementId) + Send + Sync>>);
-impl LayerDidScrollCallback for DidScrollCallback {
-    fn is_null(&self) -> bool {
+impl DidScrollCallback {
+    pub fn is_null(&self) -> bool {
         self.0.is_none()
     }
-    fn Run(&self, offset: PointF, element: ElementId) {
+    pub fn Run(&self, offset: PointF, element: ElementId) {
         (self.0.as_ref().expect("native null callback invocation"))(offset, element)
     }
 }

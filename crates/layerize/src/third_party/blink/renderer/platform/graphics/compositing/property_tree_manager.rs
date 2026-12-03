@@ -11,6 +11,7 @@
 // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:1-27.
 // Rust modules replace include guards, includes, exports and namespaces.
 
+use crate::cc::layers::layer::{LayerContext, MainLayerHostId, MainLayerHostRead};
 use super::paint_artifact_compositor::{
     ClipPaintPropertyNode, EffectPaintPropertyNode, GeometryMapperContext, GfxTransform,
     LayerListBuilder, PaintPropertyChange, PropertyTreeManagerClientFacade,
@@ -19,7 +20,6 @@ use super::paint_artifact_compositor::{
 use crate::adapter::{
     geometry::{PointF, RRectF, Rect, RectF, Transform as _},
     input_types::ElementId,
-    main_layer::{LayerContext, MainLayerHost, MainLayerHostId, MainLayerHostRead},
     property_types::{BlendMode, FilterOperations, MaskFilterInfo},
 };
 use crate::cc::{
@@ -327,7 +327,7 @@ impl<'manager, 'context, 'client> PropertyTreeManager<'manager, 'context, 'clien
         self.layer_list_builder_
     }
     pub fn DirectlyUpdateCompositedOpacityValue(
-        host: &mut dyn MainLayerHost,
+        host: &mut crate::runtime::main_host::LayerTreeHost,
         effect: &EffectPaintPropertyNode,
     ) -> bool {
         let cc_id = effect.CcNodeId(host.property_trees().sequence_number());
@@ -452,7 +452,7 @@ impl<'manager, 'context, 'client> PropertyTreeManager<'manager, 'context, 'clien
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:267-273.
     pub fn DropCompositorScrollDeltaNextCommit(
-        host: &mut dyn MainLayerHost,
+        host: &mut crate::runtime::main_host::LayerTreeHost,
         element_id: ElementId,
     ) {
         host.DropActiveScrollDeltaNextCommit(element_id);
@@ -460,7 +460,7 @@ impl<'manager, 'context, 'client> PropertyTreeManager<'manager, 'context, 'clien
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:179-206.
     pub fn DirectlyUpdateTransform(
-        host: &mut dyn MainLayerHost,
+        host: &mut crate::runtime::main_host::LayerTreeHost,
         transform: &TransformPaintPropertyNode,
     ) -> bool {
         debug_assert!(!transform.HasScrollNode());
@@ -484,7 +484,7 @@ impl<'manager, 'context, 'client> PropertyTreeManager<'manager, 'context, 'clien
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:111-118.
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:208-228.
     pub fn DirectlyUpdatePageScaleTransform(
-        host: &mut dyn MainLayerHost,
+        host: &mut crate::runtime::main_host::LayerTreeHost,
         transform: &TransformPaintPropertyNode,
     ) -> bool {
         debug_assert!(!transform.HasScrollNode());
@@ -551,7 +551,7 @@ impl<'manager, 'context, 'client> PropertyTreeManager<'manager, 'context, 'clien
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:246-251.
     pub fn DirectlyUpdateScrollingContentsCullRect(
-        host: &mut dyn MainLayerHost,
+        host: &mut crate::runtime::main_host::LayerTreeHost,
         scroll: &ScrollPaintPropertyNode,
         scrolling_contents_cull_rect_enabled: bool,
     ) {

@@ -4,19 +4,19 @@
 // found in the LICENSE file.
 // Source: cc/layers/layer_list_iterator.h:1-18; cc/layers/layer_list_iterator.cc:1-9.
 use super::layer::LayerBorrow;
-use crate::adapter::main_layer::{LayerContext, MainLayerTypes};
+use super::layer::LayerContext;
 // Native STACK_ALLOCATED and difference_type=ptrdiff_t correspond to by-value
 // iterators and isize. The source pointers retain allocation liveness only;
 // they never retain a native LayerRef owner or a materialized layer list.
 pub type DifferenceType = isize;
 
 // Source: cc/layers/layer_list_iterator.h:21-56.
-pub struct LayerListIterator<B: MainLayerTypes> {
-    current_layer_: Option<LayerBorrow<B>>,
+pub struct LayerListIterator {
+    current_layer_: Option<LayerBorrow>,
     list_indices_: Vec<usize>,
 }
 // Source: cc/layers/layer_list_iterator.cc:11-11. Defaulted source constructor.
-impl<B: MainLayerTypes> Default for LayerListIterator<B> {
+impl Default for LayerListIterator {
     fn default() -> Self {
         Self {
             current_layer_: None,
@@ -25,7 +25,7 @@ impl<B: MainLayerTypes> Default for LayerListIterator<B> {
     }
 }
 // Source: cc/layers/layer_list_iterator.cc:19-19. Defaulted source copy constructor.
-impl<B: MainLayerTypes> Clone for LayerListIterator<B> {
+impl Clone for LayerListIterator {
     fn clone(&self) -> Self {
         Self {
             current_layer_: self.current_layer_.clone(),
@@ -33,15 +33,15 @@ impl<B: MainLayerTypes> Clone for LayerListIterator<B> {
         }
     }
 }
-impl<B: MainLayerTypes> PartialEq for LayerListIterator<B> {
+impl PartialEq for LayerListIterator {
     fn eq(&self, other: &Self) -> bool {
         self.current_layer_ == other.current_layer_
     }
 }
-impl<B: MainLayerTypes> Eq for LayerListIterator<B> {}
-impl<B: MainLayerTypes> LayerListIterator<B> {
+impl Eq for LayerListIterator {}
+impl LayerListIterator {
     // Source: cc/layers/layer_list_iterator.cc:13-17.
-    pub fn new(root_layer: Option<LayerBorrow<B>>, c: &LayerContext<'_, B>) -> Self {
+    pub fn new(root_layer: Option<LayerBorrow>, c: &LayerContext<'_>) -> Self {
         let mut result = Self {
             current_layer_: root_layer,
             list_indices_: Vec::new(),
@@ -54,7 +54,7 @@ impl<B: MainLayerTypes> LayerListIterator<B> {
         result
     }
     // Source: cc/layers/layer_list_iterator.cc:21-49.
-    pub fn Increment(&mut self, c: &LayerContext<'_, B>) -> &mut Self {
+    pub fn Increment(&mut self, c: &LayerContext<'_>) -> &mut Self {
         if self.current_layer_.is_none() {
             return self;
         }
@@ -83,15 +83,15 @@ impl<B: MainLayerTypes> LayerListIterator<B> {
         self
     }
     // Source: cc/layers/layer_list_iterator.h:21-56. Native postfix++ and raw pointer accessors.
-    pub fn PostIncrement(&mut self, c: &LayerContext<'_, B>) -> Self {
+    pub fn PostIncrement(&mut self, c: &LayerContext<'_>) -> Self {
         let that = self.clone();
         self.Increment(c);
         that
     }
-    pub fn Arrow(&self) -> Option<&LayerBorrow<B>> {
+    pub fn Arrow(&self) -> Option<&LayerBorrow> {
         self.current_layer_.as_ref()
     }
-    pub fn Dereference(&self) -> Option<&LayerBorrow<B>> {
+    pub fn Dereference(&self) -> Option<&LayerBorrow> {
         self.current_layer_.as_ref()
     }
 }
@@ -99,12 +99,12 @@ impl<B: MainLayerTypes> LayerListIterator<B> {
 // releases only raw-pointer allocation borrows and the native index vector.
 
 // Source: cc/layers/layer_list_iterator.h:58-89.
-pub struct LayerListConstIterator<B: MainLayerTypes> {
-    current_layer_: Option<LayerBorrow<B>>,
+pub struct LayerListConstIterator {
+    current_layer_: Option<LayerBorrow>,
     list_indices_: Vec<usize>,
 }
 // Source: cc/layers/layer_list_iterator.cc:53-53. Defaulted source constructor.
-impl<B: MainLayerTypes> Default for LayerListConstIterator<B> {
+impl Default for LayerListConstIterator {
     fn default() -> Self {
         Self {
             current_layer_: None,
@@ -113,7 +113,7 @@ impl<B: MainLayerTypes> Default for LayerListConstIterator<B> {
     }
 }
 // Source: cc/layers/layer_list_iterator.cc:61-62. Defaulted source copy constructor.
-impl<B: MainLayerTypes> Clone for LayerListConstIterator<B> {
+impl Clone for LayerListConstIterator {
     fn clone(&self) -> Self {
         Self {
             current_layer_: self.current_layer_.clone(),
@@ -121,15 +121,15 @@ impl<B: MainLayerTypes> Clone for LayerListConstIterator<B> {
         }
     }
 }
-impl<B: MainLayerTypes> PartialEq for LayerListConstIterator<B> {
+impl PartialEq for LayerListConstIterator {
     fn eq(&self, other: &Self) -> bool {
         self.current_layer_ == other.current_layer_
     }
 }
-impl<B: MainLayerTypes> Eq for LayerListConstIterator<B> {}
-impl<B: MainLayerTypes> LayerListConstIterator<B> {
+impl Eq for LayerListConstIterator {}
+impl LayerListConstIterator {
     // Source: cc/layers/layer_list_iterator.cc:55-59.
-    pub fn new(root_layer: Option<LayerBorrow<B>>, c: &LayerContext<'_, B>) -> Self {
+    pub fn new(root_layer: Option<LayerBorrow>, c: &LayerContext<'_>) -> Self {
         let mut result = Self {
             current_layer_: root_layer,
             list_indices_: Vec::new(),
@@ -142,7 +142,7 @@ impl<B: MainLayerTypes> LayerListConstIterator<B> {
         result
     }
     // Source: cc/layers/layer_list_iterator.cc:64-92.
-    pub fn Increment(&mut self, c: &LayerContext<'_, B>) -> &mut Self {
+    pub fn Increment(&mut self, c: &LayerContext<'_>) -> &mut Self {
         if self.current_layer_.is_none() {
             return self;
         }
@@ -171,15 +171,15 @@ impl<B: MainLayerTypes> LayerListConstIterator<B> {
         self
     }
     // Source: cc/layers/layer_list_iterator.h:58-89. Native postfix++ and raw pointer accessors.
-    pub fn PostIncrement(&mut self, c: &LayerContext<'_, B>) -> Self {
+    pub fn PostIncrement(&mut self, c: &LayerContext<'_>) -> Self {
         let that = self.clone();
         self.Increment(c);
         that
     }
-    pub fn Arrow(&self) -> Option<&LayerBorrow<B>> {
+    pub fn Arrow(&self) -> Option<&LayerBorrow> {
         self.current_layer_.as_ref()
     }
-    pub fn Dereference(&self) -> Option<&LayerBorrow<B>> {
+    pub fn Dereference(&self) -> Option<&LayerBorrow> {
         self.current_layer_.as_ref()
     }
 }
@@ -187,12 +187,12 @@ impl<B: MainLayerTypes> LayerListConstIterator<B> {
 // releases only raw-pointer allocation borrows and the native index vector.
 
 // Source: cc/layers/layer_list_iterator.h:91-124.
-pub struct LayerListReverseIterator<B: MainLayerTypes> {
-    current_layer_: Option<LayerBorrow<B>>,
+pub struct LayerListReverseIterator {
+    current_layer_: Option<LayerBorrow>,
     list_indices_: Vec<usize>,
 }
 // Source: cc/layers/layer_list_iterator.cc:96-96. Defaulted source constructor.
-impl<B: MainLayerTypes> Default for LayerListReverseIterator<B> {
+impl Default for LayerListReverseIterator {
     fn default() -> Self {
         Self {
             current_layer_: None,
@@ -201,7 +201,7 @@ impl<B: MainLayerTypes> Default for LayerListReverseIterator<B> {
     }
 }
 // Source: cc/layers/layer_list_iterator.cc:105-106. Defaulted source copy constructor.
-impl<B: MainLayerTypes> Clone for LayerListReverseIterator<B> {
+impl Clone for LayerListReverseIterator {
     fn clone(&self) -> Self {
         Self {
             current_layer_: self.current_layer_.clone(),
@@ -209,15 +209,15 @@ impl<B: MainLayerTypes> Clone for LayerListReverseIterator<B> {
         }
     }
 }
-impl<B: MainLayerTypes> PartialEq for LayerListReverseIterator<B> {
+impl PartialEq for LayerListReverseIterator {
     fn eq(&self, other: &Self) -> bool {
         self.current_layer_ == other.current_layer_
     }
 }
-impl<B: MainLayerTypes> Eq for LayerListReverseIterator<B> {}
-impl<B: MainLayerTypes> LayerListReverseIterator<B> {
+impl Eq for LayerListReverseIterator {}
+impl LayerListReverseIterator {
     // Source: cc/layers/layer_list_iterator.cc:98-103.
-    pub fn new(root_layer: Option<LayerBorrow<B>>, c: &LayerContext<'_, B>) -> Self {
+    pub fn new(root_layer: Option<LayerBorrow>, c: &LayerContext<'_>) -> Self {
         let mut result = Self {
             current_layer_: root_layer,
             list_indices_: Vec::new(),
@@ -231,7 +231,7 @@ impl<B: MainLayerTypes> LayerListReverseIterator<B> {
         result
     }
     // Source: cc/layers/layer_list_iterator.cc:109-129.
-    pub fn Increment(&mut self, c: &LayerContext<'_, B>) -> &mut Self {
+    pub fn Increment(&mut self, c: &LayerContext<'_>) -> &mut Self {
         if self.current_layer_.is_none() {
             return self;
         }
@@ -264,7 +264,7 @@ impl<B: MainLayerTypes> LayerListReverseIterator<B> {
         self
     }
     // Source: cc/layers/layer_list_iterator.cc:131-142.
-    fn DescendToRightmostInSubtree(&mut self, c: &LayerContext<'_, B>) {
+    fn DescendToRightmostInSubtree(&mut self, c: &LayerContext<'_>) {
         let Some(current) = self.current_layer_.as_ref() else {
             return;
         };
@@ -279,15 +279,15 @@ impl<B: MainLayerTypes> LayerListReverseIterator<B> {
         self.DescendToRightmostInSubtree(c);
     }
     // Source: cc/layers/layer_list_iterator.h:91-124. Native postfix++ and raw pointer accessors.
-    pub fn PostIncrement(&mut self, c: &LayerContext<'_, B>) -> Self {
+    pub fn PostIncrement(&mut self, c: &LayerContext<'_>) -> Self {
         let that = self.clone();
         self.Increment(c);
         that
     }
-    pub fn Arrow(&self) -> Option<&LayerBorrow<B>> {
+    pub fn Arrow(&self) -> Option<&LayerBorrow> {
         self.current_layer_.as_ref()
     }
-    pub fn Dereference(&self) -> Option<&LayerBorrow<B>> {
+    pub fn Dereference(&self) -> Option<&LayerBorrow> {
         self.current_layer_.as_ref()
     }
 }
@@ -295,12 +295,12 @@ impl<B: MainLayerTypes> LayerListReverseIterator<B> {
 // releases only raw-pointer allocation borrows and the native index vector.
 
 // Source: cc/layers/layer_list_iterator.h:126-159.
-pub struct LayerListReverseConstIterator<B: MainLayerTypes> {
-    current_layer_: Option<LayerBorrow<B>>,
+pub struct LayerListReverseConstIterator {
+    current_layer_: Option<LayerBorrow>,
     list_indices_: Vec<usize>,
 }
 // Source: cc/layers/layer_list_iterator.cc:146-146. Defaulted source constructor.
-impl<B: MainLayerTypes> Default for LayerListReverseConstIterator<B> {
+impl Default for LayerListReverseConstIterator {
     fn default() -> Self {
         Self {
             current_layer_: None,
@@ -309,7 +309,7 @@ impl<B: MainLayerTypes> Default for LayerListReverseConstIterator<B> {
     }
 }
 // Source: cc/layers/layer_list_iterator.cc:148-149. Defaulted source copy constructor.
-impl<B: MainLayerTypes> Clone for LayerListReverseConstIterator<B> {
+impl Clone for LayerListReverseConstIterator {
     fn clone(&self) -> Self {
         Self {
             current_layer_: self.current_layer_.clone(),
@@ -317,15 +317,15 @@ impl<B: MainLayerTypes> Clone for LayerListReverseConstIterator<B> {
         }
     }
 }
-impl<B: MainLayerTypes> PartialEq for LayerListReverseConstIterator<B> {
+impl PartialEq for LayerListReverseConstIterator {
     fn eq(&self, other: &Self) -> bool {
         self.current_layer_ == other.current_layer_
     }
 }
-impl<B: MainLayerTypes> Eq for LayerListReverseConstIterator<B> {}
-impl<B: MainLayerTypes> LayerListReverseConstIterator<B> {
+impl Eq for LayerListReverseConstIterator {}
+impl LayerListReverseConstIterator {
     // Source: cc/layers/layer_list_iterator.cc:151-157.
-    pub fn new(root_layer: Option<LayerBorrow<B>>, c: &LayerContext<'_, B>) -> Self {
+    pub fn new(root_layer: Option<LayerBorrow>, c: &LayerContext<'_>) -> Self {
         let mut result = Self {
             current_layer_: root_layer,
             list_indices_: Vec::new(),
@@ -339,7 +339,7 @@ impl<B: MainLayerTypes> LayerListReverseConstIterator<B> {
         result
     }
     // Source: cc/layers/layer_list_iterator.cc:159-179.
-    pub fn Increment(&mut self, c: &LayerContext<'_, B>) -> &mut Self {
+    pub fn Increment(&mut self, c: &LayerContext<'_>) -> &mut Self {
         if self.current_layer_.is_none() {
             return self;
         }
@@ -372,7 +372,7 @@ impl<B: MainLayerTypes> LayerListReverseConstIterator<B> {
         self
     }
     // Source: cc/layers/layer_list_iterator.cc:181-192.
-    fn DescendToRightmostInSubtree(&mut self, c: &LayerContext<'_, B>) {
+    fn DescendToRightmostInSubtree(&mut self, c: &LayerContext<'_>) {
         let Some(current) = self.current_layer_.as_ref() else {
             return;
         };
@@ -387,15 +387,15 @@ impl<B: MainLayerTypes> LayerListReverseConstIterator<B> {
         self.DescendToRightmostInSubtree(c);
     }
     // Source: cc/layers/layer_list_iterator.h:126-159. Native postfix++ and raw pointer accessors.
-    pub fn PostIncrement(&mut self, c: &LayerContext<'_, B>) -> Self {
+    pub fn PostIncrement(&mut self, c: &LayerContext<'_>) -> Self {
         let that = self.clone();
         self.Increment(c);
         that
     }
-    pub fn Arrow(&self) -> Option<&LayerBorrow<B>> {
+    pub fn Arrow(&self) -> Option<&LayerBorrow> {
         self.current_layer_.as_ref()
     }
-    pub fn Dereference(&self) -> Option<&LayerBorrow<B>> {
+    pub fn Dereference(&self) -> Option<&LayerBorrow> {
         self.current_layer_.as_ref()
     }
 }

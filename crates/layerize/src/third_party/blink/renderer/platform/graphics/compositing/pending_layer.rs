@@ -11,6 +11,7 @@
 // Source: third_party/blink/renderer/platform/graphics/compositing/pending_layer.cc:930-931.
 // Rust modules replace include guards, includes, exports and namespaces.
 
+use crate::cc::layers::layer::{LayerContext, MainLayerHostId};
 use super::paint_artifact_compositor::{
     ClipPaintPropertyNode, DisplayItem, DomNodeId, EffectPaintPropertyNode, GeometryMapperContext,
     InvalidDomNodeId, LayerSelection, MainPaintServices, PaintArtifact, PaintChunk,
@@ -20,7 +21,6 @@ use crate::{
     adapter::{
         geometry::{Rect, RectF, Size, SizeF, ToEnclosingRect, Vector2dF},
         layer_tree_impl::Color4f,
-        main_layer::{LayerContext, MainLayerHostId},
         property_types::BlendMode,
     },
     cc::{

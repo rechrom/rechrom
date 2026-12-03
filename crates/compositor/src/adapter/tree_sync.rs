@@ -9,20 +9,19 @@ use crate::cc::trees::{
     commit_state::{CommitState, ThreadUnsafeCommitState},
     layer_tree_impl::LayerTreeImpl,
 };
-/// The main family of an impl family: the cc::Layer side of its commit.
-pub type SyncMain<B> = <B as super::layer_tree_impl::LayerTreeTypes>::Main;
-/// The main-side context of a main-layer call over the commit's main family.
-pub type MainLayerContext<'a, B> = super::main_layer::LayerContext<'a, SyncMain<B>>;
-/// The main layers are pushed from through the main family's own layer
-/// traits (DerivedLayerTypes), never through LayerizeFamily (see
-/// LayerTreeTypes::Main).
+/// The main side of the commit TreeSynchronizer pulls from is the one
+/// concrete main family: its cc::Layers are `layerize`'s concrete Layer
+/// classes, lent through the concrete `LayerContext`.
+pub use layerize::commit::MainFamily as SyncMain;
+/// The main-side context of a main-layer call.
+pub type MainLayerContext<'a> = super::main_layer::LayerContext<'a>;
+/// The impl family's main side is fixed to `MainFamily`, and its LayerImpl
+/// implements every push-target facet the concrete main Layers call.
 pub trait SyncTypes:
     super::layer_impl::LayerImplTypes
     + super::layer_tree_impl::LayerTreeTypes<
-        Main: layerize::commit::layers::layer::DerivedLayerTypes,
-        Layer: layerize::commit::layers::layer::MainLayerPushTarget<
-            <Self as super::layer_tree_impl::LayerTreeTypes>::Main,
-        >,
+        Main = layerize::commit::MainFamily,
+        Layer: layerize::commit::layers::layer::MainLayerPushTarget,
     >
 {
     type MainLayer: SyncMainLayer<Self>;
@@ -39,40 +38,40 @@ pub trait SyncTypes:
     ) -> Output;
 }
 /// The impl-tree borrow the push target writes through.
-pub type PushImplContext<'a, B> = <<B as super::layer_tree_impl::LayerTreeTypes>::Layer as super::main_layer::MainLayerImpl<SyncMain<B>>>::ImplContext<'a>;
+pub type PushImplContext<'a, B> = <<B as super::layer_tree_impl::LayerTreeTypes>::Layer as super::main_layer::MainLayerImpl<SyncMain>>::ImplContext<'a>;
 pub trait SyncMainLayer<B: SyncTypes> {
-    fn id(&self, c: &MainLayerContext<'_, B>) -> i32;
+    fn id(&self, c: &MainLayerContext<'_>) -> i32;
     fn transform_tree_index_is_valid(
         &self,
         trees: &MainPropertyTreesFor<B>,
-        c: &MainLayerContext<'_, B>,
+        c: &MainLayerContext<'_>,
     ) -> bool;
     fn effect_tree_index_is_valid(
         &self,
         trees: &MainPropertyTreesFor<B>,
-        c: &MainLayerContext<'_, B>,
+        c: &MainLayerContext<'_>,
     ) -> bool;
     fn clip_tree_index_is_valid(
         &self,
         trees: &MainPropertyTreesFor<B>,
-        c: &MainLayerContext<'_, B>,
+        c: &MainLayerContext<'_>,
     ) -> bool;
     fn scroll_tree_index_is_valid(
         &self,
         trees: &MainPropertyTreesFor<B>,
-        c: &MainLayerContext<'_, B>,
+        c: &MainLayerContext<'_>,
     ) -> bool;
     fn CreateLayerImpl(
         &self,
         tree: &mut LayerTreeImpl<B>,
         tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, B>,
-        c: &mut MainLayerContext<'_, B>,
+        c: &mut MainLayerContext<'_>,
     ) -> Box<B::Layer>;
     fn PushPropertiesTo(
         &self,
         target: &mut B::Layer,
-        commit: &mut CommitState<SyncMain<B>>,
-        c: &mut MainLayerContext<'_, B>,
+        commit: &mut CommitState<SyncMain>,
+        c: &mut MainLayerContext<'_>,
         impl_context: &mut PushImplContext<'_, B>,
     );
 }
@@ -102,12 +101,12 @@ pub trait SynchronizationContext<B: SyncTypes>: SynchronizationTrace {
     /// owner and current main context; neither reference may escape the call.
     fn ForEachMainLayer(
         &mut self,
-        state: &ThreadUnsafeCommitState<SyncMain<B>>,
-        callback: impl FnMut(&B::MainLayer, &mut MainLayerContext<'_, B>),
+        state: &ThreadUnsafeCommitState<SyncMain>,
+        callback: impl FnMut(&B::MainLayer, &mut MainLayerContext<'_>),
     );
     fn WithMainLayer<Output>(
         &mut self,
-        identity: <SyncMain<B> as CommitStateTypes>::MainLayerRef,
-        callback: impl FnOnce(&B::MainLayer, &mut MainLayerContext<'_, B>) -> Output,
+        identity: <SyncMain as CommitStateTypes>::MainLayerRef,
+        callback: impl FnOnce(&B::MainLayer, &mut MainLayerContext<'_>) -> Output,
     ) -> Output;
 }

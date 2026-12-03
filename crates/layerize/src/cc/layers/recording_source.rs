@@ -6,18 +6,16 @@
 //         cc/layers/recording_source.cc:1-166.
 // Rust modules replace includes, guards, exports and namespaces.
 
-use super::content_layer_client::ContentLayerClient;
+use super::{content_layer_client::ContentLayerClient, layer::LayerContext};
 use crate::{
     adapter::{
         geometry::{Rect, Size},
         layer_tree_impl::Color4f,
-        main_layer::LayerContext,
     },
     cc::base::{invalidation_region::InvalidationRegion, region::Region},
     commit::{
         paint::{display_item_list_types::DirectlyCompositedImageInfo, ContentDisplayItemList},
         skia_region::SkRegion,
-        MainFamily,
     },
     runtime::paint_services::CpuMainPaintServices,
 };
@@ -102,9 +100,9 @@ impl RecordingSource {
         &mut self,
         layer_size: Size,
         recording_scale_factor: f32,
-        client: &mut dyn ContentLayerClient<DisplayItemList, LayerContext<'c, MainFamily>>,
+        client: &mut dyn ContentLayerClient<DisplayItemList, LayerContext<'c>>,
         invalidation: &mut Region<SkRegion>,
-        context: &mut LayerContext<'c, MainFamily>,
+        context: &mut LayerContext<'c>,
     ) -> bool {
         self.invalidation_.Swap(invalidation);
         self.invalidation_.Clear();
@@ -159,7 +157,7 @@ impl RecordingSource {
         }
         self.recorded_bounds_ = new_recorded_bounds;
         self.display_list_ = display_list;
-        self.FinishDisplayItemListUpdate(context.DerivedServices());
+        self.FinishDisplayItemListUpdate(context.Services());
         true
     }
 

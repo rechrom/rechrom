@@ -2,24 +2,56 @@
 // Use of this source code is governed by a BSD-style license.
 // Source: cc/layers/painted_scrollbar_layer.{h,cc}.
 use super::{
-    layer::{Layer, LayerBorrow, LayerObject, LayerRef},
-    scrollbar_layer_base::{ScrollbarLayerBase, ScrollbarLayerObject, ScrollbarLayerType},
+    layer::{Layer, LayerBorrow, LayerContext, LayerObject, LayerRef, MainLayerHostId},
+    scrollbar_layer_base::{
+        ScrollbarLayerBase, ScrollbarLayerImplTarget, ScrollbarLayerObject, ScrollbarLayerType,
+    },
 };
 use crate::{
     adapter::{
-        geometry::Size,
+        geometry::{Rect, Size},
         layer_tree_impl::UIResourceId,
-        main_layer::{LayerContext, MainLayerHostId},
-        painted_scrollbar_layer::{PaintedScrollbarLayerImplTarget, PaintedScrollbarLayerTypes},
     },
-    cc::{
-        input::scrollbar::Scrollbar,
-        trees::{
-            commit_state::CommitState,
-        },
-    },
+    cc::{input::scrollbar::Scrollbar as _, trees::commit_state::CommitState},
+    commit::{ui_resource::UIBitmap, MainFamily},
+    runtime::paint::{Scrollbar, ScrollbarCanvas},
 };
 use std::sync::{Arc, RwLock};
+
+/// The PaintedScrollbarLayerImpl setters that
+/// PaintedScrollbarLayer::PushPropertiesTo calls
+/// (cc/layers/painted_scrollbar_layer.cc PushPropertiesTo), on the resident
+/// push target. Implementors forward each call to the native setter.
+// Kept: push target the compositor's LayerImpl implements.
+pub trait PaintedScrollbarLayerImplTarget: ScrollbarLayerImplTarget {
+    fn painted_SetInternalContentsScaleAndBounds(&mut self, scale: f32, bounds: Size);
+    fn painted_SetThumbUIResourceId(&mut self, id: UIResourceId);
+    fn painted_SetScrollbarPaintedOpacity(&mut self, opacity: f32);
+    fn painted_SetTrackRect(&mut self, rect: Rect);
+    fn painted_SetMinimumThumbLength(&mut self, length: i32);
+    fn painted_SetThumbThickness(&mut self, thickness: i32);
+    fn painted_set_is_overlay_scrollbar(&mut self, is_overlay: bool);
+}
+
+/// Source: cc/layers/painted_scrollbar_layer.cc RasterizeScrollbarPart. The
+/// thumb is painted on the main thread through the layer's own scrollbar
+/// adapter, which clears its thumb-repaint flag exactly as Blink's
+/// ScrollbarLayerDelegate::PaintThumb does (scrollbar_layer_delegate.cc
+/// PaintThumb -> ClearThumbNeedsRepaint); the UIResourceBitmap is allocated
+/// from the painted pixels.
+fn RasterizeScrollbarThumb(scrollbar: &mut Scrollbar, logical_size: Size, pixel_size: Size) -> UIBitmap {
+    let mut canvas = ScrollbarCanvas::new(logical_size, pixel_size);
+    scrollbar.PaintThumb(
+        &mut canvas,
+        &Rect::new(0, 0, logical_size.width(), logical_size.height()),
+    );
+    UIBitmap::FromPixels(
+        canvas.pixel_size(),
+        canvas.pixels().to_vec(),
+        canvas.row_bytes(),
+        false,
+    )
+}
 
 #[derive(Clone, Copy)]
 struct PaintedState {
@@ -33,31 +65,23 @@ struct PaintedState {
     is_overlay: bool,
 }
 
-pub struct PaintedScrollbarLayer<B: PaintedScrollbarLayerTypes> {
-    base_: ScrollbarLayerBase<B>,
-    scrollbar_: RwLock<Arc<B::Scrollbar>>,
+pub struct PaintedScrollbarLayer {
+    base_: ScrollbarLayerBase,
+    scrollbar_: RwLock<Arc<Scrollbar>>,
     state_: RwLock<PaintedState>,
 }
 
-impl<B: PaintedScrollbarLayerTypes> PaintedScrollbarLayer<B> {
-    pub fn Constructor(
-        scrollbar: Arc<B::Scrollbar>,
-        existing: Option<LayerBorrow<B>>,
-        c: &mut LayerContext<'_, B>,
-    ) -> LayerRef<B> {
-        Self::CreateOrReuse(scrollbar, existing, c)
-    }
-
+impl PaintedScrollbarLayer {
     // Source: painted_scrollbar_layer.cc:31-38. Chromium reuses the resident
     // layer when the ScrollbarDisplayItem still names the same WebScrollbar.
     // Rechrom receives a fresh immutable snapshot for that same logical item,
     // so replace the snapshot inside the already selected existing layer while
     // preserving its Layer id and impl-side animation controller.
     pub fn CreateOrReuse(
-        scrollbar: Arc<B::Scrollbar>,
-        existing: Option<LayerBorrow<B>>,
-        c: &mut LayerContext<'_, B>,
-    ) -> LayerRef<B> {
+        scrollbar: Arc<Scrollbar>,
+        existing: Option<LayerBorrow>,
+        c: &mut LayerContext<'_>,
+    ) -> LayerRef {
         if let Some(existing) = existing {
             if existing.WithSourceRef(c, |object, _| {
                 object.ReusePaintedScrollbarSnapshot(scrollbar.clone())
@@ -68,7 +92,7 @@ impl<B: PaintedScrollbarLayerTypes> PaintedScrollbarLayer<B> {
         LayerRef::FromObject(Self::new(scrollbar, c))
     }
 
-    fn new(scrollbar: Arc<B::Scrollbar>, c: &mut LayerContext<'_, B>) -> Self {
+    fn new(scrollbar: Arc<Scrollbar>, c: &mut LayerContext<'_>) -> Self {
         let thumb = scrollbar.ThumbRect();
         let thumb_thickness = if scrollbar.Orientation()
             == crate::cc::input::scrollbar::ScrollbarOrientation::kHorizontal
@@ -97,11 +121,11 @@ impl<B: PaintedScrollbarLayerTypes> PaintedScrollbarLayer<B> {
         }
     }
 
-    pub fn scrollbar_base(&self) -> &ScrollbarLayerBase<B> {
+    pub fn scrollbar_base(&self) -> &ScrollbarLayerBase {
         &self.base_
     }
 
-    fn UpdatePainted(&self, c: &mut LayerContext<'_, B>) -> bool {
+    fn UpdatePainted(&self, c: &mut LayerContext<'_>) -> bool {
         let mut updated = self.base_.base().Update(c);
         let Some(host_id) = self.base_.base().host_id() else {
             return updated;
@@ -132,8 +156,8 @@ impl<B: PaintedScrollbarLayerTypes> PaintedScrollbarLayer<B> {
             // its UI resource on every later main frame. A new snapshot from
             // a full update (ReusePaintedScrollbarSnapshot) or an animation
             // (UpdatePaintedScrollbarAnimation) carries its own flag again.
-            let mut painted: B::Scrollbar = (*scrollbar).clone();
-            let bitmap = B::RasterizeScrollbarThumb(&mut painted, logical, pixel);
+            let mut painted: Scrollbar = (*scrollbar).clone();
+            let bitmap = RasterizeScrollbarThumb(&mut painted, logical, pixel);
             *self
                 .scrollbar_
                 .write()
@@ -175,17 +199,17 @@ impl<B: PaintedScrollbarLayerTypes> PaintedScrollbarLayer<B> {
         if updated {
             self.base_
                 .base()
-                .SetNeedsPushProperties(Layer::<B>::kChangedGeneralProperty, c);
+                .SetNeedsPushProperties(Layer::kChangedGeneralProperty, c);
         }
         updated
     }
 }
 
-impl<B: PaintedScrollbarLayerTypes> LayerObject<B> for PaintedScrollbarLayer<B> {
-    fn base(&self) -> &Layer<B> {
+impl LayerObject for PaintedScrollbarLayer {
+    fn base(&self) -> &Layer {
         self.base_.base()
     }
-    fn ReusePaintedScrollbarSnapshot(&self, scrollbar: Arc<B::Scrollbar>) -> bool {
+    fn ReusePaintedScrollbarSnapshot(&self, scrollbar: Arc<Scrollbar>) -> bool {
         let current = self
             .scrollbar_
             .read()
@@ -219,47 +243,43 @@ impl<B: PaintedScrollbarLayerTypes> LayerObject<B> for PaintedScrollbarLayer<B> 
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let updated = B::WithPaintedScrollbarAnimation(
-            current.as_ref(),
-            opacity,
-            thumb_width,
-            needs_repaint,
-        );
+        // Rechrom crosses Paint's package boundary with an immutable
+        // scrollbar snapshot instead of Blink's live WebScrollbar adapter; a
+        // platform scrollbar animation replaces only the animated fields.
+        let updated =
+            Arc::new(current.WithPaintedAnimation(opacity, thumb_width, needs_repaint));
         *self
             .scrollbar_
             .write()
             .unwrap_or_else(|e| e.into_inner()) = updated;
         true
     }
-    fn AsScrollbarLayer(&self) -> Option<&dyn ScrollbarLayerObject<B>> {
+    fn AsScrollbarLayer(&self) -> Option<&dyn ScrollbarLayerObject> {
         Some(self)
     }
     fn IsScrollbarLayerForTesting(&self) -> bool {
         true
     }
-    fn Update(&self, c: &mut LayerContext<'_, B>) -> bool {
+    fn Update(&self, c: &mut LayerContext<'_>) -> bool {
         self.UpdatePainted(c)
     }
-    fn DerivedLayer(&self) -> super::layer::DerivedLayerRef<'_, B>
-    where
-        B: super::layer::DerivedLayerTypes,
-    {
+    fn DerivedLayer(&self) -> super::layer::DerivedLayerRef<'_> {
         super::layer::DerivedLayerRef::PaintedScrollbar(self)
     }
     fn SetLayerTreeHost(
         &self,
-        allocation: &LayerBorrow<B>,
+        allocation: &LayerBorrow,
         host: Option<MainLayerHostId>,
-        c: &mut LayerContext<'_, B>,
+        c: &mut LayerContext<'_>,
     ) {
         LayerObject::SetLayerTreeHost(self.base(), allocation, host, c);
     }
 }
-impl<B: PaintedScrollbarLayerTypes> PaintedScrollbarLayer<B> {
+impl PaintedScrollbarLayer {
     // Source: cc/layers/painted_scrollbar_layer.cc CreateLayerImpl.
     pub(crate) fn CreateLayerImpl<L>(
         &self,
-        tree: &mut dyn crate::adapter::main_layer::LayerImplFactory<L>,
+        tree: &mut dyn crate::commit::layer_impl_factory::LayerImplFactory<L>,
     ) -> Box<L> {
         tree.CreatePaintedScrollbarLayer(
             self.base().id(),
@@ -268,17 +288,17 @@ impl<B: PaintedScrollbarLayerTypes> PaintedScrollbarLayer<B> {
         )
     }
     // Source: cc/layers/painted_scrollbar_layer.cc PushPropertiesTo.
-    pub(crate) fn PushDirtyPropertiesTo<T: PaintedScrollbarLayerImplTarget<B>>(
+    pub(crate) fn PushDirtyPropertiesTo<T: PaintedScrollbarLayerImplTarget>(
         &self,
         target: &mut T,
         dirty: u8,
-        commit: &mut CommitState<B>,
-        c: &mut LayerContext<'_, B>,
+        commit: &mut CommitState<MainFamily>,
+        c: &mut LayerContext<'_>,
         tree: &mut T::ImplContext<'_>,
     ) {
         self.base_
             .PushDirtyPropertiesTo(target, dirty, commit, c, tree);
-        if dirty & Layer::<B>::kChangedGeneralProperty == 0 {
+        if dirty & Layer::kChangedGeneralProperty == 0 {
             return;
         }
         let state = *self.state_.read().unwrap_or_else(|e| e.into_inner());
@@ -295,8 +315,8 @@ impl<B: PaintedScrollbarLayerTypes> PaintedScrollbarLayer<B> {
     }
 }
 
-impl<B: PaintedScrollbarLayerTypes> ScrollbarLayerObject<B> for PaintedScrollbarLayer<B> {
-    fn scrollbar_base(&self) -> &ScrollbarLayerBase<B> {
+impl ScrollbarLayerObject for PaintedScrollbarLayer {
+    fn scrollbar_base(&self) -> &ScrollbarLayerBase {
         &self.base_
     }
     fn GetScrollbarLayerType(&self) -> ScrollbarLayerType {

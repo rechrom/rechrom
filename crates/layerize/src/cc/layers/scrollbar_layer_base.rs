@@ -4,20 +4,36 @@
 // found in the LICENSE file.
 // Source: cc/layers/scrollbar_layer_base.h:1-14,56-59; cc/layers/scrollbar_layer_base.cc:1-16,102.
 use super::layer::{Layer, LayerBorrow, LayerObject, LayerRef};
+use super::layer::LayerContext;
 use crate::{
-    adapter::{
-        input_types::ElementId,
-        main_layer::{LayerContext, MainLayerServices, MainLayerTypes},
-        scrollbar_layer_base::*,
-        solid_color_scrollbar_layer::SolidColorScrollbarLayerTypes,
-    },
+    adapter::input_types::ElementId,
     cc::{
         base::protected_sequence_synchronizer::ProtectedSequenceReadable,
-        input::scrollbar::{Scrollbar, ScrollbarOrientation},
+        input::scrollbar::{Scrollbar as _, ScrollbarOrientation},
         trees::commit_state::CommitState,
     },
+    commit::{push_properties::MainLayerImpl, skia_region::SkRegion, MainFamily},
+    runtime::paint_services::CpuMainPaintServices,
 };
 use std::sync::Arc;
+
+/// Typed external capability failure, surfaced by the Page command boundary.
+/// This is not a compositor fallback or a fabricated derived layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollbarConstructorUnavailable {
+    Painted,
+    NinePatchThumb,
+}
+
+/// The ScrollbarLayerImplBase setters ScrollbarLayerBase::PushPropertiesTo
+/// calls (cc/layers/scrollbar_layer_base.cc:82-96) on the resident push target.
+// Kept: push target the compositor's LayerImpl implements.
+pub trait ScrollbarLayerImplTarget: MainLayerImpl<MainFamily> {
+    fn scrollbar_orientation(&self) -> ScrollbarOrientation;
+    fn scrollbar_is_left_side_vertical(&self) -> bool;
+    fn scrollbar_SetHasFindInPageTickmarks(&mut self, value: bool, tree: &mut Self::ImplContext<'_>);
+    fn scrollbar_SetScrollElementId(&mut self, value: ElementId, tree: &mut Self::ImplContext<'_>);
+}
 // Source: cc/layers/scrollbar_layer_base.h:32-37.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollbarLayerType {
@@ -26,27 +42,27 @@ pub enum ScrollbarLayerType {
     kNinePatchThumb,
 }
 // Source: cc/layers/scrollbar_layer_base.h:14-55. Source abstract derived owner.
-pub struct ScrollbarLayerBase<B: MainLayerTypes> {
-    base_: Layer<B>,
+pub struct ScrollbarLayerBase {
+    base_: Layer,
     orientation_: ScrollbarOrientation,
     is_left_side_vertical_scrollbar_: bool,
     scroll_element_id_: ProtectedSequenceReadable<ElementId>,
     has_find_in_page_tickmarks_: ProtectedSequenceReadable<bool>,
 }
 /// Native virtual scrollbar-class identity and actual resident base projection.
-pub trait ScrollbarLayerObject<B: MainLayerTypes>: LayerObject<B> {
-    fn scrollbar_base(&self) -> &ScrollbarLayerBase<B>;
+pub trait ScrollbarLayerObject: LayerObject {
+    fn scrollbar_base(&self) -> &ScrollbarLayerBase;
     fn GetScrollbarLayerType(&self) -> ScrollbarLayerType;
-    fn AsSolidColorScrollbarLayer(&self) -> Option<&dyn SolidColorScrollbarLayerObject<B>> {
+    fn AsSolidColorScrollbarLayer(&self) -> Option<&super::solid_color_scrollbar_layer::SolidColorScrollbarLayer> {
         None
     }
 }
-impl<B: MainLayerTypes> ScrollbarLayerBase<B> {
+impl ScrollbarLayerBase {
     // Source: cc/layers/scrollbar_layer_base.h:40-41; cc/layers/scrollbar_layer_base.cc:18-21.
     pub fn new(
         orientation: ScrollbarOrientation,
         is_left_side_vertical_scrollbar: bool,
-        services: &dyn MainLayerServices,
+        services: &CpuMainPaintServices,
     ) -> Self {
         Self {
             base_: Layer::new(services),
@@ -56,11 +72,11 @@ impl<B: MainLayerTypes> ScrollbarLayerBase<B> {
             has_find_in_page_tickmarks_: ProtectedSequenceReadable::new(false),
         }
     }
-    pub fn base(&self) -> &Layer<B> {
+    pub fn base(&self) -> &Layer {
         &self.base_
     }
     // Source: cc/layers/scrollbar_layer_base.h:21.
-    pub fn scroll_element_id(&self, c: &LayerContext<'_, B>) -> ElementId {
+    pub fn scroll_element_id(&self, c: &LayerContext<'_>) -> ElementId {
         *self.scroll_element_id_.Read(&self.base_.Synchronization(c))
     }
     // Source: cc/layers/scrollbar_layer_base.h:23.
@@ -72,13 +88,13 @@ impl<B: MainLayerTypes> ScrollbarLayerBase<B> {
         self.is_left_side_vertical_scrollbar_
     }
     // Source: cc/layers/scrollbar_layer_base.h:27-29.
-    pub fn has_find_in_page_tickmarks(&self, c: &LayerContext<'_, B>) -> bool {
+    pub fn has_find_in_page_tickmarks(&self, c: &LayerContext<'_>) -> bool {
         *self
             .has_find_in_page_tickmarks_
             .Read(&self.base_.Synchronization(c))
     }
     // Source: cc/layers/scrollbar_layer_base.h:20; cc/layers/scrollbar_layer_base.cc:64-70.
-    pub fn SetScrollElementId(&self, element_id: ElementId, c: &mut LayerContext<'_, B>) {
+    pub fn SetScrollElementId(&self, element_id: ElementId, c: &mut LayerContext<'_>) {
         if element_id == *self.scroll_element_id_.Read(&self.base_.Synchronization(c)) {
             return;
         }
@@ -88,7 +104,7 @@ impl<B: MainLayerTypes> ScrollbarLayerBase<B> {
         self.base_.SetNeedsCommit(c);
     }
     // Source: cc/layers/scrollbar_layer_base.h:30; cc/layers/scrollbar_layer_base.cc:72-80.
-    pub fn SetHasFindInPageTickmarks(&self, value: bool, c: &mut LayerContext<'_, B>) -> bool {
+    pub fn SetHasFindInPageTickmarks(&self, value: bool, c: &mut LayerContext<'_>) -> bool {
         if *self
             .has_find_in_page_tickmarks_
             .Read(&self.base_.Synchronization(c))
@@ -100,7 +116,7 @@ impl<B: MainLayerTypes> ScrollbarLayerBase<B> {
             .has_find_in_page_tickmarks_
             .Write(&self.base_.Synchronization(c)) = value;
         self.base_
-            .SetNeedsPushProperties(Layer::<B>::kChangedGeneralProperty, c);
+            .SetNeedsPushProperties(Layer::kChangedGeneralProperty, c);
         true
     }
     // Source: cc/layers/scrollbar_layer_base.h:49; cc/layers/scrollbar_layer_base.cc:98-100.
@@ -108,19 +124,19 @@ impl<B: MainLayerTypes> ScrollbarLayerBase<B> {
         true
     }
 }
-impl<B: ScrollbarLayerTypes> ScrollbarLayerBase<B> {
+impl ScrollbarLayerBase {
     // Source: cc/layers/scrollbar_layer_base.h:44-46; cc/layers/scrollbar_layer_base.cc:82-96.
-    pub fn PushDirtyPropertiesTo<T: crate::adapter::scrollbar_layer_base::ScrollbarLayerImplTarget<B>>(
+    pub fn PushDirtyPropertiesTo<T: ScrollbarLayerImplTarget>(
         &self,
         target: &mut T,
         dirty: u8,
-        commit: &mut CommitState<B>,
-        c: &mut LayerContext<'_, B>,
+        commit: &mut CommitState<MainFamily>,
+        c: &mut LayerContext<'_>,
         tree: &mut T::ImplContext<'_>,
     ) {
         self.base_
             .PushDirtyPropertiesTo(target, dirty, commit, c, tree);
-        if dirty & Layer::<B>::kChangedGeneralProperty != 0 {
+        if dirty & Layer::kChangedGeneralProperty != 0 {
             debug_assert_eq!(target.scrollbar_orientation(), self.orientation_);
             debug_assert_eq!(
                 target.scrollbar_is_left_side_vertical(),
@@ -142,13 +158,13 @@ impl<B: ScrollbarLayerTypes> ScrollbarLayerBase<B> {
     // Native defaulted derived destructor owns no extra payload. Protected fields
     // contain only scalar values; the canonical Layer shutdown remains unique.
 }
-impl<B: SolidColorScrollbarLayerTypes> ScrollbarLayerBase<B> {
+impl ScrollbarLayerBase {
     // Source: cc/layers/scrollbar_layer_base.h:16-18; cc/layers/scrollbar_layer_base.cc:25-62.
     pub fn CreateOrReuse(
-        scrollbar: Arc<B::Scrollbar>,
-        mut existing: Option<LayerBorrow<B>>,
-        c: &mut LayerContext<'_, B>,
-    ) -> Result<LayerRef<B>, ScrollbarConstructorUnavailable> {
+        scrollbar: Arc<crate::runtime::paint::Scrollbar>,
+        mut existing: Option<LayerBorrow>,
+        c: &mut LayerContext<'_>,
+    ) -> Result<LayerRef, ScrollbarConstructorUnavailable> {
         let mut needed = ScrollbarLayerType::kPainted;
         if scrollbar.IsSolidColor() {
             needed = ScrollbarLayerType::kSolidColor;
@@ -171,21 +187,20 @@ impl<B: SolidColorScrollbarLayerTypes> ScrollbarLayerBase<B> {
         }
         match needed {
             ScrollbarLayerType::kSolidColor => Ok(
-                super::solid_color_scrollbar_layer::SolidColorScrollbarLayer::<B>::CreateOrReuse(
+                super::solid_color_scrollbar_layer::SolidColorScrollbarLayer::CreateOrReuse(
                     scrollbar, existing, c,
                 ),
             ),
-            ScrollbarLayerType::kPainted => {
-                // Rust external capability error only. Native selection/reuse above
-                // is unchanged; missing owners never become stand-in layers.
-                let create = B::PaintedScrollbarConstructor()
-                    .ok_or(ScrollbarConstructorUnavailable::Painted)?;
-                Ok(create(scrollbar, existing, c))
-            }
+            ScrollbarLayerType::kPainted => Ok(
+                super::painted_scrollbar_layer::PaintedScrollbarLayer::CreateOrReuse(
+                    scrollbar, existing, c,
+                ),
+            ),
+            // Rust external capability error only: NinePatchThumbScrollbarLayer
+            // is not translated. Native selection/reuse above is unchanged;
+            // a missing owner never becomes a stand-in layer.
             ScrollbarLayerType::kNinePatchThumb => {
-                let create = B::NinePatchScrollbarConstructor()
-                    .ok_or(ScrollbarConstructorUnavailable::NinePatchThumb)?;
-                Ok(create(scrollbar, existing, c))
+                Err(ScrollbarConstructorUnavailable::NinePatchThumb)
             }
         }
         // The exhaustive native enum match makes source NOTREACHED unreachable.

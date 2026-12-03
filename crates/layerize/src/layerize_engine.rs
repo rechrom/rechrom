@@ -8,8 +8,8 @@
 //! During S1a the compositor's EngineCore holds it and calls it at the points
 //! where it ran the main half itself, on the same thread and in the same
 //! order. In S1b Page owns this engine.
+use crate::cc::layers::layer::{LayerContext, MainLayerHostId};
 use crate::{
-    adapter::main_layer::{LayerContext, MainLayerHostId},
     commit::{
         animation_host::AnimationHostOwner,
         commit_state::CommitState,
@@ -30,8 +30,7 @@ use crate::{
         main_endpoint::EngineMainEndpoint,
         main_frame_lifecycle::MainFrameLifecycle,
         main_host::{
-            CpuMainLayerHost, CpuMainLayerHosts,
-            ViewTransitionElementResourceRects,
+            LayerTreeHost, ViewTransitionElementResourceRects,
         },
         pac_scroll::{PacScrollCallbacks, PacScrollEffects},
         paint::{
@@ -54,9 +53,9 @@ mod doors;
 /// accesses from the same pointer. Every owner-side access goes through the
 /// single waiting accessor `Get` / `GetMut`, which first waits for the
 /// protected sequence (LayerTreeHost::WaitForProtectedSequenceCompletion).
-struct MainHostOwner(NonNull<CpuMainLayerHost>);
+struct MainHostOwner(NonNull<LayerTreeHost>);
 impl MainHostOwner {
-    fn new(host: Box<CpuMainLayerHost>) -> Self {
+    fn new(host: Box<LayerTreeHost>) -> Self {
         Self(NonNull::from(Box::leak(host)))
     }
     fn Wait(endpoint: &EngineMainEndpoint) {
@@ -64,18 +63,18 @@ impl MainHostOwner {
         endpoint.WaitForProtectedSequenceCompletion();
         debug_assert!(endpoint.ImplOnOwnerSequence() || !endpoint.InProtectedSequence());
     }
-    fn Get(&self, endpoint: &EngineMainEndpoint) -> &CpuMainLayerHost {
+    fn Get(&self, endpoint: &EngineMainEndpoint) -> &LayerTreeHost {
         Self::Wait(endpoint);
         // SAFETY: owned allocation; the impl side holds no lease after the
         // wait above.
         unsafe { self.0.as_ref() }
     }
-    fn GetMut(&mut self, endpoint: &EngineMainEndpoint) -> &mut CpuMainLayerHost {
+    fn GetMut(&mut self, endpoint: &EngineMainEndpoint) -> &mut LayerTreeHost {
         Self::Wait(endpoint);
         // SAFETY: as in `Get`; `&mut self` excludes other owner-side borrows.
         unsafe { self.0.as_mut() }
     }
-    fn Pointer(&self) -> NonNull<CpuMainLayerHost> {
+    fn Pointer(&self) -> NonNull<LayerTreeHost> {
         self.0
     }
 }
@@ -140,7 +139,7 @@ impl LayerizeEngine {
     ) -> Self {
         let endpoint = Arc::new(EngineMainEndpoint::new(init.sink, init.impl_on_owner_sequence));
         let mutator_host = init.mutator;
-        let mut main = Box::new(CpuMainLayerHost::new(
+        let mut main = Box::new(LayerTreeHost::new(
             MainLayerHostId(init.id),
             init.owner,
             mutator_host.clone(),
@@ -154,9 +153,7 @@ impl LayerizeEngine {
         let scroll_effects = PacScrollEffects::default();
         let callbacks = PacScrollCallbacks::new(scroll_effects.clone());
         let pac = {
-            let mut hosts = CpuMainLayerHosts { host: &mut main };
-            let mut context =
-                LayerContext::new(&mut hosts, paint.as_ref()).WithDerivedServices(paint.as_ref());
+            let mut context = LayerContext::new(&mut main, paint.as_ref());
             paint.CreateCompositor(PacScrollCallbacks::Downgrade(&callbacks), &mut context)
         };
         // PAC::RootLayer() is attached by the first UpdatePaintArtifact
@@ -186,10 +183,10 @@ impl LayerizeEngine {
         self.paint.PaintValues()
     }
     /// The main LayerTreeHost, for its plain LayerTreeHost setters/getters.
-    pub(crate) fn Main(&self) -> &CpuMainLayerHost {
+    pub(crate) fn Main(&self) -> &LayerTreeHost {
         self.main.Get(&self.endpoint)
     }
-    pub(crate) fn MainMut(&mut self) -> &mut CpuMainLayerHost {
+    pub(crate) fn MainMut(&mut self) -> &mut LayerTreeHost {
         self.main.GetMut(&self.endpoint)
     }
     pub(crate) fn MainFrameLifecycle(&self) -> &MainFrameLifecycle {
@@ -241,7 +238,7 @@ impl LayerizeEngine {
         range: SurfaceRange,
     ) -> Arc<dyn ::paint::artifact::ForeignLayer> {
         self.main.GetMut(&self.endpoint)
-            .CreateVideoSurfaceForeignLayer(self.paint.as_ref(), self.paint.as_ref(), range)
+            .CreateVideoSurfaceForeignLayer(self.paint.as_ref(), range)
     }
 
     /// Main half of ProxyMain::BeginMainFrame's delta application
@@ -266,11 +263,7 @@ impl LayerizeEngine {
         thumb_width: i32,
         needs_repaint: bool,
     ) -> bool {
-        let mut hosts = CpuMainLayerHosts {
-            host: self.main.GetMut(&self.endpoint),
-        };
-        let mut context =
-            LayerContext::new(&mut hosts, self.paint.as_ref()).WithDerivedServices(self.paint.as_ref());
+        let mut context = LayerContext::new(self.main.GetMut(&self.endpoint), self.paint.as_ref());
         self.pac.as_ref().is_some_and(|pac| {
             self.paint.ApplyScrollbarPaintMutation(
                 pac,
@@ -287,22 +280,14 @@ impl LayerizeEngine {
         &mut self,
         update: &::paint::artifact::CompositedAnimationPropertyUpdate,
     ) -> bool {
-        let mut hosts = CpuMainLayerHosts {
-            host: self.main.GetMut(&self.endpoint),
-        };
-        let mut context =
-            LayerContext::new(&mut hosts, self.paint.as_ref()).WithDerivedServices(self.paint.as_ref());
+        let mut context = LayerContext::new(self.main.GetMut(&self.endpoint), self.paint.as_ref());
         self.paint
             .ApplyCompositedAnimationProperties(self.pac.as_ref().unwrap(), update, &mut context)
     }
 
     /// PAC half of ApplySourceScrollAnimation.
     pub(crate) fn DropCompositorScrollDeltaNextCommit(&mut self, element: ElementId) {
-        let mut hosts = CpuMainLayerHosts {
-            host: self.main.GetMut(&self.endpoint),
-        };
-        let mut context =
-            LayerContext::new(&mut hosts, self.paint.as_ref()).WithDerivedServices(self.paint.as_ref());
+        let mut context = LayerContext::new(self.main.GetMut(&self.endpoint), self.paint.as_ref());
         if let Some(pac) = self.pac.as_ref() {
             pac.DropCompositorScrollDeltaNextCommit(element, &mut context);
         }
@@ -382,7 +367,7 @@ impl LayerizeEngine {
     /// (proxy_main.cc:441-455). Returns whether a layer's content updated.
     pub(crate) fn UpdateLayers(&mut self, features: &dyn PropertyTreeFeatures) -> bool {
         let main = self.main.GetMut(&self.endpoint);
-        main.UpdateLayers(self.paint.as_ref(), self.paint.as_ref(), features)
+        main.UpdateLayers(self.paint.as_ref(), features)
     }
 
     /// Source: cc/trees/layer_tree_host.cc:424-503 (LayerTreeHost::
@@ -400,7 +385,7 @@ impl LayerizeEngine {
         blocking: bool,
     ) -> Option<(CommitState<MainFamily>, ProtectedCommitLease)> {
         let main = self.main.GetMut(&self.endpoint);
-        main.WillCommit(self.paint.as_ref(), self.paint.as_ref());
+        main.WillCommit(self.paint.as_ref());
         let state = main.ActivateCommitState(owner);
         if !has_updates {
             let _trace =
@@ -447,15 +432,11 @@ impl LayerizeEngine {
     pub fn Shutdown(&mut self) {
         self.endpoint.WaitForCommitRelease();
         if let Some(pac) = self.pac.take() {
-            let mut hosts = CpuMainLayerHosts {
-                host: self.main.GetMut(&self.endpoint),
-            };
-            let mut context = LayerContext::new(&mut hosts, self.paint.as_ref())
-                .WithDerivedServices(self.paint.as_ref());
+            let mut context = LayerContext::new(self.main.GetMut(&self.endpoint), self.paint.as_ref());
             pac.Destroy(&mut context);
         }
         self.main.GetMut(&self.endpoint)
-            .SetRootLayer(None, self.paint.as_ref(), self.paint.as_ref());
+            .SetRootLayer(None, self.paint.as_ref());
     }
 }
 
@@ -500,16 +481,12 @@ impl LayerizeEngine {
             let root = self.pac.as_ref().unwrap().RootLayer().cloned();
             self.main
                 .GetMut(&self.endpoint)
-                .SetRootLayer(root, self.paint.as_ref(), self.paint.as_ref());
+                .SetRootLayer(root, self.paint.as_ref());
         }
         let had_canvas_children = self.pac.as_ref().unwrap().CanvasChildIds().next().is_some();
         let source_frame = u64::try_from(self.main.GetMut(&self.endpoint).pending_commit_state().source_frame_number)
             .expect("source main-frame number is nonnegative");
-        let mut hosts = CpuMainLayerHosts {
-            host: self.main.GetMut(&self.endpoint),
-        };
-        let mut context =
-            LayerContext::new(&mut hosts, self.paint.as_ref()).WithDerivedServices(self.paint.as_ref());
+        let mut context = LayerContext::new(self.main.GetMut(&self.endpoint), self.paint.as_ref());
         drop(prepare_trace);
         self.paint.UpdateCompositor(
             self.pac.as_mut().unwrap(),

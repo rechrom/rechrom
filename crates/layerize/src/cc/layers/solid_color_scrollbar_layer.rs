@@ -5,40 +5,43 @@
 // Source: cc/layers/solid_color_scrollbar_layer.h:1-17,33-34,67-69;
 //         cc/layers/solid_color_scrollbar_layer.cc:1-14,128.
 use super::{
-    layer::{Layer, LayerBorrow, LayerObject, LayerRef},
-    scrollbar_layer_base::{ScrollbarLayerBase, ScrollbarLayerObject, ScrollbarLayerType},
+    layer::{Layer, LayerBorrow, LayerContext, LayerObject, LayerRef, MainLayerHostId},
+    scrollbar_layer_base::{
+        ScrollbarLayerBase, ScrollbarLayerImplTarget, ScrollbarLayerObject, ScrollbarLayerType,
+    },
 };
 use crate::{
-    adapter::{
-        geometry::Rect,
-        layer_tree_impl::Color4f,
-        main_layer::{LayerContext, MainLayerHostId},
-        scrollbar_layer_base::SolidColorScrollbarLayerObject,
-        solid_color_scrollbar_layer::*,
-    },
+    adapter::{geometry::Rect, layer_tree_impl::Color4f},
     cc::{
         base::protected_sequence_synchronizer::ProtectedSequenceReadable,
         input::scrollbar::{Scrollbar, ScrollbarOrientation},
-        trees::{
-            commit_state::CommitState,
-        },
+        trees::commit_state::CommitState,
     },
+    commit::MainFamily,
 };
+
+/// The SolidColorScrollbarLayerImpl setter
+/// SolidColorScrollbarLayer::PushPropertiesTo calls
+/// (cc/layers/solid_color_scrollbar_layer.cc:94-103).
+// Kept: push target the compositor's LayerImpl implements.
+pub trait SolidColorScrollbarLayerImplTarget: ScrollbarLayerImplTarget {
+    fn scrollbar_set_color(&mut self, color: Color4f, tree: &mut Self::ImplContext<'_>);
+}
 use std::sync::Arc;
 // Source: cc/layers/solid_color_scrollbar_layer.h:18-65. Native resident derived owner.
-pub struct SolidColorScrollbarLayer<B: SolidColorScrollbarLayerTypes> {
-    base_: ScrollbarLayerBase<B>,
+pub struct SolidColorScrollbarLayer {
+    base_: ScrollbarLayerBase,
     thumb_thickness_: i32,
     track_start_: i32,
     color_: ProtectedSequenceReadable<Color4f>,
 }
-impl<B: SolidColorScrollbarLayerTypes> SolidColorScrollbarLayer<B> {
+impl SolidColorScrollbarLayer {
     // Source: cc/layers/solid_color_scrollbar_layer.h:23-25; cc/layers/solid_color_scrollbar_layer.cc:23-51.
     pub fn CreateOrReuse(
-        scrollbar: Arc<B::Scrollbar>,
-        existing: Option<LayerBorrow<B>>,
-        c: &mut LayerContext<'_, B>,
-    ) -> LayerRef<B> {
+        scrollbar: Arc<crate::runtime::paint::Scrollbar>,
+        existing: Option<LayerBorrow>,
+        c: &mut LayerContext<'_>,
+    ) -> LayerRef {
         debug_assert!(scrollbar.IsOverlay());
         let horizontal = scrollbar.Orientation() == ScrollbarOrientation::kHorizontal;
         let thumb = scrollbar.ThumbRect();
@@ -99,8 +102,8 @@ impl<B: SolidColorScrollbarLayerTypes> SolidColorScrollbarLayer<B> {
         thumb_thickness: i32,
         track_start: i32,
         left: bool,
-        c: &mut LayerContext<'_, B>,
-    ) -> LayerRef<B> {
+        c: &mut LayerContext<'_>,
+    ) -> LayerRef {
         LayerRef::FromObject(Self::new(
             orientation,
             thumb_thickness,
@@ -115,7 +118,7 @@ impl<B: SolidColorScrollbarLayerTypes> SolidColorScrollbarLayer<B> {
         thumb_thickness: i32,
         track_start: i32,
         left: bool,
-        c: &mut LayerContext<'_, B>,
+        c: &mut LayerContext<'_>,
     ) -> Self {
         let result = Self {
             base_: ScrollbarLayerBase::new(orientation, left, c.Services()),
@@ -126,7 +129,7 @@ impl<B: SolidColorScrollbarLayerTypes> SolidColorScrollbarLayer<B> {
         result.base_.base().SetOpacity(0., c);
         result
     }
-    pub fn scrollbar_base(&self) -> &ScrollbarLayerBase<B> {
+    pub fn scrollbar_base(&self) -> &ScrollbarLayerBase {
         &self.base_
     }
     // Source: cc/layers/solid_color_scrollbar_layer.h:42.
@@ -138,11 +141,11 @@ impl<B: SolidColorScrollbarLayerTypes> SolidColorScrollbarLayer<B> {
         self.track_start_
     }
     // Source: cc/layers/solid_color_scrollbar_layer.h:46.
-    pub fn color(&self, c: &LayerContext<'_, B>) -> Color4f {
+    pub fn color(&self, c: &LayerContext<'_>) -> Color4f {
         *self.color_.Read(&self.base_.base().Synchronization(c))
     }
     // Source: cc/layers/solid_color_scrollbar_layer.h:45; cc/layers/solid_color_scrollbar_layer.cc:112-126.
-    pub fn SetColor(&self, mut color: Color4f, c: &mut LayerContext<'_, B>) {
+    pub fn SetColor(&self, mut color: Color4f, c: &mut LayerContext<'_>) {
         let base = self.base_.base();
         if base.host_id().is_some_and(|host| {
             c.Host(host)
@@ -159,30 +162,27 @@ impl<B: SolidColorScrollbarLayerTypes> SolidColorScrollbarLayer<B> {
         }
     }
 }
-impl<B: SolidColorScrollbarLayerTypes> LayerObject<B> for SolidColorScrollbarLayer<B> {
-    fn base(&self) -> &Layer<B> {
+impl LayerObject for SolidColorScrollbarLayer {
+    fn base(&self) -> &Layer {
         self.base_.base()
     }
-    fn AsScrollbarLayer(&self) -> Option<&dyn ScrollbarLayerObject<B>> {
+    fn AsScrollbarLayer(&self) -> Option<&dyn ScrollbarLayerObject> {
         Some(self)
     }
     // Source: cc/layers/scrollbar_layer_base.cc:98-100. Inherited final slot.
     fn IsScrollbarLayerForTesting(&self) -> bool {
         self.base_.IsScrollbarLayerForTesting()
     }
-    fn DerivedLayer(&self) -> super::layer::DerivedLayerRef<'_, B>
-    where
-        B: super::layer::DerivedLayerTypes,
-    {
+    fn DerivedLayer(&self) -> super::layer::DerivedLayerRef<'_> {
         super::layer::DerivedLayerRef::SolidColorScrollbar(self)
     }
     // Source: cc/layers/solid_color_scrollbar_layer.h:38; cc/layers/solid_color_scrollbar_layer.cc:77-81.
-    fn SetOpacity(&self, opacity: f32, c: &mut LayerContext<'_, B>) {
+    fn SetOpacity(&self, opacity: f32, c: &mut LayerContext<'_>) {
         debug_assert_eq!(opacity, 0.);
         self.base().SetOpacity(opacity, c);
     }
     // Source: cc/layers/solid_color_scrollbar_layer.h:39; cc/layers/solid_color_scrollbar_layer.cc:83.
-    fn SetNeedsDisplayRect(&self, _rect: &Rect, _c: &mut LayerContext<'_, B>) {}
+    fn SetNeedsDisplayRect(&self, _rect: &Rect, _c: &mut LayerContext<'_>) {}
     // Source: cc/layers/solid_color_scrollbar_layer.h:37; cc/layers/solid_color_scrollbar_layer.cc:85-87.
     fn OpacityCanAnimateOnImplThread(&self) -> bool {
         true
@@ -190,9 +190,9 @@ impl<B: SolidColorScrollbarLayerTypes> LayerObject<B> for SolidColorScrollbarLay
     // Source: cc/layers/solid_color_scrollbar_layer.h:40; cc/layers/solid_color_scrollbar_layer.cc:105-110.
     fn SetLayerTreeHost(
         &self,
-        allocation: &crate::cc::layers::layer::LayerBorrow<B>,
+        allocation: &crate::cc::layers::layer::LayerBorrow,
         host: Option<MainLayerHostId>,
-        c: &mut LayerContext<'_, B>,
+        c: &mut LayerContext<'_>,
     ) {
         if host != self.base().host_id() {
             LayerObject::SetLayerTreeHost(self.base(), allocation, host, c);
@@ -200,11 +200,11 @@ impl<B: SolidColorScrollbarLayerTypes> LayerObject<B> for SolidColorScrollbarLay
         }
     }
 }
-impl<B: SolidColorScrollbarLayerTypes> SolidColorScrollbarLayer<B> {
+impl SolidColorScrollbarLayer {
     // Source: cc/layers/solid_color_scrollbar_layer.h:20-21; cc/layers/solid_color_scrollbar_layer.cc:16-21.
     pub(crate) fn CreateLayerImpl<L>(
         &self,
-        tree: &mut dyn crate::adapter::main_layer::LayerImplFactory<L>,
+        tree: &mut dyn crate::commit::layer_impl_factory::LayerImplFactory<L>,
     ) -> Box<L> {
         tree.CreateSolidColorScrollbarLayer(
             self.base().id(),
@@ -215,46 +215,31 @@ impl<B: SolidColorScrollbarLayerTypes> SolidColorScrollbarLayer<B> {
         )
     }
     // Source: cc/layers/solid_color_scrollbar_layer.h:51-53; cc/layers/solid_color_scrollbar_layer.cc:94-103.
-    pub(crate) fn PushDirtyPropertiesTo<
-        T: crate::adapter::solid_color_scrollbar_layer::SolidColorScrollbarLayerImplTarget<B>,
-    >(
+    pub(crate) fn PushDirtyPropertiesTo<T: SolidColorScrollbarLayerImplTarget>(
         &self,
         target: &mut T,
         dirty: u8,
-        commit: &mut CommitState<B>,
-        c: &mut LayerContext<'_, B>,
+        commit: &mut CommitState<MainFamily>,
+        c: &mut LayerContext<'_>,
         tree: &mut T::ImplContext<'_>,
     ) {
         self.base_
             .PushDirtyPropertiesTo(target, dirty, commit, c, tree);
-        if dirty & Layer::<B>::kChangedGeneralProperty != 0 {
+        if dirty & Layer::kChangedGeneralProperty != 0 {
             target.scrollbar_set_color(self.color(c), tree);
         }
     }
 }
-impl<B: SolidColorScrollbarLayerTypes> ScrollbarLayerObject<B> for SolidColorScrollbarLayer<B> {
-    fn scrollbar_base(&self) -> &ScrollbarLayerBase<B> {
+impl ScrollbarLayerObject for SolidColorScrollbarLayer {
+    fn scrollbar_base(&self) -> &ScrollbarLayerBase {
         &self.base_
     }
     // Source: cc/layers/solid_color_scrollbar_layer.h:48; cc/layers/solid_color_scrollbar_layer.cc:89-92.
     fn GetScrollbarLayerType(&self) -> ScrollbarLayerType {
         ScrollbarLayerType::kSolidColor
     }
-    fn AsSolidColorScrollbarLayer(&self) -> Option<&dyn SolidColorScrollbarLayerObject<B>> {
+    fn AsSolidColorScrollbarLayer(&self) -> Option<&SolidColorScrollbarLayer> {
         Some(self)
-    }
-}
-impl<B: SolidColorScrollbarLayerTypes> SolidColorScrollbarLayerObject<B>
-    for SolidColorScrollbarLayer<B>
-{
-    fn thumb_thickness(&self) -> i32 {
-        self.thumb_thickness()
-    }
-    fn track_start(&self) -> i32 {
-        self.track_start()
-    }
-    fn SetColor(&self, color: Color4f, c: &mut LayerContext<'_, B>) {
-        self.SetColor(color, c);
     }
 }
 // Source: cc/layers/solid_color_scrollbar_layer.h:60; cc/layers/solid_color_scrollbar_layer.cc:75.
