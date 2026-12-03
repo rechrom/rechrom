@@ -118,11 +118,8 @@ impl FrameSorter {
 // Source: cc/resources/ui_resource_request.h:17-56, a shared cc value; the
 // LayerTreeImpl request facet below is impl-side.
 pub use layerize_commit::ui_resource::UIResourceRequest;
-impl<
-        B: crate::adapter::layer_tree_impl::LayerTreeTypes<
-            UIResourceBitmap = super::host_resources::UIBitmap,
-        >,
-    > crate::adapter::layer_tree_impl::LayerTreeUIResourceRequest<B> for UIResourceRequest
+// Kept: extension facet on the commit vocabulary's UIResourceRequest (foreign type).
+impl crate::adapter::layer_tree_impl::LayerTreeUIResourceRequest for UIResourceRequest
 {
     fn GetType(&self) -> crate::adapter::layer_tree_impl::UIResourceRequestType {
         self.kind

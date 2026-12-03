@@ -16941,7 +16941,7 @@ struct HostPictureSiblingTree<
     host: &'a dyn crate::adapter::picture_layer_impl::PictureLayerReadHost<B>,
 }
 impl<B: HostImplTypes + crate::adapter::picture_layer_impl::PictureLayerImplTypes>
-    crate::adapter::main_layer::MainLayerImplTree<B::Main> for HostPictureSiblingTree<'_, B>
+    layerize_commit::push_properties::MainLayerImplTree<B::Main> for HostPictureSiblingTree<'_, B>
 {
     fn source_frame_number(&self) -> i32 {
         self.tree.source_frame_number()

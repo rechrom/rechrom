@@ -1,3 +1,6 @@
+use crate::runtime::owner_types as cc_types;
+#[allow(unused_imports)]
+use crate::runtime::owner_types::traits::*;
 // Translation status: complete
 // Copyright 2012 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
@@ -40,10 +43,10 @@ use crate::{
     adapter::{
         geometry::{Size, Vector2dF},
         layer_impl::LayerImplContext,
-        layer_tree_impl::{LayerTreeId, LayerTreeTypes},
-        paint_worklet::PaintWorkletTypes,
+        layer_tree_impl::LayerTreeId,
+        
         picture_layer_impl::{
-            LCDTextDisallowedReason, PaintWorkletRecordMap, PictureLayerImplTypes,
+            LCDTextDisallowedReason, PaintWorkletRecordMap, 
             PictureRasterSource,
         },
         picture_layer_tiling::{PictureLayerTilingClientId, TilingRasterSource},
@@ -117,15 +120,15 @@ pub struct PictureLayerImplId {
 // Source: cc/layers/picture_layer_impl.h:41-44,286-398.
 // All fields below belong to this resident owner. The state split lends actual
 // siblings to a source TilingSet client callback; it is never cloned/projected.
-pub struct PictureLayerImpl<B: PictureLayerImplTypes> {
-    state_: PictureLayerImplState<B>,
-    tilings_: Option<Box<PictureLayerTilingSet<B>>>,
-    base_: TileBasedLayerImpl<B, PictureLayerTiling<B>>,
+pub struct PictureLayerImpl {
+    state_: PictureLayerImplState,
+    tilings_: Option<Box<PictureLayerTilingSet>>,
+    base_: TileBasedLayerImpl<PictureLayerTiling>,
     // C++ pointer identity is stable independently of a Rust owner's move.
     client_identity_: PictureLayerTilingClientId,
     destroyed_: bool,
 }
-pub struct PictureLayerImplState<B: PictureLayerImplTypes> {
+pub struct PictureLayerImplState {
     // Source: cc/layers/picture_layer_impl.h:286-288.
     twin_layer_: Option<PictureLayerImplId>,
     // Source: cc/layers/picture_layer_impl.h:290-311.
@@ -133,11 +136,11 @@ pub struct PictureLayerImplState<B: PictureLayerImplTypes> {
     proposed_tiling_scales_for_deletion_: BTreeSet<ScaleKey>,
     should_batch_updated_tiles_: bool,
     // Source: cc/layers/picture_layer_impl.h:315-322.
-    raster_source_: Option<Arc<B::RasterSource>>,
-    invalidation_: Region<<B as layerize_commit::CommitTypes>::RegionBackend>,
-    discardable_image_map_: Option<Arc<B::DiscardableImageMap>>,
-    pending_raster_source_: Option<Arc<B::RasterSource>>,
-    pending_invalidation_: Region<<B as layerize_commit::CommitTypes>::RegionBackend>,
+    raster_source_: Option<Arc<cc_types::RasterSource>>,
+    invalidation_: Region<cc_types::RegionBackend>,
+    discardable_image_map_: Option<Arc<cc_types::DiscardableImageMap>>,
+    pending_raster_source_: Option<Arc<cc_types::RasterSource>>,
+    pending_invalidation_: Region<cc_types::RegionBackend>,
     // Source: cc/layers/picture_layer_impl.h:324-341.
     ideal_page_scale_: f32,
     ideal_device_scale_: f32,
@@ -158,31 +161,31 @@ pub struct PictureLayerImplState<B: PictureLayerImplTypes> {
     directly_composited_image_default_raster_scale_: f32,
     viewport_rect_for_tile_priority_in_content_space_: Rect,
     gpu_raster_max_texture_size_: Size,
-    paint_worklet_records_: PaintWorkletRecordMap<<B as PaintWorkletTypes>::Input, B::PaintRecord>,
+    paint_worklet_records_: PaintWorkletRecordMap<cc_types::Input, cc_types::PaintRecord>,
     tile_size_calculator_: TileSizeCalculator,
 }
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     /// Pure projection of this same resident inherited base for the native
     /// most-derived layer wrapper. It never resolves an owner or copies state.
-    pub(crate) fn base(&self) -> &super::layer_impl::LayerImpl<B> {
+    pub(crate) fn base(&self) -> &super::layer_impl::LayerImpl {
         self.base_.base()
     }
-    pub(crate) fn base_mut(&mut self) -> &mut super::layer_impl::LayerImpl<B> {
+    pub(crate) fn base_mut(&mut self) -> &mut super::layer_impl::LayerImpl {
         self.base_.base_mut()
     }
 
     /// Inherited native TileBasedLayerImpl setter, projected on this same base.
-    pub(crate) fn SetIsBackdropFilterMask(&mut self, value: bool, c: &mut LayerImplContext<'_, B>) {
+    pub(crate) fn SetIsBackdropFilterMask(&mut self, value: bool, c: &mut LayerImplContext<'_>) {
         self.base_.SetIsBackdropFilterMask(value, c)
     }
     // Source: cc/layers/picture_layer_impl.h:90-96.
-    pub fn set_gpu_raster_max_texture_size(&mut self, size: Size, c: &mut LayerImplContext<'_, B>) {
+    pub fn set_gpu_raster_max_texture_size(&mut self, size: Size, c: &mut LayerImplContext<'_>) {
         if self.state_.gpu_raster_max_texture_size_ == size {
             return;
         }
         self.state_.gpu_raster_max_texture_size_ = size;
         self.base_.base_mut().SetNeedsPushProperties(
-            super::layer_impl::LayerImpl::<B>::kChangedGeneralProperty,
+            super::layer_impl::LayerImpl::kChangedGeneralProperty,
             c,
         );
     }
@@ -199,13 +202,13 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         self.state_.lcd_text_disallowed_reason_
     }
     // Source: cc/layers/picture_layer_impl.h:156-156.
-    pub fn InvalidationForTesting(&self) -> &Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
+    pub fn InvalidationForTesting(&self) -> &Region<cc_types::RegionBackend> {
         &self.state_.invalidation_
     }
     // Source: cc/layers/picture_layer_impl.h:165-167.
     pub fn GetPaintWorkletRecordMap(
         &self,
-    ) -> &PaintWorkletRecordMap<<B as PaintWorkletTypes>::Input, B::PaintRecord> {
+    ) -> &PaintWorkletRecordMap<cc_types::Input, cc_types::PaintRecord> {
         &self.state_.paint_worklet_records_
     }
     // Source: cc/layers/picture_layer_impl.h:176-178.
@@ -258,31 +261,31 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         )
     }
 }
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.cc:111-113.
     // Source: cc/layers/picture_layer_impl.h:55-55.
     pub fn GetLayerType(&self) -> crate::adapter::layer_impl::LayerType {
         crate::adapter::layer_impl::LayerType::kPicture
     }
     // Source: cc/layers/picture_layer_impl.h:122-122.
-    pub(crate) fn picture_layer_tiling_set(&self) -> &PictureLayerTilingSet<B> {
+    pub(crate) fn picture_layer_tiling_set(&self) -> &PictureLayerTilingSet {
         self.tilings_.as_deref().expect("native live tiling set")
     }
-    pub(crate) fn picture_layer_tiling_set_mut(&mut self) -> &mut PictureLayerTilingSet<B> {
+    pub(crate) fn picture_layer_tiling_set_mut(&mut self) -> &mut PictureLayerTilingSet {
         self.tilings_
             .as_deref_mut()
             .expect("native live tiling set")
     }
     // Source: cc/layers/picture_layer_impl.h:129-129.
-    pub fn GetRasterSource(&self) -> Option<&B::RasterSource> {
+    pub fn GetRasterSource(&self) -> Option<&cc_types::RasterSource> {
         self.state_.raster_source_.as_deref()
     }
     // Source: cc/layers/picture_layer_impl.cc:522-527.
     // Source: cc/layers/picture_layer_impl.h:104-105.
     pub fn StageNewRasterSourceForCommit(
         &mut self,
-        source: Arc<B::RasterSource>,
-        invalidation: Region<<B as layerize_commit::CommitTypes>::RegionBackend>,
+        source: Arc<cc_types::RasterSource>,
+        invalidation: Region<cc_types::RegionBackend>,
     ) {
         self.state_.pending_raster_source_ = Some(source);
         self.state_.pending_invalidation_ = invalidation;
@@ -350,7 +353,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     }
     // Source: cc/layers/picture_layer_impl.cc:2049-2074.
     // Source: cc/layers/picture_layer_impl.h:206-206.
-    pub fn TakeAllTiles(&mut self, c: &LayerImplContext<'_, B>) -> TileUpdateSet {
+    pub fn TakeAllTiles(&mut self, c: &LayerImplContext<'_>) -> TileUpdateSet {
         debug_assert!(c.tree.TreesInVizInClientProcess());
         debug_assert!(c.tree.IsActiveTree());
         self.state_.updated_tiles_.clear();
@@ -375,7 +378,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:69-69.
     pub fn GetDamageReasons(
         &self,
-        c: &LayerImplContext<'_, B>,
+        c: &LayerImplContext<'_>,
     ) -> crate::cc::trees::damage_reason::DamageReasonSet {
         use crate::cc::trees::damage_reason::DamageReason;
         let mut reasons = self.base_.base().GetDamageReasonsFromLayerPropertyChange(c);
@@ -397,7 +400,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:428-429.
     pub fn GetTilingResolutionForDebugBorders(
         &self,
-        tiling: &PictureLayerTiling<B>,
+        tiling: &PictureLayerTiling,
     ) -> super::tile_based_layer_impl::TilingResolution {
         DebugTilingResolutionForState(&self.state_, tiling)
     }
@@ -410,8 +413,8 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         ideal: f32,
     ) -> crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<
         '_,
-        PictureLayerTiling<B>,
-        <B as layerize_commit::CommitTypes>::RegionBackend,
+        PictureLayerTiling,
+        cc_types::RegionBackend,
     > {
         self.picture_layer_tiling_set().Cover(rect, scale, ideal)
     }
@@ -421,21 +424,21 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         IdealContentsScaleKeyForState(&self.state_)
     }
 }
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.h:45-48.
     pub(crate) fn Create(
         tree: LayerTreeId,
         id: i32,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
-    ) -> Box<B::Layer> {
-        Box::new(B::WrapPictureLayerImpl(Self::new(tree, id, c)))
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
+    ) -> Box<cc_types::Layer> {
+        Box::new(cc_types::WrapPictureLayerImpl(Self::new(tree, id, c)))
     }
     // Source: cc/layers/picture_layer_impl.cc:102-103.
     // Source: cc/layers/picture_layer_impl.h:227-227.
     fn new(
         tree: LayerTreeId,
         id: i32,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) -> Self {
         let base = TileBasedLayerImpl::new(tree, id, &mut c.BaseContext());
         // The source's client pointer denotes this native allocation. Its
@@ -493,10 +496,10 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // later RecreateTileResources; it borrows the actual base rather than a
     // partially constructed owner or copied settings/capabilities.
     fn CreatePictureLayerTilingSetForBase(
-        base: &TileBasedLayerImpl<B, PictureLayerTiling<B>>,
+        base: &TileBasedLayerImpl<PictureLayerTiling>,
         client: PictureLayerTilingClientId,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
-    ) -> Box<PictureLayerTilingSet<B>> {
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
+    ) -> Box<PictureLayerTilingSet> {
         let identity = c.services.AllocateTilingSetId();
         let settings = c.tree.settings();
         // Borrow-only expansion of the canonical IsActive getter: validate the
@@ -523,7 +526,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         )
     }
 }
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     // The source static_cast targets the actual most-derived allocation; this
     // typed target keeps its resident base and derived fields together.
     // Source: cc/layers/picture_layer_impl.cc:120-150.
@@ -531,8 +534,8 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     pub fn CopyPropertiesTo(
         &self,
         target: &mut Self,
-        source: &crate::adapter::layer_impl::LayerImplReadContext<'_, B>,
-        c: &mut LayerImplContext<'_, B>,
+        source: &crate::adapter::layer_impl::LayerImplReadContext<'_>,
+        c: &mut LayerImplContext<'_>,
     ) {
         self.base_
             .base()
@@ -540,7 +543,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         let changed = self
             .base_
             .base()
-            .GetChangeFlag(super::layer_impl::LayerImpl::<B>::kChangedGeneralProperty);
+            .GetChangeFlag(super::layer_impl::LayerImpl::kChangedGeneralProperty);
         if changed {
             target.state_.has_animated_image_update_rect_ =
                 self.state_.has_animated_image_update_rect_;
@@ -565,10 +568,10 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
 }
 /// The source non-owning twin pointer borrows the actual sibling allocation for
 /// this call. The root's existing tree owner resolves and validates its identity.
-pub(crate) trait PictureLayerTwinAccess<B: PictureLayerImplTypes> {
-    fn TwinMutable(&mut self, id: PictureLayerImplId) -> &mut PictureLayerImpl<B>;
+pub(crate) trait PictureLayerTwinAccess {
+    fn TwinMutable(&mut self, id: PictureLayerImplId) -> &mut PictureLayerImpl;
 }
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     // Owner-controlled native destructor: the root lends only real twin/manager
     // siblings, never a fabricated client or a retained parent callback. The
     // source implicit member dtors run before the canonical base dtor.
@@ -576,8 +579,8 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:50-50.
     pub(crate) fn Destroy(
         &mut self,
-        twins: &mut dyn PictureLayerTwinAccess<B>,
-        tiles: &mut dyn crate::adapter::picture_layer_tiling::PictureLayerTileDestroyer<B>,
+        twins: &mut dyn PictureLayerTwinAccess,
+        tiles: &mut dyn crate::adapter::picture_layer_tiling::PictureLayerTileDestroyer,
     ) {
         assert!(
             !self.destroyed_,
@@ -595,7 +598,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     /// disconnected the other-tree raw twin pointer.
     pub(crate) fn DestroyAfterTwinDetached(
         &mut self,
-        tiles: &mut dyn crate::adapter::picture_layer_tiling::PictureLayerTileDestroyer<B>,
+        tiles: &mut dyn crate::adapter::picture_layer_tiling::PictureLayerTileDestroyer,
     ) {
         assert!(
             self.state_.twin_layer_.is_none(),
@@ -637,7 +640,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         }
     }
 }
-impl<B: PictureLayerImplTypes> Drop for PictureLayerImpl<B> {
+impl Drop for PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.cc:105-109. The live manager action
     // belongs to Destroy above; Drop cannot call a parent or invent a context.
     fn drop(&mut self) {
@@ -647,7 +650,7 @@ impl<B: PictureLayerImplTypes> Drop for PictureLayerImpl<B> {
         );
     }
 }
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.cc:824-826.
     // Source: cc/layers/picture_layer_impl.h:63-63.
     pub fn DidBeginTracing(&self) {
@@ -661,7 +664,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:261-261.
     pub fn UpdateDirectlyCompositedImageFromRasterSource(
         &mut self,
-        c: &mut LayerImplContext<'_, B>,
+        c: &mut LayerImplContext<'_>,
     ) {
         let mut new_default = 0.;
         let mut new_nearest = false;
@@ -672,7 +675,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
             .expect("source nonnull raster")
             .directly_composited_image_info()
         {
-            new_default = super::layer_impl::LayerImpl::<B>::GetPreferredRasterScale(
+            new_default = super::layer_impl::LayerImpl::GetPreferredRasterScale(
                 info.default_raster_scale,
             );
             new_nearest = info.nearest_neighbor;
@@ -692,7 +695,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     }
     // Source: cc/layers/picture_layer_impl.cc:1024-1046.
     // Source: cc/layers/picture_layer_impl.h:245-245.
-    pub fn ShouldDirectlyCompositeImage(&self, scale: f32, c: &LayerImplContext<'_, B>) -> bool {
+    pub fn ShouldDirectlyCompositeImage(&self, scale: f32, c: &LayerImplContext<'_>) -> bool {
         if scale < 0.1 {
             return true;
         }
@@ -751,29 +754,29 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     }
     // Source: cc/layers/picture_layer_impl.cc:1647-1667.
     // Source: cc/layers/picture_layer_impl.h:242-242.
-    pub fn MaximumContentsScale(&self, c: &LayerImplContext<'_, B>) -> f32 {
+    pub fn MaximumContentsScale(&self, c: &LayerImplContext<'_>) -> f32 {
         self.MaximumContentsScaleForTree(c.tree)
     }
     fn MaximumContentsScaleForTree(
         &self,
-        tree: &dyn crate::adapter::layer_impl::LayerImplReadTree<B>,
+        tree: &dyn crate::adapter::layer_impl::LayerImplReadTree,
     ) -> f32 {
         MaximumContentsScaleForBase(&self.base_, tree)
     }
     // Source: cc/layers/picture_layer_impl.cc:1677-1692.
     // Source: cc/layers/picture_layer_impl.h:120-120.
-    pub fn CanHaveTilings(&self, c: &LayerImplContext<'_, B>) -> bool {
+    pub fn CanHaveTilings(&self, c: &LayerImplContext<'_>) -> bool {
         self.CanHaveTilingsForTree(c.tree)
     }
     fn CanHaveTilingsForTree(
         &self,
-        tree: &dyn crate::adapter::layer_impl::LayerImplReadTree<B>,
+        tree: &dyn crate::adapter::layer_impl::LayerImplReadTree,
     ) -> bool {
         CanHaveTilingsForParts(&self.base_, &self.state_, tree)
     }
     // Source: cc/layers/picture_layer_impl.cc:1694-1712.
     // Source: cc/layers/picture_layer_impl.h:263-263.
-    pub fn SanityCheckTilingState(&self, c: &LayerImplContext<'_, B>) {
+    pub fn SanityCheckTilingState(&self, c: &LayerImplContext<'_>) {
         SanityCheckTilingStateForParts(
             &self.base_,
             &self.state_,
@@ -782,10 +785,10 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         )
     }
 }
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.cc:699-704.
     // Source: cc/layers/picture_layer_impl.h:285-285.
-    pub fn AffectedByWillChangeTransformHint(&self, c: &LayerImplContext<'_, B>) -> bool {
+    pub fn AffectedByWillChangeTransformHint(&self, c: &LayerImplContext<'_>) -> bool {
         let id = self.base_.base().transform_tree_index();
         id != crate::cc::trees::property_ids::kInvalidPropertyNodeId
             && c.tree
@@ -798,7 +801,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:237-237.
     pub fn MinimumRasterContentsScaleForWillChangeTransform(
         &self,
-        c: &LayerImplContext<'_, B>,
+        c: &LayerImplContext<'_>,
     ) -> f32 {
         debug_assert!(self.AffectedByWillChangeTransformHint(c));
         let combined_scale = self.state_.ideal_device_scale_ * self.state_.ideal_page_scale_;
@@ -812,7 +815,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:233-233.
     pub(crate) fn ShouldAdjustRasterScale(
         &self,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) -> bool {
         use crate::adapter::geometry::{cpp_max, cpp_min};
         if self.state_.raster_contents_scale_.x() == 0.
@@ -938,7 +941,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:234-234.
     pub(crate) fn RecalculateRasterScales(
         &mut self,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         use crate::adapter::geometry::{cpp_max, AxisTransform2d};
         if self.IsDirectlyCompositedImage() {
@@ -1023,7 +1026,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     pub(crate) fn AdjustRasterScaleForTransformAnimation(
         &mut self,
         preserved: Vector2dF,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         use crate::adapter::geometry::SizeF;
         debug_assert!(
@@ -1076,7 +1079,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:270-270.
     pub(crate) fn UpdateIdealScales(
         &mut self,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         debug_assert!(self.CanHaveTilings(&c.BaseContext()));
         let min = self.MinimumContentsScale();
@@ -1118,13 +1121,13 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     }
 }
 
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.cc:688-697.
     // Source: cc/layers/picture_layer_impl.h:281-281.
     pub(crate) fn UpdateCanUseLCDText(
         &mut self,
         aligns: bool,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         if !c.tree.IsSyncTree() {
             return;
@@ -1137,7 +1140,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     pub fn ComputeLCDTextDisallowedReason(
         &self,
         aligns: bool,
-        c: &LayerImplContext<'_, B>,
+        c: &LayerImplContext<'_>,
     ) -> LCDTextDisallowedReason {
         use crate::adapter::picture_layer_impl::PictureDisplayItemList;
         let Some(source) = self.state_.raster_source_.as_ref() else {
@@ -1196,9 +1199,9 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:60-60.
     pub(crate) fn NotifyTileStateChanged(
         &mut self,
-        tile: &crate::cc::tiles::tile::Tile<B>,
+        tile: &crate::cc::tiles::tile::Tile,
         update_damage: bool,
-        c: &mut LayerImplContext<'_, B>,
+        c: &mut LayerImplContext<'_>,
     ) {
         self.TileNotificationParts().Notify(
             tile,
@@ -1207,7 +1210,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         );
     }
     /// Pure same-allocation split: no layer, tile or Set is moved or copied.
-    pub(crate) fn TileNotificationParts(&mut self) -> PictureTileNotificationParts<'_, B> {
+    pub(crate) fn TileNotificationParts(&mut self) -> PictureTileNotificationParts<'_> {
         let (base, damage) = self.base_.SplitTileNotification();
         PictureTileNotificationParts {
             base,
@@ -1224,7 +1227,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:67-67.
     pub fn GetInvalidationRegionForDebugging(
         &self,
-    ) -> Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
+    ) -> Region<cc_types::RegionBackend> {
         crate::cc::base::region::IntersectRegions(
             &self.state_.invalidation_,
             self.base_.base().update_rect(),
@@ -1234,8 +1237,8 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:159-160.
     pub fn SetPaintWorkletRecord(
         &mut self,
-        input: Arc<<B as PaintWorkletTypes>::Input>,
-        record: B::PaintRecord,
+        input: Arc<cc_types::Input>,
+        record: cc_types::PaintRecord,
     ) {
         debug_assert!(self.state_.paint_worklet_records_.contains_key(&input));
         self.state_
@@ -1248,10 +1251,10 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     pub(crate) fn SetPaintWorkletInputs(
         &mut self,
         inputs: &[(
-            Arc<<B as PaintWorkletTypes>::Input>,
+            Arc<cc_types::Input>,
             crate::adapter::image_animation::PaintImageId,
         )],
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         debug_assert!(c.tree.IsPendingTree() || inputs.is_empty());
         let had = !self.state_.paint_worklet_records_.is_empty();
@@ -1260,7 +1263,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
             debug_assert!(new_records.get(input).is_none_or(
                 |entry: &(
                     crate::adapter::image_animation::PaintImageId,
-                    Option<B::PaintRecord>
+                    Option<cc_types::PaintRecord>
                 )| entry.0 == *id
             ));
             // The native optional move retains a moved-from source, immediately
@@ -1290,9 +1293,9 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:172-174.
     pub fn InvalidatePaintWorklets(
         &mut self,
-        key: &B::PropertyKey,
-        prev: &B::PropertyValue,
-        next: &B::PropertyValue,
+        key: &cc_types::PropertyKey,
+        prev: &cc_types::PropertyValue,
+        next: &cc_types::PropertyValue,
     ) {
         use crate::adapter::{
             paint_worklet::PaintWorkletInput, picture_layer_impl::PicturePaintWorkletInput,
@@ -1309,7 +1312,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:126-126.
     pub(crate) fn IsOnActiveOrPendingTree(
         &self,
-        c: &crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) -> bool {
         !c.tree.IsRecycleTree()
     }
@@ -1317,7 +1320,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:80-80.
     pub(crate) fn HasValidTilePriorities(
         &self,
-        c: &crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) -> bool {
         self.HasValidTilePrioritiesWithReadContext(c.tree)
     }
@@ -1333,7 +1336,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         )
     }
 }
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.cc:459-462.
     // Source: cc/layers/picture_layer_impl.h:111-111.
     pub fn HasAnimatedImages(&self) -> bool {
@@ -1348,7 +1351,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     pub(crate) fn AnnotateAnimatedImages(
         &self,
         drivers: &mut crate::adapter::image_animation::AnimatedImageDriverMap,
-        c: &crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         self.AnnotateAnimatedImagesWithReadContext(drivers, c.tree)
     }
@@ -1377,7 +1380,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     pub(crate) fn ShouldAnimate(
         &self,
         id: crate::adapter::image_animation::PaintImageId,
-        c: &crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) -> bool {
         self.ShouldAnimateWithReadContext(id, c.tree)
     }
@@ -1424,7 +1427,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     pub fn GetDiscardableImagesInRect(
         &self,
         rect: &Rect,
-    ) -> Vec<&<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::DrawImage> {
+    ) -> Vec<&cc_types::DrawImage> {
         use crate::adapter::picture_layer_impl::PictureDiscardableImageMap;
         self.state_
             .discardable_image_map_
@@ -1436,7 +1439,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:85-85.
     pub fn GetRasterInducingScrollOffsets(
         &self,
-        c: &LayerImplContext<'_, B>,
+        c: &LayerImplContext<'_>,
     ) -> crate::adapter::prioritized_tile::ScrollOffsetMap {
         RasterInducingScrollOffsetsForSource(self.state_.raster_source_.as_deref(), c.tree)
     }
@@ -1458,7 +1461,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:265-265.
     pub(crate) fn GetDebugBorderProperties(
         &self,
-        c: &LayerImplContext<'_, B>,
+        c: &LayerImplContext<'_>,
     ) -> (crate::adapter::layer_tree_impl::Color4f, f32) {
         DebugBorderPropertiesForState(&self.state_, c)
     }
@@ -1466,35 +1469,35 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
 // The native client is the actual PictureLayerImpl. This temporary receiver
 // only splits its owning siblings so Set and its selected child can execute
 // synchronously; none of these references is retained past WithTilingSet.
-struct PictureTilingClient<'a, B: PictureLayerImplTypes> {
+struct PictureTilingClient<'a> {
     identity: PictureLayerTilingClientId,
     base: super::layer_impl::LayerImplTileClient<'a>,
     is_backdrop_filter_mask: &'a bool,
-    state: PictureTilingClientState<'a, B>,
-    tree: &'a mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTree<B>,
+    state: PictureTilingClientState<'a>,
+    tree: &'a mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTree,
     environment:
-        &'a mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment<B>,
-    services: &'a mut dyn crate::adapter::picture_layer_impl::PictureLayerImplServices<B>,
+        &'a mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment,
+    services: &'a mut dyn crate::adapter::picture_layer_impl::PictureLayerImplServices,
 }
 // Only the calculator is mutable during a tiling client callback. Invalidation,
 // Paint records and source metadata stay borrowed at their actual owner fields,
 // permitting native const references passed into Set methods to remain live.
-struct PictureTilingClientState<'a, B: PictureLayerImplTypes> {
+struct PictureTilingClientState<'a> {
     updated_tiles_: &'a mut TileUpdateSet,
     should_batch_updated_tiles_: &'a bool,
     twin_layer_: &'a Option<PictureLayerImplId>,
-    raster_source_: &'a Option<Arc<B::RasterSource>>,
-    invalidation_: &'a Region<<B as layerize_commit::CommitTypes>::RegionBackend>,
-    discardable_image_map_: &'a Option<Arc<B::DiscardableImageMap>>,
+    raster_source_: &'a Option<Arc<cc_types::RasterSource>>,
+    invalidation_: &'a Region<cc_types::RegionBackend>,
+    discardable_image_map_: &'a Option<Arc<cc_types::DiscardableImageMap>>,
     paint_worklet_records_:
-        &'a PaintWorkletRecordMap<<B as PaintWorkletTypes>::Input, B::PaintRecord>,
+        &'a PaintWorkletRecordMap<cc_types::Input, cc_types::PaintRecord>,
     gpu_raster_max_texture_size_: &'a Size,
     tile_size_calculator_: &'a mut TileSizeCalculator,
     viewport_rect_for_tile_priority_in_content_space_: &'a Rect,
     ideal_contents_scale_: &'a Vector2dF,
 }
-impl<B: PictureLayerImplTypes> PictureLayerImplState<B> {
-    fn TilingClientState(&mut self) -> PictureTilingClientState<'_, B> {
+impl PictureLayerImplState {
+    fn TilingClientState(&mut self) -> PictureTilingClientState<'_> {
         PictureTilingClientState {
             updated_tiles_: &mut self.updated_tiles_,
             should_batch_updated_tiles_: &self.should_batch_updated_tiles_,
@@ -1512,13 +1515,13 @@ impl<B: PictureLayerImplTypes> PictureLayerImplState<B> {
     }
 }
 
-struct PictureTileSizeContext<'a, B: PictureLayerImplTypes> {
+struct PictureTileSizeContext<'a> {
     is_backdrop_filter_mask: &'a bool,
     gpu_raster_max_texture_size: &'a Size,
-    tree: &'a dyn crate::adapter::picture_layer_impl::PictureLayerImplReadTree<B>,
+    tree: &'a dyn crate::adapter::picture_layer_impl::PictureLayerImplReadTree,
 }
-impl<B: PictureLayerImplTypes> super::tile_size_calculator::TileSizeCalculatorContext
-    for PictureTileSizeContext<'_, B>
+impl super::tile_size_calculator::TileSizeCalculatorContext
+    for PictureTileSizeContext<'_>
 {
     fn IsBackdropFilterMask(&self) -> bool {
         *self.is_backdrop_filter_mask
@@ -1552,9 +1555,9 @@ impl<B: PictureLayerImplTypes> super::tile_size_calculator::TileSizeCalculatorCo
 // Shared only to lend either the resident owner or its selected source client;
 // the raster-inducing-scroll algorithm has this single canonical body.
 // Source: cc/layers/picture_layer_impl.cc:920-946.
-fn RasterInducingScrollOffsetsForSource<B: PictureLayerImplTypes>(
-    source: Option<&B::RasterSource>,
-    tree: &dyn crate::adapter::layer_impl::LayerImplReadTree<B>,
+fn RasterInducingScrollOffsetsForSource(
+    source: Option<&cc_types::RasterSource>,
+    tree: &dyn crate::adapter::layer_impl::LayerImplReadTree,
 ) -> crate::adapter::prioritized_tile::ScrollOffsetMap {
     use crate::adapter::{
         geometry::{PointF, Transform},
@@ -1589,20 +1592,19 @@ fn RasterInducingScrollOffsetsForSource<B: PictureLayerImplTypes>(
     }
     map
 }
-impl<B: PictureLayerImplTypes> PictureLayerImplState<B> {
+impl PictureLayerImplState {
     // Source: cc/layers/picture_layer_impl.cc:516-521.
     fn PendingOrActiveTwinLayer<'a>(
         &self,
         environment: &'a dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment<
-            B,
-        >,
-    ) -> Option<PictureLayerImplReadView<'a, B>> {
+            >,
+    ) -> Option<PictureLayerImplReadView<'a>> {
         PendingOrActiveTwinRead(self.twin_layer_, environment)
     }
 }
-impl<B: PictureLayerImplTypes>
-    crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient<B>
-    for PictureTilingClient<'_, B>
+impl
+    crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient
+    for PictureTilingClient<'_>
 {
     // Source: cc/layers/picture_layer_impl.cc:997-999.
     // Source: cc/layers/picture_layer_impl.h:76-76.
@@ -1611,7 +1613,7 @@ impl<B: PictureLayerImplTypes>
     // Source: cc/layers/picture_layer_impl.h:77-77.
     fn GetPendingInvalidation(
         &self,
-        queries: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>,
+        queries: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries,
     ) -> Option<crate::adapter::picture_layer_tiling::PendingInvalidationId> {
         PendingInvalidationForIdentity(self.identity, *self.state.twin_layer_, self.tree, queries)
     }
@@ -1619,10 +1621,10 @@ impl<B: PictureLayerImplTypes>
     // Source: cc/layers/picture_layer_impl.h:78-79.
     fn GetPendingOrActiveTwinTiling(
         &self,
-        tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
-        queries: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>,
+        tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState,
+        queries: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries,
         selected: Option<
-            &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
+            &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState,
         >,
     ) -> Option<crate::adapter::tile::PictureLayerTilingId> {
         TwinTilingForIdentity(*self.state.twin_layer_, tiling, queries, selected)
@@ -1643,7 +1645,7 @@ impl<B: PictureLayerImplTypes>
     }
     // Source: cc/layers/picture_layer_impl.cc:903-905.
     // Source: cc/layers/picture_layer_impl.h:82-82.
-    fn GetPaintWorkletRecords(&self) -> &B::PaintWorkletRecordMap {
+    fn GetPaintWorkletRecords(&self) -> &cc_types::PaintWorkletRecordMap {
         &self.state.paint_worklet_records_
     }
     // Source: cc/layers/picture_layer_impl.cc:915-918.
@@ -1651,7 +1653,7 @@ impl<B: PictureLayerImplTypes>
     fn GetDiscardableImagesInRect(
         &self,
         rect: Rect,
-    ) -> Vec<&<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::DrawImage> {
+    ) -> Vec<&cc_types::DrawImage> {
         use crate::adapter::picture_layer_impl::PictureDiscardableImageMap;
         self.state
             .discardable_image_map_
@@ -1662,7 +1664,7 @@ impl<B: PictureLayerImplTypes>
     // Source: cc/layers/picture_layer_impl.cc:920-946.
     // Source: cc/layers/picture_layer_impl.h:85-85.
     fn GetRasterInducingScrollOffsets(&self) -> crate::adapter::prioritized_tile::ScrollOffsetMap {
-        RasterInducingScrollOffsetsForSource::<B>(self.state.raster_source_.as_deref(), self.tree)
+        RasterInducingScrollOffsetsForSource(self.state.raster_source_.as_deref(), self.tree)
     }
     // Source: cc/layers/picture_layer_impl.cc:948-951.
     // Source: cc/layers/picture_layer_impl.h:86-86.
@@ -1672,14 +1674,14 @@ impl<B: PictureLayerImplTypes>
         self.tree.global_tile_state()
     }
 }
-impl<B: PictureLayerImplTypes> crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>
-    for PictureTilingClient<'_, B>
+impl crate::adapter::picture_layer_tiling::PictureLayerTilingQueries
+    for PictureTilingClient<'_>
 {
     fn WithClient(
         &self,
         id: PictureLayerTilingClientId,
         callback: &mut dyn FnMut(
-            &dyn crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient<B>,
+            &dyn crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient,
         ),
     ) {
         if id == self.identity {
@@ -1691,14 +1693,14 @@ impl<B: PictureLayerImplTypes> crate::adapter::picture_layer_tiling::PictureLaye
     fn PaintWorkletRecordsForClient(
         &self,
         id: PictureLayerTilingClientId,
-    ) -> &B::PaintWorkletRecordMap {
+    ) -> &cc_types::PaintWorkletRecordMap {
         if id == self.identity {
             self.state.paint_worklet_records_
         } else {
             self.environment.PaintWorkletRecordsForClient(id)
         }
     }
-    fn TilingById(&self, id: crate::adapter::tile::PictureLayerTilingId) -> &PictureLayerTiling<B> {
+    fn TilingById(&self, id: crate::adapter::tile::PictureLayerTilingId) -> &PictureLayerTiling {
         self.environment.TilingById(id)
     }
     fn IsClientOnActiveOrPendingTree(&self, id: PictureLayerTilingClientId) -> bool {
@@ -1712,14 +1714,14 @@ impl<B: PictureLayerImplTypes> crate::adapter::picture_layer_tiling::PictureLaye
         &self,
         id: PictureLayerTilingClientId,
         scale: f32,
-    ) -> Option<&crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>>
+    ) -> Option<&crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState>
     {
         self.environment.TilingStateForClientAndScale(id, scale)
     }
     fn PendingInvalidationById(
         &self,
         id: crate::adapter::picture_layer_tiling::PendingInvalidationId,
-    ) -> &Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
+    ) -> &Region<cc_types::RegionBackend> {
         if id.0 == self.identity.0 {
             &self.state.invalidation_
         } else {
@@ -1727,8 +1729,8 @@ impl<B: PictureLayerImplTypes> crate::adapter::picture_layer_tiling::PictureLaye
         }
     }
 }
-impl<B: PictureLayerImplTypes> crate::adapter::picture_layer_tiling::PictureLayerTileDestroyer<B>
-    for PictureTilingClient<'_, B>
+impl crate::adapter::picture_layer_tiling::PictureLayerTileDestroyer
+    for PictureTilingClient<'_>
 {
     fn RebindTileWithManager(
         &mut self,
@@ -1740,8 +1742,8 @@ impl<B: PictureLayerImplTypes> crate::adapter::picture_layer_tiling::PictureLaye
     fn DestroyTileWithManager(
         &mut self,
         id: crate::adapter::tile::TileManagerId,
-        tile: &mut crate::cc::tiles::tile::Tile<B>,
-        tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
+        tile: &mut crate::cc::tiles::tile::Tile,
+        tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState,
     ) {
         let mut notification = PictureReleaseNotification {
             base: &mut self.base,
@@ -1753,9 +1755,9 @@ impl<B: PictureLayerImplTypes> crate::adapter::picture_layer_tiling::PictureLaye
             .DestroyTileWithManagerForSelected(id, tile, tiling, &mut notification)
     }
 }
-impl<B: PictureLayerImplTypes>
-    crate::cc::tiles::picture_layer_tiling_set::PictureLayerTilingSetContext<B>
-    for PictureTilingClient<'_, B>
+impl
+    crate::cc::tiles::picture_layer_tiling_set::PictureLayerTilingSetContext
+    for PictureTilingClient<'_>
 {
     fn CalculateTileSizeForClient(&mut self, id: PictureLayerTilingClientId, bounds: Size) -> Size {
         assert_eq!(id, self.identity, "source selected client");
@@ -1768,11 +1770,11 @@ impl<B: PictureLayerImplTypes>
     fn CreateTileForClient(
         &mut self,
         id: PictureLayerTilingClientId,
-        info: &crate::cc::tiles::tile::CreateInfo<B::RasterTransform>,
+        info: &crate::cc::tiles::tile::CreateInfo<cc_types::RasterTransform>,
         all_tiles_done: &mut bool,
-    ) -> Option<Box<crate::cc::tiles::tile::Tile<B>>> {
+    ) -> Option<Box<crate::cc::tiles::tile::Tile>> {
         assert_eq!(id, self.identity, "source selected client");
-        PictureLayerImpl::<B>::CreateTile(self, info, all_tiles_done)
+        PictureLayerImpl::CreateTile(self, info, all_tiles_done)
     }
     fn IsCCSlimmingEnabled(&self) -> bool {
         self.tree.IsCCSlimmingEnabled()
@@ -1782,21 +1784,21 @@ impl<B: PictureLayerImplTypes>
     }
 }
 
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     fn WithTilingSet<R>(
         &mut self,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
-        callback: impl FnOnce(&mut PictureLayerTilingSet<B>, &mut PictureTilingClient<'_, B>) -> R,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
+        callback: impl FnOnce(&mut PictureLayerTilingSet, &mut PictureTilingClient<'_>) -> R,
     ) -> R {
         self.WithTilingSetAndDraw(c, |set, client, _draw| callback(set, client))
     }
     fn WithTilingSetAndDraw<R>(
         &mut self,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
         callback: impl FnOnce(
-            &mut PictureLayerTilingSet<B>,
-            &mut PictureTilingClient<'_, B>,
-            &crate::cc::layers::draw_properties::DrawProperties<B::Transform>,
+            &mut PictureLayerTilingSet,
+            &mut PictureTilingClient<'_>,
+            &crate::cc::layers::draw_properties::DrawProperties<cc_types::Transform>,
         ) -> R,
     ) -> R {
         let set = self.tilings_.as_deref_mut().expect("source live tilings");
@@ -1816,7 +1818,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:64-64.
     pub(crate) fn ReleaseResources(
         &mut self,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         self.WithTilingSet(c, |set, client| set.ReleaseAllResources(client));
         self.ResetRasterScale();
@@ -1825,7 +1827,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:65-65.
     pub(crate) fn ReleaseTileResources(
         &mut self,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         self.ReleaseResources(c)
     }
@@ -1833,7 +1835,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:66-66.
     pub(crate) fn RecreateTileResources(
         &mut self,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         let replacement = self.CreatePictureLayerTilingSet(c);
         // Source unique_ptr::reset first installs the new allocation, then
@@ -1848,19 +1850,19 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:229-229.
     pub(crate) fn RemoveAllTilings(
         &mut self,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         self.WithTilingSet(c, |set, client| set.RemoveAllTilings(client));
         self.ResetRasterScale();
     }
 }
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.cc:1593-1635.
     // Source: cc/layers/picture_layer_impl.h:239-239.
     pub(crate) fn CalculateRasterTranslation(
         &self,
         translation: &mut Vector2dF,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) -> bool {
         use crate::adapter::{
             geometry::Transform, picture_layer_impl::PictureDisplayItemList,
@@ -1909,7 +1911,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:154-154.
     pub(crate) fn ComputeLCDTextDisallowedReasonForTesting(
         &self,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) -> LCDTextDisallowedReason {
         let mut translation = Vector2dF::default();
         let aligns = self.CalculateRasterTranslation(&mut translation, c);
@@ -1919,13 +1921,13 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:243-243.
     pub(crate) fn UpdateViewportRectForTilePriorityInContentSpace(
         &mut self,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         use crate::adapter::property_tree::PropertyTreeTransform;
         let mut visible = self.base_.base().visible_layer_rect();
         let viewport = c.tree.ViewportRectForTilePriority();
         if visible.IsEmpty() || c.tree.GetDeviceViewport() != viewport {
-            let mut inverse = B::Transform::default();
+            let mut inverse = cc_types::Transform::default();
             if self
                 .base_
                 .base()
@@ -1958,8 +1960,8 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:230-231.
     pub(crate) fn CanRecreateHighResTilingForLCDTextAndRasterTransform(
         &self,
-        high: &PictureLayerTiling<B>,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        high: &PictureLayerTiling,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) -> bool {
         use crate::adapter::geometry::AxisTransform2d;
         if high.can_use_lcd_text()
@@ -2003,8 +2005,8 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:228-228.
     pub(crate) fn AddTiling(
         &mut self,
-        transform: &B::RasterTransform,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        transform: &cc_types::RasterTransform,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) -> crate::adapter::tile::PictureLayerTilingId {
         debug_assert!(self.CanHaveTilings(&c.BaseContext()));
         use crate::adapter::geometry::AxisTransform2d;
@@ -2025,7 +2027,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     pub(crate) fn UpdateTilingsForRasterScaleAndTranslation(
         &mut self,
         adjusted: bool,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         use crate::adapter::geometry::AxisTransform2d;
         // The identity below is the source nonowning pointer, not tiling state.
@@ -2070,7 +2072,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         self.picture_layer_tiling_set_mut().MarkAllTilingsNonIdeal();
         if high.is_none() {
             high = Some(self.AddTiling(
-                &B::RasterTransform::FromScaleAndTranslation(
+                &cc_types::RasterTransform::FromScaleAndTranslation(
                     self.state_.raster_contents_scale_,
                     translation,
                 ),
@@ -2094,7 +2096,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:240-240.
     pub(crate) fn CleanUpTilingsOnActiveLayer(
         &mut self,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         debug_assert!(c.tree.IsActiveTree());
         if self.picture_layer_tiling_set().num_tilings() == 0 {
@@ -2147,7 +2149,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         if c.tree.TreesInVizInClientProcess() {
             if needs_push {
                 self.base_.base_mut().SetNeedsPushProperties(
-                    super::layer_impl::LayerImpl::<B>::kChangedGeneralProperty,
+                    super::layer_impl::LayerImpl::kChangedGeneralProperty,
                     &mut c.BaseContext(),
                 );
             }
@@ -2166,7 +2168,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     pub(crate) fn CleanUpTilings(
         &mut self,
         scales: &[f32],
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         for scale in scales {
             if let Some(tiling) = self
@@ -2182,7 +2184,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:70-70.
     pub(crate) fn DidDraw(
         &mut self,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         // Native provider is forwarded only to the empty base virtual; it is
         // omitted from this safe borrow boundary. Resource cleanup uses the
@@ -2198,12 +2200,12 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         self.SanityCheckTilingState(&c.BaseContext());
     }
 }
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.cc:380-457.
     // Source: cc/layers/picture_layer_impl.h:110-110.
     pub(crate) fn UpdateTiles(
         &mut self,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) -> bool {
         if !self.CanHaveTilings(&c.BaseContext()) {
             self.state_.ideal_page_scale_ = 0.;
@@ -2275,7 +2277,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:72-72.
     pub(crate) fn ComputeCheckerboardedNeedsRecord(
         &self,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) -> bool {
         use crate::adapter::{
             geometry::{RectF, ToEnclosedRect},
@@ -2358,9 +2360,9 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:413-414.
     pub fn WillProcessReadyToDrawTile(
         &self,
-        iter:&crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<'_,PictureLayerTiling<B>,<B as layerize_commit::CommitTypes>::RegionBackend>,
+        iter:&crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<'_,PictureLayerTiling,cc_types::RegionBackend>,
     ) {
-        WillProcessReadyToDrawTileForIterator::<B>(iter)
+        WillProcessReadyToDrawTileForIterator(iter)
     }
     // Source: cc/layers/picture_layer_impl.cc:370-372.
     // Source: cc/layers/picture_layer_impl.h:402-402.
@@ -2373,13 +2375,13 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         ScaledViewportForState(&self.state_, scale)
     }
 }
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.cc:1892-1931.
     // Source: cc/layers/picture_layer_impl.h:142-143.
     pub(crate) fn InvalidateRegionForImages(
         &mut self,
         images: &crate::adapter::image_animation::PaintImageIdFlatSet,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) -> ImageInvalidationResult {
         use crate::adapter::picture_layer_impl::PictureDiscardableImageMap;
         let Some(map) = self
@@ -2420,7 +2422,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         self.state_.invalidation_.Union(&invalidation);
         self.WithTilingSet(c, |set, client| set.Invalidate(&invalidation, client));
         self.base_.base_mut().SetNeedsPushProperties(
-            super::layer_impl::LayerImpl::<B>::kChangedGeneralProperty,
+            super::layer_impl::LayerImpl::kChangedGeneralProperty,
             &mut c.BaseContext(),
         );
         ImageInvalidationResult::kInvalidated
@@ -2430,7 +2432,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     pub(crate) fn InvalidateRasterInducingScrolls(
         &mut self,
         scrolls: &std::collections::BTreeSet<crate::adapter::input_types::ElementId>,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         use crate::adapter::picture_layer_impl::{
             PictureDisplayItemList, PictureDisplayItemListFor,
@@ -2467,7 +2469,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
             self.state_.invalidation_.Union(&invalidation);
             self.WithTilingSet(c, |set, client| set.Invalidate(&invalidation, client));
             self.base_.base_mut().SetNeedsPushProperties(
-                super::layer_impl::LayerImpl::<B>::kChangedGeneralProperty,
+                super::layer_impl::LayerImpl::kChangedGeneralProperty,
                 &mut c.BaseContext(),
             );
         }
@@ -2476,7 +2478,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:109-109.
     pub(crate) fn RegenerateDiscardableImageMap(
         &mut self,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         use crate::adapter::picture_layer_impl::{
             PictureDiscardableImageMap, PictureDisplayItemListFor, PictureImageDecodingModeMap,
@@ -2493,7 +2495,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
             .as_ref()
         {
             let mut decoding = PictureImageDecodingModeMap::new();
-            let mut worklets = PicturePaintWorkletInputs::<B>::new();
+            let mut worklets = PicturePaintWorkletInputs::new();
             self.state_.discardable_image_map_ = Some(list.GenerateDiscardableImageMap(
                 self.GetRasterInducingScrollOffsets(&c.BaseContext()),
                 Some(&mut decoding),
@@ -2526,7 +2528,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
 
 // Source: cc/layers/picture_layer_impl.cc:1637-1645. Single native body.
 // Source: cc/layers/picture_layer_impl.cc:1637-1645.
-fn MinimumContentsScaleForState<B: PictureLayerImplTypes>(state: &PictureLayerImplState<B>) -> f32 {
+fn MinimumContentsScaleForState(state: &PictureLayerImplState) -> f32 {
     let recorded = state
         .raster_source_
         .as_ref()
@@ -2542,18 +2544,18 @@ fn MinimumContentsScaleForState<B: PictureLayerImplTypes>(state: &PictureLayerIm
 }
 // Source: cc/layers/picture_layer_impl.cc:1647-1667. Single native body.
 // Source: cc/layers/picture_layer_impl.cc:1647-1667.
-fn MaximumContentsScaleForBase<B: PictureLayerImplTypes>(
-    base: &TileBasedLayerImpl<B, PictureLayerTiling<B>>,
-    tree: &dyn crate::adapter::layer_impl::LayerImplReadTree<B>,
+fn MaximumContentsScaleForBase(
+    base: &TileBasedLayerImpl<PictureLayerTiling>,
+    tree: &dyn crate::adapter::layer_impl::LayerImplReadTree,
 ) -> f32 {
     MaximumContentsScaleForBaseLayer(base.base(), base.is_backdrop_filter_mask(), tree)
 }
 // Source: cc/layers/picture_layer_impl.cc:1677-1692. Single native body.
 // Source: cc/layers/picture_layer_impl.cc:1677-1692.
-fn CanHaveTilingsForParts<B: PictureLayerImplTypes>(
-    base: &TileBasedLayerImpl<B, PictureLayerTiling<B>>,
-    state: &PictureLayerImplState<B>,
-    tree: &dyn crate::adapter::layer_impl::LayerImplReadTree<B>,
+fn CanHaveTilingsForParts(
+    base: &TileBasedLayerImpl<PictureLayerTiling>,
+    state: &PictureLayerImplState,
+    tree: &dyn crate::adapter::layer_impl::LayerImplReadTree,
 ) -> bool {
     CanHaveTilingsForBaseLayerParts(
         base.base(),
@@ -2565,13 +2567,13 @@ fn CanHaveTilingsForParts<B: PictureLayerImplTypes>(
 }
 /// Only actual remainder references, never an owning/cloneable state object.
 /// The owning Set can be mutably lent independently for native activation.
-pub(crate) struct PictureLayerImplReadView<'a, B: PictureLayerImplTypes> {
-    base: &'a TileBasedLayerImpl<B, PictureLayerTiling<B>>,
-    state: &'a PictureLayerImplState<B>,
+pub(crate) struct PictureLayerImplReadView<'a> {
+    base: &'a TileBasedLayerImpl<PictureLayerTiling>,
+    state: &'a PictureLayerImplState,
     identity: PictureLayerImplId,
-    tree: &'a dyn crate::adapter::picture_layer_impl::PictureLayerImplReadTree<B>,
+    tree: &'a dyn crate::adapter::picture_layer_impl::PictureLayerImplReadTree,
 }
-impl<B: PictureLayerImplTypes> PictureLayerImplReadView<'_, B> {
+impl PictureLayerImplReadView<'_> {
     fn identity(&self) -> PictureLayerImplId {
         self.identity
     }
@@ -2596,11 +2598,11 @@ impl<B: PictureLayerImplTypes> PictureLayerImplReadView<'_, B> {
         )
     }
 }
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     pub(crate) fn ReadView<'a>(
         &'a self,
-        tree: &'a dyn crate::adapter::picture_layer_impl::PictureLayerImplReadTree<B>,
-    ) -> PictureLayerImplReadView<'a, B> {
+        tree: &'a dyn crate::adapter::picture_layer_impl::PictureLayerImplReadTree,
+    ) -> PictureLayerImplReadView<'a> {
         assert_eq!(self.base_.base().tree_id(), tree.id());
         PictureLayerImplReadView {
             base: &self.base_,
@@ -2611,10 +2613,10 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     }
     pub(crate) fn SplitForActivation<'a>(
         &'a mut self,
-        tree: &'a dyn crate::adapter::picture_layer_impl::PictureLayerImplReadTree<B>,
+        tree: &'a dyn crate::adapter::picture_layer_impl::PictureLayerImplReadTree,
     ) -> (
-        PictureLayerImplReadView<'a, B>,
-        &'a mut PictureLayerTilingSet<B>,
+        PictureLayerImplReadView<'a>,
+        &'a mut PictureLayerTilingSet,
     ) {
         let identity = self.identity();
         assert_eq!(identity.tree, tree.id());
@@ -2633,10 +2635,10 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
 }
 // Source: cc/layers/picture_layer_impl.cc:516-521. Single native twin check.
 // Source: cc/layers/picture_layer_impl.cc:516-520.
-fn PendingOrActiveTwinRead<'a, B: PictureLayerImplTypes>(
+fn PendingOrActiveTwinRead<'a>(
     identity: Option<PictureLayerImplId>,
-    environment: &'a dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment<B>,
-) -> Option<PictureLayerImplReadView<'a, B>> {
+    environment: &'a dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment,
+) -> Option<PictureLayerImplReadView<'a>> {
     let identity = PendingOrActiveTwinId(identity, environment)?;
     let twin = environment.TwinLayerRead(identity);
     assert_eq!(twin.identity(), identity, "native twin identity");
@@ -2645,22 +2647,22 @@ fn PendingOrActiveTwinRead<'a, B: PictureLayerImplTypes>(
 // Native UpdateRasterSourceInternal has precisely two caller modes. A commit
 // carries the unique source updater sink; activation carries the actual pending
 // read view and tiling set and has no authority to append commit updates.
-pub(crate) enum RasterSourceUpdate<'a, B: PictureLayerImplTypes> {
+pub(crate) enum RasterSourceUpdate<'a> {
     Commit {
         updates: &'a mut Vec<i32>,
     },
     Activation {
-        pending_view: PictureLayerImplReadView<'a, B>,
-        tiling_set: &'a mut PictureLayerTilingSet<B>,
+        pending_view: PictureLayerImplReadView<'a>,
+        tiling_set: &'a mut PictureLayerTilingSet,
     },
 }
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.cc:115-118.
     // Source: cc/layers/picture_layer_impl.h:56-57.
     pub(crate) fn CreateLayerImpl(
         &self,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
-    ) -> Box<B::Layer> {
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
+    ) -> Box<cc_types::Layer> {
         Self::Create(c.tree.id(), self.base_.base().id(), c)
     }
     // Source: cc/layers/picture_layer_impl.cc:529-535.
@@ -2668,7 +2670,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     pub(crate) fn CommitPendingRasterSource(
         &mut self,
         updates: &mut Vec<i32>,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         let source = self
             .state_
@@ -2687,10 +2689,10 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:254-259.
     pub(crate) fn UpdateRasterSourceInternal(
         &mut self,
-        source: Arc<B::RasterSource>,
-        mut invalidation: Region<<B as layerize_commit::CommitTypes>::RegionBackend>,
-        mut update: RasterSourceUpdate<'_, B>,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        source: Arc<cc_types::RasterSource>,
+        mut invalidation: Region<cc_types::RegionBackend>,
+        mut update: RasterSourceUpdate<'_>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         use crate::adapter::picture_layer_impl::PictureDisplayItemList;
         assert!(matches!(update, RasterSourceUpdate::Activation { .. }) || c.tree.IsSyncTree());
@@ -2698,7 +2700,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
             source.size().IsEmpty() || self.base_.base().bounds(&c.BaseContext()) == source.size()
         );
         self.base_.base_mut().SetNeedsPushProperties(
-            super::layer_impl::LayerImpl::<B>::kChangedGeneralProperty,
+            super::layer_impl::LayerImpl::kChangedGeneralProperty,
             &mut c.BaseContext(),
         );
         if self
@@ -2820,9 +2822,9 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:107-108.
     pub(crate) fn SetRasterSourceForTesting(
         &mut self,
-        source: Arc<B::RasterSource>,
-        invalidation: &Region<<B as layerize_commit::CommitTypes>::RegionBackend>,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        source: Arc<cc_types::RasterSource>,
+        invalidation: &Region<cc_types::RegionBackend>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         let mut action = RasterSourceTestingUpdate {
             picture: self,
@@ -2838,8 +2840,8 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     pub(crate) fn MovePropertiesToActiveLayer(
         &mut self,
         target: &mut Self,
-        source: &crate::adapter::picture_layer_impl::PictureLayerSourceContext<'_, B>,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        source: &crate::adapter::picture_layer_impl::PictureLayerSourceContext<'_>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         // Native LayerImpl::MovePropertiesToActiveLayer is solely the virtual
         // CopyPropertiesTo call. This exact most-derived target invokes the
@@ -2857,7 +2859,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
             let changed = self
                 .base_
                 .base()
-                .GetChangeFlag(super::layer_impl::LayerImpl::<B>::kChangedTile);
+                .GetChangeFlag(super::layer_impl::LayerImpl::kChangedTile);
             if changed {
                 for (scale, set_source) in &mut self.state_.updated_tiles_ {
                     match target.state_.updated_tiles_.entry(*scale) {
@@ -2892,7 +2894,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         if self
             .base_
             .base()
-            .GetChangeFlag(super::layer_impl::LayerImpl::<B>::kChangedGeneralProperty)
+            .GetChangeFlag(super::layer_impl::LayerImpl::kChangedGeneralProperty)
         {
             let raster = Arc::clone(self.state_.raster_source_.as_ref().expect("source raster"));
             let invalidation = std::mem::take(&mut self.state_.invalidation_);
@@ -2923,17 +2925,17 @@ fn SameAllocation<T>(one: &Option<Arc<T>>, two: &Option<Arc<T>>) -> bool {
         _ => false,
     }
 }
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.cc:211-266.
     // Source: cc/layers/picture_layer_impl.h:403-408.
     pub(crate) fn AppendQuadsForResourcelessSoftwareDraw(
         &self,
         _context: &super::append_quads_context::AppendQuadsContext,
-        pass: &mut B::RenderPass,
-        data: &mut super::append_quads_data::AppendQuadsData<B::SurfaceId>,
-        shared: B::SharedQuadStateHandle,
-        occlusion: &crate::cc::trees::occlusion::Occlusion<B::Transform>,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        pass: &mut cc_types::RenderPass,
+        data: &mut super::append_quads_data::AppendQuadsData<cc_types::SurfaceId>,
+        shared: cc_types::SharedQuadStateHandle,
+        occlusion: &crate::cc::trees::occlusion::Occlusion<cc_types::Transform>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         AppendResourcelessForParts(
             &self.base_,
@@ -2951,11 +2953,11 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:420-423.
     pub(crate) fn DidAppendQuad(
         &self,
-        quad: &B::DrawQuad,
-        iter:&crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<'_,PictureLayerTiling<B>,<B as layerize_commit::CommitTypes>::RegionBackend>,
-        _data: &mut super::append_quads_data::AppendQuadsData<B::SurfaceId>,
+        quad: &cc_types::DrawQuad,
+        iter:&crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<'_,PictureLayerTiling,cc_types::RegionBackend>,
+        _data: &mut super::append_quads_data::AppendQuadsData<cc_types::SurfaceId>,
         checkerboard: bool,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         DidAppendQuadForBase(self.base_.base(), quad, iter, _data, checkerboard, c)
     }
@@ -2964,7 +2966,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     pub(crate) fn GetAllPrioritizedTilesForTracing(
         &mut self,
         tiles: &mut Vec<crate::cc::tiles::prioritized_tile::PrioritizedTile>,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         if self.tilings_.is_none() {
             return;
@@ -2977,8 +2979,8 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:268-268.
     pub(crate) fn AsValueInto(
         &self,
-        state: &mut B::LayerTraceValue,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        state: &mut cc_types::LayerTraceValue,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         use crate::adapter::{geometry::TracedValue, property_types::PropertyTrace};
         use crate::cc::base::math_util::MathUtil;
@@ -3089,36 +3091,36 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // Source: cc/layers/picture_layer_impl.h:118-118.
     pub(crate) fn RunMicroBenchmark(
         &mut self,
-        benchmark: &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplBenchmark<B>,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        benchmark: &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplBenchmark,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         benchmark.RunOnPictureLayer(self, c);
     }
 }
 // Exact readonly virtual subset invoked by canonical LayerImpl::AsValueInto.
 // It is private to the trace call and borrows the actual most-derived owner.
-struct PictureTraceReceiver<'a, B: PictureLayerImplTypes>(&'a PictureLayerImpl<B>);
-impl<B: PictureLayerImplTypes> super::layer_impl::LayerImplVirtual<B>
-    for PictureTraceReceiver<'_, B>
+struct PictureTraceReceiver<'a>(&'a PictureLayerImpl);
+impl super::layer_impl::LayerImplVirtual
+    for PictureTraceReceiver<'_>
 {
     // Source: cc/layers/picture_layer_impl.cc:111-113.
     // Source: cc/layers/picture_layer_impl.h:55-55.
     fn GetLayerType(
         &self,
-        _base: &super::layer_impl::LayerImpl<B>,
+        _base: &super::layer_impl::LayerImpl,
     ) -> crate::adapter::layer_impl::LayerType {
         self.0.GetLayerType()
     }
     // Source: cc/layers/picture_layer_impl.cc:1875-1877.
     // Source: cc/layers/picture_layer_impl.h:116-116.
-    fn GPUMemoryUsageInBytes(&self, _base: &super::layer_impl::LayerImpl<B>) -> usize {
+    fn GPUMemoryUsageInBytes(&self, _base: &super::layer_impl::LayerImpl) -> usize {
         self.0.GPUMemoryUsageInBytes()
     }
 }
 
 // Source: cc/layers/picture_layer_impl.cc:912-913. Single canonical body.
 // Source: cc/layers/picture_layer_impl.cc:911-913.
-fn RecordedBoundsForState<B: PictureLayerImplTypes>(state: &PictureLayerImplState<B>) -> Rect {
+fn RecordedBoundsForState(state: &PictureLayerImplState) -> Rect {
     state
         .raster_source_
         .as_ref()
@@ -3126,23 +3128,23 @@ fn RecordedBoundsForState<B: PictureLayerImplTypes>(state: &PictureLayerImplStat
 }
 // Source: cc/layers/picture_layer_impl.cc:909-911. Single canonical body.
 // Source: cc/layers/picture_layer_impl.cc:907-909.
-fn IsDirectImageForState<B: PictureLayerImplTypes>(state: &PictureLayerImplState<B>) -> bool {
+fn IsDirectImageForState(state: &PictureLayerImplState) -> bool {
     state.directly_composited_image_default_raster_scale_ > 0.
 }
 // Source: cc/layers/picture_layer_impl.cc:1714-1717. Single canonical body.
 // Source: cc/layers/picture_layer_impl.cc:1714-1717.
-fn MaximumTilingContentsScaleForParts<B: PictureLayerImplTypes>(
-    state: &PictureLayerImplState<B>,
-    set: &PictureLayerTilingSet<B>,
+fn MaximumTilingContentsScaleForParts(
+    state: &PictureLayerImplState,
+    set: &PictureLayerTilingSet,
 ) -> f32 {
     let scale = set.GetMaximumContentsScale();
     crate::adapter::geometry::cpp_max(scale, MinimumContentsScaleForState(state))
 }
 // Source: cc/layers/picture_layer_impl.cc:2095-2103. Single canonical body.
 // Source: cc/layers/picture_layer_impl.cc:2098-2103.
-fn MaximumAppendScaleForParts<B: PictureLayerImplTypes>(
-    state: &PictureLayerImplState<B>,
-    set: &PictureLayerTilingSet<B>,
+fn MaximumAppendScaleForParts(
+    state: &PictureLayerImplState,
+    set: &PictureLayerTilingSet,
 ) -> f32 {
     if set.num_tilings() != 0 {
         MaximumTilingContentsScaleForParts(state, set)
@@ -3152,9 +3154,9 @@ fn MaximumAppendScaleForParts<B: PictureLayerImplTypes>(
 }
 // Source: cc/layers/picture_layer_impl.cc:2105-2115. Single canonical body.
 // Source: cc/layers/picture_layer_impl.cc:2105-2115.
-fn DebugTilingResolutionForState<B: PictureLayerImplTypes>(
-    state: &PictureLayerImplState<B>,
-    tiling: &PictureLayerTiling<B>,
+fn DebugTilingResolutionForState(
+    state: &PictureLayerImplState,
+    tiling: &PictureLayerTiling,
 ) -> super::tile_based_layer_impl::TilingResolution {
     use super::tile_based_layer_impl::TilingResolution;
     use crate::cc::tiles::tile_priority::TileResolution;
@@ -3173,8 +3175,8 @@ fn DebugTilingResolutionForState<B: PictureLayerImplTypes>(
 }
 // Source: cc/layers/picture_layer_impl.cc:2124-2126. Single canonical body.
 // Source: cc/layers/picture_layer_impl.cc:2124-2126.
-fn IdealContentsScaleKeyForState<B: PictureLayerImplTypes>(
-    state: &PictureLayerImplState<B>,
+fn IdealContentsScaleKeyForState(
+    state: &PictureLayerImplState,
 ) -> f32 {
     crate::adapter::geometry::cpp_max(
         state.ideal_contents_scale_.x(),
@@ -3195,11 +3197,11 @@ fn ShouldReportTileAsMissingForRects(geometry: Rect, viewport: Rect) -> bool {
 }
 // Source: cc/layers/picture_layer_impl.cc:298-305. Single canonical body.
 // Source: cc/layers/picture_layer_impl.cc:298-305.
-fn WillProcessReadyToDrawTileForIterator<B: PictureLayerImplTypes>(
+fn WillProcessReadyToDrawTileForIterator(
     iter: &crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<
         '_,
-        PictureLayerTiling<B>,
-        <B as layerize_commit::CommitTypes>::RegionBackend,
+        PictureLayerTiling,
+        cc_types::RegionBackend,
     >,
 ) {
     if let Some(tile) = iter.current_tile() {
@@ -3208,15 +3210,15 @@ fn WillProcessReadyToDrawTileForIterator<B: PictureLayerImplTypes>(
 }
 // Source: cc/layers/picture_layer_impl.cc:370-372. Single canonical body.
 // Source: cc/layers/picture_layer_impl.cc:370-372.
-fn WillAppendQuadsForBase<B: PictureLayerImplTypes>(
-    base: &mut TileBasedLayerImpl<B, PictureLayerTiling<B>>,
+fn WillAppendQuadsForBase(
+    base: &mut TileBasedLayerImpl<PictureLayerTiling>,
 ) {
     base.set_produced_tile_last_append_quads(false);
 }
 // Source: cc/layers/picture_layer_impl.cc:374-378. Single canonical body.
 // Source: cc/layers/picture_layer_impl.cc:374-378.
-fn ScaledViewportForState<B: PictureLayerImplTypes>(
-    state: &PictureLayerImplState<B>,
+fn ScaledViewportForState(
+    state: &PictureLayerImplState,
     scale: f32,
 ) -> Rect {
     crate::adapter::geometry::ScaleToEnclosingRect(
@@ -3226,9 +3228,9 @@ fn ScaledViewportForState<B: PictureLayerImplTypes>(
 }
 // Source: cc/layers/picture_layer_impl.cc:1775-1788. Single canonical body.
 // Source: cc/layers/picture_layer_impl.cc:1775-1787.
-fn DebugBorderPropertiesForState<B: PictureLayerImplTypes>(
-    state: &PictureLayerImplState<B>,
-    c: &LayerImplContext<'_, B>,
+fn DebugBorderPropertiesForState(
+    state: &PictureLayerImplState,
+    c: &LayerImplContext<'_>,
 ) -> (crate::adapter::layer_tree_impl::Color4f, f32) {
     use crate::cc::debug::debug_colors::DebugColors;
     let dsf = c.tree.device_scale_factor();
@@ -3246,11 +3248,11 @@ fn DebugBorderPropertiesForState<B: PictureLayerImplTypes>(
 }
 // Source: cc/layers/picture_layer_impl.cc:1694-1712. Single canonical body.
 // Source: cc/layers/picture_layer_impl.cc:1694-1712.
-fn SanityCheckTilingStateForParts<B: PictureLayerImplTypes>(
-    base: &TileBasedLayerImpl<B, PictureLayerTiling<B>>,
-    state: &PictureLayerImplState<B>,
-    set: &PictureLayerTilingSet<B>,
-    c: &LayerImplContext<'_, B>,
+fn SanityCheckTilingStateForParts(
+    base: &TileBasedLayerImpl<PictureLayerTiling>,
+    state: &PictureLayerImplState,
+    set: &PictureLayerTilingSet,
+    c: &LayerImplContext<'_>,
 ) {
     #[cfg(not(debug_assertions))]
     let _ = (base, state, set, c);
@@ -3271,16 +3273,16 @@ fn SanityCheckTilingStateForParts<B: PictureLayerImplTypes>(
 }
 // Source: cc/layers/picture_layer_impl.cc:211-266. Single canonical body.
 // Source: cc/layers/picture_layer_impl.cc:211-266.
-fn AppendResourcelessForParts<B: PictureLayerImplTypes>(
-    base: &TileBasedLayerImpl<B, PictureLayerTiling<B>>,
-    state: &PictureLayerImplState<B>,
-    set: &PictureLayerTilingSet<B>,
+fn AppendResourcelessForParts(
+    base: &TileBasedLayerImpl<PictureLayerTiling>,
+    state: &PictureLayerImplState,
+    set: &PictureLayerTilingSet,
     _context: &super::append_quads_context::AppendQuadsContext,
-    pass: &mut B::RenderPass,
-    data: &mut super::append_quads_data::AppendQuadsData<B::SurfaceId>,
-    shared: B::SharedQuadStateHandle,
-    occlusion: &crate::cc::trees::occlusion::Occlusion<B::Transform>,
-    c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+    pass: &mut cc_types::RenderPass,
+    data: &mut super::append_quads_data::AppendQuadsData<cc_types::SurfaceId>,
+    shared: cc_types::SharedQuadStateHandle,
+    occlusion: &crate::cc::trees::occlusion::Occlusion<cc_types::Transform>,
+    c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
 ) {
     use crate::adapter::{
         picture_layer_impl::{PictureDiscardableImageMap, PictureRenderPass},
@@ -3351,24 +3353,24 @@ fn AppendResourcelessForParts<B: PictureLayerImplTypes>(
         max,
         image_animation,
         source.GetDisplayItemList().as_ref().map(Arc::clone),
-        RasterInducingScrollOffsetsForSource::<B>(state.raster_source_.as_deref(), c.tree),
+        RasterInducingScrollOffsetsForSource(state.raster_source_.as_deref(), c.tree),
     );
     base.base()
         .ValidateQuadResources(pass.DrawQuad(quad), &c.BaseContext());
 }
 // Source: cc/layers/picture_layer_impl.cc:280-296. Single canonical body.
 // Source: cc/layers/picture_layer_impl.cc:280-296.
-fn DidAppendQuadForBase<B: PictureLayerImplTypes>(
-    base: &super::layer_impl::LayerImpl<B>,
-    quad: &B::DrawQuad,
+fn DidAppendQuadForBase(
+    base: &super::layer_impl::LayerImpl,
+    quad: &cc_types::DrawQuad,
     iter: &crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<
         '_,
-        PictureLayerTiling<B>,
-        <B as layerize_commit::CommitTypes>::RegionBackend,
+        PictureLayerTiling,
+        cc_types::RegionBackend,
     >,
-    _data: &mut super::append_quads_data::AppendQuadsData<B::SurfaceId>,
+    _data: &mut super::append_quads_data::AppendQuadsData<cc_types::SurfaceId>,
     checkerboard: bool,
-    c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+    c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
 ) {
     base.ValidateQuadResources(quad, &c.BaseContext());
     if checkerboard {
@@ -3379,10 +3381,10 @@ fn DidAppendQuadForBase<B: PictureLayerImplTypes>(
     }
 }
 // Source: cc/layers/picture_layer_impl.cc:1677-1692.
-fn CanHaveTilingsForBaseLayerParts<B: PictureLayerImplTypes>(
-    base: &super::layer_impl::LayerImpl<B>,
-    state: &PictureLayerImplState<B>,
-    tree: &dyn crate::adapter::layer_impl::LayerImplReadTree<B>,
+fn CanHaveTilingsForBaseLayerParts(
+    base: &super::layer_impl::LayerImpl,
+    state: &PictureLayerImplState,
+    tree: &dyn crate::adapter::layer_impl::LayerImplReadTree,
     solid_color: bool,
     backdrop: bool,
 ) -> bool {
@@ -3406,10 +3408,10 @@ fn CanHaveTilingsForBaseLayerParts<B: PictureLayerImplTypes>(
     true
 }
 // Source: cc/layers/picture_layer_impl.cc:1647-1667.
-fn MaximumContentsScaleForBaseLayer<B: PictureLayerImplTypes>(
-    base: &super::layer_impl::LayerImpl<B>,
+fn MaximumContentsScaleForBaseLayer(
+    base: &super::layer_impl::LayerImpl,
     backdrop: bool,
-    tree: &dyn crate::adapter::layer_impl::LayerImplReadTree<B>,
+    tree: &dyn crate::adapter::layer_impl::LayerImplReadTree,
 ) -> f32 {
     if base.bounds_for_tree(tree).IsEmpty() {
         return 0.;
@@ -3436,22 +3438,22 @@ fn MaximumContentsScaleForBaseLayer<B: PictureLayerImplTypes>(
 }
 // The actual most-derived readonly siblings beside TileBasedLayerImpl. No base
 // or owner pointer is retained, and Cover returns the resident Set cursor.
-struct PictureTileBasedDelegate<'a, B: PictureLayerImplTypes> {
-    state: &'a PictureLayerImplState<B>,
-    tilings: &'a PictureLayerTilingSet<B>,
+struct PictureTileBasedDelegate<'a> {
+    state: &'a PictureLayerImplState,
+    tilings: &'a PictureLayerTilingSet,
 }
-impl<B: PictureLayerImplTypes>
-    super::tile_based_layer_impl::TileBasedLayerDelegate<B, PictureLayerTiling<B>>
-    for PictureTileBasedDelegate<'_, B>
+impl
+    super::tile_based_layer_impl::TileBasedLayerDelegate<PictureLayerTiling>
+    for PictureTileBasedDelegate<'_>
 {
     type Context<'context> =
-        crate::adapter::picture_layer_impl::PictureLayerImplContext<'context, B>;
+        crate::adapter::picture_layer_impl::PictureLayerImplContext<'context>;
     // Source: cc/layers/picture_layer_impl.cc:1775-1787.
     // Source: cc/layers/picture_layer_impl.h:265-265.
     fn GetDebugBorderProperties(
         &self,
-        _base: &super::layer_impl::LayerImpl<B>,
-        c: &LayerImplContext<'_, B>,
+        _base: &super::layer_impl::LayerImpl,
+        c: &LayerImplContext<'_>,
     ) -> (crate::adapter::layer_tree_impl::Color4f, f32) {
         DebugBorderPropertiesForState(self.state, c)
     }
@@ -3474,7 +3476,7 @@ impl<B: PictureLayerImplTypes>
     // Source: cc/layers/picture_layer_impl.h:428-429.
     fn GetTilingResolutionForDebugBorders(
         &self,
-        tiling: &PictureLayerTiling<B>,
+        tiling: &PictureLayerTiling,
     ) -> super::tile_based_layer_impl::TilingResolution {
         DebugTilingResolutionForState(self.state, tiling)
     }
@@ -3487,8 +3489,8 @@ impl<B: PictureLayerImplTypes>
         ideal: f32,
     ) -> crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<
         '_,
-        PictureLayerTiling<B>,
-        <B as layerize_commit::CommitTypes>::RegionBackend,
+        PictureLayerTiling,
+        cc_types::RegionBackend,
     > {
         self.tilings.Cover(rect, scale, ideal)
     }
@@ -3501,9 +3503,9 @@ impl<B: PictureLayerImplTypes>
     // Source: cc/layers/picture_layer_impl.h:413-414.
     fn WillProcessReadyToDrawTile(
         &self,
-        iter:&crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<'_,PictureLayerTiling<B>,<B as layerize_commit::CommitTypes>::RegionBackend>,
+        iter:&crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<'_,PictureLayerTiling,cc_types::RegionBackend>,
     ) {
-        WillProcessReadyToDrawTileForIterator::<B>(iter)
+        WillProcessReadyToDrawTileForIterator(iter)
     }
     // Source: cc/layers/picture_layer_impl.cc:268-271.
     // Source: cc/layers/picture_layer_impl.h:415-416.
@@ -3527,10 +3529,10 @@ impl<B: PictureLayerImplTypes>
     // Source: cc/layers/picture_layer_impl.h:420-423.
     fn DidAppendQuad(
         &self,
-        base: &super::layer_impl::LayerImpl<B>,
-        quad: &B::DrawQuad,
-        iter:&crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<'_,PictureLayerTiling<B>,<B as layerize_commit::CommitTypes>::RegionBackend>,
-        data: &mut super::append_quads_data::AppendQuadsData<B::SurfaceId>,
+        base: &super::layer_impl::LayerImpl,
+        quad: &cc_types::DrawQuad,
+        iter:&crate::cc::tiles::tiling_set_coverage_iterator::TilingSetCoverageIterator<'_,PictureLayerTiling,cc_types::RegionBackend>,
+        data: &mut super::append_quads_data::AppendQuadsData<cc_types::SurfaceId>,
         checkerboard: bool,
         c: &mut Self::Context<'_>,
     ) {
@@ -3540,12 +3542,12 @@ impl<B: PictureLayerImplTypes>
     // Source: cc/layers/picture_layer_impl.h:403-408.
     fn AppendQuadsForResourcelessSoftwareDraw(
         &self,
-        base: &TileBasedLayerImpl<B, PictureLayerTiling<B>>,
+        base: &TileBasedLayerImpl<PictureLayerTiling>,
         context: &super::append_quads_context::AppendQuadsContext,
-        pass: &mut B::RenderPass,
-        data: &mut super::append_quads_data::AppendQuadsData<B::SurfaceId>,
-        shared: B::SharedQuadStateHandle,
-        occlusion: &crate::cc::trees::occlusion::Occlusion<B::Transform>,
+        pass: &mut cc_types::RenderPass,
+        data: &mut super::append_quads_data::AppendQuadsData<cc_types::SurfaceId>,
+        shared: cc_types::SharedQuadStateHandle,
+        occlusion: &crate::cc::trees::occlusion::Occlusion<cc_types::Transform>,
         c: &mut Self::Context<'_>,
     ) {
         AppendResourcelessForParts(
@@ -3562,28 +3564,28 @@ impl<B: PictureLayerImplTypes>
     }
     // Source: cc/layers/picture_layer_impl.cc:370-372.
     // Source: cc/layers/picture_layer_impl.h:402-402.
-    fn WillAppendQuads(&self, base: &mut TileBasedLayerImpl<B, PictureLayerTiling<B>>) {
+    fn WillAppendQuads(&self, base: &mut TileBasedLayerImpl<PictureLayerTiling>) {
         WillAppendQuadsForBase(base)
     }
     // Source: cc/layers/picture_layer_impl.cc:1694-1712.
     // Source: cc/layers/picture_layer_impl.h:263-263.
     fn SanityCheckTilingState(
         &self,
-        base: &TileBasedLayerImpl<B, PictureLayerTiling<B>>,
-        c: &LayerImplContext<'_, B>,
+        base: &TileBasedLayerImpl<PictureLayerTiling>,
+        c: &LayerImplContext<'_>,
     ) {
         SanityCheckTilingStateForParts(base, self.state, self.tilings, c)
     }
 }
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.h:41-44. Inherited AppendQuads calls
     // the source TileBased template with actual split derived sibling dispatch.
     pub(crate) fn AppendQuads(
         &mut self,
         context: &super::append_quads_context::AppendQuadsContext,
-        pass: &mut B::RenderPass,
-        data: &mut super::append_quads_data::AppendQuadsData<B::SurfaceId>,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
+        pass: &mut cc_types::RenderPass,
+        data: &mut super::append_quads_data::AppendQuadsData<cc_types::SurfaceId>,
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
     ) {
         let delegate = PictureTileBasedDelegate {
             state: &self.state_,
@@ -3591,7 +3593,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         };
         self.base_.AppendQuads(&delegate, context, pass, data, c);
     }
-    pub(crate) fn HasMissingTiles(&self, c: &LayerImplContext<'_, B>) -> bool {
+    pub(crate) fn HasMissingTiles(&self, c: &LayerImplContext<'_>) -> bool {
         let delegate = PictureTileBasedDelegate {
             state: &self.state_,
             tilings: self.picture_layer_tiling_set(),
@@ -3603,7 +3605,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
         resource: &mut crate::adapter::layer_tree_impl::ResourceId,
         size: &mut Size,
         uv: &mut crate::adapter::geometry::SizeF,
-        c: &LayerImplContext<'_, B>,
+        c: &LayerImplContext<'_>,
     ) {
         let delegate = PictureTileBasedDelegate {
             state: &self.state_,
@@ -3622,18 +3624,18 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
 // GetRecycledTwinLayer (h244) is declaration-only in this fixed upstream: there
 // is no .cc definition or callsite. No executable body is invented for it.
 
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     // Actual base/state/manager and selected Set bool are call-scoped field
     // borrows. This is the sole native CreateTile algorithm body.
     // Source: cc/layers/picture_layer_impl.cc:853-872.
     // Source: cc/layers/picture_layer_impl.h:75-75.
     fn CreateTile(
-        client: &mut PictureTilingClient<'_, B>,
-        info: &crate::cc::tiles::tile::CreateInfo<B::RasterTransform>,
+        client: &mut PictureTilingClient<'_>,
+        info: &crate::cc::tiles::tile::CreateInfo<cc_types::RasterTransform>,
         all_tiles_done: &mut bool,
-    ) -> Option<Box<crate::cc::tiles::tile::Tile<B>>> {
+    ) -> Option<Box<crate::cc::tiles::tile::Tile>> {
         client.base.SetNeedsPushProperties(
-            super::layer_impl::LayerImpl::<B>::kChangedGeneralProperty,
+            super::layer_impl::LayerImpl::kChangedGeneralProperty,
             &mut LayerImplContext {
                 tree: client.tree,
                 services: client.services,
@@ -3660,17 +3662,16 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     pub(crate) fn GetPendingOrActiveTwinLayer<'a>(
         &self,
         environment: &'a dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment<
-            B,
-        >,
-    ) -> Option<PictureLayerImplReadView<'a, B>> {
+            >,
+    ) -> Option<PictureLayerImplReadView<'a>> {
         self.state_.PendingOrActiveTwinLayer(environment)
     }
     // Source: cc/layers/picture_layer_impl.cc:1719-1730.
     // Source: cc/layers/picture_layer_impl.h:272-272.
     fn CreatePictureLayerTilingSet(
         &self,
-        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_, B>,
-    ) -> Box<PictureLayerTilingSet<B>> {
+        c: &mut crate::adapter::picture_layer_impl::PictureLayerImplContext<'_>,
+    ) -> Box<PictureLayerTilingSet> {
         Self::CreatePictureLayerTilingSetForBase(&self.base_, self.client_identity_, c)
     }
 }
@@ -3679,7 +3680,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
 // Source: cc/layers/picture_layer_impl.cc:54,58,66,71,80,101,104,110,114,119,151,210,267,279,297,306,369,373,379,458,463,477,515,528,536,653,661,687,698,705,759,766,806,817,823,827,832,837,843,852,884,898,902,906,914,919,947,952,996,1000,1023,1047,1091,1105,1111,1159,1233,1364,1446,1492,1560,1583,1592,1636,1646,1668,1676,1693,1713,1718,1731,1774,1795,1874,1878,1882,1886,1891,1932,1965,1972,2012,2029,2041,2048,2075,2086,2104,2116,2123,2127-2128.
 // Source-only documentation, inter-definition whitespace and module closure.
 
-impl<B: PictureLayerImplTypes> PictureTilingClient<'_, B> {
+impl PictureTilingClient<'_> {
     fn CalculateTileSize(&mut self, bounds: Size) -> Size {
         self.state.tile_size_calculator_.CalculateTileSize(
             bounds,
@@ -3694,9 +3695,9 @@ impl<B: PictureLayerImplTypes> PictureTilingClient<'_, B> {
 // Source: cc/layers/picture_layer_impl.cc:516-520. Native pointer selection is
 // just identity plus its live tree predicate. Querying a selected receiver uses
 // its existing field-split client, never a second borrow of the whole owner.
-fn PendingOrActiveTwinId<B: PictureLayerImplTypes>(
+fn PendingOrActiveTwinId(
     twin: Option<PictureLayerImplId>,
-    q: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>,
+    q: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries,
 ) -> Option<PictureLayerImplId> {
     let twin = twin?;
     if !q.IsClientOnActiveOrPendingTree(PictureLayerTilingClientId(twin.stable as u64)) {
@@ -3705,11 +3706,11 @@ fn PendingOrActiveTwinId<B: PictureLayerImplTypes>(
     Some(twin)
 }
 // Source: cc/layers/picture_layer_impl.cc:874-883.
-fn PendingInvalidationForIdentity<B: PictureLayerImplTypes>(
+fn PendingInvalidationForIdentity(
     identity: PictureLayerTilingClientId,
     twin: Option<PictureLayerImplId>,
-    tree: &dyn crate::adapter::picture_layer_impl::PictureLayerImplReadTree<B>,
-    q: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>,
+    tree: &dyn crate::adapter::picture_layer_impl::PictureLayerImplReadTree,
+    q: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries,
 ) -> Option<crate::adapter::picture_layer_tiling::PendingInvalidationId> {
     if tree.IsPendingTree() {
         return Some(crate::adapter::picture_layer_tiling::PendingInvalidationId(
@@ -3724,12 +3725,12 @@ fn PendingInvalidationForIdentity<B: PictureLayerImplTypes>(
         .map(|twin| crate::adapter::picture_layer_tiling::PendingInvalidationId(twin.stable as u64))
 }
 // Source: cc/layers/picture_layer_impl.cc:885-897.
-fn TwinTilingForIdentity<B: PictureLayerImplTypes>(
+fn TwinTilingForIdentity(
     twin: Option<PictureLayerImplId>,
-    tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
-    q: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>,
+    tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState,
+    q: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries,
     selected: Option<
-        &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
+        &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState,
     >,
 ) -> Option<crate::adapter::tile::PictureLayerTilingId> {
     let twin = PendingOrActiveTwinId(twin, q)?;
@@ -3749,21 +3750,21 @@ fn TwinTilingForIdentity<B: PictureLayerImplTypes>(
 /// Other-tree query client: only actual readonly remainder references. Its
 /// nonconst calculator/create capabilities are intentionally not part of this
 /// interface and stay on the selected call-scoped mutation context.
-pub(crate) struct PictureTilingReadClient<'a, B: PictureLayerImplTypes> {
-    view: PictureLayerImplReadView<'a, B>,
+pub(crate) struct PictureTilingReadClient<'a> {
+    view: PictureLayerImplReadView<'a>,
 }
-impl<'a, B: PictureLayerImplTypes> PictureTilingReadClient<'a, B> {
-    pub(crate) fn new(view: PictureLayerImplReadView<'a, B>) -> Self {
+impl<'a> PictureTilingReadClient<'a> {
+    pub(crate) fn new(view: PictureLayerImplReadView<'a>) -> Self {
         Self { view }
     }
 }
-impl<B: PictureLayerImplTypes>
-    crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient<B>
-    for PictureTilingReadClient<'_, B>
+impl
+    crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient
+    for PictureTilingReadClient<'_>
 {
     fn GetPendingInvalidation(
         &self,
-        q: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>,
+        q: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries,
     ) -> Option<crate::adapter::picture_layer_tiling::PendingInvalidationId> {
         PendingInvalidationForIdentity(
             PictureLayerTilingClientId(self.view.identity.stable as u64),
@@ -3774,10 +3775,10 @@ impl<B: PictureLayerImplTypes>
     }
     fn GetPendingOrActiveTwinTiling(
         &self,
-        tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
-        q: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>,
+        tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState,
+        q: &dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries,
         selected: Option<
-            &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
+            &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState,
         >,
     ) -> Option<crate::adapter::tile::PictureLayerTilingId> {
         TwinTilingForIdentity(self.view.state.twin_layer_, tiling, q, selected)
@@ -3792,13 +3793,13 @@ impl<B: PictureLayerImplTypes>
     fn RequiresHighResToDraw(&self) -> bool {
         self.view.tree.RequiresHighResToDraw()
     }
-    fn GetPaintWorkletRecords(&self) -> &B::PaintWorkletRecordMap {
+    fn GetPaintWorkletRecords(&self) -> &cc_types::PaintWorkletRecordMap {
         &self.view.state.paint_worklet_records_
     }
     fn GetDiscardableImagesInRect(
         &self,
         rect: Rect,
-    ) -> Vec<&<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::DrawImage> {
+    ) -> Vec<&cc_types::DrawImage> {
         use crate::adapter::picture_layer_impl::PictureDiscardableImageMap;
         self.view
             .state
@@ -3808,7 +3809,7 @@ impl<B: PictureLayerImplTypes>
             .GetDiscardableImagesInRect(&rect)
     }
     fn GetRasterInducingScrollOffsets(&self) -> crate::adapter::prioritized_tile::ScrollOffsetMap {
-        RasterInducingScrollOffsetsForSource::<B>(
+        RasterInducingScrollOffsetsForSource(
             self.view.state.raster_source_.as_deref(),
             self.view.tree,
         )
@@ -3833,16 +3834,16 @@ fn HasValidTilePrioritiesForTree(
 ) -> bool {
     IsOnActiveOrPendingTreeForTree(tree) && (contributes() || raster())
 }
-impl<B: PictureLayerImplTypes> PictureTilingReadClient<'_, B> {
+impl PictureTilingReadClient<'_> {
     pub(crate) fn IsOnActiveOrPendingTree(&self) -> bool {
         IsOnActiveOrPendingTreeForTree(self.view.tree)
     }
-    pub(crate) fn invalidation(&self) -> &Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
+    pub(crate) fn invalidation(&self) -> &Region<cc_types::RegionBackend> {
         &self.view.state.invalidation_
     }
 }
 
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     // Inherited source: cc/layers/tile_based_layer_impl.h:68.
     pub(crate) fn GetDamageRectForDispatch(&self) -> Rect {
         self.base_.GetDamageRect()
@@ -3851,7 +3852,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
     // GetMaximumContentsScaleForUseInAppendQuads is the actual Picture override.
     pub(crate) fn GetEnclosingVisibleRectForPropertyTrees(
         &self,
-        trees: &crate::adapter::layer_tree_impl::PropertyTreesFor<B>,
+        trees: &crate::adapter::layer_tree_impl::PropertyTreesFor,
     ) -> Rect {
         self.base_
             .base()
@@ -3864,20 +3865,20 @@ impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
 
 // Source: cc/layers/picture_layer_impl.cc:654-660. Borrow-only current-owner
 // action used by the canonical scoped updater's source Drop regeneration loop.
-struct RasterSourceTestingUpdate<'a, B: PictureLayerImplTypes> {
-    picture: &'a mut PictureLayerImpl<B>,
-    source: Option<Arc<B::RasterSource>>,
-    invalidation: &'a Region<<B as layerize_commit::CommitTypes>::RegionBackend>,
-    services: &'a mut dyn crate::adapter::picture_layer_impl::PictureLayerImplServices<B>,
-    tiling: &'a mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment<B>,
+struct RasterSourceTestingUpdate<'a> {
+    picture: &'a mut PictureLayerImpl,
+    source: Option<Arc<cc_types::RasterSource>>,
+    invalidation: &'a Region<cc_types::RegionBackend>,
+    services: &'a mut dyn crate::adapter::picture_layer_impl::PictureLayerImplServices,
+    tiling: &'a mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment,
 }
-impl<B: PictureLayerImplTypes>
-    crate::adapter::picture_layer_impl::DiscardableImageMapUpdateAction<B>
-    for RasterSourceTestingUpdate<'_, B>
+impl
+    crate::adapter::picture_layer_impl::DiscardableImageMapUpdateAction
+    for RasterSourceTestingUpdate<'_>
 {
     fn Run(
         &mut self,
-        tree: &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTree<B>,
+        tree: &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTree,
         updates: &mut Vec<i32>,
     ) {
         self.picture.UpdateRasterSourceInternal(
@@ -3896,7 +3897,7 @@ impl<B: PictureLayerImplTypes>
     fn Regenerate(
         &mut self,
         id: i32,
-        tree: &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTree<B>,
+        tree: &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTree,
     ) {
         assert_eq!(
             id,
@@ -3915,15 +3916,15 @@ impl<B: PictureLayerImplTypes>
 
 // Source: cc/layers/picture_layer_impl.cc:783-805. Rust borrow split: normal
 // notification and selected Tile destruction share this single source tail.
-fn NotifyTileStateChangedAfterDamage<B: PictureLayerImplTypes>(
+fn NotifyTileStateChangedAfterDamage(
     updated_tiles: &mut TileUpdateSet,
     should_batch: bool,
     base: &mut super::layer_impl::LayerImplTileClient<'_>,
-    tile: &crate::cc::tiles::tile::Tile<B>,
+    tile: &crate::cc::tiles::tile::Tile,
     update_damage: bool,
-    tree: &mut dyn crate::adapter::layer_impl::LayerImplTree<B>,
+    tree: &mut dyn crate::adapter::layer_impl::LayerImplTree,
 ) {
-    NotifyTileStateChangedAfterDamageWithPush::<B>(
+    NotifyTileStateChangedAfterDamageWithPush(
         updated_tiles,
         should_batch,
         base,
@@ -3935,13 +3936,13 @@ fn NotifyTileStateChangedAfterDamage<B: PictureLayerImplTypes>(
 // Source: cc/layers/picture_layer_impl.cc:783-805. A current tile callback
 // only reads/pushes this layer's native property flags; it never uses manager,
 // raster services, mutable property trees or the rest of PictureContext.
-fn NotifyTileStateChangedAfterDamageWithPush<B: PictureLayerImplTypes>(
+fn NotifyTileStateChangedAfterDamageWithPush(
     updated_tiles: &mut TileUpdateSet,
     should_batch: bool,
     base: &mut super::layer_impl::LayerImplTileClient<'_>,
-    tile: &crate::cc::tiles::tile::Tile<B>,
+    tile: &crate::cc::tiles::tile::Tile,
     update_damage: bool,
-    tree: &mut dyn crate::adapter::layer_impl::LayerImplPushContext<Types = B>,
+    tree: &mut dyn crate::adapter::layer_impl::LayerImplPushContext,
 ) {
     if tree.TreesInVizInClientProcess() {
         if should_batch {
@@ -3955,16 +3956,15 @@ fn NotifyTileStateChangedAfterDamageWithPush<B: PictureLayerImplTypes>(
                 *entry = true;
             }
         }
-        base.SetNeedsPushProperties::<B>(super::layer_impl::LayerImpl::<B>::kChangedTile, tree);
+        base.SetNeedsPushProperties(super::layer_impl::LayerImpl::kChangedTile, tree);
     }
 }
-struct PictureTilePushContext<'a, B: PictureLayerImplTypes> {
-    tree: &'a mut dyn crate::adapter::layer_impl::LayerImplTree<B>,
+struct PictureTilePushContext<'a> {
+    tree: &'a mut dyn crate::adapter::layer_impl::LayerImplTree,
 }
-impl<B: PictureLayerImplTypes> crate::adapter::layer_impl::LayerImplPushContext
-    for PictureTilePushContext<'_, B>
+impl crate::adapter::layer_impl::LayerImplPushContext
+    for PictureTilePushContext<'_>
 {
-    type Types = B;
     fn id(&self) -> LayerTreeId {
         self.tree.id()
     }
@@ -3988,17 +3988,17 @@ impl<B: PictureLayerImplTypes> crate::adapter::layer_impl::LayerImplPushContext
 /// Source: cc/layers/picture_layer_impl.cc:783-805. The destructor enters this
 /// stack continuation while the selected Set/Tiling is executing; each reference
 /// is a disjoint field of the very same Picture allocation, never copied state.
-struct PictureReleaseNotification<'a, 'b, B: PictureLayerImplTypes> {
+struct PictureReleaseNotification<'a, 'b> {
     base: &'a mut super::layer_impl::LayerImplTileClient<'b>,
     updated_tiles: &'a mut TileUpdateSet,
     should_batch: &'a bool,
-    tree: &'a mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTree<B>,
+    tree: &'a mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTree,
 }
-impl<B: PictureLayerImplTypes> crate::adapter::picture_layer_impl::PictureReleasedTileClient<B>
-    for PictureReleaseNotification<'_, '_, B>
+impl crate::adapter::picture_layer_impl::PictureReleasedTileClient
+    for PictureReleaseNotification<'_, '_>
 {
-    fn NotifyReleasedTile(&mut self, tile: &crate::cc::tiles::tile::Tile<B>) {
-        NotifyTileStateChangedAfterDamage::<B>(
+    fn NotifyReleasedTile(&mut self, tile: &crate::cc::tiles::tile::Tile) {
+        NotifyTileStateChangedAfterDamage(
             self.updated_tiles,
             *self.should_batch,
             self.base,
@@ -4017,14 +4017,14 @@ impl<B: PictureLayerImplTypes> crate::adapter::picture_layer_impl::PictureReleas
 
 // Native queue layer pointers are const range borrows. This projection contains
 // only references into the same PictureLayer allocation, including its Set.
-pub(crate) struct PictureQueueLayerRead<'a, B: PictureLayerImplTypes> {
-    picture: &'a PictureLayerImpl<B>,
-    client: PictureTilingReadClient<'a, B>,
+pub(crate) struct PictureQueueLayerRead<'a> {
+    picture: &'a PictureLayerImpl,
+    client: PictureTilingReadClient<'a>,
 }
-impl<'a, B: PictureLayerImplTypes> PictureQueueLayerRead<'a, B> {
+impl<'a> PictureQueueLayerRead<'a> {
     pub(crate) fn new(
-        picture: &'a PictureLayerImpl<B>,
-        tree: &'a dyn crate::adapter::picture_layer_impl::PictureLayerImplReadTree<B>,
+        picture: &'a PictureLayerImpl,
+        tree: &'a dyn crate::adapter::picture_layer_impl::PictureLayerImplReadTree,
     ) -> Self {
         Self {
             picture,
@@ -4032,12 +4032,12 @@ impl<'a, B: PictureLayerImplTypes> PictureQueueLayerRead<'a, B> {
         }
     }
 }
-impl<B: PictureLayerImplTypes>
-    crate::cc::tiles::raster_tile_priority_queue::RasterQueueLayer<B>
-    for PictureQueueLayerRead<'_, B>
+impl
+    crate::cc::tiles::raster_tile_priority_queue::RasterQueueLayer
+    for PictureQueueLayerRead<'_>
 {
     fn HasValidTilePriorities(&self) -> bool {
-        <PictureTilingReadClient<'_,B> as crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient<B>>::HasValidTilePriorities(&self.client)
+        <PictureTilingReadClient<'_> as crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient>::HasValidTilePriorities(&self.client)
     }
     fn contributes_to_drawn_render_surface(&self) -> bool {
         self.picture
@@ -4045,7 +4045,7 @@ impl<B: PictureLayerImplTypes>
             .base()
             .contributes_to_drawn_render_surface()
     }
-    fn picture_layer_tiling_set(&self) -> &PictureLayerTilingSet<B> {
+    fn picture_layer_tiling_set(&self) -> &PictureLayerTilingSet {
         self.picture.picture_layer_tiling_set()
     }
 }
@@ -4053,19 +4053,19 @@ impl<B: PictureLayerImplTypes>
 /// Actual fields used by cc/layers/picture_layer_impl.cc:767-805. In particular
 /// Set's all_tiles_done flag is distinct from its tiling vector, so a tile may
 /// stay borrowed while its owner's damage/property flags are updated.
-pub(crate) struct PictureTileNotificationParts<'a, B: PictureLayerImplTypes> {
+pub(crate) struct PictureTileNotificationParts<'a> {
     base: super::layer_impl::LayerImplTileClient<'a>,
     damage: &'a mut Rect,
     updated_tiles: &'a mut TileUpdateSet,
     should_batch: &'a bool,
-    set: Option<(&'a [Box<PictureLayerTiling<B>>], &'a mut bool)>,
+    set: Option<(&'a [Box<PictureLayerTiling>], &'a mut bool)>,
 }
-impl<B: PictureLayerImplTypes> PictureTileNotificationParts<'_, B> {
+impl PictureTileNotificationParts<'_> {
     pub(crate) fn layer(&self)->&dyn crate::adapter::layer_tree_host_impl::PictureLayerDisplayRead {&self.base}
     pub(crate) fn should_batch_updated_tiles(&self)->bool {*self.should_batch}
     pub(crate) fn WithTileTilingState<Output>(
         &mut self,id:crate::adapter::tile::PictureLayerTilingId,
-        body:impl FnOnce(&crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,&mut Self)->Output,
+        body:impl FnOnce(&crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState,&mut Self)->Output,
     )->Option<Output> {
         let tilings=self.set.as_ref()?.0;
         let tiling=tilings.iter().find(|tiling|tiling.identity()==id)?;
@@ -4074,8 +4074,8 @@ impl<B: PictureLayerImplTypes> PictureTileNotificationParts<'_, B> {
     pub(crate) fn WithResidentTile<Output>(
         &mut self,id:crate::adapter::tile::TileId,
         body:impl FnOnce(
-            &crate::cc::tiles::tile::Tile<B>,
-            &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
+            &crate::cc::tiles::tile::Tile,
+            &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState,
             &mut Self,
         )->Output,
     )->Output {
@@ -4086,11 +4086,11 @@ impl<B: PictureLayerImplTypes> PictureTileNotificationParts<'_, B> {
     // Source: cc/layers/picture_layer_impl.cc:767-805.
     pub(crate) fn Notify(
         &mut self,
-        tile: &crate::cc::tiles::tile::Tile<B>,
+        tile: &crate::cc::tiles::tile::Tile,
         update_damage: bool,
-        tree: &mut dyn crate::adapter::layer_impl::LayerImplPushContext<Types = B>,
+        tree: &mut dyn crate::adapter::layer_impl::LayerImplPushContext,
     ) {
-        NotifyTileStateChangedWithParts::<B>(
+        NotifyTileStateChangedWithParts(
             &mut self.base,
             self.damage,
             self.updated_tiles,
@@ -4107,7 +4107,7 @@ impl<B: PictureLayerImplTypes> PictureTileNotificationParts<'_, B> {
         &mut self,
         id: crate::adapter::tile::TileId,
         update_damage: bool,
-        tree: &mut dyn crate::adapter::layer_impl::LayerImplPushContext<Types = B>,
+        tree: &mut dyn crate::adapter::layer_impl::LayerImplPushContext,
     ) {
         let (tilings, done) = self.set.as_mut().expect("source resident tile Set");
         let tiling = tilings
@@ -4115,7 +4115,7 @@ impl<B: PictureLayerImplTypes> PictureTileNotificationParts<'_, B> {
             .find(|tiling| tiling.identity() == id.tiling)
             .expect("source resident tile tiling");
         let tile = tiling.TileById(id);
-        NotifyTileStateChangedWithParts::<B>(
+        NotifyTileStateChangedWithParts(
             &mut self.base,
             self.damage,
             self.updated_tiles,
@@ -4129,15 +4129,15 @@ impl<B: PictureLayerImplTypes> PictureTileNotificationParts<'_, B> {
 }
 // Source: cc/layers/picture_layer_impl.cc:767-805. Single canonical body,
 // including damage, NeedsRaster short-circuit and tiling lookup ordering.
-fn NotifyTileStateChangedWithParts<B: PictureLayerImplTypes>(
+fn NotifyTileStateChangedWithParts(
     base: &mut super::layer_impl::LayerImplTileClient<'_>,
     damage: &mut Rect,
     updated_tiles: &mut TileUpdateSet,
     should_batch: &bool,
-    mut set: Option<(&[Box<PictureLayerTiling<B>>], &mut bool)>,
-    tile: &crate::cc::tiles::tile::Tile<B>,
+    mut set: Option<(&[Box<PictureLayerTiling>], &mut bool)>,
+    tile: &crate::cc::tiles::tile::Tile,
     update_damage: bool,
-    tree: &mut dyn crate::adapter::layer_impl::LayerImplPushContext<Types = B>,
+    tree: &mut dyn crate::adapter::layer_impl::LayerImplPushContext,
 ) {
     if update_damage {
         if tree.IsActiveTree() {
@@ -4153,7 +4153,7 @@ fn NotifyTileStateChangedWithParts<B: PictureLayerImplTypes>(
             }
         }
     }
-    NotifyTileStateChangedAfterDamageWithPush::<B>(
+    NotifyTileStateChangedAfterDamageWithPush(
         updated_tiles,
         *should_batch,
         base,
@@ -4176,10 +4176,10 @@ impl PictureResourceTileNotificationParts<'_> {
     // Source: cc/layers/picture_layer_impl.cc:516-520,903-918;
     // cc/tiles/picture_layer_tiling.h:371-398. Only the same native twin
     // pointer field is shared with this selected resource traversal.
-    pub(crate) fn IsTileOccluded<B:PictureLayerImplTypes>(
-        &self, tile:&crate::cc::tiles::tile::Tile<B>,
-        state:&crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
-        queries:&dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>,
+    pub(crate) fn IsTileOccluded(
+        &self, tile:&crate::cc::tiles::tile::Tile,
+        state:&crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState,
+        queries:&dyn crate::adapter::picture_layer_tiling::PictureLayerTilingQueries,
     )->bool {
         state.IsTileOccludedWithResolvedTwin(tile, || {
             let twin=TwinTilingForIdentity(*self.twin_layer,state,queries,None)?;
@@ -4189,12 +4189,12 @@ impl PictureResourceTileNotificationParts<'_> {
     // Source: cc/layers/picture_layer_impl.cc:783-805. Occluded-tile release
     // calls NotifyTileStateChanged(update_damage=false), so this same canonical
     // tail needs no mutable Set or tile-map borrow.
-    pub(crate) fn NotifyReleasedTile<B: PictureLayerImplTypes>(
+    pub(crate) fn NotifyReleasedTile(
         &mut self,
-        tile: &crate::cc::tiles::tile::Tile<B>,
-        tree: &mut dyn crate::adapter::layer_impl::LayerImplPushContext<Types=B>,
+        tile: &crate::cc::tiles::tile::Tile,
+        tree: &mut dyn crate::adapter::layer_impl::LayerImplPushContext,
     ) {
-        NotifyTileStateChangedAfterDamageWithPush::<B>(
+        NotifyTileStateChangedAfterDamageWithPush(
             self.updated_tiles, *self.should_batch, &mut self.base, tile, false, tree,
         );
     }
@@ -4203,13 +4203,13 @@ impl PictureResourceTileNotificationParts<'_> {
     }
     pub(crate) fn should_batch_updated_tiles(&self)->bool { *self.should_batch }
 }
-impl<B: PictureLayerImplTypes> PictureLayerImpl<B> {
+impl PictureLayerImpl {
     /// Source: cc/tiles/tiles_with_resource_iterator.cc:84-103 and
     /// cc/layers/picture_layer_impl.cc:783-805. Borrow-only split, not a second
     /// iterator or notification algorithm. The caller keeps the selected Tile
     /// live while source notification updates its owner's disjoint flags.
     pub(crate) fn SplitResourceTraversal(&mut self)->(
-        &mut PictureLayerTilingSet<B>, PictureResourceTileNotificationParts<'_>
+        &mut PictureLayerTilingSet, PictureResourceTileNotificationParts<'_>
     ) {
         let (base, _damage) = self.base_.SplitTileNotification();
         (self.tilings_.as_deref_mut().expect("source live tilings"),

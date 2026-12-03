@@ -361,7 +361,7 @@ impl TileBasedTrace for CpuPictureLayerServices {
     }
 }
 
-impl LayerImplServices<CpuCompositorTypes<SkRegion>> for CpuPictureLayerServices {
+impl LayerImplServices for CpuPictureLayerServices {
     fn NextStableIdSequenceValue(&self) -> i32 {
         // Source AtomicSequenceNumber starts at zero; source adds one.
         NEXT_STABLE_LAYER_ID.fetch_add(1, Ordering::Relaxed) + 1
@@ -419,7 +419,7 @@ impl LayerImplServices<CpuCompositorTypes<SkRegion>> for CpuPictureLayerServices
     }
 }
 
-impl PictureLayerImplServices<CpuCompositorTypes<SkRegion>>
+impl PictureLayerImplServices
     for CpuPictureLayerServices
 {
     fn AllocateTilingSetId(
