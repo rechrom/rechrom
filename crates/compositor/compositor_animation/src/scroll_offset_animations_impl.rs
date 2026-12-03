@@ -47,14 +47,6 @@ pub trait ScrollOffsetAnimationsContext:
 }
 /// A call-scoped borrow of the currently executing Animation's actual effect
 /// and sibling context. Identity comparison never locks the current Animation.
-pub trait ScrollAnimationSelectedReceiver {
-    fn Matches(&self, animation: &AnimationRef<Curve>) -> bool;
-    fn WithEffect(
-        &mut self,
-        callback: &mut dyn FnMut(&mut KeyframeEffect<Curve>, &mut dyn KeyframeEffectContext<Curve>),
-    );
-    fn WithEffectRead(&self, callback: &mut dyn FnMut(&KeyframeEffect<Curve>));
-}
 /// A field-split view of the selected allocation. The strong handle is only
 /// borrowed for Arc identity comparison; all reads/writes use its actual effect.
 pub struct BorrowedScrollAnimationReceiver<'a> {
@@ -62,23 +54,23 @@ pub struct BorrowedScrollAnimationReceiver<'a> {
     pub effect: &'a mut KeyframeEffect<Curve>,
     pub context: &'a mut dyn KeyframeEffectContext<Curve>,
 }
-impl ScrollAnimationSelectedReceiver for BorrowedScrollAnimationReceiver<'_> {
-    fn Matches(&self, animation: &AnimationRef<Curve>) -> bool {
+impl BorrowedScrollAnimationReceiver<'_> {
+    pub fn Matches(&self, animation: &AnimationRef<Curve>) -> bool {
         Arc::ptr_eq(self.animation, animation)
     }
-    fn WithEffect(
+    pub fn WithEffect(
         &mut self,
         callback: &mut dyn FnMut(&mut KeyframeEffect<Curve>, &mut dyn KeyframeEffectContext<Curve>),
     ) {
         callback(self.effect, self.context)
     }
-    fn WithEffectRead(&self, callback: &mut dyn FnMut(&KeyframeEffect<Curve>)) {
+    pub fn WithEffectRead(&self, callback: &mut dyn FnMut(&KeyframeEffect<Curve>)) {
         callback(self.effect)
     }
 }
 fn WithAnimationEffect<R>(
     animation: &AnimationRef<Curve>,
-    selected: Option<&mut dyn ScrollAnimationSelectedReceiver>,
+    selected: Option<&mut BorrowedScrollAnimationReceiver<'_>>,
     c: &mut impl ScrollOffsetAnimationsContext,
     operation: impl FnOnce(&mut KeyframeEffect<Curve>, &mut dyn KeyframeEffectContext<Curve>) -> R,
 ) -> R {
@@ -175,7 +167,7 @@ impl ScrollOffsetAnimationImpl {
         current: PointF,
         velocity: f32,
         start: TimeDelta,
-        selected: Option<&mut dyn ScrollAnimationSelectedReceiver>,
+        selected: Option<&mut BorrowedScrollAnimationReceiver<'_>>,
         c: &mut impl ScrollOffsetAnimationsContext,
     ) {
         let mut curve =
@@ -205,7 +197,7 @@ impl ScrollOffsetAnimationImpl {
         current: PointF,
         delayed: TimeDelta,
         start: TimeDelta,
-        selected: Option<&mut dyn ScrollAnimationSelectedReceiver>,
+        selected: Option<&mut BorrowedScrollAnimationReceiver<'_>>,
         c: &mut impl ScrollOffsetAnimationsContext,
     ) {
         let mut curve =
@@ -221,7 +213,7 @@ impl ScrollOffsetAnimationImpl {
         element: ElementId,
         curve: ScrollOffsetAnimationCurve,
         start: TimeDelta,
-        selected: Option<&mut dyn ScrollAnimationSelectedReceiver>,
+        selected: Option<&mut BorrowedScrollAnimationReceiver<'_>>,
         c: &mut impl ScrollOffsetAnimationsContext,
     ) {
         c.TraceScrollAnimation(
@@ -260,7 +252,7 @@ impl ScrollOffsetAnimationImpl {
         max: &PointF,
         frame: TimeTicks,
         delayed: TimeDelta,
-        selected: Option<&mut dyn ScrollAnimationSelectedReceiver>,
+        selected: Option<&mut BorrowedScrollAnimationReceiver<'_>>,
         c: &mut impl ScrollOffsetAnimationsContext,
     ) -> Option<PointF> {
         let (value, trace) =
@@ -388,7 +380,7 @@ impl ScrollOffsetAnimationImpl {
     pub fn ScrollAnimationAbortForEffect(
         &mut self,
         completion: bool,
-        selected: Option<&mut dyn ScrollAnimationSelectedReceiver>,
+        selected: Option<&mut BorrowedScrollAnimationReceiver<'_>>,
         c: &mut impl ScrollOffsetAnimationsContext,
     ) {
         WithAnimationEffect(self.animation(), selected, c, |effect, context| {
@@ -477,7 +469,7 @@ impl ScrollOffsetAnimationImpl {
     }
     fn IsAnimatingWithSelected(
         &self,
-        selected: Option<&dyn ScrollAnimationSelectedReceiver>,
+        selected: Option<&BorrowedScrollAnimationReceiver<'_>>,
     ) -> bool {
         if let Some(selected) = selected {
             if selected.Matches(self.animation()) {
@@ -566,7 +558,7 @@ impl ScrollOffsetAnimationsImpl {
         current: PointF,
         velocity: f32,
         start: TimeDelta,
-        selected: Option<&mut dyn ScrollAnimationSelectedReceiver>,
+        selected: Option<&mut BorrowedScrollAnimationReceiver<'_>>,
         c: &mut impl ScrollOffsetAnimationsContext,
     ) {
         assert_eq!(self.animation_host_, c.AnimationHostIdentity());
@@ -606,7 +598,7 @@ impl ScrollOffsetAnimationsImpl {
         current: PointF,
         delayed: TimeDelta,
         start: TimeDelta,
-        selected: Option<&mut dyn ScrollAnimationSelectedReceiver>,
+        selected: Option<&mut BorrowedScrollAnimationReceiver<'_>>,
         c: &mut impl ScrollOffsetAnimationsContext,
     ) {
         assert_eq!(self.animation_host_, c.AnimationHostIdentity());
@@ -644,7 +636,7 @@ impl ScrollOffsetAnimationsImpl {
         frame: TimeTicks,
         delayed: TimeDelta,
         element: ElementId,
-        selected: Option<&mut dyn ScrollAnimationSelectedReceiver>,
+        selected: Option<&mut BorrowedScrollAnimationReceiver<'_>>,
         c: &mut impl ScrollOffsetAnimationsContext,
     ) -> Option<PointF> {
         self.element_to_animation_map_
@@ -676,7 +668,7 @@ impl ScrollOffsetAnimationsImpl {
         &mut self,
         completion: bool,
         element: ElementId,
-        selected: Option<&mut dyn ScrollAnimationSelectedReceiver>,
+        selected: Option<&mut BorrowedScrollAnimationReceiver<'_>>,
         c: &mut impl ScrollOffsetAnimationsContext,
     ) {
         if let Some(animation) = self.element_to_animation_map_.get_mut(&element) {
@@ -710,7 +702,7 @@ impl ScrollOffsetAnimationsImpl {
     pub fn ElementHasImplOnlyScrollAnimationForEffect(
         &self,
         element: ElementId,
-        selected: Option<&dyn ScrollAnimationSelectedReceiver>,
+        selected: Option<&BorrowedScrollAnimationReceiver<'_>>,
     ) -> bool {
         self.GetScrollAnimation(element)
             .is_some_and(|a| a.IsAnimatingWithSelected(selected))

@@ -9847,7 +9847,7 @@ impl<B: HostImplTypes> crate::adapter::viewport::ViewportRuntime
     ) -> Vector2dF {
         self.WithInputHost(viewport, |host, view| {
             view.expect("source GetInputHandler")
-                .ScrollSingleNode::<B, _>(host, &node, delta, point, direct)
+                .ScrollSingleNode(host, &node, delta, point, direct)
         })
     }
     fn CanConsumeDelta(
@@ -9858,7 +9858,7 @@ impl<B: HostImplTypes> crate::adapter::viewport::ViewportRuntime
     ) -> bool {
         self.WithInputHost(viewport, |host, view| {
             view.expect("source GetInputHandler")
-                .CanConsumeDelta::<B, _>(host, state, &node)
+                .CanConsumeDelta(host, state, &node)
         })
     }
     fn ComputeScrollDelta(
@@ -9869,7 +9869,7 @@ impl<B: HostImplTypes> crate::adapter::viewport::ViewportRuntime
     ) -> Vector2dF {
         self.WithInputHost(viewport, |host, view| {
             view.expect("source GetInputHandler")
-                .ComputeScrollDelta::<B, _>(host, &node, delta, None)
+                .ComputeScrollDelta(host, &node, delta, None)
         })
     }
     fn ScrollAnimationCreate(
