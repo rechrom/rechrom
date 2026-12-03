@@ -4,7 +4,7 @@
 //! `dom_bindings/services.rs`).
 //!
 //! The listener selection and its order are the translated
-//! `interaction::dispatch` EventTarget's (event_target.cc
+//! `interaction::events` EventTarget's (event_target.cc
 //! FireEventListeners, through `FireEventListenersWithInvoker`); this
 //! module binds the dispatched Event to its wrapper, invokes each selected
 //! JSBasedEventListener (`event_listener_invocation`) with every host and
@@ -15,12 +15,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use interaction::dispatch::core::dom::events::{
-    event::{EventRef, PassiveMode},
-    event_listener::{EventListenerRef, ExecutionContext},
-    event_target::{EventTarget, ScopedEventListenerInvoker},
+use interaction::events::{
+    EventListenerInvocation, EventListenerRef, EventListenerResult, EventPhase, EventRef,
+    EventTarget, ExecutionContext, PassiveMode, ScopedEventListenerInvoker,
 };
-use interaction::event::{EventListenerInvocation, EventListenerResult, EventPhase};
 use javascript::javascript_runtime::{
     HostContinuation, HostMethodRef, HostObjectId, HostObjectRef, HostResult, HostValue,
     JavaScriptException, JavaScriptFunction, JavaScriptHostRuntime, JavaScriptNull,
@@ -404,7 +402,7 @@ pub fn PrepareSyntheticDispatch<H: RealmEventHost + ?Sized>(
     // (for a JavaScript object with no native Event) a plain Event of the
     // script-given type and flags. Listeners receive the script handle.
     let native = handle_native.unwrap_or_else(|| {
-        use interaction::dispatch::core::dom::events::event::{
+        use interaction::events::{
             Bubbles, Cancelable, ComposedMode, Event as NativeEvent,
         };
         let timestamp = host

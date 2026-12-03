@@ -387,7 +387,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   releases the root on ExecutionContext teardown.
 - `webapi_events` (wave R2): the Web IDL side of Blink core/dom/events and
   core/events over the translated Events and EventTargets of
-  `interaction::dispatch`. It holds the Event wrapper table and its trace
+  `interaction::events`. It holds the Event wrapper table and its trace
   edges (`bound_events`), the standalone Event clock (`event_clock`), the
   EventTarget listener records, their EventTarget hosts, the realm's
   `DOMEventListenerInterest` (`event_listeners`), JSBasedEventListener

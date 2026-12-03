@@ -34,7 +34,7 @@ use std::{cell::RefCell, rc::Rc};
 
 /// History's LocalFrame / DocumentLoader edge (core/frame/history.cc's
 /// DomWindow()->GetFrame() calls), implemented by the Page.
-pub use interaction::default::core::frame::history::HistoryEnvironment;
+pub use interaction::navigation::HistoryEnvironment;
 
 /// Navigation is handed to the embedder; it must start after active script returns.
 #[derive(Clone, Debug)]

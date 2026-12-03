@@ -11,10 +11,10 @@ use super::observer::{
     PerformanceObserver, PerformanceObserverDelivery, PerformanceObserverEntryList,
     PerformanceObserverType, DEFAULT_DURATION_THRESHOLD,
 };
-use interaction::dispatch::bindings::script_invocation::{
+use interaction::script::{
     ScriptInvocation, ScriptNativeObject, Value,
 };
-use interaction::dispatch::core::dom::events::event_target::EventTarget;
+use interaction::events::EventTarget;
 use std::{
     any::Any,
     cell::{Cell, OnceCell, RefCell},

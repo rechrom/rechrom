@@ -17,8 +17,8 @@
 //! script values (the same `Value` representation its invocation uses).
 
 use crate::idl::{HistoryImpl, ScrollRestoration};
-use interaction::default::core::frame::history::History;
-use interaction::dispatch::bindings::script_invocation::{ScriptInvocation, Value};
+use interaction::navigation::History;
+use interaction::script::{ScriptInvocation, Value};
 use javascript::javascript_runtime::HostValue;
 use navigation_history::ScrollRestorationType;
 use std::{cell::RefCell, rc::Rc};

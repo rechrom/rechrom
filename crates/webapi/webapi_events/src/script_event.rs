@@ -14,18 +14,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use dom::DOM;
-use interaction::dispatch::core::{
-    dom::events::{
-        event::{Event as NativeEvent, EventClock, EventInit, EventRef, EventTargetRef},
-        event_modifier_init::EventModifierInit,
-    },
-    events::{
-        input_event::DataTransferRef,
-        mouse_event::{MouseCoordinateContext, MouseEvent, SyntheticEventType},
-        mouse_event_init::MouseEventInit,
-        ui_event::{AbstractViewRef, InputDeviceCapabilitiesRef, UIEvent},
-        ui_event_init::UIEventInit,
-    },
+use interaction::events::{
+    AbstractViewRef, DataTransferRef, Event as NativeEvent, EventClock, EventInit,
+    EventModifierInit, EventRef, EventTargetRef, InputDeviceCapabilitiesRef,
+    MouseCoordinateContext, MouseEvent, MouseEventInit, SyntheticEventType, UIEvent, UIEventInit,
 };
 use javascript::javascript_runtime::{
     HostObjectId, HostObjectRef, HostObjectTraceChange, HostResult, HostValue, JavaScriptNull,
@@ -207,7 +199,7 @@ pub fn CreateScriptEvent<H: ScriptEventHost + ?Sized>(
                     &init,
                     now,
                     SyntheticEventType::kRealOrIndistinguishable,
-                    interaction::dispatch::core::events::mouse_event::MenuSourceType::kNone,
+                    interaction::events::MenuSourceType::kNone,
                     None,
                     MouseCoordinateContext::default(),
                 )),

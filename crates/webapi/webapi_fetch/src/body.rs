@@ -15,10 +15,8 @@ use crate::blob::{self, Blob, RejectPromise};
 use crate::dom_url::URLSearchParams;
 use crate::promise::{Completed, Rejected, Resolved, ScriptJSON, UTF8Decode};
 use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
-use interaction::dispatch::core::fileapi::{
-    encoded_form_data::{EncodedFormData, EncodedFormDataElement},
-    form_data::GenerateUniqueBoundaryString,
-    form_data_object::FormDataObject,
+use interaction::fileapi::{
+    EncodedFormData, EncodedFormDataElement, FormDataObject, GenerateUniqueBoundaryString,
 };
 use javascript::javascript_runtime::{
     HostValue, JavaScriptExceptionKind, JavaScriptHostRuntime,

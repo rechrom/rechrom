@@ -7,14 +7,14 @@
 //! invocation, which borrows the executing VM.
 use crate::script_value::{host, value};
 use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
-use interaction::default::core::navigation_api::{
-    navigate_event::{NavigateEventOwner, NavigationController, NavigationHandler},
-    navigation_api::{NavigationApi, NavigationRestoreCallback, NavigationType},
+use interaction::navigation::{
+    NavigateEventOwner, NavigationApi, NavigationController, NavigationHandler,
+    NavigationRestoreCallback, NavigationType,
 };
-use interaction::dispatch::bindings::script_invocation::{
+use interaction::script::{
     ScriptInvocation, ScriptNativeObject, ScriptPromise, Value,
 };
-use interaction::dispatch::core::dom::events::event::EventTimeStampContext;
+use interaction::events::EventTimeStampContext;
 use javascript::javascript_runtime::{
     HostObjectRef, HostObjectTraceChange as C, HostResult, HostValue, JavaScriptNull,
     JavaScriptUndefined,
@@ -175,10 +175,10 @@ impl NavigationState {
         let args = args.as_slice();
         let result: Result<HostValue, Value> = (|| {
             if member == "__navigationCreateNavigateEvent" && receiver == 0 {
-                use interaction::default::core::navigation_api::navigate_event::{
+                use interaction::navigation::{
                     NavigateEventConstructorInit, NavigateEventData,
                 };
-                use interaction::default::core::navigation_api::navigation_destination::NavigationDestination;
+                use interaction::navigation::NavigationDestination;
                 let destination = args
                     .get(2)
                     .and_then(|v| NativeFromValue::<NavigationDestination>(store, v))
@@ -205,7 +205,7 @@ impl NavigationState {
                     .clone()
                     .expect("Window Navigation owner before script");
                 let b = |n| matches!(args.get(n), Some(HostValue::Boolean(true)));
-                let source_element = args.get(11).filter(|v| !i.IsNull(&value((*v).clone()))).cloned().map(|v| interaction::default::core::navigation_api::navigate_event::NavigateEventSourceElement::Script(value(v)));
+                let source_element = args.get(11).filter(|v| !i.IsNull(&value((*v).clone()))).cloned().map(|v| interaction::navigation::NavigateEventSourceElement::Script(value(v)));
                 let form_data = args
                     .get(7)
                     .filter(|v| !i.IsNull(&value((*v).clone())))
@@ -219,7 +219,7 @@ impl NavigationState {
                     i,
                     &string_arg(args.first()),
                     NavigateEventConstructorInit {
-                        event_init: interaction::dispatch::core::dom::events::event::EventInit {
+                        event_init: interaction::events::EventInit {
                             bubbles: b(12),
                             cancelable: b(13),
                             composed: b(14),
@@ -295,8 +295,8 @@ impl NavigationState {
                         .map(host)
                         .unwrap_or(HostValue::Null(JavaScriptNull)),
                     "__navigationEventSourceElement" => match event.data.source_element.as_ref() {
-                        Some(interaction::default::core::navigation_api::navigate_event::NavigateEventSourceElement::Script(element)) => host(element),
-                        Some(interaction::default::core::navigation_api::navigate_event::NavigateEventSourceElement::Native(target)) => store.FindEventTarget(&mut |owner| { let candidate = owner.AsEventTargetRef(); Rc::ptr_eq(&candidate, target) }).map(|id| HostValue::Object(HostObjectRef { id })).unwrap_or(HostValue::Null(JavaScriptNull)),
+                        Some(interaction::navigation::NavigateEventSourceElement::Script(element)) => host(element),
+                        Some(interaction::navigation::NavigateEventSourceElement::Native(target)) => store.FindEventTarget(&mut |owner| { let candidate = owner.AsEventTargetRef(); Rc::ptr_eq(&candidate, target) }).map(|id| HostValue::Object(HostObjectRef { id })).unwrap_or(HostValue::Null(JavaScriptNull)),
                         None => HostValue::Null(JavaScriptNull),
                     },
                     _ => {

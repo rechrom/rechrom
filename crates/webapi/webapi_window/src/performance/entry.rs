@@ -10,7 +10,7 @@
 //! (SerializedScriptValue) and are deserialized once per world
 //! (`deserialized_detail_map_`), as Blink does.
 
-use interaction::dispatch::bindings::script_invocation::{
+use interaction::script::{
     ScriptInvocation, ScriptNativeObject, SerializedScriptValue, Value,
 };
 use javascript::javascript_runtime::HostObjectRef;

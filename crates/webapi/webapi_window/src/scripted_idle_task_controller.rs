@@ -21,7 +21,7 @@
 //! in `idle_tasks_` while its callback runs so it stays traced).
 
 use crate::idl::IdleDeadlineImpl;
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
+use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::JavaScriptFunction;
 use std::{
     any::Any,

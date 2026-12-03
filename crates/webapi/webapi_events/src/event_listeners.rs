@@ -19,15 +19,10 @@ use std::{any::Any, rc::Weak};
 
 use dom::persistent_document::DOMNodeType;
 use dom::DOM;
-use interaction::core::frame::event_handler_registry::{
-    EventHandlerRegistryTarget, EventHandlerRegistryTargets,
-};
-use interaction::dispatch::core::dom::events::{
-    add_event_listener_options_resolved::AbortAlgorithmHandle,
-    event::{EventRef, EventTargetKind},
-    event_listener::{EventListener, EventListenerRef, ExecutionContext},
-    event_target::{EventTarget, EventTargetHost, ScriptForbiddenScope, TaskAttributionState},
-    registered_event_listener::RegisteredEventListener,
+use interaction::events::{
+    AbortAlgorithmHandle, EventHandlerRegistryTarget, EventHandlerRegistryTargets, EventListener,
+    EventListenerRef, EventRef, EventTarget, EventTargetHost, EventTargetKind, ExecutionContext,
+    RegisteredEventListener, ScriptForbiddenScope, TaskAttributionState,
 };
 use javascript::javascript_runtime::{HostObjectId, JavaScriptFunction};
 
@@ -205,7 +200,7 @@ struct ListenerTargetHost {
     graph: Weak<dyn ListenerBindingGraph>,
     id: HostObjectId,
     registry: std::cell::OnceCell<EventHandlerRegistryTarget>,
-    signal: Option<Weak<interaction::default::core::dom::abort_signal::AbortSignal>>,
+    signal: Option<Weak<interaction::abort::AbortSignal>>,
     native_other: bool,
 }
 struct NoScriptScope;
@@ -425,11 +420,11 @@ pub fn ResolveListenerOptions(
     options: crate::bindings::ListenerOptions,
     signal_from_value: &dyn Fn(
         &javascript::javascript_runtime::HostValue,
-    ) -> Option<Rc<interaction::default::core::dom::abort_signal::AbortSignal>>,
+    ) -> Option<Rc<interaction::abort::AbortSignal>>,
 ) -> webapi_bindings::idl::IDLResult<
-    interaction::dispatch::core::dom::events::add_event_listener_options_resolved::AddEventListenerOptionsResolved,
+    interaction::events::AddEventListenerOptionsResolved,
 > {
-    use interaction::dispatch::core::dom::events::add_event_listener_options_resolved::AddEventListenerOptionsResolved;
+    use interaction::events::AddEventListenerOptionsResolved;
     use javascript::javascript_runtime::HostValue;
     let mut resolved = AddEventListenerOptionsResolved::new();
     resolved.setCapture(options.capture);
@@ -466,8 +461,8 @@ pub fn CreateGenericTarget(
     document: NativeEventContext,
     graph: Weak<dyn ListenerBindingGraph>,
     id: u64,
-) -> Rc<interaction::dispatch::core::dom::events::event_target_impl::EventTargetImpl> {
-    interaction::dispatch::core::dom::events::event_target_impl::EventTargetImpl::new(Rc::new(
+) -> Rc<interaction::events::EventTargetImpl> {
+    interaction::events::EventTargetImpl::new(Rc::new(
         ListenerTargetHost {
             context: Rc::new(ListenerContext {
                 document: Weak::new(),
@@ -486,7 +481,7 @@ pub fn CreateAbortTarget(
     id: u64,
     document: NativeEventContext,
     graph: Weak<dyn ListenerBindingGraph>,
-    signal: Weak<interaction::default::core::dom::abort_signal::AbortSignal>,
+    signal: Weak<interaction::abort::AbortSignal>,
 ) -> Rc<EventTarget> {
     EventTarget::new(Rc::new(ListenerTargetHost {
         context: Rc::new(ListenerContext {
@@ -594,7 +589,7 @@ impl DOMEventListenerInterest {
     }
 }
 
-impl interaction::event::EventListenerInterest for DOMEventListenerInterest {
+impl interaction::events::EventListenerInterest for DOMEventListenerInterest {
     fn HasPointerEventHandlers(&self) -> bool {
         self.registry.HasPointerEventHandlers()
     }

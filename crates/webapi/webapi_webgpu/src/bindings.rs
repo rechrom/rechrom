@@ -8,7 +8,7 @@
 //! runtime (requestAdapter's promise is created and settled in the call).
 
 use crate::idl;
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
+use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::{HostResult, HostValue, JavaScriptHostRuntime, JavaScriptNull};
 use std::any::Any;
 use webapi_bindings::idl::{IDLException, IDLOperation, IDLResult, ScriptException};
