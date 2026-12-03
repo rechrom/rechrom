@@ -1,6 +1,6 @@
 //! PAC borrows actual native node/item values and retained record allocations.
 use super::*;
-use crate::{adapter::{paint_artifact_compositor::*},runtime::types::{PaintSkiaBackend,NodeId}};
+use crate::{adapter::{paint_artifact_compositor::*},commit::{skia_value_backend::PaintSkiaBackend,paint::NodeId}};
 use crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache;
 impl<R, B> ArtifactTransformNode<B> for TransformNode<R>
 where

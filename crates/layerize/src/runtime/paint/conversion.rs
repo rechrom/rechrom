@@ -12,7 +12,7 @@ use crate::adapter::{
 };
 // Moves one conversion command into the cc op storage (CpuPaintOp is cc/paint
 // commit vocabulary, so this is a free function of the conversion binding).
-fn CpuPaintOpFromConversion<R: crate::runtime::types::PaintSkiaBackend, B>(
+fn CpuPaintOpFromConversion<R: crate::commit::skia_value_backend::PaintSkiaBackend, B>(
     op: ConversionOp<B>,
 ) -> CpuPaintOp<R>
 where
@@ -23,7 +23,7 @@ where
         RoundedRect = crate::adapter::geometry::RRectF,
         PaintPath = std::sync::Arc<paint_artifact::paint_clip_path::PaintClipPath>,
     >,
-    B::ChunkMapper: ChunkGeometryMapper<Transform = crate::runtime::geometry::Transform<R>>,
+    B::ChunkMapper: ChunkGeometryMapper<Transform = crate::commit::transform::Transform<R>>,
 {
     match op {
         ConversionOp::Save => CpuPaintOp::Save,
@@ -72,7 +72,7 @@ where
         ConversionOp::DrawRecord(record) => CpuPaintOp::DrawRecord(record),
     }
 }
-impl<R: crate::runtime::types::PaintSkiaBackend, B> ContentPaintOpBuffer<B> for CpuPaintOpBuffer<R>
+impl<R: crate::commit::skia_value_backend::PaintSkiaBackend, B> ContentPaintOpBuffer<B> for CpuPaintOpBuffer<R>
 where
     B: crate::adapter::content_layer_client_impl::ContentLayerClientTypes<
         PaintRecord = CpuPaintRecord<R>,
@@ -89,7 +89,7 @@ where
         DisplayPaintOpBuffer::ReleaseAsRecord(&mut self)
     }
 }
-impl<R: crate::runtime::types::PaintSkiaBackend, B> ContentDisplayItemList<B>
+impl<R: crate::commit::skia_value_backend::PaintSkiaBackend, B> ContentDisplayItemList<B>
     for super::ContentDisplayItemList<R>
 where
     B: crate::adapter::content_layer_client_impl::ContentLayerClientTypes<
@@ -128,7 +128,7 @@ where
         Self::Raster(self, canvas, Some(offsets))
     }
 }
-impl<R: crate::runtime::types::PaintSkiaBackend, B> ConversionPaintOpBuffer<B> for CpuPaintOpBuffer<R>
+impl<R: crate::commit::skia_value_backend::PaintSkiaBackend, B> ConversionPaintOpBuffer<B> for CpuPaintOpBuffer<R>
 where
     B: PaintChunksTypes<
         PaintRecord = CpuPaintRecord<R>,
@@ -137,7 +137,7 @@ where
         RoundedRect = crate::adapter::geometry::RRectF,
         PaintPath = std::sync::Arc<paint_artifact::paint_clip_path::PaintClipPath>,
     >,
-    B::ChunkMapper: ChunkGeometryMapper<Transform = crate::runtime::geometry::Transform<R>>,
+    B::ChunkMapper: ChunkGeometryMapper<Transform = crate::commit::transform::Transform<R>>,
 {
     fn next_op_offset(&self) -> usize {
         DisplayPaintOpBuffer::next_op_offset(self)
@@ -149,7 +149,7 @@ where
         DisplayPaintOpBuffer::UpdateSaveLayerBounds(self, id, rect)
     }
 }
-impl<R: crate::runtime::types::PaintSkiaBackend, B> ConversionDisplayItemList<B>
+impl<R: crate::commit::skia_value_backend::PaintSkiaBackend, B> ConversionDisplayItemList<B>
     for super::ContentDisplayItemList<R>
 where
     B: PaintChunksTypes<
@@ -164,7 +164,7 @@ where
             NodeInfo = NodeInfo,
             PictureRecorder = CpuPictureRecorder<R>,
         >,
-    B::ChunkMapper: ChunkGeometryMapper<Transform = crate::runtime::geometry::Transform<R>>,
+    B::ChunkMapper: ChunkGeometryMapper<Transform = crate::commit::transform::Transform<R>>,
     B::LoggingCanvas: CpuPaintCanvas<R> + 'static,
     CpuRecordingTypes<R>:crate::adapter::recording_source::RecordingSourceTypes<DirectlyCompositedImageInfo=crate::adapter::picture_layer_impl::DirectlyCompositedImageInfo>,
 {

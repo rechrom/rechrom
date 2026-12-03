@@ -2,18 +2,16 @@
 //! These owners never retain a Page, Layer, Tile, PAC or compositor host.
 use super::*;
 use crate::{
-    adapter::{
-        display_item_list::{DisplayCanvas, DisplayPaintOpBuffer},
+    commit::{
         geometry::{Rect, Vector2dF},
         input_types::ElementId,
-        layer_tree_impl::Color4f,
-        prioritized_tile::ScrollOffsetMap,
+        paint::display_item_list_types::{DisplayCanvas, DisplayPaintOpBuffer},
+        skia_region::SkRegion,
+        ScrollOffsetMap,
     },
-    commit::skia_region::SkRegion,
-    runtime::{
-        paint_services::{CpuPaintFeatures, CpuPaintPlatform, CpuMainPaintServices},
-    },
+    runtime::paint_services::{CpuMainPaintServices, CpuPaintFeatures},
 };
+use compositor_values::color4f::Color4f;
 use paint_artifact::cc::paint::blend_mode::BlendMode;
 use paint_artifact::cc::paint::{
     paint_op_buffer::PaintOpBufferMetadata,
@@ -132,7 +130,7 @@ impl CpuPaintValueServices<SkRegion> for SkiaPaintValueServices {
     fn AnalyzeAddedOp(
         &self,
         op: CpuPaintOpRef<'_, SkRegion>,
-        m: &mut PaintOpBufferMetadata<crate::adapter::layer_tree_host_impl::ContentColorUsage>,
+        m: &mut PaintOpBufferMetadata<crate::commit::ContentColorUsage>,
     ) {
         super::metadata::analyze(op, m)
     }
@@ -262,14 +260,14 @@ fn log_op(op: CpuPaintOpRef<'_, SkRegion>, offset: usize) -> serde_json::Value {
 }
 /// PaintRecord recording output: replay appends real operations/immutable payload
 /// leases into the new record owner. It does not render pixels or copy a scene.
-struct Recorder {
+pub struct CpuPictureRecorder {
     buffer: CpuPaintOpBuffer<SkRegion>,
     bounds: Rect,
     clips: super::discardable_image_map::MapCanvas,
     log: Vec<serde_json::Value>,
 }
-impl Recorder {
-    fn new(values: Arc<dyn CpuPaintValueServices<SkRegion>>) -> Self {
+impl CpuPictureRecorder {
+    pub(crate) fn new(values: Arc<dyn CpuPaintValueServices<SkRegion>>) -> Self {
         Self {
             buffer: CpuPaintOpBuffer::new(values),
             bounds: Rect::default(),
@@ -325,12 +323,12 @@ impl Recorder {
         }
     }
 }
-impl DisplayCanvas for Recorder {
+impl DisplayCanvas for CpuPictureRecorder {
     fn LocalClipBounds(&self) -> Option<Rect> {
         self.clips.LocalClipBounds()
     }
 }
-impl CpuPaintCanvas<SkRegion> for Recorder {
+impl CpuPaintCanvas<SkRegion> for CpuPictureRecorder {
     fn Playback(
         &mut self,
         b: &CpuPaintOpBuffer<SkRegion>,
@@ -341,30 +339,31 @@ impl CpuPaintCanvas<SkRegion> for Recorder {
         self.record(b, p, offsets)
     }
 }
-impl CpuLoggingCanvasValue<SkRegion> for Recorder {
+impl CpuLoggingCanvasValue<SkRegion> for CpuPictureRecorder {
     fn IntoLog(self: Box<Self>) -> serde_json::Value {
         serde_json::Value::Array(self.log)
     }
 }
-impl CpuPictureRecorderValue<SkRegion> for Recorder {
-    fn BeginRecording(&mut self, w: i32, h: i32) {
+// The SkPictureRecorder calls of cc::PictureLayer / SolidColorLayer recording.
+impl CpuPictureRecorder {
+    pub fn BeginRecording(&mut self, w: i32, h: i32) {
         assert!(self.buffer.Used() == 0, "source recorder begins once");
         self.bounds = Rect::new(0, 0, w, h);
         self.clips = super::discardable_image_map::make_canvas(self.bounds);
     }
-    fn Clear(&mut self, c: Color4f) {
+    pub fn Clear(&mut self, c: Color4f) {
         self.emit(CpuPaintOp::DrawColor {
             color: c,
             blend: BlendMode::kSrc,
         });
     }
-    fn DrawColor(&mut self, c: Color4f) {
+    pub fn DrawColor(&mut self, c: Color4f) {
         self.emit(CpuPaintOp::DrawColor {
             color: c,
             blend: BlendMode::kSrcOver,
         });
     }
-    fn FinishRecordingAsPicture(mut self: Box<Self>) -> Arc<Picture<SkRegion>> {
+    pub fn FinishRecordingAsPicture(mut self) -> Arc<Picture> {
         Arc::new(Picture {
             record: self.buffer.ReleaseAsRecord(),
             bounds: self.bounds,
@@ -375,11 +374,12 @@ pub struct SkiaPaintPlatform {
     values: Arc<SkiaPaintValueServices>,
     diagnostics: Arc<Diagnostics>,
 }
-impl CpuPaintPlatform<SkRegion> for SkiaPaintPlatform {
-    fn VlogIsOn(&self, level: i32) -> bool {
+// The Skia CPU paint platform the main paint services call.
+impl SkiaPaintPlatform {
+    pub fn VlogIsOn(&self, level: i32) -> bool {
         level <= self.diagnostics.config.verbose_level
     }
-    fn CrashKey(&self, name: &str, section: &str, value: String) -> PaintTraceScope {
+    pub fn CrashKey(&self, name: &str, section: &str, value: String) -> PaintTraceScope {
         self.diagnostics
             .crash_keys
             .lock()
@@ -391,7 +391,7 @@ impl CpuPaintPlatform<SkRegion> for SkiaPaintPlatform {
             crash_key: Some((name.to_owned(), section.to_owned())),
         })
     }
-    fn DumpWithoutCrashing(&self) {
+    pub fn DumpWithoutCrashing(&self) {
         // Chromium sends these crash keys to its out-of-process dump
         // reporter. Serializing the full property trees to stderr on the Page
         // path can itself block rendering for seconds. Preserve an observable,
@@ -424,11 +424,11 @@ impl CpuPaintPlatform<SkRegion> for SkiaPaintPlatform {
             );
         }
     }
-    fn BeginPacUpdateTrace(&self) -> PaintTraceScope {
+    pub fn BeginPacUpdateTrace(&self) -> PaintTraceScope {
         self.diagnostics
             .scope("PaintArtifactCompositor::Update", || serde_json::Value::Null)
     }
-    fn ShouldRecordSubsampledMetric(&self, p: f64) -> bool {
+    pub fn ShouldRecordSubsampledMetric(&self, p: f64) -> bool {
         if !self.diagnostics.config.histogram {
             return false;
         }
@@ -441,12 +441,12 @@ impl CpuPaintPlatform<SkRegion> for SkiaPaintPlatform {
         x ^= x >> 31;
         (x >> 11) as f64 * (1. / ((1u64 << 53) as f64)) < p
     }
-    fn HistogramCounts100(&self, name: &str, v: i32) {
+    pub fn HistogramCounts100(&self, name: &str, v: i32) {
         if self.diagnostics.config.histogram {
             eprintln!("Paint histogram {name}={v}");
         }
     }
-    fn ColorNameForLayoutTree(&self, c: Color4f) -> String {
+    pub fn ColorNameForLayoutTree(&self, c: Color4f) -> String {
         let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
         if c.alpha == 1. {
             format!(
@@ -465,13 +465,13 @@ impl CpuPaintPlatform<SkRegion> for SkiaPaintPlatform {
             )
         }
     }
-    fn CreateLoggingCanvas(&self) -> CpuLoggingCanvas<SkRegion> {
-        CpuLoggingCanvas(Box::new(Recorder::new(self.values.clone())))
+    pub fn CreateLoggingCanvas(&self) -> CpuLoggingCanvas<SkRegion> {
+        CpuLoggingCanvas(Box::new(CpuPictureRecorder::new(self.values.clone())))
     }
-    fn Diagnostic(&self, message: &str) {
+    pub fn Diagnostic(&self, message: &str) {
         eprintln!("Paint: {message}");
     }
-    fn TraceLayer(&self, event: &str, element: Option<ElementId>) {
+    pub fn TraceLayer(&self, event: &str, element: Option<ElementId>) {
         // Every Layer setter reports here; format the element only for an
         // enabled stream.
         if !self.diagnostics.config.trace {
@@ -480,21 +480,21 @@ impl CpuPaintPlatform<SkRegion> for SkiaPaintPlatform {
         self.diagnostics
             .event("layer", event, serde_json::json!(format!("{element:?}")));
     }
-    fn Vector2dFToString(&self, v: Vector2dF) -> String {
+    pub fn Vector2dFToString(&self, v: Vector2dF) -> String {
         format!("{},{}", v.x(), v.y())
     }
-    fn TraceSnapshotsEnabled(&self) -> bool {
+    pub fn TraceSnapshotsEnabled(&self) -> bool {
         // SkiaPaintValueServices::TraceSnapshot writes only this stream.
         self.diagnostics.config.trace
     }
-    fn TraceScope(&self, category: &str, name: &str, count: Option<usize>) {
+    pub fn TraceScope(&self, category: &str, name: &str, count: Option<usize>) {
         if !self.diagnostics.config.trace {
             return;
         }
         self.diagnostics
             .event(category, name, serde_json::json!(count));
     }
-    fn CreateObjectTracker(&self, id: i32) -> ObjectTracker {
+    pub fn CreateObjectTracker(&self, id: i32) -> ObjectTracker {
         self.diagnostics
             .event("object-created", "PictureLayer", serde_json::json!(id));
         Box::new(ObjectTrace {
@@ -502,22 +502,22 @@ impl CpuPaintPlatform<SkRegion> for SkiaPaintPlatform {
             id,
         })
     }
-    fn BeginPushPropertiesTrace(&self) -> PaintTraceScope {
+    pub fn BeginPushPropertiesTrace(&self) -> PaintTraceScope {
         self.diagnostics
             .scope("PictureLayer::PushPropertiesTo", || serde_json::Value::Null)
     }
-    fn BeginUpdateTrace(&self, n: i32) -> PaintTraceScope {
+    pub fn BeginUpdateTrace(&self, n: i32) -> PaintTraceScope {
         self.diagnostics
             .scope("PictureLayer::Update", || serde_json::json!(n))
     }
-    fn BeginUpdateLayerTask(&self, layer: i32, host: i32) -> PaintTraceScope {
+    pub fn BeginUpdateLayerTask(&self, layer: i32, host: i32) -> PaintTraceScope {
         self.diagnostics.scope(
             "UpdateLayer",
             || serde_json::json!({"layer":layer,"host":host}),
         )
     }
-    fn CreatePictureRecorder(&self) -> CpuPictureRecorder<SkRegion> {
-        CpuPictureRecorder(Box::new(Recorder::new(self.values.clone())))
+    pub fn CreatePictureRecorder(&self) -> CpuPictureRecorder {
+        CpuPictureRecorder::new(self.values.clone())
     }
 }
 pub struct SkiaRasterTrackingServices {
@@ -556,7 +556,7 @@ impl CpuRasterTrackingServices<SkRegion> for SkiaRasterTrackingServices {
 pub fn NewCpuMainPaintServices(
     features: CpuPaintFeatures,
     diagnostics: SkiaPaintDiagnostics,
-) -> Result<CpuMainPaintServices<SkRegion>, PaintConfigurationError> {
+) -> Result<CpuMainPaintServices, PaintConfigurationError> {
     {
         if features.paint_under_invalidation_checking {
             return Err(PaintConfigurationError::UnderInvalidationRasterBackendRequired);

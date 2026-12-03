@@ -1,8 +1,8 @@
 //! Engine-local Proxy effect endpoint for the canonical main LayerTreeHost.
 //! No reference to a main/impl Host or Page can be recovered from this object.
-//! Moved from compositor/src/runtime/main_endpoint.rs. The impl half supplies the sequence, effect queue, task runner
-//! and AnimationHost query through `MainHostEffectSink`; it keeps the
-//! AnimationHost mutations itself.
+//! Moved from compositor/src/runtime/main_endpoint.rs. ProxyMain supplies
+//! the sequence, effect queue and task runner (LayerTreeHost::proxy_); the
+//! main AnimationHost keeps its mutations itself.
 //!
 //! The protected sequence (cc/base/protected_sequence_synchronizer.h,
 //! LayerTreeHost::IsOwnerThread / InProtectedSequence /
@@ -11,11 +11,12 @@
 //! completion event and concluded on the impl side by signaling it
 //!. The event lives here rather than on the host so
 //! the impl side can query it without borrowing the host.
-use super::main_host::CpuMainHostEndpoint;
+
+use super::proxy_main::ProxyMainEndpoint;
 use crate::commit::{
     completion_event::CompletionEvent,
     main_callbacks::TaskRunner,
-    main_effects::{LocalSurfaceId, MainHostEffect, MainHostEffectSink},
+    main_effects::{LocalSurfaceId, MainHostEffect},
     protected_sequence_synchronizer::ProtectedSequenceSynchronizer,
 };
 use std::sync::{
@@ -24,7 +25,7 @@ use std::sync::{
 };
 
 pub struct EngineMainEndpoint {
-    sink: Arc<dyn MainHostEffectSink>,
+    sink: Arc<ProxyMainEndpoint>,
     tasks: TaskRunner,
     commit_requested: AtomicBool,
     rendering_paused: AtomicBool,
@@ -47,7 +48,7 @@ pub struct EngineMainEndpoint {
     impl_on_owner_sequence: bool,
 }
 impl EngineMainEndpoint {
-    pub fn new(sink: Arc<dyn MainHostEffectSink>, impl_on_owner_sequence: bool) -> Self {
+    pub fn new(sink: Arc<ProxyMainEndpoint>, impl_on_owner_sequence: bool) -> Self {
         Self {
             tasks: sink.MainThreadTaskRunner(),
             sink,
@@ -191,17 +192,19 @@ impl ProtectedSequenceSynchronizer for EngineMainEndpoint {
         self.WaitForCommitCompletion();
     }
 }
-impl CpuMainHostEndpoint for EngineMainEndpoint {
-    fn IsMainThread(&self) -> bool {
+// The cc::Proxy calls of the main LayerTreeHost (layer_tree_host.cc:321-337,
+// 520-547,835-849,877-880), posted in source order to ProxyMain.
+impl EngineMainEndpoint {
+    pub fn IsMainThread(&self) -> bool {
         self.IsOwnerThread()
     }
-    fn CommitRequested(&self) -> bool {
+    pub fn CommitRequested(&self) -> bool {
         self.commit_requested.load(Ordering::Acquire)
     }
-    fn SetNeedsUpdateLayers(&self) {
+    pub fn SetNeedsUpdateLayers(&self) {
         self.Post(MainHostEffect::NeedsUpdateLayers)
     }
-    fn SetNeedsCommit(&self, urgent: bool) {
+    pub fn SetNeedsCommit(&self, urgent: bool) {
         self.commit_requested.store(true, Ordering::Release);
         self.Post(MainHostEffect::NeedsCommit { urgent });
     }
@@ -213,26 +216,26 @@ impl CpuMainHostEndpoint for EngineMainEndpoint {
     // such registration site, so the notification visits an empty set. It is
     // a main-thread call, never a ProxyMain -> ProxyImpl task: the impl
     // LayerTreeHostImpl notifies its own monitors from its own redraw paths.
-    fn NotifyLatencyInfoSwapPromiseMonitors(&self) {}
-    fn SaveActiveEventMetrics(&self) {
+    pub fn NotifyLatencyInfoSwapPromiseMonitors(&self) {}
+    pub fn SaveActiveEventMetrics(&self) {
         self.Post(MainHostEffect::SaveActiveEventMetrics)
     }
-    fn TraceCommitRequest(&self, urgent: bool) {
+    pub fn TraceCommitRequest(&self, urgent: bool) {
         self.sink.TraceCommitRequest(urgent)
     }
-    fn SetTargetLocalSurfaceId(&self, id: LocalSurfaceId) {
+    pub fn SetTargetLocalSurfaceId(&self, id: LocalSurfaceId) {
         self.Post(MainHostEffect::SetTargetLocalSurfaceId(id))
     }
-    fn IsRenderingPaused(&self) -> bool {
+    pub fn IsRenderingPaused(&self) -> bool {
         self.rendering_paused.load(Ordering::Acquire)
     }
-    fn NotifyNewLocalSurfaceIdExpectedWhilePaused(&self) {
+    pub fn NotifyNewLocalSurfaceIdExpectedWhilePaused(&self) {
         self.Post(MainHostEffect::NewLocalSurfaceIdExpectedWhilePaused)
     }
-    fn UpdateDeferMainFrameUpdate(&self) {
+    pub fn UpdateDeferMainFrameUpdate(&self) {
         self.Post(MainHostEffect::UpdateDeferMainFrameUpdate)
     }
-    fn MainThreadTaskRunner(&self) -> TaskRunner {
+    pub fn MainThreadTaskRunner(&self) -> TaskRunner {
         self.tasks.clone()
     }
 }

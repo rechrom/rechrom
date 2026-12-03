@@ -1,51 +1,52 @@
-//! The commit family: the one concrete cc type set the main half
-//! (LayerizeEngine, ProxyMain, cc main layers) and the commit vocabulary
-//! (CommitState, ThreadUnsafeCommitState, the Proxy messages) are
-//! instantiated over.
+//! The commit family: the one concrete cc type set the commit vocabulary
+//! (CommitState, ThreadUnsafeCommitState) is instantiated over.
 //!
 //! Chromium has one cc::Layer / CommitState / Proxy message definition,
 //! named by both threads (cc/trees/commit_state.h, cc/trees/proxy_main.h,
 //! cc/trees/proxy_impl.h), over concrete value types (gfx::Transform,
 //! cc::FilterOperations, viz::SurfaceRange, ...). This type is that set. The
-//! impl family (the compositor's LayerImpl family) names it as its `Main`;
-//! the bounds of that associated type are the single place that equates the
-//! main values with the impl family's, so the impl reads a moved
-//! `CommitState<CommitFamily<R>>` while the main half names no impl type.
-//! `R` is the Skia value backend.
+//! main half (LayerizeEngine, ProxyMain, cc main layers, the Proxy messages)
+//! names only the concrete `MainFamily`. The impl family (the compositor's
+//! LayerImpl family) names it as its `Main`; the bounds of that associated
+//! type are the single place that equates the main values with the impl
+//! family's, so the impl reads a moved `CommitState<MainFamily>` while the
+//! main half names no impl type.
+//!
+//! Kept: impl family (compositor plan). The commit-family traits stay
+//! because the compositor's impl family implements `CommitTypes` too and
+//! names `CommitState<B>` over its `Main`; this family is concrete over the
+//! one Skia value backend, `SkRegion`.
 use super::{
     animation_host::AnimationHostOwner,
     commit_state::{CommitStateTypes, CommitTypes},
-    geometry::Size,
-    layerize_family::LayerizeFamily,
     paint::{CpuFilterQuality, DrawImage, DynamicRangeLimit, NodeId},
     presentation_time_callback::{PresentationCallback, SuccessfulPresentationCallback},
-    proxy::{ProxyImplInit, ProxyTypes},
     push_properties::PushPropertiesTypes,
-    skia_value_backend::{MainSkiaBackend, PaintSkiaBackend},
+    skia_region::SkRegion,
     surface_range::SurfaceRangeTypes,
     swap_promise::SwapPromise,
     transform::Transform,
-    ui_resource::{HostUIResourceBitmap, UIBitmap, UIResourceRequest},
-    values::{UIResourceId, UIResourceRequestType},
+    ui_resource::{UIBitmap, UIResourceRequest},
     view_transition_request::ViewTransitionRequest,
     viz_metadata::{RegionCaptureBounds, TrackedElementRects},
 };
 use crate::cc::layers::layer::{LayerBorrow, LayerRef};
 use compositor_values::surface_id::{LocalSurfaceId, SurfaceId, SurfaceRange};
-use std::marker::PhantomData;
+use paint_artifact::cc::paint::filter_operations::FilterOperations;
 
-/// The concrete commit family over the Skia value backend `R`.
-pub struct CommitFamily<R: PaintSkiaBackend>(PhantomData<fn() -> R>);
+/// The concrete commit family over the one Skia value backend, `SkRegion`.
+pub struct CommitFamily;
 
-/// The production family over the CPU Skia region backend.
-pub type MainFamily = CommitFamily<super::skia_region::SkRegion>;
+/// The production family over the CPU Skia region backend: the only family
+/// the main half names.
+pub type MainFamily = CommitFamily;
 
-impl<R: PaintSkiaBackend> CommitTypes for CommitFamily<R> {
-    type Transform = Transform<R>;
-    type RegionBackend = R;
+impl CommitTypes for CommitFamily {
+    type Transform = Transform<SkRegion>;
+    type RegionBackend = SkRegion;
     type UIResourceBitmap = UIBitmap;
-    type Filters = <R as MainSkiaBackend>::Filters;
-    type Path = <R as cc_paint::skia_backend::RecordSkiaBackend>::Path;
+    type Filters = FilterOperations;
+    type Path = <SkRegion as cc_paint::skia_backend::RecordSkiaBackend>::Path;
     type CopyOutputRequest = viz_common::copy_output_request::CopyOutputRequest;
     type DisplayColorSpaces = compositor_values::display_color_spaces::RasterDisplayColorSpaces;
     type LocalSurfaceId = LocalSurfaceId;
@@ -62,7 +63,7 @@ impl<R: PaintSkiaBackend> CommitTypes for CommitFamily<R> {
     type ViewTransitionRequest = ViewTransitionRequest;
 }
 
-impl<R: PaintSkiaBackend> PushPropertiesTypes for CommitFamily<R> {
+impl PushPropertiesTypes for CommitFamily {
     type NodeId = NodeId;
     type RegionCaptureBounds = RegionCaptureBounds;
     type TrackedElementRects = TrackedElementRects;
@@ -70,17 +71,19 @@ impl<R: PaintSkiaBackend> PushPropertiesTypes for CommitFamily<R> {
     type DynamicRangeLimit = DynamicRangeLimit;
 }
 
-impl<R: PaintSkiaBackend> CommitStateTypes for CommitFamily<R> {
+impl CommitStateTypes for CommitFamily {
     type BeginMainFrameMetrics = compositor_values::begin_main_frame_metrics::BeginMainFrameMetrics;
     type DrawImage = DrawImage;
-    type MainRootLayer = LayerRef<Self>;
-    type MainLayerRef = LayerBorrow<Self>;
+    // The main cc::Layer handles (cc/trees/commit_state.h:206-208
+    // scoped_refptr<Layer> root_layer / raw_ptr<Layer> layer_id_map).
+    type MainRootLayer = LayerRef;
+    type MainLayerRef = LayerBorrow;
     // The main AnimationHost itself (commit_state.h:205 raw_ptr<MutatorHost>);
     // its MutatorEvents are LayerTreeHostImpl::TakeMutatorEvents' value.
     type MutatorHostHandle = AnimationHostOwner;
 }
 
-impl<R: PaintSkiaBackend> SurfaceRangeTypes for CommitFamily<R> {
+impl SurfaceRangeTypes for CommitFamily {
     fn DefaultSurfaceRange() -> SurfaceRange {
         Default::default()
     }
@@ -98,40 +101,4 @@ impl<R: PaintSkiaBackend> SurfaceRangeTypes for CommitFamily<R> {
         };
         valid(&range.end) && range.start.as_ref().is_none_or(valid)
     }
-}
-
-impl<R: PaintSkiaBackend> LayerizeFamily for CommitFamily<R> {
-    type Skia = R;
-    // Source: cc/resources/ui_resource_bitmap.cc UIResourceBitmap(SkBitmap).
-    fn CreateUIResourceBitmap(
-        pixel_size: Size,
-        pixels: Vec<u8>,
-        row_bytes: usize,
-        opaque: bool,
-    ) -> UIBitmap {
-        UIBitmap::FromPixels(pixel_size, pixels, row_bytes, opaque)
-    }
-    // Source: cc/resources/ui_resource_request.h:17-56.
-    fn CreateUIResourceRequest(
-        kind: UIResourceRequestType,
-        id: UIResourceId,
-        bitmap: UIBitmap,
-    ) -> UIResourceRequest {
-        UIResourceRequest { kind, id, bitmap }
-    }
-    fn UIResourceBitmapSize(bitmap: &UIBitmap) -> Size {
-        bitmap.GetSize()
-    }
-}
-
-// The payloads of the ProxyMain/ProxyImpl messages. The queued DrawImage is
-// not posted yet and stays a unit value.
-impl<R: PaintSkiaBackend> ProxyTypes for CommitFamily<R> {
-    // BeginMainFrameAbortedOnImpl's std::vector<std::unique_ptr<SwapPromise>>.
-    type ProxySwapPromise = Box<SwapPromise>;
-    // ProxyMain::SetMutator (cc/trees/proxy_main.cc:959-965).
-    type LayerTreeMutator = compositor_values::layer_tree_mutator::LayerTreeMutator;
-    // ProxyMain::InitializeOnImplThread (proxy_main.cc:80-89).
-    type ImplInit = Box<ProxyImplInit>;
-    type ProxyDrawImage = ();
 }

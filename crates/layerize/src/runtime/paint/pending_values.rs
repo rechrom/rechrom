@@ -7,7 +7,7 @@ use crate::{
         layer_tree_impl::Color4f,
         pending_layer::*,
     },
-    runtime::types::PaintSkiaBackend,
+    commit::skia_value_backend::PaintSkiaBackend,
 };
 fn rect(r: paint_artifact::PaintRect) -> RectF {
     RectF::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
@@ -231,7 +231,7 @@ where
     B: PendingLayerTypes<
         PaintChunk = PaintChunk,
         ClientId = usize,
-        DomNodeId = crate::runtime::types::NodeId,
+        DomNodeId = crate::commit::paint::NodeId,
     >,
 {
     fn PaintChunk<'a>(
@@ -244,8 +244,8 @@ where
     fn ClientDebugName(&self, client: usize) -> String {
         self.ClientDebugName(client).to_string()
     }
-    fn ClientOwnerNodeId(&self, client: usize) -> crate::runtime::types::NodeId {
-        crate::runtime::types::NodeId(self.ClientOwnerNodeId(client))
+    fn ClientOwnerNodeId(&self, client: usize) -> crate::commit::paint::NodeId {
+        crate::commit::paint::NodeId(self.ClientOwnerNodeId(client))
     }
     fn PaintChunkCount(&self) -> usize {
         self.chunks.get(&::paint::artifact::artifact_access()).len()

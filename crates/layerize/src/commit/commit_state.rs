@@ -37,6 +37,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// adds the impl-only bounds. This is the template-parameter projection of
 /// the concrete C++ types named by cc/trees/commit_state.h and
 /// cc/trees/property_tree.h.
+// Kept: impl family (compositor plan). Implemented by the commit family and by
+// the compositor's own LayerImpl family.
 pub trait CommitTypes: Sized + 'static {
     // Source: cc/trees/property_tree.h PropertyTrees members.
     type Transform: PropertyTreeTransform;
@@ -76,6 +78,8 @@ pub type PropertyTreesFor<B> = PropertyTrees<
 /// Owned main-thread payloads and non-owning main-layer identities of
 /// CommitState / ThreadUnsafeCommitState. Moved from
 /// compositor/src/adapter/commit_state.rs.
+// Kept: impl family (compositor plan). CommitState and ThreadUnsafeCommitState
+// stay generic because the compositor names them over its family's `Main`.
 pub trait CommitStateTypes: CommitTypes {
     type BeginMainFrameMetrics;
     type DrawImage;
@@ -85,17 +89,7 @@ pub trait CommitStateTypes: CommitTypes {
     type MainLayerRef: Clone + Eq;
     // raw_ptr<MutatorHost> mutator_host (commit_state.h:205): a shared
     // handle of the main AnimationHost that LayerizeEngine owns (S1b-5).
-    type MutatorHostHandle: super::main_mutator::MainMutatorHost;
-}
-pub trait MainLayerListContext<B: CommitStateTypes> {
-    type Iterator<'a>
-    where
-        Self: 'a,
-        B: 'a;
-    fn LayerListConstIterator<'a>(
-        &'a self,
-        root: Option<&'a B::MainRootLayer>,
-    ) -> Self::Iterator<'a>;
+    type MutatorHostHandle: Clone + Send + Sync + 'static;
 }
 // Source: cc/trees/commit_state.h:51.
 pub const kInvalidSourceFrameNumber: i32 = -1;
@@ -387,13 +381,6 @@ impl<B: CommitStateTypes> ThreadUnsafeCommitState<B> {
             root_layer: None,
             layer_id_map: HashMap::new(),
         }
-    }
-    // Source: cc/trees/commit_state.h:199-202.
-    pub fn begin<'a, C: MainLayerListContext<B>>(&'a self, context: &'a C) -> C::Iterator<'a> {
-        context.LayerListConstIterator(self.root_layer.as_ref())
-    }
-    pub fn end<'a, C: MainLayerListContext<B>>(&'a self, context: &'a C) -> C::Iterator<'a> {
-        context.LayerListConstIterator(None)
     }
     // Source: cc/trees/commit_state.h:204.
     pub fn num_layers(&self) -> usize {

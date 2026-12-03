@@ -11,7 +11,7 @@ use crate::{
         geometry::{RRectF, RectF, Vector2dF},
         pending_layer::PendingClipNode,
     },
-    runtime::types::PaintSkiaBackend,
+    commit::skia_value_backend::PaintSkiaBackend,
 };
 fn element(id: foundation::CompositorElementId) -> ElementId {
     let id = id.GetInternalValue();
@@ -52,7 +52,7 @@ fn blend(n: &paint_property_tree::EffectPaintPropertyNodeState) -> BlendMode {
 impl<R: PaintSkiaBackend> crate::adapter::pending_layer::PendingTransformNode<PaintPropertyChange>
     for TransformNode<R>
 {
-    type Matrix = crate::runtime::geometry::Transform<R>;
+    type Matrix = crate::commit::transform::Transform<R>;
     fn CcNodeId(&self, s: i32) -> i32 {
         paint_artifact::property_cell::with_access(|a| self.node().lifecycle.cc_node_id(a, s))
     }

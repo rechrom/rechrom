@@ -1,11 +1,8 @@
-//! Temporary live service facets until canonical ScrollTree/LayerTreeHostImpl
-//! expose these source methods. Canonical owners implement these traits by
-//! direct calls; no scrolling policy or copied node/tree state belongs here.
-use crate::commit::scroll_node::ScrollNode;
-pub trait ScrollTree {
-    fn CanRealizeScrollsOnActiveTree(&self, node: &ScrollNode) -> bool;
-    fn CanRealizeScrollsOnPendingTree(&self, node: &ScrollNode) -> bool;
-}
+//! The LayerTreeHostImpl facet scroll_elasticity_utils.cc reads
+//! (cc/trees/scroll_elasticity_utils.cc:11-25). The ScrollTree queries are
+//! the resident ScrollTree's own methods (`super::property_tree::ScrollTree`).
+// Kept: impl family (compositor plan). Implemented by the compositor's
+// LayerTreeHostImpl and its elasticity policies.
 pub trait LayerTreeHostImpl {
     fn CommitsToActiveTree(&self) -> bool;
 }

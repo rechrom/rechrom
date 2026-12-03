@@ -23,6 +23,8 @@ pub enum HostUIBitmapFormat {
 
 // Source: cc/resources/ui_resource_bitmap.h:34-61 (the getters
 // LayerTreeHostImpl::CreateUIResource reads).
+// Kept: impl family (compositor plan). The compositor's generic
+// HostUIResourceTypes bounds its `UIBitmap` by it; `UIBitmap` is the one impl.
 pub trait HostUIResourceBitmap {
     fn GetFormat(&self) -> HostUIBitmapFormat;
     fn GetSize(&self) -> Size;
@@ -34,29 +36,53 @@ pub trait HostUIResourceBitmap {
 /// cc::UIResourceBitmap: a shared immutable pixel allocation
 /// (sk_sp<SkPixelRef> pixel_ref_, ui_resource_bitmap.h:69).
 #[derive(Clone)]
-pub struct UIBitmap(pub Arc<dyn HostUIResourceBitmap + Send + Sync>);
-impl HostUIResourceBitmap for UIBitmap {
-    fn GetFormat(&self) -> HostUIBitmapFormat {
-        self.0.GetFormat()
-    }
-    fn GetSize(&self) -> Size {
-        self.0.GetSize()
-    }
-    fn GetOpaque(&self) -> bool {
-        self.0.GetOpaque()
-    }
-    fn GetPixels(&self) -> &[u8] {
-        self.0.GetPixels()
-    }
-    fn row_bytes(&self) -> usize {
-        self.0.row_bytes()
-    }
-}
+pub struct UIBitmap(pub Arc<RawUIBitmap>);
 impl UIBitmap {
-    /// Source: cc/resources/ui_resource_bitmap.cc UIResourceBitmap(const
-    /// SkBitmap&): the N32 pixels the main half painted.
+    /// Source: cc/resources/ui_resource_bitmap.cc:79-100
+    /// UIResourceBitmap(const SkBitmap&): the N32 pixels the main half
+    /// painted (PaintedScrollbarLayer::RasterizeScrollbarPart,
+    /// cc/layers/painted_scrollbar_layer.cc).
     pub fn FromPixels(size: Size, pixels: Vec<u8>, row_bytes: usize, opaque: bool) -> Self {
         Self(Arc::new(RawUIBitmap::new(size, pixels, row_bytes, opaque)))
+    }
+    /// The empty bitmap a DELETE request carries
+    /// (UIResourceRequest(Type, UIResourceId), ui_resource_request.h:24; its
+    /// payload is not read by LayerTreeHostImpl for that request type).
+    pub fn Empty() -> Self {
+        Self::FromPixels(Size::default(), Vec::new(), 0, false)
+    }
+    // Source: cc/resources/ui_resource_bitmap.h:43-56.
+    pub fn GetFormat(&self) -> HostUIBitmapFormat {
+        HostUIBitmapFormat::RGBA8
+    }
+    pub fn GetSize(&self) -> Size {
+        self.0.size
+    }
+    pub fn GetOpaque(&self) -> bool {
+        self.0.opaque
+    }
+    pub fn GetPixels(&self) -> &[u8] {
+        &self.0.pixels
+    }
+    pub fn row_bytes(&self) -> usize {
+        self.0.row_bytes
+    }
+}
+impl HostUIResourceBitmap for UIBitmap {
+    fn GetFormat(&self) -> HostUIBitmapFormat {
+        UIBitmap::GetFormat(self)
+    }
+    fn GetSize(&self) -> Size {
+        UIBitmap::GetSize(self)
+    }
+    fn GetOpaque(&self) -> bool {
+        UIBitmap::GetOpaque(self)
+    }
+    fn GetPixels(&self) -> &[u8] {
+        UIBitmap::GetPixels(self)
+    }
+    fn row_bytes(&self) -> usize {
+        UIBitmap::row_bytes(self)
     }
 }
 
@@ -78,23 +104,6 @@ impl RawUIBitmap {
         }
     }
 }
-impl HostUIResourceBitmap for RawUIBitmap {
-    fn GetFormat(&self) -> HostUIBitmapFormat {
-        HostUIBitmapFormat::RGBA8
-    }
-    fn GetSize(&self) -> Size {
-        self.size
-    }
-    fn GetOpaque(&self) -> bool {
-        self.opaque
-    }
-    fn GetPixels(&self) -> &[u8] {
-        &self.pixels
-    }
-    fn row_bytes(&self) -> usize {
-        self.row_bytes
-    }
-}
 
 // Source: cc/resources/ui_resource_request.h:17-56. The bitmap is the shared
 // immutable allocation; a DELETE request carries the empty bitmap (its
@@ -103,4 +112,16 @@ pub struct UIResourceRequest {
     pub kind: UIResourceRequestType,
     pub id: UIResourceId,
     pub bitmap: UIBitmap,
+}
+impl UIResourceRequest {
+    /// Source: cc/resources/ui_resource_request.h:25
+    /// UIResourceRequest(Type, UIResourceId, const UIResourceBitmap&).
+    pub fn new(kind: UIResourceRequestType, id: UIResourceId, bitmap: UIBitmap) -> Self {
+        Self { kind, id, bitmap }
+    }
+    /// Source: cc/resources/ui_resource_request.h:24
+    /// UIResourceRequest(Type, UIResourceId) (the DELETE request).
+    pub fn WithoutBitmap(kind: UIResourceRequestType, id: UIResourceId) -> Self {
+        Self::new(kind, id, UIBitmap::Empty())
+    }
 }

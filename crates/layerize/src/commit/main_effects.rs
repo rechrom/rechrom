@@ -64,27 +64,16 @@ pub enum MainHostEffect {
     UpdateDeferMainFrameUpdate,
 }
 
-/// The embedding side of the main host's Proxy endpoint: the sequence the
-/// main half runs on, the posted Proxy effects and the main task runner (the
-/// main AnimationHost is `MainHostInit::mutator`, S1b-5). No Host, Layer or Page reference can
-/// be recovered from it. `Send + Sync`: the endpoint that holds it is read
-/// from the impl thread inside the protected sequence.
-pub trait MainHostEffectSink: Send + Sync {
-    fn RunsTasksInCurrentSequence(&self) -> bool;
-    fn PostEffect(&self, effect: MainHostEffect);
-    fn TraceCommitRequest(&self, urgent: bool);
-    fn MainThreadTaskRunner(&self) -> super::main_callbacks::TaskRunner;
-}
-
 /// Construction values of the main LayerTreeHost
 /// (cc/trees/layer_tree_host.cc:143-182, LayerTreeHost::InitParams): the
-/// global-sequence id, property-tree owner, main MutatorHost identity,
-/// settings, the actual executor mode and the embedder background color
-/// (WebLayerTreeView forwards it to LayerTreeHost::set_background_color).
-pub struct MainHostInit<M> {
+/// global-sequence id, property-tree owner, the main AnimationHost
+/// (InitParams::mutator_host), settings, the actual executor mode and the
+/// embedder background color (WebLayerTreeView forwards it to
+/// LayerTreeHost::set_background_color).
+pub struct MainHostInit {
     pub id: u64,
     pub owner: super::property_tree_services::PropertyTreesOwnerId,
-    pub mutator: M,
+    pub mutator: super::animation_host::AnimationHostOwner,
     pub settings: super::layer_tree_settings::LayerTreeSettings,
     pub threaded: bool,
     pub background_color: Option<compositor_values::color4f::Color4f>,
@@ -92,5 +81,10 @@ pub struct MainHostInit<M> {
     /// Proxy transport): protected-sequence waits
     /// return immediately, as for CompositorMode::SINGLE_THREADED.
     pub impl_on_owner_sequence: bool,
-    pub sink: std::sync::Arc<dyn MainHostEffectSink>,
+    /// LayerTreeHost::proxy_ (layer_tree_host.h): the ProxyMain endpoint the
+    /// host posts its requests to (the sequence the main half runs on, the
+    /// posted Proxy effects and the main task runner). No Host, Layer or Page
+    /// reference can be recovered from it; it is read from the impl thread
+    /// inside the protected sequence.
+    pub sink: std::sync::Arc<crate::runtime::proxy_main::ProxyMainEndpoint>,
 }

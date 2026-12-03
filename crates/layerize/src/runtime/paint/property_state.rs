@@ -18,7 +18,7 @@ use crate::{
         property_types::BlendMode,
     },
     cc::trees::sticky_position_constraint::CanMergeResult,
-    runtime::types::PaintSkiaBackend,
+    commit::skia_value_backend::PaintSkiaBackend,
     third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache,
 };
 use paint_artifact::paint_property_tree;

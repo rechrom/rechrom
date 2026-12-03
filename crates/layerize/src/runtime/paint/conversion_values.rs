@@ -7,7 +7,7 @@ use crate::{
         input_types::ElementId,
         paint_chunks_to_cc_layer::*,
     },
-    runtime::types::PaintSkiaBackend,
+    commit::skia_value_backend::PaintSkiaBackend,
 };
 fn rect(p: paint_artifact::PaintRect) -> Rect {
     crate::adapter::geometry::ToEnclosingRect(RectF::new(
@@ -150,19 +150,19 @@ where
         rect(self.scrolling_contents_cull_rect)
     }
 }
-impl<B: PaintChunksTypes<CaptureId = crate::runtime::metadata::RegionCaptureCropId>>
+impl<B: PaintChunksTypes<CaptureId = crate::commit::viz_metadata::RegionCaptureCropId>>
     ConversionRegionCaptureData<B> for Vec<([u64; 2], paint_artifact::PaintRect)>
 {
     fn iter(&self) -> impl Iterator<Item = (B::CaptureId, Rect)> {
         self.as_slice()
             .iter()
-            .map(|(id, r)| (crate::runtime::metadata::RegionCaptureCropId(*id), rect(*r)))
+            .map(|(id, r)| (crate::commit::viz_metadata::RegionCaptureCropId(*id), rect(*r)))
     }
 }
-impl ConversionCaptureBounds<crate::runtime::metadata::RegionCaptureCropId>
-    for crate::runtime::metadata::RegionCaptureBounds
+impl ConversionCaptureBounds<crate::commit::viz_metadata::RegionCaptureCropId>
+    for crate::commit::viz_metadata::RegionCaptureBounds
 {
-    fn Set(&mut self, id: crate::runtime::metadata::RegionCaptureCropId, r: Rect) {
+    fn Set(&mut self, id: crate::commit::viz_metadata::RegionCaptureCropId, r: Rect) {
         self.0.insert(id, r);
     }
 }
@@ -192,22 +192,22 @@ impl ConversionSelectionData for paint::artifact::PaintLayerSelectionData {
         self.any_selection_was_painted
     }
 }
-fn token(t: paint::artifact::PaintFrameToken) -> crate::runtime::metadata::FrameToken {
+fn token(t: paint::artifact::PaintFrameToken) -> crate::commit::viz_metadata::FrameToken {
     match t {
         paint::artifact::PaintFrameToken::Local(v) => {
-            crate::runtime::metadata::FrameToken::Local(v)
+            crate::commit::viz_metadata::FrameToken::Local(v)
         }
         paint::artifact::PaintFrameToken::Remote(v) => {
-            crate::runtime::metadata::FrameToken::Remote(v)
+            crate::commit::viz_metadata::FrameToken::Remote(v)
         }
     }
 }
 impl<B> ConversionTrackedData<B> for Vec<paint::artifact::PaintTrackedElementRect>
 where
     B: PaintChunksTypes<
-        TrackingFeature = crate::runtime::metadata::TrackedElementFeature,
+        TrackingFeature = crate::commit::viz_metadata::TrackedElementFeature,
         TrackedId = [u64; 2],
-        FrameToken = Option<crate::runtime::metadata::FrameToken>,
+        FrameToken = Option<crate::commit::viz_metadata::FrameToken>,
     >,
 {
     fn iter(
@@ -215,7 +215,7 @@ where
     ) -> impl Iterator<Item = (B::TrackingFeature, TrackedRect<B::TrackedId, B::FrameToken>)> {
         self.as_slice().iter().map(|r| {
             (
-                crate::runtime::metadata::TrackedElementFeature(r.feature),
+                crate::commit::viz_metadata::TrackedElementFeature(r.feature),
                 TrackedRect {
                     bounds: rect(r.rect),
                     id: r.id,
@@ -230,19 +230,19 @@ where
         })
     }
 }
-impl<B> ConversionTrackedElementRects<B> for crate::runtime::metadata::TrackedElementRects
+impl<B> ConversionTrackedElementRects<B> for crate::commit::viz_metadata::TrackedElementRects
 where
     B: PaintChunksTypes<
-        TrackingFeature = crate::runtime::metadata::TrackedElementFeature,
+        TrackingFeature = crate::commit::viz_metadata::TrackedElementFeature,
         TrackedId = [u64; 2],
-        FrameToken = Option<crate::runtime::metadata::FrameToken>,
+        FrameToken = Option<crate::commit::viz_metadata::FrameToken>,
     >,
 {
     fn Push(&mut self, f: B::TrackingFeature, r: TrackedRect<B::TrackedId, B::FrameToken>) {
         self.0
             .entry(f)
             .or_default()
-            .push(crate::runtime::metadata::TrackedElementRect {
+            .push(crate::commit::viz_metadata::TrackedElementRect {
                 id: r.id,
                 visible_bounds: r.bounds,
                 should_add_to_compositor_frame_metadata: r.should_add_to_compositor_frame_metadata,
@@ -250,8 +250,8 @@ where
                     .should_exclude_fixed_and_sticky_occlusions,
                 frame_token: r.frame_token,
                 parent_frame_token: r.parent_frame_token.map(|t| match t {
-                    crate::runtime::metadata::FrameToken::Local(t) => t,
-                    crate::runtime::metadata::FrameToken::Remote(_) => {
+                    crate::commit::viz_metadata::FrameToken::Local(t) => t,
+                    crate::commit::viz_metadata::FrameToken::Remote(_) => {
                         unreachable!("PaintInput rejects remote parent frame tokens")
                     }
                 }),

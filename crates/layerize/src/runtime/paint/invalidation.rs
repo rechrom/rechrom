@@ -6,7 +6,7 @@ use crate::{
         paint_geometry::GeometryMapperContext,
         raster_invalidator::*,
     },
-    runtime::types::PaintSkiaBackend,
+    commit::skia_value_backend::PaintSkiaBackend,
     third_party::blink::renderer::platform::graphics::paint::raster_invalidation_tracking::{
         RasterInvalidationBitmap, RasterInvalidationTracking, RasterInvalidationTrackingRuntime,
         RasterInvalidationTrackingTypes,

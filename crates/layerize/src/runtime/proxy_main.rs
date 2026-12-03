@@ -20,16 +20,18 @@
 use crate::{
     commit::{
         commit_state::{CommitState, CommitTimestamps},
+        commit_family::MainFamily,
         completion_event::CompletionEvent,
         compositor_commit_data::CompositorCommitData,
         main_callbacks::TaskRunner,
-        main_effects::{MainHostEffect, MainHostEffectSink},
+        main_effects::MainHostEffect,
         paint_holding::PaintHoldingReason,
+        swap_promise::SwapPromise,
         property_tree_services::{PropertyTreeFeatures, PropertyTreesOwnerId},
         proxy::{
             BeginMainFrameAndCommitState, CommitEarlyOutReason, CommitPipelineStage,
-            CompletionSignal, ImplToMain, MainToImpl, ProtectedCommitLease, ProxyTaskQueue,
-            ProxyTypes,
+            CompletionSignal, ImplToMain, MainToImpl, ProtectedCommitLease, ProxyImplInit,
+            ProxyTaskQueue,
         },
     },
     layerize_engine::LayerizeEngine,
@@ -43,7 +45,8 @@ use std::{
 
 /// The LayerTreeHostClient (and AnimationDelegate) calls ProxyMain makes
 /// into the embedder.
-pub trait ProxyMainClient<F: ProxyTypes> {
+// Kept: embedder service (LayerTreeHostClient), implemented by the Page.
+pub trait ProxyMainClient {
     /// ProxyMain::StopDeferringCommits after the commit timeout
     /// (proxy_main.cc:331-335, 867-879).
     fn CommitDeferralChanged(&mut self, deferred: bool, reason: PaintHoldingReason);
@@ -63,7 +66,7 @@ pub trait ProxyMainClient<F: ProxyTypes> {
     fn DidCommit(&mut self, source_frame_number: i32, timestamps: CommitTimestamps);
     /// The ProxyImpl -> ProxyMain notifications that ProxyMain forwards to
     /// LayerTreeHost(Client) unchanged.
-    fn ImplNotification(&mut self, task: ImplToMain<F>);
+    fn ImplNotification(&mut self, task: ImplToMain);
     /// cc::ScrollCallbacks (PAC's DidCompositorScroll,
     /// DidChangeScrollbarsHidden) and LayerTreeHostClient::
     /// UpdateCompositorScrollState from ApplyCompositorChanges.
@@ -71,7 +74,8 @@ pub trait ProxyMainClient<F: ProxyTypes> {
 }
 
 /// The embedder of a main frame (LayerTreeHostClient).
-pub trait MainFrameClient<F: ProxyTypes>: ProxyMainClient<F> {
+// Kept: embedder service (LayerTreeHostClient), implemented by the Page.
+pub trait MainFrameClient: ProxyMainClient {
     /// base::TimeTicks::Now on the main thread.
     fn Now(&self) -> TimeTicks;
     /// LayerTreeHost::BeginMainFrame + RequestMainFrameUpdate
@@ -91,11 +95,11 @@ pub enum MainFrameResult {
 }
 
 /// The answer of ProxyMain::BeginMainFrame to ProxyImpl.
-enum MainFrameAnswer<F: ProxyTypes> {
+enum MainFrameAnswer {
     /// ProxyImpl::NotifyReadyToCommitOnImpl (proxy_main.cc:550-560).
     ReadyToCommit {
-        commit_state: Box<CommitState<F>>,
-        lease: ProtectedCommitLease<F>,
+        commit_state: Box<CommitState<MainFamily>>,
+        lease: ProtectedCommitLease,
         main_thread_start_time: TimeTicks,
         scroll_and_viewport_changes_synced: bool,
         commit_timeout: bool,
@@ -104,11 +108,11 @@ enum MainFrameAnswer<F: ProxyTypes> {
     Aborted {
         reason: CommitEarlyOutReason,
         main_thread_start_time: TimeTicks,
-        swap_promises: Vec<F::ProxySwapPromise>,
+        swap_promises: Vec<Box<SwapPromise>>,
         scroll_and_viewport_changes_synced: bool,
     },
 }
-impl<F: ProxyTypes> MainFrameAnswer<F> {
+impl MainFrameAnswer {
     fn Aborted(reason: CommitEarlyOutReason, start: TimeTicks, synced: bool) -> Self {
         Self::Aborted {
             reason,
@@ -132,12 +136,12 @@ struct PipelineState {
     has_sent_urgent_commit_request: bool,
 }
 
-/// The LayerTreeHost -> Proxy side of ProxyMain (`MainHostEffectSink`):
+/// The LayerTreeHost -> Proxy side of ProxyMain (LayerTreeHost::proxy_):
 /// the request bits of the pipeline and the posted impl tasks. It is the
 /// owner-thread identity of the main LayerTreeHost
 /// (LayerTreeHost::IsOwnerThread, layer_tree_host.cc:329-332).
-pub struct ProxyMainEndpoint<F: ProxyTypes> {
-    to_impl: ProxyTaskQueue<MainToImpl<F>>,
+pub struct ProxyMainEndpoint {
+    to_impl: ProxyTaskQueue<MainToImpl>,
     pipeline: Mutex<PipelineState>,
     owner: std::thread::ThreadId,
     task_runner: TaskRunner,
@@ -148,9 +152,9 @@ pub struct ProxyMainEndpoint<F: ProxyTypes> {
     embedder_effects: Mutex<Vec<MainHostEffect>>,
 }
 
-impl<F: ProxyTypes> ProxyMainEndpoint<F> {
+impl ProxyMainEndpoint {
     pub fn new(
-        to_impl: ProxyTaskQueue<MainToImpl<F>>,
+        to_impl: ProxyTaskQueue<MainToImpl>,
         task_runner: TaskRunner,
         trace: Arc<dyn Fn(bool) + Send + Sync>,
     ) -> Arc<Self> {
@@ -174,7 +178,7 @@ impl<F: ProxyTypes> ProxyMainEndpoint<F> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
-    pub fn Post(&self, task: MainToImpl<F>) {
+    pub fn Post(&self, task: MainToImpl) {
         // A stopped impl sequence drops the task; its completion guards and
         // commit lease signal as abandoned.
         let _ = self.to_impl.PostTask(task);
@@ -259,11 +263,10 @@ impl<F: ProxyTypes> ProxyMainEndpoint<F> {
     }
 }
 
-impl<F: ProxyTypes> MainHostEffectSink for ProxyMainEndpoint<F>
-where
-    MainToImpl<F>: Send,
-{
-    fn RunsTasksInCurrentSequence(&self) -> bool {
+/// The LayerTreeHost -> Proxy calls of the main host (cc::Proxy, implemented
+/// by ProxyMain; cc/trees/layer_tree_host.cc:321-337,520-547,835-849,877-880).
+impl ProxyMainEndpoint {
+    pub fn RunsTasksInCurrentSequence(&self) -> bool {
         // Every ProtectedSequence field access of a main Layer asks this
         // (LayerTreeHost::IsOwnerThread, layer_tree_host.cc:328-331). Read the
         // calling thread's id from thread-local storage instead of cloning the
@@ -273,7 +276,7 @@ where
         }
         CURRENT_THREAD.with(|current| *current == self.owner)
     }
-    fn PostEffect(&self, effect: MainHostEffect) {
+    pub fn PostEffect(&self, effect: MainHostEffect) {
         match effect {
             MainHostEffect::NeedsUpdateLayers => self.SetNeedsUpdateLayers(),
             MainHostEffect::NeedsCommit { urgent } => self.SetNeedsCommit(urgent),
@@ -293,16 +296,16 @@ where
                 .push(effect),
         }
     }
-    fn TraceCommitRequest(&self, urgent: bool) {
+    pub fn TraceCommitRequest(&self, urgent: bool) {
         (self.trace)(urgent)
     }
-    fn MainThreadTaskRunner(&self) -> TaskRunner {
+    pub fn MainThreadTaskRunner(&self) -> TaskRunner {
         self.task_runner.clone()
     }
 }
 
-pub struct ProxyMain<F: ProxyTypes> {
-    endpoint: Arc<ProxyMainEndpoint<F>>,
+pub struct ProxyMain {
+    endpoint: Arc<ProxyMainEndpoint>,
     // LayerTreeHost::IsVisible (layer_tree_host.cc SetVisible).
     visible: bool,
     // proxy_main.h block_on_next_commit_ (decision D5: stays false).
@@ -312,11 +315,8 @@ pub struct ProxyMain<F: ProxyTypes> {
     next_property_owner: u64,
 }
 
-impl<F: ProxyTypes> ProxyMain<F>
-where
-    MainToImpl<F>: Send,
-{
-    pub fn new(endpoint: Arc<ProxyMainEndpoint<F>>, first_property_owner: u64) -> Self {
+impl ProxyMain {
+    pub fn new(endpoint: Arc<ProxyMainEndpoint>, first_property_owner: u64) -> Self {
         Self {
             endpoint,
             // Source: cc/trees/layer_tree_host.h `bool visible_ = false;`.
@@ -329,7 +329,7 @@ where
             next_property_owner: first_property_owner,
         }
     }
-    pub fn Endpoint(&self) -> &Arc<ProxyMainEndpoint<F>> {
+    pub fn Endpoint(&self) -> &Arc<ProxyMainEndpoint> {
         &self.endpoint
     }
 
@@ -337,7 +337,7 @@ where
     /// its own sequence from `init`; the main thread waits until it exists.
     /// A single-sequence embedding constructs its impl half itself and only
     /// marks the proxy started (`init == None`).
-    pub fn Start(&mut self, init: Option<F::ImplInit>) {
+    pub fn Start(&mut self, init: Option<Box<ProxyImplInit>>) {
         debug_assert!(!self.started);
         if let Some(init) = init {
             let completion = CompletionEvent::new();
@@ -383,7 +383,7 @@ where
     pub fn SetDeferMainFrameUpdate(
         &mut self,
         defer_main_frame_update: bool,
-        layerize: &mut LayerizeEngine<F>,
+        layerize: &mut LayerizeEngine,
     ) -> bool {
         if !layerize
             .MainFrameLifecycleMut()
@@ -400,9 +400,9 @@ where
     /// is the embedder's main-frame task (`BeginMainFrame`).
     pub fn RunImplTask(
         &mut self,
-        task: ImplToMain<F>,
-        layerize: &mut LayerizeEngine<F>,
-        client: &mut dyn ProxyMainClient<F>,
+        task: ImplToMain,
+        layerize: &mut LayerizeEngine,
+        client: &mut dyn ProxyMainClient,
     ) {
         match task {
             ImplToMain::BeginMainFrame(_) => {
@@ -430,10 +430,10 @@ where
     /// decide whether WillCommit produces a CommitState.
     pub fn BeginMainFrame(
         &mut self,
-        state: Box<BeginMainFrameAndCommitState<F>>,
-        layerize: &RefCell<LayerizeEngine<F>>,
+        state: Box<BeginMainFrameAndCommitState>,
+        layerize: &RefCell<LayerizeEngine>,
         features: &dyn PropertyTreeFeatures,
-        client: &mut dyn MainFrameClient<F>,
+        client: &mut dyn MainFrameClient,
     ) -> MainFrameResult {
         let answer = self.RunBeginMainFrame(state, layerize, features, client);
         let mut post_trace = browser_tracing::span("layerize", "Layerize.ProxyMain.PostToImpl");
@@ -486,11 +486,11 @@ where
 
     fn RunBeginMainFrame(
         &mut self,
-        state: Box<BeginMainFrameAndCommitState<F>>,
-        layerize: &RefCell<LayerizeEngine<F>>,
+        state: Box<BeginMainFrameAndCommitState>,
+        layerize: &RefCell<LayerizeEngine>,
         features: &dyn PropertyTreeFeatures,
-        client: &mut dyn MainFrameClient<F>,
-    ) -> MainFrameAnswer<F> {
+        client: &mut dyn MainFrameClient,
+    ) -> MainFrameAnswer {
         let mut state = *state;
         assert_eq!(
             self.endpoint.pipeline().current,
