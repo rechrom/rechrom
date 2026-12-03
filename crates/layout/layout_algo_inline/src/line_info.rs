@@ -1,8 +1,6 @@
 // C++: layoutng_inline/line_info.h/.cc.
 #![allow(non_snake_case)]
 
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use font_engine::fonts::shaping::shape_result_types::AdjustMidCluster;
 use font_engine::text::implementation::character::Character;
 use foundation::{
@@ -966,7 +964,12 @@ impl std::fmt::Display for LineInfo {
             write!(
                 output,
                 "{}\n",
-                result.ToString(text_content, &String::from("\t")).Utf8()
+                crate::inline_item_result::InlineItemResultToString(
+                    result,
+                    text_content,
+                    &String::from("\t"),
+                )
+                .Utf8()
             )?;
         }
         output.write_str("]")

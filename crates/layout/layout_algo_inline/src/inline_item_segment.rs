@@ -1,13 +1,11 @@
 // C++: layoutng_inline/inline_item_segment.cc (Chromium
 // core/layout/inline/inline_item_segment.cc). Segmentation, font
 // orientation, splitting and shaping of base's InlineItemSegments record,
-// carried by `InlineItemSegmentsAlgorithms` (Rust cannot add inherent
-// methods to a base type). The record members (packing, construction,
+// as the `InlineItemSegments*` free functions below; only the inline package
+// calls them. The record members (packing, construction,
 // clone) are base code (R5).
 #![allow(non_snake_case)]
 
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use font_engine::fonts::orientation_iterator::OrientationIterator;
 use font_engine::{
     Font, FontOrientation, HarfBuzzShaper, RenderOrientation, RunSegmenter, RunSegmenterRange,
@@ -36,7 +34,7 @@ fn SetRenderOrientation(value: u32, orientation: RenderOrientation) -> u32 {
 }
 
 // cpp: layoutng_inline/inline_item_segment.cc:107-110
-fn InlineItemSegmentsOffsetForSegment(
+pub fn InlineItemSegmentsOffsetForSegment(
     segments: &InlineItemSegments,
     segment: &InlineItemSegment,
 ) -> u32 {
@@ -49,14 +47,14 @@ fn InlineItemSegmentsOffsetForSegment(
 
 // cpp: layoutng_inline/inline_item_segment.cc:112-120
 #[cfg(debug_assertions)]
-fn InlineItemSegmentsCheckOffset(
+pub fn InlineItemSegmentsCheckOffset(
     segments: &InlineItemSegments,
     offset: u32,
     segment: *const InlineItemSegment,
 ) {
     debug_assert!(segment.addr() >= segments.segments_.as_ptr().addr());
     debug_assert!(segment.addr() < segments.segments_.as_ptr_range().end.addr());
-    debug_assert!(offset >= segments.OffsetForSegment(unsafe { &*segment }));
+    debug_assert!(offset >= InlineItemSegmentsOffsetForSegment(segments, unsafe { &*segment }));
     debug_assert!(offset < unsafe { &*segment }.EndOffset());
 }
 
@@ -71,7 +69,7 @@ pub fn InlineItemSegmentsToRanges(segments: &InlineItemSegments, ranges: &mut Ru
 }
 
 // cpp: layoutng_inline/inline_item_segment.cc:131-160
-fn InlineItemSegmentsRanges(
+pub fn InlineItemSegmentsRanges(
     segments: &InlineItemSegments,
     start_offset: u32,
     end_offset: u32,
@@ -81,7 +79,7 @@ fn InlineItemSegmentsRanges(
     debug_assert!(end_offset <= segments.EndOffset());
     let mut segment_index = segments.items_to_segments_[item_index as usize] as usize;
     let segment = &segments.segments_[segment_index];
-    debug_assert!(start_offset >= segments.OffsetForSegment(segment));
+    debug_assert!(start_offset >= InlineItemSegmentsOffsetForSegment(segments, segment));
     let span = segments.segments_.as_slice();
     if start_offset < segment.EndOffset() {
         return InlineItemSegmentsIterator::new(
@@ -101,12 +99,13 @@ fn InlineItemSegmentsRanges(
     let relative = span[segment_index..end_segment_index]
         .partition_point(|segment| segment.EndOffset() <= start_offset);
     segment_index += relative;
-    segments.CheckOffset(start_offset, &span[segment_index]);
+    #[cfg(debug_assertions)]
+    InlineItemSegmentsCheckOffset(segments, start_offset, &span[segment_index]);
     InlineItemSegmentsIterator::new(start_offset, end_offset, span, segment_index as u32)
 }
 
 // cpp: layoutng_inline/inline_item_segment.cc:162-169
-fn InlineItemSegmentsComputeSegments(
+pub fn InlineItemSegmentsComputeSegments(
     segments: &mut InlineItemSegments,
     segmenter: *mut RunSegmenter,
     range: *mut RunSegmenterRange,
@@ -123,7 +122,7 @@ fn InlineItemSegmentsComputeSegments(
 }
 
 // cpp: layoutng_inline/inline_item_segment.cc:171-189
-fn InlineItemSegmentsAppendMixedFontOrientation(
+pub fn InlineItemSegmentsAppendMixedFontOrientation(
     segments: &mut InlineItemSegments,
     text_content: &String,
     mut start_offset: u32,
@@ -140,7 +139,8 @@ fn InlineItemSegmentsAppendMixedFontOrientation(
     let mut orientation = RenderOrientation::kOrientationInvalid;
     while iterator.Consume(&mut end_offset, &mut orientation) {
         end_offset += original_start_offset;
-        segment_index = segments.PopulateItemsFromFontOrientation(
+        segment_index = InlineItemSegmentsPopulateItemsFromFontOrientation(
+            segments,
             start_offset,
             end_offset,
             orientation,
@@ -152,7 +152,7 @@ fn InlineItemSegmentsAppendMixedFontOrientation(
 }
 
 // cpp: layoutng_inline/inline_item_segment.cc:191-223
-fn InlineItemSegmentsPopulateItemsFromFontOrientation(
+pub fn InlineItemSegmentsPopulateItemsFromFontOrientation(
     segments: &mut InlineItemSegments,
     start_offset: u32,
     end_offset: u32,
@@ -170,7 +170,7 @@ fn InlineItemSegmentsPopulateItemsFromFontOrientation(
         segments.segments_[(segment_index - 1) as usize].EndOffset()
     };
     if start_offset != previous_end {
-        segments.Split(segment_index, start_offset);
+        InlineItemSegmentsSplit(segments, segment_index, start_offset);
         segment_index += 1;
     }
     loop {
@@ -183,7 +183,7 @@ fn InlineItemSegmentsPopulateItemsFromFontOrientation(
             break;
         }
         if end_offset < current_end {
-            segments.Split(segment_index, end_offset);
+            InlineItemSegmentsSplit(segments, segment_index, end_offset);
             segment_index += 1;
             break;
         }
@@ -193,7 +193,7 @@ fn InlineItemSegmentsPopulateItemsFromFontOrientation(
 }
 
 // cpp: layoutng_inline/inline_item_segment.cc:225-232
-fn InlineItemSegmentsSplit(
+pub fn InlineItemSegmentsSplit(
     segments: &mut InlineItemSegments,
     index: u32,
     offset: u32,
@@ -209,7 +209,7 @@ fn InlineItemSegmentsSplit(
 }
 
 // cpp: layoutng_inline/inline_item_segment.cc:234-238
-fn InlineItemSegmentsAdjustOffsets(
+pub fn InlineItemSegmentsAdjustOffsets(
     segments: &mut InlineItemSegments,
     map: &TextOffsetMap,
 ) {
@@ -219,7 +219,7 @@ fn InlineItemSegmentsAdjustOffsets(
 }
 
 // cpp: layoutng_inline/inline_item_segment.cc:240-253
-fn InlineItemSegmentsComputeItemIndex(
+pub fn InlineItemSegmentsComputeItemIndex(
     segments: &mut InlineItemSegments,
     items: &HeapVector<Member<InlineItem>>,
 ) {
@@ -243,7 +243,7 @@ fn InlineItemSegmentsComputeItemIndex(
 }
 
 // cpp: layoutng_inline/inline_item_segment.cc:255-273
-fn InlineItemSegmentsShapeText(
+pub fn InlineItemSegmentsShapeText(
     segments: &InlineItemSegments,
     shaper: *const HarfBuzzShaper,
     font: *const Font,
@@ -254,7 +254,7 @@ fn InlineItemSegmentsShapeText(
     options: ShapeOptions,
 ) -> *mut ShapeResult {
     let mut ranges = Vec::<RunSegmenterRange>::new();
-    let mut iterator = segments.Ranges(start_offset, end_offset, item_index);
+    let mut iterator = InlineItemSegmentsRanges(segments, start_offset, end_offset, item_index);
     while !iterator.IsDone() {
         ranges.push(*iterator.Get());
         iterator.Increment();
@@ -273,154 +273,3 @@ fn InlineItemSegmentsShapeText(
     result
 }
 
-// cpp: layoutng/internal/inline_item_segment.h:96-177
-pub trait InlineItemSegmentsAlgorithms {
-    fn OffsetForSegment(&self, segment: &InlineItemSegment) -> u32;
-    fn ComputeSegments(&mut self, segmenter: *mut RunSegmenter, range: *mut RunSegmenterRange);
-    fn AppendMixedFontOrientation(
-        &mut self,
-        text_content: &String,
-        start_offset: u32,
-        end_offset: u32,
-        segment_index: u32,
-    ) -> u32;
-    fn AdjustOffsets(&mut self, offset_map: &TextOffsetMap);
-    fn ComputeItemIndex(&mut self, items: &HeapVector<Member<InlineItem>>);
-    fn Ranges(
-        &self,
-        start_offset: u32,
-        end_offset: u32,
-        item_index: u32,
-    ) -> InlineItemSegmentsIterator<'_>;
-    fn ShapeText(
-        &self,
-        shaper: *const HarfBuzzShaper,
-        font: *const Font,
-        direction: TextDirection,
-        start_offset: u32,
-        end_offset: u32,
-        item_index: u32,
-        options: ShapeOptions,
-    ) -> *mut ShapeResult;
-    fn ShapeTextDefault(
-        &self,
-        shaper: *const HarfBuzzShaper,
-        font: *const Font,
-        direction: TextDirection,
-        start_offset: u32,
-        end_offset: u32,
-        item_index: u32,
-    ) -> *mut ShapeResult;
-    fn PopulateItemsFromFontOrientation(
-        &mut self,
-        start_offset: u32,
-        end_offset: u32,
-        orientation: RenderOrientation,
-        segment_index: u32,
-    ) -> u32;
-    fn Split(&mut self, index: u32, offset: u32);
-    fn CheckOffset(&self, offset: u32, segment: *const InlineItemSegment);
-}
-
-impl InlineItemSegmentsAlgorithms for InlineItemSegments {
-    fn OffsetForSegment(&self, segment: &InlineItemSegment) -> u32 {
-        InlineItemSegmentsOffsetForSegment(self, segment)
-    }
-    fn ComputeSegments(&mut self, segmenter: *mut RunSegmenter, range: *mut RunSegmenterRange) {
-        InlineItemSegmentsComputeSegments(self, segmenter, range)
-    }
-    fn AppendMixedFontOrientation(
-        &mut self,
-        text_content: &String,
-        start_offset: u32,
-        end_offset: u32,
-        segment_index: u32,
-    ) -> u32 {
-        InlineItemSegmentsAppendMixedFontOrientation(
-            self,
-            text_content,
-            start_offset,
-            end_offset,
-            segment_index,
-        )
-    }
-    fn AdjustOffsets(&mut self, offset_map: &TextOffsetMap) {
-        InlineItemSegmentsAdjustOffsets(self, offset_map)
-    }
-    fn ComputeItemIndex(&mut self, items: &HeapVector<Member<InlineItem>>) {
-        InlineItemSegmentsComputeItemIndex(self, items)
-    }
-    fn Ranges(
-        &self,
-        start_offset: u32,
-        end_offset: u32,
-        item_index: u32,
-    ) -> InlineItemSegmentsIterator<'_> {
-        InlineItemSegmentsRanges(self, start_offset, end_offset, item_index)
-    }
-    fn ShapeText(
-        &self,
-        shaper: *const HarfBuzzShaper,
-        font: *const Font,
-        direction: TextDirection,
-        start_offset: u32,
-        end_offset: u32,
-        item_index: u32,
-        options: ShapeOptions,
-    ) -> *mut ShapeResult {
-        InlineItemSegmentsShapeText(
-            self,
-            shaper,
-            font,
-            direction,
-            start_offset,
-            end_offset,
-            item_index,
-            options,
-        )
-    }
-    fn ShapeTextDefault(
-        &self,
-        shaper: *const HarfBuzzShaper,
-        font: *const Font,
-        direction: TextDirection,
-        start_offset: u32,
-        end_offset: u32,
-        item_index: u32,
-    ) -> *mut ShapeResult {
-        InlineItemSegmentsShapeText(
-            self,
-            shaper,
-            font,
-            direction,
-            start_offset,
-            end_offset,
-            item_index,
-            ShapeOptions::default(),
-        )
-    }
-    fn PopulateItemsFromFontOrientation(
-        &mut self,
-        start_offset: u32,
-        end_offset: u32,
-        orientation: RenderOrientation,
-        segment_index: u32,
-    ) -> u32 {
-        InlineItemSegmentsPopulateItemsFromFontOrientation(
-            self,
-            start_offset,
-            end_offset,
-            orientation,
-            segment_index,
-        )
-    }
-    fn Split(&mut self, index: u32, offset: u32) {
-        InlineItemSegmentsSplit(self, index, offset)
-    }
-    #[cfg(debug_assertions)]
-    fn CheckOffset(&self, offset: u32, segment: *const InlineItemSegment) {
-        InlineItemSegmentsCheckOffset(self, offset, segment)
-    }
-    #[cfg(not(debug_assertions))]
-    fn CheckOffset(&self, _offset: u32, _segment: *const InlineItemSegment) {}
-}

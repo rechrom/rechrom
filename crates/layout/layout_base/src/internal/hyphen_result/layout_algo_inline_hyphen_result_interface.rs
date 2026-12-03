@@ -24,7 +24,8 @@ impl Default for HyphenResult {
 
 impl HyphenResult {
     // cpp: layoutng/internal/hyphen_result.h:22-22,34-34: the shaping
-    // constructor and Shape are `HyphenResultAlgorithms` (layout_algo_inline).
+    // constructor and Shape are `layout_algo_inline::hyphen_result::{HyphenResultNew,
+    // ShapeHyphenResult}`.
 
     // cpp: layoutng/internal/hyphen_result.h:24-24
     pub fn Trace(&self, visitor: &mut Visitor) {

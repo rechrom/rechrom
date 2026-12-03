@@ -2,8 +2,6 @@
 // inline_box_state.cc are pending in this same package.
 #![allow(non_snake_case)]
 
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use font_engine::fonts::font_baseline::FontBaseline;
 use font_engine::fonts::font_height::FontHeight;
 use font_engine::fonts::shaping::shape_result_view::ShapeResultView;
@@ -1587,7 +1585,8 @@ impl BoxData {
                 let oof_box =
                     BlockNode::new(To::<LayoutBox>(child.out_of_flow_positioned_box.Get()));
                 let static_offset = LogicalOffset::from(child.rect.offset - rect_offset);
-                box_builder.AddOutOfFlowInlineChildCandidate(
+                crate::line_box_fragment_builder::FragmentBuilderAddOutOfFlowInlineChildCandidate(
+                    &mut box_builder,
                     oof_box,
                     &static_offset,
                     child.container_writing_direction,

@@ -1,8 +1,6 @@
 // C++: layoutng_inline/line_break_candidate.h/.cc.
 #![allow(non_snake_case)]
 
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 
@@ -12,19 +10,8 @@ use layout_base::internal::inline_item_result::InlineItemResult;
 use layout_base::internal::inline_item_text_index::InlineItemTextIndex;
 
 use crate::line_break_point::LineBreakPoint;
+use crate::line_breaker::LineBreaker;
 use crate::line_info::LineInfo;
-
-// The source LineBreaker owns this behavior. The trait passes AppendLine's
-// callback into the line breaker's translated candidate collector without
-// moving the algorithm into this file.
-pub trait CandidateLineBreaker {
-    fn AppendCandidates(
-        &mut self,
-        item_result: &InlineItemResult,
-        line_info: &LineInfo,
-        context: &mut LineBreakCandidateContext<'_>,
-    );
-}
 
 // cpp: layoutng_inline/line_break_candidate.h:23-58
 #[repr(C)]
@@ -248,7 +235,7 @@ impl<'a> LineBreakCandidateContext<'a> {
     pub fn AppendLine(
         &mut self,
         line_info: &mut LineInfo,
-        line_breaker: &mut dyn CandidateLineBreaker,
+        line_breaker: &mut LineBreaker,
     ) -> bool {
         let last_index = if RuntimeEnabledFeatures::SkipOofItemForBreakCandidateEnabled() {
             Self::LastNonOutOfFlowPositionedItemResult(line_info)

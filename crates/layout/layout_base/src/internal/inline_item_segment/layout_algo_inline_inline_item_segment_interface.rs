@@ -11,7 +11,7 @@ use super::super::inline_item::InlineItem;
 // clone; snapshot layoutng_inline/inline_item_segment.cc) are defined here,
 // with the fragment-tree data that stores them. Segmentation, orientation,
 // splitting and shaping are inline-algorithm code:
-// `layout_algo_inline::inline_item_segment::InlineItemSegmentsAlgorithms`.
+// the `InlineItemSegments*` functions of `layout_algo_inline::inline_item_segment`.
 // cpp: layoutng_inline/inline_item_segment.cc:18-34
 const SCRIPT_BITS: u32 = InlineItemSegment::kScriptBits;
 const PRIORITY_BITS: u32 = InlineItemSegment::kFontFallbackPriorityBits;
@@ -233,7 +233,7 @@ impl InlineItemSegments {
     // cpp: layoutng/internal/inline_item_segment.h:119-177: ComputeSegments,
     // AppendMixedFontOrientation, AdjustOffsets, ComputeItemIndex, Ranges,
     // ShapeText, PopulateItemsFromFontOrientation, Split, CheckOffset and
-    // OffsetForSegment are `InlineItemSegmentsAlgorithms` (layout_algo_inline).
+    // OffsetForSegment are `layout_algo_inline::inline_item_segment` functions.
 
     // cpp: layoutng/internal/inline_item_segment.h:157-160
     pub fn Trace(&self, visitor: &mut Visitor) {

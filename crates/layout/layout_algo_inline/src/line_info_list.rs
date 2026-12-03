@@ -1,8 +1,6 @@
 // C++: layoutng_inline/line_info_list.h.
 #![allow(non_snake_case)]
 
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use std::ops::{Index, IndexMut};
 
 use foundation::WtfSizeT;
@@ -21,6 +19,9 @@ pub struct LineInfoListState {
 // The C++ base uses a zero-length trailing array and is backed by a derived
 // fixed-size class. A trait keeps that base interface while each implementor
 // owns its slots directly; no self-referential pointer is stored.
+// Kept: the LineInfoList base of LineInfoListOf<max_lines>, two real
+// instantiations (kMaxLinesForOptimal, kMaxLinesForBalance) behind one
+// LineInfoList& as in the source.
 pub trait LineInfoList {
     fn State(&self) -> &LineInfoListState;
     fn StateMut(&mut self) -> &mut LineInfoListState;

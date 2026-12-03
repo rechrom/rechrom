@@ -1,8 +1,6 @@
 // C++: layoutng_inline/inline_item_result.cc.
 #![allow(non_snake_case)]
 
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use foundation::{Member, String, StringView};
 use layout_base::internal::inline_item::{InlineItem, InlineItemType};
 use layout_base::internal::inline_item_result::{InlineItemResult, InlineItemResults};
@@ -38,7 +36,7 @@ pub fn InlineItemResultShapeHyphen(result: &mut InlineItemResult) {
     debug_assert!(!item.is_null());
     let style = unsafe { &*item }.Style();
     debug_assert!(!style.is_null());
-    result.hyphen.Shape(unsafe { &*style });
+    crate::hyphen_result::ShapeHyphenResult(&mut result.hyphen, unsafe { &*style });
 }
 
 // cpp: layoutng_inline/inline_item_result.cc:35-60
@@ -105,7 +103,7 @@ pub fn InlineItemResultToString(
         let ruby_column =
             unsafe { &*(result.ruby_column.Get() as *const InlineItemResultRubyColumn) };
         for child in ruby_column.base_line.Results() {
-            builder.push_string(&child.ToString(ifc_text_content, &child_indent));
+            builder.push_string(&InlineItemResultToString(child, ifc_text_content, &child_indent));
             builder.push_str("\n");
         }
         for (index, annotation_line) in ruby_column.annotation_line_list.iter().enumerate() {
@@ -114,7 +112,7 @@ pub fn InlineItemResultToString(
             builder.push_string(&String::Number(index));
             builder.push_str("]: [\n");
             for child in annotation_line.Results() {
-                builder.push_string(&child.ToString(ifc_text_content, &child_indent));
+                builder.push_string(&InlineItemResultToString(child, ifc_text_content, &child_indent));
                 builder.push_str("\n");
             }
         }
@@ -159,66 +157,6 @@ pub fn FindTextScaleInternalFromInline(
     TextFitBlockScale {
         paint_scale: 1.0,
         scaled_font: std::ptr::null(),
-    }
-}
-
-// cpp: layoutng/internal/inline_item_result.h:73-78,99-110
-// Out-of-line members of base's InlineItemResult record. Rust cannot add
-// inherent methods to a base type, so the line breaker reaches them through
-// this trait (imported with `crate::algorithms`).
-pub trait InlineItemResultAlgorithms {
-    fn new(
-        item: &InlineItem,
-        index: u32,
-        text_offset: &TextOffsetRange,
-        break_anywhere_if_overflow: bool,
-        should_create_line_box: bool,
-        has_unpositioned_floats: bool,
-    ) -> InlineItemResult;
-    fn ShapeHyphen(&mut self);
-    #[cfg(debug_assertions)]
-    fn CheckConsistency(&self, allow_null_shape_result: bool);
-    #[cfg(debug_assertions)]
-    fn CheckConsistencyDefault(&self);
-    fn ToString(&self, ifc_text_content: &String, indent: &String) -> String;
-    fn ToStringDefaultIndent(&self, ifc_text_content: &String) -> String;
-}
-
-impl InlineItemResultAlgorithms for InlineItemResult {
-    fn new(
-        item: &InlineItem,
-        index: u32,
-        text_offset: &TextOffsetRange,
-        break_anywhere_if_overflow: bool,
-        should_create_line_box: bool,
-        has_unpositioned_floats: bool,
-    ) -> InlineItemResult {
-        InlineItemResultNew(
-            item,
-            index,
-            text_offset,
-            break_anywhere_if_overflow,
-            should_create_line_box,
-            has_unpositioned_floats,
-        )
-    }
-    fn ShapeHyphen(&mut self) {
-        InlineItemResultShapeHyphen(self)
-    }
-
-    #[cfg(debug_assertions)]
-    fn CheckConsistency(&self, allow_null_shape_result: bool) {
-        InlineItemResultCheckConsistency(self, allow_null_shape_result)
-    }
-    #[cfg(debug_assertions)]
-    fn CheckConsistencyDefault(&self) {
-        InlineItemResultCheckConsistency(self, false)
-    }
-    fn ToString(&self, ifc_text_content: &String, indent: &String) -> String {
-        InlineItemResultToString(self, ifc_text_content, indent)
-    }
-    fn ToStringDefaultIndent(&self, ifc_text_content: &String) -> String {
-        InlineItemResultToString(self, ifc_text_content, &String::from(""))
     }
 }
 

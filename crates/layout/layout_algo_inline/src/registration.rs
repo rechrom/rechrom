@@ -4,8 +4,6 @@
 // linked in the shared LayoutNG/inline assembly before enabling this module.
 #![allow(non_snake_case)]
 
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use foundation::{MakeGarbageCollected, PhysicalRect, To, WritingMode};
 use crate::break_token::BreakToken;
 use crate::inline_cursor::InlineCursor;
@@ -45,7 +43,7 @@ fn LayoutInlineAlgorithm(
     context: *mut InlineChildLayoutContext,
 ) -> *const LayoutResult {
     let _trace = browser_tracing::span("layout", "layout_algo_inline.Layout");
-    node.Layout(space, break_token, column_spanner_path, context)
+    crate::inline_node::InlineNodeLayout(node, space, break_token, column_spanner_path, context)
 }
 
 // cpp: layoutng_inline/assembly.cc:30-36
@@ -56,7 +54,7 @@ fn MeasureInline(
     float_input: &MinMaxSizesFloatInput,
 ) -> MinMaxSizesResult {
     let _trace = browser_tracing::span("layout", "layout_algo_inline.Measure");
-    node.ComputeMinMaxSizes(writing_mode, space, float_input)
+    crate::inline_node::InlineNodeComputeMinMaxSizes(node, writing_mode, space, float_input)
 }
 
 // cpp: layoutng_inline/assembly.cc:38-42
@@ -177,7 +175,7 @@ pub fn Register(registry: &mut LayoutRegistry) {
     registry.objects.recalc_text_combine_contents_ink_overflow =
         Some(RecalcTextCombineContentsInkOverflow);
     registry.algorithms.inline_support.is_block_level = Some(|node| {
-        node.PrepareLayoutIfNeeded();
+        crate::inline_node::InlineNodePrepareLayoutIfNeeded(&node);
         let block = unsafe { &*node.GetLayoutBlockFlow() };
         let data = unsafe { &*block.GetInlineNodeData() };
         data.IsBlockLevel()

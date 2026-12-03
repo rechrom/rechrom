@@ -1,9 +1,6 @@
 // C++: layoutng_inline/text_auto_space.h/.cc.
 #![allow(non_snake_case)]
 
-#[allow(unused_imports)]
-use crate::algorithms::*;
-use std::ptr::NonNull;
 
 use font_engine::fonts::shaping::shape_result::OffsetWithSpacing;
 use font_engine::text::implementation::character::Character;
@@ -72,18 +69,14 @@ fn mask_ruby_annotations(text: &String, items: &[Member<InlineItem>]) -> String 
     String::from_utf16(&buffer)
 }
 
-// cpp: layoutng_inline/text_auto_space.h:28-32
-pub trait TextAutoSpaceCallback {
-    fn DidApply(&mut self, offsets: &[OffsetWithSpacing]);
-}
-
 // cpp: layoutng_inline/text_auto_space.h:23-58
-pub struct TextAutoSpace<'callback> {
+// The test-only TextAutoSpace::Callback (text_auto_space.h:28-32,51-53,57)
+// has no production caller and is not translated.
+pub struct TextAutoSpace {
     may_apply_: bool,
-    callback_for_testing_: Option<NonNull<dyn TextAutoSpaceCallback + 'callback>>,
 }
 
-impl<'callback> TextAutoSpace<'callback> {
+impl TextAutoSpace {
     // cpp: layoutng_inline/text_auto_space.h:60-75
     pub fn new(data: &InlineItemsData) -> Self {
         let units = data.text_content.Span16().unwrap_or_default();
@@ -98,7 +91,6 @@ impl<'callback> TextAutoSpace<'callback> {
             .any(|unit| Character::MayNeedEastAsianSpacing(i32::from(*unit)));
         Self {
             may_apply_: !is_latin1 && has_autospace_text && has_candidate,
-            callback_for_testing_: None,
         }
     }
 
@@ -113,18 +105,10 @@ impl<'callback> TextAutoSpace<'callback> {
             self.Apply(node, data);
         }
     }
-
-    // cpp: layoutng_inline/text_auto_space.h:51-53
-    pub fn SetCallbackForTesting(
-        &mut self,
-        callback: Option<&'callback mut dyn TextAutoSpaceCallback>,
-    ) {
-        self.callback_for_testing_ = callback.map(NonNull::from);
-    }
 }
 
 // cpp: layoutng_inline/text_auto_space.cc:78-239
-struct SpacingApplier<'items, 'callback> {
+struct SpacingApplier<'items> {
     item_end_offset_: u32,
     is_disabled_: bool,
     is_disabled_by_style_: bool,
@@ -135,15 +119,13 @@ struct SpacingApplier<'items, 'callback> {
     items_: &'items [Member<InlineItem>],
     item_index_: usize,
     offsets_with_spacing_: Vec<OffsetWithSpacing>,
-    callback_for_testing_: Option<NonNull<dyn TextAutoSpaceCallback + 'callback>>,
 }
 
-impl<'items, 'callback> SpacingApplier<'items, 'callback> {
+impl<'items> SpacingApplier<'items> {
     // cpp: layoutng_inline/text_auto_space.cc:95-122
     fn new(
         offset: u32,
         items: &'items [Member<InlineItem>],
-        callback: Option<NonNull<dyn TextAutoSpaceCallback + 'callback>>,
         ignore_ruby_annotation: bool,
     ) -> Self {
         let mut result = Self {
@@ -157,7 +139,6 @@ impl<'items, 'callback> SpacingApplier<'items, 'callback> {
             items_: items,
             item_index_: 0,
             offsets_with_spacing_: Vec::new(),
-            callback_for_testing_: callback,
         };
         result.DidChangeItem();
         if result.ignore_ruby_annotation_ {
@@ -249,9 +230,6 @@ impl<'items, 'callback> SpacingApplier<'items, 'callback> {
         debug_assert!(!shape_result.is_null());
         unsafe { &mut *shape_result }.ApplyTextAutoSpacing(&self.offsets_with_spacing_);
         item.SetUnsafeToReuseShapeResult();
-        if let Some(mut callback) = self.callback_for_testing_ {
-            unsafe { callback.as_mut() }.DidApply(&self.offsets_with_spacing_);
-        }
         self.offsets_with_spacing_.clear();
     }
 
@@ -300,7 +278,7 @@ impl<'items, 'callback> SpacingApplier<'items, 'callback> {
     }
 }
 
-impl<'callback> TextAutoSpace<'callback> {
+impl TextAutoSpace {
     // cpp: layoutng_inline/text_auto_space.cc:243-312
     pub fn Apply(&mut self, node: &InlineNode, data: &mut InlineItemsData) {
         let text = &data.text_content;
@@ -317,7 +295,7 @@ impl<'callback> TextAutoSpace<'callback> {
 
         let mut last_type = EastAsianSpacingType::kOther;
         let mut is_last_wide = false;
-        let mut applier: Option<SpacingApplier<'_, 'callback>> = None;
+        let mut applier: Option<SpacingApplier<'_>> = None;
         let mut is_chinese: Option<bool> = None;
 
         // MutableData is used while ShapeText is preparing the node, before
@@ -372,7 +350,6 @@ impl<'callback> TextAutoSpace<'callback> {
                         applier = Some(SpacingApplier::new(
                             offset as u32,
                             &data.items,
-                            self.callback_for_testing_,
                             ignore_ruby_annotation,
                         ));
                     }

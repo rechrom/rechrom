@@ -2,8 +2,6 @@
 // instantiations share this Rust generic and retain their mapping modes.
 #![allow(non_snake_case)]
 
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use font_engine::text::implementation::character::Character;
 use font_engine::FontHeight;
 use foundation::{
@@ -102,7 +100,7 @@ fn AppendItem(
     end: u32,
     layout_object: *mut LayoutObject,
 ) -> *mut InlineItem {
-    let item = MakeGarbageCollected(InlineItem::new(type_, start, end, layout_object));
+    let item = MakeGarbageCollected(crate::inline_item::InlineItemNew(type_, start, end, layout_object));
     unsafe { &mut *items }.push_back(Member::from_ptr(item));
     item
 }
@@ -254,6 +252,8 @@ pub type InlineItemsBuilderForOffsetMapping = InlineItemsBuilderTemplate<OffsetM
 
 // C++ explicitly instantiates this template for exactly two mapping builders.
 // Each Rust mapping implementation supplies the same compile-time selection.
+// Kept: the MappingBuilder template parameter of InlineItemsBuilderTemplate,
+// two real impls (EmptyOffsetMappingBuilder, OffsetMappingBuilder).
 pub trait InlineItemsMappingMode: Default {
     type SourceNodeScope;
     const NEEDS_BOX_INFO: bool;

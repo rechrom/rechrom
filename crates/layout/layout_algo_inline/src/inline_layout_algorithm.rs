@@ -2,8 +2,6 @@
 // mapped; same-package callees and the shared inline assembly remain pending.
 #![allow(non_snake_case)]
 
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use font_engine::fonts::shaping::harfbuzz_shaper::HarfBuzzShaper;
 use font_engine::fonts::shaping::shape_result_view::ShapeResultView;
 use font_engine::text::implementation::character::Character;
@@ -915,7 +913,7 @@ impl InlineLayoutAlgorithm {
         if RuntimeEnabledFeatures::CssTextFitEnabled() && self.apply_text_fit_ {
             let mut scale = line_info.TextFitScale();
             if scale < 1.0 {
-                if let Some(min_size) = self.base_.node_.MinimumFontPhysicalSize() {
+                if let Some(min_size) = crate::inline_node::InlineNodeMinimumFontPhysicalSize(&self.base_.node_) {
                     let original_size = unsafe { &*line_style.GetFont() }
                         .GetFontDescription()
                         .ComputedSize();

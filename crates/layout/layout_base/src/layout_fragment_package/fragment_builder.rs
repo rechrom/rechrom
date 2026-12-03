@@ -1099,7 +1099,7 @@ impl FragmentBuilder {
     // cpp: layoutng_fragment_tree/fragment_builder.h:250-254
     // AddOutOfFlowInlineChildCandidate is defined by the inline package
     // (line_box_fragment_builder.cc), only inline layout calls it:
-    // `layout_algo_inline::line_box_fragment_builder::FragmentBuilderInlineAlgorithms`.
+    // `layout_algo_inline::line_box_fragment_builder::FragmentBuilderAddOutOfFlowInlineChildCandidate`.
 
     // cpp: layoutng_fragment_tree/fragment_builder.h:244-245
     // cpp: layoutng_fragment_tree/fragment_builder.cc:646-653

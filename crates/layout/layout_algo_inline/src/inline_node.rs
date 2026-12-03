@@ -3,8 +3,6 @@
 // source-mapped. Shared assembly and external font interfaces remain pending.
 #![allow(non_snake_case)]
 
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use font_engine::fonts::font_description::FontDescription;
 use font_engine::fonts::font_width_variant::FontWidthVariant;
 use font_engine::fonts::shaping::ng_shape_cache::{ShapeCacheKey, ShaperResult};
@@ -292,7 +290,8 @@ impl<'a> ReusingTextShaper<'a> {
         let direction = start_item.Direction();
         let segments = unsafe { &*self.data }.segments.Get();
         if !segments.is_null() {
-            return unsafe { &*segments }.ShapeText(
+            return crate::inline_item_segment::InlineItemSegmentsShapeText(
+                unsafe { &*segments },
                 &self.shaper,
                 font,
                 direction,
@@ -673,7 +672,7 @@ pub fn InlineNodeGetOffsetMapping(
     }
     let node = InlineNode::new(block);
     assert!(node.IsPrepareLayoutFinished());
-    node.ComputeOffsetMappingIfNeeded()
+    InlineNodeComputeOffsetMappingIfNeeded(&node)
 }
 
 // cpp: layoutng_inline/inline_node.cc:722-1023
@@ -1026,13 +1025,14 @@ pub fn InlineNodeSetTextWithOffset(
     collect_inlines_internal(&mut builder, previous_data);
     builder.DidFinishCollectInlines(unsafe { &mut *data });
     editor.Run();
-    node.SegmentText(data, std::ptr::null_mut());
-    node.ShapeTextIncludingFirstLine(
+    InlineNodeSegmentText(&node, data, std::ptr::null_mut());
+    InlineNodeShapeTextIncludingFirstLine(
+        &node,
         data,
         &unsafe { &*previous_data }.text_content,
         &unsafe { &*previous_data }.items,
     );
-    node.AssociateItemsWithInlines(data);
+    InlineNodeAssociateItemsWithInlines(&node, data);
     true
 }
 
@@ -1171,7 +1171,7 @@ pub fn InlineNodePrepareLayoutIfNeeded(this: &InlineNode) {
         block_flow.ResetInlineNodeData();
     }
 
-    this.PrepareLayout(previous_data);
+    InlineNodePrepareLayout(this, previous_data);
 
     if !previous_data.is_null() {
         // The old GC allocation survives until collection; release its large
@@ -1189,28 +1189,28 @@ pub fn InlineNodePrepareLayout(
 ) {
     let data = this.MutableData();
     debug_assert!(!data.is_null());
-    this.CollectInlines(data, previous_data);
-    this.SegmentText(data, previous_data);
+    InlineNodeCollectInlines(this, data, previous_data);
+    InlineNodeSegmentText(this, data, previous_data);
     let previous_text = if previous_data.is_null() {
         std::ptr::null()
     } else {
         unsafe { &(&*previous_data).text_content }
     };
-    this.ShapeTextIncludingFirstLine(data, previous_text, std::ptr::null());
-    this.AssociateItemsWithInlines(data);
+    InlineNodeShapeTextIncludingFirstLine(this, data, previous_text, std::ptr::null());
+    InlineNodeAssociateItemsWithInlines(this, data);
     debug_assert_eq!(data, this.MutableData());
 
     let block_flow = unsafe { &mut *this.GetLayoutBlockFlow() };
     block_flow.ClearNeedsCollectInlines();
     if this.IsTextCombine() {
-        this.AdjustFontForTextCombineUprightAll();
+        InlineNodeAdjustFontForTextCombineUprightAll(this);
     }
 
     #[cfg(feature = "expensive_dchecks")]
     {
         let data = unsafe { &mut *data };
         debug_assert!(data.offset_mapping.Get().is_null());
-        this.ComputeOffsetMappingIfNeeded();
+        InlineNodeComputeOffsetMappingIfNeeded(this);
         debug_assert!(!data.offset_mapping.Get().is_null());
         data.offset_mapping.Clear();
     }
@@ -1222,12 +1222,12 @@ pub fn InlineNodeSegmentText(
     data: *mut InlineNodeData,
     previous_data: *mut InlineNodeData,
 ) {
-    this.SegmentBidiRuns(data);
-    this.SegmentScriptRuns(data, previous_data);
-    this.SegmentFontOrientation(data);
+    InlineNodeSegmentBidiRuns(this, data);
+    InlineNodeSegmentScriptRuns(this, data, previous_data);
+    InlineNodeSegmentFontOrientation(this, data);
     let data = unsafe { &mut *data };
     if !data.segments.Get().is_null() {
-        unsafe { &mut *data.segments.Get() }.ComputeItemIndex(&data.items);
+        crate::inline_item_segment::InlineItemSegmentsComputeItemIndex(unsafe { &mut *data.segments.Get() }, &data.items);
     }
 }
 
@@ -1284,7 +1284,7 @@ pub fn InlineNodeSegmentScriptRuns(
                 render_orientation: RenderOrientation::kOrientationKeep,
                 font_fallback_priority: FontFallbackPriority::kText,
             };
-            layout_base::internal::inline_item::InlineItem::SetSegmentData(&range, &mut data.items);
+            crate::inline_item::InlineItemSetSegmentData(&range, &mut data.items);
         }
         data.segments.Clear();
         return;
@@ -1298,7 +1298,7 @@ pub fn InlineNodeSegmentScriptRuns(
     let consumed = segmenter.Consume(&mut range);
     debug_assert!(consumed);
     if range.end == text_content.length() {
-        layout_base::internal::inline_item::InlineItem::SetSegmentData(&range, &mut data.items);
+        crate::inline_item::InlineItemSetSegmentData(&range, &mut data.items);
         data.segments.Clear();
         return;
     }
@@ -1306,7 +1306,11 @@ pub fn InlineNodeSegmentScriptRuns(
     if data.segments.Get().is_null() {
         data.segments = Member::from_ptr(MakeGarbageCollected(InlineItemSegments::default()));
     }
-    unsafe { &mut *data.segments.Get() }.ComputeSegments(&mut segmenter, &mut range);
+    crate::inline_item_segment::InlineItemSegmentsComputeSegments(
+        unsafe { &mut *data.segments.Get() },
+        &mut segmenter,
+        &mut range,
+    );
     debug_assert_eq!(range.end, text_content.length());
 }
 
@@ -1358,7 +1362,8 @@ pub fn InlineNodeSegmentFontOrientation(
                 ));
                 debug_assert_eq!(text_content.length(), segments_ref.EndOffset());
             }
-            segment_index = unsafe { &mut *segments }.AppendMixedFontOrientation(
+            segment_index = crate::inline_item_segment::InlineItemSegmentsAppendMixedFontOrientation(
+                unsafe { &mut *segments },
                 text_content,
                 item.StartOffset(),
                 item.EndOffset(),
@@ -1458,7 +1463,7 @@ pub fn InlineNodeSegmentBidiRuns(this: &InlineNode, data: *mut InlineNodeData) {
         let mut level = 0u8;
         let end = bidi.GetLogicalRun(start, &mut level);
         if out_of_flow_items.is_empty() {
-            item_index = InlineItem::SetBidiLevelForItemsDefault(items, item_index, end, level);
+            item_index = crate::inline_item::InlineItemSetBidiLevelForItems(items, item_index, end, level, 0);
         } else {
             let mut num_out_of_flow_in_this_run = 0u32;
             while end > out_of_flow_items[out_of_flow_item_index].text_offset {
@@ -1469,7 +1474,7 @@ pub fn InlineNodeSegmentBidiRuns(this: &InlineNode, data: *mut InlineNodeData) {
                 out_of_flow_item_index += 1;
                 num_out_of_flow_in_this_run += 1;
             }
-            item_index = InlineItem::SetBidiLevelForItems(
+            item_index = crate::inline_item::InlineItemSetBidiLevelForItems(
                 items,
                 item_index,
                 end - out_of_flow_item_index as u32,
@@ -1590,7 +1595,7 @@ pub fn InlineNodeShapeText(
     );
     let mut auto_space = TextAutoSpace::new(data_ref);
     let allow_shape_cache =
-        this.IsNGShapeCacheAllowed(&text_content, override_font, &data_ref.items, &mut spacing)
+        InlineNodeIsNGShapeCacheAllowed(this, &text_content, override_font, &data_ref.items, &mut spacing)
             && !auto_space.MayApply();
     let reusable_items = if previous_items.is_null() {
         None
@@ -1889,7 +1894,7 @@ pub fn InlineNodeShapeTextForFirstLineIfNeeded(
             && needs_reshape
             && !offset_map.IsEmpty()
         {
-            unsafe { &mut *cloned_segments }.AdjustOffsets(&offset_map);
+            crate::inline_item_segment::InlineItemSegmentsAdjustOffsets(unsafe { &mut *cloned_segments }, &offset_map);
         }
     }
 
@@ -1897,7 +1902,7 @@ pub fn InlineNodeShapeTextForFirstLineIfNeeded(
     InlineItem::CheckIndex(&mut first_line_items_ref.items);
 
     if needs_reshape || first_line_needs_reshape(first_line_style, block_style) {
-        this.ShapeTextDefault(first_line_items);
+        InlineNodeShapeText(this, first_line_items, std::ptr::null(), std::ptr::null(), std::ptr::null());
     }
     if with_offset_map {
         unsafe { &mut *first_line_items.cast::<InlineItemsDataWithOffsetMap>() }.offset_map =
@@ -1917,8 +1922,8 @@ pub fn InlineNodeShapeTextIncludingFirstLine(
 ) {
     let data_ref = unsafe { &mut *data };
     InlineItem::UpdateIndex(&mut data_ref.items);
-    this.ShapeText(data.cast(), previous_text, previous_items, std::ptr::null());
-    this.ShapeTextForFirstLineIfNeeded(data);
+    InlineNodeShapeText(this, data.cast(), previous_text, previous_items, std::ptr::null());
+    InlineNodeShapeTextForFirstLineIfNeeded(this, data);
 }
 
 // cpp: layoutng_inline/inline_node.cc:1921-1953
@@ -1972,7 +1977,7 @@ pub fn InlineNodeLayout(
     column_spanner_path: *const ColumnSpannerPath,
     context: *mut ForwardInlineChildLayoutContext,
 ) -> *const LayoutResult {
-    this.PrepareLayoutIfNeeded();
+    InlineNodePrepareLayoutIfNeeded(this);
     let inline_break_token = To::<InlineBreakToken>(break_token);
     let mut algorithm = InlineLayoutAlgorithm::new(
         this.clone(),
@@ -1986,7 +1991,7 @@ pub fn InlineNodeLayout(
 
 // cpp: layoutng_inline/inline_node.cc:1073-1076
 pub fn InlineNodeEnsureData(this: &InlineNode) -> *const InlineNodeData {
-    this.PrepareLayoutIfNeeded();
+    InlineNodePrepareLayoutIfNeeded(this);
     this.Data()
 }
 
@@ -2174,7 +2179,7 @@ impl<'a> MaxSizeFromMinSize<'a> {
         let style = unsafe { &*style_ptr };
         let tab_size = style.GetTabSize();
         let font = if RuntimeEnabledFeatures::TabSizeAncestorEnabled() {
-            self.node.FontForTab()
+            unsafe { &*InlineNodeFontForTab(self.node) }
         } else {
             unsafe { &*style.GetFont() }
         };
@@ -2428,7 +2433,7 @@ pub fn InlineNodeComputeMinMaxSizes(
     space: &ConstraintSpace,
     float_input: &MinMaxSizesFloatInput,
 ) -> MinMaxSizesResult {
-    this.PrepareLayoutIfNeeded();
+    InlineNodePrepareLayoutIfNeeded(this);
 
     let mut max_size_cache = MaxSizeCache::default();
     let mut sizes = MinMaxSizes::default();
@@ -2547,7 +2552,8 @@ pub fn InlineNodeAdjustFontForTextCombineUprightAll(this: &InlineNode) {
         if unsafe { &*compressed_font }.PrimaryFont().is_null() {
             continue;
         }
-        this.ShapeText(
+        InlineNodeShapeText(
+            this,
             this.MutableData().cast(),
             std::ptr::null(),
             std::ptr::null(),
@@ -2559,7 +2565,7 @@ pub fn InlineNodeAdjustFontForTextCombineUprightAll(this: &InlineNode) {
         }
     }
 
-    this.ShapeTextDefault(this.MutableData().cast());
+    InlineNodeShapeText(this, this.MutableData().cast(), std::ptr::null(), std::ptr::null(), std::ptr::null());
     debug_assert_eq!(
         content_width,
         calculate_width_for_text_combine(this.ItemsData(false))
@@ -2568,165 +2574,3 @@ pub fn InlineNodeAdjustFontForTextCombineUprightAll(this: &InlineNode) {
     text_combine_ref.SetScaleX(desired_width / content_width);
 }
 
-// cpp: layoutng/internal/inline_node.h:48-198
-// The out-of-line InlineNode members (Chromium core/layout/inline/inline_node.cc).
-// InlineNode is declared by base (LayoutInputNode subtype); Rust cannot add
-// inherent methods there from this crate, so the inline sources and block's
-// inline extension reach them through this trait (`crate::algorithms`).
-// Base calls only the header accessors (defined with the declaration) and
-// GetOffsetMapping (registry slot `InlineLayoutSupport::get_offset_mapping`).
-pub trait InlineNodeAlgorithms {
-    fn Layout(
-        &self,
-        space: &ConstraintSpace,
-        break_token: *const BreakToken,
-        spanner: *const ColumnSpannerPath,
-        context: *mut ForwardInlineChildLayoutContext,
-    ) -> *const LayoutResult;
-    fn ComputeMinMaxSizes(
-        &self,
-        mode: WritingMode,
-        space: &ConstraintSpace,
-        floats: &MinMaxSizesFloatInput,
-    ) -> MinMaxSizesResult;
-    fn IsStickyImagesQuirkForContentSize(&self) -> bool;
-    fn TextContentForStickyImagesQuirk(data: &InlineItemsData) -> String;
-    fn ComputeOffsetMappingIfNeeded(&self) -> *const OffsetMapping;
-    fn FontForTab(&self) -> &Font;
-    fn MinimumFontPhysicalSize(&self) -> Option<f32>;
-    fn PrepareLayoutIfNeeded(&self);
-    fn PrepareLayout(&self, previous: *mut InlineNodeData);
-    fn CollectInlines(&self, data: *mut InlineNodeData, previous: *mut InlineNodeData);
-    fn CollectInlinesDefault(&self, data: *mut InlineNodeData);
-    fn SegmentText(&self, data: *mut InlineNodeData, previous: *mut InlineNodeData);
-    fn SegmentScriptRuns(&self, data: *mut InlineNodeData, previous: *mut InlineNodeData);
-    fn SegmentFontOrientation(&self, data: *mut InlineNodeData);
-    fn SegmentBidiRuns(&self, data: *mut InlineNodeData);
-    fn ShapeText(
-        &self,
-        data: *mut InlineItemsData,
-        previous_text: *const String,
-        previous_items: *const InlineItems,
-        override_font: *const Font,
-    );
-    fn ShapeTextDefault(&self, data: *mut InlineItemsData);
-    fn ShapeTextForFirstLineIfNeeded(&self, data: *mut InlineNodeData);
-    fn ShapeTextIncludingFirstLine(
-        &self,
-        data: *mut InlineNodeData,
-        previous_text: *const String,
-        previous_items: *const InlineItems,
-    );
-    fn AssociateItemsWithInlines(&self, data: *mut InlineNodeData);
-    fn IsNGShapeCacheAllowed(
-        &self,
-        text: &String,
-        font: *const Font,
-        items: &InlineItems,
-        spacing: &mut ShapeResultSpacing,
-    ) -> bool;
-    fn AdjustFontForTextCombineUprightAll(&self);
-}
-
-impl InlineNodeAlgorithms for InlineNode {
-    fn Layout(
-        &self,
-        space: &ConstraintSpace,
-        break_token: *const BreakToken,
-        spanner: *const ColumnSpannerPath,
-        context: *mut ForwardInlineChildLayoutContext,
-    ) -> *const LayoutResult {
-        InlineNodeLayout(self, space, break_token, spanner, context)
-    }
-    fn ComputeMinMaxSizes(
-        &self,
-        mode: WritingMode,
-        space: &ConstraintSpace,
-        floats: &MinMaxSizesFloatInput,
-    ) -> MinMaxSizesResult {
-        InlineNodeComputeMinMaxSizes(self, mode, space, floats)
-    }
-    fn IsStickyImagesQuirkForContentSize(&self) -> bool {
-        InlineNodeIsStickyImagesQuirkForContentSize(self)
-    }
-    fn TextContentForStickyImagesQuirk(data: &InlineItemsData) -> String {
-        InlineNodeTextContentForStickyImagesQuirk(data)
-    }
-    fn ComputeOffsetMappingIfNeeded(&self) -> *const OffsetMapping {
-        InlineNodeComputeOffsetMappingIfNeeded(self)
-    }
-    fn FontForTab(&self) -> &Font {
-        unsafe { &*InlineNodeFontForTab(self) }
-    }
-    fn MinimumFontPhysicalSize(&self) -> Option<f32> {
-        InlineNodeMinimumFontPhysicalSize(self)
-    }
-    fn PrepareLayoutIfNeeded(&self) {
-        InlineNodePrepareLayoutIfNeeded(self)
-    }
-    fn PrepareLayout(&self, previous: *mut InlineNodeData) {
-        InlineNodePrepareLayout(self, previous)
-    }
-    fn CollectInlines(&self, data: *mut InlineNodeData, previous: *mut InlineNodeData) {
-        InlineNodeCollectInlines(self, data, previous)
-    }
-    fn CollectInlinesDefault(&self, data: *mut InlineNodeData) {
-        InlineNodeCollectInlines(self, data, std::ptr::null_mut())
-    }
-    fn SegmentText(&self, data: *mut InlineNodeData, previous: *mut InlineNodeData) {
-        InlineNodeSegmentText(self, data, previous)
-    }
-    fn SegmentScriptRuns(&self, data: *mut InlineNodeData, previous: *mut InlineNodeData) {
-        InlineNodeSegmentScriptRuns(self, data, previous)
-    }
-    fn SegmentFontOrientation(&self, data: *mut InlineNodeData) {
-        InlineNodeSegmentFontOrientation(self, data)
-    }
-    fn SegmentBidiRuns(&self, data: *mut InlineNodeData) {
-        InlineNodeSegmentBidiRuns(self, data)
-    }
-    fn ShapeText(
-        &self,
-        data: *mut InlineItemsData,
-        previous_text: *const String,
-        previous_items: *const InlineItems,
-        override_font: *const Font,
-    ) {
-        InlineNodeShapeText(self, data, previous_text, previous_items, override_font)
-    }
-    fn ShapeTextDefault(&self, data: *mut InlineItemsData) {
-        InlineNodeShapeText(
-            self,
-            data,
-            std::ptr::null(),
-            std::ptr::null(),
-            std::ptr::null(),
-        )
-    }
-    fn ShapeTextForFirstLineIfNeeded(&self, data: *mut InlineNodeData) {
-        InlineNodeShapeTextForFirstLineIfNeeded(self, data)
-    }
-    fn ShapeTextIncludingFirstLine(
-        &self,
-        data: *mut InlineNodeData,
-        previous_text: *const String,
-        previous_items: *const InlineItems,
-    ) {
-        InlineNodeShapeTextIncludingFirstLine(self, data, previous_text, previous_items)
-    }
-    fn AssociateItemsWithInlines(&self, data: *mut InlineNodeData) {
-        InlineNodeAssociateItemsWithInlines(self, data)
-    }
-    fn IsNGShapeCacheAllowed(
-        &self,
-        text: &String,
-        font: *const Font,
-        items: &InlineItems,
-        spacing: &mut ShapeResultSpacing,
-    ) -> bool {
-        InlineNodeIsNGShapeCacheAllowed(self, text, font, items, spacing)
-    }
-    fn AdjustFontForTextCombineUprightAll(&self) {
-        InlineNodeAdjustFontForTextCombineUprightAll(self)
-    }
-}

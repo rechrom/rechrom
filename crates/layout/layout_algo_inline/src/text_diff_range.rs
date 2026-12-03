@@ -1,8 +1,6 @@
 // C++: layoutng_inline/text_diff_range.h/.cc.
 #![allow(non_snake_case)]
 
-#[allow(unused_imports)]
-use crate::algorithms::*;
 #[cfg(feature = "expensive_dchecks")]
 use foundation::StringView;
 use foundation::{String, WtfSizeT};

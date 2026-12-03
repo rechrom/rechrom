@@ -17,7 +17,7 @@ use super::super::text_item_type::TextItemType;
 // consistency checks; snapshot layoutng_inline/inline_item.cc) are defined
 // here. The item-building members (constructor with ComputeBoxProperties,
 // Split, SetSegmentData, SetBidiLevelForItems) are inline-algorithm code:
-// `layout_algo_inline::inline_item::InlineItemAlgorithms`.
+// the `InlineItem*` functions of `layout_algo_inline::inline_item`.
 // Declarations without a translated body (untranslated stubs).
 unsafe extern "Rust" {
     fn InlineItemTypeToStringFromInline(type_: InlineItemType) -> &'static str;
@@ -154,7 +154,7 @@ impl Clone for InlineItem {
 
 impl InlineItem {
     // cpp: layoutng/internal/inline_item.h:66-78 (the constructor is
-    // `InlineItemAlgorithms::new` in layout_algo_inline).
+    // `layout_algo_inline::inline_item::InlineItemNew`).
 
     // cpp: layoutng_inline/inline_item.cc:85-108
     pub fn clone_adjusted(
@@ -465,7 +465,7 @@ impl InlineItem {
         }
         self.bidi_level_ = level;
     }
-    // SetBidiLevelForItems(Default): `InlineItemAlgorithms` in layout_algo_inline.
+    // SetBidiLevelForItems: `layout_algo_inline::inline_item`.
     // cpp: layoutng_inline/inline_item.cc:242-247
     pub fn UpdateIndex(items: &mut [Member<InlineItem>]) {
         let mut index = 0;

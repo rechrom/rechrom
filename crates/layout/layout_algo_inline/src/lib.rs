@@ -27,7 +27,6 @@ pub use layout_base::{layout_text_fragment, offset_mapping};
 pub use layout_base::{layout_br, layout_counter, layout_ruby_as_block, layout_word_break};
 
 pub mod registration;
-pub mod algorithms;
 pub mod empty_offset_mapping_builder;
 pub mod hyphen_result;
 pub mod initial_letter_utils;

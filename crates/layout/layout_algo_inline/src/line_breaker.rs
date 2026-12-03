@@ -3,8 +3,6 @@
 // here. Shared inline assembly and external owner interfaces remain pending.
 #![allow(non_snake_case)]
 
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use font_engine::fonts::canvas_rotation_in_vertical::CanvasRotationInVertical;
 use font_engine::fonts::shaping::harfbuzz_shaper::HarfBuzzShaper;
 use font_engine::fonts::shaping::shape_options::ShapeOptions;
@@ -73,9 +71,7 @@ use layout_style::style::computed_style::ComputedStyle;
 
 use crate::inline_item_result_ruby_column::InlineItemResultRubyColumn;
 use crate::leading_floats::LeadingFloats;
-use crate::line_break_candidate::{
-    CandidateLineBreaker, LineBreakCandidateContext, State as CandidateState,
-};
+use crate::line_break_candidate::{LineBreakCandidateContext, State as CandidateState};
 use crate::line_break_point::LineBreakPoint;
 use crate::line_info::LineInfo;
 use crate::ruby_utils::ParseRubyInInlineItems;
@@ -86,16 +82,6 @@ unsafe extern "Rust" {
     fn StringIs8BitForInline(text: &String) -> bool;
 }
 
-impl CandidateLineBreaker for LineBreaker {
-    fn AppendCandidates(
-        &mut self,
-        item_result: &InlineItemResult,
-        line_info: &LineInfo,
-        context: &mut LineBreakCandidateContext<'_>,
-    ) {
-        LineBreaker::AppendCandidates(self, item_result, line_info, context);
-    }
-}
 
 // cpp: layoutng_inline/line_breaker.h:39-39
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -171,7 +157,7 @@ fn HyphenAdvance(
     let size = if hyphen_result.IsPresent() {
         hyphen_result.InlineSize()
     } else {
-        HyphenResult::new(style).InlineSize()
+        crate::hyphen_result::HyphenResultNew(style).InlineSize()
     };
     let advance = if is_ltr { size } else { -size };
     *cache = Some(advance);
@@ -340,7 +326,7 @@ impl FastMinTextContext {
     fn HyphenInlineSize(&mut self, item_result: &mut InlineItemResult) -> LayoutUnit {
         if self.hyphen_inline_size.is_none() {
             if !item_result.hyphen.IsPresent() {
-                item_result.ShapeHyphen();
+                crate::inline_item_result::InlineItemResultShapeHyphen(item_result);
             }
             self.hyphen_inline_size = Some(item_result.hyphen.InlineSize());
         }
@@ -676,7 +662,7 @@ impl LineBreaker {
             line_info.SetHaveTextCombineOrRubyItem();
         }
         let item_results = line_info.MutableResults();
-        let result = InlineItemResult::new(
+        let result = crate::inline_item_result::InlineItemResultNew(
             item,
             self.current_.item_index,
             &TextOffsetRange::new(self.current_.text_offset, end_offset),
@@ -734,13 +720,13 @@ impl LineBreaker {
         }
 
         let mut text_content = StringBuilder::new();
-        InlineNode::new(text_combine.cast::<LayoutBlockFlow>()).PrepareLayoutIfNeeded();
+        crate::inline_node::InlineNodePrepareLayoutIfNeeded(&InlineNode::new(text_combine.cast::<LayoutBlockFlow>()));
         text_content.AppendString(&unsafe { &*text_combine }.GetTextContent());
         let text_combine_end_offset = text_content.ToString().length();
         let atomic_inline_item = self.TryGetAtomicInlineItemAfter(item);
         let next_text_combine = MayBeTextCombine(atomic_inline_item);
         if !next_text_combine.is_null() {
-            InlineNode::new(next_text_combine.cast::<LayoutBlockFlow>()).PrepareLayoutIfNeeded();
+            crate::inline_node::InlineNodePrepareLayoutIfNeeded(&InlineNode::new(next_text_combine.cast::<LayoutBlockFlow>()));
             text_content.AppendString(&unsafe { &*next_text_combine }.GetTextContent());
         } else {
             let tail = StringView::from(self.Text())
@@ -791,7 +777,7 @@ impl LineBreaker {
         let item_text = StringView::from(self.Text()).Substring(item.StartOffset(), item.Length());
         text_content.AppendString(&item_text.ToString());
         let item_end_offset = text_content.ToString().length();
-        InlineNode::new(text_combine.cast::<LayoutBlockFlow>()).PrepareLayoutIfNeeded();
+        crate::inline_node::InlineNodePrepareLayoutIfNeeded(&InlineNode::new(text_combine.cast::<LayoutBlockFlow>()));
         text_content.AppendString(&unsafe { &*text_combine }.GetTextContent());
         debug_assert_eq!(self.Text(), self.break_iterator_.GetString());
         let break_iterator = LazyLineBreakIterator::with_replacement_string(
@@ -1560,7 +1546,8 @@ impl LineBreaker {
                 options,
             )
         } else {
-            unsafe { &*items_data.segments.Get() }.ShapeText(
+            crate::inline_item_segment::InlineItemSegmentsShapeText(
+                unsafe { &*items_data.segments.Get() },
                 shaper,
                 style.GetFont(),
                 item.Direction(),
@@ -2321,7 +2308,7 @@ impl LineBreaker {
                         unsafe { &*item_result.shape_result.Get() }.SnappedWidth();
                     debug_assert!(item_result.inline_size <= previous_inline_size);
 
-                    let mut trailing = InlineItemResult::new(
+                    let mut trailing = crate::inline_item_result::InlineItemResultNew(
                         item,
                         item_result.item_index,
                         &TextOffsetRange::new(split_offset, end),
@@ -2637,7 +2624,7 @@ impl LineBreaker {
                     return;
                 }
                 let font = if RuntimeEnabledFeatures::TabSizeAncestorEnabled() {
-                    self.node_.FontForTab()
+                    unsafe { &*crate::inline_node::InlineNodeFontForTab(&self.node_) }
                 } else {
                     unsafe { &*style.GetFont() }
                 };
@@ -2708,7 +2695,10 @@ impl LineBreaker {
         let item_results = line_info.Results();
         #[cfg(debug_assertions)]
         for result in item_results {
-            result.CheckConsistency(self.mode_ == LineBreakerMode::kMinContent);
+            crate::inline_item_result::InlineItemResultCheckConsistency(
+                result,
+                self.mode_ == LineBreakerMode::kMinContent,
+            );
         }
 
         let should_create_line_box = ShouldCreateLineBox(item_results)
@@ -2825,7 +2815,7 @@ impl LineBreaker {
                 }
                 #[cfg(debug_assertions)]
                 if let Some(result) = line_info.Results().last() {
-                    result.CheckConsistency(true);
+                    crate::inline_item_result::InlineItemResultCheckConsistency(result, true);
                 }
                 continue;
             }
@@ -2955,10 +2945,10 @@ impl LineBreaker {
             && node.CanContainFirstFormattedLine();
         let use_first_line_style = is_first_formatted_line && node.UseFirstLineStyleItemsData();
         let sticky_images_quirk =
-            mode != LineBreakerMode::kContent && node.IsStickyImagesQuirkForContentSize();
+            mode != LineBreakerMode::kContent && crate::inline_node::InlineNodeIsStickyImagesQuirkForContentSize(&node);
         let items_data = node.ItemsData(use_first_line_style) as *const InlineItemsData;
         let text_content = if sticky_images_quirk {
-            InlineNode::TextContentForStickyImagesQuirk(unsafe { &*items_data })
+            crate::inline_node::InlineNodeTextContentForStickyImagesQuirk(unsafe { &*items_data })
         } else {
             unsafe { &*items_data }.text_content.clone()
         };
@@ -3208,7 +3198,7 @@ impl LineBreaker {
 
         let item_result = &mut item_results[index as usize];
         if !item_result.hyphen.IsPresent() {
-            item_result.ShapeHyphen();
+            crate::inline_item_result::InlineItemResultShapeHyphen(item_result);
             self.has_any_hyphens_ = true;
         }
         debug_assert!(item_result.hyphen.IsPresent());
@@ -3762,7 +3752,7 @@ impl LineBreaker {
                         line_info,
                     );
                     #[cfg(debug_assertions)]
-                    unsafe { &*item_result }.CheckConsistency(true);
+                    crate::inline_item_result::InlineItemResultCheckConsistency(unsafe { &*item_result }, true);
 
                     let result = unsafe { &*item_result };
                     if result.can_break_after

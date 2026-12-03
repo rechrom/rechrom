@@ -1,9 +1,6 @@
 #![allow(non_snake_case)]
 
 use foundation::{LayoutUnit, RuntimeEnabledFeatures, TextWrapStyle, To};
-// InlineNode members whose bodies are in the inline package (PrepareLayoutIfNeeded).
-#[allow(unused_imports)]
-use layout_algo_inline::algorithms::*;
 use layout_algo_inline::inline_child_layout_context::{
     OptimalInlineChildLayoutContext, SimpleInlineChildLayoutContext,
 };
@@ -31,7 +28,7 @@ impl BlockLayoutAlgorithm {
         // The standalone boundary enters this block algorithm without Blink's
         // earlier intrinsic-size preparation. FragmentItemsBuilder reads the
         // prepared InlineItemsData while constructing the child context.
-        node.PrepareLayoutIfNeeded();
+        layout_algo_inline::inline_node::InlineNodePrepareLayoutIfNeeded(node);
         let mut paragraph_scale = ParagraphScale::default();
         if !self.is_measuring_text_fit_ && RuntimeEnabledFeatures::CssTextFitEnabled() {
             let text_fit = self.Style().GetTextFit();

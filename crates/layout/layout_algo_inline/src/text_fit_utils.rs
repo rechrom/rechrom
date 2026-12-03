@@ -2,8 +2,6 @@
 // bodies are source-mapped here; shared inline assembly remains pending.
 #![allow(non_snake_case)]
 
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use font_engine::fonts::font_description::FontDescription;
 use font_engine::fonts::shaping::shape_options::ShapeOptions;
 use font_engine::fonts::shaping::shape_result::{OffsetWithSpacing, ShapeResult};
@@ -95,7 +93,8 @@ fn shape_for_fit(
             ));
     }
     let result = if !segments.is_null() {
-        unsafe { &*segments }.ShapeText(
+        crate::inline_item_segment::InlineItemSegmentsShapeText(
+            unsafe { &*segments },
             shaper,
             font,
             item.Direction(),
@@ -141,7 +140,7 @@ fn shape_for_fit(
 // cpp: layoutng_inline/text_fit_utils.cc:109-115
 fn minimum_size(is_grow: bool, node: &InlineNode) -> Option<f32> {
     if !is_grow {
-        return node.MinimumFontPhysicalSize();
+        return crate::inline_node::InlineNodeMinimumFontPhysicalSize(&node);
     }
     None
 }

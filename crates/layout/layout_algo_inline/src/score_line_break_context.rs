@@ -1,8 +1,6 @@
 // C++: layoutng_inline/score_line_break_context.h.
 #![allow(non_snake_case, non_upper_case_globals)]
 
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use foundation::WtfSizeT;
 
 use crate::line_break_point::LineBreakPoint;
@@ -34,6 +32,9 @@ impl Default for ScoreLineBreakContextState {
 // The C++ derived object passes its own LineInfoList member to a base-class
 // reference. An object-safe trait lets a Rust owner expose that member without
 // storing a self-referential reference.
+// Kept: the ScoreLineBreakContext base of ScoreLineBreakContextOf<max_lines>,
+// two real instantiations (kMaxLinesForOptimal, kMaxLinesForBalance) behind
+// one ScoreLineBreakContext* as in the source.
 pub trait ScoreLineBreakContext {
     fn State(&self) -> &ScoreLineBreakContextState;
     fn StateMut(&mut self) -> &mut ScoreLineBreakContextState;

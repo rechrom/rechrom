@@ -3,8 +3,6 @@
 // physical_line_box_fragment_builder.cc source file.
 #![allow(non_snake_case)]
 
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use std::ops::{Deref, DerefMut};
 
 use font_engine::FontHeight;
@@ -235,7 +233,8 @@ impl LineBoxFragmentBuilder {
             if !out_of_flow.is_null() {
                 let node = BlockNode::new(To::<LayoutBox>(out_of_flow));
                 let line_height = self.LineHeight();
-                self.base_.AddOutOfFlowInlineChildCandidate(
+                FragmentBuilderAddOutOfFlowInlineChildCandidate(
+                    &mut self.base_,
                     node,
                     child.Offset(),
                     child.container_writing_direction,
@@ -324,34 +323,3 @@ pub fn LayoutResultFromLineBoxFragmentBuilder(
     result
 }
 
-// cpp: layoutng_fragment_tree/fragment_builder.h:250-254
-// FragmentBuilder (base) declares this member; its body lives in
-// line_box_fragment_builder.cc and only inline layout calls it, so the inline
-// package carries it as an extension (imported with `crate::algorithms`).
-pub trait FragmentBuilderInlineAlgorithms {
-    fn AddOutOfFlowInlineChildCandidate(
-        &mut self,
-        child: BlockNode,
-        child_offset: &LogicalOffset,
-        inline_container_writing_direction: WritingDirectionMode,
-        line_box_block_size: LayoutUnit,
-    );
-}
-
-impl FragmentBuilderInlineAlgorithms for FragmentBuilder {
-    fn AddOutOfFlowInlineChildCandidate(
-        &mut self,
-        child: BlockNode,
-        child_offset: &LogicalOffset,
-        inline_container_writing_direction: WritingDirectionMode,
-        line_box_block_size: LayoutUnit,
-    ) {
-        FragmentBuilderAddOutOfFlowInlineChildCandidate(
-            self,
-            child,
-            child_offset,
-            inline_container_writing_direction,
-            line_box_block_size,
-        )
-    }
-}

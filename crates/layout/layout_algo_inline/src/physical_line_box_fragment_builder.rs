@@ -1,8 +1,6 @@
 // C++: layoutng_inline/physical_line_box_fragment_builder.cc.
 #![allow(non_snake_case)]
 
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use foundation::{LayoutUnit, MakeGarbageCollected, TextDirection};
 use crate::physical_fragment::{FragmentType, PhysicalFragment, PhysicalFragmentFlags};
 use crate::physical_line_box_fragment::PhysicalLineBoxFragment;

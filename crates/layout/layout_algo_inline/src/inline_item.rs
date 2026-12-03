@@ -1,13 +1,10 @@
 // C++: layoutng_inline/inline_item.cc (Chromium core/layout/inline/inline_item.cc).
 // The item-building members of base's InlineItem record (constructor with
-// ComputeBoxProperties, Split, SetSegmentData, SetBidiLevelForItems). Rust
-// cannot add inherent methods to a base type, so `InlineItemAlgorithms`
-// carries them; the inline sources import it through `crate::algorithms`.
+// ComputeBoxProperties, Split, SetSegmentData, SetBidiLevelForItems) are the
+// `InlineItem*` free functions below; only the inline package calls them.
 // The record members (copy, trace, index, checks) are base code (R5).
 #![allow(non_snake_case)]
 
-#[allow(unused_imports)]
-use crate::algorithms::*;
 use font_engine::RunSegmenterRange;
 use foundation::{MakeGarbageCollected, Member};
 use layout_base::internal::inline_item::{InlineItem, InlineItemType, InlineItems};
@@ -43,7 +40,7 @@ fn IsInlineBoxEndEmpty(style: &ComputedStyle, object: &LayoutObject) -> bool {
 }
 
 // cpp: layoutng_inline/inline_item.cc:71-83
-fn InlineItemNew(
+pub fn InlineItemNew(
     type_: InlineItemType,
     start: u32,
     end: u32,
@@ -51,12 +48,12 @@ fn InlineItemNew(
 ) -> InlineItem {
     let mut item = InlineItem::new_base_for_inline(type_, start, end, layout_object);
     debug_assert!(end >= start);
-    item.ComputeBoxProperties();
+    InlineItemComputeBoxProperties(&mut item);
     item
 }
 
 // cpp: layoutng_inline/inline_item.cc:118-151
-fn InlineItemComputeBoxProperties(item: &mut InlineItem) {
+pub fn InlineItemComputeBoxProperties(item: &mut InlineItem) {
     debug_assert!(!item.is_empty_item_);
     if matches!(
         item.type_,
@@ -92,7 +89,7 @@ fn InlineItemComputeBoxProperties(item: &mut InlineItem) {
 }
 
 // cpp: layoutng_inline/inline_item.cc:153-162
-fn InlineItemSetSegmentData(range: &RunSegmenterRange, items: &mut InlineItems) {
+pub fn InlineItemSetSegmentData(range: &RunSegmenterRange, items: &mut InlineItems) {
     let segment_data = InlineItemSegment::PackSegmentData(range);
     for item_ptr in items.iter_mut() {
         let item = unsafe { &mut *item_ptr.Get() };
@@ -103,7 +100,7 @@ fn InlineItemSetSegmentData(range: &RunSegmenterRange, items: &mut InlineItems) 
 }
 
 // cpp: layoutng_inline/inline_item.cc:164-220
-fn InlineItemSetBidiLevelForItems(
+pub fn InlineItemSetBidiLevelForItems(
     items: &mut InlineItems,
     mut index: u32,
     end_offset: u32,
@@ -128,7 +125,7 @@ fn InlineItemSetBidiLevelForItems(
                 layout_invalidation_reason::kStyleChange
             ));
         }
-        InlineItem::Split(items, index, end_offset);
+        InlineItemSplit(items, index, end_offset);
         return index + 1;
     }
     debug_assert_eq!(end_offset, unsafe { &*item }.end_offset_);
@@ -151,7 +148,7 @@ fn InlineItemSetBidiLevelForItems(
 }
 
 // cpp: layoutng_inline/inline_item.cc:259-274
-fn InlineItemSplit(items: &mut InlineItems, index: u32, offset: u32) {
+pub fn InlineItemSplit(items: &mut InlineItems, index: u32, offset: u32) {
     let source = items[index as usize].Get();
     debug_assert!(offset > unsafe { &*source }.start_offset_);
     debug_assert!(offset < unsafe { &*source }.end_offset_);
@@ -162,66 +159,3 @@ fn InlineItemSplit(items: &mut InlineItems, index: u32, offset: u32) {
     items.insert(index as usize + 1, Member::from_ptr(copy));
 }
 
-
-// cpp: layoutng/internal/inline_item.h:66-78,140-156,264-292
-pub trait InlineItemAlgorithms {
-    fn new(
-        type_: InlineItemType,
-        start: u32,
-        end: u32,
-        layout_object: *mut LayoutObject,
-    ) -> InlineItem;
-    fn ComputeBoxProperties(&mut self);
-    fn Split(items: &mut InlineItems, index: u32, offset: u32);
-    fn SetSegmentData(range: &RunSegmenterRange, items: &mut InlineItems);
-    fn SetBidiLevelForItems(
-        items: &mut InlineItems,
-        index: u32,
-        end_offset: u32,
-        level: u8,
-        num_out_of_flow: u32,
-    ) -> u32;
-    fn SetBidiLevelForItemsDefault(
-        items: &mut InlineItems,
-        index: u32,
-        end_offset: u32,
-        level: u8,
-    ) -> u32;
-}
-
-impl InlineItemAlgorithms for InlineItem {
-    fn new(
-        type_: InlineItemType,
-        start: u32,
-        end: u32,
-        layout_object: *mut LayoutObject,
-    ) -> InlineItem {
-        InlineItemNew(type_, start, end, layout_object)
-    }
-    fn ComputeBoxProperties(&mut self) {
-        InlineItemComputeBoxProperties(self)
-    }
-    fn Split(items: &mut InlineItems, index: u32, offset: u32) {
-        InlineItemSplit(items, index, offset)
-    }
-    fn SetSegmentData(range: &RunSegmenterRange, items: &mut InlineItems) {
-        InlineItemSetSegmentData(range, items)
-    }
-    fn SetBidiLevelForItems(
-        items: &mut InlineItems,
-        index: u32,
-        end_offset: u32,
-        level: u8,
-        num_out_of_flow: u32,
-    ) -> u32 {
-        InlineItemSetBidiLevelForItems(items, index, end_offset, level, num_out_of_flow)
-    }
-    fn SetBidiLevelForItemsDefault(
-        items: &mut InlineItems,
-        index: u32,
-        end_offset: u32,
-        level: u8,
-    ) -> u32 {
-        InlineItemSetBidiLevelForItems(items, index, end_offset, level, 0)
-    }
-}
