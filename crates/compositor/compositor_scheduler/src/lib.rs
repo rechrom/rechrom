@@ -18,11 +18,12 @@ pub mod services;
 pub mod slim_scheduler_state_machine;
 pub mod throttle_decider;
 pub mod trace_sink;
-pub mod video_frame_controller;
 pub mod webview_scheduler_state_machine;
 
+// Source: cc/scheduler/draw_result.h:12-21. The value lives in the shared cc
+// value root so compositor_draw names it without depending on the scheduler.
 pub mod draw_result {
-    pub use compositor_draw::*;
+    pub use compositor_values::draw_result::*;
 }
 
 // Keeps the mechanically translated trace-value spellings local while the

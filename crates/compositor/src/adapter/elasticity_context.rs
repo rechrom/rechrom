@@ -1,6 +1,10 @@
 //! Borrowed live facets of the LayerTreeImpl/HostImpl owners. Tree algorithms
 //! operate directly on canonical ScrollTree/TransformTree values. Mutation
 //! contexts split sibling borrows; no projected node/tree storage is created.
+//! C0 seam: these are facets of LayerTreeHostImpl's per-call borrow split
+//! (cc/trees/layer_tree_host_impl.rs source_elasticity_runtime: ReadContext and
+//! Context, generic over its B). ScrollElasticityHelperImpl takes them until
+//! that split is concrete; delete them with HostImplTypes.
 use super::{
     geometry::PointF, input_types::ElementId, property_tree::PropertyTreeTransform,
     scroll_elasticity::LayerTreeHostImpl,
@@ -50,9 +54,4 @@ pub trait ElasticityContext: ElasticityQueries {
     ) -> R;
     fn ScrollByNodeId(&mut self, node_id: i32, delta: &super::geometry::Vector2dF);
     fn SetNeedsOneBeginImplFrame(&mut self);
-}
-/// Source cc/input/scroll_elasticity_helper.cc:328-330 only requires this
-/// callback capability; a readonly input facade never pretends to own InputHandler.
-pub trait ElasticityAnimationContext: ElasticityOwner {
-    fn ElasticOverscrollAnimationFinished(&mut self, id: ElementId);
 }

@@ -10,7 +10,7 @@ use super::{
 use crate::{
      {geometry::{Rect, Size}, values::UIResourceId},
     cc::{input::scrollbar::Scrollbar as _, trees::commit_state::CommitState},
-     {ui_resource::UIBitmap, MainFamily},
+     ui_resource::UIBitmap,
     runtime::paint::{Scrollbar, ScrollbarCanvas},
 };
 use std::sync::{Arc, RwLock};
@@ -289,7 +289,7 @@ impl PaintedScrollbarLayer {
         &self,
         target: &mut T,
         dirty: u8,
-        commit: &mut CommitState<MainFamily>,
+        commit: &mut CommitState,
         c: &mut LayerContext<'_>,
         tree: &mut T::ImplContext<'_>,
     ) {

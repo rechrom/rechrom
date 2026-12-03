@@ -31,7 +31,7 @@ use crate::{
         },
     },
 };
-use layerize_commit::{push_properties::PushPropertiesTypes, CommitTypes, MainFamily};
+
 
 /// The CPU/Skia marker the not-yet-concrete families of the other compositor
 /// packages (frame data, tiles, host) are still implemented on.
@@ -52,7 +52,7 @@ pub mod traits {
         LayerTreePictureLayer as _, LayerTreeRemainingStorage as _, LayerTreeRenderSurface as _,
         LayerTreeScrollbar as _, LayerTreeScrollbarGeometry as _, LayerTreeSelectionBound as _,
         LayerTreeSourceContext as _, LayerTreeSurfaceTransform as _,
-        LayerTreeSynchronizer as _, LayerTreeTransform as _, LayerTreeUIResourceRequest as _,
+        LayerTreeTransform as _, LayerTreeUIResourceRequest as _,
         LayerTreeUnsafeCommitState as _, LayerTreeViewTransitionRequest as _,
         SwapPromise as _,
     };
@@ -71,42 +71,44 @@ pub mod traits {
         draw_property::{DrawFilters as _, DrawTransform as _},
         occlusion::OcclusionTransform as _,
         paint_worklet::PaintWorkletInput as _,
-        picture_layer_tiling::TilingRasterSource as _,
         property_tree::PropertyTreeRenderSurface as _,
-        region_backend::SkRegionBackend as _,
+
         scrollbar::ScrollbarTransform as _,
     };
+    pub use compositor_tile::picture_layer_tiling_types::TilingRasterSource as _;
     pub use crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplOwner as _;
+    pub use compositor_tree::region_backend::SkRegionBackend as _;
 }
-// --- Commit values (layerize_commit::CommitFamily). ---------------------------
-pub type Main = MainFamily;
-pub type Transform = <MainFamily as CommitTypes>::Transform;
-pub type RegionBackend = <MainFamily as CommitTypes>::RegionBackend;
-pub type UIResourceBitmap = <MainFamily as CommitTypes>::UIResourceBitmap;
-pub type Filters = <MainFamily as CommitTypes>::Filters;
-pub type Path = <MainFamily as CommitTypes>::Path;
-pub type CopyOutputRequest = <MainFamily as CommitTypes>::CopyOutputRequest;
-pub type DisplayColorSpaces = <MainFamily as CommitTypes>::DisplayColorSpaces;
-pub type LocalSurfaceId = <MainFamily as CommitTypes>::LocalSurfaceId;
-pub type SurfaceRange = <MainFamily as CommitTypes>::SurfaceRange;
-pub type SwapPromise = <MainFamily as CommitTypes>::SwapPromise;
-pub type CompositorFrameMetadata = <MainFamily as CommitTypes>::CompositorFrameMetadata;
-pub type UIResourceRequest = <MainFamily as CommitTypes>::UIResourceRequest;
-pub type PresentationCallback = <MainFamily as CommitTypes>::PresentationCallback;
+// --- Commit values (the concrete cc types of cc/trees/commit_state.h). -------
+pub type Transform = layerize_commit::transform::Transform<SkRegion>;
+pub type RegionBackend = SkRegion;
+pub type UIResourceBitmap = layerize_commit::ui_resource::UIBitmap;
+pub type Filters = paint_artifact::cc::paint::filter_operations::FilterOperations;
+pub type Path = layerize_commit::skia_region::SkPath;
+pub type CopyOutputRequest = viz_common::copy_output_request::CopyOutputRequest;
+pub type DisplayColorSpaces = compositor_values::display_color_spaces::RasterDisplayColorSpaces;
+pub type LocalSurfaceId = compositor_values::surface_id::LocalSurfaceId;
+pub type SurfaceRange = compositor_values::surface_id::SurfaceRange;
+pub type SwapPromise = layerize_commit::swap_promise::SwapPromise;
+pub type CompositorFrameMetadata = viz_common::compositor_frame_metadata::CompositorFrameMetadata<
+    viz_common::SoftwareMetadataValues,
+>;
+pub type UIResourceRequest = layerize_commit::ui_resource::UIResourceRequest;
+pub type PresentationCallback = layerize_commit::presentation_time_callback::PresentationCallback;
 pub type SuccessfulPresentationCallback =
-    <MainFamily as CommitTypes>::SuccessfulPresentationCallback;
-pub type EventMetrics = <MainFamily as CommitTypes>::EventMetrics;
-pub type DelegatedInkMetadata = <MainFamily as CommitTypes>::DelegatedInkMetadata;
-pub type ViewTransitionRequest = <MainFamily as CommitTypes>::ViewTransitionRequest;
-pub type CommitState = crate::cc::trees::commit_state::CommitState<MainFamily>;
-pub type UnsafeCommitState = ThreadUnsafeCommitState<MainFamily>;
+    layerize_commit::presentation_time_callback::SuccessfulPresentationCallback;
+pub type EventMetrics = compositor_values::event_metrics::EventMetrics;
+pub type DelegatedInkMetadata = viz_common::compositor_frame_metadata::DelegatedInkMetadata;
+pub type ViewTransitionRequest = layerize_commit::view_transition_request::ViewTransitionRequest;
+pub type CommitState = crate::cc::trees::commit_state::CommitState;
+pub type UnsafeCommitState = ThreadUnsafeCommitState;
 
 // --- Values main Layer::PushPropertiesTo pushes. ------------------------------
-pub type NodeId = <MainFamily as PushPropertiesTypes>::NodeId;
-pub type RegionCaptureBounds = <MainFamily as PushPropertiesTypes>::RegionCaptureBounds;
-pub type TrackedElementRects = <MainFamily as PushPropertiesTypes>::TrackedElementRects;
-pub type FilterQuality = <MainFamily as PushPropertiesTypes>::FilterQuality;
-pub type DynamicRangeLimit = <MainFamily as PushPropertiesTypes>::DynamicRangeLimit;
+pub type NodeId = layerize_commit::paint::NodeId;
+pub type RegionCaptureBounds = layerize_commit::viz_metadata::RegionCaptureBounds;
+pub type TrackedElementRects = layerize_commit::viz_metadata::TrackedElementRects;
+pub type FilterQuality = layerize_commit::paint::CpuFilterQuality;
+pub type DynamicRangeLimit = layerize_commit::paint::DynamicRangeLimit;
 
 // --- Resident LayerImpl owners (cc/layers, cc/trees/layer_tree_impl.h). -------
 /// The most-derived resident LayerImpl (a closed set of cc subclasses).
@@ -213,13 +215,13 @@ pub fn SurfaceRangeEnd(range: &SurfaceRange) -> SurfaceId {
     range.end
 }
 pub fn DefaultSurfaceRange() -> SurfaceRange {
-    <MainFamily as layerize_commit::surface_range::SurfaceRangeTypes>::DefaultSurfaceRange()
+    SurfaceRange::default()
 }
 pub fn SurfaceRangesEqual(a: &SurfaceRange, b: &SurfaceRange) -> bool {
-    <MainFamily as layerize_commit::surface_range::SurfaceRangeTypes>::SurfaceRangesEqual(a, b)
+    a == b
 }
 pub fn SurfaceRangeIsValid(range: &SurfaceRange) -> bool {
-    <MainFamily as layerize_commit::surface_range::SurfaceRangeTypes>::SurfaceRangeIsValid(range)
+    range.IsValid()
 }
 
 // --- Field splits of the resident LayerTreeImpl (layer_context.rs). ----------
@@ -248,46 +250,6 @@ pub fn MakeOcclusionContext<'a>(
     super::draw::OcclusionContext::new(layers, trees, surfaces)
 }
 
-// The impl side reads the commit values the main family carries in their own
-// types. Kept while the other compositor families still name these traits.
-impl CommitTypes for Cpu {
-    type Transform = <MainFamily as CommitTypes>::Transform;
-    type RegionBackend = <MainFamily as CommitTypes>::RegionBackend;
-    type UIResourceBitmap = <MainFamily as CommitTypes>::UIResourceBitmap;
-    type Filters = <MainFamily as CommitTypes>::Filters;
-    type Path = <MainFamily as CommitTypes>::Path;
-    type CopyOutputRequest = <MainFamily as CommitTypes>::CopyOutputRequest;
-    type DisplayColorSpaces = <MainFamily as CommitTypes>::DisplayColorSpaces;
-    type LocalSurfaceId = <MainFamily as CommitTypes>::LocalSurfaceId;
-    type SurfaceRange = <MainFamily as CommitTypes>::SurfaceRange;
-    type SwapPromise = <MainFamily as CommitTypes>::SwapPromise;
-    type CompositorFrameMetadata = <MainFamily as CommitTypes>::CompositorFrameMetadata;
-    type UIResourceRequest = <MainFamily as CommitTypes>::UIResourceRequest;
-    type PresentationCallback = <MainFamily as CommitTypes>::PresentationCallback;
-    type SuccessfulPresentationCallback =
-        <MainFamily as CommitTypes>::SuccessfulPresentationCallback;
-    type EventMetrics = <MainFamily as CommitTypes>::EventMetrics;
-    type DelegatedInkMetadata = <MainFamily as CommitTypes>::DelegatedInkMetadata;
-    type ViewTransitionRequest = <MainFamily as CommitTypes>::ViewTransitionRequest;
-}
-impl PushPropertiesTypes for Cpu {
-    type NodeId = <MainFamily as PushPropertiesTypes>::NodeId;
-    type RegionCaptureBounds = <MainFamily as PushPropertiesTypes>::RegionCaptureBounds;
-    type TrackedElementRects = <MainFamily as PushPropertiesTypes>::TrackedElementRects;
-    type FilterQuality = <MainFamily as PushPropertiesTypes>::FilterQuality;
-    type DynamicRangeLimit = <MainFamily as PushPropertiesTypes>::DynamicRangeLimit;
-}
-impl layerize_commit::surface_range::SurfaceRangeTypes for Cpu {
-    fn DefaultSurfaceRange() -> Self::SurfaceRange {
-        DefaultSurfaceRange()
-    }
-    fn SurfaceRangesEqual(a: &Self::SurfaceRange, b: &Self::SurfaceRange) -> bool {
-        SurfaceRangesEqual(a, b)
-    }
-    fn SurfaceRangeIsValid(range: &Self::SurfaceRange) -> bool {
-        SurfaceRangeIsValid(range)
-    }
-}
 
 // --- Boundary 6 push targets: main Layer::PushPropertiesTo pushes into the
 // most-derived LayerImpl (cc/layers/*_layer.cc PushPropertiesTo). ------------
@@ -398,15 +360,17 @@ impl layerize_commit::layers::surface_layer::SurfaceLayerImplTarget for Composit
     }
 }
 
-impl crate::adapter::tree_sync::SyncTypes for Cpu {
-    type MainLayer = LayerBorrow;
-    fn WithLayerImplFactory<Output>(
-        tree: &mut LayerTreeImpl,
-        context: &mut LayerTreeContext<'_>,
-        callback: impl FnOnce(&mut dyn layerize_commit::layer_impl_factory::LayerImplFactory<CompositorLayer>) -> Output,
-    ) -> Output {
-        callback(&mut CpuLayerImplFactory { tree, context })
-    }
+/// Layer::CreateLayerImpl(LayerTreeImpl*) during
+/// TreeSynchronizer::SynchronizeTrees (cc/trees/tree_synchronizer.cc:78-89):
+/// lends the pending tree to the main layer as its LayerImplFactory.
+pub fn WithLayerImplFactory<Output>(
+    tree: &mut LayerTreeImpl,
+    context: &mut LayerTreeContext<'_>,
+    callback: impl FnOnce(
+        &mut dyn layerize_commit::layer_impl_factory::LayerImplFactory<CompositorLayer>,
+    ) -> Output,
+) -> Output {
+    callback(&mut CpuLayerImplFactory { tree, context })
 }
 
 /// The pending LayerTreeImpl lent to main Layer::CreateLayerImpl. Each method

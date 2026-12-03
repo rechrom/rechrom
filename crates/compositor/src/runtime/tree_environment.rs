@@ -163,9 +163,9 @@ impl HostImplTreeHostServices<CompositorTypes> for TreeEnvironmentServices {
     }
     fn PushMutatorPropertiesTo(
         &mut self,
-        state: &ThreadUnsafeCommitState<crate::MainFamily>,
+        state: &ThreadUnsafeCommitState,
         target: &mut MutatorHost,
-        trees: &crate::adapter::layer_tree_impl::MainPropertyTreesFor<CompositorTypes>,
+        trees: &layerize_commit::MainPropertyTrees,
     ) {
         // layer_tree_impl.cc:814-817: the main AnimationHost is reached only
         // through the leased ThreadUnsafeCommitState (S1b-5).

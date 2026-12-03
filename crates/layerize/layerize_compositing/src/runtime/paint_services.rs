@@ -2,8 +2,8 @@
 //! compositor/src/runtime/paint_services.rs; the impl half keeps only the
 //! value lease `CpuImplPaintServices` and the TreeSynchronizer trace binding).
 //! This owner holds independent raster value/diagnostic leases, never a Page,
-//! Layer, PAC or PaintArtifact backpointer. It is concrete over the one cc
-//! family (`MainFamily`) and the one Skia value backend (`SkRegion`).
+//! Layer, PAC or PaintArtifact backpointer. It is concrete over the
+//! cc value types and the one Skia value backend (`SkRegion`).
 //!
 //! The cc main layer services (layer ids, cc feature switches, DisplayItemList
 //! creation, picture recording, trace hooks) are the cc-side
@@ -15,7 +15,6 @@
 use super::paint::{self, GeometryMapperContext};
 use crate::{
     commit::{
-        commit_family::MainFamily,
         geometry::{Point, PointF, RRectF, Rect, RectF, Vector2dF},
         input_types::ElementId,
         paint::NodeId,

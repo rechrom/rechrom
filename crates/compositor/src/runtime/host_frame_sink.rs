@@ -125,7 +125,7 @@ impl HostImplResourceReturnServices<CompositorTypes> for HostFrameSinkCallbacks 
         &mut self,
         provider: &mut ClientResourceProvider<CompositorTypes>,
         resources: Vec<RasterReturnedResource>,
-        pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool<CompositorTypes>>,
+        pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
         client: &mut dyn HostUIResourceReleaseClient<CompositorTypes>,
     ) {
         let mut pool_release = pool.map(ResidentPoolRelease);
@@ -139,7 +139,7 @@ impl HostImplResourceReturnServices<CompositorTypes> for HostFrameSinkCallbacks 
     }
     fn ResourcePoolReduceResourceUsage(
         &mut self,
-        pool: &mut crate::cc::resources::resource_pool::ResourcePool<CompositorTypes>,
+        pool: &mut crate::cc::resources::resource_pool::ResourcePool,
     ) {
         pool.ReduceResourceUsage()
     }
@@ -250,7 +250,7 @@ impl HostImplResourceReturnServices<CompositorTypes> for HostFrameSinkServices {
         &mut self,
         provider: &mut ClientResourceProvider<CompositorTypes>,
         resources: Vec<RasterReturnedResource>,
-        pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool<CompositorTypes>>,
+        pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
         client: &mut dyn HostUIResourceReleaseClient<CompositorTypes>,
     ) {
         self.callbacks
@@ -258,7 +258,7 @@ impl HostImplResourceReturnServices<CompositorTypes> for HostFrameSinkServices {
     }
     fn ResourcePoolReduceResourceUsage(
         &mut self,
-        pool: &mut crate::cc::resources::resource_pool::ResourcePool<CompositorTypes>,
+        pool: &mut crate::cc::resources::resource_pool::ResourcePool,
     ) {
         self.callbacks.ResourcePoolReduceResourceUsage(pool)
     }
@@ -341,13 +341,14 @@ impl HostImplGServices<CompositorTypes> for HostFrameSinkServices {
     fn DelegateCommitDurationSampleCountForTesting(&self, _delegate: HostImplDelegateId) -> usize {
         // Source: cc/trees/proxy_impl.cc:1078-1080. The scheduler and this
         // endpoint share the very same native timing-history allocation.
-        crate::adapter::scheduler_host::CompositorTimingHistory::CommitDurationSampleCountForTesting(
-            self.timing.as_ref(),
-        )
+        self.timing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .CommitDurationSampleCountForTesting()
     }
     fn ResourcePoolInvalidateResources(
         &mut self,
-        pool: &mut crate::cc::resources::resource_pool::ResourcePool<CompositorTypes>,
+        pool: &mut crate::cc::resources::resource_pool::ResourcePool,
     ) {
         pool.InvalidateResources()
     }
@@ -370,7 +371,7 @@ impl HostImplGServices<CompositorTypes> for HostFrameSinkServices {
     fn ResourceProviderReleaseAllExportedResources(
         &mut self,
         provider: &mut ClientResourceProvider<CompositorTypes>,
-        pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool<CompositorTypes>>,
+        pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
         lose: bool,
         client: &mut dyn HostUIResourceReleaseClient<CompositorTypes>,
     ) {
@@ -402,8 +403,8 @@ impl HostImplGServices<CompositorTypes> for HostFrameSinkServices {
         runner: HostImplTaskRunnerId,
         expiration: TimeDelta,
         disallow_non_exact_reuse: bool,
-    ) -> Box<crate::cc::resources::resource_pool::ResourcePool<CompositorTypes>> {
-        let id = crate::adapter::resource_pool::ResourcePoolId(
+    ) -> Box<crate::cc::resources::resource_pool::ResourcePool> {
+        let id = compositor_resource::resource_pool_boundary::ResourcePoolId(
             NEXT_POOL_ID.fetch_add(1, Ordering::Relaxed),
         );
         assert_ne!(id.0, 0, "resource-pool identity exhausted");

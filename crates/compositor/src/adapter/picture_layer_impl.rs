@@ -6,9 +6,9 @@ use crate::runtime::owner_types as cc_types;
 use crate::runtime::owner_types::traits::*;
 use super::{
     image_animation::PaintImageId,
-    layer_tree_impl::{Color4f,  ResourceId},
-    picture_layer_tiling::TilingRasterSource,
+    layer_tree_impl::{Color4f, ResourceId},
 };
+use compositor_tile::picture_layer_tiling_types::TilingRasterSource;
 use std::sync::Arc;
 pub trait PicturePaintWorkletInput<K, V>: super::paint_worklet::PaintWorkletInput<K> {
     fn ValueChangeShouldCauseRepaint(&self, prev: &V, next: &V) -> bool;
@@ -51,7 +51,7 @@ pub type PicturePaintWorkletInputs = Vec<(Arc<cc_types::Input>, PaintImageId)>;
 pub trait PictureDisplayItemListFor: PictureDisplayItemList {
     fn GenerateDiscardableImageMap(
         &self,
-        offsets: super::prioritized_tile::ScrollOffsetMap,
+        offsets: compositor_tile::prioritized_tile_types::ScrollOffsetMap,
         decoding: Option<&mut PictureImageDecodingModeMap>,
         worklets: Option<&mut PicturePaintWorkletInputs>,
     ) -> Arc<cc_types::DiscardableImageMap>;
@@ -230,7 +230,7 @@ pub trait PictureLayerImplServices:
     fn MissedLCPCandidateImageDeadline(&self, missed: bool);
     fn SetTileIDRef(
         &self,
-        tile: super::tile::TileTraceId,
+        tile: compositor_tile::tile_types::TileTraceId,
         value: &mut cc_types::LayerTraceValue,
         name: &str,
     );
@@ -257,14 +257,14 @@ impl PictureLayerImplContext<'_> {
 /// must synchronously enter canonical TileManager; no registry or priority state
 /// is retained or mirrored by this capability.
 pub trait PictureLayerImplTilingEnvironment:
-    super::picture_layer_tiling::PictureLayerTilingQueries
-    + super::picture_layer_tiling::PictureLayerTileDestroyer
+    compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<crate::CompositorTypes>
+    + compositor_tile::picture_layer_tiling_types::PictureLayerTileDestroyer<crate::CompositorTypes>
 {
     /// The source Tile destructor synchronously reenters its selected Picture.
     /// This continuation lends only the actual remaining fields for that call.
     fn DestroyTileWithManagerForSelected(
         &mut self,
-        manager: super::tile::TileManagerId,
+        manager: compositor_tile::tile_types::TileManagerId,
         tile: &mut crate::cc::tiles::tile::Tile,
         tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState,
         notification: &mut dyn PictureReleasedTileClient,
@@ -273,7 +273,7 @@ pub trait PictureLayerImplTilingEnvironment:
         &self,
         id: crate::cc::layers::picture_layer_impl::PictureLayerImplId,
     ) -> crate::cc::layers::picture_layer_impl::PictureLayerImplReadView<'_>;
-    fn AllocateTilingId(&mut self) -> super::tile::PictureLayerTilingId;
+    fn AllocateTilingId(&mut self) -> compositor_tile::tile_types::PictureLayerTilingId;
     fn CreateTileWithManager(
         &mut self,
         info: &crate::cc::tiles::tile::CreateInfo<cc_types::RasterTransform>,
@@ -300,7 +300,7 @@ pub trait PictureRenderPass:
         scale: f32,
         image_animation: std::collections::BTreeMap<PaintImageId, usize>,
         display_list: Option<Arc<<cc_types::RasterSource as PictureRasterSource>::DisplayItemList>>,
-        scroll_offsets: super::prioritized_tile::ScrollOffsetMap,
+        scroll_offsets: compositor_tile::prioritized_tile_types::ScrollOffsetMap,
     );
 }
 pub(crate) trait PictureLayerImplBenchmark:

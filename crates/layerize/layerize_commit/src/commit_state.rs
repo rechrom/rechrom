@@ -3,8 +3,16 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 // Source: cc/trees/commit_state.h:1-226; cc/trees/commit_state.cc:1-9.
+//
+// CommitState and ThreadUnsafeCommitState name the concrete cc value types
+// of cc/trees/commit_state.h:62-214 (gfx::Transform, cc::FilterOperations,
+// viz::SurfaceRange, ...), one type per member, as Chromium does. Both the
+// main LayerTreeHost and the impl LayerTreeHostImpl read these same types;
+// there is no type family between them.
 use super::{
+    animation_host::AnimationHostOwner,
     browser_controls_params::BrowserControlsParams,
+    cc::layers::layer::{LayerBorrow, LayerRef},
     commit_types::BeginMainFrameTraceId,
     event_listener_properties::{
         EventListenerClass, EventListenerProperties, kEventListenerClassCount,
@@ -15,91 +23,54 @@ use super::{
     layer_tree_debug_state::LayerTreeDebugState,
     overscroll_behavior::OverscrollBehavior,
     page_scale_animation::PendingPageScaleAnimation,
+    paint::DrawImage,
+    presentation_time_callback::{PresentationCallback, SuccessfulPresentationCallback},
     property_tree::PropertyTrees,
-    property_tree_services::{
-        NoRenderSurface, PropertyTreeCopyOutputRequest, PropertyTreeFilters,
-        PropertyTreeTransform, PropertyTreesOwnerId,
-    },
-    property_types::PropertyPath,
+    property_tree_services::{NoRenderSurface, PropertyTreesOwnerId},
+    skia_region::{SkPath, SkRegion},
+    swap_promise::SwapPromise,
+    transform::Transform,
+    ui_resource::UIResourceRequest,
     values::{
         InsetsF, OverlayTransform, PropertyChangeForcesCommitCriteria, UIResourceId,
         UnguessableToken,
     },
+    view_transition_request::ViewTransitionRequest,
     viewport_property_ids::ViewportPropertyIds,
 };
-use compositor_values::color4f::Color4f;
+use compositor_values::{
+    begin_main_frame_metrics::BeginMainFrameMetrics,
+    color4f::Color4f,
+    display_color_spaces::RasterDisplayColorSpaces,
+    event_metrics::EventMetrics,
+    surface_id::{LocalSurfaceId, SurfaceRange},
+};
+use paint_artifact::cc::paint::filter_operations::FilterOperations;
 use scroll_animation::{TimeDelta, TimeTicks};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use viz_common::{
+    compositor_frame_metadata::DelegatedInkMetadata, copy_output_request::CopyOutputRequest,
+};
 
-/// The cc value types a commit carries from LayerTreeHost to
-/// LayerTreeHostImpl. Both the main (Layerize) and impl (compositor) type
-/// families implement it; the impl family's `LayerTreeTypes` builds on it and
-/// adds the impl-only bounds. This is the template-parameter projection of
-/// the concrete C++ types named by cc/trees/commit_state.h:62-214 and
-/// cc/trees/property_tree.h:867-1042.
-// Kept: impl family (compositor plan). Implemented by the commit family and by
-// the compositor's own LayerImpl family.
-pub trait CommitTypes: Sized + 'static {
-    // Source: cc/trees/property_tree.h:1002-1005 PropertyTrees members.
-    type Transform: PropertyTreeTransform;
-    type Filters: PropertyTreeFilters;
-    type Path: PropertyPath;
-    type CopyOutputRequest: PropertyTreeCopyOutputRequest;
-    // cc::Region backend shared by Layer and LayerImpl invalidation state.
-    type RegionBackend;
-    // Source: cc/trees/commit_state.h:77,101,104,126,132,140-152.
-    type SurfaceRange: Clone + Ord + Send + Sync + 'static;
-    type DisplayColorSpaces: Clone + Default + PartialEq;
-    type LocalSurfaceId: Clone + Default + PartialEq;
-    type EventMetrics;
-    type DelegatedInkMetadata;
-    type SuccessfulPresentationCallback;
-    type PresentationCallback;
-    type ViewTransitionRequest;
-    type SwapPromise;
-    type CompositorFrameMetadata;
-    type UIResourceRequest;
-    // Source: cc/resources/ui_resource_bitmap.h:24-65; UIResourceManager::CreateUIResource
-    // (cc/resources/ui_resource_manager.cc:22-39).
-    type UIResourceBitmap;
-}
+/// The main LayerTreeHost's cc::PropertyTrees (cc/trees/layer_tree_host.h:
+/// 1018 property_trees_), carried by CommitState (commit_state.h:138) and
+/// read by AnimationHost::PushPropertiesTo. Its members are the concrete
+/// gfx::Transform, cc::FilterOperations, SkPath and viz::CopyOutputRequest
+/// (cc/trees/property_tree.h:1002-1005). The main side owns no
+/// RenderSurfaceImpl (EffectTree::operator= does not copy render_surfaces_,
+/// cc/trees/property_tree.cc:1716-1723); the impl LayerTreeImpl adds them to
+/// its own trees.
+pub type MainPropertyTrees =
+    PropertyTrees<Transform<SkRegion>, FilterOperations, SkPath, NoRenderSurface, CopyOutputRequest>;
 
-/// The main LayerTreeHost's cc::PropertyTrees, carried by CommitState. The
-/// main side owns no RenderSurfaceImpl (EffectTree::operator= does not copy
-/// render_surfaces_, cc/trees/property_tree.cc:1716-1723); the impl
-/// LayerTreeImpl adds them to its own trees.
-pub type PropertyTreesFor<B> = PropertyTrees<
-    <B as CommitTypes>::Transform,
-    <B as CommitTypes>::Filters,
-    <B as CommitTypes>::Path,
-    NoRenderSurface,
-    <B as CommitTypes>::CopyOutputRequest,
->;
-
-/// Owned main-thread payloads and non-owning main-layer identities of
-/// CommitState / ThreadUnsafeCommitState. Moved from
-/// compositor/src/adapter/commit_state.rs.
-// Kept: impl family (compositor plan). CommitState and ThreadUnsafeCommitState
-// stay generic because the compositor names them over its family's `Main`.
-pub trait CommitStateTypes: CommitTypes {
-    type BeginMainFrameMetrics;
-    type DrawImage;
-    // `MainRootLayer` is the owner's scoped_refptr-equivalent strong handle.
-    // The map field holds non-owning typed identities, like raw_ptr.
-    type MainRootLayer: Clone;
-    type MainLayerRef: Clone + Eq;
-    // raw_ptr<MutatorHost> mutator_host (commit_state.h:205): a shared
-    // handle of the main AnimationHost that LayerizeEngine owns (S1b-5).
-    type MutatorHostHandle: Clone + Send + Sync + 'static;
-}
 // Source: cc/trees/commit_state.h:51.
 pub const kInvalidSourceFrameNumber: i32 = -1;
 // Source: cc/trees/commit_state.h:62-190.
 // Rust move/drop supplies ownership transfer and cleanup of take/reset members.
 // Source deletes copy assignment; CopyPersistent is the selective copy constructor.
-pub struct CommitState<B: CommitStateTypes> {
+pub struct CommitState {
     // Source: cc/trees/commit_state.h:77.
-    pub surface_ranges: BTreeMap<B::SurfaceRange, i32>,
+    pub surface_ranges: BTreeMap<SurfaceRange, i32>,
     // Source: cc/trees/commit_state.h:78.
     pub visual_properties_update_duration: TimeDelta,
     // Source: cc/trees/commit_state.h:79.
@@ -137,7 +108,7 @@ pub struct CommitState<B: CommitStateTypes> {
     // Source: cc/trees/commit_state.h:100.
     pub top_controls_shown_ratio: f32,
     // Source: cc/trees/commit_state.h:101.
-    pub display_color_spaces: B::DisplayColorSpaces,
+    pub display_color_spaces: RasterDisplayColorSpaces,
     // Source: cc/trees/commit_state.h:103.
     pub display_transform_hint: OverlayTransform,
     // Source: cc/trees/commit_state.h:104.
@@ -163,7 +134,7 @@ pub struct CommitState<B: CommitStateTypes> {
     // Source: cc/trees/commit_state.h:115.
     pub viewport_property_ids: ViewportPropertyIds,
     // Source: cc/trees/commit_state.h:116.
-    pub local_surface_id_from_parent: B::LocalSurfaceId,
+    pub local_surface_id_from_parent: LocalSurfaceId,
     // Source: cc/trees/commit_state.h:123.
     pub clear_caches_on_next_commit: bool,
     // Source: cc/trees/commit_state.h:126.
@@ -185,34 +156,34 @@ pub struct CommitState<B: CommitStateTypes> {
     // Source: cc/trees/commit_state.h:135.
     pub trace_id: BeginMainFrameTraceId,
     // Source: cc/trees/commit_state.h:136.
-    pub event_metrics: Vec<B::EventMetrics>,
+    pub event_metrics: Vec<EventMetrics>,
     // Source: cc/trees/commit_state.h:138.
-    pub property_trees: PropertyTreesFor<B>,
+    pub property_trees: MainPropertyTrees,
     // Source: cc/trees/commit_state.h:144.
-    pub begin_main_frame_metrics: Option<Box<B::BeginMainFrameMetrics>>,
+    pub begin_main_frame_metrics: Option<Box<BeginMainFrameMetrics>>,
     // Source: cc/trees/commit_state.h:150.
-    pub delegated_ink_metadata: Option<Box<B::DelegatedInkMetadata>>,
+    pub delegated_ink_metadata: Option<Box<DelegatedInkMetadata>>,
     // Source: cc/trees/commit_state.h:152.
     pub pending_page_scale_animation: Option<Box<PendingPageScaleAnimation>>,
     // Source: cc/trees/commit_state.h:154.
-    pub queued_image_decodes: Vec<(i32, Box<B::DrawImage>, bool)>,
+    pub queued_image_decodes: Vec<(i32, Box<DrawImage>, bool)>,
     // Rust fields drop in declaration order, while C++ members drop in reverse.
     // Keep callback capture cancellation in the source destructor order.
     // Source: cc/trees/commit_state.h:161.
-    pub pending_successful_presentation_callbacks: Vec<B::SuccessfulPresentationCallback>,
+    pub pending_successful_presentation_callbacks: Vec<SuccessfulPresentationCallback>,
     // Source: cc/trees/commit_state.h:159.
-    pub pending_presentation_callbacks: Vec<B::PresentationCallback>,
+    pub pending_presentation_callbacks: Vec<PresentationCallback>,
     // Source: cc/trees/commit_state.h:163.
     // Moved-from source unique_ptr slots remain present after FinishCommit.
     pub benchmarks:
         Vec<Option<Box<dyn compositor_values::micro_benchmark_impl::MicroBenchmarkImpl>>>,
     // Source: cc/trees/commit_state.h:167.
     // std::move of each source unique_ptr retains null entries in this vector.
-    pub view_transition_requests: Vec<Option<Box<B::ViewTransitionRequest>>>,
+    pub view_transition_requests: Vec<Option<Box<ViewTransitionRequest>>>,
     // Source: cc/trees/commit_state.h:169.
-    pub swap_promises: Vec<Box<B::SwapPromise>>,
+    pub swap_promises: Vec<Box<SwapPromise>>,
     // Source: cc/trees/commit_state.h:170.
-    pub ui_resource_request_queue: Vec<B::UIResourceRequest>,
+    pub ui_resource_request_queue: Vec<UIResourceRequest>,
     // Source: cc/trees/commit_state.h:171.
     pub ui_resource_sizes: BTreeMap<UIResourceId, Size>,
     // Source: cc/trees/commit_state.h:172.
@@ -228,7 +199,7 @@ pub struct CommitState<B: CommitStateTypes> {
     // Source: cc/trees/commit_state.h:188.
     pub primary_main_frame_item_sequence_number: i64,
 }
-impl<B: CommitStateTypes> CommitState<B> {
+impl CommitState {
     // Source: cc/trees/commit_state.cc:11-12; cc/trees/commit_state.h:77-189.
     // The embedder supplies the new canonical PropertyTrees identity.
     pub fn new(owner: PropertyTreesOwnerId) -> Self {
@@ -252,7 +223,7 @@ impl<B: CommitStateTypes> CommitState<B> {
             page_scale_factor: 1.0,
             painted_device_scale_factor: 1.0,
             top_controls_shown_ratio: 0.0,
-            display_color_spaces: B::DisplayColorSpaces::default(),
+            display_color_spaces: RasterDisplayColorSpaces::default(),
             display_transform_hint: OverlayTransform::None,
             device_viewport_rect: Rect::default(),
             visual_device_viewport_size: Size::default(),
@@ -270,7 +241,7 @@ impl<B: CommitStateTypes> CommitState<B> {
                 alpha: 1.0,
             },
             viewport_property_ids: ViewportPropertyIds::default(),
-            local_surface_id_from_parent: B::LocalSurfaceId::default(),
+            local_surface_id_from_parent: LocalSurfaceId::default(),
             clear_caches_on_next_commit: false,
             force_send_metadata_request: false,
             commit_waits_for_activation: false,
@@ -282,7 +253,7 @@ impl<B: CommitStateTypes> CommitState<B> {
             property_change_forces_commit_criteria: PropertyChangeForcesCommitCriteria::kNone,
             trace_id: BeginMainFrameTraceId(0),
             event_metrics: Vec::new(),
-            property_trees: PropertyTreesFor::<B>::new(owner),
+            property_trees: MainPropertyTrees::new(owner),
             begin_main_frame_metrics: None,
             delegated_ink_metadata: None,
             pending_page_scale_animation: None,
@@ -344,7 +315,7 @@ impl<B: CommitStateTypes> CommitState<B> {
         copy
     }
     // Source: cc/trees/commit_state.cc:49-54.
-    pub fn SurfaceRanges(&self) -> BTreeSet<B::SurfaceRange> {
+    pub fn SurfaceRanges(&self) -> BTreeSet<SurfaceRange> {
         let mut ranges = BTreeSet::new();
         for (range, _) in &self.surface_ranges {
             ranges.insert(range.clone());
@@ -359,13 +330,13 @@ impl<B: CommitStateTypes> CommitState<B> {
     }
 }
 // Source: cc/trees/commit_state.h:192-213.
-pub struct ThreadUnsafeCommitState<B: CommitStateTypes> {
-    pub mutator_host: B::MutatorHostHandle,
-    pub root_layer: Option<B::MainRootLayer>,
-    pub layer_id_map: HashMap<i32, B::MainLayerRef>,
+pub struct ThreadUnsafeCommitState {
+    pub mutator_host: AnimationHostOwner,
+    pub root_layer: Option<LayerRef>,
+    pub layer_id_map: HashMap<i32, LayerBorrow>,
 }
 // Source: cc/trees/commit_state.h:192-214 (implicit memberwise copy).
-impl<B: CommitStateTypes> Clone for ThreadUnsafeCommitState<B> {
+impl Clone for ThreadUnsafeCommitState {
     fn clone(&self) -> Self {
         Self {
             mutator_host: self.mutator_host.clone(),
@@ -374,9 +345,9 @@ impl<B: CommitStateTypes> Clone for ThreadUnsafeCommitState<B> {
         }
     }
 }
-impl<B: CommitStateTypes> ThreadUnsafeCommitState<B> {
+impl ThreadUnsafeCommitState {
     // Source: cc/trees/commit_state.cc:63-66.
-    pub fn new(mutator_host: B::MutatorHostHandle) -> Self {
+    pub fn new(mutator_host: AnimationHostOwner) -> Self {
         Self {
             mutator_host,
             root_layer: None,
@@ -388,7 +359,7 @@ impl<B: CommitStateTypes> ThreadUnsafeCommitState<B> {
         self.layer_id_map.len()
     }
     // Source: cc/trees/commit_state.h:205-208.
-    pub fn LayerById(&self, id: i32) -> Option<B::MainLayerRef> {
+    pub fn LayerById(&self, id: i32) -> Option<LayerBorrow> {
         self.layer_id_map.get(&id).cloned()
     }
 }

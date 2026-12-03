@@ -20,7 +20,7 @@ use crate::{
         layer::{Layer, PictureLayerRef},
         picture_layer::{PictureLayer, PictureLayerClientWeak},
     },
-    commit::{skia_region::SkRegion, MainFamily},
+    commit::skia_region::SkRegion,
     runtime::{
         paint::{
             ContentDisplayItemList, CanvasChildPaintRecord, CpuPaintOp as PaintOp,

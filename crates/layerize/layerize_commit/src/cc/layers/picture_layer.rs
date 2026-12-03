@@ -19,7 +19,6 @@ use crate::{
         push_properties::{MainLayerImpl, MainLayerImplTree},
         skia_region::SkRegion,
         transform::Transform,
-        MainFamily,
     },
     runtime::paint::ObjectTracker,
     cc::{
@@ -45,7 +44,7 @@ type RecordingWrite<'a> =
 /// Same-package native downcast/derived-construction interface of the
 /// PictureLayerImpl push target (cc/layers/picture_layer.cc:43-74).
 // Kept: push target the compositor's LayerImpl implements.
-pub trait PictureLayerImplTarget: MainLayerImpl<MainFamily> {
+pub trait PictureLayerImplTarget: MainLayerImpl {
     fn set_has_non_animated_image_update_rect(&mut self);
     fn set_gpu_raster_max_texture_size(&mut self, size: Size, tree: &mut Self::ImplContext<'_>);
     fn SetIsBackdropFilterMask(&mut self, value: bool, tree: &mut Self::ImplContext<'_>);
@@ -246,7 +245,7 @@ impl PictureLayer {
         &self,
         target: &mut T,
         dirty: u8,
-        commit: &mut CommitState<MainFamily>,
+        commit: &mut CommitState,
         c: &mut LayerContext<'_>,
         impl_tree: &mut T::ImplContext<'_>,
     ) {

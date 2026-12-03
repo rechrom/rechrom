@@ -10,14 +10,11 @@ use crate::adapter::layer_tree_host_impl::{
     HostImplResourceTypes, HostUIResourceImageInfo, HostUIResourceTypes, HostUISharedMapping,
 };
 
-/// A default native WritableSharedMemoryMapping is invalid. A valid mapping is
-/// the actual external allocation and stays exclusively owned until dropped.
-pub trait SharedMemoryMappingBackend {
-    fn memory(&self) -> &[u8];
-    fn memory_mut(&mut self) -> &mut [u8];
-}
+/// A default native WritableSharedMemoryMapping is invalid. The CPU embedding
+/// never maps a UIResourceData's shared memory (UI pixels go through the
+/// raster write mapping below), so only the invalid default exists here.
 #[derive(Default)]
-pub struct SharedMemoryMapping(pub Option<Box<dyn SharedMemoryMappingBackend>>);
+pub struct SharedMemoryMapping;
 // cc::UIResourceBitmap is a shared cc value (cc/resources/ui_resource_bitmap.h).
 pub use layerize_commit::ui_resource::{RawUIBitmap, UIBitmap};
 // The UI-resource raster values the injected raster service produces

@@ -12,7 +12,7 @@ use crate::{
         input::scrollbar::{Scrollbar as _, ScrollbarOrientation},
         trees::commit_state::CommitState,
     },
-     {push_properties::MainLayerImpl, skia_region::SkRegion, MainFamily},
+     {push_properties::MainLayerImpl, skia_region::SkRegion},
     runtime::paint_services::MainLayerServices,
 };
 use std::sync::Arc;
@@ -28,7 +28,7 @@ pub enum ScrollbarConstructorUnavailable {
 /// The ScrollbarLayerImplBase setters ScrollbarLayerBase::PushPropertiesTo
 /// calls (cc/layers/scrollbar_layer_base.cc:82-96) on the resident push target.
 // Kept: push target the compositor's LayerImpl implements.
-pub trait ScrollbarLayerImplTarget: MainLayerImpl<MainFamily> {
+pub trait ScrollbarLayerImplTarget: MainLayerImpl {
     fn scrollbar_orientation(&self) -> ScrollbarOrientation;
     fn scrollbar_is_left_side_vertical(&self) -> bool;
     fn scrollbar_SetHasFindInPageTickmarks(&mut self, value: bool, tree: &mut Self::ImplContext<'_>);
@@ -130,7 +130,7 @@ impl ScrollbarLayerBase {
         &self,
         target: &mut T,
         dirty: u8,
-        commit: &mut CommitState<MainFamily>,
+        commit: &mut CommitState,
         c: &mut LayerContext<'_>,
         tree: &mut T::ImplContext<'_>,
     ) {

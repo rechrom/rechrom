@@ -159,7 +159,7 @@ impl EngineAssembly {
     /// ProxyImpl::NotifyReadyToCommitOnImpl (proxy_impl.cc:425-493).
     pub(crate) fn ReadyToCommit(
         &mut self,
-        commit_state: Box<crate::cc::trees::commit_state::CommitState<crate::MainFamily>>,
+        commit_state: Box<crate::cc::trees::commit_state::CommitState>,
         lease: layerize_commit::proxy::ProtectedCommitLease,
         main_thread_start_time: crate::adapter::time::TimeTicks,
         scroll_and_viewport_changes_synced: bool,

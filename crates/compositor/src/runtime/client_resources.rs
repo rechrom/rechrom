@@ -12,13 +12,12 @@ use crate::{
             HostUIResourceReleaseTask,
         },
         layer_tree_impl::ResourceId,
-        resource_pool::{
-            PoolReleaseClient as ResourcePoolReleaseClient, ResourcePoolId,
-            ResourcePoolReleaseCallback, ResourceSyncToken,
-        },
     },
     cc::resources::resource_pool::ResourcePool,
     CompositorTypes,
+};
+use compositor_resource::resource_pool_boundary::{
+    ResourcePoolId, ResourcePoolReleaseCallback, ResourceSyncToken,
 };
 use compositor_resource::client_resource_lifecycle::{
     ApplyReturnedClientResources, ClientResourceImport, DrainClientResourcesForShutdown,
@@ -200,7 +199,7 @@ impl RasterClientResources {
         &self,
         owner: ResourcePoolId,
         id: ResourceId,
-        client: &mut dyn ResourcePoolReleaseClient<CompositorTypes>,
+        pool: &mut ResourcePool,
     ) {
         let Some(imported) = self.Remove(id) else {
             return;
@@ -215,7 +214,7 @@ impl RasterClientResources {
             callback.owner.id, owner,
             "resource released through another pool"
         );
-        client.OnResourceReleased(
+        pool.OnResourceReleased(
             callback.unique_id,
             &imported.returned_sync_token,
             imported.returned_lost,
@@ -353,7 +352,7 @@ impl ClientResourceProviderBackend<CompositorTypes> for RasterClientResources {
     }
 }
 
-pub(crate) struct ResidentPoolRelease<'a>(pub(crate) &'a mut ResourcePool<CompositorTypes>);
+pub(crate) struct ResidentPoolRelease<'a>(pub(crate) &'a mut ResourcePool);
 impl PoolReleaseBackend for ResidentPoolRelease<'_> {
     fn OnPoolResourceReleased(
         &mut self,

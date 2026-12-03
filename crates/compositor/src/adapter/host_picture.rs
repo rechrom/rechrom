@@ -94,12 +94,12 @@ pub trait HostPictureReadEnvironment:
 /// IDs and tracing are independent process capabilities. This interface cannot
 /// find a compositor owner, allocate a tile, release a resource, or schedule.
 pub trait HostPictureTileServices {
-    fn AllocateTilingId(&mut self) -> super::tile::PictureLayerTilingId;
+    fn AllocateTilingId(&mut self) -> compositor_tile::tile_types::PictureLayerTilingId;
     fn TraceTileDeleted(
         &self,
         category: &str,
         event: &str,
-        id: super::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
         flow: &str,
     );
     fn MakeTileTrace(
@@ -107,7 +107,7 @@ pub trait HostPictureTileServices {
         category: &str,
         value: &mut dyn super::property_types::PropertyTrace,
         name: &str,
-        id: super::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
     );
 }
 

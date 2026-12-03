@@ -81,7 +81,7 @@ impl<F>
 impl crate::adapter::layer_tree_host_impl::HostTile
     for crate::cc::tiles::tile::Tile
 {
-    fn tiling_id(&self) -> Option<crate::adapter::tile::PictureLayerTilingId> {
+    fn tiling_id(&self) -> Option<compositor_tile::tile_types::PictureLayerTilingId> {
         self.tiling()
     }
     fn layer_id(&self) -> i32 {

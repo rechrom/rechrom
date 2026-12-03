@@ -642,7 +642,6 @@ pub struct LayerTreeHostImpl<B: HostImplTypes> {
 }
 
 use crate::adapter::trace_sink::SourceLocation;
-use crate::cc::input::compositor_input_interfaces::InputDelegateForCompositor;
 use std::{cell::RefCell, rc::Rc};
 
 impl<B: HostImplTypes> LayerTreeHostImpl<B> {
@@ -1123,7 +1122,7 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
             ManagedMemoryPolicy::PriorityCutoffToTileMemoryLimitPolicy(if self.visible_ {
                 policy.priority_cutoff_when_visible
             } else {
-                crate::adapter::resource_types::PriorityCutoff::CUTOFF_ALLOW_NOTHING
+                compositor_resource::resource_types::PriorityCutoff::CUTOFF_ALLOW_NOTHING
             }),
         );
         self.global_tile_state_
@@ -1169,7 +1168,7 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
         &self,
         _context: &HostImplContext<'_, B>,
     ) -> ManagedMemoryPolicy {
-        use crate::adapter::resource_types::PriorityCutoff;
+        use compositor_resource::resource_types::PriorityCutoff;
         let mut actual = self.cached_managed_memory_policy_;
         if self.debug_state_.rasterize_only_visible_content {
             actual.priority_cutoff_when_visible = PriorityCutoff::CUTOFF_ALLOW_REQUIRED_ONLY;
@@ -1254,7 +1253,7 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
 // This file is temporary assembly input; final output remains the same-stem
 // cc/trees/layer_tree_host_impl.rs module.
 
-use crate::adapter::resource_types::SinglePlaneFormat;
+use compositor_resource::resource_types::SinglePlaneFormat;
 
 // Source: cc/trees/layer_tree_host_impl.cc:578-583 (native defaulted moves).
 // C++ scalar members retain their values after a move; only owning class fields
@@ -4342,7 +4341,6 @@ mod source_chunk_b {
     };
     use crate::cc::{
         base::region::Region,
-        input::compositor_input_interfaces::InputDelegateForCompositor,
         layers::{
             append_quads_context::AppendQuadsContext,
             append_quads_data::AppendQuadsData,
@@ -6022,7 +6020,7 @@ mod source_chunk_c {
         where
             B: crate::adapter::picture_layer_impl::PictureLayerImplTypes<PictureTargetColorParams=HostTargetColorParams<B::ColorSpace>>
                 +LayerTreeTypes<PictureLayer=crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,GlobalTileState=crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority>,
-            <<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
+            <<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
         {
             context.services.TraceHostImplCEvent(
                 "disabled-by-default-cc.debug",
@@ -6042,7 +6040,7 @@ mod source_chunk_c {
         where
             B: crate::adapter::picture_layer_impl::PictureLayerImplTypes<PictureTargetColorParams=HostTargetColorParams<B::ColorSpace>>
                 +LayerTreeTypes<PictureLayer=crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,GlobalTileState=crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority>,
-            <<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
+            <<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
         {
             context.services.TraceHostImplCEvent(
                 "disabled-by-default-cc.debug",
@@ -6093,7 +6091,7 @@ mod source_chunk_c {
             self.is_likely_to_require_a_draw_ = value;
         }
         // Source: cc/trees/layer_tree_host_impl.cc:1943-1945.
-        pub fn GetTileFormat(&self) -> crate::adapter::resource_types::SharedImageFormat {
+        pub fn GetTileFormat(&self) -> compositor_resource::resource_types::SharedImageFormat {
             self.raster_caps_.tile_format
         }
         // Source: cc/trees/layer_tree_host_impl.cc:1947-1968.
@@ -6844,7 +6842,7 @@ mod source_chunk_g {
         pub fn QueueImageDecode(
             &mut self,
             request_id: i32,
-            image: &crate::adapter::commit_state::MainDrawImage<B>,
+            image: &layerize_commit::paint::DrawImage,
             speculative: bool,
             context: &mut HostImplContext<'_, B>,
         ) {
@@ -9849,7 +9847,7 @@ impl<B: HostImplTypes> crate::adapter::viewport::ViewportRuntime
     ) -> Vector2dF {
         self.WithInputHost(viewport, |host, view| {
             view.expect("source GetInputHandler")
-                .ScrollSingleNode::<B, _>(host, &node, delta, point, direct)
+                .ScrollSingleNode(host, &node, delta, point, direct)
         })
     }
     fn CanConsumeDelta(
@@ -9860,7 +9858,7 @@ impl<B: HostImplTypes> crate::adapter::viewport::ViewportRuntime
     ) -> bool {
         self.WithInputHost(viewport, |host, view| {
             view.expect("source GetInputHandler")
-                .CanConsumeDelta::<B, _>(host, state, &node)
+                .CanConsumeDelta(host, state, &node)
         })
     }
     fn ComputeScrollDelta(
@@ -9871,7 +9869,7 @@ impl<B: HostImplTypes> crate::adapter::viewport::ViewportRuntime
     ) -> Vector2dF {
         self.WithInputHost(viewport, |host, view| {
             view.expect("source GetInputHandler")
-                .ComputeScrollDelta::<B, _>(host, &node, delta, None)
+                .ComputeScrollDelta(host, &node, delta, None)
         })
     }
     fn ScrollAnimationCreate(
@@ -12453,8 +12451,11 @@ mod source_input_host {
             callback(self.scrollbar_animation_controllers_, &mut client)
         }
     }
-    impl<B: HostImplTypes> InputHost<B> for HostImplInputFacade<'_, B> {
-        fn WithScrollbarHost<SkRegion>(
+    // cc::CompositorDelegateForInput (cc/input/compositor_input_interfaces.h:
+    // 125-208) is implemented only by LayerTreeHostImpl; InputHandler calls
+    // these methods on this concrete borrow split directly.
+    impl<B: HostImplTypes> HostImplInputFacade<'_, B> {
+        pub(crate) fn WithScrollbarHost<SkRegion>(
             &mut self,
             view: &InputHandlerView<'_>,
             last_scroll_update_state: Option<&ScrollState>,
@@ -12462,10 +12463,10 @@ mod source_input_host {
         ) -> SkRegion {
             self.WithScrollbarHostForInput(view, last_scroll_update_state, callback)
         }
-        fn StretchAmount(&self, helper: &B::Elasticity, id: ElementId) -> Vector2dF {
+        pub(crate) fn StretchAmount(&self, helper: &B::Elasticity, id: ElementId) -> Vector2dF {
             self.StretchAmountForInput(helper, id)
         }
-        fn ConstrainOverscrollDelta(
+        pub(crate) fn ConstrainOverscrollDelta(
             &self,
             helper: &B::Elasticity,
             id: ElementId,
@@ -12473,10 +12474,10 @@ mod source_input_host {
         ) -> Vector2dF {
             self.ConstrainOverscrollDeltaForInput(helper, id, delta)
         }
-        fn IsUserOverscrollable(&self, helper: &B::Elasticity, id: ElementId) -> bool {
+        pub(crate) fn IsUserOverscrollable(&self, helper: &B::Elasticity, id: ElementId) -> bool {
             self.IsUserOverscrollableForInput(helper, id)
         }
-        fn SetStretchAmount(
+        pub(crate) fn SetStretchAmount(
             &mut self,
             helper: &mut B::Elasticity,
             id: ElementId,
@@ -12484,13 +12485,13 @@ mod source_input_host {
         ) {
             self.SetStretchAmountForInput(helper, id, amount)
         }
-        fn ElasticScrollOffset(&self, helper: &B::Elasticity, id: ElementId) -> PointF {
+        pub(crate) fn ElasticScrollOffset(&self, helper: &B::Elasticity, id: ElementId) -> PointF {
             self.ElasticScrollOffsetForInput(helper, id)
         }
-        fn ElasticMaxScrollOffset(&self, helper: &B::Elasticity, id: ElementId) -> PointF {
+        pub(crate) fn ElasticMaxScrollOffset(&self, helper: &B::Elasticity, id: ElementId) -> PointF {
             self.ElasticMaxScrollOffsetForInput(helper, id)
         }
-        fn ElasticScrollBy(
+        pub(crate) fn ElasticScrollBy(
             &mut self,
             helper: &mut B::Elasticity,
             id: ElementId,
@@ -12498,24 +12499,24 @@ mod source_input_host {
         ) {
             self.ElasticScrollByForInput(helper, id, delta)
         }
-        fn ElasticRequestOneBeginFrame(&mut self, helper: &mut B::Elasticity) {
+        pub(crate) fn ElasticRequestOneBeginFrame(&mut self, helper: &mut B::Elasticity) {
             self.ElasticRequestOneBeginFrameForInput(helper)
         }
-        fn CreateScrollElasticityHelper(&mut self) -> B::Elasticity {
+        pub(crate) fn CreateScrollElasticityHelper(&mut self) -> B::Elasticity {
             self.CreateScrollElasticityHelperForInput()
         }
-        fn ResetStretchAmounts(&mut self, helper: &mut B::Elasticity) {
+        pub(crate) fn ResetStretchAmounts(&mut self, helper: &mut B::Elasticity) {
             self.ResetStretchAmountsForInput(helper)
         }
-        fn ApplyStretchAmountsToPending(&mut self, helper: &mut B::Elasticity) {
+        pub(crate) fn ApplyStretchAmountsToPending(&mut self, helper: &mut B::Elasticity) {
             self.ApplyStretchAmountsToPendingForInput(helper)
         }
-        fn ApplyStretchAmountsToActive(&mut self, helper: &mut B::Elasticity) {
+        pub(crate) fn ApplyStretchAmountsToActive(&mut self, helper: &mut B::Elasticity) {
             self.ApplyStretchAmountsToActiveForInput(helper)
         }
 
         // Source: cc/input/input_handler.cc:2501-2502; cc/trees/layer_tree_impl.cc:3040-3063.
-        fn ActiveTree_FindFrameElementIdAtPoint(
+        pub(crate) fn ActiveTree_FindFrameElementIdAtPoint(
             &mut self,
             view: &InputHandlerView<'_>,
             point: PointF,
@@ -12527,7 +12528,7 @@ mod source_input_host {
         }
         // Source: cc/trees/layer_tree_impl.cc:2783-2818. Only the native nonowning
         // layer identity leaves this synchronous resident-tree borrow.
-        fn ActiveTree_FindLayerThatIsHitByPointInWheelEventHandlerRegion(
+        pub(crate) fn ActiveTree_FindLayerThatIsHitByPointInWheelEventHandlerRegion(
             &mut self,
             view: &InputHandlerView<'_>,
             point: PointF,
@@ -12545,7 +12546,7 @@ mod source_input_host {
                 })
             })
         }
-        fn ActiveTree_FindLayerThatIsHitByPointInTouchHandlerRegion(
+        pub(crate) fn ActiveTree_FindLayerThatIsHitByPointInTouchHandlerRegion(
             &mut self,
             view: &InputHandlerView<'_>,
             rect: RectF,
@@ -12563,7 +12564,7 @@ mod source_input_host {
             })
         }
         // Source: cc/trees/layer_tree_impl.cc:2747-2781.
-        fn ActiveTree_FindLayerThatIsHitByPoint(
+        pub(crate) fn ActiveTree_FindLayerThatIsHitByPoint(
             &mut self,
             view: &InputHandlerView<'_>,
             point: PointF,
@@ -12582,7 +12583,7 @@ mod source_input_host {
         }
         // Source: cc/trees/layer_tree_impl.cc:2820-2899. This Vec is the source's
         // ordered hit-test output, containing only stable nonowning layer IDs.
-        fn ActiveTree_FindLayersUpToFirstScrollableOrOpaqueToHitTest(
+        pub(crate) fn ActiveTree_FindLayersUpToFirstScrollableOrOpaqueToHitTest(
             &mut self,
             view: &InputHandlerView<'_>,
             point: PointF,
@@ -12603,7 +12604,7 @@ mod source_input_host {
         }
 
         // Source: cc/trees/layer_tree_host_impl.cc:4791-4823.
-        fn ScrollAnimationCreate(
+        pub(crate) fn ScrollAnimationCreate(
             &mut self,
             scroll_node: &InputScrollNodeId,
             delta: &Vector2dF,
@@ -12664,7 +12665,7 @@ mod source_input_host {
             true
         }
         // Source: cc/trees/layer_tree_host_impl.cc:4844-4862.
-        fn WillScrollContent(&mut self, element_id: ElementId) {
+        pub(crate) fn WillScrollContent(&mut self, element_id: ElementId) {
             if !self.MaybeFlashAllScrollbars(element_id, false) {
                 self.WithScrollbarAnimationController(element_id, |controller, client| {
                     if let Some(controller) = controller {
@@ -12677,7 +12678,7 @@ mod source_input_host {
                 .SaveActiveEventMetrics(self.core.events_metrics_manager_);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:4864-4970.
-        fn DidScrollContent(
+        pub(crate) fn DidScrollContent(
             &mut self,
             view: &crate::cc::input::input_handler::InputHandlerView<'_>,
             element_id: ElementId,
@@ -12769,18 +12770,18 @@ mod source_input_host {
                 self.SetNeedsRedraw(false, false);
             }
         }
-        fn LayerGetAllowedTouchAction(
+        pub(crate) fn LayerGetAllowedTouchAction(
             &mut self,
             layer: &InputLayerId,
             rect: Rect,
         ) -> crate::cc::input::touch_action::TouchAction {
             self.InputLayer(layer).GetAllowedTouchAction(rect)
         }
-        fn LayerScrollTreeIndex(&mut self, layer: &InputLayerId) -> i32 {
-            crate::adapter::tree_sync::SyncImplLayer::<B>::scroll_tree_index(self.InputLayer(layer))
+        pub(crate) fn LayerScrollTreeIndex(&mut self, layer: &InputLayerId) -> i32 {
+            self.InputLayer(layer).impl_base().scroll_tree_index()
         }
         // Source: cc/trees/property_tree.cc:2073-2100.
-        fn CollectScrollDeltas(
+        pub(crate) fn CollectScrollDeltas(
             &mut self,
             data: &mut CompositorCommitData,
             inner: ElementId,
@@ -12804,7 +12805,7 @@ mod source_input_host {
             );
         }
         // Source: cc/layers/viewport.cc:41-80.
-        fn ViewportScrollBy(
+        pub(crate) fn ViewportScrollBy(
             &mut self,
             view: &InputHandlerView<'_>,
             delta: Vector2dF,
@@ -12819,7 +12820,7 @@ mod source_input_host {
             })
         }
         // Source: cc/layers/viewport.cc:199-225.
-        fn ViewportScrollAnimated(
+        pub(crate) fn ViewportScrollAnimated(
             &mut self,
             view: &InputHandlerView<'_>,
             delta: Vector2dF,
@@ -12829,7 +12830,7 @@ mod source_input_host {
                 viewport.ScrollAnimated(delta, delayed_by, c)
             })
         }
-        fn ViewportPinchUpdate(
+        pub(crate) fn ViewportPinchUpdate(
             &mut self,
             view: &InputHandlerView<'_>,
             magnify: f32,
@@ -12839,7 +12840,7 @@ mod source_input_host {
                 viewport.PinchUpdate(magnify, anchor, c)
             });
         }
-        fn ViewportPinchEnd(
+        pub(crate) fn ViewportPinchEnd(
             &mut self,
             view: &InputHandlerView<'_>,
             anchor: Point,
@@ -12849,10 +12850,10 @@ mod source_input_host {
                 viewport.PinchEnd(anchor, snap_to_min, c)
             });
         }
-        fn Viewport_ShouldScroll(&mut self, node: &InputScrollNodeId) -> bool {
+        pub(crate) fn Viewport_ShouldScroll(&mut self, node: &InputScrollNodeId) -> bool {
             self.WithViewport(None, |viewport, c| viewport.ShouldScroll(node, c))
         }
-        fn Viewport_CanScroll(
+        pub(crate) fn Viewport_CanScroll(
             &mut self,
             view: &InputHandlerView<'_>,
             node: &InputScrollNodeId,
@@ -12860,16 +12861,16 @@ mod source_input_host {
         ) -> bool {
             self.WithViewport(Some(view), |viewport, c| viewport.CanScroll(node, state, c))
         }
-        fn Viewport_TotalScrollOffset(&mut self) -> PointF {
+        pub(crate) fn Viewport_TotalScrollOffset(&mut self) -> PointF {
             ViewportTotalScrollOffsetForTree(self.InputActiveTree())
         }
 
         // Source: cc/trees/layer_tree_impl.h:138; cc/trees/property_tree.h:70-73.
-        fn ActiveTreeId(&mut self) -> LayerTreeId {
+        pub(crate) fn ActiveTreeId(&mut self) -> LayerTreeId {
             self.InputActiveTree().id
         }
         // Source: cc/trees/property_tree.h:87; cc/trees/property_tree.h:103; cc/trees/property_tree.h:127.
-        fn ReadScrollNode<SkRegion>(
+        pub(crate) fn ReadScrollNode<SkRegion>(
             &mut self,
             node: &InputScrollNodeId,
             read: impl FnOnce(&ScrollNode) -> SkRegion,
@@ -12882,7 +12883,7 @@ mod source_input_host {
             read(tree.property_trees().scroll_tree().Node(node.index))
         }
         // Source: cc/trees/property_tree.h:87; cc/trees/property_tree.h:103; cc/trees/property_tree.h:127.
-        fn WriteScrollNode<SkRegion>(
+        pub(crate) fn WriteScrollNode<SkRegion>(
             &mut self,
             node: &InputScrollNodeId,
             write: impl FnOnce(&mut ScrollNode) -> SkRegion,
@@ -12899,32 +12900,32 @@ mod source_input_host {
             )
         }
         // Source: cc/layers/layer_impl.h:182.
-        fn LayerOpaqueToHitTest(&mut self, layer: &InputLayerId) -> bool {
+        pub(crate) fn LayerOpaqueToHitTest(&mut self, layer: &InputLayerId) -> bool {
             self.InputLayer(layer)
                 .OpaqueToHitTest(self.InputActiveTree().property_trees())
         }
         // Source: cc/layers/layer_impl.h:173.
-        fn LayerIsScrollerOrScrollbar(&mut self, layer: &InputLayerId) -> bool {
+        pub(crate) fn LayerIsScrollerOrScrollbar(&mut self, layer: &InputLayerId) -> bool {
             self.InputLayer(layer)
                 .IsScrollerOrScrollbar(self.InputActiveTree().property_trees())
         }
 
-        fn LayerBelongsToActiveTree(&mut self, layer: &InputLayerId) -> bool {
+        pub(crate) fn LayerBelongsToActiveTree(&mut self, layer: &InputLayerId) -> bool {
             layer.tree == self.InputActiveTree().id
         }
         // Source: cc/layers/layer_impl.h:171.
-        fn LayerIsScrollbarLayer(&mut self, layer: &InputLayerId) -> bool {
+        pub(crate) fn LayerIsScrollbarLayer(&mut self, layer: &InputLayerId) -> bool {
             self.InputLayer(layer).AsScrollbarLayer().is_some()
         }
 
-        fn LayerScrollbarScrollElementId(&mut self, layer: &InputLayerId) -> ElementId {
+        pub(crate) fn LayerScrollbarScrollElementId(&mut self, layer: &InputLayerId) -> ElementId {
             self.InputLayer(layer)
                 .AsScrollbarLayer()
                 .expect("source ToScrollbarLayer")
                 .scroll_element_id()
         }
         // Source: cc/trees/layer_tree_impl.h:341; cc/trees/layer_tree_impl.h:342; cc/trees/layer_tree_impl.h:344.
-        fn ActiveTree_InnerViewportScrollNode(&mut self) -> Option<InputScrollNodeId> {
+        pub(crate) fn ActiveTree_InnerViewportScrollNode(&mut self) -> Option<InputScrollNodeId> {
             let tree = self.InputActiveTree();
             tree.InnerViewportScrollNode()
                 .map(|node| InputScrollNodeId {
@@ -12933,7 +12934,7 @@ mod source_input_host {
                 })
         }
         // Source: cc/trees/layer_tree_impl.h:351; cc/trees/layer_tree_impl.h:352; cc/trees/layer_tree_impl.h:354.
-        fn ActiveTree_OuterViewportScrollNode(&mut self) -> Option<InputScrollNodeId> {
+        pub(crate) fn ActiveTree_OuterViewportScrollNode(&mut self) -> Option<InputScrollNodeId> {
             let tree = self.InputActiveTree();
             tree.OuterViewportScrollNode()
                 .map(|node| InputScrollNodeId {
@@ -12942,52 +12943,52 @@ mod source_input_host {
                 })
         }
         // Source: cc/trees/layer_tree_impl.h:402; cc/trees/property_tree.h:250.
-        fn ActiveTree_device_scale_factor(&mut self) -> f32 {
+        pub(crate) fn ActiveTree_device_scale_factor(&mut self) -> f32 {
             self.InputActiveTree().device_scale_factor()
         }
         // Source: cc/trees/layer_tree_impl.h:407.
-        fn ActiveTree_painted_device_scale_factor(&mut self) -> f32 {
+        pub(crate) fn ActiveTree_painted_device_scale_factor(&mut self) -> f32 {
             self.InputActiveTree().painted_device_scale_factor()
         }
         // Source: cc/trees/layer_tree_impl.h:454; cc/trees/property_tree.h:257; cc/trees/property_tree.h:401.
-        fn ActiveTree_external_page_scale_factor(&mut self) -> f32 {
+        pub(crate) fn ActiveTree_external_page_scale_factor(&mut self) -> f32 {
             self.InputActiveTree().external_page_scale_factor()
         }
         // Source: cc/trees/layer_tree_impl.h:393.
-        fn ActiveTree_min_page_scale_factor(&mut self) -> f32 {
+        pub(crate) fn ActiveTree_min_page_scale_factor(&mut self) -> f32 {
             self.InputActiveTree().min_page_scale_factor()
         }
         // Source: cc/trees/layer_tree_impl.h:394.
-        fn ActiveTree_max_page_scale_factor(&mut self) -> f32 {
+        pub(crate) fn ActiveTree_max_page_scale_factor(&mut self) -> f32 {
             self.InputActiveTree().max_page_scale_factor()
         }
         // Source: cc/trees/layer_tree_impl.h:709.
-        fn ActiveTree_overscroll_behavior(&mut self) -> OverscrollBehavior {
+        pub(crate) fn ActiveTree_overscroll_behavior(&mut self) -> OverscrollBehavior {
             self.InputActiveTree().overscroll_behavior()
         }
         // Source: cc/trees/layer_tree_impl.h:309; cc/trees/layer_tree_impl.h:310.
-        fn ActiveTree_TotalScrollOffset(&mut self) -> PointF {
+        pub(crate) fn ActiveTree_TotalScrollOffset(&mut self) -> PointF {
             self.InputActiveTree().TotalScrollOffset()
         }
         // Source: cc/trees/layer_tree_impl.h:311; cc/trees/layer_tree_impl.h:312.
-        fn ActiveTree_TotalMaxScrollOffset(&mut self) -> PointF {
+        pub(crate) fn ActiveTree_TotalMaxScrollOffset(&mut self) -> PointF {
             self.InputActiveTree().TotalMaxScrollOffset()
         }
         // Source: cc/trees/layer_tree_impl.h:537.
-        fn ActiveTree_ScrollableSize(&mut self) -> SizeF {
+        pub(crate) fn ActiveTree_ScrollableSize(&mut self) -> SizeF {
             self.InputActiveTree().ScrollableSize()
         }
         // Source: cc/trees/layer_tree_impl.h:193.
-        fn ActiveTree_LayerListIsEmpty(&mut self) -> bool {
+        pub(crate) fn ActiveTree_LayerListIsEmpty(&mut self) -> bool {
             self.InputActiveTree().LayerListIsEmpty()
         }
         // Source: cc/trees/layer_tree_impl.h:390; cc/trees/layer_tree_impl.h:465; cc/trees/layer_tree_impl.h:467.
-        fn ActiveTree_current_page_scale_factor(&mut self) -> f32 {
+        pub(crate) fn ActiveTree_current_page_scale_factor(&mut self) -> f32 {
             self.InputActiveTree()
                 .current_page_scale_factor_for_tree(true)
         }
         // Source: cc/trees/layer_tree_impl.h:463.
-        fn ActiveTree_page_scale_factor_for_scroll(&mut self) -> f32 {
+        pub(crate) fn ActiveTree_page_scale_factor_for_scroll(&mut self) -> f32 {
             self.InputActiveTree()
                 .page_scale_factor_for_scroll_for_tree(
                     true,
@@ -12995,14 +12996,14 @@ mod source_input_host {
                 )
         }
         // Source: cc/trees/layer_tree_impl.h:741.
-        fn ActiveTree_event_listener_properties(
+        pub(crate) fn ActiveTree_event_listener_properties(
             &mut self,
             class: EventListenerClass,
         ) -> EventListenerProperties {
             self.InputActiveTree().event_listener_properties(class)
         }
         // Source: cc/trees/layer_tree_impl.h:649.
-        fn ActiveTree_PointHitsMainThreadScrollHitTestRegion(
+        pub(crate) fn ActiveTree_PointHitsMainThreadScrollHitTestRegion(
             &mut self,
             point: PointF,
             layer: &InputLayerId,
@@ -13011,7 +13012,7 @@ mod source_input_host {
                 .PointHitsMainThreadScrollHitTestRegion(&point, self.InputLayer(layer))
         }
         // Source: cc/trees/layer_tree_impl.h:652.
-        fn ActiveTree_PointHitsNonCompositedScroll(
+        pub(crate) fn ActiveTree_PointHitsNonCompositedScroll(
             &mut self,
             point: PointF,
             layer: &InputLayerId,
@@ -13020,7 +13021,7 @@ mod source_input_host {
                 .PointHitsNonCompositedScroll(&point, self.InputLayer(layer))
         }
         // Source: cc/trees/layer_tree_impl.h:363; cc/trees/layer_tree_impl.h:364; cc/trees/property_tree.h:620; cc/trees/property_tree.h:621.
-        fn ScrollTree_CurrentlyScrollingNode(&mut self) -> Option<InputScrollNodeId> {
+        pub(crate) fn ScrollTree_CurrentlyScrollingNode(&mut self) -> Option<InputScrollNodeId> {
             let tree = self.InputActiveTree();
             tree.property_trees()
                 .scroll_tree()
@@ -13031,7 +13032,7 @@ mod source_input_host {
                 })
         }
         // Source: cc/trees/property_tree.h:113.
-        fn ScrollTree_MutableFindNodeFromElementId(
+        pub(crate) fn ScrollTree_MutableFindNodeFromElementId(
             &mut self,
             id: ElementId,
         ) -> Option<InputScrollNodeId> {
@@ -13046,7 +13047,7 @@ mod source_input_host {
                 })
         }
         // Source: cc/trees/property_tree.h:93; cc/trees/property_tree.h:105; cc/trees/property_tree.h:119.
-        fn ScrollTree_MutableNode(&mut self, id: i32) -> InputScrollNodeId {
+        pub(crate) fn ScrollTree_MutableNode(&mut self, id: i32) -> InputScrollNodeId {
             let tree = self.InputActiveTreeMut();
             let tree_id = tree.id;
             let node = tree
@@ -13059,14 +13060,14 @@ mod source_input_host {
             }
         }
         // Source: cc/trees/property_tree.h:99.
-        fn ScrollTree_HasParent(&mut self, node: &InputScrollNodeId) -> bool {
+        pub(crate) fn ScrollTree_HasParent(&mut self, node: &InputScrollNodeId) -> bool {
             let tree = self.InputActiveTree();
             assert_eq!(node.tree, tree.id);
             let scroll = tree.property_trees().scroll_tree();
             scroll.HasParent(scroll.Node(node.index))
         }
         // Source: cc/trees/property_tree.h:105.
-        fn ScrollTree_MutableParent(&mut self, node: &InputScrollNodeId) -> InputScrollNodeId {
+        pub(crate) fn ScrollTree_MutableParent(&mut self, node: &InputScrollNodeId) -> InputScrollNodeId {
             let tree = self.InputActiveTreeMut();
             assert_eq!(node.tree, tree.id);
             let tree_id = tree.id;
@@ -13080,21 +13081,21 @@ mod source_input_host {
             }
         }
         // Source: cc/trees/property_tree.h:741.
-        fn ScrollTree_CanRealizeScrollsOnPendingTree(&mut self, node: &InputScrollNodeId) -> bool {
+        pub(crate) fn ScrollTree_CanRealizeScrollsOnPendingTree(&mut self, node: &InputScrollNodeId) -> bool {
             let tree = self.InputActiveTree();
             assert_eq!(node.tree, tree.id);
             let scroll = tree.property_trees().scroll_tree();
             scroll.CanRealizeScrollsOnPendingTree(scroll.Node(node.index))
         }
         // Source: cc/trees/property_tree.h:742.
-        fn ScrollTree_ShouldRealizeScrollsOnMain(&mut self, node: &InputScrollNodeId) -> bool {
+        pub(crate) fn ScrollTree_ShouldRealizeScrollsOnMain(&mut self, node: &InputScrollNodeId) -> bool {
             let tree = self.InputActiveTree();
             assert_eq!(node.tree, tree.id);
             let scroll = tree.property_trees().scroll_tree();
             scroll.ShouldRealizeScrollsOnMain(scroll.Node(node.index))
         }
         // Source: cc/trees/property_tree.h:635.
-        fn ScrollTree_current_scroll_offset(&mut self, id: ElementId) -> PointF {
+        pub(crate) fn ScrollTree_current_scroll_offset(&mut self, id: ElementId) -> PointF {
             let (scroll, _, state) = self
                 .InputActiveTree()
                 .property_trees()
@@ -13102,7 +13103,7 @@ mod source_input_host {
             scroll.current_scroll_offset(id, state)
         }
         // Source: cc/trees/property_tree.h:714.
-        fn ScrollTree_ClampScrollOffsetToLimits(
+        pub(crate) fn ScrollTree_ClampScrollOffsetToLimits(
             &mut self,
             offset: PointF,
             node: &InputScrollNodeId,
@@ -13113,13 +13114,13 @@ mod source_input_host {
             scroll.ClampScrollOffsetToLimits(offset, scroll.Node(node.index), transform, state)
         }
         // Source: cc/trees/property_tree.h:961; cc/trees/property_tree.h:963.
-        fn ScrollTree_outer_viewport_container_bounds_delta(&mut self) -> Vector2dF {
+        pub(crate) fn ScrollTree_outer_viewport_container_bounds_delta(&mut self) -> Vector2dF {
             self.InputActiveTree()
                 .property_trees()
                 .outer_viewport_container_bounds_delta()
         }
         // Source: cc/trees/layer_tree_impl.h:365.
-        fn SetCurrentlyScrollingNode(&mut self, node: InputScrollNodeId) {
+        pub(crate) fn SetCurrentlyScrollingNode(&mut self, node: InputScrollNodeId) {
             let tree = self.InputActiveTreeMut();
             assert_eq!(node.tree, tree.id);
             tree.property_trees().scroll_tree().Node(node.index);
@@ -13128,7 +13129,7 @@ mod source_input_host {
                 .set_currently_scrolling_node(node.index)
         }
         // Source: cc/trees/layer_tree_impl.h:366.
-        fn ClearCurrentlyScrollingNode(&mut self) {
+        pub(crate) fn ClearCurrentlyScrollingNode(&mut self) {
             self.InputActiveTreeMut()
                 .property_trees_mut()
                 .scroll_tree_mutable()
@@ -13137,7 +13138,7 @@ mod source_input_host {
                 )
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5029-5031.
-        fn GetBrowserControlsTopOffset(&self) -> f32 {
+        pub(crate) fn GetBrowserControlsTopOffset(&self) -> f32 {
             let client = HostImplBrowserControlsReadClient {
                 active_tree: self.InputActiveTree(),
                 frame_tracker: self.core.current_begin_frame_tracker_,
@@ -13149,7 +13150,7 @@ mod source_input_host {
                 .ControlsTopOffset(&client)
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5105-5110.
-        fn PredictViewportBoundsDelta(&self, current: f64, distance: Vector2dF) -> f64 {
+        pub(crate) fn PredictViewportBoundsDelta(&self, current: f64, distance: Vector2dF) -> f64 {
             let client = HostImplBrowserControlsReadClient {
                 active_tree: self.InputActiveTree(),
                 frame_tracker: self.core.current_begin_frame_tracker_,
@@ -13161,7 +13162,7 @@ mod source_input_host {
                 .PredictViewportBoundsDelta(&client, current, distance)
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5112-5115.
-        fn ElementHasImplOnlyScrollAnimation(&self, id: ElementId) -> bool {
+        pub(crate) fn ElementHasImplOnlyScrollAnimation(&self, id: ElementId) -> bool {
             if let Some(receiver) = self
                 .animation_reentry
                 .as_ref()
@@ -13174,19 +13175,19 @@ mod source_input_host {
                 .MutatorElementHasImplOnlyScrollAnimation(self.core.mutator_host_, id)
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5128-5130.
-        fn HasAnimatedScrollbars(&self) -> bool {
+        pub(crate) fn HasAnimatedScrollbars(&self) -> bool {
             !self.scrollbar_animation_controllers_.is_empty()
         }
         // Source: cc/trees/layer_tree_host_impl.h:580.
-        fn GetSettings(&self) -> &crate::cc::trees::layer_tree_settings::LayerTreeSettings {
+        pub(crate) fn GetSettings(&self) -> &crate::cc::trees::layer_tree_settings::LayerTreeSettings {
             self.core.settings_
         }
         // Source: cc/trees/layer_tree_host_impl.cc:562-564.
-        fn IsInHighLatencyMode(&self) -> bool {
+        pub(crate) fn IsInHighLatencyMode(&self) -> bool {
             *self.core.impl_thread_phase_ == ImplThreadPhase::IDLE
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5025-5027.
-        fn ScrollAnimationAbort(&mut self, element_id: ElementId) {
+        pub(crate) fn ScrollAnimationAbort(&mut self, element_id: ElementId) {
             if let Some(receiver) = self
                 .animation_reentry
                 .as_mut()
@@ -13200,15 +13201,15 @@ mod source_input_host {
                 .MutatorScrollAnimationAbort(self.core.mutator_host_, element_id);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5033-5035.
-        fn ScrollBegin(&mut self) {
+        pub(crate) fn ScrollBegin(&mut self) {
             self.WithBrowserControls(|manager, client| manager.ScrollBegin(client));
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5037-5040.
-        fn ScrollEnd(&mut self, delta: &Vector2dF) {
+        pub(crate) fn ScrollEnd(&mut self, delta: &Vector2dF) {
             self.WithBrowserControls(|manager, client| manager.ScrollEnd(client, delta));
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5042-5046.
-        fn StartScrollSequence(
+        pub(crate) fn StartScrollSequence(
             &mut self,
             sequence: B::FrameSequenceTrackerType,
             thread: B::SmoothEffectDrivingThread,
@@ -13220,13 +13221,13 @@ mod source_input_host {
             );
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5048-5050.
-        fn StopSequence(&mut self, sequence: B::FrameSequenceTrackerType) {
+        pub(crate) fn StopSequence(&mut self, sequence: B::FrameSequenceTrackerType) {
             self.context
                 .services
                 .FrameTrackersStopSequence(self.core.frame_trackers_, sequence);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5060-5067.
-        fn ScrollbarAnimationMouseLeave(&mut self, id: ElementId) {
+        pub(crate) fn ScrollbarAnimationMouseLeave(&mut self, id: ElementId) {
             self.WithScrollbarAnimationController(id, |controller, client| {
                 if let Some(controller) = controller {
                     controller.DidMouseLeave(client);
@@ -13234,7 +13235,7 @@ mod source_input_host {
             });
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5069-5077.
-        fn ScrollbarAnimationMouseMove(&mut self, id: ElementId, point: PointF) {
+        pub(crate) fn ScrollbarAnimationMouseMove(&mut self, id: ElementId, point: PointF) {
             self.WithScrollbarAnimationController(id, |controller, client| {
                 if let Some(controller) = controller {
                     controller.DidMouseMove(client, point);
@@ -13242,7 +13243,7 @@ mod source_input_host {
             });
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5079-5088.
-        fn ScrollbarAnimationMouseDown(&mut self, id: ElementId) -> bool {
+        pub(crate) fn ScrollbarAnimationMouseDown(&mut self, id: ElementId) -> bool {
             self.WithScrollbarAnimationController(id, |controller, client| {
                 if let Some(controller) = controller {
                     controller.DidMouseDown(client);
@@ -13252,7 +13253,7 @@ mod source_input_host {
             })
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5090-5098.
-        fn ScrollbarAnimationMouseUp(&mut self, id: ElementId) -> bool {
+        pub(crate) fn ScrollbarAnimationMouseUp(&mut self, id: ElementId) -> bool {
             self.WithScrollbarAnimationController(id, |controller, client| {
                 if let Some(controller) = controller {
                     controller.DidMouseUp(client);
@@ -13262,19 +13263,19 @@ mod source_input_host {
             })
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5052-5054.
-        fn PinchBegin(&mut self) {
+        pub(crate) fn PinchBegin(&mut self) {
             self.WithBrowserControls(|manager, client| manager.PinchBegin(client));
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5056-5058.
-        fn PinchEnd(&mut self) {
+        pub(crate) fn PinchEnd(&mut self) {
             self.WithBrowserControls(|manager, client| manager.PinchEnd(client));
         }
         // Source: cc/trees/layer_tree_host_impl.cc:943-945.
-        fn SetNeedsAnimateInput(&mut self) {
+        pub(crate) fn SetNeedsAnimateInput(&mut self) {
             self.SetNeedsOneBeginImplFrame();
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5100-5103.
-        fn TickScrollAnimations(&mut self) {
+        pub(crate) fn TickScrollAnimations(&mut self) {
             let time = self
                 .core
                 .current_begin_frame_tracker_
@@ -13287,7 +13288,7 @@ mod source_input_host {
             );
         }
         // Source: cc/trees/layer_tree_host_impl.cc:947-951.
-        fn CreateLatencyInfoSwapPromiseMonitor(
+        pub(crate) fn CreateLatencyInfoSwapPromiseMonitor(
             &mut self,
             latency: Option<&mut B::LatencyInfo>,
         ) -> Option<Box<B::LatencyInfoSwapPromiseMonitor>> {
@@ -13301,7 +13302,7 @@ mod source_input_host {
             Some(monitor)
         }
         // Source: cc/trees/layer_tree_host_impl.cc:953-957.
-        fn GetScopedEventMetricsMonitor(
+        pub(crate) fn GetScopedEventMetricsMonitor(
             &mut self,
             done_callback: B::EventMetricsDoneCallback,
         ) -> Option<Box<B::EventMetricsScopedMonitor>> {
@@ -13312,13 +13313,13 @@ mod source_input_host {
             )
         }
         // Source: cc/trees/layer_tree_host_impl.cc:959-961.
-        fn DidScrollForMetrics(&mut self) {
+        pub(crate) fn DidScrollForMetrics(&mut self) {
             self.context
                 .services
                 .SetDidScrollForMetrics(self.core.events_metrics_manager_, true);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:963-967.
-        fn NotifyInputEvent(&mut self, is_fling: bool) {
+        pub(crate) fn NotifyInputEvent(&mut self, is_fling: bool) {
             NotifyInputEventForHost(
                 self.core.has_input_for_frame_interval_,
                 self.core.has_input_resetter_,
@@ -13327,7 +13328,7 @@ mod source_input_host {
             );
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5117-5126.
-        fn UpdateImplAnimationScrollTargetWithDelta(
+        pub(crate) fn UpdateImplAnimationScrollTargetWithDelta(
             &mut self,
             delta: Vector2dF,
             node_id: i32,
@@ -13364,13 +13365,13 @@ mod source_input_host {
                 )
         }
         // Source: cc/trees/layer_tree_host_impl.cc:543-546.
-        fn SetDeferBeginMainFrame(&mut self, defer: bool) {
+        pub(crate) fn SetDeferBeginMainFrame(&mut self, defer: bool) {
             self.context
                 .services
                 .DelegateSetDeferBeginMainFrameFromImpl(*self.core.delegate_, defer);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:472-482.
-        fn DidUpdateScrollAnimationCurve(&mut self) {
+        pub(crate) fn DidUpdateScrollAnimationCurve(&mut self) {
             NotifyLatencyMonitorsForHost(
                 self.core.latency_info_swap_promise_monitor_,
                 &mut self.context,
@@ -13380,19 +13381,19 @@ mod source_input_host {
                 .SaveActiveEventMetrics(self.core.events_metrics_manager_);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:484-487.
-        fn DidStartPinchZoom(&mut self) {
+        pub(crate) fn DidStartPinchZoom(&mut self) {
             self.RenewTreePriority();
             self.context
                 .services
                 .TrackersStartPinchZoom(self.core.frame_trackers_);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:498-501.
-        fn DidUpdatePinchZoom(&mut self) {
+        pub(crate) fn DidUpdatePinchZoom(&mut self) {
             self.SetNeedsRedraw(false, false);
             self.RenewTreePriority();
         }
         // Source: cc/trees/layer_tree_host_impl.cc:489-496.
-        fn DidEndPinchZoom(&mut self) {
+        pub(crate) fn DidEndPinchZoom(&mut self) {
             self.active_tree_
                 .as_mut()
                 .unwrap()
@@ -13403,7 +13404,7 @@ mod source_input_host {
                 .TrackersStopPinchZoom(self.core.frame_trackers_);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:503-508.
-        fn DidStartScroll(&mut self) {
+        pub(crate) fn DidStartScroll(&mut self) {
             if !self.core.settings_.single_thread_proxy_scheduler {
                 self.context
                     .services
@@ -13412,7 +13413,7 @@ mod source_input_host {
             self.RenewTreePriority();
         }
         // Source: cc/trees/layer_tree_host_impl.cc:510-528.
-        fn DidEndScroll(&mut self) {
+        pub(crate) fn DidEndScroll(&mut self) {
             if self
                 .context
                 .services
@@ -13440,7 +13441,7 @@ mod source_input_host {
             }
         }
         // Source: cc/trees/layer_tree_host_impl.cc:530-535.
-        fn DidMouseEnterNonViewportScroller(&mut self, element_id: ElementId) {
+        pub(crate) fn DidMouseEnterNonViewportScroller(&mut self, element_id: ElementId) {
             self.WithScrollbarAnimationController(element_id, |controller, client| {
                 if let Some(controller) = controller {
                     controller.DidScrollUpdate(client);
@@ -13448,7 +13449,7 @@ mod source_input_host {
             });
         }
         // Source: cc/trees/layer_tree_host_impl.cc:537-541.
-        fn DidMouseLeave(&mut self) {
+        pub(crate) fn DidMouseLeave(&mut self) {
             self.WithScrollbarAnimationControllers(|controllers, client| {
                 for controller in controllers.values_mut() {
                     controller.as_mut().unwrap().DidMouseLeave(client);
@@ -13456,13 +13457,13 @@ mod source_input_host {
             });
         }
         // Source: cc/trees/layer_tree_host_impl.cc:558-560.
-        fn HasScrollLinkedAnimation(&self, for_scroller: ElementId) -> bool {
+        pub(crate) fn HasScrollLinkedAnimation(&self, for_scroller: ElementId) -> bool {
             self.context
                 .services
                 .MutatorHasScrollLinkedAnimation(&*self.core.mutator_host_, for_scroller)
         }
         // Source: cc/trees/layer_tree_host_impl.cc:548-556.
-        fn UpdateBrowserControlsState(
+        pub(crate) fn UpdateBrowserControlsState(
             &mut self,
             constraints: crate::cc::input::browser_controls_state::BrowserControlsState,
             current: crate::cc::input::browser_controls_state::BrowserControlsState,
@@ -13480,7 +13481,7 @@ mod source_input_host {
             });
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn PageScaleFactor(&self) -> f32 {
+        pub(crate) fn PageScaleFactor(&self) -> f32 {
             self.InputActiveTree()
                 .page_scale_factor_for_scroll_for_tree(
                     true,
@@ -13488,11 +13489,11 @@ mod source_input_host {
                 )
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn VisualDeviceViewportSize(&self) -> Size {
+        pub(crate) fn VisualDeviceViewportSize(&self) -> Size {
             *self.core.visual_device_viewport_size_
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn SetNeedsCommit(&mut self, reason: <B as InputHostTypes>::BeginMainFrameReason) {
+        pub(crate) fn SetNeedsCommit(&mut self, reason: <B as InputHostTypes>::BeginMainFrameReason) {
             RequestCommitForHost(
                 self.core.settings_,
                 *self.core.delegate_,
@@ -13501,59 +13502,59 @@ mod source_input_host {
             )
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn input_handler_id(&self) -> u64 {
+        pub(crate) fn input_handler_id(&self) -> u64 {
             self.core.owner_id_.0
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn Now(&self) -> TimeTicks {
+        pub(crate) fn Now(&self) -> TimeTicks {
             self.context.services.MonotonicTimeNow()
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn feature(&self, feature: InputFeature) -> bool {
+        pub(crate) fn feature(&self, feature: InputFeature) -> bool {
             self.context.services.InputFeatureEnabled(feature)
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn scroll_event_dispatch_mode(&self) -> String {
+        pub(crate) fn scroll_event_dispatch_mode(&self) -> String {
             self.context.services.InputScrollEventDispatchMode()
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn late_scroll_deadline_ratio(&self) -> f64 {
+        pub(crate) fn late_scroll_deadline_ratio(&self) -> f64 {
             self.context.services.InputLateScrollDeadlineRatio()
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn TrackerType(
+        pub(crate) fn TrackerType(
             &self,
             kind: ScrollTrackingType,
         ) -> <B as InputHostTypes>::FrameSequenceTrackerType {
             self.context.services.InputTrackerType(kind)
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn DrivingThread(
+        pub(crate) fn DrivingThread(
             &self,
             thread: ScrollingThread,
         ) -> <B as InputHostTypes>::SmoothEffectDrivingThread {
             self.context.services.InputDrivingThread(thread)
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn ScrollBeginMainFrameReason(&self) -> <B as InputHostTypes>::BeginMainFrameReason {
+        pub(crate) fn ScrollBeginMainFrameReason(&self) -> <B as InputHostTypes>::BeginMainFrameReason {
             self.context.services.BeginMainFrameReasonScroll()
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn ShouldRecordSubsampledMetric(&self, probability: f64) -> bool {
+        pub(crate) fn ShouldRecordSubsampledMetric(&self, probability: f64) -> bool {
             self.context
                 .services
                 .ShouldRecordSubsampledMetric(probability)
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn HistogramCounts(&self, name: &str, value: f32) {
+        pub(crate) fn HistogramCounts(&self, name: &str, value: f32) {
             self.context.services.InputHistogramCounts(name, value)
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn HistogramTimes(&self, name: &str, value: TimeDelta) {
+        pub(crate) fn HistogramTimes(&self, name: &str, value: TimeDelta) {
             self.context.services.InputHistogramTimes(name, value)
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn BeginTrace(
+        pub(crate) fn BeginTrace(
             &self,
             event: &str,
             fields: &[InputTraceField],
@@ -13561,11 +13562,11 @@ mod source_input_host {
             self.context.services.InputBeginTrace(event, fields)
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn InstantTrace(&self, event: &str, fields: &[InputTraceField]) {
+        pub(crate) fn InstantTrace(&self, event: &str, fields: &[InputTraceField]) {
             self.context.services.InputInstantTrace(event, fields)
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn LayerScreenSpaceTransform(
+        pub(crate) fn LayerScreenSpaceTransform(
             &mut self,
             layer: &InputLayerId,
         ) -> <B as InputHandlerTypes>::Transform {
@@ -13575,7 +13576,7 @@ mod source_input_host {
             )
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn ScrollTree_ScreenSpaceTransform(
+        pub(crate) fn ScrollTree_ScreenSpaceTransform(
             &mut self,
             id: i32,
         ) -> <B as InputHandlerTypes>::Transform {
@@ -13584,7 +13585,7 @@ mod source_input_host {
                 .ScreenSpaceTransform(id, tree.transform_tree())
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
-        fn ScrollBy(&mut self, node: &InputScrollNodeId, delta: Vector2dF) {
+        pub(crate) fn ScrollBy(&mut self, node: &InputScrollNodeId, delta: Vector2dF) {
             assert_eq!(node.tree, self.InputActiveTree().id);
             self.ScrollNodeByForViewport(node.index, &delta);
         }
@@ -14038,7 +14039,7 @@ mod source_input_scrollbar {
             })
         }
         fn ComputeScrollDelta(&mut self, node: &InputScrollNodeId, delta: &Vector2dF) -> Vector2dF {
-            InputHandler::<B>::ComputeScrollDeltaForState(
+            InputHandler::ComputeScrollDeltaForState(
                 self.host,
                 self.last_scroll_update_state,
                 node,
@@ -14116,7 +14117,7 @@ mod source_input_scrollbar {
     {
         fn InnerDelta(&mut self, delta: Vector2dF) -> Vector2dF {
             let node = self.host.ActiveTree_InnerViewportScrollNode().unwrap();
-            InputHandler::<B>::ComputeScrollDeltaForState(
+            InputHandler::ComputeScrollDeltaForState(
                 self.host,
                 self.last_scroll_update_state,
                 &node,
@@ -14136,7 +14137,7 @@ mod source_input_scrollbar {
         }
         fn OuterDelta(&mut self, delta: Vector2dF) -> Vector2dF {
             let node = self.host.ActiveTree_OuterViewportScrollNode().unwrap();
-            InputHandler::<B>::ComputeScrollDeltaForState(
+            InputHandler::ComputeScrollDeltaForState(
                 self.host,
                 self.last_scroll_update_state,
                 &node,
@@ -14278,7 +14279,7 @@ fn SetFullViewportDamageForViewport<B: HostImplTypes>(
 mod source_elasticity_runtime {
     use super::*;
     use crate::adapter::elasticity_context::*;
-    use crate::cc::input::scroll_elasticity_helper::{self, ScrollElasticityHelper};
+    use crate::cc::input::scroll_elasticity_helper;
     struct ElasticityPolicy<'a>(&'a LayerTreeSettings);
     impl crate::adapter::scroll_elasticity::LayerTreeHostImpl for ElasticityPolicy<'_> {
         fn CommitsToActiveTree(&self) -> bool {
@@ -16787,12 +16788,12 @@ struct HostPictureReadHost<'a, B: HostImplTypes> {
 }
 impl<B> crate::adapter::picture_layer_impl::PictureLayerReadHost<B> for HostPictureReadHost<'_,B>
 where B:HostImplTypes + crate::adapter::picture_layer_impl::PictureLayerImplTypes<PictureTargetColorParams=HostTargetColorParams<B::ColorSpace>>,
-    <<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
+    <<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
 {
     fn ResourceIdForUIResource(&self,id:crate::adapter::layer_tree_impl::UIResourceId)->crate::adapter::layer_tree_impl::ResourceId{self.ui_resources.ResourceIdForUIResource(id)}
     fn GetUIResourceSize(&self,id:crate::adapter::layer_tree_impl::UIResourceId)->Size{self.ui_resources.GetUIResourceSize(id)}
     // Source: cc/trees/layer_tree_host_impl.cc:2009-2024,3492-3514.
-    fn GetMSAASampleCountForRaster(&self,list:&<<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList,selected:LayerTreeId,device_scale:&f32)->i32{
+    fn GetMSAASampleCountForRaster(&self,list:&<<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList,selected:LayerTreeId,device_scale:&f32)->i32{
         RasterMSAASampleCountForHost(list,self.caps,self.settings,||self.environment.IsLowEndDevice(),||{
             let scale_tree=if self.pending.id.is_some(){self.pending}else{self.active};
             if scale_tree.id==Some(selected){*device_scale}else{scale_tree.tree.expect("actual native scale tree").device_scale_factor()}
@@ -16941,7 +16942,7 @@ struct HostPictureSiblingTree<
     host: &'a dyn crate::adapter::picture_layer_impl::PictureLayerReadHost<B>,
 }
 impl<B: HostImplTypes + crate::adapter::picture_layer_impl::PictureLayerImplTypes>
-    layerize_commit::push_properties::MainLayerImplTree<B::Main> for HostPictureSiblingTree<'_, B>
+    layerize_commit::push_properties::MainLayerImplTree for HostPictureSiblingTree<'_, B>
 {
     fn source_frame_number(&self) -> i32 {
         self.tree.source_frame_number()
@@ -17002,7 +17003,7 @@ impl<B: HostImplTypes + crate::adapter::picture_layer_impl::PictureLayerImplType
     }
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&<<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList,
+        list:&<<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList,
     ) -> i32 {
         self.host
             .GetMSAASampleCountForRaster(list, self.tree.id, &self.tree.device_scale_factor())
@@ -17098,7 +17099,7 @@ where
 {
     fn PictureByClient(
         &self,
-        id: crate::adapter::picture_layer_tiling::PictureLayerTilingClientId,
+        id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
     ) -> (
         &crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,
         &HostPictureSiblingTree<'_, B>,
@@ -17125,13 +17126,13 @@ where
         &HostPictureSiblingTree<'_, B>,
     ) {
         let (picture, tree) = self.PictureByClient(
-            crate::adapter::picture_layer_tiling::PictureLayerTilingClientId(id.stable as u64),
+            compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId(id.stable as u64),
         );
         assert_eq!(picture.identity(), id, "native stable Picture identity");
         (picture, tree)
     }
 }
-impl<B> crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>
+impl<B> compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<B>
     for HostPictureSiblingQueries<'_, B>
 where
     B: HostImplTypes
@@ -17140,7 +17141,7 @@ where
 {
     fn WithClient(
         &self,
-        id: crate::adapter::picture_layer_tiling::PictureLayerTilingClientId,
+        id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
         callback: &mut dyn FnMut(
             &dyn crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient<B>,
         ),
@@ -17153,13 +17154,13 @@ where
     }
     fn PaintWorkletRecordsForClient(
         &self,
-        id: crate::adapter::picture_layer_tiling::PictureLayerTilingClientId,
+        id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
     ) -> &B::PaintWorkletRecordMap {
         self.PictureByClient(id).0.GetPaintWorkletRecordMap()
     }
     fn TilingById(
         &self,
-        id: crate::adapter::tile::PictureLayerTilingId,
+        id: compositor_tile::tile_types::PictureLayerTilingId,
     ) -> &crate::cc::tiles::picture_layer_tiling::PictureLayerTiling<B> {
         for sibling in [&self.active, &self.pending, &self.recycle]
             .into_iter()
@@ -17175,7 +17176,7 @@ where
     }
     fn IsClientOnActiveOrPendingTree(
         &self,
-        id: crate::adapter::picture_layer_tiling::PictureLayerTilingClientId,
+        id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
     ) -> bool {
         [&self.active, &self.pending]
             .into_iter()
@@ -17189,7 +17190,7 @@ where
     }
     fn TilingStateForClientAndScale(
         &self,
-        id: crate::adapter::picture_layer_tiling::PictureLayerTilingClientId,
+        id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
         scale: f32,
     ) -> Option<&crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>> {
         self.PictureByClient(id)
@@ -17200,9 +17201,9 @@ where
     }
     fn PendingInvalidationById(
         &self,
-        id: crate::adapter::picture_layer_tiling::PendingInvalidationId,
+        id: compositor_tile::picture_layer_tiling_types::PendingInvalidationId,
     ) -> &Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
-        self.PictureByClient(crate::adapter::picture_layer_tiling::PictureLayerTilingClientId(id.0))
+        self.PictureByClient(compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId(id.0))
             .0
             .InvalidationForTesting()
     }
@@ -17244,13 +17245,13 @@ impl<B: HostImplTypes + crate::adapter::picture_layer_impl::PictureLayerImplType
     }
 }
 struct HostPictureTileTrace<'a>(&'a dyn crate::adapter::host_picture::HostPictureTileServices);
-impl crate::adapter::tile::TileTraceContext for HostPictureTileTrace<'_> {
+impl compositor_tile::tile_types::TileTraceContext for HostPictureTileTrace<'_> {
     fn MakeDictIntoImplicitSnapshotWithCategory<V: PropertyTrace>(
         &self,
         category: &str,
         value: &mut V,
         name: &str,
-        id: crate::adapter::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
     ) {
         self.0.MakeTileTrace(category, value, name, id)
     }
@@ -17258,7 +17259,7 @@ impl crate::adapter::tile::TileTraceContext for HostPictureTileTrace<'_> {
         &self,
         category: &str,
         event: &str,
-        id: crate::adapter::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
         flow: &str,
     ) {
         self.0.TraceTileDeleted(category, event, id, flow)
@@ -17335,7 +17336,7 @@ struct HostPictureReleaseParts<
     delegate: HostImplDelegateId,
     monitors: &'a BTreeSet<HostImplLatencyMonitorId>,
     events: &'a mut B::EventsMetricsManager,
-    pool: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool<B>>>,
+    pool: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool>>,
     provider: &'a mut Option<Box<B::ClientResourceProvider>>,
     layer_context: &'a mut Option<Box<<B as HostImplTypes>::LayerContext>>,
     sink: &'a Option<HostImplFrameSinkId>,
@@ -17359,14 +17360,14 @@ impl<
         B: HostImplTypes
             + crate::adapter::picture_layer_impl::PictureLayerImplTypes
             + crate::adapter::tile_manager::TileManagerTypes,
-    > crate::adapter::tile::TileTraceContext for HostPictureTileRelease<'_, '_, B>
+    > compositor_tile::tile_types::TileTraceContext for HostPictureTileRelease<'_, '_, B>
 {
     fn MakeDictIntoImplicitSnapshotWithCategory<V: PropertyTrace>(
         &self,
         category: &str,
         value: &mut V,
         name: &str,
-        id: crate::adapter::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
     ) {
         self.trace.MakeTileTrace(category, value, name, id)
     }
@@ -17374,7 +17375,7 @@ impl<
         &self,
         category: &str,
         event: &str,
-        id: crate::adapter::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
         flow: &str,
     ) {
         self.trace.TraceTileDeleted(category, event, id, flow)
@@ -17388,8 +17389,8 @@ impl<
 {
     fn ResourcePoolMutable(
         &mut self,
-        id: crate::adapter::resource_pool::ResourcePoolId,
-    ) -> &mut crate::cc::resources::resource_pool::ResourcePool<B> {
+        id: compositor_resource::resource_pool_boundary::ResourcePoolId,
+    ) -> &mut crate::cc::resources::resource_pool::ResourcePool {
         let pool = self
             .parts
             .pool
@@ -17434,7 +17435,7 @@ struct HostPictureTilingEnvironment<
     tile_services: &'a mut dyn crate::adapter::host_picture::HostPictureTileServices,
     release: HostPictureReleaseParts<'a, B>,
 }
-impl<B> crate::adapter::picture_layer_tiling::PictureLayerTilingQueries<B>
+impl<B> compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries<B>
     for HostPictureTilingEnvironment<'_, B>
 where
     B: HostImplTypes
@@ -17444,7 +17445,7 @@ where
 {
     fn WithClient(
         &self,
-        id: crate::adapter::picture_layer_tiling::PictureLayerTilingClientId,
+        id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
         callback: &mut dyn FnMut(
             &dyn crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient<B>,
         ),
@@ -17453,38 +17454,38 @@ where
     }
     fn PaintWorkletRecordsForClient(
         &self,
-        id: crate::adapter::picture_layer_tiling::PictureLayerTilingClientId,
-    ) -> &<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::PaintWorkletRecordMap
+        id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
+    ) -> &<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::PaintWorkletRecordMap
     {
         self.queries.PaintWorkletRecordsForClient(id)
     }
     fn TilingById(
         &self,
-        id: crate::adapter::tile::PictureLayerTilingId,
+        id: compositor_tile::tile_types::PictureLayerTilingId,
     ) -> &crate::cc::tiles::picture_layer_tiling::PictureLayerTiling<B> {
         self.queries.TilingById(id)
     }
     fn IsClientOnActiveOrPendingTree(
         &self,
-        id: crate::adapter::picture_layer_tiling::PictureLayerTilingClientId,
+        id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
     ) -> bool {
         self.queries.IsClientOnActiveOrPendingTree(id)
     }
     fn TilingStateForClientAndScale(
         &self,
-        id: crate::adapter::picture_layer_tiling::PictureLayerTilingClientId,
+        id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
         scale: f32,
     ) -> Option<&crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>> {
         self.queries.TilingStateForClientAndScale(id, scale)
     }
     fn PendingInvalidationById(
         &self,
-        id: crate::adapter::picture_layer_tiling::PendingInvalidationId,
+        id: compositor_tile::picture_layer_tiling_types::PendingInvalidationId,
     ) -> &Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
         self.queries.PendingInvalidationById(id)
     }
 }
-impl<B> crate::adapter::picture_layer_tiling::PictureLayerTileDestroyer<B>
+impl<B> compositor_tile::picture_layer_tiling_types::PictureLayerTileDestroyer<B>
     for HostPictureTilingEnvironment<'_, B>
 where
     B: HostImplTypes
@@ -17493,14 +17494,14 @@ where
 {
     fn RebindTileWithManager(
         &mut self,
-        old: crate::adapter::tile::TileId,
-        new: crate::adapter::tile::TileId,
+        old: compositor_tile::tile_types::TileId,
+        new: compositor_tile::tile_types::TileId,
     ) {
         self.manager.RebindTile(old, new)
     }
     fn DestroyTileWithManager(
         &mut self,
-        id: crate::adapter::tile::TileManagerId,
+        id: compositor_tile::tile_types::TileManagerId,
         tile: &mut crate::cc::tiles::tile::Tile<B>,
         tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
     ) {
@@ -17535,13 +17536,13 @@ where
         let (picture, tree) = self.queries.PictureByIdentity(id);
         picture.ReadView(tree)
     }
-    fn AllocateTilingId(&mut self) -> crate::adapter::tile::PictureLayerTilingId {
+    fn AllocateTilingId(&mut self) -> compositor_tile::tile_types::PictureLayerTilingId {
         self.tile_services.AllocateTilingId()
     }
     fn CreateTileWithManager(
         &mut self,
         info: &crate::cc::tiles::tile::CreateInfo<
-            <B as crate::adapter::tile::TileTypes>::RasterTransform,
+            <B as compositor_tile::tile_types::TileTypes>::RasterTransform,
         >,
         layer: i32,
         source_frame: i32,
@@ -17557,7 +17558,7 @@ where
     }
     fn DestroyTileWithManagerForSelected(
         &mut self,
-        id: crate::adapter::tile::TileManagerId,
+        id: compositor_tile::tile_types::TileManagerId,
         tile: &mut crate::cc::tiles::tile::Tile<B>,
         tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
         notification: &mut dyn crate::adapter::picture_layer_impl::PictureReleasedTileClient<B>,
@@ -17588,11 +17589,11 @@ fn WithHostPictureParts<B>(fields:crate::adapter::host_picture::HostPictureField
     &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment<B>,
     &mut dyn crate::adapter::host_picture::HostPictureRegistrationServices<B>,
 ))
-where B:HostImplTypes<ResourcePool=crate::cc::resources::resource_pool::ResourcePool<B>>
+where B:HostImplTypes<ResourcePool=crate::cc::resources::resource_pool::ResourcePool>
     +crate::adapter::picture_layer_impl::PictureLayerImplTypes<PictureTargetColorParams=HostTargetColorParams<<B as HostImplTypes>::ColorSpace>>
     +crate::adapter::tile_manager::TileManagerTypes
     +LayerTreeTypes<PictureLayer=crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,TileManager=crate::cc::tiles::tile_manager::TileManager<B>,GlobalTileState=crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority>,
-    <<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
+    <<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
 {
     let crate::adapter::host_picture::HostPictureFields {
         owner_id: _,
@@ -17719,11 +17720,11 @@ pub(crate) fn WithHostPictureContextParts<B>(fields:crate::adapter::host_picture
     &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplServices<B>,
     &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment<B>,
 ))
-where B:HostImplTypes<ResourcePool=crate::cc::resources::resource_pool::ResourcePool<B>>
+where B:HostImplTypes<ResourcePool=crate::cc::resources::resource_pool::ResourcePool>
     +crate::adapter::picture_layer_impl::PictureLayerImplTypes<PictureTargetColorParams=HostTargetColorParams<<B as HostImplTypes>::ColorSpace>>
     +crate::adapter::tile_manager::TileManagerTypes
     +LayerTreeTypes<PictureLayer=crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,TileManager=crate::cc::tiles::tile_manager::TileManager<B>,GlobalTileState=crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority>,
-    <<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
+    <<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
 {
     WithHostPictureParts(
         fields,
@@ -17737,11 +17738,11 @@ pub(crate) fn WithHostLayerContextParts<B>(fields:crate::adapter::host_picture::
     &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment<B>,
     &mut dyn crate::adapter::layer_tree_impl::LayerTreeScrollbarRegistrationHost<B>,
 ))
-where B:HostImplTypes<ResourcePool=crate::cc::resources::resource_pool::ResourcePool<B>>
+where B:HostImplTypes<ResourcePool=crate::cc::resources::resource_pool::ResourcePool>
     +crate::adapter::picture_layer_impl::PictureLayerImplTypes<PictureTargetColorParams=HostTargetColorParams<<B as HostImplTypes>::ColorSpace>>
     +crate::adapter::tile_manager::TileManagerTypes
     +LayerTreeTypes<PictureLayer=crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,TileManager=crate::cc::tiles::tile_manager::TileManager<B>,GlobalTileState=crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority>,
-    <<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
+    <<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
 {
     WithHostPictureParts(
         fields,
@@ -17837,7 +17838,7 @@ where
 impl<B> LayerTreeHostImpl<B>
 where B:HostImplTypes+crate::adapter::picture_layer_impl::PictureLayerImplTypes<PictureTargetColorParams=HostTargetColorParams<B::ColorSpace>>
     +LayerTreeTypes<PictureLayer=crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,GlobalTileState=crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority>,
-    <<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
+    <<B as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList,
 {
     // Source: cc/trees/layer_tree_host_impl.cc:1887-1912. The source raw tree
     // pointers become these call-scoped references to the same live owners.
@@ -18301,8 +18302,9 @@ fn GetFrameIndexForImageForLiveParts<P: HostPaintImage>(
 // queries coexist on the stack; no current owner is removed or relooked up.
 pub(crate) mod source_tile_manager_runtime {
     use super::*;
-    use crate::adapter::tile::TileManagerId;
+    use compositor_tile::tile_types::TileManagerId;
     use crate::cc::tiles::tile_manager::TileManagerCommand;
+    use compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries;
     use crate::{
         adapter::{
             host_picture::{HostPictureReadEnvironment, HostPictureTileServices},
@@ -18310,7 +18312,6 @@ pub(crate) mod source_tile_manager_runtime {
             picture_layer_impl::{
                 PictureLayerImplTypes, PictureLayerReadHost, PictureReleasedTileClient,
             },
-            picture_layer_tiling::PictureLayerTilingQueries,
             tile_manager::{ResourceTileReleaseTraversal, TileStateNotification},
         },
         cc::{
@@ -18450,7 +18451,7 @@ pub(crate) mod source_tile_manager_runtime {
         read: &TileReadFields<'_>,
         queries: &dyn PictureLayerTilingQueries<Cpu>,
         notification: &mut HostPictureNotificationParts<'_, Cpu>,
-        visited: &mut HashSet<crate::adapter::tile::TileId>,
+        visited: &mut HashSet<compositor_tile::tile_types::TileId>,
         callback: &mut dyn FnMut(
             &mut Tile<Cpu>,
             bool,
@@ -18579,10 +18580,10 @@ pub(crate) mod source_tile_manager_runtime {
             ControlFlow::Continue(())
         }
     }
-    use crate::adapter::{
-        picture_layer_tiling::{PendingInvalidationId, PictureLayerTilingClientId},
-        tile::{PictureLayerTilingId, TileId},
-        tile_manager::TileManagerImageFrameClient,
+    use crate::adapter::tile_manager::TileManagerImageFrameClient;
+    use compositor_tile::{
+        picture_layer_tiling_types::{PendingInvalidationId, PictureLayerTilingClientId},
+        tile_types::{PictureLayerTilingId, TileId},
     };
     use crate::cc::tiles::{
         picture_layer_tiling::PictureLayerTiling,
@@ -18608,7 +18609,7 @@ pub(crate) mod source_tile_manager_runtime {
         pub frame_tracker: &'a BeginFrameTracker,
         pub input: Option<InputHandlerView<'a>>,
         pub delegate: HostImplDelegateId,
-        pub pool: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool<Cpu>>>,
+        pub pool: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool>>,
         pub provider: &'a mut Option<Box<<Cpu as LayerTreeTypes>::ClientResourceProvider>>,
         pub layer_context: &'a mut Option<Box<<Cpu as HostImplTypes>::LayerContext>>,
         pub monitors: &'a BTreeSet<HostImplLatencyMonitorId>,
@@ -18764,7 +18765,7 @@ pub(crate) mod source_tile_manager_runtime {
         ) {
             self.WithQueries(|queries| queries.WithClient(id, callback))
         }
-        fn PaintWorkletRecordsForClient(&self,id:PictureLayerTilingClientId)->&<Cpu as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::PaintWorkletRecordMap{
+        fn PaintWorkletRecordsForClient(&self,id:PictureLayerTilingClientId)->&<Cpu as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::PaintWorkletRecordMap{
             Self::FindPictureIn(
                 [
                     self.active.as_deref(),
@@ -18874,10 +18875,12 @@ pub(crate) mod source_tile_manager_runtime {
         }
     }
 
+    use compositor_resource::resource_pool_boundary::{
+        PoolClockId, PoolSharedImageInterface, ResourcePoolId,
+    };
+    use compositor_tile::tile_types::{TileTraceContext, TileTraceId};
     use crate::adapter::{
-        resource_pool::{PoolClockId, PoolSharedImageInterface, ResourcePoolId},
         task_runner::{OnceClosure, RepeatingClosure, SequencedTaskRunner},
-        tile::{TileTraceContext, TileTraceId},
         tile_manager::*,
         time::{TimeDelta, TimeTicks},
     };
@@ -18893,7 +18896,7 @@ pub(crate) mod source_tile_manager_runtime {
             &mut self,
             origin: Arc<dyn SequencedTaskRunner>,
             worker: Arc<dyn SequencedTaskRunner>,
-            owner: crate::adapter::tile::TileManagerId,
+            owner: compositor_tile::tile_types::TileManagerId,
         ) -> ImageControllerId {
             self.execution.CreateImageController(origin, worker, owner)
         }
@@ -18907,7 +18910,7 @@ pub(crate) mod source_tile_manager_runtime {
         fn CreateCheckerImageTracker(
             &mut self,
             controller: ImageControllerId,
-            owner: crate::adapter::tile::TileManagerId,
+            owner: compositor_tile::tile_types::TileManagerId,
             enabled: bool,
             min: usize,
         ) -> CheckerImageTrackerId {
@@ -18917,12 +18920,12 @@ pub(crate) mod source_tile_manager_runtime {
         fn HasCurrentDefaultTaskRunner(&self) -> bool {
             self.execution.HasCurrentDefaultTaskRunner()
         }
-        fn RegisterDumpProvider(&mut self, owner: crate::adapter::tile::TileManagerId, name: &str) {
+        fn RegisterDumpProvider(&mut self, owner: compositor_tile::tile_types::TileManagerId, name: &str) {
             self.execution.RegisterDumpProvider(owner, name)
         }
         fn RepeatingCommand(
             &self,
-            owner: crate::adapter::tile::TileManagerId,
+            owner: compositor_tile::tile_types::TileManagerId,
             alive: Weak<()>,
             command: crate::cc::tiles::tile_manager::TileManagerCommand,
         ) -> RepeatingClosure {
@@ -18961,12 +18964,12 @@ pub(crate) mod source_tile_manager_runtime {
                 "same native source raster provider"
             );
         }
-        fn ResourcePool(&self, id: ResourcePoolId) -> &ResourcePool<Cpu> {
+        fn ResourcePool(&self, id: ResourcePoolId) -> &ResourcePool {
             let pool = self.pool.as_deref().expect("source resource pool");
             assert_eq!(pool.identity(), id, "same native resident resource pool");
             pool
         }
-        fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool<Cpu> {
+        fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool {
             let pool = self.pool.as_deref_mut().expect("source resource pool");
             assert_eq!(pool.identity(), id, "same native resident resource pool");
             pool
@@ -19014,7 +19017,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn CreatePaintWorkletImageProvider(
             &mut self,
-            records:<Cpu as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::PaintWorkletRecordMap,
+            records:<Cpu as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::PaintWorkletRecordMap,
         ) -> CpuWorkletProvider<SkRegion> {
             self.execution
                 .images
@@ -19024,7 +19027,7 @@ pub(crate) mod source_tile_manager_runtime {
             &mut self,
             provider: RasterBufferProviderId,
             pool_id: ResourcePoolId,
-            resource: &InUsePoolResource<Cpu>,
+            resource: &InUsePoolResource,
             content: u64,
             previous: u64,
         ) -> Option<crate::runtime::paint::TileRasterBuffer> {
@@ -19061,17 +19064,17 @@ pub(crate) mod source_tile_manager_runtime {
             self.CheckRasterProvider(id);
             Arc::new(RasterFlush)
         }
-        fn TestSharedImageInterface(&self) -> &dyn PoolSharedImageInterface<Cpu> {
+        fn TestSharedImageInterface(&self) -> &dyn PoolSharedImageInterface {
             &self.execution.shared_images
         }
         fn TaskManagerServices(
             &self,
-        ) -> Arc<dyn crate::adapter::raster_task::TileTaskManagerServices> {
+        ) -> Arc<dyn compositor_raster::raster_task::TileTaskManagerServices> {
             self.execution.diagnostics.clone()
         }
         fn WorkerDiagnostics(
             &self,
-        ) -> Arc<dyn crate::cc::tiles::tile_manager::TileManagerWorkerDiagnostics> {
+        ) -> Arc<crate::runtime::tile_execution::TileDiagnostics> {
             self.execution.diagnostics.clone()
         }
         fn GraphTrace(&self) -> &dyn crate::cc::tiles::tile_manager::TileManagerGraphTrace {
@@ -19079,7 +19082,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn OnceCommand(
             &self,
-            owner: crate::adapter::tile::TileManagerId,
+            owner: compositor_tile::tile_types::TileManagerId,
             alive: Weak<()>,
             command: crate::cc::tiles::tile_manager::TileManagerCommand,
         ) -> OnceClosure {
@@ -19096,7 +19099,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn AllTilesDoneCommand(
             &self,
-            owner: crate::adapter::tile::TileManagerId,
+            owner: compositor_tile::tile_types::TileManagerId,
             alive: Weak<()>,
             start: TimeTicks,
         ) -> Box<dyn FnOnce(bool) + Send> {
@@ -19139,7 +19142,7 @@ pub(crate) mod source_tile_manager_runtime {
         fn ShouldRecordSubsampledMetric(&self, rate: f32) -> bool {
             self.services.ShouldRecordSubsampledMetric(rate as f64)
         }
-        fn UnregisterDumpProvider(&mut self, owner: crate::adapter::tile::TileManagerId) {
+        fn UnregisterDumpProvider(&mut self, owner: compositor_tile::tile_types::TileManagerId) {
             self.execution.diagnostics.events.Emit(
                 "compositor.tile_manager",
                 format!("unregister_dump owner={}", owner.0),
@@ -19308,7 +19311,7 @@ pub(crate) mod source_tile_manager_runtime {
             &mut self,
             id: TileId,
             pool: ResourcePoolId,
-        ) -> (&mut Tile<Cpu>, &mut ResourcePool<Cpu>) {
+        ) -> (&mut Tile<Cpu>, &mut ResourcePool) {
             let pool_ref = self.pool.as_deref_mut().expect("source pool");
             assert_eq!(pool_ref.identity(), pool);
             let tiling = Self::TilingMutableIn(
@@ -19322,7 +19325,7 @@ pub(crate) mod source_tile_manager_runtime {
             );
             (tiling.TileByIdMutable(id), pool_ref)
         }
-        fn TileRasterSourceAndPool(&mut self,id:TileId,source:PictureLayerTilingId,pool:ResourcePoolId)->(&Tile<Cpu>,&<Cpu as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource,&mut ResourcePool<Cpu>){
+        fn TileRasterSourceAndPool(&mut self,id:TileId,source:PictureLayerTilingId,pool:ResourcePoolId)->(&Tile<Cpu>,&<Cpu as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource,&mut ResourcePool){
             let pool_ref = self.pool.as_deref_mut().expect("source pool");
             assert_eq!(pool_ref.identity(), pool);
             let trees = [
@@ -19384,7 +19387,7 @@ pub(crate) mod source_tile_manager_runtime {
         fn GetTileFormat(
             &self,
             client: TileManagerClientId,
-        ) -> crate::adapter::resource_types::SharedImageFormat {
+        ) -> compositor_resource::resource_types::SharedImageFormat {
             self.CheckClient(client);
             self.caps.tile_format
         }
@@ -19805,7 +19808,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn TaskManagerServices(
             &self,
-        ) -> Arc<dyn crate::adapter::raster_task::TileTaskManagerServices> {
+        ) -> Arc<dyn compositor_raster::raster_task::TileTaskManagerServices> {
             Runtime::TaskManagerServices(self)
         }
         fn DestroyCheckerImageTracker(&mut self, id: CheckerImageTrackerId) {
@@ -19819,7 +19822,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn ImagePartitionParts(
             &mut self,
-            source_tiling: crate::adapter::tile::PictureLayerTilingId,
+            source_tiling: compositor_tile::tile_types::PictureLayerTilingId,
             tile: TileId,
             enclosing_rect: Rect,
             client: TileManagerClientId,
@@ -19852,7 +19855,7 @@ pub(crate) mod source_tile_manager_runtime {
         fn GetTileFormat(
             &self,
             client: TileManagerClientId,
-        ) -> crate::adapter::resource_types::SharedImageFormat {
+        ) -> compositor_resource::resource_types::SharedImageFormat {
             Runtime::GetTileFormat(self, client)
         }
         fn GraphTrace(&self) -> &dyn crate::cc::tiles::tile_manager::TileManagerGraphTrace {
@@ -19895,7 +19898,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn TestSharedImageInterface(
             &self,
-        ) -> &dyn crate::adapter::resource_pool::PoolSharedImageInterface<Cpu> {
+        ) -> &dyn compositor_resource::resource_pool_boundary::PoolSharedImageInterface {
             Runtime::TestSharedImageInterface(self)
         }
         fn TraceScopeWithArgs(
@@ -19947,7 +19950,7 @@ pub(crate) mod source_tile_manager_runtime {
             &mut self,
             provider: RasterBufferProviderId,
             pool: ResourcePoolId,
-            resource: &InUsePoolResource<Cpu>,
+            resource: &InUsePoolResource,
             resource_content_id: u64,
             previous_content_id: u64,
         ) -> Option<<Cpu as TileManagerTypes>::RasterBuffer> {
@@ -19963,21 +19966,21 @@ pub(crate) mod source_tile_manager_runtime {
         fn TileRasterSourceAndPool(
         &mut self,
         tile: TileId,
-        source_tiling: crate::adapter::tile::PictureLayerTilingId,
+        source_tiling: compositor_tile::tile_types::PictureLayerTilingId,
         pool: ResourcePoolId,
-        ) -> (&Tile<Cpu>, &<Cpu as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource, &mut ResourcePool<Cpu>){
+        ) -> (&Tile<Cpu>, &<Cpu as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource, &mut ResourcePool){
             Runtime::TileRasterSourceAndPool(self, tile, source_tiling, pool)
         }
         fn GetMSAASampleCountForRaster(
             &self,
             client: TileManagerClientId,
-            display_list: &<<Cpu as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as TileManagerRasterSource<Cpu>>::DisplayItemList,
+            display_list: &<<Cpu as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource as TileManagerRasterSource<Cpu>>::DisplayItemList,
         ) -> i32 {
             Runtime::GetMSAASampleCountForRaster(self, client, display_list)
         }
         fn WorkerDiagnostics(
             &self,
-        ) -> Arc<dyn crate::cc::tiles::tile_manager::TileManagerWorkerDiagnostics> {
+        ) -> Arc<crate::runtime::tile_execution::TileDiagnostics> {
             Runtime::WorkerDiagnostics(self)
         }
         fn CreatePlaybackImageProvider(
@@ -19990,7 +19993,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn CreatePaintWorkletImageProvider(
             &mut self,
-            records: <Cpu as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::PaintWorkletRecordMap,
+            records: <Cpu as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::PaintWorkletRecordMap,
         ) -> <Cpu as TileManagerTypes>::PaintWorkletImageProvider {
             Runtime::CreatePaintWorkletImageProvider(self, records)
         }
@@ -19998,7 +20001,7 @@ pub(crate) mod source_tile_manager_runtime {
             &mut self,
             tile: TileId,
             pool: ResourcePoolId,
-        ) -> (&mut Tile<Cpu>, &mut ResourcePool<Cpu>) {
+        ) -> (&mut Tile<Cpu>, &mut ResourcePool) {
             Runtime::TileAndPool(self, tile, pool)
         }
         fn NotifyTileStateChanged(
@@ -20060,10 +20063,10 @@ pub(crate) mod source_tile_manager_runtime {
         ) {
             Runtime::RequestImplSideInvalidationForCheckerImagedTiles(self, client)
         }
-        fn ResourcePool(&self, id: ResourcePoolId) -> &ResourcePool<Cpu> {
+        fn ResourcePool(&self, id: ResourcePoolId) -> &ResourcePool {
             Runtime::ResourcePool(self, id)
         }
-        fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool<Cpu> {
+        fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool {
             Runtime::ResourcePoolMutable(self, id)
         }
         fn TileByIdMutable(&mut self, id: TileId) -> &mut Tile<Cpu> {
@@ -20153,7 +20156,7 @@ pub(crate) fn WithCpuTileManagerContext<Output>(
             let layer_id = picture.base().id();
             let location = (tree.id, layer_id);
             picture_locations.insert(
-                crate::adapter::picture_layer_tiling::PictureLayerTilingClientId(
+                compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId(
                     picture.identity().stable as u64,
                 ),
                 location,
@@ -20249,7 +20252,7 @@ pub(crate) fn ConfigureCpuTileManagerResources(
         .as_deref()
         .map(|queries| RasterQueryQueueId(queries as *const _ as usize as u64));
     let use_gpu = host.raster_caps_.use_gpu_rasterization;
-    let runner: std::sync::Arc<dyn TaskGraphRunner<RasterCompletion<Cpu>>> =
+    let runner: std::sync::Arc<dyn TaskGraphRunner<RasterCompletion>> =
         if host.is_synchronous_single_threaded_ {
             host.single_thread_synchronous_task_graph_runner_
                 .as_deref()
@@ -20435,7 +20438,7 @@ pub(crate) fn TraceCpuPrioritizedTile(
 ) {
     type Cpu = crate::runtime::types::CpuCompositorTypes<SkRegion>;
     struct Trace<'a, B: HostImplTypes>(&'a dyn HostImplHServices<B>);
-    impl<B: HostImplTypes> crate::adapter::tile::TileTraceContext for Trace<'_, B> {
+    impl<B: HostImplTypes> compositor_tile::tile_types::TileTraceContext for Trace<'_, B> {
         fn MakeDictIntoImplicitSnapshotWithCategory<
             V: crate::adapter::property_types::PropertyTrace,
         >(
@@ -20443,7 +20446,7 @@ pub(crate) fn TraceCpuPrioritizedTile(
             category: &str,
             value: &mut V,
             name: &str,
-            id: crate::adapter::tile::TileTraceId,
+            id: compositor_tile::tile_types::TileTraceId,
         ) {
             self.0.TraceTileSnapshot(category, value, name, id);
         }
@@ -20451,18 +20454,18 @@ pub(crate) fn TraceCpuPrioritizedTile(
             &self,
             category: &str,
             event: &str,
-            id: crate::adapter::tile::TileTraceId,
+            id: compositor_tile::tile_types::TileTraceId,
             flow: &str,
         ) {
             self.0.TraceTileDeletion(category, event, id, flow)
         }
     }
-    impl<B: HostImplTypes> crate::adapter::prioritized_tile::PrioritizedTileTraceContext
+    impl<B: HostImplTypes> compositor_tile::prioritized_tile_types::PrioritizedTileTraceContext
         for Trace<'_, B>
     {
         fn SetIDRef<V: crate::adapter::property_types::PropertyTrace>(
             &self,
-            id: crate::adapter::prioritized_tile::RasterSourceTraceId,
+            id: compositor_tile::prioritized_tile_types::RasterSourceTraceId,
             value: &mut V,
             name: &str,
         ) {
@@ -20576,7 +20579,7 @@ where
     B: HostImplTypes
         + crate::adapter::input_handler::InputHandlerTypes
         + crate::adapter::input_services::InputHostTypes<
-            InputHandler = crate::cc::input::input_handler::InputHandler<B>,
+            InputHandler = crate::cc::input::input_handler::InputHandler,
         >,
 {
     pub(crate) fn CreateInputHandler(
@@ -20588,7 +20591,7 @@ where
             "one canonical input owner per Host"
         );
         let (input, weak) = self.WithInputRuntime(c, |host| {
-            crate::cc::input::input_handler::InputHandler::<B>::CreateUnbound(host)
+            crate::cc::input::input_handler::InputHandler::CreateUnbound(host)
         });
         self.BindToInputHandler(input);
         weak

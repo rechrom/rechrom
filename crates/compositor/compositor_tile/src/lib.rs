@@ -28,7 +28,6 @@ pub mod spiral_iterator;
 pub mod tile;
 pub mod tile_assignment;
 pub mod tile_draw_info;
-pub mod tile_manager_client;
 pub mod tile_manager_policy;
 pub use compositor_values::tile_manager_settings;
 pub mod tile_priority;
@@ -49,46 +48,12 @@ pub use compositor_values::tile_priority::{
     IsTileMemoryLimitPolicyMoreRestictive, TileMemoryLimitPolicy, TileMemoryLimitPolicyToString,
 };
 
-// Source: cc/tiles/tile_priority.h:86-93.
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TreePriority {
-    SAME_PRIORITY_FOR_BOTH_TREES,
-    SMOOTHNESS_TAKES_PRIORITY,
-    NEW_CONTENT_TAKES_PRIORITY,
-}
-
-pub const LAST_TREE_PRIORITY: TreePriority = TreePriority::NEW_CONTENT_TAKES_PRIORITY;
-
-pub fn TreePriorityToString(priority: TreePriority) -> &'static str {
-    match priority {
-        TreePriority::SAME_PRIORITY_FOR_BOTH_TREES => "SAME_PRIORITY_FOR_BOTH_TREES",
-        TreePriority::SMOOTHNESS_TAKES_PRIORITY => "SMOOTHNESS_TAKES_PRIORITY",
-        TreePriority::NEW_CONTENT_TAKES_PRIORITY => "NEW_CONTENT_TAKES_PRIORITY",
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProtozeroTreePriority {
-    TREE_PRIORITY_UNSPECIFIED,
-    TREE_PRIORITY_SAME_PRIORITY_FOR_BOTH_TREES,
-    TREE_PRIORITY_SMOOTHNESS_TAKES_PRIORITY,
-    TREE_PRIORITY_NEW_CONTENT_TAKES_PRIORITY,
-}
-
-pub fn TreePriorityToProtozeroEnum(priority: TreePriority) -> ProtozeroTreePriority {
-    match priority {
-        TreePriority::SAME_PRIORITY_FOR_BOTH_TREES => {
-            ProtozeroTreePriority::TREE_PRIORITY_SAME_PRIORITY_FOR_BOTH_TREES
-        }
-        TreePriority::SMOOTHNESS_TAKES_PRIORITY => {
-            ProtozeroTreePriority::TREE_PRIORITY_SMOOTHNESS_TAKES_PRIORITY
-        }
-        TreePriority::NEW_CONTENT_TAKES_PRIORITY => {
-            ProtozeroTreePriority::TREE_PRIORITY_NEW_CONTENT_TAKES_PRIORITY
-        }
-    }
-}
+// Source: cc/tiles/tile_priority.h:86-99 (TreePriority), shared with the
+// scheduler state machine and moved to compositor_values.
+pub use compositor_values::tile_priority::{
+    ProtozeroTreePriority, TreePriority, TreePriorityToProtozeroEnum, TreePriorityToString,
+    LAST_TREE_PRIORITY,
+};
 
 pub mod tile_index {
     use std::hash::{Hash, Hasher};

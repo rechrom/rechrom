@@ -50,7 +50,7 @@ pub trait PropertyTreeRenderSurfaceFactory<R: PropertyTreeRenderSurface> {
     fn CreateRenderSurface(&mut self, id: super::input_types::ElementId) -> Box<R>;
 }
 /// Viz requests retain owned lifetime and abort-on-drop behavior in the backend.
-// Kept: impl family (compositor plan). The bound of `CommitTypes::CopyOutputRequest`,
+// Kept: impl family (compositor plan). The bound of the property trees' copy-request slot,
 // which the compositor's generic draw and render-surface code names.
 pub trait PropertyTreeCopyOutputRequest {
     fn has_area(&self) -> bool;

@@ -4,8 +4,6 @@ pub use viz_common::returned_resource::{
     CommandBufferNamespace, RasterReturnedResource, RasterSyncToken,
 };
 
-use viz_common::shared_image::{RasterDumpGuid, RasterSharedImage};
-use viz_common::transferable_resource::RasterTransferableResource;
 
 use crate::client_resource_lifecycle::ReturnedClientResource;
 use crate::resource_pool_boundary::ResourceSyncToken;
@@ -33,25 +31,5 @@ impl ReturnedClientResource<RasterSyncToken> for RasterReturnedResource {
     }
 }
 
-// The resource-pool facets of the viz shared-image and transferable values.
-impl crate::resource_pool_boundary::PoolSharedImage<RasterSyncToken, RasterDumpGuid>
-    for RasterSharedImage
-{
-    fn UpdateDestructionSyncToken(&self, token: &RasterSyncToken) {
-        RasterSharedImage::UpdateDestructionSyncToken(self, token);
-    }
-    fn OnMemoryDump(
-        &self,
-        dump: &mut dyn crate::resource_pool_boundary::ResourcePoolMemoryDump<RasterDumpGuid>,
-        guid: &RasterDumpGuid,
-        importance: crate::resource_pool_boundary::SharedImageTracingImportance,
-    ) {
-        RasterSharedImage::OnMemoryDump(self, dump, guid, importance);
-    }
-}
-impl crate::resource_pool_boundary::PoolTransferableResource for RasterTransferableResource {
-    // Source: components/viz/common/resources/transferable_resource.h:45-62.
-    fn SetGpuCommandsCompletedSynchronization(&mut self) {
-        RasterTransferableResource::SetGpuCommandsCompletedSynchronization(self);
-    }
-}
+// ResourcePool names the viz shared-image and transferable values directly
+// (resource_pool.rs); they need no resource-pool facet.

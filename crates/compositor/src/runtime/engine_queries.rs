@@ -63,8 +63,8 @@ impl FactoryPictureState {
         }
     }
 }
-impl super::host_picture_services::HostPictureState for FactoryPictureState {
-    fn FrameSinkContextProvider(
+impl FactoryPictureState {
+    pub(crate) fn FrameSinkContextProvider(
         &self,
         sink: HostImplFrameSinkId,
     ) -> Option<HostImplContextProviderId> {
@@ -73,7 +73,7 @@ impl super::host_picture_services::HostPictureState for FactoryPictureState {
         // their own native capability, rather than a fabricated context handle.
         None
     }
-    fn IsReadyToActivate(&self, delegate: HostImplDelegateId) -> bool {
+    pub(crate) fn IsReadyToActivate(&self, delegate: HostImplDelegateId) -> bool {
         assert_eq!(delegate, self.delegate);
         self.queries.IsReadyToActivate()
     }

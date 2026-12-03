@@ -1,5 +1,5 @@
 //! Value facets that both halves name on the property-tree parameters
-//! (`CommitTypes::Filters`): main Layers read them while building property
+//! (the cc::FilterOperations of the property trees): main Layers read them while building property
 //! trees and commit state, the impl draw/damage code reads the same values
 //! after FinishCommit. Moved from compositor/src/adapter/draw_property.rs,
 //! which re-exports it. The main half reads viz::CopyOutputRequest and SkPath

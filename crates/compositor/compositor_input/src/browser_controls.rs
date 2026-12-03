@@ -20,6 +20,8 @@ pub enum BrowserControlsDiagnostic {
     HasExistingAnimation(bool),
 }
 
+// C2: moves with BrowserControlsOffsetManager; implemented by LayerTreeHostImpl
+// borrow splits in the facade.
 pub trait BrowserControlsReadEnvironment {
     type BeginMainFrameReason;
     fn OtherBeginMainFrameReason(&self) -> Self::BeginMainFrameReason;
@@ -27,6 +29,7 @@ pub trait BrowserControlsReadEnvironment {
     fn MonotonicTimeNow(&self) -> TimeTicks;
 }
 
+// C2: moves with BrowserControlsOffsetManager; one impl, in LayerTreeHostImpl.
 pub trait BrowserControlsEnvironment: BrowserControlsReadEnvironment {
     fn EmitDiagnostic(&mut self, event: BrowserControlsDiagnostic);
 }

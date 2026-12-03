@@ -1,5 +1,6 @@
 //! Typed live services owned outside cc/trees/layer_tree_impl. No tree, layer,
 //! property-node or draw-result snapshots are constructed by these contracts.
+use compositor_tree::region_backend::SkRegionBackend;
 use crate::runtime::owner_types as cc_types;
 #[allow(unused_imports)]
 use crate::runtime::owner_types::traits::*;
@@ -8,7 +9,6 @@ use super::{
     input_types::ElementId,
     property_tree::{PropertyTreeCopyOutputRequest, PropertyTreeRenderSurface},
     property_types::{PropertyPath, ViewTransitionElementResourceId},
-    region_backend::SkRegionBackend,
 };
 use crate::cc::{
     input::{
@@ -44,10 +44,9 @@ pub trait LayerTreeSelectionBound {
 pub use crate::cc::layers::picture_layer_impl::ImageInvalidationResult;
 pub use crate::cc::trees::swap_promise::{DidNotSwapAction, DidNotSwapReason, SwapPromise};
 
-pub use layerize_commit::CommitTypes;
 /// The main LayerTreeHost's PropertyTrees (no render surfaces), as carried by
 /// CommitState and read by the main layers during the commit.
-pub use layerize_commit::PropertyTreesFor as MainPropertyTreesFor;
+pub use layerize_commit::MainPropertyTrees as MainPropertyTreesFor;
 /// The impl LayerTreeImpl's cc::PropertyTrees: the shared trees plus the
 /// EffectTree::render_surfaces_ only the impl side owns
 /// (cc/trees/property_tree.h; EffectTree::operator= does not copy them,
@@ -603,25 +602,6 @@ pub trait LayerTreeCommitState {
 pub trait LayerTreeUnsafeCommitState {
     fn HasRootLayer(&self) -> bool;
 }
-pub trait LayerTreeSynchronizer {
-    /// Page/assembly-root borrowed main-side context, never provided by the impl Host.
-    type MainContext<'a, 'c> where 'c: 'a ;
-    fn SynchronizeTrees(
-        commit: &mut cc_types::CommitState,
-        unsafe_state: &cc_types::UnsafeCommitState,
-        tree: &mut LayerTreeImpl,
-        context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
-        main_context: &mut Self::MainContext<'_, '_>,
-    );
-    fn PushLayerProperties(
-        commit: &mut cc_types::CommitState,
-        unsafe_state: &cc_types::UnsafeCommitState,
-        tree: &mut LayerTreeImpl,
-        context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
-        main_context: &mut Self::MainContext<'_, '_>,
-        discardable_image_updates: &mut Vec<i32>,
-    );
-}
 
 pub use compositor_animation::ElementListType;
 pub trait LayerTreeRenderSurface: PropertyTreeRenderSurface {
@@ -713,7 +693,7 @@ pub fn MakeDictIntoImplicitSnapshot(
 // Rust borrowed field access to the canonical source CommitState. This facet
 // never owns/copies the aggregate; take() corresponds to each native std::move.
 impl LayerTreeCommitState
-    for crate::cc::trees::commit_state::CommitState<cc_types::Main>
+    for crate::cc::trees::commit_state::CommitState
 {
     fn property_trees(&self) -> &MainPropertyTreesFor {
         &self.property_trees
@@ -856,7 +836,7 @@ impl LayerTreeCommitState
     }
 }
 impl LayerTreeUnsafeCommitState
-    for crate::cc::trees::commit_state::ThreadUnsafeCommitState<cc_types::Main>
+    for crate::cc::trees::commit_state::ThreadUnsafeCommitState
 {
     fn HasRootLayer(&self) -> bool {
         self.root_layer.is_some()

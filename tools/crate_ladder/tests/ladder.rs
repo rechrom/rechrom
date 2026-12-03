@@ -1542,42 +1542,6 @@ const LAYERIZE_SHARED_ROOT_NAMES: &[&str] = &[
     "SkRegionBackend",
 ];
 
-/// Impl-family names the commit vocabulary keeps until the Compositor plan
-/// (`// Kept: impl family (compositor plan)` in crates/layerize): the
-/// compositor's LayerImpl family still implements `CommitTypes` and names
-/// `CommitState<B>` over its `Main`, and its `CpuCompositorTypes<R>` is
-/// generic over its Skia value backend. The main side names none of them as
-/// a generic.
-const LAYERIZE_KEPT_IMPL_FAMILY_NAMES: &[&str] = &[
-    // The one concrete commit family (commit/commit_family.rs).
-    "CommitFamily",
-    // `CommitTypes::RegionBackend` (commit/commit_state.rs).
-    "RegionBackend",
-    // Skia value facets bounding the compositor's R (commit/skia_value_backend.rs).
-    "MainSkiaBackend",
-    "PaintSkiaBackend",
-];
-
-/// Leftover adapter-style names in the Layerize family. Remove an entry in
-/// the commit that removes the name; do not add one.
-const LAYERIZE_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
-    // Alias of CommitFamily the compositor still names (`SyncMain`,
-    // `compositor::MainFamily`).
-    "MainFamily", // TODO(compositor plan): name CommitFamily, drop the alias
-    // cc::AnimationHost callback structs over compositor_animation traits
-    // (commit/animation_host.rs; cc/animation/animation_host.cc).
-    "ElementAnimationsAdapter",    // TODO(compositor plan): remove
-    "TimelineTickAdapter",         // TODO(compositor plan): remove
-    "WorkletTickAdapter",          // TODO(compositor plan): remove
-    "TimelineActivationAdapter",   // TODO(compositor plan): remove
-    "AnimationStateUpdateAdapter", // TODO(compositor plan): remove
-    "AnimationActivationAdapter",  // TODO(compositor plan): remove
-    "TimelinePropertyPushAdapter", // TODO(compositor plan): remove
-    "TimeUpdatedEventAdapter",     // TODO(compositor plan): remove
-    // cc/trees/draw_property_utils.cc:858-885 clip-tree update over the
-    // generic impl family (commit/draw_property_utils.rs).
-    "ClipTreeUpdateAdapter", // TODO(compositor plan): remove
-];
 
 /// Files of the Layerize family (path relative to `crates/layerize`,
 /// matched as a path suffix so it survives the split) that may allow
@@ -1612,9 +1576,8 @@ fn layerize_compositor_item_allowed(segment: &str, _in_test: bool) -> bool {
 ///     `crates/compositor/**` may depend on `LAYERIZE_COMMIT_PACKAGE`;
 /// (b) `crates/layerize` has no adapter layer: no `*Backend`, `*Family`,
 ///     `*Adapter`, `*Collaborators`, `Production*` or `Persistent*` names
-///     and no `adapter` module, beyond the cc shared-root names, the kept
-///     impl-family names and the listed leftovers; no `dead_code` allowance
-///     outside `LAYERIZE_DEAD_CODE_ALLOWANCES`;
+///     and no `adapter` module, beyond the cc shared-root names; no
+///     `dead_code` allowance outside `LAYERIZE_DEAD_CODE_ALLOWANCES`;
 /// (c) the Layerize packages follow `LAYERIZE_ORDER` one way (facade ->
 ///     pac -> cc -> commit) and none names the facade.
 #[test]
@@ -1749,8 +1712,6 @@ fn layerize_three_doors() {
                     || upper_after("Persistent");
                 if adapter
                     && !LAYERIZE_SHARED_ROOT_NAMES.contains(token)
-                    && !LAYERIZE_KEPT_IMPL_FAMILY_NAMES.contains(token)
-                    && !LAYERIZE_ADAPTER_NAME_ALLOWANCES.contains(token)
                 {
                     violations.push(format!(
                         "{}:{}: `{token}`: no backend / family / adapter / collaborator / Persistent / Production \

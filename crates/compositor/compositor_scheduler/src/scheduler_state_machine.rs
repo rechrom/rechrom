@@ -238,6 +238,8 @@ fn ThrottledFrameRateWithSlack(frame_interval: TimeDelta, factor: i32) -> TimeDe
 
 /// Rust dispatch boundary for the source virtual methods. A derived scheduler
 /// may return None to retain the unmodified classic implementation.
+// Kept: the virtual methods of cc::SchedulerStateMachine, overridden by three
+// derived classes (Headless, Webview, Slim state machines).
 pub trait SchedulerStateMachineOverrides {
     fn NextAction(&self, _state: &SchedulerStateMachine) -> Option<Action> {
         None

@@ -47,10 +47,10 @@ impl FrameTokenGenerator {
 /// Bind the root family to exactly the same native values as the output frame.
 pub trait MetadataTypes: HostImplDTypes<TreesInVizTiming = TreesInVizTiming> {
     type MetadataValues: FrameMetadataValueTypes<
-        MetadataSurfaceRange = <Self as layerize_commit::CommitTypes>::SurfaceRange,
+        MetadataSurfaceRange = compositor_values::surface_id::SurfaceRange,
         MetadataSurfaceId = crate::runtime::types::SurfaceId,
         MetadataDeadline = <Self as HostImplDTypes>::FrameDeadline,
-        MetadataDelegatedInk = <Self as layerize_commit::CommitTypes>::DelegatedInkMetadata,
+        MetadataDelegatedInk = viz_common::compositor_frame_metadata::DelegatedInkMetadata,
         MetadataTransition = <Self as HostImplDTypes>::TransitionDirective,
         MetadataCaptureBounds = <Self as HostImplDTypes>::RegionCaptureBounds,
         MetadataTrackedRects = <Self as crate::adapter::render_metadata::RenderFrameMetadataTypes>::TrackedElementRects,

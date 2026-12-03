@@ -7,7 +7,8 @@ use super::{
     host_resources::{SourceBitmap, UIImageInfo, UISurface},
     resources::{RasterColorSpace, RasterSharedImage},
 };
-use crate::adapter::{geometry::Size, resource_types::SharedImageFormat};
+use crate::adapter::geometry::Size;
+use compositor_resource::resource_types::SharedImageFormat;
 use super::{
     engine_factory::FactoryCapabilities,
     host_resources::SharedMapping,

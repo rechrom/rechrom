@@ -57,7 +57,6 @@ pub mod tiles {
     pub mod tile_draw_info;
     pub mod tiles_with_resource_iterator;
     pub mod tile_manager;
-    pub mod tile_manager_client;
     pub mod tiling_coverage_iterator;
     pub mod tiling_internal;
     pub mod mipmap_util;
@@ -92,7 +91,6 @@ pub mod input {
     pub mod browser_controls_offset_tags;
     pub mod browser_controls_offset_manager;
     pub mod browser_controls_offset_manager_client;
-    pub mod compositor_input_interfaces;
     pub mod event_listener_properties;
     pub mod input_handler;
     pub mod layer_selection_bound;
@@ -151,7 +149,6 @@ pub mod scheduler {
     pub mod scheduler;
     pub mod headless_scheduler_state_machine;
     pub mod slim_scheduler_state_machine;
-    pub mod video_frame_controller;
     pub mod webview_scheduler_state_machine;
 }
 pub mod trees {

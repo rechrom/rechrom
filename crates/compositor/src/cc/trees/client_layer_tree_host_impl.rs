@@ -308,7 +308,7 @@ where
         &mut self,
         state: &mut CommitState<B::Main>,
         unsafe_state: &ThreadUnsafeCommitState<B::Main>,
-        main_context:&mut <B::Synchronizer as crate::adapter::layer_tree_impl::LayerTreeSynchronizer<B>>::MainContext<'_, '_>,
+        main_context:&mut crate::runtime::sync::MainSynchronizationContext<'_, '_>,
         context: &mut ClientHostContext<'_, B>,
     ) {
         context
@@ -392,7 +392,6 @@ where
             .AnimateLayers(monotonic_time, false, &mut context.Base());
         self.base.WithInputHandler(&mut context.Base(), |input, runtime| {
             if let Some(input) = input {
-                use crate::cc::input::compositor_input_interfaces::InputDelegateForCompositor;
                 input.TickAnimations(runtime, monotonic_time);
             }
         });
@@ -539,7 +538,6 @@ where
             self.AnimatePendingTreeAfterCommit(context);
         }
         self.base.WithInputHandler(&mut context.Base(),|input,host|{
-            use crate::cc::input::compositor_input_interfaces::InputDelegateForCompositor;
             if let Some(input)=input{input.DidImplSideInvalidate(host);}
         });
         self.UpdateSyncTreeAfterCommitOrImplSideInvalidation(context);
@@ -674,7 +672,6 @@ where
             .services
             .ClientTraceCommitComplete(self.SyncTreeRead().trace_id());
         self.base.WithInputHandler(&mut context.Base(),|input,host|{
-            use crate::cc::input::compositor_input_interfaces::InputDelegateForCompositor;
             if let Some(input)=input{input.DidCommit(host);}
         });
         if self.base.CommitsToActiveTree() {

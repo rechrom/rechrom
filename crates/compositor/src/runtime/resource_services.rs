@@ -79,12 +79,12 @@ impl HostImplResourceReturnServices<CompositorTypes> for ResourceServices {
         &mut self,
         p: &mut ClientResourceProvider<CompositorTypes>,
         r: Vec<RasterReturnedResource>,
-        pool: Option<&mut ResourcePool<CompositorTypes>>,
+        pool: Option<&mut ResourcePool>,
         client: &mut dyn HostUIResourceReleaseClient<CompositorTypes>,
     ) {
         self.returns.ReceiveReturnsFromParent(p, r, pool, client)
     }
-    fn ResourcePoolReduceResourceUsage(&mut self, pool: &mut ResourcePool<CompositorTypes>) {
+    fn ResourcePoolReduceResourceUsage(&mut self, pool: &mut ResourcePool) {
         self.returns.ResourcePoolReduceResourceUsage(pool)
     }
     fn ContextHasSupport(&self, id: HostImplContextProviderId) -> bool {

@@ -20,7 +20,6 @@
 use crate::{
     commit::{
         commit_state::{CommitState, CommitTimestamps},
-        commit_family::MainFamily,
         completion_event::CompletionEvent,
         compositor_commit_data::CompositorCommitData,
         paint_holding::PaintHoldingReason,
@@ -99,7 +98,7 @@ pub enum MainFrameResult {
 enum MainFrameAnswer {
     /// ProxyImpl::NotifyReadyToCommitOnImpl (proxy_main.cc:550-560).
     ReadyToCommit {
-        commit_state: Box<CommitState<MainFamily>>,
+        commit_state: Box<CommitState>,
         lease: ProtectedCommitLease,
         main_thread_start_time: TimeTicks,
         scroll_and_viewport_changes_synced: bool,

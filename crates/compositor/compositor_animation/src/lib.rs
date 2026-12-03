@@ -18,7 +18,6 @@ pub mod compositor_mutation;
 pub mod cubic_bezier;
 pub mod gfx_keyframe_effect;
 pub mod gfx_keyframe_model;
-pub mod host_iteration;
 pub mod keyframe_effect;
 pub mod keyframe_model;
 pub mod keyframed_animation_curve;

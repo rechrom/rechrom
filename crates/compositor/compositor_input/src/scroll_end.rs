@@ -1,5 +1,6 @@
 //! Scroll-end latching, deferral, snap, and cleanup policy.
 
+// C2: moves with InputHandler; one impl (facade ScrollEndAdapter).
 pub trait ScrollEndContext {
     type Node: Clone + Eq;
     type ElementId: Copy + Eq;

@@ -29,7 +29,7 @@ use std::{
 
 // Source: cc/tiles/image_decode_cache.h TaskResult.
 pub(crate) struct ImageTaskResult<B: TileManagerTypes> {
-    pub task: Option<TileTaskRef<RasterCompletion<B>>>,
+    pub task: Option<TileTaskRef<RasterCompletion>>,
     pub need_unref: bool,
     pub is_at_raster_decode: bool,
 }
@@ -59,7 +59,7 @@ pub(crate) trait ImageDecodeCacheBackend<B: TileManagerTypes>: Send + Sync {
         completion: Box<dyn FnOnce(u64, ImageDecodeResult) + Send>,
     ) -> u64;
     fn UnlockImageDecode(&self, request: u64);
-    fn ExternalDependencyCompletedForTask(&self, task: TileTaskRef<RasterCompletion<B>>);
+    fn ExternalDependencyCompletedForTask(&self, task: TileTaskRef<RasterCompletion>);
     fn FlushDecodeTasks(&self);
     /// Source playback lookup. The cache applies the draw's actual frame,
     /// scale and target color parameters and returns a scoped lease retaining
@@ -260,7 +260,7 @@ impl<B: TileManagerTypes> ImageController<B> for CpuImageController<B> {
         state.cache_id = id;
         state.cache = id.map(|id| state.caches.Resolve(id));
     }
-    fn ExternalDependencyCompletedForTask(&mut self, task: TileTaskRef<RasterCompletion<B>>) {
+    fn ExternalDependencyCompletedForTask(&mut self, task: TileTaskRef<RasterCompletion>) {
         self.0.Cache().ExternalDependencyCompletedForTask(task)
     }
     // Source: cc/tiles/image_controller.cc:302-317.
@@ -268,7 +268,7 @@ impl<B: TileManagerTypes> ImageController<B> for CpuImageController<B> {
         &mut self,
         images: &[B::DrawImage],
         tracing: ImageTracingInfo,
-    ) -> Vec<TileTaskRef<RasterCompletion<B>>> {
+    ) -> Vec<TileTaskRef<RasterCompletion>> {
         let mut images = images.to_vec();
         let mut tasks = Vec::new();
         let mut has_at_raster_images = false;
@@ -294,7 +294,7 @@ impl<B: TileManagerTypes> ImageController<B> for CpuImageController<B> {
     fn ConvertImagesToTasks(
         &mut self,
         images: &mut Vec<B::DrawImage>,
-        tasks: &mut Vec<TileTaskRef<RasterCompletion<B>>>,
+        tasks: &mut Vec<TileTaskRef<RasterCompletion>>,
         has_at_raster_images: &mut bool,
         tracing: ImageTracingInfo,
     ) {

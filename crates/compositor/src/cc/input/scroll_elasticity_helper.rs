@@ -38,32 +38,9 @@ use crate::cc::trees::{
     scroll_elasticity_utils::ShouldAllowOverscrollEffect,
     scroll_node::ScrollNode,
 };
-// Source: cc/input/scroll_elasticity_helper.h:46-85.
-pub trait ScrollElasticityHelper {
-    fn ConstrainOverscrollDelta<C: ElasticityQueries>(
-        &self,
-        host: &C,
-        id: ElementId,
-        delta: &Vector2dF,
-    ) -> Vector2dF;
-    fn IsUserOverscrollable<C: ElasticityQueries>(&self, host: &C, id: ElementId) -> bool;
-    fn ScrollBounds<C: ElasticityQueries>(&self, host: &C, id: ElementId) -> Size;
-    fn StretchAmount<C: ElasticityQueries>(&self, host: &C, id: ElementId) -> Vector2dF;
-    fn SetStretchAmount<C: ElasticityContext>(
-        &mut self,
-        host: &mut C,
-        id: ElementId,
-        amount: &Vector2dF,
-    );
-    fn ResetStretchAmounts<C: ElasticityContext>(&mut self, host: &mut C);
-    fn ApplyStretchAmountsToPending<C: ElasticityContext>(&mut self, host: &mut C);
-    fn ApplyStretchAmountsToActive<C: ElasticityContext>(&mut self, host: &mut C);
-    fn ScrollOffset<C: ElasticityQueries>(&self, host: &C, id: ElementId) -> PointF;
-    fn MaxScrollOffset<C: ElasticityQueries>(&self, host: &C, id: ElementId) -> PointF;
-    fn ScrollBy<C: ElasticityContext>(&mut self, host: &mut C, id: ElementId, delta: &Vector2dF);
-    fn RequestOneBeginFrame<C: ElasticityContext>(&mut self, host: &mut C);
-    fn AnimationFinished<C: ElasticityAnimationContext>(&mut self, host: &mut C, id: ElementId);
-}
+// Source: cc/input/scroll_elasticity_helper.h:46-85. The virtual
+// cc::ScrollElasticityHelper has one implementation, ScrollElasticityHelperImpl;
+// its methods are inherent below.
 // Source: cc/input/scroll_elasticity_helper.cc:21-63.
 fn ApplyDrawnStretchAmount<T: PropertyTreeTransform>(
     tree: &mut TransformTree<T>,
@@ -198,9 +175,9 @@ impl ScrollElasticityHelperImpl {
         }
     }
 }
-impl ScrollElasticityHelper for ScrollElasticityHelperImpl {
+impl ScrollElasticityHelperImpl {
     // Source: cc/input/scroll_elasticity_helper.cc:119-137.
-    fn ConstrainOverscrollDelta<C: ElasticityQueries>(
+    pub fn ConstrainOverscrollDelta<C: ElasticityQueries>(
         &self,
         host: &C,
         id: ElementId,
@@ -226,7 +203,7 @@ impl ScrollElasticityHelper for ScrollElasticityHelperImpl {
         constrained
     }
     // Source: cc/input/scroll_elasticity_helper.cc:139-146.
-    fn IsUserOverscrollable<C: ElasticityQueries>(&self, host: &C, id: ElementId) -> bool {
+    pub fn IsUserOverscrollable<C: ElasticityQueries>(&self, host: &C, id: ElementId) -> bool {
         self.ValidateHost(host);
         if self.IsRoot(host, id) {
             return host.enable_elastic_overscroll_on_root();
@@ -234,7 +211,7 @@ impl ScrollElasticityHelper for ScrollElasticityHelperImpl {
         host.enable_elastic_overscroll_for_subscroll()
     }
     // Source: cc/input/scroll_elasticity_helper.cc:148-165.
-    fn StretchAmount<C: ElasticityQueries>(&self, host: &C, id: ElementId) -> Vector2dF {
+    pub fn StretchAmount<C: ElasticityQueries>(&self, host: &C, id: ElementId) -> Vector2dF {
         self.ValidateHost(host);
         let node = if self.IsRoot(host, id) {
             host.InnerViewportScrollNodeId()
@@ -252,7 +229,7 @@ impl ScrollElasticityHelper for ScrollElasticityHelperImpl {
         stretch
     }
     // Source: cc/input/scroll_elasticity_helper.cc:167-172.
-    fn ScrollBounds<C: ElasticityQueries>(&self, host: &C, id: ElementId) -> Size {
+    pub fn ScrollBounds<C: ElasticityQueries>(&self, host: &C, id: ElementId) -> Size {
         self.ValidateHost(host);
         let node = if self.IsRoot(host, id) {
             host.OuterViewportScrollNodeId()
@@ -263,7 +240,7 @@ impl ScrollElasticityHelper for ScrollElasticityHelperImpl {
         node.map_or(Size::default(), |n| n.container_bounds)
     }
     // Source: cc/input/scroll_elasticity_helper.cc:174-186.
-    fn ResetStretchAmounts<C: ElasticityContext>(&mut self, host: &mut C) {
+    pub fn ResetStretchAmounts<C: ElasticityContext>(&mut self, host: &mut C) {
         self.ValidateHost(host);
         let to_remove: Vec<_> = host
             .active_scroll_tree()
@@ -277,7 +254,7 @@ impl ScrollElasticityHelper for ScrollElasticityHelperImpl {
         host.WithActiveTreeMutation(|tree| tree.scroll_tree.elastic_overscroll_mut().clear());
     }
     // Source: cc/input/scroll_elasticity_helper.cc:188-194.
-    fn ApplyStretchAmountsToPending<C: ElasticityContext>(&mut self, host: &mut C) {
+    pub fn ApplyStretchAmountsToPending<C: ElasticityContext>(&mut self, host: &mut C) {
         self.ValidateHost(host);
         if host.CommitsToActiveTree() {
             return;
@@ -304,7 +281,7 @@ impl ScrollElasticityHelper for ScrollElasticityHelperImpl {
         });
     }
     // Source: cc/input/scroll_elasticity_helper.cc:196-198.
-    fn ApplyStretchAmountsToActive<C: ElasticityContext>(&mut self, host: &mut C) {
+    pub fn ApplyStretchAmountsToActive<C: ElasticityContext>(&mut self, host: &mut C) {
         self.ValidateHost(host);
         host.WithActiveTreeMutation(|mut target| {
             let context = &mut target.context;
@@ -328,7 +305,7 @@ impl ScrollElasticityHelper for ScrollElasticityHelperImpl {
         });
     }
     // Source: cc/input/scroll_elasticity_helper.cc:255-290.
-    fn SetStretchAmount<C: ElasticityContext>(
+    pub fn SetStretchAmount<C: ElasticityContext>(
         &mut self,
         host: &mut C,
         id: ElementId,
@@ -384,7 +361,7 @@ impl ScrollElasticityHelper for ScrollElasticityHelperImpl {
         });
     }
     // Source: cc/input/scroll_elasticity_helper.cc:291-297.
-    fn ScrollOffset<C: ElasticityQueries>(&self, host: &C, id: ElementId) -> PointF {
+    pub fn ScrollOffset<C: ElasticityQueries>(&self, host: &C, id: ElementId) -> PointF {
         self.ValidateHost(host);
         if self.IsRoot(host, id) {
             return host.TotalScrollOffset(None);
@@ -392,7 +369,7 @@ impl ScrollElasticityHelper for ScrollElasticityHelperImpl {
         host.TotalScrollOffset(Some(id))
     }
     // Source: cc/input/scroll_elasticity_helper.cc:298-304.
-    fn MaxScrollOffset<C: ElasticityQueries>(&self, host: &C, id: ElementId) -> PointF {
+    pub fn MaxScrollOffset<C: ElasticityQueries>(&self, host: &C, id: ElementId) -> PointF {
         self.ValidateHost(host);
         if self.IsRoot(host, id) {
             return host.TotalMaxScrollOffset(None);
@@ -400,7 +377,7 @@ impl ScrollElasticityHelper for ScrollElasticityHelperImpl {
         host.TotalMaxScrollOffset(Some(id))
     }
     // Source: cc/input/scroll_elasticity_helper.cc:306-322.
-    fn ScrollBy<C: ElasticityContext>(&mut self, host: &mut C, id: ElementId, delta: &Vector2dF) {
+    pub fn ScrollBy<C: ElasticityContext>(&mut self, host: &mut C, id: ElementId, delta: &Vector2dF) {
         self.ValidateHost(host);
         let node_id = if self.IsRoot(host, id) {
             host.OuterViewportScrollNodeId()
@@ -413,14 +390,19 @@ impl ScrollElasticityHelper for ScrollElasticityHelperImpl {
         }
     }
     // Source: cc/input/scroll_elasticity_helper.cc:324-326.
-    fn RequestOneBeginFrame<C: ElasticityContext>(&mut self, host: &mut C) {
+    pub fn RequestOneBeginFrame<C: ElasticityContext>(&mut self, host: &mut C) {
         self.ValidateHost(host);
         host.SetNeedsOneBeginImplFrame();
     }
     // Source: cc/input/scroll_elasticity_helper.cc:328-330.
-    fn AnimationFinished<C: ElasticityAnimationContext>(&mut self, host: &mut C, id: ElementId) {
-        self.ValidateHost(host);
-        host.ElasticOverscrollAnimationFinished(id);
+    // The callback reaches the InputHandler that owns this helper.
+    pub fn AnimationFinished(
+        &mut self,
+        input_handler: &mut crate::cc::input::input_handler::InputHandler,
+        host: &mut crate::cc::input::input_handler::InputHost<'_>,
+        id: ElementId,
+    ) {
+        input_handler.ElasticOverscrollAnimationFinished(host, id);
     }
 }
 // Source: cc/input/scroll_elasticity_helper.h:52-53; cc/input/scroll_elasticity_helper.cc:333-336.

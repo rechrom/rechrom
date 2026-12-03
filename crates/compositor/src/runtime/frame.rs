@@ -526,7 +526,7 @@ impl crate::adapter::picture_layer_impl::PictureRenderPass for Pass {
         display_list: Option<
             Arc<<crate::runtime::owner_types::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList>,
         >,
-        scroll_offsets: crate::adapter::prioritized_tile::ScrollOffsetMap,
+        scroll_offsets: compositor_tile::prioritized_tile_types::ScrollOffsetMap,
     ) {
         self.SetQuad(
             quad,

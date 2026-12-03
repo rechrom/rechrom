@@ -4,9 +4,9 @@
 use super::{
     geometry::{Rect, Size, SizeF},
     property_tree::PropertyTreeTransform,
-    region_backend::SkRegionBackend,
-    resource_types::SharedImageFormat,
 };
+use compositor_resource::resource_types::SharedImageFormat;
+use compositor_tree::region_backend::SkRegionBackend;
 use crate::cc::base::region::Region;
 // Source dependency: ui/gfx/display_color_spaces.h:36-45.
 pub use compositor_frame::surface_id::ContentColorUsage;
@@ -158,9 +158,8 @@ pub trait HostImplTypes:
         LayerTraceValue = Self::HostTraceValue,
         Settings = crate::cc::trees::layer_tree_settings::LayerTreeSettings,
         BeginMainFrameReason = <Self as super::input_services::InputHostTypes>::BeginMainFrameReason,
-        Layer: HostMetadataLayer<Self> + HostImplLayer<Types=Self,Transform=<Self as layerize_commit::CommitTypes>::Transform,RegionBackend=<Self as layerize_commit::CommitTypes>::RegionBackend> + HostImplHitTestLayer<Self> + super::tree_sync::SyncImplLayer<Self> + HostDrawLayer<Self> + HostTileLayer<Self>,
-        LayerList: super::tree_sync::SyncLayerList<Self>,
-        PictureLayer: super::tree_sync::SyncPictureLayer + HostTilePictureLayer,
+        Layer: HostMetadataLayer<Self> + HostImplLayer<Types=Self,Transform=<Self as layerize_commit::CommitTypes>::Transform,RegionBackend=<Self as layerize_commit::CommitTypes>::RegionBackend> + HostImplHitTestLayer<Self> + HostDrawLayer<Self> + HostTileLayer<Self>,
+        PictureLayer: HostTilePictureLayer,
         RenderSurface: HostDrawSurface<Self> + HostScrollRenderSurface<Self>,
         ClientResourceProvider: HostUIResourceProvider<Self>,
         PresentationCallback=crate::adapter::presentation::Callback<Self::PresentationFeedback>,
@@ -188,7 +187,6 @@ pub trait HostImplTypes:
         LayerTreeSettings = crate::cc::trees::layer_tree_settings::LayerTreeSettings,
         InputHandler:HostImplInputHandler,
     > + super::paint_worklet::PaintWorkletTypes
-    + super::tree_sync::SyncTypes
     + super::render_metadata::RenderFrameMetadataTypes
     + super::unbounded::UnboundedTypes<LocalSurfaceId=<Self as layerize_commit::CommitTypes>::LocalSurfaceId,Transform=<Self as layerize_commit::CommitTypes>::Transform>
     + super::frame_data::FrameDataTypes<
@@ -230,7 +228,7 @@ pub trait HostImplTypes:
         task_limit:usize,running_on_renderer:bool,
         settings:crate::cc::tiles::tile_manager_settings::TileManagerSettings,
     )->Self::TileManager;
-    fn QueueResidentImageDecode(manager:&mut Self::TileManager,image:&crate::adapter::commit_state::MainDrawImage<Self>,callback:HostImageDecodeCallback,speculative:bool,context:&mut HostImplContext<'_,Self>);
+    fn QueueResidentImageDecode(manager:&mut Self::TileManager,image:&layerize_commit::paint::DrawImage,callback:HostImageDecodeCallback,speculative:bool,context:&mut HostImplContext<'_,Self>);
     fn DisallowResidentImageCheckering(manager:&mut Self::TileManager,image:&Self::PaintImage,context:&mut HostImplContext<'_,Self>);
     fn ConfigureResidentTileResources(host:&mut crate::cc::trees::layer_tree_host_impl::LayerTreeHostImpl<Self>,context:&mut HostImplContext<'_,Self>);
     fn ResidentTileDidActivate(manager:&mut Self::TileManager,context:&mut HostImplContext<'_,Self>);
@@ -579,7 +577,7 @@ pub trait HostImplGlobalTileState {
     fn set_hard_memory_limit_in_bytes(&mut self, value: usize);
     fn set_soft_memory_limit_in_bytes(&mut self, value: usize);
     fn set_num_resources_limit(&mut self, value: usize);
-    fn set_memory_limit_policy(&mut self, value: super::resource_types::TileMemoryLimitPolicy);
+    fn set_memory_limit_policy(&mut self, value: compositor_resource::resource_types::TileMemoryLimitPolicy);
 }
 
 // HostImpl chunk I adapter proposal. Merge these type/capability declarations
@@ -745,9 +743,7 @@ pub trait HostImplInputHandler {
     fn pinch_gesture_active(&self) -> bool;
     fn set_force_smooth_wheel_scrolling_for_testing(&mut self, enabled: bool);
 }
-impl<B: super::input_handler::InputHandlerTypes> HostImplInputHandler
-    for crate::cc::input::input_handler::InputHandler<B>
-{
+impl HostImplInputHandler for crate::cc::input::input_handler::InputHandler {
     fn set_external_pinch_gesture_active(&mut self, active: bool) {
         crate::cc::input::input_handler::InputHandler::set_external_pinch_gesture_active(
             self, active,
@@ -872,7 +868,7 @@ pub trait HostImplHServices<B: HostImplTypes> {
         &self,
         category: &str,
         event: &str,
-        id: crate::adapter::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
         flow: &str,
     );
     fn TraceTileSnapshot(
@@ -880,11 +876,11 @@ pub trait HostImplHServices<B: HostImplTypes> {
         category: &str,
         value: &mut dyn crate::adapter::property_types::PropertyTrace,
         name: &str,
-        id: crate::adapter::tile::TileTraceId,
+        id: compositor_tile::tile_types::TileTraceId,
     );
     fn TraceRasterSourceIdRef(
         &self,
-        id: crate::adapter::prioritized_tile::RasterSourceTraceId,
+        id: compositor_tile::prioritized_tile_types::RasterSourceTraceId,
         value: &mut dyn crate::adapter::property_types::PropertyTrace,
         name: &str,
     );
@@ -1306,12 +1302,12 @@ pub enum HostGpuFeatureType {
 // Source consumer: cc/trees/layer_tree_host_impl.cc:3537-3579.
 pub trait HostRasterContextLock {
     fn max_texture_size(&self) -> i32;
-    fn BestSupportedTextureFormat(&self) -> crate::adapter::resource_types::SharedImageFormat;
+    fn BestSupportedTextureFormat(&self) -> compositor_resource::resource_types::SharedImageFormat;
     fn supports_scanout_shared_images(&self) -> bool;
     fn FeatureStatus(&self, feature: HostGpuFeatureType) -> HostGpuFeatureStatus;
     fn msaa_is_slow(&self) -> bool;
     fn avoid_stencil_buffers(&self) -> bool;
-    fn BestSupportedRenderbufferFormat(&self) -> crate::adapter::resource_types::SharedImageFormat;
+    fn BestSupportedRenderbufferFormat(&self) -> compositor_resource::resource_types::SharedImageFormat;
 }
 // Extend HostImplServices with this live facet. No callback below makes cc state
 // decisions; canonical frame/damage/input/animation code owns all sequencing.
@@ -1468,7 +1464,7 @@ pub trait HostImplFServices<B: HostImplTypes> {
 }
 // This trace-only live adapter has no main-thread layer owner or fallback path.
 pub struct HostPendingSynchronizationTrace<'a, B: HostImplTypes>(pub &'a dyn HostImplServices<B>);
-impl<B: HostImplTypes> crate::adapter::tree_sync::SynchronizationTrace
+impl<B: HostImplTypes> layerize_commit::main_callbacks::SynchronizationTrace
     for HostPendingSynchronizationTrace<'_, B>
 {
     fn TraceScope(&self, name: &str, count: Option<usize>) {
@@ -1857,7 +1853,7 @@ pub mod host_impl_chunk_c {
     // A resident paint-owned tile, not a copied tiling/tree record.
     // Source dependency: cc/tiles/tile.h:94,126,169; cc/tiles/picture_layer_tiling.h:435.
     pub trait HostTile {
-        fn tiling_id(&self) -> Option<crate::adapter::tile::PictureLayerTilingId>;
+        fn tiling_id(&self) -> Option<compositor_tile::tile_types::PictureLayerTilingId>;
         fn layer_id(&self) -> i32;
         fn required_for_draw(&self) -> bool;
     }
@@ -1883,13 +1879,13 @@ pub mod host_impl_chunk_c {
     pub trait HostTilePictureLayer: PictureLayerDisplayRead {
         fn ResidentDisplayTiling(
             &self,
-            id: crate::adapter::tile::PictureLayerTilingId,
+            id: compositor_tile::tile_types::PictureLayerTilingId,
         ) -> Option<&dyn HostDisplayTileTiling>;
         fn should_batch_updated_tiles(&self) -> bool;
         /// Pure live query on this PictureLayerImpl's own resident tiling set.
         fn ResidentTilingTree(
             &self,
-            id: crate::adapter::tile::PictureLayerTilingId,
+            id: compositor_tile::tile_types::PictureLayerTilingId,
         ) -> Option<WhichTree>;
     }
     // Source dependency: components/viz/common/view_transition_element_resource_id.h.
@@ -2158,11 +2154,11 @@ pub mod host_impl_chunk_g {
         fn TraceQueueImageDecode(&mut self, image: &B::PaintImage, frame_index: usize);
         fn CreateDrawImageForDecode(
             &mut self,
-            image: &crate::adapter::commit_state::MainDrawImage<B>,
+            image: &layerize_commit::paint::DrawImage,
             scale_adjustment: f32,
             frame_index: usize,
             color: HostTargetColorParams<B::ColorSpace>,
-        ) -> crate::adapter::commit_state::MainDrawImage<B>;
+        ) -> layerize_commit::paint::DrawImage;
         fn SendExplicitDecodeRequestsImmediately(&self) -> bool;
         fn DelegateNotifyImageDecodeRequestFinished(
             &mut self,

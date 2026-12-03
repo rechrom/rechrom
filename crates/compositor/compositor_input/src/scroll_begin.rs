@@ -11,6 +11,7 @@ pub struct ScrollBeginHitTest<Node> {
     pub main_thread_hit_test_reasons: MainThreadHitTestReasons,
 }
 
+// C2: moves with InputHandler; one impl (facade ScrollBeginAdapter).
 pub trait ScrollBeginContext {
     type Node: Clone + Eq;
     type ElementId: Copy + Eq;

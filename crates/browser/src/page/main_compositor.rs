@@ -21,7 +21,6 @@
 //! deferrals) stay on `layerize::host::ProxyMain`.
 use super::*;
 use compositor_values::compositor_config::{CompositorConfig, CompositorViewportState};
-use layerize::commit::MainFamily;
 use layerize::host::{MainFrameClient, ProxyMainClient};
 use layerize::mutation::{LayerizeMutation, LayerizeUpdateInput};
 pub use layerize::host::MainFrameResult;

@@ -633,7 +633,6 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "compositor_draw",
- "compositor_tile",
  "compositor_tree",
  "compositor_values",
  "scroll_animation",
