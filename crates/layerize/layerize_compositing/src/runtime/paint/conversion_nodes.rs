@@ -1,7 +1,8 @@
 //! The paint property node accessors PaintChunksToCcLayer reads
-//! (transform/clip/effect/scroll_paint_property_node.h), on the live node
-//! handles. No converted property graph is retained here; each call reads the
-//! actual Paint owner under the document-sequence proof.
+//! (transform_paint_property_node.h:81-486, clip_paint_property_node.h:78-259,
+//! effect_paint_property_node.h:79-448, scroll_paint_property_node.h:46-234),
+//! on the live node handles. No converted property graph is retained here;
+//! each call reads the actual Paint owner under the document-sequence proof.
 use super::*;
 use crate::{
     commit::{geometry::{RRectF, Rect, RectF, Vector2dF}, input_types::ElementId},
@@ -23,7 +24,7 @@ fn element(id: foundation::CompositorElementId) -> ElementId {
         ElementId::new(id.GetInternalValue())
     }
 }
-// Source: transform_paint_property_node.h (ScrollNode, Unalias,
+// Source: transform_paint_property_node.h:81-486 (ScrollNode, Unalias,
 // NearestScrollTranslationNode, ParentScrollTranslationNode, IsIdentity) and
 // paint_property_node.h:159-168 (IsAncestorOf).
 impl TransformNode {
@@ -54,7 +55,7 @@ impl TransformNode {
         self.parent_handle().is_some_and(|p| p == *other)
     }
 }
-// Source: clip_paint_property_node.h (UnaliasedParent, PaintClipRect, ClipPath).
+// Source: clip_paint_property_node.h:78-259 (UnaliasedParent, PaintClipRect, ClipPath).
 impl ClipNode {
     pub fn UnaliasedParent(&self) -> Option<Self> {
         self.parent_handle()
@@ -71,7 +72,7 @@ impl ClipNode {
         read(|a| self.node().ClipPath(a).cloned())
     }
 }
-// Source: effect_paint_property_node.h/.cc.
+// Source: effect_paint_property_node.h:79-448 and effect_paint_property_node.cc:1-285.
 impl EffectNode {
     pub fn UnaliasedParent(&self) -> Option<Self> {
         self.parent_handle()
@@ -146,7 +147,7 @@ impl EffectNode {
         })
     }
 }
-// Source: scroll_paint_property_node.h.
+// Source: scroll_paint_property_node.h:46-234.
 impl ScrollNode {
     pub fn Parent(&self) -> Option<Self> {
         self.parent_handle()

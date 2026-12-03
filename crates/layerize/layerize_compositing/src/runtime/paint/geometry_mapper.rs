@@ -10,21 +10,27 @@ use crate::{
     },
 };
 use paint_artifact::geometry_mapper_source::traits::FloatClipRectTransform;
-use paint_artifact::geometry_mapper_source::traits::GeometryMapperContext;
+use paint_artifact::geometry_mapper_source::traits::GeometryMapperContext as _;
 use paint_artifact::geometry_mapper_source::traits::VisualRectFlags;
 use paint_artifact::paint_property_tree;
 use std::sync::Arc;
-pub struct CpuGeometryMapper {
-    pub(super) tracking: Arc<dyn super::CpuRasterTrackingServices>,
+/// The context the translated GeometryMapper<C> runs over on the main
+/// thread: Paint's live property nodes, the RuntimeEnabledFeatures switch
+/// GeometryMapper reads (singular-transform fix) and the raster-invalidation
+/// tracking services RasterInvalidator hands on. Chromium's GeometryMapper is
+/// static and reads these as globals; Paint's NativeGeometryMapperContext is
+/// the same context on the document side.
+pub struct GeometryMapperContext {
+    pub(super) tracking: Arc<dyn super::RasterInvalidationTrackingServices>,
     singular_transform_fix: bool,
 }
-impl CpuGeometryMapper {
+impl GeometryMapperContext {
     pub fn IsTracingRasterInvalidations(&self) -> bool {
         self.tracking.IsTracingRasterInvalidations()
     }
     pub fn new(
         singular_transform_fix: bool,
-        tracking: Arc<dyn super::CpuRasterTrackingServices>,
+        tracking: Arc<dyn super::RasterInvalidationTrackingServices>,
     ) -> Self {
         Self {
             tracking,
@@ -51,7 +57,7 @@ fn clip_rect(r: paint_property_tree::ClipLayoutRect) -> FloatClipRect {
     }
     value
 }
-impl GeometryMapperContext for CpuGeometryMapper {
+impl paint_artifact::geometry_mapper_source::traits::GeometryMapperContext for GeometryMapperContext {
     type State = PropertyTreeState;
     fn SingularTransformFixEnabled(&self) -> bool {
         self.singular_transform_fix
@@ -162,7 +168,7 @@ impl GeometryMapperContext for CpuGeometryMapper {
 }
 // The GeometryMapper operations ChunkToLayerMapper uses
 // (chunk_to_layer_mapper.cc:14-129), over this one Paint mapper context.
-impl CpuGeometryMapper {
+impl GeometryMapperContext {
     pub fn MakeTranslation(&self, v: Vector2dF) -> Transform<SkRegion> {
         let mut m = Transform::default();
         m.Translate(v.x(), v.y());

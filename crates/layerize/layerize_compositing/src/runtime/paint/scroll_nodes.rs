@@ -35,7 +35,7 @@ fn rect(p: paint_artifact::PaintRect) -> Rect {
         p.height as f32,
     ))
 }
-// Source: third_party/blink/renderer/platform/graphics/paint/scroll_paint_property_node.h.
+// Source: third_party/blink/renderer/platform/graphics/paint/scroll_paint_property_node.h:46-234.
 // The reads PropertyTreeManager and PaintArtifactCompositor make of the live
 // node. Parent, ContainerRect, ContentsRect, UserScrollableHorizontal,
 // GetCompositorElementId and CompositedScrollingNotPreferred are the ones
@@ -57,7 +57,7 @@ impl ScrollNode {
     pub fn UserScrollableVertical(&self) -> bool {
         read(|a| self.node().UserScrollableVertical(a))
     }
-    // Source: scroll_paint_property_node.h UserScrollable().
+    // Source: scroll_paint_property_node.h:167-169 UserScrollable().
     pub fn UserScrollable(&self) -> bool {
         read(|a| self.node().UserScrollable(a))
     }

@@ -36,7 +36,7 @@ mod geometry_nodes;
 mod invalidation;
 pub use invalidation::*;
 mod geometry_mapper;
-pub use geometry_mapper::CpuGeometryMapper;
+pub use geometry_mapper::GeometryMapperContext;
 mod pending_nodes;
 mod pending_values;
 pub use pending_values::*;
@@ -50,7 +50,7 @@ pub use validation::{PaintInputError, ValidateArtifact};
 // The raster-invalidation diagnostics backend and the main paint services
 // constructor over the Skia CPU paint platform (layerize_commit).
 mod services;
-pub use services::{NewCpuMainPaintServices, SkiaRasterTrackingServices};
+pub use services::{NewMainPaintServices, PlatformRasterInvalidationTracking};
 #[cfg(test)]
 mod lowering_tests;
 

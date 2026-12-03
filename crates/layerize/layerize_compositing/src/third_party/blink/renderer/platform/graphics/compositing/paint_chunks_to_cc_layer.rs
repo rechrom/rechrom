@@ -26,11 +26,11 @@ use crate::{
     runtime::{
         
         paint::{
-            self as paint_values, CpuClipPath, CpuGeometryMapper, CpuOperationsFilter,
-            CpuPaintFilter, DisplayItem, PaintArtifact, PaintChunk, PaintChunkSubset,
+            self as paint_values, GeometryMapperContext, CpuOperationsFilter,
+            CpuPaintFilter as PaintFilter, DisplayItem, PaintArtifact, PaintChunk, PaintChunkSubset,
             RecordedDisplayItemKind,
         },
-        paint_services::CpuMainPaintServices,
+        paint_services::MainPaintServices,
     },
     third_party::blink::renderer::platform::graphics::paint::raster_invalidation_tracking::RasterInvalidationTracking,
 };
@@ -51,12 +51,14 @@ type ClipNode = paint_values::ClipNode;
 type EffectNode = paint_values::EffectNode;
 type ScrollNode = paint_values::ScrollNode;
 type PropertyTreeState = paint_values::PropertyTreeState;
-type Mapper = CpuGeometryMapper;
-type PaintServices = CpuMainPaintServices;
+type Mapper = GeometryMapperContext;
+type PaintServices = MainPaintServices;
 type PaintRecord = paint_values::CpuPaintRecord<SkRegion>;
 type PaintOpBuffer = paint_values::CpuPaintOpBuffer<SkRegion>;
 type PaintOp = paint_values::CpuPaintOp<SkRegion>;
 type PaintFlags = paint_values::CpuPaintFlags<SkRegion>;
+// The SkPath(s) of cc::ClipPathOp.
+type ClipPath = paint_values::CpuClipPath<SkRegion>;
 type DisplayItemList = paint_values::ContentDisplayItemList<SkRegion>;
 type FilterOperations = ::paint::artifact::cc::paint::filter_operations::FilterOperations;
 type RegionCaptureData = Vec<([u64; 2], PaintRect)>;
@@ -74,7 +76,7 @@ fn rect_f(p: PaintRect) -> RectF {
     RectF::new(p.x as f32, p.y as f32, p.width as f32, p.height as f32)
 }
 
-// PaintChunk accessors (paint_chunk.h).
+// PaintChunk accessors (paint_chunk.h:39-206).
 fn drawable_bounds(chunk: &PaintChunk) -> Rect {
     rect(chunk.drawable_bounds)
 }
@@ -131,7 +133,7 @@ pub fn raster_effect_outset(chunk: &PaintChunk) -> RasterEffectOutset {
         ::paint::artifact::RasterEffectOutset::kWholePixel => RasterEffectOutset::kWholePixel,
     }
 }
-// PaintChunkIterator::DisplayItems (paint_chunk_subset.h): the chunk's
+// PaintChunkIterator::DisplayItems (paint_chunk_subset.h:80-85): the chunk's
 // source index range of the artifact's resident items, never copied.
 fn DisplayItemsForChunk<'a>(
     artifact: &'a PaintArtifact,
@@ -141,8 +143,8 @@ fn DisplayItemsForChunk<'a>(
     &artifact.display_items.get(access)[chunk.begin_index as usize..chunk.end_index as usize]
 }
 
-// DisplayItem accessors (display_item.h, drawing_display_item.h,
-// scrollbar_display_item.h).
+// DisplayItem accessors (display_item.h:215-258, drawing_display_item.h:21-76,
+// scrollbar_display_item.h:32-107).
 fn visual_rect(item: &DisplayItem) -> Rect {
     rect(item.visual_rect)
 }
@@ -178,7 +180,7 @@ fn GetPaintRecord(
     )
 }
 
-// HitTestData accessors (hit_test_data.h).
+// HitTestData accessors (hit_test_data.h:18-52).
 pub(super) fn touch_action_rects(data: &PaintHitTestData) -> impl Iterator<Item = (Rect, TouchAction)> + '_ {
     data.touch_action_rects.iter().map(|(r, bits)| {
         use TouchAction as T;
@@ -241,11 +243,11 @@ fn PathBounds(p: &Arc<PaintClipPath>) -> RectF {
 fn PathIsRect(p: &Arc<PaintClipPath>) -> Option<RectF> {
     Some(rect_f(p.single_path()?.is_rect()?))
 }
-fn ClipPathOp(path: &PaintClipPath) -> Arc<CpuClipPath<SkRegion>> {
-    Arc::new(CpuClipPath::<SkRegion>::FromPaintPath(path))
+fn ClipPathOp(path: &PaintClipPath) -> Arc<ClipPath> {
+    Arc::new(ClipPath::FromPaintPath(path))
 }
 // cc::RenderSurfaceFilters::BuildImageFilter over the compositor filter list.
-fn BuildImageFilter(ops: FilterOperations) -> CpuPaintFilter {
+fn BuildImageFilter(ops: FilterOperations) -> PaintFilter {
     Arc::new(CpuOperationsFilter(ops))
 }
 fn IsIdentityOr2dTranslation(t: &GfxTransform) -> bool {
@@ -1354,7 +1356,7 @@ pub fn Convert(
     }
     buffer.ReleaseAsRecord()
 }
-// PaintedSelectionBound (painted_selection_bound.h) in the layer's
+// PaintedSelectionBound (painted_selection_bound.h:18-25) in the layer's
 // SelectionBoundType.
 #[derive(Clone, Copy)]
 struct PaintedSelectionBound {

@@ -1577,10 +1577,6 @@ const LAYERIZE_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
     // cc/trees/draw_property_utils.cc:858-885 clip-tree update over the
     // generic impl family (commit/draw_property_utils.rs).
     "ClipTreeUpdateAdapter", // TODO(compositor plan): remove
-    // PaintArtifactCompositor::Update's full and fast-path walks
-    // (paint_artifact_compositor.cc Update / UpdateRepaintedLayers).
-    "FullUpdateAdapter",     // TODO(layerize-three-doors): inline into PaintArtifactCompositor
-    "FastPathUpdateAdapter", // TODO(layerize-three-doors): inline into PaintArtifactCompositor
 ];
 
 /// Files of the Layerize family (path relative to `crates/layerize`,

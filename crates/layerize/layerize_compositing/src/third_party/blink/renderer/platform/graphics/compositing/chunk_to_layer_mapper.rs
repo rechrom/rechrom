@@ -6,7 +6,7 @@
 //         third_party/blink/renderer/platform/graphics/compositing/chunk_to_layer_mapper.cc:1-131.
 // Rust modules replace include guards, includes, exports and namespaces.
 // Moved from the deleted compositor_layerize crate; it maps through Paint's
-// one GeometryMapper context (CpuGeometryMapper) directly.
+// one GeometryMapper context (GeometryMapperContext) directly.
 
 use super::paint_artifact_compositor::{GeometryMapperContext, GfxTransform, PropertyTreeState};
 use crate::commit::geometry::{Rect, RectF, ToEnclosingRect, Vector2dF};

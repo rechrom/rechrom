@@ -33,10 +33,10 @@ use crate::{
         main_host::LayerTreeHost,
         pac_scroll::{PacScrollCallbacks, PacScrollEffects},
         paint::{
-            CpuPaintRecord, CpuPaintValueServices, NewCpuMainPaintServices, PaintArtifact,
+            CpuPaintRecord, CpuPaintValueServices, NewMainPaintServices, PaintArtifact,
             PaintChunkSubset, PaintConfigurationError, PaintInput, PropertyTreeState,
         },
-        paint_services::CpuMainPaintServices,
+        paint_services::MainPaintServices,
     },
     third_party::blink::renderer::platform::graphics::compositing::{
         paint_artifact_compositor::PaintArtifactCompositor, paint_chunks_to_cc_layer,
@@ -95,13 +95,13 @@ const _: () = {
     fn assert_send_sync<T: Send + Sync>() {}
     fn assertions() {
         assert_send_sync::<EngineMainEndpoint>();
-        assert_send_sync::<CpuMainPaintServices>();
+        assert_send_sync::<MainPaintServices>();
     }
 };
 
 pub struct LayerizeEngine {
     main_frame_lifecycle: MainFrameLifecycle,
-    paint: Arc<CpuMainPaintServices>,
+    paint: Arc<MainPaintServices>,
     pac: Option<PaintArtifactCompositor>,
     // Blink classifies each producer replacement against the artifact that
     // populated the resident PAC (LocalFrameView::PaintTree's
@@ -135,7 +135,7 @@ impl LayerizeEngine {
     /// callbacks. `PAC::RootLayer()` is attached by the first
     /// `UpdatePaintArtifact`.
     pub(crate) fn WithPaintServices(
-        paint: Arc<CpuMainPaintServices>,
+        paint: Arc<MainPaintServices>,
         init: MainHostInit,
     ) -> Self {
         let endpoint = Arc::new(EngineMainEndpoint::new(init.sink, init.impl_on_owner_sequence));
@@ -410,14 +410,14 @@ impl Drop for LayerizeEngine {
 /// SkRegion recording the raster package downcasts to.
 impl LayerizeEngine {
     /// The default CPU main half: the Skia paint platform services
-    /// (`NewCpuMainPaintServices`) with the embedding's feature state, then
+    /// (`NewMainPaintServices`) with the embedding's feature state, then
     /// the main host and PAC as in `WithPaintServices`.
     pub fn new(
         features: CpuPaintFeatures,
         diagnostics: SkiaPaintDiagnostics,
         init: MainHostInit,
     ) -> Result<Self, PaintConfigurationError> {
-        let paint = Arc::new(NewCpuMainPaintServices(features, diagnostics)?);
+        let paint = Arc::new(NewMainPaintServices(features, diagnostics)?);
         Ok(Self::WithPaintServices(paint, init))
     }
 
