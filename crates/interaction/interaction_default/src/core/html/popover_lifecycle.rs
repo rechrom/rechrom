@@ -1,66 +1,17 @@
 // Copyright The Chromium Authors. BSD license; see Chromium LICENSE.
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: html_element.cc:1938-2245,2260-2478,2498-2803.
-// The environment provides atomic operations on the existing element/document
+// PopupLifecycle provides atomic operations on the existing element/document
 // owner. Event calls and focus calls may reenter every function below.
 use foundation::popup_types::*;
-
-// TODO(I2): one impl (PopupLifecycle); collapse the seven popup environments into inherent
-// methods once their overlapping method names are reconciled under a compile.
-pub trait PopoverLifecycleEnvironment {
-    type Error;
-    fn Ready(&self, node: u64, show: bool) -> bool;
-    fn Kind(&self, node: u64) -> PopoverValueType;
-    fn Open(&self, node: u64) -> bool;
-    fn HintNewBehavior(&self) -> bool;
-    fn StackLen(&self, hint: bool) -> usize;
-    fn StackAt(&self, hint: bool, index: usize) -> u64;
-    fn StackContains(&self, hint: bool, node: u64) -> bool;
-    fn StackPop(&self, hint: bool) -> Option<u64>;
-    fn StackPush(&self, hint: bool, node: u64);
-    fn HintParent(&self) -> Option<u64>;
-    fn SetHintParent(&self, node: Option<u64>);
-    fn HidingNestingCount(&self) -> usize;
-    fn BeginHide(&self, node: u64) -> bool;
-    fn EndHide(&self, node: u64, was_hiding: bool);
-    fn BeginShow(&self) -> bool;
-    fn EndShow(&self, was_showing: bool);
-    fn ForcedOpen(&self, node: u64) -> bool;
-    fn BeforeToggle(&self, node: u64, opening: bool, source: Option<u64>) -> bool;
-    fn QueueToggle(&self, node: u64, opening: bool, source: Option<u64>)
-        -> Result<(), Self::Error>;
-    fn MarkInvokersDirty(&self, node: u64);
-    fn ScheduleRemoval(&self, node: u64);
-    fn RemoveImmediately(&self, node: u64);
-    fn CommitHidden(&self, node: u64);
-    fn CommitShown(&self, node: u64, invoker: Option<u64>, stack_hint: Option<bool>);
-    fn LoseInterestWithoutClosing(&self, node: u64) -> Result<(), Self::Error>;
-    fn FocusOnShow(&self, node: u64);
-    fn RestoreFocusOnHide(&self, node: u64, focus: HidePopoverFocusBehavior);
-    fn FocusedElement(&self) -> Option<u64>;
-    fn RememberPreviouslyFocused(&self, node: u64, focused: Option<u64>);
-    fn FindAncestor(
-        &self,
-        node: u64,
-        invoker: Option<u64>,
-        stack_hint: Option<bool>,
-    ) -> Option<u64>;
-    fn WarningReentrantPopover(&self);
-    fn AttributeType(&self, node: u64) -> PopoverValueType;
-    fn SetType(&self, node: u64, kind: PopoverValueType);
-    fn RemoveData(&self, node: u64);
-    fn IsMenuList(&self, node: u64) -> bool;
-    fn DatalistManagesPopover(&self, node: u64) -> bool;
-    fn MaybeCreateMenuTriangle(&self, node: u64, invoker: Option<u64>) -> Result<(), Self::Error>;
-    fn RecheckMenuTriangleIfMenuList(&self, node: u64) -> Result<(), Self::Error>;
-}
+use crate::default_actions_unit::popup_lifecycle::{PointerDomError, PopupLifecycle};
 
 // Source: html_element.cc:1295-1372. Re-read the live attribute after any
 // beforetoggle listener has changed it; never restore a stale parsed type.
-pub fn UpdatePopoverAttribute<E: PopoverLifecycleEnvironment + ?Sized>(
-    e: &E,
+pub fn UpdatePopoverAttribute(
+    e: &PopupLifecycle<'_>,
     node: u64,
-) -> Result<(), E::Error> {
+) -> Result<(), PointerDomError> {
     if e.DatalistManagesPopover(node) {
         return Ok(());
     }
@@ -69,7 +20,7 @@ pub fn UpdatePopoverAttribute<E: PopoverLifecycleEnvironment + ?Sized>(
         if e.Kind(node) == kind {
             return Ok(());
         }
-        if e.Open(node) {
+        if e.PopoverOpen(node) {
             HidePopoverInternal(
                 e,
                 node,
@@ -93,30 +44,30 @@ pub fn UpdatePopoverAttribute<E: PopoverLifecycleEnvironment + ?Sized>(
     }
     Ok(())
 }
-struct Hiding<'a, E: PopoverLifecycleEnvironment + ?Sized> {
-    e: &'a E,
+struct Hiding<'a, 'p> {
+    e: &'a PopupLifecycle<'p>,
     node: u64,
     was: bool,
 }
-impl<E: PopoverLifecycleEnvironment + ?Sized> Drop for Hiding<'_, E> {
+impl Drop for Hiding<'_, '_> {
     fn drop(&mut self) {
         self.e.EndHide(self.node, self.was);
     }
 }
-struct Showing<'a, E: PopoverLifecycleEnvironment + ?Sized> {
-    e: &'a E,
+struct Showing<'a, 'p> {
+    e: &'a PopupLifecycle<'p>,
     was: bool,
 }
-impl<E: PopoverLifecycleEnvironment + ?Sized> Drop for Showing<'_, E> {
+impl Drop for Showing<'_, '_> {
     fn drop(&mut self) {
         self.e.EndShow(self.was);
     }
 }
-fn Top<E: PopoverLifecycleEnvironment + ?Sized>(e: &E, hint: bool) -> Option<u64> {
+fn Top(e: &PopupLifecycle<'_>, hint: bool) -> Option<u64> {
     e.StackLen(hint).checked_sub(1).map(|i| e.StackAt(hint, i))
 }
-fn TopIgnoring<E: PopoverLifecycleEnvironment + ?Sized>(
-    e: &E,
+fn TopIgnoring(
+    e: &PopupLifecycle<'_>,
     hint: bool,
     held: &[u64],
 ) -> Option<u64> {
@@ -131,12 +82,12 @@ fn TopIgnoring<E: PopoverLifecycleEnvironment + ?Sized>(
 }
 
 // Source: html_element.cc:2260-2290.
-pub fn CloseEntirePopoverStack<E: PopoverLifecycleEnvironment + ?Sized>(
-    e: &E,
+pub fn CloseEntirePopoverStack(
+    e: &PopupLifecycle<'_>,
     hint: bool,
     focus: HidePopoverFocusBehavior,
     transition: HidePopoverTransitionBehavior,
-) -> Result<PopoverHideResult, E::Error> {
+) -> Result<PopoverHideResult, PointerDomError> {
     let mut held = Vec::new();
     while let Some(top) = Top(e, hint) {
         if HidePopoverInternal(e, top, None, focus, transition)?
@@ -157,14 +108,14 @@ pub fn CloseEntirePopoverStack<E: PopoverLifecycleEnvironment + ?Sized>(
     })
 }
 
-fn HideStackUntil<E: PopoverLifecycleEnvironment + ?Sized>(
-    e: &E,
+fn HideStackUntil(
+    e: &PopupLifecycle<'_>,
     hint: bool,
     endpoint: u64,
     focus: HidePopoverFocusBehavior,
     mut transition: HidePopoverTransitionBehavior,
     held_out: &mut Vec<u64>,
-) -> Result<PopoverHideResult, E::Error> {
+) -> Result<PopoverHideResult, PointerDomError> {
     if e.HintNewBehavior() && !e.StackContains(hint, endpoint) {
         return CloseEntirePopoverStack(e, hint, focus, transition);
     }
@@ -185,7 +136,7 @@ fn HideStackUntil<E: PopoverLifecycleEnvironment + ?Sized>(
         let Some(last) = last else {
             return Ok(PopoverHideResult::Hidden);
         };
-        while e.Open(last) {
+        while e.PopoverOpen(last) {
             let top = Top(e, hint).expect("source popover stack contains last to hide");
             if HidePopoverInternal(e, top, None, focus, transition)?
                 == PopoverHideResult::ForcedOpenByInspector
@@ -222,14 +173,14 @@ fn HideStackUntil<E: PopoverLifecycleEnvironment + ?Sized>(
 
 // Source: html_element.cc:2300-2478. The caller's inspector list is in the
 // source's top-to-bottom order and refers to the original popover identities.
-pub fn HideAllPopoversUntil<E: PopoverLifecycleEnvironment + ?Sized>(
-    e: &E,
+pub fn HideAllPopoversUntil(
+    e: &PopupLifecycle<'_>,
     endpoint: Option<u64>,
     focus: HidePopoverFocusBehavior,
     transition: HidePopoverTransitionBehavior,
     held: &mut Vec<u64>,
-) -> Result<PopoverHideResult, E::Error> {
-    if endpoint.is_some_and(|node| !e.Open(node)) {
+) -> Result<PopoverHideResult, PointerDomError> {
+    if endpoint.is_some_and(|node| !e.PopoverOpen(node)) {
         return Ok(PopoverHideResult::Hidden);
     }
     let Some(endpoint) = endpoint else {
@@ -275,13 +226,13 @@ pub fn HideAllPopoversUntil<E: PopoverLifecycleEnvironment + ?Sized>(
 }
 
 // Source: html_element.cc:2498-2803.
-pub fn HidePopoverInternal<E: PopoverLifecycleEnvironment + ?Sized>(
-    e: &E,
+pub fn HidePopoverInternal(
+    e: &PopupLifecycle<'_>,
     node: u64,
     invoker: Option<u64>,
     focus: HidePopoverFocusBehavior,
     mut transition: HidePopoverTransitionBehavior,
-) -> Result<PopoverHideResult, E::Error> {
+) -> Result<PopoverHideResult, PointerDomError> {
     if e.ForcedOpen(node) {
         return Ok(PopoverHideResult::ForcedOpenByInspector);
     }
@@ -351,7 +302,7 @@ pub fn HidePopoverInternal<E: PopoverLifecycleEnvironment + ?Sized>(
             }
         }
         e.QueueToggle(node, false, invoker)?;
-        e.ScheduleRemoval(node);
+        e.SchedulePopoverForTopLayerRemoval(node);
     } else {
         e.RemoveImmediately(node);
     }
@@ -362,11 +313,11 @@ pub fn HidePopoverInternal<E: PopoverLifecycleEnvironment + ?Sized>(
 }
 
 // Source: html_element.cc:1938-2245.
-pub fn ShowPopoverInternal<E: PopoverLifecycleEnvironment + ?Sized>(
-    e: &E,
+pub fn ShowPopoverInternal(
+    e: &PopupLifecycle<'_>,
     node: u64,
     invoker: Option<u64>,
-) -> Result<(), E::Error> {
+) -> Result<(), PointerDomError> {
     if !e.Ready(node, true) {
         return Ok(());
     }
@@ -446,7 +397,7 @@ pub fn ShowPopoverInternal<E: PopoverLifecycleEnvironment + ?Sized>(
     e.CommitShown(node, invoker, stack_hint);
     e.MaybeCreateMenuTriangle(node, invoker)?;
     e.FocusOnShow(node);
-    if restore && e.Open(node) {
+    if restore && e.PopoverOpen(node) {
         e.RememberPreviouslyFocused(node, originally_focused);
     }
     e.QueueToggle(node, true, invoker)

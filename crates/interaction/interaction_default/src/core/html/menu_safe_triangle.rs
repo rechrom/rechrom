@@ -7,6 +7,7 @@ use foundation::{
     gfx::{PointF, QuadF},
     popup_types::*,
 };
+use crate::default_actions_unit::popup_lifecycle::{PointerDomError, PopupLifecycle};
 
 #[derive(Clone, Copy)]
 pub struct TriangleFacts {
@@ -16,54 +17,13 @@ pub struct TriangleFacts {
     pub submenu_quad: QuadF,
 }
 
-// TODO(I2): one impl (PopupLifecycle); collapse the seven popup environments into inherent
-// methods once their overlapping method names are reconciled under a compile.
-pub trait MenuSafeTriangleEnvironment {
-    type Error;
-    fn OwningMenuIsList(&self, invoker: u64) -> bool;
-    fn LastMousePosition(&self) -> Option<PointF>;
-    fn UpdateStyleAndLayoutTreeForElement(&self, node: u64);
-    fn AbsoluteQuads(&self, node: u64) -> Result<Option<Vec<QuadF>>, Self::Error>;
-    fn Create(
-        &self,
-        invoker: u64,
-        submenu: u64,
-        triangle: QuadF,
-        submenu_quad: QuadF,
-    ) -> Result<MenuTriangleId, Self::Error>;
-    fn SetActive(&self, triangle: Option<MenuTriangleId>);
-    fn Active(&self) -> Option<MenuTriangleId>;
-    fn Facts(&self, triangle: MenuTriangleId) -> Option<TriangleFacts>;
-    fn MenuStackLen(&self) -> usize;
-    fn MenuStackAt(&self, index: usize) -> u64;
-    fn IsMenuList(&self, node: u64) -> bool;
-    fn InclusiveFlatAncestor(&self, ancestor: u64, node: u64) -> bool;
-    fn RemoveLosses(&self, triangle: MenuTriangleId, invoker: u64) -> bool;
-    fn RemoveGains(&self, triangle: MenuTriangleId, invoker: u64) -> bool;
-    fn UpdateGain(&self, triangle: MenuTriangleId, invoker: u64, state: InterestState) -> bool;
-    fn UpdateLoss(
-        &self,
-        triangle: MenuTriangleId,
-        invoker: u64,
-        cancelable: InterestLostCancelable,
-        behavior: InterestLostPopoverBehavior,
-    ) -> bool;
-    fn PushGain(&self, triangle: MenuTriangleId, gain: DeferredInterestGain);
-    fn PushLoss(&self, triangle: MenuTriangleId, loss: DeferredInterestLoss);
-    fn LossAt(&self, triangle: MenuTriangleId, index: usize) -> Option<DeferredInterestLoss>;
-    fn GainAt(&self, triangle: MenuTriangleId, index: usize) -> Option<DeferredInterestGain>;
-    fn InterestLost(&self, loss: DeferredInterestLoss) -> Result<(), Self::Error>;
-    fn InterestGained(&self, gain: DeferredInterestGain) -> Result<(), Self::Error>;
-    fn Clear(&self, triangle: MenuTriangleId, from_timer: bool);
-}
-
 // Source: .cc:43-167. The center/padding and closest finite edge calculation
 // preserve gfx::Vector2dF's single precision rather than using a new polygon.
-pub fn MaybeCreate<E: MenuSafeTriangleEnvironment + ?Sized>(
-    e: &E,
+pub fn MaybeCreate(
+    e: &PopupLifecycle<'_>,
     invoker: u64,
     submenu: u64,
-) -> Result<(), E::Error> {
+) -> Result<(), PointerDomError> {
     if !e.OwningMenuIsList(invoker) {
         return Ok(());
     }
@@ -133,16 +93,16 @@ pub fn MaybeCreate<E: MenuSafeTriangleEnvironment + ?Sized>(
     triangle.set_p3(pad(*triangle.p3()));
     triangle.set_p4(pad(*triangle.p4()));
     let owner = e.Create(invoker, submenu, triangle, submenu_quad)?;
-    e.SetActive(Some(owner));
+    e.SetMenuSafeTriangle(Some(owner));
     Ok(())
 }
 
 // Source .cc:169-227.
-pub fn Recheck<E: MenuSafeTriangleEnvironment + ?Sized>(
-    e: &E,
+pub fn Recheck(
+    e: &PopupLifecycle<'_>,
     id: MenuTriangleId,
-) -> Result<(), E::Error> {
-    assert_eq!(e.Active(), Some(id));
+) -> Result<(), PointerDomError> {
+    assert_eq!(e.GetMenuSafeTriangle(), Some(id));
     let facts = e
         .Facts(id)
         .expect("active menu triangle retains its original nodes");
@@ -163,13 +123,13 @@ pub fn Recheck<E: MenuSafeTriangleEnvironment + ?Sized>(
 
 // Source .cc:272-295. The current triangle is detached before replaying the
 // source deferred losses then gains. Those events may create a new owner.
-pub fn Finish<E: MenuSafeTriangleEnvironment + ?Sized>(
-    e: &E,
+pub fn Finish(
+    e: &PopupLifecycle<'_>,
     id: MenuTriangleId,
     from_timer: bool,
-) -> Result<(), E::Error> {
-    assert_eq!(e.Active(), Some(id));
-    e.SetActive(None);
+) -> Result<(), PointerDomError> {
+    assert_eq!(e.GetMenuSafeTriangle(), Some(id));
+    e.SetMenuSafeTriangle(None);
     let mut index = 0;
     while let Some(loss) = e.LossAt(id, index) {
         e.InterestLost(loss)?;
@@ -185,13 +145,13 @@ pub fn Finish<E: MenuSafeTriangleEnvironment + ?Sized>(
 }
 
 // Source .cc:301-331.
-pub fn ShouldDeferInterestGained<E: MenuSafeTriangleEnvironment + ?Sized>(
-    e: &E,
+pub fn ShouldDeferInterestGained(
+    e: &PopupLifecycle<'_>,
     id: MenuTriangleId,
     invoker: u64,
     target: u64,
     state: InterestState,
-) -> Result<bool, E::Error> {
+) -> Result<bool, PointerDomError> {
     if e.RemoveLosses(id, invoker) {
         return Ok(true);
     }
@@ -218,14 +178,14 @@ pub fn ShouldDeferInterestGained<E: MenuSafeTriangleEnvironment + ?Sized>(
 }
 
 // Source .cc:333-389.
-pub fn ShouldDeferInterestLost<E: MenuSafeTriangleEnvironment + ?Sized>(
-    e: &E,
+pub fn ShouldDeferInterestLost(
+    e: &PopupLifecycle<'_>,
     id: MenuTriangleId,
     invoker: u64,
     target: u64,
     cancelable: InterestLostCancelable,
     behavior: InterestLostPopoverBehavior,
-) -> Result<bool, E::Error> {
+) -> Result<bool, PointerDomError> {
     if e.RemoveGains(id, invoker) {
         return Ok(true);
     }

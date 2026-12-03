@@ -6,43 +6,11 @@
 use foundation::popup_types::{
     ClosedByState, HidePopoverFocusBehavior, HidePopoverTransitionBehavior,
 };
-
-// TODO(I2): one impl (PopupLifecycle); collapse the seven popup environments into inherent
-// methods once their overlapping method names are reconciled under a compile.
-pub trait LightDismissEnvironment {
-    type Error;
-    fn TopmostPopoverOrHint(&self) -> Option<u64>;
-    fn NearestOpenPopover(&self, node: u64) -> Option<u64>;
-    fn NearestTargetPopoverForInvoker(&self, node: u64) -> Option<u64>;
-    fn PopoverStackPosition(&self, popover: Option<u64>) -> usize;
-    fn PopoverPointerdownTarget(&self) -> Option<u64>;
-    fn SetPopoverPointerdownTarget(&self, target: Option<u64>);
-    fn HideAllPopoversUntil(
-        &self,
-        endpoint: Option<u64>,
-        focus: HidePopoverFocusBehavior,
-        transition: HidePopoverTransitionBehavior,
-    ) -> Result<(), Self::Error>;
-    fn TopmostOpenDialog(&self) -> Option<u64>;
-    fn FlatTreeParent(&self, node: u64) -> Option<u64>;
-    fn BackdropDialog(&self, node: u64) -> Option<u64>;
-    fn IsOpenAndActiveDialog(&self, node: u64) -> bool;
-    fn DialogIsModal(&self, node: u64) -> bool;
-    fn DialogRectContains(
-        &self,
-        node: u64,
-        client_x: f64,
-        client_y: f64,
-    ) -> Result<bool, Self::Error>;
-    fn DialogPointerdownTarget(&self) -> Option<u64>;
-    fn SetDialogPointerdownTarget(&self, target: Option<u64>);
-    fn DialogClosedBy(&self, node: u64) -> ClosedByState;
-    fn RequestClose(&self, node: u64) -> Result<(), Self::Error>;
-}
+use crate::default_actions_unit::popup_lifecycle::{PointerDomError, PopupLifecycle};
 
 // Source: html_element.cc:3101-3132.
-pub fn FindTopmostRelatedPopover<E: LightDismissEnvironment + ?Sized>(
-    e: &E,
+pub fn FindTopmostRelatedPopover(
+    e: &PopupLifecycle<'_>,
     node: u64,
 ) -> Option<u64> {
     let direct = e.NearestOpenPopover(node);
@@ -55,11 +23,11 @@ pub fn FindTopmostRelatedPopover<E: LightDismissEnvironment + ?Sized>(
 }
 
 // Source: html_element.cc:3136-3174. Called before EventPath construction.
-pub fn HandlePopoverLightDismiss<E: LightDismissEnvironment + ?Sized>(
-    e: &E,
+pub fn HandlePopoverLightDismiss(
+    e: &PopupLifecycle<'_>,
     event_type: &str,
     target: u64,
-) -> Result<(), E::Error> {
+) -> Result<(), PointerDomError> {
     if e.TopmostPopoverOrHint().is_none() {
         return Ok(());
     }
@@ -81,11 +49,11 @@ pub fn HandlePopoverLightDismiss<E: LightDismissEnvironment + ?Sized>(
 }
 
 // Source: html_element.cc:3177-3189.
-pub fn HandlePopoverLightDismissForClick<E: LightDismissEnvironment + ?Sized>(
-    e: &E,
+pub fn HandlePopoverLightDismissForClick(
+    e: &PopupLifecycle<'_>,
     down: u64,
     up: u64,
-) -> Result<(), E::Error> {
+) -> Result<(), PointerDomError> {
     let down = FindTopmostRelatedPopover(e, down);
     let up = FindTopmostRelatedPopover(e, up);
     if down == up {
@@ -99,12 +67,12 @@ pub fn HandlePopoverLightDismissForClick<E: LightDismissEnvironment + ?Sized>(
 }
 
 // Source: html_dialog_element.cc:274-301.
-pub fn FindNearestDialog<E: LightDismissEnvironment + ?Sized>(
-    e: &E,
+pub fn FindNearestDialog(
+    e: &PopupLifecycle<'_>,
     target: u64,
     x: f64,
     y: f64,
-) -> Result<Option<u64>, E::Error> {
+) -> Result<Option<u64>, PointerDomError> {
     let dialog = if e.IsOpenAndActiveDialog(target) {
         Some(target)
     } else {
@@ -129,13 +97,13 @@ pub fn FindNearestDialog<E: LightDismissEnvironment + ?Sized>(
 }
 
 // Source: html_dialog_element.cc:308-345.
-pub fn HandleDialogLightDismiss<E: LightDismissEnvironment + ?Sized>(
-    e: &E,
+pub fn HandleDialogLightDismiss(
+    e: &PopupLifecycle<'_>,
     event_type: &str,
     target: u64,
     x: f64,
     y: f64,
-) -> Result<(), E::Error> {
+) -> Result<(), PointerDomError> {
     if e.TopmostOpenDialog().is_none() {
         return Ok(());
     }
@@ -150,7 +118,7 @@ pub fn HandleDialogLightDismiss<E: LightDismissEnvironment + ?Sized>(
         }
         if let Some(topmost) = e.TopmostOpenDialog() {
             if ancestor != Some(topmost) && e.DialogClosedBy(topmost) == ClosedByState::Any {
-                e.RequestClose(topmost)?;
+                e.RequestDialogClose(topmost)?;
             }
         }
     }
@@ -158,11 +126,11 @@ pub fn HandleDialogLightDismiss<E: LightDismissEnvironment + ?Sized>(
 }
 
 // Source: html_dialog_element.cc:349-375.
-pub fn HandleDialogLightDismissForClick<E: LightDismissEnvironment + ?Sized>(
-    e: &E,
+pub fn HandleDialogLightDismissForClick(
+    e: &PopupLifecycle<'_>,
     down: (u64, f64, f64),
     up: (u64, f64, f64),
-) -> Result<(), E::Error> {
+) -> Result<(), PointerDomError> {
     if e.TopmostOpenDialog().is_none() {
         return Ok(());
     }
@@ -171,7 +139,7 @@ pub fn HandleDialogLightDismissForClick<E: LightDismissEnvironment + ?Sized>(
     if down == up {
         if let Some(topmost) = e.TopmostOpenDialog() {
             if down != Some(topmost) && e.DialogClosedBy(topmost) == ClosedByState::Any {
-                e.RequestClose(topmost)?;
+                e.RequestDialogClose(topmost)?;
             }
         }
     }

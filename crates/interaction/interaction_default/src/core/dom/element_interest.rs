@@ -3,6 +3,7 @@
 // Source: element.cc:1930-2086,12865-13148.
 use foundation::popup_types::{InterestLostCancelable, InterestLostPopoverBehavior, InterestState};
 use std::collections::HashSet;
+use crate::default_actions_unit::popup_lifecycle::{PointerDomError, PopupLifecycle};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InterestSource {
@@ -12,50 +13,8 @@ pub enum InterestSource {
     Blur,
 }
 
-// TODO(I2): one impl (PopupLifecycle); collapse the seven popup environments into inherent
-// methods once their overlapping method names are reconciled under a compile.
-pub trait InterestEnvironment {
-    type Error;
-    fn IsInActiveTreeScope(&self, node: u64) -> bool;
-    fn ParentElementOrLocalOwner(&self, node: u64) -> Option<u64>;
-    fn InterestForElement(&self, node: u64) -> Option<u64>;
-    fn SourceInterestInvoker(&self, node: u64) -> Option<u64>;
-    fn State(&self, node: u64) -> InterestState;
-    fn HasInvokerData(&self, node: u64) -> bool;
-    fn TakeSuppressNextFocusInterest(&self, node: u64) -> bool;
-    fn CancelGainedTask(&self, node: u64);
-    fn CancelLostTask(&self, node: u64);
-    fn ScheduleGainedTask(&self, node: u64) -> Result<(), Self::Error>;
-    fn ScheduleLostTask(&self, node: u64) -> Result<(), Self::Error>;
-    fn DeferGained(
-        &self,
-        invoker: u64,
-        target: u64,
-        state: InterestState,
-    ) -> Result<bool, Self::Error>;
-    fn DeferLost(
-        &self,
-        invoker: u64,
-        target: u64,
-        cancelable: InterestLostCancelable,
-        behavior: InterestLostPopoverBehavior,
-    ) -> Result<bool, Self::Error>;
-    fn ForcedInterest(&self, invoker: u64) -> bool;
-    fn DispatchInterest(
-        &self,
-        kind: &'static str,
-        target: u64,
-        invoker: u64,
-        cancelable: bool,
-    ) -> bool;
-    fn ChangeInterestState(&self, invoker: u64, target: Option<u64>, state: InterestState);
-    fn SetSourceInterestInvoker(&self, target: u64, invoker: u64);
-    fn ShowPopoverForInterest(&self, target: u64, invoker: u64) -> Result<(), Self::Error>;
-    fn HidePopoverForInterest(&self, target: u64, invoker: u64) -> Result<(), Self::Error>;
-}
-
-fn Continue<E: InterestEnvironment + ?Sized>(
-    e: &E,
+fn Continue(
+    e: &PopupLifecycle<'_>,
     invoker: u64,
     target: Option<u64>,
     state: InterestState,
@@ -69,12 +28,12 @@ fn Continue<E: InterestEnvironment + ?Sized>(
 }
 
 // Source: element.cc:1945-2023.
-pub fn InterestGained<E: InterestEnvironment + ?Sized>(
-    e: &E,
+pub fn InterestGained(
+    e: &PopupLifecycle<'_>,
     invoker: u64,
     target: Option<u64>,
     state: InterestState,
-) -> Result<bool, E::Error> {
+) -> Result<bool, PointerDomError> {
     assert_ne!(state, InterestState::NoInterest);
     if !Continue(e, invoker, target, state) {
         return Ok(false);
@@ -112,13 +71,13 @@ pub fn InterestGained<E: InterestEnvironment + ?Sized>(
 }
 
 // Source: element.cc:2025-2075.
-pub fn InterestLost<E: InterestEnvironment + ?Sized>(
-    e: &E,
+pub fn InterestLost(
+    e: &PopupLifecycle<'_>,
     invoker: u64,
     target: Option<u64>,
     cancelable: InterestLostCancelable,
     behavior: InterestLostPopoverBehavior,
-) -> Result<bool, E::Error> {
+) -> Result<bool, PointerDomError> {
     if e.ForcedInterest(invoker) || !Continue(e, invoker, target, InterestState::NoInterest) {
         return Ok(false);
     }
@@ -145,8 +104,8 @@ pub fn InterestLost<E: InterestEnvironment + ?Sized>(
 
 // Source: element.cc:13037-13061. An insertion-ordered set follows the same
 // original owners; only this source algorithm's small ancestor worklist exists.
-fn AllSources<E: InterestEnvironment + ?Sized>(
-    e: &E,
+fn AllSources(
+    e: &PopupLifecycle<'_>,
     node: u64,
     seen: &mut HashSet<u64>,
     out: &mut Vec<u64>,
@@ -165,11 +124,11 @@ fn AllSources<E: InterestEnvironment + ?Sized>(
 }
 
 // Source: element.cc:13097-13148.
-fn Schedule<E: InterestEnvironment + ?Sized>(
-    e: &E,
+fn Schedule(
+    e: &PopupLifecycle<'_>,
     node: u64,
     source: InterestSource,
-) -> Result<(), E::Error> {
+) -> Result<(), PointerDomError> {
     let has_data = e.HasInvokerData(node);
     let mut upstream = Vec::new();
     AllSources(e, node, &mut HashSet::new(), &mut upstream);
@@ -185,14 +144,14 @@ fn Schedule<E: InterestEnvironment + ?Sized>(
         }
         if e.InterestForElement(node).is_some()
             && !suppress
-            && (!has_data || e.State(node) == InterestState::NoInterest)
+            && (!has_data || e.GetInterestState(node) == InterestState::NoInterest)
         {
             e.ScheduleGainedTask(node)?;
         }
     } else {
         if has_data {
             e.CancelGainedTask(node);
-            if e.State(node) == InterestState::FullInterest {
+            if e.GetInterestState(node) == InterestState::FullInterest {
                 e.ScheduleLostTask(node)?;
             }
         }
@@ -204,11 +163,11 @@ fn Schedule<E: InterestEnvironment + ?Sized>(
 }
 
 // Source: element.cc:13080-13095.
-pub fn HandleInterestForHoverOrFocus<E: InterestEnvironment + ?Sized>(
-    e: &E,
+pub fn HandleInterestForHoverOrFocus(
+    e: &PopupLifecycle<'_>,
     node: u64,
     source: InterestSource,
-) -> Result<(), E::Error> {
+) -> Result<(), PointerDomError> {
     if !e.IsInActiveTreeScope(node) {
         return Ok(());
     }
@@ -221,11 +180,11 @@ pub fn HandleInterestForHoverOrFocus<E: InterestEnvironment + ?Sized>(
 }
 
 // Source: element.cc:2078-2086.
-pub fn HandlePointerEventsForInterestFor<E: InterestEnvironment + ?Sized>(
-    e: &E,
+pub fn HandlePointerEventsForInterestFor(
+    e: &PopupLifecycle<'_>,
     node: u64,
     event_type: &str,
-) -> Result<(), E::Error> {
+) -> Result<(), PointerDomError> {
     let source = if event_type == "pointerover" {
         InterestSource::Hover
     } else {

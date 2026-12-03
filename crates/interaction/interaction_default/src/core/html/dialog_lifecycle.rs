@@ -1,7 +1,6 @@
 // Copyright The Chromium Authors. BSD license; see Chromium LICENSE.
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: html_dialog_element.cc:148-238,552-616,664-676,709-750.
-
 // The frame's live popup lifecycle (the HTMLDialogElement, Document and
 // CloseWatcher members these steps call) is `PopupLifecycle`.
 use crate::default_actions_unit::popup_lifecycle::{PointerDomError, PopupLifecycle};
@@ -38,7 +37,7 @@ pub fn Close(
             return Ok(());
         }
         e.RemoveOpenAttribute(node);
-        was_modal = e.Modal(node);
+        was_modal = e.DialogIsModal(node);
         e.SetModal(node, false);
         if e.Connected(node) {
             e.EraseOpenDialog(node);
@@ -85,7 +84,7 @@ pub fn ShowModal(
     source: Option<u64>,
 ) -> Result<(), PointerDomError> {
     if e.DialogIsOpen(node) {
-        if !e.Modal(node) {
+        if !e.DialogIsModal(node) {
             return Err(e.InvalidState("dialog is already open as a non-modal dialog"));
         }
         return Ok(());

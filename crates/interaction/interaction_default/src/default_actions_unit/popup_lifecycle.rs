@@ -8,9 +8,10 @@
 //! history user activation (local_frame.cc SetHadUserInteraction).
 //!
 //! The translated algorithms live at their Blink paths in `core::html` /
-//! `core::dom` and reach the Document through their `*Environment` traits;
-//! `PopupLifecycle` implements them over the frame's live DOM owner. The
-//! popover / dialog / watcher / interest state stays where DOM keeps it
+//! `core::dom` and take this concrete `PopupLifecycle`: its members are the
+//! HTMLElement, HTMLDialogElement, CloseWatcher, Element interest, menu safe
+//! triangle and Document calls those algorithms make, run over the frame's
+//! live DOM owner. The popover / dialog / watcher / interest state stays where DOM keeps it
 //! (`dom::Document::PopupLifecycleState`, Blink's Document and
 //! ElementRareData members); the frame's history activation is the
 //! DefaultActionsUnit's `FrameDefaultActions::history_activation`. Event
@@ -20,15 +21,14 @@
 //! nothing else is queued.
 use super::{FrameDefaultActions, InputTypeContext, InteractionDocument};
 use crate::core::html::closewatcher::close_watcher::{
-    AllowCancel, CloseWatcher, CloseWatcherEnvironment, HistoryUserActivation, NativeCloseWatcher,
-    WatcherStack, WatcherState,
+    AllowCancel, CloseWatcher, NativeCloseWatcher, WatcherStack, WatcherState,
 };
 use crate::core::{
-    dom::element_interest::{self, InterestEnvironment},
-    html::dialog_lifecycle::{self, DialogLifecycleEnvironment},
-    html::menu_safe_triangle::{self, MenuSafeTriangleEnvironment, TriangleFacts},
-    html::pointer_light_dismiss::{self, LightDismissEnvironment},
-    html::popover_lifecycle::{self, PopoverLifecycleEnvironment},
+    dom::element_interest,
+    html::dialog_lifecycle,
+    html::menu_safe_triangle::{self, TriangleFacts},
+    html::pointer_light_dismiss,
+    html::popover_lifecycle,
 };
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use foundation::popup_types::*;
@@ -142,22 +142,22 @@ impl<'a> PopupLifecycle<'a> {
     }
 }
 
-impl HistoryUserActivation for PopupLifecycle<'_> {
-    fn IsHistoryUserActivationActive(&self) -> bool {
+/// LocalFrame's history user activation and the WatcherStack / CloseWatcher
+/// members close_watcher.cc calls (formerly `HistoryUserActivation` and
+/// `CloseWatcherEnvironment`).
+impl PopupLifecycle<'_> {
+    pub(crate) fn IsHistoryUserActivationActive(&self) -> bool {
         self.history_activation.borrow().IsActive()
     }
     // LocalFrame::ConsumeHistoryUserActivation: the browser side consumes
     // it for every frame of the page.
-    fn ConsumeHistoryUserActivation(&self) {
+    pub(crate) fn ConsumeHistoryUserActivation(&self) {
         self.context.host.ConsumeHistoryUserActivation();
     }
-}
-impl CloseWatcherEnvironment for PopupLifecycle<'_> {
-    type Error = PointerDomError;
-    fn ReadGroups<T>(&self, read: impl FnOnce(&[Vec<CloseWatcherId>]) -> T) -> T {
+    pub(crate) fn ReadGroups<T>(&self, read: impl FnOnce(&[Vec<CloseWatcherId>]) -> T) -> T {
         self.Read(|d| read(&d.PopupLifecycleState().close_watcher_stack.watcher_groups))
     }
-    fn WriteGroups<T>(&self, write: impl FnOnce(&mut Vec<Vec<CloseWatcherId>>) -> T) -> T {
+    pub(crate) fn WriteGroups<T>(&self, write: impl FnOnce(&mut Vec<Vec<CloseWatcherId>>) -> T) -> T {
         self.Write(|d| {
             write(
                 &mut d
@@ -167,31 +167,31 @@ impl CloseWatcherEnvironment for PopupLifecycle<'_> {
             )
         })
     }
-    fn AllowedGroups(&self) -> usize {
+    pub(crate) fn AllowedGroups(&self) -> usize {
         self.Read(|d| d.PopupLifecycleState().close_watcher_stack.allowed_groups)
     }
-    fn SetAllowedGroups(&self, count: usize) {
+    pub(crate) fn SetAllowedGroups(&self, count: usize) {
         self.Write(|d| {
             d.PopupLifecycleStateMut()
                 .close_watcher_stack
                 .allowed_groups = count
         });
     }
-    fn NextUserInteractionCreatesANewAllowedGroup(&self) -> bool {
+    pub(crate) fn NextUserInteractionCreatesANewAllowedGroup(&self) -> bool {
         self.Read(|d| {
             d.PopupLifecycleState()
                 .close_watcher_stack
                 .next_user_interaction_creates_a_new_allowed_group
         })
     }
-    fn SetNextUserInteractionCreatesANewAllowedGroup(&self, value: bool) {
+    pub(crate) fn SetNextUserInteractionCreatesANewAllowedGroup(&self, value: bool) {
         self.Write(|d| {
             d.PopupLifecycleStateMut()
                 .close_watcher_stack
                 .next_user_interaction_creates_a_new_allowed_group = value
         });
     }
-    fn State(&self, watcher: CloseWatcherId) -> WatcherState {
+    pub(crate) fn CloseWatcherState(&self, watcher: CloseWatcherId) -> WatcherState {
         self.Read(|d| {
             let w = d
                 .PopupLifecycleState()
@@ -205,7 +205,7 @@ impl CloseWatcherEnvironment for PopupLifecycle<'_> {
             }
         })
     }
-    fn SetDispatchingCancel(&self, watcher: CloseWatcherId, value: bool) {
+    pub(crate) fn SetDispatchingCancel(&self, watcher: CloseWatcherId, value: bool) {
         self.Write(|d| {
             d.PopupLifecycleStateMut()
                 .close_watchers
@@ -214,7 +214,7 @@ impl CloseWatcherEnvironment for PopupLifecycle<'_> {
                 .dispatching_cancel = value
         });
     }
-    fn SetEnabledState(&self, watcher: CloseWatcherId, enabled: bool) {
+    pub(crate) fn SetEnabledState(&self, watcher: CloseWatcherId, enabled: bool) {
         self.Write(|d| {
             d.PopupLifecycleStateMut()
                 .close_watchers
@@ -223,7 +223,7 @@ impl CloseWatcherEnvironment for PopupLifecycle<'_> {
                 .enabled = enabled
         });
     }
-    fn BindCloseListener(&self) {
+    pub(crate) fn BindCloseListener(&self) {
         self.Write(|d| {
             let stack = &mut d.PopupLifecycleStateMut().close_watcher_stack;
             stack.close_listener = Some(
@@ -234,14 +234,14 @@ impl CloseWatcherEnvironment for PopupLifecycle<'_> {
             );
         });
     }
-    fn ResetCloseListener(&self) {
+    pub(crate) fn ResetCloseListener(&self) {
         self.Write(|d| {
             d.PopupLifecycleStateMut()
                 .close_watcher_stack
                 .close_listener = None
         });
     }
-    fn SetClosedAndClearAbortAlgorithm(&self, watcher: CloseWatcherId) {
+    pub(crate) fn SetClosedAndClearAbortAlgorithm(&self, watcher: CloseWatcherId) {
         let owner = self.Write(|d| {
             let w = d
                 .PopupLifecycleStateMut()
@@ -263,15 +263,15 @@ impl CloseWatcherEnvironment for PopupLifecycle<'_> {
             }
         }
     }
-    fn HasWindow(&self) -> bool {
+    pub(crate) fn HasWindow(&self) -> bool {
         self.context.event_targets.WindowDocument().IsAttached()
     }
-    fn IsDocumentActive(&self) -> bool {
+    pub(crate) fn IsDocumentActive(&self) -> bool {
         self.Read(|d| d.IsActive())
     }
     // HTMLDialogElement::CloseWatcherFiredCancel and the native popover
     // listener. Only the dialog listener forwards cancel to its DOM element.
-    fn DispatchCancel(
+    pub(crate) fn DispatchCancel(
         &self,
         watcher: CloseWatcherId,
         cancelable: bool,
@@ -317,7 +317,7 @@ impl CloseWatcherEnvironment for PopupLifecycle<'_> {
     }
     // Native close listeners reenter the existing lifecycle, sharing the same
     // watcher, top-layer, focus restoration, task and mutation owners.
-    fn DispatchClose(&self, watcher: CloseWatcherId) -> Result<(), PointerDomError> {
+    pub(crate) fn DispatchClose(&self, watcher: CloseWatcherId) -> Result<(), PointerDomError> {
         let owner = self.Read(|d| d.PopupLifecycleState().close_watchers[&watcher].owner);
         match owner {
             CloseWatcherOwner::Dialog(node) => {
@@ -469,7 +469,7 @@ impl PopupLifecycle<'_> {
         })
     }
     fn EnsureOpenDialog(&self, node: u64) {
-        if !LightDismissEnvironment::IsOpenAndActiveDialog(self, node) {
+        if !PopupLifecycle::IsOpenAndActiveDialog(self, node) {
             return;
         }
         self.Write(|d| {
@@ -488,9 +488,10 @@ impl PopupLifecycle<'_> {
         .inspect(|&watcher| {
             WatcherStack::Add(self, watcher);
         });
-        DialogLifecycleEnvironment::SetCloseWatcherEnabledState(self, node);
+        PopupLifecycle::SetCloseWatcherEnabledState(self, node);
     }
-    fn FocusDialogControl(&self, node: u64) {
+    // HTMLDialogElement::SetFocusForDialog (html_dialog_element.cc).
+    pub(crate) fn SetFocusForDialog(&self, node: u64) {
         self.focus.lifecycle.UpdateStyleAndLayoutTreeForElement(node);
         if foundation::RuntimeEnabledFeatures::DialogNewFocusBehaviorEnabled() {
             focus_delegate::SetFocusForDialog(&self.FocusDelegates(), self, node);
@@ -565,8 +566,8 @@ impl PopupLifecycle<'_> {
     pub fn RequestDialogClose(&self, node: u64) -> Result<(), PointerDomError> {
         dialog_lifecycle::RequestCloseInternal(self, node, Some(&[]), None)
     }
-    fn CloseWatcherRequestCloseAlwaysImpl(&self, node: u64) -> Result<(), PointerDomError> {
-        if !LightDismissEnvironment::IsOpenAndActiveDialog(self, node) {
+    pub(crate) fn CloseWatcherRequestCloseAlways(&self, node: u64) -> Result<(), PointerDomError> {
+        if !PopupLifecycle::IsOpenAndActiveDialog(self, node) {
             return Ok(());
         }
         let watcher = self
@@ -604,7 +605,8 @@ impl PopupLifecycle<'_> {
     fn Id(&self, node: &EventTargetRef) -> Option<u64> {
         interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node)
     }
-    fn Open(&self, node: u64) -> bool {
+    // HTMLElement::popoverOpen().
+    pub(crate) fn PopoverOpen(&self, node: u64) -> bool {
         self.Read(|d| d.FindNodeById(node).is_some_and(|node| d.PopoverOpen(node)))
     }
     fn Stack(&self, hint: bool) -> Vec<u64> {
@@ -623,7 +625,7 @@ impl PopupLifecycle<'_> {
             }
         })
     }
-    fn InterestTarget(&self, node: u64) -> Option<u64> {
+    pub(crate) fn InterestForElement(&self, node: u64) -> Option<u64> {
         self.Read(|d| {
             let index = d.FindNodeById(node)?;
             let element = d.Node(index);
@@ -692,7 +694,7 @@ impl PopupLifecycle<'_> {
         };
         assert!(delay >= 0.0);
         let target = if gained {
-            self.InterestTarget(node)
+            self.InterestForElement(node)
         } else {
             self.Read(|d| {
                 d.PopupLifecycleState()
@@ -736,9 +738,10 @@ impl PopupLifecycle<'_> {
     }
 }
 
-impl MenuSafeTriangleEnvironment for PopupLifecycle<'_> {
-    type Error = PointerDomError;
-    fn OwningMenuIsList(&self, invoker: u64) -> bool {
+/// The Document and MenuSafeTriangle members menu_safe_triangle.cc calls
+/// (formerly `MenuSafeTriangleEnvironment`).
+impl PopupLifecycle<'_> {
+    pub(crate) fn OwningMenuIsList(&self, invoker: u64) -> bool {
         self.Write(|d| {
             if let Some(node) = d.FindNodeById(invoker) {
                 d.EnsureMenuItemAncestorCache(node);
@@ -754,21 +757,21 @@ impl MenuSafeTriangleEnvironment for PopupLifecycle<'_> {
                 .is_some_and(|node| d.Node(node).IsHTMLElement("menulist"))
         })
     }
-    fn LastMousePosition(&self) -> Option<foundation::gfx::PointF> {
+    pub(crate) fn LastMousePosition(&self) -> Option<foundation::gfx::PointF> {
         // MouseEventManager's last known position (EventHandling, C8b),
         // None while it is unknown.
         self.context.host.LastKnownMousePositionInViewport()
     }
-    fn UpdateStyleAndLayoutTreeForElement(&self, node: u64) {
+    pub(crate) fn UpdateStyleAndLayoutTreeForElement(&self, node: u64) {
         self.focus.lifecycle.UpdateStyleAndLayoutTreeForElement(node);
     }
-    fn AbsoluteQuads(
+    pub(crate) fn AbsoluteQuads(
         &self,
         node: u64,
     ) -> Result<Option<Vec<foundation::gfx::QuadF>>, PointerDomError> {
         self.Services()?.AbsoluteQuads(node)
     }
-    fn Create(
+    pub(crate) fn Create(
         &self,
         invoker: u64,
         submenu: u64,
@@ -807,7 +810,7 @@ impl MenuSafeTriangleEnvironment for PopupLifecycle<'_> {
         });
         Ok(id)
     }
-    fn SetActive(&self, id: Option<MenuTriangleId>) {
+    pub(crate) fn SetMenuSafeTriangle(&self, id: Option<MenuTriangleId>) {
         self.Write(|d| {
             let active = &mut d.PopupLifecycleStateMut().active_menu_triangle;
             assert_ne!(
@@ -818,10 +821,10 @@ impl MenuSafeTriangleEnvironment for PopupLifecycle<'_> {
             *active = id;
         });
     }
-    fn Active(&self) -> Option<MenuTriangleId> {
+    pub(crate) fn GetMenuSafeTriangle(&self) -> Option<MenuTriangleId> {
         self.Read(|d| d.PopupLifecycleState().active_menu_triangle)
     }
-    fn Facts(&self, id: MenuTriangleId) -> Option<TriangleFacts> {
+    pub(crate) fn Facts(&self, id: MenuTriangleId) -> Option<TriangleFacts> {
         self.Read(|d| {
             let data = d.PopupLifecycleState().menu_triangles.get(&id)?;
             Some(TriangleFacts {
@@ -832,23 +835,20 @@ impl MenuSafeTriangleEnvironment for PopupLifecycle<'_> {
             })
         })
     }
-    fn MenuStackLen(&self) -> usize {
+    pub(crate) fn MenuStackLen(&self) -> usize {
         self.Read(|d| d.PopupLifecycleState().auto_stack.len())
     }
-    fn MenuStackAt(&self, index: usize) -> u64 {
+    pub(crate) fn MenuStackAt(&self, index: usize) -> u64 {
         self.Read(|d| d.PopupLifecycleState().auto_stack[index])
     }
-    fn IsMenuList(&self, node: u64) -> bool {
-        PopoverLifecycleEnvironment::IsMenuList(self, node)
-    }
-    fn InclusiveFlatAncestor(&self, ancestor: u64, node: u64) -> bool {
+    pub(crate) fn InclusiveFlatAncestor(&self, ancestor: u64, node: u64) -> bool {
         self.Read(|d| {
             d.FindNodeById(ancestor)
                 .zip(d.FindNodeById(node))
                 .is_some_and(|(ancestor, node)| d.ContainsNodeInTree(ancestor, node, true))
         })
     }
-    fn RemoveLosses(&self, id: MenuTriangleId, invoker: u64) -> bool {
+    pub(crate) fn RemoveLosses(&self, id: MenuTriangleId, invoker: u64) -> bool {
         self.Write(|d| {
             let losses = &mut d
                 .PopupLifecycleStateMut()
@@ -861,7 +861,7 @@ impl MenuSafeTriangleEnvironment for PopupLifecycle<'_> {
             before != losses.len()
         })
     }
-    fn RemoveGains(&self, id: MenuTriangleId, invoker: u64) -> bool {
+    pub(crate) fn RemoveGains(&self, id: MenuTriangleId, invoker: u64) -> bool {
         self.Write(|d| {
             let gains = &mut d
                 .PopupLifecycleStateMut()
@@ -874,7 +874,7 @@ impl MenuSafeTriangleEnvironment for PopupLifecycle<'_> {
             before != gains.len()
         })
     }
-    fn UpdateGain(&self, id: MenuTriangleId, invoker: u64, state: InterestState) -> bool {
+    pub(crate) fn UpdateGain(&self, id: MenuTriangleId, invoker: u64, state: InterestState) -> bool {
         self.Write(|d| {
             let gains = &mut d
                 .PopupLifecycleStateMut()
@@ -890,7 +890,7 @@ impl MenuSafeTriangleEnvironment for PopupLifecycle<'_> {
             }
         })
     }
-    fn UpdateLoss(
+    pub(crate) fn UpdateLoss(
         &self,
         id: MenuTriangleId,
         invoker: u64,
@@ -913,7 +913,7 @@ impl MenuSafeTriangleEnvironment for PopupLifecycle<'_> {
             }
         })
     }
-    fn PushGain(&self, id: MenuTriangleId, gain: DeferredInterestGain) {
+    pub(crate) fn PushGain(&self, id: MenuTriangleId, gain: DeferredInterestGain) {
         self.Write(|d| {
             d.PopupLifecycleStateMut()
                 .menu_triangles
@@ -923,7 +923,7 @@ impl MenuSafeTriangleEnvironment for PopupLifecycle<'_> {
                 .push(gain)
         });
     }
-    fn PushLoss(&self, id: MenuTriangleId, loss: DeferredInterestLoss) {
+    pub(crate) fn PushLoss(&self, id: MenuTriangleId, loss: DeferredInterestLoss) {
         self.Write(|d| {
             d.PopupLifecycleStateMut()
                 .menu_triangles
@@ -933,7 +933,7 @@ impl MenuSafeTriangleEnvironment for PopupLifecycle<'_> {
                 .push(loss)
         });
     }
-    fn LossAt(&self, id: MenuTriangleId, index: usize) -> Option<DeferredInterestLoss> {
+    pub(crate) fn LossAt(&self, id: MenuTriangleId, index: usize) -> Option<DeferredInterestLoss> {
         self.Read(|d| {
             d.PopupLifecycleState()
                 .menu_triangles
@@ -943,7 +943,7 @@ impl MenuSafeTriangleEnvironment for PopupLifecycle<'_> {
                 .copied()
         })
     }
-    fn GainAt(&self, id: MenuTriangleId, index: usize) -> Option<DeferredInterestGain> {
+    pub(crate) fn GainAt(&self, id: MenuTriangleId, index: usize) -> Option<DeferredInterestGain> {
         self.Read(|d| {
             d.PopupLifecycleState()
                 .menu_triangles
@@ -953,7 +953,7 @@ impl MenuSafeTriangleEnvironment for PopupLifecycle<'_> {
                 .copied()
         })
     }
-    fn InterestLost(&self, loss: DeferredInterestLoss) -> Result<(), PointerDomError> {
+    pub(crate) fn InterestLost(&self, loss: DeferredInterestLoss) -> Result<(), PointerDomError> {
         element_interest::InterestLost(
             self,
             loss.invoker,
@@ -963,11 +963,11 @@ impl MenuSafeTriangleEnvironment for PopupLifecycle<'_> {
         )?;
         Ok(())
     }
-    fn InterestGained(&self, gain: DeferredInterestGain) -> Result<(), PointerDomError> {
+    pub(crate) fn InterestGained(&self, gain: DeferredInterestGain) -> Result<(), PointerDomError> {
         element_interest::InterestGained(self, gain.invoker, Some(gain.target), gain.state)?;
         Ok(())
     }
-    fn Clear(&self, id: MenuTriangleId, from_timer: bool) {
+    pub(crate) fn Clear(&self, id: MenuTriangleId, from_timer: bool) {
         let data = self.Write(|d| d.PopupLifecycleStateMut().menu_triangles.remove(&id));
         if !from_timer {
             if let Some(task) = data.and_then(|data| data.expire_task) {
@@ -981,7 +981,7 @@ impl MenuSafeTriangleEnvironment for PopupLifecycle<'_> {
 
 impl FocusDelegateEnvironment for PopupLifecycle<'_> {
     fn Connected(&self, node: u64) -> bool {
-        DialogLifecycleEnvironment::Connected(self, node)
+        PopupLifecycle::Connected(self, node)
     }
     fn SetPreviousFocus(&self, dialog: u64, focused: Option<u64>) {
         self.Write(|d| {
@@ -1000,7 +1000,7 @@ impl FocusDelegateEnvironment for PopupLifecycle<'_> {
         self.context.host.ClearFocusedElement();
     }
     fn IsModal(&self, node: u64) -> bool {
-        LightDismissEnvironment::DialogIsModal(self, node)
+        PopupLifecycle::DialogIsModal(self, node)
     }
     fn FinalizeAutofocus(&self, _node: u64) {
         self.Write(|d| {
@@ -1011,30 +1011,23 @@ impl FocusDelegateEnvironment for PopupLifecycle<'_> {
     }
 }
 
-impl DialogLifecycleEnvironment for PopupLifecycle<'_> {
-    type Error = PointerDomError;
-    fn Open(&self, node: u64) -> bool {
+/// The HTMLDialogElement, Document and CloseWatcher members
+/// html_dialog_element.cc calls (formerly `DialogLifecycleEnvironment`).
+impl PopupLifecycle<'_> {
+    // HTMLDialogElement::IsOpen (FastHasAttribute(kOpenAttr)).
+    pub(crate) fn DialogIsOpen(&self, node: u64) -> bool {
         self.Read(|d| {
             d.FindNodeById(node)
                 .is_some_and(|node| d.Node(node).FindAttribute("open").is_some())
         })
     }
-    fn Active(&self) -> bool {
-        self.Read(|d| d.IsActive())
-    }
-    fn Connected(&self, node: u64) -> bool {
+    pub(crate) fn Connected(&self, node: u64) -> bool {
         self.Read(|d| {
             d.FindNodeById(node)
                 .is_some_and(|node| d.IsConnectedToDocument(node))
         })
     }
-    fn Modal(&self, node: u64) -> bool {
-        LightDismissEnvironment::DialogIsModal(self, node)
-    }
-    fn PopoverOpen(&self, node: u64) -> bool {
-        PopupLifecycle::Open(self, node)
-    }
-    fn BeginClose(&self, node: u64) -> bool {
+    pub(crate) fn BeginClose(&self, node: u64) -> bool {
         self.Write(|d| {
             let data = d.PopupLifecycleStateMut().dialogs.entry(node).or_default();
             if data.is_closing {
@@ -1044,14 +1037,14 @@ impl DialogLifecycleEnvironment for PopupLifecycle<'_> {
             true
         })
     }
-    fn EndClose(&self, node: u64) {
+    pub(crate) fn EndClose(&self, node: u64) {
         self.Write(|d| {
             if let Some(data) = d.PopupLifecycleStateMut().dialogs.get_mut(&node) {
                 data.is_closing = false;
             }
         });
     }
-    fn ToggleEvents(
+    pub(crate) fn ToggleEvents(
         &self,
         node: u64,
         opening: bool,
@@ -1062,10 +1055,10 @@ impl DialogLifecycleEnvironment for PopupLifecycle<'_> {
             return Ok(false);
         }
         if opening
-            && (DialogLifecycleEnvironment::Open(self, node)
+            && (PopupLifecycle::DialogIsOpen(self, node)
                 || (modal
-                    && (!DialogLifecycleEnvironment::Connected(self, node)
-                        || PopupLifecycle::Open(self, node))))
+                    && (!PopupLifecycle::Connected(self, node)
+                        || PopupLifecycle::PopoverOpen(self, node))))
         {
             return Ok(false);
         }
@@ -1107,7 +1100,7 @@ impl DialogLifecycleEnvironment for PopupLifecycle<'_> {
         });
         Ok(true)
     }
-    fn RemoveOpenAttribute(&self, node: u64) {
+    pub(crate) fn RemoveOpenAttribute(&self, node: u64) {
         (self.context.emit_mutation)(&DOMMutation {
             mutation_type: DOMMutationType::kRemoveAttribute,
             target_node_id: node,
@@ -1115,7 +1108,7 @@ impl DialogLifecycleEnvironment for PopupLifecycle<'_> {
             ..Default::default()
         });
     }
-    fn SetModal(&self, node: u64, modal: bool) {
+    pub(crate) fn SetModal(&self, node: u64, modal: bool) {
         self.Write(|d| {
             d.PopupLifecycleStateMut()
                 .dialogs
@@ -1127,24 +1120,24 @@ impl DialogLifecycleEnvironment for PopupLifecycle<'_> {
             }
         });
     }
-    fn EraseOpenDialog(&self, node: u64) {
+    pub(crate) fn EraseOpenDialog(&self, node: u64) {
         self.Write(|d| {
             d.PopupLifecycleStateMut()
                 .all_open_dialogs
                 .retain(|&id| id != node)
         });
     }
-    fn ScheduleRemoval(&self, node: u64) {
+    pub(crate) fn ScheduleDialogForTopLayerRemoval(&self, node: u64) {
         self.Write(|d| {
             if let Some(node) = d.FindNodeById(node) {
                 d.ScheduleForTopLayerRemoval(node, PopupTopLayerReason::Dialog);
             }
         });
     }
-    fn InertSubtreesChanged(&self) {
+    pub(crate) fn InertSubtreesChanged(&self) {
         self.Write(|d| d.InvalidateAllStyles());
     }
-    fn SetReturnValue(&self, node: u64, value: Option<&[u16]>) {
+    pub(crate) fn SetReturnValue(&self, node: u64, value: Option<&[u16]>) {
         if let Some(value) = value {
             self.Write(|d| {
                 d.PopupLifecycleStateMut()
@@ -1155,12 +1148,12 @@ impl DialogLifecycleEnvironment for PopupLifecycle<'_> {
             });
         }
     }
-    fn ScheduleCloseEvent(&self, node: u64) -> Result<(), PointerDomError> {
+    pub(crate) fn ScheduleCloseEvent(&self, node: u64) -> Result<(), PointerDomError> {
         self.Services()?
             .PostTask(0.0, PopupTask::DialogClose { node });
         Ok(())
     }
-    fn DestroyCloseWatcher(&self, node: u64) {
+    pub(crate) fn DestroyCloseWatcher(&self, node: u64) {
         let watcher = self.Write(|d| {
             d.PopupLifecycleStateMut()
                 .dialogs
@@ -1171,7 +1164,7 @@ impl DialogLifecycleEnvironment for PopupLifecycle<'_> {
             self.DestroyWatcher(watcher);
         }
     }
-    fn TakePreviousFocus(&self, node: u64) -> Option<u64> {
+    pub(crate) fn TakePreviousFocus(&self, node: u64) -> Option<u64> {
         self.Write(|d| {
             d.PopupLifecycleStateMut()
                 .dialogs
@@ -1179,7 +1172,7 @@ impl DialogLifecycleEnvironment for PopupLifecycle<'_> {
                 .and_then(|data| data.previously_focused_element.take())
         })
     }
-    fn ContainsFocused(&self, node: u64) -> bool {
+    pub(crate) fn ContainsFocused(&self, node: u64) -> bool {
         self.Read(|d| {
             self.context.interaction_state.borrow().focused_element
                 .and_then(|focused| focused.Index(d))
@@ -1187,21 +1180,21 @@ impl DialogLifecycleEnvironment for PopupLifecycle<'_> {
                 .is_some_and(|(focused, node)| d.ContainsNodeInTree(node, focused, true))
         })
     }
-    fn Focus(&self, node: u64) {
+    pub(crate) fn FocusWithPreventScroll(&self, node: u64) {
         self.FocusWithSelection(
             node,
             interaction_focus::core::dom::element::SelectionBehaviorOnFocus::kNone,
             true,
         );
     }
-    fn AddToTopLayer(&self, node: u64) {
+    pub(crate) fn AddToTopLayer(&self, node: u64) {
         self.Write(|d| {
             if let Some(node) = d.FindNodeById(node) {
                 d.AddToTopLayer(node);
             }
         });
     }
-    fn AddOpenAttribute(&self, node: u64) {
+    pub(crate) fn AddOpenAttribute(&self, node: u64) {
         (self.context.emit_mutation)(&DOMMutation {
             mutation_type: DOMMutationType::kSetAttribute,
             target_node_id: node,
@@ -1210,8 +1203,8 @@ impl DialogLifecycleEnvironment for PopupLifecycle<'_> {
         });
         self.EnsureOpenDialog(node);
     }
-    fn SetCloseWatcherEnabledState(&self, node: u64) {
-        let enabled = LightDismissEnvironment::DialogClosedBy(self, node) != ClosedByState::None;
+    pub(crate) fn SetCloseWatcherEnabledState(&self, node: u64) {
+        let enabled = PopupLifecycle::DialogClosedBy(self, node) != ClosedByState::None;
         let watcher = self.Read(|d| {
             d.PopupLifecycleState()
                 .dialogs
@@ -1222,8 +1215,8 @@ impl DialogLifecycleEnvironment for PopupLifecycle<'_> {
             CloseWatcher::setEnabled(self, watcher, enabled);
         }
     }
-    fn HidePopoversForDialog(&self, node: u64) -> Result<(), PointerDomError> {
-        let endpoint = PopoverLifecycleEnvironment::FindAncestor(
+    pub(crate) fn HidePopoversForDialog(&self, node: u64) -> Result<(), PointerDomError> {
+        let endpoint = PopupLifecycle::FindAncestor(
             self,
             node,
             None,
@@ -1235,20 +1228,17 @@ impl DialogLifecycleEnvironment for PopupLifecycle<'_> {
                 Some(false)
             },
         );
-        LightDismissEnvironment::HideAllPopoversUntil(
+        PopupLifecycle::HideAllPopoversUntil(
             self,
             endpoint,
             HidePopoverFocusBehavior::None,
             HidePopoverTransitionBehavior::FireEventsAndWaitForTransitions,
         )
     }
-    fn SetFocusForDialog(&self, node: u64) {
-        self.FocusDialogControl(node);
-    }
-    fn InvalidState(&self, message: &'static str) -> PointerDomError {
+    pub(crate) fn InvalidState(&self, message: &'static str) -> PointerDomError {
         PointerDomError::Lifecycle(message.into())
     }
-    fn SetRequestClose(&self, node: u64, value: Option<&[u16]>, source: Option<u64>) {
+    pub(crate) fn SetRequestClose(&self, node: u64, value: Option<&[u16]>, source: Option<u64>) {
         let watcher = self.Write(|d| {
             let data = d.PopupLifecycleStateMut().dialogs.entry(node).or_default();
             data.request_close_return_value = value.map(|value| value.to_vec());
@@ -1259,14 +1249,12 @@ impl DialogLifecycleEnvironment for PopupLifecycle<'_> {
             CloseWatcher::setEnabled(self, watcher, true);
         }
     }
-    fn CloseWatcherRequestCloseAlways(&self, node: u64) -> Result<(), PointerDomError> {
-        self.CloseWatcherRequestCloseAlwaysImpl(node)
-    }
 }
 
-impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
-    type Error = PointerDomError;
-    fn Ready(&self, node: u64, show: bool) -> bool {
+/// The HTMLElement popover and Document members html_element.cc calls
+/// (formerly `PopoverLifecycleEnvironment`).
+impl PopupLifecycle<'_> {
+    pub(crate) fn Ready(&self, node: u64, show: bool) -> bool {
         self.Read(|d| {
             let Some(index) = d.FindNodeById(node) else {
                 return false;
@@ -1278,7 +1266,7 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
                 && (!show || (!d.DialogIsModal(index) && d.FullscreenElement() != Some(index)))
         })
     }
-    fn Kind(&self, node: u64) -> PopoverValueType {
+    pub(crate) fn Kind(&self, node: u64) -> PopoverValueType {
         self.Read(|d| {
             d.PopupLifecycleState()
                 .popovers
@@ -1286,13 +1274,10 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
                 .map_or(PopoverValueType::None, |p| p.popover_type)
         })
     }
-    fn Open(&self, node: u64) -> bool {
-        PopupLifecycle::Open(self, node)
-    }
-    fn HintNewBehavior(&self) -> bool {
+    pub(crate) fn HintNewBehavior(&self) -> bool {
         foundation::RuntimeEnabledFeatures::PopoverHintNewBehaviorEnabled()
     }
-    fn StackLen(&self, hint: bool) -> usize {
+    pub(crate) fn StackLen(&self, hint: bool) -> usize {
         self.Read(|d| {
             if hint {
                 d.PopupLifecycleState().hint_stack.len()
@@ -1301,7 +1286,7 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
             }
         })
     }
-    fn StackAt(&self, hint: bool, index: usize) -> u64 {
+    pub(crate) fn StackAt(&self, hint: bool, index: usize) -> u64 {
         self.Read(|d| {
             if hint {
                 d.PopupLifecycleState().hint_stack[index]
@@ -1310,7 +1295,7 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
             }
         })
     }
-    fn StackContains(&self, hint: bool, node: u64) -> bool {
+    pub(crate) fn StackContains(&self, hint: bool, node: u64) -> bool {
         self.Read(|d| {
             if hint {
                 d.PopupLifecycleState().hint_stack.contains(&node)
@@ -1319,7 +1304,7 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
             }
         })
     }
-    fn StackPop(&self, hint: bool) -> Option<u64> {
+    pub(crate) fn StackPop(&self, hint: bool) -> Option<u64> {
         self.Write(|d| {
             if hint {
                 d.PopupLifecycleStateMut().hint_stack.pop()
@@ -1328,7 +1313,7 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
             }
         })
     }
-    fn StackPush(&self, hint: bool, node: u64) {
+    pub(crate) fn StackPush(&self, hint: bool, node: u64) {
         self.Write(|d| {
             if hint {
                 d.PopupLifecycleStateMut().hint_stack.push(node)
@@ -1337,16 +1322,16 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
             }
         });
     }
-    fn HintParent(&self) -> Option<u64> {
+    pub(crate) fn HintParent(&self) -> Option<u64> {
         self.Read(|d| d.PopupLifecycleState().hint_stack_parent)
     }
-    fn SetHintParent(&self, node: Option<u64>) {
+    pub(crate) fn SetHintParent(&self, node: Option<u64>) {
         self.Write(|d| d.PopupLifecycleStateMut().hint_stack_parent = node);
     }
-    fn HidingNestingCount(&self) -> usize {
+    pub(crate) fn HidingNestingCount(&self) -> usize {
         self.Read(|d| d.PopupLifecycleState().popover_hiding_nesting_count)
     }
-    fn BeginHide(&self, node: u64) -> bool {
+    pub(crate) fn BeginHide(&self, node: u64) -> bool {
         self.Write(|d| {
             let s = d.PopupLifecycleStateMut();
             let was = s.popovers.get(&node).is_some_and(|p| p.hiding_this_popover);
@@ -1357,7 +1342,7 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
             was
         })
     }
-    fn EndHide(&self, node: u64, was_hiding: bool) {
+    pub(crate) fn EndHide(&self, node: u64, was_hiding: bool) {
         self.Write(|d| {
             let s = d.PopupLifecycleStateMut();
             if let Some(p) = s.popovers.get_mut(&node) {
@@ -1369,23 +1354,23 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
                 .expect("balanced ScopedPopoverHiding");
         });
     }
-    fn BeginShow(&self) -> bool {
+    pub(crate) fn BeginShow(&self) -> bool {
         self.Write(|d| std::mem::replace(&mut d.PopupLifecycleStateMut().popover_showing, true))
     }
-    fn EndShow(&self, was: bool) {
+    pub(crate) fn EndShow(&self, was: bool) {
         self.Write(|d| d.PopupLifecycleStateMut().popover_showing = was);
     }
-    fn ForcedOpen(&self, node: u64) -> bool {
+    pub(crate) fn ForcedOpen(&self, node: u64) -> bool {
         self.Read(|d| {
             d.PopupLifecycleState()
                 .inspector_forced_popovers
                 .contains(&node)
         })
     }
-    fn BeforeToggle(&self, node: u64, opening: bool, source: Option<u64>) -> bool {
+    pub(crate) fn BeforeToggle(&self, node: u64, opening: bool, source: Option<u64>) -> bool {
         self.Toggle(node, "beforetoggle", !opening, opening, source, opening)
     }
-    fn QueueToggle(
+    pub(crate) fn QueueToggle(
         &self,
         node: u64,
         opening: bool,
@@ -1427,24 +1412,24 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
         });
         Ok(())
     }
-    fn MarkInvokersDirty(&self, node: u64) {
+    pub(crate) fn MarkInvokersDirty(&self, node: u64) {
         self.InvalidateInterest(node);
     }
-    fn ScheduleRemoval(&self, node: u64) {
+    pub(crate) fn SchedulePopoverForTopLayerRemoval(&self, node: u64) {
         self.Write(|d| {
             if let Some(node) = d.FindNodeById(node) {
                 d.ScheduleForTopLayerRemoval(node, PopupTopLayerReason::Popover);
             }
         });
     }
-    fn RemoveImmediately(&self, node: u64) {
+    pub(crate) fn RemoveImmediately(&self, node: u64) {
         self.Write(|d| {
             if let Some(node) = d.FindNodeById(node) {
                 d.RemoveFromTopLayerImmediately(node);
             }
         });
     }
-    fn CommitHidden(&self, node: u64) {
+    pub(crate) fn CommitHidden(&self, node: u64) {
         self.Write(|d| {
             let Some(index) = d.FindNodeById(node) else {
                 return;
@@ -1468,7 +1453,7 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
             }
         });
     }
-    fn CommitShown(&self, node: u64, invoker: Option<u64>, stack_hint: Option<bool>) {
+    pub(crate) fn CommitShown(&self, node: u64, invoker: Option<u64>, stack_hint: Option<bool>) {
         self.Write(|d| {
             let Some(index) = d.FindNodeById(node) else {
                 return;
@@ -1514,8 +1499,8 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
             WatcherStack::Add(self, watcher);
         }
     }
-    fn LoseInterestWithoutClosing(&self, node: u64) -> Result<(), PointerDomError> {
-        if let Some(invoker) = InterestEnvironment::SourceInterestInvoker(self, node) {
+    pub(crate) fn LoseInterestWithoutClosing(&self, node: u64) -> Result<(), PointerDomError> {
+        if let Some(invoker) = PopupLifecycle::SourceInterestInvoker(self, node) {
             element_interest::InterestLost(
                 self,
                 invoker,
@@ -1526,7 +1511,7 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
         }
         Ok(())
     }
-    fn FocusOnShow(&self, node: u64) {
+    pub(crate) fn FocusOnShow(&self, node: u64) {
         self.focus.lifecycle.UpdateStyleAndLayoutTreeForElement(node);
         if self.FocusDelegates().IsDialog(node) {
             focus_delegate::SetFocusForDialog(&self.FocusDelegates(), self, node);
@@ -1542,7 +1527,7 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
             FocusDelegateEnvironment::FinalizeAutofocus(self, control);
         }
     }
-    fn RestoreFocusOnHide(&self, node: u64, focus: HidePopoverFocusBehavior) {
+    pub(crate) fn RestoreFocusOnHide(&self, node: u64, focus: HidePopoverFocusBehavior) {
         let (previous, watcher) = self.Write(|d| {
             d.PopupLifecycleStateMut()
                 .popovers
@@ -1562,7 +1547,7 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
                     .is_some_and(|(focused, node)| d.ContainsNodeInTree(node, focused, false))
             });
             if focus == HidePopoverFocusBehavior::FocusPreviousElement && contains {
-                if self.InterestTarget(previous) == Some(node) {
+                if self.InterestForElement(previous) == Some(node) {
                     self.Write(|d| d.SuppressNextFocusInterest(previous));
                 }
                 self.Focus(previous, true);
@@ -1572,17 +1557,17 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
             self.DestroyWatcher(watcher);
         }
     }
-    fn FocusedElement(&self) -> Option<u64> {
+    pub(crate) fn FocusedElement(&self) -> Option<u64> {
         self.context.interaction_state.borrow().focused_element.map(dom::Element::Id)
     }
-    fn RememberPreviouslyFocused(&self, node: u64, focused: Option<u64>) {
+    pub(crate) fn RememberPreviouslyFocused(&self, node: u64, focused: Option<u64>) {
         self.Write(|d| {
             if let Some(data) = d.PopupLifecycleStateMut().popovers.get_mut(&node) {
                 data.previously_focused_element = focused;
             }
         });
     }
-    fn FindAncestor(
+    pub(crate) fn FindAncestor(
         &self,
         node: u64,
         invoker: Option<u64>,
@@ -1602,11 +1587,11 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
         positions.insert(node, index);
         let mut best = None;
         for mut candidate in [
-            InterestEnvironment::ParentElementOrLocalOwner(self, node),
+            PopupLifecycle::ParentElementOrLocalOwner(self, node),
             invoker,
         ] {
             while let Some(current) = candidate {
-                let Some(ancestor) = LightDismissEnvironment::NearestOpenPopover(self, current)
+                let Some(ancestor) = PopupLifecycle::NearestOpenPopover(self, current)
                 else {
                     break;
                 };
@@ -1617,7 +1602,7 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
                     && self.Kind(node) != PopoverValueType::Hint
                     && self.Kind(ancestor) != PopoverValueType::Auto
                 {
-                    candidate = InterestEnvironment::ParentElementOrLocalOwner(self, ancestor);
+                    candidate = PopupLifecycle::ParentElementOrLocalOwner(self, ancestor);
                     continue;
                 }
                 if best.is_none_or(|best| positions[&best] < positions[&ancestor]) {
@@ -1628,10 +1613,10 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
         }
         best
     }
-    fn WarningReentrantPopover(&self) {
+    pub(crate) fn WarningReentrantPopover(&self) {
         eprintln!("rechrom-popup-warning\tbeforetoggle handler opened another popover");
     }
-    fn AttributeType(&self, node: u64) -> PopoverValueType {
+    pub(crate) fn AttributeType(&self, node: u64) -> PopoverValueType {
         self.Read(|d| {
             let Some(node) = d.FindNodeById(node) else {
                 return PopoverValueType::None;
@@ -1649,7 +1634,7 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
             }
         })
     }
-    fn SetType(&self, node: u64, kind: PopoverValueType) {
+    pub(crate) fn SetType(&self, node: u64, kind: PopoverValueType) {
         self.Write(|d| {
             d.PopupLifecycleStateMut()
                 .popovers
@@ -1658,7 +1643,7 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
                 .popover_type = kind
         });
     }
-    fn RemoveData(&self, node: u64) {
+    pub(crate) fn RemoveData(&self, node: u64) {
         self.Write(|d| {
             if let Some(index) = d.FindNodeById(node) {
                 d.SetPopoverInvoker(index, None);
@@ -1666,20 +1651,20 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
             d.PopupLifecycleStateMut().popovers.remove(&node);
         });
     }
-    fn IsMenuList(&self, node: u64) -> bool {
+    pub(crate) fn IsMenuList(&self, node: u64) -> bool {
         self.Read(|d| {
             d.FindNodeById(node)
                 .is_some_and(|node| d.Node(node).IsHTMLElement("menulist"))
         })
     }
-    fn DatalistManagesPopover(&self, node: u64) -> bool {
+    pub(crate) fn DatalistManagesPopover(&self, node: u64) -> bool {
         self.Read(|d| {
             d.SelectSourceFeatures().customizable_combobox
                 && d.FindNodeById(node)
                     .is_some_and(|node| d.Node(node).IsHTMLElement("datalist"))
         })
     }
-    fn MaybeCreateMenuTriangle(
+    pub(crate) fn MaybeCreateMenuTriangle(
         &self,
         node: u64,
         invoker: Option<u64>,
@@ -1702,20 +1687,21 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
         }
         Ok(())
     }
-    fn RecheckMenuTriangleIfMenuList(&self, node: u64) -> Result<(), PointerDomError> {
-        if !PopoverLifecycleEnvironment::IsMenuList(self, node) {
+    pub(crate) fn RecheckMenuTriangleIfMenuList(&self, node: u64) -> Result<(), PointerDomError> {
+        if !PopupLifecycle::IsMenuList(self, node) {
             return Ok(());
         }
-        if let Some(id) = MenuSafeTriangleEnvironment::Active(self) {
+        if let Some(id) = PopupLifecycle::GetMenuSafeTriangle(self) {
             menu_safe_triangle::Recheck(self, id)?;
         }
         Ok(())
     }
 }
 
-impl LightDismissEnvironment for PopupLifecycle<'_> {
-    type Error = PointerDomError;
-    fn TopmostPopoverOrHint(&self) -> Option<u64> {
+/// The light-dismiss reads html_element.cc and html_dialog_element.cc make
+/// (formerly `LightDismissEnvironment`).
+impl PopupLifecycle<'_> {
+    pub(crate) fn TopmostPopoverOrHint(&self) -> Option<u64> {
         self.Read(|d| {
             d.PopupLifecycleState()
                 .hint_stack
@@ -1724,7 +1710,7 @@ impl LightDismissEnvironment for PopupLifecycle<'_> {
                 .copied()
         })
     }
-    fn NearestOpenPopover(&self, node: u64) -> Option<u64> {
+    pub(crate) fn NearestOpenPopover(&self, node: u64) -> Option<u64> {
         self.Read(|d| {
             let mut node = d.FindNodeById(node);
             while let Some(index) = node {
@@ -1741,7 +1727,7 @@ impl LightDismissEnvironment for PopupLifecycle<'_> {
             None
         })
     }
-    fn NearestTargetPopoverForInvoker(&self, node: u64) -> Option<u64> {
+    pub(crate) fn NearestTargetPopoverForInvoker(&self, node: u64) -> Option<u64> {
         let mut node = Some(node);
         while let Some(id) = node {
             let target = self.Read(|d| {
@@ -1754,7 +1740,7 @@ impl LightDismissEnvironment for PopupLifecycle<'_> {
                     d.GetElementAttributeResolvingReferenceTarget(index, "popovertarget");
                 command
                     .or(popover_target)
-                    .or_else(|| self.InterestTarget(id).and_then(|id| d.FindNodeById(id)))
+                    .or_else(|| self.InterestForElement(id).and_then(|id| d.FindNodeById(id)))
                     .filter(|&target| {
                         d.PopoverOpen(target)
                             && d.PopupLifecycleState()
@@ -1767,11 +1753,11 @@ impl LightDismissEnvironment for PopupLifecycle<'_> {
             if target.is_some() {
                 return target;
             }
-            node = LightDismissEnvironment::FlatTreeParent(self, id);
+            node = PopupLifecycle::FlatTreeParent(self, id);
         }
         None
     }
-    fn PopoverStackPosition(&self, popover: Option<u64>) -> usize {
+    pub(crate) fn PopoverStackPosition(&self, popover: Option<u64>) -> usize {
         self.Read(|d| {
             let s = d.PopupLifecycleState();
             popover.map_or(0, |id| {
@@ -1784,13 +1770,13 @@ impl LightDismissEnvironment for PopupLifecycle<'_> {
             })
         })
     }
-    fn PopoverPointerdownTarget(&self) -> Option<u64> {
+    pub(crate) fn PopoverPointerdownTarget(&self) -> Option<u64> {
         self.Read(|d| d.PopupLifecycleState().popover_pointerdown_target)
     }
-    fn SetPopoverPointerdownTarget(&self, target: Option<u64>) {
+    pub(crate) fn SetPopoverPointerdownTarget(&self, target: Option<u64>) {
         self.Write(|d| d.PopupLifecycleStateMut().popover_pointerdown_target = target);
     }
-    fn HideAllPopoversUntil(
+    pub(crate) fn HideAllPopoversUntil(
         &self,
         endpoint: Option<u64>,
         focus: HidePopoverFocusBehavior,
@@ -1805,17 +1791,17 @@ impl LightDismissEnvironment for PopupLifecycle<'_> {
         )?;
         Ok(())
     }
-    fn TopmostOpenDialog(&self) -> Option<u64> {
+    pub(crate) fn TopmostOpenDialog(&self) -> Option<u64> {
         self.Read(|d| d.PopupLifecycleState().all_open_dialogs.last().copied())
     }
-    fn FlatTreeParent(&self, node: u64) -> Option<u64> {
+    pub(crate) fn FlatTreeParent(&self, node: u64) -> Option<u64> {
         self.Read(|d| {
             d.FindNodeById(node)
                 .and_then(|node| d.FlatTreeParent(node))
                 .map(|node| d.Node(node).Id())
         })
     }
-    fn BackdropDialog(&self, node: u64) -> Option<u64> {
+    pub(crate) fn BackdropDialog(&self, node: u64) -> Option<u64> {
         self.Read(|d| {
             let node = d.FindNodeById(node)?;
             let facts = d.PseudoElementFacts(node)?;
@@ -1825,7 +1811,7 @@ impl LightDismissEnvironment for PopupLifecycle<'_> {
             .then(|| d.Node(facts.originating_element).Id())
         })
     }
-    fn IsOpenAndActiveDialog(&self, node: u64) -> bool {
+    pub(crate) fn IsOpenAndActiveDialog(&self, node: u64) -> bool {
         self.Read(|d| {
             d.IsActive()
                 && d.FindNodeById(node).is_some_and(|node| {
@@ -1835,22 +1821,22 @@ impl LightDismissEnvironment for PopupLifecycle<'_> {
                 })
         })
     }
-    fn DialogIsModal(&self, node: u64) -> bool {
+    pub(crate) fn DialogIsModal(&self, node: u64) -> bool {
         self.Read(|d| {
             d.FindNodeById(node)
                 .is_some_and(|node| d.DialogIsModal(node))
         })
     }
-    fn DialogRectContains(&self, node: u64, x: f64, y: f64) -> Result<bool, PointerDomError> {
+    pub(crate) fn DialogRectContains(&self, node: u64, x: f64, y: f64) -> Result<bool, PointerDomError> {
         self.Services()?.DialogRectContains(node, x, y)
     }
-    fn DialogPointerdownTarget(&self) -> Option<u64> {
+    pub(crate) fn DialogPointerdownTarget(&self) -> Option<u64> {
         self.Read(|d| d.PopupLifecycleState().dialog_pointerdown_target)
     }
-    fn SetDialogPointerdownTarget(&self, target: Option<u64>) {
+    pub(crate) fn SetDialogPointerdownTarget(&self, target: Option<u64>) {
         self.Write(|d| d.PopupLifecycleStateMut().dialog_pointerdown_target = target);
     }
-    fn DialogClosedBy(&self, node: u64) -> ClosedByState {
+    pub(crate) fn DialogClosedBy(&self, node: u64) -> ClosedByState {
         self.Read(|d| {
             let Some(index) = d.FindNodeById(node) else {
                 return ClosedByState::None;
@@ -1869,21 +1855,19 @@ impl LightDismissEnvironment for PopupLifecycle<'_> {
             }
         })
     }
-    fn RequestClose(&self, node: u64) -> Result<(), PointerDomError> {
-        self.RequestDialogClose(node)
-    }
 }
 
-impl InterestEnvironment for PopupLifecycle<'_> {
-    type Error = PointerDomError;
-    fn IsInActiveTreeScope(&self, node: u64) -> bool {
+/// The Element interestfor members element.cc calls (formerly
+/// `InterestEnvironment`).
+impl PopupLifecycle<'_> {
+    pub(crate) fn IsInActiveTreeScope(&self, node: u64) -> bool {
         self.Read(|d| {
             d.IsActive()
                 && d.FindNodeById(node)
                     .is_some_and(|node| d.IsInTreeScope(node))
         })
     }
-    fn ParentElementOrLocalOwner(&self, node: u64) -> Option<u64> {
+    pub(crate) fn ParentElementOrLocalOwner(&self, node: u64) -> Option<u64> {
         self.Read(|d| {
             let mut parent = d.FindNodeById(node).and_then(|node| d.FlatTreeParent(node));
             while let Some(node) = parent {
@@ -1895,15 +1879,12 @@ impl InterestEnvironment for PopupLifecycle<'_> {
             None
         })
     }
-    fn InterestForElement(&self, node: u64) -> Option<u64> {
-        self.InterestTarget(node)
-    }
-    fn SourceInterestInvoker(&self, node: u64) -> Option<u64> {
+    pub(crate) fn SourceInterestInvoker(&self, node: u64) -> Option<u64> {
         let invoker =
             self.Read(|d| d.PopupLifecycleState().interest_targets.get(&node).copied())?;
-        self.InterestTarget(invoker).map(|_| invoker)
+        self.InterestForElement(invoker).map(|_| invoker)
     }
-    fn State(&self, node: u64) -> InterestState {
+    pub(crate) fn GetInterestState(&self, node: u64) -> InterestState {
         self.Read(|d| {
             d.PopupLifecycleState()
                 .interest_invokers
@@ -1911,14 +1892,14 @@ impl InterestEnvironment for PopupLifecycle<'_> {
                 .map_or(InterestState::NoInterest, |data| data.state)
         })
     }
-    fn HasInvokerData(&self, node: u64) -> bool {
+    pub(crate) fn HasInvokerData(&self, node: u64) -> bool {
         self.Read(|d| {
             d.PopupLifecycleState()
                 .interest_invokers
                 .contains_key(&node)
         })
     }
-    fn TakeSuppressNextFocusInterest(&self, node: u64) -> bool {
+    pub(crate) fn TakeSuppressNextFocusInterest(&self, node: u64) -> bool {
         self.Write(|d| {
             d.PopupLifecycleStateMut()
                 .interest_invokers
@@ -1926,49 +1907,49 @@ impl InterestEnvironment for PopupLifecycle<'_> {
                 .is_some_and(|data| std::mem::take(&mut data.suppress_next_focus_interest))
         })
     }
-    fn CancelGainedTask(&self, node: u64) {
+    pub(crate) fn CancelGainedTask(&self, node: u64) {
         self.Cancel(node, true)
     }
-    fn CancelLostTask(&self, node: u64) {
+    pub(crate) fn CancelLostTask(&self, node: u64) {
         self.Cancel(node, false)
     }
-    fn ScheduleGainedTask(&self, node: u64) -> Result<(), PointerDomError> {
+    pub(crate) fn ScheduleGainedTask(&self, node: u64) -> Result<(), PointerDomError> {
         self.Schedule(node, true)
     }
-    fn ScheduleLostTask(&self, node: u64) -> Result<(), PointerDomError> {
+    pub(crate) fn ScheduleLostTask(&self, node: u64) -> Result<(), PointerDomError> {
         self.Schedule(node, false)
     }
-    fn DeferGained(
+    pub(crate) fn DeferGained(
         &self,
         invoker: u64,
         target: u64,
         state: InterestState,
     ) -> Result<bool, PointerDomError> {
-        let Some(id) = MenuSafeTriangleEnvironment::Active(self) else {
+        let Some(id) = PopupLifecycle::GetMenuSafeTriangle(self) else {
             return Ok(false);
         };
         menu_safe_triangle::ShouldDeferInterestGained(self, id, invoker, target, state)
     }
-    fn DeferLost(
+    pub(crate) fn DeferLost(
         &self,
         invoker: u64,
         target: u64,
         cancelable: InterestLostCancelable,
         behavior: InterestLostPopoverBehavior,
     ) -> Result<bool, PointerDomError> {
-        let Some(id) = MenuSafeTriangleEnvironment::Active(self) else {
+        let Some(id) = PopupLifecycle::GetMenuSafeTriangle(self) else {
             return Ok(false);
         };
         menu_safe_triangle::ShouldDeferInterestLost(self, id, invoker, target, cancelable, behavior)
     }
-    fn ForcedInterest(&self, invoker: u64) -> bool {
+    pub(crate) fn ForcedInterest(&self, invoker: u64) -> bool {
         self.Read(|d| {
             d.PopupLifecycleState()
                 .inspector_forced_interest_invokers
                 .contains(&invoker)
         })
     }
-    fn DispatchInterest(
+    pub(crate) fn DispatchInterest(
         &self,
         kind: &'static str,
         target: u64,
@@ -1993,8 +1974,8 @@ impl InterestEnvironment for PopupLifecycle<'_> {
         let canceled = event.borrow().BaseEvent().defaultPrevented();
         canceled
     }
-    fn ChangeInterestState(&self, invoker: u64, target: Option<u64>, state: InterestState) {
-        if InterestEnvironment::State(self, invoker) == state {
+    pub(crate) fn ChangeInterestState(&self, invoker: u64, target: Option<u64>, state: InterestState) {
+        if PopupLifecycle::GetInterestState(self, invoker) == state {
             return;
         }
         if state == InterestState::NoInterest {
@@ -2023,14 +2004,14 @@ impl InterestEnvironment for PopupLifecycle<'_> {
             self.InvalidateInterest(target);
         }
     }
-    fn SetSourceInterestInvoker(&self, target: u64, invoker: u64) {
+    pub(crate) fn SetSourceInterestInvoker(&self, target: u64, invoker: u64) {
         self.Write(|d| {
             d.PopupLifecycleStateMut()
                 .interest_targets
                 .insert(target, invoker);
         });
     }
-    fn ShowPopoverForInterest(&self, target: u64, invoker: u64) -> Result<(), PointerDomError> {
+    pub(crate) fn ShowPopoverForInterest(&self, target: u64, invoker: u64) -> Result<(), PointerDomError> {
         if self.Read(|d| {
             d.FindNodeById(target)
                 .is_some_and(|target| d.IsPopover(target) && !d.PopoverOpen(target))
@@ -2039,8 +2020,8 @@ impl InterestEnvironment for PopupLifecycle<'_> {
         }
         Ok(())
     }
-    fn HidePopoverForInterest(&self, target: u64, invoker: u64) -> Result<(), PointerDomError> {
-        if self.Open(target) {
+    pub(crate) fn HidePopoverForInterest(&self, target: u64, invoker: u64) -> Result<(), PointerDomError> {
+        if self.PopoverOpen(target) {
             popover_lifecycle::HidePopoverInternal(
                 self,
                 target,
@@ -2184,7 +2165,7 @@ impl PopupLifecycle<'_> {
                 }
             }
             PopupTask::MenuTriangleExpire { triangle } => {
-                if MenuSafeTriangleEnvironment::Active(e) == Some(triangle) {
+                if PopupLifecycle::GetMenuSafeTriangle(e) == Some(triangle) {
                     menu_safe_triangle::Finish(e, triangle, true)?;
                 }
             }
@@ -2193,7 +2174,7 @@ impl PopupLifecycle<'_> {
     }
 
     pub fn RecheckMenuTriangle(&self) -> Result<(), PointerDomError> {
-        if let Some(id) = MenuSafeTriangleEnvironment::Active(self) {
+        if let Some(id) = PopupLifecycle::GetMenuSafeTriangle(self) {
             menu_safe_triangle::Recheck(self, id)?;
         }
         Ok(())
@@ -2213,7 +2194,7 @@ impl PopupLifecycle<'_> {
                 "element is not a popover".into(),
             ));
         }
-        if !DialogLifecycleEnvironment::Active(e) || !DialogLifecycleEnvironment::Connected(e, node) {
+        if !PopupLifecycle::IsDocumentActive(e) || !PopupLifecycle::Connected(e, node) {
             return Err(PointerDomError::Lifecycle(
                 "popover requires a connected active Document".into(),
             ));
@@ -2369,7 +2350,7 @@ impl PopupLifecycle<'_> {
                                         e.DestroyCloseWatcher(change.node);
                                     }
                                 } else if change.old_value.is_none()
-                                    && DialogLifecycleEnvironment::Connected(e, change.node)
+                                    && PopupLifecycle::Connected(e, change.node)
                                 {
                                     e.EnsureOpenDialog(change.node);
                                 }
@@ -2383,7 +2364,7 @@ impl PopupLifecycle<'_> {
                                     .get(&change.node)
                                     .and_then(|data| data.active_target)
                             });
-                            if target != e.InterestTarget(change.node) {
+                            if target != e.InterestForElement(change.node) {
                                 e.ChangeInterestState(change.node, target, InterestState::NoInterest);
                             }
                         }
@@ -2398,7 +2379,7 @@ impl PopupLifecycle<'_> {
                 dom::attribute_lifecycle::PopupLifecycleChange::Removed(node) => {
                     // HTMLElement/HTMLDialogElement::RemovedFrom suppress events
                     // and focus restoration; original rare-data identities survive.
-                    if e.Open(node) {
+                    if e.PopoverOpen(node) {
                         e.RemoveImmediately(node);
                         e.CommitHidden(node);
                         e.RestoreFocusOnHide(node, HidePopoverFocusBehavior::None);
