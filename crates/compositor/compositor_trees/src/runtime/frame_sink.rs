@@ -6,14 +6,14 @@ use crate::adapter::unbounded::{FrameSink as FrameSinkTransport, UnboundedTypes}
 /// delivered by the Page with a fresh live owner context; this object never
 /// stores a callable child-to-owner pointer.
 pub struct FrameSink {
-    backend: Box<dyn FrameSinkTransport<crate::CompositorTypes>>,
+    backend: Box<dyn FrameSinkTransport<crate::CompositorHostTypes>>,
 }
 impl FrameSink {
-    pub fn new(backend: Box<dyn FrameSinkTransport<crate::CompositorTypes>>) -> Self {
+    pub fn new(backend: Box<dyn FrameSinkTransport<crate::CompositorHostTypes>>) -> Self {
         Self { backend }
     }
 }
-impl FrameSinkTransport<crate::CompositorTypes> for FrameSink {
+impl FrameSinkTransport<crate::CompositorHostTypes> for FrameSink {
     fn BindToClient(&mut self, client: crate::runtime::host_types::UnboundedClientIdentity) -> bool {
         self.backend.BindToClient(client)
     }
@@ -76,7 +76,7 @@ impl OutputFrameSink {
         }
     }
 }
-impl FrameSinkTransport<crate::CompositorTypes> for OutputFrameSink {
+impl FrameSinkTransport<crate::CompositorHostTypes> for OutputFrameSink {
     fn BindToClient(&mut self, client: super::host_types::UnboundedClientIdentity) -> bool {
         assert!(self.client.is_none(), "native frame sink already bound");
         assert_ne!(client.0, 0, "native client identity is non-null");

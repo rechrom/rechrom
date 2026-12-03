@@ -9,10 +9,12 @@
 )]
 
 //! cc's impl-side trees: LayerTreeHostImpl, LayerTreeImpl, tree
-//! synchronization and activation (`tree_sync`), draw_property_utils, and
-//! for now the classes that still reach them directly (the LayerImpl
-//! family, TileManager, InputHandler and the cc::Scheduler client), with the
-//! concrete owner glue they run on (`runtime`).
+//! synchronization and activation (`tree_sync`), the draw-property walk of
+//! draw_property_utils, and for now the classes that still reach them
+//! directly (TileManager, InputHandler and the cc::Scheduler client), with
+//! the concrete owner glue they run on (`runtime`). The LayerImpl classes
+//! live in compositor_layers below; this package implements the tree facets
+//! they call and re-exports their modules at their source-relative paths.
 //!
 //! The `compositor` facade above owns CompositorEngine, ProxyImpl and the
 //! engine/host lifecycle; nothing here names it. Source translations live
@@ -30,6 +32,9 @@ pub mod ui;
 /// The concrete CPU/Skia compositor family the not-yet-concrete tile and
 /// host families are implemented on.
 pub type CompositorTypes = runtime::types::CpuCompositorTypes<runtime::skia::SkRegion>;
+/// The host-side marker of the viz frame values LayerTreeHostImpl submits
+/// (UnboundedFrameSinkHandler, RenderFrameMetadata).
+pub type CompositorHostTypes = runtime::host_types::CpuHostTypes;
 /// components/viz/common CompositorFrame (`viz_common`).
 pub type CompositorFrame = viz_common::CompositorFrame;
 /// The value submitted through LayerTreeFrameSink: the CompositorFrame with

@@ -2657,7 +2657,7 @@ impl HostImplDServices for CpuHostServices {
     fn ObserveRenderFrameSubmission(
         &mut self,
         observer: &mut crate::runtime::host_owners::RenderFrameMetadataObserver,
-        render_metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorTypes>,
+        render_metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorHostTypes>,
         metadata: &mut crate::runtime::owner_types::CompositorFrameMetadata,
         force: bool,
     ) {

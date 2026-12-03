@@ -189,6 +189,7 @@ const ENGINES: &[Engine] = &[
         facades: &["compositor"],
         internals: &[
             "compositor_trees",
+            "compositor_layers",
             "compositor_tile",
             "compositor_raster",
             "compositor_draw",
@@ -443,6 +444,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     // (cc/trees/layer_tree_host_impl.cc FinishCommit,
     // cc/trees/tree_synchronizer.cc PushLayerProperties).
     ("compositor_trees", "layerize_commit", "cc/trees/layer_tree_host_impl.cc, cc/trees/tree_synchronizer.cc"),
+    // The impl LayerImpl classes are the push targets main layers push into
+    // during that commit (cc/layers/layer.cc PushPropertiesTo,
+    // cc/layers/picture_layer.cc PushPropertiesTo, cc/layers/layer_impl.h),
+    // and live in `compositor_layers` below `compositor_trees`.
+    ("compositor_layers", "layerize_commit", "cc/layers/layer.cc, cc/layers/picture_layer.cc"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1831,9 +1837,9 @@ const COMPOSITOR_SHARED_ROOTS: &[&str] = &[
 ];
 
 // ---------------------------------------------------------------------------
-// Compositor impl package names. ADJUST AT MERGE (compositor plan C3-A adds
-// `compositor_layers` between `compositor_trees` and `compositor_draw`) to
-// the crates that actually exist under crates/compositor. COMPOSITOR_ORDER
+// Compositor impl package names, the crates that exist under
+// crates/compositor (`compositor_layers` sits between `compositor_trees` and
+// `compositor_draw`). COMPOSITOR_ORDER
 // (minus the facade) and COMPOSITOR_LEAVES are the internal, impl-only
 // packages: no crate outside crates/compositor may depend on them. Names
 // listed but absent on disk are tolerated; a package on disk listed neither
@@ -1962,13 +1968,13 @@ const COMPOSITOR_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
 ];
 
 /// Packages that still hold an `adapter` module (a `src/adapter/` tree or a
-/// `mod adapter`). ADJUST AT MERGE if C3-A moves the `adapter/` files out of
-/// `compositor_trees`. Remove an entry when its module goes; do not add one.
+/// `mod adapter`). Remove an entry when its module goes; do not add one.
 const COMPOSITOR_ADAPTER_MODULE_ALLOWANCES: &[&str] = &[
     // compositor_trees/src/adapter/: LayerTreeHostImpl, LayerTreeImpl,
     // LayerImpl and TileManager services behind traits.
     "compositor_trees", // TODO(compositor plan C3/C4): remove
-    // Only if C3-A moves part of `adapter/` with the LayerImpl family.
+    // compositor_layers/src/adapter/: the LayerImpl per-class facets and the
+    // tree/host facets a LayerImpl calls upward (moved with the family).
     "compositor_layers", // TODO(compositor plan C3/C4): remove
     // compositor_scheduler/src/lib.rs `pub(crate) mod adapter`.
     "compositor_scheduler", // TODO(compositor plan C3/C4): remove

@@ -5,17 +5,19 @@ edition = "2021"
 publish = false
 
 # cc's impl-side trees (cc/trees: LayerTreeHostImpl, LayerTreeImpl, tree
-# synchronization and activation, draw_property_utils) with the classes that
-# still reach them directly (cc/layers LayerImpl family, cc/tiles
-# TileManager, cc/input InputHandler) and their owner glue. Impl-only; the
-# `compositor` facade above owns the engine, ProxyImpl and host lifecycle.
+# synchronization and activation, the draw-property walk) with the classes
+# that still reach them directly (cc/tiles TileManager, cc/input
+# InputHandler) and their owner glue. Impl-only; the LayerImpl classes are in
+# compositor_layers below, the `compositor` facade above owns the engine,
+# ProxyImpl and host lifecycle.
 [features]
 default = []
-chromeos = ["compositor_values/chromeos"]
+chromeos = ["compositor_values/chromeos", "compositor_layers/chromeos"]
 
 [dependencies]
 browser_tracing = { path = "../../tracing" }
 layerize_commit = { path = "../../layerize/layerize_commit" }
+compositor_layers = { path = "../compositor_layers" }
 compositor_tree = { path = "../compositor_tree" }
 compositor_tile = { path = "../compositor_tile" }
 compositor_raster = { path = "../compositor_raster" }

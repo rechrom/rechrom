@@ -28,6 +28,12 @@ use std::collections::BTreeMap;
 use layerize_commit::draw_property_utils::{
     ApplyClipNodeToAccumulatedClip, ComputeCurrentClip, ToEnclosingClipRect,
 };
+// The per-layer draw-property queries LayerImpl calls (cc/trees/
+// draw_property_utils.h:61-93) live with the LayerImpl classes.
+pub use compositor_layers::cc::trees::draw_property_utils::{
+    ComputeAccumulatedClip, ComputeTargetRectInLocalSpace, DrawTransformForLayer,
+    LayerVisibleRect, PixelAlignmentOffset, RasterScalesApproximatelyEqual,
+};
 pub use layerize_commit::draw_property_utils::{
     ComputeClips, ComputeEffects, ComputeTransforms, ConcatInverseSurfaceContentsScale,
 };
@@ -38,131 +44,6 @@ fn IsRootLayer(context: &DrawContext<'_>, layer: i32, _main_thread: bool) -> boo
     context.IsRootLayer(layer)
 }
 
-// Source: cc/trees/draw_property_utils.cc:106-125.
-fn ComputeTargetRectInLocalSpace(
-    rect: RectF,
-    p: &DrawPropertyTrees,
-    target_transform_id: i32,
-    local_transform_id: i32,
-    target_effect_id: i32,
-) -> ConditionalClip {
-    let mut transform = GfxTransform::default();
-    if !p.GetFromTarget(local_transform_id, target_effect_id, &mut transform) {
-        return ConditionalClip::default();
-    }
-    ConditionalClip {
-        is_clipped: true,
-        clip_rect: if target_transform_id > local_transform_id {
-            MathUtil::MapClippedRect(&transform, rect)
-        } else {
-            MathUtil::ProjectClippedRect(&transform, rect)
-        },
-    }
-}
-// Source: cc/trees/draw_property_utils.cc:233-350.
-fn ComputeAccumulatedClip(
-    p: &DrawPropertyTrees,
-    include_expanding_clips: bool,
-    local_clip_id: i32,
-    target_id: i32,
-) -> ConditionalClip {
-    let mut cached_data = p.FetchClipRectFromCache(local_clip_id, target_id);
-    if cached_data.target_id != kInvalidPropertyNodeId {
-        return cached_data.clip;
-    }
-    cached_data.target_id = target_id;
-    let clips = p.clip_tree();
-    let mut node = clips.Node(local_clip_id);
-    let effects = p.effect_tree();
-    let mut target = effects.Node(target_id);
-    let target_transform_id = target.transform_id;
-    let mut cache_hit = false;
-    let mut cached_clip = ConditionalClip::default();
-    let unclipped = ConditionalClip::default();
-    let mut parent_chain = Vec::new();
-    while target.clip_id > node.id
-        || effects
-            .GetRenderSurface(target.id)
-            .expect("render surface")
-            .has_contributing_layer_that_escapes_clip()
-    {
-        target = effects.Node(target.target_id);
-    }
-    while target.clip_id < node.id {
-        if !parent_chain.is_empty() {
-            for data in node.cached_clip_rects.borrow().iter() {
-                if data.target_id == target_id {
-                    cache_hit = true;
-                    cached_clip = data.clip;
-                }
-            }
-        }
-        parent_chain.push(node.id);
-        node = if clips.HasParent(node) {
-            clips.parent(node)
-        } else {
-            panic!("source null clip ancestor");
-        };
-    }
-    if parent_chain.is_empty() {
-        cached_data.clip = unclipped;
-        return unclipped;
-    }
-    node = clips.Node(parent_chain.pop().unwrap());
-    let mut accumulated;
-    if cache_hit && cached_clip.is_clipped {
-        accumulated = cached_clip.clip_rect;
-        if !ApplyClipNodeToAccumulatedClip(
-            p,
-            include_expanding_clips,
-            target_id,
-            target_transform_id,
-            node,
-            &mut accumulated,
-        ) {
-            cached_data.clip = unclipped;
-            return unclipped;
-        }
-    } else {
-        while !node.AppliesLocalClip() && !parent_chain.is_empty() {
-            node = clips.Node(parent_chain.pop().unwrap());
-        }
-        if !node.AppliesLocalClip() {
-            cached_data.clip = unclipped;
-            return unclipped;
-        }
-        let current = ComputeCurrentClip(node, p, target_transform_id, target_id);
-        if !current.is_clipped {
-            cached_data.clip = unclipped;
-            return unclipped;
-        }
-        accumulated = current.clip_rect;
-    }
-    while let Some(id) = parent_chain.pop() {
-        node = clips.Node(id);
-        if !ApplyClipNodeToAccumulatedClip(
-            p,
-            include_expanding_clips,
-            target_id,
-            target_transform_id,
-            node,
-            &mut accumulated,
-        ) {
-            cached_data.clip = unclipped;
-            return unclipped;
-        }
-    }
-    let clip = ConditionalClip {
-        is_clipped: true,
-        clip_rect: if accumulated.IsEmpty() {
-            RectF::default()
-        } else {
-            accumulated
-        },
-    };
-    cached_data.clip = clip;
-    clip
-}
 // Source: cc/trees/draw_property_utils.cc:352-355.
 fn HasSingularTransform<T: PropertyTreeTransform>(id: i32, tree: &TransformTree<T>) -> bool {
     let node = tree.Node(id);
@@ -261,7 +142,7 @@ fn ClearRenderSurfaceCommonAncestorClip(
 }
 // Source: cc/trees/draw_property_utils.cc:406-418.
 fn TransformNodeForBackfaceVisibility<'a>(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     tree: &'a TransformTree<GfxTransform>,
 ) -> &'a TransformNode<GfxTransform> {
     let mut node = tree.Node(layer.transform_tree_index());
@@ -276,7 +157,7 @@ fn TransformNodeForBackfaceVisibility<'a>(
 }
 // Source: cc/trees/draw_property_utils.cc:420-430.
 fn IsTargetSpaceTransformBackFaceVisible(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     p: &DrawPropertyTrees,
 ) -> bool {
     let node = TransformNodeForBackfaceVisibility(layer, p.transform_tree());
@@ -290,7 +171,7 @@ fn IsTargetSpaceTransformBackFaceVisible(
 }
 // Source: cc/trees/draw_property_utils.cc:432-463.
 fn IsTransformToRootOf3DRenderingContextBackFaceVisible(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     p: &DrawPropertyTrees,
 ) -> bool {
     let tree = p.transform_tree();
@@ -317,7 +198,7 @@ fn IsTransformToRootOf3DRenderingContextBackFaceVisible(
 // Source: cc/trees/draw_property_utils.cc:465-486.
 fn IsLayerBackFaceVisible(
     context: &DrawContext<'_>,
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     p: &DrawPropertyTrees,
     main_thread: bool,
 ) -> bool {
@@ -336,7 +217,7 @@ fn IsLayerBackFaceVisible(
 // Source: cc/trees/draw_property_utils.cc:489-533.
 fn LayerNeedsUpdate(
     context: &DrawContext<'_>,
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     layer_is_drawn: bool,
     p: &DrawPropertyTrees,
     main_thread: bool,
@@ -357,7 +238,7 @@ fn LayerNeedsUpdate(
 }
 // Source: cc/trees/draw_property_utils.cc:535-550.
 fn MainLayerShouldBeSkipped(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     p: &DrawPropertyTrees,
 ) -> bool {
     let effect = p.effect_tree().Node(layer.effect_tree_index());
@@ -370,7 +251,7 @@ fn MainLayerShouldBeSkipped(
 }
 // Source: cc/trees/draw_property_utils.cc:552-560.
 fn LayerDrawableContentRect(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     bounds: Rect,
     clip: Rect,
 ) -> Rect {
@@ -442,7 +323,7 @@ fn SetSurfaceDrawOpacity(p: &mut DrawPropertyTrees, surface_id: i32) {
 }
 // Source: cc/trees/draw_property_utils.cc:600-617.
 fn LayerDrawOpacity(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     p: &DrawPropertyTrees,
 ) -> f32 {
     let Some(target_id) = layer.render_target(p) else {
@@ -468,7 +349,7 @@ fn LayerDrawOpacity(
 }
 // Source: cc/trees/draw_property_utils.cc:620-628.
 fn ScreenSpaceTransformInternal(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     tree: &TransformTree<GfxTransform>,
 ) -> GfxTransform {
     ScreenSpaceTransformForLayer(
@@ -560,7 +441,7 @@ fn SetSurfaceDrawTransform(p: &mut DrawPropertyTrees, surface_id: i32) {
 // Source: cc/trees/draw_property_utils.cc:699-708.
 fn LayerClipRect(
     p: &DrawPropertyTrees,
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
 ) -> ConditionalClip {
     let effect = p.effect_tree().Node(layer.effect_tree_index());
     let target = if effect.HasRenderSurface() {
@@ -776,7 +657,7 @@ fn ComputeSurfaceDrawProperties(p: &mut DrawPropertyTrees, surface_id: i32) {
 }
 // Source: cc/trees/draw_property_utils.cc:1011-1031.
 fn SkipForInvertibility(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     p: &DrawPropertyTrees,
 ) -> bool {
     let transform = p.transform_tree().Node(layer.transform_tree_index());
@@ -1531,7 +1412,7 @@ fn NodeMayContainBackdropBlurFilter(
 // Source: cc/trees/draw_property_utils.h:82-84; cc/trees/draw_property_utils.cc:1484-1518.
 pub fn LayerShouldBeSkippedForDrawPropertiesComputation(
     context: &DrawContext<'_>,
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     p: &DrawPropertyTrees,
 ) -> bool {
     let tree = p.effect_tree();
@@ -1556,7 +1437,7 @@ pub fn LayerShouldBeSkippedForDrawPropertiesComputation(
 // Source: cc/trees/draw_property_utils.cc:1520-1523.
 pub fn IsLayerBackFaceVisibleForTesting(
     context: &DrawContext<'_>,
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     p: &DrawPropertyTrees,
 ) -> bool {
     IsLayerBackFaceVisible(context, layer, p, false)
@@ -1685,7 +1566,7 @@ pub fn UpdatePropertyTreesAndRenderSurfaces(
 }
 // Source: cc/trees/draw_property_utils.h:61-63; cc/trees/draw_property_utils.cc:1623-1636.
 pub fn DrawTransform(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     p: &DrawPropertyTrees,
 ) -> GfxTransform {
     DrawTransformForLayer(
@@ -1695,105 +1576,13 @@ pub fn DrawTransform(
         p,
     )
 }
-// Scoped native Layer/LayerImpl getter results enter the unique source body.
-// Source: cc/trees/draw_property_utils.cc:1623-1636.
-pub fn DrawTransformForLayer(
-    offset: Vector2dF,
-    transform_tree_index: i32,
-    render_target_effect_tree_index: i32,
-    p: &DrawPropertyTrees,
-) -> GfxTransform {
-    let mut transform = GfxTransform::default();
-    p.GetToTarget(
-        transform_tree_index,
-        render_target_effect_tree_index,
-        &mut transform,
-    );
-    transform.Translate(offset.x(), offset.y());
-    transform
-}
 // Source: cc/trees/draw_property_utils.h:65-68; cc/trees/draw_property_utils.cc:1638-1646.
 // The C++ Layer and LayerImpl overloads share this generic live-layer entry.
 pub fn ScreenSpaceTransform(
-    layer: &dyn DrawLayer,
+    layer: &crate::runtime::layer::CompositorLayer,
     tree: &TransformTree<GfxTransform>,
 ) -> GfxTransform {
     ScreenSpaceTransformInternal(layer, tree)
-}
-// Source: cc/trees/draw_property_utils.h:70-71; cc/trees/draw_property_utils.cc:1648-1725.
-pub fn LayerVisibleRect(
-    layer: &(impl crate::adapter::draw_property::LayerVisibleRectLayer
-          + ?Sized),
-    content_bounds: crate::adapter::geometry::Size,
-    p: Option<&DrawPropertyTrees>,
-) -> Rect {
-    let content = Rect::new(0, 0, content_bounds.width(), content_bounds.height());
-    let Some(p) = p else {
-        return content;
-    };
-    if layer.effect_tree_index() == kInvalidPropertyNodeId
-        || layer.clip_tree_index() == kInvalidPropertyNodeId
-        || layer.transform_tree_index() == kInvalidPropertyNodeId
-    {
-        return content;
-    }
-    let effects = p.effect_tree();
-    let mut unbounded = kInvalidPropertyNodeId;
-    let mut i = layer.effect_tree_index();
-    while i != kInvalidPropertyNodeId {
-        let node = effects.Node(i);
-        if node.id == kContentsRootPropertyNodeId {
-            break;
-        }
-        if node.render_surface_reason == RenderSurfaceReason::kUnboundedElement {
-            unbounded = node.id;
-            break;
-        }
-        i = node.parent_id;
-    }
-    let effect = effects.Node(layer.effect_tree_index());
-    let mut lower = effect.closest_ancestor_with_cached_render_surface_id;
-    lower = lower.max(effect.closest_ancestor_with_copy_request_id);
-    lower = lower.max(effect.closest_ancestor_being_captured_id);
-    lower = lower.max(effect.closest_ancestor_with_shared_element_id);
-    if unbounded != kInvalidPropertyNodeId {
-        lower = lower.max(unbounded);
-    }
-    let non_root = lower > kContentsRootPropertyNodeId;
-    let clip_root;
-    if non_root {
-        let clip = ComputeAccumulatedClip(p, true, layer.clip_tree_index(), lower);
-        if !clip.is_clipped {
-            return content;
-        }
-        clip_root = clip.clip_rect;
-    } else {
-        clip_root = p
-            .clip_tree()
-            .Node(layer.clip_tree_index())
-            .cached_accumulated_rect_in_screen_space;
-    }
-    let root = if non_root {
-        effects.Node(lower)
-    } else {
-        effects.Node(kContentsRootPropertyNodeId)
-    };
-    let clip_layer = ComputeTargetRectInLocalSpace(
-        clip_root,
-        p,
-        root.transform_id,
-        layer.transform_tree_index(),
-        root.id,
-    );
-    if !clip_layer.is_clipped {
-        return content;
-    }
-    let mut clip = clip_layer.clip_rect;
-    let offset = layer.offset_to_transform_parent();
-    clip.Offset(-offset.x(), -offset.y());
-    let mut visible = ToEnclosingClipRect(clip);
-    visible.Intersect(content);
-    visible
 }
 // Source: cc/trees/draw_property_utils.h:73-75; cc/trees/draw_property_utils.cc:1727-1746.
 // A node identity replaces the aliased C++ pointer; the mutation still borrows
@@ -1937,14 +1726,6 @@ pub fn CalculateDrawProperties(
     if let Some(output) = output_updates {
         *output = visible;
     }
-}
-// Source: cc/trees/draw_property_utils.h:92-93; cc/trees/draw_property_utils.cc:1811-1820.
-pub fn RasterScalesApproximatelyEqual(a: Vector2dF, b: Vector2dF) -> bool {
-    compositor_draw::draw_property_policy::RasterScalesApproximatelyEqual(a, b)
-}
-// Source: cc/trees/draw_property_utils.cc:1822-1855.
-pub fn PixelAlignmentOffset<T: Transform>(screen: &T, target: &T) -> Option<Vector2dF> {
-    compositor_draw::draw_property_policy::PixelAlignmentOffset(screen, target)
 }
 // Source: cc/trees/draw_property_utils.cc:1858-1895.
 #[cfg(debug_assertions)]

@@ -266,7 +266,11 @@ impl DebugRectHistory {
     ) {
         for id in context.layers() {
             let layer = context.debug_layer(id);
-            for (action, region) in layer.touch_action_region() {
+            for (action, region) in crate::adapter::layer_impl::LayerImplOwner::impl_base(layer)
+                .touch_action_region()
+                .iter()
+                .map(|(action, region)| (*action, region))
+            {
                 for rect in region {
                     self.debug_rects_.push(DebugRect::new(
                         DebugRectType::kTouchEventHandler,

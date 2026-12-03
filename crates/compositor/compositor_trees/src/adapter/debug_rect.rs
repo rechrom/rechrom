@@ -25,20 +25,6 @@ pub trait DebugRectHud {
     fn ScreenSpaceTransform(&self, trees: &PropertyTreesFor) -> cc_types::Transform;
     fn ClearWebVitalsDebugRects(&mut self);
 }
-// C2: one impl (CompositorLayer, runtime/debug.rs); the history can call the
-// concrete LayerImpl reads directly once DebugRectContext is folded in.
-pub trait DebugRectLayer {
-    fn GetInvalidationRegionForDebugging(&self) -> Region<cc_types::RegionBackend>;
-    fn draws_content(&self) -> bool;
-    fn ScreenSpaceTransform(&self, trees: &PropertyTreesFor) -> cc_types::Transform;
-    fn LayerPropertyChanged(&self, trees: &PropertyTreesFor) -> bool;
-    fn bounds(&self, trees: &PropertyTreesFor) -> Size;
-    fn touch_action_region(
-        &self,
-    ) -> impl Iterator<Item = (TouchAction, &Region<cc_types::RegionBackend>)>;
-    fn wheel_event_handler_region(&self) -> &Region<cc_types::RegionBackend>;
-    fn main_thread_scroll_hit_test_region(&self) -> &Region<cc_types::RegionBackend>;
-}
 // Only live fields consumed by DebugRectHistory. Drawing and feature services
 // are deliberately absent; the history algorithm only reads layers/surfaces
 // and exclusively clears the resident HUD web-vitals vector.
@@ -49,8 +35,8 @@ pub trait DebugRectContext: Sized {
     where
         Self: 'a;
     fn layers(&self) -> Self::Layers<'_>;
-    type DebugLayer: DebugRectLayer;
-    fn debug_layer(&self, id: Self::Layer) -> &Self::DebugLayer;
+    /// The resident most-derived LayerImpl; the history reads it directly.
+    fn debug_layer(&self, id: Self::Layer) -> &crate::runtime::layer::CompositorLayer;
     fn hud_mut(&mut self, id: Self::Layer) -> Option<&mut dyn DebugRectHud>;
     fn have_scroll_event_handlers(&self) -> bool;
     fn GetDamageRect(&self, surface: &RenderSurfaceImpl) -> Rect;

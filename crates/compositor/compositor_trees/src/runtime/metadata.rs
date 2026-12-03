@@ -331,8 +331,8 @@ impl crate::adapter::layer_tree_host_impl::HostFrameTimingDetails for FrameTimin
     }
 }
 
-impl<R: super::types::CpuSkiaBackend> crate::adapter::render_metadata::RenderFrameMetadataTypes
-    for super::types::CpuCompositorTypes<R>
+impl crate::adapter::render_metadata::RenderFrameMetadataTypes
+    for super::host_types::CpuHostTypes
 {
     type Selection = crate::adapter::layer_tree_impl::Selection<SelectionBound>;
     type LocalSurfaceId = super::types::LocalSurfaceId;

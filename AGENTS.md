@@ -419,18 +419,21 @@ new adapter name or module fails it.
   `compositor` (facade: `CompositorEngine`, `ProxyImpl`, the engine/host
   runtime, `CompositorOutput`) → `compositor_trees` (cc/trees:
   LayerTreeHostImpl, split into one module file per Chromium section,
-  LayerTreeImpl, TreeSynchronizer, tree sync and activation,
-  draw_property_utils; for now also the cc/layers LayerImpl family,
-  TileManager, InputHandler and the owner glue under `runtime`, which still
-  reach LayerTreeImpl directly) → `compositor_draw` → `compositor_tile` →
+  LayerTreeImpl, TreeSynchronizer, tree sync and activation, the
+  draw-property walk; for now also TileManager, InputHandler and the owner
+  glue under `runtime`, which still reach LayerTreeHostImpl directly) →
+  `compositor_layers` (cc/layers: LayerImpl, PictureLayerImpl,
+  TileBasedLayerImpl, scrollbar/surface/solid-color layers,
+  RenderSurfaceImpl, the `CompositorLayer` dispatch and the boundary-6 push
+  targets; a LayerImpl reaches its tree only through small facets marked
+  `// Kept: LayerImpl::layer_tree_impl() upward call`, which
+  `compositor_trees` implements) → `compositor_draw` → `compositor_tile` →
   `compositor_resource` → `compositor_raster`; `compositor_input` and
   `compositor_scheduler` (the leaf: it names no other impl package). The
-  target splits `compositor_layers` (LayerImpl, PictureLayerImpl,
-  scrollbar/surface/solid-color layers, RenderSurfaceImpl) out of
-  `compositor_trees` and moves TileManager and InputHandler down into
-  `compositor_tile` / `compositor_input` once their LayerTreeImpl facets
-  (`adapter::layer_tree_impl`, `runtime::owner_types`) are split from the
-  values they share.
+  target moves TileManager and InputHandler down into `compositor_tile` /
+  `compositor_input` once their host facets (TileDiagnostics and the
+  runtime resource values; cc's CompositorDelegateForInput over
+  LayerTreeHostImpl) are typed there.
 - `compositor` is the Page-facing facade of the impl side. The cc shared
   roots `scroll_snap`, `scroll_animation`, `compositor_tree` (cc property
   trees and their nodes), `compositor_animation` (cc/animation: animations,

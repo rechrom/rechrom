@@ -21,7 +21,7 @@ pub mod benchmarks {
     pub mod micro_benchmark_controller_impl;
 }
 pub mod debug {
-    pub mod debug_colors;
+    pub use compositor_layers::cc::debug::debug_colors;
     pub mod layer_tree_debug_state;
 }
 pub mod metrics {
@@ -111,23 +111,23 @@ pub mod input {
     pub mod touch_action;
 }
 pub mod layers {
-    pub mod render_surface_impl;
+    pub use compositor_layers::cc::layers::render_surface_impl;
     pub mod layer;
-    pub mod layer_impl;
+    pub use compositor_layers::cc::layers::layer_impl;
     pub mod layer_list_iterator;
     pub mod picture_layer;
     pub mod solid_color_layer;
-    pub mod solid_color_layer_impl;
-    pub mod surface_layer_impl;
+    pub use compositor_layers::cc::layers::solid_color_layer_impl;
+    pub use compositor_layers::cc::layers::surface_layer_impl;
     pub mod surface_layer;
     pub mod scrollbar_layer_base;
-    pub mod scrollbar_layer_impl_base;
+    pub use compositor_layers::cc::layers::scrollbar_layer_impl_base;
     pub mod painted_scrollbar_layer;
-    pub mod painted_scrollbar_layer_impl;
+    pub use compositor_layers::cc::layers::painted_scrollbar_layer_impl;
     pub mod solid_color_scrollbar_layer;
-    pub mod solid_color_scrollbar_layer_impl;
-    pub mod picture_layer_impl;
-    pub mod tile_based_layer_impl;
+    pub use compositor_layers::cc::layers::solid_color_scrollbar_layer_impl;
+    pub use compositor_layers::cc::layers::picture_layer_impl;
+    pub use compositor_layers::cc::layers::tile_based_layer_impl;
     pub mod recording_source;
     pub mod layer_collections;
     pub mod scroll_hit_test_rect;
@@ -152,7 +152,7 @@ pub mod scheduler {
     pub mod webview_scheduler_state_machine;
 }
 pub mod trees {
-    pub mod animated_paint_worklet_tracker;
+    pub use compositor_layers::cc::trees::animated_paint_worklet_tracker;
     pub mod begin_main_frame_trace_id;
     pub mod browser_controls_params;
     pub mod clip_node;
@@ -160,7 +160,7 @@ pub mod trees {
     pub mod commit_state;
     pub mod debug_rect_history;
     pub mod layer_tree_settings;
-    pub mod image_animation_controller;
+    pub use compositor_layers::cc::trees::image_animation_controller;
     pub mod layer_tree_impl;
     pub mod client_layer_tree_host_impl;
     pub mod layer_tree_host_impl;

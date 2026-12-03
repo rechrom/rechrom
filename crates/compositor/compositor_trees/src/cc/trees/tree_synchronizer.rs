@@ -143,7 +143,7 @@ impl TreeSynchronizer {
         for sync in pending.begin() {
             let layer = match recycle.ReleaseLayer(sync.id()) {
                 Some(layer) => layer,
-                None => sync.CreateLayerImpl(active, tree_context),
+                None => crate::runtime::layer::CreateLayerImpl(sync, active, tree_context),
             };
             new_layers.push_back(layer);
         }

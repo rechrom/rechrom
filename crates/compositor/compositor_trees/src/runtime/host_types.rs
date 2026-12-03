@@ -20,9 +20,13 @@ pub type CpuFrame = frame::CompositorFrame<
     frame::CompositorRenderPass<super::types::CpuFrameValues<SkRegion>>,
     super::resources::RasterTransferableResource,
 >;
-// Kept: compositor_frame's UnboundedFrameSinkHandler (an impl package, which
-// cannot name the facade) is generic over these values.
-impl UnboundedTypes for CpuCompositorTypes<SkRegion> {
+/// The host-side marker of the viz frame values: UnboundedFrameSinkHandler and
+/// RenderFrameMetadata name these. The tile/layer family (`CompositorTypes`)
+/// lives in compositor_layers.
+pub struct CpuHostTypes;
+// Kept: compositor_draw's UnboundedFrameSinkHandler (an impl package below
+// this one) is generic over these values.
+impl UnboundedTypes for CpuHostTypes {
     type LocalSurfaceId = super::types::LocalSurfaceId;
     type ClientIdentity = UnboundedClientIdentity;
     type Frame = CpuFrame;

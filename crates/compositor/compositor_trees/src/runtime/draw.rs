@@ -4,7 +4,7 @@
 use crate::{
     adapter::{
         damage_context::{DamageContext as DamageTrackerContext, DamageLayer, DamageSurface},
-        draw_property::{DrawLayer, DrawLayerMut, DrawPropertyTrees, MatchesToken, ViewTransitionToken},
+        draw_property::{DrawPropertyTrees, MatchesToken, ViewTransitionToken},
         geometry::{Rect, RectF},
         input_types::ElementId,
         layer_impl::LayerImplOwner,
@@ -77,13 +77,13 @@ impl DrawContext<'_> {
     pub fn layer_id_at(&self, index: usize) -> i32 {
         self.state.layers.LayerAt(index).id()
     }
-    pub fn layer(&self, id: i32) -> &dyn DrawLayer {
+    pub fn layer(&self, id: i32) -> &crate::runtime::layer::CompositorLayer {
         self.state
             .layers
             .LayerById(id)
             .expect("source live layer id")
     }
-    pub fn layer_mut(&mut self, id: i32) -> &mut dyn DrawLayerMut {
+    pub fn layer_mut(&mut self, id: i32) -> &mut crate::runtime::layer::CompositorLayer {
         self.state
             .layers
             .LayerByIdMut(id)
@@ -223,7 +223,7 @@ impl DrawContext<'_> {
 // layer_tree_impl_ backpointer (cc/layers/render_surface_impl.cc:296-394).
 impl DrawContext<'_> {
     pub fn LayerDrawsContent(&self, id: i32) -> bool {
-        DrawLayer::draws_content(self.state.layers.LayerById(id).expect("source layer"))
+        self.state.layers.LayerById(id).expect("source layer").draws_content()
     }
     // Source: cc/layers/layer_impl.cc LayerImpl::render_target_effect_tree_index,
     // read while the target surface itself is borrowed (split effect tree).
@@ -247,7 +247,7 @@ impl DrawContext<'_> {
             .visible_drawable_content_rect()
     }
     pub fn LayerViewTransitionResourceId(&self, id: i32) -> ViewTransitionElementResourceId {
-        DrawLayer::ViewTransitionResourceId(self.state.layers.LayerById(id).expect("source layer"))
+        self.state.layers.LayerById(id).expect("source layer").ViewTransitionResourceId()
     }
     pub fn LogMaxTextureExceeded(&self, maximum: i32, width: i32, height: i32) {
         self.host
@@ -378,5 +378,31 @@ impl OcclusionLayerTree<i32> for OcclusionContext<'_> {
     fn RootRenderSurface(&self) -> Option<i32> {
         LayerTreeImpl::RootRenderSurfaceForPropertyTrees(self.trees)
             .map(|surface| surface.EffectTreeIndex())
+    }
+}
+
+// The draw-property walk lends these layer reads to RenderSurfaceImpl's
+// content-rect steps (render_surface_impl.cc:296-434).
+impl crate::cc::layers::render_surface_impl::SurfaceContentDraw for DrawContext<'_> {
+    fn LayerDrawsContent(&self, layer: i32) -> bool {
+        DrawContext::LayerDrawsContent(self, layer)
+    }
+    fn LayerRenderTarget(&self, layer: i32, queries: &SurfaceQueries<'_>) -> i32 {
+        DrawContext::LayerRenderTarget(self, layer, queries)
+    }
+    fn LayerVisibleDrawableContentRect(&self, layer: i32) -> crate::adapter::geometry::Rect {
+        DrawContext::LayerVisibleDrawableContentRect(self, layer)
+    }
+    fn LayerViewTransitionResourceId(
+        &self,
+        layer: i32,
+    ) -> crate::adapter::property_types::ViewTransitionElementResourceId {
+        DrawContext::LayerViewTransitionResourceId(self, layer)
+    }
+    fn enable_unbounded_element(&self) -> bool {
+        DrawContext::enable_unbounded_element(self)
+    }
+    fn LogMaxTextureExceeded(&self, maximum: i32, width: i32, height: i32) {
+        DrawContext::LogMaxTextureExceeded(self, maximum, width, height)
     }
 }

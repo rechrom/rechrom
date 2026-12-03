@@ -1,46 +1,8 @@
-//! Exact native Paint/Picture/Tile owners for the production CPU family.
-//! Registered jointly with owner_types; this file contains no service owner.
-//! The main-half traits (PAC, PaintChunksToCcLayer, PendingLayer, the main
-//! layers) are blanket impls over LayerizeFamily in layerize
-//! (runtime/main_family.rs).
+//! The production CPU family's TileManager types. The tile, tiling and
+//! worklet family impls live with the marker in compositor_layers.
 use crate::runtime::skia::SkRegion;
-use super::{
-    paint,
-    types::CpuCompositorTypes,
-};
-use crate::adapter::{
-    paint_worklet::PaintWorkletTypes,
-};
-use compositor_tile::tile_types::TileTypes;
-impl TileTypes for CpuCompositorTypes<SkRegion> {
-    type ResourceId = crate::adapter::layer_tree_impl::ResourceId;
-    type Resource = crate::cc::resources::resource_pool::InUsePoolResource;
-    type RasterTransform = paint::RasterTransform;
-    type RasterTask = dyn crate::cc::raster::tile_task::TileTaskImpl<
-        crate::cc::tiles::tile_manager::RasterCompletion,
-    >;
-    fn TaskContainsLCPCandidateImages(task: &Self::RasterTask) -> bool {
-        crate::cc::raster::tile_task::TileTaskImpl::TaskContainsLCPCandidateImages(task)
-    }
-}
-impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes
-    for CpuCompositorTypes<SkRegion>
-{
-    type RasterSource = paint::RasterSourceStorage<SkRegion>;
-    type RegionBackend = SkRegion;
-    type OcclusionTransform = super::geometry::Transform<SkRegion>;
-    type PaintWorkletRecordMap = crate::adapter::picture_layer_impl::PaintWorkletRecordMap<
-        paint::CpuWorkletInput,
-        paint::CpuPaintRecord<SkRegion>,
-    >;
-    type DrawImage = paint::CpuDrawImage;
-}
-impl PaintWorkletTypes for CpuCompositorTypes<SkRegion> {
-    type PropertyKey = paint::WorkletPropertyKey;
-    type PropertyValue = paint::WorkletPropertyValue;
-    type Input = paint::CpuWorkletInput;
-    type PaintImageId = crate::adapter::image_animation::PaintImageId;
-}
+use super::{paint, types::CpuCompositorTypes};
+
 impl crate::adapter::tile_manager::TileManagerTypes for CpuCompositorTypes<SkRegion> {
     type PaintImage = paint::CpuPaintImage;
     type PaintImageId = crate::adapter::image_animation::PaintImageId;

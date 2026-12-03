@@ -13,28 +13,6 @@ use crate::{
     cc::base::region::Region,
 };
 
-// Source virtuals LayerTreeHostImpl reaches on the most-derived layer.
-impl CompositorLayer {
-    // Source virtuals: cc/layers/layer_impl.h:494; picture_layer_impl.h:67.
-    pub fn GetInvalidationRegionForDebugging(&self) -> Region<cc_types::RegionBackend> {
-        match self {
-            Self::Picture(layer) => layer.GetInvalidationRegionForDebugging(),
-            _ => self.impl_base().GetInvalidationRegionForDebugging(),
-        }
-    }
-    // Source: cc/layers/layer_impl.cc:947-959.
-    pub fn VisibleLayerRect(&self, trees: &PropertyTreesFor) -> crate::adapter::geometry::Rect {
-        self.impl_base().VisibleLayerRectForPropertyTrees(trees)
-    }
-    // Source virtuals: cc/layers/layer_impl.h:554; picture_layer_impl.h:68.
-    pub fn GetContentColorUsage(&self) -> ContentColorUsage {
-        match self {
-            Self::Picture(layer) => layer.GetContentColorUsage(),
-            _ => self.impl_base().GetContentColorUsage(),
-        }
-    }
-}
-
 impl
     crate::adapter::layer_tree_host_impl::HostImplHitTestLayer for CompositorLayer
 {
@@ -52,15 +30,6 @@ impl
         self.impl_base().is_clipped()
     }
 }
-impl<F>
-    crate::adapter::throttle::ThrottleLayer<F> for CompositorLayer
-{
-    fn surface_range(&self) -> Option<&dyn crate::adapter::throttle::SurfaceRange<F>> {
-        // Source cc/trees/throttle_decider.cc:90-96 only enters this subtype.
-        None
-    }
-}
-
 impl crate::adapter::layer_tree_host_impl::HostTile
     for crate::cc::tiles::tile::Tile
 {
@@ -75,20 +44,6 @@ impl crate::adapter::layer_tree_host_impl::HostTile
     }
 }
 
-impl crate::adapter::layer_tree_host_impl::PictureLayerDisplayRead
-    for crate::cc::layers::picture_layer_impl::PictureLayerImpl
-{
-    fn id(&self) -> i32 {
-        self.base().id()
-    }
-}
-impl crate::adapter::layer_tree_host_impl::PictureLayerDisplayRead
-    for crate::cc::layers::layer_impl::LayerImplTileClient<'_>
-{
-    fn id(&self) -> i32 {
-        crate::cc::layers::layer_impl::LayerImplTileClient::id(self)
-    }
-}
 impl
     crate::adapter::layer_tree_host_impl::HostDisplayTileTiling
     for crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState
