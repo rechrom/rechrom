@@ -10,29 +10,15 @@
 use super::html_select_element::{
     kDeselectOtherOptionsFlag, kDispatchInputAndChangeEventFlag, HTMLSelectElement,
 };
+// The select's live DOM owner for one synchronous default-action transaction:
+// the same DOM text and ComputedStyle owners, with the individual
+// LayoutObject/AX/locale effects of select_type.cc:1041-1115. Options are
+// named by their DOM identity.
+use crate::default_actions_unit::input_types::PageSelectOperations;
 use foundation::Persistent;
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-
-/// Same DOM text and ComputedStyle owners; native methods are the individual
-/// LayoutObject/AX/locale effects of select_type.cc:1041-1115.
-// TODO(I2): one impl (Page select operations, O = u64); collapse with the O-generic select
-// operation family.
-pub trait MenuListTextOperations<O> {
-    fn SelectAutofillPopoverPreviewEnabled(&self) -> bool;
-    fn SuggestedOption(&self) -> Option<O>;
-    fn OptionTextIndentedToRespectGroupLabel(&self, option: &O) -> Rc<[u16]>;
-    fn OptionStyle(&self, option: &O) -> Persistent<ComputedStyle>;
-    fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]>;
-    fn InnerStyle(&self) -> Persistent<ComputedStyle>;
-    fn InnerHasLayoutObject(&self) -> bool;
-    fn SetInnerModifiedStyleOutsideStyleRecalc(&self, style: Persistent<ComputedStyle>);
-    fn SetInnerComputedStyle(&self, style: Persistent<ComputedStyle>);
-    fn SetInnerTextNodeValue(&self, text: &[u16]);
-    fn HasLayoutBox(&self) -> bool;
-    fn AccessibilityTextChanged(&self);
-}
 
 // A per-event scalar projection, captured with the original EventRef retained.
 // Source: select_type.cc:368,454,1332-1333,1446,1570.
@@ -62,12 +48,12 @@ pub struct SelectEvent {
 // Source select_type.cc:1287-1307,1649-1669,1794-1946. These are the
 // source list-box owner's scalar/identity and selection-snapshot fields. DOM
 // remains the collection/selectedness owner; no option tree is retained here.
-pub struct ListBoxSelectionState<O> {
-    option_to_scroll_to: RefCell<Option<O>>,
+pub struct ListBoxSelectionState {
+    option_to_scroll_to: RefCell<Option<u64>>,
     cached_state: RefCell<Vec<bool>>,
     last_on_change_selection: RefCell<Vec<bool>>,
-    active_selection_anchor: RefCell<Option<O>>,
-    active_selection_end: RefCell<Option<O>>,
+    active_selection_anchor: RefCell<Option<u64>>,
+    active_selection_end: RefCell<Option<u64>>,
     non_contiguous: Cell<bool>,
     active_selection_state: Cell<bool>,
 }
@@ -86,11 +72,11 @@ impl Default for MenuListActiveOptionState {
     }
 }
 impl MenuListActiveOptionState {
-    pub fn Update<O: Clone>(
+    pub(crate) fn Update(
         &self,
-        owner: &impl SelectOptionStateOperations<O>,
-        option: Option<&O>,
-        notify: impl FnOnce(Option<O>),
+        owner: &PageSelectOperations<'_, '_>,
+        option: Option<&u64>,
+        notify: impl FnOnce(Option<u64>),
     ) {
         let index = option.map_or(-1, |option| owner.Index(option));
         if self.last_index.get() == index {
@@ -104,7 +90,7 @@ impl MenuListActiveOptionState {
         }
     }
 }
-impl<O> Default for ListBoxSelectionState<O> {
+impl Default for ListBoxSelectionState {
     fn default() -> Self {
         Self {
             option_to_scroll_to: RefCell::new(None),
@@ -117,74 +103,12 @@ impl<O> Default for ListBoxSelectionState<O> {
         }
     }
 }
-/// Live collection access and individual source effects, borrowed for one
-/// synchronous default-action transaction. O retains only DOM identity.
-// TODO(I2): one impl after the dead native select owners were removed (Page, O = u64); collapse
-// the O-generic select operation family.
-pub trait SelectOptionStateOperations<O: Clone> {
-    fn Same(&self, a: Option<&O>, b: Option<&O>) -> bool;
-    fn ListLen(&self) -> usize;
-    fn ListOption(&self, index: usize) -> Option<O>;
-    fn OptionLen(&self) -> usize;
-    fn Option(&self, index: usize) -> O;
-    fn ListIndex(&self, option: &O) -> i32;
-    fn Index(&self, option: &O) -> i32;
-    fn Selected(&self, option: &O) -> bool;
-    fn Disabled(&self, option: &O) -> bool;
-    fn DisplayNone(&self, option: &O) -> bool;
-    fn OptionHasLayout(&self, option: &O) -> bool;
-    fn SetSelected(&self, option: &O, selected: bool, skip_observer: bool);
-    fn SetDirty(&self, option: &O);
-    fn IsMultiple(&self) -> bool;
-    fn UsesMenuList(&self) -> bool;
-    fn LastOnChangeOption(&self) -> Option<O>;
-    fn OptionHasOwnerSelect(&self, option: &O) -> bool;
-    fn NotifyFormStateChanged(&self);
-    fn SelectedOption(&self) -> Option<O> {
-        (0..self.OptionLen())
-            .map(|i| self.Option(i))
-            .find(|o| self.Selected(o))
-    }
-    fn LastSelectedOption(&self) -> Option<O> {
-        (0..self.OptionLen())
-            .rev()
-            .map(|i| self.Option(i))
-            .find(|o| self.Selected(o))
-    }
-}
-// TODO(I2): one impl after the dead native select owners were removed (Page, O = u64); collapse
-// the O-generic select operation family.
-pub trait SelectKeyboardOperations<O: Clone>: SelectOptionStateOperations<O> {
-    fn SetMultiSelectFocused(&self, option: &O, focused: bool);
-    fn SpatialNavigationEnabled(&self) -> bool;
-    fn BlockDirectionKeys(&self) -> (&'static str, &'static str);
-    fn ListBoxSize(&self) -> i32;
-    fn ScrollToOption(&self, option: Option<&O>);
-    fn IsFinishedParsingChildren(&self) -> bool;
-    fn ListboxActiveIndexChanged(&self);
-    fn SetNeedsValidityCheck(&self);
-    fn DispatchInputEvent(&self);
-    fn DispatchChangeEvent(&self);
-    fn SelectMenuOption(&self, option: O);
-    fn SubmitImplicitly(&self);
-}
-// TODO(I2): one impl after the dead native select owners were removed (Page, O = u64); collapse
-// the O-generic select operation family.
-pub trait MenuListSelectionOperations<O: Clone>: SelectKeyboardOperations<O> {
-    fn SetLastOnChangeOption(&self, option: Option<&O>);
-    fn UpdateTextStyleAndContent(&self);
-    fn NativePopupIsVisible(&self) -> bool;
-    fn UpdatePopupFromElement(&self);
-    fn HasLayoutObject(&self) -> bool;
-    fn WillBeDestroyed(&self) -> bool;
-    fn DidUpdateActiveOption(&self, option: Option<&O>);
-}
 /// MenuListSelectType::DidSelectOption, select_type.cc:922-951. Preserve
 /// label/popup/validity work before input/change callbacks and revalidate the
 /// subtype before the final active-option accessibility notification.
-pub fn DidSelectMenuOptionWithOperations<O: Clone>(
-    owner: &impl MenuListSelectionOperations<O>,
-    option: Option<O>,
+pub(crate) fn DidSelectMenuOptionWithOperations(
+    owner: &PageSelectOperations<'_, '_>,
+    option: Option<u64>,
     flags: u32,
     update_popup: bool,
 ) {
@@ -206,12 +130,12 @@ pub fn DidSelectMenuOptionWithOperations<O: Clone>(
 }
 // Source select_type.cc:2201-2253. Both native SelectType and the live DOM
 // adapter use the same navigation decisions over the original list indices.
-pub fn NextValidOptionWithOperations<O: Clone>(
-    owner: &impl SelectKeyboardOperations<O>,
+pub(crate) fn NextValidOptionWithOperations(
+    owner: &PageSelectOperations<'_, '_>,
     mut index: i32,
     direction: SkipDirection,
     mut skip: i32,
-) -> Option<O> {
+) -> Option<u64> {
     let mut last = None;
     index += direction as i32;
     while index >= 0 && index < owner.ListLen() as i32 {
@@ -231,22 +155,22 @@ pub fn NextValidOptionWithOperations<O: Clone>(
     }
     last
 }
-impl<O: Clone> ListBoxSelectionState<O> {
+impl ListBoxSelectionState {
     /// ListBoxSelectType::ScrollToOption, cc:1704-1718. The original option
     /// identity replaces the pending target without posting a second task.
-    pub fn QueueScrollToOption(&self, option: O) -> bool {
+    pub fn QueueScrollToOption(&self, option: u64) -> bool {
         self.option_to_scroll_to
             .borrow_mut()
             .replace(option)
             .is_none()
     }
     /// ScrollToOptionTask releases its target before any lifecycle work.
-    pub fn TakeScrollOption(&self) -> Option<O> {
+    pub fn TakeScrollOption(&self) -> Option<u64> {
         self.option_to_scroll_to.borrow_mut().take()
     }
     /// Source ListBoxSelectType::SelectAll, select_type.cc:1756-1771. The
     /// caller has already admitted the list-box subtype and prepared layout.
-    pub fn SelectAll(&self, owner: &impl SelectKeyboardOperations<O>) {
+    pub(crate) fn SelectAll(&self, owner: &PageSelectOperations<'_, '_>) {
         if !owner.IsMultiple() {
             return;
         }
@@ -261,10 +185,10 @@ impl<O: Clone> ListBoxSelectionState<O> {
 
     fn Next(
         &self,
-        owner: &impl SelectKeyboardOperations<O>,
-        start: Option<&O>,
+        owner: &PageSelectOperations<'_, '_>,
+        start: Option<&u64>,
         direction: SkipDirection,
-    ) -> Option<O> {
+    ) -> Option<u64> {
         let index = start.map_or(
             if direction == SkipDirection::kSkipForwards {
                 -1
@@ -277,10 +201,10 @@ impl<O: Clone> ListBoxSelectionState<O> {
     }
     fn PageAway(
         &self,
-        owner: &impl SelectKeyboardOperations<O>,
-        start: Option<&O>,
+        owner: &PageSelectOperations<'_, '_>,
+        start: Option<&u64>,
         direction: SkipDirection,
-    ) -> Option<O> {
+    ) -> Option<u64> {
         let page = owner.ListBoxSize() - 1;
         let index = start.map_or(-1, |o| owner.ListIndex(o));
         let edge = if direction == SkipDirection::kSkipForwards {
@@ -299,25 +223,25 @@ impl<O: Clone> ListBoxSelectionState<O> {
             },
         )
     }
-    pub fn SaveLastSelection(&self, owner: &impl SelectKeyboardOperations<O>) {
+    pub(crate) fn SaveLastSelection(&self, owner: &PageSelectOperations<'_, '_>) {
         *self.last_on_change_selection.borrow_mut() = (0..owner.ListLen())
             .map(|i| owner.ListOption(i).is_some_and(|o| owner.Selected(&o)))
             .collect();
     }
-    pub fn SetActiveSelectionAnchor(
+    pub(crate) fn SetActiveSelectionAnchor(
         &self,
-        owner: &impl SelectKeyboardOperations<O>,
-        option: Option<O>,
+        owner: &PageSelectOperations<'_, '_>,
+        option: Option<u64>,
     ) {
         *self.active_selection_anchor.borrow_mut() = option;
         self.SaveListboxActiveSelection(owner);
     }
-    pub fn SaveListboxActiveSelection(&self, owner: &impl SelectKeyboardOperations<O>) {
+    pub(crate) fn SaveListboxActiveSelection(&self, owner: &PageSelectOperations<'_, '_>) {
         *self.cached_state.borrow_mut() = (0..owner.OptionLen())
             .map(|i| owner.Selected(&owner.Option(i)))
             .collect();
     }
-    pub fn ScrollToSelection(&self, owner: &impl SelectKeyboardOperations<O>) {
+    pub(crate) fn ScrollToSelection(&self, owner: &PageSelectOperations<'_, '_>) {
         if !owner.IsFinishedParsingChildren() {
             return;
         }
@@ -329,7 +253,7 @@ impl<O: Clone> ListBoxSelectionState<O> {
         owner.ScrollToOption(end.as_ref());
         owner.ListboxActiveIndexChanged();
     }
-    pub fn UpdateMultiSelectFocus(&self, owner: &impl SelectKeyboardOperations<O>) {
+    pub(crate) fn UpdateMultiSelectFocus(&self, owner: &PageSelectOperations<'_, '_>) {
         if !owner.IsMultiple() {
             return;
         }
@@ -346,12 +270,12 @@ impl<O: Clone> ListBoxSelectionState<O> {
         }
         self.ScrollToSelection(owner);
     }
-    pub fn DeselectItems(&self, owner: &impl SelectKeyboardOperations<O>, exclude: Option<&O>) {
+    pub(crate) fn DeselectItems(&self, owner: &PageSelectOperations<'_, '_>, exclude: Option<&u64>) {
         HTMLSelectElement::DeselectItemsWithoutValidationWithOperations(owner, exclude);
     }
-    pub fn UpdateListBoxSelection(
+    pub(crate) fn UpdateListBoxSelection(
         &self,
-        owner: &impl SelectKeyboardOperations<O>,
+        owner: &PageSelectOperations<'_, '_>,
         deselect: bool,
         scroll: bool,
     ) {
@@ -390,10 +314,10 @@ impl<O: Clone> ListBoxSelectionState<O> {
         }
         owner.NotifyFormStateChanged();
     }
-    pub fn UpdateSelectedState(
+    pub(crate) fn UpdateSelectedState(
         &self,
-        owner: &impl SelectKeyboardOperations<O>,
-        option: O,
+        owner: &PageSelectOperations<'_, '_>,
+        option: u64,
         mut mode: SelectionMode,
     ) {
         self.SaveLastSelection(owner);
@@ -424,7 +348,7 @@ impl<O: Clone> ListBoxSelectionState<O> {
         *self.active_selection_end.borrow_mut() = Some(option);
         self.UpdateListBoxSelection(owner, mode != SelectionMode::kNotChangeOthers, true);
     }
-    pub fn ToggleSelection(&self, owner: &impl SelectKeyboardOperations<O>, option: O) {
+    pub(crate) fn ToggleSelection(&self, owner: &PageSelectOperations<'_, '_>, option: u64) {
         self.active_selection_state
             .set(!self.active_selection_state.get());
         self.UpdateSelectedState(owner, option, SelectionMode::kNotChangeOthers);
@@ -433,12 +357,12 @@ impl<O: Clone> ListBoxSelectionState<O> {
     /// Source ListBoxSelectType::HandleMouseRelease, select_type.cc:1892-1895.
     /// Keep the retained cache private and share this original release branch
     /// with native SelectType and the call-scoped DOM operations adapter.
-    pub fn HandleMouseRelease(&self, owner: &impl SelectKeyboardOperations<O>) {
+    pub(crate) fn HandleMouseRelease(&self, owner: &PageSelectOperations<'_, '_>) {
         if !self.last_on_change_selection.borrow().is_empty() {
             self.ListBoxOnChange(owner);
         }
     }
-    pub fn ListBoxOnChange(&self, owner: &impl SelectKeyboardOperations<O>) {
+    pub(crate) fn ListBoxOnChange(&self, owner: &PageSelectOperations<'_, '_>) {
         if self.last_on_change_selection.borrow().is_empty()
             || self.last_on_change_selection.borrow().len() != owner.ListLen()
         {
@@ -459,10 +383,10 @@ impl<O: Clone> ListBoxSelectionState<O> {
     }
     // Source select_type.cc:1598-1617,1619-1626. Keep retained anchor/end
     // identities when selection is programmatic; clear only a removed option.
-    pub fn DidSelectOption(
+    pub(crate) fn DidSelectOption(
         &self,
-        owner: &impl SelectKeyboardOperations<O>,
-        option: Option<O>,
+        owner: &PageSelectOperations<'_, '_>,
+        option: Option<u64>,
         flags: u32,
     ) {
         if let Some(option) = option {
@@ -478,7 +402,7 @@ impl<O: Clone> ListBoxSelectionState<O> {
         self.ScrollToSelection(owner);
         owner.SetNeedsValidityCheck();
     }
-    pub fn ForgetRemovedOptions(&self, owner: &impl SelectKeyboardOperations<O>) {
+    pub(crate) fn ForgetRemovedOptions(&self, owner: &PageSelectOperations<'_, '_>) {
         let anchor = self.active_selection_anchor.borrow().clone();
         if anchor.as_ref().is_some_and(|o| owner.ListIndex(o) < 0) {
             self.active_selection_anchor.borrow_mut().take();
@@ -490,9 +414,9 @@ impl<O: Clone> ListBoxSelectionState<O> {
     }
     // Source select_type.cc:1444-1596. The original keyboard branches and
     // source selection calls are shared with the native ListBoxSelectType.
-    pub fn HandleKeyboard(
+    pub(crate) fn HandleKeyboard(
         &self,
-        owner: &impl SelectKeyboardOperations<O>,
+        owner: &PageSelectOperations<'_, '_>,
         input: &SelectEvent,
     ) -> bool {
         if !input.keyboard {
@@ -597,8 +521,8 @@ impl<O: Clone> ListBoxSelectionState<O> {
 }
 // Source select_type.cc:390-437. Popup and spatial-navigation policy gates
 // remain in the caller; selection/navigation executes once here.
-pub fn HandleMenuListKeydownWithOperations<O: Clone>(
-    owner: &impl SelectKeyboardOperations<O>,
+pub(crate) fn HandleMenuListKeydownWithOperations(
+    owner: &PageSelectOperations<'_, '_>,
     input: &SelectEvent,
 ) -> bool {
     let index = owner
@@ -640,20 +564,19 @@ pub enum SkipDirection {
 // canonical option/style owners.
 /// MenuListSelectType::OptionToBeShown, cc:1141-1156. Preserve cancel-preview
 /// option identity and the source autofill/base-appearance admission.
-pub fn MenuListOptionToBeShownWithOperations<O: Clone>(
-    owner: &impl SelectOptionStateOperations<O>,
-    text: &dyn MenuListTextOperations<O>,
+pub(crate) fn MenuListOptionToBeShownWithOperations(
+    owner: &PageSelectOperations<'_, '_>,
     cancel_index: i32,
     is_base: bool,
-) -> Option<O> {
+) -> Option<u64> {
     if let Some(option) = usize::try_from(cancel_index)
         .ok()
         .and_then(|index| owner.ListOption(index))
     {
         return Some(option);
     }
-    if !text.SelectAutofillPopoverPreviewEnabled() && !is_base {
-        if let Some(option) = text.SuggestedOption() {
+    if !owner.SelectAutofillPopoverPreviewEnabled() && !is_base {
+        if let Some(option) = owner.SuggestedOption() {
             return Some(option);
         }
     }
@@ -663,10 +586,9 @@ pub fn MenuListOptionToBeShownWithOperations<O: Clone>(
         owner.LastOnChangeOption()
     }
 }
-pub fn UpdateMenuListTextStyleWithOperations<O: Clone>(
-    owner: &impl SelectOptionStateOperations<O>,
-    text_owner: &dyn MenuListTextOperations<O>,
-    shown: Option<&O>,
+pub(crate) fn UpdateMenuListTextStyleWithOperations(
+    owner: &PageSelectOperations<'_, '_>,
+    shown: Option<&u64>,
     option_style_owner: &RefCell<Persistent<ComputedStyle>>,
     is_appearance_base: bool,
 ) -> Rc<[u16]> {
@@ -685,20 +607,20 @@ pub fn UpdateMenuListTextStyleWithOperations<O: Clone>(
         }
         if count == 1 {
             let selected = selected.expect("one selected option");
-            option_style = text_owner.OptionStyle(&selected);
-            text_owner.OptionTextIndentedToRespectGroupLabel(&selected)
+            option_style = owner.OptionStyle(&selected);
+            owner.OptionTextIndentedToRespectGroupLabel(&selected)
         } else {
-            text_owner.MultipleOptionsSelectedText(count)
+            owner.MultipleOptionsSelectedText(count)
         }
     } else if let Some(option) = shown {
-        option_style = text_owner.OptionStyle(option);
-        text_owner.OptionTextIndentedToRespectGroupLabel(option)
+        option_style = owner.OptionStyle(option);
+        owner.OptionTextIndentedToRespectGroupLabel(option)
     } else {
         Rc::from([])
     };
     *option_style_owner.borrow_mut() = option_style.clone();
     if !is_appearance_base {
-        let inner_owner = text_owner.InnerStyle();
+        let inner_owner = owner.InnerStyle();
         if let (Some(inner), Some(option)) = (unsafe { inner_owner.Get().as_ref() }, unsafe {
             option_style.Get().as_ref()
         }) {
@@ -711,10 +633,10 @@ pub fn UpdateMenuListTextStyleWithOperations<O: Clone>(
                 builder.SetUnicodeBidi(option.GetUnicodeBidi());
                 builder.SetTextAlign(option.GetTextAlignForLine(true));
                 let style = Persistent::from_ptr(builder.TakeStyle() as *mut ComputedStyle);
-                if text_owner.InnerHasLayoutObject() {
-                    text_owner.SetInnerModifiedStyleOutsideStyleRecalc(style);
+                if owner.InnerHasLayoutObject() {
+                    owner.SetInnerModifiedStyleOutsideStyleRecalc(style);
                 } else {
-                    text_owner.SetInnerComputedStyle(style);
+                    owner.SetInnerComputedStyle(style);
                 }
             }
         }

@@ -24,18 +24,13 @@ use crate::core::html::forms::{
         HTMLFormElement, ImplicitSubmissionOperations, RequestSubmitOperations,
     },
     html_input_element::ResetInputElement,
-    html_select_element::{
-        HTMLSelectElement, SelectElementKeyboardOperations, SelectOptionOperations,
-        SelectResetOperations, SelectTypeAheadOperations,
-    },
+    html_select_element::HTMLSelectElement,
     html_text_area_element::HTMLTextAreaElement,
     input_type::{
         TextControlSetValueSelection, Type as SourceInputType, ValueMode, ValueModeForType,
     },
     menu_list_popup::MenuListPopup,
-    select_type::{
-        ListBoxSelectionState, SelectEvent, SelectKeyboardOperations, SelectOptionStateOperations,
-    },
+    select_type::{ListBoxSelectionState, SelectEvent},
     type_ahead::{TypeAhead, TypeAheadDataSource},
 };
 use crate::core::html::parser::html_parser_idioms::NumberTypeParser as HTMLNumberParser;
@@ -79,7 +74,7 @@ pub(crate) struct RetainedFormControlSubmission {
 // subtype's original list-box state is replaced when rendering type changes.
 struct RetainedSelectState {
     menu: bool,
-    listbox: Rc<ListBoxSelectionState<u64>>,
+    listbox: Rc<ListBoxSelectionState>,
     type_ahead: Rc<TypeAhead>,
     menu_active_option:
         Rc<crate::core::html::forms::select_type::MenuListActiveOptionState>,
@@ -128,7 +123,7 @@ impl DefaultActionState {
             .BindSelectControl(Rc::downgrade(&lifecycle));
         *self.select_host.borrow_mut() = Some(host);
     }
-    fn Select(&self, id: u64, menu: bool) -> (Rc<ListBoxSelectionState<u64>>, Rc<TypeAhead>) {
+    fn Select(&self, id: u64, menu: bool) -> (Rc<ListBoxSelectionState>, Rc<TypeAhead>) {
         let mut owners = self.selects.borrow_mut();
         let entry = owners.entry(id).or_insert_with(|| RetainedSelectState {
             menu,
@@ -498,10 +493,10 @@ pub fn CloseFormDialog(c: &InputTypeContext<'_>, form: u64, submitter: Option<u6
 
 /// The DOM collection is borrowed from its existing retained owner at each
 /// operation. This adapter carries identity and transaction capabilities only.
-struct PageSelectOperations<'a, 'b> {
+pub(crate) struct PageSelectOperations<'a, 'b> {
     c: &'a InputTypeContext<'b>,
     node: u64,
-    state: Rc<ListBoxSelectionState<u64>>,
+    state: Rc<ListBoxSelectionState>,
 }
 impl PageSelectOperations<'_, '_> {
     fn Host(&self) -> Rc<dyn super::select_control::SelectControlHost> {
@@ -571,42 +566,42 @@ impl PageSelectOperations<'_, '_> {
         self.Host().HasLayoutObject(id)
     }
 }
-impl SelectOptionStateOperations<u64> for PageSelectOperations<'_, '_> {
-    fn Same(&self, a: Option<&u64>, b: Option<&u64>) -> bool {
+impl PageSelectOperations<'_, '_> {
+    pub(crate) fn Same(&self, a: Option<&u64>, b: Option<&u64>) -> bool {
         a == b
     }
-    fn ListLen(&self) -> usize {
+    pub(crate) fn ListLen(&self) -> usize {
         self.Collection().map_or(0, |c| c.ListItemNodeIds().len())
     }
-    fn ListOption(&self, index: usize) -> Option<u64> {
+    pub(crate) fn ListOption(&self, index: usize) -> Option<u64> {
         let id = *self.Collection()?.ListItemNodeIds().get(index)?;
         ReadNode(&self.c.document, id, |_, n, _| n.IsHTMLElement("option"))
             .unwrap_or(false)
             .then_some(id)
     }
-    fn OptionLen(&self) -> usize {
+    pub(crate) fn OptionLen(&self) -> usize {
         self.Collection().map_or(0, |c| c.OptionNodeIds().len())
     }
-    fn Option(&self, index: usize) -> u64 {
+    pub(crate) fn Option(&self, index: usize) -> u64 {
         self.Collection().expect("live select").OptionNodeIds()[index]
     }
-    fn ListIndex(&self, option: &u64) -> i32 {
+    pub(crate) fn ListIndex(&self, option: &u64) -> i32 {
         self.Collection()
             .and_then(|c| c.ListItemNodeIds().iter().position(|id| id == option))
             .map_or(-1, |i| i as i32)
     }
-    fn Index(&self, option: &u64) -> i32 {
+    pub(crate) fn Index(&self, option: &u64) -> i32 {
         self.Collection()
             .and_then(|c| c.OptionNodeIds().iter().position(|id| id == option))
             .map_or(-1, |i| i as i32)
     }
-    fn Selected(&self, option: &u64) -> bool {
+    pub(crate) fn Selected(&self, option: &u64) -> bool {
         ReadNode(&self.c.document, *option, |d, _, i| d.OptionSelected(i)).unwrap_or(false)
     }
-    fn Disabled(&self, option: &u64) -> bool {
+    pub(crate) fn Disabled(&self, option: &u64) -> bool {
         IsDisabledFormControl(&self.c.document, *option)
     }
-    fn DisplayNone(&self, option: &u64) -> bool {
+    pub(crate) fn DisplayNone(&self, option: &u64) -> bool {
         ReadNode(&self.c.document, *option, |d, _, i| {
             d.ResolvedStyleFor(i)
                 .and_then(|s| s.ComputedStyle())
@@ -614,10 +609,10 @@ impl SelectOptionStateOperations<u64> for PageSelectOperations<'_, '_> {
         })
         .unwrap_or(true)
     }
-    fn OptionHasLayout(&self, option: &u64) -> bool {
+    pub(crate) fn OptionHasLayout(&self, option: &u64) -> bool {
         self.HasLayout(*option)
     }
-    fn SetSelected(&self, option: &u64, selected: bool, skip_observer: bool) {
+    pub(crate) fn SetSelected(&self, option: &u64, selected: bool, skip_observer: bool) {
         (self.c.emit_mutation)(&DOMMutation {
             mutation_type: DOMMutationType::kSetOptionSelectedState,
             target_node_id: *option,
@@ -626,13 +621,13 @@ impl SelectOptionStateOperations<u64> for PageSelectOperations<'_, '_> {
             ..Default::default()
         });
     }
-    fn SetDirty(&self, option: &u64) {
+    pub(crate) fn SetDirty(&self, option: &u64) {
         self.Mutate(DOMMutationType::kSetOptionDirty, *option, true);
     }
-    fn IsMultiple(&self) -> bool {
+    pub(crate) fn IsMultiple(&self) -> bool {
         HasAttribute(&self.c.document, self.node, "multiple")
     }
-    fn NotifyFormStateChanged(&self) {
+    pub(crate) fn NotifyFormStateChanged(&self) {
         if self.DocumentIsActive() {
             // HTMLFormControlElementWithState::NotifyFormStateChanged.
             self.c.EmitOutput(interaction_output::ChromeEffect::DidUpdateCurrentHistoryItem {
@@ -640,27 +635,38 @@ impl SelectOptionStateOperations<u64> for PageSelectOperations<'_, '_> {
             });
         }
     }
-    fn UsesMenuList(&self) -> bool {
+    pub(crate) fn UsesMenuList(&self) -> bool {
         ReadNode(&self.c.document, self.node, |d, _, i| {
             d.SelectUsesMenuList(i)
         })
         .unwrap_or(true)
     }
-    fn LastOnChangeOption(&self) -> Option<u64> {
+    pub(crate) fn LastOnChangeOption(&self) -> Option<u64> {
         ReadNode(&self.c.document, self.node, |d, _, i| {
             d.SelectLastOnChangeOption(i).map(|o| d.Node(o).Id())
         })
         .flatten()
     }
-    fn OptionHasOwnerSelect(&self, option: &u64) -> bool {
+    pub(crate) fn OptionHasOwnerSelect(&self, option: &u64) -> bool {
         ReadNode(&self.c.document, *option, |d, _, index| {
             d.OptionOwnerSelect(index).is_some()
         })
         .unwrap_or(false)
     }
+    pub(crate) fn SelectedOption(&self) -> Option<u64> {
+        (0..self.OptionLen())
+            .map(|i| self.Option(i))
+            .find(|o| self.Selected(o))
+    }
+    pub(crate) fn LastSelectedOption(&self) -> Option<u64> {
+        (0..self.OptionLen())
+            .rev()
+            .map(|i| self.Option(i))
+            .find(|o| self.Selected(o))
+    }
 }
-impl SelectKeyboardOperations<u64> for PageSelectOperations<'_, '_> {
-    fn SetMultiSelectFocused(&self, option: &u64, focused: bool) {
+impl PageSelectOperations<'_, '_> {
+    pub(crate) fn SetMultiSelectFocused(&self, option: &u64, focused: bool) {
         let Some(option) = self.c.Element(*option) else {
             return;
         };
@@ -672,10 +678,10 @@ impl SelectKeyboardOperations<u64> for PageSelectOperations<'_, '_> {
         }
     }
 
-    fn SpatialNavigationEnabled(&self) -> bool {
+    pub(crate) fn SpatialNavigationEnabled(&self) -> bool {
         false
     }
-    fn BlockDirectionKeys(&self) -> (&'static str, &'static str) {
+    pub(crate) fn BlockDirectionKeys(&self) -> (&'static str, &'static str) {
         ReadNode(&self.c.document, self.node, |d, _, i| {
             let direction = d
                 .ResolvedStyleFor(i)?
@@ -693,7 +699,7 @@ impl SelectKeyboardOperations<u64> for PageSelectOperations<'_, '_> {
         .flatten()
         .unwrap_or(("ArrowDown", "ArrowUp"))
     }
-    fn ListBoxSize(&self) -> i32 {
+    pub(crate) fn ListBoxSize(&self) -> i32 {
         let size = ReadNode(&self.c.document, self.node, |d, _, i| d.SelectSize(i)).unwrap_or(0);
         if size >= 1 {
             size as i32
@@ -701,7 +707,7 @@ impl SelectKeyboardOperations<u64> for PageSelectOperations<'_, '_> {
             4
         }
     }
-    fn ScrollToOption(&self, option: Option<&u64>) {
+    pub(crate) fn ScrollToOption(&self, option: Option<&u64>) {
         let Some(option) = option.copied() else {
             return;
         };
@@ -748,32 +754,32 @@ impl SelectKeyboardOperations<u64> for PageSelectOperations<'_, '_> {
             task_host.ScrollOptionIntoView(select, option);
         }));
     }
-    fn IsFinishedParsingChildren(&self) -> bool {
+    pub(crate) fn IsFinishedParsingChildren(&self) -> bool {
         ReadNode(&self.c.document, self.node, |document, _, select| {
             document.SelectIsFinishedParsingChildren(select)
         })
         .unwrap_or(false)
     }
-    fn ListboxActiveIndexChanged(&self) {
+    pub(crate) fn ListboxActiveIndexChanged(&self) {
         self.NotifyAccessibility(super::select_control::SelectAccessibilityNotification::ListboxActiveIndexChanged { select: self.node });
     }
-    fn SetNeedsValidityCheck(&self) {
+    pub(crate) fn SetNeedsValidityCheck(&self) {
         self.Mutate(
             DOMMutationType::kSetControlNeedsValidityCheck,
             self.node,
             true,
         );
     }
-    fn DispatchInputEvent(&self) {
+    pub(crate) fn DispatchInputEvent(&self) {
         self.c.DispatchInputEvent(self.node);
     }
-    fn DispatchChangeEvent(&self) {
+    pub(crate) fn DispatchChangeEvent(&self) {
         self.c.DispatchChangeEvent(self.node);
     }
-    fn SelectMenuOption(&self, option: u64) {
+    pub(crate) fn SelectMenuOption(&self, option: u64) {
         HTMLSelectElement::SelectMenuOptionWithOperations(self, option);
     }
-    fn SubmitImplicitly(&self) {
+    pub(crate) fn SubmitImplicitly(&self) {
         if let Some(form) = FormOwner(self.c, self.node) {
             HTMLFormElement::SubmitImplicitlyWithOperations(
                 &PageImplicitSubmission {
@@ -786,14 +792,14 @@ impl SelectKeyboardOperations<u64> for PageSelectOperations<'_, '_> {
         }
     }
 }
-impl SelectElementKeyboardOperations<u64> for PageSelectOperations<'_, '_> {
-    fn HasLayoutObject(&self) -> bool {
+impl PageSelectOperations<'_, '_> {
+    pub(crate) fn HasLayoutObject(&self) -> bool {
         self.HasLayout(self.node)
     }
-    fn IsDisabledFormControl(&self) -> bool {
+    pub(crate) fn IsDisabledFormControl(&self) -> bool {
         IsDisabledFormControl(&self.c.document, self.node)
     }
-    fn IsAppearanceBase(&self) -> bool {
+    pub(crate) fn IsAppearanceBase(&self) -> bool {
         ReadNode(&self.c.document, self.node, |d, _, i| {
             d.ResolvedStyleFor(i)
                 .and_then(|s| s.ComputedStyle())
@@ -801,12 +807,12 @@ impl SelectElementKeyboardOperations<u64> for PageSelectOperations<'_, '_> {
         })
         .unwrap_or(false)
     }
-    fn SetUserHasEditedTheField(&self) {
+    pub(crate) fn SetUserHasEditedTheField(&self) {
         SetUserEdited(self.c, self.node);
     }
 }
-impl SelectOptionOperations<u64> for PageSelectOperations<'_, '_> {
-    fn SetSelectionAutofillState(&self, state: u8) {
+impl PageSelectOperations<'_, '_> {
+    pub(crate) fn SetSelectionAutofillState(&self, state: u8) {
         (self.c.emit_mutation)(&DOMMutation {
             mutation_type: DOMMutationType::kSetControlAutofillState,
             target_node_id: self.node,
@@ -818,13 +824,13 @@ impl SelectOptionOperations<u64> for PageSelectOperations<'_, '_> {
             ..Default::default()
         });
     }
-    fn SelectedcontentSpecEnabled(&self) -> bool {
+    pub(crate) fn SelectedcontentSpecEnabled(&self) -> bool {
         ReadNode(&self.c.document, self.node, |d, _, _| {
             d.SelectSourceFeatures().selectedcontent_spec
         })
         .unwrap_or(false)
     }
-    fn UpdateSelectedcontentsSingle(&self, option: Option<&u64>) {
+    pub(crate) fn UpdateSelectedcontentsSingle(&self, option: Option<&u64>) {
         (self.c.emit_mutation)(&DOMMutation {
             mutation_type: DOMMutationType::kUpdateSelectSelectedcontents,
             target_node_id: self.node,
@@ -833,7 +839,7 @@ impl SelectOptionOperations<u64> for PageSelectOperations<'_, '_> {
             ..Default::default()
         });
     }
-    fn UpdateSelectedcontentsMultiple(&self) {
+    pub(crate) fn UpdateSelectedcontentsMultiple(&self) {
         (self.c.emit_mutation)(&DOMMutation {
             mutation_type: DOMMutationType::kUpdateSelectSelectedcontents,
             target_node_id: self.node,
@@ -841,7 +847,7 @@ impl SelectOptionOperations<u64> for PageSelectOperations<'_, '_> {
             ..Default::default()
         });
     }
-    fn DidSelectOption(&self, option: Option<u64>, flags: u32, update_popup: bool) {
+    pub(crate) fn DidSelectOption(&self, option: Option<u64>, flags: u32, update_popup: bool) {
         if self.UsesMenuList() {
             crate::core::html::forms::select_type::DidSelectMenuOptionWithOperations(
                 self,
@@ -853,48 +859,37 @@ impl SelectOptionOperations<u64> for PageSelectOperations<'_, '_> {
             self.state.DidSelectOption(self, option, flags);
         }
     }
-    fn UpdateOptionMutationObserver(&self, option: &u64) {
+    pub(crate) fn UpdateOptionMutationObserver(&self, option: &u64) {
         self.Mutate(
             DOMMutationType::kUpdateOptionMutationObserver,
             *option,
             false,
         );
     }
-    fn DocumentIsActive(&self) -> bool {
+    pub(crate) fn DocumentIsActive(&self) -> bool {
         ReadNode(&self.c.document, self.node, |d, _, _| d.IsActive()).unwrap_or(false)
     }
-    fn DidChangeSelectionInSelectControl(&self) {
+    pub(crate) fn DidChangeSelectionInSelectControl(&self) {
         self.c.EmitOutput(interaction_output::ChromeEffect::DidChangeSelectionInSelectControl {
             document: self.c.DocumentIdentity(),
             select: self.node,
         });
     }
 }
-impl crate::core::html::forms::select_type::MenuListSelectionOperations<u64>
-    for PageSelectOperations<'_, '_>
-{
-    fn SetLastOnChangeOption(&self, option: Option<&u64>) {
-        SelectResetOperations::SetLastOnChangeOption(self, option);
-    }
-    fn UpdateTextStyleAndContent(&self) {
-        SelectResetOperations::UpdateTextStyleAndContent(self);
-    }
-    fn NativePopupIsVisible(&self) -> bool {
+impl PageSelectOperations<'_, '_> {
+    pub(crate) fn NativePopupIsVisible(&self) -> bool {
         ReadNode(&self.c.document, self.node, |document, _, select| {
             document.SelectNativePopupIsVisible(select)
         })
         .unwrap_or(false)
     }
-    fn UpdatePopupFromElement(&self) {
+    pub(crate) fn UpdatePopupFromElement(&self) {
         self.c.EmitOutput(interaction_output::ChromeEffect::UpdatePopupFromElement {
             document: self.c.DocumentIdentity(),
             select: self.node,
         });
     }
-    fn HasLayoutObject(&self) -> bool {
-        self.HasLayout(self.node)
-    }
-    fn WillBeDestroyed(&self) -> bool {
+    pub(crate) fn WillBeDestroyed(&self) -> bool {
         !ReadNode(&self.c.document, self.node, |document, _, select| {
             document.IsActive()
                 && document.IsConnectedToDocument(select)
@@ -902,21 +897,21 @@ impl crate::core::html::forms::select_type::MenuListSelectionOperations<u64>
         })
         .unwrap_or(false)
     }
-    fn DidUpdateActiveOption(&self, option: Option<&u64>) {
+    pub(crate) fn DidUpdateActiveOption(&self, option: Option<&u64>) {
         self.NotifyMenuActiveOption(option);
     }
 }
-impl SelectResetOperations<u64> for PageSelectOperations<'_, '_> {
-    fn DefaultSelected(&self, option: &u64) -> bool {
+impl PageSelectOperations<'_, '_> {
+    pub(crate) fn DefaultSelected(&self, option: &u64) -> bool {
         HasAttribute(&self.c.document, *option, "selected")
     }
-    fn SetDirtyState(&self, option: &u64, dirty: bool) {
+    pub(crate) fn SetDirtyState(&self, option: &u64, dirty: bool) {
         self.Mutate(DOMMutationType::kSetOptionDirty, *option, dirty);
     }
-    fn Size(&self) -> u32 {
+    pub(crate) fn Size(&self) -> u32 {
         ReadNode(&self.c.document, self.node, |d, _, i| d.SelectSize(i)).unwrap_or(0)
     }
-    fn SetLastOnChangeOption(&self, option: Option<&u64>) {
+    pub(crate) fn SetLastOnChangeOption(&self, option: Option<&u64>) {
         (self.c.emit_mutation)(&DOMMutation {
             mutation_type: DOMMutationType::kSetSelectLastOnChangeOption,
             target_node_id: self.node,
@@ -924,38 +919,35 @@ impl SelectResetOperations<u64> for PageSelectOperations<'_, '_> {
             ..Default::default()
         });
     }
-    fn UpdateTextStyleAndContent(&self) {
+    pub(crate) fn UpdateTextStyleAndContent(&self) {
         if !self.UsesMenuList() {
             return;
         }
-        use crate::core::html::forms::select_type::MenuListTextOperations;
         let cancel = ReadNode(&self.c.document, self.node, |document, _, select| {
             document.SelectIndexToSelectOnCancel(select)
         })
         .unwrap_or(-1);
-        let shown = crate::core::html::forms::select_type::MenuListOptionToBeShownWithOperations(self, self, cancel, self.IsAppearanceBase());
+        let shown = crate::core::html::forms::select_type::MenuListOptionToBeShownWithOperations(self, cancel, self.IsAppearanceBase());
         let option_style = ReadNode(&self.c.document, self.node, |document, _, select| {
             document.SelectOptionStyleOwner(select)
         })
         .expect("current select style owner");
-        let text = crate::core::html::forms::select_type::UpdateMenuListTextStyleWithOperations(self, self, shown.as_ref(), &option_style, self.IsAppearanceBase());
+        let text = crate::core::html::forms::select_type::UpdateMenuListTextStyleWithOperations(self, shown.as_ref(), &option_style, self.IsAppearanceBase());
         self.NotifyMenuActiveOption(shown.as_ref());
         self.SetInnerTextNodeValue(&text);
         if self.HasLayoutBox() {
             self.AccessibilityTextChanged();
         }
     }
-    fn SetResetNeedsValidityCheck(&self) {
+    pub(crate) fn SetResetNeedsValidityCheck(&self) {
         self.SetNeedsValidityCheck();
     }
-    fn BaseResetImpl(&self) {
+    pub(crate) fn BaseResetImpl(&self) {
         self.Mutate(DOMMutationType::kSetControlUserEdited, self.node, false);
     }
 }
-impl crate::core::html::forms::select_type::MenuListTextOperations<u64>
-    for PageSelectOperations<'_, '_>
-{
-    fn SelectAutofillPopoverPreviewEnabled(&self) -> bool {
+impl PageSelectOperations<'_, '_> {
+    pub(crate) fn SelectAutofillPopoverPreviewEnabled(&self) -> bool {
         ReadNode(&self.c.document, self.node, |document, _, _| {
             document
                 .SelectSourceFeatures()
@@ -963,7 +955,7 @@ impl crate::core::html::forms::select_type::MenuListTextOperations<u64>
         })
         .unwrap_or(false)
     }
-    fn SuggestedOption(&self) -> Option<u64> {
+    pub(crate) fn SuggestedOption(&self) -> Option<u64> {
         ReadNode(&self.c.document, self.node, |document, _, select| {
             document
                 .SelectSuggestedOption(select)
@@ -971,13 +963,13 @@ impl crate::core::html::forms::select_type::MenuListTextOperations<u64>
         })
         .flatten()
     }
-    fn OptionTextIndentedToRespectGroupLabel(&self, option: &u64) -> Rc<[u16]> {
+    pub(crate) fn OptionTextIndentedToRespectGroupLabel(&self, option: &u64) -> Rc<[u16]> {
         ReadNode(&self.c.document, *option, |document, _, option| {
             document.OptionTextIndentedToRespectGroupLabel(option)
         })
         .unwrap_or_else(|| Rc::from([]))
     }
-    fn OptionStyle(
+    pub(crate) fn OptionStyle(
         &self,
         option: &u64,
     ) -> foundation::Persistent<layout_style::style::computed_style::ComputedStyle> {
@@ -989,21 +981,21 @@ impl crate::core::html::forms::select_type::MenuListTextOperations<u64>
         })
         .unwrap_or_default()
     }
-    fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]> {
+    pub(crate) fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]> {
         self.Host().MultipleOptionsSelectedText(count)
     }
-    fn InnerStyle(
+    pub(crate) fn InnerStyle(
         &self,
     ) -> foundation::Persistent<layout_style::style::computed_style::ComputedStyle> {
         self.Inner()
             .map(|inner| self.OptionStyle(&inner))
             .unwrap_or_default()
     }
-    fn InnerHasLayoutObject(&self) -> bool {
+    pub(crate) fn InnerHasLayoutObject(&self) -> bool {
         self.Inner()
             .is_some_and(|inner| self.Host().HasLayoutObject(inner))
     }
-    fn SetInnerModifiedStyleOutsideStyleRecalc(
+    pub(crate) fn SetInnerModifiedStyleOutsideStyleRecalc(
         &self,
         style: foundation::Persistent<layout_style::style::computed_style::ComputedStyle>,
     ) {
@@ -1013,7 +1005,7 @@ impl crate::core::html::forms::select_type::MenuListTextOperations<u64>
                 .SetInnerModifiedStyleOutsideStyleRecalc(inner, style);
         }
     }
-    fn SetInnerComputedStyle(
+    pub(crate) fn SetInnerComputedStyle(
         &self,
         style: foundation::Persistent<layout_style::style::computed_style::ComputedStyle>,
     ) {
@@ -1023,7 +1015,7 @@ impl crate::core::html::forms::select_type::MenuListTextOperations<u64>
             document.SetSelectInnerComputedStyle(select, style);
         }
     }
-    fn SetInnerTextNodeValue(&self, text: &[u16]) {
+    pub(crate) fn SetInnerTextNodeValue(&self, text: &[u16]) {
         let text_node = self.Inner().and_then(|inner| {
             ReadNode(&self.c.document, inner, |document, node, _| {
                 node.Children()
@@ -1041,10 +1033,10 @@ impl crate::core::html::forms::select_type::MenuListTextOperations<u64>
             });
         }
     }
-    fn HasLayoutBox(&self) -> bool {
+    pub(crate) fn HasLayoutBox(&self) -> bool {
         self.Host().HasLayoutBox(self.node)
     }
-    fn AccessibilityTextChanged(&self) {
+    pub(crate) fn AccessibilityTextChanged(&self) {
         self.NotifyAccessibility(
             super::select_control::SelectAccessibilityNotification::TextChanged {
                 select: self.node,
@@ -1065,8 +1057,8 @@ impl TypeAheadDataSource for PageSelectOperations<'_, '_> {
         HTMLSelectElement::TypeAheadOptionAtIndexWithOperations(self, index)
     }
 }
-impl SelectTypeAheadOperations<u64> for PageSelectOperations<'_, '_> {
-    fn TypeAheadCustomizablePopupVisible(&self) -> bool {
+impl PageSelectOperations<'_, '_> {
+    pub(crate) fn TypeAheadCustomizablePopupVisible(&self) -> bool {
         ReadNode(&self.c.document, self.node, |d, _, select| {
             let host_base = d
                 .ResolvedStyleFor(select)
@@ -1090,16 +1082,16 @@ impl SelectTypeAheadOperations<u64> for PageSelectOperations<'_, '_> {
         })
         .unwrap_or(false)
     }
-    fn OptionDisplayLabel(&self, option: &u64) -> Rc<[u16]> {
+    pub(crate) fn OptionDisplayLabel(&self, option: &u64) -> Rc<[u16]> {
         ReadNode(&self.c.document, *option, |d, _, i| {
             d.OptionDisplayLabelUTF16(i)
         })
         .unwrap_or_else(|| Rc::from([]))
     }
-    fn FocusOptionWithScriptTrigger(&self, option: &u64) {
+    pub(crate) fn FocusOptionWithScriptTrigger(&self, option: &u64) {
         self.c.FocusWithScriptTrigger(*option);
     }
-    fn TypeAheadListBoxOnChange(&self) {
+    pub(crate) fn TypeAheadListBoxOnChange(&self) {
         if !self.UsesMenuList() {
             self.state.ListBoxOnChange(self);
         }
@@ -2054,36 +2046,33 @@ impl FormEntryListOperations<u64> for PageFormEntries<'_, '_> {
         self.c.host.DispatchFormData(self.form, data);
     }
 }
-struct PageSelectFormData<'a, 'b> {
+pub(crate) struct PageSelectFormData<'a, 'b> {
     control: PageControlFormData<'a, 'b>,
     collection: Rc<dom::DOMSelectCollection>,
 }
-impl crate::core::html::forms::html_select_element::SelectFormDataOperations
-    for PageSelectFormData<'_, '_>
-{
-    type Option = u64;
-    fn NameForFormData(&self) -> Rc<[u16]> {
+impl PageSelectFormData<'_, '_> {
+    pub(crate) fn NameForFormData(&self) -> Rc<[u16]> {
         self.control.Attribute("name")
     }
-    fn OptionLen(&self) -> usize {
+    pub(crate) fn OptionLen(&self) -> usize {
         self.collection.OptionNodeIds().len()
     }
-    fn Option(&self, index: usize) -> u64 {
+    pub(crate) fn Option(&self, index: usize) -> u64 {
         self.collection.OptionNodeIds()[index]
     }
-    fn Selected(&self, option: &u64) -> bool {
+    pub(crate) fn Selected(&self, option: &u64) -> bool {
         ReadNode(&self.control.c.document, *option, |d, _, i| {
             d.OptionSelected(i)
         })
         .unwrap_or(false)
     }
-    fn IsDisabled(&self, option: &u64) -> bool {
+    pub(crate) fn IsDisabled(&self, option: &u64) -> bool {
         ReadNode(&self.control.c.document, *option, |d, _, i| {
             d.IsDisabledFormControl(i)
         })
         .unwrap_or(true)
     }
-    fn ValueForFormData(&self, option: &u64) -> Rc<[u16]> {
+    pub(crate) fn ValueForFormData(&self, option: &u64) -> Rc<[u16]> {
         ReadNode(&self.control.c.document, *option, |d, _, i| {
             d.OptionValueUTF16(i)
         })
@@ -2124,10 +2113,8 @@ impl PageControlFormData<'_, '_> {
     }
 }
 
-impl crate::core::html::forms::html_select_element::SelectFormStateOperations<u64>
-    for PageSelectOperations<'_, '_>
-{
-    fn ValueForFormState(&self, option: &u64) -> Rc<[u16]> {
+impl PageSelectOperations<'_, '_> {
+    pub(crate) fn ValueForFormState(&self, option: &u64) -> Rc<[u16]> {
         ReadNode(&self.c.document, *option, |document, _, index| {
             document.OptionValueUTF16(index)
         })
