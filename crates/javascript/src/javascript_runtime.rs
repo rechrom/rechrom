@@ -348,6 +348,19 @@ pub struct HostNamedPropertiesBinding {
     /// [[OwnPropertyKeys]]): answers the supported property names as an
     /// `Array` of strings. Empty: no named property is enumerated.
     pub enumerator: String,
+    /// `Some(class string)`: the new object is instead the named properties
+    /// object of a [Global] interface (Web IDL 3.7.4; Blink's
+    /// WindowProperties prototype object, whose prototype template carries
+    /// the named handler, bind_gen/interface.py:5991-5994). Only its
+    /// [[GetOwnProperty]] consults the getter (3.7.4.1: a visible named
+    /// property is a writable, non-enumerable, configurable data property);
+    /// [[Get]], [[Set]] and [[HasProperty]] stay ordinary, so a name the
+    /// getter does not answer continues along the prototype chain and an
+    /// unresolvable global reference still throws. `holder` may be the
+    /// realm global (`HostObjectRef { id: 0 }`); `prototype` is the new
+    /// object's [[Prototype]]; `wrapper` must be false. The class string is
+    /// its @@toStringTag.
+    pub named_properties_object: Option<String>,
 }
 
 #[derive(Clone)]

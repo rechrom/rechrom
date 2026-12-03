@@ -32,6 +32,13 @@ impl DOMJavaScriptBindings {
         if call.symbol != HostSymbol::kNone || call.operation == HostOperation::kGet {
             return None;
         }
+        // The Window's named getter on the realm global
+        // (`window_properties`): a named child browsing context needs the
+        // runtime for its WindowProxy; the Document's named items are read
+        // synchronously in Invoke.
+        if call.receiver == 0 && NamedPropertyCallback::FromMember(call.member).is_some() {
+            return self.PrepareWindowNamedChild(call);
+        }
         // Window.localStorage / sessionStorage (window_local_storage.idl,
         // window_session_storage.idl: host members of the generated Window):
         // the Window store's areas, whose first read creates the

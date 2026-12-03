@@ -329,6 +329,11 @@ impl DOMJavaScriptBindings {
         member: &str,
         arguments: &[HostValue],
     ) -> HostResult {
+        // The realm global's: the Window's named properties object
+        // (WindowProperties::AnonymousNamedGetter, `window_properties`).
+        if holder == 0 {
+            return self.WindowNamedProperty(callback, arguments);
+        }
         if self.StorageImplements(holder) {
             return self
                 .window_store
