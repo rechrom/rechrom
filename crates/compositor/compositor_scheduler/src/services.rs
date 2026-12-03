@@ -50,6 +50,8 @@ pub struct SchedulerTraceEvent {
     pub arguments: Vec<(&'static str, TraceValue)>,
 }
 
+// Kept: embedder service (feature flags, sampling, tracing and histograms),
+// implemented by runtime::scheduler_services::EngineSchedulerHost.
 pub trait SchedulerServices {
     fn trace_track_id(&self) -> u64;
     fn features(&self) -> SchedulerFeatures;

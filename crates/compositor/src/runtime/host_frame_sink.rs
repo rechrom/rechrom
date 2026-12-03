@@ -341,9 +341,10 @@ impl HostImplGServices<CompositorTypes> for HostFrameSinkServices {
     fn DelegateCommitDurationSampleCountForTesting(&self, _delegate: HostImplDelegateId) -> usize {
         // Source: cc/trees/proxy_impl.cc:1078-1080. The scheduler and this
         // endpoint share the very same native timing-history allocation.
-        crate::adapter::scheduler_host::CompositorTimingHistory::CommitDurationSampleCountForTesting(
-            self.timing.as_ref(),
-        )
+        self.timing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .CommitDurationSampleCountForTesting()
     }
     fn ResourcePoolInvalidateResources(
         &mut self,

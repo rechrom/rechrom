@@ -27,12 +27,16 @@ use crate::{
     trace_sink::{BeginImplFrameArgsTrace, SourceLocation, TraceEvent, TraceSink},
     TimeDelta, TimeTicks, TraceValue,
 };
-use std::sync::Arc;
+use crate::compositor_timing_history::CompositorTimingHistory;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 // Source: cc/scheduler/scheduler.h:48-53 (a cc shared value).
 pub use compositor_values::frame_skipped_reason::FrameSkippedReason;
 
 // Source: cc/scheduler/scheduler.h:55-94
+// Kept: cc::SchedulerClient is a Chromium virtual interface (ProxyImpl and
+// SingleThreadProxy implement it); here runtime::engine_core::EngineCore is
+// the impl. The scheduler stays a leaf that only calls its client.
 // Native non-const client callbacks borrow the embedding's actual sibling
 // fields for this synchronous call only. The Scheduler argument permits source
 // callback reentry with a reborrow of the same client. No client/backpointer is
@@ -100,7 +104,10 @@ pub struct Scheduler<B: SchedulerTypes> {
     begin_frame_source_: Option<Arc<dyn BeginFrameSource>>,
     observing_begin_frame_source_: bool,
     skipped_last_frame_missed_exceeded_deadline_: bool,
-    compositor_timing_history_: Arc<dyn CompositorTimingHistory>,
+    // Source: cc/scheduler/scheduler.h:308 (std::unique_ptr<CompositorTimingHistory>).
+    // The concrete class; the embedding shares the same allocation for
+    // ProxyImpl::CommitDurationSampleCountForTesting.
+    compositor_timing_history_: Arc<Mutex<CompositorTimingHistory>>,
     compositor_frame_reporting_controller_: Option<Arc<dyn CompositorFrameReportingController<B>>>,
     deadline_: TimeTicks,
     deadline_scheduled_at_: TimeTicks,
@@ -172,22 +179,29 @@ impl<B: SchedulerTypes> Scheduler<B> {
         settings: &SchedulerSettings,
         layer_tree_host_id: i32,
         host: Arc<dyn SchedulerHost>,
-        compositor_timing_history: Arc<dyn CompositorTimingHistory>,
+        compositor_timing_history: Arc<Mutex<CompositorTimingHistory>>,
         compositor_frame_reporting_controller: Arc<dyn CompositorFrameReportingController<B>>,
-        factory: &dyn SchedulerStateMachineFactory,
     ) -> Self {
-        let kind = if settings.wait_for_all_pipeline_stages_before_draw {
-            SchedulerStateMachineKind::Headless
+        // Source: cc/scheduler/scheduler.cc:66-77. The derived state machines
+        // override SchedulerStateMachine's virtual methods.
+        let mut state_machine = SchedulerStateMachine::new(settings, host.clone());
+        if settings.wait_for_all_pipeline_stages_before_draw {
+            state_machine.SetOverrides(Arc::new(
+                super::headless_scheduler_state_machine::HeadlessSchedulerStateMachine::new(
+                    settings,
+                ),
+            ));
         } else if settings.using_synchronous_renderer_compositor
             && host.WebviewSchedulerStateMachineEnabled()
         {
-            SchedulerStateMachineKind::Webview
+            state_machine.SetOverrides(Arc::new(
+                super::webview_scheduler_state_machine::WebviewSchedulerStateMachine::new(settings),
+            ));
         } else if host.SlimSchedulerEnabled() && !settings.single_threaded_proxy {
-            SchedulerStateMachineKind::Slim
-        } else {
-            SchedulerStateMachineKind::Classic
-        };
-        let state_machine = factory.Create(kind, settings, host.clone());
+            state_machine.SetOverrides(Arc::new(
+                super::slim_scheduler_state_machine::SlimSchedulerStateMachine::new(settings),
+            ));
+        }
         let mut scheduler = Self {
             settings_: settings.clone(),
             layer_tree_host_id_: layer_tree_host_id,
@@ -379,7 +393,7 @@ impl<B: SchedulerTypes> Scheduler<B> {
     // Source: cc/scheduler/scheduler.cc:142-148
     pub fn NotifyReadyToActivate(&mut self, client: &mut dyn SchedulerClient<Types = B>) {
         if self.state_machine_.NotifyReadyToActivate() {
-            self.compositor_timing_history_.ReadyToActivate();
+            self.compositor_timing_history().ReadyToActivate();
         }
 
         self.ProcessScheduledActions(client);
@@ -605,7 +619,7 @@ impl<B: SchedulerTypes> Scheduler<B> {
     ) {
         {
             let _trace = self.trace_scope("cc", "Scheduler::NotifyReadyToCommit", || vec![]);
-            self.compositor_timing_history_.NotifyReadyToCommit();
+            self.compositor_timing_history().NotifyReadyToCommit();
             self.reporting().NotifyReadyToCommit(details);
             self.state_machine_.NotifyReadyToCommit();
             self.next_commit_origin_frame_args_ =
@@ -627,7 +641,7 @@ impl<B: SchedulerTypes> Scheduler<B> {
                     TraceValue::String(CommitEarlyOutReasonToString(reason).into()),
                 )]
             });
-            self.compositor_timing_history_.BeginMainFrameAborted();
+            self.compositor_timing_history().BeginMainFrameAborted();
             let frame_id = self.last_dispatched_begin_main_frame_args_.frame_id;
             self.reporting().BeginMainFrameAborted(frame_id, reason);
             self.state_machine_.BeginMainFrameAborted(reason);
@@ -679,7 +693,7 @@ impl<B: SchedulerTypes> Scheduler<B> {
     // Source: cc/scheduler/scheduler.cc:359-365
     pub fn NotifyBeginMainFrameStarted(&mut self, main_thread_start_time: TimeTicks) {
         let _trace = self.trace_scope("cc", "Scheduler::NotifyBeginMainFrameStarted", || vec![]);
-        self.compositor_timing_history_
+        self.compositor_timing_history()
             .BeginMainFrameStarted(main_thread_start_time);
         self.reporting()
             .BeginMainFrameStarted(main_thread_start_time);
@@ -715,7 +729,7 @@ impl<B: SchedulerTypes> Scheduler<B> {
                 self.FinishImplFrameSynchronous(client);
             }
             self.CancelPendingBeginFrameTask(client);
-            self.compositor_timing_history_
+            self.compositor_timing_history()
                 .BeginImplFrameNotExpectedSoon();
             self.reporting().OnStoppedRequestingBeginFrames();
             self.host_
@@ -948,11 +962,11 @@ impl<B: SchedulerTypes> Scheduler<B> {
             return;
         }
         self.skipped_last_frame_missed_exceeded_deadline_ = false;
-        let deadline_draw_duration = self.compositor_timing_history_.DrawDurationEstimate();
+        let deadline_draw_duration = self.compositor_timing_history().DrawDurationEstimate();
         let activation_threshold_draw_duration =
-            self.compositor_timing_history_.DrawDurationEstimate();
+            self.compositor_timing_history().DrawDurationEstimate();
         let bmf_to_activate_estimate_critical = self
-            .compositor_timing_history_
+            .compositor_timing_history()
             .BeginMainFrameQueueToActivateCriticalEstimate();
         let deadline_plan = PlanBeginImplFrameDeadline(
             args,
@@ -968,15 +982,15 @@ impl<B: SchedulerTypes> Scheduler<B> {
         self.begin_main_frame_args_ = deadline_plan.adjusted_args.clone();
         self.begin_main_frame_args_.on_critical_path = !self.ImplLatencyTakesPriority();
         let mut time_since_main_frame_sent = TimeDelta::default();
-        if self.compositor_timing_history_.begin_main_frame_sent_time() != TimeTicks::default() {
+        if self.compositor_timing_history().begin_main_frame_sent_time() != TimeTicks::default() {
             time_since_main_frame_sent =
-                now - self.compositor_timing_history_.begin_main_frame_sent_time();
+                now - self.compositor_timing_history().begin_main_frame_sent_time();
         }
         let bmf_sent_to_ready_to_commit_estimate = if self.begin_main_frame_args_.on_critical_path {
-            self.compositor_timing_history_
+            self.compositor_timing_history()
                 .BeginMainFrameStartToReadyToCommitCriticalEstimate()
         } else {
-            self.compositor_timing_history_
+            self.compositor_timing_history()
                 .BeginMainFrameStartToReadyToCommitNotCriticalEstimate()
         };
         let bmf_to_activate_threshold = ApplyInvalidationDelayFrames(
@@ -1022,10 +1036,10 @@ impl<B: SchedulerTypes> Scheduler<B> {
         self.begin_main_frame_args_ = args.clone();
         self.begin_main_frame_args_.on_critical_path = !self.ImplLatencyTakesPriority();
         let mut adjusted_args = args.clone();
-        adjusted_args.deadline -= self.compositor_timing_history_.DrawDurationEstimate();
+        adjusted_args.deadline -= self.compositor_timing_history().DrawDurationEstimate();
         adjusted_args.deadline -= kDeadlineFudgeFactor;
         self.BeginImplFrame(&adjusted_args, self.Now(), client);
-        self.compositor_timing_history_
+        self.compositor_timing_history()
             .WillFinishImplFrame(self.state_machine_.needs_redraw());
         let waiting_for_main = !(self.deadline_mode_ == BeginImplFrameDeadlineMode::IMMEDIATE
             || self.deadline_mode_ == BeginImplFrameDeadlineMode::WAIT_FOR_SCROLL);
@@ -1235,7 +1249,7 @@ impl<B: SchedulerTypes> Scheduler<B> {
             self.begin_impl_frame_deadline_timer_
                 .Cancel(self.host_.as_ref());
             if !self.settings_.using_synchronous_renderer_compositor {
-                self.compositor_timing_history_
+                self.compositor_timing_history()
                     .WillFinishImplFrame(self.state_machine_.needs_redraw());
                 let waiting_for_main = !(self.deadline_mode_
                     == BeginImplFrameDeadlineMode::IMMEDIATE
@@ -1267,11 +1281,11 @@ impl<B: SchedulerTypes> Scheduler<B> {
     pub fn DrawIfPossible(&mut self, client: &mut dyn SchedulerClient<Types = B>) {
         debug_assert!(!self.inside_scheduled_action_.get());
         let _mark = self.inside_scheduled_action_.reset(true);
-        self.compositor_timing_history_.WillDraw();
+        self.compositor_timing_history().WillDraw();
         self.state_machine_.WillDraw();
         let result = client.ScheduledActionDrawIfPossible(self);
         self.state_machine_.DidDraw(result);
-        self.compositor_timing_history_.DidDraw();
+        self.compositor_timing_history().DidDraw();
     }
 
     // Source: cc/scheduler/scheduler.cc:941-958
@@ -1294,11 +1308,11 @@ impl<B: SchedulerTypes> Scheduler<B> {
                 ]
             });
         }
-        self.compositor_timing_history_.WillDraw();
+        self.compositor_timing_history().WillDraw();
         self.state_machine_.WillDraw();
         let result = client.ScheduledActionDrawForced(self);
         self.state_machine_.DidDraw(result);
-        self.compositor_timing_history_.DidDraw();
+        self.compositor_timing_history().DidDraw();
     }
 
     // Source: cc/scheduler/scheduler.cc:960-967
@@ -1368,7 +1382,7 @@ impl<B: SchedulerTypes> Scheduler<B> {
             match action {
                 Action::NONE => {}
                 Action::SEND_BEGIN_MAIN_FRAME => {
-                    self.compositor_timing_history_
+                    self.compositor_timing_history()
                         .WillBeginMainFrame(&self.begin_main_frame_args_);
                     self.reporting()
                         .WillBeginMainFrame(&self.begin_main_frame_args_);
@@ -1380,10 +1394,10 @@ impl<B: SchedulerTypes> Scheduler<B> {
                 }
                 Action::COMMIT => {
                     self.state_machine_.WillCommit(false);
-                    self.compositor_timing_history_.WillCommit();
+                    self.compositor_timing_history().WillCommit();
                     self.reporting().WillCommit();
                     client.ScheduledActionCommit(self);
-                    self.compositor_timing_history_.DidCommit();
+                    self.compositor_timing_history().DidCommit();
                     self.reporting().DidCommit();
                     self.state_machine_.DidCommit();
                     self.last_commit_origin_frame_args_ =
@@ -1394,18 +1408,18 @@ impl<B: SchedulerTypes> Scheduler<B> {
                     self.state_machine_.DidPostCommit();
                 }
                 Action::ACTIVATE_SYNC_TREE => {
-                    self.compositor_timing_history_.WillActivate();
+                    self.compositor_timing_history().WillActivate();
                     self.reporting().WillActivate();
                     self.state_machine_.WillActivate();
                     client.ScheduledActionActivateSyncTree(self);
-                    self.compositor_timing_history_.DidActivate();
+                    self.compositor_timing_history().DidActivate();
                     self.reporting().DidActivate();
                     self.last_activate_origin_frame_args_ =
                         self.last_commit_origin_frame_args_.clone();
                 }
                 Action::PERFORM_IMPL_SIDE_INVALIDATION => {
                     self.state_machine_.WillPerformImplSideInvalidation();
-                    self.compositor_timing_history_.WillInvalidateOnImplSide();
+                    self.compositor_timing_history().WillInvalidateOnImplSide();
                     self.reporting().WillInvalidateOnImplSide();
                     client.ScheduledActionPerformImplSideInvalidation(self);
                 }
@@ -1499,7 +1513,7 @@ impl<B: SchedulerTypes> Scheduler<B> {
 
     // Source: cc/scheduler/scheduler.cc:1115-1119
     pub fn UpdateCompositorTimingHistoryRecordingEnabled(&mut self) {
-        self.compositor_timing_history_.SetRecordingEnabled(
+        self.compositor_timing_history().SetRecordingEnabled(
             self.state_machine_.HasInitializedLayerTreeFrameSink() && self.state_machine_.visible(),
         );
     }
@@ -1507,7 +1521,7 @@ impl<B: SchedulerTypes> Scheduler<B> {
     // Source: cc/scheduler/scheduler.cc:1121-1124
     pub fn CommitDurationSampleCountForTesting(&self) -> usize {
         return self
-            .compositor_timing_history_
+            .compositor_timing_history()
             .CommitDurationSampleCountForTesting(); // IN-TEST
     }
 
@@ -1519,7 +1533,7 @@ impl<B: SchedulerTypes> Scheduler<B> {
     // Source: cc/scheduler/scheduler.cc:1130-1134
     pub fn ClearHistory(&mut self, client: &mut dyn SchedulerClient<Types = B>) {
         // Ensure we reset decisions based on history from the previous navigation.
-        self.compositor_timing_history_.ClearHistory();
+        self.compositor_timing_history().ClearHistory();
         self.ProcessScheduledActions(client);
     }
 
@@ -1535,6 +1549,14 @@ impl<B: SchedulerTypes> Scheduler<B> {
     // definitions in the source checkout; Rust exposes no fabricated bodies.
 
     // Rust adapters to the source host/trace dependencies.
+    // Source: cc/scheduler/scheduler.h:308. The lock is held for one call only,
+    // never across a client or host callback.
+    fn compositor_timing_history(&self) -> MutexGuard<'_, CompositorTimingHistory> {
+        self.compositor_timing_history_
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn reporting(&self) -> Arc<dyn CompositorFrameReportingController<B>> {
         self.compositor_frame_reporting_controller_
             .as_ref()
@@ -1688,31 +1710,3 @@ impl<B: SchedulerTypes> Drop for Scheduler<B> {
     }
 }
 
-/// Source constructor dispatch, assembled from the translated derived classes.
-pub struct DefaultSchedulerStateMachineFactory;
-impl SchedulerStateMachineFactory for DefaultSchedulerStateMachineFactory {
-    // Source: cc/scheduler/scheduler.cc:66-77
-    fn Create(
-        &self,
-        kind: SchedulerStateMachineKind,
-        settings: &SchedulerSettings,
-        host: Arc<dyn SchedulerHost>,
-    ) -> SchedulerStateMachine {
-        let mut state = SchedulerStateMachine::new(settings, host);
-        match kind {
-            SchedulerStateMachineKind::Classic => {}
-            SchedulerStateMachineKind::Headless => state.SetOverrides(Arc::new(
-                super::headless_scheduler_state_machine::HeadlessSchedulerStateMachine::new(
-                    settings,
-                ),
-            )),
-            SchedulerStateMachineKind::Webview => state.SetOverrides(Arc::new(
-                super::webview_scheduler_state_machine::WebviewSchedulerStateMachine::new(settings),
-            )),
-            SchedulerStateMachineKind::Slim => state.SetOverrides(Arc::new(
-                super::slim_scheduler_state_machine::SlimSchedulerStateMachine::new(settings),
-            )),
-        }
-        state
-    }
-}

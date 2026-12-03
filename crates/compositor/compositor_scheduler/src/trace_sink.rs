@@ -23,6 +23,8 @@ pub enum TraceEvent {
     },
 }
 
+// Kept: embedder tracing service with several impls (NullTraceSink, the
+// scheduler's HostFrameTraceSink, runtime::begin_frame::FrameTrace).
 pub trait TraceSink {
     fn enabled(&self) -> bool {
         true

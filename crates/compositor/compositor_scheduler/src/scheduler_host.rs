@@ -5,11 +5,10 @@
 use crate::{
     begin_frame::{BeginFrameArgs, BeginFrameId},
     scheduler::FrameSkippedReason,
-    scheduler_settings::SchedulerSettings,
-    scheduler_state_machine::{Action, BeginImplFrameDeadlineMode, SchedulerStateMachine},
+    scheduler_state_machine::{Action, BeginImplFrameDeadlineMode},
     services::{SchedulerServices, SchedulerStateTrace},
     trace_sink::{BeginImplFrameArgsTrace, TraceEvent},
-    TimeDelta, TimeTicks, TraceValue,
+    TimeTicks, TraceValue,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -109,6 +108,8 @@ impl<T: Copy> Drop for ScopedReset<T> {
 /// Only the synchronous observer calls permitted during native AddObserver.
 /// This scoped borrow may not escape registration. Future events are routed by
 /// stable observer_id and delivered with a fresh Page/facade client borrow.
+// Kept: viz::BeginFrameObserver is the Chromium virtual callback interface of
+// the embedder-supplied BeginFrameSource below.
 pub trait BeginFrameObserverCallback {
     fn OnBeginFrameSourcePausedChanged(&mut self, paused: bool);
     fn OnBeginFrame(&mut self, args: &BeginFrameArgs);
@@ -116,6 +117,8 @@ pub trait BeginFrameObserverCallback {
     fn WantsAnimateOnlyBeginFrames(&self) -> bool;
 }
 
+// Kept: viz::BeginFrameSource is a Chromium virtual class (External,
+// DelayBased, BackToBack sources) that the embedder supplies.
 pub trait BeginFrameSource {
     /// Rust mapping of C++ AddObserver's synchronous paused/MISSED callbacks.
     /// The source registers only observer_id. It may call this borrowed callback
@@ -126,22 +129,9 @@ pub trait BeginFrameSource {
     fn AsProtozeroInto(&self) -> TraceValue;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SchedulerStateMachineKind {
-    Classic,
-    Headless,
-    Webview,
-    Slim,
-}
-pub trait SchedulerStateMachineFactory {
-    fn Create(
-        &self,
-        kind: SchedulerStateMachineKind,
-        settings: &SchedulerSettings,
-        host: std::sync::Arc<dyn SchedulerHost>,
-    ) -> SchedulerStateMachine;
-}
-
+// Kept: embedder service. The embedding supplies the clock, the compositor
+// task runner and the trace/histogram sinks (runtime::scheduler_services::
+// EngineSchedulerHost); the scheduler never owns a thread or clock.
 pub trait SchedulerHost: SchedulerServices {
     /// Source tests the category flag pointer, not its current flag value.
     fn TraceCategoryPointerPresent(&self, _category: &'static str) -> bool {
@@ -172,36 +162,15 @@ pub struct MetricsPayload {
 /// The scheduler and Host transport the same move-only submission value.
 /// Event owners must reach reporting intact; a detached numeric payload cannot
 /// represent their lifetime or be silently synthesized by Engine glue.
+// C2: moves with CompositorFrameReportingController. SubmitInfo and
+// FrameTimingDetails are facade classes (cc/metrics) today.
 pub trait SchedulerTypes: 'static {
     type SubmitInfo;
     type FrameTimingDetails;
 }
 
-pub trait CompositorTimingHistory {
-    fn ReadyToActivate(&self);
-    fn NotifyReadyToCommit(&self);
-    fn BeginMainFrameAborted(&self);
-    fn BeginMainFrameStarted(&self, time: TimeTicks);
-    fn BeginImplFrameNotExpectedSoon(&self);
-    fn DrawDurationEstimate(&self) -> TimeDelta;
-    fn BeginMainFrameQueueToActivateCriticalEstimate(&self) -> TimeDelta;
-    fn begin_main_frame_sent_time(&self) -> TimeTicks;
-    fn BeginMainFrameStartToReadyToCommitCriticalEstimate(&self) -> TimeDelta;
-    fn BeginMainFrameStartToReadyToCommitNotCriticalEstimate(&self) -> TimeDelta;
-    fn WillFinishImplFrame(&self, needs_redraw: bool);
-    fn WillDraw(&self);
-    fn DidDraw(&self);
-    fn WillBeginMainFrame(&self, args: &BeginFrameArgs);
-    fn WillCommit(&self);
-    fn DidCommit(&self);
-    fn WillActivate(&self);
-    fn DidActivate(&self);
-    fn WillInvalidateOnImplSide(&self);
-    fn SetRecordingEnabled(&self, enabled: bool);
-    fn CommitDurationSampleCountForTesting(&self) -> usize;
-    fn ClearHistory(&self);
-}
-
+// C2: moves with CompositorFrameReportingController (cc/metrics), whose class
+// body lives in the facade (runtime::metrics) today; one impl.
 pub trait CompositorFrameReportingController<B: SchedulerTypes> {
     fn OnFinishImplFrame(&self, frame_id: BeginFrameId, waiting_for_main: bool);
     fn DidSubmitCompositorFrame(

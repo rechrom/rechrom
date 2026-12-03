@@ -151,7 +151,6 @@ pub mod scheduler {
     pub mod scheduler;
     pub mod headless_scheduler_state_machine;
     pub mod slim_scheduler_state_machine;
-    pub mod video_frame_controller;
     pub mod webview_scheduler_state_machine;
 }
 pub mod trees {

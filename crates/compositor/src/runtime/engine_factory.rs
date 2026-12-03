@@ -168,7 +168,7 @@ pub(crate) fn CreateImpl(
         options.events.clone(),
         options.scheduler,
     ));
-    let timing = Arc::new(TimingHistory::new(
+    let timing = Arc::new(super::scheduler_services::CreateTimingHistory(
         UMACategory::RENDERER_UMA,
         injected.compositor.clone(),
         options.events.clone(),
