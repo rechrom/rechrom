@@ -122,12 +122,12 @@ pub trait FragmentGeometryQueries<L: ?Sized> {
     fn OverflowClipRect(&self) -> PhysicalRect;
     fn OverflowClipMarginOutsets(&self) -> Option<[LayoutUnit; 4]>;
     fn BorderShapeOuterPath(&self, rect: PhysicalRect) -> Box<dyn PathHitTest + '_>;
-    fn ContouredInnerBorder(&self, rect: PhysicalRect) -> Box<dyn ContouredRectHitTest + '_>;
+    fn ContouredInnerBorder(&self, rect: PhysicalRect) -> Box<ContouredRectHitTest<'_>>;
     fn ContouredBorder(
         &self,
         rect: PhysicalRect,
         include_fragment_sides: bool,
-    ) -> Box<dyn ContouredRectHitTest + '_>;
+    ) -> Box<ContouredRectHitTest<'_>>;
     fn ApplyFiltersToRect(&self, rect: PhysicalRect) -> PhysicalRect;
     fn VisualOverflowRectIncludingFilters(&self) -> PhysicalRect;
     fn TextCombineBounds(

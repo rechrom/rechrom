@@ -15,7 +15,7 @@ use crate::{
             hit_test_result::{HitTestResult, HitTestResultRequest, HitTestNode},
             layout_embedded_content_hit_test::{ChildFrameView, EmbeddedContentHitTestSource},
             layout_inline::{
-                self, InlineHitTestItem, InlineHitTestParentCursor, InlineHitTestRegion,
+                self, InlineHitTestItem, InlineHitTestParentCursor,
                 LayoutInlineHitTestSource,
             },
             layout_text_control_hit_test::TextControlHitTestSource,
@@ -289,7 +289,7 @@ impl<'r> LayoutInlineHitTestSource<'r, ()> for ResidentNativeHitTestSource<'_> {
             }) as Box<dyn InlineHitTestItem<'r, ()>>
         }))
     }
-    fn NewRegion(&self) -> Box<dyn InlineHitTestRegion> {
+    fn NewRegion(&self) -> crate::core::layout::hit_test_result::HitTestRegion {
         self.services.NewInlineHitTestRegion()
     }
     fn GetNode(&self) -> Option<HitTestNode> {
@@ -532,7 +532,7 @@ impl<'r> ReplacedHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
         &self,
         rect: PhysicalRect,
         inner: bool,
-    ) -> Box<dyn ContouredRectHitTest + '_> {
+    ) -> Box<ContouredRectHitTest<'_>> {
         self.services
             .ContouredBorder(self.PaintCursor(), rect, inner, false)
     }

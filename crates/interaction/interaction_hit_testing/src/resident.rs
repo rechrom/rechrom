@@ -66,7 +66,7 @@ pub trait ResidentHitTestServices<L: ?Sized> {
     >;
     fn NewInlineHitTestRegion(
         &self,
-    ) -> Box<dyn crate::core::layout::layout_inline::InlineHitTestRegion>;
+    ) -> crate::core::layout::hit_test_result::HitTestRegion;
     fn MayIntersect(
         &self,
         cursor: PaintFragmentCursor<'_>,
@@ -90,7 +90,7 @@ pub trait ResidentHitTestServices<L: ?Sized> {
         rect: PhysicalRect,
         inner: bool,
         include_fragment_sides: bool,
-    ) -> Box<dyn ContouredRectHitTest + '_>;
+    ) -> Box<ContouredRectHitTest<'_>>;
     fn BorderShapeOuterPath(
         &self,
         cursor: PaintFragmentCursor<'_>,
@@ -563,14 +563,14 @@ impl<L: ?Sized> FragmentGeometryQueries<L> for ResidentFragment<'_, L> {
     fn BorderShapeOuterPath(&self, rect: PhysicalRect) -> Box<dyn PathHitTest + '_> {
         self.services.BorderShapeOuterPath(self.cursor, rect)
     }
-    fn ContouredInnerBorder(&self, rect: PhysicalRect) -> Box<dyn ContouredRectHitTest + '_> {
+    fn ContouredInnerBorder(&self, rect: PhysicalRect) -> Box<ContouredRectHitTest<'_>> {
         self.services.ContouredBorder(self.cursor, rect, true, true)
     }
     fn ContouredBorder(
         &self,
         rect: PhysicalRect,
         sides: bool,
-    ) -> Box<dyn ContouredRectHitTest + '_> {
+    ) -> Box<ContouredRectHitTest<'_>> {
         self.services
             .ContouredBorder(self.cursor, rect, false, sides)
     }
@@ -1168,19 +1168,6 @@ pub enum ResidentCursorGeometryError {
     MissingLayoutOwner,
     InvalidBorderShape(paint_shape::basic_shape_path::InvalidBasicShape),
 }
-struct ResidentContour<'a> {
-    contour: paint_artifact::contoured_rect::ContouredRect,
-    paths: &'a dyn paint_shape::path_hit_test::PaintPathHitTestFactory,
-}
-impl ContouredRectHitTest for ResidentContour<'_> {
-    fn IntersectsQuad(&self, quad: &gfx::QuadF) -> bool {
-        paint_shape::path_hit_test::ContouredRectPathHitTest::IntersectsQuad(
-            &self.contour,
-            quad,
-            self.paths,
-        )
-    }
-}
 struct ResidentPath(Box<dyn paint_shape::path_hit_test::PaintPathHitTest>);
 impl PathHitTest for ResidentPath {
     fn CountVerbs(&self) -> i32 {
@@ -1214,7 +1201,7 @@ impl ResidentCursorGeometry<'_> {
         rect: PhysicalRect,
         inner: bool,
         include_fragment_sides: bool,
-    ) -> Box<dyn ContouredRectHitTest + '_> {
+    ) -> Box<ContouredRectHitTest<'_>> {
         let style = match cursor.Cursor() {
             FragmentCursor::Physical { fragment, .. } => fragment.Style(),
             FragmentCursor::Inline { item, .. } => item.Style(),
@@ -1237,7 +1224,7 @@ impl ResidentCursorGeometry<'_> {
         } else {
             paint_shape::contoured_border::PixelSnappedContouredBorder(style, rect, sides)
         };
-        Box::new(ResidentContour {
+        Box::new(ContouredRectHitTest {
             contour,
             paths: self.paths,
         })

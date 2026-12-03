@@ -54,7 +54,7 @@ pub trait ReplacedHitTestSource<'r> {
         &self,
         rect: PhysicalRect,
         inner: bool,
-    ) -> Box<dyn ContouredRectHitTest + '_>;
+    ) -> Box<ContouredRectHitTest<'_>>;
     fn NodeForHitTest(&self) -> Option<HitTestNode>;
     fn HitTestChildren(
         &self,

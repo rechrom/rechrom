@@ -199,11 +199,17 @@ impl HitTestNode {
 pub trait HitTestBoxFragment {
     fn OffsetFromOwnerLayoutBox(&self) -> PhysicalOffset;
 }
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
-pub trait HitTestRegion {
-    fn Contains(&self, rect: &gfx::Rect) -> bool;
+// The cc::Region AddNodeToListBasedTestResult(region) reads (hit_test_result.h
+// :193; layout_inline.cc:671-688 builds it): the paint_shape region the
+// path factory creates, with union and containment.
+pub struct HitTestRegion(pub Box<dyn paint_shape::path_hit_test::PaintHitTestRegion>);
+impl HitTestRegion {
+    pub fn Contains(&self, rect: &gfx::Rect) -> bool {
+        self.0.contains(rect)
+    }
+    pub fn Union(&mut self, rect: gfx::Rect) {
+        self.0.union(rect);
+    }
 }
 
 // Source: hit_test_result.h:65,257; hit_test_result.cc:570,666-684
@@ -952,7 +958,7 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
         &mut self,
         node: Option<HitTestNode>,
         location: &HitTestLocation,
-        region: &dyn HitTestRegion,
+        region: &HitTestRegion,
     ) -> ListBasedHitTestBehavior {
         let (check_containment, behavior) =
             self.AddNodeToListBasedTestResultInternal(node, location);

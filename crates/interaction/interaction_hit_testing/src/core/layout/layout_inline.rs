@@ -64,15 +64,9 @@ pub trait InlineHitTestParentCursor {
     fn Identity(&self) -> usize;
 }
 
-// The existing cc::Region implementation supplies union/containment; Layout
-// traverses element by element and does not retain a second geometric model.
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
-pub trait InlineHitTestRegion: HitTestRegion {
-    fn Union(&mut self, rect: gfx::Rect);
-    fn AsRegion(&self) -> &dyn HitTestRegion;
-}
+// The existing cc::Region implementation (HitTestRegion) supplies
+// union/containment; Layout traverses element by element and does not retain
+// a second geometric model.
 
 // TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
 // the resident projection. Making it concrete rewrites core/ over the layout::views types
@@ -92,7 +86,7 @@ pub trait LayoutInlineHitTestSource<'a, L: ?Sized> {
         &'s self,
         parent: &'s dyn InlineHitTestParentCursor,
     ) -> Box<dyn Iterator<Item = Box<dyn InlineHitTestItem<'a, L> + 's>> + 's>;
-    fn NewRegion(&self) -> Box<dyn InlineHitTestRegion>;
+    fn NewRegion(&self) -> HitTestRegion;
     fn GetNode(&self) -> Option<HitTestNode>;
 }
 
@@ -177,7 +171,7 @@ pub fn HitTestCulledInline<'a, L: ?Sized>(
         if result.AddNodeToListBasedTestResultRegion(
             inline.GetNode(),
             &adjusted_location,
-            region_result.AsRegion(),
+            &region_result,
         ) == ListBasedHitTestBehavior::kStopHitTesting
         {
             return true;

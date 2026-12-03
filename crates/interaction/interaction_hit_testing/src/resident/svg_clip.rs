@@ -60,7 +60,7 @@ impl ClipPathLocation for HitTestLocation {
     ) -> bool {
         HitTestLocation::IntersectsContouredRect(
             self,
-            &super::ResidentContour {
+            &crate::platform::geometry::contoured_rect::ContouredRectHitTest {
                 contour: *rect,
                 paths: factory,
             },

@@ -327,7 +327,7 @@ impl HitTestLocation {
     }
 
     // Source: hit_test_location.h:94; hit_test_location.cc:246-248
-    pub fn IntersectsContouredRect(&self, rect: &(impl ContouredRectHitTest + ?Sized)) -> bool {
+    pub fn IntersectsContouredRect(&self, rect: &ContouredRectHitTest<'_>) -> bool {
         rect.IntersectsQuad(&self.transformed_rect_)
     }
 
