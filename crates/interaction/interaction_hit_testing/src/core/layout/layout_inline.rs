@@ -36,9 +36,12 @@ use super::hit_test_result::{HitTestRegion, HitTestResult, HitTestResultRequest,
 // The iterator borrows the existing InlineCursor/FragmentItems owner. Its
 // items are call-scoped adapters borrowing native entries, rather than a
 // copied fragment list. Each adapter is produced lazily as the cursor advances.
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl, resident::native_dispatch (ResidentNativeHitTestSource /
+// ResidentInlineItem), the per-LayoutObject-class adapter. Folding needs a
+// compiler: that one adapter implements five of these source traits whose
+// methods clash by name with different signatures (Replaced, MayIntersect,
+// HasSelfPaintingLayer, VisibleToHitTestRequest(bool) vs (request)), so they
+// merge per Blink class with renames and the &dyn returns change lifetimes.
 pub trait InlineHitTestItem<'a, L: ?Sized> {
     fn ContainerFragmentIndex(&self) -> usize;
     fn HasBoxFragment(&self) -> bool;
@@ -65,9 +68,12 @@ use crate::resident::native_dispatch::ResidentInlineParent;
 // union/containment; Layout traverses element by element and does not retain
 // a second geometric model.
 
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl, resident::native_dispatch (ResidentNativeHitTestSource /
+// ResidentInlineItem), the per-LayoutObject-class adapter. Folding needs a
+// compiler: that one adapter implements five of these source traits whose
+// methods clash by name with different signatures (Replaced, MayIntersect,
+// HasSelfPaintingLayer, VisibleToHitTestRequest(bool) vs (request)), so they
+// merge per Blink class with renames and the &dyn returns change lifetimes.
 pub trait LayoutInlineHitTestSource<'a, L: ?Sized> {
     fn IsInLayoutNGInlineFormattingContext(&self) -> bool;
     fn NeedsLayout(&self) -> bool;

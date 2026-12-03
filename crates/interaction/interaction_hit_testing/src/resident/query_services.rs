@@ -23,6 +23,7 @@ pub enum ResidentQueryError {
 
 /// DOM supplies identities and transition participation from its live owners.
 pub use super::dom_nodes::ResidentDOMNodes;
+// Kept: embedder service; the Page (browser) owns the viewport geometry.
 pub trait ResidentQueryViewport {
     fn RootFrameToVisualViewport(&self, point: gfx::Point) -> gfx::Point;
     fn LocalFramePointToRootFrame(&self, point: gfx::Point) -> gfx::Point {

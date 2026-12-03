@@ -406,6 +406,8 @@ impl HitTestLocation {
 }
 
 // Rust overload routing only: the methods above own all source decisions.
+// Kept: the Intersects overloads of hit_test_location.h over three foreign
+// geometry values (PhysicalRect, gfx::RectF, gfx::QuadF).
 pub trait HitTestLocationIntersects {
     fn IntersectsLocation(&self, location: &HitTestLocation) -> bool;
 }

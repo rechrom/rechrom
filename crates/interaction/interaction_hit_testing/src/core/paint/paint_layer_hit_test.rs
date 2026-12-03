@@ -76,9 +76,12 @@ pub struct LayerRequest {
 
 // A projection of the existing HitTestResult owner, not a second result model.
 // The concrete implementation below routes to the canonical translated type.
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl (HitTestResult, paint::queries::ResidentPaintHitTest,
+// resident::ResidentLayer). Folding needs a compiler: the PaintLayer walk is
+// generic over R and recurses through Box<dyn PaintLayerHitTest<R>> parents
+// and Rc<dyn LayerFragmentData> fragments, and LayerFragmentData /
+// LayerPaintProperties sit on paint's foreign ResidentPaintHitTest, so they
+// become free functions over it.
 pub trait LayerHitTestResult: Sized {
     fn Request(&self) -> LayerRequest;
     fn Fresh(&self, location: &HitTestLocation) -> Self;
@@ -249,9 +252,12 @@ fn RadiusClipIntersectsQuad(clip: &ClipPaintPropertyNode, quad: &gfx::QuadF) -> 
     )
     .IntersectsQuad(quad)
 }
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl (HitTestResult, paint::queries::ResidentPaintHitTest,
+// resident::ResidentLayer). Folding needs a compiler: the PaintLayer walk is
+// generic over R and recurses through Box<dyn PaintLayerHitTest<R>> parents
+// and Rc<dyn LayerFragmentData> fragments, and LayerFragmentData /
+// LayerPaintProperties sit on paint's foreign ResidentPaintHitTest, so they
+// become free functions over it.
 pub trait LayerPaintProperties {
     fn HasCSSTransformPropertyNode(&self) -> bool;
     fn Perspective(&self) -> Option<&Arc<TransformPaintPropertyNode>>;
@@ -261,9 +267,12 @@ pub trait LayerPaintProperties {
     ) -> Box<dyn Iterator<Item = &Arc<TransformPaintPropertyNode>> + '_>;
     fn InnerBorderRadiusClip(&self) -> Option<&ClipPaintPropertyNode>;
 }
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl (HitTestResult, paint::queries::ResidentPaintHitTest,
+// resident::ResidentLayer). Folding needs a compiler: the PaintLayer walk is
+// generic over R and recurses through Box<dyn PaintLayerHitTest<R>> parents
+// and Rc<dyn LayerFragmentData> fragments, and LayerFragmentData /
+// LayerPaintProperties sit on paint's foreign ResidentPaintHitTest, so they
+// become free functions over it.
 pub trait LayerFragmentData {
     fn NativeOwner(&self) -> paint::queries::ResidentPaintHitTest<'_>;
     fn Identity(&self) -> usize;
@@ -276,9 +285,12 @@ pub trait LayerFragmentData {
 
 // A physical fragment port invokes only the existing owning package's query.
 // The same canonical result is passed to the translated BoxFragmentPainter.
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl (HitTestResult, paint::queries::ResidentPaintHitTest,
+// resident::ResidentLayer). Folding needs a compiler: the PaintLayer walk is
+// generic over R and recurses through Box<dyn PaintLayerHitTest<R>> parents
+// and Rc<dyn LayerFragmentData> fragments, and LayerFragmentData /
+// LayerPaintProperties sit on paint's foreign ResidentPaintHitTest, so they
+// become free functions over it.
 pub trait LayerPhysicalFragment<R> {
     fn MayIntersect(&self, result: &R, location: &HitTestLocation, offset: PhysicalOffset) -> bool;
     fn NodeAtPoint(
@@ -315,9 +327,12 @@ impl<R> Clone for LayerFragment<'_, R> {
 
 // Narrow source operations over the retained layer. Read-only iterator ports
 // borrow native PaintOrder/Canvas/FragmentData links without copying lists.
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl (HitTestResult, paint::queries::ResidentPaintHitTest,
+// resident::ResidentLayer). Folding needs a compiler: the PaintLayer walk is
+// generic over R and recurses through Box<dyn PaintLayerHitTest<R>> parents
+// and Rc<dyn LayerFragmentData> fragments, and LayerFragmentData /
+// LayerPaintProperties sit on paint's foreign ResidentPaintHitTest, so they
+// become free functions over it.
 pub trait PaintLayerHitTest<R: LayerHitTestResult> {
     fn Identity(&self) -> usize;
     fn Facts(&self) -> LayerFacts;

@@ -10,6 +10,7 @@ use crate::core::layout::hit_test_result::{CaretPositionQuery, HitTestPositionDa
 use ::layout::input::Node;
 use foundation::{Persistent, PhysicalOffset};
 
+// Kept: embedder service; the Page (browser) owns the frame view geometry.
 pub trait ResidentEditingPositionQueries {
     /// LocalFrameView::VisibleContentRect(kExcludeScrollbars).
     fn VisibleContentRectExcludingScrollbars(&self) -> foundation::gfx::RectF;

@@ -24,6 +24,8 @@ pub fn EnclosingLinkEventParentOrSelf(
 /// Read-only Node::CanStartSelection facts. A caller encountering a locked
 /// ancestor must prepare that source layout-tree update before retrying.
 /// Source: node.cc:2038-2063.
+// Kept: two real impls (SelectionStartNodeFacts here, interaction_editing's
+// selection geometry node).
 pub trait SelectionStartNode {
     fn LockedAncestorPreventingPaint(&self) -> bool;
     fn IsEditable(&self) -> bool;

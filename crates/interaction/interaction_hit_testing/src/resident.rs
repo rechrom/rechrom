@@ -36,9 +36,10 @@ use std::marker::PhantomData;
 
 /// DOM and the existing geometry owners supply their canonical query results.
 /// This port does not select descendants, phases, targets, or cursor policy.
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl, resident::query_services::ResidentQueryServices.
+// Folding needs a compiler: every resident adapter holds
+// &dyn ResidentHitTestServices<L> and ResidentFragment is generic over L, so
+// naming the concrete services fixes L = () across all resident projections.
 pub trait ResidentHitTestServices<L: ?Sized> {
     fn RecordNativeHitTestResult(
         &self,
@@ -660,9 +661,10 @@ pub type ResidentLayerResult<'r> = HitTestResult<'r, ()>;
 
 /// Live document/frame facts absent from the native Layout/Paint owner. These
 /// queries project owners; traversal remains in the translated source modules.
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
+// TODO(I3): one impl, resident::query_services::ResidentQueryServices.
+// Folding needs a compiler: every resident adapter holds
+// &dyn ResidentHitTestServices<L> and ResidentFragment is generic over L, so
+// naming the concrete services fixes L = () across all resident projections.
 pub trait ResidentLayerServices: ResidentHitTestServices<()> {
     fn QueryError(&self) -> Option<query_services::ResidentQueryError> {
         None
