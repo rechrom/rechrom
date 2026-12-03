@@ -10,6 +10,9 @@ pub use compositor_tree::transform::PropertyTreeTransform;
 pub use compositor_tree::effect_node::EffectTreeFilters as PropertyTreeFilters;
 // Canonical native value owner; no duplicate flags representation.
 pub use compositor_values::render_surface_flags::RenderSurfacePropertyChangedFlags;
+// Kept: impl family (compositor plan). The shared PropertyTrees are generic
+// over their render-surface slot: NoRenderSurface here, RenderSurfaceImpl in
+// the compositor.
 pub trait PropertyTreeRenderSurface {
     fn id(&self) -> super::input_types::ElementId;
     fn set_effect_tree_index(&mut self, id: i32);
@@ -42,10 +45,13 @@ impl PropertyTreeRenderSurface for NoRenderSurface {
         match *self {}
     }
 }
+// Kept: impl family (compositor plan). Implemented by the impl LayerTreeImpl.
 pub trait PropertyTreeRenderSurfaceFactory<R: PropertyTreeRenderSurface> {
     fn CreateRenderSurface(&mut self, id: super::input_types::ElementId) -> Box<R>;
 }
 /// Viz requests retain owned lifetime and abort-on-drop behavior in the backend.
+// Kept: impl family (compositor plan). The bound of `CommitTypes::CopyOutputRequest`,
+// which the compositor's generic draw and render-surface code names.
 pub trait PropertyTreeCopyOutputRequest {
     fn has_area(&self) -> bool;
     fn area(&self) -> super::geometry::Rect;
@@ -84,6 +90,8 @@ impl PropertyTreeCopyOutputRequest for viz_common::copy_output_request::CopyOutp
         Self::SetScaleRatio(self, from, to);
     }
 }
+// Kept: three implementations (the feature values here and the compositor's
+// draw and render services).
 pub trait PropertyTreeFeatures {
     fn SizeOopifEffectSurfacesAtExternalScale(&self) -> bool;
 }
@@ -112,6 +120,8 @@ impl PropertyTreeFeatures for PropertyTreeFeatureValues {
     }
 }
 
+// Kept: impl family (compositor plan). Implemented by the impl LayerTreeImpl
+// scroll facade.
 pub trait PropertyTreeScrollLayerTree<T: PropertyTreeTransform> {
     fn DidUpdateScrollOffset(
         &mut self,
@@ -122,6 +132,8 @@ pub trait PropertyTreeScrollLayerTree<T: PropertyTreeTransform> {
     );
     fn DidAnimateScrollOffset(&mut self);
 }
+// Kept: impl family (compositor plan). cc::MutatorHost query the shared scroll
+// tree makes; the compositor passes its impl MutatorHost as `dyn`.
 pub trait PropertyTreeMutatorHost {
     fn ScrollOffsetAnimationWasInterrupted(&self, id: super::input_types::ElementId) -> bool;
 }

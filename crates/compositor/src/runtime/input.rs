@@ -97,7 +97,7 @@ pub trait EventMetricsScopedMonitor {
 pub trait InputTraceSpan {}
 /// The std::unique_ptr<MutatorHost> of LayerTreeHostImpl
 /// (cc/trees/mutator_host.h), shared with the main half.
-pub use layerize::commit::mutator_host::{MutatorHost, MutatorHostBackend};
+pub use layerize::commit::mutator_host::MutatorHost;
 
 // Source dependency: cc/metrics/event_metrics.h:779-795. Native event lists
 // preserve the original driving thread; the event objects are moved, not copied.

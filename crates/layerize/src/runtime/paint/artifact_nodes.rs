@@ -4,7 +4,7 @@
 use super::*;
 use crate::runtime::types::{NodeId, PaintSkiaBackend};
 use crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache;
-impl<R: PaintSkiaBackend> TransformNode<R> {
+impl TransformNode {
     pub fn HasDirectCompositingReasons(&self) -> bool {
         read(|a| {
             self.node().HasDirectCompositingReasons(a)
@@ -52,7 +52,7 @@ impl<R: PaintSkiaBackend> TransformNode<R> {
         self.node().ToString()
     }
 }
-impl<R: PaintSkiaBackend> EffectNode<R> {
+impl EffectNode {
     pub fn CanvasChildId(&self) -> NodeId {
         read(|a| {
             NodeId(self.node().CanvasChildId(a))
@@ -63,12 +63,12 @@ impl<R: PaintSkiaBackend> EffectNode<R> {
             self.node().HasCanvasChildState(a)
         })
     }
-    pub fn CanvasChildContentTransform(&self) -> TransformNode<R> {
+    pub fn CanvasChildContentTransform(&self) -> TransformNode {
         read(|a| {
             super::TransformNode::from_arc(self.node().CanvasChildContentTransform(a).clone())
         })
     }
-    pub fn CanvasChildContentClip(&self) -> ClipNode<R> {
+    pub fn CanvasChildContentClip(&self) -> ClipNode {
         read(|a| {
             super::ClipNode::from_arc(self.node().CanvasChildContentClip(a).clone())
         })
@@ -100,7 +100,7 @@ impl<R: PaintSkiaBackend> EffectNode<R> {
         self.node().ToString()
     }
 }
-impl<R: PaintSkiaBackend> ClipNode<R> {
+impl ClipNode {
     pub fn DebugPointer(&self) -> String {
         format!("{:p}", Arc::as_ptr(self.as_arc()))
     }
@@ -108,11 +108,11 @@ impl<R: PaintSkiaBackend> ClipNode<R> {
         self.node().ToString()
     }
 }
-impl<R: PaintSkiaBackend> PropertyTreeState<R> {
-    pub fn SetEffectNode(&mut self, n: EffectNode<R>) {
+impl PropertyTreeState {
+    pub fn SetEffectNode(&mut self, n: EffectNode) {
         self.set_effect(n)
     }
-    pub fn SetClipNode(&mut self, n: ClipNode<R>) {
+    pub fn SetClipNode(&mut self, n: ClipNode) {
         self.set_clip(n)
     }
     pub fn ClearChangedToRoot(&self, s: i32) {
@@ -157,7 +157,7 @@ pub fn DisplayItemForeignLayerBorrow(item: &DisplayItem) -> crate::cc::layers::l
         .borrow()
 }
 // Source: scrollbar_display_item.h ScrollTranslation().
-pub fn DisplayItemScrollTranslation(item: &DisplayItem) -> Option<TransformNode<crate::commit::skia_region::SkRegion>> {
+pub fn DisplayItemScrollTranslation(item: &DisplayItem) -> Option<TransformNode> {
     item.scroll_translation
         .as_ref()
         .map(|n| TransformNode::from_arc(n.clone()))
@@ -180,6 +180,6 @@ pub fn DisplayItemGetType(item: &DisplayItem) -> ArtifactDisplayItemType {
     }
     D::Other
 }
-pub trait CpuCanvasSnapshot<R: PaintSkiaBackend> {
-    fn Snapshot(&self, child: NodeId) -> Option<CpuPaintRecord<R>>;
+pub trait CpuCanvasSnapshot {
+    fn Snapshot(&self, child: NodeId) -> Option<CpuPaintRecord<SkRegion>>;
 }

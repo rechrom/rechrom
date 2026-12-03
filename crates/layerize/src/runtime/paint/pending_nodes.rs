@@ -48,7 +48,7 @@ fn blend(n: &paint_property_tree::EffectPaintPropertyNodeState) -> BlendMode {
 // Source: third_party/blink/renderer/platform/graphics/paint/transform_paint_property_node.h:185-435.
 // Every field is projected from its actual Paint owner. Transform-cache queries
 // enter the canonical cache rather than materializing an ancestry snapshot.
-impl<R: PaintSkiaBackend> TransformNode<R> {
+impl TransformNode {
     pub fn CcNodeId(&self, s: i32) -> i32 {
         paint_artifact::property_cell::with_access(|a| self.node().lifecycle.cc_node_id(a, s))
     }
@@ -265,7 +265,7 @@ impl<R: PaintSkiaBackend> TransformNode<R> {
             Vector2dF::new(translation[0], translation[1])
         })
     }
-    pub fn Matrix(&self) -> crate::runtime::geometry::Transform<R> {
+    pub fn Matrix(&self) -> crate::commit::transform::Transform<SkRegion> {
         crate::adapter::paint_geometry::GeometryMapperNode::Matrix(self)
     }
     pub fn Origin(&self) -> crate::adapter::geometry::Point3F {
@@ -286,7 +286,7 @@ impl<R: PaintSkiaBackend> TransformNode<R> {
         crate::adapter::paint_geometry::GeometryMapperNode::ScrollContainerRect(self)
     }
 }
-impl<R: PaintSkiaBackend> EffectNode<R> {
+impl EffectNode {
     pub fn CcNodeId(&self, s: i32) -> i32 {
         paint_artifact::property_cell::with_access(|a| self.node().lifecycle.cc_node_id(a, s))
     }
@@ -304,7 +304,7 @@ impl<R: PaintSkiaBackend> EffectNode<R> {
     pub fn ParentUnalias(&self) -> Self {
         self.parent_handle().expect("source effect parent")
     }
-    pub fn LocalTransformSpaceUnalias(&self) -> TransformNode<R> {
+    pub fn LocalTransformSpaceUnalias(&self) -> TransformNode {
         read(|a| {
             super::TransformNode::from_arc(self.node().LocalTransformSpace(a).clone())
         })
@@ -381,7 +381,7 @@ impl<R: PaintSkiaBackend> EffectNode<R> {
             self.node().MayHaveBackdropEffect(a)
         })
     }
-    pub fn OutputClip(&self) -> Option<ClipNode<R>> {
+    pub fn OutputClip(&self) -> Option<ClipNode> {
         read(|a| {
             self.node().state(a)
                 .output_clip
@@ -421,12 +421,12 @@ impl<R: PaintSkiaBackend> EffectNode<R> {
             })
         })
     }
-    pub fn PropertyTreeBackdropFilterBounds(&self) -> Option<R::Path> {
+    pub fn PropertyTreeBackdropFilterBounds(&self) -> Option<<SkRegion as cc_paint::skia_backend::RecordSkiaBackend>::Path> {
         read(|a| {
             self.node().state(a)
                 .backdrop_filter_bounds
                 .as_ref()
-                .map(|path| R::FromPaintPath(path.as_ref()))
+                .map(|path| <SkRegion as cc_paint::skia_backend::RecordSkiaBackend>::FromPaintPath(path.as_ref()))
         })
     }
     pub fn BackdropMaskElementId(&self) -> ElementId {
@@ -457,7 +457,7 @@ impl<R: PaintSkiaBackend> EffectNode<R> {
         })
     }
 }
-impl<R: PaintSkiaBackend> ClipNode<R> {
+impl ClipNode {
     pub fn CcNodeId(&self, sequence: i32) -> i32 {
         paint_artifact::property_cell::with_access(|a| self.node().lifecycle.cc_node_id(a, sequence))
     }
@@ -473,7 +473,7 @@ impl<R: PaintSkiaBackend> ClipNode<R> {
     pub fn ParentUnalias(&self) -> Self {
         self.parent_handle().expect("source clip parent")
     }
-    pub fn LocalTransformSpaceUnalias(&self) -> TransformNode<R> {
+    pub fn LocalTransformSpaceUnalias(&self) -> TransformNode {
         read(|a| super::TransformNode::from_arc(self.node().LocalTransformSpace(a).clone()))
     }
     pub fn PaintClipRectRect(&self) -> RectF {
@@ -508,7 +508,7 @@ impl<R: PaintSkiaBackend> ClipNode<R> {
     pub fn HasClipPath(&self) -> bool {
         read(|a| self.node().ClipPath(a).is_some())
     }
-    pub fn PixelMovingFilter(&self) -> Option<EffectNode<R>> {
+    pub fn PixelMovingFilter(&self) -> Option<EffectNode> {
         read(|a| self.node().PixelMovingFilter(a).map(|e| super::EffectNode::from_arc(e.clone())))
     }
 }

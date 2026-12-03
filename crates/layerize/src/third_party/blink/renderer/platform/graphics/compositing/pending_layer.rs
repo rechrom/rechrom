@@ -43,7 +43,7 @@ use crate::{
         geometry_mapper_clip_cache::OverlayScrollbarClipBehavior,
     },
 };
-use paint::artifact::ArtifactAccess;
+use ::paint::artifact::ArtifactAccess;
 use std::{
     collections::{HashMap, HashSet},
     fmt,

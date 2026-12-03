@@ -8,7 +8,6 @@
 
 use std::{
     hash::{Hash, Hasher},
-    marker::PhantomData,
     ops::Range,
     sync::Arc,
 };
@@ -22,14 +21,13 @@ use paint_artifact::paint_property_tree;
 // commit vocabulary shared with the impl half.
 pub use crate::commit::paint::*;
 mod artifact_nodes;
-mod artifact_record;
 mod conversion_nodes;
 mod scroll_nodes;
 mod scrollbar;
-pub use artifact_nodes::{CpuCanvasSnapshot, CpuLayersAsJson};
+pub use artifact_nodes::*;
 pub use scrollbar::{Scrollbar, ScrollbarCanvas};
 mod reasons;
-pub use reasons::CpuCompositingReasons;
+pub use reasons::{CompositingReason, CpuCompositingReasons};
 mod geometry_nodes;
 mod invalidation;
 pub use invalidation::*;
@@ -39,6 +37,7 @@ mod pending_nodes;
 mod pending_values;
 pub use pending_values::*;
 mod property_state;
+pub use property_state::PendingUpcastResult;
 mod layer_services;
 pub use layer_services::*;
 mod subset;
@@ -49,7 +48,8 @@ pub use validation::{PaintInputError, ValidateArtifact};
 // Skia CPU paint platform (moved from compositor/src/runtime/paint/services.rs).
 mod services;
 pub use services::{
-    NewCpuMainPaintServices, PaintConfigurationError, SkiaPaintDiagnostics, SkiaPaintPlatform,
+    CpuPictureRecorder, NewCpuMainPaintServices, PaintConfigurationError, SkiaPaintDiagnostics,
+    SkiaPaintPlatform,
     SkiaPaintValueServices, SkiaRasterTrackingServices,
 };
 
@@ -60,15 +60,7 @@ pub struct PaintInput {
 }
 
 impl PaintInput {
-    pub fn ViewportProperties<R, B>(
-        &self,
-    ) -> crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::ViewportProperties<B>
-    where
-        B: crate::adapter::pending_layer::PendingLayerTypes<
-            TransformNode = TransformNode<R>,
-            ClipNode = ClipNode<R>,
-        >,
-    {
+    pub fn ViewportProperties(&self) -> crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::ViewportProperties {
         let viewport = self
             .artifact
             .compositor_viewport
@@ -90,7 +82,7 @@ impl PaintInput {
             }
         }
     }
-    pub fn ScrollTranslationNodes<R>(&self) -> impl Iterator<Item = TransformNode<R>> + '_ {
+    pub fn ScrollTranslationNodes(&self) -> impl Iterator<Item = TransformNode> + '_ {
         self.artifact
             .compositor_viewport
             .as_ref()
@@ -170,20 +162,18 @@ macro_rules! node_handle {
         /// Retains the actual live node (Chromium's `const Node*`); its links
         /// are read through the node itself. Equality and hash are the node's
         /// identity.
-        pub struct $handle<R> {
+        pub struct $handle {
             node: Arc<paint_property_tree::$node>,
-            backend: PhantomData<fn() -> R>,
         }
-        impl<R> Clone for $handle<R> {
+        impl Clone for $handle {
             fn clone(&self) -> Self {
                 Self::from_arc(Arc::clone(&self.node))
             }
         }
-        impl<R> $handle<R> {
+        impl $handle {
             pub fn from_arc(node: Arc<paint_property_tree::$node>) -> Self {
                 Self {
                     node,
-                    backend: PhantomData,
                 }
             }
             /// This node's current parent.
@@ -258,18 +248,18 @@ macro_rules! node_handle {
                 paint_artifact::property_cell::with_access(|a| self.node.lifecycle.set_cc_node_id(a, sequence_number, node_id));
             }
         }
-        impl<R> PartialEq for $handle<R> {
+        impl PartialEq for $handle {
             fn eq(&self, other: &Self) -> bool {
                 self.identity() == other.identity()
             }
         }
-        impl<R> Eq for $handle<R> {}
-        impl<R> Hash for $handle<R> {
+        impl Eq for $handle {}
+        impl Hash for $handle {
             fn hash<H: Hasher>(&self, hasher: &mut H) {
                 self.identity().hash(hasher);
             }
         }
-        impl<R> std::fmt::Debug for $handle<R> {
+        impl std::fmt::Debug for $handle {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 f.debug_tuple(stringify!($handle))
                     .field(&self.identity())
@@ -285,13 +275,13 @@ node_handle!(ScrollNode, ScrollPaintPropertyNode);
 
 /// The native three-node state. Clone retains only its three actual Arc nodes.
 /// No property node, directory, ancestry or recorded state is materialized.
-pub struct PropertyTreeState<R> {
-    transform_: TransformNode<R>,
-    clip_: ClipNode<R>,
-    effect_: EffectNode<R>,
+pub struct PropertyTreeState {
+    transform_: TransformNode,
+    clip_: ClipNode,
+    effect_: EffectNode,
 }
 
-impl<R> Clone for PropertyTreeState<R> {
+impl Clone for PropertyTreeState {
     fn clone(&self) -> Self {
         Self {
             transform_: self.transform_.clone(),
@@ -300,7 +290,7 @@ impl<R> Clone for PropertyTreeState<R> {
         }
     }
 }
-impl<R> std::fmt::Debug for PropertyTreeState<R> {
+impl std::fmt::Debug for PropertyTreeState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PropertyTreeState")
             .field("transform", &self.transform_)
@@ -309,15 +299,15 @@ impl<R> std::fmt::Debug for PropertyTreeState<R> {
             .finish()
     }
 }
-impl<R> PartialEq for PropertyTreeState<R> {
+impl PartialEq for PropertyTreeState {
     fn eq(&self, other: &Self) -> bool {
         self.transform_ == other.transform_
             && self.clip_ == other.clip_
             && self.effect_ == other.effect_
     }
 }
-impl<R> Eq for PropertyTreeState<R> {}
-impl<R> Default for PropertyTreeState<R> {
+impl Eq for PropertyTreeState {}
+impl Default for PropertyTreeState {
     fn default() -> Self {
         // PropertyTreeState::Root() (property_tree_state.h:275-280) is a
         // `const&` to the sequence's sentinels: retain each root node once.
@@ -325,10 +315,10 @@ impl<R> Default for PropertyTreeState<R> {
     }
 }
 
-impl<R> PropertyTreeState<R> {
+impl PropertyTreeState {
     /// The three-node state of `transform`, `clip` and `effect`
     /// (property_tree_state.h:91-96), without passing through the root.
-    pub fn new(transform: TransformNode<R>, clip: ClipNode<R>, effect: EffectNode<R>) -> Self {
+    pub fn new(transform: TransformNode, clip: ClipNode, effect: EffectNode) -> Self {
         Self {
             transform_: transform,
             clip_: clip,
@@ -349,22 +339,22 @@ impl<R> PropertyTreeState<R> {
             effect: self.effect_.node.clone(),
         }
     }
-    pub fn transform(&self) -> TransformNode<R> {
+    pub fn transform(&self) -> TransformNode {
         self.transform_.clone()
     }
-    pub fn clip(&self) -> ClipNode<R> {
+    pub fn clip(&self) -> ClipNode {
         self.clip_.clone()
     }
-    pub fn effect(&self) -> EffectNode<R> {
+    pub fn effect(&self) -> EffectNode {
         self.effect_.clone()
     }
-    pub fn set_transform(&mut self, node: TransformNode<R>) {
+    pub fn set_transform(&mut self, node: TransformNode) {
         self.transform_ = node;
     }
-    pub fn set_clip(&mut self, node: ClipNode<R>) {
+    pub fn set_clip(&mut self, node: ClipNode) {
         self.clip_ = node;
     }
-    pub fn set_effect(&mut self, node: EffectNode<R>) {
+    pub fn set_effect(&mut self, node: EffectNode) {
         self.effect_ = node;
     }
     /// Chromium: property_tree_state.h:142-146 and the four property-node
@@ -401,76 +391,4 @@ fn clear_effect_changed(node: &paint_property_tree::EffectPaintPropertyNode, seq
     paint_artifact::property_cell::with_access(|a| node.ClearChangedToRoot(a, sequence_number));
 }
 
-// This is a direct native value projection, independent of a complete PAC
-// family. The mapper implementation remains the Paint owner's responsibility.
-impl<M, R> crate::adapter::paint_geometry::PaintChunkView<M> for PaintChunk
-where
-    M: crate::adapter::paint_geometry::ChunkGeometryMapper<
-            PropertyTreeState = PropertyTreeState<R>,
-        > + ?Sized,
-{
-    fn properties_unalias(&self) -> PropertyTreeState<R> {
-        PropertyTreeState::from_source(&self.properties)
-    }
-    fn raster_effect_outset(&self) -> crate::adapter::paint_geometry::RasterEffectOutset {
-        use crate::adapter::paint_geometry::RasterEffectOutset as Output;
-        match self.raster_effect_outset {
-            paint::artifact::RasterEffectOutset::kNone => Output::kNone,
-            paint::artifact::RasterEffectOutset::kHalfPixel => Output::kHalfPixel,
-            paint::artifact::RasterEffectOutset::kWholePixel => Output::kWholePixel,
-        }
-    }
-}
 
-impl<B, R> crate::adapter::paint_artifact_compositor::ArtifactPaintChunk<B> for PaintChunk
-where
-    B: crate::adapter::paint_artifact_compositor::PaintArtifactCompositorTypes<
-        PaintChunk = PaintChunk,
-        TransformNode = TransformNode<R>,
-        ClipNode = ClipNode<R>,
-        EffectNode = EffectNode<R>,
-    >,
-{
-
-    fn CanMatchOldChunk(&self) -> bool {
-        paint::artifact::PaintChunk::CanMatchOldChunk(self)
-    }
-    fn SameRawTransform(&self, other: &PaintChunk) -> bool {
-        Arc::ptr_eq(&self.properties.transform, &other.properties.transform)
-    }
-    fn UnaliasedTransform(&self) -> TransformNode<R> {
-        TransformNode::from_arc(Arc::clone(&self.properties.transform))
-    }
-    fn UnaliasedClip(&self) -> ClipNode<R> {
-        ClipNode::from_arc(Arc::clone(&self.properties.clip))
-    }
-    fn UnaliasedEffect(&self) -> EffectNode<R> {
-        EffectNode::from_arc(Arc::clone(&self.properties.effect))
-    }
-    fn opaque_rect(&self) -> crate::adapter::geometry::Rect {
-        // The native producer's integer-cell opacity proof is retained before
-        // converting its scalar ABI to gfx's integer value representation.
-        let rect = self.rect_known_to_be_opaque.enclosed();
-        crate::adapter::geometry::Rect::new(
-            rect.x as i32,
-            rect.y as i32,
-            rect.width as i32,
-            rect.height as i32,
-        )
-    }
-    fn SameRawProperties(&self, other: &PaintChunk) -> bool {
-        self.properties.same_nodes(&other.properties)
-    }
-    fn IdToString(&self) -> String {
-        format!("{:?}", self.id)
-    }
-    fn RawTransformForDebug(&self) -> TransformNode<R> {
-        TransformNode::from_arc(Arc::clone(&self.properties.transform))
-    }
-    fn RawClipForDebug(&self) -> ClipNode<R> {
-        ClipNode::from_arc(Arc::clone(&self.properties.clip))
-    }
-    fn RawEffectForDebug(&self) -> EffectNode<R> {
-        EffectNode::from_arc(Arc::clone(&self.properties.effect))
-    }
-}

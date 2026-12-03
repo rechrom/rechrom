@@ -6,13 +6,13 @@
 //! BeginMainFrame.
 use super::LayerizeEngine;
 use crate::{
-    commit::{layerize_error::LayerizeError, layerize_family::LayerizeFamily, skia_region::SkRegion},
+    commit::layerize_error::LayerizeError,
     mutation::{LayerizeMutation, LayerizeUpdateInput, LayerizeUpdateResult},
     queries::LayerizeQuery,
 };
 use foundation::LifecycleInvalidation;
 
-impl<F: LayerizeFamily> LayerizeEngine<F> {
+impl LayerizeEngine {
     /// The single input door. Each variant calls the owner method Blink calls
     /// on the main LayerTreeHost, AnimationHost or PAC (see
     /// `LayerizeMutation`). The owners request their commit through ProxyMain
@@ -99,14 +99,14 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
     }
 
     /// The read door: a borrowed view over this live owner.
-    pub fn Query(&self) -> LayerizeQuery<'_, F> {
+    pub fn Query(&self) -> LayerizeQuery<'_> {
         LayerizeQuery::new(self)
     }
 }
 
-/// The canvas-child publication of `Update` is the CPU SkRegion recording
-/// (see `UpdatePaintArtifact`).
-impl<F: LayerizeFamily<Skia = SkRegion>> LayerizeEngine<F> {
+// The lifecycle door. The canvas-child publication of `Update` is the CPU
+// SkRegion recording (see `UpdatePaintArtifact`).
+impl LayerizeEngine {
     /// The lifecycle door: Blink's LocalFrameView::
     /// PushPaintArtifactToCompositor (local_frame_view.cc:3253-3348), run at
     /// the end of every lifecycle update that reached Paint
@@ -132,7 +132,7 @@ impl<F: LayerizeFamily<Skia = SkRegion>> LayerizeEngine<F> {
 #[allow(dead_code)]
 const _: () = {
     fn assert_send_ref<T: Send + ?Sized>(_: &T) {}
-    fn assertions(engine: &LayerizeEngine<crate::commit::MainFamily>) {
+    fn assertions(engine: &LayerizeEngine) {
         assert_send_ref(engine.Main());
     }
 };

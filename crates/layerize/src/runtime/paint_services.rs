@@ -2,19 +2,23 @@
 //! compositor/src/runtime/paint_services.rs; the impl half keeps only the
 //! value lease `CpuImplPaintServices` and the TreeSynchronizer trace binding).
 //! This owner holds independent raster value/diagnostic leases, never a Page,
-//! Layer, PAC or PaintArtifact backpointer. The family-generic impls bound
-//! only `F: LayerizeFamily<Skia = R>`.
-use super::{
-    paint::{self, CpuGeometryMapper},
-    types::PaintSkiaBackend,
-};
+//! Layer, PAC or PaintArtifact backpointer. It is concrete over the one cc
+//! family (`MainFamily`) and the one Skia value backend (`SkRegion`).
+use super::paint::{self, CpuGeometryMapper, SkiaPaintPlatform};
 use crate::{
     adapter::{
-        geometry::Vector2dF, input_types::ElementId, main_layer::MainLayerServices,
-        picture_layer::PictureLayerServices,
+        main_layer::MainLayerServices, picture_layer::PictureLayerServices,
     },
-    commit::layerize_family::LayerizeFamily,
+    commit::{
+        commit_family::MainFamily,
+        geometry::{Point, PointF, RRectF, Rect, RectF, Vector2dF},
+        input_types::ElementId,
+        paint::NodeId,
+        skia_region::SkRegion,
+        transform::Transform,
+    },
 };
+use compositor_values::color4f::Color4f;
 use std::sync::{
     atomic::{AtomicI32, Ordering},
     Arc,
@@ -22,48 +26,27 @@ use std::sync::{
 
 pub use crate::commit::main_paint_config::CpuPaintFeatures;
 
-/// Only native diagnostics and the external SkPicture recording target. All
-/// recording, invalidation, conversion and layerization policy stays canonical.
-pub trait CpuPaintPlatform<R: PaintSkiaBackend>: Send + Sync {
-    fn VlogIsOn(&self, level: i32) -> bool;
-    fn CrashKey(&self, name: &str, section: &str, value: String) -> paint::PaintTraceScope;
-    fn DumpWithoutCrashing(&self);
-    fn BeginPacUpdateTrace(&self) -> paint::PaintTraceScope;
-    fn ShouldRecordSubsampledMetric(&self, probability: f64) -> bool;
-    fn HistogramCounts100(&self, name: &str, value: i32);
-    fn ColorNameForLayoutTree(&self, color: crate::adapter::layer_tree_impl::Color4f) -> String;
-    fn CreateLoggingCanvas(&self) -> paint::CpuLoggingCanvas<R>;
-    fn Diagnostic(&self, message: &str);
-    fn TraceLayer(&self, event: &str, element: Option<ElementId>);
-    fn Vector2dFToString(&self, value: Vector2dF) -> String;
-    fn TraceScope(&self, category: &str, name: &str, count: Option<usize>);
-    /// Whether display-list trace snapshots are recorded.
-    fn TraceSnapshotsEnabled(&self) -> bool;
-    fn CreateObjectTracker(&self, layer_id: i32) -> paint::ObjectTracker;
-    fn BeginPushPropertiesTrace(&self) -> paint::PaintTraceScope;
-    fn BeginUpdateTrace(&self, source_frame_number: i32) -> paint::PaintTraceScope;
-    fn BeginUpdateLayerTask(&self, layer_id: i32, host_id: i32) -> paint::PaintTraceScope;
-    fn CreatePictureRecorder(&self) -> paint::CpuPictureRecorder<R>;
-}
-
 /// Main-thread (Layerize) paint services: PaintArtifactCompositor and
 /// PaintChunksToCcLayer conversion, the GeometryMapper, PaintRecord
 /// production and the main cc Layer services. Chromium reaches these from
 /// LocalFrameView::PushPaintArtifactToCompositor on the main thread
 /// (local_frame_view.cc:3348). The impl half never holds this owner; it
 /// receives [`CpuImplPaintServices`].
-pub struct CpuMainPaintServices<R: PaintSkiaBackend> {
+pub struct CpuMainPaintServices {
     pub features: CpuPaintFeatures,
-    values: Arc<dyn paint::CpuPaintValueServices<R>>,
-    mapper: Arc<CpuGeometryMapper<R>>,
-    platform: Arc<dyn CpuPaintPlatform<R>>,
+    values: Arc<dyn paint::CpuPaintValueServices<SkRegion>>,
+    mapper: Arc<CpuGeometryMapper>,
+    /// Native diagnostics and the external SkPicture recording target. All
+    /// recording, invalidation, conversion and layerization policy stays
+    /// canonical.
+    platform: Arc<SkiaPaintPlatform>,
 }
-impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
+impl CpuMainPaintServices {
     pub fn new(
         features: CpuPaintFeatures,
-        values: Arc<dyn paint::CpuPaintValueServices<R>>,
-        tracking: Arc<dyn paint::CpuRasterTrackingServices<R>>,
-        platform: Arc<dyn CpuPaintPlatform<R>>,
+        values: Arc<dyn paint::CpuPaintValueServices<SkRegion>>,
+        tracking: Arc<dyn paint::CpuRasterTrackingServices>,
+        platform: Arc<SkiaPaintPlatform>,
     ) -> Self {
         Self {
             mapper: Arc::new(CpuGeometryMapper::new(
@@ -81,29 +64,29 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
     ) -> Result<paint::PaintInput, paint::PaintInputError> {
         paint::PaintInput::new(artifact)
     }
-    pub fn GeometryMapper(&self) -> &Arc<CpuGeometryMapper<R>> {
+    pub fn GeometryMapper(&self) -> &Arc<CpuGeometryMapper> {
         &self.mapper
     }
-    pub fn CreatePaintOpBuffer(&self) -> paint::CpuPaintOpBuffer<R> {
+    pub fn CreatePaintOpBuffer(&self) -> paint::CpuPaintOpBuffer<SkRegion> {
         paint::CpuPaintOpBuffer::new(self.values.clone())
     }
     /// The shared cc/paint value capability; the impl half leases it as
     /// `CpuImplPaintServices`.
-    pub fn PaintValues(&self) -> Arc<dyn paint::CpuPaintValueServices<R>> {
+    pub fn PaintValues(&self) -> Arc<dyn paint::CpuPaintValueServices<SkRegion>> {
         self.values.clone()
     }
     /// The embedding's diagnostics/recording platform.
-    pub fn Platform(&self) -> &Arc<dyn CpuPaintPlatform<R>> {
+    pub fn Platform(&self) -> &Arc<SkiaPaintPlatform> {
         &self.platform
     }
-    pub fn CreateDisplayItemList(&self) -> paint::ContentDisplayItemList<R> {
+    pub fn CreateDisplayItemList(&self) -> paint::ContentDisplayItemList<SkRegion> {
         paint::ContentDisplayItemList::new_with_buffer(self.CreatePaintOpBuffer())
     }
 }
 // Source: cc/layers/layer.cc:79,97-100. AtomicSequenceNumber starts at zero;
 // canonical Layer::GetNextLayerId adds one at its original source call site.
 static NEXT_LAYER_ID: AtomicI32 = AtomicI32::new(0);
-impl<R: PaintSkiaBackend> MainLayerServices for CpuMainPaintServices<R> {
+impl MainLayerServices for CpuMainPaintServices {
     fn TraceLayer(&self, event: &str, element: Option<ElementId>) {
         self.platform.TraceLayer(event, element)
     }
@@ -123,7 +106,7 @@ impl<R: PaintSkiaBackend> MainLayerServices for CpuMainPaintServices<R> {
         self.features.scrolling_contents_cull_rect
     }
 }
-impl<R: PaintSkiaBackend, F: LayerizeFamily<Skia = R>> PictureLayerServices<F> for CpuMainPaintServices<R> {
+impl PictureLayerServices<MainFamily> for CpuMainPaintServices {
     fn CreateObjectTracker(&self, id: i32) -> paint::ObjectTracker {
         self.platform.CreateObjectTracker(id)
     }
@@ -136,345 +119,24 @@ impl<R: PaintSkiaBackend, F: LayerizeFamily<Skia = R>> PictureLayerServices<F> f
     fn BeginUpdateLayerTask(&self, id: i32, host: i32) -> paint::PaintTraceScope {
         self.platform.BeginUpdateLayerTask(id, host)
     }
-    fn CreatePictureRecorder(&self) -> paint::CpuPictureRecorder<R> {
+    fn CreatePictureRecorder(&self) -> paint::CpuPictureRecorder {
         self.platform.CreatePictureRecorder()
     }
 }
-impl<R: PaintSkiaBackend, F: LayerizeFamily<Skia = R>>
-    crate::adapter::paint_artifact_compositor::SynthesizedClipPaintServices<F>
-    for CpuMainPaintServices<R>
+impl 
+    crate::adapter::solid_color_layer::SolidColorLayerServices<MainFamily>
+    for CpuMainPaintServices
 {
-    fn CreateDisplayItemList(&self) -> paint::ContentDisplayItemList<R> {
-        Self::CreateDisplayItemList(self)
-    }
-    fn NewPaintFlags(&self) -> paint::CpuPaintFlags<R> {
-        Default::default()
-    }
-    fn SetAntiAlias(&self, flags: &mut paint::CpuPaintFlags<R>, value: bool) {
-        flags.setAntiAlias(value)
-    }
-    fn PushDrawRRect(
-        &self,
-        list: &mut paint::ContentDisplayItemList<R>,
-        r: &crate::commit::skia_region::SkRoundedRect,
-        flags: paint::CpuPaintFlags<R>,
-    ) {
-        let rect = crate::commit::skia_region::SkRoundedRectValue(r);
-        list.push(paint::CpuPaintOp::DrawRRect(rect, flags));
-    }
-}
-impl<R: PaintSkiaBackend, F: LayerizeFamily<Skia = R>>
-    crate::adapter::solid_color_layer::SolidColorLayerServices<F>
-    for CpuMainPaintServices<R>
-{
-    fn CreateSolidPictureRecorder(&self) -> paint::CpuPictureRecorder<R> {
+    fn CreateSolidPictureRecorder(&self) -> paint::CpuPictureRecorder {
         self.platform.CreatePictureRecorder()
-    }
-}
-impl<R: PaintSkiaBackend, F: LayerizeFamily<Skia = R>> crate::adapter::pending_layer::PendingLayerServices<F>
-    for CpuMainPaintServices<R>
-{
-    fn CreateSolidColorLayer(
-        &mut self,
-        services: &dyn MainLayerServices,
-    ) -> crate::cc::layers::layer::LayerRef<F> {
-        crate::cc::layers::solid_color_layer::SolidColorLayer::Create(services)
     }
 }
 
-use crate::adapter::{
-    geometry::{Point, PointF, RRectF, Rect, RectF},
-    layer_tree_impl::Color4f,
-    main_layer::LayerContext,
-    paint_geometry::MaskGeometryMapper,
-    pending_layer::{PendingLayerColor, PendingLayerGeometry, PendingMappedVisualRect},
-};
+use crate::adapter::main_layer::LayerContext;
 use crate::third_party::blink::renderer::platform::graphics::paint::{
     float_clip_rect::FloatClipRect, geometry_mapper::GeometryMapper,
     geometry_mapper_clip_cache::OverlayScrollbarClipBehavior,
 };
-// Source primitive: ui/gfx/color_utils.cc:577-614. Native SkColor channels are
-// quantized before blending and ClampRound'ed afterwards, as in the source.
-impl<R: PaintSkiaBackend> PendingLayerColor for CpuMainPaintServices<R> {
-    fn GetResultingPaintColor(&self, f: Color4f, b: Color4f) -> Color4f {
-        let q = |v: f32| (v * 255.).round().clamp(0., 255.);
-        let (fa, ba) = (q(f.alpha), q(b.alpha));
-        let alpha = fa / 255.;
-        let f = [q(f.red), q(f.green), q(f.blue), 255.];
-        let b = [q(b.red), q(b.green), q(b.blue), ba];
-        let value = if alpha == 0. {
-            b
-        } else if alpha == 1. {
-            f
-        } else {
-            let n = 255. * alpha + ba * (1. - alpha);
-            if n == 0. {
-                [0.; 4]
-            } else {
-                let fw = 255. * alpha / n;
-                let bw = ba * (1. - alpha) / n;
-                [
-                    (f[0] * fw + b[0] * bw).round(),
-                    (f[1] * fw + b[1] * bw).round(),
-                    (f[2] * fw + b[2] * bw).round(),
-                    n.round(),
-                ]
-            }
-        };
-        Color4f {
-            red: value[0] / 255.,
-            green: value[1] / 255.,
-            blue: value[2] / 255.,
-            alpha: value[3] / 255.,
-        }
-    }
-}
-impl<R: PaintSkiaBackend> MaskGeometryMapper for CpuMainPaintServices<R> {
-    type TransformPaintPropertyNode = paint::TransformNode<R>;
-    fn SourceToDestinationRectFromRoot(&self, d: &Self::TransformPaintPropertyNode, r: &mut RectF) {
-        GeometryMapper::<CpuGeometryMapper<R>>::SourceToDestinationRect(
-            &paint::PropertyTreeState::<R>::default().transform(),
-            d,
-            r,
-        )
-    }
-}
-impl<R: PaintSkiaBackend, F: LayerizeFamily<Skia = R>> PendingLayerGeometry<F> for CpuMainPaintServices<R> {
-    fn VisibilityLimit(&self, s: &paint::PropertyTreeState<R>) -> Option<RectF> {
-        GeometryMapper::<CpuGeometryMapper<R>>::VisibilityLimit(
-            &self.mapper,
-            s,
-        )
-    }
-    fn MightOverlapForCompositing(
-        &self,
-        a: RectF,
-        sa: &paint::PropertyTreeState<R>,
-        b: RectF,
-        sb: &paint::PropertyTreeState<R>,
-    ) -> bool {
-        GeometryMapper::<CpuGeometryMapper<R>>::MightOverlapForCompositing(
-            &self.mapper,
-            &a,
-            sa,
-            &b,
-            sb,
-        )
-    }
-    fn MapLocalToAncestorVisualRect(
-        &self,
-        s: &paint::PropertyTreeState<R>,
-        d: &paint::PropertyTreeState<R>,
-        r: RectF,
-    ) -> PendingMappedVisualRect {
-        let mut value = FloatClipRect::FromRect(r);
-        GeometryMapper::<CpuGeometryMapper<R>>::LocalToAncestorVisualRect(
-            &self.mapper,
-            s,
-            d,
-            &mut value,
-            OverlayScrollbarClipBehavior::kIgnoreOverlayScrollbarSize,
-            Default::default(),
-        );
-        PendingMappedVisualRect {
-            rect: *value.Rect(),
-            is_tight: value.IsTight(),
-        }
-    }
-    // Source: ui/gfx/geometry/rect_f.cc:338-370. Preserve float area/tie order.
-    fn MaximumCoveredRect(&self, a: RectF, b: RectF) -> RectF {
-        let mut max = a;
-        let area = |r: RectF| r.width() * r.height();
-        let mut ma = area(a);
-        if area(b) > ma {
-            max = b;
-            ma = area(b);
-        }
-        let x = a.x().max(b.x());
-        let y = a.y().max(b.y());
-        let r = a.right().min(b.right());
-        let bot = a.bottom().min(b.bottom());
-        let intersection = if x <= r && y <= bot {
-            RectF::new(x, y, r - x, bot - y)
-        } else {
-            RectF::default()
-        };
-        if intersection.width() != 0. || intersection.height() != 0. {
-            let vy = a.y().min(b.y());
-            let vertical = RectF::new(
-                intersection.x(),
-                vy,
-                intersection.width(),
-                a.bottom().max(b.bottom()) - vy,
-            );
-            if area(vertical) > ma {
-                max = vertical;
-                ma = area(vertical);
-            }
-            let hx = a.x().min(b.x());
-            let horizontal = RectF::new(
-                hx,
-                intersection.y(),
-                a.right().max(b.right()) - hx,
-                intersection.height(),
-            );
-            if area(horizontal) > ma {
-                max = horizontal;
-            }
-        }
-        max
-    }
-    fn UnionRects(&self, mut a: RectF, b: RectF) -> RectF {
-        a.Union(b);
-        a
-    }
-    // Source: ui/gfx/geometry/rect_conversions.cc:113-120.
-    fn ToRoundedRect(&self, r: RectF) -> Rect {
-        Rect::FromBounds(
-            r.x().round() as i32,
-            r.y().round() as i32,
-            r.right().round() as i32,
-            r.bottom().round() as i32,
-        )
-    }
-    fn MergeFixedLayersEnabled(&self) -> bool {
-        self.features.merge_fixed_layers
-    }
-    fn MergeStickyLayersEnabled(&self) -> bool {
-        self.features.merge_sticky_layers
-    }
-}
-impl<R: PaintSkiaBackend, F: LayerizeFamily<Skia = R>> crate::adapter::paint_artifact_compositor::SynthesizedClipServices<F>
-    for CpuMainPaintServices<R>
-{
-    fn NewUniqueObjectElementId(&self) -> ElementId {
-        <F as crate::adapter::property_tree_manager::PropertyTreeManagerTypes>::NewUniqueElementId()
-    }
-    fn Projection(
-        &self,
-        s: &paint::TransformNode<R>,
-        d: &paint::TransformNode<R>,
-    ) -> super::geometry::Transform<R> {
-        GeometryMapper::<CpuGeometryMapper<R>>::SourceToDestinationProjection(s, d)
-    }
-    fn ToSkRoundedRect(&self, r: &RRectF) -> crate::commit::skia_region::SkRoundedRect {
-        crate::commit::skia_region::MakeSkRoundedRect(r)
-    }
-    fn OffsetSkRoundedRect(&self, r: &mut crate::commit::skia_region::SkRoundedRect, v: Vector2dF) {
-        crate::commit::skia_region::OffsetSkRoundedRect(r, v)
-    }
-    fn MapRect(&self, t: &super::geometry::Transform<R>, r: Rect) -> Rect {
-        crate::adapter::geometry::ToEnclosingRect(t.MapRect(RectF::from(r)))
-    }
-    fn PostTranslate(&self, t: &mut super::geometry::Transform<R>, v: Vector2dF) {
-        crate::adapter::property_tree::PropertyTreeTransform::PostTranslate(t, v)
-    }
-    fn MakeIdentity(&self, t: &mut super::geometry::Transform<R>) {
-        *t = Default::default()
-    }
-    fn ClipPathEquals(
-        &self,
-        c: &paint::ClipNode<R>,
-        previous: &Option<Arc<::paint::artifact::paint_clip_path::PaintClipPath>>,
-    ) -> bool {
-        paint_artifact::property_cell::with_access(|a| c.node().ClipPathEquals(a, previous.as_ref()))
-    }
-}
-
-impl<R: PaintSkiaBackend, F: LayerizeFamily<Skia = R>>
-    crate::adapter::paint_artifact_compositor::PaintArtifactCompositorServices<F>
-    for CpuMainPaintServices<R>
-{
-    fn VlogIsOn(&self, l: i32) -> bool {
-        self.platform.VlogIsOn(l)
-    }
-    fn NullPointerForDebug(&self) -> String {
-        format!("{:p}", std::ptr::null::<()>())
-    }
-    fn CrashKey(&self, name: &str, section: &str, value: String) -> paint::PaintTraceScope {
-        self.platform.CrashKey(name, section, value)
-    }
-    fn DumpWithoutCrashing(&self) {
-        self.platform.DumpWithoutCrashing()
-    }
-    fn CanvasDrawElementEnabledByRuntimeFlag(&self) -> bool {
-        self.features.canvas_draw_element
-    }
-    fn LayerMergeDistanceLimit(&self) -> i32 {
-        self.features.layer_merge_distance_limit
-    }
-    // Source: property_tree_manager.cc:372-376. The source static is one immutable
-    // native identity, not a mutable owner registry or a Page-specific cache.
-    fn RootEffectElementId(&self) -> ElementId {
-        static ID: std::sync::OnceLock<ElementId> = std::sync::OnceLock::new();
-        *ID.get_or_init(||<F as crate::adapter::property_tree_manager::PropertyTreeManagerTypes>::NewUniqueElementId())
-    }
-    // Source: platform/graphics/compositor_element_id.cc:51-56.
-    fn CompositorElementIdFromDomNodeId(&self, id: super::types::NodeId) -> ElementId {
-        assert!(id.0 >= 0);
-        let ns = foundation::CompositorElementIdNamespace::kDOMNodeId as u64;
-        ElementId::new(
-            (((id.0 as u64) << foundation::compositor_element_id::kCompositorNamespaceBitCount)
-                + ns)
-                << foundation::compositor_element_id::kCompositorReservedBitCount,
-        )
-    }
-    fn NewUpdateTrace(&self) -> paint::PaintTraceScope {
-        self.platform.BeginPacUpdateTrace()
-    }
-    fn ShouldRecordSubsampledMetric(&self, p: f64) -> bool {
-        self.platform.ShouldRecordSubsampledMetric(p)
-    }
-    fn HistogramCounts100(&self, name: &str, value: i32) {
-        self.platform.HistogramCounts100(name, value)
-    }
-    fn CanvasSnapshot(
-        &self,
-        callback: &Arc<dyn paint::CpuCanvasSnapshot<R>>,
-        child: super::types::NodeId,
-    ) -> Option<paint::CpuPaintRecord<R>> {
-        callback.Snapshot(child)
-    }
-    fn DomNodeIdFromCustomData(&self, id: u32) -> super::types::NodeId {
-        super::types::NodeId(id as i32)
-    }
-    fn AppendPendingLayerJson(
-        &self,
-        a: &mut Vec<serde_json::Value>,
-        v: crate::adapter::pending_layer::PendingLayerJson,
-    ) {
-        a.push(serde_json::json!({"debug_name":v.debug_name,"bounds":[v.bounds.x(),v.bounds.y(),v.bounds.width(),v.bounds.height()],"rect_known_to_be_opaque":[v.rect_known_to_be_opaque.x(),v.rect_known_to_be_opaque.y(),v.rect_known_to_be_opaque.width(),v.rect_known_to_be_opaque.height()],"text_known_to_be_on_opaque_background":v.text_known_to_be_on_opaque_background,"property_tree_state":v.property_tree_state,"offset_of_decomposited_transforms":[v.offset_of_decomposited_transforms.x(),v.offset_of_decomposited_transforms.y()],"paint_chunks":v.paint_chunks,"draws_content":v.draws_content,"is_solid_color":v.is_solid_color,"hit_test_opaqueness":v.hit_test_opaqueness}));
-    }
-    fn NewLayersAsJson(
-        &self,
-        f:crate::third_party::blink::renderer::platform::graphics::compositing::content_layer_client_impl::LayerTreeFlags,
-    ) -> paint::CpuLayersAsJson<F> {
-        paint::CpuLayersAsJson(crate::third_party::blink::renderer::platform::graphics::compositing::layers_as_json::LayersAsJSON::new(f))
-    }
-    fn Descriptions(&self, r: &paint::CpuCompositingReasons) -> Vec<&'static str> {
-        r.descriptions()
-    }
-    fn ShortNames(&self, r: &paint::CpuCompositingReasons) -> Vec<&'static str> {
-        r.short_names()
-    }
-    fn IsTracingRasterInvalidations(&self) -> bool {
-        self.mapper.IsTracingRasterInvalidations()
-    }
-    // Source: platform/graphics/compositor_element_id.cc:63-68.
-    fn IsScrollbarElementId(&self, id: ElementId) -> bool {
-        let ns = (id.GetInternalValue()
-            >> foundation::compositor_element_id::kCompositorReservedBitCount)
-            % foundation::CompositorElementIdNamespace::kMaxRepresentable;
-        ns == foundation::CompositorElementIdNamespace::kVerticalScrollbar as u64
-            || ns == foundation::CompositorElementIdNamespace::kHorizontalScrollbar as u64
-    }
-    fn DebugShowLayers(&self, json: serde_json::Value) {
-        self.platform.Diagnostic(&json.to_string())
-    }
-    fn DebugVlogLayers(&self, event: &str, json: serde_json::Value) {
-        self.platform.Diagnostic(&format!("{event}: {json}"))
-    }
-}
 
 /// Whether two artifact objects carry the one recording Paint kept without
 /// a PaintController cycle: every recording backing, resource catalog and
@@ -494,24 +156,10 @@ fn SharesRecording(previous: &paint::PaintArtifact, current: &paint::PaintArtifa
         }
 }
 
-/// This adapter has no resident state: the native factory takes all value
-/// capabilities from its call argument. It prevents overlapping mutable
-/// PendingServices/shared PACServices borrows of the same capability owner.
-struct CpuPendingLayerServices<R: PaintSkiaBackend>(std::marker::PhantomData<fn() -> R>);
-impl<R: PaintSkiaBackend, F: LayerizeFamily<Skia = R>> crate::adapter::pending_layer::PendingLayerServices<F>
-    for CpuPendingLayerServices<R>
-{
-    fn CreateSolidColorLayer(
-        &mut self,
-        services: &dyn MainLayerServices,
-    ) -> crate::cc::layers::layer::LayerRef<F> {
-        crate::cc::layers::solid_color_layer::SolidColorLayer::Create(services)
-    }
-}
-impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
+impl CpuMainPaintServices {
     /// Engine-internal construction of the actual canonical PAC. The caller
     /// attaches RootLayer to CpuMainLayerHost using its live main context.
-    pub fn CreateCompositor<F: LayerizeFamily<Skia = R>>(&self,callbacks:std::sync::Weak<dyn crate::cc::trees::property_tree::ScrollCallbacks>,c:&mut LayerContext<'_,F>)->crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::PaintArtifactCompositor<F>{
+    pub fn CreateCompositor(&self,callbacks:std::sync::Weak<super::pac_scroll::PacScrollCallbacks>,c:&mut LayerContext<'_>)->crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::PaintArtifactCompositor{
         crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::PaintArtifactCompositor::new(callbacks,c,self)
     }
     /// Source: PaintArtifactCompositor::DirectlyUpdateTransform and
@@ -524,11 +172,11 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
     /// whether every node was updated directly; otherwise the caller runs
     /// the full Paint, whose PaintArtifactCompositor::Update rewrites the
     /// rejected nodes (local_frame_view.cc:2965-2975,3348).
-    pub fn ApplyCompositedAnimationProperties<F: LayerizeFamily<Skia = R>>(
+    pub fn ApplyCompositedAnimationProperties(
         &self,
-        pac: &crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::PaintArtifactCompositor<F>,
+        pac: &crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::PaintArtifactCompositor,
         update: &::paint::artifact::CompositedAnimationPropertyUpdate,
-        context: &mut LayerContext<'_, F>,
+        context: &mut LayerContext<'_>,
     ) -> bool {
         let mut trace = browser_tracing::span(
             "compositor.layerize",
@@ -554,7 +202,7 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
         // same lifecycle's Paint.
         let mut rejected = 0usize;
         for node in &update.transforms {
-            let transform = paint::TransformNode::<R>::from_arc(node.clone());
+            let transform = paint::TransformNode::from_arc(node.clone());
             if pac.DirectlyUpdateTransform(&transform, context) {
                 paint_artifact::property_cell::with_access(|a| node.lifecycle.CompositorSimpleValuesUpdated(a));
             } else {
@@ -562,7 +210,7 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
             }
         }
         for node in &update.effects {
-            let effect = paint::EffectNode::<R>::from_arc(node.clone());
+            let effect = paint::EffectNode::from_arc(node.clone());
             if pac.DirectlyUpdateCompositedOpacityValue(&effect, context) {
                 paint_artifact::property_cell::with_access(|a| node.lifecycle.CompositorSimpleValuesUpdated(a));
             } else {
@@ -574,14 +222,14 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
         rejected == 0
     }
 
-    pub fn ApplyScrollbarPaintMutation<F: LayerizeFamily<Skia = R>>(
+    pub fn ApplyScrollbarPaintMutation(
         &self,
-        pac: &crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::PaintArtifactCompositor<F>,
+        pac: &crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::PaintArtifactCompositor,
         element: ElementId,
         opacity: f32,
         thumb_width: i32,
         needs_repaint: bool,
-        context: &mut LayerContext<'_, F>,
+        context: &mut LayerContext<'_>,
     ) -> bool {
         let mut trace = browser_tracing::span(
             "compositor.layerize",
@@ -604,23 +252,21 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
 
     /// Validation happens before any canonical owner is mutated. Input retains
     /// exactly the supplied artifact Arc; all layerization stays inside PAC.
-    pub fn UpdateCompositor<F: LayerizeFamily<Skia = R>>(
+    pub fn UpdateCompositor(
         &self,
-        pac:&mut crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::PaintArtifactCompositor<F>,
+        pac:&mut crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::PaintArtifactCompositor,
         input: paint::PaintInput,
         previous_artifact: Option<&Arc<paint::PaintArtifact>>,
-        requests: Vec<Box<<F as crate::commit::CommitTypes>::ViewTransitionRequest>>,
-        c: &mut LayerContext<'_, F>,
+        requests: Vec<Box<crate::commit::view_transition_request::ViewTransitionRequest>>,
+        c: &mut LayerContext<'_>,
         sequence: &mut i32,
     ) -> Result<(), paint::PaintInputError> {
         let mut classify_trace =
             browser_tracing::span("layerize", "Layerize.UpdateCompositor.Classify");
-        let viewport = input.ViewportProperties::<R, F>();
-        let mut pending = CpuPendingLayerServices(std::marker::PhantomData);
+        let viewport = input.ViewportProperties();
         let mut context =
-            crate::adapter::paint_artifact_compositor::PaintArtifactCompositorContext {
+            crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::PaintArtifactCompositorContext {
                 layer: c,
-                pending: &mut pending,
                 services: self,
                 property_tree_sequence_number: sequence,
             };
@@ -657,7 +303,7 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
                 {
                     continue;
                 }
-                let transform = paint::TransformNode::<R>::from_arc(node.clone());
+                let transform = paint::TransformNode::from_arc(node.clone());
                 if pac.DirectlyUpdateScrollOffsetTransform(&transform, context.layer) {
                     paint_artifact::property_cell::with_access(|a| node.lifecycle.CompositorSimpleValuesUpdated(a));
                     direct_scroll_updates += 1;
@@ -783,7 +429,7 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
             pac.Update(
                 input.artifact().clone(),
                 &viewport,
-                input.ScrollTranslationNodes::<R>().collect(),
+                input.ScrollTranslationNodes().collect(),
                 requests,
                 &mut context,
             );
@@ -829,7 +475,7 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
             //
             // Source: paint_property_tree_builder.cc:3801-3827;
             //         property_tree_manager.cc:138-177.
-            let transform = paint::TransformNode::<R>::from_arc(scroll_translation.clone());
+            let transform = paint::TransformNode::from_arc(scroll_translation.clone());
             let direct = pac.DirectlyUpdateScrollOffsetTransform(&transform, context.layer);
             if !direct {
                 // The direct transform path intentionally declines nodes that
@@ -842,15 +488,27 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
     }
 }
 
-impl<R: PaintSkiaBackend> crate::third_party::blink::renderer::platform::graphics::compositing::layers_as_json::LayersAsJsonColor for CpuMainPaintServices<R>{fn ColorNameForLayoutTree(&self,color:Color4f)->String{self.platform.ColorNameForLayoutTree(color)}}
 
 // Source: cc/trees/tree_synchronizer.cc TRACE_EVENT scopes, which
 // FinishCommit runs on impl with the main services lent to the commit.
 // Moved from compositor/src/runtime/paint_services.rs.
-impl<R: PaintSkiaBackend> crate::commit::main_callbacks::SynchronizationTrace
-    for CpuMainPaintServices<R>
+impl crate::commit::main_callbacks::SynchronizationTrace
+    for CpuMainPaintServices
 {
     fn TraceScope(&self, name: &str, count: Option<usize>) {
         self.Platform().TraceScope("cc", name, count)
     }
+}
+
+// Source: platform/graphics/compositor_element_id.cc:11-14,33-38
+// (CompositorElementIdFromUniqueObjectId(NewUniqueObjectId(),
+// kUniqueObjectId)): the element id of a synthesized clip or root effect.
+pub(crate) fn NewUniqueElementId() -> ElementId {
+    ElementId::new(
+        foundation::CompositorElementIdFromUniqueObjectId(
+            foundation::NewUniqueObjectId(),
+            foundation::CompositorElementIdNamespace::kUniqueObjectId,
+        )
+        .GetInternalValue(),
+    )
 }

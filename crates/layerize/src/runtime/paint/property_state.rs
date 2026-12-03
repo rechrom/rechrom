@@ -15,7 +15,7 @@ use crate::{
         property_types::BlendMode,
     },
     cc::trees::sticky_position_constraint::CanMergeResult,
-    runtime::types::PaintSkiaBackend,
+    commit::skia_region::SkRegion,
     third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache,
 };
 use paint_artifact::paint_property_tree;
@@ -36,16 +36,16 @@ enum TransformCompositingBoundaryType {
     ThroughMergeableCompositedScrollRangeDependent,
 }
 
-fn nearest_directly_composited_ancestor<R: PaintSkiaBackend>(
-    node: &TransformNode<R>,
-) -> Option<TransformNode<R>> {
+fn nearest_directly_composited_ancestor(
+    node: &TransformNode,
+) -> Option<TransformNode> {
     WithTransformCache(node, |cache| cache.nearest_directly_composited_ancestor())
 }
 
-fn nearest_composited_scroll_translation<R: PaintSkiaBackend>(
-    scroll_translation: &TransformNode<R>,
-    is_composited_scroll: &mut dyn FnMut(&TransformNode<R>) -> bool,
-) -> Option<TransformNode<R>> {
+fn nearest_composited_scroll_translation(
+    scroll_translation: &TransformNode,
+    is_composited_scroll: &mut dyn FnMut(&TransformNode) -> bool,
+) -> Option<TransformNode> {
     let mut current = scroll_translation.clone();
     loop {
         if is_composited_scroll(&current) {
@@ -56,17 +56,17 @@ fn nearest_composited_scroll_translation<R: PaintSkiaBackend>(
     }
 }
 
-fn requires_compositing_for_fixed_position_only<R>(node: &TransformNode<R>) -> bool {
+fn requires_compositing_for_fixed_position_only(node: &TransformNode) -> bool {
     super::read(|a| node.node().RequiresCompositingForFixedPositionOnly(a))
 }
 
-fn requires_compositing_for_sticky_position_only<R>(node: &TransformNode<R>) -> bool {
+fn requires_compositing_for_sticky_position_only(node: &TransformNode) -> bool {
     super::read(|a| node.node().RequiresCompositingForStickyPositionOnly(a))
 }
 
-fn can_merge_for_fixed_position<R: PaintSkiaBackend>(
-    first: &TransformNode<R>,
-    second: &TransformNode<R>,
+fn can_merge_for_fixed_position(
+    first: &TransformNode,
+    second: &TransformNode,
 ) -> bool {
     super::read(|a| first.node().CanMergeForFixedPosition(a, second.node()))
 }
@@ -80,9 +80,9 @@ fn source_rect(value: paint_artifact::PaintRect) -> Rect {
     ))
 }
 
-fn can_merge_for_sticky_position<R: PaintSkiaBackend>(
-    first: &TransformNode<R>,
-    second: &TransformNode<R>,
+fn can_merge_for_sticky_position(
+    first: &TransformNode,
+    second: &TransformNode,
 ) -> CanMergeResult {
     if !requires_compositing_for_sticky_position_only(first)
         || !requires_compositing_for_sticky_position_only(second)
@@ -158,12 +158,12 @@ fn can_merge_for_sticky_position<R: PaintSkiaBackend>(
     first_constraint.CanMerge(&second_constraint, scroll_range)
 }
 
-fn in_same_transform_compositing_boundary<R: PaintSkiaBackend>(
-    first: &TransformNode<R>,
-    second: &TransformNode<R>,
+fn in_same_transform_compositing_boundary(
+    first: &TransformNode,
+    second: &TransformNode,
     merge_fixed_layers: bool,
     merge_sticky_layers: bool,
-    is_composited_scroll: &mut dyn FnMut(&TransformNode<R>) -> bool,
+    is_composited_scroll: &mut dyn FnMut(&TransformNode) -> bool,
 ) -> TransformCompositingBoundaryType {
     let first_composited = nearest_directly_composited_ancestor(first);
     let second_composited = nearest_directly_composited_ancestor(second);
@@ -205,13 +205,13 @@ fn in_same_transform_compositing_boundary<R: PaintSkiaBackend>(
     }
 }
 
-fn clip_chain_in_transform_compositing_boundary<R: PaintSkiaBackend>(
-    node: &ClipNode<R>,
-    ancestor: &ClipNode<R>,
-    transform: &TransformNode<R>,
+fn clip_chain_in_transform_compositing_boundary(
+    node: &ClipNode,
+    ancestor: &ClipNode,
+    transform: &TransformNode,
     merge_fixed_layers: bool,
     merge_sticky_layers: bool,
-    is_composited_scroll: &mut dyn FnMut(&TransformNode<R>) -> bool,
+    is_composited_scroll: &mut dyn FnMut(&TransformNode) -> bool,
 ) -> bool {
     let mut current = node.clone();
     while current != *ancestor {
@@ -240,7 +240,7 @@ fn clip_chain_in_transform_compositing_boundary<R: PaintSkiaBackend>(
     true
 }
 
-impl<R: PaintSkiaBackend> PropertyTreeState<R> {
+impl PropertyTreeState {
     pub fn EffectRequiresCompositingForBackdropFilterMask(&self) -> bool {
         super::read(|a| self.effect_.node().RequiresCompositingForBackdropFilterMask(a))
     }
@@ -276,7 +276,7 @@ impl<R: PaintSkiaBackend> PropertyTreeState<R> {
         guest: &Self,
         merge_fixed_layers: bool,
         merge_sticky_layers: bool,
-        is_composited_scroll: &mut dyn FnMut(&TransformNode<R>) -> bool,
+        is_composited_scroll: &mut dyn FnMut(&TransformNode) -> bool,
     ) -> Option<PendingUpcastResult<Self>> {
         debug_assert_eq!(self.effect_, guest.effect_);
         let mut scroll_range_dependent = false;
@@ -339,7 +339,7 @@ impl<R: PaintSkiaBackend> PropertyTreeState<R> {
             scroll_range_dependent,
         })
     }
-    pub fn NearestScrollTranslationNode(&self) -> TransformNode<R> {
+    pub fn NearestScrollTranslationNode(&self) -> TransformNode {
         self.transform_.PropertyTreeNearestScrollTranslationNode()
     }
     pub fn SameNearestDirectlyCompositedAncestor(&self, other: &Self) -> bool {
@@ -349,16 +349,16 @@ impl<R: PaintSkiaBackend> PropertyTreeState<R> {
     pub fn ToDebugString(&self) -> String {
         self.as_source().ToString()
     }
-    pub fn TransformNode(&self) -> TransformNode<R> {
+    pub fn TransformNode(&self) -> TransformNode {
         self.transform_.clone()
     }
-    pub fn ClipNode(&self) -> ClipNode<R> {
+    pub fn ClipNode(&self) -> ClipNode {
         self.clip_.clone()
     }
-    pub fn EffectNode(&self) -> EffectNode<R> {
+    pub fn EffectNode(&self) -> EffectNode {
         self.effect_.clone()
     }
-    pub fn SetTransformNode(&mut self, transform: TransformNode<R>) {
+    pub fn SetTransformNode(&mut self, transform: TransformNode) {
         self.transform_ = transform;
     }
 }

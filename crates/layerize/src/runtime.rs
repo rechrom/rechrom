@@ -1,7 +1,7 @@
 //! Production bindings of the main-half translations to Paint's native
-//! values (PaintArtifact chunks, display items and property-node handles).
-//! They are generic over the compositor family; the compositor binds the
-//! concrete CPU family.
+//! values (PaintArtifact chunks, display items and property-node handles),
+//! concrete over the one commit family (`MainFamily`) and the `SkRegion`
+//! Skia value backend.
 
 pub mod paint;
 mod main_family;
@@ -16,16 +16,3 @@ pub mod main_host_params;
 pub(crate) mod pac_scroll;
 /// ProxyMain (cc/trees/proxy_main.cc), the main half of the commit protocol.
 pub mod proxy_main;
-
-// Module paths of the shared value roots under which the moved bindings name
-// them (the compositor keeps the same paths). Aliases only.
-pub(crate) mod geometry {
-    pub use crate::commit::transform::*;
-}
-pub(crate) mod metadata {
-    pub use crate::commit::viz_metadata::*;
-}
-pub(crate) mod types {
-    pub use crate::commit::paint::NodeId;
-    pub use crate::commit::skia_value_backend::PaintSkiaBackend;
-}

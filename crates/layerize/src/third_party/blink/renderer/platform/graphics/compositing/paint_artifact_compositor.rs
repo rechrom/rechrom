@@ -8,13 +8,10 @@
 use super::adjust_mask_layer_geometry::AdjustMaskLayerGeometry;
 use crate::{
     adapter::{
-        content_layer_client_impl::{ContentDisplayItemList as _, RasterInvalidator as _},
+        
         geometry::{Rect, RectF, ToEnclosingRect, Vector2dF},
         input_types::ElementId,
         main_layer::LayerContext,
-        paint_chunks_to_cc_layer::{
-            ConversionClipNode as _, ConversionDisplayItemList as _, ConversionOp, ConversionTransform as _,
-        },
     },
     cc::layers::{
         content_layer_client::ContentLayerClient,
@@ -33,11 +30,11 @@ use std::{
 // PropertyTreeManager read (Blink's `const XPaintPropertyNode*`, PaintChunk,
 // PaintArtifact ...), over the one Skia backend. Aliases only.
 pub(crate) type SkRegion = crate::commit::skia_region::SkRegion;
-pub(crate) type TransformPaintPropertyNode = rp::TransformNode<SkRegion>;
-pub(crate) type ClipPaintPropertyNode = rp::ClipNode<SkRegion>;
-pub(crate) type EffectPaintPropertyNode = rp::EffectNode<SkRegion>;
-pub(crate) type ScrollPaintPropertyNode = rp::ScrollNode<SkRegion>;
-pub(crate) type PropertyTreeState = rp::PropertyTreeState<SkRegion>;
+pub(crate) type TransformPaintPropertyNode = rp::TransformNode;
+pub(crate) type ClipPaintPropertyNode = rp::ClipNode;
+pub(crate) type EffectPaintPropertyNode = rp::EffectNode;
+pub(crate) type ScrollPaintPropertyNode = rp::ScrollNode;
+pub(crate) type PropertyTreeState = rp::PropertyTreeState;
 pub(crate) type PaintArtifact = rp::PaintArtifact;
 pub(crate) type PaintChunk = rp::PaintChunk;
 pub(crate) type DisplayItem = rp::DisplayItem;
@@ -45,11 +42,11 @@ pub(crate) type PaintChunkSubset = rp::PaintChunkSubset;
 pub(crate) type PaintPropertyChange = rp::PaintPropertyChange;
 pub(crate) type DomNodeId = crate::commit::paint::NodeId;
 pub(crate) type GfxTransform = crate::runtime::geometry::Transform<SkRegion>;
-pub(crate) type MainPaintServices = crate::runtime::paint_services::CpuMainPaintServices<SkRegion>;
-pub(crate) type GeometryMapperContext = rp::CpuGeometryMapper<SkRegion>;
+pub(crate) type MainPaintServices = crate::runtime::paint_services::CpuMainPaintServices;
+pub(crate) type GeometryMapperContext = rp::CpuGeometryMapper;
 pub(crate) type PaintRecord = rp::CpuPaintRecord<SkRegion>;
-pub(crate) type CanvasChildPaintRecord = rp::CpuCanvasChildPaintRecord<SkRegion>;
-pub(crate) type CanvasSnapshotCallback = Arc<dyn rp::CpuCanvasSnapshot<SkRegion>>;
+pub(crate) type CanvasChildPaintRecord = rp::CpuCanvasChildPaintRecord;
+pub(crate) type CanvasSnapshotCallback = Arc<dyn rp::CpuCanvasSnapshot>;
 pub(crate) type CompositingReasons = rp::CpuCompositingReasons;
 pub(crate) type ContentDisplayItemList = rp::ContentDisplayItemList<SkRegion>;
 pub(crate) type SkRoundedRect = crate::commit::skia_region::SkRoundedRect;
@@ -255,16 +252,16 @@ impl<'c> ContentLayerClient<ContentDisplayItemList, LayerContext<'c>> for Synthe
                 flags,
             ));
         } else {
-            list.Push(ConversionOp::Save);
+            list.push(rp::CpuPaintOp::Save);
             if self.projection_.IsIdentityOr2dTranslation() {
                 let t = self.projection_.To2dTranslation();
-                list.Push(ConversionOp::Translate(t.x(), t.y()));
+                list.push(rp::CpuPaintOp::Translate(t.x(), t.y()));
             } else {
-                list.Push(ConversionOp::Concat(self.projection_.clone()));
+                list.push(rp::CpuPaintOp::Concat(self.projection_.clone()));
             }
             if let Some(path) = &self.path_ {
-                list.Push(ConversionOp::ClipPath {
-                    path: path.clone(),
+                list.push(rp::CpuPaintOp::ClipPath {
+                    path: Arc::new(rp::CpuClipPath::FromPaintPath(path)),
                     difference: false,
                     antialias: true,
                 });
@@ -273,7 +270,7 @@ impl<'c> ContentLayerClient<ContentDisplayItemList, LayerContext<'c>> for Synthe
                 crate::commit::skia_region::SkRoundedRectValue(&self.rrect_),
                 flags,
             ));
-            list.Push(ConversionOp::Restore);
+            list.push(rp::CpuPaintOp::Restore);
         }
         let bounds = *self
             .layer_
@@ -362,7 +359,7 @@ use crate::runtime::paint::{
     ChunkTextKnownToBeOnOpaqueBackground, ChunkUnaliasedClip, ChunkUnaliasedEffect,
     ChunkUnaliasedTransform, DisplayItemsForChunk,
 };
-use crate::cc::{layers::layer::Layer, trees::property_tree::ScrollCallbacks};
+use crate::cc::layers::layer::Layer;
 use std::collections::HashMap;
 
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.h:120-130.
@@ -431,12 +428,12 @@ pub struct PaintArtifactCompositor {
     should_always_update_on_scroll_: bool,
     layer_debug_info_enabled_: bool,
     tracks_raster_invalidations_: bool,
-    scroll_callbacks_: std::sync::Weak<dyn ScrollCallbacks>,
+    scroll_callbacks_: std::sync::Weak<crate::runtime::pac_scroll::PacScrollCallbacks>,
 }
 impl PaintArtifactCompositor {
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.cc:113-128.
     pub fn new(
-        scroll_callbacks: std::sync::Weak<dyn ScrollCallbacks>,
+        scroll_callbacks: std::sync::Weak<crate::runtime::pac_scroll::PacScrollCallbacks>,
         c: &mut LayerContext<'_>,
         services: &MainPaintServices,
     ) -> Self {
@@ -637,8 +634,10 @@ impl OldPendingLayerMatcher {
 }
 
 use super::pending_layer::CompositingType;
-use crate::adapter::paint_chunks_to_cc_layer::{
-    ConversionHitTestData as _, ConversionPaintChunk as _,
+use super::paint_chunks_to_cc_layer::{
+    hit_test_data, layer_selection_data, region_capture_data, scroll_translation,
+    touch_action_rects, tracked_element_rects, wheel_event_rects, IsResizerScrollHitTest,
+    IsScrollbarHitTest,
 };
 use crate::runtime::paint::{
     ArtifactDisplayItemType, DisplayItemForeignLayerBorrow, DisplayItemGetType,
@@ -742,16 +741,12 @@ impl PaintArtifactCompositor {
         let access = ::paint::artifact::artifact_access();
         let chunk = ArtifactPaintChunk(artifact, &access, cursor)
             .expect("source current PaintChunk");
-        debug_assert!(chunk.hit_test_data().is_some());
+        debug_assert!(hit_test_data(chunk).is_some());
         debug_assert!(
-            chunk
-                .hit_test_data()
-                .unwrap()
-                .scroll_translation()
-                .is_some()
+            scroll_translation(hit_test_data(chunk).unwrap()).is_some()
         );
         debug_assert!((chunk.size() as usize) == 0);
-        let translation = chunk.hit_test_data().unwrap().scroll_translation().unwrap();
+        let translation = scroll_translation(hit_test_data(chunk).unwrap()).unwrap();
         debug_assert!(translation.ScrollNode().is_some());
         if translation.HasDirectCompositingReasons() {
             return true;
@@ -793,9 +788,9 @@ impl PaintArtifactCompositor {
     ) {
         let access = ::paint::artifact::artifact_access();
         let chunk = ArtifactPaintChunk(artifact, &access, cursor).unwrap();
-        let hit = chunk.hit_test_data();
+        let hit = hit_test_data(chunk);
         if let Some(translation) = hit
-            .and_then(|hit| hit.scroll_translation())
+            .and_then(scroll_translation)
         {
             let composited = self.ComputeNeedsCompositedScrolling(artifact, cursor);
             match self.painted_scroll_translations_.entry(translation) {
@@ -817,13 +812,13 @@ impl PaintArtifactCompositor {
         }
         if services.features.raster_inducing_scroll
             && (hit.is_some_and(|hit| {
-                hit.touch_action_rects().next().is_some()
-                    || hit.wheel_event_rects().next().is_some()
-                    || chunk.IsScrollbarHitTest()
-                    || chunk.IsResizerScrollHitTest()
-            }) || chunk.region_capture_data().is_some()
-                || chunk.tracked_element_rects().is_some()
-                || chunk.layer_selection_data().is_some())
+                touch_action_rects(hit).next().is_some()
+                    || wheel_event_rects(hit).next().is_some()
+                    || IsScrollbarHitTest(chunk)
+                    || IsResizerScrollHitTest(chunk)
+            }) || region_capture_data(chunk).is_some()
+                || tracked_element_rects(chunk).is_some()
+                || layer_selection_data(chunk).is_some())
         {
             let transform = ChunkPropertiesUnalias(chunk).TransformNode();
             let composited_ancestor = transform.NearestDirectlyCompositedAncestor();
@@ -859,9 +854,8 @@ impl PaintArtifactCompositor {
         services: &MainPaintServices,
     ) -> CompositingType {
         let access = ::paint::artifact::artifact_access();
-        let scroll_hit_test_requires_compositing = chunk
-            .hit_test_data()
-            .and_then(|data| data.scroll_translation())
+        let scroll_hit_test_requires_compositing = hit_test_data(chunk)
+            .and_then(scroll_translation)
             .map(|translation| {
                 self.ScrollState(services)
                     .NeedsCompositedScrolling(&translation)
@@ -2253,9 +2247,8 @@ impl FullUpdateAdapter<'_, '_, '_, '_, '_> {
             let chunk = ArtifactPaintChunk(&self.artifact, &access, index).unwrap();
             ChunkPropertiesUnalias(chunk)
                 .ClearChangedToRoot(*self.context.property_tree_sequence_number);
-            if let Some(translation) = chunk
-                .hit_test_data()
-                .and_then(|hit| hit.scroll_translation())
+            if let Some(translation) = hit_test_data(chunk)
+            .and_then(scroll_translation)
             {
                 translation.ClearChangedToRoot(*self.context.property_tree_sequence_number);
             }

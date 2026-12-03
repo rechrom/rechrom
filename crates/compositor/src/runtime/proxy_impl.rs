@@ -35,7 +35,7 @@ pub(crate) struct ScopedCommitCompletionEvent {
     event: Option<CompletionEvent>,
     commit_timestamps: CommitTimestamps,
     notify_main: bool,
-    main_thread_task_runner: ProxyTaskQueue<ImplToMain<Root>>,
+    main_thread_task_runner: ProxyTaskQueue<ImplToMain>,
     finished: bool,
 }
 impl ScopedCommitCompletionEvent {
@@ -43,7 +43,7 @@ impl ScopedCommitCompletionEvent {
         source_frame_number: i32,
         event: CompletionEvent,
         start_time: crate::adapter::time::TimeTicks,
-        main_thread_task_runner: ProxyTaskQueue<ImplToMain<Root>>,
+        main_thread_task_runner: ProxyTaskQueue<ImplToMain>,
         notify_main: bool,
     ) -> Self {
         Self {
@@ -89,20 +89,20 @@ impl Drop for ScopedCommitCompletionEvent {
 struct DataForCommit {
     commit_completion_event: ScopedCommitCompletionEvent,
     commit_state: Box<CommitState<Root>>,
-    unsafe_state: ProtectedCommitLease<Root>,
+    unsafe_state: ProtectedCommitLease,
 }
 
 /// The ProxyImpl members that are not LayerTreeHostImpl or Scheduler
 /// (proxy_impl.h:225-290).
 pub(crate) struct ProxyImpl {
-    main_thread_task_runner: ProxyTaskQueue<ImplToMain<Root>>,
+    main_thread_task_runner: ProxyTaskQueue<ImplToMain>,
     data_for_commit: Option<DataForCommit>,
     activation_completion_event: Option<ScopedCommitCompletionEvent>,
     main_wants_defer_begin_main_frame: bool,
     impl_wants_defer_begin_main_frame: bool,
 }
 impl ProxyImpl {
-    pub(crate) fn new(main_thread_task_runner: ProxyTaskQueue<ImplToMain<Root>>) -> Self {
+    pub(crate) fn new(main_thread_task_runner: ProxyTaskQueue<ImplToMain>) -> Self {
         Self {
             main_thread_task_runner,
             data_for_commit: None,
@@ -124,7 +124,7 @@ impl ProxyImpl {
     fn ShouldDeferBeginMainFrame(&self) -> bool {
         self.main_wants_defer_begin_main_frame || self.impl_wants_defer_begin_main_frame
     }
-    pub(crate) fn PostToMain(&self, task: ImplToMain<Root>) {
+    pub(crate) fn PostToMain(&self, task: ImplToMain) {
         // A stopped main thread drops the task.
         let _ = self.main_thread_task_runner.PostTask(task);
     }
@@ -133,7 +133,7 @@ impl ProxyImpl {
 impl EngineCore {
     /// Runs one ProxyMain -> ProxyImpl task. Initialize and Stop are run by
     /// the embedder that owns this engine (construction and Shutdown).
-    pub(crate) fn RunMainThreadTask(&mut self, task: MainToImpl<Root>, scheduler: &mut Scheduler) {
+    pub(crate) fn RunMainThreadTask(&mut self, task: MainToImpl, scheduler: &mut Scheduler) {
         match task {
             MainToImpl::NotifyReadyToCommit {
                 lease,
@@ -235,7 +235,7 @@ impl EngineCore {
     /// Source: cc/trees/proxy_impl.cc:425-493.
     pub(crate) fn NotifyReadyToCommitOnImpl(
         &mut self,
-        mut unsafe_state: ProtectedCommitLease<Root>,
+        mut unsafe_state: ProtectedCommitLease,
         commit_state: Box<CommitState<Root>>,
         main_thread_start_time: crate::adapter::time::TimeTicks,
         scroll_and_viewport_changes_synced: bool,

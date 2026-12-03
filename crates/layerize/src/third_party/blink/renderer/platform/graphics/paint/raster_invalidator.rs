@@ -33,7 +33,7 @@ use paint_artifact::paint_property_tree::PaintPropertyChangeType;
 use std::sync::Arc;
 
 /// The GeometryMapper context the invalidator maps chunks through.
-type Mapper = CpuGeometryMapper<SkRegion>;
+type Mapper = CpuGeometryMapper;
 
 /// Comparison-only DisplayItemClient identity (display_item_client.h).
 pub type DisplayItemClientId = usize;
@@ -117,7 +117,7 @@ struct PaintChunkInfo {
 impl PaintChunkInfo {
     fn new(
         bounds: Size,
-        mapper: &ChunkToLayerMapper<'_, Mapper>,
+        mapper: &ChunkToLayerMapper<'_>,
         access: &ArtifactAccess,
         artifact: &PaintArtifact,
         index: usize,
@@ -174,7 +174,7 @@ pub struct RasterInvalidator {
     mapper_: Arc<Mapper>,
     layer_offset_: Vector2dF,
     layer_bounds_: Size,
-    layer_state_: PropertyTreeState<SkRegion>,
+    layer_state_: PropertyTreeState,
     old_paint_chunks_info_: Vec<PaintChunkInfo>,
     // Rust allocation reuse for the per-Generate locals of
     // raster_invalidator.cc:193,356-394 (`matched_old_chunks` and
@@ -235,7 +235,7 @@ fn find_smallest_local_opaque_backing(
 }
 // Source: raster_invalidator.cc:145-173 walks EffectPaintPropertyNode
 // parents for HasReferenceFilter.
-fn HasReferenceFilter(effect: &EffectNode<SkRegion>) -> bool {
+fn HasReferenceFilter(effect: &EffectNode) -> bool {
     paint_artifact::property_cell::with_access(|a| {
         effect
             .node()
@@ -328,7 +328,7 @@ impl RasterInvalidator {
         old: &PaintChunk,
         new_info: &PaintChunkInfo,
         old_info: &PaintChunkInfo,
-        layer: &PropertyTreeState<SkRegion>,
+        layer: &PropertyTreeState,
         translation: f32,
         other: f32,
     ) -> Reason {
@@ -414,7 +414,7 @@ impl RasterInvalidator {
     // Source: third_party/blink/renderer/platform/graphics/paint/raster_invalidator.cc:145-173.
     fn ShouldSkipForRasterInvalidation(
         chunk: &PaintChunk,
-        layer: &PropertyTreeState<SkRegion>,
+        layer: &PropertyTreeState,
     ) -> bool {
         if !chunk.DrawsContent() {
             let mut has_reference_filter = false;
@@ -754,7 +754,7 @@ impl RasterInvalidator {
         chunks: &PaintChunkSubset,
         offset: Vector2dF,
         bounds: Size,
-        state: &PropertyTreeState<SkRegion>,
+        state: &PropertyTreeState,
         callback: &mut Callback<'_>,
     ) {
         if self.ShouldAlwaysTrack() {
@@ -825,7 +825,7 @@ impl RasterInvalidator {
         bounds: Size,
         chunks: &PaintChunkSubset,
         offset: Vector2dF,
-        state: &PropertyTreeState<SkRegion>,
+        state: &PropertyTreeState,
         infos: &mut Vec<PaintChunkInfo>,
     ) {
         debug_assert!(infos.is_empty());
@@ -942,7 +942,7 @@ mod tests {
     #[derive(Default)]
     struct TrackingRuntime;
 
-    impl CpuRasterTrackingServices<SkRegion> for TrackingRuntime {
+    impl CpuRasterTrackingServices for TrackingRuntime {
         fn PaintUnderInvalidationCheckingEnabled(&self) -> bool {
             false
         }
@@ -974,7 +974,7 @@ mod tests {
     }
 
     fn invalidator() -> RasterInvalidator {
-        let tracking: Arc<dyn CpuRasterTrackingServices<SkRegion>> = Arc::new(TrackingRuntime);
+        let tracking: Arc<dyn CpuRasterTrackingServices> = Arc::new(TrackingRuntime);
         RasterInvalidator::new(Arc::new(CpuGeometryMapper::new(false, tracking)))
     }
 

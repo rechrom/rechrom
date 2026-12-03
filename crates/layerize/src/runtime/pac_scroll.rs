@@ -14,7 +14,6 @@ use crate::commit::{
     geometry::PointF,
     input_types::ElementId,
     main_effects::PacScrollEffect,
-    property_tree::ScrollCallbacks,
     scroll_snap_data::TargetSnapAreaElementIds,
     scroll_source_type::ScrollSourceType,
 };
@@ -54,14 +53,14 @@ impl PacScrollCallbacks {
         })
     }
 
-    pub fn Downgrade(callbacks: &Arc<Self>) -> Weak<dyn ScrollCallbacks> {
-        let callbacks: Arc<dyn ScrollCallbacks> = callbacks.clone();
-        Arc::downgrade(&callbacks)
+    pub fn Downgrade(callbacks: &Arc<Self>) -> Weak<Self> {
+        Arc::downgrade(callbacks)
     }
 }
 
-impl ScrollCallbacks for PacScrollCallbacks {
-    fn DidCompositorScroll(
+// cc::ScrollCallbacks (cc/trees/property_tree.h:605-626).
+impl PacScrollCallbacks {
+    pub fn DidCompositorScroll(
         &self,
         element: ElementId,
         offset: &PointF,
@@ -79,7 +78,7 @@ impl ScrollCallbacks for PacScrollCallbacks {
         })
     }
 
-    fn DidChangeScrollbarsHidden(&self, element: ElementId, hidden: bool) {
+    pub fn DidChangeScrollbarsHidden(&self, element: ElementId, hidden: bool) {
         self.effects
             .Push(PacScrollEffect::DidChangeScrollbarsHidden { element, hidden })
     }

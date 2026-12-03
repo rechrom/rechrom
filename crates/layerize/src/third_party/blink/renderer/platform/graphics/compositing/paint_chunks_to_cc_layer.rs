@@ -14,10 +14,6 @@ use crate::{
         layer_tree_impl::SelectionBoundType,
         main_layer::LayerContext,
         paint_geometry::RasterEffectOutset,
-        pending_layer::{
-            PendingClipNode, PendingEffectNode, PendingPropertyTreeState,
-            PendingTransformNode,
-        },
         property_types::BlendMode,
     },
     cc::{
@@ -53,14 +49,14 @@ use std::sync::Arc;
 const K_NOT_FOUND: usize = usize::MAX;
 
 // The live Paint values the conversion reads and the cc values it writes.
-type TransformNode = paint_values::TransformNode<SkRegion>;
+type TransformNode = paint_values::TransformNode;
 type GfxTransform = crate::runtime::geometry::Transform<SkRegion>;
-type ClipNode = paint_values::ClipNode<SkRegion>;
-type EffectNode = paint_values::EffectNode<SkRegion>;
-type ScrollNode = paint_values::ScrollNode<SkRegion>;
-type PropertyTreeState = paint_values::PropertyTreeState<SkRegion>;
-type Mapper = CpuGeometryMapper<SkRegion>;
-type PaintServices = CpuMainPaintServices<SkRegion>;
+type ClipNode = paint_values::ClipNode;
+type EffectNode = paint_values::EffectNode;
+type ScrollNode = paint_values::ScrollNode;
+type PropertyTreeState = paint_values::PropertyTreeState;
+type Mapper = CpuGeometryMapper;
+type PaintServices = CpuMainPaintServices;
 type PaintRecord = paint_values::CpuPaintRecord<SkRegion>;
 type PaintOpBuffer = paint_values::CpuPaintOpBuffer<SkRegion>;
 type PaintOp = paint_values::CpuPaintOp<SkRegion>;
@@ -92,10 +88,10 @@ fn bounds_rect(chunk: &PaintChunk) -> Rect {
 fn IsScrollHitTest(chunk: &PaintChunk) -> bool {
     chunk.id.r#type == paint_artifact::display_item_id::DisplayItemIdType::kScrollHitTest
 }
-fn IsScrollbarHitTest(chunk: &PaintChunk) -> bool {
+pub(super) fn IsScrollbarHitTest(chunk: &PaintChunk) -> bool {
     chunk.id.r#type == paint_artifact::display_item_id::DisplayItemIdType::kScrollbarHitTest
 }
-fn IsResizerScrollHitTest(chunk: &PaintChunk) -> bool {
+pub(super) fn IsResizerScrollHitTest(chunk: &PaintChunk) -> bool {
     chunk.id.r#type == paint_artifact::display_item_id::DisplayItemIdType::kResizerScrollHitTest
 }
 fn metadata_of(chunk: &PaintChunk) -> &::paint::artifact::PaintChunkCompositorData {
@@ -104,16 +100,16 @@ fn metadata_of(chunk: &PaintChunk) -> &::paint::artifact::PaintChunkCompositorDa
         .as_deref()
         .expect("validated native derived data")
 }
-fn hit_test_data(chunk: &PaintChunk) -> Option<&PaintHitTestData> {
+pub(super) fn hit_test_data(chunk: &PaintChunk) -> Option<&PaintHitTestData> {
     metadata_of(chunk).hit_test_data.as_deref()
 }
-fn region_capture_data(chunk: &PaintChunk) -> Option<&RegionCaptureData> {
+pub(super) fn region_capture_data(chunk: &PaintChunk) -> Option<&RegionCaptureData> {
     metadata_of(chunk).region_capture_data.as_deref()
 }
-fn tracked_element_rects(chunk: &PaintChunk) -> Option<&TrackedData> {
+pub(super) fn tracked_element_rects(chunk: &PaintChunk) -> Option<&TrackedData> {
     metadata_of(chunk).tracked_element_rects.as_deref()
 }
-fn layer_selection_data(chunk: &PaintChunk) -> Option<&PaintLayerSelectionData> {
+pub(super) fn layer_selection_data(chunk: &PaintChunk) -> Option<&PaintLayerSelectionData> {
     metadata_of(chunk).layer_selection_data.as_deref()
 }
 fn hit_test_opaqueness(chunk: &PaintChunk) -> HitTestOpaqueness {
@@ -187,7 +183,7 @@ fn GetPaintRecord(
 }
 
 // HitTestData accessors (hit_test_data.h).
-fn touch_action_rects(data: &PaintHitTestData) -> impl Iterator<Item = (Rect, TouchAction)> + '_ {
+pub(super) fn touch_action_rects(data: &PaintHitTestData) -> impl Iterator<Item = (Rect, TouchAction)> + '_ {
     data.touch_action_rects.iter().map(|(r, bits)| {
         use TouchAction as T;
         let flags = [
@@ -209,7 +205,7 @@ fn touch_action_rects(data: &PaintHitTestData) -> impl Iterator<Item = (Rect, To
         (rect(*r), value)
     })
 }
-fn wheel_event_rects(data: &PaintHitTestData) -> impl Iterator<Item = Rect> + '_ {
+pub(super) fn wheel_event_rects(data: &PaintHitTestData) -> impl Iterator<Item = Rect> + '_ {
     data.wheel_event_rects.iter().copied().map(rect)
 }
 #[cfg(target_os = "android")]
@@ -221,7 +217,7 @@ fn xr_regions(data: &PaintHitTestData) -> impl Iterator<Item = ElementId> + '_ {
 fn scroll_hit_test_rect(data: &PaintHitTestData) -> Rect {
     rect(data.scroll_hit_test_rect)
 }
-fn scroll_translation(data: &PaintHitTestData) -> Option<TransformNode> {
+pub(super) fn scroll_translation(data: &PaintHitTestData) -> Option<TransformNode> {
     data.scroll_translation
         .as_ref()
         .map(|t| TransformNode::from_arc(t.clone()))
@@ -445,7 +441,7 @@ struct EffectBoundsInfo {
 struct ConversionContext<'a, R: ConversionResult> {
     state_stack_: Vec<StateEntry>,
     effect_bounds_stack_: Vec<EffectBoundsInfo>,
-    chunk_to_layer_mapper_: ChunkToLayerMapper<'a, Mapper>,
+    chunk_to_layer_mapper_: ChunkToLayerMapper<'a>,
     translated_for_layer_offset_: bool,
     current_transform_: TransformNode,
     current_clip_: ClipNode,
@@ -1394,7 +1390,7 @@ struct NonCompositedScroll {
 }
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1267-1334.
 struct LayerPropertiesUpdater<'a, 'c> {
-    chunk_to_layer_mapper_: ChunkToLayerMapper<'a, Mapper>,
+    chunk_to_layer_mapper_: ChunkToLayerMapper<'a>,
     layer_: &'a LayerRef<MainFamily>,
     chunks_: &'a PaintChunkSubset,
     layer_selection_: &'a mut LayerSelection,

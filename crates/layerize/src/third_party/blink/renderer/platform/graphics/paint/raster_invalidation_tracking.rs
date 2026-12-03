@@ -105,12 +105,12 @@ pub struct RasterInvalidationTracking {
     invalidation_region_since_last_paint_: Region<SkRegion>,
     under_invalidations_: Vec<RasterUnderInvalidation>,
     under_invalidation_record_: CpuPaintRecord<SkRegion>,
-    runtime_: Arc<dyn CpuRasterTrackingServices<SkRegion>>,
+    runtime_: Arc<dyn CpuRasterTrackingServices>,
 }
 
 impl RasterInvalidationTracking {
     /// Independent injected raster-diagnostics capability; no owner or registry.
-    pub fn new(runtime: Arc<dyn CpuRasterTrackingServices<SkRegion>>) -> Self {
+    pub fn new(runtime: Arc<dyn CpuRasterTrackingServices>) -> Self {
         Self {
             invalidations_: Vec::new(),
             last_painted_record_: None,
@@ -128,14 +128,14 @@ impl RasterInvalidationTracking {
     }
 
     // Source: raster_invalidation_tracking.cc:29-32.
-    pub fn ShouldAlwaysTrack(runtime: &Arc<dyn CpuRasterTrackingServices<SkRegion>>) -> bool {
+    pub fn ShouldAlwaysTrack(runtime: &Arc<dyn CpuRasterTrackingServices>) -> bool {
         runtime.PaintUnderInvalidationCheckingEnabled()
             || Self::IsTracingRasterInvalidations(runtime)
     }
 
     // Source: raster_invalidation_tracking.cc:34-37.
     pub fn IsTracingRasterInvalidations(
-        runtime: &Arc<dyn CpuRasterTrackingServices<SkRegion>>,
+        runtime: &Arc<dyn CpuRasterTrackingServices>,
     ) -> bool {
         runtime.IsTracingRasterInvalidations()
     }
@@ -408,7 +408,7 @@ mod tests {
 
     struct Runtime(Arc<Mutex<RuntimeState>>);
 
-    impl CpuRasterTrackingServices<SkRegion> for Runtime {
+    impl CpuRasterTrackingServices for Runtime {
         fn PaintUnderInvalidationCheckingEnabled(&self) -> bool {
             true
         }

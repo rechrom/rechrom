@@ -10,6 +10,8 @@ use compositor_values::scrollbar::ScrollbarOrientation;
 ///         CreateLayerImpl; cc/layers/solid_color_scrollbar_layer.cc:16-21.
 /// The impl half implements it over the actual pending tree; main layers
 /// create impl layers only through it and never name the impl tree type.
+// Kept: impl family (compositor plan). Implemented by the compositor's pending
+// tree, which creates the LayerImpl of each main Layer.
 pub trait LayerImplFactory<L> {
     fn CreateLayer(&mut self, id: i32) -> Box<L>;
     fn CreatePictureLayer(&mut self, id: i32) -> Box<L>;

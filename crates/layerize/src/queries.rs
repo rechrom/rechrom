@@ -2,19 +2,19 @@
 //! `LayerizeEngine::Query`. It reads the live engine and copies nothing.
 use crate::{
     commit::{
-        layerize_family::LayerizeFamily,
         paint::{CpuPaintRecord, CpuPaintValueServices},
+        skia_region::SkRegion,
     },
     layerize_engine::LayerizeEngine,
 };
 use std::sync::Arc;
 
-pub struct LayerizeQuery<'a, F: LayerizeFamily> {
-    engine: &'a LayerizeEngine<F>,
+pub struct LayerizeQuery<'a> {
+    engine: &'a LayerizeEngine,
 }
 
-impl<'a, F: LayerizeFamily> LayerizeQuery<'a, F> {
-    pub(crate) fn new(engine: &'a LayerizeEngine<F>) -> Self {
+impl<'a> LayerizeQuery<'a> {
+    pub(crate) fn new(engine: &'a LayerizeEngine) -> Self {
         Self { engine }
     }
 
@@ -33,14 +33,14 @@ impl<'a, F: LayerizeFamily> LayerizeQuery<'a, F> {
         &self,
         artifact: Arc<::paint::artifact::PaintArtifact>,
         state: &::paint::artifact::paint_property_tree::PropertyTreeState,
-    ) -> CpuPaintRecord<F::Skia> {
+    ) -> CpuPaintRecord<SkRegion> {
         self.engine.ConvertPaintArtifactSubsetToRecord(artifact, state)
     }
 
     /// The shared cc/paint value capability the impl half's tile, raster and
     /// image-decode owners replay committed records with (carried by
     /// `commit::proxy::ProxyImplInit`).
-    pub fn PaintValues(&self) -> Arc<dyn CpuPaintValueServices<F::Skia>> {
+    pub fn PaintValues(&self) -> Arc<dyn CpuPaintValueServices<SkRegion>> {
         self.engine.PaintValues()
     }
 }

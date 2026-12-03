@@ -295,11 +295,11 @@ pub type ImmutablePaintRecord =
 /// (layerize::commit::CommitFamily) its impl family names as `Main`.
 pub type MainFamily = layerize::commit::MainFamily;
 /// ProxyMain -> ProxyImpl task of this family.
-pub type MainToImplTask = layerize::commit::proxy::MainToImpl<MainFamily>;
+pub type MainToImplTask = layerize::commit::proxy::MainToImpl;
 /// ProxyImpl -> ProxyMain task of this family.
-pub type ImplToMainTask = layerize::commit::proxy::ImplToMain<MainFamily>;
+pub type ImplToMainTask = layerize::commit::proxy::ImplToMain;
 /// The posted BeginMainFrameAndCommitState of this family.
-pub type BeginMainFrameState = layerize::commit::proxy::BeginMainFrameAndCommitState<MainFamily>;
+pub type BeginMainFrameState = layerize::commit::proxy::BeginMainFrameAndCommitState;
 pub type ProxyImplInit = layerize::commit::proxy::ProxyImplInit;
 
 // Compile-time thread-safety of the commit values that cross to, or are read
@@ -346,7 +346,7 @@ impl CompositorEngine {
     pub fn ReadyToCommit(
         &mut self,
         commit_state: Box<layerize::commit::commit_state::CommitState<MainFamily>>,
-        lease: layerize::commit::proxy::ProtectedCommitLease<MainFamily>,
+        lease: layerize::commit::proxy::ProtectedCommitLease,
         main_thread_start_time: TimeTicks,
         scroll_and_viewport_changes_synced: bool,
         commit_timeout: bool,

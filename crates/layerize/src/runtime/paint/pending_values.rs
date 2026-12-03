@@ -84,20 +84,20 @@ impl paint::artifact::ForeignLayer for CpuForeignLayer {
         self
     }
 }
-pub trait CpuLoggingCanvasValue<R: PaintSkiaBackend>: CpuPaintCanvas<R> {
+pub trait CpuLoggingCanvasValue: CpuPaintCanvas<SkRegion> {
     fn IntoLog(self: Box<Self>) -> serde_json::Value;
 }
-pub struct CpuLoggingCanvas<R: PaintSkiaBackend>(pub Box<dyn CpuLoggingCanvasValue<R>>);
-impl<R: PaintSkiaBackend> crate::adapter::display_item_list::DisplayCanvas for CpuLoggingCanvas<R> {
+pub struct CpuLoggingCanvas(pub Box<dyn CpuLoggingCanvasValue>);
+impl crate::adapter::display_item_list::DisplayCanvas for CpuLoggingCanvas {
     fn LocalClipBounds(&self) -> Option<Rect> {
         self.0.LocalClipBounds()
     }
 }
-impl<R: PaintSkiaBackend> CpuPaintCanvas<R> for CpuLoggingCanvas<R> {
+impl CpuPaintCanvas<SkRegion> for CpuLoggingCanvas {
     fn Playback(
         &mut self,
-        b: &CpuPaintOpBuffer<R>,
-        p: &mut RasterPlaybackParams<'_, R>,
+        b: &CpuPaintOpBuffer<SkRegion>,
+        p: &mut RasterPlaybackParams<'_, SkRegion>,
         local: bool,
         offsets: Option<&[usize]>,
     ) {
@@ -105,9 +105,9 @@ impl<R: PaintSkiaBackend> CpuPaintCanvas<R> for CpuLoggingCanvas<R> {
     }
 }
 #[derive(Clone)]
-pub struct CpuCanvasChildPaintRecord<R: PaintSkiaBackend> {
+pub struct CpuCanvasChildPaintRecord {
     pub state: Arc<paint_property_tree::PaintCanvasChildState>,
-    pub record: CpuPaintRecord<R>,
+    pub record: CpuPaintRecord<SkRegion>,
 }
 /// PaintChunk::background_color (paint_chunk.h BackgroundColor).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -122,7 +122,7 @@ pub struct PendingChunkBackgroundColor {
 pub fn ChunkHasHitTestData(chunk: &PaintChunk) -> bool {
     metadata(chunk).hit_test_data.is_some()
 }
-pub fn ChunkPropertiesUnalias(chunk: &PaintChunk) -> PropertyTreeState<SkRegion> {
+pub fn ChunkPropertiesUnalias(chunk: &PaintChunk) -> PropertyTreeState {
     PropertyTreeState::from_source(&chunk.properties)
 }
 pub fn ChunkClientId(chunk: &PaintChunk) -> usize {
@@ -164,7 +164,7 @@ pub fn ChunkHasText(chunk: &PaintChunk) -> bool {
 pub fn ChunkTextKnownToBeOnOpaqueBackground(chunk: &PaintChunk) -> bool {
     metadata(chunk).text_known_to_be_on_opaque_background
 }
-pub fn ChunkNonCompositedScrollTranslation(chunk: &PaintChunk) -> Option<TransformNode<SkRegion>> {
+pub fn ChunkNonCompositedScrollTranslation(chunk: &PaintChunk) -> Option<TransformNode> {
     metadata(chunk)
         .hit_test_data
         .as_ref()
@@ -185,13 +185,13 @@ pub fn ChunkFirstDisplayItem<'a>(
 pub fn ChunkSameRawTransform(chunk: &PaintChunk, other: &PaintChunk) -> bool {
     Arc::ptr_eq(&chunk.properties.transform, &other.properties.transform)
 }
-pub fn ChunkUnaliasedTransform(chunk: &PaintChunk) -> TransformNode<SkRegion> {
+pub fn ChunkUnaliasedTransform(chunk: &PaintChunk) -> TransformNode {
     TransformNode::from_arc(Arc::clone(&chunk.properties.transform))
 }
-pub fn ChunkUnaliasedClip(chunk: &PaintChunk) -> ClipNode<SkRegion> {
+pub fn ChunkUnaliasedClip(chunk: &PaintChunk) -> ClipNode {
     ClipNode::from_arc(Arc::clone(&chunk.properties.clip))
 }
-pub fn ChunkUnaliasedEffect(chunk: &PaintChunk) -> EffectNode<SkRegion> {
+pub fn ChunkUnaliasedEffect(chunk: &PaintChunk) -> EffectNode {
     EffectNode::from_arc(Arc::clone(&chunk.properties.effect))
 }
 // The native producer's integer-cell opacity proof is retained before
@@ -309,7 +309,7 @@ pub fn CreateOrReuseScrollbarLayer(
     let scroll_element_id = item
         .scroll_translation
         .as_ref()
-        .map(|node| TransformNode::<SkRegion>::from_arc(node.clone()).ScrollCompositorElementId())
+        .map(|node| TransformNode::from_arc(node.clone()).ScrollCompositorElementId())
         .unwrap_or_default();
     layer.borrow().WithSource(c, |object, c| {
         object

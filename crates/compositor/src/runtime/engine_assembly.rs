@@ -160,7 +160,7 @@ impl EngineAssembly {
     pub(crate) fn ReadyToCommit(
         &mut self,
         commit_state: Box<crate::cc::trees::commit_state::CommitState<crate::MainFamily>>,
-        lease: layerize::commit::proxy::ProtectedCommitLease<crate::MainFamily>,
+        lease: layerize::commit::proxy::ProtectedCommitLease,
         main_thread_start_time: crate::adapter::time::TimeTicks,
         scroll_and_viewport_changes_synced: bool,
         commit_timeout: bool,
@@ -195,7 +195,7 @@ impl EngineAssembly {
     /// The remaining ProxyMain -> ProxyImpl tasks.
     pub(crate) fn RunMainThreadTask(
         &mut self,
-        task: layerize::commit::proxy::MainToImpl<crate::MainFamily>,
+        task: layerize::commit::proxy::MainToImpl,
     ) -> Result<CompositorOutput, CompositorError> {
         self.core.RunMainThreadTask(task, &mut self.scheduler);
         self.Poll()

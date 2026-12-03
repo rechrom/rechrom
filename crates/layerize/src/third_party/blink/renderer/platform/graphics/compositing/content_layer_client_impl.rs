@@ -18,7 +18,6 @@ use crate::{
         geometry::{Rect, RectF, Vector2dF},
         layer_tree_impl::Color4f,
         main_layer::LayerContext,
-        pending_layer::{PendingPropertyTreeState, PendingTransformNode},
         property_types::BlendMode,
     },
     cc::layers::{
@@ -40,7 +39,7 @@ use paint_artifact::paint_property_tree::PaintCanvasChildState;
 use std::sync::{Arc, RwLock, Weak};
 
 type DisplayItemList = ContentDisplayItemList<SkRegion>;
-type PaintServices = CpuMainPaintServices<SkRegion>;
+type PaintServices = CpuMainPaintServices;
 /// CanvasChildPaintState (canvas_child_paint_state.h), shared with the
 /// effect node that carries it.
 pub type CanvasChildPaintState = Arc<PaintCanvasChildState>;
@@ -78,7 +77,7 @@ pub struct ContentLayerClientImpl {
 
 // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.cc:37-51.
 fn DrawingShouldFillScrollingContentsLayer(
-    state: &PropertyTreeState<SkRegion>,
+    state: &PropertyTreeState,
     layer: &Layer<MainFamily>,
     c: &LayerContext<'_, MainFamily>,
 ) -> bool {
@@ -184,7 +183,7 @@ impl ContentLayerClientImpl {
         }
         #[cfg(debug_assertions)]
         if flags.includes_paint_records() {
-            let mut canvas: CpuLoggingCanvas<SkRegion> = services.Platform().CreateLoggingCanvas();
+            let mut canvas: CpuLoggingCanvas = services.Platform().CreateLoggingCanvas();
             let mut offsets = crate::adapter::prioritized_tile::ScrollOffsetMap::new();
             let list = self
                 .cc_display_item_list_
@@ -214,7 +213,7 @@ impl ContentLayerClientImpl {
     pub fn UpdateCcPictureLayer(
         &mut self,
         pending: &PendingLayer<MainFamily>,
-        property_state_for_paint: PropertyTreeState<SkRegion>,
+        property_state_for_paint: PropertyTreeState,
         c: &mut LayerContext<'_, MainFamily>,
         services: &PaintServices,
     ) {
@@ -243,7 +242,6 @@ impl ContentLayerClientImpl {
         let is_mask = layer_state.EffectBlendMode() == BlendMode::kDstIn;
         if is_mask {
             AdjustMaskLayerGeometry(
-                services,
                 &pending.GetPropertyTreeState().transform(),
                 &mut offset,
                 &mut bounds,
@@ -371,7 +369,7 @@ impl ContentLayerClientImpl {
             .Finalize();
         self.cc_picture_layer_
             .LayerRef()
-            .SetBackgroundColor(pending.ComputeBackgroundColor(services), c);
+            .SetBackgroundColor(pending.ComputeBackgroundColor(), c);
         let contents_opaque = self.cc_picture_layer_.LayerRef().background_color(c)
             != Color4f::default()
             && pending.RectKnownToBeOpaque().Contains(RectF::new(
@@ -429,7 +427,7 @@ impl ContentLayerClientImpl {
         &self,
         c: &LayerContext<'_, MainFamily>,
         services: &PaintServices,
-    ) -> Option<CpuCanvasChildPaintRecord<SkRegion>> {
+    ) -> Option<CpuCanvasChildPaintRecord> {
         let view = self.GetCanvasChildPaintRecordReadLease(c)?;
         let offset = view.offset;
         let list = view.list.as_ref();
@@ -596,7 +594,7 @@ impl ContentLayerClientRef {
     pub fn UpdateCcPictureLayer(
         &self,
         pending: &PendingLayer<MainFamily>,
-        state: PropertyTreeState<SkRegion>,
+        state: PropertyTreeState,
         c: &mut LayerContext<'_, MainFamily>,
         services: &PaintServices,
     ) {
@@ -611,7 +609,7 @@ impl ContentLayerClientRef {
         &self,
         c: &LayerContext<'_, MainFamily>,
         services: &PaintServices,
-    ) -> Option<CpuCanvasChildPaintRecord<SkRegion>> {
+    ) -> Option<CpuCanvasChildPaintRecord> {
         self.0
             .read()
             .unwrap()

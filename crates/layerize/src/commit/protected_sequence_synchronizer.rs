@@ -7,6 +7,9 @@
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 // Source: cc/base/protected_sequence_synchronizer.h:11-41.
+// Kept: cc/base/protected_sequence_synchronizer.h, a cc virtual class with
+// several implementations (the main host, its read host, cc::Layer, the
+// endpoint).
 pub trait ProtectedSequenceSynchronizer {
     fn IsOwnerThread(&self) -> bool;
     fn InProtectedSequence(&self) -> bool;

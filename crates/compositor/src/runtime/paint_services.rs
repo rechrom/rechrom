@@ -27,15 +27,11 @@ impl<R: CpuSkiaBackend> CpuImplPaintServices<R> {
 // A non-test compile assertion proves the actual default family, rather than
 // proving only a generic where-clause that no production type implements.
 const _: fn() = || {
-    // Separate bounds: a combined where-clause would add LayerizeFamily
-    // param-env candidates next to the impl traits.
-    fn require_main<B: layerize::commit::layerize_family::LayerizeFamily>() {}
     fn require_impl<
         B: crate::adapter::picture_layer_impl::PictureLayerImplTypes
             + crate::adapter::picture_layer_tiling::PictureLayerTilingTypes
             + crate::adapter::tile_manager::TileManagerTypes,
     >() {
     }
-    require_main::<layerize::commit::MainFamily>();
     require_impl::<CpuCompositorTypes<crate::runtime::skia::SkRegion>>();
 };

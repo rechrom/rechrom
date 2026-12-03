@@ -5,7 +5,7 @@ use crate::{
         geometry::{Rect, RectF, ToEnclosingRect, Vector2dF},
         paint_geometry::{GeometryMapperNode, GeometryMapperState, TransformCacheNode},
     },
-    runtime::{geometry::Transform, types::PaintSkiaBackend},
+    commit::{skia_region::SkRegion, transform::Transform},
 };
 use paint_artifact::paint_property_tree;
 use std::sync::Arc;
@@ -17,8 +17,8 @@ fn rect(value: paint_artifact::PaintRect) -> Rect {
         value.height as f32,
     ))
 }
-impl<R: PaintSkiaBackend> TransformCacheNode for TransformNode<R> {
-    type Matrix = Transform<R>;
+impl TransformCacheNode for TransformNode {
+    type Matrix = Transform<SkRegion>;
     fn NodeArc(&self) -> Arc<paint_property_tree::TransformPaintPropertyNode> {
         self.as_arc().clone()
     }
@@ -109,7 +109,7 @@ impl<R: PaintSkiaBackend> TransformCacheNode for TransformNode<R> {
         })
     }
 }
-impl<R: PaintSkiaBackend> GeometryMapperNode for TransformNode<R> {
+impl GeometryMapperNode for TransformNode {
     fn RawNode(&self) -> &Arc<paint_property_tree::TransformPaintPropertyNode> {
         self.as_arc()
     }
@@ -118,7 +118,7 @@ impl<R: PaintSkiaBackend> GeometryMapperNode for TransformNode<R> {
             self.node().Origin(a) == [0.; 3]
         })
     }
-    fn Matrix(&self) -> Transform<R> {
+    fn Matrix(&self) -> Transform<SkRegion> {
         read(|a| {
             Transform::FromColMajor(&self.node().Matrix(a).values)
         })
@@ -146,9 +146,9 @@ impl<R: PaintSkiaBackend> GeometryMapperNode for TransformNode<R> {
         })
     }
 }
-impl<R: PaintSkiaBackend> GeometryMapperState for PropertyTreeState<R> {
-    type Node = TransformNode<R>;
-    type Effect = super::EffectNode<R>;
+impl GeometryMapperState for PropertyTreeState {
+    type Node = TransformNode;
+    type Effect = super::EffectNode;
     fn Transform(&self) -> &Self::Node {
         &self.transform_
     }

@@ -6,7 +6,7 @@ use crate::{
     adapter::main_layer::{LayerContext, MainLayerHostId},
     commit::{
         commit_state::ThreadUnsafeCommitState, completion_event::CompletionEvent,
-        layerize_family::LayerizeFamily,
+        commit_family::MainFamily,
     },
     runtime::{
         main_endpoint::EngineMainEndpoint, main_host::CpuMainLayerHost,
@@ -29,9 +29,9 @@ use std::{ptr::NonNull, sync::Arc};
 /// lease. Dropping the lease signals the completion (covering unwind and
 /// channel teardown); a lease dropped without having run FinishCommit
 /// signals it as abandoned.
-pub struct ProtectedCommitLease<F: LayerizeFamily> {
-    host: NonNull<CpuMainLayerHost<F>>,
-    paint: Arc<CpuMainPaintServices<F::Skia>>,
+pub struct ProtectedCommitLease {
+    host: NonNull<CpuMainLayerHost>,
+    paint: Arc<CpuMainPaintServices>,
     endpoint: Arc<EngineMainEndpoint>,
     completion: Option<CompletionEvent>,
     // Source: proxy_main.cc:552-566 (block_on_next_commit_): the main thread
@@ -43,14 +43,14 @@ pub struct ProtectedCommitLease<F: LayerizeFamily> {
 // SAFETY: see the type comment. The host and its commit state are `Send`
 // (compile-time assertions in compositor/src/runtime/engine_core.rs); the
 // protected sequence serializes the two threads' access to them.
-unsafe impl<F: LayerizeFamily> Send for ProtectedCommitLease<F> where CpuMainLayerHost<F>: Send {}
+unsafe impl Send for ProtectedCommitLease {}
 
-impl<F: LayerizeFamily> ProtectedCommitLease<F> {
+impl ProtectedCommitLease {
     /// Created by `LayerizeEngine` after WillCommit started the protected
     /// sequence with `completion`.
     pub(crate) fn new(
-        host: NonNull<CpuMainLayerHost<F>>,
-        paint: Arc<CpuMainPaintServices<F::Skia>>,
+        host: NonNull<CpuMainLayerHost>,
+        paint: Arc<CpuMainPaintServices>,
         endpoint: Arc<EngineMainEndpoint>,
         completion: CompletionEvent,
         blocking: bool,
@@ -71,7 +71,7 @@ impl<F: LayerizeFamily> ProtectedCommitLease<F> {
 
     /// The main paint services lent with the unsafe state; FinishCommit's
     /// TreeSynchronizer traces through them (SynchronizationTrace).
-    pub fn PaintServices(&self) -> &Arc<CpuMainPaintServices<F::Skia>> {
+    pub fn PaintServices(&self) -> &Arc<CpuMainPaintServices> {
         &self.paint
     }
 
@@ -79,7 +79,7 @@ impl<F: LayerizeFamily> ProtectedCommitLease<F> {
     /// (ProxyImpl::ScheduledActionCommit, proxy_impl.cc:868-899).
     pub fn WithCommitContext<T>(
         &mut self,
-        f: impl FnOnce(&ThreadUnsafeCommitState<F>, &mut LayerContext<'_, F>, MainLayerHostId) -> T,
+        f: impl FnOnce(&ThreadUnsafeCommitState<MainFamily>, &mut LayerContext<'_>, MainLayerHostId) -> T,
     ) -> T {
         let _scope = self.endpoint.EnterCommitLease();
         // SAFETY: the protected sequence is open (asserted by
@@ -99,7 +99,7 @@ impl<F: LayerizeFamily> ProtectedCommitLease<F> {
     }
 }
 
-impl<F: LayerizeFamily> Drop for ProtectedCommitLease<F> {
+impl Drop for ProtectedCommitLease {
     fn drop(&mut self) {
         if let Some(completion) = self.completion.take() {
             if self.committed {
@@ -114,8 +114,7 @@ impl<F: LayerizeFamily> Drop for ProtectedCommitLease<F> {
 // ---------------------------------------------------------------------------
 // Proxy messages (S1b-3). The enums are the posted tasks of
 // cc/trees/proxy_main.cc (ProxyMain -> ProxyImpl) and proxy_impl.cc
-// (ProxyImpl -> ProxyMain). Values that only the impl half can construct are
-// named through `ProxyTypes`, which the compositor implements for its family.
+// (ProxyImpl -> ProxyMain), over the concrete cc payloads.
 
 pub use compositor_values::commit_earlyout_reason::CommitEarlyOutReason;
 use crate::commit::{
@@ -126,22 +125,6 @@ use crate::commit::{
 };
 use compositor_values::begin_frame::BeginFrameArgs;
 use scroll_animation::TimeTicks;
-
-/// The impl-provided payload types of the Proxy messages. Main code treats
-/// them as opaque values (it moves them, never inspects them), except where
-/// a later step translates the main consumer. cc::MutatorEvents moved to the
-/// main AnimationHost it is applied to (`MainMutatorHost::Events`, S1b-5).
-pub trait ProxyTypes: LayerizeFamily {
-    /// std::unique_ptr<cc::SwapPromise> returned by an aborted main frame.
-    type ProxySwapPromise: Send;
-    /// std::unique_ptr<cc::LayerTreeMutator> (ProxyMain::SetMutator).
-    type LayerTreeMutator: Send;
-    /// The impl construction values ProxyMain::InitializeOnImplThread
-    /// passes to the ProxyImpl constructor (proxy_main.cc:80-89).
-    type ImplInit: Send;
-    /// The std::unique_ptr<DrawImage> of ProxyImpl::QueueImageDecodeOnImpl.
-    type ProxyDrawImage: Send;
-}
 
 /// The values ProxyMain::InitializeOnImplThread passes to the ProxyImpl
 /// constructor (proxy_main.cc:80-89): the LayerTreeHost id, the impl
@@ -210,17 +193,17 @@ pub enum CompositorEmbedderNotification {
 
 /// cc::MutatorEvents: the animation events of the impl AnimationHost for the
 /// main instance (LayerTreeHost::ApplyMutatorEvents).
-pub type MutatorEvents<F> = <<F as crate::commit::CommitStateTypes>::MutatorHostHandle as crate::commit::main_mutator::MainMutatorHost>::Events;
+pub use crate::commit::mutator_host::MutatorEvents;
 
 /// Source: cc/trees/proxy_common.h:20-39 (BeginMainFrameAndCommitState),
 /// filled by ProxyImpl::ScheduledActionSendBeginMainFrame
 /// (proxy_impl.cc:808-830). `reason` (BeginMainFrameReasons, metrics only)
 /// is not translated.
-pub struct BeginMainFrameAndCommitState<F: ProxyTypes> {
+pub struct BeginMainFrameAndCommitState {
     pub begin_frame_args: BeginFrameArgs,
     pub commit_data: Box<CompositorCommitData>,
     pub completed_image_decode_requests: Vec<(i32, bool)>,
-    pub mutator_events: Option<MutatorEvents<F>>,
+    pub mutator_events: Option<Box<MutatorEvents>>,
     /// Bit encoding of the FrameSequenceTrackerType for active trackers.
     pub active_sequence_trackers: u64,
     pub evicted_ui_resources: bool,
@@ -238,11 +221,11 @@ pub enum CommitPipelineStage {
 }
 
 /// ProxyMain -> ProxyImpl posted tasks (cc/trees/proxy_impl.h:75-110).
-pub enum MainToImpl<F: ProxyTypes> {
+pub enum MainToImpl {
     /// ProxyMain::InitializeOnImplThread (proxy_main.cc:80-89).
     Initialize {
         completion: CompletionSignal,
-        init: F::ImplInit,
+        init: Box<ProxyImplInit>,
     },
     /// ProxyImpl::SetNeedsCommitOnImpl (proxy_impl.cc:294-298); the
     /// metrics-only BeginMainFrameReason is not translated.
@@ -266,24 +249,25 @@ pub enum MainToImpl<F: ProxyTypes> {
     BeginMainFrameAborted {
         reason: CommitEarlyOutReason,
         main_thread_start_time: TimeTicks,
-        swap_promises: Vec<F::ProxySwapPromise>,
+        swap_promises: Vec<Box<crate::commit::swap_promise::SwapPromise>>,
         scroll_and_viewport_changes_synced: bool,
     },
     /// ProxyImpl::NotifyReadyToCommitOnImpl (proxy_impl.cc:425-493). The
     /// completion event travels inside the lease.
     NotifyReadyToCommit {
-        lease: ProtectedCommitLease<F>,
-        commit_state: Box<CommitState<F>>,
+        lease: ProtectedCommitLease,
+        commit_state: Box<CommitState<MainFamily>>,
         main_thread_start_time: TimeTicks,
         scroll_and_viewport_changes_synced: bool,
         commit_timeout: bool,
     },
     /// ProxyImpl::InitializeMutatorOnImpl (proxy_impl.cc:185-190).
-    SetMutator(F::LayerTreeMutator),
+    SetMutator(compositor_values::layer_tree_mutator::LayerTreeMutator),
     /// ProxyImpl::QueueImageDecodeOnImpl.
     QueueImageDecode {
         request_id: i32,
-        image: F::ProxyDrawImage,
+        // The std::unique_ptr<DrawImage>: not posted yet, a unit value.
+        image: (),
         speculative: bool,
     },
     /// ProxyMain::Stop -> DestroyProxyImplOnImplThread
@@ -370,8 +354,8 @@ impl Drop for CompletionSignal {
 }
 
 /// ProxyImpl -> ProxyMain posted tasks (cc/trees/proxy_main.h:57-86).
-pub enum ImplToMain<F: ProxyTypes> {
-    BeginMainFrame(Box<BeginMainFrameAndCommitState<F>>),
+pub enum ImplToMain {
+    BeginMainFrame(Box<BeginMainFrameAndCommitState>),
     DidCompleteCommit {
         source_frame_number: i32,
         timestamps: CommitTimestamps,
@@ -390,7 +374,7 @@ pub enum ImplToMain<F: ProxyTypes> {
     },
     NotifyTransitionRequestFinished {
         sequence_id: u32,
-        rects: crate::runtime::main_host::ViewTransitionElementResourceRects<F>,
+        rects: crate::commit::view_transition_request::ViewTransitionElementResourceRects,
     },
     DidCompletePageScaleAnimation,
     DidChangeBeginFrameSourcePaused(bool),

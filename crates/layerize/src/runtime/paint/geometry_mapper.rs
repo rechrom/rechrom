@@ -6,7 +6,7 @@ use crate::{
         paint_geometry::{FloatClipRectTransform, GeometryMapperContext, VisualRectFlags},
         property_tree::PropertyTreeTransform,
     },
-    runtime::{geometry::Transform, types::PaintSkiaBackend},
+    commit::{skia_region::SkRegion, transform::Transform},
     third_party::blink::renderer::platform::graphics::paint::{
         float_clip_rect::{FloatClipRect, InfiniteLooseFloatClipRect},
         geometry_mapper::GeometryMapper,
@@ -14,30 +14,28 @@ use crate::{
     },
 };
 use paint_artifact::paint_property_tree;
-use std::{marker::PhantomData, sync::Arc};
-pub struct CpuGeometryMapper<R: PaintSkiaBackend> {
-    pub(super) tracking: Arc<dyn super::CpuRasterTrackingServices<R>>,
+use std::sync::Arc;
+pub struct CpuGeometryMapper {
+    pub(super) tracking: Arc<dyn super::CpuRasterTrackingServices>,
     singular_transform_fix: bool,
-    marker: PhantomData<fn() -> R>,
 }
-impl<R: PaintSkiaBackend> CpuGeometryMapper<R> {
+impl CpuGeometryMapper {
     pub fn IsTracingRasterInvalidations(&self) -> bool {
         self.tracking.IsTracingRasterInvalidations()
     }
     pub fn new(
         singular_transform_fix: bool,
-        tracking: Arc<dyn super::CpuRasterTrackingServices<R>>,
+        tracking: Arc<dyn super::CpuRasterTrackingServices>,
     ) -> Self {
         Self {
             tracking,
             singular_transform_fix,
-            marker: PhantomData,
         }
     }
     fn resolve_clip(
         &self,
         link: &Arc<paint_property_tree::ClipPaintPropertyNode>,
-    ) -> ClipNode<R> {
+    ) -> ClipNode {
         ClipNode::from_arc(link.clone())
     }
 }
@@ -54,8 +52,8 @@ fn clip_rect(r: paint_property_tree::ClipLayoutRect) -> FloatClipRect {
     }
     value
 }
-impl<R: PaintSkiaBackend> GeometryMapperContext for CpuGeometryMapper<R> {
-    type State = PropertyTreeState<R>;
+impl GeometryMapperContext for CpuGeometryMapper {
+    type State = PropertyTreeState;
     fn SingularTransformFixEnabled(&self) -> bool {
         self.singular_transform_fix
     }
@@ -64,9 +62,9 @@ impl<R: PaintSkiaBackend> GeometryMapperContext for CpuGeometryMapper<R> {
     }
     fn MakeState(
         &self,
-        transform: TransformNode<R>,
+        transform: TransformNode,
         clip: Arc<paint_property_tree::ClipPaintPropertyNode>,
-        effect: EffectNode<R>,
+        effect: EffectNode,
     ) -> Self::State {
         let clip = ClipNode::from_arc(clip);
         PropertyTreeState {
@@ -78,7 +76,7 @@ impl<R: PaintSkiaBackend> GeometryMapperContext for CpuGeometryMapper<R> {
     fn ClipLocalTransform(
         &self,
         clip: &Arc<paint_property_tree::ClipPaintPropertyNode>,
-    ) -> TransformNode<R> {
+    ) -> TransformNode {
         // Read through the borrowed live node (Blink's `const ClipPaintPropertyNode&`);
         // only the returned link is retained.
         read(|a| super::TransformNode::from_arc(clip.LocalTransformSpace(a).clone()))
@@ -133,16 +131,16 @@ impl<R: PaintSkiaBackend> GeometryMapperContext for CpuGeometryMapper<R> {
     fn PixelMovingFilter(
         &self,
         c: &Arc<paint_property_tree::ClipPaintPropertyNode>,
-    ) -> EffectNode<R> {
+    ) -> EffectNode {
         read(|a| super::EffectNode::from_arc(c.PixelMovingFilter(a).expect("source PixelMovingFilter").clone()))
     }
-    fn FilterLocalTransform(&self, e: &EffectNode<R>) -> TransformNode<R> {
+    fn FilterLocalTransform(&self, e: &EffectNode) -> TransformNode {
         read(|a| super::TransformNode::from_arc(e.node().LocalTransformSpace(a).clone()))
     }
-    fn HasActiveFilterAnimation(&self, e: &EffectNode<R>) -> bool {
+    fn HasActiveFilterAnimation(&self, e: &EffectNode) -> bool {
         read(|a| e.node().HasActiveFilterAnimation(a))
     }
-    fn FilterMapRect(&self, e: &EffectNode<R>, r: Rect) -> Rect {
+    fn FilterMapRect(&self, e: &EffectNode, r: Rect) -> Rect {
         let r = read(|a| {
             e.node()
                 .state(a)
@@ -159,14 +157,14 @@ impl<R: PaintSkiaBackend> GeometryMapperContext for CpuGeometryMapper<R> {
         });
         Rect::new(r.x(), r.y(), r.width(), r.height())
     }
-    fn SelfOrAncestorParticipatesInViewTransition(&self, e: &EffectNode<R>) -> bool {
+    fn SelfOrAncestorParticipatesInViewTransition(&self, e: &EffectNode) -> bool {
         read(|a| e.node().state(a).self_or_ancestor_participates_in_view_transition)
     }
 }
 // The GeometryMapper operations ChunkToLayerMapper uses
 // (chunk_to_layer_mapper.cc:14-129), over this one Paint mapper context.
-impl<R: PaintSkiaBackend> CpuGeometryMapper<R> {
-    pub fn MakeTranslation(&self, v: Vector2dF) -> Transform<R> {
+impl CpuGeometryMapper {
+    pub fn MakeTranslation(&self, v: Vector2dF) -> Transform<SkRegion> {
         let mut m = Transform::default();
         m.Translate(v.x(), v.y());
         m
@@ -180,18 +178,18 @@ impl<R: PaintSkiaBackend> CpuGeometryMapper<R> {
     pub fn InfiniteLooseFloatClipRect(&self) -> FloatClipRect {
         InfiniteLooseFloatClipRect()
     }
-    pub fn SameTransformNode(&self, a: &PropertyTreeState<R>, b: &PropertyTreeState<R>) -> bool {
+    pub fn SameTransformNode(&self, a: &PropertyTreeState, b: &PropertyTreeState) -> bool {
         a.transform_ == b.transform_
     }
-    pub fn SameClipNode(&self, a: &PropertyTreeState<R>, b: &PropertyTreeState<R>) -> bool {
+    pub fn SameClipNode(&self, a: &PropertyTreeState, b: &PropertyTreeState) -> bool {
         a.clip_ == b.clip_
     }
     pub fn SameNearestPixelMovingFilterClip(
         &self,
-        a: &PropertyTreeState<R>,
-        b: &PropertyTreeState<R>,
+        a: &PropertyTreeState,
+        b: &PropertyTreeState,
     ) -> bool {
-        let nearest = |clip: &ClipNode<R>| {
+        let nearest = |clip: &ClipNode| {
             WithClipCache(clip.as_arc(), |c| c.NearestPixelMovingFilterClip(clip.as_arc()))
         };
         let a = nearest(&a.clip_);
@@ -204,9 +202,9 @@ impl<R: PaintSkiaBackend> CpuGeometryMapper<R> {
     }
     pub fn SourceToDestinationProjection(
         &self,
-        a: &PropertyTreeState<R>,
-        b: &PropertyTreeState<R>,
-        out: &mut Transform<R>,
+        a: &PropertyTreeState,
+        b: &PropertyTreeState,
+        out: &mut Transform<SkRegion>,
     ) -> bool {
         GeometryMapper::<Self>::SourceToDestinationProjectionTo(
             self,
@@ -215,22 +213,22 @@ impl<R: PaintSkiaBackend> CpuGeometryMapper<R> {
             out,
         )
     }
-    pub fn PostTranslate(&self, m: &mut Transform<R>, v: Vector2dF) {
+    pub fn PostTranslate(&self, m: &mut Transform<SkRegion>, v: Vector2dF) {
         m.PostTranslate(v)
     }
-    pub fn MakeIdentity(&self, m: &mut Transform<R>) {
+    pub fn MakeIdentity(&self, m: &mut Transform<SkRegion>) {
         *m = Transform::default()
     }
-    pub fn ScaleToZero(&self, m: &mut Transform<R>) {
+    pub fn ScaleToZero(&self, m: &mut Transform<SkRegion>) {
         m.Scale(0., 0.)
     }
-    pub fn MapRect(&self, m: &Transform<R>, r: RectF) -> RectF {
+    pub fn MapRect(&self, m: &Transform<SkRegion>, r: RectF) -> RectF {
         FloatClipRectTransform::MapRect(m, r)
     }
     pub fn LocalToAncestorClipRect(
         &self,
-        a: &PropertyTreeState<R>,
-        b: &PropertyTreeState<R>,
+        a: &PropertyTreeState,
+        b: &PropertyTreeState,
     ) -> FloatClipRect {
         GeometryMapper::<Self>::LocalToAncestorClipRect(
             self,
@@ -241,8 +239,8 @@ impl<R: PaintSkiaBackend> CpuGeometryMapper<R> {
     }
     pub fn LocalToAncestorVisualRect(
         &self,
-        a: &PropertyTreeState<R>,
-        b: &PropertyTreeState<R>,
+        a: &PropertyTreeState,
+        b: &PropertyTreeState,
         r: &mut FloatClipRect,
     ) {
         GeometryMapper::<Self>::LocalToAncestorVisualRect(

@@ -167,25 +167,25 @@ pub use layerize::commit::swap_promise::SwapPromise;
 /// (cc/view_transition/view_transition_request.h); its LayerTreeImpl and
 /// frame-metadata facets are the impl traits below.
 pub use layerize::commit::view_transition_request::{
-    ViewTransitionCaptureCallback, ViewTransitionRequest, ViewTransitionRequestBackend,
+    ViewTransitionCaptureCallback, ViewTransitionRequest,
 };
 impl crate::adapter::layer_tree_impl::LayerTreeViewTransitionRequest for ViewTransitionRequest {
     fn IsSave(&self) -> bool {
-        self.0.IsSave()
+        ViewTransitionRequest::IsSave(self)
     }
     fn token(&self) -> crate::adapter::draw_property::ViewTransitionToken {
-        self.0.token()
+        ViewTransitionRequest::token(self)
     }
     fn sequence_id(&self) -> u32 {
-        self.0.sequence_id()
+        ViewTransitionRequest::sequence_id(self)
     }
 }
 impl crate::adapter::layer_tree_host_impl::HostMetadataTransitionRequest for ViewTransitionRequest {
     fn delay_layer_tree_view_deletion(&self) -> bool {
-        self.0.delay_layer_tree_view_deletion()
+        ViewTransitionRequest::delay_layer_tree_view_deletion(self)
     }
     fn IsAnimateRenderer(&self) -> bool {
-        self.0.IsAnimateRenderer()
+        ViewTransitionRequest::IsAnimateRenderer(self)
     }
 }
 pub struct ColorSpaceCache(
@@ -395,7 +395,7 @@ impl<R: super::types::CpuSkiaBackend> RenderFrameMetadataObserver<R> {
 pub trait ContextVisibilityBackend {}
 pub struct ContextVisibility(pub Box<dyn ContextVisibilityBackend>);
 /// cc::MutatorEvents (cc/trees/mutator_host.h), shared with the main half.
-pub use layerize::commit::mutator_host::{MutatorEvents, MutatorEventsBackend};
+pub use layerize::commit::mutator_host::MutatorEvents;
 /// cc::LayerTreeMutator (cc/trees/layer_tree_mutator.h) is a shared cc owner:
 /// the main thread creates it and ProxyMain::SetMutator moves it to the impl
 /// AnimationHost.

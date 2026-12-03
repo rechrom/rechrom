@@ -9,7 +9,7 @@ use crate::{
         overscroll_behavior::{OverscrollBehavior, Type},
         scroll_snap_data::{ScrollSnapType, SnapAxis, SnapContainerData, SnapStrictness},
     },
-    runtime::types::PaintSkiaBackend,
+    commit::skia_region::SkRegion,
 };
 fn scroll_snap_type(value: paint_artifact::paint_property_tree::PaintScrollSnapType) -> ScrollSnapType {
     use paint_artifact::paint_property_tree::{PaintScrollSnapAxis as Axis, PaintScrollSnapStrictness as S};
@@ -41,7 +41,7 @@ fn rect(p: paint_artifact::PaintRect) -> Rect {
 // GetCompositorElementId and CompositedScrollingNotPreferred are the ones
 // PaintChunksToCcLayer also reads; they live with those reads in
 // conversion_nodes.rs (one definition each).
-impl<R: PaintSkiaBackend> ScrollNode<R> {
+impl ScrollNode {
     pub fn CcNodeId(&self, s: i32) -> i32 {
         paint_artifact::property_cell::with_access(|a| self.node().lifecycle.cc_node_id(a, s))
     }
