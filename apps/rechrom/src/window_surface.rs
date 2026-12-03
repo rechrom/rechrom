@@ -190,7 +190,7 @@ impl DisplayTarget {
         &mut self,
         viewport: crate::engine::Viewport,
         present_sequence: u64,
-        damage: &[compositor::adapter::geometry::Rect],
+        damage: &[compositor::frame::Rect],
     ) -> io::Result<PreparedDisplayTarget> {
         match self {
             Self::Window(target) => target
@@ -578,7 +578,7 @@ impl<D: HasDisplayHandle, W: HasWindowHandle> WindowSurface<D, W> {
         &mut self,
         viewport: crate::engine::Viewport,
         present_sequence: u64,
-        damage: &[compositor::adapter::geometry::Rect],
+        damage: &[compositor::frame::Rect],
     ) -> io::Result<PreparedWindowFrame> {
         let mut frame_trace = browser_tracing::span("present", "PrepareWindowFrame");
         frame_trace.set("present_sequence", present_sequence as f64);
@@ -592,7 +592,7 @@ impl<D: HasDisplayHandle, W: HasWindowHandle> WindowSurface<D, W> {
         let acquire_trace = browser_tracing::span("present", "AcquirePreparedBuffer");
         #[cfg(target_os = "macos")]
         let buffer = {
-            let bounds = compositor::adapter::geometry::Rect::new(
+            let bounds = compositor::frame::Rect::new(
                 0,
                 0,
                 viewport.width as i32,

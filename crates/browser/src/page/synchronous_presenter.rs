@@ -8,8 +8,8 @@
 //! call (decision D1; cc's SingleThreadProxy::CompositeImmediately shape).
 use super::*;
 use compositor::{
-    CompositorEngine, CompositorFrameSubmission, CompositorInput, CompositorOutput,
-    CompositorViewportState,
+    frame::CompositorFrameSubmission, input::CompositorInput, mutation::CompositorMutation,
+    output::CompositorOutput, CompositorEngine, CompositorViewportState,
 };
 
 pub(super) struct SynchronousPresenter {
@@ -23,7 +23,7 @@ pub(super) struct SynchronousPresenter {
     renderer: renderer::Renderer<RendererSkiaBackend>,
     surface: viz::adapter::SurfaceId,
     next_surface: u64,
-    local_surface_id: Option<compositor::runtime::types::LocalSurfaceId>,
+    local_surface_id: Option<compositor::frame::LocalSurfaceId>,
     surface_parameters: Option<(u32, u32, u32)>,
     rendered_surface: Option<viz::adapter::SurfaceId>,
     // The artifact for the next BeginMainFrame (Page::Render commits
@@ -32,7 +32,7 @@ pub(super) struct SynchronousPresenter {
     artifact: Option<(Arc<paint::artifact::PaintArtifact>, u32, u32, f64)>,
     presented: Option<(std::sync::Weak<paint::artifact::PaintArtifact>, u64, (u32, u32, u64))>,
     deferred_effects: Vec<CompositorMainThreadEffect>,
-    input_effects: Vec<compositor::CompositorInputEffect>,
+    input_effects: Vec<compositor::output::CompositorInputEffect>,
     begin_frame_sequence: u64,
     needs_begin_frames: bool,
     work_pending: bool,
@@ -206,7 +206,7 @@ impl PageDomainServices {
         input: CompositorInput,
     ) -> io::Result<CompositorWheelResult> {
         self.EnsureCompositor(None)?;
-        let mutation = compositor::CompositorMutation::Input(input);
+        let mutation = CompositorMutation::Input(input);
         self.WithSynchronousPresenter(|presenter, main| presenter.WheelInput(main, mutation, false))
     }
 
@@ -440,7 +440,7 @@ impl SynchronousPresenter {
             for effect in output.input_effects.drain(..) {
                 // The main-thread hit-test request keeps its place among the
                 // Page effects; the other input results are sorted fields.
-                if let compositor::CompositorInputEffect::WheelRequiresMainThreadHitTest {
+                if let compositor::output::CompositorInputEffect::WheelRequiresMainThreadHitTest {
                     request,
                     position,
                 } = effect
@@ -465,13 +465,13 @@ impl SynchronousPresenter {
             submitted_latest_commit |= accepted && frame_matches_latest_commit;
             pending.push_back(
                 self.compositor
-                    .DidReceiveFrameAck()
+                    .Apply(CompositorMutation::DidReceiveCompositorFrameAck)
                     .map_err(|error| io::Error::other(error.to_string()))?,
             );
             if !returned_resources.is_empty() {
                 pending.push_back(
                     self.compositor
-                        .ReclaimResources(returned_resources)
+                        .Apply(CompositorMutation::ReclaimResources(returned_resources))
                         .map_err(|error| io::Error::other(error.to_string()))?,
                 );
             }
@@ -493,7 +493,7 @@ impl SynchronousPresenter {
         submission: CompositorFrameSubmission,
     ) -> io::Result<(
         bool,
-        Vec<compositor::runtime::resources::RasterReturnedResource>,
+        Vec<compositor::resources::RasterReturnedResource>,
     )> {
         let local_surface_id = submission.local_surface_id;
         let frame = submission.frame;
@@ -512,7 +512,7 @@ impl SynchronousPresenter {
             let same_embed = current.embed_token == local_surface_id.embed_token;
             if same_embed && !local_surface_id.IsSameOrNewerThan(&current) {
                 returned.extend(frame.resource_list.iter().map(
-                    compositor::runtime::resources::RasterTransferableResource::ToReturnedResource,
+                    compositor::resources::RasterTransferableResource::ToReturnedResource,
                 ));
                 return Ok((false, returned));
             }
@@ -562,7 +562,7 @@ impl SynchronousPresenter {
     pub(super) fn SubmitChildFrame(
         &mut self,
         surface_id: viz::adapter::SurfaceId,
-        frame: compositor::CompositorFrame,
+        frame: compositor::frame::CompositorFrame,
     ) -> io::Result<()> {
         self.viz
             .SubmitFrame(surface_id, frame)
@@ -630,18 +630,18 @@ impl SynchronousPresenter {
             timestamp,
             compositor_input::InputWidgetScale(self.input_scale),
         );
-        self.WheelInput(main, compositor::CompositorMutation::Input(input), has_delta)
+        self.WheelInput(main, CompositorMutation::Input(input), has_delta)
     }
 
     pub(super) fn WheelInput(
         &mut self,
         main: &PageDomainServices,
-        input: compositor::CompositorMutation,
+        input: CompositorMutation,
         allow_input_frame: bool,
     ) -> io::Result<CompositorWheelResult> {
         let output = self
             .compositor
-            .Mutate(input)
+            .Apply(input)
             .map_err(|error| io::Error::other(error.to_string()))?;
         let mut result = self.OutputResult(main, output)?;
         // A compositor scroll requests redraw on the existing scheduler. The
