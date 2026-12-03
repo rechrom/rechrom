@@ -452,7 +452,7 @@ impl ResizeScrollableArea for ResizeArea {
 // TextEventInputType stay with their event/editor owners. This port creates
 // the original event and synchronously dispatches it, retaining EventRef's
 // underlying-event identity across listener reentry.
-// Kept: upward facet (EventHandler -> InputMethodController in the facade's editing unit). TODO(I2): merge per direction.
+// Kept: upward facet (EventHandler -> InputMethodController in the facade's editing unit). The one facet of its implementing type.
 pub trait EventHandlerTextInput {
     type InputType;
     fn EventTargetNodeForDocument(&self) -> Option<EventTargetRef>;
@@ -502,7 +502,7 @@ pub fn DefaultTextInputEventHandler<T: EventHandlerTextInput>(event: &EventRef, 
 // Source: event_handler.cc:371-451. The readiness port describes the live
 // LayoutView, not a copied fragment tree. Lifecycle preparation is supplied
 // synchronously by Page at the source HitTest call, before the borrowed query.
-// Kept: upward facet (EventHandler -> the frame's resident hit test, implemented by the facade). TODO(I2): merge with EventHandlerFrame.
+// Kept: upward facet (EventHandler -> the frame's resident hit test, implemented by the facade). The one facet of its implementing type (EventHandlerFrame::HitTesting lends it).
 pub trait EventHandlerHitTest {
     fn HasContentLayoutObject(&self) -> bool;
     fn HasView(&self) -> bool;
@@ -552,7 +552,7 @@ pub trait EventHandlerHitTest {
 // 1208-1245,1280-1286,1319-1339,1563-1640,2615-2631,2680-2690.
 // Frame identity and existing EventHandler handles are retained. These ports
 // do not expose mutable DOM/Layout storage or perform hit traversal policy.
-// Kept: upward facet (EventHandler -> LocalFrame, implemented by the facade's frame binding). TODO(I2): merge the frame facets into one.
+// Kept: upward facet (EventHandler -> LocalFrame, implemented by the facade's frame binding). The one facet of its implementing type.
 pub trait EventHandlerFrame<'scope> {
     /// Stable LocalFrame identity shared across call-scoped projections.
     fn Identity(&self) -> Rc<()>;
@@ -986,7 +986,7 @@ pub trait LocalFrameDOMDispatch {
 /// the frame interfaces each EventHandler manager member is constructed over
 /// for one call. Lent by [`EventHandlerTurn::Dispatcher`]; never stored past
 /// the input.
-// Kept: upward facet (managers -> the frame's event dispatcher in the facade). TODO(I2): merge the dispatch facets into one.
+// Kept: upward facet (managers -> the frame's event dispatcher in the facade). The one facet of its implementing type, over LocalFrameDOMDispatch (two impls).
 pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     /// The frame's interfaces KeyboardEventManager is constructed over for
     /// this call (keyboard_event_manager.cc:193-201).

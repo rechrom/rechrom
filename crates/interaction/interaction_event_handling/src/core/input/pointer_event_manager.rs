@@ -80,7 +80,7 @@ pub enum PointerPanAction {
 pub trait PointerResizeTransform {
     fn Transform(&self) -> &foundation::gfx::Transform;
 }
-// Kept: upward facet (PointerEventManager -> the PaintLayerScrollableArea resizer in the facade's scrolling unit). TODO(I2): merge per direction.
+// Kept: upward facet (PointerEventManager -> the PaintLayerScrollableArea resizer in the facade's scrolling unit). The one facet of its implementing type.
 pub trait PointerResizeArea {
     fn IsAbsolutePointInResizeControl(&self, point: PointF) -> bool;
     fn SetInResizeMode(&self, value: bool);

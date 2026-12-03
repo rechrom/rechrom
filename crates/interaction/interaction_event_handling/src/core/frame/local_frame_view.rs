@@ -121,7 +121,7 @@ pub trait LocalFrameView {
 /// The frame view's Scrollbars and resize areas as PointerEventManager and
 /// GestureManager reach them (scrollbar.h HandlePointerEvent /
 /// HandleGestureTapOrPress, paint_layer_scrollable_area.h resize).
-// Kept: upward facet (LocalFrameView -> the facade's scroll controls). TODO(I2): merge the LocalFrameView facets into one.
+// Kept: upward facet (LocalFrameView -> the facade's scroll controls). The one facet of its implementing type.
 pub trait FrameScrollControls {
     /// The pointer interface of a HitTestResult's Scrollbar.
     fn Scrollbar(
@@ -147,7 +147,9 @@ pub trait FrameScrollControls {
 }
 
 /// The frame's Page (page.h) as the input managers read it.
-// Kept: upward facet (LocalFrame -> Page, implemented by the facade). TODO(I2): merge the LocalFrameView facets into one.
+// Kept: upward facet (LocalFrame -> its Page, with the Page's VisualViewport,
+// FocusController, ChromeClient and Settings), the one facet of its
+// implementing type (the facade's PageLocalFramePage).
 pub trait LocalFramePage {
     /// Page::GetSettings() (settings.h), the fields GestureManager and
     /// SelectionController read; None without Settings.
@@ -176,8 +178,11 @@ pub trait LocalFramePage {
     /// KeyboardEventManager::GetCurrentModifierState() (platform keyboard
     /// state, keyboard_event_manager.cc): the current input's modifiers.
     fn CurrentModifierState(&self) -> i32;
-    /// Page::GetVisualViewport() (page.h).
-    fn GetVisualViewport(&self) -> &dyn VisualViewport;
+    /// Page::GetVisualViewport().ViewportToRootFrame(point) and
+    /// RootFrameToViewport(point) (visual_viewport.cc); None when the
+    /// viewport's scale/offset owner is unavailable.
+    fn ViewportToRootFrame(&self, point: PointF) -> Option<PointF>;
+    fn RootFrameToViewport(&self, point: PointF) -> Option<PointF>;
     /// Page::GetFocusController().FocusDocumentView(frame,
     /// notify_embedder = true) (focus_controller.cc) for this frame, with the
     /// focus events dispatched through the frame's dispatcher; a missing
@@ -221,14 +226,6 @@ pub trait LocalFramePage {
     fn ScheduleAnimation(&self);
 }
 
-/// VisualViewport's point conversions (visual_viewport.cc); None when the
-/// viewport's scale/offset owner is unavailable.
-// Kept: upward facet (LocalFrameView -> the Page's VisualViewport, implemented by the facade). TODO(I2): merge the LocalFrameView facets into one.
-pub trait VisualViewport {
-    fn ViewportToRootFrame(&self, point: PointF) -> Option<PointF>;
-    fn RootFrameToViewport(&self, point: PointF) -> Option<PointF>;
-}
-
 /// The embedding's owners of the LocalFrameView and Settings leaves above
 /// (the view's registered scrollable areas and the Page's gesture Settings), set once per frame by the embedding.
 pub struct LocalFrameViewOwners {
@@ -249,7 +246,7 @@ impl Default for LocalFrameViewOwners {
 
 /// The embedding's LocalFrameView::ScrollableAreas owner (the frame view's
 /// registered scrollable areas, local_frame_view.h scrollable_areas_).
-// Kept: upward facet (LocalFrameView -> the browser's registered ScrollableAreas). TODO(I2): merge the LocalFrameView facets into one.
+// Kept: upward facet (LocalFrameView -> the browser's registered ScrollableAreas). The one facet of its implementing type.
 pub trait LocalFrameViewScrollableAreas {
     fn ScrollableAreas(&self) -> Vec<Rc<dyn GestureScrollableArea>>;
 }

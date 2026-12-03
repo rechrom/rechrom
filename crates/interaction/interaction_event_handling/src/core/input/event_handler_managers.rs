@@ -184,7 +184,7 @@ pub struct FrameGestureTargeting {
 /// the KeycodeConverter of the input's key), lent by the input's turn for one
 /// member call ([`LocalFrameEventDispatch::KeyboardFrame`]). The member keeps
 /// the manager's retained state.
-// Kept: upward facet (the keyboard manager's frame turn, implemented by the facade). TODO(I2): merge the keyboard facets into one per direction.
+// Kept: upward facet (the keyboard manager's frame turn, implemented by the facade). The one facet of its implementing type; the keyboard facets are the Blink objects LocalFrame, Page, Editor and Document KeyboardEventManager reaches.
 pub trait KeyboardEventManagerFrame<'f> {
     /// The LocalFrame the manager reaches (its Document, Page and Editor).
     fn Frame(&self) -> Rc<dyn KeyboardFrame<'f> + 'f>;
@@ -308,7 +308,7 @@ impl FrameMouseView<'_, '_> {
     // space; LocalFrameView then maps that result into this frame.
     pub fn ViewportToFrame(&self, point: PointF) -> PointF {
         let page = self.dispatcher.GetPage();
-        let Some(root) = page.GetVisualViewport().ViewportToRootFrame(point) else {
+        let Some(root) = page.ViewportToRootFrame(point) else {
             self.dispatcher
                 .MissingSourceLeaf("VisualViewport::ViewportToRootFrame mouse");
             return point;
@@ -785,7 +785,6 @@ impl<'t, 'scope> GestureLocalFrame<'t, 'scope> {
         let point = self
             .dispatcher
             .GetPage()
-            .GetVisualViewport()
             .RootFrameToViewport(point);
         if point.is_none() {
             self.dispatcher
