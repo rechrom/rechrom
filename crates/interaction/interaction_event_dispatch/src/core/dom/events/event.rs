@@ -206,6 +206,7 @@ pub trait CSSPseudoElement {
     fn Element(&self) -> EventTargetRef;
 }
 
+// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
 pub trait CSSPseudoElementFactory {
     fn From(&self, pseudo: &EventTargetRef) -> Rc<dyn CSSPseudoElement>;
 }

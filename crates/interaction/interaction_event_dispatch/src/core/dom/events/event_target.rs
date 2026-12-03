@@ -109,7 +109,9 @@ pub trait ScopedEventListenerInvoker {
     );
 }
 
+// Kept: upward facet; the only impl lives in webapi_events (the V8 binding).
 pub trait ScriptForbiddenScope {}
+// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
 pub trait TaskAttributionState: std::any::Any {}
 impl TaskAttributionState for foundation::task_attribution::TaskAttributionInfo {}
 pub trait EventTargetHost {
@@ -189,6 +191,7 @@ pub trait EventTargetHost {
 }
 
 // Source: event_target.cc:841-852
+// Kept: upward facet; the only impl lives in webapi_events (the V8 binding).
 pub trait ExceptionState {
     fn ThrowInvalidStateError(&mut self, message: &'static str);
 }
@@ -236,11 +239,14 @@ fn IsScrollBlockingEvent(event_type: &str) -> bool {
 // source helpers do not select listeners or change event cancellation.
 
 // Source: event_target.cc:221-244
+// TODO(I2): zero impls; the Observable API (EventTarget.when) is not bound yet.
 pub trait ObservableScriptState {
     fn ContextIsValid(&self) -> bool;
     fn EnterScope(&self) -> Box<dyn ObservableScriptScope>;
 }
+// TODO(I2): zero impls; the Observable API (EventTarget.when) is not bound yet.
 pub trait ObservableScriptScope {}
+// TODO(I2): zero impls; the Observable API (EventTarget.when) is not bound yet.
 pub trait ObservableSubscriber {
     fn active(&self) -> bool;
     fn signal(&self) -> AbortSignalRef;

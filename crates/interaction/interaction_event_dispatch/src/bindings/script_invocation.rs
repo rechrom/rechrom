@@ -59,6 +59,7 @@ pub trait PromiseReaction {
         Vec::new()
     }
 }
+// Kept: upward facet; the only impl lives in interaction_default.
 pub trait NativeMicrotask {
     fn Run(&self, invocation: &dyn ScriptInvocation);
     fn Captures(&self) -> Vec<Rc<dyn ScriptNativeObject>> {

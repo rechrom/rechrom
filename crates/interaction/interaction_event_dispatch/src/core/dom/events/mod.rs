@@ -11,7 +11,6 @@ pub mod event_modifier_init;
 pub mod event_path;
 pub mod event_target;
 pub mod event_target_impl;
-pub mod native_event_listener;
 pub mod node_event_context;
 pub mod registered_event_listener;
 pub mod scoped_event_queue;

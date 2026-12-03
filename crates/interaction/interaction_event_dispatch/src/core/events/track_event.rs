@@ -1,22 +1,19 @@
 //! Chromium core/html/track/track_event.cc:31-64, track_event.h:35-61.
 //! The event retains the original Audio/Video/TextTrack owner, not copied data.
 use crate::core::dom::events::event::{Event, EventClock, EventInterface, EventTargetRef};
-use std::rc::Rc;
-pub trait TrackEventTrack {
-    fn Target(&self) -> EventTargetRef;
-}
+// The track is the track's own EventTarget identity (track_event.h:57).
 pub struct TrackEvent {
     event: Event,
-    track: Rc<dyn TrackEventTrack>,
+    track: EventTargetRef,
 }
 impl TrackEvent {
-    pub fn Create(kind: &str, track: Rc<dyn TrackEventTrack>, clock: &dyn EventClock) -> Self {
+    pub fn Create(kind: &str, track: EventTargetRef, clock: &dyn EventClock) -> Self {
         Self {
             event: Event::CreateWithType(kind, clock),
             track,
         }
     }
-    pub fn track(&self) -> Rc<dyn TrackEventTrack> {
+    pub fn track(&self) -> EventTargetRef {
         self.track.clone()
     }
 }

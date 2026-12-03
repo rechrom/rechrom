@@ -71,18 +71,8 @@ pub struct EventPathNodeFacts {
 // Source: node_event_context.cc:62; window_event_context.cc:71
 // Listener invocation receives the same Event owner with no borrow held by
 // these contexts, preserving synchronous nested dispatch and script reentry.
-/// Source Node::HandleLocalEvents virtual-class dispatch. The base callback
-/// borrows the current listener/runtime scope and must run synchronously.
-/// Implementations retain only canonical class owners, never a listener copy.
-pub trait NodeLocalEventHandler {
-    fn HandleNodeLocalEvents(
-        &self,
-        node: &EventTargetRef,
-        event: &EventRef,
-        base: &dyn Fn(&EventRef),
-    );
-}
-
+// Kept: upward facet; the only impl lives in the interaction facade.
+// TODO(I2): merge with DispatchDocument, DispatchPathAccess and NodeDefaultActions.
 pub trait LocalEventDispatch {
     /// Default actions borrow the current ScriptState after listener borrows
     /// have ended. Native-only dispatch has no VM scope to lend.
@@ -121,6 +111,7 @@ pub trait LocalEventDispatch {
 pub type TouchRef = Rc<dyn Touch>;
 pub type TouchListRef = Rc<RefCell<dyn TouchList>>;
 pub type TouchEventContextRef = Rc<dyn TouchEventContext>;
+// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
 pub trait Touch {
     /// Touch::clientX reads the original retained client_pos_, distinct from
     /// page coordinates and AbsoluteLocation (touch.h:87, touch.cc:61-76).
@@ -132,20 +123,24 @@ pub trait Touch {
     fn target(&self) -> Option<EventTargetRef>;
     fn CloneWithNewTarget(&self, target: EventTargetRef) -> TouchRef;
 }
+// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
 pub trait TouchList {
     fn length(&self) -> usize;
     fn item(&self, index: usize) -> TouchRef;
     fn Append(&mut self, touch: TouchRef);
 }
+// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
 pub trait TouchEventContext {
     fn Touches(&self) -> TouchListRef;
     fn TargetTouches(&self) -> TouchListRef;
     fn ChangedTouches(&self) -> TouchListRef;
     fn HandleLocalEvents(&self, event: &EventRef);
 }
+// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
 pub trait TouchEventContextFactory {
     fn Create(&self) -> TouchEventContextRef;
 }
+// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
 pub trait TouchEvent {
     fn touches(&self) -> Option<TouchListRef>;
     fn targetTouches(&self) -> Option<TouchListRef>;

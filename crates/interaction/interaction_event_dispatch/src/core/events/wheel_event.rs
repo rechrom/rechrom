@@ -72,6 +72,8 @@ pub struct WheelEventWindow {
 // Source: wheel_event.cc:153-164
 // The embedding supplies the frame-owned report sink. Dispatch does not gain
 // access to the frame or its lifecycle through this effect interface.
+// TODO(I2): zero impls; the frame ReportingContext should report the intervention,
+// or WheelEventWindow.intervention goes with its facade/WebAPI initializers.
 pub trait WheelInterventionReport {
     fn HasLocalFrame(&self, view: &AbstractViewRef) -> bool;
     fn GenerateReport(

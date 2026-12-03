@@ -60,6 +60,8 @@ pub type DispatchPathRef = Rc<RefCell<EventPath>>;
 // factory and returns that very same concrete owner. It applies the path's
 // TakeInitializationEffect at this initialization point. Neither operation
 // traverses the live DOM or constructs a second path.
+// Kept: upward facet; the only impl lives in the interaction facade.
+// TODO(I2): merge with DispatchDocument, NodeDefaultActions and LocalEventDispatch.
 pub trait DispatchPathAccess {
     fn InitEventPath(&self, node: &EventTargetRef, event: &EventRef) -> DispatchPathRef;
     fn EventTargetRespectingTargetRules(&self, node: &EventTargetRef) -> EventTargetRef;
@@ -74,6 +76,8 @@ pub trait SimulatedNodeDefaultActions {
     fn SetActive(&self, node: &EventTargetRef, active: bool);
 }
 
+// Kept: upward facet; the only impl lives in interaction_default.
+// TODO(I2): merge with DispatchDocument, DispatchPathAccess and LocalEventDispatch.
 pub trait NodeDefaultActions {
     fn IsHTMLSelectElement(&self, node: &EventTargetRef) -> bool;
     fn HasActivationBehavior(&self, node: &EventTargetRef) -> bool;

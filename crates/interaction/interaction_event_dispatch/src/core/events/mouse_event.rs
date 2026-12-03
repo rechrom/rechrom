@@ -61,6 +61,7 @@ pub enum PositionType {
 // A view query returns None for a non-LocalDOMWindow or a detached frame. The
 // retained AbstractView is only an identity; the injected provider owns these
 // small platform-neutral geometry facts and pointer-lock state.
+// Kept: upward facet; the only impl lives in the interaction facade.
 pub trait MouseViewGeometry {
     fn IsLocalDOMWindow(&self, view: &AbstractViewRef) -> bool;
     fn HasFrameView(&self, view: &AbstractViewRef) -> bool;
@@ -75,6 +76,8 @@ pub trait MouseViewGeometry {
 // restricted to the source's SVG-root walk and coordinate conversion; it does
 // not expose LayoutObject storage or a rendering lifecycle.
 pub type MouseLayoutRef = Rc<dyn MouseCoordinateLayout>;
+// TODO(I2): zero impls; Layout's resident geometry should answer these (or the
+// offsetX/layerX path and its public context field go) once WebAPI stops naming them.
 pub trait MouseCoordinateLayout {
     fn IsSVG(&self) -> bool;
     fn IsSVGRoot(&self) -> bool;
@@ -90,6 +93,8 @@ pub trait MouseCoordinateLayout {
 // The embedding satisfies Document::UpdateStyleAndLayout(kInput) before
 // admitting this synchronous query (cc:475-476). This interface then borrows
 // the resident result. It neither buffers the result nor drives lifecycle.
+// TODO(I2): zero impls; Layout's resident geometry should answer these (or the
+// offsetX/layerX path and its public context field go) once WebAPI stops naming them.
 pub trait MouseRelativeGeometry {
     fn Layout(&self, node: &EventTargetRef) -> Option<MouseLayoutRef>;
     fn ParentNode(&self, node: &EventTargetRef) -> Option<EventTargetRef>;
@@ -97,6 +102,8 @@ pub trait MouseRelativeGeometry {
 }
 
 // Source: mouse_event.cc:98-119,276-278
+// TODO(I2): zero impls; every constructor caller passes None. Drop the parameter
+// with the WebAPI MouseEvent constructors.
 pub trait MouseScriptContext {
     fn IsIsolatedWorld(&self) -> bool;
     fn WindowExecutionContext(&self) -> Option<AbstractViewRef>;
@@ -547,10 +554,8 @@ impl MouseEvent {
         };
         target.filter(|target| target.Kind() == EventTargetKind::Node)
     }
-    // Source: mouse_event.h:130
-    pub fn dataTransfer(&self) -> Option<Rc<dyn MouseDataTransfer>> {
-        None
-    }
+    // MouseEvent::dataTransfer (mouse_event.h:130) is null; DragEvent owns its
+    // DataTransfer.
     // Source: mouse_event.h:149-181,192
     pub fn screenX(&self) -> f64 {
         self.screen_x_.floor()
@@ -736,7 +741,6 @@ impl MouseEvent {
     }
 }
 
-pub trait MouseDataTransfer {}
 
 impl Deref for MouseEvent {
     type Target = UIEventWithKeyState;
@@ -834,9 +838,6 @@ pub trait MouseEventInterface: UIEventWithKeyStateInterface {
     fn fromElement(&self) -> Option<EventTargetRef> {
         self.BaseMouseEvent().fromElement()
     }
-    fn dataTransfer(&self) -> Option<Rc<dyn MouseDataTransfer>> {
-        None
-    }
     fn screenX(&self) -> f64 {
         self.BaseMouseEvent().screenX()
     }
@@ -874,6 +875,7 @@ impl MouseEventInterface for MouseEvent {
 // Source: mouse_event.cc:435-447
 // Nested dispatch routes the completed translated MouseEvent into the same
 // dispatcher assembly. It does not decide the double-click algorithm.
+// Kept: upward facet; the only impl lives in the interaction facade.
 pub trait MouseNestedDispatch {
     fn DispatchEvent(&self, node: EventTargetRef, event: MouseEvent) -> DispatchEventResult;
     fn Now(&self) -> TimeTicks;

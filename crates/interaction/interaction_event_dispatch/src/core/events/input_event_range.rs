@@ -45,6 +45,7 @@ pub struct StaticRangeSnapshot {
     pub end_offset: usize,
 }
 
+// Kept: upward facet; the only impl lives in interaction_editing (StaticRange).
 pub trait StaticRange {
     /// Bindings project only values from the existing DOM StaticRange owner.
     /// Non-DOM test/embedder range implementations need not expose a wrapper.
@@ -56,6 +57,7 @@ pub trait StaticRange {
 }
 
 // Source: core/events/input_event.cc:223-227
+// Kept: upward facet; the only impl lives in interaction_editing (Range).
 pub trait LiveRange {
     fn CreateStaticRange(&self) -> StaticRangeRef;
 }

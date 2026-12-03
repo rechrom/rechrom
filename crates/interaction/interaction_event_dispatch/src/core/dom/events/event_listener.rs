@@ -26,6 +26,7 @@ use super::event::EventRef;
 // Source: event_listener.h:31-32,52-53,66-69
 // The runtime owns the execution context and its current world. Listener
 // invocation receives that existing owner without borrowing a document tree.
+// Kept: upward facet; the only impl lives in webapi_events (the V8 binding).
 pub trait ExecutionContext {
     // Source: execution_context.h:150; event_target.cc:598-620
     // These facts are consumed by the target's registration checks; their

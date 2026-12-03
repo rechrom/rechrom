@@ -37,6 +37,7 @@ use std::rc::Rc;
 
 // Source: composition_event.cc:47-48
 // The view's existing capabilities owner supplies this one source query.
+// Kept: upward facet; the only impl lives in the interaction facade.
 pub trait CompositionDeviceCapabilities {
     fn FiresTouchEvents(
         &self,

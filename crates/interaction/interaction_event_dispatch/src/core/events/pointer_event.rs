@@ -32,14 +32,6 @@ use super::ui_event_with_key_state::{UIEventWithKeyState, UIEventWithKeyStateInt
 // target and timestamp. Cloning a list clones handles, never event contents.
 pub type PointerEventRef = Rc<RefCell<PointerEvent>>;
 
-// Source: pointer_event.cc:207-210
-// The view owner supplies only the LocalDOMWindow-to-Document projection.
-pub trait PointerEventDocument {}
-pub type PointerEventDocumentRef = Rc<dyn PointerEventDocument>;
-pub trait PointerEventDocumentQuery {
-    fn DocumentForLocalDOMWindow(&self, view: &AbstractViewRef) -> Option<PointerEventDocumentRef>;
-}
-
 // Source: pointer_event.h:18-19,122-142
 pub struct PointerEvent {
     mouse_event: MouseEvent,
@@ -375,14 +367,8 @@ impl PointerEvent {
         self.pointerId()
     }
 
-    // Source: pointer_event.h:109; pointer_event.cc:207-211
-    pub fn GetDocument(
-        &self,
-        query: &dyn PointerEventDocumentQuery,
-    ) -> Option<PointerEventDocumentRef> {
-        self.view()
-            .and_then(|view| query.DocumentForLocalDOMWindow(&view))
-    }
+    // PointerEvent::GetDocument (pointer_event.h:109; pointer_event.cc:207-211)
+    // has no caller here.
 
     // Source: pointer_event.h:111-115
     pub fn persistentDeviceId(&self) -> i32 {
