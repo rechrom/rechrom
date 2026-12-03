@@ -125,7 +125,7 @@ pub(crate) fn InvertColorIfNeededForFragment(
 ) -> Color {
     InvertColorIfNeededForStyle(
         FragmentStyle(fragment),
-        fragment.paint.style.auto_dark_mode_paused(),
+        fragment.AutoDarkModePaused(),
         color,
         role,
     )

@@ -1,31 +1,43 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Source paint_info.h:45-74; svg_object_painter.cc:104-138,141-202.
-//! Context paints borrow the original canonical style and resource payload.
+//! Context paints borrow the original object's live ComputedStyle and the
+//! SVG paint servers the document resolved for it (SVGResources; phase LD
+//! keeps them as resolved values).
 use crate::{paint_info::PaintInfo, PaintRect};
-use layout::values::PaintStyle;
+use layout::result::DocumentStyleResources;
 use paint_input_types::layout_input::TransformMatrix;
 use layout_style::style::{
     computed_style::ComputedStyle,
     svg_paint::{SVGPaint, SVGPaintType},
 };
 
+/// SVGContextPaints::ContextPaint (paint_info.h:45-74): the context object
+/// and the paint (fill or stroke) it supplies.
 #[derive(Clone, Copy)]
 pub struct ContextPaint<'a> {
-    pub style: &'a PaintStyle,
+    pub style: &'a ComputedStyle,
+    pub servers: DocumentStyleResources<'a>,
     pub stroke: bool,
     pub reference_box: PaintRect,
 }
 impl<'a> ContextPaint<'a> {
     pub fn paint(self) -> Option<&'a SVGPaint> {
-        let style = self.style.Source()?;
         Some(if self.stroke {
-            style.StrokePaint()
+            self.style.StrokePaint()
         } else {
-            style.FillPaint()
+            self.style.FillPaint()
         })
     }
     pub fn canonical(self) -> &'a ComputedStyle {
-        self.style.Source().expect("native context paint style")
+        self.style
+    }
+    /// The context object's resolved `url()` paint server for this paint.
+    pub fn server(self) -> Option<&'a paint_input_types::paint_input::SvgPaintServer> {
+        if self.stroke {
+            self.servers.stroke_server
+        } else {
+            self.servers.fill_server
+        }
     }
 }
 #[derive(Clone, Copy)]
@@ -36,48 +48,48 @@ pub struct SvgContextPaints<'a> {
 }
 impl<'a> SvgContextPaints<'a> {
     pub fn Resolve(
-        style: &'a PaintStyle,
+        style: &'a ComputedStyle,
+        servers: DocumentStyleResources<'a>,
         stroke: bool,
         reference_box: PaintRect,
         inherited: Option<&Self>,
     ) -> ContextPaint<'a> {
-        let paint = style.Source().map(|s| {
-            if stroke {
-                s.StrokePaint()
-            } else {
-                s.FillPaint()
-            }
-        });
-        match (paint.map(|p| p.paint_type), inherited) {
-            (Some(SVGPaintType::kContextFill), Some(parent)) => parent.fill,
-            (Some(SVGPaintType::kContextStroke), Some(parent)) => parent.stroke,
+        let paint = if stroke {
+            style.StrokePaint()
+        } else {
+            style.FillPaint()
+        };
+        match (paint.paint_type, inherited) {
+            (SVGPaintType::kContextFill, Some(parent)) => parent.fill,
+            (SVGPaintType::kContextStroke, Some(parent)) => parent.stroke,
             _ => ContextPaint {
                 style,
+                servers,
                 stroke,
                 reference_box,
             },
         }
     }
     pub fn New(
-        style: &'a PaintStyle,
+        style: &'a ComputedStyle,
+        servers: DocumentStyleResources<'a>,
         reference_box: PaintRect,
         inherited: Option<&Self>,
         transform: TransformMatrix,
     ) -> Self {
         Self {
-            fill: Self::Resolve(style, false, reference_box, inherited),
-            stroke: Self::Resolve(style, true, reference_box, inherited),
+            fill: Self::Resolve(style, servers, false, reference_box, inherited),
+            stroke: Self::Resolve(style, servers, true, reference_box, inherited),
             transform,
         }
     }
 }
 
 pub fn ContextFor<'a>(
-    style: &PaintStyle,
+    source: &ComputedStyle,
     stroke: bool,
     info: &PaintInfo<'a, '_>,
 ) -> Option<ContextPaint<'a>> {
-    let source = style.Source()?;
     match (if stroke {
         source.StrokePaint()
     } else {
@@ -101,11 +113,10 @@ pub struct ResolvedContextPaint {
 // PreparePaint retains the child's opacity/currentColor/visited behavior while
 // applying the original context object's paint and paint-server coordinates.
 pub fn ResolveFor(
-    style: &PaintStyle,
+    child: &ComputedStyle,
     stroke: bool,
     info: &PaintInfo<'_, '_>,
 ) -> Option<ResolvedContextPaint> {
-    let child = style.Source()?;
     let initial = if stroke {
         child.StrokePaint()
     } else {
@@ -117,7 +128,7 @@ pub fn ResolveFor(
     ) {
         return None;
     }
-    let Some(context) = ContextFor(style, stroke, info) else {
+    let Some(context) = ContextFor(child, stroke, info) else {
         return Some(Default::default());
     };
     let Some(paint) = context.paint() else {
@@ -142,11 +153,9 @@ pub fn ResolveFor(
             alpha: resolved.Alpha() * alpha,
         }
     });
-    let mut server = if context.stroke {
-        context.style.svg_stroke_server.clone()
-    } else {
-        context.style.svg_fill_server.clone()
-    };
+    // The context object's resolved server, cloned to carry the child's
+    // paint opacity (PreparePaint).
+    let mut server = context.server().cloned();
     if let Some(server) = &mut server {
         let shader_alpha = (alpha * 255.).round() / 255.;
         if let Some(stops) = &server.svg_context_stops {

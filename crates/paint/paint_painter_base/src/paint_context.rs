@@ -26,7 +26,7 @@ use paint_artifact::{RasterEffectOutset, RecordedDisplayItem, RecordedDisplayIte
 use paint_input_types::layout_input::Offset;
 use paint_input_types::paint_input::PaintCornerRadii;
 use prepaint::object_paint_properties::ObjectPaintProperties;
-use prepaint::pre_paint_tree_walk::MaskAdjustedOpacity;
+use crate::paint_object::StyleMaskAdjustedOpacity;
 
 // ---------------------------------------------------------------------------
 // FragmentData reads.
@@ -150,7 +150,8 @@ impl ObjectReplayScopes {
             Some(effect) => {
                 let opacity = node
                     .Fragment()
-                    .is_some_and(|fragment| MaskAdjustedOpacity(&fragment.paint.style) != 1.0);
+                    .and_then(|fragment| fragment.Style())
+                    .is_some_and(|style| StyleMaskAdjustedOpacity(style) != 1.0);
                 let blend = paint_artifact::property_cell::with_access(|access| {
                     let state = effect.state(access);
                     state.blend_mode
@@ -983,7 +984,9 @@ impl<'o> PaintContext<'o> {
         if !fragment.paint.HasSource() || !fragment.ViewEstablishesPaintState() {
             return;
         }
-        let style = &fragment.paint.style;
+        let Some(style) = fragment.Style() else {
+            return;
+        };
         if scopes.backdrop_filter && !scopes.blend && !scopes.opacity && !scopes.mask {
             // Backdrop execution belongs to the retained Effect node. This
             // redundant wrapper only keeps flat PaintRecord effect boundaries
@@ -1004,9 +1007,11 @@ impl<'o> PaintContext<'o> {
                     r#type: DisplayItemType::kSaveLayerBlend,
                     phase: PaintPhase::kForeground,
                     node_id: fragment.ViewNodeId(),
-                    blend_mode: style.blend_mode(),
+                    blend_mode: layout_style_paint::paint_style_export::BlendValue(
+                        style.GetBlendMode(),
+                    ),
                     opacity: if scopes.opacity {
-                        MaskAdjustedOpacity(style)
+                        StyleMaskAdjustedOpacity(style)
                     } else {
                         1.0
                     },
@@ -1026,7 +1031,7 @@ impl<'o> PaintContext<'o> {
                     r#type: DisplayItemType::kSaveLayerAlpha,
                     phase: PaintPhase::kForeground,
                     node_id: fragment.ViewNodeId(),
-                    opacity: MaskAdjustedOpacity(style),
+                    opacity: StyleMaskAdjustedOpacity(style),
                     ..Default::default()
                 },
                 node,

@@ -14,7 +14,6 @@ use foundation::{
     PhysicalRect, TextDecorationLine, TextDecorationThickness,
 };
 use layout::result::SvgTextDecorationSource;
-use layout::values::PaintStyle;
 use layout_style::style::applied_text_decoration::AppliedTextDecoration;
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style_paint::paint_style_export as style_values;
@@ -176,11 +175,9 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
         stroke: bool,
     ) -> Option<crate::svg_context_paints::ResolvedContextPaint> {
         let paints = self.svg_context_paints?;
-        // svg_context_paints::ResolveFor reads only the view's live source:
-        // a LiveView projects nothing and reads `style` itself.
-        let view = PaintStyle::LiveView(style)?;
+        // SVGObjectPainter::PreparePaint over the decorating style itself.
         let info = crate::paint_info::PaintInfo::new(self.context, self.paint_phase);
-        crate::svg_context_paints::ResolveFor(&view, stroke, &info.WithSvgContextPaints(paints))
+        crate::svg_context_paints::ResolveFor(style, stroke, &info.WithSvgContextPaints(paints))
     }
 
     // Source: text_decoration_painter.cc:256-285 (HasAnyLine over the
@@ -225,7 +222,7 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
         let style = DecorationTextStyle(self.node);
         // GraphicsContext's ScopedAutoDarkModeState, which PrePaint applies to
         // the node; it is paint state, not a ComputedStyle value.
-        let auto_dark_mode_paused = fragment.paint.style.auto_dark_mode_paused();
+        let auto_dark_mode_paused = fragment.AutoDarkModePaused();
         let text_clip = self.paint_phase == PaintPhase::kTextClip;
         let glyph_runs = self.context.borrow_mut().TextGlyphRuns(self.node);
         let metrics = glyph_runs

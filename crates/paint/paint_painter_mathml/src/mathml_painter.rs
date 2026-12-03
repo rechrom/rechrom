@@ -94,7 +94,7 @@ impl<'n, 'f, 'c, 'o> MathMLPainter<'n, 'f, 'c, 'o> {
         let paused = self
             .node
             .Fragment()
-            .is_some_and(|fragment| fragment.paint.style.auto_dark_mode_paused());
+            .is_some_and(|fragment| fragment.AutoDarkModePaused());
         InvertColorIfNeededForStyle(
             style,
             paused,

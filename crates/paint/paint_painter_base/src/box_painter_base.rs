@@ -21,7 +21,7 @@ use paint_artifact::PaintRect;
 use paint_input_types::layout_input::{Edges, Offset, Size};
 use paint_input_types::layout_input_types::Color;
 use paint_input_types::paint_input::{BackgroundBox, BackgroundImageLayer, PaintCornerRadii};
-use prepaint::contoured_border_geometry::{IncludedBorderEdges, ResolveCornerRadii};
+use prepaint::contoured_border_geometry::{IncludedBorderEdges, ResolveCornerRadiiForStyle};
 use prepaint::fragment_data::PrePaintFragmentData;
 
 use crate::paint_auto_dark_mode::{ElementRole, InvertColorIfNeeded, InvertColorIfNeededForStyle};
@@ -380,8 +380,8 @@ pub fn BackgroundRadii(
     // Only the decoration size is read, which no paint offset changes, so the
     // FragmentData need not be resolved here.
     let decoration = DecorationRect(node, None, painters);
-    ResolveCornerRadii(
-        &fragment.paint.style,
+    ResolveCornerRadiiForStyle(
+        node.Style(),
         &fragment.BorderSides(),
         Size {
             width: decoration.width,

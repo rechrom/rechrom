@@ -47,8 +47,20 @@ use prepaint::pre_paint_tree_walk::{
     PaintTreeNode, PixelSnappedRectInPropertySpace, SnapToPixel,
 };
 
-use crate::pre_paint_tree_walk::MaskAdjustedOpacity;
+use crate::pre_paint_tree_walk::MaskAdjustedOpacityForStyle;
 use crate::PaintRect;
+
+/// The style opacity the object's Effect records (PrePaint's
+/// `MaskAdjustedOpacityForStyle`, paint_property_tree_builder.cc
+/// UpdateEffect), read from the painted fragment's live ComputedStyle: its
+/// mask layers' StyleImage load states are read in place, and a style
+/// without a mask image reads only `Opacity()`.
+pub fn StyleMaskAdjustedOpacity(style: &ComputedStyle) -> f32 {
+    if !style.MaskLayers().AnyLayerHasImage() {
+        return MaskAdjustedOpacityForStyle(style, &[]);
+    }
+    MaskAdjustedOpacityForStyle(style, &layout_style_paint::paint_style_export::Masks(style))
+}
 
 /// The first resident document-order position in a fragment subtree: the
 /// fragment's own source LayoutObject's (LayoutObject::LogicalTreeOrder), else
@@ -671,7 +683,8 @@ impl<'n, 'f> PaintObject<'n, 'f> {
             properties.is_some_and(|properties| properties.Effect().is_some())
                 && self
                     .fragment
-                    .is_some_and(|fragment| MaskAdjustedOpacity(&fragment.paint.style) != 1.0)
+                    .and_then(|fragment| fragment.Style())
+                    .is_some_and(|style| StyleMaskAdjustedOpacity(style) != 1.0)
         })
     }
     /// The Effect slot with a blend mode or isolating descendant blending

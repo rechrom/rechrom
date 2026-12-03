@@ -50,7 +50,7 @@ fn Px(value: LayoutUnit) -> f64 {
 /// GraphicsContext's ScopedAutoDarkModeState, not a ComputedStyle value.
 fn AutoDarkModePaused(node: PaintObject<'_, '_>) -> bool {
     node.Fragment()
-        .is_some_and(|fragment| fragment.paint.style.auto_dark_mode_paused())
+        .is_some_and(|fragment| fragment.AutoDarkModePaused())
 }
 
 // cpp: paint/table_painters.cc:20-23

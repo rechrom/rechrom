@@ -16,7 +16,7 @@ use paint_input_types::paint_input::PaintCornerRadii;
 use paint_artifact::cc::paint::path_effect::PathEffect;
 use paint_artifact::styled_stroke_data::{GeometryInfo, StrokeStyle, StyledStrokeData};
 
-use crate::contoured_border_geometry::{ConicRoundedRectPath, ResolveCornerRadii, RoundedRectPath};
+use crate::contoured_border_geometry::{ConicRoundedRectPath, ResolveCornerRadiiForStyle, RoundedRectPath};
 use crate::fragment_style::{FragmentStyle, InvertColorIfNeededForFragment, StyleBorderColors};
 use crate::paint_auto_dark_mode::ElementRole;
 use crate::paint_context::PaintContext;
@@ -346,7 +346,8 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
         // ComputedStyle::GetBorderEdgeInfo reads each edge's
         // VisitedDependentColor from the painted fragment's style
         // (box_border_painter.cc:1336-1494; computed_style.cc).
-        let border_colors = StyleBorderColors(FragmentStyle(fragment));
+        let computed_style = FragmentStyle(fragment);
+        let border_colors = StyleBorderColors(computed_style);
         let opaque_mask_color = Color {
             red: 0.0,
             green: 0.0,
@@ -395,7 +396,7 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
         let width = decoration.width;
         let height = decoration.height;
         let size = Size { width, height };
-        let outer_radii = ResolveCornerRadii(&style.style, sides, size, Edges::default());
+        let outer_radii = ResolveCornerRadiiForStyle(computed_style, sides, size, Edges::default());
         let first_style = style.BorderStyles()[0];
         let same_colors = alpha_mask
             || (border_colors[0] == border_colors[1]
@@ -422,8 +423,8 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
                 height: (height - 2.0 * inset).max(0.0),
             };
             let radii_at = |inset: f64| {
-                ResolveCornerRadii(
-                    &style.style,
+                ResolveCornerRadiiForStyle(
+                    computed_style,
                     sides,
                     size,
                     Edges {
@@ -495,8 +496,8 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
                 width: (width - widths[0]).max(0.0),
                 height: (height - widths[0]).max(0.0),
             };
-            let center_radii = ResolveCornerRadii(
-                &style.style,
+            let center_radii = ResolveCornerRadiiForStyle(
+                computed_style,
                 sides,
                 size,
                 Edges {
@@ -567,8 +568,8 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
                 width: (width - widths[1] - widths[3]).max(0.0),
                 height: (height - widths[0] - widths[2]).max(0.0),
             };
-            let inner_radii = ResolveCornerRadii(
-                &style.style,
+            let inner_radii = ResolveCornerRadiiForStyle(
+                computed_style,
                 sides,
                 size,
                 Edges {
@@ -641,8 +642,8 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
                 width: (width - widths[1] - widths[3]).max(0.0),
                 height: (height - widths[0] - widths[2]).max(0.0),
             };
-            let inner_radii = ResolveCornerRadii(
-                &style.style,
+            let inner_radii = ResolveCornerRadiiForStyle(
+                computed_style,
                 sides,
                 size,
                 Edges {
@@ -826,14 +827,14 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
             let edge_polygons = BorderEdgePolygons(&outer, &inner);
             let half_insets = scaled_insets(0.5);
             let centerline = inset_rect(half_insets);
-            let center_radii = ResolveCornerRadii(&style.style, sides, size, half_insets);
+            let center_radii = ResolveCornerRadiiForStyle(computed_style, sides, size, half_insets);
             let center_path = RoundedRectPath(&centerline, &center_radii);
             let append_ring = |outer_inset: Edges,
                                inner_inset: Edges,
                                color: Color,
                                line_style: BorderLineStyle| {
-                let ring_outer_radii = ResolveCornerRadii(&style.style, sides, size, outer_inset);
-                let ring_inner_radii = ResolveCornerRadii(&style.style, sides, size, inner_inset);
+                let ring_outer_radii = ResolveCornerRadiiForStyle(computed_style, sides, size, outer_inset);
+                let ring_inner_radii = ResolveCornerRadiiForStyle(computed_style, sides, size, inner_inset);
                 self.context.borrow_mut().Append(
                     DisplayItem {
                         r#type: DisplayItemType::kDrawDoubleRoundedRect,

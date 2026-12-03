@@ -837,7 +837,8 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
                 .SvgContextReferenceBox()
                 .expect("native SVG use geometry");
             transformed_context = Some(paint_painter_base::svg_context_paints::SvgContextPaints::New(
-                &fragment.paint.style,
+                object.Style(),
+                fragment.DocumentStyleResources(),
                 PaintRect {
                     x: rect.x() as f64,
                     y: rect.y() as f64,

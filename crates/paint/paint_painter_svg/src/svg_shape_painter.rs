@@ -6,7 +6,6 @@
 
 use std::cell::RefCell;
 
-use layout::values::PaintStyle;
 use layout_style::style::computed_style::ComputedStyle;
 use paint_input_types::layout_input::{
     BorderLineStyle, Offset, PaintPathCommand, PaintPathVerb, Size, SvgShapeData, SvgShapeGeometry,
@@ -302,15 +301,18 @@ fn StrokeType(geometry: SvgShapeGeometry) -> DisplayItemType {
 // SVGObjectPainter::PreparePaint, the StrokeData of
 // SVGLayoutSupport::ApplyStrokeStyleToStrokeData, `style.FillRule()`,
 // HasNonScalingStroke and `should_anti_alias`, all read from the live style.
-// The `url()` paint servers are the resolved SVG resources still carried on
-// the paint projection (`paint_servers`) until the resource graphs move
-// (phase LD).
-fn MainStyle(style: &ComputedStyle, paint_servers: &PaintStyle) -> ShapePaintStyle {
+// The `url()` paint servers are the document-resolved SVG resources of that
+// style (`FragmentPaintData::DocumentStyleResources`), borrowed until the resource
+// graphs move (phase LD).
+fn MainStyle(
+    style: &ComputedStyle,
+    paint_servers: layout::result::DocumentStyleResources<'_>,
+) -> ShapePaintStyle {
     ShapePaintStyle {
         fill: ResolvePaintColor(style, true),
         stroke: ResolvePaintColor(style, false),
-        fill_server: paint_servers.svg_fill_server.clone(),
-        stroke_server: paint_servers.svg_stroke_server.clone(),
+        fill_server: paint_servers.fill_server.cloned(),
+        stroke_server: paint_servers.stroke_server.cloned(),
         fill_server_reference_box: None,
         fill_context_transform: None,
         stroke_server_reference_box: None,
@@ -510,7 +512,7 @@ fn BuildShapeItems(
                     .map_or(extra_transforms, |_| {
                         style.fill_context_transform.as_slice()
                     }),
-                fragment.paint.style.auto_dark_mode_paused(),
+                fragment.AutoDarkModePaused(),
                 privacy_preserving,
             );
         }
@@ -519,7 +521,7 @@ fn BuildShapeItems(
             // DarkModeFilter::ElementRole::kSVG) under the context's auto-dark pause.
             item.color = InvertColorIfNeededForStyle(
                 node.Style(),
-                fragment.paint.style.auto_dark_mode_paused(),
+                fragment.AutoDarkModePaused(),
                 item.color,
                 ElementRole::kSVG,
             );
@@ -580,7 +582,7 @@ fn BuildShapeItems(
                     .map_or(extra_transforms, |_| {
                         style.stroke_context_transform.as_slice()
                     }),
-                fragment.paint.style.auto_dark_mode_paused(),
+                fragment.AutoDarkModePaused(),
                 privacy_preserving,
             );
         }
@@ -589,7 +591,7 @@ fn BuildShapeItems(
             // DarkModeFilter::ElementRole::kSVG) under the context's auto-dark pause.
             item.color = InvertColorIfNeededForStyle(
                 node.Style(),
-                fragment.paint.style.auto_dark_mode_paused(),
+                fragment.AutoDarkModePaused(),
                 item.color,
                 ElementRole::kSVG,
             );
@@ -693,7 +695,8 @@ fn PaintNativeMarkers(node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) -> bo
                 MultiplyTransforms(&parent.transform, &marker.transform)
             });
         let context_paints = crate::svg_context_paints::SvgContextPaints::New(
-            &fragment.paint.style,
+            node.Style(),
+            fragment.DocumentStyleResources(),
             reference_box,
             info.GetSvgContextPaints(),
             transform,
@@ -903,13 +906,13 @@ impl<'n, 'f, 'c, 'o> SVGShapePainter<'n, 'f, 'c, 'o> {
         }
         // `const ComputedStyle& style = layout_svg_shape_.StyleRef();`
         let style = self.node.Style();
-        // The projection carries only the resolved paint servers (phase LD)
-        // and the context-paint owner SvgContextPaints still names.
-        let paint_servers = &fragment.paint.style;
+        // The document-resolved `url()` paint servers of this style
+        // (SVGResources; resolved values until phase LD), borrowed.
+        let paint_servers = fragment.DocumentStyleResources();
         let mut shape_style = MainStyle(style, paint_servers);
         for stroke in [false, true] {
             if let Some(context) =
-                crate::svg_context_paints::ResolveFor(paint_servers, stroke, paint_info)
+                crate::svg_context_paints::ResolveFor(style, stroke, paint_info)
             {
                 let rect = context.reference_box;
                 let reference = Some(SvgPaintServerReferenceBox {
@@ -1022,7 +1025,7 @@ impl<'n, 'f, 'c, 'o> SVGShapePainter<'n, 'f, 'c, 'o> {
                                 self.node,
                                 self.context,
                                 // Resolved marker resources (phase LD).
-                                &paint_servers.svg_markers,
+                                paint_servers.markers,
                                 paint_info.IsPrivacyPreserving(),
                             );
                         }
@@ -1043,6 +1046,7 @@ mod tests {
     use paint_input_types::paint_input::SvgPatternCommand;
 
     use super::*;
+    use layout::values::PaintStyle;
 
     use crate::pre_paint_tree_walk::PaintTreeNode;
     use crate::display_item_id::{DisplayItemId, DisplayItemIdType};
@@ -1156,7 +1160,7 @@ mod tests {
         server.stops = vec![Default::default()];
         let mut fragment = FragmentPaintData::default();
         fragment.paint.style.force_dark = true;
-        fragment.paint.style.auto_dark_mode_paused = true;
+        fragment.SetAutoDarkModePaused(true);
         fragment.paint.style.svg_fill_server = Some(server);
         let mut node = PaintTreeNode::default();
         node.SetOwnedFragmentForTesting(&fragment);

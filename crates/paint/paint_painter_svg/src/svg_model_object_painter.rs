@@ -91,7 +91,7 @@ impl SVGModelObjectPainter {
             let style = node.Style();
             // The stroke paint server is a resolved SVG resource (phase LD);
             // the paint itself is read from the live style.
-            let has_stroke = fragment.paint.style.svg_stroke_server.is_some()
+            let has_stroke = fragment.DocumentStyleResources().stroke_server.is_some()
                 || HasPaintUrl(style, false)
                 || ResolvePaintColor(style, false).is_some_and(|stroke| stroke.alpha > 0.0);
             let stroke_width = StrokeThickness(style);

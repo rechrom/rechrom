@@ -82,11 +82,11 @@ impl<'n, 'f, 'c, 'o> FrameSetPainter<'n, 'f, 'c, 'o> {
             .expect("paint tree node has a fragment");
         // PaintAutoDarkMode(style, kBackground) over the frameset's
         // ComputedStyle (frame_set_painter.cc:121,145). The pause bit is
-        // GraphicsContext auto-dark state PrePaint leaves on the sidecar
-        // (TODO(LC2): no borrowed accessor yet).
+        // GraphicsContext auto-dark state PrePaint writes on the fragment
+        // (FragmentPaintData::AutoDarkModePaused).
         let color = InvertColorIfNeededForStyle(
             self.node.Style(),
-            fragment.paint.style.auto_dark_mode_paused(),
+            fragment.AutoDarkModePaused(),
             color,
             ElementRole::kBackground,
         );
