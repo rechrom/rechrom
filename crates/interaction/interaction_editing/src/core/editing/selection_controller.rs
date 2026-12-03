@@ -25,6 +25,11 @@ use std::{
     rc::Rc,
 };
 
+// TODO(I2): one impl each (frame_mouse_selection.rs /
+// frame_selection_positions.rs). SelectionController and GestureSelection are
+// generic over S / S::Position / H; making them concrete over FrameFlatSelection,
+// FrameSelectionPosition and the mouse hit is a mechanical substitution across
+// ~2000 lines that needs a compiler pass.
 pub trait SelectionPosition: Clone + PartialEq + PartialOrd {}
 pub trait FlatPositionIterator<P: SelectionPosition> {
     fn AtStart(&self) -> bool;
@@ -69,6 +74,11 @@ pub struct SelectionContextMenuEvent {
     pub from_touch: bool,
     pub menu_source: interaction_input::ui::base::mojom::menu_source_type::MenuSourceType,
 }
+// TODO(I2): one impl each (frame_mouse_selection.rs /
+// frame_selection_positions.rs). SelectionController and GestureSelection are
+// generic over S / S::Position / H; making them concrete over FrameFlatSelection,
+// FrameSelectionPosition and the mouse hit is a mechanical substitution across
+// ~2000 lines that needs a compiler pass.
 pub trait SelectionControllerOwner<S: FlatSelection> {
     fn IsAvailable(&self) -> bool;
     fn Current(&self) -> S;
@@ -99,6 +109,11 @@ pub trait SelectionControllerOwner<S: FlatSelection> {
 
 /// Read-only facts and native position operations from the resident hit/DOM
 /// owner. No live tree or LayoutObject is copied across this boundary.
+// TODO(I2): one impl each (frame_mouse_selection.rs /
+// frame_selection_positions.rs). SelectionController and GestureSelection are
+// generic over S / S::Position / H; making them concrete over FrameFlatSelection,
+// FrameSelectionPosition and the mouse hit is a mechanical substitution across
+// ~2000 lines that needs a compiler pass.
 pub trait SelectionGeometry<S: FlatSelection, H> {
     fn InnerNode(&self, hit: &H) -> Option<EventTargetRef>;
     fn InnerPossiblyPseudoNode(&self, hit: &H) -> Option<EventTargetRef>;
@@ -181,6 +196,7 @@ pub trait SelectionGeometry<S: FlatSelection, H> {
     fn HandlePotentialSuggestionTap(&self, position: &S::Position);
     fn HitTestAtContentsPoint(&self, point: (f64, f64), move_request: bool) -> H;
 }
+// Kept: two impls (FrameMouseSelection, FrameSelectionPositions).
 pub trait PreparedSelectionGeometry {
     fn Prepare(&self, preparation: SelectionGeometryPreparation);
 }
@@ -1371,86 +1387,4 @@ pub fn IsExtendingSelection(
         && !is_over_link
         && !has_image
         && !is_user_node_draggable
-}
-
-/// SelectionController's entry points that EventHandler and MouseEventManager
-/// call on EventHandler's `selection_controller_` (selection_controller.h:
-/// 56-110), independent of the controller's position specialization. The
-/// member reaches the translated controller through this interface.
-pub trait SelectionControllerEntry<H> {
-    fn InitializeSelectionState(&self);
-    fn NotifySelectionChanged(&self);
-    fn HasExtendedSelection(&self) -> bool;
-    fn HandleMousePressEvent(
-        &self,
-        event: &MouseEventWithSelectionHit<'_, H>,
-        prepared: &dyn PreparedSelectionGeometry,
-    ) -> bool;
-    fn HandleGestureLongPress(
-        &self,
-        hit: &H,
-        long_press_link_select_text: bool,
-        prepared: &dyn PreparedSelectionGeometry,
-    ) -> bool;
-    fn HandleGestureTwoFingerTap(&self, hit: &H, prepared: &dyn PreparedSelectionGeometry);
-    fn PassMousePressEventToSubframe(
-        &self,
-        event: &MouseEventWithSelectionHit<'_, H>,
-        prepared: &dyn PreparedSelectionGeometry,
-    );
-    fn UpdateSelectionForMouseDragInRootFrame(
-        &self,
-        root_position: (f64, f64),
-        has_content_layout: bool,
-        prepared: &dyn PreparedSelectionGeometry,
-    );
-}
-impl<S: FlatSelection, H> SelectionControllerEntry<H> for SelectionController<'_, S, H> {
-    fn InitializeSelectionState(&self) {
-        SelectionController::InitializeSelectionState(self)
-    }
-    fn NotifySelectionChanged(&self) {
-        SelectionController::NotifySelectionChanged(self)
-    }
-    fn HasExtendedSelection(&self) -> bool {
-        SelectionController::HasExtendedSelection(self)
-    }
-    fn HandleMousePressEvent(
-        &self,
-        event: &MouseEventWithSelectionHit<'_, H>,
-        prepared: &dyn PreparedSelectionGeometry,
-    ) -> bool {
-        SelectionController::HandleMousePressEvent(self, event, prepared)
-    }
-    fn HandleGestureLongPress(
-        &self,
-        hit: &H,
-        long_press_link_select_text: bool,
-        prepared: &dyn PreparedSelectionGeometry,
-    ) -> bool {
-        SelectionController::HandleGestureLongPress(self, hit, long_press_link_select_text, prepared)
-    }
-    fn HandleGestureTwoFingerTap(&self, hit: &H, prepared: &dyn PreparedSelectionGeometry) {
-        SelectionController::HandleGestureTwoFingerTap(self, hit, prepared)
-    }
-    fn PassMousePressEventToSubframe(
-        &self,
-        event: &MouseEventWithSelectionHit<'_, H>,
-        prepared: &dyn PreparedSelectionGeometry,
-    ) {
-        SelectionController::PassMousePressEventToSubframe(self, event, prepared)
-    }
-    fn UpdateSelectionForMouseDragInRootFrame(
-        &self,
-        root_position: (f64, f64),
-        has_content_layout: bool,
-        prepared: &dyn PreparedSelectionGeometry,
-    ) {
-        SelectionController::UpdateSelectionForMouseDragInRootFrame(
-            self,
-            root_position,
-            has_content_layout,
-            prepared,
-        )
-    }
 }
