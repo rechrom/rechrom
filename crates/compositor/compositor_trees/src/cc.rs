@@ -114,7 +114,9 @@ pub mod layers {
     pub mod render_surface_impl;
     pub mod layer;
     pub mod layer_impl;
+    pub mod layer_list_iterator;
     pub mod picture_layer;
+    pub mod solid_color_layer;
     pub mod solid_color_layer_impl;
     pub mod surface_layer_impl;
     pub mod surface_layer;
@@ -126,6 +128,7 @@ pub mod layers {
     pub mod solid_color_scrollbar_layer_impl;
     pub mod picture_layer_impl;
     pub mod tile_based_layer_impl;
+    pub mod recording_source;
     pub mod layer_collections;
     pub mod scroll_hit_test_rect;
     pub mod touch_action_region;

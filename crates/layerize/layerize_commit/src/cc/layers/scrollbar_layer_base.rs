@@ -25,9 +25,15 @@ pub enum ScrollbarConstructorUnavailable {
     NinePatchThumb,
 }
 
-// The ScrollbarLayerImplBase push target (cc/layers/
-// scrollbar_layer_base.cc:82-96) is commit vocabulary.
-pub use crate::push_properties::ScrollbarLayerImplTarget;
+/// The ScrollbarLayerImplBase setters ScrollbarLayerBase::PushPropertiesTo
+/// calls (cc/layers/scrollbar_layer_base.cc:82-96) on the resident push target.
+// Kept: push target the compositor's LayerImpl implements.
+pub trait ScrollbarLayerImplTarget: MainLayerImpl {
+    fn scrollbar_orientation(&self) -> ScrollbarOrientation;
+    fn scrollbar_is_left_side_vertical(&self) -> bool;
+    fn scrollbar_SetHasFindInPageTickmarks(&mut self, value: bool, tree: &mut Self::ImplContext<'_>);
+    fn scrollbar_SetScrollElementId(&mut self, value: ElementId, tree: &mut Self::ImplContext<'_>);
+}
 // Source: cc/layers/scrollbar_layer_base.h:32-37.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollbarLayerType {

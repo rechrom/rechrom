@@ -42,7 +42,6 @@ use crate::{
     },
 };
 use compositor_values::surface_id::SurfaceRange;
-use layerize_layer_tree::runtime::commit_layer_tree::MainCommitHost;
 use std::{ptr::NonNull, sync::Arc};
 
 mod doors;
@@ -363,10 +362,8 @@ impl LayerizeEngine {
         self.endpoint.BeginProtectedSequence(completion.clone());
         self.endpoint.DidBeginCommit();
         let lease = ProtectedCommitLease::new(
-            Box::new(MainCommitHost::new(
-                self.main.Pointer(),
-                self.paint.CcServices().clone(),
-            )),
+            self.main.Pointer(),
+            self.paint.CcServices().clone(),
             self.endpoint.clone(),
             completion,
             blocking,

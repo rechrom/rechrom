@@ -15,9 +15,19 @@ use crate::{
 };
 use std::sync::RwLock;
 
-// The SurfaceLayerImpl push target (cc/layers/surface_layer.cc:184-215) is
-// commit vocabulary.
-pub use crate::push_properties::SurfaceLayerImplTarget;
+/// The SurfaceLayerImpl setters SurfaceLayer::PushPropertiesTo calls
+/// (cc/layers/surface_layer.cc:184-215 PushDirtyPropertiesTo).
+// Kept: push target the compositor's LayerImpl implements.
+pub trait SurfaceLayerImplTarget: MainLayerImpl {
+    fn SurfaceSetRange(
+        &mut self,
+        range: compositor_values::surface_id::SurfaceRange,
+        deadline: Option<u32>,
+        tree: &mut Self::ImplContext<'_>,
+    );
+    fn SurfaceSetStretchContentToFillBounds(&mut self, value: bool, tree: &mut Self::ImplContext<'_>);
+    fn SurfaceSetIsReflection(&mut self, value: bool, tree: &mut Self::ImplContext<'_>);
+}
 
 /// Main-thread resident SurfaceLayer. It owns only the embed range and flags;
 /// the child CompositorFrame remains wholly owned by Viz.

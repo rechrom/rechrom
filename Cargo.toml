@@ -75,7 +75,6 @@ members = [
     "crates/compositor/compositor_input",
     "crates/compositor/compositor_animation",
     "crates/layerize/layerize_commit",
-    "crates/layerize/layerize_layer_tree",
     "crates/layerize/layerize_compositing",
     "crates/layerize",
     "crates/compositor",

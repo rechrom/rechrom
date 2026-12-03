@@ -2,8 +2,8 @@
 //!
 //! `layerize` is the main-thread half and never depends on `compositor`.
 //! The impl half (`crates/compositor`) may name only `layerize_commit` (the
-//! commit vocabulary package), never the `layerize` facade,
-//! `layerize_layer_tree` (the main cc layers) or `layerize_compositing`, and
+//! commit vocabulary package), never the `layerize` facade or
+//! `layerize_compositing`, and
 //! must not name Blink paint property nodes, which stay on the main thread.
 //! Cargo cannot express either rule, so this scans manifests and sources.
 //!
@@ -89,11 +89,7 @@ fn compositor_names_only_the_commit_vocabulary() {
         let text = std::fs::read_to_string(&path).unwrap();
         for (number, line) in text.lines().enumerate() {
             let line = code(line);
-            for (index, _) in line
-                .match_indices("layerize::")
-                .chain(line.match_indices("layerize_compositing::"))
-                .chain(line.match_indices("layerize_layer_tree::"))
-            {
+            for (index, _) in line.match_indices("layerize::").chain(line.match_indices("layerize_compositing::")) {
                 let preceded = line[..index]
                     .chars()
                     .next_back()
@@ -168,10 +164,9 @@ const CLASSIFICATION: &[(&str, Class)] = &[
     ("compositor_resource", Impl),
     ("compositor_raster", Impl),
     ("compositor", ImplFacade),
-    // The commit vocabulary (the only package the impl side names), the main
-    // cc layer tree and LayerTreeHost, and Blink platform/graphics/compositing.
+    // The commit vocabulary with the main cc layer tree (the only package the
+    // impl facade names), and Blink platform/graphics/compositing.
     ("layerize_commit", Main),
-    ("layerize_layer_tree", Main),
     ("layerize_compositing", Main),
     ("layerize", MainFacade),
 ];

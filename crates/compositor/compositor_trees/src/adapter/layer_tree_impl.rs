@@ -790,8 +790,7 @@ impl LayerTreeUnsafeCommitState
     for crate::cc::trees::commit_state::ThreadUnsafeCommitState
 {
     fn HasRootLayer(&self) -> bool {
-        // cc/trees/layer_tree_impl.cc:837 `unsafe_state.root_layer`.
-        layerize_commit::main_layer_tree::CommitLayerList::HasRootLayer(&self.layers)
+        self.root_layer.is_some()
     }
 }
 

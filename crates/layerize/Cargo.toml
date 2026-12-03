@@ -6,13 +6,12 @@ publish = false
 
 # Main-thread compositor half, the facade: LayerizeEngine and its doors,
 # mutation, queries and the ProxyMain host. Packages, one way:
-# layerize -> layerize_compositing (Blink) -> layerize_layer_tree (cc main
-# layers and LayerTreeHost) -> layerize_commit (cc commit vocabulary). None
-# names `compositor` or an impl package; the impl half depends on
-# `layerize_commit` only (guard: tests/layerize_boundary.rs).
+# layerize -> layerize_compositing (Blink) -> layerize_commit (cc commit
+# vocabulary and main layer tree). None names `compositor` or an impl
+# package; the impl half depends on `layerize_commit` only
+# (guard: tests/layerize_boundary.rs).
 [dependencies]
 layerize_commit = { path = "layerize_commit" }
-layerize_layer_tree = { path = "layerize_layer_tree" }
 layerize_compositing = { path = "layerize_compositing" }
 compositor_tree = { path = "../compositor/compositor_tree" }
 compositor_values = { path = "../compositor/compositor_values" }

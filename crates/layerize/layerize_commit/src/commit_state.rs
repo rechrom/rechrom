@@ -12,8 +12,8 @@
 use super::{
     animation_host::AnimationHostOwner,
     browser_controls_params::BrowserControlsParams,
+    cc::layers::layer::{LayerBorrow, LayerRef},
     commit_types::BeginMainFrameTraceId,
-    main_layer_tree::CommitLayerList,
     event_listener_properties::{
         EventListenerClass, EventListenerProperties, kEventListenerClassCount,
     },
@@ -47,7 +47,7 @@ use compositor_values::{
 };
 use paint_artifact::cc::paint::filter_operations::FilterOperations;
 use scroll_animation::{TimeDelta, TimeTicks};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use viz_common::{
     compositor_frame_metadata::DelegatedInkMetadata, copy_output_request::CopyOutputRequest,
 };
@@ -330,36 +330,37 @@ impl CommitState {
     }
 }
 // Source: cc/trees/commit_state.h:192-213.
-// `layers` holds the main cc::Layer members (`root_layer`, `layer_id_map`,
-// commit_state.h:211-213). The main LayerTreeHost owns them concretely
-// (`layerize_layer_tree`); the impl half names this struct with its default
-// parameter and reads them only through `main_layer_tree`.
-pub struct ThreadUnsafeCommitState<Layers: ?Sized = dyn CommitLayerList> {
+pub struct ThreadUnsafeCommitState {
     pub mutator_host: AnimationHostOwner,
-    pub layers: Layers,
+    pub root_layer: Option<LayerRef>,
+    pub layer_id_map: HashMap<i32, LayerBorrow>,
 }
 // Source: cc/trees/commit_state.h:192-214 (implicit memberwise copy).
-impl<Layers: Clone> Clone for ThreadUnsafeCommitState<Layers> {
+impl Clone for ThreadUnsafeCommitState {
     fn clone(&self) -> Self {
         Self {
             mutator_host: self.mutator_host.clone(),
-            layers: self.layers.clone(),
+            root_layer: self.root_layer.clone(),
+            layer_id_map: self.layer_id_map.clone(),
         }
     }
 }
-impl<Layers> ThreadUnsafeCommitState<Layers> {
+impl ThreadUnsafeCommitState {
     // Source: cc/trees/commit_state.cc:63-66.
-    pub fn new(mutator_host: AnimationHostOwner, layers: Layers) -> Self {
+    pub fn new(mutator_host: AnimationHostOwner) -> Self {
         Self {
             mutator_host,
-            layers,
+            root_layer: None,
+            layer_id_map: HashMap::new(),
         }
     }
-}
-impl<Layers: ?Sized + CommitLayerList> ThreadUnsafeCommitState<Layers> {
     // Source: cc/trees/commit_state.h:204.
     pub fn num_layers(&self) -> usize {
-        self.layers.num_layers()
+        self.layer_id_map.len()
+    }
+    // Source: cc/trees/commit_state.h:205-208.
+    pub fn LayerById(&self, id: i32) -> Option<LayerBorrow> {
+        self.layer_id_map.get(&id).cloned()
     }
 }
 // Source: cc/trees/commit_state.h:216-222.

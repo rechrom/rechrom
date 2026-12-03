@@ -1,13 +1,13 @@
 //! The raster-invalidation diagnostics backend of the Skia CPU paint
 //! platform and the default constructor of the main paint services. The
 //! platform itself (recording, diagnostics stream, traces) is cc-side and
-//! lives in layerize_layer_tree::runtime::paint.
+//! lives in layerize_commit::runtime::paint.
 use super::*;
 use crate::{
     commit::{geometry::Rect, skia_region::SkRegion},
     runtime::paint_services::{MainPaintServices, PaintFeatureValues},
 };
-use layerize_layer_tree::runtime::paint_services::MainLayerServices;
+use layerize_commit::runtime::paint_services::MainLayerServices;
 use std::sync::Arc;
 /// cc::PaintRecord over the Skia backend.
 type PaintRecord = CpuPaintRecord<SkRegion>;

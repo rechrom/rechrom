@@ -331,22 +331,15 @@ and lifecycle owner (`LayerizeEngine` and its doors, `mutation`, `queries`,
 `ContentLayerClientImpl`, `PendingLayer`, `LayersAsJSON`,
 `RasterInvalidator`, `DisplayItemRasterInvalidator`,
 `RasterInvalidationTracking`, with the Paint-value bindings and the main
-paint services) → `layerize_layer_tree` (cc/layers: `Layer` and its
-subclasses, `RecordingSource`, `LayerListIterator`; the main
-`LayerTreeHost`, `MainLayerServices` and the Skia CPU paint platform) →
-`layerize_commit` (the commit vocabulary). Each package names only
-packages after it and none names the facade. The cc main layers name only
-the cc-side `MainLayerServices`, never a Blink type. The impl
-`TreeSynchronizer` reaches the main layers only through
-`layerize_commit::main_layer_tree` (marked `// Kept: boundary-6 main-layer
-tree`): `CommitMainHost` (the main `LayerTreeHost` that
-`ProtectedCommitLease` lends), `CommitMainLayerTree` (the
-`ThreadUnsafeCommitState` walk from `root_layer`, `LayerById`,
-`num_layers`, inside the borrowed main `LayerContext`), `CommitMainLayer`
-(`id`, the four `*_tree_index_is_valid` checks, `CreateLayerImpl`,
-`PushPropertiesTo`) and `CommitLayerList` (the `root_layer` /
-`layer_id_map` members `ThreadUnsafeCommitState` holds as `dyn`).
-`layerize_layer_tree::runtime::commit_layer_tree` implements them.
+paint services) → `layerize_layer_tree` (cc main layers and the main
+`LayerTreeHost`) → `layerize_commit` (the commit vocabulary). Each package
+names only packages after it and none names the facade. Until the commit
+vocabulary stops naming the main layers (the main layer
+handles, `ProtectedCommitLease` lending the `LayerTreeHost`, the impl
+`TreeSynchronizer` walking main layers), the layer tree lives inside
+`layerize_commit`, and `layerize_layer_tree` is not yet its own package. The
+cc main layers name only the cc-side `MainLayerServices`, never a Blink
+type.
 `LayerizeEngine` has three doors: `Apply(LayerizeMutation) ->
 LifecycleInvalidation` (every outside input), `Update(LayerizeUpdateInput {
 artifact }) -> Result<LayerizeUpdateResult, LayerizeError>` (Blink
@@ -367,10 +360,9 @@ lists, proxy messages, `CompletionEvent`, push-target traits, the main
 adapter or backend layer and no type family on either side: CommitState
 and the commit values name the concrete cc and Blink types (Skia values
 are `SkRegion`). The push-target traits (`MainLayerImpl`,
-`MainLayerImplTree`, `LayerImplFactory`, the `*ImplTarget` facets and
-their object-safe view `DynMainLayerPushTarget`) remain, marked `// Kept:
-boundary-6 push target`, because the impl LayerImpl lives in a crate
-above. Blink
+`MainLayerImplTree`, `LayerImplFactory`, the `*ImplTarget` facets) remain,
+marked `// Kept: boundary-6 push target`, because the impl LayerImpl
+lives in a crate above. Blink
 paint property nodes are read only here.
 Outside `crates/layerize` code names only the doors and the
 `layerize::{mutation, queries, host, commit}` topics (`layerize::testing`

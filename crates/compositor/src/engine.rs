@@ -333,7 +333,7 @@ pub type ProxyImplInit = layerize_commit::proxy::ProxyImplInit;
 #[allow(dead_code)]
 const _: () = {
     fn assert_send<T: Send>() {}
-    fn assert_sync<T: Sync + ?Sized>() {}
+    fn assert_sync<T: Sync>() {}
     fn assertions() {
         assert_sync::<layerize_commit::commit_state::ThreadUnsafeCommitState>();
         assert_send::<layerize_commit::commit_state::CommitState>();

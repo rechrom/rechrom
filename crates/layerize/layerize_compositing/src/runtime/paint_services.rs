@@ -25,7 +25,7 @@ use crate::{
 use compositor_values::color4f::Color4f;
 use std::sync::Arc;
 
-pub use layerize_layer_tree::runtime::paint_services::MainLayerServices;
+pub use layerize_commit::runtime::paint_services::MainLayerServices;
 pub use crate::runtime::main_paint_config::PaintFeatureValues;
 
 /// Main-thread (Layerize) paint services: PaintArtifactCompositor and

@@ -6,11 +6,10 @@ publish = false
 
 # The boundary-6 commit vocabulary (CommitState, ThreadUnsafeCommitState,
 # proxy messages, cc property trees, AnimationHost, push-target traits, UI
-# resources) and the boundary-6 main-layer tree interface
-# (`main_layer_tree`) through which LayerTreeHostImpl::FinishCommit reads
-# the main cc layers of `layerize_layer_tree`. The compositor depends on
-# this package only. It names cc shared roots and value crates, never the
-# main layer tree, Blink (`paint`, `layerize_compositing`) or the facade
+# resources) together with the main cc layer tree and LayerTreeHost that
+# CommitState and LayerTreeHostImpl::FinishCommit name. The compositor
+# depends on this package only. It names cc shared roots and value crates,
+# never Blink (`paint`, `layerize_compositing`) or the facade
 # (guard: ../tests/layerize_boundary.rs).
 [dependencies]
 # cc/paint values (`paint` re-exports them).
@@ -31,7 +30,8 @@ skia = { path = "../../skia" }
 paint_artifact = { path = "../../paint/paint_artifact" }
 foundation = { path = "../../foundation" }
 browser_tracing = { path = "../../tracing" }
-# LocalSurfaceId embed tokens (values.rs).
+serde_json = "1"
+# Paint metric sampler seed of the Skia paint platform (runtime/paint/services.rs).
 getrandom = "0.4"
 
 [dev-dependencies]

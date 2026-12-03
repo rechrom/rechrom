@@ -26,7 +26,7 @@ mod scroll_nodes;
 pub use artifact_nodes::*;
 // The cc-side paint values of the main layer tree (cc::Scrollbar, the
 // ForeignLayer cc layer owner, the Skia CPU paint platform).
-pub use layerize_layer_tree::runtime::paint::{
+pub use layerize_commit::runtime::paint::{
     ForeignLayerRef, PaintConfigurationError, SkPictureRecorder, SkiaPaintDiagnostics,
     SkiaPaintPlatform, SkiaPaintValueServices, Scrollbar, ScrollbarCanvas,
 };

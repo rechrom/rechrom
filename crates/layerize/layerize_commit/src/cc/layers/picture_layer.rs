@@ -41,9 +41,20 @@ type RecordingRead<'a> = LiveFieldRead<RwLockReadGuard<'a, Option<RecordingSourc
 type RecordingWrite<'a> =
     LiveFieldWrite<RwLockWriteGuard<'a, Option<RecordingSource>>, RecordingSource>;
 
-// The PictureLayerImpl push target (cc/layers/picture_layer.cc:43-74) is
-// commit vocabulary; the compositor's LayerImpl implements it.
-pub use crate::push_properties::PictureLayerImplTarget;
+/// Same-package native downcast/derived-construction interface of the
+/// PictureLayerImpl push target (cc/layers/picture_layer.cc:43-74).
+// Kept: push target the compositor's LayerImpl implements.
+pub trait PictureLayerImplTarget: MainLayerImpl {
+    fn set_has_non_animated_image_update_rect(&mut self);
+    fn set_gpu_raster_max_texture_size(&mut self, size: Size, tree: &mut Self::ImplContext<'_>);
+    fn SetIsBackdropFilterMask(&mut self, value: bool, tree: &mut Self::ImplContext<'_>);
+    fn StageNewRasterSourceForCommit(
+        &mut self,
+        source: Arc<RasterSourceStorage<SkRegion>>,
+        invalidation: Region<SkRegion>,
+    );
+    fn set_should_batch_updated_tiles(&mut self);
+}
 /// Source cc::ContentLayerClient* is a nonowning virtual interface to the same
 /// resident client allocation. Different native clients share this interface.
 pub type PictureLayerClient =

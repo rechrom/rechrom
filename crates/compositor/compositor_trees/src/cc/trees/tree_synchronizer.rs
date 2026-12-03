@@ -4,12 +4,11 @@
 // found in the LICENSE file.
 // Source: cc/trees/tree_synchronizer.h:1-45; cc/trees/tree_synchronizer.cc:1-27.
 //
-// TreeSynchronizer works on the concrete impl cc classes: the pending/active
-// LayerTreeImpl and its OwnedLayerImplList of LayerImpls (`CompositorLayer`,
-// the most-derived LayerImpl owner). For the main-thread commit it reads the
-// main cc::Layers of ThreadUnsafeCommitState inside the protected commit
-// sequence through `MainSynchronizationContext`, which lends the boundary-6
-// main-layer tree (`layerize_commit::main_layer_tree`).
+// TreeSynchronizer works on the concrete cc classes: the pending/active
+// LayerTreeImpl, its OwnedLayerImplList of LayerImpls (`CompositorLayer`, the
+// most-derived LayerImpl owner) and, for the main-thread commit, the main
+// cc::Layers of ThreadUnsafeCommitState (`LayerBorrow`) walked inside the
+// protected commit sequence through `MainSynchronizationContext`.
 #[cfg(debug_assertions)]
 use super::property_ids::kInvalidPropertyNodeId;
 use super::{
@@ -29,17 +28,27 @@ use crate::{
         sync::MainSynchronizationContext,
     },
 };
-use layerize_commit::main_callbacks::SynchronizationTrace;
 #[cfg(debug_assertions)]
-use layerize_commit::{main_layer_tree::CommitMainLayer, MainPropertyTrees};
+use layerize_commit::{
+    cc::layers::layer::{LayerBorrow, LayerContext as MainLayerContext},
+    MainPropertyTrees,
+};
+use layerize_commit::main_callbacks::SynchronizationTrace;
 
 // Source: cc/trees/tree_synchronizer.cc:30-37.
 #[cfg(debug_assertions)]
-fn AssertValidMainPropertyTreeIndices(layer: &dyn CommitMainLayer, trees: &MainPropertyTrees) {
-    debug_assert!(layer.transform_tree_index_is_valid(trees));
-    debug_assert!(layer.effect_tree_index_is_valid(trees));
-    debug_assert!(layer.clip_tree_index_is_valid(trees));
-    debug_assert!(layer.scroll_tree_index_is_valid(trees));
+fn AssertValidMainPropertyTreeIndices(
+    layer: &LayerBorrow,
+    trees: &MainPropertyTrees,
+    c: &MainLayerContext<'_>,
+) {
+    layer.WithSourceRef(c, |layer, c| {
+        let layer = layer.base();
+        debug_assert!(layer.transform_tree_index_is_valid(trees, c));
+        debug_assert!(layer.effect_tree_index_is_valid(trees, c));
+        debug_assert!(layer.clip_tree_index_is_valid(trees, c));
+        debug_assert!(layer.scroll_tree_index_is_valid(trees, c));
+    });
 }
 // Source: cc/trees/tree_synchronizer.cc:39-45.
 #[cfg(debug_assertions)]
@@ -74,7 +83,7 @@ impl TreeSynchronizer {
     // walked with LayerListConstIterator inside the protected sequence.
     pub fn SynchronizeTrees(
         commit: &mut CommitState,
-        _unsafe_state: &ThreadUnsafeCommitState,
+        unsafe_state: &ThreadUnsafeCommitState,
         pending: &mut LayerTreeImpl,
         tree_context: &mut LayerTreeContext<'_>,
         main: &mut MainSynchronizationContext<'_, '_>,
@@ -82,20 +91,21 @@ impl TreeSynchronizer {
         #[cfg(not(debug_assertions))]
         let _ = &commit;
         #[cfg(debug_assertions)]
-        main.ForEachMainLayer(|layer| {
-            AssertValidMainPropertyTreeIndices(layer, &commit.property_trees);
+        main.ForEachMainLayer(unsafe_state, |layer, c| {
+            AssertValidMainPropertyTreeIndices(layer, &commit.property_trees, c);
         });
         main.TraceScope("TreeSynchronizer::SynchronizeTrees", None);
         let mut recycle = pending.DetachLayers();
         let mut new_layers = OwnedLayerImplList::<CompositorLayer>::new();
-        new_layers.reserve(main.num_layers());
-        main.ForEachMainLayer(|sync| {
-            let layer = match recycle.ReleaseLayer(sync.id()) {
+        new_layers.reserve(unsafe_state.num_layers());
+        main.ForEachMainLayer(unsafe_state, |sync, c| {
+            let id = sync.WithSourceRef(c, |layer, _| layer.base().id());
+            let layer = match recycle.ReleaseLayer(id) {
                 Some(layer) => layer,
                 // Layer::CreateLayerImpl(LayerTreeImpl*): the pending tree is
                 // lent as the LayerImplFactory of the most-derived override.
                 None => WithLayerImplFactory(pending, tree_context, |factory| {
-                    sync.CreateLayerImplIn(factory)
+                    sync.WithSource(c, |layer, c| layer.CreateLayerImpl(factory, c))
                 }),
             };
             new_layers.push_back(layer);
@@ -190,7 +200,7 @@ impl TreeSynchronizer {
     // CommitPendingRasterSource phase, not to this walk.
     pub fn PushLayerProperties(
         commit: &mut CommitState,
-        _unsafe_state: &ThreadUnsafeCommitState,
+        unsafe_state: &ThreadUnsafeCommitState,
         tree: &mut LayerTreeImpl,
         tree_context: &mut LayerTreeContext<'_>,
         main: &mut MainSynchronizationContext<'_, '_>,
@@ -220,13 +230,16 @@ impl TreeSynchronizer {
             let Some(id) = next else {
                 break;
             };
-            main.WithMainLayer(id, |source| {
+            let source = unsafe_state.LayerById(id).expect("main layer");
+            main.WithMainLayer(&source, |source, c| {
                 // Native main Layer target setters use the same resident target
                 // tree split as every Create/Push path; the layer stays in storage.
-                let layer_id = source.id();
+                let layer_id = source.WithSourceRef(c, |layer, _| layer.base().id());
                 WithLayerContext(tree, tree_context, layer_id, |target, target_context| {
                     target_context.WithBase(|impl_context| {
-                        source.PushPropertiesToTarget(target, commit, impl_context)
+                        source.WithSource(c, |layer, c| {
+                            layer.PushPropertiesTo(target, commit, c, impl_context)
+                        })
                     });
                 });
             });
