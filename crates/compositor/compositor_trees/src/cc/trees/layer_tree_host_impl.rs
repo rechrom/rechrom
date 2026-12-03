@@ -10547,18 +10547,6 @@ pub fn TraceCpuPrioritizedTile(
             self.0.TraceTileDeletion(category, event, id, flow)
         }
     }
-    impl compositor_tile::prioritized_tile_types::PrioritizedTileTraceContext
-        for Trace<'_>
-    {
-        fn SetIDRef<V: layerize_commit::property_types::PropertyTrace>(
-            &self,
-            id: compositor_tile::prioritized_tile_types::RasterSourceTraceId,
-            value: &mut V,
-            name: &str,
-        ) {
-            self.0.TraceRasterSourceIdRef(id, value, name);
-        }
-    }
     let tiling_id = tile
         .source_tiling_id()
         .expect("source nonnull prioritized tiling");

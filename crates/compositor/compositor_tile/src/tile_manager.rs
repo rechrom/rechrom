@@ -4,7 +4,7 @@
 // found in the LICENSE file.
 // Source: cc/tiles/tile_manager.h:1-59
 // Source: cc/tiles/tile_manager.cc:1-55
-use crate::{prioritized_tile_types::PrioritizedTileResidentExt, tile::Tile};
+use crate::tile::Tile;
 use compositor_resource::resource_pool::InUsePoolResource;
 use compositor_raster::completion_stats::{
     RasterCompletionTokenError,
@@ -2094,8 +2094,9 @@ impl TileManager {
 use crate::{prioritized_tile_types::ScrollOffsetMap, tile_types::TileTraceId};
 use crate::tile_manager_services::{
     RasterImageProvider, RasterPlaybackRequest, RasterPlaybackSettings,
-    RasterPlaybackSettingsView, TileManagerRasterBuffer, WorkletImageProvider,
+    RasterPlaybackSettingsView, TileManagerRasterBuffer,
 };
+use cc_paint::CpuWorkletImageProvider as _;
 // Source: cc/tiles/tile_manager.cc:64-68
 const kUseColorEstimator: bool = true;
 // Source: cc/tiles/tile_manager.cc:70-96
@@ -2120,6 +2121,7 @@ impl RasterImageProvider for DispatchingImageProvider {
     fn GetRasterContent(&mut self, draw_image: &crate::tile_types::DrawImage) -> crate::tile_types::ScopedRasterResult {
         if draw_image.paint_image().IsPaintWorklet() {
             self.paint_worklet_image_provider_
+                .0
                 .GetPaintRecordResult(draw_image.paint_image().GetPaintWorkletInput())
         } else {
             self.playback_image_provider_.GetRasterContent(draw_image)
@@ -3258,7 +3260,7 @@ fn TileActivationValue(
 
 // Safe call-scoped projection of source Tile's manager pointer. It cannot
 // escape the Create/Destroy operation and never retains a pool or owner route.
-struct TileReleaseContext<
+pub(crate) struct TileReleaseContext<
     'm,
     'c,
     C: crate::tile_manager_services::TileReleaseRuntime,
@@ -3294,10 +3296,9 @@ impl<C: crate::tile_manager_services::TileReleaseRuntime> TileIdAllocator
         self.manager.GetUniqueTileId()
     }
 }
-impl<C: crate::tile_manager_services::TileReleaseRuntime>
-    crate::tile_types::TileManagerContext for TileReleaseContext<'_, '_, C>
-{
-    fn Release(&mut self, tile: &mut Tile) {
+impl<C: crate::tile_manager_services::TileReleaseRuntime> TileReleaseContext<'_, '_, C> {
+    // Source: cc/tiles/tile.cc:40-48 (tile_manager_->Release(this)).
+    pub(crate) fn Release(&mut self, tile: &mut Tile) {
         self.manager.Release(tile, self.context);
     }
 }

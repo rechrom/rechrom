@@ -156,7 +156,9 @@ pub use compositor_animation::ElementListType;
 
 // Kept: LayerImpl::layer_tree_impl() upward call
 pub trait LayerTreeSurfaceTransform {
-    type Transform: compositor_tile::occlusion::OcclusionTransform
+    type Transform: Clone
+        + Default
+        + PartialEq
         + compositor_tree::geometry::Transform
         + compositor_tree::transform::PropertyTreeTransform;
 }
@@ -168,7 +170,9 @@ pub use layerize_commit::values::UIResourceRequestType;
 // Kept: LayerImpl::layer_tree_impl() upward call
 pub trait LayerTreeTransform:
     crate::cc::trees::draw_property_utils::draw_property::DrawTransform
-    + compositor_tile::occlusion::OcclusionTransform
+    + Clone
+    + Default
+    + PartialEq
     + compositor_tree::geometry::Transform
 {
     fn MapPoint3D(&self, point: layerize_commit::geometry::Point3F) -> layerize_commit::geometry::Point3F;

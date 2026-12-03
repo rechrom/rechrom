@@ -440,7 +440,7 @@ pub trait LayerTreeUnsafeCommitState {
 pub trait LayerTreeRenderSurface: PropertyTreeRenderSurface {
     fn SetOcclusionInContentSpace(
         &mut self,
-        occlusion: crate::cc::trees::occlusion::Occlusion<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>,
+        occlusion: crate::cc::trees::occlusion::Occlusion,
     );
     fn AncestorPropertyChanged(&self, trees: &PropertyTreesFor) -> bool;
     fn NoteAncestorPropertyChanged(&mut self);

@@ -569,7 +569,7 @@ impl CompositorLayer {
     }
     pub fn SetOcclusionInContentSpace(
         &mut self,
-        occlusion: crate::cc::trees::occlusion::Occlusion<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>,
+        occlusion: crate::cc::trees::occlusion::Occlusion,
     ) {
         self.impl_base_mut()
             .draw_properties_mut()

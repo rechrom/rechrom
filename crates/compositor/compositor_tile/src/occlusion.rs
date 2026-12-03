@@ -7,48 +7,23 @@
 use crate::simple_enclosed_region::SimpleEnclosedRegion;
 use compositor_tree::geometry::Rect;
 
-// C2: gfx::Transform facet (one impl on compositor_values::Transform); concrete once OcclusionTracker names the concrete gfx::Transform.
-pub trait OcclusionTransform: Clone + Default + PartialEq {
-    fn InverseForOcclusion(&self, result: &mut Self) -> bool;
-    fn MapEnclosingClippedRect(&self, rect: Rect) -> Rect;
-    fn ProjectEnclosingClippedRect(&self, rect: Rect) -> Rect;
-    fn OcclusionTransformToString(&self) -> String;
-}
-
 pub use compositor_values::sk_matrix::SkMatrix;
 
-// The occlusion facet of the shared gfx::Transform. Moved from
-// layerize_commit::transform with that value (coherence: the facet is this
-// package's).
-impl<R: compositor_values::transform::RoundedRectTransformBackend> OcclusionTransform
-    for compositor_values::transform::Transform<R>
-{
-    fn InverseForOcclusion(&self, result: &mut Self) -> bool {
-        self.GetInverse(result)
-    }
-    fn MapEnclosingClippedRect(&self, rect: Rect) -> Rect {
-        compositor_tree::math_util::MathUtil::MapEnclosingClippedRect(self, rect)
-    }
-    fn ProjectEnclosingClippedRect(&self, rect: Rect) -> Rect {
-        compositor_tree::math_util::MathUtil::ProjectEnclosingClippedRect(self, rect)
-    }
-    fn OcclusionTransformToString(&self) -> String {
-        format!("{:?}", self.as_source())
-    }
-}
+/// The gfx::Transform the occlusion maps through (cc/trees/occlusion.h:36).
+pub type Transform = crate::tile_types::OcclusionTransform;
 
 // Source: cc/trees/occlusion.h:17-39
 // Source: cc/trees/occlusion.cc:13
 #[derive(Clone, Default)]
-pub struct Occlusion<T: OcclusionTransform> {
-    draw_transform_: T,
+pub struct Occlusion {
+    draw_transform_: Transform,
     occlusion_from_outside_target_: SimpleEnclosedRegion,
     occlusion_from_inside_target_: SimpleEnclosedRegion,
 }
-impl<T: OcclusionTransform> Occlusion<T> {
+impl Occlusion {
     // Source: cc/trees/occlusion.cc:15-21
     pub fn new(
-        draw_transform: &T,
+        draw_transform: &Transform,
         occlusion_from_outside_target: SimpleEnclosedRegion,
         occlusion_from_inside_target: SimpleEnclosedRegion,
     ) -> Self {
@@ -59,7 +34,7 @@ impl<T: OcclusionTransform> Occlusion<T> {
         }
     }
     // Source: cc/trees/occlusion.cc:23-27
-    pub fn GetOcclusionWithGivenDrawTransform(&self, transform: &T) -> Self {
+    pub fn GetOcclusionWithGivenDrawTransform(&self, transform: &Transform) -> Self {
         Self::new(
             transform,
             self.occlusion_from_outside_target_,
@@ -94,22 +69,25 @@ impl<T: OcclusionTransform> Occlusion<T> {
         if unoccluded_rect_in_target_surface.IsEmpty() {
             return Rect::default();
         }
-        let mut inverse_draw_transform = T::default();
-        let ok = self
-            .draw_transform_
-            .InverseForOcclusion(&mut inverse_draw_transform);
+        let mut inverse_draw_transform = Transform::default();
+        let ok = self.draw_transform_.GetInverse(&mut inverse_draw_transform);
         if !ok {
             return content_rect;
         }
-        let mut unoccluded_rect =
-            inverse_draw_transform.ProjectEnclosingClippedRect(unoccluded_rect_in_target_surface);
+        let mut unoccluded_rect = compositor_tree::math_util::MathUtil::ProjectEnclosingClippedRect(
+            &inverse_draw_transform,
+            unoccluded_rect_in_target_surface,
+        );
         unoccluded_rect.Intersect(content_rect);
         unoccluded_rect
     }
     // Source: cc/trees/occlusion.cc:73-89
     fn GetUnoccludedRectInTargetSurface(&self, content_rect: Rect) -> Rect {
         let mut unoccluded_rect_in_target_surface =
-            self.draw_transform_.MapEnclosingClippedRect(content_rect);
+            compositor_tree::math_util::MathUtil::MapEnclosingClippedRect(
+                &self.draw_transform_,
+                content_rect,
+            );
         debug_assert!(self.occlusion_from_inside_target_.GetRegionComplexity() <= 1);
         debug_assert!(self.occlusion_from_outside_target_.GetRegionComplexity() <= 1);
         unoccluded_rect_in_target_surface.Subtract(self.occlusion_from_inside_target_.bounds());
@@ -124,7 +102,7 @@ impl<T: OcclusionTransform> Occlusion<T> {
     }
     // Source: cc/trees/occlusion.cc:97-101
     pub fn ToString(&self) -> String {
-        self.draw_transform_.OcclusionTransformToString()
+        format!("{:?}", self.draw_transform_.as_source())
             + "outside("
             + &self.occlusion_from_outside_target_.ToString()
             + ") inside("

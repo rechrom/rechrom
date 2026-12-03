@@ -118,7 +118,7 @@ pub trait TileBasedLayerDelegate<T: TilingWithCover> {
         pass: &mut crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>,
         data: &mut AppendQuadsData<compositor_draw::surface_id::SurfaceId>,
         shared: crate::runtime::frame::SharedQuadStateHandle,
-        occlusion: &Occlusion<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>,
+        occlusion: &Occlusion,
         c: &mut Self::Context<'_>,
     );
     fn WillAppendQuads(&self, _base: &mut TileBasedLayerImpl<T>) {}
@@ -257,7 +257,7 @@ impl<T: TilingWithCover> TileBasedLayerImpl<T> {
         coverage: Rect,
         max_scale: f32,
         ideal: f32,
-        occlusion: &Occlusion<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>,
+        occlusion: &Occlusion,
         mut functor: impl FnMut(&Coverage<'_, T>, Rect) -> IterationStatus,
     ) {
         let recorded = geometry::ScaleToEnclosingRect(delegate.RecordedBounds(), max_scale);
@@ -553,7 +553,7 @@ where
         pass: &mut crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>,
         data: &mut AppendQuadsData<compositor_draw::surface_id::SurfaceId>,
         shared: crate::runtime::frame::SharedQuadStateHandle,
-        _occlusion: &Occlusion<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>,
+        _occlusion: &Occlusion,
         geometry: Rect,
         offset_visible: Rect,
         visible: Rect,

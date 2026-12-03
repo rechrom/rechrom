@@ -71,7 +71,7 @@ impl OcclusionTracker {
         }
     }
     // Source: cc/trees/occlusion_tracker.cc:27-33
-    pub fn GetCurrentOcclusionForLayer(&self, draw_transform: &Transform) -> Occlusion<Transform> {
+    pub fn GetCurrentOcclusionForLayer(&self, draw_transform: &Transform) -> Occlusion {
         debug_assert!(!self.stack_.is_empty());
         let back = self.stack_.last().unwrap();
         Occlusion::new(
@@ -84,7 +84,7 @@ impl OcclusionTracker {
     pub fn GetCurrentOcclusionForContributingSurface(
         &self,
         draw_transform: &Transform,
-    ) -> Occlusion<Transform> {
+    ) -> Occlusion {
         debug_assert!(!self.stack_.is_empty());
         if self.stack_.len() < 2 || self.stack_.last().unwrap().ignores_parent_occlusion {
             return Occlusion::default();

@@ -14,7 +14,6 @@ use super::{
 };
 use crate::{
     picture_layer_tiling_types::WithTilingClient,
-    prioritized_tile_types::PrioritizedTileResidentExt,
     tile_types::{PictureLayerTilingId, TileId},
     tiling_data::Iterator,
 };

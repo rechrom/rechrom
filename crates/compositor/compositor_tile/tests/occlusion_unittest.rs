@@ -56,7 +56,7 @@ fn Translated(x: f32, y: f32) -> Transform {
 
 // Source: cc/trees/occlusion_unittest.cc:37-44 (EXPECT_OCCLUSION).
 #[track_caller]
-fn ExpectOcclusion(occlusion: &Occlusion<Transform>, rects: &[Rect; 4], expected: [bool; 4]) {
+fn ExpectOcclusion(occlusion: &Occlusion, rects: &[Rect; 4], expected: [bool; 4]) {
     for i in 0..rects.len() {
         assert_eq!(
             expected[i],

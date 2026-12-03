@@ -118,7 +118,7 @@ pub fn AccumulateSurface(
 
 // Source: cc/layers/render_surface_impl.h:188,261; cc/trees/layer_tree_impl.cc:1176-1181.
 impl crate::cc::trees::layer_tree_impl::services::LayerTreeRenderSurface for RenderSurfaceImpl {
-    fn SetOcclusionInContentSpace(&mut self, occlusion: crate::cc::trees::occlusion::Occlusion<Transform>) {
+    fn SetOcclusionInContentSpace(&mut self, occlusion: crate::cc::trees::occlusion::Occlusion) {
         self.set_occlusion_in_content_space(&occlusion);
     }
     fn AncestorPropertyChanged(&self, trees: &PropertyTrees) -> bool {

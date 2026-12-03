@@ -2921,7 +2921,7 @@ impl PictureLayerImpl {
         pass: &mut crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>,
         data: &mut super::append_quads_data::AppendQuadsData<compositor_draw::surface_id::SurfaceId>,
         shared: crate::runtime::frame::SharedQuadStateHandle,
-        occlusion: &crate::cc::trees::occlusion::Occlusion<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>,
+        occlusion: &crate::cc::trees::occlusion::Occlusion,
         c: &mut crate::cc::layers::picture_layer_impl::context::PictureLayerImplContext<'_>,
     ) {
         AppendResourcelessForParts(
@@ -3269,7 +3269,7 @@ fn AppendResourcelessForParts(
     pass: &mut crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>,
     data: &mut super::append_quads_data::AppendQuadsData<compositor_draw::surface_id::SurfaceId>,
     shared: crate::runtime::frame::SharedQuadStateHandle,
-    occlusion: &crate::cc::trees::occlusion::Occlusion<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>,
+    occlusion: &crate::cc::trees::occlusion::Occlusion,
     c: &mut crate::cc::layers::picture_layer_impl::context::PictureLayerImplContext<'_>,
 ) {
     use crate::cc::layers::picture_layer_impl::context::PictureDiscardableImageMap;
@@ -3535,7 +3535,7 @@ impl
         pass: &mut crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>,
         data: &mut super::append_quads_data::AppendQuadsData<compositor_draw::surface_id::SurfaceId>,
         shared: crate::runtime::frame::SharedQuadStateHandle,
-        occlusion: &crate::cc::trees::occlusion::Occlusion<layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>>,
+        occlusion: &crate::cc::trees::occlusion::Occlusion,
         c: &mut Self::Context<'_>,
     ) {
         AppendResourcelessForParts(

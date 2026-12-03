@@ -11,7 +11,6 @@ use super::{
     WhichTree,
 };
 use crate::{
-    prioritized_tile_types::PrioritizedTileResidentExt,
     tile_types::PictureLayerTilingId,
     tiling_data::{DifferenceIterator, Iterator, ReverseSpiralDifferenceIterator},
 };

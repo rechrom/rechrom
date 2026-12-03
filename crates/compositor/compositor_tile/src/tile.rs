@@ -8,7 +8,7 @@
 use crate::{
     tile_draw_info::{Mode, TileDrawInfo, TileDrawResource},
     tile_types::{
-        PictureLayerTilingId, TileId, TileIdAllocator, TileManagerContext, TileManagerId,
+        PictureLayerTilingId, TileId, TileIdAllocator, TileManagerId,
         TileTraceContext, TileTraceId,
     },
     tiling_internal::TileLike,
@@ -136,7 +136,14 @@ impl Tile {
     // C++ destruction calls back into its owner. Rust's owning manager invokes
     // this explicit source destructor before removing/dropping the tile; Drop
     // cannot borrow that manager and only validates completed teardown below.
-    pub fn Destroy(&mut self, manager: &mut impl TileManagerContext) {
+    pub(crate) fn Destroy(
+        &mut self,
+        manager: &mut crate::tile_manager::TileReleaseContext<
+            '_,
+            '_,
+            impl crate::tile_manager_services::TileReleaseRuntime,
+        >,
+    ) {
         assert_eq!(
             self.tile_manager_,
             manager.identity(),
