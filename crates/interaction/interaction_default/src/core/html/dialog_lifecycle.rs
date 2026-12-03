@@ -2,6 +2,8 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: html_dialog_element.cc:148-238,552-616,664-676,709-750.
 
+// TODO(I2): one impl (PopupLifecycle); collapse the seven popup environments into inherent
+// methods once their overlapping method names are reconciled under a compile.
 pub trait DialogLifecycleEnvironment {
     type Error;
     fn Open(&self, node: u64) -> bool;

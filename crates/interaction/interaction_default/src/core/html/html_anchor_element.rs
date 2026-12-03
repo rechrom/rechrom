@@ -17,11 +17,16 @@ use interaction_input::base::time::time::TimeTicks;
 use std::{cell::RefCell, rc::Rc};
 
 /// Opaque resident loader request. Mutations below run on that same owner.
+// TODO(I2): one impl (loader ResourceRequest); name the concrete owner once the browser anchor
+// host takes it.
 pub trait AnchorResourceRequest {
     fn AsAny(&self) -> &dyn std::any::Any;
     fn IntoAny(self: Rc<Self>) -> Rc<dyn std::any::Any>;
 }
+// Kept: embedder service, the handle of a task posted on the frame's task runner.
 pub trait AnchorNavigationTaskHandle {}
+// TODO(I2): one impl (loader FrameLoadRequest); name the concrete owner once the browser anchor
+// host takes it.
 pub trait AnchorFrameLoadRequest {
     fn AsAny(&self) -> &dyn std::any::Any;
     fn IntoAny(self: Rc<Self>) -> Rc<dyn std::any::Any>;
@@ -41,6 +46,8 @@ pub enum AnchorNavigationLookup {
     Pending(Rc<dyn AnchorNavigationPending>),
     Denied,
 }
+// TODO(I2): upward facet implemented by the browser frame; merge into one upward facet per
+// direction.
 pub trait AnchorNavigationPending {
     /// Resumes the source statements AFTER FindOrCreateFrameForNavigation.
     /// Pending never stands in for a fabricated Frame or an accepted window.
@@ -62,6 +69,8 @@ pub trait AnchorNavigationTarget {
 /// LocalFrame's retained loader/navigation services. DOM facts and source
 /// hyperlink decisions stay in HTMLAnchorElementBase; the embedding supplies
 /// the live request, FrameTree, network and task owners at this small boundary.
+// TODO(I2): upward facet implemented by the browser frame; merge into one upward facet per
+// direction.
 pub trait AnchorNavigationHost {
     fn ServerMapContentPoint(
         &self,

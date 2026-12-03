@@ -145,6 +145,8 @@ impl PendingFormEntryList {
         self.data.Read(|data| Rc::new(data.clone()))
     }
 }
+// TODO(I2): one impl after the dead HTMLFormElement owner was removed (Page form, C = u64); take
+// the Page owner directly.
 pub trait FormEntryListOperations<C> {
     type Error;
     type Submitter;
@@ -155,6 +157,8 @@ pub trait FormEntryListOperations<C> {
     fn IsNonEmptyPasswordControl(&self, control: &C) -> bool;
     fn DispatchFormData(&self, data: Rc<FormDataObject>);
 }
+// TODO(I2): one impl after the dead HTMLFormElement owner was removed (Page form, C = u64); take
+// the Page owner directly.
 pub trait FormUserValidityOperations<C> {
     fn ListedElements(&self) -> Box<dyn Iterator<Item = C> + '_>;
     fn HasState(&self, control: &C) -> bool;
@@ -162,6 +166,8 @@ pub trait FormUserValidityOperations<C> {
 }
 /// Source validation order, independent of DOM/control storage and thread.
 /// Snapshot only listed identities before invalid listeners reenter the form.
+// TODO(I2): one impl after the dead HTMLFormElement owner was removed (Page form, C = u64); take
+// the Page owner directly.
 pub trait FormValidationOperations<C> {
     fn ListedElements(&self) -> Box<dyn Iterator<Item = C> + '_>;
     fn IsOwnedByForm(&self, control: &C) -> bool;
@@ -176,6 +182,8 @@ pub trait FormValidationOperations<C> {
 pub struct FormResetState {
     in_reset: Cell<bool>,
 }
+// TODO(I2): one impl after the dead HTMLFormElement owner was removed (Page form, C = u64); take
+// the Page owner directly.
 pub trait FormResetOperations<C> {
     fn HasFrame(&self) -> bool;
     fn DispatchReset(&self) -> DispatchEventResult;
@@ -191,6 +199,8 @@ pub trait FormResetOperations<C> {
 
 /// Only source implicit-submission primitives. Listed elements and their
 /// identities remain with the existing DOM collection owner.
+// TODO(I2): one impl after the dead HTMLFormElement owner was removed (Page form, C = u64); take
+// the Page owner directly.
 pub trait ImplicitSubmissionOperations<C> {
     fn ListedElements(&self) -> Box<dyn Iterator<Item = C> + '_>;
     fn IsNativeFormControl(&self, control: &C) -> bool;
@@ -216,6 +226,8 @@ pub type CancelSubmission = Box<dyn FnOnce()>;
 
 /// Source html_form_element.cc:850-873. Admission reads the same control and
 /// form identities that preparation will receive, before any script dispatch.
+// TODO(I2): one impl after the dead HTMLFormElement owner was removed (Page form, C = u64); take
+// the Page owner directly.
 pub trait RequestSubmitOperations<C> {
     fn IsNativeFormControl(&self, control: &C) -> bool;
     fn CanBeSuccessfulSubmitButton(&self, control: &C) -> bool;

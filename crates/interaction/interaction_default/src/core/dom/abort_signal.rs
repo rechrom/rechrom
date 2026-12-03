@@ -55,6 +55,8 @@ impl AbortSignalInvocation for ScriptAbortInvocation<'_> {
         self.0.EventListenerInvoker()
     }
 }
+// Kept: embedder service, the script ExecutionContext (clock, timers, registry, tracing) WebAPI
+// supplies.
 pub trait AbortSignalContext {
     fn IsContextDestroyed(&self) -> bool;
     fn Clock(&self) -> &dyn EventClock;

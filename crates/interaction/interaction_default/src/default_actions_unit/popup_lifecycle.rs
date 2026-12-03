@@ -89,6 +89,8 @@ pub enum PopupTask {
         triangle: MenuTriangleId,
     },
 }
+// TODO(I2): upward facet implemented by the browser Page; merge into one upward facet per
+// direction.
 pub trait PopupLifecycleServices {
     fn PostTask(&self, delay_seconds: f64, task: PopupTask) -> PopupTaskId;
     fn CancelTask(&self, task: PopupTaskId);

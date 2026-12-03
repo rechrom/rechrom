@@ -49,6 +49,8 @@ pub enum AutoscrollType {
 }
 /// The same resident LayoutObject/Box identity. Implementations retain the
 /// native owner, not an event-only layout tree. Removed owners become detached.
+// TODO(I2): upward facet implemented by the browser Page; merge into one upward facet per
+// direction.
 pub trait AutoscrollLayout {
     fn Identity(&self) -> usize;
     fn FrameIdentity(&self) -> Option<usize>;
@@ -74,6 +76,8 @@ pub trait AutoscrollLayout {
 /// Selection and drag-and-drop need no platform panning/impl-scroll service.
 /// Keeping these leaves separate lets BeginFrame borrow the live selection
 /// transaction without fabricating middle-click host capabilities.
+// TODO(I2): upward facet implemented by interaction_event_handling; merge into one upward facet
+// per direction.
 pub trait SelectionAutoscrollFrame: AutoscrollStopServices {
     fn LastKnownMousePositionInRootFrame(&self, layout: &dyn AutoscrollLayout) -> PointF;
     fn MousePressed(&self, layout: &dyn AutoscrollLayout) -> bool;
@@ -81,6 +85,8 @@ pub trait SelectionAutoscrollFrame: AutoscrollStopServices {
     fn AssertScrollLifecyclePrepared(&self, layout: &dyn AutoscrollLayout);
     fn ScheduleMainThreadAnimation(&self, layout: &dyn AutoscrollLayout);
 }
+// TODO(I2): upward facet implemented by the browser Page; merge into one upward facet per
+// direction.
 pub trait AutoscrollFrame: AutoscrollStopServices {
     fn VisualViewportMaximumScrollOffset(&self) -> (f64, f64);
     fn DevicePixelRatio(&self) -> f32;

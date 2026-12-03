@@ -55,6 +55,7 @@ pub struct NavigationInterceptOptions {
 }
 /// The binding retains callback identity and its captured task-attribution
 /// state. Invocation projects this same event and its native controller.
+// Kept: script callback, the V8 NavigationInterceptHandler WebAPI binds.
 pub trait NavigationHandler {
     fn VisitScriptValues(&self, visit: &mut dyn FnMut(Value));
     fn SetTaskState(&self, state: Option<Rc<dyn std::any::Any>>);
@@ -111,12 +112,15 @@ pub struct NavigationNavigateOptions {
     pub state: Option<Value>,
     pub info: Option<Value>,
 }
+// Kept: embedder service, the handle of a task posted on the frame's task runner.
 pub trait NavigateEventTask {
     fn Cancel(&self);
 }
 /// Source-internal calls on the named Document, FrameLoader and Navigation
 /// owners. These are required mechanisms, never host URL callbacks. Assembly
 /// must construct their real owners before admitting the native event.
+// TODO(I2): upward facet implemented by the browser window; merge into one upward facet per
+// direction.
 pub trait NavigateEventEnvironment {
     fn HasWindow(&self) -> bool;
     fn Clock(&self) -> &dyn EventClock;

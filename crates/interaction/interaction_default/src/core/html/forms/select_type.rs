@@ -17,6 +17,8 @@ use std::rc::Rc;
 
 /// Same DOM text and ComputedStyle owners; native methods are the individual
 /// LayoutObject/AX/locale effects of select_type.cc:1041-1115.
+// TODO(I2): one impl (Page select operations, O = u64); collapse with the O-generic select
+// operation family.
 pub trait MenuListTextOperations<O> {
     fn SelectAutofillPopoverPreviewEnabled(&self) -> bool;
     fn SuggestedOption(&self) -> Option<O>;
@@ -117,6 +119,8 @@ impl<O> Default for ListBoxSelectionState<O> {
 }
 /// Live collection access and individual source effects, borrowed for one
 /// synchronous default-action transaction. O retains only DOM identity.
+// TODO(I2): one impl after the dead native select owners were removed (Page, O = u64); collapse
+// the O-generic select operation family.
 pub trait SelectOptionStateOperations<O: Clone> {
     fn Same(&self, a: Option<&O>, b: Option<&O>) -> bool;
     fn ListLen(&self) -> usize;
@@ -148,6 +152,8 @@ pub trait SelectOptionStateOperations<O: Clone> {
             .find(|o| self.Selected(o))
     }
 }
+// TODO(I2): one impl after the dead native select owners were removed (Page, O = u64); collapse
+// the O-generic select operation family.
 pub trait SelectKeyboardOperations<O: Clone>: SelectOptionStateOperations<O> {
     fn SetMultiSelectFocused(&self, option: &O, focused: bool);
     fn SpatialNavigationEnabled(&self) -> bool;
@@ -162,6 +168,8 @@ pub trait SelectKeyboardOperations<O: Clone>: SelectOptionStateOperations<O> {
     fn SelectMenuOption(&self, option: O);
     fn SubmitImplicitly(&self);
 }
+// TODO(I2): one impl after the dead native select owners were removed (Page, O = u64); collapse
+// the O-generic select operation family.
 pub trait MenuListSelectionOperations<O: Clone>: SelectKeyboardOperations<O> {
     fn SetLastOnChangeOption(&self, option: Option<&O>);
     fn UpdateTextStyleAndContent(&self);

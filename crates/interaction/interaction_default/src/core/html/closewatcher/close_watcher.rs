@@ -18,11 +18,15 @@ pub struct WatcherState {
     pub dispatching_cancel: bool,
 }
 
+// TODO(I2): one impl (PopupLifecycle); collapse the seven popup environments into inherent
+// methods once their overlapping method names are reconciled under a compile.
 pub trait HistoryUserActivation {
     fn IsHistoryUserActivationActive(&self) -> bool;
     fn ConsumeHistoryUserActivation(&self);
 }
 
+// TODO(I2): one impl (PopupLifecycle); collapse the seven popup environments into inherent
+// methods once their overlapping method names are reconciled under a compile.
 pub trait CloseWatcherEnvironment: HistoryUserActivation {
     type Error;
     fn ReadGroups<T>(&self, read: impl FnOnce(&[Vec<CloseWatcherId>]) -> T) -> T;

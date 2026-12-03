@@ -20,6 +20,7 @@ use std::{
     collections::{HashMap, VecDeque},
     rc::{Rc, Weak},
 };
+// Kept: embedder service, the widget's presentation-time and pseudo-wall clocks (browser Page).
 pub trait EventTimingEnvironment {
     fn MonotonicTimeToPseudoWallMicroseconds(&self, time: TimeTicks) -> Option<i64>;
     fn ResourceTimeToPseudoWallMicroseconds(&self, time: std::time::Instant) -> Option<i64>;

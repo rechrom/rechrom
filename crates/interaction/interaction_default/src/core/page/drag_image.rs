@@ -31,6 +31,7 @@ pub(super) fn ClampedImageScaleForSize(
         element.1 as f32 / image.1 as f32 * clamp,
     )
 }
+// Kept: embedder service, the font engine that measures and shapes the drag label.
 pub trait DragLabelFontContext {
     type Error;
     fn Metrics(&self, description: &FontDescription) -> Result<FontMetrics, Self::Error>;

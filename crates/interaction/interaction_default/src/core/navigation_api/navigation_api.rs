@@ -22,6 +22,8 @@ use std::{
     collections::HashMap,
     rc::{Rc, Weak},
 };
+// TODO(I2): one impl (NavigationHistoryEntryOwner); name the concrete owner (also used by the
+// browser and bindings).
 pub trait NavigationHistoryEntry: ScriptNativeObject {
     fn Url(&self) -> Option<String>;
     fn SameDocument(&self) -> bool;
@@ -32,6 +34,7 @@ pub trait NavigationHistoryEntry: ScriptNativeObject {
     fn Id(&self) -> String;
     fn CloneForWindow(&self, window: u64) -> Rc<dyn NavigationHistoryEntry>;
 }
+// TODO(I2): one impl (sibling module owner); name the concrete owner.
 pub trait NavigationApiMethodTracker: ScriptNativeObject {
     fn NavigationResult(&self) -> super::navigation_api_method_tracker::NavigationResult;
     fn SerializedState(&self) -> Option<Rc<dyn SerializedScriptValue>>;
@@ -47,6 +50,7 @@ pub trait NavigationApiMethodTracker: ScriptNativeObject {
         load: FrameLoadType,
     );
 }
+// TODO(I2): one impl (NavigationTransitionOwner); name the concrete owner.
 pub trait NavigationTransition: ScriptNativeObject {
     fn NavigationType(&self) -> NavigationType;
     fn From(&self) -> Option<Rc<dyn NavigationHistoryEntry>>;
@@ -104,6 +108,8 @@ pub struct NavigateEventInit {
 /// Required native NavigateEvent (navigate_event.cc:236-582): the event owner
 /// retains AbortController, handlers, deferred-commit pipe and promise lists.
 /// Its Abort calls this same NavigationApi::ClearOngoingEventIf/DidAbort.
+// TODO(I2): one impl (NavigateEventOwner, sibling module); name the concrete owner (also used by
+// the browser window).
 pub trait NavigateEvent: ScriptNativeObject {
     fn EventRef(&self) -> interaction_event_dispatch::core::dom::events::event::EventRef;
     fn DefaultPrevented(&self) -> bool;
@@ -119,6 +125,7 @@ pub trait NavigateEvent: ScriptNativeObject {
     fn FinalizeNavigationActionPromisesList(&self, invocation: &dyn ScriptInvocation);
     fn React(&self, invocation: &dyn ScriptInvocation);
 }
+// Kept: script callback, the V8 restore callback WebAPI binds.
 pub trait NavigationRestoreCallback {
     fn VisitScriptValues(&self, visit: &mut dyn FnMut(Rc<dyn ScriptValue>));
     fn Invoke(&self, invocation: &dyn ScriptInvocation, api: &NavigationApi);
@@ -138,6 +145,8 @@ pub enum TraverseCancelledReason {
 }
 /// Each operation belongs to the named native Script/Window/History/DOM owner.
 /// None runs the navigation selection or returns a synthesized dispatch result.
+// TODO(I2): upward facet implemented by the browser window; merge into one upward facet per
+// direction.
 pub trait NavigationApiEnvironment {
     fn CompleteURL(&self, url: &str) -> Option<String>;
     fn PageDismissalEventBeingDispatched(&self) -> bool;

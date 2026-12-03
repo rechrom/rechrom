@@ -7,6 +7,8 @@ use foundation::popup_types::{
     ClosedByState, HidePopoverFocusBehavior, HidePopoverTransitionBehavior,
 };
 
+// TODO(I2): one impl (PopupLifecycle); collapse the seven popup environments into inherent
+// methods once their overlapping method names are reconciled under a compile.
 pub trait LightDismissEnvironment {
     type Error;
     fn TopmostPopoverOrHint(&self) -> Option<u64>;

@@ -37,6 +37,8 @@ use std::rc::Rc;
 
 // Borrowed indexed access is the retained DOM collection itself, including
 // non-option list entries. No Vec of DOM nodes crosses this boundary.
+// TODO(I2): one impl after the dead native select owners were removed (Page, O = u64); collapse
+// the O-generic select operation family.
 pub trait SelectFormDataOperations {
     type Option;
     fn NameForFormData(&self) -> Rc<[u16]>;
@@ -97,6 +99,8 @@ pub use interaction_focus::core::html::forms::html_select_element::NativeArrowKe
 /// Borrowed HTMLSelectElement control facts. Persistent keyboard selection
 /// fields remain in ListBoxSelectionState, and last-on-change identity remains
 /// on the canonical DOM select owner.
+// TODO(I2): one impl (Page select operations, O = u64); collapse with the O-generic select
+// operation family.
 pub trait SelectElementKeyboardOperations<O: Clone>:
     super::select_type::SelectKeyboardOperations<O> + SelectResetOperations<O>
 {
@@ -172,6 +176,8 @@ impl HTMLSelectElement {
 
 /// Source selection transaction's live state/effect leaves. The native
 /// retained owner and the borrowed DOM adapter use this same implementation.
+// TODO(I2): one impl after the dead native select owners were removed (Page, O = u64); collapse
+// the O-generic select operation family.
 pub trait SelectOptionOperations<O: Clone>:
     super::select_type::SelectOptionStateOperations<O>
 {
@@ -184,6 +190,8 @@ pub trait SelectOptionOperations<O: Clone>:
     fn DocumentIsActive(&self) -> bool;
     fn DidChangeSelectionInSelectControl(&self);
 }
+// TODO(I2): one impl after the dead native select owners were removed (Page, O = u64); collapse
+// the O-generic select operation family.
 pub trait SelectResetOperations<O: Clone>: SelectOptionOperations<O> {
     fn DefaultSelected(&self, option: &O) -> bool;
     fn SetDirtyState(&self, option: &O, dirty: bool);
@@ -193,6 +201,8 @@ pub trait SelectResetOperations<O: Clone>: SelectOptionOperations<O> {
     fn SetResetNeedsValidityCheck(&self);
     fn BaseResetImpl(&self);
 }
+// TODO(I2): one impl after the dead native select owners were removed (Page, O = u64); collapse
+// the O-generic select operation family.
 pub trait SelectFormStateOperations<O: Clone>: SelectResetOperations<O> {
     fn ValueForFormState(&self, option: &O) -> Rc<[u16]>;
 }
@@ -401,6 +411,8 @@ impl HTMLSelectElement {
 // Source html_select_element.h:527-530; html_select_element.cc:1469-1510.
 // The TypeAheadDataSource reads the same live list/labels as SelectType; only
 // the source focus and final change callbacks are added to the transaction.
+// TODO(I2): one impl (Page select operations, O = u64); collapse with the O-generic select
+// operation family.
 pub trait SelectTypeAheadOperations<O: Clone>:
     SelectElementKeyboardOperations<O> + TypeAheadDataSource
 {

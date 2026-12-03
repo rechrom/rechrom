@@ -89,6 +89,8 @@ pub fn HasAttribute(document: &InteractionDocument, id: u64, name: &str) -> bool
 /// the navigation may proceed, synchronously, so it is a borrowed port and
 /// not an OutputUnit effect; it dispatches only the target frame's lifecycle
 /// events and cannot escape the listener scope.
+// TODO(I2): upward facet implemented by the browser frame; merge into one upward facet per
+// direction.
 pub trait FormNavigationPreparation {
     fn Prepare(
         &self,
@@ -140,6 +142,8 @@ impl Default for FrameDefaultActions {
 /// What the frame's dispatcher lends the default actions for the current
 /// turn. Every method is one edge Blink's default actions call directly on
 /// an owner this crate does not hold; none of them reads DOM state.
+// Kept: documented upward facet of the default actions unit (the frame's dispatcher, interaction
+// facade).
 pub trait DefaultActionsHost {
     // EventDispatchUnit: the frame's EventDispatcher.
     /// Node::DispatchEvent of an already created Blink Event.
