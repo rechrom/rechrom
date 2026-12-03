@@ -1325,7 +1325,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                     frame: frame.clone(),
                 }) as Rc<dyn MouseViewGeometry>
             }),
-            relative: None,
         }
     }
 

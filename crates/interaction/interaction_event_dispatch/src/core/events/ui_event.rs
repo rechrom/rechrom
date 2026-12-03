@@ -50,11 +50,8 @@ impl AbstractView for crate::core::dom::events::event_target::EventTarget {}
 // Source: ui_event.h:35,58,81-83,97
 // The resident capabilities object is retained and returned unchanged; UIEvent
 // does not inspect its fields or own a device/platform service.
-// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
-pub trait InputDeviceCapabilities {
-    fn firesTouchEvents(&self) -> bool;
-}
-pub type InputDeviceCapabilitiesRef = Rc<dyn InputDeviceCapabilities>;
+pub type InputDeviceCapabilitiesRef =
+    Rc<crate::core::input::input_device_capabilities::InputDeviceCapabilities>;
 
 // Source: ui_event.h:40-42,94-98
 pub struct UIEvent {

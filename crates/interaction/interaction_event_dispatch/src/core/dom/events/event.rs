@@ -180,36 +180,10 @@ pub trait EventTarget {
     }
 }
 
-// Source: event.cc:301-309,326-363
-/// Projection of the resident dispatch path. Implementations retain the same
-/// path owner through InitializeWith; Event never reconstructs its tree.
-
-
-// Source: event.cc:280-291,405-410,445-449
-/// The DOM owner supplies these individual scope operations, retaining its
-/// live tree identity. No tree getter or mutable DOM access crosses the port.
-// TODO(I2): zero impls. Answer from DomEventTargets' tree-scope retargeting
-// (TreeScope::Retarget) or drop Retarget/pseudoTarget, CommandEvent::source and
-// SnapEvent::snapTarget* with their WebAPI bindings.
-pub trait EventRetargeting {
-    fn RetargetInTreeScope(
-        &self,
-        node: &EventTargetRef,
-        current: &EventTargetRef,
-    ) -> EventTargetRef;
-    fn RetargetInDocument(&self, node: &EventTargetRef) -> EventTargetRef;
-}
-
-// TODO(I2): one impl each (DomEventTarget / DomEventTargets in node_event_targets);
-// name them directly once pseudoTarget's retargeting is wired.
-pub trait CSSPseudoElement {
-    fn Element(&self) -> EventTargetRef;
-}
-
-// TODO(I2): one impl, in this crate; name the concrete type here (public type, WebAPI may name it).
-pub trait CSSPseudoElementFactory {
-    fn From(&self, pseudo: &EventTargetRef) -> Rc<dyn CSSPseudoElement>;
-}
+/// Event::Retarget and pseudoTarget (event.cc:280-291,421-449) run
+/// TreeScope::Retarget on the live DOM owner through the concrete
+/// `DomEventTargets` registry.
+use super::node_event_targets::DomEventTargets;
 
 // Source: event.cc:68-76; event.h:128-129
 /// Time comes from the embedding's monotonic clock at source construction.
@@ -309,7 +283,10 @@ pub struct Event {
     // TODO: retain probe::AsyncTaskContext when async probe bindings land.
     current_target_: Option<EventTargetRef>,
     target_: Option<EventTargetRef>,
-    pseudo_element_target_: Option<Rc<dyn CSSPseudoElement>>,
+    // Blink Member<CSSPseudoElement>: the canonical EventTarget of the
+    // PseudoElement node; CSSPseudoElement::element() is its
+    // CorrespondingElement (css_pseudo_element.cc).
+    pseudo_element_target_: Option<EventTargetRef>,
     underlying_event_: Option<EventRef>,
     event_path_: Option<EventPathRef>,
     platform_time_stamp_: TimeTicks,
@@ -424,12 +401,13 @@ impl Event {
         &mut self,
         pseudo: &EventTargetRef,
         enabled: bool,
-        factory: &dyn CSSPseudoElementFactory,
     ) {
         if !enabled {
             return;
         }
-        self.pseudo_element_target_ = Some(factory.From(pseudo));
+        // CSSPseudoElement::From(pseudo): the registry's one target object
+        // of the PseudoElement node.
+        self.pseudo_element_target_ = Some(pseudo.clone());
     }
     // Source: event.h:155-164; event.cc:365-374
     pub fn currentTarget(&self) -> Option<EventTargetRef> {
@@ -683,15 +661,16 @@ impl Event {
     pub fn Retarget(
         &self,
         node: Option<EventTargetRef>,
-        retargeting: &dyn EventRetargeting,
+        targets: &DomEventTargets,
     ) -> Option<EventTargetRef> {
         let node = node?;
         if let Some(current) = self.currentTarget() {
             if current.Kind() == EventTargetKind::Node {
-                return Some(retargeting.RetargetInTreeScope(&node, &current));
+                return Some(targets.Retarget(&node, Some(&current)));
             }
         }
-        Some(retargeting.RetargetInDocument(&node))
+        // Retarget against the topmost TreeScope without a current target.
+        Some(targets.Retarget(&node, None))
     }
 }
 
@@ -1050,8 +1029,8 @@ pub trait EventInterface {
     fn pseudoTarget(
         &self,
         enabled: bool,
-        retargeting: &dyn EventRetargeting,
-    ) -> Option<Rc<dyn CSSPseudoElement>> {
+        targets: &DomEventTargets,
+    ) -> Option<EventTargetRef> {
         if !enabled {
             return None;
         }
@@ -1073,8 +1052,11 @@ pub trait EventInterface {
         {
             return None;
         }
-        let element = pseudo.Element();
-        let retargeted = event.Retarget(Some(element.clone()), retargeting)?;
+        // CSSPseudoElement::element(): the originating element.
+        let element = pseudo
+            .CorrespondingElement()
+            .expect("CSSPseudoElement retains its originating element");
+        let retargeted = event.Retarget(Some(element.clone()), targets)?;
         if Rc::ptr_eq(&retargeted, &element) {
             return Some(pseudo.clone());
         }

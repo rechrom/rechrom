@@ -1,7 +1,7 @@
 // Copyright 2023 The Chromium Authors. BSD-style license.
 //! Chromium 6c1d401f: core/scroll/snap_event.cc:17-40; h:31-64.
 use crate::core::dom::events::event::{
-    Event, EventClock, EventInterface, EventRetargeting, EventTargetRef,
+    Event, EventClock, EventInterface, EventTargetRef,
 };
 use std::ops::{Deref, DerefMut};
 pub struct SnapEvent {
@@ -27,11 +27,11 @@ impl SnapEvent {
             inline,
         }
     }
-    pub fn snapTargetBlock(&self, retargeting: &dyn EventRetargeting) -> Option<EventTargetRef> {
-        self.event.Retarget(self.block.clone(), retargeting)
+    pub fn snapTargetBlock(&self, targets: &crate::core::dom::events::node_event_targets::DomEventTargets) -> Option<EventTargetRef> {
+        self.event.Retarget(self.block.clone(), targets)
     }
-    pub fn snapTargetInline(&self, retargeting: &dyn EventRetargeting) -> Option<EventTargetRef> {
-        self.event.Retarget(self.inline.clone(), retargeting)
+    pub fn snapTargetInline(&self, targets: &crate::core::dom::events::node_event_targets::DomEventTargets) -> Option<EventTargetRef> {
+        self.event.Retarget(self.inline.clone(), targets)
     }
 }
 impl Deref for SnapEvent {
