@@ -1929,9 +1929,6 @@ const COMPOSITOR_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
     "Backend", // TODO(compositor plan C3/C4): remove
     // `*Adapter` phase adapters over LayerTreeHostImpl / LayerTreeImpl.
     "CompositorMetadataAdapter",         // TODO(compositor plan C3/C4): remove
-    "DrawOcclusionWalkAdapter",          // TODO(compositor plan C3/C4): remove
-    "DrawPropertyPipelineAdapter",       // TODO(compositor plan C3/C4): remove
-    "DrawTreeUpdateAdapter",             // TODO(compositor plan C3/C4): remove
     "FrameDamageAdapter",                // TODO(compositor plan C3/C4): remove
     "FrameDrawSubmissionAdapter",        // TODO(compositor plan C3/C4): remove
     "FrameGenerationAdapter",            // TODO(compositor plan C3/C4): remove
@@ -1940,7 +1937,6 @@ const COMPOSITOR_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
     "HostHitTestListAdapter",            // TODO(compositor plan C3/C4): remove
     "HostScrollbarFlashAdapter",         // TODO(compositor plan C3/C4): remove
     "InitialRenderSurfaceAdapter",       // TODO(compositor plan C3/C4): remove
-    "LayerUpdateListAdapter",            // TODO(compositor plan C3/C4): remove
     "OverscrollRoutingAdapter",          // TODO(compositor plan C3/C4): remove
     "PrepaintTrimAdapter",               // TODO(compositor plan C3/C4): remove
     "PrepareToDrawAdapter",              // TODO(compositor plan C3/C4): remove
@@ -1955,7 +1951,6 @@ const COMPOSITOR_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
     "ResidentPictureLayerUpdateAdapter", // TODO(compositor plan C3/C4): remove
     "ScrollBeginAdapter",                // TODO(compositor plan C3/C4): remove
     "ScrollEndAdapter",                  // TODO(compositor plan C3/C4): remove
-    "SurfaceContentRectAdapter",         // TODO(compositor plan C3/C4): remove
     "TileAssignmentAdapter",             // TODO(compositor plan C3/C4): remove
     "TilePictureLayerUpdateAdapter",     // TODO(compositor plan C3/C4): remove
     "TrackedElementGeometryAdapter",     // TODO(compositor plan C3/C4): remove
@@ -1964,7 +1959,6 @@ const COMPOSITOR_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
     "TreeCommitSyncAdapter",             // TODO(compositor plan C3/C4): remove
     "TreePropertyPushAdapter",           // TODO(compositor plan C3/C4): remove
     "ViewTransitionSurfaceListAdapter",  // TODO(compositor plan C3/C4): remove
-    "VisibleLayerDrawAdapter",           // TODO(compositor plan C3/C4): remove
 ];
 
 /// Packages that still hold an `adapter` module (a `src/adapter/` tree or a
