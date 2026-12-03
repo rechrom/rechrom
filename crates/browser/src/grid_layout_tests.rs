@@ -1,4 +1,3 @@
-use layout::result::ResidentBoxGeometry as _;
 use layout::{result::{FragmentKind, FragmentPaintData}, values::{ConstraintSpace, FontFace, Size}};
 #[test]
 #[cfg_attr(

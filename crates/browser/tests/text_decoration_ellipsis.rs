@@ -5,7 +5,6 @@ mod support;
 use support::test_thread;
 
 use browser::page::Page;
-use layout::result::ResidentBoxGeometry as _;
 use layout::{values::FontFace, result::PaintFragmentCursor};
 use paint::artifact::DisplayItemType;
 use std::{cell::RefCell, io, rc::Rc};

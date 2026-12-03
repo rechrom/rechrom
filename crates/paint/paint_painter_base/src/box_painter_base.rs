@@ -14,7 +14,6 @@
 //! through the borrowed [`PainterRegistry`].
 
 #[allow(unused_imports)]
-use layout::result::ResidentBoxGeometry as _;
 
 use layout::values::PaintStyle;
 use layout::result::FragmentPaintData;

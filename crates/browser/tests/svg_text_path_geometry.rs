@@ -3,7 +3,6 @@ mod support;
 use support::test_thread;
 
 use browser::page::Page;
-use layout::result::ResidentBoxGeometry as _;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::{values::FontFace, testing::{LayoutObject, LayoutObjectFactoryScope}};
 use layout::result::PaintFragmentCursor;

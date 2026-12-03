@@ -1,7 +1,6 @@
 //! DOM box geometry does not need clips, display items, outlines or effects.
 //! Keep physical coordinate mapping separate from logical paint traversal order.
 #![allow(non_snake_case)]
-use layout::result::ResidentBoxGeometry as _;
 use crate::pre_paint_tree_walk::{
     ChildGeometryOrigin, FlatToWorldSpaceOffset, ResolveChildGeometryOrigin,
     ResolveFragmentGeometry, SvgViewBoxTransform,

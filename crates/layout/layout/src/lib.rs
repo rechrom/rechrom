@@ -116,7 +116,7 @@ pub mod result {
         FragmentBoxSides, FragmentKind, FragmentPaintData, GapRule, GapRulePaintData, GapRuleSide,
         LayoutResultHandle, MathMLPaintData, MathMLPaintKind, PageBackgroundPaintData,
         PageContainerBackgroundPaintData, PaintResources, PrePaintSourceObject, PreviousBoxGeometry,
-        ReplacedContentPaintData, ResidentBoxGeometry, ResidentPaintSourceScope, ScrollbarPaintAxis,
+        ReplacedContentPaintData, ResidentPaintSourceScope, ScrollbarPaintAxis,
         ScrollbarPaintData, ScrollContainerPaintData, ScrollSnapAxisPaintData,
         ScrollSnapStrictnessPaintData, SelfOutlinePaintData, StickyPositionPaintData,
         SvgTextPaintData, SvgViewportGeometry, TablePaintColumn, TextCombineEmphasisPaintData,

@@ -2,18 +2,10 @@
 // ownership. LayoutEngine keeps only its stable public entry points.
 
 use super::*;
-use crate::fragment_tree::ResidentBoxGeometry as _;
 
-pub(super) trait EnginePaintUpdate {
-    fn publish_paint_data(&mut self) -> bool;
-    fn refresh_targeted_paint_data(&mut self) -> bool;
-    fn refresh_targeted_paint_inputs(&mut self) -> bool;
-    fn refresh_scroll_cull_data(&mut self, fragments: &mut LayoutResultHandle) -> bool;
-}
-
-impl EnginePaintUpdate for LayoutEngine {
+impl LayoutEngine {
     #[inline(never)]
-    fn publish_paint_data(&mut self) -> bool {
+    pub(super) fn publish_paint_data(&mut self) -> bool {
         let mut trace = crate::layout_commit::fragment_trace::span(
             crate::layout_commit::fragment_trace::TracePhase::PublishPaintData,
         );
@@ -56,7 +48,7 @@ impl EnginePaintUpdate for LayoutEngine {
     }
 
     #[inline(never)]
-    fn refresh_targeted_paint_data(&mut self) -> bool {
+    pub(super) fn refresh_targeted_paint_data(&mut self) -> bool {
         if self.output_kind != LayoutUpdateKind::Paint {
             return false;
         }
@@ -93,7 +85,7 @@ impl EnginePaintUpdate for LayoutEngine {
     }
 
     #[inline(never)]
-    fn refresh_targeted_paint_inputs(&mut self) -> bool {
+    pub(super) fn refresh_targeted_paint_inputs(&mut self) -> bool {
         if self.output_kind != LayoutUpdateKind::Paint {
             return false;
         }
@@ -136,7 +128,7 @@ impl EnginePaintUpdate for LayoutEngine {
     }
 
     #[inline(never)]
-    fn refresh_scroll_cull_data(&mut self, fragments: &mut LayoutResultHandle) -> bool {
+    pub(super) fn refresh_scroll_cull_data(&mut self, fragments: &mut LayoutResultHandle) -> bool {
         let mut trace = crate::layout_commit::fragment_trace::span(
             crate::layout_commit::fragment_trace::TracePhase::RefreshScrollCullData,
         );

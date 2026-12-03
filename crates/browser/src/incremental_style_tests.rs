@@ -707,7 +707,7 @@ fn image_completion_updates_intrinsic_size_and_keeps_unrelated_styles() {
             root: &layout::result::FragmentPaintData,
             id: u64,
         ) -> Option<&layout::result::FragmentPaintData> {
-            if layout::result::ResidentBoxGeometry::ViewNodeId(root) == id {
+            if layout::result::FragmentPaintData::ViewNodeId(root) == id {
                 return Some(root);
             }
             root.children.iter().find_map(|child| find(child, id))

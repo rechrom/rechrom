@@ -26,7 +26,6 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use layout::result::FragmentKind;
-use layout::result::ResidentBoxGeometry as _;
 use layout::result::{FragmentPaintData, PaintFragmentCursor};
 use layout::queries::paint_layer::PaintLayer;
 use paint_input_types::layout_input::{

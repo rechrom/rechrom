@@ -6,7 +6,6 @@
 
 pub use paint_artifact::contoured_border_geometry::*;
 
-use layout::result::ResidentBoxGeometry;
 use layout::values::PaintStyle;
 use layout::result::{FragmentBoxSides, FragmentPaintData};
 use paint_input_types::layout_input::{Edges, Size};

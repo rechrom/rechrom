@@ -14,7 +14,6 @@
 //! The legacy nearest-text query below also preserves its existing contract;
 //! replacing it with complete native PositionForPoint is separate work.
 
-use ::layout::result::ResidentBoxGeometry as _;
 use super::{ResidentCursorGeometry, ResidentCursorGeometryError};
 use crate::core::layout::hit_test_location::HitTestLocation;
 use foundation::{gfx, Persistent, PhysicalOffset, PhysicalRect, PhysicalSize};

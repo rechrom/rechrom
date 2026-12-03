@@ -8,7 +8,6 @@
 
 #![allow(non_snake_case)]
 
-use layout::result::ResidentBoxGeometry as _;
 
 use foundation::{gfx, ETextDecorationSkipInk, FloatValueForLength, LayoutUnit, PhysicalRect};
 use layout::values::PaintStyle;

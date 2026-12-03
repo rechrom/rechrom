@@ -10,7 +10,6 @@
 // painter base, paint_artifact, prepaint, layout and value roots; other
 // families are reached through the PainterRegistry.
 
-use layout::result::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 use paint_painter_base::FragmentDisplayItemClientInfo as _;
 

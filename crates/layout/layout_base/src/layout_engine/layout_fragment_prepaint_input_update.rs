@@ -6,7 +6,6 @@
 #![allow(non_snake_case)]
 
 use super::*;
-use crate::fragment_tree::ResidentBoxGeometry as _;
 
 #[inline(never)]
 pub(super) fn UpdateFragmentPaintStyle(

@@ -84,7 +84,6 @@ use layout_fragment_prepaint_input_update::{
     UpdateFragmentPaintStyle, VisitMutablePaintInputs,
 };
 mod layout_fragment_engine_paint_update;
-use layout_fragment_engine_paint_update::EnginePaintUpdate;
 mod layout_fragment_layout_paint_output;
 mod layout_fragment_retained_scroll_refresh;
 mod layout_fragment_sticky_layout_commit;
@@ -94,7 +93,6 @@ use layout_invalidation_constraint_equivalence::{
     SameShapeImageCatalog,
 };
 mod layout_invalidation_engine_mutation;
-use layout_invalidation_engine_mutation::EngineMutation;
 mod layout_commit_engine_paint_commit;
 mod layout_commit_container_query_sizes;
 mod layout_commit_engine_layout_publish;
@@ -462,13 +460,13 @@ impl LayoutEngine {
         resources: &crate::style_projection::StyleResourceBindings<'_>,
         element: &Option<crate::internal::layout_input::ElementData>,
     ) -> bool {
-        EngineMutation::geometry_input_matches(self, id, style, resources, element)
+        self.geometry_input_matches(id, style, resources, element)
     }
 
     /// Apply input changes without running layout. Chromium synchronization
     /// preserves client identities and invalidates layout exactly as before.
     pub fn ApplyMutation(&mut self, mutation: LayoutMutation<'_>) -> bool {
-        EngineMutation::apply_mutation(self, mutation)
+        self.apply_mutation(mutation)
     }
 
     /// Test fixtures only (`layout::testing::ReplaceLayoutTree`): install a
@@ -1016,12 +1014,12 @@ impl LayoutEngine {
     /// borrows the result through `GetLayoutResult`.
     pub fn UpdatePrePaintInputs(&mut self, update: PrePaintInputUpdate) -> bool {
         match update {
-            PrePaintInputUpdate::Document => EnginePaintUpdate::publish_paint_data(self),
+            PrePaintInputUpdate::Document => self.publish_paint_data(),
             PrePaintInputUpdate::PendingNodes => {
-                EnginePaintUpdate::refresh_targeted_paint_inputs(self)
+                self.refresh_targeted_paint_inputs()
             }
             PrePaintInputUpdate::AnimatedNodes => {
-                EnginePaintUpdate::refresh_targeted_paint_data(self)
+                self.refresh_targeted_paint_data()
             }
         }
     }
@@ -1242,7 +1240,7 @@ impl LayoutEngine {
     /// Page uses this both at a phased wheel boundary and as the correctness
     /// fallback when retained Paint coverage is spent.
     pub(crate) fn RefreshScrollCullData(&mut self, fragments: &mut LayoutResultHandle) -> bool {
-        EnginePaintUpdate::refresh_scroll_cull_data(self, fragments)
+        self.refresh_scroll_cull_data(fragments)
     }
 
     // cpp: layoutng/layout_engine.h:24-25

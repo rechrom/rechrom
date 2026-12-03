@@ -10,7 +10,7 @@ use super::layout_box::LayoutBox;
 use super::layout_box_model_object::LayoutBoxModelObject;
 use super::pagination_utils::{GetPageArea, GetPageBorderBox, StitchedPageContentRect};
 use super::tree_traversal_utils::{
-    ForAllBoxFragmentDescendants, NextStep, PhysicalFragmentTraversalListener,
+    ForAllBoxFragmentDescendants, NextStep,
     PhysicalFragmentTraversalOptions,
 };
 

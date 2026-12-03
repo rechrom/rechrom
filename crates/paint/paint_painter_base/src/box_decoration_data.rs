@@ -1,6 +1,5 @@
 #![allow(non_snake_case)]
 
-use layout::result::ResidentBoxGeometry as _;
 use layout::values::BackgroundBleedAvoidance;
 use paint_input_types::layout_input::BorderLineStyle;
 use layout_style::style::appearance::AppearanceValue;

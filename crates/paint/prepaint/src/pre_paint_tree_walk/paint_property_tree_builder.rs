@@ -3,7 +3,6 @@
 //! Source: Chromium revision 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
 //! `third_party/blink/renderer/core/paint/paint_property_tree_builder.{h,cc}`.
 
-use layout::result::ResidentBoxGeometry as _;
 use super::*;
 
 use crate::compositing_reason_finder::CompositingReasonFinder;

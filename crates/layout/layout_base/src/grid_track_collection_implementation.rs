@@ -15,13 +15,13 @@ use layout_style::style::{
 };
 
 // cpp: layoutng_grid/grid_track_collection.cc:21-23
-pub fn RangeEndLine(collection: &dyn GridTrackCollectionBase, index: u32) -> u32 {
+pub fn RangeEndLine(collection: &GridLayoutTrackCollection, index: u32) -> u32 {
     collection
         .RangeStartLine(index)
         .wrapping_add(collection.RangeTrackCount(index))
 }
 // cpp: layoutng_grid/grid_track_collection.cc:25-48
-pub fn RangeIndexFromGridLine(collection: &dyn GridTrackCollectionBase, line: u32) -> u32 {
+pub fn RangeIndexFromGridLine(collection: &GridLayoutTrackCollection, line: u32) -> u32 {
     let mut upper = collection.RangeCount();
     debug_assert!(upper > 0);
     debug_assert!(

@@ -4,7 +4,6 @@
 //! contents coordinates. Updating a scroll translation never moves that region.
 #![allow(non_snake_case)]
 
-use layout::result::ResidentBoxGeometry as _;
 use paint_artifact::{
     display_item_id::DisplayItemIdType,
     geometry_mapper::{MapRectToRoot, MapRectWithTransforms, MultiplyTransforms},

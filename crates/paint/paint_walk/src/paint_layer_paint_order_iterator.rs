@@ -15,7 +15,6 @@
 //! `LayerOccurrences`, which also carries the non-layer property ancestors
 //! the flat replay stream re-enters.
 
-use layout::result::ResidentBoxGeometry as _;
 use layout::values::Position;
 use foundation::TrustedIdentityHashMap;
 use layout::result::FragmentPaintData;

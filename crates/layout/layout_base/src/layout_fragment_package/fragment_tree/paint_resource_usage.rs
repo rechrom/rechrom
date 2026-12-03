@@ -6,7 +6,6 @@
 
 use std::sync::Arc;
 
-use super::ResidentBoxGeometry as _;
 use super::{FragmentKind, FragmentPaintData, PaintResources};
 
 /// The document paint resources a fragment's painters read (viewport,
@@ -26,7 +25,7 @@ pub fn PaintResourceUsage(fragment: &FragmentPaintData) -> u8 {
     // The canvas background is painted by the LayoutView root fragment
     // (IsLayoutView), so it needs no separate admission here.
     let viewport = paint.IsLayoutView()
-        || super::ResidentBoxGeometry::IsPageContainer(fragment)
+        || super::FragmentPaintData::IsPageContainer(fragment)
         || fixed_background;
     let images = paint.replaced_is_image
         || paint.VideoFrameResourceId().is_some()

@@ -2,7 +2,6 @@
 // work: they read and write the resident FragmentData sidecars in place.
 
 use super::*;
-use crate::fragment_tree::ResidentBoxGeometry as _;
 
 #[inline(never)]
 pub(super) fn paint_cull_rect_has_scrolled_enough(

@@ -11,7 +11,6 @@
 //! view-transition, canvas-subtree and unbounded-element branches remain
 //! absent rather than being approximated here.
 
-use layout::result::ResidentBoxGeometry as _;
 use layout::result::{FragmentPaintData, PaintFragmentCursor};
 use layout::queries::paint_layer::PaintLayer;
 use paint_input_types::PaintResources;
