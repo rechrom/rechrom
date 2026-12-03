@@ -13,7 +13,7 @@ use foundation::{
     IsParallelWritingMode, LayoutUnit, MinimumValueForLength, PhysicalRect, PhysicalSize, StrCat,
     String as BlinkString, TextDirection, To, UnsupportedLayout, WritingDirectionMode, WritingMode,
 };
-use layout_algo_mathml::mathml_node_metadata::MathScriptType;
+use crate::internal::mathml_node_metadata::MathScriptType;
 use crate::block_break_token::BlockBreakToken;
 use crate::layout_result::EStatus;
 use crate::layout_result::LayoutResult;

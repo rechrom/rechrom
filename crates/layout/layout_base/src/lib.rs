@@ -63,6 +63,9 @@ pub mod internal {
         mod layout_algo_custom_custom_layout_payload;
         pub use layout_algo_custom_custom_layout_payload::*;
     }
+    // The CSS Layout API types the block profile stores (formerly the
+    // `layout_algo_custom` stub crate; custom layout is untranslated).
+    pub mod custom_layout_api;
     pub mod custom_scrollbar;
     pub mod devtools_flex_info {
         mod layout_algo_flex_devtools_flex_info;
@@ -217,6 +220,9 @@ pub mod internal {
         }
     }
     pub mod map_coordinates_flags;
+    // The MathML value the block-node boundary names (formerly the
+    // `layout_algo_mathml` stub crate; MathML layout is untranslated).
+    pub mod mathml_node_metadata;
     pub mod mathml_paint_info {
         mod layout_fragment_mathml_paint_info;
         pub use layout_fragment_mathml_paint_info::*;

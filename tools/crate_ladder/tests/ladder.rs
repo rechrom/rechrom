@@ -143,8 +143,6 @@ const ENGINES: &[Engine] = &[
             "layout_algo_svg",
             "layout_algo_forms",
             "layout_algo_list",
-            "layout_algo_mathml",
-            "layout_algo_custom",
         ],
         // Style hands Layout the shared ComputedStyle owner through the
         // `layout_style` root; Layout names no Style package.

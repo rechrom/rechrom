@@ -2601,10 +2601,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "layout_algo_custom"
-version = "0.0.1"
-
-[[package]]
 name = "layout_algo_flex"
 version = "0.0.1"
 dependencies = [
@@ -2673,10 +2669,6 @@ dependencies = [
  "layout_base",
  "layout_style",
 ]
-
-[[package]]
-name = "layout_algo_mathml"
-version = "0.0.1"
 
 [[package]]
 name = "layout_algo_multicol"
@@ -2752,8 +2744,6 @@ dependencies = [
  "icu_bidi",
  "image_resource",
  "intersection_observer",
- "layout_algo_custom",
- "layout_algo_mathml",
  "layout_geometry",
  "layout_style",
  "layout_style_paint",
