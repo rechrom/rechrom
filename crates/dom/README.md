@@ -5,6 +5,20 @@ Document arena (`PersistentDocument`, behind the Page's `Rc<RefCell<DOM>>`
 owner), typed DOM mutation, event paths, ranges, mutation observers and the
 `LayoutTreeBuilder` transaction. See AGENTS.md 1.3 "DOM".
 
+## Packages
+
+| Package | Sits | Holds |
+|---|---|---|
+| `dom_node` (`crates/dom/dom_node`) | below Layout and Style | the node tree: Document arena, `Node` / `Element` handles, DOM mutation, event paths, ranges, mutation observers, the DOM-owned SVG resource graphs (`layout_mapping::{svg_clip_path_graph, svg_filter_graph, svg_shape_data}`) and the node facts a LayoutObject reads (`node_layout_facts`: `ContentLockState`, `VideoLayoutState`, `MediaChildKind`, `EditingNodeFacts`). Names no Layout package. |
+| `dom` (`crates/dom`) | above Layout | `pub use dom_node::*`, so every `dom::...` path names the same item; Blink's `LayoutTreeBuilder` (`layout_mapping`: `AttachLayoutTree`, the element metadata projection, and the `DOMLayoutMutations` methods `EmitLayoutMutations`, `EmitConstraints`, `DetachLayoutTree`, ... that hand `LayoutMutation`s to the `LayoutEngine`); the image completions that write Layout's ConstraintSpace image catalog (`image_resource`). |
+
+Style depends on `dom_node` (renamed `dom` in its manifests), so it no
+longer sits above Layout through `dom`. `layout_base` depends on
+`dom_node` so a LayoutObject can reach its real node
+(`LayoutObject::GetNode`); the `dom -> layout` edge stays for the builder.
+Callers of the `Emit*` / `DetachLayoutTree` methods import
+`dom::DOMLayoutMutations`.
+
 ## Node handles
 
 Blink has one `Node` object (and its `Element` subclass), and every core,
@@ -16,7 +30,7 @@ one handle defined here, used by every engine and as the WebAPI IDL object.
 node, as in Blink. The goal is fewer concepts: a handle is deleted, never
 wrapped or moved.
 
-### Contract (`src/node_handle.rs`)
+### Contract (`dom_node/src/node_handle.rs`)
 
 ```rust
 // Blink Node* (node.h). Copy + Eq + Hash; compares like a pointer.
@@ -64,7 +78,7 @@ include imports and comments and are meant for sizing, not exactness.
 
 | Handle | Defined | Carries | Uses | Replacement |
 |---|---|---|---|---|
-| `DOMOwnerHandle` | `dom/src/persistent_document.rs` (now alias of `dom::Node`) | arena id + node id | 250 in 63 files: dom 150, browser 33, interaction_event_dispatch 10, interaction_default 10, webapi_events 9, style 8, document_loader 7, interaction 7, html 4, loader 3. R2-C3: none left in `crates/webapi` or Interaction's `EventListenerInterest` | `dom::Node` (rename only) |
+| `DOMOwnerHandle` | `dom/dom_node/src/persistent_document.rs` (now alias of `dom::Node`) | arena id + node id | 250 in 63 files: dom 150, browser 33, interaction_event_dispatch 10, interaction_default 10, webapi_events 9, style 8, document_loader 7, interaction 7, html 4, loader 3. R2-C3: none left in `crates/webapi` or Interaction's `EventListenerInterest` | `dom::Node` (rename only) |
 | bare `u64` node id + arena lookup | `PersistentDocument::FindNodeById` (`persistent_document.rs` ~9725) | node id only; arena implied by whichever owner the caller holds | `FindNodeById` 602 in 188 files: dom 166, browser 86, interaction_editing 74, interaction_default 61, interaction_focus 43, webapi_dom 38, interaction 24, webapi_html 20, style 19, webapi 16 | `dom::Node` / `Element` + `Index(&doc)` at engine boundaries; arena-internal code keeps `usize` indices |
 | `NodeHandle(index)` / `RootHandle()` / `NodeDocumentHandle(index)` | `persistent_document.rs` | produce `DOMOwnerHandle` | 91 / 260 / 30 (browser 71 `RootHandle`, interaction_editing 47, dom 43, style 19, interaction_event_dispatch 14, html 13) | stay; return `dom::Node` |
 | `TargetIdentity { owner: DOMOwnerHandle, id }` | `interaction_event_dispatch/src/core/dom/events/node_event_targets.rs:39` | document root handle + node id (0 = Window) | 14, 1 file | `dom::Node` (window keyed separately) |

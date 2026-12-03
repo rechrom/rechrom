@@ -315,8 +315,8 @@ impl DisplayLockContext {
     fn ContentLockState(
         &self,
         env: Environment,
-    ) -> layout::values::ContentLockState {
-        layout::values::ContentLockState::new(
+    ) -> crate::node_layout_facts::ContentLockState {
+        crate::node_layout_facts::ContentLockState::new(
             self.is_locked,
             self.ShouldLayoutChildren(env),
             self.ShouldPrePaintChildren(env),
@@ -451,7 +451,7 @@ impl PersistentDocument {
     pub fn DisplayLockContentState(
         &self,
         element: usize,
-    ) -> Option<layout::values::ContentLockState> {
+    ) -> Option<crate::node_layout_facts::ContentLockState> {
         self.arena[element]
             .display_lock_context
             .borrow()
