@@ -19,6 +19,7 @@ pub use interaction_scrolling::cc::input::event_listener_properties::{
 // Source: event_handler_registry.h:25-26,136
 // These handles project the embedding's existing owners. They carry identity,
 // not a replacement Frame/LayoutObject model.
+// TODO(I2): no production impl. The full EventHandlerRegistry (with WheelRegistryBoundary and the Registry*Identity handles) is never constructed outside its test; production uses EventHandlerRegistryTargets. Delete it with the facade's WheelEventRegionResolver::ResolvePlatform.
 pub trait RegistryFrameIdentity {}
 pub type RegistryFrameRef = Rc<dyn RegistryFrameIdentity>;
 pub trait RegistryLayoutIdentity {

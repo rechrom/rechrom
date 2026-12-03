@@ -35,6 +35,7 @@ use super::pointer_event_manager::{PointerEventTarget, PointerTouchAction, Point
 
 /// Source virtual operations on the existing Frame/Document/registry owners.
 /// Dispatch may synchronously reenter this manager; no state borrow crosses it.
+// TODO(I2): one impl (FramePointerFrame, pointer_event_manager_frame.rs); fold onto it once PointerEventManager takes the concrete frame (lifetime restructure).
 pub trait TouchEventEnvironment {
     fn OwnerDocument(&self, node: &EventTargetRef) -> EventTargetRef;
     fn FrameHasView(&self, document: &EventTargetRef) -> bool;

@@ -189,6 +189,7 @@ pub struct FrameGestureTargeting {
 /// the KeycodeConverter of the input's key), lent by the input's turn for one
 /// member call ([`LocalFrameEventDispatch::KeyboardFrame`]). The member keeps
 /// the manager's retained state.
+// Kept: upward facet (the keyboard manager's frame turn, implemented by the facade). TODO(I2): merge the keyboard facets into one per direction.
 pub trait KeyboardEventManagerFrame<'f> {
     /// The LocalFrame the manager reaches (its Document, Page and Editor).
     fn Frame(&self) -> Rc<dyn KeyboardFrame<'f> + 'f>;
@@ -242,6 +243,7 @@ impl MouseDefaultHitTest for MouseDefaultEvent<'_> {
 /// The frame's interfaces MouseEventManager's press, release and drag
 /// defaults run over (mouse_event_manager.cc:684-939: the frame's view,
 /// selection controller, drag and autoscroll).
+// TODO(I2): one impl (FrameMouseDefaults, mouse_selection_frame.rs); fold onto it.
 pub trait MouseDefaultFramePorts<'h>:
     MousePressDefaultPort<MouseDefaultEvent<'h>>
     + MouseReleaseDefaultPort<MouseDefaultEvent<'h>>
@@ -351,6 +353,7 @@ impl FrameGestureHit {
     }
 }
 /// The frame's resolution of a gesture HitTestResult's nodes and scrollbar.
+// TODO(I2): one impl (FrameGestureHitResolver, event_handler_managers.rs); fold onto it.
 pub trait GestureHitFrame {
     /// The EventTarget of a node of the result (None for another Document's).
     fn EventTarget(&self, node: Option<dom::Node>) -> Option<EventTargetRef>;

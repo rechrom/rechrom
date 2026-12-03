@@ -42,6 +42,7 @@ use super::mouse_event_manager::{MouseEventManagerState, MousePointerTarget};
 pub const kStylusWritableAdjustmentSizeDip: usize = 30;
 
 // Source: pointer_event_manager.cc:99,343-347,693-695,1506-1509,1555-1557
+// TODO(I2): one impl (TouchEventManager); fold once PointerEventManager stores its concrete managers (lifetime restructure).
 pub trait PointerTouchManager {
     fn Clear(&self);
     fn HandlePseudoElementRemoval(&self, pseudo: &EventTargetRef);
@@ -70,6 +71,7 @@ pub trait PointerTouchManager {
 
 // Source: pointer_event_manager.cc:100,261,1012-1015,1214,1221-1226,
 // 1274-1284,1360
+// TODO(I2): one impl (FramePointerFrame); fold with PointerEventDOMPort and PointerEventEnvironment onto the frame binding.
 pub trait PointerMouseManager {
     fn Clear(&self);
     fn SetElementUnderMouse(&self, target: Option<EventTargetRef>, event: &WebMouseEvent);
@@ -98,6 +100,7 @@ pub trait PointerMouseManager {
 // Read-only queries borrow the live owning subsystems. Synchronous operations
 // below may execute script and reenter this manager: no RefCell or event borrow
 // may be retained across them.
+// TODO(I2): one impl (FramePointerFrame); fold with PointerMouseManager and PointerEventEnvironment onto the frame binding.
 pub trait PointerEventDOMPort: BoundaryEventDOM {
     fn CoordinateContext(
         &self,
@@ -146,6 +149,7 @@ pub trait PointerEventDOMPort: BoundaryEventDOM {
 // Source: pointer_event_manager.cc:1090-1096
 // Contexts belong to the dispatched EventPath. Indexed projection avoids
 // constructing a second vector of nodes from its resident NodeEventContexts.
+// TODO(I2): one impl (the event path's Contexts in pointer_event_manager_frame.rs); return the DispatchPathRef directly.
 pub trait PointerNodeEventContexts {
     fn Len(&self) -> usize;
     fn GetNode(&self, index: usize) -> EventTargetRef;
@@ -174,6 +178,7 @@ pub enum PointerPanAction {
 }
 
 // Source: pointer_event_manager.cc:884-898
+// Kept: upward facet (PointerEventManager -> the frame's Scrollbar owner in the facade's scrolling unit). TODO(I2): merge per direction.
 pub trait PointerScrollbar {
     fn HandlePointerEvent(&self, event: &WebPointerEvent) -> bool;
 }
@@ -184,6 +189,7 @@ pub trait PointerScrollbar {
 pub trait PointerResizeTransform {
     fn Transform(&self) -> &foundation::gfx::Transform;
 }
+// Kept: upward facet (PointerEventManager -> the PaintLayerScrollableArea resizer in the facade's scrolling unit). TODO(I2): merge per direction.
 pub trait PointerResizeArea {
     fn IsAbsolutePointInResizeControl(&self, point: PointF) -> bool;
     fn SetInResizeMode(&self, value: bool);
@@ -196,6 +202,7 @@ pub trait PointerResizeArea {
 // Source: pointer_event_manager.cc:503-542
 // The hit-test owner retains its existing location/result pair and returns only
 // its narrow result owner. The manager never stores or duplicates a hit tree.
+// TODO(I2): one impl (AdjustmentHit, pointer_event_manager_frame.rs); fold onto it.
 pub trait PointerAdjustmentHitTest {
     fn AsAny(&self) -> &dyn std::any::Any;
 }
@@ -213,6 +220,7 @@ pub struct PointerAdjustment {
 // 886-888,906-925,1038-1067
 // The embedding supplies native/frame and existing hit-test/touch-action leaf
 // operations. All event ordering and manager-owned state stay in this module.
+// TODO(I2): one impl (FramePointerFrame); fold with PointerEventDOMPort and PointerMouseManager onto the frame binding.
 pub trait PointerEventEnvironment {
     fn CurrentFrame(&self) -> Rc<()>;
     fn PointerLockedElement(&self) -> Option<EventTargetRef>;
@@ -305,6 +313,7 @@ impl PointerEventFeatures {
 /// retained manager below owns factory, compatibility suppression and capture;
 /// the Page adapter only projects the current DOM dispatcher.
 // Source: pointer_event_manager.cc:1103-1305,1327-1410
+// Kept: upward facet (PointerEventManager / MouseEventManager -> the facade's event dispatcher). TODO(I2): merge with LocalFrameEventDispatch.
 pub trait MousePointerEventDispatchPort {
     fn View(&self) -> Option<AbstractViewRef>;
     fn IsInDocument(&self, target: &EventTargetRef) -> bool;

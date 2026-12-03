@@ -169,6 +169,7 @@ fn MapKeyCodeForScroll(
 /// synchronous dispatcher and default handlers; focus and access-key actions
 /// finish before returning. Implementations must not retain borrowed Layout
 /// geometry or defer these operations beyond listener reentry.
+// Kept: upward facet (KeyboardEventManager -> the facade's Document services). TODO(I2): merge the keyboard facets into one per direction.
 pub trait KeyboardDocumentServices {
     fn DispatchEvent(&self, target: &EventTargetRef, event: EventRef) -> DispatchEventResult;
     fn Focus(&self, element: &EventTargetRef, params: &FocusParams);
@@ -185,6 +186,7 @@ pub trait KeyboardDocumentServices {
 /// same resident ScrollManager owner wheel and logical scroll use. A
 /// target without a LayoutObject yields a node whose `has_layout_object` is
 /// false, so ScrollManager keeps its focused/mouse/default ordering.
+// Kept: upward facet (KeyboardEventManager -> the facade's scroll node owners). TODO(I2): merge the keyboard facets into one per direction.
 pub trait KeyboardScrollNodes {
     fn ScrollNode(&self, target: &EventTargetRef) -> ScrollNodeRef;
 }
@@ -391,6 +393,7 @@ impl KeyboardEventWindow for KeyboardDocument<'_> {
 // Source: keyboard_event_manager.cc:253-254; DOM string operation at 214-216.
 // Both services use their original Unicode/keycode implementation; UTF-16 is
 // kept intact (including unpaired surrogates) instead of a lossy UTF-8 model.
+// Kept: embedder service (the host's KeycodeConverter for the current event).
 pub trait KeyboardManagerKeycodeConverter: KeyboardEventKeycodeConverter {
     fn IsDomKeyForModifier(&self, dom_key: u32) -> bool;
     fn IsEscapeDomKey(&self, dom_key: u32) -> bool;
@@ -413,6 +416,7 @@ pub enum KeyboardDisplayMode {
 // Source: keyboard_event_manager.cc:437,443,467,535,544,607,625,630,640,651
 // These ports call the real command/controller owners. No editor command is
 // projected into a string or interpreted by the keyboard manager.
+// Kept: upward facet (KeyboardEventManager -> Editor in the facade's editing unit). TODO(I2): merge the keyboard facets into one per direction.
 pub trait KeyboardEditor {
     fn HandleKeyboardEvent(&self, event: &KeyboardEventRef);
 }
@@ -422,6 +426,7 @@ pub trait KeyboardEditor {
 fn SpatialNavigationControllerUnavailable() -> ! {
     panic!("spatial navigation requires its source controller")
 }
+// Kept: upward facet (KeyboardEventManager -> Page). TODO(I2): merge the keyboard facets into one per direction.
 pub trait KeyboardPage<'scope> {
     fn IsFocusedOrMainFrame(&self, frame: &dyn KeyboardFrame<'scope>) -> bool;
     fn TabKeyCyclesThroughElements(&self) -> bool;
@@ -441,6 +446,7 @@ pub trait KeyboardPage<'scope> {
 // Frame has no rendering access here. Its getters return only the original
 // owners used by this source file, so fresh GetDocument/GetPage calls after
 // script observe navigation/detachment rather than a pre-dispatch snapshot.
+// Kept: upward facet (KeyboardEventManager -> LocalFrame). TODO(I2): merge the keyboard facets into one per direction.
 pub trait KeyboardFrame<'scope> {
     fn GetDocument(&self) -> Rc<KeyboardDocument<'scope>>;
     fn GetPage(&self) -> Option<Rc<dyn KeyboardPage<'scope> + 'scope>>;
@@ -1115,6 +1121,7 @@ static g_override_caps_lock_state: AtomicU8 = AtomicU8::new(OverrideCapsLockStat
 // Source: keyboard_event_manager.cc:665-666,681-692. The source non-Mac
 // zero/false branches are retained above.
 pub use interaction_input::ui::events::keyboard_modifiers::NativeKeyboardModifiers;
+// Kept: embedder service (platform modifier and caps-lock state).
 pub trait KeyboardPlatformModifiers {
     fn GetCurrentKeyModifiers(&self) -> Result<NativeKeyboardModifiers, &'static str>;
 }

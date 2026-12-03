@@ -37,6 +37,7 @@ use std::{
     rc::Rc,
 };
 
+// TODO(I2): one impl (FrameGestureHit, event_handler_managers.rs); GestureManager is generic over R only for it.
 pub trait GestureHitResult: Clone {
     fn InnerNode(&self) -> Option<EventTargetRef>;
     fn InnerElement(&self) -> Option<EventTargetRef>;
@@ -80,12 +81,14 @@ impl GesturePointer for PointerEventManager<'_> {
         self.RemovePointerTargets(id)
     }
 }
+// TODO(I2): one impl (GestureSelectionMember, event_handler_managers.rs); fold onto it.
 pub trait GestureSelection<R> {
     fn InitializeSelectionState(&self);
     fn HandleMousePressEvent(&self, event: &WebMouseEvent, location: &HitTestLocation, result: &R);
     fn HandleGestureLongPress(&self, result: &R) -> bool;
     fn HandleGestureTwoFingerTap(&self, event: &GestureEventWithHitTestResults<R>);
 }
+// TODO(I2): one impl (GestureMouseMember, event_handler_managers.rs); fold onto it.
 pub trait GestureMouse<R> {
     fn SetElementUnderMouseAndDispatchMouseEvent(
         &self,
@@ -135,10 +138,12 @@ pub struct GestureFeatures {
     pub text_fragment_tap_opens_context_menu: bool,
     pub enable_unhandled_tap: bool,
 }
+// Kept: upward facet (GestureManager -> the browser's ScrollableArea owners). TODO(I2): merge per direction.
 pub trait GestureScrollableArea {
     fn ScrollsOverflow(&self) -> bool;
     fn CancelScrollAnimation(&self);
 }
+// TODO(I2): one impl (GestureLocalFrame, event_handler_managers.rs); fold onto it.
 pub trait GestureFrame<R> {
     fn ActiveElementExists(&self) -> bool;
     fn Settings(&self) -> Option<GestureSettings>;

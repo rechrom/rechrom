@@ -112,6 +112,7 @@ impl MouseRemovalNodeRelations for DomEventTargets {
 // CreateDragEvent creates the real translated DragEvent, retaining exactly the
 // supplied DataTransfer owner; it may not serialize or duplicate it. Dispatch
 // routes the same EventRef through the canonical DOM dispatcher/default path.
+// TODO(I2): one impl (FrameMouseDrag, mouse_drag_frame.rs); fold with MouseDragPort onto it.
 pub trait MouseEventDispatchPort {
     fn DocumentWindow(&self, node: &EventTargetRef) -> Option<AbstractViewRef>;
     fn FrameDocumentWindow(&self) -> Option<AbstractViewRef>;
@@ -152,6 +153,7 @@ pub trait MouseBoundaryEventDispatchPort {
 // PointerTarget's existing owner carries dialog/popover-specific details. The
 // node projection is read live, since preceding synchronous events can detach
 // it. This is not a second PointerEventFactory target store.
+// TODO(I2): one impl (PointerTargetRef, pointer_event_manager.rs); take it directly.
 pub trait MousePointerTarget {
     fn Node(&self) -> Option<EventTargetRef>;
     // Source: core/events/pointer_event_factory.h:117-122
@@ -184,6 +186,7 @@ pub trait MouseClickDispatchPort: MouseBoundaryEventDispatchPort {
 // Source: mouse_event_manager.cc:388-429,648-650,699-707,811-815,1234-1239,1260-1261
 // Geometry is a projection of the live frame view, not another frame model.
 // IsLocalRoot and the synthetic move's EventHandler are the turn's LocalFrame.
+// TODO(I2): one impl (FrameMouseView, event_handler_managers.rs); fold onto it.
 pub trait MouseFrameViewPort {
     fn HasView(&self) -> bool;
     fn HasPage(&self) -> bool;
@@ -227,6 +230,7 @@ fn UpdateSVGPan(document: &DomEventTargets, point: PointF) {
 // Source: mouse_event_manager.cc:541-639,727,811-815
 // The focus controller owns the focused node and synchronous focus events.
 // Prepared focusability is read from the canonical style/layout owner.
+// TODO(I2): one impl (FrameMouseFocus, mouse_focus.rs); fold onto it.
 pub trait MouseFocusPort {
     fn IsMouseFocusable(&self, element: &EventTargetRef) -> bool;
     fn IsFocusedElementInDocument(&self, element: &EventTargetRef) -> bool;
@@ -342,6 +346,7 @@ pub type MouseDataTransferRef = Rc<MouseDataTransfer>;
 
 /// Source: mouse_event_manager.cc:1205-1230. The Page/DragController remain
 /// the canonical source owner; only these reset leaves enter MouseEventManager.
+// TODO(I2): one impl (MouseDragSourceReset over a MouseDragPort); fold with MouseDragPort.
 pub trait MouseDragSourceResetPort {
     fn HasPage(&self) -> bool;
     fn DragSource(&self) -> Option<EventTargetRef>;
@@ -371,6 +376,7 @@ impl<D: MouseDragPort + ?Sized> MouseDragSourceResetPort for MouseDragSourceRese
     }
 }
 
+// TODO(I2): one impl (FrameMouseDrag, mouse_drag_frame.rs); fold onto it (the drag transaction ports are generic over D).
 pub trait MouseDragPort {
     fn DragSource(&self) -> Option<EventTargetRef>;
     fn SetDragSource(&self, source: Option<&EventTargetRef>);
