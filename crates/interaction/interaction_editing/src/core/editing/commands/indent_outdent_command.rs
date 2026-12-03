@@ -1,11 +1,16 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! indent_outdent_command.h:34-71; indent_outdent_command.cc:66-608.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+use crate::core::editing::ime::local_input_method_controller::MovingParagraphHost;
+use dom::DOMRangeHandle;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
     apply_block_element_command,
-    composite_edit_command::{self, ParagraphMoveHost},
+    composite_edit_command,
     insert_list_command::{
         self, CanMergeLists, ElementSibling, EnclosingList, EnclosingListChild, EnclosingTableCell,
-        HighestEnclosingNodeOfType, InsertListCommand, ListEditingContext, ListType,
+        HighestEnclosingNodeOfType, InsertListCommand, ListType,
     },
     paragraph_cloning::{self, AtEdge, Contains},
     paragraph_editing_context::{EditResult, EditingAborted},
@@ -22,17 +27,17 @@ pub struct IndentOutdentCommand {
     pub action: IndentType,
 }
 
-struct IndentFormatter<'a, H> {
+struct IndentFormatter<'a, 'b, 'c, 'd> {
     command: &'a IndentOutdentCommand,
-    host: &'a H,
+    host: &'a MovingParagraphHost<'b, 'c, 'd>,
 }
-impl<C: ListEditingContext, H: ParagraphMoveHost>
-    apply_block_element_command::BlockElementFormatter<C> for IndentFormatter<'_, H>
+impl
+    apply_block_element_command::BlockElementFormatter for IndentFormatter<'_, '_, '_, '_>
 {
-    fn CreateBlockElement(&self, c: &C) -> EditResult<u64> {
+    fn CreateBlockElement(&self, c: &StructuralCommand) -> EditResult<u64> {
         IndentOutdentCommand::CreateBlockElement(c)
     }
-    fn FormatSelection(&self, c: &C, start: &Position<u64>, end: &Position<u64>) -> EditResult {
+    fn FormatSelection(&self, c: &StructuralCommand, start: &Position<u64>, end: &Position<u64>) -> EditResult {
         if self.command.action == IndentType::Outdent {
             IndentOutdentCommand::OutdentRegion(c, self.host, start, end)
         } else {
@@ -41,12 +46,12 @@ impl<C: ListEditingContext, H: ParagraphMoveHost>
     }
     fn FormatRange(
         &self,
-        c: &C,
+        c: &StructuralCommand,
         from: &Position<u64>,
         to: &Position<u64>,
         _: &Position<u64>,
         block: &mut Option<u64>,
-        next: &mut Option<C::Tracked>,
+        next: &mut Option<DOMRangeHandle>,
     ) -> EditResult {
         if IndentOutdentCommand::TryIndentingAsListItem(c, from, to, next)? {
             *block = None;
@@ -71,10 +76,10 @@ impl IndentOutdentCommand {
         }
     }
     /// Shared ApplyBlockElementCommand preparation and paragraph iteration.
-    pub fn Apply<C: ListEditingContext>(
+    pub fn Apply(
         &self,
-        c: &C,
-        host: &impl ParagraphMoveHost,
+        c: &StructuralCommand,
+        host: &MovingParagraphHost<'_, '_, '_>,
         start: Position<u64>,
         end: Position<u64>,
     ) -> EditResult {
@@ -91,9 +96,9 @@ impl IndentOutdentCommand {
     /// indent_outdent_command.cc:486-575. An entire list child may move in one
     /// command, so disconnected next-paragraph anchors are recovered from the
     /// command's ending selection before advancing.
-    fn OutdentRegion<C: ListEditingContext>(
-        c: &C,
-        host: &impl ParagraphMoveHost,
+    fn OutdentRegion(
+        c: &StructuralCommand,
+        host: &MovingParagraphHost<'_, '_, '_>,
         start: &Position<u64>,
         end: &Position<u64>,
     ) -> EditResult {
@@ -136,18 +141,18 @@ impl IndentOutdentCommand {
         }
         Ok(())
     }
-    fn CreateBlockElement<C: ListEditingContext>(c: &C) -> EditResult<u64> {
+    fn CreateBlockElement(c: &StructuralCommand) -> EditResult<u64> {
         let quote = c.CreateElement("blockquote")?;
         c.SetBlockquoteStyle(quote)?;
         Ok(quote)
     }
     /// indent_outdent_command.cc:74-175. The list container is a sibling of
     /// the selected LI, as in Chromium's markup-preserving clone path.
-    fn TryIndentingAsListItem<C: ListEditingContext>(
-        c: &C,
+    fn TryIndentingAsListItem(
+        c: &StructuralCommand,
         start: &Position<u64>,
         end: &Position<u64>,
-        next_paragraph: &mut Option<C::Tracked>,
+        next_paragraph: &mut Option<DOMRangeHandle>,
     ) -> EditResult<bool> {
         let Some(list) = start.AnchorNode().and_then(|n| EnclosingList(c, *n)) else {
             return Ok(false);
@@ -200,8 +205,8 @@ impl IndentOutdentCommand {
     }
     /// :177-277. Split only within the editable root, list block, or table cell
     /// selected by the source command; the blockquote owner is reused in order.
-    fn IndentIntoBlockquote<C: ListEditingContext>(
-        c: &C,
+    fn IndentIntoBlockquote(
+        c: &StructuralCommand,
         start: &Position<u64>,
         end: &Position<u64>,
         target: &mut Option<u64>,
@@ -269,9 +274,9 @@ impl IndentOutdentCommand {
     }
     /// :279-484. List outdent delegates to InsertListCommand. Blockquotes
     /// either lose their wrapper or split around the paragraph being removed.
-    fn OutdentParagraph<C: ListEditingContext>(
-        c: &C,
-        host: &impl ParagraphMoveHost,
+    fn OutdentParagraph(
+        c: &StructuralCommand,
+        host: &MovingParagraphHost<'_, '_, '_>,
         position: &Position<u64>,
     ) -> EditResult {
         let start = c.QueryPosition(position, Q::ParagraphStart);

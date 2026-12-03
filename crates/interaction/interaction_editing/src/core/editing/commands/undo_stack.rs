@@ -1,11 +1,16 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Chromium: core/editing/commands/undo_stack.cc:45-169.
-use super::undo_step::{UndoStep, UndoStepContext};
+use super::undo_step::UndoStep;
+use crate::core::editing::{
+    editing_owners::ImeTypingSelection, ime::local_input_method_controller::TypingHistory,
+};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 const MAXIMUM_UNDO_STACK_DEPTH: usize = 1000;
+// Kept: two impls, the typing Host's AppliedEditing registration and the
+// Editor's replay History (ime/local_input_method_controller/typing.rs).
 /// Registration reads only the ending root and sets its original element
 /// flag; callers need not implement unrelated history-event replay leaves.
 pub trait UndoStackRegistrationContext<S: Clone> {
@@ -82,24 +87,6 @@ impl<S: Clone> UndoStack<S> {
             .and_then(|index| undo.get(index))
             .cloned()
     }
-    pub fn Undo<C: UndoStepContext<S>>(&self, context: &C) {
-        let step = self.undo.borrow_mut().pop();
-        if let Some(step) = step {
-            step.Unapply(context);
-        }
-    }
-    pub fn Redo<C: UndoStepContext<S>>(&self, context: &C) {
-        let step = self.redo.borrow_mut().pop();
-        let Some(step) = step else {
-            return;
-        };
-        assert!(
-            !self.in_redo.replace(true),
-            "source undo stack forbids recursive redo"
-        );
-        let _scope = RedoScope(&self.in_redo);
-        step.Reapply(context);
-    }
     pub fn Clear(&self) {
         self.undo.borrow_mut().clear();
         self.redo.borrow_mut().clear();
@@ -120,5 +107,26 @@ impl<S: Clone> UndoStack<S> {
     }
     pub fn RedoSteps(&self) -> Vec<Rc<UndoStep<S>>> {
         self.redo.borrow().clone()
+    }
+}
+// undo_stack.cc Undo / Redo replay through the Editor's history frame.
+impl UndoStack<ImeTypingSelection> {
+    pub fn Undo(&self, context: &TypingHistory<'_, '_>) {
+        let step = self.undo.borrow_mut().pop();
+        if let Some(step) = step {
+            step.Unapply(context);
+        }
+    }
+    pub fn Redo(&self, context: &TypingHistory<'_, '_>) {
+        let step = self.redo.borrow_mut().pop();
+        let Some(step) = step else {
+            return;
+        };
+        assert!(
+            !self.in_redo.replace(true),
+            "source undo stack forbids recursive redo"
+        );
+        let _scope = RedoScope(&self.in_redo);
+        step.Reapply(context);
     }
 }

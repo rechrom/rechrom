@@ -24,6 +24,7 @@ type EditorDataTransfer =
 type EditorTypingStyle = super::editing_owners::NativeEditingStyle;
 type EditorSelectionValue = super::editing_owners::ImeTypingSelection;
 use super::ime::local_input_method_controller::editor_text_event::{TextCommands, TextSelection};
+use super::ime::local_input_method_controller::TypingHistory;
 
 // Source: editor.cc:293-301.
 pub struct ReplaceSelectionCommandOptions {
@@ -398,10 +399,10 @@ impl<'scope> Editor<'scope> {
     }
     // Source editor.cc:977-981. Removal clears only the command rooted at
     // that exact element; UndoStack pruning is a separate preceding operation.
-    pub fn ElementRemoved<H: super::commands::undo_step::UndoStepContext<EditorSelectionValue>>(
+    pub fn ElementRemoved(
         &self,
-        context: &H,
-        element: &H::Node,
+        context: &TypingHistory<'_, '_>,
+        element: &u64,
     ) {
         if self.LastEditCommand().is_some_and(|command| {
             context
@@ -422,10 +423,10 @@ impl<'scope> Editor<'scope> {
     pub fn CanRedo(&self) -> bool {
         self.undo_stack.CanRedo()
     }
-    pub fn Undo<H: super::commands::undo_step::UndoStepContext<EditorSelectionValue>>(&self, host: &H) {
+    pub fn Undo(&self, host: &TypingHistory<'_, '_>) {
         self.undo_stack.Undo(host);
     }
-    pub fn Redo<H: super::commands::undo_step::UndoStepContext<EditorSelectionValue>>(&self, host: &H) {
+    pub fn Redo(&self, host: &TypingHistory<'_, '_>) {
         self.undo_stack.Redo(host);
     }
     // Source editor.h:292-302. This is the single Editor typing-style owner.

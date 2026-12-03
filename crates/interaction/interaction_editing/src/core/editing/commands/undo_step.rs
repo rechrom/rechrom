@@ -1,10 +1,11 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Chromium: core/editing/commands/undo_step.cc:30-169; undo_step.h:57-127.
 use super::simple_edit_commands::SimpleEditCommand;
-use crate::core::editing::set_selection_options::SetSelectionOptions;
-use interaction_event_dispatch::core::{
-    dom::events::scoped_event_queue::EventQueueScope, events::input_event::InputType,
+use crate::core::editing::{
+    editing_owners::ImeTypingSelection, ime::local_input_method_controller::TypingHistory,
 };
+use crate::core::editing::set_selection_options::SetSelectionOptions;
+use interaction_event_dispatch::core::events::input_event::InputType;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -13,34 +14,9 @@ use std::{
 
 static CURRENT_SEQUENCE_NUMBER: AtomicU64 = AtomicU64::new(0);
 
-// TODO(I2): one impl (the typing Host / History). TypingCommand and UndoStep
-// are generic over the selection value (TypingSelection has two impls), so
-// making them concrete needs a compiler pass.
-/// Effects on the same document/frame/editor owners. Selection correction and
-/// command lifecycle remain source operations, not DOM Range undo.
-pub trait UndoStepContext<S: Clone> {
-    type Node: Clone + PartialEq;
-    fn UpdateStyleAndLayout(&self);
-    fn EventQueueScope(&self) -> EventQueueScope<'_>;
-    fn RootEditableElement(&self, selection: &S) -> Option<Self::Node>;
-    fn DispatchEditableContentChangedEvents(
-        &self,
-        starting: Option<&Self::Node>,
-        ending: Option<&Self::Node>,
-    );
-    fn DispatchHistoryInput(
-        &self,
-        starting: Option<&Self::Node>,
-        ending: Option<&Self::Node>,
-        input_type: InputType,
-    );
-    fn CorrectedSelectionAfterCommand(&self, selection: &S) -> S;
-    fn ChangeSelectionAfterCommand(&self, selection: &S, options: SetSelectionOptions);
-    fn ClearLastEditCommand(&self);
-    fn RegisterRedoStep(&self, step: Rc<UndoStep<S>>);
-    fn RegisterUndoStep(&self, step: Rc<UndoStep<S>>);
-    fn RespondToChangedContentsForFrameSelection(&self);
-}
+// UndoStep's replay leaves (the same document, frame and editor owners) are
+// inherent methods of the IME typing History
+// (ime/local_input_method_controller/typing.rs), the Editor's history frame.
 
 /// Both lanes are raw SelectionForUndoStep values; the legacy lane may have
 /// been VP-canonicalized at command birth, while the DOM lane never is.
@@ -105,13 +81,17 @@ impl<S: Clone> UndoStep<S> {
         let commands = step.commands.borrow().clone();
         self.commands.borrow_mut().extend(commands);
     }
-    pub fn IsOwnedBy<C: UndoStepContext<S>>(&self, context: &C, element: &C::Node) -> bool {
+}
+// undo_step.cc replay over the Editor's history frame (UndoStep only replays
+// ImeTypingSelection history).
+impl UndoStep<ImeTypingSelection> {
+    pub fn IsOwnedBy(&self, context: &TypingHistory<'_, '_>, element: &u64) -> bool {
         context
             .RootEditableElement(&self.EndingSelection())
             .as_ref()
             == Some(element)
     }
-    pub fn Unapply<C: UndoStepContext<S>>(self: &Rc<Self>, context: &C) {
+    pub fn Unapply(self: &Rc<Self>, context: &TypingHistory<'_, '_>) {
         context.UpdateStyleAndLayout();
         // Retain command owners before invoking DOM/script reentry; no history
         // borrow crosses a source elementary command.
@@ -121,7 +101,7 @@ impl<S: Clone> UndoStep<S> {
         }
         self.DidReplay(context, false);
     }
-    pub fn Reapply<C: UndoStepContext<S>>(self: &Rc<Self>, context: &C) {
+    pub fn Reapply(self: &Rc<Self>, context: &TypingHistory<'_, '_>) {
         context.UpdateStyleAndLayout();
         let commands = self.commands.borrow().clone();
         for command in commands {
@@ -129,7 +109,7 @@ impl<S: Clone> UndoStep<S> {
         }
         self.DidReplay(context, true);
     }
-    fn DidReplay<C: UndoStepContext<S>>(self: &Rc<Self>, context: &C, redo: bool) {
+    fn DidReplay(self: &Rc<Self>, context: &TypingHistory<'_, '_>, redo: bool) {
         let _scope = context.EventQueueScope();
         let starting = context.RootEditableElement(&self.StartingSelection());
         let ending = context.RootEditableElement(&self.EndingSelection());

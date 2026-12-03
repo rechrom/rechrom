@@ -1,17 +1,21 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Source delete_selection_command.cc:219-249,1037-1052.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+use crate::core::editing::editing_owners::NativeEditingStyle;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
     editing_commands_utilities::IsSpace,
     paragraph_editing_context::EditResult,
     structural_editing_context::{
-        StructuralBooleanQuery, StructuralEditingContext, StructuralPositionQuery,
+        StructuralBooleanQuery, StructuralPositionQuery,
     },
 };
 use crate::core::editing::visible_units_paragraph::IsParagraphEdge;
 use crate::core::editing::{position::Position, text_offset_mapping};
 
-pub(super) fn Trailing<C: StructuralEditingContext>(
-    ctx: &C,
+pub(super) fn Trailing(
+    ctx: &StructuralCommand,
     position: &Position<u64>,
     non_collapsible: bool,
 ) -> Position<u64> {
@@ -36,7 +40,7 @@ pub(super) fn Trailing<C: StructuralEditingContext>(
         Position::default()
     }
 }
-pub(super) fn Fixup<C: StructuralEditingContext>(ctx: &C, position: &Position<u64>) -> EditResult {
+pub(super) fn Fixup(ctx: &StructuralCommand, position: &Position<u64>) -> EditResult {
     let Some(node) = position
         .AnchorNode()
         .copied()
@@ -70,37 +74,37 @@ use std::cmp::Ordering;
 
 pub struct DeleteSelectionCommand;
 impl DeleteSelectionCommand {
-    pub fn Apply<C: StructuralEditingContext>(
-        ctx: &C,
+    pub fn Apply(
+        ctx: &StructuralCommand,
         selection: (Position<u64>, Position<u64>),
     ) -> EditResult<Position<u64>> {
         Self::ApplyWithSmartDelete(ctx, selection, false)
     }
-    pub fn ApplyWithSmartDelete<C: StructuralEditingContext>(
-        ctx: &C,
+    pub fn ApplyWithSmartDelete(
+        ctx: &StructuralCommand,
         selection: (Position<u64>, Position<u64>),
         smart: bool,
     ) -> EditResult<Position<u64>> {
         Self::ApplyWithOptions(ctx, selection, smart, true)
     }
-    pub(super) fn ApplyWithOptions<C: StructuralEditingContext>(
-        ctx: &C,
+    pub(super) fn ApplyWithOptions(
+        ctx: &StructuralCommand,
         selection: (Position<u64>, Position<u64>),
         smart: bool,
         merge_blocks: bool,
     ) -> EditResult<Position<u64>> {
         Self::ApplyWithExpansion(ctx, selection, smart, merge_blocks, false)
     }
-    pub fn ApplyWithTypingOptions<C: StructuralEditingContext>(
-        ctx: &C,
+    pub fn ApplyWithTypingOptions(
+        ctx: &StructuralCommand,
         selection: (Position<u64>, Position<u64>),
         smart: bool,
         expand_for_special: bool,
     ) -> EditResult<Position<u64>> {
         Self::ApplyWithExpansion(ctx, selection, smart, true, expand_for_special)
     }
-    fn ApplyWithExpansion<C: StructuralEditingContext>(
-        ctx: &C,
+    fn ApplyWithExpansion(
+        ctx: &StructuralCommand,
         selection: (Position<u64>, Position<u64>),
         smart: bool,
         merge_blocks: bool,
@@ -438,13 +442,13 @@ impl DeleteSelectionCommand {
         ctx.SetEndingPosition(&ending);
         Ok(ending)
     }
-    fn SaveTypingStyle<C: StructuralEditingContext>(
-        ctx: &C,
+    fn SaveTypingStyle(
+        ctx: &StructuralCommand,
         start: &Position<u64>,
         end: &Position<u64>,
         upstream_start: &Position<u64>,
         downstream_end: &Position<u64>,
-    ) -> EditResult<(Option<C::Style>, Option<C::Style>)> {
+    ) -> EditResult<(Option<NativeEditingStyle>, Option<NativeEditingStyle>)> {
         // delete_selection_command.cc:417-532. Preserve the first original
         // tag for each property/value while walking only the editable ancestry.
         let mut node = start.AnchorNode().copied();
@@ -484,11 +488,11 @@ impl DeleteSelectionCommand {
         };
         Ok((Some(style), quote))
     }
-    fn CalculateTypingStyle<C: StructuralEditingContext>(
-        ctx: &C,
+    fn CalculateTypingStyle(
+        ctx: &StructuralCommand,
         ending: &Position<u64>,
-        mut typing_style: Option<C::Style>,
-        quote_style: Option<C::Style>,
+        mut typing_style: Option<NativeEditingStyle>,
+        quote_style: Option<NativeEditingStyle>,
     ) -> EditResult {
         // delete_selection_command.cc:1266-1299. A deletion leaving a cite
         // blockquote takes the alternate end style; PrepareToApplyAt removes
@@ -504,7 +508,7 @@ impl DeleteSelectionCommand {
         ctx.SetTypingStyle(prepared);
         Ok(())
     }
-    fn IsTableRowEmpty<C: StructuralEditingContext>(ctx: &C, row: u64) -> bool {
+    fn IsTableRowEmpty(ctx: &StructuralCommand, row: u64) -> bool {
         if !ctx.Tag(row, "tr") {
             return false;
         }
@@ -522,8 +526,8 @@ impl DeleteSelectionCommand {
                     )
             })
     }
-    fn RemoveEmptyTableRows<C: StructuralEditingContext>(
-        ctx: &C,
+    fn RemoveEmptyTableRows(
+        ctx: &StructuralCommand,
         start: Option<u64>,
         end: Option<u64>,
         ending: &Position<u64>,
@@ -559,8 +563,8 @@ impl DeleteSelectionCommand {
         }
         Ok(())
     }
-    fn RemoveRedundantBlocks<C: StructuralEditingContext>(
-        ctx: &C,
+    fn RemoveRedundantBlocks(
+        ctx: &StructuralCommand,
         position: &Position<u64>,
     ) -> EditResult<Position<u64>> {
         // delete_selection_command.cc:1315-1336 and CompositeEditCommand::
@@ -593,8 +597,8 @@ impl DeleteSelectionCommand {
         }
         Ok(ending)
     }
-    fn RemoveSelectedNode<C: StructuralEditingContext>(
-        ctx: &C,
+    fn RemoveSelectedNode(
+        ctx: &StructuralCommand,
         node: u64,
         root: u64,
     ) -> EditResult {
@@ -619,8 +623,8 @@ impl DeleteSelectionCommand {
     }
 }
 
-fn InitializeDeletionStartEnd<C: StructuralEditingContext>(
-    ctx: &C,
+fn InitializeDeletionStartEnd(
+    ctx: &StructuralCommand,
     mut start: Position<u64>,
     mut end: Position<u64>,
     expand: bool,

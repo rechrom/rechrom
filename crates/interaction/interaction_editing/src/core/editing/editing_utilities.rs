@@ -1,15 +1,18 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Source core/editing/editing_utilities.h:312; editing_utilities.cc:1469-1491.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
     commands::{
-        replace_selection_command::{AtEdge, GeneralReplacementContext},
+        replace_selection_command::AtEdge,
         structural_editing_context::StructuralPositionQuery as Q,
     },
     position::{Position, PositionTree},
 };
 
-pub fn ComputePlaceholderToCollapseAt<C: GeneralReplacementContext>(
-    c: &C,
+pub fn ComputePlaceholderToCollapseAt(
+    c: &StructuralCommand,
     p: &Position<u64>,
 ) -> Position<u64> {
     let downstream = c.QueryPosition(p, Q::Forward);
@@ -23,13 +26,12 @@ pub fn ComputePlaceholderToCollapseAt<C: GeneralReplacementContext>(
     }
 }
 
-use super::commands::structural_editing_context::StructuralEditingContext;
 
 // Source editing_utilities.h:167,176; editing_utilities.cc:1132-1135,1534-1541.
-pub(crate) fn IsMailQuote<C: StructuralEditingContext>(ctx: &C, node: u64) -> bool {
+pub(crate) fn IsMailQuote(ctx: &StructuralCommand, node: u64) -> bool {
     ctx.Tag(node, "blockquote") && ctx.AttributeEquals(node, "type", "cite")
 }
-pub(crate) fn IsList<C: StructuralEditingContext>(ctx: &C, node: u64) -> bool {
+pub(crate) fn IsList(ctx: &StructuralCommand, node: u64) -> bool {
     ctx.Tag(node, "ul") || ctx.Tag(node, "ol")
 }
 

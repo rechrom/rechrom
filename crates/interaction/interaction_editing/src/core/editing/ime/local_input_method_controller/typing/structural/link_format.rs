@@ -2,12 +2,11 @@
 use super::*;
 use crate::core::editing::commands::{
     editor_command_table::ExecuteFunction as F,
-    format_block_command::{FormatBlockCommand, FormatBlockContext},
-    link_format_commands::{self, LinkFormatContext},
+    format_block_command::FormatBlockCommand,
+    link_format_commands,
 };
-impl FormatBlockContext for StructuralCommand {
-    fn CopyFormatBlockStyle(&self, from: u64, to: u64) -> EditResult {
-        use crate::core::editing::commands::apply_style_command::ApplyStyleContext;
+impl StructuralCommand {
+    pub(crate) fn CopyFormatBlockStyle(&self, from: u64, to: u64) -> EditResult {
         let style = self
             .dom
             .Read(from, |_, node, _| node.AttributeValueUTF16("style"))
@@ -26,8 +25,8 @@ impl FormatBlockContext for StructuralCommand {
         Ok(())
     }
 }
-impl LinkFormatContext for StructuralCommand {
-    fn CreateCommandText(&self, text: &[u16]) -> EditResult<u64> {
+impl StructuralCommand {
+    pub(crate) fn CreateCommandText(&self, text: &[u16]) -> EditResult<u64> {
         let node = self.dom.CreateText(text);
         self.dom.Read(node, |_, _, _| node).ok_or(EditingAborted)
     }

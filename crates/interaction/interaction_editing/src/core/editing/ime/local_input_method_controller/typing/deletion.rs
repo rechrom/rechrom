@@ -10,7 +10,7 @@ use crate::core::editing::{
         paragraph_editing_context::{EditResult, EditingAborted},
         typing_command::{kKillRing, kSmartDelete},
         typing_deletion::{
-            BackwardDeletionGeometry, DeletionGeometryAction, TypingDeletionContext,
+            BackwardDeletionGeometry, DeletionGeometryAction,
         },
     },
     text_granularity::TextGranularity,
@@ -78,22 +78,20 @@ impl Host<'_, '_> {
         }
     }
 }
-impl TypingDeletionContext<ImeTypingSelection> for Host<'_, '_> {
-    type Node = u64;
-    type ScrollAnchorSuppression = layout::scroll::SuppressScrollAnchorScope;
-    fn HasFrame(&self) -> bool {
+impl Host<'_, '_> {
+    pub(crate) fn HasFrame(&self) -> bool {
         self.Frame().IsAvailable()
     }
-    fn IsSelectionDirectional(&self) -> bool {
+    pub(crate) fn IsSelectionDirectional(&self) -> bool {
         self.Frame().SelectionIsDirectional()
     }
-    fn UpdateStyleAndLayoutForEditing(&self) {
+    pub(crate) fn UpdateStyleAndLayoutForEditing(&self) {
         self.Frame().PrepareEditing();
     }
-    fn RawDOMSelection(&self, selection: &ImeTypingSelection) -> VisibleSelection<u64> {
+    pub(crate) fn RawDOMSelection(&self, selection: &ImeTypingSelection) -> VisibleSelection<u64> {
         structural::RawDeletionSelection(selection)
     }
-    fn SelectionAnchorContainer(&self, selection: &ImeTypingSelection) -> Option<u64> {
+    pub(crate) fn SelectionAnchorContainer(&self, selection: &ImeTypingSelection) -> Option<u64> {
         let position = selection.0.anchor;
         let node = position.node_id?;
         ReadNode(&self.commands.document, node, |document, _, index| {
@@ -112,17 +110,17 @@ impl TypingDeletionContext<ImeTypingSelection> for Host<'_, '_> {
         })
         .flatten()
     }
-    fn ShouldUndoOfDeleteSelectText(&self) -> bool {
+    pub(crate) fn ShouldUndoOfDeleteSelectText(&self) -> bool {
         self.Frame()
             .InteractionTextSettings()
             .expect("native editing settings")
             .editing_behavior
             .ShouldUndoOfDeleteSelectText()
     }
-    fn SuppressScrollAnchoring(&self, anchor: Option<&u64>) -> Self::ScrollAnchorSuppression {
+    pub(crate) fn SuppressScrollAnchoring(&self, anchor: Option<&u64>) -> layout::scroll::SuppressScrollAnchorScope {
         self.Frame().SuppressScrollAnchoringForNode(anchor.copied())
     }
-    fn BreakOutOfEmptyMailBlockquotedParagraph(
+    pub(crate) fn BreakOutOfEmptyMailBlockquotedParagraph(
         &self,
         command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
     ) -> EditResult<bool> {
@@ -132,7 +130,7 @@ impl TypingDeletionContext<ImeTypingSelection> for Host<'_, '_> {
             structural::DeletionStructuralOperation::MailBlockquote,
         )
     }
-    fn BreakOutOfEmptyListItem(
+    pub(crate) fn BreakOutOfEmptyListItem(
         &self,
         command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
     ) -> EditResult<bool> {
@@ -142,7 +140,7 @@ impl TypingDeletionContext<ImeTypingSelection> for Host<'_, '_> {
             structural::DeletionStructuralOperation::EmptyList,
         )
     }
-    fn MakeEditableRootEmpty(
+    pub(crate) fn MakeEditableRootEmpty(
         &self,
         command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
     ) -> EditResult<bool> {
@@ -152,7 +150,7 @@ impl TypingDeletionContext<ImeTypingSelection> for Host<'_, '_> {
             structural::DeletionStructuralOperation::EmptyRoot,
         )
     }
-    fn BeginBackwardDeletionGeometry(
+    pub(crate) fn BeginBackwardDeletionGeometry(
         &self,
         ending: &ImeTypingSelection,
         directional: bool,
@@ -169,7 +167,7 @@ impl TypingDeletionContext<ImeTypingSelection> for Host<'_, '_> {
             _ => Err(EditingAborted),
         }
     }
-    fn BackwardDeletionNeedsEmptyRoot(
+    pub(crate) fn BackwardDeletionNeedsEmptyRoot(
         &self,
         geometry: &BackwardDeletionGeometry<u64>,
     ) -> EditResult<bool> {
@@ -178,7 +176,7 @@ impl TypingDeletionContext<ImeTypingSelection> for Host<'_, '_> {
             _ => Err(EditingAborted),
         }
     }
-    fn FinishBackwardDeletionGeometry(
+    pub(crate) fn FinishBackwardDeletionGeometry(
         &self,
         geometry: BackwardDeletionGeometry<u64>,
         ending: &ImeTypingSelection,
@@ -192,7 +190,7 @@ impl TypingDeletionContext<ImeTypingSelection> for Host<'_, '_> {
             granularity,
         })?)
     }
-    fn ForwardDeletionGeometry(
+    pub(crate) fn ForwardDeletionGeometry(
         &self,
         ending: &ImeTypingSelection,
         starting: &ImeTypingSelection,
@@ -208,7 +206,7 @@ impl TypingDeletionContext<ImeTypingSelection> for Host<'_, '_> {
             kill_ring,
         })?)
     }
-    fn AddToKillRing(&self, selection: &ImeTypingSelection) -> EditResult {
+    pub(crate) fn AddToKillRing(&self, selection: &ImeTypingSelection) -> EditResult {
         self.commands
             .selection
             .editor
@@ -217,11 +215,11 @@ impl TypingDeletionContext<ImeTypingSelection> for Host<'_, '_> {
             .AddToKillRing(selection, self)
             .map_err(|_| EditingAborted)
     }
-    fn NotifyAccessibilityOfDeletionInTextField(&self, selection: &ImeTypingSelection) {
+    pub(crate) fn NotifyAccessibilityOfDeletionInTextField(&self, selection: &ImeTypingSelection) {
         self.Frame()
             .NotifyAccessibilityOfDeletionInTextField(selection.0);
     }
-    fn DeleteSelectionIfRange(
+    pub(crate) fn DeleteSelectionIfRange(
         &self,
         selection: &ImeTypingSelection,
         command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
@@ -285,7 +283,7 @@ pub(in crate::core::editing::ime::local_input_method_controller) fn DeleteRange(
     );
     let host = Host { commands, root };
     if kill_ring {
-        TypingDeletionContext::AddToKillRing(&host, &current)?;
+        host.AddToKillRing(&current)?;
     }
     let settings = host
         .Frame()

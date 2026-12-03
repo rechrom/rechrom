@@ -5,8 +5,7 @@ use super::*;
 use cssom::editing_style::{ReplacementStyleOperation as Op, ReplacementStyleResult as Out};
 use crate::core::editing::commands::{
     replace_node_with_span_command::ReplaceNodeWithSpanCommand,
-    replacement_style::{ReplacementStyleContext, ReplacementWhiteSpaceFacts},
-    simplify_markup_command::SimplifyMarkupContext,
+    replacement_style::ReplacementWhiteSpaceFacts,
 };
 impl StructuralCommand {
     fn ReplacementStyleQuery(&self, operation: Op) -> EditResult<Out> {
@@ -18,12 +17,11 @@ impl StructuralCommand {
             .map_err(|_| EditingAborted)
     }
 }
-impl ReplacementStyleContext for StructuralCommand {
-    type Declaration = cssom::CSSInlineStyle;
-    fn IsStyledElement(&self, node: u64) -> bool {
+impl StructuralCommand {
+    pub(crate) fn IsStyledElement(&self, node: u64) -> bool {
         self.IsElement(node)
     }
-    fn IsStyleSpan(&self, node: u64) -> bool {
+    pub(crate) fn IsStyleSpan(&self, node: u64) -> bool {
         self.dom
             .Read(node, |_, n, _| {
                 n.IsHTMLElement("span")
@@ -32,7 +30,7 @@ impl ReplacementStyleContext for StructuralCommand {
             })
             .unwrap_or(false)
     }
-    fn IsEmptyFontTag(&self, node: u64) -> bool {
+    pub(crate) fn IsEmptyFontTag(&self, node: u64) -> bool {
         self.dom
             .Read(node, |_, n, _| {
                 n.IsHTMLElement("font")
@@ -41,7 +39,7 @@ impl ReplacementStyleContext for StructuralCommand {
             })
             .unwrap_or(false)
     }
-    fn AreIdenticalElements(&self, a: u64, b: u64) -> bool {
+    pub(crate) fn AreIdenticalElements(&self, a: u64, b: u64) -> bool {
         if !self.Editable(a) || !self.Editable(b) {
             return false;
         }
@@ -59,13 +57,13 @@ impl ReplacementStyleContext for StructuralCommand {
                 .iter()
                 .all(|attr| b.AttributesUTF16().contains(attr))
     }
-    fn InlineStyle(&self, node: u64) -> EditResult<Option<Self::Declaration>> {
+    pub(crate) fn InlineStyle(&self, node: u64) -> EditResult<Option<cssom::CSSInlineStyle>> {
         match self.ReplacementStyleQuery(Op::Inline { node_id: node })? {
             Out::Inline(style) => Ok(style),
             _ => Err(EditingAborted),
         }
     }
-    fn PropertyCount(&self, declaration: &Self::Declaration) -> EditResult<usize> {
+    pub(crate) fn PropertyCount(&self, declaration: &cssom::CSSInlineStyle) -> EditResult<usize> {
         match self.ReplacementStyleQuery(Op::PropertyCount {
             declaration: declaration.clone(),
         })? {
@@ -73,10 +71,10 @@ impl ReplacementStyleContext for StructuralCommand {
             _ => Err(EditingAborted),
         }
     }
-    fn ImplicitStyleConflicts(
+    pub(crate) fn ImplicitStyleConflicts(
         &self,
         node: u64,
-        declaration: &Self::Declaration,
+        declaration: &cssom::CSSInlineStyle,
     ) -> EditResult<(bool, Vec<QualifiedName>)> {
         match self.ReplacementStyleQuery(Op::ImplicitConflicts {
             node_id: node,
@@ -89,13 +87,13 @@ impl ReplacementStyleContext for StructuralCommand {
             _ => Err(EditingAborted),
         }
     }
-    fn RemoveStyleFromContext(
+    pub(crate) fn RemoveStyleFromContext(
         &self,
         node: u64,
         context: Option<u64>,
-        declaration: &Self::Declaration,
+        declaration: &cssom::CSSInlineStyle,
         rules: bool,
-    ) -> EditResult<Self::Declaration> {
+    ) -> EditResult<cssom::CSSInlineStyle> {
         match self.ReplacementStyleQuery(Op::RemoveContext {
             node_id: node,
             context_id: context,
@@ -106,7 +104,7 @@ impl ReplacementStyleContext for StructuralCommand {
             _ => Err(EditingAborted),
         }
     }
-    fn SetInlineStyle(&self, node: u64, declaration: &Self::Declaration) -> EditResult {
+    pub(crate) fn SetInlineStyle(&self, node: u64, declaration: &cssom::CSSInlineStyle) -> EditResult {
         self.Apply(Rc::new(SetNodeAttributeCommand::new(
             self.dom.editing.clone(),
             node,
@@ -118,7 +116,7 @@ impl ReplacementStyleContext for StructuralCommand {
             Some(CommandAttributeValue::Inline(declaration.clone())),
         )))
     }
-    fn RemoveAttribute(&self, node: u64, name: &QualifiedName) -> EditResult {
+    pub(crate) fn RemoveAttribute(&self, node: u64, name: &QualifiedName) -> EditResult {
         self.Apply(Rc::new(SetNodeAttributeCommand::new(
             self.dom.editing.clone(),
             node,
@@ -126,12 +124,12 @@ impl ReplacementStyleContext for StructuralCommand {
             None,
         )))
     }
-    fn ReplaceWithSpan(&self, node: u64) -> EditResult<u64> {
+    pub(crate) fn ReplaceWithSpan(&self, node: u64) -> EditResult<u64> {
         let command = Rc::new(ReplaceNodeWithSpanCommand::new(self.dom.editing.clone(), node));
         self.Apply(command.clone())?;
         command.SpanElement().ok_or(EditingAborted)
     }
-    fn WhiteSpaceFacts(
+    pub(crate) fn WhiteSpaceFacts(
         &self,
         node: u64,
         include_author_rules: bool,
@@ -148,13 +146,13 @@ impl ReplacementStyleContext for StructuralCommand {
             _ => Err(EditingAborted),
         }
     }
-    fn WhiteSpaceNormal(&self) -> EditResult<Self::Declaration> {
+    pub(crate) fn WhiteSpaceNormal(&self) -> EditResult<cssom::CSSInlineStyle> {
         match self.ReplacementStyleQuery(Op::WhiteSpaceNormal)? {
             Out::Declaration(style) => Ok(style),
             _ => Err(EditingAborted),
         }
     }
-    fn InsertionStyleMatchesAttribute(&self, node: u64, span: u64) -> EditResult<bool> {
+    pub(crate) fn InsertionStyleMatchesAttribute(&self, node: u64, span: u64) -> EditResult<bool> {
         match self.ReplacementStyleQuery(Op::InsertionStyleMatchesAttribute {
             node_id: node,
             span_id: span,
@@ -163,29 +161,29 @@ impl ReplacementStyleContext for StructuralCommand {
             _ => Err(EditingAborted),
         }
     }
-    fn MoveParagraphsPreserveInlineStructure(&self) -> bool {
+    pub(crate) fn MoveParagraphsPreserveInlineStructure(&self) -> bool {
         foundation::RuntimeEnabledFeatures::MoveParagraphsPreserveInlineStructureEnabled()
     }
-    fn DocumentElement(&self) -> Option<u64> {
+    pub(crate) fn DocumentElement(&self) -> Option<u64> {
         let owner = self.dom.document.borrow();
         let d = owner.GetDocument();
         d.DocumentElement().map(|i| d.Node(i).Id())
     }
-    fn FragmentInsertBefore(&self, node: u64, reference: u64) -> EditResult {
+    pub(crate) fn FragmentInsertBefore(&self, node: u64, reference: u64) -> EditResult {
         let parent = self.Parent(&reference).ok_or(EditingAborted)?;
         self.dom.editing.InsertBefore(&parent, &node, Some(&reference))
             .then_some(())
             .ok_or(EditingAborted)
     }
 }
-impl SimplifyMarkupContext for StructuralCommand {
-    fn InlineAlwaysCreateLineBoxes(&self, node: u64) -> Option<bool> {
+impl StructuralCommand {
+    pub(crate) fn InlineAlwaysCreateLineBoxes(&self, node: u64) -> Option<bool> {
         match self.dom.Query(Query::SimplifyMarkupInline(node)) {
             Some(ResultValue::SimplifyMarkupInline(value)) => value,
             _ => None,
         }
     }
-    fn ComputedStylesDiffer(&self, a: u64, b: u64) -> EditResult<Option<bool>> {
+    pub(crate) fn ComputedStylesDiffer(&self, a: u64, b: u64) -> EditResult<Option<bool>> {
         match self.ReplacementStyleQuery(Op::VisualDifference {
             node_id: a,
             other_id: b,
@@ -194,14 +192,14 @@ impl SimplifyMarkupContext for StructuralCommand {
             _ => Err(EditingAborted),
         }
     }
-    fn RemoveAssumingEditable(&self, node: u64) -> EditResult {
+    pub(crate) fn RemoveAssumingEditable(&self, node: u64) -> EditResult {
         self.Apply(Rc::new(RemoveNodeCommand::new(
             self.dom.editing.clone(),
             node,
             true,
         )))
     }
-    fn InsertBeforeAssumingEditable(&self, node: u64, reference: u64) -> EditResult {
+    pub(crate) fn InsertBeforeAssumingEditable(&self, node: u64, reference: u64) -> EditResult {
         self.Apply(Rc::new(InsertNodeBeforeCommand::new(
             self.dom.editing.clone(),
             node,

@@ -1,23 +1,17 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! simplify_markup_command.cc:50-163. The temporary work list contains original
 //! native element identities; styles and the live DOM are never copied.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
-    paragraph_editing_context::EditResult, structural_editing_context::StructuralEditingContext,
+    paragraph_editing_context::EditResult,
 };
 use crate::core::editing::text_offset_mapping::NextNode;
-// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
-// CompositeEditCommand subclasses are generic over these facets with
-// associated Node / Style types; fold them into StructuralCommand's inherent
-// methods in one compiler-checked pass.
-pub trait SimplifyMarkupContext: StructuralEditingContext {
-    fn InlineAlwaysCreateLineBoxes(&self, node: u64) -> Option<bool>;
-    fn ComputedStylesDiffer(&self, a: u64, b: u64) -> EditResult<Option<bool>>;
-    fn RemoveAssumingEditable(&self, node: u64) -> EditResult;
-    fn InsertBeforeAssumingEditable(&self, node: u64, reference: u64) -> EditResult;
-}
+// SimplifyMarkupCommand's leaves are inherent methods of StructuralCommand (ime/local_input_method_controller/typing/structural/replacement_style.rs).
 pub struct SimplifyMarkupCommand;
 impl SimplifyMarkupCommand {
-    pub fn Apply<C: SimplifyMarkupContext>(c: &C, first: u64, past: Option<u64>) -> EditResult {
+    pub fn Apply(c: &StructuralCommand, first: u64, past: Option<u64>) -> EditResult {
         let root = c.Parent(&first);
         let mut remove = Vec::new();
         let mut node = Some(first);
@@ -74,8 +68,8 @@ impl SimplifyMarkupCommand {
         }
         Ok(())
     }
-    fn PruneSubsequentAncestorsToRemove<C: SimplifyMarkupContext>(
-        c: &C,
+    fn PruneSubsequentAncestorsToRemove(
+        c: &StructuralCommand,
         nodes: &[u64],
         start: usize,
     ) -> EditResult<Option<usize>> {
@@ -96,13 +90,13 @@ impl SimplifyMarkupCommand {
         Ok(Some(past - start - 1))
     }
 }
-fn IsRemovableBlock<C: StructuralEditingContext>(c: &C, node: u64) -> bool {
+fn IsRemovableBlock(c: &StructuralCommand, node: u64) -> bool {
     c.Tag(node, "div")
         && !c.HasAttributes(node)
         && c.Parent(&node)
             .is_none_or(|parent| c.ChildCount(&parent) <= 1)
 }
-fn RemovePreservingChildren<C: SimplifyMarkupContext>(c: &C, node: u64) -> EditResult {
+fn RemovePreservingChildren(c: &StructuralCommand, node: u64) -> EditResult {
     let children: Vec<_> = (0..c.ChildCount(&node))
         .filter_map(|i| c.ChildAt(&node, i))
         .collect();

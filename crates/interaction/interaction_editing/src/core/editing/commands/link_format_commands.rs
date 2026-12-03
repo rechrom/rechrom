@@ -1,23 +1,20 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! create_link_command.cc, unlink_command.cc and remove_format_command.cc.
 //! These enter ApplyStyle's existing split/pushdown/run implementation.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
     apply_style_command::{self, ApplyStyleQuery as Q, ApplyStyleResult as R},
     paragraph_editing_context::{EditResult, EditingAborted},
-    style_commands::{StyleCommandContext, StylePropertyValue},
+    style_commands::StylePropertyValue,
 };
 use crate::core::editing::position::Position;
 use foundation::{AtomicString, CSSPropertyID as P, CSSValueID as V, QualifiedName};
 
-// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
-// CompositeEditCommand subclasses are generic over these facets with
-// associated Node / Style types; fold them into StructuralCommand's inherent
-// methods in one compiler-checked pass.
-pub trait LinkFormatContext: StyleCommandContext {
-    fn CreateCommandText(&self, text: &[u16]) -> EditResult<u64>;
-}
-pub fn CreateLink<C: LinkFormatContext>(
-    c: &C,
+// CreateLinkCommand's text leaf (CreateCommandText) is an inherent method of StructuralCommand (ime/local_input_method_controller/typing/structural/link_format.rs).
+pub fn CreateLink(
+    c: &StructuralCommand,
     url: &str,
     start: &Position<u64>,
     end: &Position<u64>,
@@ -55,8 +52,8 @@ pub fn CreateLink<C: LinkFormatContext>(
     }
     Ok(true)
 }
-pub fn Unlink<C: LinkFormatContext>(
-    c: &C,
+pub fn Unlink(
+    c: &StructuralCommand,
     start: &Position<u64>,
     end: &Position<u64>,
 ) -> EditResult {
@@ -67,8 +64,8 @@ pub fn Unlink<C: LinkFormatContext>(
     let element = c.CreateElement("a")?;
     apply_style_command::RemoveStyledElement(c, element, start, end)
 }
-pub fn RemoveFormat<C: LinkFormatContext>(
-    c: &C,
+pub fn RemoveFormat(
+    c: &StructuralCommand,
     start: &Position<u64>,
     end: &Position<u64>,
 ) -> EditResult {

@@ -9,10 +9,9 @@ use cssom::editing_style::{
 };
 use crate::core::editing::commands::{
     apply_style_command::{
-        ApplyStyleContext, ApplyStyleQuery as Q, ApplyStyleResult as R, StyleChange, StyleConflict,
+        ApplyStyleQuery as Q, ApplyStyleResult as R, StyleChange, StyleConflict,
         StyleExtraction,
     },
-    replacement_style::ReplacementStyleContext,
     simple_edit_commands::MergeIdenticalElementsCommand,
 };
 impl StructuralCommand {
@@ -40,8 +39,8 @@ impl StructuralCommand {
         style
     }
 }
-impl ApplyStyleContext for StructuralCommand {
-    fn ApplyStyleQuery(&self, q: Q<Self::Style>) -> EditResult<R<Self::Style>> {
+impl StructuralCommand {
+    pub(crate) fn ApplyStyleQuery(&self, q: Q<NativeEditingStyle>) -> EditResult<R<NativeEditingStyle>> {
         let empty = || {
             self.ApplyDeclarationQuery(Op::Empty).and_then(|r| match r {
                 Out::Declaration(d) => Ok(NativeEditingStyle::new(d)),
@@ -192,8 +191,8 @@ impl ApplyStyleContext for StructuralCommand {
             },
         })
     }
-    fn InlineStyleForApply(&self, node: u64) -> EditResult<Self::Style> {
-        if let Some(d) = ReplacementStyleContext::InlineStyle(self, node)? {
+    pub(crate) fn InlineStyleForApply(&self, node: u64) -> EditResult<NativeEditingStyle> {
+        if let Some(d) = self.InlineStyle(node)? {
             Ok(NativeEditingStyle::new(d))
         } else {
             match self.ApplyStyleQuery(Q::Empty)? {
@@ -202,10 +201,10 @@ impl ApplyStyleContext for StructuralCommand {
             }
         }
     }
-    fn SetApplyInlineStyle(&self, node: u64, style: &Self::Style) -> EditResult {
-        ReplacementStyleContext::SetInlineStyle(self, node, &style.declaration)
+    pub(crate) fn SetApplyInlineStyle(&self, node: u64, style: &NativeEditingStyle) -> EditResult {
+        self.SetInlineStyle(node, &style.declaration)
     }
-    fn SetApplyAttribute(
+    pub(crate) fn SetApplyAttribute(
         &self,
         node: u64,
         name: &QualifiedName,
@@ -218,7 +217,7 @@ impl ApplyStyleContext for StructuralCommand {
             value.map(CommandAttributeValue::Text),
         )))
     }
-    fn RemoveApplyAttribute(&self, node: u64, name: &str) -> EditResult {
+    pub(crate) fn RemoveApplyAttribute(&self, node: u64, name: &str) -> EditResult {
         self.Apply(Rc::new(SetNodeAttributeCommand::new(
             self.dom.editing.clone(),
             node,
@@ -230,24 +229,24 @@ impl ApplyStyleContext for StructuralCommand {
             None,
         )))
     }
-    fn ApplyHasAttribute(&self, node: u64, name: &str) -> bool {
+    pub(crate) fn ApplyHasAttribute(&self, node: u64, name: &str) -> bool {
         self.dom
             .Read(node, |_, n, _| n.FindAttribute(name).is_some())
             .unwrap_or(false)
     }
-    fn ApplyAttributeCount(&self, node: u64) -> usize {
+    pub(crate) fn ApplyAttributeCount(&self, node: u64) -> usize {
         self.dom
             .Read(node, |_, n, _| n.AttributesUTF16().len())
             .unwrap_or(0)
     }
-    fn ApplyIsHTMLElement(&self, node: u64) -> bool {
+    pub(crate) fn ApplyIsHTMLElement(&self, node: u64) -> bool {
         self.dom
             .Read(node, |_, n, _| {
                 n.Type() == DOMNodeType::kElement && n.Namespace() == dom::DOMNamespace::kHTML
             })
             .unwrap_or(false)
     }
-    fn ApplySameTag(&self, a: u64, b: u64) -> bool {
+    pub(crate) fn ApplySameTag(&self, a: u64, b: u64) -> bool {
         let owner = self.dom.document.borrow();
         let d = owner.GetDocument();
         match (d.FindNodeById(a), d.FindNodeById(b)) {
@@ -255,27 +254,27 @@ impl ApplyStyleContext for StructuralCommand {
             _ => false,
         }
     }
-    fn ApplyIdenticalElements(&self, a: u64, b: u64) -> bool {
-        ReplacementStyleContext::AreIdenticalElements(self, a, b)
+    pub(crate) fn ApplyIdenticalElements(&self, a: u64, b: u64) -> bool {
+        self.AreIdenticalElements(a, b)
     }
-    fn ReplaceApplyElementWithSpan(&self, node: u64) -> EditResult<u64> {
-        ReplacementStyleContext::ReplaceWithSpan(self, node)
+    pub(crate) fn ReplaceApplyElementWithSpan(&self, node: u64) -> EditResult<u64> {
+        self.ReplaceWithSpan(node)
     }
-    fn MergeApplyIdenticalElements(&self, left: u64, right: u64) -> EditResult {
+    pub(crate) fn MergeApplyIdenticalElements(&self, left: u64, right: u64) -> EditResult {
         self.Apply(Rc::new(MergeIdenticalElementsCommand::new(
             self.dom.editing.clone(),
             left,
             right,
         )))
     }
-    fn CreateApplyQualifiedElement(&self, name: &QualifiedName) -> EditResult<u64> {
+    pub(crate) fn CreateApplyQualifiedElement(&self, name: &QualifiedName) -> EditResult<u64> {
         let node = self.dom.CreateQualified(name);
         self.dom.Read(node, |_, _, _| node).ok_or(EditingAborted)
     }
-    fn SetApplyStyleSelection(&self, start: &Position<u64>, end: &Position<u64>) {
-        crate::core::editing::commands::replace_selection_command::TrivialReplacementContext::SetEndingReplacementSelection(self,start,end)
+    pub(crate) fn SetApplyStyleSelection(&self, start: &Position<u64>, end: &Position<u64>) {
+        self.SetEndingReplacementSelection(start, end)
     }
-    fn ApplyTextIndex(&self, root: u64, p: &Position<u64>) -> EditResult<usize> {
+    pub(crate) fn ApplyTextIndex(&self, root: u64, p: &Position<u64>) -> EditResult<usize> {
         match self.ApplyGeometry(GQ::TextIndex {
             root,
             position: CommandDOM::Native(p).ok_or(EditingAborted)?,
@@ -284,13 +283,13 @@ impl ApplyStyleContext for StructuralCommand {
             _ => Err(EditingAborted),
         }
     }
-    fn ApplyPositionAtIndex(&self, root: u64, index: usize) -> EditResult<Position<u64>> {
+    pub(crate) fn ApplyPositionAtIndex(&self, root: u64, index: usize) -> EditResult<Position<u64>> {
         match self.ApplyGeometry(GQ::PositionAtIndex { root, index }) {
             Some(GR::Position(p)) => Ok(p.map(CommandDOM::Source).unwrap_or_default()),
             _ => Err(EditingAborted),
         }
     }
-    fn ApplyVisiblyContained(&self, node: u64, start: &Position<u64>, end: &Position<u64>) -> bool {
+    pub(crate) fn ApplyVisiblyContained(&self, node: u64, start: &Position<u64>, end: &Position<u64>) -> bool {
         let (Some(start), Some(end)) = (CommandDOM::Native(start), CommandDOM::Native(end)) else {
             return false;
         };
@@ -299,7 +298,7 @@ impl ApplyStyleContext for StructuralCommand {
             Some(GR::Bool(true))
         )
     }
-    fn ApplyDistinctCandidate(&self, p: &Position<u64>, forward: bool) -> Position<u64> {
+    pub(crate) fn ApplyDistinctCandidate(&self, p: &Position<u64>, forward: bool) -> Position<u64> {
         CommandDOM::Native(p)
             .and_then(|position| {
                 match self.ApplyGeometry(GQ::DistinctCandidate { position, forward }) {
@@ -309,16 +308,16 @@ impl ApplyStyleContext for StructuralCommand {
             })
             .unwrap_or_default()
     }
-    fn ApplyTextData(&self, node: u64) -> Vec<u16> {
+    pub(crate) fn ApplyTextData(&self, node: u64) -> Vec<u16> {
         self.dom.editing.Text(&node).to_vec()
     }
-    fn ApplyHasRenderedDescendants(&self, node: u64) -> bool {
+    pub(crate) fn ApplyHasRenderedDescendants(&self, node: u64) -> bool {
         matches!(
             self.ApplyGeometry(GQ::HasRenderedDescendants(node)),
             Some(GR::Bool(true))
         )
     }
-    fn CreateApplyDefaultParagraph(&self) -> EditResult<u64> {
+    pub(crate) fn CreateApplyDefaultParagraph(&self) -> EditResult<u64> {
         self.CreateElement(
             crate::core::editing::editor::DefaultParagraphElementTag(
                 self.dom.editor.DefaultParagraphSeparator(),

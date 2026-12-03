@@ -1,10 +1,13 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Source insert_line_break_command.h:34-44; .cc:70-146,210-267.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
     composite_edit_command::{InsertAfter, InsertNodeAt},
     delete_selection_command::DeleteSelectionCommand,
     paragraph_editing_context::{EditResult, EditingAborted},
-    structural_editing_context::{StructuralEditingContext, StructuralPositionQuery},
+    structural_editing_context::StructuralPositionQuery,
 };
 use crate::core::editing::{
     commands::structural_editing_support::{ParentAfter, ParentBefore},
@@ -15,8 +18,8 @@ use crate::core::editing::{
 /// Source insert_line_break_command.cc:70-146,210-267. Preserve the source
 /// preformatted LF branch; rich editing inserts an actual BR and, at the end
 /// of a paragraph, the additional placeholder needed to expose the new line.
-pub fn InsertLineBreak<C: StructuralEditingContext>(
-    ctx: &C,
+pub fn InsertLineBreak(
+    ctx: &StructuralCommand,
     selection: (Position<u64>, Position<u64>),
 ) -> EditResult<Position<u64>> {
     let mut position = if selection.0 != selection.1 {

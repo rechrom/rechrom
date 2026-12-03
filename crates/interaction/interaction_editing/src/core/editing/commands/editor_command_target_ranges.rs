@@ -17,17 +17,8 @@ use crate::core::editing::{
     text_granularity::TextGranularity,
     visible_selection::VisibleSelection,
 };
-use std::rc::Rc;
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait BackwardDeletionContext: PositionDOM {
-    /// Retain the canonical CharacterData UTF-16 owner, without flattening DOM.
-    fn CharacterDataUTF16ForDeletion(&self, node: &Self::Node) -> Rc<[u16]>;
-}
+// CharacterDataUTF16ForDeletion (the canonical CharacterData UTF-16 owner,
+// without flattening DOM) is an inherent method of EditingPositionContext.
 pub fn PreviousBackwardDeletionPosition(
     ctx: &EditingPositionContext<'_>,
     position: &Position<u64>,

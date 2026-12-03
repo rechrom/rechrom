@@ -2,40 +2,20 @@
 //! Source replace_selection_command.cc:897-1096,1120-1135,2502-2572.
 //! Native DOM structure is moved directly; the HTML round-tripping operation
 //! repairs paragraph/header nesting without serializing or parsing any markup.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
     paragraph_editing_context::{EditResult, EditingAborted},
-    structural_editing_context::{StructuralEditingContext, StructuralPositionQuery},
+    replace_selection_command::InsertedNodes,
+    structural_editing_context::StructuralPositionQuery,
 };
 use crate::core::editing::{
     position::{Position, PositionTree},
     text_offset_mapping::{NextNode, NextSkippingChildren},
 };
 
-// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
-// CompositeEditCommand subclasses are generic over these facets with
-// associated Node / Style types; fold them into StructuralCommand's inherent
-// methods in one compiler-checked pass.
-pub trait ReplacementMarkupContext: StructuralEditingContext {
-    fn IsHTMLElement(&self, node: u64) -> bool;
-    fn HasLocalName(&self, node: u64, name: &str) -> bool;
-    fn IsSVGStyleElement(&self, node: u64) -> bool;
-    fn NodeHasVisibleLayoutText(&self, node: u64) -> bool;
-}
-// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
-// CompositeEditCommand subclasses are generic over these facets with
-// associated Node / Style types; fold them into StructuralCommand's inherent
-// methods in one compiler-checked pass.
-/// These are typed mutations of ReplaceSelectionCommand's one InsertedNodes
-/// owner. Helpers never retain a second interval or a copied native tree.
-pub trait ReplacementInsertedNodes {
-    fn FirstNodeInserted(&self) -> Option<u64>;
-    fn LastLeafInserted<C: PositionTree<Node = u64>>(&self, c: &C) -> Option<u64>;
-    fn PastLastLeaf<C: PositionTree<Node = u64>>(&self, c: &C) -> Option<u64>;
-    fn RespondToNodeInsertion(&mut self, node: u64);
-    fn WillRemoveNodePreservingChildren<C: PositionTree<Node = u64>>(&mut self, c: &C, node: u64);
-    fn DidReplaceNode(&mut self, old: u64, new: u64);
-    fn WillRemoveNode<C: PositionTree<Node = u64>>(&mut self, c: &C, node: u64);
-}
+// The replacement markup facts are inherent methods of StructuralCommand (ime/local_input_method_controller/typing/structural/replacement.rs).
 const PROHIBITED_PARAGRAPH_CHILDREN: &[&str] = &[
     "address",
     "article",
@@ -86,20 +66,20 @@ const PROHIBITED_PARAGRAPH_CHILDREN: &[&str] = &[
     "ul",
     "xmp",
 ];
-pub fn IsProhibitedParagraphChild<C: ReplacementMarkupContext>(c: &C, node: u64) -> bool {
+pub fn IsProhibitedParagraphChild(c: &StructuralCommand, node: u64) -> bool {
     PROHIBITED_PARAGRAPH_CHILDREN
         .iter()
         .any(|name| c.HasLocalName(node, name))
 }
-pub fn IsHtmlHeaderElement<C: StructuralEditingContext>(c: &C, node: u64) -> bool {
+pub fn IsHtmlHeaderElement(c: &StructuralCommand, node: u64) -> bool {
     ["h1", "h2", "h3", "h4", "h5", "h6"]
         .iter()
         .any(|name| c.Tag(node, name))
 }
-pub fn IsHtmlListElement<C: StructuralEditingContext>(c: &C, node: u64) -> bool {
+pub fn IsHtmlListElement(c: &StructuralCommand, node: u64) -> bool {
     c.Tag(node, "ol") || c.Tag(node, "ul")
 }
-pub fn HasBlockLevelContent<C: ReplacementMarkupContext>(c: &C, fragment: u64) -> bool {
+pub fn HasBlockLevelContent(c: &StructuralCommand, fragment: u64) -> bool {
     let mut node = c.ChildAt(&fragment, 0);
     while let Some(current) = node {
         if c.IsElement(current) && IsProhibitedParagraphChild(c, current) {
@@ -109,7 +89,7 @@ pub fn HasBlockLevelContent<C: ReplacementMarkupContext>(c: &C, fragment: u64) -
     }
     false
 }
-pub fn RemoveHeadContents<C: ReplacementMarkupContext>(c: &C, fragment: u64) -> EditResult {
+pub fn RemoveHeadContents(c: &StructuralCommand, fragment: u64) -> EditResult {
     let mut node = c.ChildAt(&fragment, 0);
     while let Some(current) = node {
         if ["base", "link", "meta", "style", "title"]
@@ -125,8 +105,8 @@ pub fn RemoveHeadContents<C: ReplacementMarkupContext>(c: &C, fragment: u64) -> 
     }
     Ok(())
 }
-fn EnclosingElement<C: StructuralEditingContext>(
-    c: &C,
+fn EnclosingElement(
+    c: &StructuralCommand,
     node: u64,
     highest: bool,
     predicate: impl Fn(u64) -> bool,
@@ -157,12 +137,9 @@ fn EnclosingElement<C: StructuralEditingContext>(
 }
 /// Source :983-1026. Mutation repairs are bounded by the original insertion's
 /// past-last leaf, exactly as the native NodeTraversal interval in Chromium.
-pub fn MakeInsertedContentRoundTrippableWithHTMLTreeBuilder<
-    C: ReplacementMarkupContext,
-    N: ReplacementInsertedNodes,
->(
-    c: &C,
-    inserted: &N,
+pub fn MakeInsertedContentRoundTrippableWithHTMLTreeBuilder(
+    c: &StructuralCommand,
+    inserted: &InsertedNodes,
 ) -> EditResult {
     let past = inserted.PastLastLeaf(c);
     let mut node = inserted.FirstNodeInserted();
@@ -187,8 +164,8 @@ pub fn MakeInsertedContentRoundTrippableWithHTMLTreeBuilder<
 }
 /// Source :1028-1064. SplitTreeToNode's split-ancestor branch uses the
 /// ancestor's parent as the stopping owner, retaining the original right half.
-pub fn MoveElementOutOfAncestor<C: StructuralEditingContext>(
-    c: &C,
+pub fn MoveElementOutOfAncestor(
+    c: &StructuralCommand,
     element: u64,
     ancestor: u64,
 ) -> EditResult {
@@ -223,9 +200,9 @@ pub fn MoveElementOutOfAncestor<C: StructuralEditingContext>(
 }
 /// Source :1072-1096. ResolvedTextLength belongs to the native LayoutText
 /// owner; DOM CharacterData length is not a proxy for rendered text.
-pub fn RemoveUnrenderedTextNodesAtEnds<C: ReplacementMarkupContext, N: ReplacementInsertedNodes>(
-    c: &C,
-    inserted: &mut N,
+pub fn RemoveUnrenderedTextNodesAtEnds(
+    c: &StructuralCommand,
+    inserted: &mut InsertedNodes,
 ) -> EditResult {
     c.UpdateStyleAndLayout();
     if let Some(last) = inserted.LastLeafInserted(c).filter(|n| c.IsText(n)) {
@@ -246,7 +223,7 @@ pub fn RemoveUnrenderedTextNodesAtEnds<C: ReplacementMarkupContext, N: Replaceme
     }
     Ok(())
 }
-fn IsParagraphEdge<C: StructuralEditingContext>(c: &C, p: &Position<u64>, start: bool) -> bool {
+fn IsParagraphEdge(c: &StructuralCommand, p: &Position<u64>, start: bool) -> bool {
     let visible = c.QueryPosition(p, StructuralPositionQuery::Visible);
     !visible.IsNull()
         && visible
@@ -262,7 +239,7 @@ fn IsParagraphEdge<C: StructuralEditingContext>(c: &C, p: &Position<u64>, start:
                 StructuralPositionQuery::Visible,
             )
 }
-fn InsertAfter<C: StructuralEditingContext>(c: &C, node: u64, after: u64) -> EditResult {
+fn InsertAfter(c: &StructuralCommand, node: u64, after: u64) -> EditResult {
     if let Some(next) = c.NextSibling(&after) {
         c.InsertBefore(node, next)
     } else {
@@ -271,12 +248,12 @@ fn InsertAfter<C: StructuralEditingContext>(c: &C, node: u64, after: u64) -> Edi
 }
 /// Source :2502-2572. List children are detached through the fragment DOM
 /// operation, then inserted with ordinary CompositeEditCommand children.
-pub fn InsertAsListItems<C: ReplacementMarkupContext, N: ReplacementInsertedNodes>(
-    c: &C,
+pub fn InsertAsListItems(
+    c: &StructuralCommand,
     mut list: u64,
     block: u64,
     position: &Position<u64>,
-    inserted: &mut N,
+    inserted: &mut InsertedNodes,
 ) -> EditResult<u64> {
     let list_is_item = c.Tag(list, "li");
     let mut item = if list_is_item {

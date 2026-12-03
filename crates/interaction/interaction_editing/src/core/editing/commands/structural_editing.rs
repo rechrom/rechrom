@@ -5,5 +5,5 @@ pub use super::delete_selection_command::DeleteSelectionCommand;
 pub use super::insert_line_break_command::InsertLineBreak;
 pub use super::insert_paragraph_separator_command::InsertParagraphSeparatorCommand;
 pub use super::structural_editing_context::{
-    StructuralBooleanQuery, StructuralEditingContext, StructuralNodeFacts, StructuralPositionQuery,
+    StructuralBooleanQuery, StructuralNodeFacts, StructuralPositionQuery,
 };

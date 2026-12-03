@@ -1,5 +1,8 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Source editing_commands_utilities.cc:705-737.
+use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+#[allow(unused_imports)]
+use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use crate::core::editing::commands::structural_editing_support::Ancestor;
 use crate::core::editing::text_granularity::TextGranularity as G;
 use interaction_event_dispatch::core::events::input_event::InputType as I;
@@ -19,7 +22,7 @@ pub fn DeletionInputTypeFromTextGranularity(forward: bool, granularity: G) -> I 
 
 // Source editing_commands_utilities.cc:306-384.
 use super::structural_editing_context::{
-    StructuralBooleanQuery, StructuralEditingContext, StructuralPositionQuery,
+    StructuralBooleanQuery, StructuralPositionQuery,
 };
 use crate::core::editing::position::Position;
 pub(super) fn IsSpace(unit: u16, non_collapsible: bool) -> bool {
@@ -29,8 +32,8 @@ pub(super) fn IsSpace(unit: u16, non_collapsible: bool) -> bool {
         crate::core::editing::editing_utilities::IsCollapsibleWhitespace(unit)
     }
 }
-fn PreviousCharacter<C: StructuralEditingContext>(
-    ctx: &C,
+fn PreviousCharacter(
+    ctx: &StructuralCommand,
     position: &Position<u64>,
 ) -> Position<u64> {
     let Some(anchor) = position.AnchorNode() else {
@@ -75,8 +78,8 @@ fn PreviousCharacter<C: StructuralEditingContext>(
     }
     position.clone()
 }
-pub(super) fn LeadingCollapsibleWhitespacePosition<C: StructuralEditingContext>(
-    ctx: &C,
+pub(super) fn LeadingCollapsibleWhitespacePosition(
+    ctx: &StructuralCommand,
     position: &Position<u64>,
     non_collapsible: bool,
 ) -> Position<u64> {
@@ -122,7 +125,7 @@ use crate::core::editing::{
     editing_utilities::{IsList, IsMailQuote},
 };
 
-pub(super) fn MailQuoteLevel<C: StructuralEditingContext>(ctx: &C, p: &Position<u64>) -> usize {
+pub(super) fn MailQuoteLevel(ctx: &StructuralCommand, p: &Position<u64>) -> usize {
     let mut count = 0;
     let mut node = p.AnchorNode().copied();
     while let Some(current) = node {
@@ -133,8 +136,8 @@ pub(super) fn MailQuoteLevel<C: StructuralEditingContext>(ctx: &C, p: &Position<
     }
     count
 }
-pub(super) fn EnclosingListChild<C: StructuralEditingContext>(
-    ctx: &C,
+pub(super) fn EnclosingListChild(
+    ctx: &StructuralCommand,
     p: &Position<u64>,
 ) -> Option<u64> {
     Ancestor(ctx, p, |node| {
@@ -144,8 +147,8 @@ pub(super) fn EnclosingListChild<C: StructuralEditingContext>(
 /// editing_commands_utilities.cc:176-271.
 /// Source expansion uses visible equivalence but preserves the original DOM
 /// selection and editable-root containment when extending special containers.
-fn ContainingSpecialElement<C: StructuralEditingContext>(
-    ctx: &C,
+fn ContainingSpecialElement(
+    ctx: &StructuralCommand,
     position: &Position<u64>,
     before: bool,
 ) -> Option<u64> {
@@ -190,8 +193,8 @@ fn ContainingSpecialElement<C: StructuralEditingContext>(
     }
     None
 }
-pub(super) fn OutsideSpecialElement<C: StructuralEditingContext>(
-    ctx: &C,
+pub(super) fn OutsideSpecialElement(
+    ctx: &StructuralCommand,
     position: &Position<u64>,
     before: bool,
 ) -> (Position<u64>, Option<u64>) {
@@ -216,8 +219,8 @@ pub(super) fn OutsideSpecialElement<C: StructuralEditingContext>(
 
 // Source editing_commands_utilities.cc:866-879.
 // Structural host projection; retains the existing query and null behavior.
-pub(crate) fn IsBlockEdge<C: StructuralEditingContext>(
-    ctx: &C,
+pub(crate) fn IsBlockEdge(
+    ctx: &StructuralCommand,
     p: &Position<u64>,
     start: bool,
 ) -> bool {
