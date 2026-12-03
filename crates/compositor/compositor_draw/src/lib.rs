@@ -22,11 +22,8 @@ pub mod throttle;
 pub mod throttle_decider;
 
 // Frame building (formerly the `compositor_frame` package).
-pub mod draw_submission;
 pub mod frame_data;
 pub mod frame_data_boundary;
-pub mod frame_generation;
-pub mod metadata_build;
 pub mod metadata_interval_policy;
 pub mod presentation_callback_buffer;
 // components/viz/common/quads values (viz_common).
@@ -38,8 +35,6 @@ pub use compositor_values::surface_id;
 pub mod swap_promise;
 pub mod unbounded;
 pub mod unbounded_frame_sink_handler;
-pub mod view_transition_metadata;
-pub mod view_transition_requests;
 pub mod viz_frame;
 
 // blink::ViewTransitionToken, carried by viz transition directives.
