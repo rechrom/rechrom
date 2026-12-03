@@ -155,7 +155,7 @@ fn inner(page: &mut Page, name: &str, value: &str) {
     )
     .unwrap();
 }
-fn graph(page: &Page) -> std::sync::Arc<layout::paint_input::SvgMaskGraph> {
+fn graph(page: &Page) -> std::sync::Arc<layout::values::SvgMaskGraph> {
     page.Document()
         .GetDocument()
         .SVGResources()
@@ -355,9 +355,9 @@ fn real_icon_mask_resource_preserves_interior_ink() {
 }
 
 fn find_fragment(
-    node: &layout::paint::FragmentPaintData,
+    node: &layout::result::FragmentPaintData,
     wanted: u64,
-) -> Option<&layout::paint::FragmentPaintData> {
+) -> Option<&layout::result::FragmentPaintData> {
     if node.node_id == wanted {
         Some(node)
     } else {
@@ -470,13 +470,13 @@ fn inherited_mask_reference_keeps_originating_scope_across_shadow_root() {
             .unwrap();
         assert_eq!(own_clip.scope, shadow_scope);
         assert_eq!(inherited_clip.scope, document_scope);
-        let width = |clip: &layout::paint_input::SvgMaskReference| match &clip
+        let width = |clip: &layout::values::SvgMaskReference| match &clip
             .graph
             .as_ref()
             .unwrap()
             .commands[0]
         {
-            layout::paint_input::SvgPatternCommand::DrawShape(shape) => {
+            layout::values::SvgPatternCommand::DrawShape(shape) => {
                 shape.shape.bounds_width
             }
             _ => panic!("expected canonical shape record"),
@@ -496,7 +496,7 @@ fn mask_record_uses_canonical_stroke_fillrule_and_suppression() {
         ));
         let g = graph(&p);
         assert!(g.unsupported.is_none());
-        let layout::paint_input::SvgPatternCommand::DrawShape(shape) =
+        let layout::values::SvgPatternCommand::DrawShape(shape) =
             &g.commands[0]
         else {
             panic!("shape record")
@@ -505,7 +505,7 @@ fn mask_record_uses_canonical_stroke_fillrule_and_suppression() {
         assert!(shape.fill_even_odd);
         assert_eq!(
             shape.stroke_line_cap,
-            layout::paint_input::SvgStrokeLineCap::kRound
+            layout::values::SvgStrokeLineCap::kRound
         );
         assert_eq!(px(&pixels(&p), 25, 25), [255, 255, 255, 255]);
         set(&mut p, "ink", "style", "fill-rule:nonzero;stroke-width:8");
@@ -625,7 +625,7 @@ fn existing_pattern_mask_reads_canonical_override() {
                 .any(|command| {
                     matches!(
                         command,
-                        layout::paint_input::SvgPatternCommand::SaveLayerMask(
+                        layout::values::SvgPatternCommand::SaveLayerMask(
                             _
                         )
                     )

@@ -5,7 +5,11 @@ use support::test_thread;
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use dom::UserInteractionState;
-use layout::{paint::{FragmentPaintData, PaintFragmentCursor}, fragment::LayoutResultHandle, testing::{LayoutBox, LayoutObject, LayoutObjectFactoryScope}, input::FontFace};
+use layout::{
+    result::{FragmentPaintData, PaintFragmentCursor, LayoutResultHandle},
+    testing::{LayoutBox, LayoutObject, LayoutObjectFactoryScope},
+    values::FontFace,
+};
 use dom::InteractionStateMutation;
 use paint::artifact::{DisplayItemType, PaintRect};
 use std::{cell::RefCell, io, rc::Rc};
@@ -194,7 +198,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
         let image_input = unsafe {
             &*native(&page, "image")
                 .GetNode()
-                .cast::<layout::input::Element>()
+                .cast::<layout::values::Element>()
         }
         .InputElementData()
         .as_ref()
@@ -369,7 +373,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
         let image_input = unsafe {
             &*native(&page, "image")
                 .GetNode()
-                .cast::<layout::input::Element>()
+                .cast::<layout::values::Element>()
         }
         .InputElementData()
         .as_ref()

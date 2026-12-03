@@ -4,7 +4,7 @@ use support::test_thread;
 
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use layout::{input::FontFace, testing::{LayoutObject, LayoutObjectFactoryScope}};
+use layout::{values::FontFace, testing::{LayoutObject, LayoutObjectFactoryScope}};
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -180,7 +180,7 @@ fn text_path_identity_is_independent_of_supported_geometry() {
             let element = unsafe {
                 &*object
                     .GetNode()
-                    .cast::<layout::input::Element>()
+                    .cast::<layout::values::Element>()
             }
             .InputElementData()
             .as_ref()
@@ -324,7 +324,7 @@ fn consecutive_moveto_text_paths_match_their_single_moveto_geometry_and_pixels()
                 unsafe {
                     &*object
                         .GetNode()
-                        .cast::<layout::input::Element>()
+                        .cast::<layout::values::Element>()
                 }
                 .InputElementData()
                 .as_ref()

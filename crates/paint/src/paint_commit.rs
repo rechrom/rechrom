@@ -127,13 +127,13 @@ impl DocumentImageContainerRecords for PaintRecording {
 #[derive(Clone)]
 pub struct PaintOutput {
     artifact: Arc<PaintArtifact>,
-    layout_commit: layout::paint::PaintClientCommit,
+    layout_commit: layout::result::PaintClientCommit,
 }
 
 impl PaintOutput {
     pub fn new(
         artifact: Arc<PaintArtifact>,
-        layout_commit: layout::paint::PaintClientCommit,
+        layout_commit: layout::result::PaintClientCommit,
     ) -> Self {
         Self {
             artifact,
@@ -142,14 +142,14 @@ impl PaintOutput {
     }
 }
 
-impl layout::paint::PaintCommitOutput for PaintOutput {
+impl layout::result::PaintCommitOutput for PaintOutput {
     type Artifact = Arc<PaintArtifact>;
 
     fn IntoLayoutCommit(
         self,
     ) -> (
         Self::Artifact,
-        layout::paint::PaintClientCommit,
+        layout::result::PaintClientCommit,
     ) {
         (self.artifact, self.layout_commit)
     }

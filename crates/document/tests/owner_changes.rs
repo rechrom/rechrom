@@ -6,7 +6,7 @@
 use document::DocumentEngine;
 use dom::persistent_document::DOMNamespace;
 use foundation::LifecycleInvalidation;
-use layout::input::{ConstraintSpace, Offset, Size};
+use layout::values::{ConstraintSpace, Offset, Size};
 use layout_style::style::scroll_enums::mojom::blink::ScrollType;
 
 fn connected_div(engine: &DocumentEngine) -> u64 {

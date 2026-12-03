@@ -4,7 +4,7 @@
 // painter base, paint_artifact, prepaint, layout and value roots; other
 // families are reached through the PainterRegistry.
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 #[allow(unused_imports)]
 use paint_painter_base::ObjectPaintChunkProperties;
@@ -57,15 +57,13 @@ use foundation::{
     blink_geometry::transforms::affine_transform::AffineTransform, LayoutUnit, PhysicalOffset,
     PhysicalRect, PhysicalSize, WritingMode as StyleWritingMode,
 };
-use layout::fragment::FragmentKind;
-use layout::paint::{CanvasBackgroundPaintView, FragmentPaintData};
+use layout::result::FragmentKind;
+use layout::result::{CanvasBackgroundPaintView, FragmentPaintData};
 use paint_input_types::{FragmentPaintRect, PaintGlyph, PaintResources};
-use layout::paint_input::{BackgroundBleedAvoidance, BleedAvoidanceIsClipping};
+use layout::values::{BackgroundBleedAvoidance, BleedAvoidanceIsClipping};
 use paint_input_types::CaretShape;
-use layout::input::PaintStyle;
-use layout::input::{
-    Display, FloatSide, FocusedImageMapArea, ImageMapAreaShape, ListStyleType, NodeKind,
-};
+use layout::values::PaintStyle;
+use layout::values::{Display, FloatSide, FocusedImageMapArea, ImageMapAreaShape, ListStyleType, NodeKind};
 use paint_input_types::layout_input::{
     BorderLineStyle, Edges, Offset, PaintImage, PaintPathCommand, PaintPathVerb, Size,
     TransformMatrix, WritingMode,
@@ -75,7 +73,7 @@ use paint_input_types::paint_input::{
     BackgroundAttachment, BackgroundBox, BackgroundImageLayer, PaintBlendMode, PaintCornerRadii,
     SvgPaintComponent,
 };
-use layout::paint::SelectionState;
+use layout::result::SelectionState;
 use paint_artifact::geometry_mapper::SourceToDestinationRect;
 
 // Chromium entity: core/paint/box_fragment_painter.h:35-344.
@@ -738,7 +736,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         parent
             .Fragment()
             .and_then(|fragment| fragment.ViewMathML())
-            .is_some_and(|math| math.kind == layout::paint::MathMLPaintKind::kOperator)
+            .is_some_and(|math| math.kind == layout::result::MathMLPaintKind::kOperator)
     }
 
     // Chromium: box_fragment_painter.cc:2016-2022,2059-2064,2106-2119.
@@ -6947,9 +6945,9 @@ fn CanvasBackgroundRect(
 
 /// The Layout fragment cursor whose fragment is DOM node `node_id`.
 fn FindCursorByNodeId(
-    cursor: layout::paint::PaintFragmentCursor<'_>,
+    cursor: layout::result::PaintFragmentCursor<'_>,
     node_id: u64,
-) -> Option<layout::paint::PaintFragmentCursor<'_>> {
+) -> Option<layout::result::PaintFragmentCursor<'_>> {
     if node_id == 0 {
         return None;
     }
@@ -8082,7 +8080,7 @@ fn SelectionGlyphClipRect(
     selection: (u32, u32),
     fragment_range: Option<(u32, u32)>,
     ink_overflow: Option<paint_input_types::FragmentPaintRect>,
-    item: Option<&layout::fragment::FragmentItem>,
+    item: Option<&layout::result::FragmentItem>,
     physical_box_offset: Offset,
     physical_box_size: Size,
 ) -> PaintRect {
@@ -8289,21 +8287,16 @@ mod background_attachment_tests {
     use std::cell::RefCell;
     use std::sync::Arc;
 
-    use layout::fragment::FragmentKind;
-    use layout::paint::{
-        CanvasBackgroundPaintData, FragmentPaintData, GapRule, GapRulePaintData, GapRuleSide,
-        MathMLPaintData, MathMLPaintKind, PageBackgroundPaintData, PageContainerBackgroundPaintData,
-        ReplacedContentPaintData, ScrollContainerPaintData, TextCombineEmphasisPaintData,
-        TextCombinePaintData,
-    };
+    use layout::result::FragmentKind;
+    use layout::result::{CanvasBackgroundPaintData, FragmentPaintData, GapRule, GapRulePaintData, GapRuleSide, MathMLPaintData, MathMLPaintKind, PageBackgroundPaintData, PageContainerBackgroundPaintData, ReplacedContentPaintData, ScrollContainerPaintData, TextCombineEmphasisPaintData, TextCombinePaintData};
     use paint_input_types::{FragmentPaintRect, PaintGlyph, PaintResources};
-    use layout::input::{Display, NodeKind, PaintStyle, ViewportGeometry};
+    use layout::values::{Display, NodeKind, PaintStyle, ViewportGeometry};
     use paint_input_types::layout_input::{
         BorderLineStyle, Edges, Offset, PaintImage, PaintShadow, Size,
     };
     use paint_input_types::layout_input_types::{Color, IntSize};
     use paint_input_types::paint_input::{BackgroundAttachment, BackgroundBox, BackgroundImageLayer};
-    use layout::paint::SelectionState;
+    use layout::result::SelectionState;
 
     use crate::geometry_mapper::TranslationTransform;
     use crate::paint_info::PaintInfo;
@@ -8411,7 +8404,7 @@ mod background_attachment_tests {
 
     #[test]
     fn box_under_invalidation_cache_skip_policy_matches_source_cases() {
-        use layout::paint::FormControlPaintData;
+        use layout::result::FormControlPaintData;
         use layout_style::style::appearance::AppearanceValue;
 
         let mut fragment = FragmentPaintData::default();
@@ -8521,7 +8514,7 @@ mod background_attachment_tests {
         parent.SetOwnedFragmentForTesting(&parent_fragment);
 
         let mut line_fragment = FragmentPaintData::default();
-        line_fragment.kind = layout::fragment::FragmentKind::kLine;
+        line_fragment.kind = layout::result::FragmentKind::kLine;
         let mut line = PaintTreeNode::default();
         line.SetOwnedFragmentForTesting(&line_fragment);
         assert!(!BoxFragmentPainter::ShouldPaintChildFragment(
@@ -9705,7 +9698,7 @@ mod background_attachment_tests {
             PaintPhase::kForeground,
         );
         let mut fragment = FragmentPaintData::default();
-        fragment.kind = layout::fragment::FragmentKind::kLine;
+        fragment.kind = layout::result::FragmentKind::kLine;
         fragment.paint.ink_overflow = Some(FragmentPaintRect {
             offset: Offset::default(),
             size: Size {
@@ -9748,7 +9741,7 @@ mod background_attachment_tests {
     fn forced_colors_backplates_split_paragraphs_and_exclude_atomic_inline_text() {
         fn text_fragment(x: f64, width: f64) -> (FragmentPaintData, f64) {
             let mut fragment = FragmentPaintData::default();
-            fragment.kind = layout::fragment::FragmentKind::kText;
+            fragment.kind = layout::result::FragmentKind::kText;
             fragment.size = Size {
                 width,
                 height: 10.0,
@@ -9830,7 +9823,7 @@ mod background_attachment_tests {
         root_fragment.paint.style.forced_background_color = color;
         let (text, text_x) = {
             let mut fragment = FragmentPaintData::default();
-            fragment.kind = layout::fragment::FragmentKind::kText;
+            fragment.kind = layout::result::FragmentKind::kText;
             fragment.size = Size {
                 width: 18.0,
                 height: 9.0,
@@ -10869,7 +10862,7 @@ mod background_attachment_tests {
 
     #[test]
     fn table_parts_do_not_record_scroll_hit_test_data() {
-        use layout::input::Display;
+        use layout::values::Display;
 
         assert!(!ShouldRecordHitTestData(Display::kTableRow));
         assert!(!ShouldRecordHitTestData(Display::kTableSection));
@@ -10934,7 +10927,7 @@ mod background_attachment_tests {
         use crate::paint_context::PaintContext;
         use crate::paint_engine::DisplayItemType;
         use crate::{PaintPhase, PaintRecording, PaintRect};
-        use layout::paint::SelfOutlinePaintData;
+        use layout::result::SelfOutlinePaintData;
         use paint_input_types::FragmentPaintRect;
         use paint_input_types::layout_input::{BorderLineStyle, Offset, Size};
         use paint_input_types::layout_input_types::Color;
@@ -11005,7 +10998,7 @@ mod background_attachment_tests {
         use crate::display_item_id::DisplayItemIdType;
         use crate::paint_context::PaintContext;
         use crate::PaintRecording;
-        use layout::paint::FieldsetPaintData;
+        use layout::result::FieldsetPaintData;
         use paint_input_types::paint_input::NinePieceImagePaint;
 
         let mut fragment = FragmentPaintData::default();

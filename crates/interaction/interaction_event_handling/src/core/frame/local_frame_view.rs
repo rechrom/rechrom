@@ -28,11 +28,11 @@ pub trait LocalFrameView {
     fn ScrollableAreas(&self) -> Vec<Rc<dyn GestureScrollableArea>>;
     /// The frame's resident LayoutView (LocalFrameView::GetLayoutView() and
     /// the LayoutObjects its Nodes own), lent for one call as the borrowed
-    /// `layout::output::LayoutOutput` after the frame's layout is current, as
+    /// `layout::result::LayoutOutput` after the frame's layout is current, as
     /// interaction_editing's editing_position_context reads it. False (and
     /// `read` not run) when the frame has no resident layout result. No
     /// borrow survives the call.
-    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::output::LayoutOutput<'_>)) -> bool;
+    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::result::LayoutOutput<'_>)) -> bool;
     /// LocalFrameView::ConvertToRootFrame(gfx::Rect) (local_frame_view.cc);
     /// None when the view's coordinate owner is unavailable.
     fn ConvertToRootFrame(&self, rect: foundation::gfx::Rect) -> Option<foundation::gfx::Rect>;
@@ -126,13 +126,13 @@ pub trait FrameScrollControls {
     /// The pointer interface of a HitTestResult's Scrollbar.
     fn Scrollbar(
         &self,
-        owner: foundation::Persistent<layout::scroll::Scrollbar>,
+        owner: foundation::Persistent<layout::object::Scrollbar>,
     ) -> Rc<dyn crate::core::input::event_handler::Scrollbar>;
     /// Scrollbar::HandleGestureTapOrPress (scrollbar.cc); Err when the
     /// scrollbar's owner failed.
     fn HandleGestureTapOrPress(
         &self,
-        owner: foundation::Persistent<layout::scroll::Scrollbar>,
+        owner: foundation::Persistent<layout::object::Scrollbar>,
         event: &interaction_input::public::common::input::web_gesture_event::WebGestureEvent,
     ) -> Result<bool, ()>;
     /// node.GetLayoutObject()->EnclosingLayer()->GetScrollableArea()

@@ -1,7 +1,7 @@
 use super::*;
 use crate::page::{Page, PageClient, PageState};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use layout::input::{ConstraintSpace, Offset, PaintImage, Size};
+use layout::values::{ConstraintSpace, Offset, PaintImage, Size};
 use animation::{AnimationStyleSample, AnimationTick};
 use document::{ScrollMutation, ViewportMutation};
 use dom::InteractionStateMutation;

@@ -12,7 +12,7 @@ use event_loop::{
 #[cfg(test)]
 use foundation::begin_frame::{BeginFrameArgs, BeginFrameSource};
 use interaction::input_events::*;
-use layout::input::Size;
+use layout::values::Size;
 use std::{
     cell::RefCell,
     io,
@@ -22,7 +22,7 @@ use std::{
 };
 
 #[cfg(test)]
-use layout::paint::FragmentPaintData;
+use layout::result::FragmentPaintData;
 #[cfg(test)]
 use std::{
     cell::Cell,
@@ -397,7 +397,7 @@ pub fn spawn(
 }
 
 fn configure_scrollbar_mode(
-    metrics: &mut layout::input::ScrollbarThemeMetrics,
+    metrics: &mut layout::values::ScrollbarThemeMetrics,
     mode: Option<&str>,
 ) -> io::Result<()> {
     match mode {

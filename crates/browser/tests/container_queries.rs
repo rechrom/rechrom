@@ -35,18 +35,18 @@ fn id(page: &Page, name: &str) -> u64 {
         .unwrap()
 }
 fn fragment<'a>(
-    root: &'a layout::paint::FragmentPaintData,
+    root: &'a layout::result::FragmentPaintData,
     id: u64,
-) -> &'a layout::paint::FragmentPaintData {
+) -> &'a layout::result::FragmentPaintData {
     if root.node_id == id {
         return root;
     }
     root.children.iter().find_map(|c| find(c, id)).unwrap()
 }
 fn find(
-    root: &layout::paint::FragmentPaintData,
+    root: &layout::result::FragmentPaintData,
     id: u64,
-) -> Option<&layout::paint::FragmentPaintData> {
+) -> Option<&layout::result::FragmentPaintData> {
     if root.node_id == id {
         Some(root)
     } else {

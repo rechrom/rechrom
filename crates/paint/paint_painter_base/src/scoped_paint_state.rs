@@ -4,11 +4,11 @@
 //! Source: Chromium revision 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
 //! `third_party/blink/renderer/core/paint/scoped_paint_state.cc:130-164`.
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use std::sync::Arc;
 
-use layout::paint::FragmentPaintData;
-use layout::input::NodeKind;
+use layout::result::FragmentPaintData;
+use layout::values::NodeKind;
 use paint_input_types::layout_input::Offset;
 use paint_artifact::geometry_mapper::SourceToDestinationRect;
 use paint_artifact::geometry_mapper::TranslationTransform;
@@ -411,7 +411,7 @@ impl<'n, 'f, 'c, 'o> ScopedBoxContentsPaintState<'n, 'f, 'c, 'o> {
 mod tests {
     use super::*;
     use crate::pre_paint_tree_walk::PaintTreeNode;
-    use layout::paint::{FragmentPaintData, ScrollContainerPaintData};
+    use layout::result::{FragmentPaintData, ScrollContainerPaintData};
     use paint_input_types::FragmentPaintRect;
     use paint_input_types::layout_input::{Offset, Size};
     use paint_artifact::paint_property_tree::TransformPaintPropertyNode;

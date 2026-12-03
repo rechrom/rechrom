@@ -316,7 +316,7 @@ old `layoutng_*` source-package names at the repository boundary.
 - `layout_base/src/engine/` holds the core `LayoutEngine`'s method families,
   one directory per family (`scroll`, `pointer`, `selection`, `form_control`,
   `observers`, `frame_view`, `event_registry`, `hit_test`), matching the
-  facade's `layout::views::<family>` views and `LayoutMutation` family
+  facade's `layout::queries::<family>` views and `LayoutMutation` family
   variants. The module is a child of `layout_engine`, re-exported as
   `layout_base::engine`, so the families keep the engine's private state;
   files that extend `LayoutNode` are declared from `layout_output.rs`.

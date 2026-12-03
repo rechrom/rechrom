@@ -9,8 +9,8 @@ use foundation::unicode::WordBoundaryRange;
 use crate::core::editing::commands::typing_command::NormalizeTextForInsertionBorrowed;
 use std::borrow::Cow;
 use std::rc::Rc;
-pub use layout::editing::TextCaret;
-pub use layout::editing::{Selection, SelectionState};
+pub use layout::values::TextCaret;
+pub use layout::values::{Selection, SelectionState};
 
 /// The frame's live DOM owner, shared with the Page and the other units.
 pub type InteractionDocument = Rc<RefCell<DOM>>;
@@ -314,7 +314,7 @@ impl PageEditingOwners {
 // TypingCommand's and Editor's retained state for IME insertion.
 // Source: typing_command.cc:402-537; editor.h (typing style, kill ring).
 use crate::core::editing::commands::typing_command::{TypingCommand, TypingSelection};
-use layout::editing::DOMSelection;
+use layout::values::DOMSelection;
 pub type NativeEditingStyle =
     crate::core::editing::editing_style::EditingStyle<cssom::CSSInlineStyle>;
 pub type NativeEditorState =

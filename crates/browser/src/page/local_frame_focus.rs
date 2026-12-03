@@ -507,7 +507,7 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
     fn HandleInterestForHoverOrFocus(&self, _: u64, _: bool) {
         // InterestTargetController is not enabled by this embedding.
     }
-    fn ApplyNativeScrollResult(&self, result: layout::scroll::NativeScrollResult) {
+    fn ApplyNativeScrollResult(&self, result: layout::values::NativeScrollResult) {
         let Some(owners) = self.Owners() else {
             return;
         };
@@ -576,7 +576,7 @@ impl LocalFrame {
     pub(super) fn ApplyNativeScrollResult(
         &self,
         runtime: &Rc<LocalFrameRuntime>,
-        result: layout::scroll::NativeScrollResult,
+        result: layout::values::NativeScrollResult,
     ) {
         if !self.IsCurrentRuntime(runtime) {
             return;
@@ -887,7 +887,7 @@ impl LocalFrameRuntime {
             let mut layout = self.layout.borrow_mut();
             pending.into_iter().fold(false, |changed, node| {
                 layout.ApplyMutation(layout::mutation::LayoutMutation::Selection(
-                    layout::views::selection::SelectionMutation::InvalidateTextOverflowLayoutForNode {
+                    layout::queries::selection::SelectionMutation::InvalidateTextOverflowLayoutForNode {
                         node_id: node,
                     },
                 )) || changed
@@ -907,13 +907,13 @@ impl LocalFrameRuntime {
             || self.layout.borrow().Output().is_none();
         if needs_update {
             let mut constraints = self.constraints.borrow_mut();
-            constraints.available_size = layout::input::Size {
+            constraints.available_size = layout::values::Size {
                 width: size.width() as f64,
                 height: size.height() as f64,
             };
             constraints.viewport = Some(
-                layout::input::ViewportGeometry {
-                    size: layout::input::IntSize {
+                layout::values::ViewportGeometry {
+                    size: layout::values::IntSize {
                         width: size.width(),
                         height: size.height(),
                     },

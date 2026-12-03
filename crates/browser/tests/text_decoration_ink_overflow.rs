@@ -6,7 +6,7 @@ mod support;
 use support::test_thread;
 
 use browser::page::Page;
-use layout::{input::{FontFace, NodeKind}, paint::PaintFragmentCursor};
+use layout::{values::{FontFace, NodeKind}, result::PaintFragmentCursor};
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 

@@ -4,8 +4,8 @@
 // painter base, paint_artifact, prepaint, layout and value roots; other
 // families are reached through the PainterRegistry.
 
-use layout::fragment::ResidentBoxGeometry as _;
-use layout::input::NodeKind;
+use layout::result::ResidentBoxGeometry as _;
+use layout::values::NodeKind;
 use paint_artifact::PaintRect;
 use crate::paint_object::PaintObject;
 
@@ -54,8 +54,8 @@ impl SVGRootPainter {
 mod tests {
     use std::cell::RefCell;
 
-    use layout::paint::{FragmentPaintData, SvgViewportGeometry};
-    use layout::input::NodeKind;
+    use layout::result::{FragmentPaintData, SvgViewportGeometry};
+    use layout::values::NodeKind;
     use paint_input_types::layout_input::{Offset, Size};
     use prepaint::pre_paint_tree_walk::PaintTreeNode;
 

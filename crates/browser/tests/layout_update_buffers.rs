@@ -1,7 +1,13 @@
 mod support;
 use support::test_thread;
 
-use layout::{LayoutEngine, paint::FragmentPaintData, input::{ComputedStyle, ConstraintSpace}, testing::{LayoutObject, LayoutObjectTree}, mutation::{LayoutMutation, LayoutTreeUpdate}};
+use layout::{
+    LayoutEngine,
+    result::FragmentPaintData,
+    values::{ComputedStyle, ConstraintSpace},
+    testing::{LayoutObject, LayoutObjectTree},
+    mutation::{LayoutMutation, LayoutTreeUpdate},
+};
 
 fn project(engine: &mut LayoutEngine, ids: &[u64]) {
     engine.ApplyMutation(LayoutMutation::TreeUpdate(
@@ -244,7 +250,7 @@ fn complete_dom_projection_matches_fresh_after_input_changes() {
             (100, 12, 7, [255, 0, 0, 255]),
             (200, 52, 29, [0, 0, 255, 255]),
         ] {
-            space.PushImage(layout::input::PaintImage {
+            space.PushImage(layout::values::PaintImage {
                     id,
                     width,
                     height,

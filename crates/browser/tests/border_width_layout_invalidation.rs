@@ -5,7 +5,10 @@ mod support;
 use support::test_thread;
 
 use browser::page::{Page, ScriptEnvironment};
-use layout::{paint::{FragmentPaintData, PaintFragmentCursor}, fragment::LayoutResultHandle, input::{FontFace, Size}};
+use layout::{
+    result::{FragmentPaintData, PaintFragmentCursor, LayoutResultHandle},
+    values::{FontFace, Size},
+};
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 

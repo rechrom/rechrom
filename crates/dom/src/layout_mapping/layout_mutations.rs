@@ -1,8 +1,8 @@
 #![allow(non_snake_case)]
 
 use crate::{UserInteractionState, DOM};
-use layout::editing::LayoutEditingState;
-use layout::input::{CompatibilityMode as LayoutCompatibilityMode, ConstraintSpace, Offset};
+use layout::values::LayoutEditingState;
+use layout::values::{CompatibilityMode as LayoutCompatibilityMode, ConstraintSpace, Offset};
 use layout::mutation::LayoutMutation;
 use std::rc::Rc;
 
@@ -259,7 +259,7 @@ impl DOM {
         let resolved_resources = document.ResolvedStyleResourcesFor(index);
         let svg_filter_graphs = document.SVGFilterGraphs().unwrap();
         let replaced_image_shader = None;
-        let style_resources = layout::input::StyleResourceBindings::FromParts(
+        let style_resources = layout::values::StyleResourceBindings::FromParts(
             svg_filter_graphs,
             &clip_resources,
             &resolved_resources.svg_mask_resource,
@@ -320,7 +320,7 @@ impl DOM {
         let resolved_resources = document.ResolvedStyleResourcesFor(index);
         let svg_filter_graphs = document.SVGFilterGraphs().unwrap();
         let replaced_image_shader = None;
-        let style_resources = layout::input::StyleResourceBindings::FromParts(
+        let style_resources = layout::values::StyleResourceBindings::FromParts(
             svg_filter_graphs,
             &clip_resources,
             &resolved_resources.svg_mask_resource,

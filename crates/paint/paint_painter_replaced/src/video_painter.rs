@@ -10,7 +10,7 @@
 // painter base, paint_artifact, prepaint, layout and value roots; other
 // families are reached through the PainterRegistry.
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 use paint_painter_base::FragmentDisplayItemClientInfo as _;
 
@@ -203,7 +203,7 @@ mod tests {
     use crate::ForeignLayer as _;
     use crate::{PaintPhase, PaintRecording};
     use image_resource::{PaintImage, PaintImageContent};
-    use layout::paint::{FragmentPaintData, ReplacedContentPaintData};
+    use layout::result::{FragmentPaintData, ReplacedContentPaintData};
     use paint_input_types::PaintResources;
     use paint_input_types::layout_input::{Offset, Size};
     use paint_artifact::paint_flags::PaintFlag;

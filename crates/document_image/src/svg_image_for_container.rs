@@ -69,9 +69,9 @@ impl SVGImageContainerUse {
 /// container independently from its rounded LocalFrameView viewport.
 pub(crate) fn RootContainerSize(
     container: &ContainerKey,
-) -> layout::input::Size {
+) -> layout::values::Size {
     let (w, h) = container.unrounded_size();
-    layout::input::Size {
+    layout::values::Size {
         width: foundation::LayoutUnit::FromFloatFloor(w as f32).ToDouble(),
         height: foundation::LayoutUnit::FromFloatFloor(h as f32).ToDouble(),
     }

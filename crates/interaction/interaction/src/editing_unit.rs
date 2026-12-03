@@ -9,7 +9,7 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use interaction_editing::core::editing::ime::input_method_controller::InputMethodControllerState;
-use layout::editing::SelectionState;
+use layout::values::SelectionState;
 
 use editing_owners::PageEditingOwners;
 use frame_selection::PageFrameSelection;

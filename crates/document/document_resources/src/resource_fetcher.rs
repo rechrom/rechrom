@@ -11,7 +11,7 @@ use dom::{Document, DOM};
 use image_resource::{
     ContainerKey, DocumentImageMutation, DocumentPaintContent, PaintImageContent,
 };
-use layout::input::{ConstraintSpace, FontFace, PaintImage};
+use layout::values::{ConstraintSpace, FontFace, PaintImage};
 use foundation::LifecycleInvalidation;
 pub use raw_resource_fetcher::RawResourceFetchOptions;
 use resource::{DecodedImageResource, ResourceFetcher};

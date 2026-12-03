@@ -1,16 +1,16 @@
 //! DOM box geometry does not need clips, display items, outlines or effects.
 //! Keep physical coordinate mapping separate from logical paint traversal order.
 #![allow(non_snake_case)]
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use crate::pre_paint_tree_walk::{
     ChildGeometryOrigin, FlatToWorldSpaceOffset, ResolveChildGeometryOrigin,
     ResolveFragmentGeometry, SvgViewBoxTransform,
 };
-use layout::fragment::FragmentKind;
-use layout::paint::FragmentPaintData;
-use layout::input::Position;
+use layout::result::FragmentKind;
+use layout::result::FragmentPaintData;
+use layout::values::Position;
 use paint_input_types::layout_input::{Offset, TransformMatrix};
-use layout::paint::PaintFragmentCursor;
+use layout::result::PaintFragmentCursor;
 use paint_artifact::geometry_mapper::{MapRectToRoot, MultiplyTransforms, TranslationTransform};
 use paint_artifact::PaintRect;
 use std::collections::HashMap;

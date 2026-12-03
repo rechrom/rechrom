@@ -5,7 +5,7 @@ use browser::page::{Page, ScriptEnvironment};
 use dom::persistent_document::DOMNodeType;
 use dom::Document;
 use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
-use layout::{paint::{FragmentPaintData, PaintFragmentCursor}, fragment::LayoutResultHandle};
+use layout::result::{FragmentPaintData, PaintFragmentCursor, LayoutResultHandle};
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -52,7 +52,7 @@ impl xhr_transport::XMLHttpRequestTransport for XHR {
 fn fixture() -> Page {
     let registry = browser::CreateLayoutRegistry();
     let mut constraints = browser::CreateBrowserConstraints(800, 400);
-    constraints.fonts = vec![layout::input::FontFace {
+    constraints.fonts = vec![layout::values::FontFace {
         family: "sans-serif".into(),
         bytes: include_bytes!("../../../assets/fonts/Roboto-Regular.ttf")
             .as_slice()

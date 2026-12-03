@@ -19,8 +19,8 @@ use interaction_hit_testing::{
         ResidentLayer,
     },
 };
-use layout::output::LayoutOutput;
-use layout::paint::PaintFragmentCursor;
+use layout::result::LayoutOutput;
+use layout::result::PaintFragmentCursor;
 
 pub type PointerHitResult = HitTestResult<'static, ()>;
 pub struct PointerHit {
@@ -308,7 +308,7 @@ impl AdjustmentContext<'_, '_, '_, '_> {
     fn Layout<'a>(
         &'a self,
         node: &dom::Node,
-    ) -> Option<layout::output::LayoutNode<'a>> {
+    ) -> Option<layout::result::LayoutNode<'a>> {
         self.query.layout.Node(node.Id())
     }
 }

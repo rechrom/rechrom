@@ -5,7 +5,11 @@ use support::test_thread;
 
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use layout::{paint::FragmentPaintData, input::{FontFace, TransformMatrix}, testing::{LayoutObject, LayoutObjectFactoryScope}};
+use layout::{
+    result::FragmentPaintData,
+    values::{FontFace, TransformMatrix},
+    testing::{LayoutObject, LayoutObjectFactoryScope},
+};
 use paint::{
     testing::geometry_mapper::{MapRectToRoot, MultiplyTransforms},
     artifact::{DisplayItemType, PaintArtifact, PaintRect},

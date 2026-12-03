@@ -13,11 +13,11 @@
 //! call per pass. The painter's state stays this one value on the caller's
 //! stack, borrowed by the line pass.
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 
 use foundation::gfx;
-use layout::paint::line_relative_rect::LineRelativeRect;
+use layout::result::line_relative_rect::LineRelativeRect;
 use paint_artifact::{PaintPhase, PaintRect};
 
 use crate::paint_context::PaintContext;

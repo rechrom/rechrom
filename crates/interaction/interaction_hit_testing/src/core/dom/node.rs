@@ -140,7 +140,7 @@ impl NodeContext {
         let document = owner.GetDocument();
         Some(document.NodeHandle(document.FindNodeById(id)?))
     }
-    /// The DOM node a native layout::input::Node stands for. A generated
+    /// The DOM node a native layout::values::Node stands for. A generated
     /// node without its own DOM node names its hit-test owner (the DOM
     /// PseudoElement, LayoutObject::NodeForHitTest).
     pub fn NodeForNative(&self, native: &NativeNode) -> Option<dom::Node> {

@@ -75,7 +75,7 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
         self.frame.CurrentTouchActionForGesture()
     }
     /// DragController's DragCaret selection while connected (drag_caret.cc).
-    pub fn DragCaretSelection(&self) -> Option<layout::editing::DOMSelection> {
+    pub fn DragCaretSelection(&self) -> Option<layout::values::DOMSelection> {
         self.frame.DragCaretSelection()
     }
     /// Element::hasPointerCapture → EventHandler::HasPointerCapture

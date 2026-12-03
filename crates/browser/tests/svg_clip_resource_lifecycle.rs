@@ -4,7 +4,11 @@ use support::test_thread;
 
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use layout::{paint::{FragmentPaintData, PaintFragmentCursor}, fragment::{LayoutResultHandle, ResidentBoxGeometry as _}, input::FontFace, testing::{LayoutObject, LayoutObjectFactoryScope}};
+use layout::{
+    result::{FragmentPaintData, PaintFragmentCursor, LayoutResultHandle, ResidentBoxGeometry as _},
+    values::FontFace,
+    testing::{LayoutObject, LayoutObjectFactoryScope},
+};
 use paint::artifact::PaintArtifact;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
@@ -511,7 +515,7 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
 fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
     test_thread::run(|| {
         use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMShadowRootMode};
-        use layout::paint_input::SvgClipGeometry;
+        use layout::values::SvgClipGeometry;
         use layout::{LayoutEngine, mutation::LayoutMutation};
         let _heap = foundation::LayoutHeapScope::new();
         let mut owner = html::html_parser::ParseHTML(
@@ -615,7 +619,7 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
             .unwrap();
         assert_eq!(own_clip.reference_scope, Some(shadow_scope));
         assert_eq!(inherited_clip.reference_scope, Some(document_scope));
-        let width = |clip: &layout::paint_input::ClipPathPaint| match clip
+        let width = |clip: &layout::values::ClipPathPaint| match clip
             .reference_graph
             .as_ref()
             .unwrap()
@@ -947,7 +951,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
             .as_ref()
             .unwrap();
         match graph.children[0].geometry.as_ref().unwrap() {
-            layout::paint_input::SvgClipGeometry::kRect { width, .. } => {
+            layout::values::SvgClipGeometry::kRect { width, .. } => {
                 assert_eq!(width.value, 50.)
             }
             _ => panic!("expected rectangle resource"),
@@ -958,7 +962,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
 mod active_filter_inventory {
     use super::*;
     use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMShadowRootMode};
-    use layout::paint_input::{SvgFilterGraph, SvgFilterInput, SvgFilterPrimitiveKind, SvgLightSource, SvgTransferFunction};
+    use layout::values::{SvgFilterGraph, SvgFilterInput, SvgFilterPrimitiveKind, SvgLightSource, SvgTransferFunction};
 
     fn element(
         owner: &mut dom::DOM,
@@ -1118,7 +1122,7 @@ mod active_filter_inventory {
             assert!(graph.primitives[0].region.width.unwrap().percentage);
             assert_eq!(
                 graph.primitives[0].input,
-                layout::paint_input::SvgFilterInput::kNamed(
+                layout::values::SvgFilterInput::kNamed(
                     " SourceAlpha ".into()
                 )
             );

@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
-use layout::input::Offset;
-use layout::paint_input::{PaintShaderKind, PaintSpreadMethod};
+use layout::values::Offset;
+use layout::values::{PaintShaderKind, PaintSpreadMethod};
 use std::collections::HashMap;
 
 extern crate layout as _;

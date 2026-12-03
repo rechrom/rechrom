@@ -1,10 +1,10 @@
 #![allow(non_snake_case, non_upper_case_globals)]
 
-use layout::fragment::LayoutResultHandle;
+use layout::result::LayoutResultHandle;
 #[cfg(test)]
-use layout::paint::FragmentPaintData;
-use layout::input::{ConstraintSpace, OverscrollType, Size, ViewportGeometry};
-use layout::input::{ControlThemeMetrics, IntSize, ScrollbarThemeMetrics};
+use layout::result::FragmentPaintData;
+use layout::values::{ConstraintSpace, OverscrollType, Size, ViewportGeometry};
+use layout::values::{ControlThemeMetrics, IntSize, ScrollbarThemeMetrics};
 use layout::LayoutRegistry;
 pub use layout::LayoutEngine;
 use std::cell::RefCell;

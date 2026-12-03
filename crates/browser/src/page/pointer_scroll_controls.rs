@@ -7,7 +7,7 @@ use interaction::{
 };
 use interaction::embedder::scroll::{ScrollbarGesture, ScrollbarThumbUse};
 use layout::mutation::{LayoutMutation, PointerMutation};
-use layout::scroll::{Scrollbar, NativePointerResizeArea};
+use layout::{object::Scrollbar, queries::NativePointerResizeArea};
 impl PageState {
     /// The scrollbar has no resident composited PaintedScrollbarLayer:
     /// Blink's ordinary targeted scrollbar paint invalidation, in the owning
@@ -132,7 +132,7 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
     fn ScrollbarInteraction(
         &self,
         owner: &Persistent<Scrollbar>,
-        event: layout::scroll::NativeScrollbarInteraction,
+        event: layout::values::NativeScrollbarInteraction,
     ) -> io::Result<()> {
         let state = self.state();
         // A Browser Page is an ordinary LocalFrame, including browser chrome.

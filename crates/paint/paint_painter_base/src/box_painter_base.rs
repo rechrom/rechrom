@@ -14,10 +14,10 @@
 //! through the borrowed [`PainterRegistry`].
 
 #[allow(unused_imports)]
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 
-use layout::input::PaintStyle;
-use layout::paint::FragmentPaintData;
+use layout::values::PaintStyle;
+use layout::result::FragmentPaintData;
 use paint_artifact::PaintRect;
 use paint_input_types::layout_input::{Edges, Offset, Size};
 use paint_input_types::layout_input_types::Color;

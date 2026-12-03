@@ -195,9 +195,9 @@ impl FrameIntersectionTarget {
                     return Err(RequiredIntersectionMechanism::CrossFrameGeometry);
                 }
                 Some(if root.IsDocumentRoot() {
-                    layout::output::NativeIntersectionRoot::Document
+                    layout::result::NativeIntersectionRoot::Document
                 } else {
-                    layout::output::NativeIntersectionRoot::Element(root.NodeId())
+                    layout::result::NativeIntersectionRoot::Element(root.NodeId())
                 })
             }
         };

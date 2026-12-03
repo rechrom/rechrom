@@ -48,8 +48,8 @@ use crate::core::input::event_handler_cursor as source_cursor;
 use crate::core::input::event_handler_cursor::CursorHitTestResult;
 use foundation::gfx;
 use interaction_hit_testing::core::dom::node::NodeContext;
-use layout::output::LayoutOutput;
-use layout::paint::PaintFragmentCursor;
+use layout::result::LayoutOutput;
+use layout::result::PaintFragmentCursor;
 use std::rc::Rc;
 
 /// The diagnostics of the query whose nodes a cursor reads.
@@ -103,7 +103,7 @@ impl interaction_hit_testing::resident::query_services::ResidentQueryViewport
 
 fn CSSPoint(
     fragments: PaintFragmentCursor<'_>,
-    point: layout::input::Offset,
+    point: layout::values::Offset,
 ) -> foundation::PhysicalOffset {
     let zoom = fragments
         .DocumentResources()
@@ -120,7 +120,7 @@ fn CSSPoint(
 /// (event_handler.cc:525-535).
 fn HitTestPreparedResident(
     document: &crate::ownership::InteractionDocument,
-    point: layout::input::Offset,
+    point: layout::values::Offset,
     query: &PreparedResidentCursorQuery<'_>,
     extra_flags: u32,
 ) -> Result<(ResidentCursorHitResult, CursorGap), ResidentCursorError> {
@@ -206,7 +206,7 @@ pub struct PreparedResidentCursorHit {
 /// EventHandler::SelectCursor's hit test for a cursor update at `point`.
 pub fn PrepareResidentCursor(
     document: &crate::ownership::InteractionDocument,
-    point: layout::input::Offset,
+    point: layout::values::Offset,
     query: PreparedResidentCursorQuery<'_>,
 ) -> Result<PreparedResidentCursorHit, ResidentCursorError> {
     let (result, _) = HitTestPreparedResident(document, point, &query, 0)?;
@@ -306,7 +306,7 @@ fn PrepareEventHandlerCursor(
 /// ScrollableAreaTraversal. No alternate fragment walk or scroll tree exists.
 pub fn QueryPreparedResidentScrollContainer(
     document: &crate::ownership::InteractionDocument,
-    point: layout::input::Offset,
+    point: layout::values::Offset,
     query: PreparedResidentCursorQuery<'_>,
 ) -> Result<Option<foundation::CompositorElementId>, ResidentCursorError> {
     let (result, _) = HitTestPreparedResident(document, point, &query, 0)?;
@@ -332,7 +332,7 @@ pub fn QueryPreparedResidentScrollContainer(
 /// Layout supplies the original object's inline classification and bounds.
 pub fn QueryPreparedResidentBlockBounds(
     document: &crate::ownership::InteractionDocument,
-    point: layout::input::Offset,
+    point: layout::values::Offset,
     query: PreparedResidentCursorQuery<'_>,
 ) -> Result<gfx::Rect, ResidentCursorError> {
     let (mut result, _) = HitTestPreparedResident(

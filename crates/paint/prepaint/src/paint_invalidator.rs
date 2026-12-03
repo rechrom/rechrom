@@ -7,10 +7,10 @@ use std::collections::HashSet;
 use std::ptr::NonNull;
 
 use foundation::{IsFullPaintInvalidationReason, PaintInvalidationReason};
-use layout::fragment::{FragmentKind, PrePaintSourceObject, ResidentBoxGeometry as _};
-use layout::paint::{FragmentPaintData, PaintFragmentCursor};
-use layout::views::paint_layer::PaintLayer;
-use layout::input::Display;
+use layout::result::{FragmentKind, PrePaintSourceObject, ResidentBoxGeometry as _};
+use layout::result::{FragmentPaintData, PaintFragmentCursor};
+use layout::queries::paint_layer::PaintLayer;
+use layout::values::Display;
 use paint_input_types::layout_input::Offset;
 
 /// Source: `paint_invalidator.h:20-72`.

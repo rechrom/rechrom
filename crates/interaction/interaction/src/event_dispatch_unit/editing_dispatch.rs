@@ -25,7 +25,7 @@ use interaction_event_dispatch::core::{
     },
     events::input_event::InputType,
 };
-use layout::editing::SelectionState;
+use layout::values::SelectionState;
 
 use super::dispatcher::EventDispatcher;
 

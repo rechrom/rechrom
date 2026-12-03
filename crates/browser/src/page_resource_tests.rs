@@ -9,7 +9,7 @@ use image_decoder::skia_image_decoder::SkiaImageDecoder;
 use javascript::{
     javascript_runtime::JavaScriptRuntime, quickjs_javascript_runtime::QuickJsJavaScriptRuntime,
 };
-use layout::input::FontFace;
+use layout::values::FontFace;
 use script_loading::script_scheduler::{ScriptLoadClient, ScriptScheduler};
 use std::{cell::RefCell, io, path::PathBuf, rc::Rc};
 use url_loader::{RequestDestination, URLLoadOperation, URLLoader, URLRequest, URLResponse};

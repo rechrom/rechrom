@@ -257,7 +257,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
             point.y().round() as i32,
         ))
     }
-    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::output::LayoutOutput<'_>)) -> bool {
+    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::result::LayoutOutput<'_>)) -> bool {
         let Ok((frame, runtime, _)) = self.Owners() else {
             return false;
         };

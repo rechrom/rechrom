@@ -6,7 +6,7 @@
 //! each engine owns its state and invalidation, like LocalFrameView lifecycle wiring.
 pub(crate) mod canvas_2d;
 use paint::artifact::DocumentImageContainerRecords as _;
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use crate::interaction_services::PageInteraction;
 mod main_compositor_effect;
 pub use main_compositor_effect::{CompositorMainThreadEffect, PresentationUnavailableReason};
@@ -40,10 +40,13 @@ use javascript::javascript_runtime::{
     JavaScriptRuntime,
 };
 use javascript::script_engine::ScriptEngine;
-use layout::fragment::LayoutResultHandle;
+use layout::result::LayoutResultHandle;
 use layout::lifecycle::LayoutUpdateKind;
-use layout::paint::{LayoutPaintOutput, PaintFragmentCursor};
-use layout::{editing::DocumentSelection, fragment::FragmentKind, paint::PaintResources, input::{ConstraintSpace, Offset, Color}};
+use layout::result::{LayoutPaintOutput, PaintFragmentCursor};
+use layout::{
+    values::{DocumentSelection, ConstraintSpace, Offset, Color},
+    result::{FragmentKind, PaintResources},
+};
 pub use loader::LoaderStatus;
 use loader::LoaderEffect;
 use script_loading::{script_scheduler::ScriptLoadClient, LoaderEngine, LoaderScriptHost};
@@ -1038,7 +1041,7 @@ struct PageState {
     document_font_inputs: PageDocumentFontInputs,
     system_fonts: RefCell<crate::font_session::SystemFontSession>,
     interaction: Rc<RefCell<UserInteractionState>>,
-    layout_editing: Rc<layout::editing::LayoutEditingState>,
+    layout_editing: Rc<layout::values::LayoutEditingState>,
     interaction_text_settings:
         RefCell<Option<interaction::embedder::hit_test::InteractionTextSettings>>,
     blocking_wheel_registry_dirty: Cell<bool>,
@@ -1323,7 +1326,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
         let result = state.client.borrow().StartSystemDrag(request);
         result
     }
-    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::output::LayoutOutput<'_>)) -> bool {
+    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::result::LayoutOutput<'_>)) -> bool {
         let Some(state) = self.0.upgrade() else {
             return false;
         };
@@ -1489,7 +1492,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
 impl PageMouseFrameGeometry {
     fn CurrentSelection(
         state: &PageState,
-    ) -> Option<layout::editing::DOMSelection> {
+    ) -> Option<layout::values::DOMSelection> {
         let owner = state.document.borrow();
         interaction::embedder::editing::CurrentDOMSelectionForFocus(
             owner.GetDocument(),
@@ -2255,7 +2258,7 @@ impl PageState {
     /// programmatic animator owner.
     fn ApplyNativeScrollResult(
         &self,
-        result: layout::scroll::NativeScrollResult,
+        result: layout::values::NativeScrollResult,
     ) {
         let did_scroll = result.did_scroll;
         for update in result.offsets {
@@ -2307,7 +2310,7 @@ impl PageState {
             pending.into_iter().fold(false, |changed, pending| {
                 (pending.document_identity == document_identity
                     && layout.ApplyMutation(layout::mutation::LayoutMutation::Selection(
-                        layout::views::selection::SelectionMutation::InvalidateTextOverflowLayoutForNode {
+                        layout::queries::selection::SelectionMutation::InvalidateTextOverflowLayoutForNode {
                             node_id: pending.node_id,
                         },
                     )))
@@ -3111,7 +3114,7 @@ impl PageState {
                 if !metric.EnsureLayoutOutputForNode(id) {
                     return None;
                 }
-                let query = layout::output::LayoutMetric::try_from(name).ok()?;
+                let query = layout::result::LayoutMetric::try_from(name).ok()?;
                 let layout = metric.layout_engine.borrow();
                 let output = layout.Output()?;
                 output.Node(id).map_or(Some(0.0), |node| node.Metric(query))
@@ -4521,7 +4524,7 @@ impl Page {
     ) -> io::Result<bool> {
         fn collect(
             node: PaintFragmentCursor<'_>,
-            images: &[layout::input::PaintImage],
+            images: &[layout::values::PaintImage],
             device_pixel_ratio: f64,
             preferred_color_scheme: u8,
             output: &mut BTreeMap<u64, Vec<image_resource::ContainerKey>>,
@@ -5030,7 +5033,7 @@ impl Page {
     pub fn SetTrackedElementSubRect(
         &mut self,
         node_id: u64,
-        tracked: layout::input::TrackedElementSubRect,
+        tracked: layout::values::TrackedElementSubRect,
     ) -> bool {
         let changed = self
             .state
@@ -5947,7 +5950,7 @@ impl Page {
             scripts.ResizeViewport(width, height, device_scale);
         }
         self.state.ResizeLayoutViewport(document::ViewportMutation {
-            size: layout::input::Size { width, height },
+            size: layout::values::Size { width, height },
         });
         self.FinishInputTask()
     }
@@ -6354,7 +6357,7 @@ impl Page {
                 .layout_engine
                 .borrow_mut()
                 .ApplyMutation(layout::mutation::LayoutMutation::Selection(
-                    layout::views::selection::SelectionMutation::InvalidateBlockCaretText {
+                    layout::queries::selection::SelectionMutation::InvalidateBlockCaretText {
                         anchors: &block_text_invalidations,
                     },
                 ));

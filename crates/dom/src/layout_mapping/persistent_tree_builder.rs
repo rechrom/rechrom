@@ -6,13 +6,9 @@ use crate::persistent_document::{
 use crate::svg_path_parser::ParseSVGPathDefault;
 use crate::{Document, UserInteractionState, DOM};
 use foundation::TransformMatrix;
-use layout::input::{
-    ComputedStyle, DocumentRole, ElementData, EmbeddedContentKind, FocusedImageMapArea,
-    FormControlType, ImageMapAreaShape, NodeKind, SvgTextPathData, SvgUseData, SvgViewBoxData,
-    TextAreaSizing, TextFieldSizing,
-};
+use layout::values::{ComputedStyle, DocumentRole, ElementData, EmbeddedContentKind, FocusedImageMapArea, FormControlType, ImageMapAreaShape, NodeKind, SvgTextPathData, SvgUseData, SvgViewBoxData, TextAreaSizing, TextFieldSizing};
 use layout::mutation::{LayoutMutation, LayoutTreeUpdate};
-use layout::mutation::LayoutObject;
+use layout::object::LayoutObject;
 #[cfg(test)]
 use layout::LayoutEngine;
 use layout_style::style::appearance::AppearanceValue;
@@ -61,12 +57,12 @@ fn ResolveFocusedImageMapArea(
     let source = unsafe { resolved.computed_style_owner.Get().as_ref() }?;
     let (shape, coordinates) = ResolveImageMapAreaGeometry(document, area)?;
     Some(
-        layout::input::FocusedImageMapArea {
+        layout::values::FocusedImageMapArea {
             shape,
             coordinates,
             has_outline: source.HasOutline(),
             outline_style_is_auto: source.OutlineStyleIsAuto(),
-            outline_color: layout::paint_input::StyleColor(
+            outline_color: layout::values::StyleColor(
                 source,
                 source.OutlineColor(),
             ),
@@ -1044,7 +1040,7 @@ fn FindFirstLetterCandidate<'a>(
 struct FirstLetterInsertion<'a> {
     originating_index: usize,
     originating_id: u64,
-    svg_clip_resources: layout::paint_input::SvgClipResourceBinding,
+    svg_clip_resources: layout::values::SvgClipResourceBinding,
     pseudo: &'a PseudoElement,
     candidate: FirstLetterCandidate<'a>,
     consumed: bool,
@@ -1059,7 +1055,7 @@ fn AppendInitialLetter(
     name: &str,
     generated: bool,
     svg_filter_graphs: &std::sync::Arc<
-        Vec<layout::paint_input::SvgFilterGraph>,
+        Vec<layout::values::SvgFilterGraph>,
     >,
 ) {
     let data = ElementData {
@@ -1070,7 +1066,7 @@ fn AppendInitialLetter(
         .expect("first-letter pseudo style must be owned");
     let resolved_resources = document.ResolvedStyleResourcesFor(insertion.originating_index);
     let replaced_image_shader = None;
-    let resources = layout::input::StyleResourceBindings::FromParts(
+    let resources = layout::values::StyleResourceBindings::FromParts(
         svg_filter_graphs,
         &insertion.svg_clip_resources,
         &resolved_resources.svg_mask_resource,
@@ -1131,9 +1127,9 @@ fn AppendListMarker(
     id: u64,
     parent: *mut LayoutObject,
     item_style: &StyleComputedStyle,
-    svg_clip_resources: &layout::paint_input::SvgClipResourceBinding,
+    svg_clip_resources: &layout::values::SvgClipResourceBinding,
     svg_filter_graphs: &std::sync::Arc<
-        Vec<layout::paint_input::SvgFilterGraph>,
+        Vec<layout::values::SvgFilterGraph>,
     >,
     marker_pseudo: Option<&PseudoElement>,
     pseudo_parent: usize,
@@ -1154,7 +1150,7 @@ fn AppendListMarker(
         return;
     };
     let marker_image = (!marker_has_custom_content)
-        .then(|| layout::input::ProjectListMarkerImage(marker_style))
+        .then(|| layout::values::ProjectListMarkerImage(marker_style))
         .flatten();
     let marker_text = if marker_has_custom_content {
         marker_pseudo.map_or_else(String::new, |pseudo| pseudo.text.clone())
@@ -1173,7 +1169,7 @@ fn AppendListMarker(
     }
     let resolved_resources = document.ResolvedStyleResourcesFor(originating_index);
     let replaced_image_shader = None;
-    let resources = layout::input::StyleResourceBindings::FromParts(
+    let resources = layout::values::StyleResourceBindings::FromParts(
         svg_filter_graphs,
         svg_clip_resources,
         &resolved_resources.svg_mask_resource,
@@ -1255,7 +1251,7 @@ fn AppendListMarker(
                                 }
                             }
                             let image_resources =
-                        layout::input::StyleResourceBindings::FromParts(
+                        layout::values::StyleResourceBindings::FromParts(
                             svg_filter_graphs,
                             svg_clip_resources,
                             &resolved_resources.svg_mask_resource,
@@ -1280,7 +1276,7 @@ fn AppendListMarker(
                 }
             } else if let Some(image) = marker_image {
                 let image_resources =
-                    layout::input::StyleResourceBindings::FromParts(
+                    layout::values::StyleResourceBindings::FromParts(
                         svg_filter_graphs,
                         svg_clip_resources,
                         &resolved_resources.svg_mask_resource,
@@ -1367,10 +1363,10 @@ fn AppendOverscrollAreaParents(
     container: usize,
     parent: *mut LayoutObject,
     svg_filter_graphs: &std::sync::Arc<
-        Vec<layout::paint_input::SvgFilterGraph>,
+        Vec<layout::values::SvgFilterGraph>,
     >,
     svg_clip_path_graphs: &std::sync::Arc<
-        layout::paint_input::SvgClipResourceSnapshot,
+        layout::values::SvgClipResourceSnapshot,
     >,
 ) {
     if !unsafe { &*parent }.IsBox() {
@@ -1402,7 +1398,7 @@ fn AppendOverscrollAreaParents(
         );
         let resolved = document.ResolvedStyleResourcesFor(area);
         let image = None;
-        let resources = layout::input::StyleResourceBindings::FromParts(
+        let resources = layout::values::StyleResourceBindings::FromParts(
             svg_filter_graphs,
             &clip,
             &resolved.svg_mask_resource,
@@ -1448,10 +1444,10 @@ fn AppendPseudoElement(
     before: bool,
     mut first: Option<&mut FirstLetterInsertion<'_>>,
     svg_filter_graphs: &std::sync::Arc<
-        Vec<layout::paint_input::SvgFilterGraph>,
+        Vec<layout::values::SvgFilterGraph>,
     >,
     svg_clip_path_graphs: &std::sync::Arc<
-        layout::paint_input::SvgClipResourceSnapshot,
+        layout::values::SvgClipResourceSnapshot,
     >,
 ) {
     let Some(p) = pseudo else {
@@ -1469,7 +1465,7 @@ fn AppendPseudoElement(
     );
     let resolved_resources = document.ResolvedStyleResourcesFor(originating_index);
     let replaced_image_shader = None;
-    let resources = layout::input::StyleResourceBindings::FromParts(
+    let resources = layout::values::StyleResourceBindings::FromParts(
         svg_filter_graphs,
         &clip_resources,
         &resolved_resources.svg_mask_resource,
@@ -1663,7 +1659,7 @@ fn AppendPseudoElement(
                     }
                     let image_bit = 1u64 << if before { 44 } else { 43 };
                     let image_resources =
-                        layout::input::StyleResourceBindings::FromParts(
+                        layout::values::StyleResourceBindings::FromParts(
                             svg_filter_graphs,
                             &clip_resources,
                             &resolved_resources.svg_mask_resource,
@@ -1699,10 +1695,10 @@ fn AppendChildren<'a>(
     flattened: Option<(usize, &'a StyleComputedStyle)>,
     first: Option<&mut FirstLetterInsertion<'a>>,
     svg_filter_graphs: &std::sync::Arc<
-        Vec<layout::paint_input::SvgFilterGraph>,
+        Vec<layout::values::SvgFilterGraph>,
     >,
     svg_clip_path_graphs: &std::sync::Arc<
-        layout::paint_input::SvgClipResourceSnapshot,
+        layout::values::SvgClipResourceSnapshot,
     >,
 ) {
     let children = AttachmentChildren(document, index);
@@ -1729,10 +1725,10 @@ fn AppendSelectedChildren<'a>(
     flattened: Option<(usize, &'a StyleComputedStyle)>,
     mut first: Option<&mut FirstLetterInsertion<'a>>,
     svg_filter_graphs: &std::sync::Arc<
-        Vec<layout::paint_input::SvgFilterGraph>,
+        Vec<layout::values::SvgFilterGraph>,
     >,
     svg_clip_path_graphs: &std::sync::Arc<
-        layout::paint_input::SvgClipResourceSnapshot,
+        layout::values::SvgClipResourceSnapshot,
     >,
     children: &[usize],
 ) {
@@ -1798,7 +1794,7 @@ fn AppendSelectedChildren<'a>(
                     let resolved_resources = document.ResolvedStyleResourcesFor(style_index);
                     let replaced_image_shader = None;
                     let resources =
-                        layout::input::StyleResourceBindings::FromParts(
+                        layout::values::StyleResourceBindings::FromParts(
                             svg_filter_graphs,
                             &clip,
                             &resolved_resources.svg_mask_resource,
@@ -1956,7 +1952,7 @@ fn AppendSelectedChildren<'a>(
         let attached_style = unsafe { adjusted_style.as_ref() }.unwrap_or(source_style);
         let resolved_resources = document.ResolvedStyleResourcesFor(child);
         let replaced_image_shader = None;
-        let resources = layout::input::StyleResourceBindings::FromParts(
+        let resources = layout::values::StyleResourceBindings::FromParts(
             svg_filter_graphs,
             &clip_resources,
             &resolved_resources.svg_mask_resource,
@@ -2096,7 +2092,7 @@ fn AppendSelectedChildren<'a>(
                 let button_resolved_resources = document.ResolvedStyleResourcesFor(button_index);
                 let replaced_image_shader = None;
                 let button_resources =
-                    layout::input::StyleResourceBindings::FromParts(
+                    layout::values::StyleResourceBindings::FromParts(
                         svg_filter_graphs,
                         &button_clip,
                         &button_resolved_resources.svg_mask_resource,
@@ -2149,7 +2145,7 @@ fn AppendSelectedChildren<'a>(
                 let status_resolved_resources = document.ResolvedStyleResourcesFor(status_index);
                 let replaced_image_shader = None;
                 let status_resources =
-                    layout::input::StyleResourceBindings::FromParts(
+                    layout::values::StyleResourceBindings::FromParts(
                         svg_filter_graphs,
                         &status_clip,
                         &status_resolved_resources.svg_mask_resource,
@@ -2279,7 +2275,7 @@ fn AppendSelectedChildren<'a>(
                         document.ResolvedStyleResourcesFor(placeholder);
                     let replaced_image_shader = None;
                     let placeholder_resources =
-                        layout::input::StyleResourceBindings::FromParts(
+                        layout::values::StyleResourceBindings::FromParts(
                             svg_filter_graphs,
                             &placeholder_clip,
                             &placeholder_resolved_resources.svg_mask_resource,
@@ -2352,7 +2348,7 @@ fn AppendSelectedChildren<'a>(
             let editor_resolved_resources = document.ResolvedStyleResourcesFor(editor_index);
             let replaced_image_shader = None;
             let editor_resources =
-                layout::input::StyleResourceBindings::FromParts(
+                layout::values::StyleResourceBindings::FromParts(
                     svg_filter_graphs,
                     &editor_clip,
                     &editor_resolved_resources.svg_mask_resource,
@@ -2653,7 +2649,7 @@ pub fn EmitLayoutMutations(
         );
         let resolved_resources = document.ResolvedStyleResourcesFor(index);
         let replaced_image_shader = None;
-        let root_resources = layout::input::StyleResourceBindings::FromParts(
+        let root_resources = layout::values::StyleResourceBindings::FromParts(
             &svg_filter_graphs,
             &root_clip_resources,
             &resolved_resources.svg_mask_resource,

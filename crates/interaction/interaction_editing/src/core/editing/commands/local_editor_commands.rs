@@ -34,7 +34,7 @@ use interaction_event_dispatch::core::dom::events::{
     event::{Event, EventInterface, EventRef},
     event_dispatch_result::DispatchEventResult,
 };
-use layout::editing::{DOMSelection, EditingPosition, EditingTextAffinity};
+use layout::values::{DOMSelection, EditingPosition, EditingTextAffinity};
 
 /// The mark and transpose commands' frame leaves (editor_command.cc).
 pub struct ExtendedContext<'a>(&'a dyn EditingEventDispatch, u128);
@@ -233,7 +233,7 @@ impl MovementContext<'_> {
             .is_some_and(|node| document.IsConnectedToDocument(node))
     }
     pub(crate) fn SelectAllChildren(&self, root: u64, canonicalize: bool) -> S {
-        use layout::editing::{DOMSelection, EditingPosition, EditingTextAffinity};
+        use layout::values::{DOMSelection, EditingPosition, EditingTextAffinity};
         let selection = {
             let owner = self.0.Document().borrow();
             let document = owner.GetDocument();

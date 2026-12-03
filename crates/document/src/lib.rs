@@ -11,7 +11,7 @@ use dom::{
     Document, DOM,
 };
 use html::markup_fragment::ParseInnerHTMLFragment;
-use layout::input::{ConstraintSpace, Offset, Size};
+use layout::values::{ConstraintSpace, Offset, Size};
 use layout_style::style::scroll_enums::mojom::blink::ScrollType;
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},

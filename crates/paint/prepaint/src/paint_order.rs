@@ -1,9 +1,9 @@
 #![allow(non_snake_case)]
 
-use layout::fragment::ResidentBoxGeometry as _;
-use layout::fragment::FragmentKind;
-use layout::paint::FragmentPaintData;
-use layout::input::{NodeKind, Position};
+use layout::result::ResidentBoxGeometry as _;
+use layout::result::FragmentKind;
+use layout::result::FragmentPaintData;
+use layout::values::{NodeKind, Position};
 use paint_input_types::paint_input::PaintBlendMode;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -181,7 +181,7 @@ pub struct TextIterator<'a> {
     needs_another_newline: bool,
     should_stop: bool,
     last_text_node: Option<u64>,
-    text_cursor: Option<layout::editing::EditingTextRunCursor<'a>>,
+    text_cursor: Option<layout::result::EditingTextRunCursor<'a>>,
     behavior: TextIteratorBehavior,
     state: TextIteratorTextState<u64>,
     shadow_depth: usize,

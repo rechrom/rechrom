@@ -3,7 +3,7 @@ mod support;
 use support::test_thread;
 
 use browser::page::Page;
-use layout::input::FontFace;
+use layout::values::FontFace;
 use paint::artifact::PaintArtifact;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};

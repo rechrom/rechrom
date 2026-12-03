@@ -14,8 +14,8 @@ use foundation::{gfx, EUserDrag};
 use interaction_default::core::page::drag_controller::DragLayoutCursor;
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
-use layout::output::LayoutOutput;
-use layout::scroll::NativeMouseCoordinateLayout;
+use layout::result::LayoutOutput;
+use layout::queries::NativeMouseCoordinateLayout;
 
 /// Runs `read` over the frame's resident LayoutView; None without one.
 pub fn WithFrameLayout<T>(

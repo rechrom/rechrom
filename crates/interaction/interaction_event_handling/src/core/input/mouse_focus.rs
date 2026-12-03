@@ -19,7 +19,7 @@ use interaction_focus::core::{
     dom::{document_focus::DocumentFocus, element::SelectionBehaviorOnFocus, focus_params::FocusTrigger},
     page::{focus_controller::FocusEventDispatch, focus_navigation_owner::PageFocusNavigation},
 };
-use layout::editing::SelectionState;
+use layout::values::SelectionState;
 use std::rc::Rc;
 
 use super::mouse_event_manager::{MouseEventManager, MouseEventManagerState};

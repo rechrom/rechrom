@@ -27,8 +27,8 @@ use std::collections::HashSet;
 use std::sync::{Arc, Weak};
 
 use foundation::TrustedIdentityHashMap as HashMap;
-use layout::fragment::ResidentBoxGeometry as _;
-use layout::paint::{FragmentPaintData, PaintFragmentCursor};
+use layout::result::ResidentBoxGeometry as _;
+use layout::result::{FragmentPaintData, PaintFragmentCursor};
 
 use crate::fragment_data::PrePaintFragmentData;
 use crate::pre_paint_tree_walk::PrePaintTreeWalk;

@@ -932,7 +932,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
         })),
         read_metric: Some(Box::new(move |element: dom::Element, name: &str| {
             let id = element.Id();
-            let query = layout::output::LayoutMetric::try_from(name).ok()?;
+            let query = layout::result::LayoutMetric::try_from(name).ok()?;
             metric
                 .layout
                 .borrow()
@@ -1340,7 +1340,7 @@ impl LocalFrameWindow {
 /// LayoutObjects (`LayoutNode::InnerTextLayoutFacts` / `ForEachInnerTextRun`)
 /// for `element`; the door of HTMLElement.innerText's getter.
 pub(crate) fn ElementInnerTextFromLayout(
-    output: Option<&layout::output::LayoutOutput<'_>>,
+    output: Option<&layout::result::LayoutOutput<'_>>,
     document: &dom::Document,
     element: dom::Element,
 ) -> Option<Vec<u16>> {

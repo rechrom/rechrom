@@ -13,9 +13,9 @@ use crate::{
 };
 use dom::InteractionStateMutation;
 use interaction_scrolling::core::input::event_handler::EventHandlerScrollRouting;
-use layout::input::Offset;
-use layout::paint::PaintFragmentCursor;
-use layout::editing::SelectionState;
+use layout::values::Offset;
+use layout::result::PaintFragmentCursor;
+use layout::values::SelectionState;
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 pub use interaction_hit_testing::resident::point_queries::ResidentFragmentSource as InteractionFragmentSource;
@@ -188,7 +188,7 @@ impl<'a> Interaction<'a> {
     pub(crate) fn WithSelectionState(
         emit: InteractionOutputEmitter,
         listeners: Option<EventListenerDispatcher<'a>>,
-        selections: Rc<layout::editing::SelectionState>,
+        selections: Rc<layout::values::SelectionState>,
         clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
     ) -> Self {
         Self {
@@ -329,7 +329,7 @@ impl<'a> Interaction<'a> {
     pub(crate) fn HandleNativeScrollbarActivities(
         &self,
         activities: Vec<
-            layout::scroll::NativeScrollbarActivity,
+            layout::values::NativeScrollbarActivity,
         >,
     ) -> std::io::Result<()> {
         let controls = self
@@ -844,11 +844,11 @@ impl<'a> Interaction<'a> {
         &self,
         document: &InteractionDocument,
     ) -> Option<DOMSelectionSnapshot> {
-        use layout::editing::EditingPositionAnchorType as A;
+        use layout::values::EditingPositionAnchorType as A;
         let selection = self.FrameSelectionOwner()?.Current()?;
         let owner = document.borrow();
         let document = owner.GetDocument();
-        let boundary = |position: layout::editing::EditingPosition| {
+        let boundary = |position: layout::values::EditingPosition| {
             let node = document.FindNodeById(position.node_id?)?;
             let point = match position.anchor {
                 A::OffsetInAnchor => dom::DOMBoundaryPoint {
@@ -890,11 +890,11 @@ impl<'a> Interaction<'a> {
         use interaction_editing::core::editing::set_selection_options::{
             SetSelectionBy, SetSelectionOptions,
         };
-        use layout::editing::{EditingPosition, EditingTextAffinity};
+        use layout::values::{EditingPosition, EditingTextAffinity};
         let Some(frame) = self.FrameSelectionOwner() else {
             return false;
         };
-        let selection = range.map(|range| layout::editing::DOMSelection {
+        let selection = range.map(|range| layout::values::DOMSelection {
             anchor: EditingPosition::new(range.start.node_id, range.start.offset),
             focus: EditingPosition::new(range.end.node_id, range.end.offset),
             affinity: EditingTextAffinity::Downstream,
@@ -980,10 +980,10 @@ impl<'a> Interaction<'a> {
             return false;
         };
         frame.SetSelection(
-            Some(layout::editing::DOMSelection {
-                anchor: layout::editing::EditingPosition::new(anchor.node_id, anchor.offset),
-                focus: layout::editing::EditingPosition::new(focus.node_id, focus.offset),
-                affinity: layout::editing::EditingTextAffinity::Downstream,
+            Some(layout::values::DOMSelection {
+                anchor: layout::values::EditingPosition::new(anchor.node_id, anchor.offset),
+                focus: layout::values::EditingPosition::new(focus.node_id, focus.offset),
+                affinity: layout::values::EditingTextAffinity::Downstream,
             }),
             interaction_editing::core::editing::set_selection_options::SetSelectionOptions {
                 should_close_typing: true,
@@ -1376,7 +1376,7 @@ impl<'a> Interaction<'a> {
             files,
         );
     }
-    pub(crate) fn DragCaretSelection(&self) -> Option<layout::editing::DOMSelection> {
+    pub(crate) fn DragCaretSelection(&self) -> Option<layout::values::DOMSelection> {
         // DragController's drag caret, while it is connected (drag_caret.cc).
         let caret = self.units.event_handling.DragController().DragCaret()?;
         if !caret.IsConnected() {

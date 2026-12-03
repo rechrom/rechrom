@@ -6,7 +6,7 @@
 
 use std::cell::RefCell;
 
-use layout::input::NodeKind;
+use layout::values::NodeKind;
 use paint_input_types::paint_input::PaintFilterType;
 use paint_artifact::PaintRect;
 use crate::paint_object::PaintObject;
@@ -114,7 +114,7 @@ mod tests {
     use crate::pre_paint_tree_walk::PaintTreeNode;
     use crate::paint_engine::DisplayItemType;
     use crate::PaintRecording;
-    use layout::paint::FragmentPaintData;
+    use layout::result::FragmentPaintData;
     use paint_input_types::FragmentPaintRect;
     use paint_input_types::layout_input::{BorderLineStyle, Offset, Size};
     use paint_input_types::layout_input_types::Color;

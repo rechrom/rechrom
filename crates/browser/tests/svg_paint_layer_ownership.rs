@@ -4,7 +4,11 @@ use support::test_thread;
 
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use layout::{paint::{FragmentPaintData, PaintFragmentCursor}, input::{FontFace, TrackedElementFrameToken, TrackedElementRelativeRect, TrackedElementSubRect, TrackedElementSubRectType}, testing::{LayoutObject, LayoutObjectFactoryScope}};
+use layout::{
+    result::{FragmentPaintData, PaintFragmentCursor},
+    values::{FontFace, TrackedElementFrameToken, TrackedElementRelativeRect, TrackedElementSubRect, TrackedElementSubRectType},
+    testing::{LayoutObject, LayoutObjectFactoryScope},
+};
 use paint::artifact::PaintArtifact;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
@@ -279,7 +283,7 @@ fn svg_shape_publishes_region_capture_bounds_before_cached_drawing() {
         }
 
         let source = foundation::DynamicTo::<
-            layout::input::Element,
+            layout::values::Element,
         >(native(&page, "capture").GetNode());
         assert_eq!(
             unsafe { &*source }.InputRegionCaptureCropId(),

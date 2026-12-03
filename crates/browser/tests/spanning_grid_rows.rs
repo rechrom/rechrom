@@ -3,7 +3,7 @@ mod support;
 use support::test_thread;
 
 use browser::page::Page;
-use layout::{paint::FragmentPaintData, input::{FontFace, Offset}};
+use layout::{result::FragmentPaintData, values::{FontFace, Offset}};
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -94,7 +94,7 @@ fn find_fragment<'a>(
         .find_map(|child| find_fragment(child, absolute, predicate))
 }
 
-fn item(page: &Page, name: &str) -> (Offset, layout::input::Size) {
+fn item(page: &Page, name: &str) -> (Offset, layout::values::Size) {
     let owner = page.Document();
     let doc = owner.GetDocument();
     let index = (0..doc.NodeCount())

@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
@@ -11,11 +11,11 @@ pub type FlatTransforms = Arc<[TransformMatrix]>;
 
 use foundation::{PaintInvalidationReason, TrustedIdentityHashMap as HashMap};
 
-use layout::fragment::FragmentKind;
-use layout::paint::{FragmentPaintData, TextCombinePaintData};
+use layout::result::FragmentKind;
+use layout::result::{FragmentPaintData, TextCombinePaintData};
 use paint_input_types::PaintResources;
-use layout::input::PaintStyle;
-use layout::input::{Display, FloatSide, NodeKind, Overflow, Position};
+use layout::values::PaintStyle;
+use layout::values::{Display, FloatSide, NodeKind, Overflow, Position};
 use paint_input_types::layout_input::{
     BorderLineStyle, Edges, Offset, PaintClipPathChild, PaintImage, PaintPathCommand, PaintPathVerb,
     Size, TransformMatrix,
@@ -26,7 +26,7 @@ use paint_input_types::paint_input::{
     PaintFilterType, PaintMaskImageState, PaintMaskLayer, PaintReflectionDirection, PaintTransform,
     SvgFilterPrimitiveKind,
 };
-use layout::paint::{PaintFragmentCursor, PaintFragmentLease};
+use layout::result::{PaintFragmentCursor, PaintFragmentLease};
 
 use crate::background_geometry::{ResolveBackgroundTile, ResolveBackgroundTileSize};
 use crate::block_paint_invalidator::BlockPaintInvalidator;
@@ -90,7 +90,7 @@ pub struct EmbeddedLocalFrameView {
 impl EmbeddedLocalFrameView {
     pub fn new(
         owner: PaintFragmentCursor<'_>,
-        layout: &layout::paint::LayoutPaintOutput,
+        layout: &layout::result::LayoutPaintOutput,
         cross_origin_to_parent: bool,
     ) -> Self {
         assert!(owner
@@ -272,7 +272,7 @@ fn StickyElementIdForClient(
 }
 
 fn BuildCompositorStickyConstraint(
-    sticky: layout::paint::StickyPositionPaintData,
+    sticky: layout::result::StickyPositionPaintData,
     parent: &Arc<TransformPaintPropertyNode>,
     pixel_snap_offset: Offset,
 ) -> Option<PaintCompositorStickyConstraint> {
@@ -4018,7 +4018,7 @@ struct PreviousVisit {
     filter_origin_tainted: bool,
     /// The roles of its ObjectPaintProperties slots.
     roles: Vec<PaintPropertyRole>,
-    gap_rules: Option<Arc<layout::paint::GapRulePaintData>>,
+    gap_rules: Option<Arc<layout::result::GapRulePaintData>>,
 }
 
 impl PreviousVisit {
@@ -4217,7 +4217,7 @@ const SKIP_REJECT_NO_DATA: usize = 7;
 /// addresses: the identity a skipped subtree's root must keep (a clean
 /// FragmentData keeps naming the fragment the walk visited).
 fn WalkedOwner(cursor: PaintFragmentCursor<'_>) -> (usize, usize) {
-    use layout::output::FragmentCursor;
+    use layout::result::FragmentCursor;
     match cursor.Cursor() {
         FragmentCursor::Physical { fragment, .. } => (fragment as *const _ as usize, 0),
         FragmentCursor::Inline {
@@ -5384,7 +5384,7 @@ impl PrePaintTreeWalk {
         &mut self,
         fragment: PaintFragmentSource<'_>,
         resident: &mut ResidentFragment,
-        old_gap_rules: Option<&layout::paint::GapRulePaintData>,
+        old_gap_rules: Option<&layout::result::GapRulePaintData>,
         old_paint_offset: Option<Offset>,
         new_paint_offset: Offset,
         invalidation_context: PaintInvalidatorContext,
@@ -6370,7 +6370,7 @@ impl PrePaintTreeWalk {
     /// walk (DirectlyUpdateTransformMatrix); one the direct path cannot
     /// update is built by the walk from the current style.
     pub fn Walk(&mut self, root: PaintFragmentSource<'_>, source_lease: PaintFragmentLease) {
-        let _resident_sources = layout::paint::ResidentPaintSourceScope::new();
+        let _resident_sources = layout::result::ResidentPaintSourceScope::new();
         self.WalkTree(root, source_lease);
     }
 
@@ -6518,7 +6518,7 @@ impl PrePaintTreeWalk {
         let mut resources_changed = match (&self.last_document_resources, &resources) {
             (None, None) => false,
             (Some(a), Some(b)) if Arc::ptr_eq(a, b) => false,
-            (Some(a), Some(b)) => !layout::paint::SamePaintResourcesFor(a, b, u8::MAX),
+            (Some(a), Some(b)) => !layout::result::SamePaintResourcesFor(a, b, u8::MAX),
             _ => true,
         };
         self.last_document_resources = resources;
@@ -6531,7 +6531,7 @@ impl PrePaintTreeWalk {
             let changed = match (self.last_frame_resources.get(&owner), &current) {
                 (None, None) => false,
                 (Some(a), Some(b)) if Arc::ptr_eq(a, b) => false,
-                (Some(a), Some(b)) => !layout::paint::SamePaintResourcesFor(a, b, u8::MAX),
+                (Some(a), Some(b)) => !layout::result::SamePaintResourcesFor(a, b, u8::MAX),
                 _ => true,
             };
             resources_changed |= changed;
@@ -7732,13 +7732,10 @@ mod tests {
         ResolveClipPath, ResolveFragmentGeometry, ResolveMaskLayers,
         SvgTransformToPixelSnappedBorderBox, TransformPropertyRoles,
     };
-    use layout::fragment::FragmentKind;
-    use layout::paint::{
-        FieldsetPaintData, FragmentPaintData, ScrollContainerPaintData, ScrollbarPaintAxis,
-        ScrollbarPaintData, SelfOutlinePaintData,
-    };
+    use layout::result::FragmentKind;
+    use layout::result::{FieldsetPaintData, FragmentPaintData, ScrollContainerPaintData, ScrollbarPaintAxis, ScrollbarPaintData, SelfOutlinePaintData};
     use paint_input_types::{FragmentPaintRect, PaintResources};
-    use layout::input::{Display, FloatSide, NodeKind, Overflow, Position};
+    use layout::values::{Display, FloatSide, NodeKind, Overflow, Position};
     use paint_input_types::layout_input::{
         BorderLineStyle, Offset, PaintPathCommand, PaintPathVerb, Size, SvgShapeData,
         SvgShapeGeometry, TransformMatrix,
@@ -9014,7 +9011,7 @@ mod tests {
         image.paint.establishes_paint_state = true;
         image.paint.is_layout_box = true;
         image.paint.replaced_content =
-            Some(layout::paint::ReplacedContentPaintData {
+            Some(layout::result::ReplacedContentPaintData {
                 respects_css_overflow: false,
                 clips_to_content_box: true,
                 is_image: true,
@@ -9280,7 +9277,7 @@ mod tests {
             };
             fragment.paint.style.will_change_opacity = force_preferred;
             fragment.paint.scroll_container =
-                Some(layout::paint::ScrollContainerPaintData {
+                Some(layout::result::ScrollContainerPaintData {
                     compositor_element_id: Default::default(),
                     scrollable_axes: [true, true],
                     scroll_origin: Offset::default(),

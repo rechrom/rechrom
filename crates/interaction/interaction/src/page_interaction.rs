@@ -41,7 +41,7 @@ impl<'listener> Interaction<'listener> {
     pub fn WithSelectionState(
         output: InteractionOutputEmitter,
         listeners: Option<EventListenerDispatcher<'listener>>,
-        selections: Rc<layout::editing::SelectionState>,
+        selections: Rc<layout::values::SelectionState>,
         clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
     ) -> Self {
         Self {

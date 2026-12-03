@@ -1,6 +1,6 @@
 use browser::page::{Page, PageClient, ScriptEnvironment};
 use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
-use layout::paint::PaintFragmentCursor;
+use layout::result::PaintFragmentCursor;
 use std::{
     cell::RefCell,
     rc::Rc,

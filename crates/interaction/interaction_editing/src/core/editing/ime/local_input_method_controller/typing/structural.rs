@@ -35,7 +35,7 @@ use crate::core::editing::{
     },
     position::{Position, PositionAnchorType, PositionDOM, PositionTree},
 };
-use layout::editing::{EditingPositionAnchorType, EditingPositionWithAffinity};
+use layout::values::{EditingPositionAnchorType, EditingPositionWithAffinity};
 pub(super) use link_format::ApplyLinkFormat;
 pub(super) use replacement::ApplyReplacement;
 pub(super) use style_commands::ExecuteStyle;

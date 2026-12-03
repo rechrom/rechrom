@@ -127,7 +127,7 @@ impl InteractionScrollOwner {
                 let target = layout.EventRegistry().EventRegistryLayout(node);
                 if let Some(target) = target {
                     layout.ApplyMutation(layout::mutation::LayoutMutation::EventRegistry(
-                        layout::views::event_registry::EventRegistryMutation::Invalidate {
+                        layout::queries::event_registry::EventRegistryMutation::Invalidate {
                             target: &target,
                             blocking_wheel: true,
                         },

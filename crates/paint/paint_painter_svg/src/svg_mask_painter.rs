@@ -4,7 +4,7 @@
 // painter base, paint_artifact, prepaint, layout and value roots; other
 // families are reached through the PainterRegistry.
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 
 use crate::paint_object::PaintObject;
@@ -73,7 +73,7 @@ mod tests {
     use super::*;
     use crate::pre_paint_tree_walk::PaintTreeNode;
     use crate::PaintRecording;
-    use layout::paint::FragmentPaintData;
+    use layout::result::FragmentPaintData;
     use paint_artifact::{DisplayMaskLayer, PaintRect};
 
     #[test]
@@ -85,7 +85,7 @@ mod tests {
         fragment.paint.style.force_dark = true;
         fragment.paint.style.dynamic_range_limit =
             foundation::DynamicRangeLimit::from_mix(0.25, 0.5);
-        fragment.paint.source_kind = layout::input::NodeKind::kSvgShape;
+        fragment.paint.source_kind = layout::values::NodeKind::kSvgShape;
         fragment.paint.self_ink_overflow =
             Some(paint_input_types::FragmentPaintRect {
                 offset: paint_input_types::layout_input::Offset { x: -5.0, y: 0.0 },
@@ -161,7 +161,7 @@ mod tests {
     fn svg_mask_visual_rect_excludes_css_mask_border() {
         let mut fragment = FragmentPaintData::default();
         fragment.paint.has_source = true;
-        fragment.paint.source_kind = layout::input::NodeKind::kSvgShape;
+        fragment.paint.source_kind = layout::values::NodeKind::kSvgShape;
         fragment.paint.self_ink_overflow =
             Some(paint_input_types::FragmentPaintRect {
                 offset: paint_input_types::layout_input::Offset { x: 1.0, y: 2.0 },

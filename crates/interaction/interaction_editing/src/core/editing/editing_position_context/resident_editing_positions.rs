@@ -4,8 +4,8 @@ use foundation::PhysicalOffset;
 use interaction_hit_testing::core::layout::hit_test_result::{
     self as hit, CaretPositionQuery, HitTestPositionData,
 };
-use layout::input::Node;
-use layout::output::LayoutOutput;
+use layout::values::Node;
+use layout::result::LayoutOutput;
 /// The frame editing owner hit nodes read; declared with the hit nodes.
 pub use interaction_hit_testing::resident::editing_positions::ResidentEditingPositionQueries;
 pub fn QueryPositionForPoint(
@@ -13,7 +13,7 @@ pub fn QueryPositionForPoint(
     layout: LayoutOutput<'_>,
     node: &Node,
     point: &PhysicalOffset,
-    options: layout::editing::EditingPositionOptions,
+    options: layout::values::EditingPositionOptions,
     ui_locale: &std::ffi::CStr,
 ) -> Option<HitTestPositionData> {
     let native = layout.PositionForNativeNode(node, point, options)?;
@@ -39,10 +39,10 @@ pub fn QueryCaretPosition(
 pub fn QuerySelectionContains(
     document: &dom::Document,
     layout: LayoutOutput<'_>,
-    selections: &layout::editing::SelectionState,
+    selections: &layout::values::SelectionState,
     locale: &std::ffi::CStr,
     point: &PhysicalOffset,
-    hit: impl FnOnce() -> Option<layout::editing::EditingPositionWithAffinity>,
+    hit: impl FnOnce() -> Option<layout::values::EditingPositionWithAffinity>,
 ) -> bool {
     super::ResidentSelectionContains(
         document, layout, selections, locale, point, hit,
@@ -50,9 +50,9 @@ pub fn QuerySelectionContains(
 }
 fn Project(
     document: &dom::Document,
-    value: layout::editing::EditingPositionWithAffinity,
+    value: layout::values::EditingPositionWithAffinity,
 ) -> Option<HitTestPositionData> {
-    use layout::editing::{EditingPositionAnchorType as Anchor, EditingTextAffinity as Affinity};
+    use layout::values::{EditingPositionAnchorType as Anchor, EditingTextAffinity as Affinity};
     let node = value.position.node_id?;
     let index = document.FindNodeById(node)?;
     Some(HitTestPositionData {
