@@ -31,7 +31,7 @@ use crate::core::editing::{
         editor_command_table::ExecuteFunction, paragraph_editing_context::EditingAborted,
     },
     editing_owners::{InteractionDOMMutationEmitter, InteractionDocument, PageEditingOwners},
-    ime::input_method_controller::{InputMethodControllerState, ScopedCompositionEvents},
+    ime::input_method_controller::InputMethodControllerState,
     kill_ring::RequiredKillRingPlatform,
     local_frame_selection::PageFrameSelection,
     serializers::selection_markup::RetainedFragment,
@@ -147,7 +147,7 @@ pub trait EditingEventDispatch {
         line_break: bool,
     ) -> Option<DispatchEventResult>;
     /// InputMethodController's EventQueueScope for its composition events.
-    fn CompositionEventQueueScope(&self) -> Box<dyn ScopedCompositionEvents + '_>;
+    fn CompositionEventQueueScope(&self) -> EventQueueScope<'_>;
     /// ScopedEventQueue::ShouldQueueEvents.
     fn CompositionEventsAreScoped(&self) -> bool;
 

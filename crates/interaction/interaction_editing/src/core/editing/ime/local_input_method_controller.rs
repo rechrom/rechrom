@@ -28,11 +28,9 @@ use crate::core::editing::set_selection_options::SetSelectionOptions;
 use crate::core::editing::{
     commands::typing_command::TextCompositionType,
     ime::input_method_controller::{
-        CompositionCommands, CompositionEndpoint, CompositionEvents, CompositionNode,
-        CompositionRange, CompositionRangeRef, CompositionSelection, ConfirmCompositionBehavior,
-        InputMethodController, InputMethodControllerState, PlainTextRange,
-        PreparedCompositionGeometry, RevealCompositionSelectionScope, ScopedCompositionEvents,
-        TypingContinuation, UndoCompositionSelection,
+        CompositionEndpoint, CompositionRangeRef, ConfirmCompositionBehavior,
+        InputMethodController, InputMethodControllerState, PlainTextRange, TypingContinuation,
+        UndoCompositionSelection,
     },
 };
 use interaction_event_dispatch::core::{
@@ -184,12 +182,13 @@ pub fn PasteFromClipboard(
     dispatcher.DispatchEvent(&target, EventRef::new(event));
     Ok(())
 }
-struct PageCompositionNode {
+/// A composition endpoint's DOM node (Blink Node).
+pub struct PageCompositionNode {
     _document: InteractionDocument,
     id: u64,
 }
-impl CompositionNode for PageCompositionNode {
-    fn NodeId(&self) -> u64 {
+impl PageCompositionNode {
+    pub(crate) fn NodeId(&self) -> u64 {
         self.id
     }
 }
@@ -206,24 +205,24 @@ fn Endpoint(document: &InteractionDocument, point: DOMBoundaryPoint) -> Composit
 
 /// Retains the DOM's registered live Range, including its mutation adjustments.
 // Source: input_method_controller.h:192-194; input_method_controller.cc:1128-1134.
-struct PageCompositionRange {
+pub struct PageCompositionRange {
     document: InteractionDocument,
     root: u64,
     range: DOMRangeHandle,
     frame: Option<Rc<PageFrameSelection>>,
 }
-impl CompositionRange for PageCompositionRange {
-    fn RootEditableNodeId(&self) -> Option<u64> {
+impl PageCompositionRange {
+    pub(crate) fn RootEditableNodeId(&self) -> Option<u64> {
         self.IsConnected().then_some(self.root)
     }
-    fn Collapsed(&self) -> bool {
+    pub(crate) fn Collapsed(&self) -> bool {
         self.document
             .borrow()
             .GetDocument()
             .Range(&self.range)
             .is_none_or(|range| range.Collapsed())
     }
-    fn IsConnected(&self) -> bool {
+    pub(crate) fn IsConnected(&self) -> bool {
         let owner = self.document.borrow();
         let document = owner.GetDocument();
         document.Range(&self.range).is_some_and(|range| {
@@ -234,7 +233,7 @@ impl CompositionRange for PageCompositionRange {
             })
         })
     }
-    fn CollapseAtDocumentStart(&self) {
+    pub(crate) fn CollapseAtDocumentStart(&self) {
         let owner = self.document.borrow();
         let document = owner.GetDocument();
         let point = DOMBoundaryPoint {
@@ -243,10 +242,10 @@ impl CompositionRange for PageCompositionRange {
         };
         let _ = document.SetRange(&self.range, point, point);
     }
-    fn Text(&self) -> Vec<u16> {
+    pub(crate) fn Text(&self) -> Vec<u16> {
         self.PlainTextEmittingOriginalText()
     }
-    fn PlainTextEmittingOriginalText(&self) -> Vec<u16> {
+    pub(crate) fn PlainTextEmittingOriginalText(&self) -> Vec<u16> {
         if !crate::core::editing::editing_owners::IsTextControl(&self.document, self.root) {
             let range = self.document.borrow().GetDocument().Range(&self.range);
             return range
@@ -276,7 +275,7 @@ impl CompositionRange for PageCompositionRange {
         })
         .unwrap_or_default()
     }
-    fn PlainTextRange(&self) -> Option<PlainTextRange> {
+    pub(crate) fn PlainTextRange(&self) -> Option<PlainTextRange> {
         if !crate::core::editing::editing_owners::IsTextControl(&self.document, self.root) {
             let range = self.document.borrow().GetDocument().Range(&self.range)?;
             return match self.frame.as_ref()?.CompositionText(Query::Offsets {
@@ -297,14 +296,14 @@ impl CompositionRange for PageCompositionRange {
         })
         .flatten()
     }
-    fn DOMEndpoints(&self) -> Option<(CompositionEndpoint, CompositionEndpoint)> {
+    pub(crate) fn DOMEndpoints(&self) -> Option<(CompositionEndpoint, CompositionEndpoint)> {
         let range = self.document.borrow().GetDocument().Range(&self.range)?;
         Some((
             Endpoint(&self.document, range.start),
             Endpoint(&self.document, range.end),
         ))
     }
-    fn SetStart(&self, endpoint: &CompositionEndpoint) {
+    pub(crate) fn SetStart(&self, endpoint: &CompositionEndpoint) {
         let _ = self.document.borrow().GetDocument().SetRangeStart(
             &self.range,
             DOMBoundaryPoint {
@@ -313,7 +312,7 @@ impl CompositionRange for PageCompositionRange {
             },
         );
     }
-    fn SetEnd(&self, endpoint: &CompositionEndpoint) {
+    pub(crate) fn SetEnd(&self, endpoint: &CompositionEndpoint) {
         let _ = self.document.borrow().GetDocument().SetRangeEnd(
             &self.range,
             DOMBoundaryPoint {
@@ -324,7 +323,8 @@ impl CompositionRange for PageCompositionRange {
     }
 }
 
-struct PageCompositionSelection {
+/// InputMethodController's FrameSelection reads and writes.
+pub struct PageCompositionSelection {
     document: InteractionDocument,
     selections: Rc<SelectionState>,
     interaction: Rc<RefCell<UserInteractionState>>,
@@ -408,22 +408,22 @@ impl PageCompositionSelection {
     }
 }
 // Source: input_method_controller.cc:563-598,1358-1368,1377-1415.
-impl CompositionSelection for PageCompositionSelection {
-    fn IsNone(&self) -> bool {
+impl PageCompositionSelection {
+    pub(crate) fn IsNone(&self) -> bool {
         self.Current().is_none()
     }
-    fn IsRange(&self) -> bool {
+    pub(crate) fn IsRange(&self) -> bool {
         self.Current()
             .is_some_and(|selection| !selection.Collapsed())
     }
-    fn IsAnchorFirst(&self) -> bool {
+    pub(crate) fn IsAnchorFirst(&self) -> bool {
         self.Current()
             .is_none_or(|selection| selection.anchor <= selection.focus)
     }
-    fn IsHandleVisible(&self) -> bool {
+    pub(crate) fn IsHandleVisible(&self) -> bool {
         self.selections.SelectionHandlesVisible()
     }
-    fn SelectedText(&self) -> Vec<u16> {
+    pub(crate) fn SelectedText(&self) -> Vec<u16> {
         if self.selections.ActiveControl().is_none() {
             return self
                 .CurrentDOMRange()
@@ -453,14 +453,14 @@ impl CompositionSelection for PageCompositionSelection {
         })
         .unwrap_or_default()
     }
-    fn GetSelectionOffsets(&self) -> Option<PlainTextRange> {
+    pub(crate) fn GetSelectionOffsets(&self) -> Option<PlainTextRange> {
         let selection = self.Current()?;
         Some(PlainTextRange {
             start: i32::try_from(selection.Start()).ok()?,
             end: i32::try_from(selection.End()).ok()?,
         })
     }
-    fn CanEdit(&self) -> bool {
+    pub(crate) fn CanEdit(&self) -> bool {
         self.Root().is_some_and(|root| {
             if crate::core::editing::editing_owners::IsTextControl(&self.document, root) {
                 self.editor.CaretFor(&self.document, root).is_some()
@@ -479,13 +479,13 @@ impl CompositionSelection for PageCompositionSelection {
             }
         })
     }
-    fn HasRootEditableElement(&self) -> bool {
+    pub(crate) fn HasRootEditableElement(&self) -> bool {
         self.Root().is_some()
     }
-    fn RootEditableNodeId(&self) -> Option<u64> {
+    pub(crate) fn RootEditableNodeId(&self) -> Option<u64> {
         self.Root()
     }
-    fn RootEditableTextLength(&self) -> Option<i32> {
+    pub(crate) fn RootEditableTextLength(&self) -> Option<i32> {
         if self.selections.ActiveControl().is_none() {
             return match self
                 .frame
@@ -501,7 +501,7 @@ impl CompositionSelection for PageCompositionSelection {
         })
         .flatten()
     }
-    fn RestoreSelection(&self, range: PlainTextRange, forward: bool, show_handle: bool) -> bool {
+    pub(crate) fn RestoreSelection(&self, range: PlainTextRange, forward: bool, show_handle: bool) -> bool {
         let Some(root) = self.Root() else {
             return false;
         };
@@ -533,14 +533,14 @@ impl CompositionSelection for PageCompositionSelection {
         self.selections.SetSelectionHandlesVisible(show_handle);
         true
     }
-    fn SetSelectionOffsets(&self, range: PlainTextRange, continuation: TypingContinuation) -> bool {
+    pub(crate) fn SetSelectionOffsets(&self, range: PlainTextRange, continuation: TypingContinuation) -> bool {
         let changed = self.RestoreSelection(range, true, self.IsHandleVisible());
         if changed && continuation == TypingContinuation::kEnd {
             self.editor.ime_typing.typing.CloseTyping();
         }
         changed
     }
-    fn SelectComposition(&self, range: &CompositionRangeRef) {
+    pub(crate) fn SelectComposition(&self, range: &CompositionRangeRef) {
         if self.selections.ActiveControl().is_none() {
             if let Some((start, end)) = range.DOMEndpoints() {
                 self.SetDOMRange(
@@ -564,12 +564,12 @@ impl CompositionSelection for PageCompositionSelection {
             self.SetSelectionOffsets(offsets, TypingContinuation::kContinue);
         }
     }
-    fn HandlingInputEvent(&self) -> Option<bool> {
+    pub(crate) fn HandlingInputEvent(&self) -> Option<bool> {
         self.input_frame
             .as_ref()
             .map(|frame| frame.HandlingInputEvent())
     }
-    fn SetHandlingInputEvent(&self, handling: bool) {
+    pub(crate) fn SetHandlingInputEvent(&self, handling: bool) {
         // Source input_method_controller.cc:564-598. SelectComposition clears
         // this widget flag only around selection and restores the same owner.
         self.input_frame
@@ -579,21 +579,22 @@ impl CompositionSelection for PageCompositionSelection {
     }
 }
 
-struct PageRevealSelectionScope;
-impl RevealCompositionSelectionScope for PageRevealSelectionScope {}
+/// InputMethodController's RevealSelectionScope token.
+pub struct PageRevealSelectionScope;
 
-struct PageCompositionEvents<'scope> {
+/// InputMethodController's composition and beforeinput event dispatch.
+pub struct PageCompositionEvents<'scope> {
     dispatcher: &'scope dyn EditingEventDispatch,
     interaction: Rc<RefCell<UserInteractionState>>,
 }
 // Source: input_method_controller.cc:385-426,436-504.
-impl CompositionEvents for PageCompositionEvents<'_> {
-    fn FocusedElement(&self) -> Option<EventTargetRef> {
+impl PageCompositionEvents<'_> {
+    pub(crate) fn FocusedElement(&self) -> Option<EventTargetRef> {
         self.dispatcher
             .KeyboardTargets()
             .LiveTarget(self.interaction.borrow().focused_element?.AsNode())
     }
-    fn DispatchComposition(
+    pub(crate) fn DispatchComposition(
         &self,
         target: &EventTargetRef,
         kind: &'static str,
@@ -603,7 +604,7 @@ impl CompositionEvents for PageCompositionEvents<'_> {
         self.dispatcher
             .DispatchCompositionEvent(target, kind, text, scoped);
     }
-    fn DispatchBeforeInput(
+    pub(crate) fn DispatchBeforeInput(
         &self,
         target: &EventTargetRef,
         input_type: InputType,
@@ -613,19 +614,22 @@ impl CompositionEvents for PageCompositionEvents<'_> {
         self.dispatcher
             .DispatchBeforeInputEvent(target, input_type, text, composing)
     }
-    fn EventQueueScope(&self) -> Box<dyn ScopedCompositionEvents + '_> {
+    pub(crate) fn EventQueueScope(
+        &self,
+    ) -> interaction_event_dispatch::core::dom::events::scoped_event_queue::EventQueueScope<'_> {
         self.dispatcher.CompositionEventQueueScope()
     }
-    fn EventsAreScoped(&self) -> bool {
+    pub(crate) fn EventsAreScoped(&self) -> bool {
         self.dispatcher.CompositionEventsAreScoped()
     }
-    fn RevealSelectionScope(&self) -> Box<dyn RevealCompositionSelectionScope + '_> {
+    pub(crate) fn RevealSelectionScope(&self) -> PageRevealSelectionScope {
         // The text-control adapter has no implicit reveal operation to suppress.
-        Box::new(PageRevealSelectionScope)
+        PageRevealSelectionScope
     }
 }
 
-struct PageCompositionCommands<'scope> {
+/// InputMethodController's Editor / TypingCommand / marker leaves.
+pub struct PageCompositionCommands<'scope> {
     document: InteractionDocument,
     dispatcher: &'scope dyn EditingEventDispatch,
     selection: Rc<PageCompositionSelection>,
@@ -712,9 +716,8 @@ impl PageCompositionCommands<'_> {
     }
 }
 // Source: input_method_controller.cc:476-499,1103-1157,1358-1375.
-impl CompositionCommands for PageCompositionCommands<'_> {
-    type ImeTextSpan = crate::core::editing::ime::ime_text_span::ImeTextSpan;
-    fn IsAvailable(&self) -> bool {
+impl PageCompositionCommands<'_> {
+    pub(crate) fn IsAvailable(&self) -> bool {
         self.selection.Root().is_some_and(|root| {
             ReadNode(&self.document, root, |document, _, index| {
                 document.IsConnectedToDocument(index)
@@ -722,19 +725,19 @@ impl CompositionCommands for PageCompositionCommands<'_> {
             .unwrap_or(false)
         })
     }
-    fn HasDocument(&self) -> bool {
+    pub(crate) fn HasDocument(&self) -> bool {
         true
     }
-    fn NeedsIncrementalInsertion(&self, _text: &[u16]) -> bool {
+    pub(crate) fn NeedsIncrementalInsertion(&self, _text: &[u16]) -> bool {
         // Rechrom's control editor does not install an incremental insertion owner.
         false
     }
-    fn DeleteSelection(&self) {
+    pub(crate) fn DeleteSelection(&self) {
         if self.selection.IsRange() {
             self.Insert(&[], false, TextCompositionType::kTextCompositionUpdate);
         }
     }
-    fn InsertCompositionText(
+    pub(crate) fn InsertCompositionText(
         &self,
         text: &[u16],
         select_inserted: bool,
@@ -764,7 +767,7 @@ impl CompositionCommands for PageCompositionCommands<'_> {
         }
         self.Insert(text, select_inserted, composition);
     }
-    fn HandleCompositionTextInput(&self, text: &[u16]) {
+    pub(crate) fn HandleCompositionTextInput(&self, text: &[u16]) {
         // Source: input_method_controller.cc:494-499: frame.GetEventHandler().
         // HandleTextInputEvent(text, nullptr, kTextEventInputComposition)
         // (event_handler.cc:2504-2530); the TextEvent's default
@@ -780,7 +783,7 @@ impl CompositionCommands for PageCompositionCommands<'_> {
         };
         self.dispatcher.DispatchTextEvent(&target, text, true);
     }
-    fn EditorInsertText(&self, text: &[u16]) {
+    pub(crate) fn EditorInsertText(&self, text: &[u16]) {
         // Source: editor.cc:486-489 Editor::InsertText -> EventHandler::
         // HandleTextInputEvent(text, nullptr) (event_handler.cc:2504-2530):
         // the keyboard TextEvent's default (Editor::HandleTextEvent) inserts.
@@ -794,13 +797,13 @@ impl CompositionCommands for PageCompositionCommands<'_> {
         };
         self.dispatcher.DispatchTextEvent(&target, text, false);
     }
-    fn CloseTyping(&self) {
+    pub(crate) fn CloseTyping(&self) {
         self.selection.editor.ime_typing.typing.CloseTyping();
     }
-    fn UpdateOpenTypingCommandSelection(&self) {
+    pub(crate) fn UpdateOpenTypingCommandSelection(&self) {
         typing::UpdateSelection(self);
     }
-    fn ValidUndoEndingSelection(&self) -> Option<UndoCompositionSelection> {
+    pub(crate) fn ValidUndoEndingSelection(&self) -> Option<UndoCompositionSelection> {
         let (start, end) = (*self.ending.borrow())?;
         let anchor_is_text = ReadNode(&self.document, start.node_id, |_, node, _| {
             node.Type() == DOMNodeType::kText
@@ -811,7 +814,7 @@ impl CompositionCommands for PageCompositionCommands<'_> {
             focus: Endpoint(&self.document, end),
         })
     }
-    fn CreateCompositionRange(&self) -> CompositionRangeRef {
+    pub(crate) fn CreateCompositionRange(&self) -> CompositionRangeRef {
         let root = self
             .selection
             .Root()
@@ -832,7 +835,7 @@ impl CompositionCommands for PageCompositionCommands<'_> {
             frame: self.selection.frame.clone(),
         })
     }
-    fn IsTextTooLongAt(&self, range: &CompositionRangeRef) -> bool {
+    pub(crate) fn IsTextTooLongAt(&self, range: &CompositionRangeRef) -> bool {
         // Source input_method_controller.cc:600-609. The element retains
         // dirty/user-edit state and its native TooLong predicate in DOM.
         let Some((start, _)) = range.DOMEndpoints() else {
@@ -851,7 +854,7 @@ impl CompositionCommands for PageCompositionCommands<'_> {
         }
         false
     }
-    fn RemoveSuggestionMarkerInRangeOnFinish(&self, range: &CompositionRangeRef) {
+    pub(crate) fn RemoveSuggestionMarkerInRangeOnFinish(&self, range: &CompositionRangeRef) {
         // Source input_method_controller.cc:1370-1375. Read the same live Range
         // owner before removing only suggestions marked remove-on-finish.
         if let Some((start, end)) = range.DOMEndpoints() {
@@ -872,7 +875,7 @@ impl CompositionCommands for PageCompositionCommands<'_> {
             );
         }
     }
-    fn RemoveCompositionMarkers(&self) {
+    pub(crate) fn RemoveCompositionMarkers(&self) {
         let control = self
             .selection
             .selections
@@ -888,7 +891,7 @@ impl CompositionCommands for PageCompositionCommands<'_> {
             frame.InvalidateCompositionMarkerPaint(control);
         }
     }
-    fn RemoveAutocorrectSuggestionMarkers(&self) {
+    pub(crate) fn RemoveAutocorrectSuggestionMarkers(&self) {
         // Source input_method_controller.cc:2051-2060.
         self.ApplyMarkerUpdate(
             crate::core::editing::local_frame_selection::CompositionMarkerUpdate::RemoveAutocorrect(
@@ -896,7 +899,7 @@ impl CompositionCommands for PageCompositionCommands<'_> {
             ),
         );
     }
-    fn AddDefaultCompositionMarker(&self, range: &CompositionRangeRef) {
+    pub(crate) fn AddDefaultCompositionMarker(&self, range: &CompositionRangeRef) {
         if let (Some(root), Some(offsets)) = (range.RootEditableNodeId(), range.PlainTextRange()) {
             self.selection.selections.SetComposition(
                 root,
@@ -924,7 +927,7 @@ impl CompositionCommands for PageCompositionCommands<'_> {
             }
         }
     }
-    fn AddImeTextSpans(&self, spans: &[Self::ImeTextSpan], root: u64, offset: i32) {
+    pub(crate) fn AddImeTextSpans(&self, spans: &[crate::core::editing::ime::ime_text_span::ImeTextSpan], root: u64, offset: i32) {
         if spans.is_empty() {
             return;
         }
@@ -937,7 +940,7 @@ impl CompositionCommands for PageCompositionCommands<'_> {
             ),
         );
     }
-    fn InvalidateCompositionAnchor(&self, _range: &CompositionRangeRef) {
+    pub(crate) fn InvalidateCompositionAnchor(&self, _range: &CompositionRangeRef) {
         self.document
             .borrow_mut()
             .GetDocumentMut()
@@ -959,7 +962,7 @@ fn WithController<'scope>(
     emit: InteractionDOMMutationEmitter,
     retained: Rc<InputMethodControllerState>,
     frame: Option<Rc<PageFrameSelection>>,
-) -> InputMethodController<'scope, PageCompositionCommands<'scope>> {
+) -> InputMethodController<'scope> {
     let selection = Rc::new(PageCompositionSelection {
         document: document.clone(),
         editor,
@@ -997,7 +1000,7 @@ pub fn DispatchPageCompositionEvent(
     retained: Rc<InputMethodControllerState>,
     frame: Option<Rc<PageFrameSelection>>,
     event: &CompositionEvent,
-    geometry: &dyn PreparedCompositionGeometry,
+    geometry: &PageCompositionGeometry<'_>,
 ) -> ImeInputResult {
     let controller = WithController(
         document,
@@ -1063,7 +1066,7 @@ pub fn DispatchPageTextInputEvent(
     retained: Rc<InputMethodControllerState>,
     frame: Option<Rc<PageFrameSelection>>,
     event: &TextInputEvent,
-    geometry: &dyn PreparedCompositionGeometry,
+    geometry: &PageCompositionGeometry<'_>,
 ) -> ImeInputResult {
     let controller = WithController(
         document,
@@ -1092,8 +1095,8 @@ pub fn DispatchPageTextInputEvent(
 
 /// Page supplies the lifecycle barrier at each annotated controller source line.
 pub struct PageCompositionGeometry<'scope>(pub &'scope dyn Fn(u32));
-impl PreparedCompositionGeometry for PageCompositionGeometry<'_> {
-    fn PrepareAt(&self, source_line: u32) {
+impl PageCompositionGeometry<'_> {
+    pub fn PrepareAt(&self, source_line: u32) {
         (self.0)(source_line);
     }
 }

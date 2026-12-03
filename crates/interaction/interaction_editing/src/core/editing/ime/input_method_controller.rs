@@ -44,27 +44,18 @@ impl PlainTextRange {
     }
 }
 
+// The controller's DOM Range, node, event, selection and command leaves are
+// the frame's concrete Page* owners (local_input_method_controller.rs), as
+// Blink's InputMethodController reaches Range, FrameSelection, Editor and
+// TypingCommand directly.
+use super::local_input_method_controller::{
+    PageCompositionCommands, PageCompositionEvents, PageCompositionGeometry,
+    PageCompositionNode, PageCompositionRange, PageCompositionSelection,
+};
 /// The DOM's existing live Range owner. No new backing text is retained here.
-pub trait CompositionRange {
-    fn RootEditableNodeId(&self) -> Option<u64>;
-    fn Collapsed(&self) -> bool;
-    fn IsConnected(&self) -> bool;
-    fn CollapseAtDocumentStart(&self);
-    fn Text(&self) -> TextString;
-    fn PlainTextEmittingOriginalText(&self) -> TextString;
-    fn PlainTextRange(&self) -> Option<PlainTextRange>;
-    fn DOMEndpoints(&self) -> Option<(CompositionEndpoint, CompositionEndpoint)>;
-    fn SetStart(&self, endpoint: &CompositionEndpoint);
-    fn SetEnd(&self, endpoint: &CompositionEndpoint);
-}
-pub type CompositionRangeRef = Rc<dyn CompositionRange>;
-
-pub trait CompositionNode {
-    /// Canonical DOM node identity; endpoints retain the source document owner.
-    fn NodeId(&self) -> u64;
-}
+pub type CompositionRangeRef = Rc<PageCompositionRange>;
 pub struct CompositionEndpoint {
-    pub node: Rc<dyn CompositionNode>,
+    pub node: Rc<PageCompositionNode>,
     pub offset: usize,
 }
 pub struct UndoCompositionSelection {
@@ -73,91 +64,12 @@ pub struct UndoCompositionSelection {
     pub focus: CompositionEndpoint,
 }
 
-/// Scope destruction publishes Chromium's already scoped input/compositionend
-/// events. It does not buffer the normal synchronous beforeinput/update calls.
-pub trait ScopedCompositionEvents {}
-pub trait RevealCompositionSelectionScope {}
-
-pub trait CompositionEvents {
-    fn FocusedElement(&self) -> Option<EventTargetRef>;
-    fn DispatchComposition(
-        &self,
-        target: &EventTargetRef,
-        kind: &'static str,
-        text: &[u16],
-        scoped: bool,
-    );
-    fn DispatchBeforeInput(
-        &self,
-        target: &EventTargetRef,
-        input_type: InputType,
-        text: &[u16],
-        composing: bool,
-    ) -> DispatchEventResult;
-    fn EventQueueScope(&self) -> Box<dyn ScopedCompositionEvents + '_>;
-    fn EventsAreScoped(&self) -> bool;
-    fn RevealSelectionScope(&self) -> Box<dyn RevealCompositionSelectionScope + '_>;
-}
-
-pub trait CompositionSelection {
-    fn IsNone(&self) -> bool;
-    fn IsRange(&self) -> bool;
-    fn IsAnchorFirst(&self) -> bool;
-    fn IsHandleVisible(&self) -> bool;
-    fn SelectedText(&self) -> TextString;
-    fn GetSelectionOffsets(&self) -> Option<PlainTextRange>;
-    fn CanEdit(&self) -> bool;
-    fn HasRootEditableElement(&self) -> bool;
-    fn RootEditableNodeId(&self) -> Option<u64>;
-    fn RootEditableTextLength(&self) -> Option<i32>;
-    fn RestoreSelection(&self, range: PlainTextRange, forward: bool, show_handle: bool) -> bool;
-    fn SetSelectionOffsets(&self, range: PlainTextRange, continuation: TypingContinuation) -> bool;
-    fn SelectComposition(&self, range: &CompositionRangeRef);
-    fn HandlingInputEvent(&self) -> Option<bool>;
-    fn SetHandlingInputEvent(&self, handling: bool);
-}
-
-pub trait CompositionCommands {
-    type ImeTextSpan;
-    fn IsAvailable(&self) -> bool;
-    fn HasDocument(&self) -> bool;
-    fn NeedsIncrementalInsertion(&self, text: &[u16]) -> bool;
-    fn DeleteSelection(&self);
-    fn InsertCompositionText(
-        &self,
-        text: &[u16],
-        select_inserted: bool,
-        composition: TextCompositionType,
-        incremental: bool,
-    );
-    fn HandleCompositionTextInput(&self, text: &[u16]);
-    fn EditorInsertText(&self, text: &[u16]);
-    fn CloseTyping(&self);
-    fn UpdateOpenTypingCommandSelection(&self);
-    fn ValidUndoEndingSelection(&self) -> Option<UndoCompositionSelection>;
-    fn CreateCompositionRange(&self) -> CompositionRangeRef;
-    fn IsTextTooLongAt(&self, range: &CompositionRangeRef) -> bool;
-    fn RemoveSuggestionMarkerInRangeOnFinish(&self, range: &CompositionRangeRef);
-    fn RemoveCompositionMarkers(&self);
-    fn RemoveAutocorrectSuggestionMarkers(&self);
-    fn AddDefaultCompositionMarker(&self, range: &CompositionRangeRef);
-    fn AddImeTextSpans(&self, spans: &[Self::ImeTextSpan], root: u64, offset: i32);
-    fn InvalidateCompositionAnchor(&self, range: &CompositionRangeRef);
-}
-
-/// The embedding prepares geometry at the named Chromium source line, after
-/// any synchronous listener mutations. The controller never accesses rendering
-/// engines; Page owns and executes this lifecycle synchronization.
-pub trait PreparedCompositionGeometry {
-    fn PrepareAt(&self, source_line: u32);
-}
-
 // Source: input_method_controller.h:189-194; .cc:353-383.
-pub struct InputMethodController<'scope, C: CompositionCommands + 'scope> {
+pub struct InputMethodController<'scope> {
     state: Rc<InputMethodControllerState>,
-    pub events: Rc<dyn CompositionEvents + 'scope>,
-    pub selection: Rc<dyn CompositionSelection + 'scope>,
-    pub commands: Rc<C>,
+    pub events: Rc<PageCompositionEvents<'scope>>,
+    pub selection: Rc<PageCompositionSelection>,
+    pub commands: Rc<PageCompositionCommands<'scope>>,
 }
 
 /// The fields retained by LocalFrame across native IME callbacks. Page builds
@@ -188,18 +100,18 @@ impl InputMethodControllerState {
     }
 }
 
-impl<C: CompositionCommands> Deref for InputMethodController<'_, C> {
+impl Deref for InputMethodController<'_> {
     type Target = InputMethodControllerState;
     fn deref(&self) -> &Self::Target {
         &self.state
     }
 }
 
-impl<'scope, C: CompositionCommands + 'scope> InputMethodController<'scope, C> {
+impl<'scope> InputMethodController<'scope> {
     pub fn new(
-        events: Rc<dyn CompositionEvents + 'scope>,
-        selection: Rc<dyn CompositionSelection + 'scope>,
-        commands: Rc<C>,
+        events: Rc<PageCompositionEvents<'scope>>,
+        selection: Rc<PageCompositionSelection>,
+        commands: Rc<PageCompositionCommands<'scope>>,
     ) -> Self {
         Self::WithState(
             events,
@@ -210,9 +122,9 @@ impl<'scope, C: CompositionCommands + 'scope> InputMethodController<'scope, C> {
     }
 
     pub fn WithState(
-        events: Rc<dyn CompositionEvents + 'scope>,
-        selection: Rc<dyn CompositionSelection + 'scope>,
-        commands: Rc<C>,
+        events: Rc<PageCompositionEvents<'scope>>,
+        selection: Rc<PageCompositionSelection>,
+        commands: Rc<PageCompositionCommands<'scope>>,
         state: Rc<InputMethodControllerState>,
     ) -> Self {
         Self {
@@ -272,7 +184,7 @@ impl<'scope, C: CompositionCommands + 'scope> InputMethodController<'scope, C> {
         text: &[u16],
         select_inserted: bool,
         composition: TextCompositionType,
-        geometry: &dyn PreparedCompositionGeometry,
+        geometry: &PageCompositionGeometry<'_>,
     ) {
         debug_assert!(self.events.EventsAreScoped());
         debug_assert!(composition != TextCompositionType::kTextCompositionNone);
@@ -348,7 +260,7 @@ impl<'scope, C: CompositionCommands + 'scope> InputMethodController<'scope, C> {
     pub fn FinishComposingText(
         &self,
         behavior: ConfirmCompositionBehavior,
-        geometry: &dyn PreparedCompositionGeometry,
+        geometry: &PageCompositionGeometry<'_>,
     ) -> bool {
         if !self.HasComposition() {
             return false;
@@ -392,9 +304,9 @@ impl<'scope, C: CompositionCommands + 'scope> InputMethodController<'scope, C> {
     pub fn CommitText(
         &self,
         text: &[u16],
-        spans: &[C::ImeTextSpan],
+        spans: &[super::ime_text_span::ImeTextSpan],
         relative_caret: i32,
-        geometry: &dyn PreparedCompositionGeometry,
+        geometry: &PageCompositionGeometry<'_>,
     ) -> bool {
         let result = if self.HasComposition() {
             self.ReplaceCompositionAndMoveCaret(text, relative_caret, spans, geometry)
@@ -408,7 +320,7 @@ impl<'scope, C: CompositionCommands + 'scope> InputMethodController<'scope, C> {
     pub fn ReplaceComposition(
         &self,
         text: &[u16],
-        geometry: &dyn PreparedCompositionGeometry,
+        geometry: &PageCompositionGeometry<'_>,
     ) -> bool {
         debug_assert!(self.events.EventsAreScoped());
         if !self.HasComposition() {
@@ -436,8 +348,8 @@ impl<'scope, C: CompositionCommands + 'scope> InputMethodController<'scope, C> {
         &self,
         text: &[u16],
         relative_caret: i32,
-        spans: &[C::ImeTextSpan],
-        geometry: &dyn PreparedCompositionGeometry,
+        spans: &[super::ime_text_span::ImeTextSpan],
+        geometry: &PageCompositionGeometry<'_>,
     ) -> bool {
         let Some(root) = self.selection.RootEditableNodeId() else {
             return false;
@@ -483,8 +395,8 @@ impl<'scope, C: CompositionCommands + 'scope> InputMethodController<'scope, C> {
         &self,
         text: &[u16],
         relative_caret: i32,
-        spans: &[C::ImeTextSpan],
-        geometry: &dyn PreparedCompositionGeometry,
+        spans: &[super::ime_text_span::ImeTextSpan],
+        geometry: &PageCompositionGeometry<'_>,
     ) -> bool {
         let Some(range) = self.selection.GetSelectionOffsets() else {
             return false;
@@ -503,7 +415,7 @@ impl<'scope, C: CompositionCommands + 'scope> InputMethodController<'scope, C> {
         )
     }
     // Source: input_method_controller.cc:966-1007.
-    pub fn CancelComposition(&self, geometry: &dyn PreparedCompositionGeometry) {
+    pub fn CancelComposition(&self, geometry: &PageCompositionGeometry<'_>) {
         if !self.HasComposition() {
             return;
         }
@@ -537,10 +449,10 @@ impl<'scope, C: CompositionCommands + 'scope> InputMethodController<'scope, C> {
     pub fn SetComposition(
         &self,
         text: &[u16],
-        spans: &[C::ImeTextSpan],
+        spans: &[super::ime_text_span::ImeTextSpan],
         selection_start: i32,
         selection_end: i32,
-        geometry: &dyn PreparedCompositionGeometry,
+        geometry: &PageCompositionGeometry<'_>,
     ) {
         let _reveal = self.events.RevealSelectionScope();
         geometry.PrepareAt(1020);
@@ -669,7 +581,7 @@ impl<'scope, C: CompositionCommands + 'scope> InputMethodController<'scope, C> {
         })
     }
     // Source: input_method_controller.cc:1417-1440.
-    pub fn DeleteSelection(&self, geometry: &dyn PreparedCompositionGeometry) -> bool {
+    pub fn DeleteSelection(&self, geometry: &PageCompositionGeometry<'_>) -> bool {
         if !self.selection.IsRange() {
             return true;
         }
@@ -685,7 +597,7 @@ impl<'scope, C: CompositionCommands + 'scope> InputMethodController<'scope, C> {
         self.IsAvailable()
     }
     // Source: input_method_controller.cc:1483-1490.
-    pub fn MoveCaret(&self, position: i32, geometry: &dyn PreparedCompositionGeometry) -> bool {
+    pub fn MoveCaret(&self, position: i32, geometry: &PageCompositionGeometry<'_>) -> bool {
         geometry.PrepareAt(1484);
         let Some(range) = self.CreateRangeForSelection(position, position, 0) else {
             return false;
@@ -693,7 +605,7 @@ impl<'scope, C: CompositionCommands + 'scope> InputMethodController<'scope, C> {
         self.SetEditableSelectionOffsets(range, TypingContinuation::kEnd)
     }
     // Source: input_method_controller.cc:2051-2060. Rc/Drop handles 2062-2068.
-    pub fn WillChangeFocus(&self, geometry: &dyn PreparedCompositionGeometry) {
+    pub fn WillChangeFocus(&self, geometry: &PageCompositionGeometry<'_>) {
         self.FinishComposingText(ConfirmCompositionBehavior::kKeepSelection, geometry);
         if !self.IsAvailable() {
             return;
@@ -706,6 +618,8 @@ pub fn ComputeAbsoluteCaretPosition(start: i32, length: i32, relative: i32) -> i
     start + length + relative
 }
 
+// TODO(I2): one impl (EditingPositionContext); fold into its inherent
+// methods with the rest of the EditingPositionContext facets.
 pub trait ImeTextSpanContext: super::super::iterators::text_iterator::TextIteratorContext {
     type FlatContext: super::super::position::PositionDOM<Node = Self::Node>;
     fn FlatContext(&self) -> Self::FlatContext;

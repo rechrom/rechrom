@@ -12,7 +12,7 @@ use interaction_editing::core::editing::{
     commands::editor_command_table::ExecuteFunction,
     editing_event_dispatch::{EditingEventDispatch, EditorCommandError, WidgetInputHandlingFlag},
     editing_owners::{InteractionDOMMutationEmitter, InteractionDocument, PageEditingOwners},
-    ime::input_method_controller::{InputMethodControllerState, ScopedCompositionEvents},
+    ime::input_method_controller::InputMethodControllerState,
     local_frame_selection::PageFrameSelection,
 };
 use interaction_event_dispatch::core::{
@@ -134,7 +134,7 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
     ) -> Option<NativeDispatchEventResult> {
         EventDispatcher::EditorCommandDispatchTextInput(self, data, line_break)
     }
-    fn CompositionEventQueueScope(&self) -> Box<dyn ScopedCompositionEvents + '_> {
+    fn CompositionEventQueueScope(&self) -> EventQueueScope<'_> {
         EventDispatcher::CompositionEventQueueScope(self)
     }
     fn CompositionEventsAreScoped(&self) -> bool {

@@ -181,13 +181,6 @@ struct PageCompositionCapabilities {
     targets: Rc<DomEventTargets>,
 }
 
-struct PageCompositionEventQueueScope<'scope> {
-    _scope: EventQueueScope<'scope>,
-}
-impl interaction_editing::core::editing::ime::input_method_controller::ScopedCompositionEvents
-    for PageCompositionEventQueueScope<'_>
-{
-}
 impl CompositionDeviceCapabilities for PageCompositionCapabilities {
     fn FiresTouchEvents(
         &self,
@@ -1600,15 +1593,12 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             .0)
     }
 
-    pub(crate) fn CompositionEventQueueScope(
-        &self,
-    ) -> Box<
-        dyn interaction_editing::core::editing::ime::input_method_controller::ScopedCompositionEvents
-            + '_,
-    >{
-        Box::new(PageCompositionEventQueueScope {
-            _scope: self.ScopedQueueBinding().Scope(),
-        })
+    pub(crate) fn CompositionEventQueueScope<'scope>(&self) -> EventQueueScope<'scope>
+    where
+        'listener: 'scope,
+        'frame: 'scope,
+    {
+        self.ScopedQueueBinding().Scope()
     }
 
     pub(crate) fn CompositionEventsAreScoped(&self) -> bool {
