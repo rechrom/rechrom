@@ -1,3 +1,6 @@
+use crate::runtime::owner_types as cc_types;
+#[allow(unused_imports)]
+use crate::runtime::owner_types::traits::*;
 // Translation status: complete
 // Copyright 2011 The Chromium Authors
 // Copyright 2012 The Chromium Authors
@@ -64,17 +67,17 @@ pub fn LayerTypeAsString(value: LayerType) -> &'static str {
     }
 }
 // Source: cc/layers/layer_impl.h:284-301; cc/layers/layer_impl.cc:98-100.
-pub struct RareProperties<B: LayerImplTypes> {
-    pub capture_bounds: B::RegionCaptureBounds,
-    pub tracked_element_rects: B::TrackedElementRects,
-    pub main_thread_scroll_hit_test_region: Region<B::RegionBackend>,
+pub struct RareProperties {
+    pub capture_bounds: cc_types::RegionCaptureBounds,
+    pub tracked_element_rects: cc_types::TrackedElementRects,
+    pub main_thread_scroll_hit_test_region: Region<cc_types::RegionBackend>,
     pub non_composited_scroll_hit_test_rects: Vec<ScrollHitTestRect>,
-    pub wheel_event_handler_region: Region<B::RegionBackend>,
+    pub wheel_event_handler_region: Region<cc_types::RegionBackend>,
     pub canvas_child_id: ElementId,
-    pub filter_quality: B::FilterQuality,
-    pub dynamic_range_limit: B::DynamicRangeLimit,
+    pub filter_quality: cc_types::FilterQuality,
+    pub dynamic_range_limit: cc_types::DynamicRangeLimit,
 }
-impl<B: LayerImplTypes> Default for RareProperties<B> {
+impl Default for RareProperties {
     fn default() -> Self {
         Self {
             capture_bounds: Default::default(),
@@ -88,7 +91,7 @@ impl<B: LayerImplTypes> Default for RareProperties<B> {
         }
     }
 }
-impl<B: LayerImplTypes> Clone for RareProperties<B> {
+impl Clone for RareProperties {
     fn clone(&self) -> Self {
         Self {
             capture_bounds: self.capture_bounds.clone(),
@@ -105,7 +108,7 @@ impl<B: LayerImplTypes> Clone for RareProperties<B> {
 // Source: cc/layers/layer_impl.h:601-680. Every field is resident source state.
 // The native nonowning layer_tree_impl_ is only an identity; actual tree fields
 // are borrowed synchronously through LayerImplContext and never cached here.
-pub struct LayerImpl<B: LayerImplTypes> {
+pub struct LayerImpl {
     layer_id_: i32,
     layer_tree_impl_: LayerTreeId,
     stable_id_for_shared_quad_state_: i32,
@@ -120,26 +123,26 @@ pub struct LayerImpl<B: LayerImplTypes> {
     contributes_to_drawn_render_surface_: bool,
     is_inner_viewport_scroll_layer_: bool,
     hit_test_opaqueness_: HitTestOpaqueness,
-    touch_action_region_: TouchActionRegion<B::RegionBackend>,
+    touch_action_region_: TouchActionRegion<cc_types::RegionBackend>,
     background_color_: Color4f,
     safe_opaque_background_color_: Color4f,
     transform_tree_index_: i32,
     effect_tree_index_: i32,
     clip_tree_index_: i32,
     scroll_tree_index_: i32,
-    rare_properties_: Option<Box<RareProperties<B>>>,
+    rare_properties_: Option<Box<RareProperties>>,
     element_id_: ElementId,
     update_rect_: Rect,
-    draw_properties_: DrawProperties<B::Transform>,
-    debug_info_: Option<Box<std::sync::RwLock<LayerDebugInfo<B::NodeId>>>>,
-    all_touch_action_regions_: OnceCell<Box<Region<B::RegionBackend>>>,
+    draw_properties_: DrawProperties<cc_types::Transform>,
+    debug_info_: Option<Box<std::sync::RwLock<LayerDebugInfo<cc_types::NodeId>>>>,
+    all_touch_action_regions_: OnceCell<Box<Region<cc_types::RegionBackend>>>,
     changed_properties_: u8,
     needs_push_properties_: bool,
     raster_even_if_not_drawn_: bool,
     has_transform_node_: bool,
-    deletion_trace_: B::DeletionTrace,
+    deletion_trace_: cc_types::DeletionTrace,
 }
-impl<B: LayerImplTypes> LayerImpl<B> {
+impl LayerImpl {
     // Source: cc/layers/layer_impl.h:564-570.
     pub const kChangedPropertyTreeIndex: u8 = 1 << 0;
     pub const kChangedGeneralProperty: u8 = 1 << 1;
@@ -147,7 +150,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     pub const kChangedAllProperties: u8 =
         Self::kChangedPropertyTreeIndex | Self::kChangedGeneralProperty | Self::kChangedTile;
     // Source: cc/layers/layer_impl.cc:102-105.
-    pub fn GetNextStableIdForSharedQuadState(services: &dyn LayerImplServices<B>) -> i32 {
+    pub fn GetNextStableIdForSharedQuadState(services: &dyn LayerImplServices) -> i32 {
         Self::GetNextStableIdForSharedQuadStateFromSequence(services.NextStableIdSequenceValue())
     }
     // Source: cc/layers/layer_impl.cc:103-105. The injected global sequence
@@ -156,7 +159,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         next + 1
     }
     // Source: cc/layers/layer_impl.cc:107-123.
-    pub fn new(tree: LayerTreeId, id: i32, c: &mut LayerImplContext<'_, B>) -> Self {
+    pub fn new(tree: LayerTreeId, id: i32, c: &mut LayerImplContext<'_>) -> Self {
         let stable = Self::GetNextStableIdForSharedQuadState(c.services);
         debug_assert!(id > 0);
         debug_assert!(stable > 0);
@@ -201,15 +204,15 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         result
     }
     // Source: cc/layers/layer_impl.h:77-79.
-    pub fn Create(tree: LayerTreeId, id: i32, c: &mut LayerImplContext<'_, B>) -> Box<B::Layer> {
-        Box::new(B::WrapLayerImpl(Self::new(tree, id, c)))
+    pub fn Create(tree: LayerTreeId, id: i32, c: &mut LayerImplContext<'_>) -> Box<cc_types::Layer> {
+        Box::new(cc_types::WrapLayerImpl(Self::new(tree, id, c)))
     }
     // Source: cc/layers/layer_impl.cc:131-133.
     pub fn GetLayerType(&self) -> LayerType {
         LayerType::kLayer
     }
     // Source: cc/layers/layer_impl.cc:135-137.
-    pub fn GetElementTypeForAnimation(&self, c: &LayerImplContext<'_, B>) -> ElementListType {
+    pub fn GetElementTypeForAnimation(&self, c: &LayerImplContext<'_>) -> ElementListType {
         if self.IsActive(c) {
             ElementListType::ACTIVE
         } else {
@@ -228,18 +231,18 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     pub fn tree_id(&self) -> LayerTreeId {
         self.layer_tree_impl_
     }
-    fn CheckTree(&self, c: &LayerImplContext<'_, B>) {
+    fn CheckTree(&self, c: &LayerImplContext<'_>) {
         debug_assert_eq!(self.layer_tree_impl_, c.tree.id());
     }
     // Source: cc/layers/layer_impl.cc:794-810.
-    pub fn SetNeedsPushProperties(&mut self, changed: u8, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetNeedsPushProperties(&mut self, changed: u8, c: &mut LayerImplContext<'_>) {
         self.SplitTileClient().0.SetNeedsPushProperties(changed, c);
     }
     /// Short borrows of the actual fields; draw properties remain disjoint
     /// while a native tiling callback writes only source push-property leaves.
     pub(crate) fn SplitTileClient(
         &mut self,
-    ) -> (LayerImplTileClient<'_>, &DrawProperties<B::Transform>) {
+    ) -> (LayerImplTileClient<'_>, &DrawProperties<cc_types::Transform>) {
         (
             LayerImplTileClient {
                 id: &self.layer_id_,
@@ -256,8 +259,8 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // Source: cc/layers/layer_impl.cc:139-159.
     pub fn UpdateDebugInfo(
         &mut self,
-        info: Option<&mut LayerDebugInfo<B::NodeId>>,
-        c: &mut LayerImplContext<'_, B>,
+        info: Option<&mut LayerDebugInfo<cc_types::NodeId>>,
+        c: &mut LayerImplContext<'_>,
     ) {
         self.SetNeedsPushProperties(Self::kChangedGeneralProperty, c);
         let Some(info) = info else {
@@ -277,7 +280,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         value.invalidations.splice(0..0, existing);
     }
     // Source: cc/layers/layer_impl.cc:161-168.
-    pub fn SetHasTransformNode(&mut self, value: bool, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetHasTransformNode(&mut self, value: bool, c: &mut LayerImplContext<'_>) {
         if self.has_transform_node_ == value {
             return;
         }
@@ -285,7 +288,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.SetNeedsPushProperties(Self::kChangedPropertyTreeIndex, c);
     }
     // Source: cc/layers/layer_impl.cc:170-177.
-    pub fn SetTransformTreeIndex(&mut self, value: i32, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetTransformTreeIndex(&mut self, value: i32, c: &mut LayerImplContext<'_>) {
         if self.transform_tree_index_ == value {
             return;
         }
@@ -293,7 +296,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.SetNeedsPushProperties(Self::kChangedPropertyTreeIndex, c);
     }
     // Source: cc/layers/layer_impl.cc:179-186.
-    pub fn SetClipTreeIndex(&mut self, value: i32, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetClipTreeIndex(&mut self, value: i32, c: &mut LayerImplContext<'_>) {
         if self.clip_tree_index_ == value {
             return;
         }
@@ -301,7 +304,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.SetNeedsPushProperties(Self::kChangedPropertyTreeIndex, c);
     }
     // Source: cc/layers/layer_impl.cc:188-195.
-    pub fn SetEffectTreeIndex(&mut self, value: i32, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetEffectTreeIndex(&mut self, value: i32, c: &mut LayerImplContext<'_>) {
         if self.effect_tree_index_ == value {
             return;
         }
@@ -309,14 +312,14 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.SetNeedsPushProperties(Self::kChangedPropertyTreeIndex, c);
     }
     // Source: cc/layers/layer_impl.cc:197-203.
-    pub fn render_target_effect_tree_index(&self, c: &LayerImplContext<'_, B>) -> i32 {
+    pub fn render_target_effect_tree_index(&self, c: &LayerImplContext<'_>) -> i32 {
         self.CheckTree(c);
         self.render_target_effect_tree_index_for_property_trees(c.tree.property_trees())
     }
     // Same source body, borrowing the caller's actual resident property trees.
     pub fn render_target_effect_tree_index_for_property_trees(
         &self,
-        trees: &PropertyTreesFor<B>,
+        trees: &PropertyTreesFor,
     ) -> i32 {
         let effects = trees.effect_tree();
         let node = effects.Node(self.effect_tree_index_);
@@ -329,7 +332,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // selected surface to be mutably borrowed while the actual sibling effect
     // node/presence query remains a short readonly borrow.
     pub fn render_target_effect_tree_index_for_effect_node(
-        node: &crate::cc::trees::effect_node::EffectNode<B::Filters, B::Path>,
+        node: &crate::cc::trees::effect_node::EffectNode<cc_types::Filters, cc_types::Path>,
         has_render_surface: bool,
     ) -> i32 {
         if has_render_surface {
@@ -339,7 +342,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         }
     }
     // Source: cc/layers/layer_impl.cc:205-212.
-    pub fn SetScrollTreeIndex(&mut self, value: i32, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetScrollTreeIndex(&mut self, value: i32, c: &mut LayerImplContext<'_>) {
         if self.scroll_tree_index_ == value {
             return;
         }
@@ -350,7 +353,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     pub fn SetOffsetToTransformParent(
         &mut self,
         value: Vector2dF,
-        c: &mut LayerImplContext<'_, B>,
+        c: &mut LayerImplContext<'_>,
     ) {
         if self.offset_to_transform_parent_ == value {
             return;
@@ -363,14 +366,14 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         false
     }
     // Source: cc/layers/layer_impl.cc:606-608.
-    pub fn IsActive(&self, c: &LayerImplContext<'_, B>) -> bool {
+    pub fn IsActive(&self, c: &LayerImplContext<'_>) -> bool {
         self.CheckTree(c);
         c.tree.IsActiveTree()
     }
 }
 // Source: cc/layers/layer_impl.cc:125-129. Emitted synchronously before member
 // destruction; the stored trace capability carries no tree/host/Layer pointer.
-impl<B: LayerImplTypes> Drop for LayerImpl<B> {
+impl Drop for LayerImpl {
     fn drop(&mut self) {
         self.deletion_trace_
             .LayerDeleted(self.layer_id_, self.stable_id_for_shared_quad_state_);
@@ -387,7 +390,7 @@ impl<B: LayerImplTypes> Drop for LayerImpl<B> {
         drop(touch_action_region);
     }
 }
-impl<B: LayerImplTypes> LayerImpl<B> {
+impl LayerImpl {
     // Source: cc/layers/layer_impl.h:101-101.
     pub fn has_transform_node(&self) -> bool {
         self.has_transform_node_
@@ -451,21 +454,21 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.element_id_
     }
     // Source: cc/layers/layer_impl.h:208-208.
-    pub fn Is3dSorted(&self, c: &LayerImplContext<'_, B>) -> bool {
+    pub fn Is3dSorted(&self, c: &LayerImplContext<'_>) -> bool {
         self.Is3dSortedForPropertyTrees(c.tree.property_trees())
     }
     // Same source body, borrowing the caller's actual resident property trees.
-    pub fn Is3dSortedForPropertyTrees(&self, trees: &PropertyTreesFor<B>) -> bool {
+    pub fn Is3dSortedForPropertyTrees(&self, trees: &PropertyTreesFor) -> bool {
         self.GetSortingContextIdForPropertyTrees(trees) != 0
     }
     // Source: cc/layers/layer_impl.h:211-213.
     pub fn should_check_backface_visibility(&self) -> bool {
         self.should_check_backface_visibility_
     }
-    pub fn draw_properties(&self) -> &DrawProperties<B::Transform> {
+    pub fn draw_properties(&self) -> &DrawProperties<cc_types::Transform> {
         &self.draw_properties_
     }
-    pub fn draw_properties_mut(&mut self) -> &mut DrawProperties<B::Transform> {
+    pub fn draw_properties_mut(&mut self) -> &mut DrawProperties<cc_types::Transform> {
         &mut self.draw_properties_
     }
     // Source: cc/layers/layer_impl.h:241-243.
@@ -501,14 +504,14 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.rare_properties_.is_some()
     }
     // Source: cc/layers/layer_impl.h:305-310.
-    pub fn EnsureRareProperties(&mut self) -> &mut RareProperties<B> {
+    pub fn EnsureRareProperties(&mut self) -> &mut RareProperties {
         if self.rare_properties_.is_none() {
             self.rare_properties_ = Some(Box::new(RareProperties::default()));
         }
         self.rare_properties_.as_deref_mut().unwrap()
     }
     // Source: cc/layers/layer_impl.h:312-317.
-    pub fn ResetRareProperties(&mut self, c: &mut LayerImplContext<'_, B>) {
+    pub fn ResetRareProperties(&mut self, c: &mut LayerImplContext<'_>) {
         if self.rare_properties_.is_some() {
             self.rare_properties_ = None;
             self.SetNeedsPushProperties(Self::kChangedGeneralProperty, c);
@@ -517,8 +520,8 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // Source: cc/layers/layer_impl.h:319-324.
     pub fn SetMainThreadScrollHitTestRegion(
         &mut self,
-        region: &Region<B::RegionBackend>,
-        c: &mut LayerImplContext<'_, B>,
+        region: &Region<cc_types::RegionBackend>,
+        c: &mut LayerImplContext<'_>,
     ) {
         if self.rare_properties_.is_some() || !region.IsEmpty() {
             self.EnsureRareProperties()
@@ -527,19 +530,19 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         }
     }
     // Source: cc/layers/layer_impl.h:325-329.
-    pub fn main_thread_scroll_hit_test_region(&self) -> &Region<B::RegionBackend> {
+    pub fn main_thread_scroll_hit_test_region(&self) -> &Region<cc_types::RegionBackend> {
         match &self.rare_properties_ {
             Some(rare) => &rare.main_thread_scroll_hit_test_region,
             // Native Region::Empty is the backend's immutable NoDestructor
             // value (Region::Empty); no registry or owner state is created.
-            None => Region::<B::RegionBackend>::Empty(),
+            None => Region::<cc_types::RegionBackend>::Empty(),
         }
     }
     // Source: cc/layers/layer_impl.h:331-337.
     pub fn SetNonCompositedScrollHitTestRects(
         &mut self,
         rects: &[ScrollHitTestRect],
-        c: &mut LayerImplContext<'_, B>,
+        c: &mut LayerImplContext<'_>,
     ) {
         if self.rare_properties_.is_some() || !rects.is_empty() {
             self.EnsureRareProperties()
@@ -554,7 +557,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
             .map(|rare| &rare.non_composited_scroll_hit_test_rects)
     }
     // Source: cc/layers/layer_impl.h:346-348.
-    pub fn touch_action_region(&self) -> &TouchActionRegion<B::RegionBackend> {
+    pub fn touch_action_region(&self) -> &TouchActionRegion<cc_types::RegionBackend> {
         &self.touch_action_region_
     }
     // Source: cc/layers/layer_impl.h:350-352.
@@ -562,13 +565,13 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         !self.touch_action_region_.IsEmpty()
     }
     // Source: cc/layers/layer_impl.h:355-357.
-    pub fn capture_bounds(&self) -> Option<&B::RegionCaptureBounds> {
+    pub fn capture_bounds(&self) -> Option<&cc_types::RegionCaptureBounds> {
         self.rare_properties_
             .as_ref()
             .map(|rare| &rare.capture_bounds)
     }
     // Source: cc/layers/layer_impl.h:360-363.
-    pub fn tracked_element_rects(&self) -> Option<&B::TrackedElementRects> {
+    pub fn tracked_element_rects(&self) -> Option<&cc_types::TrackedElementRects> {
         self.rare_properties_
             .as_ref()
             .map(|rare| &rare.tracked_element_rects)
@@ -582,8 +585,8 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // Source: cc/layers/layer_impl.h:373-379.
     pub fn SetWheelEventHandlerRegion(
         &mut self,
-        region: &Region<B::RegionBackend>,
-        c: &mut LayerImplContext<'_, B>,
+        region: &Region<cc_types::RegionBackend>,
+        c: &mut LayerImplContext<'_>,
     ) {
         if self.rare_properties_.is_some() || !region.IsEmpty() {
             self.EnsureRareProperties().wheel_event_handler_region = region.clone();
@@ -591,12 +594,12 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         }
     }
     // Source: cc/layers/layer_impl.h:380-383.
-    pub fn wheel_event_handler_region(&self) -> &Region<B::RegionBackend> {
+    pub fn wheel_event_handler_region(&self) -> &Region<cc_types::RegionBackend> {
         match &self.rare_properties_ {
             Some(rare) => &rare.wheel_event_handler_region,
             // Native Region::Empty is the backend's immutable NoDestructor
             // value (Region::Empty); no registry or owner state is created.
-            None => Region::<B::RegionBackend>::Empty(),
+            None => Region::<cc_types::RegionBackend>::Empty(),
         }
     }
     // Source: cc/layers/layer_impl.h:390-390.
@@ -616,16 +619,16 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.contributes_to_drawn_render_surface_
     }
     // Source: cc/layers/layer_impl.h:524-527.
-    pub fn GetFilterQuality(&self) -> B::FilterQuality {
+    pub fn GetFilterQuality(&self) -> cc_types::FilterQuality {
         self.rare_properties_
             .as_ref()
-            .map_or_else(B::FilterQuality::default, |rare| rare.filter_quality)
+            .map_or_else(cc_types::FilterQuality::default, |rare| rare.filter_quality)
     }
     // Source: cc/layers/layer_impl.h:531-535.
-    pub fn GetDynamicRangeLimit(&self) -> B::DynamicRangeLimit {
+    pub fn GetDynamicRangeLimit(&self) -> cc_types::DynamicRangeLimit {
         self.rare_properties_
             .as_ref()
-            .map_or_else(B::DynamicRangeLimit::default, |rare| {
+            .map_or_else(cc_types::DynamicRangeLimit::default, |rare| {
                 rare.dynamic_range_limit
             })
     }
@@ -645,7 +648,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     pub fn ScrollBy(
         &mut self,
         scroll: Vector2dF,
-        c: &mut crate::adapter::layer_impl::LayerImplScrollContext<'_, B>,
+        c: &mut crate::adapter::layer_impl::LayerImplScrollContext<'_>,
     ) -> Vector2dF {
         self.ScrollByWithGeometry(scroll, None, c)
     }
@@ -655,7 +658,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         &mut self,
         scroll: Vector2dF,
         geometry: Option<&mut super::scrollbar_layer_impl_base::ScrollbarGeometryFields<'_>>,
-        c: &mut crate::adapter::layer_impl::LayerImplScrollContext<'_, B>,
+        c: &mut crate::adapter::layer_impl::LayerImplScrollContext<'_>,
     ) -> Vector2dF {
         let node_id = self.scroll_tree_index();
         let mut current = LayerImplCurrentReceiver {
@@ -667,8 +670,8 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // Source: cc/layers/layer_impl.cc:394-401.
     pub fn SetTouchActionRegion(
         &mut self,
-        region: TouchActionRegion<B::RegionBackend>,
-        c: &mut LayerImplContext<'_, B>,
+        region: TouchActionRegion<cc_types::RegionBackend>,
+        c: &mut LayerImplContext<'_>,
     ) {
         if self.touch_action_region_ == region {
             return;
@@ -678,7 +681,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.SetNeedsPushProperties(Self::kChangedGeneralProperty, c);
     }
     // Source: cc/layers/layer_impl.cc:403-412.
-    pub fn GetAllTouchActionRegions(&self) -> &Region<B::RegionBackend> {
+    pub fn GetAllTouchActionRegions(&self) -> &Region<cc_types::RegionBackend> {
         if self.all_touch_action_regions_.get().is_none() {
             let _ = self
                 .all_touch_action_regions_
@@ -694,8 +697,8 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // Source: cc/layers/layer_impl.cc:414-419.
     pub fn SetCaptureBounds(
         &mut self,
-        bounds: B::RegionCaptureBounds,
-        c: &mut LayerImplContext<'_, B>,
+        bounds: cc_types::RegionCaptureBounds,
+        c: &mut LayerImplContext<'_>,
     ) {
         if self.rare_properties_.is_some() || !bounds.IsEmpty() {
             self.EnsureRareProperties().capture_bounds = bounds;
@@ -705,8 +708,8 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // Source: cc/layers/layer_impl.cc:421-426.
     pub fn SetTrackedElementRects(
         &mut self,
-        rects: B::TrackedElementRects,
-        c: &mut LayerImplContext<'_, B>,
+        rects: cc_types::TrackedElementRects,
+        c: &mut LayerImplContext<'_>,
     ) {
         if self.rare_properties_.is_some() || !rects.IsEmpty() {
             self.EnsureRareProperties().tracked_element_rects = rects;
@@ -714,7 +717,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         }
     }
     // Source: cc/layers/layer_impl.cc:428-433.
-    pub fn SetCanvasChildId(&mut self, id: ElementId, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetCanvasChildId(&mut self, id: ElementId, c: &mut LayerImplContext<'_>) {
         if self.rare_properties_.is_some() || id.IsValid() {
             self.EnsureRareProperties().canvas_child_id = id;
             self.SetNeedsPushProperties(Self::kChangedGeneralProperty, c);
@@ -725,7 +728,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         false
     }
     // Source: cc/layers/layer_impl.cc:508-512.
-    pub fn IsAffectedByPageScale(&self, c: &LayerImplContext<'_, B>) -> bool {
+    pub fn IsAffectedByPageScale(&self, c: &LayerImplContext<'_>) -> bool {
         c.tree
             .property_trees()
             .transform_tree()
@@ -735,14 +738,14 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // Source: cc/layers/layer_impl.cc:514-533.
     pub fn GetDamageReasonsFromLayerPropertyChange(
         &self,
-        c: &LayerImplContext<'_, B>,
+        c: &LayerImplContext<'_>,
     ) -> DamageReasonSet {
         self.GetDamageReasonsFromLayerPropertyChangeForPropertyTrees(c.tree.property_trees())
     }
     // Same source body, borrowing the caller's actual resident property trees.
     pub fn GetDamageReasonsFromLayerPropertyChangeForPropertyTrees(
         &self,
-        trees: &PropertyTreesFor<B>,
+        trees: &PropertyTreesFor,
     ) -> DamageReasonSet {
         let mut reasons = DamageReasonSet::default();
         if self.layer_property_changed_not_from_property_trees_
@@ -771,22 +774,22 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         reasons
     }
     // Source: cc/layers/layer_impl.cc:535-538.
-    pub fn LayerPropertyChanged(&self, c: &LayerImplContext<'_, B>) -> bool {
+    pub fn LayerPropertyChanged(&self, c: &LayerImplContext<'_>) -> bool {
         self.LayerPropertyChangedForPropertyTrees(c.tree.property_trees())
     }
     // Same source body, borrowing the caller's actual resident property trees.
-    pub fn LayerPropertyChangedForPropertyTrees(&self, trees: &PropertyTreesFor<B>) -> bool {
+    pub fn LayerPropertyChangedForPropertyTrees(&self, trees: &PropertyTreesFor) -> bool {
         self.layer_property_changed_not_from_property_trees_
             || self.LayerPropertyChangedFromPropertyTreesForPropertyTrees(trees)
     }
     // Source: cc/layers/layer_impl.cc:540-558.
-    pub fn LayerPropertyChangedFromPropertyTrees(&self, c: &LayerImplContext<'_, B>) -> bool {
+    pub fn LayerPropertyChangedFromPropertyTrees(&self, c: &LayerImplContext<'_>) -> bool {
         self.LayerPropertyChangedFromPropertyTreesForPropertyTrees(c.tree.property_trees())
     }
     // Same source body, borrowing the caller's actual resident property trees.
     pub fn LayerPropertyChangedFromPropertyTreesForPropertyTrees(
         &self,
-        trees: &PropertyTreesFor<B>,
+        trees: &PropertyTreesFor,
     ) -> bool {
         if self.layer_property_changed_from_property_trees_ || trees.full_tree_damaged() {
             return true;
@@ -818,14 +821,14 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.layer_property_changed_not_from_property_trees_
     }
     // Source: cc/layers/layer_impl.cc:564-568.
-    pub fn NoteLayerPropertyChanged(&mut self, c: &mut LayerImplContext<'_, B>) {
+    pub fn NoteLayerPropertyChanged(&mut self, c: &mut LayerImplContext<'_>) {
         self.NoteLayerPropertyChangedWithPushContext(c);
     }
     // Same unique source body, with only the actual fields it consumes lent.
     // Source: cc/layers/layer_impl.cc:563-568.
     pub(crate) fn NoteLayerPropertyChangedWithPushContext(
         &mut self,
-        c: &mut (impl crate::adapter::layer_impl::LayerImplPushContext<Types = B> + ?Sized),
+        c: &mut (impl crate::adapter::layer_impl::LayerImplPushContext + ?Sized),
     ) {
         self.layer_property_changed_not_from_property_trees_ = true;
         self.SplitTileClient()
@@ -834,7 +837,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         c.set_needs_update_draw_properties();
     }
     // Source: cc/layers/layer_impl.cc:570-574.
-    pub fn NoteLayerPropertyChangedFromPropertyTrees(&mut self, c: &mut LayerImplContext<'_, B>) {
+    pub fn NoteLayerPropertyChangedFromPropertyTrees(&mut self, c: &mut LayerImplContext<'_>) {
         self.layer_property_changed_from_property_trees_ = true;
         self.SetNeedsPushProperties(Self::kChangedGeneralProperty, c);
         c.tree.set_needs_update_draw_properties();
@@ -851,18 +854,18 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         }
     }
     // Source: cc/layers/layer_impl.cc:610-618.
-    pub fn bounds(&self, c: &LayerImplContext<'_, B>) -> Size {
+    pub fn bounds(&self, c: &LayerImplContext<'_>) -> Size {
         self.bounds_for_tree(c.tree)
     }
     // Same native readonly body, lending only the actual tree query facet.
     pub fn bounds_for_tree(
         &self,
-        tree: &dyn crate::adapter::layer_impl::LayerImplReadTree<B>,
+        tree: &dyn crate::adapter::layer_impl::LayerImplReadTree,
     ) -> Size {
         self.bounds_for_property_trees(tree.property_trees())
     }
     // Source: cc/layers/layer_impl.cc:610-618; same body with a scoped tree query.
-    pub fn bounds_for_property_trees(&self, trees: &PropertyTreesFor<B>) -> Size {
+    pub fn bounds_for_property_trees(&self, trees: &PropertyTreesFor) -> Size {
         if !self.is_inner_viewport_scroll_layer_ {
             return self.bounds_;
         }
@@ -873,11 +876,11 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         )
     }
     // Source: cc/layers/layer_impl.cc:658-671.
-    pub fn HitTestable(&self, c: &LayerImplContext<'_, B>) -> bool {
+    pub fn HitTestable(&self, c: &LayerImplContext<'_>) -> bool {
         self.HitTestableForPropertyTrees(c.tree.property_trees())
     }
     // Same source body, borrowing the caller's actual resident property trees.
-    pub fn HitTestableForPropertyTrees(&self, trees: &PropertyTreesFor<B>) -> bool {
+    pub fn HitTestableForPropertyTrees(&self, trees: &PropertyTreesFor) -> bool {
         if self.effect_tree_index() != kInvalidPropertyNodeId {
             if trees
                 .effect_tree()
@@ -890,11 +893,11 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.hit_test_opaqueness_ != HitTestOpaqueness::kTransparent
     }
     // Source: cc/layers/layer_impl.cc:673-678.
-    pub fn OpaqueToHitTest(&self, c: &LayerImplContext<'_, B>) -> bool {
+    pub fn OpaqueToHitTest(&self, c: &LayerImplContext<'_>) -> bool {
         self.OpaqueToHitTestForPropertyTrees(c.tree.property_trees())
     }
     // Same source body, borrowing the caller's actual resident property trees.
-    pub fn OpaqueToHitTestForPropertyTrees(&self, trees: &PropertyTreesFor<B>) -> bool {
+    pub fn OpaqueToHitTestForPropertyTrees(&self, trees: &PropertyTreesFor) -> bool {
         self.HitTestableForPropertyTrees(trees)
             && self.hit_test_opaqueness_ == HitTestOpaqueness::kOpaque
             && !trees
@@ -906,7 +909,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     pub fn SetSafeOpaqueBackgroundColor(
         &mut self,
         color: Color4f,
-        c: &mut LayerImplContext<'_, B>,
+        c: &mut LayerImplContext<'_>,
     ) {
         if self.safe_opaque_background_color_ == color {
             return;
@@ -915,7 +918,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.SetNeedsPushProperties(Self::kChangedGeneralProperty, c);
     }
     // Source: cc/layers/layer_impl.cc:698-706.
-    pub fn SetContentsOpaque(&mut self, opaque: bool, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetContentsOpaque(&mut self, opaque: bool, c: &mut LayerImplContext<'_>) {
         if self.contents_opaque_ == opaque && self.contents_opaque_for_text_ == opaque {
             return;
         }
@@ -924,7 +927,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.SetNeedsPushProperties(Self::kChangedGeneralProperty, c);
     }
     // Source: cc/layers/layer_impl.cc:708-717.
-    pub fn SetContentsOpaqueForText(&mut self, opaque: bool, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetContentsOpaqueForText(&mut self, opaque: bool, c: &mut LayerImplContext<'_>) {
         debug_assert!(!self.contents_opaque_ || opaque);
         if self.contents_opaque_for_text_ == opaque {
             return;
@@ -933,18 +936,18 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.SetNeedsPushProperties(Self::kChangedGeneralProperty, c);
     }
     // Source: cc/layers/layer_impl.cc:719-725.
-    pub fn Opacity(&self, c: &LayerImplContext<'_, B>) -> f32 {
+    pub fn Opacity(&self, c: &LayerImplContext<'_>) -> f32 {
         self.OpacityForPropertyTrees(c.tree.property_trees())
     }
     // Source: cc/layers/layer_impl.cc:720-725. Same live readonly source body.
-    pub fn OpacityForPropertyTrees(&self, trees: &PropertyTreesFor<B>) -> f32 {
+    pub fn OpacityForPropertyTrees(&self, trees: &PropertyTreesFor) -> f32 {
         if self.effect_tree_index() != kInvalidPropertyNodeId {
             return trees.effect_tree().Node(self.effect_tree_index()).opacity;
         }
         1.
     }
     // Source: cc/layers/layer_impl.cc:727-735.
-    pub fn SetElementId(&mut self, id: ElementId, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetElementId(&mut self, id: ElementId, c: &mut LayerImplContext<'_>) {
         if self.element_id_ == id {
             return;
         }
@@ -956,7 +959,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     pub fn SetShouldCheckBackfaceVisibility(
         &mut self,
         value: bool,
-        c: &mut LayerImplContext<'_, B>,
+        c: &mut LayerImplContext<'_>,
     ) {
         if self.should_check_backface_visibility_ == value {
             return;
@@ -965,7 +968,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.SetNeedsPushProperties(Self::kChangedGeneralProperty, c);
     }
     // Source: cc/layers/layer_impl.cc:747-754.
-    pub fn UnionUpdateRect(&mut self, rect: Rect, c: &mut LayerImplContext<'_, B>) {
+    pub fn UnionUpdateRect(&mut self, rect: Rect, c: &mut LayerImplContext<'_>) {
         if self.update_rect_ == rect {
             return;
         }
@@ -985,18 +988,18 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         }
     }
     // Source: cc/layers/layer_impl.cc:961-963.
-    pub fn GetSortingContextId(&self, c: &LayerImplContext<'_, B>) -> i32 {
+    pub fn GetSortingContextId(&self, c: &LayerImplContext<'_>) -> i32 {
         self.GetSortingContextIdForPropertyTrees(c.tree.property_trees())
     }
     // Same source body, borrowing the caller's actual resident property trees.
-    pub fn GetSortingContextIdForPropertyTrees(&self, trees: &PropertyTreesFor<B>) -> i32 {
+    pub fn GetSortingContextIdForPropertyTrees(&self, trees: &PropertyTreesFor) -> i32 {
         trees
             .transform_tree()
             .Node(self.transform_tree_index())
             .sorting_context_id
     }
     // Source: cc/layers/layer_impl.cc:965-967.
-    pub fn GetInvalidationRegionForDebugging(&self) -> Region<B::RegionBackend> {
+    pub fn GetInvalidationRegionForDebugging(&self) -> Region<cc_types::RegionBackend> {
         Region::new(self.update_rect_)
     }
     // Source: cc/layers/layer_impl.cc:1058-1066.
@@ -1006,7 +1009,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         crate::adapter::geometry::cpp_min(5. * lower, higher)
     }
     // Source: cc/layers/layer_impl.cc:1068-1074.
-    pub fn SetFilterQuality(&mut self, value: B::FilterQuality, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetFilterQuality(&mut self, value: cc_types::FilterQuality, c: &mut LayerImplContext<'_>) {
         if self.GetFilterQuality() == value {
             return;
         }
@@ -1016,8 +1019,8 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // Source: cc/layers/layer_impl.cc:1076-1084.
     pub fn SetDynamicRangeLimit(
         &mut self,
-        value: B::DynamicRangeLimit,
-        c: &mut LayerImplContext<'_, B>,
+        value: cc_types::DynamicRangeLimit,
+        c: &mut LayerImplContext<'_>,
     ) {
         if self.GetDynamicRangeLimit() == value {
             return;
@@ -1070,9 +1073,9 @@ impl<T> std::ops::Deref for ValueOrEmpty<'_, T> {
     }
 }
 
-impl<B: LayerImplTypes> LayerImpl<B> {
+impl LayerImpl {
     // Source: cc/layers/layer_impl.cc:620-627.
-    pub fn SetBounds(&mut self, value: Size, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetBounds(&mut self, value: Size, c: &mut LayerImplContext<'_>) {
         if self.bounds_ == value {
             return;
         }
@@ -1081,7 +1084,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.SetNeedsPushProperties(Self::kChangedGeneralProperty, c);
     }
     // Source: cc/layers/layer_impl.cc:639-646.
-    pub fn SetDrawsContent(&mut self, value: bool, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetDrawsContent(&mut self, value: bool, c: &mut LayerImplContext<'_>) {
         if self.draws_content_ == value {
             return;
         }
@@ -1093,7 +1096,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     pub fn SetHitTestOpaqueness(
         &mut self,
         value: HitTestOpaqueness,
-        c: &mut LayerImplContext<'_, B>,
+        c: &mut LayerImplContext<'_>,
     ) {
         if self.hit_test_opaqueness_ == value {
             return;
@@ -1103,7 +1106,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.SetNeedsPushProperties(Self::kChangedGeneralProperty, c);
     }
     // Source: cc/layers/layer_impl.cc:680-687.
-    pub fn SetBackgroundColor(&mut self, value: Color4f, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetBackgroundColor(&mut self, value: Color4f, c: &mut LayerImplContext<'_>) {
         if self.background_color_ == value {
             return;
         }
@@ -1112,23 +1115,23 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.SetNeedsPushProperties(Self::kChangedGeneralProperty, c);
     }
 }
-impl<B: LayerImplTypes> LayerImpl<B> {
+impl LayerImpl {
     // Source: cc/layers/layer_impl.cc:586-593.
-    pub fn GetScaledDrawTransform(&self, scale: f32) -> B::Transform {
+    pub fn GetScaledDrawTransform(&self, scale: f32) -> cc_types::Transform {
         use crate::adapter::property_tree::PropertyTreeTransform;
         let mut value = self.draw_properties_.target_space_transform.clone();
         value.Scale(1. / scale, 1. / scale);
         value
     }
     // Source: cc/layers/layer_impl.cc:928-936.
-    pub fn DrawTransform(&self, c: &LayerImplContext<'_, B>) -> B::Transform {
+    pub fn DrawTransform(&self, c: &LayerImplContext<'_>) -> cc_types::Transform {
         self.DrawTransformForPropertyTrees(c.tree.property_trees())
     }
     // Same source body, borrowing the caller's actual resident property trees.
-    pub fn DrawTransformForPropertyTrees(&self, trees: &PropertyTreesFor<B>) -> B::Transform {
+    pub fn DrawTransformForPropertyTrees(&self, trees: &PropertyTreesFor) -> cc_types::Transform {
         if !self.contributes_to_drawn_render_surface() {
             return crate::cc::trees::draw_property_utils::DrawTransformForLayer::<
-                B::DrawContext<'_>,
+                cc_types::DrawContext<'_>,
             >(
                 self.offset_to_transform_parent(),
                 self.transform_tree_index(),
@@ -1139,14 +1142,14 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.draw_properties().target_space_transform.clone()
     }
     // Source: cc/layers/layer_impl.cc:938-945.
-    pub fn ScreenSpaceTransform(&self, c: &LayerImplContext<'_, B>) -> B::Transform {
+    pub fn ScreenSpaceTransform(&self, c: &LayerImplContext<'_>) -> cc_types::Transform {
         self.ScreenSpaceTransformForPropertyTrees(c.tree.property_trees())
     }
     // Same source body, borrowing the caller's actual resident property trees.
     pub fn ScreenSpaceTransformForPropertyTrees(
         &self,
-        trees: &PropertyTreesFor<B>,
-    ) -> B::Transform {
+        trees: &PropertyTreesFor,
+    ) -> cc_types::Transform {
         if !self.contributes_to_drawn_render_surface() {
             return crate::cc::trees::draw_property_utils::ScreenSpaceTransformForLayer(
                 self.offset_to_transform_parent(),
@@ -1157,36 +1160,36 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         self.draw_properties().screen_space_transform.clone()
     }
     // Source: cc/layers/layer_impl.cc:947-959.
-    pub fn VisibleLayerRect(&self, c: &LayerImplContext<'_, B>) -> Rect {
+    pub fn VisibleLayerRect(&self, c: &LayerImplContext<'_>) -> Rect {
         self.VisibleLayerRectForPropertyTrees(c.tree.property_trees())
     }
     // Source: cc/layers/layer_impl.cc:947-959. Same native body, explicitly
     // lending only the caller's actual property-tree output.
-    pub fn VisibleLayerRectForPropertyTrees(&self, trees: &PropertyTreesFor<B>) -> Rect {
+    pub fn VisibleLayerRectForPropertyTrees(&self, trees: &PropertyTreesFor) -> Rect {
         let view = LayerImplGeometry { layer: self };
         if !self.contributes_to_drawn_render_surface() {
             return crate::cc::trees::draw_property_utils::LayerVisibleRect::<
-                B::DrawContext<'_>,
+                cc_types::DrawContext<'_>,
             >(&view, self.bounds_for_property_trees(trees), Some(trees));
         }
         #[cfg(debug_assertions)]
         {
             let computed = crate::cc::trees::draw_property_utils::LayerVisibleRect::<
-                B::DrawContext<'_>,
+                cc_types::DrawContext<'_>,
             >(&view, self.bounds_for_property_trees(trees), Some(trees));
             debug_assert_eq!(self.visible_layer_rect(), computed);
         }
         self.visible_layer_rect()
     }
     // Source: cc/layers/layer_impl.cc:969-971.
-    pub fn GetEnclosingVisibleRectInTargetSpace(&self, c: &LayerImplContext<'_, B>) -> Rect {
+    pub fn GetEnclosingVisibleRectInTargetSpace(&self, c: &LayerImplContext<'_>) -> Rect {
         self.GetScaledEnclosingVisibleRectInTargetSpace(1., c)
     }
     // Source: cc/layers/layer_impl.cc:973-993.
     pub fn GetScaledEnclosingVisibleRectInTargetSpace(
         &self,
         scale: f32,
-        c: &LayerImplContext<'_, B>,
+        c: &LayerImplContext<'_>,
     ) -> Rect {
         self.GetScaledEnclosingVisibleRectInTargetSpaceForPropertyTrees(
             scale,
@@ -1198,7 +1201,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     pub fn GetScaledEnclosingVisibleRectInTargetSpaceForPropertyTrees(
         &self,
         scale: f32,
-        trees: &PropertyTreesFor<B>,
+        trees: &PropertyTreesFor,
     ) -> Rect {
         debug_assert!(scale > 0.);
         let only_visible = trees
@@ -1220,15 +1223,15 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // the actual resident surface; the mutable variant is split by caller.
     pub fn render_target<'a>(
         &self,
-        c: &'a LayerImplContext<'_, B>,
-    ) -> Option<&'a B::RenderSurface> {
+        c: &'a LayerImplContext<'_>,
+    ) -> Option<&'a cc_types::RenderSurface> {
         c.tree
             .property_trees()
             .effect_tree()
             .GetRenderSurface(self.render_target_effect_tree_index(c))
     }
     // Source: cc/layers/layer_impl.cc:1003-1052.
-    pub fn GetIdealContentsScale(&self, c: &LayerImplContext<'_, B>) -> Vector2dF {
+    pub fn GetIdealContentsScale(&self, c: &LayerImplContext<'_>) -> Vector2dF {
         use crate::adapter::geometry::{cpp_max, cpp_min};
         let transform = self.ScreenSpaceTransform(c);
         if let Some(mut scales) = c.services.TryComputeTransform2dScaleComponents(&transform) {
@@ -1258,18 +1261,18 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         Vector2dF::new(scale, scale)
     }
     // Source: cc/layers/layer_impl.cc:1054-1056.
-    pub fn GetIdealContentsScaleKey(&self, c: &LayerImplContext<'_, B>) -> f32 {
+    pub fn GetIdealContentsScaleKey(&self, c: &LayerImplContext<'_>) -> f32 {
         Self::GetPreferredRasterScale(self.GetIdealContentsScale(c))
     }
 }
 // Pure live read view for the unique canonical LayerVisibleRect implementation.
-struct LayerImplGeometry<'a, B: LayerImplTypes> {
-    layer: &'a LayerImpl<B>,
+struct LayerImplGeometry<'a> {
+    layer: &'a LayerImpl,
 }
-impl<B: LayerImplTypes> crate::adapter::draw_property::LayerVisibleRectLayer<B::Transform>
-    for LayerImplGeometry<'_, B>
+impl crate::adapter::draw_property::LayerVisibleRectLayer<cc_types::Transform>
+    for LayerImplGeometry<'_>
 {
-    type Types = B;
+    type Types = crate::CompositorTypes;
     // Source: cc/layers/layer_impl.h:112-112.
     fn effect_tree_index(&self) -> i32 {
         self.layer.effect_tree_index()
@@ -1287,13 +1290,13 @@ impl<B: LayerImplTypes> crate::adapter::draw_property::LayerVisibleRectLayer<B::
         self.layer.offset_to_transform_parent()
     }
 }
-impl<B: LayerImplTypes> LayerImpl<B> {
+impl LayerImpl {
     // Source: cc/layers/layer_impl.cc:223-239.
     pub fn PopulateSharedQuadState(
         &self,
-        state: &mut B::SharedQuadState,
+        state: &mut cc_types::SharedQuadState,
         opaque: bool,
-        c: &LayerImplContext<'_, B>,
+        c: &LayerImplContext<'_>,
     ) {
         let effect = c
             .tree
@@ -1327,10 +1330,10 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // Source: cc/layers/layer_impl.cc:241-253.
     pub fn PopulateScaledSharedQuadState(
         &self,
-        state: &mut B::SharedQuadState,
+        state: &mut cc_types::SharedQuadState,
         scale: f32,
         opaque: bool,
-        c: &LayerImplContext<'_, B>,
+        c: &LayerImplContext<'_>,
     ) {
         let size = c.services.ScaleToCeiledSize(self.bounds(c), scale);
         let mut visible =
@@ -1342,12 +1345,12 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // Source: cc/layers/layer_impl.cc:255-277.
     pub fn PopulateScaledSharedQuadStateWithContentRects(
         &self,
-        state: &mut B::SharedQuadState,
+        state: &mut cc_types::SharedQuadState,
         scale: f32,
         rect: Rect,
         visible: Rect,
         opaque: bool,
-        c: &LayerImplContext<'_, B>,
+        c: &LayerImplContext<'_>,
     ) {
         let transform = self.GetScaledDrawTransform(scale);
         let effect = c
@@ -1379,7 +1382,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         );
     }
     // Source: cc/layers/layer_impl.cc:279-301.
-    pub fn WillDraw(&self, mode: super::draw_mode::DrawMode, c: &LayerImplContext<'_, B>) -> bool {
+    pub fn WillDraw(&self, mode: super::draw_mode::DrawMode, c: &LayerImplContext<'_>) -> bool {
         if self.visible_layer_rect().IsEmpty()
             || self
                 .draw_properties()
@@ -1414,13 +1417,13 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     pub fn ShowDebugBorders(
         &self,
         kind: crate::cc::debug::layer_tree_debug_state::DebugBorderType,
-        c: &LayerImplContext<'_, B>,
+        c: &LayerImplContext<'_>,
     ) -> bool {
         c.tree.debug_state().show_debug_borders.test(kind as usize)
     }
     // Source: cc/layers/layer_impl.cc:315-327. Constructed LayerImpl always has
     // its source nonnull tree; the typed current tree supplies device scale.
-    pub fn GetDebugBorderProperties(&self, c: &LayerImplContext<'_, B>) -> (Color4f, f32) {
+    pub fn GetDebugBorderProperties(&self, c: &LayerImplContext<'_>) -> (Color4f, f32) {
         use crate::cc::debug::debug_colors::DebugColors;
         let scale = c.tree.device_scale_factor();
         if self.draws_content_ {
@@ -1439,11 +1442,11 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // second overload below (no border/color policy is copied into a delegate).
     pub fn AppendDebugBorderQuad(
         &self,
-        pass: &mut B::RenderPass,
+        pass: &mut cc_types::RenderPass,
         rect: Rect,
-        state: B::SharedQuadStateHandle,
-        data: &mut super::append_quads_data::AppendQuadsData<B::SurfaceId>,
-        c: &LayerImplContext<'_, B>,
+        state: cc_types::SharedQuadStateHandle,
+        data: &mut super::append_quads_data::AppendQuadsData<cc_types::SurfaceId>,
+        c: &LayerImplContext<'_>,
     ) {
         let (color, width) = self.GetDebugBorderProperties(c);
         self.AppendDebugBorderQuadWithColor(pass, rect, state, data, color, width, c);
@@ -1451,13 +1454,13 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // Source: cc/layers/layer_impl.cc:341-380.
     pub fn AppendDebugBorderQuadWithColor(
         &self,
-        pass: &mut B::RenderPass,
+        pass: &mut cc_types::RenderPass,
         rect: Rect,
-        state: B::SharedQuadStateHandle,
-        _data: &mut super::append_quads_data::AppendQuadsData<B::SurfaceId>,
+        state: cc_types::SharedQuadStateHandle,
+        _data: &mut super::append_quads_data::AppendQuadsData<cc_types::SurfaceId>,
         color: Color4f,
         width: f32,
-        c: &LayerImplContext<'_, B>,
+        c: &LayerImplContext<'_>,
     ) {
         if !self.ShowDebugBorders(
             crate::cc::debug::layer_tree_debug_state::DebugBorderType::LAYER,
@@ -1486,14 +1489,14 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         }
     }
     // Source: cc/layers/layer_impl.h:159-163.
-    pub fn ValidateQuadResources(&self, quad: &B::DrawQuad, c: &LayerImplContext<'_, B>) {
+    pub fn ValidateQuadResources(&self, quad: &cc_types::DrawQuad, c: &LayerImplContext<'_>) {
         #[cfg(debug_assertions)]
         {
             self.ValidateQuadResourcesInternal(quad, c);
         }
     }
     // Source: cc/layers/layer_impl.cc:576-584.
-    fn ValidateQuadResourcesInternal(&self, quad: &B::DrawQuad, c: &LayerImplContext<'_, B>) {
+    fn ValidateQuadResourcesInternal(&self, quad: &cc_types::DrawQuad, c: &LayerImplContext<'_>) {
         #[cfg(debug_assertions)]
         {
             if quad.resource_id() != ResourceId(0) {
@@ -1514,7 +1517,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     pub fn SetCurrentScrollOffset(
         &mut self,
         offset: PointF,
-        c: &mut crate::adapter::layer_impl::LayerImplScrollContext<'_, B>,
+        c: &mut crate::adapter::layer_impl::LayerImplScrollContext<'_>,
     ) {
         self.SetCurrentScrollOffsetWithGeometry(offset, None, c)
     }
@@ -1524,7 +1527,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
         &mut self,
         offset: PointF,
         geometry: Option<&mut super::scrollbar_layer_impl_base::ScrollbarGeometryFields<'_>>,
-        c: &mut crate::adapter::layer_impl::LayerImplScrollContext<'_, B>,
+        c: &mut crate::adapter::layer_impl::LayerImplScrollContext<'_>,
     ) {
         debug_assert_eq!(self.layer_tree_impl_, c.tree.id());
         debug_assert!(c.tree.IsActiveTree());
@@ -1545,16 +1548,16 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     pub fn CreateLayerImpl(
         &self,
         tree: LayerTreeId,
-        c: &mut LayerImplContext<'_, B>,
-    ) -> Box<B::Layer> {
+        c: &mut LayerImplContext<'_>,
+    ) -> Box<cc_types::Layer> {
         Self::Create(tree, self.layer_id_, c)
     }
     // Source: cc/layers/layer_impl.cc:444-502.
     pub fn CopyPropertiesTo(
         &self,
-        target: &mut LayerImpl<B>,
-        source: &crate::adapter::layer_impl::LayerImplReadContext<'_, B>,
-        c: &mut LayerImplContext<'_, B>,
+        target: &mut LayerImpl,
+        source: &crate::adapter::layer_impl::LayerImplReadContext<'_>,
+        c: &mut LayerImplContext<'_>,
     ) {
         debug_assert!(target.IsActive(c));
         if self.GetChangeFlag(Self::kChangedPropertyTreeIndex) {
@@ -1609,45 +1612,45 @@ impl<B: LayerImplTypes> LayerImpl<B> {
 // borrowing only its sibling fields, independently of this resident base. It
 // owns no copied flags, tree or base backpointer. Defaults are actual source
 // base implementations, rather than placeholders for derived behavior.
-pub trait LayerImplVirtual<B: LayerImplTypes> {
+pub trait LayerImplVirtual {
     // Source: cc/layers/layer_impl.h:84-84.
-    fn GetLayerType(&self, base: &LayerImpl<B>) -> LayerType {
+    fn GetLayerType(&self, base: &LayerImpl) -> LayerType {
         base.GetLayerType()
     }
     // Source: cc/layers/layer_impl.h:147-148.
     fn WillDraw(
         &mut self,
-        base: &mut LayerImpl<B>,
+        base: &mut LayerImpl,
         mode: super::draw_mode::DrawMode,
-        _provider: Option<&mut B::ClientResourceProvider>,
-        c: &mut LayerImplContext<'_, B>,
+        _provider: Option<&mut cc_types::ClientResourceProvider>,
+        c: &mut LayerImplContext<'_>,
     ) -> bool {
         base.WillDraw(mode, c)
     }
     // Source: cc/layers/layer_impl.h:149-151.
     fn AppendQuads(
         &mut self,
-        _base: &mut LayerImpl<B>,
+        _base: &mut LayerImpl,
         _context: &super::append_quads_context::AppendQuadsContext,
-        _pass: &mut B::RenderPass,
-        _data: &mut super::append_quads_data::AppendQuadsData<B::SurfaceId>,
-        _c: &mut LayerImplContext<'_, B>,
+        _pass: &mut cc_types::RenderPass,
+        _data: &mut super::append_quads_data::AppendQuadsData<cc_types::SurfaceId>,
+        _c: &mut LayerImplContext<'_>,
     ) {
     }
     // Source: cc/layers/layer_impl.h:152-152.
-    fn DidDraw(&mut self, _base: &mut LayerImpl<B>, _c: &mut LayerImplContext<'_, B>) {}
+    fn DidDraw(&mut self, _base: &mut LayerImpl, _c: &mut LayerImplContext<'_>) {}
     // Source: cc/layers/layer_impl.h:154-154.
-    fn HasMissingTiles(&self, base: &LayerImpl<B>) -> bool {
+    fn HasMissingTiles(&self, base: &LayerImpl) -> bool {
         base.HasMissingTiles()
     }
     // Source: cc/layers/layer_impl.h:156-156.
-    fn ComputeCheckerboardedNeedsRecord(&mut self, base: &mut LayerImpl<B>) -> bool {
+    fn ComputeCheckerboardedNeedsRecord(&mut self, base: &mut LayerImpl) -> bool {
         base.ComputeCheckerboardedNeedsRecord()
     }
     // Source: cc/layers/layer_impl.h:165-167.
     fn GetContentsResourceId(
         &self,
-        base: &LayerImpl<B>,
+        base: &LayerImpl,
         resource: &mut ResourceId,
         size: &mut Size,
         uv: &mut SizeF,
@@ -1659,95 +1662,95 @@ pub trait LayerImplVirtual<B: LayerImplTypes> {
     // Source: cc/layers/layer_impl.h:169-169.
     fn NotifyTileStateChanged(
         &mut self,
-        _base: &mut LayerImpl<B>,
+        _base: &mut LayerImpl,
         _tile: compositor_tile::tile_types::TileId,
         _damage: bool,
-        _c: &mut LayerImplContext<'_, B>,
+        _c: &mut LayerImplContext<'_>,
     ) {
     }
     // Source: cc/layers/layer_impl.h:171-171.
-    fn IsScrollbarLayer(&self, base: &LayerImpl<B>) -> bool {
+    fn IsScrollbarLayer(&self, base: &LayerImpl) -> bool {
         base.IsScrollbarLayer()
     }
     // Source: cc/layers/layer_impl.h:395-395.
-    fn GetDamageRect(&self, base: &LayerImpl<B>) -> Rect {
+    fn GetDamageRect(&self, base: &LayerImpl) -> Rect {
         base.GetDamageRect()
     }
     // Source: cc/layers/layer_impl.h:403-403.
     fn GetDamageReasons(
         &self,
-        base: &LayerImpl<B>,
-        c: &LayerImplContext<'_, B>,
+        base: &LayerImpl,
+        c: &LayerImplContext<'_>,
     ) -> DamageReasonSet {
         base.GetDamageReasons(self, c)
     }
     // Source: cc/layers/layer_impl.h:418-418.
-    fn ResetChangeTracking(&mut self, base: &mut LayerImpl<B>) {
+    fn ResetChangeTracking(&mut self, base: &mut LayerImpl) {
         base.ResetChangeTracking();
     }
     // Source: cc/layers/layer_impl.h:420-420.
-    fn VisibleOpaqueRegion(&self, base: &LayerImpl<B>) -> SimpleEnclosedRegion {
+    fn VisibleOpaqueRegion(&self, base: &LayerImpl) -> SimpleEnclosedRegion {
         base.VisibleOpaqueRegion()
     }
     // Source: cc/layers/layer_impl.h:422-422.
-    fn DidBecomeActive(&mut self, _base: &mut LayerImpl<B>, _c: &mut LayerImplContext<'_, B>) {}
+    fn DidBecomeActive(&mut self, _base: &mut LayerImpl, _c: &mut LayerImplContext<'_>) {}
     // Source: cc/layers/layer_impl.h:424-424.
-    fn DidBeginTracing(&mut self, base: &mut LayerImpl<B>) {
+    fn DidBeginTracing(&mut self, base: &mut LayerImpl) {
         base.DidBeginTracing();
     }
     // Source: cc/layers/layer_impl.h:428-428.
-    fn ReleaseResources(&mut self, base: &mut LayerImpl<B>, c: &mut LayerImplContext<'_, B>) {
+    fn ReleaseResources(&mut self, base: &mut LayerImpl, c: &mut LayerImplContext<'_>) {
         base.ReleaseResources(c);
     }
     // Source: cc/layers/layer_impl.h:433-433.
-    fn OnPurgeMemory(&mut self, base: &mut LayerImpl<B>, c: &mut LayerImplContext<'_, B>) {
+    fn OnPurgeMemory(&mut self, base: &mut LayerImpl, c: &mut LayerImplContext<'_>) {
         base.OnPurgeMemory(self, c);
     }
     // Source: cc/layers/layer_impl.h:437-437.
-    fn ReleaseTileResources(&mut self, base: &mut LayerImpl<B>, c: &mut LayerImplContext<'_, B>) {
+    fn ReleaseTileResources(&mut self, base: &mut LayerImpl, c: &mut LayerImplContext<'_>) {
         base.ReleaseTileResources(c);
     }
     // Source: cc/layers/layer_impl.h:441-441.
-    fn RecreateTileResources(&mut self, base: &mut LayerImpl<B>, c: &mut LayerImplContext<'_, B>) {
+    fn RecreateTileResources(&mut self, base: &mut LayerImpl, c: &mut LayerImplContext<'_>) {
         base.RecreateTileResources(c);
     }
     // Source: cc/layers/layer_impl.h:443-444.
     fn CreateLayerImpl(
         &self,
-        base: &LayerImpl<B>,
+        base: &LayerImpl,
         tree: LayerTreeId,
-        c: &mut LayerImplContext<'_, B>,
-    ) -> Box<B::Layer> {
+        c: &mut LayerImplContext<'_>,
+    ) -> Box<cc_types::Layer> {
         base.CreateLayerImpl(tree, c)
     }
     // Source: cc/layers/layer_impl.h:446-446.
     fn CopyPropertiesTo(
         &self,
-        base: &LayerImpl<B>,
-        target: &mut B::Layer,
-        source: &crate::adapter::layer_impl::LayerImplReadContext<'_, B>,
-        c: &mut LayerImplContext<'_, B>,
+        base: &LayerImpl,
+        target: &mut cc_types::Layer,
+        source: &crate::adapter::layer_impl::LayerImplReadContext<'_>,
+        c: &mut LayerImplContext<'_>,
     ) {
         base.CopyPropertiesTo(target.impl_base_mut(), source, c);
     }
     // Source: cc/layers/layer_impl.h:449-449.
     fn MovePropertiesToActiveLayer(
         &mut self,
-        base: &mut LayerImpl<B>,
-        target: &mut B::Layer,
-        source: &crate::adapter::layer_impl::LayerImplReadContext<'_, B>,
-        c: &mut LayerImplContext<'_, B>,
+        base: &mut LayerImpl,
+        target: &mut cc_types::Layer,
+        source: &crate::adapter::layer_impl::LayerImplReadContext<'_>,
+        c: &mut LayerImplContext<'_>,
     ) {
         base.MovePropertiesToActiveLayer(self, target, source, c);
     }
     // Source: cc/layers/layer_impl.h:454-454.
-    fn IsSnappedToPixelGridInTarget(&mut self, base: &mut LayerImpl<B>) -> bool {
+    fn IsSnappedToPixelGridInTarget(&mut self, base: &mut LayerImpl) -> bool {
         base.IsSnappedToPixelGridInTarget()
     }
     // Source: cc/layers/layer_impl.h:456-457.
     fn GetAllPrioritizedTilesForTracing(
         &self,
-        base: &LayerImpl<B>,
+        base: &LayerImpl,
         tiles: &mut Vec<crate::cc::tiles::prioritized_tile::PrioritizedTile>,
     ) {
         base.GetAllPrioritizedTilesForTracing(tiles);
@@ -1755,97 +1758,97 @@ pub trait LayerImplVirtual<B: LayerImplTypes> {
     // Source: cc/layers/layer_impl.h:458-458.
     fn AsValueInto(
         &self,
-        base: &LayerImpl<B>,
-        value: &mut B::LayerTraceValue,
-        c: &LayerImplContext<'_, B>,
+        base: &LayerImpl,
+        value: &mut cc_types::LayerTraceValue,
+        c: &LayerImplContext<'_>,
     ) {
         base.AsValueInto(self, value, c);
     }
     // Source: cc/layers/layer_impl.h:461-461.
-    fn GPUMemoryUsageInBytes(&self, base: &LayerImpl<B>) -> usize {
+    fn GPUMemoryUsageInBytes(&self, base: &LayerImpl) -> usize {
         base.GPUMemoryUsageInBytes()
     }
     // Source: cc/layers/layer_impl.h:475-475.
     fn RunMicroBenchmark(
         &mut self,
-        base: &mut LayerImpl<B>,
-        benchmark: &mut dyn LayerImplBenchmark<B>,
-        c: &mut LayerImplContext<'_, B>,
+        base: &mut LayerImpl,
+        benchmark: &mut dyn LayerImplBenchmark,
+        c: &mut LayerImplContext<'_>,
     ) {
         base.RunMicroBenchmark(benchmark, c);
     }
     // Source: cc/layers/layer_impl.h:494-494.
     fn GetInvalidationRegionForDebugging(
         &mut self,
-        base: &mut LayerImpl<B>,
-    ) -> Region<B::RegionBackend> {
+        base: &mut LayerImpl,
+    ) -> Region<cc_types::RegionBackend> {
         base.GetInvalidationRegionForDebugging()
     }
     // Source: cc/layers/layer_impl.h:506-506.
     fn GetEnclosingVisibleRectInTargetSpace(
         &self,
-        base: &LayerImpl<B>,
-        c: &LayerImplContext<'_, B>,
+        base: &LayerImpl,
+        c: &LayerImplContext<'_>,
     ) -> Rect {
         base.GetEnclosingVisibleRectInTargetSpace(c)
     }
     // Source: cc/layers/layer_impl.h:550-550.
-    fn is_surface_layer(&self, base: &LayerImpl<B>) -> bool {
+    fn is_surface_layer(&self, base: &LayerImpl) -> bool {
         base.is_surface_layer()
     }
     // Source: cc/layers/layer_impl.h:554-554.
     fn GetContentColorUsage(
         &self,
-        base: &LayerImpl<B>,
+        base: &LayerImpl,
     ) -> crate::adapter::layer_tree_host_impl::ContentColorUsage {
         base.GetContentColorUsage()
     }
     // Source: cc/layers/layer_impl.h:556-558.
     fn NotifyKnownResourceIdsBeforeAppendQuads(
         &mut self,
-        _base: &mut LayerImpl<B>,
+        _base: &mut LayerImpl,
         _known: &std::collections::BTreeSet<
             crate::adapter::property_types::ViewTransitionElementResourceId,
         >,
     ) {
     }
     // Source: cc/layers/layer_impl.h:562-562.
-    fn SetInInvisibleLayerTree(&mut self, _base: &mut LayerImpl<B>) {}
+    fn SetInInvisibleLayerTree(&mut self, _base: &mut LayerImpl) {}
     // Source: cc/layers/layer_impl.h:560-560.
     fn ViewTransitionResourceId(
         &self,
-        base: &LayerImpl<B>,
+        base: &LayerImpl,
     ) -> crate::adapter::property_types::ViewTransitionElementResourceId {
         base.ViewTransitionResourceId()
     }
     // Source: cc/layers/layer_impl.h:581-581.
     fn GetDebugBorderProperties(
         &self,
-        base: &LayerImpl<B>,
-        c: &LayerImplContext<'_, B>,
+        base: &LayerImpl,
+        c: &LayerImplContext<'_>,
     ) -> (Color4f, f32) {
         base.GetDebugBorderProperties(c)
     }
 }
 /// The actual base-most-derived vtable has no sibling fields.
 pub struct LayerImplBaseVirtual;
-impl<B: LayerImplTypes> LayerImplVirtual<B> for LayerImplBaseVirtual {}
-impl<B: LayerImplTypes> LayerImpl<B> {
+impl LayerImplVirtual for LayerImplBaseVirtual {}
+impl LayerImpl {
     // Source: cc/layers/layer_impl.cc:504-506.
     pub fn MovePropertiesToActiveLayer(
         &mut self,
-        receiver: &mut (impl LayerImplVirtual<B> + ?Sized),
-        target: &mut B::Layer,
-        source: &crate::adapter::layer_impl::LayerImplReadContext<'_, B>,
-        c: &mut LayerImplContext<'_, B>,
+        receiver: &mut (impl LayerImplVirtual + ?Sized),
+        target: &mut cc_types::Layer,
+        source: &crate::adapter::layer_impl::LayerImplReadContext<'_>,
+        c: &mut LayerImplContext<'_>,
     ) {
         receiver.CopyPropertiesTo(self, target, source, c);
     }
     // Source: cc/layers/layer_impl.cc:633-637.
     pub fn IsScrollerOrScrollbar(
         &self,
-        receiver: &(impl LayerImplVirtual<B> + ?Sized),
-        c: &LayerImplContext<'_, B>,
+        receiver: &(impl LayerImplVirtual + ?Sized),
+        c: &LayerImplContext<'_>,
     ) -> bool {
         debug_assert!(!c.tree.settings().enable_hit_test_opaqueness);
         self.IsScrollerOrScrollbarForPropertyTrees(
@@ -1857,7 +1860,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     pub fn IsScrollerOrScrollbarForPropertyTrees(
         &self,
         is_scrollbar: bool,
-        trees: &PropertyTreesFor<B>,
+        trees: &PropertyTreesFor,
     ) -> bool {
         is_scrollbar
             || trees
@@ -1868,8 +1871,8 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // Source: cc/layers/layer_impl.cc:760-766.
     pub fn GetDamageReasons(
         &self,
-        receiver: &(impl LayerImplVirtual<B> + ?Sized),
-        c: &LayerImplContext<'_, B>,
+        receiver: &(impl LayerImplVirtual + ?Sized),
+        c: &LayerImplContext<'_>,
     ) -> DamageReasonSet {
         self.GetDamageReasonsForPropertyTrees(c.tree.property_trees(), || {
             receiver.GetDamageRect(self)
@@ -1879,7 +1882,7 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // lazy virtual dispatch on the right hand side of the short-circuit OR.
     pub fn GetDamageReasonsForPropertyTrees(
         &self,
-        trees: &PropertyTreesFor<B>,
+        trees: &PropertyTreesFor,
         damage_rect: impl FnOnce() -> Rect,
     ) -> DamageReasonSet {
         let mut reasons = self.GetDamageReasonsFromLayerPropertyChangeForPropertyTrees(trees);
@@ -1892,16 +1895,16 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // Source: cc/layers/layer_impl.cc:782-782.
     pub fn DidBeginTracing(&mut self) {}
     // Source: cc/layers/layer_impl.cc:784-784.
-    pub fn ReleaseResources(&mut self, _c: &mut LayerImplContext<'_, B>) {}
+    pub fn ReleaseResources(&mut self, _c: &mut LayerImplContext<'_>) {}
     // Source: cc/layers/layer_impl.cc:790-790.
-    pub fn ReleaseTileResources(&mut self, _c: &mut LayerImplContext<'_, B>) {}
+    pub fn ReleaseTileResources(&mut self, _c: &mut LayerImplContext<'_>) {}
     // Source: cc/layers/layer_impl.cc:792-792.
-    pub fn RecreateTileResources(&mut self, _c: &mut LayerImplContext<'_, B>) {}
+    pub fn RecreateTileResources(&mut self, _c: &mut LayerImplContext<'_>) {}
     // Source: cc/layers/layer_impl.cc:786-788.
     pub fn OnPurgeMemory(
         &mut self,
-        receiver: &mut (impl LayerImplVirtual<B> + ?Sized),
-        c: &mut LayerImplContext<'_, B>,
+        receiver: &mut (impl LayerImplVirtual + ?Sized),
+        c: &mut LayerImplContext<'_>,
     ) {
         receiver.ReleaseResources(self, c);
     }
@@ -1918,19 +1921,19 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // Source: cc/layers/layer_impl.cc:924-926.
     pub fn RunMicroBenchmark(
         &mut self,
-        benchmark: &mut dyn LayerImplBenchmark<B>,
-        c: &mut LayerImplContext<'_, B>,
+        benchmark: &mut dyn LayerImplBenchmark,
+        c: &mut LayerImplContext<'_>,
     ) {
         benchmark.RunOnLayer(self, c);
     }
 }
-impl<B: LayerImplTypes> LayerImpl<B> {
+impl LayerImpl {
     // Source: cc/layers/layer_impl.cc:816-914.
     pub fn AsValueInto(
         &self,
-        receiver: &(impl LayerImplVirtual<B> + ?Sized),
-        state: &mut B::LayerTraceValue,
-        c: &LayerImplContext<'_, B>,
+        receiver: &(impl LayerImplVirtual + ?Sized),
+        state: &mut cc_types::LayerTraceValue,
+        c: &LayerImplContext<'_>,
     ) {
         use crate::adapter::{
             geometry::{QuadF, RectF, TracedValue},
@@ -2030,8 +2033,8 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // Source: cc/layers/layer_impl.cc:916-920.
     pub fn ToString(
         &self,
-        receiver: &(impl LayerImplVirtual<B> + ?Sized),
-        c: &LayerImplContext<'_, B>,
+        receiver: &(impl LayerImplVirtual + ?Sized),
+        c: &LayerImplContext<'_>,
     ) -> String {
         let mut value = c.services.NewTracedValueJSON();
         receiver.AsValueInto(self, &mut value, c);
@@ -2041,61 +2044,61 @@ impl<B: LayerImplTypes> LayerImpl<B> {
     // output; mutations use the unique mutable counterpart below.
     pub fn GetPropertyTrees<'a>(
         &self,
-        c: &'a LayerImplContext<'_, B>,
-    ) -> &'a crate::adapter::layer_tree_impl::PropertyTreesFor<B> {
+        c: &'a LayerImplContext<'_>,
+    ) -> &'a crate::adapter::layer_tree_impl::PropertyTreesFor {
         self.CheckTree(c);
         c.tree.property_trees()
     }
     pub fn GetPropertyTreesMutable<'a>(
         &self,
-        c: &'a mut LayerImplContext<'_, B>,
-    ) -> &'a mut crate::adapter::layer_tree_impl::PropertyTreesFor<B> {
+        c: &'a mut LayerImplContext<'_>,
+    ) -> &'a mut crate::adapter::layer_tree_impl::PropertyTreesFor {
         self.CheckTree(c);
         c.tree.property_trees_mut()
     }
     // Source: cc/layers/layer_impl.cc:1090-1092.
     pub fn GetClipTree<'a>(
         &self,
-        c: &'a LayerImplContext<'_, B>,
+        c: &'a LayerImplContext<'_>,
     ) -> &'a crate::cc::trees::property_tree::ClipTree {
         self.GetPropertyTrees(c).clip_tree()
     }
     // Source: cc/layers/layer_impl.cc:1094-1096.
     pub fn GetEffectTree<'a>(
         &self,
-        c: &'a LayerImplContext<'_, B>,
+        c: &'a LayerImplContext<'_>,
     ) -> &'a crate::cc::trees::property_tree::EffectTree<
-        B::Filters,
-        B::Path,
-        B::RenderSurface,
-        B::CopyOutputRequest,
+        cc_types::Filters,
+        cc_types::Path,
+        cc_types::RenderSurface,
+        cc_types::CopyOutputRequest,
     > {
         self.GetPropertyTrees(c).effect_tree()
     }
     // Source: cc/layers/layer_impl.cc:1098-1100.
     pub fn GetScrollTree<'a>(
         &self,
-        c: &'a LayerImplContext<'_, B>,
+        c: &'a LayerImplContext<'_>,
     ) -> &'a crate::cc::trees::property_tree::ScrollTree {
         self.GetPropertyTrees(c).scroll_tree()
     }
     // Source: cc/layers/layer_impl.cc:1102-1104.
     pub fn GetTransformTree<'a>(
         &self,
-        c: &'a LayerImplContext<'_, B>,
-    ) -> &'a crate::cc::trees::property_tree::TransformTree<B::Transform> {
+        c: &'a LayerImplContext<'_>,
+    ) -> &'a crate::cc::trees::property_tree::TransformTree<cc_types::Transform> {
         self.GetPropertyTrees(c).transform_tree()
     }
 }
 
-impl<B: LayerImplTypes> LayerImpl<B> {
+impl LayerImpl {
     // Source: cc/layers/layer_impl.h:125. C++ owner pointer is exposed only as
     // the actual synchronous live owner facet, never as a retained whole tree.
     // Source: cc/layers/layer_impl.h:125-125.
     pub fn layer_tree_impl<'a>(
         &self,
-        c: &'a mut LayerImplContext<'_, B>,
-    ) -> &'a mut dyn LayerImplTree<B> {
+        c: &'a mut LayerImplContext<'_>,
+    ) -> &'a mut dyn LayerImplTree {
         self.CheckTree(c);
         c.tree
     }
@@ -2127,10 +2130,10 @@ impl LayerImplTileClient<'_> {
         *self.raster_even_if_not_drawn
     }
     // Source: cc/layers/layer_impl.cc:794-810. Single canonical native body.
-    pub(crate) fn SetNeedsPushProperties<B: LayerImplTypes>(
+    pub(crate) fn SetNeedsPushProperties(
         &mut self,
         changed: u8,
-        c: &mut (impl crate::adapter::layer_impl::LayerImplPushContext<Types = B> + ?Sized),
+        c: &mut (impl crate::adapter::layer_impl::LayerImplPushContext + ?Sized),
     ) {
         debug_assert_eq!(*self.tree, c.id());
         if c.IsActiveTree() && !c.TreesInVizInClientProcess() {
@@ -2139,7 +2142,7 @@ impl LayerImplTileClient<'_> {
         if c.IsCCSlimmingEnabled() {
             *self.changed |= changed;
         } else {
-            *self.changed = LayerImpl::<B>::kChangedAllProperties;
+            *self.changed = LayerImpl::kChangedAllProperties;
         }
         if !*self.needs_push {
             *self.needs_push = true;
@@ -2148,12 +2151,12 @@ impl LayerImplTileClient<'_> {
     }
 }
 
-struct LayerImplCurrentReceiver<'a, 'g, B: LayerImplTypes> {
-    base: &'a mut LayerImpl<B>,
+struct LayerImplCurrentReceiver<'a, 'g> {
+    base: &'a mut LayerImpl,
     geometry: Option<&'a mut super::scrollbar_layer_impl_base::ScrollbarGeometryFields<'g>>,
 }
-impl<B: LayerImplTypes> crate::adapter::layer_tree_impl::LayerTreeCurrentReceiver<B>
-    for LayerImplCurrentReceiver<'_, '_, B>
+impl crate::adapter::layer_tree_impl::LayerTreeCurrentReceiver
+    for LayerImplCurrentReceiver<'_, '_>
 {
     fn id(&self) -> i32 {
         self.base.id()
@@ -2161,7 +2164,7 @@ impl<B: LayerImplTypes> crate::adapter::layer_tree_impl::LayerTreeCurrentReceive
     fn WithScrollbarGeometry(
         &mut self,
         callback: &mut dyn FnMut(
-            &mut dyn crate::adapter::layer_tree_impl::LayerTreeScrollbarGeometry<B>,
+            &mut dyn crate::adapter::layer_tree_impl::LayerTreeScrollbarGeometry,
         ),
     ) {
         let geometry = self

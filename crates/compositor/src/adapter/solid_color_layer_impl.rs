@@ -1,25 +1,26 @@
 //! Exact native Viz owned-output access used by solid-color quad emission.
+use crate::runtime::owner_types as cc_types;
+#[allow(unused_imports)]
+use crate::runtime::owner_types::traits::*;
 use super::{
     geometry::{Rect, RectF},
-    layer_impl::{LayerImplRenderPass, LayerImplTypes},
+    layer_impl::LayerImplRenderPass,
     layer_tree_impl::{Color4f, ResourceId},
 };
-use crate::cc::layers::solid_color_layer_impl::SolidColorLayerImpl;
-pub trait SolidColorLayerImplTypes: LayerImplTypes<RenderPass: SolidColorRenderPass<Self>> {
-    fn WrapSolidColorLayerImpl(layer: SolidColorLayerImpl<Self>) -> Self::Layer;
-}
-pub trait SolidColorRenderPass<B: SolidColorLayerImplTypes>: LayerImplRenderPass<B> {
-    fn CreateAndAppendSharedQuadState(&mut self) -> B::SharedQuadStateHandle;
-    fn SharedQuadState(&self, state: B::SharedQuadStateHandle) -> &B::SharedQuadState;
+// Kept: extension methods on viz_common::CompositorRenderPass, a foreign type
+// (implemented in runtime/frame.rs); the Viz quad output of cc's layers.
+pub trait SolidColorRenderPass: LayerImplRenderPass {
+    fn CreateAndAppendSharedQuadState(&mut self) -> cc_types::SharedQuadStateHandle;
+    fn SharedQuadState(&self, state: cc_types::SharedQuadStateHandle) -> &cc_types::SharedQuadState;
     fn SharedQuadStateMutable(
         &mut self,
-        state: B::SharedQuadStateHandle,
-    ) -> &mut B::SharedQuadState;
-    fn CreateAndAppendSolidColorDrawQuad(&mut self) -> B::DrawQuadHandle;
+        state: cc_types::SharedQuadStateHandle,
+    ) -> &mut cc_types::SharedQuadState;
+    fn CreateAndAppendSolidColorDrawQuad(&mut self) -> cc_types::DrawQuadHandle;
     fn SolidColorDrawQuadSetNew(
         &mut self,
-        quad: B::DrawQuadHandle,
-        state: B::SharedQuadStateHandle,
+        quad: cc_types::DrawQuadHandle,
+        state: cc_types::SharedQuadStateHandle,
         rect: Rect,
         visible: Rect,
         color: Color4f,
@@ -27,7 +28,7 @@ pub trait SolidColorRenderPass<B: SolidColorLayerImplTypes>: LayerImplRenderPass
     );
     fn AppendScrollbarTextureQuad(
         &mut self,
-        state: B::SharedQuadStateHandle,
+        state: cc_types::SharedQuadStateHandle,
         rect: Rect,
         visible: Rect,
         resource: ResourceId,

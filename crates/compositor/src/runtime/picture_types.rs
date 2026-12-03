@@ -6,11 +6,10 @@
 use crate::runtime::skia::SkRegion;
 use super::{
     paint,
-    types::{CpuCompositorTypes, CpuSkiaBackend},
+    types::CpuCompositorTypes,
 };
 use crate::adapter::{
     paint_worklet::PaintWorkletTypes,
-    picture_layer_impl::PictureLayerImplTypes,
 };
 use compositor_tile::tile_types::TileTypes;
 impl TileTypes for CpuCompositorTypes<SkRegion> {
@@ -41,20 +40,6 @@ impl PaintWorkletTypes for CpuCompositorTypes<SkRegion> {
     type PropertyValue = paint::WorkletPropertyValue;
     type Input = paint::CpuWorkletInput;
     type PaintImageId = crate::adapter::image_animation::PaintImageId;
-}
-impl crate::adapter::tile_based_layer_impl::TileBasedLayerImplTypes
-    for CpuCompositorTypes<SkRegion>
-{
-}
-impl PictureLayerImplTypes for CpuCompositorTypes<SkRegion> {
-    type PaintRecord = paint::CpuPaintRecord<SkRegion>;
-    type PictureTargetColorParams = paint::TargetColorParams;
-    type DiscardableImageMap = paint::CpuDiscardableImageMap;
-    fn WrapPictureLayerImpl(
-        layer: crate::cc::layers::picture_layer_impl::PictureLayerImpl<Self>,
-    ) -> Self::Layer {
-        super::layer::CompositorLayer::Picture(layer)
-    }
 }
 impl crate::adapter::tile_manager::TileManagerTypes for CpuCompositorTypes<SkRegion> {
     type PaintImage = paint::CpuPaintImage;

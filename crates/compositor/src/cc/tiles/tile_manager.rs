@@ -119,7 +119,8 @@ pub struct RasterCompletion {
 // Host, Pool or resident layer/tree reference is retained. Image capability IDs
 // name externally-owned image services as required by the package boundary.
 // Reverse member order retains native owned-field destruction order.
-pub struct TileManager<B: TileManagerTypes> {
+// The compositor family is the one instantiation; C2 removes the parameter.
+pub struct TileManager<B: TileManagerTypes = crate::CompositorTypes> {
     ready_to_draw_callback_weak_ptr_factory_: Arc<()>,
     task_set_finished_weak_ptr_factory_: Arc<()>,
     check_pending_tile_queries_callback_: Option<Arc<()>>,

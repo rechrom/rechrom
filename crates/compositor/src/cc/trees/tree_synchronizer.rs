@@ -188,7 +188,7 @@ impl TreeSynchronizer {
         tree_context: &mut super::layer_tree_impl::LayerTreeContext<'_, B>,
         context: &mut C,
     ) where
-        for<'a> B::Layer: crate::adapter::main_layer::MainLayerImpl<
+        for<'a> B::Layer: layerize_commit::push_properties::MainLayerImpl<
             SyncMain,
             ImplContext<'a> = crate::adapter::layer_impl::LayerImplContext<'a, B>,
         >,

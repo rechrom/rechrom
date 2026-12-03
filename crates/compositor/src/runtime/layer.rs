@@ -1,13 +1,11 @@
 //! The actual most-derived resident LayerImpl owner for the default CPU family.
 //! Variants compose canonical classes; this enum stores no tree/context, keeps
 //! no parallel layer state and performs only the source virtual projections.
+use crate::runtime::owner_types as cc_types;
+#[allow(unused_imports)]
+use crate::runtime::owner_types::traits::*;
 use crate::{
-    adapter::{
-        layer_impl::LayerImplOwner,
-        picture_layer_impl::{PictureLayerImplOwner, PictureLayerImplTypes},
-        solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImplTypes,
-        surface_layer_impl::SurfaceLayerImplTypes,
-    },
+    adapter::layer_impl::LayerImplOwner,
     cc::layers::{
         layer_impl::LayerImpl,
         painted_scrollbar_layer_impl::PaintedScrollbarLayerImpl,
@@ -21,18 +19,18 @@ use crate::{
 
 /// Only real canonical owners appear here. Unselected external Painted and
 /// NinePatch constructors are capabilities rather than fabricated variants.
-pub enum CompositorLayer<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> {
-    Base(LayerImpl<B>),
-    SolidColor(SolidColorLayerImpl<B>),
-    Surface(SurfaceLayerImpl<B>),
-    Picture(PictureLayerImpl<B>),
-    SolidColorScrollbar(SolidColorScrollbarLayerImpl<B>),
-    PaintedScrollbar(PaintedScrollbarLayerImpl<B>),
+pub enum CompositorLayer {
+    Base(LayerImpl),
+    SolidColor(SolidColorLayerImpl),
+    Surface(SurfaceLayerImpl),
+    Picture(PictureLayerImpl),
+    SolidColorScrollbar(SolidColorScrollbarLayerImpl),
+    PaintedScrollbar(PaintedScrollbarLayerImpl),
 }
-impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> LayerImplOwner<B>
-    for CompositorLayer<B>
+impl LayerImplOwner
+    for CompositorLayer
 {
-    fn impl_base(&self) -> &LayerImpl<B> {
+    fn impl_base(&self) -> &LayerImpl {
         match self {
             Self::Base(layer) => layer,
             Self::SolidColor(layer) => layer.base(),
@@ -42,7 +40,7 @@ impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> LayerImplOwne
             Self::PaintedScrollbar(layer) => layer.base(),
         }
     }
-    fn impl_base_mut(&mut self) -> &mut LayerImpl<B> {
+    fn impl_base_mut(&mut self) -> &mut LayerImpl {
         match self {
             Self::Base(layer) => layer,
             Self::SolidColor(layer) => layer.base_mut(),
@@ -53,17 +51,16 @@ impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> LayerImplOwne
         }
     }
 }
-impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> PictureLayerImplOwner<B>
-    for CompositorLayer<B>
-{
-    fn picture_impl(&self) -> Option<&PictureLayerImpl<B>> {
+// Native static_cast<PictureLayerImpl*> of the most-derived owner.
+impl CompositorLayer {
+    pub fn picture_impl(&self) -> Option<&PictureLayerImpl> {
         if let Self::Picture(layer) = self {
             Some(layer)
         } else {
             None
         }
     }
-    fn picture_impl_mut(&mut self) -> Option<&mut PictureLayerImpl<B>> {
+    pub fn picture_impl_mut(&mut self) -> Option<&mut PictureLayerImpl> {
         if let Self::Picture(layer) = self {
             Some(layer)
         } else {
@@ -71,17 +68,17 @@ impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> PictureLayerI
         }
     }
 }
-impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> ScrollbarLayerImplOwner<B>
-    for CompositorLayer<B>
+impl ScrollbarLayerImplOwner
+    for CompositorLayer
 {
-    fn AsScrollbarBase(&self) -> Option<&ScrollbarLayerImplBase<B>> {
+    fn AsScrollbarBase(&self) -> Option<&ScrollbarLayerImplBase> {
         match self {
             Self::SolidColorScrollbar(layer) => Some(layer.scrollbar_base()),
             Self::PaintedScrollbar(layer) => Some(layer.scrollbar_base()),
             _ => None,
         }
     }
-    fn AsScrollbarBaseMutable(&mut self) -> Option<&mut ScrollbarLayerImplBase<B>> {
+    fn AsScrollbarBaseMutable(&mut self) -> Option<&mut ScrollbarLayerImplBase> {
         match self {
             Self::SolidColorScrollbar(layer) => Some(layer.scrollbar_base_mut()),
             Self::PaintedScrollbar(layer) => Some(layer.scrollbar_base_mut()),
@@ -90,14 +87,9 @@ impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> ScrollbarLaye
     }
 }
 
-impl<B> crate::adapter::main_layer::MainLayerImpl<B::Main> for CompositorLayer<B>
-where
-    B: PictureLayerImplTypes
-        + SolidColorScrollbarLayerImplTypes
-        + crate::adapter::layer_tree_impl::LayerTreeTypes<Layer = CompositorLayer<B>>,
-{
+impl layerize_commit::push_properties::MainLayerImpl<cc_types::Main> for CompositorLayer {
     type ImplContext<'a>
-        = crate::adapter::layer_impl::LayerImplContext<'a, B>
+        = crate::adapter::layer_impl::LayerImplContext<'a>
     where
         Self: 'a;
     fn SetTransformTreeIndex(&mut self, index: i32, impl_tree: &mut Self::ImplContext<'_>) {
@@ -164,7 +156,7 @@ where
     fn SetTouchActionRegion(
         &mut self,
         value: &crate::cc::layers::touch_action_region::TouchActionRegion<
-            <B as layerize_commit::CommitTypes>::RegionBackend,
+            cc_types::RegionBackend,
         >,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
@@ -194,17 +186,17 @@ where
     }
     fn UpdateDebugInfo(
         &mut self,
-        info: Option<&mut crate::cc::layers::layer::LayerDebugInfo<B::NodeId>>,
+        info: Option<&mut crate::cc::layers::layer::LayerDebugInfo<cc_types::NodeId>>,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
         self.impl_base_mut().UpdateDebugInfo(info, impl_tree);
     }
-    fn SetFilterQuality(&mut self, value: B::FilterQuality, impl_tree: &mut Self::ImplContext<'_>) {
+    fn SetFilterQuality(&mut self, value: cc_types::FilterQuality, impl_tree: &mut Self::ImplContext<'_>) {
         self.impl_base_mut().SetFilterQuality(value, impl_tree);
     }
     fn SetDynamicRangeLimit(
         &mut self,
-        value: B::DynamicRangeLimit,
+        value: cc_types::DynamicRangeLimit,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
         self.impl_base_mut().SetDynamicRangeLimit(value, impl_tree);
@@ -212,7 +204,7 @@ where
     fn SetMainThreadScrollHitTestRegion(
         &mut self,
         value: &crate::cc::base::region::Region<
-            <B as layerize_commit::CommitTypes>::RegionBackend,
+            cc_types::RegionBackend,
         >,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
@@ -229,7 +221,7 @@ where
     }
     fn SetCaptureBounds(
         &mut self,
-        value: &B::RegionCaptureBounds,
+        value: &cc_types::RegionCaptureBounds,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
         self.impl_base_mut()
@@ -237,7 +229,7 @@ where
     }
     fn SetTrackedElementRects(
         &mut self,
-        value: &B::TrackedElementRects,
+        value: &cc_types::TrackedElementRects,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
         self.impl_base_mut()
@@ -246,7 +238,7 @@ where
     fn SetWheelEventHandlerRegion(
         &mut self,
         value: &crate::cc::base::region::Region<
-            <B as layerize_commit::CommitTypes>::RegionBackend,
+            cc_types::RegionBackend,
         >,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
@@ -274,11 +266,11 @@ use crate::adapter::{
     draw_property::{DrawLayer, DrawLayerMut, DrawTransform},
     geometry::Size,
     layer_impl::LayerType,
-    layer_tree_impl::{LayerTreeTypes, PropertyTreesFor},
+    layer_tree_impl::PropertyTreesFor,
     occlusion::OcclusionLayer,
     property_types::{MaskFilterInfo, ViewTransitionElementResourceId},
 };
-impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> CompositorLayer<B> {
+impl CompositorLayer {
     pub fn layer_type(&self) -> LayerType {
         match self {
             Self::Base(layer) => layer.GetLayerType(),
@@ -296,11 +288,8 @@ impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> CompositorLay
         }
     }
 }
-impl<B> DrawLayer<B::Transform> for CompositorLayer<B>
-where
-    B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes,
-{
-    type Types = B;
+impl DrawLayer<cc_types::Transform> for CompositorLayer {
+    type Types = crate::CompositorTypes;
     fn transform_tree_index(&self) -> i32 {
         self.impl_base().transform_tree_index()
     }
@@ -337,23 +326,23 @@ where
     fn DebugName(&self) -> String {
         self.impl_base().DebugName()
     }
-    fn render_target_effect_tree_index(&self, trees: &PropertyTreesFor<B>) -> i32 {
+    fn render_target_effect_tree_index(&self, trees: &PropertyTreesFor) -> i32 {
         self.impl_base()
             .render_target_effect_tree_index_for_property_trees(trees)
     }
-    fn render_target(&self, trees: &PropertyTreesFor<B>) -> Option<i32> {
+    fn render_target(&self, trees: &PropertyTreesFor) -> Option<i32> {
         let id = self
             .impl_base()
             .render_target_effect_tree_index_for_property_trees(trees);
         trees.effect_tree().GetRenderSurface(id).map(|_| id)
     }
-    fn bounds(&self, trees: &PropertyTreesFor<B>) -> Size {
+    fn bounds(&self, trees: &PropertyTreesFor) -> Size {
         self.impl_base().bounds_for_property_trees(trees)
     }
-    fn EnsureValidPropertyTreeIndices(&self, _trees: &PropertyTreesFor<B>) {
+    fn EnsureValidPropertyTreeIndices(&self, _trees: &PropertyTreesFor) {
         self.impl_base().EnsureValidPropertyTreeIndices()
     }
-    fn target_space_transform(&self, _trees: &PropertyTreesFor<B>) -> B::Transform {
+    fn target_space_transform(&self, _trees: &PropertyTreesFor) -> cc_types::Transform {
         self.impl_base()
             .draw_properties()
             .target_space_transform
@@ -363,16 +352,13 @@ where
         self.layer_type() == LayerType::kViewTransitionContent
     }
 }
-impl<B> DrawLayerMut<B::Transform> for CompositorLayer<B>
-where
-    B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes,
-{
-    fn SetScreenSpaceTransform(&mut self, value: B::Transform) {
+impl DrawLayerMut<cc_types::Transform> for CompositorLayer {
+    fn SetScreenSpaceTransform(&mut self, value: cc_types::Transform) {
         self.impl_base_mut()
             .draw_properties_mut()
             .screen_space_transform = value;
     }
-    fn SetTargetSpaceTransform(&mut self, value: B::Transform) {
+    fn SetTargetSpaceTransform(&mut self, value: cc_types::Transform) {
         self.impl_base_mut()
             .draw_properties_mut()
             .target_space_transform = value;
@@ -406,7 +392,7 @@ where
         draw.mask_filter_info = info;
         draw.is_fast_rounded_corner = is_fast_rounded_corner;
     }
-    fn ApplyMaskFilterInfoTransform(&mut self, transform: &B::Transform) {
+    fn ApplyMaskFilterInfoTransform(&mut self, transform: &cc_types::Transform) {
         DrawTransform::ApplyMaskFilterInfo(
             transform,
             &mut self.impl_base_mut().draw_properties_mut().mask_filter_info,
@@ -422,12 +408,8 @@ where
     // No represented variant is the specialized ViewTransitionContent owner;
     // the optional source subtype projection therefore remains None.
 }
-impl<B> DamageLayer<B::Transform, i32> for CompositorLayer<B>
-where
-    B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes,
-    B::Transform: crate::adapter::damage_context::DamageTransform,
-{
-    type Trees = PropertyTreesFor<B>;
+impl DamageLayer<cc_types::Transform, i32> for CompositorLayer {
+    type Trees = PropertyTreesFor;
     fn id(&self) -> i32 {
         self.impl_base().id()
     }
@@ -452,15 +434,15 @@ where
     fn LayerPropertyChangedNotFromPropertyTrees(&self) -> bool {
         self.impl_base().LayerPropertyChangedNotFromPropertyTrees()
     }
-    fn render_target_effect_tree_index(&self, trees: &PropertyTreesFor<B>) -> i32 {
+    fn render_target_effect_tree_index(&self, trees: &PropertyTreesFor) -> i32 {
         self.impl_base()
             .render_target_effect_tree_index_for_property_trees(trees)
     }
-    fn render_target(&self, trees: &PropertyTreesFor<B>) -> i32 {
+    fn render_target(&self, trees: &PropertyTreesFor) -> i32 {
         self.impl_base()
             .render_target_effect_tree_index_for_property_trees(trees)
     }
-    fn LayerPropertyChanged(&self, trees: &PropertyTreesFor<B>) -> bool {
+    fn LayerPropertyChanged(&self, trees: &PropertyTreesFor) -> bool {
         self.impl_base().LayerPropertyChangedForPropertyTrees(trees)
             || match self {
                 // ScrollbarLayerImplBase tracks compositor-only opacity and
@@ -474,13 +456,13 @@ where
                 _ => false,
             }
     }
-    fn bounds(&self, trees: &PropertyTreesFor<B>) -> Size {
+    fn bounds(&self, trees: &PropertyTreesFor) -> Size {
         self.impl_base().bounds_for_property_trees(trees)
     }
-    fn DrawTransform(&self, trees: &PropertyTreesFor<B>) -> B::Transform {
+    fn DrawTransform(&self, trees: &PropertyTreesFor) -> cc_types::Transform {
         self.impl_base().DrawTransformForPropertyTrees(trees)
     }
-    fn LayerPropertyChangedFromPropertyTrees(&self, trees: &PropertyTreesFor<B>) -> bool {
+    fn LayerPropertyChangedFromPropertyTrees(&self, trees: &PropertyTreesFor) -> bool {
         self.impl_base()
             .LayerPropertyChangedFromPropertyTreesForPropertyTrees(trees)
     }
@@ -489,7 +471,7 @@ where
     }
     fn GetDamageReasons(
         &self,
-        trees: &PropertyTreesFor<B>,
+        trees: &PropertyTreesFor,
     ) -> crate::cc::trees::damage_reason::DamageReasonSet {
         match self {
             // ScrollbarLayerImplBase overrides LayerImpl::GetDamageReasons so
@@ -502,7 +484,7 @@ where
                 .GetDamageReasonsForPropertyTrees(trees, || self.damage_rect()),
         }
     }
-    fn GetEnclosingVisibleRectInTargetSpace(&self, trees: &PropertyTreesFor<B>) -> Rect {
+    fn GetEnclosingVisibleRectInTargetSpace(&self, trees: &PropertyTreesFor) -> Rect {
         match self {
             Self::Picture(layer) => layer.GetEnclosingVisibleRectForPropertyTrees(trees),
             _ => self
@@ -511,19 +493,16 @@ where
         }
     }
 }
-impl<B> OcclusionLayer<B::Transform, i32> for CompositorLayer<B>
-where
-    B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes,
-{
-    type Trees = PropertyTreesFor<B>;
-    fn render_target(&self, trees: &PropertyTreesFor<B>) -> i32 {
+impl OcclusionLayer<cc_types::Transform, i32> for CompositorLayer {
+    type Trees = PropertyTreesFor;
+    fn render_target(&self, trees: &PropertyTreesFor) -> i32 {
         self.impl_base()
             .render_target_effect_tree_index_for_property_trees(trees)
     }
-    fn Is3dSorted(&self, trees: &PropertyTreesFor<B>) -> bool {
+    fn Is3dSorted(&self, trees: &PropertyTreesFor) -> bool {
         self.impl_base().Is3dSortedForPropertyTrees(trees)
     }
-    fn DrawTransform(&self, trees: &PropertyTreesFor<B>) -> B::Transform {
+    fn DrawTransform(&self, trees: &PropertyTreesFor) -> cc_types::Transform {
         self.impl_base().DrawTransformForPropertyTrees(trees)
     }
     fn effect_tree_index(&self) -> i32 {
@@ -553,128 +532,123 @@ where
 }
 
 use crate::adapter::layer_tree_impl::{
-    LayerTreeLayer, LayerTreeLayerContext, LayerTreePictureContext, LayerTreePictureLayer,
+    LayerTreeLayerContext, LayerTreePictureContext, LayerTreePictureLayer,
 };
 use crate::cc::layers::layer_impl::{LayerImplBaseVirtual, LayerImplVirtual};
 // Read-only native vtable projection used by base tracing. The source derived
 // LayerType is queried on the actual owner; no tag/owner state is duplicated.
-struct LayerReadVirtual<'a, B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes>(
-    &'a CompositorLayer<B>,
+struct LayerReadVirtual<'a>(
+    &'a CompositorLayer,
 );
-impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> LayerImplVirtual<B>
-    for LayerReadVirtual<'_, B>
+impl LayerImplVirtual
+    for LayerReadVirtual<'_>
 {
-    fn GetLayerType(&self, _base: &LayerImpl<B>) -> LayerType {
+    fn GetLayerType(&self, _base: &LayerImpl) -> LayerType {
         self.0.layer_type()
     }
 }
-impl<B> LayerTreeLayer<B> for CompositorLayer<B>
-where
-    B: PictureLayerImplTypes
-        + SolidColorScrollbarLayerImplTypes
-        + LayerTreeTypes<
-            Layer = CompositorLayer<B>,
-            PictureLayer = PictureLayerImpl<B>,
-            ScrollbarLayer = ScrollbarLayerImplBase<B>,
-            PrioritizedTile = crate::cc::tiles::prioritized_tile::PrioritizedTile,
-        >,
-{
-    fn clip_tree_index(&self) -> i32 {
+// Source: cc/layers/layer_impl.h virtuals LayerTreeImpl calls on its layers;
+// the closed set of most-derived owners dispatches here.
+impl CompositorLayer {
+    pub fn AsHeadsUpDisplayLayer(&self) -> Option<&dyn crate::adapter::layer_tree_impl::LayerTreeHUD> {
+        None
+    }
+    pub fn clip_tree_index(&self) -> i32 {
         self.impl_base().clip_tree_index()
     }
-    fn effect_tree_index(&self) -> i32 {
+    pub fn effect_tree_index(&self) -> i32 {
         self.impl_base().effect_tree_index()
     }
-    fn transform_tree_index(&self) -> i32 {
+    pub fn transform_tree_index(&self) -> i32 {
         self.impl_base().transform_tree_index()
     }
-    fn has_touch_action_regions(&self) -> bool {
+    pub fn has_touch_action_regions(&self) -> bool {
         self.impl_base().has_touch_action_regions()
     }
-    fn visible_layer_rect(&self) -> Rect {
+    pub fn visible_layer_rect(&self) -> Rect {
         self.impl_base().visible_layer_rect()
     }
-    fn draws_content(&self) -> bool {
+    pub fn draws_content(&self) -> bool {
         self.impl_base().draws_content()
     }
-    fn should_check_backface_visibility(&self) -> bool {
+    pub fn should_check_backface_visibility(&self) -> bool {
         self.impl_base().should_check_backface_visibility()
     }
-    fn id(&self) -> i32 {
+    pub fn id(&self) -> i32 {
         self.impl_base().id()
     }
-    fn element_id(&self) -> ElementId {
+    pub fn element_id(&self) -> ElementId {
         self.impl_base().element_id()
     }
-    fn contributes_to_drawn_render_surface(&self) -> bool {
+    pub fn contributes_to_drawn_render_surface(&self) -> bool {
         self.impl_base().contributes_to_drawn_render_surface()
     }
-    fn bounds(&self, trees: &PropertyTreesFor<B>) -> Size {
+    pub fn bounds(&self, trees: &PropertyTreesFor) -> Size {
         self.impl_base().bounds_for_property_trees(trees)
     }
-    fn ScreenSpaceTransform(&self, trees: &PropertyTreesFor<B>) -> B::Transform {
+    pub fn ScreenSpaceTransform(&self, trees: &PropertyTreesFor) -> cc_types::Transform {
         self.impl_base().ScreenSpaceTransformForPropertyTrees(trees)
     }
-    fn render_target_effect_tree_index(&self, trees: &PropertyTreesFor<B>) -> i32 {
+    pub fn render_target_effect_tree_index(&self, trees: &PropertyTreesFor) -> i32 {
         self.impl_base()
             .render_target_effect_tree_index_for_property_trees(trees)
     }
-    fn HitTestable(&self, trees: &PropertyTreesFor<B>) -> bool {
+    pub fn HitTestable(&self, trees: &PropertyTreesFor) -> bool {
         self.impl_base().HitTestableForPropertyTrees(trees)
     }
-    fn Is3dSorted(&self, trees: &PropertyTreesFor<B>) -> bool {
+    pub fn Is3dSorted(&self, trees: &PropertyTreesFor) -> bool {
         self.impl_base().Is3dSortedForPropertyTrees(trees)
     }
-    fn GetSortingContextId(&self, trees: &PropertyTreesFor<B>) -> i32 {
+    pub fn GetSortingContextId(&self, trees: &PropertyTreesFor) -> i32 {
         self.impl_base().GetSortingContextIdForPropertyTrees(trees)
     }
-    fn OpaqueToHitTest(&self, trees: &PropertyTreesFor<B>) -> bool {
+    pub fn OpaqueToHitTest(&self, trees: &PropertyTreesFor) -> bool {
         self.impl_base().OpaqueToHitTestForPropertyTrees(trees)
     }
-    fn DrawTransform(&self, trees: &PropertyTreesFor<B>) -> B::Transform {
+    pub fn DrawTransform(&self, trees: &PropertyTreesFor) -> cc_types::Transform {
         self.impl_base().DrawTransformForPropertyTrees(trees)
     }
-    fn LayerPropertyChanged(&self, trees: &PropertyTreesFor<B>) -> bool {
+    pub fn LayerPropertyChanged(&self, trees: &PropertyTreesFor) -> bool {
         self.impl_base().LayerPropertyChangedForPropertyTrees(trees)
     }
-    fn LayerPropertyChangedFromPropertyTrees(&self, trees: &PropertyTreesFor<B>) -> bool {
+    pub fn LayerPropertyChangedFromPropertyTrees(&self, trees: &PropertyTreesFor) -> bool {
         self.impl_base()
             .LayerPropertyChangedFromPropertyTreesForPropertyTrees(trees)
     }
-    fn GetAllowedTouchAction(&self, rect: Rect) -> crate::cc::input::touch_action::TouchAction {
+    pub fn GetAllowedTouchAction(&self, rect: Rect) -> crate::cc::input::touch_action::TouchAction {
         self.impl_base()
             .touch_action_region()
             .GetAllowedTouchAction(&rect)
     }
-    fn IsScrollerOrScrollbar(&self, trees: &PropertyTreesFor<B>) -> bool {
+    pub fn IsScrollerOrScrollbar(&self, trees: &PropertyTreesFor) -> bool {
         self.impl_base().IsScrollerOrScrollbarForPropertyTrees(
             matches!(self, Self::SolidColorScrollbar(_)),
             trees,
         )
     }
-    fn GetAllTouchActionRegions(
+    pub fn GetAllTouchActionRegions(
         &self,
-    ) -> &crate::cc::base::region::Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
+    ) -> &crate::cc::base::region::Region<cc_types::RegionBackend> {
         self.impl_base().GetAllTouchActionRegions()
     }
-    fn wheel_event_handler_region(
+    pub fn wheel_event_handler_region(
         &self,
-    ) -> &crate::cc::base::region::Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
+    ) -> &crate::cc::base::region::Region<cc_types::RegionBackend> {
         self.impl_base().wheel_event_handler_region()
     }
-    fn main_thread_scroll_hit_test_region(
+    pub fn main_thread_scroll_hit_test_region(
         &self,
-    ) -> &crate::cc::base::region::Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
+    ) -> &crate::cc::base::region::Region<cc_types::RegionBackend> {
         self.impl_base().main_thread_scroll_hit_test_region()
     }
-    fn non_composited_scroll_hit_test_rects(
+    pub fn non_composited_scroll_hit_test_rects(
         &self,
     ) -> Option<&[crate::cc::layers::scroll_hit_test_rect::ScrollHitTestRect]> {
         self.impl_base()
             .non_composited_scroll_hit_test_rects()
             .map(Vec::as_slice)
     }
-    fn ResetChangeTracking(&mut self) {
+    pub fn ResetChangeTracking(&mut self) {
         match self {
             Self::Picture(layer) => layer.ResetChangeTracking(),
             Self::SolidColorScrollbar(layer) => layer.scrollbar_base_mut().ResetChangeTracking(),
@@ -682,30 +656,30 @@ where
             _ => self.impl_base_mut().ResetChangeTracking(),
         }
     }
-    fn SetOcclusionInContentSpace(
+    pub fn SetOcclusionInContentSpace(
         &mut self,
-        occlusion: crate::cc::trees::occlusion::Occlusion<B::Transform>,
+        occlusion: crate::cc::trees::occlusion::Occlusion<cc_types::Transform>,
     ) {
         self.impl_base_mut()
             .draw_properties_mut()
             .occlusion_in_content_space = occlusion;
     }
-    fn SetElementId(&mut self, id: ElementId, context: &mut B::LayerContext<'_>) {
+    pub fn SetElementId(&mut self, id: ElementId, context: &mut cc_types::LayerContext<'_>) {
         context.WithBase(|c| self.impl_base_mut().SetElementId(id, c))
     }
-    fn ReleaseResources(&mut self, context: &mut B::LayerContext<'_>) {
+    pub fn ReleaseResources(&mut self, context: &mut cc_types::LayerContext<'_>) {
         match self {
             Self::Picture(layer) => context.WithPicture(|c| layer.ReleaseResources(c)),
             _ => context.WithBase(|c| self.impl_base_mut().ReleaseResources(c)),
         }
     }
-    fn ReleaseTileResources(&mut self, context: &mut B::LayerContext<'_>) {
+    pub fn ReleaseTileResources(&mut self, context: &mut cc_types::LayerContext<'_>) {
         match self {
             Self::Picture(layer) => context.WithPicture(|c| layer.ReleaseTileResources(c)),
             _ => context.WithBase(|c| self.impl_base_mut().ReleaseTileResources(c)),
         }
     }
-    fn RecreateTileResources(&mut self, context: &mut B::LayerContext<'_>) {
+    pub fn RecreateTileResources(&mut self, context: &mut cc_types::LayerContext<'_>) {
         match self {
             Self::Picture(layer) => context.WithPicture(|c| layer.RecreateTileResources(c)),
             _ => context.WithBase(|c| self.impl_base_mut().RecreateTileResources(c)),
@@ -713,21 +687,21 @@ where
     }
     // Inherited source LayerImpl::OnPurgeMemory calls the actual virtual
     // ReleaseResources; it must retain Picture's derived dispatch.
-    fn OnPurgeMemory(&mut self, context: &mut B::LayerContext<'_>) {
-        LayerTreeLayer::<B>::ReleaseResources(self, context)
+    pub fn OnPurgeMemory(&mut self, context: &mut cc_types::LayerContext<'_>) {
+        self.ReleaseResources(context)
     }
-    fn SetInInvisibleLayerTree(&mut self) {
+    pub fn SetInInvisibleLayerTree(&mut self) {
         LayerImplVirtual::SetInInvisibleLayerTree(&mut LayerImplBaseVirtual, self.impl_base_mut())
     }
-    fn DidBecomeActive(&mut self, context: &mut B::LayerContext<'_>) {
+    pub fn DidBecomeActive(&mut self, context: &mut cc_types::LayerContext<'_>) {
         context.WithBase(|c| {
             LayerImplVirtual::DidBecomeActive(&mut LayerImplBaseVirtual, self.impl_base_mut(), c)
         })
     }
-    fn GetAllPrioritizedTilesForTracing(
+    pub fn GetAllPrioritizedTilesForTracing(
         &mut self,
-        out: &mut Vec<B::PrioritizedTile>,
-        context: &mut B::LayerContext<'_>,
+        out: &mut Vec<cc_types::PrioritizedTile>,
+        context: &mut cc_types::LayerContext<'_>,
     ) {
         match self {
             Self::Picture(layer) => {
@@ -736,7 +710,7 @@ where
             _ => self.impl_base().GetAllPrioritizedTilesForTracing(out),
         }
     }
-    fn AsValueInto(&self, value: &mut B::LayerTraceValue, context: &mut B::LayerContext<'_>) {
+    pub fn AsValueInto(&self, value: &mut cc_types::LayerTraceValue, context: &mut cc_types::LayerContext<'_>) {
         match self {
             Self::Picture(layer) => context.WithPicture(|c| layer.AsValueInto(value, c)),
             _ => context.WithBase(|c| {
@@ -745,28 +719,28 @@ where
             }),
         }
     }
-    fn NoteLayerPropertyChangedFromPropertyTrees(&mut self, context: &mut B::LayerContext<'_>) {
+    pub fn NoteLayerPropertyChangedFromPropertyTrees(&mut self, context: &mut cc_types::LayerContext<'_>) {
         context.WithBase(|c| {
             self.impl_base_mut()
                 .NoteLayerPropertyChangedFromPropertyTrees(c)
         })
     }
-    fn set_is_inner_viewport_scroll_layer(&mut self) {
+    pub fn set_is_inner_viewport_scroll_layer(&mut self) {
         self.impl_base_mut().set_is_inner_viewport_scroll_layer()
     }
-    fn AsScrollbarLayer(&self) -> Option<&B::ScrollbarLayer> {
+    pub fn AsScrollbarLayer(&self) -> Option<&cc_types::ScrollbarLayer> {
         self.AsScrollbarBase()
     }
-    fn AsScrollbarLayerMut(&mut self) -> Option<&mut B::ScrollbarLayer> {
+    pub fn AsScrollbarLayerMut(&mut self) -> Option<&mut cc_types::ScrollbarLayer> {
         self.AsScrollbarBaseMutable()
     }
-    fn AsPictureLayer(&self) -> Option<&B::PictureLayer> {
+    pub fn AsPictureLayer(&self) -> Option<&cc_types::PictureLayer> {
         self.picture_impl()
     }
-    fn AsPictureLayerMut(&mut self) -> Option<&mut B::PictureLayer> {
+    pub fn AsPictureLayerMut(&mut self) -> Option<&mut cc_types::PictureLayer> {
         self.picture_impl_mut()
     }
-    fn Destroy(&mut self, context: &mut B::LayerContext<'_>) {
+    pub fn Destroy(&mut self, context: &mut cc_types::LayerContext<'_>) {
         use crate::adapter::layer_tree_impl::LayerTreePictureContext;
         match self {
             Self::Picture(layer) => {
@@ -782,14 +756,7 @@ where
         }
     }
 }
-impl<B> LayerTreePictureLayer<B> for PictureLayerImpl<B>
-where
-    B: PictureLayerImplTypes
-        + LayerTreeTypes<
-            AnimatedImageDriverMap = crate::adapter::image_animation::AnimatedImageDriverMap,
-            PaintImageId = crate::adapter::image_animation::PaintImageId,
-        >,
-{
+impl LayerTreePictureLayer for PictureLayerImpl {
     fn IdentityForDestruction(&self) -> crate::cc::layers::picture_layer_impl::PictureLayerImplId {
         self.identity()
     }
@@ -811,7 +778,7 @@ where
     }
     fn AnnotateAnimatedImages(
         &self,
-        map: &mut B::AnimatedImageDriverMap,
+        map: &mut cc_types::AnimatedImageDriverMap,
         context: &dyn crate::adapter::picture_layer_impl::PictureLayerReadContext,
     ) {
         self.AnnotateAnimatedImagesWithReadContext(map, context)
@@ -819,33 +786,33 @@ where
     fn ResetRasterScale(&mut self) {
         PictureLayerImpl::ResetRasterScale(self)
     }
-    fn UpdateTiles(&mut self, context: &mut B::PictureLayerContext<'_>) -> bool {
+    fn UpdateTiles(&mut self, context: &mut cc_types::PictureLayerContext<'_>) -> bool {
         context.WithPicture(|c| PictureLayerImpl::UpdateTiles(self, c))
     }
-    fn ReleaseResources(&mut self, context: &mut B::PictureLayerContext<'_>) {
+    fn ReleaseResources(&mut self, context: &mut cc_types::PictureLayerContext<'_>) {
         context.WithPicture(|c| PictureLayerImpl::ReleaseResources(self, c))
     }
     fn CommitPendingRasterSource(
         &mut self,
         updates: &mut Vec<i32>,
-        context: &mut B::PictureLayerContext<'_>,
+        context: &mut cc_types::PictureLayerContext<'_>,
     ) {
         context.WithPicture(|c| PictureLayerImpl::CommitPendingRasterSource(self, updates, c))
     }
-    fn RegenerateDiscardableImageMap(&mut self, context: &mut B::PictureLayerContext<'_>) {
+    fn RegenerateDiscardableImageMap(&mut self, context: &mut cc_types::PictureLayerContext<'_>) {
         context.WithPicture(|c| PictureLayerImpl::RegenerateDiscardableImageMap(self, c))
     }
     fn InvalidateRegionForImages(
         &mut self,
-        images: &std::collections::BTreeSet<<B as LayerTreeTypes>::PaintImageId>,
-        context: &mut B::PictureLayerContext<'_>,
+        images: &std::collections::BTreeSet<cc_types::PaintImageId>,
+        context: &mut cc_types::PictureLayerContext<'_>,
     ) -> crate::adapter::layer_tree_impl::ImageInvalidationResult {
         context.WithPicture(|c| PictureLayerImpl::InvalidateRegionForImages(self, images, c))
     }
     fn InvalidateRasterInducingScrolls(
         &mut self,
         scrolls: &std::collections::BTreeSet<ElementId>,
-        context: &mut B::PictureLayerContext<'_>,
+        context: &mut cc_types::PictureLayerContext<'_>,
     ) {
         context.WithPicture(|c| PictureLayerImpl::InvalidateRasterInducingScrolls(self, scrolls, c))
     }
@@ -853,30 +820,22 @@ where
 
 // Native TreeSynchronizer virtual dispatch: only the actual most-derived
 // owner is selected here; property-copy algorithms stay in canonical classes.
-impl<B> crate::adapter::tree_sync::SyncImplLayer<B> for CompositorLayer<B>
-where
-    B: crate::adapter::tree_sync::SyncTypes
-        + PictureLayerImplTypes
-        + SolidColorScrollbarLayerImplTypes
-        + SurfaceLayerImplTypes
-        + crate::adapter::layer_tree_impl::LayerTreeTypes<Layer = Self>,
-    Self: crate::adapter::layer_tree_impl::LayerTreeLayer<B>,
-{
+impl crate::adapter::tree_sync::SyncImplLayer for CompositorLayer {
     fn scroll_tree_index(&self) -> i32 {
         self.impl_base().scroll_tree_index()
     }
     fn CreateLayerImpl(
         &self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
-        c: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
+        c: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
     ) -> Box<Self> {
         use crate::adapter::layer_tree_impl::LayerTreePictureContext;
         if let Self::Picture(picture) = self {
-            B::WithPictureLayersContext(tree, c.host, |_, ctx| {
+            cc_types::WithPictureLayersContext(tree, c.host, |_, ctx| {
                 ctx.WithPicture(|pc| picture.CreateLayerImpl(pc))
             })
         } else {
-            B::WithLayerImplContext(tree, c, |id, ctx| match self {
+            cc_types::WithLayerImplContext(tree, c, |id, ctx| match self {
                 Self::Base(layer) => layer.CreateLayerImpl(id, ctx),
                 Self::SolidColor(layer) => layer.CreateLayerImpl(id, ctx),
                 Self::Surface(layer) => layer.CreateLayerImpl(id, ctx),
@@ -889,8 +848,8 @@ where
     fn MovePropertiesToActiveLayer(
         &mut self,
         target: &mut Self,
-        source: &B::LayerSourceContext<'_>,
-        c: &mut B::LayerContext<'_>,
+        source: &cc_types::LayerSourceContext<'_>,
+        c: &mut cc_types::LayerContext<'_>,
     ) {
         use crate::adapter::layer_tree_impl::{
             LayerTreeLayerContext, LayerTreePictureContext, LayerTreeSourceContext,
@@ -935,8 +894,8 @@ where
         }
     }
 }
-impl<B: crate::adapter::tree_sync::SyncTypes + PictureLayerImplTypes>
-    crate::adapter::tree_sync::SyncPictureLayer for PictureLayerImpl<B>
+impl
+    crate::adapter::tree_sync::SyncPictureLayer for PictureLayerImpl
 {
     fn id(&self) -> i32 {
         self.base().id()
@@ -946,8 +905,8 @@ impl<B: crate::adapter::tree_sync::SyncTypes + PictureLayerImplTypes>
 // The CPU family's only represented scrollbar subtype is SolidColorScrollbar,
 // whose source GetScrollbarAnimator inherits the canonical base style query.
 // Painted/NinePatch owners have no fabricated projection into this family.
-impl<B: crate::adapter::layer_impl::LayerImplTypes>
-    crate::adapter::layer_tree_impl::LayerTreeScrollbarGeometry<B> for ScrollbarLayerImplBase<B>
+impl
+    crate::adapter::layer_tree_impl::LayerTreeScrollbarGeometry for ScrollbarLayerImplBase
 {
     fn is_overlay_scrollbar(&self) -> bool {
         self.is_overlay_scrollbar()
@@ -958,7 +917,7 @@ impl<B: crate::adapter::layer_impl::LayerImplTypes>
     fn SetThumbThicknessScaleFactor(
         &mut self,
         value: f32,
-        c: &mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryContext<B>,
+        c: &mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryContext,
     ) {
         let (base, mut fields) = self.SplitGeometryFields();
         fields.SetThumbThicknessScaleFactor(base, value, c);
@@ -970,7 +929,7 @@ impl<B: crate::adapter::layer_impl::LayerImplTypes>
     fn SetCurrentPos(
         &mut self,
         value: f32,
-        c: &mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryContext<B>,
+        c: &mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryContext,
     ) {
         let (base, mut fields) = self.SplitGeometryFields();
         fields.SetCurrentPos(base, value, c);
@@ -978,7 +937,7 @@ impl<B: crate::adapter::layer_impl::LayerImplTypes>
     fn SetClipLayerLength(
         &mut self,
         value: f32,
-        c: &mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryContext<B>,
+        c: &mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryContext,
     ) {
         let (base, mut fields) = self.SplitGeometryFields();
         fields.SetClipLayerLength(base, value, c, |c| c.ScrollbarAnimator());
@@ -986,7 +945,7 @@ impl<B: crate::adapter::layer_impl::LayerImplTypes>
     fn SetScrollLayerLength(
         &mut self,
         value: f32,
-        c: &mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryContext<B>,
+        c: &mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryContext,
     ) {
         let (base, mut fields) = self.SplitGeometryFields();
         fields.SetScrollLayerLength(base, value, c, |c| c.ScrollbarAnimator());
@@ -994,14 +953,14 @@ impl<B: crate::adapter::layer_impl::LayerImplTypes>
     fn SetVerticalAdjust(
         &mut self,
         value: f32,
-        c: &mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryContext<B>,
+        c: &mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryContext,
     ) {
         let (base, mut fields) = self.SplitGeometryFields();
         fields.SetVerticalAdjust(base, value, c);
     }
 }
-impl<B: crate::adapter::layer_impl::LayerImplTypes>
-    crate::adapter::layer_tree_impl::LayerTreeScrollbar<B> for ScrollbarLayerImplBase<B>
+impl
+    crate::adapter::layer_tree_impl::LayerTreeScrollbar for ScrollbarLayerImplBase
 {
     fn id(&self) -> i32 {
         self.base().id()
@@ -1026,11 +985,11 @@ impl<B: crate::adapter::layer_impl::LayerImplTypes>
         &mut self,
         opacity: f32,
         fade_out: bool,
-        c: &mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarOpacityContext<B>,
+        c: &mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarOpacityContext,
     ) {
         self.SetOverlayScrollbarLayerOpacityAnimatedWithContext(opacity, fade_out, c);
     }
-    fn Opacity(&self, p: &crate::adapter::layer_tree_impl::PropertyTreesFor<B>) -> f32 {
+    fn Opacity(&self, p: &crate::adapter::layer_tree_impl::PropertyTreesFor) -> f32 {
         self.base().OpacityForPropertyTrees(p)
     }
     fn has_find_in_page_tickmarks(&self) -> bool {
@@ -1038,11 +997,11 @@ impl<B: crate::adapter::layer_impl::LayerImplTypes>
     }
 }
 
-impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> CompositorLayer<B> {
+impl CompositorLayer {
     pub fn ScrollBy(
         &mut self,
         scroll: crate::adapter::geometry::Vector2dF,
-        c: &mut crate::adapter::layer_impl::LayerImplScrollContext<'_, B>,
+        c: &mut crate::adapter::layer_impl::LayerImplScrollContext<'_>,
     ) -> crate::adapter::geometry::Vector2dF {
         if let Self::SolidColorScrollbar(layer) = self {
             let (base, mut geometry) = layer.scrollbar_base_mut().SplitGeometryFields();
@@ -1057,7 +1016,7 @@ impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> CompositorLay
     pub fn SetCurrentScrollOffset(
         &mut self,
         offset: crate::adapter::geometry::PointF,
-        c: &mut crate::adapter::layer_impl::LayerImplScrollContext<'_, B>,
+        c: &mut crate::adapter::layer_impl::LayerImplScrollContext<'_>,
     ) {
         if let Self::SolidColorScrollbar(layer) = self {
             let (base, mut geometry) = layer.scrollbar_base_mut().SplitGeometryFields();
@@ -1071,8 +1030,8 @@ impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> CompositorLay
     }
 }
 
-impl<B: PictureLayerImplTypes> crate::adapter::layer_tree_host_impl::HostTilePictureLayer
-    for crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>
+impl crate::adapter::layer_tree_host_impl::HostTilePictureLayer
+    for crate::cc::layers::picture_layer_impl::PictureLayerImpl
 {
     fn ResidentDisplayTiling(
         &self,
@@ -1096,18 +1055,12 @@ impl<B: PictureLayerImplTypes> crate::adapter::layer_tree_host_impl::HostTilePic
             .map(|tiling| tiling.tree())
     }
 }
-impl<B> crate::adapter::layer_tree_host_impl::HostTileLayer<B> for CompositorLayer<B>
-where
-    B: PictureLayerImplTypes
-        + SolidColorScrollbarLayerImplTypes
-        + crate::adapter::layer_tree_host_impl::HostImplTypes
-        + crate::adapter::layer_tree_host_impl::HostImplCTypes<Tile = crate::cc::tiles::tile::Tile<B>>,
-{
+impl crate::adapter::layer_tree_host_impl::HostTileLayer for CompositorLayer {
     fn NotifyTileStateChanged(
         &mut self,
-        tile: &B::Tile,
+        tile: &cc_types::Tile,
         damage: bool,
-        c: &mut B::PictureLayerContext<'_>,
+        c: &mut cc_types::PictureLayerContext<'_>,
     ) {
         use crate::adapter::layer_tree_impl::LayerTreePictureContext;
         match self {
@@ -1124,9 +1077,9 @@ use super::metadata::{
     RegionCaptureBounds, TrackedElementFeature, TrackedElementRect, TrackedElementRects,
 };
 use crate::adapter::layer_tree_host_impl::{
-    HostDrawLayer, HostImplDTypes, HostImplTypes, HostMetadataLayer,
+    HostDrawLayer,   HostMetadataLayer,
 };
-use crate::adapter::render_metadata::RenderFrameMetadataTypes;
+
 type TrackedFlagIter<'a> =
     std::iter::Map<std::slice::Iter<'a, TrackedElementRect>, fn(&TrackedElementRect) -> bool>;
 type TrackedListIter<'a> = std::iter::Flatten<
@@ -1146,14 +1099,7 @@ fn tracked_flags(rects: &Vec<TrackedElementRect>) -> TrackedFlagIter<'_> {
         .map(tracked_flag as fn(&TrackedElementRect) -> bool)
 }
 
-impl<B> HostDrawLayer<B> for CompositorLayer<B>
-where
-    B: PictureLayerImplTypes
-        + SolidColorScrollbarLayerImplTypes
-        + SurfaceLayerImplTypes
-        + HostImplTypes
-        + layerize_commit::push_properties::PushPropertiesTypes<TrackedElementRects = TrackedElementRects>,
-{
+impl HostDrawLayer for CompositorLayer {
     type TrackedRectLists<'a>
         = TrackedListIter<'a>
     where
@@ -1182,7 +1128,7 @@ where
     fn WillDraw(
         &mut self,
         mode: crate::cc::layers::draw_mode::DrawMode,
-        c: &mut B::PictureLayerContext<'_>,
+        c: &mut cc_types::PictureLayerContext<'_>,
     ) -> bool {
         use crate::adapter::layer_tree_impl::LayerTreePictureContext;
         c.WithPicture(|context| self.impl_base().WillDraw(mode, &context.BaseContext()))
@@ -1202,9 +1148,9 @@ where
     fn AppendQuads(
         &mut self,
         append: &crate::cc::layers::append_quads_context::AppendQuadsContext,
-        pass: &mut B::RenderPass,
-        data: &mut crate::cc::layers::append_quads_data::AppendQuadsData<B::SurfaceId>,
-        c: &mut B::PictureLayerContext<'_>,
+        pass: &mut cc_types::RenderPass,
+        data: &mut crate::cc::layers::append_quads_data::AppendQuadsData<cc_types::SurfaceId>,
+        c: &mut cc_types::PictureLayerContext<'_>,
     ) {
         use crate::adapter::layer_tree_impl::LayerTreePictureContext;
         c.WithPicture(|context| match self {
@@ -1233,7 +1179,7 @@ where
             }
         });
     }
-    fn HasMissingTiles(&self, c: &mut B::PictureLayerContext<'_>) -> bool {
+    fn HasMissingTiles(&self, c: &mut cc_types::PictureLayerContext<'_>) -> bool {
         use crate::adapter::layer_tree_impl::LayerTreePictureContext;
         match self {
             Self::Picture(layer) => {
@@ -1245,7 +1191,7 @@ where
     fn screen_space_transform_is_animating(&self) -> bool {
         self.impl_base().screen_space_transform_is_animating()
     }
-    fn ComputeCheckerboardedNeedsRecord(&mut self, c: &mut B::PictureLayerContext<'_>) -> bool {
+    fn ComputeCheckerboardedNeedsRecord(&mut self, c: &mut cc_types::PictureLayerContext<'_>) -> bool {
         use crate::adapter::layer_tree_impl::LayerTreePictureContext;
         match self {
             Self::Picture(layer) => {
@@ -1255,17 +1201,7 @@ where
         }
     }
 }
-impl<B> HostMetadataLayer<B> for CompositorLayer<B>
-where
-    B: PictureLayerImplTypes
-        + SolidColorScrollbarLayerImplTypes
-        + HostImplTypes
-        + layerize_commit::push_properties::PushPropertiesTypes<
-            TrackedElementRects = TrackedElementRects,
-            RegionCaptureBounds = RegionCaptureBounds,
-        > + RenderFrameMetadataTypes<TrackedElementRects = TrackedElementRects>
-        + HostImplDTypes<RegionCaptureBounds = RegionCaptureBounds>,
-{
+impl HostMetadataLayer for CompositorLayer {
     fn tracked_element_rects_value(&self) -> Option<&TrackedElementRects> {
         self.impl_base().tracked_element_rects()
     }
@@ -1281,7 +1217,7 @@ where
             _ => self.impl_base_mut().DidBeginTracing(),
         }
     }
-    fn DidDraw(&mut self, c: &mut B::PictureLayerContext<'_>) {
+    fn DidDraw(&mut self, c: &mut cc_types::PictureLayerContext<'_>) {
         use crate::adapter::layer_tree_impl::LayerTreePictureContext;
         c.WithPicture(|context| match self {
             Self::Picture(layer) => layer.DidDraw(context),
@@ -1295,8 +1231,8 @@ where
 
 // Concrete over the one Skia value backend: the main PictureLayer pushes the
 // concrete cc::RasterSource (RasterSourceStorage<SkRegion>).
-type CpuLayer = CompositorLayer<super::types::CpuCompositorTypes<super::skia::SkRegion>>;
-impl crate::adapter::picture_layer::PictureLayerImplTarget for CpuLayer {
+type CpuLayer = CompositorLayer;
+impl layerize_commit::layers::picture_layer::PictureLayerImplTarget for CpuLayer {
     fn set_has_non_animated_image_update_rect(&mut self) {
         self.picture_impl_mut()
             .expect("native Picture target")
