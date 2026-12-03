@@ -8,22 +8,8 @@ use std::{marker::PhantomData, sync::Arc};
 pub use layerize_commit::skia_value_backend::MainSkiaBackend;
 /// The impl-side filter facets of the Skia value backend. The value types and
 /// the path operations are the main half's `MainSkiaBackend`.
-pub trait SkiaValueBackend:
-    MainSkiaBackend<
-    Filters: crate::adapter::render_surface_impl::RenderSurfaceFilters
-                 + crate::adapter::occlusion::OcclusionFilters
-                 + crate::adapter::damage_context::DamageFilters,
->
-{
-}
-impl<T> SkiaValueBackend for T
-where
-    T: MainSkiaBackend,
-    T::Filters: crate::adapter::render_surface_impl::RenderSurfaceFilters
-        + crate::adapter::occlusion::OcclusionFilters
-        + crate::adapter::damage_context::DamageFilters,
-{
-}
+pub trait SkiaValueBackend: MainSkiaBackend {}
+impl<T: MainSkiaBackend> SkiaValueBackend for T {}
 pub use layerize_commit::skia_value_backend::PaintSkiaBackend;
 /// cc/paint's backend (`PaintSkiaBackend`, commit vocabulary) plus the impl
 /// filter facets.
@@ -76,28 +62,6 @@ impl FrameDataTypes for CpuCompositorTypes<SkRegion> {
     type TreesInVizTiming = metadata::TreesInVizTiming;
 }
 
-impl<R: CpuSkiaBackend> frame::ViewTransitionGeometry for CpuCompositorTypes<R> {
-    type ViewTransitionTransform = Transform<R>;
-    // Source dependency: components/viz/common/viz_utils.cc:116-135.
-    fn GetViewTransitionTransform(
-        shared: crate::adapter::geometry::Rect,
-        output: crate::adapter::geometry::Rect,
-    ) -> Transform<R> {
-        let mut transform = Transform::<R>::default();
-        transform
-            .transform_mut()
-            .Translate(shared.x as f32, shared.y as f32);
-        transform.transform_mut().Scale(
-            shared.width as f32 / output.width as f32,
-            shared.height as f32 / output.height as f32,
-        );
-        transform.transform_mut().Translate(
-            output.x.wrapping_neg() as f32,
-            output.y.wrapping_neg() as f32,
-        );
-        transform
-    }
-}
 
 pub use layerize_commit::paint::NodeId;
 impl crate::adapter::layer_impl::LayerImplNodeId for NodeId {

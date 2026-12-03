@@ -158,7 +158,7 @@ pub trait HostImplTypes:
         LayerTraceValue = Self::HostTraceValue,
         Settings = crate::cc::trees::layer_tree_settings::LayerTreeSettings,
         BeginMainFrameReason = <Self as super::input_services::InputHostTypes>::BeginMainFrameReason,
-        Layer: super::render_surface_impl::RenderSurfaceLayer<Self> + HostMetadataLayer<Self> + HostImplLayer<Types=Self,Transform=<Self as layerize_commit::CommitTypes>::Transform,RegionBackend=<Self as layerize_commit::CommitTypes>::RegionBackend> + HostImplHitTestLayer<Self> + super::tree_sync::SyncImplLayer<Self> + HostDrawLayer<Self> + HostTileLayer<Self>,
+        Layer: HostMetadataLayer<Self> + HostImplLayer<Types=Self,Transform=<Self as layerize_commit::CommitTypes>::Transform,RegionBackend=<Self as layerize_commit::CommitTypes>::RegionBackend> + HostImplHitTestLayer<Self> + super::tree_sync::SyncImplLayer<Self> + HostDrawLayer<Self> + HostTileLayer<Self>,
         LayerList: super::tree_sync::SyncLayerList<Self>,
         PictureLayer: super::tree_sync::SyncPictureLayer + HostTilePictureLayer,
         RenderSurface: HostDrawSurface<Self> + HostScrollRenderSurface<Self>,
@@ -181,7 +181,7 @@ pub trait HostImplTypes:
         DisplayItemList: HostDisplayItemList,
         ContentColorUsage = ContentColorUsage,
         TargetColorParams = HostTargetColorParams<Self::ColorSpace>,
-    > + super::render_surface_impl::RenderSurfaceTypes
+    >
     + super::input_handler::InputHandlerTypes<
         Elasticity=Box<crate::cc::input::scroll_elasticity_helper::ScrollElasticityHelperImpl>,
         Transform=<Self as layerize_commit::CommitTypes>::Transform,
@@ -313,7 +313,7 @@ pub trait HostImplServices<B: HostImplTypes>:
     + HostImplTreeHostServices<B>
     + crate::adapter::layer_tree_impl::draw_host::LayerTreeDrawServices
     + HostImplDServices<B>
-    + super::render_surface_impl::RenderSurfaceServices<B>
+    + super::render_surface_impl::RenderSurfaceServices
 {
     /// Source AnimationHost callbacks synchronously mutate the current Host.
     /// Lend the one resident external H facet separately from the remaining
@@ -1646,12 +1646,12 @@ pub mod host_impl_chunk_b {
         fn CreateViewTransitionCaptureRenderPass(
             &self,
             tokens: &BTreeSet<ViewTransitionToken>,
-            c: &mut dyn crate::adapter::render_surface_impl::RenderSurfaceContext<B>,
+            c: &mut crate::runtime::surface::RenderPassContext<'_, '_>,
         ) -> Box<B::RenderPass>;
         fn CreateRenderPass(
             &self,
             tokens: &BTreeSet<ViewTransitionToken>,
-            c: &mut dyn crate::adapter::render_surface_impl::RenderSurfaceContext<B>,
+            c: &mut crate::runtime::surface::RenderPassContext<'_, '_>,
         ) -> Box<B::RenderPass>;
         fn render_pass_id(&self) -> B::RenderPassId;
         fn view_transition_capture_render_pass_id(&self) -> B::RenderPassId;
@@ -1661,7 +1661,7 @@ pub mod host_impl_chunk_b {
             c: &AppendQuadsContext,
             target: &mut B::RenderPass,
             data: &mut AppendQuadsData<B::SurfaceId>,
-            surface_context: &dyn crate::adapter::render_surface_impl::RenderSurfaceContext<B>,
+            surface_context: &crate::runtime::surface::RenderPassContext<'_, '_>,
         );
         fn draw_transform(&self) -> &<B as layerize_commit::CommitTypes>::Transform;
     }

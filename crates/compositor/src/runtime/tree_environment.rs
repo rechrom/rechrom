@@ -175,7 +175,7 @@ impl HostImplTreeHostServices<CompositorTypes> for TreeEnvironmentServices {
         &mut self,
         tree: LayerTreeId,
         id: ElementId,
-    ) -> Box<RenderSurfaceImpl<CompositorTypes>> {
+    ) -> Box<RenderSurfaceImpl> {
         Box::new(RenderSurfaceImpl::new_with_stable_id_sequence_value(
             Some(tree),
             id,

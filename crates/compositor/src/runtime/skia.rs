@@ -1,7 +1,7 @@
 //! Thin bindings to public canonical Skia value algorithms.
 //! The Skia region/path/rrect value backend lives in
-//! layerize_commit::skia_region; only the impl-side filter facets of the
-//! external FilterOperations type stay here.
+//! layerize_commit::skia_region; only the impl-side calls of the external
+//! FilterOperations type with an SkMatrix stay here.
 pub use layerize_commit::skia_region::*;
 
 use crate::adapter::{geometry::Rect, occlusion::SkMatrix};
@@ -9,38 +9,40 @@ use crate::adapter::{geometry::Rect, occlusion::SkMatrix};
 // DrawFilters and the FilterOperation matrix binding moved to
 // layerize_commit::skia_filters (coherence with the DrawFilters trait).
 use layerize_commit::skia_filters::{filter_rect, sk_filter_rect, FilterMapTransform};
-impl crate::adapter::damage_context::DamageFilters for FilterOperations {
-    fn HasFilterThatMovesPixels(&self) -> bool {
-        Self::HasFilterThatMovesPixels(self)
-    }
-    fn MapRect(&self, rect: Rect, transform: &SkMatrix) -> Rect {
-        let transform = FilterMapTransform::new(transform.values);
-        filter_rect(Self::MapRect(self, sk_filter_rect(rect), Some(&transform)))
-    }
-}
-impl crate::adapter::occlusion::OcclusionFilters for FilterOperations {
-    fn HasFilterThatAffectsOpacity(&self) -> bool {
-        Self::HasFilterThatAffectsOpacity(self)
-    }
-    fn HasFilterThatMovesPixels(&self) -> bool {
-        Self::HasFilterThatMovesPixels(self)
-    }
-    fn MapRectReverse(&self, rect: Rect, transform: &SkMatrix) -> Rect {
-        let transform = FilterMapTransform::new(transform.values);
-        filter_rect(Self::MapRectReverse(
-            self,
-            sk_filter_rect(rect),
-            Some(&transform),
-        ))
-    }
-}
 
-// Source consumer: cc/layers/render_surface_impl.cc:242-246. The selected
-// native FilterOperations owns the exact expansion algorithm; this only maps
-// the external 3x3/value representations at the package boundary.
-impl crate::adapter::render_surface_impl::RenderSurfaceFilters for FilterOperations {
-    fn ExpandRectWithMatrix(&self, rect: Rect, matrix: &SkMatrix) -> Rect {
-        let matrix = FilterMapTransform::new(matrix.values);
-        filter_rect(Self::ExpandRect(self, sk_filter_rect(rect), Some(&matrix)))
-    }
+// Source consumers: cc/layers/render_surface_impl.cc:87-89 and
+// cc/trees/damage_tracker.cc:249-251 (FilterOperations::MapRect with the
+// flattened surface-scale SkMatrix). The value representations map at the
+// package boundary; FilterOperations owns the algorithm.
+pub fn FilterOperationsMapRect(filters: &FilterOperations, rect: Rect, matrix: &SkMatrix) -> Rect {
+    let transform = FilterMapTransform::new(matrix.values);
+    filter_rect(FilterOperations::MapRect(
+        filters,
+        sk_filter_rect(rect),
+        Some(&transform),
+    ))
+}
+// Source consumer: cc/trees/occlusion_tracker.cc:232-233
+// (FilterOperations::MapRectReverse).
+pub fn FilterOperationsMapRectReverse(
+    filters: &FilterOperations,
+    rect: Rect,
+    matrix: &SkMatrix,
+) -> Rect {
+    let transform = FilterMapTransform::new(matrix.values);
+    filter_rect(FilterOperations::MapRectReverse(
+        filters,
+        sk_filter_rect(rect),
+        Some(&transform),
+    ))
+}
+// Source consumer: cc/layers/render_surface_impl.cc:241-243
+// (FilterOperations::ExpandRect).
+pub fn FilterOperationsExpandRect(filters: &FilterOperations, rect: Rect, matrix: &SkMatrix) -> Rect {
+    let transform = FilterMapTransform::new(matrix.values);
+    filter_rect(FilterOperations::ExpandRect(
+        filters,
+        sk_filter_rect(rect),
+        Some(&transform),
+    ))
 }

@@ -10,22 +10,19 @@ use super::{
 };
 use crate::{
     adapter::{
-        damage_context::{DamageFilters, DamageTransform},
-        draw_property::{DrawFilters, ViewTransitionToken},
+        damage_context::DamageTransform,
+        draw_property::ViewTransitionToken,
         geometry::{
             PointF, Rect, RectF, Size, SizeF, ToEnclosedRect, ToEnclosingRect,
             ToEnclosingRectIgnoringError, Vector2dF,
         },
         input_types::{ElementId, RemapElementIdToCcNamespace},
-        layer_impl::{LayerImplRenderPass, LayerImplSharedQuadState},
-        layer_tree_impl::{Color4f, LayerTreeId, PropertyTreesFor, ResourceId},
+        layer_tree_impl::{Color4f, LayerTreeId, ResourceId},
         occlusion::SkBlendMode,
         property_tree::PropertyTreeTransform,
         property_types::{
             FilterOperations, MaskFilterInfo, SubtreeCaptureId, ViewTransitionElementResourceId,
         },
-        render_surface_impl::*,
-        solid_color_layer_impl::SolidColorRenderPass,
     },
     cc::{
         base::math_util::MathUtil,
@@ -35,9 +32,28 @@ use crate::{
             effect_node::{EffectNode, RenderSurfaceReason},
             occlusion::Occlusion,
             property_ids::{kInvalidPropertyNodeId, kRootPropertyNodeId},
+            property_tree::EffectTreeSurfaceQueries,
         },
     },
+    runtime::{
+        frame::{QuadMaterial, RenderPassId, SharedQuadStateSetAll},
+        skia::SkRegion,
+        surface::RenderPassContext,
+        types::SurfaceId,
+    },
 };
+// The concrete cc value types render_surface_impl.h names: gfx::Transform,
+// cc::FilterOperations, SkPath, viz::CompositorRenderPass and cc::PropertyTrees.
+pub type Transform = crate::runtime::geometry::Transform<SkRegion>;
+pub type Path = <SkRegion as layerize_commit::paint::skia_backend::RecordSkiaBackend>::Path;
+pub type RenderPass = viz_common::CompositorRenderPass;
+pub type PropertyTrees = crate::cc::trees::property_tree::PropertyTrees<
+    Transform,
+    FilterOperations,
+    Path,
+    RenderSurfaceImpl,
+    viz_common::copy_output_request::CopyOutputRequest,
+>;
 pub use compositor_draw::render_surface_policy::RenderSurfacePropertyChangedFlags;
 use std::{cell::Cell, collections::BTreeSet};
 // Source: cc/layers/render_surface_impl.h:337-372; cc/layers/render_surface_impl.cc:75,77.
@@ -70,12 +86,12 @@ impl<T: Default> Default for DrawProperties<T> {
 // Source: cc/layers/render_surface_impl.h:55-410. Native resident surface owner.
 // Native raw tree pointer is an identity only; every access borrows the actual
 // tree/context for the duration of the source operation.
-pub struct RenderSurfaceImpl<B: RenderSurfaceTypes> {
+pub struct RenderSurfaceImpl {
     layer_tree_impl_: Option<LayerTreeId>,
     id_: ElementId,
     effect_tree_index_: i32,
     stable_id_for_shared_quad_state_: i32,
-    draw_properties_: DrawProperties<B::Transform>,
+    draw_properties_: DrawProperties<Transform>,
     accumulated_content_rect_: Rect,
     num_contributors_: i32,
     common_ancestor_clip_id_: i32,
@@ -87,19 +103,19 @@ pub struct RenderSurfaceImpl<B: RenderSurfaceTypes> {
     // one source scalar is updated through contributing-surface aliases. Cell
     // preserves that live owner field without a copied surface/tree snapshot.
     intersects_damage_under_: Cell<bool>,
-    occlusion_in_content_space_: Occlusion<B::Transform>,
+    occlusion_in_content_space_: Occlusion<Transform>,
     nearest_occlusion_immune_ancestor_: Option<i32>,
     damage_tracker_: Box<DamageTracker<i32>>,
     deferred_contributing_layers_: Vec<i32>,
     view_transition_capture_content_rect_: Rect,
     has_view_transition_capture_contributions_: bool,
 }
-impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
+impl RenderSurfaceImpl {
     // Source: cc/layers/render_surface_impl.h:57; cc/layers/render_surface_impl.cc:39-49.
-    pub fn new<C: RenderSurfaceContext<B> + ?Sized>(
+    pub fn new(
         tree: Option<LayerTreeId>,
         id: ElementId,
-        c: &C,
+        c: &RenderPassContext<'_, '_>,
     ) -> Self {
         Self::new_with_stable_id_sequence_value(tree, id, c.NextStableIdSequenceValue())
     }
@@ -110,7 +126,7 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         id: ElementId,
         sequence: i32,
     ) -> Self {
-        let stable = LayerImpl::<B>::GetNextStableIdForSharedQuadStateFromSequence(sequence);
+        let stable = LayerImpl::GetNextStableIdForSharedQuadStateFromSequence(sequence);
         debug_assert!(id.IsValid());
         debug_assert_ne!(stable, 0);
         Self {
@@ -142,18 +158,18 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
     // Both const/mutable raw surface pointers are the same canonical effect-tree
     // identity. The caller resolves this id through the current live tree; no
     // surface is copied and the root result is this same resident owner.
-    pub fn render_target<C: RenderSurfaceContext<B> + ?Sized>(&self, c: &C) -> Option<i32> {
+    pub fn render_target(&self, c: &RenderPassContext<'_, '_>) -> Option<i32> {
         debug_assert_eq!(self.layer_tree_impl_, Some(c.tree_id()));
         self.render_targetForPropertyTrees(c.property_trees())
     }
     // Rust borrow split of the source body above; reads only this resident tree.
-    pub fn render_targetForPropertyTrees(&self, p: &PropertyTreesFor<B>) -> Option<i32> {
-        self.render_targetForQueries(p)
+    pub fn render_targetForPropertyTrees(&self, p: &PropertyTrees) -> Option<i32> {
+        self.render_targetForQueries(&SurfaceQueries::Trees(p))
     }
     // Same source body, narrowed to resident effect-node/membership queries.
-    pub fn render_targetForQueries<Q: RenderSurfaceQueries<B> + ?Sized>(
+    pub fn render_targetForQueries(
         &self,
-        q: &Q,
+        q: &SurfaceQueries<'_>,
     ) -> Option<i32> {
         let node = q.EffectNode(self.EffectTreeIndex());
         if node.target_id != kRootPropertyNodeId {
@@ -163,18 +179,18 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         }
     }
     // Source: cc/layers/render_surface_impl.h:70; cc/layers/render_surface_impl.cc:79-105.
-    pub fn DrawableContentRect<C: RenderSurfaceContext<B> + ?Sized>(&self, c: &C) -> RectF {
+    pub fn DrawableContentRect(&self, c: &RenderPassContext<'_, '_>) -> RectF {
         debug_assert_eq!(self.layer_tree_impl_, Some(c.tree_id()));
         self.DrawableContentRectForPropertyTrees(c.property_trees())
     }
     // Rust borrow split of the source body above; reads only this resident tree.
-    pub fn DrawableContentRectForPropertyTrees(&self, p: &PropertyTreesFor<B>) -> RectF {
-        self.DrawableContentRectForQueries(p)
+    pub fn DrawableContentRectForPropertyTrees(&self, p: &PropertyTrees) -> RectF {
+        self.DrawableContentRectForQueries(&SurfaceQueries::Trees(p))
     }
     // Same source body, narrowed to resident effect-node/membership queries.
-    pub fn DrawableContentRectForQueries<Q: RenderSurfaceQueries<B> + ?Sized>(
+    pub fn DrawableContentRectForQueries(
         &self,
-        q: &Q,
+        q: &SurfaceQueries<'_>,
     ) -> RectF {
         if self.content_rect().IsEmpty() {
             return RectF::default();
@@ -182,7 +198,7 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         let mut rect = self.content_rect();
         let filters = self.FiltersForQueries(q);
         if !filters.IsEmpty() {
-            rect = DamageFilters::MapRect(
+            rect = crate::runtime::skia::FilterOperationsMapRect(
                 filters,
                 rect,
                 &self.SurfaceScaleForQueries(q).ToFlattenedSkMatrix(),
@@ -202,12 +218,12 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         drawable
     }
     // Source: cc/layers/render_surface_impl.h:89; cc/layers/render_surface_impl.cc:107-109.
-    pub fn BlendMode<C: RenderSurfaceContext<B> + ?Sized>(&self, c: &C) -> SkBlendMode {
+    pub fn BlendMode(&self, c: &RenderPassContext<'_, '_>) -> SkBlendMode {
         debug_assert_eq!(self.layer_tree_impl_, Some(c.tree_id()));
         self.BlendModeForPropertyTrees(c.property_trees())
     }
     // Rust borrow split of the source body above; reads only this resident tree.
-    pub fn BlendModeForPropertyTrees(&self, p: &PropertyTreesFor<B>) -> SkBlendMode {
+    pub fn BlendModeForPropertyTrees(&self, p: &PropertyTrees) -> SkBlendMode {
         self.OwningEffectNodeForPropertyTrees(p).unwrap().blend_mode
     }
     // Source: cc/layers/render_surface_impl.h:98; cc/layers/render_surface_impl.cc:111-113.
@@ -215,7 +231,7 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         DebugColors::SurfaceBorderColor()
     }
     // Source: cc/layers/render_surface_impl.h:99; cc/layers/render_surface_impl.cc:115-118.
-    pub fn GetDebugBorderWidth<C: RenderSurfaceContext<B> + ?Sized>(&self, c: &C) -> f32 {
+    pub fn GetDebugBorderWidth(&self, c: &RenderPassContext<'_, '_>) -> f32 {
         DebugColors::SurfaceBorderWidth(if self.layer_tree_impl_.is_some() {
             c.device_scale_factor()
         } else {
@@ -223,7 +239,7 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         }) as f32
     }
     // Source: cc/layers/render_surface_impl.h:230; cc/layers/render_surface_impl.cc:120-125.
-    pub fn BackdropMaskLayer<C: RenderSurfaceContext<B> + ?Sized>(&self, c: &C) -> Option<i32> {
+    pub fn BackdropMaskLayer(&self, c: &RenderPassContext<'_, '_>) -> Option<i32> {
         let id = self.OwningEffectNode(c).unwrap().backdrop_mask_element_id;
         if !id.IsValid() {
             return None;
@@ -231,50 +247,50 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         c.LayerByElementId(id)
     }
     // Source: cc/layers/render_surface_impl.h:225; cc/layers/render_surface_impl.cc:127-129.
-    pub fn HasMaskingContributingSurface<C: RenderSurfaceContext<B> + ?Sized>(
+    pub fn HasMaskingContributingSurface(
         &self,
-        c: &C,
+        c: &RenderPassContext<'_, '_>,
     ) -> bool {
         debug_assert_eq!(self.layer_tree_impl_, Some(c.tree_id()));
         self.HasMaskingContributingSurfaceForPropertyTrees(c.property_trees())
     }
     // Rust borrow split of the source body above; reads only this resident tree.
-    pub fn HasMaskingContributingSurfaceForPropertyTrees(&self, p: &PropertyTreesFor<B>) -> bool {
+    pub fn HasMaskingContributingSurfaceForPropertyTrees(&self, p: &PropertyTrees) -> bool {
         self.OwningEffectNodeForPropertyTrees(p)
             .unwrap()
             .has_masking_child
     }
     // Source: cc/layers/render_surface_impl.h:227; cc/layers/render_surface_impl.cc:131-133.
-    pub fn Filters<'a, C: RenderSurfaceContext<B> + ?Sized>(&self, c: &'a C) -> &'a B::Filters {
+    pub fn Filters<'a>(&self, c: &'a RenderPassContext<'_, '_>) -> &'a FilterOperations {
         debug_assert_eq!(self.layer_tree_impl_, Some(c.tree_id()));
         self.FiltersForPropertyTrees(c.property_trees())
     }
     // Rust borrow split of the source body above; reads only this resident tree.
-    pub fn FiltersForPropertyTrees<'a>(&self, p: &'a PropertyTreesFor<B>) -> &'a B::Filters {
-        self.FiltersForQueries(p)
+    pub fn FiltersForPropertyTrees<'a>(&self, p: &'a PropertyTrees) -> &'a FilterOperations {
+        self.FiltersForQueries(&SurfaceQueries::Trees(p))
     }
     // Same source body, narrowed to resident effect-node/membership queries.
-    pub fn FiltersForQueries<'a, Q: RenderSurfaceQueries<B> + ?Sized>(
+    pub fn FiltersForQueries<'a>(
         &self,
-        q: &'a Q,
-    ) -> &'a B::Filters {
+        q: &SurfaceQueries<'a>,
+    ) -> &'a FilterOperations {
         &self.OwningEffectNodeForQueries(q).unwrap().filters
     }
     // Source: cc/layers/render_surface_impl.h:231; cc/layers/render_surface_impl.cc:135-140.
-    pub fn SurfaceScale<C: RenderSurfaceContext<B> + ?Sized>(&self, c: &C) -> B::Transform {
+    pub fn SurfaceScale(&self, c: &RenderPassContext<'_, '_>) -> Transform {
         debug_assert_eq!(self.layer_tree_impl_, Some(c.tree_id()));
         self.SurfaceScaleForPropertyTrees(c.property_trees())
     }
     // Rust borrow split of the source body above; reads only this resident tree.
-    pub fn SurfaceScaleForPropertyTrees(&self, p: &PropertyTreesFor<B>) -> B::Transform {
-        self.SurfaceScaleForQueries(p)
+    pub fn SurfaceScaleForPropertyTrees(&self, p: &PropertyTrees) -> Transform {
+        self.SurfaceScaleForQueries(&SurfaceQueries::Trees(p))
     }
     // Same source body, narrowed to resident effect-node/membership queries.
-    pub fn SurfaceScaleForQueries<Q: RenderSurfaceQueries<B> + ?Sized>(
+    pub fn SurfaceScaleForQueries(
         &self,
-        q: &Q,
-    ) -> B::Transform {
-        let mut transform = B::Transform::default();
+        q: &SurfaceQueries<'_>,
+    ) -> Transform {
+        let mut transform = Transform::default();
         let scale = self
             .OwningEffectNodeForQueries(q)
             .unwrap()
@@ -283,103 +299,103 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         transform
     }
     // Source: cc/layers/render_surface_impl.h:228; cc/layers/render_surface_impl.cc:142-144.
-    pub fn BackdropFilters<'a, C: RenderSurfaceContext<B> + ?Sized>(
+    pub fn BackdropFilters<'a>(
         &self,
-        c: &'a C,
-    ) -> &'a B::Filters {
+        c: &'a RenderPassContext<'_, '_>,
+    ) -> &'a FilterOperations {
         debug_assert_eq!(self.layer_tree_impl_, Some(c.tree_id()));
         self.BackdropFiltersForPropertyTrees(c.property_trees())
     }
     // Rust borrow split of the source body above; reads only this resident tree.
     pub fn BackdropFiltersForPropertyTrees<'a>(
         &self,
-        p: &'a PropertyTreesFor<B>,
-    ) -> &'a B::Filters {
+        p: &'a PropertyTrees,
+    ) -> &'a FilterOperations {
         &self
             .OwningEffectNodeForPropertyTrees(p)
             .unwrap()
             .backdrop_filters
     }
     // Source: cc/layers/render_surface_impl.h:229; cc/layers/render_surface_impl.cc:146-148.
-    pub fn BackdropFilterBounds<C: RenderSurfaceContext<B> + ?Sized>(
+    pub fn BackdropFilterBounds(
         &self,
-        c: &C,
-    ) -> Option<B::Path> {
+        c: &RenderPassContext<'_, '_>,
+    ) -> Option<Path> {
         self.OwningEffectNode(c)
             .unwrap()
             .backdrop_filter_bounds
             .clone()
     }
     // Source: cc/layers/render_surface_impl.h:233; cc/layers/render_surface_impl.cc:150-152.
-    pub fn TrilinearFiltering<C: RenderSurfaceContext<B> + ?Sized>(&self, c: &C) -> bool {
+    pub fn TrilinearFiltering(&self, c: &RenderPassContext<'_, '_>) -> bool {
         self.OwningEffectNode(c).unwrap().trilinear_filtering
     }
     // Source: cc/layers/render_surface_impl.h:235; cc/layers/render_surface_impl.cc:154-156.
-    pub fn HasCopyRequest<C: RenderSurfaceContext<B> + ?Sized>(&self, c: &C) -> bool {
+    pub fn HasCopyRequest(&self, c: &RenderPassContext<'_, '_>) -> bool {
         debug_assert_eq!(self.layer_tree_impl_, Some(c.tree_id()));
         self.HasCopyRequestForPropertyTrees(c.property_trees())
     }
     // Rust borrow split of the source body above; reads only this resident tree.
-    pub fn HasCopyRequestForPropertyTrees(&self, p: &PropertyTreesFor<B>) -> bool {
-        self.HasCopyRequestForQueries(p)
+    pub fn HasCopyRequestForPropertyTrees(&self, p: &PropertyTrees) -> bool {
+        self.HasCopyRequestForQueries(&SurfaceQueries::Trees(p))
     }
     // Same source body, narrowed to resident effect-node/membership queries.
-    pub fn HasCopyRequestForQueries<Q: RenderSurfaceQueries<B> + ?Sized>(&self, q: &Q) -> bool {
+    pub fn HasCopyRequestForQueries(&self, q: &SurfaceQueries<'_>) -> bool {
         self.OwningEffectNodeForQueries(q).unwrap().has_copy_request
     }
     // Source: cc/layers/render_surface_impl.h:240; cc/layers/render_surface_impl.cc:158-160.
-    pub fn SubtreeCaptureId<C: RenderSurfaceContext<B> + ?Sized>(&self, c: &C) -> SubtreeCaptureId {
+    pub fn SubtreeCaptureId(&self, c: &RenderPassContext<'_, '_>) -> SubtreeCaptureId {
         debug_assert_eq!(self.layer_tree_impl_, Some(c.tree_id()));
         self.SubtreeCaptureIdForPropertyTrees(c.property_trees())
     }
     // Rust borrow split of the source body above; reads only this resident tree.
-    pub fn SubtreeCaptureIdForPropertyTrees(&self, p: &PropertyTreesFor<B>) -> SubtreeCaptureId {
-        self.SubtreeCaptureIdForQueries(p)
+    pub fn SubtreeCaptureIdForPropertyTrees(&self, p: &PropertyTrees) -> SubtreeCaptureId {
+        self.SubtreeCaptureIdForQueries(&SurfaceQueries::Trees(p))
     }
     // Same source body, narrowed to resident effect-node/membership queries.
-    pub fn SubtreeCaptureIdForQueries<Q: RenderSurfaceQueries<B> + ?Sized>(
+    pub fn SubtreeCaptureIdForQueries(
         &self,
-        q: &Q,
+        q: &SurfaceQueries<'_>,
     ) -> SubtreeCaptureId {
         self.OwningEffectNodeForQueries(q)
             .unwrap()
             .subtree_capture_id
     }
     // Source: cc/layers/render_surface_impl.h:244; cc/layers/render_surface_impl.cc:162-164.
-    pub fn SubtreeSize<C: RenderSurfaceContext<B> + ?Sized>(&self, c: &C) -> Size {
+    pub fn SubtreeSize(&self, c: &RenderPassContext<'_, '_>) -> Size {
         self.OwningEffectNode(c).unwrap().subtree_size
     }
     // Source: cc/layers/render_surface_impl.h:246; cc/layers/render_surface_impl.cc:166-168.
-    pub fn ShouldCacheRenderSurface<C: RenderSurfaceContext<B> + ?Sized>(&self, c: &C) -> bool {
+    pub fn ShouldCacheRenderSurface(&self, c: &RenderPassContext<'_, '_>) -> bool {
         debug_assert_eq!(self.layer_tree_impl_, Some(c.tree_id()));
         self.ShouldCacheRenderSurfaceForPropertyTrees(c.property_trees())
     }
     // Rust borrow split of the source body above; reads only this resident tree.
-    pub fn ShouldCacheRenderSurfaceForPropertyTrees(&self, p: &PropertyTreesFor<B>) -> bool {
-        self.ShouldCacheRenderSurfaceForQueries(p)
+    pub fn ShouldCacheRenderSurfaceForPropertyTrees(&self, p: &PropertyTrees) -> bool {
+        self.ShouldCacheRenderSurfaceForQueries(&SurfaceQueries::Trees(p))
     }
     // Same source body, narrowed to resident effect-node/membership queries.
-    pub fn ShouldCacheRenderSurfaceForQueries<Q: RenderSurfaceQueries<B> + ?Sized>(
+    pub fn ShouldCacheRenderSurfaceForQueries(
         &self,
-        q: &Q,
+        q: &SurfaceQueries<'_>,
     ) -> bool {
         self.OwningEffectNodeForQueries(q)
             .unwrap()
             .cache_render_surface
     }
     // Source: cc/layers/render_surface_impl.h:251; cc/layers/render_surface_impl.cc:170-173.
-    pub fn CopyOfOutputRequired<C: RenderSurfaceContext<B> + ?Sized>(&self, c: &C) -> bool {
+    pub fn CopyOfOutputRequired(&self, c: &RenderPassContext<'_, '_>) -> bool {
         debug_assert_eq!(self.layer_tree_impl_, Some(c.tree_id()));
         self.CopyOfOutputRequiredForPropertyTrees(c.property_trees())
     }
     // Rust borrow split of the source body above; reads only this resident tree.
-    pub fn CopyOfOutputRequiredForPropertyTrees(&self, p: &PropertyTreesFor<B>) -> bool {
-        self.CopyOfOutputRequiredForQueries(p)
+    pub fn CopyOfOutputRequiredForPropertyTrees(&self, p: &PropertyTrees) -> bool {
+        self.CopyOfOutputRequiredForQueries(&SurfaceQueries::Trees(p))
     }
     // Same source body, narrowed to resident effect-node/membership queries.
-    pub fn CopyOfOutputRequiredForQueries<Q: RenderSurfaceQueries<B> + ?Sized>(
+    pub fn CopyOfOutputRequiredForQueries(
         &self,
-        q: &Q,
+        q: &SurfaceQueries<'_>,
     ) -> bool {
         self.HasCopyRequestForQueries(q)
             || self.ShouldCacheRenderSurfaceForQueries(q)
@@ -387,32 +403,32 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
             || self.IsViewTransitionElementForQueries(q)
     }
     // Source: cc/layers/render_surface_impl.h:290; cc/layers/render_surface_impl.cc:175-177.
-    pub fn IsViewTransitionElement<C: RenderSurfaceContext<B> + ?Sized>(&self, c: &C) -> bool {
+    pub fn IsViewTransitionElement(&self, c: &RenderPassContext<'_, '_>) -> bool {
         debug_assert_eq!(self.layer_tree_impl_, Some(c.tree_id()));
         self.IsViewTransitionElementForPropertyTrees(c.property_trees())
     }
     // Rust borrow split of the source body above; reads only this resident tree.
-    pub fn IsViewTransitionElementForPropertyTrees(&self, p: &PropertyTreesFor<B>) -> bool {
-        self.IsViewTransitionElementForQueries(p)
+    pub fn IsViewTransitionElementForPropertyTrees(&self, p: &PropertyTrees) -> bool {
+        self.IsViewTransitionElementForQueries(&SurfaceQueries::Trees(p))
     }
     // Same source body, narrowed to resident effect-node/membership queries.
-    pub fn IsViewTransitionElementForQueries<Q: RenderSurfaceQueries<B> + ?Sized>(
+    pub fn IsViewTransitionElementForQueries(
         &self,
-        q: &Q,
+        q: &SurfaceQueries<'_>,
     ) -> bool {
         self.ViewTransitionElementResourceIdForQueries(q).IsValid()
     }
     // Source: cc/layers/render_surface_impl.h:293; cc/layers/render_surface_impl.cc:180-185.
-    pub fn IsUnbounded<C: RenderSurfaceContext<B> + ?Sized>(&self, c: &C) -> bool {
+    pub fn IsUnbounded(&self, c: &RenderPassContext<'_, '_>) -> bool {
         self.IsUnboundedForPropertyTrees(c.property_trees(), c.settings().enable_unbounded_element)
     }
-    pub fn IsUnboundedForPropertyTrees(&self, p: &PropertyTreesFor<B>, enabled: bool) -> bool {
-        self.IsUnboundedForQueries(p, enabled)
+    pub fn IsUnboundedForPropertyTrees(&self, p: &PropertyTrees, enabled: bool) -> bool {
+        self.IsUnboundedForQueries(&SurfaceQueries::Trees(p), enabled)
     }
     // Same source body, narrowed to resident effect-node/membership queries.
-    pub fn IsUnboundedForQueries<Q: RenderSurfaceQueries<B> + ?Sized>(
+    pub fn IsUnboundedForQueries(
         &self,
-        q: &Q,
+        q: &SurfaceQueries<'_>,
         enabled: bool,
     ) -> bool {
         enabled
@@ -421,9 +437,9 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
             })
     }
     // Source: cc/layers/render_surface_impl.h:298-299; cc/layers/render_surface_impl.cc:187-190.
-    pub fn ViewTransitionElementResourceId<'a, C: RenderSurfaceContext<B> + ?Sized>(
+    pub fn ViewTransitionElementResourceId<'a>(
         &self,
-        c: &'a C,
+        c: &'a RenderPassContext<'_, '_>,
     ) -> &'a ViewTransitionElementResourceId {
         debug_assert_eq!(self.layer_tree_impl_, Some(c.tree_id()));
         self.ViewTransitionElementResourceIdForPropertyTrees(c.property_trees())
@@ -431,14 +447,14 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
     // Rust borrow split of the source body above; reads only this resident tree.
     pub fn ViewTransitionElementResourceIdForPropertyTrees<'a>(
         &self,
-        p: &'a PropertyTreesFor<B>,
+        p: &'a PropertyTrees,
     ) -> &'a ViewTransitionElementResourceId {
-        self.ViewTransitionElementResourceIdForQueries(p)
+        self.ViewTransitionElementResourceIdForQueries(&SurfaceQueries::Trees(p))
     }
     // Same source body, narrowed to resident effect-node/membership queries.
-    pub fn ViewTransitionElementResourceIdForQueries<'a, Q: RenderSurfaceQueries<B> + ?Sized>(
+    pub fn ViewTransitionElementResourceIdForQueries<'a>(
         &self,
-        q: &'a Q,
+        q: &SurfaceQueries<'a>,
     ) -> &'a ViewTransitionElementResourceId {
         &self
             .OwningEffectNodeForQueries(q)
@@ -446,23 +462,23 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
             .view_transition_element_resource_id
     }
     // Source: cc/layers/render_surface_impl.h:280; cc/layers/render_surface_impl.cc:192-194.
-    pub fn TransformTreeIndex<C: RenderSurfaceContext<B> + ?Sized>(&self, c: &C) -> i32 {
+    pub fn TransformTreeIndex(&self, c: &RenderPassContext<'_, '_>) -> i32 {
         debug_assert_eq!(self.layer_tree_impl_, Some(c.tree_id()));
         self.TransformTreeIndexForPropertyTrees(c.property_trees())
     }
     // Rust borrow split of the source body above; reads only this resident tree.
-    pub fn TransformTreeIndexForPropertyTrees(&self, p: &PropertyTreesFor<B>) -> i32 {
+    pub fn TransformTreeIndexForPropertyTrees(&self, p: &PropertyTrees) -> i32 {
         self.OwningEffectNodeForPropertyTrees(p)
             .unwrap()
             .transform_id
     }
     // Source: cc/layers/render_surface_impl.h:281; cc/layers/render_surface_impl.cc:196-198.
-    pub fn ClipTreeIndex<C: RenderSurfaceContext<B> + ?Sized>(&self, c: &C) -> i32 {
+    pub fn ClipTreeIndex(&self, c: &RenderPassContext<'_, '_>) -> i32 {
         debug_assert_eq!(self.layer_tree_impl_, Some(c.tree_id()));
         self.ClipTreeIndexForPropertyTrees(c.property_trees())
     }
     // Rust borrow split of the source body above; reads only this resident tree.
-    pub fn ClipTreeIndexForPropertyTrees(&self, p: &PropertyTreesFor<B>) -> i32 {
+    pub fn ClipTreeIndexForPropertyTrees(&self, p: &PropertyTrees) -> i32 {
         self.OwningEffectNodeForPropertyTrees(p).unwrap().clip_id
     }
     // Source: cc/layers/render_surface_impl.h:284; cc/layers/render_surface_impl.cc:200-202.
@@ -470,39 +486,35 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         self.effect_tree_index_
     }
     // Source: cc/layers/render_surface_impl.h:286; cc/layers/render_surface_impl.cc:204-210.
-    pub fn OwningEffectNode<'a, C: RenderSurfaceContext<B> + ?Sized>(
+    pub fn OwningEffectNode<'a>(
         &self,
-        c: &'a C,
-    ) -> Option<&'a EffectNode<B::Filters, B::Path>> {
+        c: &'a RenderPassContext<'_, '_>,
+    ) -> Option<&'a EffectNode<FilterOperations, Path>> {
         debug_assert_eq!(self.layer_tree_impl_, Some(c.tree_id()));
         self.OwningEffectNodeForPropertyTrees(c.property_trees())
     }
     pub fn OwningEffectNodeForPropertyTrees<'a>(
         &self,
-        p: &'a PropertyTreesFor<B>,
-    ) -> Option<&'a EffectNode<B::Filters, B::Path>> {
-        self.OwningEffectNodeForQueries(p)
+        p: &'a PropertyTrees,
+    ) -> Option<&'a EffectNode<FilterOperations, Path>> {
+        self.OwningEffectNodeForQueries(&SurfaceQueries::Trees(p))
     }
     // Same source body, narrowed to resident effect-node/membership queries.
-    pub fn OwningEffectNodeForQueries<'a, Q: RenderSurfaceQueries<B> + ?Sized>(
+    pub fn OwningEffectNodeForQueries<'a>(
         &self,
-        q: &'a Q,
-    ) -> Option<&'a EffectNode<B::Filters, B::Path>> {
+        q: &SurfaceQueries<'a>,
+    ) -> Option<&'a EffectNode<FilterOperations, Path>> {
         if self.EffectTreeIndex() == kInvalidPropertyNodeId {
             return None;
         }
         Some(q.EffectNode(self.EffectTreeIndex()))
     }
     // Source: cc/layers/render_surface_impl.h:287; cc/layers/render_surface_impl.cc:212-215.
-    pub fn OwningEffectNodeMutableForTest<
-        'a,
-        C: crate::adapter::render_surface_impl::RenderSurfaceMutableContext<B> + ?Sized,
-    >(
+    pub fn OwningEffectNodeMutableForTest<'a>(
         &self,
-        c: &'a mut C,
-    ) -> &'a mut EffectNode<B::Filters, B::Path> {
-        c.property_trees_mut()
-            .effect_tree_mutable()
+        p: &'a mut PropertyTrees,
+    ) -> &'a mut EffectNode<FilterOperations, Path> {
+        p.effect_tree_mutable()
             .MutableNode(self.EffectTreeIndex())
     }
     // Source: cc/layers/render_surface_impl.h:125; cc/layers/render_surface_impl.cc:217-223.
@@ -526,29 +538,28 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         self.SetContentRect(rect);
     }
     // Source: cc/layers/render_surface_impl.h:313-314; cc/layers/render_surface_impl.cc:237-246.
-    fn CalculateExpandedClipForFilters<C: RenderSurfaceContentContext<B>>(
+    fn CalculateExpandedClipForFilters(
         &self,
-        target_to_surface: &B::Transform,
-        c: &C,
+        target_to_surface: &Transform,
+        c: &SurfaceContentContext<'_, '_>,
     ) -> Rect {
         let clip = MathUtil::ProjectEnclosingClippedRect(target_to_surface, self.clip_rect());
-        let expanded = self
-            .FiltersForQueries(c)
-            .ExpandRectWithMatrix(clip, &self.SurfaceScaleForQueries(c).ToFlattenedSkMatrix());
+        let expanded = crate::runtime::skia::FilterOperationsExpandRect(
+            self.FiltersForQueries(&c.queries),
+            clip,
+            &self.SurfaceScaleForQueries(&c.queries).ToFlattenedSkMatrix(),
+        );
         MathUtil::MapEnclosingClippedRect(self.draw_transform(), expanded)
     }
     // Source: cc/layers/render_surface_impl.h:312; cc/layers/render_surface_impl.cc:248-294.
-    fn CalculateClippedAccumulatedContentRect<C: RenderSurfaceContentContext<B>>(
-        &self,
-        c: &C,
-    ) -> Rect {
+    fn CalculateClippedAccumulatedContentRect(&self, c: &SurfaceContentContext<'_, '_>) -> Rect {
         if !self.ShouldClip(c) || !self.is_clipped() {
             return self.accumulated_content_rect();
         }
         if self.accumulated_content_rect().IsEmpty() {
             return Rect::default();
         }
-        let mut inverse = B::Transform::default();
+        let mut inverse = Transform::default();
         if !PropertyTreeTransform::GetInverse(self.draw_transform(), &mut inverse) {
             return self.accumulated_content_rect();
         }
@@ -559,7 +570,7 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         if self.clip_rect().Contains(target) {
             return self.accumulated_content_rect();
         }
-        let mut clipped = if DrawFilters::HasFilterThatMovesPixels(self.FiltersForQueries(c)) {
+        let mut clipped = if self.FiltersForQueries(&c.queries).HasFilterThatMovesPixels() {
             self.CalculateExpandedClipForFilters(&inverse, c)
         } else {
             self.clip_rect()
@@ -574,28 +585,18 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         local
     }
 }
-impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
+impl RenderSurfaceImpl {
     // Source: cc/layers/render_surface_impl.h:171; cc/layers/render_surface_impl.cc:296-344.
-    pub fn CalculateContentRectFromAccumulatedContentRect<C: RenderSurfaceContext<B> + ?Sized>(
+    // The context lends the live effect tree split around this surface plus the
+    // draw-property walk's resident layers (Rust borrow split of the source's
+    // layer_tree_impl_ backpointer).
+    pub fn CalculateContentRectFromAccumulatedContentRect(
         &mut self,
         max_texture_size: i32,
-        c: &C,
-    ) {
-        self.CalculateContentRectFromAccumulatedContentRectWithContentContext(
-            max_texture_size,
-            &SurfaceFullContextView::<B, C>(c, std::marker::PhantomData),
-        );
-    }
-    // Source body above, using only the live disjoint content/query facets.
-    pub fn CalculateContentRectFromAccumulatedContentRectWithContentContext<
-        C: RenderSurfaceContentContext<B>,
-    >(
-        &mut self,
-        max_texture_size: i32,
-        c: &C,
+        c: &SurfaceContentContext<'_, '_>,
     ) {
         debug_assert_ne!(
-            self.render_targetForQueries(c),
+            self.render_targetForQueries(&c.queries),
             Some(self.EffectTreeIndex())
         );
         for &layer in &self.deferred_contributing_layers_ {
@@ -608,7 +609,7 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         self.deferred_contributing_layers_.clear();
         let rect = self.CalculateClippedAccumulatedContentRect(c);
         #[cfg(debug_assertions)]
-        if self.IsViewTransitionElementForQueries(c) {
+        if self.IsViewTransitionElementForQueries(&c.queries) {
             debug_assert!(rect.width <= max_texture_size);
             debug_assert!(rect.height <= max_texture_size);
         }
@@ -627,7 +628,7 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         self.view_transition_capture_content_rect_ = capture_rect;
     }
     // Source: cc/layers/render_surface_impl.h:172; cc/layers/render_surface_impl.cc:346-353.
-    pub fn SetContentRectToViewport<C: RenderSurfaceContext<B> + ?Sized>(&mut self, c: &C) {
+    pub fn SetContentRectToViewport(&mut self, c: &RenderPassContext<'_, '_>) {
         debug_assert_eq!(self.render_target(c), Some(self.EffectTreeIndex()));
         self.SetContentRectToViewportForClip(c.property_trees().clip_tree().ViewportClip());
     }
@@ -642,30 +643,16 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         self.view_transition_capture_content_rect_ = Rect::default();
     }
     // Source: cc/layers/render_surface_impl.h:182-185; cc/layers/render_surface_impl.cc:360-394.
-    pub fn AccumulateContentRectFromContributingLayer<C: RenderSurfaceContext<B> + ?Sized>(
+    pub fn AccumulateContentRectFromContributingLayer(
         &mut self,
         layer: i32,
         tokens: &BTreeSet<ViewTransitionToken>,
-        c: &C,
-    ) {
-        self.AccumulateContentRectFromContributingLayerWithContentContext(
-            layer,
-            tokens,
-            &SurfaceFullContextView::<B, C>(c, std::marker::PhantomData),
-        );
-    }
-    // Source body above, using only the live disjoint content/query facets.
-    pub fn AccumulateContentRectFromContributingLayerWithContentContext<
-        C: RenderSurfaceContentContext<B>,
-    >(
-        &mut self,
-        layer: i32,
-        tokens: &BTreeSet<ViewTransitionToken>,
-        c: &C,
+        c: &SurfaceContentContext<'_, '_>,
     ) {
         debug_assert!(c.LayerDrawsContent(layer));
-        debug_assert_eq!(self.EffectTreeIndex(), c.LayerRenderTarget(layer, c));
-        let target_is_self = self.render_targetForQueries(c) == Some(self.EffectTreeIndex());
+        debug_assert_eq!(self.EffectTreeIndex(), c.LayerRenderTarget(layer));
+        let target_is_self =
+            self.render_targetForQueries(&c.queries) == Some(self.EffectTreeIndex());
         let (resource_is_valid, resource_matches_token) = if target_is_self {
             (false, true)
         } else {
@@ -691,39 +678,23 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         }
     }
     // Source: cc/layers/render_surface_impl.h:186-189; cc/layers/render_surface_impl.cc:396-434.
-    pub fn AccumulateContentRectFromContributingRenderSurface<
-        C: RenderSurfaceContext<B> + ?Sized,
-    >(
+    pub fn AccumulateContentRectFromContributingRenderSurface(
         &mut self,
         surface: &Self,
         tokens: &BTreeSet<ViewTransitionToken>,
-        c: &C,
+        c: &SurfaceContentContext<'_, '_>,
     ) {
-        self.AccumulateContentRectFromContributingRenderSurfaceWithContentContext(
-            surface,
-            tokens,
-            &SurfaceFullContextView::<B, C>(c, std::marker::PhantomData),
-        );
-    }
-    // Source body above, using only the live disjoint content/query facets.
-    pub fn AccumulateContentRectFromContributingRenderSurfaceWithContentContext<
-        C: RenderSurfaceContentContext<B>,
-    >(
-        &mut self,
-        surface: &Self,
-        tokens: &BTreeSet<ViewTransitionToken>,
-        c: &C,
-    ) {
+        let q = &c.queries;
         debug_assert_ne!(self.EffectTreeIndex(), surface.EffectTreeIndex());
         debug_assert_eq!(
             Some(self.EffectTreeIndex()),
-            surface.render_targetForQueries(c)
+            surface.render_targetForQueries(q)
         );
-        let target_is_self = self.render_targetForQueries(c) == Some(self.EffectTreeIndex());
-        let is_view_transition = !target_is_self && surface.IsViewTransitionElementForQueries(c);
+        let target_is_self = self.render_targetForQueries(q) == Some(self.EffectTreeIndex());
+        let is_view_transition = !target_is_self && surface.IsViewTransitionElementForQueries(q);
         let resource_matches_token = !is_view_transition
             || surface
-                .ViewTransitionElementResourceIdForQueries(c)
+                .ViewTransitionElementResourceIdForQueries(q)
                 .MatchesToken(tokens);
         let disposition = compositor_draw::render_surface_policy::ClassifyContributingSurface(
             target_is_self,
@@ -735,7 +706,7 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         {
             return;
         }
-        let drawable = surface.DrawableContentRectForQueries(c);
+        let drawable = surface.DrawableContentRectForQueries(q);
         self.accumulated_content_rect_
             .Union(ToEnclosingRectIgnoringError(drawable, f32::EPSILON));
         if disposition
@@ -750,12 +721,12 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         self.surface_property_changed_
     }
     // Source: cc/layers/render_surface_impl.h:260; cc/layers/render_surface_impl.cc:443-453.
-    pub fn AncestorPropertyChanged<C: RenderSurfaceContext<B> + ?Sized>(&self, c: &C) -> bool {
+    pub fn AncestorPropertyChanged(&self, c: &RenderPassContext<'_, '_>) -> bool {
         debug_assert_eq!(self.layer_tree_impl_, Some(c.tree_id()));
         self.AncestorPropertyChangedForPropertyTrees(c.property_trees())
     }
     // Rust borrow split of the source body above; reads only this resident tree.
-    pub fn AncestorPropertyChangedForPropertyTrees(&self, p: &PropertyTreesFor<B>) -> bool {
+    pub fn AncestorPropertyChangedForPropertyTrees(&self, p: &PropertyTrees) -> bool {
         self.ancestor_property_changed_
             || p.full_tree_damaged()
             || p.transform_tree()
@@ -798,25 +769,25 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         self.ancestor_property_changed_ = false;
     }
     // Source: cc/layers/render_surface_impl.h:269-271; cc/layers/render_surface_impl.cc:488-507.
-    pub fn CreateRenderPass<C: RenderSurfaceContext<B> + ?Sized>(
+    pub fn CreateRenderPass(
         &self,
         tokens: &BTreeSet<ViewTransitionToken>,
-        c: &mut C,
-    ) -> Box<B::RenderPass> {
+        c: &mut RenderPassContext<'_, '_>,
+    ) -> Box<RenderPass> {
         let mut pass = self.CreateRenderPassCommon(self.render_pass_id(), self.content_rect(), c);
-        pass.set_subtree_capture_id(self.SubtreeCaptureId(c));
-        pass.set_cache_render_pass(self.ShouldCacheRenderSurface(c));
+        pass.subtree_capture_id = self.SubtreeCaptureId(c);
+        pass.cache_render_pass = self.ShouldCacheRenderSurface(c);
         if !self.ViewTransitionElementResourceId(c).MatchesToken(tokens) {
-            pass.set_view_transition_element_resource_id(*self.ViewTransitionElementResourceId(c));
+            pass.view_transition_element_resource_id = *self.ViewTransitionElementResourceId(c);
         }
         pass
     }
     // Source: cc/layers/render_surface_impl.h:272-275; cc/layers/render_surface_impl.cc:509-520.
-    pub fn CreateViewTransitionCaptureRenderPass<C: RenderSurfaceContext<B> + ?Sized>(
+    pub fn CreateViewTransitionCaptureRenderPass(
         &self,
         _tokens: &BTreeSet<ViewTransitionToken>,
-        c: &mut C,
-    ) -> Box<B::RenderPass> {
+        c: &mut RenderPassContext<'_, '_>,
+    ) -> Box<RenderPass> {
         let mut pass = self.CreateRenderPassCommon(
             self.view_transition_capture_render_pass_id(),
             self.view_transition_capture_content_rect_,
@@ -825,16 +796,16 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         debug_assert!(
             self.IsViewTransitionElement(c) || self.has_view_transition_capture_contributions()
         );
-        pass.set_view_transition_element_resource_id(*self.ViewTransitionElementResourceId(c));
+        pass.view_transition_element_resource_id = *self.ViewTransitionElementResourceId(c);
         pass
     }
     // Source: cc/layers/render_surface_impl.h:318-320; cc/layers/render_surface_impl.cc:522-542.
-    fn CreateRenderPassCommon<C: RenderSurfaceContext<B> + ?Sized>(
+    fn CreateRenderPassCommon(
         &self,
-        id: B::RenderPassId,
+        id: RenderPassId,
         output: Rect,
-        c: &mut C,
-    ) -> Box<B::RenderPass> {
+        c: &mut RenderPassContext<'_, '_>,
+    ) -> Box<RenderPass> {
         let mut pass = c.CreateRenderPass(self.num_contributors_);
         let mut damage = self.GetDamageRect();
         damage.Intersect(output);
@@ -844,26 +815,26 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
             damage,
             &self.draw_properties_.screen_space_transform,
         );
-        pass.SetFilters(self.Filters(c));
-        pass.SetBackdropFilters(self.BackdropFilters(c));
-        pass.SetBackdropFilterBounds(self.BackdropFilterBounds(c));
-        pass.set_generate_mipmap(self.TrilinearFiltering(c));
-        pass.set_subtree_size(self.SubtreeSize(c));
-        let size = pass.subtree_size_mut();
+        pass.filters = self.Filters(c).clone();
+        pass.backdrop_filters = self.BackdropFilters(c).clone();
+        pass.backdrop_filter_bounds = self.BackdropFilterBounds(c);
+        pass.generate_mipmap = self.TrilinearFiltering(c);
+        pass.subtree_size = self.SubtreeSize(c);
+        let size = &mut pass.subtree_size;
         *size = Size::new(
             size.width().min(output.width),
             size.height().min(output.height),
         );
-        pass.set_has_damage_from_contributing_content(self.HasDamageFromeContributingContent());
+        pass.has_damage_from_contributing_content = self.HasDamageFromeContributingContent();
         pass
     }
     // Source: cc/layers/render_surface_impl.h:276-278; cc/layers/render_surface_impl.cc:544-663.
-    pub fn AppendQuads<C: RenderSurfaceContext<B> + ?Sized>(
+    pub fn AppendQuads(
         &self,
         context: &AppendQuadsContext,
-        pass: &mut B::RenderPass,
-        _data: &mut AppendQuadsData<B::SurfaceId>,
-        c: &C,
+        pass: &mut RenderPass,
+        _data: &mut AppendQuadsData<SurfaceId>,
+        c: &RenderPassContext<'_, '_>,
     ) {
         // Source 548-566 enumerates capture combinations; this is the original
         // exact predicate, retaining non-view-transition surface contributions.
@@ -894,13 +865,14 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
             .Node(self.TransformTreeIndex(c))
             .sorting_context_id;
         let contents_opaque = false;
-        let state = pass.CreateAndAppendSharedQuadState();
+        let state = pass.AppendSharedQuadState();
         let clip = if self.draw_properties_.is_clipped {
             Some(self.draw_properties_.clip_rect)
         } else {
             None
         };
-        pass.SharedQuadStateMutable(state).SetAll(
+        SharedQuadStateSetAll(
+            pass.SharedQuadStateMutable(state),
             self.draw_transform(),
             output,
             output,
@@ -917,12 +889,17 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
             .show_debug_borders
             .test(DebugBorderType::RENDERPASS as usize)
         {
-            pass.AppendDebugBorderQuad(
+            // Source: cc/layers/render_surface_impl.cc:597-603 (DebugBorderDrawQuad::SetNew).
+            let color = self.GetDebugBorderColor();
+            let width = self.GetDebugBorderWidth(c) as i32;
+            let quad = pass.AppendMaterial(QuadMaterial::DebugBorder { color, width });
+            pass.SetQuad(
+                quad,
                 state,
                 output,
                 unoccluded,
-                self.GetDebugBorderColor(),
-                self.GetDebugBorderWidth(c),
+                color.alpha < 1.,
+                QuadMaterial::DebugBorder { color, width },
             );
         }
         let mask = self.BackdropMaskLayer(c);
@@ -961,7 +938,19 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
                 output.height as f32 * y,
             );
         }
-        let quad = pass.CreateAndAppendRenderPassDrawQuad();
+        // Source: cc/layers/render_surface_impl.cc:640-662
+        // (CreateAndAppendDrawQuad<CompositorRenderPassDrawQuad>, SetAll).
+        let quad = pass.AppendMaterial(QuadMaterial::CompositorRenderPass {
+            render_pass_id: RenderPassId::default(),
+            mask_resource_id: ResourceId::default(),
+            mask_uv_rect: RectF::default(),
+            mask_texture_size: Size::default(),
+            filters_scale: Vector2dF::new(1., 1.),
+            filters_origin: PointF::default(),
+            force_anti_aliasing_off: false,
+            backdrop_filter_quality: 1.,
+            intersects_damage_under: true,
+        });
         let id = if context.for_view_transition_capture
             && self.has_view_transition_capture_contributions()
         {
@@ -969,29 +958,32 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         } else {
             self.render_pass_id()
         };
-        pass.RenderPassDrawQuadSetAll(
+        pass.SetQuad(
             quad,
             state,
             output,
             unoccluded,
             true,
-            id,
-            resource,
-            uv_rect,
-            texture,
-            scale,
-            PointF::default(),
-            !c.settings().enable_edge_anti_aliasing,
-            self.OwningEffectNode(c).unwrap().backdrop_filter_quality,
-            self.intersects_damage_under_.get(),
+            QuadMaterial::CompositorRenderPass {
+                render_pass_id: id,
+                mask_resource_id: resource,
+                mask_uv_rect: uv_rect,
+                mask_texture_size: texture,
+                filters_scale: scale,
+                filters_origin: PointF::default(),
+                force_anti_aliasing_off: !c.settings().enable_edge_anti_aliasing,
+                backdrop_filter_quality: self.OwningEffectNode(c).unwrap().backdrop_filter_quality,
+                intersects_damage_under: self.intersects_damage_under_.get(),
+            },
         );
     }
     // Source: cc/layers/render_surface_impl.h:324; cc/layers/render_surface_impl.cc:665-668.
-    fn ShouldClip<C: RenderSurfaceContentContext<B>>(&self, c: &C) -> bool {
-        !self.HasCopyRequestForQueries(c)
-            && !self.ShouldCacheRenderSurfaceForQueries(c)
-            && !self.IsViewTransitionElementForQueries(c)
-            && !self.IsUnboundedForQueries(c, c.enable_unbounded_element())
+    fn ShouldClip(&self, c: &SurfaceContentContext<'_, '_>) -> bool {
+        let q = &c.queries;
+        !self.HasCopyRequestForQueries(q)
+            && !self.ShouldCacheRenderSurfaceForQueries(q)
+            && !self.IsViewTransitionElementForQueries(q)
+            && !self.IsUnboundedForQueries(q, c.enable_unbounded_element())
     }
 }
 // Source: cc/layers/render_surface_impl.h:59; cc/layers/render_surface_impl.cc:51.
@@ -1000,7 +992,7 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
 // Source: cc/layers/render_surface_impl.h:315-317. TileMaskLayer is a declaration
 // with no definition/call in this Chromium stem; no implementation is invented.
 
-impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
+impl RenderSurfaceImpl {
     // Source: cc/layers/render_surface_impl.h:72-74.
     pub fn SetDrawOpacity(&mut self, opacity: f32) {
         self.draw_properties_.draw_opacity = opacity;
@@ -1031,12 +1023,12 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         self.nearest_occlusion_immune_ancestor_
     }
     // Source: cc/layers/render_surface_impl.h:101-105.
-    pub fn SetDrawTransform(&mut self, transform: &B::Transform, offset: Vector2dF) {
+    pub fn SetDrawTransform(&mut self, transform: &Transform, offset: Vector2dF) {
         self.draw_properties_.draw_transform = transform.clone();
         self.draw_properties_.pixel_alignment_offset = offset;
     }
     // Source: cc/layers/render_surface_impl.h:106-108.
-    pub fn draw_transform(&self) -> &B::Transform {
+    pub fn draw_transform(&self) -> &Transform {
         &self.draw_properties_.draw_transform
     }
     // Source: cc/layers/render_surface_impl.h:109-111.
@@ -1044,11 +1036,11 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         &self.draw_properties_.pixel_alignment_offset
     }
     // Source: cc/layers/render_surface_impl.h:113-115.
-    pub fn SetScreenSpaceTransform(&mut self, transform: &B::Transform) {
+    pub fn SetScreenSpaceTransform(&mut self, transform: &Transform) {
         self.draw_properties_.screen_space_transform = transform.clone();
     }
     // Source: cc/layers/render_surface_impl.h:116-118.
-    pub fn screen_space_transform(&self) -> &B::Transform {
+    pub fn screen_space_transform(&self) -> &Transform {
         &self.draw_properties_.screen_space_transform
     }
     // Source: cc/layers/render_surface_impl.h:120-122.
@@ -1072,10 +1064,10 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         self.contributes_to_drawn_surface_ = flag;
     }
     // Source: cc/layers/render_surface_impl.h:145-149.
-    pub fn set_common_ancestor_clip_id<C: RenderSurfaceContext<B> + ?Sized>(
+    pub fn set_common_ancestor_clip_id(
         &mut self,
         id: i32,
-        c: &C,
+        c: &RenderPassContext<'_, '_>,
     ) {
         self.SetCommonAncestorClipIdForClip(id, self.ClipTreeIndex(c));
     }
@@ -1085,10 +1077,10 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         self.common_ancestor_clip_id_ = id;
     }
     // Source: cc/layers/render_surface_impl.h:150-154.
-    pub fn common_ancestor_clip_id<C: RenderSurfaceContext<B> + ?Sized>(&self, c: &C) -> i32 {
+    pub fn common_ancestor_clip_id(&self, c: &RenderPassContext<'_, '_>) -> i32 {
         self.CommonAncestorClipIdForPropertyTrees(c.property_trees())
     }
-    pub fn CommonAncestorClipIdForPropertyTrees(&self, p: &PropertyTreesFor<B>) -> i32 {
+    pub fn CommonAncestorClipIdForPropertyTrees(&self, p: &PropertyTrees) -> i32 {
         if self.common_ancestor_clip_id_ == kInvalidPropertyNodeId {
             self.ClipTreeIndexForPropertyTrees(p)
         } else {
@@ -1145,11 +1137,11 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         self.num_contributors_
     }
     // Source: cc/layers/render_surface_impl.h:203-205.
-    pub fn occlusion_in_content_space(&self) -> &Occlusion<B::Transform> {
+    pub fn occlusion_in_content_space(&self) -> &Occlusion<Transform> {
         &self.occlusion_in_content_space_
     }
     // Source: cc/layers/render_surface_impl.h:206-208.
-    pub fn set_occlusion_in_content_space(&mut self, occlusion: &Occlusion<B::Transform>) {
+    pub fn set_occlusion_in_content_space(&mut self, occlusion: &Occlusion<Transform>) {
         self.occlusion_in_content_space_ = occlusion.clone();
     }
     // Source: cc/layers/render_surface_impl.h:210.
@@ -1157,11 +1149,11 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
         self.id_
     }
     // Source: cc/layers/render_surface_impl.h:211-213.
-    pub fn render_pass_id(&self) -> B::RenderPassId {
+    pub fn render_pass_id(&self) -> RenderPassId {
         self.id().GetInternalValue().into()
     }
     // Source: cc/layers/render_surface_impl.h:220-223.
-    pub fn view_transition_capture_render_pass_id(&self) -> B::RenderPassId {
+    pub fn view_transition_capture_render_pass_id(&self) -> RenderPassId {
         RemapElementIdToCcNamespace(self.id())
             .GetInternalValue()
             .into()
@@ -1186,9 +1178,7 @@ impl<B: RenderSurfaceTypes> RenderSurfaceImpl<B> {
 
 // Pure resident PropertyTree surface-value interface. Tree-dependent methods
 // remain explicitly call-scoped above, never a saved host/tree backpointer.
-impl<B: RenderSurfaceTypes> crate::adapter::property_tree::PropertyTreeRenderSurface
-    for RenderSurfaceImpl<B>
-{
+impl crate::adapter::property_tree::PropertyTreeRenderSurface for RenderSurfaceImpl {
     fn id(&self) -> ElementId {
         self.id()
     }
@@ -1205,49 +1195,60 @@ impl<B: RenderSurfaceTypes> crate::adapter::property_tree::PropertyTreeRenderSur
         self.ResetPropertyChangedFlags();
     }
 }
-impl<B: RenderSurfaceTypes> crate::adapter::layer_tree_impl::LayerTreeSurfaceTransform
-    for RenderSurfaceImpl<B>
-{
-    type Transform = B::Transform;
+impl crate::adapter::layer_tree_impl::LayerTreeSurfaceTransform for RenderSurfaceImpl {
+    type Transform = Transform;
 }
 
-struct SurfaceFullContextView<'a, B: RenderSurfaceTypes, C: RenderSurfaceContext<B> + ?Sized>(
-    &'a C,
-    std::marker::PhantomData<fn() -> B>,
-);
-impl<B: RenderSurfaceTypes, C: RenderSurfaceContext<B> + ?Sized> RenderSurfaceQueries<B>
-    for SurfaceFullContextView<'_, B, C>
-{
-    fn EffectNode(&self, id: i32) -> &EffectNode<B::Filters, B::Path> {
-        self.0.property_trees().effect_tree().Node(id)
+/// The resident effect nodes and surface membership the source reads through
+/// `layer_tree_impl_->property_trees()->effect_tree()`: either the whole live
+/// PropertyTrees, or the same EffectTree split around the surface(s) a
+/// content-rect step borrows uniquely (Rust borrow split; no copy).
+#[derive(Clone, Copy)]
+pub enum SurfaceQueries<'a> {
+    Trees(&'a PropertyTrees),
+    Split(&'a EffectTreeSurfaceQueries<'a, FilterOperations, Path, RenderSurfaceImpl>),
+}
+impl<'a> SurfaceQueries<'a> {
+    // Source: cc/trees/property_tree.h EffectTree::Node.
+    pub fn EffectNode(&self, id: i32) -> &'a EffectNode<FilterOperations, Path> {
+        match *self {
+            Self::Trees(p) => p.effect_tree().Node(id),
+            Self::Split(q) => q.Node(id),
+        }
     }
-    fn HasRenderSurface(&self, id: i32) -> bool {
-        self.0
-            .property_trees()
-            .effect_tree()
-            .GetRenderSurface(id)
-            .is_some()
+    // Source: cc/trees/property_tree.h EffectTree::GetRenderSurface(id) != nullptr.
+    pub fn HasRenderSurface(&self, id: i32) -> bool {
+        match *self {
+            Self::Trees(p) => p.effect_tree().GetRenderSurface(id).is_some(),
+            Self::Split(q) => q.HasRenderSurface(id),
+        }
     }
 }
-impl<B: RenderSurfaceTypes, C: RenderSurfaceContext<B> + ?Sized> RenderSurfaceContentClient<B>
-    for SurfaceFullContextView<'_, B, C>
-{
-    fn LayerDrawsContent(&self, id: i32) -> bool {
-        self.0.LayerDrawsContent(id)
+
+/// Live input of the content-rect steps (render_surface_impl.cc:296-434): the
+/// split effect tree plus the draw-property walk's resident layers, settings
+/// and logger. It resolves the actual layers; no layer state is copied.
+pub struct SurfaceContentContext<'a, 'd> {
+    pub queries: SurfaceQueries<'a>,
+    pub draw: &'a crate::runtime::draw::DrawContext<'d>,
+}
+impl SurfaceContentContext<'_, '_> {
+    fn LayerDrawsContent(&self, layer: i32) -> bool {
+        self.draw.LayerDrawsContent(layer)
     }
-    fn LayerRenderTarget(&self, id: i32, _queries: &dyn RenderSurfaceQueries<B>) -> i32 {
-        self.0.LayerRenderTarget(id)
+    fn LayerRenderTarget(&self, layer: i32) -> i32 {
+        self.draw.LayerRenderTarget(layer, &self.queries)
     }
-    fn LayerVisibleDrawableContentRect(&self, id: i32) -> Rect {
-        self.0.LayerVisibleDrawableContentRect(id)
+    fn LayerVisibleDrawableContentRect(&self, layer: i32) -> Rect {
+        self.draw.LayerVisibleDrawableContentRect(layer)
     }
-    fn LayerViewTransitionResourceId(&self, id: i32) -> ViewTransitionElementResourceId {
-        self.0.LayerViewTransitionResourceId(id)
+    fn LayerViewTransitionResourceId(&self, layer: i32) -> ViewTransitionElementResourceId {
+        self.draw.LayerViewTransitionResourceId(layer)
     }
     fn enable_unbounded_element(&self) -> bool {
-        self.0.settings().enable_unbounded_element
+        self.draw.enable_unbounded_element()
     }
     fn LogMaxTextureExceeded(&self, maximum: i32, width: i32, height: i32) {
-        self.0.LogMaxTextureExceeded(maximum, width, height);
+        self.draw.LogMaxTextureExceeded(maximum, width, height);
     }
 }

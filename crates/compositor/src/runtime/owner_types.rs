@@ -59,7 +59,7 @@ impl layerize_commit::CommitTypes for CpuCompositorTypes<SkRegion> {
 impl LayerTreeTypes for CpuCompositorTypes<SkRegion> {
     type Main = MainFamily;
     type Layer = CompositorLayer<Self>;
-    type RenderSurface = crate::cc::layers::render_surface_impl::RenderSurfaceImpl<Self>;
+    type RenderSurface = crate::cc::layers::render_surface_impl::RenderSurfaceImpl;
     type LayerTraceValue = super::host::TraceValue;
     type LayerStorage<'a> = LayerStorage<'a, CompositorLayer<Self>>;
     type LayerRemaining<'a> = LayerStorageRemaining<'a, CompositorLayer<Self>>;
@@ -103,21 +103,21 @@ impl LayerTreeTypes for CpuCompositorTypes<SkRegion> {
     ) -> Output {
         super::layer_context::WithLayerSyncContext(source, target, context, id, callback)
     }
-    type DamageContext<'a> = super::draw::DamageContext<'a, Self>;
+    type DamageContext<'a> = super::draw::DamageContext<'a>;
     fn MakeDamageContext<'a>(
         tree: &'a LayerTreeImpl<Self>,
         host: &'a dyn crate::adapter::layer_tree_impl::LayerTreeHost<Self>,
     ) -> Self::DamageContext<'a> {
         super::draw::DamageContext::new(tree, host)
     }
-    type DrawContext<'a> = super::draw::DrawContext<'a, Self>;
+    type DrawContext<'a> = super::draw::DrawContext<'a>;
     fn MakeDrawContext<'a>(
         state: LayerTreeDrawState<'a, Self>,
         host: &'a mut dyn crate::adapter::layer_tree_impl::draw_host::LayerTreeDrawHost<Self>,
     ) -> Self::DrawContext<'a> {
         super::draw::DrawContext::new(state, host)
     }
-    type OcclusionContext<'a> = super::draw::OcclusionContext<'a, Self>;
+    type OcclusionContext<'a> = super::draw::OcclusionContext<'a>;
     fn MakeOcclusionContext<'a>(
         layers: &'a Self::LayerList,
         trees: &'a PropertyTreesFor<Self>,
@@ -378,10 +378,6 @@ impl
     ) -> Self::Layer {
         CompositorLayer::PaintedScrollbar(layer)
     }
-}
-impl crate::adapter::render_surface_impl::RenderSurfaceTypes
-    for CpuCompositorTypes<SkRegion>
-{
 }
 impl crate::adapter::tree_sync::SyncTypes for CpuCompositorTypes<SkRegion> {
     type MainLayer = LayerBorrow;
