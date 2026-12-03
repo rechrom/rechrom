@@ -16,9 +16,9 @@ impl Default for StandaloneEventClock {
         Self::new()
     }
 }
-impl interaction::dispatch::core::dom::events::event::EventClock for StandaloneEventClock {
-    fn Now(&self) -> interaction::input::base::time::time::TimeTicks {
-        interaction::input::base::time::time::TimeTicks::FromInternalValue(
+impl interaction::events::EventClock for StandaloneEventClock {
+    fn Now(&self) -> interaction::events::TimeTicks {
+        interaction::events::TimeTicks::FromInternalValue(
             self.0.elapsed().as_micros().min((i64::MAX - 1) as u128) as i64 + 1,
         )
     }

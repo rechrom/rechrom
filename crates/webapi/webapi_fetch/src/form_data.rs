@@ -20,11 +20,7 @@
 use crate::blob::{self, Blob};
 use crate::idl::FormDataImpl;
 use crate::wrapper_store::FetchBindingsHost;
-use interaction::dispatch::core::fileapi::{
-    file::File,
-    form_data::EntryValue,
-    form_data_object::FormDataObject,
-};
+use interaction::fileapi::{EntryValue, File, FormDataObject};
 use javascript::javascript_runtime::{HostObjectRef, HostValue, JavaScriptNull};
 use std::{any::Any, rc::Rc, sync::Arc};
 use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
@@ -45,8 +41,8 @@ pub fn EntryScriptValue(store: &dyn FetchBindingsHost, value: EntryValue) -> Hos
 /// FormData::Entry::Trace: the File objects of `object`'s entries, when it
 /// is a FormData (moved from the facade's Window store).
 pub fn EntryFileObjects(
-    object: &dyn interaction::dispatch::bindings::script_invocation::ScriptNativeObject,
-    natives: &mut Vec<Rc<dyn interaction::dispatch::bindings::script_invocation::ScriptNativeObject>>,
+    object: &dyn interaction::script::ScriptNativeObject,
+    natives: &mut Vec<Rc<dyn interaction::script::ScriptNativeObject>>,
 ) {
     if let Some(data) = object.AsAny().downcast_ref::<FormDataObject>() {
         data.Read(|data| {

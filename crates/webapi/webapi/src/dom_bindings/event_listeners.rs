@@ -6,10 +6,7 @@
 //! `webapi_events`.
 
 use super::*;
-use interaction::dispatch::core::dom::events::{
-    add_event_listener_options_resolved::AbortAlgorithmHandle, event::EventRef,
-    event_listener::EventListenerRef, event_target::EventTarget,
-};
+use interaction::events::{AbortAlgorithmHandle, EventListenerRef, EventRef, EventTarget};
 use javascript::javascript_runtime::{JavaScriptException, JavaScriptRuntime};
 use webapi_events::realm_events::{RealmEventHost, RealmEvents, SyntheticEventHandler};
 pub(super) use webapi_events::event_listeners::{
@@ -299,8 +296,8 @@ mod tests {
     fn native_click(
         document: Rc<RefCell<DOM>>,
         target: HostObjectId,
-    ) -> interaction::dispatch::core::dom::events::event::EventRef {
-        use interaction::dispatch::core::dom::events::event::{
+    ) -> interaction::events::EventRef {
+        use interaction::events::{
             Event, EventClock, EventInit, EventRef, PhaseType,
         };
         let clock = StandaloneEventClock::new();
@@ -321,7 +318,7 @@ mod tests {
         };
         {
             let mut owner = native.borrow_mut();
-            owner.SetTarget(node.map(|node| interaction::DomEventTargets::new(document).Target(node)));
+            owner.SetTarget(node.map(|node| interaction::events::DomEventTargets::new(document).Target(node)));
             let base = owner.BaseEventMut();
             base.SetTrusted(true);
             base.SetEventPhase(PhaseType::kAtTarget);

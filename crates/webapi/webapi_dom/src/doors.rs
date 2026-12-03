@@ -71,13 +71,13 @@ pub enum PointerCaptureOperation {
 /// through the Page's Interaction editor (core/editing/commands/editor_command.cc).
 pub type DocumentEditorCommandHandler = std::rc::Rc<
     dyn Fn(
-        interaction::DocumentEditorCommandOperation,
+        interaction::editor::DocumentEditorCommandOperation,
         &str,
         &str,
         &mut dyn javascript::javascript_runtime::JavaScriptHostRuntime,
     ) -> Result<
-        interaction::DocumentEditorCommandResult,
-        interaction::event_dispatcher::EditorCommandError,
+        interaction::editor::DocumentEditorCommandResult,
+        interaction::editor::EditorCommandError,
     >,
 >;
 /// WebAPI checks the optional union while Browser holds Interaction's opaque
@@ -101,7 +101,7 @@ pub type DocumentEditorCommandExecutor = std::rc::Rc<
 /// second selection or derives one from JavaScript wrapper state.
 #[derive(Clone)]
 pub struct DOMSelectionHost {
-    pub read: std::rc::Rc<dyn Fn() -> Option<interaction::DOMSelectionSnapshot>>,
+    pub read: std::rc::Rc<dyn Fn() -> Option<interaction::editor::DOMSelectionSnapshot>>,
     pub write: std::rc::Rc<dyn Fn(Option<dom::DOMStaticRange>) -> bool>,
     pub text: std::rc::Rc<dyn Fn() -> Vec<u16>>,
 }

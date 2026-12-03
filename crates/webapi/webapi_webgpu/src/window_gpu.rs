@@ -5,7 +5,7 @@
 
 use crate::bindings::{DeclaresMember, DispatchGPU, GPUBinding};
 use crate::GPU;
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
+use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::{
     HostCall, HostContinuation, HostObjectTraceChange as C, HostResult, HostValue,
     JavaScriptExceptionKind, JavaScriptHostRuntime,

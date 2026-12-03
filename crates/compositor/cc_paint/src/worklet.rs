@@ -45,6 +45,16 @@ pub trait CpuPaintWorkletInput: Send + Sync {
 }
 #[derive(Clone)]
 pub struct CpuWorkletInput(pub Arc<dyn CpuPaintWorkletInput>);
+impl CpuWorkletInput {
+    // Source: cc/paint/paint_worklet_input.h:78-81.
+    pub fn ValueChangeShouldCauseRepaint(
+        &self,
+        previous: &WorkletPropertyValue,
+        next: &WorkletPropertyValue,
+    ) -> bool {
+        self.0.ValueChangeShouldCauseRepaint(previous, next)
+    }
+}
 impl compositor_animation::paint_worklet::PaintWorkletInput<WorkletPropertyKey> for CpuWorkletInput {
     fn WorkletId(&self) -> u64 {
         self.0.WorkletId()

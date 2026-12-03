@@ -32,9 +32,9 @@ use animation::script_animation::{
     DOCUMENT_TIMELINE,
 };
 use cssom::CSSDeclaration;
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
-use interaction::dispatch::core::dom::events::event::{EventClock, EventRef, EventTargetRef};
-use interaction::dispatch::core::dom::events::event_target::{
+use interaction::script::ScriptNativeObject;
+use interaction::events::{EventClock, EventRef, EventTargetRef};
+use interaction::events::{
     EventTarget, ScopedEventListenerInvoker,
 };
 use javascript::javascript_runtime::{

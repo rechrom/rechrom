@@ -4,26 +4,18 @@
 use layerize_commit::geometry::Rect;
 use layerize_commit::geometry::Vector2dF;
 use crate::cc::layers::layer_impl::layer_tree_impl::PropertyTreesFor;
-use layerize_commit::property_tree_services::PropertyTreeTransform;
-use layerize_commit::property_types::MaskFilterInfo;
 use layerize_commit::property_types::ViewTransitionElementResourceId;
 pub use compositor_draw::ViewTransitionToken;
 use std::collections::BTreeSet;
 
-// C2: gfx::Transform facet the draw walk calls; its one impl is on the shared
-// value type (layerize_commit::transform::Transform) and becomes inherent when
-// the draw package owns gfx::Transform's impl-side methods.
-pub trait DrawTransform: PropertyTreeTransform {
-    fn InverseOrIdentity(&self) -> Self;
-    fn MapRectInt(&self, rect: Rect) -> Rect;
-    fn ApplyMaskFilterInfo(&self, info: &mut MaskFilterInfo);
-}
 pub use layerize_commit::layer_value_backend::DrawFilters;
 
 // The draw walk reads and writes LayerImpl draw properties directly on the
 // resident CompositorLayer (runtime/layer.rs).
-// C2: cc::ViewTransitionContentLayerImpl::SetOriginatingSurfaceContentRect;
-// no impl until that LayerImpl subclass is translated.
+// Kept: stands for cc::ViewTransitionContentLayerImpl
+// (cc/layers/view_transition_content_layer_impl.h), a LayerImpl subclass that
+// is not yet a CompositorLayer variant; CompositorLayer::
+// AsViewTransitionContentLayer returns None until it is translated.
 pub trait ViewTransitionContentDrawLayer {
     fn SetOriginatingSurfaceContentRect(&mut self, rect: Rect);
 }

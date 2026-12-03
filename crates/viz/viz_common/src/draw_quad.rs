@@ -79,6 +79,66 @@ impl<T: Default> Default for SharedQuadState<T> {
         }
     }
 }
+// Source: components/viz/common/quads/shared_quad_state.h:39-120.
+impl<T: Clone> SharedQuadState<T> {
+    // Source: components/viz/common/quads/shared_quad_state.cc:25-48.
+    pub fn SetAll(
+        &mut self,
+        transform: &T,
+        rect: Rect,
+        visible: Rect,
+        mask: &MaskFilterInfo,
+        clip: Option<Rect>,
+        opaque: bool,
+        opacity: f32,
+        blend: SkBlendMode,
+        sorting: i32,
+        layer: u32,
+        fast: bool,
+    ) {
+        self.quad_to_target_transform = transform.clone();
+        self.quad_layer_rect = rect;
+        self.visible_quad_layer_rect = visible;
+        self.mask_filter_info = mask.clone();
+        self.clip_rect = clip;
+        self.are_contents_opaque = opaque;
+        self.opacity = opacity;
+        self.blend_mode = blend;
+        self.sorting_context_id = sorting;
+        self.layer_id = layer;
+        self.is_fast_rounded_corner = fast;
+    }
+    pub fn opacity(&self) -> f32 {
+        self.opacity
+    }
+    pub fn MultiplyOpacity(&mut self, value: f32) {
+        self.opacity *= value;
+    }
+    pub fn quad_to_target_transform(&self) -> &T {
+        &self.quad_to_target_transform
+    }
+    pub fn quad_to_target_transform_mut(&mut self) -> &mut T {
+        &mut self.quad_to_target_transform
+    }
+    pub fn quad_layer_rect(&self) -> Rect {
+        self.quad_layer_rect
+    }
+    pub fn set_quad_layer_rect(&mut self, value: Rect) {
+        self.quad_layer_rect = value;
+    }
+    pub fn visible_quad_layer_rect(&self) -> Rect {
+        self.visible_quad_layer_rect
+    }
+    pub fn set_visible_quad_layer_rect(&mut self, value: Rect) {
+        self.visible_quad_layer_rect = value;
+    }
+    pub fn clip_rect(&self) -> Option<Rect> {
+        self.clip_rect
+    }
+    pub fn set_clip_rect(&mut self, value: Option<Rect>) {
+        self.clip_rect = value;
+    }
+}
 #[derive(Clone, Copy, Debug, Default)]
 pub struct QuadGeometry {
     pub shared_quad_state: Option<SharedQuadStateHandle>,

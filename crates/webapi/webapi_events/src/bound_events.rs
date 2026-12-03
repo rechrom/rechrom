@@ -3,10 +3,10 @@
 //! Chromium core/dom/events/event.{h,cc} (Event::Trace, target, composedPath).
 use std::collections::HashMap;
 
-use interaction::dispatch::core::dom::events::event::{
+use interaction::events::{
     EventRef, EventTargetKind, EventTargetRef, PhaseType,
 };
-use interaction::event::EventPhase;
+use interaction::events::EventPhase;
 use javascript::javascript_runtime::{
     HostObjectId, HostObjectTraceChange as C, HostValue, JavaScriptNull,
     WeakJavaScriptFunction, WeakJavaScriptValue,

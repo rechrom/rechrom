@@ -4,6 +4,8 @@ use crate::cc::layers::layer_impl::context::LayerImplContext;
 use crate::cc::layers::layer_impl::context::LayerImplServices;
 use crate::cc::layers::layer_impl::context::LayerImplTree;
 use crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase;
+// Kept: LayerImpl::layer_tree_impl() upward call (scrollbar registration on
+// LayerTreeImpl, implemented in compositor_trees).
 pub trait ScrollbarLayerImplTree: LayerImplTree {
     /// Source LayerTreeImpl::{UnregisterScrollbar,RegisterScrollbar}. The
     /// receiver is the actual split-borrowed resident layer, including callbacks.
@@ -105,6 +107,8 @@ impl ScrollbarOpacityContext for ScrollbarLayerImplContext<'_> {
 
 /// The source LTI registration body borrows its actual registry and callbacks.
 /// No layer lookup escapes the current receiver/remaining-storage scope.
+// Kept: LayerImpl::layer_tree_impl() upward call (LayerTreeImpl::RegisterScrollbar,
+// implemented in compositor_trees).
 pub trait ScrollbarRegistrationContext:
     ScrollbarGeometryStyle + ScrollbarOpacityContext
 {

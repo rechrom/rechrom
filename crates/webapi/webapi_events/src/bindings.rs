@@ -16,7 +16,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use interaction::dispatch::core::dom::events::event::EventTimeStampContext;
+use interaction::events::EventTimeStampContext;
 use javascript::javascript_runtime::{
     HostObjectId, HostObjectRef, HostResult, HostValue, JavaScriptFunction,
 };

@@ -16,7 +16,7 @@
 
 use crate::wrapper_store::FetchBindingsHost;
 use encoding_rs::{CoderResult, Decoder, DecoderResult, Encoding, REPLACEMENT, UTF_16BE, UTF_16LE, UTF_8};
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
+use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue, JavaScriptHostRuntime};
 use std::{any::Any, cell::RefCell, rc::Rc, sync::Arc};
 use webapi_bindings::idl::{DOMString, IDLBufferSource, IDLBufferView, IDLException, IDLOperation, IDLResult};

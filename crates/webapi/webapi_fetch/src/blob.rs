@@ -21,8 +21,8 @@ use crate::idl::{
 };
 use crate::promise::{Rejected, RejectedWith, Resolved, UTF8Decode};
 use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
-use interaction::dispatch::core::fileapi::file::File;
+use interaction::script::ScriptNativeObject;
+use interaction::fileapi::File;
 use javascript::javascript_runtime::{
     HostObjectRef, HostValue, JavaScriptExceptionKind, JavaScriptHostRuntime,
 };

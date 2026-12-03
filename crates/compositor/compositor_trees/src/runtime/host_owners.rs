@@ -99,22 +99,8 @@ impl FrameSorter {
     }
 }
 
-// Source: cc/resources/ui_resource_request.h:17-56, a shared cc value; the
-// LayerTreeImpl request facet below is impl-side.
+// Source: cc/resources/ui_resource_request.h:17-56, a shared cc value;
 pub use layerize_commit::ui_resource::UIResourceRequest;
-// Kept: extension facet on the commit vocabulary's UIResourceRequest (foreign type).
-impl crate::cc::trees::layer_tree_impl::services::LayerTreeUIResourceRequest for UIResourceRequest
-{
-    fn GetType(&self) -> crate::cc::trees::layer_tree_impl::services::UIResourceRequestType {
-        self.kind
-    }
-    fn GetId(&self) -> UIResourceId {
-        self.id
-    }
-    fn GetBitmap(&self) -> &super::host_resources::UIBitmap {
-        &self.bitmap
-    }
-}
 /// No-op scopes are not provided: a native sequence checker must be supplied
 /// by the Page's executor and validates the actual calling sequence.
 pub struct SequenceChecker(pub Box<dyn crate::cc::trees::presentation_time_callback_buffer::callback::SequenceChecker>);
@@ -146,21 +132,10 @@ impl TaskRunnerProvider {
 pub use layerize_commit::swap_promise::SwapPromise;
 /// cc::ViewTransitionRequest is a shared cc owner
 /// (cc/view_transition/view_transition_request.h); its LayerTreeImpl and
-/// frame-metadata facets are the impl traits below.
+/// frame-metadata reads are its inherent methods.
 pub use layerize_commit::view_transition_request::{
     ViewTransitionCaptureCallback, ViewTransitionRequest,
 };
-impl crate::cc::trees::layer_tree_impl::services::LayerTreeViewTransitionRequest for ViewTransitionRequest {
-    fn IsSave(&self) -> bool {
-        ViewTransitionRequest::IsSave(self)
-    }
-    fn token(&self) -> compositor_layers::cc::trees::draw_property_utils::draw_property::ViewTransitionToken {
-        ViewTransitionRequest::token(self)
-    }
-    fn sequence_id(&self) -> u32 {
-        ViewTransitionRequest::sequence_id(self)
-    }
-}
 pub struct ColorSpaceCache(
     pub  Box<
         dyn crate::cc::trees::layer_tree_host_impl::services::HostColorSpaceCache<

@@ -11,7 +11,6 @@
     // Translation status: complete
     // Source: cc/trees/layer_tree_host_impl.cc:2396-3491.
     // Canonical source control flow; external Viz values stay move-owned and typed.
-    use crate::cc::trees::layer_tree_impl::services::LayerTreeViewTransitionRequest;
     use compositor_layers::cc::trees::damage_tracker::damage_context::DamageContext;
     use layerize_commit::geometry::SizeF;
     use crate::cc::layers::draw_mode::DrawMode;
@@ -34,9 +33,7 @@
         }
 
         fn quad_resource_id(&self, pass_index: usize, quad_index: usize) -> Self::ResourceId {
-            compositor_layers::cc::layers::layer_impl::context::LayerImplDrawQuad::resource_id(
-                &self.passes[pass_index].quad_list[quad_index],
-            )
+            self.passes[pass_index].quad_list[quad_index].resource_id()
         }
     }
 
@@ -1905,10 +1902,9 @@
                         tree,
                         tree_context.host,
                         |storage, picture_context| {
-                            let layer = crate::cc::trees::layer_tree_impl::services::LayerTreeLayerStorage::LayerByIdMut(
-                                storage, id,
-                            )
-                            .expect("native will-draw layer must still reside in active tree");
+                            let layer = storage
+                                .LayerByIdMut(id)
+                                .expect("native will-draw layer must still reside in active tree");
                             crate::runtime::layer::DidDraw(layer, picture_context);
                         },
                     )

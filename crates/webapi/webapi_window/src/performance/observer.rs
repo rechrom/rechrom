@@ -12,7 +12,7 @@
 use super::entry::{
     entry_type::*, PerformanceEntry, PerformanceEntryTypeMask, ToEntryTypeEnum,
 };
-use interaction::dispatch::bindings::script_invocation::{ScriptNativeObject, Value};
+use interaction::script::{ScriptNativeObject, Value};
 use std::{
     any::Any,
     cell::{Cell, RefCell},

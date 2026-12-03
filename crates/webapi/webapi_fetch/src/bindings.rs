@@ -12,7 +12,7 @@
 //! AbortSignal's algorithms dispatch `abort` events and Trusted Types
 //! policies call their author callbacks.
 
-use interaction::default::core::dom::abort_signal::AbortSignalInvocation;
+use interaction::abort::AbortSignalInvocation;
 use javascript::javascript_runtime::{
     HostObjectId, HostResult, HostValue, JavaScriptHostRuntime,
 };
@@ -24,7 +24,7 @@ use crate::navigation::{NavigationBinding, NavigationState};
 use crate::trusted_types::{TrustedTypesBinding, TrustedTypesState};
 use crate::wrapper_store::FetchBindingsHost;
 use crate::xml_http_request::XMLHttpRequestBinding;
-use interaction::dispatch::bindings::script_invocation::ScriptInvocation;
+use interaction::script::ScriptInvocation;
 
 pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
 
@@ -107,7 +107,7 @@ pub fn DispatchNavigationEvent(
     state: &NavigationState,
     store: &dyn FetchBindingsHost,
     invocation: &dyn ScriptInvocation,
-    history: Option<&std::rc::Rc<interaction::default::core::frame::history::History>>,
+    history: Option<&std::rc::Rc<interaction::navigation::History>>,
     interface: &str,
     receiver: HostObjectId,
     operation: IDLOperation,

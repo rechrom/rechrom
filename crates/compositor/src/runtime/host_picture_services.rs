@@ -35,11 +35,9 @@ use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplDelegat
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplFrameSinkId;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostTraceValue;
 use compositor_trees::cc::trees::layer_tree_impl::services::ResourceId;
-use compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices;
 use layerize_commit::property_types::PropertyTrace;
 use layerize_commit::property_types::TracedValueJSON;
 use compositor_scheduler::settings::LayerTreeSettingsFeatures;
-use compositor_layers::cc::layers::tile_based_layer_impl::render_pass::TileBasedTrace;
 use compositor_tile::tile_types::{PictureLayerTilingId, TileTraceId};
 use std::sync::{
     atomic::{AtomicI32, AtomicU64, Ordering},
@@ -349,16 +347,14 @@ impl CpuPictureLayerServices {
     }
 }
 
-impl TileBasedTrace for CpuPictureLayerServices {
+// The one LayerImplServices implementation (embedder service).
+impl LayerImplServices for CpuPictureLayerServices {
     fn CheckerboardTrace(&self, missing_tile_count: i32) {
         self.events.HistogramCount(
             "Compositing.Renderer.CheckerboardedTiles",
             missing_tile_count as f32,
         )
     }
-}
-
-impl LayerImplServices for CpuPictureLayerServices {
     fn NextStableIdSequenceValue(&self) -> i32 {
         // Source AtomicSequenceNumber starts at zero; source adds one.
         NEXT_STABLE_LAYER_ID.fetch_add(1, Ordering::Relaxed) + 1
@@ -414,11 +410,6 @@ impl LayerImplServices for CpuPictureLayerServices {
         ));
         unit.width().max(unit.height())
     }
-}
-
-impl PictureLayerImplServices
-    for CpuPictureLayerServices
-{
     fn AllocateTilingSetId(
         &mut self,
     ) -> crate::cc::tiles::raster_tile_priority_queue::PictureLayerTilingSetId {
