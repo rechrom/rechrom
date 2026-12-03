@@ -4,7 +4,8 @@
 // owner never retains ScriptEngine/JavaScriptHostRuntime or a reusable token.
 use super::{
     navigate_event_dispatch_params::FrameLoadType,
-    navigation_api::{NavigationHistoryEntry, SerializedScriptValue},
+    navigation_api::SerializedScriptValue,
+    navigation_history_entry::NavigationHistoryEntryOwner,
 };
 use crate::bindings::core::v8::{
     script_promise::*, script_promise_resolver::ScriptPromiseResolver,
@@ -23,7 +24,7 @@ pub struct NavigationApiMethodTrackerOwner {
     serialized_state: RefCell<Option<Rc<dyn SerializedScriptValue>>>,
     info: Value,
     key: String,
-    committed_to_entry: RefCell<Option<Rc<dyn NavigationHistoryEntry>>>,
+    committed_to_entry: RefCell<Option<Rc<NavigationHistoryEntryOwner>>>,
     committed: Rc<ScriptPromiseResolver>,
     finished: Rc<ScriptPromiseResolver>,
     result: NavigationResult,
@@ -76,7 +77,7 @@ impl NavigationApiMethodTrackerOwner {
     pub fn NotifyAboutTheCommittedToEntry(
         &self,
         invocation: &dyn ScriptInvocation,
-        entry: Rc<dyn NavigationHistoryEntry>,
+        entry: Rc<NavigationHistoryEntryOwner>,
         load: FrameLoadType,
     ) {
         assert!(self.committed_to_entry.borrow().is_none());

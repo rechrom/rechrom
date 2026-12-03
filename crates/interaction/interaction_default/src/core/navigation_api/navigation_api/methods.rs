@@ -4,6 +4,7 @@
 use super::super::{
     navigate_event::{NavigationHistoryBehavior, NavigationNavigateOptions},
     navigation_api_method_tracker::{NavigationApiMethodTrackerOwner, NavigationResult},
+    navigation_history_entry::NavigationHistoryEntryOwner,
     navigation_transition::NavigationTransitionOwner,
 };
 use super::*;
@@ -44,7 +45,7 @@ fn error(
 }
 fn success(
     i: &dyn ScriptInvocation,
-    entry: Rc<dyn NavigationHistoryEntry>,
+    entry: Rc<NavigationHistoryEntryOwner>,
 ) -> Result<NavigationResult, Value> {
     let value = HistoryEntryValue(i, Some(entry));
     Ok(NavigationResult {

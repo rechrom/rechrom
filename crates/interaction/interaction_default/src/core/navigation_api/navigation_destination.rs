@@ -2,20 +2,21 @@
 // Source: core/navigation_api/navigation_destination.h:25-66.
 use super::{
     navigate_event_dispatch_params::{NavigateEventDispatchParams, NavigateEventType},
-    navigation_api::{NavigationHistoryEntry, SerializedScriptValue},
+    navigation_api::SerializedScriptValue,
+    navigation_history_entry::NavigationHistoryEntryOwner,
 };
 use crate::bindings::core::v8::script_promise::{ScriptInvocation, Value};
 use std::{cell::RefCell, rc::Rc};
 pub struct NavigationDestination {
     pub params: Rc<NavigateEventDispatchParams>,
     state: RefCell<Option<Rc<dyn SerializedScriptValue>>>,
-    entry: Option<Rc<dyn NavigationHistoryEntry>>,
+    entry: Option<Rc<NavigationHistoryEntryOwner>>,
 }
 impl NavigationDestination {
     pub fn new(
         params: Rc<NavigateEventDispatchParams>,
         state: Option<Rc<dyn SerializedScriptValue>>,
-        entry: Option<Rc<dyn NavigationHistoryEntry>>,
+        entry: Option<Rc<NavigationHistoryEntryOwner>>,
     ) -> Rc<Self> {
         Rc::new(Self {
             params,

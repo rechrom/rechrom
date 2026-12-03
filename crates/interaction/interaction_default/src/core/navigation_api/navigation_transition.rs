@@ -2,7 +2,8 @@
 //! navigation_transition.cc:17-64; ScriptPromiseProperty's world-keyed promises
 //! share one native settlement state and the original Agent's microtask queue.
 use super::{
-    navigation_api::{NavigationHistoryEntry, NavigationType},
+    navigation_api::NavigationType,
+    navigation_history_entry::NavigationHistoryEntryOwner,
     navigation_destination::NavigationDestination,
 };
 use crate::bindings::core::v8::{
@@ -79,7 +80,7 @@ impl TransitionPromise {
 }
 pub struct NavigationTransitionOwner {
     navigation_type: NavigationType,
-    from: Option<Rc<dyn NavigationHistoryEntry>>,
+    from: Option<Rc<NavigationHistoryEntryOwner>>,
     destination: Rc<NavigationDestination>,
     committed: TransitionPromise,
     finished: TransitionPromise,
@@ -87,7 +88,7 @@ pub struct NavigationTransitionOwner {
 impl NavigationTransitionOwner {
     pub fn new(
         navigation_type: NavigationType,
-        from: Option<Rc<dyn NavigationHistoryEntry>>,
+        from: Option<Rc<NavigationHistoryEntryOwner>>,
         destination: Rc<NavigationDestination>,
     ) -> Rc<Self> {
         Rc::new(Self {
@@ -103,7 +104,7 @@ impl NavigationTransitionOwner {
     pub fn NavigationType(&self) -> NavigationType {
         self.navigation_type
     }
-    pub fn From(&self) -> Option<Rc<dyn NavigationHistoryEntry>> {
+    pub fn From(&self) -> Option<Rc<NavigationHistoryEntryOwner>> {
         self.from.clone()
     }
     pub fn Destination(&self) -> Rc<NavigationDestination> {

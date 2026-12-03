@@ -1,7 +1,7 @@
 //! Chromium navigation_history_entry.cc:23-98. Entry identity and serialized
 //! state belong to this native EventTarget; the Window lends its current loader.
 use super::navigation_api::{
-    HistoryItem, NavigationApi, NavigationHistoryEntry, SerializedScriptValue,
+    HistoryItem, NavigationApi, SerializedScriptValue,
 };
 use crate::bindings::core::v8::script_promise::ScriptNativeObject;
 use interaction_event_dispatch::core::dom::events::event_target::EventTarget;
@@ -50,28 +50,28 @@ impl NavigationHistoryEntryOwner {
         self.window.upgrade().filter(|window| window.HasWindow())
     }
 }
-impl NavigationHistoryEntry for NavigationHistoryEntryOwner {
-    fn Index(&self) -> i32 {
+impl NavigationHistoryEntryOwner {
+    pub fn Index(&self) -> i32 {
         self.Window().map_or(-1, |window| {
             window
                 .NavigationApi()
                 .GetIndexForIdentity(&self.key, self.ScriptIdentity())
         })
     }
-    fn Url(&self) -> Option<String> {
+    pub fn Url(&self) -> Option<String> {
         self.Window()
             .map(|_| self.url.clone())
             .filter(|url| !url.is_empty())
     }
-    fn SameDocument(&self) -> bool {
+    pub fn SameDocument(&self) -> bool {
         self.Window().is_some_and(|window| {
             window.CurrentHistoryItem().DocumentSequenceNumber() == self.document_sequence_number
         })
     }
-    fn SerializedState(&self) -> Option<Rc<dyn SerializedScriptValue>> {
+    pub fn SerializedState(&self) -> Option<Rc<dyn SerializedScriptValue>> {
         self.Window().and_then(|_| self.state.borrow().clone())
     }
-    fn SetAndSaveState(&self, state: Option<Rc<dyn SerializedScriptValue>>) {
+    pub fn SetAndSaveState(&self, state: Option<Rc<dyn SerializedScriptValue>>) {
         *self.state.borrow_mut() = state.clone();
         let Some(window) = self.Window() else {
             return;
@@ -85,13 +85,13 @@ impl NavigationHistoryEntry for NavigationHistoryEntryOwner {
             window.NotifyCurrentHistoryItemChanged();
         }
     }
-    fn Key(&self) -> String {
+    pub fn Key(&self) -> String {
         self.Window().map_or_else(String::new, |_| self.key.clone())
     }
-    fn Id(&self) -> String {
+    pub fn Id(&self) -> String {
         self.Window().map_or_else(String::new, |_| self.id.clone())
     }
-    fn CloneForWindow(&self, identity: u64) -> Rc<dyn NavigationHistoryEntry> {
+    pub fn CloneForWindow(&self, identity: u64) -> Rc<NavigationHistoryEntryOwner> {
         let window = self
             .window
             .upgrade()

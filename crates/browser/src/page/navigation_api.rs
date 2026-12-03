@@ -1118,7 +1118,7 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
             DOMJavaScriptBindings::RunNavigationInvocation(&bindings, host_runtime, &mut |invocation| {
                 let destination = environment.Api().Entries().into_iter().find(|entry| entry.Key() == request.key);
                 let Some(destination) = destination else { environment.Api().TraverseCancelled(invocation, &request.key, TraverseCancelledReason::NotFound); return; };
-                let item = destination.AsAny().downcast_ref::<NavigationHistoryEntryOwner>().expect("native history entry").HistoryItem();
+                let item = destination.HistoryItem();
                 let same_document = destination.SameDocument();
                 let _task_scope = if same_document {
                     request.task_state_id.and_then(|id| environment.task_tracker.borrow().clone().and_then(|tracker| {
@@ -1204,7 +1204,7 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
     fn DispatchCurrentEntryChange(
         &self,
         invocation: &dyn ScriptInvocation,
-        from: Option<Rc<dyn NavigationHistoryEntry>>,
+        from: Option<Rc<NavigationHistoryEntryOwner>>,
         kind: Option<NavigationType>,
     ) {
         self.Dispatch(
@@ -1220,7 +1220,7 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
     fn DispatchDispose(
         &self,
         invocation: &dyn ScriptInvocation,
-        entry: &Rc<dyn NavigationHistoryEntry>,
+        entry: &Rc<NavigationHistoryEntryOwner>,
     ) {
         if let Some(target) = entry.EventTarget() {
             self.Dispatch(invocation, &target, self.SimpleEvent("dispose"));
@@ -1277,7 +1277,7 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
     fn IsPrerendering(&self) -> bool {
         false
     }
-    fn MakeEntryFromItem(&self, item: &Rc<HistoryItem>) -> Rc<dyn NavigationHistoryEntry> {
+    fn MakeEntryFromItem(&self, item: &Rc<HistoryItem>) -> Rc<NavigationHistoryEntryOwner> {
         NavigationHistoryEntryOwner::new(self.Retain(), item)
     }
     fn CreatePostFormData(
@@ -1374,7 +1374,7 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
         &self,
         _: &dyn ScriptInvocation,
         kind: NavigationType,
-        current: Option<Rc<dyn NavigationHistoryEntry>>,
+        current: Option<Rc<NavigationHistoryEntryOwner>>,
         event: &Rc<NavigateEventOwner>,
     ) -> Rc<NavigationTransitionOwner> {
         NavigationTransitionOwner::new(kind, current, event.destination.clone())

@@ -7,6 +7,7 @@
 use super::{
     navigate_event::{NavigateEventEnvironment, NavigateEventOwner},
     navigation_api_method_tracker::NavigationApiMethodTrackerOwner,
+    navigation_history_entry::NavigationHistoryEntryOwner,
     navigate_event_dispatch_params::*,
 };
 mod methods;
@@ -23,18 +24,6 @@ use std::{
     collections::HashMap,
     rc::{Rc, Weak},
 };
-// TODO(I2): one impl (NavigationHistoryEntryOwner); name the concrete owner (also used by the
-// browser and bindings).
-pub trait NavigationHistoryEntry: ScriptNativeObject {
-    fn Url(&self) -> Option<String>;
-    fn SameDocument(&self) -> bool;
-    fn Index(&self) -> i32;
-    fn SerializedState(&self) -> Option<Rc<dyn SerializedScriptValue>>;
-    fn SetAndSaveState(&self, state: Option<Rc<dyn SerializedScriptValue>>);
-    fn Key(&self) -> String;
-    fn Id(&self) -> String;
-    fn CloneForWindow(&self, window: u64) -> Rc<dyn NavigationHistoryEntry>;
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavigationType {
     Push,
@@ -62,7 +51,7 @@ pub struct NavigateEventInit {
     pub navigation_type: NavigationType,
     pub destination: Rc<NavigateEventDispatchParams>,
     pub destination_state: Option<Rc<dyn SerializedScriptValue>>,
-    pub destination_entry: Option<Rc<dyn NavigationHistoryEntry>>,
+    pub destination_entry: Option<Rc<NavigationHistoryEntryOwner>>,
     pub cancelable: bool,
     pub can_intercept: bool,
     pub hash_change: bool,
@@ -133,13 +122,13 @@ pub trait NavigationApiEnvironment {
     fn DispatchCurrentEntryChange(
         &self,
         invocation: &dyn ScriptInvocation,
-        from: Option<Rc<dyn NavigationHistoryEntry>>,
+        from: Option<Rc<NavigationHistoryEntryOwner>>,
         kind: Option<NavigationType>,
     );
     fn DispatchDispose(
         &self,
         invocation: &dyn ScriptInvocation,
-        entry: &Rc<dyn NavigationHistoryEntry>,
+        entry: &Rc<NavigationHistoryEntryOwner>,
     );
     fn MarkNavigationStateCommittedIfPresent(&self);
     fn CurrentURL(&self) -> String;
@@ -149,7 +138,7 @@ pub trait NavigationApiEnvironment {
     fn CurrentHistoryItem(&self) -> Rc<HistoryItem>;
     fn SameOriginWithWindow(&self, window: u64) -> bool;
     fn IsPrerendering(&self) -> bool;
-    fn MakeEntryFromItem(&self, item: &Rc<HistoryItem>) -> Rc<dyn NavigationHistoryEntry>;
+    fn MakeEntryFromItem(&self, item: &Rc<HistoryItem>) -> Rc<NavigationHistoryEntryOwner>;
     /// Returns None for non-form, non-POST or absent source. FormData::Create may
     /// dispatch synchronously; the caller checks navigation/window/frame again.
     fn CreatePostFormData(
@@ -181,7 +170,7 @@ pub trait NavigationApiEnvironment {
         &self,
         invocation: &dyn ScriptInvocation,
         kind: NavigationType,
-        current: Option<Rc<dyn NavigationHistoryEntry>>,
+        current: Option<Rc<NavigationHistoryEntryOwner>>,
         event: &Rc<NavigateEventOwner>,
     ) -> Rc<super::navigation_transition::NavigationTransitionOwner>;
     fn SkeletonLoaderNavigateIfPresent(&self, url: &str);
@@ -196,7 +185,7 @@ pub trait NavigationApiEnvironment {
     fn NavigateEventDeferCrossDocumentCommitEnabled(&self) -> bool;
 }
 struct State {
-    entries: Vec<Rc<dyn NavigationHistoryEntry>>,
+    entries: Vec<Rc<NavigationHistoryEntryOwner>>,
     keys: HashMap<String, usize>,
     current_index: Option<usize>,
     ongoing_tracker: Option<Rc<NavigationApiMethodTrackerOwner>>,
@@ -261,14 +250,14 @@ impl NavigationApi {
     pub fn Activation(&self) -> Option<Rc<super::navigation_activation::NavigationActivation>> {
         (!self.HasEntriesAndEventsDisabled()).then(|| self.activation.clone())
     }
-    pub fn CurrentEntry(&self) -> Option<Rc<dyn NavigationHistoryEntry>> {
+    pub fn CurrentEntry(&self) -> Option<Rc<NavigationHistoryEntryOwner>> {
         if self.HasEntriesAndEventsDisabled() {
             return None;
         }
         let state = self.state.borrow();
         state.current_index.map(|i| state.entries[i].clone())
     }
-    pub fn Entries(&self) -> Vec<Rc<dyn NavigationHistoryEntry>> {
+    pub fn Entries(&self) -> Vec<Rc<NavigationHistoryEntryOwner>> {
         if self.HasEntriesAndEventsDisabled() {
             Vec::new()
         } else {
@@ -285,7 +274,7 @@ impl NavigationApi {
         &self,
         key: &str,
         id: &str,
-    ) -> Option<Rc<dyn NavigationHistoryEntry>> {
+    ) -> Option<Rc<NavigationHistoryEntryOwner>> {
         let s = self.state.borrow();
         s.keys
             .get(key)
@@ -793,7 +782,7 @@ impl NavigationApi {
             tracker.SetSerializedState(Some(state));
         }
     }
-    pub fn GetIndexFor(&self, entry: &Rc<dyn NavigationHistoryEntry>) -> i32 {
+    pub fn GetIndexFor(&self, entry: &Rc<NavigationHistoryEntryOwner>) -> i32 {
         let s = self.state.borrow();
         s.keys
             .get(&entry.Key())
