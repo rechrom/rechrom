@@ -1790,509 +1790,6 @@ impl PaintArtifactCompositor {
     }
 }
 
-struct FullUpdateAdapter<
-    'compositor,
-    'viewport,
-    'call,
-    'layer,
-    'host> {
-    compositor: &'compositor mut PaintArtifactCompositor,
-    artifact: Arc<PaintArtifact>,
-    viewport: &'viewport ViewportProperties,
-    scroll_translation_nodes: Vec<TransformPaintPropertyNode>,
-    transition_requests: Vec<Box<ViewTransitionRequest>>,
-    context: &'call mut PaintArtifactCompositorContext<'layer, 'host>,
-    update_trace: Option<PaintTraceScope>,
-    old_size: usize,
-    old_matcher: Option<OldPendingLayerMatcher>,
-    merged_sticky_transforms: Vec<TransformPaintPropertyNode>,
-}
-
-impl FullUpdateAdapter<'_, '_, '_, '_, '_> {
-    // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.cc:1153-1396.
-    // The phases of PaintArtifactCompositor::Update in source order, each
-    // under its own Compositor.Layerize.FullUpdate.* trace span.
-    fn Run(&mut self) {
-        fn RunPhase<T>(name: &'static str, run: impl FnOnce() -> T) -> T {
-            let _trace = browser_tracing::span("compositor.layerize", name);
-            run()
-        }
-        let mut trace =
-            browser_tracing::span("compositor.layerize", "Compositor.Layerize.FullUpdate");
-        self.validate_full_update();
-        self.begin_update_trace();
-        if !self.has_attached_host() {
-            trace.set("attached_to_host", 0.0);
-            return;
-        }
-        RunPhase("Compositor.Layerize.FullUpdate.InstallInputs", || {
-            self.install_requests_callbacks_and_sequence()
-        });
-        let old_layers = RunPhase("Compositor.Layerize.FullUpdate.Prepare", || {
-            self.prepare_layerization()
-        });
-        let layerized_layers = RunPhase("Compositor.Layerize.FullUpdate.Layerize", || {
-            self.layerize_pending_layers()
-        });
-        let committed_layers = RunPhase("Compositor.Layerize.FullUpdate.BuildPropertyTrees", || {
-            self.build_and_commit_property_trees()
-        });
-        RunPhase("Compositor.Layerize.FullUpdate.FinishState", || {
-            self.finish_update_state()
-        });
-        let cleared_paint_chunks = RunPhase(
-            "Compositor.Layerize.FullUpdate.ClearPropertyChanges",
-            || self.clear_paint_property_change_markers(),
-        );
-        self.debug_log_result();
-        RunPhase("Compositor.Layerize.FullUpdate.ReleaseOldLayers", || {
-            self.release_old_layer_clients()
-        });
-        trace.set("old_layers", old_layers as f64);
-        trace.set("layerized_layers", layerized_layers as f64);
-        trace.set("committed_layers", committed_layers as f64);
-        trace.set("paint_chunks", cleared_paint_chunks as f64);
-    }
-    fn validate_full_update(&self) {
-        debug_assert!(self.compositor.needs_update_ == UpdateType::kFull);
-        debug_assert!(self.compositor.root_layer_.is_some());
-    }
-
-    fn begin_update_trace(&mut self) {
-        self.update_trace = Some(self.context.services.Platform().BeginPacUpdateTrace());
-    }
-
-    fn has_attached_host(&self) -> bool {
-        self.compositor
-            .root_layer_
-            .as_ref()
-            .expect("source root")
-            .host_id()
-            .is_some()
-    }
-
-    fn install_requests_callbacks_and_sequence(&mut self) {
-        let host = self
-            .compositor
-            .root_layer_
-            .as_ref()
-            .expect("source root")
-            .host_id()
-            .expect("source attached host");
-        for request in std::mem::take(&mut self.transition_requests) {
-            self.context
-                .layer
-                .HostMut(host)
-                .AddViewTransitionRequest(request);
-        }
-        {
-            let (scroll_tree, _, state) = self
-                .context
-                .layer
-                .HostMut(host)
-                .property_trees_mut()
-                .scroll_tree_with_context();
-            scroll_tree.SetScrollCallbacks(self.compositor.scroll_callbacks_.clone(), state);
-        }
-        self.compositor
-            .root_layer_
-            .as_ref()
-            .unwrap()
-            .set_property_tree_sequence_number(
-                self.compositor.property_tree_sequence_number_,
-                self.context.layer,
-            );
-    }
-
-    fn prepare_layerization(&mut self) -> usize {
-        self.old_size = self.compositor.pending_layers_.len();
-        self.old_matcher = Some(OldPendingLayerMatcher::new(std::mem::take(
-            &mut self.compositor.pending_layers_,
-        )));
-        self.compositor.canvas_child_layer_map_.clear();
-        assert!(self.compositor.painted_scroll_translations_.is_empty());
-        self.compositor.range_dependent_scrolls_.clear();
-        self.compositor.should_always_update_on_scroll_ = false;
-        self.old_size
-    }
-
-    fn layerize_pending_layers(&mut self) -> usize {
-        let access = ::paint::artifact::artifact_access();
-        let (pending, merged_sticky_transforms, _) = Layerizer::new(
-            self.compositor,
-            self.artifact.clone(),
-            self.old_size,
-            self.context.services,
-        )
-        .Layerize();
-        self.compositor.pending_layers_ = pending;
-        self.merged_sticky_transforms = merged_sticky_transforms;
-        if { static ENV_SWITCH: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *ENV_SWITCH.get_or_init(|| std::env::var_os("RECHROM_DIAG_WILL_CHANGE").is_some()) } {
-            for (index, pending) in self.compositor.pending_layers_.iter().enumerate() {
-                let transform = pending.GetPropertyTreeState().TransformNode();
-                eprintln!(
-                    "will-change-final-before-decompose index={} first={} chunks={} bounds={:?} offset={:?} draws={} transform-direct={} nearest-direct={}",
-                    index,
-                    ChunkIdToString(pending.FirstPaintChunk(&access)),
-                    pending.Chunks().len(),
-                    pending.BoundsForTesting(),
-                    pending.OffsetOfDecompositedTransforms(),
-                    pending.DrawsContent(),
-                    transform.HasDirectCompositingReasons(),
-                    transform.NearestDirectlyCompositedAncestor().is_some(),
-                );
-            }
-        }
-        PendingLayer::DecompositeTransforms(&mut self.compositor.pending_layers_);
-        if { static ENV_SWITCH: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *ENV_SWITCH.get_or_init(|| std::env::var_os("RECHROM_DIAG_WILL_CHANGE").is_some()) } {
-            for (index, pending) in self.compositor.pending_layers_.iter().enumerate() {
-                let transform = pending.GetPropertyTreeState().TransformNode();
-                eprintln!(
-                    "will-change-final-after-decompose index={} first={} chunks={} bounds={:?} offset={:?} transform-direct={} nearest-direct={}",
-                    index,
-                    ChunkIdToString(pending.FirstPaintChunk(&access)),
-                    pending.Chunks().len(),
-                    pending.BoundsForTesting(),
-                    pending.OffsetOfDecompositedTransforms(),
-                    transform.HasDirectCompositingReasons(),
-                    transform.NearestDirectlyCompositedAncestor().is_some(),
-                );
-            }
-        }
-        self.compositor.pending_layers_.len()
-    }
-
-    fn build_and_commit_property_trees(&mut self) -> usize {
-        // Sub-phase attribution of paint_artifact_compositor.cc:385-520
-        // (PropertyTreeManager setup, per-layer UpdateCompositedLayer and cc
-        // node assignment, Finalize, layer list). Spans only; no work moves.
-        let setup_trace = browser_tracing::span(
-            "compositor.layerize",
-            "Compositor.Layerize.BuildPropertyTrees.Setup",
-        );
-        let host = self
-            .compositor
-            .root_layer_
-            .as_ref()
-            .expect("source root")
-            .host_id()
-            .expect("source attached host");
-        let property_tree_sequence_number = self.compositor.property_tree_sequence_number_;
-        let compositor = &mut *self.compositor;
-        let old_matcher = self.old_matcher.as_mut().expect("prepared old layers");
-        // Each pending layer adds one cc layer (synthesized clip mask layers
-        // add more); size the builder for them instead of growing its list
-        // and id set from empty on every update.
-        let mut builder = LayerListBuilder::WithCapacity(compositor.pending_layers_.len());
-        let root = compositor.root_layer_.as_ref().unwrap();
-        let mut client = PropertyTreeManagerClientFacade {
-            cache: &mut compositor.synthesized_clip_cache_,
-            root,
-            layer_debug_info_enabled: compositor.layer_debug_info_enabled_,
-            should_always_update_on_scroll: &mut compositor.should_always_update_on_scroll_,
-            needs_update: &compositor.needs_update_,
-            lcd: &compositor.lcd_text_preference_,
-            painted_mut: Some(&mut compositor.painted_scroll_translations_),
-            painted_shared: None,
-            services: self.context.services,
-        };
-        let scale = self.context.layer.Host(host).device_scale_factor();
-        let viewport_rect = self.context.layer.Host(host).device_viewport_rect();
-        let mut manager = PropertyTreeManager::new(
-            &mut client,
-            host,
-            root,
-            &mut builder,
-            self.context.layer,
-            property_tree_sequence_number,
-            scale,
-            viewport_rect,
-            RootEffectElementId(),
-        );
-        UpdateCompositorViewportProperties(self.viewport, &mut manager, host);
-        for entry in manager.ClientMutable().cache.iter_mut() {
-            entry.in_use = false;
-        }
-        for node in &self.scroll_translation_nodes {
-            manager.EnsureCompositorScrollNode(node);
-        }
-        let painted = manager.ClientMutable().FinishViewportWrites();
-        for node in painted.keys() {
-            manager.EnsureCompositorScrollAndTransformNode(node);
-        }
-        drop(setup_trace);
-        let report_metrics = self.context.services.Platform().ShouldRecordSubsampledMetric(0.01);
-        let mut fixed_count = 0;
-        let mut merged_fixed_count = 0;
-        let mut sticky_count = 0;
-        let mut merged_sticky_count = 0;
-        let mut selection = crate::cc::input::layer_selection_bound::LayerSelection::default();
-        let mut layers_having_text = HashSet::new();
-        let mut layers_having_video = HashSet::new();
-        for (index, pending) in compositor.pending_layers_.iter_mut().enumerate() {
-            let state = pending.GetPropertyTreeState();
-            let state_for_paint = GetPropertyTreeStateForPaint(&state);
-            let mut update_trace = browser_tracing::span(
-                "compositor.layerize",
-                "Compositor.Layerize.BuildPropertyTrees.UpdateCompositedLayer",
-            );
-            update_trace.set("index", index as f64);
-            update_trace.set("chunks", pending.Chunks().len() as f64);
-            let old = old_matcher.Find(pending);
-            update_trace.set("matched_old", old.is_some() as u8 as f64);
-            pending.UpdateCompositedLayer(
-                old,
-                state_for_paint,
-                &mut selection,
-                compositor.tracks_raster_invalidations_,
-                Some(host),
-                manager.LayerContextMutable(),
-                self.context.services,
-            );
-            drop(update_trace);
-            let _assign_trace = browser_tracing::span(
-                "compositor.layerize",
-                "Compositor.Layerize.BuildPropertyTrees.AssignNodes",
-            );
-            let layer = pending.CcLayer();
-            if { static ENV_SWITCH: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *ENV_SWITCH.get_or_init(|| std::env::var_os("RECHROM_DIAG_STACKING").is_some()) } {
-                eprintln!(
-                    "pending-layer index={} cc_layer={} {:?}",
-                    index,
-                    layer.id(),
-                    pending.ToJSON()
-                );
-            }
-            let clip = state.ClipNode();
-            let effect = state.EffectNode();
-            let transform = if effect.CanvasChildId() != InvalidDomNodeId() {
-                effect.CanvasChildContentTransform()
-            } else {
-                state.TransformNode()
-            };
-            let transform_id = manager.EnsureCompositorTransformNode(&transform);
-            let draws_content = layer.draws_content(manager.LayerContextMutable());
-            let effect_id =
-                manager.SwitchToEffectNodeWithSynthesizedClip(&effect, &clip, draws_content);
-            let clip_id = manager.EnsureCompositorClipNode(&clip);
-            if state.EffectRequiresCompositingForBackdropFilterMask()
-                && effect.CcNodeId(property_tree_sequence_number) == effect_id
-            {
-                assert!(pending.GetContentLayerClient().is_some());
-                let picture = layer
-                    .clone()
-                    .IntoPicture()
-                    .ok()
-                    .expect("source mask PictureLayer static_cast");
-                picture.WithPictureLayer(manager.LayerContextMutable(), |picture, c| {
-                    picture.SetIsBackdropFilterMask(true, c)
-                });
-                layer.SetElementId(
-                    effect.GetCompositorElementId(),
-                    manager.LayerContextMutable(),
-                );
-                let effect_tree = manager
-                    .LayerContextMutable()
-                    .HostMut(host)
-                    .property_trees_mut()
-                    .effect_tree_mutable();
-                let parent = effect_tree.Node(effect_id).parent_id;
-                if parent != crate::cc::trees::property_ids::kInvalidPropertyNodeId {
-                    let node = effect_tree.MutableNode(parent);
-                    if !crate::commit::property_types::FilterOperations::IsEmpty(
-                        &node.backdrop_filters,
-                    ) {
-                        node.backdrop_mask_element_id = effect.GetCompositorElementId();
-                    }
-                }
-            } else if pending.GetContentLayerClient().is_some()
-                && !state.EffectRequiresCompositingForBackdropFilterMask()
-            {
-                let picture = layer
-                    .clone()
-                    .IntoPicture()
-                    .ok()
-                    .expect("source PictureLayer static_cast");
-                picture.WithPictureLayer(manager.LayerContextMutable(), |picture, c| {
-                    if picture.is_backdrop_filter_mask() {
-                        picture.SetIsBackdropFilterMask(false, c);
-                    }
-                });
-            }
-            let scroll_id = manager.EnsureCompositorScrollAndTransformNode(
-                &PaintArtifactCompositor::ScrollTranslationStateForLayer(pending),
-            );
-            manager.LayerListBuilderMutable().Add(layer.clone());
-            if pending.HasText() {
-                layers_having_text.insert(layer.id());
-            }
-            if pending.HasVideo() {
-                layers_having_video.insert(layer.id());
-            }
-            let sequence = root.property_tree_sequence_number(manager.LayerContextMutable());
-            layer.set_property_tree_sequence_number(sequence, manager.LayerContextMutable());
-            layer.SetTransformTreeIndex(transform_id, manager.LayerContextMutable());
-            layer.SetScrollTreeIndex(scroll_id, manager.LayerContextMutable());
-            layer.SetClipTreeIndex(clip_id, manager.LayerContextMutable());
-            layer.SetEffectTreeIndex(effect_id, manager.LayerContextMutable());
-            layer.SetShouldCheckBackfaceVisibility(
-                transform.IsBackfaceHidden(),
-                manager.LayerContextMutable(),
-            );
-            if effect.CanvasChildId() != InvalidDomNodeId() {
-                compositor
-                    .canvas_child_layer_map_
-                    .insert(effect.CanvasChildId(), index);
-                layer.SetCanvasChildId(
-                    CompositorElementIdFromDomNodeId(effect.CanvasChildId()),
-                    manager.LayerContextMutable(),
-                );
-            } else {
-                assert!(!effect.IsInDrawableCanvasSubtree());
-            }
-            if layer.subtree_property_changed(manager.LayerContextMutable()) {
-                root.SetNeedsCommit(manager.LayerContextMutable());
-            }
-            if report_metrics {
-                if transform.RequiresCompositingForFixedPosition() {
-                    fixed_count += 1;
-                    merged_fixed_count += pending.MergedAcrossCompositingBoundaryCount();
-                }
-                if transform.RequiresCompositingForStickyPosition() {
-                    sticky_count += 1;
-                    merged_sticky_count += pending.MergedAcrossCompositingBoundaryCount();
-                }
-            }
-        }
-        if report_metrics {
-            self.context
-                .services
-                .Platform()
-                .HistogramCounts100("Blink.Compositor.FixedLayerCount", fixed_count);
-            self.context
-                .services
-                .Platform()
-                .HistogramCounts100("Blink.Compositor.MergedFixedLayerCount", merged_fixed_count);
-            self.context
-                .services
-                .Platform()
-                .HistogramCounts100("Blink.Compositor.StickyLayerCount", sticky_count);
-            self.context.services.Platform().HistogramCounts100(
-                "Blink.Compositor.MergedStickyLayerCount",
-                merged_sticky_count,
-            );
-        }
-        manager
-            .LayerContextMutable()
-            .HostMut(host)
-            .RegisterSelection(selection);
-        let finalize_trace = browser_tracing::span(
-            "compositor.layerize",
-            "Compositor.Layerize.BuildPropertyTrees.Finalize",
-        );
-        manager.Finalize();
-        {
-            let (client, c) = manager.ClientAndLayerContext();
-            let mut index = 0;
-            while index < client.cache.len() {
-                if !client.cache[index].in_use {
-                    client.cache.remove(index).synthesized_clip.Release(c);
-                } else {
-                    index += 1;
-                }
-            }
-        }
-        manager
-            .LayerContextMutable()
-            .HostMut(host)
-            .property_trees_mut()
-            .set_sequence_number(property_tree_sequence_number);
-        drop(finalize_trace);
-        let _layer_list_trace = browser_tracing::span(
-            "compositor.layerize",
-            "Compositor.Layerize.BuildPropertyTrees.LayerList",
-        );
-        let layers = manager.LayerListBuilderMutable().Finalize();
-        let committed_layers = layers.len();
-        manager.UpdateConditionalRenderSurfaceReasons(
-            &layers,
-            &layers_having_text,
-            &layers_having_video,
-        );
-        root.SetChildLayerList(layers, manager.LayerContextMutable());
-        manager.EnsureCompositorNodesForAnchorPositionAdjustmentContainers(
-            &self.scroll_translation_nodes,
-        );
-        manager.EnsureCompositorNodesForAnchorPositionAdjustmentContainers(
-            &self.merged_sticky_transforms,
-        );
-        manager
-            .LayerContextMutable()
-            .HostMut(host)
-            .property_trees_mut()
-            .set_needs_rebuild(false);
-        manager
-            .LayerContextMutable()
-            .HostMut(host)
-            .property_trees_mut()
-            .ResetCachedData();
-        drop(manager);
-        drop(client);
-        committed_layers
-    }
-
-    fn finish_update_state(&mut self) {
-        self.compositor.previous_update_for_testing_ = self.compositor.needs_update_;
-        self.compositor
-            .UpdateDebugInfo(self.context.layer, self.context.services);
-        self.compositor.painted_scroll_translations_.clear();
-        self.compositor.needs_update_ = UpdateType::kNone;
-        self.compositor.property_tree_sequence_number_ += 1;
-    }
-
-    fn clear_paint_property_change_markers(&mut self) -> usize {
-        let access = ::paint::artifact::artifact_access();
-        let count = ArtifactPaintChunkCount(&self.artifact);
-        for index in 0..count {
-            let chunk = ArtifactPaintChunk(&self.artifact, &access, index).unwrap();
-            ChunkPropertiesUnalias(chunk)
-                .ClearChangedToRoot(self.compositor.property_tree_sequence_number_);
-            if let Some(translation) = hit_test_data(chunk)
-            .and_then(scroll_translation)
-            {
-                translation.ClearChangedToRoot(self.compositor.property_tree_sequence_number_);
-            }
-        }
-        count
-    }
-
-    fn debug_log_result(&mut self) {
-        if self.context.services.Platform().VlogIsOn(2) {
-            DebugVlogLayers(self.context.services, 
-                "PaintArtifactCompositor::Update() done",
-                self.compositor.GetLayersAsJSON(
-                    super::content_layer_client_impl::LayerTreeFlags(
-                        if self.context.services.Platform().VlogIsOn(3) {
-                            u32::MAX
-                        } else {
-                            0
-                        },
-                    ),
-                    self.context.layer,
-                    self.context.services,
-                ),
-            );
-        }
-    }
-
-    fn release_old_layer_clients(&mut self) {
-        self.old_matcher
-            .as_mut()
-            .expect("prepared old layers")
-            .ReleaseClients(self.context.layer);
-    }
-}
-
 impl PaintArtifactCompositor {
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.cc:1447-1457.
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.h:336-337.
@@ -3018,12 +2515,6 @@ fn UpdateCompositorViewportProperties(
         .RegisterViewportPropertyIds(ids);
 }
 
-struct FastPathUpdateAdapter<'a, 'b, 'c, 'd> {
-    compositor: &'a mut PaintArtifactCompositor,
-    artifact: Arc<PaintArtifact>,
-    context: &'b mut PaintArtifactCompositorContext<'c, 'd>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 enum FastPathUpdateKind {
@@ -3033,149 +2524,562 @@ enum FastPathUpdateKind {
     Full,
 }
 
-impl FastPathUpdateAdapter<'_, '_, '_, '_> {
+impl PaintArtifactCompositor {
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.cc:1397-1446.
-    fn Run(&mut self) -> bool {
+    // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.h:180-183.
+    // Runs under the Compositor.Layerize.FastPathUpdate trace span.
+    pub fn TryFastPathUpdate(
+        &mut self,
+        repainted_artifact: Arc<PaintArtifact>,
+        context: &mut PaintArtifactCompositorContext<'_, '_>,
+    ) -> bool {
         let mut trace =
             browser_tracing::span("compositor.layerize", "Compositor.Layerize.FastPathUpdate");
-        self.validate_fast_path_inputs();
-        let kind = self.update_kind();
-        trace.set("kind", kind as u8 as f64);
-        let layers_updated = match kind {
-            FastPathUpdateKind::NoChanges => return true,
-            FastPathUpdateKind::RasterInducingScroll => self.update_raster_inducing_scroll(),
-            FastPathUpdateKind::Repaint => self.update_repaint(),
-            FastPathUpdateKind::Full => return false,
-        };
-        self.finish_fast_path_update(kind);
-        self.debug_log_fast_path_result();
-        trace.set("layers_updated", layers_updated as f64);
-        true
-    }
-    fn validate_fast_path_inputs(&mut self) {
+        // Source: paint_artifact_compositor.cc:1399-1409 (DCHECK_IS_ON block).
         #[cfg(debug_assertions)]
-        if self.compositor.needs_update_ != UpdateType::kFull {
+        if self.needs_update_ != UpdateType::kFull {
             let access = ::paint::artifact::artifact_access();
-            for index in 0..ArtifactPaintChunkCount(&self.artifact) {
+            for index in 0..ArtifactPaintChunkCount(&repainted_artifact) {
                 debug_assert!(
-                    !ChunkPropertiesUnalias(ArtifactPaintChunk(&self.artifact, &access, index).unwrap())
-                        .ChangedToRoot(PaintPropertyChange::ChangedOnlySimpleValues)
+                    !ChunkPropertiesUnalias(
+                        ArtifactPaintChunk(&repainted_artifact, &access, index).unwrap()
+                    )
+                    .ChangedToRoot(PaintPropertyChange::ChangedOnlySimpleValues)
                 );
             }
         }
-    }
 
-    fn update_kind(&self) -> FastPathUpdateKind {
-        match self.compositor.needs_update_ {
+        // Source: paint_artifact_compositor.cc:1411-1435.
+        let kind = match self.needs_update_ {
             UpdateType::kNone => FastPathUpdateKind::NoChanges,
             UpdateType::kRasterInducingScroll => FastPathUpdateKind::RasterInducingScroll,
             UpdateType::kRepaint => FastPathUpdateKind::Repaint,
             UpdateType::kFull => FastPathUpdateKind::Full,
-        }
-    }
+        };
+        trace.set("kind", kind as u8 as f64);
+        let layers_updated = match kind {
+            FastPathUpdateKind::NoChanges => return true,
+            FastPathUpdateKind::RasterInducingScroll => {
+                for pending_layer in &mut self.pending_layers_ {
+                    pending_layer.UpdateForRasterInducingScroll();
+                }
+                self.pending_layers_.len()
+            }
+            FastPathUpdateKind::Repaint => {
+                let mut layer_selection =
+                    crate::cc::input::layer_selection_bound::LayerSelection::default();
+                for pending_layer in &mut self.pending_layers_ {
+                    let property_state_for_paint =
+                        GetPropertyTreeStateForPaint(&pending_layer.GetPropertyTreeState());
+                    pending_layer.UpdateCompositedLayerForRepaint(
+                        repainted_artifact.clone(),
+                        property_state_for_paint,
+                        &mut layer_selection,
+                        context.layer,
+                        context.services,
+                    );
+                }
+                let host = self
+                    .root_layer_
+                    .as_ref()
+                    .expect("source root")
+                    .host_id()
+                    .expect("source attached host");
+                context.layer.HostMut(host).RegisterSelection(layer_selection);
+                self.UpdateDebugInfo(context.layer, context.services);
+                self.pending_layers_.len()
+            }
+            FastPathUpdateKind::Full => return false,
+        };
 
-    fn update_raster_inducing_scroll(&mut self) -> usize {
-        for layer in &mut self.compositor.pending_layers_ {
-            layer.UpdateForRasterInducingScroll();
-        }
-        self.compositor.pending_layers_.len()
-    }
+        // Source: paint_artifact_compositor.cc:1437-1438.
+        self.previous_update_for_testing_ = self.needs_update_;
+        self.needs_update_ = UpdateType::kNone;
 
-    fn update_repaint(&mut self) -> usize {
-        let mut selection = crate::cc::input::layer_selection_bound::LayerSelection::default();
-        for layer in &mut self.compositor.pending_layers_ {
-            let state = GetPropertyTreeStateForPaint(&layer.GetPropertyTreeState());
-            layer.UpdateCompositedLayerForRepaint(
-                self.artifact.clone(),
-                state,
-                &mut selection,
-                self.context.layer,
-                self.context.services,
-            );
-        }
-        let host = self
-            .compositor
-            .root_layer_
-            .as_ref()
-            .expect("source root")
-            .host_id()
-            .expect("source attached host");
-        self.context
-            .layer
-            .HostMut(host)
-            .RegisterSelection(selection);
-        self.compositor
-            .UpdateDebugInfo(self.context.layer, self.context.services);
-        self.compositor.pending_layers_.len()
-    }
-
-    fn finish_fast_path_update(
-        &mut self,
-        _kind: FastPathUpdateKind,
-    ) {
-        self.compositor.previous_update_for_testing_ = self.compositor.needs_update_;
-        self.compositor.needs_update_ = UpdateType::kNone;
-    }
-
-    fn debug_log_fast_path_result(&mut self) {
-        if self.context.services.Platform().VlogIsOn(3) {
-            DebugVlogLayers(self.context.services, 
+        // Source: paint_artifact_compositor.cc:1440-1444.
+        if context.services.Platform().VlogIsOn(3) {
+            DebugVlogLayers(
+                context.services,
                 "PaintArtifactCompositor::TryFastPathUpdate() done",
-                self.compositor.GetLayersAsJSON(
+                self.GetLayersAsJSON(
                     super::content_layer_client_impl::LayerTreeFlags(
-                        if self.context.services.Platform().VlogIsOn(3) {
+                        if context.services.Platform().VlogIsOn(3) {
                             u32::MAX
                         } else {
                             0
                         },
                     ),
-                    self.context.layer,
-                    self.context.services,
+                    context.layer,
+                    context.services,
                 ),
             );
         }
-    }
-}
-
-impl PaintArtifactCompositor {
-    // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.cc:1397-1446.
-    // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.h:180-183.
-    pub fn TryFastPathUpdate(
-        &mut self,
-        artifact: Arc<PaintArtifact>,
-        context: &mut PaintArtifactCompositorContext<'_, '_>,
-    ) -> bool {
-        FastPathUpdateAdapter {
-            compositor: self,
-            artifact,
-            context,
-        }.Run()
+        trace.set("layers_updated", layers_updated as f64);
+        true
     }
 }
 
 impl PaintArtifactCompositor {
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.cc:1153-1396.
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.h:184-196.
+    // The phases run in source order, each under its own
+    // Compositor.Layerize.FullUpdate.* trace span inside
+    // Compositor.Layerize.FullUpdate.
     pub fn Update(
         &mut self,
         artifact: Arc<PaintArtifact>,
-        viewport: &ViewportProperties,
+        viewport_properties: &ViewportProperties,
         scroll_translation_nodes: Vec<TransformPaintPropertyNode>,
         transition_requests: Vec<Box<ViewTransitionRequest>>,
         context: &mut PaintArtifactCompositorContext<'_, '_>,
     ) {
-        FullUpdateAdapter {
-            compositor: self,
-            artifact,
-            viewport,
-            scroll_translation_nodes,
-            transition_requests,
-            context,
-            update_trace: None,
-            old_size: 0,
-            old_matcher: None,
-            merged_sticky_transforms: Vec::new(),
-        }.Run();
+        fn RunPhase<T>(name: &'static str, run: impl FnOnce() -> T) -> T {
+            let _trace = browser_tracing::span("compositor.layerize", name);
+            run()
+        }
+        // TRACE_EVENT0("blink", "PaintArtifactCompositor::Update"): the
+        // platform's update trace outlives the FullUpdate span.
+        let update_trace: PaintTraceScope;
+        let mut trace =
+            browser_tracing::span("compositor.layerize", "Compositor.Layerize.FullUpdate");
+        // Source: paint_artifact_compositor.cc:1158-1160.
+        debug_assert!(self.needs_update_ == UpdateType::kFull);
+        debug_assert!(self.root_layer_.is_some());
+
+        // Source: paint_artifact_compositor.cc:1162.
+        update_trace = context.services.Platform().BeginPacUpdateTrace();
+
+        // Source: paint_artifact_compositor.cc:1164-1168.
+        if self
+            .root_layer_
+            .as_ref()
+            .expect("source root")
+            .host_id()
+            .is_none()
+        {
+            trace.set("attached_to_host", 0.0);
+            return;
+        }
+
+        // Source: paint_artifact_compositor.cc:1170-1176.
+        RunPhase("Compositor.Layerize.FullUpdate.InstallInputs", || {
+            let host = self
+                .root_layer_
+                .as_ref()
+                .expect("source root")
+                .host_id()
+                .expect("source attached host");
+            for request in transition_requests {
+                context.layer.HostMut(host).AddViewTransitionRequest(request);
+            }
+            {
+                let (scroll_tree, _, state) = context
+                    .layer
+                    .HostMut(host)
+                    .property_trees_mut()
+                    .scroll_tree_with_context();
+                scroll_tree.SetScrollCallbacks(self.scroll_callbacks_.clone(), state);
+            }
+            self.root_layer_
+                .as_ref()
+                .unwrap()
+                .set_property_tree_sequence_number(
+                    self.property_tree_sequence_number_,
+                    context.layer,
+                );
+        });
+
+        // Source: paint_artifact_compositor.cc:1178-1183.
+        let (old_size, mut old_pending_layer_matcher) =
+            RunPhase("Compositor.Layerize.FullUpdate.Prepare", || {
+                let old_size = self.pending_layers_.len();
+                let old_pending_layer_matcher =
+                    OldPendingLayerMatcher::new(std::mem::take(&mut self.pending_layers_));
+                self.canvas_child_layer_map_.clear();
+                assert!(self.painted_scroll_translations_.is_empty());
+                self.range_dependent_scrolls_.clear();
+                self.should_always_update_on_scroll_ = false;
+                (old_size, old_pending_layer_matcher)
+            });
+
+        // Source: paint_artifact_compositor.cc:1185-1189.
+        let (layerized_layers, merged_sticky_transforms) =
+            RunPhase("Compositor.Layerize.FullUpdate.Layerize", || {
+                let access = ::paint::artifact::artifact_access();
+                let (pending, merged_sticky_transforms, _) =
+                    Layerizer::new(&mut *self, artifact.clone(), old_size, context.services)
+                        .Layerize();
+                self.pending_layers_ = pending;
+                if { static ENV_SWITCH: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *ENV_SWITCH.get_or_init(|| std::env::var_os("RECHROM_DIAG_WILL_CHANGE").is_some()) } {
+                    for (index, pending) in self.pending_layers_.iter().enumerate() {
+                        let transform = pending.GetPropertyTreeState().TransformNode();
+                        eprintln!(
+                            "will-change-final-before-decompose index={} first={} chunks={} bounds={:?} offset={:?} draws={} transform-direct={} nearest-direct={}",
+                            index,
+                            ChunkIdToString(pending.FirstPaintChunk(&access)),
+                            pending.Chunks().len(),
+                            pending.BoundsForTesting(),
+                            pending.OffsetOfDecompositedTransforms(),
+                            pending.DrawsContent(),
+                            transform.HasDirectCompositingReasons(),
+                            transform.NearestDirectlyCompositedAncestor().is_some(),
+                        );
+                    }
+                }
+                PendingLayer::DecompositeTransforms(&mut self.pending_layers_);
+                if { static ENV_SWITCH: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *ENV_SWITCH.get_or_init(|| std::env::var_os("RECHROM_DIAG_WILL_CHANGE").is_some()) } {
+                    for (index, pending) in self.pending_layers_.iter().enumerate() {
+                        let transform = pending.GetPropertyTreeState().TransformNode();
+                        eprintln!(
+                            "will-change-final-after-decompose index={} first={} chunks={} bounds={:?} offset={:?} transform-direct={} nearest-direct={}",
+                            index,
+                            ChunkIdToString(pending.FirstPaintChunk(&access)),
+                            pending.Chunks().len(),
+                            pending.BoundsForTesting(),
+                            pending.OffsetOfDecompositedTransforms(),
+                            transform.HasDirectCompositingReasons(),
+                            transform.NearestDirectlyCompositedAncestor().is_some(),
+                        );
+                    }
+                }
+                (self.pending_layers_.len(), merged_sticky_transforms)
+            });
+
+        // Source: paint_artifact_compositor.cc:1191-1367.
+        let committed_layers = RunPhase("Compositor.Layerize.FullUpdate.BuildPropertyTrees", || {
+            // Sub-phase attribution of paint_artifact_compositor.cc:1191-1367
+            // (PropertyTreeManager setup, per-layer UpdateCompositedLayer and
+            // cc node assignment, Finalize, layer list). Spans only; no work
+            // moves.
+            let setup_trace = browser_tracing::span(
+                "compositor.layerize",
+                "Compositor.Layerize.BuildPropertyTrees.Setup",
+            );
+            let host = self
+                .root_layer_
+                .as_ref()
+                .expect("source root")
+                .host_id()
+                .expect("source attached host");
+            let property_tree_sequence_number = self.property_tree_sequence_number_;
+            let compositor = &mut *self;
+            // Each pending layer adds one cc layer (synthesized clip mask layers
+            // add more); size the builder for them instead of growing its list
+            // and id set from empty on every update.
+            let mut builder = LayerListBuilder::WithCapacity(compositor.pending_layers_.len());
+            let root = compositor.root_layer_.as_ref().unwrap();
+            let mut client = PropertyTreeManagerClientFacade {
+                cache: &mut compositor.synthesized_clip_cache_,
+                root,
+                layer_debug_info_enabled: compositor.layer_debug_info_enabled_,
+                should_always_update_on_scroll: &mut compositor.should_always_update_on_scroll_,
+                needs_update: &compositor.needs_update_,
+                lcd: &compositor.lcd_text_preference_,
+                painted_mut: Some(&mut compositor.painted_scroll_translations_),
+                painted_shared: None,
+                services: context.services,
+            };
+            let scale = context.layer.Host(host).device_scale_factor();
+            let viewport_rect = context.layer.Host(host).device_viewport_rect();
+            let mut manager = PropertyTreeManager::new(
+                &mut client,
+                host,
+                root,
+                &mut builder,
+                context.layer,
+                property_tree_sequence_number,
+                scale,
+                viewport_rect,
+                RootEffectElementId(),
+            );
+            UpdateCompositorViewportProperties(viewport_properties, &mut manager, host);
+            for entry in manager.ClientMutable().cache.iter_mut() {
+                entry.in_use = false;
+            }
+            for node in &scroll_translation_nodes {
+                manager.EnsureCompositorScrollNode(node);
+            }
+            let painted = manager.ClientMutable().FinishViewportWrites();
+            for node in painted.keys() {
+                manager.EnsureCompositorScrollAndTransformNode(node);
+            }
+            drop(setup_trace);
+            let report_metrics = context.services.Platform().ShouldRecordSubsampledMetric(0.01);
+            let mut fixed_count = 0;
+            let mut merged_fixed_count = 0;
+            let mut sticky_count = 0;
+            let mut merged_sticky_count = 0;
+            let mut selection = crate::cc::input::layer_selection_bound::LayerSelection::default();
+            let mut layers_having_text = HashSet::new();
+            let mut layers_having_video = HashSet::new();
+            for (index, pending) in compositor.pending_layers_.iter_mut().enumerate() {
+                let state = pending.GetPropertyTreeState();
+                let state_for_paint = GetPropertyTreeStateForPaint(&state);
+                let mut update_trace = browser_tracing::span(
+                    "compositor.layerize",
+                    "Compositor.Layerize.BuildPropertyTrees.UpdateCompositedLayer",
+                );
+                update_trace.set("index", index as f64);
+                update_trace.set("chunks", pending.Chunks().len() as f64);
+                let old = old_pending_layer_matcher.Find(pending);
+                update_trace.set("matched_old", old.is_some() as u8 as f64);
+                pending.UpdateCompositedLayer(
+                    old,
+                    state_for_paint,
+                    &mut selection,
+                    compositor.tracks_raster_invalidations_,
+                    Some(host),
+                    manager.LayerContextMutable(),
+                    context.services,
+                );
+                drop(update_trace);
+                let _assign_trace = browser_tracing::span(
+                    "compositor.layerize",
+                    "Compositor.Layerize.BuildPropertyTrees.AssignNodes",
+                );
+                let layer = pending.CcLayer();
+                if { static ENV_SWITCH: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *ENV_SWITCH.get_or_init(|| std::env::var_os("RECHROM_DIAG_STACKING").is_some()) } {
+                    eprintln!(
+                        "pending-layer index={} cc_layer={} {:?}",
+                        index,
+                        layer.id(),
+                        pending.ToJSON()
+                    );
+                }
+                let clip = state.ClipNode();
+                let effect = state.EffectNode();
+                let transform = if effect.CanvasChildId() != InvalidDomNodeId() {
+                    effect.CanvasChildContentTransform()
+                } else {
+                    state.TransformNode()
+                };
+                let transform_id = manager.EnsureCompositorTransformNode(&transform);
+                let draws_content = layer.draws_content(manager.LayerContextMutable());
+                let effect_id =
+                    manager.SwitchToEffectNodeWithSynthesizedClip(&effect, &clip, draws_content);
+                let clip_id = manager.EnsureCompositorClipNode(&clip);
+                if state.EffectRequiresCompositingForBackdropFilterMask()
+                    && effect.CcNodeId(property_tree_sequence_number) == effect_id
+                {
+                    assert!(pending.GetContentLayerClient().is_some());
+                    let picture = layer
+                        .clone()
+                        .IntoPicture()
+                        .ok()
+                        .expect("source mask PictureLayer static_cast");
+                    picture.WithPictureLayer(manager.LayerContextMutable(), |picture, c| {
+                        picture.SetIsBackdropFilterMask(true, c)
+                    });
+                    layer.SetElementId(
+                        effect.GetCompositorElementId(),
+                        manager.LayerContextMutable(),
+                    );
+                    let effect_tree = manager
+                        .LayerContextMutable()
+                        .HostMut(host)
+                        .property_trees_mut()
+                        .effect_tree_mutable();
+                    let parent = effect_tree.Node(effect_id).parent_id;
+                    if parent != crate::cc::trees::property_ids::kInvalidPropertyNodeId {
+                        let node = effect_tree.MutableNode(parent);
+                        if !crate::commit::property_types::FilterOperations::IsEmpty(
+                            &node.backdrop_filters,
+                        ) {
+                            node.backdrop_mask_element_id = effect.GetCompositorElementId();
+                        }
+                    }
+                } else if pending.GetContentLayerClient().is_some()
+                    && !state.EffectRequiresCompositingForBackdropFilterMask()
+                {
+                    let picture = layer
+                        .clone()
+                        .IntoPicture()
+                        .ok()
+                        .expect("source PictureLayer static_cast");
+                    picture.WithPictureLayer(manager.LayerContextMutable(), |picture, c| {
+                        if picture.is_backdrop_filter_mask() {
+                            picture.SetIsBackdropFilterMask(false, c);
+                        }
+                    });
+                }
+                let scroll_id = manager.EnsureCompositorScrollAndTransformNode(
+                    &PaintArtifactCompositor::ScrollTranslationStateForLayer(pending),
+                );
+                manager.LayerListBuilderMutable().Add(layer.clone());
+                if pending.HasText() {
+                    layers_having_text.insert(layer.id());
+                }
+                if pending.HasVideo() {
+                    layers_having_video.insert(layer.id());
+                }
+                let sequence = root.property_tree_sequence_number(manager.LayerContextMutable());
+                layer.set_property_tree_sequence_number(sequence, manager.LayerContextMutable());
+                layer.SetTransformTreeIndex(transform_id, manager.LayerContextMutable());
+                layer.SetScrollTreeIndex(scroll_id, manager.LayerContextMutable());
+                layer.SetClipTreeIndex(clip_id, manager.LayerContextMutable());
+                layer.SetEffectTreeIndex(effect_id, manager.LayerContextMutable());
+                layer.SetShouldCheckBackfaceVisibility(
+                    transform.IsBackfaceHidden(),
+                    manager.LayerContextMutable(),
+                );
+                if effect.CanvasChildId() != InvalidDomNodeId() {
+                    compositor
+                        .canvas_child_layer_map_
+                        .insert(effect.CanvasChildId(), index);
+                    layer.SetCanvasChildId(
+                        CompositorElementIdFromDomNodeId(effect.CanvasChildId()),
+                        manager.LayerContextMutable(),
+                    );
+                } else {
+                    assert!(!effect.IsInDrawableCanvasSubtree());
+                }
+                if layer.subtree_property_changed(manager.LayerContextMutable()) {
+                    root.SetNeedsCommit(manager.LayerContextMutable());
+                }
+                if report_metrics {
+                    if transform.RequiresCompositingForFixedPosition() {
+                        fixed_count += 1;
+                        merged_fixed_count += pending.MergedAcrossCompositingBoundaryCount();
+                    }
+                    if transform.RequiresCompositingForStickyPosition() {
+                        sticky_count += 1;
+                        merged_sticky_count += pending.MergedAcrossCompositingBoundaryCount();
+                    }
+                }
+            }
+            if report_metrics {
+                context
+                    .services
+                    .Platform()
+                    .HistogramCounts100("Blink.Compositor.FixedLayerCount", fixed_count);
+                context
+                    .services
+                    .Platform()
+                    .HistogramCounts100("Blink.Compositor.MergedFixedLayerCount", merged_fixed_count);
+                context
+                    .services
+                    .Platform()
+                    .HistogramCounts100("Blink.Compositor.StickyLayerCount", sticky_count);
+                context.services.Platform().HistogramCounts100(
+                    "Blink.Compositor.MergedStickyLayerCount",
+                    merged_sticky_count,
+                );
+            }
+            manager
+                .LayerContextMutable()
+                .HostMut(host)
+                .RegisterSelection(selection);
+            let finalize_trace = browser_tracing::span(
+                "compositor.layerize",
+                "Compositor.Layerize.BuildPropertyTrees.Finalize",
+            );
+            manager.Finalize();
+            {
+                let (client, c) = manager.ClientAndLayerContext();
+                let mut index = 0;
+                while index < client.cache.len() {
+                    if !client.cache[index].in_use {
+                        client.cache.remove(index).synthesized_clip.Release(c);
+                    } else {
+                        index += 1;
+                    }
+                }
+            }
+            manager
+                .LayerContextMutable()
+                .HostMut(host)
+                .property_trees_mut()
+                .set_sequence_number(property_tree_sequence_number);
+            drop(finalize_trace);
+            let _layer_list_trace = browser_tracing::span(
+                "compositor.layerize",
+                "Compositor.Layerize.BuildPropertyTrees.LayerList",
+            );
+            let layers = manager.LayerListBuilderMutable().Finalize();
+            let committed_layers = layers.len();
+            manager.UpdateConditionalRenderSurfaceReasons(
+                &layers,
+                &layers_having_text,
+                &layers_having_video,
+            );
+            root.SetChildLayerList(layers, manager.LayerContextMutable());
+            manager.EnsureCompositorNodesForAnchorPositionAdjustmentContainers(
+                &scroll_translation_nodes,
+            );
+            manager.EnsureCompositorNodesForAnchorPositionAdjustmentContainers(
+                &merged_sticky_transforms,
+            );
+            manager
+                .LayerContextMutable()
+                .HostMut(host)
+                .property_trees_mut()
+                .set_needs_rebuild(false);
+            manager
+                .LayerContextMutable()
+                .HostMut(host)
+                .property_trees_mut()
+                .ResetCachedData();
+            drop(manager);
+            drop(client);
+            committed_layers
+        });
+
+        // Source: paint_artifact_compositor.cc:1368-1374.
+        RunPhase("Compositor.Layerize.FullUpdate.FinishState", || {
+            self.previous_update_for_testing_ = self.needs_update_;
+            self.UpdateDebugInfo(context.layer, context.services);
+            self.painted_scroll_translations_.clear();
+            self.needs_update_ = UpdateType::kNone;
+            self.property_tree_sequence_number_ += 1;
+        });
+
+        // Source: paint_artifact_compositor.cc:1376-1384.
+        let cleared_paint_chunks =
+            RunPhase("Compositor.Layerize.FullUpdate.ClearPropertyChanges", || {
+                let access = ::paint::artifact::artifact_access();
+                let count = ArtifactPaintChunkCount(&artifact);
+                for index in 0..count {
+                    let chunk = ArtifactPaintChunk(&artifact, &access, index).unwrap();
+                    ChunkPropertiesUnalias(chunk)
+                        .ClearChangedToRoot(self.property_tree_sequence_number_);
+                    if let Some(translation) = hit_test_data(chunk).and_then(scroll_translation) {
+                        translation.ClearChangedToRoot(self.property_tree_sequence_number_);
+                    }
+                }
+                count
+            });
+
+        // Source: paint_artifact_compositor.cc:1386-1395.
+        if context.services.Platform().VlogIsOn(2) {
+            DebugVlogLayers(
+                context.services,
+                "PaintArtifactCompositor::Update() done",
+                self.GetLayersAsJSON(
+                    super::content_layer_client_impl::LayerTreeFlags(
+                        if context.services.Platform().VlogIsOn(3) {
+                            u32::MAX
+                        } else {
+                            0
+                        },
+                    ),
+                    context.layer,
+                    context.services,
+                ),
+            );
+        }
+
+        // ~OldPendingLayerMatcher at the end of Update releases the content
+        // layer clients of unmatched old layers.
+        RunPhase("Compositor.Layerize.FullUpdate.ReleaseOldLayers", || {
+            old_pending_layer_matcher.ReleaseClients(context.layer)
+        });
+        trace.set("old_layers", old_size as f64);
+        trace.set("layerized_layers", layerized_layers as f64);
+        trace.set("committed_layers", committed_layers as f64);
+        trace.set("paint_chunks", cleared_paint_chunks as f64);
+        drop(trace);
+        drop(update_trace);
+        drop(old_pending_layer_matcher);
     }
 }
 
