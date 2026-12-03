@@ -3796,6 +3796,7 @@ dependencies = [
  "layout",
  "layout_geometry",
  "layout_style",
+ "layout_style_paint",
  "paint_artifact",
  "paint_input_types",
  "paint_shape",

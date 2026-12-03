@@ -6,7 +6,9 @@
 use foundation::{CompositingReason, CompositingReasonCombos, CompositingReasons};
 use layout::result::FragmentKind;
 use layout::result::FragmentPaintData;
-use layout::values::{NodeKind, PaintStyle};
+use foundation::CSSPropertyID;
+use layout::values::NodeKind;
+use layout_style::style::computed_style::ComputedStyle;
 use paint_artifact::paint_property_tree::PaintPropertyRole;
 use std::cell::Cell;
 
@@ -37,50 +39,34 @@ impl Drop for DirectReasonsScope {
 pub struct CompositingReasonFinder;
 
 impl CompositingReasonFinder {
-    /// Source: `compositing_reason_finder.cc:76-141`.
-    fn CompositingReasonsForWillChange(style: &PaintStyle) -> CompositingReasons {
+    /// Source: `compositing_reason_finder.cc:76-141`, over the object's live
+    /// `ComputedStyle` (`object.StyleRef()`).
+    fn CompositingReasonsForWillChange(style: &ComputedStyle) -> CompositingReasons {
         let mut reasons = CompositingReasons::new();
-        if style.subtree_will_change_contents() {
+        if style.SubtreeWillChangeContents() {
             return reasons;
         }
+        let will_change = |property| style.HasWillChangeProperty(property);
         for (enabled, reason) in [
             (
-                style.will_change_backdrop_filter(),
+                will_change(CSSPropertyID::kBackdropFilter),
                 CompositingReason::kWillChangeBackdropFilter,
             ),
+            (will_change(CSSPropertyID::kClipPath), CompositingReason::kWillChangeClipPath),
+            (will_change(CSSPropertyID::kFilter), CompositingReason::kWillChangeFilter),
+            (will_change(CSSPropertyID::kMaskImage), CompositingReason::kWillChangeMask),
             (
-                style.will_change_clip_path(),
-                CompositingReason::kWillChangeClipPath,
-            ),
-            (
-                style.will_change_filter(),
-                CompositingReason::kWillChangeFilter,
-            ),
-            (style.will_change_mask(), CompositingReason::kWillChangeMask),
-            (
-                style.will_change_mix_blend_mode(),
+                will_change(CSSPropertyID::kMixBlendMode),
                 CompositingReason::kWillChangeMixBlendMode,
             ),
+            (will_change(CSSPropertyID::kOpacity), CompositingReason::kWillChangeOpacity),
+            (will_change(CSSPropertyID::kRotate), CompositingReason::kWillChangeRotate),
+            (will_change(CSSPropertyID::kScale), CompositingReason::kWillChangeScale),
+            (will_change(CSSPropertyID::kTranslate), CompositingReason::kWillChangeTranslate),
             (
-                style.will_change_opacity(),
-                CompositingReason::kWillChangeOpacity,
-            ),
-            (
-                style.will_change_rotate(),
-                CompositingReason::kWillChangeRotate,
-            ),
-            (
-                style.will_change_scale(),
-                CompositingReason::kWillChangeScale,
-            ),
-            (
-                style.will_change_translate(),
-                CompositingReason::kWillChangeTranslate,
-            ),
-            (
-                style.will_change_transform_property()
-                    || style.will_change_perspective()
-                    || style.will_change_transform_style(),
+                will_change(CSSPropertyID::kTransform)
+                    || will_change(CSSPropertyID::kPerspective)
+                    || will_change(CSSPropertyID::kTransformStyle),
                 CompositingReason::kWillChangeTransform,
             ),
         ] {
@@ -88,17 +74,48 @@ impl CompositingReasonFinder {
                 reasons.Put(reason);
             }
         }
-        if reasons.IsEmpty() && style.will_change_other() {
+        if reasons.IsEmpty()
+            && [
+                CSSPropertyID::kOffsetPath,
+                CSSPropertyID::kOffsetPosition,
+                CSSPropertyID::kTop,
+                CSSPropertyID::kLeft,
+                CSSPropertyID::kBottom,
+                CSSPropertyID::kRight,
+            ]
+            .into_iter()
+            .any(will_change)
+        {
             reasons.Put(CompositingReason::kWillChangeOther);
         }
         reasons
     }
 
+    /// `ComputedStyle::HasCurrentOpacityAnimation()`, unless the base style
+    /// holds an `!important` opacity the animation cannot override
+    /// (compositing_reason_finder.cc:582-585).
+    pub fn HasActiveOpacityAnimation(style: &ComputedStyle) -> bool {
+        // The animation bit is almost always clear; consult the base
+        // !important set only for an animating style.
+        if !style.HasCurrentOpacityAnimation() {
+            return false;
+        }
+        let base_data = style.BaseData();
+        let important = if base_data.is_null() {
+            std::ptr::null()
+        } else {
+            unsafe { &*base_data }.GetBaseImportantSet()
+        };
+        important.is_null() || !unsafe { &*important }.Has(CSSPropertyID::kOpacity)
+    }
+
     /// Source: `compositing_reason_finder.cc:338-348,570-609`.
-    fn CompositingReasonsForAnimation(fragment: &FragmentPaintData) -> CompositingReasons {
-        let style = &fragment.paint.style;
+    fn CompositingReasonsForAnimation(
+        fragment: &FragmentPaintData,
+        style: &ComputedStyle,
+    ) -> CompositingReasons {
         let mut reasons = CompositingReasons::new();
-        if style.subtree_will_change_contents() {
+        if style.SubtreeWillChangeContents() {
             return reasons;
         }
         let is_svg_child = matches!(
@@ -127,31 +144,31 @@ impl CompositingReasonFinder {
         };
         for (enabled, reason) in [
             (
-                style.active_transform_animation() && supports_transform_animation,
+                style.HasCurrentTransformAnimation() && supports_transform_animation,
                 CompositingReason::kActiveTransformAnimation,
             ),
             (
-                style.active_scale_animation() && supports_transform_animation,
+                style.HasCurrentScaleAnimation() && supports_transform_animation,
                 CompositingReason::kActiveScaleAnimation,
             ),
             (
-                style.active_rotate_animation() && supports_transform_animation,
+                style.HasCurrentRotateAnimation() && supports_transform_animation,
                 CompositingReason::kActiveRotateAnimation,
             ),
             (
-                style.active_translate_animation() && supports_transform_animation,
+                style.HasCurrentTranslateAnimation() && supports_transform_animation,
                 CompositingReason::kActiveTranslateAnimation,
             ),
             (
-                style.active_opacity_animation(),
+                Self::HasActiveOpacityAnimation(style),
                 CompositingReason::kActiveOpacityAnimation,
             ),
             (
-                style.active_filter_animation(),
+                style.HasCurrentFilterAnimation(),
                 CompositingReason::kActiveFilterAnimation,
             ),
             (
-                style.active_backdrop_filter_animation(),
+                style.HasCurrentBackdropFilterAnimation(),
                 CompositingReason::kActiveBackdropFilterAnimation,
             ),
         ] {
@@ -163,16 +180,29 @@ impl CompositingReasonFinder {
     }
 
     /// Source: `compositing_reason_finder.cc:541-568`.
-    pub fn PotentialCompositingReasonsFor3DTransform(style: &PaintStyle) -> CompositingReasons {
+    pub fn PotentialCompositingReasonsFor3DTransform(style: &ComputedStyle) -> CompositingReasons {
         use layout_style::style::compositing_reason_facts::{
             Potential3DCompositingReasons, Potential3DTransformFacts,
         };
+        let transform = style.Transform();
+        let has_3d_operation = transform.HasNonPerspective3DOperation();
+        // SAFETY: the individual transform values are owned by `style`.
+        let (translate, rotate, scale) = unsafe {
+            (
+                style.Translate().as_ref().is_some_and(|value| value.Z() != 0.0),
+                style
+                    .Rotate()
+                    .as_ref()
+                    .is_some_and(|value| value.X() != 0.0 || value.Y() != 0.0),
+                style.Scale().as_ref().is_some_and(|value| value.Z() != 1.0),
+            )
+        };
         Potential3DCompositingReasons(Potential3DTransformFacts {
-            nontrivial_transform: style.has_nontrivial_3d_transform(),
-            trivial_transform: style.has_trivial_3d_transform(),
-            translate: style.has_3d_translate(),
-            rotate: style.has_3d_rotate(),
-            scale: style.has_3d_scale(),
+            nontrivial_transform: has_3d_operation && transform.HasNonTrivial3DComponent(),
+            trivial_transform: has_3d_operation && !transform.HasNonTrivial3DComponent(),
+            translate,
+            rotate,
+            scale,
         })
     }
 
@@ -216,8 +246,13 @@ impl CompositingReasonFinder {
         if fragment.paint.IsPrinting() {
             return CompositingReasons::new();
         }
-        let style = &fragment.paint.style;
-        let mut reasons = Self::CompositingReasonsForAnimation(fragment);
+        // Source: compositing_reason_finder.cc:380-388 reads
+        // `object.StyleRef()`. A slot without a live style (a hand-built
+        // fixture) has no style-driven reasons.
+        let Some(style) = fragment.paint.HasSource().then(|| fragment.Style()).flatten() else {
+            return fragment.paint.AdditionalCompositingReasons();
+        };
+        let mut reasons = Self::CompositingReasonsForAnimation(fragment, style);
         reasons.PutAll(Self::CompositingReasonsForWillChange(style));
         reasons.PutAll(Self::PotentialCompositingReasonsFor3DTransform(style));
         reasons.PutAll(fragment.paint.AdditionalCompositingReasons());
@@ -230,14 +265,14 @@ impl CompositingReasonFinder {
         if fragment.paint.NeedsAnchorPositionScrollAdjustment() {
             reasons.Put(CompositingReason::kAnchorPosition);
         }
-        if style.has_backdrop_filters() {
+        if style.HasBackdropFilter() {
             reasons.Put(CompositingReason::kBackdropFilter);
         }
         static DIAG_WILL_CHANGE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if *DIAG_WILL_CHANGE.get_or_init(|| std::env::var_os("RECHROM_DIAG_WILL_CHANGE").is_some())
-            && (style.will_change_transform()
-                || style.will_change_opacity()
-                || style.will_change_filter())
+            && (style.HasWillChangeAnyTransformProperty()
+                || style.HasWillChangeProperty(CSSPropertyID::kOpacity)
+                || style.HasWillChangeProperty(CSSPropertyID::kFilter))
         {
             eprintln!(
                 "will-change-prepaint offset=({}, {}) size=({}, {}) source={} establishes={} transform={} transform-property={} opacity={} filter={} reasons={:?}",
@@ -247,10 +282,10 @@ impl CompositingReasonFinder {
                 fragment.ViewSize().height,
                 fragment.paint.HasSource(),
                 fragment.ViewEstablishesPaintState(),
-                style.will_change_transform(),
-                style.will_change_transform_property(),
-                style.will_change_opacity(),
-                style.will_change_filter(),
+                style.HasWillChangeAnyTransformProperty(),
+                style.HasWillChangeProperty(CSSPropertyID::kTransform),
+                style.HasWillChangeProperty(CSSPropertyID::kOpacity),
+                style.HasWillChangeProperty(CSSPropertyID::kFilter),
                 reasons,
             );
         }
@@ -314,8 +349,10 @@ impl CompositingReasonFinder {
         if !reasons_except_scrolling.IsEmpty() {
             return true;
         }
-        let style = &fragment.paint.style;
-        if style.will_change_scroll_position() || style.backface_visibility_hidden() {
+        if fragment.Style().is_some_and(|style| {
+            style.HasWillChangeScrollPosition()
+                || style.BackfaceVisibility() == foundation::EBackfaceVisibility::kHidden
+        }) {
             return true;
         }
         // Every Page is an independent local root in Rechrom. The source's

@@ -40,7 +40,9 @@ impl ObjectPaintInvalidator {
         let invalidation = fragment.pre_paint_invalidation;
         if invalidation.visual_rect_respects_visibility
             && !invalidation.previous_visibility_visible
-            && !fragment.paint.style.visible()
+            && !fragment
+                .Style()
+                .is_some_and(|style| style.Visibility() == foundation::EVisibility::kVisible)
         {
             return PaintInvalidationReason::kNone;
         }
@@ -65,10 +67,14 @@ impl ObjectPaintInvalidator {
             return PaintInvalidationReason::kBackplate;
         }
 
-        if matches!(
-            fragment.paint.style.background_clip(),
-            BackgroundBox::kText | BackgroundBox::kBorderAreaText
-        ) {
+        // object_paint_invalidator.cc: the object's `StyleRef()` background
+        // clip (text clips repaint with their text).
+        if fragment.Style().is_some_and(|style| {
+            matches!(
+                layout_style_paint::paint_style_export::BottomBackgroundClip(style),
+                BackgroundBox::kText | BackgroundBox::kBorderAreaText
+            )
+        }) {
             return PaintInvalidationReason::kBackground;
         }
 
