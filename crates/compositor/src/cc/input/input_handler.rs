@@ -33,7 +33,6 @@ use crate::adapter::{
         ScrollingThread,
     },
     input_types::{ElementId, ScrollGranularity},
-    snap_geometry::RangeF,
     time::{TimeDelta, TimeTicks},
 };
 use crate::cc::{
@@ -49,6 +48,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+use compositor_input::snap_geometry::RangeF;
 use compositor_input::elastic_overscroll_controller::{
     ElasticOverscrollContext, ElasticOverscrollController,
 };
