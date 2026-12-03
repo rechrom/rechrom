@@ -7,14 +7,12 @@
 use std::rc::Rc;
 
 use foundation::{gfx, CompositorElementId};
-use layout_base::editing_state::LayoutEditingState;
 use layout_base::layout_registry::LayoutRegistry;
-use layout_base::fragment_tree::LayoutResultHandle;
 use layout_base::internal::layout_input::{ConstraintSpace, ElementData};
 use layout_base::layout_engine::{
     ContainerQuerySizeSnapshot, LayoutEngine as CoreLayoutEngine,
-    LayoutMutation, LayoutNode, LayoutOutput, LayoutPaintOutput, LayoutPaintScope,
-    NativeIntersectionRoot, PaintCommitOutput, ScrollLayoutUpdate,
+    LayoutMutation, LayoutNode, LayoutOutput, LayoutPaintOutput, NativeIntersectionRoot,
+    PrePaintInputUpdate, ScrollLayoutUpdate,
 };
 use layout_base::engine::scroll::autoscroll_source::NativeLogicalScrollArea;
 use layout_base::engine::scroll::page_scale_geometry::NativePageScaleGeometry;
@@ -106,94 +104,33 @@ impl LayoutEngine {
     #[inline]
     pub fn UpdateScrollLayout(
         &mut self,
-        fragments: &mut LayoutResultHandle,
         scroll_only: bool,
         refresh_cull_rect: bool,
     ) -> Option<ScrollLayoutUpdate> {
-        self.engine
-            .UpdateScrollLayout(fragments, scroll_only, refresh_cull_rect)
+        self.engine.UpdateScrollLayout(scroll_only, refresh_cull_rect)
     }
 }
 
-/// Paint: boundary 4 (Layout -> Paint). Paint output, its call-scoped
-/// virtual-dispatch scope, and the commit points Page drives.
+/// Paint: boundary 4 (Layout -> Paint). Paint and Interaction borrow the
+/// resident root fragment; Paint writes its per-fragment state through that
+/// borrow. Nothing is handed out and returned.
 impl LayoutEngine {
+    /// LayoutView::GetPhysicalFragment(0) (core/layout/layout_view.cc): the
+    /// borrowed root fragment of the resident result, with Layout's virtual
+    /// tables lent for the borrow.
     #[inline]
-    pub fn PaintScope(&self) -> LayoutPaintScope<'_> {
-        self.engine.PaintScope()
-    }
-
-    #[inline]
-    pub fn TakePaintOutput(&mut self) -> Option<LayoutPaintOutput> {
-        self.engine.TakePaintOutput()
-    }
-
-    #[inline]
-    pub fn ReturnPrePaintOutput(&mut self, layout: LayoutPaintOutput) {
-        self.engine.ReturnPrePaintOutput(layout)
-    }
-
-    #[inline]
-    pub fn TakePublishedPaintOutput(&mut self, fragments: LayoutResultHandle) -> LayoutPaintOutput {
-        self.engine.TakePublishedPaintOutput(fragments)
-    }
-
-    #[inline]
-    pub fn RefreshOutputPrePaintInputs(&mut self, output: &mut LayoutPaintOutput) {
-        self.engine.RefreshOutputPrePaintInputs(output)
-    }
-
-    #[inline]
-    pub fn CommitPaint<P: PaintCommitOutput>(
-        &mut self,
-        layout: LayoutPaintOutput,
-        paint: P,
-        editing: Option<&LayoutEditingState>,
-    ) -> (LayoutResultHandle, P::Artifact) {
-        self.engine.CommitPaint(layout, paint, editing)
-    }
-
-    #[inline]
-    pub fn CommitRetainedPaint(&mut self, layout: LayoutPaintOutput) -> LayoutResultHandle {
-        self.engine.CommitRetainedPaint(layout)
-    }
-
-    #[inline]
-    pub fn PublishPaintData(&mut self) -> bool {
-        self.engine.PublishPaintData()
-    }
-
-    #[inline]
-    pub fn RefreshTargetedPaintData(&mut self) -> bool {
-        self.engine.RefreshTargetedPaintData()
-    }
-
-    #[inline]
-    pub fn RefreshTargetedPaintInputs(&mut self) -> bool {
-        self.engine.RefreshTargetedPaintInputs()
-    }
-
-    #[inline]
-    pub fn GetLayoutResult(&self) -> Option<&LayoutResultHandle> {
+    pub fn GetLayoutResult(&self) -> Option<LayoutPaintOutput<'_>> {
         self.engine.GetLayoutResult()
     }
 
+    /// The paint-input step of the Layout lifecycle that needs no relayout
+    /// (`PrePaintInputUpdate`): updates the resident FragmentData sidecars in
+    /// place and reports whether the result is current for PrePaint.
     #[inline]
-    pub fn TakeLayoutResult(&mut self) -> Option<LayoutResultHandle> {
-        self.engine.TakeLayoutResult()
-    }
-
-    #[inline]
-    pub fn AdoptPublishedLayoutResult(&mut self, fragments: LayoutResultHandle) {
-        self.engine.AdoptPublishedLayoutResult(fragments)
-    }
-
-    #[inline]
-    pub fn ReleaseLayoutResult(&mut self) {
-        self.engine.ReleaseLayoutResult()
+    pub fn UpdatePrePaintInputs(&mut self, update: PrePaintInputUpdate) -> bool {
+        self.engine.UpdatePrePaintInputs(update)
     }
 }
-
 /// Queries: synchronous geometry, scroll, selection, client-rect and hit-test
 /// entry points over the resident fragments.
 impl LayoutEngine {

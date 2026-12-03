@@ -6,7 +6,7 @@ use foundation::{
 };
 use crate::fragment_tree::{FragmentPaintData, LayoutResultHandle};
 use crate::layout_result::EStatus;
-use std::{collections::HashSet, marker::PhantomData, rc::Rc, sync::Arc};
+use std::{collections::HashSet, rc::Rc, sync::Arc};
 
 use crate::editing_state::LayoutEditingState;
 use crate::internal::layout_object_builder::LayoutObjectTree;
@@ -96,7 +96,6 @@ use layout_invalidation_constraint_equivalence::{
 mod layout_invalidation_engine_mutation;
 use layout_invalidation_engine_mutation::EngineMutation;
 mod layout_commit_engine_paint_commit;
-use layout_commit_engine_paint_commit::PaintCommit;
 mod layout_commit_container_query_sizes;
 mod layout_commit_engine_layout_publish;
 mod layout_reuse_engine_output_reuse;
@@ -122,6 +121,11 @@ pub enum LayoutMutation<'a> {
     /// font catalog and every element's ComputedStyle binding stayed stable.
     /// Layout invalidates shaped text on its resident objects in place.
     FontFallbackChanged,
+    /// Font responses completed after a layout pass (FontFaceSet load
+    /// completion -> LayoutView::InvalidateSubtreeLayoutForFontUpdates,
+    /// core/layout/layout_view.cc). The current result stops being current;
+    /// the next layout rebinds the resident fonts and reuses what it can.
+    InvalidateLayoutForFontUpdates,
     TreeUpdate(&'a mut dyn FnMut(&mut LayoutTreeUpdate<'_>)),
     /// No pending DOM attachment inputs. A fresh engine rejects this so the
     /// caller still supplies a complete projection when no resident tree exists.
@@ -230,46 +234,60 @@ pub struct ContainerQuerySizeSnapshot {
     pub height: f64,
 }
 
-/// Move-only access to Layout's resident source result. Geometry and topology
-/// come directly from LayoutResult; mutable Paint data stays in the result's
-/// flat source-owner sidecar.
-pub struct LayoutPaintOutput {
-    fragments: LayoutResultHandle,
-}
-
-/// Call-scoped access to Layout's translated virtual tables while Paint walks
-/// the resident LayoutObject owners retained by a `LayoutPaintOutput`.
+/// The borrowed root fragment of the resident layout result:
+/// LayoutView::GetPhysicalFragment(0) (core/layout/layout_view.cc,
+/// core/layout/layout_box.h GetPhysicalFragment). Geometry and topology come
+/// directly from the LayoutResult; Paint's per-fragment state (Chromium's
+/// `mutable` FragmentData, core/paint/fragment_data.h) lives in the result's
+/// sequence-confined sidecar cells (`FragmentPaintSidecar`: an `UnsafeCell`
+/// FragmentPaintData and the PrePaint slot, inside the `!Send` Rc/Arc paint
+/// state), so PrePaint and Paint write it through this shared borrow
+/// (`PaintFragmentCursor::PaintDataMut`), one writer at a time on the
+/// document sequence.
 ///
-/// Chromium runs PrePaint in the same LocalFrameView lifecycle as Layout, so
-/// virtual calls such as LayoutSVGRoot::GetNaturalDimensions still resolve
-/// through the owning layout implementation. Rechrom keeps Layout and Paint
-/// as separate packages; this opaque guard preserves that lifetime without
-/// copying either the LayoutObject tree or its algorithm/factory tables across
-/// the package boundary.
-pub struct LayoutPaintScope<'a> {
+/// The view also lends Layout's translated virtual tables for the borrow:
+/// Chromium runs PrePaint and Paint in the same LocalFrameView lifecycle as
+/// Layout, so virtual calls such as LayoutSVGRoot::GetNaturalDimensions
+/// resolve through the owning layout implementation. Nothing is copied:
+/// neither the LayoutObject tree nor the algorithm/factory tables.
+pub struct LayoutPaintOutput<'a> {
+    fragments: &'a LayoutResultHandle,
+    tree: &'a LayoutObjectTree,
     _scope: LayoutPassScope,
-    _engine: PhantomData<&'a LayoutEngine>,
 }
 
-impl LayoutPaintOutput {
-    /// Canonical pointer-preserving LayoutNG output.
-    pub fn FragmentRoot(&self) -> &crate::physical_fragment::PhysicalFragment {
-        layout_output::RootForHandle(&self.fragments)
+impl std::ops::Deref for LayoutPaintOutput<'_> {
+    type Target = LayoutResultHandle;
+
+    fn deref(&self) -> &LayoutResultHandle {
+        self.fragments
+    }
+}
+
+impl<'a> LayoutPaintOutput<'a> {
+    /// The resident result's lifetime handle.
+    pub fn Handle(&self) -> &'a LayoutResultHandle {
+        self.fragments
     }
 
-    pub fn FragmentCursor(&self) -> FragmentCursor<'_> {
+    /// Canonical pointer-preserving LayoutNG output.
+    pub fn FragmentRoot(&self) -> &'a crate::physical_fragment::PhysicalFragment {
+        layout_output::RootForHandle(self.fragments)
+    }
+
+    pub fn FragmentCursor(&self) -> FragmentCursor<'a> {
         FragmentCursor::Physical {
             fragment: self.FragmentRoot(),
             offset: foundation::PhysicalOffset::default(),
         }
     }
 
-    pub fn PaintCursor(&self) -> PaintFragmentCursor<'_> {
-        PaintFragmentCursor::FromHandle(&self.fragments)
+    pub fn PaintCursor(&self) -> PaintFragmentCursor<'a> {
+        PaintFragmentCursor::FromHandle(self.fragments)
     }
 
     pub fn PaintLease(&self) -> PaintFragmentLease {
-        layout_output::PaintLeaseForHandle(&self.fragments)
+        layout_output::PaintLeaseForHandle(self.fragments)
     }
 
     pub fn PaintCullRectHasScrolledEnough(&self, id: u64, offset: Offset) -> bool {
@@ -277,17 +295,16 @@ impl LayoutPaintOutput {
     }
 
     /// The document paint resources this output's fragments paint with.
-    pub fn DocumentResources(
-        &self,
-    ) -> Option<&Arc<crate::fragment_tree::PaintResources>> {
+    pub fn DocumentResources(&self) -> Option<&'a Arc<crate::fragment_tree::PaintResources>> {
         self.PaintCursor().DocumentResources()
     }
 
-    /// Install the document's current paint resources on this output, as
-    /// Document / LocalFrameView state changes without a relayout. Returns
-    /// whether they differ from the resources the output painted with.
+    /// Install the document's current paint resources on the resident
+    /// result, as Document / LocalFrameView state changes without a relayout.
+    /// Returns whether they differ from the resources the result painted
+    /// with. The value lives in the result's interior-mutable paint state.
     pub fn SetDocumentResources(
-        &mut self,
+        &self,
         resources: Arc<crate::fragment_tree::PaintResources>,
     ) -> bool {
         self.fragments
@@ -296,14 +313,39 @@ impl LayoutPaintOutput {
             .SetDocumentResources(resources)
     }
 
-    pub fn VisitPaintInputsMut(&mut self, visitor: impl FnMut(&mut FragmentPaintData)) {
+    /// Visit every fragment's Paint sidecar for writing. The sidecars are
+    /// FragmentData's `mutable` members, written through this shared borrow.
+    pub fn VisitPaintInputsMut(&self, visitor: impl FnMut(&mut FragmentPaintData)) {
         layout_fragment_layout_paint_output::visit_paint_inputs_mut(self, visitor)
     }
 
-    #[doc(hidden)]
-    pub fn ResultHandleMut(&mut self) -> &mut LayoutResultHandle {
-        &mut self.fragments
+    /// The end of the Paint cycle on this frame's LayoutObjects:
+    /// PaintController::FinishCycle validates the clients the committed
+    /// display items name (platform/graphics/paint/paint_controller.cc:
+    /// 127-143) and LocalFrameView::PaintTree clears the painted layers'
+    /// repaint flags (core/frame/local_frame_view.cc:3220-3241). Paint calls
+    /// it from its own commit with the ids its live-client directory could
+    /// not resolve (the caret clients, clients without a recorded payload).
+    pub fn CommitPaintClients(&self, used_clients: &HashSet<u64>) {
+        layout_commit_engine_paint_commit::commit_paint_clients(self.tree, used_clients)
     }
+}
+
+/// The paint-input step of the Layout lifecycle that runs without relayout
+/// (`LayoutEngine::UpdatePrePaintInputs`). Each variant updates the resident
+/// result's FragmentData sidecars in place; none hands a result out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrePaintInputUpdate {
+    /// Export the PrePaint inputs of the settled resident LayoutResult
+    /// without running layout: a paint-only style change at LayoutClean, or
+    /// the last provisional pass once the font fallback queue is empty.
+    Document,
+    /// The pending local paint inputs (`LayoutMutation::PaintInput`), on the
+    /// resident FragmentData sidecars.
+    PendingNodes,
+    /// Animated paint-only styles (`LayoutMutation::PaintStyle`) were
+    /// already written in place; certify the resident result for PrePaint.
+    AnimatedNodes,
 }
 
 /// Owns the resident source input tree, its constraints and published result.
@@ -376,12 +418,6 @@ pub struct LayoutEngine {
 }
 
 impl LayoutEngine {
-    pub fn PaintScope(&self) -> LayoutPaintScope<'_> {
-        LayoutPaintScope {
-            _scope: LayoutPassScope::new(&self.algorithms_, &self.objects_),
-            _engine: PhantomData,
-        }
-    }
 
     fn CachedScrollIndexObjects(
         &mut self,
@@ -429,37 +465,6 @@ impl LayoutEngine {
             next_password_echo_timer_serial_: 0,
             autoscroll_controller_: None,
         }
-    }
-
-    /// Move Page's published fragment owner back to Layout before a full
-    /// lifecycle. Chromium has one resident FragmentData graph shared by the
-    /// lifecycle and compositor; this transfers the published pointer/lifetime
-    /// handle so a constraint-only layout can update resident state in place.
-    /// A synchronous geometry query may already have published a newer
-    /// layout-only result before Page enters the next Paint lifecycle. In that
-    /// case the still-presented Page frame is stale and must not replace the
-    /// newer resident result.
-    pub fn AdoptPublishedLayoutResult(&mut self, fragments: LayoutResultHandle) {
-        if self.published_result_stale_ {
-            // A measurement layout already replaced the result this handle
-            // was published from; the next paint lifecycle republishes.
-            return;
-        }
-        if let Some(resident) = self.fragments.take() {
-            self.fragments = Some(if resident.PtrEq(&fragments) {
-                fragments
-            } else {
-                resident
-            });
-            return;
-        } else if let Some(invalidated) = self.invalidated_fragments_.take() {
-            if !invalidated.PtrEq(&fragments) {
-                self.invalidated_fragments_ = Some(invalidated);
-                return;
-            }
-        }
-        self.published_result_stale_ = false;
-        self.fragments = Some(fragments);
     }
 
     /// A clean resident tree may prove that an attribute changed no geometry.
@@ -993,34 +998,21 @@ impl LayoutEngine {
         self.scroll_paint_index_ = Some(index);
     }
 
-    pub fn PublishPaintData(&mut self) -> bool {
-        EnginePaintUpdate::publish_paint_data(self)
-    }
-
-    /// Publish paint-only values already applied to the retained fragment
-    /// snapshot. Chromium updates FragmentData/ObjectPaintProperties in place;
-    /// this immutable Rust boundary uses copy-on-write once per frame, then
-    /// refreshes the dirty-bit snapshots consumed by PrePaint.
-    pub fn RefreshTargetedPaintData(&mut self) -> bool {
-        EnginePaintUpdate::refresh_targeted_paint_data(self)
-    }
-
-    /// Publish ordinary local paint updates from resident geometry. The
-    /// boundary refreshes paint inputs only; shaped runs and fragment IDs stay
-    /// owned by the last layout, like Blink's FragmentData/ObjectPaintProperties.
-    pub fn RefreshTargetedPaintInputs(&mut self) -> bool {
-        EnginePaintUpdate::refresh_targeted_paint_inputs(self)
-    }
-
-    /// Page bound a newer resource catalog to the move-only output: the
-    /// notifications set Chromium dirty bits on the resident LayoutObjects,
-    /// which PrePaint reads at each visited object (pre_paint_tree_walk.cc:
-    /// 418-436). No document-wide dirty-bit republish.
-    pub fn RefreshOutputPrePaintInputs(&mut self, _output: &mut LayoutPaintOutput) {
-        let _trace = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::UpdatePrePaintInputs,
-        );
-        PaintFragmentCursor::AdvancePrePaintInvalidationEpoch();
+    /// The paint-input step of the Layout lifecycle that needs no relayout
+    /// (see `PrePaintInputUpdate`). It changes the resident FragmentData
+    /// sidecars in place and reports whether the resident result is current
+    /// for PrePaint; false means the caller must run layout. PrePaint then
+    /// borrows the result through `GetLayoutResult`.
+    pub fn UpdatePrePaintInputs(&mut self, update: PrePaintInputUpdate) -> bool {
+        match update {
+            PrePaintInputUpdate::Document => EnginePaintUpdate::publish_paint_data(self),
+            PrePaintInputUpdate::PendingNodes => {
+                EnginePaintUpdate::refresh_targeted_paint_inputs(self)
+            }
+            PrePaintInputUpdate::AnimatedNodes => {
+                EnginePaintUpdate::refresh_targeted_paint_data(self)
+            }
+        }
     }
 
     /// Deliver the resource-observer notification for document images whose
@@ -1036,6 +1028,10 @@ impl LayoutEngine {
         let mut trace =
             layout_invalidation::trace_span(layout_invalidation::TracePhase::ImageInvalidation);
         trace.set("document_image_clients", invalidated as f64);
+        // The notifications set dirty bits on the resident LayoutObjects; the
+        // next PrePaint reads them at each visit (pre_paint_tree_walk.cc:
+        // 418-436).
+        PaintFragmentCursor::AdvancePrePaintInvalidationEpoch();
         invalidated
     }
 
@@ -1043,8 +1039,9 @@ impl LayoutEngine {
     /// paint-resource catalog that the host installed on resident fragments
     /// after population (document-image container fulfillment, catalog
     /// rebinding). Each `previous` catalog is one distinct catalog the
-    /// fragments carried before. The caller republishes PrePaint inputs with
-    /// RefreshOutputPrePaintInputs, which exports the new dirty bits.
+    /// fragments carried before. The next PrePaint reads the dirty bits the
+    /// notifications set at each visited object (pre_paint_tree_walk.cc:
+    /// 418-436).
     pub fn NotifyPaintResourcesChanged(
         &mut self,
         previous: &[Arc<crate::fragment_tree::PaintResources>],
@@ -1056,6 +1053,7 @@ impl LayoutEngine {
         };
         let current =
             crate::internal::layout_object_builder::PaintResourceFacts::FromPaintResources(current);
+        PaintFragmentCursor::AdvancePrePaintInvalidationEpoch();
         previous
             .iter()
             .map(|previous| {
@@ -1069,89 +1067,20 @@ impl LayoutEngine {
             .sum()
     }
 
-    /// The latest successful source layout result. Reading it does not clone
-    /// source fragments or run layout.
-    pub fn GetLayoutResult(&self) -> Option<&LayoutResultHandle> {
-        self.fragments.as_ref()
-    }
-
-    /// Transfer the published snapshot for an exclusive Paint/scroll update.
-    /// This does not clone fragments or mutate the source tree.
-    pub fn TakeLayoutResult(&mut self) -> Option<LayoutResultHandle> {
-        self.fragments.take()
-    }
-
-    /// Transfer the resident result into Paint. Moving this owner is
-    /// allocation-free; Paint traverses the source fragment cursor.
-    pub fn TakePaintOutput(&mut self) -> Option<LayoutPaintOutput> {
-        self.fragments
-            .take()
-            .map(|fragments| LayoutPaintOutput { fragments })
-    }
-
-    /// Return the exclusive resident result after a synchronous PrePaint-only
-    /// lifecycle. This is not a Paint commit and grants no retained-artifact proof.
-    pub fn ReturnPrePaintOutput(&mut self, layout: LayoutPaintOutput) {
-        assert!(self.fragments.is_none(), "exclusive PrePaint output");
-        self.published_result_stale_ = false;
-        self.fragments = Some(layout.fragments);
-    }
-
-    /// Transfer Page's currently published frame back into the Layout -> Paint
-    /// path. The engine's matching retained owner is dropped before mutation.
-    pub fn TakePublishedPaintOutput(&mut self, fragments: LayoutResultHandle) -> LayoutPaintOutput {
-        if let Some(resident) = self.fragments.take() {
-            debug_assert!(
-                resident.PtrEq(&fragments),
-                "published Page frame must match LayoutEngine output"
-            );
-        }
-        LayoutPaintOutput { fragments }
-    }
-
-    /// Commit one completed Paint output and republish the same fragment owner.
-    /// No fragment or artifact snapshot is created here; only source fragment
-    /// and artifact handles cross the interface.
-    pub fn CommitPaint<P: PaintCommitOutput>(
-        &mut self,
-        layout: LayoutPaintOutput,
-        paint: P,
-        editing: Option<&LayoutEditingState>,
-    ) -> (LayoutResultHandle, P::Artifact) {
-        layout_commit::CommitPaintResult(
-            &mut PaintCommit {
-                engine: self,
-                editing,
-            },
-            layout,
-            paint,
-        )
-    }
-
-    /// Republish the same source/result owner after Paint proved that its
-    /// existing display-item recording remains valid. This fast path performs
-    /// no source-fragment walk.
-    pub fn CommitRetainedPaint(&mut self, layout: LayoutPaintOutput) -> LayoutResultHandle {
-        self.output_kind = LayoutUpdateKind::Paint;
-        self.invalidated_fragments_ = None;
-        self.published_result_stale_ = false;
-        self.fragments = Some(layout.fragments.clone());
-        layout.fragments
-    }
-
-    /// Release the published result when its input/lifecycle has been replaced.
-    pub fn ReleaseLayoutResult(&mut self) {
-        self.fragments = None;
-        self.invalidated_fragments_ = None;
-    }
-
-    /// Return a successfully committed immutable Paint/scroll snapshot to the
-    /// engine. The caller owns the lifecycle proof; publishing performs no walk.
-    pub fn PublishLayoutResult(&mut self, fragments: LayoutResultHandle) {
-        self.output_kind = LayoutUpdateKind::Paint;
-        self.invalidated_fragments_ = None;
-        self.published_result_stale_ = false;
-        self.fragments = Some(fragments);
+    /// LayoutView::GetPhysicalFragment(0): the borrowed root fragment of the
+    /// resident layout result (core/layout/layout_view.cc). Paint and
+    /// Interaction borrow it for the duration of their step; reading it does
+    /// not clone fragments or run layout. None before the first Paint-ready
+    /// layout, or after a measurement-only layout replaced the result, until
+    /// the next paint lifecycle publishes it.
+    pub fn GetLayoutResult(&self) -> Option<LayoutPaintOutput<'_>> {
+        let fragments = self.fragments.as_ref()?;
+        let tree = self.tree_.as_ref()?;
+        Some(LayoutPaintOutput {
+            fragments,
+            tree,
+            _scope: LayoutPassScope::new(&self.algorithms_, &self.objects_),
+        })
     }
 
     /// Internal retained-scroll path. The caller must already own fragments and
@@ -1212,8 +1141,27 @@ impl LayoutEngine {
     /// The caller admits only unchanged styles and known scroll owners. Keep
     /// the resident scroll fast path and its result-identity fallback inside
     /// the engine that owns the source objects.
+    ///
+    /// The update runs on the resident result, which stays published
+    /// (PaintLayerScrollableArea::UpdateScrollOffset on the live LayoutBox);
+    /// no result leaves the engine.
     #[doc(hidden)]
     pub fn UpdateScrollLayout(
+        &mut self,
+        scroll_only: bool,
+        refresh_cull_rect: bool,
+    ) -> Option<ScrollLayoutUpdate> {
+        let mut fragments = self.fragments.take()?;
+        let update = self.UpdateScrollLayoutOn(&mut fragments, scroll_only, refresh_cull_rect);
+        // The scroll update keeps (or replaces) the resident Paint result.
+        self.output_kind = LayoutUpdateKind::Paint;
+        self.invalidated_fragments_ = None;
+        self.published_result_stale_ = false;
+        self.fragments = Some(fragments);
+        update
+    }
+
+    fn UpdateScrollLayoutOn(
         &mut self,
         fragments: &mut LayoutResultHandle,
         scroll_only: bool,
@@ -1283,8 +1231,7 @@ impl LayoutEngine {
     /// changing source layout geometry or republishing the fragment graph.
     /// Page uses this both at a phased wheel boundary and as the correctness
     /// fallback when retained Paint coverage is spent.
-    #[doc(hidden)]
-    pub fn RefreshScrollCullData(&mut self, fragments: &mut LayoutResultHandle) -> bool {
+    pub(crate) fn RefreshScrollCullData(&mut self, fragments: &mut LayoutResultHandle) -> bool {
         EnginePaintUpdate::refresh_scroll_cull_data(self, fragments)
     }
 

@@ -10,7 +10,7 @@ pub mod registry {
 
 pub mod lifecycle {
     pub use layout_base::layout_boundary_support::LayoutUpdateKind;
-    pub use layout_base::layout_engine::ScrollLayoutUpdate;
+    pub use layout_base::layout_engine::{PrePaintInputUpdate, ScrollLayoutUpdate};
 }
 
 pub mod mutation {

@@ -96,7 +96,19 @@ impl EngineMutation for LayoutEngine {
                 return self.ApplyFormControlMutation(mutation);
             }
             LayoutMutation::EventRegistry(mutation) => {
-                return self.ApplyEventRegistryMutation(mutation);
+                let changed = self.ApplyEventRegistryMutation(mutation);
+                // EventHandlerRegistry marks the LayoutObject's hit-test
+                // dirty bits; the next PrePaint reads them at its visit
+                // (pre_paint_tree_walk.cc:418-436).
+                PaintFragmentCursor::AdvancePrePaintInvalidationEpoch();
+                return changed;
+            }
+            LayoutMutation::InvalidateLayoutForFontUpdates => {
+                // Font responses completed after a layout pass. The next
+                // layout rebinds the resident fonts (kFontsChanged in
+                // PrepareTree); the result stays only as reuse input.
+                retain_invalidated_layout_result(self);
+                return true;
             }
             LayoutMutation::Scroll(ScrollMutation::UpdateScrollbarsHiddenIfOverlay {
                 node_id,
@@ -608,6 +620,7 @@ impl EngineMutation for LayoutEngine {
             // Wave E command families (returned above).
             LayoutMutation::FormControl(_)
             | LayoutMutation::EventRegistry(_)
+            | LayoutMutation::InvalidateLayoutForFontUpdates
             | LayoutMutation::Scroll(_)
             | LayoutMutation::Selection(_)
             | LayoutMutation::Pointer(_) => {

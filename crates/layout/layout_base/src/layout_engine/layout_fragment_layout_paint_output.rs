@@ -1,12 +1,12 @@
-// Traversals over LayoutPaintOutput are fragment work even though the move-only
-// output handle remains part of LayoutEngine's public compatibility surface.
+// Traversals over the borrowed root fragment (LayoutPaintOutput) are fragment
+// work: they read and write the resident FragmentData sidecars in place.
 
 use super::*;
 use crate::fragment_tree::ResidentBoxGeometry as _;
 
 #[inline(never)]
 pub(super) fn paint_cull_rect_has_scrolled_enough(
-    output: &LayoutPaintOutput,
+    output: &LayoutPaintOutput<'_>,
     id: u64,
     offset: Offset,
 ) -> bool {
@@ -33,7 +33,7 @@ pub(super) fn paint_cull_rect_has_scrolled_enough(
 
 #[inline(never)]
 pub(super) fn visit_paint_inputs_mut(
-    output: &mut LayoutPaintOutput,
+    output: &LayoutPaintOutput<'_>,
     mut visitor: impl FnMut(&mut FragmentPaintData),
 ) {
     #[inline(never)]

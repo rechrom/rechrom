@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use crate::fragment_tree::LayoutResultHandle;
+
 use crate::internal::layout_object_builder::LayoutObjectTree;
 
 impl LayoutObjectTree {
@@ -18,13 +18,11 @@ impl LayoutObjectTree {
         &self,
         used_clients: &HashSet<u64>,
         source_clients: usize,
-        fragments: &mut LayoutResultHandle,
     ) {
         crate::layout_commit_package::commit_paint_client_state(
             self,
             used_clients,
             source_clients,
-            fragments,
         )
     }
 }

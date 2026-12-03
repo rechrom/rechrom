@@ -12,7 +12,6 @@ use std::{cell::Cell, collections::HashSet};
 use foundation::graphics_types::graphics::paint::display_item_client::DisplayItemClient;
 
 use crate::{
-    fragment_tree::LayoutResultHandle,
     internal::{
         layout_box_model_object::LayoutBoxModelObject, layout_object::LayoutObject,
         layout_object_builder::LayoutObjectTree, layout_text::LayoutText,
@@ -39,7 +38,6 @@ pub fn commit_paint_client_state(
     tree: &LayoutObjectTree,
     used_clients: &HashSet<u64>,
     source_clients: usize,
-    _fragments: &mut LayoutResultHandle,
 ) {
     let matched_clients = Cell::new(0usize);
     let mut object_count = 0usize;

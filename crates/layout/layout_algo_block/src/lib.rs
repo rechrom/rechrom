@@ -130,7 +130,7 @@ mod block_fixture_test {
         engine.ApplyMutation(LayoutMutation::ReplaceTree(tree));
         engine.Layout();
         let result = engine
-            .TakeLayoutResult()
+            .GetLayoutResult()
             .expect("successful layout publishes fragments");
         assert_eq!(result.node_id, 3);
         assert_eq!(result.offset, Offset { x: 0.0, y: 0.0 });
