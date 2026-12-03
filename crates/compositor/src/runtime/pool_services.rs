@@ -28,7 +28,7 @@ pub(crate) struct RasterPoolServices {
     executor: Arc<dyn CompositorExecutor>,
     commands: EngineTaskQueue,
     config: RasterPoolConfig,
-    events: Arc<dyn EventSink>,
+    events: Arc<EventSink>,
 }
 impl RasterPoolServices {
     pub(crate) fn new(
@@ -37,7 +37,7 @@ impl RasterPoolServices {
         executor: Arc<dyn CompositorExecutor>,
         commands: EngineTaskQueue,
         config: RasterPoolConfig,
-        events: Arc<dyn EventSink>,
+        events: Arc<EventSink>,
     ) -> Self {
         Self {
             identity,

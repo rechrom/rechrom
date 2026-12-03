@@ -179,40 +179,10 @@ pub trait LayerTreeScrollbar: LayerTreeScrollbarGeometry {
 
 pub use compositor_animation::ElementListType;
 
-<<<<<<< HEAD
-// Kept: LayerImpl::layer_tree_impl() upward call
-pub trait LayerTreeSurfaceTransform {
-    type Transform: Clone
-        + Default
-        + PartialEq
-        + compositor_tree::geometry::Transform
-        + compositor_tree::transform::PropertyTreeTransform;
-}
-
-=======
->>>>>>> main
 pub use crate::cc::trees::layer_tree_settings::ScrollbarAnimator;
 pub use compositor_resource::ResourceId;
 pub use layerize_commit::values::UIResourceRequestType;
 
-<<<<<<< HEAD
-// Kept: LayerImpl::layer_tree_impl() upward call
-pub trait LayerTreeTransform:
-    crate::cc::trees::draw_property_utils::draw_property::DrawTransform
-    + Clone
-    + Default
-    + PartialEq
-    + compositor_tree::geometry::Transform
-{
-    fn MapPoint3D(&self, point: layerize_commit::geometry::Point3F) -> layerize_commit::geometry::Point3F;
-}
-/// The impl-side bounds on the shared commit `CommitTypes::Transform`. Facets
-/// that bind `LayerTreeTypes<Transform = T>` name this one bound so `T`
-/// satisfies the impl family's supertrait requirement.
-pub trait ImplTreeTransform: LayerTreeTransform {}
-impl<T: LayerTreeTransform> ImplTreeTransform for T {}
-=======
->>>>>>> main
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ScrollbarLayerHandle {
     pub object_identity: usize,

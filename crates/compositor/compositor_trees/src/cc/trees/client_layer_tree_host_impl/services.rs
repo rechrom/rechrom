@@ -3,9 +3,11 @@
 //! and are applied by the Engine to the current resident client host.
 use crate::cc::trees::layer_tree_host_impl::services::HostImplContext;
 use crate::cc::trees::layer_tree_host_impl::services::HostImplFrameSinkId;
-use crate::cc::trees::layer_tree_host_impl::services::HostImplServices;
 use crate::cc::trees::layer_tree_impl::services::LayerTreeId;
 
+// Kept: engine service injected by the compositor facade (the RAII scope its
+// ClientResourceProvider backend returns; cc::ClientResourceProvider::
+// ScopedBatchResourcesRelease).
 pub trait ClientBatchResourceRelease {}
 pub trait ClientHostCapabilities {
     fn ClientFirstContentfulPaintReceived(&self, sorter: &crate::runtime::host_owners::FrameSorter) -> bool;
@@ -29,16 +31,10 @@ pub trait ClientHostCapabilities {
     fn ClientInvalidateFrameSink(&mut self, sink: HostImplFrameSinkId, needs_redraw: bool);
     fn ClientHistogramBoolean(&self, name: &'static str, value: bool);
 }
-pub trait ClientHostServices:
-    HostImplServices + ClientHostCapabilities + ClientWorkletCapabilities
-{
-}
-impl<T: HostImplServices + ClientHostCapabilities + ClientWorkletCapabilities,
-    > ClientHostServices for T
-{
-}
+/// The client host lends the same injected services, which also carry the
+/// client and worklet capabilities.
 pub struct ClientHostContext<'a> {
-    pub services: &'a mut dyn ClientHostServices,
+    pub services: &'a mut crate::runtime::host_services::CpuHostServices,
 }
 impl ClientHostContext<'_> {
     pub fn Base(&mut self) -> HostImplContext<'_> {
@@ -80,7 +76,7 @@ pub struct BenchmarkContext<'a> {
     pub settings: &'a crate::cc::trees::layer_tree_settings::LayerTreeSettings,
     pub raster_caps: &'a crate::cc::trees::raster_capabilities::RasterCapabilities,
     pub task_provider: crate::cc::trees::layer_tree_host_impl::services::HostImplTaskRunnerProviderId,
-    pub services: &'a mut dyn HostImplServices,
+    pub services: &'a mut crate::runtime::host_services::CpuHostServices,
 }
 impl compositor_values::micro_benchmark_impl::MicroBenchmarkHost
     for BenchmarkContext<'_>

@@ -53,7 +53,7 @@ pub(crate) struct EngineSchedulerHost {
     executor: Arc<dyn CompositorExecutor>,
     commands: EngineTaskQueue,
     effects: SchedulerEffects,
-    events: Arc<dyn EventSink>,
+    events: Arc<EventSink>,
     config: Mutex<SchedulerConfig>,
     pending: Arc<Mutex<HashMap<SchedulerTask, Arc<AtomicBool>>>>,
 }
@@ -63,7 +63,7 @@ impl EngineSchedulerHost {
         executor: Arc<dyn CompositorExecutor>,
         commands: EngineTaskQueue,
         effects: SchedulerEffects,
-        events: Arc<dyn EventSink>,
+        events: Arc<EventSink>,
         config: SchedulerConfig,
     ) -> Self {
         assert_ne!(observer_id, 0);
@@ -228,7 +228,7 @@ pub(crate) type TimingHistory =
     Mutex<crate::cc::metrics::compositor_timing_history::CompositorTimingHistory>;
 struct TimingServices {
     executor: Arc<dyn CompositorExecutor>,
-    events: Arc<dyn EventSink>,
+    events: Arc<EventSink>,
 }
 impl crate::cc::metrics::compositor_timing_history::TimingHistoryServices for TimingServices {
     fn Now(&self) -> compositor_scheduler::TimeTicks {
@@ -253,7 +253,7 @@ impl crate::cc::metrics::compositor_timing_history::TimingHistoryServices for Ti
 pub(crate) fn CreateTimingHistory(
     category: crate::cc::metrics::compositor_timing_history::UMACategory,
     executor: Arc<dyn CompositorExecutor>,
-    events: Arc<dyn EventSink>,
+    events: Arc<EventSink>,
 ) -> TimingHistory {
     Mutex::new(
         crate::cc::metrics::compositor_timing_history::CompositorTimingHistory::new(

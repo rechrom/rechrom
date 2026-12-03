@@ -23,7 +23,7 @@ use crate::cc::scheduler::scheduler::FrameSkippedReason;
 use crate::cc::tiles::tile_manager::RasterCompletion;
 use std::sync::Arc;
 struct FrameTrace {
-    events: Arc<dyn super::services::EventSink>,
+    events: Arc<super::services::EventSink>,
     enabled: bool,
 }
 impl TraceSink for FrameTrace {

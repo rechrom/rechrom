@@ -8,10 +8,9 @@
 //! submission. Returned resources are applied directly to that resident table.
 
 use super::{
-    client_resources::ResidentPoolRelease,
     execution::{EngineTask, EngineTaskQueue},
     host_lifecycle::HostLifecycle,
-    host_owners::{ClientResourceProvider, PoolReleaseClient},
+    host_owners::ClientResourceProvider,
     layer_tree_frame_sink_endpoint::{FrameSinkEndpoint, FrameSinkOperationsHandle},
     pool_services::{RasterPoolConfig, RasterPoolServices},
     services::{EventSink, TaskRunnerServices},
@@ -32,7 +31,6 @@ use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplTaskRun
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplTaskRunnerServices;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplWeak;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostTargetColorParams;
-use compositor_trees::cc::trees::layer_tree_host_impl::services::HostUIResourceReleaseClient;
 use compositor_values::task_runner::TaskLocation;
 use compositor_scheduler::TimeDelta;
 use crate::runtime::host_metrics::FrameSequenceTrackers;
@@ -131,14 +129,11 @@ impl HostImplResourceReturnServices for HostFrameSinkCallbacks {
         provider: &mut ClientResourceProvider,
         resources: Vec<RasterReturnedResource>,
         pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
-        client: &mut dyn HostUIResourceReleaseClient,
+        client: &mut compositor_trees::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
-        let mut pool_release = pool.map(ResidentPoolRelease);
         provider.0.ReceiveReturnsFromParent(
             resources,
-            pool_release
-                .as_mut()
-                .map(|release| release as &mut dyn super::host_owners::PoolReleaseClient),
+            pool,
             client,
         )
     }
@@ -181,7 +176,7 @@ pub(crate) struct HostFrameSinkServices {
     operations: FrameSinkOperationsHandle,
     callbacks: HostFrameSinkCallbacks,
     lifecycle: Arc<HostLifecycle>,
-    events: Arc<dyn EventSink>,
+    events: Arc<EventSink>,
     resources: super::client_resources::RasterClientResources,
     tile_execution: Arc<Mutex<TileExecution>>,
     commands: EngineTaskQueue,
@@ -194,7 +189,7 @@ impl HostFrameSinkServices {
     pub(crate) fn new(
         endpoint: Arc<Mutex<FrameSinkEndpoint>>,
         lifecycle: Arc<HostLifecycle>,
-        events: Arc<dyn EventSink>,
+        events: Arc<EventSink>,
         resources: super::client_resources::RasterClientResources,
         tile_execution: Arc<Mutex<TileExecution>>,
         task_runners: Arc<TaskRunnerServices>,
@@ -256,7 +251,7 @@ impl HostImplResourceReturnServices for HostFrameSinkServices {
         provider: &mut ClientResourceProvider,
         resources: Vec<RasterReturnedResource>,
         pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
-        client: &mut dyn HostUIResourceReleaseClient,
+        client: &mut compositor_trees::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
         self.callbacks
             .ReceiveReturnsFromParent(provider, resources, pool, client)
@@ -297,10 +292,9 @@ impl HostImplGServices for HostFrameSinkServices {
         self.events.Emit(category, name.into())
     }
     fn TraceQueueImageDecode(&mut self, image: &CpuPaintImage, frame_index: usize) {
-        use compositor_trees::cc::trees::layer_tree_host_impl::services::HostPaintImage;
         self.events.Emit(
             "compositor.image_decode",
-            format!("image={} frame={frame_index}", image.stable_id().0),
+            format!("image={} frame={frame_index}", image.0.stable_id().0),
         )
     }
     fn CreateDrawImageForDecode(
@@ -378,13 +372,10 @@ impl HostImplGServices for HostFrameSinkServices {
         provider: &mut ClientResourceProvider,
         pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
         lose: bool,
-        client: &mut dyn HostUIResourceReleaseClient,
+        client: &mut compositor_trees::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
-        let mut pool_release = pool.map(ResidentPoolRelease);
         provider.0.ReleaseAllExportedResources(
-            pool_release
-                .as_mut()
-                .map(|release| release as &mut dyn PoolReleaseClient),
+            pool,
             lose,
             client,
         )
@@ -560,7 +551,7 @@ impl HostImplGServices for HostFrameSinkServices {
         allocator: &mut ChildLocalSurfaceIdAllocator,
         id: &LocalSurfaceId,
     ) {
-        allocator.0.UpdateFromParent(id)
+        allocator.UpdateFromParent(id)
     }
     fn DelegateReturnResource(
         &mut self,

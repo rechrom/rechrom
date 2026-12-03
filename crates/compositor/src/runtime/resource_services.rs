@@ -75,7 +75,7 @@ impl HostImplResourceReturnServices for ResourceServices {
         p: &mut ClientResourceProvider,
         r: Vec<RasterReturnedResource>,
         pool: Option<&mut ResourcePool>,
-        client: &mut dyn HostUIResourceReleaseClient,
+        client: &mut compositor_trees::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
         self.returns.ReceiveReturnsFromParent(p, r, pool, client)
     }
@@ -94,7 +94,7 @@ impl HostImplCServices for ResourceServices {
         self.capabilities.events.Emit(category, name.into());
     }
     fn LayerContextSetTargetLocalSurfaceId(&mut self, c: &mut LayerContext, id: &LocalSurfaceId) {
-        c.0.SetTargetLocalSurfaceId(id)
+        c.SetTargetLocalSurfaceId(id)
     }
     fn DelegateNotifyReadyToActivate(&mut self, _: HostImplDelegateId) {
         self.capabilities.lifecycle.NotifyReadyToActivate()
@@ -106,7 +106,7 @@ impl HostImplCServices for ResourceServices {
         &mut self,
         _: &mut LayerContext,
         _: &dyn PictureLayerDisplayRead,
-        _: &dyn HostDisplayTileTiling,
+        _: &PictureLayerTilingState,
         _: &Tile,
         _: &mut ClientResourceProvider,
         _: HostImplFrameSinkId,

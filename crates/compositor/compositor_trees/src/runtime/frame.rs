@@ -25,16 +25,6 @@ pub use viz_common::{FrameTransform, SoftwareFrameValues};
 type Pass = CompositorRenderPass<SoftwareFrameValues>;
 
 
-impl<V: FrameValueTypes> crate::cc::trees::layer_tree_host_impl::services::HostMetadataPass
-    for CompositorRenderPass<V>
-{
-    fn has_transparent_background(&self) -> bool {
-        self.has_transparent_background
-    }
-    fn quad_resource_id(&self, index: usize) -> ResourceId {
-        self.quad_list[index].resource_id()
-    }
-}
 impl crate::cc::trees::layer_tree_host_impl::services::HostDrawPass for Pass {
     fn Create() -> Box<Self> {
         Box::new(Self::default())
@@ -162,37 +152,6 @@ impl crate::cc::trees::layer_tree_host_impl::services::HostDrawPass for Pass {
                 force_anti_aliasing_off,
             },
         );
-    }
-}
-impl crate::cc::trees::layer_tree_host_impl::services::HostCompositorFrame
-    for viz_common::CompositorFrame
-{
-    fn metadata(&self) -> &viz_common::CompositorFrameMetadata {
-        &self.metadata
-    }
-    fn metadata_mut(&mut self) -> &mut viz_common::CompositorFrameMetadata {
-        &mut self.metadata
-    }
-    fn set_metadata(&mut self, value: viz_common::CompositorFrameMetadata) {
-        self.metadata = value;
-    }
-    fn render_passes(&self) -> &[Box<Pass>] {
-        &self.render_pass_list
-    }
-    fn set_render_passes(&mut self, value: Vec<Box<Pass>>) {
-        self.render_pass_list = value;
-    }
-    fn resource_list_mut(&mut self) -> &mut Vec<viz_common::TransferableResource> {
-        &mut self.resource_list
-    }
-}
-impl crate::cc::trees::layer_tree_host_impl::services::HostMetadataBeginFrameAck for BeginFrameAck {
-    fn frame_id(&self) -> compositor_scheduler::begin_frame::BeginFrameId {
-        self.frame_id
-    }
-    fn IsSequenceValid(&self) -> bool {
-        self.frame_id.sequence_number
-            >= compositor_scheduler::begin_frame::BeginFrameArgs::kStartingFrameNumber
     }
 }
 

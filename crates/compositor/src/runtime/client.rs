@@ -163,7 +163,7 @@ impl ClientWorkletCapabilities for ClientWorkletServices {
             .clone()
     }
     fn ClientHasOngoingWorkletDispatch(&self, painter: &PaintWorkletLayerPainter) -> bool {
-        painter.0.HasOngoingDispatch()
+        painter.HasOngoingDispatch()
     }
     fn ClientNotifyPaintWorkletStateChange(
         &mut self,
@@ -180,6 +180,6 @@ impl ClientWorkletCapabilities for ClientWorkletServices {
         jobs: PaintWorkletJobMap,
         owner: compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplWeak,
     ) -> Option<PaintWorkletJobMap> {
-        painter.0.DispatchWorklets(jobs, owner)
+        painter.DispatchWorklets(jobs, owner)
     }
 }

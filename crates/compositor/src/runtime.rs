@@ -4,9 +4,9 @@
 //! classes run on lives in `compositor_trees::runtime`; it is used here under
 //! the same paths.
 pub(crate) use compositor_trees::runtime::{
-    debug, draw, execution, frame, frame_sink, geometry, host, host_layer, host_metrics,
+    debug, draw, execution, frame, frame_sink, geometry, host, host_metrics,
     host_owners, host_picture, host_resources, host_services, host_types, images, input,
-    input_client, layer, layer_context, layer_list, metadata, paint, raster_execution,
+    input_client, layer, layer_context, layer_list, metadata, metrics, paint, raster_execution,
     raster_resources, resources, services, skia, surface, sync, tile_execution, types,
 };
 
@@ -22,7 +22,6 @@ pub use layerize_commit::paint::node_info as display_item_list;
 
 pub mod scheduler;
 
-pub mod metrics;
 
 pub(crate) mod animation_host;
 pub(crate) mod core_services;

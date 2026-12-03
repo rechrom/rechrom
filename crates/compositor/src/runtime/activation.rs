@@ -109,7 +109,7 @@ impl HostImplFServices for ActivationServices {
         reporting.0.ReportingSetVisible(visible);
     }
     fn LayerContextSetVisible(&mut self, context: &mut LayerContext, visible: bool) {
-        context.0.SetVisible(visible);
+        context.SetVisible(visible);
     }
     fn ResourceProviderSetVisible(
         &mut self,
@@ -136,7 +136,7 @@ impl HostImplFServices for ActivationServices {
     fn ImageDecodeDarkModeFilter(
         &self,
         id: Option<HostImplDarkModeFilterId>,
-    ) -> Option<&(dyn DarkModeFilterBackend + 'static)> {
+    ) -> Option<&DarkModeFilter> {
         assert!(
             id.is_none(),
             "no dark-mode filter injected into this native assembly"
