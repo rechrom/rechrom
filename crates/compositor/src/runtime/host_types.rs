@@ -136,7 +136,7 @@ impl HostImplTypes for CpuCompositorTypes<SkRegion> {
     }
     fn QueueResidentImageDecode(
         manager: &mut <Self as crate::adapter::layer_tree_impl::LayerTreeTypes>::TileManager,
-        image: &crate::adapter::commit_state::MainDrawImage<Self>,
+        image: &layerize_commit::paint::DrawImage,
         callback: crate::adapter::layer_tree_host_impl::HostImageDecodeCallback,
         speculative: bool,
         context: &mut crate::adapter::layer_tree_host_impl::HostImplContext<'_, Self>,
@@ -430,7 +430,7 @@ fn AssertCpuClientCommit(
     >,
     state: &mut crate::cc::trees::commit_state::CommitState,
     unsafe_state: &crate::cc::trees::commit_state::ThreadUnsafeCommitState,
-    main: &mut super::sync::MainSynchronizationContext<'_, '_, crate::CompositorTypes>,
+    main: &mut super::sync::MainSynchronizationContext<'_, '_>,
     services: &mut super::host_services::CpuHostServices<crate::CompositorTypes>,
 ) {
     let mut context = crate::adapter::client_layer_tree_host_impl::ClientHostContext { services };

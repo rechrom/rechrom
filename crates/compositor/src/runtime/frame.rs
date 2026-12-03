@@ -9,16 +9,16 @@ use crate::adapter::{
     frame_data::FrameDataTypes,
     geometry::{PointF, Rect, RectF, Size, Vector2dF},
     layer_impl::{
-        LayerImplDrawQuad, LayerImplRenderPass, LayerImplSharedQuadState, LayerImplTypes,
+        LayerImplDrawQuad, LayerImplRenderPass, LayerImplSharedQuadState,
     },
     layer_tree_impl::Color4f,
     occlusion::SkBlendMode,
     property_types::{MaskFilterInfo, SubtreeCaptureId, ViewTransitionElementResourceId},
     render_surface_impl::{RenderSurfaceRenderPass, RenderSurfaceTypes},
-    solid_color_layer_impl::{SolidColorLayerImplTypes, SolidColorRenderPass},
-    surface_layer_impl::{SurfaceLayerImplTypes, SurfaceRenderPass},
+    solid_color_layer_impl::SolidColorRenderPass,
+    surface_layer_impl::SurfaceRenderPass,
     tile_based_layer_impl::{
-        TileBasedLayerImplTypes, TileBasedRenderPass, TileBasedSharedQuadState,
+        TileBasedRenderPass, TileBasedSharedQuadState,
     },
 };
 use layerize_commit::CommitTypes;
@@ -40,12 +40,7 @@ type DisplayList<B> = <Values<B> as FrameValueTypes>::PictureDisplayItemList;
 /// the family's commit values (as cc::LayerTreeHostImpl fills a
 /// viz::CompositorRenderPass with its gfx::Transform and FilterOperations).
 pub trait FrameTypes:
-    LayerImplTypes<
-        SharedQuadState = SharedQuadState<<Self as CommitTypes>::Transform>,
-        DrawQuad = DrawQuad<
-            <<Self as FrameTypes>::FrameValues as FrameValueTypes>::PictureDisplayItemList,
-        >,
-    > + FrameDataTypes<
+    CommitTypes + FrameDataTypes<
         RenderPassId = RenderPassId,
         SharedQuadStateHandle = SharedQuadStateHandle,
         DrawQuadHandle = DrawQuadHandle,
@@ -124,7 +119,7 @@ impl<L> LayerImplDrawQuad for DrawQuad<L> {
         DrawQuad::resource_id(self)
     }
 }
-impl<B: FrameTypes> LayerImplRenderPass<B> for CompositorRenderPass<Values<B>> {
+impl LayerImplRenderPass for crate::runtime::owner_types::RenderPass {
     fn AppendDebugBorderQuad(
         &mut self,
         state: SharedQuadStateHandle,
@@ -150,22 +145,20 @@ impl<B: FrameTypes> LayerImplRenderPass<B> for CompositorRenderPass<Values<B>> {
         );
     }
 }
-impl<B: FrameTypes + SolidColorLayerImplTypes> SolidColorRenderPass<B>
-    for CompositorRenderPass<Values<B>>
-{
+impl SolidColorRenderPass for crate::runtime::owner_types::RenderPass {
     fn CreateAndAppendSharedQuadState(&mut self) -> SharedQuadStateHandle {
         self.AppendSharedQuadState()
     }
     fn SharedQuadState(
         &self,
         id: SharedQuadStateHandle,
-    ) -> &SharedQuadState<<B as CommitTypes>::Transform> {
+    ) -> &crate::runtime::owner_types::SharedQuadState {
         CompositorRenderPass::SharedQuadState(self, id)
     }
     fn SharedQuadStateMutable(
         &mut self,
         id: SharedQuadStateHandle,
-    ) -> &mut SharedQuadState<<B as CommitTypes>::Transform> {
+    ) -> &mut crate::runtime::owner_types::SharedQuadState {
         CompositorRenderPass::SharedQuadStateMutable(self, id)
     }
     fn CreateAndAppendSolidColorDrawQuad(&mut self) -> DrawQuadHandle {
@@ -221,20 +214,13 @@ impl<B: FrameTypes + SolidColorLayerImplTypes> SolidColorRenderPass<B>
         );
     }
 }
-impl<B> SurfaceRenderPass<B> for CompositorRenderPass<Values<B>>
-where
-    B: FrameTypes
-        + SurfaceLayerImplTypes<
-            SurfaceRange = crate::runtime::types::SurfaceRange,
-            SurfaceId = crate::runtime::types::SurfaceId,
-        >,
-{
+impl SurfaceRenderPass for crate::runtime::owner_types::RenderPass {
     fn AppendSurfaceDrawQuad(
         &mut self,
-        state: B::SharedQuadStateHandle,
+        state: SharedQuadStateHandle,
         rect: Rect,
         visible: Rect,
-        range: &B::SurfaceRange,
+        range: &crate::runtime::owner_types::SurfaceRange,
         background_color: Color4f,
         stretch_content_to_fill_bounds: bool,
         is_reflection: bool,
@@ -253,10 +239,8 @@ where
         );
     }
 }
-impl<B: FrameTypes + TileBasedLayerImplTypes> TileBasedRenderPass<B>
-    for CompositorRenderPass<Values<B>>
-{
-    fn DrawQuad(&self, id: DrawQuadHandle) -> &DrawQuad<DisplayList<B>> {
+impl TileBasedRenderPass for crate::runtime::owner_types::RenderPass {
+    fn DrawQuad(&self, id: DrawQuadHandle) -> &crate::runtime::owner_types::DrawQuad {
         &self.quad_list[id.Index()]
     }
     fn CreateAndAppendDebugBorderDrawQuad(&mut self) -> DrawQuadHandle {
@@ -613,15 +597,12 @@ pub trait ViewTransitionGeometry {
     ) -> Self::ViewTransitionTransform;
 }
 
-impl<B> crate::adapter::picture_layer_impl::PictureRenderPass<B> for CompositorRenderPass<Values<B>>
-where B:FrameTypes+crate::adapter::picture_layer_impl::PictureLayerImplTypes,
-      Values<B>: FrameValueTypes<PictureDisplayItemList=<<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList>
-{
+impl crate::adapter::picture_layer_impl::PictureRenderPass for crate::runtime::owner_types::RenderPass {
  fn CreateAndAppendPictureDrawQuad(&mut self)->DrawQuadHandle {
   // Native default construction before SetNew. No fabricated display content.
   self.AppendMaterial(QuadMaterial::Picture{tex_coord_rect:RectF::default(),nearest_neighbor:false,content_rect:Rect::default(),contents_scale:0.0,image_animation_map:Default::default(),display_item_list:None,raster_inducing_scroll_offsets:Default::default()})
  }
- fn PictureDrawQuadSetNew(&mut self,quad:DrawQuadHandle,shared:SharedQuadStateHandle,geometry:Rect,visible:Rect,needs_blending:bool,texture:RectF,nearest:bool,quad_content:Rect,scale:f32,image_animation:std::collections::BTreeMap<crate::adapter::image_animation::PaintImageId,usize>,display_list:Option<Arc<<<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList>>,scroll_offsets:crate::adapter::prioritized_tile::ScrollOffsetMap){
+ fn PictureDrawQuadSetNew(&mut self,quad:DrawQuadHandle,shared:SharedQuadStateHandle,geometry:Rect,visible:Rect,needs_blending:bool,texture:RectF,nearest:bool,quad_content:Rect,scale:f32,image_animation:std::collections::BTreeMap<crate::adapter::image_animation::PaintImageId,usize>,display_list:Option<Arc<<crate::runtime::owner_types::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList>>,scroll_offsets:crate::adapter::prioritized_tile::ScrollOffsetMap){
   self.SetQuad(quad,shared,geometry,visible,needs_blending,QuadMaterial::Picture{tex_coord_rect:texture,nearest_neighbor:nearest,content_rect:quad_content,contents_scale:scale,image_animation_map:image_animation,display_item_list:display_list,raster_inducing_scroll_offsets:scroll_offsets});
  }
 }

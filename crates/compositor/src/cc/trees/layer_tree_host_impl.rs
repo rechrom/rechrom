@@ -6844,7 +6844,7 @@ mod source_chunk_g {
         pub fn QueueImageDecode(
             &mut self,
             request_id: i32,
-            image: &crate::adapter::commit_state::MainDrawImage<B>,
+            image: &layerize_commit::paint::DrawImage,
             speculative: bool,
             context: &mut HostImplContext<'_, B>,
         ) {
@@ -12777,7 +12777,7 @@ mod source_input_host {
             self.InputLayer(layer).GetAllowedTouchAction(rect)
         }
         fn LayerScrollTreeIndex(&mut self, layer: &InputLayerId) -> i32 {
-            crate::adapter::tree_sync::SyncImplLayer::<B>::scroll_tree_index(self.InputLayer(layer))
+            self.InputLayer(layer).impl_base().scroll_tree_index()
         }
         // Source: cc/trees/property_tree.cc:2073-2100.
         fn CollectScrollDeltas(
@@ -16941,7 +16941,7 @@ struct HostPictureSiblingTree<
     host: &'a dyn crate::adapter::picture_layer_impl::PictureLayerReadHost<B>,
 }
 impl<B: HostImplTypes + crate::adapter::picture_layer_impl::PictureLayerImplTypes>
-    crate::adapter::main_layer::MainLayerImplTree<B::Main> for HostPictureSiblingTree<'_, B>
+    layerize_commit::push_properties::MainLayerImplTree for HostPictureSiblingTree<'_, B>
 {
     fn source_frame_number(&self) -> i32 {
         self.tree.source_frame_number()
@@ -18394,7 +18394,6 @@ pub(crate) mod source_tile_manager_runtime {
         family: PhantomData<fn() -> SkRegion>,
     }
     impl LayerImplPushContext for ResourcePush<'_> {
-        type Types = Cpu;
         fn id(&self) -> LayerTreeId {
             self.id
         }
@@ -18417,7 +18416,7 @@ pub(crate) mod source_tile_manager_runtime {
     }
     struct CurrentPictureNotification<'a, 'p> {
         picture: &'a mut PictureResourceTileNotificationParts<'p>,
-        push: &'a mut dyn LayerImplPushContext<Types = Cpu>,
+        push: &'a mut dyn LayerImplPushContext,
     }
     impl PictureReleasedTileClient<Cpu>
         for CurrentPictureNotification<'_, '_>
@@ -19277,7 +19276,7 @@ pub(crate) mod source_tile_manager_runtime {
     struct CurrentFullPictureNotification<'a, 'p> {
         parts:
             &'a mut crate::cc::layers::picture_layer_impl::PictureTileNotificationParts<'p, Cpu>,
-        push: &'a mut dyn LayerImplPushContext<Types = Cpu>,
+        push: &'a mut dyn LayerImplPushContext,
     }
     impl HostPictureNotification<Cpu>
         for CurrentFullPictureNotification<'_, '_>

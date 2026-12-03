@@ -18,7 +18,7 @@ use super::{
 use crate::{
     adapter::{
         layer_impl::LayerImplOwner,
-        layer_tree_impl::{LayerTreeLayer, LayerTreeLayerContext},
+        layer_tree_impl::LayerTreeLayerContext,
     },
     cc::layers::layer_collections::OwnedLayerImplList,
     runtime::{

@@ -4,9 +4,9 @@
 use super::{
     geometry::{Rect, Size, SizeF},
     property_tree::PropertyTreeTransform,
-    region_backend::SkRegionBackend,
     resource_types::SharedImageFormat,
 };
+use compositor_tree::region_backend::SkRegionBackend;
 use crate::cc::base::region::Region;
 // Source dependency: ui/gfx/display_color_spaces.h:36-45.
 pub use compositor_frame::surface_id::ContentColorUsage;
@@ -158,9 +158,8 @@ pub trait HostImplTypes:
         LayerTraceValue = Self::HostTraceValue,
         Settings = crate::cc::trees::layer_tree_settings::LayerTreeSettings,
         BeginMainFrameReason = <Self as super::input_services::InputHostTypes>::BeginMainFrameReason,
-        Layer: super::render_surface_impl::RenderSurfaceLayer<Self> + HostMetadataLayer<Self> + HostImplLayer<Types=Self,Transform=<Self as layerize_commit::CommitTypes>::Transform,RegionBackend=<Self as layerize_commit::CommitTypes>::RegionBackend> + HostImplHitTestLayer<Self> + super::tree_sync::SyncImplLayer<Self> + HostDrawLayer<Self> + HostTileLayer<Self>,
-        LayerList: super::tree_sync::SyncLayerList<Self>,
-        PictureLayer: super::tree_sync::SyncPictureLayer + HostTilePictureLayer,
+        Layer: super::render_surface_impl::RenderSurfaceLayer<Self> + HostMetadataLayer<Self> + HostImplLayer<Types=Self,Transform=<Self as layerize_commit::CommitTypes>::Transform,RegionBackend=<Self as layerize_commit::CommitTypes>::RegionBackend> + HostImplHitTestLayer<Self> + HostDrawLayer<Self> + HostTileLayer<Self>,
+        PictureLayer: HostTilePictureLayer,
         RenderSurface: HostDrawSurface<Self> + HostScrollRenderSurface<Self>,
         ClientResourceProvider: HostUIResourceProvider<Self>,
         PresentationCallback=crate::adapter::presentation::Callback<Self::PresentationFeedback>,
@@ -188,7 +187,6 @@ pub trait HostImplTypes:
         LayerTreeSettings = crate::cc::trees::layer_tree_settings::LayerTreeSettings,
         InputHandler:HostImplInputHandler,
     > + super::paint_worklet::PaintWorkletTypes
-    + super::tree_sync::SyncTypes
     + super::render_metadata::RenderFrameMetadataTypes
     + super::unbounded::UnboundedTypes<LocalSurfaceId=<Self as layerize_commit::CommitTypes>::LocalSurfaceId,Transform=<Self as layerize_commit::CommitTypes>::Transform>
     + super::frame_data::FrameDataTypes<
@@ -230,7 +228,7 @@ pub trait HostImplTypes:
         task_limit:usize,running_on_renderer:bool,
         settings:crate::cc::tiles::tile_manager_settings::TileManagerSettings,
     )->Self::TileManager;
-    fn QueueResidentImageDecode(manager:&mut Self::TileManager,image:&crate::adapter::commit_state::MainDrawImage<Self>,callback:HostImageDecodeCallback,speculative:bool,context:&mut HostImplContext<'_,Self>);
+    fn QueueResidentImageDecode(manager:&mut Self::TileManager,image:&layerize_commit::paint::DrawImage,callback:HostImageDecodeCallback,speculative:bool,context:&mut HostImplContext<'_,Self>);
     fn DisallowResidentImageCheckering(manager:&mut Self::TileManager,image:&Self::PaintImage,context:&mut HostImplContext<'_,Self>);
     fn ConfigureResidentTileResources(host:&mut crate::cc::trees::layer_tree_host_impl::LayerTreeHostImpl<Self>,context:&mut HostImplContext<'_,Self>);
     fn ResidentTileDidActivate(manager:&mut Self::TileManager,context:&mut HostImplContext<'_,Self>);
@@ -1468,7 +1466,7 @@ pub trait HostImplFServices<B: HostImplTypes> {
 }
 // This trace-only live adapter has no main-thread layer owner or fallback path.
 pub struct HostPendingSynchronizationTrace<'a, B: HostImplTypes>(pub &'a dyn HostImplServices<B>);
-impl<B: HostImplTypes> crate::adapter::tree_sync::SynchronizationTrace
+impl<B: HostImplTypes> layerize_commit::main_callbacks::SynchronizationTrace
     for HostPendingSynchronizationTrace<'_, B>
 {
     fn TraceScope(&self, name: &str, count: Option<usize>) {
@@ -2154,11 +2152,11 @@ pub mod host_impl_chunk_g {
         fn TraceQueueImageDecode(&mut self, image: &B::PaintImage, frame_index: usize);
         fn CreateDrawImageForDecode(
             &mut self,
-            image: &crate::adapter::commit_state::MainDrawImage<B>,
+            image: &layerize_commit::paint::DrawImage,
             scale_adjustment: f32,
             frame_index: usize,
             color: HostTargetColorParams<B::ColorSpace>,
-        ) -> crate::adapter::commit_state::MainDrawImage<B>;
+        ) -> layerize_commit::paint::DrawImage;
         fn SendExplicitDecodeRequestsImmediately(&self) -> bool;
         fn DelegateNotifyImageDecodeRequestFinished(
             &mut self,

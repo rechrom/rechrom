@@ -10,7 +10,7 @@ use crate::{
     adapter::{
         geometry::{Point, PointF, Rect, RectF, ToEnclosingRect},
         input_types::ElementId,
-        layer_impl::{LayerImplContext, LayerImplTypes},
+        layer_impl::LayerImplContext,
         layer_tree_impl::LayerTreeId,
         scrollbar_layer_impl_base::*,
     },
@@ -28,8 +28,8 @@ use crate::{
     },
 };
 // Source: cc/layers/scrollbar_layer_impl_base.h:20-145. Native resident owner.
-pub struct ScrollbarLayerImplBase<B: LayerImplTypes> {
-    base_: LayerImpl<B>,
+pub struct ScrollbarLayerImplBase {
+    base_: LayerImpl,
     scroll_element_id_: ElementId,
     is_overlay_scrollbar_: bool,
     is_web_test_: bool,
@@ -48,24 +48,24 @@ pub struct ScrollbarLayerImplBase<B: LayerImplTypes> {
 }
 /// Actual sibling-only native scrollbar vtable. Every query gets the same live
 /// resident base and current tree borrow; implementations retain neither.
-pub trait ScrollbarLayerImplVirtual<B: LayerImplTypes> {
+pub trait ScrollbarLayerImplVirtual {
     // Source: cc/layers/scrollbar_layer_impl_base.h:68,75,77,112-115.
     fn ThumbThickness(
         &self,
-        base: &ScrollbarLayerImplBase<B>,
-        c: &dyn ScrollbarGeometryRead<B>,
+        base: &ScrollbarLayerImplBase,
+        c: &dyn ScrollbarGeometryRead,
     ) -> i32;
     fn TrackLength(
         &self,
-        base: &ScrollbarLayerImplBase<B>,
-        c: &dyn ScrollbarGeometryRead<B>,
+        base: &ScrollbarLayerImplBase,
+        c: &dyn ScrollbarGeometryRead,
     ) -> f32;
     fn MinimumThumbLength(
         &self,
-        base: &ScrollbarLayerImplBase<B>,
-        c: &dyn ScrollbarGeometryRead<B>,
+        base: &ScrollbarLayerImplBase,
+        c: &dyn ScrollbarGeometryRead,
     ) -> i32;
-    fn TrackStart(&self, base: &ScrollbarLayerImplBase<B>, c: &dyn ScrollbarGeometryRead<B>)
+    fn TrackStart(&self, base: &ScrollbarLayerImplBase, c: &dyn ScrollbarGeometryRead)
     -> i32;
     fn IsThumbResizable(&self) -> bool;
     // Source: cc/layers/scrollbar_layer_impl_base.h:73.
@@ -75,61 +75,61 @@ pub trait ScrollbarLayerImplVirtual<B: LayerImplTypes> {
     // Source: cc/layers/scrollbar_layer_impl_base.h:59-61.
     fn ComputeThumbQuadRect(
         &self,
-        base: &ScrollbarLayerImplBase<B>,
-        c: &dyn ScrollbarGeometryRead<B>,
+        base: &ScrollbarLayerImplBase,
+        c: &dyn ScrollbarGeometryRead,
     ) -> Rect {
         base.ComputeThumbQuadRect(self, c)
     }
     fn ComputeHitTestableThumbQuadRect(
         &self,
-        base: &ScrollbarLayerImplBase<B>,
-        c: &dyn ScrollbarGeometryRead<B>,
+        base: &ScrollbarLayerImplBase,
+        c: &dyn ScrollbarGeometryRead,
     ) -> Rect {
         base.ComputeHitTestableThumbQuadRect(self, c)
     }
     fn ComputeHitTestableExpandedThumbQuadRect(
         &self,
-        base: &ScrollbarLayerImplBase<B>,
-        c: &dyn ScrollbarGeometryRead<B>,
+        base: &ScrollbarLayerImplBase,
+        c: &dyn ScrollbarGeometryRead,
     ) -> Rect {
         base.ComputeHitTestableExpandedThumbQuadRect(self, c)
     }
     // Source: cc/layers/scrollbar_layer_impl_base.h:78-85,98.
-    fn BackButtonRect(&self, base: &ScrollbarLayerImplBase<B>) -> Rect {
+    fn BackButtonRect(&self, base: &ScrollbarLayerImplBase) -> Rect {
         base.BackButtonRect()
     }
-    fn ForwardButtonRect(&self, base: &ScrollbarLayerImplBase<B>) -> Rect {
+    fn ForwardButtonRect(&self, base: &ScrollbarLayerImplBase) -> Rect {
         base.ForwardButtonRect()
     }
-    fn BackTrackRect(&self, base: &ScrollbarLayerImplBase<B>) -> Rect {
+    fn BackTrackRect(&self, base: &ScrollbarLayerImplBase) -> Rect {
         base.BackTrackRect()
     }
-    fn ForwardTrackRect(&self, base: &ScrollbarLayerImplBase<B>) -> Rect {
+    fn ForwardTrackRect(&self, base: &ScrollbarLayerImplBase) -> Rect {
         base.ForwardTrackRect()
     }
-    fn SupportsDragSnapBack(&self, base: &ScrollbarLayerImplBase<B>) -> bool {
+    fn SupportsDragSnapBack(&self, base: &ScrollbarLayerImplBase) -> bool {
         base.SupportsDragSnapBack()
     }
-    fn JumpOnTrackClick(&self, base: &ScrollbarLayerImplBase<B>) -> bool {
+    fn JumpOnTrackClick(&self, base: &ScrollbarLayerImplBase) -> bool {
         base.JumpOnTrackClick()
     }
     fn OverlayScrollbarOpacity(
         &self,
-        base: &ScrollbarLayerImplBase<B>,
-        c: &dyn ScrollbarGeometryRead<B>,
+        base: &ScrollbarLayerImplBase,
+        c: &dyn ScrollbarGeometryRead,
     ) -> f32 {
         base.OverlayScrollbarOpacity(c)
     }
     fn IdentifyScrollbarPart(
         &self,
-        base: &ScrollbarLayerImplBase<B>,
+        base: &ScrollbarLayerImplBase,
         position: PointF,
-        c: &dyn ScrollbarGeometryRead<B>,
+        c: &dyn ScrollbarGeometryRead,
     ) -> ScrollbarPart {
         base.IdentifyScrollbarPart(self, position, c)
     }
 }
-impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
+impl ScrollbarLayerImplBase {
     // Source: cc/layers/scrollbar_layer_impl_base.h:105-109; cc/layers/scrollbar_layer_impl_base.cc:18-33.
     pub fn new(
         tree: LayerTreeId,
@@ -137,7 +137,7 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
         orientation: ScrollbarOrientation,
         left: bool,
         overlay: bool,
-        c: &mut LayerImplContext<'_, B>,
+        c: &mut LayerImplContext<'_>,
     ) -> Self {
         Self {
             base_: LayerImpl::new(tree, id, c),
@@ -157,16 +157,16 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
             shutdown_: false,
         }
     }
-    pub fn base(&self) -> &LayerImpl<B> {
+    pub fn base(&self) -> &LayerImpl {
         &self.base_
     }
-    pub fn base_mut(&mut self) -> &mut LayerImpl<B> {
+    pub fn base_mut(&mut self) -> &mut LayerImpl {
         &mut self.base_
     }
     // Source: cc/layers/scrollbar_layer_impl_base.h:110; cc/layers/scrollbar_layer_impl_base.cc:35-37.
     // Explicit before owned removal/drop: the source destructor requires the
     // actual live tree. It cannot be deferred until after that tree is gone.
-    pub fn Shutdown(&mut self, c: &mut ScrollbarLayerImplContext<'_, B>) {
+    pub fn Shutdown(&mut self, c: &mut ScrollbarLayerImplContext<'_>) {
         assert!(
             !self.shutdown_,
             "native scrollbar destructor executed twice"
@@ -178,8 +178,8 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
     pub fn CopyPropertiesTo(
         &self,
         target: &mut Self,
-        source: &crate::adapter::layer_impl::LayerImplReadContext<'_, B>,
-        c: &mut ScrollbarLayerImplContext<'_, B>,
+        source: &crate::adapter::layer_impl::LayerImplReadContext<'_>,
+        c: &mut ScrollbarLayerImplContext<'_>,
     ) {
         self.base_
             .CopyPropertiesTo(&mut target.base_, source, &mut c.Base());
@@ -218,7 +218,7 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
     pub fn SetScrollElementId(
         &mut self,
         value: ElementId,
-        c: &mut ScrollbarLayerImplContext<'_, B>,
+        c: &mut ScrollbarLayerImplContext<'_>,
     ) {
         if self.scroll_element_id_ == value {
             return;
@@ -234,12 +234,12 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
         self.scroll_element_id_ = value;
     }
     // Source: cc/layers/scrollbar_layer_impl_base.h:30; cc/layers/scrollbar_layer_impl_base.cc:79-86.
-    pub fn SetCurrentPos(&mut self, value: f32, c: &mut LayerImplContext<'_, B>) -> bool {
+    pub fn SetCurrentPos(&mut self, value: f32, c: &mut LayerImplContext<'_>) -> bool {
         let (base, mut fields) = self.SplitGeometryFields();
         fields.SetCurrentPos(base, value, c)
     }
     // Source: cc/layers/scrollbar_layer_impl_base.h:52; cc/layers/scrollbar_layer_impl_base.cc:88-113.
-    pub fn CanScrollOrientation(&self, c: &dyn ScrollbarGeometryRead<B>) -> bool {
+    pub fn CanScrollOrientation(&self, c: &dyn ScrollbarGeometryRead) -> bool {
         let node = c
             .PropertyTrees()
             .scroll_tree()
@@ -259,16 +259,16 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
             && self.clip_layer_length() < self.scroll_layer_length()
     }
     // Source: cc/layers/scrollbar_layer_impl_base.h:33; cc/layers/scrollbar_layer_impl_base.cc:115-121.
-    pub fn SetVerticalAdjust(&mut self, value: f32, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetVerticalAdjust(&mut self, value: f32, c: &mut LayerImplContext<'_>) {
         let (base, mut fields) = self.SplitGeometryFields();
         fields.SetVerticalAdjust(base, value, c)
     }
     // Source: cc/layers/scrollbar_layer_impl_base.h:31; cc/layers/scrollbar_layer_impl_base.cc:123-132.
     pub fn SetClipLayerLength(
         &mut self,
-        delegate: &(impl ScrollbarLayerImplVirtual<B> + ?Sized),
+        delegate: &(impl ScrollbarLayerImplVirtual + ?Sized),
         value: f32,
-        c: &mut ScrollbarLayerImplContext<'_, B>,
+        c: &mut ScrollbarLayerImplContext<'_>,
     ) {
         let (base, mut fields) = self.SplitGeometryFields();
         fields.SetClipLayerLength(base, value, c, |c| delegate.GetScrollbarAnimator(c));
@@ -276,15 +276,15 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
     // Source: cc/layers/scrollbar_layer_impl_base.h:32; cc/layers/scrollbar_layer_impl_base.cc:134-145.
     pub fn SetScrollLayerLength(
         &mut self,
-        delegate: &(impl ScrollbarLayerImplVirtual<B> + ?Sized),
+        delegate: &(impl ScrollbarLayerImplVirtual + ?Sized),
         value: f32,
-        c: &mut ScrollbarLayerImplContext<'_, B>,
+        c: &mut ScrollbarLayerImplContext<'_>,
     ) {
         let (base, mut fields) = self.SplitGeometryFields();
         fields.SetScrollLayerLength(base, value, c, |c| delegate.GetScrollbarAnimator(c));
     }
     // Source: cc/layers/scrollbar_layer_impl_base.h:66; cc/layers/scrollbar_layer_impl_base.cc:147-153.
-    pub fn SetThumbThicknessScaleFactor(&mut self, value: f32, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetThumbThicknessScaleFactor(&mut self, value: f32, c: &mut LayerImplContext<'_>) {
         let (base, mut fields) = self.SplitGeometryFields();
         fields.SetThumbThicknessScaleFactor(base, value, c);
     }
@@ -293,9 +293,9 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
     // explanatory diagram (157-218) changes no data/control flow.
     fn ComputeThumbQuadRectWithThumbThicknessScale(
         &self,
-        delegate: &(impl ScrollbarLayerImplVirtual<B> + ?Sized),
+        delegate: &(impl ScrollbarLayerImplVirtual + ?Sized),
         scale: f32,
-        c: &dyn ScrollbarGeometryRead<B>,
+        c: &dyn ScrollbarGeometryRead,
     ) -> Rect {
         let track_length = delegate.TrackLength(self, c);
         let thumb_length = self.ThumbLength(delegate, c);
@@ -338,8 +338,8 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
     // Source: cc/layers/scrollbar_layer_impl_base.h:61; cc/layers/scrollbar_layer_impl_base.cc:259-263.
     pub fn ComputeHitTestableExpandedThumbQuadRect(
         &self,
-        delegate: &(impl ScrollbarLayerImplVirtual<B> + ?Sized),
-        c: &dyn ScrollbarGeometryRead<B>,
+        delegate: &(impl ScrollbarLayerImplVirtual + ?Sized),
+        c: &dyn ScrollbarGeometryRead,
     ) -> Rect {
         debug_assert!(self.is_overlay_scrollbar());
         self.ComputeThumbQuadRectWithThumbThicknessScale(delegate, 1., c)
@@ -347,8 +347,8 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
     // Source: cc/layers/scrollbar_layer_impl_base.h:59; cc/layers/scrollbar_layer_impl_base.cc:265-268.
     pub fn ComputeThumbQuadRect(
         &self,
-        delegate: &(impl ScrollbarLayerImplVirtual<B> + ?Sized),
-        c: &dyn ScrollbarGeometryRead<B>,
+        delegate: &(impl ScrollbarLayerImplVirtual + ?Sized),
+        c: &dyn ScrollbarGeometryRead,
     ) -> Rect {
         self.ComputeThumbQuadRectWithThumbThicknessScale(
             delegate,
@@ -359,8 +359,8 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
     // Source: cc/layers/scrollbar_layer_impl_base.h:60; cc/layers/scrollbar_layer_impl_base.cc:270-272.
     pub fn ComputeHitTestableThumbQuadRect(
         &self,
-        delegate: &(impl ScrollbarLayerImplVirtual<B> + ?Sized),
-        c: &dyn ScrollbarGeometryRead<B>,
+        delegate: &(impl ScrollbarLayerImplVirtual + ?Sized),
+        c: &dyn ScrollbarGeometryRead,
     ) -> Rect {
         delegate.ComputeThumbQuadRect(self, c)
     }
@@ -369,7 +369,7 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
         &mut self,
         opacity: f32,
         fade_out: bool,
-        c: &mut ScrollbarLayerImplContext<'_, B>,
+        c: &mut ScrollbarLayerImplContext<'_>,
     ) {
         self.SetOverlayScrollbarLayerOpacityAnimatedWithContext(opacity, fade_out, c)
     }
@@ -379,7 +379,7 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
         &mut self,
         opacity: f32,
         fade_out: bool,
-        c: &mut (impl ScrollbarOpacityContext<B> + ?Sized),
+        c: &mut (impl ScrollbarOpacityContext + ?Sized),
     ) {
         let mut trace = browser_tracing::span(
             "compositor.animation",
@@ -416,15 +416,15 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
         self.property_changed_for_other_reasons_ |= !fade_out;
     }
     // Source: cc/layers/scrollbar_layer_impl_base.h:73; cc/layers/scrollbar_layer_impl_base.cc:308-311.
-    pub fn GetScrollbarAnimator(&self, c: &dyn ScrollbarGeometryRead<B>) -> ScrollbarAnimator {
+    pub fn GetScrollbarAnimator(&self, c: &dyn ScrollbarGeometryRead) -> ScrollbarAnimator {
         self.GetScrollbarAnimatorWithStyle(c)
     }
     // Source: cc/layers/scrollbar_layer_impl_base.h:102; cc/layers/scrollbar_layer_impl_base.cc:313-315.
-    pub fn GetIdleThicknessScale(&self, c: &dyn ScrollbarGeometryRead<B>) -> f32 {
+    pub fn GetIdleThicknessScale(&self, c: &dyn ScrollbarGeometryRead) -> f32 {
         c.Settings().idle_thickness_scale
     }
     // Source: cc/layers/scrollbar_layer_impl_base.h:92; cc/layers/scrollbar_layer_impl_base.cc:317-325.
-    pub fn SetHasFindInPageTickmarks(&mut self, value: bool, c: &mut LayerImplContext<'_, B>) {
+    pub fn SetHasFindInPageTickmarks(&mut self, value: bool, c: &mut LayerImplContext<'_>) {
         if self.has_find_in_page_tickmarks_ == value {
             return;
         }
@@ -433,7 +433,7 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
         self.base_.NoteLayerPropertyChanged(c);
     }
     // Source: cc/layers/scrollbar_layer_impl_base.h:98; cc/layers/scrollbar_layer_impl_base.cc:327-329.
-    pub fn OverlayScrollbarOpacity(&self, c: &dyn ScrollbarGeometryRead<B>) -> f32 {
+    pub fn OverlayScrollbarOpacity(&self, c: &dyn ScrollbarGeometryRead) -> f32 {
         self.base_.OpacityForPropertyTrees(c.PropertyTrees())
     }
     // Source: cc/layers/scrollbar_layer_impl_base.h:82; cc/layers/scrollbar_layer_impl_base.cc:331-333.
@@ -445,18 +445,18 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
         false
     }
     // Source: cc/layers/scrollbar_layer_impl_base.h:100; cc/layers/scrollbar_layer_impl_base.cc:339-341.
-    pub fn IsFluentScrollbarEnabled(&self, c: &dyn ScrollbarGeometryRead<B>) -> bool {
+    pub fn IsFluentScrollbarEnabled(&self, c: &dyn ScrollbarGeometryRead) -> bool {
         c.Settings().enable_fluent_scrollbar
     }
     // Source: cc/layers/scrollbar_layer_impl_base.h:101; cc/layers/scrollbar_layer_impl_base.cc:343-345.
-    pub fn IsFluentOverlayScrollbarEnabled(&self, c: &dyn ScrollbarGeometryRead<B>) -> bool {
+    pub fn IsFluentOverlayScrollbarEnabled(&self, c: &dyn ScrollbarGeometryRead) -> bool {
         self.IsFluentOverlayScrollbarEnabledWithStyle(c)
     }
     // Source: cc/layers/scrollbar_layer_impl_base.h:76; cc/layers/scrollbar_layer_impl_base.cc:347-351.
     pub fn ThumbLength(
         &self,
-        delegate: &(impl ScrollbarLayerImplVirtual<B> + ?Sized),
-        c: &dyn ScrollbarGeometryRead<B>,
+        delegate: &(impl ScrollbarLayerImplVirtual + ?Sized),
+        c: &dyn ScrollbarGeometryRead,
     ) -> i32 {
         ScrollUtils::CalculateScrollbarThumbLength(
             self.scroll_layer_length() as i32,
@@ -484,9 +484,9 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
     // Source: cc/layers/scrollbar_layer_impl_base.h:84-85; cc/layers/scrollbar_layer_impl_base.cc:369-394.
     pub fn IdentifyScrollbarPart(
         &self,
-        delegate: &(impl ScrollbarLayerImplVirtual<B> + ?Sized),
+        delegate: &(impl ScrollbarLayerImplVirtual + ?Sized),
         position: PointF,
-        c: &dyn ScrollbarGeometryRead<B>,
+        c: &dyn ScrollbarGeometryRead,
     ) -> ScrollbarPart {
         let point = Point::new(position.x() as i32, position.y() as i32);
         if delegate.BackButtonRect(self).ContainsPoint(point) {
@@ -510,7 +510,7 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
         ScrollbarPart::kNoPart
     }
 }
-impl<B: LayerImplTypes> Drop for ScrollbarLayerImplBase<B> {
+impl Drop for ScrollbarLayerImplBase {
     fn drop(&mut self) {
         assert!(
             self.shutdown_,
@@ -519,7 +519,7 @@ impl<B: LayerImplTypes> Drop for ScrollbarLayerImplBase<B> {
     }
 }
 
-impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
+impl ScrollbarLayerImplBase {
     // Source: cc/layers/scrollbar_layer_impl_base.h:35-35.
     pub fn current_pos(&self) -> f32 {
         self.current_pos_
@@ -572,22 +572,22 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
 
 /// Native checked base-pointer casts, resolved only on the actual resident
 /// most-derived owned layer. Implementations perform field projection only.
-pub trait ScrollbarLayerImplOwner<B: LayerImplTypes> {
-    fn AsScrollbarBase(&self) -> Option<&ScrollbarLayerImplBase<B>>;
-    fn AsScrollbarBaseMutable(&mut self) -> Option<&mut ScrollbarLayerImplBase<B>>;
+pub trait ScrollbarLayerImplOwner {
+    fn AsScrollbarBase(&self) -> Option<&ScrollbarLayerImplBase>;
+    fn AsScrollbarBaseMutable(&mut self) -> Option<&mut ScrollbarLayerImplBase>;
 }
 // Source: cc/layers/scrollbar_layer_impl_base.h:148-151.
-pub fn ToScrollbarLayerMutable<B: LayerImplTypes, L: ScrollbarLayerImplOwner<B> + ?Sized>(
+pub fn ToScrollbarLayerMutable<L: ScrollbarLayerImplOwner + ?Sized>(
     layer: &mut L,
-) -> &mut ScrollbarLayerImplBase<B> {
+) -> &mut ScrollbarLayerImplBase {
     let result = layer.AsScrollbarBaseMutable();
     debug_assert!(result.is_some());
     result.expect("native scrollbar static_cast precondition")
 }
 // Source: cc/layers/scrollbar_layer_impl_base.h:153-156.
-pub fn ToScrollbarLayer<B: LayerImplTypes, L: ScrollbarLayerImplOwner<B> + ?Sized>(
+pub fn ToScrollbarLayer<L: ScrollbarLayerImplOwner + ?Sized>(
     layer: &L,
-) -> &ScrollbarLayerImplBase<B> {
+) -> &ScrollbarLayerImplBase {
     let result = layer.AsScrollbarBase();
     debug_assert!(result.is_some());
     result.expect("native scrollbar static_cast precondition")
@@ -595,7 +595,7 @@ pub fn ToScrollbarLayer<B: LayerImplTypes, L: ScrollbarLayerImplOwner<B> + ?Size
 // Source: cc/layers/scrollbar_layer_impl_base.h:158.
 pub use crate::adapter::layer_tree_impl::ScrollbarSet;
 
-impl<B: LayerImplTypes> ScrollbarLayerImplOwner<B> for ScrollbarLayerImplBase<B> {
+impl ScrollbarLayerImplOwner for ScrollbarLayerImplBase {
     fn AsScrollbarBase(&self) -> Option<&Self> {
         Some(self)
     }
@@ -603,13 +603,13 @@ impl<B: LayerImplTypes> ScrollbarLayerImplOwner<B> for ScrollbarLayerImplBase<B>
         Some(self)
     }
 }
-impl<B: LayerImplTypes> crate::adapter::layer_impl::LayerImplOwner<B>
-    for ScrollbarLayerImplBase<B>
+impl crate::adapter::layer_impl::LayerImplOwner
+    for ScrollbarLayerImplBase
 {
-    fn impl_base(&self) -> &LayerImpl<B> {
+    fn impl_base(&self) -> &LayerImpl {
         self.base()
     }
-    fn impl_base_mut(&mut self) -> &mut LayerImpl<B> {
+    fn impl_base_mut(&mut self) -> &mut LayerImpl {
         self.base_mut()
     }
 }
@@ -628,8 +628,8 @@ pub struct ScrollbarGeometryFields<'a> {
     property_changed: &'a mut bool,
     thumb_thickness_scale: &'a mut f32,
 }
-impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
-    pub fn SplitGeometryFields(&mut self) -> (&mut LayerImpl<B>, ScrollbarGeometryFields<'_>) {
+impl ScrollbarLayerImplBase {
+    pub fn SplitGeometryFields(&mut self) -> (&mut LayerImpl, ScrollbarGeometryFields<'_>) {
         (
             &mut self.base_,
             ScrollbarGeometryFields {
@@ -651,12 +651,9 @@ impl ScrollbarGeometryFields<'_> {
         *self.thumb_thickness_scale
     }
     // Source: cc/layers/scrollbar_layer_impl_base.cc:147-153.
-    pub fn SetThumbThicknessScaleFactor<
-        B: LayerImplTypes,
-        C: crate::adapter::layer_impl::LayerImplPushContext<Types = B> + ?Sized,
-    >(
+    pub fn SetThumbThicknessScaleFactor<C: crate::adapter::layer_impl::LayerImplPushContext + ?Sized>(
         &mut self,
-        base: &mut LayerImpl<B>,
+        base: &mut LayerImpl,
         value: f32,
         c: &mut C,
     ) {
@@ -671,12 +668,9 @@ impl ScrollbarGeometryFields<'_> {
         *self.orientation
     }
     // Source: cc/layers/scrollbar_layer_impl_base.cc:78-86.
-    pub fn SetCurrentPos<
-        B: LayerImplTypes,
-        C: crate::adapter::layer_impl::LayerImplPushContext<Types = B> + ?Sized,
-    >(
+    pub fn SetCurrentPos<C: crate::adapter::layer_impl::LayerImplPushContext + ?Sized>(
         &mut self,
-        base: &mut LayerImpl<B>,
+        base: &mut LayerImpl,
         value: f32,
         c: &mut C,
     ) -> bool {
@@ -689,12 +683,9 @@ impl ScrollbarGeometryFields<'_> {
         true
     }
     // Source: cc/layers/scrollbar_layer_impl_base.cc:115-121.
-    pub fn SetVerticalAdjust<
-        B: LayerImplTypes,
-        C: crate::adapter::layer_impl::LayerImplPushContext<Types = B> + ?Sized,
-    >(
+    pub fn SetVerticalAdjust<C: crate::adapter::layer_impl::LayerImplPushContext + ?Sized>(
         &mut self,
-        base: &mut LayerImpl<B>,
+        base: &mut LayerImpl,
         value: f32,
         c: &mut C,
     ) {
@@ -706,9 +697,9 @@ impl ScrollbarGeometryFields<'_> {
         base.NoteLayerPropertyChangedWithPushContext(c);
     }
     // Source: cc/layers/scrollbar_layer_impl_base.cc:123-132.
-    pub fn SetClipLayerLength<B: LayerImplTypes, C: ScrollbarGeometryContext<B> + ?Sized>(
+    pub fn SetClipLayerLength<C: ScrollbarGeometryContext + ?Sized>(
         &mut self,
-        base: &mut LayerImpl<B>,
+        base: &mut LayerImpl,
         value: f32,
         c: &mut C,
         animator: impl FnOnce(&C) -> ScrollbarAnimator,
@@ -724,9 +715,9 @@ impl ScrollbarGeometryFields<'_> {
         }
     }
     // Source: cc/layers/scrollbar_layer_impl_base.cc:134-145.
-    pub fn SetScrollLayerLength<B: LayerImplTypes, C: ScrollbarGeometryContext<B> + ?Sized>(
+    pub fn SetScrollLayerLength<C: ScrollbarGeometryContext + ?Sized>(
         &mut self,
-        base: &mut LayerImpl<B>,
+        base: &mut LayerImpl,
         value: f32,
         c: &mut C,
         animator: impl FnOnce(&C) -> ScrollbarAnimator,
@@ -743,7 +734,7 @@ impl ScrollbarGeometryFields<'_> {
     }
 }
 
-impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
+impl ScrollbarLayerImplBase {
     // Source: cc/layers/scrollbar_layer_impl_base.cc:308-311. Same native base
     // query, with only its actual readonly style capability lent.
     pub fn GetScrollbarAnimatorWithStyle(
@@ -759,12 +750,12 @@ impl<B: LayerImplTypes> ScrollbarLayerImplBase<B> {
 }
 
 /// Exactly the selected native scrollbar split into its two resident parts.
-pub struct ScrollbarGeometryReceiver<'a, 'g, B: LayerImplTypes> {
-    pub base: &'a mut LayerImpl<B>,
+pub struct ScrollbarGeometryReceiver<'a, 'g> {
+    pub base: &'a mut LayerImpl,
     pub geometry: &'a mut ScrollbarGeometryFields<'g>,
 }
-impl<B: LayerImplTypes> crate::adapter::layer_tree_impl::LayerTreeScrollbarGeometry<B>
-    for ScrollbarGeometryReceiver<'_, '_, B>
+impl crate::adapter::layer_tree_impl::LayerTreeScrollbarGeometry
+    for ScrollbarGeometryReceiver<'_, '_>
 {
     fn is_overlay_scrollbar(&self) -> bool {
         *self.geometry.overlay
@@ -778,24 +769,24 @@ impl<B: LayerImplTypes> crate::adapter::layer_tree_impl::LayerTreeScrollbarGeome
     fn SetThumbThicknessScaleFactor(
         &mut self,
         value: f32,
-        c: &mut dyn ScrollbarGeometryContext<B>,
+        c: &mut dyn ScrollbarGeometryContext,
     ) {
         self.geometry
             .SetThumbThicknessScaleFactor(self.base, value, c);
     }
 
-    fn SetCurrentPos(&mut self, value: f32, c: &mut dyn ScrollbarGeometryContext<B>) {
+    fn SetCurrentPos(&mut self, value: f32, c: &mut dyn ScrollbarGeometryContext) {
         self.geometry.SetCurrentPos(self.base, value, c);
     }
-    fn SetClipLayerLength(&mut self, value: f32, c: &mut dyn ScrollbarGeometryContext<B>) {
+    fn SetClipLayerLength(&mut self, value: f32, c: &mut dyn ScrollbarGeometryContext) {
         self.geometry
             .SetClipLayerLength(self.base, value, c, |c| c.ScrollbarAnimator());
     }
-    fn SetScrollLayerLength(&mut self, value: f32, c: &mut dyn ScrollbarGeometryContext<B>) {
+    fn SetScrollLayerLength(&mut self, value: f32, c: &mut dyn ScrollbarGeometryContext) {
         self.geometry
             .SetScrollLayerLength(self.base, value, c, |c| c.ScrollbarAnimator());
     }
-    fn SetVerticalAdjust(&mut self, value: f32, c: &mut dyn ScrollbarGeometryContext<B>) {
+    fn SetVerticalAdjust(&mut self, value: f32, c: &mut dyn ScrollbarGeometryContext) {
         self.geometry.SetVerticalAdjust(self.base, value, c);
     }
 }

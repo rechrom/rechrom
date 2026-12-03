@@ -1,21 +1,21 @@
 //! Call-scoped actual scrollbar tree fields and callbacks; no owner is retained.
 use super::input_types::ElementId;
-use super::layer_impl::{LayerImplContext, LayerImplServices, LayerImplTree, LayerImplTypes};
+use super::layer_impl::{LayerImplContext, LayerImplServices, LayerImplTree, };
 use crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase;
-pub trait ScrollbarLayerImplTree<B: LayerImplTypes>: LayerImplTree<B> {
+pub trait ScrollbarLayerImplTree: LayerImplTree {
     /// Source LayerTreeImpl::{UnregisterScrollbar,RegisterScrollbar}. The
     /// receiver is the actual split-borrowed resident layer, including callbacks.
-    fn UnregisterScrollbar(&mut self, layer: &mut ScrollbarLayerImplBase<B>);
-    fn RegisterScrollbar(&mut self, layer: &mut ScrollbarLayerImplBase<B>);
+    fn UnregisterScrollbar(&mut self, layer: &mut ScrollbarLayerImplBase);
+    fn RegisterScrollbar(&mut self, layer: &mut ScrollbarLayerImplBase);
     fn RequestShowScrollbars(&mut self, element: ElementId);
     fn TreeAnimationsInVizInVizProcess(&self) -> bool;
 }
-pub struct ScrollbarLayerImplContext<'a, B: LayerImplTypes> {
-    pub tree: &'a mut dyn ScrollbarLayerImplTree<B>,
-    pub services: &'a mut dyn LayerImplServices<B>,
+pub struct ScrollbarLayerImplContext<'a> {
+    pub tree: &'a mut dyn ScrollbarLayerImplTree,
+    pub services: &'a mut dyn LayerImplServices,
 }
-impl<B: LayerImplTypes> ScrollbarLayerImplContext<'_, B> {
-    pub fn Base(&mut self) -> LayerImplContext<'_, B> {
+impl ScrollbarLayerImplContext<'_> {
+    pub fn Base(&mut self) -> LayerImplContext<'_> {
         LayerImplContext {
             tree: self.tree,
             services: self.services,
@@ -29,15 +29,14 @@ pub trait ScrollbarGeometryStyle {
     fn ScrollbarAnimator(&self) -> crate::cc::trees::layer_tree_settings::ScrollbarAnimator;
     fn IsFluentOverlayScrollbarEnabled(&self) -> bool;
 }
-pub trait ScrollbarGeometryContext<B: super::layer_tree_impl::LayerTreeTypes>:
-    super::layer_impl::LayerImplPushContext<Types = B> + ScrollbarGeometryStyle
+pub trait ScrollbarGeometryContext:
+    super::layer_impl::LayerImplPushContext + ScrollbarGeometryStyle
 {
     fn RequestShowScrollbars(&mut self, element: ElementId);
 }
-impl<B: LayerImplTypes> super::layer_impl::LayerImplPushContext
-    for ScrollbarLayerImplContext<'_, B>
+impl super::layer_impl::LayerImplPushContext
+    for ScrollbarLayerImplContext<'_>
 {
-    type Types = B;
     fn id(&self) -> super::layer_tree_impl::LayerTreeId {
         self.tree.id()
     }
@@ -57,7 +56,7 @@ impl<B: LayerImplTypes> super::layer_impl::LayerImplPushContext
         self.tree.set_needs_update_draw_properties()
     }
 }
-impl<B: LayerImplTypes> ScrollbarGeometryStyle for ScrollbarLayerImplContext<'_, B> {
+impl ScrollbarGeometryStyle for ScrollbarLayerImplContext<'_> {
     fn ScrollbarAnimator(&self) -> crate::cc::trees::layer_tree_settings::ScrollbarAnimator {
         self.tree.settings().scrollbar_animator
     }
@@ -65,7 +64,7 @@ impl<B: LayerImplTypes> ScrollbarGeometryStyle for ScrollbarLayerImplContext<'_,
         self.tree.settings().enable_fluent_overlay_scrollbar
     }
 }
-impl<B: LayerImplTypes> ScrollbarGeometryStyle for super::layer_impl::LayerImplContext<'_, B> {
+impl ScrollbarGeometryStyle for super::layer_impl::LayerImplContext<'_> {
     fn ScrollbarAnimator(&self) -> crate::cc::trees::layer_tree_settings::ScrollbarAnimator {
         self.tree.settings().scrollbar_animator
     }
@@ -73,7 +72,7 @@ impl<B: LayerImplTypes> ScrollbarGeometryStyle for super::layer_impl::LayerImplC
         self.tree.settings().enable_fluent_overlay_scrollbar
     }
 }
-impl<B: LayerImplTypes> ScrollbarGeometryContext<B> for ScrollbarLayerImplContext<'_, B> {
+impl ScrollbarGeometryContext for ScrollbarLayerImplContext<'_> {
     fn RequestShowScrollbars(&mut self, id: ElementId) {
         self.tree.RequestShowScrollbars(id)
     }
@@ -81,20 +80,20 @@ impl<B: LayerImplTypes> ScrollbarGeometryContext<B> for ScrollbarLayerImplContex
 
 /// Exact properties touched by native scrollbar opacity updates. No layer
 /// table, input owner, task client or callback registration is exposed here.
-pub trait ScrollbarOpacityContext<B: super::layer_tree_impl::LayerTreeTypes> {
+pub trait ScrollbarOpacityContext {
     fn trees_in_viz_in_viz_process(&self) -> bool;
     fn TreeAnimationsInVizInVizProcess(&self) -> bool;
-    fn property_trees_mut(&mut self) -> &mut super::layer_tree_impl::PropertyTreesFor<B>;
+    fn property_trees_mut(&mut self) -> &mut super::layer_tree_impl::PropertyTreesFor;
     fn set_needs_update_draw_properties(&mut self);
 }
-impl<B: LayerImplTypes> ScrollbarOpacityContext<B> for ScrollbarLayerImplContext<'_, B> {
+impl ScrollbarOpacityContext for ScrollbarLayerImplContext<'_> {
     fn trees_in_viz_in_viz_process(&self) -> bool {
         self.tree.settings().trees_in_viz_in_viz_process
     }
     fn TreeAnimationsInVizInVizProcess(&self) -> bool {
         self.tree.TreeAnimationsInVizInVizProcess()
     }
-    fn property_trees_mut(&mut self) -> &mut super::layer_tree_impl::PropertyTreesFor<B> {
+    fn property_trees_mut(&mut self) -> &mut super::layer_tree_impl::PropertyTreesFor {
         self.tree.property_trees_mut()
     }
     fn set_needs_update_draw_properties(&mut self) {
@@ -104,8 +103,8 @@ impl<B: LayerImplTypes> ScrollbarOpacityContext<B> for ScrollbarLayerImplContext
 
 /// The source LTI registration body borrows its actual registry and callbacks.
 /// No layer lookup escapes the current receiver/remaining-storage scope.
-pub trait ScrollbarRegistrationContext<B: LayerImplTypes>:
-    ScrollbarGeometryStyle + ScrollbarOpacityContext<B>
+pub trait ScrollbarRegistrationContext:
+    ScrollbarGeometryStyle + ScrollbarOpacityContext
 {
     fn IsActiveTree(&self) -> bool;
     fn Registry(
@@ -117,16 +116,16 @@ pub trait ScrollbarRegistrationContext<B: LayerImplTypes>:
         ElementId,
         crate::cc::trees::layer_tree_impl::ScrollbarLayerIds,
     >;
-    fn PropertyTrees(&self) -> &super::layer_tree_impl::PropertyTreesFor<B>;
+    fn PropertyTrees(&self) -> &super::layer_tree_impl::PropertyTreesFor;
     fn DidRegisterScrollbarLayer(
         &mut self,
         id: ElementId,
         orientation: crate::cc::input::scrollbar::ScrollbarOrientation,
     );
-    fn DidUnregisterScrollbarLayer(&mut self, layer: &mut ScrollbarLayerImplBase<B>);
+    fn DidUnregisterScrollbarLayer(&mut self, layer: &mut ScrollbarLayerImplBase);
     fn RegisterScrollbarAnimationController(
         &mut self,
-        layer: &mut ScrollbarLayerImplBase<B>,
+        layer: &mut ScrollbarLayerImplBase,
         opacity: f32,
     );
 }
@@ -134,12 +133,12 @@ pub trait ScrollbarRegistrationContext<B: LayerImplTypes>:
 /// Source scrollbar geometry reads only its current property trees and settings.
 /// This short borrow replaces the source layer->tree pointer access, not the
 /// entire mutable LayerImplContext or any cached layer/tree projection.
-pub trait ScrollbarGeometryRead<B: LayerImplTypes>: ScrollbarGeometryStyle {
-    fn PropertyTrees(&self) -> &super::layer_tree_impl::PropertyTreesFor<B>;
+pub trait ScrollbarGeometryRead: ScrollbarGeometryStyle {
+    fn PropertyTrees(&self) -> &super::layer_tree_impl::PropertyTreesFor;
     fn Settings(&self) -> &crate::cc::trees::layer_tree_settings::LayerTreeSettings;
 }
-impl<B: LayerImplTypes> ScrollbarGeometryRead<B> for LayerImplContext<'_, B> {
-    fn PropertyTrees(&self) -> &super::layer_tree_impl::PropertyTreesFor<B> {
+impl ScrollbarGeometryRead for LayerImplContext<'_> {
+    fn PropertyTrees(&self) -> &super::layer_tree_impl::PropertyTreesFor {
         self.tree.property_trees()
     }
     fn Settings(&self) -> &crate::cc::trees::layer_tree_settings::LayerTreeSettings {

@@ -4,8 +4,8 @@ use super::{
     geometry::{Rect, Size},
     property_tree::{PropertyTreeCopyOutputRequest, PropertyTreeFilters},
     property_types::PropertyPath,
-    region_backend::SkRegionBackend,
 };
+use compositor_tree::region_backend::SkRegionBackend;
 use crate::cc::{base::region::Region, input::touch_action::TouchAction};
 // Source dependency: cc/layers/heads_up_display_layer.h:20-24,27-31.
 #[derive(Clone, Copy, Debug)]

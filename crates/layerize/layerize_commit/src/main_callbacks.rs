@@ -27,8 +27,9 @@ impl DidScrollCallback {
 /// LayerTreeHostImpl::FinishCommit runs with the main paint services lent to
 /// the commit. Moved from compositor/src/adapter/tree_sync.rs, which
 /// re-exports it.
-/// Kept: impl family (compositor plan). Implemented by the main paint
-/// services and by the compositor's two synchronization contexts.
+/// Kept: several implementations: the main paint
+/// services, the compositor's commit MainSynchronizationContext and its
+/// LayerTreeHostImpl draw services.
 pub trait SynchronizationTrace {
     fn TraceScope(&self, name: &str, count: Option<usize>);
 }

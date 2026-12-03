@@ -308,7 +308,7 @@ where
         &mut self,
         state: &mut CommitState<B::Main>,
         unsafe_state: &ThreadUnsafeCommitState<B::Main>,
-        main_context:&mut <B::Synchronizer as crate::adapter::layer_tree_impl::LayerTreeSynchronizer<B>>::MainContext<'_, '_>,
+        main_context:&mut crate::runtime::sync::MainSynchronizationContext<'_, '_>,
         context: &mut ClientHostContext<'_, B>,
     ) {
         context

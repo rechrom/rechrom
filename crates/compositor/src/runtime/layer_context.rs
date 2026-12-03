@@ -1,5 +1,8 @@
 //! Scoped borrows of the canonical selected tree. Views own references to the
 //! original fields only; they contain no copied layer/tree state or backpointer.
+use crate::runtime::owner_types as cc_types;
+#[allow(unused_imports)]
+use crate::runtime::owner_types::traits::*;
 use crate::{
     adapter::{
         geometry::{Rect, Vector2dF},
@@ -18,24 +21,24 @@ use crate::{
     },
 };
 
-pub struct LayerContextTree<'a, B: PictureLayerImplTypes, Extra> {
-    pub fields: LayerTreeLayerFields<'a, B>,
+pub struct LayerContextTree<'a, Extra> {
+    pub fields: LayerTreeLayerFields<'a>,
     pub tracking: LayerTracking<'a>,
-    pub read_host: &'a dyn PictureLayerReadHost<B>,
-    pub host: &'a mut dyn PictureLayerTreeHost<B>,
+    pub read_host: &'a dyn PictureLayerReadHost,
+    pub host: &'a mut dyn PictureLayerTreeHost,
     pub extra: Extra,
 }
-impl<B: PictureLayerImplTypes, E> MainLayerImplTree<B::Main> for LayerContextTree<'_, B, E> {
+impl<E> MainLayerImplTree for LayerContextTree<'_, E> {
     fn source_frame_number(&self) -> i32 {
         *self.fields.source_frame_number
     }
 }
-impl<B: PictureLayerImplTypes, E> PictureLayerReadContext for LayerContextTree<'_, B, E> {
+impl<E> PictureLayerReadContext for LayerContextTree<'_, E> {
     fn IsRecycleTree(&self) -> bool {
         self.read_host.IsRecycleTree(self.fields.id)
     }
 }
-impl<B: PictureLayerImplTypes, E> LayerImplReadTree<B> for LayerContextTree<'_, B, E> {
+impl<E> LayerImplReadTree for LayerContextTree<'_, E> {
     fn id(&self) -> LayerTreeId {
         self.fields.id
     }
@@ -48,7 +51,7 @@ impl<B: PictureLayerImplTypes, E> LayerImplReadTree<B> for LayerContextTree<'_, 
     fn IsCCSlimmingEnabled(&self) -> bool {
         self.read_host.IsCCSlimmingEnabled()
     }
-    fn property_trees(&self) -> &PropertyTreesFor<B> {
+    fn property_trees(&self) -> &PropertyTreesFor {
         self.fields.property_trees
     }
     fn settings(&self) -> &LayerTreeSettings {
@@ -73,14 +76,14 @@ impl<B: PictureLayerImplTypes, E> LayerImplReadTree<B> for LayerContextTree<'_, 
         self.fields.lifecycle.AllowsPropertyTreeAccess()
     }
 }
-impl<B: PictureLayerImplTypes, E> LayerImplTree<B> for LayerContextTree<'_, B, E> {
+impl<E> LayerImplTree for LayerContextTree<'_, E> {
     fn ResourceIdForUIResource(&self, id: UIResourceId) -> ResourceId {
         self.read_host.ResourceIdForUIResource(id)
     }
     fn GetUIResourceSize(&self, id: UIResourceId) -> crate::adapter::geometry::Size {
         self.read_host.GetUIResourceSize(id)
     }
-    fn property_trees_mut(&mut self) -> &mut PropertyTreesFor<B> {
+    fn property_trees_mut(&mut self) -> &mut PropertyTreesFor {
         self.fields.property_trees
     }
     fn AddLayerShouldPushProperties(&mut self, id: i32) {
@@ -90,13 +93,13 @@ impl<B: PictureLayerImplTypes, E> LayerImplTree<B> for LayerContextTree<'_, B, E
         *self.fields.needs_update_draw_properties = true;
     }
 }
-impl<B: PictureLayerImplTypes, E> PictureLayerImplReadTree<B> for LayerContextTree<'_, B, E> {
+impl<E> PictureLayerImplReadTree for LayerContextTree<'_, E> {
     fn raster_caps(&self) -> &crate::cc::trees::raster_capabilities::RasterCapabilities {
         self.read_host.raster_caps()
     }
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&<<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as PictureRasterSource>::DisplayItemList,
+        list:&<cc_types::RasterSource as PictureRasterSource>::DisplayItemList,
     ) -> i32 {
         self.read_host.GetMSAASampleCountForRaster(
             list,
@@ -107,7 +110,7 @@ impl<B: PictureLayerImplTypes, E> PictureLayerImplReadTree<B> for LayerContextTr
     fn GetTargetColorParams(
         &self,
         usage: crate::adapter::layer_tree_host_impl::ContentColorUsage,
-    ) -> B::PictureTargetColorParams {
+    ) -> cc_types::PictureTargetColorParams {
         self.read_host
             .GetTargetColorParams(usage, self.fields.id, self.fields.display_color_spaces)
     }
@@ -162,12 +165,12 @@ impl<B: PictureLayerImplTypes, E> PictureLayerImplReadTree<B> for LayerContextTr
         *self.fields.device_viewport_rect_changed
     }
     fn GetDeviceViewport(&self) -> Rect {
-        crate::cc::trees::layer_tree_impl::LayerTreeImpl::<B>::GetDeviceViewportForRects(
+        crate::cc::trees::layer_tree_impl::LayerTreeImpl::GetDeviceViewportForRects(
             *self.fields.device_viewport_rect,
             self.read_host.external_viewport(),
         )
     }
-    fn PageScaleTransformNode(&self) -> Option<&TransformNode<B::Transform>> {
+    fn PageScaleTransformNode(&self) -> Option<&TransformNode<cc_types::Transform>> {
         let id = self.fields.viewport_property_ids.page_scale_transform;
         (id != crate::cc::trees::property_ids::kInvalidPropertyNodeId)
             .then(|| self.fields.property_trees.transform_tree().Node(id))
@@ -176,7 +179,7 @@ impl<B: PictureLayerImplTypes, E> PictureLayerImplReadTree<B> for LayerContextTr
         *self.fields.external_page_scale_factor
     }
 }
-impl<B: PictureLayerImplTypes, E> PictureLayerImplTree<B> for LayerContextTree<'_, B, E> {
+impl<E> PictureLayerImplTree for LayerContextTree<'_, E> {
     fn NotifyLayerHasAnimatedImagesChanged(&mut self, id: i32, has_images: bool) {
         if has_images {
             self.tracking.with_animated_images.insert(id);
@@ -204,7 +207,7 @@ impl<B: PictureLayerImplTypes, E> PictureLayerImplTree<B> for LayerContextTree<'
     }
     fn WithDiscardableImageMapUpdater(
         &mut self,
-        action: &mut dyn DiscardableImageMapUpdateAction<B>,
+        action: &mut dyn DiscardableImageMapUpdateAction,
     ) {
         crate::cc::trees::layer_tree_impl::WithScopedPictureImageMapUpdater(self, action);
     }
@@ -220,25 +223,25 @@ impl<B: PictureLayerImplTypes, E> PictureLayerImplTree<B> for LayerContextTree<'
     }
     fn paint_worklet_tracker(
         &mut self,
-    ) -> &mut crate::cc::trees::animated_paint_worklet_tracker::AnimatedPaintWorkletTracker<B> {
+    ) -> &mut crate::cc::trees::animated_paint_worklet_tracker::AnimatedPaintWorkletTracker {
         self.host.paint_worklet_tracker()
     }
 }
 
-pub struct PictureContext<'a, B: PictureLayerImplTypes> {
-    pub tree: LayerContextTree<'a, B, ()>,
-    pub services: &'a mut dyn PictureLayerImplServices<B>,
-    pub tiling: &'a mut dyn PictureLayerImplTilingEnvironment<B>,
+pub struct PictureContext<'a> {
+    pub tree: LayerContextTree<'a, ()>,
+    pub services: &'a mut dyn PictureLayerImplServices,
+    pub tiling: &'a mut dyn PictureLayerImplTilingEnvironment,
 }
-impl<B: PictureLayerImplTypes> PictureLayerReadContext for PictureContext<'_, B> {
+impl PictureLayerReadContext for PictureContext<'_> {
     fn IsRecycleTree(&self) -> bool {
         self.tree.IsRecycleTree()
     }
 }
-impl<B: PictureLayerImplTypes> LayerTreePictureContext<B> for PictureContext<'_, B> {
+impl LayerTreePictureContext for PictureContext<'_> {
     fn WithPicture<Output>(
         &mut self,
-        callback: impl FnOnce(&mut PictureLayerImplContext<'_, B>) -> Output,
+        callback: impl FnOnce(&mut PictureLayerImplContext<'_>) -> Output,
     ) -> Output {
         callback(&mut PictureLayerImplContext {
             tree: &mut self.tree,
@@ -250,29 +253,29 @@ impl<B: PictureLayerImplTypes> LayerTreePictureContext<B> for PictureContext<'_,
 
 /// Source has no mutable host, services, registration or scroll capability.
 /// Its resident field borrows are private and only readonly traits are exposed.
-pub struct SourceContext<'a, B: PictureLayerImplTypes> {
-    fields: LayerTreeLayerFields<'a, B>,
-    read_host: &'a dyn PictureLayerReadHost<B>,
+pub struct SourceContext<'a> {
+    fields: LayerTreeLayerFields<'a>,
+    read_host: &'a dyn PictureLayerReadHost,
 }
-impl<'a, B: PictureLayerImplTypes> SourceContext<'a, B> {
+impl<'a> SourceContext<'a> {
     pub fn new(
-        fields: LayerTreeLayerFields<'a, B>,
-        read_host: &'a dyn PictureLayerReadHost<B>,
+        fields: LayerTreeLayerFields<'a>,
+        read_host: &'a dyn PictureLayerReadHost,
     ) -> Self {
         Self { fields, read_host }
     }
 }
-impl<B: PictureLayerImplTypes> MainLayerImplTree<B::Main> for SourceContext<'_, B> {
+impl MainLayerImplTree for SourceContext<'_> {
     fn source_frame_number(&self) -> i32 {
         *self.fields.source_frame_number
     }
 }
-impl<B: PictureLayerImplTypes> PictureLayerReadContext for SourceContext<'_, B> {
+impl PictureLayerReadContext for SourceContext<'_> {
     fn IsRecycleTree(&self) -> bool {
         self.read_host.IsRecycleTree(self.fields.id)
     }
 }
-impl<B: PictureLayerImplTypes> LayerImplReadTree<B> for SourceContext<'_, B> {
+impl LayerImplReadTree for SourceContext<'_> {
     fn id(&self) -> LayerTreeId {
         self.fields.id
     }
@@ -285,7 +288,7 @@ impl<B: PictureLayerImplTypes> LayerImplReadTree<B> for SourceContext<'_, B> {
     fn IsCCSlimmingEnabled(&self) -> bool {
         self.read_host.IsCCSlimmingEnabled()
     }
-    fn property_trees(&self) -> &PropertyTreesFor<B> {
+    fn property_trees(&self) -> &PropertyTreesFor {
         self.fields.property_trees
     }
     fn settings(&self) -> &LayerTreeSettings {
@@ -310,13 +313,13 @@ impl<B: PictureLayerImplTypes> LayerImplReadTree<B> for SourceContext<'_, B> {
         self.fields.lifecycle.AllowsPropertyTreeAccess()
     }
 }
-impl<B: PictureLayerImplTypes> PictureLayerImplReadTree<B> for SourceContext<'_, B> {
+impl PictureLayerImplReadTree for SourceContext<'_> {
     fn raster_caps(&self) -> &crate::cc::trees::raster_capabilities::RasterCapabilities {
         self.read_host.raster_caps()
     }
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&<<B as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as PictureRasterSource>::DisplayItemList,
+        list:&<cc_types::RasterSource as PictureRasterSource>::DisplayItemList,
     ) -> i32 {
         self.read_host.GetMSAASampleCountForRaster(
             list,
@@ -327,7 +330,7 @@ impl<B: PictureLayerImplTypes> PictureLayerImplReadTree<B> for SourceContext<'_,
     fn GetTargetColorParams(
         &self,
         usage: crate::adapter::layer_tree_host_impl::ContentColorUsage,
-    ) -> B::PictureTargetColorParams {
+    ) -> cc_types::PictureTargetColorParams {
         self.read_host
             .GetTargetColorParams(usage, self.fields.id, self.fields.display_color_spaces)
     }
@@ -382,12 +385,12 @@ impl<B: PictureLayerImplTypes> PictureLayerImplReadTree<B> for SourceContext<'_,
         *self.fields.device_viewport_rect_changed
     }
     fn GetDeviceViewport(&self) -> Rect {
-        crate::cc::trees::layer_tree_impl::LayerTreeImpl::<B>::GetDeviceViewportForRects(
+        crate::cc::trees::layer_tree_impl::LayerTreeImpl::GetDeviceViewportForRects(
             *self.fields.device_viewport_rect,
             self.read_host.external_viewport(),
         )
     }
-    fn PageScaleTransformNode(&self) -> Option<&TransformNode<B::Transform>> {
+    fn PageScaleTransformNode(&self) -> Option<&TransformNode<cc_types::Transform>> {
         let id = self.fields.viewport_property_ids.page_scale_transform;
         (id != crate::cc::trees::property_ids::kInvalidPropertyNodeId)
             .then(|| self.fields.property_trees.transform_tree().Node(id))
@@ -396,16 +399,16 @@ impl<B: PictureLayerImplTypes> PictureLayerImplReadTree<B> for SourceContext<'_,
         *self.fields.external_page_scale_factor
     }
 }
-impl<B: PictureLayerImplTypes> LayerTreeSourceContext<B> for SourceContext<'_, B> {
+impl LayerTreeSourceContext for SourceContext<'_> {
     fn WithBaseSource<Output>(
         &self,
-        callback: impl FnOnce(&LayerImplReadContext<'_, B>) -> Output,
+        callback: impl FnOnce(&LayerImplReadContext<'_>) -> Output,
     ) -> Output {
         callback(&LayerImplReadContext { tree: self })
     }
     fn WithPictureSource<Output>(
         &self,
-        callback: impl FnOnce(&PictureLayerSourceContext<'_, B>) -> Output,
+        callback: impl FnOnce(&PictureLayerSourceContext<'_>) -> Output,
     ) -> Output {
         callback(&PictureLayerSourceContext { tree: self })
     }
@@ -414,29 +417,11 @@ impl<B: PictureLayerImplTypes> LayerTreeSourceContext<B> for SourceContext<'_, B
 /// The narrow Picture factory splits native storage/tracking once and lends
 /// only short host capabilities. The FnOnce slot is callback ownership only,
 /// not a missing runtime capability or a saved tree/owner.
-pub fn WithPictureLayersContext<B, Output>(
-    tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
-    host: &mut dyn PictureLayerContextHost<B>,
-    callback: impl FnOnce(&mut B::LayerStorage<'_>, &mut B::PictureLayerContext<'_>) -> Output,
-) -> Output
-where
-    B: PictureLayerImplTypes
-        + crate::adapter::solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImplTypes
-        + LayerTreeTypes<
-            Layer = super::layer::CompositorLayer<B>,
-            LayerList = crate::cc::layers::layer_collections::OwnedLayerImplList<
-                super::layer::CompositorLayer<B>,
-            >,
-        >,
-    for<'a> B: LayerTreeTypes<
-        LayerStorage<'a> = crate::cc::layers::layer_collections::LayerStorage<
-            'a,
-            super::layer::CompositorLayer<B>,
-        >,
-        PictureLayerContext<'a> = PictureContext<'a, B>,
-    >,
-    super::layer::CompositorLayer<B>: LayerTreeLayer<B>,
-{
+pub fn WithPictureLayersContext<Output>(
+    tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
+    host: &mut dyn PictureLayerContextHost,
+    callback: impl FnOnce(&mut cc_types::LayerStorage<'_>, &mut cc_types::PictureLayerContext<'_>) -> Output,
+) -> Output {
     let (layers, mut fields) = tree.SplitLayerTreeFields();
     let selected = fields.id;
     let mut callback = Some(callback);
@@ -476,22 +461,21 @@ use crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase;
 use crate::cc::trees::layer_tree_impl::{CurrentScrollbarInitializationClient, ScrollbarLayerIds};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub struct RegistrationParts<'a, B: PictureLayerImplTypes> {
-    pub remaining: B::LayerRemaining<'a>,
-    pub host: &'a mut dyn LayerTreeScrollbarRegistrationHost<B>,
+pub struct RegistrationParts<'a> {
+    pub remaining: cc_types::LayerRemaining<'a>,
+    pub host: &'a mut dyn LayerTreeScrollbarRegistrationHost,
     pub current_identity: usize,
 }
 /// Independent mutable leaves consumed while native controller constructors
 /// adjust thumb scale. It contains no selected/other-layer lookup.
-struct GeometryContext<'a, B: PictureLayerImplTypes> {
+struct GeometryContext<'a> {
     id: LayerTreeId,
-    read: &'a dyn PictureLayerReadHost<B>,
+    read: &'a dyn PictureLayerReadHost,
     push: &'a mut BTreeSet<i32>,
     draw: &'a mut bool,
     show: &'a mut BTreeSet<ElementId>,
 }
-impl<B: PictureLayerImplTypes> LayerImplPushContext for GeometryContext<'_, B> {
-    type Types = B;
+impl LayerImplPushContext for GeometryContext<'_> {
     fn id(&self) -> LayerTreeId {
         self.id
     }
@@ -511,7 +495,7 @@ impl<B: PictureLayerImplTypes> LayerImplPushContext for GeometryContext<'_, B> {
         *self.draw = true;
     }
 }
-impl<B: PictureLayerImplTypes> ScrollbarGeometryStyle for GeometryContext<'_, B> {
+impl ScrollbarGeometryStyle for GeometryContext<'_> {
     fn ScrollbarAnimator(&self) -> crate::cc::trees::layer_tree_settings::ScrollbarAnimator {
         self.read.settings().scrollbar_animator
     }
@@ -519,12 +503,12 @@ impl<B: PictureLayerImplTypes> ScrollbarGeometryStyle for GeometryContext<'_, B>
         self.read.settings().enable_fluent_overlay_scrollbar
     }
 }
-impl<B: PictureLayerImplTypes> ScrollbarGeometryContext<B> for GeometryContext<'_, B> {
+impl ScrollbarGeometryContext for GeometryContext<'_> {
     fn RequestShowScrollbars(&mut self, id: ElementId) {
         self.show.insert(id);
     }
 }
-impl<B: PictureLayerImplTypes, E> ScrollbarGeometryStyle for LayerContextTree<'_, B, E> {
+impl<E> ScrollbarGeometryStyle for LayerContextTree<'_, E> {
     fn ScrollbarAnimator(&self) -> crate::cc::trees::layer_tree_settings::ScrollbarAnimator {
         self.read_host.settings().scrollbar_animator
     }
@@ -532,22 +516,22 @@ impl<B: PictureLayerImplTypes, E> ScrollbarGeometryStyle for LayerContextTree<'_
         self.read_host.settings().enable_fluent_overlay_scrollbar
     }
 }
-impl<B: PictureLayerImplTypes, E> ScrollbarOpacityContext<B> for LayerContextTree<'_, B, E> {
+impl<E> ScrollbarOpacityContext for LayerContextTree<'_, E> {
     fn trees_in_viz_in_viz_process(&self) -> bool {
         self.read_host.settings().trees_in_viz_in_viz_process
     }
     fn TreeAnimationsInVizInVizProcess(&self) -> bool {
         self.read_host.TreeAnimationsInVizInVizProcess()
     }
-    fn property_trees_mut(&mut self) -> &mut PropertyTreesFor<B> {
+    fn property_trees_mut(&mut self) -> &mut PropertyTreesFor {
         self.fields.property_trees
     }
     fn set_needs_update_draw_properties(&mut self) {
         *self.fields.needs_update_draw_properties = true;
     }
 }
-impl<B: PictureLayerImplTypes> ScrollbarRegistrationContext<B>
-    for LayerContextTree<'_, B, RegistrationParts<'_, B>>
+impl ScrollbarRegistrationContext
+    for LayerContextTree<'_, RegistrationParts<'_>>
 {
     fn IsActiveTree(&self) -> bool {
         self.read_host.IsActiveTree(self.fields.id)
@@ -558,13 +542,13 @@ impl<B: PictureLayerImplTypes> ScrollbarRegistrationContext<B>
     fn RegistryMut(&mut self) -> &mut BTreeMap<ElementId, ScrollbarLayerIds> {
         self.fields.scrollbar_ids
     }
-    fn PropertyTrees(&self) -> &PropertyTreesFor<B> {
+    fn PropertyTrees(&self) -> &PropertyTreesFor {
         self.fields.property_trees
     }
     fn DidRegisterScrollbarLayer(&mut self, id: ElementId, orientation: ScrollbarOrientation) {
         self.extra.host.DidRegisterScrollbarLayer(id, orientation)
     }
-    fn DidUnregisterScrollbarLayer(&mut self, layer: &mut ScrollbarLayerImplBase<B>) {
+    fn DidUnregisterScrollbarLayer(&mut self, layer: &mut ScrollbarLayerImplBase) {
         let id = layer.scroll_element_id();
         let orientation = layer.orientation();
         let mut geometry = GeometryContext {
@@ -588,11 +572,11 @@ impl<B: PictureLayerImplTypes> ScrollbarRegistrationContext<B>
     }
     fn RegisterScrollbarAnimationController(
         &mut self,
-        layer: &mut ScrollbarLayerImplBase<B>,
+        layer: &mut ScrollbarLayerImplBase,
         opacity: f32,
     ) {
         let id = layer.scroll_element_id();
-        let tree = ScrollbarControllerTreeFields::<B> {
+        let tree = ScrollbarControllerTreeFields {
             property_trees: self.fields.property_trees,
             viewport: self.fields.viewport_property_ids,
         };
@@ -616,13 +600,13 @@ impl<B: PictureLayerImplTypes> ScrollbarRegistrationContext<B>
             .RegisterScrollbarAnimationController(id, opacity, &tree, &mut client);
     }
 }
-impl<B: PictureLayerImplTypes> ScrollbarLayerImplTree<B>
-    for LayerContextTree<'_, B, RegistrationParts<'_, B>>
+impl ScrollbarLayerImplTree
+    for LayerContextTree<'_, RegistrationParts<'_>>
 {
-    fn UnregisterScrollbar(&mut self, layer: &mut ScrollbarLayerImplBase<B>) {
+    fn UnregisterScrollbar(&mut self, layer: &mut ScrollbarLayerImplBase) {
         crate::cc::trees::layer_tree_impl::UnregisterScrollbarWithContext(layer, self)
     }
-    fn RegisterScrollbar(&mut self, layer: &mut ScrollbarLayerImplBase<B>) {
+    fn RegisterScrollbar(&mut self, layer: &mut ScrollbarLayerImplBase) {
         crate::cc::trees::layer_tree_impl::RegisterScrollbarWithContext(layer, self)
     }
     fn RequestShowScrollbars(&mut self, id: ElementId) {
@@ -633,20 +617,20 @@ impl<B: PictureLayerImplTypes> ScrollbarLayerImplTree<B>
     }
 }
 
-pub struct FullLayerContext<'a, B: PictureLayerImplTypes> {
-    pub tree: LayerContextTree<'a, B, RegistrationParts<'a, B>>,
-    pub services: &'a mut dyn PictureLayerImplServices<B>,
-    pub tiling: &'a mut dyn PictureLayerImplTilingEnvironment<B>,
+pub struct FullLayerContext<'a> {
+    pub tree: LayerContextTree<'a, RegistrationParts<'a>>,
+    pub services: &'a mut dyn PictureLayerImplServices,
+    pub tiling: &'a mut dyn PictureLayerImplTilingEnvironment,
 }
-impl<B: PictureLayerImplTypes> PictureLayerReadContext for FullLayerContext<'_, B> {
+impl PictureLayerReadContext for FullLayerContext<'_> {
     fn IsRecycleTree(&self) -> bool {
         self.tree.IsRecycleTree()
     }
 }
-impl<B: PictureLayerImplTypes> LayerTreePictureContext<B> for FullLayerContext<'_, B> {
+impl LayerTreePictureContext for FullLayerContext<'_> {
     fn WithPicture<Output>(
         &mut self,
-        callback: impl FnOnce(&mut PictureLayerImplContext<'_, B>) -> Output,
+        callback: impl FnOnce(&mut PictureLayerImplContext<'_>) -> Output,
     ) -> Output {
         callback(&mut PictureLayerImplContext {
             tree: &mut self.tree,
@@ -655,27 +639,27 @@ impl<B: PictureLayerImplTypes> LayerTreePictureContext<B> for FullLayerContext<'
         })
     }
 }
-impl<B: PictureLayerImplTypes + LayerTreeTypes<ScrollbarLayer = ScrollbarLayerImplBase<B>>>
-    LayerTreeLayerContext<B> for FullLayerContext<'_, B>
+impl
+    LayerTreeLayerContext for FullLayerContext<'_>
 {
-    fn RegisterScrollbar(&mut self, layer: &mut B::ScrollbarLayer) {
+    fn RegisterScrollbar(&mut self, layer: &mut cc_types::ScrollbarLayer) {
         self.tree.RegisterScrollbar(layer)
     }
-    fn UnregisterScrollbar(&mut self, layer: &mut B::ScrollbarLayer) {
+    fn UnregisterScrollbar(&mut self, layer: &mut cc_types::ScrollbarLayer) {
         self.tree.UnregisterScrollbar(layer)
     }
     fn WithScrollbarOpacity<Output>(
         &mut self,
-        callback: impl FnOnce(&mut dyn ScrollbarOpacityContext<B>) -> Output,
+        callback: impl FnOnce(&mut dyn ScrollbarOpacityContext) -> Output,
     ) -> Output {
         callback(&mut self.tree)
     }
-    fn PropertyTrees(&self) -> &PropertyTreesFor<B> {
+    fn PropertyTrees(&self) -> &PropertyTreesFor {
         self.tree.fields.property_trees
     }
     fn WithBase<Output>(
         &mut self,
-        callback: impl FnOnce(&mut LayerImplContext<'_, B>) -> Output,
+        callback: impl FnOnce(&mut LayerImplContext<'_>) -> Output,
     ) -> Output {
         callback(&mut LayerImplContext {
             tree: &mut self.tree,
@@ -684,7 +668,7 @@ impl<B: PictureLayerImplTypes + LayerTreeTypes<ScrollbarLayer = ScrollbarLayerIm
     }
     fn WithScrollbar<Output>(
         &mut self,
-        callback: impl FnOnce(&mut ScrollbarLayerImplContext<'_, B>) -> Output,
+        callback: impl FnOnce(&mut ScrollbarLayerImplContext<'_>) -> Output,
     ) -> Output {
         callback(&mut ScrollbarLayerImplContext {
             tree: &mut self.tree,
@@ -695,31 +679,12 @@ impl<B: PictureLayerImplTypes + LayerTreeTypes<ScrollbarLayer = ScrollbarLayerIm
 
 /// One native current receiver and the disjoint remaining vector slices. This
 /// factory performs field projection only; source decisions remain canonical.
-pub fn WithLayerContext<B, Output>(
-    tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
-    tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, B>,
+pub fn WithLayerContext<Output>(
+    tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
+    tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
     id: i32,
-    callback: impl FnOnce(&mut B::Layer, &mut B::LayerContext<'_>) -> Output,
-) -> Output
-where
-    B: PictureLayerImplTypes
-        + crate::adapter::solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImplTypes
-        + LayerTreeTypes<
-            Layer = super::layer::CompositorLayer<B>,
-            LayerList = crate::cc::layers::layer_collections::OwnedLayerImplList<
-                super::layer::CompositorLayer<B>,
-            >,
-            ScrollbarLayer = ScrollbarLayerImplBase<B>,
-        >,
-    for<'a> B: LayerTreeTypes<
-        LayerRemaining<'a> = crate::cc::layers::layer_collections::LayerStorageRemaining<
-            'a,
-            super::layer::CompositorLayer<B>,
-        >,
-        LayerContext<'a> = FullLayerContext<'a, B>,
-    >,
-    super::layer::CompositorLayer<B>: LayerTreeLayer<B>,
-{
+    callback: impl FnOnce(&mut cc_types::Layer, &mut cc_types::LayerContext<'_>) -> Output,
+) -> Output {
     let (layers, mut fields) = tree.SplitLayerTreeFields();
     let selected = fields.id;
     let mut callback = Some(callback);
@@ -730,7 +695,7 @@ where
             layers.WithStorageAndTracking(|storage, tracking| {
                 storage.WithLayer(id, |layer, remaining| {
                     let current_identity =
-                        layer as *const super::layer::CompositorLayer<B> as usize;
+                        layer as *const super::layer::CompositorLayer as usize;
                     let mut context = FullLayerContext {
                         tree: LayerContextTree {
                             fields: fields.reborrow(),
@@ -759,31 +724,12 @@ where
     output.expect("native factory invokes its current synchronous callback")
 }
 
-pub fn WithDetachedLayerContext<B, Output>(
-    tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
-    tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, B>,
-    layer: &mut B::Layer,
-    callback: impl FnOnce(&mut B::Layer, &mut B::LayerContext<'_>) -> Output,
-) -> Output
-where
-    B: PictureLayerImplTypes
-        + crate::adapter::solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImplTypes
-        + LayerTreeTypes<
-            Layer = super::layer::CompositorLayer<B>,
-            LayerList = crate::cc::layers::layer_collections::OwnedLayerImplList<
-                super::layer::CompositorLayer<B>,
-            >,
-            ScrollbarLayer = ScrollbarLayerImplBase<B>,
-        >,
-    for<'a> B: LayerTreeTypes<
-        LayerRemaining<'a> = crate::cc::layers::layer_collections::LayerStorageRemaining<
-            'a,
-            super::layer::CompositorLayer<B>,
-        >,
-        LayerContext<'a> = FullLayerContext<'a, B>,
-    >,
-    super::layer::CompositorLayer<B>: LayerTreeLayer<B>,
-{
+pub fn WithDetachedLayerContext<Output>(
+    tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
+    tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
+    layer: &mut cc_types::Layer,
+    callback: impl FnOnce(&mut cc_types::Layer, &mut cc_types::LayerContext<'_>) -> Output,
+) -> Output {
     let (layers, mut fields) = tree.SplitLayerTreeFields();
     let selected = fields.id;
     let mut callback = Some(callback);
@@ -794,7 +740,7 @@ where
             layers.WithStorageAndTracking(|storage, tracking| {
                 storage.WithDetachedLayer(layer, |layer, remaining| {
                     let current_identity =
-                        layer as *const super::layer::CompositorLayer<B> as usize;
+                        layer as *const super::layer::CompositorLayer as usize;
                     let mut context = FullLayerContext {
                         tree: LayerContextTree {
                             fields: fields.reborrow(),
@@ -824,38 +770,18 @@ where
 
 /// Native source and target are lent together. Source context exposes only
 /// readonly source-tree facts, while target owns its actual mutation fields.
-pub fn WithLayerSyncContext<B, Output>(
-    source: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
-    target: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
-    tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, B>,
+pub fn WithLayerSyncContext<Output>(
+    source: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
+    target: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
+    tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
     id: i32,
     callback: impl FnOnce(
-        &mut B::Layer,
-        &B::LayerSourceContext<'_>,
-        &mut B::Layer,
-        &mut B::LayerContext<'_>,
+        &mut cc_types::Layer,
+        &cc_types::LayerSourceContext<'_>,
+        &mut cc_types::Layer,
+        &mut cc_types::LayerContext<'_>,
     ) -> Output,
-) -> Output
-where
-    B: PictureLayerImplTypes
-        + crate::adapter::solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImplTypes
-        + LayerTreeTypes<
-            Layer = super::layer::CompositorLayer<B>,
-            LayerList = crate::cc::layers::layer_collections::OwnedLayerImplList<
-                super::layer::CompositorLayer<B>,
-            >,
-            ScrollbarLayer = ScrollbarLayerImplBase<B>,
-        >,
-    for<'a> B: LayerTreeTypes<
-        LayerRemaining<'a> = crate::cc::layers::layer_collections::LayerStorageRemaining<
-            'a,
-            super::layer::CompositorLayer<B>,
-        >,
-        LayerContext<'a> = FullLayerContext<'a, B>,
-        LayerSourceContext<'a> = SourceContext<'a, B>,
-    >,
-    super::layer::CompositorLayer<B>: LayerTreeLayer<B>,
-{
+) -> Output {
     let (source_layers, mut source_fields) = source.SplitLayerTreeFields();
     let (target_layers, mut target_fields) = target.SplitLayerTreeFields();
     let selected = target_fields.id;
@@ -869,7 +795,7 @@ where
                     target_layers.WithStorageAndTracking(|target_storage, tracking| {
                         target_storage.WithLayer(id, |target_layer, remaining| {
                             let current_identity =
-                                target_layer as *const super::layer::CompositorLayer<B> as usize;
+                                target_layer as *const super::layer::CompositorLayer as usize;
                             let source_context =
                                 SourceContext::new(source_fields.reborrow(), read_host);
                             let mut target_context = FullLayerContext {
@@ -906,22 +832,11 @@ where
 
 /// Constructors use the actual tree's property/push fields and services, with
 /// no selected layer yet. They do not acquire scroll/registration capability.
-pub fn WithLayerImplContext<B, Output>(
-    tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
-    tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, B>,
-    callback: impl FnOnce(LayerTreeId, &mut LayerImplContext<'_, B>) -> Output,
-) -> Output
-where
-    B: PictureLayerImplTypes
-        + crate::adapter::solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImplTypes
-        + LayerTreeTypes<
-            Layer = super::layer::CompositorLayer<B>,
-            LayerList = crate::cc::layers::layer_collections::OwnedLayerImplList<
-                super::layer::CompositorLayer<B>,
-            >,
-        >,
-    super::layer::CompositorLayer<B>: LayerTreeLayer<B>,
-{
+pub fn WithLayerImplContext<Output>(
+    tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
+    tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
+    callback: impl FnOnce(LayerTreeId, &mut LayerImplContext<'_>) -> Output,
+) -> Output {
     let (layers, mut fields) = tree.SplitLayerTreeFields();
     let selected = fields.id;
     let mut callback = Some(callback);
@@ -952,16 +867,16 @@ where
 /// The native raw current pointer resolves to the explicit receiver; every
 /// other id resolves to its original disjoint vector slot. Tracking remains a
 /// separate leaf of the one native LayerList owner.
-struct CurrentScrollStore<'a, B: LayerTreeTypes> {
-    current: &'a mut dyn LayerTreeCurrentReceiver<B>,
-    remaining: &'a mut dyn LayerTreeRemainingStorage<B>,
+struct CurrentScrollStore<'a> {
+    current: &'a mut dyn LayerTreeCurrentReceiver,
+    remaining: &'a mut dyn LayerTreeRemainingStorage,
     push: &'a mut BTreeSet<i32>,
 }
-impl<B: LayerTreeTypes> LayerTreeScrollStore<B> for CurrentScrollStore<'_, B> {
+impl LayerTreeScrollStore for CurrentScrollStore<'_> {
     fn WithScrollbarGeometry(
         &mut self,
         id: i32,
-        callback: &mut dyn FnMut(&mut dyn LayerTreeScrollbarGeometry<B>, &mut BTreeSet<i32>),
+        callback: &mut dyn FnMut(&mut dyn LayerTreeScrollbarGeometry, &mut BTreeSet<i32>),
     ) {
         let push = &mut *self.push;
         if id == self.current.id() {
@@ -976,21 +891,21 @@ impl<B: LayerTreeTypes> LayerTreeScrollStore<B> for CurrentScrollStore<'_, B> {
 /// Property/scroll callbacks borrow only their real selected tree fields and
 /// the native narrow synchronous scroll host. No Picture, registration, task,
 /// input owner or synthetic default service is claimed by this context.
-pub struct ScrollContextTree<'a, B: LayerImplTypes> {
-    fields: LayerTreeLayerFields<'a, B>,
+pub struct ScrollContextTree<'a> {
+    fields: LayerTreeLayerFields<'a>,
     tracking: LayerTracking<'a>,
-    remaining: B::LayerRemaining<'a>,
-    host: &'a mut dyn mutation::LayerTreeScrollHost<B>,
+    remaining: cc_types::LayerRemaining<'a>,
+    host: &'a mut dyn mutation::LayerTreeScrollHost,
     debug: &'a crate::cc::debug::layer_tree_debug_state::LayerTreeDebugState,
     caps: &'a crate::cc::trees::raster_capabilities::RasterCapabilities,
 }
-impl<B: LayerImplTypes> MainLayerImplTree<B::Main> for ScrollContextTree<'_, B> {
+impl MainLayerImplTree for ScrollContextTree<'_> {
     fn source_frame_number(&self) -> i32 {
         *self.fields.source_frame_number
     }
 }
-impl<B: LayerImplTypes + LayerTreeTypes<Settings = LayerTreeSettings>> LayerImplReadTree<B>
-    for ScrollContextTree<'_, B>
+impl LayerImplReadTree
+    for ScrollContextTree<'_>
 {
     fn id(&self) -> LayerTreeId {
         self.fields.id
@@ -1004,7 +919,7 @@ impl<B: LayerImplTypes + LayerTreeTypes<Settings = LayerTreeSettings>> LayerImpl
     fn IsCCSlimmingEnabled(&self) -> bool {
         self.host.IsCCSlimmingEnabled()
     }
-    fn property_trees(&self) -> &PropertyTreesFor<B> {
+    fn property_trees(&self) -> &PropertyTreesFor {
         self.fields.property_trees
     }
     fn settings(&self) -> &LayerTreeSettings {
@@ -1029,10 +944,10 @@ impl<B: LayerImplTypes + LayerTreeTypes<Settings = LayerTreeSettings>> LayerImpl
         self.fields.lifecycle.AllowsPropertyTreeAccess()
     }
 }
-impl<B: LayerImplTypes + LayerTreeTypes<Settings = LayerTreeSettings>> LayerImplTree<B>
-    for ScrollContextTree<'_, B>
+impl LayerImplTree
+    for ScrollContextTree<'_>
 {
-    fn property_trees_mut(&mut self) -> &mut PropertyTreesFor<B> {
+    fn property_trees_mut(&mut self) -> &mut PropertyTreesFor {
         self.fields.property_trees
     }
     fn AddLayerShouldPushProperties(&mut self, id: i32) {
@@ -1042,12 +957,12 @@ impl<B: LayerImplTypes + LayerTreeTypes<Settings = LayerTreeSettings>> LayerImpl
         *self.fields.needs_update_draw_properties = true;
     }
 }
-impl<B: LayerImplTypes + LayerTreeTypes<Settings = LayerTreeSettings>> LayerImplScrollTree<B>
-    for ScrollContextTree<'_, B>
+impl LayerImplScrollTree
+    for ScrollContextTree<'_>
 {
     fn ScrollTreeScrollBy(
         &mut self,
-        current: &mut dyn LayerTreeCurrentReceiver<B>,
+        current: &mut dyn LayerTreeCurrentReceiver,
         node: i32,
         scroll: Vector2dF,
     ) -> Vector2dF {
@@ -1061,7 +976,7 @@ impl<B: LayerImplTypes + LayerTreeTypes<Settings = LayerTreeSettings>> LayerImpl
     }
     fn DidUpdateScrollOffset(
         &mut self,
-        current: &mut dyn LayerTreeCurrentReceiver<B>,
+        current: &mut dyn LayerTreeCurrentReceiver,
         element: ElementId,
         pushed: bool,
     ) {
@@ -1077,32 +992,14 @@ impl<B: LayerImplTypes + LayerTreeTypes<Settings = LayerTreeSettings>> LayerImpl
 /// Assembly supplies the same native host's field-split readonly diagnostic
 /// fields and mutable scroll callback facet. The callback cannot escape this
 /// selected receiver or the remaining native storage borrow.
-pub fn WithLayerScrollContext<B, Output>(
-    tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
-    host: &mut dyn mutation::LayerTreeScrollHost<B>,
+pub fn WithLayerScrollContext<Output>(
+    tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
+    host: &mut dyn mutation::LayerTreeScrollHost,
     debug: &crate::cc::debug::layer_tree_debug_state::LayerTreeDebugState,
     caps: &crate::cc::trees::raster_capabilities::RasterCapabilities,
     id: i32,
-    callback: impl FnOnce(&mut B::Layer, &mut LayerImplScrollContext<'_, B>) -> Output,
-) -> Output
-where
-    B: PictureLayerImplTypes
-        + crate::adapter::solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImplTypes
-        + LayerTreeTypes<
-            Layer = super::layer::CompositorLayer<B>,
-            LayerList = crate::cc::layers::layer_collections::OwnedLayerImplList<
-                super::layer::CompositorLayer<B>,
-            >,
-            Settings = LayerTreeSettings,
-        >,
-    for<'a> B: LayerTreeTypes<
-        LayerRemaining<'a> = crate::cc::layers::layer_collections::LayerStorageRemaining<
-            'a,
-            super::layer::CompositorLayer<B>,
-        >,
-    >,
-    super::layer::CompositorLayer<B>: LayerTreeLayer<B>,
-{
+    callback: impl FnOnce(&mut cc_types::Layer, &mut LayerImplScrollContext<'_>) -> Output,
+) -> Output {
     let (layers, fields) = tree.SplitLayerTreeFields();
     layers.WithStorageAndTracking(|storage, tracking| {
         storage.WithLayer(id, |layer, remaining| {
