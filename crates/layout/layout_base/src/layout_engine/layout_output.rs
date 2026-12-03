@@ -31,6 +31,7 @@ mod pre_paint_layer;
 mod paint_style_access;
 pub use paint_style_access::{
     MathMLAxisHeight, MathMLFractionLineThickness, MathMLRadicalVerticalGapAndRuleThickness,
+    MathMLOperatorGlyphRuns,
 };
 #[cfg(feature = "translation_in_progress")]
 mod spatial_navigation_geometry;

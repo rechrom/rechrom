@@ -129,6 +129,26 @@ impl TableBorders {
         Self::BorderStyleForStyle(edge.style.Get(), edge.edge_side)
     }
 
+    // cpp: core/layout/table/table_borders.cc:254-268
+    pub fn BorderColorForStyle(style: *const ComputedStyle, edge_side: EdgeSide) -> foundation::Color {
+        use layout_style_paint::visited_dependent_color::{ColorLonghand, VisitedDependentColor};
+        let style = unsafe { &*style };
+        let property = match edge_side {
+            EdgeSide::kLeft => ColorLonghand::kBorderLeftColor,
+            EdgeSide::kRight => ColorLonghand::kBorderRightColor,
+            EdgeSide::kTop => ColorLonghand::kBorderTopColor,
+            EdgeSide::kBottom => ColorLonghand::kBorderBottomColor,
+            EdgeSide::kDoNotFill => unreachable!("TableBorders::BorderColor of a kDoNotFill edge"),
+        };
+        VisitedDependentColor(style, property, None)
+    }
+
+    // cpp: core/layout/table/table_borders.h:161-164
+    pub fn BorderColor(&self, edge_index: u32) -> foundation::Color {
+        let edge = &self.edges_[edge_index as usize];
+        Self::BorderColorForStyle(edge.style.Get(), edge.edge_side)
+    }
+
     pub fn BoxOrder(&self, edge_index: u32) -> u32 {
         self.edges_[edge_index as usize].box_order
     }

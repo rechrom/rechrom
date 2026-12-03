@@ -183,3 +183,18 @@ pub fn MathMLRadicalVerticalGapAndRuleThickness(
     radical_metrics(style, has_index, &mut vertical_gap, &mut rule_thickness);
     (vertical_gap, rule_thickness)
 }
+
+/// The text run MathMLPainter::PaintStretchyOrLargeOperator hands
+/// `GraphicsContext::DrawText(*style.GetFont(), {operator_character,
+/// operator_shape_result_view})` (mathml_painter.cc:34-49), as paint glyph
+/// runs built at paint time from `info`'s live ShapeResultView with the
+/// painted fragment's `Style()`. Glyph offsets are relative to the text
+/// origin, which the painter places at the operator's baseline point.
+pub fn MathMLOperatorGlyphRuns(
+    info: &MathMLPaintInfo,
+    style: &ComputedStyle,
+) -> Vec<paint_input_types::PaintGlyphRun> {
+    let mut runs = Vec::new();
+    crate::internal::boundary::layout_boundary::MathMLOperatorGlyphRuns(info, style, &mut runs);
+    runs
+}

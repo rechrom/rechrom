@@ -167,7 +167,21 @@ pub(crate) fn ExportMathMLPaintData(
         data.vertical_gap = Number(vertical_gap);
         data.rule_thickness = Number(rule_thickness);
     }
-    let font = box_fragment.Style().GetFont();
+    MathMLOperatorGlyphRuns(source, box_fragment.Style(), &mut data.operator_glyph_runs);
+    Some(Arc::new(data))
+}
+
+/// The operator text MathMLPainter::PaintStretchyOrLargeOperator draws
+/// (core/paint/mathml_painter.cc:34-49: `GraphicsContext::DrawText(
+/// *style.GetFont(), {operator_character, operator_shape_result_view})`), as
+/// paint glyph runs built from the live ShapeResultView and the fragment's
+/// live ComputedStyle. Glyph offsets are relative to the text origin.
+pub(crate) fn MathMLOperatorGlyphRuns(
+    source: &crate::internal::mathml_paint_info::MathMLPaintInfo,
+    style: &StyleComputedStyle,
+    runs: &mut Vec<PaintGlyphRun>,
+) {
+    let font = style.GetFont();
     let primary_font = unsafe { &*font }.PrimaryFont();
     let baseline = if primary_font.is_null() {
         0.0
@@ -178,12 +192,11 @@ pub(crate) fn ExportMathMLPaintData(
     };
     ExportShapeResult(
         source.operator_shape_result_view.Get(),
-        box_fragment.Style().ComputedFontSize() as f64,
+        style.ComputedFontSize() as f64,
         baseline,
-        paint.WritingMode(),
-        &mut data.operator_glyph_runs,
+        crate::style_projection::FragmentStyleWritingMode(style),
+        runs,
     );
-    Some(Arc::new(data))
 }
 
 /// The box fragment's first baseline (PhysicalBoxFragment::FirstBaseline),

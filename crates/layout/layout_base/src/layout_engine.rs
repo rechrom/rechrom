@@ -72,6 +72,7 @@ pub use layout_output::{
 };
 pub use layout_output::{
     MathMLAxisHeight, MathMLFractionLineThickness, MathMLRadicalVerticalGapAndRuleThickness,
+    MathMLOperatorGlyphRuns,
 };
 
 // Rust panic payloads retain the two standard C++ failure categories emitted

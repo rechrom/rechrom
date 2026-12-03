@@ -141,6 +141,16 @@ pub mod result {
     pub use layout_base::layout_engine::{
         MathMLAxisHeight, MathMLFractionLineThickness, MathMLRadicalVerticalGapAndRuleThickness,
     };
+    // The operator text MathMLPainter::PaintStretchyOrLargeOperator draws
+    // from the MathMLPaintInfo shape result (mathml_painter.cc:34-49). Read
+    // by paint_painter_mathml.
+    pub use layout_base::layout_engine::MathMLOperatorGlyphRuns;
+    // The break-token helpers TablePainter::PaintCollapsedBorders reads to
+    // skip collapsed borders at a fragmented row (table_painters.cc:490-513,
+    // IsStartRowFragmented / IsEndRowFragmented). Read by
+    // paint_painter_table.
+    pub use layout_base::block_break_token::BlockBreakToken;
+    pub use layout_base::internal::fragmentation_utils::{FindPreviousBreakToken, IsBreakInside};
     // A LayoutObject's selection state as painters and selection bounds
     // recording read it (core/layout/selection_state.h:13-33). Read by
     // paint_painter_base and paint_painter_box.
