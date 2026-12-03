@@ -1,24 +1,18 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source core/editing/spellcheck/spell_checker.cc:740-752.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+use crate::core::editing::editing_position_context::MouseSpellCheckingContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use crate::core::editing::position::{Position, PositionDOM};
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait SpellCheckingContext: PositionDOM {
-    fn EnclosingTextControl(&self, position: &Position<Self::Node>) -> Option<Self::Node>;
-    fn IsInput(&self, node: &Self::Node) -> bool;
-    fn IsFocusedElementInDocument(&self, node: &Self::Node) -> bool;
-    fn IsHTMLElement(&self, node: &Self::Node) -> bool;
-    fn IsSpellCheckingEnabled(&self, node: &Self::Node, page_default: bool) -> bool;
-    fn IsEditable(&self, node: &Self::Node) -> bool;
-}
-pub fn IsSpellCheckingEnabledAt<C: SpellCheckingContext>(
-    ctx: &C,
-    position: &Position<C::Node>,
+
+pub fn IsSpellCheckingEnabledAt(
+    ctx: &MouseSpellCheckingContext<'_>,
+    position: &Position<u64>,
     page_default: bool,
 ) -> bool {
     let Some(anchor) = position.AnchorNode() else {
@@ -42,23 +36,12 @@ pub fn IsSpellCheckingEnabledAt<C: SpellCheckingContext>(
 /// Source spell_checker.cc:77-79,428-468. Despite its historical name this
 /// operation reads the original marker group and DOM PlainText synchronously;
 /// the platform text checker is consulted separately for missing suggestions.
-pub fn SelectMisspellingAsync<D, F>(
-    dom: &D,
-    flat: &F,
-    markers: &super::super::markers::document_marker_controller::DocumentMarkerController<D::Node>,
-    mut compute_selection: impl FnMut() -> super::super::visible_selection::VisibleSelection<D::Node>,
-) -> (Vec<u16>, Vec<u16>)
-where
-    D: super::super::iterators::text_iterator::TextIteratorContext
-        + super::super::visible_position::VisiblePositionContext
-        + super::super::editing_boundaries::EditableBoundaryContext
-        + super::super::position_conversion::PositionTreeScope,
-    D::Node: Eq + std::hash::Hash + 'static,
-    F: super::super::iterators::text_iterator::TextIteratorContext<Node = D::Node>
-        + super::super::text_offset_mapping::InlineContentsContext
-        + super::super::position_units_word::WordBreakContext
-        + super::super::editing_boundaries::EditableBoundaryContext,
-{
+pub fn SelectMisspellingAsync(
+    dom: &EditingPositionContext<'_>,
+    flat: &EditingPositionContext<'_>,
+    markers: &super::super::markers::document_marker_controller::DocumentMarkerController<u64>,
+    mut compute_selection: impl FnMut() -> super::super::visible_selection::VisibleSelection<u64>,
+) -> (Vec<u16>, Vec<u16>) {
     use super::super::{
         compare_positions::CompareDOMPositions,
         iterators::{text_iterator::PlainText, text_iterator_behavior::TextIteratorBehavior},

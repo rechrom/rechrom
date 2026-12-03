@@ -27,23 +27,29 @@
 
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: core/editing/iterators/character_iterator.cc:39-187.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::{
-    text_iterator::{TextIterator, TextIteratorContext},
+    text_iterator::TextIterator,
     text_iterator_behavior::TextIteratorBehavior,
 };
 use crate::core::editing::position::Position;
-pub struct CharacterIterator<'a, C: TextIteratorContext> {
-    context: &'a C,
-    text_iterator: TextIterator<'a, C>,
+pub struct CharacterIterator<'a> {
+    context: &'a EditingPositionContext<'a>,
+    text_iterator: TextIterator<'a>,
     offset: usize,
     run_offset: usize,
     at_break: bool,
 }
-impl<'a, C: TextIteratorContext> CharacterIterator<'a, C> {
+impl<'a> CharacterIterator<'a> {
     pub fn new(
-        context: &'a C,
-        start: &Position<C::Node>,
-        end: &Position<C::Node>,
+        context: &'a EditingPositionContext<'a>,
+        start: &Position<u64>,
+        end: &Position<u64>,
         behavior: TextIteratorBehavior,
     ) -> Self {
         let mut iterator = Self {
@@ -73,7 +79,7 @@ impl<'a, C: TextIteratorContext> CharacterIterator<'a, C> {
     pub fn CharacterOffset(&self) -> usize {
         self.offset
     }
-    pub fn CurrentContainer(&self) -> C::Node {
+    pub fn CurrentContainer(&self) -> u64 {
         self.text_iterator.CurrentContainer()
     }
     pub fn StartOffset(&self) -> usize {
@@ -91,20 +97,20 @@ impl<'a, C: TextIteratorContext> CharacterIterator<'a, C> {
             self.text_iterator.EndOffsetInCurrentContainer()
         }
     }
-    pub fn GetPositionBefore(&self) -> Position<C::Node> {
+    pub fn GetPositionBefore(&self) -> Position<u64> {
         self.text_iterator.GetPositionBefore(self.run_offset)
     }
-    pub fn GetPositionAfter(&self) -> Position<C::Node> {
+    pub fn GetPositionAfter(&self) -> Position<u64> {
         self.text_iterator.GetPositionAfter(self.run_offset)
     }
-    pub fn StartPosition(&self) -> Position<C::Node> {
+    pub fn StartPosition(&self) -> Position<u64> {
         if !self.AtEnd() && self.text_iterator.length() > 1 {
             Position::EditingPositionOf(self.context, self.CurrentContainer(), self.StartOffset())
         } else {
             self.text_iterator.StartPositionInCurrentContainer()
         }
     }
-    pub fn EndPosition(&self) -> Position<C::Node> {
+    pub fn EndPosition(&self) -> Position<u64> {
         if !self.AtEnd() && self.text_iterator.length() > 1 {
             Position::EditingPositionOf(self.context, self.CurrentContainer(), self.EndOffset())
         } else {
@@ -148,7 +154,7 @@ impl<'a, C: TextIteratorContext> CharacterIterator<'a, C> {
         &mut self,
         offset: usize,
         length: usize,
-    ) -> (Position<C::Node>, Position<C::Node>) {
+    ) -> (Position<u64>, Position<u64>) {
         self.Advance(offset);
         let start = self.StartPosition();
         if length == 0 {

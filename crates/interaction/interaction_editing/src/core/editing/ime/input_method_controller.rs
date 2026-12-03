@@ -7,6 +7,12 @@
 // Geometry preparation remains at each annotated source synchronization point;
 // the embedding synchronizes lifecycle after any preceding listener mutations.
 
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::super::commands::typing_command::TextCompositionType;
 use super::active_edit_context::ActiveEditContext;
 type TextString = Vec<u16>;
@@ -618,45 +624,16 @@ pub fn ComputeAbsoluteCaretPosition(start: i32, length: i32, relative: i32) -> i
     start + length + relative
 }
 
-// TODO(I2): one impl (EditingPositionContext); fold into its inherent
-// methods with the rest of the EditingPositionContext facets.
-pub trait ImeTextSpanContext: super::super::iterators::text_iterator::TextIteratorContext {
-    type FlatContext: super::super::position::PositionDOM<Node = Self::Node>;
-    fn FlatContext(&self) -> Self::FlatContext;
-    fn ToFlatTreePosition(
-        &self,
-        flat: &Self::FlatContext,
-        position: &super::super::position::Position<Self::Node>,
-    ) -> super::super::position::Position<Self::Node>;
-    fn ImeSpanRange(
-        &self,
-        root: &Self::Node,
-        start: usize,
-        end: usize,
-    ) -> Option<(
-        super::super::position::Position<Self::Node>,
-        super::super::position::Position<Self::Node>,
-    )>;
-    fn SpellCheckingEnabledAt(
-        &self,
-        position: &super::super::position::Position<Self::Node>,
-    ) -> bool;
-}
-
 // Source: input_method_controller.cc:810-887. Marker storage and invalidation
 // stay with the original DocumentMarkerController; the host only supplies the
 // live PlainTextRange and spellcheck leaves.
-pub fn AddImeTextSpans<C>(
-    context: &C,
-    markers: &super::super::markers::document_marker_controller::DocumentMarkerController<C::Node>,
+pub fn AddImeTextSpans(
+    context: &EditingPositionContext<'_>,
+    markers: &super::super::markers::document_marker_controller::DocumentMarkerController<u64>,
     spans: &[super::ime_text_span::ImeTextSpan],
-    root: &C::Node,
+    root: &u64,
     offset: usize,
-) -> Vec<super::super::markers::document_marker_controller::MarkerEffect<C::Node>>
-where
-    C: ImeTextSpanContext,
-    C::Node: Clone + Eq + std::hash::Hash + 'static,
-{
+) -> Vec<super::super::markers::document_marker_controller::MarkerEffect<u64>> {
     use super::super::markers::{
         document_marker_controller::{MarkerType, MarkerTypes},
         styleable_marker::{ImeTextSpanUnderlineStyle, SuggestionMarkerProperties, SuggestionType},

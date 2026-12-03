@@ -1,46 +1,28 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! serialization.cc:228–327 and styled_markup_serializer.cc:173–261. The
 //! geometry context borrows the existing Position, caret and paragraph owners.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::super::{
     compare_positions,
-    editing_boundaries::EditableBoundaryContext,
     position::{Position, PositionTree, PositionWithAffinity, TextAffinity},
     position_conversion::PositionTreeScope,
-    position_units_paragraph::{self as paragraph, ParagraphContext},
+    position_units_paragraph::self as paragraph,
     text_offset_mapping, visible_navigation,
-    visible_position::{DownstreamVisiblePositionContext, VisiblePosition, VisiblePositionContext},
+    visible_position::VisiblePosition,
     visible_units::EditingBoundaryCrossingRule as Rule,
 };
 use super::{styled_markup_accumulator::TextOffset, styled_markup_serializer::MarkupRange};
 use std::cmp::Ordering;
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait MarkupRangeContext:
-    ParagraphContext + VisiblePositionContext + EditableBoundaryContext + PositionTreeScope
-{
-    fn IsHTMLTag(&self, node: Self::Node, name: &str) -> bool;
-    fn IsMathMLMath(&self, node: Self::Node) -> bool;
-    fn IsMailBlockquote(&self, node: Self::Node) -> bool;
-    fn IsTabSpan(&self, node: Self::Node) -> bool;
-    fn HasLayoutOwner(&self, node: Self::Node) -> bool;
-    fn SameNormalizedDOMRange(
-        &self,
-        node: Self::Node,
-        start: &Position<Self::Node>,
-        end: &Position<Self::Node>,
-    ) -> bool;
-}
-fn TextOffsetFor<C: MarkupRangeContext>(
-    context: &C,
-    p: &Position<C::Node>,
-) -> Option<TextOffset<C::Node>>
-where
-    C::Node: Copy,
-{
+
+fn TextOffsetFor(
+    context: &EditingPositionContext<'_>,
+    p: &Position<u64>,
+) -> Option<TextOffset<u64>> {
     let p = p.ParentAnchoredEquivalent(context);
     let node = p.ComputeContainerNode(context)?;
     context.IsText(&node).then_some(TextOffset {
@@ -48,10 +30,7 @@ where
         offset: p.ComputeOffsetInContainerNode(context),
     })
 }
-fn InterchangeAfter<C: MarkupRangeContext>(context: &C, position: &Position<C::Node>) -> bool
-where
-    C::Node: Copy,
-{
+fn InterchangeAfter(context: &EditingPositionContext<'_>, position: &Position<u64>) -> bool {
     let visible = VisiblePosition::Create(
         context,
         PositionWithAffinity {
@@ -65,8 +44,8 @@ where
         Rule::CannotCross,
     );
     let upstream =
-        DownstreamVisiblePositionContext::MostBackwardCaretPosition(context, next.DeepEquivalent());
-    let downstream = DownstreamVisiblePositionContext::MostForwardCaretPosition(
+        EditingPositionContext::MostBackwardCaretPosition(context, next.DeepEquivalent());
+    let downstream = EditingPositionContext::MostForwardCaretPosition(
         context,
         visible.DeepEquivalent(),
     );
@@ -78,27 +57,21 @@ where
                 .and_then(|n| Some(*n))
                 .is_some_and(|n| context.IsHTMLTag(n, "br")))
 }
-pub fn PrepareRange<C: MarkupRangeContext>(
-    context: &C,
-    start: Position<C::Node>,
-    end: Position<C::Node>,
+pub fn PrepareRange(
+    context: &EditingPositionContext<'_>,
+    start: Position<u64>,
+    end: Position<u64>,
     annotate: bool,
-) -> Option<MarkupRange<C::Node>>
-where
-    C::Node: Copy,
-{
+) -> Option<MarkupRange<u64>> {
     PrepareRangeWithConstrainingAncestor(context, start, end, annotate, None)
 }
-pub fn PrepareRangeWithConstrainingAncestor<C: MarkupRangeContext>(
-    context: &C,
-    start: Position<C::Node>,
-    end: Position<C::Node>,
+pub fn PrepareRangeWithConstrainingAncestor(
+    context: &EditingPositionContext<'_>,
+    start: Position<u64>,
+    end: Position<u64>,
     annotate: bool,
-    constraining_ancestor: Option<C::Node>,
-) -> Option<MarkupRange<C::Node>>
-where
-    C::Node: Copy,
-{
+    constraining_ancestor: Option<u64>,
+) -> Option<MarkupRange<u64>> {
     let first = text_offset_mapping::NodeAsRangeFirstNode(context, &start);
     let past = end.NodeAsRangePastLastNode(context);
     let visible_end = VisiblePosition::Create(
@@ -143,7 +116,7 @@ where
         &start.ComputeContainerNode(context)?,
         &end.ComputeContainerNode(context)?,
     )?;
-    let same_range = |node: C::Node| context.SameNormalizedDOMRange(node, &start, &end);
+    let same_range = |node: u64| context.SameNormalizedDOMRange(node, &start, &end);
     let highest = HighestAncestor(
         context,
         common,
@@ -173,22 +146,19 @@ where
         only_interchange_newline: interchange_start && &start == previous.DeepEquivalent(),
     })
 }
-fn HighestAncestor<C: MarkupRangeContext>(
-    context: &C,
-    common: C::Node,
-    first: Option<C::Node>,
-    _start: &Position<C::Node>,
+fn HighestAncestor(
+    context: &EditingPositionContext<'_>,
+    common: u64,
+    first: Option<u64>,
+    _start: &Position<u64>,
     annotate: bool,
-    same_range: &dyn Fn(C::Node) -> bool,
-    constraining_ancestor: Option<C::Node>,
-) -> Option<C::Node>
-where
-    C::Node: Copy,
-{
-    let tag = |n: C::Node, name: &str| context.IsHTMLTag(n, name);
+    same_range: &dyn Fn(u64) -> bool,
+    constraining_ancestor: Option<u64>,
+) -> Option<u64> {
+    let tag = |n: u64, name: &str| context.IsHTMLTag(n, name);
     let mut special = None;
     if annotate {
-        if let Some(block) = ParagraphContext::EnclosingBlock(
+        if let Some(block) = EditingPositionContext::EnclosingBlock(
             context,
             &Position::FirstPositionInNode(common),
             Rule::CanCross,
@@ -250,7 +220,7 @@ where
     let check = special.unwrap_or(common);
     if context.HasLayoutOwner(check) {
         let stop = constraining_ancestor.or_else(|| {
-            ParagraphContext::EnclosingBlock(
+            EditingPositionContext::EnclosingBlock(
                 context,
                 &Position::FirstPositionInNode(check),
                 Rule::CanCross,

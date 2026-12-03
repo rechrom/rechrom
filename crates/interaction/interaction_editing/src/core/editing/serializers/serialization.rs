@@ -1,6 +1,12 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! serialization.cc:544–685 and editing_utilities.cc:1319–1338, pinned
 //! 6c1d401fcca5. Fragment nodes belong to the destination Document throughout.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::super::editing_utilities::StringWithRebalancedWhitespace;
 
 pub const APPLE_INTERCHANGE_NEWLINE: &str = "Apple-interchange-newline";
@@ -158,20 +164,15 @@ pub fn CreateFragmentFromText(
 /// FrameSelection::ComputeRangeForSerialization, frame_selection.cc:1307–1329.
 /// DOM endpoints convert to flat-tree positions before visible canonicalization;
 /// rendering normalization uses the original caret owners for both endpoints.
-pub fn ComputeRangeForSerialization<D, F>(
-    dom: &D,
-    flat: &F,
-    anchor: &super::super::position::Position<D::Node>,
-    focus: &super::super::position::Position<D::Node>,
+pub fn ComputeRangeForSerialization(
+    dom: &EditingPositionContext<'_>,
+    flat: &EditingPositionContext<'_>,
+    anchor: &super::super::position::Position<u64>,
+    focus: &super::super::position::Position<u64>,
 ) -> Option<(
-    super::super::position::Position<D::Node>,
-    super::super::position::Position<D::Node>,
-)>
-where
-    D: super::super::position_conversion::PositionTreeScope,
-    F: super::super::visible_position::VisiblePositionContext<Node = D::Node>
-        + super::super::editing_boundaries::EditableBoundaryContext,
-{
+    super::super::position::Position<u64>,
+    super::super::position::Position<u64>,
+)> {
     use super::super::{
         compare_positions,
         position::{PositionWithAffinity, TextAffinity},

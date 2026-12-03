@@ -25,23 +25,28 @@
 // Source editing/markers/{document_marker_controller,document_marker_group,
 // document_marker,spell_check_marker_list_impl,sorted_document_marker_list_editor,
 // overlapping_document_marker_list_editor}.{cc,h}. Context-menu marker subset.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::styleable_marker::{
     StyleableMarker, SuggestionMarker, SuggestionMarkerProperties,
     SuggestionType,
 };
-use crate::core::editing::visible_position::DownstreamVisiblePositionContext;
+
 use crate::core::editing::{
     compare_positions::CompareDOMPositions,
-    editing_boundaries::EditableBoundaryContext,
     iterators::{
-        text_iterator::{TextIterator, TextIteratorContext},
+        text_iterator::TextIterator,
         text_iterator_behavior::TextIteratorBehavior,
     },
     position::{Position, PositionDOM},
     position_conversion::PositionTreeScope,
-    position_units_word::{self, WordBreakContext},
+    position_units_word,
     selection_adjuster::WordSide,
-    text_offset_mapping::{self, InlineContentsContext},
+    text_offset_mapping,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -362,11 +367,11 @@ pub struct DocumentMarkerController<N: Clone + Eq + Hash> {
     groups: Rc<RefCell<HashMap<usize, (Weak<DocumentMarker>, Rc<DocumentMarkerGroup<N>>)>>>,
     possibly_existing: Cell<u16>,
 }
-impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
+impl DocumentMarkerController<u64> {
     /// Source MarkersFor/MarkersForNode exposes the resident per-Text lists to
     /// Paint. Export only immutable composition offsets, without another DOM
     /// iterator or copying the controller's marker/group ownership.
-    pub fn CompositionMarkerRanges(&self) -> Vec<(N, usize, usize)> {
+    pub fn CompositionMarkerRanges(&self) -> Vec<(u64, usize, usize)> {
         self.maps.borrow()[MarkerType::Composition.index()]
             .iter()
             .flat_map(|(node, list)| {
@@ -378,15 +383,13 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
     }
     /// Source document_marker_controller.cc:382-410. Walk the same DOM text
     /// iterator and remove from the original per-node marker lists.
-    pub fn RemoveMarkersInRange<
-        C: crate::core::editing::iterators::text_iterator::TextIteratorContext<Node = N>,
-    >(
+    pub fn RemoveMarkersInRange(
         &self,
-        context: &C,
-        start: &Position<N>,
-        end: &Position<N>,
+        context: &EditingPositionContext<'_>,
+        start: &Position<u64>,
+        end: &Position<u64>,
         types: MarkerTypes,
-    ) -> Vec<MarkerEffect<N>> {
+    ) -> Vec<MarkerEffect<u64>> {
         use crate::core::editing::iterators::{
             text_iterator::TextIterator, text_iterator_behavior::TextIteratorBehavior,
         };
@@ -417,7 +420,7 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
     pub fn PossiblyHasMarkers(&self, types: MarkerTypes) -> bool {
         self.possibly_existing.get() & types.0 != 0
     }
-    fn Check<C: PositionDOM<Node = N>>(&self, ctx: &C, node: &N) {
+    fn Check<C: PositionDOM<Node = u64>>(&self, ctx: &C, node: &u64) {
         assert_eq!(
             ctx.DocumentIdentity(node),
             self.document,
@@ -426,27 +429,27 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
     }
     /// Source controller.cc:412-486. The original DOM TextIterator creates one
     /// marker per rendered Text run and one shared cross-node group.
-    pub fn AddMarkerInternal<C: TextIteratorContext<Node = N>>(
+    pub fn AddMarkerInternal(
         &self,
-        ctx: &C,
-        start: &Position<N>,
-        end: &Position<N>,
+        ctx: &EditingPositionContext<'_>,
+        start: &Position<u64>,
+        end: &Position<u64>,
         kind: MarkerType,
         description: Rc<[u16]>,
         hide: bool,
-    ) -> Vec<MarkerEffect<N>> {
+    ) -> Vec<MarkerEffect<u64>> {
         self.AddMarkerWithPayload(ctx, start, end, kind, description, hide, || (None, None))
     }
-    fn AddMarkerWithPayload<C: TextIteratorContext<Node = N>>(
+    fn AddMarkerWithPayload(
         &self,
-        ctx: &C,
-        start: &Position<N>,
-        end: &Position<N>,
+        ctx: &EditingPositionContext<'_>,
+        start: &Position<u64>,
+        end: &Position<u64>,
         kind: MarkerType,
         description: Rc<[u16]>,
         hide: bool,
         mut payload: impl FnMut() -> (Option<StyleableMarker>, Option<SuggestionMarker>),
-    ) -> Vec<MarkerEffect<N>> {
+    ) -> Vec<MarkerEffect<u64>> {
         assert!(
             !ctx.IsFlatTreeStrategy(),
             "DocumentMarkerController adds markers through source DOM TextIterator"
@@ -500,13 +503,13 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
     }
     pub fn DidUpdateCharacterData(
         &self,
-        node: &N,
+        node: &u64,
         text: &[u16],
         marker_mutation: foundation::editing_marker_scope::MarkerMutationKind,
         offset: usize,
         old: usize,
         new: usize,
-    ) -> Vec<MarkerEffect<N>> {
+    ) -> Vec<MarkerEffect<u64>> {
         if !self.PossiblyHasMarkers(MarkerTypes::All()) {
             return Vec::new();
         }
@@ -536,7 +539,7 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
         effects
     }
     /// Source controller.cc:490-564 and sorted/overlapping list MoveMarkers.
-    pub fn MoveMarkers(&self, src: &N, length: usize, dst: &N) -> Vec<MarkerEffect<N>> {
+    pub fn MoveMarkers(&self, src: &u64, length: usize, dst: &u64) -> Vec<MarkerEffect<u64>> {
         if length == 0 || !self.PossiblyHasMarkers(MarkerTypes::All()) {
             return Vec::new();
         }
@@ -614,11 +617,11 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
     }
     pub fn RemoveMarkers(
         &self,
-        node: &N,
+        node: &u64,
         start: usize,
         length: usize,
         types: MarkerTypes,
-    ) -> Vec<MarkerEffect<N>> {
+    ) -> Vec<MarkerEffect<u64>> {
         if length == 0 {
             return Vec::new();
         }
@@ -656,10 +659,10 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
         }
         effects
     }
-    pub fn FirstMarkerIntersectingOffsetRange<C: PositionDOM<Node = N>>(
+    pub fn FirstMarkerIntersectingOffsetRange<C: PositionDOM<Node = u64>>(
         &self,
         ctx: &C,
-        node: &N,
+        node: &u64,
         start: usize,
         end: usize,
         types: MarkerTypes,
@@ -678,40 +681,28 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
     pub fn GetMarkerGroupForMarker(
         &self,
         marker: &Rc<DocumentMarker>,
-    ) -> Option<Rc<DocumentMarkerGroup<N>>> {
+    ) -> Option<Rc<DocumentMarkerGroup<u64>>> {
         self.groups
             .borrow()
             .get(&identity(marker))
             .filter(|(weak, _)| weak.upgrade().is_some_and(|m| Rc::ptr_eq(&m, marker)))
             .map(|(_, group)| group.clone())
     }
-    pub fn FirstMarkerGroupAroundPosition<C>(
+    pub fn FirstMarkerGroupAroundPosition(
         &self,
-        ctx: &C,
-        position: &Position<N>,
+        ctx: &EditingPositionContext<'_>,
+        position: &Position<u64>,
         types: MarkerTypes,
-    ) -> Option<Rc<DocumentMarkerGroup<N>>>
-    where
-        C: TextIteratorContext<Node = N>
-            + InlineContentsContext
-            + WordBreakContext
-            + EditableBoundaryContext,
-    {
+    ) -> Option<Rc<DocumentMarkerGroup<u64>>> {
         self.FirstMarkerAroundPosition(ctx, position, types)
             .and_then(|marker| self.GetMarkerGroupForMarker(&marker))
     }
-    pub fn FirstMarkerAroundPosition<C>(
+    pub fn FirstMarkerAroundPosition(
         &self,
-        ctx: &C,
-        position: &Position<N>,
+        ctx: &EditingPositionContext<'_>,
+        position: &Position<u64>,
         types: MarkerTypes,
-    ) -> Option<Rc<DocumentMarker>>
-    where
-        C: TextIteratorContext<Node = N>
-            + InlineContentsContext
-            + WordBreakContext
-            + EditableBoundaryContext,
-    {
+    ) -> Option<Rc<DocumentMarker>> {
         let mut found = None;
         self.Around(ctx, position, |node, start, end| {
             found = self.FirstMarkerIntersectingOffsetRange(ctx, &node, start, end, types);
@@ -719,18 +710,12 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
         });
         found
     }
-    pub fn MarkersAroundPosition<C>(
+    pub fn MarkersAroundPosition(
         &self,
-        ctx: &C,
-        position: &Position<N>,
+        ctx: &EditingPositionContext<'_>,
+        position: &Position<u64>,
         types: MarkerTypes,
-    ) -> Vec<(N, Rc<DocumentMarker>)>
-    where
-        C: TextIteratorContext<Node = N>
-            + InlineContentsContext
-            + WordBreakContext
-            + EditableBoundaryContext,
-    {
+    ) -> Vec<(u64, Rc<DocumentMarker>)> {
         let mut result = Vec::new();
         if !self.PossiblyHasMarkers(types) {
             return result;
@@ -753,17 +738,12 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
     }
     /// Source controller.cc:177-187,628-664,759-819. Word boundaries and flat
     /// range traversal come from existing Editing owners, never DOM text concat.
-    fn Around<C>(
+    fn Around(
         &self,
-        ctx: &C,
-        position: &Position<N>,
-        mut visit: impl FnMut(N, usize, usize) -> bool,
-    ) where
-        C: TextIteratorContext<Node = N>
-            + InlineContentsContext
-            + WordBreakContext
-            + EditableBoundaryContext,
-    {
+        ctx: &EditingPositionContext<'_>,
+        position: &Position<u64>,
+        mut visit: impl FnMut(u64, usize, usize) -> bool,
+    ) {
         if position.IsNull() {
             return;
         }
@@ -817,22 +797,17 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
 // Source document_marker_controller.cc:667-697,739-745. A noncollapsed
 // ephemeral range checks its first Text container only; the caret overload uses
 // the original flat-tree word query. Do not replace this with a tree walk.
-impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
-    pub fn FirstMarkerIntersectingEphemeralRange<D, F>(
+impl DocumentMarkerController<u64> {
+    pub fn FirstMarkerIntersectingEphemeralRange<D>(
         &self,
         dom: &D,
-        flat: &F,
-        start: &Position<N>,
-        end: &Position<N>,
+        flat: &EditingPositionContext<'_>,
+        start: &Position<u64>,
+        end: &Position<u64>,
         types: MarkerTypes,
     ) -> Option<Rc<DocumentMarker>>
     where
-        D: PositionDOM<Node = N> + PositionTreeScope,
-        F: TextIteratorContext<Node = N>
-            + InlineContentsContext
-            + WordBreakContext
-            + EditableBoundaryContext,
-    {
+        D: PositionDOM<Node = u64> + PositionTreeScope{
         if start.IsNull() || end.IsNull() {
             return None;
         }
@@ -853,21 +828,16 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
         };
         self.FirstMarkerIntersectingOffsetRange(dom, &node, a, b, types)
     }
-    pub fn FirstMarkerGroupIntersectingEphemeralRange<D, F>(
+    pub fn FirstMarkerGroupIntersectingEphemeralRange<D>(
         &self,
         dom: &D,
-        flat: &F,
-        start: &Position<N>,
-        end: &Position<N>,
+        flat: &EditingPositionContext<'_>,
+        start: &Position<u64>,
+        end: &Position<u64>,
         types: MarkerTypes,
-    ) -> Option<Rc<DocumentMarkerGroup<N>>>
+    ) -> Option<Rc<DocumentMarkerGroup<u64>>>
     where
-        D: PositionDOM<Node = N> + PositionTreeScope,
-        F: TextIteratorContext<Node = N>
-            + InlineContentsContext
-            + WordBreakContext
-            + EditableBoundaryContext,
-    {
+        D: PositionDOM<Node = u64> + PositionTreeScope{
         self.FirstMarkerIntersectingEphemeralRange(dom, flat, start, end, types)
             .and_then(|marker| self.GetMarkerGroupForMarker(&marker))
     }
@@ -891,14 +861,14 @@ fn CodePointAt(text: &[u16], index: usize) -> u32 {
 
 // The same controller/maps own all styleable markers. Source controller
 // cc:281-340,823-876,1189-1282; no separate suggestion interval store exists.
-impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
-    pub fn AddCompositionMarker<C: TextIteratorContext<Node = N>>(
+impl DocumentMarkerController<u64> {
+    pub fn AddCompositionMarker(
         &self,
-        ctx: &C,
-        start: &Position<N>,
-        end: &Position<N>,
+        ctx: &EditingPositionContext<'_>,
+        start: &Position<u64>,
+        end: &Position<u64>,
         style: &StyleableMarker,
-    ) -> Vec<MarkerEffect<N>> {
+    ) -> Vec<MarkerEffect<u64>> {
         self.AddMarkerWithPayload(
             ctx,
             start,
@@ -909,13 +879,13 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
             || (Some(style.clone()), None),
         )
     }
-    pub fn AddPreviewStylusGestureMarker<C: TextIteratorContext<Node = N>>(
+    pub fn AddPreviewStylusGestureMarker(
         &self,
-        ctx: &C,
-        start: &Position<N>,
-        end: &Position<N>,
+        ctx: &EditingPositionContext<'_>,
+        start: &Position<u64>,
+        end: &Position<u64>,
         background: foundation::Color,
-    ) -> Vec<MarkerEffect<N>> {
+    ) -> Vec<MarkerEffect<u64>> {
         use super::styleable_marker::{ImeTextSpanThickness, ImeTextSpanUnderlineStyle};
         let style = StyleableMarker {
             thickness: ImeTextSpanThickness::None,
@@ -933,13 +903,13 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
             || (Some(style.clone()), None),
         )
     }
-    pub fn AddSuggestionMarker<C: TextIteratorContext<Node = N>>(
+    pub fn AddSuggestionMarker(
         &self,
-        ctx: &C,
-        start: &Position<N>,
-        end: &Position<N>,
+        ctx: &EditingPositionContext<'_>,
+        start: &Position<u64>,
+        end: &Position<u64>,
         properties: &SuggestionMarkerProperties,
-    ) -> Vec<MarkerEffect<N>> {
+    ) -> Vec<MarkerEffect<u64>> {
         self.AddMarkerWithPayload(
             ctx,
             start,
@@ -955,13 +925,13 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
             },
         )
     }
-    pub fn MarkersIntersectingRange<C: PositionDOM<Node = N>>(
+    pub fn MarkersIntersectingRange<C: PositionDOM<Node = u64>>(
         &self,
         ctx: &C,
-        start: &Position<N>,
-        end: &Position<N>,
+        start: &Position<u64>,
+        end: &Position<u64>,
         types: MarkerTypes,
-    ) -> Vec<(N, Rc<DocumentMarker>)> {
+    ) -> Vec<(u64, Rc<DocumentMarker>)> {
         let mut result = Vec::new();
         if !self.PossiblyHasMarkers(types) {
             return result;
@@ -1012,12 +982,12 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
         }
         result
     }
-    pub fn RemoveSuggestionMarkerInRangeOnFinish<C: PositionDOM<Node = N>>(
+    pub fn RemoveSuggestionMarkerInRangeOnFinish<C: PositionDOM<Node = u64>>(
         &self,
         ctx: &C,
-        start: &Position<N>,
-        end: &Position<N>,
-    ) -> Vec<MarkerEffect<N>> {
+        start: &Position<u64>,
+        end: &Position<u64>,
+    ) -> Vec<MarkerEffect<u64>> {
         let pairs = self.MarkersIntersectingRange(
             ctx,
             start,
@@ -1034,7 +1004,7 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
         }
         effects
     }
-    fn RemoveSuggestionTag(&self, node: &N, tag: i32, require_found: bool) -> bool {
+    fn RemoveSuggestionTag(&self, node: &u64, tag: i32, require_found: bool) -> bool {
         let mut maps = self.maps.borrow_mut();
         let map = &mut maps[MarkerType::Suggestion.index()];
         let Some(list) = map.get_mut(node) else {
@@ -1059,7 +1029,7 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
         }
         index.is_some()
     }
-    pub fn RemoveSuggestionMarkerByTag(&self, node: &N, tag: i32) -> Vec<MarkerEffect<N>> {
+    pub fn RemoveSuggestionMarkerByTag(&self, node: &u64, tag: i32) -> Vec<MarkerEffect<u64>> {
         if !self.PossiblyHasMarkers(MarkerTypes::Single(MarkerType::Suggestion)) {
             return Vec::new();
         }
@@ -1069,7 +1039,7 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
             Vec::new()
         }
     }
-    fn RemoveFirstSuggestionTypeInNode(&self, node: &N, kind: SuggestionType) -> bool {
+    fn RemoveFirstSuggestionTypeInNode(&self, node: &u64, kind: SuggestionType) -> bool {
         let mut maps = self.maps.borrow_mut();
         let map = &mut maps[MarkerType::Suggestion.index()];
         let Some(list) = map.get_mut(node) else {
@@ -1094,13 +1064,13 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
         }
         true
     }
-    pub fn RemoveSuggestionMarkerByTypeInRange<C: PositionDOM<Node = N>>(
+    pub fn RemoveSuggestionMarkerByTypeInRange<C: PositionDOM<Node = u64>>(
         &self,
         ctx: &C,
-        start: &Position<N>,
-        end: &Position<N>,
+        start: &Position<u64>,
+        end: &Position<u64>,
         kind: SuggestionType,
-    ) -> Vec<MarkerEffect<N>> {
+    ) -> Vec<MarkerEffect<u64>> {
         let pairs = self.MarkersIntersectingRange(
             ctx,
             start,
@@ -1116,11 +1086,11 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
         }
         effects
     }
-    pub fn RemoveSuggestionMarkerByType(&self, kind: SuggestionType) -> Vec<MarkerEffect<N>> {
+    pub fn RemoveSuggestionMarkerByType(&self, kind: SuggestionType) -> Vec<MarkerEffect<u64>> {
         if !self.PossiblyHasMarkers(MarkerTypes::Single(MarkerType::Suggestion)) {
             return Vec::new();
         }
-        let nodes: Vec<N> = self.maps.borrow()[MarkerType::Suggestion.index()]
+        let nodes: Vec<u64> = self.maps.borrow()[MarkerType::Suggestion.index()]
             .keys()
             .cloned()
             .collect();
@@ -1131,7 +1101,7 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
         }
         Vec::new()
     }
-    pub fn RemoveMarkersOfTypes(&self, types: MarkerTypes) -> Vec<MarkerEffect<N>> {
+    pub fn RemoveMarkersOfTypes(&self, types: MarkerTypes) -> Vec<MarkerEffect<u64>> {
         if !self.PossiblyHasMarkers(types) {
             return Vec::new();
         }
@@ -1152,16 +1122,16 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
     }
 }
 
-impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
+impl DocumentMarkerController<u64> {
     /// TextSuggestionController.cc564-595; source returns immediately at the
     /// first matching Text/type, without materializing the rest of the range.
-    pub fn FirstMarkerIntersectingFlatRange<C: PositionDOM<Node = N>>(
+    pub fn FirstMarkerIntersectingFlatRange<C: PositionDOM<Node = u64>>(
         &self,
         ctx: &C,
-        start: &Position<N>,
-        end: &Position<N>,
+        start: &Position<u64>,
+        end: &Position<u64>,
         types: MarkerTypes,
-    ) -> Option<(N, Rc<DocumentMarker>)> {
+    ) -> Option<(u64, Rc<DocumentMarker>)> {
         let (start_node, end_node) = (
             start.ComputeContainerNode(ctx),
             end.ComputeContainerNode(ctx),
@@ -1200,9 +1170,9 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
     }
 }
 
-impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
+impl DocumentMarkerController<u64> {
     // document_marker_controller.cc:1143-1161,1304-1320.
-    pub fn RemoveMarkersForNode(&self, node: &N, types: MarkerTypes) -> Vec<MarkerEffect<N>> {
+    pub fn RemoveMarkersForNode(&self, node: &u64, types: MarkerTypes) -> Vec<MarkerEffect<u64>> {
         if !self.PossiblyHasMarkers(types) {
             return Vec::new();
         }
@@ -1225,7 +1195,7 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
     }
 }
 
-impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
+impl DocumentMarkerController<u64> {
     /// text_fragment_marker_list_impl.cc:13-37; controller.cc:957-967.
     /// Preserve the first original marker owner while expanding its endpoint.
     pub fn MergeOverlappingTextFragmentMarkers(&self) {
@@ -1246,12 +1216,12 @@ impl<N: Clone + Eq + Hash + 'static> DocumentMarkerController<N> {
     }
     /// DocumentMarkerController.cc:336-343. TextFragmentMarker adds no extra
     /// payload to DocumentMarker's source range/type fields.
-    pub fn AddTextFragmentMarker<C: TextIteratorContext<Node = N>>(
+    pub fn AddTextFragmentMarker(
         &self,
-        ctx: &C,
-        start: &Position<N>,
-        end: &Position<N>,
-    ) -> Vec<MarkerEffect<N>> {
+        ctx: &EditingPositionContext<'_>,
+        start: &Position<u64>,
+        end: &Position<u64>,
+    ) -> Vec<MarkerEffect<u64>> {
         self.AddMarkerInternal(
             ctx,
             start,

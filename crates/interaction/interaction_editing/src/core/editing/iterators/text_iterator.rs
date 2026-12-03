@@ -29,15 +29,21 @@
 // Source: core/editing/iterators/text_iterator.cc:77-145,170-205,207-1120;
 // fully_clipped_state_stack.cc:18-100. DOM and flat strategies share this
 // source traversal; only DOM enters/exits explicit shadow roots.
+use crate::core::editing::editing_position_context::EditingPositionContext;
+#[allow(unused_imports)]
+use crate::core::editing::{
+    position::{PositionDOM as _, PositionTree as _},
+    position_conversion::PositionTreeScope as _,
+};
 use super::{
     text_iterator_behavior::TextIteratorBehavior,
     text_iterator_text_state::{PositionNodeType, TextIteratorTextState},
 };
-use crate::core::editing::visible_position::DownstreamVisiblePositionContext;
+
 use crate::core::editing::{
     position::{Position, PositionDOM, PositionWithAffinity, TextAffinity},
     text_offset_mapping::{IsDescendantOf, NextSkippingChildren},
-    visible_position::{VisiblePosition, VisiblePositionContext},
+    visible_position::VisiblePosition,
 };
 use foundation::String;
 use std::cmp::Ordering;
@@ -80,48 +86,8 @@ pub struct TextIteratorTextRun {
     pub text_end: usize,
     pub is_text_security: bool,
 }
-// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
-// editing_position_context/). The VisibleUnits / VisiblePosition /
-// SelectionModifier translations are generic over these facets and the
-// PositionTree Node; folding the ~30 facets into inherent methods needs a
-// compiler pass (facets share method names such as IsEditable, and C::Node
-// becomes u64 across ~40 files).
-pub trait TextIteratorContext: PositionDOM {
-    type VisibleContext: VisiblePositionContext<Node = Self::Node>;
-    fn VisibleContext(&self) -> &Self::VisibleContext;
-    type TextCursor;
-    fn AssertTextIteratorLifecyclePrepared(&self);
-    fn IsFlatTreeStrategy(&self) -> bool;
-    fn OpenShadowRoot(&self, node: &Self::Node) -> Option<Self::Node>;
-    fn UserAgentShadowRoot(&self, node: &Self::Node) -> Option<Self::Node>;
-    fn IsOpenShadowRoot(&self, node: &Self::Node) -> bool;
-    fn TextTreeScopeRoot(&self, node: &Self::Node) -> Self::Node;
-    fn IsAtomicInline(&self, node: &Self::Node) -> bool;
-    fn CountShadowTreeUse(&self, selection_to_string: bool, window_find: bool);
 
-    fn LayoutFacts(&self, node: &Self::Node) -> Option<TextIteratorLayoutFacts>;
-    fn IsHTMLElement(&self, node: &Self::Node, tag: &str) -> bool;
-    fn HasDisplayContents(&self, node: &Self::Node) -> bool;
-    fn IsShadowRoot(&self, node: &Self::Node) -> bool;
-    fn ShadowHost(&self, node: &Self::Node) -> Option<Self::Node>;
-    fn LockedInclusiveAncestorPreventingLayout(&self, node: &Self::Node) -> bool;
-    fn DisplayLockAllowsSelectionTraversal(&self, node: &Self::Node) -> bool;
-    fn IsFormControl(&self, node: &Self::Node) -> bool;
-    fn IsTextControl(&self, node: &Self::Node) -> bool;
-    fn EnclosingAutofilledOrPreviewedTextControl(&self, node: &Self::Node) -> bool;
-    fn AltText(&self, node: &Self::Node) -> String;
-    fn IsImageInput(&self, node: &Self::Node) -> bool;
-    fn CreateTextCursor(
-        &self,
-        node: &Self::Node,
-        start: usize,
-        end: usize,
-        behavior: TextIteratorBehavior,
-    ) -> Option<Self::TextCursor>;
-    fn NextTextRun(&self, cursor: &mut Self::TextCursor) -> Option<TextIteratorTextRun>;
-}
-
-pub fn ShouldEmitNewlineBeforeNode<C: TextIteratorContext>(context: &C, node: &C::Node) -> bool {
+pub fn ShouldEmitNewlineBeforeNode(context: &EditingPositionContext<'_>, node: &u64) -> bool {
     let Some(f) = context.LayoutFacts(node) else {
         return !context.HasDisplayContents(node)
             && [
@@ -159,7 +125,7 @@ pub fn ShouldEmitNewlineBeforeNode<C: TextIteratorContext>(context: &C, node: &C
     }
     !f.inline && f.block && !f.floating_or_out_of_flow && !f.body
 }
-pub fn ShouldEmitNewlineAfterNode<C: TextIteratorContext>(context: &C, node: &C::Node) -> bool {
+pub fn ShouldEmitNewlineAfterNode(context: &EditingPositionContext<'_>, node: &u64) -> bool {
     if !ShouldEmitNewlineBeforeNode(context, node) {
         return false;
     }
@@ -172,17 +138,17 @@ pub fn ShouldEmitNewlineAfterNode<C: TextIteratorContext>(context: &C, node: &C:
     }
     false
 }
-pub fn ShouldEmitTabBeforeNode<C: TextIteratorContext>(context: &C, node: &C::Node) -> bool {
+pub fn ShouldEmitTabBeforeNode(context: &EditingPositionContext<'_>, node: &u64) -> bool {
     context
         .LayoutFacts(node)
         .is_some_and(|f| f.table_cell && f.table_exists && !f.table_first_cell)
 }
-pub fn SupportsAltText<C: TextIteratorContext>(context: &C, node: &C::Node) -> bool {
+pub fn SupportsAltText(context: &EditingPositionContext<'_>, node: &u64) -> bool {
     context.IsHTMLElement(node, "img") || context.IsImageInput(node)
 }
-pub fn ShouldEmitNewlineForNode<C: TextIteratorContext>(
-    context: &C,
-    node: &C::Node,
+pub fn ShouldEmitNewlineForNode(
+    context: &EditingPositionContext<'_>,
+    node: &u64,
     emits_original_text: bool,
 ) -> bool {
     let br = context
@@ -201,35 +167,35 @@ enum Progress {
     Node,
     Children,
 }
-pub struct TextIterator<'a, C: TextIteratorContext> {
-    context: &'a C,
-    start_container: C::Node,
+pub struct TextIterator<'a> {
+    context: &'a EditingPositionContext<'a>,
+    start_container: u64,
     start_offset: usize,
-    end_container: C::Node,
+    end_container: u64,
     end_offset: usize,
-    end_node: Option<C::Node>,
-    past_end_node: Option<C::Node>,
-    node: Option<C::Node>,
+    end_node: Option<u64>,
+    past_end_node: Option<u64>,
+    node: Option<u64>,
     progress: Progress,
     clipped: Vec<bool>,
     needs_another_newline: bool,
     should_stop: bool,
-    last_text_node: Option<C::Node>,
-    text_cursor: Option<C::TextCursor>,
+    last_text_node: Option<u64>,
+    text_cursor: Option<layout::editing::EditingTextRunCursor<'a>>,
     behavior: TextIteratorBehavior,
-    state: TextIteratorTextState<C::Node>,
+    state: TextIteratorTextState<u64>,
     shadow_depth: usize,
     handled_shadow_root: bool,
 }
-impl<'a, C: TextIteratorContext> TextIterator<'a, C> {
-    fn ParentCrossingShadow(context: &C, node: &C::Node) -> Option<C::Node> {
+impl<'a> TextIterator<'a> {
+    fn ParentCrossingShadow(context: &EditingPositionContext<'_>, node: &u64) -> Option<u64> {
         context.Parent(node).or_else(|| {
             (!context.IsFlatTreeStrategy())
                 .then(|| context.ShadowHost(node))
                 .flatten()
         })
     }
-    fn ShadowDepth(context: &C, start: &C::Node, end: &C::Node) -> usize {
+    fn ShadowDepth(context: &EditingPositionContext<'_>, start: &u64, end: &u64) -> usize {
         if context.IsFlatTreeStrategy() {
             return 0;
         }
@@ -252,7 +218,7 @@ impl<'a, C: TextIteratorContext> TextIterator<'a, C> {
         }
         panic!("text range scopes have a common ancestor")
     }
-    fn NotSkipping(context: &C, node: &C::Node) -> bool {
+    fn NotSkipping(context: &EditingPositionContext<'_>, node: &u64) -> bool {
         context.LayoutFacts(node).is_some()
             || context.HasDisplayContents(node)
             || (context.IsShadowRoot(node)
@@ -260,7 +226,7 @@ impl<'a, C: TextIteratorContext> TextIterator<'a, C> {
                     .ShadowHost(node)
                     .is_some_and(|host| context.LayoutFacts(&host).is_some()))
     }
-    fn PastLastNode(context: &C, container: &C::Node, offset: usize) -> Option<C::Node> {
+    fn PastLastNode(context: &EditingPositionContext<'_>, container: &u64, offset: usize) -> Option<u64> {
         if context.CharacterDataLength(container).is_none() && Self::NotSkipping(context, container)
         {
             let mut next = context.ChildAt(container, offset);
@@ -287,9 +253,9 @@ impl<'a, C: TextIteratorContext> TextIterator<'a, C> {
         None
     }
     pub fn new(
-        context: &'a C,
-        start: &Position<C::Node>,
-        end: &Position<C::Node>,
+        context: &'a EditingPositionContext<'a>,
+        start: &Position<u64>,
+        end: &Position<u64>,
         mut behavior: TextIteratorBehavior,
     ) -> Self {
         context.AssertTextIteratorLifecyclePrepared();
@@ -365,7 +331,7 @@ impl<'a, C: TextIteratorContext> TextIterator<'a, C> {
         }
         it
     }
-    fn PushClipped(&mut self, node: &C::Node) {
+    fn PushClipped(&mut self, node: &u64) {
         let facts = self.context.LayoutFacts(node);
         let clips = facts.as_ref().is_some_and(|f| {
             f.is_box && f.is_scroll_container && !f.is_layout_view && f.size_empty
@@ -394,7 +360,7 @@ impl<'a, C: TextIteratorContext> TextIterator<'a, C> {
                 .as_ref()
                 .is_some_and(|node| self.context.IsAtomicInline(node))
     }
-    pub fn GetTextState(&self) -> &TextIteratorTextState<C::Node> {
+    pub fn GetTextState(&self) -> &TextIteratorTextState<u64> {
         &self.state
     }
     pub fn BreaksAtReplacedElement(&self) -> bool {
@@ -434,7 +400,7 @@ impl<'a, C: TextIteratorContext> TextIterator<'a, C> {
         }
         self.RemainingText()
     }
-    fn ShouldHandleChildren(&self, node: &C::Node) -> bool {
+    fn ShouldHandleChildren(&self, node: &u64) -> bool {
         !self.context.IsHTMLElement(node, "img")
             && (self.behavior.EntersTextControls() || !self.context.IsTextControl(node))
             && (self.behavior.IgnoresDisplayLock()
@@ -671,13 +637,13 @@ impl<'a, C: TextIteratorContext> TextIterator<'a, C> {
         }
         self.state.UpdateForReplacedElement(node);
     }
-    fn NewlinesBeforeAndAfter(&self, node: &C::Node) -> bool {
+    fn NewlinesBeforeAndAfter(&self, node: &u64) -> bool {
         ShouldEmitNewlineBeforeNode(self.context, node)
     }
-    fn NewlineAfter(&self, node: &C::Node) -> bool {
+    fn NewlineAfter(&self, node: &u64) -> bool {
         ShouldEmitNewlineAfterNode(self.context, node)
     }
-    fn SpaceBeforeAndAfter(&self, node: &C::Node) -> bool {
+    fn SpaceBeforeAndAfter(&self, node: &u64) -> bool {
         self.context.LayoutFacts(node).is_some_and(|f| {
             f.table && (f.inline || self.behavior.EmitsCharactersBetweenAllVisiblePositions())
         })
@@ -799,7 +765,7 @@ impl<'a, C: TextIteratorContext> TextIterator<'a, C> {
             self.state.EmitChar16AfterNode(32, &base);
         }
     }
-    pub fn CurrentContainer(&self) -> C::Node {
+    pub fn CurrentContainer(&self) -> u64 {
         if self.state.PositionNode().is_none() {
             self.end_container.clone()
         } else {
@@ -820,21 +786,21 @@ impl<'a, C: TextIteratorContext> TextIterator<'a, C> {
             self.state.Position(self.context).2
         }
     }
-    pub fn StartPositionInCurrentContainer(&self) -> Position<C::Node> {
+    pub fn StartPositionInCurrentContainer(&self) -> Position<u64> {
         Position::EditingPositionOf(
             self.context,
             self.CurrentContainer(),
             self.StartOffsetInCurrentContainer(),
         )
     }
-    pub fn EndPositionInCurrentContainer(&self) -> Position<C::Node> {
+    pub fn EndPositionInCurrentContainer(&self) -> Position<u64> {
         Position::EditingPositionOf(
             self.context,
             self.CurrentContainer(),
             self.EndOffsetInCurrentContainer(),
         )
     }
-    pub fn GetPositionBefore(&self, offset: usize) -> Position<C::Node> {
+    pub fn GetPositionBefore(&self, offset: usize) -> Position<u64> {
         if self.AtEnd() {
             assert_eq!(offset, 0);
             return Position::new(
@@ -867,7 +833,7 @@ impl<'a, C: TextIteratorContext> TextIterator<'a, C> {
             Position::BeforeNode(node.clone())
         }
     }
-    pub fn GetPositionAfter(&self, offset: usize) -> Position<C::Node> {
+    pub fn GetPositionAfter(&self, offset: usize) -> Position<u64> {
         if self.AtEnd() {
             assert_eq!(offset, 0);
             return Position::new(self.CurrentContainer(), self.EndOffsetInCurrentContainer());
@@ -901,10 +867,10 @@ impl<'a, C: TextIteratorContext> TextIterator<'a, C> {
         }
     }
 }
-pub fn RangeLength<C: TextIteratorContext>(
-    context: &C,
-    start: &Position<C::Node>,
-    end: &Position<C::Node>,
+pub fn RangeLength(
+    context: &EditingPositionContext<'_>,
+    start: &Position<u64>,
+    end: &Position<u64>,
     behavior: TextIteratorBehavior,
 ) -> usize {
     let mut iterator = TextIterator::new(context, start, end, behavior);
@@ -915,10 +881,10 @@ pub fn RangeLength<C: TextIteratorContext>(
     }
     length
 }
-pub fn PlainText<C: TextIteratorContext>(
-    context: &C,
-    start: &Position<C::Node>,
-    end: &Position<C::Node>,
+pub fn PlainText(
+    context: &EditingPositionContext<'_>,
+    start: &Position<u64>,
+    end: &Position<u64>,
     behavior: TextIteratorBehavior,
 ) -> Vec<u16> {
     if start.IsNull() || end.IsNull() {
@@ -936,7 +902,7 @@ pub fn PlainText<C: TextIteratorContext>(
     text
 }
 
-impl<C: TextIteratorContext> Drop for TextIterator<'_, C> {
+impl Drop for TextIterator<'_> {
     fn drop(&mut self) {
         if self.handled_shadow_root {
             self.context.CountShadowTreeUse(
