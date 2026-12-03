@@ -2605,7 +2605,7 @@ impl HostImplScrollbarClient<'_, '_> {
             .LayerById(layer.id)
             .expect("resident scrollbar layer");
         assert!(
-            crate::adapter::layer_tree_impl::LayerTreeLayer::AsScrollbarLayer(resident).is_some(),
+            crate::runtime::owner_types::Layer::AsScrollbarLayer(resident).is_some(),
             "source scrollbar layer cast"
         );
     }
@@ -3634,7 +3634,6 @@ use crate::adapter::property_types::PropertyTrace;
 use crate::adapter::{
     draw_property::DrawTransform,
     geometry::{RRectF, RectF, Transform},
-    layer_tree_impl::LayerTreeLayer,
 };
 use crate::cc::{
     base::region::Region, scheduler::scheduler::FrameSkippedReason,
@@ -3997,7 +3996,7 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
     fn add_layer_to_overlapping_region(&mut self, layer: &'layer crate::runtime::owner_types::Layer) {
         self.overlapping_region
             .Union(&MathUtil::MapEnclosingClippedRect(
-                &LayerTreeLayer::ScreenSpaceTransform(layer, self.tree.property_trees()),
+                &crate::runtime::owner_types::Layer::ScreenSpaceTransform(layer, self.tree.property_trees()),
                 Rect::new(
                     0,
                     0,
@@ -4010,7 +4009,7 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
     fn overlaps_accumulated_region(&self, layer: &'layer crate::runtime::owner_types::Layer) -> bool {
         self.overlapping_region
             .Intersects(&MathUtil::MapEnclosingClippedRect(
-                &LayerTreeLayer::ScreenSpaceTransform(layer, self.tree.property_trees()),
+                &crate::runtime::owner_types::Layer::ScreenSpaceTransform(layer, self.tree.property_trees()),
                 Rect::new(
                     0,
                     0,
@@ -4050,7 +4049,7 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
     }
 
     fn screen_transform_preserves_2d_axis_alignment(&self, layer: &'layer crate::runtime::owner_types::Layer) -> bool {
-        LayerTreeLayer::ScreenSpaceTransform(layer, self.tree.property_trees())
+        crate::runtime::owner_types::Layer::ScreenSpaceTransform(layer, self.tree.property_trees())
             .Preserves2dAxisAlignment()
     }
 
@@ -4135,7 +4134,7 @@ fn PopulateHitTestRegion(
         flags & HostHitTestFlags::kHitTestAsk != 0
     );
     hit_test_region.rect = rect;
-    let mut surface_to_root_transform = LayerTreeLayer::ScreenSpaceTransform(layer, trees);
+    let mut surface_to_root_transform = crate::runtime::owner_types::Layer::ScreenSpaceTransform(layer, trees);
     surface_to_root_transform.Scale(1.0 / device_scale_factor, 1.0 / device_scale_factor);
     surface_to_root_transform.Flatten();
     hit_test_region.transform = surface_to_root_transform.InverseOrIdentity();
@@ -4251,7 +4250,6 @@ impl HostImplScrollbarOpacityClient for HostImplScrollbarClient<'_, '_> {
         &mut self,
         layer: &crate::adapter::input_handler::InputLayerId,
     ) -> ElementId {
-        use crate::adapter::layer_tree_impl::LayerTreeLayer;
         assert_eq!(layer.tree, self.active_tree.id);
         self.active_tree
             .LayerById(layer.id)
@@ -4305,12 +4303,12 @@ mod source_chunk_b {
     // Source: cc/trees/layer_tree_host_impl.cc:987-1807.
     use crate::adapter::{
         damage_context::DamageContext,
-        draw_property::{DrawSurface, ViewTransitionToken},
+        draw_property::ViewTransitionToken,
 
         geometry::{Rect, Transform},
         layer_tree_host_impl::*,
         layer_tree_impl::{
-            Color4f, LayerTreeLayer, LayerTreeLayerList, LayerTreeLayerStorage, },
+            Color4f, LayerTreeLayerList, LayerTreeLayerStorage, },
         occlusion::{OcclusionTransform, SkBlendMode},
         property_types::{MaskFilterInfo, ViewTransitionElementResourceId},
         throttle::{ThrottleContext, ThrottlePass},
@@ -5962,7 +5960,7 @@ mod source_chunk_c {
     use crate::adapter::{
         geometry::RectF,
         image_animation::{kDefaultFrameIndex, WhichTree},
-        layer_tree_impl::{LayerTreeLayer, LayerTreeLayerList},
+        layer_tree_impl::{LayerTreeLayerList},
         property_types::ViewTransitionElementResourceId,
     };
     impl LayerTreeHostImpl {
@@ -6029,7 +6027,7 @@ mod source_chunk_c {
         // Source: cc/trees/layer_tree_host_impl.cc:1914-1920.
         pub fn CreateTilesWithResourceIterator(
             &mut self,
-        ) -> crate::cc::tiles::tiles_with_resource_iterator::LayerResourceTileTraversal<'_, crate::CompositorTypes> {
+        ) -> crate::cc::tiles::tiles_with_resource_iterator::LayerResourceTileTraversal<'_> {
             // The source range contains pointers to these actual resident
             // pointees. The lending visitor keeps each mutable borrow scoped
             // to its source FindNext* traversal instead of retaining a pointer.
@@ -10523,7 +10521,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
         &mut self,
         id: crate::cc::layers::picture_layer_impl::PictureLayerImplId,
     ) -> crate::cc::layers::picture_layer_impl::PictureLayerImplId {
-        use crate::adapter::layer_tree_impl::{LayerTreeLayer, LayerTreePictureLayer};
+        use crate::adapter::layer_tree_impl::{LayerTreePictureLayer};
         for slot in [
             &mut self.active_tree_,
             &mut self.pending_tree_,
@@ -12295,7 +12293,7 @@ mod source_input_host {
     use super::*;
     use crate::adapter::geometry::{PointF, Rect, SizeF, Vector2dF};
     use crate::adapter::input_handler::*;
-    use crate::adapter::layer_tree_impl::{LayerTreeId, LayerTreeLayer, LayerTreeScrollbar};
+    use crate::adapter::layer_tree_impl::{LayerTreeId, LayerTreeScrollbar};
     use crate::cc::input::{
         browser_controls_offset_tag_modifications::BrowserControlsOffsetTagModifications,
         browser_controls_state::BrowserControlsState,
@@ -12502,7 +12500,7 @@ mod source_input_host {
                 )
                 .map(|layer| InputLayerId {
                     tree: id,
-                    id: <crate::runtime::owner_types::Layer as crate::adapter::layer_tree_impl::LayerTreeLayer>::id(layer),
+                    id: crate::runtime::owner_types::Layer::id(layer),
                 })
             })
         }
@@ -12517,7 +12515,7 @@ mod source_input_host {
                 tree.FindLayerThatIsHitByPointInTouchHandlerRegionWithHost(&rect, &mut draw_host)
                     .map(|layer| InputLayerId {
                         tree: id,
-                        id: <crate::runtime::owner_types::Layer as crate::adapter::layer_tree_impl::LayerTreeLayer>::id(
+                        id: crate::runtime::owner_types::Layer::id(
                             layer,
                         ),
                     })
@@ -12535,7 +12533,7 @@ mod source_input_host {
                 tree.FindLayerThatIsHitByPointWithHost(&point, &mut draw_host)
                     .map(|layer| InputLayerId {
                         tree: id,
-                        id: <crate::runtime::owner_types::Layer as crate::adapter::layer_tree_impl::LayerTreeLayer>::id(
+                        id: crate::runtime::owner_types::Layer::id(
                             layer,
                         ),
                     })
@@ -12555,7 +12553,7 @@ mod source_input_host {
                     .into_iter()
                     .map(|layer| InputLayerId {
                         tree: id,
-                        id: <crate::runtime::owner_types::Layer as crate::adapter::layer_tree_impl::LayerTreeLayer>::id(
+                        id: crate::runtime::owner_types::Layer::id(
                             layer,
                         ),
                     })
@@ -13530,7 +13528,7 @@ mod source_input_host {
             &mut self,
             layer: &InputLayerId,
         ) -> crate::runtime::owner_types::Transform {
-            LayerTreeLayer::ScreenSpaceTransform(
+            crate::runtime::owner_types::Layer::ScreenSpaceTransform(
                 self.InputLayer(layer),
                 self.InputActiveTree().property_trees(),
             )
@@ -15419,7 +15417,7 @@ mod source_chunk_d {
             let tree = self.host.active_tree_.as_deref_mut().unwrap();
             let hud = tree
                 .hud_layer()
-                .map(|layer| crate::adapter::layer_tree_impl::LayerTreeLayer::id(layer));
+                .map(|layer| crate::runtime::owner_types::Layer::id(layer));
             let have_scroll_event_handlers = tree.have_scroll_event_handlers();
             let state = tree.RenderPassState();
             let mut debug_context = crate::runtime::debug::DebugContext::new(HostDebugDrawState {
@@ -15483,7 +15481,7 @@ mod source_chunk_d {
                 .as_deref()
                 .unwrap()
                 .hud_layer()
-                .map(|layer| crate::adapter::layer_tree_impl::LayerTreeLayer::id(layer))
+                .map(|layer| crate::runtime::owner_types::Layer::id(layer))
             {
                 let layer = self
                     .host
@@ -18603,7 +18601,6 @@ pub(crate) mod source_tile_manager_runtime {
             locations: &HashMap<PictureLayerTilingId, (LayerTreeId, i32)>,
             id: PictureLayerTilingId,
         ) -> &'a mut PictureLayerTiling {
-            use crate::adapter::layer_tree_impl::LayerTreeLayer;
             let &(tree_id, layer_id) = locations
                 .get(&id)
                 .expect("native mutable tiling pointer must belong to a current resident tree");
@@ -19133,8 +19130,6 @@ pub(crate) mod source_tile_manager_runtime {
             self.execution.diagnostics.events.HistogramTime(name, value);
         }
     }
-
-    use crate::adapter::layer_tree_impl::LayerTreeLayer;
     use crate::cc::tiles::eviction_tile_priority_queue::EvictionTilePriorityQueue;
     use crate::cc::tiles::raster_tile_priority_queue::{RasterTilePriorityQueue, Type};
     use crate::cc::tiles::tile_priority::{TreePriority, WhichTree};
@@ -20000,7 +19995,6 @@ pub(crate) fn WithCpuTileManagerContext<Output>(
         &mut source_tile_manager_runtime::Runtime<'_>,
     ) -> Output,
 ) -> Output {
-    use crate::adapter::layer_tree_impl::LayerTreeLayer;
     let mut picture_locations = HashMap::new();
     let mut tiling_locations = HashMap::new();
     let mut tiling_set_locations = HashMap::new();

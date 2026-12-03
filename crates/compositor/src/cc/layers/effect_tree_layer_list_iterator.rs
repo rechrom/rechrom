@@ -5,7 +5,7 @@
 // Source: cc/layers/effect_tree_layer_list_iterator.h:1-131.
 // Source: cc/layers/effect_tree_layer_list_iterator.cc:1-125.
 use crate::{
-    adapter::layer_tree_impl::{LayerTreeId, LayerTreeLayer, PropertyTreesFor},
+    adapter::layer_tree_impl::{LayerTreeId, PropertyTreesFor},
     cc::trees::{
         layer_tree_impl::LayerTreeImpl,
         property_ids::{kContentsRootPropertyNodeId, kInvalidPropertyNodeId},

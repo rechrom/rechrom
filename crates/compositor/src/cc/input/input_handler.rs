@@ -174,7 +174,7 @@ pub type InputTraceField = (&'static str, InputTraceValue);
 /// 125-208) has one implementation, LayerTreeHostImpl; InputHandler calls the
 /// concrete per-call borrow split of LayerTreeHostImpl directly.
 pub(crate) type InputHost<'h> =
-    crate::cc::trees::layer_tree_host_impl::HostImplInputFacade<'h, crate::CompositorTypes>;
+    crate::cc::trees::layer_tree_host_impl::HostImplInputFacade<'h>;
 // Source: cc/input/input_handler.h:53-88
 pub use compositor_input::input_handler_types::{
     kScrollEpsilon, GetScrollEventDispatchMode, GetScrollInputTypeSuffix,

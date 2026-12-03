@@ -341,7 +341,7 @@ impl ClientLayerTreeHostImpl {
 
 use crate::adapter::image_animation::{PaintImageId, PaintImageIdFlatSet};
 use crate::adapter::{
-    layer_tree_impl::{LayerTreeLayer, LayerTreeLayerList, LayerTreeLayerStorage},
+    layer_tree_impl::{LayerTreeLayerList, LayerTreeLayerStorage},
     paint_worklet::{PaintWorkletInput, PropertyValue},
 };
 use std::{

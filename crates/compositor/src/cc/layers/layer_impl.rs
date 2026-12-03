@@ -1,3 +1,4 @@
+use layerize_commit::push_properties::LayerValue;
 use crate::runtime::owner_types as cc_types;
 #[allow(unused_imports)]
 use crate::runtime::owner_types::traits::*;
@@ -13,7 +14,6 @@ use crate::{
         input_types::ElementId,
         layer_impl::*,
         layer_tree_impl::{Color4f, ElementListType, LayerTreeId, PropertyTreesFor, ResourceId},
-        main_layer::LayerValue,
         occlusion::SkBlendMode,
     },
     cc::{

@@ -190,7 +190,7 @@ impl HostImplFServices for ActivationServices {
         &mut self,
         interface: HostSharedImageInterfaceId,
         is_software: bool,
-    ) -> Box<RasterBufferProvider<crate::CompositorTypes>> {
+    ) -> Box<RasterBufferProvider> {
         assert!(is_software, "CPU zero-copy requires software shared images");
         assert_eq!(
             interface.0,
@@ -218,7 +218,7 @@ impl HostImplFServices for ActivationServices {
         _overlay: bool,
         _max: crate::adapter::geometry::Size,
         _queries: Option<&RasterQueryQueue>,
-    ) -> Box<RasterBufferProvider<crate::CompositorTypes>> {
+    ) -> Box<RasterBufferProvider> {
         panic!("CPU source branch never selects GPU raster")
     }
     fn MissingWorkerContextForcingZeroCopy(&self) {
@@ -236,7 +236,7 @@ impl HostImplFServices for ActivationServices {
         _partial: bool,
         _max: i32,
         _overlay: bool,
-    ) -> Box<RasterBufferProvider<crate::CompositorTypes>> {
+    ) -> Box<RasterBufferProvider> {
         panic!("CPU source branch never selects GPU one-copy raster")
     }
 }

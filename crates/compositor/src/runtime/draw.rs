@@ -9,8 +9,7 @@ use crate::{
         input_types::ElementId,
         layer_impl::LayerImplOwner,
         layer_tree_impl::{
-            draw_host::LayerTreeDrawHost, LayerTreeDrawState, LayerTreeHost, LayerTreeLayer,
-            LayerTreeLayerList,
+            draw_host::LayerTreeDrawHost, LayerTreeDrawState, LayerTreeHost, LayerTreeLayerList,
         },
         occlusion::{
             OcclusionContext as OcclusionTrackerContext, OcclusionLayer, OcclusionLayerTree,

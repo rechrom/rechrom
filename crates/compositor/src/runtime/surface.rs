@@ -11,7 +11,7 @@ use crate::{
         geometry::{Rect, RectF, Size, SizeF, Vector2dF},
         input_types::ElementId,
         layer_impl::LayerImplOwner,
-        layer_tree_impl::{LayerTreeId, LayerTreeLayer, LayerTreeLayerList, ResourceId},
+        layer_tree_impl::{LayerTreeId, LayerTreeLayerList, ResourceId},
         occlusion::{OcclusionRenderSurface, SkBlendMode, SkMatrix},
         property_types::ViewTransitionElementResourceId,
         render_surface_impl::RenderSurfaceServices,

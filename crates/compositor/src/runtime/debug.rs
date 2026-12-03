@@ -7,7 +7,7 @@ use crate::{
         geometry::{Rect, Size},
         layer_impl::LayerImplOwner,
         layer_tree_host_impl::HostDebugDrawState,
-        layer_tree_impl::{LayerTreeLayer, LayerTreeLayerList, PropertyTreesFor},
+        layer_tree_impl::{LayerTreeLayerList, PropertyTreesFor},
     },
     cc::{
         base::region::Region, input::touch_action::TouchAction,
@@ -81,7 +81,7 @@ impl DebugRectContext for DebugContext<'_> {
         Self: 'a;
     type DebugLayer = crate::runtime::owner_types::Layer;
     fn layers(&self) -> Self::Layers<'_> {
-        self.state.layers.iter().map(LayerTreeLayer::id)
+        self.state.layers.iter().map(crate::runtime::owner_types::Layer::id)
     }
     fn debug_layer(&self, id: i32) -> &crate::runtime::owner_types::Layer {
         self.state

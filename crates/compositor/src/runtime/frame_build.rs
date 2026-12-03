@@ -58,7 +58,7 @@ impl FrameDataTraceServices for FrameBuildServices {
         HostFrameTraceJson(super::host_picture_services::boxed_trace_value())
     }
 }
-impl HostImplBServices<CompositorTypes> for FrameBuildServices {
+impl HostImplBServices for FrameBuildServices {
     fn TraceEmptyDamageRect(&self) {
         self.capabilities
             .events

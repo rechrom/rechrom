@@ -4,6 +4,7 @@
 // found in the LICENSE file.
 // Source: cc/layers/render_surface_impl.h:1-40,412-413;
 //         cc/layers/render_surface_impl.cc:1-37,670.
+use crate::runtime::owner_types::Filters as FilterOperations;
 use super::{
     append_quads_context::AppendQuadsContext, append_quads_data::AppendQuadsData,
     draw_mode::DrawMode, layer_impl::LayerImpl,
@@ -21,7 +22,7 @@ use crate::{
         occlusion::SkBlendMode,
         property_tree::PropertyTreeTransform,
         property_types::{
-            FilterOperations, MaskFilterInfo, SubtreeCaptureId, ViewTransitionElementResourceId,
+            MaskFilterInfo, SubtreeCaptureId, ViewTransitionElementResourceId,
         },
     },
     cc::{

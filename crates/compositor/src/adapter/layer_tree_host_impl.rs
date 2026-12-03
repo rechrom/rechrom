@@ -1593,6 +1593,7 @@ pub mod host_impl_chunk_c {
     // Typed external owner operations for HostImpl source chunk C. Integrate the
     // types/bounds/services into the shared HostImpl adapter; no native cc state
     // machine, resource policy, callback arithmetic, or tree copy belongs here.
+    use compositor_tree::property_types::ViewTransitionElementResourceId;
     use crate::adapter::{
         begin_frame::BeginFrameArgs,
         geometry::RectF,
@@ -1601,7 +1602,6 @@ pub mod host_impl_chunk_c {
             ContentColorUsage, HostImplContextProviderId, HostImplDelegateId, HostImplFrameSinkId,
             HostImplTaskRunnerId, HostImplWeak, HostUIResourceReleaseClient,
         },
-        layer_tree_impl::property_types::ViewTransitionElementResourceId,
         time::TimeDelta,
     };
     use crate::cc::trees::presentation_time_callback_buffer::PendingCallbacks;

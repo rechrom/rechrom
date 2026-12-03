@@ -43,26 +43,14 @@ where
 // layer across calls in safe Rust. The synchronous traversal below keeps the
 // same FindNext* control flow on the call stack. Every leaf is the actual Tile;
 // ControlFlow expresses caller early exit without a self-reference or relookup.
-pub struct LayerResourceTileTraversal<'a, B>
-where
-    B: crate::adapter::picture_layer_impl::PictureLayerImplTypes
-        + crate::adapter::layer_tree_impl::LayerTreeTypes<
-            PictureLayer = crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,
-        >,
-{
-    active_layers: &'a mut B::LayerList,
-    secondary_layers: Option<&'a mut B::LayerList>,
+pub struct LayerResourceTileTraversal<'a> {
+    active_layers: &'a mut crate::runtime::owner_types::LayerList,
+    secondary_layers: Option<&'a mut crate::runtime::owner_types::LayerList>,
 }
-impl<'a, B> LayerResourceTileTraversal<'a, B>
-where
-    B: crate::adapter::picture_layer_impl::PictureLayerImplTypes
-        + crate::adapter::layer_tree_impl::LayerTreeTypes<
-            PictureLayer = crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,
-        >,
-{
+impl<'a> LayerResourceTileTraversal<'a> {
     pub(crate) fn FromResidentLayers(
-        active_layers: &'a mut B::LayerList,
-        secondary_layers: Option<&'a mut B::LayerList>,
+        active_layers: &'a mut crate::runtime::owner_types::LayerList,
+        secondary_layers: Option<&'a mut crate::runtime::owner_types::LayerList>,
     ) -> Self {
         Self {
             active_layers,
@@ -70,26 +58,19 @@ where
         }
     }
 }
-impl<B> crate::adapter::tile_manager::ResourceTileTraversal<B> for LayerResourceTileTraversal<'_, B>
-where
-    B: crate::adapter::tile_manager::TileManagerTypes
-        + crate::adapter::picture_layer_impl::PictureLayerImplTypes
-        + crate::adapter::layer_tree_impl::LayerTreeTypes<
-            PictureLayer = crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,
-        >,
-{
+impl crate::adapter::tile_manager::ResourceTileTraversal<crate::CompositorTypes> for LayerResourceTileTraversal<'_> {
     fn ForEachResourceTile(
         &mut self,
         callback: &mut dyn FnMut(
-            &mut Tile<B>,
-            &PictureLayerTilingState<B>,
+            &mut Tile<crate::CompositorTypes>,
+            &PictureLayerTilingState<crate::CompositorTypes>,
         ) -> std::ops::ControlFlow<()>,
     ) -> std::ops::ControlFlow<()> {
         use crate::adapter::layer_tree_impl::LayerTreeLayerList;
         // Native visited_ spans both layer ranges for this traversal.
         let mut visited = HashSet::new();
         let mut visit_layer =
-            |layer: &mut crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>| {
+            |layer: &mut crate::cc::layers::picture_layer_impl::PictureLayerImpl| {
                 ForEachResourceTileInPicture(
                     layer,
                     &mut visited,
@@ -107,17 +88,15 @@ where
 // Source: cc/tiles/tiles_with_resource_iterator.cc:84-103. Shared traversal
 // body for query-only and notifying callers. Every callback lends the current
 // actual tile together with its own Picture's disjoint notification fields.
-pub(crate) fn ForEachResourceTileInPicture<B>(
-    layer: &mut crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,
+pub(crate) fn ForEachResourceTileInPicture(
+    layer: &mut crate::cc::layers::picture_layer_impl::PictureLayerImpl,
     visited: &mut HashSet<TileId>,
     callback: &mut dyn FnMut(
-        &mut Tile<B>,
-        &PictureLayerTilingState<B>,
+        &mut Tile<crate::CompositorTypes>,
+        &PictureLayerTilingState<crate::CompositorTypes>,
         &mut crate::cc::layers::picture_layer_impl::PictureResourceTileNotificationParts<'_>,
     ) -> std::ops::ControlFlow<()>,
 ) -> std::ops::ControlFlow<()>
-where
-    B: crate::adapter::picture_layer_impl::PictureLayerImplTypes,
 {
     let (set, mut notification) = layer.SplitResourceTraversal();
     ForEachResourceTileInTilingSet(set, visited, &mut notification, callback)

@@ -104,55 +104,6 @@ pub trait LayerTreeSourceContext {
         callback: impl FnOnce(&super::picture_layer_impl::PictureLayerSourceContext<'_>) -> Output,
     ) -> Output ;
 }
-// Field-only facet of the canonical source value; feature decisions stay with
-// LayerTreeSettings source methods called through the current live host.
-impl crate::cc::trees::layer_tree_settings::LayerTreeSettings {
-    pub fn enable_hit_test_opaqueness(&self) -> bool {
-        self.enable_hit_test_opaqueness
-    }
-    pub fn is_layer_tree_for_ui(&self) -> bool {
-        self.is_layer_tree_for_ui
-    }
-    pub fn scrollbar_fade_delay(&self) -> super::time::TimeDelta {
-        self.scrollbar_fade_delay
-    }
-    pub fn scrollbar_fade_duration(&self) -> super::time::TimeDelta {
-        self.scrollbar_fade_duration
-    }
-    pub fn scrollbar_animator(&self) -> ScrollbarAnimator {
-        self.scrollbar_animator
-    }
-    pub fn scrollbar_thinning_duration(&self) -> super::time::TimeDelta {
-        self.scrollbar_thinning_duration
-    }
-    pub fn enable_fluent_overlay_scrollbar(&self) -> bool {
-        self.enable_fluent_overlay_scrollbar
-    }
-    pub fn idle_thickness_scale(&self) -> f32 {
-        self.idle_thickness_scale
-    }
-    pub fn minimum_occlusion_tracking_size(&self) -> Size {
-        self.minimum_occlusion_tracking_size
-    }
-    pub fn release_tile_resources_for_hidden_layers(&self) -> bool {
-        self.release_tile_resources_for_hidden_layers
-    }
-    pub fn commit_fractional_scroll_deltas(&self) -> bool {
-        self.commit_fractional_scroll_deltas
-    }
-    pub fn is_for_scalable_page(&self) -> bool {
-        self.is_for_scalable_page
-    }
-    pub fn trees_in_viz_in_viz_process(&self) -> bool {
-        self.trees_in_viz_in_viz_process
-    }
-    pub fn scrollbar_flash_once_after_scroll_update(&self) -> bool {
-        self.scrollbar_flash_once_after_scroll_update
-    }
-    pub fn scrollbar_flash_after_any_scroll_update(&self) -> bool {
-        self.scrollbar_flash_after_any_scroll_update
-    }
-}
 
 pub trait LayerTreeHUD {
     fn IsAnimatingHUDContents(&self) -> bool;

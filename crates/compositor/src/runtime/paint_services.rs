@@ -29,8 +29,7 @@ impl CpuImplPaintServices {
 // proving only a generic where-clause that no production type implements.
 const _: fn() = || {
     fn require_impl<
-        B: crate::adapter::picture_layer_impl::PictureLayerImplTypes
-            + compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes
+            B: compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes
             + crate::adapter::tile_manager::TileManagerTypes,
     >() {
     }

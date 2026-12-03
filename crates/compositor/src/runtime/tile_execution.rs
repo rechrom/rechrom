@@ -31,7 +31,7 @@ use std::sync::{
 
 type B = CpuCompositorTypes<SkRegion>;
 pub struct TileExecution {
-    pub(crate) images: CpuImageServices<B>,
+    pub(crate) images: CpuImageServices,
     pub(crate) raster_provider: Arc<dyn CompositorRasterProvider>,
     pub(crate) shared_images: crate::runtime::raster_resources::RasterPoolImages,
     pub(crate) allocations: Arc<RasterAllocationIds>,
@@ -44,7 +44,7 @@ pub struct TileExecution {
 }
 impl TileExecution {
     pub(crate) fn new(
-        images: CpuImageServices<B>,
+        images: CpuImageServices,
         raster_provider: Arc<dyn CompositorRasterProvider>,
         origin: Arc<dyn CompositorExecutor>,
         raster: Arc<dyn CompositorExecutor>,

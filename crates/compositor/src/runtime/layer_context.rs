@@ -1,5 +1,6 @@
 //! Scoped borrows of the canonical selected tree. Views own references to the
 //! original fields only; they contain no copied layer/tree state or backpointer.
+use layerize_commit::push_properties::MainLayerImplTree;
 use crate::runtime::owner_types as cc_types;
 #[allow(unused_imports)]
 use crate::runtime::owner_types::traits::*;
@@ -9,7 +10,6 @@ use crate::{
         input_types::ElementId,
         layer_impl::*,
         layer_tree_impl::*,
-        main_layer::MainLayerImplTree,
         picture_layer_impl::*,
     },
     cc::{

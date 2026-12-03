@@ -20,7 +20,6 @@ use crate::adapter::{
     layer_tree_impl::{Color4f, LayerTreeId},
     scrollbar_layer_impl_base::ScrollbarLayerImplContext,
     solid_color_layer_impl::SolidColorRenderPass,
-    solid_color_scrollbar_layer_impl::*,
 };
 use crate::cc::input::scrollbar::ScrollbarOrientation;
 // Source: cc/layers/solid_color_scrollbar_layer_impl.h:15-62. Native composed resident owner.
