@@ -22,6 +22,20 @@ pub struct SurfaceRange {
     pub start: Option<SurfaceId>,
     pub end: SurfaceId,
 }
+impl SurfaceRange {
+    // Source: components/viz/common/surfaces/surface_range.cc:54-75 IsValid
+    // (SurfaceId::is_valid: a valid FrameSinkId and LocalSurfaceId).
+    pub fn IsValid(&self) -> bool {
+        let valid = |id: &SurfaceId| {
+            id.frame_sink_id.client_id != 0
+                && id.frame_sink_id.sink_id != 0
+                && id.local_surface_id.parent_sequence_number != 0
+                && id.local_surface_id.child_sequence_number != 0
+                && id.local_surface_id.embed_token != [0, 0]
+        };
+        valid(&self.end) && self.start.as_ref().is_none_or(valid)
+    }
+}
 impl crate::local_surface_id::LocalSurfaceId for LocalSurfaceId {
     fn is_valid(&self) -> bool {
         self.parent_sequence_number != 0

@@ -24,7 +24,6 @@ use crate::{
         property_tree_services::{PropertyTreeFeatures, PropertyTreesOwnerId},
         skia_region::SkRegion,
         view_transition_request::ViewTransitionElementResourceRects,
-        MainFamily,
     },
     runtime::{
         layer_tree_host_proxy::Proxy,
@@ -347,7 +346,7 @@ impl LayerizeEngine {
         owner: PropertyTreesOwnerId,
         completion: CompletionEvent,
         blocking: bool,
-    ) -> Option<(CommitState<MainFamily>, ProtectedCommitLease)> {
+    ) -> Option<(CommitState, ProtectedCommitLease)> {
         let main = self.main.GetMut(&self.endpoint);
         main.WillCommit(&**self.paint.CcServices());
         let state = main.ActivateCommitState(owner);

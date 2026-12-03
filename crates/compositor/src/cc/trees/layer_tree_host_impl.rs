@@ -6842,7 +6842,7 @@ mod source_chunk_g {
         pub fn QueueImageDecode(
             &mut self,
             request_id: i32,
-            image: &crate::adapter::commit_state::MainDrawImage<B>,
+            image: &layerize_commit::paint::DrawImage,
             speculative: bool,
             context: &mut HostImplContext<'_, B>,
         ) {
@@ -12778,7 +12778,7 @@ mod source_input_host {
             self.InputLayer(layer).GetAllowedTouchAction(rect)
         }
         pub(crate) fn LayerScrollTreeIndex(&mut self, layer: &InputLayerId) -> i32 {
-            crate::adapter::tree_sync::SyncImplLayer::<B>::scroll_tree_index(self.InputLayer(layer))
+            self.InputLayer(layer).impl_base().scroll_tree_index()
         }
         // Source: cc/trees/property_tree.cc:2073-2100.
         pub(crate) fn CollectScrollDeltas(
@@ -16942,7 +16942,7 @@ struct HostPictureSiblingTree<
     host: &'a dyn crate::adapter::picture_layer_impl::PictureLayerReadHost<B>,
 }
 impl<B: HostImplTypes + crate::adapter::picture_layer_impl::PictureLayerImplTypes>
-    layerize_commit::push_properties::MainLayerImplTree<B::Main> for HostPictureSiblingTree<'_, B>
+    layerize_commit::push_properties::MainLayerImplTree for HostPictureSiblingTree<'_, B>
 {
     fn source_frame_number(&self) -> i32 {
         self.tree.source_frame_number()

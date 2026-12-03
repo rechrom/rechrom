@@ -5,30 +5,12 @@ use super::{frame, geometry::Transform, metadata};
 use crate::adapter::frame_data::FrameDataTypes;
 use std::{marker::PhantomData, sync::Arc};
 
-pub use layerize_commit::skia_value_backend::MainSkiaBackend;
-/// The impl-side filter facets of the Skia value backend. The value types and
-/// the path operations are the main half's `MainSkiaBackend`.
-pub trait SkiaValueBackend:
-    MainSkiaBackend<
-    Filters: crate::adapter::render_surface_impl::RenderSurfaceFilters
-                 + crate::adapter::occlusion::OcclusionFilters
-                 + crate::adapter::damage_context::DamageFilters,
->
-{
-}
-impl<T> SkiaValueBackend for T
-where
-    T: MainSkiaBackend,
-    T::Filters: crate::adapter::render_surface_impl::RenderSurfaceFilters
-        + crate::adapter::occlusion::OcclusionFilters
-        + crate::adapter::damage_context::DamageFilters,
-{
-}
-pub use layerize_commit::skia_value_backend::PaintSkiaBackend;
-/// cc/paint's backend (`PaintSkiaBackend`, commit vocabulary) plus the impl
-/// filter facets.
-pub trait CpuSkiaBackend: PaintSkiaBackend + SkiaValueBackend {}
-impl<R> CpuSkiaBackend for R where R: PaintSkiaBackend + SkiaValueBackend {}
+/// cc/paint's Skia value backend (region, rounded-rect and path values). The
+/// property-tree filter value is the concrete cc::FilterOperations
+/// (cc/paint/filter_operations.h); the one backend is `SkRegion`.
+// C0 seam: remove with the `R` parameter of `CpuCompositorTypes`.
+pub trait CpuSkiaBackend: layerize_commit::paint::skia_backend::RecordSkiaBackend {}
+impl CpuSkiaBackend for SkRegion {}
 
 /// This marker has no resident service/host/tree. All owner constructors receive
 /// actual owned native components and all runtime services remain call-scoped.
@@ -60,7 +42,7 @@ impl crate::adapter::layer_tree_host_impl::HostHitTestSurfaceId for SurfaceId {
 /// The viz frame values this family produces (viz_common::FrameValues).
 pub type CpuFrameValues<R> = frame::FrameValues<
     Transform<R>,
-    <R as super::types::MainSkiaBackend>::Filters,
+    paint_artifact::cc::paint::filter_operations::FilterOperations,
     <R as layerize_commit::paint::skia_backend::RecordSkiaBackend>::Path,
     CopyOutputRequest,
     super::paint::ContentDisplayItemList<R>,

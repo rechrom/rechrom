@@ -291,9 +291,6 @@ impl From<layerize_commit::layerize_error::LayerizeError> for CompositorError {
 pub type ImmutablePaintRecord =
     crate::runtime::paint::CpuPaintRecord<crate::runtime::skia::SkRegion>;
 
-/// The main (Layerize) family of this compositor: the shared commit family
-/// (layerize_commit::CommitFamily) its impl family names as `Main`.
-pub type MainFamily = layerize_commit::MainFamily;
 /// ProxyMain -> ProxyImpl task of this family.
 pub type MainToImplTask = layerize_commit::proxy::MainToImpl;
 /// ProxyImpl -> ProxyMain task of this family.
@@ -312,8 +309,8 @@ const _: () = {
     fn assert_send<T: Send>() {}
     fn assert_sync<T: Sync>() {}
     fn assertions() {
-        assert_sync::<layerize_commit::commit_state::ThreadUnsafeCommitState<MainFamily>>();
-        assert_send::<layerize_commit::commit_state::CommitState<MainFamily>>();
+        assert_sync::<layerize_commit::commit_state::ThreadUnsafeCommitState>();
+        assert_send::<layerize_commit::commit_state::CommitState>();
         assert_send::<MainToImplTask>();
         assert_send::<ImplToMainTask>();
     }
@@ -345,7 +342,7 @@ impl CompositorEngine {
     /// ProxyImpl::NotifyReadyToCommitOnImpl (proxy_impl.cc:425-493).
     pub fn ReadyToCommit(
         &mut self,
-        commit_state: Box<layerize_commit::commit_state::CommitState<MainFamily>>,
+        commit_state: Box<layerize_commit::commit_state::CommitState>,
         lease: layerize_commit::proxy::ProtectedCommitLease,
         main_thread_start_time: TimeTicks,
         scroll_and_viewport_changes_synced: bool,

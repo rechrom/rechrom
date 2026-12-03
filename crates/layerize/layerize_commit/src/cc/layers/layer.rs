@@ -18,7 +18,7 @@ use crate::paint::CpuFilterQuality;
 use crate::paint::DynamicRangeLimit;
 use crate::viz_metadata::RegionCaptureBounds;
 use crate::viz_metadata::TrackedElementRects;
-use crate::MainFamily;
+
 use crate::paint::Picture;
 use crate::runtime::paint::Scrollbar;
 use crate::{
@@ -75,7 +75,7 @@ pub trait MainLayerHostRead: ProtectedSequenceSynchronizer {
     fn in_paint_layer_contents(&self) -> bool;
     fn in_will_commit(&self) -> bool;
     fn MainThreadTaskRunner(&self) -> crate::main_callbacks::TaskRunner;
-    fn property_trees(&self) -> &crate::PropertyTreesFor<MainFamily>;
+    fn property_trees(&self) -> &crate::MainPropertyTrees;
     fn IsElementAnimating(&self, element: ElementId) -> bool;
 }
 
@@ -575,7 +575,7 @@ impl dyn LayerObject + '_ {
         &self,
         target: &mut T,
         dirty: u8,
-        commit: &mut crate::cc::trees::commit_state::CommitState<MainFamily>,
+        commit: &mut crate::cc::trees::commit_state::CommitState,
         c: &mut LayerContext<'_>,
         impl_tree: &mut T::ImplContext<'_>,
     ) {
@@ -604,7 +604,7 @@ impl dyn LayerObject + '_ {
     pub fn PushPropertiesTo<T: MainLayerPushTarget>(
         &self,
         target: &mut T,
-        commit: &mut crate::cc::trees::commit_state::CommitState<MainFamily>,
+        commit: &mut crate::cc::trees::commit_state::CommitState,
         c: &mut LayerContext<'_>,
         impl_tree: &mut T::ImplContext<'_>,
     ) {
@@ -2022,7 +2022,7 @@ impl Layer {
     // Source: cc/layers/layer.cc:1292-1298.
     fn transform_tree_index_for_trees(
         &self,
-        trees: &crate::PropertyTreesFor<MainFamily>,
+        trees: &crate::MainPropertyTrees,
         c: &LayerContext<'_>,
     ) -> i32 {
         if trees.sequence_number() != *self.property_tree_sequence_number_.Read(&self.sync(c)) {
@@ -2033,7 +2033,7 @@ impl Layer {
     // Source: cc/layers/layer.cc:1300-1305.
     pub fn transform_tree_index_is_valid(
         &self,
-        trees: &crate::PropertyTreesFor<MainFamily>,
+        trees: &crate::MainPropertyTrees,
         c: &LayerContext<'_>,
     ) -> bool {
         *self.transform_tree_index_.Read(&self.sync(c)) != kInvalidPropertyNodeId
@@ -2049,7 +2049,7 @@ impl Layer {
     // Source: cc/layers/layer.cc:1321-1327.
     fn clip_tree_index_for_trees(
         &self,
-        trees: &crate::PropertyTreesFor<MainFamily>,
+        trees: &crate::MainPropertyTrees,
         c: &LayerContext<'_>,
     ) -> i32 {
         if trees.sequence_number() != *self.property_tree_sequence_number_.Read(&self.sync(c)) {
@@ -2060,7 +2060,7 @@ impl Layer {
     // Source: cc/layers/layer.cc:1329-1334.
     pub fn clip_tree_index_is_valid(
         &self,
-        trees: &crate::PropertyTreesFor<MainFamily>,
+        trees: &crate::MainPropertyTrees,
         c: &LayerContext<'_>,
     ) -> bool {
         *self.clip_tree_index_.Read(&self.sync(c)) != kInvalidPropertyNodeId
@@ -2076,7 +2076,7 @@ impl Layer {
     // Source: cc/layers/layer.cc:1350-1356.
     fn effect_tree_index_for_trees(
         &self,
-        trees: &crate::PropertyTreesFor<MainFamily>,
+        trees: &crate::MainPropertyTrees,
         c: &LayerContext<'_>,
     ) -> i32 {
         if trees.sequence_number() != *self.property_tree_sequence_number_.Read(&self.sync(c)) {
@@ -2087,7 +2087,7 @@ impl Layer {
     // Source: cc/layers/layer.cc:1358-1363.
     pub fn effect_tree_index_is_valid(
         &self,
-        trees: &crate::PropertyTreesFor<MainFamily>,
+        trees: &crate::MainPropertyTrees,
         c: &LayerContext<'_>,
     ) -> bool {
         *self.effect_tree_index_.Read(&self.sync(c)) != kInvalidPropertyNodeId
@@ -2103,7 +2103,7 @@ impl Layer {
     // Source: cc/layers/layer.cc:1379-1385.
     fn scroll_tree_index_for_trees(
         &self,
-        trees: &crate::PropertyTreesFor<MainFamily>,
+        trees: &crate::MainPropertyTrees,
         c: &LayerContext<'_>,
     ) -> i32 {
         if trees.sequence_number() != *self.property_tree_sequence_number_.Read(&self.sync(c)) {
@@ -2114,7 +2114,7 @@ impl Layer {
     // Source: cc/layers/layer.cc:1387-1392.
     pub fn scroll_tree_index_is_valid(
         &self,
-        trees: &crate::PropertyTreesFor<MainFamily>,
+        trees: &crate::MainPropertyTrees,
         c: &LayerContext<'_>,
     ) -> bool {
         *self.scroll_tree_index_.Read(&self.sync(c)) != kInvalidPropertyNodeId
@@ -2994,11 +2994,11 @@ impl Layer {
         }
     }
     // Source: cc/layers/layer.cc:1510-1581.
-    pub fn PushDirtyPropertiesTo<T: MainLayerImpl<MainFamily>>(
+    pub fn PushDirtyPropertiesTo<T: MainLayerImpl>(
         &self,
         layer: &mut T,
         dirty: u8,
-        commit: &mut crate::cc::trees::commit_state::CommitState<MainFamily>,
+        commit: &mut crate::cc::trees::commit_state::CommitState,
         c: &mut LayerContext<'_>,
         impl_tree: &mut T::ImplContext<'_>,
     ) {
@@ -3612,7 +3612,7 @@ impl LayerRef {
         &self,
         target: &mut T,
         dirty: u8,
-        commit: &mut crate::cc::trees::commit_state::CommitState<MainFamily>,
+        commit: &mut crate::cc::trees::commit_state::CommitState,
         c: &mut LayerContext<'_>,
         impl_tree: &mut T::ImplContext<'_>,
     ) {
@@ -3622,7 +3622,7 @@ impl LayerRef {
     pub fn PushPropertiesTo<T: MainLayerPushTarget>(
         &self,
         target: &mut T,
-        commit: &mut crate::cc::trees::commit_state::CommitState<MainFamily>,
+        commit: &mut crate::cc::trees::commit_state::CommitState,
         c: &mut LayerContext<'_>,
         impl_tree: &mut T::ImplContext<'_>,
     ) {

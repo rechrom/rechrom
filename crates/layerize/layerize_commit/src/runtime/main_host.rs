@@ -1,8 +1,8 @@
 //! The resident layer-list main-host subset required by PAC and TreeSynchronizer.
 //! Source algorithms are identified individually; this is not a Proxy/platform
 //! implementation. Request/sequence effects are independent injected capabilities.
-//! Moved from compositor/src/runtime/main_host.rs; concrete over the one
-//! main family (`MainFamily`).
+//! Moved from compositor/src/runtime/main_host.rs; concrete over the
+//! cc value types.
 use super::{layer_tree_host_proxy::Proxy, paint::ForeignLayerRef, paint_services::MainLayerServices};
 use crate::{
     cc::{
@@ -34,7 +34,7 @@ use crate::{
             ViewTransitionRequest,
         },
         viewport_property_ids::ViewportPropertyIds,
-        MainFamily, PropertyTreesFor,
+        MainPropertyTrees,
     },
 };
 use std::{
@@ -49,9 +49,9 @@ pub struct LayerTreeHost {
     view_transition_callbacks: BTreeMap<u32, Option<ViewTransitionCaptureCallback>>,
     view_transition_needs_new_lsid: BTreeMap<[u64; 2], bool>,
     // Source: cc/trees/layer_tree_host.h:1093-1095,1132,1146-1150.
-    property_trees: PropertyTreesFor<MainFamily>,
-    pending: CommitState<MainFamily>,
-    unsafe_state: ThreadUnsafeCommitState<MainFamily>,
+    property_trees: MainPropertyTrees,
+    pending: CommitState,
+    unsafe_state: ThreadUnsafeCommitState,
     element_layers: HashMap<ElementId, LayerBorrow>,
     recording_scale_factor: f32,
     in_paint_layer_contents: bool,
@@ -88,7 +88,7 @@ impl LayerTreeHost {
         Self {
             view_transition_callbacks: BTreeMap::new(),
             view_transition_needs_new_lsid: BTreeMap::new(),
-            property_trees: PropertyTreesFor::<MainFamily>::new(owner),
+            property_trees: MainPropertyTrees::new(owner),
             pending,
             unsafe_state: ThreadUnsafeCommitState::new(mutator),
             element_layers: HashMap::new(),
@@ -266,13 +266,13 @@ impl LayerTreeHost {
         *slot = properties;
         self.SetNeedsCommit();
     }
-    pub fn pending_commit_state(&self) -> &CommitState<MainFamily> {
+    pub fn pending_commit_state(&self) -> &CommitState {
         &self.pending
     }
-    pub fn pending_commit_state_mut(&mut self) -> &mut CommitState<MainFamily> {
+    pub fn pending_commit_state_mut(&mut self) -> &mut CommitState {
         &mut self.pending
     }
-    pub fn thread_unsafe_commit_state(&self) -> &ThreadUnsafeCommitState<MainFamily> {
+    pub fn thread_unsafe_commit_state(&self) -> &ThreadUnsafeCommitState {
         &self.unsafe_state
     }
     pub fn root_layer(&self) -> Option<&LayerRef> {
@@ -294,7 +294,7 @@ impl LayerTreeHost {
     pub fn WithCommitContext<T>(
         &mut self,
         services: &MainLayerServices,
-        f: impl FnOnce(&ThreadUnsafeCommitState<MainFamily>, &mut LayerContext<'_>, MainLayerHostId) -> T,
+        f: impl FnOnce(&ThreadUnsafeCommitState, &mut LayerContext<'_>, MainLayerHostId) -> T,
     ) -> T {
         let Self {
             property_trees,
@@ -355,7 +355,7 @@ impl LayerTreeHost {
     // Source: cc/trees/layer_tree_host.cc:504-517. This is the source's explicit
     // commit transfer: property-tree assignment, take change state, reset, then
     // move the commit and retain only its selective persistent constructor.
-    pub fn ActivateCommitState(&mut self, owner: PropertyTreesOwnerId) -> CommitState<MainFamily> {
+    pub fn ActivateCommitState(&mut self, owner: PropertyTreesOwnerId) -> CommitState {
         debug_assert!(self.IsMainThread());
         // Chromium copies the main trees here (`pending_commit_state()->
         // property_trees = *property_trees();`, layer_tree_host.cc:509-511):
@@ -393,7 +393,7 @@ impl LayerTreeHost {
     /// Source: cc/trees/layer_tree_host.cc:470-483. WillCommit found no
     /// update: undo ActivateCommitState, keep the change tracking of the
     /// snapshot on the main property trees and advance the source frame.
-    pub fn UnwindCommitState(&mut self, activated: CommitState<MainFamily>) {
+    pub fn UnwindCommitState(&mut self, activated: CommitState) {
         debug_assert!(self.IsMainThread());
         self.pending = activated;
         self.pending.source_frame_number += 1;
@@ -779,7 +779,7 @@ impl MainLayerHostRead for LayerTreeHost {
     fn MainThreadTaskRunner(&self) -> TaskRunner {
         self.endpoint.MainThreadTaskRunner()
     }
-    fn property_trees(&self) -> &PropertyTreesFor<MainFamily> {
+    fn property_trees(&self) -> &MainPropertyTrees {
         &self.property_trees
     }
     // Source: cc/layers/layer.cc:196 host->mutator_host()->IsElementAnimating
@@ -882,7 +882,7 @@ impl LayerTreeHost {
         self.endpoint.NotifyLatencyInfoSwapPromiseMonitors();
         self.endpoint.SaveActiveEventMetrics();
     }
-    pub fn property_trees_mut(&mut self) -> &mut PropertyTreesFor<MainFamily> {
+    pub fn property_trees_mut(&mut self) -> &mut MainPropertyTrees {
         &mut self.property_trees
     }
     // Source: cc/trees/layer_tree_host.cc:1809-1823. allocation is the actual
@@ -958,9 +958,9 @@ impl LayerTreeHost {
 /// fields are direct borrows of `LayerTreeHost`; this is a capability view,
 /// not a copied host or a state snapshot.
 struct LayerTreeHostCommitView<'a> {
-    property_trees: &'a PropertyTreesFor<MainFamily>,
-    pending: &'a CommitState<MainFamily>,
-    unsafe_state: &'a ThreadUnsafeCommitState<MainFamily>,
+    property_trees: &'a MainPropertyTrees,
+    pending: &'a CommitState,
+    unsafe_state: &'a ThreadUnsafeCommitState,
     element_layers: &'a HashMap<ElementId, LayerBorrow>,
     recording_scale_factor: f32,
     in_paint_layer_contents: bool,
@@ -1041,7 +1041,7 @@ impl MainLayerHostRead for LayerTreeHostCommitView<'_> {
     fn MainThreadTaskRunner(&self) -> TaskRunner {
         self.endpoint.MainThreadTaskRunner()
     }
-    fn property_trees(&self) -> &PropertyTreesFor<MainFamily> {
+    fn property_trees(&self) -> &MainPropertyTrees {
         self.property_trees
     }
     // Source: cc/layers/layer.cc:196 host->mutator_host()->IsElementAnimating

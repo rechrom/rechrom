@@ -8,7 +8,6 @@ use super::*;
 use crate::commit::{input_types::ElementId, property_types::{BlendMode, SubtreeCaptureId, ViewTransitionElementResourceId}};
 use crate::{
     commit::geometry::{RRectF, RectF, Vector2dF},
-    commit::skia_value_backend::PaintSkiaBackend,
 };
 fn element(id: foundation::CompositorElementId) -> ElementId {
     let id = id.GetInternalValue();

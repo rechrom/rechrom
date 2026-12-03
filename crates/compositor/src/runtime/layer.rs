@@ -87,7 +87,7 @@ impl ScrollbarLayerImplOwner
     }
 }
 
-impl layerize_commit::push_properties::MainLayerImpl<cc_types::Main> for CompositorLayer {
+impl layerize_commit::push_properties::MainLayerImpl for CompositorLayer {
     type ImplContext<'a>
         = crate::adapter::layer_impl::LayerImplContext<'a>
     where
@@ -820,11 +820,10 @@ impl LayerTreePictureLayer for PictureLayerImpl {
 
 // Native TreeSynchronizer virtual dispatch: only the actual most-derived
 // owner is selected here; property-copy algorithms stay in canonical classes.
-impl crate::adapter::tree_sync::SyncImplLayer for CompositorLayer {
-    fn scroll_tree_index(&self) -> i32 {
-        self.impl_base().scroll_tree_index()
-    }
-    fn CreateLayerImpl(
+impl CompositorLayer {
+    // Source: cc/layers/layer_impl.cc LayerImpl::CreateLayerImpl and its
+    // overrides, called by TreeSynchronizer at activation.
+    pub fn CreateLayerImpl(
         &self,
         tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         c: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_>,
@@ -845,7 +844,9 @@ impl crate::adapter::tree_sync::SyncImplLayer for CompositorLayer {
             })
         }
     }
-    fn MovePropertiesToActiveLayer(
+    // Source: cc/trees/tree_synchronizer.cc:137-153 (the most-derived
+    // LayerImpl::PushPropertiesTo into its active twin).
+    pub fn MovePropertiesToActiveLayer(
         &mut self,
         target: &mut Self,
         source: &cc_types::LayerSourceContext<'_>,
@@ -892,13 +893,6 @@ impl crate::adapter::tree_sync::SyncImplLayer for CompositorLayer {
                 })
             }),
         }
-    }
-}
-impl
-    crate::adapter::tree_sync::SyncPictureLayer for PictureLayerImpl
-{
-    fn id(&self) -> i32 {
-        self.base().id()
     }
 }
 

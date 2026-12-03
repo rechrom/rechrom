@@ -1271,7 +1271,7 @@ struct TreeCommitSyncAdapter<'a, 'context, 'main, 'main_context> where 'main_con
     unsafe_state: &'a cc_types::UnsafeCommitState,
     context: &'a mut LayerTreeContext<'context>,
     main_context:
-        &'a mut <cc_types::Synchronizer as LayerTreeSynchronizer>::MainContext<'main, 'main_context>,
+        &'a mut crate::runtime::sync::MainSynchronizationContext<'main, 'main_context>,
 }
 
 impl<'main, 'main_context> compositor_tree_sync::commit_sync::CommitSyncContext
@@ -1643,7 +1643,7 @@ impl LayerTreeImpl {
         commit: &mut cc_types::CommitState,
         unsafe_state: &cc_types::UnsafeCommitState,
         context: &mut LayerTreeContext<'_>,
-        main_context: &mut <cc_types::Synchronizer as LayerTreeSynchronizer>::MainContext<'_, '_>,
+        main_context: &mut crate::runtime::sync::MainSynchronizationContext<'_, '_>,
     ) {
         compositor_tree_sync::commit_sync::PullCommitIntoSyncTree(&mut TreeCommitSyncAdapter {
             tree: self,

@@ -9,7 +9,6 @@ use crate::{
         input_types::ElementId,
         layer_impl::LayerImplOwner,
         layer_tree_impl::{LayerTreeLayerList, LayerTreeLayerStorage, },
-        tree_sync::SyncLayerList,
     },
     cc::layers::{
         layer_collections::{
@@ -222,12 +221,6 @@ impl LayerTreeLayerList for OwnedLayerImplList<CompositorLayer> {
         OwnedLayerImplList::RemainingLayerIds(self)
     }
 }
-impl SyncLayerList for OwnedLayerImplList<CompositorLayer> {
-    fn ReleaseLayer(&mut self, id: i32) -> Option<Box<cc_types::Layer>> {
-        OwnedLayerImplList::ReleaseLayer(self, id)
-    }
-}
-
 impl crate::adapter::layer_tree_impl::LayerTreeRemainingStorage
     for layer_collections::LayerStorageRemaining<'_, CompositorLayer> {
     fn LayerObjectIdentity(&self, id: i32) -> Option<usize> {

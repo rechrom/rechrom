@@ -40,7 +40,7 @@ pub enum LayerType {
 pub trait LayerImplDeletionTrace {
     fn LayerDeleted(&self, layer_id: i32, stable_id: i32);
 }
-pub trait LayerImplReadTree: MainLayerImplTree<cc_types::Main> {
+pub trait LayerImplReadTree: MainLayerImplTree {
     fn id(&self) -> LayerTreeId;
     fn IsActiveTree(&self) -> bool;
     fn TreesInVizInClientProcess(&self) -> bool;
@@ -183,7 +183,7 @@ impl LayerImplContext<'_> {
         LayerImplReadContext { tree: self.tree }
     }
 }
-impl MainLayerImplTree<cc_types::Main> for LayerImplContext<'_> {
+impl MainLayerImplTree for LayerImplContext<'_> {
     fn source_frame_number(&self) -> i32 {
         self.tree.source_frame_number()
     }

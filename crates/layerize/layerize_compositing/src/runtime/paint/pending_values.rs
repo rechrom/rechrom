@@ -8,7 +8,6 @@ use super::*;
 use crate::{
     commit::geometry::{Rect, RectF, Vector2dF},
     commit::skia_region::SkRegion,
-    commit::skia_value_backend::PaintSkiaBackend,
 };
 use compositor_values::color4f::Color4f;
 fn rect(r: paint_artifact::PaintRect) -> RectF {

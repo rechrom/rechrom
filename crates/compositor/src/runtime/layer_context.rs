@@ -28,7 +28,7 @@ pub struct LayerContextTree<'a, Extra> {
     pub host: &'a mut dyn PictureLayerTreeHost,
     pub extra: Extra,
 }
-impl<E> MainLayerImplTree<cc_types::Main> for LayerContextTree<'_, E> {
+impl<E> MainLayerImplTree for LayerContextTree<'_, E> {
     fn source_frame_number(&self) -> i32 {
         *self.fields.source_frame_number
     }
@@ -265,7 +265,7 @@ impl<'a> SourceContext<'a> {
         Self { fields, read_host }
     }
 }
-impl MainLayerImplTree<cc_types::Main> for SourceContext<'_> {
+impl MainLayerImplTree for SourceContext<'_> {
     fn source_frame_number(&self) -> i32 {
         *self.fields.source_frame_number
     }
@@ -899,7 +899,7 @@ pub struct ScrollContextTree<'a> {
     debug: &'a crate::cc::debug::layer_tree_debug_state::LayerTreeDebugState,
     caps: &'a crate::cc::trees::raster_capabilities::RasterCapabilities,
 }
-impl MainLayerImplTree<cc_types::Main> for ScrollContextTree<'_> {
+impl MainLayerImplTree for ScrollContextTree<'_> {
     fn source_frame_number(&self) -> i32 {
         *self.fields.source_frame_number
     }

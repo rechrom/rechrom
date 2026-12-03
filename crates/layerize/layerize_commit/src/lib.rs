@@ -6,7 +6,7 @@
 //!
 //! It also holds the main cc layer tree (`cc`: cc/layers Layer side,
 //! cc/input Scrollbar) and the main LayerTreeHost (`runtime::main_host`):
-//! CommitState's MainFamily names the main layer handles
+//! CommitState names the main layer handles
 //! (cc/trees/commit_state.h:206-208), ProtectedCommitLease lends the main
 //! LayerTreeHost and LayerContext to FinishCommit, and the impl
 //! TreeSynchronizer walks the main layers concretely
@@ -30,7 +30,6 @@ pub use compositor_values::color_space;
 // cc/animation/animation_host.h: the one AnimationHost class serving the
 // main and the impl instance.
 pub mod animation_host;
-pub mod commit_family;
 pub mod commit_state;
 pub mod completion_event;
 pub mod geometry;
@@ -58,8 +57,6 @@ pub mod scroll_elasticity;
 pub mod scroll_elasticity_utils;
 pub mod scroll_node;
 pub mod skia_filters;
-pub mod skia_value_backend;
-pub mod surface_range;
 pub mod swap_promise;
 pub mod ui_resource;
 // cc/trees/presentation_time_callback_buffer.h:45-48 callback types.
@@ -112,8 +109,8 @@ pub use compositor_tree::{
     target_property, transform_node, viewport_property_ids,
 };
 
-pub use commit_family::{CommitFamily, MainFamily};
-pub use commit_state::{CommitStateTypes, CommitTypes, PropertyTreesFor};
+
+pub use commit_state::MainPropertyTrees;
 
 // Shared cc/gfx values named by cc/paint on the main thread.
 // Source: cc/paint/scroll_offset_map.h:14 (ScrollOffsetMap);
