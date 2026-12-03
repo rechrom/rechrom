@@ -6,10 +6,14 @@
 // Source: cc/tiles/tile_task_manager.h:5-16
 // Source: cc/tiles/tile_task_manager.cc:5-13
 use compositor_raster::{
-    raster_task::{TileTaskManagerServices, TileTaskManagerTraceEvent},
+    raster_task::{TraceTileTaskManager, TileTaskManagerTraceEvent},
     task::{TaskGraph, TaskVector},
     task_graph_runner::{NamespaceToken, TaskGraphRunner},
     tile_task::TileTaskRef,
+};
+use crate::{
+    tile_manager::TileManagerCompletionParts, tile_manager_completion::RasterCompletion,
+    tile_manager_services::TileManagerRuntime,
 };
 
 // Source: cc/tiles/tile_task_manager.h:17-40
@@ -17,23 +21,12 @@ use compositor_raster::{
 // The abstract cc::TileTaskManager has one production subclass,
 // TileTaskManagerImpl (FakeTileTaskManagerImpl is test-only), so its virtual
 // methods are TileTaskManagerImpl's inherent methods below.
-// Trace/allowance macros receive a per-call live service; all scheduling and
+// The TRACE_EVENT scopes are the raster package's spans; all scheduling and
 // completion decisions remain in the canonical implementation below.
 // Rust boundary: C explicitly carries the result of the source origin-thread
 // completion callback through the existing Page command/effect contract. It
 // does not alter worker execution or completion -> DidComplete -> dependency
 // ordering. Tasks without a completion value use the default C = ().
-
-// Source: cc/tiles/tile_task_manager.h:49-52,61-68
-// The source bound owner callback becomes an explicit call-scoped consumer.
-// Neither worker nor manager retains a callable owner or captures a Page.
-// The original dependent owning reference is transferred at callback.Run.
-// C2: moves with TileManager (its only impl is the facade's
-// TileManagerCompletionParts).
-pub trait TileTaskCompletionConsumer<C> {
-    fn OnRasterCompletion(&mut self, completion: C);
-    fn ExternalDependencyCompleted(&mut self, dependent: TileTaskRef<C>);
-}
 
 // Source: cc/tiles/tile_task_manager.h:42-70
 // Source: cc/tiles/tile_task_manager.cc:36
@@ -66,8 +59,8 @@ impl<C> TileTaskManagerImpl<C> {
 
     // Source: cc/tiles/tile_task_manager.h:54-55
     // Source: cc/tiles/tile_task_manager.cc:38-41
-    pub fn ScheduleTasks(&self, graph: &mut TaskGraph<C>, services: &dyn TileTaskManagerServices) {
-        let _trace = services.TraceTileTaskManager(TileTaskManagerTraceEvent::ScheduleTasks);
+    pub fn ScheduleTasks(&self, graph: &mut TaskGraph<C>) {
+        let _trace = TraceTileTaskManager(TileTaskManagerTraceEvent::ScheduleTasks);
         self.task_graph_runner_
             .ScheduleTasks(self.namespace_token_, graph);
     }
@@ -78,16 +71,19 @@ impl<C> TileTaskManagerImpl<C> {
         self.task_graph_runner_
             .ExternalDependencyCompletedForTask(self.namespace_token_, task);
     }
+}
 
+impl TileTaskManagerImpl<RasterCompletion> {
     // Source: cc/tiles/tile_task_manager.h:57
     // Source: cc/tiles/tile_task_manager.cc:49-67
-    pub fn CheckForCompletedTasks(
+    // The source bound owner callbacks (the raster task's completion and the
+    // dependent's callback.Run) run on TileManager's borrowed completion parts.
+    // Neither worker nor manager retains a callable owner or captures a Page.
+    pub(crate) fn CheckForCompletedTasks<R: TileManagerRuntime>(
         &self,
-        services: &dyn TileTaskManagerServices,
-        consumer: &mut dyn TileTaskCompletionConsumer<C>,
+        consumer: &mut TileManagerCompletionParts<'_, '_, R>,
     ) {
-        let _trace =
-            services.TraceTileTaskManager(TileTaskManagerTraceEvent::CheckForCompletedTasks);
+        let _trace = TraceTileTaskManager(TileTaskManagerTraceEvent::CheckForCompletedTasks);
         let mut completed_tasks = TaskVector::new();
         self.task_graph_runner_
             .CollectCompletedTasks(self.namespace_token_, &mut completed_tasks);
@@ -130,14 +126,15 @@ impl<C> TileTaskManagerImpl<C> {
 
     // Source: cc/tiles/tile_task_manager.h:58
     // Source: cc/tiles/tile_task_manager.cc:69-79
-    pub fn Shutdown(&self, services: &dyn TileTaskManagerServices) {
-        let _trace = services.TraceTileTaskManager(TileTaskManagerTraceEvent::Shutdown);
+    pub fn Shutdown(&self) {
+        let _trace = TraceTileTaskManager(TileTaskManagerTraceEvent::Shutdown);
         // Cancel non-scheduled tasks, then wait for running tasks to finish.
         let mut empty = TaskGraph::new();
         self.task_graph_runner_
             .ScheduleTasks(self.namespace_token_, &mut empty);
         {
-            let _allow_wait = services.AllowSyncPrimitivesOutsideBlockingScope();
+            // base::ScopedAllowBaseSyncPrimitivesOutsideBlockingScope is a
+            // thread-restriction assertion scope; Rust has no such check.
             self.task_graph_runner_
                 .WaitForTasksToFinishRunning(self.namespace_token_);
         }

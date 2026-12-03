@@ -169,23 +169,23 @@ use std::sync::{Arc, Weak};
 // (cc/tiles/tile_manager.h:150-155, TileManager::TileManager), and shared by
 // every raster task it creates.
 pub trait TileRasterDiagnostics:
-    compositor_raster::completion_task::RasterWorkerTaskDiagnostics
-    + compositor_raster::raster_task::TraceTaskIdProvider
+    compositor_raster::raster_task::TraceTaskIdProvider
     + Send
     + Sync
 {
     fn CalledOnOriginThread(&self) -> bool;
-    fn TraceRasterWorker(&self, source_prepare_tiles_id: u64) -> Box<dyn TileManagerTraceScope>;
+    fn TraceRasterWorker(&self, source_prepare_tiles_id: u64) -> TileManagerTraceScope;
     fn ScopedRasterTask(
         &self,
         tile: TileTraceId,
         resolution: TileResolution,
         source_frame_number: i32,
         layer_id: i32,
-    ) -> Box<dyn TileManagerTraceScope>;
+    ) -> TileManagerTraceScope;
 }
 
-pub trait TileManagerTraceScope {}
+/// A TileManager TRACE_EVENT scope: this crate names the raster package span.
+pub type TileManagerTraceScope = compositor_raster::raster_task::RasterTraceScope;
 /// Source image classes remain external image services. Construction preserves
 /// source order and arguments, and binds only a command/effect endpoint named
 /// by manager identity; the service cannot dereference/call a compositor owner.
@@ -263,7 +263,6 @@ pub trait TileManagerRuntime:
         callback: OnceClosure,
         previous_callback_id: u64,
     ) -> u64;
-    fn TaskManagerServices(&self) -> Arc<dyn compositor_raster::raster_task::TileTaskManagerServices>;
     fn DestroyCheckerImageTracker(&mut self, id: CheckerImageTrackerId);
     fn DestroyDecodedImageTracker(&mut self, id: DecodedImageTrackerId);
     fn DestroyImageController(&mut self, id: ImageControllerId);
@@ -293,7 +292,6 @@ pub trait TileManagerRuntime:
         &self,
         client: TileManagerClientId,
     ) -> compositor_resource::resource_types::SharedImageFormat;
-    fn GraphTrace(&self) -> &dyn crate::tile_manager::TileManagerGraphTrace;
     fn ShouldRecordSubsampledMetric(&self, sampling_rate: f32) -> bool;
     fn TraceBeginDefault(&self, event: &'static str);
     fn TraceEndWithState(&self, state: impl FnOnce() -> compositor_tree::property_types::TracedValueJSON);
@@ -313,7 +311,7 @@ pub trait TileManagerRuntime:
         &self,
         event: &'static str,
         arguments: impl FnOnce() -> Vec<TileManagerTraceArgument>,
-    ) -> Box<dyn TileManagerTraceScope>;
+    ) -> TileManagerTraceScope;
     fn AllTilesDoneCommand(
         &self,
         owner: TileManagerId,
@@ -416,7 +414,7 @@ pub trait TileManagerRuntime:
         &mut self,
         client: TileManagerClientId,
     ) -> Box<EvictionTilePriorityQueue>;
-    fn TraceScope(&self, event: &'static str) -> Box<dyn TileManagerTraceScope>;
+    fn TraceScope(&self, event: &'static str) -> TileManagerTraceScope;
     fn TraceInstant(
         &self,
         event: &'static str,

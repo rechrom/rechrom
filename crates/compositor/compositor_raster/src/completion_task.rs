@@ -1,7 +1,7 @@
 //! Raster completion tasks and their injected worker/origin capabilities.
 
 use crate::{
-    raster_task::TraceTaskIdProvider,
+    raster_task::{TraceRasterScope, TraceTaskIdProvider},
     task::{Task, TaskImpl},
     tile_task::{
         SupportsBackgroundThreadPriority, SupportsConcurrentExecution, TileTask, TileTaskImpl,
@@ -38,40 +38,39 @@ impl RasterOriginTaskRunner for dyn compositor_values::task_runner::SequencedTas
     }
 }
 
-pub trait RasterWorkerTaskTraceScope {}
-
-pub trait RasterWorkerTaskDiagnostics: TraceTaskIdProvider + Send + Sync {
-    fn TraceWorkerTask(&self, event: &'static str) -> Box<dyn RasterWorkerTaskTraceScope>;
-}
-
+// Kept: embedder GPU service. cc::RasterQueryQueue (cc/raster/
+// raster_query_queue.h) runs its queries on the worker
+// viz::RasterContextProvider, which only a GPU embedding supplies; the CPU
+// embedding creates none (LayerTreeHostImpl::CreateTileManagerResources).
 pub trait RasterQueryQueue: Send + Sync {
     fn CheckRasterFinishedQueries(&self) -> bool;
 }
 
+// Kept: cc::RasterBufferProvider::FlushTileRasterGraphiteCommands
+// (cc/raster/raster_buffer_provider.h), a virtual with one body per provider
+// (zero-copy, one-copy, GPU); the provider lives in the embedding.
 pub trait RasterCommandFlush: Send + Sync {
     fn FlushTileRasterGraphiteCommands(&self);
 }
 
 // Source: cc/tiles/tile_manager.cc:264-298.
-pub struct TaskSetFinishedTask<C, R: ?Sized, D: ?Sized> {
+pub struct TaskSetFinishedTask<C, R: ?Sized> {
     on_task_set_finished_callback_: Mutex<Option<OnceClosure>>,
     task_runner_: Arc<R>,
     base_: TileTask<C>,
-    diagnostics_: Arc<D>,
 }
 
-impl<C, R, D> TaskSetFinishedTask<C, R, D>
+impl<C, R> TaskSetFinishedTask<C, R>
 where
     R: RasterOriginTaskRunner + ?Sized,
-    D: RasterWorkerTaskDiagnostics + ?Sized,
 {
     pub fn new(
         task_runner: Arc<R>,
         on_task_set_finished_callback: OnceClosure,
-        diagnostics: Arc<D>,
+        trace_ids: &(impl TraceTaskIdProvider + ?Sized),
     ) -> Self {
         let base = TileTask::new(
-            diagnostics.as_ref(),
+            trace_ids,
             SupportsConcurrentExecution::kYes,
             SupportsBackgroundThreadPriority::kYes,
             None,
@@ -80,7 +79,6 @@ where
             base_: base,
             task_runner_: task_runner,
             on_task_set_finished_callback_: Mutex::new(Some(on_task_set_finished_callback)),
-            diagnostics_: diagnostics,
         }
     }
 
@@ -102,19 +100,16 @@ where
     }
 }
 
-impl<C, R, D> TaskImpl<C> for TaskSetFinishedTask<C, R, D>
+impl<C, R> TaskImpl<C> for TaskSetFinishedTask<C, R>
 where
     R: RasterOriginTaskRunner + ?Sized,
-    D: RasterWorkerTaskDiagnostics + ?Sized,
 {
     fn task(&self) -> &Task {
         self.base_.task()
     }
 
     fn RunOnWorkerThread(&self) {
-        let _trace = self
-            .diagnostics_
-            .TraceWorkerTask("TaskSetFinishedTaskImpl::RunOnWorkerThread");
+        let _trace = TraceRasterScope("TaskSetFinishedTaskImpl::RunOnWorkerThread");
         self.TaskSetFinished();
     }
 
@@ -123,10 +118,9 @@ where
     }
 }
 
-impl<C, R, D> TileTaskImpl<C> for TaskSetFinishedTask<C, R, D>
+impl<C, R> TileTaskImpl<C> for TaskSetFinishedTask<C, R>
 where
     R: RasterOriginTaskRunner + ?Sized,
-    D: RasterWorkerTaskDiagnostics + ?Sized,
 {
     fn tile_task(&self) -> &TileTask<C> {
         &self.base_
@@ -138,19 +132,17 @@ where
 }
 
 // Source: cc/tiles/tile_manager.cc:300-343.
-pub struct DidFinishRunningAllTilesTask<C, R: ?Sized, D: ?Sized> {
+pub struct DidFinishRunningAllTilesTask<C, R: ?Sized> {
     completion_cb_: Mutex<Option<Box<dyn FnOnce(bool) + Send>>>,
     raster_buffer_provider_for_flush_: Option<Arc<dyn RasterCommandFlush>>,
     pending_raster_queries_: Option<Arc<dyn RasterQueryQueue>>,
     task_runner_: Arc<R>,
     base_: TileTask<C>,
-    diagnostics_: Arc<D>,
 }
 
-impl<C, R, D> DidFinishRunningAllTilesTask<C, R, D>
+impl<C, R> DidFinishRunningAllTilesTask<C, R>
 where
     R: RasterOriginTaskRunner + ?Sized,
-    D: RasterWorkerTaskDiagnostics + ?Sized,
 {
     pub fn new(
         task_runner: Arc<R>,
@@ -158,10 +150,10 @@ where
         raster_buffer_provider: Option<Arc<dyn RasterCommandFlush>>,
         num_tile_tasks: usize,
         completion_cb: Box<dyn FnOnce(bool) + Send>,
-        diagnostics: Arc<D>,
+        trace_ids: &(impl TraceTaskIdProvider + ?Sized),
     ) -> Self {
         let base = TileTask::new(
-            diagnostics.as_ref(),
+            trace_ids,
             SupportsConcurrentExecution::kNo,
             SupportsBackgroundThreadPriority::kYes,
             None,
@@ -176,24 +168,20 @@ where
                 None
             },
             completion_cb_: Mutex::new(Some(completion_cb)),
-            diagnostics_: diagnostics,
         }
     }
 }
 
-impl<C, R, D> TaskImpl<C> for DidFinishRunningAllTilesTask<C, R, D>
+impl<C, R> TaskImpl<C> for DidFinishRunningAllTilesTask<C, R>
 where
     R: RasterOriginTaskRunner + ?Sized,
-    D: RasterWorkerTaskDiagnostics + ?Sized,
 {
     fn task(&self) -> &Task {
         self.base_.task()
     }
 
     fn RunOnWorkerThread(&self) {
-        let _trace = self
-            .diagnostics_
-            .TraceWorkerTask("DidFinishRunningAllTilesTask::RunOnWorkerThread");
+        let _trace = TraceRasterScope("DidFinishRunningAllTilesTask::RunOnWorkerThread");
         if let Some(provider) = self.raster_buffer_provider_for_flush_.as_ref() {
             provider.FlushTileRasterGraphiteCommands();
         }
@@ -222,10 +210,9 @@ where
     }
 }
 
-impl<C, R, D> TileTaskImpl<C> for DidFinishRunningAllTilesTask<C, R, D>
+impl<C, R> TileTaskImpl<C> for DidFinishRunningAllTilesTask<C, R>
 where
     R: RasterOriginTaskRunner + ?Sized,
-    D: RasterWorkerTaskDiagnostics + ?Sized,
 {
     fn tile_task(&self) -> &TileTask<C> {
         &self.base_
@@ -251,9 +238,6 @@ mod tests {
         }
     }
 
-    struct TestScope;
-    impl RasterWorkerTaskTraceScope for TestScope {}
-
     #[derive(Default)]
     struct TestDiagnostics {
         next_id: AtomicU64,
@@ -261,11 +245,6 @@ mod tests {
     impl TraceTaskIdProvider for TestDiagnostics {
         fn GetNextGlobalTraceId(&self) -> u64 {
             self.next_id.fetch_add(1, Ordering::Relaxed) + 1
-        }
-    }
-    impl RasterWorkerTaskDiagnostics for TestDiagnostics {
-        fn TraceWorkerTask(&self, _: &'static str) -> Box<dyn RasterWorkerTaskTraceScope> {
-            Box::new(TestScope)
         }
     }
 
@@ -298,13 +277,13 @@ mod tests {
         let flush = Arc::new(TestFlush::default());
         let result = Arc::new(Mutex::new(None));
         let result_for_callback = Arc::clone(&result);
-        let task = DidFinishRunningAllTilesTask::<(), _, _>::new(
+        let task = DidFinishRunningAllTilesTask::<(), _>::new(
             Arc::clone(&runner),
             Some(Arc::new(TestQueryQueue)),
             Some(flush.clone()),
             1,
             Box::new(move |pending| *result_for_callback.lock().unwrap() = Some(pending)),
-            diagnostics,
+            diagnostics.as_ref(),
         );
         task.task().WithState(|state| {
             state.DidSchedule();
@@ -325,13 +304,13 @@ mod tests {
         let runner = Arc::new(TestRunner::default());
         let diagnostics = Arc::new(TestDiagnostics::default());
         let flush = Arc::new(TestFlush::default());
-        let task = DidFinishRunningAllTilesTask::<(), _, _>::new(
+        let task = DidFinishRunningAllTilesTask::<(), _>::new(
             Arc::clone(&runner),
             None,
             Some(flush.clone()),
             0,
             Box::new(|_| {}),
-            diagnostics,
+            diagnostics.as_ref(),
         );
         task.task().WithState(|state| {
             state.DidSchedule();

@@ -154,15 +154,8 @@ impl HostImplFServices for ActivationServices {
     fn CreateSynchronousTaskGraphRunner(
         &mut self,
     ) -> Box<std::sync::Arc<crate::cc::raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner<crate::cc::tiles::tile_manager::RasterCompletion>>> {
-        let execution = self
-            .capabilities
-            .tile_execution
-            .lock()
-            .expect("tile execution");
         Box::new(Arc::new(
-            crate::cc::raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner::new(
-                execution.diagnostics.clone(),
-            ),
+            crate::cc::raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner::new(),
         ))
     }
     fn FrameSinkSharedImageInterface(
