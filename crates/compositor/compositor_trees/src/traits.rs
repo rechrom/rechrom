@@ -5,7 +5,6 @@ pub use compositor_layers::cc::layers::layer_impl::context::LayerImplDeletionTra
 pub use compositor_layers::cc::layers::layer_impl::context::LayerImplOwner as _;
 pub use compositor_layers::cc::layers::layer_impl::context::LayerImplPushContext as _;
 pub use compositor_layers::cc::layers::layer_impl::context::LayerImplTraceValue as _;
-pub use crate::cc::trees::layer_tree_impl::services::LayerTreeCommitState as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerContext as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerStorage as _;
@@ -19,7 +18,6 @@ pub use crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarGeometry 
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeSelectionBound as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeSourceContext as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeUIResourceRequest as _;
-pub use crate::cc::trees::layer_tree_impl::services::LayerTreeUnsafeCommitState as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeViewTransitionRequest as _;
 pub use crate::cc::trees::layer_tree_impl::services::SwapPromise as _;
 pub use compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryStyle as _;

@@ -1271,7 +1271,7 @@ impl<'main, 'main_context> crate::tree_sync::commit_sync::CommitSyncContext
     }
 
     fn commit_forces_redraw(&self) -> bool {
-        self.commit.next_commit_forces_redraw()
+        self.commit.next_commit_forces_redraw
     }
 
     fn force_redraw_next_activation(&mut self) {
@@ -1279,7 +1279,7 @@ impl<'main, 'main_context> crate::tree_sync::commit_sync::CommitSyncContext
     }
 
     fn commit_forces_raster_scale_recalculation(&self) -> bool {
-        self.commit.next_commit_forces_recalculate_raster_scales()
+        self.commit.next_commit_forces_recalculate_raster_scales
     }
 
     fn force_raster_scale_recalculation(&mut self) {
@@ -1288,16 +1288,16 @@ impl<'main, 'main_context> crate::tree_sync::commit_sync::CommitSyncContext
 
     fn transfer_presentation_callbacks(&mut self) {
         self.tree
-            .AddPresentationCallbacks(self.commit.TakePresentationCallbacks());
+            .AddPresentationCallbacks(std::mem::take(&mut self.commit.pending_presentation_callbacks));
     }
 
     fn transfer_successful_presentation_callbacks(&mut self) {
         self.tree
-            .AddSuccessfulPresentationCallbacks(self.commit.TakeSuccessfulPresentationCallbacks());
+            .AddSuccessfulPresentationCallbacks(std::mem::take(&mut self.commit.pending_successful_presentation_callbacks));
     }
 
     fn needs_full_tree_sync(&self) -> bool {
-        self.commit.needs_full_tree_sync()
+        self.commit.needs_full_tree_sync
     }
 
     fn synchronize_full_tree(&mut self) {
@@ -1311,7 +1311,7 @@ impl<'main, 'main_context> crate::tree_sync::commit_sync::CommitSyncContext
     }
 
     fn should_clear_caches(&self) -> bool {
-        self.commit.clear_caches_on_next_commit()
+        self.commit.clear_caches_on_next_commit
     }
 
     fn clear_history_and_caches(&mut self) {
@@ -1331,7 +1331,7 @@ impl<'main, 'main_context> crate::tree_sync::commit_sync::CommitSyncContext
     }
 
     fn needs_surface_ranges_sync(&self) -> bool {
-        self.commit.needs_surface_ranges_sync()
+        self.commit.needs_surface_ranges_sync
     }
 
     fn synchronize_surface_ranges(&mut self) {
@@ -1352,12 +1352,12 @@ impl<'main, 'main_context> crate::tree_sync::commit_sync::CommitSyncContext
         );
         tree.lifecycle_
             .AdvanceTo(LifecycleState::kSyncedLayerProperties);
-        for id in self.commit.scrollers_clobbering_active_value() {
+        for id in &self.commit.scrollers_clobbering_active_value {
             let (scroll, _, state) = tree.property_trees_.scroll_tree_read_context();
             scroll.SetScrollOffsetClobberActiveValue(*id, state);
         }
         crate::runtime::layer_context::WithPictureLayersContext(tree, context.host, |layers, layer_context| {
-            for id in self.commit.picture_layer_ids_with_new_raster_source() {
+            for id in &self.commit.picture_layer_ids_with_new_raster_source {
                 layers
                     .LayerByIdMut(*id)
                     .unwrap()
@@ -1379,7 +1379,7 @@ impl<'main, 'main_context> crate::tree_sync::commit_sync::CommitSyncContext
             show_requests: &mut tree.show_scrollbar_requests_,
         };
         scroll.PushScrollUpdatesFromMainThread(
-            self.commit.property_trees().scroll_tree(),
+            self.commit.property_trees.scroll_tree(),
             &mut facade,
             fractional,
             &mut mutation,
@@ -1393,17 +1393,17 @@ impl<'main, 'main_context> crate::tree_sync::commit_sync::CommitSyncContext
 
     fn transfer_swap_promises(&mut self) {
         self.tree
-            .PassSwapPromises(self.commit.TakeSwapPromises(), self.context);
+            .PassSwapPromises(std::mem::take(&mut self.commit.swap_promises), self.context);
     }
 
     fn transfer_event_metrics(&mut self) {
         self.tree
-            .AppendEventsMetricsFromMainThread(self.commit.TakeEventMetrics());
+            .AppendEventsMetricsFromMainThread(std::mem::take(&mut self.commit.event_metrics));
     }
 
     fn transfer_ui_resource_requests(&mut self) {
         self.tree
-            .set_ui_resource_request_queue(self.commit.ui_resource_request_queue(), self.context);
+            .set_ui_resource_request_queue(std::mem::take(&mut self.commit.ui_resource_request_queue), self.context);
     }
 
     fn update_property_tree_animation(&mut self) {
@@ -1414,7 +1414,7 @@ impl<'main, 'main_context> crate::tree_sync::commit_sync::CommitSyncContext
     fn push_mutator_properties(&mut self) {
         self.context
             .host
-            .PushMutatorPropertiesFrom(self.unsafe_state, self.commit.property_trees());
+            .PushMutatorPropertiesFrom(self.unsafe_state, &self.commit.property_trees);
     }
 
     fn move_change_tracking_to_layers(&mut self) {
@@ -1448,7 +1448,7 @@ impl crate::tree_sync::commit_properties::CommitPropertyContext
     }
 
     fn commit_needs_full_tree_sync(&self) -> bool {
-        self.commit.needs_full_tree_sync()
+        self.commit.needs_full_tree_sync
     }
 
     fn set_needs_full_tree_sync(&mut self, value: bool) {
@@ -1456,9 +1456,9 @@ impl crate::tree_sync::commit_properties::CommitPropertyContext
     }
 
     fn update_hud_layer(&mut self) {
-        self.tree.hud_layer_ = if self.commit.hud_layer_id() != -1 {
+        self.tree.hud_layer_ = if self.commit.hud_layer_id != -1 {
             self.tree
-                .LayerById(self.commit.hud_layer_id())
+                .LayerById(self.commit.hud_layer_id)
                 .map(|layer| layer.id())
         } else {
             None
@@ -1467,12 +1467,12 @@ impl crate::tree_sync::commit_properties::CommitPropertyContext
 
     fn pull_background_color(&mut self) {
         self.tree
-            .set_background_color(self.commit.background_color());
+            .set_background_color(self.commit.background_color);
     }
 
     fn pull_scroll_event_handler_state(&mut self) {
         self.tree
-            .set_have_scroll_event_handlers(self.commit.have_scroll_event_handlers());
+            .set_have_scroll_event_handlers(self.commit.have_scroll_event_handlers);
     }
 
     fn event_listener_class_count(&self) -> usize {
@@ -1491,78 +1491,78 @@ impl crate::tree_sync::commit_properties::CommitPropertyContext
 
     fn pull_property_change_commit_criteria(&mut self) {
         self.tree.property_change_forces_commit_criteria_ =
-            self.commit.property_change_forces_commit_criteria();
+            self.commit.property_change_forces_commit_criteria;
     }
 
     fn pull_viewport_property_ids(&mut self) {
         self.tree
-            .SetViewportPropertyIds(&self.commit.viewport_property_ids());
+            .SetViewportPropertyIds(&self.commit.viewport_property_ids);
     }
 
     fn pull_selection(&mut self) {
-        self.tree.RegisterSelection(self.commit.selection());
+        self.tree.RegisterSelection(&self.commit.selection);
     }
 
     fn pull_page_scale(&mut self) {
         self.tree.PushPageScaleFromMainThread(
-            self.commit.page_scale_factor(),
-            self.commit.min_page_scale_factor(),
-            self.commit.max_page_scale_factor(),
-            self.commit.page_scale_factor_limits_set(),
+            self.commit.page_scale_factor,
+            self.commit.min_page_scale_factor,
+            self.commit.max_page_scale_factor,
+            self.commit.page_scale_factor_limits_set,
             self.context,
         );
     }
 
     fn pull_browser_controls_params(&mut self) {
         self.tree
-            .SetBrowserControlsParams(self.commit.browser_controls_params(), self.context);
+            .SetBrowserControlsParams(&self.commit.browser_controls_params, self.context);
     }
 
     fn pull_overscroll_behavior(&mut self) {
         self.tree
-            .set_overscroll_behavior(&self.commit.overscroll_behavior());
+            .set_overscroll_behavior(&self.commit.overscroll_behavior);
     }
 
     fn pull_browser_controls_ratios(&mut self) {
         self.tree.PushBrowserControlsFromMainThread(
-            self.commit.top_controls_shown_ratio(),
-            self.commit.bottom_controls_shown_ratio(),
+            self.commit.top_controls_shown_ratio,
+            self.commit.bottom_controls_shown_ratio,
             self.context,
         );
     }
 
     fn pull_display_color_spaces(&mut self) {
         self.tree
-            .SetDisplayColorSpaces(self.commit.display_color_spaces());
+            .SetDisplayColorSpaces(&self.commit.display_color_spaces);
     }
 
     fn pull_external_page_scale(&mut self) {
         self.tree
-            .SetExternalPageScaleFactor(self.commit.external_page_scale_factor(), self.context);
+            .SetExternalPageScaleFactor(self.commit.external_page_scale_factor, self.context);
     }
 
     fn pull_painted_device_scale(&mut self) {
         self.tree
-            .set_painted_device_scale_factor(self.commit.painted_device_scale_factor());
+            .set_painted_device_scale_factor(self.commit.painted_device_scale_factor);
     }
 
     fn pull_device_scale(&mut self) {
         self.tree
-            .SetDeviceScaleFactor(self.commit.device_scale_factor(), self.context);
+            .SetDeviceScaleFactor(self.commit.device_scale_factor, self.context);
     }
 
     fn pull_device_viewport(&mut self) {
         self.tree
-            .SetDeviceViewportRect(&self.commit.device_viewport_rect(), self.context);
+            .SetDeviceViewportRect(&self.commit.device_viewport_rect, self.context);
     }
 
     fn pull_max_safe_area_inset(&mut self) {
         self.tree
-            .SetMaxSafeAreaInsetBottom(self.commit.max_safe_area_inset_bottom());
+            .SetMaxSafeAreaInsetBottom(self.commit.max_safe_area_insets.bottom);
     }
 
     fn commit_requests_new_local_surface_id(&self) -> bool {
-        self.commit.new_local_surface_id_request()
+        self.commit.new_local_surface_id_request
     }
 
     fn request_new_local_surface_id(&mut self) {
@@ -1570,27 +1570,27 @@ impl crate::tree_sync::commit_properties::CommitPropertyContext
     }
 
     fn commit_has_screenshot_destination(&self) -> bool {
-        !self.commit.screenshot_destination_token().is_empty()
+        !self.commit.screenshot_destination_token.is_empty()
     }
 
     fn pull_screenshot_destination(&mut self) {
         self.tree
-            .SetScreenshotDestinationToken(self.commit.screenshot_destination_token());
+            .SetScreenshotDestinationToken(self.commit.screenshot_destination_token);
     }
 
     fn pull_primary_main_frame_sequence(&mut self) {
         self.tree.set_primary_main_frame_item_sequence_number(
-            self.commit.primary_main_frame_item_sequence_number(),
+            self.commit.primary_main_frame_item_sequence_number,
         );
     }
 
     fn pull_parent_local_surface_id(&mut self) {
         self.tree
-            .SetLocalSurfaceIdFromParent(self.commit.local_surface_id_from_parent());
+            .SetLocalSurfaceIdFromParent(&self.commit.local_surface_id_from_parent);
     }
 
     fn pull_pending_page_scale_animation(&mut self) -> bool {
-        let Some(animation) = self.commit.TakePendingPageScaleAnimation() else {
+        let Some(animation) = self.commit.pending_page_scale_animation.take() else {
             return false;
         };
         self.tree.SetPendingPageScaleAnimation(Some(animation));
@@ -1598,7 +1598,7 @@ impl crate::tree_sync::commit_properties::CommitPropertyContext
     }
 
     fn commit_requests_force_send_metadata(&self) -> bool {
-        self.commit.force_send_metadata_request()
+        self.commit.force_send_metadata_request
     }
 
     fn request_force_send_metadata(&mut self) {
@@ -1607,19 +1607,19 @@ impl crate::tree_sync::commit_properties::CommitPropertyContext
 
     fn pull_display_transform_hint(&mut self) {
         self.tree
-            .set_display_transform_hint(self.commit.display_transform_hint());
+            .set_display_transform_hint(self.commit.display_transform_hint);
     }
 
     fn pull_delegated_ink_metadata(&mut self) {
-        self.tree.delegated_ink_metadata_ = self.commit.TakeDelegatedInkMetadata();
+        self.tree.delegated_ink_metadata_ = self.commit.delegated_ink_metadata.take();
     }
 
     fn view_transition_request_count(&mut self) -> usize {
-        self.commit.ViewTransitionRequests().len()
+        self.commit.view_transition_requests.len()
     }
 
     fn pull_view_transition_request(&mut self, index: usize) {
-        let request = self.commit.ViewTransitionRequests()[index].take().unwrap();
+        let request = self.commit.view_transition_requests[index].take().unwrap();
         self.tree.AddViewTransitionRequest(request, self.context);
     }
 }
@@ -1649,18 +1649,18 @@ impl LayerTreeImpl {
         context: &mut LayerTreeContext<'_>,
     ) {
         let mut preserve = false;
-        if unsafe_state.HasRootLayer()
+        if unsafe_state.root_layer.is_some()
             && self.IsActiveTree(context)
             && self.property_trees_.changed()
         {
-            if commit.property_trees().sequence_number() == self.property_trees_.sequence_number() {
+            if commit.property_trees.sequence_number() == self.property_trees_.sequence_number() {
                 preserve = true;
             } else {
                 self.MoveChangeTrackingToLayers(context);
             }
         }
-        let ids = commit.viewport_property_ids();
-        self.SetPropertyTrees(commit.property_trees_mut(), &ids, preserve, context);
+        let ids = commit.viewport_property_ids;
+        self.SetPropertyTrees(&mut commit.property_trees, &ids, preserve, context);
     }
     // Source: cc/trees/layer_tree_impl.cc:851-937.
     pub fn PullLayerTreePropertiesFrom(
