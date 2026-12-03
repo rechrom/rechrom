@@ -3,18 +3,12 @@
 #![allow(non_snake_case)]
 
 use cssom::css_property_value_set::CSSPropertyValueSet;
-use foundation::{
-    AtomicString, HashSet, LayoutUnit, Member, PhysicalOffset, String as BlinkString, Visitor,
-    WeakHeapHashMap, WeakMember,
-};
-use layout_style::style::position_try_fallbacks::{
-    kNoTryTactics, PositionTryFallbacks, TryTacticList,
-};
+use foundation::{LayoutUnit, Member, PhysicalOffset, Visitor, WeakHeapHashMap, WeakMember};
+use layout_style::style::position_try_fallbacks::TryTacticList;
 
 use crate::internal::css::successful_position_fallback::SuccessfulPositionFallback;
 use crate::internal::layout_box::LayoutBox;
 use crate::internal::layout_node_metadata::Element;
-use crate::internal::layout_object::LayoutObject;
 use crate::internal::node_rare_data_field::NodeRareDataField;
 
 // cpp: layoutng/internal/css/out_of_flow_data.h:21-21
@@ -205,58 +199,4 @@ impl OutOfFlowData {
         visitor.Trace(&self.remembered_scroll_offsets_);
         visitor.Trace(&self.pending_remembered_scroll_offsets_);
     }
-}
-
-// cpp: layoutng/internal/css/out_of_flow_data.h:87-87
-// RememberedScrollOffsets::ToString is declared without a definition in the
-// supplied source tree. The remaining declarations below are implemented in
-// other source units or likewise have no supplied definition.
-#[allow(non_snake_case)]
-pub trait OutOfFlowDataExternal {
-    // cpp: layoutng/internal/css/out_of_flow_data.h:95-99
-    fn SetPendingSuccessfulPositionFallback(
-        &mut self,
-        fallbacks: *const PositionTryFallbacks,
-        try_set: *const CSSPropertyValueSet,
-        try_tactics: &TryTacticList,
-        index: Option<usize>,
-    ) -> bool;
-
-    // cpp: layoutng/internal/css/out_of_flow_data.h:101-104
-    fn ClearPendingSuccessfulPositionFallback(&mut self) -> bool {
-        self.SetPendingSuccessfulPositionFallback(
-            std::ptr::null(),
-            std::ptr::null(),
-            &kNoTryTactics,
-            None,
-        )
-    }
-
-    // cpp: layoutng/internal/css/out_of_flow_data.h:108-109
-    fn ApplyPendingSuccessfulPositionFallbackAndAnchorScrollShift(
-        &mut self,
-        layout_object: *mut LayoutObject,
-    ) -> bool;
-
-    // cpp: layoutng/internal/css/out_of_flow_data.h:119-119
-    fn InvalidatePositionTryNames(&mut self, try_names: &HashSet<AtomicString>) -> bool;
-
-    // cpp: layoutng/internal/css/out_of_flow_data.h:142-142
-    fn HasStaleFallbackData(&self, box_: &LayoutBox) -> bool;
-
-    // cpp: layoutng/internal/css/out_of_flow_data.h:144-146
-    fn GetRememberedScrollOffsets(&self) -> *const RememberedScrollOffsets;
-    fn SetPendingRememberedScrollOffsets(
-        &mut self,
-        offsets: *const RememberedScrollOffsets,
-    ) -> bool;
-
-    // cpp: layoutng/internal/css/out_of_flow_data.h:156-156
-    fn ResetAnchorData(&mut self);
-}
-
-#[allow(non_snake_case)]
-pub trait RememberedScrollOffsetsExternal {
-    // cpp: layoutng/internal/css/out_of_flow_data.h:87-87
-    fn ToString(&self) -> BlinkString;
 }

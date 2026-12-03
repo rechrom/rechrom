@@ -99,21 +99,6 @@ pub struct ComputedStyleBuilder {
     pub(crate) has_own_transitions_: Cell<bool>,
 }
 
-// C++ constrains the Property template through its default constructor,
-// Longhand inheritance, and color-resolution member. The concrete property
-// types belong to the pending foundation style-values interface.
-// cpp: layoutng_style/style/computed_style.h:2426-2429
-#[allow(non_snake_case)]
-pub trait VisitedDependentColorProperty: Default + AsRef<Longhand> {
-    fn IsVisited(&self) -> bool;
-    fn ColorIncludingFallback(
-        &self,
-        visited_link: bool,
-        style: &ComputedStyle,
-        is_current_color: Option<&mut bool>,
-    ) -> Color;
-}
-
 // C++ nests this enum in ComputedStyle; Rust keeps the owner in its name.
 // cpp: layoutng_style/style/computed_style.h:375-409
 #[repr(i32)]
@@ -3159,23 +3144,6 @@ impl ComputedStyle {
             Some(visited.Param2()),
             Some(unvisited.Alpha()),
         )
-    }
-
-    // cpp: layoutng_style/style/computed_style.h:2422-2441
-    pub fn VisitedDependentColorFast<P: VisitedDependentColorProperty>(
-        &self,
-        color_property: &P,
-        is_current_color: Option<&mut bool>,
-    ) -> Color {
-        debug_assert!(!P::default().IsVisited());
-        if self.InsideLink() != EInsideLink::kInsideVisitedLink {
-            let color = color_property.ColorIncludingFallback(false, self, None);
-            debug_assert!(
-                color == self.VisitedDependentColor(color_property.as_ref(), is_current_color)
-            );
-            return color;
-        }
-        self.VisitedDependentColor(color_property.as_ref(), is_current_color)
     }
 
     // cpp: layoutng_style/style/computed_style.h:2819

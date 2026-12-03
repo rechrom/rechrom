@@ -1166,14 +1166,3 @@ impl Element {
         visitor.Trace(&self.timeline_trigger_names_);
     }
 }
-
-// C++ member definitions live in other source files. Static receiver
-// parameters let providers in later crates implement the interface under
-// Rust's orphan rules while preserving the Element identity and GC handle.
-#[allow(non_snake_case)]
-pub trait OutOfFlowDataProvider {
-    // cpp: layoutng/internal/layout_node_metadata.h:227-227
-    fn EnsureOutOfFlowData(
-        element: &mut Element,
-    ) -> *mut super::css::out_of_flow_data::OutOfFlowData;
-}

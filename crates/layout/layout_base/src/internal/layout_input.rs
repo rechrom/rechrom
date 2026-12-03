@@ -1697,8 +1697,6 @@ pub struct ElementData {
     pub svg_text_path: Option<SvgTextPathData>,
     pub svg_length_adjust: SvgLengthAdjust,
     pub custom_layout_name: String,
-    pub custom_layout:
-        Option<std::sync::Arc<dyn crate::internal::custom_layout_api::CustomLayout>>,
     pub form_control_type: Option<FormControlType>,
     /// ImageInputType::CreateLayoutObject selects the generic object for fallback.
     pub input_image_use_fallback: bool,
@@ -1834,7 +1832,6 @@ impl Default for ElementData {
             svg_text_path: None,
             svg_length_adjust: SvgLengthAdjust::kSpacing,
             custom_layout_name: String::new(),
-            custom_layout: None,
             form_control_type: None,
             input_image_use_fallback: false,
             select_uses_menu_list: None,
