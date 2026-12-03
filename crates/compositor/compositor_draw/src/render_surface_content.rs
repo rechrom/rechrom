@@ -4,6 +4,7 @@
 //! owns the traversal order and the decision of which surface contributes to
 //! which target and view-transition output.
 
+// C2: moves with draw_property_utils and RenderSurfaceImpl.
 pub trait RenderSurfaceContentContext {
     type Resource: Copy;
     type ContentRect: Copy;

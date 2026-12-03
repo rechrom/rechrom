@@ -24,6 +24,8 @@ use std::{
 type ViewTransitionElementResourceIdToRenderSurfaceMap<S> =
     BTreeMap<ViewTransitionElementResourceId, S>;
 
+// Kept: C++ template parameter (damage_tracker.cc template helper over gfx::Rect
+// and DamageAccumulator), two in-package impls.
 // Rust template field-access contract, shared by Rect and DamageAccumulator.
 trait DamageRect {
     fn IsEmpty(&self) -> bool;

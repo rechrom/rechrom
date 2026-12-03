@@ -1,5 +1,6 @@
 //! Per-frame draw preparation ordering.
 
+// C2: moves with LayerTreeHostImpl (sole impl in the facade).
 pub trait PrepareToDrawContext {
     type DrawResult: Copy;
 

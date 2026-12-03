@@ -5,6 +5,7 @@
 //! capture collection so their cost is attributed to draw rather than frame
 //! submission.
 
+// C2: moves with LayerTreeHostImpl (sole impl in the facade).
 pub trait TrackedElementGeometryContext {
     type Feature: Copy;
     type TrackedRect: Clone;
@@ -98,6 +99,7 @@ pub fn CollectTrackedElementGeometry<C: TrackedElementGeometryContext>(
     (output, stats)
 }
 
+// C2: moves with LayerTreeHostImpl (sole impl in the facade).
 pub trait RegionCaptureGeometryContext {
     type CaptureId: Copy;
     type Rect: Copy;

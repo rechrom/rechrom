@@ -18,6 +18,7 @@ pub enum FrameDamageReason {
     ViewTransitionRequest,
 }
 
+// C2: moves with LayerTreeHostImpl (sole impl in the facade).
 pub trait FrameDamageContext {
     fn visibility_changed(&mut self) -> bool;
     fn viewport_has_damage(&mut self) -> bool;

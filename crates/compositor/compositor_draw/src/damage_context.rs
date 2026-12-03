@@ -11,6 +11,7 @@ use compositor_tree::{
     ElementId,
 };
 
+// C2: gfx::Transform facet (one impl on compositor_values::Transform); concrete once DamageTracker names cc_types::Transform.
 pub trait DamageTransform: Transform + PropertyTreeTransform {
     fn ToFlattenedSkMatrix(&self) -> SkMatrix;
 }
@@ -26,6 +27,7 @@ impl<R: compositor_values::transform::RoundedRectTransformBackend> DamageTransfo
     }
 }
 
+// C2: moves with LayerImpl (sole impl CompositorLayer in the facade).
 pub trait DamageLayer<T: DamageTransform, S: Copy + Eq> {
     type Trees;
     fn id(&self) -> i32;
@@ -47,6 +49,7 @@ pub trait DamageLayer<T: DamageTransform, S: Copy + Eq> {
     fn LayerPropertyChangedNotFromPropertyTrees(&self) -> bool;
 }
 
+// C2: moves with RenderSurfaceImpl (sole impl in the facade).
 pub trait DamageSurface<T: DamageTransform, S: Copy + Eq> {
     type Trees;
     fn id(&self) -> ElementId;
@@ -68,6 +71,7 @@ pub trait DamageSurface<T: DamageTransform, S: Copy + Eq> {
     fn draw_transform(&self) -> &T;
 }
 
+// C2: moves with LayerTreeImpl (sole impl runtime::draw::DamageContext).
 pub trait DamageContext: Sized {
     type Trees;
     type Transform: DamageTransform;

@@ -1,5 +1,6 @@
 //! Compositor and browser render-frame metadata build pipelines.
 
+// C2: moves with LayerTreeHostImpl (sole impl in the facade).
 pub trait CompositorMetadataContext {
     type Metadata;
 
@@ -93,6 +94,7 @@ pub enum TrackedElementStatus {
     NeedsOcclusion,
 }
 
+// C2: moves with LayerTreeHostImpl (sole impl in the facade).
 pub trait RenderMetadataContext {
     type Metadata;
 

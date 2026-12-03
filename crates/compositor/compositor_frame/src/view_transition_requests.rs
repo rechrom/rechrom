@@ -1,5 +1,6 @@
 //! View-transition request handling while compositor-frame metadata is built.
 
+// C2: moves with LayerTreeHostImpl (sole impl in the facade).
 pub trait ViewTransitionRequestContext {
     fn embeds_transition_directives(&mut self) -> bool;
 

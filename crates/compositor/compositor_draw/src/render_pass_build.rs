@@ -10,6 +10,7 @@ pub struct RenderSurfacePassInfo<ResourceId> {
     pub resource_id: Option<ResourceId>,
 }
 
+// C2: moves with LayerTreeHostImpl (sole impl in the facade).
 pub trait RenderSurfacePassBuildContext {
     type ResourceId: Copy + Ord;
 

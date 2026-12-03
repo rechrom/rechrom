@@ -4,6 +4,7 @@
 //! owns early-out behavior, submit-route selection, post-submit cleanup order,
 //! and the metrics that identify where submission time was spent.
 
+// C2: moves with LayerTreeHostImpl (sole impl in the facade).
 pub trait DrawSubmissionContext {
     type SubmitInfo;
 

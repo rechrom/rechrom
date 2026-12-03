@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+// C2: moves with LayerTreeHostImpl (sole impl in the facade).
 pub trait ViewTransitionSurfaceList {
     type ResourceId: Copy + Ord;
     type RenderPassId: Copy;
