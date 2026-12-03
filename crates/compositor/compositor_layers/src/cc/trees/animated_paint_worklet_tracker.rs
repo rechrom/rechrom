@@ -13,19 +13,13 @@ use std::{
 pub type PropertyChange<V> = (V, V);
 pub type PropertyChangeMap<K, V> = BTreeMap<K, PropertyChange<V>>;
 // Source: cc/trees/animated_paint_worklet_tracker.h:85-102;
-//         cc/trees/animated_paint_worklet_tracker.cc:20-28.
+//         cc/trees/animated_paint_worklet_tracker.cc:20-28. Entries are only
+// default-constructed (`input_properties_[key]`, cc:80-94); the
+// PropertyState(PropertyValue) constructor has no caller.
 #[derive(Clone, Default)]
 struct PropertyState<V: PropertyValue> {
     animation_value: V,
     last_animation_value: V,
-}
-impl<V: PropertyValue> PropertyState<V> {
-    fn new(value: V) -> Self {
-        Self {
-            animation_value: value,
-            last_animation_value: V::default(),
-        }
-    }
 }
 // Source: cc/trees/animated_paint_worklet_tracker.h:33-106;
 //         cc/trees/animated_paint_worklet_tracker.cc:16-18.
