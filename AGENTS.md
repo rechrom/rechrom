@@ -427,21 +427,24 @@ new adapter name or module fails it.
   runtime, `CompositorOutput`) → `compositor_trees` (cc/trees:
   LayerTreeHostImpl, split into one module file per Chromium section,
   LayerTreeImpl, TreeSynchronizer, tree sync and activation, the
-  draw-property walk; for now also InputHandler and the owner glue under
-  `runtime`, which still reach LayerTreeHostImpl directly) →
+  draw-property walk, and LayerTreeHostImpl's implementation of cc's
+  CompositorDelegateForInput for InputHandler; for now also the owner glue
+  under `runtime`, which still reaches LayerTreeHostImpl directly) →
   `compositor_layers` (cc/layers: LayerImpl, PictureLayerImpl,
   TileBasedLayerImpl, scrollbar/surface/solid-color layers,
   RenderSurfaceImpl, the `CompositorLayer` dispatch and the boundary-6 push
   targets; a LayerImpl reaches its tree only through small facets marked
   `// Kept: LayerImpl::layer_tree_impl() upward call`, which
   `compositor_trees` implements) → `compositor_draw` → `compositor_tile` →
-  `compositor_resource` → `compositor_raster`; `compositor_input` and
-  `compositor_scheduler` (the leaf: it names no other impl package). TileManager lives in `compositor_tile` with the concrete tile classes (no
-  type family); it reaches LayerTreeHostImpl only through its
-  TileManagerClient traits and the injected raster, image and diagnostics
-  services in `compositor_tile::tile_manager_services`. The target moves
-  InputHandler down into `compositor_input` once cc's
-  CompositorDelegateForInput over LayerTreeHostImpl is typed there.
+  `compositor_resource` → `compositor_raster`; `compositor_input` (cc/input:
+  InputHandler, which reaches LayerTreeHostImpl only through the
+  `CompositorDelegateForInput` it defines, with the scrollbar, viewport,
+  browser-controls and elasticity helpers) and `compositor_scheduler` (the
+  leaves: they name no other impl package). TileManager lives in
+  `compositor_tile` with the concrete tile classes (no type family); it
+  reaches LayerTreeHostImpl only through its TileManagerClient traits and
+  the injected raster, image and diagnostics services in
+  `compositor_tile::tile_manager_services`.
 - `compositor` is the Page-facing facade of the impl side. The cc shared
   roots `scroll_snap`, `scroll_animation`, `compositor_tree` (cc property
   trees and their nodes), `compositor_animation` (cc/animation: animations,

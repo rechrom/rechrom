@@ -37,7 +37,7 @@ impl LatencyMonitorRegistry {
         latency: Option<&mut LatencyInfo>,
         owner: HostImplWeak,
         commands: EngineTaskQueue,
-    ) -> Box<dyn LatencyInfoSwapPromiseMonitor> {
+    ) -> Box<dyn crate::adapter::layer_tree_host_impl::HostLatencyInfoSwapPromiseMonitor> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         let raw = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         assert_ne!(raw, 0, "latency monitor identity exhausted");

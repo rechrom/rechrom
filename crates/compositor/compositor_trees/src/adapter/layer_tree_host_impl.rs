@@ -107,7 +107,9 @@ service_identity!(
     HostImplContextProviderId
 );
 
-pub trait HostLatencyInfoSwapPromiseMonitor {
+pub trait HostLatencyInfoSwapPromiseMonitor:
+    compositor_input::metrics::LatencyInfoSwapPromiseMonitor
+{
     fn identity(&self) -> HostImplLatencyMonitorId;
 }
 
@@ -1282,7 +1284,7 @@ pub trait HostImplAServices {
         &mut self,
         latency: Option<&mut crate::runtime::input::LatencyInfo>,
         owner: HostImplWeak,
-    ) -> Box<dyn crate::runtime::input::LatencyInfoSwapPromiseMonitor>;
+    ) -> Box<dyn HostLatencyInfoSwapPromiseMonitor>;
     fn GetScopedEventMetricsMonitor(
         &mut self,
         manager: &mut crate::runtime::host_owners::EventsMetricsManager,

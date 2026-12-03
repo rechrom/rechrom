@@ -19,7 +19,7 @@ pub mod host_services;
 pub mod host_types;
 pub mod images;
 pub mod input;
-pub mod input_client;
+pub use compositor_input::input_client;
 pub mod layer;
 pub mod layer_context;
 pub mod layer_list;

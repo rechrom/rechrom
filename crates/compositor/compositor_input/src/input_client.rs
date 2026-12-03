@@ -1,15 +1,12 @@
 //! Native compositor event queue bound to cc's InputHandlerClient boundary.
 use crate::{
-    adapter::{
-        begin_frame::BeginFrameArgs,
-        geometry::{PointF, SizeF},
-        time::TimeTicks,
-    },
-    cc::input::{
-        input_handler::{QueuedScrollUpdate, ScrollEventDispatchMode},
-        scroll_state_data::ScrollStateData,
-    },
+    begin_frame::BeginFrameArgs,
+    input_handler::{QueuedScrollUpdate, ScrollEventDispatchMode},
+    input_handler_types::ScrollInputType,
+    scroll_state_data::ScrollStateData,
 };
+use compositor_tree::geometry::{PointF, SizeF};
+use scroll_animation::TimeTicks;
 use std::sync::Mutex;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,12 +45,12 @@ pub struct QueuedInputHandlerClient {
 
 impl QueuedInputHandlerClient {
     pub fn BeginGesture(&self) {
-        self.BeginGestureForInput(crate::adapter::input_handler::ScrollInputType::kWheel);
+        self.BeginGestureForInput(ScrollInputType::kWheel);
     }
 
     pub fn BeginGestureForInput(
         &self,
-        device: crate::adapter::input_handler::ScrollInputType,
+        device: ScrollInputType,
     ) {
         // InputHandlerProxy.cc:470-487 only dispatches the first touchpad
         // update immediately; touchscreen updates remain BeginImplFrame aligned.
@@ -61,7 +58,7 @@ impl QueuedInputHandlerClient {
             .lock()
             .unwrap()
             .has_seen_first_scroll_update_after_begin =
-            device != crate::adapter::input_handler::ScrollInputType::kWheel;
+            device != ScrollInputType::kWheel;
     }
 
     pub fn RouteUpdate(&self, input: ScrollStateData, now: TimeTicks) -> ScrollUpdateRoute {

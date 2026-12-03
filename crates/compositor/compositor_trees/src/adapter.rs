@@ -10,7 +10,7 @@ pub mod damage_context;
 pub mod debug_rect;
 pub use layerize_commit::paint::display_item_list_types as display_item_list;
 pub use compositor_layers::adapter::draw_property;
-pub mod elasticity_context;
+pub use compositor_input::elasticity_context;
 pub mod frame_data;
 pub mod geometry;
 pub mod history;

@@ -92,9 +92,9 @@ pub mod input {
     pub mod browser_controls_offset_manager;
     pub mod browser_controls_offset_manager_client;
     pub mod event_listener_properties;
-    pub mod input_handler;
+    pub use compositor_input::input_handler;
     pub mod layer_selection_bound;
-    pub mod scroll_elasticity_helper;
+    pub use compositor_input::scroll_elasticity_helper;
     pub mod main_thread_scrolling_reason;
     pub mod overscroll_behavior;
     pub mod page_scale_animation;

@@ -1798,7 +1798,7 @@ impl HostImplAServices for CpuHostServices {
         &mut self,
         latency: Option<&mut crate::runtime::input::LatencyInfo>,
         owner: HostImplWeak,
-    ) -> Box<dyn crate::runtime::input::LatencyInfoSwapPromiseMonitor> {
+    ) -> Box<dyn crate::adapter::layer_tree_host_impl::HostLatencyInfoSwapPromiseMonitor> {
         self.lifecycle
             .CreateLatencyInfoSwapPromiseMonitor(latency, owner)
     }
