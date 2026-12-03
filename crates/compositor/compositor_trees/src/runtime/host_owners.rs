@@ -2,18 +2,22 @@
 //! the precise native capability; none owns a compositor tree, Page or policy.
 use super::resources::{RasterReturnedResource, RasterSyncToken, RasterTransferableResource};
 use crate::cc::trees::layer_tree_host_impl::services::HostImplImageDecodeCache;
-use crate::cc::trees::layer_tree_host_impl::services::HostRasterContextLock;
 use crate::cc::trees::layer_tree_host_impl::services::HostSharedImageInterfaceId;
 use crate::cc::trees::layer_tree_host_impl::services::HostUIResourceProvider;
-use crate::cc::trees::layer_tree_host_impl::services::HostUIResourceReleaseClient;
 use crate::cc::trees::layer_tree_host_impl::services::HostUIResourceReleaseTask;
 use crate::cc::trees::layer_tree_impl::services::ResourceId;
 use crate::cc::trees::layer_tree_impl::services::UIResourceId;
 
-pub trait RasterContextProviderBackend: Send + Sync {
-    fn Lock(&self) -> Box<dyn HostRasterContextLock>;
+/// viz::RasterContextProvider (components/viz/common/gpu). The CPU compositor
+/// has no GPU context, so the type has no value: every provider slot holds the
+/// source's null provider.
+#[derive(Clone)]
+pub enum RasterContextProvider {}
+impl RasterContextProvider {
+    pub fn Lock(&self) -> RasterContextLock {
+        match *self {}
+    }
 }
-pub type RasterContextProvider = std::sync::Arc<dyn RasterContextProviderBackend>;
 pub struct ImageDecodeCache(pub Box<dyn HostImplImageDecodeCache>);
 impl HostImplImageDecodeCache for ImageDecodeCache {
     fn ImageDecodeCacheIdentity(&self) -> compositor_tile::tile_manager_services::ImageDecodeCacheId {
@@ -29,16 +33,10 @@ impl HostImplImageDecodeCache for ImageDecodeCache {
 /// Native Viz client resource provider; the actual provider retains its import
 /// and export bookkeeping. Release callbacks are always passed the current
 /// call's live release client and never capture the host.
-/// A call-scoped callback target for a resource returned to its actual pool.
-/// Providers store only the source weak identity, never this borrowed client.
-pub trait PoolReleaseClient {
-    fn OnPoolResourceReleased(
-        &mut self,
-        callback: compositor_resource::resource_pool_boundary::ResourcePoolReleaseCallback,
-        token: &RasterSyncToken,
-        lost: bool,
-    );
-}
+/// A pool callback runs on the live ResourcePool lent for this call;
+/// providers store only the source weak identity, never the borrowed pool.
+// Kept: engine service injected by the compositor facade (the Viz client
+// resource provider over the injected raster provider's shared images).
 pub trait ClientResourceProviderBackend: HostUIResourceProvider
 {
     fn CreateScopedBatchResourcesRelease(
@@ -48,18 +46,18 @@ pub trait ClientResourceProviderBackend: HostUIResourceProvider
 
     fn SetVisible(&mut self, visible: bool);
     fn SetEvicted(&mut self, evicted: bool);
-    fn ShutdownAndReleaseAllResources(&mut self, client: &mut dyn HostUIResourceReleaseClient);
+    fn ShutdownAndReleaseAllResources(&mut self, client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>);
     fn ReceiveReturnsFromParent(
         &mut self,
         resources: Vec<RasterReturnedResource>,
-        pool: Option<&mut dyn PoolReleaseClient>,
-        client: &mut dyn HostUIResourceReleaseClient,
+        pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
+        client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     );
     fn ReleaseAllExportedResources(
         &mut self,
-        pool: Option<&mut dyn PoolReleaseClient>,
+        pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
         lose: bool,
-        client: &mut dyn HostUIResourceReleaseClient,
+        client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     );
     fn PrepareSendToParent(
         &mut self,
@@ -81,19 +79,14 @@ impl HostUIResourceProvider for ClientResourceProvider
     fn RemoveImportedResource(
         &mut self,
         id: ResourceId,
-        client: &mut dyn HostUIResourceReleaseClient,
+        client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
         self.0.RemoveImportedResource(id, client)
     }
 }
-/// The external metrics FrameSorter remains a real instance. Canonical host
-/// calls Reset in its source position rather than maintaining duplicate state.
-pub trait FrameSorterBackend {
-    fn Reset(&mut self, reset_first_contentful_paint: bool);
-    fn FirstContentfulPaintReceived(&self) -> bool;
-    fn OnFirstContentfulPaintReceived(&mut self);
-}
-pub struct FrameSorter(pub Box<dyn FrameSorterBackend>);
+/// The metrics FrameSorter remains a real instance. Canonical host calls
+/// Reset in its source position rather than maintaining duplicate state.
+pub struct FrameSorter(pub Box<super::metrics::CpuFrameSorter>);
 impl FrameSorter {
     pub fn FirstContentfulPaintReceived(&self) -> bool {
         self.0.FirstContentfulPaintReceived()
@@ -139,18 +132,10 @@ impl TaskRunnerProvider {
 pub use layerize_commit::swap_promise::SwapPromise;
 /// cc::ViewTransitionRequest is a shared cc owner
 /// (cc/view_transition/view_transition_request.h); its LayerTreeImpl and
-/// frame-metadata reads are its inherent methods and the impl trait below.
+/// frame-metadata reads are its inherent methods.
 pub use layerize_commit::view_transition_request::{
     ViewTransitionCaptureCallback, ViewTransitionRequest,
 };
-impl crate::cc::trees::layer_tree_host_impl::services::HostMetadataTransitionRequest for ViewTransitionRequest {
-    fn delay_layer_tree_view_deletion(&self) -> bool {
-        ViewTransitionRequest::delay_layer_tree_view_deletion(self)
-    }
-    fn IsAnimateRenderer(&self) -> bool {
-        ViewTransitionRequest::IsAnimateRenderer(self)
-    }
-}
 pub struct ColorSpaceCache(
     pub  Box<
         dyn crate::cc::trees::layer_tree_host_impl::services::HostColorSpaceCache<
@@ -179,31 +164,54 @@ pub struct VideoFrameControllerClient {
     pub owner: crate::cc::trees::layer_tree_impl::services::LayerTreeHostId,
 }
 
-pub trait ChildLocalSurfaceIdAllocatorBackend:
-    crate::cc::trees::layer_tree_host_impl::services::HostChildLocalSurfaceIdAllocator
-{
-    fn CurrentLocalSurfaceId(&self) -> &super::types::LocalSurfaceId;
-    fn GetCurrentLocalSurfaceId(&self) -> super::types::LocalSurfaceId;
-    fn UpdateFromParent(&mut self, id: &super::types::LocalSurfaceId);
+/// viz::ChildLocalSurfaceIdAllocator
+/// (components/viz/common/surfaces/child_local_surface_id_allocator.cc:14-45).
+pub struct ChildLocalSurfaceIdAllocator {
+    current: super::types::LocalSurfaceId,
 }
-pub struct ChildLocalSurfaceIdAllocator(pub Box<dyn ChildLocalSurfaceIdAllocatorBackend>);
-impl crate::cc::trees::layer_tree_host_impl::services::HostChildLocalSurfaceIdAllocator
-    for ChildLocalSurfaceIdAllocator
-{
-    fn GenerateId(&mut self) {
-        self.0.GenerateId()
+impl ChildLocalSurfaceIdAllocator {
+    pub fn new() -> Self {
+        Self {
+            current: super::types::LocalSurfaceId {
+                parent_sequence_number: 0,
+                child_sequence_number: 1,
+                embed_token: [0, 0],
+            },
+        }
+    }
+    pub fn CurrentLocalSurfaceId(&self) -> &super::types::LocalSurfaceId {
+        &self.current
+    }
+    pub fn GetCurrentLocalSurfaceId(&self) -> super::types::LocalSurfaceId {
+        self.current
+    }
+    // Source: child_local_surface_id_allocator.cc:33-45.
+    pub fn UpdateFromParent(&mut self, id: &super::types::LocalSurfaceId) {
+        if self.current.parent_sequence_number >= id.parent_sequence_number
+            && self.current.embed_token == id.embed_token
+        {
+            return;
+        }
+        if self.current.embed_token != id.embed_token {
+            self.current.child_sequence_number = id.child_sequence_number;
+        }
+        self.current.parent_sequence_number = id.parent_sequence_number;
+        self.current.embed_token = id.embed_token;
+    }
+    // Source: child_local_surface_id_allocator.cc:47-55; the embed token is a
+    // fresh base::UnguessableToken.
+    pub fn GenerateId(&mut self) {
+        let token = layerize_commit::values::CreateUnguessableToken().0;
+        assert_ne!(token, [0, 0], "surface token source returned invalid token");
+        self.current.child_sequence_number = self
+            .current
+            .child_sequence_number
+            .checked_add(1)
+            .expect("child LocalSurfaceId sequence overflow");
+        self.current.embed_token = token;
     }
 }
-pub trait AverageLagTrackingManagerBackend {
-    fn Clear(&mut self);
-    fn DidPresentCompositorFrame(
-        &mut self,
-        token: u32,
-        details: &super::metadata::FrameTimingDetails,
-    );
-    fn CollectScrollEventsFromFrame(&mut self, token: u32, events: &super::input::EventMetricsSet);
-}
-pub struct AverageLagTrackingManager(pub Box<dyn AverageLagTrackingManagerBackend>);
+pub struct AverageLagTrackingManager(pub Box<super::metrics::CpuAverageLagTrackingManager>);
 impl AverageLagTrackingManager {
     pub fn CollectScrollEventsFromFrame(
         &mut self,
@@ -213,28 +221,24 @@ impl AverageLagTrackingManager {
         self.0.CollectScrollEventsFromFrame(token, events)
     }
 }
-pub trait EventsMetricsManagerBackend {
-    fn TakeSavedEventsMetrics(&mut self) -> Vec<super::input::EventMetrics>;
-    fn SaveActiveEventMetrics(&mut self);
-    fn SetDidScroll(&mut self, scrolled: bool);
-    fn DropSavedEventMetricsForNoFrameUpdate(&mut self);
-    fn DidApplyScroll(&mut self, id: compositor_input::input_types::ElementId);
-    fn GetScopedMonitor(
-        &mut self,
-        callback: super::input::EventMetricsDoneCallback,
-    ) -> Box<dyn super::input::EventMetricsScopedMonitor>;
-}
-pub struct EventsMetricsManager(pub Box<dyn EventsMetricsManagerBackend>);
+pub struct EventsMetricsManager(pub Box<super::metrics::CpuEventsMetricsManager>);
 
 /// Native SkColorType enum value returned by the external format conversion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SkColorType(pub u32);
-pub trait DarkModeFilterBackend: Send + Sync {
-    fn ApplyToColor(
+/// The dark-mode filter (cc/tiles/image_decode_cache.h DarkModeFilter). None
+/// is injected into this compositor, so the type has no value.
+pub enum DarkModeFilter {}
+impl DarkModeFilter {
+    pub fn ApplyToColor(
         &self,
-        color: crate::cc::trees::layer_tree_impl::services::Color4f,
-    ) -> crate::cc::trees::layer_tree_impl::services::Color4f;
+        _color: crate::cc::trees::layer_tree_impl::services::Color4f,
+    ) -> crate::cc::trees::layer_tree_impl::services::Color4f {
+        match *self {}
+    }
 }
+// Kept: engine service injected by the compositor facade (the image decode
+// caches over the injected raster decode service).
 pub trait ImageDecodeFactoryBackend {
     fn ToClosestSkColorType(
         &self,
@@ -246,7 +250,7 @@ pub trait ImageDecodeFactoryBackend {
         color: SkColorType,
         budget: usize,
         max_texture_size: i32,
-        filter: Option<&dyn DarkModeFilterBackend>,
+        filter: Option<&DarkModeFilter>,
     ) -> Box<ImageDecodeCache>;
     fn CreateSoftwareImageDecodeCache(
         &self,
@@ -255,31 +259,27 @@ pub trait ImageDecodeFactoryBackend {
     ) -> Box<ImageDecodeCache>;
 }
 pub struct ImageDecodeFactory(pub Box<dyn ImageDecodeFactoryBackend>);
-impl crate::cc::trees::layer_tree_host_impl::services::HostImplImageDecodeFactory for ImageDecodeFactory {
-    type ImageDecodeCache = ImageDecodeCache;
-    // Source: cc/trees/layer_tree_host_impl.cc:426-440. The worker
-    // provider is nullable and remains unused in the software cache branch.
-    type RasterContextProvider = Option<RasterContextProvider>;
-    type DarkModeFilter = dyn DarkModeFilterBackend;
-    type ColorType = SkColorType;
-    fn ToClosestSkColorType(
+impl ImageDecodeFactory {
+    pub fn ToClosestSkColorType(
         &self,
         format: compositor_resource::resource_types::SharedImageFormat,
     ) -> SkColorType {
         self.0.ToClosestSkColorType(format)
     }
-    fn CreateGpuImageDecodeCache(
+    // Source: cc/trees/layer_tree_host_impl.cc:426-440. The worker
+    // provider is nullable and remains unused in the software cache branch.
+    pub fn CreateGpuImageDecodeCache(
         &self,
         provider: Option<RasterContextProvider>,
         color: SkColorType,
         budget: usize,
         max_texture_size: i32,
-        filter: Option<&dyn DarkModeFilterBackend>,
+        filter: Option<&DarkModeFilter>,
     ) -> Box<ImageDecodeCache> {
         self.0
             .CreateGpuImageDecodeCache(provider, color, budget, max_texture_size, filter)
     }
-    fn CreateSoftwareImageDecodeCache(
+    pub fn CreateSoftwareImageDecodeCache(
         &self,
         color: SkColorType,
         budget: usize,
@@ -287,62 +287,64 @@ impl crate::cc::trees::layer_tree_host_impl::services::HostImplImageDecodeFactor
         self.0.CreateSoftwareImageDecodeCache(color, budget)
     }
 }
-pub struct RasterContextLock(pub Box<dyn HostRasterContextLock>);
-impl HostRasterContextLock for RasterContextLock {
-    fn max_texture_size(&self) -> i32 {
-        self.0.max_texture_size()
+/// The scoped viz::RasterContextProvider lock
+/// (cc/trees/layer_tree_host_impl.cc:3537-3579 reads it). It exists only
+/// for a RasterContextProvider, which this compositor never has.
+pub enum RasterContextLock {}
+impl RasterContextLock {
+    pub fn max_texture_size(&self) -> i32 {
+        match *self {}
     }
-    fn BestSupportedTextureFormat(&self) -> compositor_resource::resource_types::SharedImageFormat {
-        self.0.BestSupportedTextureFormat()
+    pub fn BestSupportedTextureFormat(&self) -> compositor_resource::resource_types::SharedImageFormat {
+        match *self {}
     }
-    fn supports_scanout_shared_images(&self) -> bool {
-        self.0.supports_scanout_shared_images()
+    pub fn supports_scanout_shared_images(&self) -> bool {
+        match *self {}
     }
-    fn FeatureStatus(
+    pub fn FeatureStatus(
         &self,
-        feature: crate::cc::trees::layer_tree_host_impl::services::HostGpuFeatureType,
+        _feature: crate::cc::trees::layer_tree_host_impl::services::HostGpuFeatureType,
     ) -> crate::cc::trees::layer_tree_host_impl::services::HostGpuFeatureStatus {
-        self.0.FeatureStatus(feature)
+        match *self {}
     }
-    fn msaa_is_slow(&self) -> bool {
-        self.0.msaa_is_slow()
+    pub fn msaa_is_slow(&self) -> bool {
+        match *self {}
     }
-    fn avoid_stencil_buffers(&self) -> bool {
-        self.0.avoid_stencil_buffers()
+    pub fn avoid_stencil_buffers(&self) -> bool {
+        match *self {}
     }
-    fn BestSupportedRenderbufferFormat(&self) -> compositor_resource::resource_types::SharedImageFormat {
-        self.0.BestSupportedRenderbufferFormat()
+    pub fn BestSupportedRenderbufferFormat(&self) -> compositor_resource::resource_types::SharedImageFormat {
+        match *self {}
     }
 }
-pub trait RenderFrameMetadataObserverBackend {
-    fn BindToCurrentSequence(&mut self);
-    fn DidEndScroll(&mut self);
-    fn ReportScrollJankStats(&mut self, total: u32, janky: u32);
-    fn ObserveRenderFrameSubmission(
-        &mut self,
-        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata,
-        frame: &mut super::metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
-        force: bool,
-    );
-}
-pub struct RenderFrameMetadataObserver(
-    pub Box<dyn RenderFrameMetadataObserverBackend>,
-);
+/// cc::RenderFrameMetadataObserver (cc/trees/render_frame_metadata_observer.h).
+/// No observer is injected into this compositor, so the type has no value.
+pub enum RenderFrameMetadataObserver {}
 impl RenderFrameMetadataObserver {
+    pub fn BindToCurrentSequence(&mut self) {
+        match *self {}
+    }
+    pub fn DidEndScroll(&mut self) {
+        match *self {}
+    }
+    pub fn ReportScrollJankStats(&mut self, _total: u32, _janky: u32) {
+        match *self {}
+    }
     pub fn ObserveRenderFrameSubmission(
         &mut self,
-        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata,
-        frame: &mut super::metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
-        force: bool,
+        _metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata,
+        _frame: &mut super::metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
+        _force: bool,
     ) {
-        self.0.ObserveRenderFrameSubmission(metadata, frame, force)
+        match *self {}
     }
 }
 
 /// External scoped GPU visibility owner. Its native destructor restores the
 /// visibility state; the compositor neither caches that state nor emulates it.
-pub trait ContextVisibilityBackend {}
-pub struct ContextVisibility(pub Box<dyn ContextVisibilityBackend>);
+/// The scoped GPU context visibility (viz::ContextProvider::ScopedVisibility).
+/// It exists only for a GPU context, which this compositor never has.
+pub enum ContextVisibility {}
 /// cc::MutatorEvents (cc/trees/mutator_host.h), shared with the main half.
 pub use layerize_commit::mutator_host::MutatorEvents;
 /// cc::LayerTreeMutator (cc/trees/layer_tree_mutator.h) is a shared cc owner:
@@ -351,47 +353,46 @@ pub use layerize_commit::mutator_host::MutatorEvents;
 pub use compositor_values::layer_tree_mutator::{LayerTreeMutator, LayerTreeMutatorBackend};
 /// HostImpl itself only owns/transfers the painter. Dispatch is performed by
 /// the external PaintWorklet subsystem, on this same native allocation.
-pub trait PaintWorkletLayerPainterBackend {
-    fn DispatchWorklets(
+/// cc::PaintWorkletLayerPainter (cc/trees/layer_tree_host_impl.h). No painter
+/// is injected into this compositor, so the type has no value.
+pub enum PaintWorkletLayerPainter {}
+impl PaintWorkletLayerPainter {
+    pub fn DispatchWorklets(
         &mut self,
-        jobs: crate::cc::trees::client_layer_tree_host_impl::services::PaintWorkletJobMap,
-        owner: crate::cc::trees::layer_tree_host_impl::services::HostImplWeak,
-    ) -> Option<
-        crate::cc::trees::client_layer_tree_host_impl::services::PaintWorkletJobMap,
-    >;
-    fn HasOngoingDispatch(&self) -> bool;
+        _jobs: crate::cc::trees::client_layer_tree_host_impl::services::PaintWorkletJobMap,
+        _owner: crate::cc::trees::layer_tree_host_impl::services::HostImplWeak,
+    ) -> Option<crate::cc::trees::client_layer_tree_host_impl::services::PaintWorkletJobMap> {
+        match *self {}
+    }
+    pub fn HasOngoingDispatch(&self) -> bool {
+        match *self {}
+    }
 }
-pub struct PaintWorkletLayerPainter(
-    pub Box<dyn PaintWorkletLayerPainterBackend>,
-);
-/// Native Viz transport, separate from the source-owned unbounded handler.
-/// Every operation is forwarded on the injected transport owner.
-pub trait LayerContextBackend {
-    fn SetUnboundedFrameSinkId(
+/// viz::LayerContext (cc/trees/layer_context.h), the TreesInViz transport.
+/// The CPU compositor configures none, so the type has no value.
+pub enum LayerContext {}
+impl LayerContext {
+    pub fn SetUnboundedFrameSinkId(
         &mut self,
-        sink: &super::types::FrameSinkId,
-        local: &super::types::LocalSurfaceId,
-    );
-    fn DismissUnboundedFrameSink(&mut self);
-    fn SetUnboundedLocalSurfaceId(&mut self, local: &super::types::LocalSurfaceId);
-    fn SetVisible(&mut self, visible: bool);
-    fn Flush(&mut self);
-    fn SetTargetLocalSurfaceId(&mut self, local: &super::types::LocalSurfaceId);
-}
-pub struct LayerContext(pub Box<dyn LayerContextBackend>);
-impl crate::cc::trees::layer_tree_host_impl::services::HostUnboundedLayerContext for LayerContext {
-    fn SetUnboundedFrameSinkId(
-        &mut self,
-        sink: &super::types::FrameSinkId,
-        local: &super::types::LocalSurfaceId,
+        _sink: &super::types::FrameSinkId,
+        _local: &super::types::LocalSurfaceId,
     ) {
-        self.0.SetUnboundedFrameSinkId(sink, local)
+        match *self {}
     }
-    fn DismissUnboundedFrameSink(&mut self) {
-        self.0.DismissUnboundedFrameSink()
+    pub fn DismissUnboundedFrameSink(&mut self) {
+        match *self {}
     }
-    fn SetUnboundedLocalSurfaceId(&mut self, local: &super::types::LocalSurfaceId) {
-        self.0.SetUnboundedLocalSurfaceId(local)
+    pub fn SetUnboundedLocalSurfaceId(&mut self, _local: &super::types::LocalSurfaceId) {
+        match *self {}
+    }
+    pub fn SetVisible(&mut self, _visible: bool) {
+        match *self {}
+    }
+    pub fn Flush(&mut self) {
+        match *self {}
+    }
+    pub fn SetTargetLocalSurfaceId(&mut self, _local: &super::types::LocalSurfaceId) {
+        match *self {}
     }
 }
 /// The native raster provider is owned here, while all acquisition/selection
