@@ -3,6 +3,7 @@
 //! The main-half traits (PAC, PaintChunksToCcLayer, PendingLayer, the main
 //! layers) are blanket impls over LayerizeFamily in layerize
 //! (runtime/main_family.rs).
+use crate::runtime::skia::SkRegion;
 use super::{
     paint,
     types::{CpuCompositorTypes, CpuSkiaBackend},
@@ -12,7 +13,7 @@ use crate::adapter::{
     picture_layer_impl::PictureLayerImplTypes,
     tile::TileTypes,
 };
-impl<R: CpuSkiaBackend> TileTypes for CpuCompositorTypes<R> {
+impl TileTypes for CpuCompositorTypes<SkRegion> {
     type ResourceId = crate::adapter::layer_tree_impl::ResourceId;
     type Resource = crate::cc::resources::resource_pool::InUsePoolResource<Self>;
     type RasterTransform = paint::RasterTransform;
@@ -23,30 +24,30 @@ impl<R: CpuSkiaBackend> TileTypes for CpuCompositorTypes<R> {
         crate::cc::raster::tile_task::TileTaskImpl::TaskContainsLCPCandidateImages(task)
     }
 }
-impl<R: CpuSkiaBackend> compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes
-    for CpuCompositorTypes<R>
+impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes
+    for CpuCompositorTypes<SkRegion>
 {
-    type RasterSource = paint::RasterSourceStorage<R>;
-    type RegionBackend = R;
-    type OcclusionTransform = super::geometry::Transform<R>;
+    type RasterSource = paint::RasterSourceStorage<SkRegion>;
+    type RegionBackend = SkRegion;
+    type OcclusionTransform = super::geometry::Transform<SkRegion>;
     type PaintWorkletRecordMap = crate::adapter::picture_layer_impl::PaintWorkletRecordMap<
         paint::CpuWorkletInput,
-        paint::CpuPaintRecord<R>,
+        paint::CpuPaintRecord<SkRegion>,
     >;
     type DrawImage = paint::CpuDrawImage;
 }
-impl<R: CpuSkiaBackend> PaintWorkletTypes for CpuCompositorTypes<R> {
+impl PaintWorkletTypes for CpuCompositorTypes<SkRegion> {
     type PropertyKey = paint::WorkletPropertyKey;
     type PropertyValue = paint::WorkletPropertyValue;
     type Input = paint::CpuWorkletInput;
     type PaintImageId = crate::adapter::image_animation::PaintImageId;
 }
-impl<R: CpuSkiaBackend> crate::adapter::tile_based_layer_impl::TileBasedLayerImplTypes
-    for CpuCompositorTypes<R>
+impl crate::adapter::tile_based_layer_impl::TileBasedLayerImplTypes
+    for CpuCompositorTypes<SkRegion>
 {
 }
-impl<R: CpuSkiaBackend> PictureLayerImplTypes for CpuCompositorTypes<R> {
-    type PaintRecord = paint::CpuPaintRecord<R>;
+impl PictureLayerImplTypes for CpuCompositorTypes<SkRegion> {
+    type PaintRecord = paint::CpuPaintRecord<SkRegion>;
     type PictureTargetColorParams = paint::TargetColorParams;
     type DiscardableImageMap = paint::CpuDiscardableImageMap;
     fn WrapPictureLayerImpl(
@@ -55,15 +56,15 @@ impl<R: CpuSkiaBackend> PictureLayerImplTypes for CpuCompositorTypes<R> {
         super::layer::CompositorLayer::Picture(layer)
     }
 }
-impl<R: CpuSkiaBackend> crate::adapter::tile_manager::TileManagerTypes for CpuCompositorTypes<R> {
+impl crate::adapter::tile_manager::TileManagerTypes for CpuCompositorTypes<SkRegion> {
     type PaintImage = paint::CpuPaintImage;
     type PaintImageId = crate::adapter::image_animation::PaintImageId;
     type TargetColorParams = paint::TargetColorParams;
     type ContentColorUsage = crate::adapter::layer_tree_host_impl::ContentColorUsage;
-    type RasterBuffer = paint::TileRasterBuffer<R>;
-    type PlaybackImageProvider = paint::CpuPlaybackImageProvider<R>;
-    type PaintWorkletImageProvider = paint::CpuWorkletProvider<R>;
-    type ScopedRasterResult = paint::CpuScopedRasterResult<R>;
+    type RasterBuffer = paint::TileRasterBuffer;
+    type PlaybackImageProvider = paint::CpuPlaybackImageProvider<SkRegion>;
+    type PaintWorkletImageProvider = paint::CpuWorkletProvider<SkRegion>;
+    type ScopedRasterResult = paint::CpuScopedRasterResult<SkRegion>;
     fn TileRasterTaskResourceSource() -> Self::ResourceSource {
         super::resources::RasterResourceSource::TileRasterTask
     }

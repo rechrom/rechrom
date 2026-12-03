@@ -5,6 +5,7 @@
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.h:1-28,45-81.
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1-39.
 // Includes, namespace and static-only declarations map to this Rust module.
+use crate::commit::viz_metadata as metadata;
 use crate::cc::layers::layer::{LayerContext};
 use super::chunk_to_layer_mapper::ChunkToLayerMapper;
 use crate::{
@@ -30,7 +31,7 @@ use crate::{
     },
     commit::{skia_region::SkRegion, MainFamily},
     runtime::{
-        metadata,
+        
         paint::{
             self as paint_values, CpuClipPath, CpuGeometryMapper, CpuOperationsFilter,
             CpuPaintFilter, DisplayItem, PaintArtifact, PaintChunk, PaintChunkSubset,
@@ -50,7 +51,7 @@ const K_NOT_FOUND: usize = usize::MAX;
 
 // The live Paint values the conversion reads and the cc values it writes.
 type TransformNode = paint_values::TransformNode;
-type GfxTransform = crate::runtime::geometry::Transform<SkRegion>;
+type GfxTransform = crate::commit::transform::Transform<SkRegion>;
 type ClipNode = paint_values::ClipNode;
 type EffectNode = paint_values::EffectNode;
 type ScrollNode = paint_values::ScrollNode;
@@ -1526,8 +1527,7 @@ impl<'a, 'c> LayerPropertiesUpdater<'a, 'c> {
                     .property_trees_mut()
                     .scroll_tree_mutable();
                 if scrolling_contents_cull_rect(data) == InfiniteIntRect()
-                    || data
-                        .scrolling_contents_cull_rect()
+                    || scrolling_contents_cull_rect(data)
                         .Contains(node.ContentsRect())
                 {
                     tree.ClearScrollingContentsCullRect(element);

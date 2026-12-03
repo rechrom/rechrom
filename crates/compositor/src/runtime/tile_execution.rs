@@ -30,22 +30,22 @@ use std::sync::{
     Arc, Weak,
 };
 
-type B<R> = CpuCompositorTypes<R>;
-pub struct TileExecution<R: CpuSkiaBackend> {
-    pub(crate) images: CpuImageServices<B<R>>,
+type B = CpuCompositorTypes<SkRegion>;
+pub struct TileExecution {
+    pub(crate) images: CpuImageServices<B>,
     pub(crate) raster_provider: Arc<dyn CompositorRasterProvider>,
     pub(crate) shared_images: crate::runtime::raster_resources::RasterPoolImages,
     pub(crate) allocations: Arc<RasterAllocationIds>,
     pub(crate) failure: Arc<dyn crate::runtime::paint::RasterFailureHandler>,
-    pub(crate) task_graph: Arc<ExecutorTaskGraphRunner<RasterCompletion<B<R>>>>,
+    pub(crate) task_graph: Arc<ExecutorTaskGraphRunner<RasterCompletion<B>>>,
     pub(crate) diagnostics: Arc<TileDiagnostics>,
     pub(crate) origin: Arc<dyn CompositorExecutor>,
     pub(crate) commands: EngineTaskQueue,
     pub(crate) config: TileExecutionConfig,
 }
-impl<R: CpuSkiaBackend> TileExecution<R> {
+impl TileExecution {
     pub(crate) fn new(
-        images: CpuImageServices<B<R>>,
+        images: CpuImageServices<B>,
         raster_provider: Arc<dyn CompositorRasterProvider>,
         origin: Arc<dyn CompositorExecutor>,
         raster: Arc<dyn CompositorExecutor>,
@@ -91,7 +91,7 @@ impl<R: CpuSkiaBackend> TileExecution<R> {
         limit: usize,
         running_on_renderer: bool,
         settings: TileManagerSettings,
-    ) -> TileManager<B<R>> {
+    ) -> TileManager<B> {
         TileManager::new(
             identity,
             client,
@@ -104,7 +104,7 @@ impl<R: CpuSkiaBackend> TileExecution<R> {
         )
     }
 }
-impl TileExecution<SkRegion> {
+impl TileExecution {
     pub(crate) fn CreateRasterBufferProvider(&self) -> ExternalRasterBufferProvider {
         ExternalRasterBufferProvider::new(
             self.raster_provider.clone(),
@@ -113,7 +113,7 @@ impl TileExecution<SkRegion> {
         )
     }
 }
-impl<R: CpuSkiaBackend> TileManagerInitialization<B<R>> for TileExecution<R> {
+impl TileManagerInitialization<B> for TileExecution {
     fn CreateImageController(
         &mut self,
         _origin: Arc<dyn SequencedTaskRunner>,
@@ -315,7 +315,7 @@ impl TileManagerGraphTrace for TileDiagnostics {
         Box::new(self.Scope("InsertNodeForTask"))
     }
 }
-impl<R: CpuSkiaBackend> TileTraceContext for TileExecution<R> {
+impl TileTraceContext for TileExecution {
     fn MakeDictIntoImplicitSnapshotWithCategory<
         V: crate::adapter::property_types::PropertyTrace,
     >(
@@ -359,20 +359,20 @@ impl Default for TileExecutionConfig {
     }
 }
 
-impl<R: CpuSkiaBackend> TileManagerImages<B<R>> for TileExecution<R> {
-    fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController<B<R>> {
+impl TileManagerImages<B> for TileExecution {
+    fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController<B> {
         self.images.ImageController(id)
     }
     fn DecodedImageTracker(
         &mut self,
         id: DecodedImageTrackerId,
-    ) -> &mut dyn DecodedImageTracker<B<R>> {
+    ) -> &mut dyn DecodedImageTracker<B> {
         self.images.DecodedImageTracker(id)
     }
     fn CheckerImageTracker(
         &mut self,
         id: CheckerImageTrackerId,
-    ) -> &mut dyn CheckerImageTracker<B<R>> {
+    ) -> &mut dyn CheckerImageTracker<B> {
         self.images.CheckerImageTracker(id)
     }
 }

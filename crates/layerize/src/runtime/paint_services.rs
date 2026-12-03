@@ -489,15 +489,3 @@ impl crate::commit::main_callbacks::SynchronizationTrace
     }
 }
 
-// Source: platform/graphics/compositor_element_id.cc:11-14,33-38
-// (CompositorElementIdFromUniqueObjectId(NewUniqueObjectId(),
-// kUniqueObjectId)): the element id of a synthesized clip or root effect.
-pub(crate) fn NewUniqueElementId() -> ElementId {
-    ElementId::new(
-        foundation::CompositorElementIdFromUniqueObjectId(
-            foundation::NewUniqueObjectId(),
-            foundation::CompositorElementIdNamespace::kUniqueObjectId,
-        )
-        .GetInternalValue(),
-    )
-}

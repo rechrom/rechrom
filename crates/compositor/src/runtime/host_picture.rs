@@ -1,5 +1,6 @@
 //! Pure CPU-family entry points into canonical HostImpl's live field factory.
 //! All native queries, mutation and release control flow remain in that stem.
+use crate::runtime::skia::SkRegion;
 use super::types::{CpuCompositorTypes, CpuSkiaBackend};
 use crate::adapter::{
     host_picture::{HostPictureFields, HostPictureRegistrationOwnerFields},
@@ -9,26 +10,26 @@ use crate::adapter::{
         PictureLayerTreeHost,
     },
 };
-pub fn WithPictureContextParts<R: CpuSkiaBackend>(
-    fields: HostPictureFields<'_, CpuCompositorTypes<R>>,
+pub fn WithPictureContextParts(
+    fields: HostPictureFields<'_, CpuCompositorTypes<SkRegion>>,
     callback: &mut dyn FnMut(
-        &dyn PictureLayerReadHost<CpuCompositorTypes<R>>,
-        &mut dyn PictureLayerTreeHost<CpuCompositorTypes<R>>,
-        &mut dyn PictureLayerImplServices<CpuCompositorTypes<R>>,
-        &mut dyn PictureLayerImplTilingEnvironment<CpuCompositorTypes<R>>,
+        &dyn PictureLayerReadHost<CpuCompositorTypes<SkRegion>>,
+        &mut dyn PictureLayerTreeHost<CpuCompositorTypes<SkRegion>>,
+        &mut dyn PictureLayerImplServices<CpuCompositorTypes<SkRegion>>,
+        &mut dyn PictureLayerImplTilingEnvironment<CpuCompositorTypes<SkRegion>>,
     ),
 ) {
     crate::cc::trees::layer_tree_host_impl::WithHostPictureContextParts(fields, callback)
 }
-pub fn WithLayerContextParts<R: CpuSkiaBackend>(
-    fields: HostPictureFields<'_, CpuCompositorTypes<R>>,
-    registration: HostPictureRegistrationOwnerFields<'_, CpuCompositorTypes<R>>,
+pub fn WithLayerContextParts(
+    fields: HostPictureFields<'_, CpuCompositorTypes<SkRegion>>,
+    registration: HostPictureRegistrationOwnerFields<'_, CpuCompositorTypes<SkRegion>>,
     callback: &mut dyn FnMut(
-        &dyn PictureLayerReadHost<CpuCompositorTypes<R>>,
-        &mut dyn PictureLayerTreeHost<CpuCompositorTypes<R>>,
-        &mut dyn PictureLayerImplServices<CpuCompositorTypes<R>>,
-        &mut dyn PictureLayerImplTilingEnvironment<CpuCompositorTypes<R>>,
-        &mut dyn LayerTreeScrollbarRegistrationHost<CpuCompositorTypes<R>>,
+        &dyn PictureLayerReadHost<CpuCompositorTypes<SkRegion>>,
+        &mut dyn PictureLayerTreeHost<CpuCompositorTypes<SkRegion>>,
+        &mut dyn PictureLayerImplServices<CpuCompositorTypes<SkRegion>>,
+        &mut dyn PictureLayerImplTilingEnvironment<CpuCompositorTypes<SkRegion>>,
+        &mut dyn LayerTreeScrollbarRegistrationHost<CpuCompositorTypes<SkRegion>>,
     ),
 ) {
     crate::cc::trees::layer_tree_host_impl::WithHostLayerContextParts(

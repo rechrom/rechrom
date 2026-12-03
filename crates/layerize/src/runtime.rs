@@ -4,7 +4,6 @@
 //! Skia value backend.
 
 pub mod paint;
-mod main_family;
 /// Main paint services (PAC, chunk conversion, GeometryMapper, main Layer
 /// services), owned by LayerizeEngine.
 pub mod paint_services;

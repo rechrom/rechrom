@@ -402,22 +402,22 @@ pub use layerize::commit::mutator_host::MutatorEvents;
 pub use compositor_values::layer_tree_mutator::{LayerTreeMutator, LayerTreeMutatorBackend};
 /// HostImpl itself only owns/transfers the painter. Dispatch is performed by
 /// the external PaintWorklet subsystem, on this same native allocation.
-pub trait PaintWorkletLayerPainterBackend<R: super::types::CpuSkiaBackend = super::skia::SkRegion> {
+pub trait PaintWorkletLayerPainterBackend {
     fn DispatchWorklets(
         &mut self,
         jobs: crate::adapter::client_layer_tree_host_impl::PaintWorkletJobMap<
-            super::types::CpuCompositorTypes<R>,
+            super::types::CpuCompositorTypes<super::skia::SkRegion>,
         >,
         owner: crate::adapter::layer_tree_host_impl::HostImplWeak,
     ) -> Option<
         crate::adapter::client_layer_tree_host_impl::PaintWorkletJobMap<
-            super::types::CpuCompositorTypes<R>,
+            super::types::CpuCompositorTypes<super::skia::SkRegion>,
         >,
     >;
     fn HasOngoingDispatch(&self) -> bool;
 }
-pub struct PaintWorkletLayerPainter<R: super::types::CpuSkiaBackend = super::skia::SkRegion>(
-    pub Box<dyn PaintWorkletLayerPainterBackend<R>>,
+pub struct PaintWorkletLayerPainter(
+    pub Box<dyn PaintWorkletLayerPainterBackend>,
 );
 /// Native Viz transport, separate from the source-owned unbounded handler.
 /// Every operation is forwarded on the injected transport owner.

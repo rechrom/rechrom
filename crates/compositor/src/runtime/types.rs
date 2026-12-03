@@ -1,5 +1,6 @@
 //! One concrete CPU compositor family. R is the external Skia value backend;
 //! cc owners are canonical types, never supplied by R or copied from old core.
+use crate::runtime::skia::SkRegion;
 use super::{frame, geometry::Transform, metadata};
 use crate::adapter::frame_data::FrameDataTypes;
 use std::{marker::PhantomData, sync::Arc};
@@ -64,13 +65,13 @@ pub type CpuFrameValues<R> = frame::FrameValues<
     CopyOutputRequest,
     super::paint::ContentDisplayItemList<R>,
 >;
-impl<R: CpuSkiaBackend> FrameDataTypes for CpuCompositorTypes<R> {
+impl FrameDataTypes for CpuCompositorTypes<SkRegion> {
     type SharedQuadStateHandle = frame::SharedQuadStateHandle;
     type DrawQuadHandle = frame::DrawQuadHandle;
     type RenderPassId = frame::RenderPassId;
     type SurfaceId = SurfaceId;
     type ResourceId = crate::adapter::layer_tree_impl::ResourceId;
-    type RenderPass = frame::CompositorRenderPass<CpuFrameValues<R>>;
+    type RenderPass = frame::CompositorRenderPass<CpuFrameValues<SkRegion>>;
     type BeginFrameAck = frame::BeginFrameAck;
     type TreesInVizTiming = metadata::TreesInVizTiming;
 }

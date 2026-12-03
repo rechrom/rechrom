@@ -90,7 +90,7 @@ pub(crate) struct FactoryCapabilities {
     pub lifecycle: Arc<HostLifecycle>,
     pub resources: RasterClientResources,
     pub frame_sink: Arc<Mutex<FrameSinkEndpoint>>,
-    pub tile_execution: Arc<Mutex<TileExecution<SkRegion>>>,
+    pub tile_execution: Arc<Mutex<TileExecution>>,
     pub animations: AnimationHostOwner,
     pub latency_monitors: LatencyMonitorRegistry,
     pub runners: Arc<TaskRunnerServices>,

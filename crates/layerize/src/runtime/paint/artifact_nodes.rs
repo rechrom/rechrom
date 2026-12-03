@@ -1,8 +1,9 @@
 //! PaintArtifactCompositor's reads of the live nodes and recorded items it
 //! borrows (paint_artifact_compositor.cc). Display items are Paint's own
 //! type, so their reads are free functions over the borrowed item.
+use crate::commit::skia_region::SkRegion;
 use super::*;
-use crate::runtime::types::{NodeId, PaintSkiaBackend};
+use crate::commit::{paint::NodeId, skia_value_backend::PaintSkiaBackend};
 use crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache;
 impl TransformNode {
     pub fn HasDirectCompositingReasons(&self) -> bool {

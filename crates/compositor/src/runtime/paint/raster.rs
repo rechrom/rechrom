@@ -1,6 +1,7 @@
 //! Independent CPU raster execution/image capabilities. These wrappers only
 //! translate the typed invocation envelope; TileManager remains the sole owner
 //! of tile policy, cancellation, resource accounting and completion ordering.
+use crate::runtime::skia::SkRegion;
 use super::*;
 use crate::{
     adapter::{
@@ -21,13 +22,13 @@ pub trait RasterFailureHandler: Send + Sync {
 }
 // The tile raster buffer values of the cc/raster interface (cc_raster).
 pub use cc_raster::raster_buffer_provider::{CpuTileRasterBufferValueFor, TileRasterBufferValue};
-pub struct TileRasterBuffer<R: CpuSkiaBackend> {
-    external: Box<CpuTileRasterBufferValueFor<R>>,
+pub struct TileRasterBuffer {
+    external: Box<CpuTileRasterBufferValueFor<SkRegion>>,
     failure: Arc<dyn RasterFailureHandler>,
 }
-impl<R: CpuSkiaBackend> TileRasterBuffer<R> {
+impl TileRasterBuffer {
     pub(crate) fn FromBoxed(
-        external: Box<CpuTileRasterBufferValueFor<R>>,
+        external: Box<CpuTileRasterBufferValueFor<SkRegion>>,
         failure: Arc<dyn RasterFailureHandler>,
     ) -> Self {
         Self { external, failure }
@@ -36,9 +37,9 @@ impl<R: CpuSkiaBackend> TileRasterBuffer<R> {
     pub fn new<T>(external: T, failure: Arc<dyn RasterFailureHandler>) -> Self
     where
         T: for<'a> RasterBuffer<
-                RasterSourceStorage<R>,
+                RasterSourceStorage<SkRegion>,
                 RasterTransform,
-                RasterImageProviderRef<'a, R>,
+                RasterImageProviderRef<'a, SkRegion>,
                 ScrollOffsetMap,
             > + 'static,
     {
@@ -48,27 +49,27 @@ impl<R: CpuSkiaBackend> TileRasterBuffer<R> {
         }
     }
 }
-impl<R: CpuSkiaBackend> RasterImageProvider<CpuCompositorTypes<R>> for CpuPlaybackImageProvider<R> {
-    fn GetRasterContent(&mut self, image: &CpuDrawImage) -> CpuScopedRasterResult<R> {
+impl RasterImageProvider<CpuCompositorTypes<SkRegion>> for CpuPlaybackImageProvider<SkRegion> {
+    fn GetRasterContent(&mut self, image: &CpuDrawImage) -> CpuScopedRasterResult<SkRegion> {
         self.0.GetRasterContent(image)
     }
 }
-impl<R: CpuSkiaBackend> WorkletImageProvider<CpuCompositorTypes<R>> for CpuWorkletProvider<R> {
-    fn GetPaintRecordResult(&mut self, input: &CpuWorkletInput) -> CpuScopedRasterResult<R> {
+impl WorkletImageProvider<CpuCompositorTypes<SkRegion>> for CpuWorkletProvider<SkRegion> {
+    fn GetPaintRecordResult(&mut self, input: &CpuWorkletInput) -> CpuScopedRasterResult<SkRegion> {
         self.0.GetPaintRecordResult(input)
     }
 }
-struct ImageProvider<'a, R: CpuSkiaBackend>(&'a mut dyn RasterImageProvider<CpuCompositorTypes<R>>);
-impl<R: CpuSkiaBackend> CpuImageProvider<R> for ImageProvider<'_, R> {
-    fn GetRasterContent(&mut self, image: &CpuDrawImage) -> CpuScopedRasterResult<R> {
+struct ImageProvider<'a>(&'a mut dyn RasterImageProvider<CpuCompositorTypes<SkRegion>>);
+impl CpuImageProvider<SkRegion> for ImageProvider<'_> {
+    fn GetRasterContent(&mut self, image: &CpuDrawImage) -> CpuScopedRasterResult<SkRegion> {
         self.0.GetRasterContent(image)
     }
 }
-impl<R: CpuSkiaBackend> TileManagerRasterBuffer<CpuCompositorTypes<R>> for TileRasterBuffer<R> {
+impl TileManagerRasterBuffer<CpuCompositorTypes<SkRegion>> for TileRasterBuffer {
     fn SupportsBackgroundThreadPriority(&self) -> bool {
         self.external.SupportsBackgroundThreadPriority()
     }
-    fn Playback(&mut self, request: RasterPlaybackRequest<'_, CpuCompositorTypes<R>>) {
+    fn Playback(&mut self, request: RasterPlaybackRequest<'_, CpuCompositorTypes<SkRegion>>) {
         let mut image_provider = ImageProvider(request.settings.image_provider);
         let mut provider = RasterImageProviderRef(&mut image_provider);
         let result = self.external.Playback(RasterPlayback {

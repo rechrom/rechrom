@@ -5,6 +5,7 @@
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.h:1-43.
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.cc:1-52.
 // Includes, namespaces and export/allocation decorations map to Rust modules.
+use paint_artifact::geometry_mapper_source::traits::FloatClipRectTransform;
 use crate::cc::layers::layer::{LayerContext};
 use super::adjust_mask_layer_geometry::AdjustMaskLayerGeometry;
 use crate::{
@@ -41,7 +42,7 @@ pub(crate) type DisplayItem = rp::DisplayItem;
 pub(crate) type PaintChunkSubset = rp::PaintChunkSubset;
 pub(crate) type PaintPropertyChange = rp::PaintPropertyChange;
 pub(crate) type DomNodeId = crate::commit::paint::NodeId;
-pub(crate) type GfxTransform = crate::runtime::geometry::Transform<SkRegion>;
+pub(crate) type GfxTransform = crate::commit::transform::Transform<SkRegion>;
 pub(crate) type MainPaintServices = crate::runtime::paint_services::CpuMainPaintServices;
 pub(crate) type GeometryMapperContext = rp::CpuGeometryMapper;
 pub(crate) type PaintRecord = rp::CpuPaintRecord<SkRegion>;
@@ -773,7 +774,7 @@ impl PaintArtifactCompositor {
                 && Some(ChunkUnaliasedClip(next))
                     == scroll.OverflowClipNode()
                 && ChunkUnaliasedEffect(next) == ChunkUnaliasedEffect(chunk)
-                && next.opaque_rect_PLACEHOLDER()
+                && crate::runtime::paint::ChunkOpaqueRect(next)
                     .Contains(scroll.ContentsRect());
         }
         true
@@ -2160,12 +2161,15 @@ impl FullUpdateAdapter<'_, '_, '_, '_, '_> {
         if report_metrics {
             self.context
                 .services
+                .Platform()
                 .HistogramCounts100("Blink.Compositor.FixedLayerCount", fixed_count);
             self.context
                 .services
+                .Platform()
                 .HistogramCounts100("Blink.Compositor.MergedFixedLayerCount", merged_fixed_count);
             self.context
                 .services
+                .Platform()
                 .HistogramCounts100("Blink.Compositor.StickyLayerCount", sticky_count);
             self.context.services.Platform().HistogramCounts100(
                 "Blink.Compositor.MergedStickyLayerCount",
@@ -2487,7 +2491,7 @@ fn FindCustomDataPlaceholders(
             _ => None,
         };
         if let Some(id) = custom_data_id {
-            if let Some(snapshot) = callback.Snapshot(DomNodeId(id as i32)) {
+            if let Some(snapshot) = callback.Snapshot(crate::commit::paint::NodeId(id as i32)) {
                 replacements.insert(id, snapshot);
             }
         }

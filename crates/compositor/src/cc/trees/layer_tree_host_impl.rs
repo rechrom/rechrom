@@ -1,3 +1,4 @@
+use crate::runtime::skia::SkRegion;
 use crate::adapter::layer_tree_impl::PropertyTreesFor;
 // Translation status: in_progress
 // Source: cc/trees/layer_tree_host_impl.h:1-1417
@@ -2879,7 +2880,7 @@ impl<B: HostImplTypes> ScrollbarAnimationControllerClient for HostImplScrollbarC
 }
 
 impl<B: HostImplTypes> LayerTreeHostImpl<B> {
-    fn WithScrollbarAnimationClient<R>(
+    fn WithScrollbarAnimationClient<SkRegion>(
         &mut self,
         context: &mut HostImplContext<'_, B>,
         callback: impl FnOnce(
@@ -2887,8 +2888,8 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
             &mut dyn ScrollbarAnimationControllerClient<
                 Transform = <B as layerize::commit::CommitTypes>::Transform,
             >,
-        ) -> R,
-    ) -> R {
+        ) -> SkRegion,
+    ) -> SkRegion {
         let mut client = HostImplScrollbarClient {
             active_tree: self.active_tree_.as_mut().unwrap(),
             settings: &self.settings_,
@@ -2899,7 +2900,7 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
         };
         callback(&self.settings_, &mut client)
     }
-    fn WithScrollbarAnimationControllers<R>(
+    fn WithScrollbarAnimationControllers<SkRegion>(
         &mut self,
         context: &mut HostImplContext<'_, B>,
         callback: impl FnOnce(
@@ -2907,8 +2908,8 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
             &mut dyn ScrollbarAnimationControllerClient<
                 Transform = <B as layerize::commit::CommitTypes>::Transform,
             >,
-        ) -> R,
-    ) -> R {
+        ) -> SkRegion,
+    ) -> SkRegion {
         let mut client = HostImplScrollbarClient {
             active_tree: self.active_tree_.as_mut().unwrap(),
             settings: &self.settings_,
@@ -2919,7 +2920,7 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
         };
         callback(&mut self.scrollbar_animation_controllers_, &mut client)
     }
-    fn WithScrollbarAnimationController<R>(
+    fn WithScrollbarAnimationController<SkRegion>(
         &mut self,
         element: ElementId,
         context: &mut HostImplContext<'_, B>,
@@ -2928,8 +2929,8 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
             &mut dyn ScrollbarAnimationControllerClient<
                 Transform = <B as layerize::commit::CommitTypes>::Transform,
             >,
-        ) -> R,
-    ) -> R {
+        ) -> SkRegion,
+    ) -> SkRegion {
         let key = self.ScrollbarAnimationControllerElementId(element);
         let mut client = HostImplScrollbarClient {
             active_tree: self.active_tree_.as_mut().unwrap(),
@@ -2944,7 +2945,7 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
             .and_then(Option::as_deref_mut);
         callback(controller, &mut client)
     }
-    fn WithScrollbarFlashControllers<R>(
+    fn WithScrollbarFlashControllers<SkRegion>(
         &mut self,
         context: &mut HostImplContext<'_, B>,
         callback: impl FnOnce(
@@ -2954,8 +2955,8 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
             &mut dyn ScrollbarAnimationControllerClient<
                 Transform = <B as layerize::commit::CommitTypes>::Transform,
             >,
-        ) -> R,
-    ) -> R {
+        ) -> SkRegion,
+    ) -> SkRegion {
         let mut client = HostImplScrollbarClient {
             active_tree: self.active_tree_.as_mut().unwrap(),
             settings: &self.settings_,
@@ -4210,14 +4211,14 @@ impl<B: HostImplTypes> crate::adapter::image_animation::ImageAnimationClient
     }
 }
 impl<B: HostImplTypes> LayerTreeHostImpl<B> {
-    pub(super) fn WithImageAnimationController<R>(
+    pub(super) fn WithImageAnimationController<SkRegion>(
         &mut self,
         context: &mut HostImplContext<'_, B>,
         callback: impl FnOnce(
             Option<&mut ImageAnimationController>,
             &mut dyn crate::adapter::image_animation::ImageAnimationClient,
-        ) -> R,
-    ) -> R {
+        ) -> SkRegion,
+    ) -> SkRegion {
         let mut client = HostImplImageAnimationClient {
             active_tree: self
                 .active_tree_
@@ -4232,15 +4233,15 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
         };
         callback(self.image_animation_controller_.as_deref_mut(), &mut client)
     }
-    fn WithScrollbarOpacityTrees<R>(
+    fn WithScrollbarOpacityTrees<SkRegion>(
         &mut self,
         context: &mut HostImplContext<'_, B>,
         callback: impl FnOnce(
             &HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
             &mut dyn HostImplScrollbarOpacityClient<B>,
             &mut LayerTreeImpl<B>,
-        ) -> R,
-    ) -> R {
+        ) -> SkRegion,
+    ) -> SkRegion {
         let mut client = HostImplScrollbarClient {
             active_tree: self.active_tree_.as_mut().unwrap(),
             settings: &self.settings_,
@@ -8134,14 +8135,14 @@ pub(crate) struct HostImplInputFacade<'a, B: HostImplTypes> {
 impl<B: HostImplTypes> LayerTreeHostImpl<B> {
     /// Rust borrow split for the source raw_ptr child-to-owner calls.
     /// The selected resident tree is borrowed independently of its host facade.
-    pub(super) fn WithActiveTree<'a, R>(
+    pub(super) fn WithActiveTree<'a, SkRegion>(
         &'a mut self,
         context: &mut HostImplContext<'_, B>,
         callback: impl FnOnce(
             &'a mut LayerTreeImpl<B>,
             &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, B>,
-        ) -> R,
-    ) -> R {
+        ) -> SkRegion,
+    ) -> SkRegion {
         let HostImplRuntimeParts {
             core,
             active_tree_,
@@ -8176,14 +8177,14 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
     }
     /// Rust borrow split for the source raw_ptr child-to-owner calls.
     /// The selected resident tree is borrowed independently of its host facade.
-    pub(crate) fn WithPendingTree<'a, R>(
+    pub(crate) fn WithPendingTree<'a, SkRegion>(
         &'a mut self,
         context: &mut HostImplContext<'_, B>,
         callback: impl FnOnce(
             &'a mut LayerTreeImpl<B>,
             &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, B>,
-        ) -> R,
-    ) -> R {
+        ) -> SkRegion,
+    ) -> SkRegion {
         let HostImplRuntimeParts {
             core,
             active_tree_,
@@ -8218,14 +8219,14 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
     }
     /// Rust borrow split for the source raw_ptr child-to-owner calls.
     /// The selected resident tree is borrowed independently of its host facade.
-    fn WithRecycleTree<'a, R>(
+    fn WithRecycleTree<'a, SkRegion>(
         &'a mut self,
         context: &mut HostImplContext<'_, B>,
         callback: impl FnOnce(
             &'a mut LayerTreeImpl<B>,
             &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, B>,
-        ) -> R,
-    ) -> R {
+        ) -> SkRegion,
+    ) -> SkRegion {
         let HostImplRuntimeParts {
             core,
             active_tree_,
@@ -8258,15 +8259,15 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
             crate::cc::trees::layer_tree_impl::LayerTreeContext { host: &mut host };
         callback(tree, &mut child_context)
     }
-    fn WithActiveAndPendingTrees<R>(
+    fn WithActiveAndPendingTrees<SkRegion>(
         &mut self,
         context: &mut HostImplContext<'_, B>,
         callback: impl FnOnce(
             &mut LayerTreeImpl<B>,
             &mut LayerTreeImpl<B>,
             &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, B>,
-        ) -> R,
-    ) -> R {
+        ) -> SkRegion,
+    ) -> SkRegion {
         let HostImplRuntimeParts {
             core,
             active_tree_,
@@ -8297,19 +8298,19 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
             crate::cc::trees::layer_tree_impl::LayerTreeContext { host: &mut host };
         callback(active, pending, &mut child_context)
     }
-    pub(crate) fn WithInputHandler<R>(
+    pub(crate) fn WithInputHandler<SkRegion>(
         &mut self,
         context: &mut HostImplContext<'_, B>,
-        callback: impl FnOnce(Option<&mut B::InputHandler>, &mut HostImplInputFacade<'_, B>) -> R,
-    ) -> R {
+        callback: impl FnOnce(Option<&mut B::InputHandler>, &mut HostImplInputFacade<'_, B>) -> SkRegion,
+    ) -> SkRegion {
         self.WithInputHandlerAndAnimation(context, None, callback)
     }
-    fn WithInputHandlerAndAnimation<'a, R>(
+    fn WithInputHandlerAndAnimation<'a, SkRegion>(
         &'a mut self,
         context: &'a mut HostImplContext<'_, B>,
         selected: Option<&'a mut dyn crate::adapter::animation_host::ScrollAnimationReentry>,
-        callback: impl FnOnce(Option<&mut B::InputHandler>, &mut HostImplInputFacade<'_, B>) -> R,
-    ) -> R {
+        callback: impl FnOnce(Option<&mut B::InputHandler>, &mut HostImplInputFacade<'_, B>) -> SkRegion,
+    ) -> SkRegion {
         let HostImplRuntimeParts {
             core,
             active_tree_,
@@ -8339,11 +8340,11 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
         };
         callback(input_delegate_.as_deref_mut(), &mut host)
     }
-    fn WithActiveTreeDamage<R>(
+    fn WithActiveTreeDamage<SkRegion>(
         &mut self,
         context: &mut HostImplContext<'_, B>,
-        callback: impl FnOnce(&B::DamageContext<'_>) -> R,
-    ) -> R {
+        callback: impl FnOnce(&B::DamageContext<'_>) -> SkRegion,
+    ) -> SkRegion {
         self.WithActiveTree(context, |tree, c| {
             let damage = B::MakeDamageContext(tree, &*c.host);
             callback(&damage)
@@ -9351,12 +9352,12 @@ pub(crate) struct HostImplBrowserControlsClient<'a, 'c, B: HostImplTypes> {
     pub(crate) context: &'a mut HostImplContext<'c, B>,
 }
 impl<B: HostImplTypes> HostImplBrowserControlsClient<'_, '_, B> {
-    fn WithTreeAndManager<R>(
+    fn WithTreeAndManager<SkRegion>(
         &mut self,
         pending: bool,
         manager: &mut BrowserControlsOffsetManager,
-        callback: impl FnOnce(&mut LayerTreeImpl<B>, &mut HostImplMutationFacade<'_, '_, B>) -> R,
-    ) -> R {
+        callback: impl FnOnce(&mut LayerTreeImpl<B>, &mut HostImplMutationFacade<'_, '_, B>) -> SkRegion,
+    ) -> SkRegion {
         let (tree, active, pending) = if pending {
             let tree = self.pending_tree_.as_mut().expect("source pending tree");
             let id = tree.id;
@@ -9599,11 +9600,11 @@ impl<B: HostImplTypes> BrowserControlsOffsetManagerClient
 }
 
 impl<B: HostImplTypes> LayerTreeHostImpl<B> {
-    pub(super) fn WithBrowserControls<R>(
+    pub(super) fn WithBrowserControls<SkRegion>(
         &mut self,
         context: &mut HostImplContext<'_, B>,
-        callback:impl FnOnce(&mut BrowserControlsOffsetManager,&mut dyn crate::cc::input::browser_controls_offset_manager_client::BrowserControlsOffsetManagerClient<BeginMainFrameReason=<B as crate::adapter::input_services::InputHostTypes>::BeginMainFrameReason>)->R,
-    ) -> R {
+        callback:impl FnOnce(&mut BrowserControlsOffsetManager,&mut dyn crate::cc::input::browser_controls_offset_manager_client::BrowserControlsOffsetManagerClient<BeginMainFrameReason=<B as crate::adapter::input_services::InputHostTypes>::BeginMainFrameReason>)->SkRegion,
+    ) -> SkRegion {
         let HostImplRuntimeParts {
             core,
             active_tree_,
@@ -9685,14 +9686,14 @@ pub(crate) struct HostImplViewportRuntime<'a, 'c, B: HostImplTypes> {
     pub(crate) context: &'a mut HostImplContext<'c, B>,
 }
 impl<B: HostImplTypes> HostImplViewportRuntime<'_, '_, B> {
-    fn WithInputHost<R>(
+    fn WithInputHost<SkRegion>(
         &mut self,
         viewport: &mut Viewport,
         callback: impl FnOnce(
             &mut HostImplInputFacade<'_, B>,
             Option<&crate::cc::input::input_handler::InputHandlerView<'_>>,
-        ) -> R,
-    ) -> R {
+        ) -> SkRegion,
+    ) -> SkRegion {
         let mut host = HostImplInputFacade {
             animation_reentry: self.animation_reentry.as_mut().map(|receiver| {
                 &mut **receiver as &mut dyn crate::adapter::animation_host::ScrollAnimationReentry
@@ -9947,11 +9948,11 @@ impl<B: HostImplTypes> crate::adapter::viewport::ViewportRuntime
     }
 }
 impl<B: HostImplTypes> LayerTreeHostImpl<B> {
-    fn WithViewport<R>(
+    fn WithViewport<SkRegion>(
         &mut self,
         context: &mut HostImplContext<'_, B>,
-        callback: impl FnOnce(&mut Viewport, &mut crate::adapter::viewport::ViewportContext<'_>) -> R,
-    ) -> R {
+        callback: impl FnOnce(&mut Viewport, &mut crate::adapter::viewport::ViewportContext<'_>) -> SkRegion,
+    ) -> SkRegion {
         let HostImplRuntimeParts {
             core,
             active_tree_,
@@ -11827,10 +11828,10 @@ mod source_input_forwarding {
         }
     }
     impl<B: HostImplTypes> HostImplMutationFacade<'_, '_, B> {
-        pub(crate) fn WithActiveTree<R>(
+        pub(crate) fn WithActiveTree<SkRegion>(
             &mut self,
-            callback: impl FnOnce(&mut LayerTreeImpl<B>, &mut HostImplMutationFacade<'_, '_, B>) -> R,
-        ) -> R {
+            callback: impl FnOnce(&mut LayerTreeImpl<B>, &mut HostImplMutationFacade<'_, '_, B>) -> SkRegion,
+        ) -> SkRegion {
             let Self {
                 core,
                 active_tree_,
@@ -11863,10 +11864,10 @@ mod source_input_forwarding {
             };
             callback(tree, &mut host)
         }
-        pub(crate) fn WithPendingTree<R>(
+        pub(crate) fn WithPendingTree<SkRegion>(
             &mut self,
-            callback: impl FnOnce(&mut LayerTreeImpl<B>, &mut HostImplMutationFacade<'_, '_, B>) -> R,
-        ) -> R {
+            callback: impl FnOnce(&mut LayerTreeImpl<B>, &mut HostImplMutationFacade<'_, '_, B>) -> SkRegion,
+        ) -> SkRegion {
             let Self {
                 core,
                 active_tree_,
@@ -11899,10 +11900,10 @@ mod source_input_forwarding {
             };
             callback(tree, &mut host)
         }
-        pub(crate) fn WithRecycleTree<R>(
+        pub(crate) fn WithRecycleTree<SkRegion>(
             &mut self,
-            callback: impl FnOnce(&mut LayerTreeImpl<B>, &mut HostImplMutationFacade<'_, '_, B>) -> R,
-        ) -> R {
+            callback: impl FnOnce(&mut LayerTreeImpl<B>, &mut HostImplMutationFacade<'_, '_, B>) -> SkRegion,
+        ) -> SkRegion {
             let Self {
                 core,
                 active_tree_,
@@ -11936,7 +11937,7 @@ mod source_input_forwarding {
             callback(tree, &mut host)
         }
 
-        pub(crate) fn WithScrollbarController<R>(
+        pub(crate) fn WithScrollbarController<SkRegion>(
             &mut self,
             receiver: &mut LayerTreeImpl<B>,
             id: ElementId,
@@ -11945,8 +11946,8 @@ mod source_input_forwarding {
                 &mut dyn ScrollbarAnimationControllerClient<
                     Transform = <B as layerize::commit::CommitTypes>::Transform,
                 >,
-            ) -> R,
-        ) -> R {
+            ) -> SkRegion,
+        ) -> SkRegion {
             assert_eq!(self.active_tree_.identity(), Some(receiver.id));
             let key = ScrollbarControllerElementIdForTree(
                 receiver,
@@ -12093,10 +12094,10 @@ mod source_input_mutation_bridges {
         }
     }
     impl<B: HostImplTypes> HostImplInputFacade<'_, B> {
-        pub(crate) fn WithActiveMutation<R>(
+        pub(crate) fn WithActiveMutation<SkRegion>(
             &mut self,
-            callback: impl FnOnce(&mut LayerTreeImpl<B>, &mut HostImplMutationFacade<'_, '_, B>) -> R,
-        ) -> R {
+            callback: impl FnOnce(&mut LayerTreeImpl<B>, &mut HostImplMutationFacade<'_, '_, B>) -> SkRegion,
+        ) -> SkRegion {
             let tree = self.active_tree_.as_mut().expect("source active tree");
             let id = tree.id;
             let mut host = HostImplMutationFacade {
@@ -12131,14 +12132,14 @@ mod source_input_mutation_bridges {
 }
 
 impl<'a, 'c, B: HostImplTypes> HostImplTreeHostFacade<'a, 'c, B> {
-    fn WithControlsReceiver<R>(
+    fn WithControlsReceiver<SkRegion>(
         &mut self,
         receiver: &mut LayerTreeImpl<B>,
         callback: impl FnOnce(
             &mut BrowserControlsOffsetManager,
             &mut HostImplBrowserControlsClient<'_, '_, B>,
-        ) -> R,
-    ) -> R {
+        ) -> SkRegion,
+    ) -> SkRegion {
         let active = self
             .active_tree_
             .ResolveMut(receiver)
@@ -12180,14 +12181,14 @@ impl<B: HostImplTypes> HostImplTreeSlot<'_, B> {
 mod source_input_host {
     use crate::cc::input::input_handler::InputHandlerView;
     impl<B: HostImplTypes> HostImplInputFacade<'_, B> {
-        pub(crate) fn WithViewport<R>(
+        pub(crate) fn WithViewport<SkRegion>(
             &mut self,
             input_view: Option<&InputHandlerView<'_>>,
             callback: impl FnOnce(
                 &mut Viewport,
                 &mut crate::adapter::viewport::ViewportContext<'_>,
-            ) -> R,
-        ) -> R {
+            ) -> SkRegion,
+        ) -> SkRegion {
             let viewport = self.viewport_.as_mut().expect("source viewport");
             let mut runtime = HostImplViewportRuntime {
                 animation_reentry: self.animation_reentry.as_mut().map(|receiver| {
@@ -12209,7 +12210,7 @@ mod source_input_host {
             };
             callback(viewport, &mut context)
         }
-        fn WithScrollbarFlashControllers<R>(
+        fn WithScrollbarFlashControllers<SkRegion>(
             &mut self,
             callback: impl FnOnce(
                 &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
@@ -12218,8 +12219,8 @@ mod source_input_host {
                 &mut dyn ScrollbarAnimationControllerClient<
                     Transform = <B as layerize::commit::CommitTypes>::Transform,
                 >,
-            ) -> R,
-        ) -> R {
+            ) -> SkRegion,
+        ) -> SkRegion {
             let mut client = HostImplScrollbarClient {
                 active_tree: self.active_tree_.as_mut().unwrap(),
                 settings: self.core.settings_,
@@ -12396,15 +12397,15 @@ mod source_input_host {
             );
             QueuePinnedLatencyPromisesOnActiveTree(self.InputActiveTreeMut(), promises);
         }
-        fn WithBrowserControls<R>(
+        fn WithBrowserControls<SkRegion>(
             &mut self,
             callback: impl FnOnce(
                 &mut BrowserControlsOffsetManager,
                 &mut dyn BrowserControlsOffsetManagerClient<
                     BeginMainFrameReason = <B as InputHostTypes>::BeginMainFrameReason,
                 >,
-            ) -> R,
-        ) -> R {
+            ) -> SkRegion,
+        ) -> SkRegion {
             let manager = self
                 .browser_controls_offset_manager_
                 .as_mut()
@@ -12420,7 +12421,7 @@ mod source_input_host {
             };
             callback(manager, &mut client)
         }
-        fn WithScrollbarAnimationController<R>(
+        fn WithScrollbarAnimationController<SkRegion>(
             &mut self,
             id: ElementId,
             callback: impl FnOnce(
@@ -12428,19 +12429,19 @@ mod source_input_host {
                 &mut dyn ScrollbarAnimationControllerClient<
                     Transform = <B as layerize::commit::CommitTypes>::Transform,
                 >,
-            ) -> R,
-        ) -> R {
+            ) -> SkRegion,
+        ) -> SkRegion {
             self.WithActiveMutation(|tree, host| host.WithScrollbarController(tree, id, callback))
         }
-        fn WithScrollbarAnimationControllers<R>(
+        fn WithScrollbarAnimationControllers<SkRegion>(
             &mut self,
             callback: impl FnOnce(
                 &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
                 &mut dyn ScrollbarAnimationControllerClient<
                     Transform = <B as layerize::commit::CommitTypes>::Transform,
                 >,
-            ) -> R,
-        ) -> R {
+            ) -> SkRegion,
+        ) -> SkRegion {
             let mut client = HostImplScrollbarClient {
                 active_tree: self.active_tree_.as_mut().unwrap(),
                 settings: self.core.settings_,
@@ -12453,12 +12454,12 @@ mod source_input_host {
         }
     }
     impl<B: HostImplTypes> InputHost<B> for HostImplInputFacade<'_, B> {
-        fn WithScrollbarHost<R>(
+        fn WithScrollbarHost<SkRegion>(
             &mut self,
             view: &InputHandlerView<'_>,
             last_scroll_update_state: Option<&ScrollState>,
-            callback: impl FnOnce(&mut InputScrollbarHost<'_, B>) -> R,
-        ) -> R {
+            callback: impl FnOnce(&mut InputScrollbarHost<'_, B>) -> SkRegion,
+        ) -> SkRegion {
             self.WithScrollbarHostForInput(view, last_scroll_update_state, callback)
         }
         fn StretchAmount(&self, helper: &B::Elasticity, id: ElementId) -> Vector2dF {
@@ -12868,11 +12869,11 @@ mod source_input_host {
             self.InputActiveTree().id
         }
         // Source: cc/trees/property_tree.h:87; cc/trees/property_tree.h:103; cc/trees/property_tree.h:127.
-        fn ReadScrollNode<R>(
+        fn ReadScrollNode<SkRegion>(
             &mut self,
             node: &InputScrollNodeId,
-            read: impl FnOnce(&ScrollNode) -> R,
-        ) -> R {
+            read: impl FnOnce(&ScrollNode) -> SkRegion,
+        ) -> SkRegion {
             let tree = self.InputActiveTree();
             assert_eq!(
                 node.tree, tree.id,
@@ -12881,11 +12882,11 @@ mod source_input_host {
             read(tree.property_trees().scroll_tree().Node(node.index))
         }
         // Source: cc/trees/property_tree.h:87; cc/trees/property_tree.h:103; cc/trees/property_tree.h:127.
-        fn WriteScrollNode<R>(
+        fn WriteScrollNode<SkRegion>(
             &mut self,
             node: &InputScrollNodeId,
-            write: impl FnOnce(&mut ScrollNode) -> R,
-        ) -> R {
+            write: impl FnOnce(&mut ScrollNode) -> SkRegion,
+        ) -> SkRegion {
             let tree = self.InputActiveTreeMut();
             assert_eq!(
                 node.tree, tree.id,
@@ -13797,10 +13798,10 @@ mod source_input_scrollbar {
         view: &'a InputHandlerView<'a>,
     }
     impl<B: HostImplTypes> HostImplInputScrollbarHost<'_, '_, B> {
-        fn WithLayerClient<R>(
+        fn WithLayerClient<SkRegion>(
             &mut self,
-            callback: impl FnOnce(&mut HostImplScrollbarClient<'_, '_, B>) -> R,
-        ) -> R {
+            callback: impl FnOnce(&mut HostImplScrollbarClient<'_, '_, B>) -> SkRegion,
+        ) -> SkRegion {
             let host = &mut *self.host;
             let mut client = HostImplScrollbarClient {
                 active_tree: host.active_tree_.as_mut().unwrap(),
@@ -14145,12 +14146,12 @@ mod source_input_scrollbar {
         }
     }
     impl<B: HostImplTypes> HostImplInputFacade<'_, B> {
-        pub(crate) fn WithScrollbarHostForInput<R>(
+        pub(crate) fn WithScrollbarHostForInput<SkRegion>(
             &mut self,
             view: &InputHandlerView<'_>,
             last_scroll_update_state: Option<&ScrollState>,
-            callback: impl FnOnce(&mut InputScrollbarHost<'_, B>) -> R,
-        ) -> R {
+            callback: impl FnOnce(&mut InputScrollbarHost<'_, B>) -> SkRegion,
+        ) -> SkRegion {
             let mut host = HostImplInputScrollbarHost {
                 host: self,
                 last_scroll_update_state,
@@ -14176,11 +14177,11 @@ mod source_input_owner_forwarding {
         *has_non_fling |= !is_fling;
     }
     impl<B: HostImplTypes> LayerTreeHostImpl<B> {
-        pub(super) fn WithInputRuntime<R>(
+        pub(super) fn WithInputRuntime<SkRegion>(
             &mut self,
             context: &mut HostImplContext<'_, B>,
-            callback: impl FnOnce(&mut HostImplInputFacade<'_, B>) -> R,
-        ) -> R {
+            callback: impl FnOnce(&mut HostImplInputFacade<'_, B>) -> SkRegion,
+        ) -> SkRegion {
             let HostImplRuntimeParts {
                 core,
                 active_tree_,
@@ -14210,14 +14211,14 @@ mod source_input_owner_forwarding {
             };
             callback(&mut host)
         }
-        pub(super) fn WithInputRuntimeView<R>(
+        pub(super) fn WithInputRuntimeView<SkRegion>(
             &mut self,
             context: &mut HostImplContext<'_, B>,
             callback: impl FnOnce(
                 &mut HostImplInputFacade<'_, B>,
                 &crate::cc::input::input_handler::InputHandlerView<'_>,
-            ) -> R,
-        ) -> R {
+            ) -> SkRegion,
+        ) -> SkRegion {
             let HostImplRuntimeParts {
                 core,
                 active_tree_,
@@ -14411,10 +14412,10 @@ mod source_elasticity_runtime {
     queries!(Context);
     impl<B: HostImplTypes> ElasticityContext for Context<'_, '_, B> {
         type Transform = <B as layerize::commit::CommitTypes>::Transform;
-        fn WithActiveTreeMutation<R>(
+        fn WithActiveTreeMutation<SkRegion>(
             &mut self,
-            visit: impl FnOnce(ElasticityTreeMutation<'_, Self::Transform>) -> R,
-        ) -> R {
+            visit: impl FnOnce(ElasticityTreeMutation<'_, Self::Transform>) -> SkRegion,
+        ) -> SkRegion {
             let policy = ElasticityPolicy(self.host.core.settings_);
             let active = self.host.active_tree_.as_mut().unwrap();
             let mut latency_promises = Vec::new();
@@ -14439,13 +14440,13 @@ mod source_elasticity_runtime {
             QueuePinnedLatencyPromisesOnActiveTree(active, latency_promises);
             result
         }
-        fn WithActiveAndPendingMutation<R>(
+        fn WithActiveAndPendingMutation<SkRegion>(
             &mut self,
             visit: impl FnOnce(
                 &crate::cc::trees::property_tree::ScrollTree,
                 ElasticityTreeMutation<'_, Self::Transform>,
-            ) -> R,
-        ) -> R {
+            ) -> SkRegion,
+        ) -> SkRegion {
             let policy = ElasticityPolicy(self.host.core.settings_);
             let active = self
                 .host
@@ -17840,7 +17841,7 @@ where B:HostImplTypes+crate::adapter::picture_layer_impl::PictureLayerImplTypes<
 {
     // Source: cc/trees/layer_tree_host_impl.cc:1887-1912. The source raw tree
     // pointers become these call-scoped references to the same live owners.
-    fn WithRasterQueueContext<R>(&self,context:&mut HostImplContext<'_,B>,callback:impl FnOnce(&HostPictureSiblingQueries<'_,B>)->R)->R {
+    fn WithRasterQueueContext<SkRegion>(&self,context:&mut HostImplContext<'_,B>,callback:impl FnOnce(&HostPictureSiblingQueries<'_,B>)->SkRegion)->SkRegion {
         let active=HostPictureTreeRead{id:self.active_tree_.as_ref().map(|tree|tree.id),tree:self.active_tree_.as_deref()};
         let pending=HostPictureTreeRead{id:self.pending_tree_.as_ref().map(|tree|tree.id),tree:self.pending_tree_.as_deref()};
         let recycle=HostPictureTreeRead{id:self.recycle_tree_.as_ref().map(|tree|tree.id),tree:self.recycle_tree_.as_deref()};
@@ -18326,11 +18327,11 @@ pub(crate) mod source_tile_manager_runtime {
         runtime::types::{CpuCompositorTypes, CpuSkiaBackend},
     };
     use std::{collections::HashSet, marker::PhantomData, ops::ControlFlow};
-    type Cpu<R> = CpuCompositorTypes<R>;
+    type Cpu = CpuCompositorTypes<SkRegion>;
 
     /// Only actual resident Host fields used by the source readonly query
     /// facade. The tree roles themselves are lent afresh for each source walk.
-    pub(super) struct TileReadFields<'a, R: CpuSkiaBackend> {
+    pub(super) struct TileReadFields<'a> {
         pub settings: &'a LayerTreeSettings,
         pub debug: &'a LayerTreeDebugState,
         pub caps: &'a RasterCapabilities,
@@ -18343,15 +18344,15 @@ pub(crate) mod source_tile_manager_runtime {
         pub input: Option<InputHandlerView<'a>>,
         pub delegate: HostImplDelegateId,
         pub environment: &'a dyn HostPictureReadEnvironment,
-        pub family: PhantomData<fn() -> R>,
+        pub family: PhantomData<fn() -> SkRegion>,
     }
-    impl<R: CpuSkiaBackend> TileReadFields<'_, R> {
+    impl TileReadFields<'_> {
         fn WithReadHost<Output>(
             &self,
-            active: HostPictureTreeRead<'_, Cpu<R>>,
-            pending: HostPictureTreeRead<'_, Cpu<R>>,
-            recycle: HostPictureTreeRead<'_, Cpu<R>>,
-            body: impl FnOnce(&dyn PictureLayerReadHost<Cpu<R>>) -> Output,
+            active: HostPictureTreeRead<'_, Cpu>,
+            pending: HostPictureTreeRead<'_, Cpu>,
+            recycle: HostPictureTreeRead<'_, Cpu>,
+            body: impl FnOnce(&dyn PictureLayerReadHost<Cpu>) -> Output,
         ) -> Output {
             let read = HostPictureReadHost {
                 active: &active,
@@ -18376,24 +18377,24 @@ pub(crate) mod source_tile_manager_runtime {
     }
     /// Resource traversal excludes the manager and pool, which are executing
     /// the source call. All mutable references point to disjoint Host fields.
-    pub(super) struct ResourceTraversal<'a, R: CpuSkiaBackend> {
-        pub active: &'a mut LayerTreeImpl<Cpu<R>>,
-        pub pending: Option<&'a mut LayerTreeImpl<Cpu<R>>>,
-        pub recycle: Option<&'a LayerTreeImpl<Cpu<R>>>,
-        pub read: TileReadFields<'a, R>,
-        pub notification: HostPictureNotificationParts<'a, Cpu<R>>,
+    pub(super) struct ResourceTraversal<'a> {
+        pub active: &'a mut LayerTreeImpl<Cpu>,
+        pub pending: Option<&'a mut LayerTreeImpl<Cpu>>,
+        pub recycle: Option<&'a LayerTreeImpl<Cpu>>,
+        pub read: TileReadFields<'a>,
+        pub notification: HostPictureNotificationParts<'a, Cpu>,
     }
-    struct ResourcePush<'a, R: CpuSkiaBackend> {
+    struct ResourcePush<'a> {
         id: LayerTreeId,
         active: LayerTreeId,
         settings: &'a LayerTreeSettings,
         environment: &'a dyn HostPictureReadEnvironment,
         should_push: &'a mut BTreeSet<i32>,
         needs_update: &'a mut bool,
-        family: PhantomData<fn() -> R>,
+        family: PhantomData<fn() -> SkRegion>,
     }
-    impl<R: CpuSkiaBackend> LayerImplPushContext for ResourcePush<'_, R> {
-        type Types = Cpu<R>;
+    impl LayerImplPushContext for ResourcePush<'_> {
+        type Types = Cpu;
         fn id(&self) -> LayerTreeId {
             self.id
         }
@@ -18414,15 +18415,15 @@ pub(crate) mod source_tile_manager_runtime {
             *self.needs_update = true;
         }
     }
-    struct CurrentPictureNotification<'a, 'p, R: CpuSkiaBackend> {
+    struct CurrentPictureNotification<'a, 'p> {
         picture: &'a mut PictureResourceTileNotificationParts<'p>,
-        push: &'a mut dyn LayerImplPushContext<Types = Cpu<R>>,
+        push: &'a mut dyn LayerImplPushContext<Types = Cpu>,
     }
-    impl<R: CpuSkiaBackend> PictureReleasedTileClient<Cpu<R>>
-        for CurrentPictureNotification<'_, '_, R>
+    impl PictureReleasedTileClient<Cpu>
+        for CurrentPictureNotification<'_, '_>
     {
-        fn NotifyReleasedTile(&mut self, tile: &Tile<Cpu<R>>) {
-            self.picture.NotifyReleasedTile::<Cpu<R>>(tile, self.push)
+        fn NotifyReleasedTile(&mut self, tile: &Tile<Cpu>) {
+            self.picture.NotifyReleasedTile::<Cpu>(tile, self.push)
         }
         fn layer(&self) -> &dyn crate::adapter::layer_tree_host_impl::PictureLayerDisplayRead {
             self.picture.layer()
@@ -18431,35 +18432,35 @@ pub(crate) mod source_tile_manager_runtime {
             self.picture.should_batch_updated_tiles()
         }
     }
-    struct CurrentResourceNotification<'a, 'p, 'h, R: CpuSkiaBackend> {
-        host: &'a mut HostPictureNotificationParts<'h, Cpu<R>>,
-        tiling: &'a PictureLayerTilingState<Cpu<R>>,
-        picture: CurrentPictureNotification<'a, 'p, R>,
+    struct CurrentResourceNotification<'a, 'p, 'h> {
+        host: &'a mut HostPictureNotificationParts<'h, Cpu>,
+        tiling: &'a PictureLayerTilingState<Cpu>,
+        picture: CurrentPictureNotification<'a, 'p>,
     }
-    impl<R: CpuSkiaBackend> TileStateNotification<Cpu<R>>
-        for CurrentResourceNotification<'_, '_, '_, R>
+    impl TileStateNotification<Cpu>
+        for CurrentResourceNotification<'_, '_, '_>
     {
-        fn NotifyTileStateChanged(&mut self, tile: &Tile<Cpu<R>>, damage: bool, redraw: bool) {
+        fn NotifyTileStateChanged(&mut self, tile: &Tile<Cpu>, damage: bool, redraw: bool) {
             self.host
                 .Notify(self.tiling, Some(&mut self.picture), tile, damage, redraw)
         }
     }
-    fn VisitResourceTree<R: CpuSkiaBackend>(
-        tree: &mut LayerTreeImpl<Cpu<R>>,
+    fn VisitResourceTree(
+        tree: &mut LayerTreeImpl<Cpu>,
         active_id: LayerTreeId,
-        read: &TileReadFields<'_, R>,
-        queries: &dyn PictureLayerTilingQueries<Cpu<R>>,
-        notification: &mut HostPictureNotificationParts<'_, Cpu<R>>,
+        read: &TileReadFields<'_>,
+        queries: &dyn PictureLayerTilingQueries<Cpu>,
+        notification: &mut HostPictureNotificationParts<'_, Cpu>,
         visited: &mut HashSet<crate::adapter::tile::TileId>,
         callback: &mut dyn FnMut(
-            &mut Tile<Cpu<R>>,
+            &mut Tile<Cpu>,
             bool,
-            &mut dyn TileStateNotification<Cpu<R>>,
+            &mut dyn TileStateNotification<Cpu>,
         ) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
         let (layers, fields) = tree.SplitLayerTreeFields();
         layers.WithStorageAndTracking(|storage, tracking| {
-            let mut push = ResourcePush::<R> {
+            let mut push = ResourcePush {
                 id: fields.id,
                 active: active_id,
                 settings: read.settings,
@@ -18474,7 +18475,7 @@ pub(crate) mod source_tile_manager_runtime {
                     visited,
                     &mut |tile, state, current_picture| {
                         let occluded =
-                            current_picture.IsTileOccluded::<Cpu<R>>(tile, state, queries);
+                            current_picture.IsTileOccluded::<Cpu>(tile, state, queries);
                         let mut current = CurrentResourceNotification {
                             host: notification,
                             tiling: state,
@@ -18489,13 +18490,13 @@ pub(crate) mod source_tile_manager_runtime {
             })
         })
     }
-    impl<R: CpuSkiaBackend> ResourceTileReleaseTraversal<Cpu<R>> for ResourceTraversal<'_, R> {
+    impl ResourceTileReleaseTraversal<Cpu> for ResourceTraversal<'_> {
         fn ForEachResourceTile(
             &mut self,
             callback: &mut dyn FnMut(
-                &mut Tile<Cpu<R>>,
+                &mut Tile<Cpu>,
                 bool,
-                &mut dyn TileStateNotification<Cpu<R>>,
+                &mut dyn TileStateNotification<Cpu>,
             ) -> ControlFlow<()>,
         ) -> ControlFlow<()> {
             let mut visited = HashSet::new();
@@ -18592,11 +18593,11 @@ pub(crate) mod source_tile_manager_runtime {
 
     /// Native per-call manager context. In particular this object cannot borrow
     /// `tile_manager_` itself: that canonical owner is the source receiver.
-    pub(crate) struct Runtime<'a, R: CpuSkiaBackend> {
+    pub(crate) struct Runtime<'a> {
         pub owner: LayerTreeHostId,
-        pub active: &'a mut Option<Box<LayerTreeImpl<Cpu<R>>>>,
-        pub pending: &'a mut Option<Box<LayerTreeImpl<Cpu<R>>>>,
-        pub recycle: &'a mut Option<Box<LayerTreeImpl<Cpu<R>>>>,
+        pub active: &'a mut Option<Box<LayerTreeImpl<Cpu>>>,
+        pub pending: &'a mut Option<Box<LayerTreeImpl<Cpu>>>,
+        pub recycle: &'a mut Option<Box<LayerTreeImpl<Cpu>>>,
         pub settings: &'a LayerTreeSettings,
         pub debug: &'a LayerTreeDebugState,
         pub caps: &'a RasterCapabilities,
@@ -18608,24 +18609,24 @@ pub(crate) mod source_tile_manager_runtime {
         pub frame_tracker: &'a BeginFrameTracker,
         pub input: Option<InputHandlerView<'a>>,
         pub delegate: HostImplDelegateId,
-        pub pool: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool<Cpu<R>>>>,
-        pub provider: &'a mut Option<Box<<Cpu<R> as LayerTreeTypes>::ClientResourceProvider>>,
-        pub layer_context: &'a mut Option<Box<<Cpu<R> as HostImplTypes>::LayerContext>>,
+        pub pool: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool<Cpu>>>,
+        pub provider: &'a mut Option<Box<<Cpu as LayerTreeTypes>::ClientResourceProvider>>,
+        pub layer_context: &'a mut Option<Box<<Cpu as HostImplTypes>::LayerContext>>,
         pub monitors: &'a BTreeSet<HostImplLatencyMonitorId>,
-        pub events: &'a mut <Cpu<R> as HostImplTypes>::EventsMetricsManager,
+        pub events: &'a mut <Cpu as HostImplTypes>::EventsMetricsManager,
         pub pending_fully_painted: &'a bool,
         pub likely_draw: &'a mut bool,
         pub image_cache: &'a mut Option<
-            Box<ImageDecodeCacheHolder<<Cpu<R> as HostImplTypes>::ImageDecodeFactory>>,
+            Box<ImageDecodeCacheHolder<<Cpu as HostImplTypes>::ImageDecodeFactory>>,
         >,
         pub compositor_visibility:
-            &'a mut Option<Box<<Cpu<R> as HostImplTypes>::ContextVisibility>>,
-        pub worker_visibility: &'a mut Option<Box<<Cpu<R> as HostImplTypes>::ContextVisibility>>,
+            &'a mut Option<Box<<Cpu as HostImplTypes>::ContextVisibility>>,
+        pub worker_visibility: &'a mut Option<Box<<Cpu as HostImplTypes>::ContextVisibility>>,
         pub image_frame: ImageFrameFields<'a>,
-        pub execution: &'a mut crate::runtime::tile_execution::TileExecution<R>,
-        pub raster_provider: &'a mut Option<Box<<Cpu<R> as HostImplTypes>::RasterBufferProvider>>,
-        pub raster_queries: &'a mut Option<Box<<Cpu<R> as HostImplTypes>::RasterQueryQueue>>,
-        pub services: &'a mut dyn HostImplServices<Cpu<R>>,
+        pub execution: &'a mut crate::runtime::tile_execution::TileExecution,
+        pub raster_provider: &'a mut Option<Box<<Cpu as HostImplTypes>::RasterBufferProvider>>,
+        pub raster_queries: &'a mut Option<Box<<Cpu as HostImplTypes>::RasterQueryQueue>>,
+        pub services: &'a mut dyn HostImplServices<Cpu>,
         // C++ carries direct PictureLayerTiling*/PictureLayerImpl* identities.
         // Resolve the Rust IDs once per native TileManager call so hot raster
         // queue iteration keeps the same O(1) owner lookup semantics instead
@@ -18634,8 +18635,8 @@ pub(crate) mod source_tile_manager_runtime {
         pub tiling_locations: HashMap<PictureLayerTilingId, (LayerTreeId, i32)>,
         pub tiling_set_locations: HashMap<PictureLayerTilingSetId, (LayerTreeId, i32)>,
     }
-    impl<R: CpuSkiaBackend> Runtime<'_, R> {
-        fn ReadFields(&self) -> TileReadFields<'_, R> {
+    impl Runtime<'_> {
+        fn ReadFields(&self) -> TileReadFields<'_> {
             TileReadFields {
                 settings: self.settings,
                 debug: self.debug,
@@ -18654,7 +18655,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn WithQueries<Output>(
             &self,
-            body: impl FnOnce(&HostPictureSiblingQueries<'_, Cpu<R>>) -> Output,
+            body: impl FnOnce(&HostPictureSiblingQueries<'_, Cpu>) -> Output,
         ) -> Output {
             let read = self.ReadFields();
             read.WithReadHost(
@@ -18696,12 +18697,12 @@ pub(crate) mod source_tile_manager_runtime {
             );
         }
         fn FindPictureIn<'a>(
-            trees: [Option<&'a LayerTreeImpl<Cpu<R>>>; 3],
+            trees: [Option<&'a LayerTreeImpl<Cpu>>; 3],
             locations: &HashMap<PictureLayerTilingClientId, (LayerTreeId, i32)>,
             client: PictureLayerTilingClientId,
         ) -> (
-            &'a crate::cc::layers::picture_layer_impl::PictureLayerImpl<Cpu<R>>,
-            &'a LayerTreeImpl<Cpu<R>>,
+            &'a crate::cc::layers::picture_layer_impl::PictureLayerImpl<Cpu>,
+            &'a LayerTreeImpl<Cpu>,
         ) {
             let &(tree_id, layer_id) = locations
                 .get(&client)
@@ -18719,10 +18720,10 @@ pub(crate) mod source_tile_manager_runtime {
             (picture, tree)
         }
         fn FindTilingIn<'a>(
-            trees: [Option<&'a LayerTreeImpl<Cpu<R>>>; 3],
+            trees: [Option<&'a LayerTreeImpl<Cpu>>; 3],
             locations: &HashMap<PictureLayerTilingId, (LayerTreeId, i32)>,
             id: PictureLayerTilingId,
-        ) -> &'a PictureLayerTiling<Cpu<R>> {
+        ) -> &'a PictureLayerTiling<Cpu> {
             let &(tree_id, layer_id) = locations
                 .get(&id)
                 .expect("native tiling pointer must belong to a current resident tree");
@@ -18736,10 +18737,10 @@ pub(crate) mod source_tile_manager_runtime {
                 .expect("indexed tiling must remain resident for the manager call")
         }
         fn TilingMutableIn<'a>(
-            trees: [Option<&'a mut LayerTreeImpl<Cpu<R>>>; 3],
+            trees: [Option<&'a mut LayerTreeImpl<Cpu>>; 3],
             locations: &HashMap<PictureLayerTilingId, (LayerTreeId, i32)>,
             id: PictureLayerTilingId,
-        ) -> &'a mut PictureLayerTiling<Cpu<R>> {
+        ) -> &'a mut PictureLayerTiling<Cpu> {
             use crate::adapter::layer_tree_impl::LayerTreeLayer;
             let &(tree_id, layer_id) = locations
                 .get(&id)
@@ -18754,17 +18755,17 @@ pub(crate) mod source_tile_manager_runtime {
                 .expect("indexed mutable tiling must remain resident for the manager call")
         }
     }
-    impl<R: CpuSkiaBackend> PictureLayerTilingQueries<Cpu<R>> for Runtime<'_, R> {
+    impl PictureLayerTilingQueries<Cpu> for Runtime<'_> {
         fn WithClient(
             &self,
             id: PictureLayerTilingClientId,
             callback: &mut dyn FnMut(
-                &dyn crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient<Cpu<R>>,
+                &dyn crate::cc::tiles::picture_layer_tiling::PictureLayerTilingClient<Cpu>,
             ),
         ) {
             self.WithQueries(|queries| queries.WithClient(id, callback))
         }
-        fn PaintWorkletRecordsForClient(&self,id:PictureLayerTilingClientId)->&<Cpu<R> as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::PaintWorkletRecordMap{
+        fn PaintWorkletRecordsForClient(&self,id:PictureLayerTilingClientId)->&<Cpu as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::PaintWorkletRecordMap{
             Self::FindPictureIn(
                 [
                     self.active.as_deref(),
@@ -18777,7 +18778,7 @@ pub(crate) mod source_tile_manager_runtime {
             .0
             .GetPaintWorkletRecordMap()
         }
-        fn TilingById(&self, id: PictureLayerTilingId) -> &PictureLayerTiling<Cpu<R>> {
+        fn TilingById(&self, id: PictureLayerTilingId) -> &PictureLayerTiling<Cpu> {
             let result = Self::FindTilingIn(
                 [
                     self.active.as_deref(),
@@ -18807,7 +18808,7 @@ pub(crate) mod source_tile_manager_runtime {
             &self,
             id: PictureLayerTilingClientId,
             scale: f32,
-        ) -> Option<&PictureLayerTilingState<Cpu<R>>> {
+        ) -> Option<&PictureLayerTilingState<Cpu>> {
             Self::FindPictureIn(
                 [
                     self.active.as_deref(),
@@ -18822,7 +18823,7 @@ pub(crate) mod source_tile_manager_runtime {
             .FindTilingWithScaleKeyRef(scale)
             .map(|tiling| &**tiling)
         }
-        fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region<R> {
+        fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region<SkRegion> {
             Self::FindPictureIn(
                 [
                     self.active.as_deref(),
@@ -18836,8 +18837,8 @@ pub(crate) mod source_tile_manager_runtime {
             .InvalidationForTesting()
         }
     }
-    impl<R: CpuSkiaBackend> RasterQueueContext<Cpu<R>> for Runtime<'_, R> {
-        fn TilingSetById(&self, id: PictureLayerTilingSetId) -> &PictureLayerTilingSet<Cpu<R>> {
+    impl RasterQueueContext<Cpu> for Runtime<'_> {
+        fn TilingSetById(&self, id: PictureLayerTilingSetId) -> &PictureLayerTilingSet<Cpu> {
             let &(tree_id, layer_id) = self
                 .tiling_set_locations
                 .get(&id)
@@ -18864,7 +18865,7 @@ pub(crate) mod source_tile_manager_runtime {
         pub settings: &'a LayerTreeSettings,
         pub animation: &'a Option<Box<ImageAnimationController>>,
     }
-    impl<R: CpuSkiaBackend> TileManagerImageFrameClient<Cpu<R>> for ImageFrameFields<'_> {
+    impl TileManagerImageFrameClient<Cpu> for ImageFrameFields<'_> {
         fn GetFrameIndexForImage(
             &self,
             image: &crate::runtime::paint::CpuPaintImage,
@@ -18888,7 +18889,7 @@ pub(crate) mod source_tile_manager_runtime {
         resources::RasterColorSpace,
     };
     use std::sync::{Arc, Weak};
-    impl<R: CpuSkiaBackend> TileManagerInitialization<Cpu<R>> for Runtime<'_, R> {
+    impl TileManagerInitialization<Cpu> for Runtime<'_> {
         fn CreateImageController(
             &mut self,
             origin: Arc<dyn SequencedTaskRunner>,
@@ -18929,7 +18930,7 @@ pub(crate) mod source_tile_manager_runtime {
             self.execution.RepeatingCommand(owner, alive, command)
         }
     }
-    impl<R: CpuSkiaBackend> TileTraceContext for Runtime<'_, R> {
+    impl TileTraceContext for Runtime<'_> {
         fn MakeDictIntoImplicitSnapshotWithCategory<V: PropertyTrace>(
             &self,
             category: &str,
@@ -18950,7 +18951,7 @@ pub(crate) mod source_tile_manager_runtime {
     impl crate::cc::tiles::tile_manager::TileManagerRasterFlush for RasterFlush {
         fn FlushTileRasterGraphiteCommands(&self) {}
     }
-    impl<R: CpuSkiaBackend> Runtime<'_, R> {
+    impl Runtime<'_> {
         fn CheckRasterProvider(&self, id: RasterBufferProviderId) {
             let provider = self
                 .raster_provider
@@ -18961,12 +18962,12 @@ pub(crate) mod source_tile_manager_runtime {
                 "same native source raster provider"
             );
         }
-        fn ResourcePool(&self, id: ResourcePoolId) -> &ResourcePool<Cpu<R>> {
+        fn ResourcePool(&self, id: ResourcePoolId) -> &ResourcePool<Cpu> {
             let pool = self.pool.as_deref().expect("source resource pool");
             assert_eq!(pool.identity(), id, "same native resident resource pool");
             pool
         }
-        fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool<Cpu<R>> {
+        fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool<Cpu> {
             let pool = self.pool.as_deref_mut().expect("source resource pool");
             assert_eq!(pool.identity(), id, "same native resident resource pool");
             pool
@@ -18974,23 +18975,23 @@ pub(crate) mod source_tile_manager_runtime {
         fn RasterBufferProvider(
             &mut self,
             id: RasterBufferProviderId,
-        ) -> &mut dyn RasterBufferProvider<Cpu<R>> {
+        ) -> &mut dyn RasterBufferProvider<Cpu> {
             self.CheckRasterProvider(id);
             self.raster_provider.as_deref_mut().unwrap().0.as_mut()
         }
-        fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController<Cpu<R>> {
+        fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController<Cpu> {
             self.execution.images.ImageController(id)
         }
         fn DecodedImageTracker(
             &mut self,
             id: DecodedImageTrackerId,
-        ) -> &mut dyn DecodedImageTracker<Cpu<R>> {
+        ) -> &mut dyn DecodedImageTracker<Cpu> {
             self.execution.images.DecodedImageTracker(id)
         }
         fn CheckerImageTracker(
             &mut self,
             id: CheckerImageTrackerId,
-        ) -> &mut dyn CheckerImageTracker<Cpu<R>> {
+        ) -> &mut dyn CheckerImageTracker<Cpu> {
             self.execution.images.CheckerImageTracker(id)
         }
         fn DestroyImageController(&mut self, id: ImageControllerId) {
@@ -19006,16 +19007,16 @@ pub(crate) mod source_tile_manager_runtime {
             &mut self,
             cache: Option<ImageDecodeCacheId>,
             target: &crate::runtime::paint::TargetColorParams,
-            settings: PlaybackImageProviderSettings<Cpu<R>>,
-        ) -> CpuPlaybackImageProvider<R> {
+            settings: PlaybackImageProviderSettings<Cpu>,
+        ) -> CpuPlaybackImageProvider<SkRegion> {
             self.execution
                 .images
                 .CreatePlaybackImageProvider(cache, target, settings)
         }
         fn CreatePaintWorkletImageProvider(
             &mut self,
-            records:<Cpu<R> as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::PaintWorkletRecordMap,
-        ) -> CpuWorkletProvider<R> {
+            records:<Cpu as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::PaintWorkletRecordMap,
+        ) -> CpuWorkletProvider<SkRegion> {
             self.execution
                 .images
                 .CreatePaintWorkletImageProvider(records)
@@ -19024,10 +19025,10 @@ pub(crate) mod source_tile_manager_runtime {
             &mut self,
             provider: RasterBufferProviderId,
             pool_id: ResourcePoolId,
-            resource: &InUsePoolResource<Cpu<R>>,
+            resource: &InUsePoolResource<Cpu>,
             content: u64,
             previous: u64,
-        ) -> Option<crate::runtime::paint::TileRasterBuffer<R>> {
+        ) -> Option<crate::runtime::paint::TileRasterBuffer> {
             self.CheckRasterProvider(provider);
             let pool = self.pool.as_deref_mut().expect("source resource pool");
             assert_eq!(pool.identity(), pool_id, "same source pool");
@@ -19061,7 +19062,7 @@ pub(crate) mod source_tile_manager_runtime {
             self.CheckRasterProvider(id);
             Arc::new(RasterFlush)
         }
-        fn TestSharedImageInterface(&self) -> &dyn PoolSharedImageInterface<Cpu<R>> {
+        fn TestSharedImageInterface(&self) -> &dyn PoolSharedImageInterface<Cpu> {
             &self.execution.shared_images
         }
         fn TaskManagerServices(
@@ -19273,15 +19274,15 @@ pub(crate) mod source_tile_manager_runtime {
     use crate::cc::tiles::eviction_tile_priority_queue::EvictionTilePriorityQueue;
     use crate::cc::tiles::raster_tile_priority_queue::{RasterTilePriorityQueue, Type};
     use crate::cc::tiles::tile_priority::{TreePriority, WhichTree};
-    struct CurrentFullPictureNotification<'a, 'p, R: CpuSkiaBackend> {
+    struct CurrentFullPictureNotification<'a, 'p> {
         parts:
-            &'a mut crate::cc::layers::picture_layer_impl::PictureTileNotificationParts<'p, Cpu<R>>,
-        push: &'a mut dyn LayerImplPushContext<Types = Cpu<R>>,
+            &'a mut crate::cc::layers::picture_layer_impl::PictureTileNotificationParts<'p, Cpu>,
+        push: &'a mut dyn LayerImplPushContext<Types = Cpu>,
     }
-    impl<R: CpuSkiaBackend> HostPictureNotification<Cpu<R>>
-        for CurrentFullPictureNotification<'_, '_, R>
+    impl HostPictureNotification<Cpu>
+        for CurrentFullPictureNotification<'_, '_>
     {
-        fn NotifyTileStateChanged(&mut self, tile: &Tile<Cpu<R>>, damage: bool) {
+        fn NotifyTileStateChanged(&mut self, tile: &Tile<Cpu>, damage: bool) {
             self.parts.Notify(tile, damage, self.push)
         }
         fn layer(&self) -> &dyn PictureLayerDisplayRead {
@@ -19291,8 +19292,8 @@ pub(crate) mod source_tile_manager_runtime {
             self.parts.should_batch_updated_tiles()
         }
     }
-    impl<R: CpuSkiaBackend> Runtime<'_, R> {
-        fn TileByIdMutable(&mut self, id: TileId) -> &mut Tile<Cpu<R>> {
+    impl Runtime<'_> {
+        fn TileByIdMutable(&mut self, id: TileId) -> &mut Tile<Cpu> {
             Self::TilingMutableIn(
                 [
                     self.active.as_deref_mut(),
@@ -19308,7 +19309,7 @@ pub(crate) mod source_tile_manager_runtime {
             &mut self,
             id: TileId,
             pool: ResourcePoolId,
-        ) -> (&mut Tile<Cpu<R>>, &mut ResourcePool<Cpu<R>>) {
+        ) -> (&mut Tile<Cpu>, &mut ResourcePool<Cpu>) {
             let pool_ref = self.pool.as_deref_mut().expect("source pool");
             assert_eq!(pool_ref.identity(), pool);
             let tiling = Self::TilingMutableIn(
@@ -19322,7 +19323,7 @@ pub(crate) mod source_tile_manager_runtime {
             );
             (tiling.TileByIdMutable(id), pool_ref)
         }
-        fn TileRasterSourceAndPool(&mut self,id:TileId,source:PictureLayerTilingId,pool:ResourcePoolId)->(&Tile<Cpu<R>>,&<Cpu<R> as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource,&mut ResourcePool<Cpu<R>>){
+        fn TileRasterSourceAndPool(&mut self,id:TileId,source:PictureLayerTilingId,pool:ResourcePoolId)->(&Tile<Cpu>,&<Cpu as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource,&mut ResourcePool<Cpu>){
             let pool_ref = self.pool.as_deref_mut().expect("source pool");
             assert_eq!(pool_ref.identity(), pool);
             let trees = [
@@ -19344,7 +19345,7 @@ pub(crate) mod source_tile_manager_runtime {
             rect: Rect,
             client: TileManagerClientId,
             checker: CheckerImageTrackerId,
-        ) -> ImagePartitionParts<'_, Cpu<R>> {
+        ) -> ImagePartitionParts<'_, Cpu> {
             self.CheckClient(client);
             let tiling = Self::FindTilingIn(
                 [
@@ -19394,7 +19395,7 @@ pub(crate) mod source_tile_manager_runtime {
             usage: ContentColorUsage,
         ) -> HostTargetColorParams<RasterColorSpace> {
             self.CheckClient(client);
-            TargetColorParamsForHost::<Cpu<R>>(*self.sink, usage, self.services, || {
+            TargetColorParamsForHost::<Cpu>(*self.sink, usage, self.services, || {
                 self.pending
                     .as_deref()
                     .or(self.active.as_deref())
@@ -19405,7 +19406,7 @@ pub(crate) mod source_tile_manager_runtime {
         fn GetMSAASampleCountForRaster(
             &self,
             client: TileManagerClientId,
-            list: &crate::runtime::paint::ContentDisplayItemList<R>,
+            list: &crate::runtime::paint::ContentDisplayItemList<SkRegion>,
         ) -> i32 {
             self.CheckClient(client);
             RasterMSAASampleCountForHost(
@@ -19462,10 +19463,10 @@ pub(crate) mod source_tile_manager_runtime {
             client: TileManagerClientId,
             priority: TreePriority,
             kind: Type,
-        ) -> Box<dyn RasterTilePriorityQueue<Cpu<R>>> {
+        ) -> Box<dyn RasterTilePriorityQueue<Cpu>> {
             self.CheckClient(client);
             self.WithQueries(|queries| {
-                <dyn RasterTilePriorityQueue<Cpu<R>>>::Create(
+                <dyn RasterTilePriorityQueue<Cpu>>::Create(
                     HostPictureQueueLayers::new(queries.active.as_ref()),
                     HostPictureQueueLayers::new(queries.pending.as_ref()),
                     priority,
@@ -19477,7 +19478,7 @@ pub(crate) mod source_tile_manager_runtime {
         fn BuildEvictionQueue(
             &mut self,
             client: TileManagerClientId,
-        ) -> Box<EvictionTilePriorityQueue<Cpu<R>>> {
+        ) -> Box<EvictionTilePriorityQueue<Cpu>> {
             self.CheckClient(client);
             self.WithQueries(|queries| {
                 let mut queue = Box::new(EvictionTilePriorityQueue::new());
@@ -19491,7 +19492,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn NotifyReadyToActivate(&mut self, client: TileManagerClientId) {
             self.CheckClient(client);
-            NotifyReadyToActivateForLiveParts::<Cpu<R>>(
+            NotifyReadyToActivateForLiveParts::<Cpu>(
                 *self.pending_fully_painted,
                 self.delegate,
                 self.services,
@@ -19499,11 +19500,11 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn NotifyReadyToDraw(&mut self, client: TileManagerClientId) {
             self.CheckClient(client);
-            NotifyReadyToDrawForLiveParts::<Cpu<R>>(self.likely_draw, self.delegate, self.services)
+            NotifyReadyToDrawForLiveParts::<Cpu>(self.likely_draw, self.delegate, self.services)
         }
         fn NotifyAllTileTasksCompleted(&mut self, client: TileManagerClientId) {
             self.CheckClient(client);
-            NotifyAllTileTasksCompletedForLiveParts::<Cpu<R>>(
+            NotifyAllTileTasksCompletedForLiveParts::<Cpu>(
                 self.settings,
                 self.global,
                 self.image_cache,
@@ -19524,7 +19525,7 @@ pub(crate) mod source_tile_manager_runtime {
             skip: bool,
         ) {
             self.CheckClient(client);
-            let promises = RequestRedrawForHost::<Cpu<R>>(
+            let promises = RequestRedrawForHost::<Cpu>(
                 self.settings,
                 self.delegate,
                 self.monitors,
@@ -19556,7 +19557,7 @@ pub(crate) mod source_tile_manager_runtime {
             &mut self,
             client: TileManagerClientId,
             pool_id: ResourcePoolId,
-            body: impl for<'s> FnOnce(ResourceIterationParts<'s, Cpu<R>>) -> Output,
+            body: impl for<'s> FnOnce(ResourceIterationParts<'s, Cpu>) -> Output,
         ) -> Output {
             self.CheckClient(client);
             let mut body = Some(body);
@@ -19620,16 +19621,16 @@ pub(crate) mod source_tile_manager_runtime {
         }
     }
 
-    fn NotifyOnTree<R: CpuSkiaBackend>(
-        tree: &mut LayerTreeImpl<Cpu<R>>,
+    fn NotifyOnTree(
+        tree: &mut LayerTreeImpl<Cpu>,
         active_id: LayerTreeId,
         id: TileId,
         layer_id: i32,
-        external: Option<&Tile<Cpu<R>>>,
+        external: Option<&Tile<Cpu>>,
         damage: bool,
         redraw: bool,
         environment: &dyn HostPictureReadEnvironment,
-        host: &mut HostPictureNotificationParts<'_, Cpu<R>>,
+        host: &mut HostPictureNotificationParts<'_, Cpu>,
     ) {
         use crate::adapter::layer_tree_impl::LayerTreeLayerStorage;
         let (layers, fields) = tree.SplitLayerTreeFields();
@@ -19640,7 +19641,7 @@ pub(crate) mod source_tile_manager_runtime {
             let Some(picture) = layer.AsPictureLayerMut() else {
                 return;
             };
-            let mut push = ResourcePush::<R> {
+            let mut push = ResourcePush {
                 id: fields.id,
                 active: active_id,
                 settings: host.settings,
@@ -19669,11 +19670,11 @@ pub(crate) mod source_tile_manager_runtime {
             }
         });
     }
-    impl<R: CpuSkiaBackend> Runtime<'_, R> {
+    impl Runtime<'_> {
         fn NotifyTileStateChanged(
             &mut self,
             client: TileManagerClientId,
-            tile: &Tile<Cpu<R>>,
+            tile: &Tile<Cpu>,
             damage: bool,
             redraw: bool,
         ) {
@@ -19704,14 +19705,14 @@ pub(crate) mod source_tile_manager_runtime {
             &mut self,
             id: TileId,
             layer_id: i32,
-            external: Option<&Tile<Cpu<R>>>,
+            external: Option<&Tile<Cpu>>,
             damage: bool,
             redraw: bool,
         ) {
             // Source: cc/trees/layer_tree_host_impl.cc:2068-2080. The source's
             // non-owning tiling pointer is resolved through its actual pending
             // or active Picture, and detached tilings retain source early exit.
-            let tree_for_id = |tree: Option<&LayerTreeImpl<Cpu<R>>>| {
+            let tree_for_id = |tree: Option<&LayerTreeImpl<Cpu>>| {
                 tree.and_then(|tree| tree.LayerById(layer_id))
                     .and_then(|layer| layer.AsPictureLayer())
                     .and_then(|picture| {
@@ -19766,9 +19767,9 @@ pub(crate) mod source_tile_manager_runtime {
         }
     }
 
-    impl<R: CpuSkiaBackend> TileManagerRuntime<Cpu<R>> for Runtime<'_, R> {
+    impl TileManagerRuntime<Cpu> for Runtime<'_> {
         fn UnregisterDumpProvider(&mut self, owner: TileManagerId) {
-            Runtime::<R>::UnregisterDumpProvider(self, owner)
+            Runtime::UnregisterDumpProvider(self, owner)
         }
         fn OnceCommand(
             &self,
@@ -19776,17 +19777,17 @@ pub(crate) mod source_tile_manager_runtime {
             lifetime: Weak<()>,
             command: TileManagerCommand,
         ) -> crate::adapter::task_runner::OnceClosure {
-            Runtime::<R>::OnceCommand(self, owner, lifetime, command)
+            Runtime::OnceCommand(self, owner, lifetime, command)
         }
         fn CheckRasterFinishedQueries(&mut self, id: RasterQueryQueueId) -> bool {
-            Runtime::<R>::CheckRasterFinishedQueries(self, id)
+            Runtime::CheckRasterFinishedQueries(self, id)
         }
         fn IsResourceReadyToDrawForTile(
             &mut self,
             provider: RasterBufferProviderId,
             tile: TileId,
         ) -> bool {
-            Runtime::<R>::IsResourceReadyToDrawForTile(self, provider, tile)
+            Runtime::IsResourceReadyToDrawForTile(self, provider, tile)
         }
         fn SetReadyToDrawCallbackForTiles(
             &mut self,
@@ -19795,7 +19796,7 @@ pub(crate) mod source_tile_manager_runtime {
             callback: crate::adapter::task_runner::OnceClosure,
             previous_callback_id: u64,
         ) -> u64 {
-            Runtime::<R>::SetReadyToDrawCallbackForTiles(
+            Runtime::SetReadyToDrawCallbackForTiles(
                 self,
                 provider,
                 resources,
@@ -19806,16 +19807,16 @@ pub(crate) mod source_tile_manager_runtime {
         fn TaskManagerServices(
             &self,
         ) -> Arc<dyn crate::adapter::raster_task::TileTaskManagerServices> {
-            Runtime::<R>::TaskManagerServices(self)
+            Runtime::TaskManagerServices(self)
         }
         fn DestroyCheckerImageTracker(&mut self, id: CheckerImageTrackerId) {
-            Runtime::<R>::DestroyCheckerImageTracker(self, id)
+            Runtime::DestroyCheckerImageTracker(self, id)
         }
         fn DestroyDecodedImageTracker(&mut self, id: DecodedImageTrackerId) {
-            Runtime::<R>::DestroyDecodedImageTracker(self, id)
+            Runtime::DestroyDecodedImageTracker(self, id)
         }
         fn DestroyImageController(&mut self, id: ImageControllerId) {
-            Runtime::<R>::DestroyImageController(self, id)
+            Runtime::DestroyImageController(self, id)
         }
         fn ImagePartitionParts(
             &mut self,
@@ -19824,8 +19825,8 @@ pub(crate) mod source_tile_manager_runtime {
             enclosing_rect: Rect,
             client: TileManagerClientId,
             checker: CheckerImageTrackerId,
-        ) -> ImagePartitionParts<'_, Cpu<R>> {
-            Runtime::<R>::ImagePartitionParts(
+        ) -> ImagePartitionParts<'_, Cpu> {
+            Runtime::ImagePartitionParts(
                 self,
                 source_tiling,
                 tile,
@@ -19838,52 +19839,52 @@ pub(crate) mod source_tile_manager_runtime {
             &mut self,
             client: TileManagerClientId,
             pool: ResourcePoolId,
-            body: impl for<'s> FnOnce(ResourceIterationParts<'s, Cpu<R>>) -> Output,
+            body: impl for<'s> FnOnce(ResourceIterationParts<'s, Cpu>) -> Output,
         ) -> Output {
-            Runtime::<R>::WithTilesWithResourceIterator(self, client, pool, body)
+            Runtime::WithTilesWithResourceIterator(self, client, pool, body)
         }
         fn GetTargetColorParams(
             &self,
             client: TileManagerClientId,
-            usage: <Cpu<R> as TileManagerTypes>::ContentColorUsage,
-        ) -> <Cpu<R> as TileManagerTypes>::TargetColorParams {
-            Runtime::<R>::GetTargetColorParams(self, client, usage)
+            usage: <Cpu as TileManagerTypes>::ContentColorUsage,
+        ) -> <Cpu as TileManagerTypes>::TargetColorParams {
+            Runtime::GetTargetColorParams(self, client, usage)
         }
         fn GetTileFormat(
             &self,
             client: TileManagerClientId,
         ) -> crate::adapter::resource_types::SharedImageFormat {
-            Runtime::<R>::GetTileFormat(self, client)
+            Runtime::GetTileFormat(self, client)
         }
         fn GraphTrace(&self) -> &dyn crate::cc::tiles::tile_manager::TileManagerGraphTrace {
-            Runtime::<R>::GraphTrace(self)
+            Runtime::GraphTrace(self)
         }
         fn ShouldRecordSubsampledMetric(&self, sampling_rate: f32) -> bool {
-            Runtime::<R>::ShouldRecordSubsampledMetric(self, sampling_rate)
+            Runtime::ShouldRecordSubsampledMetric(self, sampling_rate)
         }
         fn TraceBeginDefault(&self, event: &'static str) {
-            Runtime::<R>::TraceBeginDefault(self, event)
+            Runtime::TraceBeginDefault(self, event)
         }
         fn TraceEndWithState(
             &self,
             state: impl FnOnce() -> crate::adapter::property_types::TracedValueJSON,
         ) {
-            Runtime::<R>::TraceEndWithState(self, state)
+            Runtime::TraceEndWithState(self, state)
         }
         fn LogError(&self, message: &'static str) {
-            Runtime::<R>::LogError(self, message)
+            Runtime::LogError(self, message)
         }
         fn HistogramBoolean(&self, name: &'static str, value: bool) {
-            Runtime::<R>::HistogramBoolean(self, name, value)
+            Runtime::HistogramBoolean(self, name, value)
         }
         fn HistogramMemoryMB(&self, name: &'static str, value: i64) {
-            Runtime::<R>::HistogramMemoryMB(self, name, value)
+            Runtime::HistogramMemoryMB(self, name, value)
         }
         fn TraceBeginOnTrack(&self, event: &'static str, track: TileManagerTraceTrack) {
-            Runtime::<R>::TraceBeginOnTrack(self, event, track)
+            Runtime::TraceBeginOnTrack(self, event, track)
         }
         fn TraceEndOnTrack(&self, track: TileManagerTraceTrack) {
-            Runtime::<R>::TraceEndOnTrack(self, track)
+            Runtime::TraceEndOnTrack(self, track)
         }
         fn TraceInstantOnTrack(
             &self,
@@ -19891,19 +19892,19 @@ pub(crate) mod source_tile_manager_runtime {
             track: TileManagerTraceTrack,
             state: impl FnOnce() -> Option<crate::adapter::property_types::TracedValueJSON>,
         ) {
-            Runtime::<R>::TraceInstantOnTrack(self, event, track, state)
+            Runtime::TraceInstantOnTrack(self, event, track, state)
         }
         fn TestSharedImageInterface(
             &self,
-        ) -> &dyn crate::adapter::resource_pool::PoolSharedImageInterface<Cpu<R>> {
-            Runtime::<R>::TestSharedImageInterface(self)
+        ) -> &dyn crate::adapter::resource_pool::PoolSharedImageInterface<Cpu> {
+            Runtime::TestSharedImageInterface(self)
         }
         fn TraceScopeWithArgs(
             &self,
             event: &'static str,
             arguments: impl FnOnce() -> Vec<TileManagerTraceArgument>,
         ) -> Box<dyn TileManagerTraceScope> {
-            Runtime::<R>::TraceScopeWithArgs(self, event, arguments)
+            Runtime::TraceScopeWithArgs(self, event, arguments)
         }
         fn AllTilesDoneCommand(
             &self,
@@ -19911,47 +19912,47 @@ pub(crate) mod source_tile_manager_runtime {
             lifetime: Weak<()>,
             start_time: TimeTicks,
         ) -> Box<dyn FnOnce(bool) + Send> {
-            Runtime::<R>::AllTilesDoneCommand(self, owner, lifetime, start_time)
+            Runtime::AllTilesDoneCommand(self, owner, lifetime, start_time)
         }
         fn RasterQueryCapability(
             &self,
             id: RasterQueryQueueId,
         ) -> Arc<dyn crate::cc::tiles::tile_manager::TileManagerRasterQueryQueue> {
-            Runtime::<R>::RasterQueryCapability(self, id)
+            Runtime::RasterQueryCapability(self, id)
         }
         fn RasterFlushCapability(
             &self,
             id: RasterBufferProviderId,
         ) -> Arc<dyn crate::cc::tiles::tile_manager::TileManagerRasterFlush> {
-            Runtime::<R>::RasterFlushCapability(self, id)
+            Runtime::RasterFlushCapability(self, id)
         }
         fn FeatureEnabled(&self, feature: TileManagerFeature) -> bool {
-            Runtime::<R>::FeatureEnabled(self, feature)
+            Runtime::FeatureEnabled(self, feature)
         }
         fn ReclaimDelayInSeconds(&self) -> i64 {
-            Runtime::<R>::ReclaimDelayInSeconds(self)
+            Runtime::ReclaimDelayInSeconds(self)
         }
         fn Now(&self) -> TimeTicks {
-            Runtime::<R>::Now(self)
+            Runtime::Now(self)
         }
         fn NowWithClock(&self, clock: PoolClockId) -> TimeTicks {
-            Runtime::<R>::NowWithClock(self, clock)
+            Runtime::NowWithClock(self, clock)
         }
         fn RasterBufferProvider(
             &mut self,
             id: RasterBufferProviderId,
-        ) -> &mut dyn RasterBufferProvider<Cpu<R>> {
-            Runtime::<R>::RasterBufferProvider(self, id)
+        ) -> &mut dyn RasterBufferProvider<Cpu> {
+            Runtime::RasterBufferProvider(self, id)
         }
         fn AcquireRasterBufferForResource(
             &mut self,
             provider: RasterBufferProviderId,
             pool: ResourcePoolId,
-            resource: &InUsePoolResource<Cpu<R>>,
+            resource: &InUsePoolResource<Cpu>,
             resource_content_id: u64,
             previous_content_id: u64,
-        ) -> Option<<Cpu<R> as TileManagerTypes>::RasterBuffer> {
-            Runtime::<R>::AcquireRasterBufferForResource(
+        ) -> Option<<Cpu as TileManagerTypes>::RasterBuffer> {
+            Runtime::AcquireRasterBufferForResource(
                 self,
                 provider,
                 pool,
@@ -19965,50 +19966,50 @@ pub(crate) mod source_tile_manager_runtime {
         tile: TileId,
         source_tiling: crate::adapter::tile::PictureLayerTilingId,
         pool: ResourcePoolId,
-        ) -> (&Tile<Cpu<R>>, &<Cpu<R> as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource, &mut ResourcePool<Cpu<R>>){
-            Runtime::<R>::TileRasterSourceAndPool(self, tile, source_tiling, pool)
+        ) -> (&Tile<Cpu>, &<Cpu as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource, &mut ResourcePool<Cpu>){
+            Runtime::TileRasterSourceAndPool(self, tile, source_tiling, pool)
         }
         fn GetMSAASampleCountForRaster(
             &self,
             client: TileManagerClientId,
-            display_list: &<<Cpu<R> as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as TileManagerRasterSource<Cpu<R>>>::DisplayItemList,
+            display_list: &<<Cpu as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::RasterSource as TileManagerRasterSource<Cpu>>::DisplayItemList,
         ) -> i32 {
-            Runtime::<R>::GetMSAASampleCountForRaster(self, client, display_list)
+            Runtime::GetMSAASampleCountForRaster(self, client, display_list)
         }
         fn WorkerDiagnostics(
             &self,
         ) -> Arc<dyn crate::cc::tiles::tile_manager::TileManagerWorkerDiagnostics> {
-            Runtime::<R>::WorkerDiagnostics(self)
+            Runtime::WorkerDiagnostics(self)
         }
         fn CreatePlaybackImageProvider(
             &mut self,
             cache: Option<ImageDecodeCacheId>,
-            target: &<Cpu<R> as TileManagerTypes>::TargetColorParams,
-            settings: PlaybackImageProviderSettings<Cpu<R>>,
-        ) -> <Cpu<R> as TileManagerTypes>::PlaybackImageProvider {
-            Runtime::<R>::CreatePlaybackImageProvider(self, cache, target, settings)
+            target: &<Cpu as TileManagerTypes>::TargetColorParams,
+            settings: PlaybackImageProviderSettings<Cpu>,
+        ) -> <Cpu as TileManagerTypes>::PlaybackImageProvider {
+            Runtime::CreatePlaybackImageProvider(self, cache, target, settings)
         }
         fn CreatePaintWorkletImageProvider(
             &mut self,
-            records: <Cpu<R> as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::PaintWorkletRecordMap,
-        ) -> <Cpu<R> as TileManagerTypes>::PaintWorkletImageProvider {
-            Runtime::<R>::CreatePaintWorkletImageProvider(self, records)
+            records: <Cpu as crate::adapter::picture_layer_tiling::PictureLayerTilingTypes>::PaintWorkletRecordMap,
+        ) -> <Cpu as TileManagerTypes>::PaintWorkletImageProvider {
+            Runtime::CreatePaintWorkletImageProvider(self, records)
         }
         fn TileAndPool(
             &mut self,
             tile: TileId,
             pool: ResourcePoolId,
-        ) -> (&mut Tile<Cpu<R>>, &mut ResourcePool<Cpu<R>>) {
-            Runtime::<R>::TileAndPool(self, tile, pool)
+        ) -> (&mut Tile<Cpu>, &mut ResourcePool<Cpu>) {
+            Runtime::TileAndPool(self, tile, pool)
         }
         fn NotifyTileStateChanged(
             &mut self,
             client: TileManagerClientId,
-            tile: &Tile<Cpu<R>>,
+            tile: &Tile<Cpu>,
             update_damage: bool,
             set_needs_redraw: bool,
         ) {
-            Runtime::<R>::NotifyTileStateChanged(
+            Runtime::NotifyTileStateChanged(
                 self,
                 client,
                 tile,
@@ -20023,7 +20024,7 @@ pub(crate) mod source_tile_manager_runtime {
             update_damage: bool,
             set_needs_redraw: bool,
         ) {
-            Runtime::<R>::NotifyTileStateChangedById(
+            Runtime::NotifyTileStateChangedById(
                 self,
                 client,
                 tile,
@@ -20032,16 +20033,16 @@ pub(crate) mod source_tile_manager_runtime {
             )
         }
         fn NotifyReadyToActivate(&mut self, client: TileManagerClientId) {
-            Runtime::<R>::NotifyReadyToActivate(self, client)
+            Runtime::NotifyReadyToActivate(self, client)
         }
         fn NotifyReadyToDraw(&mut self, client: TileManagerClientId) {
-            Runtime::<R>::NotifyReadyToDraw(self, client)
+            Runtime::NotifyReadyToDraw(self, client)
         }
         fn NotifyAllTileTasksCompleted(&mut self, client: TileManagerClientId) {
-            Runtime::<R>::NotifyAllTileTasksCompleted(self, client)
+            Runtime::NotifyAllTileTasksCompleted(self, client)
         }
         fn HasPendingTree(&mut self, client: TileManagerClientId) -> bool {
-            Runtime::<R>::HasPendingTree(self, client)
+            Runtime::HasPendingTree(self, client)
         }
         fn SetNeedsRedraw(
             &mut self,
@@ -20049,49 +20050,49 @@ pub(crate) mod source_tile_manager_runtime {
             animation_only: bool,
             skip_if_inside_draw: bool,
         ) {
-            Runtime::<R>::SetNeedsRedraw(self, client, animation_only, skip_if_inside_draw)
+            Runtime::SetNeedsRedraw(self, client, animation_only, skip_if_inside_draw)
         }
         fn SetIsLikelyToRequireADraw(&mut self, client: TileManagerClientId, value: bool) {
-            Runtime::<R>::SetIsLikelyToRequireADraw(self, client, value)
+            Runtime::SetIsLikelyToRequireADraw(self, client, value)
         }
         fn RequestImplSideInvalidationForCheckerImagedTiles(
             &mut self,
             client: TileManagerClientId,
         ) {
-            Runtime::<R>::RequestImplSideInvalidationForCheckerImagedTiles(self, client)
+            Runtime::RequestImplSideInvalidationForCheckerImagedTiles(self, client)
         }
-        fn ResourcePool(&self, id: ResourcePoolId) -> &ResourcePool<Cpu<R>> {
-            Runtime::<R>::ResourcePool(self, id)
+        fn ResourcePool(&self, id: ResourcePoolId) -> &ResourcePool<Cpu> {
+            Runtime::ResourcePool(self, id)
         }
-        fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool<Cpu<R>> {
-            Runtime::<R>::ResourcePoolMutable(self, id)
+        fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool<Cpu> {
+            Runtime::ResourcePoolMutable(self, id)
         }
-        fn TileByIdMutable(&mut self, id: TileId) -> &mut Tile<Cpu<R>> {
-            Runtime::<R>::TileByIdMutable(self, id)
+        fn TileByIdMutable(&mut self, id: TileId) -> &mut Tile<Cpu> {
+            Runtime::TileByIdMutable(self, id)
         }
         fn BuildRasterQueue(
             &mut self,
             client: TileManagerClientId,
             tree_priority: TreePriority,
             kind: Type,
-        ) -> Box<dyn RasterTilePriorityQueue<Cpu<R>>> {
-            Runtime::<R>::BuildRasterQueue(self, client, tree_priority, kind)
+        ) -> Box<dyn RasterTilePriorityQueue<Cpu>> {
+            Runtime::BuildRasterQueue(self, client, tree_priority, kind)
         }
         fn BuildEvictionQueue(
             &mut self,
             client: TileManagerClientId,
-        ) -> Box<EvictionTilePriorityQueue<Cpu<R>>> {
-            Runtime::<R>::BuildEvictionQueue(self, client)
+        ) -> Box<EvictionTilePriorityQueue<Cpu>> {
+            Runtime::BuildEvictionQueue(self, client)
         }
         fn TraceScope(&self, event: &'static str) -> Box<dyn TileManagerTraceScope> {
-            Runtime::<R>::TraceScope(self, event)
+            Runtime::TraceScope(self, event)
         }
         fn TraceInstant(
             &self,
             event: &'static str,
             state: impl FnOnce() -> Option<crate::adapter::property_types::TracedValueJSON>,
         ) {
-            Runtime::<R>::TraceInstant(self, event, state)
+            Runtime::TraceInstant(self, event, state)
         }
         fn HistogramDuration(
             &self,
@@ -20101,25 +20102,25 @@ pub(crate) mod source_tile_manager_runtime {
             max: TimeDelta,
             buckets: usize,
         ) {
-            Runtime::<R>::HistogramDuration(self, name, value, min, max, buckets)
+            Runtime::HistogramDuration(self, name, value, min, max, buckets)
         }
     }
 
-    impl<R: CpuSkiaBackend> TileManagerImages<Cpu<R>> for Runtime<'_, R> {
-        fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController<Cpu<R>> {
-            Runtime::<R>::ImageController(self, id)
+    impl TileManagerImages<Cpu> for Runtime<'_> {
+        fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController<Cpu> {
+            Runtime::ImageController(self, id)
         }
         fn DecodedImageTracker(
             &mut self,
             id: DecodedImageTrackerId,
-        ) -> &mut dyn DecodedImageTracker<Cpu<R>> {
-            Runtime::<R>::DecodedImageTracker(self, id)
+        ) -> &mut dyn DecodedImageTracker<Cpu> {
+            Runtime::DecodedImageTracker(self, id)
         }
         fn CheckerImageTracker(
             &mut self,
             id: CheckerImageTrackerId,
-        ) -> &mut dyn CheckerImageTracker<Cpu<R>> {
-            Runtime::<R>::CheckerImageTracker(self, id)
+        ) -> &mut dyn CheckerImageTracker<Cpu> {
+            Runtime::CheckerImageTracker(self, id)
         }
     }
 }
@@ -20127,14 +20128,14 @@ pub(crate) mod source_tile_manager_runtime {
 /// Source: cc/trees/layer_tree_host_impl.cc:877-903,1618-1647,4534-4565.
 /// Only native fields are split here; TileManager retains every scheduling,
 /// completion, priority and resource-lifetime decision in its source body.
-pub(crate) fn WithCpuTileManagerContext<R: crate::runtime::types::CpuSkiaBackend, Output>(
-    host: &mut LayerTreeHostImpl<crate::runtime::types::CpuCompositorTypes<R>>,
-    context: &mut HostImplContext<'_, crate::runtime::types::CpuCompositorTypes<R>>,
+pub(crate) fn WithCpuTileManagerContext<Output>(
+    host: &mut LayerTreeHostImpl<crate::runtime::types::CpuCompositorTypes<SkRegion>>,
+    context: &mut HostImplContext<'_, crate::runtime::types::CpuCompositorTypes<SkRegion>>,
     body: impl FnOnce(
         &mut crate::cc::tiles::tile_manager::TileManager<
-            crate::runtime::types::CpuCompositorTypes<R>,
+            crate::runtime::types::CpuCompositorTypes<SkRegion>,
         >,
-        &mut source_tile_manager_runtime::Runtime<'_, R>,
+        &mut source_tile_manager_runtime::Runtime<'_>,
     ) -> Output,
 ) -> Output {
     use crate::adapter::layer_tree_impl::LayerTreeLayer;
@@ -20224,9 +20225,9 @@ pub(crate) fn WithCpuTileManagerContext<R: crate::runtime::types::CpuSkiaBackend
 /// Source: cc/trees/layer_tree_host_impl.cc:4351-4382. Safe raw-pointer
 /// mapping: all identities name the actual source-owned pool/provider/cache.
 /// The task runner clones only its single allocation's native lifetime handle.
-pub(crate) fn ConfigureCpuTileManagerResources<R: crate::runtime::types::CpuSkiaBackend>(
-    host: &mut LayerTreeHostImpl<crate::runtime::types::CpuCompositorTypes<R>>,
-    context: &mut HostImplContext<'_, crate::runtime::types::CpuCompositorTypes<R>>,
+pub(crate) fn ConfigureCpuTileManagerResources(
+    host: &mut LayerTreeHostImpl<crate::runtime::types::CpuCompositorTypes<SkRegion>>,
+    context: &mut HostImplContext<'_, crate::runtime::types::CpuCompositorTypes<SkRegion>>,
 ) {
     use crate::adapter::tile_manager::{
         ImageDecodeCacheId, RasterBufferProviderId, RasterQueryQueueId,
@@ -20234,7 +20235,7 @@ pub(crate) fn ConfigureCpuTileManagerResources<R: crate::runtime::types::CpuSkia
     use crate::cc::{
         raster::task_graph_runner::TaskGraphRunner, tiles::tile_manager::RasterCompletion,
     };
-    type Cpu<R> = crate::runtime::types::CpuCompositorTypes<R>;
+    type Cpu = crate::runtime::types::CpuCompositorTypes<SkRegion>;
     let pool = host.resource_pool_.as_deref().map(|pool| pool.identity());
     let cache = host
         .image_decode_cache_holder_
@@ -20249,7 +20250,7 @@ pub(crate) fn ConfigureCpuTileManagerResources<R: crate::runtime::types::CpuSkia
         .as_deref()
         .map(|queries| RasterQueryQueueId(queries as *const _ as usize as u64));
     let use_gpu = host.raster_caps_.use_gpu_rasterization;
-    let runner: std::sync::Arc<dyn TaskGraphRunner<RasterCompletion<Cpu<R>>>> =
+    let runner: std::sync::Arc<dyn TaskGraphRunner<RasterCompletion<Cpu>>> =
         if host.is_synchronous_single_threaded_ {
             host.single_thread_synchronous_task_graph_runner_
                 .as_deref()
@@ -20427,13 +20428,13 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
 // Source: cc/trees/layer_tree_host_impl.cc:5557-5564;
 // cc/tiles/prioritized_tile.cc:30-42. Raw pointer identities are resolved only
 // against the current resident tree/Set/Tiling allocations for this one call.
-pub(crate) fn TraceCpuPrioritizedTile<R: crate::runtime::types::CpuSkiaBackend>(
+pub(crate) fn TraceCpuPrioritizedTile(
     tile: &crate::cc::tiles::prioritized_tile::PrioritizedTile,
-    trees: [Option<&LayerTreeImpl<crate::runtime::types::CpuCompositorTypes<R>>>; 3],
-    value: &mut <crate::runtime::types::CpuCompositorTypes<R> as HostImplTypes>::HostTraceValue,
-    trace: &dyn HostImplHServices<crate::runtime::types::CpuCompositorTypes<R>>,
+    trees: [Option<&LayerTreeImpl<crate::runtime::types::CpuCompositorTypes<SkRegion>>>; 3],
+    value: &mut <crate::runtime::types::CpuCompositorTypes<SkRegion> as HostImplTypes>::HostTraceValue,
+    trace: &dyn HostImplHServices<crate::runtime::types::CpuCompositorTypes<SkRegion>>,
 ) {
-    type Cpu<R> = crate::runtime::types::CpuCompositorTypes<R>;
+    type Cpu = crate::runtime::types::CpuCompositorTypes<SkRegion>;
     struct Trace<'a, B: HostImplTypes>(&'a dyn HostImplHServices<B>);
     impl<B: HostImplTypes> crate::adapter::tile::TileTraceContext for Trace<'_, B> {
         fn MakeDictIntoImplicitSnapshotWithCategory<
@@ -20483,7 +20484,7 @@ pub(crate) fn TraceCpuPrioritizedTile<R: crate::runtime::types::CpuSkiaBackend>(
                     tiling.TileById(id),
                     tiling.raster_source(),
                     value,
-                    &Trace::<Cpu<R>>(trace),
+                    &Trace::<Cpu>(trace),
                 );
                 return;
             }
@@ -20497,7 +20498,7 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
     // Rust borrow split only: lend the original H allocation and temporarily
     // move the same nullable event Box. Every delegate callback synchronously
     // borrows the actual Host. Restore event ownership before propagating panic.
-    fn WithLiveAnimation<R>(
+    fn WithLiveAnimation<SkRegion>(
         &mut self,
         context: &mut HostImplContext<'_, B>,
         callback: impl FnOnce(
@@ -20505,8 +20506,8 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
             LayerTreeHostId,
             Option<&mut B::HostMutatorEvents>,
             &mut dyn crate::adapter::animation_host::AnimationMutationTarget,
-        ) -> R,
-    ) -> R {
+        ) -> SkRegion,
+    ) -> SkRegion {
         let mut events = self.mutator_events_.take();
         let owner = self.owner_id_;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -20599,12 +20600,12 @@ where
 // cc/layers/picture_layer_impl.cc:105-109 and implicit member destructors.
 // Rust borrow split for destruction only: detached unique layer owners remain
 // on this stack while their actual sibling twins and resident manager are lent.
-pub(crate) fn ShutdownCpuResidentTree<R: crate::runtime::types::CpuSkiaBackend>(
-    host: &mut LayerTreeHostImpl<crate::runtime::types::CpuCompositorTypes<R>>,
+pub(crate) fn ShutdownCpuResidentTree(
+    host: &mut LayerTreeHostImpl<crate::runtime::types::CpuCompositorTypes<SkRegion>>,
     id: crate::adapter::layer_tree_impl::LayerTreeId,
-    context: &mut HostImplContext<'_, crate::runtime::types::CpuCompositorTypes<R>>,
+    context: &mut HostImplContext<'_, crate::runtime::types::CpuCompositorTypes<SkRegion>>,
 ) {
-    use crate::runtime::types::CpuCompositorTypes as Cpu;
+    type Cpu = crate::runtime::types::CpuCompositorTypes<SkRegion>;
 
     // Source: cc/trees/layer_tree_impl.cc:182-187 and the implicit
     // unique_ptr<LayerImpl> destructors owned by LayerTreeImpl.  Use the same
@@ -20615,10 +20616,10 @@ pub(crate) fn ShutdownCpuResidentTree<R: crate::runtime::types::CpuSkiaBackend>(
     // destructor contract during Host shutdown.
     let owner = host.owner_id_;
     let active = host.active_tree_.as_ref().map(|tree| tree.id) == Some(id);
-    let shutdown = |tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<Cpu<R>>,
+    let shutdown = |tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<Cpu>,
                     tree_context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<
         '_,
-        Cpu<R>,
+        Cpu,
     >| {
         let layers = tree.DetachLayers();
         tree.DestroyDetachedLayers(layers, tree_context);

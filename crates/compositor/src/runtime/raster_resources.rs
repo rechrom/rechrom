@@ -87,7 +87,7 @@ impl RasterPoolImages {
         }
     }
 }
-impl<R: CpuSkiaBackend> PoolSharedImageInterface<CpuCompositorTypes<R>> for RasterPoolImages {
+impl PoolSharedImageInterface<CpuCompositorTypes<SkRegion>> for RasterPoolImages {
     fn CreateSharedImage(
         &self,
         descriptor: SharedImageDescriptor<'_, RasterColorSpace>,
@@ -156,7 +156,7 @@ impl RasterBufferProvider<CpuCompositorTypes<SkRegion>> for ExternalRasterBuffer
         pool: &mut ResourcePool<CpuCompositorTypes<SkRegion>>,
         resource_content_id: u64,
         previous_content_id: u64,
-    ) -> Option<TileRasterBuffer<SkRegion>> {
+    ) -> Option<TileRasterBuffer> {
         // Source boundary: cc/raster/zero_copy_raster_buffer_provider.cc:38-55.
         // The current host-readable branch installs the real backing before playback,
         // then records that same image's creation sync token. Installation

@@ -3,6 +3,7 @@
 //! Inherent reads of the live node handles (Blink's `const XPaintPropertyNode*`
 //! member calls); PendingLayer, PropertyTreeManager and PaintArtifactCompositor
 //! call them directly.
+use crate::commit::skia_region::SkRegion;
 use super::*;
 use crate::adapter::{
     input_types::ElementId,
@@ -10,7 +11,7 @@ use crate::adapter::{
 };
 use crate::{
     adapter::geometry::{RRectF, RectF, Vector2dF},
-    runtime::types::PaintSkiaBackend,
+    commit::skia_value_backend::PaintSkiaBackend,
 };
 fn element(id: foundation::CompositorElementId) -> ElementId {
     let id = id.GetInternalValue();

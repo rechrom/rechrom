@@ -27,13 +27,13 @@ use layerize::mutation::{LayerizeMutation, LayerizeUpdateInput};
 pub use layerize::host::MainFrameResult;
 
 /// The main half of the Page compositor: Blink's LayerTreeView role.
-pub(crate) type MainLayerize = layerize::LayerizeEngine<MainFamily>;
-pub(crate) type MainProxy = layerize::host::ProxyMain<MainFamily>;
+pub(crate) type MainLayerize = layerize::LayerizeEngine;
+pub(crate) type MainProxy = layerize::host::ProxyMain;
 /// The ProxyMain -> ProxyImpl and ProxyImpl -> ProxyMain tasks and the posted
 /// BeginMainFrameAndCommitState of the main family.
-pub(crate) type MainToImplTask = layerize::commit::proxy::MainToImpl<MainFamily>;
-pub(crate) type ImplToMainTask = layerize::commit::proxy::ImplToMain<MainFamily>;
-pub(crate) type BeginMainFrameState = layerize::commit::proxy::BeginMainFrameAndCommitState<MainFamily>;
+pub(crate) type MainToImplTask = layerize::commit::proxy::MainToImpl;
+pub(crate) type ImplToMainTask = layerize::commit::proxy::ImplToMain;
+pub(crate) type BeginMainFrameState = layerize::commit::proxy::BeginMainFrameAndCommitState;
 
 pub type MainToImplQueue =layerize::commit::proxy::ProxyTaskQueue<MainToImplTask>;
 pub type ImplToMainQueue = layerize::commit::proxy::ProxyTaskQueue<ImplToMainTask>;
@@ -130,8 +130,7 @@ impl PageDomainServices {
                 // protected-sequence waits return immediately
                 // (layer_tree_host.cc:521-522).
                 impl_on_owner_sequence: in_process,
-                sink: endpoint.clone()
-                    as Arc<dyn layerize::commit::main_effects::MainHostEffectSink>,
+                sink: endpoint.clone(),
             },
         )
         .map_err(|error| io::Error::other(error.to_string()))?;
@@ -189,7 +188,7 @@ impl PageDomainServices {
     }
     fn MainEndpoint(
         &self,
-    ) -> &Arc<layerize::host::ProxyMainEndpoint<MainFamily>> {
+    ) -> &Arc<layerize::host::ProxyMainEndpoint> {
         self.proxy_main_endpoint
             .get()
             .expect("created main compositor half")
@@ -284,7 +283,7 @@ impl PageDomainServices {
     /// The Send + Sync request side of ProxyMain, for frame sources.
     pub(super) fn MainCompositorRequests(
         &self,
-    ) -> Option<Arc<layerize::host::ProxyMainEndpoint<MainFamily>>>
+    ) -> Option<Arc<layerize::host::ProxyMainEndpoint>>
     {
         self.proxy_main_endpoint.get().cloned()
     }
@@ -701,7 +700,7 @@ pub(super) fn ImplNotificationEffect(
 struct EffectClient {
     effects: Vec<CompositorMainThreadEffect>,
 }
-impl ProxyMainClient<MainFamily> for EffectClient {
+impl ProxyMainClient for EffectClient {
     fn CommitDeferralChanged(
         &mut self,
         deferred: bool,
@@ -758,7 +757,7 @@ struct LifecycleClient<'a> {
     now: Arc<PageCompositorExecutor>,
     update_rendering: &'a mut dyn FnMut(Vec<CompositorMainThreadEffect>),
 }
-impl ProxyMainClient<MainFamily> for LifecycleClient<'_> {
+impl ProxyMainClient for LifecycleClient<'_> {
     fn CommitDeferralChanged(&mut self, deferred: bool, reason: layerize::commit::paint_holding::PaintHoldingReason) {
         self.effects.CommitDeferralChanged(deferred, reason)
     }
@@ -789,7 +788,7 @@ impl ProxyMainClient<MainFamily> for LifecycleClient<'_> {
         self.effects.DidCompositorScroll(effect)
     }
 }
-impl MainFrameClient<MainFamily> for LifecycleClient<'_> {
+impl MainFrameClient for LifecycleClient<'_> {
     fn Now(&self) -> scroll_animation::TimeTicks {
         self.now.Now()
     }

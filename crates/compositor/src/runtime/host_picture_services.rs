@@ -10,6 +10,7 @@
 //! These objects contain only explicit feature values and native diagnostic/
 //! resource capabilities. They retain no Host, tree, layer, tile or Page.
 
+use crate::runtime::skia::SkRegion;
 use super::{
     client_resources::RasterClientResources,
     host::{TraceValue, TraceValueBackend},
@@ -289,15 +290,15 @@ impl HostPictureTileServices for CpuHostPictureTileServices {
 
 /// External effects used by PictureLayerImpl while the actual Picture, tiling
 /// and TileManager remain borrowed by the translated host call.
-pub(crate) struct CpuHostPictureMutationServices<R: CpuSkiaBackend> {
+pub(crate) struct CpuHostPictureMutationServices {
     lifecycle: Arc<HostLifecycle>,
-    tile_execution: Arc<Mutex<TileExecution<R>>>,
+    tile_execution: Arc<Mutex<TileExecution>>,
 }
 
-impl<R: CpuSkiaBackend> CpuHostPictureMutationServices<R> {
+impl CpuHostPictureMutationServices {
     pub(crate) fn new(
         lifecycle: Arc<HostLifecycle>,
-        tile_execution: Arc<Mutex<TileExecution<R>>>,
+        tile_execution: Arc<Mutex<TileExecution>>,
     ) -> Self {
         Self {
             lifecycle,
@@ -306,7 +307,7 @@ impl<R: CpuSkiaBackend> CpuHostPictureMutationServices<R> {
     }
 }
 
-impl<R: CpuSkiaBackend> HostPictureMutationServices for CpuHostPictureMutationServices<R> {
+impl HostPictureMutationServices for CpuHostPictureMutationServices {
     fn RequestImplSideInvalidation(
         &mut self,
         delegate: HostImplDelegateId,
@@ -329,14 +330,14 @@ impl<R: CpuSkiaBackend> HostPictureMutationServices for CpuHostPictureMutationSe
     }
 }
 
-pub(crate) struct CpuPictureLayerServices<R: CpuSkiaBackend> {
+pub(crate) struct CpuPictureLayerServices {
     features: Arc<HostPictureFeatures>,
     events: Arc<dyn EventSink>,
     resources: RasterClientResources,
-    marker: std::marker::PhantomData<fn() -> R>,
+    marker: std::marker::PhantomData<fn() -> SkRegion>,
 }
 
-impl<R: CpuSkiaBackend> CpuPictureLayerServices<R> {
+impl CpuPictureLayerServices {
     pub(crate) fn new(
         features: Arc<HostPictureFeatures>,
         events: Arc<dyn EventSink>,
@@ -351,7 +352,7 @@ impl<R: CpuSkiaBackend> CpuPictureLayerServices<R> {
     }
 }
 
-impl<R: CpuSkiaBackend> TileBasedTrace for CpuPictureLayerServices<R> {
+impl TileBasedTrace for CpuPictureLayerServices {
     fn CheckerboardTrace(&self, missing_tile_count: i32) {
         self.events.HistogramCount(
             "Compositing.Renderer.CheckerboardedTiles",
@@ -360,7 +361,7 @@ impl<R: CpuSkiaBackend> TileBasedTrace for CpuPictureLayerServices<R> {
     }
 }
 
-impl<R: CpuSkiaBackend> LayerImplServices<CpuCompositorTypes<R>> for CpuPictureLayerServices<R> {
+impl LayerImplServices<CpuCompositorTypes<SkRegion>> for CpuPictureLayerServices {
     fn NextStableIdSequenceValue(&self) -> i32 {
         // Source AtomicSequenceNumber starts at zero; source adds one.
         NEXT_STABLE_LAYER_ID.fetch_add(1, Ordering::Relaxed) + 1
@@ -401,14 +402,14 @@ impl<R: CpuSkiaBackend> LayerImplServices<CpuCompositorTypes<R>> for CpuPictureL
     }
     fn TryComputeTransform2dScaleComponents(
         &self,
-        transform: &super::geometry::Transform<R>,
+        transform: &super::geometry::Transform<SkRegion>,
     ) -> Option<Vector2dF> {
         transform
             .as_source()
             .TryComputeTransform2dScaleComponents()
             .map(|value| Vector2dF::new(value.x(), value.y()))
     }
-    fn ComputeApproximateMaxScale(&self, transform: &super::geometry::Transform<R>) -> f32 {
+    fn ComputeApproximateMaxScale(&self, transform: &super::geometry::Transform<SkRegion>) -> f32 {
         // Source: ui/gfx/geometry/transform_util.cc:181-184.
         let unit = transform.as_source().MapRect(foundation::gfx::RectF::new(
             foundation::gfx::PointF::new(0.0, 0.0),
@@ -418,8 +419,8 @@ impl<R: CpuSkiaBackend> LayerImplServices<CpuCompositorTypes<R>> for CpuPictureL
     }
 }
 
-impl<R: CpuSkiaBackend> PictureLayerImplServices<CpuCompositorTypes<R>>
-    for CpuPictureLayerServices<R>
+impl PictureLayerImplServices<CpuCompositorTypes<SkRegion>>
+    for CpuPictureLayerServices
 {
     fn AllocateTilingSetId(
         &mut self,

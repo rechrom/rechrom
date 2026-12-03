@@ -349,7 +349,7 @@ impl<'manager, 'context, 'client> PropertyTreeManager<'manager, 'context, 'clien
         transform: &TransformPaintPropertyNode,
         layer_context: &mut LayerContext<'_>,
     ) -> bool {
-        let Some(scroll_node) = ScrollPaintPropertyNodeForTransform(transform) else {
+        let Some(scroll_node) = ScrollNodeForTransform(transform) else {
             return false;
         };
         let cc_scroll_node_id = scroll_node.CcNodeId(
@@ -567,7 +567,7 @@ impl<'manager, 'context, 'client> PropertyTreeManager<'manager, 'context, 'clien
         &self,
         scroll_translation: &TransformPaintPropertyNode,
     ) -> MainThreadRepaintReasons {
-        let scroll = ScrollPaintPropertyNodeForTransform(scroll_translation)
+        let scroll = ScrollNodeForTransform(scroll_translation)
             .expect("scroll translation must retain its Paint scroll node");
         let mut reasons = MainThreadRepaintReasons::default();
         if scroll.CompositedScrollingNotPreferred() {
@@ -909,7 +909,7 @@ impl<'manager, 'context, 'client> PropertyTreeManager<'manager, 'context, 'clien
                 .Services()
                 .ScrollingContentsCullRectOnScrollNodeEnabled()
             {
-                let scroll_node = ScrollPaintPropertyNodeForTransform(transform_node)
+                let scroll_node = ScrollNodeForTransform(transform_node)
                     .expect("scroll translation must retain its Paint scroll node");
                 UpdateCcScrollingContentsCullRect(
                     self.layer_context_
@@ -1026,7 +1026,7 @@ impl<'manager, 'context, 'client> PropertyTreeManager<'manager, 'context, 'clien
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:678-687.
     pub fn EnsureCompositorScrollNode(&mut self, scroll_translation: &TransformPaintPropertyNode) -> i32 {
-        let scroll_node = ScrollPaintPropertyNodeForTransform(scroll_translation)
+        let scroll_node = ScrollNodeForTransform(scroll_translation)
             .expect("scroll translation must retain its Paint scroll node");
         let scroll_id = self.EnsureCompositorScrollNodeInternal(&scroll_node);
         let translation = scroll_translation.Get2dTranslation();
@@ -1108,7 +1108,7 @@ impl<'manager, 'context, 'client> PropertyTreeManager<'manager, 'context, 'clien
             return kSecondaryRootPropertyNodeId;
         }
 
-        let id = ScrollPaintPropertyNodeForTransform(scroll_translation)
+        let id = ScrollNodeForTransform(scroll_translation)
             .expect("scroll translation must retain its Paint scroll node")
             .CcNodeId(self.new_sequence_number_);
         id
@@ -1904,7 +1904,7 @@ impl<'manager, 'context, 'client> PropertyTreeManager<'manager, 'context, 'clien
             return;
         }
         for transform in transforms {
-            if let Some(scroll) = ScrollPaintPropertyNodeForTransform(transform) {
+            if let Some(scroll) = ScrollNodeForTransform(transform) {
                 if self
                     .anchor_position_adjustment_container_ids_
                     .contains(&scroll.GetCompositorElementId())

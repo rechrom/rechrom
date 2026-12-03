@@ -212,7 +212,7 @@ impl ContentLayerClientImpl {
     // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.cc:98-114.
     pub fn UpdateCcPictureLayer(
         &mut self,
-        pending: &PendingLayer<MainFamily>,
+        pending: &PendingLayer,
         property_state_for_paint: PropertyTreeState,
         c: &mut LayerContext<'_>,
         services: &PaintServices,
@@ -593,7 +593,7 @@ impl ContentLayerClientRef {
     }
     pub fn UpdateCcPictureLayer(
         &self,
-        pending: &PendingLayer<MainFamily>,
+        pending: &PendingLayer,
         state: PropertyTreeState,
         c: &mut LayerContext<'_>,
         services: &PaintServices,

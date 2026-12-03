@@ -6,6 +6,7 @@
 //! behind `SharedImageBackend`. This module does not allocate pixels or
 //! implement a second resource pool.
 
+use crate::runtime::skia::SkRegion;
 use super::types::{CpuCompositorTypes, CpuSkiaBackend};
 use crate::adapter::{
     geometry::Size,
@@ -53,7 +54,7 @@ impl crate::adapter::layer_tree_host_impl::HostUISharedImage<RasterSyncToken>
     }
 }
 
-impl<R: CpuSkiaBackend> ResourcePoolTypes for CpuCompositorTypes<R> {
+impl ResourcePoolTypes for CpuCompositorTypes<SkRegion> {
     type ColorSpace = RasterColorSpace;
     type SyncToken = RasterSyncToken;
     type SharedImage = RasterSharedImage;

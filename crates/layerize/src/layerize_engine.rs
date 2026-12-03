@@ -24,14 +24,13 @@ use crate::{
         proxy::ProtectedCommitLease,
         property_tree_services::{PropertyTreeFeatures, PropertyTreesOwnerId},
         skia_region::SkRegion,
+        view_transition_request::ViewTransitionElementResourceRects,
         MainFamily,
     },
     runtime::{
         main_endpoint::EngineMainEndpoint,
         main_frame_lifecycle::MainFrameLifecycle,
-        main_host::{
-            LayerTreeHost, ViewTransitionElementResourceRects,
-        },
+        main_host::LayerTreeHost,
         pac_scroll::{PacScrollCallbacks, PacScrollEffects},
         paint::{
             CpuPaintRecord, CpuPaintValueServices, NewCpuMainPaintServices, PaintArtifact,

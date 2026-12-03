@@ -2,6 +2,7 @@
 //! TileManagerRasterSource, discardable-image facets) and gfx AxisTransform2d.
 //! The values live in layerize::commit::paint; the micro-benchmark and the
 //! main Layer service bundle in layerize::runtime::paint.
+use crate::runtime::skia::SkRegion;
 use super::{ContentDisplayItemList, RasterDebugName, RasterSourceStorage};
 use crate::{
     adapter::{
@@ -12,8 +13,8 @@ use crate::{
     runtime::types::CpuSkiaBackend,
 };
 use std::sync::Arc;
-impl<R: CpuSkiaBackend> PictureRasterSource for RasterSourceStorage<R> {
-    type DisplayItemList = ContentDisplayItemList<R>;
+impl PictureRasterSource for RasterSourceStorage<SkRegion> {
+    type DisplayItemList = ContentDisplayItemList<SkRegion>;
     fn GetDisplayItemList(&self) -> &Option<Arc<Self::DisplayItemList>> {
         &self.display_list
     }
@@ -47,12 +48,12 @@ impl<R: CpuSkiaBackend> PictureRasterSource for RasterSourceStorage<R> {
         }
     }
 }
-impl<R: CpuSkiaBackend>
+impl
     crate::adapter::tile_manager::TileManagerRasterSource<
-        crate::runtime::types::CpuCompositorTypes<R>,
-    > for RasterSourceStorage<R>
+        crate::runtime::types::CpuCompositorTypes<SkRegion>,
+    > for RasterSourceStorage<SkRegion>
 {
-    type DisplayItemList = ContentDisplayItemList<R>;
+    type DisplayItemList = ContentDisplayItemList<SkRegion>;
     type DebugName<'a>
         = RasterDebugName<'a>
     where
@@ -82,10 +83,10 @@ impl<R: CpuSkiaBackend>
             .GetColorIfSolidInRect(rect, color, max_ops)
     }
 }
-impl<R: CpuSkiaBackend>
+impl
     crate::adapter::picture_layer_impl::PictureDisplayItemListFor<
-        crate::runtime::types::CpuCompositorTypes<R>,
-    > for ContentDisplayItemList<R>
+        crate::runtime::types::CpuCompositorTypes<SkRegion>,
+    > for ContentDisplayItemList<SkRegion>
 {
     fn GenerateDiscardableImageMap(
         &self,
@@ -93,7 +94,7 @@ impl<R: CpuSkiaBackend>
         decoding: Option<&mut crate::adapter::picture_layer_impl::PictureImageDecodingModeMap>,
         worklets: Option<
             &mut crate::adapter::picture_layer_impl::PicturePaintWorkletInputs<
-                crate::runtime::types::CpuCompositorTypes<R>,
+                crate::runtime::types::CpuCompositorTypes<SkRegion>,
             >,
         >,
     ) -> Arc<super::CpuDiscardableImageMap> {
@@ -102,9 +103,9 @@ impl<R: CpuSkiaBackend>
         ))
     }
 }
-impl<R: CpuSkiaBackend>
+impl
     crate::adapter::picture_layer_impl::PictureDiscardableImageMap<
-        crate::runtime::types::CpuCompositorTypes<R>,
+        crate::runtime::types::CpuCompositorTypes<SkRegion>,
     > for super::CpuDiscardableImageMap
 {
     fn empty(&self) -> bool {

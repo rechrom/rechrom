@@ -443,7 +443,7 @@ impl LayerObject for PictureLayer {
         if self.base_.transform_tree_index(c) == kInvalidPropertyNodeId {
             return;
         }
-        let mut inverse = Transform<SkRegion>::default();
+        let mut inverse = Transform::<SkRegion>::default();
         if !PropertyTreeTransform::GetInverse(&self.base_.ScreenSpaceTransform(c), &mut inverse) {
             return;
         }
@@ -464,7 +464,7 @@ impl LayerObject for PictureLayer {
             {
                 return;
             }
-            let mut inverse_outer = Transform<SkRegion>::default();
+            let mut inverse_outer = Transform::<SkRegion>::default();
             if !PropertyTreeTransform::GetInverse(
                 &outer.WithSourceRef(c, |object, c| object.base().ScreenSpaceTransform(c)),
                 &mut inverse_outer,

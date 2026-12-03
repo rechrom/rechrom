@@ -1,6 +1,7 @@
 //! Impl half of the production Paint value capabilities. The main paint
 //! services (`CpuMainPaintServices`: PAC, chunk conversion, GeometryMapper,
 //! main Layer services) are owned by layerize's LayerizeEngine.
+use crate::runtime::skia::SkRegion;
 use super::types::{CpuCompositorTypes, CpuSkiaBackend};
 use layerize::commit::paint::CpuPaintValueServices;
 use std::sync::Arc;
@@ -10,16 +11,16 @@ use std::sync::Arc;
 /// replay committed PaintRecords with (cc/tiles/software_image_decode_cache.cc,
 /// cc/raster/raster_source.cc). It shares the value capability with the main
 /// half (cc/paint is used by both threads) and holds nothing main-owned.
-pub struct CpuImplPaintServices<R: CpuSkiaBackend> {
-    values: Arc<dyn CpuPaintValueServices<R>>,
+pub struct CpuImplPaintServices {
+    values: Arc<dyn CpuPaintValueServices<SkRegion>>,
 }
-impl<R: CpuSkiaBackend> CpuImplPaintServices<R> {
+impl CpuImplPaintServices {
     /// The impl half's lease of the main services' shared value capability
     /// (`LayerizeEngine::PaintValues`).
-    pub fn new(values: Arc<dyn CpuPaintValueServices<R>>) -> Self {
+    pub fn new(values: Arc<dyn CpuPaintValueServices<SkRegion>>) -> Self {
         Self { values }
     }
-    pub(crate) fn PaintValues(&self) -> Arc<dyn CpuPaintValueServices<R>> {
+    pub(crate) fn PaintValues(&self) -> Arc<dyn CpuPaintValueServices<SkRegion>> {
         self.values.clone()
     }
 }

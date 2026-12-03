@@ -1,6 +1,7 @@
 // Copyright 2015 The Chromium Authors. BSD-style license in LICENSE.
 // Source: third_party/blink/renderer/platform/graphics/paint/raster_invalidator.h:1-74;
 // Source: third_party/blink/renderer/platform/graphics/paint/raster_invalidator.cc:1-24.
+use crate::commit::transform::Transform;
 use super::{
     display_item_raster_invalidator::{
         rect_known_to_be_opaque, scrollbar_needs_update_display, visual_rect,
@@ -16,7 +17,7 @@ use crate::{
     },
     commit::skia_region::SkRegion,
     runtime::{
-        geometry::Transform,
+        
         paint::{
             CpuGeometryMapper, DisplayItem, EffectNode, PaintArtifact, PaintChunk,
             PaintChunkSubset, PropertyTreeState,

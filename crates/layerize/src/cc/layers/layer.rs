@@ -4,6 +4,7 @@
 // found in the LICENSE file.
 // Source: cc/layers/layer.h:1-62; cc/layers/layer.cc:1-46.
 // Includes, export guards, forward declarations and namespaces map to modules.
+use crate::commit::push_properties::LayerValue as _;
 use crate::commit::transform::Transform;
 use crate::commit::skia_region::SkRegion;
 use paint_artifact::cc::paint::filter_operations::FilterOperations;
@@ -3262,7 +3263,7 @@ impl Layer {
     ) -> impl std::ops::Deref<Target = Transform<SkRegion>> + '_ {
         match self.layer_tree_inputs(c) {
             Some(v) => ReadOrDefault::Read(LiveFieldRead::new(v, |v| &v.transform)),
-            None => ReadOrDefault::Default(Transform<SkRegion>::default()),
+            None => ReadOrDefault::Default(Transform::<SkRegion>::default()),
         }
     }
     // Source: cc/layers/layer.h:453-456.

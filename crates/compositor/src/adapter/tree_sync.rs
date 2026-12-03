@@ -43,22 +43,22 @@ pub trait SyncMainLayer<B: SyncTypes> {
     fn id(&self, c: &MainLayerContext<'_>) -> i32;
     fn transform_tree_index_is_valid(
         &self,
-        trees: &MainPropertyTreesFor<B>,
+        trees: &layerize::commit::PropertyTreesFor<layerize::commit::MainFamily>,
         c: &MainLayerContext<'_>,
     ) -> bool;
     fn effect_tree_index_is_valid(
         &self,
-        trees: &MainPropertyTreesFor<B>,
+        trees: &layerize::commit::PropertyTreesFor<layerize::commit::MainFamily>,
         c: &MainLayerContext<'_>,
     ) -> bool;
     fn clip_tree_index_is_valid(
         &self,
-        trees: &MainPropertyTreesFor<B>,
+        trees: &layerize::commit::PropertyTreesFor<layerize::commit::MainFamily>,
         c: &MainLayerContext<'_>,
     ) -> bool;
     fn scroll_tree_index_is_valid(
         &self,
-        trees: &MainPropertyTreesFor<B>,
+        trees: &layerize::commit::PropertyTreesFor<layerize::commit::MainFamily>,
         c: &MainLayerContext<'_>,
     ) -> bool;
     fn CreateLayerImpl(

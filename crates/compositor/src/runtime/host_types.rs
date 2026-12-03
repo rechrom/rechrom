@@ -3,6 +3,7 @@
 //! source escape hatches to the very same resident owner, never a projection.
 //! Assembly is atomic with the Layer/Picture/Host family because these source
 //! ownership bounds are mutually recursive and registered as one CPU family.
+use crate::runtime::skia::SkRegion;
 use super::{
     frame, frame_sink, input, metadata,
     types::{CpuCompositorTypes, CpuSkiaBackend},
@@ -14,7 +15,7 @@ use crate::adapter::{
     unbounded::UnboundedTypes,
 };
 
-impl<R: CpuSkiaBackend> InputHostTypes for CpuCompositorTypes<R> {
+impl InputHostTypes for CpuCompositorTypes<SkRegion> {
     type InputHandler = crate::cc::input::input_handler::InputHandler<Self>;
     type CompositorCommitData = crate::cc::trees::compositor_commit_data::CompositorCommitData;
     type MutatorHost = input::MutatorHost;
@@ -34,41 +35,41 @@ impl<R: CpuSkiaBackend> InputHostTypes for CpuCompositorTypes<R> {
         input::BeginMainFrameReason::kOther
     }
 }
-impl<R: CpuSkiaBackend> InputHandlerTypes for CpuCompositorTypes<R> {
+impl InputHandlerTypes for CpuCompositorTypes<SkRegion> {
     type TraceSpan = Box<dyn input::InputTraceSpan>;
-    type Transform = super::geometry::Transform<R>;
+    type Transform = super::geometry::Transform<SkRegion>;
     type Elasticity = Box<crate::cc::input::scroll_elasticity_helper::ScrollElasticityHelperImpl>;
 }
 /// This source client's address is represented by a stable owner-scoped id.
 /// It does not contain a callable Host/Page pointer and cannot own their state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnboundedClientIdentity(pub u64);
-pub type CpuFrame<R> = frame::CompositorFrame<
+pub type CpuFrame = frame::CompositorFrame<
     metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
-    frame::CompositorRenderPass<super::types::CpuFrameValues<R>>,
+    frame::CompositorRenderPass<super::types::CpuFrameValues<SkRegion>>,
     super::resources::RasterTransferableResource,
 >;
-impl<R: CpuSkiaBackend> UnboundedTypes for CpuCompositorTypes<R> {
+impl UnboundedTypes for CpuCompositorTypes<SkRegion> {
     type LocalSurfaceId = super::types::LocalSurfaceId;
     type ClientIdentity = UnboundedClientIdentity;
-    type Frame = CpuFrame<R>;
+    type Frame = CpuFrame;
     type FrameSink = frame_sink::FrameSink<Self>;
     type ReturnedResource = super::resources::RasterReturnedResource;
     type HitTestRegionList = HostHitTestRegionList<Self>;
     type BeginFrameSource = std::sync::Arc<dyn crate::adapter::scheduler_host::BeginFrameSource>;
     type RepeatingClosure = crate::adapter::task_runner::RepeatingClosure;
     type FrameTimingDetails = metadata::FrameTimingDetails;
-    type Transform = super::geometry::Transform<R>;
+    type Transform = super::geometry::Transform<SkRegion>;
 }
 
-impl<R: CpuSkiaBackend> HostImplTypes for CpuCompositorTypes<R> {
+impl HostImplTypes for CpuCompositorTypes<SkRegion> {
     fn TracePrioritizedTile(
         tile: &crate::cc::tiles::prioritized_tile::PrioritizedTile,
         trees: [Option<&crate::cc::trees::layer_tree_impl::LayerTreeImpl<Self>>; 3],
         value: &mut Self::HostTraceValue,
         trace: &dyn crate::adapter::layer_tree_host_impl::HostImplHServices<Self>,
     ) {
-        crate::cc::trees::layer_tree_host_impl::TraceCpuPrioritizedTile::<R>(
+        crate::cc::trees::layer_tree_host_impl::TraceCpuPrioritizedTile(
             tile, trees, value, trace,
         );
     }
@@ -82,7 +83,7 @@ impl<R: CpuSkiaBackend> HostImplTypes for CpuCompositorTypes<R> {
             &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment<Self>,
         ),
     ) {
-        super::host_picture::WithPictureContextParts::<R>(fields, callback)
+        super::host_picture::WithPictureContextParts(fields, callback)
     }
     fn WithLayerContextParts(
         fields: crate::adapter::host_picture::HostPictureFields<'_, Self>,
@@ -95,7 +96,7 @@ impl<R: CpuSkiaBackend> HostImplTypes for CpuCompositorTypes<R> {
             &mut dyn crate::adapter::layer_tree_impl::LayerTreeScrollbarRegistrationHost<Self>,
         ),
     ) {
-        super::host_picture::WithLayerContextParts::<R>(fields, registration, callback)
+        super::host_picture::WithLayerContextParts(fields, registration, callback)
     }
     fn CreateResidentTileManager(
         execution: &mut Self::TileExecution,
@@ -249,7 +250,7 @@ impl<R: CpuSkiaBackend> HostImplTypes for CpuCompositorTypes<R> {
     ) {
         manager.DidModifyTilePriorities()
     }
-    type TileExecution = super::tile_execution::TileExecution<R>;
+    type TileExecution = super::tile_execution::TileExecution;
     fn PrepareResidentTiles(
         host: &mut crate::cc::trees::layer_tree_host_impl::LayerTreeHostImpl<Self>,
         context: &mut crate::adapter::layer_tree_host_impl::HostImplContext<'_, Self>,
@@ -301,7 +302,7 @@ impl<R: CpuSkiaBackend> HostImplTypes for CpuCompositorTypes<R> {
         >,
     >;
     type RepeatingClosure = crate::adapter::task_runner::RepeatingClosure;
-    type RenderFrameMetadataObserver = super::host_owners::RenderFrameMetadataObserver<R>;
+    type RenderFrameMetadataObserver = super::host_owners::RenderFrameMetadataObserver<SkRegion>;
     type FrameTokenGenerator = metadata::FrameTokenGenerator;
     type ChildLocalSurfaceIdAllocator = super::host_owners::ChildLocalSurfaceIdAllocator;
     type PresentationFeedback = metadata::PresentationFeedback;
@@ -309,15 +310,15 @@ impl<R: CpuSkiaBackend> HostImplTypes for CpuCompositorTypes<R> {
     type SequenceChecker = super::host_owners::SequenceChecker;
     type CompositorFrameReportingController = super::host_metrics::ReportingController<Self>;
     type FrameSequenceTrackerCollection = super::host_metrics::FrameSequenceTrackers<Self>;
-    type PaintWorkletLayerPainter = super::host_owners::PaintWorkletLayerPainter<R>;
+    type PaintWorkletLayerPainter = super::host_owners::PaintWorkletLayerPainter;
     type AverageLagTrackingManager = super::host_owners::AverageLagTrackingManager;
     type EventsMetricsManager = super::host_owners::EventsMetricsManager;
     type ColorSpace = super::resources::RasterColorSpace;
     type ColorSpaceCache = super::host_owners::ColorSpaceCache;
-    type ThrottleTypes = super::host_owners::ThrottleTypes<R>;
+    type ThrottleTypes = super::host_owners::ThrottleTypes<SkRegion>;
 }
-impl<R: CpuSkiaBackend> crate::adapter::layer_tree_host_impl::HostImplDTypes
-    for CpuCompositorTypes<R>
+impl crate::adapter::layer_tree_host_impl::HostImplDTypes
+    for CpuCompositorTypes<SkRegion>
 {
     type TrackedElementFeature = metadata::TrackedElementFeature;
     type TrackedElementRect = metadata::TrackedElementRect;
@@ -334,24 +335,24 @@ impl<R: CpuSkiaBackend> crate::adapter::layer_tree_host_impl::HostImplDTypes
         super::debug::DebugContext::new(state)
     }
 }
-impl<R: CpuSkiaBackend> crate::adapter::layer_tree_host_impl::HostImplGTypes
-    for CpuCompositorTypes<R>
+impl crate::adapter::layer_tree_host_impl::HostImplGTypes
+    for CpuCompositorTypes<SkRegion>
 {
     type LayerTreeMutator = super::host_owners::LayerTreeMutator;
 }
-impl<R: CpuSkiaBackend> metadata::MetadataTypes for CpuCompositorTypes<R> {
+impl metadata::MetadataTypes for CpuCompositorTypes<SkRegion> {
     type MetadataValues = viz_common::SoftwareMetadataValues;
 }
-impl<R: CpuSkiaBackend> frame::FrameTypes for CpuCompositorTypes<R> {
-    type FrameValues = super::types::CpuFrameValues<R>;
+impl frame::FrameTypes for CpuCompositorTypes<SkRegion> {
+    type FrameValues = super::types::CpuFrameValues<SkRegion>;
 }
 
 /// This is a real canonical constructor call, compiled for the same family as
 /// the output frame/input/layer owners; all external capabilities are injected.
-pub fn CreateCpuHost<R: CpuSkiaBackend>(
-    init: super::host_services::HostInit<CpuCompositorTypes<R>>,
-    services: &mut super::host_services::CpuHostServices<CpuCompositorTypes<R>>,
-) -> crate::cc::trees::layer_tree_host_impl::LayerTreeHostImpl<CpuCompositorTypes<R>> {
+pub fn CreateCpuHost(
+    init: super::host_services::HostInit<CpuCompositorTypes<SkRegion>>,
+    services: &mut super::host_services::CpuHostServices<CpuCompositorTypes<SkRegion>>,
+) -> crate::cc::trees::layer_tree_host_impl::LayerTreeHostImpl<CpuCompositorTypes<SkRegion>> {
     services.CreateHost(init)
 }
 // Production (non-test) integration assertion, checked at module registration.
@@ -370,11 +371,11 @@ const _: fn() = || {
         super::host_services::HostInit<Cpu>,
         &mut super::host_services::CpuHostServices<Cpu>,
     ) -> crate::cc::trees::layer_tree_host_impl::LayerTreeHostImpl<Cpu> =
-        CreateCpuHost::<super::skia::SkRegion>;
+        CreateCpuHost;
 };
 
-impl<R: CpuSkiaBackend> crate::adapter::layer_tree_host_impl::HostImplCTypes
-    for CpuCompositorTypes<R>
+impl crate::adapter::layer_tree_host_impl::HostImplCTypes
+    for CpuCompositorTypes<SkRegion>
 {
     type PaintImage = super::paint::CpuPaintImage;
     type Tile = crate::cc::tiles::tile::Tile<Self>;
@@ -414,10 +415,10 @@ fn AssertCpuCanonicalQueueConstruction(
 }
 
 /// Actual client-only owner factory for the default pending-tree pipeline.
-pub fn CreateCpuClientHost<R: CpuSkiaBackend>(
-    init: super::host_services::HostInit<CpuCompositorTypes<R>>,
-    services: &mut super::host_services::CpuHostServices<CpuCompositorTypes<R>>,
-) -> crate::cc::trees::client_layer_tree_host_impl::ClientLayerTreeHostImpl<CpuCompositorTypes<R>> {
+pub fn CreateCpuClientHost(
+    init: super::host_services::HostInit<CpuCompositorTypes<SkRegion>>,
+    services: &mut super::host_services::CpuHostServices<CpuCompositorTypes<SkRegion>>,
+) -> crate::cc::trees::client_layer_tree_host_impl::ClientLayerTreeHostImpl<CpuCompositorTypes<SkRegion>> {
     services.CreateClientHost(init)
 }
 // A production proof of the normal client commit chain, including its genuine

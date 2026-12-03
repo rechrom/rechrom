@@ -24,7 +24,7 @@ impl<B: SyncTypes> SyncMainLayer<B> for LayerBorrow {
     }
     fn transform_tree_index_is_valid(
         &self,
-        p: &crate::adapter::layer_tree_impl::MainPropertyTreesFor<B>,
+        p: &layerize::commit::PropertyTreesFor<layerize::commit::MainFamily>,
         c: &MainLayerContext<'_>,
     ) -> bool {
         self.WithSourceRef(c, |layer, c| {
@@ -33,21 +33,21 @@ impl<B: SyncTypes> SyncMainLayer<B> for LayerBorrow {
     }
     fn effect_tree_index_is_valid(
         &self,
-        p: &crate::adapter::layer_tree_impl::MainPropertyTreesFor<B>,
+        p: &layerize::commit::PropertyTreesFor<layerize::commit::MainFamily>,
         c: &MainLayerContext<'_>,
     ) -> bool {
         self.WithSourceRef(c, |layer, c| layer.base().effect_tree_index_is_valid(p, c))
     }
     fn clip_tree_index_is_valid(
         &self,
-        p: &crate::adapter::layer_tree_impl::MainPropertyTreesFor<B>,
+        p: &layerize::commit::PropertyTreesFor<layerize::commit::MainFamily>,
         c: &MainLayerContext<'_>,
     ) -> bool {
         self.WithSourceRef(c, |layer, c| layer.base().clip_tree_index_is_valid(p, c))
     }
     fn scroll_tree_index_is_valid(
         &self,
-        p: &crate::adapter::layer_tree_impl::MainPropertyTreesFor<B>,
+        p: &layerize::commit::PropertyTreesFor<layerize::commit::MainFamily>,
         c: &MainLayerContext<'_>,
     ) -> bool {
         self.WithSourceRef(c, |layer, c| layer.base().scroll_tree_index_is_valid(p, c))
@@ -77,6 +77,7 @@ pub struct MainSynchronizationContext<'a, 'c, B: SyncTypes> {
     pub main: &'a mut MainLayerContext<'c>,
     pub host: MainLayerHostId,
     pub trace: &'a dyn SynchronizationTrace,
+    pub _family: std::marker::PhantomData<fn() -> B>,
 }
 impl<B: SyncTypes> SynchronizationTrace for MainSynchronizationContext<'_, '_, B> {
     fn TraceScope(&self, name: &str, count: Option<usize>) {

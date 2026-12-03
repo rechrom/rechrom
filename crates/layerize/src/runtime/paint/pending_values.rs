@@ -11,7 +11,7 @@ use crate::{
         layer_tree_impl::Color4f,
     },
     commit::skia_region::SkRegion,
-    runtime::types::PaintSkiaBackend,
+    commit::skia_value_backend::PaintSkiaBackend,
 };
 fn rect(r: paint_artifact::PaintRect) -> RectF {
     RectF::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
@@ -227,8 +227,8 @@ pub fn ArtifactPaintChunkCount(artifact: &PaintArtifact) -> usize {
 pub fn ArtifactClientDebugName(artifact: &PaintArtifact, client: usize) -> String {
     artifact.ClientDebugName(client).to_string()
 }
-pub fn ArtifactClientOwnerNodeId(artifact: &PaintArtifact, client: usize) -> crate::runtime::types::NodeId {
-    crate::runtime::types::NodeId(artifact.ClientOwnerNodeId(client))
+pub fn ArtifactClientOwnerNodeId(artifact: &PaintArtifact, client: usize) -> crate::commit::paint::NodeId {
+    crate::commit::paint::NodeId(artifact.ClientOwnerNodeId(client))
 }
 pub fn DisplayItemsForChunk<'a>(
     access: &'a ::paint::artifact::ArtifactAccess,

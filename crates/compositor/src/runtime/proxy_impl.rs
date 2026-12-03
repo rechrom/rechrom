@@ -334,6 +334,7 @@ impl EngineCore {
                 main: layer,
                 host: main_host,
                 trace: trace.as_ref(),
+                _family: std::marker::PhantomData,
             };
             host.FinishCommit(
                 &mut commit_state,

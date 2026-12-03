@@ -1,6 +1,7 @@
 //! The production CPU family's canonical Layer/LayerTree owner binding.
 //! Registered atomically when its source-backed Paint and live factories close;
 //! this file contains no placeholder owners, fallback algorithms or old core.
+use crate::runtime::skia::SkRegion;
 use super::{
     geometry::Transform,
     layer::CompositorLayer,
@@ -34,7 +35,7 @@ use layerize::commit::MainFamily;
 
 // The impl family reads the commit values the main family carries in their
 // own types (cc/trees/commit_state.h names one concrete type per value).
-impl<R: CpuSkiaBackend> layerize::commit::CommitTypes for CpuCompositorTypes<R> {
+impl layerize::commit::CommitTypes for CpuCompositorTypes<SkRegion> {
     type Transform = <MainFamily as layerize::commit::CommitTypes>::Transform;
     type RegionBackend = <MainFamily as layerize::commit::CommitTypes>::RegionBackend;
     type UIResourceBitmap = <MainFamily as layerize::commit::CommitTypes>::UIResourceBitmap;
@@ -55,7 +56,7 @@ impl<R: CpuSkiaBackend> layerize::commit::CommitTypes for CpuCompositorTypes<R> 
     type DelegatedInkMetadata = <MainFamily as layerize::commit::CommitTypes>::DelegatedInkMetadata;
     type ViewTransitionRequest = <MainFamily as layerize::commit::CommitTypes>::ViewTransitionRequest;
 }
-impl<R: CpuSkiaBackend> LayerTreeTypes for CpuCompositorTypes<R> {
+impl LayerTreeTypes for CpuCompositorTypes<SkRegion> {
     type Main = MainFamily;
     type Layer = CompositorLayer<Self>;
     type RenderSurface = crate::cc::layers::render_surface_impl::RenderSurfaceImpl<Self>;
@@ -154,14 +155,14 @@ impl<R: CpuSkiaBackend> LayerTreeTypes for CpuCompositorTypes<R> {
     type PaintImageId = crate::adapter::image_animation::PaintImageId;
     type PrioritizedTile = crate::cc::tiles::prioritized_tile::PrioritizedTile;
     type AnimatedImageDriverMap = crate::adapter::image_animation::AnimatedImageDriverMap;
-    type DisplayItemList = super::paint::ContentDisplayItemList<R>;
+    type DisplayItemList = super::paint::ContentDisplayItemList<SkRegion>;
     type ContentColorUsage = crate::adapter::layer_tree_host_impl::ContentColorUsage;
     type TargetColorParams = crate::adapter::layer_tree_host_impl::HostTargetColorParams<
         super::resources::RasterColorSpace,
     >;
 }
-impl<R: CpuSkiaBackend> layerize::commit::push_properties::PushPropertiesTypes
-    for CpuCompositorTypes<R>
+impl layerize::commit::push_properties::PushPropertiesTypes
+    for CpuCompositorTypes<SkRegion>
 {
     type NodeId = <MainFamily as layerize::commit::push_properties::PushPropertiesTypes>::NodeId;
     type RegionCaptureBounds =
@@ -172,9 +173,9 @@ impl<R: CpuSkiaBackend> layerize::commit::push_properties::PushPropertiesTypes
     type DynamicRangeLimit =
         <MainFamily as layerize::commit::push_properties::PushPropertiesTypes>::DynamicRangeLimit;
 }
-impl<R: CpuSkiaBackend>
+impl
     crate::adapter::scrollbar_layer_base::ScrollbarLayerImplTarget
-    for CompositorLayer<CpuCompositorTypes<R>>
+    for CompositorLayer<CpuCompositorTypes<SkRegion>>
 {
     fn scrollbar_orientation(&self) -> crate::cc::input::scrollbar::ScrollbarOrientation {
         crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplOwner::AsScrollbarBase(self)
@@ -191,7 +192,7 @@ impl<R: CpuSkiaBackend>
     fn scrollbar_SetHasFindInPageTickmarks(
         &mut self,
         value: bool,
-        tree: &mut crate::adapter::layer_impl::LayerImplContext<'_, CpuCompositorTypes<R>>,
+        tree: &mut crate::adapter::layer_impl::LayerImplContext<'_, CpuCompositorTypes<SkRegion>>,
     ) {
         crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplOwner::AsScrollbarBaseMutable(
             self,
@@ -203,7 +204,7 @@ impl<R: CpuSkiaBackend>
     fn scrollbar_SetScrollElementId(
         &mut self,
         value: crate::adapter::input_types::ElementId,
-        _tree: &mut crate::adapter::layer_impl::LayerImplContext<'_, CpuCompositorTypes<R>>,
+        _tree: &mut crate::adapter::layer_impl::LayerImplContext<'_, CpuCompositorTypes<SkRegion>>,
     ) {
         crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplOwner::AsScrollbarBaseMutable(
             self,
@@ -212,9 +213,9 @@ impl<R: CpuSkiaBackend>
         .SetScrollElementIdForPropertyPush(value);
     }
 }
-impl<R: CpuSkiaBackend>
+impl
     crate::adapter::painted_scrollbar_layer::PaintedScrollbarLayerImplTarget
-    for CompositorLayer<CpuCompositorTypes<R>>
+    for CompositorLayer<CpuCompositorTypes<SkRegion>>
 {
     fn painted_SetInternalContentsScaleAndBounds(
         &mut self,
@@ -245,24 +246,24 @@ impl<R: CpuSkiaBackend>
     }
 }
 /// Native static_cast to the PaintedScrollbarLayerImpl push target.
-fn painted_scrollbar<R: CpuSkiaBackend>(
-    layer: &mut CompositorLayer<CpuCompositorTypes<R>>,
+fn painted_scrollbar(
+    layer: &mut CompositorLayer<CpuCompositorTypes<SkRegion>>,
 ) -> &mut crate::cc::layers::painted_scrollbar_layer_impl::PaintedScrollbarLayerImpl<
-    CpuCompositorTypes<R>,
+    CpuCompositorTypes<SkRegion>,
 > {
     let CompositorLayer::PaintedScrollbar(layer) = layer else {
         panic!("native PaintedScrollbarLayerImpl target subtype")
     };
     layer
 }
-impl<R: CpuSkiaBackend>
+impl
     crate::adapter::solid_color_scrollbar_layer::SolidColorScrollbarLayerImplTarget
-    for CompositorLayer<CpuCompositorTypes<R>>
+    for CompositorLayer<CpuCompositorTypes<SkRegion>>
 {
     fn scrollbar_set_color(
         &mut self,
         color: crate::adapter::layer_tree_impl::Color4f,
-        _tree: &mut crate::adapter::layer_impl::LayerImplContext<'_, CpuCompositorTypes<R>>,
+        _tree: &mut crate::adapter::layer_impl::LayerImplContext<'_, CpuCompositorTypes<SkRegion>>,
     ) {
         let CompositorLayer::SolidColorScrollbar(layer) = self else {
             panic!("native solid-color scrollbar target subtype")
@@ -270,14 +271,14 @@ impl<R: CpuSkiaBackend>
         layer.set_color(color);
     }
 }
-impl<R: CpuSkiaBackend> crate::adapter::surface_layer::SurfaceLayerImplTarget
-    for CompositorLayer<CpuCompositorTypes<R>>
+impl crate::adapter::surface_layer::SurfaceLayerImplTarget
+    for CompositorLayer<CpuCompositorTypes<SkRegion>>
 {
     fn SurfaceSetRange(
         &mut self,
-        range: <CpuCompositorTypes<R> as layerize::commit::CommitTypes>::SurfaceRange,
+        range: <CpuCompositorTypes<SkRegion> as layerize::commit::CommitTypes>::SurfaceRange,
         deadline: Option<u32>,
-        tree: &mut crate::adapter::layer_impl::LayerImplContext<'_, CpuCompositorTypes<R>>,
+        tree: &mut crate::adapter::layer_impl::LayerImplContext<'_, CpuCompositorTypes<SkRegion>>,
     ) {
         let CompositorLayer::Surface(layer) = self else {
             panic!("native SurfaceLayerImpl target subtype")
@@ -288,7 +289,7 @@ impl<R: CpuSkiaBackend> crate::adapter::surface_layer::SurfaceLayerImplTarget
     fn SurfaceSetStretchContentToFillBounds(
         &mut self,
         value: bool,
-        tree: &mut crate::adapter::layer_impl::LayerImplContext<'_, CpuCompositorTypes<R>>,
+        tree: &mut crate::adapter::layer_impl::LayerImplContext<'_, CpuCompositorTypes<SkRegion>>,
     ) {
         let CompositorLayer::Surface(layer) = self else {
             panic!("native SurfaceLayerImpl target subtype")
@@ -299,7 +300,7 @@ impl<R: CpuSkiaBackend> crate::adapter::surface_layer::SurfaceLayerImplTarget
     fn SurfaceSetIsReflection(
         &mut self,
         value: bool,
-        tree: &mut crate::adapter::layer_impl::LayerImplContext<'_, CpuCompositorTypes<R>>,
+        tree: &mut crate::adapter::layer_impl::LayerImplContext<'_, CpuCompositorTypes<SkRegion>>,
     ) {
         let CompositorLayer::Surface(layer) = self else {
             panic!("native SurfaceLayerImpl target subtype")
@@ -307,9 +308,9 @@ impl<R: CpuSkiaBackend> crate::adapter::surface_layer::SurfaceLayerImplTarget
         layer.SetIsReflection(value, tree);
     }
 }
-impl<R: CpuSkiaBackend> LayerImplTypes for CpuCompositorTypes<R> {
-    type SharedQuadState = super::frame::SharedQuadState<Transform<R>>;
-    type DrawQuad = super::frame::DrawQuad<super::paint::ContentDisplayItemList<R>>;
+impl LayerImplTypes for CpuCompositorTypes<SkRegion> {
+    type SharedQuadState = super::frame::SharedQuadState<Transform<SkRegion>>;
+    type DrawQuad = super::frame::DrawQuad<super::paint::ContentDisplayItemList<SkRegion>>;
     type DeletionTrace = super::types::DeletionTrace;
     fn WrapLayerImpl(layer: LayerImpl<Self>) -> Self::Layer {
         CompositorLayer::Base(layer)
@@ -325,8 +326,8 @@ impl<R: CpuSkiaBackend> LayerImplTypes for CpuCompositorTypes<R> {
         super::layer_context::WithLayerImplContext(tree, context, callback)
     }
 }
-impl<R: CpuSkiaBackend> crate::adapter::solid_color_layer_impl::SolidColorLayerImplTypes
-    for CpuCompositorTypes<R>
+impl crate::adapter::solid_color_layer_impl::SolidColorLayerImplTypes
+    for CpuCompositorTypes<SkRegion>
 {
     fn WrapSolidColorLayerImpl(
         layer: crate::cc::layers::solid_color_layer_impl::SolidColorLayerImpl<Self>,
@@ -334,8 +335,8 @@ impl<R: CpuSkiaBackend> crate::adapter::solid_color_layer_impl::SolidColorLayerI
         CompositorLayer::SolidColor(layer)
     }
 }
-impl<R: CpuSkiaBackend> crate::adapter::surface_layer_impl::SurfaceLayerImplTypes
-    for CpuCompositorTypes<R>
+impl crate::adapter::surface_layer_impl::SurfaceLayerImplTypes
+    for CpuCompositorTypes<SkRegion>
 {
     fn WrapSurfaceLayerImpl(
         layer: crate::cc::layers::surface_layer_impl::SurfaceLayerImpl<Self>,
@@ -348,8 +349,8 @@ impl<R: CpuSkiaBackend> crate::adapter::surface_layer_impl::SurfaceLayerImplType
 }
 // viz::SurfaceRange's operations are the main family's (one definition,
 // components/viz/common/surfaces/surface_range.cc).
-impl<R: CpuSkiaBackend> layerize::commit::surface_range::SurfaceRangeTypes
-    for CpuCompositorTypes<R>
+impl layerize::commit::surface_range::SurfaceRangeTypes
+    for CpuCompositorTypes<SkRegion>
 {
     fn DefaultSurfaceRange() -> Self::SurfaceRange {
         <MainFamily as layerize::commit::surface_range::SurfaceRangeTypes>::DefaultSurfaceRange()
@@ -361,9 +362,9 @@ impl<R: CpuSkiaBackend> layerize::commit::surface_range::SurfaceRangeTypes
         <MainFamily as layerize::commit::surface_range::SurfaceRangeTypes>::SurfaceRangeIsValid(range)
     }
 }
-impl<R: CpuSkiaBackend>
+impl
     crate::adapter::solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImplTypes
-    for CpuCompositorTypes<R>
+    for CpuCompositorTypes<SkRegion>
 {
     fn WrapSolidColorScrollbarLayerImpl(
         layer: crate::cc::layers::solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImpl<
@@ -378,11 +379,11 @@ impl<R: CpuSkiaBackend>
         CompositorLayer::PaintedScrollbar(layer)
     }
 }
-impl<R: CpuSkiaBackend> crate::adapter::render_surface_impl::RenderSurfaceTypes
-    for CpuCompositorTypes<R>
+impl crate::adapter::render_surface_impl::RenderSurfaceTypes
+    for CpuCompositorTypes<SkRegion>
 {
 }
-impl<R: CpuSkiaBackend> crate::adapter::tree_sync::SyncTypes for CpuCompositorTypes<R> {
+impl crate::adapter::tree_sync::SyncTypes for CpuCompositorTypes<SkRegion> {
     type MainLayer = LayerBorrow;
     fn WithLayerImplFactory<Output>(
         tree: &mut LayerTreeImpl<Self>,
@@ -398,32 +399,32 @@ impl<R: CpuSkiaBackend> crate::adapter::tree_sync::SyncTypes for CpuCompositorTy
 /// The pending LayerTreeImpl lent to main Layer::CreateLayerImpl. Each method
 /// runs the canonical most-derived LayerImpl::Create inside the tree's scoped
 /// impl context, exactly as the source overrides call it.
-struct CpuLayerImplFactory<'a, 'c, R: CpuSkiaBackend> {
-    tree: &'a mut LayerTreeImpl<CpuCompositorTypes<R>>,
-    context: &'a mut LayerTreeContext<'c, CpuCompositorTypes<R>>,
+struct CpuLayerImplFactory<'a, 'c> {
+    tree: &'a mut LayerTreeImpl<CpuCompositorTypes<SkRegion>>,
+    context: &'a mut LayerTreeContext<'c, CpuCompositorTypes<SkRegion>>,
 }
-impl<R: CpuSkiaBackend> crate::adapter::main_layer::LayerImplFactory<CompositorLayer<CpuCompositorTypes<R>>>
-    for CpuLayerImplFactory<'_, '_, R>
+impl crate::adapter::main_layer::LayerImplFactory<CompositorLayer<CpuCompositorTypes<SkRegion>>>
+    for CpuLayerImplFactory<'_, '_>
 {
     // Source: cc/layers/layer.cc:1619-1622.
-    fn CreateLayer(&mut self, id: i32) -> Box<CompositorLayer<CpuCompositorTypes<R>>> {
-        CpuCompositorTypes::<R>::WithLayerImplContext(self.tree, self.context, |tree_id, c| {
-            LayerImpl::<CpuCompositorTypes<R>>::Create(tree_id, id, c)
+    fn CreateLayer(&mut self, id: i32) -> Box<CompositorLayer<CpuCompositorTypes<SkRegion>>> {
+        CpuCompositorTypes::<SkRegion>::WithLayerImplContext(self.tree, self.context, |tree_id, c| {
+            LayerImpl::<CpuCompositorTypes<SkRegion>>::Create(tree_id, id, c)
         })
     }
     // Source: cc/layers/picture_layer.cc:38-41.
-    fn CreatePictureLayer(&mut self, id: i32) -> Box<CompositorLayer<CpuCompositorTypes<R>>> {
+    fn CreatePictureLayer(&mut self, id: i32) -> Box<CompositorLayer<CpuCompositorTypes<SkRegion>>> {
         CreateCpuPictureLayer(self.tree, self.context, id)
     }
     // Source: cc/layers/solid_color_layer.cc:14-17.
-    fn CreateSolidColorLayer(&mut self, id: i32) -> Box<CompositorLayer<CpuCompositorTypes<R>>> {
-        CpuCompositorTypes::<R>::WithLayerImplContext(self.tree, self.context, |tree_id, c| {
+    fn CreateSolidColorLayer(&mut self, id: i32) -> Box<CompositorLayer<CpuCompositorTypes<SkRegion>>> {
+        CpuCompositorTypes::<SkRegion>::WithLayerImplContext(self.tree, self.context, |tree_id, c| {
             crate::cc::layers::solid_color_layer_impl::SolidColorLayerImpl::Create(tree_id, id, c)
         })
     }
     // Source: cc/layers/surface_layer.cc SurfaceLayer::CreateLayerImpl.
-    fn CreateSurfaceLayer(&mut self, id: i32) -> Box<CompositorLayer<CpuCompositorTypes<R>>> {
-        CpuCompositorTypes::<R>::WithLayerImplContext(self.tree, self.context, |tree_id, c| {
+    fn CreateSurfaceLayer(&mut self, id: i32) -> Box<CompositorLayer<CpuCompositorTypes<SkRegion>>> {
+        CpuCompositorTypes::<SkRegion>::WithLayerImplContext(self.tree, self.context, |tree_id, c| {
             crate::cc::layers::surface_layer_impl::SurfaceLayerImpl::Create(tree_id, id, c)
         })
     }
@@ -434,10 +435,10 @@ impl<R: CpuSkiaBackend> crate::adapter::main_layer::LayerImplFactory<CompositorL
         id: i32,
         orientation: crate::cc::input::scrollbar::ScrollbarOrientation,
         left: bool,
-    ) -> Box<CompositorLayer<CpuCompositorTypes<R>>> {
-        CpuCompositorTypes::<R>::WithLayerImplContext(self.tree, self.context, |tree_id, c| {
+    ) -> Box<CompositorLayer<CpuCompositorTypes<SkRegion>>> {
+        CpuCompositorTypes::<SkRegion>::WithLayerImplContext(self.tree, self.context, |tree_id, c| {
             crate::cc::layers::painted_scrollbar_layer_impl::PaintedScrollbarLayerImpl::<
-                CpuCompositorTypes<R>,
+                CpuCompositorTypes<SkRegion>,
             >::Create(tree_id, id, orientation, left, c)
         })
     }
@@ -449,10 +450,10 @@ impl<R: CpuSkiaBackend> crate::adapter::main_layer::LayerImplFactory<CompositorL
         thumb_thickness: i32,
         track_start: i32,
         left: bool,
-    ) -> Box<CompositorLayer<CpuCompositorTypes<R>>> {
-        CpuCompositorTypes::<R>::WithLayerImplContext(self.tree, self.context, |tree_id, c| {
+    ) -> Box<CompositorLayer<CpuCompositorTypes<SkRegion>>> {
+        CpuCompositorTypes::<SkRegion>::WithLayerImplContext(self.tree, self.context, |tree_id, c| {
             crate::cc::layers::solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImpl::<
-                CpuCompositorTypes<R>,
+                CpuCompositorTypes<SkRegion>,
             >::Create(
                 tree_id,
                 id,
@@ -479,16 +480,16 @@ const _: fn() = || {
 /// Assembly entry to the canonical most-derived PictureLayerImpl constructor.
 /// The current resident tree is field-split by the same source-backed factory
 /// used during synchronization; no parallel layer owner or plan is produced.
-pub fn CreateCpuPictureLayer<R: CpuSkiaBackend>(
-    tree: &mut LayerTreeImpl<CpuCompositorTypes<R>>,
-    context: &mut LayerTreeContext<'_, CpuCompositorTypes<R>>,
+pub fn CreateCpuPictureLayer(
+    tree: &mut LayerTreeImpl<CpuCompositorTypes<SkRegion>>,
+    context: &mut LayerTreeContext<'_, CpuCompositorTypes<SkRegion>>,
     id: i32,
-) -> Box<CompositorLayer<CpuCompositorTypes<R>>> {
+) -> Box<CompositorLayer<CpuCompositorTypes<SkRegion>>> {
     let tree_id = tree.id;
-    CpuCompositorTypes::<R>::WithPictureLayersContext(tree, context.host, |_, context| {
+    CpuCompositorTypes::<SkRegion>::WithPictureLayersContext(tree, context.host, |_, context| {
         use crate::adapter::layer_tree_impl::LayerTreePictureContext;
         context.WithPicture(|context| {
-            PictureLayerImpl::<CpuCompositorTypes<R>>::Create(tree_id, id, context)
+            PictureLayerImpl::<CpuCompositorTypes<SkRegion>>::Create(tree_id, id, context)
         })
     })
 }
@@ -497,17 +498,17 @@ pub fn CreateCpuPictureLayer<R: CpuSkiaBackend>(
 /// Concrete native LayerImpl scroll entry with the same scoped current/rest
 /// projection as property synchronization. Assembly lends the host callbacks
 /// and diagnostics from its actual independent resident fields.
-pub(crate) fn ScrollCpuLayer<R: CpuSkiaBackend>(
-    tree: &mut LayerTreeImpl<CpuCompositorTypes<R>>,
+pub(crate) fn ScrollCpuLayer(
+    tree: &mut LayerTreeImpl<CpuCompositorTypes<SkRegion>>,
     host: &mut dyn crate::adapter::layer_tree_impl::mutation::LayerTreeScrollHost<
-        CpuCompositorTypes<R>,
+        CpuCompositorTypes<SkRegion>,
     >,
     debug: &crate::cc::debug::layer_tree_debug_state::LayerTreeDebugState,
     caps: &crate::cc::trees::raster_capabilities::RasterCapabilities,
     id: i32,
     delta: crate::adapter::geometry::Vector2dF,
 ) -> crate::adapter::geometry::Vector2dF {
-    super::layer_context::WithLayerScrollContext::<CpuCompositorTypes<R>, _>(
+    super::layer_context::WithLayerScrollContext::<CpuCompositorTypes<SkRegion>, _>(
         tree,
         host,
         debug,
@@ -516,17 +517,17 @@ pub(crate) fn ScrollCpuLayer<R: CpuSkiaBackend>(
         |layer, c| layer.ScrollBy(delta, c),
     )
 }
-pub(crate) fn SetCpuLayerScrollOffset<R: CpuSkiaBackend>(
-    tree: &mut LayerTreeImpl<CpuCompositorTypes<R>>,
+pub(crate) fn SetCpuLayerScrollOffset(
+    tree: &mut LayerTreeImpl<CpuCompositorTypes<SkRegion>>,
     host: &mut dyn crate::adapter::layer_tree_impl::mutation::LayerTreeScrollHost<
-        CpuCompositorTypes<R>,
+        CpuCompositorTypes<SkRegion>,
     >,
     debug: &crate::cc::debug::layer_tree_debug_state::LayerTreeDebugState,
     caps: &crate::cc::trees::raster_capabilities::RasterCapabilities,
     id: i32,
     offset: crate::adapter::geometry::PointF,
 ) {
-    super::layer_context::WithLayerScrollContext::<CpuCompositorTypes<R>, _>(
+    super::layer_context::WithLayerScrollContext::<CpuCompositorTypes<SkRegion>, _>(
         tree,
         host,
         debug,

@@ -3,6 +3,7 @@
 //! Source algorithms stay in the three owner types below. Decode storage and
 //! worker execution are injected through `ImageDecodeCacheBackend`; the service
 //! retains no Page, Host, Layer, TileManager, or raster-resource owner.
+use crate::runtime::skia::SkRegion;
 use crate::{
     adapter::{
         layer_tree_host_impl::HostImageDecodingMode,
@@ -110,26 +111,26 @@ impl<B: TileManagerTypes> ImageDecodeCacheRegistry<B> {
     }
 }
 
-struct CpuPlaybackImageProvider<R: crate::runtime::types::CpuSkiaBackend> {
-    cache: Option<Arc<dyn ImageDecodeCacheBackend<crate::runtime::types::CpuCompositorTypes<R>>>>,
+struct CpuPlaybackImageProvider {
+    cache: Option<Arc<dyn ImageDecodeCacheBackend<crate::runtime::types::CpuCompositorTypes<SkRegion>>>>,
     target: crate::runtime::paint::TargetColorParams,
     settings: crate::adapter::tile_manager::PlaybackImageProviderSettings<
-        crate::runtime::types::CpuCompositorTypes<R>,
+        crate::runtime::types::CpuCompositorTypes<SkRegion>,
     >,
 }
 
-impl<R: crate::runtime::types::CpuSkiaBackend> crate::runtime::paint::CpuImageProvider<R>
-    for CpuPlaybackImageProvider<R>
+impl crate::runtime::paint::CpuImageProvider<SkRegion>
+    for CpuPlaybackImageProvider
 {
     // Source: cc/tiles/playback_image_provider.cc GetRasterContent.
     fn GetRasterContent(
         &mut self,
         image: &crate::runtime::paint::CpuDrawImage,
-    ) -> crate::runtime::paint::CpuScopedRasterResult<R> {
+    ) -> crate::runtime::paint::CpuScopedRasterResult<SkRegion> {
         use crate::adapter::tile_manager::{TileManagerDrawImage, TileManagerPaintImage};
 
         let image_id = <crate::runtime::paint::CpuDrawImage as TileManagerDrawImage<
-            crate::runtime::types::CpuCompositorTypes<R>,
+            crate::runtime::types::CpuCompositorTypes<SkRegion>,
         >>::paint_image(image)
         .stable_id();
         if self.settings.images_to_skip.contains(&image_id) {
@@ -143,7 +144,7 @@ impl<R: crate::runtime::types::CpuSkiaBackend> crate::runtime::paint::CpuImagePr
             .copied()
             .unwrap_or(crate::adapter::image_animation::kDefaultFrameIndex);
         let raster_image = <crate::runtime::paint::CpuDrawImage as TileManagerDrawImage<
-            crate::runtime::types::CpuCompositorTypes<R>,
+            crate::runtime::types::CpuCompositorTypes<SkRegion>,
         >>::WithRasterParameters(image, 1.0, frame_index, &self.target);
 
         // A missing cache is a real missing embedding capability. Do not
@@ -155,21 +156,21 @@ impl<R: crate::runtime::types::CpuSkiaBackend> crate::runtime::paint::CpuImagePr
     }
 }
 
-struct CpuWorkletProvider<R: crate::runtime::types::CpuSkiaBackend> {
+struct CpuWorkletProvider {
     records: crate::adapter::picture_layer_impl::PaintWorkletRecordMap<
         crate::runtime::paint::CpuWorkletInput,
-        crate::runtime::paint::CpuPaintRecord<R>,
+        crate::runtime::paint::CpuPaintRecord<SkRegion>,
     >,
 }
 
-impl<R: crate::runtime::types::CpuSkiaBackend> crate::runtime::paint::CpuWorkletImageProvider<R>
-    for CpuWorkletProvider<R>
+impl crate::runtime::paint::CpuWorkletImageProvider<SkRegion>
+    for CpuWorkletProvider
 {
     // Source: cc/tiles/paint_worklet_image_provider.cc GetPaintRecordResult.
     fn GetPaintRecordResult(
         &mut self,
         input: &crate::runtime::paint::CpuWorkletInput,
-    ) -> crate::runtime::paint::CpuScopedRasterResult<R> {
+    ) -> crate::runtime::paint::CpuScopedRasterResult<SkRegion> {
         for index in 0..self.records.len() {
             let key = self.records.input_at(index);
             if Arc::ptr_eq(&key.0, &input.0) {
@@ -979,17 +980,17 @@ impl<B: TileManagerTypes> CpuImageServices<B> {
     }
 }
 
-impl<R: crate::runtime::types::CpuSkiaBackend>
-    CpuImageServices<crate::runtime::types::CpuCompositorTypes<R>>
+impl
+    CpuImageServices<crate::runtime::types::CpuCompositorTypes<SkRegion>>
 {
     pub(crate) fn CreatePlaybackImageProvider(
         &self,
         cache: Option<ImageDecodeCacheId>,
         target: &crate::runtime::paint::TargetColorParams,
         settings: crate::adapter::tile_manager::PlaybackImageProviderSettings<
-            crate::runtime::types::CpuCompositorTypes<R>,
+            crate::runtime::types::CpuCompositorTypes<SkRegion>,
         >,
-    ) -> crate::runtime::paint::CpuPlaybackImageProvider<R> {
+    ) -> crate::runtime::paint::CpuPlaybackImageProvider<SkRegion> {
         let cache = cache.and_then(|id| self.caches.TryResolve(id));
         crate::runtime::paint::CpuPlaybackImageProvider(Box::new(CpuPlaybackImageProvider {
             cache,
@@ -1002,9 +1003,9 @@ impl<R: crate::runtime::types::CpuSkiaBackend>
         &self,
         records: crate::adapter::picture_layer_impl::PaintWorkletRecordMap<
             crate::runtime::paint::CpuWorkletInput,
-            crate::runtime::paint::CpuPaintRecord<R>,
+            crate::runtime::paint::CpuPaintRecord<SkRegion>,
         >,
-    ) -> crate::runtime::paint::CpuWorkletProvider<R> {
+    ) -> crate::runtime::paint::CpuWorkletProvider<SkRegion> {
         crate::runtime::paint::CpuWorkletProvider(Box::new(CpuWorkletProvider { records }))
     }
 }
