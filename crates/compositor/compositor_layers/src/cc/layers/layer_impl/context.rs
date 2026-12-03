@@ -152,14 +152,7 @@ pub trait LayerImplTraceValue: layerize_commit::property_types::PropertyTrace {
     fn ElementIdInto(&mut self, element: ElementId);
     fn ToFormattedJSON(&self) -> String;
 }
-pub trait LayerImplBenchmark {
-    fn RunOnLayer(&mut self, layer: &mut LayerImpl, c: &mut LayerImplContext<'_>);
-}
 
-/// External gfx::Transform identity query consumed by native tracing only.
-pub trait LayerImplTransform: crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeTransform {
-    fn IsIdentity(&self) -> bool;
-}
 
 /// Native LayerImpl* points to the actual most-derived owned layer. This pure
 /// same-package projection exposes its resident base without an owner lookup.

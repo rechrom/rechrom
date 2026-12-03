@@ -3859,7 +3859,7 @@ impl LayerTreeImpl {
         let clips = self.property_trees_.clip_tree();
         let transforms = self.property_trees_.transform_tree();
         let mut clip = ToEnclosingRect(clips.Node(1).clip);
-        if !PointHitsRect::<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>(point, &layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion>::default(), &clip, None) {
+        if !PointHitsRect(point, &layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion>::default(), &clip, None) {
             return true;
         }
         let mut id = layer.clip_tree_index();
@@ -4307,9 +4307,9 @@ impl LayerTreeImpl {
     }
 }
 // Source: cc/trees/layer_tree_impl.cc:2537-2574.
-fn PointHitsRect<T: LayerTreeTransform>(
+fn PointHitsRect(
     point: &PointF,
-    transform: &T,
+    transform: &layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
     rect: &Rect,
     distance: Option<&mut f32>,
 ) -> bool {
@@ -4317,7 +4317,7 @@ fn PointHitsRect<T: LayerTreeTransform>(
     use layerize_commit::geometry::RectF;
     use layerize_commit::property_tree_services::PropertyTreeTransform;
     use crate::cc::base::math_util::MathUtil;
-    let mut inverse = T::default();
+    let mut inverse = layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion>::default();
     if !PropertyTreeTransform::GetInverse(transform, &mut inverse) {
         return false;
     }

@@ -93,9 +93,31 @@ pub trait LayerTreeSourceContext {
     ) -> Output ;
 }
 
-// Kept: LayerImpl::layer_tree_impl() upward call
+// Source dependency: cc/layers/heads_up_display_layer.h:20-24,27-31.
+#[derive(Clone, Copy, Debug)]
+pub enum WebVitalMetricType {
+    kLayoutShift,
+    kInteractionContentfulPaint,
+    kNavigationContentfulPaint,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct WebVitalsDebugRect {
+    pub r#type: WebVitalMetricType,
+    pub rect: Rect,
+}
+// Kept: stands for cc::HeadsUpDisplayLayerImpl (cc/layers/heads_up_display_layer_impl.h),
+// a LayerImpl subclass that is not yet a CompositorLayer variant;
+// CompositorLayer::AsHeadsUpDisplayLayer{,Mut} return None until it is
+// translated. The one facet for every HUD call (LayerTreeImpl,
+// LayerTreeHostImpl and DebugRectHistory).
 pub trait LayerTreeHUD {
     fn IsAnimatingHUDContents(&self) -> bool;
+    fn WebVitalsDebugRects(&self) -> &[WebVitalsDebugRect];
+    fn ScreenSpaceTransform(
+        &self,
+        trees: &PropertyTreesFor,
+    ) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>;
+    fn ClearWebVitalsDebugRects(&mut self);
 }
 
 // Kept: LayerImpl::layer_tree_impl() upward call
@@ -154,30 +176,10 @@ pub trait LayerTreeScrollbar: LayerTreeScrollbarGeometry {
 
 pub use compositor_animation::ElementListType;
 
-// Kept: LayerImpl::layer_tree_impl() upward call
-pub trait LayerTreeSurfaceTransform {
-    type Transform: compositor_tile::occlusion::OcclusionTransform
-        + compositor_tree::geometry::Transform
-        + compositor_tree::transform::PropertyTreeTransform;
-}
-
 pub use crate::cc::trees::layer_tree_settings::ScrollbarAnimator;
 pub use compositor_resource::ResourceId;
 pub use layerize_commit::values::UIResourceRequestType;
 
-// Kept: LayerImpl::layer_tree_impl() upward call
-pub trait LayerTreeTransform:
-    crate::cc::trees::draw_property_utils::draw_property::DrawTransform
-    + compositor_tile::occlusion::OcclusionTransform
-    + compositor_tree::geometry::Transform
-{
-    fn MapPoint3D(&self, point: layerize_commit::geometry::Point3F) -> layerize_commit::geometry::Point3F;
-}
-/// The impl-side bounds on the shared commit `CommitTypes::Transform`. Facets
-/// that bind `LayerTreeTypes<Transform = T>` name this one bound so `T`
-/// satisfies the impl family's supertrait requirement.
-pub trait ImplTreeTransform: LayerTreeTransform + compositor_input::scrollbar_controller_boundary::ScrollbarTransform {}
-impl<T: LayerTreeTransform + compositor_input::scrollbar_controller_boundary::ScrollbarTransform> ImplTreeTransform for T {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ScrollbarLayerHandle {
     pub object_identity: usize,

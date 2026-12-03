@@ -3075,15 +3075,6 @@ impl PictureLayerImpl {
         state.EndArray();
         state.EndDictionary();
     }
-    // Source: cc/layers/picture_layer_impl.cc:1879-1881.
-    // Source: cc/layers/picture_layer_impl.h:118-118.
-    pub fn RunMicroBenchmark(
-        &mut self,
-        benchmark: &mut dyn crate::cc::layers::picture_layer_impl::context::PictureLayerImplBenchmark,
-        c: &mut crate::cc::layers::picture_layer_impl::context::PictureLayerImplContext<'_>,
-    ) {
-        benchmark.RunOnPictureLayer(self, c);
-    }
 }
 // Exact readonly virtual subset invoked by canonical LayerImpl::AsValueInto.
 // It is private to the trace call and borrows the actual most-derived owner.

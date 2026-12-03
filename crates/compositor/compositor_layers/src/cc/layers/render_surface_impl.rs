@@ -1197,9 +1197,6 @@ impl layerize_commit::property_tree_services::PropertyTreeRenderSurface for Rend
         self.ResetPropertyChangedFlags();
     }
 }
-impl crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeSurfaceTransform for RenderSurfaceImpl {
-    type Transform = Transform;
-}
 
 /// The resident effect nodes and surface membership the source reads through
 /// `layer_tree_impl_->property_trees()->effect_tree()`: either the whole live

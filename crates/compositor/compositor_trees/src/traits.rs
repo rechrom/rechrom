@@ -9,7 +9,6 @@ pub use compositor_layers::cc::layers::layer_impl::context::LayerImplPushContext
 pub use compositor_layers::cc::layers::layer_impl::context::LayerImplRenderPass as _;
 pub use compositor_layers::cc::layers::layer_impl::context::LayerImplSharedQuadState as _;
 pub use compositor_layers::cc::layers::layer_impl::context::LayerImplTraceValue as _;
-pub use compositor_layers::cc::layers::layer_impl::context::LayerImplTransform as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeCommitState as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerContext as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList as _;
@@ -23,8 +22,6 @@ pub use crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbar as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarGeometry as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeSelectionBound as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeSourceContext as _;
-pub use crate::cc::trees::layer_tree_impl::services::LayerTreeSurfaceTransform as _;
-pub use crate::cc::trees::layer_tree_impl::services::LayerTreeTransform as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeUIResourceRequest as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeUnsafeCommitState as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeViewTransitionRequest as _;
@@ -42,7 +39,6 @@ pub use compositor_layers::cc::layers::tile_based_layer_impl::render_pass::TileB
 pub use compositor_layers::cc::layers::tile_based_layer_impl::render_pass::TileBasedRenderPass as _;
 pub use compositor_layers::cc::layers::tile_based_layer_impl::render_pass::TileBasedSharedQuadState as _;
 pub use compositor_layers::cc::trees::draw_property_utils::draw_property::DrawFilters as _;
-pub use compositor_layers::cc::trees::draw_property_utils::draw_property::DrawTransform as _;
 pub use compositor_animation::paint_worklet::PaintWorkletInput as _;
 pub use layerize_commit::property_tree_services::PropertyTreeRenderSurface as _;
 pub use compositor_input::scrollbar_controller_boundary::ScrollbarTransform as _;

@@ -1749,15 +1749,6 @@ pub trait LayerImplVirtual {
     fn GPUMemoryUsageInBytes(&self, base: &LayerImpl) -> usize {
         base.GPUMemoryUsageInBytes()
     }
-    // Source: cc/layers/layer_impl.h:475-475.
-    fn RunMicroBenchmark(
-        &mut self,
-        base: &mut LayerImpl,
-        benchmark: &mut dyn LayerImplBenchmark,
-        c: &mut LayerImplContext<'_>,
-    ) {
-        base.RunMicroBenchmark(benchmark, c);
-    }
     // Source: cc/layers/layer_impl.h:494-494.
     fn GetInvalidationRegionForDebugging(
         &mut self,
@@ -1898,14 +1889,6 @@ impl LayerImpl {
     // Source: cc/layers/layer_impl.cc:922.
     pub fn GPUMemoryUsageInBytes(&self) -> usize {
         0
-    }
-    // Source: cc/layers/layer_impl.cc:924-926.
-    pub fn RunMicroBenchmark(
-        &mut self,
-        benchmark: &mut dyn LayerImplBenchmark,
-        c: &mut LayerImplContext<'_>,
-    ) {
-        benchmark.RunOnLayer(self, c);
     }
 }
 impl LayerImpl {

@@ -230,15 +230,6 @@ pub trait PictureRenderPass:
         scroll_offsets: compositor_tile::prioritized_tile_types::ScrollOffsetMap,
     );
 }
-pub trait PictureLayerImplBenchmark:
-    crate::cc::layers::layer_impl::context::LayerImplBenchmark
-{
-    fn RunOnPictureLayer(
-        &mut self,
-        layer: &mut crate::cc::layers::picture_layer_impl::PictureLayerImpl,
-        c: &mut PictureLayerImplContext<'_>,
-    );
-}
 impl LCDTextDisallowedReason {
     // Source dependency: cc/raster/lcd_text_disallowed_reason.cc:12-38.
     pub fn as_str(self) -> &'static str {

@@ -3554,7 +3554,6 @@ impl LayerTreeHostImpl {
 
 use layerize_commit::property_types::PropertyTrace;
 
-use compositor_layers::cc::trees::draw_property_utils::draw_property::DrawTransform;
 use layerize_commit::geometry::RRectF;
 use layerize_commit::geometry::RectF;
 use layerize_commit::geometry::Transform;
