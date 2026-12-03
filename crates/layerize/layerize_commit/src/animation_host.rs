@@ -23,7 +23,8 @@ use super::{
         MutatorHost, ScrollAnimationReentry as ScrollAnimationReentryContract,
         TrackedAnimationSequenceInfo,
     },
-    property_tree_services::{NoRenderSurface, PropertyTreeMutatorHost},
+    commit_state::MainPropertyTrees,
+    property_tree_services::PropertyTreeMutatorHost,
 };
 use compositor_animation::{
     animation::{
@@ -49,16 +50,6 @@ use compositor_tree::target_property::Type as TargetProperty;
 use compositor_values::layer_tree_mutator::LayerTreeMutator;
 use scroll_animation::{TimeDelta, TimeTicks};
 
-/// The main LayerTreeHost's cc::PropertyTrees AnimationHost::PushPropertiesTo
-/// reads (cc/trees/layer_tree_impl.cc:814-817): the commit's
-/// `PropertyTreesFor` of the one cc family, over the SkRegion value backend.
-pub type AnimationPropertyTrees = super::property_tree::PropertyTrees<
-    super::transform::Transform<super::skia_region::SkRegion>,
-    paint_artifact::cc::paint::filter_operations::FilterOperations,
-    <super::skia_region::SkRegion as cc_paint::skia_backend::RecordSkiaBackend>::Path,
-    NoRenderSurface,
-    viz_common::copy_output_request::CopyOutputRequest,
->;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
@@ -776,7 +767,7 @@ impl AnimationHostOwner {
     pub fn PushMutatorPropertiesTo(
         &self,
         target: &mut MutatorHost,
-        property_trees: &AnimationPropertyTrees,
+        property_trees: &MainPropertyTrees,
     ) {
         debug_assert_eq!(
             self.thread_instance,
@@ -874,7 +865,7 @@ impl AnimationHostOwner {
     fn PushTimelinesToImplThread(
         source_timelines: &[ScrollTimelineRef],
         host_impl: &AnimationHostOwner,
-        property_trees: &AnimationPropertyTrees,
+        property_trees: &MainPropertyTrees,
     ) -> usize {
         let mut created = 0;
         for timeline in source_timelines {
@@ -909,7 +900,7 @@ impl AnimationHostOwner {
     fn RemoveTimelinesFromImplThread(
         source_timelines: &[ScrollTimelineRef],
         host_impl: &AnimationHostOwner,
-        property_trees: &AnimationPropertyTrees,
+        property_trees: &MainPropertyTrees,
     ) -> (usize, usize) {
         let source_ids = source_timelines
             .iter()
@@ -960,7 +951,7 @@ impl AnimationHostOwner {
     fn PushPropertiesToImplThread(
         source_timelines: Vec<ScrollTimelineRef>,
         host_impl: &AnimationHostOwner,
-        property_trees: &AnimationPropertyTrees,
+        property_trees: &MainPropertyTrees,
     ) -> usize {
         let count = source_timelines.len();
         for timeline in source_timelines {
@@ -1198,7 +1189,7 @@ impl KeyframeModelTrace for KeyframeTraceScope {
 struct AnimationCall<'a> {
     owner: &'a AnimationHostOwner,
     target: Option<&'a mut dyn AnimationMutationTarget>,
-    property_trees: Option<&'a AnimationPropertyTrees>,
+    property_trees: Option<&'a MainPropertyTrees>,
     selected_element: Option<ElementId>,
     // Timeline methods own their mutex while entering Animation. Preserve the
     // already-known kind in this synchronous call context so Animation does
@@ -1360,7 +1351,7 @@ impl<'a> AnimationCall<'a> {
 
     fn with_property_trees(
         owner: &'a AnimationHostOwner,
-        property_trees: &'a AnimationPropertyTrees,
+        property_trees: &'a MainPropertyTrees,
     ) -> Self {
         Self {
             owner,

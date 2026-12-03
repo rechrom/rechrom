@@ -1,6 +1,6 @@
 //! Concrete external gfx value mapping (ui/gfx/geometry/transform.h).
 //! Foundation owns matrix arithmetic; the injected Skia backend owns SkRRect
-//! operations. No trees are stored here. CommitTypes::Transform names this
+//! operations. No trees are stored here. the commit vocabulary names this
 //! type in both halves, so it lives in the shared root with the impls of the
 //! shared gfx, property-tree and geometry-mapper facets. The impl packages
 //! implement their own facets (occlusion, damage, scrollbar) for it;

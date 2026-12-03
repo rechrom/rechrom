@@ -17,7 +17,6 @@ use crate::{
         input::scrollbar::{Scrollbar, ScrollbarOrientation},
         trees::commit_state::CommitState,
     },
-     MainFamily,
 };
 use compositor_values::color4f::Color4f;
 
@@ -220,7 +219,7 @@ impl SolidColorScrollbarLayer {
         &self,
         target: &mut T,
         dirty: u8,
-        commit: &mut CommitState<MainFamily>,
+        commit: &mut CommitState,
         c: &mut LayerContext<'_>,
         tree: &mut T::ImplContext<'_>,
     ) {

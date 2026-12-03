@@ -2,7 +2,7 @@
 //! borrows (paint_artifact_compositor.cc). Display items are Paint's own
 //! type, so their reads are free functions over the borrowed item.
 use super::*;
-use crate::commit::{paint::NodeId, skia_value_backend::PaintSkiaBackend};
+use crate::commit::paint::NodeId;
 use crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache;
 impl TransformNode {
     pub fn HasDirectCompositingReasons(&self) -> bool {

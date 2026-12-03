@@ -428,8 +428,8 @@ fn AssertCpuClientCommit(
     host: &mut crate::cc::trees::client_layer_tree_host_impl::ClientLayerTreeHostImpl<
         crate::CompositorTypes,
     >,
-    state: &mut crate::cc::trees::commit_state::CommitState<crate::MainFamily>,
-    unsafe_state: &crate::cc::trees::commit_state::ThreadUnsafeCommitState<crate::MainFamily>,
+    state: &mut crate::cc::trees::commit_state::CommitState,
+    unsafe_state: &crate::cc::trees::commit_state::ThreadUnsafeCommitState,
     main: &mut super::sync::MainSynchronizationContext<'_, '_, crate::CompositorTypes>,
     services: &mut super::host_services::CpuHostServices<crate::CompositorTypes>,
 ) {

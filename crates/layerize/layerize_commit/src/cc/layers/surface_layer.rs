@@ -9,8 +9,7 @@
 use super::layer::{Layer, LayerContext, LayerObject, LayerRef};
 use crate::{
      {
-        push_properties::MainLayerImpl, skia_region::SkRegion, surface_range::SurfaceRangeTypes,
-        MainFamily,
+        push_properties::MainLayerImpl, skia_region::SkRegion,
     },
     runtime::paint_services::MainLayerServices,
 };
@@ -19,7 +18,7 @@ use std::sync::RwLock;
 /// The SurfaceLayerImpl setters SurfaceLayer::PushPropertiesTo calls
 /// (cc/layers/surface_layer.cc:184-215 PushDirtyPropertiesTo).
 // Kept: push target the compositor's LayerImpl implements.
-pub trait SurfaceLayerImplTarget: MainLayerImpl<MainFamily> {
+pub trait SurfaceLayerImplTarget: MainLayerImpl {
     fn SurfaceSetRange(
         &mut self,
         range: compositor_values::surface_id::SurfaceRange,
@@ -47,7 +46,7 @@ impl SurfaceLayer {
     pub fn new(services: &MainLayerServices) -> Self {
         Self {
             base_: Layer::new(services),
-            surface_range_: RwLock::new(MainFamily::DefaultSurfaceRange()),
+            surface_range_: RwLock::new(compositor_values::surface_id::SurfaceRange::default()),
             deadline_in_frames_: RwLock::new(Some(0)),
             stretch_content_to_fill_bounds_: RwLock::new(false),
             is_reflection_: RwLock::new(false),
@@ -66,7 +65,7 @@ impl SurfaceLayer {
             .surface_range_
             .write()
             .unwrap_or_else(|error| error.into_inner());
-        if MainFamily::SurfaceRangesEqual(&current, &range)
+        if *current == range
             && *self
                 .deadline_in_frames_
                 .read()
@@ -112,7 +111,7 @@ impl LayerObject for SurfaceLayer {
                 .surface_range_
                 .read()
                 .unwrap_or_else(|error| error.into_inner());
-            MainFamily::SurfaceRangeIsValid(&range)
+            range.IsValid()
         };
         valid && self.base_.HasDrawableContent(c)
     }
@@ -133,7 +132,7 @@ impl SurfaceLayer {
         &self,
         target: &mut T,
         dirty: u8,
-        commit: &mut crate::cc::trees::commit_state::CommitState<MainFamily>,
+        commit: &mut crate::cc::trees::commit_state::CommitState,
         c: &mut LayerContext<'_>,
         impl_tree: &mut T::ImplContext<'_>,
     ) {

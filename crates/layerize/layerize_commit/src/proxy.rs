@@ -6,7 +6,6 @@ use crate::cc::layers::layer::{LayerContext, MainLayerHostId};
 use crate::{
      {
         commit_state::ThreadUnsafeCommitState, completion_event::CompletionEvent,
-        commit_family::MainFamily,
     },
     runtime::{
         layer_tree_host_proxy::Proxy, main_host::LayerTreeHost,
@@ -79,7 +78,7 @@ impl ProtectedCommitLease {
     /// (ProxyImpl::ScheduledActionCommit, proxy_impl.cc:868-899).
     pub fn WithCommitContext<T>(
         &mut self,
-        f: impl FnOnce(&ThreadUnsafeCommitState<MainFamily>, &mut LayerContext<'_>, MainLayerHostId) -> T,
+        f: impl FnOnce(&ThreadUnsafeCommitState, &mut LayerContext<'_>, MainLayerHostId) -> T,
     ) -> T {
         let _scope = self.endpoint.EnterCommitLease();
         // SAFETY: the protected sequence is open (asserted by
@@ -257,7 +256,7 @@ pub enum MainToImpl {
     /// completion event travels inside the lease.
     NotifyReadyToCommit {
         lease: ProtectedCommitLease,
-        commit_state: Box<CommitState<MainFamily>>,
+        commit_state: Box<CommitState>,
         main_thread_start_time: TimeTicks,
         scroll_and_viewport_changes_synced: bool,
         commit_timeout: bool,

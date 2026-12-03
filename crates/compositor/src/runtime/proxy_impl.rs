@@ -6,7 +6,7 @@
 //! callbacks touch only impl state. Main-thread work is posted to ProxyMain
 //! (ProxyMain, on the document thread) as `ImplToMain`
 //! tasks; ProxyMain's `MainToImpl` tasks arrive through `RunMainThreadTask`.
-use super::{engine_core::EngineCore, skia::SkRegion, types::CpuCompositorTypes};
+use super::engine_core::EngineCore;
 use crate::{
     adapter::{
         begin_frame::BeginFrameArgs, client_layer_tree_host_impl::ClientHostContext,
@@ -23,9 +23,6 @@ use layerize_commit::{
         ProxyTaskQueue,
     },
 };
-/// The commit family the Proxy messages and CommitState are instantiated
-/// over: the impl family's `Main`.
-type Root = <CpuCompositorTypes<SkRegion> as crate::adapter::layer_tree_impl::LayerTreeTypes>::Main;
 
 /// Ensures that the commit CompletionEvent is always signaled.
 /// Source: cc/trees/proxy_impl.cc:81-120. Rust extension (S1b-2): a commit
@@ -88,7 +85,7 @@ impl Drop for ScopedCommitCompletionEvent {
 /// the main thread does not block on the commit (decision D5).
 struct DataForCommit {
     commit_completion_event: ScopedCommitCompletionEvent,
-    commit_state: Box<CommitState<Root>>,
+    commit_state: Box<CommitState>,
     unsafe_state: ProtectedCommitLease,
 }
 
@@ -236,7 +233,7 @@ impl EngineCore {
     pub(crate) fn NotifyReadyToCommitOnImpl(
         &mut self,
         mut unsafe_state: ProtectedCommitLease,
-        commit_state: Box<CommitState<Root>>,
+        commit_state: Box<CommitState>,
         main_thread_start_time: crate::adapter::time::TimeTicks,
         scroll_and_viewport_changes_synced: bool,
         commit_timeout: bool,

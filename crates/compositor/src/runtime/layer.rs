@@ -90,7 +90,7 @@ impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> ScrollbarLaye
     }
 }
 
-impl<B> crate::adapter::main_layer::MainLayerImpl<B::Main> for CompositorLayer<B>
+impl<B> crate::adapter::main_layer::MainLayerImpl for CompositorLayer<B>
 where
     B: PictureLayerImplTypes
         + SolidColorScrollbarLayerImplTypes
@@ -164,7 +164,7 @@ where
     fn SetTouchActionRegion(
         &mut self,
         value: &crate::cc::layers::touch_action_region::TouchActionRegion<
-            <B as layerize_commit::CommitTypes>::RegionBackend,
+            super::skia::SkRegion,
         >,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
@@ -194,17 +194,17 @@ where
     }
     fn UpdateDebugInfo(
         &mut self,
-        info: Option<&mut crate::cc::layers::layer::LayerDebugInfo<B::NodeId>>,
+        info: Option<&mut crate::cc::layers::layer::LayerDebugInfo<layerize_commit::paint::NodeId>>,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
         self.impl_base_mut().UpdateDebugInfo(info, impl_tree);
     }
-    fn SetFilterQuality(&mut self, value: B::FilterQuality, impl_tree: &mut Self::ImplContext<'_>) {
+    fn SetFilterQuality(&mut self, value: layerize_commit::paint::CpuFilterQuality, impl_tree: &mut Self::ImplContext<'_>) {
         self.impl_base_mut().SetFilterQuality(value, impl_tree);
     }
     fn SetDynamicRangeLimit(
         &mut self,
-        value: B::DynamicRangeLimit,
+        value: layerize_commit::paint::DynamicRangeLimit,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
         self.impl_base_mut().SetDynamicRangeLimit(value, impl_tree);
@@ -212,7 +212,7 @@ where
     fn SetMainThreadScrollHitTestRegion(
         &mut self,
         value: &crate::cc::base::region::Region<
-            <B as layerize_commit::CommitTypes>::RegionBackend,
+            super::skia::SkRegion,
         >,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
@@ -229,7 +229,7 @@ where
     }
     fn SetCaptureBounds(
         &mut self,
-        value: &B::RegionCaptureBounds,
+        value: &layerize_commit::viz_metadata::RegionCaptureBounds,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
         self.impl_base_mut()
@@ -237,7 +237,7 @@ where
     }
     fn SetTrackedElementRects(
         &mut self,
-        value: &B::TrackedElementRects,
+        value: &layerize_commit::viz_metadata::TrackedElementRects,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
         self.impl_base_mut()
@@ -246,7 +246,7 @@ where
     fn SetWheelEventHandlerRegion(
         &mut self,
         value: &crate::cc::base::region::Region<
-            <B as layerize_commit::CommitTypes>::RegionBackend,
+            super::skia::SkRegion,
         >,
         impl_tree: &mut Self::ImplContext<'_>,
     ) {
@@ -853,19 +853,17 @@ where
 
 // Native TreeSynchronizer virtual dispatch: only the actual most-derived
 // owner is selected here; property-copy algorithms stay in canonical classes.
-impl<B> crate::adapter::tree_sync::SyncImplLayer<B> for CompositorLayer<B>
+impl<B> CompositorLayer<B>
 where
-    B: crate::adapter::tree_sync::SyncTypes
-        + PictureLayerImplTypes
+    B: PictureLayerImplTypes
         + SolidColorScrollbarLayerImplTypes
         + SurfaceLayerImplTypes
         + crate::adapter::layer_tree_impl::LayerTreeTypes<Layer = Self>,
     Self: crate::adapter::layer_tree_impl::LayerTreeLayer<B>,
 {
-    fn scroll_tree_index(&self) -> i32 {
-        self.impl_base().scroll_tree_index()
-    }
-    fn CreateLayerImpl(
+    // Source: cc/layers/layer_impl.cc:111-114 and its overrides
+    // (LayerImpl::CreateLayerImpl, used by TreeSynchronizer at activation).
+    pub fn CreateLayerImpl(
         &self,
         tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
         c: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, B>,
@@ -886,7 +884,9 @@ where
             })
         }
     }
-    fn MovePropertiesToActiveLayer(
+    // Source: cc/trees/tree_synchronizer.cc:137-153 (LayerImpl::PushPropertiesTo
+    // of the most-derived pending layer into its active twin).
+    pub fn MovePropertiesToActiveLayer(
         &mut self,
         target: &mut Self,
         source: &B::LayerSourceContext<'_>,
@@ -933,13 +933,6 @@ where
                 })
             }),
         }
-    }
-}
-impl<B: crate::adapter::tree_sync::SyncTypes + PictureLayerImplTypes>
-    crate::adapter::tree_sync::SyncPictureLayer for PictureLayerImpl<B>
-{
-    fn id(&self) -> i32 {
-        self.base().id()
     }
 }
 

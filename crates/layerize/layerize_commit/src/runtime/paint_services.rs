@@ -9,8 +9,8 @@
 //! recording_source.cc:45-66). The Blink services (`layerize`'s
 //! MainPaintServices) own one of these and lend it to the LayerContext.
 //! This owner holds independent raster value/diagnostic leases, never a Page,
-//! Layer, PAC or PaintArtifact backpointer. It is concrete over the one cc
-//! family (`MainFamily`) and the one Skia value backend (`SkRegion`).
+//! Layer, PAC or PaintArtifact backpointer. It is concrete over the
+//! cc value types and the one Skia value backend (`SkRegion`).
 use super::paint::{self, PaintConfigurationError, SkiaPaintPlatform};
 use crate::{geometry::Vector2dF, input_types::ElementId, skia_region::SkRegion};
 use std::sync::{

@@ -8,7 +8,6 @@ use crate::{
         layer_tree_impl::{LayerTreeLayerList, LayerTreeLayerStorage, LayerTreeTypes},
         picture_layer_impl::PictureLayerImplTypes,
         solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImplTypes,
-        tree_sync::{SyncLayerList, SyncTypes},
     },
     cc::layers::{
         layer_collections::{
@@ -247,19 +246,6 @@ where
         OwnedLayerImplList::RemainingLayerIds(self)
     }
 }
-impl<B> SyncLayerList<B> for OwnedLayerImplList<CompositorLayer<B>>
-where
-    B: PictureLayerImplTypes
-        + SolidColorScrollbarLayerImplTypes
-        + SyncTypes
-        + LayerTreeTypes<Layer = CompositorLayer<B>, PictureLayer = PictureLayerImpl<B>>,
-    CompositorLayer<B>: crate::adapter::layer_tree_impl::LayerTreeLayer<B>,
-{
-    fn ReleaseLayer(&mut self, id: i32) -> Option<Box<B::Layer>> {
-        OwnedLayerImplList::ReleaseLayer(self, id)
-    }
-}
-
 impl<B> crate::adapter::layer_tree_impl::LayerTreeRemainingStorage<B>
     for layer_collections::LayerStorageRemaining<'_, CompositorLayer<B>>
 where

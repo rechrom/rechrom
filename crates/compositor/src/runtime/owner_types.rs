@@ -27,37 +27,7 @@ use crate::{
     },
 };
 
-// The commit family this impl family's main half is (cc's one Layer /
-// CommitState type set; layerize_commit::MainFamily). The main payloads of
-// the Proxy messages and the UI-resource construction are that family's;
-// this family adds only the LayerImpl side.
-use layerize_commit::MainFamily;
-
-// The impl family reads the commit values the main family carries in their
-// own types (cc/trees/commit_state.h names one concrete type per value).
-impl layerize_commit::CommitTypes for CpuCompositorTypes<SkRegion> {
-    type Transform = <MainFamily as layerize_commit::CommitTypes>::Transform;
-    type RegionBackend = <MainFamily as layerize_commit::CommitTypes>::RegionBackend;
-    type UIResourceBitmap = <MainFamily as layerize_commit::CommitTypes>::UIResourceBitmap;
-    type Filters = <MainFamily as layerize_commit::CommitTypes>::Filters;
-    type Path = <MainFamily as layerize_commit::CommitTypes>::Path;
-    type CopyOutputRequest = <MainFamily as layerize_commit::CommitTypes>::CopyOutputRequest;
-    type DisplayColorSpaces = <MainFamily as layerize_commit::CommitTypes>::DisplayColorSpaces;
-    type LocalSurfaceId = <MainFamily as layerize_commit::CommitTypes>::LocalSurfaceId;
-    type SurfaceRange = <MainFamily as layerize_commit::CommitTypes>::SurfaceRange;
-    type SwapPromise = <MainFamily as layerize_commit::CommitTypes>::SwapPromise;
-    type CompositorFrameMetadata =
-        <MainFamily as layerize_commit::CommitTypes>::CompositorFrameMetadata;
-    type UIResourceRequest = <MainFamily as layerize_commit::CommitTypes>::UIResourceRequest;
-    type PresentationCallback = <MainFamily as layerize_commit::CommitTypes>::PresentationCallback;
-    type SuccessfulPresentationCallback =
-        <MainFamily as layerize_commit::CommitTypes>::SuccessfulPresentationCallback;
-    type EventMetrics = <MainFamily as layerize_commit::CommitTypes>::EventMetrics;
-    type DelegatedInkMetadata = <MainFamily as layerize_commit::CommitTypes>::DelegatedInkMetadata;
-    type ViewTransitionRequest = <MainFamily as layerize_commit::CommitTypes>::ViewTransitionRequest;
-}
 impl LayerTreeTypes for CpuCompositorTypes<SkRegion> {
-    type Main = MainFamily;
     type Layer = CompositorLayer<Self>;
     type RenderSurface = crate::cc::layers::render_surface_impl::RenderSurfaceImpl<Self>;
     type LayerTraceValue = super::host::TraceValue;
@@ -160,18 +130,6 @@ impl LayerTreeTypes for CpuCompositorTypes<SkRegion> {
     type TargetColorParams = crate::adapter::layer_tree_host_impl::HostTargetColorParams<
         super::resources::RasterColorSpace,
     >;
-}
-impl layerize_commit::push_properties::PushPropertiesTypes
-    for CpuCompositorTypes<SkRegion>
-{
-    type NodeId = <MainFamily as layerize_commit::push_properties::PushPropertiesTypes>::NodeId;
-    type RegionCaptureBounds =
-        <MainFamily as layerize_commit::push_properties::PushPropertiesTypes>::RegionCaptureBounds;
-    type TrackedElementRects =
-        <MainFamily as layerize_commit::push_properties::PushPropertiesTypes>::TrackedElementRects;
-    type FilterQuality = <MainFamily as layerize_commit::push_properties::PushPropertiesTypes>::FilterQuality;
-    type DynamicRangeLimit =
-        <MainFamily as layerize_commit::push_properties::PushPropertiesTypes>::DynamicRangeLimit;
 }
 impl
     crate::adapter::scrollbar_layer_base::ScrollbarLayerImplTarget
@@ -347,21 +305,6 @@ impl crate::adapter::surface_layer_impl::SurfaceLayerImplTypes
         range.end
     }
 }
-// viz::SurfaceRange's operations are the main family's (one definition,
-// components/viz/common/surfaces/surface_range.cc).
-impl layerize_commit::surface_range::SurfaceRangeTypes
-    for CpuCompositorTypes<SkRegion>
-{
-    fn DefaultSurfaceRange() -> Self::SurfaceRange {
-        <MainFamily as layerize_commit::surface_range::SurfaceRangeTypes>::DefaultSurfaceRange()
-    }
-    fn SurfaceRangesEqual(a: &Self::SurfaceRange, b: &Self::SurfaceRange) -> bool {
-        <MainFamily as layerize_commit::surface_range::SurfaceRangeTypes>::SurfaceRangesEqual(a, b)
-    }
-    fn SurfaceRangeIsValid(range: &Self::SurfaceRange) -> bool {
-        <MainFamily as layerize_commit::surface_range::SurfaceRangeTypes>::SurfaceRangeIsValid(range)
-    }
-}
 impl
     crate::adapter::solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImplTypes
     for CpuCompositorTypes<SkRegion>
@@ -383,17 +326,19 @@ impl crate::adapter::render_surface_impl::RenderSurfaceTypes
     for CpuCompositorTypes<SkRegion>
 {
 }
-impl crate::adapter::tree_sync::SyncTypes for CpuCompositorTypes<SkRegion> {
-    type MainLayer = LayerBorrow;
-    fn WithLayerImplFactory<Output>(
-        tree: &mut LayerTreeImpl<Self>,
-        context: &mut LayerTreeContext<'_, Self>,
-        callback: impl FnOnce(
-            &mut dyn crate::adapter::main_layer::LayerImplFactory<CompositorLayer<Self>>,
-        ) -> Output,
-    ) -> Output {
-        callback(&mut CpuLayerImplFactory { tree, context })
-    }
+/// Layer::CreateLayerImpl(LayerTreeImpl*) during
+/// TreeSynchronizer::SynchronizeTrees (cc/trees/tree_synchronizer.cc:78-89):
+/// lends the pending tree to the main layer as its LayerImplFactory.
+pub fn WithLayerImplFactory<Output>(
+    tree: &mut LayerTreeImpl<CpuCompositorTypes<SkRegion>>,
+    context: &mut LayerTreeContext<'_, CpuCompositorTypes<SkRegion>>,
+    callback: impl FnOnce(
+        &mut dyn crate::adapter::main_layer::LayerImplFactory<
+            CompositorLayer<CpuCompositorTypes<SkRegion>>,
+        >,
+    ) -> Output,
+) -> Output {
+    callback(&mut CpuLayerImplFactory { tree, context })
 }
 
 /// The pending LayerTreeImpl lent to main Layer::CreateLayerImpl. Each method

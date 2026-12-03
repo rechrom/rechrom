@@ -1,6 +1,6 @@
 //! Production bindings of the main-half translations to Paint's native
 //! values (PaintArtifact chunks, display items and property-node handles),
-//! concrete over the one commit family (`MainFamily`) and the `SkRegion`
+//! concrete over the cc commit value types and the `SkRegion`
 //! Skia value backend.
 
 pub mod paint;

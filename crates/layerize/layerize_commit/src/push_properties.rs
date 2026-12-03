@@ -5,7 +5,9 @@
 //! Source: cc/layers/layer.cc:1510-1622 (PushPropertiesTo, PushDirtyProperties,
 //!         CreateLayerImpl); cc/layers/layer.h:63-80 (LayerDebugInfo).
 use super::{
-    commit_state::CommitTypes,
+    paint::{CpuFilterQuality, DynamicRangeLimit, NodeId},
+    skia_region::SkRegion,
+    viz_metadata::{RegionCaptureBounds, TrackedElementRects},
     geometry::{Rect, Size, Vector2dF},
 };
 use compositor_values::color4f::Color4f;
@@ -13,7 +15,7 @@ use compositor_values::{
     hit_test_opaqueness::HitTestOpaqueness, input_types::ElementId,
     scroll_hit_test_rect::ScrollHitTestRect, touch_action_region::TouchActionRegion,
 };
-use compositor_tree::{region::Region, region_backend::SkRegionBackend};
+use compositor_tree::region::Region;
 
 // Source: cc/layers/layer.h:63-80; cc/layers/layer.cc:84-86.
 #[derive(Clone)]
@@ -52,45 +54,30 @@ pub trait LayerValue: Clone + Default + PartialEq + Send + Sync {
     fn IsEmpty(&self) -> bool;
 }
 
-/// The concrete values Layer::PushPropertiesTo pushes into its LayerImpl
-/// (the pushed rare-input values). The push target itself is a type
-/// parameter of the push (`MainLayerImpl`): Chromium pushes into a
-/// polymorphic `LayerImpl*` (cc/layers/layer.cc:1510-1594), which the main
-/// side names only through these traits.
-// Kept: impl family (compositor plan). The compositor names the push-target
-// values through it over its family's `Main`.
-pub trait PushPropertiesTypes:
-    CommitTypes<RegionBackend: SkRegionBackend + Send + Sync + 'static>
-{
-    /// Native cc::NodeId, with kInvalidNodeId as Default.
-    type NodeId: Copy + Default + Send + Sync + 'static;
-    type RegionCaptureBounds: LayerValue + 'static;
-    type TrackedElementRects: LayerValue + 'static;
-    /// Native PaintFlags::FilterQuality, with kLow as Default.
-    type FilterQuality: Copy + Default + PartialEq + Send + Sync + 'static;
-    /// Native DynamicRangeLimitMixture, with kHigh as Default.
-    type DynamicRangeLimit: Copy + Default + PartialEq + Send + Sync + 'static;
-}
-
 /// Exact live LayerImpl operations consumed by cc/layers/layer.cc:1510-1622.
 /// This boundary owns no LayerImpl state and makes no push decisions.
 /// Scoped owner facet for the target resident LayerImpl. The implementing
 /// borrow excludes that target layer; no whole tree/backpointer is retained.
-// Kept: impl family (compositor plan). Implemented by the compositor's pending
-// LayerImpl tree contexts.
-pub trait MainLayerImplTree<B: PushPropertiesTypes> {
+/// The pushed values are the concrete cc types (cc::NodeId, cc::Region,
+/// viz::RegionCaptureBounds, PaintFlags::FilterQuality, ...).
+// Kept: boundary-6 push target. Implemented by the compositor's pending
+// LayerImpl tree contexts, in a crate above this one.
+pub trait MainLayerImplTree {
     fn source_frame_number(&self) -> i32;
 }
 /// The push target: the impl LayerImpl that Layer::PushPropertiesTo writes
 /// and Layer::CreateLayerImpl allocates. The impl layer implements it; main
 /// layers are generic over it (static dispatch, no per-setter indirection).
-// Kept: impl family (compositor plan). Implemented by the compositor LayerImpl.
-pub trait MainLayerImpl<B: PushPropertiesTypes>: Sized {
+/// Chromium pushes into the concrete `LayerImpl*` (cc/layers/layer.cc:
+/// 1510-1594); the crate split inverts that call through this trait.
+// Kept: boundary-6 push target. Implemented by the compositor LayerImpl, in a
+// crate above this one.
+pub trait MainLayerImpl: Sized {
     /// Current impl-side tree/services borrow. Native Layer::PushDirtyProperties
     /// receives the actual target tree; an implementation must split its layer
     /// owner from the remaining resident tree fields before constructing this.
     /// Never retained by either main Layer or the target LayerImpl.
-    type ImplContext<'a>: MainLayerImplTree<B>
+    type ImplContext<'a>: MainLayerImplTree
     where
         Self: 'a;
     fn SetTransformTreeIndex(&mut self, index: i32, impl_tree: &mut Self::ImplContext<'_>);
@@ -108,7 +95,7 @@ pub trait MainLayerImpl<B: PushPropertiesTypes>: Sized {
     fn NoteLayerPropertyChanged(&mut self, impl_tree: &mut Self::ImplContext<'_>);
     fn SetTouchActionRegion(
         &mut self,
-        value: &TouchActionRegion<Region<B::RegionBackend>>,
+        value: &TouchActionRegion<Region<SkRegion>>,
         impl_tree: &mut Self::ImplContext<'_>,
     );
     fn SetContentsOpaque(&mut self, value: bool, impl_tree: &mut Self::ImplContext<'_>);
@@ -118,18 +105,18 @@ pub trait MainLayerImpl<B: PushPropertiesTypes>: Sized {
     fn UnionUpdateRect(&mut self, rect: &Rect, impl_tree: &mut Self::ImplContext<'_>);
     fn UpdateDebugInfo(
         &mut self,
-        info: Option<&mut LayerDebugInfo<B::NodeId>>,
+        info: Option<&mut LayerDebugInfo<NodeId>>,
         impl_tree: &mut Self::ImplContext<'_>,
     );
-    fn SetFilterQuality(&mut self, value: B::FilterQuality, impl_tree: &mut Self::ImplContext<'_>);
+    fn SetFilterQuality(&mut self, value: CpuFilterQuality, impl_tree: &mut Self::ImplContext<'_>);
     fn SetDynamicRangeLimit(
         &mut self,
-        value: B::DynamicRangeLimit,
+        value: DynamicRangeLimit,
         impl_tree: &mut Self::ImplContext<'_>,
     );
     fn SetMainThreadScrollHitTestRegion(
         &mut self,
-        value: &Region<B::RegionBackend>,
+        value: &Region<SkRegion>,
         impl_tree: &mut Self::ImplContext<'_>,
     );
     fn SetNonCompositedScrollHitTestRects(
@@ -139,17 +126,17 @@ pub trait MainLayerImpl<B: PushPropertiesTypes>: Sized {
     );
     fn SetCaptureBounds(
         &mut self,
-        value: &B::RegionCaptureBounds,
+        value: &RegionCaptureBounds,
         impl_tree: &mut Self::ImplContext<'_>,
     );
     fn SetTrackedElementRects(
         &mut self,
-        value: &B::TrackedElementRects,
+        value: &TrackedElementRects,
         impl_tree: &mut Self::ImplContext<'_>,
     );
     fn SetWheelEventHandlerRegion(
         &mut self,
-        value: &Region<B::RegionBackend>,
+        value: &Region<SkRegion>,
         impl_tree: &mut Self::ImplContext<'_>,
     );
     fn SetCanvasChildId(&mut self, value: ElementId, impl_tree: &mut Self::ImplContext<'_>);
