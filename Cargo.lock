@@ -4684,35 +4684,14 @@ dependencies = [
  "layout_style",
  "layout_style_paint",
  "paint_input_types",
- "style_commit",
- "style_diff",
  "style_invalidation",
  "style_match",
  "style_model",
  "style_parser",
+ "style_recalc",
  "style_resolve",
- "style_rules",
- "style_walk",
+ "style_sheets",
  "url",
-]
-
-[[package]]
-name = "style_commit"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "foundation",
- "layout_style",
- "style_diff",
- "style_model",
-]
-
-[[package]]
-name = "style_diff"
-version = "0.0.1"
-dependencies = [
- "layout_style",
- "style_model",
 ]
 
 [[package]]
@@ -4722,6 +4701,7 @@ dependencies = [
  "browser_tracing",
  "dom",
  "foundation",
+ "layout_style",
  "style_model",
 ]
 
@@ -4730,12 +4710,13 @@ name = "style_match"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "cssom",
+ "dom",
  "foundation",
  "layout_style",
  "style_model",
  "style_parser",
- "style_rules",
- "style_walk",
+ "style_sheets",
 ]
 
 [[package]]
@@ -4752,9 +4733,17 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "foundation",
+ "layout_base",
  "layout_style",
  "style_model",
  "url",
+]
+
+[[package]]
+name = "style_recalc"
+version = "0.0.1"
+dependencies = [
+ "layout_style",
 ]
 
 [[package]]
@@ -4762,35 +4751,34 @@ name = "style_resolve"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "cssom",
+ "dom",
  "font_engine",
  "foundation",
+ "html",
  "layout_style",
+ "layout_style_paint",
+ "paint_input_types",
  "style_match",
  "style_model",
  "style_parser",
+ "style_sheets",
+ "url",
 ]
 
 [[package]]
-name = "style_rules"
+name = "style_sheets"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "cssom",
+ "dom",
  "foundation",
  "layout_style",
  "style_invalidation",
  "style_model",
  "style_parser",
-]
-
-[[package]]
-name = "style_walk"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "foundation",
- "layout_style",
- "style_invalidation",
- "style_model",
+ "url",
 ]
 
 [[package]]
