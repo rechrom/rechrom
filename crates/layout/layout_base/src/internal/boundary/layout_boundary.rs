@@ -179,7 +179,8 @@ mod layout_fragment_specialized_paint_export;
 pub(crate) use layout_fragment_specialized_paint_export::{ComputeTableColumnsRect, ExportTablePaintData};
 pub(crate) use layout_fragment_specialized_paint_export::ExportOverflowClipMargin;
 pub(crate) use layout_fragment_specialized_paint_export::{
-    ExportColumnRulePaintData, ExportFieldsetPaintData, ExportFrameSetPaintData,
+    ComputeFieldsetPaintInfo, ExportColumnRulePaintData, ExportFieldsetPaintData,
+    ExportFrameSetPaintData,
     ExportGapRulePaintData, ExportMathMLPaintData, LiveFirstBaseline,
 };
 mod layout_fragment_collapsed_table_paint_export;
