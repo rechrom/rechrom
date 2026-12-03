@@ -351,22 +351,9 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
             "child cursor requires its current prepared lifecycle"
         );
     }
-    fn NodeOwner(
-        &self,
-        node: u64,
-    ) -> Option<foundation::Persistent<layout::values::Node>>
-    {
-        let runtime = self.runtime.upgrade()?;
-        let result = runtime
-            .layout
-            .borrow()
-            .Query().CurrentLayoutNode(node)?
-            .NativeNodeOwner();
-        result
-    }
     fn PositionForPoint(
         &self,
-        node: &foundation::Persistent<layout::values::Node>,
+        object: &foundation::Persistent<layout::object::LayoutObject>,
         point: &foundation::PhysicalOffset,
     ) -> Option<interaction::embedder::hit_test::HitTestPositionData> {
         let (_, runtime, domain) = self.Owners();
@@ -376,7 +363,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         interaction::embedder::editing::QueryPositionForPoint(
             document.GetDocument(),
             layout.Query().Output()?,
-            unsafe { node.Get().as_ref() }?,
+            unsafe { object.Get().as_ref() }?,
             point,
             layout::values::EditingPositionOptions {
                 move_caret_to_horizontal_boundary_when_past_top_or_bottom: settings

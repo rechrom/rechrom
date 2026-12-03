@@ -4,7 +4,6 @@
 use super::*;
 use crate::core::layout::native_hit_test::{NativeHitTestRequiredPort, NativeHitTestResult};
 use foundation::layout_hit_test::LayoutHitTestKind as Kind;
-use ::layout::values::Node;
 use ::layout::values::OverflowControlHit;
 use ::layout::result::NativeHitTestCursor;
 use std::cell::Cell;
@@ -159,7 +158,7 @@ impl ResidentQueryServices<'_> {
     }
     pub fn EmbeddedChildFrameView(
         &self,
-        owner: &Node,
+        owner: dom::Node,
     ) -> Result<
         crate::core::layout::layout_embedded_content_hit_test::ChildFrameView<'_>,
         NativeHitTestRequiredPort,
@@ -237,12 +236,27 @@ impl ResidentQueryServices<'_> {
         let node = self.nodes.ResolveNode(id)?;
         Some(HitTestNode::ForNode(self.nodes.Context(), node, None))
     }
-    pub fn ResolveNativeNode(&self, native: &Node) -> Option<HitTestNode> {
-        // layout_object.cc:4590-4600: the native node is the hit LayoutObject's
-        // own node, so it is also the LayoutObject the hit came through.
-        let node = self.nodes.ResolveNativeNode(native)?;
-        let owner = unsafe { foundation::Persistent::from_ptr(native as *const _ as *mut Node) };
+    /// LayoutObject::GetNode() of `object` as a hit node
+    /// (layout_object.cc:4590-4600): the node is `object`'s own `node_`, so
+    /// `object` is also the LayoutObject the hit came through.
+    pub fn ResolveLayoutObject(&self, object: &LayoutObject) -> Option<HitTestNode> {
+        let node = self.nodes.ResolveLayoutObject(object)?;
+        let owner = foundation::Persistent::from_ptr(
+            object as *const LayoutObject as *mut LayoutObject,
+        );
         Some(HitTestNode::ForNode(self.nodes.Context(), node, Some(&owner)))
+    }
+    /// LayoutObject::NodeForHitTest() of `object` as a hit node
+    /// (layout_object.cc:4547-4600).
+    pub fn ResolveNodeForHitTest(&self, object: &LayoutObject) -> Option<HitTestNode> {
+        crate::core::dom::node::NodeForHitTestObject(object)
+            .and_then(|owner| self.ResolveLayoutObject(owner))
+    }
+    /// A live DOM node of this query's Document, with the LayoutObject
+    /// attached for it (Node::GetLayoutObject).
+    pub fn ResolveDOMNode(&self, node: dom::Node) -> Option<HitTestNode> {
+        self.nodes.Context().Read(node, |_, _| ())?;
+        Some(HitTestNode::ForNode(self.nodes.Context(), node, None))
     }
     pub fn DocumentElement(&self) -> Option<HitTestNode> {
         let node = self.nodes.DocumentElement()?;

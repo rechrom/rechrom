@@ -110,8 +110,7 @@ fn native<'a>(page: &'a Page, name: &str) -> &'a LayoutObject {
     let mut object = root as *const LayoutObject;
     while !object.is_null() {
         let current = unsafe { &*object };
-        let node = current.GetNode();
-        if !node.is_null() && unsafe { &*node }.InputId() == wanted {
+        if current.DOMNodeHandle().is_some_and(|node| node.Id() == wanted) {
             return current;
         }
         object = current.NextInPreOrder(root);
@@ -282,14 +281,6 @@ fn svg_shape_publishes_region_capture_bounds_before_cached_drawing() {
             }
         }
 
-        let source = foundation::DynamicTo::<
-            layout::values::Element,
-        >(native(&page, "capture").GetNode());
-        assert_eq!(
-            unsafe { &*source }.InputRegionCaptureCropId(),
-            Some(crop_id),
-            "crop ID did not reach the resident Layout Element"
-        );
         assert_eq!(
             fragment(&page, "capture").paint.RegionCaptureCropId(),
             Some(crop_id),

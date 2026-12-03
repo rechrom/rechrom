@@ -107,8 +107,7 @@ fn image(page: &Page, id: u64) -> &LayoutInputReplaced {
     let mut object = root as *const LayoutObject;
     while !object.is_null() {
         let current = unsafe { &*object };
-        let node = current.GetNode();
-        if !node.is_null() && unsafe { &*node }.InputId() == id {
+        if current.DOMNodeHandle().is_some_and(|node| node.Id() == id) {
             assert!(current.IsLayoutImage());
             return unsafe { &*object.cast::<LayoutInputReplaced>() };
         }
