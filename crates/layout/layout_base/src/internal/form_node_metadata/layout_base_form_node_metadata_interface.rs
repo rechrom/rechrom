@@ -2,7 +2,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-use foundation::{Member, String as BlinkString, Visitor};
+use foundation::Member;
 use layout_style::style::computed_style::ComputedStyle;
 
 use super::super::form_control_types::{AutofillState, FormControlType};
@@ -505,36 +505,3 @@ form_downcast!(
 );
 form_downcast!(SpinButtonElement, ElementType::kSpinButtonElement);
 form_downcast!(SliderThumbElement, ElementType::kSliderThumbElement);
-
-// These methods and constructors are defined by the separately compiled
-// //src/layoutng_forms provider. This source is physically forms-owned but is
-// included through the assembly compatibility facade, so an explicit receiver
-// trait keeps the provider implementation valid under Rust's orphan rules.
-#[allow(non_snake_case)]
-pub trait FormNodeMetadataExternal {
-    // cpp: layoutng/internal/form_node_metadata.h:59-59
-    // cpp: layoutng/internal/form_node_metadata.h:84-84
-    // cpp: layoutng/internal/form_node_metadata.h:102-102
-    // cpp: layoutng/internal/form_node_metadata.h:107-107
-    // cpp: layoutng/internal/form_node_metadata.h:117-127
-    // cpp: layoutng/internal/form_node_metadata.h:132-137
-    // cpp: layoutng/internal/form_node_metadata.h:149-161
-    // The provider's CreateFormElementMetadata dispatches these constructors.
-
-    // cpp: layoutng/internal/form_node_metadata.h:75-75
-    fn TraceTextControl(element: &TextControlElement, visitor: &mut Visitor);
-    // cpp: layoutng/internal/form_node_metadata.h:88-94
-    fn LayoutValueRatio(input: &HTMLInputElement) -> f64;
-    fn GetSizeWithDecoration(input: &HTMLInputElement, preferred_size: &mut i32) -> bool;
-    fn ShouldApplyMiddleEllipsis(input: &HTMLInputElement) -> bool;
-    fn FileNoFileLabelForLayout(input: &HTMLInputElement) -> BlinkString;
-    fn TraceInput(input: &HTMLInputElement, visitor: &mut Visitor);
-    // cpp: layoutng/internal/form_node_metadata.h:139-139
-    fn IsHorizontal(marquee: &HTMLMarqueeElement) -> bool;
-    // cpp: layoutng/internal/form_node_metadata.h:200-201
-    fn CreateFormElementMetadata(
-        input: &NodeConstructionData,
-        style: *const ComputedStyle,
-    ) -> *mut HTMLElement;
-    fn IsSliderThumb(node: *const Node) -> bool;
-}

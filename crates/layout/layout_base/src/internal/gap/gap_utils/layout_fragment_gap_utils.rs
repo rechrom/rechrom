@@ -1,10 +1,6 @@
 #![allow(non_snake_case, non_upper_case_globals)]
 
 use foundation::{HashMap, IntWithZeroKeyHashTraits, String, Vector};
-use layout_style::style::grid_area::GridSpan;
-
-use super::super::cross_gap::CrossGap;
-use super::super::main_gap::MainGap;
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,17 +165,4 @@ impl GapSegmentStateAggregator {
     pub fn GetCellCount(&self) -> u32 {
         self.cell_count_
     }
-}
-
-// Chromium's aggregation algorithm is part of
-// core/layout/gap/gap_utils.cc:12-125 and is compiled here at the shared
-// assembly boundary.
-pub trait GapSegmentStateAggregatorOps {
-    fn ProcessItem(&mut self, primary_span: &GridSpan, secondary_span: &GridSpan);
-    fn FinalizeMainGapSegmentStateRangesFor(&self, gap: &mut MainGap, track_index: u32);
-    fn FinalizeCrossGapSegmentStateRangesFor(&self, gap: &mut CrossGap, track_index: u32);
-}
-
-pub trait GapSegmentStateAggregatorInternal {
-    fn UpdateGapStateFor(&mut self, track_index: u32, secondary_span: &GridSpan, state: CellState);
 }

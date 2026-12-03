@@ -38,7 +38,7 @@ use layout_base::internal::constraint_space_builder::ConstraintSpaceBuilder;
 use layout_base::internal::constraint_space_builder_style::MinMaxConstraintSpaceBuilder;
 use layout_base::internal::early_break::EarlyBreak;
 use layout_base::internal::exclusions::exclusion_space::ExclusionSpace;
-use layout_base::internal::form_control_sizing_service::ComputedStyleControlSizingExt;
+use layout_base::internal::form_control_sizing_service::ApplyControlFixedSize;
 use layout_base::internal::fragmentation_utils::IsEarlyBreakTarget;
 use layout_base::internal::fragmentation_utils::{
     AdjustMarginsForFragmentation, AdjustedMarginAfterFinalChildFragment, AttemptSoftBreakDefault,
@@ -832,7 +832,7 @@ impl BlockLayoutAlgorithm {
                 continue;
             }
             if child.IsTextControlPlaceholder()
-                && self.Style().ApplyControlFixedSize(self.Node().GetDOMNode())
+                && ApplyControlFixedSize(self.Style(), self.Node().GetDOMNode())
             {
                 child = child.NextSibling();
                 continue;
@@ -3534,7 +3534,7 @@ impl BlockLayoutAlgorithm {
         debug_assert!(self.Node().IsTextControl());
         const TEXT_BLOCK_INDEX: usize = 0;
         let mut available_size = *self.ChildAvailableSize();
-        let apply_fixed_size = self.Style().ApplyControlFixedSize(self.Node().GetDOMNode());
+        let apply_fixed_size = ApplyControlFixedSize(self.Style(), self.Node().GetDOMNode());
         if !self.base.container_builder_.Children().is_empty() && apply_fixed_size {
             let child_link = &self.base.container_builder_.Children()[TEXT_BLOCK_INDEX];
             let child = unsafe { &*child_link.fragment.Get() };
