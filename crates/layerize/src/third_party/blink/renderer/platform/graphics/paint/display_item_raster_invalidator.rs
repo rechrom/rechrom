@@ -487,3 +487,640 @@ fn ComputeBottomDelta(location: Rect, old: Rect, new: Rect) -> Rect {
     }
     Rect::default()
 }
+
+// Blink tests DisplayItemRasterInvalidator through RasterInvalidator
+// (display_item_raster_invalidator_test.cc:22-71): each case commits two
+// PaintArtifacts, as RasterInvalidationPaintController does, and reads the
+// raster invalidations tracked by the second Generate. The real Paint values
+// are used: RecordedDisplayItem, PaintChunk, PaintArtifact and property
+// nodes. PaintController's move of a cached item leaves a tombstone in the
+// old list (paint_controller.cc:283-286,737-820); that is modelled by
+// handing the invalidator the old artifact with those items tombstoned.
+#[cfg(test)]
+mod tests {
+    use super::super::raster_invalidator::RasterInvalidator;
+    use crate::{
+        commit::geometry::{Rect, Size, Vector2dF},
+        runtime::paint::{PaintArtifact, PaintChunkSubset, PropertyTreeState},
+        testing::{create_clip, drawing_item, geometry_mapper, rect, root},
+    };
+    use foundation::PaintInvalidationReason as Reason;
+    use paint_artifact::{
+        display_item_id::{DisplayItemId, DisplayItemIdType as T},
+        paint_property_tree::PropertyTreeState as ChunkState,
+        PaintChunk, PaintChunkCompositorData, PaintRect, RasterEffectOutset, RecordedDisplayItem,
+    };
+    use std::sync::Arc;
+
+    // kBackgroundType / kForegroundType of paint_controller_test.h.
+    const BACKGROUND: T = T::kBoxDecorationBackground;
+    const FOREGROUND: T = T::kDrawingPaintPhaseFirst;
+    const CHUNK_CLIENT: u64 = 1000;
+
+    fn item(client: u64, r#type: T, r: PaintRect) -> RecordedDisplayItem {
+        drawing_item(client, r#type, r)
+    }
+    fn invalidated(mut item: RecordedDisplayItem, reason: Reason) -> RecordedDisplayItem {
+        item.paint_invalidation_reason = Some(reason);
+        item
+    }
+    fn tombstone(mut item: RecordedDisplayItem) -> RecordedDisplayItem {
+        item.CreateTombstone();
+        item
+    }
+    fn opaque(mut item: RecordedDisplayItem, r: PaintRect) -> RecordedDisplayItem {
+        item.record_rect_known_to_be_opaque = r;
+        item
+    }
+
+    struct Chunk {
+        client: u64,
+        state: ChunkState,
+        outset: RasterEffectOutset,
+        items: Vec<RecordedDisplayItem>,
+        revisions: Vec<Vec<(u64, u64)>>,
+    }
+    impl Chunk {
+        fn root(items: Vec<RecordedDisplayItem>) -> Self {
+            Self::in_state(root(), items)
+        }
+        fn in_state(state: ChunkState, items: Vec<RecordedDisplayItem>) -> Self {
+            Self {
+                client: CHUNK_CLIENT,
+                state,
+                outset: RasterEffectOutset::kNone,
+                items,
+                revisions: Vec::new(),
+            }
+        }
+    }
+
+    // A committed PaintArtifact of `chunks` (PaintController::
+    // CommitNewDisplayItems): each chunk spans its items and is bounded by
+    // their visual rects.
+    fn artifact(chunks: Vec<Chunk>) -> Arc<PaintArtifact> {
+        let mut items = Vec::new();
+        let mut revisions = Vec::new();
+        let mut paint_chunks = Vec::new();
+        for chunk in chunks {
+            let begin = items.len() as u32;
+            let mut bounds = PaintRect::default();
+            for (index, item) in chunk.items.into_iter().enumerate() {
+                bounds.union(item.visual_rect);
+                revisions.push(chunk.revisions.get(index).cloned().unwrap_or_default());
+                items.push(item);
+            }
+            paint_chunks.push(PaintChunk {
+                compositor: Some(Box::new(PaintChunkCompositorData::new())),
+                id: DisplayItemId {
+                    client_id: chunk.client,
+                    r#type: T::kLayerChunk,
+                    fragment: 0,
+                },
+                is_cacheable: true,
+                begin_index: begin,
+                end_index: items.len() as u32,
+                bounds,
+                drawable_bounds: bounds,
+                raster_effect_outset: chunk.outset,
+                properties: chunk.state,
+                ..PaintChunk::default()
+            });
+        }
+        let mut artifact = PaintArtifact::default();
+        artifact.image_content_revisions = Arc::new(revisions);
+        artifact.display_items = items.into();
+        artifact.chunks = paint_chunks.into();
+        Arc::new(artifact)
+    }
+
+    type Tracked = Vec<(usize, Rect, Reason)>;
+    type Calls = Vec<(Rect, Option<(Rect, Rect)>)>;
+
+    /// The tracked (client, rect, reason) of the last Generate, sorted (the
+    /// Blink expectations are UnorderedElementsAre).
+    fn tracked(invalidator: &RasterInvalidator) -> Tracked {
+        let mut result: Tracked = invalidator
+            .GetTracking()
+            .expect("tracking enabled")
+            .Invalidations()
+            .iter()
+            .map(|info| (info.client_id, info.rect, info.reason))
+            .collect();
+        result.sort_by_key(|(client, r, _)| (*client, r.x, r.y, r.width, r.height));
+        result
+    }
+
+    fn generate(
+        invalidator: &mut RasterInvalidator,
+        artifact: &Arc<PaintArtifact>,
+        bounds: Size,
+    ) -> Calls {
+        let mut calls = Calls::new();
+        invalidator.Generate(
+            &PaintChunkSubset::from_artifact(artifact.clone()),
+            Vector2dF::default(),
+            bounds,
+            &PropertyTreeState::default(),
+            &mut |r: Rect, replay: Option<(Rect, Rect)>| calls.push((r, replay)),
+        );
+        calls
+    }
+
+    /// Commits `first`, then `second` with tracking. `old_after_move` is
+    /// `first` as PaintController leaves it after moving the cached items of
+    /// `second` out of it.
+    fn two_frames(
+        first: Arc<PaintArtifact>,
+        old_after_move: Option<Arc<PaintArtifact>>,
+        second: Arc<PaintArtifact>,
+        bounds: Size,
+    ) -> (Tracked, Calls) {
+        let mut invalidator = RasterInvalidator::new(geometry_mapper());
+        generate(&mut invalidator, &first, bounds);
+        if let Some(old) = old_after_move {
+            invalidator.SetOldPaintArtifact(old);
+        }
+        invalidator.SetTracksRasterInvalidations(true);
+        let calls = generate(&mut invalidator, &second, bounds);
+        (tracked(&invalidator), calls)
+    }
+
+    // The layer bounds of the Blink tests, big enough not to clip display
+    // item raster invalidation rects (display_item_raster_invalidator_test.cc:53-56).
+    fn big() -> Size {
+        Size::new(20000, 20000)
+    }
+
+    fn r(x: i32, y: i32, width: i32, height: i32) -> Rect {
+        Rect::new(x, y, width, height)
+    }
+
+    fn first_second_first(first_x: f64) -> Vec<RecordedDisplayItem> {
+        vec![
+            item(1, BACKGROUND, rect(first_x, 100., 300., 300.)),
+            item(2, BACKGROUND, rect(100., 100., 200., 200.)),
+            item(1, FOREGROUND, rect(first_x, 150., 300., 300.)),
+        ]
+    }
+
+    /// The second paint of the full-invalidation cases: `first` (client 1)
+    /// is invalidated with kLayout and drawn at `first_x`; `second` is cached.
+    fn full_invalidation(first_x: f64) -> Tracked {
+        let old = first_second_first(100.);
+        let mut moved = old.clone();
+        moved[1] = tombstone(moved[1].clone());
+        let mut new = first_second_first(first_x);
+        new[0] = invalidated(new[0].clone(), Reason::kLayout);
+        new[2] = invalidated(new[2].clone(), Reason::kLayout);
+        two_frames(
+            artifact(vec![Chunk::root(old)]),
+            Some(artifact(vec![Chunk::root(moved)])),
+            artifact(vec![Chunk::root(new)]),
+            big(),
+        )
+        .0
+    }
+
+    // Source: display_item_raster_invalidator_test.cc:73-105
+    // (FullInvalidationWithoutLayoutChange).
+    #[test]
+    fn full_invalidation_without_layout_change() {
+        assert_eq!(
+            full_invalidation(100.),
+            vec![(1, r(100, 100, 300, 350), Reason::kLayout)]
+        );
+    }
+
+    // Source: display_item_raster_invalidator_test.cc:107-143
+    // (FullInvalidationWithGeometryChange).
+    #[test]
+    fn full_invalidation_with_geometry_change() {
+        assert_eq!(
+            full_invalidation(200.),
+            vec![
+                (1, r(100, 100, 300, 350), Reason::kLayout),
+                (1, r(200, 100, 300, 350), Reason::kLayout),
+            ]
+        );
+    }
+
+    // Source: display_item_raster_invalidator_test.cc:145-175 (RemoveItemInMiddle).
+    #[test]
+    fn remove_item_in_middle() {
+        let old = vec![
+            item(1, BACKGROUND, rect(100., 100., 300., 300.)),
+            item(2, BACKGROUND, rect(100., 100., 200., 200.)),
+            item(1, FOREGROUND, rect(100., 100., 300., 300.)),
+        ];
+        let mut moved = old.clone();
+        moved[0] = tombstone(moved[0].clone());
+        moved[2] = tombstone(moved[2].clone());
+        let new = vec![
+            item(1, BACKGROUND, rect(100., 100., 300., 300.)),
+            item(1, FOREGROUND, rect(100., 100., 300., 300.)),
+        ];
+        let (result, _) = two_frames(
+            artifact(vec![Chunk::root(old)]),
+            Some(artifact(vec![Chunk::root(moved)])),
+            artifact(vec![Chunk::root(new)]),
+            big(),
+        );
+        assert_eq!(result, vec![(2, r(100, 100, 200, 200), Reason::kDisappeared)]);
+    }
+
+    // Source: display_item_raster_invalidator_test.cc:177-216 (SwapOrder);
+    // the cached-tombstone reorder detection of
+    // display_item_raster_invalidator.cc:74-79.
+    #[test]
+    fn swap_order() {
+        let first_items = || {
+            vec![
+                item(1, BACKGROUND, rect(100., 100., 100., 100.)),
+                item(1, FOREGROUND, rect(100., 100., 100., 100.)),
+            ]
+        };
+        let second_items = || {
+            vec![
+                item(2, BACKGROUND, rect(100., 100., 50., 200.)),
+                item(2, FOREGROUND, rect(100., 100., 50., 200.)),
+            ]
+        };
+        let unaffected_items = || {
+            vec![
+                item(3, BACKGROUND, rect(300., 300., 10., 10.)),
+                item(3, FOREGROUND, rect(300., 300., 10., 10.)),
+            ]
+        };
+        let old: Vec<_> = [first_items(), second_items(), unaffected_items()].concat();
+        let moved: Vec<_> = old.iter().cloned().map(tombstone).collect();
+        let new: Vec<_> = [second_items(), first_items(), unaffected_items()].concat();
+        let (result, _) = two_frames(
+            artifact(vec![Chunk::root(old)]),
+            Some(artifact(vec![Chunk::root(moved)])),
+            artifact(vec![Chunk::root(new)]),
+            big(),
+        );
+        assert_eq!(result, vec![(1, r(100, 100, 100, 100), Reason::kReordered)]);
+    }
+
+    /// The second paint of the SwapOrderAndInvalidate* cases: `second`
+    /// (client 2) is drawn before `first` (client 1); a client with a reason
+    /// is repainted, the others are moved from the cache.
+    fn swap_and_invalidate(first_reason: Option<Reason>, second_reason: Option<Reason>) -> Tracked {
+        let first_item = || item(1, BACKGROUND, rect(100., 100., 100., 100.));
+        let second_item = || item(2, BACKGROUND, rect(100., 100., 50., 200.));
+        let unaffected_item = || item(3, BACKGROUND, rect(300., 300., 10., 10.));
+        let old = vec![first_item(), second_item(), unaffected_item()];
+        let cached = |item: RecordedDisplayItem, reason: Option<Reason>| {
+            if reason.is_some() {
+                item
+            } else {
+                tombstone(item)
+            }
+        };
+        let moved = vec![
+            cached(first_item(), first_reason),
+            cached(second_item(), second_reason),
+            tombstone(unaffected_item()),
+        ];
+        let painted = |item: RecordedDisplayItem, reason: Option<Reason>| match reason {
+            Some(reason) => invalidated(item, reason),
+            None => item,
+        };
+        let new = vec![
+            painted(second_item(), second_reason),
+            painted(first_item(), first_reason),
+            unaffected_item(),
+        ];
+        two_frames(
+            artifact(vec![Chunk::root(old)]),
+            Some(artifact(vec![Chunk::root(moved)])),
+            artifact(vec![Chunk::root(new)]),
+            big(),
+        )
+        .0
+    }
+
+    // Source: display_item_raster_invalidator_test.cc:218-252
+    // (SwapOrderAndInvalidateFirst).
+    #[test]
+    fn swap_order_and_invalidate_first() {
+        assert_eq!(
+            swap_and_invalidate(Some(Reason::kOutline), None),
+            vec![(1, r(100, 100, 100, 100), Reason::kOutline)]
+        );
+    }
+
+    // Source: display_item_raster_invalidator_test.cc:254-288
+    // (SwapOrderAndInvalidateSecond).
+    #[test]
+    fn swap_order_and_invalidate_second() {
+        assert_eq!(
+            swap_and_invalidate(None, Some(Reason::kOutline)),
+            vec![(2, r(100, 100, 50, 200), Reason::kOutline)]
+        );
+    }
+
+    // Source: display_item_raster_invalidator_test.cc:290-325
+    // (SwapOrderWithIncrementalInvalidation): incremental invalidation does
+    // not apply to a reordered item.
+    #[test]
+    fn swap_order_with_incremental_invalidation() {
+        assert_eq!(
+            swap_and_invalidate(Some(Reason::kIncremental), None),
+            vec![(1, r(100, 100, 100, 100), Reason::kReordered)]
+        );
+    }
+
+    // Source: display_item_raster_invalidator_test.cc:327-359 (NewItemInMiddle).
+    #[test]
+    fn new_item_in_middle() {
+        let first_item = || item(1, BACKGROUND, rect(100., 100., 100., 100.));
+        let second_item = || item(2, BACKGROUND, rect(100., 100., 50., 200.));
+        let old = vec![first_item(), second_item()];
+        let moved = vec![tombstone(first_item()), tombstone(second_item())];
+        let new = vec![
+            first_item(),
+            item(3, BACKGROUND, rect(125., 100., 200., 50.)),
+            second_item(),
+        ];
+        let (result, _) = two_frames(
+            artifact(vec![Chunk::root(old)]),
+            Some(artifact(vec![Chunk::root(moved)])),
+            artifact(vec![Chunk::root(new)]),
+            big(),
+        );
+        assert_eq!(result, vec![(3, r(125, 100, 200, 50), Reason::kAppeared)]);
+    }
+
+    // Source: display_item_raster_invalidator_test.cc:361-431 (Incremental):
+    // the right and bottom deltas of display_item_raster_invalidator.cc:189-238.
+    // Clients 1..=6 stand for clients[0..6].
+    #[test]
+    fn incremental() {
+        let initial = rect(100., 100., 100., 100.);
+        let visual_rects = [
+            rect(100., 100., 150., 100.),
+            rect(100., 100., 100., 150.),
+            rect(100., 100., 150., 80.),
+            rect(100., 100., 80., 150.),
+            rect(100., 100., 150., 150.),
+            rect(100., 100., 80., 80.),
+        ];
+        let old: Vec<_> = (1..=6).map(|client| item(client, BACKGROUND, initial)).collect();
+        let new: Vec<_> = visual_rects
+            .iter()
+            .enumerate()
+            .map(|(index, visual)| {
+                invalidated(item(index as u64 + 1, BACKGROUND, *visual), Reason::kIncremental)
+            })
+            .collect();
+        let (result, _) = two_frames(
+            artifact(vec![Chunk::root(old)]),
+            None,
+            artifact(vec![Chunk::root(new)]),
+            big(),
+        );
+        let i = Reason::kIncremental;
+        assert_eq!(
+            result,
+            vec![
+                (1, r(200, 100, 50, 100), i),
+                (2, r(100, 200, 100, 50), i),
+                (3, r(100, 180, 100, 20), i),
+                (3, r(200, 100, 50, 80), i),
+                (4, r(100, 200, 80, 50), i),
+                (4, r(180, 100, 20, 100), i),
+                (5, r(100, 200, 150, 50), i),
+                (5, r(200, 100, 50, 150), i),
+                (6, r(100, 180, 100, 20), i),
+                (6, r(180, 100, 20, 100), i),
+            ]
+        );
+    }
+
+    // Source: display_item_raster_invalidator_test.cc:433-479
+    // (AddRemoveFirstAndInvalidateSecond, its second paint).
+    #[test]
+    fn add_first_and_invalidate_second() {
+        let old = vec![
+            item(2, BACKGROUND, rect(200., 200., 50., 50.)),
+            item(2, FOREGROUND, rect(200., 200., 50., 50.)),
+        ];
+        let l = Reason::kLayout;
+        let new = vec![
+            invalidated(item(1, BACKGROUND, rect(100., 100., 150., 150.)), l),
+            invalidated(item(1, FOREGROUND, rect(100., 100., 150., 150.)), l),
+            invalidated(item(2, BACKGROUND, rect(150., 250., 100., 100.)), l),
+            invalidated(item(2, FOREGROUND, rect(150., 250., 100., 100.)), l),
+        ];
+        let (result, _) = two_frames(
+            artifact(vec![Chunk::root(old)]),
+            None,
+            artifact(vec![Chunk::root(new)]),
+            big(),
+        );
+        assert_eq!(
+            result,
+            vec![
+                (1, r(100, 100, 150, 150), Reason::kAppeared),
+                (2, r(150, 250, 100, 100), l),
+                (2, r(200, 200, 50, 50), l),
+            ]
+        );
+    }
+
+    // display_item_raster_invalidator.cc:144-187: a kJustCreated client never
+    // treats a reused client address as the old client.
+    #[test]
+    fn just_created_never_treats_reused_client_address_as_the_old_client() {
+        let old = vec![item(11, BACKGROUND, rect(10., 20., 30., 40.))];
+        let new = vec![invalidated(
+            item(11, BACKGROUND, rect(50., 60., 70., 80.)),
+            Reason::kJustCreated,
+        )];
+        let (result, calls) = two_frames(
+            artifact(vec![Chunk::root(old)]),
+            None,
+            artifact(vec![Chunk::root(new)]),
+            big(),
+        );
+        assert_eq!(
+            result,
+            vec![
+                (11, r(10, 20, 30, 40), Reason::kDisappeared),
+                (11, r(50, 60, 70, 80), Reason::kAppeared),
+            ]
+        );
+        assert_eq!(calls, vec![(r(10, 20, 30, 40), None), (r(50, 60, 70, 80), None)]);
+    }
+
+    // The per-record image content revision proof (raster_invalidator.rs
+    // GenerateRasterInvalidations): a retained item whose image revision
+    // changed is a kImage invalidation, in both directions.
+    #[test]
+    fn retained_image_revision_change_stays_symmetric() {
+        let visual = rect(5., 6., 20., 30.);
+        let frame = |revision: u64| {
+            let mut chunk = Chunk::root(vec![item(4, BACKGROUND, visual)]);
+            chunk.revisions = vec![vec![(9, revision)]];
+            artifact(vec![chunk])
+        };
+        for (old, new) in [(1, 2), (2, 1)] {
+            let (result, _) = two_frames(frame(old), None, frame(new), big());
+            assert_eq!(result, vec![(4, r(5, 6, 20, 30), Reason::kImage)]);
+        }
+    }
+
+    // The partial-raster replay of AddRasterInvalidation above: a changed
+    // drawing in a chunk under a real rounded ClipPaintPropertyNode.
+    fn rounded_clip_state() -> ChunkState {
+        let root = root();
+        let clip = create_clip(&root.clip, &root.transform, rect(0., 0., 100., 100.), 4.);
+        // The node is resident since the first commit: its creation marker is
+        // cleared, as PaintArtifactCompositor::Update does after a commit.
+        paint_artifact::property_cell::with_access(|access| {
+            clip.lifecycle.clear_changed(access, 1)
+        });
+        ChunkState {
+            transform: root.transform.clone(),
+            clip,
+            effect: root.effect.clone(),
+        }
+    }
+
+    fn layer() -> Size {
+        Size::new(100, 100)
+    }
+
+    fn changed_rect() -> PaintRect {
+        rect(10., 20., 30., 40.)
+    }
+
+    fn backing() -> RecordedDisplayItem {
+        opaque(item(7, BACKGROUND, rect(9., 19., 32., 42.)), rect(12., 23., 24., 34.))
+    }
+
+    #[test]
+    fn full_invalidation_without_backing_stays_inside_rounded_clip() {
+        let state = rounded_clip_state();
+        let (result, calls) = two_frames(
+            artifact(vec![Chunk::in_state(state.clone(), vec![item(8, FOREGROUND, changed_rect())])]),
+            None,
+            artifact(vec![Chunk::in_state(
+                state,
+                vec![invalidated(item(8, FOREGROUND, changed_rect()), Reason::kLayout)],
+            )]),
+            layer(),
+        );
+        assert_eq!(result, vec![(8, r(10, 20, 30, 40), Reason::kLayout)]);
+        assert_eq!(calls, vec![(r(10, 20, 30, 40), None)]);
+    }
+
+    #[test]
+    fn decoded_image_replays_rounded_clip_aa_context_without_opaque_backing() {
+        let state = rounded_clip_state();
+        let (result, calls) = two_frames(
+            artifact(vec![Chunk::in_state(state.clone(), vec![item(8, FOREGROUND, changed_rect())])]),
+            None,
+            artifact(vec![Chunk::in_state(
+                state,
+                vec![invalidated(item(8, FOREGROUND, changed_rect()), Reason::kImage)],
+            )]),
+            layer(),
+        );
+        let context = r(9, 19, 32, 42);
+        assert_eq!(result, vec![(8, context, Reason::kImage)]);
+        assert_eq!(calls, vec![(context, Some((r(10, 20, 30, 40), context)))]);
+    }
+
+    #[test]
+    fn decoded_image_replays_containing_box_decoration_without_rounded_clip() {
+        let decoration = || item(7, BACKGROUND, rect(9., 19., 32., 42.));
+        let (result, calls) = two_frames(
+            artifact(vec![Chunk::root(vec![decoration(), item(8, FOREGROUND, changed_rect())])]),
+            None,
+            artifact(vec![Chunk::root(vec![
+                decoration(),
+                invalidated(item(8, FOREGROUND, changed_rect()), Reason::kImage),
+            ])]),
+            layer(),
+        );
+        let decoration = r(9, 19, 32, 42);
+        assert_eq!(result, vec![(8, decoration, Reason::kImage)]);
+        assert_eq!(calls, vec![(decoration, Some((r(10, 20, 30, 40), decoration)))]);
+    }
+
+    #[test]
+    fn full_invalidation_replays_rounded_opaque_backing() {
+        let state = rounded_clip_state();
+        let (result, calls) = two_frames(
+            artifact(vec![Chunk::in_state(
+                state.clone(),
+                vec![backing(), item(8, FOREGROUND, changed_rect())],
+            )]),
+            None,
+            artifact(vec![Chunk::in_state(
+                state,
+                vec![backing(), invalidated(item(8, FOREGROUND, changed_rect()), Reason::kLayout)],
+            )]),
+            layer(),
+        );
+        let backing = r(9, 19, 32, 42);
+        assert_eq!(result, vec![(8, backing, Reason::kLayout)]);
+        assert_eq!(calls, vec![(backing, Some((r(10, 20, 30, 40), backing)))]);
+    }
+
+    #[test]
+    fn full_invalidation_uses_smallest_cross_chunk_opaque_backing() {
+        let state = rounded_clip_state();
+        let backgrounds = || {
+            let mut chunk = Chunk::root(vec![
+                // A layer-filling background is not a local rounded backing.
+                opaque(item(6, BACKGROUND, rect(0., 0., 100., 100.)), rect(0., 0., 100., 100.)),
+                backing(),
+            ]);
+            chunk.client = CHUNK_CLIENT + 1;
+            chunk
+        };
+        let (_, calls) = two_frames(
+            artifact(vec![
+                backgrounds(),
+                Chunk::in_state(state.clone(), vec![item(8, FOREGROUND, changed_rect())]),
+            ]),
+            None,
+            artifact(vec![
+                backgrounds(),
+                Chunk::in_state(
+                    state,
+                    vec![invalidated(item(8, FOREGROUND, changed_rect()), Reason::kLayout)],
+                ),
+            ]),
+            layer(),
+        );
+        let backing = r(9, 19, 32, 42);
+        assert_eq!(calls, vec![(backing, Some((r(10, 20, 30, 40), backing)))]);
+    }
+
+    #[test]
+    fn existing_raster_outset_still_requests_rounded_backing_replay() {
+        let state = rounded_clip_state();
+        let chunk = |items: Vec<RecordedDisplayItem>| {
+            let mut chunk = Chunk::in_state(state.clone(), items);
+            chunk.outset = RasterEffectOutset::kWholePixel;
+            chunk
+        };
+        let (_, calls) = two_frames(
+            artifact(vec![chunk(vec![backing(), item(8, FOREGROUND, changed_rect())])]),
+            None,
+            artifact(vec![chunk(vec![
+                backing(),
+                invalidated(item(8, FOREGROUND, changed_rect()), Reason::kLayout),
+            ])]),
+            layer(),
+        );
+        let mapped_backing = r(8, 18, 34, 44);
+        assert_eq!(calls, vec![(mapped_backing, Some((r(10, 20, 30, 40), mapped_backing)))]);
+    }
+}
