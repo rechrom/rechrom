@@ -3,106 +3,19 @@
 //! See `crates/interaction/README.md` ("Ownership and call graph", plan step
 //! B1). The engine owns one entry per LocalFrame document and takes every
 //! input, timer and task as an [`InteractionMutation`] through
-//! [`InteractionEngine::Advance`]. Listeners, the document lifecycle and every
-//! output run through the one injected service, [`DispatchHost`].
-//!
-//! Until the C steps move each unit in, a frame entry delegates to that
-//! frame's current `Interaction`; the C steps replace the delegate unit by
-//! unit without changing this surface.
+//! [`InteractionEngine::Advance`], which runs the frame's
+//! `Interaction::Apply` door inside the one injected service,
+//! [`DispatchHost`].
 
-use std::{
-    cell::{Cell, RefCell},
-    sync::Arc,
-};
+use std::cell::RefCell;
 
+use crate::interaction_contract::{InteractionDocument, InteractionResult};
 use crate::native_interaction::InteractionError;
-use crate::frame_aligned_input_queue::BorrowedInputPacket;
-use crate::input_event::InputEvent;
-use crate::{
-    frame::InteractionFragmentSource,
-    interaction_contract::{InteractionDocument, InteractionResult},
-    page_interaction::Interaction,
+use crate::page_interaction::Interaction;
+
+pub use crate::mutation::{
+    DispatchHost, InteractionFrameId, InteractionMutation, NoScriptDispatchHost, TurnScope,
 };
-use interaction_default::default_actions_unit::popup_lifecycle::PopupTask;
-use crate::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask;
-use crate::core::input::event_handler::EventHandlerTimerTask;
-use interaction_default::core::page::drag_controller::{DragTargetAction, DragTargetOperation};
-use interaction_event_dispatch::core::clipboard::data_transfer::DragOperation;
-use interaction_input::base::time::time::TimeTicks;
-use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
-
-/// Identity of one LocalFrame: the Page frame tree's frame token.
-pub type InteractionFrameId = u64;
-
-/// What one `Advance` call asks the engine to do.
-pub enum InteractionMutation<'m> {
-    /// A host input event (WebFrameWidgetImpl::HandleInputEvent), with the
-    /// coalesced/predicted packet when it came through MainThreadEventQueue.
-    Input {
-        input: &'m InputEvent,
-        packet: Option<BorrowedInputPacket<'m>>,
-    },
-    /// EventHandler::RecomputeMouseHoverState after layout or scroll moved
-    /// content under a stationary pointer.
-    RecomputeMouseHoverState,
-    /// An EventHandler timer the engine asked the host to schedule fired
-    /// (hover, cursor update, active interval).
-    EventHandlerTimer(&'m EventHandlerTimerTask),
-    /// ScrollbarTheme autoscroll-press timer for a pressed scrollbar part.
-    ScrollbarTimer(ScrollbarTimerTask),
-    /// A popover / dialog task posted by HTMLElement or HTMLDialogElement.
-    PopupTask(PopupTask),
-    /// AutoscrollController::Animate for a selection or drag autoscroll.
-    SelectionAutoscroll(TimeTicks),
-    /// FileInputType::FilesChosen for a webkitdirectory enumeration.
-    DirectoryFilesChosen {
-        node: u64,
-        files: Result<Vec<Arc<fileapi::File>>, fileapi::NativeFileError>,
-    },
-    /// DragController::DragEnteredOrUpdated / PerformDrag / DragExited for a
-    /// system drag over this frame; the operation is written to `result`.
-    DragTarget {
-        event: &'m WebMouseEvent,
-        action: &'m DragTargetAction,
-        result: &'m Cell<Option<DragTargetOperation>>,
-    },
-    /// EventHandler::DragSourceEndedAt for a drag this frame started.
-    DragSourceEnded {
-        event: &'m WebMouseEvent,
-        operation: DragOperation,
-    },
-}
-
-/// Borrowed live owners for one `Advance` call. Never stored.
-pub struct TurnScope<'t> {
-    pub document: &'t InteractionDocument,
-    pub fragments: Option<InteractionFragmentSource<'t>>,
-}
-
-/// The one injected service: what Blink runs synchronously outside
-/// interaction in the middle of a turn. Today it enters the frame's script
-/// realm so DOM listeners are in scope for the whole turn; the document
-/// lifecycle and synchronous outputs join it in the C steps.
-pub trait DispatchHost {
-    fn RunWithListeners(
-        &mut self,
-        frame: &Interaction<'static>,
-        turn: &mut dyn FnMut(&Interaction<'_>),
-    );
-}
-
-/// A host whose frames have no script realm: listeners are the frame's own.
-pub struct NoScriptDispatchHost;
-
-impl DispatchHost for NoScriptDispatchHost {
-    fn RunWithListeners(
-        &mut self,
-        frame: &Interaction<'static>,
-        turn: &mut dyn FnMut(&Interaction<'_>),
-    ) {
-        turn(frame)
-    }
-}
 
 #[derive(Default)]
 pub struct InteractionEngine {
@@ -273,6 +186,9 @@ impl InteractionEngine {
             .map(|(_, interaction)| interaction.clone())
     }
 
+
+    /// One mutation of `frame`, applied through the frame's
+    /// `Interaction::Apply` door inside `host`'s script realm.
     pub fn Advance(
         &self,
         frame: &InteractionFrameId,
@@ -281,66 +197,13 @@ impl InteractionEngine {
         host: &mut dyn DispatchHost,
     ) -> Result<InteractionResult, InteractionError> {
         let delegate = self.Frame(frame).ok_or(InteractionError::DetachedFrame)?;
-        let TurnScope {
-            document,
-            mut fragments,
-        } = turn;
-        let mut mutation = Some(mutation);
+        let mut mutation = Some((mutation, turn));
         let mut result = None;
         host.RunWithListeners(&delegate, &mut |engine| {
-            let Some(mutation) = mutation.take() else {
+            let Some((mutation, turn)) = mutation.take() else {
                 return;
             };
-            result = Some(match mutation {
-                InteractionMutation::Input { input, packet } => {
-                    let fragments = fragments.take().ok_or_else(|| {
-                        InteractionError::SourceInput("input needs the frame's fragments".into())
-                    });
-                    fragments.and_then(|fragments| match packet {
-                        Some(packet) => engine.TryDispatchPacket(input, document, fragments, packet),
-                        None => engine.TryDispatch(input, document, fragments),
-                    })
-                }
-                InteractionMutation::RecomputeMouseHoverState => fragments
-                    .take()
-                    .ok_or_else(|| {
-                        InteractionError::SourceInput("hover needs the frame's fragments".into())
-                    })
-                    .and_then(|fragments| engine.RecomputeMouseHoverState(document, fragments))
-                    .map(|()| InteractionResult::default()),
-                InteractionMutation::EventHandlerTimer(task) => engine
-                    .RunEventHandlerTimer(task)
-                    .map(|()| InteractionResult::default()),
-                InteractionMutation::ScrollbarTimer(task) => engine
-                    .RunScrollbarTimerTask(task)
-                    .map(|()| InteractionResult::default())
-                    .map_err(|error| InteractionError::SourceInput(error.to_string())),
-                InteractionMutation::PopupTask(task) => engine
-                    .RunPopupTask(document, task)
-                    .map(|()| InteractionResult::default())
-                    .map_err(|error| InteractionError::SourceInput(error.to_string())),
-                InteractionMutation::SelectionAutoscroll(now) => engine
-                    .AnimateSelectionAutoscroll(document, now)
-                    .map(|()| InteractionResult::default())
-                    .map_err(InteractionError::SourceInput),
-                InteractionMutation::DirectoryFilesChosen { node, files } => {
-                    engine.DirectoryFilesChosen(document, node, files);
-                    Ok(InteractionResult::default())
-                }
-                InteractionMutation::DragTarget {
-                    event,
-                    action,
-                    result,
-                } => engine
-                    .HandleTargetDrag(document, event, action)
-                    .map(|operation| {
-                        result.set(Some(operation));
-                        InteractionResult::default()
-                    }),
-                InteractionMutation::DragSourceEnded { event, operation } => engine
-                    .DragSourceEndedAt(document, event, operation)
-                    .map(|()| InteractionResult::default()),
-            });
+            result = Some(engine.Apply(mutation, turn));
         });
         // A host that cannot enter the frame's realm (its Window went away
         // during the turn) did not run it.

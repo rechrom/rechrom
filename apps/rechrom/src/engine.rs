@@ -11,7 +11,7 @@ use event_loop::{
 };
 #[cfg(test)]
 use foundation::begin_frame::{BeginFrameArgs, BeginFrameSource};
-use interaction::input_event::*;
+use interaction::input_events::*;
 use layout::input::Size;
 use std::{
     cell::RefCell,
@@ -190,9 +190,9 @@ pub enum UserEvent {
     Message(String),
     Fatal(FatalError),
     PageError(crate::page_error::PageError),
-    CursorChanged(interaction::Cursor),
+    CursorChanged(interaction::output::Cursor),
     CaretChanged(Option<browser::page::CaretRect>),
-    TextInputStateChanged(Option<interaction::frame::TextInputState>),
+    TextInputStateChanged(Option<interaction::queries::TextInputState>),
 }
 /// Opaque application routing key carried by a generic event-loop wake.
 /// The scheduler never interprets this value or learns which engine emitted it.

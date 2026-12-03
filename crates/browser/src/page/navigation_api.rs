@@ -4,34 +4,25 @@
 //! original Window, Document, task queue and host navigation request owners.
 use super::*;
 use interaction::{
-    default::{
-        bindings::core::v8::script_promise::ScriptInvocation,
-        core::{
-            dom::abort_signal::AbortSignalContext,
-            loader::{
-                frame_load_request::{
-                    FrameLoadRequest, FrameLoadRequestEnvironment, NavigationInitiator,
-                },
-                resource_request::{ReferrerPolicy, RequestorOrigin, ResourceRequest},
-            },
-            navigation_api::{
-                navigate_event::{NavigateEventEnvironment, NavigateEventOwner, NavigateEventTask},
-                navigate_event_dispatch_params::*,
-                navigation_api::*,
-                navigation_current_entry_change_event::NavigationCurrentEntryChangeEvent,
-                navigation_history_entry::{
-                    NavigationHistoryEntryOwner, NavigationHistoryEntryWindow,
-                },
-                navigation_transition::NavigationTransitionOwner,
-            },
-            timing::{event_timing::NavigationEventTiming, window_performance::WindowPerformance},
+    embedder::{
+        navigation::{
+            ScriptInvocation, FrameLoadRequest, FrameLoadRequestEnvironment, NavigationInitiator,
+            ReferrerPolicy, RequestorOrigin, ResourceRequest, NavigateEventEnvironment,
+            NavigateEventTask, NavigationHistoryEntryWindow, navigate_event_dispatch_params::*,
+            navigation_api::*,
         },
+        timing::NavigationEventTiming,
     },
-    dispatch::core::dom::events::{
-        event::{Event as NativeEvent, EventClock, EventInterface, EventRef, EventTargetRef},
-        event_target::EventTarget,
+    abort::AbortSignalContext,
+    navigation::{
+        NavigateEventOwner, NavigationCurrentEntryChangeEvent, NavigationHistoryEntryOwner,
+        NavigationTransitionOwner,
     },
-    input::base::time::time::TimeTicks,
+    performance::WindowPerformance,
+    events::{
+        Event as NativeEvent, EventClock, EventInterface, EventRef, EventTargetRef, EventTarget,
+        TimeTicks,
+    },
 };
 use std::{any::Any, cell::OnceCell, time::Duration};
 
@@ -174,7 +165,7 @@ impl NavigationWindowEnvironment {
                     params.is_synchronously_committed_same_document = false;
                     params.is_browser_initiated = true;
                     let params = Rc::new(params);
-                    if environment.Api().Dispatch(invocation, params.clone()) == interaction::default::core::html::anchor_element_utils::NavigateDispatchResult::Continue {
+                    if environment.Api().Dispatch(invocation, params.clone()) == interaction::embedder::navigation::NavigateDispatchResult::Continue {
                         environment.CommitSameDocument(invocation, &params, FrameLoadType::BackForward, false, true);
                         NavigateEventEnvironment::ProcessScrollForSameDocumentNavigation(environment.as_ref(), &params, FrameLoadType::BackForward, false);
                     }
@@ -259,7 +250,7 @@ impl NavigationWindowEnvironment {
         assert!(owner.navigation.set(Rc::downgrade(&api)).is_ok());
         web_api.DOMBindings().borrow_mut().InstallNavigationApi(api);
         web_api.DOMBindings().borrow_mut().InstallHistory(
-            interaction::default::core::frame::history::History::new(owner.clone()),
+            interaction::navigation::History::new(owner.clone()),
         );
         if let Some(domain) = owner
             .page
@@ -273,7 +264,9 @@ impl NavigationWindowEnvironment {
                     .upgrade()
                     .map_or(domain.root, |f| f.state.Identity()),
             ) {
-                interaction.Engine().SetAnchorNavigationHost(Some(host));
+                interaction
+                    .Engine()
+                    .Bind(interaction::mutation::InteractionBinding::AnchorNavigationHost(Some(host)));
             }
         }
         document
@@ -340,7 +333,9 @@ impl NavigationWindowEnvironment {
                     .upgrade()
                     .map_or(domain.root, |f| f.state.Identity()),
             ) {
-                interaction.Engine().SetAnchorNavigationHost(Some(host));
+                interaction
+                    .Engine()
+                    .Bind(interaction::mutation::InteractionBinding::AnchorNavigationHost(Some(host)));
             }
         }
         // form_controller.cc:537-542 (see Install): the runner holds the
@@ -586,7 +581,7 @@ impl NavigationWindowEnvironment {
         self.interaction
             .borrow()
             .upgrade()
-            .is_some_and(|interaction| interaction.Engine().HasTransientUserActivation())
+            .is_some_and(|interaction| interaction.Engine().Query().HasTransientUserActivation())
     }
     fn IsRoot(&self) -> bool {
         self.frame.upgrade().is_none()
@@ -699,7 +694,7 @@ impl NavigationWindowEnvironment {
                 } => {
                     if let Some(page) = self.page.borrow().upgrade().filter(|_| self.IsRoot()) {
                         if let Some(owner) = page.mouse_autoscroll.borrow().upgrade() {
-                            use interaction::scroll::core::input::scroll_manager::ScrollAutoscrollController;
+                            use interaction::embedder::scroll::ScrollAutoscrollController;
                             owner.StopAutoscroll();
                         }
                     }
@@ -741,7 +736,7 @@ impl NavigationWindowEnvironment {
                     involvement,
                 } => {
                     let event =
-                        interaction::dispatch::core::events::pop_state_event::PopStateEvent::Create(
+                        interaction::events::PopStateEvent::Create(
                             state,
                             has_ua_visual_transition,
                             involvement,
@@ -814,7 +809,7 @@ impl NavigationWindowEnvironment {
         if self.window.strong_count() == 0 {
             return;
         }
-        let event = interaction::dispatch::core::events::hash_change_event::HashChangeEvent::Create(
+        let event = interaction::events::HashChangeEvent::Create(
             old_url,
             new_url,
             involvement,
@@ -926,7 +921,7 @@ impl NavigationWindowEnvironment {
         }
     }
 }
-impl interaction::default::core::frame::history::HistoryEnvironment
+impl interaction::navigation::HistoryEnvironment
     for NavigationWindowEnvironment
 {
     fn IsFullyActive(&self) -> bool {
@@ -965,7 +960,7 @@ impl interaction::default::core::frame::history::HistoryEnvironment
         &self,
         invocation: &dyn ScriptInvocation,
         params: Rc<NavigateEventDispatchParams>,
-    ) -> interaction::default::core::html::anchor_element_utils::NavigateDispatchResult {
+    ) -> interaction::embedder::navigation::NavigateDispatchResult {
         self.Api().Dispatch(invocation, params)
     }
     fn RunURLAndHistoryUpdateSteps(
@@ -1090,7 +1085,7 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
             return;
         }
         let url = request.resource.Read(|resource| resource.url.clone());
-        let same_document = interaction::default::core::loader::frame_navigation_lifecycle::ShouldPerformFragmentNavigation(
+        let same_document = interaction::embedder::navigation::ShouldPerformFragmentNavigation(
             &request.resource.Read(|resource| resource.method.clone()), load, &url, &self.URL(), false,
             self.Document().borrow().GetDocument().IsFrameSet(),
         );
@@ -1107,9 +1102,9 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
         *params.source_element.borrow_mut() = request.source_element.borrow().clone();
         let params = Rc::new(params);
         match self.Api().Dispatch(invocation, params.clone()) {
-            interaction::default::core::html::anchor_element_utils::NavigateDispatchResult::Abort => {},
-            interaction::default::core::html::anchor_element_utils::NavigateDispatchResult::Intercept => {},
-            interaction::default::core::html::anchor_element_utils::NavigateDispatchResult::Continue => {
+            interaction::embedder::navigation::NavigateDispatchResult::Abort => {},
+            interaction::embedder::navigation::NavigateDispatchResult::Intercept => {},
+            interaction::embedder::navigation::NavigateDispatchResult::Continue => {
                 if same_document { self.CommitSameDocument(invocation, &params, load, false, true); NavigateEventEnvironment::ProcessScrollForSameDocumentNavigation(self, &params, load, false); }
                 else { self.RequestCrossDocument(request, load, load.IsReload().then(|| NavigationHistoryEntryWindow::CurrentHistoryItem(self))); }
             }
@@ -1153,8 +1148,8 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
                 params.destination_item = Some(item.clone()); params.is_synchronously_committed_same_document = false;
                 let params = Rc::new(params);
                 match environment.Api().Dispatch(invocation, params.clone()) {
-                    interaction::default::core::html::anchor_element_utils::NavigateDispatchResult::Continue if same_document => environment.CommitSameDocument(invocation, &params, FrameLoadType::BackForward, false, true),
-                    interaction::default::core::html::anchor_element_utils::NavigateDispatchResult::Continue => {
+                    interaction::embedder::navigation::NavigateDispatchResult::Continue if same_document => environment.CommitSameDocument(invocation, &params, FrameLoadType::BackForward, false, true),
+                    interaction::embedder::navigation::NavigateDispatchResult::Continue => {
                         let navigation = NavigationApiEnvironment::CreateFrameLoadRequest(environment.as_ref(), invocation, &item.URL());
                         environment.RequestCrossDocument(navigation, FrameLoadType::BackForward, Some(item.clone()));
                     }
@@ -1213,11 +1208,15 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
         self.interaction
             .borrow()
             .upgrade()
-            .is_some_and(|interaction| interaction.Engine().IsHistoryUserActivationActive())
+            .is_some_and(|interaction| {
+                interaction.Engine().Query().IsHistoryUserActivationActive()
+            })
     }
     fn ConsumeHistoryUserActivation(&self) {
         if let Some(interaction) = self.interaction.borrow().upgrade() {
-            interaction.Engine().ConsumeHistoryUserActivation();
+            interaction
+                .Apply(interaction::mutation::InteractionMutation::ConsumeHistoryUserActivation)
+                .unwrap_or_else(|error| panic!("{error}"));
         }
     }
     fn DispatchCurrentEntryChange(
@@ -1303,7 +1302,7 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
         &self,
         invocation: &dyn ScriptInvocation,
         source: &EventTargetRef,
-    ) -> Option<Rc<interaction::dispatch::core::fileapi::form_data_object::FormDataObject>> {
+    ) -> Option<Rc<interaction::fileapi::FormDataObject>> {
         let document = self.Document();
         let node = source.ToNode()?.Id();
         {
@@ -1322,9 +1321,9 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
         let interaction = self.interaction.borrow().upgrade()?;
         let listener_interaction = interaction.clone();
         let listeners = Rc::new(
-            move |event: &interaction::event::EventListenerInvocation<'_>,
-                  source_document: &interaction::ownership::InteractionDocument,
-                  _: &interaction::ownership::InteractionDOMMutationEmitter| {
+            move |event: &interaction::events::EventListenerInvocation<'_>,
+                  source_document: &interaction::mutation::InteractionDocument,
+                  _: &interaction::output::InteractionDOMMutationEmitter| {
                 let Some(bindings) = listener_interaction.BindingsForDocument(source_document)
                 else {
                     return Default::default();
@@ -1452,10 +1451,10 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
     fn DispatchNavigateError(&self, invocation: &dyn ScriptInvocation, error: Rc<dyn ScriptValue>) {
         let message = invocation.ExceptionMessage(&error);
         let mut event =
-            interaction::dispatch::core::events::error_event::ErrorEvent::CreateForScript(
+            interaction::events::ErrorEvent::CreateForScript(
                 String::from_utf16_lossy(&message.message).into(),
                 message.location.unwrap_or(
-                    interaction::dispatch::bindings::script_invocation::ScriptSourceLocation {
+                    interaction::script::ScriptSourceLocation {
                         url: String::new(),
                         line: 0,
                         column: 0,
@@ -1694,9 +1693,9 @@ impl NavigationWindowEnvironment {
         };
         let listener_interaction = interaction.clone();
         let listeners = Rc::new(
-            move |event: &interaction::event::EventListenerInvocation<'_>,
-                  source_document: &interaction::ownership::InteractionDocument,
-                  _: &interaction::ownership::InteractionDOMMutationEmitter| {
+            move |event: &interaction::events::EventListenerInvocation<'_>,
+                  source_document: &interaction::mutation::InteractionDocument,
+                  _: &interaction::output::InteractionDOMMutationEmitter| {
                 let Some(bindings) = listener_interaction.BindingsForDocument(source_document)
                 else {
                     return Default::default();
@@ -1708,12 +1707,12 @@ impl NavigationWindowEnvironment {
             .Engine()
             .WithScopedListeners(listeners)
             .DispatchTargeted(
-                &interaction::input_event::InputEvent::Focus(
-                    interaction::input_event::FocusEvent {
+                &interaction::input_events::InputEvent::Focus(
+                    interaction::input_events::FocusEvent {
                         r#type: if focus {
-                            interaction::input_event::FocusEventType::kFocus
+                            interaction::input_events::FocusEventType::kFocus
                         } else {
-                            interaction::input_event::FocusEventType::kBlur
+                            interaction::input_events::FocusEventType::kBlur
                         },
                         target_node_id: id,
                         related_target_node_id: None,
@@ -1884,7 +1883,7 @@ impl FrameLoadRequestEnvironment for NavigationWindowEnvironment {
         &self,
         url: &str,
         top_level: bool,
-    ) -> Arc<interaction::dispatch::core::fileapi::blob_url_registry::BlobURLToken> {
+    ) -> Arc<interaction::embedder::events::BlobURLToken> {
         FrameLoadRequestEnvironment::ResolveBlobURLToken(
             self.AnchorLoaderHost().as_ref(),
             url,

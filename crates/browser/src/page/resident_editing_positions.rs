@@ -2,10 +2,11 @@
 //! retain source identities/DOM position values, never a Layout/Paint loan.
 use super::*;
 use foundation::{Persistent, PhysicalOffset};
-use interaction::editing::core::editing::editing_position_context::resident_editing_positions::{self, ResidentEditingPositionQueries};
-use interaction::hit_test::core::layout::hit_test_result::{
-    CaretPositionQuery, HitTestPositionData,
+use interaction::embedder::editing::{
+    ResidentEditingPositionQueries,
+    resident_editing_positions::{self},
 };
+use interaction::embedder::hit_test::{CaretPositionQuery, HitTestPositionData};
 use layout::input::Node;
 pub(super) struct PageResidentEditingPositions(pub(super) Weak<PageState>);
 impl ResidentEditingPositionQueries for PageResidentEditingPositions {
@@ -39,10 +40,10 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
             .clone()
             .expect("embedding interaction text settings");
         let has_layout_view = state.layout_engine.borrow().Output().is_some();
-        interaction::editing::core::editing::frame_selection_positions::ContainsPoint(
+        interaction::embedder::editing::ContainsPoint(
                 selection,
                 state.document.Handle(),
-                &interaction::hit_testing_unit::pointer_hit_test::PointerGeometrySelectionView(
+                &interaction::embedder::hit_test::PointerGeometrySelectionView(
                     Rc::new(super::pointer_geometry::PagePointerGeometryProvider(
                         self.0.clone(),
                     )),

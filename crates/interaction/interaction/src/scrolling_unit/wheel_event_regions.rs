@@ -63,19 +63,12 @@ pub struct CommittedBlockingWheelEventRegions<'a> {
     pub regions: Box<dyn Iterator<Item = WheelEventRegion> + 'a>,
 }
 
-/// Narrow, read-only projection supplied by the resident Paint/HitTest owner.
-///
-/// The embedding must connect registry target membership and
+/// The committed Paint view this resolver reads: the resident Paint owner's
+/// committed hit-test records (`super::blocking_wheel_event_regions`). The
+/// embedding connects registry target membership and
 /// MarkBlockingWheelEventHandlerChanged to the owning DOM/Layout/PrePaint
-/// lifecycle before committing this view. Ancestor propagation, hidden SVG
-/// exclusion, visibility, transforms, clipping and fixed attachment belong to
-/// those existing owners. Implementations borrow their committed hit-test
-/// records; they must not run a replacement whole-DOM or whole-fragment walk.
-pub trait BlockingWheelEventRegionSource {
-    /// `None` means no coherent geometry commit is available. A pending
-    /// listener invalidation must not expose an older commit as current.
-    fn CommittedBlockingWheelEventRegions(&self) -> Option<CommittedBlockingWheelEventRegions<'_>>;
-}
+/// lifecycle before committing it; no whole-DOM or whole-fragment walk runs.
+type CommittedRegionSource<'a> = super::blocking_wheel_event_regions::CommittedRegionSource<'a>;
 
 #[derive(Default)]
 pub struct WheelEventRegionResolver {
@@ -95,7 +88,7 @@ impl WheelEventRegionResolver {
         frame_revision: u64,
         listener_revision: u64,
         registry: &EventHandlerRegistry,
-        source: &impl BlockingWheelEventRegionSource,
+        source: &CommittedRegionSource<'_>,
     ) -> BlockingWheelEventRegions {
         let properties = GetEventListenerProperties(
             registry
@@ -124,7 +117,7 @@ impl WheelEventRegionResolver {
         frame_revision: u64,
         membership_revision: u64,
         has_blocking_targets: bool,
-        source: &impl BlockingWheelEventRegionSource,
+        source: &CommittedRegionSource<'_>,
     ) -> BlockingWheelEventRegions {
         let revision = (frame_revision, membership_revision);
         if let Some((cached_revision, regions)) = &self.cached {
@@ -148,7 +141,7 @@ impl WheelEventRegionResolver {
         self.cached = None;
     }
 
-    fn ResolveCommitted(source: &impl BlockingWheelEventRegionSource) -> BlockingWheelEventRegions {
+    fn ResolveCommitted(source: &CommittedRegionSource<'_>) -> BlockingWheelEventRegions {
         let Some(committed) = source.CommittedBlockingWheelEventRegions() else {
             return Self::ViewportCoverage();
         };

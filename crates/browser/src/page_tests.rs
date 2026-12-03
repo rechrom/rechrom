@@ -767,10 +767,10 @@ fn mouse_move_dispatches_dom_boundary_events_in_chromium_order() {
         page.OpenSynchronously("https://page.test/page.html", 16384, 4096)
             .unwrap();
         for x in [25.0, 75.0] {
-            page.Dispatch(&interaction::input_event::InputEvent::Mouse(
-                interaction::input_event::MouseEvent {
-                    r#type: interaction::input_event::MouseEventType::kMove,
-                    position: interaction::input_event::Offset { x, y: 25.0 },
+            page.Dispatch(&interaction::input_events::InputEvent::Mouse(
+                interaction::input_events::MouseEvent {
+                    r#type: interaction::input_events::MouseEventType::kMove,
+                    position: interaction::input_events::Offset { x, y: 25.0 },
                     ..Default::default()
                 },
             ))
@@ -807,10 +807,10 @@ fn begin_frame_recomputes_hover_after_layout_under_stationary_mouse() {
         let mut page = create_page(&root, &trace, &frames);
         page.OpenSynchronously("https://page.test/page.html", 16384, 4096)
             .unwrap();
-        page.Dispatch(&interaction::input_event::InputEvent::Mouse(
-            interaction::input_event::MouseEvent {
-                r#type: interaction::input_event::MouseEventType::kMove,
-                position: interaction::input_event::Offset { x: 25.0, y: 25.0 },
+        page.Dispatch(&interaction::input_events::InputEvent::Mouse(
+            interaction::input_events::MouseEvent {
+                r#type: interaction::input_events::MouseEventType::kMove,
+                position: interaction::input_events::Offset { x: 25.0, y: 25.0 },
                 ..Default::default()
             },
         ))
@@ -843,7 +843,7 @@ fn begin_frame_recomputes_hover_after_layout_under_stationary_mouse() {
 #[test]
 fn scrolling_preserves_old_fragment_snapshots_caret_and_late_resource_discovery() {
     crate::test_thread::run(|| {
-        use interaction::input_event::{FocusEvent, InputEvent};
+        use interaction::input_events::{FocusEvent, InputEvent};
         use layout::input::Offset;
         use document::ScrollMutation;
         let root =
@@ -1226,21 +1226,21 @@ fn without_javascript(mode: &str) {
             .Node(find(&page, "check"))
             .unwrap()
             .HTMLBoundingClientRectNoLifecycleUpdate(1.0);
-        interaction::input_event::Offset {
+        interaction::input_events::Offset {
             x: f64::from(rect.x() + rect.width() / 2.0),
             y: f64::from(rect.y() + rect.height() / 2.0),
         }
     };
     for kind in [
-        interaction::input_event::MouseEventType::kDown,
-        interaction::input_event::MouseEventType::kUp,
+        interaction::input_events::MouseEventType::kDown,
+        interaction::input_events::MouseEventType::kUp,
     ] {
-        page.Dispatch(&interaction::input_event::InputEvent::Mouse(
-            interaction::input_event::MouseEvent {
+        page.Dispatch(&interaction::input_events::InputEvent::Mouse(
+            interaction::input_events::MouseEvent {
                 r#type: kind,
                 position,
-                button: interaction::input_event::MouseButton::kPrimary,
-                buttons: if kind == interaction::input_event::MouseEventType::kDown {
+                button: interaction::input_events::MouseButton::kPrimary,
+                buttons: if kind == interaction::input_events::MouseEventType::kDown {
                     1
                 } else {
                     0

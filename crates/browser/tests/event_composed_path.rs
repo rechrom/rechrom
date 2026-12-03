@@ -76,13 +76,13 @@ fn fixture() -> Page {
         None,
     );
     let editing_behavior = if cfg!(target_os = "macos") {
-        interaction::editing::core::editing::editing_behavior::EditingBehaviorType::Mac
+        interaction::embedder::editing::EditingBehaviorType::Mac
     } else if cfg!(target_os = "windows") {
-        interaction::editing::core::editing::editing_behavior::EditingBehaviorType::Windows
+        interaction::embedder::editing::EditingBehaviorType::Windows
     } else if cfg!(target_os = "android") {
-        interaction::editing::core::editing::editing_behavior::EditingBehaviorType::Android
+        interaction::embedder::editing::EditingBehaviorType::Android
     } else {
-        interaction::editing::core::editing::editing_behavior::EditingBehaviorType::Unix
+        interaction::embedder::editing::EditingBehaviorType::Unix
     };
     page.SetInteractionTextSettings(editing_behavior, c"en-US", cfg!(target_os = "macos"));
     page.Open("https://shadow-publication.test/", 16384, 4096)
@@ -334,15 +334,15 @@ fn real_mouse_click_traverses_slot_and_keeps_source_event_identity() {
         );
         for click in 1..=2 {
             for kind in [
-                interaction::input_event::MouseEventType::kDown,
-                interaction::input_event::MouseEventType::kUp,
+                interaction::input_events::MouseEventType::kDown,
+                interaction::input_events::MouseEventType::kUp,
             ] {
-                page.Dispatch(&interaction::input_event::InputEvent::Mouse(
-                    interaction::input_event::MouseEvent {
+                page.Dispatch(&interaction::input_events::InputEvent::Mouse(
+                    interaction::input_events::MouseEvent {
                         r#type: kind,
-                        position: interaction::input_event::Offset { x: 40.0, y: 20.0 },
-                        button: interaction::input_event::MouseButton::kPrimary,
-                        buttons: if kind == interaction::input_event::MouseEventType::kDown {
+                        position: interaction::input_events::Offset { x: 40.0, y: 20.0 },
+                        button: interaction::input_events::MouseButton::kPrimary,
+                        buttons: if kind == interaction::input_events::MouseEventType::kDown {
                             1
                         } else {
                             0

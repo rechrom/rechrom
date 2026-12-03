@@ -1,5 +1,5 @@
 use crate::engine::Command;
-use interaction::input_event::*;
+use interaction::input_events::*;
 use std::time::{Duration, Instant};
 use winit::{
     event::{DeviceId, ElementState, Ime, MouseScrollDelta, Touch, TouchPhase, WindowEvent},
@@ -1005,7 +1005,7 @@ mod tests {
 
     #[test]
     fn repeated_wheel_motion_preserves_coalescing_and_pointer_boundaries() {
-        use interaction::frame_aligned_input_queue::FrameAlignedInputQueue;
+        use interaction::input_events::FrameAlignedInputQueue;
         let device_id = winit::event::DeviceId::dummy();
         let motion = |x| WindowEvent::CursorMoved {
             device_id,
@@ -1179,7 +1179,7 @@ mod tests {
             unreachable!()
         };
         assert!(
-            interaction::frame_aligned_input_queue::FrameAlignedInputQueue::IsFrameAligned(
+            interaction::input_events::FrameAlignedInputQueue::IsFrameAligned(
                 continuation
             )
         );
@@ -1279,10 +1279,10 @@ mod tests {
 pub fn set_cursor(
     event_loop: &winit::event_loop::ActiveEventLoop,
     window: &winit::window::Window,
-    cursor: &interaction::Cursor,
+    cursor: &interaction::output::Cursor,
 ) -> Result<(), String> {
-    use interaction::cursor::CursorType as C;
-    use interaction::Cursor;
+    use interaction::output::CursorType as C;
+    use interaction::output::Cursor;
     use winit::window::CursorIcon as W;
 
     match cursor {

@@ -3,8 +3,8 @@ mod support;
 use support::test_thread;
 
 use browser::page::Page;
-use interaction::input_event::Offset;
-use interaction::input_event::{WheelEvent, WheelPhase};
+use interaction::input_events::Offset;
+use interaction::input_events::{WheelEvent, WheelPhase};
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 

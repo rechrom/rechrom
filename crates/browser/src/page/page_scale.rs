@@ -1,7 +1,7 @@
 //! Assembly for WebView's page scale owner; geometry and zoom policy remain in
 //! Layout/Interaction, while cc retains animation, delta and BeginFrame owners.
 use super::*;
-use interaction::default::core::exported::web_view_zoom::{PageScaleSettings, ViewportFacts};
+use interaction::embedder::timing::{PageScaleSettings, ViewportFacts};
 impl PageState {
     pub(super) fn PageScaleViewportFacts(&self) -> Option<ViewportFacts> {
         let layout = self.layout_engine.borrow();
@@ -104,7 +104,7 @@ impl Page {
     }
     pub(super) fn HandleDoubleTapZoom(
         &mut self,
-        event: &interaction::input_event::WebGestureEvent,
+        event: &interaction::input_events::WebGestureEvent,
     ) -> io::Result<()> {
         if !self.state.web_view_zoom.borrow().DoubleTapEnabled() {
             return Ok(());

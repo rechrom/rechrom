@@ -1,13 +1,11 @@
 //! Assembly of DataTransfer/DragController's existing native Layout, Paint,
 //! FontEngine, compositor conversion and Raster leaves. No page-artifact crop.
 use super::*;
-use interaction::hit_testing_unit::pointer_hit_test::PagePointerGeometry;
-use interaction::default::core::page::{
-    drag_controller::DragOverlay,
-    drag_image::{self as source, DragLabelFontContext},
-};
-use interaction::dispatch::core::clipboard::data_transfer::{
-    DataTransfer, DragImageBitmap, DragImageResource, DragVisualViewportClip,
+use interaction::embedder::hit_test::PagePointerGeometry;
+use interaction::embedder::drag::{DragOverlay, DragLabelFontContext, drag_image::{self as source}};
+use interaction::{
+    clipboard::{DataTransfer, DragImageResource},
+    embedder::drag::{DragImageBitmap, DragVisualViewportClip},
 };
 
 /// DataTransfer.cc:422-425,509-515. Retain CachedImage itself so completion and
@@ -242,7 +240,7 @@ impl PageMouseFrameGeometry {
             .map_err(|error| io::Error::other(format!("{error:?}")))?;
         let selection_host =
             super::frame_selection_host::ResidentFrameSelectionHost::Root(self.0.clone());
-        let bounds = interaction::editing_unit::frame_selection::PageFrameSelectionHost::AbsoluteSelectionBounds(
+        let bounds = interaction::embedder::editing::PageFrameSelectionHost::AbsoluteSelectionBounds(
             selection_host.as_ref(),
         );
         let rect = DataTransfer::ClipByVisualViewport(

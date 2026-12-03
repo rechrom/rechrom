@@ -1,7 +1,7 @@
 //! The native UI sequence publishes keyboard facts; document executors only
 //! read an immutable snapshot. Lock state comes from the platform keyboard
 //! owner, never from the last key code or a browser-side toggle.
-use interaction::core::input::keyboard_event_manager::NativeKeyboardModifiers;
+use interaction::embedder::event_handler::NativeKeyboardModifiers;
 use std::sync::atomic::{AtomicU8, Ordering};
 use winit::event::WindowEvent;
 

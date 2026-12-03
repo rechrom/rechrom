@@ -3,7 +3,7 @@
 //! and ChromeClient/optional AXObjectCache notifications only.
 use super::local_frame_scroll::InteractionScrollOwner;
 use super::*;
-use interaction::default_actions_unit::select_control::SelectControlHost;
+use interaction::embedder::forms::SelectControlHost;
 
 pub(super) struct ResidentSelectControlHost(InteractionScrollOwner);
 impl ResidentSelectControlHost {
@@ -31,7 +31,7 @@ impl ResidentSelectControlHost {
     fn Install(
         owner: InteractionScrollOwner,
         engine: &interaction::Interaction<'static>,
-        document: &interaction::InteractionDocument,
+        document: &interaction::mutation::InteractionDocument,
     ) {
         let host = Rc::new(Self(owner));
         engine
@@ -86,13 +86,23 @@ impl dom::attribute_lifecycle::SelectControlLifecycle for ResidentSelectControlH
         let (Some(engine), Some(document)) = (self.Engine(), self.Document()) else {
             return;
         };
-        engine.RefreshSelectTextStyleAndContent(&document.Handle(), select);
+        engine
+            .Apply(
+                interaction::mutation::InteractionMutation::RefreshSelectTextStyleAndContent(select),
+                interaction::mutation::TurnScope::Document(&document.Handle()),
+            )
+            .unwrap_or_else(|error| panic!("{error}"));
     }
     fn FinishedParsingChildren(&self, select: u64) {
         let (Some(engine), Some(document)) = (self.Engine(), self.Document()) else {
             return;
         };
-        engine.SelectFinishedParsingChildren(&document.Handle(), select);
+        engine
+            .Apply(
+                interaction::mutation::InteractionMutation::SelectFinishedParsingChildren(select),
+                interaction::mutation::TurnScope::Document(&document.Handle()),
+            )
+            .unwrap_or_else(|error| panic!("{error}"));
     }
 }
 impl SelectControlHost for ResidentSelectControlHost {

@@ -119,7 +119,159 @@ impl<'listener> Interaction<'listener> {
         }
     }
 
-    pub fn TryDispatch<'frame>(
+    /// The input door: one outside input of this frame (see
+    /// [`InteractionMutation`], each variant citing its Blink call), applied
+    /// synchronously in this scope's listener turn. Outputs leave through the
+    /// frame's emitter before this returns; the result is the input's
+    /// dispatch result (default for a state change).
+    pub fn Apply<'frame>(
+        &self,
+        mutation: InteractionMutation<'_>,
+        turn: TurnScope<'frame>,
+    ) -> Result<InteractionResult, InteractionError> {
+        let TurnScope {
+            document,
+            fragments,
+        } = turn;
+        let done = |()| InteractionResult::default();
+        let source_error = |error: String| InteractionError::SourceInput(error);
+        match mutation {
+            InteractionMutation::Input { input, packet } => {
+                let fragments = fragments.ok_or_else(|| {
+                    InteractionError::SourceInput("input needs the frame's fragments".into())
+                })?;
+                match packet {
+                    Some(packet) => self.TryDispatchPacket(input, document, fragments, packet),
+                    None => self.TryDispatch(input, document, fragments),
+                }
+            }
+            InteractionMutation::RecomputeMouseHoverState => {
+                let fragments = fragments.ok_or_else(|| {
+                    InteractionError::SourceInput("hover needs the frame's fragments".into())
+                })?;
+                self.RecomputeMouseHoverState(document, fragments).map(done)
+            }
+            InteractionMutation::EventHandlerTimer(task) => self.RunEventHandlerTimer(task).map(done),
+            InteractionMutation::ScrollbarTimer(task) => self
+                .stages
+                .RunScrollbarTimerTask(task)
+                .map(done)
+                .map_err(|error| source_error(error.to_string())),
+            InteractionMutation::PopupTask(task) => self
+                .stages
+                .RunPopupTask(document, task)
+                .map(done)
+                .map_err(|error| source_error(error.to_string())),
+            InteractionMutation::SelectionAutoscroll(now) => self
+                .AnimateSelectionAutoscroll(document, now)
+                .map(done)
+                .map_err(source_error),
+            InteractionMutation::DirectoryFilesChosen { node, files } => {
+                self.stages.DirectoryFilesChosen(document, node, files);
+                Ok(InteractionResult::default())
+            }
+            InteractionMutation::DragTarget {
+                event,
+                action,
+                result,
+            } => self.HandleTargetDrag(document, event, action).map(|operation| {
+                result.set(Some(operation));
+                InteractionResult::default()
+            }),
+            InteractionMutation::DragSourceEnded { event, operation } => {
+                self.DragSourceEndedAt(document, event, operation).map(done)
+            }
+            InteractionMutation::SetPageActive(active) => {
+                self.stages.SetPageActive(document, active);
+                Ok(InteractionResult::default())
+            }
+            InteractionMutation::NotifyHistoryUserActivation(now) => {
+                self.stages.NotifyHistoryUserActivationForFrame(document, now);
+                Ok(InteractionResult::default())
+            }
+            InteractionMutation::ConsumeHistoryUserActivation => {
+                self.stages.ConsumeHistoryUserActivation();
+                Ok(InteractionResult::default())
+            }
+            InteractionMutation::ConsumeHistoryUserActivationForFrame => {
+                self.stages.ConsumeHistoryUserActivationForFrame();
+                Ok(InteractionResult::default())
+            }
+            InteractionMutation::CaptureMouseEventsToWidget(capture) => {
+                self.stages.CaptureMouseEventsToWidget(capture);
+                Ok(InteractionResult::default())
+            }
+            InteractionMutation::RemoveFocusedElementOfSubtree {
+                node,
+                among_children_only,
+            } => {
+                self.stages
+                    .RemoveFocusedElementOfSubtree(document, node, among_children_only);
+                Ok(InteractionResult::default())
+            }
+            InteractionMutation::RefreshSelectTextStyleAndContent(select) => {
+                self.stages.RefreshSelectTextStyleAndContent(document, select);
+                Ok(InteractionResult::default())
+            }
+            InteractionMutation::SelectFinishedParsingChildren(select) => {
+                self.stages.SelectFinishedParsingChildren(document, select);
+                Ok(InteractionResult::default())
+            }
+            InteractionMutation::NativeScrollbarActivities(activities) => self
+                .stages
+                .HandleNativeScrollbarActivities(activities)
+                .map(done)
+                .map_err(|error| source_error(error.to_string())),
+        }
+    }
+
+    /// The construction door: one service the Page's LocalFrame,
+    /// LocalFrameView or LocalDOMWindow hands this frame when it is created
+    /// (see [`InteractionBinding`]). Answers whether the binding took; only
+    /// `FocusNavigation` and `NativeWheelEventHandler` can decline (the
+    /// frame's Document is not bound yet).
+    pub fn Bind(&self, binding: InteractionBinding) -> bool {
+        let stages = &self.stages;
+        match binding {
+            InteractionBinding::AnchorNavigationHost(host) => stages.SetAnchorNavigationHost(host),
+            InteractionBinding::DelayedNavigationTaskHandle(handle) => {
+                stages.SetDelayedNavigationTaskHandle(handle)
+            }
+            InteractionBinding::WindowPerformance(performance) => {
+                stages.BindWindowPerformance(performance)
+            }
+            InteractionBinding::EventListenerInterest(interest) => {
+                stages.SetEventListenerInterest(interest)
+            }
+            InteractionBinding::MouseFrameGeometry(geometry) => stages.SetMouseFrameGeometry(geometry),
+            InteractionBinding::PointerInput { geometry, controls } => {
+                stages.BindPointerInput(geometry, controls)
+            }
+            InteractionBinding::FocusNavigation {
+                host,
+                embedder,
+                policy,
+                effects,
+            } => return stages.BindFocusNavigation(host, embedder, policy, effects),
+            InteractionBinding::NativeWheelEventHandler { scroll, features } => {
+                return stages.BindNativeWheelEventHandler(scroll, features)
+            }
+            InteractionBinding::KillRing(ring) => stages.SetKillRing(ring),
+            InteractionBinding::FormNavigationPreparation(preparation) => {
+                stages.SetFormNavigationPreparation(preparation)
+            }
+            InteractionBinding::FrameViewScrollableAreas(areas) => {
+                stages.SetFrameViewScrollableAreas(areas)
+            }
+            InteractionBinding::GestureSettings(settings) => stages.SetGestureSettings(settings),
+            InteractionBinding::TapFriendlinessChecker(checker) => {
+                stages.SetTapFriendlinessChecker(checker)
+            }
+        }
+        true
+    }
+
+    pub(crate) fn TryDispatch<'frame>(
         &self,
         input: &InputEvent,
         document: &InteractionDocument,
@@ -174,7 +326,7 @@ impl<'listener> Interaction<'listener> {
         )?;
         self.TryDispatchPacket(input, document, fragments, packet.Borrow())
     }
-    pub fn TryDispatchPacket<'frame>(
+    pub(crate) fn TryDispatchPacket<'frame>(
         &self,
         input: &InputEvent,
         document: &InteractionDocument,
@@ -208,7 +360,7 @@ impl<'listener> Interaction<'listener> {
             self.stages.ScriptInvocation(),
         )
     }
-    pub fn RecomputeMouseHoverState<'frame>(
+    pub(crate) fn RecomputeMouseHoverState<'frame>(
         &self,
         document: &InteractionDocument,
         fragments: impl Into<stages::InteractionFragmentSource<'frame>>,
@@ -229,7 +381,7 @@ impl<'listener> Interaction<'listener> {
     /// Page::Animate's AutoscrollController::Animate for this frame's
     /// selection or drag autoscroll (autoscroll_controller.cc Animate),
     /// through one EventHandler turn over the frame.
-    pub fn AnimateSelectionAutoscroll(
+    pub(crate) fn AnimateSelectionAutoscroll(
         &self,
         document: &InteractionDocument,
         now: interaction_input::base::time::time::TimeTicks,
@@ -252,7 +404,7 @@ impl<'listener> Interaction<'listener> {
         )
         .map_err(|error| error.to_string())
     }
-    pub fn RunEventHandlerTimer(
+    pub(crate) fn RunEventHandlerTimer(
         &self,
         task: &crate::core::input::event_handler::EventHandlerTimerTask,
     ) -> Result<(), InteractionError> {
@@ -277,7 +429,7 @@ impl<'listener> Interaction<'listener> {
     /// WebFrameWidgetImpl's DragTargetDragEnter / DragOver / DragLeave /
     /// Drop (web_frame_widget_impl.cc:650-750): the Page's DragController
     /// over the local root, through one turn.
-    pub fn HandleTargetDrag(
+    pub(crate) fn HandleTargetDrag(
         &self,
         document: &InteractionDocument,
         event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
@@ -303,7 +455,7 @@ impl<'listener> Interaction<'listener> {
     /// WebFrameWidgetImpl::DragSourceEndedAt (web_frame_widget_impl.cc:
     /// 752-791): the local root's EventHandler routes the completion to the
     /// drag's frame, then the Page's DragController ends the drag.
-    pub fn DragSourceEndedAt(
+    pub(crate) fn DragSourceEndedAt(
         &self,
         document: &InteractionDocument,
         event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,

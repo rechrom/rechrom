@@ -1,7 +1,7 @@
 //! Embedding effects for the single EventHandler AutoscrollController.
 use super::*;
-use interaction::event_handling_unit::mouse_autoscroll::AutoscrollHostEffect;
-use interaction::default::core::page::autoscroll_controller::AutoscrollStopServices;
+use interaction::embedder::event_handler::AutoscrollHostEffect;
+use interaction::embedder::event_handler::AutoscrollStopServices;
 
 pub(super) struct PageAutoscrollStop(pub(super) Weak<PageState>);
 impl AutoscrollStopServices for PageAutoscrollStop {
@@ -43,8 +43,8 @@ impl AutoscrollStopServices for PageAutoscrollStop {
 }
 
 use super::local_frame_scroll::InteractionScrollOwner;
-use interaction::default::core::page::autoscroll_controller::AutoscrollLayout;
-use interaction::input::public::common::input::web_pointer_properties::PointF;
+use interaction::embedder::event_handler::AutoscrollLayout;
+use interaction::input_events::web::PointF;
 use layout::scroll::{NativeAutoscrollLayout, NativeAutoscrollSource};
 
 /// Roots the original LayoutObject. All geometry and scrolling enters the
@@ -281,7 +281,7 @@ impl local_frame::LocalFrameDomain {
             return Ok(());
         };
         let time = page.compositor_executor.TimeTicks(frame_time);
-        let time = interaction::input::base::time::time::TimeTicks::FromInternalValue(
+        let time = interaction::events::TimeTicks::FromInternalValue(
             time.since_origin().InMicroseconds(),
         );
         let frames = self.frames.borrow().values().cloned().collect::<Vec<_>>();
@@ -313,18 +313,27 @@ impl local_frame::LocalFrameDomain {
                 let mut result = Ok(());
                 window.executor.WithRuntimeAndRealm(&mut |script, realm| {
                     let script = RefCell::new(script);
-                    let listeners = Rc::new(|invocation: &EventListenerInvocation<'_>, document: &interaction::InteractionDocument, _: &interaction::ownership::InteractionDOMMutationEmitter| {
+                    let listeners = Rc::new(|invocation: &EventListenerInvocation<'_>, document: &interaction::mutation::InteractionDocument, _: &interaction::output::InteractionDOMMutationEmitter| {
                         window.interaction.DispatchListeners(document, invocation, &mut **script.borrow_mut(), realm, &mut |error| page.client.borrow_mut().DidReportScriptError(error))
                     });
                     let scoped = engine.WithScopedListeners(listeners);
-                    result = scoped.AnimateSelectionAutoscroll(&runtime.document.Handle(), time);
+                    result = scoped
+                        .Apply(
+                            interaction::mutation::InteractionMutation::SelectionAutoscroll(time),
+                            interaction::mutation::TurnScope::Document(&runtime.document.Handle()),
+                        )
+                        .map(|_| ())
+                        .map_err(|error| error.to_string());
                     window.interaction.CompleteFormSubmissions(&scoped);
                 });
                 result.map_err(io::Error::other)?;
             } else {
                 engine
-                    .AnimateSelectionAutoscroll(&runtime.document.Handle(), time)
-                    .map_err(io::Error::other)?;
+                    .Apply(
+                        interaction::mutation::InteractionMutation::SelectionAutoscroll(time),
+                        interaction::mutation::TurnScope::Document(&runtime.document.Handle()),
+                    )
+                    .map_err(|error| io::Error::other(error.to_string()))?;
                 runtime.CompleteNoScriptFormSubmissions(&frame, &engine);
             }
         }

@@ -4,9 +4,7 @@
 //! ScrollEffects (`InteractionScrollOwner::ScrollEffects`).
 use super::local_frame_scroll::InteractionScrollOwner;
 use super::*;
-use interaction::scroll::core::scroll::programmatic_scroll_animator::{
-    ProgrammaticScrollAnimatorRegistry, ProgrammaticScrollRequest,
-};
+use interaction::embedder::scroll::{ProgrammaticScrollAnimatorRegistry, ProgrammaticScrollRequest};
 impl PageState {
     pub(super) fn InstallProgrammaticScroll(self: &Rc<Self>) {
         let owner = InteractionScrollOwner::Root(Rc::downgrade(self));

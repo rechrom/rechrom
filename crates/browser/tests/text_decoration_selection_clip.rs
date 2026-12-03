@@ -5,7 +5,7 @@ mod support;
 use support::test_thread;
 
 use browser::page::Page;
-use interaction::input_event::{InputEvent, MouseButton, MouseEvent, MouseEventType, Offset};
+use interaction::input_events::{InputEvent, MouseButton, MouseEvent, MouseEventType, Offset};
 use layout::{input::{FontFace, NodeKind}, fragment::ResidentBoxGeometry as _, paint::PaintFragmentCursor};
 use paint::artifact::DisplayItemType;
 use std::{cell::RefCell, io, rc::Rc};

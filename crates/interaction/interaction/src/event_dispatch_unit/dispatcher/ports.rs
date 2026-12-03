@@ -45,26 +45,6 @@ use interaction_default::default_actions_unit::{
 use interaction_input::base::time::time::TimeTicks;
 use std::rc::Rc;
 
-impl crate::native_interaction::InteractionDOMEvents for PageEventDispatcher<'_, '_> {
-    fn State(&self) -> crate::InteractionState {
-        *self.units.state.borrow()
-    }
-
-    fn Dispatch(
-        &self,
-        event: EventRef,
-        target: u64,
-    ) -> Result<crate::InteractionResult, crate::native_interaction::InteractionError> {
-        // `target` is a WebAPI host id (0 is the Window): the u64 seam.
-        let node = self
-            .targets
-            .ResolveTarget(target)
-            .ok_or(crate::native_interaction::InteractionError::UnresolvedTarget(target))?;
-        let (result, _) = DispatchNative(self, event, &node)?;
-        Ok(result)
-    }
-}
-
 /// One `EventDispatcher::Dispatch` running in a turn: whether its
 /// propagation stopped. Its Node default actions (with the pre-dispatch
 /// activation state) are the DefaultActionsUnit's `DefaultActions` the
@@ -160,7 +140,7 @@ fn DispatchNative<'listener, 'frame>(
     crate::native_interaction::InteractionError,
 > {
     let projection = EventProjection::FromCanonical(event);
-    let result = crate::native_interaction::InteractionDOMDispatch::DispatchWithPorts(
+    let result = crate::native_interaction::DispatchWithPorts(
         &projection,
         target,
         |projection, node| {

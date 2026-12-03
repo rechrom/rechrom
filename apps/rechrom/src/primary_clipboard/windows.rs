@@ -1,7 +1,7 @@
 //! Native copy/paste clipboard, following ui/base/clipboard/clipboard_win.cc
 //! and clipboard_util_win.cc. PRIMARY selection is deliberately unrelated.
 use super::{ClipboardHostError, PrimaryClipboardSnapshot};
-use interaction::editing::core::editing::commands::clipboard_commands::ClipboardHtml;
+use interaction::embedder::editing::ClipboardHtml;
 use std::{ffi::c_void, ptr, time::Duration};
 
 type Handle = *mut c_void;

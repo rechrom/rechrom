@@ -38,7 +38,7 @@ use crate::{
     event_dispatch_unit::dispatcher::{DispatchEventResult as PageDispatchEventResult, EventDispatcher},
     scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners,
 };
-use crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameRegistry;
+use crate::event_handling_unit::event_handler_binding::BindingRegistry;
 use crate::core::input::event_handler_managers::KeyboardEventManagerFrame;
 use crate::core::input::keyboard_event_manager::{
     KeyboardDocument, KeyboardDocumentServices, KeyboardScrollNodes,
@@ -341,7 +341,7 @@ pub struct PageKeyboardEventManagerFrameOwner {
 /// turn: the translated manager's frame and editor ports over the frame's
 /// dispatcher, with core's KeyboardDocument over the frame's Document.
 pub(crate) struct KeyboardCall<'a, 'scope> {
-    turn: &'a dyn PageEventHandlerFrameRegistry<'scope>,
+    turn: &'a BindingRegistry<'scope>,
     edit_commands: &'a PendingEditCommands,
     dispatcher: EventDispatcher<'scope, 'scope>,
     frame: Rc<PageKeyboardFrameForDispatch<'scope, 'scope>>,
@@ -362,7 +362,7 @@ impl PageKeyboardEventManagerFrameOwner {
     /// The frame's keyboard interfaces over its dispatcher for this call.
     pub(crate) fn Call<'a, 'scope>(
         &'a self,
-        turn: &'a dyn PageEventHandlerFrameRegistry<'scope>,
+        turn: &'a BindingRegistry<'scope>,
     ) -> KeyboardCall<'a, 'scope> {
         let services = crate::event_handling_unit::event_handler_operations::FrameCallServices::Bind(
             turn,

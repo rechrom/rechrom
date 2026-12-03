@@ -142,7 +142,7 @@ fn root_scroll_state(
 #[test]
 fn phased_wheel_refreshes_cull_projection_during_scroll() {
     test_thread::run(|| {
-        use interaction::input_event::{Offset, WheelEvent, WheelPhase};
+        use interaction::input_events::{Offset, WheelEvent, WheelPhase};
 
         let mut page = fixture("body{height:3000px}", "<div></div>", true);
         let initial = root_scroll_state(&page.CurrentFrame().unwrap().fragments)
@@ -262,7 +262,7 @@ fn root_sticky_fixed_and_clipped_pixels_follow_scroll_and_return() {
 #[test]
 fn compositor_delta_acknowledgement_follows_commit_and_skips_second_default() {
     test_thread::run(|| {
-        use interaction::input_event::{InputEvent, Offset as InputOffset, WheelEvent, WheelPhase};
+        use interaction::input_events::{InputEvent, Offset as InputOffset, WheelEvent, WheelPhase};
         use layout::input::Offset;
         let mut page = fixture("body{height:230px}", "<div></div>", true);
         let wheel = WheelEvent {

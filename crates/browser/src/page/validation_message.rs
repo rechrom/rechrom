@@ -3,7 +3,7 @@
 //! The author document contributes an anchor and text; the host owns the
 //! independent overlay Page and its normal Surface/CompositorFrame lifecycle.
 use super::*;
-use interaction::default_actions_unit::form_validation::ControlValidity;
+use interaction::forms::ControlValidity;
 
 // The host's existing overlay consumes a single alert text owner. Preserve
 // InputType's title submessage when projecting the source message pair.

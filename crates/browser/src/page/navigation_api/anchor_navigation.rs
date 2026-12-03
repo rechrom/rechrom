@@ -3,18 +3,17 @@
 //! routes the same FrameLoadRequest and resumes target creation only after the
 //! embedding has admitted the actual auxiliary context.
 use super::*;
-use interaction::default::core::{
-    html::{
-        anchor_element_utils::{
-            self, AnchorElementUtilsEnvironment, AnchorNavigationApi, DownloadNavigateEventParams,
-            NavigateDispatchResult,
-        },
-        html_anchor_element::*,
-    },
-    loader::{
-        navigation_policy::{NavigationEventModifiers, NavigationPolicy},
-        resource_request::{RequestContext, ResourceRequest},
-    },
+use interaction::embedder::navigation::{
+    AnchorElementUtilsEnvironment,
+    AnchorNavigationApi,
+    DownloadNavigateEventParams,
+    NavigateDispatchResult,
+    NavigationEventModifiers,
+    NavigationPolicy,
+    RequestContext,
+    ResourceRequest,
+    anchor_element_utils::{self},
+    html_anchor_element::*,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -134,7 +133,7 @@ impl NativeAnchorNavigationHost {
     }
     fn Active(&self) -> bool {
         self.Engine()
-            .is_some_and(|e| e.HasTransientUserActivation())
+            .is_some_and(|e| e.Query().HasTransientUserActivation())
     }
     fn SameOrigin(&self, url: &str) -> bool {
         let doc = self.Document();
@@ -369,7 +368,7 @@ impl FrameLoadRequestEnvironment for NativeAnchorNavigationHost {
         &self,
         url: &str,
         top_level: bool,
-    ) -> Arc<interaction::dispatch::core::fileapi::blob_url_registry::BlobURLToken> {
+    ) -> Arc<interaction::embedder::events::BlobURLToken> {
         let document = self.Document();
         let document = document.borrow();
         let manager = document.GetDocument().SecurityContext().PublicURLManager();
@@ -544,7 +543,7 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
         super::super::native_event_handler_host::CurrentInputNavigationModifiers()
     }
     fn NewTabModifierSetFromIsolatedWorld(&self) -> bool {
-        interaction::dispatch::core::events::ui_event_with_key_state::UIEventWithKeyState::NewTabModifierSetFromIsolatedWorld()
+        interaction::events::UIEventWithKeyState::NewTabModifierSetFromIsolatedWorld()
     }
     fn SendPings(
         &self,
@@ -620,7 +619,9 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
     }
     fn SetDelayedNavigationTaskHandle(&self, handle: Rc<dyn AnchorNavigationTaskHandle>) {
         if let Some(interaction) = self.Engine() {
-            interaction.SetDelayedNavigationTaskHandle(handle);
+            interaction.Bind(
+                interaction::mutation::InteractionBinding::DelayedNavigationTaskHandle(handle),
+            );
         }
     }
     fn CreateHyperlinkFrameLoadRequest(
@@ -694,13 +695,13 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
             None,
             Rc::new(source_origin.SchemeRegistryForRequests()),
         );
-        if !interaction::default::core::frame::local_frame_navigation::CanNavigate(
+        if !interaction::embedder::navigation::CanNavigate(
             &NativeNavigationContext {
                 host: self,
                 domain: domain.clone(),
             },
             &token,
-            &interaction::default::core::frame::local_frame_navigation::NavigationDestination {
+            &interaction::embedder::navigation::NavigationDestination {
                 origin: destination_origin,
                 protocol: parsed.scheme(),
                 host: parsed.host_str().unwrap_or(""),
@@ -726,7 +727,7 @@ struct NativeNavigationContext<'a> {
     host: &'a NativeAnchorNavigationHost,
     domain: Rc<super::super::local_frame::LocalFrameDomain>,
 }
-impl interaction::default::core::frame::local_frame_navigation::LocalFrameNavigationContext
+impl interaction::embedder::navigation::LocalFrameNavigationContext
     for NativeNavigationContext<'_>
 {
     type Frame = u64;
@@ -777,7 +778,7 @@ impl interaction::default::core::frame::local_frame_navigation::LocalFrameNaviga
     fn HasStickyUserActivation(&self) -> bool {
         self.host
             .Engine()
-            .is_some_and(|e| e.HasStickyUserActivation())
+            .is_some_and(|e| e.Query().HasStickyUserActivation())
     }
     fn CanNavigateTopWithoutUserGesture(&self) -> bool {
         self.host
@@ -798,7 +799,7 @@ impl interaction::default::core::frame::local_frame_navigation::LocalFrameNaviga
     fn ReportNavigationError(
         &self,
         target: &u64,
-        reason: interaction::default::core::frame::local_frame_navigation::NavigationError,
+        reason: interaction::embedder::navigation::NavigationError,
     ) {
         browser_tracing::instant_with_text(
             "navigation",
@@ -812,7 +813,7 @@ impl interaction::default::core::frame::local_frame_navigation::LocalFrameNaviga
     }
     fn DidBlockNavigation(
         &self,
-        reason: interaction::default::core::frame::local_frame_navigation::NavigationBlockedReason,
+        reason: interaction::embedder::navigation::NavigationBlockedReason,
     ) {
         if !browser_tracing::enabled() {
             return;
@@ -849,7 +850,7 @@ impl AnchorNavigationApi for NativeAnchorNavigationHost {
             .Dispatch(invocation, Rc::new(event))
     }
     fn InformAboutCanceledNavigationDropped(&self, invocation: &dyn ScriptInvocation) {
-        self.WindowEnvironment().expect("script invocation Window").Api().InformAboutCanceledNavigation(invocation, interaction::default::core::navigation_api::navigation_api::CancelNavigationReason::Dropped);
+        self.WindowEnvironment().expect("script invocation Window").Api().InformAboutCanceledNavigation(invocation, interaction::embedder::navigation::CancelNavigationReason::Dropped);
     }
 }
 impl AnchorElementUtilsEnvironment for NativeAnchorNavigationHost {
@@ -900,8 +901,8 @@ impl AnchorElementUtilsEnvironment for NativeAnchorNavigationHost {
                 policy: NavigationPolicy::kNavigationPolicyDownload, auxiliary_target: None,
                 noopener: false, explicit_opener: false, never_send_referrer: request.Read(|r| r.referrer_policy == ReferrerPolicy::Never),
                 href_translate: None, suggested_filename: request.Read(|r| r.suggested_filename.clone()),
-                triggering_event_info: interaction::default::core::loader::frame_load_request::TriggeringEventInfo::NotFromEvent,
-                input_start_time: TimeTicks::default(), client_navigation_reason: interaction::default::core::loader::frame_load_request::ClientNavigationReason::AnchorClick,
+                triggering_event_info: interaction::embedder::navigation::TriggeringEventInfo::NotFromEvent,
+                input_start_time: TimeTicks::default(), client_navigation_reason: interaction::embedder::navigation::ClientNavigationReason::AnchorClick,
                 initiator: None, blob_url_token: None,
             }),
         });

@@ -3,14 +3,11 @@
 //! its original weak callbacks, including callbacks from retired Documents.
 use super::*;
 use interaction::{
-    default::core::timing::{
-        widget_presentation_timing::WidgetPresentationTiming,
-        window_performance::{
-            EventTimingEnvironment, PresentationTimeRequest, PresentationTimingDetails,
-            WindowPerformance,
-        },
+    embedder::timing::{
+        WidgetPresentationTiming, PresentationTimeRequest, PresentationTimingDetails,
     },
-    input::base::time::time::TimeTicks,
+    performance::{EventTimingEnvironment, WindowPerformance},
+    events::TimeTicks,
 };
 
 pub(super) struct PageEventTimingWidget {
@@ -117,7 +114,7 @@ impl PageState {
         if let Some(performance) = timing.ExistingEventTimingSource() {
             performance.RebindEnvironmentForInitialWindowReuse(environment);
         } else {
-            use interaction::host_event_clock::HostInputClock;
+            use interaction::input_events::HostInputClock;
             let origin = self
                 .compositor_executor.TimeForInstant(timing.MonotonicOrigin());
             timing.BindEventTimingEnvironment(

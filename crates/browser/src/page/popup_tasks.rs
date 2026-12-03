@@ -5,12 +5,14 @@
 //! lends the current dispatcher only while that task runs.
 use super::*;
 use foundation::popup_types::PopupTaskId;
-use interaction::core::frame::local_frame_view::LocalFrameViewScrollableAreas;
-use interaction::popup_lifecycle::{
-    InstallPopupLifecycleServices, PointerDomError, PopupLifecycleServices, PopupTask,
+use interaction::embedder::event_handler::LocalFrameViewScrollableAreas;
+use interaction::{
+    embedder::popup::{InstallPopupLifecycleServices, PointerDomError, PopupLifecycleServices},
+    mutation::PopupTask,
 };
-use interaction::event_handling_unit::event_handler_services::{
-    EventHandlerTaskRunner, EventHandlerTimerKind, EventHandlerTimerTask,
+use interaction::{
+    embedder::event_handler::{EventHandlerTaskRunner, EventHandlerTimerKind},
+    mutation::EventHandlerTimerTask,
 };
 use std::time::{Duration, Instant};
 
@@ -27,29 +29,29 @@ pub(super) enum PageInteractionTask {
     FormRestore(Rc<RefCell<Option<Box<dyn FnOnce()>>>>),
     FormNavigation(Rc<RefCell<Option<Box<dyn FnOnce()>>>>),
     AnchorNavigation(Rc<RefCell<Option<Box<dyn FnOnce()>>>>),
-    SelectionAutoscroll(interaction::input::base::time::time::TimeTicks),
+    SelectionAutoscroll(interaction::events::TimeTicks),
 
     DirectoryFilesChosen {
         target: u64,
         files: Result<Vec<Arc<fileapi::File>>, fileapi::NativeFileError>,
     },
     SystemDragTarget {
-        event: Arc<interaction::input::public::common::input::web_mouse_event::WebMouseEvent>,
-        action: interaction::default::core::page::drag_controller::DragTargetAction,
+        event: Arc<interaction::input_events::web::WebMouseEvent>,
+        action: interaction::mutation::DragTargetAction,
         result: Rc<
-            Cell<Option<interaction::default::core::page::drag_controller::DragTargetOperation>>,
+            Cell<Option<interaction::mutation::DragTargetOperation>>,
         >,
     },
     SystemDragEnd {
-        event: Arc<interaction::input::public::common::input::web_mouse_event::WebMouseEvent>,
-        operation: interaction::dispatch::core::clipboard::data_transfer::DragOperation,
+        event: Arc<interaction::input_events::web::WebMouseEvent>,
+        operation: interaction::mutation::DragOperation,
     },
     Popup(PopupTask),
-    Scrollbar(interaction::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask),
+    Scrollbar(interaction::mutation::ScrollbarTimerTask),
     ChildScrollbar {
         frame: u64,
         generation: u64,
-        task: interaction::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask,
+        task: interaction::mutation::ScrollbarTimerTask,
     },
 }
 
@@ -60,13 +62,13 @@ impl PageInteractionTask {
     pub(super) fn AdvanceInteraction(
         self,
         advance: &mut dyn FnMut(
-            interaction::InteractionMutation<'_>,
+            interaction::mutation::InteractionMutation<'_>,
         ) -> Result<
-            interaction::InteractionResult,
-            interaction::native_interaction::InteractionError,
+            interaction::output::InteractionResult,
+            interaction::output::InteractionError,
         >,
     ) -> Result<io::Result<()>, Self> {
-        use interaction::InteractionMutation as M;
+        use interaction::mutation::InteractionMutation as M;
         let result = match self {
             PageInteractionTask::EventHandler { task, .. } => advance(M::EventHandlerTimer(&task)),
             PageInteractionTask::SelectionAutoscroll(now) => advance(M::SelectionAutoscroll(now)),
@@ -379,10 +381,10 @@ impl PageFrameViewScrollableAreas {
 struct PageGestureScrollableArea {
     area: layout::scroll::NativeRegisteredScrollableArea,
     animators: Option<
-        Rc<interaction::scroll::core::scroll::scroll_animator::UserScrollAnimatorRegistry>,
+        Rc<interaction::embedder::scroll::UserScrollAnimatorRegistry>,
     >,
 }
-impl interaction::core::input::gesture_manager::GestureScrollableArea
+impl interaction::embedder::event_handler::GestureScrollableArea
     for PageGestureScrollableArea
 {
     fn ScrollsOverflow(&self) -> bool {
@@ -399,7 +401,7 @@ impl interaction::core::input::gesture_manager::GestureScrollableArea
 impl LocalFrameViewScrollableAreas for PageFrameViewScrollableAreas {
     fn ScrollableAreas(
         &self,
-    ) -> Vec<Rc<dyn interaction::core::input::gesture_manager::GestureScrollableArea>> {
+    ) -> Vec<Rc<dyn interaction::embedder::event_handler::GestureScrollableArea>> {
         let Some(state) = self.page.upgrade() else {
             return Vec::new();
         };
@@ -412,7 +414,7 @@ impl LocalFrameViewScrollableAreas for PageFrameViewScrollableAreas {
                     area,
                     animators: animators.clone(),
                 })
-                    as Rc<dyn interaction::core::input::gesture_manager::GestureScrollableArea>
+                    as Rc<dyn interaction::embedder::event_handler::GestureScrollableArea>
             })
             .collect()
     }
@@ -516,12 +518,12 @@ impl Page {
                     {
                         match domain.AdvanceInteraction(
                             *frame,
-                            interaction::InteractionMutation::EventHandlerTimer(timer),
+                            interaction::mutation::InteractionMutation::EventHandlerTimer(timer),
                         ) {
                             // The frame's Window went away before the timer ran.
                             Ok(_)
                             | Err(
-                                interaction::native_interaction::InteractionError::DetachedFrame,
+                                interaction::output::InteractionError::DetachedFrame,
                             ) => {}
                             Err(error) => return Err(io::Error::other(error)),
                         }
@@ -538,8 +540,17 @@ impl Page {
                 let domain = self.state.local_frames.get().unwrap();
                 if let Some(frame_owner) = domain.Frame(*frame) {
                     if frame_owner.generation.get() == *generation {
-                        if let Some(engine) = domain.FocusInteraction(*frame) {
-                            engine.RunScrollbarTimerTask(*task)?;
+                        if let (Some(engine), Some(document)) =
+                            (domain.FocusInteraction(*frame), domain.Document(*frame))
+                        {
+                            engine
+                                .Apply(
+                                    interaction::mutation::InteractionMutation::ScrollbarTimer(
+                                        *task,
+                                    ),
+                                    interaction::mutation::TurnScope::Document(&document.Handle()),
+                                )
+                                .map_err(|error| io::Error::other(error.to_string()))?;
                         }
                     }
                 }
@@ -555,11 +566,11 @@ impl Page {
                     engine.Advance(
                         &root,
                         mutation,
-                        interaction::TurnScope {
+                        interaction::mutation::TurnScope {
                             document: &document,
                             fragments: None,
                         },
-                        &mut interaction::NoScriptDispatchHost,
+                        &mut interaction::mutation::NoScriptDispatchHost,
                     )
                 });
                 match ran {

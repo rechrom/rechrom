@@ -3,8 +3,8 @@ use support::test_thread;
 
 use browser::page::Page;
 use image_decoder::skia_image_decoder::SkiaImageDecoder;
-use interaction::input_event::Offset;
-use interaction::input_event::{
+use interaction::input_events::Offset;
+use interaction::input_events::{
     InputEvent, MouseButton, MouseEvent, MouseEventType, WheelEvent, WheelPhase,
 };
 use paint::artifact::display_item_id::DisplayItemIdType;
@@ -46,13 +46,13 @@ fn fixture_with_options(body: &'static [u8], device_scale: f64, printing: bool) 
         None,
     );
     let editing_behavior = if cfg!(target_os = "macos") {
-        interaction::editing::core::editing::editing_behavior::EditingBehaviorType::Mac
+        interaction::embedder::editing::EditingBehaviorType::Mac
     } else if cfg!(target_os = "windows") {
-        interaction::editing::core::editing::editing_behavior::EditingBehaviorType::Windows
+        interaction::embedder::editing::EditingBehaviorType::Windows
     } else if cfg!(target_os = "android") {
-        interaction::editing::core::editing::editing_behavior::EditingBehaviorType::Android
+        interaction::embedder::editing::EditingBehaviorType::Android
     } else {
-        interaction::editing::core::editing::editing_behavior::EditingBehaviorType::Unix
+        interaction::embedder::editing::EditingBehaviorType::Unix
     };
     page.SetInteractionTextSettings(editing_behavior, c"en-US", cfg!(target_os = "macos"));
     page.Open("https://page.test/", 16384, 4096).unwrap();
@@ -91,13 +91,13 @@ trait PointerClickFixture {
     fn DispatchPointerClick(
         &mut self,
         input: &InputEvent,
-    ) -> io::Result<interaction::InteractionResult>;
+    ) -> io::Result<interaction::output::InteractionResult>;
 }
 impl PointerClickFixture for Page {
     fn DispatchPointerClick(
         &mut self,
         input: &InputEvent,
-    ) -> io::Result<interaction::InteractionResult> {
+    ) -> io::Result<interaction::output::InteractionResult> {
         let InputEvent::Mouse(mouse) = input else {
             panic!("mouse fixture")
         };

@@ -22,7 +22,6 @@ use crate::core::frame::local_frame_view::{
 };
 use crate::core::input::gesture_manager::{GestureScrollableArea, GestureSettings};
 use crate::event_dispatch_unit::dispatcher::MouseFrameGeometryRef;
-use crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameRegistry;
 use interaction_input::public::common::input::web_pointer_properties::PointF;
 use interaction_event_dispatch::core::{
     dom::events::event::{EventClock, EventRef, EventTargetRef},
@@ -624,16 +623,16 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
         self.Frame()?.NonLocatedContextMenuCoordinates()
     }
     fn IsPageActive(&self) -> bool {
-        PageEventHandlerFrameRegistry::PageActive(&*self.bound.registry, self.Identity())
+        self.bound.registry.PageActive(self.Identity())
     }
     fn IsCursorVisible(&self) -> Option<bool> {
-        PageEventHandlerFrameRegistry::CursorVisible(&*self.bound.registry, self.Identity())
+        self.bound.registry.CursorVisible(self.Identity())
     }
     fn IsPointerLocked(&self) -> Option<bool> {
         Some(self.Frame()?.PointerLockPosition().is_some())
     }
     fn CurrentModifierState(&self) -> i32 {
-        PageEventHandlerFrameRegistry::Modifiers(&*self.bound.registry)
+        self.bound.registry.Modifiers()
     }
     fn GetVisualViewport(&self) -> &dyn VisualViewport {
         self

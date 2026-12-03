@@ -10,21 +10,9 @@
 //! targets/path/default/listener ports, its DOM state owner and existing Editor,
 //! then pass `InteractionAssembly` to `Interaction::new`.
 
-use std::{
-    cell::Cell,
-    rc::Rc,
-};
+use std::rc::Rc;
 
-use interaction_event_dispatch::core::dom::events::event::{
-    EventRef, EventTargetKind, EventTargetRef,
-};
-use interaction_event_dispatch::core::dom::events::event_dispatcher::{
-    DispatchDocument, DispatchPathAccess, EventDispatchObserver, EventDispatcher,
-    EventDispatcherContext, NodeDefaultActions, ScopedEventQueue, SimulatedEventFactory,
-    SimulatedNodeDefaultActions,
-};
-use interaction_event_dispatch::core::dom::events::event_path::LocalEventDispatch;
-use interaction_event_dispatch::core::events::mouse_event::MouseNestedDispatch;
+use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
 use interaction_input::base::time::time::TimeTicks;
 use interaction_input::platform::widget::input::widget_base_input_handler::GetCoalescedWebPointerEventForTouch;
@@ -38,11 +26,8 @@ use interaction_input::public::common::input::web_pointer_properties::PointerTyp
 
 use crate::event_dispatch_unit::event::EventProjection;
 use crate::frame_aligned_input_queue::BorrowedInputPacket;
-use crate::input_event::{
-    CompositionEvent, ConvertedWebInputEvent, FocusEvent, InputEvent, TextInputEvent,
-    WebInputConversionError, WheelEvent,
-};
-use crate::interaction_contract::{InteractionOutputEmitter, InteractionResult, InteractionState};
+use crate::input_event::{ConvertedWebInputEvent, InputEvent, WebInputConversionError};
+use crate::interaction_contract::{InteractionOutputEmitter, InteractionResult};
 use crate::core::frame::web_frame_widget_impl::FocusedPluginKeyboardState;
 use crate::core::input::event_handler::{EventHandler, EventHandlerTurn};
 use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent;
@@ -97,30 +82,11 @@ pub enum InteractionInputResult {
     DOM(InteractionResult),
 }
 
-/// Reads DOM's canonical user-action state. This adapter retains no state copy.
-pub trait InteractionStateOwner {
-    fn State(&self) -> InteractionState;
-}
-
-/// A call-scoped view of the existing DOM dispatch owner. Embeddings may lend
-/// their prepared local/default/listener ports through this interface; event
-/// identity and listener registrations remain with their original owners.
-pub trait InteractionDOMEvents {
-    fn State(&self) -> InteractionState;
-    /// Node::DispatchEvent of an already created Blink Event at `target`.
-    fn Dispatch(&self, event: EventRef, target: u64) -> Result<InteractionResult, InteractionError>;
-}
-
-/// Fallible Page ports retain the first source-leaf failure while satisfying
-/// Chromium's infallible manager signatures. Drain that failure before the
-/// input transaction returns, including source early-return branches.
-pub trait InteractionInputCompletion {
-    fn Finish(&self) -> Result<(), InteractionError>;
-}
-
 /// Widget ingress facts only. Coordinate transforms use the live FrameView;
 /// NotifyInput includes the source queued-timestamp bookkeeping. These methods
 /// must not run an alternative interaction/default-action implementation.
+// Kept: embedder service (the WebFrameWidgetImpl / WidgetEventHandler facts
+// the Page's widget implements, web_frame_widget_impl.cc:3459-3640).
 pub trait InteractionHost {
     /// WidgetEventHandler suppresses detached mouse input and returns
     /// NotHandled for detached wheel/pointer input before entering a manager.
@@ -158,223 +124,74 @@ pub trait InteractionHost {
     ) -> Result<crate::input_event::WebGestureEvent, InteractionError>;
 }
 
-pub trait InteractionWidgetKeyboardInput {
-    fn HandleKeyboardEvent(
-        &self,
-        event: &WebKeyboardEvent,
-    ) -> Result<WebInputEventResult, InteractionError>;
-}
-
-/// The scroll package's original MouseWheelEventManager/ScrollManager owners.
-/// Native/compositor metadata stays separate from the raw Web event.
-pub trait InteractionWheelInput {
-    fn HandleWheelEvent(
-        &self,
-        event: &WebMouseWheelEvent,
-        host_event: &WheelEvent,
-        output: &InteractionOutputEmitter,
-    ) -> Result<WebInputEventResult, InteractionError>;
-}
-
-/// InputMethodController and Editor entry points, using their existing shared
-/// selection/composition owners. A keydown is never substituted for IME input.
-pub trait InteractionInputMethod {
-    fn HandleComposition(
-        &self,
-        event: &CompositionEvent,
-        output: &InteractionOutputEmitter,
-    ) -> Result<InteractionInputResult, InteractionError>;
-    fn HandleTextInput(
-        &self,
-        event: &TextInputEvent,
-        output: &InteractionOutputEmitter,
-    ) -> Result<InteractionInputResult, InteractionError>;
-}
-
-pub trait InteractionFocusInput {
-    fn HandleFocus(
-        &self,
-        event: &FocusEvent,
-        output: &InteractionOutputEmitter,
-    ) -> Result<InteractionResult, InteractionError>;
-    fn HandleFocusWithLocalEvents(
-        &self,
-        event: &FocusEvent,
-        output: &InteractionOutputEmitter,
-        local_events: &dyn LocalEventDispatch,
-    ) -> Result<InteractionResult, InteractionError>;
-}
-
-pub trait InteractionFormSubmission {
-    fn SubmitForm(
-        &self,
-        form: u64,
-        submitter: Option<u64>,
-        dispatch_event: bool,
-        output: &InteractionOutputEmitter,
-    ) -> Result<(), InteractionError>;
-    fn SubmitFormWithLocalEvents(
-        &self,
-        form: u64,
-        submitter: Option<u64>,
-        dispatch_event: bool,
-        output: &InteractionOutputEmitter,
-        local_events: &dyn LocalEventDispatch,
-    ) -> Result<(), InteractionError>;
-}
-
-/// Distinct ports retain the same owners used by native manager-generated
-/// events. Their effects must use the assembly's InteractionOutputEmitter.
-pub struct InteractionDOMAssembly<'scope> {
-    pub targets: Rc<crate::event_dispatch_unit::dom_event::DomEventTargets>,
-    pub paths: Rc<dyn DispatchPathAccess>,
-    pub defaults: Rc<dyn NodeDefaultActions + 'scope>,
-    pub document: Rc<dyn DispatchDocument + 'scope>,
-    pub local_events: Rc<dyn LocalEventDispatch + 'scope>,
-    pub scoped_queue: Rc<dyn ScopedEventQueue + 'scope>,
-    pub simulated_events: Rc<dyn SimulatedEventFactory + 'scope>,
-    pub simulated_defaults: Option<Rc<dyn SimulatedNodeDefaultActions + 'scope>>,
-    pub nested_mouse: Rc<dyn MouseNestedDispatch + 'scope>,
-    pub state: Rc<dyn InteractionStateOwner>,
-}
-
-pub struct InteractionDOMDispatch<'scope> {
-    ports: InteractionDOMAssembly<'scope>,
-}
-
-impl InteractionDOMEvents for InteractionDOMDispatch<'_> {
-    fn State(&self) -> InteractionState {
-        self.State()
-    }
-    fn Dispatch(&self, event: EventRef, target: u64) -> Result<InteractionResult, InteractionError> {
-        self.Dispatch(event, target)
-    }
-}
-
-impl<'scope> InteractionDOMDispatch<'scope> {
-    pub fn new(ports: InteractionDOMAssembly<'scope>) -> Self {
-        Self { ports }
-    }
-
-    pub fn State(&self) -> InteractionState {
-        self.ports.state.State()
-    }
-
-    pub fn Dispatch(&self, event: EventRef, target: u64) -> Result<InteractionResult, InteractionError> {
-        self.DispatchWithLocalEvents(event, target, self.ports.local_events.as_ref())
-    }
-
-    /// Borrows the binding's current runtime invocation scope. Source dispatch,
-    /// path, activation and default processing still use this same assembly.
-    pub fn DispatchWithLocalEvents(
-        &self,
-        event: EventRef,
-        target: u64,
-        local_events: &dyn LocalEventDispatch,
-    ) -> Result<InteractionResult, InteractionError> {
-        let projection = EventProjection::FromCanonical(event);
-        // `target` is a WebAPI host id (0 is the Window): the u64 seam.
-        let target_node = self
-            .ports
-            .targets
-            .ResolveTarget(target)
-            .ok_or(InteractionError::UnresolvedTarget(target))?;
-        Self::DispatchWithPorts(
-            &projection,
-            &target_node,
-            |projection, target_owner| {
-                let observer = PropagationSnapshot(Cell::new(false));
-                let hook = projection.DispatchHook(self.ports.nested_mouse.as_ref());
-                let context = EventDispatcherContext {
-                    paths: self.ports.paths.as_ref(),
-                    defaults: self.ports.defaults.as_ref(),
-                    document: self.ports.document.as_ref(),
-                    local_events,
-                    scoped_queue: Some(self.ports.scoped_queue.as_ref()),
-                    simulated_events: Some(self.ports.simulated_events.as_ref()),
-                    simulated_keyboard_events: None,
-                    simulated_defaults: self.ports.simulated_defaults.as_deref(),
-                    event_dispatch: hook.as_ref(),
-                    observer: Some(&observer),
-                };
-                let canonical = projection.EventRef();
-                if target_owner.Kind() == EventTargetKind::Window {
-                    local_events.DispatchWindowEvent(target_owner, &canonical);
-                    observer.DidFinishPropagation(&canonical);
-                } else {
-                    EventDispatcher::DispatchEvent(target_owner.clone(), canonical, &context);
-                }
-                observer.0.get()
-            },
+/// Node::DispatchEvent of an already created Blink Event at `target_owner`
+/// (a Node or the Window) inside the caller's synchronous dispatch scope,
+/// then reads the result from that same Event: its final target (Blink
+/// keeps it unless dispatch retargeted it out of a shadow tree) and
+/// defaultPrevented. WebAPI's EventTarget keeps listener registration and
+/// selection.
+pub(crate) fn DispatchWithPorts(
+    projection: &EventProjection,
+    target_owner: &EventTargetRef,
+    dispatch: impl FnOnce(&EventProjection, &EventTargetRef) -> bool,
+) -> Result<InteractionResult, InteractionError> {
+    let event = projection.EventRef();
+    event.borrow_mut().SetTarget(Some(target_owner.clone()));
+    let propagation_stopped = dispatch(projection, target_owner);
+    let (target_node_id, default_prevented) = {
+        let owner = event.borrow();
+        let base = owner.BaseEvent();
+        (
+            // The result names the target by its WebAPI host id.
+            base.target()
+                .as_ref()
+                .and_then(crate::event_dispatch_unit::dom_event::HostTargetId),
+            base.defaultPrevented(),
         )
-    }
+    };
+    Ok(InteractionResult {
+        target_node_id,
+        default_prevented,
+        propagation_stopped,
+        input_result: None,
+    })
+}
 
-    /// Dispatches the Blink Event the projection names at `target_owner` (a
-    /// Node or the Window) inside the caller's synchronous dispatch scope,
-    /// then reads the result from that same Event: its final target (Blink
-    /// keeps it unless dispatch retargeted it out of a shadow tree) and
-    /// defaultPrevented. WebAPI's EventTarget keeps listener registration and
-    /// selection.
-    pub(crate) fn DispatchWithPorts(
-        projection: &EventProjection,
-        target_owner: &EventTargetRef,
-        dispatch: impl FnOnce(&EventProjection, &EventTargetRef) -> bool,
-    ) -> Result<InteractionResult, InteractionError> {
-        let event = projection.EventRef();
-        event.borrow_mut().SetTarget(Some(target_owner.clone()));
-        let propagation_stopped = dispatch(projection, target_owner);
-        let (target_node_id, default_prevented) = {
-            let owner = event.borrow();
-            let base = owner.BaseEvent();
-            (
-                // The result names the target by its WebAPI host id.
-                base.target().as_ref().and_then(
-                    crate::event_dispatch_unit::dom_event::HostTargetId,
-                ),
-                base.defaultPrevented(),
-            )
-        };
-        Ok(InteractionResult {
-            target_node_id,
-            default_prevented,
-            propagation_stopped,
-            input_result: None,
-        })
+/// The DOM result of a host-only input the frame's EventDispatcher
+/// dispatched (focus, composition, text input).
+fn HostDispatchResult(
+    result: crate::event_dispatch_unit::dispatcher::DispatchEventResult,
+) -> InteractionResult {
+    InteractionResult {
+        target_node_id: result.target_node_id,
+        default_prevented: result.default_prevented,
+        propagation_stopped: result.propagation_stopped,
+        input_result: None,
     }
 }
 
-struct PropagationSnapshot(Cell<bool>);
-impl EventDispatchObserver for PropagationSnapshot {
-    fn DidFinishPropagation(&self, event: &EventRef) {
-        self.0.set(event.borrow().BaseEvent().PropagationStopped());
-    }
-    fn DidDispatch(&self, _: &EventRef) {}
-}
-
-/// All fields are existing live owners. E is the embedding's original Editor
-/// type (the retained translated Editor plus its small geometry query facade),
-/// never a copied selection state.
-pub struct InteractionAssembly<'scope, E: ?Sized> {
+/// All fields are existing live owners of the input's frame, bound for one
+/// input by `event_handler_binding`.
+pub(crate) struct InteractionAssembly<'scope> {
     pub handler: Rc<EventHandler>,
     /// The input's turn, which lends the frame's managers to the handler.
     pub turn: std::rc::Weak<dyn EventHandlerTurn<'scope> + 'scope>,
     pub host: Rc<dyn InteractionHost + 'scope>,
-    pub editor: Rc<E>,
-    pub dom_events: Rc<dyn InteractionDOMEvents + 'scope>,
+    /// The frame's EventDispatcher lent to this input: focus and IME
+    /// (InputMethodController / Editor) host inputs dispatch through it.
+    pub dispatcher: crate::event_dispatch_unit::dispatcher::EventDispatcher<'scope, 'scope>,
     pub output: InteractionOutputEmitter,
-    pub completion: Rc<dyn InteractionInputCompletion + 'scope>,
-    pub keyboard: Rc<dyn InteractionWidgetKeyboardInput + 'scope>,
-    pub wheel: Option<Rc<dyn InteractionWheelInput + 'scope>>,
-    pub input_method: Option<Rc<dyn InteractionInputMethod + 'scope>>,
-    pub focus: Option<Rc<dyn InteractionFocusInput + 'scope>>,
-    pub forms: Option<Rc<dyn InteractionFormSubmission + 'scope>>,
+    pub completion: Rc<crate::event_handling_unit::event_handler_binding::Completion>,
+    pub keyboard:
+        Rc<crate::event_handling_unit::event_handler_binding::WidgetKeyboardBinding<'scope>>,
+    pub wheel: Rc<crate::event_handling_unit::event_handler_binding::WheelInput<'scope>>,
 }
 
-pub struct Interaction<'scope, E: ?Sized> {
-    owners: Rc<InteractionAssembly<'scope, E>>,
+pub(crate) struct Interaction<'scope> {
+    owners: Rc<InteractionAssembly<'scope>>,
 }
 
-impl<E: ?Sized> Clone for Interaction<'_, E> {
+impl Clone for Interaction<'_> {
     fn clone(&self) -> Self {
         Self {
             owners: self.owners.clone(),
@@ -382,23 +199,11 @@ impl<E: ?Sized> Clone for Interaction<'_, E> {
     }
 }
 
-impl<'scope, E: ?Sized> Interaction<'scope, E> {
-    pub fn new(assembly: InteractionAssembly<'scope, E>) -> Self {
+impl<'scope> Interaction<'scope> {
+    pub fn new(assembly: InteractionAssembly<'scope>) -> Self {
         Self {
             owners: Rc::new(assembly),
         }
-    }
-
-    pub fn State(&self) -> InteractionState {
-        self.owners.dom_events.State()
-    }
-
-    pub fn EventHandler(&self) -> &Rc<EventHandler> {
-        &self.owners.handler
-    }
-
-    pub fn OutputEmitter(&self) -> InteractionOutputEmitter {
-        self.owners.output.clone()
     }
 
     pub fn Dispatch(&self, input: &InputEvent) -> Result<InteractionInputResult, InteractionError> {
@@ -435,26 +240,19 @@ impl<'scope, E: ?Sized> Interaction<'scope, E> {
         let turn = owners.turn.upgrade().ok_or(InteractionError::DetachedFrame)?;
         match input {
             InputEvent::Focus(event) => {
-                return owners
-                    .focus
-                    .as_ref()
-                    .ok_or(InteractionError::MissingPort(InteractionPort::Focus))?
-                    .HandleFocus(event, &owners.output)
-                    .map(InteractionInputResult::DOM);
+                return Ok(InteractionInputResult::DOM(HostDispatchResult(
+                    owners.dispatcher.DispatchHostFocus(event),
+                )));
             }
             InputEvent::Composition(event) => {
-                return owners
-                    .input_method
-                    .as_ref()
-                    .ok_or(InteractionError::MissingPort(InteractionPort::InputMethod))?
-                    .HandleComposition(event, &owners.output);
+                return Ok(InteractionInputResult::DOM(HostDispatchResult(
+                    owners.dispatcher.DispatchHostComposition(event),
+                )));
             }
             InputEvent::TextInput(event) => {
-                return owners
-                    .input_method
-                    .as_ref()
-                    .ok_or(InteractionError::MissingPort(InteractionPort::InputMethod))?
-                    .HandleTextInput(event, &owners.output);
+                return Ok(InteractionInputResult::DOM(HostDispatchResult(
+                    owners.dispatcher.DispatchHostTextInput(event),
+                )));
             }
             _ => {}
         }
@@ -665,10 +463,7 @@ impl<'scope, E: ?Sized> Interaction<'scope, E> {
                 owners.keyboard.HandleKeyboardEvent(&event)?
             }
             ConvertedWebInputEvent::Wheel(event) => {
-                let wheel = owners
-                    .wheel
-                    .as_ref()
-                    .ok_or(InteractionError::MissingPort(InteractionPort::Wheel))?;
+                let wheel = &owners.wheel;
                 owners.host.NotifyInput(&event)?;
                 if !owners.host.HasRootView() {
                     return Ok(InteractionInputResult::WebInput(
@@ -679,76 +474,10 @@ impl<'scope, E: ?Sized> Interaction<'scope, E> {
                 let InputEvent::Wheel(host_event) = input else {
                     unreachable!()
                 };
-                wheel.HandleWheelEvent(&event, host_event, &owners.output)?
+                wheel.HandleWheelEvent(&event, host_event)?
             }
         };
         Ok(InteractionInputResult::WebInput(result))
-    }
-
-    pub fn DispatchTargeted(
-        &self,
-        input: &InputEvent,
-    ) -> Result<InteractionInputResult, InteractionError> {
-        // Only source focus/IME paths currently accept explicit target facts.
-        // Dispatch performs the same validation for every caller.
-        self.Dispatch(input)
-    }
-
-    pub fn DispatchDOMEvent(
-        &self,
-        event: EventRef,
-        target: u64,
-    ) -> Result<InteractionResult, InteractionError> {
-        self.owners.dom_events.Dispatch(event, target)
-    }
-
-    pub fn DispatchFocusWithLocalEvents(
-        &self,
-        event: &FocusEvent,
-        local_events: &dyn LocalEventDispatch,
-    ) -> Result<InteractionResult, InteractionError> {
-        self.owners
-            .focus
-            .as_ref()
-            .ok_or(InteractionError::MissingPort(InteractionPort::Focus))?
-            .HandleFocusWithLocalEvents(event, &self.owners.output, local_events)
-    }
-
-    pub fn SubmitFormWithLocalEvents(
-        &self,
-        form: u64,
-        submitter: Option<u64>,
-        dispatch_event: bool,
-        local_events: &dyn LocalEventDispatch,
-    ) -> Result<(), InteractionError> {
-        self.owners
-            .forms
-            .as_ref()
-            .ok_or(InteractionError::MissingPort(
-                InteractionPort::FormSubmission,
-            ))?
-            .SubmitFormWithLocalEvents(
-                form,
-                submitter,
-                dispatch_event,
-                &self.owners.output,
-                local_events,
-            )
-    }
-
-    pub fn SubmitForm(
-        &self,
-        form: u64,
-        submitter: Option<u64>,
-        dispatch_event: bool,
-    ) -> Result<(), InteractionError> {
-        self.owners
-            .forms
-            .as_ref()
-            .ok_or(InteractionError::MissingPort(
-                InteractionPort::FormSubmission,
-            ))?
-            .SubmitForm(form, submitter, dispatch_event, &self.owners.output)
     }
 }
 

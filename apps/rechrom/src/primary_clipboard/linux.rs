@@ -1,7 +1,7 @@
 //! ClipboardOzone text/HTML/smart-paste MIME contract. The standard clipboard
 //! and PRIMARY are distinct native selections, never a process-local cache.
 use super::{ClipboardHostError, PrimaryClipboardSnapshot};
-use interaction::editing::core::editing::commands::clipboard_commands::ClipboardHtml;
+use interaction::embedder::editing::ClipboardHtml;
 
 pub(super) const READ_FORMATS: &[&str] = &[
     "text/plain;charset=utf-8",

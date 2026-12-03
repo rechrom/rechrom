@@ -3,12 +3,12 @@
 //! to the corresponding document runtime (scroll_manager.cc:201-342).
 use super::local_frame::{LocalFrame, LocalFrameDomain, LocalFrameRuntime};
 use super::*;
-use interaction::scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners;
-use interaction::scroll::core::input::scroll_manager::{
+use interaction::embedder::scroll::LocalFrameScrollOwners;
+use interaction::embedder::scroll::{
     ScrollAutoscrollController, ScrollDirection, ScrollEffect, ScrollEffectEmitter,
     ScrollGranularity,
 };
-use interaction::scroll::core::scroll::programmatic_scroll_animator::ProgrammaticScrollAnimatorRegistry;
+use interaction::embedder::scroll::ProgrammaticScrollAnimatorRegistry;
 
 #[derive(Clone)]
 pub(super) enum InteractionScrollOwner {
@@ -161,7 +161,7 @@ impl InteractionScrollOwner {
         frame.IsCurrentRuntime(&runtime).then_some((frame, runtime))
     }
     /// The ScrollingUnit's key for this frame: None for the root frame.
-    pub(super) fn FrameIdentity(&self) -> Option<interaction::InteractionFrameId> {
+    pub(super) fn FrameIdentity(&self) -> Option<interaction::mutation::InteractionFrameId> {
         match self {
             Self::Root(_) => None,
             Self::Child { frame, .. } => frame.upgrade().map(|frame| frame.state.Identity()),
@@ -335,13 +335,13 @@ impl InteractionScrollOwner {
             .interaction_engine
             .Scrolling()
             .AssembleFrameScroll(self.FrameIdentity(), host, self.ScrollEffects());
-        assert!(engine.BindNativeWheelEventHandler(
-            owners.clone(),
-            interaction::scroll::core::input::mouse_wheel_event_manager::MouseWheelFeatures {
+        assert!(engine.Bind(interaction::mutation::InteractionBinding::NativeWheelEventHandler {
+            scroll: owners.clone(),
+            features: interaction::embedder::scroll::MouseWheelFeatures {
                 fade_in_scrollbar_when_mouse_wheel_may_begin: cfg!(target_os = "macos"),
                 defer_fade_out_scrollbar_until_mouse_wheel_ended: true,
-            }
-        ));
+            },
+        }));
         owners
     }
     /// The frame's ScrollEffect sink: the frame's scroll owners and its
@@ -395,7 +395,7 @@ impl InteractionScrollOwner {
 /// the frame's ProgrammaticScrollAnimators: the root frame accepts while its
 /// Page has a BeginFrame source; a child frame additionally only while the
 /// animators' document is still the frame's current runtime.
-impl interaction::scroll::core::frame::local_frame_scroll::ProgrammaticScrollFrameHost
+impl interaction::embedder::scroll::ProgrammaticScrollFrameHost
     for InteractionScrollOwner
 {
     fn CanScheduleAnimation(&self) -> bool {
@@ -408,7 +408,7 @@ impl interaction::scroll::core::frame::local_frame_scroll::ProgrammaticScrollFra
 /// keeps, and the MouseEventManager state they were bound to.
 pub(super) struct ChildInteractionScroll {
     owners: Rc<LocalFrameScrollOwners>,
-    mouse: Weak<interaction::core::input::mouse_event_manager::MouseEventManagerState>,
+    mouse: Weak<interaction::embedder::event_handler::MouseEventManagerState>,
 }
 impl LocalFrameRuntime {
     pub(super) fn ScrollableContainerForNode(
@@ -483,7 +483,7 @@ impl LocalFrameRuntime {
                 .autoscroll_services
                 .borrow_mut()
                 .get_or_insert_with(|| {
-                    interaction::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll::new(
+                    interaction::embedder::event_handler::PageMouseAutoscroll::new(
                         input.autoscroll_controller.clone(),
                         Rc::new(super::mouse_autoscroll::PageAutoscrollStop(Rc::downgrade(
                             &page,
@@ -558,7 +558,7 @@ impl LocalFrameDomain {
         &self,
         element: foundation::CompositorElementId,
         offset: Offset,
-        source_type: interaction::scroll::core::input::scroll_manager::ScrollSourceType,
+        source_type: interaction::embedder::scroll::ScrollSourceType,
     ) -> Option<u64> {
         let frames = self.frames.borrow().values().cloned().collect::<Vec<_>>();
         for frame in frames {

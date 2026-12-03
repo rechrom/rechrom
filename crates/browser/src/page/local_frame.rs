@@ -7,22 +7,11 @@ use dom::{
     frame_lifecycle::FrameLifecycleState,
     frame_owner_loading::{FrameOwnerLoadError, FrameOwnerPolicy},
     };
-use interaction::hit_test::{
-    core::layout::{
-        hit_test_location::HitTestLocation,
-        hit_test_result::HitTestResultRequest,
-        layout_embedded_content_hit_test::{
-            ChildFrameHitTestResult, LocalChildFrameFacts, LocalChildFrameHitTest,
-        },
-        native_hit_test::NativeHitTestRequiredPort,
-    },
-    resident::{
-        child_frame_query::{
-            LocalChildFrameIdentity, PreparedLocalChildFrameQueries, PreparedLocalChildLayoutView,
-        },
-        layout_view_query::{PreparedLayoutViewLifecycle, PreparedResidentLayoutView},
-        query_services::{ResidentQueryServices, ResidentQueryViewport},
-    },
+use interaction::embedder::hit_test::{
+    HitTestLocation, HitTestResultRequest, ChildFrameHitTestResult, LocalChildFrameFacts,
+    LocalChildFrameHitTest, NativeHitTestRequiredPort, LocalChildFrameIdentity,
+    PreparedLocalChildFrameQueries, PreparedLocalChildLayoutView, PreparedLayoutViewLifecycle,
+    PreparedResidentLayoutView, ResidentQueryServices, ResidentQueryViewport,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -41,7 +30,7 @@ pub(crate) struct LocalFrameDomain {
         RefCell<std::collections::VecDeque<(Weak<LocalFrameRuntime>, Box<dyn FnOnce()>)>>,
     pub(super) focus_frames: RefCell<HashMap<u64, Rc<super::local_frame_focus::NativeFocusFrame>>>,
     pub(super) navigation_lifecycle: Rc<
-        interaction::default::core::loader::frame_navigation_lifecycle::FrameNavigationLifecycle,
+        interaction::embedder::navigation::FrameNavigationLifecycle,
     >,
     pub(super) frames: RefCell<HashMap<u64, Rc<LocalFrame>>>,
     pub(super) root_view: Rc<LocalFrameView>,
@@ -85,7 +74,7 @@ pub(super) struct LocalFrame {
     pub(super) domain: Weak<LocalFrameDomain>,
     pub(super) parent: u64,
     pub(super) navigation_lifecycle: Rc<
-        interaction::default::core::loader::frame_navigation_lifecycle::FrameNavigationLifecycle,
+        interaction::embedder::navigation::FrameNavigationLifecycle,
     >,
     pub(super) owner_document: Weak<DocumentEngine>,
     previous: Cell<Option<u64>>,
@@ -119,7 +108,7 @@ pub(super) struct LocalFrameRuntime {
     pub layout: RefCell<layout::LayoutEngine>,
     pub constraints: Rc<RefCell<ConstraintSpace>>,
     pub view: Rc<LocalFrameView>,
-    hit_test: interaction::hit_test::core::layout::layout_view::LayoutViewHitTestState,
+    hit_test: interaction::embedder::hit_test::LayoutViewHitTestState,
     pub editing: Rc<layout::editing::LayoutEditingState>,
     pub interaction_state: Rc<RefCell<UserInteractionState>>,
     pub(super) interaction_scroll: RefCell<Option<super::local_frame_scroll::ChildInteractionScroll>>,
@@ -268,7 +257,7 @@ impl LocalChildFrameHitTest for CurrentLocalFrameQuery<'_> {
             .ResidentLayoutView()
             .ok_or_else(|| self.Required())?;
         let output = layout.Output().ok_or_else(|| self.Required())?;
-        let nodes = interaction::hit_testing_unit::cursor::ResidentDOMNodes::new(
+        let nodes = interaction::embedder::hit_test::ResidentDOMNodes::new(
             runtime.document.Handle(),
             self.queries,
             runtime
@@ -324,7 +313,7 @@ impl ChildResidentEditingPositions {
     }
     fn Settings(
         domain: &LocalFrameDomain,
-    ) -> interaction::hit_testing_unit::pointer_hit_test::InteractionTextSettings {
+    ) -> interaction::embedder::hit_test::InteractionTextSettings {
         domain
             .page
             .upgrade()
@@ -335,7 +324,7 @@ impl ChildResidentEditingPositions {
             .expect("embedding interaction text settings")
     }
 }
-impl interaction::editing::core::editing::editing_position_context::resident_editing_positions::ResidentEditingPositionQueries
+impl interaction::embedder::editing::ResidentEditingPositionQueries
     for ChildResidentEditingPositions
 {
     fn VisibleContentRectExcludingScrollbars(&self) -> foundation::gfx::RectF {
@@ -380,12 +369,12 @@ impl interaction::editing::core::editing::editing_position_context::resident_edi
         &self,
         node: &foundation::Persistent<layout::input::Node>,
         point: &foundation::PhysicalOffset,
-    ) -> Option<interaction::hit_test::core::layout::hit_test_result::HitTestPositionData> {
+    ) -> Option<interaction::embedder::hit_test::HitTestPositionData> {
         let (_, runtime, domain) = self.Owners();
         let settings = Self::Settings(&domain);
         let document = runtime.document.borrow();
         let layout = runtime.layout.borrow();
-        interaction::editing::core::editing::editing_position_context::resident_editing_positions::QueryPositionForPoint(
+        interaction::embedder::editing::QueryPositionForPoint(
             document.GetDocument(),
             layout.Output()?,
             unsafe { node.Get().as_ref() }?,
@@ -402,13 +391,13 @@ impl interaction::editing::core::editing::editing_position_context::resident_edi
     fn CaretPosition(
         &self,
         node: u64,
-        query: interaction::hit_test::core::layout::hit_test_result::CaretPositionQuery,
-    ) -> Option<interaction::hit_test::core::layout::hit_test_result::HitTestPositionData> {
+        query: interaction::embedder::hit_test::CaretPositionQuery,
+    ) -> Option<interaction::embedder::hit_test::HitTestPositionData> {
         let (_, runtime, domain) = self.Owners();
         let settings = Self::Settings(&domain);
         let document = runtime.document.borrow();
         let layout = runtime.layout.borrow();
-        interaction::editing::core::editing::editing_position_context::resident_editing_positions::QueryCaretPosition(
+        interaction::embedder::editing::QueryCaretPosition(
             document.GetDocument(),
             layout.Output()?,
             node,
@@ -424,16 +413,15 @@ impl interaction::editing::core::editing::editing_position_context::resident_edi
         let Some(output) = layout.Output() else {
             return false;
         };
-        interaction::editing::core::editing::editing_position_context::resident_editing_positions::QuerySelectionContains(
+        interaction::embedder::editing::QuerySelectionContains(
             document.GetDocument(),
             output,
             &runtime.editing.selections,
             &settings.ui_locale,
             point,
             || {
-                use interaction::hit_test::core::layout::{
-                    hit_test_request::RequestType,
-                    hit_test_result::{HitTestPositionAnchor as A, HitTestTextAffinity as F},
+                use interaction::embedder::hit_test::{
+                    RequestType, HitTestPositionAnchor as A, HitTestTextAffinity as F,
                 };
                 let page = domain.page.upgrade().expect("child local root");
                 let paint = page.paint_engine.borrow();
@@ -718,7 +706,7 @@ impl LocalFrameDomain {
                 .view
                 .UpdateRectInParent(rect, page.InteractionEventClock().Now().ToInternalValue());
             if let Some(interaction) = self.FocusInteraction(frame.state.Identity()) {
-                interaction::default_actions_unit::form_validation::RefreshControlValidity(
+                interaction::forms::RefreshControlValidity(
                     &runtime.document.Handle(),
                     &interaction.FormControlState(),
                 )
@@ -1123,7 +1111,7 @@ impl LocalFrameDomain {
     /// The Page's FocusController, owned by the interaction engine's FocusUnit.
     pub(super) fn FocusControllerOwner(
         &self,
-    ) -> Option<Rc<interaction::focus::core::page::focus_controller::FocusController>> {
+    ) -> Option<Rc<interaction::embedder::focus::FocusController>> {
         self.page.upgrade()?.interaction_engine.Focus().Controller()
     }
     fn ChildFrameRuntimes(&self) -> Vec<Rc<LocalFrameRuntime>> {
@@ -1322,7 +1310,9 @@ impl LocalFrame {
                 .get()
                 .expect("Document input owner")
                 .engine
-                .BindWindowPerformance(timing.EventTimingSource());
+                .Bind(interaction::mutation::InteractionBinding::WindowPerformance(
+                    timing.EventTimingSource(),
+                ));
         }
         if let Some(page) = self
             .domain
@@ -1456,7 +1446,7 @@ impl LocalFrame {
         runtime: &Rc<LocalFrameRuntime>,
         point: (i32, i32),
     ) -> Option<layout::editing::DOMSelection> {
-        use interaction::hit_test::core::layout::hit_test_request::RequestType;
+        use interaction::embedder::hit_test::RequestType;
         let domain = self.domain.upgrade()?;
         let frame = domain.Frame(self.state.Identity())?;
         let page = domain.page.upgrade()?;
@@ -1488,11 +1478,11 @@ impl LocalFrame {
         let position = hit.Result().GetPosition().map(|position| position.Value());
         let layout = runtime.layout.borrow();
         let owner = runtime.document.borrow();
-        let selection = interaction::editing_unit::frame_selection::CurrentDOMSelectionForFocus(
+        let selection = interaction::embedder::editing::CurrentDOMSelectionForFocus(
             owner.GetDocument(),
             &runtime.editing.selections,
         )?;
-        interaction::editing_unit::frame_selection::CaretSelectionForContentsHit(
+        interaction::embedder::editing::CaretSelectionForContentsHit(
             owner.GetDocument(),
             layout.Output()?,
             selection,

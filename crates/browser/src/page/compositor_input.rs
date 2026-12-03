@@ -72,7 +72,7 @@ pub fn ImplInput(input: InputToImpl) -> CompositorInput {
 /// Rejects a gesture the impl input handler cannot take, on the sender's
 /// side, before it is queued.
 pub(crate) fn ValidateGestureCompositorInput(
-    gesture: &interaction::input_event::WebGestureEvent,
+    gesture: &interaction::input_events::WebGestureEvent,
 ) -> io::Result<()> {
     GestureCompositorInput(gesture).map(drop)
 }
@@ -130,9 +130,9 @@ pub fn InputWidgetScale(scale: f64) -> f32 {
 /// compositor boundary and the document's canonical input packet. Returns
 /// the host wheel and its impl input.
 pub fn CanonicalFlingWheelInput(
-    event: &interaction::input::public::common::input::web_mouse_wheel_event::WebMouseWheelEvent,
-) -> (interaction::input_event::WheelEvent, CompositorInput) {
-    let wheel = interaction::generated_fling_input::WheelHostSidecar(event);
+    event: &interaction::input_events::web::WebMouseWheelEvent,
+) -> (interaction::input_events::WheelEvent, CompositorInput) {
+    let wheel = interaction::input_events::WheelHostSidecar(event);
     let timestamp = CompositorTimeTicks::FromMicroseconds(event.TimeStamp().ToInternalValue());
     // FlingController's canonical WebMouseWheelEvent already carries the
     // root-widget position produced by InputRouter's one-time scaling.
@@ -142,7 +142,7 @@ pub fn CanonicalFlingWheelInput(
 
 /// The gesture with its input owner's dispatch identity.
 pub fn GestureCompositorInputWithDispatchId(
-    gesture: &interaction::input_event::WebGestureEvent,
+    gesture: &interaction::input_events::WebGestureEvent,
     dispatch_id: u64,
 ) -> io::Result<CompositorInput> {
     let mut input = GestureCompositorInput(gesture)?;
@@ -266,11 +266,11 @@ pub(super) fn CompositorServicesFor(
 
 /// The impl wheel input of `wheel` and whether it carries a scroll delta.
 pub fn WheelCompositorInput(
-    wheel: &interaction::input_event::WheelEvent,
+    wheel: &interaction::input_events::WheelEvent,
     event_timestamp: CompositorTimeTicks,
     position_scale: f32,
 ) -> (CompositorInput, bool) {
-    use interaction::input_event::{ScrollGranularity, WheelPhase};
+    use interaction::input_events::{ScrollGranularity, WheelPhase};
     let phase = match wheel.phase {
         WheelPhase::kBegan => ScrollPhase::Begin,
         WheelPhase::kEnded | WheelPhase::kCancelled => ScrollPhase::End,
@@ -334,13 +334,10 @@ pub fn WheelCompositorInput(
 
 /// Widget input gestures are already recognized; only values cross into cc.
 pub fn GestureCompositorInput(
-    gesture: &interaction::input_event::WebGestureEvent,
+    gesture: &interaction::input_events::WebGestureEvent,
 ) -> io::Result<CompositorInput> {
     use compositor::input::ScrollInputType;
-    use interaction::input::public::common::input::{
-        web_gesture_event::{GestureDevice, InertialPhaseState},
-        web_input_event::Type,
-    };
+    use interaction::input_events::web::{GestureDevice, InertialPhaseState, Type};
     let input_type = match gesture.SourceDevice() {
         GestureDevice::kTouchpad => ScrollInputType::kWheel,
         GestureDevice::kTouchscreen => ScrollInputType::kTouchscreen,
@@ -397,19 +394,19 @@ pub fn GestureCompositorInput(
         ),
     };
     let granularity = match gesture.DeltaUnits() {
-        interaction::input::ui::events::types::scroll_types::ScrollGranularity::kScrollByPrecisePixel => {
+        interaction::input_events::web::ScrollGranularity::kScrollByPrecisePixel => {
             compositor::input::ScrollGranularity::kScrollByPrecisePixel
         }
-        interaction::input::ui::events::types::scroll_types::ScrollGranularity::kScrollByPixel => {
+        interaction::input_events::web::ScrollGranularity::kScrollByPixel => {
             compositor::input::ScrollGranularity::kScrollByPixel
         }
-        interaction::input::ui::events::types::scroll_types::ScrollGranularity::kScrollByLine => {
+        interaction::input_events::web::ScrollGranularity::kScrollByLine => {
             compositor::input::ScrollGranularity::kScrollByLine
         }
-        interaction::input::ui::events::types::scroll_types::ScrollGranularity::kScrollByPage => {
+        interaction::input_events::web::ScrollGranularity::kScrollByPage => {
             compositor::input::ScrollGranularity::kScrollByPage
         }
-        interaction::input::ui::events::types::scroll_types::ScrollGranularity::kScrollByDocument => {
+        interaction::input_events::web::ScrollGranularity::kScrollByDocument => {
             compositor::input::ScrollGranularity::kScrollByDocument
         }
     };

@@ -47,6 +47,8 @@ pub enum PageEventHandlerSubframe {
     Local(Rc<()>),
     Remote,
 }
+// Kept: embedder service (LocalFrame / FrameTree, local_frame.h;
+// implemented in browser).
 pub trait PageEventHandlerFrameDomain {
     fn Identity(&self) -> Rc<()>;
     fn LocalFrameRootIdentity(&self) -> Rc<()>;
@@ -66,37 +68,10 @@ pub trait PageEventHandlerFrameDomain {
     fn IsDescendantOf(&self, identity: &Rc<()>) -> bool;
     fn SubframeForTarget(&self, target: &EventTargetRef) -> PageEventHandlerSubframe;
 }
-/// The input's facade services the frame interfaces of EventHandler's
-/// members read (the dispatcher's frame leaves): each frame's dispatcher bound to the
-/// input, the input's modifiers and key, and the frame's Page activity,
-/// cursor visibility and LocalFrame domain.
-pub trait PageEventHandlerFrameRegistry<'scope> {
-    /// The input this registry binds frames for.
-    fn Turn(&self) -> &dyn EventHandlerTurn<'scope>;
-    /// The frame's facade dispatcher bound to this input (the frame is
-    /// bound first; a frame that cannot be bound ends the input).
-    fn InputDispatcher(
-        &self,
-        identity: &Rc<()>,
-    ) -> crate::event_dispatch_unit::dispatcher::EventDispatcher<'scope, 'scope>;
-    /// The input's modifier state (WebInputEvent::GetModifiers), 0 without one.
-    fn Modifiers(&self) -> i32;
-    /// The input's host key and its converted WebKeyboardEvent, for a key.
-    fn CurrentKey(
-        &self,
-    ) -> Option<(
-        &crate::input_event::KeyEvent,
-        &interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent,
-    )>;
-    /// The frame's Page activity (Page::GetFocusController().IsActive()).
-    fn PageActive(&self, identity: &Rc<()>) -> bool;
-    /// ChromeClient::IsCursorVisible for the frame; None without a client.
-    fn CursorVisible(&self, identity: &Rc<()>) -> Option<bool>;
-    /// The frame's LocalFrame domain leaves.
-    fn FrameDomain(&self, identity: &Rc<()>) -> Rc<dyn PageEventHandlerFrameDomain>;
-}
 /// Calls the source client, activation, AutoscrollController and FrameSelection
 /// owners. All leaves are required; a missing owner is an assembly error.
+// Kept: embedder service (LocalFrameClient / Frame user activation,
+// local_frame_client.h; implemented in browser).
 pub trait PageEventHandlerFrameInputClient {
     fn HasClient(&self) -> bool;
     fn SetMouseCapture(&self, capture: bool);
@@ -108,12 +83,16 @@ pub trait PageEventHandlerFrameInputClient {
 /// Required ChromeClient notifications. The embedding publishes its actual
 /// typed client effects. Source ChromeClient calls remain synchronous,
 /// including calls made after a listener reenters.
+// Kept: Chromium virtual (ChromeClient, chrome_client.h; implemented in
+// browser).
 pub trait PageEventHandlerChromeClient {
     fn WillDispatchPointerDown(&self, target: &EventTargetRef);
     fn DidDispatchMouseDown(&self, target: &EventTargetRef);
     fn MouseDidMoveOverElement(&self, location: &HitTestLocation, result: &HitTestResult);
     fn ClearToolTip(&self);
 }
+// Kept: Chromium virtual (ChromeClient::SetCursorForPlugin / cursor
+// client, chrome_client.h; implemented in browser).
 pub trait PageEventHandlerCursorClient {
     fn SelectAndSetCursor(&self, location: &HitTestLocation, result: &HitTestResult);
     fn CursorUpdateTimerFired(&self);
@@ -474,6 +453,8 @@ impl PageEventHandlerNodes {
 
 /// Reads readiness from the live LocalFrameView at each source call. In
 /// particular DidFirstLayout is not inferred from an empty/nonempty fragment.
+// Kept: embedder service (LocalFrameView's lifecycle before hit testing,
+// local_frame_view.cc; implemented in browser).
 pub trait PageEventHandlerHitTestLifecycle {
     fn HasContentLayoutObject(&self) -> bool;
     fn HasView(&self) -> bool;
@@ -483,6 +464,8 @@ pub trait PageEventHandlerHitTestLifecycle {
     fn UnboundedElementEnabled(&self) -> bool;
     fn HasActiveUnboundedElements(&self) -> bool;
 }
+// Kept: embedder service (LocalFrameView / VisualViewport coordinate
+// conversion, local_frame_view.cc; implemented in browser).
 pub trait PageEventHandlerCoordinates {
     fn ConvertLocationToRoot(
         &self,

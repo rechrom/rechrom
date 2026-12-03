@@ -2,10 +2,8 @@
 //! Source autoscroll_controller.cc:357-456,539-613; no controller state lives here.
 use super::local_frame::LocalFrameDomain;
 use super::*;
-use interaction::event_handling_unit::mouse_autoscroll::AutoscrollHostEffect;
-use interaction::default::core::page::autoscroll_controller::{
-    AutoscrollFrame, AutoscrollStopServices, PanningCursor,
-};
+use interaction::embedder::event_handler::AutoscrollHostEffect;
+use interaction::embedder::event_handler::{AutoscrollFrame, AutoscrollStopServices, PanningCursor};
 
 pub(super) struct MiddleClickFrame {
     domain: Weak<LocalFrameDomain>,
@@ -77,7 +75,7 @@ impl AutoscrollFrame for MiddleClickFrame {
         })
     }
     fn SetPanningCursor(&self, cursor: PanningCursor) {
-        use interaction::core::input::event_handler_cursor::CursorType as C;
+        use interaction::output::CursorType as C;
         let kind = match cursor {
             PanningCursor::NorthEast => C::kNorthEastPanning,
             PanningCursor::NorthWest => C::kNorthWestPanning,
@@ -92,12 +90,12 @@ impl AutoscrollFrame for MiddleClickFrame {
             PanningCursor::Middle => C::kMiddlePanning,
         };
         let page = self.Page();
-        let cursor = interaction::Cursor::Standard(kind);
+        let cursor = interaction::output::Cursor::Standard(kind);
         page.interaction_engine.HitTesting().ForceCursor(cursor);
     }
     fn SystemAutoscrollStart(
         &self,
-        position: interaction::input::public::common::input::web_pointer_properties::PointF,
+        position: interaction::input_events::web::PointF,
     ) {
         self.Page()
             .client

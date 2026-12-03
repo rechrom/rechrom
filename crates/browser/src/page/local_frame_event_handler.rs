@@ -4,23 +4,22 @@
 use super::local_frame::{LocalFrameDomain, LocalFrameView};
 use super::*;
 use foundation::{gfx, LayoutUnit, PhysicalRect, PhysicalSize};
-use interaction::event_handling_unit::event_handler_frame::{
+use interaction::embedder::event_handler::{
     PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient, PageEventHandlerSubframe,
 };
-use interaction::event_handling_unit::event_handler_frame::{
+use interaction::embedder::event_handler::{
     PageEventHandlerCoordinates, PageEventHandlerHitTestLifecycle,
 };
-use interaction::dispatch::core::dom::events::event::EventTargetRef;
-use interaction::dispatch::core::input::event_handling_util::{
-    self, FrameDiscardInput, FrameStability,
+use interaction::events::EventTargetRef;
+use interaction::embedder::event_handler::{
+    FrameDiscardInput,
+    FrameStability,
+    event_handling_util::{self},
 };
-use interaction::hit_test::core::layout::hit_test_location::HitTestLocation;
-use interaction::input::{
-    base::time::time::TimeTicks,
-    public::common::input::{
-        web_gesture_event::WebGestureEvent, web_input_event::WebInputEvent,
-        web_mouse_event::WebMouseEvent,
-    },
+use interaction::embedder::hit_test::HitTestLocation;
+use interaction::{
+    events::TimeTicks,
+    input_events::web::{WebGestureEvent, WebInputEvent, WebMouseEvent},
 };
 
 pub(super) struct NativeEventHandlerFrame {
@@ -128,7 +127,7 @@ impl NativeEventHandlerFrame {
             .borrow()
             .iter()
             .find_map(|(token, owner)| {
-                let owner: interaction::focus::core::page::focus_controller::FocusFrameRef =
+                let owner: interaction::embedder::focus::FocusFrameRef =
                     owner.clone();
                 Rc::ptr_eq(&owner, &frame).then_some(*token)
             })?;
@@ -146,7 +145,7 @@ impl NativeEventHandlerFrame {
         let frame = domain.Frame(self.token)?;
         let document = domain.Document(frame.parent)?.Handle();
         let owner = frame.state.Owner()?;
-        let targets = domain.FocusInteraction(frame.parent)?.DOMEventTargets(&document);
+        let targets = domain.FocusInteraction(frame.parent)?.Query().DOMEventTargets(&document);
         // The owner element is a live node of the parent Document; the
         // element is its own EventTarget.
         targets.ReadDocument(|document| owner.Index(document))?;
@@ -164,7 +163,7 @@ impl NativeEventHandlerFrame {
             let Some(engine) = domain.FocusInteraction(token) else {
                 continue;
             };
-            let targets = engine.DOMEventTargets(&document.Handle());
+            let targets = engine.Query().DOMEventTargets(&document.Handle());
             if targets.DocumentArenaId(target)
                 == Some(targets.ReadDocument(|document| document.ArenaId()))
             {
@@ -216,7 +215,7 @@ impl NativeEventHandlerFrame {
     pub(super) fn NativeFrameSource(
         &self,
         identity: &Rc<()>,
-    ) -> Option<Rc<interaction::event_handling_unit::event_handler_binding::PageEventHandlerSource>> {
+    ) -> Option<Rc<interaction::embedder::event_handler::PageEventHandlerSource>> {
         let domain = self.domain.upgrade()?;
         domain
             .FocusInteraction(domain.EventHandlerFrameToken(identity)?)?
@@ -353,7 +352,7 @@ impl PageEventHandlerFrameInputClient for NativeEventHandlerFrame {
         self.ShouldDiscard(event)
     }
     fn NotifyUserActivation(&self) {
-        use interaction::input::public::common::frame::user_activation_state::UserActivationNotificationType;
+        use interaction::input_events::web::UserActivationNotificationType;
         let domain = self.Domain();
         let now = domain
             .page
@@ -532,11 +531,10 @@ impl LocalFrameDomain {
         let Some(engine) = self.FocusInteraction(token) else {
             return;
         };
-        engine.SetAnchorNavigationHost(self.AnchorNavigationHost(token).map(|host| {
-            host as Rc<
-                dyn interaction::default::core::html::html_anchor_element::AnchorNavigationHost,
-            >
-        }));
+        engine.Bind(interaction::mutation::InteractionBinding::AnchorNavigationHost(
+            self.AnchorNavigationHost(token)
+                .map(|host| host as Rc<dyn interaction::mutation::AnchorNavigationHost>),
+        ));
         if engine.NativeFrameSource().is_some() {
             return;
         }
