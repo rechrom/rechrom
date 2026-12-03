@@ -57,12 +57,9 @@ pub trait InlineHitTestItem<'a, L: ?Sized> {
     ) -> bool;
 }
 
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
-pub trait InlineHitTestParentCursor {
-    fn Identity(&self) -> usize;
-}
+// The parent InlineCursor scope (layout_inline.cc:671-688), the resident
+// ResidentInlineParent.
+use crate::resident::native_dispatch::ResidentInlineParent;
 
 // The existing cc::Region implementation (HitTestRegion) supplies
 // union/containment; Layout traverses element by element and does not retain
@@ -78,13 +75,13 @@ pub trait LayoutInlineHitTestSource<'a, L: ?Sized> {
     fn CanTraversePhysicalFragments(&self) -> bool;
     fn IsFragmented(&self) -> bool;
     fn VisibleToHitTestRequest(&self, request: &HitTestResultRequest<'a, L>) -> bool;
-    fn IsDescendantOfParentBlock(&self, parent: &dyn InlineHitTestParentCursor) -> bool;
+    fn IsDescendantOfParentBlock(&self, parent: &ResidentInlineParent) -> bool;
     fn SameLayoutObjectItems(
         &self,
     ) -> Box<dyn Iterator<Item = Box<dyn InlineHitTestItem<'a, L> + '_>> + '_>;
     fn CulledInlineItems<'s>(
         &'s self,
-        parent: &'s dyn InlineHitTestParentCursor,
+        parent: &'s ResidentInlineParent,
     ) -> Box<dyn Iterator<Item = Box<dyn InlineHitTestItem<'a, L> + 's>> + 's>;
     fn NewRegion(&self) -> HitTestRegion;
     fn GetNode(&self) -> Option<HitTestNode>;
@@ -147,7 +144,7 @@ pub fn HitTestCulledInline<'a, L: ?Sized>(
     result: &mut HitTestResult<'a, L>,
     hit_test_location: &HitTestLocation,
     accumulated_offset: PhysicalOffset,
-    parent_cursor: &dyn InlineHitTestParentCursor,
+    parent_cursor: &ResidentInlineParent,
 ) -> bool {
     if !inline.VisibleToHitTestRequest(result.GetHitTestRequest()) {
         return false;

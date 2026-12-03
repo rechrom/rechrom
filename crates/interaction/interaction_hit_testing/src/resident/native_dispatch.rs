@@ -15,7 +15,7 @@ use crate::{
             hit_test_result::{HitTestResult, HitTestResultRequest, HitTestNode},
             layout_embedded_content_hit_test::{ChildFrameView, EmbeddedContentHitTestSource},
             layout_inline::{
-                self, InlineHitTestItem, InlineHitTestParentCursor,
+                self, InlineHitTestItem,
                 LayoutInlineHitTestSource,
             },
             layout_text_control_hit_test::TextControlHitTestSource,
@@ -172,8 +172,8 @@ impl<'a> ResidentNativeHitTestSource<'a> {
 
 /// A parent cursor is scoped to the source inline adapter. The identity only
 /// verifies that the translated method is using that same borrowed scope.
-struct ResidentInlineParent(::layout::fragment::InlineCursor);
-impl InlineHitTestParentCursor for ResidentInlineParent {
+pub struct ResidentInlineParent(::layout::fragment::InlineCursor);
+impl ResidentInlineParent {
     fn Identity(&self) -> usize {
         self as *const _ as usize
     }
@@ -255,7 +255,7 @@ impl<'r> LayoutInlineHitTestSource<'r, ()> for ResidentNativeHitTestSource<'_> {
         self.source
             .VisibleToHitTestRequest(request.IgnorePointerEventsNone())
     }
-    fn IsDescendantOfParentBlock(&self, parent: &dyn InlineHitTestParentCursor) -> bool {
+    fn IsDescendantOfParentBlock(&self, parent: &ResidentInlineParent) -> bool {
         let native_parent = self
             .inline_parent
             .expect("culled inline retains its parent cursor");
@@ -275,7 +275,7 @@ impl<'r> LayoutInlineHitTestSource<'r, ()> for ResidentNativeHitTestSource<'_> {
     }
     fn CulledInlineItems<'s>(
         &'s self,
-        parent: &'s dyn InlineHitTestParentCursor,
+        parent: &'s ResidentInlineParent,
     ) -> Box<dyn Iterator<Item = Box<dyn InlineHitTestItem<'r, ()> + 's>> + 's> {
         let native_parent = self
             .inline_parent

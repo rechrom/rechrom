@@ -9,7 +9,7 @@ use crate::core::layout::{
     hit_test_location::HitTestLocation,
     hit_test_result::{HitTestResult, HitTestResultRequest, HitTestNode, ScrollbarRef},
     layout_embedded_content_hit_test::ChildFrameHitTestResult,
-    layout_view::{self, LayoutViewHitTestSource, LayoutViewHitTestState},
+    layout_view::{self, LayoutViewHitTestState},
     native_hit_test::NativeHitTestRequiredPort,
 };
 use foundation::{gfx, PhysicalOffset, PhysicalRect};
@@ -118,32 +118,33 @@ impl PreparedResidentLayoutView<'_> {
         Ok(ChildFrameHitTestResult::new(inside, result))
     }
 }
-impl<'r> LayoutViewHitTestSource<'r> for PreparedResidentLayoutView<'_> {
-    type Error = NativeHitTestRequiredPort;
-    fn State(&self) -> &LayoutViewHitTestState {
+// The values LayoutView::HitTestNoLifecycleUpdate reads (layout_view.cc:160-231)
+// from the prepared frame, view and layer owners; no update is performed.
+impl PreparedResidentLayoutView<'_> {
+    pub fn State(&self) -> &LayoutViewHitTestState {
         self.state
     }
-    fn DomTreeVersion(&self) -> u64 {
+    pub fn DomTreeVersion(&self) -> u64 {
         self.lifecycle.DomTreeVersion()
     }
-    fn FrameSize(&self) -> Option<gfx::Size> {
+    pub fn FrameSize(&self) -> Option<gfx::Size> {
         self.lifecycle.FrameSize()
     }
-    fn DocumentRect(&self) -> PhysicalRect {
+    pub fn DocumentRect(&self) -> PhysicalRect {
         self.view.DocumentRect()
     }
-    fn DocumentToFrameOffset(&self) -> PhysicalOffset {
+    pub fn DocumentToFrameOffset(&self) -> PhysicalOffset {
         self.lifecycle.DocumentToFrameOffset()
     }
-    fn HasActiveUnboundedElements(&self) -> bool {
+    pub fn HasActiveUnboundedElements(&self) -> bool {
         self.lifecycle.HasActiveUnboundedElements()
     }
-    fn LayerHitTest(
+    pub fn LayerHitTest<'r>(
         &self,
         location: &HitTestLocation,
         result: &mut HitTestResult<'r, ()>,
         area: &PhysicalRect,
-    ) -> Result<bool, Self::Error> {
+    ) -> Result<bool, NativeHitTestRequiredPort> {
         let layer = ResidentLayer::new(
             self.services.paint,
             self.services.root,
@@ -158,7 +159,7 @@ impl<'r> LayoutViewHitTestSource<'r> for PreparedResidentLayoutView<'_> {
         }
         Ok(inside)
     }
-    fn ScrollbarNode(&self, scrollbar: &ScrollbarRef) -> Result<Option<HitTestNode>, Self::Error> {
+    pub fn ScrollbarNode(&self, scrollbar: &ScrollbarRef) -> Result<Option<HitTestNode>, NativeHitTestRequiredPort> {
         let owner = scrollbar.Owner();
         let Some(scrollbar) = (unsafe { owner.Get().as_ref() }) else {
             return Ok(None);
