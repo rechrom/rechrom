@@ -74,9 +74,9 @@ pub use layerize_commit::mutator_host::TrackedAnimationSequenceInfo;
 /// retained or made available through a reverse-reference capability.
 pub struct BenchmarkContext<'a> {
     pub owner: crate::cc::trees::layer_tree_impl::services::LayerTreeHostId,
-    pub active: &'a mut super::super::cc::trees::layer_tree_impl::LayerTreeImpl,
-    pub pending: Option<&'a mut super::super::cc::trees::layer_tree_impl::LayerTreeImpl>,
-    pub recycle: Option<&'a mut super::super::cc::trees::layer_tree_impl::LayerTreeImpl>,
+    pub active: &'a mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
+    pub pending: Option<&'a mut crate::cc::trees::layer_tree_impl::LayerTreeImpl>,
+    pub recycle: Option<&'a mut crate::cc::trees::layer_tree_impl::LayerTreeImpl>,
     pub settings: &'a crate::cc::trees::layer_tree_settings::LayerTreeSettings,
     pub raster_caps: &'a crate::cc::trees::raster_capabilities::RasterCapabilities,
     pub task_provider: crate::cc::trees::layer_tree_host_impl::services::HostImplTaskRunnerProviderId,

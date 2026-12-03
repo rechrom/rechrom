@@ -1,4 +1,3 @@
-pub mod draw_property;
 // Translation status: complete
 // Copyright 2014 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
@@ -9,6 +8,7 @@ pub mod draw_property;
 //! transforms, the visible rect and the raster-scale helpers, with the clip
 //! accumulation they run on. The draw-property walk itself stays with
 //! LayerTreeImpl in compositor_trees, which re-exports these.
+pub mod draw_property;
 use compositor_tree::transform::PropertyTreeTransform as _;
 use super::{
     clip_node::ConditionalClip,
