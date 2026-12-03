@@ -152,6 +152,15 @@ impl<'a> LayoutTreeBuilder<'a> {
         }
     }
 
+    /// Node::SetLayoutObject / LayoutObject `node_` for an attached object
+    /// (core/dom/layout_tree_builder.cc CreateLayoutObject). Attachment
+    /// already binds the node from the id it was created under, inside the
+    /// TreeUpdate Document lease; this names the real handle explicitly for
+    /// callers that hold it.
+    pub fn SetNode(object: &mut LayoutObject, node: dom_node::Node) {
+        object.SetDOMNode(node);
+    }
+
     /// Native attachment count, sampled around one construction call. This
     /// distinguishes a newly attached object from an in-place retained update.
     pub fn CreatedObjectCount(&self) -> usize {

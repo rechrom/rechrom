@@ -251,14 +251,21 @@ impl LocalFrameFocus {
                 .collect::<Vec<_>>()
         };
         let snap_container_candidates = update.snap_container_candidates;
+        // Layout's Apply door leases the live Document for the call; the
+        // host's layout borrow does not touch the DOM owner.
+        let owner = self.document.borrow();
+        let document = owner.GetDocument();
         self.Write(|layout| {
             for (node_id, facts) in editing_facts {
-                layout.Apply(layout::mutation::LayoutMutation::Selection(
-                    layout::queries::selection::SelectionMutation::UpdateEditingNodeFactsForFocus {
-                        node_id,
-                        facts,
-                    },
-                ));
+                layout.Apply(
+                    document,
+                    layout::mutation::LayoutMutation::Selection(
+                        layout::queries::selection::SelectionMutation::UpdateEditingNodeFactsForFocus {
+                            node_id,
+                            facts,
+                        },
+                    ),
+                );
             }
             for node_id in snap_container_candidates {
                 if let Some(mut source) = layout.ScrollMut().NativeScrollSource(node_id) {

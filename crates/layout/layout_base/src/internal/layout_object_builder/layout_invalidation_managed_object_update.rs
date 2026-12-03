@@ -692,6 +692,10 @@ fn create_managed_object(
     // Keeping the alias null until after SetStyle made the root Node unable to
     // resolve its LayoutView during PaintLayerScrollableArea registration.
     unsafe { &mut *metadata_node }.SetLayoutObject(object);
+    // The same LayoutTreeBuilder step over the real DOM node: bind
+    // LayoutObject::node_ and Node::layout_object_ under the TreeUpdate
+    // Document lease.
+    unsafe { &mut *object }.BindDOMNode();
     let set_style_trace = targeted_style_update
         .then(|| browser_tracing::span("layout", "layout_invalidation.NodeInput.SetStyle"));
     unsafe { &mut *object }.SetStyle(layout_style);
