@@ -252,7 +252,7 @@ impl CpuHostCoreServices for CoreServices {
     }
     fn InvalidFrameSinkId(
         &self,
-    ) -> <crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId
+    ) -> crate::runtime::types::FrameSinkId
     {
         super::types::FrameSinkId::default()
     }

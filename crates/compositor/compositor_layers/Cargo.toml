@@ -8,7 +8,8 @@ publish = false
 # the scrollbar, solid-color and surface LayerImpls, RenderSurfaceImpl, the
 # CompositorLayer most-derived dispatch and the boundary-6 push targets, with
 # the per-layer draw_property_utils queries, ImageAnimationController and
-# AnimatedPaintWorkletTracker they call. Impl-only; compositor_trees above
+# AnimatedPaintWorkletTracker they call, and the DamageTracker each
+# RenderSurfaceImpl owns. Impl-only; compositor_trees above
 # owns LayerTreeImpl and implements the tree facets these classes call.
 [features]
 default = []

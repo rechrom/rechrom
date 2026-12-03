@@ -54,7 +54,7 @@ pub trait CpuHostCoreServices {
 
     fn InvalidFrameSinkId(
         &self,
-    ) -> <crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId;
+    ) -> crate::runtime::types::FrameSinkId;
 
     fn CreateImageAnimationTaskRunner(
         &mut self,
@@ -465,7 +465,7 @@ impl HostImplServices for CpuHostServices {
 
     fn InvalidFrameSinkId(
         &self,
-    ) -> <crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId {
+    ) -> crate::runtime::types::FrameSinkId {
         self.core.InvalidFrameSinkId()
     }
 
@@ -2234,7 +2234,7 @@ impl HostImplGServices for CpuHostServices {
 
     fn FrameSinkIdIsValid(
         &self,
-        id: &<crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
+        id: &crate::runtime::types::FrameSinkId,
     ) -> bool {
         self.frame_sink.FrameSinkIdIsValid(id)
     }
@@ -2586,7 +2586,7 @@ impl HostImplDServices for CpuHostServices {
         &mut self,
         delegate: HostImplDelegateId,
         ids: &std::collections::BTreeSet<
-            <crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
+            crate::runtime::types::FrameSinkId,
         >,
     ) {
         self.metadata.FrameSinksToThrottleUpdated(delegate, ids)

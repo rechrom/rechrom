@@ -39,7 +39,6 @@ pub mod settings;
 pub use compositor_layers::adapter::solid_color_layer_impl;
 pub use compositor_layers::adapter::surface_layer_impl;
 pub use compositor_values::task_runner;
-pub mod throttle;
 pub use compositor_layers::adapter::tile_based_layer_impl;
 pub mod time;
 pub mod trace_sink;

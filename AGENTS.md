@@ -419,23 +419,30 @@ new adapter name or module fails it.
   `compositor_animation` tick → `compositor_tile` (tilings, priority,
   occlusion, PrepareTiles) → `compositor_raster` (raster task graph and
   completion accounting) → `compositor_resource` (pooling, budget, export) →
-  activation (`compositor_trees`) → `compositor_draw` (draw properties,
-  damage, render surfaces, quads, throttling, and the moved
-  `CompositorFrame` built from them).
+  activation, then draw properties, occlusion, render surfaces, render
+  passes and quads, throttling and the moved `CompositorFrame`
+  (`compositor_trees`, over the damage tracking of `compositor_layers` and
+  the draw/frame values of `compositor_draw`).
 - Packages, top down; each names only packages below it:
   `compositor` (facade: `CompositorEngine`, `ProxyImpl`, the engine/host
   runtime, `CompositorOutput`) → `compositor_trees` (cc/trees:
   LayerTreeHostImpl, split into one module file per Chromium section,
   LayerTreeImpl, TreeSynchronizer, tree sync and activation, the
-  draw-property walk, and LayerTreeHostImpl's implementation of cc's
-  CompositorDelegateForInput for InputHandler; for now also the owner glue
-  under `runtime`, which still reaches LayerTreeHostImpl directly) →
+  draw-property walk, OcclusionTracker, ThrottleDecider and the
+  PrepareToDraw / GenerateCompositorFrame phases, and LayerTreeHostImpl's
+  implementation of cc's CompositorDelegateForInput for InputHandler; for
+  now also the owner glue under `runtime`, which still reaches
+  LayerTreeHostImpl directly) →
   `compositor_layers` (cc/layers: LayerImpl, PictureLayerImpl,
   TileBasedLayerImpl, scrollbar/surface/solid-color layers,
-  RenderSurfaceImpl, the `CompositorLayer` dispatch and the boundary-6 push
-  targets; a LayerImpl reaches its tree only through small facets marked
+  RenderSurfaceImpl and the DamageTracker it owns, the `CompositorLayer`
+  dispatch and the boundary-6 push targets; a LayerImpl reaches its tree only through small facets marked
   `// Kept: LayerImpl::layer_tree_impl() upward call`, which
-  `compositor_trees` implements) → `compositor_draw` → `compositor_tile` →
+  `compositor_trees` implements) → `compositor_draw` (draw and frame
+  values: AppendQuadsData, DrawMode, DrawProperties, damage reasons,
+  FrameData, SwapPromise, render-frame metadata, the unbounded frame-sink
+  handler, and pure draw-property / render-surface policies) →
+  `compositor_tile` →
   `compositor_resource` → `compositor_raster`; `compositor_input` (cc/input:
   InputHandler, which reaches LayerTreeHostImpl only through the
   `CompositorDelegateForInput` it defines, with the scrollbar, viewport,

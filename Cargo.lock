@@ -570,12 +570,10 @@ name = "compositor_draw"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "cc_paint",
  "compositor_scheduler",
  "compositor_tile",
  "compositor_tree",
  "compositor_values",
- "paint_artifact",
  "viz_common",
 ]
 
@@ -676,6 +674,7 @@ name = "compositor_trees"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "cc_paint",
  "cc_raster",
  "compositor_animation",
  "compositor_draw",

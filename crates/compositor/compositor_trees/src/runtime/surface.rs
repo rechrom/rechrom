@@ -5,13 +5,13 @@
 pub use compositor_layers::runtime::surface::*;
 use crate::{
     adapter::{
-        damage_context::DamageSurface,
+
         draw_property::ViewTransitionToken,
         geometry::{Rect, RectF, Size, SizeF, Vector2dF},
         input_types::ElementId,
         layer_impl::LayerImplOwner,
         layer_tree_impl::{LayerTreeId, LayerTreeLayerList, ResourceId},
-        occlusion::{OcclusionRenderSurface, SkBlendMode, SkMatrix},
+        occlusion::{SkBlendMode, SkMatrix},
         property_types::ViewTransitionElementResourceId,
         render_surface_impl::RenderSurfaceServices,
     },

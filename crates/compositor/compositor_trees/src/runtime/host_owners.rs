@@ -249,16 +249,6 @@ pub trait EventsMetricsManagerBackend {
     ) -> Box<dyn super::input::EventMetricsScopedMonitor>;
 }
 pub struct EventsMetricsManager(pub Box<dyn EventsMetricsManagerBackend>);
-/// Type-only throttle configuration. A native frame is borrowed separately by
-/// BorrowedFrameThrottle; this marker has no `pass()` method or fake pass owner.
-pub struct ThrottleTypes;
-impl crate::adapter::throttle::ThrottleTypes for ThrottleTypes {
-    type Transform = super::geometry::Transform<super::skia::SkRegion>;
-    type PassId = super::frame::RenderPassId;
-    type FrameSinkId = super::types::FrameSinkId;
-    type PassHandle = crate::adapter::layer_tree_host_impl::HostRenderPassLocation;
-    type Pass = super::frame::CompositorRenderPass<super::types::CpuFrameValues<super::skia::SkRegion>>;
-}
 
 /// Native SkColorType enum value returned by the external format conversion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

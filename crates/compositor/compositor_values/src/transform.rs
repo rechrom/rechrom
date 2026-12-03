@@ -65,6 +65,10 @@ impl<R: RoundedRectTransformBackend> Transform<R> {
     pub fn transform_mut(&mut self) -> &mut foundation::gfx::Transform {
         &mut self.source
     }
+    // Source: ui/gfx/geometry/transform.h ToString (debug form).
+    pub fn ToString(&self) -> String {
+        format!("{:?}", self.as_source())
+    }
     pub fn GetInverse(&self, result: &mut Self) -> bool {
         self.source.GetInverse(&mut result.source)
     }

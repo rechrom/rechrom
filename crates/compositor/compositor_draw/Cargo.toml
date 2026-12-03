@@ -10,8 +10,4 @@ compositor_scheduler = { path = "../compositor_scheduler" }
 compositor_tile = { path = "../compositor_tile" }
 compositor_tree = { path = "../compositor_tree" }
 compositor_values = { path = "../compositor_values" }
-# The viz frame values whose throttling facets this package implements, the
-# SkPath bounds facet (cc_paint) and cc::FilterOperations (paint_artifact).
 viz_common = { path = "../../viz/viz_common" }
-cc_paint = { path = "../cc_paint" }
-paint_artifact = { path = "../../paint/paint_artifact" }

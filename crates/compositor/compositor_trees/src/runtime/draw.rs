@@ -3,7 +3,7 @@
 //! stored in a layer or surface, and no resident graph/state is copied.
 use crate::{
     adapter::{
-        damage_context::{DamageContext as DamageTrackerContext, DamageLayer, DamageSurface},
+        damage_context::DamageContext as DamageTrackerContext,
         draw_property::{DrawPropertyTrees, MatchesToken, ViewTransitionToken},
         geometry::{Rect, RectF},
         input_types::ElementId,
@@ -11,10 +11,7 @@ use crate::{
         layer_tree_impl::{
             draw_host::LayerTreeDrawHost, LayerTreeDrawState, LayerTreeHost, LayerTreeLayerList,
         },
-        occlusion::{
-            OcclusionContext as OcclusionTrackerContext, OcclusionLayer, OcclusionLayerTree,
-            OcclusionRenderSurface, SkBlendMode,
-        },
+        occlusion::SkBlendMode,
         property_tree::PropertyTreeFeatures,
         property_types::ViewTransitionElementResourceId,
     },
@@ -257,8 +254,7 @@ impl DrawContext<'_> {
 }
 
 /// The live tree DamageTracker::UpdateDamageTracking walks
-/// (cc/trees/damage_tracker.cc). C2: the DamageContext trait it implements
-/// moves with RenderSurfaceImpl/LayerImpl into compositor_draw.
+/// (cc/trees/damage_tracker.cc): the source's LayerTreeImpl* argument.
 pub struct DamageContext<'a> {
     tree: &'a LayerTreeImpl,
 }
@@ -268,10 +264,6 @@ impl<'a> DamageContext<'a> {
     }
 }
 impl DamageTrackerContext for DamageContext<'_> {
-    type Trees = PropertyTrees;
-    type Transform = Transform;
-    type Surface = i32;
-    type Layer = i32;
     type LayerIterator<'a>
         = LayerIds<'a>
     where
@@ -315,19 +307,13 @@ impl DamageTrackerContext for DamageContext<'_> {
             .Node(effect_id)
             .transform_id
     }
-    fn layer(&self, id: i32) -> &dyn DamageLayer<Transform, i32, Trees = PropertyTrees> {
+    fn layer(&self, id: i32) -> &crate::runtime::layer::CompositorLayer {
         self.tree.LayerById(id).expect("source live layer id")
     }
-    fn surface(&self, id: i32) -> &dyn DamageSurface<Transform, i32, Trees = PropertyTrees> {
+    fn surface(&self, id: i32) -> &crate::cc::layers::render_surface_impl::RenderSurfaceImpl {
         self.tree
             .GetRenderSurface(id)
             .expect("source live surface id")
-    }
-    fn damage_tracker(&self, id: i32) -> &DamageTracker<i32> {
-        self.tree
-            .GetRenderSurface(id)
-            .expect("source live surface id")
-            .damage_tracker()
     }
     fn GetViewTransitionTransform(&self, shared: Rect, output: Rect) -> Transform {
         super::frame::GetViewTransitionTransform(shared, output)
@@ -335,8 +321,8 @@ impl DamageTrackerContext for DamageContext<'_> {
 }
 
 /// The live layer list and property trees the occlusion walk reads
-/// (cc/trees/occlusion_tracker.cc). C2: the OcclusionContext trait it
-/// implements moves with RenderSurfaceImpl/LayerImpl into compositor_draw.
+/// (cc/trees/occlusion_tracker.cc): a borrow split of the source's
+/// LayerTreeImpl, resolving the resident LayerImpl and RenderSurfaceImpl.
 pub struct OcclusionContext<'a> {
     layers: &'a cc_types::LayerList,
     trees: &'a PropertyTrees,
@@ -350,32 +336,27 @@ impl<'a> OcclusionContext<'a> {
         Self { layers, trees }
     }
 }
-impl OcclusionTrackerContext for OcclusionContext<'_> {
-    type Trees = PropertyTrees;
-    type Transform = Transform;
-    type Surface = i32;
-    type Layer = i32;
-    fn property_trees(&self) -> &PropertyTrees {
+impl OcclusionContext<'_> {
+    pub fn property_trees(&self) -> &PropertyTrees {
         self.trees
     }
-    fn surface(&self, id: i32) -> &dyn OcclusionRenderSurface<Transform, i32, Trees = PropertyTrees> {
+    pub fn surface(&self, id: i32) -> &crate::cc::layers::render_surface_impl::RenderSurfaceImpl {
         self.trees
             .effect_tree()
             .GetRenderSurface(id)
             .expect("source live surface id")
     }
-    fn layer(&self, id: i32) -> &dyn OcclusionLayer<Transform, i32, Trees = PropertyTrees> {
+    pub fn layer(&self, id: i32) -> &crate::runtime::layer::CompositorLayer {
         self.layers.LayerById(id).expect("source live layer id")
     }
-    fn EffectHasRenderSurface(&self, id: i32) -> bool {
+    pub fn EffectHasRenderSurface(&self, id: i32) -> bool {
         self.trees.effect_tree().Node(id).HasRenderSurface()
     }
-    fn EffectBlendMode(&self, id: i32) -> SkBlendMode {
+    pub fn EffectBlendMode(&self, id: i32) -> SkBlendMode {
         self.trees.effect_tree().Node(id).blend_mode
     }
-}
-impl OcclusionLayerTree<i32> for OcclusionContext<'_> {
-    fn RootRenderSurface(&self) -> Option<i32> {
+    // Source: cc/trees/layer_tree_impl.cc RootRenderSurface.
+    pub fn RootRenderSurface(&self) -> Option<i32> {
         LayerTreeImpl::RootRenderSurfaceForPropertyTrees(self.trees)
             .map(|surface| surface.EffectTreeIndex())
     }

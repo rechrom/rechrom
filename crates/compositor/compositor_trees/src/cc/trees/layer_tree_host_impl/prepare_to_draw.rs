@@ -1,6 +1,15 @@
 // LayerTreeHostImpl: PrepareToDraw and render-pass calculation
 // (cc/trees/layer_tree_host_impl.cc:987-1807).
     use super::*;
+    // The phase bodies of PrepareToDraw / CalculateRenderPasses, each over the
+    // borrow split of LayerTreeHostImpl defined below.
+    mod draw_preparation;
+    mod frame_damage;
+    pub(super) mod metadata_geometry;
+    mod render_pass_build;
+    mod render_pass_pipeline;
+    mod render_pass_pruning;
+    mod render_pass_quad_walk;
     // Source: cc/trees/layer_tree_host_impl.cc:987-1807.
     use crate::adapter::{
         damage_context::DamageContext,
@@ -10,9 +19,8 @@
         layer_tree_host_impl::*,
         layer_tree_impl::{
             Color4f, LayerTreeLayerList, LayerTreeLayerStorage, },
-        occlusion::{OcclusionTransform, SkBlendMode},
+        occlusion::SkBlendMode,
         property_types::{MaskFilterInfo, ViewTransitionElementResourceId},
-        throttle::{ThrottleContext, ThrottlePass},
     };
     use crate::cc::{
         base::region::Region,
@@ -104,10 +112,7 @@
         capture_tokens: &'a BTreeSet<ViewTransitionToken>,
     }
 
-    impl compositor_draw::render_pass_build::RenderSurfacePassBuildContext
-        for RenderSurfacePassBuildAdapter<'_, '_>
-    {
-        type ResourceId = ViewTransitionElementResourceId;
+    impl RenderSurfacePassBuildAdapter<'_, '_> {
 
         fn render_surface_count(&self) -> usize {
             self.frame
@@ -119,7 +124,7 @@
         fn surface_info(
             &mut self,
             index: usize,
-        ) -> compositor_draw::render_pass_build::RenderSurfacePassInfo<
+        ) -> render_pass_build::RenderSurfacePassInfo<
             ViewTransitionElementResourceId,
         > {
             let tree = self.host.active_tree_.as_ref().unwrap();
@@ -136,7 +141,7 @@
                 self.host.settings_.enable_unbounded_element,
             );
             let resource_id = surface.ViewTransitionElementResourceIdForPropertyTrees(tree.property_trees());
-            compositor_draw::render_pass_build::RenderSurfacePassInfo {
+            render_pass_build::RenderSurfacePassInfo {
                 should_draw,
                 unbounded,
                 has_capture_contributions: surface.has_view_transition_capture_contributions(),
@@ -254,18 +259,13 @@
         }
     }
 
-    impl compositor_draw::render_pass_quad_walk::RenderPassQuadWalkContext
-        for RenderPassQuadWalkAdapter<'_, '_>
-    {
-        type Surface = i32;
-        type Layer = i32;
-        type SurfaceId = crate::runtime::owner_types::SurfaceId;
+    impl RenderPassQuadWalkAdapter<'_, '_> {
 
         fn current_entry(
             &mut self,
-        ) -> Option<compositor_draw::render_pass_quad_walk::RenderPassQuadWalkEntry<i32, i32>>
+        ) -> Option<render_pass_quad_walk::RenderPassQuadWalkEntry<i32, i32>>
         {
-            use compositor_draw::render_pass_quad_walk::{
+            use render_pass_quad_walk::{
                 RenderPassQuadWalkEntry, RenderPassQuadWalkState,
             };
             if self.iterator.state() == State::kEnd {
@@ -317,10 +317,9 @@
         fn process_target_for_throttling(&mut self, target: i32) {
             let pass_id = self.target_render_pass_id(target);
             if let Some(location) = FindRenderPassById(self.frame, pass_id) {
-                let throttle = BorrowedFrameThrottle::new(self.frame);
                 self.host
                     .throttle_decider_
-                    .ProcessRenderPass(&throttle, location);
+                    .ProcessRenderPass(self.frame, location);
             }
         }
 
@@ -387,8 +386,8 @@
         fn classify_tracked_elements(
             &mut self,
             layer_id: i32,
-        ) -> compositor_draw::render_pass_quad_walk::TrackedElementClass {
-            use compositor_draw::render_pass_quad_walk::TrackedElementClass;
+        ) -> render_pass_quad_walk::TrackedElementClass {
+            use render_pass_quad_walk::TrackedElementClass;
             let layer = self
                 .host
                 .active_tree_
@@ -562,11 +561,7 @@
         frame: &'a mut FrameData,
     }
 
-    impl compositor_draw::render_pass_pruning::RenderPassPruningContext
-        for RenderPassPruningAdapter<'_>
-    {
-        type PassId = crate::runtime::owner_types::RenderPassId;
-        type ResourceId = ViewTransitionElementResourceId;
+    impl RenderPassPruningAdapter<'_> {
 
         fn pass_count(&self) -> usize {
             self.frame.render_passes.len()
@@ -581,15 +576,15 @@
             &self,
             pass: usize,
             quad: usize,
-        ) -> compositor_draw::render_pass_pruning::QuadMaterial {
+        ) -> render_pass_pruning::QuadMaterial {
             match self.frame.render_passes[pass].quad_material(quad) {
                 HostQuadMaterial::kSharedElement => {
-                    compositor_draw::render_pass_pruning::QuadMaterial::SharedElement
+                    render_pass_pruning::QuadMaterial::SharedElement
                 }
                 HostQuadMaterial::kCompositorRenderPass => {
-                    compositor_draw::render_pass_pruning::QuadMaterial::RenderPass
+                    render_pass_pruning::QuadMaterial::RenderPass
                 }
-                _ => compositor_draw::render_pass_pruning::QuadMaterial::Other,
+                _ => render_pass_pruning::QuadMaterial::Other,
             }
         }
         fn quad_shared_resource_id(
@@ -637,10 +632,7 @@
         context: &'a mut HostImplContext<'services>,
     }
 
-    impl compositor_draw::prepare_to_draw::PrepareToDrawContext
-        for PrepareToDrawAdapter<'_, '_>
-    {
-        type DrawResult = DrawResult;
+    impl PrepareToDrawAdapter<'_, '_> {
 
         fn trace_source_prepare(&mut self) {
             self.context.services.TracePrepareToDraw(
@@ -760,9 +752,7 @@
         context: &'a mut HostImplContext<'services>,
     }
 
-    impl compositor_draw::frame_damage::FrameDamageContext
-        for FrameDamageAdapter<'_, '_>
-    {
+    impl FrameDamageAdapter<'_, '_> {
         fn visibility_changed(&mut self) -> bool {
             self.host
                 .active_tree_
@@ -904,9 +894,7 @@
         }
     }
 
-    impl compositor_draw::render_pass_pipeline::RenderPassPipelineContext
-        for RenderPassPipelineAdapter<'_, '_>
-    {
+    impl RenderPassPipelineAdapter<'_, '_> {
         fn layer_list_empty(&self) -> bool {
             self.host.active_tree_.as_ref().unwrap().LayerListIsEmpty()
         }
@@ -1111,7 +1099,7 @@
         }
 
         fn build_render_surface_passes(&mut self) {
-            self.known_resource_ids = compositor_draw::render_pass_build::BuildRenderSurfacePasses(
+            self.known_resource_ids = render_pass_build::BuildRenderSurfacePasses(
                 &mut RenderSurfacePassBuildAdapter {
                     host: self.host,
                     frame: self.frame,
@@ -1168,10 +1156,10 @@
 
         fn append_render_pass_quads(
             &mut self,
-        ) -> compositor_draw::render_pass_pipeline::RenderPassContentResult {
+        ) -> render_pass_pipeline::RenderPassContentResult {
             let throttling_enabled = self.host.settings_.enable_compositing_based_throttling;
             let ui_tree = self.host.settings_.is_layer_tree_for_ui;
-            let quad_walk = compositor_draw::render_pass_quad_walk::AppendRenderPassQuads(
+            let quad_walk = render_pass_quad_walk::AppendRenderPassQuads(
                 &mut RenderPassQuadWalkAdapter::new(
                     self.host,
                     self.frame,
@@ -1180,7 +1168,7 @@
                     self.draw_mode.unwrap(),
                     self.capture_tokens.take().unwrap(),
                 ),
-                compositor_draw::render_pass_quad_walk::RenderPassQuadWalkOptions {
+                render_pass_quad_walk::RenderPassQuadWalkOptions {
                     output_frame_data: self.output_frame_data,
                     throttling_enabled,
                     ui_tree,
@@ -1202,17 +1190,17 @@
                 quad_walk.frame_data.has_shared_element_resources;
             self.frame.checkerboarded_needs_record |= quad_walk.checkerboarded_needs_record;
             self.frame.tracked_element_status = match quad_walk.tracked_element_class {
-                compositor_draw::render_pass_quad_walk::TrackedElementClass::None => {
+                render_pass_quad_walk::TrackedElementClass::None => {
                     TrackedElementStatus::kNone
                 }
-                compositor_draw::render_pass_quad_walk::TrackedElementClass::Present => {
+                render_pass_quad_walk::TrackedElementClass::Present => {
                     TrackedElementStatus::kHasTrackedElements
                 }
-                compositor_draw::render_pass_quad_walk::TrackedElementClass::NeedsOcclusion => {
+                render_pass_quad_walk::TrackedElementClass::NeedsOcclusion => {
                     TrackedElementStatus::kHasTrackedElementsNeedingOcclusion
                 }
             };
-            compositor_draw::render_pass_pipeline::RenderPassContentResult {
+            render_pass_pipeline::RenderPassContentResult {
                 num_missing_tiles: quad_walk.frame_data.num_missing_tiles,
                 have_missing_animated_tiles: quad_walk.have_missing_animated_tiles,
             }
@@ -1353,14 +1341,7 @@
         pub sticky_or_viewport_scroll_cache: BTreeMap<i32, i32>,
     }
 
-    impl compositor_draw::metadata_geometry::TrackedElementGeometryContext
-        for TrackedElementGeometryAdapter<'_>
-    {
-        type Feature = crate::runtime::metadata::TrackedElementFeature;
-        type TrackedRect = crate::runtime::metadata::TrackedElementRect;
-        type Occluder = HeuristicFixedOrStickyOccluder;
-        type Output =
-            crate::runtime::owner_types::TrackedElementRects;
+    impl TrackedElementGeometryAdapter<'_> {
 
         fn layer_count(&self) -> usize {
             self.layers.len()
@@ -1369,7 +1350,7 @@
         fn tracked_rects<'a>(
             &'a self,
             layer_index: usize,
-        ) -> Vec<(Self::Feature, &'a Self::TrackedRect)> {
+        ) -> Vec<(crate::runtime::metadata::TrackedElementFeature, &'a crate::runtime::metadata::TrackedElementRect)> {
             let Some(tracked) =
                 HostMetadataLayer::tracked_element_rects_value(self.layers[layer_index])
                     .filter(|tracked| !tracked.is_empty())
@@ -1382,19 +1363,19 @@
                 .collect()
         }
 
-        fn should_add_to_compositor_frame_metadata(&self, rect: &Self::TrackedRect) -> bool {
+        fn should_add_to_compositor_frame_metadata(&self, rect: &crate::runtime::metadata::TrackedElementRect) -> bool {
             rect.should_add_to_compositor_frame_metadata()
         }
 
-        fn should_exclude_fixed_and_sticky_occlusions(&self, rect: &Self::TrackedRect) -> bool {
+        fn should_exclude_fixed_and_sticky_occlusions(&self, rect: &crate::runtime::metadata::TrackedElementRect) -> bool {
             rect.should_exclude_fixed_and_sticky_occlusions()
         }
 
         fn calculate_visible_bounds(
             &mut self,
             layer_index: usize,
-            rect: &mut Self::TrackedRect,
-            front_occluders: &[Self::Occluder],
+            rect: &mut crate::runtime::metadata::TrackedElementRect,
+            front_occluders: &[HeuristicFixedOrStickyOccluder],
         ) {
             let layer = self.layers[layer_index];
             rect.set_visible_bounds(CalculateVisibleBounds(
@@ -1411,14 +1392,14 @@
 
         fn append_tracked_rect(
             &mut self,
-            output: &mut Self::Output,
-            feature: Self::Feature,
-            rect: Self::TrackedRect,
+            output: &mut crate::runtime::owner_types::TrackedElementRects,
+            feature: crate::runtime::metadata::TrackedElementFeature,
+            rect: crate::runtime::metadata::TrackedElementRect,
         ) {
             output.Append(feature, rect);
         }
 
-        fn layer_occluder(&mut self, layer_index: usize) -> Option<Self::Occluder> {
+        fn layer_occluder(&mut self, layer_index: usize) -> Option<HeuristicFixedOrStickyOccluder> {
             let layer = self.layers[layer_index];
             if !layer.draws_content()
                 || HostMetadataLayer::draw_opacity(layer) <= 0.05
@@ -1460,24 +1441,19 @@
         pub layers: Vec<&'a crate::runtime::owner_types::Layer>,
     }
 
-    impl compositor_draw::metadata_geometry::RegionCaptureGeometryContext
-        for RegionCaptureGeometryAdapter<'_>
-    {
-        type CaptureId = crate::runtime::metadata::RegionCaptureCropId;
-        type Rect = Rect;
-        type Output = crate::runtime::owner_types::RegionCaptureBounds;
+    impl RegionCaptureGeometryAdapter<'_> {
 
         fn layer_count(&self) -> usize {
             self.layers.len()
         }
 
-        fn capture_bounds(&self, layer_index: usize) -> Vec<(Self::CaptureId, Self::Rect)> {
+        fn capture_bounds(&self, layer_index: usize) -> Vec<(crate::runtime::metadata::RegionCaptureCropId, Rect)> {
             HostMetadataLayer::capture_bounds(self.layers[layer_index])
                 .map(|capture| capture.bounds().map(|(&id, rect)| (id, *rect)).collect())
                 .unwrap_or_default()
         }
 
-        fn project_and_clip(&mut self, layer_index: usize, rect: Self::Rect) -> Self::Rect {
+        fn project_and_clip(&mut self, layer_index: usize, rect: Rect) -> Rect {
             let mut screen = MathUtil::ProjectEnclosingClippedRect(
                 &crate::runtime::layer::CompositorLayer::ScreenSpaceTransform(
                     self.layers[layer_index],
@@ -1499,9 +1475,9 @@
 
         fn set_capture_bound(
             &mut self,
-            output: &mut Self::Output,
-            id: Self::CaptureId,
-            rect: Self::Rect,
+            output: &mut crate::runtime::owner_types::RegionCaptureBounds,
+            id: crate::runtime::metadata::RegionCaptureCropId,
+            rect: Rect,
         ) {
             output.Set(id, rect);
         }
@@ -1513,7 +1489,7 @@
             let tree = self.active_tree_.as_ref().unwrap();
             debug_assert!(!tree.needs_update_draw_properties());
             debug_assert!(self.CanDraw(context));
-            compositor_draw::frame_damage::HasFrameDamage(&mut FrameDamageAdapter {
+            frame_damage::HasFrameDamage(&mut FrameDamageAdapter {
                 host: self,
                 context,
             })
@@ -1530,7 +1506,7 @@
             debug_assert!(frame.render_passes.is_empty());
             debug_assert!(self.CanDraw(host_context));
             debug_assert!(!expects_to_draw || self.settings_.trees_in_viz_in_viz_process);
-            compositor_draw::render_pass_pipeline::CalculateRenderPasses(
+            render_pass_pipeline::CalculateRenderPasses(
                 &mut RenderPassPipelineAdapter::new(self, frame, host_context),
                 expects_to_draw,
             )
@@ -1549,7 +1525,7 @@
             context: &mut HostImplContext<'_>,
         ) -> DrawResult {
             debug_assert!(!expects_to_draw || self.settings_.trees_in_viz_in_viz_process);
-            compositor_draw::prepare_to_draw::PrepareToDraw(
+            draw_preparation::PrepareToDraw(
                 &mut PrepareToDrawAdapter {
                     host: self,
                     frame,
@@ -1561,7 +1537,7 @@
         }
         // Source: cc/trees/layer_tree_host_impl.cc:1663-1766.
         pub fn RemoveRenderPasses(&mut self, frame: &mut FrameData) {
-            compositor_draw::render_pass_pruning::RemoveUnreachableRenderPasses(
+            render_pass_pruning::RemoveUnreachableRenderPasses(
                 &mut RenderPassPruningAdapter { frame },
             );
         }

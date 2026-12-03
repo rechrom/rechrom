@@ -396,7 +396,7 @@ pub struct LayerTreeHostImpl {
     unbounded_local_surface_id_: crate::runtime::owner_types::LocalSurfaceId,
     // Source: cc/trees/layer_tree_host_impl.h:1407.
     unbounded_frame_sink_id_:
-        <crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
+        crate::runtime::types::FrameSinkId,
     // Source: cc/trees/layer_tree_host_impl.h:1405.
     unbounded_frame_sink_handler_: Option<Box<UnboundedFrameSinkHandler<crate::CompositorHostTypes>>>,
     // Source: cc/trees/layer_tree_host_impl.h:1403.
@@ -433,7 +433,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1350.
     downsample_metrics_: bool,
     // Source: cc/trees/layer_tree_host_impl.h:1348.
-    throttle_decider_: ThrottleDecider<crate::runtime::host_owners::ThrottleTypes>,
+    throttle_decider_: ThrottleDecider,
     // Source: cc/trees/layer_tree_host_impl.h:1344.
     contains_srgb_cache_: crate::runtime::host_owners::ColorSpaceCache,
     // Source: cc/trees/layer_tree_host_impl.h:1338.
@@ -1802,7 +1802,7 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:883-885.
     pub fn GetFrameSinksToThrottleForTesting(
         &self,
-    ) -> BTreeSet<<crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId> {
+    ) -> BTreeSet<crate::runtime::types::FrameSinkId> {
         self.throttle_decider_.ids().clone()
     }
     // Source: cc/trees/layer_tree_host_impl.h:893-895.
@@ -3570,7 +3570,7 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:6452-6463.
     pub fn SetUnboundedFrameSinkId(
         &mut self,
-        frame_sink_id: &<crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
+        frame_sink_id: &crate::runtime::types::FrameSinkId,
         local_id: &crate::runtime::owner_types::LocalSurfaceId,
         context: &mut HostImplContext<'_>,
     ) {
@@ -4311,7 +4311,7 @@ pub struct HostImplRuntimeCore<'a> {
     pub weak_factory_: &'a mut Arc<()>,
     pub unbounded_local_surface_id_: &'a mut crate::runtime::owner_types::LocalSurfaceId,
     pub unbounded_frame_sink_id_:
-        &'a mut <crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
+        &'a mut crate::runtime::types::FrameSinkId,
     pub unbounded_frame_sink_handler_: &'a mut Option<Box<UnboundedFrameSinkHandler<crate::CompositorHostTypes>>>,
     pub dump_compositor_frame_end_: &'a mut u32,
     pub dump_compositor_frame_begin_: &'a mut u32,
@@ -4330,7 +4330,7 @@ pub struct HostImplRuntimeCore<'a> {
     pub top_controls_visible_height_: &'a mut f32,
     pub screenshot_destination_: &'a mut UnguessableToken,
     pub downsample_metrics_: &'a mut bool,
-    pub throttle_decider_: &'a mut ThrottleDecider<crate::runtime::host_owners::ThrottleTypes>,
+    pub throttle_decider_: &'a mut ThrottleDecider,
     pub contains_srgb_cache_: &'a mut crate::runtime::host_owners::ColorSpaceCache,
     pub has_observed_first_scroll_delay_: &'a mut bool,
     pub has_non_fling_input_since_last_frame_: &'a mut bool,
