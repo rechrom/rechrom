@@ -29,7 +29,6 @@ use crate::core::{
     html::menu_safe_triangle::{self, MenuSafeTriangleEnvironment, TriangleFacts},
     html::pointer_light_dismiss::{self, LightDismissEnvironment},
     html::popover_lifecycle::{self, PopoverLifecycleEnvironment},
-    loader::anchor_element_interaction_tracker::AnchorElementInteractionTracker,
 };
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use foundation::popup_types::*;
@@ -2099,30 +2098,18 @@ impl PopupLifecycle<'_> {
         };
         element_interest::HandlePointerEventsForInterestFor(self, target, kind)
     }
+    /// pointer_event_manager.cc: the Document's optional
+    /// AnchorElementInteractionTracker. No tracker is installed (the preloading
+    /// heuristics are not connected), so this is the source null-owner branch.
     pub fn AnchorElementInteractionTrackerOnPointerEvent(
         &self,
-        target: &EventTargetRef,
-        event: &PointerEventRef,
+        _target: &EventTargetRef,
+        _event: &PointerEventRef,
     ) {
-        let owner = self.Read(|d| d.AnchorElementInteractionTracker());
-        if let Some(owner) = owner {
-            let tracker = owner
-                .downcast::<AnchorElementInteractionTracker>()
-                .expect("Document anchor tracker retains its canonical source owner");
-            tracker.OnPointerEvent(target, event);
-        }
     }
-    /// event_handler.cc:1093-1098. A missing optional document tracker takes the
-    /// source null-owner branch; an installed tracker receives the real event.
-    pub fn AnchorElementInteractionTrackerOnMouseMoveEvent(&self, event: &WebMouseEvent) {
-        let owner = self.Read(|d| d.AnchorElementInteractionTracker());
-        if let Some(owner) = owner {
-            owner
-                .downcast::<AnchorElementInteractionTracker>()
-                .expect("Document anchor tracker retains its canonical source owner")
-                .OnMouseMoveEvent(event);
-        }
-    }
+    /// event_handler.cc:1093-1098. No document tracker is installed, so this
+    /// is the source null-owner branch.
+    pub fn AnchorElementInteractionTrackerOnMouseMoveEvent(&self, _event: &WebMouseEvent) {}
     /// The Document's posted popup tasks, run when the Page's task runner
     /// reaches them (each one task Blink posts; none is batched).
     pub fn RunPopupTask(&self, task: PopupTask) -> Result<(), PointerDomError> {

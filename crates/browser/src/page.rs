@@ -570,21 +570,6 @@ pub trait PageClient {
     /// AXObjectCache::HandleValidationMessageVisibilityChanged notification.
     /// Embeddings with an accessibility cache announce the text on show.
     fn DidChangeValidationMessageVisibility(&mut self, _event: ValidationMessageVisibility) {}
-    fn SelectAccessibilityClient(
-        &self,
-    ) -> Option<Rc<dyn interaction::default_actions_unit::select_control::SelectAccessibilityClient>> {
-        None
-    }
-    fn NativeSelectPopupClient(
-        &self,
-    ) -> Option<Rc<dyn interaction::default_actions_unit::select_control::NativeSelectPopupClient>> {
-        None
-    }
-    fn FormToolClient(
-        &self,
-    ) -> Option<Rc<dyn interaction::default_actions_unit::select_control::FormToolClient>> {
-        None
-    }
     fn DidResetFormElement(&mut self, _document: u128, _form: u64) {}
     /// ChromeClient::DidChangeSelectionInSelectControl; document identity is
     /// preserved for child frames instead of projecting their node ids upward.

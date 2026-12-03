@@ -2,7 +2,6 @@ pub mod closewatcher;
 pub mod focus_options;
 pub mod forms;
 pub mod html_anchor_element;
-pub mod html_details_element;
 pub mod html_element;
 pub mod html_element_class;
 pub mod html_summary_element;
