@@ -3,16 +3,16 @@
 //! No implementation or substitute metric state is supplied by this module.
 use crate::adapter::layer_tree_host_impl::*;
 
-pub trait ReportingControllerBackend<B: HostImplTypes>:
+pub trait ReportingControllerBackend:
     crate::adapter::scheduler_host::CompositorFrameReportingController<
     crate::adapter::scheduler_host::FacadeSchedulerTypes,
 >
 {
     fn ReportingSetScrollJankOsReporter(&self, owner: HostImplWeak);
-    fn ReportingSetFrameSorter(&self, sorter: &mut B::FrameSorter);
+    fn ReportingSetFrameSorter(&self, sorter: &mut crate::runtime::owner_types::FrameSorter);
     fn ReportingSetFrameSequenceTrackerCollection(
         &self,
-        trackers: &mut B::FrameSequenceTrackerCollection,
+        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
     );
     fn ReportingSetEventLatencyTracker(
         &self,
@@ -22,11 +22,11 @@ pub trait ReportingControllerBackend<B: HostImplTypes>:
     fn ReportingSetNeedsRasterPropertiesAnimated(&self, animated: bool);
     fn ReportingSetVisible(&self, visible: bool);
 }
-pub struct ReportingController<B: HostImplTypes>(
-    pub std::sync::Arc<dyn ReportingControllerBackend<B>>,
+pub struct ReportingController(
+    pub std::sync::Arc<dyn ReportingControllerBackend>,
 );
 
-pub trait FrameSequenceTrackersBackend<B: HostImplTypes> {
+pub trait FrameSequenceTrackersBackend {
     fn GetScrollingThread(&self) -> super::input::SmoothEffectDrivingThread;
     fn StartMainSequence(
         &self,
@@ -37,7 +37,7 @@ pub trait FrameSequenceTrackersBackend<B: HostImplTypes> {
 
     fn TrackersUpdateSmoothMainThreadHistory(&self, modifier: i32);
     fn TrackersSetCustomResultsAddedCallback(&self, callback: HostImplWeak);
-    fn FrameSequenceTrackerActiveTypes(&self) -> B::ActiveFrameSequenceTrackers;
+    fn FrameSequenceTrackerActiveTypes(&self) -> crate::adapter::commit_types::ActiveFrameSequenceTrackers;
     fn TrackersStartPinchZoom(&self);
     fn TrackersStopPinchZoom(&self);
     fn TrackersStartSequence(&self, kind: HostAnimationSequence);
@@ -52,16 +52,16 @@ pub trait FrameSequenceTrackersBackend<B: HostImplTypes> {
     fn FrameTrackersClearAll(&self);
     fn FrameTrackersStartScrollSequence(
         &self,
-        sequence: B::FrameSequenceTrackerType,
-        thread: B::SmoothEffectDrivingThread,
+        sequence: crate::runtime::input::FrameSequenceTrackerType,
+        thread: crate::runtime::input::SmoothEffectDrivingThread,
     );
-    fn FrameTrackersStopSequence(&self, sequence: B::FrameSequenceTrackerType);
+    fn FrameTrackersStopSequence(&self, sequence: crate::runtime::input::FrameSequenceTrackerType);
     fn StopDrawSequence(&self, kind: HostDrawSequence);
 }
-pub struct FrameSequenceTrackers<B: HostImplTypes>(
-    pub std::sync::Arc<dyn FrameSequenceTrackersBackend<B>>,
+pub struct FrameSequenceTrackers(
+    pub std::sync::Arc<dyn FrameSequenceTrackersBackend>,
 );
-impl<B: HostImplTypes> FrameSequenceTrackers<B> {
+impl FrameSequenceTrackers {
     pub(crate) fn StopDrawSequence(&self, kind: HostDrawSequence) {
         self.0.StopDrawSequence(kind)
     }

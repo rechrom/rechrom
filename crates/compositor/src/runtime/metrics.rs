@@ -63,7 +63,7 @@ impl MetricsServices {
     pub fn CreateFrameTrackers(
         &self,
         single_threaded: bool,
-    ) -> FrameSequenceTrackers<CompositorTypes> {
+    ) -> FrameSequenceTrackers {
         FrameSequenceTrackers(Arc::new(CpuFrameSequenceTrackers::new(
             self.config.frame_sequence_metrics_enabled,
             single_threaded,
@@ -73,7 +73,7 @@ impl MetricsServices {
     pub fn CreateReportingController(
         &self,
         explicitly_disabled: bool,
-    ) -> ReportingController<CompositorTypes> {
+    ) -> ReportingController {
         ReportingController(Arc::new(CpuReportingController::new(
             self.config.reporting_enabled && !explicitly_disabled,
             self.sink.clone(),
@@ -84,7 +84,7 @@ impl MetricsServices {
         should_report_histograms: bool,
         host_id: i32,
         trees_in_viz_client: bool,
-    ) -> ReportingController<CompositorTypes> {
+    ) -> ReportingController {
         ReportingController(Arc::new(CpuReportingController {
             enabled: self.config.reporting_enabled && should_report_histograms,
             sink: self.sink.clone(),
@@ -172,7 +172,7 @@ impl CpuReportingController {
         }
     }
 }
-impl ReportingControllerBackend<CompositorTypes> for CpuReportingController {
+impl ReportingControllerBackend for CpuReportingController {
     fn ReportingSetScrollJankOsReporter(&self, owner: HostImplWeak) {
         self.state
             .lock()
@@ -187,7 +187,7 @@ impl ReportingControllerBackend<CompositorTypes> for CpuReportingController {
     }
     fn ReportingSetFrameSequenceTrackerCollection(
         &self,
-        _trackers: &mut <CompositorTypes as crate::adapter::layer_tree_host_impl::HostImplTypes>::FrameSequenceTrackerCollection,
+        _trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
     ) {
         self.state
             .lock()
@@ -342,7 +342,7 @@ impl CpuFrameSequenceTrackers {
         }
     }
 }
-impl FrameSequenceTrackersBackend<CompositorTypes> for CpuFrameSequenceTrackers {
+impl FrameSequenceTrackersBackend for CpuFrameSequenceTrackers {
     fn GetScrollingThread(&self) -> SmoothEffectDrivingThread {
         self.state.lock().expect("tracker state").scrolling_thread
     }

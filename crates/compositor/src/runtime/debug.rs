@@ -8,37 +8,28 @@ use crate::{
         layer_impl::LayerImplOwner,
         layer_tree_host_impl::HostDebugDrawState,
         layer_tree_impl::{LayerTreeLayer, LayerTreeLayerList, PropertyTreesFor},
-        picture_layer_impl::PictureLayerImplTypes,
-        solid_color_layer_impl::SolidColorLayerImplTypes,
-        solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImplTypes,
     },
     cc::{
         base::region::Region, input::touch_action::TouchAction,
         layers::render_surface_impl::RenderSurfaceImpl,
     },
 };
-impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes>
-    DebugRectLayer<
-        B::Transform,
-        <B as layerize_commit::CommitTypes>::RegionBackend,
-    > for CompositorLayer<B>
-{
-    type Types = B;
+impl DebugRectLayer for CompositorLayer {
     fn GetInvalidationRegionForDebugging(
         &self,
-    ) -> Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
-        crate::adapter::layer_tree_host_impl::HostImplLayer::GetInvalidationRegionForDebugging(self)
+    ) -> Region<crate::runtime::owner_types::RegionBackend> {
+        CompositorLayer::GetInvalidationRegionForDebugging(self)
     }
     fn draws_content(&self) -> bool {
         self.impl_base().draws_content()
     }
-    fn ScreenSpaceTransform(&self, p: &PropertyTreesFor<B>) -> B::Transform {
+    fn ScreenSpaceTransform(&self, p: &PropertyTreesFor) -> crate::runtime::owner_types::Transform {
         self.impl_base().ScreenSpaceTransformForPropertyTrees(p)
     }
-    fn LayerPropertyChanged(&self, p: &PropertyTreesFor<B>) -> bool {
+    fn LayerPropertyChanged(&self, p: &PropertyTreesFor) -> bool {
         self.impl_base().LayerPropertyChangedForPropertyTrees(p)
     }
-    fn bounds(&self, p: &PropertyTreesFor<B>) -> Size {
+    fn bounds(&self, p: &PropertyTreesFor) -> Size {
         self.impl_base().bounds_for_property_trees(p)
     }
     fn touch_action_region(
@@ -46,7 +37,7 @@ impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes>
     ) -> impl Iterator<
         Item = (
             TouchAction,
-            &Region<<B as layerize_commit::CommitTypes>::RegionBackend>,
+            &Region<crate::runtime::owner_types::RegionBackend>,
         ),
     > {
         self.impl_base()
@@ -56,60 +47,49 @@ impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes>
     }
     fn wheel_event_handler_region(
         &self,
-    ) -> &Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
+    ) -> &Region<crate::runtime::owner_types::RegionBackend> {
         self.impl_base().wheel_event_handler_region()
     }
     fn main_thread_scroll_hit_test_region(
         &self,
-    ) -> &Region<<B as layerize_commit::CommitTypes>::RegionBackend> {
+    ) -> &Region<crate::runtime::owner_types::RegionBackend> {
         self.impl_base().main_thread_scroll_hit_test_region()
     }
 }
-impl<B: PictureLayerImplTypes + SolidColorScrollbarLayerImplTypes> DebugRectHudProjection<B>
-    for CompositorLayer<B>
+impl DebugRectHudProjection
+    for CompositorLayer
 {
-    fn AsDebugRectHud(&mut self) -> Option<&mut dyn DebugRectHud<B::Transform, Types = B>> {
+    fn AsDebugRectHud(&mut self) -> Option<&mut dyn DebugRectHud> {
         // This actual enum contains Base/Solid/Picture/SolidScrollbar only.
         // No fabricated HUD fields or clear operation is attached to any one.
         None
     }
 }
-pub struct DebugContext<'a, B: SolidColorLayerImplTypes> {
-    state: HostDebugDrawState<'a, B>,
+pub struct DebugContext<'a> {
+    state: HostDebugDrawState<'a>,
 }
-impl<'a, B: SolidColorLayerImplTypes> DebugContext<'a, B> {
-    pub fn new(state: HostDebugDrawState<'a, B>) -> Self {
+impl<'a> DebugContext<'a> {
+    pub fn new(state: HostDebugDrawState<'a>) -> Self {
         Self { state }
     }
 }
-impl<B> DebugRectContext for DebugContext<'_, B>
-where
-    B: SolidColorLayerImplTypes<RenderSurface = RenderSurfaceImpl>,
-    B::Layer: DebugRectLayer<B::Transform, B::RegionBackend, Types = B> + DebugRectHudProjection<B>,
-{
-    type Types = B;
-    type Transform = B::Transform;
-    type Filters = B::Filters;
-    type Path = B::Path;
-    type Surface = RenderSurfaceImpl;
-    type CopyRequest = B::CopyOutputRequest;
+impl DebugRectContext for DebugContext<'_> {
     type Layer = i32;
     type Layers<'a>
         = LayerIds<'a>
     where
         Self: 'a;
-    type RegionBackend = B::RegionBackend;
-    type DebugLayer = B::Layer;
+    type DebugLayer = crate::runtime::owner_types::Layer;
     fn layers(&self) -> Self::Layers<'_> {
         self.state.layers.iter().map(LayerTreeLayer::id)
     }
-    fn debug_layer(&self, id: i32) -> &B::Layer {
+    fn debug_layer(&self, id: i32) -> &crate::runtime::owner_types::Layer {
         self.state
             .layers
             .LayerById(id)
             .expect("source live debug layer")
     }
-    fn hud_mut(&mut self, id: i32) -> Option<&mut dyn DebugRectHud<B::Transform, Types = B>> {
+    fn hud_mut(&mut self, id: i32) -> Option<&mut dyn DebugRectHud> {
         self.state
             .layers
             .LayerByIdMut(id)
@@ -119,7 +99,7 @@ where
     fn have_scroll_event_handlers(&self) -> bool {
         self.state.have_scroll_event_handlers
     }
-    fn GetDamageRect(&self, surface: &Self::Surface) -> Rect {
+    fn GetDamageRect(&self, surface: &RenderSurfaceImpl) -> Rect {
         surface.GetDamageRect()
     }
 }

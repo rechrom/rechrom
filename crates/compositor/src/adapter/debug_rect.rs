@@ -1,12 +1,10 @@
 //! Live layer/HUD/resource reads for canonical DebugRectHistory.
-use super::{
-    draw_property::{DrawSurface, DrawTransform},
-    geometry::{Rect, Size},
-    property_tree::{PropertyTreeCopyOutputRequest, PropertyTreeFilters},
-    property_types::PropertyPath,
+use super::{geometry::{Rect, Size}, layer_tree_impl::PropertyTreesFor};
+use crate::cc::{
+    base::region::Region, input::touch_action::TouchAction,
+    layers::render_surface_impl::RenderSurfaceImpl,
 };
-use compositor_tree::region_backend::SkRegionBackend;
-use crate::cc::{base::region::Region, input::touch_action::TouchAction};
+use crate::runtime::owner_types as cc_types;
 // Source dependency: cc/layers/heads_up_display_layer.h:20-24,27-31.
 #[derive(Clone, Copy, Debug)]
 pub enum WebVitalMetricType {
@@ -19,76 +17,47 @@ pub struct WebVitalsDebugRect {
     pub r#type: WebVitalMetricType,
     pub rect: Rect,
 }
-pub trait DebugRectHud<T: super::layer_tree_impl::ImplTreeTransform> {
-    type Types: super::layer_tree_impl::LayerTreeTypes<Transform = T>;
+// Kept: cc::HeadsUpDisplayLayerImpl is a LayerImpl subclass
+// (cc/layers/heads_up_display_layer_impl.h); the HUD subtype is not yet a
+// CompositorLayer variant, so the projection below returns None.
+pub trait DebugRectHud {
     fn WebVitalsDebugRects(&self) -> &[WebVitalsDebugRect];
-    fn ScreenSpaceTransform(
-        &self,
-        trees: &super::layer_tree_impl::PropertyTreesFor<Self::Types>,
-    ) -> T;
+    fn ScreenSpaceTransform(&self, trees: &PropertyTreesFor) -> cc_types::Transform;
     fn ClearWebVitalsDebugRects(&mut self);
 }
-pub trait DebugRectLayer<T: super::layer_tree_impl::ImplTreeTransform, B: SkRegionBackend> {
-    type Types: super::layer_tree_impl::LayerTreeTypes<Transform = T, RegionBackend = B>;
-    fn GetInvalidationRegionForDebugging(&self) -> Region<B>;
+// C2: one impl (CompositorLayer, runtime/debug.rs); the history can call the
+// concrete LayerImpl reads directly once DebugRectContext is folded in.
+pub trait DebugRectLayer {
+    fn GetInvalidationRegionForDebugging(&self) -> Region<cc_types::RegionBackend>;
     fn draws_content(&self) -> bool;
-    fn ScreenSpaceTransform(
+    fn ScreenSpaceTransform(&self, trees: &PropertyTreesFor) -> cc_types::Transform;
+    fn LayerPropertyChanged(&self, trees: &PropertyTreesFor) -> bool;
+    fn bounds(&self, trees: &PropertyTreesFor) -> Size;
+    fn touch_action_region(
         &self,
-        trees: &super::layer_tree_impl::PropertyTreesFor<Self::Types>,
-    ) -> T;
-    fn LayerPropertyChanged(
-        &self,
-        trees: &super::layer_tree_impl::PropertyTreesFor<Self::Types>,
-    ) -> bool;
-    fn bounds(&self, trees: &super::layer_tree_impl::PropertyTreesFor<Self::Types>) -> Size;
-    fn touch_action_region(&self) -> impl Iterator<Item = (TouchAction, &Region<B>)>;
-    fn wheel_event_handler_region(&self) -> &Region<B>;
-    fn main_thread_scroll_hit_test_region(&self) -> &Region<B>;
+    ) -> impl Iterator<Item = (TouchAction, &Region<cc_types::RegionBackend>)>;
+    fn wheel_event_handler_region(&self) -> &Region<cc_types::RegionBackend>;
+    fn main_thread_scroll_hit_test_region(&self) -> &Region<cc_types::RegionBackend>;
 }
 // Only live fields consumed by DebugRectHistory. Drawing and feature services
 // are deliberately absent; the history algorithm only reads layers/surfaces
 // and exclusively clears the resident HUD web-vitals vector.
-pub type DebugPropertyTrees<C> = crate::cc::trees::property_tree::PropertyTrees<
-    <C as DebugRectContext>::Transform,
-    <C as DebugRectContext>::Filters,
-    <C as DebugRectContext>::Path,
-    <C as DebugRectContext>::Surface,
-    <C as DebugRectContext>::CopyRequest,
->;
+// C2: one impl (runtime/debug.rs DebugContext).
 pub trait DebugRectContext: Sized {
-    type Types: super::layer_tree_impl::LayerTreeTypes<
-        Transform = Self::Transform,
-        Filters = Self::Filters,
-        Path = Self::Path,
-        RenderSurface = Self::Surface,
-        CopyOutputRequest = Self::CopyRequest,
-        RegionBackend = Self::RegionBackend,
-    >;
-    type Transform: DrawTransform + super::layer_tree_impl::ImplTreeTransform;
-    type Filters: super::draw_property::DrawFilters;
-    type Path: PropertyPath;
-    type Surface: DrawSurface<Self::Transform, Types = Self::Types>
-        + super::layer_tree_impl::LayerTreeSurfaceTransform<Transform = Self::Transform>
-        + super::layer_tree_impl::LayerTreeRenderSurface<Self::Types>;
-    type CopyRequest: PropertyTreeCopyOutputRequest;
     type Layer: Copy + Eq;
     type Layers<'a>: Iterator<Item = Self::Layer>
     where
         Self: 'a;
     fn layers(&self) -> Self::Layers<'_>;
-    type RegionBackend: SkRegionBackend;
-    type DebugLayer: DebugRectLayer<Self::Transform, Self::RegionBackend, Types = Self::Types>;
+    type DebugLayer: DebugRectLayer;
     fn debug_layer(&self, id: Self::Layer) -> &Self::DebugLayer;
-    fn hud_mut(
-        &mut self,
-        id: Self::Layer,
-    ) -> Option<&mut dyn DebugRectHud<Self::Transform, Types = Self::Types>>;
+    fn hud_mut(&mut self, id: Self::Layer) -> Option<&mut dyn DebugRectHud>;
     fn have_scroll_event_handlers(&self) -> bool;
-    fn GetDamageRect(&self, surface: &Self::Surface) -> Rect;
+    fn GetDamageRect(&self, surface: &RenderSurfaceImpl) -> Rect;
 }
 
-/// Accurate optional projection of the source HUD subtype. A family with no
+/// Accurate optional projection of the source HUD subtype. A layer with no
 /// HUD owner returns None; no surrogate layer supplies fabricated HUD state.
-pub trait DebugRectHudProjection<B: super::layer_tree_impl::LayerTreeTypes> {
-    fn AsDebugRectHud(&mut self) -> Option<&mut dyn DebugRectHud<B::Transform, Types = B>>;
+pub trait DebugRectHudProjection {
+    fn AsDebugRectHud(&mut self) -> Option<&mut dyn DebugRectHud>;
 }

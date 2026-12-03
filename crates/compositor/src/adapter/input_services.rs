@@ -6,28 +6,6 @@
 /// a second tag allocator.
 pub use compositor_input::offset_tag::OffsetTag;
 
-/// C0 seam: an associated-type family that only LayerTreeHostImpl's generic
-/// `B` (HostImplTypes) and the runtime services generic over it still name.
-/// InputHandler works on the concrete types (runtime::input); delete this
-/// together with HostImplTypes.
-pub trait InputHostTypes: Sized {
-    type InputHandler;
-    type CompositorCommitData;
-    type MutatorHost: ?Sized;
-    type ScrollTree: ?Sized;
-    type ScrollbarOrientation;
-    type ScrollNode: ?Sized;
-    type LayerTreeSettings: ?Sized;
-    type LayerTreeHostImpl: ?Sized;
-    type LatencyInfo;
-    type LatencyInfoSwapPromiseMonitor: ?Sized;
-    type EventMetricsScopedMonitor: ?Sized;
-    type EventMetricsDoneCallback;
-    type FrameSequenceTrackerType;
-    type SmoothEffectDrivingThread;
-    type BeginMainFrameReason;
-    fn OtherBeginMainFrameReason() -> Self::BeginMainFrameReason;
-}
 
 /// Floating-point base::Seconds conversion, retaining signed microseconds and
 /// saturated float-to-int conversion at the typed time boundary.

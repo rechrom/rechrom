@@ -317,7 +317,7 @@ impl<V: FrameValueTypes> crate::adapter::layer_tree_host_impl::HostMetadataPass
         LayerImplDrawQuad::resource_id(&self.quad_list[index])
     }
 }
-impl crate::adapter::layer_tree_host_impl::HostDrawPass<CompositorTypes> for Pass {
+impl crate::adapter::layer_tree_host_impl::HostDrawPass for Pass {
     fn Create() -> Box<Self> {
         Box::new(Self::default())
     }
@@ -446,7 +446,7 @@ impl crate::adapter::layer_tree_host_impl::HostDrawPass<CompositorTypes> for Pas
         );
     }
 }
-impl crate::adapter::layer_tree_host_impl::HostCompositorFrame<CompositorTypes>
+impl crate::adapter::layer_tree_host_impl::HostCompositorFrame
     for viz_common::CompositorFrame
 {
     fn metadata(&self) -> &viz_common::CompositorFrameMetadata {

@@ -255,7 +255,7 @@ pub(crate) fn CreateImpl(
             impl_animations.clone(),
         )
     };
-    let services = CpuHostServices::<CompositorTypes> {
+    let services = CpuHostServices {
         tile_execution,
         client: Some(Box::new(ClientServices::new(capabilities.clone()))),
         client_worklet: Box::new(ClientWorkletServices::new(capabilities.clone())),
@@ -339,7 +339,7 @@ pub(crate) fn CreateImpl(
     };
     let settings = options.settings;
     let scheduler_settings = settings.ToSchedulerSettings(options.picture.as_ref());
-    let image_worker_task_runner: <CompositorTypes as HostImplTypes>::ImageWorkerTaskRunner =
+    let image_worker_task_runner: std::sync::Arc<dyn crate::adapter::task_runner::SequencedTaskRunner> =
         Arc::new(super::execution::EngineSequencedTaskRunner::new(
             injected.compositor.clone(),
             commands.clone(),

@@ -221,7 +221,7 @@ impl InputEnvironmentServices {
         format!("{event} {fields:?}")
     }
 }
-impl HostImplInputEnvironmentServices<CompositorTypes> for InputEnvironmentServices {
+impl HostImplInputEnvironmentServices for InputEnvironmentServices {
     fn InputFeatureEnabled(&self, feature: InputFeature) -> bool {
         match feature {
             InputFeature::WaitForLateScrollEvents => self.config.wait_for_late_scroll_events,

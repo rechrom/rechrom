@@ -47,38 +47,6 @@ pub trait HostImplDebugServices {
     fn BeginVisibilityTrace(&self, owner_id: u64);
     fn EndVisibilityTrace(&self, owner_id: u64);
 }
-pub trait HostImplLayer {
-    type Types: super::layer_tree_impl::LayerTreeTypes<
-        Transform = Self::Transform,
-        RegionBackend = Self::RegionBackend,
-    >;
-    type Transform: super::layer_tree_impl::ImplTreeTransform;
-    type RegionBackend: SkRegionBackend;
-    fn GetInvalidationRegionForDebugging(&self) -> Region<Self::RegionBackend>;
-    fn draws_content(&self) -> bool;
-    fn ScreenSpaceTransform(
-        &self,
-        trees: &super::layer_tree_impl::PropertyTreesFor<Self::Types>,
-    ) -> Self::Transform;
-    fn VisibleLayerRect(
-        &self,
-        trees: &super::layer_tree_impl::PropertyTreesFor<Self::Types>,
-    ) -> Rect;
-    fn transform_tree_index(&self) -> i32;
-    fn GetContentColorUsage(&self) -> ContentColorUsage;
-}
-/// Only immediate borrowed queries into the canonical resident LayerTreeImpl.
-/// Implementations must not materialize a second layer/tree state.
-pub trait HostImplTreeView {
-    type Layer: HostImplLayer;
-    fn LayerById(&self, id: i32) -> Option<&Self::Layer>;
-    fn min_page_scale_factor(&self) -> f32;
-    fn max_page_scale_factor(&self) -> f32;
-    fn current_page_scale_factor(&self) -> f32;
-    fn ScrollableViewportSize(&self) -> SizeF;
-    fn ScrollableSize(&self) -> SizeF;
-    fn viewport_mobile_optimized(&self) -> bool;
-}
 pub trait HostImplFrameLayerList {
     fn will_draw_layers(&self) -> &[i32];
 }
@@ -89,11 +57,6 @@ pub trait HostImplFrameMetadata {
 pub trait HostImplTrackedElementRect {
     fn visible_bounds(&self) -> Rect;
     fn should_exclude_fixed_and_sticky_occlusions(&self) -> bool;
-}
-pub trait HostImplResourceTypes {
-    type SharedMemoryMapping: Default;
-    type SharedImage;
-    type ResourceId: Default;
 }
 pub trait HostImplImageDecodeCache {
     /// Safe value identity for the source non-owning ImageDecodeCache*.
@@ -148,169 +111,34 @@ pub trait HostLatencyInfoSwapPromiseMonitor {
     fn identity(&self) -> HostImplLatencyMonitorId;
 }
 
-/// Pure type configuration shared by the canonical host, resident trees and
-/// input state. Every associated owner here belongs to an external subsystem;
-/// cc management state is held by concrete translated classes in the host.
-pub trait HostImplTypes:
-    super::layer_tree_impl::LayerTreeTypes<
-        PrioritizedTile = crate::cc::tiles::prioritized_tile::PrioritizedTile,
-        GlobalTileState: HostImplGlobalTileState,
-        LayerTraceValue = Self::HostTraceValue,
-        Settings = crate::cc::trees::layer_tree_settings::LayerTreeSettings,
-        BeginMainFrameReason = <Self as super::input_services::InputHostTypes>::BeginMainFrameReason,
-        Layer: HostMetadataLayer<Self> + HostImplLayer<Types=Self,Transform=<Self as layerize_commit::CommitTypes>::Transform,RegionBackend=<Self as layerize_commit::CommitTypes>::RegionBackend> + HostImplHitTestLayer<Self> + HostDrawLayer<Self> + HostTileLayer<Self>,
-        PictureLayer: HostTilePictureLayer,
-        RenderSurface: HostDrawSurface<Self> + HostScrollRenderSurface<Self>,
-        ClientResourceProvider: HostUIResourceProvider<Self>,
-        PresentationCallback=crate::adapter::presentation::Callback<Self::PresentationFeedback>,
-        SuccessfulPresentationCallback=crate::adapter::presentation::SuccessfulCallbackWithDetails<Self::HostFrameTimingDetails>,
-        SwapPromise: super::commit_types::SwapPromise + 'static,
-        AnimatedImageDriverMap = super::image_animation::AnimatedImageDriverMap,
-        PaintImageId = super::image_animation::PaintImageId,
-        ImageAnimationController = crate::cc::trees::image_animation_controller::ImageAnimationController,
-        MemoryHistory = crate::cc::resources::memory_history::MemoryHistory,
-        DebugRectHistory = crate::cc::trees::debug_rect_history::DebugRectHistory,
-        DebugState = crate::cc::debug::layer_tree_debug_state::LayerTreeDebugState,
-        PaintWorkletTracker = crate::cc::trees::animated_paint_worklet_tracker::AnimatedPaintWorkletTracker<Self>,
-        LocalSurfaceId: super::unbounded::LocalSurfaceId,
-        DisplayColorSpaces: HostDisplayColorSpaces<Self::ColorSpace>,
-        ImageDecodeCache: HostImplImageDecodeCache,
-        UIResourceBitmap = <Self as HostUIResourceTypes>::UIBitmap,
-        DecodingMode = HostImageDecodingMode,
-        DisplayItemList: HostDisplayItemList,
-        ContentColorUsage = ContentColorUsage,
-        TargetColorParams = HostTargetColorParams<Self::ColorSpace>,
-    >
-    + super::input_handler::InputHandlerTypes<
-        Elasticity=Box<crate::cc::input::scroll_elasticity_helper::ScrollElasticityHelperImpl>,
-        Transform=<Self as layerize_commit::CommitTypes>::Transform,
-        LayerTreeSettings = crate::cc::trees::layer_tree_settings::LayerTreeSettings,
-        InputHandler:HostImplInputHandler,
-    > + super::paint_worklet::PaintWorkletTypes
-    + super::render_metadata::RenderFrameMetadataTypes
-    + super::unbounded::UnboundedTypes<LocalSurfaceId=<Self as layerize_commit::CommitTypes>::LocalSurfaceId,Transform=<Self as layerize_commit::CommitTypes>::Transform>
-    + super::frame_data::FrameDataTypes<
-        ResourceId=<Self as HostImplResourceTypes>::ResourceId,
-        SurfaceId: Clone,
-        RenderPass: HostDrawPass<Self>,
-    >
-    + super::input_services::InputHostTypes<
-        MutatorHost: super::property_tree::PropertyTreeMutatorHost + Sized,
-        LatencyInfoSwapPromiseMonitor: HostLatencyInfoSwapPromiseMonitor,
-    >
-    + HostImplDTypes
-    + HostImplGTypes
-    + HostUIResourceTypes
-    + HostImplResourceTypes<ResourceId=super::layer_tree_impl::ResourceId, SharedImage:Clone+HostUISharedImage<<Self as HostUIResourceTypes>::UISyncToken>>
-{
-    /// Pure family constructor: split these actual native fields into short
-    /// host/services/tiling capabilities. No source algorithm belongs here.
-    fn WithPictureContextParts(fields:super::host_picture::HostPictureFields<'_,Self>,callback:&mut dyn FnMut(&dyn super::picture_layer_impl::PictureLayerReadHost<Self>,&mut dyn super::picture_layer_impl::PictureLayerTreeHost<Self>,&mut dyn super::picture_layer_impl::PictureLayerImplServices<Self>,&mut dyn super::picture_layer_impl::PictureLayerImplTilingEnvironment<Self>)) where Self:super::picture_layer_impl::PictureLayerImplTypes;
-    /// Full-layer constructor also lends the independent scrollbar registration
-    /// source fields; Picture-only callers never request that mutation ability.
-    fn WithLayerContextParts(fields:super::host_picture::HostPictureFields<'_,Self>,registration:super::host_picture::HostPictureRegistrationOwnerFields<'_,Self>,callback:&mut dyn FnMut(
-        &dyn super::picture_layer_impl::PictureLayerReadHost<Self>,
-        &mut dyn super::picture_layer_impl::PictureLayerTreeHost<Self>,
-        &mut dyn super::picture_layer_impl::PictureLayerImplServices<Self>,
-        &mut dyn super::picture_layer_impl::PictureLayerImplTilingEnvironment<Self>,
-        &mut dyn super::layer_tree_impl::LayerTreeScrollbarRegistrationHost<Self>,
-    )) where Self:super::picture_layer_impl::PictureLayerImplTypes;
-    type HitTestFrameSinkId:Default;
-    type HitTestSurfaceId:HostHitTestSurfaceId<FrameSinkId=Self::HitTestFrameSinkId>;
-    type HostTraceValue:HostTraceValue + super::layer_impl::LayerImplTraceValue;
-    type ActiveFrameSequenceTrackers;
-    type EventMetricsList;
-    /// Independent image/task/pixel capabilities; no cc owner lives here.
-    type TileExecution;
-    fn CreateResidentTileManager(
-        execution:&mut Self::TileExecution,owner:super::layer_tree_impl::LayerTreeHostId,
-        origin:std::sync::Arc<dyn super::task_runner::SequencedTaskRunner>,worker:Self::ImageWorkerTaskRunner,
-        task_limit:usize,running_on_renderer:bool,
-        settings:crate::cc::tiles::tile_manager_settings::TileManagerSettings,
-    )->Self::TileManager;
-    fn QueueResidentImageDecode(manager:&mut Self::TileManager,image:&layerize_commit::paint::DrawImage,callback:HostImageDecodeCallback,speculative:bool,context:&mut HostImplContext<'_,Self>);
-    fn DisallowResidentImageCheckering(manager:&mut Self::TileManager,image:&Self::PaintImage,context:&mut HostImplContext<'_,Self>);
-    fn ConfigureResidentTileResources(host:&mut crate::cc::trees::layer_tree_host_impl::LayerTreeHostImpl<Self>,context:&mut HostImplContext<'_,Self>);
-    fn ResidentTileDidActivate(manager:&mut Self::TileManager,context:&mut HostImplContext<'_,Self>);
-    fn ClearResidentCheckerImages(manager:&mut Self::TileManager,can_clear:bool,context:&mut HostImplContext<'_,Self>);
-    fn SetResidentCheckerDisabled(manager:&mut Self::TileManager,disabled:bool,context:&mut HostImplContext<'_,Self>);
-    fn UnlockResidentTileImages(manager:&mut Self::TileManager,context:&mut HostImplContext<'_,Self>);
-    fn SetResidentTileSyncFrame(manager:&mut Self::TileManager,frame:i32,context:&mut HostImplContext<'_,Self>);
-    fn ResidentTilePrioritiesModified(manager:&mut Self::TileManager);
-    fn FlushResidentTileImageTasks(manager:&mut Self::TileManager,context:&mut HostImplContext<'_,Self>);
-    fn PrepareResidentTiles(host:&mut crate::cc::trees::layer_tree_host_impl::LayerTreeHostImpl<Self>,context:&mut HostImplContext<'_,Self>)->bool;
-    fn PrepareResidentTilesToDraw(host:&mut crate::cc::trees::layer_tree_host_impl::LayerTreeHostImpl<Self>,context:&mut HostImplContext<'_,Self>)->bool;
-    fn FinishResidentTileTasks(host:&mut crate::cc::trees::layer_tree_host_impl::LayerTreeHostImpl<Self>,context:&mut HostImplContext<'_,Self>);
-    /// Source member destruction needs the same live twin/manager siblings.
-    fn ShutdownResidentTree(host:&mut crate::cc::trees::layer_tree_host_impl::LayerTreeHostImpl<Self>,tree:super::layer_tree_impl::LayerTreeId,context:&mut HostImplContext<'_,Self>);
-    fn DestroyResidentTileManager(host:&mut crate::cc::trees::layer_tree_host_impl::LayerTreeHostImpl<Self>,context:&mut HostImplContext<'_,Self>);
-    type ImageWorkerTaskRunner;
-    type ImageDecodeFactory: HostImplImageDecodeFactory<ImageDecodeCache=<Self as super::layer_tree_impl::LayerTreeTypes>::ImageDecodeCache>;
-    /// Same-package lifetime/identity binding only; the source trace algorithm
-    /// stays in canonical PrioritizedTile and borrows its actual resident owner.
-    fn TracePrioritizedTile(
-        tile:&crate::cc::tiles::prioritized_tile::PrioritizedTile,
-        trees:[Option<&crate::cc::trees::layer_tree_impl::LayerTreeImpl<Self>>;3],
-        value:&mut Self::HostTraceValue,
-        trace:&dyn HostImplHServices<Self>,
-    );
-    type ResourcePool;
-    type RasterBufferProvider;
-    type RasterQueryQueue;
-    type ContextVisibility;
-    type ScopedRasterContextLock:HostRasterContextLock;
-    type LayerContext:HostUnboundedLayerContext<Self>;
-    type HostMutatorEvents;
-    type SynchronousTaskGraphRunner;
-    type RepeatingClosure;
-    type RenderFrameMetadataObserver;
-    type FrameTokenGenerator: Default;
-    type ChildLocalSurfaceIdAllocator: HostChildLocalSurfaceIdAllocator;
-    type PresentationFeedback;
-    type HostFrameTimingDetails:HostFrameTimingDetails + Clone;
-    type SequenceChecker: super::presentation::SequenceChecker;
-    type CompositorFrameReportingController;
-    type FrameSequenceTrackerCollection;
-    type PaintWorkletLayerPainter;
-    type AverageLagTrackingManager;
-    type EventsMetricsManager;
-    type ColorSpace: HostColorSpace;
-    type ColorSpaceCache: HostColorSpaceCache<Self::ColorSpace>;
-    type ThrottleTypes: super::throttle::ThrottleTypes<
-        Transform=<Self as layerize_commit::CommitTypes>::Transform,
-        PassId=Self::RenderPassId,
-        PassHandle=HostRenderPassLocation,
-        Pass=<Self as super::frame_data::FrameDataTypes>::RenderPass,
-    >;
-}
 
 /// Only external service borrows are retained during a host call. Native tree,
 /// input, animation and commit state remains resident inside LayerTreeHostImpl.
-pub struct HostImplContext<'a, B: HostImplTypes> {
-    pub services: &'a mut dyn HostImplServices<B>,
+pub struct HostImplContext<'a> {
+    pub services: &'a mut dyn HostImplServices,
 }
 
 /// The initial facet is deliberately platform-only. Source management methods
 /// are translated on LayerTreeHostImpl and extend this facet with synchronous
 /// external operations as their concrete call sites are translated.
-pub trait HostImplServices<B: HostImplTypes>:
+pub trait HostImplServices:
     HostImplDebugServices
-    + HostUIResourceServices<B>
-    + HostImplHServices<B>
-    + HostImplLayerServices<B>
-    + HostImplJServices<B>
-    + HostImplEServices<B>
-    + HostImplFServices<B>
-    + HostImplAServices<B>
-    + HostImplInputEnvironmentServices<B>
-    + HostImplScrollbarRegistrationServices<B>
+    + HostUIResourceServices
+    + HostImplHServices
+    + HostImplLayerServices
+    + HostImplJServices
+    + HostImplEServices
+    + HostImplFServices
+    + HostImplAServices
+    + HostImplInputEnvironmentServices
+    + HostImplScrollbarRegistrationServices
     + HostImplBrowserControlsServices
-    + HostImplBServices<B>
-    + HostImplCServices<B>
-    + HostImplGServices<B>
-    + HostImplTreeHostServices<B>
+    + HostImplBServices
+    + HostImplCServices
+    + HostImplGServices
+    + HostImplTreeHostServices
     + crate::adapter::layer_tree_impl::draw_host::LayerTreeDrawServices
-    + HostImplDServices<B>
+    + HostImplDServices
     + super::render_surface_impl::RenderSurfaceServices
 {
     /// Source AnimationHost callbacks synchronously mutate the current Host.
@@ -319,15 +147,15 @@ pub trait HostImplServices<B: HostImplTypes>:
     fn WithClientFacet(
         &mut self,
         callback: &mut dyn FnMut(
-            &mut dyn super::client_layer_tree_host_impl::ClientHostCapabilities<B>,
-            &mut dyn HostImplServices<B>,
+            &mut dyn super::client_layer_tree_host_impl::ClientHostCapabilities,
+            &mut dyn HostImplServices,
         ),
     );
     fn WithAnimationFacet(
         &mut self,
-        callback: &mut dyn FnMut(&mut dyn HostImplHServices<B>, &mut dyn HostImplServices<B>),
+        callback: &mut dyn FnMut(&mut dyn HostImplHServices, &mut dyn HostImplServices),
     );
-    fn TileExecution(&self) -> std::sync::Arc<std::sync::Mutex<B::TileExecution>>;
+    fn TileExecution(&self) -> std::sync::Arc<std::sync::Mutex<crate::runtime::tile_execution::TileExecution>>;
     fn PictureReadEnvironment(&self) -> &dyn super::host_picture::HostPictureReadEnvironment;
 
     /// Pure split of independent external capability fields during this call.
@@ -336,59 +164,58 @@ pub trait HostImplServices<B: HostImplTypes>:
         &mut self,
         callback: &mut dyn FnMut(
             &dyn super::host_picture::HostPictureReadEnvironment,
-            &mut dyn super::picture_layer_impl::PictureLayerImplServices<B>,
+            &mut dyn super::picture_layer_impl::PictureLayerImplServices,
             &mut dyn super::host_picture::HostPictureTileServices,
             &mut dyn super::host_picture::HostPictureMutationServices,
-            &mut dyn super::host_picture::HostPictureRegistrationServices<B>,
-            &mut dyn super::host_picture::HostPictureReleaseServices<B>,
+            &mut dyn super::host_picture::HostPictureRegistrationServices,
+            &mut dyn super::host_picture::HostPictureReleaseServices,
         ),
-    ) where
-        B: super::picture_layer_impl::PictureLayerImplTypes;
+    ) ;
 
     // Exact external native constructors at source HostImpl initializer points.
-    fn CreateChildLocalSurfaceIdAllocator(&mut self) -> B::ChildLocalSurfaceIdAllocator;
-    fn CreateAverageLagTrackingManager(&mut self) -> B::AverageLagTrackingManager;
-    fn CreateEventsMetricsManager(&mut self) -> B::EventsMetricsManager;
+    fn CreateChildLocalSurfaceIdAllocator(&mut self) -> crate::runtime::host_owners::ChildLocalSurfaceIdAllocator;
+    fn CreateAverageLagTrackingManager(&mut self) -> crate::runtime::host_owners::AverageLagTrackingManager;
+    fn CreateEventsMetricsManager(&mut self) -> crate::runtime::host_owners::EventsMetricsManager;
     fn CreateTileManager(
         &mut self,
         owner: super::layer_tree_impl::LayerTreeHostId,
         runner: HostImplTaskRunnerId,
-        image_worker: B::ImageWorkerTaskRunner,
+        image_worker: std::sync::Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>,
         task_limit: usize,
         running_on_renderer: bool,
         settings: crate::cc::tiles::tile_manager_settings::TileManagerSettings,
-    ) -> B::TileManager;
-    fn DefaultGlobalTileState(&self) -> B::GlobalTileState;
-    fn CreateFrameSorter(&mut self) -> B::FrameSorter;
-    fn CreateFrameTrackers(&mut self, single_threaded: bool) -> B::FrameSequenceTrackerCollection;
+    ) -> crate::runtime::owner_types::TileManager;
+    fn DefaultGlobalTileState(&self) -> crate::runtime::owner_types::GlobalTileState;
+    fn CreateFrameSorter(&mut self) -> crate::runtime::owner_types::FrameSorter;
+    fn CreateFrameTrackers(&mut self, single_threaded: bool) -> crate::runtime::host_metrics::FrameSequenceTrackers;
     fn ResolveSequencedTaskRunner(
         &self,
         runner: HostImplTaskRunnerId,
     ) -> std::sync::Arc<dyn super::task_runner::SequencedTaskRunner>;
     fn RouteHostRepeatingClosure(&self, task: HostImplTask)
         -> super::task_runner::RepeatingClosure;
-    fn CreateColorSpaceCache(&mut self, capacity: usize) -> B::ColorSpaceCache;
-    fn NewSequenceChecker(&self) -> B::SequenceChecker;
+    fn CreateColorSpaceCache(&mut self, capacity: usize) -> crate::runtime::host_owners::ColorSpaceCache;
+    fn NewSequenceChecker(&self) -> crate::runtime::host_owners::SequenceChecker;
     fn InvalidFrameSinkId(
         &self,
-    ) -> <B::ThrottleTypes as super::throttle::ThrottleTypes>::FrameSinkId;
+    ) -> <crate::runtime::host_owners::ThrottleTypes as super::throttle::ThrottleTypes>::FrameSinkId;
     fn CreateImageAnimationTaskRunner(
         &mut self,
         runner: HostImplTaskRunnerId,
     ) -> Box<dyn super::image_animation::ImageAnimationTaskRunner>;
     fn CreateStubCompositorFrameReportingController(
         &mut self,
-    ) -> Box<B::CompositorFrameReportingController>;
+    ) -> Box<crate::runtime::host_metrics::ReportingController>;
     fn CreateCompositorFrameReportingController(
         &mut self,
         should_report_histograms: bool,
         id: i32,
         is_trees_in_viz_client: bool,
-    ) -> Box<B::CompositorFrameReportingController>;
+    ) -> Box<crate::runtime::host_metrics::ReportingController>;
     fn ShouldScrollJankV4MetricReportAndroidAppJankStats(&self) -> bool;
     fn ReportingSetScrollJankOsReporter(
         &mut self,
-        controller: &mut B::CompositorFrameReportingController,
+        controller: &mut crate::runtime::host_metrics::ReportingController,
         owner: HostImplWeak,
     );
     fn CreateClientResourceProvider(
@@ -396,16 +223,16 @@ pub trait HostImplServices<B: HostImplTypes>:
         main: HostImplTaskRunnerId,
         impl_runner: HostImplTaskRunnerId,
         flush: HostImplTask,
-    ) -> Box<B::ClientResourceProvider>;
+    ) -> Box<crate::runtime::owner_types::ClientResourceProvider>;
     fn MutatorSetDelegate(
         &mut self,
-        mutator: &mut <B as super::layer_tree_impl::LayerTreeTypes>::MutatorHost,
+        mutator: &mut crate::runtime::owner_types::MutatorHost,
         owner: Option<super::layer_tree_impl::LayerTreeHostId>,
     );
     fn MutatorCreateEvents(
         &mut self,
-        mutator: &mut <B as super::layer_tree_impl::LayerTreeTypes>::MutatorHost,
-    ) -> Box<B::HostMutatorEvents>;
+        mutator: &mut crate::runtime::owner_types::MutatorHost,
+    ) -> Box<crate::runtime::host_owners::MutatorEvents>;
     fn AllocateLayerTreeIdentity(
         &mut self,
     ) -> (
@@ -416,41 +243,41 @@ pub trait HostImplServices<B: HostImplTypes>:
     fn TraceHostDeleted(&self, id: i32);
     fn ReportingSetFrameSorter(
         &mut self,
-        controller: &mut B::CompositorFrameReportingController,
-        sorter: &mut B::FrameSorter,
+        controller: &mut crate::runtime::host_metrics::ReportingController,
+        sorter: &mut crate::runtime::owner_types::FrameSorter,
     );
     fn ReportingSetFrameSequenceTrackerCollection(
         &mut self,
-        controller: &mut B::CompositorFrameReportingController,
-        trackers: &mut B::FrameSequenceTrackerCollection,
+        controller: &mut crate::runtime::host_metrics::ReportingController,
+        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
     );
     fn ReportingSetEventLatencyTracker(
         &mut self,
-        controller: &mut B::CompositorFrameReportingController,
+        controller: &mut crate::runtime::host_metrics::ReportingController,
         owner: Option<super::layer_tree_impl::LayerTreeHostId>,
     );
     fn TrackersUpdateSmoothMainThreadHistory(
         &mut self,
-        trackers: &mut B::FrameSequenceTrackerCollection,
+        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
         modifier: i32,
     );
     fn TrackersSetCustomResultsAddedCallback(
         &mut self,
-        trackers: &mut B::FrameSequenceTrackerCollection,
+        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
         callback: HostImplWeak,
     );
     fn ResourceProviderShutdownAndReleaseAllResources(
         &mut self,
-        provider: &mut B::ClientResourceProvider,
-        client: &mut dyn HostUIResourceReleaseClient<B>,
+        provider: &mut crate::runtime::owner_types::ClientResourceProvider,
+        client: &mut dyn HostUIResourceReleaseClient,
     );
     fn MutatorClearMutators(
         &mut self,
-        mutator: &mut <B as super::layer_tree_impl::LayerTreeTypes>::MutatorHost,
+        mutator: &mut crate::runtime::owner_types::MutatorHost,
     );
     fn ReportingClearFrameSequenceTrackerCollection(
         &mut self,
-        controller: &mut B::CompositorFrameReportingController,
+        controller: &mut crate::runtime::host_metrics::ReportingController,
     );
     fn MonotonicTimeNow(&self) -> super::time::TimeTicks;
     fn BrowserControlsFeatureEnabled(
@@ -459,12 +286,12 @@ pub trait HostImplServices<B: HostImplTypes>:
     ) -> bool;
     fn BindRenderFrameMetadataObserverToCurrentSequence(
         &mut self,
-        observer: &mut B::RenderFrameMetadataObserver,
+        observer: &mut crate::runtime::host_owners::RenderFrameMetadataObserver,
     );
     fn SetRecordRenderingStats(&mut self, stats: HostImplRenderingStatsId, enabled: bool);
     fn ResourcePoolSetResourceUsageLimits(
         &mut self,
-        pool: &mut B::ResourcePool,
+        pool: &mut crate::cc::resources::resource_pool::ResourcePool,
         bytes: usize,
         resources: usize,
     );
@@ -476,62 +303,62 @@ pub trait HostImplServices<B: HostImplTypes>:
     fn ClientBecameVisible(
         &mut self,
         provider: HostImplContextProviderId,
-    ) -> Box<B::ContextVisibility>;
+    ) -> Box<crate::runtime::host_owners::ContextVisibility>;
     fn ClientBecameNotVisible(
         &mut self,
         provider: HostImplContextProviderId,
-        visibility: Option<Box<B::ContextVisibility>>,
+        visibility: Option<Box<crate::runtime::host_owners::ContextVisibility>>,
     );
     fn LockRasterContext(
         &mut self,
         provider: HostImplContextProviderId,
-    ) -> B::ScopedRasterContextLock;
+    ) -> crate::runtime::host_owners::RasterContextLock;
     fn WorkerClientBecameVisible(
         &mut self,
-        lock: &mut B::ScopedRasterContextLock,
-    ) -> Box<B::ContextVisibility>;
+        lock: &mut crate::runtime::host_owners::RasterContextLock,
+    ) -> Box<crate::runtime::host_owners::ContextVisibility>;
     fn WorkerClientBecameNotVisible(
         &mut self,
-        lock: &mut B::ScopedRasterContextLock,
-        visibility: Option<Box<B::ContextVisibility>>,
+        lock: &mut crate::runtime::host_owners::RasterContextLock,
+        visibility: Option<Box<crate::runtime::host_owners::ContextVisibility>>,
     );
     fn DelegateSetNeedsCommitOnImplThread(
         &mut self,
         delegate: HostImplDelegateId,
-        reason: <B as super::input_services::InputHostTypes>::BeginMainFrameReason,
+        reason: crate::runtime::owner_types::BeginMainFrameReason,
     );
     fn DelegateRenewTreePriority(&mut self, delegate: HostImplDelegateId);
     fn TraceCanDrawReason(&self, reason: &'static str);
     fn ChildLocalSurfaceIdAllocatorCurrent<'a>(
         &self,
-        allocator: &'a B::ChildLocalSurfaceIdAllocator,
-    ) -> &'a <B as layerize_commit::CommitTypes>::LocalSurfaceId;
+        allocator: &'a crate::runtime::host_owners::ChildLocalSurfaceIdAllocator,
+    ) -> &'a crate::runtime::owner_types::LocalSurfaceId;
     fn FrameSequenceTrackerActiveTypes(
         &mut self,
-        trackers: &mut B::FrameSequenceTrackerCollection,
-    ) -> B::ActiveFrameSequenceTrackers;
+        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
+    ) -> crate::adapter::commit_types::ActiveFrameSequenceTrackers;
     fn TakeSavedEventsMetrics(
         &mut self,
-        manager: &mut B::EventsMetricsManager,
-    ) -> B::EventMetricsList;
-    fn SaveActiveEventMetrics(&mut self, manager: &mut B::EventsMetricsManager);
-    fn TrackersStartPinchZoom(&mut self, trackers: &mut B::FrameSequenceTrackerCollection);
-    fn TrackersStopPinchZoom(&mut self, trackers: &mut B::FrameSequenceTrackerCollection);
+        manager: &mut crate::runtime::host_owners::EventsMetricsManager,
+    ) -> Vec<crate::runtime::input::EventMetrics>;
+    fn SaveActiveEventMetrics(&mut self, manager: &mut crate::runtime::host_owners::EventsMetricsManager);
+    fn TrackersStartPinchZoom(&mut self, trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers);
+    fn TrackersStopPinchZoom(&mut self, trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers);
     fn DelegateSetHasActiveThreadedScroll(&mut self, delegate: HostImplDelegateId, active: bool);
     fn DelegateSetWaitingForScrollEvent(&mut self, delegate: HostImplDelegateId, waiting: bool);
     fn NewContentForCheckerboardedScrollsEnabled(&self) -> bool;
     fn NewContentForCheckerboardedScrollsPerScroll(&self) -> bool;
     fn RenderFrameMetadataObserverDidEndScroll(
         &mut self,
-        observer: &mut B::RenderFrameMetadataObserver,
+        observer: &mut crate::runtime::host_owners::RenderFrameMetadataObserver,
     );
     fn DelegateSetDeferBeginMainFrameFromImpl(&mut self, delegate: HostImplDelegateId, defer: bool);
     fn MutatorHasScrollLinkedAnimation(
         &self,
-        mutator: &<B as super::layer_tree_impl::LayerTreeTypes>::MutatorHost,
+        mutator: &crate::runtime::owner_types::MutatorHost,
         scroller: super::input_types::ElementId,
     ) -> bool;
-    fn SetDidScrollForMetrics(&mut self, manager: &mut B::EventsMetricsManager, did_scroll: bool);
+    fn SetDidScrollForMetrics(&mut self, manager: &mut crate::runtime::host_owners::EventsMetricsManager, did_scroll: bool);
     fn DelegateSetNeedsOneBeginImplFrameOnImplThread(&mut self, delegate: HostImplDelegateId);
     fn DelegateIsInsideDraw(&self, delegate: HostImplDelegateId) -> bool;
     fn DelegateSetNeedsRedrawOnImplThread(&mut self, delegate: HostImplDelegateId);
@@ -580,9 +407,6 @@ pub trait HostImplGlobalTileState {
     fn set_memory_limit_policy(&mut self, value: compositor_resource::resource_types::TileMemoryLimitPolicy);
 }
 
-// HostImpl chunk I adapter proposal. Merge these type/capability declarations
-// into adapter/layer_tree_host_impl.rs; add HostUIResourceTypes as a supertrait
-// of HostImplTypes. No UI-resource decision or management algorithm lives here.
 
 use super::layer_tree_impl::LayerTreeHostId;
 use std::sync::{Arc, Weak};
@@ -608,17 +432,6 @@ pub trait HostUIResourceImageInfo {
 pub use cc_raster::ui_resource::{
     HostUICanvas, HostUIPixmap, HostUISourceBitmap, HostUISurface,
 };
-pub trait HostUIResourceTypes: HostImplResourceTypes {
-    type UIBitmap: HostUIResourceBitmap;
-    type UISyncToken: Default;
-    type UIColorSpace;
-    type UIImageInfo: HostUIResourceImageInfo;
-    type UIImage;
-    type UISourceBitmap<'a>: HostUISourceBitmap<'a, Self::UIImageInfo, Self::UIImage>;
-    type UIScopedMapping: HostUISharedMapping;
-    type UISurface<'a>: HostUISurface<Self::UIImageInfo, Self::UIImage>;
-    type UITransferableResource;
-}
 /// Scope-owned one-shot equivalent of BindOnce(OnUIResourceReleased, AsWeakPtr,
 /// uid). It stores only a stable identity and lifetime token, never a host ref.
 pub struct HostUIResourceReleaseTask {
@@ -638,11 +451,11 @@ impl HostUIResourceReleaseTask {
             alive: Arc::downgrade(alive),
         }
     }
-    pub fn Run<B: HostUIResourceTypes>(
+    pub fn Run(
         self,
-        sync_token: &B::UISyncToken,
+        sync_token: &crate::runtime::resources::RasterSyncToken,
         lost: bool,
-        client: &mut dyn HostUIResourceReleaseClient<B>,
+        client: &mut dyn HostUIResourceReleaseClient,
     ) {
         let Some(_alive) = self.alive.upgrade() else {
             return;
@@ -655,81 +468,77 @@ impl HostUIResourceReleaseTask {
         client.OnUIResourceReleased(self.uid, sync_token, lost);
     }
 }
-pub trait HostUIResourceReleaseClient<B: HostUIResourceTypes> {
+pub trait HostUIResourceReleaseClient {
     fn OwnerId(&self) -> LayerTreeHostId;
     fn OnUIResourceReleased(
         &mut self,
         uid: super::layer_tree_impl::UIResourceId,
-        sync_token: &B::UISyncToken,
+        sync_token: &crate::runtime::resources::RasterSyncToken,
         lost: bool,
     );
 }
-pub trait HostUIResourceProvider<B: HostUIResourceTypes> {
+pub trait HostUIResourceProvider {
     fn ImportResource(
         &mut self,
-        resource: B::UITransferableResource,
+        resource: crate::runtime::resources::RasterTransferableResource,
         release: HostUIResourceReleaseTask,
-    ) -> <B as HostImplResourceTypes>::ResourceId;
+    ) -> crate::runtime::owner_types::ResourceId;
     /// May synchronously invoke stored once callbacks with this live client.
     /// The caller has already moved the UI data into the deleted map.
     fn RemoveImportedResource(
         &mut self,
-        id: <B as HostImplResourceTypes>::ResourceId,
-        client: &mut dyn HostUIResourceReleaseClient<B>,
+        id: crate::runtime::owner_types::ResourceId,
+        client: &mut dyn HostUIResourceReleaseClient,
     );
 }
 
-// Add these signatures to HostImplServices<B>. HostImplTypes must also imply
-// B::SharedImage: Clone + HostUISharedImage<B::UISyncToken>, <B as HostImplResourceTypes>::ResourceId:
-// Copy+Eq, and B::ClientResourceProvider: HostUIResourceProvider<B>.
-// Every method is a direct native GPU/Skia/platform operation, not a cc branch.
-pub trait HostUIResourceServices<B: HostImplTypes + HostUIResourceTypes> {
+pub trait HostUIResourceServices {
     fn TraceUIResourceEvent(&mut self, name: &'static str);
     fn UIResourceContextProviderExists(&self, sink: HostImplFrameSinkId) -> bool;
     fn UIResourceSharedImageInterfaceExists(&self, sink: HostImplFrameSinkId) -> bool;
     fn UIResourceSupportsScanoutSharedImages(&self, sink: HostImplFrameSinkId) -> bool;
     fn CanCreateNativeBufferForFormat(&self, format: SharedImageFormat) -> bool;
     fn ScaleToCeiledSize(&self, size: Size, scale: f32) -> Size;
-    fn SRGBColorSpace(&self) -> B::UIColorSpace;
+    fn SRGBColorSpace(&self) -> crate::runtime::resources::RasterColorSpace;
     fn CreateUIResourceSharedImageForSoftwareCompositor(
         &mut self,
         sink: HostImplFrameSinkId,
         format: SharedImageFormat,
         size: Size,
-        color_space: &B::UIColorSpace,
+        color_space: &crate::runtime::resources::RasterColorSpace,
         usage: HostUISharedImageUsage,
         debug_label: &'static str,
-    ) -> Option<B::SharedImage>;
-    fn MapUIResourceSharedImage(&mut self, image: &B::SharedImage) -> B::UIScopedMapping;
+    ) -> Option<crate::runtime::resources::RasterSharedImage>;
+    fn MapUIResourceSharedImage(&mut self, image: &crate::runtime::resources::RasterSharedImage) -> crate::runtime::host_resources::SharedMapping;
     fn CreateUIResourceSharedImage(
         &mut self,
         sink: HostImplFrameSinkId,
         format: SharedImageFormat,
         size: Size,
-        color_space: &B::UIColorSpace,
+        color_space: &crate::runtime::resources::RasterColorSpace,
         usage: HostUISharedImageUsage,
         debug_label: &'static str,
         pixels: &[u8],
-    ) -> Option<B::SharedImage>;
-    fn MakeN32Premul(&self, size: Size) -> B::UIImageInfo;
-    fn NewUIResourceSourceBitmap<'a>(&mut self) -> B::UISourceBitmap<'a>;
+    ) -> Option<crate::runtime::resources::RasterSharedImage>;
+    fn MakeN32Premul(&self, size: Size) -> crate::runtime::host_resources::UIImageInfo;
+    fn NewUIResourceSourceBitmap<'a>(&mut self) -> crate::runtime::host_resources::SourceBitmap<'a>;
     fn WrapUIResourcePixels<'a>(
         &mut self,
-        info: B::UIImageInfo,
+        info: crate::runtime::host_resources::UIImageInfo,
         pixels: &'a mut [u8],
         row_bytes: usize,
-    ) -> Option<B::UISurface<'a>>;
-    fn RasterUIResourceSurface<'a>(&mut self, info: B::UIImageInfo) -> Option<B::UISurface<'a>>;
+    ) -> Option<crate::runtime::host_resources::UISurface<'a>>;
+    fn RasterUIResourceSurface<'a>(&mut self, info: crate::runtime::host_resources::UIImageInfo) -> Option<crate::runtime::host_resources::UISurface<'a>>;
     fn MakeUITransferableResource(
         &mut self,
-        image: B::SharedImage,
-        sync_token: B::UISyncToken,
-    ) -> B::UITransferableResource;
+        image: crate::runtime::resources::RasterSharedImage,
+        sync_token: crate::runtime::resources::RasterSyncToken,
+    ) -> crate::runtime::resources::RasterTransferableResource;
     fn OnCanDrawStateChanged(&mut self, delegate: HostImplDelegateId, can_draw: bool);
     fn NotifyLatencyInfoSwapPromiseMonitor(
         &mut self,
         monitor: HostImplLatencyMonitorId,
-    ) -> Option<Box<B::SwapPromise>>;
+    ) -> Option<Box<crate::runtime::owner_types::SwapPromise>>;
     fn OptionalImplThreadTaskRunner(
         &self,
         provider: HostImplTaskRunnerProviderId,
@@ -770,11 +579,6 @@ pub struct HostImplNamedTrack {
     pub tree: Option<super::layer_tree_impl::LayerTreeId>,
 }
 
-// Chunk H adapter additions. Merge the indicated associated type/bounds/methods
-// into existing HostImplTypes/HostImplServices; this file owns no cc algorithm.
-// HostImplTypes additionally extends adapter::frame_data::FrameDataTypes.
-// LayerTreeTypes::SwapPromise additionally: adapter::commit_types::SwapPromise + 'static.
-// HostImplTypes adds: type HostTraceValue: HostTraceValue;
 
 // Source dependency: cc/trees/mutator_host.h:29-38 (shared cc value).
 pub use layerize_commit::mutator_host::HostAnimationTickResult;
@@ -793,15 +597,15 @@ pub trait HostTraceValue: crate::adapter::property_types::PropertyTrace {
     fn ToFormattedJSON(&self) -> String;
 }
 
-// Merge these method declarations into HostImplServices<B>.
-pub trait HostImplHServices<B: HostImplTypes> {
+// Merge these method declarations into HostImplServices.
+pub trait HostImplHServices {
     fn MutatorHasImplOnlyScrollAnimatingElement(
         &self,
-        host: &<B as crate::adapter::layer_tree_impl::LayerTreeTypes>::MutatorHost,
+        host: &crate::runtime::owner_types::MutatorHost,
     ) -> bool;
     fn MutatorHasImplOnlyAutoScrollAnimatingElement(
         &self,
-        host: &<B as crate::adapter::layer_tree_impl::LayerTreeTypes>::MutatorHost,
+        host: &crate::runtime::owner_types::MutatorHost,
     ) -> bool;
     // Source: cc/trees/layer_tree_host_impl.cc:5315-5325.
     // The actual animation owner is already held by this facet. Pass only the
@@ -811,43 +615,43 @@ pub trait HostImplHServices<B: HostImplTypes> {
         owner: crate::adapter::layer_tree_impl::LayerTreeHostId,
         time: crate::adapter::time::TimeTicks,
         is_active: bool,
-        events: Option<&mut B::HostMutatorEvents>,
+        events: Option<&mut crate::runtime::host_owners::MutatorEvents>,
         target: &mut dyn crate::adapter::animation_host::AnimationMutationTarget,
     ) -> HostAnimationTickResult;
     fn MutatorHasInvalidationAnimation(
         &self,
-        host: &<B as crate::adapter::layer_tree_impl::LayerTreeTypes>::MutatorHost,
+        host: &crate::runtime::owner_types::MutatorHost,
     ) -> bool;
     fn MutatorHasPropertyAnimation(
         &self,
-        host: &<B as crate::adapter::layer_tree_impl::LayerTreeTypes>::MutatorHost,
+        host: &crate::runtime::owner_types::MutatorHost,
     ) -> bool;
     fn MutatorHasViewTransition(
         &self,
-        host: &<B as crate::adapter::layer_tree_impl::LayerTreeTypes>::MutatorHost,
+        host: &crate::runtime::owner_types::MutatorHost,
     ) -> bool;
     fn MutatorUpdateAnimationState(
         &mut self,
         owner: crate::adapter::layer_tree_impl::LayerTreeHostId,
         start_ready: bool,
-        events: Option<&mut B::HostMutatorEvents>,
+        events: Option<&mut crate::runtime::host_owners::MutatorEvents>,
         target: &mut dyn crate::adapter::animation_host::AnimationMutationTarget,
     ) -> bool;
     fn MutatorActivateAnimations(
         &mut self,
         owner: crate::adapter::layer_tree_impl::LayerTreeHostId,
-        events: Option<&mut B::HostMutatorEvents>,
+        events: Option<&mut crate::runtime::host_owners::MutatorEvents>,
         target: &mut dyn crate::adapter::animation_host::AnimationMutationTarget,
     ) -> bool;
-    fn MutatorEventsIsEmpty(&self, events: &B::HostMutatorEvents) -> bool;
+    fn MutatorEventsIsEmpty(&self, events: &crate::runtime::host_owners::MutatorEvents) -> bool;
     fn TrackersStartSequence(
         &mut self,
-        trackers: &mut B::FrameSequenceTrackerCollection,
+        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
         kind: HostAnimationSequence,
     );
     fn TrackersStopSequence(
         &mut self,
-        trackers: &mut B::FrameSequenceTrackerCollection,
+        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
         kind: HostAnimationSequence,
     );
     fn DidCompletePageScaleAnimationOnImplThread(&mut self, delegate: HostImplDelegateId);
@@ -859,10 +663,10 @@ pub trait HostImplHServices<B: HostImplTypes> {
     fn SetVideoNeedsBeginFrames(&mut self, delegate: HostImplDelegateId, needs: bool);
     fn GlobalTileStateTreePriority(
         &self,
-        global: &B::GlobalTileState,
+        global: &crate::runtime::owner_types::GlobalTileState,
     ) -> crate::adapter::scheduler::TreePriority;
-    fn NewHostTraceValue(&self) -> Box<B::HostTraceValue>;
-    fn NewHostTraceValueJSON(&self) -> B::HostTraceValue;
+    fn NewHostTraceValue(&self) -> Box<crate::runtime::host::TraceValue>;
+    fn NewHostTraceValueJSON(&self) -> crate::runtime::host::TraceValue;
     fn HostTraceCategoryEnabled(&self, category: &str) -> bool;
     fn TraceTileDeletion(
         &self,
@@ -886,14 +690,14 @@ pub trait HostImplHServices<B: HostImplTypes> {
     );
     fn TileManagerBasicStateAsValueInto(
         &self,
-        manager: &B::TileManager,
-        value: &mut B::HostTraceValue,
+        manager: &crate::runtime::owner_types::TileManager,
+        value: &mut crate::runtime::host::TraceValue,
     );
     // viz::TracedValue::SetIDRef/Id external trace-format operation only.
     fn TraceSetHostIdRef(
         &self,
         id: crate::adapter::layer_tree_impl::LayerTreeHostId,
-        value: &mut B::HostTraceValue,
+        value: &mut crate::runtime::host::TraceValue,
         name: &str,
     );
 }
@@ -942,11 +746,11 @@ impl<V: HostTraceValue> crate::adapter::frame_data::FrameDataTraceJson for HostF
         self.0.ToFormattedJSON()
     }
 }
-pub struct HostFrameTraceServices<'a, B: HostImplTypes>(pub &'a dyn HostImplServices<B>);
-impl<B: HostImplTypes> crate::adapter::frame_data::FrameDataTraceServices
-    for HostFrameTraceServices<'_, B>
+pub struct HostFrameTraceServices<'a>(pub &'a dyn HostImplServices);
+impl crate::adapter::frame_data::FrameDataTraceServices
+    for HostFrameTraceServices<'_>
 {
-    type TracedValueJSON = HostFrameTraceJson<B::HostTraceValue>;
+    type TracedValueJSON = HostFrameTraceJson<crate::runtime::host::TraceValue>;
     fn GetClientNameForMetrics(&self) -> Option<&str> {
         self.0.GetClientNameForMetrics()
     }
@@ -964,149 +768,149 @@ use crate::cc::input::scrollbar::{ScrollbarOrientation, ScrollbarPart};
 /// The caller validates a resident ID and lends the actual canonical tree for
 /// this one call. Implementations forward to real layer methods; they retain
 /// no tree borrow and contain no compositor/input policy or copied layer data.
-pub trait HostImplLayerServices<B: HostImplTypes> {
+pub trait HostImplLayerServices {
     fn Layer_Scrollbar_orientation(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> ScrollbarOrientation;
     fn Layer_Scrollbar_scroll_element_id(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> ElementId;
     fn Layer_Scrollbar_OverlayScrollbarOpacity(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> f32;
     fn Layer_Scrollbar_UsesAuraOverlayAnimator(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> bool;
     fn Layer_Scrollbar_has_find_in_page_tickmarks(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> bool;
     fn Layer_Scrollbar_JumpOnTrackClick(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> bool;
     fn Layer_Scrollbar_current_pos(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> f32;
     fn Layer_Scrollbar_scroll_layer_length(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> f32;
     fn Layer_Scrollbar_ComputeThumbQuadRect(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> Rect;
     fn Layer_Scrollbar_SupportsDragSnapBack(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> bool;
     fn Layer_Scrollbar_ForwardTrackRect(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> Rect;
     fn Layer_Scrollbar_BackTrackRect(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> Rect;
     fn Layer_Scrollbar_BackButtonRect(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> Rect;
     fn Layer_Scrollbar_ForwardButtonRect(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> Rect;
     fn Layer_Scrollbar_ThumbThickness(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> i32;
     fn Layer_Scrollbar_ThumbLength(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> i32;
     fn Layer_Scrollbar_TrackLength(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> f32;
     fn Layer_Scrollbar_ScreenSpaceTransform(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
-    ) -> <B as layerize_commit::CommitTypes>::Transform;
+    ) -> crate::runtime::owner_types::Transform;
     fn Layer_Scrollbar_IdentifyScrollbarPart(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
         position: PointF,
     ) -> ScrollbarPart;
     fn Layer_Scrollbar_is_overlay_scrollbar(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> bool;
     fn Layer_Scrollbar_bounds(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> super::geometry::Size;
     fn Layer_Scrollbar_device_scale_factor(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> f32;
     fn Layer_Scrollbar_ComputeHitTestableExpandedThumbQuadRect(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> Rect;
     fn Layer_Scrollbar_thumb_thickness_scale_factor(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> f32;
     fn Layer_Scrollbar_SetThumbThicknessScaleFactor(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
         scale: f32,
     );
     fn Layer_Scrollbar_CanScrollOrientation(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
     ) -> bool;
     fn Layer_Scrollbar_SetOverlayScrollbarLayerOpacityAnimated(
         &mut self,
-        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
+        tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
         layer: &InputLayerId,
         opacity: f32,
         fade_out_animation: bool,
     );
 }
 
-use super::layer_tree_impl::{ElementListType, LayerTreeTypes};
+use super::layer_tree_impl::ElementListType;
 use super::time::TimeTicks;
 // Source dependency: cc/trees/mutator_host_delegate.h:27-32 (shared cc value).
 pub use layerize_commit::mutator_host::AnimationWorkletMutationState;
@@ -1134,18 +938,18 @@ pub struct FirstScrollTrackingPayload {
     pub event_creation: TimeTicks,
 }
 // Source dependency: cc/trees/layer_context.h:69-74.
-pub trait HostUnboundedLayerContext<B: HostImplTypes> {
+pub trait HostUnboundedLayerContext {
     fn SetUnboundedFrameSinkId(
         &mut self,
-        frame_sink: &<B::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
-        local: &<B as layerize_commit::CommitTypes>::LocalSurfaceId,
+        frame_sink: &<crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
+        local: &crate::runtime::owner_types::LocalSurfaceId,
     );
     fn DismissUnboundedFrameSink(&mut self);
-    fn SetUnboundedLocalSurfaceId(&mut self, local: &<B as layerize_commit::CommitTypes>::LocalSurfaceId);
+    fn SetUnboundedLocalSurfaceId(&mut self, local: &crate::runtime::owner_types::LocalSurfaceId);
 }
 // Direct delegate/platform forwarding only; all branching, native flash state,
 // scroll mutation and callback arithmetic are in translated chunk J.
-pub trait HostImplJServices<B: HostImplTypes> {
+pub trait HostImplJServices {
     // Source: cc/trees/layer_tree_host_impl.cc:6143.
     fn NotifyAnimationWorkletStateChange(
         &mut self,
@@ -1176,11 +980,11 @@ pub trait HostImplJServices<B: HostImplTypes> {
     fn UnboundedClientIdentity(
         &mut self,
         owner: LayerTreeHostId,
-    ) -> <B as crate::adapter::unbounded::UnboundedTypes>::ClientIdentity;
+    ) -> crate::runtime::host_types::UnboundedClientIdentity;
 }
 // Native borrow-only bridges are owned by the translated HostImpl writer:
 // WithActiveTree/WithPendingTree/WithRecycleTree(context, FnOnce(tree,live_context)).
-// WithInputHandler(context, FnOnce(Option<&mut B::InputHandler>,live_input_facade)).
+// WithInputHandler(context, FnOnce(Option<&mut crate::cc::input::input_handler::InputHandler>,live_input_facade)).
 // WithScrollbarAnimationController(id,context,FnOnce(Option<&mut controller>,client)).
 // WithScrollbarFlashControllers(context,FnOnce(&mut resident controller map,
 //     &mut flashed_scrollbars_, &mut previously_visible_scrollable_elements_,client)).
@@ -1209,14 +1013,14 @@ pub mod HostHitTestFlags {
     pub const kAsyncHitTestReasonCount: u32 = 3;
 }
 // Source dependency: components/viz/common/hit_test/hit_test_region_list.h:66-88.
-pub struct HostHitTestRegion<B: HostImplTypes> {
+pub struct HostHitTestRegion {
     pub flags: u32,
     pub async_hit_test_reasons: u32,
-    pub frame_sink_id: B::HitTestFrameSinkId,
+    pub frame_sink_id: crate::runtime::types::FrameSinkId,
     pub rect: RRectF,
-    pub transform: <B as layerize_commit::CommitTypes>::Transform,
+    pub transform: crate::runtime::owner_types::Transform,
 }
-impl<B: HostImplTypes> Default for HostHitTestRegion<B> {
+impl Default for HostHitTestRegion {
     fn default() -> Self {
         Self {
             flags: 0,
@@ -1228,14 +1032,14 @@ impl<B: HostImplTypes> Default for HostHitTestRegion<B> {
     }
 }
 // Source dependency: components/viz/common/hit_test/hit_test_region_list.h:90-123.
-pub struct HostHitTestRegionList<B: HostImplTypes> {
+pub struct HostHitTestRegionList {
     pub flags: u32,
     pub async_hit_test_reasons: u32,
     pub bounds: Rect,
-    pub transform: <B as layerize_commit::CommitTypes>::Transform,
-    pub regions: Vec<HostHitTestRegion<B>>,
+    pub transform: crate::runtime::owner_types::Transform,
+    pub regions: Vec<HostHitTestRegion>,
 }
-impl<B: HostImplTypes> Default for HostHitTestRegionList<B> {
+impl Default for HostHitTestRegionList {
     fn default() -> Self {
         Self {
             flags: 0,
@@ -1248,20 +1052,18 @@ impl<B: HostImplTypes> Default for HostHitTestRegionList<B> {
 }
 // Source consumers: cc/trees/layer_tree_host_impl.cc:3780-3930. Each query reads
 // the current native layer; this facade does not cache/copy a SurfaceLayer.
-pub trait HostImplHitTestLayer<B: LayerTreeTypes> {
+pub trait HostImplHitTestLayer {
     fn draws_content(&self) -> bool;
     /// Source IsSurfaceLayer()/static_cast<SurfaceLayerImpl*> share one actual
     /// subtype projection. Non-surface layers do not invent surface fields.
-    fn AsHitTestSurfaceLayer(&self) -> Option<&dyn HostHitTestSurfaceLayer<B>>;
+    fn AsHitTestSurfaceLayer(&self) -> Option<&dyn HostHitTestSurfaceLayer>;
     fn is_clipped(&self) -> bool;
 }
-pub trait HostHitTestSurfaceLayer<B: LayerTreeTypes> {
+pub trait HostHitTestSurfaceLayer {
     fn has_pointer_events_none(&self) -> bool;
     fn surface_hit_testable(&self) -> bool;
     fn surface_range_is_valid(&self) -> bool;
-    fn surface_range_end(&self) -> &<B as HostImplTypes>::HitTestSurfaceId
-    where
-        B: HostImplTypes;
+    fn surface_range_end(&self) -> &crate::runtime::types::SurfaceId  ;
 }
 // Source dependency: components/viz/common/surfaces/surface_id.h frame_sink_id().
 pub trait HostHitTestSurfaceId {
@@ -1311,19 +1113,19 @@ pub trait HostRasterContextLock {
 }
 // Extend HostImplServices with this live facet. No callback below makes cc state
 // decisions; canonical frame/damage/input/animation code owns all sequencing.
-pub trait HostImplEServices<B: HostImplTypes> {
+pub trait HostImplEServices {
     fn ScaleToEnclosingRect(&self, rect: Rect, scale: f32) -> Rect;
     fn IsLowEndDevice(&self) -> bool;
-    fn FrameTokenValue(&self, token: &B::FrameTokenGenerator) -> u32;
+    fn FrameTokenValue(&self, token: &crate::runtime::metadata::FrameTokenGenerator) -> u32;
     fn BeginFrameTrace(&mut self) -> &mut dyn crate::adapter::trace_sink::TraceSink;
     fn TrackersNotifyBeginImplFrame(
         &mut self,
-        trackers: &mut B::FrameSequenceTrackerCollection,
+        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
         args: &crate::adapter::begin_frame::BeginFrameArgs,
     );
     fn ReportingSetNeedsRasterPropertiesAnimated(
         &mut self,
-        reporter: &mut B::CompositorFrameReportingController,
+        reporter: &mut crate::runtime::host_metrics::ReportingController,
         animated: bool,
     );
     fn DevtoolsDidBeginFrame(
@@ -1334,12 +1136,12 @@ pub trait HostImplEServices<B: HostImplTypes> {
     );
     fn LocalSurfaceIdIsNewerThan(
         &self,
-        target: &<B as layerize_commit::CommitTypes>::LocalSurfaceId,
-        upcoming: &<B as layerize_commit::CommitTypes>::LocalSurfaceId,
+        target: &crate::runtime::owner_types::LocalSurfaceId,
+        upcoming: &crate::runtime::owner_types::LocalSurfaceId,
     ) -> bool;
     fn TrackersNotifyFrameEnd(
         &mut self,
-        trackers: &mut B::FrameSequenceTrackerCollection,
+        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
         current: &crate::adapter::begin_frame::BeginFrameArgs,
         args: &crate::adapter::begin_frame::BeginFrameArgs,
     );
@@ -1354,11 +1156,11 @@ pub trait HostImplEServices<B: HostImplTypes> {
         ack: &crate::runtime::frame::BeginFrameAck,
         reason: crate::cc::scheduler::scheduler::FrameSkippedReason,
     );
-    fn DropSavedEventMetricsForNoFrameUpdate(&mut self, manager: &mut B::EventsMetricsManager);
+    fn DropSavedEventMetricsForNoFrameUpdate(&mut self, manager: &mut crate::runtime::host_owners::EventsMetricsManager);
     fn DidChangeBeginFrameSourcePaused(&mut self, delegate: HostImplDelegateId, paused: bool);
     fn SynchronousTaskGraphRunnerRunUntilIdle(
         &mut self,
-        runner: &mut B::SynchronousTaskGraphRunner,
+        runner: &mut std::sync::Arc<crate::cc::raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner<crate::cc::tiles::tile_manager::RasterCompletion>>,
     );
     fn TraceBuildHitTestData(&self);
 }
@@ -1370,16 +1172,16 @@ pub trait HostImplEServices<B: HostImplTypes> {
 //     id,&self.transform_tree_,&self.cached_data_)
 // }
 
-pub enum HostRasterTaskGraphRunner<'a, B: HostImplTypes> {
+pub enum HostRasterTaskGraphRunner<'a> {
     Injected(HostImplTaskGraphRunnerId),
-    Synchronous(&'a B::SynchronousTaskGraphRunner),
+    Synchronous(&'a std::sync::Arc<crate::cc::raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner<crate::cc::tiles::tile_manager::RasterCompletion>>),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HostSharedImageInterfaceId(pub u64);
-pub trait HostImplFServices<B: HostImplTypes> {
+pub trait HostImplFServices {
     fn DelegateDidLoseLayerTreeFrameSink(&mut self, delegate: HostImplDelegateId);
-    fn LagTrackingClear(&mut self, lag: &mut B::AverageLagTrackingManager);
-    fn FrameSorterReset(&mut self, sorter: &mut B::FrameSorter, reset_fcp: bool);
+    fn LagTrackingClear(&mut self, lag: &mut crate::runtime::host_owners::AverageLagTrackingManager);
+    fn FrameSorterReset(&mut self, sorter: &mut crate::runtime::owner_types::FrameSorter, reset_fcp: bool);
     // Source lambda is evaluated at most once, and only when trace event is enabled.
     fn TraceActivateSyncTree(
         &self,
@@ -1388,46 +1190,46 @@ pub trait HostImplFServices<B: HostImplTypes> {
     fn TracePendingTreeActivated(
         &self,
         tree: LayerTreeId,
-        local: &<B as layerize_commit::CommitTypes>::LocalSurfaceId,
+        local: &crate::runtime::owner_types::LocalSurfaceId,
     );
     fn TraceTreeSynchronization(&self, name: &str, count: Option<usize>);
     fn PromoteScrollTimelinesPendingToActive(
         &mut self,
-        mutator: &mut <B as LayerTreeTypes>::MutatorHost,
+        mutator: &mut crate::runtime::owner_types::MutatorHost,
     );
     fn InvalidPreviousSurfaceScreenshot(&self);
     fn DelegateDidActivateSyncTree(&mut self, delegate: HostImplDelegateId);
-    fn RunTreeActivationCallback(&mut self, callback: &<B as HostImplTypes>::RepeatingClosure);
-    fn VerboseLogActivatedTree(&self, tree: &LayerTreeImpl<B>);
+    fn RunTreeActivationCallback(&mut self, callback: &crate::adapter::task_runner::RepeatingClosure);
+    fn VerboseLogActivatedTree(&self, tree: &LayerTreeImpl);
     fn ReportingSetVisible(
         &mut self,
-        reporting: &mut B::CompositorFrameReportingController,
+        reporting: &mut crate::runtime::host_metrics::ReportingController,
         visible: bool,
     );
     fn LayerContextSetVisible(
         &mut self,
-        layer_context: &mut <B as HostImplTypes>::LayerContext,
+        layer_context: &mut crate::runtime::host_owners::LayerContext,
         visible: bool,
     );
     fn ResourceProviderSetVisible(
         &mut self,
-        provider: &mut B::ClientResourceProvider,
+        provider: &mut crate::runtime::owner_types::ClientResourceProvider,
         visible: bool,
     );
-    fn ImageDecodeFactory(&self) -> &B::ImageDecodeFactory;
+    fn ImageDecodeFactory(&self) -> &crate::runtime::host_owners::ImageDecodeFactory;
     fn ImageDecodeContextProvider(
         &self,
         provider: Option<HostImplContextProviderId>,
-    ) -> <B::ImageDecodeFactory as HostImplImageDecodeFactory>::RasterContextProvider;
+    ) -> <crate::runtime::host_owners::ImageDecodeFactory as HostImplImageDecodeFactory>::RasterContextProvider;
     fn ImageDecodeDarkModeFilter(
         &self,
         id: Option<HostImplDarkModeFilterId>,
-    ) -> Option<&<B::ImageDecodeFactory as HostImplImageDecodeFactory>::DarkModeFilter>;
+    ) -> Option<&<crate::runtime::host_owners::ImageDecodeFactory as HostImplImageDecodeFactory>::DarkModeFilter>;
     fn CreateRasterQueryQueue(
         &mut self,
         worker: HostImplContextProviderId,
-    ) -> Box<B::RasterQueryQueue>;
-    fn CreateSynchronousTaskGraphRunner(&mut self) -> Box<B::SynchronousTaskGraphRunner>;
+    ) -> Box<crate::runtime::host_owners::RasterQueryQueue>;
+    fn CreateSynchronousTaskGraphRunner(&mut self) -> Box<std::sync::Arc<crate::cc::raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner<crate::cc::tiles::tile_manager::RasterCompletion>>>;
     fn FrameSinkSharedImageInterface(
         &self,
         sink: HostImplFrameSinkId,
@@ -1440,7 +1242,7 @@ pub trait HostImplFServices<B: HostImplTypes> {
         &mut self,
         interface: HostSharedImageInterfaceId,
         is_software: bool,
-    ) -> Box<B::RasterBufferProvider>;
+    ) -> Box<crate::runtime::host_owners::RasterBufferProvider>;
     fn CreateGpuRasterBufferProvider(
         &mut self,
         interface: HostSharedImageInterfaceId,
@@ -1448,8 +1250,8 @@ pub trait HostImplFServices<B: HostImplTypes> {
         worker: HostImplContextProviderId,
         overlay_candidate: bool,
         max_tile_size: Size,
-        queries: Option<&B::RasterQueryQueue>,
-    ) -> Box<B::RasterBufferProvider>;
+        queries: Option<&crate::runtime::host_owners::RasterQueryQueue>,
+    ) -> Box<crate::runtime::host_owners::RasterBufferProvider>;
     fn MissingWorkerContextForcingZeroCopy(&self);
     fn CreateOneCopyRasterBufferProvider(
         &mut self,
@@ -1460,12 +1262,12 @@ pub trait HostImplFServices<B: HostImplTypes> {
         use_partial_raster: bool,
         max_staging_bytes: i32,
         overlay_candidate: bool,
-    ) -> Box<B::RasterBufferProvider>;
+    ) -> Box<crate::runtime::host_owners::RasterBufferProvider>;
 }
 // This trace-only live adapter has no main-thread layer owner or fallback path.
-pub struct HostPendingSynchronizationTrace<'a, B: HostImplTypes>(pub &'a dyn HostImplServices<B>);
-impl<B: HostImplTypes> layerize_commit::main_callbacks::SynchronizationTrace
-    for HostPendingSynchronizationTrace<'_, B>
+pub struct HostPendingSynchronizationTrace<'a>(pub &'a dyn HostImplServices);
+impl layerize_commit::main_callbacks::SynchronizationTrace
+    for HostPendingSynchronizationTrace<'_>
 {
     fn TraceScope(&self, name: &str, count: Option<usize>) {
         self.0.TraceTreeSynchronization(name, count);
@@ -1475,19 +1277,19 @@ impl<B: HostImplTypes> layerize_commit::main_callbacks::SynchronizationTrace
 use super::layer_tree_impl::LayerTreeId;
 use crate::cc::trees::layer_tree_impl::LayerTreeImpl;
 
-pub trait HostImplAServices<B: HostImplTypes> {
+pub trait HostImplAServices {
     fn TraceHostImplAEvent(&self, name: &'static str);
     fn DelegateDidPrepareTiles(&mut self, delegate: HostImplDelegateId);
     fn CreateLatencyInfoSwapPromiseMonitor(
         &mut self,
-        latency: Option<&mut B::LatencyInfo>,
+        latency: Option<&mut crate::runtime::input::LatencyInfo>,
         owner: HostImplWeak,
-    ) -> Box<B::LatencyInfoSwapPromiseMonitor>;
+    ) -> Box<dyn crate::runtime::input::LatencyInfoSwapPromiseMonitor>;
     fn GetScopedEventMetricsMonitor(
         &mut self,
-        manager: &mut B::EventsMetricsManager,
-        callback: B::EventMetricsDoneCallback,
-    ) -> Box<B::EventMetricsScopedMonitor>;
+        manager: &mut crate::runtime::host_owners::EventsMetricsManager,
+        callback: crate::runtime::input::EventMetricsDoneCallback,
+    ) -> Box<dyn crate::runtime::input::EventMetricsScopedMonitor>;
 }
 
 pub trait HostImplBrowserControlsServices {
@@ -1500,23 +1302,10 @@ pub trait HostImplBrowserControlsServices {
 // Integrated HostImpl source chunks B/C/G typed boundaries.
 pub mod host_impl_chunk_b {
     use super::*;
-    // B external typed boundary proposals. No cc management algorithm lives here.
-    // Stronger external payload constraints belong only to HostImplTypes:
-    // + LayerTreeTypes<Layer:HostDrawLayer<Self>+HostImplLayer<
-    //     Transform=<Self as layerize_commit::CommitTypes>::Transform,
-    //     RegionBackend=<Self as layerize_commit::CommitTypes>::RegionBackend>,
-    //     RenderSurface:HostDrawSurface<Self>>
-    // + FrameDataTypes<RenderPass:HostDrawPass<Self>,SurfaceId:Clone>.
-    // HostImplTypes adds type RenderPassId:Copy+Ord+From<u64>;
-    // type SharedQuadStateHandle:Copy; type DrawQuadHandle:Copy;
-    // Existing ThrottleContext adds exact associated equality constraints:
-    // Transform=<Self as layerize_commit::CommitTypes>::Transform, PassId=Self::RenderPassId,
-    // PassHandle=HostRenderPassLocation, Pass=Self::RenderPass.
-    // HostImplServices extends HostImplBServices<B>.
     use crate::adapter::{
         draw_property::ViewTransitionToken,
         geometry::Rect,
-        layer_tree_impl::{Color4f, LayerTreeId, LayerTreeTypes, PropertyTreesFor},
+        layer_tree_impl::{Color4f, LayerTreeId, PropertyTreesFor},
         property_types::ViewTransitionElementResourceId,
     };
     use crate::cc::{
@@ -1530,15 +1319,14 @@ pub mod host_impl_chunk_b {
     use std::collections::BTreeSet;
     // Pure split of original LTI fields. Constructor belongs to LTI, whose private
     // fields are borrowed here; it performs no rendering/layout decision.
-    pub struct RenderPassState<'a, B: LayerTreeTypes> {
+    pub struct RenderPassState<'a> {
         pub tree_id: LayerTreeId,
-        pub layer_list: &'a mut B::LayerList,
-        pub property_trees: &'a mut PropertyTreesFor<B>,
+        pub layer_list: &'a mut crate::runtime::owner_types::LayerList,
+        pub property_trees: &'a mut PropertyTreesFor,
         pub render_surface_list: &'a [i32],
-        pub unoccluded_screen_space_region: &'a Region<B::RegionBackend>,
+        pub unoccluded_screen_space_region: &'a Region<crate::runtime::owner_types::RegionBackend>,
     }
-    impl<B: LayerTreeTypes> IteratorContext for RenderPassState<'_, B> {
-        type Types = B;
+    impl IteratorContext for RenderPassState<'_> {
         fn id(&self) -> LayerTreeId {
             self.tree_id
         }
@@ -1546,7 +1334,7 @@ pub mod host_impl_chunk_b {
             use crate::adapter::layer_tree_impl::LayerTreeLayerList;
             self.layer_list.len()
         }
-        fn LayerAtReverseIndex(&self, index: usize) -> Option<&B::Layer> {
+        fn LayerAtReverseIndex(&self, index: usize) -> Option<&crate::runtime::owner_types::Layer> {
             use crate::adapter::layer_tree_impl::LayerTreeLayerList;
             let len = self.layer_list.len();
             if index < len {
@@ -1555,12 +1343,12 @@ pub mod host_impl_chunk_b {
                 None
             }
         }
-        fn property_trees(&self) -> &PropertyTreesFor<B> {
+        fn property_trees(&self) -> &PropertyTreesFor {
             self.property_trees
         }
     }
-    impl<B: LayerTreeTypes> crate::adapter::frame_data::FrameDataSurfaceList
-        for RenderPassState<'_, B>
+    impl crate::adapter::frame_data::FrameDataSurfaceList
+        for RenderPassState<'_>
     {
         fn ActiveTreeId(&self) -> LayerTreeId {
             self.tree_id
@@ -1576,40 +1364,40 @@ pub mod host_impl_chunk_b {
         kCompositorRenderPass,
         Other,
     }
-    pub trait HostDrawPass<B: HostImplTypes>:
+    pub trait HostDrawPass:
         crate::adapter::throttle::ThrottlePass<
-        <B as layerize_commit::CommitTypes>::Transform,
-        B::RenderPassId,
-        <B::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
+        crate::runtime::owner_types::Transform,
+        crate::runtime::owner_types::RenderPassId,
+        <crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
     >
     {
         fn Create() -> Box<Self>;
         fn SetNew(
             &mut self,
-            id: B::RenderPassId,
+            id: crate::runtime::owner_types::RenderPassId,
             output: Rect,
             damage: Rect,
-            transform: <B as layerize_commit::CommitTypes>::Transform,
+            transform: crate::runtime::owner_types::Transform,
         );
         fn set_damage_rect(&mut self, rect: Rect);
         fn set_has_transparent_background(&mut self, value: bool);
-        fn copy_requests(&self) -> &Vec<Box<B::CopyOutputRequest>>;
-        fn copy_requests_mut(&mut self) -> &mut Vec<Box<B::CopyOutputRequest>>;
+        fn copy_requests(&self) -> &Vec<Box<crate::runtime::owner_types::CopyOutputRequest>>;
+        fn copy_requests_mut(&mut self) -> &mut Vec<Box<crate::runtime::owner_types::CopyOutputRequest>>;
         fn quad_count(&self) -> usize;
         fn quad_material(&self, index: usize) -> HostQuadMaterial;
         fn quad_shared_element_resource_id(&self, index: usize) -> ViewTransitionElementResourceId;
-        fn quad_render_pass_id(&self, index: usize) -> Option<B::RenderPassId>;
+        fn quad_render_pass_id(&self, index: usize) -> Option<crate::runtime::owner_types::RenderPassId>;
         fn EraseQuadAndInvalidateAllPointers(&mut self, index: usize);
         fn quad_has_shared_quad_state(&self, index: usize) -> bool;
         fn subtree_capture_id_is_valid(&self) -> bool;
         fn filters_is_empty(&self) -> bool;
         fn backdrop_filters_is_empty(&self) -> bool;
         fn view_transition_element_resource_id(&self) -> ViewTransitionElementResourceId;
-        fn CreateAndAppendSharedQuadState(&mut self) -> B::SharedQuadStateHandle;
+        fn CreateAndAppendSharedQuadState(&mut self) -> crate::runtime::owner_types::SharedQuadStateHandle;
         fn SetSharedQuadStateAll(
             &mut self,
-            state: B::SharedQuadStateHandle,
-            transform: <B as layerize_commit::CommitTypes>::Transform,
+            state: crate::runtime::owner_types::SharedQuadStateHandle,
+            transform: crate::runtime::owner_types::Transform,
             quad_layer_rect: Rect,
             visible_quad_layer_rect: Rect,
             mask_filter_info: crate::adapter::property_types::MaskFilterInfo,
@@ -1621,49 +1409,49 @@ pub mod host_impl_chunk_b {
             layer_id: u32,
             fast_rounded_corner: bool,
         );
-        fn CreateAndAppendSolidColorDrawQuad(&mut self) -> B::DrawQuadHandle;
+        fn CreateAndAppendSolidColorDrawQuad(&mut self) -> crate::runtime::owner_types::DrawQuadHandle;
         fn SolidColorDrawQuadSetNew(
             &mut self,
-            quad: B::DrawQuadHandle,
-            state: B::SharedQuadStateHandle,
+            quad: crate::runtime::owner_types::DrawQuadHandle,
+            state: crate::runtime::owner_types::SharedQuadStateHandle,
             rect: Rect,
             visible: Rect,
             color: Color4f,
             force_anti_aliasing_off: bool,
         );
     }
-    pub trait HostDrawSurface<B: HostImplTypes> {
+    pub trait HostDrawSurface {
         fn GetDamageRect(&self) -> Rect;
         fn contributes_to_drawn_surface(&self) -> bool;
         fn ViewTransitionElementResourceId(
             &self,
-            trees: &PropertyTreesFor<B>,
+            trees: &PropertyTreesFor,
         ) -> ViewTransitionElementResourceId;
         fn CreateViewTransitionCaptureRenderPass(
             &self,
             tokens: &BTreeSet<ViewTransitionToken>,
             c: &mut crate::runtime::surface::RenderPassContext<'_, '_>,
-        ) -> Box<B::RenderPass>;
+        ) -> Box<crate::runtime::owner_types::RenderPass>;
         fn CreateRenderPass(
             &self,
             tokens: &BTreeSet<ViewTransitionToken>,
             c: &mut crate::runtime::surface::RenderPassContext<'_, '_>,
-        ) -> Box<B::RenderPass>;
-        fn render_pass_id(&self) -> B::RenderPassId;
-        fn view_transition_capture_render_pass_id(&self) -> B::RenderPassId;
-        fn HasCopyRequest(&self, trees: &PropertyTreesFor<B>) -> bool;
+        ) -> Box<crate::runtime::owner_types::RenderPass>;
+        fn render_pass_id(&self) -> crate::runtime::owner_types::RenderPassId;
+        fn view_transition_capture_render_pass_id(&self) -> crate::runtime::owner_types::RenderPassId;
+        fn HasCopyRequest(&self, trees: &PropertyTreesFor) -> bool;
         fn AppendQuads(
             &self,
             c: &AppendQuadsContext,
-            target: &mut B::RenderPass,
-            data: &mut AppendQuadsData<B::SurfaceId>,
+            target: &mut crate::runtime::owner_types::RenderPass,
+            data: &mut AppendQuadsData<crate::runtime::owner_types::SurfaceId>,
             surface_context: &crate::runtime::surface::RenderPassContext<'_, '_>,
         );
-        fn draw_transform(&self) -> &<B as layerize_commit::CommitTypes>::Transform;
+        fn draw_transform(&self) -> &crate::runtime::owner_types::Transform;
     }
-    pub trait HostDrawLayer<B: HostImplTypes>:
+    pub trait HostDrawLayer:
         crate::adapter::throttle::ThrottleLayer<
-        <B::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
+        <crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
     >
     {
         // Tracked-element lists stay native; caller iterates live borrowed flags.
@@ -1678,7 +1466,7 @@ pub mod host_impl_chunk_b {
         // All selected resident subtypes inherit LayerImpl::WillDraw, whose
         // source provider argument is unused (cc/layers/layer_impl.cc:279-301).
         // Actual resource use is obtained inside the live Picture context.
-        fn WillDraw(&mut self, mode: DrawMode, context: &mut B::PictureLayerContext<'_>) -> bool;
+        fn WillDraw(&mut self, mode: DrawMode, context: &mut crate::runtime::owner_types::PictureLayerContext<'_>) -> bool;
         fn layer_tree_impl_id(&self) -> LayerTreeId;
         fn NotifyKnownResourceIdsBeforeAppendQuads(
             &mut self,
@@ -1687,18 +1475,18 @@ pub mod host_impl_chunk_b {
         fn AppendQuads(
             &mut self,
             c: &AppendQuadsContext,
-            target: &mut B::RenderPass,
-            data: &mut AppendQuadsData<B::SurfaceId>,
-            context: &mut B::PictureLayerContext<'_>,
+            target: &mut crate::runtime::owner_types::RenderPass,
+            data: &mut AppendQuadsData<crate::runtime::owner_types::SurfaceId>,
+            context: &mut crate::runtime::owner_types::PictureLayerContext<'_>,
         );
-        fn HasMissingTiles(&self, context: &mut B::PictureLayerContext<'_>) -> bool;
+        fn HasMissingTiles(&self, context: &mut crate::runtime::owner_types::PictureLayerContext<'_>) -> bool;
         fn screen_space_transform_is_animating(&self) -> bool;
         fn ComputeCheckerboardedNeedsRecord(
             &mut self,
-            context: &mut B::PictureLayerContext<'_>,
+            context: &mut crate::runtime::owner_types::PictureLayerContext<'_>,
         ) -> bool;
     }
-    pub trait HostImplBServices<B: HostImplTypes> {
+    pub trait HostImplBServices {
         fn TraceEmptyDamageRect(&self);
         fn TraceCalculateRenderPassesBegin(&self, size: u64, requires_high_res: bool);
         fn TraceCalculateRenderPassesEnd(
@@ -1712,10 +1500,10 @@ pub mod host_impl_chunk_b {
         fn DumpWillBeCheck(&self, condition: bool, message: &str);
         fn AddVisibleContentArea(&mut self, stats: HostImplRenderingStatsId, area: i64);
         fn AddApproximatedVisibleContentArea(&mut self, stats: HostImplRenderingStatsId, area: i64);
-        fn TickWorkletAnimations(&mut self, host: &mut <B as LayerTreeTypes>::MutatorHost);
+        fn TickWorkletAnimations(&mut self, host: &mut crate::runtime::owner_types::MutatorHost);
         fn TracePrepareToDraw(&self, source_frame_number: i32);
         fn VerboseLogFrame(&self, frame: &FrameData);
-        fn BeginMainFrameReasonScroll(&self) -> <B as LayerTreeTypes>::BeginMainFrameReason;
+        fn BeginMainFrameReasonScroll(&self) -> crate::runtime::owner_types::BeginMainFrameReason;
         // Geometry formatting operations, never cc culling/damage algorithms.
         fn RectOutset(&self, rect: &mut Rect, amount: i32);
         fn RectInsetsString(&self, outer: Rect, inner: Rect) -> String;
@@ -1729,7 +1517,7 @@ pub mod host_impl_chunk_b {
         Boolean(bool),
         Number(u64),
     }
-    // LTI pure split accessor proposal: fn RenderPassState(&mut self)->RenderPassState<'_,B>.
+    // LTI pure split accessor proposal: fn RenderPassState(&mut self)->RenderPassState<'_>.
     // LTI shared scoped_refptr getters proposal: SharedPageScaleFactor() and
     // SharedTopControlsShownRatio()/SharedBottomControlsShownRatio() return Rc clones
     // of those three source scoped_refptr values only, never trees/siblings.
@@ -1740,13 +1528,13 @@ pub mod host_impl_chunk_b {
         Unbounded(usize),
     }
     impl HostRenderPassLocation {
-        pub fn get<'a, B: HostImplTypes>(self, frame: &'a FrameData) -> &'a crate::runtime::owner_types::RenderPass {
+        pub fn get<'a>(self, frame: &'a FrameData) -> &'a crate::runtime::owner_types::RenderPass {
             match self {
                 Self::Bounded(i) => &frame.render_passes[i],
                 Self::Unbounded(i) => &frame.unbounded_render_passes[i],
             }
         }
-        pub fn get_mut<'a, B: HostImplTypes>(
+        pub fn get_mut<'a>(
             self,
             frame: &'a mut FrameData,
         ) -> &'a mut crate::runtime::owner_types::RenderPass {
@@ -1756,33 +1544,29 @@ pub mod host_impl_chunk_b {
             }
         }
     }
-    pub struct BorrowedFrameThrottle<'a, B: HostImplTypes> {
+    pub struct BorrowedFrameThrottle<'a> {
         frame: &'a FrameData,
-        _family: std::marker::PhantomData<fn() -> B>,
     }
-    impl<'a, B: HostImplTypes> BorrowedFrameThrottle<'a, B> {
+    impl<'a> BorrowedFrameThrottle<'a> {
         pub fn new(frame: &'a FrameData) -> Self {
-            Self {
-                frame,
-                _family: std::marker::PhantomData,
-            }
+            Self { frame }
         }
     }
-    impl<B: HostImplTypes> crate::adapter::throttle::ThrottleTypes for BorrowedFrameThrottle<'_, B> {
-        type Transform = <B as layerize_commit::CommitTypes>::Transform;
-        type PassId = B::RenderPassId;
+    impl crate::adapter::throttle::ThrottleTypes for BorrowedFrameThrottle<'_> {
+        type Transform = crate::runtime::owner_types::Transform;
+        type PassId = crate::runtime::owner_types::RenderPassId;
         type FrameSinkId =
-            <B::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId;
+            <crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId;
         type PassHandle = HostRenderPassLocation;
-        type Pass = B::RenderPass;
+        type Pass = crate::runtime::owner_types::RenderPass;
     }
-    impl<B: HostImplTypes> crate::adapter::throttle::ThrottleContext for BorrowedFrameThrottle<'_, B> {
+    impl crate::adapter::throttle::ThrottleContext for BorrowedFrameThrottle<'_> {
         fn pass(&self, id: Self::PassHandle) -> &Self::Pass {
-            id.get::<B>(self.frame)
+            id.get(self.frame)
         }
     }
     // Exact LTI pure split accessor body proposal:
-    // pub fn RenderPassState(&mut self)->RenderPassState<'_,B> {
+    // pub fn RenderPassState(&mut self)->RenderPassState<'_> {
     //   debug_assert!(!self.needs_update_draw_properties_);
     //   RenderPassState { tree_id:self.id,layer_list:&mut self.layer_list_,
     //     property_trees:&mut self.property_trees_,render_surface_list:&self.render_surface_list_,
@@ -1792,8 +1576,8 @@ pub mod host_impl_chunk_b {
     // return Rc::clone of corresponding three source scoped_refptr members.
 
     // Canonical FrameData non-owning surface-list pointer resolution, live only.
-    impl<B: LayerTreeTypes> crate::adapter::frame_data::FrameDataSurfaceList
-        for crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>
+    impl crate::adapter::frame_data::FrameDataSurfaceList
+        for crate::cc::trees::layer_tree_impl::LayerTreeImpl
     {
         fn ActiveTreeId(&self) -> LayerTreeId {
             self.id
@@ -1815,10 +1599,9 @@ pub mod host_impl_chunk_c {
         image_animation::{PaintImageId, WhichTree},
         layer_tree_host_impl::{
             ContentColorUsage, HostImplContextProviderId, HostImplDelegateId, HostImplFrameSinkId,
-            HostImplTaskRunnerId, HostImplTypes, HostImplWeak, HostUIResourceReleaseClient,
+            HostImplTaskRunnerId, HostImplWeak, HostUIResourceReleaseClient,
         },
-        layer_tree_impl::LayerTreeTypes,
-        property_types::ViewTransitionElementResourceId,
+        layer_tree_impl::property_types::ViewTransitionElementResourceId,
         time::TimeDelta,
     };
     use crate::cc::trees::presentation_time_callback_buffer::PendingCallbacks;
@@ -1857,12 +1640,12 @@ pub mod host_impl_chunk_c {
         fn layer_id(&self) -> i32;
         fn required_for_draw(&self) -> bool;
     }
-    pub trait HostTileLayer<B: HostImplTypes> {
+    pub trait HostTileLayer {
         fn NotifyTileStateChanged(
             &mut self,
-            tile: &B::Tile,
+            tile: &crate::runtime::owner_types::Tile,
             update_damage: bool,
-            context: &mut B::PictureLayerContext<'_>,
+            context: &mut crate::runtime::owner_types::PictureLayerContext<'_>,
         );
     }
     pub trait PictureLayerDisplayRead {
@@ -1891,23 +1674,6 @@ pub mod host_impl_chunk_c {
     // Source dependency: components/viz/common/view_transition_element_resource_id.h.
     pub type HostViewTransitionElementResourceRects =
         HashMap<ViewTransitionElementResourceId, RectF>;
-    // Required HostImplTypes supertrait. Shared original associated types additionally
-    // require ColorSpace:HostColorSpace, ColorSpaceCache:HostColorSpaceCache<ColorSpace>,
-    // DisplayColorSpaces:HostDisplayColorSpaces<ColorSpace>, Layer:HostTileLayer<Self>,
-    // DisplayItemList:HostDisplayItemList,
-    // PictureLayer:HostTilePictureLayer, HostFrameTimingDetails:Clone, and
-    // Host field uses the concrete HostViewTransitionElementResourceRects alias;
-    // remove the obsolete ViewTransitionElementResourceRects associated type.
-    pub trait HostImplCTypes {
-        type PaintImage: HostDecodePaintImage;
-        type Tile: HostTile;
-        type CustomTrackerResults;
-        type EventLatencyData;
-    }
-    // Source: cc/trees/layer_tree_host_impl.cc:2208-2215,2257-2262.
-    // The platform queues this once payload. On execution the root validates weak
-    // identity and dispatches RunPostedCompositorTask synchronously on that sequence.
-    // Copying details copies only the native Viz feedback value, never a tree/host.
     pub struct HostImplPostedCompositorTask<D> {
         pub target: HostImplWeak,
         pub kind: HostImplPostedCompositorTaskKind<D>,
@@ -1918,22 +1684,22 @@ pub mod host_impl_chunk_c {
     }
     // Only direct native service calls. Queue arguments are live iterator borrows;
     // any required tile identity retention belongs to the existing tile owner.
-    pub trait HostImplCServices<B: HostImplTypes>: HostImplResourceReturnServices<B> {
+    pub trait HostImplCServices: HostImplResourceReturnServices {
         fn TraceHostImplCEvent(&mut self, category: &'static str, name: &'static str);
         fn LayerContextSetTargetLocalSurfaceId(
             &mut self,
-            context: &mut <B as HostImplTypes>::LayerContext,
-            id: &<B as layerize_commit::CommitTypes>::LocalSurfaceId,
+            context: &mut crate::runtime::host_owners::LayerContext,
+            id: &crate::runtime::owner_types::LocalSurfaceId,
         );
         fn DelegateNotifyReadyToActivate(&mut self, delegate: HostImplDelegateId);
         fn DelegateNotifyReadyToDraw(&mut self, delegate: HostImplDelegateId);
         fn UpdateDisplayTile(
             &mut self,
-            context: &mut <B as HostImplTypes>::LayerContext,
+            context: &mut crate::runtime::host_owners::LayerContext,
             layer: &dyn PictureLayerDisplayRead,
             tiling: &dyn HostDisplayTileTiling,
-            tile: &B::Tile,
-            provider: &mut B::ClientResourceProvider,
+            tile: &crate::runtime::owner_types::Tile,
+            provider: &mut crate::runtime::owner_types::ClientResourceProvider,
             sink: HostImplFrameSinkId,
             update_damage: bool,
         );
@@ -1941,35 +1707,35 @@ pub mod host_impl_chunk_c {
             &mut self,
             delegate: HostImplDelegateId,
         );
-        fn PresentationFeedbackFailed(&self, details: &B::HostFrameTimingDetails) -> bool;
+        fn PresentationFeedbackFailed(&self, details: &crate::runtime::metadata::FrameTimingDetails) -> bool;
         fn DelegateDidPresentCompositorFrameOnImplThread(
             &mut self,
             delegate: HostImplDelegateId,
             frame_token: u32,
-            callbacks: PendingCallbacks<B::PresentationFeedback, B::HostFrameTimingDetails>,
-            details: &B::HostFrameTimingDetails,
+            callbacks: PendingCallbacks<crate::runtime::metadata::PresentationFeedback, crate::runtime::metadata::FrameTimingDetails>,
+            details: &crate::runtime::metadata::FrameTimingDetails,
         );
         fn PostCompositorTask(
             &mut self,
             runner: HostImplTaskRunnerId,
             location: crate::adapter::task_runner::TaskLocation,
-            task: HostImplPostedCompositorTask<B::HostFrameTimingDetails>,
+            task: HostImplPostedCompositorTask<crate::runtime::metadata::FrameTimingDetails>,
         );
 
         fn LagTrackingDidPresentCompositorFrame(
             &mut self,
-            manager: &mut B::AverageLagTrackingManager,
+            manager: &mut crate::runtime::host_owners::AverageLagTrackingManager,
             frame_token: u32,
-            details: &B::HostFrameTimingDetails,
+            details: &crate::runtime::metadata::FrameTimingDetails,
         );
         fn DelegateNotifyCompositorMetricsTrackerResults(
             &mut self,
             delegate: HostImplDelegateId,
-            results: &B::CustomTrackerResults,
+            results: &crate::runtime::host_metrics::CustomTrackerResults,
         );
         fn FrameTrackersNotifyPauseFrameProduction(
             &mut self,
-            trackers: &mut B::FrameSequenceTrackerCollection,
+            trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
         );
         // May run stored release callbacks synchronously against the resident UI map.
 
@@ -1987,24 +1753,24 @@ pub mod host_impl_chunk_c {
         );
         fn LocalSurfaceIdIsNewerThanOrEmbeddingChanged(
             &self,
-            current: &<B as layerize_commit::CommitTypes>::LocalSurfaceId,
-            other: &<B as layerize_commit::CommitTypes>::LocalSurfaceId,
+            current: &crate::runtime::owner_types::LocalSurfaceId,
+            other: &crate::runtime::owner_types::LocalSurfaceId,
         ) -> bool;
         fn ResourceProviderSetEvicted(
             &mut self,
-            provider: &mut B::ClientResourceProvider,
+            provider: &mut crate::runtime::owner_types::ClientResourceProvider,
             evicted: bool,
         );
         fn HasCustomMetricRecorder(&self) -> bool;
         fn CustomMetricRecorderReportEventLatency(
             &mut self,
             args: &BeginFrameArgs,
-            latencies: Vec<B::EventLatencyData>,
+            latencies: Vec<crate::runtime::host_metrics::EventLatencyData>,
         );
         #[cfg(target_os = "android")]
         fn RenderFrameMetadataObserverReportScrollJankStats(
             &mut self,
-            observer: &mut B::RenderFrameMetadataObserver,
+            observer: &mut crate::runtime::host_owners::RenderFrameMetadataObserver,
             total: u32,
             janky: u32,
         );
@@ -2030,7 +1796,7 @@ pub mod host_impl_chunk_c {
     // HostImplCServices extends this narrow facet. Move FrameSinkContextProvider
     // from HostImplServices here as well. Native binding splits this capability
     // from the sink operation; it never manufactures a second full services owner.
-    pub trait HostImplResourceReturnServices<B: HostImplTypes>: HostImplTaskRunnerServices {
+    pub trait HostImplResourceReturnServices: HostImplTaskRunnerServices {
         fn FrameSinkContextProvider(
             &self,
             sink: HostImplFrameSinkId,
@@ -2039,17 +1805,17 @@ pub mod host_impl_chunk_c {
             &mut self,
             runner: HostImplTaskRunnerId,
             location: crate::adapter::task_runner::TaskLocation,
-            task: HostImplPostedCompositorTask<B::HostFrameTimingDetails>,
+            task: HostImplPostedCompositorTask<crate::runtime::metadata::FrameTimingDetails>,
             delay: TimeDelta,
         );
         fn ReceiveReturnsFromParent(
             &mut self,
-            provider: &mut B::ClientResourceProvider,
-            resources: Vec<<B as crate::adapter::unbounded::UnboundedTypes>::ReturnedResource>,
-            pool: Option<&mut B::ResourcePool>,
-            client: &mut dyn HostUIResourceReleaseClient<B>,
+            provider: &mut crate::runtime::owner_types::ClientResourceProvider,
+            resources: Vec<crate::runtime::resources::RasterReturnedResource>,
+            pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
+            client: &mut dyn HostUIResourceReleaseClient,
         );
-        fn ResourcePoolReduceResourceUsage(&mut self, pool: &mut B::ResourcePool);
+        fn ResourcePoolReduceResourceUsage(&mut self, pool: &mut crate::cc::resources::resource_pool::ResourcePool);
         fn ContextHasSupport(&self, provider: HostImplContextProviderId) -> bool;
         fn ContextSupportFlushPendingWork(&mut self, provider: HostImplContextProviderId);
     }
@@ -2064,24 +1830,9 @@ pub mod host_impl_chunk_g {
         geometry::{PointF, RectF, Vector2dF},
         image_animation::PaintImageId,
         input_types::ElementId,
-        layer_tree_impl::{LayerTreeTypes, PropertyTreesFor},
+        layer_tree_impl::{PropertyTreesFor},
         time::{TimeDelta, TimeTicks},
     };
-    // HostImplTypes adds HostImplGTypes; its existing PaintImage must additionally
-    // implement HostDecodePaintImage and RenderSurface must implement HostScrollRenderSurface.
-    // CompositorCommitData binds to canonical compositor_commit_data::CompositorCommitData.
-    // Existing LayerTreeTypes::ImageDecodeCache additionally requires HostImplImageDecodeCache;
-    // DecodingMode=HostImageDecodingMode. Reuse CommitStateTypes::DrawImage, no second type.
-    pub trait HostImplGTypes:
-        HostImplCTypes
-        + crate::adapter::layer_tree_impl::LayerTreeTypes<
-            Main: crate::adapter::commit_state::CommitStateTypes<
-                DrawImage: HostDrawImage<PaintImage = <Self as HostImplCTypes>::PaintImage>,
-            >,
-        > + Sized
-    {
-        type LayerTreeMutator;
-    }
     pub trait HostDrawImage {
         type PaintImage;
         fn paint_image(&self) -> &Self::PaintImage;
@@ -2090,8 +1841,8 @@ pub mod host_impl_chunk_g {
     pub trait HostDecodePaintImage: HostPaintImage {
         fn GetContentColorUsage(&self) -> ContentColorUsage;
     }
-    pub trait HostScrollRenderSurface<B: LayerTreeTypes> {
-        fn DrawableContentRect(&self, trees: &PropertyTreesFor<B>) -> RectF;
+    pub trait HostScrollRenderSurface {
+        fn DrawableContentRect(&self, trees: &PropertyTreesFor) -> RectF;
     }
     pub use layerize_commit::color_space::HostImageDecodingMode;
     // Source: cc/trees/layer_tree_host_impl.cc:4459-4461.
@@ -2106,58 +1857,58 @@ pub mod host_impl_chunk_g {
     // Bind/detach get only this lexical client facade; they may not retain it. Native
     // AsyncLayerTreeFrameSink synchronously calls SetBeginFrameSource while binding
     // and detaching (cc/mojo_embedder/async_layer_tree_frame_sink.cc:128-134,162).
-    pub trait HostFrameSinkClientFacade<B: HostImplTypes> {
+    pub trait HostFrameSinkClientFacade {
         fn SetBeginFrameSource(
             &mut self,
-            source: Option<&<B as crate::adapter::unbounded::UnboundedTypes>::BeginFrameSource>,
+            source: Option<&std::sync::Arc<dyn crate::adapter::scheduler_host::BeginFrameSource>>,
         );
         fn ReclaimResources(
             &mut self,
-            resources: Vec<<B as crate::adapter::unbounded::UnboundedTypes>::ReturnedResource>,
+            resources: Vec<crate::runtime::resources::RasterReturnedResource>,
         );
     }
     // The native owner stores only the typed weak registration identity for future
     // callbacks, never this facade or a HostImpl/Page pointer/reference.
-    pub trait HostFrameSinkOperations<B: HostImplTypes> {
+    pub trait HostFrameSinkOperations {
         fn BindToClient(
             &mut self,
             target: HostImplWeak,
-            client: &mut dyn HostFrameSinkClientFacade<B>,
+            client: &mut dyn HostFrameSinkClientFacade,
         ) -> bool;
-        fn DetachFromClient(&mut self, client: &mut dyn HostFrameSinkClientFacade<B>);
+        fn DetachFromClient(&mut self, client: &mut dyn HostFrameSinkClientFacade);
     }
-    pub trait HostFrameSinkCallbackServices<B: HostImplTypes>:
-        HostImplResourceReturnServices<B>
+    pub trait HostFrameSinkCallbackServices:
+        HostImplResourceReturnServices
     {
         fn DelegateSetBeginFrameSource(
             &mut self,
             delegate: HostImplDelegateId,
-            source: Option<&<B as crate::adapter::unbounded::UnboundedTypes>::BeginFrameSource>,
+            source: Option<&std::sync::Arc<dyn crate::adapter::scheduler_host::BeginFrameSource>>,
         );
     }
     // Split actual native sink operation state from its independent callback
     // services. The callback facet exposes no full HostImplServices interface, no
     // native owner copy, and no duplicate resource policy/state implementation.
-    pub struct HostFrameSinkAccess<'a, B: HostImplTypes> {
-        pub sink: &'a mut dyn HostFrameSinkOperations<B>,
-        pub callbacks: &'a mut dyn HostFrameSinkCallbackServices<B>,
+    pub struct HostFrameSinkAccess<'a> {
+        pub sink: &'a mut dyn HostFrameSinkOperations,
+        pub callbacks: &'a mut dyn HostFrameSinkCallbackServices,
     }
-    // Add HostImplGServices<B> to full services; it inherits the narrow callback facet.
-    pub trait HostImplGServices<B: HostImplTypes>: HostFrameSinkCallbackServices<B> {
+    // Add HostImplGServices to full services; it inherits the narrow callback facet.
+    pub trait HostImplGServices: HostFrameSinkCallbackServices {
         fn MutatorSetLayerTreeMutator(
             &mut self,
-            host: &mut <B as LayerTreeTypes>::MutatorHost,
-            mutator: Option<Box<B::LayerTreeMutator>>,
+            host: &mut crate::runtime::owner_types::MutatorHost,
+            mutator: Option<Box<crate::runtime::host_owners::LayerTreeMutator>>,
         );
         fn TraceHostImplGEvent(&mut self, category: &'static str, name: &'static str);
         // Source: cc:4447-4450. External paint owns frame-key construction/stringification.
-        fn TraceQueueImageDecode(&mut self, image: &B::PaintImage, frame_index: usize);
+        fn TraceQueueImageDecode(&mut self, image: &crate::runtime::paint::CpuPaintImage, frame_index: usize);
         fn CreateDrawImageForDecode(
             &mut self,
             image: &layerize_commit::paint::DrawImage,
             scale_adjustment: f32,
             frame_index: usize,
-            color: HostTargetColorParams<B::ColorSpace>,
+            color: HostTargetColorParams<crate::runtime::resources::RasterColorSpace>,
         ) -> layerize_commit::paint::DrawImage;
         fn SendExplicitDecodeRequestsImmediately(&self) -> bool;
         fn DelegateNotifyImageDecodeRequestFinished(
@@ -2169,24 +1920,24 @@ pub mod host_impl_chunk_g {
         );
         fn MutatorTakeTimeUpdatedEvents(
             &mut self,
-            host: &mut <B as LayerTreeTypes>::MutatorHost,
-            events: Option<&mut B::HostMutatorEvents>,
+            host: &mut crate::runtime::owner_types::MutatorHost,
+            events: Option<&mut crate::runtime::host_owners::MutatorEvents>,
         );
         fn DelegateClearHistory(&mut self, delegate: HostImplDelegateId);
         fn DelegateCommitDurationSampleCountForTesting(
             &self,
             delegate: HostImplDelegateId,
         ) -> usize;
-        fn ResourcePoolInvalidateResources(&mut self, pool: &mut B::ResourcePool);
-        fn RasterContextOrderingBarrier(&mut self, lock: &mut B::ScopedRasterContextLock);
-        fn FrameTrackersClearAll(&mut self, trackers: &mut B::FrameSequenceTrackerCollection);
-        fn FrameSinkAccess(&mut self, sink: HostImplFrameSinkId) -> HostFrameSinkAccess<'_, B>;
+        fn ResourcePoolInvalidateResources(&mut self, pool: &mut crate::cc::resources::resource_pool::ResourcePool);
+        fn RasterContextOrderingBarrier(&mut self, lock: &mut crate::runtime::host_owners::RasterContextLock);
+        fn FrameTrackersClearAll(&mut self, trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers);
+        fn FrameSinkAccess(&mut self, sink: HostImplFrameSinkId) -> HostFrameSinkAccess<'_>;
         fn ResourceProviderReleaseAllExportedResources(
             &mut self,
-            provider: &mut B::ClientResourceProvider,
-            pool: Option<&mut B::ResourcePool>,
+            provider: &mut crate::runtime::owner_types::ClientResourceProvider,
+            pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
             lose: bool,
-            client: &mut dyn HostUIResourceReleaseClient<B>,
+            client: &mut dyn HostUIResourceReleaseClient,
         );
         // Source factory reads existing settings and draw mode, then serializes the
         // external Viz transport settings; it must not retain a HostImpl reference.
@@ -2196,20 +1947,20 @@ pub mod host_impl_chunk_g {
             target: HostImplWeak,
             draw_mode: HostDrawMode,
             settings: &crate::cc::trees::layer_tree_settings::LayerTreeSettings,
-        ) -> Box<<B as HostImplTypes>::LayerContext>;
+        ) -> Box<crate::runtime::host_owners::LayerContext>;
         fn FrameSinkIdIsValid(
             &self,
-            id: &<B::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
+            id: &<crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
         ) -> bool;
         // Source: cc/resources/resource_pool.h:65 (expiration is 5 seconds).
         fn CreateResourcePool(
             &mut self,
-            provider: &mut B::ClientResourceProvider,
+            provider: &mut crate::runtime::owner_types::ClientResourceProvider,
             context: Option<HostImplContextProviderId>,
             runner: HostImplTaskRunnerId,
             expiration: TimeDelta,
             disallow_non_exact_reuse: bool,
-        ) -> Box<B::ResourcePool>;
+        ) -> Box<crate::cc::resources::resource_pool::ResourcePool>;
         fn DelegateDidObserveFirstScrollDelay(
             &mut self,
             delegate: HostImplDelegateId,
@@ -2219,7 +1970,7 @@ pub mod host_impl_chunk_g {
         );
         fn MutatorImplOnlyAutoScrollAnimationCreate(
             &mut self,
-            host: &mut <B as LayerTreeTypes>::MutatorHost,
+            host: &mut crate::runtime::owner_types::MutatorHost,
             id: ElementId,
             target: &PointF,
             current: PointF,
@@ -2228,7 +1979,7 @@ pub mod host_impl_chunk_g {
         );
         fn MutatorImplOnlyScrollAnimationCreate(
             &mut self,
-            host: &mut <B as LayerTreeTypes>::MutatorHost,
+            host: &mut crate::runtime::owner_types::MutatorHost,
             id: ElementId,
             target: PointF,
             current: PointF,
@@ -2237,45 +1988,45 @@ pub mod host_impl_chunk_g {
         );
         fn UpdateCheckerImageDecodingHints(
             &mut self,
-            manager: &mut B::TileManager,
+            manager: &mut crate::runtime::owner_types::TileManager,
             map: std::collections::BTreeMap<PaintImageId, HostImageDecodingMode>,
         );
         fn RecordAppliedScrollObservation(
             &mut self,
-            manager: &mut B::EventsMetricsManager,
+            manager: &mut crate::runtime::host_owners::EventsMetricsManager,
             id: ElementId,
         );
         fn NewContentForCheckerboardedScrollsPerFrame(&self) -> bool;
         fn MutatorScrollAnimationAbort(
             &mut self,
-            host: &mut <B as LayerTreeTypes>::MutatorHost,
+            host: &mut crate::runtime::owner_types::MutatorHost,
             id: ElementId,
         );
         fn FrameTrackersStartScrollSequence(
             &mut self,
-            trackers: &mut B::FrameSequenceTrackerCollection,
-            sequence: B::FrameSequenceTrackerType,
-            thread: B::SmoothEffectDrivingThread,
+            trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
+            sequence: crate::runtime::input::FrameSequenceTrackerType,
+            thread: crate::runtime::input::SmoothEffectDrivingThread,
         );
         fn FrameTrackersStopSequence(
             &mut self,
-            trackers: &mut B::FrameSequenceTrackerCollection,
-            sequence: B::FrameSequenceTrackerType,
+            trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
+            sequence: crate::runtime::input::FrameSequenceTrackerType,
         );
         fn MutatorTickScrollAnimations(
             &mut self,
-            host: &mut <B as LayerTreeTypes>::MutatorHost,
+            host: &mut crate::runtime::owner_types::MutatorHost,
             time: TimeTicks,
-            trees: &PropertyTreesFor<B>,
+            trees: &PropertyTreesFor,
         );
         fn MutatorElementHasImplOnlyScrollAnimation(
             &self,
-            host: &<B as LayerTreeTypes>::MutatorHost,
+            host: &crate::runtime::owner_types::MutatorHost,
             id: ElementId,
         ) -> bool;
         fn MutatorImplOnlyScrollAnimationUpdateTarget(
             &mut self,
-            host: &mut <B as LayerTreeTypes>::MutatorHost,
+            host: &mut crate::runtime::owner_types::MutatorHost,
             delta: Vector2dF,
             max_offset: PointF,
             time: TimeTicks,
@@ -2284,13 +2035,13 @@ pub mod host_impl_chunk_g {
         ) -> Option<PointF>;
         fn ChildLocalSurfaceIdAllocatorUpdateFromParent(
             &mut self,
-            allocator: &mut B::ChildLocalSurfaceIdAllocator,
-            id: &<B as layerize_commit::CommitTypes>::LocalSurfaceId,
+            allocator: &mut crate::runtime::host_owners::ChildLocalSurfaceIdAllocator,
+            id: &crate::runtime::owner_types::LocalSurfaceId,
         );
         fn DelegateReturnResource(
             &mut self,
             delegate: HostImplDelegateId,
-            resource: <B as crate::adapter::unbounded::UnboundedTypes>::ReturnedResource,
+            resource: crate::runtime::resources::RasterReturnedResource,
         );
         fn FrameSinkNotifyNewLocalSurfaceIdExpectedWhilePaused(
             &mut self,
@@ -2300,7 +2051,7 @@ pub mod host_impl_chunk_g {
 }
 pub use host_impl_chunk_g::*;
 
-pub trait HostImplScrollbarRegistrationServices<B: HostImplTypes> {
+pub trait HostImplScrollbarRegistrationServices {
     fn PostDelayedAnimationTaskOnImplThread(
         &mut self,
         delegate: HostImplDelegateId,
@@ -2321,31 +2072,31 @@ mod host_impl_tree_host {
     use super::*;
     // Extra external capabilities required by canonical LayerTreeImpl TreeHost.
     // No source algorithm/state decision is defined here. Merge as a supertrait
-    // of HostImplServices<B> after review; all references are live service outputs.
-    pub trait HostImplTreeHostServices<B: HostImplTypes> {
+    // of HostImplServices after review; all references are live service outputs.
+    pub trait HostImplTreeHostServices {
         fn SelectionEdgeVisibilityUsesFullEdge(&self) -> bool;
         fn ViewTransitionCaptureAndDisplay(&self) -> bool;
         fn IsCCSlimmingEnabled(&self) -> bool;
         fn VideoFrameControllerClient(
             &self,
             owner: LayerTreeHostId,
-        ) -> &B::VideoFrameControllerClient;
-        fn TaskRunnerProvider(&self, id: HostImplTaskRunnerProviderId) -> &B::TaskRunnerProvider;
+        ) -> &crate::runtime::owner_types::VideoFrameControllerClient;
+        fn TaskRunnerProvider(&self, id: HostImplTaskRunnerProviderId) -> &crate::runtime::owner_types::TaskRunnerProvider;
         fn WithLayerTreeFrameSink(
             &self,
             id: HostImplFrameSinkId,
-            callback: &mut dyn FnMut(&B::LayerTreeFrameSink),
+            callback: &mut dyn FnMut(&crate::runtime::owner_types::LayerTreeFrameSink),
         );
         fn FrameSinkRasterContext(
             &self,
             id: HostImplFrameSinkId,
-        ) -> Option<&B::RasterContextProvider>;
+        ) -> Option<&crate::runtime::owner_types::RasterContextProvider>;
         fn TraceDidActivateLayerTree(&self, owner: LayerTreeHostId, frame: i32);
         fn MissingPropertyNodeForElementId(
             &self,
             mutation: crate::cc::trees::layer_tree_impl::PropertyMutation,
         );
-        fn TraceDelegatedInkMetadataPush(&self, metadata: &B::DelegatedInkMetadata);
+        fn TraceDelegatedInkMetadataPush(&self, metadata: &crate::runtime::owner_types::DelegatedInkMetadata);
         fn TraceLayersUpdatedCount(&self, count: usize);
         fn TraceImageInvalidationCounts(
             &self,
@@ -2356,15 +2107,15 @@ mod host_impl_tree_host {
 
         fn PushMutatorPropertiesTo(
             &mut self,
-            state: &B::UnsafeCommitState,
-            target: &mut <B as crate::adapter::layer_tree_impl::LayerTreeTypes>::MutatorHost,
-            trees: &crate::adapter::layer_tree_impl::MainPropertyTreesFor<B>,
+            state: &crate::runtime::owner_types::UnsafeCommitState,
+            target: &mut crate::runtime::owner_types::MutatorHost,
+            trees: &crate::adapter::layer_tree_impl::MainPropertyTreesFor,
         );
         fn CreateRenderSurface(
             &mut self,
             tree: crate::adapter::layer_tree_impl::LayerTreeId,
             id: crate::adapter::input_types::ElementId,
-        ) -> Box<B::RenderSurface>;
+        ) -> Box<crate::runtime::owner_types::RenderSurface>;
         fn ReportUnexpectedOopifPageScaleOnce(&mut self, scale: f32);
     }
 }
@@ -2375,127 +2126,80 @@ pub use host_impl_tree_host::*;
 /// clock or feature implementation. Each call reads the current environment.
 /// Now uses HostImplServices::MonotonicTimeNow; scroll reasons and metric
 /// sampling reuse HostImplBServices instead of adding duplicate capabilities.
-pub trait HostImplInputEnvironmentServices<B: HostImplTypes> {
+pub trait HostImplInputEnvironmentServices {
     fn InputFeatureEnabled(&self, feature: super::input_handler::InputFeature) -> bool;
     fn InputScrollEventDispatchMode(&self) -> String;
     fn InputLateScrollDeadlineRatio(&self) -> f64;
     fn InputTrackerType(
         &self,
         kind: super::input_handler::ScrollTrackingType,
-    ) -> <B as super::input_services::InputHostTypes>::FrameSequenceTrackerType;
+    ) -> crate::runtime::input::FrameSequenceTrackerType;
     fn InputDrivingThread(
         &self,
         thread: super::input_handler::ScrollingThread,
-    ) -> <B as super::input_services::InputHostTypes>::SmoothEffectDrivingThread;
+    ) -> crate::runtime::input::SmoothEffectDrivingThread;
     fn InputHistogramCounts(&self, name: &str, value: f32);
     fn InputHistogramTimes(&self, name: &str, value: super::time::TimeDelta);
     fn InputBeginTrace(
         &self,
         event: &str,
         fields: &[super::input_handler::InputTraceField],
-    ) -> <B as super::input_handler::InputHandlerTypes>::TraceSpan;
+    ) -> Box<dyn crate::runtime::input::InputTraceSpan>;
     fn InputInstantTrace(&self, event: &str, fields: &[super::input_handler::InputTraceField]);
 }
 
 pub mod host_impl_chunk_d {
     use super::*;
-    // Typed external Viz/metrics values consumed by source HostImpl chunk D.
-    // HostImplTypes adds HostImplDTypes; Layer adds HostMetadataLayer<Self>.
-    // These traits contain only native field/container/owned-value operations.
     use crate::adapter::{
         geometry::{PointF, Rect, Size, SizeF, Vector2dF},
-        layer_tree_impl::{Color4f, LayerTreeTypes},
+        layer_tree_impl::{Color4f},
         property_types::ViewTransitionElementResourceId,
         time::{TimeDelta, TimeTicks},
     };
     use std::collections::BTreeMap;
-    pub trait HostImplDTypes:
-        crate::adapter::input_services::InputHostTypes<LatencyInfo: HostScrollLatency>
-        + LayerTreeTypes<
-            CompositorFrameMetadata: HostCompositorFrameMetadata<Self>,
-            SelectionBound: PartialEq,
-            ViewTransitionRequest: HostMetadataTransitionRequest,
-        > + crate::adapter::frame_data::FrameDataTypes<
-            RenderPass: HostMetadataPass,
-            BeginFrameAck: HostMetadataBeginFrameAck + Clone,
-        > + crate::adapter::unbounded::UnboundedTypes<Frame: HostCompositorFrame<Self>>
-        + crate::adapter::render_metadata::RenderFrameMetadataTypes<
-            TrackedElementRects: HostTrackedElementRects<Self>,
-            Selection = crate::adapter::layer_tree_impl::Selection<
-                <Self as LayerTreeTypes>::SelectionBound,
-            >,
-            LocalSurfaceId = <Self as layerize_commit::CommitTypes>::LocalSurfaceId,
-        >
-    {
-        type TrackedElementFeature: Copy;
-        type TrackedElementRect: HostMetadataTrackedElementRect;
-        type RegionCaptureId: Copy;
-        type RegionCaptureBounds: HostRegionCaptureBounds<Self>;
-        type EventMetricsSet: Default;
-        type TransferableResource;
-        type TransitionDirective;
-        type FrameDeadline;
-        type DebugDrawContext<'a>: crate::adapter::debug_rect::DebugRectContext<
-            Types = Self,
-            Transform = <Self as layerize_commit::CommitTypes>::Transform,
-            Filters = Self::Filters,
-            Path = Self::Path,
-            Surface = Self::RenderSurface,
-            CopyRequest = Self::CopyOutputRequest,
-            Layer = i32,
-            RegionBackend = Self::RegionBackend,
-        >
-        where
-            Self: 'a;
-        fn MakeDebugDrawContext<'a>(
-            state: HostDebugDrawState<'a, Self>,
-        ) -> Self::DebugDrawContext<'a>;
-    }
     pub trait HostMetadataTrackedElementRect:
         crate::adapter::layer_tree_host_impl::HostImplTrackedElementRect + Clone
     {
         fn should_add_to_compositor_frame_metadata(&self) -> bool;
         fn set_visible_bounds(&mut self, bounds: Rect);
     }
-    pub trait HostTrackedElementRects<B: HostImplDTypes>: Default {
+    pub trait HostTrackedElementRects: Default {
         type Features<'a>: Iterator<
-            Item = (&'a B::TrackedElementFeature, &'a [B::TrackedElementRect]),
+            Item = (&'a crate::runtime::metadata::TrackedElementFeature, &'a [crate::runtime::metadata::TrackedElementRect]),
         >
         where
-            Self: 'a,
-            B: 'a;
+            Self: 'a ;
         fn is_empty(&self) -> bool;
         fn iter(&self) -> Self::Features<'_>;
-        fn Append(&mut self, feature: B::TrackedElementFeature, rect: B::TrackedElementRect);
+        fn Append(&mut self, feature: crate::runtime::metadata::TrackedElementFeature, rect: crate::runtime::metadata::TrackedElementRect);
     }
-    pub trait HostRegionCaptureBounds<B: HostImplDTypes>: Default {
-        type Bounds<'a>: Iterator<Item = (&'a B::RegionCaptureId, &'a Rect)>
+    pub trait HostRegionCaptureBounds: Default {
+        type Bounds<'a>: Iterator<Item = (&'a crate::runtime::metadata::RegionCaptureCropId, &'a Rect)>
         where
-            Self: 'a,
-            B: 'a;
+            Self: 'a ;
         fn bounds(&self) -> Self::Bounds<'_>;
-        fn Set(&mut self, id: B::RegionCaptureId, bounds: Rect);
+        fn Set(&mut self, id: crate::runtime::metadata::RegionCaptureCropId, bounds: Rect);
     }
-    pub trait HostMetadataLayer<B: HostImplDTypes> {
+    pub trait HostMetadataLayer {
         fn tracked_element_rects_value(
             &self,
         ) -> Option<
-            &<B as crate::adapter::render_metadata::RenderFrameMetadataTypes>::TrackedElementRects,
+            &crate::runtime::owner_types::TrackedElementRects,
         >;
         fn capture_bounds(
             &self,
-        ) -> Option<&<B as crate::adapter::layer_tree_host_impl::HostImplDTypes>::RegionCaptureBounds>;
+        ) -> Option<&crate::runtime::owner_types::RegionCaptureBounds>;
         fn draw_opacity(&self) -> f32;
         fn DidBeginTracing(&mut self);
         // Native selected-subtype chain forwards provider only to the empty
         // LayerImpl base (h152); real cleanup borrows the current PictureContext.
-        fn DidDraw(&mut self, context: &mut B::PictureLayerContext<'_>);
+        fn DidDraw(&mut self, context: &mut crate::runtime::owner_types::PictureLayerContext<'_>);
     }
 
     // Source dependency: components/viz/common/quads/compositor_frame_metadata.h.
     // Every operation corresponds to one native member access; default values and
     // payload storage belong to the existing Viz metadata implementation.
-    pub trait HostCompositorFrameMetadata<B: HostImplDTypes>:
+    pub trait HostCompositorFrameMetadata:
         Default + HostImplFrameMetadata
     {
         fn frame_token(&self) -> u32;
@@ -2508,7 +2212,7 @@ pub mod host_impl_chunk_d {
         fn set_may_throttle_if_undrawn_frames(&mut self, value: bool);
         fn set_is_handling_interaction(&mut self, value: bool);
         fn set_is_handling_animation(&mut self, value: bool);
-        fn referenced_surfaces_mut(&mut self) -> &mut Vec<B::SurfaceRange>;
+        fn referenced_surfaces_mut(&mut self) -> &mut Vec<crate::runtime::owner_types::SurfaceRange>;
         fn set_min_page_scale_factor(&mut self, value: f32);
         fn set_top_controls_visible_height(&mut self, value: f32);
         fn top_controls_visible_height(&self) -> Option<f32>;
@@ -2523,27 +2227,27 @@ pub mod host_impl_chunk_d {
             value: crate::adapter::layer_tree_impl::OverlayTransform,
         );
         fn set_is_mobile_optimized(&mut self, value: bool);
-        fn delegated_ink_metadata(&self) -> Option<&B::DelegatedInkMetadata>;
-        fn set_delegated_ink_metadata(&mut self, value: Box<B::DelegatedInkMetadata>);
+        fn delegated_ink_metadata(&self) -> Option<&crate::runtime::owner_types::DelegatedInkMetadata>;
+        fn set_delegated_ink_metadata(&mut self, value: Box<crate::runtime::owner_types::DelegatedInkMetadata>);
         fn set_capture_bounds(
             &mut self,
-            value: <B as crate::adapter::layer_tree_host_impl::HostImplDTypes>::RegionCaptureBounds,
+            value: crate::runtime::owner_types::RegionCaptureBounds,
         );
         fn set_tracked_element_rects(
             &mut self,
-            value: <B as crate::adapter::render_metadata::RenderFrameMetadataTypes>::TrackedElementRects,
+            value: crate::runtime::owner_types::TrackedElementRects,
         );
         fn TakeTrackedElementRects(
             &mut self,
-        ) -> <B as crate::adapter::render_metadata::RenderFrameMetadataTypes>::TrackedElementRects;
+        ) -> crate::runtime::owner_types::TrackedElementRects;
         fn set_screenshot_destination(
             &mut self,
             value: crate::adapter::layer_tree_impl::UnguessableToken,
         );
         fn set_is_software(&mut self, value: bool);
         fn set_has_shared_element_resources(&mut self, value: bool);
-        fn transition_directives_mut(&mut self) -> &mut Vec<B::TransitionDirective>;
-        fn set_deadline(&mut self, value: B::FrameDeadline);
+        fn transition_directives_mut(&mut self) -> &mut Vec<crate::runtime::metadata::TransitionDirective>;
+        fn set_deadline(&mut self, value: crate::runtime::metadata::FrameDeadline);
         fn set_interval_frame_time(&mut self, value: TimeTicks);
         fn set_interval_has_input(&mut self, value: bool);
         fn set_interval_has_user_input(&mut self, value: bool);
@@ -2554,66 +2258,59 @@ pub mod host_impl_chunk_d {
             interval: TimeDelta,
             duplicate_count: u32,
         );
-        fn set_trees_in_viz_timing_details(&mut self, value: B::TreesInVizTiming);
+        fn set_trees_in_viz_timing_details(&mut self, value: crate::runtime::metadata::TreesInVizTiming);
         fn set_has_only_content_frame_interval_updates(&mut self, value: bool);
-        fn set_activation_dependencies(&mut self, value: Vec<B::SurfaceId>);
+        fn set_activation_dependencies(&mut self, value: Vec<crate::runtime::owner_types::SurfaceId>);
         fn set_send_frame_token_to_embedder(&mut self, value: bool);
         fn send_frame_token_to_embedder(&self) -> bool;
-        fn latency_info(&self) -> &[B::LatencyInfo];
-        fn latency_info_mut(&mut self) -> &mut Vec<B::LatencyInfo>;
-        fn TakeLatencyInfo(&mut self) -> Vec<B::LatencyInfo>;
-        fn set_begin_frame_ack(&mut self, value: B::BeginFrameAck);
-        fn begin_frame_ack(&self) -> &B::BeginFrameAck;
+        fn latency_info(&self) -> &[crate::runtime::input::LatencyInfo];
+        fn latency_info_mut(&mut self) -> &mut Vec<crate::runtime::input::LatencyInfo>;
+        fn TakeLatencyInfo(&mut self) -> Vec<crate::runtime::input::LatencyInfo>;
+        fn set_begin_frame_ack(&mut self, value: crate::runtime::frame::BeginFrameAck);
+        fn begin_frame_ack(&self) -> &crate::runtime::frame::BeginFrameAck;
         fn set_submit_compositor_frame_time(&mut self, value: TimeTicks);
     }
-    // Add these bounds to HostImplDTypes's LayerTreeTypes supertrait:
-    // CompositorFrameMetadata:HostCompositorFrameMetadata<Self>,
-    // SelectionBound:PartialEq; RenderFrameMetadataTypes::Selection must equal
-    // adapter::layer_tree_impl::Selection<Self::SelectionBound>.
-    // Add to HostImplTypes::LayerTreeTypes:
-    // PresentationCallback=adapter::presentation::Callback<Self::PresentationFeedback>,
-    // SuccessfulPresentationCallback=adapter::presentation::SuccessfulCallbackWithDetails<Self::HostFrameTimingDetails>.
-    pub trait HostImplDServices<B: HostImplTypes> {
+    pub trait HostImplDServices {
         fn MakeEventMetricsSet(
             &self,
-            main: Vec<B::EventMetrics>,
-            saved: B::EventMetricsList,
-            raster: Vec<B::EventMetrics>,
-        ) -> B::EventMetricsSet;
+            main: Vec<crate::runtime::owner_types::EventMetrics>,
+            saved: Vec<crate::runtime::input::EventMetrics>,
+            raster: Vec<crate::runtime::owner_types::EventMetrics>,
+        ) -> crate::runtime::input::EventMetricsSet;
         fn CollectScrollEventsFromFrame(
             &mut self,
-            manager: &mut B::AverageLagTrackingManager,
+            manager: &mut crate::runtime::host_owners::AverageLagTrackingManager,
             token: u32,
-            events: &B::EventMetricsSet,
+            events: &crate::runtime::input::EventMetricsSet,
         );
         fn FrameSinkSetSourceFrameNumber(&mut self, sink: HostImplFrameSinkId, number: i32);
         fn PostCompositorFrameDump(
             &mut self,
-            frame: &B::Frame,
+            frame: &crate::runtime::host_types::CpuFrame,
             client: bool,
             viz: bool,
             token: u32,
         );
-        fn VerboseLogCompositorFrame(&self, frame: &B::Frame);
+        fn VerboseLogCompositorFrame(&self, frame: &crate::runtime::host_types::CpuFrame);
         fn FrameSinkExportFrameTiming(&mut self, sink: HostImplFrameSinkId);
-        fn TraceSubmitCompositorFrame(&self, trace_id: i64, latency: &[B::LatencyInfo]);
+        fn TraceSubmitCompositorFrame(&self, trace_id: i64, latency: &[crate::runtime::input::LatencyInfo]);
         fn FrameSinkSubmitCompositorFrame(
             &mut self,
             sink: HostImplFrameSinkId,
-            frame: B::Frame,
+            frame: crate::runtime::host_types::CpuFrame,
             hit_test_data_changed: bool,
         );
-        fn MutatorNextFrameHasPendingRAF(&self, host: &<B as LayerTreeTypes>::MutatorHost) -> bool;
-        fn MutatorHasCanvasInvalidation(&self, host: &<B as LayerTreeTypes>::MutatorHost) -> bool;
-        fn MutatorHasJSAnimation(&self, host: &<B as LayerTreeTypes>::MutatorHost) -> bool;
+        fn MutatorNextFrameHasPendingRAF(&self, host: &crate::runtime::owner_types::MutatorHost) -> bool;
+        fn MutatorHasCanvasInvalidation(&self, host: &crate::runtime::owner_types::MutatorHost) -> bool;
+        fn MutatorHasJSAnimation(&self, host: &crate::runtime::owner_types::MutatorHost) -> bool;
         fn MutatorMainThreadAnimationsCount(
             &self,
-            host: &<B as LayerTreeTypes>::MutatorHost,
+            host: &crate::runtime::owner_types::MutatorHost,
         ) -> usize;
-        fn MutatorHasSmilAnimation(&self, host: &<B as LayerTreeTypes>::MutatorHost) -> bool;
+        fn MutatorHasSmilAnimation(&self, host: &crate::runtime::owner_types::MutatorHost) -> bool;
         fn StopDrawSequence(
             &mut self,
-            trackers: &mut B::FrameSequenceTrackerCollection,
+            trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
             kind: HostDrawSequence,
         );
         fn DidDrawDevtoolsFrame(&self, id: i32, sequence: u64);
@@ -2622,54 +2319,54 @@ pub mod host_impl_chunk_d {
             &mut self,
             delegate: HostImplDelegateId,
             ids: &std::collections::BTreeSet<
-                <B::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
+                <crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
             >,
         );
         fn NewContentForCheckerboardedScrollsMode(&self) -> HostCheckerboardMode;
         fn TileManagerMemoryStats<'a>(
             &self,
-            manager: &'a B::TileManager,
+            manager: &'a crate::runtime::owner_types::TileManager,
         ) -> &'a crate::cc::resources::memory_history::Entry;
         fn TraceScrollDeltaThisFrame(&self, delta: Vector2dF);
         fn IsNewTrace(&self) -> bool;
-        fn TraceFrameViewerSnapshot(&self, id: i32, value: &B::HostTraceValue);
+        fn TraceFrameViewerSnapshot(&self, id: i32, value: &crate::runtime::host::TraceValue);
         fn UpdateHudTexture(
             &mut self,
-            layer: &mut B::Layer,
+            layer: &mut crate::runtime::owner_types::Layer,
             mode: crate::cc::layers::draw_mode::DrawMode,
             sink: HostImplFrameSinkId,
-            provider: Option<&mut B::ClientResourceProvider>,
+            provider: Option<&mut crate::runtime::owner_types::ClientResourceProvider>,
             caps: &crate::cc::trees::raster_capabilities::RasterCapabilities,
-            passes: &mut Vec<Box<B::RenderPass>>,
+            passes: &mut Vec<Box<crate::runtime::owner_types::RenderPass>>,
         );
         fn ConstructTransitionDirective(
             &self,
-            request: &B::ViewTransitionRequest,
-            elements: &BTreeMap<ViewTransitionElementResourceId, B::RenderPassId>,
-            colors: &B::DisplayColorSpaces,
+            request: &crate::runtime::owner_types::ViewTransitionRequest,
+            elements: &BTreeMap<ViewTransitionElementResourceId, crate::runtime::owner_types::RenderPassId>,
+            colors: &crate::runtime::owner_types::DisplayColorSpaces,
             delay: bool,
-        ) -> B::TransitionDirective;
+        ) -> crate::runtime::metadata::TransitionDirective;
         fn MakeFrameDeadline(
             &self,
             time: TimeTicks,
             frames: u32,
             interval: TimeDelta,
             lower_bound: bool,
-        ) -> B::FrameDeadline;
-        fn DelegatedInkIsHovering(&self, metadata: &B::DelegatedInkMetadata) -> bool;
+        ) -> crate::runtime::metadata::FrameDeadline;
+        fn DelegatedInkIsHovering(&self, metadata: &crate::runtime::owner_types::DelegatedInkMetadata) -> bool;
         fn ObserveRenderFrameSubmission(
             &mut self,
-            observer: &mut B::RenderFrameMetadataObserver,
-            render_metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<B>,
-            metadata: &mut B::CompositorFrameMetadata,
+            observer: &mut crate::runtime::host_owners::RenderFrameMetadataObserver,
+            render_metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorTypes>,
+            metadata: &mut crate::runtime::owner_types::CompositorFrameMetadata,
             force: bool,
         );
-        fn AddRendererSwapLatencyTimestamp(&self, latency: &mut B::LatencyInfo, time: TimeTicks);
+        fn AddRendererSwapLatencyTimestamp(&self, latency: &mut crate::runtime::input::LatencyInfo, time: TimeTicks);
         fn PrepareSendResourcesToParent(
             &mut self,
-            provider: &mut B::ClientResourceProvider,
+            provider: &mut crate::runtime::owner_types::ClientResourceProvider,
             resources: &[crate::adapter::layer_tree_impl::ResourceId],
-            output: &mut Vec<B::TransferableResource>,
+            output: &mut Vec<crate::runtime::resources::RasterTransferableResource>,
             interface: HostSharedImageInterfaceId,
         );
         fn RecordCompositorFrameQuadCount(&self, client: &str, count: usize);
@@ -2677,30 +2374,30 @@ pub mod host_impl_chunk_d {
         fn FrameSinkSetCurrentLocalSurfaceId(
             &mut self,
             sink: HostImplFrameSinkId,
-            id: &<B as layerize_commit::CommitTypes>::LocalSurfaceId,
+            id: &crate::runtime::owner_types::LocalSurfaceId,
         );
-        fn IncrementFrameToken(&self, token: &mut B::FrameTokenGenerator) -> u32;
-        fn HasMainThreadAnimation(&self, types: &B::ActiveFrameSequenceTrackers) -> bool;
-        fn HasCompositorThreadAnimation(&self, types: &B::ActiveFrameSequenceTrackers) -> bool;
+        fn IncrementFrameToken(&self, token: &mut crate::runtime::metadata::FrameTokenGenerator) -> u32;
+        fn HasMainThreadAnimation(&self, types: &crate::adapter::commit_types::ActiveFrameSequenceTrackers) -> bool;
+        fn HasCompositorThreadAnimation(&self, types: &crate::adapter::commit_types::ActiveFrameSequenceTrackers) -> bool;
         // Source copies this native external metadata value before setting time.
         fn CloneDelegatedInkMetadata(
             &self,
-            metadata: &B::DelegatedInkMetadata,
-        ) -> Box<B::DelegatedInkMetadata>;
-        fn SetDelegatedInkFrameTime(&self, metadata: &mut B::DelegatedInkMetadata, time: TimeTicks);
-        fn TraceDelegatedInkOnCompositorFrame(&self, metadata: &B::DelegatedInkMetadata);
+            metadata: &crate::runtime::owner_types::DelegatedInkMetadata,
+        ) -> Box<crate::runtime::owner_types::DelegatedInkMetadata>;
+        fn SetDelegatedInkFrameTime(&self, metadata: &mut crate::runtime::owner_types::DelegatedInkMetadata, time: TimeTicks);
+        fn TraceDelegatedInkOnCompositorFrame(&self, metadata: &crate::runtime::owner_types::DelegatedInkMetadata);
         fn VideoFrameControllerDidDrawFrame(&mut self, controller: HostImplVideoFrameControllerId);
         fn LayerContextUpdateDisplayTreeFrom(
             &mut self,
-            layer_context: &mut <B as HostImplTypes>::LayerContext,
-            tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl<B>,
-            resource_provider: &mut B::ClientResourceProvider,
+            layer_context: &mut crate::runtime::host_owners::LayerContext,
+            tree: &mut crate::cc::trees::layer_tree_impl::LayerTreeImpl,
+            resource_provider: &mut crate::runtime::owner_types::ClientResourceProvider,
             shared_image_interface: HostSharedImageInterfaceId,
             damage: Rect,
             has_damage: bool,
             is_flush: bool,
-            latency_info: Vec<B::LatencyInfo>,
-            tracked: <B as crate::adapter::render_metadata::RenderFrameMetadataTypes>::TrackedElementRects,
+            latency_info: Vec<crate::runtime::input::LatencyInfo>,
+            tracked: crate::runtime::owner_types::TrackedElementRects,
         ) -> TimeTicks;
     }
 
@@ -2715,18 +2412,18 @@ pub mod host_impl_chunk_d {
         fn frame_id(&self) -> crate::adapter::begin_frame::BeginFrameId;
         fn IsSequenceValid(&self) -> bool;
     }
-    pub trait HostCompositorFrame<B: HostImplDTypes>: Default {
-        fn metadata(&self) -> &B::CompositorFrameMetadata;
-        fn metadata_mut(&mut self) -> &mut B::CompositorFrameMetadata;
-        fn set_metadata(&mut self, value: B::CompositorFrameMetadata);
-        fn render_passes(&self) -> &[Box<B::RenderPass>];
-        fn set_render_passes(&mut self, value: Vec<Box<B::RenderPass>>);
-        fn resource_list_mut(&mut self) -> &mut Vec<B::TransferableResource>;
+    pub trait HostCompositorFrame: Default {
+        fn metadata(&self) -> &crate::runtime::owner_types::CompositorFrameMetadata;
+        fn metadata_mut(&mut self) -> &mut crate::runtime::owner_types::CompositorFrameMetadata;
+        fn set_metadata(&mut self, value: crate::runtime::owner_types::CompositorFrameMetadata);
+        fn render_passes(&self) -> &[Box<crate::runtime::owner_types::RenderPass>];
+        fn set_render_passes(&mut self, value: Vec<Box<crate::runtime::owner_types::RenderPass>>);
+        fn resource_list_mut(&mut self) -> &mut Vec<crate::runtime::resources::RasterTransferableResource>;
     }
     // Live layer-table borrow only. PropertyTrees is passed separately to the
     // canonical history algorithm; there is no owner/backpointer or capture state.
-    pub struct HostDebugDrawState<'a, B: LayerTreeTypes> {
-        pub layers: &'a mut B::LayerList,
+    pub struct HostDebugDrawState<'a> {
+        pub layers: &'a mut crate::runtime::owner_types::LayerList,
         pub have_scroll_event_handlers: bool,
     }
 
@@ -2761,7 +2458,7 @@ pub trait HostColorContextServices {
         sink: HostImplFrameSinkId,
     ) -> Option<HostImplContextProviderId>;
 }
-impl<B: HostImplTypes> HostColorContextServices for dyn HostImplServices<B> + '_ {
+impl HostColorContextServices for dyn HostImplServices + '_ {
     fn FrameSinkContextProvider(
         &self,
         sink: HostImplFrameSinkId,

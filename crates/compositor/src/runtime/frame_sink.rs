@@ -5,25 +5,25 @@ use crate::adapter::unbounded::{FrameSink as FrameSinkTransport, UnboundedTypes}
 /// Native Bind registers only the source client identity. Future callbacks are
 /// delivered by the Page with a fresh live owner context; this object never
 /// stores a callable child-to-owner pointer.
-pub struct FrameSink<B: UnboundedTypes> {
-    backend: Box<dyn FrameSinkTransport<B>>,
+pub struct FrameSink {
+    backend: Box<dyn FrameSinkTransport>,
 }
-impl<B: UnboundedTypes> FrameSink<B> {
-    pub fn new(backend: Box<dyn FrameSinkTransport<B>>) -> Self {
+impl FrameSink {
+    pub fn new(backend: Box<dyn FrameSinkTransport>) -> Self {
         Self { backend }
     }
 }
-impl<B: UnboundedTypes> FrameSinkTransport<B> for FrameSink<B> {
-    fn BindToClient(&mut self, client: B::ClientIdentity) -> bool {
+impl FrameSinkTransport for FrameSink {
+    fn BindToClient(&mut self, client: crate::runtime::host_types::UnboundedClientIdentity) -> bool {
         self.backend.BindToClient(client)
     }
-    fn SetLocalSurfaceId(&mut self, id: &B::LocalSurfaceId) {
+    fn SetLocalSurfaceId(&mut self, id: &crate::runtime::owner_types::LocalSurfaceId) {
         self.backend.SetLocalSurfaceId(id)
     }
     fn DetachFromClient(&mut self) {
         self.backend.DetachFromClient()
     }
-    fn SubmitCompositorFrame(&mut self, frame: B::Frame, hit_test_data_changed: bool) {
+    fn SubmitCompositorFrame(&mut self, frame: crate::runtime::host_types::CpuFrame, hit_test_data_changed: bool) {
         self.backend
             .SubmitCompositorFrame(frame, hit_test_data_changed)
     }
@@ -76,7 +76,7 @@ impl OutputFrameSink {
         }
     }
 }
-impl FrameSinkTransport<crate::CompositorTypes> for OutputFrameSink {
+impl FrameSinkTransport for OutputFrameSink {
     fn BindToClient(&mut self, client: super::host_types::UnboundedClientIdentity) -> bool {
         assert!(self.client.is_none(), "native frame sink already bound");
         assert_ne!(client.0, 0, "native client identity is non-null");

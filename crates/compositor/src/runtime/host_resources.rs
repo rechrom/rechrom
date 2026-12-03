@@ -1,13 +1,8 @@
 //! Native UI/resource owners for HostImpl. Pixel storage and Skia surface
 //! operations are provided by the external raster backend, never reimplemented
 //! in the compositor. Each wrapper retains exactly the supplied native owner.
-use crate::runtime::skia::SkRegion;
-use super::{
-    resources::{RasterColorSpace, RasterSharedImage, RasterSyncToken, RasterTransferableResource},
-    types::{CpuCompositorTypes, CpuSkiaBackend},
-};
 use crate::adapter::layer_tree_host_impl::{
-    HostImplResourceTypes, HostUIResourceImageInfo, HostUIResourceTypes, HostUISharedMapping,
+    HostUIResourceImageInfo, HostUISharedMapping,
 };
 
 /// A default native WritableSharedMemoryMapping is invalid. The CPU embedding
@@ -48,20 +43,4 @@ impl HostUISharedMapping for SharedMapping {
     fn GetMemoryForPlane(&mut self, plane: usize) -> &mut [u8] {
         self.0.GetMemoryForPlane(plane)
     }
-}
-impl HostImplResourceTypes for CpuCompositorTypes<SkRegion> {
-    type SharedMemoryMapping = SharedMemoryMapping;
-    type SharedImage = RasterSharedImage;
-    type ResourceId = crate::adapter::layer_tree_impl::ResourceId;
-}
-impl HostUIResourceTypes for CpuCompositorTypes<SkRegion> {
-    type UIBitmap = UIBitmap;
-    type UISyncToken = RasterSyncToken;
-    type UIColorSpace = RasterColorSpace;
-    type UIImageInfo = UIImageInfo;
-    type UIImage = UIImage;
-    type UISourceBitmap<'a> = SourceBitmap<'a>;
-    type UIScopedMapping = SharedMapping;
-    type UISurface<'a> = UISurface<'a>;
-    type UITransferableResource = RasterTransferableResource;
 }

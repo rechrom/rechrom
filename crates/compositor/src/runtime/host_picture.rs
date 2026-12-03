@@ -11,25 +11,25 @@ use crate::adapter::{
     },
 };
 pub fn WithPictureContextParts(
-    fields: HostPictureFields<'_, CpuCompositorTypes<SkRegion>>,
+    fields: HostPictureFields<'_>,
     callback: &mut dyn FnMut(
-        &dyn PictureLayerReadHost<CpuCompositorTypes<SkRegion>>,
-        &mut dyn PictureLayerTreeHost<CpuCompositorTypes<SkRegion>>,
-        &mut dyn PictureLayerImplServices<CpuCompositorTypes<SkRegion>>,
-        &mut dyn PictureLayerImplTilingEnvironment<CpuCompositorTypes<SkRegion>>,
+        &dyn PictureLayerReadHost,
+        &mut dyn PictureLayerTreeHost,
+        &mut dyn PictureLayerImplServices,
+        &mut dyn PictureLayerImplTilingEnvironment,
     ),
 ) {
     crate::cc::trees::layer_tree_host_impl::WithHostPictureContextParts(fields, callback)
 }
 pub fn WithLayerContextParts(
-    fields: HostPictureFields<'_, CpuCompositorTypes<SkRegion>>,
-    registration: HostPictureRegistrationOwnerFields<'_, CpuCompositorTypes<SkRegion>>,
+    fields: HostPictureFields<'_>,
+    registration: HostPictureRegistrationOwnerFields<'_>,
     callback: &mut dyn FnMut(
-        &dyn PictureLayerReadHost<CpuCompositorTypes<SkRegion>>,
-        &mut dyn PictureLayerTreeHost<CpuCompositorTypes<SkRegion>>,
-        &mut dyn PictureLayerImplServices<CpuCompositorTypes<SkRegion>>,
-        &mut dyn PictureLayerImplTilingEnvironment<CpuCompositorTypes<SkRegion>>,
-        &mut dyn LayerTreeScrollbarRegistrationHost<CpuCompositorTypes<SkRegion>>,
+        &dyn PictureLayerReadHost,
+        &mut dyn PictureLayerTreeHost,
+        &mut dyn PictureLayerImplServices,
+        &mut dyn PictureLayerImplTilingEnvironment,
+        &mut dyn LayerTreeScrollbarRegistrationHost,
     ),
 ) {
     crate::cc::trees::layer_tree_host_impl::WithHostLayerContextParts(

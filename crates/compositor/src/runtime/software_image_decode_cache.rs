@@ -10,7 +10,6 @@ use crate::{
         tile_manager::{ImageDecodeCacheId, ImageTracingInfo},
     },
     cc::{raster::tile_task::TileTaskRef, tiles::tile_manager::RasterCompletion},
-    CompositorTypes as B,
 };
 use compositor_resource::resource_types::SharedImageFormat;
 use std::{
@@ -23,13 +22,13 @@ use std::{
 };
 
 pub(crate) struct CpuSoftwareImageDecodeFactory {
-    registry: ImageDecodeCacheRegistry<B>,
+    registry: ImageDecodeCacheRegistry,
     failure: Arc<super::raster_resources::EngineRasterFailure>,
     values: Arc<dyn CpuPaintValueServices<super::skia::SkRegion>>,
 }
 impl CpuSoftwareImageDecodeFactory {
     pub(crate) fn new(
-        registry: ImageDecodeCacheRegistry<B>,
+        registry: ImageDecodeCacheRegistry,
         failure: Arc<super::raster_resources::EngineRasterFailure>,
         values: Arc<dyn CpuPaintValueServices<super::skia::SkRegion>>,
     ) -> Self {
@@ -74,7 +73,7 @@ impl SoftwareImages {
 }
 struct SoftwareImageOwner {
     id: ImageDecodeCacheId,
-    registry: ImageDecodeCacheRegistry<B>,
+    registry: ImageDecodeCacheRegistry,
     cache: Arc<SoftwareImages>,
 }
 impl Drop for SoftwareImageOwner {
@@ -354,13 +353,13 @@ fn GenerateScaledImage(
         src_rect_offset,
     }))
 }
-impl ImageDecodeCacheBackend<B> for SoftwareImages {
+impl ImageDecodeCacheBackend for SoftwareImages {
     // Source: cc/tiles/software_image_decode_cache.cc:199-217.
     fn GetTaskForImageAndRef(
         &self,
         image: &CpuDrawImage,
         _tracing: ImageTracingInfo,
-    ) -> ImageTaskResult<B> {
+    ) -> ImageTaskResult {
         if self.RequiresUnavailableColorConversion(image) {
             self.Reject("non-sRGB software image conversion backend is not available");
         }

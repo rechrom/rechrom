@@ -40,7 +40,7 @@ impl UiResourceServices {
         )
     }
 }
-impl HostUIResourceServices<CompositorTypes> for UiResourceServices {
+impl HostUIResourceServices for UiResourceServices {
     fn TraceUIResourceEvent(&mut self, name: &'static str) {
         self.capabilities.events.Emit("cc", name.into())
     }

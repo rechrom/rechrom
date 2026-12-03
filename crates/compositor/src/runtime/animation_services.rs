@@ -43,7 +43,7 @@ impl AnimationServices {
         )
     }
 }
-impl HostImplHServices<CompositorTypes> for AnimationServices {
+impl HostImplHServices for AnimationServices {
     fn MutatorHasImplOnlyScrollAnimatingElement(&self, host: &MutatorHost) -> bool {
         self.Check(host);
         self.animations.HasImplOnlyScrollAnimatingElement()
@@ -99,14 +99,14 @@ impl HostImplHServices<CompositorTypes> for AnimationServices {
     }
     fn TrackersStartSequence(
         &mut self,
-        trackers: &mut super::host_metrics::FrameSequenceTrackers<CompositorTypes>,
+        trackers: &mut super::host_metrics::FrameSequenceTrackers,
         kind: HostAnimationSequence,
     ) {
         trackers.0.TrackersStartSequence(kind)
     }
     fn TrackersStopSequence(
         &mut self,
-        trackers: &mut super::host_metrics::FrameSequenceTrackers<CompositorTypes>,
+        trackers: &mut super::host_metrics::FrameSequenceTrackers,
         kind: HostAnimationSequence,
     ) {
         trackers.0.TrackersStopSequence(kind)
@@ -179,7 +179,7 @@ impl HostImplHServices<CompositorTypes> for AnimationServices {
     }
     fn TileManagerBasicStateAsValueInto(
         &self,
-        manager: &crate::cc::tiles::tile_manager::TileManager<CompositorTypes>,
+        manager: &crate::cc::tiles::tile_manager::TileManager,
         value: &mut super::host::TraceValue,
     ) {
         manager.BasicStateAsValueInto(value)
@@ -206,7 +206,7 @@ pub(crate) struct ScrollbarRegistrationServices {
     pub(crate) commands: super::execution::EngineTaskQueue,
     pub(crate) events: Arc<dyn EventSink>,
 }
-impl crate::adapter::host_picture::HostPictureRegistrationServices<CompositorTypes>
+impl crate::adapter::host_picture::HostPictureRegistrationServices
     for ScrollbarRegistrationServices
 {
     fn PostDelayedAutoscrollTask(
@@ -230,7 +230,7 @@ impl crate::adapter::host_picture::HostPictureRegistrationServices<CompositorTyp
         self.animations.AbortScrollAnimation(id, false)
     }
 }
-impl HostImplScrollbarRegistrationServices<CompositorTypes> for ScrollbarRegistrationServices {
+impl HostImplScrollbarRegistrationServices for ScrollbarRegistrationServices {
     fn PostDelayedAutoscrollTask(
         &mut self,
         owner: HostImplWeak,

@@ -3,10 +3,9 @@
 use super::resources::{RasterReturnedResource, RasterSyncToken, RasterTransferableResource};
 use crate::adapter::{
     layer_tree_host_impl::{
-        HostImplImageDecodeCache, HostImplResourceTypes, HostRasterContextLock,
+        HostImplImageDecodeCache, HostRasterContextLock,
         HostSharedImageInterfaceId, HostUIResourceProvider, HostUIResourceReleaseClient,
-        HostUIResourceReleaseTask, HostUIResourceTypes,
-    },
+        HostUIResourceReleaseTask, },
     layer_tree_impl::{ResourceId, UIResourceId},
 };
 
@@ -39,10 +38,7 @@ pub trait PoolReleaseClient {
         lost: bool,
     );
 }
-pub trait ClientResourceProviderBackend<
-    B: HostUIResourceTypes<UITransferableResource = RasterTransferableResource>
-        + HostImplResourceTypes<ResourceId = ResourceId>,
->: HostUIResourceProvider<B>
+pub trait ClientResourceProviderBackend: HostUIResourceProvider
 {
     fn CreateScopedBatchResourcesRelease(
         &mut self,
@@ -51,18 +47,18 @@ pub trait ClientResourceProviderBackend<
 
     fn SetVisible(&mut self, visible: bool);
     fn SetEvicted(&mut self, evicted: bool);
-    fn ShutdownAndReleaseAllResources(&mut self, client: &mut dyn HostUIResourceReleaseClient<B>);
+    fn ShutdownAndReleaseAllResources(&mut self, client: &mut dyn HostUIResourceReleaseClient);
     fn ReceiveReturnsFromParent(
         &mut self,
         resources: Vec<RasterReturnedResource>,
         pool: Option<&mut dyn PoolReleaseClient>,
-        client: &mut dyn HostUIResourceReleaseClient<B>,
+        client: &mut dyn HostUIResourceReleaseClient,
     );
     fn ReleaseAllExportedResources(
         &mut self,
         pool: Option<&mut dyn PoolReleaseClient>,
         lose: bool,
-        client: &mut dyn HostUIResourceReleaseClient<B>,
+        client: &mut dyn HostUIResourceReleaseClient,
     );
     fn PrepareSendToParent(
         &mut self,
@@ -71,14 +67,8 @@ pub trait ClientResourceProviderBackend<
         interface: HostSharedImageInterfaceId,
     );
 }
-pub struct ClientResourceProvider<
-    B: HostUIResourceTypes<UITransferableResource = RasterTransferableResource>
-        + HostImplResourceTypes<ResourceId = ResourceId>,
->(pub Box<dyn ClientResourceProviderBackend<B>>);
-impl<
-        B: HostUIResourceTypes<UITransferableResource = RasterTransferableResource>
-            + HostImplResourceTypes<ResourceId = ResourceId>,
-    > HostUIResourceProvider<B> for ClientResourceProvider<B>
+pub struct ClientResourceProvider(pub Box<dyn ClientResourceProviderBackend>);
+impl HostUIResourceProvider for ClientResourceProvider
 {
     fn ImportResource(
         &mut self,
@@ -90,7 +80,7 @@ impl<
     fn RemoveImportedResource(
         &mut self,
         id: ResourceId,
-        client: &mut dyn HostUIResourceReleaseClient<B>,
+        client: &mut dyn HostUIResourceReleaseClient,
     ) {
         self.0.RemoveImportedResource(id, client)
     }
@@ -431,16 +421,7 @@ pub trait LayerContextBackend {
     fn SetTargetLocalSurfaceId(&mut self, local: &super::types::LocalSurfaceId);
 }
 pub struct LayerContext(pub Box<dyn LayerContextBackend>);
-impl<B> crate::adapter::layer_tree_host_impl::HostUnboundedLayerContext<B> for LayerContext
-where
-    B: crate::adapter::layer_tree_host_impl::HostImplTypes<
-            ThrottleTypes: crate::adapter::throttle::ThrottleTypes<
-                FrameSinkId = super::types::FrameSinkId,
-            >,
-        > + crate::adapter::layer_tree_impl::LayerTreeTypes<
-            LocalSurfaceId = super::types::LocalSurfaceId,
-        >,
-{
+impl crate::adapter::layer_tree_host_impl::HostUnboundedLayerContext for LayerContext {
     fn SetUnboundedFrameSinkId(
         &mut self,
         sink: &super::types::FrameSinkId,
@@ -458,8 +439,8 @@ where
 /// The native raster provider is owned here, while all acquisition/selection
 /// decisions remain in canonical TileManager. Its private capability is only
 /// lent by actual embedding services during the current call.
-pub struct RasterBufferProvider<B: crate::adapter::tile_manager::TileManagerTypes>(
-    pub(crate) Box<dyn crate::adapter::tile_manager::RasterBufferProvider<B>>,
+pub struct RasterBufferProvider(
+    pub(crate) Box<dyn crate::adapter::tile_manager::RasterBufferProvider<crate::CompositorTypes>>,
 );
 use crate::cc::tiles::tile_manager::TileManagerRasterQueryQueue;
 pub struct RasterQueryQueue(pub(crate) std::sync::Arc<dyn TileManagerRasterQueryQueue>);

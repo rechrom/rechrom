@@ -2,9 +2,8 @@
 //! contexts. No private host facade or owner backpointer crosses this boundary.
 use super::{
     layer_tree_host_impl::{
-        HostImplDelegateId, HostImplFrameSinkId, HostImplServices, HostImplTypes,
-    },
-    layer_tree_impl::{LayerTreeHostId, LayerTreeId, LayerTreeTypes},
+        HostImplDelegateId, HostImplFrameSinkId, HostImplServices, },
+    layer_tree_impl::{LayerTreeHostId, LayerTreeId},
 };
 use crate::cc::{
     debug::layer_tree_debug_state::LayerTreeDebugState,
@@ -19,30 +18,30 @@ use crate::cc::{
 /// Source raw tree pointers retain either their actual resident slot/receiver,
 /// or the selected identity whose resident fields the caller is already lending.
 /// Selected is never interpreted as a missing tree.
-pub enum HostPictureTreeSlot<'a, B: HostImplTypes> {
-    Resident(&'a mut Option<Box<LayerTreeImpl<B>>>),
-    Direct(&'a mut LayerTreeImpl<B>),
+pub enum HostPictureTreeSlot<'a> {
+    Resident(&'a mut Option<Box<LayerTreeImpl>>),
+    Direct(&'a mut LayerTreeImpl),
     Selected(LayerTreeId),
 }
-pub struct HostPictureFields<'a, B: HostImplTypes> {
+pub struct HostPictureFields<'a> {
     pub owner_id: LayerTreeHostId,
     pub selected_id: LayerTreeId,
-    pub active: HostPictureTreeSlot<'a, B>,
-    pub pending: HostPictureTreeSlot<'a, B>,
-    pub recycle: HostPictureTreeSlot<'a, B>,
+    pub active: HostPictureTreeSlot<'a>,
+    pub pending: HostPictureTreeSlot<'a>,
+    pub recycle: HostPictureTreeSlot<'a>,
     pub settings: &'a LayerTreeSettings,
     pub debug_state: &'a LayerTreeDebugState,
     pub raster_caps: &'a RasterCapabilities,
-    pub global_tile_state: &'a mut B::GlobalTileState,
-    pub resource_pool: &'a mut Option<Box<B::ResourcePool>>,
-    pub resource_provider: &'a mut Option<Box<B::ClientResourceProvider>>,
-    pub layer_context: &'a mut Option<Box<<B as HostImplTypes>::LayerContext>>,
+    pub global_tile_state: &'a mut crate::runtime::owner_types::GlobalTileState,
+    pub resource_pool: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool>>,
+    pub resource_provider: &'a mut Option<Box<crate::runtime::owner_types::ClientResourceProvider>>,
+    pub layer_context: &'a mut Option<Box<crate::runtime::host_owners::LayerContext>>,
     pub latency_monitors:
         &'a std::collections::BTreeSet<super::layer_tree_host_impl::HostImplLatencyMonitorId>,
-    pub events_metrics: &'a mut B::EventsMetricsManager,
-    pub tile_manager: &'a mut B::TileManager,
+    pub events_metrics: &'a mut crate::runtime::host_owners::EventsMetricsManager,
+    pub tile_manager: &'a mut crate::runtime::owner_types::TileManager,
     pub image_animation_controller: &'a mut Option<Box<ImageAnimationController>>,
-    pub paint_worklet_tracker: &'a mut AnimatedPaintWorkletTracker<B>,
+    pub paint_worklet_tracker: &'a mut AnimatedPaintWorkletTracker,
     pub requires_high_res_to_draw: &'a bool,
     pub external_viewport: &'a super::geometry::Rect,
     pub viewport_rect_for_tile_priority: &'a super::geometry::Rect,
@@ -52,7 +51,7 @@ pub struct HostPictureFields<'a, B: HostImplTypes> {
     /// None is the source's genuinely absent input_delegate_ before creation;
     /// input-triggered draw always supplies Some(actual borrowed View).
     pub input_view: Option<InputHandlerView<'a>>,
-    pub services: &'a mut dyn HostImplServices<B>,
+    pub services: &'a mut dyn HostImplServices,
     pub ui_resources: &'a dyn HostUIResourceRead,
 }
 
@@ -113,7 +112,7 @@ pub trait HostPictureTileServices {
 
 /// Independent external side effects consumed by native scrollbar registration.
 /// The capability owns no cc tree, layer, controller or mutator state.
-pub trait HostPictureRegistrationServices<B: HostImplTypes> {
+pub trait HostPictureRegistrationServices {
     fn PostDelayedAutoscrollTask(
         &mut self,
         owner: super::layer_tree_host_impl::HostImplWeak,
@@ -122,13 +121,13 @@ pub trait HostPictureRegistrationServices<B: HostImplTypes> {
     );
     fn ScrollAnimationAbort(
         &mut self,
-        mutator: &mut <B as LayerTreeTypes>::MutatorHost,
+        mutator: &mut crate::runtime::owner_types::MutatorHost,
         id: super::input_types::ElementId,
     );
 }
 /// Actual owner fields needed by HostImpl's registration source bodies. The
 /// InputHandler controller is split from its simultaneous readonly InputView.
-pub struct HostPictureRegistrationFields<'a, B: HostImplTypes> {
+pub struct HostPictureRegistrationFields<'a> {
     pub owner: super::layer_tree_host_impl::HostImplWeak,
     pub settings: &'a LayerTreeSettings,
     pub input_controller:
@@ -143,12 +142,12 @@ pub struct HostPictureRegistrationFields<'a, B: HostImplTypes> {
         super::input_types::ElementId,
         super::geometry::Vector2dF,
     >,
-    pub mutator: &'a mut <B as LayerTreeTypes>::MutatorHost,
-    pub services: &'a mut dyn HostPictureRegistrationServices<B>,
+    pub mutator: &'a mut crate::runtime::owner_types::MutatorHost,
+    pub services: &'a mut dyn HostPictureRegistrationServices,
 }
 
 /// Same resident registration fields before the external services are lent.
-pub struct HostPictureRegistrationOwnerFields<'a, B: HostImplTypes> {
+pub struct HostPictureRegistrationOwnerFields<'a> {
     pub owner: super::layer_tree_host_impl::HostImplWeak,
     pub settings: &'a LayerTreeSettings,
     pub input_controller:
@@ -163,7 +162,7 @@ pub struct HostPictureRegistrationOwnerFields<'a, B: HostImplTypes> {
         super::input_types::ElementId,
         super::geometry::Vector2dF,
     >,
-    pub mutator: &'a mut <B as LayerTreeTypes>::MutatorHost,
+    pub mutator: &'a mut crate::runtime::owner_types::MutatorHost,
 }
 
 /// External checker/invalidator calls only, with actual native identities. All
@@ -183,28 +182,26 @@ pub trait HostPictureMutationServices {
 
 /// Native external redraw and Viz primitives. Each owner argument is borrowed
 /// only for this call; implementations must not retain compositor state.
-pub trait HostPictureRedrawServices<B: HostImplTypes> {
+pub trait HostPictureRedrawServices {
     fn SettingsFeatures(&self) -> &dyn super::settings::LayerTreeSettingsFeatures;
     fn DelegateIsInsideDraw(&self, delegate: HostImplDelegateId) -> bool;
     fn NotifyLatencyInfoSwapPromiseMonitor(
         &mut self,
         id: super::layer_tree_host_impl::HostImplLatencyMonitorId,
-    ) -> Option<Box<B::SwapPromise>>;
-    fn SaveActiveEventMetrics(&mut self, events: &mut B::EventsMetricsManager);
+    ) -> Option<Box<crate::runtime::owner_types::SwapPromise>>;
+    fn SaveActiveEventMetrics(&mut self, events: &mut crate::runtime::host_owners::EventsMetricsManager);
     fn DelegateSetNeedsRedrawOnImplThread(&mut self, delegate: HostImplDelegateId);
 }
-pub trait HostPictureReleaseServices<
-    B: HostImplTypes + super::picture_layer_impl::PictureLayerImplTypes,
->: HostPictureRedrawServices<B>
+pub trait HostPictureReleaseServices: HostPictureRedrawServices
 {
     fn TraceTileStateNotification(&mut self);
     fn UpdateDisplayTile(
         &mut self,
-        context: &mut <B as HostImplTypes>::LayerContext,
+        context: &mut crate::runtime::host_owners::LayerContext,
         layer: &dyn super::layer_tree_host_impl::PictureLayerDisplayRead,
-        tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState<B>,
-        tile: &crate::cc::tiles::tile::Tile<B>,
-        provider: &mut B::ClientResourceProvider,
+        tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState,
+        tile: &crate::cc::tiles::tile::Tile,
+        provider: &mut crate::runtime::owner_types::ClientResourceProvider,
         sink: HostImplFrameSinkId,
         update_damage: bool,
     );

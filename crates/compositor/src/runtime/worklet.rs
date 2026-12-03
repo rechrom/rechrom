@@ -23,7 +23,7 @@ impl WorkletServices {
         Self { capabilities }
     }
 }
-impl HostImplJServices<CompositorTypes> for WorkletServices {
+impl HostImplJServices for WorkletServices {
     fn NotifyAnimationWorkletStateChange(
         &mut self,
         delegate: HostImplDelegateId,
