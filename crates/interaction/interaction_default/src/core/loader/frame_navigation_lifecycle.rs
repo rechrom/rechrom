@@ -2,7 +2,7 @@
 //! FrameLoader ClientNavigationState. Chromium local_frame.h:496,1046-1047;
 //! local_frame.cc:2043,2541-2548; frame.cc:639-668;
 //! frame_loader.cc:1376-1381,1835-1854.
-use super::{form_submission::FormSubmissionOwner, frame_load_request::FrameLoadRequest};
+use super::frame_load_request::FrameLoadRequest;
 use crate::core::html::forms::html_form_element::CancelSubmission;
 use navigation_history::FrameLoadType;
 use std::{
@@ -11,13 +11,19 @@ use std::{
 };
 /// Borrowed current-dispatch capability. CancelParsing releases the Document
 /// borrow before invoking this source lifecycle event in the original realm.
+// TODO(I2): merge into the crate's one upward facet (DefaultActionsHost);
+// its only impl is the facade's event dispatcher.
 pub trait FrameLifecycleEventDispatcher {
     fn DispatchReadyStateChanged(&self);
 }
+// Kept: embedder service, the handle of a task posted on the frame's
+// DOM-manipulation task runner (Blink TaskHandle), implemented by the Page.
 pub trait CancellableNavigationTask {
     fn IsActive(&self) -> bool;
     fn Cancel(&self);
 }
+// Kept: embedder service, the frame's DOM-manipulation task runner that
+// Frame::ScheduleFormSubmission posts to (frame.cc:639-668).
 pub trait FormSubmissionTaskRunner {
     fn PostDOMManipulationTask(&self, task: Box<dyn FnOnce()>)
         -> Rc<dyn CancellableNavigationTask>;
@@ -94,14 +100,6 @@ impl FrameNavigationLifecycle {
     }
     pub fn ClearClientNavigation(&self) -> bool {
         self.client_navigation.borrow_mut().take().is_some()
-    }
-    pub fn ScheduleFormSubmission(
-        self: &Rc<Self>,
-        runner: &dyn FormSubmissionTaskRunner,
-        submission: Rc<FormSubmissionOwner>,
-    ) -> CancelSubmission {
-        submission.NotifyInspector();
-        self.ScheduleFormSubmissionTask(runner, Box::new(move || submission.Navigate()))
     }
     /// Frame::ScheduleFormSubmission's task/version ownership is shared by
     /// embeddings whose immutable request representation crosses a package

@@ -48,11 +48,6 @@ pub enum ButtonLayoutObject {
 pub enum ButtonAppearance {
     PushButton,
 }
-pub trait ButtonStyleAdjustment {
-    fn SetShouldIgnoreOverflowPropertyForInlineBlockBaseline(&mut self);
-    fn SetInlineBlockBaselineEdgeContentBox(&mut self);
-    fn BaseInputAdjustStyle(&mut self);
-}
 
 // Source: base_button_input_type.h:39-67.
 pub struct BaseButtonInputType<'a> {

@@ -1,7 +1,7 @@
 //! Node default actions dispatched by the element's Blink class over the
 //! live DOM owner (HTMLElementFactory classes, `HTMLElementClass`).
 mod anchor;
-mod button;
+pub(crate) mod button;
 
 use super::{
     default_event::DefaultEvent,

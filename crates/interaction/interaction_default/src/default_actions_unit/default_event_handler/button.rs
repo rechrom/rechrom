@@ -9,11 +9,8 @@ use super::super::{
     Attribute, HasAttribute, InputTypeContext, ReadNode,
 };
 use crate::core::html::{
-    forms::html_button_element::{
-        ButtonFormActivationOperations, ButtonFormDefaultOperations, ButtonFormDefaultResult,
-        HTMLButtonElement, Type,
-    },
-    html_element::{HTMLElement, HTMLElementKeyboardActivationOperations},
+    forms::html_button_element::{ButtonFormDefaultResult, HTMLButtonElement, Type},
+    html_element::HTMLElement,
 };
 
 pub(super) fn HasActivationBehavior() -> bool {
@@ -48,12 +45,14 @@ pub(super) fn HandleDefaultEvent(context: &InputTypeContext<'_>, node: u64, even
     }
 }
 
-struct ButtonFormDefaults<'a, 'b> {
+/// The form-activation facts of HTMLButtonElement::DefaultEventHandler
+/// (html_button_element.cc:230-273) over the live DOM button.
+pub(crate) struct ButtonFormDefaults<'a, 'b> {
     context: &'a InputTypeContext<'b>,
     node: u64,
 }
-impl ButtonFormActivationOperations<u64> for ButtonFormDefaults<'_, '_> {
-    fn Form(&self) -> Option<u64> {
+impl ButtonFormDefaults<'_, '_> {
+    pub(crate) fn Form(&self) -> Option<u64> {
         ReadNode(&self.context.document, self.node, |document, _, index| {
             document
                 .FormOwner(index)
@@ -61,42 +60,42 @@ impl ButtonFormActivationOperations<u64> for ButtonFormDefaults<'_, '_> {
         })
         .flatten()
     }
-    fn IsDisabledFormControl(&self) -> bool {
+    pub(crate) fn IsDisabledFormControl(&self) -> bool {
         IsDisabledFormControl(&self.context.document, self.node)
     }
     // HTMLFormElement::PrepareForSubmission(&event, this).
-    fn PrepareForSubmission(&self, form: &u64) {
+    pub(crate) fn PrepareForSubmission(&self, form: &u64) {
         SubmitForm(self.context, *form, Some(self.node), true);
     }
     // HTMLFormElement::reset().
-    fn ResetForm(&self, form: &u64) {
+    pub(crate) fn ResetForm(&self, form: &u64) {
         ResetForm(*form, self.context);
     }
-}
-impl ButtonFormDefaultOperations<u64> for ButtonFormDefaults<'_, '_> {
-    fn ControlType(&self) -> Type {
+    pub(crate) fn ControlType(&self) -> Type {
         HTMLButtonElement::TypeForAttributes(
             &self.TypeAttribute(),
             self.HasCommandOrCommandForAttribute(),
         )
     }
-    fn TypeAttribute(&self) -> String {
+    pub(crate) fn TypeAttribute(&self) -> String {
         Attribute(&self.context.document, self.node, "type")
     }
-    fn HasCommandOrCommandForAttribute(&self) -> bool {
+    pub(crate) fn HasCommandOrCommandForAttribute(&self) -> bool {
         HasAttribute(&self.context.document, self.node, "command")
             || HasAttribute(&self.context.document, self.node, "commandfor")
     }
 }
 
-struct ButtonKeyboard<'a, 'b> {
+/// HTMLElement::HandleKeyboardActivation's element leaves over the live
+/// `<button>` (html_element.cc:4210-4240).
+pub(crate) struct ButtonKeyboard<'a, 'b> {
     context: &'a InputTypeContext<'b>,
     node: u64,
     event: DefaultEvent<'a>,
 }
-impl HTMLElementKeyboardActivationOperations for ButtonKeyboard<'_, '_> {
+impl ButtonKeyboard<'_, '_> {
     // Element::SetActive: the Document's active (pressed) element.
-    fn SetActive(&self, active: bool) {
+    pub(crate) fn SetActive(&self, active: bool) {
         let Some(element) = self.context.Element(self.node) else {
             return;
         };
@@ -107,7 +106,7 @@ impl HTMLElementKeyboardActivationOperations for ButtonKeyboard<'_, '_> {
             state.active_element = None;
         }
     }
-    fn IsActive(&self) -> bool {
+    pub(crate) fn IsActive(&self) -> bool {
         self.context
             .interaction_state
             .borrow()
@@ -115,7 +114,7 @@ impl HTMLElementKeyboardActivationOperations for ButtonKeyboard<'_, '_> {
             .is_some_and(|element| element.Id() == self.node)
     }
     // HTMLElement::DispatchSimulatedClick(&event).
-    fn DispatchSimulatedClick(&self) {
+    pub(crate) fn DispatchSimulatedClick(&self) {
         self.context
             .host
             .DispatchSimulatedClick(self.node, self.event.Native());

@@ -31,7 +31,7 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/core/html/forms/submit_input_type.h:1-61
 // Source: third_party/blink/renderer/core/html/forms/submit_input_type.cc:1-93
-use super::base_button_input_type::{BaseButtonInputType, ButtonStyleAdjustment};
+use super::base_button_input_type::BaseButtonInputType;
 use super::html_input_element::HTMLInputElement;
 use super::input_type::Type;
 use crate::default_actions_unit::DefaultEvent;
@@ -87,11 +87,6 @@ impl<'a> SubmitInputType<'a> {
     }
     pub fn CanBeSuccessfulSubmitButton(&self) -> bool {
         true
-    }
-    pub fn AdjustStyle(&self, style: &mut dyn ButtonStyleAdjustment) {
-        style.SetShouldIgnoreOverflowPropertyForInlineBlockBaseline();
-        style.SetInlineBlockBaselineEdgeContentBox();
-        style.BaseInputAdjustStyle();
     }
 }
 super::base_button_input_type::button_input_type_view!(SubmitInputType);
