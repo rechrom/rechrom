@@ -218,40 +218,17 @@ where
     visible_selection::NormalizeSelectionRange(flat, &start, &end)
 }
 
-/// A canonical inert staging Document supplies parser/style lifecycle leaves.
-/// The source loop owns stabilization and reparses; the host owns the single
-/// DocumentFragment being processed and never returns a parallel node model.
-pub trait MarkupSanitizationContext {
-    type Fragment;
-    type Error;
-    fn ParseWithContext(
-        &mut self,
-        markup: &[u16],
-        start: usize,
-        end: usize,
-    ) -> Result<Self::Fragment, Self::Error>;
-    fn ContainsStyleElements(&self, fragment: &Self::Fragment) -> bool;
-    fn StripSvgUseNonLocalHrefs(&mut self, fragment: &Self::Fragment) -> bool;
-    fn Serialize(
-        &mut self,
-        fragment: &Self::Fragment,
-        inline_styles: bool,
-    ) -> Result<Vec<u16>, Self::Error>;
-    fn ParseAndSerializeFinal(
-        &mut self,
-        markup: &[u16],
-        base_url: &str,
-    ) -> Result<Vec<u16>, Self::Error>;
-}
 /// serialization.cc:854–937. A stable source string is mandatory: successful
 /// parsing alone does not establish markup sanitization.
-pub fn CreateStrictlyProcessedMarkupWithContext<C: MarkupSanitizationContext>(
-    context: &mut C,
+/// The canonical inert StagingDocument (markup_sanitization.rs) supplies the
+/// parser/style lifecycle leaves; this loop owns stabilization and reparses.
+pub(crate) fn CreateStrictlyProcessedMarkupWithContext(
+    context: &mut super::markup_sanitization::StagingDocument,
     raw: &[u16],
     mut start: usize,
     mut end: usize,
     base_url: &str,
-) -> Result<Option<Vec<u16>>, C::Error> {
+) -> Result<Option<Vec<u16>>, super::selection_markup::FragmentError> {
     if raw.is_empty() {
         return Ok(None);
     }

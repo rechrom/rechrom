@@ -8,14 +8,18 @@ use html::{markup_fragment, parser::parser_content_policy::ParserContentPolicy};
 use crate::core::editing::serializers::{
     markup_accumulator,
     markup_formatter::ResolveUrls,
-    serialization::{self, MarkupSanitizationContext},
+    serialization,
 };
 
+// Kept: upward facet. serialization.cc:783-824 builds the staging Document's
+// LocalFrameView and runs Style and Layout on it, engines above editing; the
+// browser implements this factory and its MarkupSanitizationLifecycle product.
 /// The embedding assembles the ordinary engines for this one staging Document.
 /// A session is discarded after the stabilization loop, including error exits.
 pub trait MarkupSanitizationHost {
     fn CreateLifecycle(&self, document: &DOM) -> Box<dyn MarkupSanitizationLifecycle>;
 }
+// Kept: upward facet, the lifecycle MarkupSanitizationHost creates (above).
 pub trait MarkupSanitizationLifecycle {
     /// UpdateStyleAndLayout(kEditing), then styled CreateMarkup with annotate
     /// and for_markup_sanitization. The body belongs to `document` throughout.
@@ -42,7 +46,9 @@ fn CreateStagingDocumentForMarkupSanitization() -> DOM {
     native.SetLifecycleActive(true);
     document
 }
-struct StagingDocument {
+/// A canonical inert staging Document: the parser and style lifecycle leaves
+/// of serialization.cc's stabilization loop.
+pub(crate) struct StagingDocument {
     document: DOM,
     lifecycle: Box<dyn MarkupSanitizationLifecycle>,
 }
@@ -105,10 +111,8 @@ fn StripSvgUseNonLocalHrefs(document: &mut Document, node: usize) -> bool {
     }
     found
 }
-impl MarkupSanitizationContext for StagingDocument {
-    type Fragment = usize;
-    type Error = FragmentError;
-    fn ParseWithContext(
+impl StagingDocument {
+    pub(crate) fn ParseWithContext(
         &mut self,
         markup: &[u16],
         start: usize,
@@ -126,13 +130,13 @@ impl MarkupSanitizationContext for StagingDocument {
         .map_err(|_| FragmentError::InvalidOffsets)?
         .ok_or(FragmentError::ParseFailed)
     }
-    fn ContainsStyleElements(&self, fragment: &usize) -> bool {
+    pub(crate) fn ContainsStyleElements(&self, fragment: &usize) -> bool {
         ContainsStyleElements(self.document.GetDocument(), *fragment)
     }
-    fn StripSvgUseNonLocalHrefs(&mut self, fragment: &usize) -> bool {
+    pub(crate) fn StripSvgUseNonLocalHrefs(&mut self, fragment: &usize) -> bool {
         StripSvgUseNonLocalHrefs(self.document.GetDocumentMut(), *fragment)
     }
-    fn Serialize(
+    pub(crate) fn Serialize(
         &mut self,
         fragment: &usize,
         inline_styles: bool,
@@ -168,7 +172,7 @@ impl MarkupSanitizationContext for StagingDocument {
         }
         result
     }
-    fn ParseAndSerializeFinal(
+    pub(crate) fn ParseAndSerializeFinal(
         &mut self,
         markup: &[u16],
         base_url: &str,
