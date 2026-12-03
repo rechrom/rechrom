@@ -92,7 +92,6 @@ pub mod input {
     pub mod browser_controls_offset_tags;
     pub mod browser_controls_offset_manager;
     pub mod browser_controls_offset_manager_client;
-    pub mod compositor_input_interfaces;
     pub mod event_listener_properties;
     pub mod input_handler;
     pub mod layer_selection_bound;

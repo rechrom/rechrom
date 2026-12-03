@@ -6,10 +6,10 @@
 /// a second tag allocator.
 pub use compositor_input::offset_tag::OffsetTag;
 
-/// Source-owned classes/services not yet translated in this slice. Associated
-/// types preserve object identity, borrowing and ownership without fabricated
-/// empty implementations or numeric substitutes. Integration supplies native
-/// implementations; no behavior is stubbed by this type-level boundary.
+/// C0 seam: an associated-type family that only LayerTreeHostImpl's generic
+/// `B` (HostImplTypes) and the runtime services generic over it still name.
+/// InputHandler works on the concrete types (runtime::input); delete this
+/// together with HostImplTypes.
 pub trait InputHostTypes: Sized {
     type InputHandler;
     type CompositorCommitData;

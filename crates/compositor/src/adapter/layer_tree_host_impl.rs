@@ -745,9 +745,7 @@ pub trait HostImplInputHandler {
     fn pinch_gesture_active(&self) -> bool;
     fn set_force_smooth_wheel_scrolling_for_testing(&mut self, enabled: bool);
 }
-impl<B: super::input_handler::InputHandlerTypes> HostImplInputHandler
-    for crate::cc::input::input_handler::InputHandler<B>
-{
+impl HostImplInputHandler for crate::cc::input::input_handler::InputHandler {
     fn set_external_pinch_gesture_active(&mut self, active: bool) {
         crate::cc::input::input_handler::InputHandler::set_external_pinch_gesture_active(
             self, active,

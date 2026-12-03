@@ -392,7 +392,6 @@ where
             .AnimateLayers(monotonic_time, false, &mut context.Base());
         self.base.WithInputHandler(&mut context.Base(), |input, runtime| {
             if let Some(input) = input {
-                use crate::cc::input::compositor_input_interfaces::InputDelegateForCompositor;
                 input.TickAnimations(runtime, monotonic_time);
             }
         });
@@ -539,7 +538,6 @@ where
             self.AnimatePendingTreeAfterCommit(context);
         }
         self.base.WithInputHandler(&mut context.Base(),|input,host|{
-            use crate::cc::input::compositor_input_interfaces::InputDelegateForCompositor;
             if let Some(input)=input{input.DidImplSideInvalidate(host);}
         });
         self.UpdateSyncTreeAfterCommitOrImplSideInvalidation(context);
@@ -674,7 +672,6 @@ where
             .services
             .ClientTraceCommitComplete(self.SyncTreeRead().trace_id());
         self.base.WithInputHandler(&mut context.Base(),|input,host|{
-            use crate::cc::input::compositor_input_interfaces::InputDelegateForCompositor;
             if let Some(input)=input{input.DidCommit(host);}
         });
         if self.base.CommitsToActiveTree() {
