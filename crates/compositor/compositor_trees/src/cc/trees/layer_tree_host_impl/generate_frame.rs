@@ -558,7 +558,7 @@
     impl compositor_draw::metadata_build::RenderMetadataContext
         for RenderMetadataAdapter<'_, '_>
     {
-        type Metadata = crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorTypes>;
+        type Metadata = crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorHostTypes>;
 
         fn new_metadata(&mut self) -> Self::Metadata {
             Self::Metadata::default()
@@ -1821,7 +1821,7 @@
             &mut self,
             frame: &FrameData,
             context: &mut HostImplContext<'_>,
-        ) -> crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorTypes> {
+        ) -> crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorHostTypes> {
             compositor_draw::metadata_build::BuildRenderMetadata(&mut RenderMetadataAdapter {
                 host: self,
                 frame,

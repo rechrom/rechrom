@@ -398,7 +398,7 @@ pub struct LayerTreeHostImpl {
     unbounded_frame_sink_id_:
         <crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
     // Source: cc/trees/layer_tree_host_impl.h:1405.
-    unbounded_frame_sink_handler_: Option<Box<UnboundedFrameSinkHandler<crate::CompositorTypes>>>,
+    unbounded_frame_sink_handler_: Option<Box<UnboundedFrameSinkHandler<crate::CompositorHostTypes>>>,
     // Source: cc/trees/layer_tree_host_impl.h:1403.
     dump_compositor_frame_end_: u32,
     // Source: cc/trees/layer_tree_host_impl.h:1402.
@@ -480,7 +480,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1291.
     target_local_surface_id_: crate::runtime::owner_types::LocalSurfaceId,
     // Source: cc/trees/layer_tree_host_impl.h:1289.
-    last_draw_render_frame_metadata_: Option<RenderFrameMetadata<crate::CompositorTypes>>,
+    last_draw_render_frame_metadata_: Option<RenderFrameMetadata<crate::CompositorHostTypes>>,
     // Source: cc/trees/layer_tree_host_impl.h:1288.
     last_draw_referenced_surfaces_: BTreeSet<crate::runtime::owner_types::SurfaceRange>,
     // Source: cc/trees/layer_tree_host_impl.h:1287.
@@ -4312,7 +4312,7 @@ pub struct HostImplRuntimeCore<'a> {
     pub unbounded_local_surface_id_: &'a mut crate::runtime::owner_types::LocalSurfaceId,
     pub unbounded_frame_sink_id_:
         &'a mut <crate::runtime::host_owners::ThrottleTypes as crate::adapter::throttle::ThrottleTypes>::FrameSinkId,
-    pub unbounded_frame_sink_handler_: &'a mut Option<Box<UnboundedFrameSinkHandler<crate::CompositorTypes>>>,
+    pub unbounded_frame_sink_handler_: &'a mut Option<Box<UnboundedFrameSinkHandler<crate::CompositorHostTypes>>>,
     pub dump_compositor_frame_end_: &'a mut u32,
     pub dump_compositor_frame_begin_: &'a mut u32,
     pub dump_compositor_frame_: &'a mut bool,
@@ -4358,7 +4358,7 @@ pub struct HostImplRuntimeCore<'a> {
     pub child_local_surface_id_allocator_: &'a mut crate::runtime::host_owners::ChildLocalSurfaceIdAllocator,
     pub evicted_local_surface_id_: &'a mut crate::runtime::owner_types::LocalSurfaceId,
     pub target_local_surface_id_: &'a mut crate::runtime::owner_types::LocalSurfaceId,
-    pub last_draw_render_frame_metadata_: &'a mut Option<RenderFrameMetadata<crate::CompositorTypes>>,
+    pub last_draw_render_frame_metadata_: &'a mut Option<RenderFrameMetadata<crate::CompositorHostTypes>>,
     pub last_draw_referenced_surfaces_: &'a mut BTreeSet<crate::runtime::owner_types::SurfaceRange>,
     pub last_draw_local_surface_id_: &'a mut crate::runtime::owner_types::LocalSurfaceId,
     pub next_frame_token_from_client_: &'a mut u32,

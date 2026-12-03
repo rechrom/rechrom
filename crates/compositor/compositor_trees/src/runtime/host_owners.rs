@@ -354,7 +354,7 @@ pub trait RenderFrameMetadataObserverBackend {
     fn ReportScrollJankStats(&mut self, total: u32, janky: u32);
     fn ObserveRenderFrameSubmission(
         &mut self,
-        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorTypes>,
+        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorHostTypes>,
         frame: &mut super::metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
         force: bool,
     );
@@ -365,7 +365,7 @@ pub struct RenderFrameMetadataObserver(
 impl RenderFrameMetadataObserver {
     pub fn ObserveRenderFrameSubmission(
         &mut self,
-        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorTypes>,
+        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata<crate::CompositorHostTypes>,
         frame: &mut super::metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
         force: bool,
     ) {

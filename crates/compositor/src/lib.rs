@@ -43,6 +43,9 @@ pub mod resources;
 /// aliases expose only the immutable native frame/resource output; translated
 /// layer, tiling, scheduler and host owners remain private to CompositorEngine.
 pub type CompositorTypes = compositor_trees::CompositorTypes;
+/// The host-side marker of the viz frame values (UnboundedFrameSinkHandler,
+/// RenderFrameMetadata).
+pub type CompositorHostTypes = compositor_trees::CompositorHostTypes;
 /// The frame values are components/viz/common (`viz_common`); the family's
 /// passes and metadata are exactly viz_common's software frame instance.
 pub type CompositorFrame = viz_common::CompositorFrame;
