@@ -10,10 +10,6 @@ use compositor_tile::{
 };
 use std::collections::HashSet;
 
-pub use compositor_tile::tiles_with_resource_iterator::{
-    ResourceQueueLayer, TilesWithResourceIterator,
-};
-
 
 // Source: cc/tiles/tiles_with_resource_iterator.cc:13-22,37-103.
 // A lending native layer range cannot keep an iterator into a previously lent
@@ -35,8 +31,8 @@ impl<'a> LayerResourceTileTraversal<'a> {
         }
     }
 }
-impl compositor_tile::tile_manager_services::ResourceTileTraversal for LayerResourceTileTraversal<'_> {
-    fn ForEachResourceTile(
+impl LayerResourceTileTraversal<'_> {
+    pub fn ForEachResourceTile(
         &mut self,
         callback: &mut dyn FnMut(
             &mut Tile,

@@ -22,21 +22,14 @@ use crate::runtime::input::SmoothEffectDrivingThread;
 use std::{path::Path, sync::Arc};
 
 /// Optional diagnostics and metrics are observable through one narrow sink.
-/// `NoopEventSink` is an explicit production choice for embeddings that
-/// do not collect optional Chromium trace/histogram events.
-pub trait EventSink: Send + Sync {
-    fn Emit(&self, category: &'static str, message: String);
-    fn HistogramCount(&self, name: &str, value: f32);
-    fn HistogramTime(&self, name: &str, value: TimeDelta);
-    fn HistogramCustomTimeBuckets(&self, name: &str, value: TimeDelta, buckets: &[i32]);
-}
-
-pub struct NoopEventSink;
-impl EventSink for NoopEventSink {
-    fn Emit(&self, _category: &'static str, _message: String) {}
-    fn HistogramCount(&self, _name: &str, _value: f32) {}
-    fn HistogramTime(&self, _name: &str, _value: TimeDelta) {}
-    fn HistogramCustomTimeBuckets(&self, _name: &str, _value: TimeDelta, _buckets: &[i32]) {}
+/// The embedding collects no optional Chromium trace/histogram events, so
+/// each emit is a no-op.
+pub struct EventSink;
+impl EventSink {
+    pub fn Emit(&self, _category: &'static str, _message: String) {}
+    pub fn HistogramCount(&self, _name: &str, _value: f32) {}
+    pub fn HistogramTime(&self, _name: &str, _value: TimeDelta) {}
+    pub fn HistogramCustomTimeBuckets(&self, _name: &str, _value: TimeDelta, _buckets: &[i32]) {}
 }
 
 #[derive(Clone, Debug)]
@@ -49,10 +42,10 @@ pub struct DiagnosticConfig {
 
 pub struct DiagnosticServices {
     config: DiagnosticConfig,
-    sink: Arc<dyn EventSink>,
+    sink: Arc<EventSink>,
 }
 impl DiagnosticServices {
-    pub fn new(config: DiagnosticConfig, sink: Arc<dyn EventSink>) -> Self {
+    pub fn new(config: DiagnosticConfig, sink: Arc<EventSink>) -> Self {
         Self { config, sink }
     }
 }
@@ -183,10 +176,10 @@ impl HostImplTaskRunnerServices for TaskRunnerServices {
 }
 
 pub struct BrowserControlsServices {
-    sink: Arc<dyn EventSink>,
+    sink: Arc<EventSink>,
 }
 impl BrowserControlsServices {
-    pub fn new(sink: Arc<dyn EventSink>) -> Self {
+    pub fn new(sink: Arc<EventSink>) -> Self {
         Self { sink }
     }
 }
@@ -207,15 +200,13 @@ pub struct InputConfig {
     pub late_scroll_deadline_ratio: f64,
 }
 
-struct CpuInputTraceSpan;
-impl InputTraceSpan for CpuInputTraceSpan {}
 
 pub struct InputEnvironmentServices {
     config: InputConfig,
-    sink: Arc<dyn EventSink>,
+    sink: Arc<EventSink>,
 }
 impl InputEnvironmentServices {
-    pub fn new(config: InputConfig, sink: Arc<dyn EventSink>) -> Self {
+    pub fn new(config: InputConfig, sink: Arc<EventSink>) -> Self {
         Self { config, sink }
     }
     fn FormatTrace(event: &str, fields: &[InputTraceField]) -> String {
@@ -262,10 +253,10 @@ impl HostImplInputEnvironmentServices for InputEnvironmentServices {
     fn InputHistogramTimes(&self, name: &str, value: TimeDelta) {
         self.sink.HistogramTime(name, value)
     }
-    fn InputBeginTrace(&self, event: &str, fields: &[InputTraceField]) -> Box<dyn InputTraceSpan> {
+    fn InputBeginTrace(&self, event: &'static str, fields: &[InputTraceField]) -> InputTraceSpan {
         self.sink
             .Emit("compositor.input", Self::FormatTrace(event, fields));
-        Box::new(CpuInputTraceSpan)
+        browser_tracing::span("compositor.input", event)
     }
     fn InputInstantTrace(&self, event: &str, fields: &[InputTraceField]) {
         self.sink

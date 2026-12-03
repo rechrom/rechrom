@@ -101,7 +101,7 @@ pub struct RenderSurfaceImpl {
     // one source scalar is updated through contributing-surface aliases. Cell
     // preserves that live owner field without a copied surface/tree snapshot.
     intersects_damage_under_: Cell<bool>,
-    occlusion_in_content_space_: Occlusion<Transform>,
+    occlusion_in_content_space_: Occlusion,
     nearest_occlusion_immune_ancestor_: Option<i32>,
     damage_tracker_: Box<DamageTracker>,
     deferred_contributing_layers_: Vec<i32>,
@@ -1139,11 +1139,11 @@ impl RenderSurfaceImpl {
         self.num_contributors_
     }
     // Source: cc/layers/render_surface_impl.h:203-205.
-    pub fn occlusion_in_content_space(&self) -> &Occlusion<Transform> {
+    pub fn occlusion_in_content_space(&self) -> &Occlusion {
         &self.occlusion_in_content_space_
     }
     // Source: cc/layers/render_surface_impl.h:206-208.
-    pub fn set_occlusion_in_content_space(&mut self, occlusion: &Occlusion<Transform>) {
+    pub fn set_occlusion_in_content_space(&mut self, occlusion: &Occlusion) {
         self.occlusion_in_content_space_ = occlusion.clone();
     }
     // Source: cc/layers/render_surface_impl.h:210.
@@ -1196,9 +1196,6 @@ impl layerize_commit::property_tree_services::PropertyTreeRenderSurface for Rend
     fn ResetPropertyChangedFlags(&mut self) {
         self.ResetPropertyChangedFlags();
     }
-}
-impl crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeSurfaceTransform for RenderSurfaceImpl {
-    type Transform = Transform;
 }
 
 /// The resident effect nodes and surface membership the source reads through

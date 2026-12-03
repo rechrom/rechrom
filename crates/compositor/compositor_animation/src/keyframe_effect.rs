@@ -66,7 +66,6 @@ pub struct KeyframeEffect<C: KeyframeCurve> {
     state_: KeyframeEffectState,
 }
 pub struct KeyframeEffectState {
-    animation_id_: i32,
     element_id_: ElementId,
     element_animations_: Option<Arc<dyn BoundElementAnimations>>,
     replaced_group_: Option<i32>,
@@ -78,12 +77,13 @@ pub struct KeyframeEffectState {
     needs_push_properties_: bool,
 }
 impl<C: KeyframeCurve> KeyframeEffect<C> {
-    // Source: cc/animation/keyframe_effect.cc:56-63
-    pub fn new(animation_id: i32) -> Self {
+    // Source: cc/animation/keyframe_effect.cc:56-63. The source raw_ptr<Animation>
+    // animation_ is not stored: each call that reaches the Animation names it
+    // through its KeyframeEffectContext (AnimationId()).
+    pub fn new() -> Self {
         Self {
             base_: gfx::KeyframeEffect::new(),
             state_: KeyframeEffectState {
-                animation_id_: animation_id,
                 element_id_: ElementId::default(),
                 element_animations_: None,
                 replaced_group_: None,

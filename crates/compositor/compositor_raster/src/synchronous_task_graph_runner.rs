@@ -8,24 +8,22 @@
 use super::task::{TaskGraph, TaskRef, TaskVector};
 use super::task_graph_runner::{NamespaceToken, TaskGraphRunner};
 use super::task_graph_work_queue::TaskGraphWorkQueue;
-use crate::raster_task::{SynchronousRunnerTraceEvent, TaskGraphTrace};
-use std::sync::{Arc, Mutex};
+use crate::raster_task::{SynchronousRunnerTraceEvent, TraceRasterScope, TraceSynchronousRunner};
+use std::sync::Mutex;
 
 // Source: cc/raster/synchronous_task_graph_runner.h:16-46
 // TaskGraphRunner is Send+Sync. The lock protects only its explicitly
 // externally-synchronized native work_queue_, never a tree or the task body.
-// The trace capability substitutes only the native global tracing sink; it
-// cannot retain a task/graph/compositor owner. No thread or clock is created.
+// The TRACE_EVENT scopes are this package's browser_tracing spans. No thread
+// or clock is created.
 pub struct SynchronousTaskGraphRunner<C = ()> {
     work_queue_: Mutex<TaskGraphWorkQueue<C>>,
-    trace_: Arc<dyn TaskGraphTrace>,
 }
 impl<C> SynchronousTaskGraphRunner<C> {
     // Source: cc/raster/synchronous_task_graph_runner.cc:18
-    pub fn new(trace: Arc<dyn TaskGraphTrace>) -> Self {
+    pub fn new() -> Self {
         Self {
             work_queue_: Mutex::new(TaskGraphWorkQueue::new()),
-            trace_: trace,
         }
     }
     // Source: cc/raster/synchronous_task_graph_runner.cc:24-26
@@ -34,18 +32,16 @@ impl<C> SynchronousTaskGraphRunner<C> {
     }
     // Source: cc/raster/synchronous_task_graph_runner.cc:28-37
     pub fn ScheduleTasks(&self, token: NamespaceToken, graph: &mut TaskGraph<C>) {
-        let _event =
-            self.trace_
-                .TraceSynchronousRunner(SynchronousRunnerTraceEvent::ScheduleTasks {
-                    num_nodes: graph.nodes.len(),
-                    num_edges: graph.edges.len(),
-                });
+        let _event = TraceSynchronousRunner(SynchronousRunnerTraceEvent::ScheduleTasks {
+            num_nodes: graph.nodes.len(),
+            num_edges: graph.edges.len(),
+        });
         debug_assert!(token.IsValid());
         debug_assert!(!TaskGraphWorkQueue::DependencyMismatch(graph));
         self.work_queue_
             .lock()
             .unwrap()
-            .ScheduleTasks(token, graph, self.trace_.as_ref());
+            .ScheduleTasks(token, graph);
     }
     // Source: cc/raster/synchronous_task_graph_runner.cc:39-43
     pub fn ExternalDependencyCompletedForTask(&self, token: NamespaceToken, task: TaskRef<C>) {
@@ -56,9 +52,8 @@ impl<C> SynchronousTaskGraphRunner<C> {
     }
     // Source: cc/raster/synchronous_task_graph_runner.cc:45-59
     pub fn WaitForTasksToFinishRunning(&self, token: NamespaceToken) {
-        let _event = self
-            .trace_
-            .TraceSynchronousRunner(SynchronousRunnerTraceEvent::WaitForTasksToFinishRunning);
+        let _event =
+            TraceSynchronousRunner(SynchronousRunnerTraceEvent::WaitForTasksToFinishRunning);
         debug_assert!(token.IsValid());
         if self
             .work_queue_
@@ -92,9 +87,7 @@ impl<C> SynchronousTaskGraphRunner<C> {
         token: NamespaceToken,
         completed_tasks: &mut TaskVector<C>,
     ) {
-        let _event = self
-            .trace_
-            .TraceSynchronousRunner(SynchronousRunnerTraceEvent::CollectCompletedTasks);
+        let _event = TraceSynchronousRunner(SynchronousRunnerTraceEvent::CollectCompletedTasks);
         debug_assert!(token.IsValid());
         self.work_queue_
             .lock()
@@ -115,10 +108,8 @@ impl<C> SynchronousTaskGraphRunner<C> {
     }
     // Source: cc/raster/synchronous_task_graph_runner.cc:79-109
     fn RunTask(&self) -> bool {
-        let _heap_event = self.trace_.HeapProfilerTaskExecution();
-        let _event = self
-            .trace_
-            .TraceSynchronousRunner(SynchronousRunnerTraceEvent::RunTask);
+        let _heap_event = TraceRasterScope("HeapProfilerTaskExecution");
+        let mut _event = TraceSynchronousRunner(SynchronousRunnerTraceEvent::RunTask);
         let prioritized_task = {
             let mut queue = self.work_queue_.lock().unwrap();
             let found = queue
@@ -131,8 +122,12 @@ impl<C> SynchronousTaskGraphRunner<C> {
             queue.GetNextTaskToRun(category)
         };
         prioritized_task.task.RunOnWorkerThread();
-        self.trace_
-            .TerminateSynchronousTaskFlow(prioritized_task.task.task().trace_task_id());
+        // TRACE_EVENT(... perfetto::TerminatingFlow::Global(trace_task_id())):
+        // the RunTask scope records the flow it terminates.
+        _event.set(
+            "terminating_flow",
+            prioritized_task.task.task().trace_task_id() as f64,
+        );
         self.work_queue_
             .lock()
             .unwrap()

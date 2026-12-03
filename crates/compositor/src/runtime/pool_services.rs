@@ -15,10 +15,7 @@ use compositor_scheduler::TimeDelta;
 use compositor_scheduler::TimeTicks;
 use crate::engine::CompositorExecutor;
 use compositor_resource::resource_pool_boundary::*;
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    Arc,
-};
+use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 pub(crate) struct RasterPoolConfig {
@@ -31,7 +28,7 @@ pub(crate) struct RasterPoolServices {
     executor: Arc<dyn CompositorExecutor>,
     commands: EngineTaskQueue,
     config: RasterPoolConfig,
-    events: Arc<dyn EventSink>,
+    events: Arc<EventSink>,
 }
 impl RasterPoolServices {
     pub(crate) fn new(
@@ -40,7 +37,7 @@ impl RasterPoolServices {
         executor: Arc<dyn CompositorExecutor>,
         commands: EngineTaskQueue,
         config: RasterPoolConfig,
-        events: Arc<dyn EventSink>,
+        events: Arc<EventSink>,
     ) -> Self {
         Self {
             identity,
@@ -110,38 +107,7 @@ impl ResourcePoolTiming for RasterPoolServices {
         );
     }
 }
-struct RasterPoolTrack;
-impl PoolTracingTrack for RasterPoolTrack {}
-struct RasterPoolScope {
-    events: Arc<dyn EventSink>,
-    name: &'static str,
-}
-impl PoolTraceScope for RasterPoolScope {}
-impl Drop for RasterPoolScope {
-    fn drop(&mut self) {
-        self.events
-            .Emit("compositor.resource_pool", format!("{} end", self.name));
-    }
-}
-static NEXT_POOL_TRACE_ID: AtomicU64 = AtomicU64::new(1);
 impl ResourcePoolDiagnostics for RasterPoolServices {
-    fn GetNextGlobalTraceId(&self) -> u64 {
-        NEXT_POOL_TRACE_ID
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-            .expect("native trace ID exhausted")
-    }
-    fn RegisterTracingTrack(
-        &self,
-        name: &str,
-        tracing_id: i32,
-        disable_sibling_merge: bool,
-    ) -> Box<dyn PoolTracingTrack> {
-        self.events.Emit(
-            "compositor.resource_pool",
-            format!("track {name} id={tracing_id} disable_sibling_merge={disable_sibling_merge}"),
-        );
-        Box::new(RasterPoolTrack)
-    }
     fn RegisterDumpProvider(&self, owner: WeakResourcePoolId, name: &str) {
         self.events.Emit(
             "compositor.resource_pool",
@@ -165,25 +131,6 @@ impl ResourcePoolDiagnostics for RasterPoolServices {
             "compositor.resource_pool",
             format!("counter id={tracing_id} {name}={value}"),
         );
-    }
-    fn Trace(&self, event: ResourcePoolTraceEvent) -> Box<dyn PoolTraceScope + '_> {
-        let name = match event {
-            ResourcePoolTraceEvent::OnResourceReleased => "OnResourceReleased",
-            ResourcePoolTraceEvent::NotifyOfViewportSizeChange { old_size, new_size } => {
-                self.events.Emit(
-                    "compositor.resource_pool",
-                    format!("viewport {old_size:?} -> {new_size:?}"),
-                );
-                "NotifyOfViewportSizeChange"
-            }
-            ResourcePoolTraceEvent::InvalidateResources => "InvalidateResources",
-        };
-        self.events
-            .Emit("compositor.resource_pool", format!("{name} begin"));
-        Box::new(RasterPoolScope {
-            events: self.events.clone(),
-            name,
-        })
     }
     fn ResourcePoolPreferExactSizeReuse(&self) -> bool {
         self.config.prefer_exact_size_reuse

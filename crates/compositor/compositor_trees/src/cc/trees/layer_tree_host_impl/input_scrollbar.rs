@@ -36,7 +36,6 @@
         }
     }
     impl ScrollbarLayerAccess for HostImplInputScrollbarHost<'_, '_> {
-        type Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>;
         fn Scrollbar_orientation(&mut self, layer: &InputLayerId) -> ScrollbarOrientation {
             self.WithLayerClient(|client| {
                 ScrollbarLayerAccess::Scrollbar_orientation(client, layer)
@@ -122,7 +121,7 @@
                 ScrollbarLayerAccess::Scrollbar_TrackLength(client, layer)
             })
         }
-        fn Scrollbar_ScreenSpaceTransform(&mut self, layer: &InputLayerId) -> Self::Transform {
+        fn Scrollbar_ScreenSpaceTransform(&mut self, layer: &InputLayerId) -> layerize_commit::transform::Transform<crate::runtime::skia::SkRegion> {
             self.WithLayerClient(|client| {
                 ScrollbarLayerAccess::Scrollbar_ScreenSpaceTransform(client, layer)
             })

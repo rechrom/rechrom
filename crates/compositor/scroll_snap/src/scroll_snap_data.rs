@@ -974,14 +974,6 @@ impl SnapContainerData {
         }
         None
     }
-    // Source: cc/input/scroll_snap_data.h:473-474; cc/input/scroll_snap_data.cc:612-620.
-    fn UpdateSnapAreaForTesting(&mut self, element_id: ElementId, snap_area_data: SnapAreaData) {
-        for area in &mut self.snap_area_list_ {
-            if area.element_id == element_id {
-                *area = snap_area_data;
-            }
-        }
-    }
     // Source: cc/input/scroll_snap_data.h:381; cc/input/scroll_snap_data.cc:621-625.
     pub fn GetTargetSnapAreaElementIds(&self) -> &TargetSnapAreaElementIds {
         &self.target_snap_area_element_ids_
@@ -1340,66 +1332,6 @@ impl SnapContainerData {
         }
     }
 
-    // Source: cc/input/scroll_snap_data.h:469-471; cc/input/scroll_snap_data.cc:996-1026.
-    fn IsSnapportCoveredOnAxis(
-        &self,
-        axis: SearchAxis,
-        current_offset: f32,
-        area_rect: &RectF,
-    ) -> bool {
-        const kSnapportCoveredTolerance: f32 = 0.5;
-        let rect = self.snapport();
-        if axis == SearchAxis::kX {
-            if area_rect.width() < rect.width() {
-                return false;
-            }
-            let left = area_rect.x() - rect.x();
-            let right = area_rect.right() - rect.right();
-            current_offset >= left - kSnapportCoveredTolerance
-                && current_offset <= right + kSnapportCoveredTolerance
-        } else {
-            if area_rect.height() < rect.height() {
-                return false;
-            }
-            let top = area_rect.y() - rect.y();
-            let bottom = area_rect.bottom() - rect.bottom();
-            current_offset >= top - kSnapportCoveredTolerance
-                && current_offset <= bottom + kSnapportCoveredTolerance
-        }
-    }
-    // Source: cc/input/scroll_snap_data.h:482-483; cc/input/scroll_snap_data.cc:1027-1071.
-    fn IsSnappedToArea(&self, area: &SnapAreaData, scroll_offset: &PointF) -> bool {
-        let covered_on_y =
-            self.IsSnapportCoveredOnAxis(SearchAxis::kY, scroll_offset.y(), &area.rect);
-        let covered_on_x =
-            self.IsSnapportCoveredOnAxis(SearchAxis::kX, scroll_offset.x(), &area.rect);
-        let snaps_on_x = self.scroll_snap_type_.axis == SnapAxis::kX
-            || self.scroll_snap_type_.axis == SnapAxis::kBoth;
-        let snaps_on_y = self.scroll_snap_type_.axis == SnapAxis::kY
-            || self.scroll_snap_type_.axis == SnapAxis::kBoth;
-        if (snaps_on_x && covered_on_x) && (snaps_on_y && covered_on_y) {
-            return true;
-        }
-        if snaps_on_y && area.scroll_snap_align.alignment_block != SnapAlignment::kNone {
-            let snap_result_y = self.GetSnapSearchResult(SearchAxis::kY, area);
-            if ((snap_result_y.snap_offset() - scroll_offset.y()).abs() <= kSnappedToTolerance
-                || covered_on_y)
-                && RangeF::At(scroll_offset.x()).IsBoundedBy(snap_result_y.visible_range())
-            {
-                return true;
-            }
-        }
-        if snaps_on_x && area.scroll_snap_align.alignment_inline != SnapAlignment::kNone {
-            let snap_result_x = self.GetSnapSearchResult(SearchAxis::kX, area);
-            if ((snap_result_x.snap_offset() - scroll_offset.x()).abs() <= kSnappedToTolerance
-                || covered_on_x)
-                && RangeF::At(scroll_offset.y()).IsBoundedBy(snap_result_x.visible_range())
-            {
-                return true;
-            }
-        }
-        false
-    }
     // Source: cc/input/scroll_snap_data.h:485; cc/input/scroll_snap_data.cc:1072-1083.
     fn snapport(&self) -> RectF {
         if self.snapport_height_adjustment_.get() == 0.0 {

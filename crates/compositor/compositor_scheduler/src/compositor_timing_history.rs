@@ -55,9 +55,9 @@ pub struct CompositorTimingHistory {
     commit_to_ready_to_activate_duration_history_: RollingTimeDeltaHistory,
     activate_duration_history_: RollingTimeDeltaHistory,
     draw_duration_history_: RollingTimeDeltaHistory,
-    begin_main_frame_queue_duration_: TimeDelta,
+    // begin_main_frame_queue_duration_ and bmf_start_to_ready_to_activate_duration_
+    // (cc/metrics/compositor_timing_history.h) are never read in Chromium either.
     pending_tree_bmf_queue_duration_: TimeDelta,
-    bmf_start_to_ready_to_activate_duration_: TimeDelta,
     begin_main_frame_on_critical_path_: bool,
     pending_commit_on_critical_path_: bool,
     pending_tree_on_critical_path_: bool,
@@ -97,9 +97,7 @@ impl CompositorTimingHistory {
             ),
             activate_duration_history_: RollingTimeDeltaHistory::new(kDurationHistorySize),
             draw_duration_history_: RollingTimeDeltaHistory::new(kDurationHistorySize),
-            begin_main_frame_queue_duration_: TimeDelta::default(),
             pending_tree_bmf_queue_duration_: TimeDelta::default(),
-            bmf_start_to_ready_to_activate_duration_: TimeDelta::default(),
             begin_main_frame_on_critical_path_: false,
             pending_commit_on_critical_path_: false,
             pending_tree_on_critical_path_: false,

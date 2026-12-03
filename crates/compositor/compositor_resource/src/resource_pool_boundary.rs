@@ -73,12 +73,6 @@ pub struct SharedImageTestDescriptor<'a, C> {
     pub alpha_type: TestAlphaType,
     pub usage: SharedImageUsageSet,
 }
-// The client-resource lifecycle (client_resource_lifecycle.rs) is still generic
-// over the imported record the facade's ClientResourceProvider owns.
-// C2: moves with ClientResourceProvider (runtime/client_resources.rs).
-pub trait ResourceSyncToken: Clone + Default + Send + Sync {
-    fn HasData(&self) -> bool;
-}
 // base::trace_event::ProcessMemoryDump and gpu::TracingImportance, named by
 // the shared-image values (viz_common::shared_image).
 pub use viz_common::shared_image::{ResourcePoolMemoryDump, SharedImageTracingImportance};
@@ -104,8 +98,10 @@ pub trait PoolSharedImageInterface {
 }
 // Source: components/viz/client/client_resource_provider.h (ImportResource,
 // RemoveImportedResource) as called by cc/resources/resource_pool.cc:477-503.
-// C2: moves with ResourcePool's services (the only impl is the facade's
-// RasterPoolServices over the facade ClientResourceProvider).
+// Kept: viz::ClientResourceProvider, the concrete components/viz/client class
+// LayerTreeHostImpl owns; its translation (runtime/client_resources.rs) lives
+// in the facade, above this crate. Reported: the provider belongs in a crate
+// below compositor_resource, after which ResourcePool names it directly.
 pub trait ResourcePoolPlatform {
     fn MakeTransferableResource(
         &self,
@@ -123,42 +119,72 @@ pub trait ResourcePoolPlatform {
     fn RemoveImportedResource(&self, id: ResourceId, pool: &mut ResourcePool);
     fn FlushPendingWork(&self);
 }
-// C2: moves with ResourcePool's services (base::TickClock and the injected
-// SequencedTaskRunner).
+// Kept: base::TickClock (base/time/tick_clock.h) and base::SequencedTaskRunner
+// (base/task/sequenced_task_runner.h), the virtual clock and task runner
+// ResourcePool is constructed with (cc/resources/resource_pool.h:234-246);
+// the embedding supplies both.
 pub trait ResourcePoolTiming {
     fn DefaultTickClock(&self) -> PoolClockId;
     fn NowTicks(&self, clock: PoolClockId) -> TimeTicks;
     /// Enqueue-only; execute canonical EvictExpiredResources on the live owner.
     fn PostDelayedEviction(&self, owner: WeakResourcePoolId, delay: TimeDelta);
 }
-// C2: the trace guards move with RasterPoolServices (their only impls).
-pub trait PoolTraceScope {}
-pub trait PoolTracingTrack {}
 #[derive(Clone, Copy)]
 pub enum ResourcePoolTraceEvent {
     OnResourceReleased,
     NotifyOfViewportSizeChange { old_size: Size, new_size: Size },
     InvalidateResources,
 }
-// C2: moves with ResourcePool's services (tracing, dump registration,
-// histograms and feature queries the embedding injects).
+// The TRACE_EVENTs opening ResourcePool::OnResourceReleased,
+// NotifyOfViewportSizeChange and InvalidateResources
+// (cc/resources/resource_pool.cc:445,507-508,521), as this package's
+// browser_tracing spans.
+pub fn TraceResourcePool(event: ResourcePoolTraceEvent) -> browser_tracing::Span {
+    match event {
+        ResourcePoolTraceEvent::OnResourceReleased => {
+            browser_tracing::span("compositor.resource", "ResourcePool::OnResourceReleased")
+        }
+        ResourcePoolTraceEvent::NotifyOfViewportSizeChange { old_size, new_size } => {
+            let mut span = browser_tracing::span(
+                "compositor.resource",
+                "ResourcePool::NotifyOfViewportSizeChange",
+            );
+            span.set("old_width", old_size.width() as f64);
+            span.set("old_height", old_size.height() as f64);
+            span.set("new_width", new_size.width() as f64);
+            span.set("new_height", new_size.height() as f64);
+            span
+        }
+        ResourcePoolTraceEvent::InvalidateResources => {
+            browser_tracing::span("compositor.resource", "ResourcePool::InvalidateResources")
+        }
+    }
+}
+// base::trace_event::GetNextGlobalTraceId (base/trace_event/trace_id_helper.h),
+// a process-wide counter.
+pub fn GetNextGlobalTraceId() -> u64 {
+    static NEXT_POOL_TRACE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT_POOL_TRACE_ID
+        .fetch_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |id| id.checked_add(1),
+        )
+        .expect("native trace ID exhausted")
+}
+// Kept: embedder service: the UMA histograms, MemoryDumpManager registration,
+// TRACE_COUNTER sink and base::Feature values ResourcePool reads
+// (cc/resources/resource_pool.cc:198,206-215,242,436-439,509).
 pub trait ResourcePoolDiagnostics {
-    fn GetNextGlobalTraceId(&self) -> u64;
-    fn RegisterTracingTrack(
-        &self,
-        name: &str,
-        tracing_id: i32,
-        disable_sibling_merge: bool,
-    ) -> Box<dyn PoolTracingTrack>;
     fn RegisterDumpProvider(&self, owner: WeakResourcePoolId, name: &str);
     fn UnregisterDumpProvider(&self, owner: ResourcePoolId);
     fn HistogramMemoryMediumMb(&self, name: &str, value: usize);
     fn HistogramCounts10000(&self, name: &str, value: usize);
     fn TraceCounter(&self, tracing_id: i32, name: &str, value: usize);
-    fn Trace(&self, event: ResourcePoolTraceEvent) -> Box<dyn PoolTraceScope + '_>;
     fn ResourcePoolPreferExactSizeReuse(&self) -> bool;
     fn InvalidateResourcesOnSizeChange(&self) -> bool;
 }
+// Kept: the bundle of the three kept services above, one Arc on the pool.
 pub trait ResourcePoolServices:
     ResourcePoolPlatform + ResourcePoolTiming + ResourcePoolDiagnostics
 {

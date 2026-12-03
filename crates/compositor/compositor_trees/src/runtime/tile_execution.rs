@@ -12,7 +12,6 @@ use compositor_values::task_runner::SequencedTaskRunner;
 use crate::cc::tiles::tile_manager::RasterCompletion;
 use crate::cc::tiles::tile_manager::TileManager;
 use crate::cc::tiles::tile_manager::TileManagerCommand;
-use crate::cc::tiles::tile_manager::TileManagerGraphTrace;
 use crate::cc::tiles::tile_manager_settings::TileManagerSettings;
 use crate::cc::tiles::tile_priority::TileResolution;
 use crate::CompositorExecutor;
@@ -43,7 +42,7 @@ impl TileExecution {
         origin: Arc<dyn CompositorExecutor>,
         raster: Arc<dyn CompositorExecutor>,
         commands: EngineTaskQueue,
-        events: Arc<dyn EventSink>,
+        events: Arc<EventSink>,
         raster_worker_limit: usize,
     ) -> Self {
         let diagnostics = Arc::new(TileDiagnostics {
@@ -67,7 +66,6 @@ impl TileExecution {
             task_graph: Arc::new(ExecutorTaskGraphRunner::new(
                 raster,
                 commands.clone(),
-                diagnostics.clone(),
                 raster_worker_limit,
             )),
             diagnostics,
@@ -163,40 +161,13 @@ impl TileManagerInitialization for TileExecution {
 
 pub struct TileDiagnostics {
     pub origin: Arc<dyn CompositorExecutor>,
-    pub events: Arc<dyn EventSink>,
+    pub events: Arc<EventSink>,
 }
-pub struct RasterTraceScope {
-    events: Arc<dyn EventSink>,
-    event: &'static str,
-    trace: browser_tracing::Span,
-}
-impl Drop for RasterTraceScope {
-    fn drop(&mut self) {
-        self.events
-            .Emit("compositor.raster", format!("{} end", self.event));
-    }
-}
-impl TileManagerTraceScope for RasterTraceScope {}
-impl compositor_raster::completion_task::RasterWorkerTaskTraceScope for RasterTraceScope {}
-impl compositor_raster::tile_task_graph::TileTaskGraphTraceScope for RasterTraceScope {}
-impl TaskGraphTraceScope for RasterTraceScope {}
-impl TileTaskManagerTraceScope for RasterTraceScope {}
-impl TaskGraphScheduleTrace for RasterTraceScope {
-    fn AddFlowId(&mut self, id: u64) {
-        self.events
-            .Emit("compositor.raster", format!("schedule flow={id}"));
-    }
-}
-impl SyncPrimitivesAllowance for RasterTraceScope {}
 impl TileDiagnostics {
-    pub fn Scope(&self, event: &'static str) -> RasterTraceScope {
+    pub fn Scope(&self, event: &'static str) -> TileManagerTraceScope {
         self.events
             .Emit("compositor.raster", format!("{event} begin"));
-        RasterTraceScope {
-            events: self.events.clone(),
-            event,
-            trace: browser_tracing::span("compositor.raster", event),
-        }
+        compositor_raster::raster_task::TraceRasterScope(event)
     }
 }
 static NEXT_RASTER_TRACE_ID: AtomicU64 = AtomicU64::new(1);
@@ -207,26 +178,20 @@ impl TraceTaskIdProvider for TileDiagnostics {
             .expect("native raster trace id exhausted")
     }
 }
-impl compositor_raster::completion_task::RasterWorkerTaskDiagnostics for TileDiagnostics {
-    fn TraceWorkerTask(
-        &self,
-        event: &'static str,
-    ) -> Box<dyn compositor_raster::completion_task::RasterWorkerTaskTraceScope> {
-        Box::new(self.Scope(event))
-    }
-}
 // The worker-side diagnostics TileManager's raster tasks call (source TRACE_EVENT
 // scopes and origin-thread DCHECKs in cc/tiles/tile_manager.cc:140-180).
 impl TileRasterDiagnostics for TileDiagnostics {
     fn CalledOnOriginThread(&self) -> bool {
         self.origin.RunsTasksInCurrentSequence()
     }
-    fn TraceRasterWorker(&self, source_prepare_tiles_id: u64) -> Box<dyn TileManagerTraceScope> {
+    fn TraceRasterWorker(&self, source_prepare_tiles_id: u64) -> TileManagerTraceScope {
         self.events.Emit(
             "compositor.raster",
             format!("prepare_tiles={source_prepare_tiles_id}"),
         );
-        Box::new(self.Scope("RasterWorker"))
+        let mut trace = self.Scope("RasterWorker");
+        trace.set("source_prepare_tiles_id", source_prepare_tiles_id as f64);
+        trace
     }
     fn ScopedRasterTask(
         &self,
@@ -234,7 +199,7 @@ impl TileRasterDiagnostics for TileDiagnostics {
         resolution: TileResolution,
         source_frame_number: i32,
         layer_id: i32,
-    ) -> Box<dyn TileManagerTraceScope> {
+    ) -> TileManagerTraceScope {
         self.events.Emit(
             "compositor.raster",
             format!(
@@ -243,72 +208,11 @@ impl TileRasterDiagnostics for TileDiagnostics {
             ),
         );
         let mut trace = self.Scope("RasterTask");
-        trace.trace.set("tile", tile.0 as f64);
-        trace.trace.set("resolution", resolution as u8 as f64);
-        trace.trace.set("source_frame", source_frame_number as f64);
-        trace.trace.set("layer", layer_id as f64);
-        Box::new(trace)
-    }
-}
-impl TileTaskManagerServices for TileDiagnostics {
-    fn TraceTileTaskManager(
-        &self,
-        event: TileTaskManagerTraceEvent,
-    ) -> Box<dyn TileTaskManagerTraceScope + '_> {
-        Box::new(self.Scope(match event {
-            TileTaskManagerTraceEvent::ScheduleTasks => "ScheduleTasks",
-            TileTaskManagerTraceEvent::CheckForCompletedTasks => "CheckForCompletedTasks",
-            TileTaskManagerTraceEvent::Shutdown => "Shutdown",
-        }))
-    }
-    fn AllowSyncPrimitivesOutsideBlockingScope(&self) -> Box<dyn SyncPrimitivesAllowance + '_> {
-        Box::new(self.Scope("AllowSyncPrimitives"))
-    }
-}
-impl TaskGraphTrace for TileDiagnostics {
-    fn TraceWorkQueueSchedule(&self) -> Box<dyn TaskGraphScheduleTrace + '_> {
-        Box::new(self.Scope("WorkQueueSchedule"))
-    }
-    fn TraceSynchronousRunner(
-        &self,
-        event: SynchronousRunnerTraceEvent,
-    ) -> Box<dyn TaskGraphTraceScope + '_> {
-        let name = match event {
-            SynchronousRunnerTraceEvent::ScheduleTasks {
-                num_nodes,
-                num_edges,
-            } => {
-                self.events.Emit(
-                    "compositor.raster",
-                    format!("graph nodes={num_nodes} edges={num_edges}"),
-                );
-                "RunnerScheduleTasks"
-            }
-            SynchronousRunnerTraceEvent::WaitForTasksToFinishRunning => "RunnerWait",
-            SynchronousRunnerTraceEvent::CollectCompletedTasks => "RunnerCollect",
-            SynchronousRunnerTraceEvent::RunTask => "RunnerRunTask",
-        };
-        Box::new(self.Scope(name))
-    }
-    fn HeapProfilerTaskExecution(&self) -> Box<dyn TaskGraphTraceScope + '_> {
-        Box::new(self.Scope("HeapTaskExecution"))
-    }
-    fn TerminateSynchronousTaskFlow(&self, id: u64) {
-        self.events
-            .Emit("compositor.raster", format!("terminate flow={id}"));
-    }
-}
-impl TileManagerGraphTrace for TileDiagnostics {
-    fn InsertNodeForTask(
-        &self,
-        category: u16,
-        dependencies: usize,
-    ) -> Box<dyn compositor_raster::tile_task_graph::TileTaskGraphTraceScope> {
-        self.events.Emit(
-            "compositor.raster",
-            format!("node category={category} dependencies={dependencies}"),
-        );
-        Box::new(self.Scope("InsertNodeForTask"))
+        trace.set("tile", tile.0 as f64);
+        trace.set("resolution", resolution as u8 as f64);
+        trace.set("source_frame", source_frame_number as f64);
+        trace.set("layer", layer_id as f64);
+        trace
     }
 }
 impl TileTraceContext for TileExecution {

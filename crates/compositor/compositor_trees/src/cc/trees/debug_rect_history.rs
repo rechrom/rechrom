@@ -8,6 +8,7 @@ use super::property_ids::kInvalidPropertyNodeId;
 // Source dependency: cc/debug/debug_colors.h:64.
 const kFadeSteps: i32 = 50;
 use crate::cc::trees::debug_rect_history::debug_rect::*;
+use crate::runtime::debug::DebugContext;
 use layerize_commit::geometry::Rect;
 use crate::cc::{
     base::math_util::MathUtil,
@@ -93,11 +94,11 @@ impl DebugRectHistory {
         self.debug_rects_.clear();
     }
     // Source: cc/trees/debug_rect_history.cc:33-77.
-    pub fn SaveDebugRectsForCurrentFrame<C: DebugRectContext>(
+    pub fn SaveDebugRectsForCurrentFrame(
         &mut self,
-        context: &mut C,
+        context: &mut DebugContext<'_>,
         p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
-        hud: Option<C::Layer>,
+        hud: Option<i32>,
         surfaces: &[i32],
         state: &LayerTreeDebugState,
     ) {
@@ -115,13 +116,13 @@ impl DebugRectHistory {
             self.SaveMainThreadScrollHitTestRects(context, p);
         }
         if state.show_main_thread_scroll_repaint_rects {
-            self.SaveMainThreadScrollRepaintOrRasterInducingScrollRects::<C>(
+            self.SaveMainThreadScrollRepaintOrRasterInducingScrollRects(
                 p,
                 DebugRectType::kMainThreadScrollRepaint,
             );
         }
         if state.show_raster_inducing_scroll_rects {
-            self.SaveMainThreadScrollRepaintOrRasterInducingScrollRects::<C>(
+            self.SaveMainThreadScrollRepaintOrRasterInducingScrollRects(
                 p,
                 DebugRectType::kRasterInducingScroll,
             );
@@ -139,15 +140,15 @@ impl DebugRectHistory {
             self.SaveSurfaceDamageRects(context, p, surfaces);
         }
         if state.show_screen_space_rects {
-            self.SaveScreenSpaceRects::<C>(p, surfaces);
+            self.SaveScreenSpaceRects(p, surfaces);
         }
     }
     // Source: cc/trees/debug_rect_history.cc:79-106.
-    fn SaveWebVitalsDebugRects<C: DebugRectContext>(
+    fn SaveWebVitalsDebugRects(
         &mut self,
-        context: &mut C,
+        context: &mut DebugContext<'_>,
         p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
-        hud: Option<C::Layer>,
+        hud: Option<i32>,
     ) {
         let Some(hud) = hud else {
             return;
@@ -174,7 +175,7 @@ impl DebugRectHistory {
         hud.ClearWebVitalsDebugRects();
     }
     // Source: cc/trees/debug_rect_history.cc:108-126.
-    fn SavePaintRects<C: DebugRectContext>(&mut self, context: &C, p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor) {
+    fn SavePaintRects(&mut self, context: &DebugContext<'_>, p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor) {
         for id in context.layers() {
             let layer = context.debug_layer(id);
             let invalidation = layer.GetInvalidationRegionForDebugging();
@@ -193,11 +194,11 @@ impl DebugRectHistory {
         }
     }
     // Source: cc/trees/debug_rect_history.cc:128-142.
-    fn SavePropertyChangedRects<C: DebugRectContext>(
+    fn SavePropertyChangedRects(
         &mut self,
-        context: &C,
+        context: &DebugContext<'_>,
         p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
-        hud: Option<C::Layer>,
+        hud: Option<i32>,
     ) {
         for id in context.layers() {
             if Some(id) == hud {
@@ -218,9 +219,9 @@ impl DebugRectHistory {
         }
     }
     // Source: cc/trees/debug_rect_history.cc:144-158.
-    fn SaveSurfaceDamageRects<C: DebugRectContext>(
+    fn SaveSurfaceDamageRects(
         &mut self,
-        context: &C,
+        context: &DebugContext<'_>,
         p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
         surfaces: &[i32],
     ) {
@@ -240,7 +241,7 @@ impl DebugRectHistory {
         }
     }
     // Source: cc/trees/debug_rect_history.cc:160-174.
-    fn SaveScreenSpaceRects<C: DebugRectContext>(
+    fn SaveScreenSpaceRects(
         &mut self,
         p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
         surfaces: &[i32],
@@ -261,9 +262,9 @@ impl DebugRectHistory {
         }
     }
     // Source: cc/trees/debug_rect_history.cc:176-188.
-    fn SaveTouchEventHandlerRects<C: DebugRectContext>(
+    fn SaveTouchEventHandlerRects(
         &mut self,
-        context: &C,
+        context: &DebugContext<'_>,
         p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
     ) {
         for id in context.layers() {
@@ -286,9 +287,9 @@ impl DebugRectHistory {
         }
     }
     // Source: cc/trees/debug_rect_history.cc:190-202.
-    fn SaveWheelEventHandlerRects<C: DebugRectContext>(
+    fn SaveWheelEventHandlerRects(
         &mut self,
-        context: &C,
+        context: &DebugContext<'_>,
         p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
     ) {
         for id in context.layers() {
@@ -302,9 +303,9 @@ impl DebugRectHistory {
         }
     }
     // Source: cc/trees/debug_rect_history.cc:204-214.
-    fn SaveScrollEventHandlerRects<C: DebugRectContext>(
+    fn SaveScrollEventHandlerRects(
         &mut self,
-        context: &C,
+        context: &DebugContext<'_>,
         p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
     ) {
         for id in context.layers() {
@@ -323,9 +324,9 @@ impl DebugRectHistory {
         }
     }
     // Source: cc/trees/debug_rect_history.cc:216-225.
-    fn SaveMainThreadScrollHitTestRects<C: DebugRectContext>(
+    fn SaveMainThreadScrollHitTestRects(
         &mut self,
-        context: &C,
+        context: &DebugContext<'_>,
         p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
     ) {
         for id in context.layers() {
@@ -339,7 +340,7 @@ impl DebugRectHistory {
         }
     }
     // Source: cc/trees/debug_rect_history.cc:227-250.
-    fn SaveMainThreadScrollRepaintOrRasterInducingScrollRects<C: DebugRectContext>(
+    fn SaveMainThreadScrollRepaintOrRasterInducingScrollRects(
         &mut self,
         p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
         r#type: DebugRectType,

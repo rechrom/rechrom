@@ -23,14 +23,6 @@ pub type CpuFrameValues = frame::FrameValues<
 
 
 pub use layerize_commit::paint::NodeId;
-impl crate::cc::layers::layer_impl::context::LayerImplNodeId for NodeId {
-    fn IsNonzero(&self) -> bool {
-        self.0 != 0
-    }
-    fn AsInteger(&self) -> i32 {
-        self.0
-    }
-}
 pub use layerize_commit::main_callbacks::DidScrollCallback;
 /// Only the native global trace effect survives until LayerImpl's destructor.
 /// The injected sink is forbidden from retaining a Layer, tree, host or Page.

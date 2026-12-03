@@ -6,7 +6,7 @@
 // Source: cc/raster/tile_task.h:5-13
 // Source: cc/raster/tile_task.cc:5-14
 use super::task::{Task, TaskImpl};
-use crate::raster_task::{TileTaskFeatures, TraceTaskIdProvider};
+use crate::raster_task::TraceTaskIdProvider;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -167,12 +167,14 @@ impl<C> TileTask<C> {
     // native push_back(this) ownership increment. The temporary strong cycle
     // is intentional: ExternalDependencyCompleted drops the dependency side;
     // the completion owner releases external_dependent through its accessor.
+    // The caller passes the base::FeatureList value of
+    // features::kPreventDuplicateImageDecodes (cc/base/features.h).
     pub fn SetExternalDependent(
         this: &TileTaskRef,
         dependent: TileTaskRef,
-        features: &dyn TileTaskFeatures,
+        prevent_duplicate_image_decodes_enabled: bool,
     ) {
-        if features.PreventDuplicateImageDecodesEnabled() {
+        if prevent_duplicate_image_decodes_enabled {
             assert!(this.IsRasterTask() != dependent.IsRasterTask());
             {
                 let external_dependent = this.tile_task().external_dependent_.lock().unwrap();

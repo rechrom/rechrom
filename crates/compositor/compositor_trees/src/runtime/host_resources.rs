@@ -1,7 +1,6 @@
 //! Native UI/resource owners for HostImpl. Pixel storage and Skia surface
 //! operations are provided by the external raster backend, never reimplemented
 //! in the compositor. Each wrapper retains exactly the supplied native owner.
-use crate::cc::trees::layer_tree_host_impl::services::HostUIResourceImageInfo;
 use crate::cc::trees::layer_tree_host_impl::services::HostUISharedMapping;
 
 /// A default native WritableSharedMemoryMapping is invalid. The CPU embedding
@@ -14,11 +13,6 @@ pub use layerize_commit::ui_resource::{RawUIBitmap, UIBitmap};
 // The UI-resource raster values the injected raster service produces
 // (cc_raster::ui_resource); the image-info facet is LayerTreeHostImpl's.
 pub use cc_raster::ui_resource::{SourceBitmap, UICanvas, UIImage, UIImageInfo, UISurface, UiImage};
-impl HostUIResourceImageInfo for UIImageInfo {
-    fn minRowBytes(&self) -> usize {
-        self.min_row_bytes
-    }
-}
 /// Native UI plane projection of the same exclusively mapped raster backing.
 /// This adapter owns only the external write lease; dropping it publishes the
 /// pixels through that lease's allocation owner, without a compositor cache.
