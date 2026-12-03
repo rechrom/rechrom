@@ -330,21 +330,7 @@ pub trait MouseDraggedDefaultPort<H: MouseDefaultHitTest + ?Sized> {
 // Source: mouse_event_manager.cc:743-744,866-881,901-917
 // This retained projection denotes the very same resident LayoutObject. It is
 // discarded before dispatch and reread afterward at the source's lookup sites.
-pub trait MouseDragLayout {
-    /// Same resident layout owner consumed by Chromium's selection autoscroll.
-    /// This projection carries identity, never a copied layout input tree.
-    fn AutoscrollLayout(
-        &self,
-    ) -> Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollLayout>;
-}
-pub type MouseDragLayoutRef = Rc<dyn MouseDragLayout>;
-pub trait MouseAutoscrollPort {
-    fn SelectionAutoscrollInProgress(&self) -> bool;
-    fn StopAutoscroll(&self);
-    fn MiddleClickAutoscrollInProgress(&self) -> bool;
-    fn HasAutoscrollController(&self) -> bool;
-    fn StartAutoscrollForSelection(&self, layout: &MouseDragLayoutRef);
-}
+pub type MouseDragLayoutRef = Rc<super::mouse_selection_frame::FrameDragLayout>;
 
 // Source: mouse_event_manager.cc:936-950,1021-1024,1033-1084,1139-1153,1174-1190
 // The source's DataTransfer and DragState remain with DragController. The
