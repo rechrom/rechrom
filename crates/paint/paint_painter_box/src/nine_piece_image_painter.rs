@@ -6,7 +6,8 @@
 
 use std::cell::RefCell;
 
-use layout::values::{BoxDecorationBreak, Display};
+use foundation::EBoxDecorationBreak;
+use layout::values::Display;
 use paint_input_types::layout_input::{Offset, PaintImage, Size, TransformMatrix};
 use paint_input_types::paint_input::{NinePieceImagePaint, PaintImageTileRule, PaintShader};
 
@@ -19,6 +20,7 @@ use crate::paint_engine::{
 };
 use crate::paint_shader_resolver::ResolvePaintShader;
 use crate::paint_object::PaintObject;
+use crate::fragment_style::FragmentStyle;
 use crate::PaintRect;
 
 // cpp: paint/nine_piece_image_painter.cc:38-43
@@ -315,7 +317,7 @@ impl NinePieceImagePainter {
             height: fragment.ViewSize().height,
         };
         if fragment.paint.Display() == Display::kInline
-            && fragment.ViewBoxDecorationBreak() == BoxDecorationBreak::kSlice
+            && FragmentStyle(fragment).BoxDecorationBreak() == EBoxDecorationBreak::kSlice
             && fragment.ViewStitchedDecoration().is_some()
         {
             let stitched = fragment.ViewStitchedDecoration().unwrap();
@@ -416,9 +418,12 @@ impl NinePieceImagePainter {
         if image.is_none() && border_image.shader.is_none() {
             return true;
         }
+        // NinePieceImagePainter::Paint reads the painted fragment's style
+        // (nine_piece_image_painter.cc:118-196).
+        let style = FragmentStyle(fragment);
         let outsets = &border_image.outsets;
         let sliced_inline_strip = fragment.paint.Display() == Display::kInline
-            && fragment.ViewBoxDecorationBreak() == BoxDecorationBreak::kSlice
+            && style.BoxDecorationBreak() == EBoxDecorationBreak::kSlice
             && fragment.ViewStitchedDecoration().is_some();
         let area = node.PixelSnappedRect(&reference_rect.map_or_else(
             || Self::Bounds(node, border_image),
@@ -446,8 +451,10 @@ impl NinePieceImagePainter {
                 },
                 effective_zoom,
                 node.DocumentResources().map(|resources| &**resources),
-                (!fragment.paint.style.color_scheme_flags_is_normal())
-                    .then_some(u8::from(fragment.paint.style.used_dark_color_scheme())),
+                (!style.ColorSchemeFlagsIsNormal()).then_some(u8::from(matches!(
+                    style.UsedColorScheme(),
+                    layout_style::style::color_scheme::mojom::blink::ColorScheme::kDark
+                ))),
             )
         });
         let generated_shader = border_image.shader.as_ref().map(|shader| {
@@ -557,11 +564,8 @@ impl NinePieceImagePainter {
                         rect: info.destination,
                         source_rect: info.source,
                         resource_id: image.id,
-                        image_interpolation_quality: fragment
-                            .paint
-                            .style
-                            .image_interpolation_quality(),
-                        dynamic_range_limit: fragment.paint.style.dynamic_range_limit(),
+                        image_interpolation_quality: style.GetInterpolationQuality(),
+                        dynamic_range_limit: *style.GetDynamicRangeLimit(),
                         image_orientation: border_image.image_orientation,
                         document_image_container_key: document_image_container_key.clone(),
                         tile_rule_x: info.horizontal_rule,
@@ -601,8 +605,8 @@ impl NinePieceImagePainter {
                     rect: info.destination,
                     source_rect: info.source,
                     resource_id: image.id,
-                    image_interpolation_quality: fragment.paint.style.image_interpolation_quality(),
-                    dynamic_range_limit: fragment.paint.style.dynamic_range_limit(),
+                    image_interpolation_quality: style.GetInterpolationQuality(),
+                    dynamic_range_limit: *style.GetDynamicRangeLimit(),
                     image_orientation: border_image.image_orientation,
                     document_image_container_key: document_image_container_key.clone(),
                     repeat_x: info.horizontal_rule != PaintImageTileRule::kStretch,
