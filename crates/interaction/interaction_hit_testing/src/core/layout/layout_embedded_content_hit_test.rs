@@ -49,6 +49,9 @@ pub trait LocalChildFrameHitTest {
         request: &HitTestResultRequest<'r, ()>,
     ) -> Result<ChildFrameHitTestResult<'r>, NativeHitTestRequiredPort>;
 }
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait EmbeddedContentHitTestSource<'r> {
     fn Replaced(&self) -> &dyn ReplacedHitTestSource<'r>;
     fn ChildFrameView(&self) -> Result<ChildFrameView<'_>, NativeHitTestRequiredPort>;

@@ -193,9 +193,15 @@ impl HitTestNode {
     }
 }
 
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait HitTestBoxFragment {
     fn OffsetFromOwnerLayoutBox(&self) -> PhysicalOffset;
 }
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait HitTestRegion {
     fn Contains(&self, rect: &gfx::Rect) -> bool;
 }

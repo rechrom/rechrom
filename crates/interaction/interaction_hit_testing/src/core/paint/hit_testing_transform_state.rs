@@ -31,6 +31,8 @@ use foundation::{gfx, InfiniteIntRect, PhysicalRect};
 
 // Source: hit_testing_transform_state.h:41,65; .cc:36-39
 // Borrow the canonical property node only for its origin-adjusted matrix.
+// TODO(I2): one impl (Arc<paint_artifact TransformPaintPropertyNode>, resident.rs); use the
+// concrete live property node here with a build.
 pub trait TransformPaintPropertyNode {
     fn MatrixWithOriginApplied(&self) -> gfx::Transform;
 }

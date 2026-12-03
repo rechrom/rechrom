@@ -13,6 +13,9 @@ use foundation::{
 
 /// Borrow the same native Path/Style/clip identity used by the Layout object.
 /// The nested clip query resolves the child's own canonical operation.
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait SVGClipShape {
     fn GetPath(&self) -> Option<&dyn NativePath>;
     fn IsShapeEmpty(&self) -> bool;
@@ -71,6 +74,9 @@ pub fn NodeAtPointForSvgClipContent(shape: &dyn SVGClipShape, location: &HitTest
 
 /// General LayoutSVGShape source branch (cc:530-602). These inputs borrow
 /// the native Layout shape; only StrokeGeometry may populate its Path cache.
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait SVGShape: SVGClipShape {
     fn PointerEvents(&self) -> foundation::EPointerEvents;
     fn Visible(&self) -> bool;

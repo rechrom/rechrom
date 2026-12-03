@@ -136,7 +136,7 @@ pub(crate) use interaction_event_dispatch::core::{
     },
 };
 pub(crate) use interaction_hit_testing::resident::point_queries::{
-    DocumentFacts as WheelHitDocumentFacts, HitTest as ResidentWheelHitTest, ResidentFragmentSource,
+    HitTest as ResidentWheelHitTest, ResidentFragmentSource,
 };
 pub(crate) use interaction_input::public::common::input::{
     web_mouse_event::WebMouseEvent, web_mouse_wheel_event::WebMouseWheelEvent,
@@ -156,20 +156,6 @@ pub(crate) use std::{
 pub use interaction_event_handling::event_handling_unit::mouse_frame_geometry::{
     MouseFrameGeometry, MouseFrameGeometryRef,
 };
-
-struct PageWheelHitDocumentFacts<'a>(&'a dom::Document);
-
-impl WheelHitDocumentFacts for PageWheelHitDocumentFacts<'_> {
-    fn ContainsNode(&self, node_id: u64) -> bool {
-        self.0.FindNodeById(node_id).is_some()
-    }
-
-    fn DocumentElementNodeId(&self) -> Option<u64> {
-        self.0
-            .DocumentElement()
-            .map(|element| self.0.Node(element).Id())
-    }
-}
 
 struct PageMouseViewGeometry {
     window: AbstractViewRef,
@@ -300,7 +286,7 @@ impl PageWheelDocumentQuery<'_, '_, '_, '_> {
         let owner = self.dispatcher.document.borrow();
         let document = owner.GetDocument();
         let hit =
-            match ResidentWheelHitTest(&PageWheelHitDocumentFacts(document), self.fragments, point)
+            match ResidentWheelHitTest(document, self.fragments, point)
             {
                 Ok(hit) => hit,
                 Err(error) => {

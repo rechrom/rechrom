@@ -25,6 +25,8 @@ use std::rc::Rc;
 // Source: hit_test_request.h:36-38,119-120; hit_test_request.cc:11-16
 // Borrow the resident LayoutObject identity for stop comparisons and its
 // PaintingLayer identity for the source request's lazy layer cache.
+// TODO(I2): zero impls; Blink stop_node is the LayoutObject. Replace with the resident
+// layout::LayoutObject (or drop the parameter at every HitTestRequest::new call site) with a build.
 pub trait HitTestStopNode<L: ?Sized> {
     /// Identity of the canonical resident LayoutObject, matching the source
     /// stop-node pointer comparison independently of its painting layer.

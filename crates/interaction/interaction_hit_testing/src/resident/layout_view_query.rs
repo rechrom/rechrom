@@ -1,7 +1,7 @@
 //! Prepared LayoutView query over canonical same-local-root owners.
 //! Source layout_view.cc:160-231 and layout_view.h:75-95,132-135,210,417-419.
 use super::{
-    child_frame_query::{LocalChildFrameIdentity, PreparedLocalChildLayoutView},
+    child_frame_query::LocalChildFrameIdentity,
     query_services::ResidentQueryServices,
     ResidentHitTestServices, ResidentLayer, ResidentLayerServices,
 };
@@ -19,6 +19,7 @@ use ::layout::paint::PaintFragmentCursor;
 /// Implemented by the same live LocalFrame/LocalFrameView owner. PreparedRevision
 /// changes for layout, PrePaint, viewport or scrolling invalidation, even if
 /// the DOM tree version did not change. No method prepares lifecycle.
+// Kept: embedder service; the Page (browser) owns the child LocalFrameView lifecycle.
 pub trait PreparedLayoutViewLifecycle {
     fn Identity(&self) -> LocalChildFrameIdentity;
     fn IsPrePaintClean(&self) -> bool;
@@ -101,8 +102,11 @@ impl<'a> PreparedResidentLayoutView<'a> {
         Ok(())
     }
 }
-impl PreparedLocalChildLayoutView for PreparedResidentLayoutView<'_> {
-    fn HitTestNoLifecycleUpdate<'r>(
+/// The prepared child LayoutView's no-update entry, including its own cache,
+/// hit-test area, native PaintLayer walk, and scrollbar result handling. It
+/// propagates a missing query capability instead of publishing a partial miss.
+impl PreparedResidentLayoutView<'_> {
+    pub fn HitTestNoLifecycleUpdate<'r>(
         &self,
         location: &HitTestLocation,
         request: &HitTestResultRequest<'r, ()>,

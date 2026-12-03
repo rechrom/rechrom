@@ -13,6 +13,7 @@ pub enum TouchAdjustmentCandidateType {
 
 /// Only source leaf queries are injected. Candidate compilation, responder
 /// preference, editable consolidation, scoring and snapping belong below.
+// Kept: upward facet; the interaction facade lends the frame and node owners.
 pub trait TouchAdjustmentContext {
     type Node: Clone;
     fn Identity(&self, node: &Self::Node) -> u128;

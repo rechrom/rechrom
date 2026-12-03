@@ -18,7 +18,7 @@ use interaction::hit_test::{
     },
     resident::{
         child_frame_query::{
-            LocalChildFrameIdentity, PreparedLocalChildFrameQueries, PreparedLocalChildLayoutView,
+            LocalChildFrameIdentity, PreparedLocalChildFrameQueries,
         },
         layout_view_query::{PreparedLayoutViewLifecycle, PreparedResidentLayoutView},
         query_services::{ResidentQueryServices, ResidentQueryViewport},

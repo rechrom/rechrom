@@ -12,6 +12,9 @@ use crate::core::{
 };
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 
+// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
+// the resident projection. Making it concrete rewrites core/ over the layout::views types
+// and needs a build to verify.
 pub trait SVGClipText<L: ?Sized> {
     fn LocalToSVGParentTransform(&self) -> AffineTransform;
     fn HasClipPath(&self) -> bool;
