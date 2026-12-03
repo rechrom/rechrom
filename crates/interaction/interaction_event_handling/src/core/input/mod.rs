@@ -1,5 +1,6 @@
 pub mod event_handler;
 pub mod event_handler_cursor;
+pub mod event_handler_cursor_owners;
 pub mod event_handler_managers;
 pub mod keyboard_event_manager;
 pub mod mouse_event_manager;

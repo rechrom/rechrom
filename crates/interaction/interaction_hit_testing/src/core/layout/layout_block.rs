@@ -2,14 +2,14 @@
 //! Source: third_party/blink/renderer/core/layout/layout_block.cc:378-403.
 use super::{
     hit_test_location::HitTestLocation, hit_test_phase::HitTestPhase,
-    hit_test_result::HitTestResult, native_hit_test::NativeLayoutHitTestSource,
+    hit_test_result::HitTestResult, native_hit_test::ResidentNativeHitTestSource,
 };
 use foundation::PhysicalOffset;
 
 use crate::core::paint::box_fragment_painter::BoxFragmentPainter;
 
 pub fn NodeAtPoint<'r>(
-    source: &dyn NativeLayoutHitTestSource<'r>,
+    source: &ResidentNativeHitTestSource<'_>,
     result: &mut HitTestResult<'r, ()>,
     location: &HitTestLocation,
     offset: PhysicalOffset,

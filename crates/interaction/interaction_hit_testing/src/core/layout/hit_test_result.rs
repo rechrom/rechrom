@@ -193,15 +193,6 @@ impl HitTestNode {
     }
 }
 
-// TODO(I3): one impl, resident::ResidentFragment<'_, L> (LayoutObject for
-// CulledInlineLayout). Folding needs a compiler: ResidentFragment implements
-// PhysicalFragment and FragmentItem with same-named methods of different types
-// (Flags, Style, NodeForHitTest, ObjectBoundingBox), and PhysicalFragmentRef /
-// FragmentItemRef deref to these trait objects through the whole
-// BoxFragmentPainter walk, generic over L.
-pub trait HitTestBoxFragment {
-    fn OffsetFromOwnerLayoutBox(&self) -> PhysicalOffset;
-}
 // The cc::Region AddNodeToListBasedTestResult(region) reads (hit_test_result.h
 // :193; layout_inline.cc:671-688 builds it): the paint_shape region the
 // path factory creates, with union and containment.
@@ -529,7 +520,7 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
     pub fn SetNodeAndFragmentPosition(
         &mut self,
         node: Option<HitTestNode>,
-        fragment: Option<&dyn HitTestBoxFragment>,
+        fragment: Option<&::layout::fragment::PhysicalBoxFragment>,
         position: PhysicalOffset,
     ) {
         self.local_point_ = fragment.map_or(position, |fragment| {

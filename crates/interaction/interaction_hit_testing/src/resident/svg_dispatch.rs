@@ -3,7 +3,7 @@
 //! layout_svg_text.cc:355-374; layout_svg_root.cc:505-525;
 //! layout_svg_viewport_container.cc:94-113; svg_content_container.cc:181-198;
 //! layout_svg_foreign_object.cc:207-254. Every cursor borrows its original owner.
-use super::{native_dispatch, ResidentFragment, ResidentHitTestServices};
+use super::{native_dispatch, ResidentFragment, ResidentQueryServices};
 use crate::core::{
     layout::{
         hit_test_location::HitTestLocation,
@@ -16,7 +16,6 @@ use crate::core::{
             transformed_hit_test_location::TransformedHitTestLocation,
         },
     },
-    paint::box_fragment_painter::PhysicalFragment,
 };
 use foundation::{
     blink_geometry::transforms::affine_transform::AffineTransform,
@@ -31,14 +30,14 @@ use ::layout::paint::PaintFragmentCursor;
 pub struct ResidentSvgSource<'a> {
     pub source: NativeHitTestCursor<'a>,
     pub root: PaintFragmentCursor<'a>,
-    pub services: &'a dyn ResidentHitTestServices<()>,
-    text_fragment: Option<ResidentFragment<'a, ()>>,
+    pub services: &'a ResidentQueryServices<'a>,
+    text_fragment: Option<ResidentFragment<'a>>,
 }
 impl<'a> ResidentSvgSource<'a> {
     pub fn new(
         source: NativeHitTestCursor<'a>,
         root: PaintFragmentCursor<'a>,
-        services: &'a dyn ResidentHitTestServices<()>,
+        services: &'a ResidentQueryServices<'a>,
     ) -> Result<Self, NativeHitTestRequiredPort> {
         // LayoutSVGBlock delegates to the first resident physical fragment.
         let text_fragment = if source.Kind() == Kind::SvgText {
@@ -156,18 +155,14 @@ impl<'a> ResidentSvgSource<'a> {
             phase,
         ))
     }
-    pub fn PhysicalFragments(&self) -> Box<dyn Iterator<Item = &dyn PhysicalFragment<()>> + '_> {
-        Box::new(
-            self.text_fragment
-                .iter()
-                .map(|fragment| fragment as &dyn PhysicalFragment<()>),
-        )
+    pub fn PhysicalFragments(&self) -> impl Iterator<Item = &ResidentFragment<'a>> + '_ {
+        self.text_fragment.iter()
     }
 }
 pub fn NodeAtPoint(
     source: NativeHitTestCursor<'_>,
     root: PaintFragmentCursor<'_>,
-    services: &dyn ResidentHitTestServices<()>,
+    services: &ResidentQueryServices<'_>,
     result: &mut HitTestResult<'_, ()>,
     location: &HitTestLocation,
     phase: HitTestPhase,
@@ -195,7 +190,7 @@ pub fn NodeAtPoint(
 pub fn HitTestChildren(
     source: NativeHitTestCursor<'_>,
     root: PaintFragmentCursor<'_>,
-    services: &dyn ResidentHitTestServices<()>,
+    services: &ResidentQueryServices<'_>,
     result: &mut HitTestResult<'_, ()>,
     location: &HitTestLocation,
     phase: HitTestPhase,
@@ -223,7 +218,7 @@ pub fn HitTestChildren(
 pub fn RootHitTestChildren(
     source: NativeHitTestCursor<'_>,
     root: PaintFragmentCursor<'_>,
-    services: &dyn ResidentHitTestServices<()>,
+    services: &ResidentQueryServices<'_>,
     result: &mut HitTestResult<'_, ()>,
     location: &HitTestLocation,
     offset: PhysicalOffset,
@@ -238,7 +233,7 @@ pub fn RootHitTestChildren(
 }
 fn ForeignObjectNodeAtPoint(
     source: NativeHitTestCursor<'_>,
-    services: &dyn ResidentHitTestServices<()>,
+    services: &ResidentQueryServices<'_>,
     result: &mut HitTestResult<'_, ()>,
     location: &HitTestLocation,
 ) -> NativeHitTestResult {

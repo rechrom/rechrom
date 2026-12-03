@@ -4,7 +4,7 @@ use super::{
     hit_test_location::HitTestLocation,
     hit_test_phase::HitTestPhase,
     hit_test_result::{HitTestResult, HitTestNode},
-    native_hit_test::{NativeHitTestResult, NativeLayoutHitTestSource},
+    native_hit_test::{NativeHitTestResult, ResidentNativeHitTestSource},
 };
 use foundation::PhysicalOffset;
 
@@ -21,7 +21,7 @@ pub fn UpdateHitTestResult(
 }
 
 pub fn HitTestAllPhases<'r>(
-    source: &dyn NativeLayoutHitTestSource<'r>,
+    source: &ResidentNativeHitTestSource<'_>,
     result: &mut HitTestResult<'r, ()>,
     location: &HitTestLocation,
     offset: PhysicalOffset,

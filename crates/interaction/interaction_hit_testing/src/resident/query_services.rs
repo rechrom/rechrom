@@ -112,11 +112,12 @@ impl PathHitTest for RejectedPath {
         false
     }
 }
-impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
-    fn RecordNativeHitTestResult(&self, result: NativeHitTestResult) -> bool {
+// The resident hit-test ports the fragment and layer projections read.
+impl ResidentQueryServices<'_> {
+    pub fn RecordNativeHitTestResult(&self, result: NativeHitTestResult) -> bool {
         self.Result(result)
     }
-    fn NativeClipPathHitTest(
+    pub fn NativeClipPathHitTest(
         &self,
         source: NativeHitTestCursor<'_>,
         location: &HitTestLocation,
@@ -133,7 +134,7 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
             },
         )
     }
-    fn SvgForeignObjectLayerHitTest(
+    pub fn SvgForeignObjectLayerHitTest(
         &self,
         source: NativeHitTestCursor<'_>,
         result: &mut HitTestResult<'_, ()>,
@@ -156,7 +157,7 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
             &PhysicalRect::from(foundation::InfiniteIntRect()),
         ))
     }
-    fn EmbeddedChildFrameView(
+    pub fn EmbeddedChildFrameView(
         &self,
         owner: &Node,
     ) -> Result<
@@ -165,12 +166,12 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
     > {
         self.nodes.EmbeddedChildFrameView(owner)
     }
-    fn NewInlineHitTestRegion(
+    pub fn NewInlineHitTestRegion(
         &self,
     ) -> crate::core::layout::hit_test_result::HitTestRegion {
         crate::core::layout::hit_test_result::HitTestRegion(self.geometry.paths.new_region())
     }
-    fn MayIntersect(
+    pub fn MayIntersect(
         &self,
         cursor: PaintFragmentCursor<'_>,
         result: &HitTestResult<'_, ()>,
@@ -203,7 +204,7 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
         // PhysicalBoxFragment::MayIntersect only delegates for a LayoutBox.
         !object.IsBox() || native_dispatch::MayIntersect(source, result, location, offset)
     }
-    fn ShouldPaintReplacedNormalFlowInline(&self, cursor: PaintFragmentCursor<'_>) -> bool {
+    pub fn ShouldPaintReplacedNormalFlowInline(&self, cursor: PaintFragmentCursor<'_>) -> bool {
         let object = self.Object(cursor);
         // BoxFragmentPainter asks this question for every self-painting inline
         // child before deciding whether it should be delegated to PaintLayer.
@@ -229,25 +230,25 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
             },
         )
     }
-    fn VisualOverflowRectIncludingFilters(&self, cursor: PaintFragmentCursor<'_>) -> PhysicalRect {
+    pub fn VisualOverflowRectIncludingFilters(&self, cursor: PaintFragmentCursor<'_>) -> PhysicalRect {
         NativeHitTestCursor::ForObject(self.Object(cursor)).VisualOverflowRectIncludingFilters()
     }
-    fn ResolveNode(&self, id: u64) -> Option<HitTestNode> {
+    pub fn ResolveNode(&self, id: u64) -> Option<HitTestNode> {
         let node = self.nodes.ResolveNode(id)?;
         Some(HitTestNode::ForNode(self.nodes.Context(), node, None))
     }
-    fn ResolveNativeNode(&self, native: &Node) -> Option<HitTestNode> {
+    pub fn ResolveNativeNode(&self, native: &Node) -> Option<HitTestNode> {
         // layout_object.cc:4590-4600: the native node is the hit LayoutObject's
         // own node, so it is also the LayoutObject the hit came through.
         let node = self.nodes.ResolveNativeNode(native)?;
         let owner = unsafe { foundation::Persistent::from_ptr(native as *const _ as *mut Node) };
         Some(HitTestNode::ForNode(self.nodes.Context(), node, Some(&owner)))
     }
-    fn DocumentElement(&self) -> Option<HitTestNode> {
+    pub fn DocumentElement(&self) -> Option<HitTestNode> {
         let node = self.nodes.DocumentElement()?;
         Some(HitTestNode::ForNode(self.nodes.Context(), node, None))
     }
-    fn ObjectBoundingBox(&self, cursor: PaintFragmentCursor<'_>) -> gfx::RectF {
+    pub fn ObjectBoundingBox(&self, cursor: PaintFragmentCursor<'_>) -> gfx::RectF {
         self.Reject(ResidentQueryError::Native(
             NativeHitTestRequiredPort::Special(
                 NativeHitTestCursor::ForObject(self.Object(cursor)).Kind(),
@@ -255,7 +256,7 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
         ));
         gfx::RectF::default()
     }
-    fn ContouredBorder(
+    pub fn ContouredBorder(
         &self,
         cursor: PaintFragmentCursor<'_>,
         rect: PhysicalRect,
@@ -264,14 +265,14 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
     ) -> Box<ContouredRectHitTest<'_>> {
         self.geometry.ContouredBorder(cursor, rect, inner, sides)
     }
-    fn BorderShapeOuterPath(
+    pub fn BorderShapeOuterPath(
         &self,
         cursor: PaintFragmentCursor<'_>,
         rect: PhysicalRect,
     ) -> Box<dyn PathHitTest + '_> {
         self.Path(cursor, rect)
     }
-    fn ApplyFiltersToRect(
+    pub fn ApplyFiltersToRect(
         &self,
         cursor: PaintFragmentCursor<'_>,
         rect: PhysicalRect,
@@ -280,10 +281,10 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
             .SelfOrContainerApplyFiltersToRect(&rect)
             .expect("filtered fragment has a box model owner")
     }
-    fn TextCombineBounds(
+    pub fn TextCombineBounds(
         &self,
         cursor: PaintFragmentCursor<'_>,
-        _: &dyn FragmentItem<()>,
+        _: &ResidentFragmentItem<'_>,
         _: PhysicalOffset,
     ) -> Option<PhysicalRect> {
         if self.Object(cursor).IsLayoutTextCombine() {
@@ -291,7 +292,7 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
         }
         None
     }
-    fn LegacyNodeAtPoint(
+    pub fn LegacyNodeAtPoint(
         &self,
         cursor: PaintFragmentCursor<'_>,
         result: &mut HitTestResult<'_, ()>,
@@ -303,7 +304,7 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
             cursor, self, result, location, offset, phase,
         ))
     }
-    fn LegacyHitTestAllPhases(
+    pub fn LegacyHitTestAllPhases(
         &self,
         cursor: PaintFragmentCursor<'_>,
         result: &mut HitTestResult<'_, ()>,
@@ -314,7 +315,7 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
             cursor, self, result, location, offset,
         ))
     }
-    fn HitTestReplacedNormalFlowInline(
+    pub fn HitTestReplacedNormalFlowInline(
         &self,
         cursor: PaintFragmentCursor<'_>,
         result: &mut HitTestResult<'_, ()>,
@@ -328,7 +329,7 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
             &layer, result, location,
         )
     }
-    fn HitTestOverflowControl(
+    pub fn HitTestOverflowControl(
         &self,
         cursor: PaintFragmentCursor<'_>,
         result: &mut HitTestResult<'_, ()>,
@@ -359,14 +360,14 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
         }
         true
     }
-    fn HitTestCulledInline(
+    pub fn HitTestCulledInline(
         &self,
         cursor: PaintFragmentCursor<'_>,
-        parent: &dyn CulledInlineLayout,
+        parent: &LayoutObject,
         result: &mut HitTestResult<'_, ()>,
         location: &HitTestLocation,
         offset: PhysicalOffset,
-        inline_cursor: InlineCursor<'_, ()>,
+        inline_cursor: InlineCursor<'_>,
     ) -> bool {
         self.Result(native_dispatch::HitTestCulledInline(
             cursor,
@@ -379,23 +380,23 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
         ))
     }
 }
-impl ResidentLayerServices for ResidentQueryServices<'_> {
-    fn QueryError(&self) -> Option<ResidentQueryError> {
+impl ResidentQueryServices<'_> {
+    pub fn QueryError(&self) -> Option<ResidentQueryError> {
         self.error.get()
     }
-    fn RootFrameToVisualViewport(&self, point: gfx::Point) -> gfx::Point {
+    pub fn RootFrameToVisualViewport(&self, point: gfx::Point) -> gfx::Point {
         self.viewport.RootFrameToVisualViewport(point)
     }
-    fn ClipPathHitTest(&self, cursor: PaintFragmentCursor<'_>, location: &HitTestLocation) -> bool {
+    pub fn ClipPathHitTest(&self, cursor: PaintFragmentCursor<'_>, location: &HitTestLocation) -> bool {
         self.NativeClipPathHitTest(
             NativeHitTestCursor::ForObject(self.Object(cursor)),
             location,
         )
     }
-    fn TransitionFacts(&self, cursor: PaintFragmentCursor<'_>) -> (bool, bool) {
+    pub fn TransitionFacts(&self, cursor: PaintFragmentCursor<'_>) -> (bool, bool) {
         self.nodes.TransitionFacts(cursor)
     }
-    fn BorderShapePath(
+    pub fn BorderShapePath(
         &self,
         cursor: PaintFragmentCursor<'_>,
         rect: PhysicalRect,

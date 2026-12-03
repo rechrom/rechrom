@@ -4,12 +4,12 @@ use super::{
     hit_test_location::HitTestLocation,
     hit_test_phase::HitTestPhase,
     hit_test_result::HitTestResult,
-    native_hit_test::{NativeHitTestResult, NativeLayoutHitTestSource},
+    native_hit_test::{NativeHitTestResult, ResidentNativeHitTestSource},
 };
 use foundation::PhysicalOffset;
 
 pub fn NodeAtPoint<'r>(
-    source: &dyn NativeLayoutHitTestSource<'r>,
+    source: &ResidentNativeHitTestSource<'_>,
     result: &mut HitTestResult<'r, ()>,
     location: &HitTestLocation,
     offset: PhysicalOffset,
@@ -17,7 +17,7 @@ pub fn NodeAtPoint<'r>(
 ) -> NativeHitTestResult {
     let mut temporary = result.clone();
     let inside = super::layout_replaced::NodeAtPoint(
-        source.Replaced(),
+        source,
         &mut temporary,
         location,
         offset,

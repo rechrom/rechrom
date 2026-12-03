@@ -16,7 +16,7 @@ use interaction_hit_testing::{
     },
     resident::{
         query_services::{ResidentQueryError, ResidentQueryServices, ResidentQueryViewport},
-        ResidentLayer, ResidentLayerServices,
+        ResidentLayer,
     },
 };
 use layout::output::LayoutOutput;
@@ -77,14 +77,16 @@ pub trait PagePointerGeometry {
         &self,
         kind: TouchAdjustmentCandidateType,
         hit: &PointerHit,
-        facts: &dyn PointerAdjustmentDOMFacts,
+        facts: &FramePointerFrame<'_, '_>,
     ) -> Result<Option<(u64, gfx::Point)>, PointerGeometryError>;
     fn EffectiveTouchAction(&self, node: u64, stylus: bool) -> TouchAction;
     fn DeviceScaleFactor(&self) -> f32;
     fn PageScaleFactor(&self) -> f32;
     fn GetHitTestRectForAdjustment(&self, width: f32, height: f32) -> PhysicalSize;
 }
-pub use crate::core::input::touch_adjustment::PointerAdjustmentDOMFacts;
+// The frame whose Node virtuals touch adjustment's candidate filters read
+// (touch_adjustment.cc NodeRespondsToTapGesture / node_util).
+pub use crate::core::input::pointer_event_manager_frame::FramePointerFrame;
 pub struct PreparedPointerHitTest<'a> {
     pub document: &'a InteractionDocument,
     pub layout: LayoutOutput<'a>,
@@ -223,7 +225,7 @@ impl PreparedPointerHitTest<'_> {
         &self,
         kind: TouchAdjustmentCandidateType,
         hit: &PointerHit,
-        facts: &dyn PointerAdjustmentDOMFacts,
+        facts: &FramePointerFrame<'_, '_>,
     ) -> Result<Option<(u64, gfx::Point)>, PointerGeometryError> {
         // EventHandler::BestNodeForHitTestResult, cc:1826-1867. Overflow
         // controls keep their original touch point so they remain draggable.
@@ -283,12 +285,12 @@ impl PreparedPointerHitTest<'_> {
         action
     }
 }
-struct AdjustmentContext<'a, 'b> {
+struct AdjustmentContext<'a, 'b, 'd, 's> {
     query: &'a PreparedPointerHitTest<'b>,
     nodes: &'a ResidentDOMNodes<'b>,
-    facts: &'a dyn PointerAdjustmentDOMFacts,
+    facts: &'a FramePointerFrame<'d, 's>,
 }
-impl AdjustmentContext<'_, '_> {
+impl AdjustmentContext<'_, '_, '_, '_> {
     fn Read<T>(&self, node: &dom::Node, read: impl FnOnce(&dom::Document, usize) -> T) -> Option<T> {
         let owner = self.query.document.borrow();
         let document = owner.GetDocument();
@@ -310,7 +312,7 @@ impl AdjustmentContext<'_, '_> {
         self.query.layout.Node(node.Id())
     }
 }
-impl TouchAdjustmentContext for AdjustmentContext<'_, '_> {
+impl TouchAdjustmentContext for AdjustmentContext<'_, '_, '_, '_> {
     type Node = dom::Node;
     fn Identity(&self, node: &dom::Node) -> u128 {
         node.Identity()

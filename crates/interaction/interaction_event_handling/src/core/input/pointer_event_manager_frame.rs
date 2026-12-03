@@ -51,7 +51,7 @@ use super::pointer_event_manager::{
     PointerTouchAction,
 };
 
-use super::touch_adjustment::{PointerAdjustmentDOMFacts, TouchAdjustmentCandidateType};
+use super::touch_adjustment::TouchAdjustmentCandidateType;
 use crate::core::frame::local_frame_view::{LocalFramePage, LocalFrameView};
 
 /// The EventHandlerRegistry event handler classes the pointer and touch
@@ -596,10 +596,14 @@ impl FramePointerFrame<'_, '_> {
     }
 }
 
-impl PointerAdjustmentDOMFacts for FramePointerFrame<'_, '_> {
+// The Node virtuals touch adjustment's candidate filters read
+// (touch_adjustment.cc NodeRespondsToTapGesture / node_util): listener
+// interest on the frame Document, focusability from its focus owner and the
+// style flag.
+impl FramePointerFrame<'_, '_> {
     // Node::WillRespondToMouseClickEvents (node.cc): an enabled element that
     // is editable or has a click-family listener.
-    fn WillRespondToMouseClickEvents(&self, id: u64) -> bool {
+    pub fn WillRespondToMouseClickEvents(&self, id: u64) -> bool {
         let Some(target) = self.document.ResolveTarget(id) else {
             return false;
         };
@@ -614,7 +618,7 @@ impl PointerAdjustmentDOMFacts for FramePointerFrame<'_, '_> {
                     .any(|name| self.dispatcher.HasEventListeners(&target, name)))
     }
     // Node::WillRespondToMouseMoveEvents (node.cc).
-    fn WillRespondToMouseMoveEvents(&self, id: u64) -> bool {
+    pub fn WillRespondToMouseMoveEvents(&self, id: u64) -> bool {
         let Some(target) = self.document.ResolveTarget(id) else {
             return false;
         };
@@ -627,10 +631,10 @@ impl PointerAdjustmentDOMFacts for FramePointerFrame<'_, '_> {
     }
     // Element::IsMouseFocusable (element.cc:8994-9017), the Document's focus
     // query (interaction_focus element_mouse_focus).
-    fn IsMouseFocusable(&self, id: u64) -> bool {
+    pub fn IsMouseFocusable(&self, id: u64) -> bool {
         self.dispatcher.GetDocumentFocus().IsMouseFocusable(id)
     }
-    fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, id: u64) -> bool {
+    pub fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, id: u64) -> bool {
         self.view.ChildrenOrSiblingsAffectedByActiveOrHover(id)
     }
 }

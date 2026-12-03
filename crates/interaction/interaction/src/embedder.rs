@@ -150,7 +150,7 @@ pub mod hit_test {
         ResidentDOMNodes,
     };
     pub use crate::hit_testing_unit::pointer_hit_test::{
-        InteractionTextSettings, PagePointerGeometry, PointerAdjustmentDOMFacts, PointerGeometryError,
+        FramePointerFrame, InteractionTextSettings, PagePointerGeometry, PointerGeometryError,
         PointerGeometrySelectionView, PointerHit, PointerHitResult, PreparedPointerHitTest,
     };
     pub use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;

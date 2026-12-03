@@ -3,72 +3,15 @@
 //! third_party/blink/renderer/core/layout/layout_replaced.h:139-146.
 use super::{
     hit_test_location::HitTestLocation, hit_test_phase::HitTestPhase,
-    hit_test_result::HitTestResult, native_hit_test::NativeHitTestResult,
+    hit_test_result::HitTestResult,
+    native_hit_test::{NativeHitTestResult, ResidentNativeHitTestSource},
 };
-use foundation::PhysicalOffset;
+use foundation::{PhysicalOffset, PhysicalRect};
 
-use super::{
-    hit_test_request::ListBasedHitTestBehavior,
-    hit_test_result::HitTestNode,
-};
-use crate::platform::geometry::{contoured_rect::ContouredRectHitTest, path::PathHitTest};
-use foundation::{PhysicalRect, PhysicalSize};
+use super::hit_test_request::ListBasedHitTestBehavior;
 
-// TODO(I3): one impl, resident::native_dispatch (ResidentNativeHitTestSource /
-// ResidentInlineItem), the per-LayoutObject-class adapter. Folding needs a
-// compiler: that one adapter implements five of these source traits whose
-// methods clash by name with different signatures (Replaced, MayIntersect,
-// HasSelfPaintingLayer, VisibleToHitTestRequest(bool) vs (request)), so they
-// merge per Blink class with renames and the &dyn returns change lifetimes.
-pub trait ReplacedHitTestSource<'r> {
-    // Source layout_replaced.cc:138-183 reads the LayoutBox owner, not
-    // PhysicalFragment flags or fragment-local overflow geometry.
-    fn HasSelfPaintingLayer(&self) -> bool;
-    fn HasBorderShape(&self) -> bool;
-    fn HasBorderRadius(&self) -> bool;
-    fn ChildPaintBlockedByDisplayLock(&self) -> bool;
-    fn ShouldClipOverflowAlongEitherAxis(&self) -> bool;
-    fn OverflowClipRect(&self) -> PhysicalRect;
-    fn ExpandBorderShapeRectForOverflowClipMargin(&self, rect: &mut PhysicalRect);
-    fn BorderShapeOuterPath(&self, rect: PhysicalRect) -> Box<dyn PathHitTest + '_>;
-    fn HitTestOverflowControl(
-        &self,
-        result: &mut HitTestResult<'r, ()>,
-        location: &HitTestLocation,
-        offset: PhysicalOffset,
-    ) -> bool;
-    fn MayIntersect(
-        &self,
-        result: &HitTestResult<'r, ()>,
-        location: &HitTestLocation,
-        offset: PhysicalOffset,
-    ) -> bool;
-    fn VisibleToHitTestRequest(&self, ignore_pointer_events_none: bool) -> bool;
-    fn IsReplacedElementRespectingCSSOverflow(&self) -> bool;
-    fn IsInSelfHitTestingPhase(&self, phase: HitTestPhase) -> bool {
-        phase == HitTestPhase::kForeground
-            || (phase == HitTestPhase::kSelfBlockBackground
-                && self.IsReplacedElementRespectingCSSOverflow())
-    }
-    fn StitchedSize(&self) -> PhysicalSize;
-    fn BorderBoxRect(&self) -> PhysicalRect;
-    fn VisualOverflowRectIncludingFilters(&self) -> PhysicalRect;
-    fn PixelSnappedBorder(
-        &self,
-        rect: PhysicalRect,
-        inner: bool,
-    ) -> Box<ContouredRectHitTest<'_>>;
-    fn NodeForHitTest(&self) -> Option<HitTestNode>;
-    fn HitTestChildren(
-        &self,
-        result: &mut HitTestResult<'r, ()>,
-        location: &HitTestLocation,
-        offset: PhysicalOffset,
-        phase: HitTestPhase,
-    ) -> NativeHitTestResult;
-}
 pub fn NodeAtPoint<'r>(
-    source: &dyn ReplacedHitTestSource<'r>,
+    source: &ResidentNativeHitTestSource<'_>,
     result: &mut HitTestResult<'r, ()>,
     location: &HitTestLocation,
     offset: PhysicalOffset,
@@ -130,7 +73,7 @@ pub fn NodeAtPoint<'r>(
     // Source layout_replaced.h:139-146 extends the LayoutBox foreground
     // phase for elements which respect CSS overflow.
     if source.IsInSelfHitTestingPhase(phase)
-        && source.VisibleToHitTestRequest(result.GetHitTestRequest().IgnorePointerEventsNone())
+        && source.VisibleToHitTestRequest(result.GetHitTestRequest())
     {
         let mut bounds = if result.GetHitTestRequest().IsHitTestVisualOverflow() {
             source.VisualOverflowRectIncludingFilters()
