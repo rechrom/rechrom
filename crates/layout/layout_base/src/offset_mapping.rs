@@ -12,14 +12,12 @@ mod translated {
     use std::cell::Cell;
 
     use font_engine::text::implementation::character::Character;
-    use foundation::{
-        DynamicTo, HeapHashMap, HeapVector, Member, String, Traceable, UChar, Visitor,
-    };
+    use foundation::{DynamicTo, HashMap, HeapVector, Member, String, Traceable, UChar, Visitor};
     use crate::internal::editing::forward::{EphemeralRange, Position, PositionAnchorType};
     use crate::internal::inline_node::InlineNode;
     use crate::internal::layout_block_flow::LayoutBlockFlow;
-    use crate::internal::layout_node_metadata::Node;
-    use crate::internal::layout_object::LayoutObject;
+    use crate::internal::layout_object::{LayoutObject, LayoutObjectFromNode};
+    use dom_node::{LiveNode, Node};
     use crate::internal::layout_text::LayoutText;
 
     use crate::layout_text_fragment::LayoutTextFragment;
@@ -74,7 +72,7 @@ mod translated {
                 && !unsafe { &*(object as *const _ as *const LayoutText) }.IsWordBreak()
             {
                 let layout_text = unsafe { &*(object as *const _ as *const LayoutText) };
-                let text_start = if self.AssociatedNode().is_null() {
+                let text_start = if self.AssociatedNode().is_none() {
                     0
                 } else {
                     let fragment = DynamicTo::<LayoutTextFragment>(self.layout_object_.Get());
@@ -92,41 +90,42 @@ mod translated {
         }
 
         // cpp: layoutng_inline/offset_mapping.cc:71-76
-        pub fn AssociatedNode(&self) -> *mut Node {
-            let object = self.layout_object_.Get();
-            let fragment = DynamicTo::<LayoutTextFragment>(object);
-            if !fragment.is_null() {
-                return unsafe { &*fragment }.AssociatedTextNode().cast::<Node>();
-            }
-            unsafe { &*object }.GetNode()
+        /// `text_fragment->AssociatedTextNode()` or `layout_object_->GetNode`,
+        /// as the node_ handle. A LayoutTextFragment's node_ is its Text node
+        /// (layout_text_fragment.rs AssociatedTextNode is DynamicTo<Text> of
+        /// it), and generated content binds none.
+        pub fn AssociatedNode(&self) -> Option<Node> {
+            unsafe { &*self.layout_object_.Get() }.DOMNodeHandle()
         }
 
         // cpp: layoutng_inline/offset_mapping.cc:78-82
-        pub fn GetOwner(&self) -> &Node {
-            let node = self.AssociatedNode();
-            assert!(!node.is_null());
-            unsafe { &*node }
+        pub fn GetOwner(&self) -> Node {
+            self.AssociatedNode().expect("mapping unit has an associated node")
         }
 
         /// Source: core/layout/inline/offset_mapping.cc:24-43. Keep neighbor
         /// anchors for atomic inline objects; text offsets are DOM UTF-16.
+        /// The node is read through the Document leased to the Layout door.
         pub fn PositionForDOMOffset(&self, offset: u32) -> Position {
-            let Some(node) = (unsafe { self.AssociatedNode().as_ref() }) else {
+            let Some(node) = self
+                .AssociatedNode()
+                .and_then(crate::layout_engine::document_lease::LeasedNode)
+            else {
                 return Position::default();
             };
             if node.IsTextNode() {
-                let text = DynamicTo::<LayoutText>(node.GetLayoutObject());
+                let text = DynamicTo::<LayoutText>(LayoutObjectFromNode(node));
                 let Some(text) = (unsafe { text.as_ref() }) else {
                     return Position::default();
                 };
                 return Position::new(
-                    node.InputId(),
+                    node.Id(),
                     offset.min(text.OriginalTextLength()) as usize,
                 );
             }
             debug_assert!(offset <= 1);
             Position::WithAnchor(
-                node.InputId(),
+                node.Id(),
                 0,
                 if offset == 0 {
                     PositionAnchorType::BeforeAnchor
@@ -238,7 +237,8 @@ mod translated {
 
     // cpp: layoutng_inline/offset_mapping.h:112-125,271-283
     pub type UnitVector = HeapVector<OffsetMappingUnit>;
-    pub type RangeMap = HeapHashMap<Member<Node>, (u32, u32)>;
+    // Keyed by the `const Node*` identity (the node_ handle).
+    pub type RangeMap = HashMap<Node, (u32, u32)>;
     pub struct OffsetMapping {
         pub(crate) units_: UnitVector,
         pub(crate) ranges_: RangeMap,
@@ -369,9 +369,8 @@ mod translated {
         }
 
         // cpp: layoutng_inline/offset_mapping.cc:207-215
-        pub fn GetMappingUnitsForNode(&self, node: &Node) -> &[OffsetMappingUnit] {
-            let key = Member::from_ptr(node as *const _ as *mut Node);
-            let Some(&(first, last)) = self.ranges_.get(&key) else {
+        pub fn GetMappingUnitsForNode(&self, node: Node) -> &[OffsetMappingUnit] {
+            let Some(&(first, last)) = self.ranges_.get(&node) else {
                 return &[];
             };
             &self.units_[first as usize..last as usize]
@@ -399,15 +398,15 @@ mod translated {
         /// Source: core/layout/inline/offset_mapping.cc:47-61,278-299,405-413.
         /// The resident caller supplies the borrowed anchor owner, avoiding a
         /// second node index or a global lookup from neutral boundary values.
-        fn DOMOffsetForNode(node: &Node, position: &Position) -> Option<u32> {
-            if position.node_id != Some(node.InputId()) {
+        fn DOMOffsetForNode(node: LiveNode<'_>, position: &Position) -> Option<u32> {
+            if position.node_id != Some(node.Id()) {
                 return None;
             }
             match (node.IsTextNode(), position.anchor) {
                 (_, PositionAnchorType::BeforeAnchor) => Some(0),
                 (true, PositionAnchorType::OffsetInAnchor) => u32::try_from(position.offset).ok(),
                 (true, PositionAnchorType::AfterAnchor) => {
-                    let text = DynamicTo::<LayoutText>(node.GetLayoutObject());
+                    let text = DynamicTo::<LayoutText>(LayoutObjectFromNode(node));
                     Some(unsafe { text.as_ref() }?.OriginalTextLength())
                 }
                 (false, PositionAnchorType::AfterAnchor) => Some(1),
@@ -417,10 +416,10 @@ mod translated {
         /// Source offset_mapping.cc:70-79,201-218. The resident caller lends
         /// the canonical node so no global DOM lookup crosses this boundary.
         pub fn GetInlineFormattingContextForNode(
-            node: &Node,
+            node: LiveNode<'_>,
             position: &Position,
         ) -> *mut LayoutBlockFlow {
-            if position.node_id != Some(node.InputId()) {
+            if position.node_id != Some(node.Id()) {
                 return std::ptr::null_mut();
             }
             if !node.IsTextNode() {
@@ -430,7 +429,7 @@ mod translated {
                 ) {
                     return std::ptr::null_mut();
                 }
-                let Some(object) = (unsafe { node.GetLayoutObject().as_ref() }) else {
+                let Some(object) = (unsafe { LayoutObjectFromNode(node).as_ref() }) else {
                     return std::ptr::null_mut();
                 };
                 if !object.IsText() && !object.IsAtomicInline() {
@@ -457,23 +456,27 @@ mod translated {
             let index = end.checked_sub(1)?;
             (offset <= units[index].DOMEnd()).then_some(index)
         }
-        pub fn GetTextContentOffsetForNode(&self, node: &Node, position: &Position) -> Option<u32> {
+        pub fn GetTextContentOffsetForNode(
+            &self,
+            node: LiveNode<'_>,
+            position: &Position,
+        ) -> Option<u32> {
             let offset = Self::DOMOffsetForNode(node, position)?;
-            let units = self.GetMappingUnitsForNode(node);
+            let units = self.GetMappingUnitsForNode(node.Handle());
             let index = Self::MappingIndex(units, offset)?;
             Some(units[index].ConvertDOMOffsetToTextContent(offset))
         }
         /// Source: core/layout/inline/offset_mapping.cc:415-438,440-461.
         pub fn NonCollapsedBoundaryForNode(
             &self,
-            node: &Node,
+            node: LiveNode<'_>,
             position: &Position,
             forward: bool,
         ) -> Position {
             let Some(offset) = Self::DOMOffsetForNode(node, position) else {
                 return Position::default();
             };
-            let units = self.GetMappingUnitsForNode(node);
+            let units = self.GetMappingUnitsForNode(node.Handle());
             let Some(index) = Self::MappingIndex(units, offset) else {
                 return Position::default();
             };
@@ -495,7 +498,7 @@ mod translated {
         /// Source: core/layout/inline/offset_mapping.cc:463-482.
         pub fn IsAdjacentToNonCollapsedContentForNode(
             &self,
-            node: &Node,
+            node: LiveNode<'_>,
             position: &Position,
             before: bool,
         ) -> bool {
@@ -510,7 +513,7 @@ mod translated {
                 };
                 previous
             };
-            let units = self.GetMappingUnitsForNode(node);
+            let units = self.GetMappingUnitsForNode(node.Handle());
             let Some(index) = Self::MappingIndex(units, search) else {
                 return false;
             };
@@ -550,7 +553,7 @@ mod translated {
                 if unit.TextContentStart() > offset {
                     break;
                 }
-                if !unit.AssociatedNode().is_null() {
+                if unit.AssociatedNode().is_some() {
                     return unit
                         .PositionForDOMOffset(unit.ConvertTextContentToFirstDOMOffset(offset));
                 }
@@ -566,7 +569,7 @@ mod translated {
                 if unit.TextContentEnd() < offset {
                     break;
                 }
-                if !unit.AssociatedNode().is_null() {
+                if unit.AssociatedNode().is_some() {
                     return unit
                         .PositionForDOMOffset(unit.ConvertTextContentToLastDOMOffset(offset));
                 }
@@ -661,11 +664,8 @@ mod translated {
         // cpp: layoutng_inline/offset_mapping.h:266-269
         fn Trace(&self, visitor: &mut Visitor<'_>) {
             visitor.Trace(&self.units_);
-            // The value of each RangeMap entry is a pair of scalar indices;
-            // visiting each key is equivalent to tracing the C++ map.
-            for (node, _) in self.ranges_.iter() {
-                visitor.Trace(node);
-            }
+            // RangeMap keys are node_ handles into the Document arena, which
+            // owns the nodes; the values are scalar indices.
         }
     }
 

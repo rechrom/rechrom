@@ -3,7 +3,6 @@
 use super::*;
 use crate::internal::{
     layout_box_model_object::LayoutBoxModelObject, layout_inline::LayoutInline,
-    layout_node_metadata::Element,
 };
 use foundation::{gfx, PhysicalOffset, PhysicalRect, PhysicalSize};
 use crate::fragment_tree::{
@@ -197,11 +196,8 @@ impl LayoutNode<'_> {
     /// enabling the unfinished general editing geometry surface.
     /// Node::GetLayoutObject's canonical source Node association. The returned
     /// owner is retained, never a copied DOM or geometry representation.
-    pub fn NativeNodeOwner(
-        &self,
-    ) -> Option<foundation::Persistent<crate::internal::layout_node_metadata::Node>> {
-        let node = self.object.GetNode();
-        (!node.is_null()).then(|| foundation::Persistent::from_ptr(node))
+    pub fn NativeNodeOwner(&self) -> Option<dom_node::Node> {
+        self.object.DOMNodeHandle()
     }
     pub fn EditingIsSelectable(&self) -> bool {
         self.object.IsSelectable()
@@ -1303,8 +1299,8 @@ impl<'a> PaintFragmentCursor<'a> {
         if !object.IsBox() && !object.IsLayoutInline() {
             return None;
         }
-        let node = unsafe { object.GetNode().as_ref() }?;
-        Some((node.InputId(), object.PaintTimingIdentity()))
+        let node = object.DOMNodeHandle()?;
+        Some((node.Id(), object.PaintTimingIdentity()))
     }
     pub fn TextPaintShouldSkipDrawing(self) -> bool {
         let object =
@@ -1483,24 +1479,18 @@ impl<'a> PaintFragmentCursor<'a> {
         let query = unsafe { object.FactorySet().as_ref() }?.svg_context_reference_box?;
         Some(query(object))
     }
-    /// IsA<SVGUseElement>(GetNode()). Only an SVG element's container can be
-    /// one, so the node's retained kind answers for every other object
-    /// without reaching the element metadata.
+    /// IsA<SVGUseElement>(GetNode). Only an SVG container's object can be
+    /// one, so every other object answers without reading its node.
     pub fn IsSvgUse(self) -> bool {
-        use crate::internal::layout_input::NodeKind;
         let Some(object) = (unsafe { self.source.GetLayoutObject().as_ref() }) else {
             return false;
         };
-        let node = object.GetNode();
-        let Some(kind) = (unsafe { node.as_ref() }).map(|node| node.InputKind()) else {
-            return false;
-        };
-        if !matches!(kind, NodeKind::kSvgGroup | NodeKind::kSvgHiddenContainer) {
+        if !object.IsSVGContainer() && !object.IsSVGHiddenContainer() {
             return false;
         }
-        unsafe { foundation::DynamicTo::<Element>(node).as_ref() }
-            .and_then(|element| element.InputElementData().as_ref())
-            .is_some_and(|data| data.svg_use.is_some())
+        object.GetDOMNode().is_some_and(|node| {
+            node.HasTagName(dom_node::persistent_document::DOMNamespace::kSVG, "use")
+        })
     }
     /// svg_shape_painter.cc:256-280. Return only native resource identities
     /// and derived instance transforms; no resource or geometry tree is copied.
@@ -2347,15 +2337,22 @@ impl<'a> LayoutOutput<'a> {
     #[cfg(feature = "translation_in_progress")]
     pub fn PositionForNativeNode(
         self,
-        node: &crate::internal::layout_node_metadata::Node,
+        node: dom_node::LiveNode<'_>,
         point: &PhysicalOffset,
         options: crate::EditingPositionOptions,
     ) -> Option<crate::EditingPositionWithAffinity> {
         let root = self.engine.tree_.as_ref()?.Root();
-        if node.InputLayoutView() as *const LayoutObject != root as *const LayoutObject {
+        // Node::GetLayoutObject (node.h), accepted only inside this engine's
+        // LayoutView.
+        let object =
+            unsafe { crate::internal::layout_object::LayoutObjectFromNode(node).as_ref() }?;
+        let mut top = object;
+        while let Some(parent) = unsafe { top.Parent().as_ref() } {
+            top = parent;
+        }
+        if !std::ptr::eq(top, root as *const LayoutObject) {
             return None;
         }
-        let object = unsafe { node.GetLayoutObject().as_ref() }?;
         if object.WasDestroyedForTreeUpdate() {
             return None;
         }
@@ -2828,17 +2825,15 @@ impl LayoutNode<'_> {
             }
             return Some((node, point));
         }
-        let pointer = if self.object.IsLayoutInline() {
-            self.object.GetNode()
+        // LayoutInline::UpdateHitTestResult reads GetNode; the base reads
+        // NodeForHitTest (layout_object.cc:4547-4590).
+        let cursor = hit_test::NativeHitTestCursor::ForObject(self.object);
+        let node = if self.object.IsLayoutInline() {
+            cursor.NodeId()
         } else {
-            self.object.NodeForHitTest()
-        };
-        let node = unsafe { pointer.as_ref()? };
-        Some((
-            node.InputHitTestNodeOwner()
-                .unwrap_or_else(|| node.InputId()),
-            point,
-        ))
+            cursor.NodeForHitTestId()
+        }?;
+        Some((node, point))
     }
     pub fn IsSelected(&self) -> bool {
         let _scope = LayoutPassScope::new(

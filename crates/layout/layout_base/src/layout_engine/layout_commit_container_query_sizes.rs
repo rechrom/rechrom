@@ -18,8 +18,8 @@ pub(super) fn collect_container_query_sizes(
     let mut current = root as *mut LayoutObject;
     let mut result = Vec::new();
     while let Some(object) = unsafe { current.as_ref() } {
-        let real_element =
-            unsafe { object.GetNode().as_ref() }.is_some_and(|node| !node.InputIsStyleGenerated());
+        // A container element of the DOM (generated content binds no node_).
+        let real_element = object.DOMNodeHandle().is_some();
         if real_element && object.StyleRef().ContainerType() & 3 != 0 && !object.NeedsLayout() {
             let box_ = DynamicTo::<LayoutBox>(current);
             if let Some(box_) = unsafe { box_.as_ref() }.filter(|b| b.PhysicalFragmentCount() != 0)

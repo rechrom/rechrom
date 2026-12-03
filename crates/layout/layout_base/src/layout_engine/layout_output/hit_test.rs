@@ -63,13 +63,41 @@ impl<'a> NativeHitTestCursor<'a> {
     pub fn Style(self) -> &'a ComputedStyle {
         self.object.StyleRef()
     }
+    /// The node a hit on this object reports: `GetNode` (layout_object.h:
+    /// 1677-1680). Generated content (a non-anonymous object the DOM holds
+    /// no node for) reports its PseudoElement, the nearest ancestor's node_.
     pub fn NodeId(self) -> Option<u64> {
-        unsafe { self.object.GetNode().as_ref() }
-            .map(|n| n.InputHitTestNodeOwner().unwrap_or_else(|| n.InputId()))
+        if self.object.IsAnonymous() {
+            return None;
+        }
+        NearestDOMNodeId(self.object)
     }
+    /// LayoutObject::NodeForHitTest (layout_object.cc:4547-4590): GetNode,
+    /// or for anonymous objects inside generated content the PseudoElement
+    /// up the LayoutObject ancestry.
     pub fn NodeForHitTestId(self) -> Option<u64> {
-        unsafe { self.object.NodeForHitTest().as_ref() }
-            .map(|n| n.InputHitTestNodeOwner().unwrap_or_else(|| n.InputId()))
+        if !self.object.IsAnonymous() {
+            return NearestDOMNodeId(self.object);
+        }
+        use layout_style::style::computed_style_constants::PseudoId;
+        let parent = unsafe { self.object.Parent().as_ref() }?;
+        if !matches!(
+            parent.StyleRef().StyleType(),
+            PseudoId::kPseudoIdAfter
+                | PseudoId::kPseudoIdBefore
+                | PseudoId::kPseudoIdFirstLetter
+                | PseudoId::kPseudoIdInterestButton
+                | PseudoId::kPseudoIdMarker
+                | PseudoId::kPseudoIdScrollButton
+                | PseudoId::kPseudoIdScrollButtonBlockStart
+                | PseudoId::kPseudoIdScrollButtonInlineStart
+                | PseudoId::kPseudoIdScrollButtonInlineEnd
+                | PseudoId::kPseudoIdScrollButtonBlockEnd
+                | PseudoId::kPseudoIdScrollMarker
+        ) {
+            return None;
+        }
+        NearestDOMNodeId(parent)
     }
     pub fn NeedsLayout(self) -> bool {
         self.object.NeedsLayout()
@@ -91,10 +119,9 @@ impl<'a> NativeHitTestCursor<'a> {
     /// Source layout_replaced.h:139-146 uses the element fact, independently
     /// of whether overflow is currently clipped by this LayoutObject.
     pub fn IsReplacedElementRespectingCSSOverflow(self) -> bool {
-        use crate::internal::layout_node_metadata::Element;
-        unsafe { DynamicTo::<Element>(self.object.GetNode()).as_ref() }
-            .and_then(|element| element.InputElementData().as_ref())
-            .is_some_and(|data| data.replaced_respects_css_overflow)
+        self.object
+            .GetDOMNode()
+            .is_some_and(|element| element.IsReplacedElementRespectingCSSOverflow())
     }
     pub fn HasSelfPaintingLayer(self) -> bool {
         unsafe { DynamicTo::<LayoutBoxModelObject>(self.object).as_ref() }
@@ -126,10 +153,8 @@ impl<'a> NativeHitTestCursor<'a> {
     }
     /// Source layout_embedded_content.cc:222,236: the original GetNode owner,
     /// independently of NodeForHitTest's result retargeting.
-    pub fn EmbeddedContentOwnerNode(
-        self,
-    ) -> Option<&'a crate::internal::layout_node_metadata::Node> {
-        unsafe { self.object.GetNode().as_ref() }
+    pub fn EmbeddedContentOwnerNode(self) -> Option<dom_node::LiveNode<'a>> {
+        self.object.GetDOMNode()
     }
     /// Source layout_embedded_content.cc:176-191.
     pub fn PointOverResizer(self, point: PhysicalOffset, touch: bool) -> bool {
@@ -217,8 +242,8 @@ impl<'a> NativeHitTestCursor<'a> {
     pub fn TextControlFacts(self) -> foundation::layout_hit_test::TextControlHitFacts {
         let (_, editor, container) = self.TextControlNodes();
         foundation::layout_hit_test::TextControlHitFacts {
-            inner_editor_node: editor.InputId(),
-            container_node: container.map(|node| node.InputId()),
+            inner_editor_node: editor.Id(),
+            container_node: container.map(|node| node.Id()),
         }
     }
     /// Source layout_text_control_single_line.cc:62-69 and
@@ -227,45 +252,39 @@ impl<'a> NativeHitTestCursor<'a> {
     pub fn TextControlNodes(
         self,
     ) -> (
-        &'a crate::internal::layout_node_metadata::Node,
-        &'a crate::internal::layout_node_metadata::Node,
-        Option<&'a crate::internal::layout_node_metadata::Node>,
+        dom_node::LiveNode<'a>,
+        dom_node::LiveNode<'a>,
+        Option<dom_node::LiveNode<'a>>,
     ) {
-        use crate::internal::{form_node_metadata::TextControlElement, layout_node_metadata::Node};
-        let node = unsafe { self.object.GetNode().as_ref() }.expect("native text control node");
-        let host =
-            unsafe { DynamicTo::<TextControlElement>(node).as_ref() }.expect("native text control");
-        let editor = unsafe { (host.InnerEditorElement() as *const Node).as_ref() }
+        let node = self.object.GetDOMNode().expect("native text control node");
+        // TextControlElement::InnerEditorElement and
+        // LayoutTextControlSingleLine::ContainerElement on the host.
+        let editor = node
+            .TextControlInnerEditorElement()
             .expect("laid-out text control retains its actual inner editor");
-        let container = unsafe { (host.HitContainerElement() as *const Node).as_ref() };
+        let container = node.TextControlContainerElement();
         (node, editor, container)
     }
     /// Source layout_text_control.cc:84-92, only evaluated after retargeting
     /// admission, using the same native coordinate-conversion owner.
     pub fn InnerEditorOffset(self) -> Option<PhysicalOffset> {
-        use crate::internal::{
-            form_node_metadata::TextControlElement, layout_node_metadata::Node,
-            map_coordinates_flags::MapCoordinatesFlags,
-        };
-        let host = unsafe { DynamicTo::<TextControlElement>(self.object.GetNode()).as_ref() }
-            .expect("native text control");
-        let editor = unsafe { (host.InnerEditorElement() as *const Node).as_ref() }
-            .expect("native inner editor");
-        let object = unsafe { editor.GetLayoutObject().as_ref() }?;
+        use crate::internal::map_coordinates_flags::MapCoordinatesFlags;
+        let host = self.object.GetDOMNode().expect("native text control");
+        let editor = host.TextControlInnerEditorElement().expect("native inner editor");
+        let object =
+            unsafe { crate::internal::layout_object::LayoutObjectFromNode(editor).as_ref() }?;
         Some(object.LocalToAncestorPointPhysical(
             &PhysicalOffset::default(),
             DynamicTo::<LayoutBoxModelObject>(self.object),
             MapCoordinatesFlags::empty(),
         ))
     }
-    pub fn HitNodeIsDescendantOfInnerEditor(
-        self,
-        node: &crate::internal::layout_node_metadata::Node,
-    ) -> bool {
+    /// Node::IsDescendantOf(InnerEditorElement()) (node.cc).
+    pub fn HitNodeIsDescendantOfInnerEditor(self, node: dom_node::LiveNode<'_>) -> bool {
         let (_, editor, _) = self.TextControlNodes();
         let mut parent = node.parentNode();
-        while let Some(node) = unsafe { parent.as_ref() } {
-            if std::ptr::eq(&**node, editor) {
+        while let Some(node) = parent {
+            if node.Index() == editor.Index() {
                 return true;
             }
             parent = node.parentNode();
@@ -439,5 +458,26 @@ impl<'a> NativeHitTestInlineItem<'a> {
     }
     pub fn RectInContainerFragment(&self) -> PhysicalRect {
         self.cursor.Current().RectInContainerFragment()
+    }
+}
+
+fn NearestDOMNodeId(object: &LayoutObject) -> Option<u64> {
+    object.NearestDOMNodeId()
+}
+
+impl LayoutObject {
+    /// The DOM node id behind this object, or for anonymous and generated
+    /// objects (which the DOM holds no node for) the nearest LayoutObject
+    /// ancestor's node_ (for generated content its PseudoElement, as
+    /// layout_object.cc:4547-4590 walks the same ancestry). Reads the node_
+    /// handles only, so it needs no Document lease.
+    pub(crate) fn NearestDOMNodeId(&self) -> Option<u64> {
+        let mut current = self;
+        loop {
+            if let Some(node) = current.DOMNodeHandle() {
+                return Some(node.Id());
+            }
+            current = unsafe { current.Parent().as_ref() }?;
+        }
     }
 }

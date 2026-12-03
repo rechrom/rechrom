@@ -727,14 +727,15 @@ pub(crate) fn LiveReplacedLocalSelectionVisualRect(
     (!rect.IsEmpty()).then(|| ExportInkRect(rect))
 }
 
-fn LiveElement(object: &LayoutObject) -> Option<&Element> {
-    unsafe { DynamicTo::<Element>(object.GetNode()).as_ref() }
+/// `DynamicTo<Element>(GetNode)` over the real DOM node.
+fn LiveElement(object: &LayoutObject) -> Option<dom_node::LiveNode<'_>> {
+    object.GetDOMNode().filter(|node| node.IsElementNode())
 }
 
 /// Element::GetRegionCaptureCropId(), read as PaintController's
 /// region-capture chunk metadata does (box_fragment_painter.cc).
 pub(crate) fn LiveRegionCaptureCropId(object: &LayoutObject) -> Option<[u64; 2]> {
-    LiveElement(object).and_then(|element| element.InputRegionCaptureCropId())
+    LiveElement(object).and_then(|element| element.RegionCaptureCropId())
 }
 
 /// Element tracked sub-rects, read as PaintController's tracked-element
@@ -742,7 +743,7 @@ pub(crate) fn LiveRegionCaptureCropId(object: &LayoutObject) -> Option<[u64; 2]>
 pub(crate) fn LiveTrackedElementSubRects(
     object: &LayoutObject,
 ) -> &[crate::internal::layout_input::TrackedElementSubRect] {
-    LiveElement(object).map_or(&[], |element| element.InputTrackedElementSubRects())
+    LiveElement(object).map_or(&[], |element| element.Data().TrackedElementSubRects())
 }
 
 // DOM-sourced facts. Chromium's painters read them from the LayoutObject's
@@ -771,17 +772,44 @@ pub(crate) fn LiveSourceKind(object: &LayoutObject) -> Option<NodeKind> {
     LiveSourceNode(object).map(|node| node.InputKind())
 }
 
+/// ImageElementBase::GetDecodingModeForPainting: the `decoding` attribute
+/// of an image element (HTMLImageElement, or an image-type input) as
+/// ImageElementBase::setDecodingMode parses it; invalid or missing values
+/// keep the unspecified preference.
 pub(crate) fn LiveImageDecodingMode(
     object: &LayoutObject,
 ) -> Option<image_resource::ImageDecodingMode> {
-    LiveElementInputData(object)
-        .map(|data| data.map(|data| data.image_decoding_mode).unwrap_or_default())
+    let node = object.GetDOMNode()?;
+    let is_image_element = node.IsHTMLImageElement()
+        || (node.IsHTMLElement("input")
+            && node.InputType() == Some(dom_node::persistent_document::DOMInputType::kImage));
+    if !is_image_element {
+        return Some(image_resource::ImageDecodingMode::default());
+    }
+    Some(
+        match node
+            .FastGetAttribute("decoding")
+            .map(|value| value.to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("sync") => image_resource::ImageDecodingMode::kSync,
+            Some("async") => image_resource::ImageDecodingMode::kAsync,
+            _ => image_resource::ImageDecodingMode::kUnspecified,
+        },
+    )
 }
 
+/// The current frame VideoPainter paints for an HTMLVideoElement.
 pub(crate) fn LiveVideoFrameResourceId(
     object: &LayoutObject,
 ) -> Option<Option<image_resource::ImageId>> {
-    LiveElementInputData(object).map(|data| data.and_then(|data| data.video_frame_resource_id))
+    let node = object.GetDOMNode()?;
+    Some(
+        node.IsVideoElement()
+            .then(|| node.GetDocument().VideoFrameMetadataFor(node.Id()))
+            .flatten()
+            .map(|frame| frame.resource_id),
+    )
 }
 
 pub(crate) fn LiveFocusedImageMapArea(
@@ -799,15 +827,18 @@ pub(crate) fn LiveSvgViewBoxIsEmpty(object: &LayoutObject) -> Option<bool> {
     })
 }
 
-/// The enclosing text control (form control) host of the source Node.
+/// The enclosing form control host of the source Node (the inclusive
+/// ancestor that is an <input>, <button>, <select> or <textarea>), walking
+/// out of UA shadow trees as EnclosingTextControl does.
 pub(crate) fn LiveTextControlHost(object: &LayoutObject) -> Option<Option<u64>> {
-    let mut ancestor = LiveSourceNode(object)? as *const Node;
-    while !ancestor.is_null() {
-        let node = unsafe { &*ancestor };
-        if node.InputKind() == NodeKind::kFormControl {
-            return Some(Some(node.InputId()));
+    let mut ancestor = Some(object.GetDOMNode()?);
+    while let Some(node) = ancestor {
+        if node.IsAnyHTMLElement()
+            && matches!(node.LocalName(), "input" | "button" | "select" | "textarea")
+        {
+            return Some(Some(node.Id()));
         }
-        ancestor = node.parentNode().cast();
+        ancestor = node.ParentOrShadowHostElement();
     }
     Some(None)
 }
@@ -893,15 +924,10 @@ pub(crate) fn LiveRasterEffectOutset(
 /// reparent out-of-flow occurrences under.
 pub(crate) fn LiveLogicalParentNodeId(object: &LayoutObject) -> Option<u64> {
     // Anonymous objects have no logical position of their own.
-    LiveSourceNode(object)?;
-    let mut parent = object.Parent();
-    while let Some(current) = unsafe { parent.as_ref() } {
-        if let Some(node) = LiveSourceNode(current) {
-            return Some(node.InputId());
-        }
-        parent = current.Parent();
+    if object.IsAnonymous() {
+        return None;
     }
-    None
+    unsafe { object.Parent().as_ref() }?.NearestDOMNodeId()
 }
 
 /// Source: core/paint/paint_layer_stacking_node.cc:187-254. The exact

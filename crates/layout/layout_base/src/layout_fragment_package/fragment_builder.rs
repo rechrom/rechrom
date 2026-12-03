@@ -340,17 +340,18 @@ impl FragmentBuilder {
         out_anchor_map: &mut *mut AnchorMap,
     ) {
         let mut context: *mut Element = std::ptr::null_mut();
-        let node = child.GetNode();
-        if !node.is_null() {
-            let element = DynamicTo::<Element>(node);
-            if !element.is_null() {
-                if let Some(display_lock) = unsafe { &*element }.InputContentLock() {
-                    if display_lock {
-                        return;
-                    }
-                    context = element;
-                }
+        // Element::GetDisplayLockContext on the child's element, read live.
+        if let Some(display_lock) = child
+            .GetDOMNode()
+            .filter(|node| node.IsElementNode())
+            .and_then(|element| element.DisplayLockContentState())
+        {
+            if display_lock.is_locked {
+                return;
             }
+            // The AnchorMap still names the context by the node mirror's
+            // Element identity until its key type moves to the DOM node.
+            context = DynamicTo::<Element>(child.GetNode());
         }
         let physical_container_size =
             ToPhysicalSize(container_logical_size, writing_direction.GetWritingMode());

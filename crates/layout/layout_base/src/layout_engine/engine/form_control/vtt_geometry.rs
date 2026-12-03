@@ -31,7 +31,9 @@ impl LayoutEngine {
         let container =
             unsafe { cue.ContainingBlock().as_ref() }.expect("source VTTCueBox containing block");
         let parent = unsafe { cue.Parent().as_ref() };
-        let parent_node = parent.and_then(|p| unsafe { p.GetNode().as_ref() });
+        // `cue.Parent()->GetNode` (layout_object.h:1677-1680): the node_
+        // handle.
+        let parent_node = parent.and_then(|p| p.DOMNodeHandle());
         VTTCueLayoutFacts {
             horizontal: cue.IsHorizontalWritingMode(),
             flipped_blocks: cue.HasFlippedBlocksWritingMode(),
@@ -45,7 +47,7 @@ impl LayoutEngine {
                 container as *const _ as *const LayoutBoxModelObject,
                 MapCoordinatesFlags::default(),
             ),
-            parent_node_id: parent_node.map(|n| n.InputId()),
+            parent_node_id: parent_node.map(dom_node::Node::Id),
         }
     }
     pub fn VTTFirstInlineBoxSize(&self, object: VTTLayoutObjectId) -> PhysicalSize {
@@ -70,7 +72,7 @@ impl LayoutEngine {
     }
     pub fn VTTLayoutNodeId(&self, object: VTTLayoutObjectId) -> Option<u64> {
         let _scope = self.NativeScrollPassScope();
-        unsafe { self.VTTObject(object).GetNode().as_ref() }.map(|n| n.InputId())
+        self.VTTObject(object).DOMNodeHandle().map(dom_node::Node::Id)
     }
     pub fn VTTControlsRects(
         &self,

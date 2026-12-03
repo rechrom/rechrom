@@ -124,14 +124,14 @@ impl LayoutNode<'_> {
             &self.output.engine.algorithms_,
             &self.output.engine.objects_,
         );
-        let node = unsafe { self.object.NonPseudoNode().as_ref() }?;
+        let node = self.object.NonPseudoDOMNode()?;
         let text = unsafe { DynamicTo::<LayoutText>(self.object).as_ref() }?;
         if !node.IsTextNode() || !text.IsSecure() {
             return None;
         }
-        let position = crate::internal::editing::forward::Position::new(node.InputId(), offset);
+        let position = crate::internal::editing::forward::Position::new(node.Id(), offset);
         let mapping = unsafe { OffsetMapping::GetForPosition(&position).as_ref() }?;
-        let start = crate::internal::editing::forward::Position::new(node.InputId(), 0);
+        let start = crate::internal::editing::forward::Position::new(node.Id(), 0);
         Some((
             mapping.GetTextContentOffsetForNode(node, &position)? as usize,
             mapping.GetTextContentOffsetForNode(node, &start)? as usize,
@@ -320,8 +320,8 @@ impl LayoutNode<'_> {
                 || !object.PreviousSibling().is_null(),
             parent_is_anonymous: parent.is_some_and(|parent| parent.IsAnonymous()),
             previous_parent_non_pseudo_node: previous
-                .and_then(|previous| unsafe { previous.NonPseudoNode().as_ref() })
-                .map(|node| node.InputId()),
+                .and_then(|previous| previous.NonPseudoDOMNodeHandle())
+                .map(dom_node::Node::Id),
         }
     }
 }

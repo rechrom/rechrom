@@ -35,7 +35,9 @@ fn CanBeCaretContainer(line: &InlineCursor) -> bool {
     while cursor.IsNotNull() {
         if cursor.Current().IsInlineLeaf() {
             let object = cursor.Current().GetLayoutObject();
-            if unsafe { object.as_ref() }.is_some_and(|object| !object.NonPseudoNode().is_null()) {
+            if unsafe { object.as_ref() }
+                .is_some_and(|object| object.NonPseudoDOMNodeHandle().is_some())
+            {
                 return true;
             }
         }
@@ -111,8 +113,10 @@ fn PositionForPoint(
             continue;
         }
         let object = object.unwrap();
-        let editable = unsafe { object.GetNode().as_ref() }
-            .is_some_and(|node| node.InputEditingFacts().is_editable);
+        // IsEditable(*GetNode), read live.
+        let editable = object
+            .GetDOMNode()
+            .is_some_and(|node| node.EditingNodeFacts().is_editable);
         if only_editable && !editable {
             cursor.MoveToNext();
             continue;
@@ -142,12 +146,13 @@ fn PositionForPoint(
     let Some((cursor, _)) = closest else {
         return PositionWithAffinity::default();
     };
-    let Some(node) = (unsafe { cursor.Current().GetNode().as_ref() }) else {
+    let Some(node) = cursor.Current().GetDOMNode() else {
         return PositionWithAffinity::default();
     };
-    if node.InputEditingFacts().ignores_content {
+    // EditingIgnoresContent(*node).
+    if node.EditingNodeFacts().ignores_content {
         return PositionWithAffinity {
-            position: Position::WithAnchor(node.InputId(), 0, PositionAnchorType::BeforeAnchor),
+            position: Position::WithAnchor(node.Id(), 0, PositionAnchorType::BeforeAnchor),
             affinity: TextAffinity::Downstream,
         };
     }

@@ -7,7 +7,7 @@
 use foundation::TextEmphasisMark;
 
 use crate::internal::{
-    layout_input::NodeKind, layout_object::LayoutObject,
+    layout_object::LayoutObject,
     layout_object_factory_set::LayoutObjectFactorySet, layout_pass_scope::LayoutObjectFactoryScope,
 };
 
@@ -41,9 +41,10 @@ pub(super) fn collect_layout_tree_facts(
         let current = unsafe { &*object };
         facts.object_count += 1;
         facts.has_floating_object |= current.IsFloating();
-        let node = current.GetNode();
-        facts.has_form_control |=
-            !node.is_null() && unsafe { &*node }.InputKind() == NodeKind::kFormControl;
+        // HTMLFormControlElement::IsFormControlElement on the object's node.
+        facts.has_form_control |= current
+            .GetDOMNode()
+            .is_some_and(|node| node.IsFormControlElement());
         facts.contains_annotations |= current.IsInlineRubyText()
             || current.StyleRef().GetTextEmphasisMark() != TextEmphasisMark::kNone;
         object = current.NextInPreOrder(root);

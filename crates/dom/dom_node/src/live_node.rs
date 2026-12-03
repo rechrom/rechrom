@@ -305,6 +305,77 @@ impl<'a> LiveNode<'a> {
         self.Data().RegionCaptureCropId()
     }
 
+    // LB-2 S1: editing, text-control, replaced and scroll reads.
+
+    /// The editing_utilities.cc facts of this node (IsEditable,
+    /// EditingIgnoresContent, IsTextControl, GetShadowRoot()->IsUserAgent,
+    /// TreeScope), computed live by the Document.
+    pub fn EditingNodeFacts(self) -> crate::node_layout_facts::EditingNodeFacts {
+        self.document.EditingNodeFacts(self.index)
+    }
+
+    /// Element::IsReplacedElementRespectingCSSOverflow (element.cc:13896-13910
+    /// and its HTMLImageElement, HTMLCanvasElement, HTMLVideoElement,
+    /// HTMLFrameOwnerElement, HTMLPlugInElement and SVGSVGElement overrides).
+    pub fn IsReplacedElementRespectingCSSOverflow(self) -> bool {
+        if !self.IsElementNode() {
+            return false;
+        }
+        match self.Namespace() {
+            DOMNamespace::kHTML => match self.LocalName() {
+                "img" => !self.document.HTMLImageUsesFallbackContent(self.index),
+                "canvas" | "video" | "frame" | "iframe" | "fencedframe" | "embed" | "object" => {
+                    true
+                }
+                _ => false,
+            },
+            // SVGSVGElement::IsOutermostSVGSVGElement, not a <use> instance.
+            DOMNamespace::kSVG => {
+                self.LocalName() == "svg"
+                    && self.document.CorrespondingSVGElement(self.index).is_none()
+                    && self.parentNode().is_some_and(|parent| {
+                        !parent.IsDocumentNode()
+                            && (parent.Namespace() != DOMNamespace::kSVG
+                                || parent.LocalName() == "foreignObject")
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    /// Element::MayBeImplicitAnchor: an element another element names as
+    /// its implicit anchor (popover / customizable select).
+    pub fn MayBeImplicitAnchor(self) -> bool {
+        self.document
+            .PopupLifecycleState()
+            .may_be_implicit_anchors
+            .contains(&self.Id())
+    }
+
+    /// The element's scroll offset as the Document records it
+    /// (Element::scrollLeft / scrollTop state).
+    pub fn ScrollOffset(self) -> paint_input_types::layout_input::Offset {
+        self.document.ScrollOffsetFor(self.index)
+    }
+
+    /// The text control's inner container element
+    /// (LayoutTextControlSingleLine::ContainerElement, the
+    /// kIdTextFieldContainer UA part), when this is a text control host.
+    pub fn TextControlContainerElement(self) -> Option<LiveNode<'a>> {
+        self.At(self.document.TextControlContainerElement(self.index))
+    }
+
+    /// TextControlElement::PlaceholderElement (text_control_element.h).
+    pub fn TextControlPlaceholderElement(self) -> Option<LiveNode<'a>> {
+        self.At(self.document.TextControlPlaceholderElement(self.index))
+    }
+
+    /// The canvas-drawn element's used canvas transform (canvas
+    /// drawElementImage), when ElementCanvasTransform is enabled.
+    pub fn UsedCanvasTransform(self) -> Option<&'a foundation::gfx::Transform> {
+        self.document.UsedCanvasTransformForLayout(self.index)
+    }
+
     // LB-2 S3: the element facts the Layout algorithms read through
     // `GetNode()` (layout_algo_*). Each block cites its Blink accessor; the
     // parsing lives in `html_parser_idioms` and `svg_element_layout`.

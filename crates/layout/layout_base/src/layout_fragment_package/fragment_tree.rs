@@ -1200,16 +1200,17 @@ impl FragmentPaintData {
         &self,
         id: image_resource::PaintImageId,
     ) -> image_resource::PaintImageId {
-        let node = self.paint.SourceObject().map(LayoutObject::GetNode);
-        if let Some(node) = node.filter(|node| !node.is_null()) {
-            let node = unsafe { &*node };
-            if node.IsElementNode() {
-                let element = unsafe {
-                    &*(node as *const crate::internal::layout_node_metadata::Node
-                        as *const crate::internal::layout_node_metadata::Element)
-                };
-                return element.ReplaceLastPaintedImageId(id);
-            }
+        // ImageElementBase::last_painted_image_id_ on the live element
+        // (ElementRareData).
+        if let Some(element) = self
+            .paint
+            .SourceObject()
+            .and_then(LayoutObject::GetDOMNode)
+            .filter(|node| node.IsElementNode())
+        {
+            return element
+                .EnsureElementRareData()
+                .ReplaceLastPaintedImageId(id);
         }
         self.paint.image_last_painted_id.replace(id)
     }
@@ -1996,7 +1997,7 @@ impl FragmentPaintData {
         let Some(object) = (unsafe { object.as_ref() }) else {
             return 0;
         };
-        unsafe { object.GetNode().as_ref() }.map_or(0, |node| node.InputId())
+        object.DOMNodeHandle().map_or(0, dom_node::Node::Id)
     }
 
     /// Borrowed-view content size: the box fragment's border box minus
@@ -3023,16 +3024,15 @@ impl PaintProperties {
         {
             return None;
         }
-        let node = unsafe { object.GetNode().as_ref()? };
-        if !node.IsElementNode() || !node.InputElementCanvasTransformEnabled() {
+        let node = object.GetDOMNode()?;
+        if !node.IsElementNode()
+            || !foundation::RuntimeEnabledFeatures::ElementCanvasTransformEnabled()
+        {
             return None;
         }
         let canvas = object.CanvasForDrawingLayoutObjectInfo()?;
-        let element = foundation::DynamicTo::<crate::internal::layout_node_metadata::Element>(
-            object.GetNode(),
-        );
-        let matrix = unsafe { element.as_ref()? }
-            .GetUsedCanvasTransform()
+        let matrix = node
+            .UsedCanvasTransform()
             .map_or_else(
                 || foundation::gfx::Transform::default().GetColMajor(),
                 |m| m.GetColMajor(),

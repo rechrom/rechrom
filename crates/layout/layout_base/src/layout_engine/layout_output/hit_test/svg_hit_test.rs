@@ -66,10 +66,10 @@ impl<'a> NativeHitTestCursor<'a> {
     /// SVGUseElement::VisibleTargetGraphicsElementForClipping, cc:545-560.
     /// The already built native instance root owns the direct shape/text.
     pub fn SvgIsUse(self) -> bool {
-        use crate::internal::layout_node_metadata::Element;
-        unsafe { foundation::DynamicTo::<Element>(self.object.GetNode()).as_ref() }
-            .and_then(|node| node.InputElementData().as_ref())
-            .is_some_and(|data| data.svg_use.is_some())
+        // IsA<SVGUseElement>(GetNode).
+        self.object.GetDOMNode().is_some_and(|node| {
+            node.HasTagName(dom_node::persistent_document::DOMNamespace::kSVG, "use")
+        })
     }
     pub fn SvgUseClipTarget(self) -> Option<Self> {
         let target = self.FirstChild()?;

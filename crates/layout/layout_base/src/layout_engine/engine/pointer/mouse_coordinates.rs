@@ -71,7 +71,12 @@ impl NativeMouseCoordinateLayout {
         Some((root_center, self.object().StyleRef().EffectiveZoom()))
     }
     pub fn NonPseudoNodeId(&self) -> Option<u64> {
-        Some(unsafe { self.object().NonPseudoNode().as_ref()? }.InputId())
+        // LayoutObject::NonPseudoNode (layout_object.h:1726-1752): node_
+        // unless this is a pseudo element's object.
+        if self.object().IsPseudoElement() {
+            return None;
+        }
+        self.object().DOMNodeHandle().map(dom_node::Node::Id)
     }
     pub fn UserDrag(&self) -> foundation::EUserDrag {
         self.object().StyleRef().UserDrag()
@@ -156,7 +161,7 @@ impl NativeMouseCoordinateLayout {
         Self::new(self.object().Parent())
     }
     pub fn NodeId(&self) -> Option<u64> {
-        Some(unsafe { self.object().GetNode().as_ref()? }.InputId())
+        self.object().DOMNodeHandle().map(dom_node::Node::Id)
     }
     pub fn AbsoluteToLocalPoint(&self, engine: &LayoutEngine, point: gfx::PointF) -> gfx::PointF {
         let _scope = engine.NativeScrollPassScope();

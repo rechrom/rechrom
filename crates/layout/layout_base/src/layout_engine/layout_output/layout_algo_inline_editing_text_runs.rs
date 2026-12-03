@@ -3,8 +3,10 @@
 //! The handler keeps a borrowed span and index into the canonical mapping.
 //! Clipping produces only a per-unit view; it never copies a mapping/tree.
 use crate::internal::inline_node::InlineNode;
-use crate::internal::layout_node_metadata::{Node, Text};
-use crate::internal::layout_object::{AssociatedLayoutObjectOfDefault, LayoutObject};
+use crate::internal::layout_object::{
+    AssociatedLayoutObjectOfDefault, LayoutObject, LayoutObjectFromNode,
+};
+use dom_node::LiveNode;
 use crate::internal::layout_text::LayoutText;
 use crate::layout_text_fragment::LayoutTextFragment;
 use crate::offset_mapping::{OffsetMapping, OffsetMappingUnit};
@@ -41,7 +43,7 @@ pub struct EditingTextRun {
 /// Scoped to the borrowed LayoutOutput. It retains no LayoutObject, DOM or
 /// OffsetMapping owner beyond that result's existing lifetime.
 pub struct EditingTextRunCursor<'a> {
-    node: &'a Node,
+    node: LiveNode<'a>,
     offset: u32,
     end_offset: u32,
     units: &'a [OffsetMappingUnit],
@@ -50,7 +52,7 @@ pub struct EditingTextRunCursor<'a> {
     behavior: EditingTextIteratorBehavior,
 }
 
-fn ForceGetMapping<'a>(node: &'a Node, offset: u32) -> Option<&'a OffsetMapping> {
+fn ForceGetMapping<'a>(node: LiveNode<'a>, offset: u32) -> Option<&'a OffsetMapping> {
     // Source ForceGetFor(Position(text,offset)): the associated first-letter
     // object may live in a different inline formatting context from the
     // remaining text. Always resolve from the current DOM offset.
@@ -63,7 +65,7 @@ fn ForceGetMapping<'a>(node: &'a Node, offset: u32) -> Option<&'a OffsetMapping>
     unsafe { InlineNode::GetOffsetMapping(context).as_ref() }
 }
 
-fn ShouldSkipInvisible(node: &Node, offset: u32, ignores_visibility: bool) -> bool {
+fn ShouldSkipInvisible(node: LiveNode<'_>, offset: u32, ignores_visibility: bool) -> bool {
     let Some(object) = (unsafe { AssociatedLayoutObjectOfDefault(node, offset as i32).as_ref() })
     else {
         return true;
@@ -173,7 +175,7 @@ fn ComputeEmission(
 
 impl<'a> EditingTextRunCursor<'a> {
     pub(crate) fn New(
-        node: &'a Node,
+        node: LiveNode<'a>,
         start: u32,
         end: u32,
         behavior: EditingTextIteratorBehavior,
@@ -182,8 +184,7 @@ impl<'a> EditingTextRunCursor<'a> {
         if !node.IsTextNode() || start > end {
             return None;
         }
-        debug_assert!(unsafe { DynamicTo::<Text>(node).as_ref() }
-            .is_some_and(|text| end <= text.data().length()));
+        debug_assert!(end as usize <= node.DataUTF16().len());
         let mapping = ForceGetMapping(node, start)?;
         let mut cursor = Self {
             node,
@@ -198,7 +199,7 @@ impl<'a> EditingTextRunCursor<'a> {
         Some(cursor)
     }
     fn ResetUnits(&mut self, mapping: &'a OffsetMapping) {
-        let units = mapping.GetMappingUnitsForNode(self.node);
+        let units = mapping.GetMappingUnitsForNode(self.node.Handle());
         // Source GetMappingUnitsForDOMRange includes boundary-touching units.
         let first = units.partition_point(|unit| unit.DOMEnd() < self.offset);
         let last = units.partition_point(|unit| unit.DOMStart() <= self.end_offset);
@@ -240,14 +241,14 @@ impl<'a> EditingTextRunCursor<'a> {
                 self.offset = unit.dom_end;
                 self.unit_index += 1;
                 return Some(EditingTextRun {
-                    node_id: self.node.InputId(),
+                    node_id: self.node.Id(),
                     text,
                     text_start,
                     text_end,
                     dom_start: unit.dom_start,
                     dom_end: unit.dom_end,
                     next_offset: self.offset,
-                    is_text_security: unsafe { self.node.GetLayoutObject().as_ref() }.is_some_and(
+                    is_text_security: unsafe { LayoutObjectFromNode(self.node).as_ref() }.is_some_and(
                         |object| {
                             object.StyleRef().TextSecurity() != foundation::ETextSecurity::kNone
                         },

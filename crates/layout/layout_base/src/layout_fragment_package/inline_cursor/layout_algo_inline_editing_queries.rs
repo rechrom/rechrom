@@ -75,13 +75,13 @@ impl InlineCursor {
         } else {
             unsafe { &*item.GetLayoutObject() }
         };
-        let Some(node) = (unsafe { object.NonPseudoNode().as_ref() }) else {
+        let Some(node) = object.NonPseudoDOMNode() else {
             return PositionWithAffinity::default();
         };
         if !node.IsTextNode() {
             return PositionWithAffinity {
                 position: crate::EditingPosition::WithAnchor(
-                    node.InputId(),
+                    node.Id(),
                     0,
                     crate::EditingPositionAnchorType::BeforeAnchor,
                 ),
@@ -113,13 +113,13 @@ impl InlineCursor {
         } else {
             unsafe { &*item.GetLayoutObject() }
         };
-        let Some(node) = (unsafe { object.NonPseudoNode().as_ref() }) else {
+        let Some(node) = object.NonPseudoDOMNode() else {
             return PositionWithAffinity::default();
         };
         if object.IsBR() || !node.IsTextNode() {
             return PositionWithAffinity {
                 position: crate::EditingPosition::WithAnchor(
-                    node.InputId(),
+                    node.Id(),
                     0,
                     if object.IsBR() {
                         crate::EditingPositionAnchorType::BeforeAnchor
@@ -150,8 +150,8 @@ fn ShouldIgnoreForPoint(item: &FragmentItem) -> bool {
                 return false;
             }
             unsafe { &*item.GetLayoutObject() }
-                .NonPseudoNode()
-                .is_null()
+                .NonPseudoDOMNodeHandle()
+                .is_none()
         }
         FragmentItemType::kText => item.IsGeneratedText(),
         _ => true,

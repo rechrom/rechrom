@@ -102,7 +102,9 @@ impl LayoutNode<'_> {
         // through AssociatedLayoutObjectOf, including the source boundary rule.
         #[cfg(feature = "translation_in_progress")]
         {
-            let node = unsafe { self.object.GetNode().as_ref() }
+            let node = self
+                .object
+                .GetDOMNode()
                 .expect("Range Text has its canonical Node");
             let first = unsafe { AssociatedLayoutObjectOfDefault(node, 0).as_ref() }
                 .expect("first-letter associated object");

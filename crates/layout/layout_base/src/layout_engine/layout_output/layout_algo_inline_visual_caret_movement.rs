@@ -120,8 +120,8 @@ fn FindFragmentForPosition(
     if position.IsNull() {
         return None;
     }
-    let node = unsafe { object.NonPseudoNode().as_ref() }?;
-    if position.node_id != Some(node.InputId()) {
+    let node = object.NonPseudoDOMNode()?;
+    if position.node_id != Some(node.Id()) {
         return None;
     }
     if !node.IsTextNode() {
@@ -196,12 +196,12 @@ fn MakeAtomicInlinePosition(
     let Some(object) = (unsafe { fragment.GetLayoutObject().as_ref() }) else {
         return PositionWithAffinity::default();
     };
-    let Some(node) = (unsafe { object.GetNode().as_ref() }) else {
+    let Some(node) = object.DOMNodeHandle() else {
         return PositionWithAffinity::default();
     };
     PositionWithAffinity {
         position: Position::WithAnchor(
-            node.InputId(),
+            node.Id(),
             0,
             match edge {
                 AtomicInlineEdge::Before => PositionAnchorType::BeforeAnchor,

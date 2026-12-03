@@ -508,6 +508,12 @@ impl InlineCursorPosition {
         }
     }
 
+    /// InlineCursorPosition::GetNode (inline_cursor.cc:396-415) over the
+    /// real DOM node (see LayoutObject::GetDOMNode).
+    pub fn GetDOMNode(&self) -> Option<dom_node::LiveNode<'_>> {
+        unsafe { self.GetLayoutObject().as_ref() }?.GetDOMNode()
+    }
+
     pub fn ObjectBoundingBox(&self, cursor: &InlineCursor) -> gfx::RectF {
         self.item().ObjectBoundingBox(cursor.Items())
     }
@@ -1540,7 +1546,7 @@ impl InlineCursor {
             }
             let item = unsafe { &*cursor.CurrentItem() };
             if item.IsBlockInInline() {
-                if !item.BlockInInline().NonPseudoNode().is_null() {
+                if item.BlockInInline().NonPseudoDOMNodeHandle().is_some() {
                     *self = cursor;
                     return;
                 }
@@ -1548,7 +1554,7 @@ impl InlineCursor {
                 continue;
             }
             let object = cursor.Current().GetLayoutObject();
-            if object.is_null() || unsafe { &*object }.NonPseudoNode().is_null() {
+            if object.is_null() || unsafe { &*object }.NonPseudoDOMNodeHandle().is_none() {
                 cursor.MoveToNext();
                 continue;
             }
@@ -1621,14 +1627,14 @@ impl InlineCursor {
             }
             let item = unsafe { &*cursor.CurrentItem() };
             if item.IsBlockInInline() {
-                if !item.BlockInInline().NonPseudoNode().is_null() {
+                if item.BlockInInline().NonPseudoDOMNodeHandle().is_some() {
                     last_leaf = cursor.clone();
                 }
                 cursor.MoveToNext();
                 continue;
             }
             let object = cursor.Current().GetLayoutObject();
-            if object.is_null() || unsafe { &*object }.NonPseudoNode().is_null() {
+            if object.is_null() || unsafe { &*object }.NonPseudoDOMNodeHandle().is_none() {
                 cursor.MoveToNext();
                 continue;
             }

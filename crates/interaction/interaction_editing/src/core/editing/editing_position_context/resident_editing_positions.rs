@@ -18,14 +18,8 @@ pub fn QueryPositionForPoint(
     options: layout::values::EditingPositionOptions,
     ui_locale: &std::ffi::CStr,
 ) -> Option<HitTestPositionData> {
-    // LB-2 leftover: LayoutOutput::PositionForNativeNode still keys the
-    // object by its Layout-side node record; it is passed through untouched
-    // (no fact is read from it here) until Layout takes the LayoutObject.
-    let native = layout.PositionForNativeNode(
-        unsafe { object.GetNode().as_ref() }?,
-        point,
-        options,
-    )?;
+    // The hit object's real DOM node (LayoutObject::GetNode).
+    let native = layout.PositionForNativeNode(object.GetDOMNode()?, point, options)?;
     let adjusted = super::AdjustResidentPointPosition(
         document, layout, native, ui_locale,
     )?;

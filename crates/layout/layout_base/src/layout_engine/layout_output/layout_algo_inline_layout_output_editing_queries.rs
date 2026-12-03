@@ -72,7 +72,7 @@ impl LayoutNode<'_> {
         else {
             return Some(original);
         };
-        let Some(node) = (unsafe { anchor.object.NonPseudoNode().as_ref() }) else {
+        let Some(node) = anchor.object.NonPseudoDOMNode() else {
             return Some(original);
         };
         let context = OffsetMapping::GetInlineFormattingContextForNode(node, &original.position);
@@ -94,7 +94,7 @@ impl LayoutNode<'_> {
         let Some(adjusted_anchor) = adjusted.node_id.and_then(|id| self.output.Node(id)) else {
             return Some(original);
         };
-        if !unsafe { adjusted_anchor.object.NonPseudoNode().as_ref() }
+        if !adjusted_anchor.object.NonPseudoDOMNode()
             .is_some_and(|node| node.IsTextNode())
         {
             return Some(original);
@@ -121,8 +121,8 @@ impl LayoutNode<'_> {
     /// Source: core/layout/inline/offset_mapping.cc:47-61,278-299,405-413.
     /// The caller preserves anchor kind until this owning conversion point.
     pub fn EditingTextContentOffset(&self, position: &Position) -> Option<u32> {
-        let node = unsafe { self.object.NonPseudoNode().as_ref() }?;
-        if position.node_id != Some(node.InputId()) {
+        let node = self.object.NonPseudoDOMNode()?;
+        if position.node_id != Some(node.Id()) {
             return None;
         }
         let mapping = unsafe { OffsetMapping::GetForLayoutObject(self.object).as_ref() }?;
@@ -160,7 +160,7 @@ impl LayoutNode<'_> {
             &self.output.engine.algorithms_,
             &self.output.engine.objects_,
         );
-        let node = unsafe { self.object.NonPseudoNode().as_ref() }?;
+        let node = self.object.NonPseudoDOMNode()?;
         let container = OffsetMapping::GetInlineFormattingContextForNode(node, position);
         let container = unsafe { container.as_ref() }?;
         Some((
@@ -177,14 +177,14 @@ impl LayoutNode<'_> {
         &self,
         position: &crate::EditingPosition,
     ) -> Option<u64> {
-        let node = unsafe { self.object.NonPseudoNode().as_ref() }?;
+        let node = self.object.NonPseudoDOMNode()?;
         let context = OffsetMapping::GetInlineFormattingContextForNode(node, position);
         let context = unsafe { context.as_ref() }?;
         if !context.IsInline() {
             return None;
         }
-        let node = unsafe { context.NonPseudoNode().as_ref() }?;
-        Some(node.InputId())
+        let node = context.NonPseudoDOMNodeHandle()?;
+        Some(node.Id())
     }
 }
 
@@ -296,7 +296,7 @@ impl LayoutNode<'_> {
         position: &crate::EditingPosition,
         before: bool,
     ) -> bool {
-        let Some(node) = (unsafe { self.object.NonPseudoNode().as_ref() }) else {
+        let Some(node) = self.object.NonPseudoDOMNode() else {
             return false;
         };
         let Some(mapping) = (unsafe { OffsetMapping::GetForLayoutObject(self.object).as_ref() })
@@ -322,7 +322,7 @@ impl LayoutNode<'_> {
         position: &crate::EditingPosition,
         forward: bool,
     ) -> Option<crate::EditingPosition> {
-        let node = unsafe { self.object.NonPseudoNode().as_ref() }?;
+        let node = self.object.NonPseudoDOMNode()?;
         let mapping = unsafe { OffsetMapping::GetForLayoutObject(self.object).as_ref() }?;
         let position = mapping.NonCollapsedBoundaryForNode(node, position, forward);
         (!position.IsNull()).then_some(position)
@@ -402,7 +402,7 @@ fn HasRenderedDescendants(object: &LayoutObject) -> bool {
             break;
         }
         let blocked = current.ChildPaintBlockedByDisplayLock();
-        if !blocked && !current.NonPseudoNode().is_null() {
+        if !blocked && current.NonPseudoDOMNodeHandle().is_some() {
             let text = DynamicTo::<crate::internal::layout_text::LayoutText>(current);
             if unsafe { text.as_ref() }.is_some_and(|text| text.HasNonCollapsedText()) {
                 return true;
@@ -452,7 +452,7 @@ impl LayoutNode<'_> {
         }
     }
     pub fn EditingNodeFacts(&self) -> Option<crate::EditingNodeFacts> {
-        unsafe { self.object.NonPseudoNode().as_ref() }.map(|node| node.InputEditingFacts())
+        self.object.NonPseudoDOMNode().map(|node| node.EditingNodeFacts())
     }
     pub fn EditingTextFacts(
         &self,
@@ -463,7 +463,7 @@ impl LayoutNode<'_> {
             &self.output.engine.algorithms_,
             &self.output.engine.objects_,
         );
-        let node = unsafe { self.object.NonPseudoNode().as_ref() }?;
+        let node = self.object.NonPseudoDOMNode()?;
         if !node.IsTextNode() {
             return None;
         }
@@ -595,8 +595,7 @@ impl<'a> LayoutNode<'a> {
         end: u32,
         behavior: super::EditingTextIteratorBehavior,
     ) -> Option<super::EditingTextRunCursor<'a>> {
-        let node: &'a crate::internal::layout_node_metadata::Node =
-            unsafe { self.object.NonPseudoNode().as_ref() }?;
+        let node = self.object.NonPseudoDOMNode()?;
         super::EditingTextRunCursor::New(node, start, end, behavior)
     }
     /// Borrow the current IFC's canonical immutable text; no paragraph/string
@@ -667,12 +666,12 @@ impl LayoutNode<'_> {
             && !style.IsCaretTextColorAuto()
             && foundation::RuntimeEnabledFeatures::CSSCaretColorWithOptionalSecondValueEnabled()
         {
-            unsafe { self.object.NonPseudoNode().as_ref() }
+            self.object.NonPseudoDOMNode()
                 .filter(|node| node.IsTextNode())
                 .and_then(|node| {
                     self.EditingTextContentOffset(&position.position)
                         .map(|text_content_offset| crate::caret::BlockCaretText {
-                            anchor_id: node.InputId(),
+                            anchor_id: node.Id(),
                             text_content_offset,
                         })
                 })
@@ -699,7 +698,7 @@ impl LayoutNode<'_> {
                 let fragment = caret.cursor.ContainerFragment();
                 let painter = unsafe { fragment.GetLayoutObject().as_ref() }?;
                 let id =
-                    unsafe { painter.NonPseudoNode().as_ref() }.map_or(0, |node| node.InputId());
+                    painter.NonPseudoDOMNodeHandle().map_or(0, dom_node::Node::Id);
                 return Some((
                     id,
                     crate::caret::NativeCaretGeometry {
@@ -728,7 +727,7 @@ impl LayoutNode<'_> {
             rect.offset += current.OffsetFromContainerDefault(container);
             current = container;
         }
-        let id = unsafe { painter.NonPseudoNode().as_ref() }.map_or(0, |node| node.InputId());
+        let id = painter.NonPseudoDOMNodeHandle().map_or(0, dom_node::Node::Id);
         Some((
             id,
             crate::caret::NativeCaretGeometry {

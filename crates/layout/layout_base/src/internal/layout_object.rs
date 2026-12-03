@@ -1301,6 +1301,17 @@ impl LayoutObject {
         }
     }
 
+    /// The `NonPseudoNode()` handle (Blink's `Node*` identity), readable
+    /// without a lease; see [`Self::DOMNodeHandle`].
+    pub fn NonPseudoDOMNodeHandle(&self) -> Option<dom_node::Node> {
+        self.CheckIsNotDestroyed();
+        if self.IsPseudoElement() {
+            None
+        } else {
+            self.DOMNodeHandle()
+        }
+    }
+
     pub fn IsValidColumnSpannerInTreeBase(&self) -> bool {
         self.CheckIsNotDestroyed();
         false

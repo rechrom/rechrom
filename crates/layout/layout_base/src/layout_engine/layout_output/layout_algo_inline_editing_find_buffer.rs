@@ -3,20 +3,19 @@
 //! These views borrow the resident LayoutOutput; no mapping/tree copy escapes.
 use super::LayoutNode;
 use crate::{
-    internal::{
-        inline_node::InlineNode, layout_block_flow::LayoutBlockFlow, layout_node_metadata::Node,
-    },
+    internal::{inline_node::InlineNode, layout_block_flow::LayoutBlockFlow},
     offset_mapping::OffsetMapping,
 };
+use dom_node::LiveNode;
 use foundation::DynamicTo;
 #[derive(Clone, Copy)]
 pub struct EditingFindMapping<'a> {
     mapping: &'a OffsetMapping,
-    node: &'a Node,
+    node: LiveNode<'a>,
 }
 impl<'a> EditingFindMapping<'a> {
     pub fn ForTextNode(&self, node: &LayoutNode<'a>) -> Option<Self> {
-        let node: &'a Node = unsafe { node.object.NonPseudoNode().as_ref() }?;
+        let node = node.object.NonPseudoDOMNode()?;
         node.IsTextNode().then_some(Self {
             mapping: self.mapping,
             node,
@@ -34,7 +33,7 @@ impl<'a> EditingFindMapping<'a> {
     }
     pub fn Units(&self, start: u32, end: u32) -> impl Iterator<Item = (u32, u32)> + 'a {
         let mapping: &'a OffsetMapping = self.mapping;
-        let units = mapping.GetMappingUnitsForNode(self.node);
+        let units = mapping.GetMappingUnitsForNode(self.node.Handle());
         let first = units.partition_point(|unit| unit.DOMEnd() < start);
         let last = units.partition_point(|unit| unit.DOMStart() <= end);
         units[first.min(last)..last].iter().map(move |unit| {
@@ -82,7 +81,7 @@ impl<'a> LayoutNode<'a> {
 }
 impl<'a> LayoutNode<'a> {
     pub fn EditingFindMapping(&self) -> Option<EditingFindMapping<'a>> {
-        let node: &'a Node = unsafe { self.object.NonPseudoNode().as_ref() }?;
+        let node = self.object.NonPseudoDOMNode()?;
         if !node.IsTextNode() {
             return None;
         }

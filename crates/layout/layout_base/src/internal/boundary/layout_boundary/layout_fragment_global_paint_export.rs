@@ -18,22 +18,19 @@ fn BodyLayoutObject(root_object: &LayoutObject) -> *const LayoutObject {
     if root_object.IsBody() {
         return root_object;
     }
-    let node = root_object.GetNode();
-    if node.is_null() || !unsafe { &*node }.IsContainerNode() {
+    let Some(node) = root_object.GetDOMNode() else {
+        return std::ptr::null();
+    };
+    if !node.IsContainerNode() {
         return std::ptr::null();
     }
-    let mut child =
-        unsafe { &*node.cast::<crate::internal::layout_node_metadata::ContainerNode>() }
-            .firstChild();
-    while !child.is_null() {
-        let child_ref = unsafe { &*child };
-        if matches!(
-            child_ref.InputDocumentRole(),
-            crate::internal::layout_input::DocumentRole::kBody
-        ) {
-            return child_ref.GetLayoutObject();
+    let mut child = node.firstChild();
+    while let Some(current) = child {
+        // Document::body() (document.cc FirstBodyElement).
+        if current.IsDocumentBody() {
+            return crate::internal::layout_object::LayoutObjectFromNode(current);
         }
-        child = child_ref.nextSibling();
+        child = current.nextSibling();
     }
     std::ptr::null()
 }
@@ -94,7 +91,8 @@ fn SourceFragment<'a>(
     output: crate::layout_engine::PaintFragmentCursor<'a>,
     object: &'a LayoutObject,
 ) -> Option<crate::layout_engine::PaintFragmentCursor<'a>> {
-    if output.ViewNodeId() == InputId(object) && output.paint.HasSource() {
+    let id = InputId(object);
+    if id != 0 && output.ViewNodeId() == id && output.paint.HasSource() {
         return Some(output);
     }
     output

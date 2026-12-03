@@ -19,8 +19,7 @@ use crate::internal::ink_overflow::{InkOverflow, InkOverflowType};
 use crate::internal::layout_block_flow::LayoutBlockFlow;
 use crate::internal::layout_box::LayoutBox;
 use crate::internal::layout_box_core_services::ApplyVisibleOverflowToClipRect;
-use crate::internal::layout_node_metadata::ContentLockBlocksChildLayout;
-use crate::internal::layout_node_metadata::{ContainerNode, Element, Node};
+use crate::internal::layout_node_metadata::Node;
 use crate::internal::layout_object::{HitTestLocation, HitTestResult};
 use crate::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use crate::internal::layout_pass_scope::LayoutPassScope;
@@ -341,27 +340,24 @@ fn IsFlexibleBoxWithSingleChildElement(layout_object: &LayoutObject) -> bool {
     if !RuntimeEnabledFeatures::UsePositionForPointInFlexibleBoxWithSingleChildElementEnabled() {
         return false;
     }
-    let node = layout_object.GetNode();
-    if node.is_null() || !layout_object.IsFlexibleBox() {
+    let Some(node) = layout_object.GetDOMNode() else {
+        return false;
+    };
+    if !layout_object.IsFlexibleBox() || !node.IsContainerNode() {
         return false;
     }
-    let container = DynamicTo::<ContainerNode>(node);
-    if container.is_null() {
-        return false;
-    }
-    let mut only_element: *const Element = std::ptr::null();
-    let mut child = unsafe { &*container }.firstChild();
-    while !child.is_null() {
-        let element = DynamicTo::<Element>(child);
-        if !element.is_null() {
-            if !only_element.is_null() {
+    let mut has_only_element = false;
+    let mut child = node.firstChild();
+    while let Some(current) = child {
+        if current.IsElementNode() {
+            if has_only_element {
                 return false;
             }
-            only_element = element;
+            has_only_element = true;
         }
-        child = unsafe { &*child }.nextSibling();
+        child = current.nextSibling();
     }
-    !only_element.is_null()
+    has_only_element
 }
 
 // cpp: layoutng_fragment_tree/physical_box_fragment.cc:76-95
@@ -564,15 +560,11 @@ impl PhysicalBoxFragment {
         }
 
         let layout_object = self.GetLayoutObject();
-        let node = if layout_object.is_null() {
-            std::ptr::null_mut()
-        } else {
-            unsafe { &*layout_object }.GetNode()
-        };
-        let outline_type = if ShouldIncludeBlockInkOverflow(outline_type)
-            && !node.is_null()
-            && unsafe { &*node }.InputIsHTMLAnchorElement()
-        {
+        // IsA<HTMLAnchorElement>(GetNode).
+        let is_anchor = unsafe { layout_object.as_ref() }
+            .and_then(LayoutObject::GetDOMNode)
+            .is_some_and(|node| node.IsHTMLElement("a"));
+        let outline_type = if ShouldIncludeBlockInkOverflow(outline_type) && is_anchor {
             OutlineType::kIncludeBlockInkOverflowForAnchor
         } else {
             outline_type
@@ -1415,7 +1407,7 @@ impl PhysicalBoxFragment {
         }
         let object = self.GetSelfOrContainerLayoutObject();
         debug_assert!(!object.is_null());
-        if !object.is_null() && ContentLockBlocksChildLayout(unsafe { &*object }.GetNode()) {
+        if !object.is_null() && unsafe { &*object }.ChildLayoutBlockedByDisplayLock() {
             return;
         }
         if has_line_boxes {

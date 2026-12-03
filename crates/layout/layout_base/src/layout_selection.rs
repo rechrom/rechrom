@@ -5,8 +5,7 @@
 use crate::{
     editing_state::DocumentSelection,
     internal::{
-        layout_node_metadata::{Node, Text},
-        layout_object::LayoutObject,
+        layout_object::{LayoutObject, LayoutObjectFromNode},
         layout_object_builder::LayoutObjectTree,
         layout_text::LayoutText,
         selection_state::SelectionState,
@@ -133,13 +132,14 @@ fn ObjectForNode(tree: &LayoutObjectTree, id: u64) -> *mut LayoutObject {
     let Some(object) = tree.GetLayoutObjectForNode(id) else {
         return std::ptr::null_mut();
     };
-    let Some(node) = (unsafe { object.GetNode().as_ref() }) else {
+    // Node::GetLayoutObject (node.h) of the object's node.
+    let Some(node) = object.GetDOMNode() else {
         return std::ptr::null_mut();
     };
-    node.GetLayoutObject()
+    LayoutObjectFromNode(node)
 }
 fn NodeId(object: &LayoutObject) -> Option<u64> {
-    unsafe { object.GetNode().as_ref() }.map(Node::InputId)
+    object.DOMNodeHandle().map(dom_node::Node::Id)
 }
 // layout_selection.cc:345-375. The native attachment tree already omits
 // display:contents nodes, which this source visitor never visits themselves.
@@ -240,16 +240,17 @@ fn SetSelectionStateIfNeeded(object: *mut LayoutObject, state: SelectionState) {
     }
 }
 fn TextOffset(object: &LayoutObject, boundary: &EditingPosition, start: bool) -> Option<u32> {
-    let node = unsafe { object.GetNode().as_ref() }?;
+    let node = object.GetDOMNode()?;
     if !node.IsTextNode() {
         return None;
     }
-    Some(if boundary.node_id == Some(node.InputId()) {
+    Some(if boundary.node_id == Some(node.Id()) {
         boundary.offset.min(u32::MAX as usize) as u32
     } else if start {
         0
     } else {
-        unsafe { &*object.GetNode().cast::<Text>() }.length()
+        // Text::length (character_data.h): UTF-16 code units.
+        node.DataUTF16().len() as u32
     })
 }
 fn PaintOffset(object: &LayoutObject, offset: Option<u32>, start: bool) -> Option<u32> {
@@ -262,12 +263,12 @@ fn PaintOffset(object: &LayoutObject, offset: Option<u32>, start: bool) -> Optio
     #[cfg(feature = "translation_in_progress")]
     {
         let text = unsafe { &*(object as *const LayoutObject).cast::<LayoutText>() };
-        let node = unsafe { object.GetNode().as_ref() }?;
+        let node = object.GetDOMNode()?;
         let position = if node.IsTextNode() {
-            EditingPosition::new(node.InputId(), offset? as usize)
+            EditingPosition::new(node.Id(), offset? as usize)
         } else {
             EditingPosition::WithAnchor(
-                node.InputId(),
+                node.Id(),
                 0,
                 if start {
                     crate::EditingPositionAnchorType::BeforeAnchor
@@ -317,9 +318,8 @@ impl LayoutSelection {
             return 0..0;
         }
         let node_length = fragment.and_then(|f| f.node_length).or_else(|| {
-            let node = unsafe { text.GetNode().as_ref()? };
-            node.IsTextNode()
-                .then(|| unsafe { &*(node as *const Node).cast::<Text>() }.length())
+            let node = text.GetDOMNode()?;
+            node.IsTextNode().then(|| node.DataUTF16().len() as u32)
         });
         let Some(length) = node_length else {
             return if text.IsBR() && state == SelectionState::kEnd {
@@ -596,7 +596,11 @@ impl LayoutSelection {
             if node.is_some() && node == old_node && offset != old_offset {
                 let node = node.unwrap();
                 let object = ObjectForNode(tree, node);
-                if !object.is_null() && unsafe { &*(*object).GetNode() }.IsTextNode() {
+                if !object.is_null()
+                    && unsafe { &*object }
+                        .GetDOMNode()
+                        .is_some_and(|node| node.IsTextNode())
+                {
                     InvalidateNode(tree, node, &mut paint_objects);
                 }
             }
@@ -620,13 +624,13 @@ impl LayoutSelection {
         }
         VisitSelectedInclusiveDescendantsOf(tree.RootMut(), &mut |object| {
             let owner = unsafe { &*object };
-            if let Some(node) = unsafe { owner.GetNode().as_ref() } {
+            if let Some(node) = owner.GetDOMNode() {
                 if node.IsElementNode()
                     && owner
                         .StyleRef()
                         .HasPseudoElementStyle(PseudoId::kPseudoIdSelection)
                 {
-                    effect.selection_pseudo_elements.push(node.InputId());
+                    effect.selection_pseudo_elements.push(node.Id());
                 }
             }
             VisitLayoutObjectsOf(object, &mut |object| {

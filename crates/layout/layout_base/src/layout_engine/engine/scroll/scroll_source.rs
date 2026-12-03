@@ -87,11 +87,7 @@ impl LayoutEngine {
                     && area.GetScrollbarElementId(ScrollbarOrientation::kVerticalScrollbar)
                         == expected);
             if matches {
-                return Some(
-                    unsafe { &*area.GetLayoutBox() }
-                        .InputOwnerForLayout()
-                        .InputId(),
-                );
+                return unsafe { &*area.GetLayoutBox() }.NearestDOMNodeId();
             }
         }
         None
@@ -125,11 +121,11 @@ impl LayoutEngine {
         })?;
         let area = unsafe { &*area.Get() };
         let box_ = unsafe { area.GetLayoutBox().as_ref() }?;
-        let node = unsafe { box_.GetNode().as_ref() }?;
+        let node = box_.DOMNodeHandle()?;
         let minimum = area.MinimumScrollOffset();
         let maximum = area.MaximumScrollOffset();
         Some(NativeCompositorScrollArea {
-            target_node_id: node.InputId(),
+            target_node_id: node.Id(),
             minimum: Offset {
                 x: f64::from(minimum.x()),
                 y: f64::from(minimum.y()),
@@ -169,10 +165,10 @@ impl LayoutEngine {
             })?;
             let area = unsafe { &*area.Get() };
             let box_ = unsafe { area.GetLayoutBox().as_ref() }?;
-            let node = unsafe { box_.GetNode().as_ref() }?;
+            let node = box_.DOMNodeHandle()?;
             let position = gfx::PointF::new(position.x as f32, position.y as f32);
             (
-                node.InputId(),
+                node.Id(),
                 area.ClampScrollOffset(&area.ScrollPositionToOffset(&position)),
             )
         };
@@ -229,7 +225,7 @@ impl LayoutEngine {
             return None;
         }
         owner.SetContainsSelectionFocus(contains_focus);
-        unsafe { owner.GetNode().as_ref() }.map(|node| node.InputId())
+        owner.DOMNodeHandle().map(dom_node::Node::Id)
     }
 
     /// SelectionEditor::InvalidateTextOverflowLayoutForNode,
@@ -317,8 +313,9 @@ impl NativeScrollSource<'_> {
     }
     pub fn FindAutoscrollable(&self, middle_click: bool) -> Option<u64> {
         let box_ = LayoutBox::FindAutoscrollable(self.object, middle_click);
-        let node = unsafe { box_.as_ref()? }.GetNode();
-        Some(unsafe { node.as_ref()? }.InputId())
+        unsafe { box_.as_ref()? }
+            .DOMNodeHandle()
+            .map(dom_node::Node::Id)
     }
     pub fn HasHorizontallyScrollableAncestor(&self) -> bool {
         LayoutBox::HasHorizontallyScrollableAncestor(self.object)
@@ -442,13 +439,17 @@ impl NativeScrollSource<'_> {
         // HTMLInputElement::GetLayoutBoxForScrolling, cc:2613-2617. The
         // native text-field owner retains its actual InnerEditorElement.
         if object.IsTextField() {
-            use crate::internal::form_node_metadata::TextControlElement;
-            use crate::internal::layout_node_metadata::Node;
-            let host =
-                unsafe { foundation::DynamicTo::<TextControlElement>(object.GetNode()).as_ref() }
-                    .expect("native text field retains its source TextControlElement");
-            if let Some(editor) = unsafe { (host.InnerEditorElement() as *mut Node).as_mut() } {
-                return unsafe { editor.GetLayoutBox().as_mut() };
+            let host = object
+                .GetDOMNode()
+                .expect("native text field retains its source TextControlElement");
+            if let Some(editor) = host.TextControlInnerEditorElement() {
+                // Node::GetLayoutBox (node.h).
+                return unsafe {
+                    foundation::DynamicTo::<LayoutBox>(
+                        crate::internal::layout_object::LayoutObjectFromNode(editor),
+                    )
+                    .as_mut()
+                };
             }
         }
         // ContainerNode::GetLayoutBoxForScrolling, cc:915-922.
@@ -631,12 +632,12 @@ impl NativeScrollSource<'_> {
         {
             return None;
         }
-        let mut node = unsafe { box_.GetNode().as_ref() };
+        let mut node = box_.DOMNodeHandle();
         if node.is_none() {
             if let Some(parent) =
                 unsafe { box_.Parent().as_ref() }.filter(|parent| parent.IsFieldset())
             {
-                node = unsafe { parent.GetNode().as_ref() };
+                node = parent.DOMNodeHandle();
             }
         }
         let node = node?;
@@ -661,7 +662,7 @@ impl NativeScrollSource<'_> {
         let y = notification.targets.and_then(|targets| decode(targets.y));
         let horizontal = box_.StyleRef().GetWritingDirection().IsHorizontal();
         Some(NativeSnapNotificationNodes {
-            event_target: node.InputId(),
+            event_target: node.Id(),
             block: if horizontal { y } else { x },
             inline: if horizontal { x } else { y },
             x,

@@ -140,14 +140,10 @@ pub(super) fn transform_to_root(
             ));
         }
         if let Some(object) = object {
-            if let Some(element) = unsafe { DynamicTo::<Element>(object.GetNode()).as_ref() } {
-                if let Some(data) = element.InputElementData() {
-                    world.Translate3d(
-                        -data.scroll_offset.x as f32,
-                        -data.scroll_offset.y as f32,
-                        0.,
-                    );
-                }
+            // The element's scroll offset, as the Document records it.
+            if let Some(element) = object.GetDOMNode().filter(|node| node.IsElementNode()) {
+                let scroll_offset = element.ScrollOffset();
+                world.Translate3d(-scroll_offset.x as f32, -scroll_offset.y as f32, 0.);
             }
         }
     }

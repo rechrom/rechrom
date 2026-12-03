@@ -9,8 +9,6 @@ use crate::internal::layout_block_flow::LayoutBlockFlow;
 use crate::internal::layout_box::LayoutBox;
 use crate::internal::layout_box_model_object::LayoutBoxModelObject;
 use crate::internal::layout_inline::LayoutInline;
-use crate::internal::layout_input::NodeKind;
-use crate::internal::layout_node_metadata::{Element, ElementType, Node};
 use crate::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use crate::internal::layout_object::{RecalcScrollableOverflowResult, StyleChangeContext};
 use crate::internal::layout_object_child_list::LayoutObjectChildList;
@@ -26,7 +24,7 @@ use crate::internal::outline_info::LayoutOutlineInfo;
 use crate::internal::outline_rect_collector::OutlineRectCollector;
 use crate::physical_box_fragment::PhysicalBoxFragment;
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
-use foundation::{FormControlType, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize};
+use foundation::{LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize};
 use layout_geometry::geometry::box_strut::{BoxStrut, PhysicalBoxStrut};
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use layout_style::style::outline_type::OutlineType;
@@ -255,9 +253,19 @@ fn EmbeddedIdentity(
     if class(object) != LayoutObjectClass::Replaced {
         return None;
     }
-    let node = unsafe { &*object }.GetNode();
-    let element = unsafe { foundation::DynamicTo::<Element>(node).as_ref() }?;
-    element.InputElementData().as_ref()?.embedded_content_kind
+    // LayoutTreeBuilder creates LayoutIFrame for HTMLFrameElementBase /
+    // HTMLFencedFrameElement and LayoutEmbeddedObject for HTMLPlugInElement
+    // (html_iframe_element.cc, html_plugin_element.cc CreateLayoutObject).
+    use crate::internal::layout_input::EmbeddedContentKind;
+    let node = unsafe { &*object }.GetDOMNode()?;
+    if !node.IsAnyHTMLElement() {
+        return None;
+    }
+    match node.LocalName() {
+        "frame" | "iframe" | "fencedframe" => Some(EmbeddedContentKind::Frame),
+        "embed" | "object" => Some(EmbeddedContentKind::Object),
+        _ => None,
+    }
 }
 // Source layout_embedded_content.h:75-78, layout_iframe.h:48-51,
 // layout_embedded_object.h:62-65. Preserve the native derived identity just
@@ -279,10 +287,10 @@ pub extern "Rust" fn DispatchLayoutObjectIsMedia(object: *const LayoutObject) ->
     if class(object) != LayoutObjectClass::Replaced {
         return false;
     }
-    let node = unsafe { &*object }.GetNode();
-    !node.is_null()
-        && !unsafe { &*node }.InputIsStyleGenerated()
-        && unsafe { &*node }.InputIsHTMLMediaElement()
+    // HTMLMediaElement::CreateLayoutObject; generated content binds no node_.
+    unsafe { &*object }
+        .GetDOMNode()
+        .is_some_and(|node| node.IsMediaElement())
 }
 
 // cpp: core/layout/layout_video.h:83-85
@@ -290,29 +298,25 @@ pub extern "Rust" fn DispatchLayoutObjectIsVideo(object: *const LayoutObject) ->
     if class(object) != LayoutObjectClass::Replaced {
         return false;
     }
-    let node = unsafe { &*object }.GetNode();
-    !node.is_null()
-        && !unsafe { &*node }.InputIsStyleGenerated()
-        && unsafe { &*node }.InputIsHTMLVideoElement()
+    // HTMLVideoElement::CreateLayoutObject.
+    unsafe { &*object }
+        .GetDOMNode()
+        .is_some_and(|node| node.IsVideoElement())
 }
 
 // Chromium creates LayoutImage for ordinary HTML images, image-submit
 // controls, and ImageContentData's anonymous generated object. Rechrom keeps
-// those derived identities in Node metadata while sharing LayoutReplaced's
+// those derived identities on the DOM node while sharing LayoutReplaced's
 // Rust representation, so the assembled vtable dispatch must restore the
 // LayoutImage overrides instead of inferring image-ness in Paint.
 // cpp: core/layout/layout_image.h:135-138,158-161
 fn IsLayoutImageIdentity(
     runtime_class: LayoutObjectClass,
     style_generated: bool,
-    element_type: Option<ElementType>,
-    form_control_type: Option<FormControlType>,
+    html_image: bool,
+    image_input: bool,
 ) -> bool {
-    runtime_class == LayoutObjectClass::Replaced
-        && (style_generated
-            || element_type == Some(ElementType::kHTMLImageElement)
-            || (element_type == Some(ElementType::kHTMLInputElement)
-                && form_control_type == Some(FormControlType::kInputImage)))
+    runtime_class == LayoutObjectClass::Replaced && (style_generated || html_image || image_input)
 }
 
 fn IsLayoutImage(object: *const LayoutObject) -> bool {
@@ -320,24 +324,25 @@ fn IsLayoutImage(object: *const LayoutObject) -> bool {
     if runtime_class != LayoutObjectClass::Replaced {
         return false;
     }
-    let node = unsafe { &*object }.GetNode();
-    if node.is_null() {
+    let object = unsafe { &*object };
+    // GetNode is null for anonymous objects.
+    if object.IsAnonymous() {
         return false;
     }
-    let node = unsafe { &*node };
-    let element = node
-        .IsElementNode()
-        .then(|| unsafe { &*(node as *const Node).cast::<Element>() });
+    // A non-anonymous object the DOM holds no node for is generated content
+    // (ImageContentData's LayoutImage).
+    if object.DOMNodeHandle().is_none() {
+        return IsLayoutImageIdentity(runtime_class, true, false, false);
+    }
+    let Some(node) = object.GetDOMNode() else {
+        return false;
+    };
     IsLayoutImageIdentity(
         runtime_class,
-        node.InputIsStyleGenerated(),
-        element.map(Element::GetElementType),
-        element.and_then(|element| {
-            element
-                .InputElementData()
-                .as_ref()
-                .and_then(|data| data.form_control_type)
-        }),
+        false,
+        node.IsHTMLImageElement(),
+        node.IsHTMLElement("input")
+            && node.InputType() == Some(dom_node::persistent_document::DOMInputType::kImage),
     )
 }
 
@@ -358,8 +363,8 @@ mod layout_image_identity_tests {
         assert!(IsLayoutImageIdentity(
             LayoutObjectClass::Replaced,
             false,
-            Some(ElementType::kHTMLImageElement),
-            None,
+            true,
+            false,
         ));
     }
 
@@ -368,8 +373,8 @@ mod layout_image_identity_tests {
         assert!(IsLayoutImageIdentity(
             LayoutObjectClass::Replaced,
             false,
-            Some(ElementType::kHTMLInputElement),
-            Some(FormControlType::kInputImage),
+            false,
+            true,
         ));
     }
 
@@ -378,8 +383,8 @@ mod layout_image_identity_tests {
         assert!(IsLayoutImageIdentity(
             LayoutObjectClass::Replaced,
             true,
-            Some(ElementType::kElement),
-            None,
+            false,
+            false,
         ));
     }
 
@@ -388,14 +393,14 @@ mod layout_image_identity_tests {
         assert!(!IsLayoutImageIdentity(
             LayoutObjectClass::Replaced,
             false,
-            Some(ElementType::kHTMLElement),
-            None,
+            false,
+            false,
         ));
         assert!(!IsLayoutImageIdentity(
             LayoutObjectClass::Box,
             true,
-            Some(ElementType::kHTMLImageElement),
-            None,
+            true,
+            false,
         ));
     }
 }
@@ -403,8 +408,10 @@ mod layout_image_identity_tests {
 // cpp: core/layout/layout_html_canvas.h:48-48
 pub extern "Rust" fn DispatchLayoutObjectIsCanvas(object: *const LayoutObject) -> bool {
     class(object);
-    let node = unsafe { &*object }.GetNode();
-    !node.is_null() && unsafe { &*node }.InputIsHTMLCanvasElement()
+    // HTMLCanvasElement::CreateLayoutObject.
+    unsafe { &*object }
+        .GetDOMNode()
+        .is_some_and(|node| node.IsHTMLElement("canvas"))
 }
 
 // cpp: third_party/blink/renderer/core/layout/layout_object.h:2160-2161
@@ -667,8 +674,10 @@ pub extern "Rust" fn DispatchLayoutObjectIsBR(object: *const LayoutObject) -> bo
     ) {
         return false;
     }
-    let node = unsafe { &*object }.GetNode();
-    !node.is_null() && unsafe { &*node }.InputKind() == NodeKind::kLineBreak
+    // HTMLBRElement::CreateLayoutObject creates LayoutBR.
+    unsafe { &*object }
+        .GetDOMNode()
+        .is_some_and(|node| node.IsHTMLElement("br"))
 }
 
 // cpp: core/layout/layout_replaced.h:163-166

@@ -120,10 +120,12 @@ impl NativeAutoscrollSource<'_> {
         self.Object().IsBox()
     }
     pub fn NodeId(&self) -> Option<u64> {
-        Some(unsafe { self.Object().GetNode().as_ref()? }.InputId())
+        self.Object().DOMNodeHandle().map(dom_node::Node::Id)
     }
     pub fn IsDocumentNode(&self) -> bool {
-        unsafe { self.Object().GetNode().as_ref() }.is_some_and(|node| node.IsDocumentNode())
+        self.Object()
+            .GetDOMNode()
+            .is_some_and(|node| node.IsDocumentNode())
     }
     pub fn Parent(&self) -> Option<NativeAutoscrollLayout> {
         NativeAutoscrollLayout::FromObject(self.Object().Parent())
@@ -292,9 +294,9 @@ impl NativeAutoscrollSource<'_> {
     }
     pub fn LogicalScrollNodeFacts(&self) -> Option<NativeLogicalScrollNodeFacts> {
         let object = self.Object();
-        let node = unsafe { object.GetNode().as_ref()? };
+        let node = object.GetDOMNode()?;
         Some(NativeLogicalScrollNodeFacts {
-            node_id: node.InputId(),
+            node_id: node.Id(),
             is_element: node.IsElementNode(),
             is_effective_root_scroller: object.IsEffectiveRootScroller(),
             document_is_in_main_frame: object.ViewportGeometryForLayout().is_main_frame,
@@ -302,13 +304,18 @@ impl NativeAutoscrollSource<'_> {
     }
     /// Node::GetLayoutBox on the same retained native Node.
     pub fn LogicalLayoutBox(&self) -> Option<NativeAutoscrollLayout> {
-        let node = unsafe { self.Object().GetNode().as_ref()? };
-        NativeAutoscrollLayout::FromObject(node.GetLayoutBox().cast())
+        let node = self.Object().GetDOMNode()?;
+        NativeAutoscrollLayout::FromObject(
+            DynamicTo::<LayoutBox>(crate::internal::layout_object::LayoutObjectFromNode(node))
+                .cast(),
+        )
     }
     /// LayoutBox::GetNode resolved back to that Node's original LayoutObject.
     pub fn LogicalNode(&self) -> Option<NativeAutoscrollLayout> {
-        let node = unsafe { self.Box()?.GetNode().as_ref()? };
-        NativeAutoscrollLayout::FromObject(node.GetLayoutObject())
+        let node = self.Box()?.GetDOMNode()?;
+        NativeAutoscrollLayout::FromObject(crate::internal::layout_object::LayoutObjectFromNode(
+            node,
+        ))
     }
     pub fn EnclosingBox(&self) -> Option<NativeAutoscrollLayout> {
         NativeAutoscrollLayout::FromObject(self.Object().EnclosingBox().cast())
@@ -349,7 +356,7 @@ impl NativeAutoscrollSource<'_> {
         if box_.IsGlobalRootScroller() {
             return Some(NativeLogicalScrollingArea::RootFrame);
         }
-        if unsafe { box_.GetNode().as_ref() }.is_some_and(|node| node.IsElementNode()) {
+        if box_.GetDOMNode().is_some_and(|node| node.IsElementNode()) {
             if let Some(content) = self.LayoutBoxForScrolling() {
                 let content = unsafe { &*DynamicTo::<LayoutBox>(content.object.Get()) };
                 return NativeLogicalScrollArea::FromPointer(content.GetScrollableArea())
