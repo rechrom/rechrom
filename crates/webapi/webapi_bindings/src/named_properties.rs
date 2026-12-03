@@ -9,7 +9,7 @@
 //! members below; the holder's interface selects the area that answers.
 
 use javascript::javascript_runtime::{
-    HostNamedPropertiesBinding, HostNamedSetterConversion, HostValue,
+    HostNamedPropertiesBinding, HostNamedSetterConversion, HostObjectRef, HostValue,
 };
 
 use crate::idl::{IDLInterfaceEntry, IDLSpecial};
@@ -100,5 +100,29 @@ pub fn NamedPropertiesBinding(
         setter_conversion,
         deleter: callback(Declares(entry, IDLSpecial::NamedDeleter), NamedPropertyCallback::Deleter),
         enumerator: callback(enumerate, NamedPropertyCallback::Enumerator),
+        named_properties_object: None,
+    }
+}
+
+/// The Window's named properties object (Web IDL 3.7.4; Blink's
+/// WindowProperties, window_properties.idl:9-13, whose prototype object
+/// carries the named handler, bind_gen/interface.py:5991-5994): its getter
+/// is WindowProperties::AnonymousNamedGetter on the realm global
+/// (window_properties.cc:22-112). window_properties.idl's getter is
+/// [NotEnumerable] with no setter, deleter or query (interface.py:3743-3745),
+/// so only the getter is installed. `prototype` is the new object's
+/// [[Prototype]] (EventTarget.prototype).
+pub fn WindowPropertiesBinding(prototype: HostValue) -> HostNamedPropertiesBinding {
+    HostNamedPropertiesBinding {
+        wrapper: false,
+        holder: HostValue::Object(HostObjectRef { id: 0 }),
+        prototype,
+        getter: NamedPropertyCallback::Getter.Member().into(),
+        setter: String::new(),
+        query: String::new(),
+        setter_conversion: HostNamedSetterConversion::Any,
+        deleter: String::new(),
+        enumerator: String::new(),
+        named_properties_object: Some("WindowProperties".into()),
     }
 }

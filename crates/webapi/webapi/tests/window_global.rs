@@ -447,3 +447,58 @@ fn structured_clone_cache_preserves_public_freshness_globals_and_current_transfe
     })()"#,
     );
 }
+
+// Named access on the Window object (WindowProperties::AnonymousNamedGetter,
+// window_properties.cc:22-112): Window.prototype's [[Prototype]] is the
+// named properties object, read live from the Document; the global's own
+// properties and the prototype chain shadow named items, and an
+// unresolvable name still throws ReferenceError.
+#[test]
+fn named_access_on_the_window_object() {
+    let owner = Rc::new(RefCell::new(html::html_parser::ParseHTML(
+        "<!doctype html><div id=v></div><img name=pic><form name=f></form><embed name=e>\
+         <div id=dup></div><div id=dup></div><span name=nope></span>\
+         <div id=document></div><div id=hasOwnProperty></div><div id=w></div>",
+    )));
+    let window = window_over(owner, "test");
+    let mut runtime = QuickJsJavaScriptRuntime::new();
+    let realm = runtime.CreateRealm(window.clone());
+    window.borrow_mut().BindRuntime(&realm);
+    let result = runtime.Evaluate(&realm, webapi::DOMBootstrapSource(), "dom-webidl");
+    assert!(result.Succeeded(), "{:?}", result.exception);
+    assert_script(
+        &mut runtime,
+        &realm,
+        r#"
+        var w = 1;
+        (() => {
+          function check(condition, label) { if (!condition) throw Error(label); }
+          const named = Object.getPrototypeOf(Window.prototype);
+          check(Object.getPrototypeOf(named) === EventTarget.prototype, 'chain');
+          check(Object.prototype.toString.call(named) === '[object WindowProperties]', 'class string');
+          check(v === document.getElementById('v') && window.v === v && 'v' in window, 'id');
+          check(pic === document.querySelector('img') && f === document.querySelector('form') && e === document.querySelector('embed'), 'name');
+          check(dup instanceof HTMLCollection && dup.length === 2 && dup[1].id === 'dup', 'collection');
+          check(typeof nope === 'undefined', 'span name is no named item');
+          check(document instanceof Document && typeof hasOwnProperty === 'function' && w === 1, 'shadowing');
+          let threw = false;
+          try { missing; } catch (error) { threw = error instanceof ReferenceError; }
+          check(threw, 'unresolvable reference');
+          const d = Object.getOwnPropertyDescriptor(named, 'v');
+          check(d.value === v && d.writable && !d.enumerable && d.configurable, 'descriptor');
+          check(!Object.prototype.hasOwnProperty.call(window, 'v'), 'not an own global');
+          const late = document.createElement('div');
+          late.id = 'later';
+          document.body.appendChild(late);
+          check(later === late, 'inserted id');
+          late.remove();
+          threw = false;
+          try { later; } catch (error) { threw = error instanceof ReferenceError; }
+          check(threw, 'removed id');
+          pic.setAttribute('name', 'renamed');
+          check(renamed === document.querySelector('img') && typeof pic === 'undefined', 'renamed');
+          return true;
+        })() && (f = 3, f === 3 && Object.prototype.hasOwnProperty.call(window, 'f'))
+    "#,
+    );
+}
