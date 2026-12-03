@@ -107,39 +107,10 @@ impl<R: PaintSkiaBackend> CpuPaintCanvas<R> for CpuLoggingCanvas<R> {
         self.0.Playback(b, p, local, offsets)
     }
 }
-impl<R, B> crate::adapter::content_layer_client_impl::ContentLoggingCanvas<B>
-    for CpuLoggingCanvas<R>
-where
-    R: PaintSkiaBackend,
-    B: PendingLayerTypes<LoggingCanvas = Self>,
-{
-}
-impl<R, B> crate::adapter::content_layer_client_impl::ContentJson<B> for serde_json::Value
-where
-    R: PaintSkiaBackend,
-    B: PendingLayerTypes<JsonArray = Vec<serde_json::Value>, LoggingCanvas = CpuLoggingCanvas<R>>,
-{
-    fn SetArray(&mut self, key: &str, array: Vec<Self>) {
-        self[key] = Self::Array(array)
-    }
-    fn SetPaintRecordLog(&mut self, key: &str, canvas: CpuLoggingCanvas<R>) {
-        self[key] = canvas.0.IntoLog()
-    }
-}
 #[derive(Clone)]
 pub struct CpuCanvasChildPaintRecord<R: PaintSkiaBackend> {
     pub state: Arc<paint_property_tree::PaintCanvasChildState>,
     pub record: CpuPaintRecord<R>,
-}
-impl crate::adapter::content_layer_client_impl::CanvasChildPaintState
-    for Arc<paint_property_tree::PaintCanvasChildState>
-{
-    fn reference_box_offset(&self) -> Vector2dF {
-        Vector2dF::new(
-            self.paint_state.reference_box_offset.x as f32,
-            self.paint_state.reference_box_offset.y as f32,
-        )
-    }
 }
 impl<R, B> PendingPaintChunk<B> for PaintChunk
 where

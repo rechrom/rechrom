@@ -79,9 +79,8 @@ impl<R: PaintSkiaBackend> TransformCacheNode for TransformNode<R> {
         })
     }
     fn IsIdentityOr2dTranslation(&self) -> bool {
-        crate::adapter::paint_chunks_to_cc_layer::ConversionTransform::IsIdentityOr2dTranslation(
-            &self.Matrix(),
-        )
+        let matrix = self.Matrix();
+        matrix.as_source().IsIdentityOrTranslation() && matrix.as_source().rc(2, 3) == 0.
     }
     fn HasActiveTransformAnimation(&self) -> bool {
         read(|a| {
