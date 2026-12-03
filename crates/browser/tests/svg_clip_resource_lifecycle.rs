@@ -417,11 +417,11 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
             .Update(&mut owner)
             .unwrap();
         assert!(owner.UpdateSVGResources());
-        engine.Apply(LayoutMutation::Constraints(&constraints));
-        owner.EmitLayoutMutations(&Default::default(), |mutation| {
-            !engine.Apply(mutation).is_empty()
+        engine.Apply(owner.GetDocument(), LayoutMutation::Constraints(&constraints));
+        owner.EmitLayoutMutations(&Default::default(), |document, mutation| {
+            !engine.Apply(document, mutation).is_empty()
         });
-        engine.Update(layout::lifecycle::Until::PrePaint);
+        engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
         let old = engine.GetLayoutResult().unwrap().Handle().clone();
         let graph = find_fragment(&old, target_id)
             .unwrap()
@@ -452,11 +452,11 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
             "canonical sampled opacity"
         );
         let mut applied = false;
-        assert!(owner.EmitPaintStyle(target_id, |mutation| {
-            applied = !engine.Apply(mutation).is_empty();
+        assert!(owner.EmitPaintStyle(target_id, |document, mutation| {
+            applied = !engine.Apply(document, mutation).is_empty();
         }));
         assert!(applied);
-        assert!(engine.Update(layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::AnimatedNodes)).updated);
+        assert!(engine.Update(owner.GetDocument(), layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::AnimatedNodes)).updated);
         let result = find_fragment(engine.GetLayoutResult().unwrap().Handle(), target_id).unwrap();
         assert!(std::sync::Arc::ptr_eq(
             &graph,
@@ -483,14 +483,14 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
                 ..Default::default()
             },
         );
-        assert!(!owner.EmitPaintStyle(target_id, |_| panic!("stale catalog must not emit")));
+        assert!(!owner.EmitPaintStyle(target_id, |_, _| panic!("stale catalog must not emit")));
         style_engine
             .Update(&mut owner)
             .unwrap();
         assert!(owner.UpdateSVGResources());
         applied = true;
-        assert!(owner.EmitPaintStyle(target_id, |mutation| {
-            applied = !engine.Apply(mutation).is_empty();
+        assert!(owner.EmitPaintStyle(target_id, |document, mutation| {
+            applied = !engine.Apply(document, mutation).is_empty();
         }));
         assert!(
             !applied,
@@ -596,13 +596,13 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
         owner.UpdateSVGResources();
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
-        engine.Apply(LayoutMutation::Constraints(
+        engine.Apply(owner.GetDocument(), LayoutMutation::Constraints(
             &browser::CreateBrowserConstraints(320, 240),
         ));
-        owner.EmitLayoutMutations(&Default::default(), |mutation| {
-            !engine.Apply(mutation).is_empty()
+        owner.EmitLayoutMutations(&Default::default(), |document, mutation| {
+            !engine.Apply(document, mutation).is_empty()
         });
-        engine.Update(layout::lifecycle::Until::PrePaint);
+        engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
         let fragments = engine.GetLayoutResult().unwrap().Handle();
         let own_clip = find_fragment(fragments, own_id)
             .unwrap()
@@ -768,9 +768,9 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
             .Update(&mut owner)
             .unwrap();
         owner.UpdateSVGResources();
-        engine.Apply(LayoutMutation::Constraints(&constraints));
-        owner.EmitLayoutMutations(&Default::default(), |m| !engine.Apply(m).is_empty());
-        engine.Update(layout::lifecycle::Until::PrePaint);
+        engine.Apply(owner.GetDocument(), LayoutMutation::Constraints(&constraints));
+        owner.EmitLayoutMutations(&Default::default(), |document, m| !engine.Apply(document, m).is_empty());
+        engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
         owner.DidCommitPaint();
         let old = engine.GetLayoutResult().unwrap().Handle().clone();
         let catalog = owner.GetDocument().SVGResources().unwrap().clone();
@@ -835,8 +835,8 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
             &catalog,
             owner.GetDocument().SVGResources().unwrap()
         ));
-        assert!(owner.EmitPaintInputs(label_id, &Default::default(), |m| !engine.Apply(m).is_empty()));
-        assert!(engine.Update(layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::PendingNodes)).updated);
+        assert!(owner.EmitPaintInputs(label_id, &Default::default(), |document, m| !engine.Apply(document, m).is_empty()));
+        assert!(engine.Update(owner.GetDocument(), layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::PendingNodes)).updated);
         let current = engine.GetLayoutResult().unwrap().Handle();
         let text = find_fragment(current, text_id).unwrap();
         assert_eq!(text.paint.style.color.blue, 1.0);
@@ -863,8 +863,8 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
             .Update(&mut owner)
             .unwrap();
         owner.UpdateSVGResources();
-        assert!(owner.EmitPaintInputs(label_id, &Default::default(), |m| !engine.Apply(m).is_empty()));
-        assert!(engine.Update(layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::PendingNodes)).updated);
+        assert!(owner.EmitPaintInputs(label_id, &Default::default(), |document, m| !engine.Apply(document, m).is_empty()));
+        assert!(engine.Update(owner.GetDocument(), layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::PendingNodes)).updated);
         let retained = engine.GetLayoutResult().unwrap().Handle().clone();
         let text = find_fragment(&retained, text_id).unwrap();
         assert!(
@@ -877,7 +877,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
                     .any(|decoration| decoration.underline)
         );
         assert!(text.paint.glyph_runs == glyphs);
-        assert!(engine.Update(layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::Document)).updated);
+        assert!(engine.Update(owner.GetDocument(), layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::Document)).updated);
         let exported = find_fragment(engine.GetLayoutResult().unwrap().Handle(), text_id).unwrap();
         assert!(exported.paint.style == text.paint.style);
         assert_eq!(
@@ -1009,13 +1009,13 @@ mod active_filter_inventory {
         owner.UpdateSVGResources();
         let registry = browser::CreateLayoutRegistry();
         let mut layout = LayoutEngine::new(&registry);
-        layout.Apply(LayoutMutation::Constraints(
+        layout.Apply(owner.GetDocument(), LayoutMutation::Constraints(
             &browser::CreateBrowserConstraints(320, 240),
         ));
-        owner.EmitLayoutMutations(&Default::default(), |mutation| {
-            !layout.Apply(mutation).is_empty()
+        owner.EmitLayoutMutations(&Default::default(), |document, mutation| {
+            !layout.Apply(document, mutation).is_empty()
         });
-        layout.Update(layout::lifecycle::Until::PrePaint);
+        layout.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
         PaintFragmentCursor::FromHandle(layout.GetLayoutResult().unwrap().Handle())
             .PaintData()
             .paint

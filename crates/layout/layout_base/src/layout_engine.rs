@@ -36,6 +36,10 @@ use layout_invalidation_tree_facts::{collect_layout_tree_facts, LayoutTreeFacts}
 
 mod layout_tree_update;
 pub use layout_tree_update::{LayoutTreeBuilder, LayoutTreeUpdate};
+// The call-scoped `&dom_node::Document` lease the facade's Apply / Update
+// doors open (LayoutObject::GetNode reads the live node through it).
+pub mod document_lease;
+pub use document_lease::{DocumentLease, HasDocumentLease, LayoutDocument};
 // `impl LayoutEngine` families, grouped like the facade's `layout::views`.
 // A child of this module so the families keep access to the engine's private
 // state; the crate root re-exports it as `crate::engine`.

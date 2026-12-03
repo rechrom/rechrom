@@ -1299,12 +1299,15 @@ pub fn CommitLayoutSelectionForFocus(
         })
     };
     !engine
-        .Apply(layout::mutation::LayoutMutation::Selection(
-            layout::queries::selection::SelectionMutation::CommitLayoutSelection {
-                range: native,
-                hidden,
-            },
-        ))
+        .Apply(
+            document,
+            layout::mutation::LayoutMutation::Selection(
+                layout::queries::selection::SelectionMutation::CommitLayoutSelection {
+                    range: native,
+                    hidden,
+                },
+            ),
+        )
         .is_empty()
 }
 

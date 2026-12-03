@@ -123,10 +123,10 @@ impl InteractionScrollOwner {
                 }
             }
             let node = node.filter(|node| Some(*node) != document_root.map(|root| root.Id()));
-            owner.WithLayout(|layout| {
+            owner.WithLayoutAndDocument(|layout, document| {
                 let target = layout.EventRegistry().EventRegistryLayout(node);
                 if let Some(target) = target {
-                    layout.Apply(layout::mutation::LayoutMutation::EventRegistry(
+                    layout.Apply(document, layout::mutation::LayoutMutation::EventRegistry(
                         layout::queries::event_registry::EventRegistryMutation::Invalidate {
                             target: &target,
                             blocking_wheel: true,
@@ -180,6 +180,28 @@ impl InteractionScrollOwner {
         match self {
             Self::Root(page) => Some(query(&mut page.upgrade()?.layout_engine.borrow_mut())),
             Self::Child { .. } => Some(query(&mut self.ChildOwners()?.1.layout.borrow_mut())),
+        }
+    }
+    /// WithLayout for a Layout door call (`Apply` / `Update`): the frame's
+    /// Document is borrowed shared for the call-scoped lease Layout reads
+    /// its nodes through (LayoutObject::GetNode).
+    pub(super) fn WithLayoutAndDocument<T>(
+        &self,
+        query: impl FnOnce(&mut layout::LayoutEngine, &dom::Document) -> T,
+    ) -> Option<T> {
+        match self {
+            Self::Root(page) => {
+                let page = page.upgrade()?;
+                let owner = page.document.borrow();
+                let result = query(&mut page.layout_engine.borrow_mut(), owner.GetDocument());
+                Some(result)
+            }
+            Self::Child { .. } => {
+                let (_, runtime) = self.ChildOwners()?;
+                let owner = runtime.document.borrow();
+                let result = query(&mut runtime.layout.borrow_mut(), owner.GetDocument());
+                Some(result)
+            }
         }
     }
     pub(super) fn FocusedNodeId(&self) -> Option<u64> {
@@ -494,7 +516,7 @@ impl LocalFrameRuntime {
             // Page::GetAutoscrollController() for LayoutObject::
             // WillBeDestroyed (layout_object.cc:4086-4091) on this frame's
             // LayoutObjects.
-            self.layout.borrow_mut().Apply(layout::mutation::LayoutMutation::Scroll(
+            self.layout.borrow_mut().Apply(self.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Scroll(
                 layout::mutation::ScrollMutation::SetAutoscrollController(autoscroll),
             ));
         }
@@ -621,7 +643,7 @@ impl LocalFrameDomain {
             let changed = !runtime
                 .layout
                 .borrow_mut()
-                .Apply(layout::mutation::LayoutMutation::Scroll(
+                .Apply(runtime.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Scroll(
                     layout::mutation::ScrollMutation::UpdateScrollbarsHiddenIfOverlay {
                         node_id: target,
                         hidden,

@@ -111,6 +111,15 @@ mod layout_invalidation_layout_object_prepaint_invalidation;
 
 mod layout_invalidation_layout_object_display_lock;
 
+// Node::layout_object_ and the core/layout-typed ElementRareData slots.
+mod layout_object_dom_node;
+pub use layout_object_dom_node::{
+    GetAnchorPositionScrollData as GetElementAnchorPositionScrollData,
+    GetOutOfFlowData as GetElementOutOfFlowData, LayoutObjectFromNode,
+    SetAnchorPositionScrollData as SetElementAnchorPositionScrollData,
+    SetOutOfFlowData as SetElementOutOfFlowData,
+};
+
 // These are forward declarations in the owning C++ header. Their concrete
 // layouts belong to the hit-test and paint implementations.
 // cpp: layoutng/internal/layout_object.h:89-91
@@ -539,7 +548,14 @@ pub struct LayoutObject {
     factory_set_: *const LayoutObjectFactorySet,
     pub(crate) bitfields_: LayoutObjectBitfields,
     style_: Member<ComputedStyle>,
-    node_: Member<Node>,
+    // Blink `Member<Node> node_` (layout_object.h): the real DOM node this
+    // object stands for, bound under the Document lease when the
+    // LayoutTreeBuilder attaches it. None for anonymous objects and for
+    // generated children with no DOM node. Read through `GetDOMNode()`.
+    node_: Option<dom_node::Node>,
+    // The private node mirror (layout_node_metadata), read through
+    // `GetNode()` until LB-3 deletes it.
+    node_metadata_: Member<Node>,
     anonymous_input_owner_: Member<Node>,
     parent_: Member<LayoutObject>,
     previous_: Member<LayoutObject>,
@@ -1270,9 +1286,22 @@ impl LayoutObject {
         }
     }
 
+    // cpp: core/layout/layout_object.h ClearNode (`node_ = nullptr`).
     pub fn ClearNode(&mut self) {
         self.CheckIsNotDestroyed();
-        self.node_ = Member::default();
+        self.node_ = None;
+        self.node_metadata_ = Member::default();
+    }
+
+    /// LayoutObject::NonPseudoNode (layout_object.h:1726-1752) over the real
+    /// DOM node; see [`Self::GetDOMNode`].
+    pub fn NonPseudoDOMNode(&self) -> Option<dom_node::NodeRef<'_>> {
+        self.CheckIsNotDestroyed();
+        if self.IsPseudoElement() {
+            None
+        } else {
+            self.GetDOMNode()
+        }
     }
 
     pub fn IsValidColumnSpannerInTreeBase(&self) -> bool {
@@ -1558,8 +1587,8 @@ impl LayoutObject {
     // cpp: layoutng/internal/layout_node_data.cc:70-76
     pub fn InputOwnerForLayout(&self) -> &Node {
         self.CheckIsNotDestroyed();
-        if !self.node_.Get().is_null() {
-            return unsafe { &*self.node_.Get() };
+        if !self.node_metadata_.Get().is_null() {
+            return unsafe { &*self.node_metadata_.Get() };
         }
         if !self.anonymous_input_owner_.Get().is_null() {
             return unsafe { &*self.anonymous_input_owner_.Get() };
@@ -1577,7 +1606,7 @@ impl LayoutObject {
     pub fn SetInputOwnerForAnonymous(&mut self, parent: &LayoutObject) {
         self.CheckIsNotDestroyed();
         assert!(self.IsAnonymous());
-        assert!(self.node_.Get().is_null());
+        assert!(self.node_metadata_.Get().is_null());
         self.anonymous_input_owner_ =
             Member::from_ptr(parent.InputOwnerForLayout() as *const Node as *mut Node);
     }
@@ -1585,7 +1614,7 @@ impl LayoutObject {
     // cpp: layoutng/internal/layout_node_data.cc:85-89
     pub fn HasPreparedLayoutInput(&self) -> bool {
         self.CheckIsNotDestroyed();
-        if self.node_.Get().is_null()
+        if self.node_metadata_.Get().is_null()
             && self.anonymous_input_owner_.Get().is_null()
             && self.Parent().is_null()
         {
@@ -1676,10 +1705,19 @@ impl LayoutObject {
         self.InputOwnerForLayout().InputControlTheme()
     }
 
-    // cpp: layoutng/internal/layout_node_data.cc:149-153
+    // cpp: core/layout/layout_object.h IsDocumentElement:
+    // `GetDocument().documentElement() == node_`. Under the Document lease
+    // it reads the real node; otherwise the mirror's document role
+    // (layoutng/internal/layout_node_data.cc:149-153) until LB-3.
     pub fn IsDocumentElement(&self) -> bool {
         self.CheckIsNotDestroyed();
-        let node = self.node_.Get();
+        if let Some(node) = self
+            .node_
+            .and_then(crate::layout_engine::document_lease::LeasedNode)
+        {
+            return node.IsDocumentElement();
+        }
+        let node = self.node_metadata_.Get();
         !node.is_null()
             && matches!(
                 unsafe { &*node }.InputDocumentRole(),
@@ -1687,9 +1725,14 @@ impl LayoutObject {
             )
     }
 
-    // cpp: layoutng/internal/layout_node_data.cc:155-159
+    // cpp: core/layout/layout_object.h IsBody:
+    // `IsA<HTMLBodyElement>(GetNode())`; mirror fallback outside the lease
+    // (layoutng/internal/layout_node_data.cc:155-159).
     pub fn IsBody(&self) -> bool {
         self.CheckIsNotDestroyed();
+        if let Some(node) = self.GetDOMNode() {
+            return node.IsHTMLBodyElement();
+        }
         let node = self.GetNode();
         !node.is_null()
             && matches!(
@@ -1701,7 +1744,7 @@ impl LayoutObject {
     // cpp: layoutng/internal/layout_node_data.cc:166-175
     pub fn Trace(&self, visitor: &mut Visitor) {
         visitor.Trace(&self.style_);
-        visitor.Trace(&self.node_);
+        visitor.Trace(&self.node_metadata_);
         visitor.Trace(&self.anonymous_input_owner_);
         visitor.Trace(&self.parent_);
         visitor.Trace(&self.previous_);
@@ -2221,7 +2264,8 @@ impl LayoutObject {
             factory_set_: LayoutObjectFactoryScope::Objects(),
             bitfields_: bitfields,
             style_: Member::default(),
-            node_: Member::from_ptr(node),
+            node_: None,
+            node_metadata_: Member::from_ptr(node),
             anonymous_input_owner_: Member::default(),
             parent_: Member::default(),
             previous_: Member::default(),
@@ -2312,6 +2356,9 @@ impl LayoutObject {
         if let Some((sink, id)) = detached {
             sink.borrow_mut().push(id);
         }
+        // Node::DetachLayoutTree: `layout_object->Destroy();
+        // SetLayoutObject(nullptr)` (core/dom/node.cc).
+        self.UnbindDOMNodeLayoutObject();
         #[cfg(debug_assertions)]
         {
             debug_assert!(!self.bitfields_.has_ax_object_);
@@ -2501,7 +2548,93 @@ impl LayoutObject {
         if self.IsAnonymous() {
             std::ptr::null_mut()
         } else {
-            self.node_.Get()
+            self.node_metadata_.Get()
+        }
+    }
+
+    /// Blink `LayoutObject::GetNode()` (layout_object.h:1677-1680) over the
+    /// real DOM node: `IsAnonymous() ? nullptr : node_`, read in place
+    /// through the Document leased to the current Layout door (Apply, the
+    /// TreeUpdate transaction, Update). None for anonymous objects, outside
+    /// a lease, or when the node is gone. The NodeRef must not outlive the
+    /// door call (crate::layout_engine::document_lease). LB-3 renames this
+    /// `GetNode` when the mirror accessor above is deleted.
+    pub fn GetDOMNode(&self) -> Option<dom_node::NodeRef<'_>> {
+        self.CheckIsNotDestroyed();
+        if self.IsAnonymous() {
+            return None;
+        }
+        crate::layout_engine::document_lease::LeasedNode(self.node_?)
+    }
+
+    /// The `node_` handle itself (Blink's `Node*` identity), readable
+    /// without a lease. None for anonymous objects.
+    pub fn DOMNodeHandle(&self) -> Option<dom_node::Node> {
+        self.CheckIsNotDestroyed();
+        if self.IsAnonymous() {
+            None
+        } else {
+            self.node_
+        }
+    }
+
+    /// LayoutTreeBuilder::CreateLayoutObject's binding
+    /// (core/dom/layout_tree_builder.cc: `node_->SetLayoutObject(new_layout_object)`
+    /// with the object constructed over `node_`): bind `node_` to the DOM node
+    /// the attachment named and point Node::layout_object_ at this object.
+    /// Runs under the TreeUpdate lease; the attachment key is the mirror's
+    /// DOM node id, and ids the DOM does not own (generated children) bind no
+    /// node.
+    pub(crate) fn BindDOMNode(&mut self) {
+        let metadata = self.node_metadata_.Get();
+        let Some(document) = crate::layout_engine::document_lease::LeasedDocument() else {
+            return;
+        };
+        if metadata.is_null() {
+            self.node_ = None;
+            return;
+        }
+        let id = unsafe { &*metadata }.InputId();
+        let Some(index) = document.FindNodeById(id) else {
+            self.node_ = None;
+            return;
+        };
+        let node = document.NodeRefAt(index);
+        self.node_ = Some(node.Handle());
+        if !self.IsAnonymous() {
+            node.LayoutObjectSlot()
+                .Set(self as *mut Self as *mut ());
+        }
+    }
+
+    /// LayoutTreeBuilder's explicit form of [`Self::BindDOMNode`]: bind
+    /// `node_` to `node` (the handle the DOM builder is attaching) and point
+    /// its Node::layout_object_ here when the lease reaches it.
+    pub(crate) fn SetDOMNode(&mut self, node: dom_node::Node) {
+        self.node_ = Some(node);
+        if self.IsAnonymous() {
+            return;
+        }
+        if let Some(node) = crate::layout_engine::document_lease::LeasedNode(node) {
+            node.LayoutObjectSlot()
+                .Set(self as *mut Self as *mut ());
+        }
+    }
+
+    /// Node::SetLayoutObject(nullptr) (node.cc DetachLayoutTree) when the
+    /// node still names this object. Needs the lease; without one the DOM
+    /// slot is left for the next attachment to overwrite, and
+    /// `LayoutObjectFromNode` rejects it.
+    fn UnbindDOMNodeLayoutObject(&self) {
+        let Some(node) = self
+            .node_
+            .and_then(crate::layout_engine::document_lease::LeasedNode)
+        else {
+            return;
+        };
+        let slot = node.LayoutObjectSlot();
+        if slot.Get() == self as *const Self as *mut () {
+            slot.Set(std::ptr::null_mut());
         }
     }
 

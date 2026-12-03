@@ -885,8 +885,9 @@ impl LocalFrameRuntime {
             std::mem::take(&mut *self.pending_text_overflow_layout_invalidations.borrow_mut());
         let invalidated = {
             let mut layout = self.layout.borrow_mut();
+            let owner = self.document.borrow();
             pending.into_iter().fold(false, |changed, node| {
-                layout.Apply(layout::mutation::LayoutMutation::Selection(
+                layout.Apply(owner.GetDocument(), layout::mutation::LayoutMutation::Selection(
                     layout::queries::selection::SelectionMutation::InvalidateTextOverflowLayoutForNode {
                         node_id: node,
                     },

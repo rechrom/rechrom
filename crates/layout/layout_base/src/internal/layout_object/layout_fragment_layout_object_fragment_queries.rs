@@ -20,7 +20,7 @@ impl LayoutObject {
     /// Link generated anonymous content to its canonical DOM PseudoElement.
     /// This is an owner identity, not an additional hit-test tree or geometry.
     pub fn WithHitTestNodeOwner(&mut self, owner: Option<u64>) -> &mut Self {
-        if let Some(node) = unsafe { self.node_.Get().as_mut() } {
+        if let Some(node) = unsafe { self.node_metadata_.Get().as_mut() } {
             node.SetInputHitTestNodeOwner(owner);
         }
         self

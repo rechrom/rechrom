@@ -7,21 +7,40 @@
 use super::*;
 
 impl LayoutObject {
-    // cpp: layoutng/internal/layout_node_data.cc:51-55
+    // cpp: core/layout/layout_object.h ChildLayoutBlockedByDisplayLock:
+    // `auto* context = GetDisplayLockContext(); return context &&
+    // !context->ShouldLayoutChildren();`, read on the real element under the
+    // Document lease; the mirror's lock snapshot outside it
+    // (layoutng/internal/layout_node_data.cc:51-55) until LB-3.
     pub fn ChildLayoutBlockedByDisplayLock(&self) -> bool {
         self.CheckIsNotDestroyed();
+        if let Some(node) = self.GetDOMNode() {
+            return node
+                .DisplayLockContentState()
+                .is_some_and(|state| !state.should_layout_children);
+        }
         ContentLockBlocksChildLayout(self.GetNode())
     }
 
     // cpp: layoutng/internal/layout_object.h:3168-3168
     pub fn ChildPrePaintBlockedByDisplayLock(&self) -> bool {
         self.CheckIsNotDestroyed();
+        if let Some(node) = self.GetDOMNode() {
+            return node
+                .DisplayLockContentState()
+                .is_some_and(|state| !state.should_prepaint_children);
+        }
         ContentLockBlocksChildPrePaint(self.GetNode())
     }
 
     // cpp: layoutng/internal/layout_object.h:3170-3170
     pub fn ChildPaintBlockedByDisplayLock(&self) -> bool {
         self.CheckIsNotDestroyed();
+        if let Some(node) = self.GetDOMNode() {
+            return node
+                .DisplayLockContentState()
+                .is_some_and(|state| !state.should_paint_children);
+        }
         ContentLockBlocksChildPaint(self.GetNode())
     }
 

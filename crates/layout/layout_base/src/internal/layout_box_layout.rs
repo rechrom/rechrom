@@ -8,6 +8,25 @@ use super::layout_object::OverflowRecalcType;
 
 mod layout_commit_layout_box_post_layout_commit;
 
+/// Element::LastRememberedInlineSize / LastRememberedBlockSize
+/// (element_rare_data_vector.h) on the real node's ElementRareData under the
+/// Document lease; the mirror element's copy outside it (until LB-3).
+fn LastRememberedSize(box_: &LayoutBox, element: &Element, inline: bool) -> Option<LayoutUnit> {
+    if let Some(node) = box_.GetDOMNode() {
+        let data = node.GetElementRareData()?;
+        return if inline {
+            data.LastRememberedInlineSize()
+        } else {
+            data.LastRememberedBlockSize()
+        };
+    }
+    if inline {
+        element.LastRememberedInlineSize()
+    } else {
+        element.LastRememberedBlockSize()
+    }
+}
+
 // cpp: layoutng/internal/layout_box.h:75-80
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +58,9 @@ impl LayoutBox {
             let is_vt_scope = style.HasSizeContainmentForViewTransitionScope()
                 && RuntimeEnabledFeatures::ScopedViewTransitionSizeContainmentEnabled();
             if (is_locked || is_vt_scope) && !element.is_null() {
-                if let Some(inline_size) = unsafe { &*element }.LastRememberedInlineSize() {
+                if let Some(inline_size) =
+                    LastRememberedSize(self, unsafe { &*element }, true)
+                {
                     return LayoutUnit::FromFloatRound(
                         inline_size.ToFloat() * style.EffectiveZoom(),
                     );
@@ -68,7 +89,9 @@ impl LayoutBox {
             let is_vt_scope = style.HasSizeContainmentForViewTransitionScope()
                 && RuntimeEnabledFeatures::ScopedViewTransitionSizeContainmentEnabled();
             if (is_locked || is_vt_scope) && !element.is_null() {
-                if let Some(block_size) = unsafe { &*element }.LastRememberedBlockSize() {
+                if let Some(block_size) =
+                    LastRememberedSize(self, unsafe { &*element }, false)
+                {
                     return LayoutUnit::FromFloatRound(
                         block_size.ToFloat() * style.EffectiveZoom(),
                     );

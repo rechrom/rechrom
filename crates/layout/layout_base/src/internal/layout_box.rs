@@ -1286,6 +1286,14 @@ impl LayoutBox {
 
     // cpp: layoutng/internal/layout_box_geometry.cc:480-489
     pub fn IsSemiReplaced(&self) -> bool {
+        // core/layout/layout_box.cc IsSemiReplaced over the real node:
+        // IsA<HTMLImageElement>(element) || (IsFormControlElement() &&
+        // !IsA<HTMLFieldSetElement>(element)).
+        if let Some(node) = self.GetDOMNode() {
+            return node.IsElementNode()
+                && (node.IsHTMLImageElement()
+                    || (node.IsFormControlElement() && !node.IsHTMLFieldSetElement()));
+        }
         let element = DynamicTo::<Element>(self.GetNode());
         if !element.is_null() {
             return !DynamicTo::<HTMLImageElement>(self.GetNode()).is_null()

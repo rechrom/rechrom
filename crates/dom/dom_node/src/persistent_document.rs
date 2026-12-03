@@ -669,6 +669,11 @@ pub struct DOMNode {
     selector_attribute_revision: u64,
     selector_identifier_revision: u64,
     selector_subtree_revision: u64,
+    // Node::layout_object_ (node.h): written only by the LayoutTreeBuilder.
+    layout_object: crate::element_rare_data::LayoutObjectSlot,
+    // Element::GetElementRareData (element.h): allocated on first write, with
+    // Cell fields so Layout writes through its shared Document borrow.
+    element_rare_data: std::cell::OnceCell<Box<crate::element_rare_data::ElementRareData>>,
 }
 
 impl std::fmt::Debug for DOMNode {
@@ -686,6 +691,22 @@ impl std::fmt::Debug for DOMNode {
 }
 
 impl DOMNode {
+    /// Node::GetLayoutObject (node.h) as the opaque pointer the
+    /// LayoutTreeBuilder stored; layout_base owns the typed accessor.
+    pub fn LayoutObjectSlot(&self) -> &crate::element_rare_data::LayoutObjectSlot {
+        &self.layout_object
+    }
+    /// Element::GetElementRareData (element.h): None until a fact is
+    /// written.
+    pub fn GetElementRareData(&self) -> Option<&crate::element_rare_data::ElementRareData> {
+        self.element_rare_data.get().map(Box::as_ref)
+    }
+    /// Element::EnsureElementRareData (element.cc). Only elements carry
+    /// ElementRareData.
+    pub fn EnsureElementRareData(&self) -> &crate::element_rare_data::ElementRareData {
+        debug_assert!(self.node_type == DOMNodeType::kElement);
+        self.element_rare_data.get_or_init(Default::default)
+    }
     // cpp: dom/document.h:45-53
     pub fn IsStyleElement(&self) -> bool {
         matches!(self.class, DOMNodeClass::StyleElement)
@@ -3109,6 +3130,8 @@ impl PersistentDocument {
             selector_attribute_revision: self.collection_membership_revision,
             selector_identifier_revision: self.collection_membership_revision,
             selector_subtree_revision: self.collection_membership_revision,
+            layout_object: Default::default(),
+            element_rare_data: std::cell::OnceCell::new(),
         });
         if node_type == DOMNodeType::kDocument {
             self.document_metadata.entry(id).or_default();
