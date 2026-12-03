@@ -77,6 +77,7 @@ pub mod raster_source;
 pub mod render_surface_flags;
 pub mod sk_matrix;
 pub mod traced_value;
+pub mod task_runner;
 pub mod transform;
 
 pub mod actively_scrolling_type {
