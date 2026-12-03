@@ -7,5 +7,6 @@ publish = false
 [dependencies]
 browser_tracing = { path = "../../tracing" }
 compositor_raster = { path = "../compositor_raster" }
+compositor_resource = { path = "../compositor_resource" }
 compositor_tree = { path = "../compositor_tree" }
 compositor_values = { path = "../compositor_values" }
