@@ -46,11 +46,14 @@
 // Source: third_party/blink/renderer/core/paint/paint_layer.cc:928-1116,1118-1124,1130-1275,1277-2042,2103-2193
 // Source-aligned hit testing over the existing PaintLayer/FragmentData owners.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use foundation::{gfx, PhysicalOffset, PhysicalRect};
+use paint_artifact::paint_property_tree::ClipPaintPropertyNode;
 
-use super::hit_testing_transform_state::{HitTestingTransformState, TransformPaintPropertyNode};
+use super::hit_testing_transform_state::{
+    HitTestingTransformState, MatrixWithOriginApplied, TransformPaintPropertyNode,
+};
 use super::paint_layer::PaintLayerIteration;
 use crate::core::layout::hit_test_location::HitTestLocation;
 use crate::core::layout::hit_test_phase::HitTestPhase;
@@ -215,34 +218,48 @@ impl LayerClipRect {
     }
 }
 
-// Source: paint_layer.cc:1154-1204,1438-1455,2166-2187
-// TODO(I2): one impl (Arc<paint_artifact TransformPaintPropertyNode>, resident.rs); use the
-// concrete live property node here with a build.
-pub trait LayerTransformNode: TransformPaintPropertyNode {
-    fn NativeOwner(
-        &self,
-    ) -> &std::sync::Arc<paint_artifact::paint_property_tree::TransformPaintPropertyNode>;
-    fn Identity(&self) -> usize;
+// Source: paint_layer.cc:1154-1204,1438-1455,2166-2187. Transforms are the
+// live Arc<TransformPaintPropertyNode> of each FragmentData; border-radius
+// clips are the live ClipPaintPropertyNode.
+
+// Source: paint_layer.cc:2166-2187 reads clip->LocalTransformSpace(); owned,
+// as the clip state is read under the document sequence proof.
+fn RadiusClipLocalTransformSpace(clip: &ClipPaintPropertyNode) -> Arc<TransformPaintPropertyNode> {
+    paint_artifact::property_cell::with_access(|a| clip.LocalTransformSpace(a).clone())
 }
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
-pub trait LayerRadiusClip {
-    /// Owned: the clip state is read under the document sequence proof.
-    fn LocalTransformSpace(&self) -> std::sync::Arc<paint_artifact::paint_property_tree::TransformPaintPropertyNode>;
-    fn IntersectsQuad(&self, quad: &gfx::QuadF) -> bool;
+// Source: paint_layer.cc:2166-2187 (clip->PaintClipRect().IntersectsQuad).
+fn RadiusClipIntersectsQuad(clip: &ClipPaintPropertyNode, quad: &gfx::QuadF) -> bool {
+    let (rect, r) = paint_artifact::property_cell::with_access(|a| {
+        (clip.PaintClipRect(a), clip.PaintClipRadii(a))
+    });
+    let Some(rect) = rect else {
+        return true;
+    };
+    paint_artifact::contoured_rect::FloatRoundedRect::new(
+        gfx::RectF::new(
+            gfx::PointF::new(rect.x as f32, rect.y as f32),
+            gfx::SizeF::new(rect.width as f32, rect.height as f32),
+        ),
+        paint_artifact::contoured_rect::Radii([
+            gfx::SizeF::new(r.top_left.x as f32, r.top_left.y as f32),
+            gfx::SizeF::new(r.top_right.x as f32, r.top_right.y as f32),
+            gfx::SizeF::new(r.bottom_right.x as f32, r.bottom_right.y as f32),
+            gfx::SizeF::new(r.bottom_left.x as f32, r.bottom_left.y as f32),
+        ]),
+    )
+    .IntersectsQuad(quad)
 }
 // TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
 // the resident projection. Making it concrete rewrites core/ over the layout::views types
 // and needs a build to verify.
 pub trait LayerPaintProperties {
     fn HasCSSTransformPropertyNode(&self) -> bool;
-    fn Perspective(&self) -> Option<&dyn LayerTransformNode>;
+    fn Perspective(&self) -> Option<&Arc<TransformPaintPropertyNode>>;
     fn HasElementCanvasTransform(&self) -> bool;
     fn CSSTransformPropertiesOutsideToInside(
         &self,
-    ) -> Box<dyn Iterator<Item = &dyn LayerTransformNode> + '_>;
-    fn InnerBorderRadiusClip(&self) -> Option<&dyn LayerRadiusClip>;
+    ) -> Box<dyn Iterator<Item = &Arc<TransformPaintPropertyNode>> + '_>;
+    fn InnerBorderRadiusClip(&self) -> Option<&ClipPaintPropertyNode>;
 }
 // TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
 // the resident projection. Making it concrete rewrites core/ over the layout::views types
@@ -251,9 +268,9 @@ pub trait LayerFragmentData {
     fn NativeOwner(&self) -> paint::queries::ResidentPaintHitTest<'_>;
     fn Identity(&self) -> usize;
     fn PaintOffset(&self) -> PhysicalOffset;
-    fn LocalBorderTransform(&self) -> &dyn LayerTransformNode;
-    fn ContentsTransform(&self) -> &dyn LayerTransformNode;
-    fn PreTransform(&self) -> &dyn LayerTransformNode;
+    fn LocalBorderTransform(&self) -> &Arc<TransformPaintPropertyNode>;
+    fn ContentsTransform(&self) -> &Arc<TransformPaintPropertyNode>;
+    fn PreTransform(&self) -> &Arc<TransformPaintPropertyNode>;
     fn PaintProperties(&self) -> Option<&dyn LayerPaintProperties>;
 }
 
@@ -296,11 +313,6 @@ impl<R> Clone for LayerFragment<'_, R> {
     }
 }
 
-// TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
-// the resident projection. Making it concrete rewrites core/ over the layout::views types
-// and needs a build to verify.
-pub trait LayerVisibilityScope {}
-
 // Narrow source operations over the retained layer. Read-only iterator ports
 // borrow native PaintOrder/Canvas/FragmentData links without copying lists.
 // TODO(I2): one resident impl in this crate; the core hit-test algorithm is generic over
@@ -327,17 +339,16 @@ pub trait PaintLayerHitTest<R: LayerHitTestResult> {
     ) -> (PhysicalOffset, LayerClipRect, LayerClipRect);
     fn Projection(
         &self,
-        source: &dyn LayerTransformNode,
-        destination: &dyn LayerTransformNode,
+        source: &Arc<TransformPaintPropertyNode>,
+        destination: &Arc<TransformPaintPropertyNode>,
     ) -> gfx::Transform;
     /// Whether `ancestor` is `descendant` or one of its current ancestors in
     /// this layer's published property trees.
     fn TransformIsAncestorOf(
         &self,
-        ancestor: &dyn LayerTransformNode,
-        descendant: &dyn LayerTransformNode,
+        ancestor: &Arc<TransformPaintPropertyNode>,
+        descendant: &Arc<TransformPaintPropertyNode>,
     ) -> bool;
-    fn EnterAncestorPositionVisibilityScope(&self) -> Box<dyn LayerVisibilityScope + '_>;
     fn RootFrameToVisualViewport(&self, point: gfx::Point) -> gfx::Point;
     fn HitTestOverflowControl(
         &self,
@@ -378,7 +389,7 @@ pub trait PaintLayerHitTest<R: LayerHitTestResult> {
     fn BorderShapeOuterPath(&self, border_rect: PhysicalRect) -> Option<Box<dyn PathHitTest + '_>>;
     fn ContainerBorderRadiusClips(
         &self,
-    ) -> Box<dyn Iterator<Item = (usize, Option<&dyn LayerRadiusClip>)> + '_>;
+    ) -> Box<dyn Iterator<Item = (usize, Option<&ClipPaintPropertyNode>)> + '_>;
 }
 
 /// Source hit-layer identity and the exact facts consumed by depth ordering.
@@ -627,7 +638,7 @@ pub fn CreateLocalTransformState<R: LayerHitTestResult>(
         .PaintProperties()
         .and_then(|p| p.Perspective())
     {
-        state.ApplyTransform(&perspective.MatrixWithOriginApplied());
+        state.ApplyTransform(&MatrixWithOriginApplied(perspective));
         container_transform = perspective;
     }
     state.Translate(gfx::Vector2dF::from(-container_fragment.PaintOffset()));
@@ -635,7 +646,7 @@ pub fn CreateLocalTransformState<R: LayerHitTestResult>(
     state.Translate(gfx::Vector2dF::from(local_fragment.PaintOffset()));
     if let Some(properties) = local_fragment.PaintProperties() {
         for transform in properties.CSSTransformPropertiesOutsideToInside() {
-            state.ApplyTransform(&transform.MatrixWithOriginApplied());
+            state.ApplyTransform(&MatrixWithOriginApplied(transform));
         }
     }
     state
@@ -726,9 +737,9 @@ pub fn HitTestLayer<'l, R: LayerHitTestResult>(
     if facts.invisible_for_position_visibility || facts.ancestor_invisible_for_position_visibility {
         return None;
     }
-    let _visibility_scope = layout
-        .stacking_context
-        .then(|| layer.EnterAncestorPositionVisibilityScope());
+    // HitTestLayer's stacking-context AncestorPositionVisibilityScope is an
+    // optimization cache only: the resident PaintLayer reports
+    // HasAncestorInvisibleForPositionVisibility exactly without it.
     if layout.represented_by_transition_pseudo {
         return None;
     }
@@ -1462,7 +1473,7 @@ pub fn HitTestClippedOutByBorderRadius<R: LayerHitTestResult>(
         let mut hit_rect = gfx::RectF::from(*location.BoundingBox());
         let paint_offset = gfx::Vector2dF::from(data.PaintOffset());
         hit_rect.Offset(paint_offset.x(), paint_offset.y());
-        let projection = layer.Projection(transform, &clip.LocalTransformSpace());
+        let projection = layer.Projection(transform, &RadiusClipLocalTransformSpace(clip));
         let quad = gfx::QuadF::from(hit_rect);
         let mapped = gfx::QuadF::new(
             projection.MapPoint(*quad.p1()),
@@ -1470,7 +1481,7 @@ pub fn HitTestClippedOutByBorderRadius<R: LayerHitTestResult>(
             projection.MapPoint(*quad.p3()),
             projection.MapPoint(*quad.p4()),
         );
-        if !clip.IntersectsQuad(&mapped) {
+        if !RadiusClipIntersectsQuad(clip, &mapped) {
             return true;
         }
         if current_id == container_id {

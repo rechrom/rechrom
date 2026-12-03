@@ -646,10 +646,7 @@ impl<L: ?Sized> FragmentGeometryQueries<L> for ResidentFragment<'_, L> {
 
 // Source PaintLayer projections consume the same committed owner borrowed by
 // PrePaint. No layer graph, property tree or fragment geometry is duplicated.
-use crate::core::paint::{
-    hit_testing_transform_state::TransformPaintPropertyNode as HitTransform,
-    paint_layer::PaintLayerIteration, paint_layer_hit_test::*,
-};
+use crate::core::paint::{paint_layer::PaintLayerIteration, paint_layer_hit_test::*};
 // The committed FragmentData / ObjectPaintProperties (core/paint/
 // fragment_data.h, object_paint_properties.h) PaintLayer::HitTestLayer reads
 // (paint_layer.cc) are PrePaint's derived state; the Paint facade's
@@ -748,44 +745,6 @@ impl<'a> ResidentLayer<'a> {
         }
     }
 }
-impl HitTransform for Arc<TransformPaintPropertyNode> {
-    fn MatrixWithOriginApplied(&self) -> gfx::Transform {
-        paint_artifact::property_cell::with_access(|a| self.as_ref().MatrixWithOriginApplied(a))
-    }
-}
-impl LayerTransformNode for Arc<TransformPaintPropertyNode> {
-    fn NativeOwner(&self) -> &Arc<TransformPaintPropertyNode> {
-        self
-    }
-    /// The node entity (shared by all of its snapshots).
-    fn Identity(&self) -> usize {
-        Arc::as_ptr(&self.lifecycle.identity) as usize
-    }
-}
-impl LayerRadiusClip for ClipPaintPropertyNode {
-    fn LocalTransformSpace(&self) -> Arc<TransformPaintPropertyNode> {
-        paint_artifact::property_cell::with_access(|a| ClipPaintPropertyNode::LocalTransformSpace(self, a).clone())
-    }
-    fn IntersectsQuad(&self, quad: &gfx::QuadF) -> bool {
-        let (rect, r) = paint_artifact::property_cell::with_access(|a| (self.PaintClipRect(a), self.PaintClipRadii(a)));
-        let Some(rect) = rect else {
-            return true;
-        };
-        paint_artifact::contoured_rect::FloatRoundedRect::new(
-            gfx::RectF::new(
-                gfx::PointF::new(rect.x as f32, rect.y as f32),
-                gfx::SizeF::new(rect.width as f32, rect.height as f32),
-            ),
-            paint_artifact::contoured_rect::Radii([
-                gfx::SizeF::new(r.top_left.x as f32, r.top_left.y as f32),
-                gfx::SizeF::new(r.top_right.x as f32, r.top_right.y as f32),
-                gfx::SizeF::new(r.bottom_right.x as f32, r.bottom_right.y as f32),
-                gfx::SizeF::new(r.bottom_left.x as f32, r.bottom_left.y as f32),
-            ]),
-        )
-        .IntersectsQuad(quad)
-    }
-}
 impl LayerFragmentData for ResidentPaintHitTest<'_> {
     fn NativeOwner(&self) -> ResidentPaintHitTest<'_> {
         *self
@@ -796,13 +755,13 @@ impl LayerFragmentData for ResidentPaintHitTest<'_> {
     fn PaintOffset(&self) -> PhysicalOffset {
         (*self).PaintOffset()
     }
-    fn LocalBorderTransform(&self) -> &dyn LayerTransformNode {
+    fn LocalBorderTransform(&self) -> &Arc<TransformPaintPropertyNode> {
         (*self).LocalBorderTransform()
     }
-    fn ContentsTransform(&self) -> &dyn LayerTransformNode {
+    fn ContentsTransform(&self) -> &Arc<TransformPaintPropertyNode> {
         (*self).ContentsTransform()
     }
-    fn PreTransform(&self) -> &dyn LayerTransformNode {
+    fn PreTransform(&self) -> &Arc<TransformPaintPropertyNode> {
         (*self).PreTransform()
     }
     fn PaintProperties(&self) -> Option<&dyn LayerPaintProperties> {
@@ -822,7 +781,7 @@ impl LayerPaintProperties for ResidentPaintHitTest<'_> {
         .into_iter()
         .any(|role| self.Transform(role).is_some())
     }
-    fn Perspective(&self) -> Option<&dyn LayerTransformNode> {
+    fn Perspective(&self) -> Option<&Arc<TransformPaintPropertyNode>> {
         self.Transform(PaintPropertyRole::Perspective)
             .map(|n| n as _)
     }
@@ -832,7 +791,7 @@ impl LayerPaintProperties for ResidentPaintHitTest<'_> {
     }
     fn CSSTransformPropertiesOutsideToInside(
         &self,
-    ) -> Box<dyn Iterator<Item = &dyn LayerTransformNode> + '_> {
+    ) -> Box<dyn Iterator<Item = &Arc<TransformPaintPropertyNode>> + '_> {
         Box::new(
             [
                 PaintPropertyRole::Translate,
@@ -844,17 +803,15 @@ impl LayerPaintProperties for ResidentPaintHitTest<'_> {
             .into_iter()
             .filter_map(|role| {
                 self.Transform(role)
-                    .map(|node| node as &dyn LayerTransformNode)
+                    .map(|node| node as &Arc<TransformPaintPropertyNode>)
             }),
         )
     }
-    fn InnerBorderRadiusClip(&self) -> Option<&dyn LayerRadiusClip> {
+    fn InnerBorderRadiusClip(&self) -> Option<&ClipPaintPropertyNode> {
         self.Clip(PaintPropertyRole::InnerBorderRadiusClip)
             .map(|clip| clip as _)
     }
 }
-struct ResidentVisibilityScope;
-impl LayerVisibilityScope for ResidentVisibilityScope {}
 impl<'r> LayerPhysicalFragment<ResidentLayerResult<'r>> for ResidentLayer<'_> {
     fn MayIntersect(
         &self,
@@ -1021,28 +978,28 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
     }
     fn Projection(
         &self,
-        source: &dyn LayerTransformNode,
-        destination: &dyn LayerTransformNode,
+        source: &Arc<TransformPaintPropertyNode>,
+        destination: &Arc<TransformPaintPropertyNode>,
     ) -> gfx::Transform {
         use paint_artifact::geometry_mapper_source::{
             geometry_mapper::GeometryMapper,
             native::{NativeGeometryMapperContext, NativeTransformNode},
         };
         GeometryMapper::<NativeGeometryMapperContext>::SourceToDestinationProjection(
-            &NativeTransformNode::from_arc(source.NativeOwner().clone()),
-            &NativeTransformNode::from_arc(destination.NativeOwner().clone()),
+            &NativeTransformNode::from_arc(source.clone()),
+            &NativeTransformNode::from_arc(destination.clone()),
         )
         .as_source()
         .clone()
     }
     fn TransformIsAncestorOf(
         &self,
-        ancestor: &dyn LayerTransformNode,
-        descendant: &dyn LayerTransformNode,
+        ancestor: &Arc<TransformPaintPropertyNode>,
+        descendant: &Arc<TransformPaintPropertyNode>,
     ) -> bool {
         // Source: TransformPaintPropertyNode::IsAncestorOf over live parents.
-        let ancestor = ancestor.NativeOwner();
-        let mut node = Some(descendant.NativeOwner().clone());
+        let ancestor: &Arc<TransformPaintPropertyNode> = ancestor;
+        let mut node = Some(descendant.clone());
         while let Some(current) = node {
             if std::sync::Arc::ptr_eq(ancestor, &current) {
                 return true;
@@ -1050,11 +1007,6 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
             node = paint_artifact::property_cell::with_access(|a| current.Parent(a).cloned());
         }
         false
-    }
-    fn EnterAncestorPositionVisibilityScope(&self) -> Box<dyn LayerVisibilityScope + '_> {
-        // Native HasAncestorInvisibleForPositionVisibility exports the exact
-        // result unconditionally; the source optimization scope owns no data.
-        Box::new(ResidentVisibilityScope)
     }
     fn RootFrameToVisualViewport(&self, point: gfx::Point) -> gfx::Point {
         self.services.RootFrameToVisualViewport(point)
@@ -1186,7 +1138,7 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
     }
     fn ContainerBorderRadiusClips(
         &self,
-    ) -> Box<dyn Iterator<Item = (usize, Option<&dyn LayerRadiusClip>)> + '_> {
+    ) -> Box<dyn Iterator<Item = (usize, Option<&ClipPaintPropertyNode>)> + '_> {
         Box::new(
             std::iter::successors(
                 unsafe { self.Object().Container().as_ref() },
@@ -1198,7 +1150,7 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
                     .ForLayoutObject(object)
                     .and_then(|cursor| self.paint.ResidentHitTest(cursor))
                     .and_then(|resident| resident.Clip(PaintPropertyRole::InnerBorderRadiusClip))
-                    .map(|clip| clip as &dyn LayerRadiusClip);
+                    ;
                 (object as *const _ as usize, clip)
             }),
         )
