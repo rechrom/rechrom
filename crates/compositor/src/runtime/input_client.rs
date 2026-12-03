@@ -6,7 +6,7 @@ use crate::{
         time::TimeTicks,
     },
     cc::input::{
-        input_handler::{InputHandlerClient, QueuedScrollUpdate, ScrollEventDispatchMode},
+        input_handler::{QueuedScrollUpdate, ScrollEventDispatchMode},
         scroll_state_data::ScrollStateData,
     },
 };
@@ -159,17 +159,19 @@ impl QueuedInputHandlerClient {
     }
 }
 
-impl InputHandlerClient for QueuedInputHandlerClient {
-    fn WillShutdown(&self) {}
-    fn Animate(&self, _time: TimeTicks) {}
-    fn ReconcileElasticOverscrollAndRootScroll(&self) {
+// Source: cc/input/input_handler.h:96-137 (cc::InputHandlerClient). The one
+// implementation, named concretely by InputHandler.
+impl QueuedInputHandlerClient {
+    pub(crate) fn WillShutdown(&self) {}
+    pub(crate) fn Animate(&self, _time: TimeTicks) {}
+    pub(crate) fn ReconcileElasticOverscrollAndRootScroll(&self) {
         // Source: blink InputHandlerProxy::ReconcileElasticOverscrollAndRootScroll.
         // Starting draw closes the one-event late-input window for this frame;
         // subsequent scroll updates belong to the compositor queue.
         self.state.lock().unwrap().enqueue_scroll_events = true;
     }
-    fn SetPrefersReducedMotion(&self, _reduced: bool) {}
-    fn UpdateRootLayerStateForSynchronousInputHandler(
+    pub(crate) fn SetPrefersReducedMotion(&self, _reduced: bool) {}
+    pub(crate) fn UpdateRootLayerStateForSynchronousInputHandler(
         &self,
         _offset: PointF,
         _max: PointF,
@@ -179,23 +181,23 @@ impl InputHandlerClient for QueuedInputHandlerClient {
         _max_scale: f32,
     ) {
     }
-    fn DeliverInputForBeginFrame(&self, args: &BeginFrameArgs) -> Vec<QueuedScrollUpdate> {
+    pub(crate) fn DeliverInputForBeginFrame(&self, args: &BeginFrameArgs) -> Vec<QueuedScrollUpdate> {
         let mut state = self.state.lock().unwrap();
         state.current_begin_frame = args.clone();
         state.enqueue_scroll_events = !state.queued.is_empty();
         let queued = std::mem::take(&mut state.queued);
         queued
     }
-    fn DeliverInputForHighLatencyMode(&self) {}
-    fn DeliverInputForDeadline(&self) {}
-    fn DidFinishImplFrame(&self) {
+    pub(crate) fn DeliverInputForHighLatencyMode(&self) {}
+    pub(crate) fn DeliverInputForDeadline(&self) {}
+    pub(crate) fn DidFinishImplFrame(&self) {
         let mut state = self.state.lock().unwrap();
         state.enqueue_scroll_events = true;
     }
-    fn HasQueuedInput(&self) -> bool {
+    pub(crate) fn HasQueuedInput(&self) -> bool {
         !self.state.lock().unwrap().queued.is_empty()
     }
-    fn SetScrollEventDispatchMode(&self, mode: ScrollEventDispatchMode, ratio: f64) {
+    pub(crate) fn SetScrollEventDispatchMode(&self, mode: ScrollEventDispatchMode, ratio: f64) {
         let mut state = self.state.lock().unwrap();
         state.mode = mode;
         state.deadline_ratio = ratio;

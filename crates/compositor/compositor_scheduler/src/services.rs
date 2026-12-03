@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 // Source: cc/tiles/tile_priority.h:87-93. The scheduler consumes the same
 // native enum as tile/host priority; there is no parallel representation.
-pub use compositor_tile::TreePriority;
+pub use compositor_values::tile_priority::TreePriority;
 
 #[derive(Clone, Copy, Debug)]
 pub struct SchedulerFeatures {
@@ -50,6 +50,8 @@ pub struct SchedulerTraceEvent {
     pub arguments: Vec<(&'static str, TraceValue)>,
 }
 
+// Kept: embedder service (feature flags, sampling, tracing and histograms),
+// implemented by runtime::scheduler_services::EngineSchedulerHost.
 pub trait SchedulerServices {
     fn trace_track_id(&self) -> u64;
     fn features(&self) -> SchedulerFeatures;

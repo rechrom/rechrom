@@ -6,10 +6,8 @@ use super::{
 };
 use crate::{
     adapter::{
-        begin_frame::BeginFrameArgs,
         scheduler::{SchedulerFeatures, SchedulerServices, SchedulerTraceEvent},
         scheduler_host::{SchedulerHost, SchedulerTask, SchedulerTrace},
-        time::{TimeDelta, TimeTicks},
         trace_sink::TraceEvent,
     },
     cc::scheduler::scheduler_state_machine::BeginImplFrameDeadlineMode,
@@ -223,11 +221,12 @@ impl Drop for EngineSchedulerHost {
     }
 }
 
-/// The adapter mutex owns the one canonical timing history. It is never held
-/// across a Scheduler/Host callback; no timestamps or estimates are duplicated.
-pub(crate) struct TimingHistory {
-    history: Mutex<crate::cc::metrics::compositor_timing_history::CompositorTimingHistory>,
-}
+/// The one canonical timing history (cc/metrics/compositor_timing_history.h),
+/// shared by the Scheduler and ProxyImpl::CommitDurationSampleCountForTesting.
+/// The mutex is never held across a Scheduler/Host callback; no timestamps or
+/// estimates are duplicated.
+pub(crate) type TimingHistory =
+    Mutex<crate::cc::metrics::compositor_timing_history::CompositorTimingHistory>;
 struct TimingServices {
     executor: Arc<dyn CompositorExecutor>,
     events: Arc<dyn EventSink>,
@@ -252,154 +251,15 @@ impl crate::cc::metrics::compositor_timing_history::TimingHistoryServices for Ti
         );
     }
 }
-impl TimingHistory {
-    pub(crate) fn new(
-        category: crate::cc::metrics::compositor_timing_history::UMACategory,
-        executor: Arc<dyn CompositorExecutor>,
-        events: Arc<dyn EventSink>,
-    ) -> Self {
-        Self {
-            history: Mutex::new(
-                crate::cc::metrics::compositor_timing_history::CompositorTimingHistory::new(
-                    category,
-                    Arc::new(TimingServices { executor, events }),
-                ),
-            ),
-        }
-    }
-}
-
-impl crate::adapter::scheduler_host::CompositorTimingHistory for TimingHistory {
-    fn ReadyToActivate(&self) {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .ReadyToActivate()
-    }
-    fn NotifyReadyToCommit(&self) {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .NotifyReadyToCommit()
-    }
-    fn BeginMainFrameAborted(&self) {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .BeginMainFrameAborted()
-    }
-    fn BeginMainFrameStarted(&self, time: TimeTicks) {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .BeginMainFrameStarted(time)
-    }
-    fn BeginImplFrameNotExpectedSoon(&self) {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .BeginImplFrameNotExpectedSoon()
-    }
-    fn DrawDurationEstimate(&self) -> TimeDelta {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .DrawDurationEstimate()
-    }
-    fn BeginMainFrameQueueToActivateCriticalEstimate(&self) -> TimeDelta {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .BeginMainFrameQueueToActivateCriticalEstimate()
-    }
-    fn begin_main_frame_sent_time(&self) -> TimeTicks {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .begin_main_frame_sent_time()
-    }
-    fn BeginMainFrameStartToReadyToCommitCriticalEstimate(&self) -> TimeDelta {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .BeginMainFrameStartToReadyToCommitCriticalEstimate()
-    }
-    fn BeginMainFrameStartToReadyToCommitNotCriticalEstimate(&self) -> TimeDelta {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .BeginMainFrameStartToReadyToCommitNotCriticalEstimate()
-    }
-    fn WillFinishImplFrame(&self, needs_redraw: bool) {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .WillFinishImplFrame(needs_redraw)
-    }
-    fn WillDraw(&self) {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .WillDraw()
-    }
-    fn DidDraw(&self) {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .DidDraw()
-    }
-    fn WillBeginMainFrame(&self, args: &BeginFrameArgs) {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .WillBeginMainFrame(args)
-    }
-    fn WillCommit(&self) {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .WillCommit()
-    }
-    fn DidCommit(&self) {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .DidCommit()
-    }
-    fn WillActivate(&self) {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .WillActivate()
-    }
-    fn DidActivate(&self) {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .DidActivate()
-    }
-    fn WillInvalidateOnImplSide(&self) {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .WillInvalidateOnImplSide()
-    }
-    fn SetRecordingEnabled(&self, enabled: bool) {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .SetRecordingEnabled(enabled)
-    }
-    fn CommitDurationSampleCountForTesting(&self) -> usize {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .CommitDurationSampleCountForTesting()
-    }
-    fn ClearHistory(&self) {
-        self.history
-            .lock()
-            .expect("canonical compositor timing history")
-            .ClearHistory()
-    }
+pub(crate) fn CreateTimingHistory(
+    category: crate::cc::metrics::compositor_timing_history::UMACategory,
+    executor: Arc<dyn CompositorExecutor>,
+    events: Arc<dyn EventSink>,
+) -> TimingHistory {
+    Mutex::new(
+        crate::cc::metrics::compositor_timing_history::CompositorTimingHistory::new(
+            category,
+            Arc::new(TimingServices { executor, events }),
+        ),
+    )
 }

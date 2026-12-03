@@ -40,17 +40,5 @@ pub use viz_common::ViewTransitionToken;
 
 pub use compositor_values::color4f::Color4f;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(i32)]
-pub enum DrawResult {
-    kInvalidResult = 0,
-    kSuccess = 1,
-    kAbortedCheckerboardAnimations = 2,
-    kAbortedMissingHighResContent = 3,
-    kAbortedCantDraw = 4,
-    kAbortedDrainingPipeline = 5,
-}
-
-impl DrawResult {
-    pub const kMaxValue: Self = Self::kAbortedDrainingPipeline;
-}
+// Source: cc/scheduler/draw_result.h:12-21, a scheduler value.
+pub use compositor_values::draw_result::DrawResult;

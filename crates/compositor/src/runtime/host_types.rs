@@ -16,7 +16,7 @@ use crate::adapter::{
 };
 
 impl InputHostTypes for CpuCompositorTypes<SkRegion> {
-    type InputHandler = crate::cc::input::input_handler::InputHandler<Self>;
+    type InputHandler = crate::cc::input::input_handler::InputHandler;
     type CompositorCommitData = crate::cc::trees::compositor_commit_data::CompositorCommitData;
     type MutatorHost = input::MutatorHost;
     type ScrollTree = crate::cc::trees::property_tree::ScrollTree;

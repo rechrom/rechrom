@@ -2,24 +2,26 @@
 //! clock, task runner, thread or metrics owner. The Page supplies independent
 //! external capabilities and a fresh borrowed client for every synchronous call.
 use crate::{
-    adapter::scheduler_host::{
-        CompositorFrameReportingController, CompositorTimingHistory, SchedulerHost,
-    },
-    cc::scheduler::{
-        scheduler::{DefaultSchedulerStateMachineFactory, Scheduler, SchedulerClient},
-        scheduler_settings::SchedulerSettings,
+    adapter::scheduler_host::{CompositorFrameReportingController, SchedulerHost},
+    cc::{
+        metrics::compositor_timing_history::CompositorTimingHistory,
+        scheduler::{
+            scheduler::{Scheduler, SchedulerClient},
+            scheduler_settings::SchedulerSettings,
+        },
     },
 };
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-/// The canonical factory preserves the Classic/Headless/Webview/Slim source
-/// branch. No scheduler/client pointer is retained by an embedding wrapper.
+/// Scheduler::new keeps the Classic/Headless/Webview/Slim source branch
+/// (cc/scheduler/scheduler.cc:66-77). No scheduler/client pointer is retained
+/// by an embedding wrapper.
 pub fn CreateScheduler(
     client: &mut dyn SchedulerClient<Types = crate::adapter::scheduler_host::FacadeSchedulerTypes>,
     settings: &SchedulerSettings,
     layer_tree_host_id: i32,
     host: Arc<dyn SchedulerHost>,
-    timing_history: Arc<dyn CompositorTimingHistory>,
+    timing_history: Arc<Mutex<CompositorTimingHistory>>,
     reporting: Arc<
         dyn CompositorFrameReportingController<
             crate::adapter::scheduler_host::FacadeSchedulerTypes,
@@ -33,7 +35,6 @@ pub fn CreateScheduler(
         host,
         timing_history,
         reporting,
-        &DefaultSchedulerStateMachineFactory,
     )
 }
 
@@ -45,7 +46,7 @@ const _: fn(
     &SchedulerSettings,
     i32,
     Arc<dyn SchedulerHost>,
-    Arc<dyn CompositorTimingHistory>,
+    Arc<Mutex<CompositorTimingHistory>>,
     Arc<
         dyn CompositorFrameReportingController<
             crate::adapter::scheduler_host::FacadeSchedulerTypes,

@@ -6,6 +6,7 @@ pub enum ScrollbarFlashMode {
     OncePerController,
 }
 
+// C2: moves with LayerTreeHostImpl; one production impl in the facade.
 pub trait ScrollbarFlashContext {
     type ElementId: Copy + PartialEq;
 
