@@ -2,7 +2,7 @@
 //! The allocation is shared only between its provider wrapper and ResourcePool
 //! platform capability. Callback targets are borrowed per call, never retained.
 use super::{
-    host_owners::{ClientResourceProviderBackend, PoolReleaseClient as PoolReleaseBackend},
+    host_owners::ClientResourceProviderBackend,
     resources::{RasterReturnedResource, RasterSyncToken, RasterTransferableResource},
 };
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostSharedImageInterfaceId;
@@ -192,7 +192,7 @@ impl RasterClientResources {
     }
     fn RunReleases(
         releases: Vec<Imported>,
-        mut pool: Option<&mut dyn PoolReleaseBackend>,
+        mut pool: Option<&mut ResourcePool>,
         ui: &mut dyn HostUIResourceReleaseClient,
     ) {
         // Source dependency: client_resource_provider.cc:330-341. The source
@@ -210,7 +210,7 @@ impl RasterClientResources {
                     }
                     pool.as_deref_mut()
                         .expect("live pool callback requires the resident pool")
-                        .OnPoolResourceReleased(
+                        .RunReleaseCallback(
                             callback,
                             &imported.returned_sync_token,
                             imported.returned_lost,
@@ -284,7 +284,7 @@ impl ClientResourceProviderBackend for RasterClientResources {
     fn ReceiveReturnsFromParent(
         &mut self,
         resources: Vec<RasterReturnedResource>,
-        pool: Option<&mut dyn PoolReleaseBackend>,
+        pool: Option<&mut ResourcePool>,
         client: &mut dyn HostUIResourceReleaseClient,
     ) {
         // Source dependency: client_resource_provider.cc:275-341.
@@ -296,7 +296,7 @@ impl ClientResourceProviderBackend for RasterClientResources {
     }
     fn ReleaseAllExportedResources(
         &mut self,
-        pool: Option<&mut dyn PoolReleaseBackend>,
+        pool: Option<&mut ResourcePool>,
         lose: bool,
         client: &mut dyn HostUIResourceReleaseClient,
     ) {
@@ -319,18 +319,6 @@ impl ClientResourceProviderBackend for RasterClientResources {
         // stream; verification checks the existing verified token value.
         let mut state = self.0.lock().expect("native client resource provider");
         PrepareClientResourcesForExport(&mut state.imports, resources, output, interface.0 != 0);
-    }
-}
-
-pub(crate) struct ResidentPoolRelease<'a>(pub(crate) &'a mut ResourcePool);
-impl PoolReleaseBackend for ResidentPoolRelease<'_> {
-    fn OnPoolResourceReleased(
-        &mut self,
-        callback: ResourcePoolReleaseCallback,
-        token: &RasterSyncToken,
-        lost: bool,
-    ) {
-        self.0.RunReleaseCallback(callback, token, lost);
     }
 }
 

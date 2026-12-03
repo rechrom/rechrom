@@ -312,7 +312,7 @@
         pub execution: &'a mut crate::runtime::tile_execution::TileExecution,
         pub raster_provider: &'a mut Option<Box<crate::runtime::host_owners::RasterBufferProvider>>,
         pub raster_queries: &'a mut Option<Box<crate::runtime::host_owners::RasterQueryQueue>>,
-        pub services: &'a mut dyn HostImplServices,
+        pub services: &'a mut crate::runtime::host_services::CpuHostServices,
         // C++ carries direct PictureLayerTiling*/PictureLayerImpl* identities.
         // Resolve the Rust IDs once per native TileManager call so hot raster
         // queue iteration keeps the same O(1) owner lookup semantics instead

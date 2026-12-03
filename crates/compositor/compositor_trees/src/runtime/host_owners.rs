@@ -29,16 +29,8 @@ impl HostImplImageDecodeCache for ImageDecodeCache {
 /// Native Viz client resource provider; the actual provider retains its import
 /// and export bookkeeping. Release callbacks are always passed the current
 /// call's live release client and never capture the host.
-/// A call-scoped callback target for a resource returned to its actual pool.
-/// Providers store only the source weak identity, never this borrowed client.
-pub trait PoolReleaseClient {
-    fn OnPoolResourceReleased(
-        &mut self,
-        callback: compositor_resource::resource_pool_boundary::ResourcePoolReleaseCallback,
-        token: &RasterSyncToken,
-        lost: bool,
-    );
-}
+/// A pool callback runs on the live ResourcePool lent for this call;
+/// providers store only the source weak identity, never the borrowed pool.
 pub trait ClientResourceProviderBackend: HostUIResourceProvider
 {
     fn CreateScopedBatchResourcesRelease(
@@ -52,12 +44,12 @@ pub trait ClientResourceProviderBackend: HostUIResourceProvider
     fn ReceiveReturnsFromParent(
         &mut self,
         resources: Vec<RasterReturnedResource>,
-        pool: Option<&mut dyn PoolReleaseClient>,
+        pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
         client: &mut dyn HostUIResourceReleaseClient,
     );
     fn ReleaseAllExportedResources(
         &mut self,
-        pool: Option<&mut dyn PoolReleaseClient>,
+        pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
         lose: bool,
         client: &mut dyn HostUIResourceReleaseClient,
     );

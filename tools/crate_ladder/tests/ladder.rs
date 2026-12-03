@@ -1927,7 +1927,6 @@ const COMPOSITOR_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
     "ImageDecodeFactoryBackend",          // TODO(compositor plan C3/C4): remove
     "LayerContextBackend",                // TODO(compositor plan C3/C4): remove
     "PaintWorkletLayerPainterBackend",    // TODO(compositor plan C3/C4): remove
-    "PoolReleaseBackend",                 // TODO(compositor plan C3/C4): remove (facade alias of PoolReleaseClient)
     "RasterContextProviderBackend",       // TODO(compositor plan C3/C4): remove
     "RegionBackend",                      // TODO(compositor plan C3/C4): remove (compositor_trees)
     "RenderFrameMetadataObserverBackend", // TODO(compositor plan C3/C4): remove

@@ -8,10 +8,9 @@
 //! submission. Returned resources are applied directly to that resident table.
 
 use super::{
-    client_resources::ResidentPoolRelease,
     execution::{EngineTask, EngineTaskQueue},
     host_lifecycle::HostLifecycle,
-    host_owners::{ClientResourceProvider, PoolReleaseClient},
+    host_owners::ClientResourceProvider,
     layer_tree_frame_sink_endpoint::{FrameSinkEndpoint, FrameSinkOperationsHandle},
     pool_services::{RasterPoolConfig, RasterPoolServices},
     services::{EventSink, TaskRunnerServices},
@@ -133,12 +132,9 @@ impl HostImplResourceReturnServices for HostFrameSinkCallbacks {
         pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
         client: &mut dyn HostUIResourceReleaseClient,
     ) {
-        let mut pool_release = pool.map(ResidentPoolRelease);
         provider.0.ReceiveReturnsFromParent(
             resources,
-            pool_release
-                .as_mut()
-                .map(|release| release as &mut dyn super::host_owners::PoolReleaseClient),
+            pool,
             client,
         )
     }
@@ -380,11 +376,8 @@ impl HostImplGServices for HostFrameSinkServices {
         lose: bool,
         client: &mut dyn HostUIResourceReleaseClient,
     ) {
-        let mut pool_release = pool.map(ResidentPoolRelease);
         provider.0.ReleaseAllExportedResources(
-            pool_release
-                .as_mut()
-                .map(|release| release as &mut dyn PoolReleaseClient),
+            pool,
             lose,
             client,
         )

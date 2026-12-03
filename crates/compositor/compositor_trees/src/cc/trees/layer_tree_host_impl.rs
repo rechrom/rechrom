@@ -1073,27 +1073,23 @@ impl LayerTreeHostImpl {
         if self.resource_pool_.is_none() {
             return;
         }
-        self.global_tile_state_.set_hard_memory_limit_in_bytes(0);
-        self.global_tile_state_.set_soft_memory_limit_in_bytes(0);
+        self.global_tile_state_.hard_memory_limit_in_bytes = 0;
+        self.global_tile_state_.soft_memory_limit_in_bytes = 0;
         if self.visible_ && policy.bytes_limit_when_visible > 0 {
-            self.global_tile_state_
-                .set_hard_memory_limit_in_bytes(policy.bytes_limit_when_visible);
-            let soft = (self.global_tile_state_.hard_memory_limit_in_bytes() as i64
+            self.global_tile_state_.hard_memory_limit_in_bytes = policy.bytes_limit_when_visible;
+            let soft = (self.global_tile_state_.hard_memory_limit_in_bytes as i64
                 * self.settings_.max_memory_for_prepaint_percentage as i64)
                 / 100;
-            self.global_tile_state_
-                .set_soft_memory_limit_in_bytes(soft as usize);
+            self.global_tile_state_.soft_memory_limit_in_bytes = soft as usize;
         }
-        self.global_tile_state_.set_memory_limit_policy(
+        self.global_tile_state_.memory_limit_policy =
             ManagedMemoryPolicy::PriorityCutoffToTileMemoryLimitPolicy(if self.visible_ {
                 policy.priority_cutoff_when_visible
             } else {
                 compositor_resource::resource_types::PriorityCutoff::CUTOFF_ALLOW_NOTHING
-            }),
-        );
-        self.global_tile_state_
-            .set_num_resources_limit(policy.num_resources_limit);
-        if self.global_tile_state_.hard_memory_limit_in_bytes() > 0 {
+            });
+        self.global_tile_state_.num_resources_limit = policy.num_resources_limit;
+        if self.global_tile_state_.hard_memory_limit_in_bytes > 0 {
             self.SetContextVisibility(true, context);
             if let Some(holder) = self.image_decode_cache_holder_.as_mut() {
                 holder.SetShouldAggressivelyFreeResources(false);
@@ -1109,8 +1105,8 @@ impl LayerTreeHostImpl {
         debug_assert!(self.resource_pool_.is_some());
         context.services.ResourcePoolSetResourceUsageLimits(
             self.resource_pool_.as_mut().unwrap(),
-            self.global_tile_state_.soft_memory_limit_in_bytes(),
-            self.global_tile_state_.num_resources_limit(),
+            self.global_tile_state_.soft_memory_limit_in_bytes,
+            self.global_tile_state_.num_resources_limit,
         );
         self.DidModifyTilePriorities(false, context);
     }
@@ -3895,17 +3891,15 @@ struct HostHitTestListWork<'a, 'c> {
 impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::runtime::layer::CompositorLayer>
     for HostHitTestListWork<'_, '_>
 {
+    // Source IsSurfaceLayer()/static_cast<SurfaceLayerImpl*>
+    // (cc/trees/layer_tree_host_impl.cc:3780-3930). The resident SurfaceLayerImpl
+    // does not yet carry surface_hit_testable_ or the pointer-events state these
+    // reads need, so no layer projects as a hit-test surface.
     fn surface_layer_state(
         &self,
-        layer: &'layer crate::runtime::layer::CompositorLayer,
+        _layer: &'layer crate::runtime::layer::CompositorLayer,
     ) -> Option<compositor_input::hit_test_list::SurfaceLayerState> {
-        layer.AsHitTestSurfaceLayer().map(|surface| {
-            compositor_input::hit_test_list::SurfaceLayerState {
-                has_pointer_events_none: surface.has_pointer_events_none(),
-                surface_hit_testable: surface.surface_hit_testable(),
-                surface_range_valid: surface.surface_range_is_valid(),
-            }
-        })
+        None
     }
 
     fn layer_hit_testable(&self, layer: &'layer crate::runtime::layer::CompositorLayer) -> bool {
@@ -3913,7 +3907,8 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
     }
 
     fn layer_draws_content(&self, layer: &'layer crate::runtime::layer::CompositorLayer) -> bool {
-        HostImplHitTestLayer::draws_content(layer)
+        compositor_layers::cc::layers::layer_impl::context::LayerImplOwner::impl_base(layer)
+            .draws_content()
     }
 
     fn add_layer_to_overlapping_region(&mut self, layer: &'layer crate::runtime::layer::CompositorLayer) {
@@ -3961,7 +3956,8 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
     }
 
     fn layer_is_clipped(&self, layer: &'layer crate::runtime::layer::CompositorLayer) -> bool {
-        layer.is_clipped()
+        compositor_layers::cc::layers::layer_impl::context::LayerImplOwner::impl_base(layer)
+            .is_clipped()
     }
 
     fn hit_test_may_be_affected_by_mask(&self, layer: &'layer crate::runtime::layer::CompositorLayer) -> bool {
@@ -3988,10 +3984,11 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
         plan: compositor_input::hit_test_list::HitTestRegionPlan,
     ) {
         use HostHitTestFlags::*;
-        let surface = layer
-            .AsHitTestSurfaceLayer()
-            .expect("surface-layer plan must resolve the same resident subtype");
-        let mut flags = GetFlagsForSurfaceLayer(surface);
+        // surface_layer_state projects no layer as a surface yet (see above),
+        // so the hit-test list never plans a surface region.
+        let surface: &crate::cc::layers::surface_layer_impl::SurfaceLayerImpl =
+            unreachable!("no resident layer projects as a hit-test surface");
+        let mut flags = GetFlagsForSurfaceLayer(surface.range().IsValid());
         let mut async_reasons = kNotAsyncHitTest;
         if plan.ignore {
             flags |= kHitTestIgnore;
@@ -4020,7 +4017,7 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
                 ),
                 ..Default::default()
             },
-            surface.surface_range_end(),
+            &surface.range().end,
             self.device_scale_factor,
             self.tree.property_trees(),
         );
@@ -4028,10 +4025,11 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
 }
 
 // Source: cc/trees/layer_tree_host_impl.cc:3780-3790.
-fn GetFlagsForSurfaceLayer(layer: &dyn HostHitTestSurfaceLayer) -> u32 {
+// Takes the layer's range().IsValid().
+fn GetFlagsForSurfaceLayer(surface_range_is_valid: bool) -> u32 {
     use HostHitTestFlags::*;
     let mut flags = kHitTestMouse | kHitTestTouch;
-    if layer.surface_range_is_valid() {
+    if surface_range_is_valid {
         flags |= kHitTestChildSurface;
     } else {
         flags |= kHitTestMine;
@@ -4049,7 +4047,7 @@ fn PopulateHitTestRegion(
     device_scale_factor: f32,
     trees: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
 ) {
-    hit_test_region.frame_sink_id = surface_id.frame_sink_id();
+    hit_test_region.frame_sink_id = surface_id.frame_sink_id;
     hit_test_region.flags = flags;
     hit_test_region.async_hit_test_reasons = async_hit_test_reasons;
     debug_assert_eq!(
@@ -5684,8 +5682,7 @@ impl LayerTreeHostImpl {
         }
         if let Some(active) = self.active_tree_.as_ref() {
             let viewport = active.GetDeviceViewportWithExternal(self.external_viewport_);
-            self.global_tile_state_
-                .set_viewport_size(Size::new(viewport.width, viewport.height));
+            self.global_tile_state_.viewport_size = Size::new(viewport.width, viewport.height);
         }
         let did_prepare_tiles = crate::runtime::host_types::PrepareResidentTiles(self, context);
         if did_prepare_tiles {
@@ -6021,13 +6018,13 @@ impl compositor_input::browser_controls::BrowserControlsEnvironment
     }
 }
 
-pub struct HostImplBrowserControlsReadClient<'a, 'c> {
+pub struct HostImplBrowserControlsReadClient<'a> {
     pub active_tree: &'a LayerTreeImpl,
     pub frame_tracker: &'a BeginFrameTracker,
-    pub services: &'a (dyn HostImplServices + 'c),
+    pub services: &'a crate::runtime::host_services::CpuHostServices,
 }
 impl compositor_input::browser_controls::BrowserControlsReadEnvironment
-    for HostImplBrowserControlsReadClient<'_, '_>
+    for HostImplBrowserControlsReadClient<'_>
 {
     type BeginMainFrameReason =
         crate::runtime::input::BeginMainFrameReason;
@@ -6045,7 +6042,7 @@ impl compositor_input::browser_controls::BrowserControlsReadEnvironment
     }
 }
 impl BrowserControlsOffsetManagerQueries
-    for HostImplBrowserControlsReadClient<'_, '_>
+    for HostImplBrowserControlsReadClient<'_>
 {
     fn TopControlsHeight(&self) -> f32 {
         self.active_tree.top_controls_height()
@@ -6085,7 +6082,7 @@ impl BrowserControlsOffsetManagerQueries
     }
 }
 impl HostImplBrowserControlsClient<'_, '_> {
-    fn ReadClient(&self) -> HostImplBrowserControlsReadClient<'_, '_> {
+    fn ReadClient(&self) -> HostImplBrowserControlsReadClient<'_> {
         HostImplBrowserControlsReadClient {
             active_tree: self.active_tree_.as_ref().unwrap(),
             frame_tracker: self.core.current_begin_frame_tracker_,
@@ -6930,7 +6927,7 @@ fn CanDrawForHost(
     evicted_surface: &compositor_values::surface_id::LocalSurfaceId,
     external: &Rect,
     evicted_ui: &BTreeSet<crate::cc::trees::layer_tree_impl::services::UIResourceId>,
-    services: &dyn HostImplServices,
+    services: &crate::runtime::host_services::CpuHostServices,
 ) -> bool {
     use compositor_values::local_surface_id::LocalSurfaceId;
     if sink.is_none() {
@@ -9297,7 +9294,7 @@ fn NotifyLatencyMonitorsWithPictureServices(
         .filter_map(|&monitor| services.NotifyLatencyInfoSwapPromiseMonitor(monitor))
         .collect()
 }
-struct HostFullPictureRedraw<'a>(&'a mut dyn HostImplServices);
+struct HostFullPictureRedraw<'a>(&'a mut crate::runtime::host_services::CpuHostServices);
 impl crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRedrawServices
     for HostFullPictureRedraw<'_>
 {
@@ -9989,7 +9986,7 @@ fn SetContextVisibilityForLiveParts(
     compositor_visibility: &mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
     worker_visibility: &mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
     is_visible: bool,
-    services: &mut dyn HostImplServices,
+    services: &mut crate::runtime::host_services::CpuHostServices,
 ) {
     let Some(sink) = sink else {
         return;
@@ -10020,7 +10017,7 @@ fn SetContextVisibilityForLiveParts(
 fn NotifyReadyToActivateForLiveParts(
     pending_tree_fully_painted: bool,
     delegate: HostImplDelegateId,
-    services: &mut dyn HostImplServices,
+    services: &mut crate::runtime::host_services::CpuHostServices,
 ) {
     if !pending_tree_fully_painted {
         return;
@@ -10032,7 +10029,7 @@ fn NotifyReadyToActivateForLiveParts(
 fn NotifyReadyToDrawForLiveParts(
     is_likely_to_require_a_draw: &mut bool,
     delegate: HostImplDelegateId,
-    services: &mut dyn HostImplServices,
+    services: &mut crate::runtime::host_services::CpuHostServices,
 ) {
     *is_likely_to_require_a_draw = false;
     services.DelegateNotifyReadyToDraw(delegate);
@@ -10048,10 +10045,10 @@ fn NotifyAllTileTasksCompletedForLiveParts(
     sink: Option<HostImplFrameSinkId>,
     compositor_visibility: &mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
     worker_visibility: &mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
-    services: &mut dyn HostImplServices,
+    services: &mut crate::runtime::host_services::CpuHostServices,
 ) {
     debug_assert!(!settings.trees_in_viz_in_viz_process);
-    if global_tile_state.hard_memory_limit_in_bytes() == 0 {
+    if global_tile_state.hard_memory_limit_in_bytes == 0 {
         if let Some(holder) = image_decode_cache_holder.as_mut() {
             holder.SetShouldAggressivelyFreeResources(true);
         }

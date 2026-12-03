@@ -109,49 +109,6 @@ pub fn CreateLayerImpl(
     }
 }
 
-impl crate::cc::trees::layer_tree_host_impl::services::HostTilePictureLayer
-    for crate::cc::layers::picture_layer_impl::PictureLayerImpl
-{
-    fn ResidentDisplayTiling(
-        &self,
-        id: compositor_tile::tile_types::PictureLayerTilingId,
-    ) -> Option<&dyn crate::cc::trees::layer_tree_host_impl::services::HostDisplayTileTiling> {
-        self.picture_layer_tiling_set()
-            .TilingByIdIfPresent(id)
-            .map(|tiling| {
-                &**tiling as &dyn crate::cc::trees::layer_tree_host_impl::services::HostDisplayTileTiling
-            })
-    }
-    fn should_batch_updated_tiles(&self) -> bool {
-        self.should_batch_updated_tiles()
-    }
-    fn ResidentTilingTree(
-        &self,
-        id: compositor_tile::tile_types::PictureLayerTilingId,
-    ) -> Option<crate::cc::tiles::tile_priority::WhichTree> {
-        self.picture_layer_tiling_set()
-            .TilingByIdIfPresent(id)
-            .map(|tiling| tiling.tree())
-    }
-}
-impl crate::cc::trees::layer_tree_host_impl::services::HostTileLayer for CompositorLayer {
-    fn NotifyTileStateChanged(
-        &mut self,
-        tile: &crate::cc::tiles::tile::Tile,
-        damage: bool,
-        c: &mut crate::runtime::layer_context::PictureContext<'_>,
-    ) {
-        use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
-        match self {
-            Self::Picture(layer) => c.WithPicture(|context| {
-                layer.NotifyTileStateChanged(tile, damage, &mut context.BaseContext())
-            }),
-            // Source cc/layers/layer_impl.h:169 base virtual is empty.
-            _ => {}
-        }
-    }
-}
-
 use super::metadata::{
     RegionCaptureBounds, TrackedElementFeature, TrackedElementRect, TrackedElementRects,
 };

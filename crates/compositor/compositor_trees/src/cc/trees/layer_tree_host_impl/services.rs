@@ -117,262 +117,9 @@ pub trait HostLatencyInfoSwapPromiseMonitor:
 /// Only external service borrows are retained during a host call. Native tree,
 /// input, animation and commit state remains resident inside LayerTreeHostImpl.
 pub struct HostImplContext<'a> {
-    pub services: &'a mut dyn HostImplServices,
+    pub services: &'a mut crate::runtime::host_services::CpuHostServices,
 }
 
-/// The initial facet is deliberately platform-only. Source management methods
-/// are translated on LayerTreeHostImpl and extend this facet with synchronous
-/// external operations as their concrete call sites are translated.
-pub trait HostImplServices:
-    HostImplDebugServices
-    + HostUIResourceServices
-    + HostImplHServices
-    + HostImplLayerServices
-    + HostImplJServices
-    + HostImplEServices
-    + HostImplFServices
-    + HostImplAServices
-    + HostImplInputEnvironmentServices
-    + HostImplScrollbarRegistrationServices
-    + HostImplBrowserControlsServices
-    + HostImplBServices
-    + HostImplCServices
-    + HostImplGServices
-    + HostImplTreeHostServices
-    + crate::cc::trees::layer_tree_impl::services::draw_host::LayerTreeDrawServices
-    + HostImplDServices
-    + compositor_layers::cc::layers::render_surface_impl::services::RenderSurfaceServices
-{
-    /// Source AnimationHost callbacks synchronously mutate the current Host.
-    /// Lend the one resident external H facet separately from the remaining
-    /// services, so a live mutation target never aliases that facet's owner.
-    fn WithClientFacet(
-        &mut self,
-        callback: &mut dyn FnMut(
-            &mut dyn crate::cc::trees::client_layer_tree_host_impl::services::ClientHostCapabilities,
-            &mut dyn HostImplServices,
-        ),
-    );
-    fn WithAnimationFacet(
-        &mut self,
-        callback: &mut dyn FnMut(&mut dyn HostImplHServices, &mut dyn HostImplServices),
-    );
-    fn TileExecution(&self) -> std::sync::Arc<std::sync::Mutex<crate::runtime::tile_execution::TileExecution>>;
-    fn PictureReadEnvironment(&self) -> &dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureReadEnvironment;
-
-    /// Pure split of independent external capability fields during this call.
-    /// Source host/tree/manager state is not lent to or retained by any facet.
-    fn WithPictureExternalParts(
-        &mut self,
-        callback: &mut dyn FnMut(
-            &dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureReadEnvironment,
-            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
-            &mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureTileServices,
-            &mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureMutationServices,
-            &mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationServices,
-            &mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureReleaseServices,
-        ),
-    ) ;
-
-    // Exact external native constructors at source HostImpl initializer points.
-    fn CreateChildLocalSurfaceIdAllocator(&mut self) -> crate::runtime::host_owners::ChildLocalSurfaceIdAllocator;
-    fn CreateAverageLagTrackingManager(&mut self) -> crate::runtime::host_owners::AverageLagTrackingManager;
-    fn CreateEventsMetricsManager(&mut self) -> crate::runtime::host_owners::EventsMetricsManager;
-    fn CreateTileManager(
-        &mut self,
-        owner: crate::cc::trees::layer_tree_impl::services::LayerTreeHostId,
-        runner: HostImplTaskRunnerId,
-        image_worker: std::sync::Arc<dyn compositor_values::task_runner::SequencedTaskRunner>,
-        task_limit: usize,
-        running_on_renderer: bool,
-        settings: crate::cc::tiles::tile_manager_settings::TileManagerSettings,
-    ) -> crate::cc::tiles::tile_manager::TileManager;
-    fn DefaultGlobalTileState(&self) -> crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority;
-    fn CreateFrameSorter(&mut self) -> crate::runtime::host_owners::FrameSorter;
-    fn CreateFrameTrackers(&mut self, single_threaded: bool) -> crate::runtime::host_metrics::FrameSequenceTrackers;
-    fn ResolveSequencedTaskRunner(
-        &self,
-        runner: HostImplTaskRunnerId,
-    ) -> std::sync::Arc<dyn compositor_values::task_runner::SequencedTaskRunner>;
-    fn RouteHostRepeatingClosure(&self, task: HostImplTask)
-        -> compositor_values::task_runner::RepeatingClosure;
-    fn CreateColorSpaceCache(&mut self, capacity: usize) -> crate::runtime::host_owners::ColorSpaceCache;
-    fn NewSequenceChecker(&self) -> crate::runtime::host_owners::SequenceChecker;
-    fn InvalidFrameSinkId(
-        &self,
-    ) -> crate::runtime::types::FrameSinkId;
-    fn CreateImageAnimationTaskRunner(
-        &mut self,
-        runner: HostImplTaskRunnerId,
-    ) -> Box<dyn compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationTaskRunner>;
-    fn CreateStubCompositorFrameReportingController(
-        &mut self,
-    ) -> Box<crate::runtime::host_metrics::ReportingController>;
-    fn CreateCompositorFrameReportingController(
-        &mut self,
-        should_report_histograms: bool,
-        id: i32,
-        is_trees_in_viz_client: bool,
-    ) -> Box<crate::runtime::host_metrics::ReportingController>;
-    fn ShouldScrollJankV4MetricReportAndroidAppJankStats(&self) -> bool;
-    fn ReportingSetScrollJankOsReporter(
-        &mut self,
-        controller: &mut crate::runtime::host_metrics::ReportingController,
-        owner: HostImplWeak,
-    );
-    fn CreateClientResourceProvider(
-        &mut self,
-        main: HostImplTaskRunnerId,
-        impl_runner: HostImplTaskRunnerId,
-        flush: HostImplTask,
-    ) -> Box<crate::runtime::host_owners::ClientResourceProvider>;
-    fn MutatorSetDelegate(
-        &mut self,
-        mutator: &mut crate::runtime::input::MutatorHost,
-        owner: Option<crate::cc::trees::layer_tree_impl::services::LayerTreeHostId>,
-    );
-    fn MutatorCreateEvents(
-        &mut self,
-        mutator: &mut crate::runtime::input::MutatorHost,
-    ) -> Box<crate::runtime::host_owners::MutatorEvents>;
-    fn AllocateLayerTreeIdentity(
-        &mut self,
-    ) -> (
-        crate::cc::trees::layer_tree_impl::services::LayerTreeId,
-        layerize_commit::property_tree_services::PropertyTreesOwnerId,
-    );
-    fn TraceHostCreated(&self, id: i32);
-    fn TraceHostDeleted(&self, id: i32);
-    fn ReportingSetFrameSorter(
-        &mut self,
-        controller: &mut crate::runtime::host_metrics::ReportingController,
-        sorter: &mut crate::runtime::host_owners::FrameSorter,
-    );
-    fn ReportingSetFrameSequenceTrackerCollection(
-        &mut self,
-        controller: &mut crate::runtime::host_metrics::ReportingController,
-        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
-    );
-    fn ReportingSetEventLatencyTracker(
-        &mut self,
-        controller: &mut crate::runtime::host_metrics::ReportingController,
-        owner: Option<crate::cc::trees::layer_tree_impl::services::LayerTreeHostId>,
-    );
-    fn TrackersUpdateSmoothMainThreadHistory(
-        &mut self,
-        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
-        modifier: i32,
-    );
-    fn TrackersSetCustomResultsAddedCallback(
-        &mut self,
-        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
-        callback: HostImplWeak,
-    );
-    fn ResourceProviderShutdownAndReleaseAllResources(
-        &mut self,
-        provider: &mut crate::runtime::host_owners::ClientResourceProvider,
-        client: &mut dyn HostUIResourceReleaseClient,
-    );
-    fn MutatorClearMutators(
-        &mut self,
-        mutator: &mut crate::runtime::input::MutatorHost,
-    );
-    fn ReportingClearFrameSequenceTrackerCollection(
-        &mut self,
-        controller: &mut crate::runtime::host_metrics::ReportingController,
-    );
-    fn MonotonicTimeNow(&self) -> compositor_scheduler::TimeTicks;
-    fn BrowserControlsFeatureEnabled(
-        &self,
-        feature: compositor_input::browser_controls::BrowserControlsFeature,
-    ) -> bool;
-    fn BindRenderFrameMetadataObserverToCurrentSequence(
-        &mut self,
-        observer: &mut crate::runtime::host_owners::RenderFrameMetadataObserver,
-    );
-    fn SetRecordRenderingStats(&mut self, stats: HostImplRenderingStatsId, enabled: bool);
-    fn ResourcePoolSetResourceUsageLimits(
-        &mut self,
-        pool: &mut crate::cc::resources::resource_pool::ResourcePool,
-        bytes: usize,
-        resources: usize,
-    );
-    fn DelegateSetNeedsPrepareTilesOnImplThread(&mut self, delegate: HostImplDelegateId);
-    fn FrameSinkWorkerContextProvider(
-        &self,
-        sink: HostImplFrameSinkId,
-    ) -> Option<HostImplContextProviderId>;
-    fn ClientBecameVisible(
-        &mut self,
-        provider: HostImplContextProviderId,
-    ) -> Box<crate::runtime::host_owners::ContextVisibility>;
-    fn ClientBecameNotVisible(
-        &mut self,
-        provider: HostImplContextProviderId,
-        visibility: Option<Box<crate::runtime::host_owners::ContextVisibility>>,
-    );
-    fn LockRasterContext(
-        &mut self,
-        provider: HostImplContextProviderId,
-    ) -> crate::runtime::host_owners::RasterContextLock;
-    fn WorkerClientBecameVisible(
-        &mut self,
-        lock: &mut crate::runtime::host_owners::RasterContextLock,
-    ) -> Box<crate::runtime::host_owners::ContextVisibility>;
-    fn WorkerClientBecameNotVisible(
-        &mut self,
-        lock: &mut crate::runtime::host_owners::RasterContextLock,
-        visibility: Option<Box<crate::runtime::host_owners::ContextVisibility>>,
-    );
-    fn DelegateSetNeedsCommitOnImplThread(
-        &mut self,
-        delegate: HostImplDelegateId,
-        reason: crate::runtime::input::BeginMainFrameReason,
-    );
-    fn DelegateRenewTreePriority(&mut self, delegate: HostImplDelegateId);
-    fn TraceCanDrawReason(&self, reason: &'static str);
-    fn ChildLocalSurfaceIdAllocatorCurrent<'a>(
-        &self,
-        allocator: &'a crate::runtime::host_owners::ChildLocalSurfaceIdAllocator,
-    ) -> &'a compositor_values::surface_id::LocalSurfaceId;
-    fn FrameSequenceTrackerActiveTypes(
-        &mut self,
-        trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
-    ) -> compositor_tree::commit_types::ActiveFrameSequenceTrackers;
-    fn TakeSavedEventsMetrics(
-        &mut self,
-        manager: &mut crate::runtime::host_owners::EventsMetricsManager,
-    ) -> Vec<crate::runtime::input::EventMetrics>;
-    fn SaveActiveEventMetrics(&mut self, manager: &mut crate::runtime::host_owners::EventsMetricsManager);
-    fn TrackersStartPinchZoom(&mut self, trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers);
-    fn TrackersStopPinchZoom(&mut self, trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers);
-    fn DelegateSetHasActiveThreadedScroll(&mut self, delegate: HostImplDelegateId, active: bool);
-    fn DelegateSetWaitingForScrollEvent(&mut self, delegate: HostImplDelegateId, waiting: bool);
-    fn NewContentForCheckerboardedScrollsEnabled(&self) -> bool;
-    fn NewContentForCheckerboardedScrollsPerScroll(&self) -> bool;
-    fn RenderFrameMetadataObserverDidEndScroll(
-        &mut self,
-        observer: &mut crate::runtime::host_owners::RenderFrameMetadataObserver,
-    );
-    fn DelegateSetDeferBeginMainFrameFromImpl(&mut self, delegate: HostImplDelegateId, defer: bool);
-    fn MutatorHasScrollLinkedAnimation(
-        &self,
-        mutator: &crate::runtime::input::MutatorHost,
-        scroller: compositor_input::input_types::ElementId,
-    ) -> bool;
-    fn SetDidScrollForMetrics(&mut self, manager: &mut crate::runtime::host_owners::EventsMetricsManager, did_scroll: bool);
-    fn DelegateSetNeedsOneBeginImplFrameOnImplThread(&mut self, delegate: HostImplDelegateId);
-    fn DelegateIsInsideDraw(&self, delegate: HostImplDelegateId) -> bool;
-    fn DelegateSetNeedsRedrawOnImplThread(&mut self, delegate: HostImplDelegateId);
-    fn ImageAnimationTraceEnabled(&self, event: &'static str) -> bool;
-    fn ImageAnimationTrace(
-        &mut self,
-        event: &'static str,
-        value: compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationTraceValue<'_>,
-    );
-    fn IsImplThread(&self, provider: HostImplTaskRunnerProviderId) -> bool;
-    fn SettingsFeatures(&self) -> &dyn compositor_scheduler::settings::LayerTreeSettingsFeatures;
-}
 
 /// Typed weak routing token; callbacks cannot own or recover a retained host.
 #[derive(Clone, Debug)]
@@ -394,19 +141,6 @@ pub enum HostImplTaskKind {
 pub struct HostImplTask {
     pub target: HostImplWeak,
     pub kind: HostImplTaskKind,
-}
-
-/// Immediate fields of the resident external tiles value; no copied policy.
-pub trait HostImplGlobalTileState {
-    fn set_tree_priority(&mut self, priority: crate::cc::tiles::tile_priority::TreePriority);
-    fn set_viewport_size(&mut self, size: Size);
-    fn hard_memory_limit_in_bytes(&self) -> usize;
-    fn soft_memory_limit_in_bytes(&self) -> usize;
-    fn num_resources_limit(&self) -> usize;
-    fn set_hard_memory_limit_in_bytes(&mut self, value: usize);
-    fn set_soft_memory_limit_in_bytes(&mut self, value: usize);
-    fn set_num_resources_limit(&mut self, value: usize);
-    fn set_memory_limit_policy(&mut self, value: compositor_resource::resource_types::TileMemoryLimitPolicy);
 }
 
 
@@ -548,29 +282,6 @@ pub trait HostUIResourceServices {
     fn RunsTasksInCurrentSequence(&self, runner: HostImplTaskRunnerId) -> bool;
 }
 
-/// Extra concrete-InputHandler primitive corresponding to the source static_cast.
-pub trait HostImplInputHandler {
-    fn set_external_pinch_gesture_active(&mut self, active: bool);
-    fn pinch_gesture_active(&self) -> bool;
-    fn set_force_smooth_wheel_scrolling_for_testing(&mut self, enabled: bool);
-}
-impl HostImplInputHandler for crate::cc::input::input_handler::InputHandler {
-    fn set_external_pinch_gesture_active(&mut self, active: bool) {
-        crate::cc::input::input_handler::InputHandler::set_external_pinch_gesture_active(
-            self, active,
-        );
-    }
-
-    fn pinch_gesture_active(&self) -> bool {
-        crate::cc::input::input_handler::InputHandler::pinch_gesture_active(self)
-    }
-
-    fn set_force_smooth_wheel_scrolling_for_testing(&mut self, enabled: bool) {
-        crate::cc::input::input_handler::InputHandler::set_force_smooth_wheel_scrolling_for_testing(
-            self, enabled,
-        );
-    }
-}
 
 // Compatibility name for callers that predate the canonical source module.
 // The value itself is the translated cc/layers/draw_mode.h type.
@@ -597,7 +308,7 @@ pub enum HostAnimationSequence {
 }
 pub use compositor_layers::cc::layers::layer_impl::layer_tree_host_impl::HostTraceValue;
 
-// Merge these method declarations into HostImplServices.
+// Animation-host operations of the injected services (CpuHostServices delegates).
 pub trait HostImplHServices {
     fn MutatorHasImplOnlyScrollAnimatingElement(
         &self,
@@ -746,7 +457,7 @@ impl<V: HostTraceValue> compositor_draw::frame_data_boundary::FrameDataTraceJson
         self.0.ToFormattedJSON()
     }
 }
-pub struct HostFrameTraceServices<'a>(pub &'a dyn HostImplServices);
+pub struct HostFrameTraceServices<'a>(pub &'a crate::runtime::host_services::CpuHostServices);
 impl compositor_draw::frame_data_boundary::FrameDataTraceServices
     for HostFrameTraceServices<'_>
 {
@@ -1052,26 +763,6 @@ impl Default for HostHitTestRegionList {
         }
     }
 }
-// Source consumers: cc/trees/layer_tree_host_impl.cc:3780-3930. Each query reads
-// the current native layer; this facade does not cache/copy a SurfaceLayer.
-pub trait HostImplHitTestLayer {
-    fn draws_content(&self) -> bool;
-    /// Source IsSurfaceLayer()/static_cast<SurfaceLayerImpl*> share one actual
-    /// subtype projection. Non-surface layers do not invent surface fields.
-    fn AsHitTestSurfaceLayer(&self) -> Option<&dyn HostHitTestSurfaceLayer>;
-    fn is_clipped(&self) -> bool;
-}
-pub trait HostHitTestSurfaceLayer {
-    fn has_pointer_events_none(&self) -> bool;
-    fn surface_hit_testable(&self) -> bool;
-    fn surface_range_is_valid(&self) -> bool;
-    fn surface_range_end(&self) -> &crate::runtime::types::SurfaceId  ;
-}
-// Source dependency: components/viz/common/surfaces/surface_id.h frame_sink_id().
-pub trait HostHitTestSurfaceId {
-    type FrameSinkId;
-    fn frame_sink_id(&self) -> Self::FrameSinkId;
-}
 // Source dependency: gpu/config/gpu_feature_info.h:27-34.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -1113,7 +804,7 @@ pub trait HostRasterContextLock {
     fn avoid_stencil_buffers(&self) -> bool;
     fn BestSupportedRenderbufferFormat(&self) -> compositor_resource::resource_types::SharedImageFormat;
 }
-// Extend HostImplServices with this live facet. No callback below makes cc state
+// A live facet of the injected CpuHostServices. No callback below makes cc state
 // decisions; canonical frame/damage/input/animation code owns all sequencing.
 pub trait HostImplEServices {
     fn ScaleToEnclosingRect(&self, rect: Rect, scale: f32) -> Rect;
@@ -1267,7 +958,7 @@ pub trait HostImplFServices {
     ) -> Box<crate::runtime::host_owners::RasterBufferProvider>;
 }
 // This trace-only live adapter has no main-thread layer owner or fallback path.
-pub struct HostPendingSynchronizationTrace<'a>(pub &'a dyn HostImplServices);
+pub struct HostPendingSynchronizationTrace<'a>(pub &'a crate::runtime::host_services::CpuHostServices);
 impl layerize_commit::main_callbacks::SynchronizationTrace
     for HostPendingSynchronizationTrace<'_>
 {
@@ -1605,42 +1296,7 @@ pub mod host_impl_chunk_c {
         fn stable_id(&self) -> PaintImageId;
     }
     pub use compositor_layers::cc::layers::layer_impl::layer_tree_host_impl::HostDisplayItemList;
-    // A resident paint-owned tile, not a copied tiling/tree record.
-    // Source dependency: cc/tiles/tile.h:94,126,169; cc/tiles/picture_layer_tiling.h:435.
-    pub trait HostTile {
-        fn tiling_id(&self) -> Option<compositor_tile::tile_types::PictureLayerTilingId>;
-        fn layer_id(&self) -> i32;
-        fn required_for_draw(&self) -> bool;
-    }
-    pub trait HostTileLayer {
-        fn NotifyTileStateChanged(
-            &mut self,
-            tile: &crate::cc::tiles::tile::Tile,
-            update_damage: bool,
-            context: &mut crate::runtime::layer_context::PictureContext<'_>,
-        );
-    }
     pub use compositor_layers::cc::layers::layer_impl::layer_tree_host_impl::PictureLayerDisplayRead;
-    /// Vtable on the actual resident PictureLayerTilingState. The external Viz
-    /// serializer only reads these native geometry getters; no fields are copied.
-    pub trait HostDisplayTileTiling {
-        fn raster_translation(&self) -> &layerize_commit::geometry::Vector2dF;
-        fn raster_scale(&self) -> &layerize_commit::geometry::Vector2dF;
-        fn tile_size(&self) -> layerize_commit::geometry::Size;
-        fn tiling_rect(&self) -> &layerize_commit::geometry::Rect;
-    }
-    pub trait HostTilePictureLayer: PictureLayerDisplayRead {
-        fn ResidentDisplayTiling(
-            &self,
-            id: compositor_tile::tile_types::PictureLayerTilingId,
-        ) -> Option<&dyn HostDisplayTileTiling>;
-        fn should_batch_updated_tiles(&self) -> bool;
-        /// Pure live query on this PictureLayerImpl's own resident tiling set.
-        fn ResidentTilingTree(
-            &self,
-            id: compositor_tile::tile_types::PictureLayerTilingId,
-        ) -> Option<WhichTree>;
-    }
     // Source dependency: components/viz/common/view_transition_element_resource_id.h.
     pub type HostViewTransitionElementResourceRects =
         HashMap<ViewTransitionElementResourceId, RectF>;
@@ -1667,7 +1323,7 @@ pub mod host_impl_chunk_c {
             &mut self,
             context: &mut crate::runtime::host_owners::LayerContext,
             layer: &dyn PictureLayerDisplayRead,
-            tiling: &dyn HostDisplayTileTiling,
+            tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState,
             tile: &crate::cc::tiles::tile::Tile,
             provider: &mut crate::runtime::host_owners::ClientResourceProvider,
             sink: HostImplFrameSinkId,
@@ -1747,7 +1403,7 @@ pub mod host_impl_chunk_c {
     }
 
     // Move the existing MainThreadTaskRunner/ImplThreadTaskRunner/HasImplThread
-    // declarations from HostImplServices into this shared narrow base facet. The
+    // declarations from CpuHostServices into this shared narrow base facet. The
     // full service contract inherits it; do not duplicate same-named methods.
     pub trait HostImplTaskRunnerServices {
         fn MainThreadTaskRunner(
@@ -1764,7 +1420,7 @@ pub mod host_impl_chunk_c {
         ) -> bool;
     }
     // HostImplCServices extends this narrow facet. Move FrameSinkContextProvider
-    // from HostImplServices here as well. Native binding splits this capability
+    // from CpuHostServices here as well. Native binding splits this capability
     // from the sink operation; it never manufactures a second full services owner.
     pub trait HostImplResourceReturnServices: HostImplTaskRunnerServices {
         fn FrameSinkContextProvider(
@@ -1858,7 +1514,7 @@ pub mod host_impl_chunk_g {
         );
     }
     // Split actual native sink operation state from its independent callback
-    // services. The callback facet exposes no full HostImplServices interface, no
+    // services. The callback facet exposes no full CpuHostServices interface, no
     // native owner copy, and no duplicate resource policy/state implementation.
     pub struct HostFrameSinkAccess<'a> {
         pub sink: &'a mut dyn HostFrameSinkOperations,
@@ -2043,7 +1699,7 @@ mod host_impl_tree_host {
     use super::*;
     // Extra external capabilities required by canonical LayerTreeImpl TreeHost.
     // No source algorithm/state decision is defined here. Merge as a supertrait
-    // of HostImplServices after review; all references are live service outputs.
+    // of CpuHostServices after review; all references are live service outputs.
     pub trait HostImplTreeHostServices {
         fn SelectionEdgeVisibilityUsesFullEdge(&self) -> bool;
         fn ViewTransitionCaptureAndDisplay(&self) -> bool;
@@ -2095,7 +1751,7 @@ pub use host_impl_tree_host::*;
 /// External environment reads and metric/trace sinks used by canonical
 /// cc/input/input_handler.cc. This facet owns no input state, task runner,
 /// clock or feature implementation. Each call reads the current environment.
-/// Now uses HostImplServices::MonotonicTimeNow; scroll reasons and metric
+/// Now uses CpuHostServices::MonotonicTimeNow; scroll reasons and metric
 /// sampling reuse HostImplBServices instead of adding duplicate capabilities.
 pub trait HostImplInputEnvironmentServices {
     fn InputFeatureEnabled(&self, feature: compositor_input::input_handler_types::InputFeature) -> bool;
@@ -2432,7 +2088,7 @@ pub trait HostColorContextServices {
         sink: HostImplFrameSinkId,
     ) -> Option<HostImplContextProviderId>;
 }
-impl HostColorContextServices for dyn HostImplServices + '_ {
+impl HostColorContextServices for crate::runtime::host_services::CpuHostServices {
     fn FrameSinkContextProvider(
         &self,
         sink: HostImplFrameSinkId,

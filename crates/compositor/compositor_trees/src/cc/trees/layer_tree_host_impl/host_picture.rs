@@ -2,7 +2,6 @@
 //! contexts. No private host facade or owner backpointer crosses this boundary.
 use crate::cc::trees::layer_tree_host_impl::services::HostImplDelegateId;
 use crate::cc::trees::layer_tree_host_impl::services::HostImplFrameSinkId;
-use crate::cc::trees::layer_tree_host_impl::services::HostImplServices;
 use crate::cc::trees::layer_tree_impl::services::LayerTreeHostId;
 use crate::cc::trees::layer_tree_impl::services::LayerTreeId;
 use crate::cc::{
@@ -51,7 +50,7 @@ pub struct HostPictureFields<'a> {
     /// None is the source's genuinely absent input_delegate_ before creation;
     /// input-triggered draw always supplies Some(actual borrowed View).
     pub input_view: Option<InputHandlerView<'a>>,
-    pub services: &'a mut dyn HostImplServices,
+    pub services: &'a mut crate::runtime::host_services::CpuHostServices,
     pub ui_resources: &'a dyn HostUIResourceRead,
 }
 

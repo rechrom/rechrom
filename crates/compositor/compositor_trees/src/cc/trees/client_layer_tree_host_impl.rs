@@ -149,7 +149,7 @@ impl ClientLayerTreeHostImpl {
         priority: crate::cc::tiles::tile_priority::TreePriority,
         context: &mut ClientHostContext<'_>,
     ) {
-        self.base.global_tile_state_.set_tree_priority(priority);
+        self.base.global_tile_state_.tree_priority = priority;
         self.base
             .DidModifyTilePriorities(false, &mut context.Base());
     }

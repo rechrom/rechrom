@@ -10,7 +10,6 @@ pub mod frame;
 pub mod frame_sink;
 pub use compositor_layers::runtime::geometry;
 pub mod host;
-pub mod host_layer;
 pub mod host_metrics;
 pub mod host_owners;
 pub mod host_picture;

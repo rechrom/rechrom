@@ -106,7 +106,7 @@ impl HostImplCServices for ResourceServices {
         &mut self,
         _: &mut LayerContext,
         _: &dyn PictureLayerDisplayRead,
-        _: &dyn HostDisplayTileTiling,
+        _: &PictureLayerTilingState,
         _: &Tile,
         _: &mut ClientResourceProvider,
         _: HostImplFrameSinkId,
