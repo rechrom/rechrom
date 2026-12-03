@@ -1484,3 +1484,277 @@ fn style_three_doors() {
 
     assert!(violations.is_empty(), "Style three doors (AGENTS.md 1.3 Style):\n{}", violations.join("\n"));
 }
+
+/// Root items of the `layerize` facade other engines may name (AGENTS.md
+/// 1.3 Layerize): the engine. Its doors (`new`, `Apply`, `Update`, `Query`,
+/// `Shutdown`, and `CreateVideoSurfaceForeignLayer` for now) are methods on
+/// it; the values they carry live in the topics.
+const LAYERIZE_DOORS: &[&str] = &["LayerizeEngine"];
+
+/// Topic modules of the `layerize` facade other engines may name: the
+/// `LayerizeMutation` / `LayerizeUpdateInput` values, the `LayerizeQuery`
+/// read view, the ProxyMain host and the boundary-6 commit vocabulary.
+const LAYERIZE_TOPICS: &[&str] = &["mutation", "queries", "host", "commit"];
+
+/// Topics of the facade the impl side (`crates/compositor/**`) may name:
+/// only the commit vocabulary (boundary 6; also
+/// crates/layerize/tests/layerize_boundary.rs).
+const LAYERIZE_COMPOSITOR_TOPICS: &[&str] = &["commit"];
+
+// ---------------------------------------------------------------------------
+// Layerize package names. ADJUST AT THE L3 MERGE to the crates the layerize
+// split actually created (directories under crates/layerize with their own
+// Cargo.toml). Names listed here but absent on disk are the planned split and
+// are tolerated; a package on disk that is not listed fails.
+// ---------------------------------------------------------------------------
+
+/// The Layerize packages, lowest first: the boundary-6 commit vocabulary
+/// root, the cc main layers / LayerTreeHost, Blink's compositing and raster
+/// invalidation (PaintArtifactCompositor), then the `layerize` facade (last).
+/// A package names only packages before it, so none names the facade.
+const LAYERIZE_ORDER: &[&str] = &["layerize_commit", "layerize_cc", "layerize_pac", "layerize"];
+
+/// The commit vocabulary package the impl side may depend on directly
+/// (cc/trees/commit_state.h, proxy_main.h, proxy_impl.h).
+const LAYERIZE_COMMIT_PACKAGE: &str = "layerize_commit";
+
+/// cc shared-root names the Layerize family names but does not declare.
+/// They are cc value capabilities, not an adapter layer.
+const LAYERIZE_SHARED_ROOT_NAMES: &[&str] = &[
+    // cc_paint (cc/paint): the Skia record value capability over SkRegion.
+    "RecordSkiaBackend",
+    // cc_paint (cc/paint/solid_color_analyzer.cc): the CPU solid-color
+    // analysis value.
+    "CpuSolidColorBackend",
+    // compositor_tree (cc/base/region.h): the SkRegion value capability of
+    // cc::Region / InvalidationRegion.
+    "SkRegionBackend",
+];
+
+/// Impl-family names the commit vocabulary keeps until the Compositor plan
+/// (`// Kept: impl family (compositor plan)` in crates/layerize): the
+/// compositor's LayerImpl family still implements `CommitTypes` and names
+/// `CommitState<B>` over its `Main`, and its `CpuCompositorTypes<R>` is
+/// generic over its Skia value backend. The main side names none of them as
+/// a generic.
+const LAYERIZE_KEPT_IMPL_FAMILY_NAMES: &[&str] = &[
+    // The one concrete commit family (commit/commit_family.rs).
+    "CommitFamily",
+    // `CommitTypes::RegionBackend` (commit/commit_state.rs).
+    "RegionBackend",
+    // Skia value facets bounding the compositor's R (commit/skia_value_backend.rs).
+    "MainSkiaBackend",
+    "PaintSkiaBackend",
+];
+
+/// Leftover adapter-style names in the Layerize family. Remove an entry in
+/// the commit that removes the name; do not add one.
+const LAYERIZE_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
+    // Alias of CommitFamily the compositor still names (`SyncMain`,
+    // `compositor::MainFamily`).
+    "MainFamily", // TODO(compositor plan): name CommitFamily, drop the alias
+    // cc::AnimationHost callback structs over compositor_animation traits
+    // (commit/animation_host.rs; cc/animation/animation_host.cc).
+    "ElementAnimationsAdapter",    // TODO(compositor plan): remove
+    "TimelineTickAdapter",         // TODO(compositor plan): remove
+    "WorkletTickAdapter",          // TODO(compositor plan): remove
+    "TimelineActivationAdapter",   // TODO(compositor plan): remove
+    "AnimationStateUpdateAdapter", // TODO(compositor plan): remove
+    "AnimationActivationAdapter",  // TODO(compositor plan): remove
+    "TimelinePropertyPushAdapter", // TODO(compositor plan): remove
+    "TimeUpdatedEventAdapter",     // TODO(compositor plan): remove
+    // cc/trees/draw_property_utils.cc:858-885 clip-tree update over the
+    // generic impl family (commit/draw_property_utils.rs).
+    "ClipTreeUpdateAdapter", // TODO(compositor plan): remove
+    // PaintArtifactCompositor::Update's full and fast-path walks
+    // (paint_artifact_compositor.cc Update / UpdateRepaintedLayers).
+    "FullUpdateAdapter",     // TODO(layerize-three-doors): inline into PaintArtifactCompositor
+    "FastPathUpdateAdapter", // TODO(layerize-three-doors): inline into PaintArtifactCompositor
+];
+
+/// Files of the Layerize family (path relative to `crates/layerize`,
+/// matched as a path suffix so it survives the split) that may allow
+/// `dead_code`. Remove an entry when its allowance goes.
+const LAYERIZE_DEAD_CODE_ALLOWANCES: &[&str] = &[
+    // `const _` compile-time Send + Sync assertions whose helper fns are
+    // never called.
+    "src/layerize_engine.rs",
+    "src/layerize_engine/doors.rs",
+    // `#[cfg(test)]` fixtures (Blink paint_property_test_helpers.h,
+    // test_paint_artifact.h); not every test uses every helper.
+    "src/testing.rs",
+];
+
+/// Whether `layerize::<segment>` may be named outside `crates/layerize/**`.
+fn layerize_item_allowed(segment: &str, in_test: bool) -> bool {
+    LAYERIZE_DOORS.contains(&segment) || LAYERIZE_TOPICS.contains(&segment) || (in_test && segment == "testing")
+}
+
+/// Whether `layerize::<segment>` may be named from `crates/compositor/**`.
+fn layerize_compositor_item_allowed(segment: &str, _in_test: bool) -> bool {
+    LAYERIZE_COMPOSITOR_TOPICS.contains(&segment)
+}
+
+/// The Layerize engine's three doors (AGENTS.md 1.3 Layerize):
+///
+/// (a) outside `crates/layerize/**`, Rust source names the `layerize` facade
+///     only through `LAYERIZE_DOORS`, `LAYERIZE_TOPICS` and
+///     `layerize::testing` in test code (the rules of `paint_three_doors`);
+///     `crates/compositor/**` names only `layerize::commit`. No outside
+///     manifest depends on an internal Layerize package, except that
+///     `crates/compositor/**` may depend on `LAYERIZE_COMMIT_PACKAGE`;
+/// (b) `crates/layerize` has no adapter layer: no `*Backend`, `*Family`,
+///     `*Adapter`, `*Collaborators`, `Production*` or `Persistent*` names
+///     and no `adapter` module, beyond the cc shared-root names, the kept
+///     impl-family names and the listed leftovers; no `dead_code` allowance
+///     outside `LAYERIZE_DEAD_CODE_ALLOWANCES`;
+/// (c) the Layerize packages follow `LAYERIZE_ORDER` one way (facade ->
+///     pac -> cc -> commit) and none names the facade.
+#[test]
+fn layerize_three_doors() {
+    let family_root = normalize(&root().join("crates/layerize"));
+    let compositor_root = normalize(&root().join("crates/compositor"));
+    let facade = "layerize";
+    let mut violations = Vec::new();
+
+    // The family's packages, by directory.
+    let mut family_manifests = Vec::new();
+    manifests_under(&family_root, &mut family_manifests);
+    let family: BTreeMap<PathBuf, String> = family_manifests
+        .iter()
+        .map(|manifest| (normalize(manifest.parent().unwrap()), manifest_path_deps(manifest).0))
+        .collect();
+    assert!(family.values().any(|name| name == facade), "crates/layerize has no `layerize` facade package");
+
+    // (c) Every Layerize package is listed and names only earlier ones.
+    let layerize_engine = ENGINES.iter().find(|engine| engine.name == "Layerize").expect("Layerize engine");
+    for name in family.values() {
+        if !LAYERIZE_ORDER.contains(&name.as_str()) {
+            violations.push(format!("{name}: not in LAYERIZE_ORDER; add it in its layer"));
+        }
+        if !layerize_engine.facades.contains(&name.as_str()) && !layerize_engine.internals.contains(&name.as_str()) {
+            violations.push(format!("{name}: not a Layerize package in ENGINES"));
+        }
+    }
+    for manifest in &family_manifests {
+        let (name, deps) = manifest_path_deps(manifest);
+        let rank = LAYERIZE_ORDER.iter().position(|other| *other == name);
+        for to in deps.iter().filter_map(|dep| family.get(dep)) {
+            let to_rank = LAYERIZE_ORDER.iter().position(|other| *other == to.as_str());
+            match (rank, to_rank) {
+                (Some(rank), Some(to_rank)) if to_rank < rank => {}
+                _ => violations.push(format!("{name} -> {to}: Layerize packages name only packages below them")),
+            }
+        }
+    }
+
+    // (a) Outside manifests: no internal Layerize package (the impl side
+    // may take the commit vocabulary root); outside source: the facade only
+    // through its doors and topics.
+    let mut manifests = Vec::new();
+    for top in ["crates", "apps", "tools"] {
+        manifests_under(&root().join(top), &mut manifests);
+    }
+    let mut found = Vec::new();
+    for manifest in manifests {
+        let dir = normalize(manifest.parent().unwrap());
+        if dir.starts_with(&family_root) {
+            continue;
+        }
+        let in_compositor = dir.starts_with(&compositor_root);
+        let (from, deps) = manifest_path_deps(&manifest);
+        let mut names_facade = false;
+        for to in deps.iter().filter_map(|dep| family.get(dep)) {
+            if to == facade {
+                names_facade = true;
+            } else if !(in_compositor && to == LAYERIZE_COMMIT_PACKAGE) {
+                violations.push(format!(
+                    "{from} -> {to}: outside Layerize, depend on the `layerize` facade only \
+                     (crates/compositor may take `{LAYERIZE_COMMIT_PACKAGE}`)"
+                ));
+            }
+        }
+        if !names_facade {
+            continue;
+        }
+        let allowed: &dyn Fn(&str, bool) -> bool = if in_compositor {
+            &layerize_compositor_item_allowed as &dyn Fn(&str, bool) -> bool
+        } else {
+            &layerize_item_allowed
+        };
+        let mut files = Vec::new();
+        crate_rust_files(&dir, &mut files);
+        for file in files {
+            check_facade_names(&file, facade, allowed, &mut found);
+        }
+    }
+    if !found.is_empty() {
+        violations.push(format!(
+            "outside crates/layerize, name the layerize facade only through its doors (layerize::{{{}}}) and \
+             topics (layerize::{{{}}}::..; layerize::testing only in tests); crates/compositor names only \
+             layerize::{{{}}}:",
+            LAYERIZE_DOORS.join(", "),
+            LAYERIZE_TOPICS.join(", "),
+            LAYERIZE_COMPOSITOR_TOPICS.join(", ")
+        ));
+        violations.extend(found);
+    }
+
+    // (b) No adapter names, no adapter module and no unlisted dead_code in
+    // the family.
+    let mut files = Vec::new();
+    all_rust_files(&family_root, &mut files);
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("read Rust source");
+        let relative = file
+            .strip_prefix(&family_root)
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        if relative.split('/').any(|part| part == "adapter" || part == "adapter.rs") {
+            violations.push(format!("{}: no `adapter` module in crates/layerize", file.display()));
+        }
+        let dead_code_allowed = LAYERIZE_DEAD_CODE_ALLOWANCES
+            .iter()
+            .any(|entry| relative == *entry || relative.ends_with(&format!("/{entry}")));
+        for (number, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            if code.contains("dead_code") && !dead_code_allowed {
+                violations.push(format!(
+                    "{}:{}: no `dead_code` allowance in crates/layerize",
+                    file.display(),
+                    number + 1
+                ));
+            }
+            let tokens: Vec<&str> =
+                code.split(|c: char| !is_ident_char(c)).filter(|token| !token.is_empty()).collect();
+            for (index, token) in tokens.iter().enumerate() {
+                if *token == "mod" && tokens.get(index + 1) == Some(&"adapter") {
+                    violations.push(format!("{}:{}: no `adapter` module in crates/layerize", file.display(), number + 1));
+                }
+                let upper_after = |prefix: &str| {
+                    token.strip_prefix(prefix).and_then(|rest| rest.chars().next()).is_some_and(char::is_uppercase)
+                };
+                let adapter = token.ends_with("Backend")
+                    || token.ends_with("Family")
+                    || token.ends_with("Adapter")
+                    || token.ends_with("Collaborators")
+                    || upper_after("Production")
+                    || upper_after("Persistent");
+                if adapter
+                    && !LAYERIZE_SHARED_ROOT_NAMES.contains(token)
+                    && !LAYERIZE_KEPT_IMPL_FAMILY_NAMES.contains(token)
+                    && !LAYERIZE_ADAPTER_NAME_ALLOWANCES.contains(token)
+                {
+                    violations.push(format!(
+                        "{}:{}: `{token}`: no backend / family / adapter / collaborator / Persistent / Production \
+                         names in crates/layerize; name the Blink or cc class",
+                        file.display(),
+                        number + 1
+                    ));
+                }
+            }
+        }
+    }
+
+    assert!(violations.is_empty(), "Layerize three doors (AGENTS.md 1.3 Layerize):\n{}", violations.join("\n"));
+}

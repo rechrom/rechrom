@@ -45,7 +45,7 @@ URL / input
   -> Style       style_*
   -> Layout      layout (facade) over layout_base, layout_*
   -> Paint       prepaint, paint_*
-  -> Layerize    layerize, compositor_layerize   (cc main side: PaintArtifactCompositor, LayerTreeHost, commit)
+  -> Layerize    layerize, layerize_*            (cc main side: PaintArtifactCompositor, LayerTreeHost, commit)
   -> Compositor  compositor, compositor_*        (cc impl side: layers, tiles, raster scheduling, draw)
   -> Viz         viz                 (surface aggregation, display scheduling)
   -> Renderer    renderer, renderer_skia
@@ -77,8 +77,8 @@ document thread and pushes its artifact inside `ProxyMain::BeginMainFrame`; no
 | 2 | DOM → Style | Doors on `style::StyleEngine`: `Apply(&mut DOM, StyleMutation) -> LifecycleInvalidation` for every outside input (media values, font metrics, theme, interaction and page-focus state, ...; Blink `StyleEngine::MediaQueryAffectingValueChanged` and friends) and `Update(&mut DOM) -> Result<StyleUpdateResult, DocumentStyleError>` for the lifecycle (Blink `Document::UpdateStyleAndLayoutTree`); `UpdateForElement` resolves one script-queried element (`Element::EnsureComputedStyle`); `Query()` is the borrowed read view. | Style reads the live DOM, its sheets and the media values `Apply` stored, and stores each `ComputedStyle` owner on its element. |
 | 3 | Style → Layout | `layout::LayoutEngine::ApplyMutation(LayoutMutation<'_>)` then `Layout()`; the `LayoutMutation::TreeUpdate(&mut dyn FnMut(&mut LayoutTreeUpdate))` variant lends Layout's tree builder for one synchronous attach transaction. Side commands (form controls, selection, scroll, pointer, event registry) are `LayoutMutation` family variants; engine queries are borrowed `layout::views::*` views. | DOM's `LayoutTreeBuilder` attaches layout objects in place, sharing the same `ComputedStyle` owner. |
 | 4 | Layout → Paint | Two doors on `PaintEngine`: `Apply(PaintMutation) -> LifecycleInvalidation` for every outside input (resources, viewport, cc layers, deferred property updates, scroll offsets) and `Update(PaintUpdateInput { layout, frames, editing, lifecycle, document }, Until) -> PaintUpdateResult` for the lifecycle (Blink `LocalFrameView::UpdateLifecyclePhases(target)`); Paint chooses how PrePaint starts from its own state. `LayoutPaintOutput` wraps a `LayoutResultHandle`, walked with `PaintFragmentCursor`. | Paint walks the resident fragments and their attached Paint sidecars in place. |
-| 5 | Paint → Layerize | `LayerizeEngine` runs Blink's `PaintArtifactCompositor::Update` over the `PaintArtifact`, viewport and scroll translations (Blink `LocalFrameView::PushPaintArtifactToCompositor`), then cc's `UpdateLayers` / `WillCommit`. | Borrowed artifact on the document sequence. |
-| 6 | Layerize → Compositor | `layerize::commit`: impl → main `BeginMainFrame` with impl deltas as values; main → impl `ReadyToCommit(CommitState)` or `BeginMainFrameAborted`; impl `FinishCommit` pushes dirty main-layer and animation properties through the push-target traits. | `CommitState` moved (cc property trees as a value inside it); main layers stay on main and are borrowed through `ThreadUnsafeCommitState` while main is parked (`ProtectedCommitLease`, `CompletionEvent`); display lists and paint records share their existing `Arc`. `compositor` may use only `layerize::commit`; `layerize` never depends on `compositor`. |
+| 5 | Paint → Layerize | Doors on `layerize::LayerizeEngine`: `Apply(LayerizeMutation) -> LifecycleInvalidation` for every outside input and `Update(LayerizeUpdateInput { artifact }) -> Result<LayerizeUpdateResult, LayerizeError>`, which runs Blink's `PaintArtifactCompositor::Update` over the `PaintArtifact`, viewport and scroll translations (Blink `LocalFrameView::PushPaintArtifactToCompositor`); cc's `UpdateLayers` / `WillCommit` run inside `ProxyMain::BeginMainFrame`; `Query()` is the borrowed read view. The Page names only `layerize::{LayerizeEngine, mutation, queries, host, commit}`. | Borrowed artifact on the document sequence. |
+| 6 | Layerize → Compositor | `layerize::commit` (the ProxyMain side is `layerize::host`; commit deferral is `ProxyMain::Start/StopDeferringCommits`): impl → main `BeginMainFrame` with impl deltas as values; main → impl `ReadyToCommit(CommitState)` or `BeginMainFrameAborted`; impl `FinishCommit` pushes dirty main-layer and animation properties through the push-target traits. | `CommitState` moved (cc property trees as a value inside it); main layers stay on main and are borrowed through `ThreadUnsafeCommitState` while main is parked (`ProtectedCommitLease`, `CompletionEvent`); display lists and paint records share their existing `Arc`. `compositor` may use only `layerize::commit`; `layerize` never depends on `compositor`. |
 | 7 | Compositor → Viz | `CompositorFrame { metadata, render_pass_list, resource_list }`, plus frame-scoped raster read leases; Viz returns `FrameSubmission` with returned resources. | Frame moved. |
 | 8 | Viz → Renderer | `Aggregate(DeviceRect, &[SurfacePlacement]) -> VizOutput` (an `AggregatedFrame` of `AggregatedRenderPass`es). | Aggregate moved. |
 | 9 | Renderer → display | `HostOutput::Render(&mut VizOutput, B::Target) -> (RenderUpdate, B::Target)`; backend injected through `DirectRendererBackend`. | Borrowed host render target; the host presents. |
@@ -322,25 +322,47 @@ outlive their former packages so traces stay comparable.
   PaintArtifactCompositor update crosses to Layerize as the artifact's
   `property_tree_update_generation`, never by comparing nodes.
 
-**Layerize** (`layerize`, with `compositor_layerize` under
-`crates/layerize/`): cc's main side, `LayerizeEngine`. Blink
+**Layerize** (`crates/layerize/`): cc's main side. `layerize` is the facade
+and lifecycle owner (`LayerizeEngine`) over `layerize_pac` (Blink
+platform/graphics/compositing and raster invalidation:
 `PaintArtifactCompositor`, `PropertyTreeManager`, `PaintChunksToCcLayer`,
-`ContentLayerClientImpl`, `PendingLayer`, cc main layers, the main `LayerTreeHost`, the main `AnimationHost`, scroll callbacks
-and `ProxyMain`. Its public `layerize::commit` module is the commit vocabulary
-shared with the impl side (`CommitState`, `ThreadUnsafeCommitState`, cc
-property trees, cc paint records and display lists, proxy messages,
-`CompletionEvent`, push-target traits, `LayerizeFamily` and its one
-concrete `CommitFamily`, and the cc owners
-both hosts hold: the one `AnimationHost` class for the main and the impl
-instance, `MutatorHost`, `SwapPromise`, UI-resource and view-transition
-requests). Main code is generic
-over `F: LayerizeFamily` only; the impl family names `CommitFamily` as its
-`Main`, whose associated-type bounds alone equate the main values with its
-own (impl code never bounds `Main` by `LayerizeFamily`). Blink paint
-property nodes are read only here.
-Layerize packages depend only on the cc shared roots (below), never on a
-Compositor impl package or the `compositor` facade. Guard:
-`crates/layerize/tests/layerize_boundary.rs`.
+`ContentLayerClientImpl`, `PendingLayer`, `RasterInvalidator`) →
+`layerize_cc` (cc main layers, the main `LayerTreeHost`, scroll callbacks
+and `ProxyMain`) → `layerize_commit` (the commit vocabulary). Each package
+names only packages after it and none names the facade.
+`LayerizeEngine` has three doors: `Apply(LayerizeMutation) ->
+LifecycleInvalidation` (every outside input), `Update(LayerizeUpdateInput {
+artifact }) -> Result<LayerizeUpdateResult, LayerizeError>` (Blink
+`LocalFrameView::PushPaintArtifactToCompositor` →
+`PaintArtifactCompositor::Update`) and `Query()` (a
+`layerize::queries::LayerizeQuery` view), plus construction, `Shutdown`
+and, for now, `CreateVideoSurfaceForeignLayer`. The other public topics are
+`layerize::host` (`ProxyMain`, `ProxyMainEndpoint`, `ProxyMainClient`,
+`MainFrameClient`, `MainFrameResult`, `MainHostParams`,
+`CreateMainHostParams`; commit deferral is
+`ProxyMain::Start/StopDeferringCommits`) and `layerize::commit`, the
+commit vocabulary shared with the impl side (`CommitState`,
+`ThreadUnsafeCommitState`, cc property trees, cc paint records and display
+lists, proxy messages, `CompletionEvent`, push-target traits, the one
+concrete `CommitFamily`, and the cc owners both hosts hold: the one
+`AnimationHost` class for the main and the impl instance, `MutatorHost`,
+`SwapPromise`, UI-resource and view-transition requests). There is no
+adapter or backend layer and no family generic on the main side: main code
+names the concrete cc and Blink types (Skia values are `SkRegion`). The
+commit traits the compositor's impl family implements (`CommitTypes`,
+`CommitStateTypes`, the push-target and Skia value facets) remain, marked
+`// Kept: impl family (compositor plan)`, until the Compositor plan. Blink
+paint property nodes are read only here.
+Outside `crates/layerize` code names only the doors and the
+`layerize::{mutation, queries, host, commit}` topics (`layerize::testing`
+in tests); the compositor names only the commit vocabulary and may depend
+on `layerize_commit` directly. Layerize packages depend only on the cc
+shared roots (below), never on a Compositor impl package or the
+`compositor` facade. `tools/crate_ladder` (`layerize_three_doors`) and
+`crates/layerize/tests/layerize_boundary.rs` enforce it. Trace categories:
+`layerize` (`Layerize.*` spans: ProxyMain, LayerTreeHost, PictureLayer and
+RecordingSource updates) and `compositor.layerize` (PaintArtifactCompositor
+full and fast-path updates, pending layers, property-tree conversion).
 
 **Compositor**: cc's impl side, two loops driven by `compositor_scheduler`
 (BeginFrame state machine; commit, activation and draw action selection),
@@ -394,7 +416,7 @@ with `ProxyImpl` receiving the commit.
   synchronous presenter), connected only by the Proxy task queues. No type
   or factory groups the two halves: the Page constructs `LayerizeEngine` and
   `ProxyMain` itself (cc `LayerTreeHost::CreateThreaded`) from the plain
-  `layerize::runtime::main_host_params::MainHostParams` values (settings,
+  `layerize::host::MainHostParams` values (settings,
   shared with the impl through `GenerateLayerTreeSettings`, paint feature state, main
   `AnimationHost` instance, identity), and `ProxyMain::Start` posts the
   `ProxyImplInit` from which the impl owner calls `CompositorEngine::new`.
