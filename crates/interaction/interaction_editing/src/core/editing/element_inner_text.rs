@@ -6,7 +6,7 @@
 //! node's LayoutObject (IsBeingRendered, visibility, IsDisplayBlockLevel,
 //! the table cell / row checks and a Text's rendered runs, Layout's
 //! `LayoutNode::InnerTextLayoutFacts` / `ForEachInnerTextRun`,
-//! element_inner_text.cc:161-211, 219-289) come from [`InnerTextLayout`],
+//! element_inner_text.cc:161-211, 219-289) come from [`InnerTextLayoutFns`],
 //! which the Page implements over the layout output after
 //! UpdateStyleAndLayoutForNode (Element::innerText, element_inner_text.cc:
 //! 502-509). The display-lock check is not translated (no display locks
@@ -31,28 +31,22 @@ pub struct InnerTextFacts {
     pub row_needs_newline: bool,
 }
 
-/// The layout tree as the collector reads it.
-pub trait InnerTextLayout {
-    /// The facts of node `id`'s LayoutObject; `None` when it is not being
-    /// rendered (no LayoutObject).
-    fn Facts(&self, id: u64) -> Option<InnerTextFacts>;
-    /// ProcessTextNode / ProcessLayoutText: the rendered (collapsed,
-    /// transformed) text runs of Text node `id`, in order.
-    fn TextRuns(&self, id: u64, emit: &mut dyn FnMut(&[u16]));
-}
-
-/// An [`InnerTextLayout`] over two closures (the embedder's layout-output
-/// borrows).
+/// The layout tree as the collector reads it, over two closures (the
+/// embedder's layout-output borrows).
 pub struct InnerTextLayoutFns<'a> {
     pub facts: &'a dyn Fn(u64) -> Option<InnerTextFacts>,
     pub runs: &'a dyn Fn(u64, &mut dyn FnMut(&[u16])),
 }
 
-impl InnerTextLayout for InnerTextLayoutFns<'_> {
-    fn Facts(&self, id: u64) -> Option<InnerTextFacts> {
+impl InnerTextLayoutFns<'_> {
+    /// The facts of node `id`'s LayoutObject; `None` when it is not being
+    /// rendered (no LayoutObject).
+    pub fn Facts(&self, id: u64) -> Option<InnerTextFacts> {
         (self.facts)(id)
     }
-    fn TextRuns(&self, id: u64, emit: &mut dyn FnMut(&[u16])) {
+    /// ProcessTextNode / ProcessLayoutText: the rendered (collapsed,
+    /// transformed) text runs of Text node `id`, in order.
+    pub fn TextRuns(&self, id: u64, emit: &mut dyn FnMut(&[u16])) {
         (self.runs)(id, emit)
     }
 }
@@ -96,7 +90,7 @@ impl Result {
 
 struct Collector<'a> {
     document: &'a Document,
-    layout: &'a dyn InnerTextLayout,
+    layout: &'a InnerTextLayoutFns<'a>,
     result: Result,
 }
 
@@ -220,7 +214,7 @@ pub fn ElementInnerText(
     document: &Document,
     element: usize,
     display_contents: bool,
-    layout: &dyn InnerTextLayout,
+    layout: &InnerTextLayoutFns<'_>,
 ) -> Vec<u16> {
     let mut collector = Collector {
         document,
