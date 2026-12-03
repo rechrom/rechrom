@@ -4,10 +4,10 @@
 //! Chromium performs them in InputRouter (ui::ScaleWebInputEvent) and
 //! InputHandlerProxy before cc's InputHandler sees the event.
 use super::*;
-use compositor::{CompositorConfig, CompositorExecutor, CompositorInput};
+use compositor::{input::CompositorInput, CompositorConfig, CompositorExecutor};
 
 /// The move-only frame an impl owner presents (CompositorEngine output).
-pub type PageCompositorFrame = compositor::CompositorFrameSubmission;
+pub type PageCompositorFrame = compositor::frame::CompositorFrameSubmission;
 
 /// The impl half's injected task runner and clock (LayerTreeHostImpl's
 /// TaskRunnerProvider, cc/trees/layer_tree_host_impl.cc Create) over the
@@ -90,8 +90,8 @@ pub struct CompositorWheelResult {
     pub effects: Vec<CompositorMainThreadEffect>,
 }
 impl CompositorWheelResult {
-    pub fn AddInputEffect(&mut self, effect: compositor::CompositorInputEffect) {
-        use compositor::CompositorInputEffect as E;
+    pub fn AddInputEffect(&mut self, effect: compositor::output::CompositorInputEffect) {
+        use compositor::output::CompositorInputEffect as E;
         match effect {
             E::GestureDisposition {
                 dispatch_id,
@@ -279,19 +279,19 @@ pub fn WheelCompositorInput(
     let (mut delta, mut unconstrained) = wheel.GestureScrollDelta();
     let granularity = match wheel.delta_units {
         ScrollGranularity::kScrollByPrecisePixel => {
-            compositor::adapter::input_types::ScrollGranularity::kScrollByPrecisePixel
+            compositor::input::ScrollGranularity::kScrollByPrecisePixel
         }
         ScrollGranularity::kScrollByPixel => {
-            compositor::adapter::input_types::ScrollGranularity::kScrollByPixel
+            compositor::input::ScrollGranularity::kScrollByPixel
         }
         ScrollGranularity::kScrollByLine => {
-            compositor::adapter::input_types::ScrollGranularity::kScrollByLine
+            compositor::input::ScrollGranularity::kScrollByLine
         }
         ScrollGranularity::kScrollByPage => {
-            compositor::adapter::input_types::ScrollGranularity::kScrollByPage
+            compositor::input::ScrollGranularity::kScrollByPage
         }
         ScrollGranularity::kScrollByDocument => {
-            compositor::adapter::input_types::ScrollGranularity::kScrollByDocument
+            compositor::input::ScrollGranularity::kScrollByDocument
         }
     };
     // InputRouter::ScaleEvent delegates to ui::ScaleWebInputEvent, which
@@ -336,7 +336,7 @@ pub fn WheelCompositorInput(
 pub fn GestureCompositorInput(
     gesture: &interaction::input_event::WebGestureEvent,
 ) -> io::Result<CompositorInput> {
-    use compositor::adapter::input_handler::ScrollInputType;
+    use compositor::input::ScrollInputType;
     use interaction::input::public::common::input::{
         web_gesture_event::{GestureDevice, InertialPhaseState},
         web_input_event::Type,
@@ -398,24 +398,24 @@ pub fn GestureCompositorInput(
     };
     let granularity = match gesture.DeltaUnits() {
         interaction::input::ui::events::types::scroll_types::ScrollGranularity::kScrollByPrecisePixel => {
-            compositor::adapter::input_types::ScrollGranularity::kScrollByPrecisePixel
+            compositor::input::ScrollGranularity::kScrollByPrecisePixel
         }
         interaction::input::ui::events::types::scroll_types::ScrollGranularity::kScrollByPixel => {
-            compositor::adapter::input_types::ScrollGranularity::kScrollByPixel
+            compositor::input::ScrollGranularity::kScrollByPixel
         }
         interaction::input::ui::events::types::scroll_types::ScrollGranularity::kScrollByLine => {
-            compositor::adapter::input_types::ScrollGranularity::kScrollByLine
+            compositor::input::ScrollGranularity::kScrollByLine
         }
         interaction::input::ui::events::types::scroll_types::ScrollGranularity::kScrollByPage => {
-            compositor::adapter::input_types::ScrollGranularity::kScrollByPage
+            compositor::input::ScrollGranularity::kScrollByPage
         }
         interaction::input::ui::events::types::scroll_types::ScrollGranularity::kScrollByDocument => {
-            compositor::adapter::input_types::ScrollGranularity::kScrollByDocument
+            compositor::input::ScrollGranularity::kScrollByDocument
         }
     };
-    let mut reasons = compositor::adapter::input_types::MainThreadHitTestReasons::default();
+    let mut reasons = compositor::input::MainThreadHitTestReasons::default();
     if phase == ScrollPhase::Begin {
-        use compositor::adapter::input_types::MainThreadHitTestReason;
+        use compositor::input::MainThreadHitTestReason;
         for reason in [
             MainThreadHitTestReason::kScrollbarScrolling,
             MainThreadHitTestReason::kMainThreadScrollHitTestRegion,
@@ -429,7 +429,7 @@ pub fn GestureCompositorInput(
         }
     }
     Ok(CompositorInput::ScrollGesture(
-        compositor::engine::CompositorScrollGesture {
+        compositor::input::CompositorScrollGesture {
             dispatch_id: 0,
             position,
             delta,
@@ -447,7 +447,7 @@ pub fn GestureCompositorInput(
             synthetic: phase != ScrollPhase::Update && gesture.Synthetic(),
             target_viewport: phase == ScrollPhase::Begin
                 && gesture.data.scroll_begin.target_viewport,
-            scroll_element_id: compositor::adapter::input_types::ElementId::new(
+            scroll_element_id: compositor::input::ElementId::new(
                 if phase == ScrollPhase::Begin {
                     gesture.data.scroll_begin.scrollable_area_element_id
                 } else {

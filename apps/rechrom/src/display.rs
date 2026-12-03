@@ -77,7 +77,7 @@ struct PageSurface {
     /// Public child identities embedded by this Page's active parent frame.
     /// They remain Viz-owned resources, not top-level Scene placements.
     child_surfaces: BTreeSet<viz::adapter::SurfaceId>,
-    local_surface_id: compositor::runtime::types::LocalSurfaceId,
+    local_surface_id: compositor::frame::LocalSurfaceId,
     viewport: Viewport,
     provenance: FrameProvenance,
     is_handling_interaction: bool,
@@ -329,7 +329,7 @@ impl Display {
     }
 
     fn ParentReferencesChild(
-        frame: &compositor::CompositorFrame,
+        frame: &compositor::frame::CompositorFrame,
         child: viz::adapter::SurfaceId,
     ) -> bool {
         let runtime_id = viz::adapter::VizEngine::RuntimeSurfaceId(child);
@@ -342,7 +342,7 @@ impl Display {
                 pass.quad_list.iter().any(|quad| {
                     matches!(
                         &quad.material,
-                        compositor::runtime::frame::QuadMaterial::Surface {
+                        compositor::frame::QuadMaterial::Surface {
                             surface_range,
                             ..
                         } if surface_range.start == Some(runtime_id)
@@ -726,29 +726,29 @@ impl Display {
                         .iter()
                         .map(|quad| {
                             let material = match &quad.material {
-                                compositor::runtime::frame::QuadMaterial::Picture { .. } => {
+                                compositor::frame::QuadMaterial::Picture { .. } => {
                                     "Picture".to_string()
                                 }
-                                compositor::runtime::frame::QuadMaterial::SharedElement { .. } => {
+                                compositor::frame::QuadMaterial::SharedElement { .. } => {
                                     "SharedElement".to_string()
                                 }
-                                compositor::runtime::frame::QuadMaterial::SolidColor { .. } => {
+                                compositor::frame::QuadMaterial::SolidColor { .. } => {
                                     "SolidColor".to_string()
                                 }
-                                compositor::runtime::frame::QuadMaterial::DebugBorder { .. } => {
+                                compositor::frame::QuadMaterial::DebugBorder { .. } => {
                                     "DebugBorder".to_string()
                                 }
-                                compositor::runtime::frame::QuadMaterial::Tile { .. } => {
+                                compositor::frame::QuadMaterial::Tile { .. } => {
                                     "Tile".to_string()
                                 }
-                                compositor::runtime::frame::QuadMaterial::Texture {
+                                compositor::frame::QuadMaterial::Texture {
                                     is_video_frame,
                                     ..
                                 } => format!("Texture(video={is_video_frame})"),
-                                compositor::runtime::frame::QuadMaterial::Surface { .. } => {
+                                compositor::frame::QuadMaterial::Surface { .. } => {
                                     "Surface".to_string()
                                 }
-                                compositor::runtime::frame::QuadMaterial::CompositorRenderPass {
+                                compositor::frame::QuadMaterial::CompositorRenderPass {
                                     render_pass_id,
                                     ..
                                 } => format!("RenderPass({})", render_pass_id.0),
@@ -775,7 +775,7 @@ impl Display {
             );
         }
         let output_damage = if full_redraw {
-            vec![compositor::adapter::geometry::Rect::new(
+            vec![compositor::frame::Rect::new(
                 0,
                 0,
                 viewport.width as i32,

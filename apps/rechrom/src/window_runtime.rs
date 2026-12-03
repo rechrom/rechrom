@@ -25,7 +25,7 @@ struct SurfaceReadiness {
     scene: Option<crate::page_presentation::Scene>,
     viewports: BTreeMap<crate::page_presentation::Document, crate::engine::Viewport>,
     local_surface_ids:
-        BTreeMap<crate::page_presentation::Document, compositor::runtime::types::LocalSurfaceId>,
+        BTreeMap<crate::page_presentation::Document, compositor::frame::LocalSurfaceId>,
     embedder_revisions: BTreeMap<crate::page_presentation::Document, u64>,
     ready_damage: bool,
     interaction_damage: bool,
