@@ -195,7 +195,7 @@ pub mod testing {
     pub use layout_base::internal::layout_view::LayoutView;
     pub use layout_base::internal::layout_block_flow::text_overflow_members::LayoutBlockFlowShouldTruncateOverflowingTextFromInline;
     pub use layout_base::internal::css_zoom::ZoomedStyle;
-    pub use layout_base::style_projection::{ProjectComputedStyle, ProjectListMarkerImage};
+    pub use layout_base::style_projection::ProjectListMarkerImage;
 }
 
 /// Platform services the embedding injects into Layout. They are

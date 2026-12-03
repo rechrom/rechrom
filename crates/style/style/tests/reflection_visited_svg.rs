@@ -124,8 +124,6 @@ fn visited_svg_paint_export_replaces_rgb_and_preserves_unvisited_alpha() {
     assert!((fill.green - 1.0).abs() < 0.005);
     assert!((fill.blue - 0.0).abs() < 0.005);
     assert!((fill.alpha - 64.0 / 255.0 * 0.5).abs() < 0.005);
-    let projected = layout::testing::ProjectComputedStyle(style).unwrap();
-    assert_eq!(projected.paint.svg_fill, Some(fill));
 }
 
 #[test]

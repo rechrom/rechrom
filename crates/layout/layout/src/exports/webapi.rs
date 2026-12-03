@@ -16,7 +16,7 @@ pub mod input {
         Display, ExtendedStyle, Offset, PaintPathVerb, Position, TextAlign, TextAlignLast,
         TextDirection,
     };
-    pub use layout_base::style_projection::{ProjectComputedStyle, ProjectListMarkerImage};
+    pub use layout_base::style_projection::ProjectListMarkerImage;
 }
 
 pub mod output {}

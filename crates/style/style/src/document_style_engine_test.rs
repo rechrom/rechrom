@@ -2814,13 +2814,6 @@ fn svg_presentation_attributes_enter_the_author_cascade() {
     let group_resolved = owner.GetDocument().ResolvedStyleFor(group).unwrap();
     let group = unsafe { &*group_resolved.computed_style_owner.Get() };
     assert_eq!(group.Transform().size(), 1);
-    let projected_group = layout::testing::ProjectComputedStyle(group).unwrap();
-    assert_eq!(
-        projected_group.paint.transform.as_ref().unwrap().operations[0]
-            .matrix
-            .values[12],
-        -111.5
-    );
 
     let shape_resolved = owner.GetDocument().ResolvedStyleFor(shape).unwrap();
     let shape = unsafe { &*shape_resolved.computed_style_owner.Get() };
@@ -3297,24 +3290,11 @@ fn compound_class_background_and_zoom_cross_the_layout_boundary_once() {
     assert!((computed_style.ColumnGap().as_ref().unwrap().Pixels() - 20.736).abs() < 0.001);
     assert!(computed_style.BackgroundColor().GetColor().Param2() > 0.1);
     assert!(computed_style.HasAuthorBackground());
-    let neutral = layout::testing::ProjectComputedStyle(computed_style).unwrap();
-    assert_eq!(neutral.width, Some(200.0));
-    assert_eq!(neutral.extended.as_ref().unwrap().font_size, 40.0);
-    assert!(neutral.extended.as_ref().unwrap().has_author_background);
-    let neutral_radii = neutral.paint.border_radii.unwrap();
-    assert_eq!(neutral_radii.top_left.x, 20.0);
-    assert_eq!(neutral.paint.border_radii_percentages.top_right.x, 50.0);
-    assert_eq!(neutral.paint.box_shadows[0].offset.x, 2.0);
-    assert_eq!(neutral.paint.box_shadows[0].blur_radius, 6.0);
-    assert_eq!(neutral.paint.box_shadows[0].spread, 8.0);
-    assert!((neutral.extended.as_ref().unwrap().column_gap.unwrap() - 41.472).abs() < 0.001);
-    let used = layout::testing::ZoomedStyle(&neutral);
-    assert_eq!(used.width, Some(100.0));
-    assert_eq!(used.extended.as_ref().unwrap().font_size, 20.0);
-    assert_eq!(used.paint.border_radii.unwrap().top_left.x, 10.0);
-    assert_eq!(used.paint.border_radii_percentages.top_right.x, 50.0);
-    assert_eq!(used.paint.box_shadows[0].offset.x, 1.0);
-    assert_eq!(used.paint.box_shadows[0].blur_radius, 3.0);
+    // Layout reads this same ComputedStyle owner: lengths carry the zoom once.
+    assert_eq!(computed_style.EffectiveZoom(), 0.5);
+    assert_eq!(computed_style.BorderTopLeftRadius().Width().Pixels(), 10.0);
+    assert!(computed_style.BorderTopRightRadius().Width().IsPercent());
+    assert_eq!(computed_style.BorderTopRightRadius().Width().PercentValue(), 50.0);
 }
 #[test]
 fn source_layer_priorities_revert_layer_and_live_dom_mutations() {
