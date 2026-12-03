@@ -11,7 +11,7 @@ use crate::core::editing::{
         edit_command::PasswordEchoBehavior, replace_selection_command::ReplaceSelectionOptions,
     },
     editor::{
-        Editor, EditorCommands, EditorSelection, PreparedEditorGeometry,
+        Editor, PreparedEditorGeometry,
         ReplaceSelectionCommandOptions, TextEventData,
     },
     frame_selection::{RevealExtentOption, SelectionAlignment},
@@ -135,7 +135,7 @@ fn EmptySelection() -> ImeTypingSelection {
         affinity: EditingTextAffinity::Downstream,
     })
 }
-struct TextSelection<'scope> {
+pub(crate) struct TextSelection<'scope> {
     dispatcher: &'scope dyn EditingEventDispatch,
 }
 impl TextSelection<'_> {
@@ -185,27 +185,28 @@ impl TextSelection<'_> {
         }
     }
 }
-impl EditorSelection<ImeTypingSelection> for TextSelection<'_> {
-    fn IsNone(&self, value: &ImeTypingSelection) -> bool {
+// Editor's FrameSelection reads (editor.cc:114-134,203-214).
+impl TextSelection<'_> {
+    pub(crate) fn IsNone(&self, value: &ImeTypingSelection) -> bool {
         value.0.anchor.IsNull() || value.0.focus.IsNull()
     }
-    fn IsRangeForEditing(&self, value: &ImeTypingSelection) -> bool {
+    pub(crate) fn IsRangeForEditing(&self, value: &ImeTypingSelection) -> bool {
         !self.IsNone(value) && value.0.anchor != value.0.focus
     }
-    fn IsContentEditable(&self, value: &ImeTypingSelection) -> bool {
+    pub(crate) fn IsContentEditable(&self, value: &ImeTypingSelection) -> bool {
         self.Editable(value, false)
     }
-    fn IsRichlyEditable(&self, value: &ImeTypingSelection) -> bool {
+    pub(crate) fn IsRichlyEditable(&self, value: &ImeTypingSelection) -> bool {
         self.Editable(value, true)
     }
-    fn Current(&self) -> ImeTypingSelection {
+    pub(crate) fn Current(&self) -> ImeTypingSelection {
         self.dispatcher
             .FrameSelection()
             .Current()
             .map(ImeTypingSelection)
             .unwrap_or_else(EmptySelection)
     }
-    fn EventTargetIsTextControl(&self, event: &EventRef) -> bool {
+    pub(crate) fn EventTargetIsTextControl(&self, event: &EventRef) -> bool {
         self.Target(event).is_some_and(|id| {
             crate::core::editing::editing_owners::IsTextControl(
                 &self.dispatcher.KeyboardTargets().DocumentOwner(),
@@ -213,14 +214,14 @@ impl EditorSelection<ImeTypingSelection> for TextSelection<'_> {
             )
         })
     }
-    fn CurrentSelectionBelongsToEventTarget(
+    pub(crate) fn CurrentSelectionBelongsToEventTarget(
         &self,
         event: &EventRef,
         selection: &ImeTypingSelection,
     ) -> bool {
         self.Target(event) == self.Control(selection)
     }
-    fn EventTargetSavedSelection(&self, event: &EventRef) -> ImeTypingSelection {
+    pub(crate) fn EventTargetSavedSelection(&self, event: &EventRef) -> ImeTypingSelection {
         let Some(control) = self.Target(event) else {
             return EmptySelection();
         };
@@ -245,14 +246,14 @@ impl EditorSelection<ImeTypingSelection> for TextSelection<'_> {
             affinity: EditingTextAffinity::Downstream,
         })
     }
-    fn CreateVisibleSelection(&self, value: &ImeTypingSelection) -> ImeTypingSelection {
+    pub(crate) fn CreateVisibleSelection(&self, value: &ImeTypingSelection) -> ImeTypingSelection {
         self.dispatcher
             .FrameSelection()
             .CreateVisibleSelection(Some(value.0))
             .map(ImeTypingSelection)
             .unwrap_or_else(EmptySelection)
     }
-    fn HasRootEditableElementForSelection(&self, value: &ImeTypingSelection) -> bool {
+    pub(crate) fn HasRootEditableElementForSelection(&self, value: &ImeTypingSelection) -> bool {
         let document = self.dispatcher.KeyboardTargets().DocumentOwner();
         let owner = document.borrow();
         value
@@ -268,27 +269,25 @@ impl EditorSelection<ImeTypingSelection> for TextSelection<'_> {
             })
             .is_some()
     }
-    fn RevealFocusedOrMainFrameSelection(&self, _: &ImeTypingSelection) {
+    pub(crate) fn RevealFocusedOrMainFrameSelection(&self, _: &ImeTypingSelection) {
         self.Reveal();
     }
-    fn RevealSelectionAfterEditingOperation(&self) {
+    pub(crate) fn RevealSelectionAfterEditingOperation(&self) {
         self.Reveal();
     }
 }
-struct TextCommands<'scope> {
+pub(crate) struct TextCommands<'scope> {
     host: &'scope dyn EditorTextInputHost,
     dispatcher: &'scope dyn EditingEventDispatch,
     commands: PageCompositionCommands<'scope>,
 }
-impl EditorCommands<ImeTypingSelection> for TextCommands<'_> {
-    type Fragment = crate::core::editing::serializers::selection_markup::RetainedFragment;
-    type DataTransfer = Rc<DataTransfer>;
-    type TypingStyle =
-        crate::core::editing::editing_style::EditingStyle<cssom::CSSInlineStyle>;
-    fn HandleTextInputEvent(&self, text: &[u16], underlying: Option<&EventRef>) -> bool {
+// Editor's command classes (editor.cc:279-559): TypingCommand,
+// InsertLineBreak/ParagraphSeparator and ReplaceSelectionCommand.
+impl TextCommands<'_> {
+    pub(crate) fn HandleTextInputEvent(&self, text: &[u16], underlying: Option<&EventRef>) -> bool {
         self.host.HandleTextInputEvent(text, underlying.cloned())
     }
-    fn InsertText(
+    pub(crate) fn InsertText(
         &self,
         text: &[u16],
         selection: &ImeTypingSelection,
@@ -365,13 +364,13 @@ impl EditorCommands<ImeTypingSelection> for TextCommands<'_> {
             echo,
         )
     }
-    fn InsertLineBreak(&self) -> bool {
+    pub(crate) fn InsertLineBreak(&self) -> bool {
         typing::InsertNewline(&self.commands, true)
     }
-    fn InsertParagraphSeparator(&self) -> bool {
+    pub(crate) fn InsertParagraphSeparator(&self) -> bool {
         typing::InsertNewline(&self.commands, false)
     }
-    fn CreateFragmentFromText(&self, text: &[u16]) -> Option<Self::Fragment> {
+    pub(crate) fn CreateFragmentFromText(&self, text: &[u16]) -> Option<crate::core::editing::serializers::selection_markup::RetainedFragment> {
         match self.dispatcher.CreatePasteTextFragment(text) {
             Ok(fragment) => Some(fragment),
             Err(error) => {
@@ -380,9 +379,9 @@ impl EditorCommands<ImeTypingSelection> for TextCommands<'_> {
             }
         }
     }
-    fn ReplaceSelection(
+    pub(crate) fn ReplaceSelection(
         &self,
-        fragment: &Self::Fragment,
+        fragment: &crate::core::editing::serializers::selection_markup::RetainedFragment,
         options: ReplaceSelectionCommandOptions,
         _: PasswordEchoBehavior,
         input_type: InputType,

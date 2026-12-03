@@ -8,6 +8,7 @@ pub enum RequiredKillRingPlatform {
     NativeFailure,
 }
 
+// Kept: embedder service (Blink KillRing platform split, kill_ring.h:41-54).
 /// Exact platform operations, independent of clipboard and thread placement.
 /// macOS uses AppKit's kill ring; Chromium's other platforms return empty text.
 pub trait KillRingPlatform {
@@ -18,20 +19,11 @@ pub trait KillRingPlatform {
     fn SetToYankedState(&self) -> Result<(), RequiredKillRingPlatform>;
 }
 
-/// Call-scoped leaves of editor_command.cc:1065-1120. No DOM or frame owner
-/// crosses this interface, and callbacks may synchronously reenter editing.
-pub trait EditorYankContext {
-    fn DispatchBeforeInputInsertFromYank(&self, text: &String) -> bool;
-    fn IsFrameAttached(&self) -> bool;
-    fn UpdateStyleAndLayout(&self);
-    fn InsertTextWithoutSendingTextEvent(&self, text: &String, select_inserted: bool);
-}
-
 /// Preserve the second Yank in YankAndSelect after beforeinput and layout:
 /// either may reenter script and change the process-global native ring.
-pub fn ExecuteYank(
+pub(crate) fn ExecuteYank(
     ring: &dyn KillRingPlatform,
-    context: &dyn EditorYankContext,
+    context: &crate::core::editing::ime::local_input_method_controller::YankContext<'_>,
     select_inserted: bool,
 ) -> Result<bool, RequiredKillRingPlatform> {
     let text = ring.Yank()?;

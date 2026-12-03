@@ -11,7 +11,6 @@ use crate::core::editing::{
         paragraph_editing_context::{EditResult, EditingAborted},
         style_commands::{self, StyleCommandQueryContext},
     },
-    frame_selection::SelectionRevealSource,
 };
 
 pub struct CommandQuery<'a>(pub &'a dyn EditingEventDispatch);

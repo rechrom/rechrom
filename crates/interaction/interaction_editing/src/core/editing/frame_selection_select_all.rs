@@ -1,7 +1,7 @@
 //! Chromium frame_selection.cc:1049-1130. Root selection and publication stay
 //! with FrameSelection; native facts are borrowed only for each synchronous call.
 use super::{
-    frame_selection::{FrameSelection, SelectionValue},
+    frame_selection::FrameSelection,
     set_selection_options::{SetSelectionBy, SetSelectionOptions},
 };
 use interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
@@ -25,19 +25,10 @@ pub fn EnabledSelectAllForSource(facts: &SelectAllFacts, by: SetSelectionBy) -> 
         || (by == SetSelectionBy::kUser && facts.hidden)
         || !facts.editable_root_is_empty
 }
-pub trait FrameSelectionSelectAllContext<S: SelectionValue> {
-    fn SelectFocusedControl(&self) -> Result<bool, &'static str>;
-    fn Facts(&self) -> Option<SelectAllFacts>;
-    fn EditingIgnoresContent(&self, root: u64) -> bool;
-    fn DispatchSelectStart(&self, target: u64) -> DispatchEventResult;
-    fn IsConnected(&self, root: u64) -> bool;
-    fn SelectAllChildren(&self, root: u64, canonicalize: bool) -> S;
-    fn ShowSelectionContextMenu(&self) -> Result<(), &'static str>;
-}
-impl<S: SelectionValue> FrameSelection<S> {
-    pub fn SelectAll<C: FrameSelectionSelectAllContext<S>>(
+impl FrameSelection {
+    pub fn SelectAll(
         &self,
-        context: &C,
+        context: &crate::core::editing::commands::local_editor_commands::MovementContext<'_>,
         by: SetSelectionBy,
         canonicalize: bool,
     ) -> Result<(), &'static str> {
@@ -61,7 +52,7 @@ impl<S: SelectionValue> FrameSelection<S> {
         };
         if let Some(target) = target {
             let document = self.owner.DocumentIdentity();
-            if context.DispatchSelectStart(target) != DispatchEventResult::kNotCanceled
+            if context.DispatchSelectStartForSelectAll(target) != DispatchEventResult::kNotCanceled
                 || !self.owner.IsAvailable()
                 || document != self.owner.DocumentIdentity()
                 || !context.IsConnected(root)

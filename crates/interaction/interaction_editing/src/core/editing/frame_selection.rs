@@ -9,6 +9,9 @@ use super::{
     set_selection_options::{CursorAlignOnScroll, SetSelectionBy, SetSelectionOptions},
     text_granularity::TextGranularity,
 };
+use super::local_frame_selection::{
+    CanonicalSelectionOwner, FrameSelectionValue, NativeSelectionEffects, PageFrameSelection,
+};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -18,6 +21,9 @@ pub trait SelectionValue: Clone + PartialEq {
     fn IsNone(&self) -> bool;
 }
 
+// Kept: upward facet. Blink FrameSelection::SelectFrameElementInParentIfFullySelected
+// (frame_selection.cc:976-1039) reaches the parent LocalFrame, its owner
+// element and FocusController; the impl is the browser's frame tree.
 /// Native owner leaves for frame_selection.cc:976-1039. Handles retain the
 /// original Frame/Element identities through synchronous focus listener reentry.
 pub trait FrameOwnerSelectionSource {
@@ -60,50 +66,17 @@ pub fn SelectFrameElementInParentIfFullySelected<S: FrameOwnerSelectionSource>(s
     }
 }
 /// The original optional granularity strategy owns its drag-extension state.
+// Kept: Blink virtual class GranularityStrategy with two impls
+// (CharacterGranularityStrategy, DirectionGranularityStrategy;
+// granularity_strategy.h), not yet translated.
 pub trait GranularityStrategy {
     fn Clear(&self);
 }
-/// The canonical SelectionEditor owns S and live DOM positions. The interaction
-/// wrapper stores only Chromium's derived flags, never another selection tree.
-pub trait SelectionOwner<S: SelectionValue> {
-    fn Current(&self) -> S;
-    fn SetSelectionAndEndTyping(&self, selection: &S);
-    fn EmptySelection(&self) -> S;
-    fn HasEditableRoot(&self) -> bool;
-    fn CaretSelectionForContentsPoint(&self, point: (i32, i32)) -> S;
-    fn DocumentIdentity(&self) -> u128;
-    fn IsAvailable(&self) -> bool;
-}
-pub trait SelectionEffects<S: SelectionValue> {
-    fn AlwaysUseDirectionalSelection(&self) -> bool;
-    fn ClearGranularityStrategy(&self);
-    fn CloseTyping(&self);
-    fn ClearTypingStyle(&self);
-    fn NotifyDisplayLock(&self, old: &S, new: &S);
-    fn ScheduleVisualUpdateForVisualOverflow(&self);
-    fn SetFocusedNodeIfNeeded(&self);
-    fn StopCaretBlinkTimer(&self);
-    fn UpdateAppearance(&self);
-    fn SelectFrameElementInParentIfFullySelected(&self);
-    fn NotifyTextControlOfSelectionChange(&self, by: SetSelectionBy);
-    fn CenterAlignRevealedSelection(&self) -> bool;
-    fn RevealSelection(&self, alignment: SelectionAlignment, reveal_extent: RevealExtentOption);
-    fn NotifyAccessibilityForSelectionChange(&self);
-    fn NotifyCompositorForSelectionChange(&self);
-    fn NotifyEventHandlerForSelectionChange(&self);
-    fn EnclosingTextControlIsOutsideShadowTree(&self) -> bool;
-    fn ScheduleTextControlSelectionchange(&self);
-    fn ScheduleDocumentSelectionchange(&self);
-    fn EnqueueLegacyDocumentSelectionchange(&self);
-    fn RespondToChangedSelection(&self);
-    fn DidChangeSelectionAfterCommand(&self, is_caret: bool);
-    fn GetEditorFrameClient(&self) -> Option<std::rc::Rc<dyn super::editor::EditorFrameClient>>;
-    fn HandleAXEditableTextContentChanged(&self, anchor: Option<&S>);
-    fn SpellCheckerRespondToChangedContents(&self);
-    fn SpellCheckerRespondToChangedSelection(&self);
-    fn FrameClientDidChangeContents(&self);
-    fn CurrentEventType(&self) -> Option<String>;
-}
+// The canonical SelectionEditor (CanonicalSelectionOwner) owns the selection
+// and live DOM positions, and NativeSelectionEffects is FrameSelection's
+// reach into Editor, FrameCaret, LayoutSelection and the frame
+// (local_frame_selection.rs). The interaction wrapper stores only Chromium's
+// derived flags, never another selection tree.
 #[derive(Clone, Copy)]
 pub enum SelectionAlignment {
     CenterAlways,
@@ -118,29 +91,6 @@ pub enum RevealExtentOption {
     kRevealExtent,
 }
 
-/// Borrowed native geometry and lifecycle leaves for RevealSelection. The
-/// canonical FrameSelection and LayoutSelection remain their original owners.
-pub trait SelectionRevealSource<S: SelectionValue> {
-    type Node: Copy;
-    fn UpdateStyleAndLayoutForSelection(&self);
-    fn ComputeVisibleSelectionInDOMTree(&self, selection: &S) -> S;
-    fn SelectionIsCaret(&self, selection: &S) -> bool;
-    fn VisibleSelectionStartAnchor(&self, selection: &S) -> Option<Self::Node>;
-    fn MarkInitialScrollWasScrolledByUser(&self);
-    fn HasLayoutObject(&self, node: Self::Node) -> bool;
-    fn UpdateStyleAndLayoutForNode(&self, node: Self::Node);
-    fn AbsoluteCaretBounds(&self) -> foundation::gfx::Rect;
-    /// AbsoluteCaretBoundsOf(CreateVisiblePosition(selection.Focus())).
-    fn AbsoluteCaretBoundsOfVisibleFocus(&self, selection: &S) -> foundation::gfx::Rect;
-    fn SetLayoutSelectionHasPendingSelection(&self);
-    fn AbsoluteSelectionBounds(&self) -> foundation::gfx::Rect;
-    fn ScrollRectToVisible(
-        &self,
-        node: Self::Node,
-        rect: foundation::gfx::Rect,
-        alignment: SelectionAlignment,
-    );
-}
 #[derive(Clone, Copy, Default)]
 pub struct FrameSelectionFeatures {
     pub bidi_visual_order_caret_movement: bool,
@@ -148,6 +98,9 @@ pub struct FrameSelectionFeatures {
     pub per_element_selectionchange: bool,
 }
 
+// Kept: upward facet. Blink FrameSelection::FocusedOrActiveStateChanged
+// reaches Document, LayoutView, FrameCaret and Page above editing; the impl
+// is the browser's frame selection host.
 // Source: frame_selection.cc:1206-1248,1444-1470. These leaves refer to
 // existing Document/LayoutSelection/FrameCaret/EventHandler owners.
 pub trait SelectionFocusEffects<S: SelectionValue> {
@@ -165,6 +118,8 @@ pub trait SelectionFocusEffects<S: SelectionValue> {
     fn SetCaretEnabled(&self, enabled: bool);
     fn CapsLockStateMayHaveChanged(&self, frame_focused_and_active: bool);
 }
+// Kept: two impls (frame_selection_positions.rs ContainsPoint and
+// editing_position_context.rs), the frame's and a child Frame's endpoints.
 /// Source frame_selection.cc931-967. These are transient visible positions,
 /// sourced from the same SelectionEditor and native read-only/active hit test.
 pub trait SelectionContainmentSource<S: SelectionValue> {
@@ -180,18 +135,13 @@ pub trait SelectionContainmentSource<S: SelectionValue> {
         point: &foundation::PhysicalOffset,
     ) -> Option<Self::Position>;
 }
-pub trait SelectionBoundsSource {
-    fn HasView(&self) -> bool;
-    fn HasLayoutView(&self) -> bool;
-    fn AbsoluteSelectionBounds(&self) -> foundation::gfx::Rect;
-}
-pub struct FrameSelection<S: SelectionValue> {
+pub struct FrameSelection {
     granularity_strategy: RefCell<Option<Rc<dyn GranularityStrategy>>>,
     absolute_bounds: super::selection_editor::SelectionEditorAbsoluteBounds,
     focused_: Cell<bool>,
-    focus_effects_: std::cell::OnceCell<Rc<dyn SelectionFocusEffects<S>>>,
-    pub owner: Rc<dyn SelectionOwner<S>>,
-    pub effects: Rc<dyn SelectionEffects<S>>,
+    focus_effects_: std::cell::OnceCell<Rc<dyn SelectionFocusEffects<FrameSelectionValue>>>,
+    pub(crate) owner: Rc<CanonicalSelectionOwner>,
+    pub(crate) effects: Rc<NativeSelectionEffects>,
     pub features: FrameSelectionFeatures,
     pub granularity: Cell<TextGranularity>,
     pub is_handle_visible: Cell<bool>,
@@ -202,10 +152,10 @@ pub struct FrameSelection<S: SelectionValue> {
     pub entered_bidi_run: Cell<bool>,
     pub x_pos_for_vertical_arrow_navigation: Cell<foundation::LayoutUnit>,
 }
-impl<S: SelectionValue> FrameSelection<S> {
-    pub fn new(
-        owner: Rc<dyn SelectionOwner<S>>,
-        effects: Rc<dyn SelectionEffects<S>>,
+impl FrameSelection {
+    pub(crate) fn new(
+        owner: Rc<CanonicalSelectionOwner>,
+        effects: Rc<NativeSelectionEffects>,
         features: FrameSelectionFeatures,
     ) -> Self {
         let is_directional = effects.AlwaysUseDirectionalSelection();
@@ -231,9 +181,9 @@ impl<S: SelectionValue> FrameSelection<S> {
     }
     // Source: frame_selection.cc:1390-1402. The second visible-selection read
     // is intentional: the preceding node lifecycle update can change it.
-    pub fn ComputeRectToScroll<R: SelectionRevealSource<S>>(
+    pub fn ComputeRectToScroll(
         &self,
-        source: &R,
+        source: &PageFrameSelection,
         reveal_extent: RevealExtentOption,
     ) -> foundation::gfx::Rect {
         let selection = source.ComputeVisibleSelectionInDOMTree(&self.owner.Current());
@@ -248,9 +198,9 @@ impl<S: SelectionValue> FrameSelection<S> {
         source.AbsoluteSelectionBounds()
     }
     // Source: frame_selection.cc:1405-1442; frame_selection.h:317-319.
-    pub fn RevealSelection<R: SelectionRevealSource<S>>(
+    pub fn RevealSelection(
         &self,
-        source: &R,
+        source: &PageFrameSelection,
         alignment: SelectionAlignment,
         reveal_extent: RevealExtentOption,
     ) {
@@ -275,7 +225,7 @@ impl<S: SelectionValue> FrameSelection<S> {
         source.ScrollRectToVisible(start, rect, alignment);
         self.effects.UpdateAppearance();
     }
-    pub fn Contains<C: SelectionContainmentSource<S>>(
+    pub fn Contains<C: SelectionContainmentSource<FrameSelectionValue>>(
         &self,
         source: &C,
         point: &foundation::PhysicalOffset,
@@ -311,24 +261,7 @@ pub fn ContainsSelection<S: SelectionValue, C: SelectionContainmentSource<S>>(
     };
     SelectionRangeContainsPosition(&start, &end, &position)
 }
-impl<S: SelectionValue> FrameSelection<S> {
-    /// frame_selection.cc1380-1389. This is the committed range union, not a
-    /// bounding rectangle of endpoint carets.
-    pub fn AbsoluteUnclippedBounds(
-        &self,
-        source: &dyn SelectionBoundsSource,
-    ) -> foundation::PhysicalRect {
-        if !source.HasView() || !source.HasLayoutView() {
-            return foundation::PhysicalRect::default();
-        }
-        let rect = source.AbsoluteSelectionBounds();
-        foundation::PhysicalRect::from_units(
-            foundation::LayoutUnit::from_signed(rect.x()),
-            foundation::LayoutUnit::from_signed(rect.y()),
-            foundation::LayoutUnit::from_signed(rect.width()),
-            foundation::LayoutUnit::from_signed(rect.height()),
-        )
-    }
+impl FrameSelection {
     // Source frame_selection.cc:323-324. Retain the strategy identity and clear
     // its source state; clearing selection does not replace that owner.
     pub fn ClearGranularityStrategy(&self) {
@@ -345,28 +278,13 @@ impl<S: SelectionValue> FrameSelection<S> {
     pub fn MarkCacheDirty(&self) {
         self.absolute_bounds.MarkCacheDirty();
     }
-    /// Source frame_selection.cc:905-919.
-    pub fn ComputeAbsoluteBounds(
-        &self,
-        source: &dyn super::selection_editor::SelectionAbsoluteBoundsSource<S>,
-    ) -> Option<(foundation::gfx::Rect, foundation::gfx::Rect)> {
-        if !self.owner.IsAvailable() || self.owner.Current().IsNone() {
-            return None;
-        }
-        source.UpdateStyleAndLayoutForSelection();
-        let visible = source.ComputeVisibleSelectionInDOMTree(&self.owner.Current());
-        if visible.IsNone() {
-            return None;
-        }
-        self.absolute_bounds.ComputeAbsoluteBounds(&visible, source)
-    }
-    pub fn BindFocusEffects(&self, effects: Rc<dyn SelectionFocusEffects<S>>) {
+    pub fn BindFocusEffects(&self, effects: Rc<dyn SelectionFocusEffects<FrameSelectionValue>>) {
         assert!(
             self.focus_effects_.set(effects).is_ok(),
             "one FrameSelection focus owner"
         );
     }
-    fn FocusEffects(&self) -> &dyn SelectionFocusEffects<S> {
+    fn FocusEffects(&self) -> &dyn SelectionFocusEffects<FrameSelectionValue> {
         self.focus_effects_
             .get()
             .expect("FrameSelection source focus owners are bound before input")
@@ -438,7 +356,7 @@ impl<S: SelectionValue> FrameSelection<S> {
     }
     // Source: frame_selection.cc:253-261. Trace instrumentation is represented
     // by the caller's dispatch span rather than another state transition.
-    pub fn SetSelection(&self, selection: &S, options: SetSelectionOptions) {
+    pub fn SetSelection(&self, selection: &FrameSelectionValue, options: SetSelectionOptions) {
         if self.SetSelectionDeprecated(selection, options) {
             self.DidSetSelectionDeprecated(selection, options);
         } else {
@@ -463,7 +381,7 @@ impl<S: SelectionValue> FrameSelection<S> {
         self.effects.NotifyEventHandlerForSelectionChange();
     }
     // Source: frame_selection.cc:292-298.
-    pub fn SetSelectionAndEndTyping(&self, selection: &S) {
+    pub fn SetSelectionAndEndTyping(&self, selection: &FrameSelectionValue) {
         self.SetSelection(
             selection,
             SetSelectionOptions {
@@ -474,7 +392,7 @@ impl<S: SelectionValue> FrameSelection<S> {
         );
     }
     // Source: frame_selection.cc:313-364.
-    pub fn SetSelectionDeprecated(&self, selection: &S, mut options: SetSelectionOptions) -> bool {
+    pub fn SetSelectionDeprecated(&self, selection: &FrameSelectionValue, mut options: SetSelectionOptions) -> bool {
         if self.effects.AlwaysUseDirectionalSelection() {
             options.is_directional = true;
         }
@@ -514,7 +432,7 @@ impl<S: SelectionValue> FrameSelection<S> {
     }
     // Source: frame_selection.cc:366-465. Every effect executes synchronously;
     // retained document identity is checked after focus listener reentry.
-    pub fn DidSetSelectionDeprecated(&self, selection: &S, options: SetSelectionOptions) {
+    pub fn DidSetSelectionDeprecated(&self, selection: &FrameSelectionValue, options: SetSelectionOptions) {
         let document = self.owner.DocumentIdentity();
         // TODO: frame_selection.cc:372-388 ScopedBlinkAXEventIntent.
         if !selection.IsNone() && !options.do_not_set_focus {
@@ -583,8 +501,8 @@ impl<S: SelectionValue> FrameSelection<S> {
     /// endpoints (the selection setter itself then has no change to report).
     pub fn ChangeSelectionAfterCommand(
         &self,
-        selection: &S,
-        is_caret: impl Fn(&S) -> bool,
+        selection: &FrameSelectionValue,
+        is_caret: impl Fn(&FrameSelectionValue) -> bool,
         mut options: SetSelectionOptions,
     ) {
         if selection.IsNone() {

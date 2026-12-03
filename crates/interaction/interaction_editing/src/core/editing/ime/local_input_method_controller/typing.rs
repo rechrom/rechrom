@@ -43,7 +43,7 @@ pub(super) fn UpdateMarkers(
         }
     }
 }
-struct Host<'a, 'scope> {
+pub(crate) struct Host<'a, 'scope> {
     commands: &'a PageCompositionCommands<'scope>,
     root: u64,
 }

@@ -49,6 +49,7 @@ use std::{cell::RefCell, rc::Rc};
 pub mod editor_text_event;
 
 mod typing;
+pub(crate) use typing::Host as TypingHost;
 pub(crate) use typing::ImeTypingSelection;
 
 pub fn PasteEventTarget(
@@ -1097,6 +1098,54 @@ impl PreparedCompositionGeometry for PageCompositionGeometry<'_> {
     }
 }
 
+/// Call-scoped leaves of editor_command.cc:1065-1120 for kill_ring::ExecuteYank.
+pub(crate) struct YankContext<'a>(PageCompositionCommands<'a>, u128);
+impl YankContext<'_> {
+    pub(crate) fn DispatchBeforeInputInsertFromYank(&self, text: &foundation::String) -> bool {
+        let Some(target) = self
+            .0
+            .dispatcher
+            .KeyboardTargets()
+            .EventTargetNodeForDocument(self.0.selection.interaction.borrow().focused_element)
+        else {
+            return true;
+        };
+        self.0.dispatcher.DispatchBeforeInputEvent(
+            &target,
+            InputType::kInsertFromYank,
+            text.Span16().unwrap_or_default(),
+            false,
+        ) == NativeResult::kNotCanceled
+    }
+    pub(crate) fn IsFrameAttached(&self) -> bool {
+        self.0
+            .document
+            .borrow()
+            .GetDocument()
+            .RootHandle()
+            .Identity()
+            == self.1
+            && self
+                .0
+                .selection
+                .frame
+                .as_ref()
+                .is_some_and(|frame| frame.IsAvailable())
+    }
+    pub(crate) fn UpdateStyleAndLayout(&self) {
+        if let Some(frame) = &self.0.selection.frame {
+            frame.PrepareEditing();
+        }
+    }
+    pub(crate) fn InsertTextWithoutSendingTextEvent(&self, text: &foundation::String, select: bool) {
+        self.0.InsertWithInputType(
+            text.Span16().unwrap_or_default(),
+            select,
+            TextCompositionType::kTextCompositionNone,
+            InputType::kInsertFromYank,
+        );
+    }
+}
 /// Native command entry; the caller already owns the synchronous dispatcher.
 /// Source editor_command.cc:1065-1120, sharing IME's existing insertion leaves.
 pub fn ExecuteYank(
@@ -1109,54 +1158,6 @@ pub fn ExecuteYank(
     frame: Rc<PageFrameSelection>,
     select_inserted: bool,
 ) -> Result<bool, crate::core::editing::kill_ring::RequiredKillRingPlatform> {
-    use crate::core::editing::kill_ring::EditorYankContext;
-    struct Context<'a>(PageCompositionCommands<'a>, u128);
-    impl EditorYankContext for Context<'_> {
-        fn DispatchBeforeInputInsertFromYank(&self, text: &foundation::String) -> bool {
-            let Some(target) = self
-                .0
-                .dispatcher
-                .KeyboardTargets()
-                .EventTargetNodeForDocument(self.0.selection.interaction.borrow().focused_element)
-            else {
-                return true;
-            };
-            self.0.dispatcher.DispatchBeforeInputEvent(
-                &target,
-                InputType::kInsertFromYank,
-                text.Span16().unwrap_or_default(),
-                false,
-            ) == NativeResult::kNotCanceled
-        }
-        fn IsFrameAttached(&self) -> bool {
-            self.0
-                .document
-                .borrow()
-                .GetDocument()
-                .RootHandle()
-                .Identity()
-                == self.1
-                && self
-                    .0
-                    .selection
-                    .frame
-                    .as_ref()
-                    .is_some_and(|frame| frame.IsAvailable())
-        }
-        fn UpdateStyleAndLayout(&self) {
-            if let Some(frame) = &self.0.selection.frame {
-                frame.PrepareEditing();
-            }
-        }
-        fn InsertTextWithoutSendingTextEvent(&self, text: &foundation::String, select: bool) {
-            self.0.InsertWithInputType(
-                text.Span16().unwrap_or_default(),
-                select,
-                TextCompositionType::kTextCompositionNone,
-                InputType::kInsertFromYank,
-            );
-        }
-    }
     let identity = document.borrow().GetDocument().RootHandle().Identity();
     let state = editor.ime_typing.editor.clone();
     let selection = Rc::new(PageCompositionSelection {
@@ -1168,7 +1169,7 @@ pub fn ExecuteYank(
         input_frame: dispatcher.WidgetInputHandling(),
     });
     state.ExecuteYank(
-        &Context(
+        &YankContext(
             PageCompositionCommands {
                 document,
                 dispatcher,
