@@ -33,7 +33,7 @@ use layout_geometry::geometry::logical_size::LogicalSize;
 use layout_style::style::computed_style::ComputedStyle;
 
 use crate::fieldset_break_token_data::FieldsetBreakTokenData;
-use crate::layout_fieldset::BlockNodeFormsAlgorithms;
+use crate::layout_fieldset::BlockNodeGetFieldsetContent;
 use layout_base::internal::length_utils::{
     CalculateChildPercentageSize, CalculateMinMaxSizesIgnoringChildren, ClampIntrinsicBlockSize,
     ComputeBlockSizeForFragment, ComputeBorders, ComputeMarginsFor, ComputeMarginsForInlineSize,
@@ -282,7 +282,7 @@ impl FieldsetLayoutAlgorithm {
         }
 
         if !content_break_token.is_null() || !has_seen_all_children {
-            let mut fieldset_content = self.Node().GetFieldsetContent();
+            let mut fieldset_content = BlockNodeGetFieldsetContent(self.Node());
             debug_assert!(!fieldset_content.IsNull());
             let break_status = self.LayoutFieldsetContent(
                 &mut fieldset_content,
@@ -552,7 +552,7 @@ impl FieldsetLayoutAlgorithm {
         }
         result.sizes += ComputePadding(self.GetConstraintSpace(), self.Style()).InlineSum();
         if !has_inline_size_containment {
-            let content = self.Node().GetFieldsetContent();
+            let content = BlockNodeGetFieldsetContent(self.Node());
             debug_assert!(!content.IsNull());
             let mut builder = MinMaxConstraintSpaceBuilder::new(
                 self.GetConstraintSpace(),

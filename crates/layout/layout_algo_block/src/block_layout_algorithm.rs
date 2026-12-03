@@ -79,7 +79,6 @@ use layout_base::internal::space_utils::{
 use layout_base::internal::style_variant::StyleVariant;
 use layout_base::internal::unpositioned_float::UnpositionedFloat;
 use layout_base::internal::unpositioned_list_marker::UnpositionedListMarker;
-use crate::unpositioned_list_marker::UnpositionedListMarkerAlgorithms;
 use layout_geometry::geometry::bfc_offset::BfcOffset;
 use layout_geometry::geometry::box_sides::LogicalBoxSides;
 use layout_geometry::geometry::box_strut::BoxStrut;
@@ -727,7 +726,7 @@ impl BlockLayoutAlgorithm {
             algorithm
                 .base
                 .container_builder_
-                .SetUnpositionedListMarker(&UnpositionedListMarker::new(&marker_node));
+                .SetUnpositionedListMarker(&crate::unpositioned_list_marker::UnpositionedListMarkerFromBlockNode(&marker_node));
         }
         algorithm.base.container_builder_.SetInitialTextBoxTrim();
         algorithm
@@ -2269,7 +2268,10 @@ impl BlockLayoutAlgorithm {
                     .map(|first| LogicalFragment::new(writing_direction, first).InlineSize())
                     .unwrap_or_default();
                 auto_margins.inline_start =
-                    UnpositionedListMarker::new(&block_child).InlineOffset(marker_inline_size);
+                    crate::unpositioned_list_marker::UnpositionedListMarkerInlineOffsetFromBlock(
+                        &crate::unpositioned_list_marker::UnpositionedListMarkerFromBlockNode(&block_child),
+                        marker_inline_size,
+                    );
                 auto_margins.inline_end = opportunity.rect.InlineSize()
                     - fragment.InlineSize()
                     - auto_margins.inline_start;
@@ -3433,23 +3435,34 @@ impl BlockLayoutAlgorithm {
         let content = layout_result.GetPhysicalFragment();
         let baseline_type: FontBaseline = self.Style().GetFontBaseline();
         if let Some(content_baseline) =
-            list_marker.ContentAlignmentBaseline(space, baseline_type, content)
+            crate::unpositioned_list_marker::UnpositionedListMarkerContentAlignmentBaselineFromBlock(
+                &list_marker,
+                space,
+                baseline_type,
+                content,
+            )
         {
             let marker_layout_result =
-                list_marker.Layout(space, self.base.container_builder_.Style(), baseline_type);
+                crate::unpositioned_list_marker::UnpositionedListMarkerLayoutFromBlock(
+                &list_marker,
+                space,
+                self.base.container_builder_.Style(),
+                baseline_type,
+            );
             debug_assert!(!marker_layout_result.is_null());
             let marker_layout_result = unsafe { &*marker_layout_result };
             if self.base.container_builder_.BfcBlockOffset().is_none()
                 && marker_layout_result.BfcBlockOffset().is_some()
             {
                 #[cfg(debug_assertions)]
-                list_marker.CheckMargin();
+                crate::unpositioned_list_marker::UnpositionedListMarkerCheckMarginFromBlock(&list_marker);
                 if !self.ResolveBfcBlockOffset(previous) {
                     return false;
                 }
             }
             let border_scrollbar_padding = *self.BorderScrollbarPadding();
-            list_marker.AddToBox(
+            crate::unpositioned_list_marker::UnpositionedListMarkerAddToBoxFromBlock(
+                &list_marker,
                 space,
                 baseline_type,
                 content,
@@ -3484,19 +3497,25 @@ impl BlockLayoutAlgorithm {
         let space = unsafe { &*space };
         let baseline_type = self.Style().GetFontBaseline();
         let marker_layout_result =
-            list_marker.Layout(space, self.base.container_builder_.Style(), baseline_type);
+            crate::unpositioned_list_marker::UnpositionedListMarkerLayoutFromBlock(
+                &list_marker,
+                space,
+                self.base.container_builder_.Style(),
+                baseline_type,
+            );
         debug_assert!(!marker_layout_result.is_null());
         let marker_layout_result = unsafe { &*marker_layout_result };
         if self.base.container_builder_.BfcBlockOffset().is_none()
             && marker_layout_result.BfcBlockOffset().is_some()
         {
             #[cfg(debug_assertions)]
-            list_marker.CheckMargin();
+            crate::unpositioned_list_marker::UnpositionedListMarkerCheckMarginFromBlock(&list_marker);
             if !self.ResolveBfcBlockOffset(previous) {
                 return false;
             }
         }
-        list_marker.AddToBoxWithoutLineBoxes(
+        crate::unpositioned_list_marker::UnpositionedListMarkerAddToBoxWithoutLineBoxesFromBlock(
+            &list_marker,
             space,
             baseline_type,
             marker_layout_result,

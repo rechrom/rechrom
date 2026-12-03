@@ -20,147 +20,13 @@ use layout_geometry::geometry::logical_offset::LogicalOffset;
 use layout_geometry::geometry::logical_size::ToLogicalSize;
 use layout_style::style::computed_style::ComputedStyle;
 
-// C++ defines these methods on the base-declared class in this package. Rust
-// cannot add inherent methods to a type of another crate, so they are this
-// extension trait; only the block algorithm calls them, as direct static calls.
-// cpp: layoutng/internal/unpositioned_list_marker.h:55-106
-pub trait UnpositionedListMarkerAlgorithms: Sized {
-    // cpp: layoutng/internal/unpositioned_list_marker.h:55
-    fn new(node: &BlockNode) -> Self;
-    // cpp: layoutng/internal/unpositioned_list_marker.h:64-67
-    fn ContentAlignmentBaseline(
-        &self,
-        space: &ConstraintSpace,
-        baseline: FontBaseline,
-        content: &PhysicalFragment,
-    ) -> Option<LayoutUnit>;
-    // cpp: layoutng/internal/unpositioned_list_marker.h:69-76
-    #[allow(clippy::too_many_arguments)]
-    fn AddToBox(
-        &self,
-        space: &ConstraintSpace,
-        baseline: FontBaseline,
-        content: &PhysicalFragment,
-        border_scrollbar_padding: &BoxStrut,
-        marker_layout_result: &LayoutResult,
-        content_baseline: LayoutUnit,
-        block_offset: &mut LayoutUnit,
-        builder: *mut BoxFragmentBuilder,
-    );
-    // cpp: layoutng/internal/unpositioned_list_marker.h:81-86
-    fn AddToBoxWithoutLineBoxes(
-        &self,
-        space: &ConstraintSpace,
-        baseline: FontBaseline,
-        marker_layout_result: &LayoutResult,
-        builder: *mut BoxFragmentBuilder,
-        intrinsic_block_size: &mut LayoutUnit,
-    );
-    fn InlineOffset(&self, marker_inline_size: LayoutUnit) -> LayoutUnit;
-    // cpp: layoutng/internal/unpositioned_list_marker.h:92-94
-    fn Layout(
-        &self,
-        parent_space: &ConstraintSpace,
-        parent_style: &ComputedStyle,
-        baseline: FontBaseline,
-    ) -> *const LayoutResult;
-    // cpp: layoutng/internal/unpositioned_list_marker.h:96-100
-    #[cfg(debug_assertions)]
-    fn CheckMargin(&self);
-    // cpp: layoutng/internal/unpositioned_list_marker.h:103-106
-    fn ComputeIntrudedFloatOffset(
-        &self,
-        space: &ConstraintSpace,
-        builder: *const BoxFragmentBuilder,
-        border_scrollbar_padding: &BoxStrut,
-        marker_block_offset: LayoutUnit,
-    ) -> LayoutUnit;
-}
+// UnpositionedListMarker's members (layoutng/internal/unpositioned_list_marker.h:55-106)
+// are defined in this package; only the block algorithm calls them, as these
+// free functions.
 
-impl UnpositionedListMarkerAlgorithms for UnpositionedListMarker {
-    fn new(node: &BlockNode) -> Self {
-        UnpositionedListMarker::FromMarkerLayoutObject(UnpositionedListMarkerConstructFromBlock(
-            node,
-        ))
-    }
-    fn ContentAlignmentBaseline(
-        &self,
-        space: &ConstraintSpace,
-        baseline: FontBaseline,
-        content: &PhysicalFragment,
-    ) -> Option<LayoutUnit> {
-        UnpositionedListMarkerContentAlignmentBaselineFromBlock(self, space, baseline, content)
-    }
-    fn AddToBox(
-        &self,
-        space: &ConstraintSpace,
-        baseline: FontBaseline,
-        content: &PhysicalFragment,
-        border_scrollbar_padding: &BoxStrut,
-        marker_layout_result: &LayoutResult,
-        content_baseline: LayoutUnit,
-        block_offset: &mut LayoutUnit,
-        builder: *mut BoxFragmentBuilder,
-    ) {
-        UnpositionedListMarkerAddToBoxFromBlock(
-            self,
-            space,
-            baseline,
-            content,
-            border_scrollbar_padding,
-            marker_layout_result,
-            content_baseline,
-            block_offset,
-            builder,
-        )
-    }
-    fn AddToBoxWithoutLineBoxes(
-        &self,
-        space: &ConstraintSpace,
-        baseline: FontBaseline,
-        marker_layout_result: &LayoutResult,
-        builder: *mut BoxFragmentBuilder,
-        intrinsic_block_size: &mut LayoutUnit,
-    ) {
-        UnpositionedListMarkerAddToBoxWithoutLineBoxesFromBlock(
-            self,
-            space,
-            baseline,
-            marker_layout_result,
-            builder,
-            intrinsic_block_size,
-        )
-    }
-    fn InlineOffset(&self, marker_inline_size: LayoutUnit) -> LayoutUnit {
-        UnpositionedListMarkerInlineOffsetFromBlock(self, marker_inline_size)
-    }
-    fn Layout(
-        &self,
-        parent_space: &ConstraintSpace,
-        parent_style: &ComputedStyle,
-        baseline: FontBaseline,
-    ) -> *const LayoutResult {
-        UnpositionedListMarkerLayoutFromBlock(self, parent_space, parent_style, baseline)
-    }
-    #[cfg(debug_assertions)]
-    fn CheckMargin(&self) {
-        UnpositionedListMarkerCheckMarginFromBlock(self)
-    }
-    fn ComputeIntrudedFloatOffset(
-        &self,
-        space: &ConstraintSpace,
-        builder: *const BoxFragmentBuilder,
-        border_scrollbar_padding: &BoxStrut,
-        marker_block_offset: LayoutUnit,
-    ) -> LayoutUnit {
-        UnpositionedListMarkerComputeIntrudedFloatOffsetFromBlock(
-            self,
-            space,
-            builder,
-            border_scrollbar_padding,
-            marker_block_offset,
-        )
-    }
+// cpp: layoutng/internal/unpositioned_list_marker.h:55
+pub fn UnpositionedListMarkerFromBlockNode(node: &BlockNode) -> UnpositionedListMarker {
+    UnpositionedListMarker::FromMarkerLayoutObject(UnpositionedListMarkerConstructFromBlock(node))
 }
 
 // cpp: layoutng_block/unpositioned_list_marker.cc:20-23
@@ -253,7 +119,7 @@ pub fn UnpositionedListMarkerAddToBoxFromBlock(
     let marker_fragment =
         LogicalBoxFragment::new(space.GetWritingDirection(), marker_physical_fragment);
     let mut marker_offset = LogicalOffset::new(
-        marker.InlineOffset(marker_fragment.Size().inline_size),
+        UnpositionedListMarkerInlineOffsetFromBlock(marker, marker_fragment.Size().inline_size),
         *block_offset,
     );
     let marker_metrics = marker_fragment.BaselineMetrics(&LineBoxStrut::default(), baseline);
@@ -268,7 +134,8 @@ pub fn UnpositionedListMarkerAddToBoxFromBlock(
     } else {
         *block_offset -= baseline_adjust;
     }
-    marker_offset.inline_offset += marker.ComputeIntrudedFloatOffset(
+    marker_offset.inline_offset += UnpositionedListMarkerComputeIntrudedFloatOffsetFromBlock(
+        marker,
         space,
         builder,
         border_scrollbar_padding,
@@ -305,7 +172,7 @@ pub fn UnpositionedListMarkerAddToBoxWithoutLineBoxesFromBlock(
     };
     let marker_size = ToLogicalSize(marker_physical_fragment.Size(), space.GetWritingMode());
     let offset = LogicalOffset::new(
-        marker.InlineOffset(marker_size.inline_size),
+        UnpositionedListMarkerInlineOffsetFromBlock(marker, marker_size.inline_size),
         LayoutUnit::default(),
     );
     debug_assert!(!builder.is_null());

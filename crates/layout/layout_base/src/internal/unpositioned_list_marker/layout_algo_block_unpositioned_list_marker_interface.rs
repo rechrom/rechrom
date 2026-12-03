@@ -12,8 +12,8 @@ use super::super::layout_box::LayoutBox;
 // AddToBoxWithoutLineBoxes, InlineOffset, Layout, CheckMargin,
 // ComputeIntrudedFloatOffset) are Chromium's block-layout code
 // (layoutng_block/unpositioned_list_marker.cc) and only the block algorithm
-// calls them: they are `layout_algo_block::unpositioned_list_marker::
-// UnpositionedListMarkerAlgorithms`, an extension trait on this type.
+// calls them, as the `UnpositionedListMarker*FromBlock` functions of
+// `layout_algo_block::unpositioned_list_marker`.
 #[repr(C)]
 pub struct UnpositionedListMarker {
     marker_layout_object_: Member<LayoutBox>,

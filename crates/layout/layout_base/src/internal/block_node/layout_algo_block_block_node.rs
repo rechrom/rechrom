@@ -200,8 +200,8 @@ impl BlockNode {
 
     // cpp: layoutng/internal/block_node.h:125
     // GetFieldsetContent() is forms code (layoutng_forms/layout_fieldset.cc)
-    // that only the fieldset algorithm calls: the extension trait
-    // `layout_algo_forms::layout_fieldset::BlockNodeFormsAlgorithms`.
+    // that only the fieldset algorithm calls:
+    // `layout_algo_forms::layout_fieldset::BlockNodeGetFieldsetContent`.
 
     // cpp: layoutng/internal/block_node.h:177-178
     // Bodies: //src/layoutng_custom/layout_custom.cc.
