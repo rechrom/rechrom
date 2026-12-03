@@ -109,6 +109,28 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
         event.SetTrusted(true);
         ports::DispatchCanonical(self, EventRef::new(event), &self.targets.DomWindow());
     }
+    // The keyboard event's LocalFrame leaves FocusgroupController reads
+    // (keyboard_event_manager.cc DefaultKeyboardEventHandler →
+    // focusgroup_controller.cc HandleArrowKeyboardEvent).
+    fn CaretBrowsingEnabled(&self) -> bool {
+        self.InputFrame()
+            .as_ref()
+            .expect("keyboard LocalFrame input owner")
+            .caret_browsing_enabled
+            .get()
+    }
+    fn HasActiveEditContext(&self) -> bool {
+        self.InputMethodState()
+            .as_ref()
+            .is_some_and(|state| state.GetActiveEditContext().is_some())
+    }
+    fn FocusKeyboardTarget(
+        &self,
+        target: &interaction_event_dispatch::core::dom::events::event::EventTargetRef,
+        params: &interaction_focus::core::dom::focus_params::FocusParams,
+    ) {
+        EventDispatcher::FocusKeyboardTarget(self, target, params)
+    }
 }
 pub(crate) use dom::UserInteractionState;
 pub(crate) use interaction_event_dispatch::core::dom::events::scoped_event_queue::{

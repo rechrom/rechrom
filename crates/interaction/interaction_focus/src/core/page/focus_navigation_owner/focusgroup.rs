@@ -8,7 +8,8 @@ use foundation::focusgroup_flags::{FocusgroupData, FocusgroupFlags as Flags, Nat
 use interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef;
 use layout::output::{LayoutOutput, TableFocusgroupCursor};
 
-use super::{FocusNavigationPolicy, FocusgroupKeyboardTurn};
+use super::FocusNavigationPolicy;
+use crate::core::page::focus_controller::FocusEventDispatch;
 use crate::core::frame::local_frame_focus::LocalFrameFocus;
 use crate::core::{
     dom::{element, element_focusability::ElementFocusability},
@@ -271,7 +272,7 @@ pub fn QueryGridFocusgroup(
 
 pub struct KeyboardFocusgroup<'a, 't> {
     navigation: &'a super::PageFocusNavigation,
-    turn: &'a (dyn FocusgroupKeyboardTurn + 't),
+    turn: &'a (dyn FocusEventDispatch + 't),
 }
 impl KeyboardFocusgroup<'_, '_> {
     fn Read<T>(&self, read: impl FnOnce(&PageFocusgroup<'_>) -> T) -> T {
@@ -417,7 +418,7 @@ impl KeyboardFocusgroup<'_, '_> {
 }
 pub(super) fn HandleKeyboardEvent(
     navigation: &super::PageFocusNavigation,
-    turn: &dyn FocusgroupKeyboardTurn,
+    turn: &dyn FocusEventDispatch,
     event: &KeyboardEventRef,
 ) -> bool {
     focusgroup_controller::HandleKeyboardEvent(&KeyboardFocusgroup { navigation, turn }, event)
