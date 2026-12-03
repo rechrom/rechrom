@@ -7,7 +7,7 @@
 use crate::cc::{resources::resource_pool::InUsePoolResource, tiles::tile::Tile};
 use compositor_tile::prioritized_tile_types::PrioritizedTileResidentExt;
 use compositor_raster::completion_stats::{
-    RasterCompletionToken as RasterCompletionTokenValue, RasterCompletionTokenError,
+    RasterCompletionTokenError,
     RasterTaskCompletionStats, ValidateRasterCompletionToken,
 };
 use compositor_raster::completion_task::{
@@ -102,17 +102,9 @@ use crate::adapter::{
 use crate::cc::{base::unique_notifier::UniqueNotifier, resources::memory_history};
 use std::collections::{HashMap, HashSet};
 
-// Rust boundary of source cc158-170: source OnTaskCompleted's direct owner
-// callback is returned as a move-only value. The origin TileTaskManager consumes
-// it at that same source point, before DidComplete and dependent notification.
-// No worker can invoke a manager. This package-owned token names only its
-// producing owner and task generation.
-pub type RasterCompletionToken = RasterCompletionTokenValue<TileManagerId, Id>;
-pub struct RasterCompletion {
-    pub token: RasterCompletionToken,
-    pub resource: InUsePoolResource,
-    pub was_canceled: bool,
-}
+// The completion value the tile family's raster task names (moved below the
+// LayerImpl package with that family).
+pub use compositor_tile::tile_manager_completion::{RasterCompletion, RasterCompletionToken};
 // Source: cc/tiles/tile_manager.h:70-98,398-475
 // The only native owned compositor state is retained here. Source raw pointers
 // are non-owning identities resolved through a per-call live context; no Page,
