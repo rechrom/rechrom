@@ -116,7 +116,7 @@ impl CpuMainPaintServices {
     pub fn BeginUpdateLayerTask(&self, id: i32, host: i32) -> paint::PaintTraceScope {
         self.platform.BeginUpdateLayerTask(id, host)
     }
-    pub fn CreatePictureRecorder(&self) -> paint::CpuPictureRecorder {
+    pub fn CreatePictureRecorder(&self) -> paint::SkPictureRecorder {
         self.platform.CreatePictureRecorder()
     }
 }

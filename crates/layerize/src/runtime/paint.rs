@@ -27,7 +27,7 @@ mod scrollbar;
 pub use artifact_nodes::*;
 pub use scrollbar::{Scrollbar, ScrollbarCanvas};
 mod reasons;
-pub use reasons::{CompositingReason, CpuCompositingReasons};
+pub use reasons::{CompositingReason, CompositingReasons};
 mod geometry_nodes;
 mod invalidation;
 pub use invalidation::*;
@@ -46,7 +46,7 @@ pub use validation::{PaintInputError, ValidateArtifact};
 // Skia CPU paint platform (moved from compositor/src/runtime/paint/services.rs).
 mod services;
 pub use services::{
-    CpuPictureRecorder, NewCpuMainPaintServices, PaintConfigurationError, SkiaPaintDiagnostics,
+    SkPictureRecorder, NewCpuMainPaintServices, PaintConfigurationError, SkiaPaintDiagnostics,
     SkiaPaintPlatform,
     SkiaPaintValueServices, SkiaRasterTrackingServices,
 };

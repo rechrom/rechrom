@@ -28,7 +28,7 @@ use crate::{
     commit::{skia_region::SkRegion, MainFamily},
     runtime::{
         paint::{
-            ContentDisplayItemList, CpuCanvasChildPaintRecord, CpuPaintOp,
+            ContentDisplayItemList, CanvasChildPaintRecord, CpuPaintOp,
             PaintArtifact, PaintChunkSubset, PropertyTreeState,
         },
         paint_services::CpuMainPaintServices,
@@ -427,7 +427,7 @@ impl ContentLayerClientImpl {
         &self,
         c: &LayerContext<'_>,
         services: &PaintServices,
-    ) -> Option<CpuCanvasChildPaintRecord> {
+    ) -> Option<CanvasChildPaintRecord> {
         let view = self.GetCanvasChildPaintRecordReadLease(c)?;
         let offset = view.offset;
         let list = view.list.as_ref();
@@ -439,7 +439,7 @@ impl ContentLayerClientImpl {
             result.AppendBuffer(list.paint_op_buffer());
             result.ReleaseAsRecord()
         };
-        Some(CpuCanvasChildPaintRecord {
+        Some(CanvasChildPaintRecord {
             state: view.state,
             record,
         })
@@ -609,7 +609,7 @@ impl ContentLayerClientRef {
         &self,
         c: &LayerContext<'_>,
         services: &PaintServices,
-    ) -> Option<CpuCanvasChildPaintRecord> {
+    ) -> Option<CanvasChildPaintRecord> {
         self.0
             .read()
             .unwrap()

@@ -46,11 +46,11 @@ pub(crate) type GfxTransform = crate::commit::transform::Transform<SkRegion>;
 pub(crate) type MainPaintServices = crate::runtime::paint_services::CpuMainPaintServices;
 pub(crate) type GeometryMapperContext = rp::CpuGeometryMapper;
 pub(crate) type PaintRecord = rp::CpuPaintRecord<SkRegion>;
-pub(crate) type CanvasChildPaintRecord = rp::CpuCanvasChildPaintRecord;
+pub(crate) type CanvasChildPaintRecord = rp::CanvasChildPaintRecord;
 // Source: paint_artifact_compositor.h GetCanvasSnapshotCallback, a
 // base::RepeatingCallback<std::optional<cc::PaintRecord>(uint32_t)>.
 pub(crate) type CanvasSnapshotCallback = Arc<dyn Fn(DomNodeId) -> Option<PaintRecord>>;
-pub(crate) type CompositingReasons = rp::CpuCompositingReasons;
+pub(crate) type CompositingReasons = rp::CompositingReasons;
 pub(crate) type ContentDisplayItemList = rp::ContentDisplayItemList<SkRegion>;
 pub(crate) type SkRoundedRect = crate::commit::skia_region::SkRoundedRect;
 pub(crate) type PaintPath = Arc<::paint::artifact::paint_clip_path::PaintClipPath>;

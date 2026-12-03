@@ -24,11 +24,11 @@ pub enum CompositingReason {
 }
 
 #[derive(Clone, Default, Debug)]
-pub struct CpuCompositingReasons {
+pub struct CompositingReasons {
     source: foundation::CompositingReasons,
 }
 
-impl CpuCompositingReasons {
+impl CompositingReasons {
     pub fn from_source(reasons: &foundation::CompositingReasons) -> Self {
         Self { source: *reasons }
     }

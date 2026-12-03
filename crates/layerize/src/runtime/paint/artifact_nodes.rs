@@ -39,9 +39,9 @@ impl TransformNode {
     pub fn ClearChangedToRoot(&self, s: i32) {
         super::clear_transform_changed(self.as_arc(), s)
     }
-    pub fn DirectCompositingReasonsForDebugging(&self) -> CpuCompositingReasons {
+    pub fn DirectCompositingReasonsForDebugging(&self) -> CompositingReasons {
         read(|a| {
-            CpuCompositingReasons::from_source(&self.node().DirectCompositingReasonsForDebugging(a))
+            CompositingReasons::from_source(&self.node().DirectCompositingReasonsForDebugging(a))
         })
     }
     // Source: paint_artifact_compositor.cc:460-467 (node pointer and ToJSON).
@@ -88,9 +88,9 @@ impl EffectNode {
             self.node().DrawsContent(a)
         })
     }
-    pub fn DirectCompositingReasonsForDebugging(&self) -> CpuCompositingReasons {
+    pub fn DirectCompositingReasonsForDebugging(&self) -> CompositingReasons {
         read(|a| {
-            CpuCompositingReasons::from_source(&self.node().state(a).direct_compositing_reasons)
+            CompositingReasons::from_source(&self.node().state(a).direct_compositing_reasons)
         })
     }
     pub fn DebugPointer(&self) -> String {

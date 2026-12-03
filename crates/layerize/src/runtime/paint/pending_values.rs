@@ -85,7 +85,7 @@ impl paint::artifact::ForeignLayer for CpuForeignLayer {
     }
 }
 #[derive(Clone)]
-pub struct CpuCanvasChildPaintRecord {
+pub struct CanvasChildPaintRecord {
     pub state: Arc<paint_property_tree::PaintCanvasChildState>,
     pub record: CpuPaintRecord<SkRegion>,
 }
