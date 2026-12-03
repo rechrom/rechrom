@@ -138,7 +138,7 @@ impl HitTestNode {
             document: context,
         }
     }
-    pub fn GetLayoutObject(&self) -> Option<&::layout::views::hit_test::LayoutObject> {
+    pub fn GetLayoutObject(&self) -> Option<&::layout::queries::hit_test::LayoutObject> {
         self.document
             .Layout(self.layout_object.as_ref())
             .map(|layout| layout.Object())
@@ -520,7 +520,7 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
     pub fn SetNodeAndFragmentPosition(
         &mut self,
         node: Option<HitTestNode>,
-        fragment: Option<&::layout::fragment::PhysicalBoxFragment>,
+        fragment: Option<&::layout::result::PhysicalBoxFragment>,
         position: PhysicalOffset,
     ) {
         self.local_point_ = fragment.map_or(position, |fragment| {

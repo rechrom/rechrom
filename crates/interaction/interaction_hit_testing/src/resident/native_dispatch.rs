@@ -26,10 +26,8 @@ use crate::{
 use foundation::{
     layout_hit_test::LayoutHitTestKind as Kind, PhysicalOffset, PhysicalRect, PhysicalSize,
 };
-use ::layout::output::{
-    FragmentCursor, NativeHitTestCursor, NativeHitTestInlineItem, NativeHitTestTarget,
-};
-use ::layout::paint::PaintFragmentCursor;
+use ::layout::result::{FragmentCursor, NativeHitTestCursor, NativeHitTestInlineItem, NativeHitTestTarget};
+use ::layout::result::PaintFragmentCursor;
 
 /// Source layout_box_hot.cc:35-68. Layout owns selection of the native
 /// overflow rectangle; Interaction owns the HitTestLocation intersection.
@@ -86,7 +84,7 @@ impl<'a> ResidentNativeHitTestSource<'a> {
                 ..
             } => fragment
                 .map(|fragment| {
-                    let expected: &::layout::fragment::PhysicalFragment =
+                    let expected: &::layout::result::PhysicalFragment =
                         fragment;
                     let cursor = root
                         .ForPaintObject(source.PaintIdentity())
@@ -165,7 +163,7 @@ impl<'a> ResidentNativeHitTestSource<'a> {
 
 /// A parent cursor is scoped to the source inline adapter. The identity only
 /// verifies that the translated method is using that same borrowed scope.
-pub struct ResidentInlineParent(::layout::fragment::InlineCursor);
+pub struct ResidentInlineParent(::layout::result::InlineCursor);
 impl ResidentInlineParent {
     fn Identity(&self) -> usize {
         self as *const _ as usize
@@ -378,7 +376,7 @@ pub fn HitTestCulledInline(
         FragmentCursor::Inline { container, .. } => container,
         FragmentCursor::Physical { .. } => return Err(NativeHitTestRequiredPort::Inline),
     };
-    let mut parent = ::layout::fragment::InlineCursor::from_fragment(container);
+    let mut parent = ::layout::result::InlineCursor::from_fragment(container);
     if let Some(index) = cursor.parent {
         let items = unsafe { container.Items().as_ref() }
             .expect("culled-inline parent retains FragmentItems");

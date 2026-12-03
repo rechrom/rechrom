@@ -154,15 +154,10 @@ fn MutationInvalidation(mutation: &LayoutMutation<'_>) -> LifecycleInvalidation 
         LayoutMutation::FontFallbackChanged => LifecycleInvalidation::LAYOUT,
         // Document::UpdateStyleAndLayoutTree -> Element::RebuildLayoutTree ->
         // ReattachLayoutTree = DetachLayoutTree + AttachLayoutTree
-        // (element.cc); RetainTree is the clean rebuild, the detach variants
-        // are Document::Shutdown / Element::DetachLayoutTree, ReplaceTree a
-        // fixture's complete attach. Attachment leaves layout dirty.
-        LayoutMutation::TreeUpdate(_)
-        | LayoutMutation::RetainTree
-        | LayoutMutation::DetachDocumentLayoutTree
-        | LayoutMutation::DetachElementLayoutTree { .. }
-        | LayoutMutation::SubtreeUpdate { .. }
-        | LayoutMutation::ReplaceTree(_) => LifecycleInvalidation::LAYOUT,
+        // (element.cc), Element::DetachLayoutTree and Document::Shutdown's
+        // DetachLayoutTree, all as LayoutTreeUpdate operations. Attachment
+        // leaves layout dirty.
+        LayoutMutation::TreeUpdate(_) => LifecycleInvalidation::LAYOUT,
         // LayoutObject::SetStyle with a layout StyleDifference
         // (layout_object.cc).
         LayoutMutation::NodeInput { .. } => LifecycleInvalidation::LAYOUT,

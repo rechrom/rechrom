@@ -82,6 +82,14 @@ pub mod lifecycle {
 /// and the borrowed cursors that walk it, and the fragment-local Paint
 /// sidecars those cursors lend out. Nothing here copies the tree.
 pub mod result {
+    // Fragment walkers the interaction hit-test core reads directly
+    // (core/layout/hit_testing over PhysicalFragment and InlineCursor).
+    pub use layout_base::inline_cursor::{InlineBackwardCursor, InlineCursor};
+    pub use layout_base::layout_engine::{
+        NativeHitTestCursor, NativeHitTestInlineItem, NativeHitTestTarget,
+    };
+    pub use layout_base::physical_fragment::PhysicalFragment;
+    pub use layout_base::fragment_tree::FragmentPaintRect;
     // The retained result and its resident fragments. Read by browser (Page
     // and persistent layout), paint_painter_box, paint and prepaint.
     pub use layout_base::fragment_item::FragmentItem;
@@ -216,7 +224,7 @@ pub mod values {
     pub use layout_base::caret::geometry::LocalCaretRect;
     pub use layout_base::caret::{CaretPaintState, TextCaret};
     pub use layout_base::editing_state::{
-        DocumentCompositionMarker, DocumentSelection, DOMSelection, EditingPaintState,
+        DocumentCompositionMarker, DocumentSelection, DocumentSelectionPosition, DOMSelection, EditingPaintState,
         LayoutEditingState, Selection, SelectionState, TextControlSelectionPaintState,
     };
     pub use layout_base::layout_engine::{
@@ -242,7 +250,7 @@ pub mod values {
     };
     pub use layout_base::internal::layout_scrollable_area::{
         NativeScrollbarActivity, NativeScrollbarActivityKind, NativeUserSnapScrollKind,
-        ResizerHitTestType,
+        OverflowControlHit, ResizerHitTestType,
     };
     pub use layout_base::internal::scrollbar_orientation::ScrollbarOrientation;
     pub use layout_base::internal::scrollbar_part::ScrollbarPart;

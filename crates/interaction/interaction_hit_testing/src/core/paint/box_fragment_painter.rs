@@ -87,7 +87,7 @@ fn IsTableBackgroundDisplay(style: &ComputedStyle) -> bool {
 
 // Source: .cc:188-258. The culled-inline ancestor walk reads the resident
 // LayoutObject identities and sibling links directly.
-pub use ::layout::views::hit_test::LayoutObject;
+pub use ::layout::queries::hit_test::LayoutObject;
 fn LayoutObjectIdentity(object: &LayoutObject) -> usize {
     object as *const LayoutObject as usize
 }

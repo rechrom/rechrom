@@ -13,7 +13,7 @@
 //! This required-services adapter is the production Page hit-test route.
 //! Source layer traversal, DOM result owners and virtual geometry operations
 //! are supplied by the call-scoped resident binding below.
-use ::layout::fragment::ResidentBoxGeometry as _;
+use ::layout::result::ResidentBoxGeometry as _;
 use crate::{
     core::{
         layout::{
@@ -26,12 +26,10 @@ use crate::{
     platform::geometry::{contoured_rect::ContouredRectHitTest, path::PathHitTest},
 };
 use foundation::{gfx, PhysicalOffset, PhysicalRect, PhysicalSize};
-use ::layout::fragment::{
-    FragmentItem as NativeItem, PhysicalBoxFragment, PhysicalFragment as NativePhysicalFragment,
-};
-use ::layout::views::hit_test::LayoutObject;
-use ::layout::output::FragmentCursor;
-use ::layout::paint::PaintFragmentCursor;
+use ::layout::result::{FragmentItem as NativeItem, PhysicalBoxFragment, PhysicalFragment as NativePhysicalFragment};
+use ::layout::queries::hit_test::LayoutObject;
+use ::layout::result::FragmentCursor;
+use ::layout::result::PaintFragmentCursor;
 /// DOM and the existing geometry owners supply their canonical query results
 /// (query_services.rs); the fragment and layer projections hold them.
 pub use query_services::ResidentQueryServices;
@@ -113,7 +111,7 @@ impl<'a> ResidentFragment<'a> {
     }
     fn Node(
         &self,
-        node: *mut ::layout::input::Node,
+        node: *mut ::layout::values::Node,
     ) -> Option<HitTestNode> {
         let node = unsafe { node.as_ref() }?;
         self.services.ResolveNativeNode(node)
@@ -209,10 +207,10 @@ impl<'a> ResidentFragment<'a> {
     }
     pub fn IsInSelfHitTestingPhase(&self, phase: HitTestPhase) -> bool {
         let native_phase = match phase {
-            HitTestPhase::kForeground => ::layout::views::hit_test::HitTestPhase::kForeground,
-            HitTestPhase::kFloat => ::layout::views::hit_test::HitTestPhase::kFloat,
-            HitTestPhase::kDescendantBlockBackgrounds => ::layout::views::hit_test::HitTestPhase::kDescendantBlockBackgrounds,
-            HitTestPhase::kSelfBlockBackground => ::layout::views::hit_test::HitTestPhase::kSelfBlockBackground,
+            HitTestPhase::kForeground => ::layout::queries::hit_test::HitTestPhase::kForeground,
+            HitTestPhase::kFloat => ::layout::queries::hit_test::HitTestPhase::kFloat,
+            HitTestPhase::kDescendantBlockBackgrounds => ::layout::queries::hit_test::HitTestPhase::kDescendantBlockBackgrounds,
+            HitTestPhase::kSelfBlockBackground => ::layout::queries::hit_test::HitTestPhase::kSelfBlockBackground,
         };
         self.Physical()
             .is_some_and(|fragment| fragment.IsInSelfHitTestingPhase(native_phase))
@@ -257,12 +255,12 @@ impl<'a> ResidentFragment<'a> {
         let Some((container, items)) = self.ItemOwner() else {
             return Vec::new();
         };
-        let mut cursor = ::layout::fragment::InlineCursor::from_fragment(container);
+        let mut cursor = ::layout::result::InlineCursor::from_fragment(container);
         if let Some(parent) = parent {
             cursor.MoveToFragmentItem(&items[parent]);
             cursor = cursor.CursorForDescendants();
         }
-        let mut indices = ::layout::fragment::InlineBackwardCursor::new(&cursor)
+        let mut indices = ::layout::result::InlineBackwardCursor::new(&cursor)
             .IntoSiblingItemIndices();
         if let Some(parent) = parent {
             // Native descendant cursors root their item span at parent + 1.
@@ -357,7 +355,7 @@ impl<'a> ResidentFragmentItem<'a> {
             .ComputeTextBoundsRectForHitTest(offset, visual_overflow)
     }
 }
-fn offset(value: ::layout::input::Offset) -> PhysicalOffset {
+fn offset(value: ::layout::values::Offset) -> PhysicalOffset {
     PhysicalOffset::new(
         foundation::LayoutUnit::FromDoubleRound(value.x),
         foundation::LayoutUnit::FromDoubleRound(value.y),
@@ -380,7 +378,7 @@ impl<'a> ResidentFragment<'a> {
         self.Object().ChildPaintBlockedByDisplayLock()
     }
     pub fn AtomicInlineItemHiddenForPaint(&self) -> bool {
-        let mut cursor = ::layout::fragment::InlineCursor::default();
+        let mut cursor = ::layout::result::InlineCursor::default();
         cursor.MoveToLayoutObject(self.Object());
         cursor.IsNotNull() && cursor.Current().IsHiddenForPaint()
     }
@@ -532,7 +530,7 @@ impl<'a> ResidentLayer<'a> {
         unsafe { self.cursor.Cursor().GetLayoutObject().as_ref() }
             .expect("source layer LayoutObject")
     }
-    fn Native(&self) -> &'a ::layout::views::hit_test::PaintLayer {
+    fn Native(&self) -> &'a ::layout::queries::hit_test::PaintLayer {
         self.root
             .LayerForPaintObject(
                 self.resident
@@ -690,7 +688,7 @@ impl<'a> ResidentLayer<'a> {
     }
     pub fn PhysicalFragment(&self, index: usize) -> Option<ResidentLayer<'a>> {
         let object =
-            ::layout::output::NativeHitTestCursor::ForObject(self.Object());
+            ::layout::result::NativeHitTestCursor::ForObject(self.Object());
         let first = object.FirstPhysicalFragment()?;
         let box_ = unsafe { first.OwnerLayoutBox().as_ref() }?;
         if index >= box_.PhysicalFragmentCount() as usize {
@@ -864,7 +862,7 @@ impl<'a> ResidentLayer<'a> {
         self.Object().IsBox()
     }
     pub fn BorderBoxRect(&self) -> PhysicalRect {
-        ::layout::output::NativeHitTestCursor::ForObject(self.Object())
+        ::layout::result::NativeHitTestCursor::ForObject(self.Object())
             .PhysicalBorderBoxRect()
     }
     pub fn ShouldApplyOverflowClipMargin(&self) -> bool {

@@ -25,8 +25,8 @@ use std::{
     sync::Arc,
 };
 
-use ::layout::input::Node as NativeNode;
-use ::layout::views::hit_test::{LayoutBox, LayoutObject};
+use ::layout::values::Node as NativeNode;
+use ::layout::queries::hit_test::{LayoutBox, LayoutObject};
 use dom::{persistent_document::DOMNodeType, Document};
 use foundation::{gfx, CompositorElementId, Persistent, PhysicalOffset, TextDirection};
 use layout_style::style::computed_style::ComputedStyle;
@@ -140,7 +140,7 @@ impl NodeContext {
         let document = owner.GetDocument();
         Some(document.NodeHandle(document.FindNodeById(id)?))
     }
-    /// The DOM node a native layout::values::Node stands for. A generated
+    /// The DOM node a native ::layout::values::Node stands for. A generated
     /// node without its own DOM node names its hit-test owner (the DOM
     /// PseudoElement, LayoutObject::NodeForHitTest).
     pub fn NodeForNative(&self, native: &NativeNode) -> Option<dom::Node> {
@@ -607,7 +607,7 @@ impl<'a> LayoutObjectRef<'a> {
             return None;
         }
         let image = unsafe {
-            foundation::DynamicTo::<::layout::views::hit_test::LayoutInputReplaced>(self.object)
+            foundation::DynamicTo::<::layout::queries::hit_test::LayoutInputReplaced>(self.object)
                 .as_ref()
         }?;
         let content = image.ImageResource().CachedImage()?;
@@ -615,7 +615,7 @@ impl<'a> LayoutObjectRef<'a> {
     }
     /// ScrollableAreaTraversal over the object's LayoutObject ancestors.
     pub fn ScrollableAreaIds(self) -> impl Iterator<Item = CompositorElementId> + 'a {
-        ::layout::output::NativeHitTestCursor::ForObject(self.object)
+        ::layout::result::NativeHitTestCursor::ForObject(self.object)
             .ScrollableAreas()
             .map(|area| area.GetScrollElementId())
     }
@@ -747,17 +747,17 @@ impl PositionWithAffinityValue {
 }
 
 /// Scrollbar, the exact native owner the overflow-control query selected.
-pub struct Scrollbar(Persistent<::layout::scroll::Scrollbar>);
+pub struct Scrollbar(Persistent<::layout::object::Scrollbar>);
 impl Scrollbar {
-    pub fn new(owner: Persistent<::layout::scroll::Scrollbar>) -> Self {
+    pub fn new(owner: Persistent<::layout::object::Scrollbar>) -> Self {
         Self(owner)
     }
-    pub fn Owner(&self) -> &Persistent<::layout::scroll::Scrollbar> {
+    pub fn Owner(&self) -> &Persistent<::layout::object::Scrollbar> {
         &self.0
     }
     /// Always the owner; Option for the EventHandler callers that predate
     /// the concrete Scrollbar.
-    pub fn NativeScrollbarOwner(&self) -> Option<&Persistent<::layout::scroll::Scrollbar>> {
+    pub fn NativeScrollbarOwner(&self) -> Option<&Persistent<::layout::object::Scrollbar>> {
         Some(&self.0)
     }
 }
