@@ -502,7 +502,7 @@ use paint::queries::{PaintQuery, ResidentLayerSelection, ResidentPaintHitTest};
 use paint_artifact::paint_property_tree::{
     ClipPaintPropertyNode, PaintPropertyRole, TransformPaintPropertyNode,
 };
-use std::{rc::Rc, sync::Arc};
+use std::sync::Arc;
 pub type ResidentLayerResult<'r> = HitTestResult<'r, ()>;
 
 #[derive(Clone, Copy)]
@@ -574,86 +574,22 @@ impl<'a> ResidentLayer<'a> {
         }
     }
 }
-impl LayerFragmentData for ResidentPaintHitTest<'_> {
-    fn NativeOwner(&self) -> ResidentPaintHitTest<'_> {
-        *self
-    }
-    fn Identity(&self) -> usize {
-        (*self).Identity()
-    }
-    fn PaintOffset(&self) -> PhysicalOffset {
-        (*self).PaintOffset()
-    }
-    fn LocalBorderTransform(&self) -> &Arc<TransformPaintPropertyNode> {
-        (*self).LocalBorderTransform()
-    }
-    fn ContentsTransform(&self) -> &Arc<TransformPaintPropertyNode> {
-        (*self).ContentsTransform()
-    }
-    fn PreTransform(&self) -> &Arc<TransformPaintPropertyNode> {
-        (*self).PreTransform()
-    }
-    fn PaintProperties(&self) -> Option<&dyn LayerPaintProperties> {
-        self.HasPaintProperties()
-            .then_some(self as &dyn LayerPaintProperties)
-    }
-}
-impl LayerPaintProperties for ResidentPaintHitTest<'_> {
-    fn HasCSSTransformPropertyNode(&self) -> bool {
-        [
-            PaintPropertyRole::Translate,
-            PaintPropertyRole::Rotate,
-            PaintPropertyRole::Scale,
-            PaintPropertyRole::Offset,
-            PaintPropertyRole::Transform,
-        ]
-        .into_iter()
-        .any(|role| self.Transform(role).is_some())
-    }
-    fn Perspective(&self) -> Option<&Arc<TransformPaintPropertyNode>> {
-        self.Transform(PaintPropertyRole::Perspective)
-            .map(|n| n as _)
-    }
-    fn HasElementCanvasTransform(&self) -> bool {
-        self.Transform(PaintPropertyRole::ElementCanvasTransform)
-            .is_some()
-    }
-    fn CSSTransformPropertiesOutsideToInside(
+// The PaintLayer at its PhysicalBoxFragment (PaintLayerFragment::
+// physical_fragment, paint_layer.cc:1842-1888): PhysicalBoxFragment::
+// MayIntersect and BoxFragmentPainter::NodeAtPoint over the same cursor.
+impl<'a> ResidentLayer<'a> {
+    pub fn MayIntersect(
         &self,
-    ) -> Box<dyn Iterator<Item = &Arc<TransformPaintPropertyNode>> + '_> {
-        Box::new(
-            [
-                PaintPropertyRole::Translate,
-                PaintPropertyRole::Rotate,
-                PaintPropertyRole::Scale,
-                PaintPropertyRole::Offset,
-                PaintPropertyRole::Transform,
-            ]
-            .into_iter()
-            .filter_map(|role| {
-                self.Transform(role)
-                    .map(|node| node as &Arc<TransformPaintPropertyNode>)
-            }),
-        )
-    }
-    fn InnerBorderRadiusClip(&self) -> Option<&ClipPaintPropertyNode> {
-        self.Clip(PaintPropertyRole::InnerBorderRadiusClip)
-            .map(|clip| clip as _)
-    }
-}
-impl<'r> LayerPhysicalFragment<ResidentLayerResult<'r>> for ResidentLayer<'_> {
-    fn MayIntersect(
-        &self,
-        result: &ResidentLayerResult<'r>,
+        result: &ResidentLayerResult<'_>,
         location: &HitTestLocation,
         offset: PhysicalOffset,
     ) -> bool {
         self.services
             .MayIntersect(self.cursor, result, location, offset)
     }
-    fn NodeAtPoint(
+    pub fn NodeAtPoint(
         &self,
-        result: &mut ResidentLayerResult<'r>,
+        result: &mut ResidentLayerResult<'_>,
         location: &HitTestLocation,
         offset: PhysicalOffset,
         phase: HitTestPhase,
@@ -667,11 +603,13 @@ impl<'r> LayerPhysicalFragment<ResidentLayerResult<'r>> for ResidentLayer<'_> {
         )
     }
 }
-impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
-    fn Identity(&self) -> usize {
+// Source: paint_layer.h / paint_layer.cc, the PaintLayer members the
+// translated hit-test walk (core/paint/paint_layer_hit_test.rs) reads.
+impl<'a> ResidentLayer<'a> {
+    pub fn Identity(&self) -> usize {
         self.resident.Identity()
     }
-    fn Facts(&self) -> LayerFacts {
+    pub fn Facts(&self) -> LayerFacts {
         let layer = self.Native();
         LayerFacts {
             root: layer.IsRootLayer(),
@@ -687,7 +625,7 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
             needs_reorder_overlay_controls: self.resident.NeedsReorderOverlayControls(),
         }
     }
-    fn LayoutFacts(&self) -> LayerLayoutFacts {
+    pub fn LayoutFacts(&self) -> LayerLayoutFacts {
         let object = self.Object();
         let (represented_by_transition_pseudo, has_view_transition_pseudo) =
             self.services.TransitionFacts(self.cursor);
@@ -723,15 +661,14 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
             has_view_transition_pseudo,
         }
     }
-    fn Features(&self) -> LayerHitTestFeatures {
+    pub fn Features(&self) -> LayerHitTestFeatures {
         self.FeaturesValue()
     }
-    fn Parent(&self) -> Option<Box<dyn PaintLayerHitTest<ResidentLayerResult<'r>> + '_>> {
+    pub fn Parent(&self) -> Option<ResidentLayer<'a>> {
         let parent = unsafe { self.Native().Parent().as_ref() }?;
         self.ForObject(parent.GetLayoutObject())
-            .map(|layer| Box::new(layer) as _)
     }
-    fn NearestAncestorElementLayoutIdentity(&self) -> Option<usize> {
+    pub fn NearestAncestorElementLayoutIdentity(&self) -> Option<usize> {
         let mut object = unsafe { self.Object().Parent().as_ref() };
         while let Some(current) = object {
             if unsafe { current.GetNode().as_ref() }.is_some_and(|node| node.IsElementNode()) {
@@ -741,24 +678,17 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
         }
         None
     }
-    fn FirstFragment(&self) -> Rc<dyn LayerFragmentData + '_> {
-        Rc::new(self.resident)
+    pub fn FirstFragment(&self) -> ResidentPaintHitTest<'a> {
+        self.resident
     }
-    fn FragmentData(&self) -> Box<dyn Iterator<Item = Rc<dyn LayerFragmentData + '_>> + '_> {
+    pub fn FragmentData(&self) -> Box<dyn Iterator<Item = ResidentPaintHitTest<'a>> + '_> {
         Box::new(
             self.root
                 .FragmentsForLayoutObject(self.Object())
-                .filter_map(|cursor| {
-                    self.paint
-                        .ResidentHitTest(cursor)
-                        .map(|resident| Rc::new(resident) as Rc<dyn LayerFragmentData>)
-                }),
+                .filter_map(|cursor| self.paint.ResidentHitTest(cursor)),
         )
     }
-    fn PhysicalFragment(
-        &self,
-        index: usize,
-    ) -> Option<Rc<dyn LayerPhysicalFragment<ResidentLayerResult<'r>> + '_>> {
+    pub fn PhysicalFragment(&self, index: usize) -> Option<ResidentLayer<'a>> {
         let object =
             ::layout::output::NativeHitTestCursor::ForObject(self.Object());
         let first = object.FirstPhysicalFragment()?;
@@ -768,28 +698,23 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
         }
         let fragment = unsafe { box_.GetPhysicalFragment(index).as_ref() }?;
         let cursor = self.root.ForPhysicalFragment(fragment);
-        Some(Rc::new(Self::new(
-            self.paint,
-            self.root,
-            cursor,
-            self.services,
-        )?))
+        Self::new(self.paint, self.root, cursor, self.services)
     }
-    fn HasLayoutBoxWithBlockFragments(&self) -> bool {
+    pub fn HasLayoutBoxWithBlockFragments(&self) -> bool {
         !self.Native().GetLayoutBoxWithBlockFragments().is_null()
     }
-    fn CanPaintMultipleFragments(&self) -> bool {
+    pub fn CanPaintMultipleFragments(&self) -> bool {
         self.cursor.ViewCanPaintMultipleFragments()
     }
-    fn CalculateClipRects(
+    pub fn CalculateClipRects(
         &self,
-        root: &dyn PaintLayerHitTest<ResidentLayerResult<'r>>,
-        root_fragment: Rc<dyn LayerFragmentData + '_>,
-        fragment: Rc<dyn LayerFragmentData + '_>,
+        root: &ResidentLayer<'_>,
+        root_fragment: ResidentPaintHitTest<'_>,
+        fragment: ResidentPaintHitTest<'_>,
         clip: OverflowClipBehavior,
     ) -> (PhysicalOffset, LayerClipRect, LayerClipRect) {
         let rects = self.paint.CalculateResidentLayerClipRects(self.root, self.resident,
-            root_fragment.NativeOwner(), fragment.NativeOwner(), paint::queries::ResidentLayerClipOptions {
+            root_fragment, fragment, paint::queries::ResidentLayerClipOptions {
                 same_root_layer: self.Identity() == root.Identity(), respect_root_clip: clip == OverflowClipBehavior::Respect,
                 unbounded_element: self.FeaturesValue().unbounded_element,
                 singular_transform_fix: foundation::RuntimeEnabledFeatures::GeometryMapperSingularTransformFixEnabled(),
@@ -805,7 +730,7 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
             convert(rects.foreground),
         )
     }
-    fn Projection(
+    pub fn Projection(
         &self,
         source: &Arc<TransformPaintPropertyNode>,
         destination: &Arc<TransformPaintPropertyNode>,
@@ -821,13 +746,14 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
         .as_source()
         .clone()
     }
-    fn TransformIsAncestorOf(
+    /// Whether `ancestor` is `descendant` or one of its current ancestors in
+    /// this layer's property trees.
+    pub fn TransformIsAncestorOf(
         &self,
         ancestor: &Arc<TransformPaintPropertyNode>,
         descendant: &Arc<TransformPaintPropertyNode>,
     ) -> bool {
         // Source: TransformPaintPropertyNode::IsAncestorOf over live parents.
-        let ancestor: &Arc<TransformPaintPropertyNode> = ancestor;
         let mut node = Some(descendant.clone());
         while let Some(current) = node {
             if std::sync::Arc::ptr_eq(ancestor, &current) {
@@ -837,21 +763,21 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
         }
         false
     }
-    fn RootFrameToVisualViewport(&self, point: gfx::Point) -> gfx::Point {
+    pub fn RootFrameToVisualViewport(&self, point: gfx::Point) -> gfx::Point {
         self.services.RootFrameToVisualViewport(point)
     }
-    fn HitTestOverflowControl(
+    pub fn HitTestOverflowControl(
         &self,
-        result: &mut ResidentLayerResult<'r>,
+        result: &mut ResidentLayerResult<'_>,
         location: &HitTestLocation,
         offset: PhysicalOffset,
     ) -> bool {
         self.services
             .HitTestOverflowControl(self.cursor, result, location, offset)
     }
-    fn LayoutNodeAtPoint(
+    pub fn LayoutNodeAtPoint(
         &self,
-        result: &mut ResidentLayerResult<'r>,
+        result: &mut ResidentLayerResult<'_>,
         location: &HitTestLocation,
         offset: PhysicalOffset,
         phase: HitTestPhase,
@@ -859,7 +785,8 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
         self.services
             .LegacyNodeAtPoint(self.cursor, result, location, offset, phase)
     }
-    fn UpdateHitTestResult(&self, result: &mut ResidentLayerResult<'r>, point: PhysicalOffset) {
+    // LayoutObject::UpdateHitTestResult (layout_object.cc:4590-4600).
+    pub fn UpdateHitTestResult(&self, result: &mut ResidentLayerResult<'_>, point: PhysicalOffset) {
         if result.InnerNode().is_none() {
             let node = unsafe { self.Object().NodeForHitTest().as_ref() }
                 .and_then(|node| self.services.ResolveNativeNode(node));
@@ -868,7 +795,7 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
             }
         }
     }
-    fn LayoutAncestorNodes(&self) -> Box<dyn Iterator<Item = Option<HitTestNode>> + '_> {
+    pub fn LayoutAncestorNodes(&self) -> Box<dyn Iterator<Item = Option<HitTestNode>> + '_> {
         Box::new(
             std::iter::successors(Some(self.Object()), |object| unsafe {
                 object.Parent().as_ref()
@@ -879,18 +806,17 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
             }),
         )
     }
-    fn EnclosingLinkEventParentOrSelf(&self, node: &HitTestNode) -> Option<dom::Element> {
+    pub fn EnclosingLinkEventParentOrSelf(&self, node: &HitTestNode) -> Option<dom::Element> {
         crate::core::dom::node_hit_test::EnclosingLinkEventParentOrSelf(&node.document, node.node)
     }
-    fn VisualOverflowRect(&self) -> PhysicalRect {
+    pub fn VisualOverflowRect(&self) -> PhysicalRect {
         self.services
             .VisualOverflowRectIncludingFilters(self.cursor)
     }
-    fn ReversePaintOrder(
+    pub fn ReversePaintOrder(
         &self,
         children: PaintLayerIteration,
-    ) -> Box<dyn Iterator<Item = Box<dyn PaintLayerHitTest<ResidentLayerResult<'r>> + '_>> + '_>
-    {
+    ) -> Box<dyn Iterator<Item = ResidentLayer<'a>> + '_> {
         let selection = ResidentLayerSelection {
             negative_z: children.0 & 1 != 0,
             normal_flow: children.0 & 2 != 0,
@@ -900,40 +826,29 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
             .paint
             .ReverseResidentLayerOrder(self.cursor, selection)
             .expect("prepared canonical layer order");
-        Box::new(order.filter_map(|resident| {
-            self.ForResident(resident)
-                .map(|layer| Box::new(layer) as Box<dyn PaintLayerHitTest<ResidentLayerResult<'r>>>)
-        }))
+        Box::new(order.filter_map(|resident| self.ForResident(resident)))
     }
-    fn CanvasReversePaintOrder(
-        &self,
-    ) -> Box<dyn Iterator<Item = Box<dyn PaintLayerHitTest<ResidentLayerResult<'r>> + '_>> + '_>
-    {
+    pub fn CanvasReversePaintOrder(&self) -> Box<dyn Iterator<Item = ResidentLayer<'a>> + '_> {
         self.ReversePaintOrder(PaintLayerIteration::kAllChildren)
     }
-    fn OverlayOverflowControlsAfter(
+    pub fn OverlayOverflowControlsAfter(
         &self,
-        child: &dyn PaintLayerHitTest<ResidentLayerResult<'r>>,
-    ) -> Box<
-        dyn DoubleEndedIterator<Item = Box<dyn PaintLayerHitTest<ResidentLayerResult<'r>> + '_>>
-            + '_,
-    > {
-        let child_fragment = child.FirstFragment();
-        let child_owner = child_fragment.NativeOwner();
-        let source = child_owner
+        child: &ResidentLayer<'_>,
+    ) -> Box<dyn DoubleEndedIterator<Item = ResidentLayer<'a>> + '_> {
+        let source = child
+            .FirstFragment()
             .LayoutObjectIdentity()
             .and_then(|identity| self.root.ForPaintObject(identity));
         let order =
             source.and_then(|source| self.paint.ResidentOverlayControlsAfter(self.cursor, source));
-        Box::new(order.into_iter().flatten().filter_map(|resident| {
-            self.ForResident(resident)
-                .map(|layer| Box::new(layer) as Box<dyn PaintLayerHitTest<ResidentLayerResult<'r>>>)
-        }))
+        Box::new(
+            order
+                .into_iter()
+                .flatten()
+                .filter_map(|resident| self.ForResident(resident)),
+        )
     }
-    fn LocalOriginInAncestor(
-        &self,
-        ancestor: &dyn PaintLayerHitTest<ResidentLayerResult<'r>>,
-    ) -> PhysicalOffset {
+    pub fn LocalOriginInAncestor(&self, ancestor: &ResidentLayer<'_>) -> PhysicalOffset {
         let root = ancestor.FirstFragment();
         let transform = self.Projection(self.resident.PreTransform(), root.LocalBorderTransform());
         let point = transform.MapPoint(gfx::PointF::new(
@@ -942,30 +857,32 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
         ));
         PhysicalOffset::FromPointFRound(&point) - root.PaintOffset()
     }
-    fn ClipPathHitTest(&self, location: &HitTestLocation) -> bool {
+    pub fn ClipPathHitTest(&self, location: &HitTestLocation) -> bool {
         self.services.ClipPathHitTest(self.cursor, location)
     }
-    fn HasLayoutBox(&self) -> bool {
+    pub fn HasLayoutBox(&self) -> bool {
         self.Object().IsBox()
     }
-    fn BorderBoxRect(&self) -> PhysicalRect {
+    pub fn BorderBoxRect(&self) -> PhysicalRect {
         ::layout::output::NativeHitTestCursor::ForObject(self.Object())
             .PhysicalBorderBoxRect()
     }
-    fn ShouldApplyOverflowClipMargin(&self) -> bool {
+    pub fn ShouldApplyOverflowClipMargin(&self) -> bool {
         self.Box()
             .is_some_and(|box_| box_.ShouldApplyOverflowClipMargin())
     }
-    fn ExpandByBorderOutsetsForClipping(&self, rect: &mut PhysicalRect) {
+    // The owning box applies its existing source BorderOutsetsForClipping.
+    pub fn ExpandByBorderOutsetsForClipping(&self, rect: &mut PhysicalRect) {
         if let Some(box_) = self.Box() {
             let outsets = box_.OverflowClipMarginOutsets();
             rect.ExpandEdges(outsets.top, outsets.right, outsets.bottom, outsets.left);
         }
     }
-    fn BorderShapeOuterPath(&self, border: PhysicalRect) -> Option<Box<dyn PathHitTest + '_>> {
+    // Existing Paint's ComputeBorderShapeReferenceRects / OuterPath result.
+    pub fn BorderShapeOuterPath(&self, border: PhysicalRect) -> Option<Box<dyn PathHitTest + '_>> {
         self.services.BorderShapePath(self.cursor, border)
     }
-    fn ContainerBorderRadiusClips(
+    pub fn ContainerBorderRadiusClips(
         &self,
     ) -> Box<dyn Iterator<Item = (usize, Option<&ClipPaintPropertyNode>)> + '_> {
         Box::new(
