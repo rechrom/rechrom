@@ -5,7 +5,7 @@
 use crate::common::quads::aggregated_render_pass::{
     AggregatedRenderPass, AggregatedRenderPassList,
 };
-use compositor_tree::geometry::Rect;
+use gfx::geometry::Rect;
 use viz_common::{
     compositor_frame_metadata::DelegatedInkMetadata,
     latency_info::LatencyInfo,

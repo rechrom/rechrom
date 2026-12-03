@@ -9,10 +9,8 @@
 #![allow(non_snake_case)]
 
 use crate::{render_target::RenderTarget, translated_adapter::*};
-use compositor_tree::{
-    geometry::{PointF, Rect, RectF, Size},
-    property_types::BlendMode,
-};
+use gfx::geometry::{PointF, Rect, RectF, Size};
+use viz_common::SkBlendMode as BlendMode;
 use viz_common::draw_quad::{QuadMaterial, RenderPassId};
 use renderer::{RenderPassRequirements, RenderUpdate, RendererBackend, RendererSettings};
 use skia::{
@@ -384,7 +382,7 @@ impl TranslatedSoftwareRenderer {
         let info = image_info(
             1,
             1,
-            compositor_values::shared_image_format::SinglePlaneFormat::BGRA_8888,
+            viz_common::shared_image_format::SinglePlaneFormat::BGRA_8888,
         )?;
         if !target
             .read_pixels(
@@ -650,7 +648,7 @@ impl TranslatedSoftwareRenderer {
         else {
             return Ok(());
         };
-        let source = compositor_tree::math_util::MathUtil::ScaleRectProportional(
+        let source = cc_base::math_util::MathUtil::ScaleRectProportional(
             *tex_coord_rect,
             RectF::from(quad.geometry.rect),
             RectF::from(quad.geometry.visible_rect),
@@ -824,8 +822,8 @@ impl TranslatedSoftwareRenderer {
             self.update.tile_blit_eligible_quads += 1;
             let mapping = raster::execution::MapResourceForRead(lease.as_ref())?;
             let format = mapping.format();
-            if format == compositor_values::shared_image_format::SinglePlaneFormat::BGRA_8888
-                || format == compositor_values::shared_image_format::SinglePlaneFormat::BGRX_8888
+            if format == viz_common::shared_image_format::SinglePlaneFormat::BGRA_8888
+                || format == viz_common::shared_image_format::SinglePlaneFormat::BGRX_8888
             {
                 // With AA disabled, Skia covers exactly the device pixels
                 // whose centers lie inside the mapped destination rectangle.
@@ -995,8 +993,8 @@ impl TranslatedSoftwareRenderer {
                     }
                 }
             }
-            if format == compositor_values::shared_image_format::SinglePlaneFormat::BGRA_8888
-                || format == compositor_values::shared_image_format::SinglePlaneFormat::BGRX_8888
+            if format == viz_common::shared_image_format::SinglePlaneFormat::BGRA_8888
+                || format == viz_common::shared_image_format::SinglePlaneFormat::BGRX_8888
             {
                 let mode = match blend {
                     SkBlendMode::kSrc => N32BlitMode::Src,
@@ -1269,7 +1267,7 @@ impl TranslatedSoftwareRenderer {
             } else {
                 *tex_coord_rect
             };
-            let source = compositor_tree::math_util::MathUtil::ScaleRectProportional(
+            let source = cc_base::math_util::MathUtil::ScaleRectProportional(
                 source,
                 RectF::from(quad.geometry.rect),
                 RectF::from(quad.geometry.visible_rect),
@@ -2048,7 +2046,7 @@ impl TranslatedSoftwareRenderer {
         let info = image_info(
             captured.rect.width,
             captured.rect.height,
-            compositor_values::shared_image_format::SinglePlaneFormat::BGRA_8888,
+            viz_common::shared_image_format::SinglePlaneFormat::BGRA_8888,
         )?;
         let row_bytes = captured.rect.width as usize * 4;
         if !target
@@ -2628,7 +2626,7 @@ impl RendererBackend for TranslatedSoftwareRenderer {
 #[cfg(test)]
 mod tests {
     use super::CanDrawRootDirect;
-    use compositor_tree::geometry::Rect;
+    use gfx::geometry::Rect;
 
     #[test]
     fn direct_root_accepts_padded_host_stride() {

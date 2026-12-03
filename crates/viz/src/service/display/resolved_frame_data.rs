@@ -5,7 +5,7 @@
 #![allow(non_snake_case)]
 
 use crate::{common::surfaces::surface_id::SurfaceId, service::surfaces::surface::FrameData};
-use compositor_tree::geometry::{Rect, Vector2dF};
+use gfx::geometry::{Rect, Vector2dF};
 use viz_common::draw_quad::{QuadMaterial, RenderPassId};
 use viz_common::offset_tag::OffsetTag;
 use viz_common::{CompositorFrame, CompositorRenderPass, ResourceId};

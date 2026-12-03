@@ -3,7 +3,7 @@
 #![allow(non_snake_case)]
 
 use crate::common::surfaces::surface_id::SurfaceId;
-use compositor_tree::geometry::Rect;
+use gfx::geometry::Rect;
 use viz_common::begin_frame::{BeginFrameAck, BeginFrameArgs};
 use viz_common::{draw_quad::RenderPassId, CompositorFrame};
 use std::{

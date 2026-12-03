@@ -3,8 +3,8 @@
 //! (components/viz/service/display/display_resource_provider.h ScopedReadLock
 //! over the gpu::ClientSharedImage the resource names).
 use crate::ResourceId;
-use compositor_tree::geometry::Size;
-use compositor_values::color_space::RasterColorSpace;
+use gfx::geometry::Size;
+use gfx::color_space::RasterColorSpace;
 use compositor_values::shared_image_format::SharedImageFormat;
 use std::any::Any;
 

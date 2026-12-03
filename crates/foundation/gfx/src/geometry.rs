@@ -1,7 +1,8 @@
 //! Typed geometry dependency boundary for translated cc mathematics. Transform
 //! operations are supplied by the owning geometry engine; this module does not
 //! introduce a second transform inversion or flattening algorithm.
-pub use crate::geometry::{Point, PointF, RectF, Size, SizeF, Vector2dF};
+pub mod types;
+pub use types::{Point, PointF, RectF, Size, SizeF, Vector2dF};
 use std::collections::BTreeMap;
 use std::ops::{Add, AddAssign, Sub};
 

@@ -1,6 +1,6 @@
 //! gfx::AxisTransform2d value: the raster transform cc tilings select and the
 //! raster service replays with (cc/raster/raster_buffer.h Playback).
-use compositor_tree::geometry::{AxisTransform2d, RectF, Vector2dF};
+use crate::geometry::{AxisTransform2d, RectF, Vector2dF};
 
 /// Source: ui/gfx/geometry/axis_transform2d.h:38-55,97-113,132-156.
 /// Pure native gfx value subset consumed by Tile/coverage. Float clamping is

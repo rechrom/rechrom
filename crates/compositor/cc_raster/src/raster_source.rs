@@ -8,7 +8,9 @@ use cc_paint::skia_backend::RecordSkiaBackend;
 use cc_paint::ContentDisplayItemList;
 use compositor_tree::geometry::{Rect, Size};
 use compositor_values::color4f::Color4f;
-use compositor_values::raster_source::TilingRasterSource;
+// cc/raster/raster_source.h metadata facet, re-exported for the raster
+// service that implements this interface.
+pub use compositor_values::raster_source::TilingRasterSource;
 use std::{
     ops::Deref,
     sync::{Arc, RwLock, RwLockReadGuard},

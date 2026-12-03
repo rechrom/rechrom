@@ -21,7 +21,7 @@ use cc_paint::{
     CpuPaintImage, CpuPaintOp, CpuPaintOpBuffer, CpuPaintOpRef, CpuPaintRecord, CpuPaintShader,
     CpuScopedRasterResult, PaintRecord, RasterPlaybackParams,
 };
-use compositor_tree::geometry::{Rect, Transform as _};
+use gfx::geometry::{Rect, Transform as _};
 use skia::{
     include::core::{
         SkAlphaType::SkAlphaType,
@@ -1590,7 +1590,7 @@ fn simple_drrect_stroke(outer: &SkRRect, inner: &SkRRect) -> Option<(SkRRect, f3
     Some((stroke_rrect, stroke_x))
 }
 
-fn converted_rrect(value: &compositor_tree::geometry::RRectF) -> SkRRect {
+fn converted_rrect(value: &gfx::geometry::RRectF) -> SkRRect {
     let mut result = SkRRect::default();
     result.setRectRadii(
         &SkRect::MakeLTRB(
@@ -3007,7 +3007,7 @@ fn provider_draw_image(
             matrix_is_decomposable = false;
         }
     }
-    let scale = compositor_tree::geometry::Vector2dF::new(
+    let scale = gfx::geometry::Vector2dF::new(
         extracted_scale.width(),
         extracted_scale.height(),
     );
@@ -3064,7 +3064,7 @@ fn provider_pattern_draw_image(
     let mut total_image_matrix = shader_local;
     total_image_matrix.preConcat(local_to_device);
 
-    let mut scale = compositor_tree::geometry::Vector2dF::new(
+    let mut scale = gfx::geometry::Vector2dF::new(
         total_image_matrix.rc(0, 0),
         total_image_matrix.rc(1, 1),
     );
@@ -3073,12 +3073,12 @@ fn provider_pattern_draw_image(
     if matrix33.getType() & SkMatrix::kAffine_Mask != 0 {
         let mut extracted = SkSize::Make(scale.x(), scale.y());
         if matrix33.decomposeScale(Some(&mut extracted), None) {
-            scale = compositor_tree::geometry::Vector2dF::new(
+            scale = gfx::geometry::Vector2dF::new(
                 extracted.width(),
                 extracted.height(),
             );
         } else {
-            scale = compositor_tree::geometry::Vector2dF::new(1., 1.);
+            scale = gfx::geometry::Vector2dF::new(1., 1.);
             matrix_is_decomposable = false;
         }
     }
@@ -3108,7 +3108,7 @@ fn provider_pattern_draw_image(
 fn decoded_pattern_local_matrix(
     tile_rect: command::PaintRect,
     source_rect: command::PaintRect,
-    adjustment: compositor_tree::geometry::SizeF,
+    adjustment: gfx::geometry::SizeF,
 ) -> io::Result<SkMatrix> {
     if adjustment.width() <= 0. || adjustment.height() <= 0. {
         return Err(io::Error::other(
@@ -4276,11 +4276,11 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
             return Err(io::Error::other("decoded software image is empty"));
         }
         let color_type = if *lease.format()
-            == compositor_values::shared_image_format::SinglePlaneFormat::RGBA_8888
+            == viz_common::shared_image_format::SinglePlaneFormat::RGBA_8888
         {
             SkColorType::kRGBA_8888_SkColorType
         } else if *lease.format()
-            == compositor_values::shared_image_format::SinglePlaneFormat::BGRA_8888
+            == viz_common::shared_image_format::SinglePlaneFormat::BGRA_8888
         {
             SkColorType::kBGRA_8888_SkColorType
         } else {
@@ -4448,11 +4448,11 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
             return Err(io::Error::other("decoded image shader allocation is empty"));
         }
         let color_type = if *lease.format()
-            == compositor_values::shared_image_format::SinglePlaneFormat::RGBA_8888
+            == viz_common::shared_image_format::SinglePlaneFormat::RGBA_8888
         {
             SkColorType::kRGBA_8888_SkColorType
         } else if *lease.format()
-            == compositor_values::shared_image_format::SinglePlaneFormat::BGRA_8888
+            == viz_common::shared_image_format::SinglePlaneFormat::BGRA_8888
         {
             SkColorType::kBGRA_8888_SkColorType
         } else {
@@ -4669,8 +4669,8 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
 
     fn looped_shape(
         &mut self,
-        outer: &compositor_tree::geometry::RRectF,
-        inner: Option<&compositor_tree::geometry::RRectF>,
+        outer: &gfx::geometry::RRectF,
+        inner: Option<&gfx::geometry::RRectF>,
         flags: &CpuPaintFlags<SkRegion>,
         alpha: f32,
     ) {
@@ -5189,14 +5189,14 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
 
     fn draw_record_shader_rect(
         &mut self,
-        destination: &compositor_tree::geometry::RectF,
+        destination: &gfx::geometry::RectF,
         flags: &CpuPaintFlags<SkRegion>,
         folded_alpha: f32,
         record: &CpuPaintRecord<SkRegion>,
-        tile_rect: &compositor_tree::geometry::RectF,
+        tile_rect: &gfx::geometry::RectF,
         tile_mode_x: paint_artifact::cc::paint::tile_mode::TileMode,
         tile_mode_y: paint_artifact::cc::paint::tile_mode::TileMode,
-        local_matrix: Option<&compositor_values::transform::Transform<SkRegion>>,
+        local_matrix: Option<&viz_common::FrameTransform>,
         params: &mut RasterPlaybackParams<'_, SkRegion>,
     ) -> io::Result<()> {
         if flags.image_filter.is_some() || flags.color_filter.is_some() || flags.looper.is_some() {
@@ -7196,8 +7196,8 @@ pub fn RasterizePaintOpsTransparent(
 
 fn PrepareRasterPlayback(
     canvas: &mut TranslatedCanvas<'_, '_>,
-    content_rect: &compositor_tree::geometry::Rect,
-    playback_rect: &compositor_tree::geometry::Rect,
+    content_rect: &gfx::geometry::Rect,
+    playback_rect: &gfx::geometry::Rect,
     requires_clear: bool,
 ) -> io::Result<()> {
     let is_partial_raster = content_rect != playback_rect;
@@ -7664,7 +7664,7 @@ mod tests {
                 height: 82.0,
                 ..Default::default()
             },
-            compositor_tree::geometry::SizeF::new(0.5, 0.25),
+            gfx::geometry::SizeF::new(0.5, 0.25),
         )
         .expect("valid decoded shader matrix");
 
@@ -7683,7 +7683,7 @@ mod tests {
                 height: 10.0,
                 ..Default::default()
             },
-            compositor_tree::geometry::SizeF::new(0.0, 1.0),
+            gfx::geometry::SizeF::new(0.0, 1.0),
         )
         .is_err());
     }
@@ -8847,8 +8847,8 @@ mod tests {
             .expect("test raster target");
         {
             let mut canvas = TranslatedCanvas::new(&mut target, false, 1.);
-            let content = compositor_tree::geometry::Rect::new(10, 20, 8, 8);
-            let dirty = compositor_tree::geometry::Rect::new(12, 22, 2, 3);
+            let content = gfx::geometry::Rect::new(10, 20, 8, 8);
+            let dirty = gfx::geometry::Rect::new(12, 22, 2, 3);
             PrepareRasterPlayback(&mut canvas, &content, &dirty, true)
                 .expect("prepare partial raster");
             canvas.unwind_to_depth(0);

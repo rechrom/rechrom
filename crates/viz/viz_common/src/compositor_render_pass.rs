@@ -10,9 +10,9 @@ use crate::draw_quad::{
     SharedQuadStateHandle,
 };
 use crate::ResourceId;
-use compositor_tree::geometry::{Rect, RectF, Size};
+use gfx::geometry::{Rect, RectF, Size};
 use compositor_tree::property_types::{SubtreeCaptureId, ViewTransitionElementResourceId};
-use compositor_values::color4f::Color4f;
+use gfx::color4f::Color4f;
 use compositor_values::surface_id::SurfaceRange;
 use std::marker::PhantomData;
 

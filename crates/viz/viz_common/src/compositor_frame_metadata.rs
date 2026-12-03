@@ -5,14 +5,14 @@
 use crate::draw_quad::RenderPassId;
 use crate::offset_tag::OffsetTag;
 use crate::ViewTransitionToken;
-use compositor_tree::geometry::{PointF, RectF, Size, SizeF, Vector2dF};
+use gfx::geometry::{PointF, RectF, Size, SizeF, Vector2dF};
 use compositor_tree::property_types::ViewTransitionElementResourceId;
 use compositor_values::begin_frame::BeginFrameArgs;
-use compositor_values::color4f::Color4f;
+use gfx::color4f::Color4f;
 use compositor_values::display_color_spaces::RasterDisplayColorSpaces;
-use compositor_values::overlay_transform::OverlayTransform;
+use gfx::overlay_transform::OverlayTransform;
 use compositor_values::surface_id::ContentColorUsage;
-use compositor_values::unguessable_token::UnguessableToken;
+use gfx::unguessable_token::UnguessableToken;
 use scroll_animation::{TimeDelta, TimeTicks};
 
 /// External components/viz/common/quads/trees_in_viz_timing.h value. No clock

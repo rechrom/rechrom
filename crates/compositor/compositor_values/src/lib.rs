@@ -60,15 +60,16 @@ pub mod local_surface_id;
 pub mod shared_image_format;
 pub mod surface_id;
 
-// base, gfx, Skia and cc/raster values.
-pub mod axis_transform2d;
-pub mod color4f;
-// ui/gfx/color_space.h values (named by cc/paint, cc and viz).
+// base, gfx, Skia and cc/raster values. The ui/gfx, SkColor4f and
+// base::UnguessableToken values live in the `gfx` value root (re-exported).
+pub use gfx::axis_transform2d;
+pub use gfx::color4f;
+// ui/gfx/color_space.h values (from `gfx`) and the cc/paint colour values.
 pub mod color_space;
 // ui/gfx/display_color_spaces.h (named by cc and viz).
 pub mod display_color_spaces;
-pub mod overlay_transform;
-pub mod unguessable_token;
+pub use gfx::overlay_transform;
+pub use gfx::unguessable_token;
 mod float_clip_rect_transform;
 pub mod location;
 pub mod prioritized_tile;

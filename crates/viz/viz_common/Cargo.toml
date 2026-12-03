@@ -8,8 +8,14 @@ publish = false
 # and the display renderer (quads, render passes, frame metadata, surface
 # ids, transferable/returned resources and shared-image backend values,
 # CopyOutputRequest, BeginFrameAck, LatencyInfo). Values only; no lifecycle,
-# thread or engine state. Like components/viz/common, it names cc/paint (the
-# PictureDrawQuad display list) and the cc/gfx shared values.
+# thread or engine state. ui/gfx values come from the `gfx` root. Like
+# components/viz/common (BUILD.gn deps //cc/base, //cc/paint), it names
+# cc/paint (the PictureDrawQuad display list, FilterOperations). It still names
+# compositor_tree (MaskFilterInfo, SubtreeCaptureId,
+# ViewTransitionElementResourceId) and compositor_values (surface ids,
+# SharedImageFormat, BeginFrameArgs, gfx::Transform, DisplayColorSpaces):
+# those viz values cannot move here while cc_paint, below viz_common, names
+# them.
 [dependencies]
 cc_paint = { path = "../../compositor/cc_paint" }
 compositor_tree = { path = "../../compositor/compositor_tree" }
@@ -17,3 +23,4 @@ compositor_values = { path = "../../compositor/compositor_values" }
 scroll_animation = { path = "../../compositor/scroll_animation" }
 image_resource = { path = "../../image_resource" }
 paint_artifact = { path = "../../paint/paint_artifact" }
+gfx = { path = "../../foundation/gfx" }

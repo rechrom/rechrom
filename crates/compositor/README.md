@@ -23,7 +23,7 @@ targets, presentation, platform graphics APIs, or OS threads.
 Package classes (guarded by `crates/layerize/tests/layerize_boundary.rs`):
 
 - cc shared roots: `scroll_snap`, `scroll_animation`, `compositor_tree` (cc
-  property trees), `compositor_animation` (cc/animation, main and impl
+  property trees; the ui/gfx geometry it re-exports lives in `gfx`), `compositor_animation` (cc/animation, main and impl
   AnimationHost instances), `compositor_values` (cc input, settings, viz and
   gfx values, including `gfx::Transform` and `gfx::ColorSpace`, and the
   `input_to_impl` input-queue messages the document thread moves to the impl
@@ -33,10 +33,14 @@ Package classes (guarded by `crates/layerize/tests/layerize_boundary.rs`):
   PaintArtifact on the producer side), `cc_raster` (cc/raster:
   RasterSource, RasterBuffer / RasterBufferProvider and
   `CompositorRasterProvider`, the UI-resource raster capability; the
-  `raster` service implements them). They depend
-  only on each other and on value crates (including `viz_common`, the
-  components/viz/common frame values under `crates/viz/`); Layerize and
-  crates outside this family may use them.
+  `raster` service implements them), `cc_base` (cc/base: MathUtil, Region,
+  the subnormal-float scope; `compositor_tree` re-exports it). They depend
+  only on each other and on value crates (including `gfx`, the ui/gfx values
+  under `crates/foundation/gfx`, and `viz_common`, the components/viz/common
+  frame values under `crates/viz/`); Layerize and crates outside this family
+  may use them. Viz and the renderer name only `cc_base` among them, as
+  components/viz/service depends on //cc/base; the raster service names
+  `cc_raster` and `cc_paint`, which it implements and replays.
 - impl packages: every other package here. Only the `compositor` facade and
   other impl packages may depend on them.
 

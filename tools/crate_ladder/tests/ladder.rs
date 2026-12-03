@@ -32,6 +32,10 @@ enum Root {
 const ROOTS: &[(&str, Root)] = &[
     ("foundation", Root::Base),
     ("foundation_base", Root::Base),
+    // ui/gfx values (crates/foundation/gfx): geometry, transform facets,
+    // colour spaces, SkColor4f. cc, Viz and the renderer all name them
+    // (components/viz and cc depend on //ui/gfx).
+    ("gfx", Root::Base),
     ("browser_tracing", Root::Base),
     ("executor", Root::Base),
     ("skia", Root::Base),
@@ -77,6 +81,9 @@ const ROOTS: &[(&str, Root)] = &[
     // cc/raster service interfaces (RasterSource, RasterBufferProvider, the
     // UI-resource raster capability) the raster service implements.
     ("cc_raster", Root::Value),
+    // cc/base (MathUtil, Region): the one cc package Viz and the renderer
+    // name, as components/viz/service/BUILD.gn depends on //cc/base.
+    ("cc_base", Root::Value),
     // components/viz/common: the CompositorFrame values cc fills and Viz and
     // the renderer read (crates/viz/viz_common).
     ("viz_common", Root::Value),
@@ -659,6 +666,49 @@ fn dependencies_follow_the_ladder() {
         .collect();
     assert!(violations.is_empty(), "forbidden crate edges:\n{}", violations.join("\n"));
     assert!(stale.is_empty(), "stale ladder allowances (remove them):\n{}", stale.join("\n"));
+}
+
+/// The cc packages Viz, the renderer and the raster service may name
+/// (AGENTS.md 1.3 Viz / Renderer, 1.4 raster). Everything else they need
+/// comes from `gfx` (ui/gfx) or `viz_common` (components/viz/common).
+const CC_PACKAGES_NAMED_BELOW_CC: &[(&str, &[&str])] = &[
+    // components/viz/service/BUILD.gn depends on //cc/base: MathUtil
+    // (surface_aggregator.cc, direct_renderer.cc, draw_polygon.cc,
+    // software_renderer.cc) and Region (occlusion_culler.cc).
+    ("viz", &["cc_base"]),
+    ("renderer", &["cc_base"]),
+    ("renderer_skia", &["cc_base"]),
+    // The cc/raster interfaces it implements and the cc/paint records it
+    // replays.
+    ("raster", &["cc_raster", "cc_paint"]),
+];
+
+#[test]
+fn viz_renderer_and_raster_name_no_other_cc_package() {
+    let graph = graph();
+    // The cc shared roots (crates/compositor/README.md).
+    let cc: BTreeSet<&str> = [
+        "scroll_snap",
+        "scroll_animation",
+        "compositor_tree",
+        "compositor_values",
+        "compositor_animation",
+        "cc_paint",
+        "cc_raster",
+        "cc_base",
+    ]
+    .into_iter()
+    .collect();
+    let mut violations = Vec::new();
+    for (krate, allowed) in CC_PACKAGES_NAMED_BELOW_CC {
+        let deps = graph.get(*krate).unwrap_or_else(|| panic!("{krate} is not a workspace crate"));
+        for dep in deps {
+            if cc.contains(dep.as_str()) && !allowed.contains(&dep.as_str()) {
+                violations.push(format!("{krate} -> {dep}"));
+            }
+        }
+    }
+    assert!(violations.is_empty(), "cc packages named below cc:\n{}", violations.join("\n"));
 }
 
 /// Page document-side modules: everything in `crates/browser/src/page.rs`

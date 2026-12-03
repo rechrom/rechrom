@@ -1,7 +1,7 @@
-use compositor_tree::geometry::{
+use gfx::geometry::{
     CrossProduct, DotProduct3, Point3F, PointF, QuadF, RectF, Vector3dF,
 };
-use compositor_tree::math_util::MathUtil;
+use cc_base::math_util::MathUtil;
 use viz::common::quads::aggregated_render_pass::Transform;
 
 // Source: components/viz/service/display/draw_polygon.cc:20-34

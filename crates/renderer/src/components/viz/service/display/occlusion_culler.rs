@@ -9,12 +9,13 @@
 #![allow(non_snake_case)]
 
 use crate::components::viz::common::display::renderer_settings::OcclusionCullerSettings;
-use cc_paint::skia_region::SkRegion;
-use compositor_tree::{
+use viz_common::SkRegion;
+// Source: components/viz/service/display/occlusion_culler.cc includes
+// cc/base/math_util.h and cc/base/region.h.
+use cc_base::{math_util::MathUtil, region::Region as GenericRegion};
+use gfx::{
     geometry::{Rect, Transform as _},
-    math_util::MathUtil,
-    property_types::PropertyTransform as _,
-    region::Region as GenericRegion,
+    transform::PropertyTransform as _,
 };
 use viz_common::draw_quad::QuadMaterial;
 use std::collections::BTreeSet;
@@ -54,8 +55,8 @@ impl OcclusionCuller {
             && sqs.are_contents_opaque
             && matches!(
                 sqs.blend_mode,
-                compositor_tree::property_types::BlendMode::kSrcOver
-                    | compositor_tree::property_types::BlendMode::kSrc
+                viz_common::SkBlendMode::kSrcOver
+                    | viz_common::SkBlendMode::kSrc
             )
             && sqs
                 .quad_to_target_transform
