@@ -56,7 +56,7 @@ pub(crate) struct HostMetadataConfig {
 pub(crate) struct HostMetadataServices {
     endpoint: Arc<Mutex<FrameSinkEndpoint>>,
     lifecycle: Arc<HostLifecycle>,
-    events: Arc<dyn EventSink>,
+    events: Arc<EventSink>,
     config: HostMetadataConfig,
 }
 
@@ -64,7 +64,7 @@ impl HostMetadataServices {
     pub(crate) fn new(
         endpoint: Arc<Mutex<FrameSinkEndpoint>>,
         lifecycle: Arc<HostLifecycle>,
-        events: Arc<dyn EventSink>,
+        events: Arc<EventSink>,
         config: HostMetadataConfig,
     ) -> Self {
         Self {

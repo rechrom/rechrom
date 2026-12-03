@@ -4,7 +4,7 @@
 use crate::cc::layers::render_surface_impl::RenderPass;
 
 // Kept: embedder service (output allocation, trace and log sinks injected
-// through HostImplServices; impls: runtime::render::RenderServices and the
+// through CpuHostServices; impls: runtime::render::RenderServices and the
 // CpuHostServices forwarder).
 pub trait RenderSurfaceServices {
     fn NextStableIdSequenceValue(&self) -> i32;

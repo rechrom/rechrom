@@ -5,7 +5,7 @@
 //! through the HTMLFormElement construction door
 //! ([`crate::doors::FormDataConstructor`]).
 
-use interaction::dispatch::core::fileapi::form_data_object::FormDataConstructionError;
+use interaction::fileapi::FormDataConstructionError;
 use javascript::javascript_runtime::{HostResult, HostValue, JavaScriptExceptionKind};
 
 /// The FormData constructor's exception for a failed construction.
@@ -35,15 +35,13 @@ pub fn ConstructionFailure(
 /// `submitter`; they arrive as node wrapper ids.
 pub fn ConstructFormData(
     store: &impl webapi_bindings::wrapper_store::NativeObjectStore<
-        Native = dyn interaction::dispatch::bindings::script_invocation::ScriptNativeObject,
+        Native = dyn interaction::script::ScriptNativeObject,
     >,
     constructor: Option<crate::doors::FormDataConstructor>,
     args: &[HostValue],
     runtime: &mut dyn javascript::javascript_runtime::JavaScriptHostRuntime,
 ) -> HostResult {
-    use interaction::dispatch::core::fileapi::{
-        form_data::FormData, form_data_object::FormDataObject,
-    };
+    use interaction::fileapi::{FormData, FormDataObject};
     let node = |value: Option<&HostValue>| match value {
         Some(HostValue::Object(object)) => Some(object.id),
         _ => None,

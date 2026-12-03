@@ -11,19 +11,11 @@
 //! the DOM area's StaticRange wrappers). Not bound (build.rs):
 //! UIEvent.pseudoTarget (runtime feature off).
 
-use interaction::dispatch::core::{
-    dom::events::{
-        event::{Event as NativeEvent, EventInit as NativeEventInit, EventRef},
-        event_modifier_init::EventModifierInit as NativeEventModifierInit,
-    },
-    events::{
-        mouse_event::{
-            MenuSourceType, MouseCoordinateContext, MouseEvent, SyntheticEventType,
-        },
-        mouse_event_init::MouseEventInit as NativeMouseEventInit,
-        ui_event::{AbstractViewRef, InputDeviceCapabilitiesRef, UIEvent},
-        ui_event_init::UIEventInit as NativeUIEventInit,
-    },
+use interaction::events::{
+    AbstractViewRef, Event as NativeEvent, EventInit as NativeEventInit,
+    EventModifierInit as NativeEventModifierInit, EventRef, InputDeviceCapabilitiesRef,
+    MenuSourceType, MouseCoordinateContext, MouseEvent, MouseEventInit as NativeMouseEventInit,
+    SyntheticEventType, UIEvent, UIEventInit as NativeUIEventInit,
 };
 use javascript::javascript_runtime::{HostObjectId, HostObjectRef, HostValue};
 use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
@@ -196,7 +188,7 @@ impl<'a, H: EventBindingHost + ?Sized> ScriptEventBinding<'a, H> {
         owner.AsMouseEvent().map(read).ok_or(IDLException::NotImplemented)
     }
 
-    fn KeyState(&self, read: impl FnOnce(&interaction::dispatch::core::events::ui_event_with_key_state::UIEventWithKeyState) -> bool) -> IDLResult<bool> {
+    fn KeyState(&self, read: impl FnOnce(&interaction::events::UIEventWithKeyState) -> bool) -> IDLResult<bool> {
         let native = self.Native()?;
         let owner = native.borrow();
         owner
@@ -207,7 +199,7 @@ impl<'a, H: EventBindingHost + ?Sized> ScriptEventBinding<'a, H> {
 
     fn Keyboard<T>(
         &self,
-        read: impl FnOnce(&interaction::dispatch::core::events::keyboard_event::KeyboardEvent) -> T,
+        read: impl FnOnce(&interaction::events::KeyboardEvent) -> T,
     ) -> IDLResult<T> {
         let native = self.Native()?;
         let owner = native.borrow();

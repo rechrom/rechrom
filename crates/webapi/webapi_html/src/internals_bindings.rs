@@ -16,7 +16,7 @@ use std::rc::Rc;
 use dom::dom_mutation::DOMMutation;
 use dom::element_internals::ElementInternalsValue;
 use dom::DOM;
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
+use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue, JavaScriptNull};
 use webapi_bindings::host_result::{type_error, unhandled, value};
 use webapi_bindings::idl::{IDLException, IDLOperation};
@@ -33,7 +33,7 @@ pub struct InternalsServices<'a> {
     /// The element's live LabelsNodeList (the facade's collection table).
     pub labels: &'a dyn Fn(u64) -> HostObjectRef,
     /// Form validation's default-action state.
-    pub form_validation_state: &'a interaction::input_type::DefaultActionState,
+    pub form_validation_state: &'a interaction::forms::DefaultActionState,
     /// The realm's mutation emitter.
     pub emit: &'a mut dyn FnMut(&DOMMutation),
     /// A DOM engine exception thrown to script.

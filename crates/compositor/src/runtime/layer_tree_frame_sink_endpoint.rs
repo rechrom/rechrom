@@ -14,7 +14,7 @@ use super::{
     host_types::UnboundedClientIdentity,
     types::LocalSurfaceId,
 };
-use compositor_trees::cc::trees::layer_tree_host_impl::services::HostFrameSinkClientFacade;
+use compositor_trees::cc::trees::layer_tree_host_impl::HostImplLiveFrameSinkClient;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostFrameSinkOperations;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplFrameSinkId;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplWeak;
@@ -82,7 +82,7 @@ impl HostFrameSinkOperations for FrameSinkEndpoint {
     fn BindToClient(
         &mut self,
         target: HostImplWeak,
-        client: &mut dyn HostFrameSinkClientFacade,
+        client: &mut HostImplLiveFrameSinkClient<'_>,
     ) -> bool {
         if !target.IsValid() {
             return false;
@@ -101,7 +101,7 @@ impl HostFrameSinkOperations for FrameSinkEndpoint {
         true
     }
 
-    fn DetachFromClient(&mut self, client: &mut dyn HostFrameSinkClientFacade) {
+    fn DetachFromClient(&mut self, client: &mut HostImplLiveFrameSinkClient<'_>) {
         client.SetBeginFrameSource(None);
         self.sink.DetachFromClient();
     }
@@ -119,7 +119,7 @@ impl HostFrameSinkOperations for FrameSinkOperationsHandle {
     fn BindToClient(
         &mut self,
         target: HostImplWeak,
-        client: &mut dyn HostFrameSinkClientFacade,
+        client: &mut HostImplLiveFrameSinkClient<'_>,
     ) -> bool {
         self.0
             .lock()
@@ -127,7 +127,7 @@ impl HostFrameSinkOperations for FrameSinkOperationsHandle {
             .BindToClient(target, client)
     }
 
-    fn DetachFromClient(&mut self, client: &mut dyn HostFrameSinkClientFacade) {
+    fn DetachFromClient(&mut self, client: &mut HostImplLiveFrameSinkClient<'_>) {
         self.0
             .lock()
             .expect("native frame-sink endpoint")

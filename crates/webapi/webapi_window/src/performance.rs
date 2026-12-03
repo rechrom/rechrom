@@ -27,13 +27,9 @@ pub use entry::*;
 pub use observer::*;
 pub use timeline::*;
 
-use interaction::{
-    default::core::timing::{
-        performance_timeline_entry_id_generator::PerformanceRandom,
-        window_performance::{EventTimingEnvironment, WindowPerformance, WindowPerformanceEffect},
-    },
-    dispatch::core::dom::events::event::EventClock,
-    input::base::time::time::TimeTicks,
+use interaction::events::{EventClock, TimeTicks};
+use interaction::performance::{
+    EventTimingEnvironment, PerformanceRandom, WindowPerformance, WindowPerformanceEffect,
 };
 use javascript::javascript_runtime::{HostObjectRef, HostValue, JavaScriptNull};
 use std::{

@@ -17,6 +17,9 @@ use compositor_tree::{
 };
 
 // Source: cc/tiles/tiling_set_coverage_iterator.h:24-36.
+// Kept: the C++ template parameter of TilingSetCoverageIterator<T>, which
+// Chromium instantiates for PictureLayerTiling and TileDisplayLayerTiling
+// (cc/layers/tile_display_layer_impl.h:119,168-169).
 pub trait TilingWithCover: Tiling {
     fn resolution(&self) -> TileResolution;
     fn Cover<'a>(&'a self, rect: &Rect, scale: f32) -> TilingCoverageIterator<'a, Self>

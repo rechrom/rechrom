@@ -28,10 +28,10 @@ pub(crate) struct RenderConfig {
 #[derive(Clone)]
 pub struct RenderServices {
     config: RenderConfig,
-    events: Arc<dyn EventSink>,
+    events: Arc<EventSink>,
 }
 impl RenderServices {
-    pub(crate) fn new(config: RenderConfig, events: Arc<dyn EventSink>) -> Self {
+    pub(crate) fn new(config: RenderConfig, events: Arc<EventSink>) -> Self {
         Self { config, events }
     }
 }

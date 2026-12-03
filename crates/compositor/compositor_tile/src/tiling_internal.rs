@@ -9,6 +9,8 @@ use compositor_tree::geometry::{AxisTransform2d, Size};
 
 // Source: cc/tiles/tiling_internal.h:17-22.
 // The source's const-expression query borrows the actual tile.
+// Kept: the C++ concept TileLike (cc/tiles/tiling_internal.h:17-22), met by
+// cc::Tile and TileDisplayLayerTile (cc/layers/tile_display_layer_impl.h:52).
 pub trait TileLike {
     fn IsReadyToDraw(&self) -> bool;
 }
@@ -16,6 +18,9 @@ pub trait TileLike {
 // Source: cc/tiles/tiling_internal.h:24-37.
 // The source nullable Tile* is a borrowed optional resident tile. The owner
 // retains the allocation; no tile, TilingData or transform is copied here.
+// Kept: the C++ concept Tiling (cc/tiles/tiling_internal.h:24-37), met by
+// PictureLayerTiling and TileDisplayLayerTiling
+// (cc/layers/tile_display_layer_impl.h:119).
 pub trait Tiling {
     type Tile: TileLike;
     type RasterTransform: AxisTransform2d;

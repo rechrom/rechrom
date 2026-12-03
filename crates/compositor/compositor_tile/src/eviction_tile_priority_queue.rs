@@ -13,7 +13,7 @@ use super::{
     tiling_set_eviction_queue::{EvictionQueueContext, TilingSetEvictionQueue},
     WhichTree,
 };
-use crate::prioritized_tile_types::PrioritizedTileResidentExt;
+
 
 // Source: cc/tiles/eviction_tile_priority_queue.cc:13-58
 struct EvictionOrderComparator;

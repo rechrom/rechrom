@@ -522,7 +522,7 @@ impl ImageDecodeFactoryBackend for CpuSoftwareImageDecodeFactory {
         _color: SkColorType,
         _budget: usize,
         _max: i32,
-        _filter: Option<&dyn DarkModeFilterBackend>,
+        _filter: Option<&DarkModeFilter>,
     ) -> Box<ImageDecodeCache> {
         panic!("CPU source branch never creates a GPU image decode cache")
     }

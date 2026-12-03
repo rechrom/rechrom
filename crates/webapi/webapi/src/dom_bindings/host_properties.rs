@@ -239,7 +239,7 @@ impl DOMJavaScriptBindings {
                     self.callback_context.clone(),
                     { let weak = Rc::downgrade(&self.native_store); let weak: std::rc::Weak<dyn std::any::Any> = weak; weak },
                 ))
-                    as interaction::dispatch::core::dom::events::event_listener::EventListenerRef,
+                    as interaction::events::EventListenerRef,
             )
         } else {
             None

@@ -109,7 +109,7 @@ impl HostImplFServices for ActivationServices {
         reporting.0.ReportingSetVisible(visible);
     }
     fn LayerContextSetVisible(&mut self, context: &mut LayerContext, visible: bool) {
-        context.0.SetVisible(visible);
+        context.SetVisible(visible);
     }
     fn ResourceProviderSetVisible(
         &mut self,
@@ -136,7 +136,7 @@ impl HostImplFServices for ActivationServices {
     fn ImageDecodeDarkModeFilter(
         &self,
         id: Option<HostImplDarkModeFilterId>,
-    ) -> Option<&(dyn DarkModeFilterBackend + 'static)> {
+    ) -> Option<&DarkModeFilter> {
         assert!(
             id.is_none(),
             "no dark-mode filter injected into this native assembly"
@@ -154,15 +154,8 @@ impl HostImplFServices for ActivationServices {
     fn CreateSynchronousTaskGraphRunner(
         &mut self,
     ) -> Box<std::sync::Arc<crate::cc::raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner<crate::cc::tiles::tile_manager::RasterCompletion>>> {
-        let execution = self
-            .capabilities
-            .tile_execution
-            .lock()
-            .expect("tile execution");
         Box::new(Arc::new(
-            crate::cc::raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner::new(
-                execution.diagnostics.clone(),
-            ),
+            crate::cc::raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner::new(),
         ))
     }
     fn FrameSinkSharedImageInterface(

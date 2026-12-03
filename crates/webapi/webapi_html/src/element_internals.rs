@@ -24,7 +24,7 @@ use std::rc::Rc;
 use dom::element_internals::ElementInternalsValue;
 use dom::persistent_document::{DOMNamespace, DOMNodeType};
 use dom::DOM;
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
+use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue};
 use webapi_bindings::idl::{DOMString, IDLException, IDLOperation, IDLResult};
 

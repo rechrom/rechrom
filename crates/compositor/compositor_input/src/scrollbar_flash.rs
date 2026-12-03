@@ -6,7 +6,9 @@ pub enum ScrollbarFlashMode {
     OncePerController,
 }
 
-// C2: moves with LayerTreeHostImpl; one production impl in the facade.
+// Kept: LayerTreeHostImpl facet of FlashAllScrollbars / MaybeFlashAllScrollbarsOnce
+// (cc/trees/layer_tree_host_impl.cc:6306-6363). Reported: Chromium runs this
+// loop in LayerTreeHostImpl; the algorithm belongs in compositor_trees.
 pub trait ScrollbarFlashContext {
     type ElementId: Copy + PartialEq;
 

@@ -169,23 +169,23 @@ use std::sync::{Arc, Weak};
 // (cc/tiles/tile_manager.h:150-155, TileManager::TileManager), and shared by
 // every raster task it creates.
 pub trait TileRasterDiagnostics:
-    compositor_raster::completion_task::RasterWorkerTaskDiagnostics
-    + compositor_raster::raster_task::TraceTaskIdProvider
+    compositor_raster::raster_task::TraceTaskIdProvider
     + Send
     + Sync
 {
     fn CalledOnOriginThread(&self) -> bool;
-    fn TraceRasterWorker(&self, source_prepare_tiles_id: u64) -> Box<dyn TileManagerTraceScope>;
+    fn TraceRasterWorker(&self, source_prepare_tiles_id: u64) -> TileManagerTraceScope;
     fn ScopedRasterTask(
         &self,
         tile: TileTraceId,
         resolution: TileResolution,
         source_frame_number: i32,
         layer_id: i32,
-    ) -> Box<dyn TileManagerTraceScope>;
+    ) -> TileManagerTraceScope;
 }
 
-pub trait TileManagerTraceScope {}
+/// A TileManager TRACE_EVENT scope: this crate names the raster package span.
+pub type TileManagerTraceScope = compositor_raster::raster_task::RasterTraceScope;
 /// Source image classes remain external image services. Construction preserves
 /// source order and arguments, and binds only a command/effect endpoint named
 /// by manager identity; the service cannot dereference/call a compositor owner.
@@ -263,7 +263,6 @@ pub trait TileManagerRuntime:
         callback: OnceClosure,
         previous_callback_id: u64,
     ) -> u64;
-    fn TaskManagerServices(&self) -> Arc<dyn compositor_raster::raster_task::TileTaskManagerServices>;
     fn DestroyCheckerImageTracker(&mut self, id: CheckerImageTrackerId);
     fn DestroyDecodedImageTracker(&mut self, id: DecodedImageTrackerId);
     fn DestroyImageController(&mut self, id: ImageControllerId);
@@ -293,7 +292,6 @@ pub trait TileManagerRuntime:
         &self,
         client: TileManagerClientId,
     ) -> compositor_resource::resource_types::SharedImageFormat;
-    fn GraphTrace(&self) -> &dyn crate::tile_manager::TileManagerGraphTrace;
     fn ShouldRecordSubsampledMetric(&self, sampling_rate: f32) -> bool;
     fn TraceBeginDefault(&self, event: &'static str);
     fn TraceEndWithState(&self, state: impl FnOnce() -> compositor_tree::property_types::TracedValueJSON);
@@ -313,7 +311,7 @@ pub trait TileManagerRuntime:
         &self,
         event: &'static str,
         arguments: impl FnOnce() -> Vec<TileManagerTraceArgument>,
-    ) -> Box<dyn TileManagerTraceScope>;
+    ) -> TileManagerTraceScope;
     fn AllTilesDoneCommand(
         &self,
         owner: TileManagerId,
@@ -416,7 +414,7 @@ pub trait TileManagerRuntime:
         &mut self,
         client: TileManagerClientId,
     ) -> Box<EvictionTilePriorityQueue>;
-    fn TraceScope(&self, event: &'static str) -> Box<dyn TileManagerTraceScope>;
+    fn TraceScope(&self, event: &'static str) -> TileManagerTraceScope;
     fn TraceInstant(
         &self,
         event: &'static str,
@@ -456,6 +454,8 @@ pub enum TileManagerFeature {
     TileOOMFreezeMitigation,
 }
 
+// Kept: TileManagerClient::GetFrameIndexForImage (cc/tiles/
+// tile_manager_client.h:86), implemented by LayerTreeHostImpl above this crate.
 pub trait TileManagerImageFrameClient {
     fn GetFrameIndexForImage(&self, image: &crate::tile_types::PaintImage, tree: WhichTree) -> usize;
 }
@@ -466,17 +466,8 @@ pub struct ImagePartitionParts<'a> {
     pub client: &'a dyn TileManagerImageFrameClient,
     pub checker: &'a mut dyn CheckerImageTracker,
 }
-/// A synchronous traversal of actual resident tiles. The leaf and its tiling
-/// state are disjoint borrows; no cursor or owner state is copied or retained.
-pub trait ResourceTileTraversal {
-    fn ForEachResourceTile(
-        &mut self,
-        callback: &mut dyn FnMut(
-            &mut Tile,
-            &crate::picture_layer_tiling::PictureLayerTilingState,
-        ) -> std::ops::ControlFlow<()>,
-    ) -> std::ops::ControlFlow<()>;
-}
+// Kept: TileManagerClient::NotifyTileStateChanged (cc/tiles/
+// tile_manager_client.h:44), implemented by LayerTreeHostImpl above this crate.
 pub trait TileStateNotification {
     fn NotifyTileStateChanged(
         &mut self,
@@ -488,6 +479,9 @@ pub trait TileStateNotification {
 /// One source tile, its live occlusion result, and the call-scoped owner
 /// continuation travel together. A separate client reference would alias the
 /// Picture/Set already lent to the traversal; no owner is recovered by id.
+// Kept: TileManagerClient::CreateTilesWithResourceIterator (cc/tiles/
+// tile_manager_client.h:65): the iterator walks LayerTreeImpl's picture
+// layers, which live above this crate.
 pub trait ResourceTileReleaseTraversal {
     fn ForEachResourceTile(
         &mut self,
@@ -507,12 +501,6 @@ pub struct ResourceIterationParts<'a> {
 // TileManager's DispatchingImageProvider implement it).
 pub trait RasterImageProvider {
     fn GetRasterContent(&mut self, image: &crate::tile_types::DrawImage) -> crate::tile_types::ScopedRasterResult;
-}
-pub trait WorkletImageProvider {
-    fn GetPaintRecordResult(
-        &mut self,
-        input: &<crate::tile_types::PaintImage as TileManagerPaintImage>::WorkletInput,
-    ) -> crate::tile_types::ScopedRasterResult;
 }
 #[derive(Clone, Copy, Default)]
 pub struct RasterPlaybackSettings {
@@ -557,6 +545,9 @@ pub enum MemoryDumpLevel {
     Light,
     Detailed,
 }
+// Kept: embedder service: base::trace_event::ProcessMemoryDump, which the
+// process MemoryDumpManager lends to TileManager::OnMemoryDump (registered at
+// cc/tiles/tile_manager.cc:410). No embedding registers a dump provider yet.
 pub trait TileManagerMemoryDump<N> {
     fn CreateAllocatorDump(&mut self, path: &str) -> N;
     fn AddString(&mut self, node: &N, name: &str, units: &str, value: &str);
@@ -590,7 +581,7 @@ pub trait TileReleaseRuntime: TileTraceContext {
 
 // --- The facet impls of the cc/paint and cc/raster values (moved from
 // compositor_trees runtime/paint with the traits). -------------------------
-use cc_paint::{CpuImageProvider as _, CpuPaintImageValue as _, CpuWorkletImageProvider as _};
+use cc_paint::{CpuImageProvider as _, CpuPaintImageValue as _};
 
 impl TileManagerPaintImage for cc_paint::CpuPaintImage {
     type Id = crate::tile_types::PaintImageId;
@@ -710,13 +701,5 @@ impl RasterImageProvider for cc_paint::CpuPlaybackImageProvider<SkRegion> {
         image: &cc_paint::CpuDrawImage,
     ) -> cc_paint::CpuScopedRasterResult<SkRegion> {
         self.0.GetRasterContent(image)
-    }
-}
-impl WorkletImageProvider for cc_paint::CpuWorkletProvider<SkRegion> {
-    fn GetPaintRecordResult(
-        &mut self,
-        input: &cc_paint::CpuWorkletInput,
-    ) -> cc_paint::CpuScopedRasterResult<SkRegion> {
-        self.0.GetPaintRecordResult(input)
     }
 }

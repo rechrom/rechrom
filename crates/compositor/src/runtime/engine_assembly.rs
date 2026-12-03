@@ -104,7 +104,7 @@ impl EngineAssembly {
                 services: &mut core.services,
             });
         let task_runner =
-            compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplServices::ResolveSequencedTaskRunner(
+            compositor_trees::runtime::host_services::CpuHostServices::ResolveSequencedTaskRunner(
                 &core.services,
                 runner,
             );

@@ -18,14 +18,14 @@ pub(crate) struct AnimationServices {
     animations: AnimationHostOwner,
     effects: ResourceEffects,
     trace_categories: BTreeSet<String>,
-    events: Arc<dyn EventSink>,
+    events: Arc<EventSink>,
 }
 impl AnimationServices {
     pub(crate) fn new(
         animations: AnimationHostOwner,
         effects: ResourceEffects,
         trace_categories: BTreeSet<String>,
-        events: Arc<dyn EventSink>,
+        events: Arc<EventSink>,
     ) -> Self {
         Self {
             animations,
@@ -203,7 +203,7 @@ pub(crate) struct ScrollbarRegistrationServices {
     pub(crate) animations: AnimationHostOwner,
     pub(crate) executor: Arc<dyn crate::engine::CompositorExecutor>,
     pub(crate) commands: super::execution::EngineTaskQueue,
-    pub(crate) events: Arc<dyn EventSink>,
+    pub(crate) events: Arc<EventSink>,
 }
 impl compositor_trees::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationServices
     for ScrollbarRegistrationServices

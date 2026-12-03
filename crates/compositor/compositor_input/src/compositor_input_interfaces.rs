@@ -61,7 +61,7 @@ pub type Transform = compositor_values::transform::Transform<layerize_commit::sk
 
 /// The ScrollbarController's LayerTreeHostImpl (cc/input/scrollbar_controller.h:
 /// `layer_tree_host_impl_`), lent for one InputHandler call.
-pub type InputScrollbarHost<'a> = dyn ScrollbarHost<Transform = Transform> + 'a;
+pub type InputScrollbarHost<'a> = dyn ScrollbarHost + 'a;
 
 // Kept: CompositorDelegateForInput (cc/input/compositor_input_interfaces.h)
 pub trait CompositorDelegateForInput {
@@ -342,6 +342,6 @@ pub trait CompositorDelegateForInput {
     fn ShouldRecordSubsampledMetric(&self, probability: f64) -> bool;
     fn HistogramCounts(&self, name: &str, value: f32);
     fn HistogramTimes(&self, name: &str, value: TimeDelta);
-    fn BeginTrace(&self, event: &str, fields: &[InputTraceField]) -> Box<dyn InputTraceSpan>;
+    fn BeginTrace(&self, event: &'static str, fields: &[InputTraceField]) -> InputTraceSpan;
     fn InstantTrace(&self, event: &str, fields: &[InputTraceField]);
 }

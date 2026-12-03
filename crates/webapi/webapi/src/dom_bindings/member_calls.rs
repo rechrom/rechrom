@@ -60,7 +60,7 @@ impl DOMJavaScriptBindings {
             member,
             "querySelector" | "querySelectorAll" | "matches" | "closest"
         ) {
-            if let Err(error) = interaction::default_actions_unit::form_validation::RefreshControlValidity(
+            if let Err(error) = interaction::forms::RefreshControlValidity(
                 &self.document,
                 &self.form_validation_state,
             ) {

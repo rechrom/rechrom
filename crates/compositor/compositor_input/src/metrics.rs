@@ -77,11 +77,18 @@ pub type EventMetricsDoneCallback = Box<dyn FnOnce(bool) -> Option<EventMetrics>
 /// cc/trees/latency_info_swap_promise_monitor.h. LayerTreeHostImpl keys each
 /// live monitor by its own HostLatencyInfoSwapPromiseMonitor identity (the
 /// facade's monitor implements both); InputHandler only holds the scope.
+// Kept: cc::LatencyInfoSwapPromiseMonitor, a virtual class
+// (cc/trees/latency_info_swap_promise_monitor.h:37-55) LayerTreeHostImpl
+// creates and keys above this crate; InputHandler only holds the scope.
 pub trait LatencyInfoSwapPromiseMonitor {}
+// Kept: cc::EventsMetricsManager::ScopedMonitor, an abstract class
+// (cc/metrics/events_metrics_manager.h:30-44, implemented by
+// ScopedMonitorImpl) owned by LayerTreeHostImpl's EventsMetricsManager.
 pub trait EventMetricsScopedMonitor {
     fn SetSaveMetrics(&mut self);
 }
-pub trait InputTraceSpan {}
+/// An InputHandler TRACE_EVENT scope: the span closes on drop.
+pub type InputTraceSpan = browser_tracing::Span;
 /// The std::unique_ptr<MutatorHost> of LayerTreeHostImpl
 /// (cc/trees/mutator_host.h), shared with the main half.
 pub use layerize_commit::mutator_host::MutatorHost;

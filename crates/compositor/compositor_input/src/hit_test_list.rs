@@ -18,7 +18,9 @@ pub struct HitTestRegionPlan {
     pub irregular_clip: bool,
 }
 
-// C2: moves with LayerTreeImpl hit testing; one production impl in the facade.
+// Kept: LayerTreeImpl facet of the hit-test region walk. Reported: Chromium
+// builds the HitTestRegionList in LayerTreeHostImpl (cc/trees/
+// layer_tree_host_impl.cc BuildHitTestData); the walk belongs in compositor_trees.
 pub trait HitTestListContext<L: Copy> {
     fn surface_layer_state(&self, layer: L) -> Option<SurfaceLayerState>;
     fn layer_hit_testable(&self, layer: L) -> bool;

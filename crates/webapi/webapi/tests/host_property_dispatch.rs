@@ -56,11 +56,11 @@ fn run_steps(scripts: &[&str]) {
     dom.borrow_mut()
         .SetSyntheticEventHandler(Some(Rc::new(move |event, target, runtime| {
             let dom = weak_dom.upgrade().unwrap();
-            let invocation = interaction::event::EventListenerInvocation {
+            let invocation = interaction::events::EventListenerInvocation {
                 event: &event,
                 target_node_id: target,
                 current_target_node_id: target,
-                phase: interaction::event::EventPhase::kAtTarget,
+                phase: interaction::events::EventPhase::kAtTarget,
                 capture_listeners: false,
                 focused_node_id: None,
             };
