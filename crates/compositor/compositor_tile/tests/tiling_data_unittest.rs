@@ -10,8 +10,8 @@
 
 // layout_style declares untranslated symbols that layout_base provides at
 // link time (paint_artifact -> paint_input_types -> layout_style).
-use layout_base as _;
 
+use layout_base as _;
 use compositor_tile::tiling_data::{DifferenceIterator, Iterator as TilingIterator, TilingData};
 use compositor_tree::geometry::{Rect, Size, Vector2d};
 

@@ -11,8 +11,8 @@
 
 // layout_style declares untranslated symbols that layout_base provides at
 // link time (compositor_tree -> paint_artifact -> paint_input_types).
-use layout_base as _;
 
+use layout_base as _;
 use compositor_input::browser_controls::{
     BrowserControlsDiagnostic, BrowserControlsEnvironment, BrowserControlsFeature,
     BrowserControlsReadEnvironment,

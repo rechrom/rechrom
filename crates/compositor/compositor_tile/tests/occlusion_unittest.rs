@@ -11,8 +11,8 @@
 
 // layout_style declares untranslated symbols that layout_base provides at
 // link time (paint_artifact -> paint_input_types -> layout_style).
-use layout_base as _;
 
+use layout_base as _;
 use compositor_tile::occlusion::Occlusion;
 use compositor_tile::simple_enclosed_region::SimpleEnclosedRegion;
 use compositor_tree::geometry::{RRectF, Rect};

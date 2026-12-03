@@ -4,6 +4,8 @@
 //! thread or owns a Page.
 
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
+#[cfg(test)]
+use layout_base as _;
 
 pub mod begin_frame_policy;
 pub mod begin_frame_tracker;
