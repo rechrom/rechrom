@@ -81,9 +81,6 @@ impl RenderingStats {
             .expect("rendering stats")
             .approximated_visible_content_area += area;
     }
-    pub(crate) fn record_rendering_stats(&self) -> bool {
-        self.record.load(Ordering::Relaxed)
-    }
 }
 
 /// GPU primitives remain external. A CPU endpoint reports no worker provider;
@@ -289,19 +286,14 @@ impl CpuHostCoreServices for CoreServices {
     ) {
         controller.0.ReportingSetScrollJankOsReporter(owner)
     }
+    // The runners and flush callback serve only main-thread release
+    // callbacks, which this provider never registers (client_resources.rs).
     fn CreateClientResourceProvider(
         &mut self,
-        main: HostImplTaskRunnerId,
-        impl_runner: HostImplTaskRunnerId,
-        flush: HostImplTask,
+        _main: HostImplTaskRunnerId,
+        _impl_runner: HostImplTaskRunnerId,
+        _flush: HostImplTask,
     ) -> Box<crate::runtime::owner_types::ClientResourceProvider> {
-        self.resources.ConfigureReleaseCapabilities(
-            main,
-            impl_runner,
-            self.owners.ResolveSequencedTaskRunner(main),
-            self.owners.ResolveSequencedTaskRunner(impl_runner),
-            self.owners.RouteHostRepeatingClosure(flush),
-        );
         Box::new(super::host_owners::ClientResourceProvider(Box::new(
             self.resources.clone(),
         )))

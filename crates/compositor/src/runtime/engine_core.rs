@@ -9,8 +9,6 @@ use super::{
     host_services::{CpuHostServices, HostInit},
     layer_tree_frame_sink_endpoint::FrameSinkEndpoint,
     resources::RasterReturnedResource,
-    skia::SkRegion,
-    types::CpuCompositorTypes,
 };
 use crate::{
     adapter::{
@@ -26,7 +24,6 @@ use crate::{
     CompositorFrameSubmission,
 };
 use std::sync::{Arc, Mutex};
-type Root = CpuCompositorTypes<SkRegion>;
 
 /// All constructor inputs are actual owners/capabilities, never test stand-ins.
 /// This is private to compositor: Page only provides executors/pixel primitives.
