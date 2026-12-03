@@ -17335,7 +17335,7 @@ struct HostPictureReleaseParts<
     delegate: HostImplDelegateId,
     monitors: &'a BTreeSet<HostImplLatencyMonitorId>,
     events: &'a mut B::EventsMetricsManager,
-    pool: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool<B>>>,
+    pool: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool>>,
     provider: &'a mut Option<Box<B::ClientResourceProvider>>,
     layer_context: &'a mut Option<Box<<B as HostImplTypes>::LayerContext>>,
     sink: &'a Option<HostImplFrameSinkId>,
@@ -17389,7 +17389,7 @@ impl<
     fn ResourcePoolMutable(
         &mut self,
         id: compositor_resource::resource_pool_boundary::ResourcePoolId,
-    ) -> &mut crate::cc::resources::resource_pool::ResourcePool<B> {
+    ) -> &mut crate::cc::resources::resource_pool::ResourcePool {
         let pool = self
             .parts
             .pool
@@ -17588,7 +17588,7 @@ fn WithHostPictureParts<B>(fields:crate::adapter::host_picture::HostPictureField
     &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment<B>,
     &mut dyn crate::adapter::host_picture::HostPictureRegistrationServices<B>,
 ))
-where B:HostImplTypes<ResourcePool=crate::cc::resources::resource_pool::ResourcePool<B>>
+where B:HostImplTypes<ResourcePool=crate::cc::resources::resource_pool::ResourcePool>
     +crate::adapter::picture_layer_impl::PictureLayerImplTypes<PictureTargetColorParams=HostTargetColorParams<<B as HostImplTypes>::ColorSpace>>
     +crate::adapter::tile_manager::TileManagerTypes
     +LayerTreeTypes<PictureLayer=crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,TileManager=crate::cc::tiles::tile_manager::TileManager<B>,GlobalTileState=crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority>,
@@ -17719,7 +17719,7 @@ pub(crate) fn WithHostPictureContextParts<B>(fields:crate::adapter::host_picture
     &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplServices<B>,
     &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment<B>,
 ))
-where B:HostImplTypes<ResourcePool=crate::cc::resources::resource_pool::ResourcePool<B>>
+where B:HostImplTypes<ResourcePool=crate::cc::resources::resource_pool::ResourcePool>
     +crate::adapter::picture_layer_impl::PictureLayerImplTypes<PictureTargetColorParams=HostTargetColorParams<<B as HostImplTypes>::ColorSpace>>
     +crate::adapter::tile_manager::TileManagerTypes
     +LayerTreeTypes<PictureLayer=crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,TileManager=crate::cc::tiles::tile_manager::TileManager<B>,GlobalTileState=crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority>,
@@ -17737,7 +17737,7 @@ pub(crate) fn WithHostLayerContextParts<B>(fields:crate::adapter::host_picture::
     &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment<B>,
     &mut dyn crate::adapter::layer_tree_impl::LayerTreeScrollbarRegistrationHost<B>,
 ))
-where B:HostImplTypes<ResourcePool=crate::cc::resources::resource_pool::ResourcePool<B>>
+where B:HostImplTypes<ResourcePool=crate::cc::resources::resource_pool::ResourcePool>
     +crate::adapter::picture_layer_impl::PictureLayerImplTypes<PictureTargetColorParams=HostTargetColorParams<<B as HostImplTypes>::ColorSpace>>
     +crate::adapter::tile_manager::TileManagerTypes
     +LayerTreeTypes<PictureLayer=crate::cc::layers::picture_layer_impl::PictureLayerImpl<B>,TileManager=crate::cc::tiles::tile_manager::TileManager<B>,GlobalTileState=crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority>,
@@ -18609,7 +18609,7 @@ pub(crate) mod source_tile_manager_runtime {
         pub frame_tracker: &'a BeginFrameTracker,
         pub input: Option<InputHandlerView<'a>>,
         pub delegate: HostImplDelegateId,
-        pub pool: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool<Cpu>>>,
+        pub pool: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool>>,
         pub provider: &'a mut Option<Box<<Cpu as LayerTreeTypes>::ClientResourceProvider>>,
         pub layer_context: &'a mut Option<Box<<Cpu as HostImplTypes>::LayerContext>>,
         pub monitors: &'a BTreeSet<HostImplLatencyMonitorId>,
@@ -18964,12 +18964,12 @@ pub(crate) mod source_tile_manager_runtime {
                 "same native source raster provider"
             );
         }
-        fn ResourcePool(&self, id: ResourcePoolId) -> &ResourcePool<Cpu> {
+        fn ResourcePool(&self, id: ResourcePoolId) -> &ResourcePool {
             let pool = self.pool.as_deref().expect("source resource pool");
             assert_eq!(pool.identity(), id, "same native resident resource pool");
             pool
         }
-        fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool<Cpu> {
+        fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool {
             let pool = self.pool.as_deref_mut().expect("source resource pool");
             assert_eq!(pool.identity(), id, "same native resident resource pool");
             pool
@@ -19027,7 +19027,7 @@ pub(crate) mod source_tile_manager_runtime {
             &mut self,
             provider: RasterBufferProviderId,
             pool_id: ResourcePoolId,
-            resource: &InUsePoolResource<Cpu>,
+            resource: &InUsePoolResource,
             content: u64,
             previous: u64,
         ) -> Option<crate::runtime::paint::TileRasterBuffer> {
@@ -19064,7 +19064,7 @@ pub(crate) mod source_tile_manager_runtime {
             self.CheckRasterProvider(id);
             Arc::new(RasterFlush)
         }
-        fn TestSharedImageInterface(&self) -> &dyn PoolSharedImageInterface<Cpu> {
+        fn TestSharedImageInterface(&self) -> &dyn PoolSharedImageInterface {
             &self.execution.shared_images
         }
         fn TaskManagerServices(
@@ -19311,7 +19311,7 @@ pub(crate) mod source_tile_manager_runtime {
             &mut self,
             id: TileId,
             pool: ResourcePoolId,
-        ) -> (&mut Tile<Cpu>, &mut ResourcePool<Cpu>) {
+        ) -> (&mut Tile<Cpu>, &mut ResourcePool) {
             let pool_ref = self.pool.as_deref_mut().expect("source pool");
             assert_eq!(pool_ref.identity(), pool);
             let tiling = Self::TilingMutableIn(
@@ -19325,7 +19325,7 @@ pub(crate) mod source_tile_manager_runtime {
             );
             (tiling.TileByIdMutable(id), pool_ref)
         }
-        fn TileRasterSourceAndPool(&mut self,id:TileId,source:PictureLayerTilingId,pool:ResourcePoolId)->(&Tile<Cpu>,&<Cpu as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource,&mut ResourcePool<Cpu>){
+        fn TileRasterSourceAndPool(&mut self,id:TileId,source:PictureLayerTilingId,pool:ResourcePoolId)->(&Tile<Cpu>,&<Cpu as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource,&mut ResourcePool){
             let pool_ref = self.pool.as_deref_mut().expect("source pool");
             assert_eq!(pool_ref.identity(), pool);
             let trees = [
@@ -19898,7 +19898,7 @@ pub(crate) mod source_tile_manager_runtime {
         }
         fn TestSharedImageInterface(
             &self,
-        ) -> &dyn compositor_resource::resource_pool_boundary::PoolSharedImageInterface<Cpu> {
+        ) -> &dyn compositor_resource::resource_pool_boundary::PoolSharedImageInterface {
             Runtime::TestSharedImageInterface(self)
         }
         fn TraceScopeWithArgs(
@@ -19950,7 +19950,7 @@ pub(crate) mod source_tile_manager_runtime {
             &mut self,
             provider: RasterBufferProviderId,
             pool: ResourcePoolId,
-            resource: &InUsePoolResource<Cpu>,
+            resource: &InUsePoolResource,
             resource_content_id: u64,
             previous_content_id: u64,
         ) -> Option<<Cpu as TileManagerTypes>::RasterBuffer> {
@@ -19968,7 +19968,7 @@ pub(crate) mod source_tile_manager_runtime {
         tile: TileId,
         source_tiling: compositor_tile::tile_types::PictureLayerTilingId,
         pool: ResourcePoolId,
-        ) -> (&Tile<Cpu>, &<Cpu as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource, &mut ResourcePool<Cpu>){
+        ) -> (&Tile<Cpu>, &<Cpu as compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes>::RasterSource, &mut ResourcePool){
             Runtime::TileRasterSourceAndPool(self, tile, source_tiling, pool)
         }
         fn GetMSAASampleCountForRaster(
@@ -20001,7 +20001,7 @@ pub(crate) mod source_tile_manager_runtime {
             &mut self,
             tile: TileId,
             pool: ResourcePoolId,
-        ) -> (&mut Tile<Cpu>, &mut ResourcePool<Cpu>) {
+        ) -> (&mut Tile<Cpu>, &mut ResourcePool) {
             Runtime::TileAndPool(self, tile, pool)
         }
         fn NotifyTileStateChanged(
@@ -20063,10 +20063,10 @@ pub(crate) mod source_tile_manager_runtime {
         ) {
             Runtime::RequestImplSideInvalidationForCheckerImagedTiles(self, client)
         }
-        fn ResourcePool(&self, id: ResourcePoolId) -> &ResourcePool<Cpu> {
+        fn ResourcePool(&self, id: ResourcePoolId) -> &ResourcePool {
             Runtime::ResourcePool(self, id)
         }
-        fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool<Cpu> {
+        fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool {
             Runtime::ResourcePoolMutable(self, id)
         }
         fn TileByIdMutable(&mut self, id: TileId) -> &mut Tile<Cpu> {
@@ -20252,7 +20252,7 @@ pub(crate) fn ConfigureCpuTileManagerResources(
         .as_deref()
         .map(|queries| RasterQueryQueueId(queries as *const _ as usize as u64));
     let use_gpu = host.raster_caps_.use_gpu_rasterization;
-    let runner: std::sync::Arc<dyn TaskGraphRunner<RasterCompletion<Cpu>>> =
+    let runner: std::sync::Arc<dyn TaskGraphRunner<RasterCompletion>> =
         if host.is_synchronous_single_threaded_ {
             host.single_thread_synchronous_task_graph_runner_
                 .as_deref()

@@ -140,7 +140,7 @@ impl HostImplEServices<CompositorTypes> for BeginFrameServices {
     }
     fn SynchronousTaskGraphRunnerRunUntilIdle(
         &mut self,
-        runner: &mut Arc<SynchronousTaskGraphRunner<RasterCompletion<CompositorTypes>>>,
+        runner: &mut Arc<SynchronousTaskGraphRunner<RasterCompletion>>,
     ) {
         runner.RunUntilIdle();
     }

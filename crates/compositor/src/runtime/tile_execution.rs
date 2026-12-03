@@ -37,7 +37,7 @@ pub struct TileExecution {
     pub(crate) shared_images: crate::runtime::raster_resources::RasterPoolImages,
     pub(crate) allocations: Arc<RasterAllocationIds>,
     pub(crate) failure: Arc<dyn crate::runtime::paint::RasterFailureHandler>,
-    pub(crate) task_graph: Arc<ExecutorTaskGraphRunner<RasterCompletion<B>>>,
+    pub(crate) task_graph: Arc<ExecutorTaskGraphRunner<RasterCompletion>>,
     pub(crate) diagnostics: Arc<TileDiagnostics>,
     pub(crate) origin: Arc<dyn CompositorExecutor>,
     pub(crate) commands: EngineTaskQueue,

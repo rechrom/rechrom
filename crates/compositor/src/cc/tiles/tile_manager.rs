@@ -5,7 +5,6 @@
 // Source: cc/tiles/tile_manager.h:1-59
 // Source: cc/tiles/tile_manager.cc:1-55
 use crate::cc::{resources::resource_pool::InUsePoolResource, tiles::tile::Tile};
-use compositor_resource::resource_pool_boundary::ResourcePoolTypes;
 use compositor_tile::prioritized_tile_types::PrioritizedTileResidentExt;
 use compositor_raster::completion_stats::{
     RasterCompletionToken as RasterCompletionTokenValue, RasterCompletionTokenError,
@@ -124,9 +123,9 @@ use std::collections::{HashMap, HashSet};
 // No worker can invoke a manager. This package-owned token names only its
 // producing owner and task generation.
 pub(crate) type RasterCompletionToken = RasterCompletionTokenValue<TileManagerId, Id>;
-pub struct RasterCompletion<B: ResourcePoolTypes> {
+pub struct RasterCompletion {
     pub token: RasterCompletionToken,
-    pub resource: InUsePoolResource<B>,
+    pub resource: InUsePoolResource,
     pub was_canceled: bool,
 }
 // Source: cc/tiles/tile_manager.h:70-98,398-475
@@ -148,7 +147,7 @@ pub struct TileManager<B: TileManagerTypes> {
     last_active_time_: TimeTicks,
     active_url_: String,
     num_of_tiles_with_checker_images_: i32,
-    locked_image_tasks_: Vec<TileTaskRef<RasterCompletion<B>>>,
+    locked_image_tasks_: Vec<TileTaskRef<RasterCompletion>>,
     scheduled_draw_images_: HashMap<Id, Vec<B::DrawImage>>,
     pending_tile_requirements_dirty_: bool,
     pending_required_for_draw_callback_id_: u64,
@@ -160,7 +159,7 @@ pub struct TileManager<B: TileManagerTypes> {
     signals_check_notifier_: Option<Arc<UniqueNotifier>>,
     signals_: Signals,
     more_tiles_need_prepare_check_notifier_: Option<Arc<UniqueNotifier>>,
-    graph_: TaskGraph<RasterCompletion<B>>,
+    graph_: TaskGraph<RasterCompletion>,
     raster_task_completion_stats_: RasterTaskCompletionStats,
     checker_image_tracker_: CheckerImageTrackerId,
     decoded_image_tracker_: DecodedImageTrackerId,
@@ -177,7 +176,7 @@ pub struct TileManager<B: TileManagerTypes> {
     scheduled_raster_task_limit_: usize,
     global_state_: GlobalStateThatImpactsTilePriority,
     raster_buffer_provider_: Option<RasterBufferProviderId>,
-    tile_task_manager_: Option<Box<dyn TileTaskManager<RasterCompletion<B>>>>,
+    tile_task_manager_: Option<Box<dyn TileTaskManager<RasterCompletion>>>,
     resource_pool_: Option<ResourcePoolId>,
     task_runner_: Arc<dyn SequencedTaskRunner>,
     client_: TileManagerClientId,
@@ -447,7 +446,7 @@ impl<B: TileManagerTypes, C: TileManagerRuntime<B>> TileAssignmentContext
         }
         let size = self.context.TileById(tile).desired_texture_size();
         let format = self.context.GetTileFormat(self.manager.client_);
-        MemoryUsage::FromEstimatedBytes(B::EstimatedSizeInBytes(&format, &size))
+        MemoryUsage::FromEstimatedBytes(format.EstimatedSizeInBytes(&size))
     }
 
     fn free_lower_priority_resources(
@@ -791,7 +790,7 @@ impl<B: TileManagerTypes> TileManager<B> {
     // Source: cc/tiles/tile_manager.cc:834-837
     pub(crate) fn SetTileTaskManagerForTesting(
         &mut self,
-        manager: Option<Box<dyn TileTaskManager<RasterCompletion<B>>>>,
+        manager: Option<Box<dyn TileTaskManager<RasterCompletion>>>,
     ) {
         self.tile_task_manager_ = manager;
     }
@@ -1020,7 +1019,7 @@ impl<B: TileManagerTypes, C: TileManagerRuntime<B>> TileManagerCompletionParts<'
     fn OnRasterTaskCompleted(
         &mut self,
         tile_id: Id,
-        resource: InUsePoolResource<B>,
+        resource: InUsePoolResource,
         was_canceled: bool,
     ) {
         let tile = self.tiles.get(&tile_id).copied();
@@ -1101,10 +1100,10 @@ impl<B: TileManagerTypes, C: TileManagerRuntime<B>> TileManagerCompletionParts<'
         }
     }
 }
-impl<B: TileManagerTypes, C: TileManagerRuntime<B>> TileTaskCompletionConsumer<RasterCompletion<B>>
+impl<B: TileManagerTypes, C: TileManagerRuntime<B>> TileTaskCompletionConsumer<RasterCompletion>
     for TileManagerCompletionParts<'_, '_, B, C>
 {
-    fn OnRasterCompletion(&mut self, completion: RasterCompletion<B>) {
+    fn OnRasterCompletion(&mut self, completion: RasterCompletion) {
         match ValidateRasterCompletionToken(
             &completion.token,
             &self.identity,
@@ -1134,7 +1133,7 @@ impl<B: TileManagerTypes, C: TileManagerRuntime<B>> TileTaskCompletionConsumer<R
     }
     // Source: cc/tiles/tile_manager.cc:668-671
     // Invoked synchronously at TileTaskManager's original callback.Run point.
-    fn ExternalDependencyCompleted(&mut self, dependent: TileTaskRef<RasterCompletion<B>>) {
+    fn ExternalDependencyCompleted(&mut self, dependent: TileTaskRef<RasterCompletion>) {
         self.context
             .ImageController(self.image_controller)
             .ExternalDependencyCompletedForTask(dependent);
@@ -1144,7 +1143,7 @@ impl<B: TileManagerTypes, C: TileManagerRuntime<B>> TileTaskCompletionConsumer<R
 // The owner method and iteration/split callers share exactly one source body.
 fn FreeResourcesForTile<B: TileManagerTypes>(
     tile: &mut Tile<B>,
-    pool: &mut ResourcePool<B>,
+    pool: &mut ResourcePool,
     num_checker: &mut i32,
     pending_gpu_work_tiles: &mut HashSet<TileId>,
 ) {
@@ -1165,7 +1164,7 @@ impl<B: TileManagerTypes> TileManager<B> {
     pub(crate) fn OnRasterTaskCompleted(
         &mut self,
         tile: Id,
-        resource: InUsePoolResource<B>,
+        resource: InUsePoolResource,
         was_canceled: bool,
         context: &mut impl TileManagerRuntime<B>,
     ) {
@@ -1254,7 +1253,7 @@ impl<B: TileManagerTypes> TileManager<B> {
     // Source: cc/tiles/tile_manager.cc:673-683
     fn ExternalDependencyCompletedForRasterTask(
         &mut self,
-        dependent: TileTaskRef<RasterCompletion<B>>,
+        dependent: TileTaskRef<RasterCompletion>,
     ) {
         assert!(
             self.tile_task_manager_.is_some()
@@ -1390,7 +1389,7 @@ impl<B: TileManagerTypes> TileManager<B> {
         resource_pool: Option<ResourcePoolId>,
         image_decode_cache: Option<crate::adapter::tile_manager::ImageDecodeCacheId>,
         task_graph_runner: Arc<
-            dyn crate::cc::raster::task_graph_runner::TaskGraphRunner<RasterCompletion<B>>,
+            dyn crate::cc::raster::task_graph_runner::TaskGraphRunner<RasterCompletion>,
         >,
         raster_buffer_provider: Option<RasterBufferProviderId>,
         use_gpu_rasterization: bool,
@@ -1417,7 +1416,7 @@ impl<B: TileManagerTypes> TileManager<B> {
     // Source: cc/tiles/tile_manager.cc:668-671
     fn ExternalDependencyCompletedForNonRasterTask(
         &mut self,
-        dependent: TileTaskRef<RasterCompletion<B>>,
+        dependent: TileTaskRef<RasterCompletion>,
         context: &mut impl TileManagerRuntime<B>,
     ) {
         context
@@ -2196,24 +2195,24 @@ struct RasterTaskImpl<B: TileManagerTypes> {
     invalid_content_rect_: Rect,
     content_rect_: Rect,
     raster_source_: Arc<B::RasterSource>,
-    resource_: Mutex<InUsePoolResource<B>>,
+    resource_: Mutex<InUsePoolResource>,
     tile_id_: Id,
     manager_: TileManagerId,
     diagnostics_: Arc<dyn TileManagerWorkerDiagnostics>,
-    base_: TileTask<RasterCompletion<B>>,
+    base_: TileTask<RasterCompletion>,
 }
 impl<B: TileManagerTypes> RasterTaskImpl<B> {
     fn new(
         manager: TileManagerId,
         tile: &Tile<B>,
-        resource: InUsePoolResource<B>,
+        resource: InUsePoolResource,
         raster_source: Arc<B::RasterSource>,
         playback_settings: RasterPlaybackSettings,
         tile_resolution: TileResolution,
         invalidated_rect: Rect,
         source_prepare_tiles_id: u64,
         raster_buffer: Option<B::RasterBuffer>,
-        dependencies: &mut Vec<TileTaskRef<RasterCompletion<B>>>,
+        dependencies: &mut Vec<TileTaskRef<RasterCompletion>>,
         is_gpu_rasterization: bool,
         image_provider: DispatchingImageProvider<B>,
         url: String,
@@ -2265,7 +2264,7 @@ impl<B: TileManagerTypes> RasterTaskImpl<B> {
         result
     }
 }
-impl<B: TileManagerTypes> TaskImpl<RasterCompletion<B>> for RasterTaskImpl<B> {
+impl<B: TileManagerTypes> TaskImpl<RasterCompletion> for RasterTaskImpl<B> {
     fn task(&self) -> &Task {
         self.base_.task()
     }
@@ -2301,15 +2300,15 @@ impl<B: TileManagerTypes> TaskImpl<RasterCompletion<B>> for RasterTaskImpl<B> {
                 url: &self.url_,
             });
     }
-    fn AsTileTask(&self) -> Option<&dyn TileTaskImpl<RasterCompletion<B>>> {
+    fn AsTileTask(&self) -> Option<&dyn TileTaskImpl<RasterCompletion>> {
         Some(self)
     }
 }
-impl<B: TileManagerTypes> TileTaskImpl<RasterCompletion<B>> for RasterTaskImpl<B> {
-    fn tile_task(&self) -> &TileTask<RasterCompletion<B>> {
+impl<B: TileManagerTypes> TileTaskImpl<RasterCompletion> for RasterTaskImpl<B> {
+    fn tile_task(&self) -> &TileTask<RasterCompletion> {
         &self.base_
     }
-    fn OnTaskCompleted(&self) -> Option<RasterCompletion<B>> {
+    fn OnTaskCompleted(&self) -> Option<RasterCompletion> {
         debug_assert!(self.diagnostics_.CalledOnOriginThread());
         // Release the actual raster buffer first, outside the access cell,
         // before transferring the original lease to the synchronous consumer.
@@ -2348,7 +2347,7 @@ impl<B: TileManagerTypes> TileManager<B> {
         target_color_params: &B::TargetColorParams,
         work_to_schedule: &mut PrioritizedWorkToSchedule<B>,
         context: &mut impl TileManagerRuntime<B>,
-    ) -> Option<TileTaskRef<RasterCompletion<B>>> {
+    ) -> Option<TileTaskRef<RasterCompletion>> {
         let _trace = context.TraceScope("TileManager::CreateRasterTask");
         let tile = prioritized_tile.tile_id().expect("source non-null tile");
         let _tile_trace = context.TraceScopeWithArgs("TileManager::CreateRasterTask", || {
@@ -2378,7 +2377,7 @@ impl<B: TileManagerTypes> TileManager<B> {
         {
             format = compositor_resource::resource_types::SinglePlaneFormat::RGBA_F16;
         }
-        let mut resource = InUsePoolResource::<B>::default();
+        let mut resource = InUsePoolResource::default();
         let mut resource_content_id = 0;
         let requested_invalidated_rect = *context.TileById(tile).invalidated_content_rect();
         let mut invalidated_rect = requested_invalidated_rect;
@@ -2576,7 +2575,7 @@ impl<B: TileManagerTypes> TileManager<B> {
         &self,
         callback: TileManagerCommand,
         context: &impl TileManagerRuntime<B>,
-    ) -> TileTaskRef<RasterCompletion<B>> {
+    ) -> TileTaskRef<RasterCompletion> {
         Arc::new(TaskSetFinishedTaskImpl::new(
             self.task_runner_.clone(),
             context.OnceCommand(
@@ -2633,7 +2632,7 @@ impl<B: TileManagerTypes> TileManager<B> {
         let raster_buffer_provider = self
             .raster_buffer_provider_
             .map(|id| context.RasterFlushCapability(id));
-        let all_done_task: TileTaskRef<RasterCompletion<B>> =
+        let all_done_task: TileTaskRef<RasterCompletion> =
             Arc::new(DidFinishRunningAllTilesTask::new(
                 self.task_runner_.clone(),
                 pending_raster_queries,
@@ -3468,7 +3467,7 @@ impl<B: TileManagerTypes> TileManager<B> {
     pub(crate) fn OnExternalRasterDependencyCompleted(
         &mut self,
         owner: TileManagerId,
-        dependent: TileTaskRef<RasterCompletion<B>>,
+        dependent: TileTaskRef<RasterCompletion>,
     ) {
         assert_eq!(owner, self.identity_);
         self.ExternalDependencyCompletedForRasterTask(dependent);
@@ -3485,7 +3484,7 @@ struct TileFullRuntimeRelease<'a, C>(&'a mut C);
 impl<B: TileManagerTypes, C: TileManagerRuntime<B>>
     crate::adapter::tile_manager::TileReleaseRuntime<B> for TileFullRuntimeRelease<'_, C>
 {
-    fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool<B> {
+    fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool {
         self.0.ResourcePoolMutable(id)
     }
     fn NotifyTileStateChanged(

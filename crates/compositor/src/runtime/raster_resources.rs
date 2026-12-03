@@ -87,7 +87,7 @@ impl RasterPoolImages {
         }
     }
 }
-impl PoolSharedImageInterface<CpuCompositorTypes<SkRegion>> for RasterPoolImages {
+impl PoolSharedImageInterface for RasterPoolImages {
     fn CreateSharedImage(
         &self,
         descriptor: SharedImageDescriptor<'_, RasterColorSpace>,
@@ -142,7 +142,7 @@ impl RasterBufferProvider<CpuCompositorTypes<SkRegion>> for ExternalRasterBuffer
     // completed zero-copy resources have no deferred GPU work to wait for.
     fn IsResourceReadyToDraw(
         &self,
-        _resource: &InUsePoolResource<CpuCompositorTypes<SkRegion>>,
+        _resource: &InUsePoolResource,
     ) -> bool {
         true
     }
@@ -152,8 +152,8 @@ impl RasterBufferProvider<CpuCompositorTypes<SkRegion>> for ExternalRasterBuffer
     }
     fn AcquireBufferForRaster(
         &mut self,
-        resource: &InUsePoolResource<CpuCompositorTypes<SkRegion>>,
-        pool: &mut ResourcePool<CpuCompositorTypes<SkRegion>>,
+        resource: &InUsePoolResource,
+        pool: &mut ResourcePool,
         resource_content_id: u64,
         previous_content_id: u64,
     ) -> Option<TileRasterBuffer> {
@@ -205,7 +205,7 @@ impl ExternalRasterBufferProvider {
     // Source: cc/raster/zero_copy_raster_buffer_provider.cc:203-209.
     pub(crate) fn SetReadyToDrawCallback(
         &self,
-        _resources: &[&InUsePoolResource<CpuCompositorTypes<SkRegion>>],
+        _resources: &[&InUsePoolResource],
         _callback: crate::adapter::task_runner::OnceClosure,
         _previous: u64,
     ) -> u64 {

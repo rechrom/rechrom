@@ -16,7 +16,6 @@ use crate::{
         time::{TimeDelta, TimeTicks},
     },
     engine::CompositorExecutor,
-    CompositorTypes,
 };
 use compositor_resource::resource_pool_boundary::*;
 use std::sync::{
@@ -56,7 +55,7 @@ impl RasterPoolServices {
         }
     }
 }
-impl ResourcePoolPlatform<CompositorTypes> for RasterPoolServices {
+impl ResourcePoolPlatform for RasterPoolServices {
     fn MakeTransferableResource(
         &self,
         image: RasterSharedImage,
@@ -83,9 +82,9 @@ impl ResourcePoolPlatform<CompositorTypes> for RasterPoolServices {
     fn RemoveImportedResource(
         &self,
         id: ResourceId,
-        client: &mut dyn PoolReleaseClient<CompositorTypes>,
+        pool: &mut crate::cc::resources::resource_pool::ResourcePool,
     ) {
-        self.resources.RemovePoolResource(self.identity, id, client);
+        self.resources.RemovePoolResource(self.identity, id, pool);
     }
     fn FlushPendingWork(&self) {
         // The current host-readable storage has no deferred command stream to flush.

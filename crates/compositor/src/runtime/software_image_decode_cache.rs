@@ -403,7 +403,7 @@ impl ImageDecodeCacheBackend<B> for SoftwareImages {
     fn UnlockImageDecode(&self, _request: u64) {
         panic!("DecodeNotRequired never creates an ImageController locked request")
     }
-    fn ExternalDependencyCompletedForTask(&self, _task: TileTaskRef<RasterCompletion<B>>) {
+    fn ExternalDependencyCompletedForTask(&self, _task: TileTaskRef<RasterCompletion>) {
         panic!("the decoded producer allocation requires no decode task")
     }
     fn FlushDecodeTasks(&self) {}
