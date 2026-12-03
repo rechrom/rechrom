@@ -9,10 +9,17 @@
 #![allow(non_snake_case)]
 
 
-use foundation::{gfx, ETextDecorationSkipInk, FloatValueForLength, LayoutUnit, PhysicalRect};
+use foundation::{
+    gfx, ETextDecorationSkipInk, ETextDecorationStyle, FloatValueForLength, LayoutUnit,
+    PhysicalRect, TextDecorationLine, TextDecorationThickness,
+};
+use layout::result::SvgTextDecorationSource;
 use layout::values::PaintStyle;
+use layout_style::style::applied_text_decoration::AppliedTextDecoration;
+use layout_style::style::computed_style::ComputedStyle;
+use layout_style_paint::paint_style_export as style_values;
 use paint_input_types::layout_input::{
-    Offset, PaintShadow, Size, TextDecorationPaint, TextDecorationStyle, WritingMode,
+    Offset, PaintShadow, Size, TextDecorationStyle, WritingMode,
 };
 use paint_input_types::layout_input_types::Color;
 // Chromium reads LayoutTheme's platform marker colours directly while painting
@@ -28,7 +35,7 @@ use crate::decoration_line_painter::{
     Bounds as DecorationBounds, DecorationGeometry, DecorationLinePainter, StrokeStyle,
 };
 use crate::line_relative_rect::LineRelativeRect;
-use crate::paint_auto_dark_mode::{ElementRole, InvertColorIfNeeded};
+use crate::paint_auto_dark_mode::{ElementRole, InvertColorIfNeededForStyle};
 use crate::paint_engine::{DecorationPaintPass, DisplayItem, DisplayItemType, PaintPhase};
 use crate::paint_shader_resolver::{PrivacyPreservingPaintServer, ResolvePaintShader};
 pub use crate::text_decoration_pass::{Phase, TextDecorationPainter};
@@ -62,15 +69,34 @@ pub fn PaintTextDecorationLines(painter: &TextDecorationPainter<'_, '_, '_, '_>,
     }
 }
 
-// Source: text_shadow_painter.cc:36-60. Transparent shadows do not create a
-// filter branch; effective shadows are reversed to retain CSS paint order.
-fn EffectiveTextShadows(style: &PaintStyle, text_clip: bool) -> Vec<PaintShadow> {
+// Source: text_shadow_painter.cc:36-60 over `style.TextShadow()` (the
+// TextPaintStyle shadow of text_painter.cc / HighlightPaintingStyle), read
+// from the live ComputedStyle and resolved against that style's current
+// color. `None` (a highlight layer without a pseudo style) paints no shadow.
+fn EffectiveTextShadows(style: Option<&ComputedStyle>, text_clip: bool) -> Vec<PaintShadow> {
     if text_clip {
         return Vec::new();
     }
-    let mut shadows = Vec::with_capacity(style.text_shadow_count());
-    for index in (0..style.text_shadow_count()).rev() {
-        let shadow = style.text_shadow(index);
+    let Some(style) = style else {
+        return Vec::new();
+    };
+    let Some(list) = (unsafe { style.TextShadow().as_ref() }) else {
+        return Vec::new();
+    };
+    FilterTextShadows(
+        list.Shadows()
+            .iter()
+            .map(|shadow| style_values::ShadowValue(style, shadow)),
+    )
+}
+
+// Source: text_shadow_painter.cc:36-60. Transparent shadows do not create a
+// filter branch; effective shadows are reversed to retain CSS paint order.
+fn FilterTextShadows(
+    shadows: impl DoubleEndedIterator<Item = PaintShadow> + ExactSizeIterator,
+) -> Vec<PaintShadow> {
+    let mut effective = Vec::with_capacity(shadows.len());
+    for shadow in shadows.rev() {
         if shadow.color.alpha <= 0.0 {
             continue;
         }
@@ -83,25 +109,83 @@ fn EffectiveTextShadows(style: &PaintStyle, text_clip: bool) -> Vec<PaintShadow>
         {
             panic!("text decoration shadow geometry is invalid");
         }
-        shadows.push(shadow);
+        effective.push(shadow);
     }
-    shadows
+    effective
+}
+
+/// The style whose decorations the painted text draws: the fragment's live
+/// `Style()` (its ::first-line variant for first-line items;
+/// text_fragment_painter.cc), or, for an anonymous LayoutTextCombine, its
+/// parent inline's style (text_combine_painter.cc:35-48,
+/// `text_combine.Parent()->StyleRef()`).
+fn DecorationTextStyle<'n>(node: PaintObject<'n, '_>) -> &'n ComputedStyle {
+    if let Some(object) = node.SourceCursor().and_then(|cursor| cursor.ViewLayoutObject()) {
+        if object.IsLayoutTextCombine() {
+            if let Some(parent) = unsafe { object.Parent().as_ref() } {
+                return parent.StyleRef();
+            }
+        }
+    }
+    node.Style()
+}
+
+#[inline]
+fn HasLine(lines: TextDecorationLine, line: TextDecorationLine) -> bool {
+    (lines & line) != TextDecorationLine::kNone
+}
+
+// ComputedStyle's ETextDecorationStyle as the recorded decoration style
+// (text_decoration_info.cc:233-247 reads AppliedTextDecoration::Style()).
+fn DecorationStyleValue(style: ETextDecorationStyle) -> TextDecorationStyle {
+    match style {
+        ETextDecorationStyle::kSolid => TextDecorationStyle::kSolid,
+        ETextDecorationStyle::kDouble => TextDecorationStyle::kDouble,
+        ETextDecorationStyle::kDotted => TextDecorationStyle::kDotted,
+        ETextDecorationStyle::kDashed => TextDecorationStyle::kDashed,
+        ETextDecorationStyle::kWavy => TextDecorationStyle::kWavy,
+    }
+}
+
+/// The `::selection` highlight's decoration color for `decoration`
+/// (core/highlight/highlight_style_utils.cc:385-402,
+/// HighlightStyleUtils::SelectionTextDecoration): the originating style's
+/// last applied decoration, replaced by the pseudo style's last one when both
+/// draw the same lines; the selection layer colors it with the pseudo style's
+/// resolved text-decoration-color. None without a `::selection` style or
+/// when `decoration` draws other lines.
+fn SelectionDecorationColor(
+    style: &ComputedStyle,
+    decoration: &AppliedTextDecoration,
+) -> Option<Color> {
+    let pseudo = unsafe { style.HighlightData().Selection().as_ref() }?;
+    let mut selected = style.AppliedTextDecorations().last()?;
+    if let Some(pseudo_decoration) = pseudo.AppliedTextDecorations().last() {
+        if pseudo_decoration.Lines() == selected.Lines() {
+            selected = pseudo_decoration;
+        }
+    }
+    (selected.Lines() == decoration.Lines())
+        .then(|| style_values::StyleColor(pseudo, pseudo.TextDecorationColor()))
 }
 
 impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
     fn ResolveSvgContext(
         &self,
-        style: &PaintStyle,
+        style: &ComputedStyle,
         stroke: bool,
     ) -> Option<crate::svg_context_paints::ResolvedContextPaint> {
+        let paints = self.svg_context_paints?;
+        // svg_context_paints::ResolveFor reads only the view's live source:
+        // a LiveView projects nothing and reads `style` itself.
+        let view = PaintStyle::LiveView(style)?;
         let info = crate::paint_info::PaintInfo::new(self.context, self.paint_phase);
-        if let Some(paints) = self.svg_context_paints {
-            crate::svg_context_paints::ResolveFor(style, stroke, &info.WithSvgContextPaints(paints))
-        } else {
-            None
-        }
+        crate::svg_context_paints::ResolveFor(&view, stroke, &info.WithSvgContextPaints(paints))
     }
 
+    // Source: text_decoration_painter.cc:256-285 (HasAnyLine over the
+    // decoration info's AppliedTextDecorations). An SVG inline text reads the
+    // decorating object's style (text_painter.cc:743-787).
     fn HasAnyLine(&self, line_through: bool) -> bool {
         let fragment = self
             .node
@@ -110,26 +194,22 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
         if fragment.ViewTextItemFacts().0 {
             return false;
         }
-        let svg_decoration_style = fragment.paint.SvgTextDecorationStyle();
-        let style = svg_decoration_style
-            .as_deref()
-            .unwrap_or(&fragment.paint.style);
-        let has_line = |decoration: &TextDecorationPaint| {
+        let fragment_style = DecorationTextStyle(self.node);
+        let style = fragment
+            .paint
+            .SvgTextDecorationSource(fragment_style)
+            .map_or(fragment_style, |source| source.style);
+        style.AppliedTextDecorations().iter().any(|decoration| {
+            let lines = decoration.Lines();
             if line_through {
-                decoration.line_through
+                HasLine(lines, TextDecorationLine::kLineThrough)
             } else {
-                decoration.underline
-                    || decoration.overline
-                    || decoration.spelling_error
-                    || decoration.grammar_error
+                HasLine(lines, TextDecorationLine::kUnderline)
+                    || HasLine(lines, TextDecorationLine::kOverline)
+                    || HasLine(lines, TextDecorationLine::kSpellingError)
+                    || HasLine(lines, TextDecorationLine::kGrammarError)
             }
-        };
-        if style.applied_text_decoration_count() == 0 {
-            has_line(&style.text_decoration)
-        } else {
-            (0..style.applied_text_decoration_count())
-                .any(|index| has_line(&style.applied_text_decoration(index)))
-        }
+        })
     }
 
     // Source: text_decoration_painter.cc:149-285. GraphicsContext state is
@@ -140,7 +220,12 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
             .node
             .Fragment()
             .expect("paint tree node has a fragment");
-        let style = &fragment.paint.style;
+        // The painted fragment's live style: its ::first-line variant for
+        // first-line items (text_fragment_painter.cc reads `fragment.Style()`).
+        let style = DecorationTextStyle(self.node);
+        // GraphicsContext's ScopedAutoDarkModeState, which PrePaint applies to
+        // the node; it is paint state, not a ComputedStyle value.
+        let auto_dark_mode_paused = fragment.paint.style.auto_dark_mode_paused();
         let text_clip = self.paint_phase == PaintPhase::kTextClip;
         let glyph_runs = self.context.borrow_mut().TextGlyphRuns(self.node);
         let metrics = glyph_runs
@@ -167,7 +252,7 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                         combine.text_top_offset,
                         combine.text_top_offset,
                         None,
-                        fragment.paint.WritingMode(),
+                        WritingMode::from(style.GetWritingMode()),
                     )
                 })
             });
@@ -189,20 +274,44 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
         let y = decoration_rect.LineOver().ToDouble();
         let inline_size = decoration_rect.InlineSize().ToDouble();
         let block_size = decoration_rect.BlockSize().ToDouble();
-        let svg_decoration_style_owner = fragment.paint.SvgTextDecorationStyle();
-        let svg_decoration_style: Option<&PaintStyle> = svg_decoration_style_owner.as_deref();
+        // The SVG decorating object (text_painter.cc:743-787): its live style
+        // supplies the decorations, fill, stroke and paint order.
+        let svg_decoration: Option<SvgTextDecorationSource<'_>> =
+            fragment.paint.SvgTextDecorationSource(style);
+        let decoration_style: &ComputedStyle = svg_decoration.map_or(style, |source| source.style);
+        // text_decoration_info.cc: the skip-ink of the style that owns the
+        // applied decorations.
+        let decoration_skip_ink = decoration_style.TextDecorationSkipInk();
+        let effective_zoom = style.EffectiveZoom();
         let paint_decoration =
-            |decoration: &TextDecorationPaint, shadow_filters: Option<&[PaintShadow]>| {
-                let spelling_or_grammar = decoration.spelling_error || decoration.grammar_error;
+            |decoration: &AppliedTextDecoration, shadow_filters: Option<&[PaintShadow]>| {
+                let lines = decoration.Lines();
+                let underline = HasLine(lines, TextDecorationLine::kUnderline);
+                let overline = HasLine(lines, TextDecorationLine::kOverline);
+                let has_line_through = HasLine(lines, TextDecorationLine::kLineThrough);
+                let spelling_error = HasLine(lines, TextDecorationLine::kSpellingError);
+                let spelling_or_grammar =
+                    spelling_error || HasLine(lines, TextDecorationLine::kGrammarError);
                 if if line_through {
-                    !decoration.line_through
+                    !has_line_through
                 } else {
-                    !decoration.underline && !decoration.overline && !spelling_or_grammar
+                    !underline && !overline && !spelling_or_grammar
                 } {
                     return;
                 }
+                // AppliedTextDecoration::UnderlineOffset(): only a fixed
+                // length carries an offset here; `auto` selects the
+                // thickness-based default (text_decoration_offset.cc).
+                let underline_offset_length = decoration.UnderlineOffset();
+                let underline_offset = if underline_offset_length.IsFixed() {
+                    f64::from(underline_offset_length.Pixels())
+                } else {
+                    0.0
+                };
+                let underline_offset_auto = underline_offset_length.IsAuto();
+                let skip_ink = decoration_skip_ink;
                 let originating_color = if spelling_or_grammar {
-                    let marker = if decoration.spelling_error {
+                    let marker = if spelling_error {
                         LayoutTheme::GetTheme().PlatformSpellingMarkerUnderlineColor()
                     } else {
                         LayoutTheme::GetTheme().PlatformGrammarMarkerUnderlineColor()
@@ -215,18 +324,13 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                         alpha: marker.Alpha(),
                     }
                 } else {
-                    decoration.color.unwrap_or_else(|| style.color())
+                    style_values::ColorValue(decoration.GetColor())
                 };
                 let phase_color = if self.phase == Phase::Selection {
                     if spelling_or_grammar {
                         originating_color
                     } else {
-                        fragment
-                            .paint
-                            .SelectionTextDecoration()
-                            .filter(|selection| SameDecorationLines(decoration, selection))
-                            .and_then(|selection| selection.color)
-                            .unwrap_or(originating_color)
+                        SelectionDecorationColor(style, decoration).unwrap_or(originating_color)
                     }
                 } else {
                     originating_color
@@ -234,20 +338,17 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                 let color = LineColorForPhase(phase_color, shadow_filters.is_some(), text_clip);
                 let auto_thickness = font_size / 10.0;
                 let used_thickness = if spelling_or_grammar {
-                    f64::from(CurrentSpellingGrammarThickness(
-                        fragment.paint.EffectiveZoom(),
-                    ))
+                    f64::from(CurrentSpellingGrammarThickness(effective_zoom))
                 } else {
-                    ResolveExportedDecorationThickness(
-                        decoration,
+                    ResolveDecorationThickness(
+                        &decoration.Thickness(),
                         font_size,
                         from_font_thickness,
                         fragment.ViewSvgText().is_some(),
                     )
                 };
                 let (resolved_style, marker_antialias, marker_wave) = if spelling_or_grammar {
-                    let (style, antialias, wave) =
-                        CurrentSpellingGrammarLineStyle(fragment.paint.EffectiveZoom());
+                    let (style, antialias, wave) = CurrentSpellingGrammarLineStyle(effective_zoom);
                     let style = match style {
                         StrokeStyle::kSolidStroke => TextDecorationStyle::kSolid,
                         StrokeStyle::kDottedStroke => TextDecorationStyle::kDotted,
@@ -258,14 +359,14 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                     };
                     (style, antialias, wave)
                 } else {
-                    (decoration.style, false, None)
+                    (DecorationStyleValue(decoration.Style()), false, None)
                 };
                 let paint_line = |line: PaintRect,
                                   skip_ink: ETextDecorationSkipInk,
                                   double_offset: f64,
                                   wavy_offset: f64| {
                     let thickness = used_thickness;
-                    if !decoration.underline_offset.is_finite() {
+                    if !underline_offset.is_finite() {
                         panic!("text decoration geometry is invalid");
                     }
                     let make_items = |item_color: Color,
@@ -273,7 +374,7 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                                       blur_radius: f64,
                                       is_shadow: bool,
                                       paint_pass: DecorationPaintPass,
-                                      svg_paint_style: Option<&PaintStyle>,
+                                      svg_paint_style: Option<SvgTextDecorationSource<'_>>,
                                       use_shader: bool| {
                         let attach_ink_skip_bounds =
                             |mut items: Vec<DisplayItem>, geometry: &DecorationGeometry| {
@@ -335,21 +436,27 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                         if let Some(svg_style) = svg_paint_style {
                             item.antialias = true;
                             if paint_pass == DecorationPaintPass::SvgStroke {
-                                item.stroke_width = svg_style.svg_stroke_width();
-                                item.dash_intervals = svg_style.svg_stroke_dash_array().clone();
-                                item.dash_offset = svg_style.svg_stroke_dash_offset();
-                                item.svg_line_cap = svg_style.svg_stroke_line_cap();
-                                item.svg_line_join = svg_style.svg_stroke_line_join();
-                                item.miter_limit = svg_style.svg_stroke_miter_limit();
+                                item.stroke_width =
+                                    style_values::SvgStrokeWidth(svg_style.style);
+                                item.dash_intervals =
+                                    style_values::SvgStrokeDashArray(svg_style.style);
+                                item.dash_offset =
+                                    style_values::SvgStrokeDashOffset(svg_style.style);
+                                item.svg_line_cap =
+                                    style_values::SvgStrokeLineCapValue(svg_style.style);
+                                item.svg_line_join =
+                                    style_values::SvgStrokeLineJoinValue(svg_style.style);
+                                item.miter_limit =
+                                    style_values::SvgStrokeMiterLimit(svg_style.style);
                             }
                             let context_paint = self.ResolveSvgContext(
-                                svg_style,
+                                svg_style.style,
                                 paint_pass == DecorationPaintPass::SvgStroke,
                             );
                             let server = match paint_pass {
-                                DecorationPaintPass::SvgFill => svg_style.svg_fill_server.as_ref(),
+                                DecorationPaintPass::SvgFill => svg_style.fill_server,
                                 DecorationPaintPass::SvgStroke => {
-                                    svg_style.svg_stroke_server.as_ref()
+                                    svg_style.stroke_server
                                 }
                                 DecorationPaintPass::Html => None,
                             };
@@ -383,7 +490,7 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                                         &shader,
                                         self.privacy_preserving,
                                     ) {
-                                        if svg_style.auto_dark_mode_paused() {
+                                        if auto_dark_mode_paused {
                                             shader.apply_dark_mode = false;
                                         }
                                         item.paint_shader = Some(shader);
@@ -392,8 +499,9 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                             }
                         }
                         if item.paint_shader.is_none() {
-                            item.color = InvertColorIfNeeded(
-                                svg_paint_style.unwrap_or(style),
+                            item.color = InvertColorIfNeededForStyle(
+                                svg_paint_style.map_or(style, |source| source.style),
+                                auto_dark_mode_paused,
                                 item.color,
                                 ElementRole::kForeground,
                             );
@@ -476,28 +584,26 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                         vec![item]
                     };
                     let mut paint_passes = Vec::new();
-                    if text_clip || svg_decoration_style.is_none() {
+                    if text_clip || svg_decoration.is_none() {
                         paint_passes.push((DecorationPaintPass::Html, color, None));
-                    } else if let Some(svg_style) = svg_decoration_style {
-                        let fill_context = self.ResolveSvgContext(svg_style, false);
-                        let stroke_context = self.ResolveSvgContext(svg_style, true);
-                        let fill = fill_context
-                            .as_ref()
-                            .map_or(svg_style.svg_fill(), |paint| paint.color);
-                        let stroke = stroke_context
-                            .as_ref()
-                            .map_or(svg_style.svg_stroke(), |paint| paint.color);
+                    } else if let Some(svg_style) = svg_decoration {
+                        let fill_context = self.ResolveSvgContext(svg_style.style, false);
+                        let stroke_context = self.ResolveSvgContext(svg_style.style, true);
+                        let fill = fill_context.as_ref().map_or_else(
+                            || style_values::SvgFill(svg_style.style),
+                            |paint| paint.color,
+                        );
+                        let stroke = stroke_context.as_ref().map_or_else(
+                            || style_values::SvgStroke(svg_style.style),
+                            |paint| paint.color,
+                        );
                         let fill_server = fill_context
                             .as_ref()
-                            .map_or(svg_style.svg_fill_server.as_ref(), |paint| {
-                                paint.server.as_ref()
-                            });
+                            .map_or(svg_style.fill_server, |paint| paint.server.as_ref());
                         let stroke_server = stroke_context
                             .as_ref()
-                            .map_or(svg_style.svg_stroke_server.as_ref(), |paint| {
-                                paint.server.as_ref()
-                            });
-                        for component in svg_style.svg_paint_order() {
+                            .map_or(svg_style.stroke_server, |paint| paint.server.as_ref());
+                        for component in style_values::SvgPaintOrder(svg_style.style) {
                             if component == SvgPaintComponent::kFill
                                 && (fill_server.is_some()
                                     || fill.is_some_and(|fill| fill.alpha > 0.0))
@@ -511,7 +617,7 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                                     Some(svg_style),
                                 ));
                             } else if component == SvgPaintComponent::kStroke
-                                && svg_style.svg_stroke_width() > 0.0
+                                && style_values::SvgStrokeWidth(svg_style.style) > 0.0
                                 && (stroke_server.is_some()
                                     || stroke.is_some_and(|stroke| stroke.alpha > 0.0))
                                 && !paint_passes
@@ -643,7 +749,7 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                     }
                     return;
                 }
-                if decoration.overline {
+                if overline {
                     if horizontal {
                         paint_line(
                             PaintRect {
@@ -652,7 +758,7 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                                 width: inline_size,
                                 height: 0.0,
                             },
-                            decoration.skip_ink,
+                            skip_ink,
                             -(used_thickness + 1.0),
                             -(used_thickness + 1.0),
                         );
@@ -669,18 +775,18 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                                 width: 0.0,
                                 height: inline_size,
                             },
-                            decoration.skip_ink,
+                            skip_ink,
                             -(used_thickness + 1.0),
                             -(used_thickness + 1.0),
                         );
                     }
                 }
-                if decoration.underline {
+                if underline {
                     if horizontal {
-                        let baseline_offset = if decoration.underline_offset_auto {
+                        let baseline_offset = if underline_offset_auto {
                             (used_thickness / 2.0).ceil().max(1.0)
                         } else {
-                            decoration.underline_offset.round()
+                            underline_offset.round()
                         };
                         let wavy_offset = used_thickness + 1.0;
                         paint_line(
@@ -690,7 +796,7 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                                 width: inline_size,
                                 height: 0.0,
                             },
-                            decoration.skip_ink,
+                            skip_ink,
                             used_thickness + 1.0,
                             wavy_offset,
                         );
@@ -701,7 +807,7 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                             1.0
                         };
                         let line_x = (if direction < 0.0 { x } else { x + block_size })
-                            + direction * decoration.underline_offset;
+                            + direction * underline_offset;
                         paint_line(
                             PaintRect {
                                 x: line_x,
@@ -709,29 +815,26 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                                 width: 0.0,
                                 height: inline_size,
                             },
-                            decoration.skip_ink,
+                            skip_ink,
                             used_thickness + 1.0,
                             used_thickness + 1.0,
                         );
                     }
                 }
             };
-        let decoration_style = svg_decoration_style.unwrap_or(style);
         let paint_all_decorations = |shadow| {
-            if decoration_style.applied_text_decoration_count() == 0 {
-                paint_decoration(&decoration_style.text_decoration, shadow);
-            } else {
-                for index in 0..decoration_style.applied_text_decoration_count() {
-                    paint_decoration(&decoration_style.applied_text_decoration(index), shadow);
-                }
+            for decoration in decoration_style.AppliedTextDecorations().iter() {
+                paint_decoration(decoration, shadow);
             }
         };
-        let selection_style;
+        // The highlight layer's shadows (HighlightStyleUtils::
+        // HighlightPaintingStyle, highlight_style_utils.cc:405-535): it resets
+        // text-shadow and takes the `::selection` pseudo style's own, so a
+        // selection without that pseudo style paints none.
         let shadow_style = if self.phase == Phase::Selection {
-            selection_style = fragment.paint.SelectionPaintStyle();
-            &*selection_style
+            unsafe { style.HighlightData().Selection().as_ref() }
         } else {
-            decoration_style
+            Some(decoration_style)
         };
         // text_decoration_painter.cc:162-216,228-253 and
         // text_shadow_painter.cc:36-74. Draw the complete black source batch
@@ -836,37 +939,26 @@ fn LineColorForPhase(originating_color: Color, shadow_phase: bool, text_clip: bo
     originating_color
 }
 
-// Source: text_decoration_info.cc:119-146,658-681. The source UsedFont has
-// already resolved its text-fit scaling into `used_font_size` and
-// `from_font_thickness`; fixed, percentage, and calculated CSS lengths remain
-// intact across the Layout/Paint boundary.
-pub fn ResolveExportedDecorationThickness(
-    decoration: &TextDecorationPaint,
+// Source: text_decoration_info.cc:119-146,658-681 over the applied
+// decoration's `Thickness()`. The source UsedFont has already resolved its
+// text-fit scaling into `used_font_size` and `from_font_thickness`.
+pub fn ResolveDecorationThickness(
+    thickness: &TextDecorationThickness,
     used_font_size: f64,
     from_font_thickness: Option<f64>,
     is_svg_text: bool,
 ) -> f64 {
-    let resolved = if decoration.thickness.IsAuto() {
+    let resolved = if thickness.IsAuto() {
         used_font_size / 10.0
-    } else if decoration.thickness.IsFromFont() {
+    } else if thickness.IsFromFont() {
         from_font_thickness.unwrap_or(used_font_size / 10.0)
     } else {
-        f64::from(
-            FloatValueForLength(decoration.thickness.Thickness(), used_font_size as f32).round(),
-        )
+        f64::from(FloatValueForLength(thickness.Thickness(), used_font_size as f32).round())
     };
     if !resolved.is_finite() {
         panic!("text decoration geometry is invalid");
     }
     resolved.max(if is_svg_text { 0.0 } else { 1.0 })
-}
-
-fn SameDecorationLines(a: &TextDecorationPaint, b: &TextDecorationPaint) -> bool {
-    a.underline == b.underline
-        && a.overline == b.overline
-        && a.line_through == b.line_through
-        && a.spelling_error == b.spelling_error
-        && a.grammar_error == b.grammar_error
 }
 
 fn TextPaintSize(node: PaintObject<'_, '_>) -> Size {
@@ -882,20 +974,18 @@ fn TextPaintSize(node: PaintObject<'_, '_>) -> Size {
 #[cfg(test)]
 mod tests {
     use foundation::{CSSValueID, LayoutUnit, Length, PhysicalRect, TextDecorationThickness};
-    use layout::values::PaintStyle;
-    use paint_input_types::layout_input::{Offset, PaintShadow, TextDecorationPaint};
+    use paint_input_types::layout_input::{Offset, PaintShadow};
     use paint_input_types::layout_input_types::Color;
 
     use super::{
         CurrentSpellingGrammarLineStyle, CurrentSpellingGrammarThickness, EffectiveTextShadows,
-        LineColorForPhase, LineRelativeRect, ResolveExportedDecorationThickness,
-        SameDecorationLines, StrokeStyle, TextDecorationPainter,
+        FilterTextShadows, LineColorForPhase, LineRelativeRect, ResolveDecorationThickness,
+        StrokeStyle, TextDecorationPainter,
     };
 
     #[test]
     fn effective_text_shadows_skip_transparent_and_reverse_paint_order() {
-        let mut style = PaintStyle::default();
-        style.text_shadows = vec![
+        let text_shadows = vec![
             PaintShadow {
                 offset: Offset { x: 1.0, y: 2.0 },
                 color: Color {
@@ -920,11 +1010,12 @@ mod tests {
                 ..Default::default()
             },
         ];
-        let shadows = EffectiveTextShadows(&style, false);
+        let shadows = FilterTextShadows(text_shadows.into_iter());
         assert_eq!(shadows.len(), 2);
         assert_eq!(shadows[0].offset, Offset { x: 5.0, y: 6.0 });
         assert_eq!(shadows[1].offset, Offset { x: 1.0, y: 2.0 });
-        assert!(EffectiveTextShadows(&style, true).is_empty());
+        assert!(EffectiveTextShadows(None, true).is_empty());
+        assert!(EffectiveTextShadows(None, false).is_empty());
     }
 
     #[test]
@@ -973,59 +1064,19 @@ mod tests {
     }
 
     #[test]
-    fn exported_decoration_thickness_keeps_auto_from_font_and_fixed_distinct() {
-        let mut decoration = TextDecorationPaint::default();
-        assert_eq!(
-            ResolveExportedDecorationThickness(&decoration, 60.0, Some(3.5), false),
-            6.0
-        );
-        decoration.thickness = TextDecorationThickness::from_keyword(CSSValueID::kFromFont);
-        assert_eq!(
-            ResolveExportedDecorationThickness(&decoration, 60.0, Some(3.5), false),
-            3.5
-        );
-        assert_eq!(
-            ResolveExportedDecorationThickness(&decoration, 60.0, None, false),
-            6.0
-        );
-        decoration.thickness = TextDecorationThickness::new(&Length::Fixed(2.25));
-        assert_eq!(
-            ResolveExportedDecorationThickness(&decoration, 60.0, Some(3.5), false),
-            2.0
-        );
-        decoration.thickness = TextDecorationThickness::new(&Length::Fixed(0.25));
-        assert_eq!(
-            ResolveExportedDecorationThickness(&decoration, 60.0, Some(3.5), false),
-            1.0
-        );
-        assert_eq!(
-            ResolveExportedDecorationThickness(&decoration, 60.0, Some(3.5), true),
-            0.0
-        );
-        decoration.thickness = TextDecorationThickness::new(&Length::Percent(10.0));
-        assert_eq!(
-            ResolveExportedDecorationThickness(&decoration, 60.0, Some(3.5), false),
-            6.0
-        );
-    }
-
-    #[test]
-    fn spelling_grammar_bits_participate_in_line_identity() {
-        let underline = TextDecorationPaint {
-            underline: true,
-            ..Default::default()
-        };
-        let spelling = TextDecorationPaint {
-            spelling_error: true,
-            ..Default::default()
-        };
-        let grammar = TextDecorationPaint {
-            grammar_error: true,
-            ..Default::default()
-        };
-        assert!(!SameDecorationLines(&underline, &spelling));
-        assert!(!SameDecorationLines(&spelling, &grammar));
-        assert!(SameDecorationLines(&spelling, &spelling));
+    fn decoration_thickness_keeps_auto_from_font_and_fixed_distinct() {
+        let mut thickness = TextDecorationThickness::default();
+        assert_eq!(ResolveDecorationThickness(&thickness, 60.0, Some(3.5), false), 6.0);
+        thickness = TextDecorationThickness::from_keyword(CSSValueID::kFromFont);
+        assert_eq!(ResolveDecorationThickness(&thickness, 60.0, Some(3.5), false), 3.5);
+        assert_eq!(ResolveDecorationThickness(&thickness, 60.0, None, false), 6.0);
+        thickness = TextDecorationThickness::new(&Length::Fixed(2.25));
+        assert_eq!(ResolveDecorationThickness(&thickness, 60.0, Some(3.5), false), 2.0);
+        thickness = TextDecorationThickness::new(&Length::Fixed(0.25));
+        assert_eq!(ResolveDecorationThickness(&thickness, 60.0, Some(3.5), false), 1.0);
+        assert_eq!(ResolveDecorationThickness(&thickness, 60.0, Some(3.5), true), 0.0);
+        thickness = TextDecorationThickness::new(&Length::Percent(10.0));
+        assert_eq!(ResolveDecorationThickness(&thickness, 60.0, Some(3.5), false), 6.0);
     }
 
     #[test]

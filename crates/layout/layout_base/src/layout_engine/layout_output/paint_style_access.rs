@@ -18,7 +18,9 @@ use super::{FragmentCursor, PaintFragmentCursor};
 use crate::physical_box_fragment::PhysicalBoxFragment;
 use crate::physical_fragment::PhysicalFragment;
 use foundation::PhysicalRect;
+use crate::boundary_types::FieldsetPaintData;
 use crate::internal::frame_set_layout_data::FrameSetLayoutData;
+use crate::internal::layout_replaced::{LayoutReplaced, LayoutVideo};
 use crate::internal::layout_pass_scope::LayoutPassScope;
 use crate::internal::mathml_paint_info::MathMLPaintInfo;
 use crate::internal::table_borders::TableBorders;
@@ -138,6 +140,34 @@ impl<'a> PaintFragmentCursor<'a> {
     /// Replaces `ExportFrameSetPaintData` / `ViewFrameSet`.
     pub fn GetFrameSetLayoutData(self) -> Option<&'a FrameSetLayoutData> {
         unsafe { self.BoxFragment()?.GetFrameSetLayoutData().as_ref() }
+    }
+
+    /// `To<LayoutReplaced>(box_fragment.GetLayoutObject())`, the object
+    /// ReplacedPainter, HTMLCanvasPainter and VideoPainter take
+    /// (core/paint/replaced_painter.h, html_canvas_painter.h,
+    /// video_painter.h) and read `ReplacedContentRect()` and the
+    /// replaced-class predicates from. Replaces `ViewReplacedContent`.
+    pub fn GetLayoutReplaced(self) -> Option<&'a LayoutReplaced> {
+        let box_ = self.BoxFragment()?;
+        unsafe { foundation::DynamicTo::<LayoutReplaced>(box_.GetLayoutObject()).as_ref() }
+    }
+
+    /// `To<LayoutVideo>(layout_replaced)` of a video box, the object
+    /// VideoPainter takes (core/paint/video_painter.h:16-17).
+    pub fn GetLayoutVideo(self) -> Option<&'a LayoutVideo> {
+        let replaced = self.GetLayoutReplaced()?;
+        replaced
+            .IsVideo()
+            .then(|| unsafe { &*(replaced as *const LayoutReplaced).cast::<LayoutVideo>() })
+    }
+
+    /// FieldsetPainter::CreateFieldsetPaintInfo (core/paint/
+    /// fieldset_painter.cc:25-71) of a fieldset container fragment, computed
+    /// at paint time from the fragment and its rendered legend, as the
+    /// painter does; None for any other fragment. Replaces `ViewFieldset`.
+    pub fn CreateFieldsetPaintInfo(self) -> Option<FieldsetPaintData> {
+        let box_ = self.BoxFragment().filter(|box_| box_.IsFieldsetContainer())?;
+        Some(crate::internal::boundary::layout_boundary::ComputeFieldsetPaintInfo(box_))
     }
 }
 

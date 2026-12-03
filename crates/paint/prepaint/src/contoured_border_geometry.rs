@@ -7,6 +7,7 @@
 pub use paint_artifact::contoured_border_geometry::*;
 
 use layout::values::PaintStyle;
+use layout_style::style::computed_style::ComputedStyle;
 use layout::result::{FragmentBoxSides, FragmentPaintData};
 use paint_input_types::layout_input::{Edges, Size};
 use paint_input_types::paint_input::{PaintCornerRadii, PaintCornerRadius};
@@ -24,17 +25,41 @@ pub fn IncludedBorderEdges(fragment: &FragmentPaintData) -> Edges {
     }
 }
 
-// Source: ContouredBorderGeometry::CalcRadiiFor and ContouredRect::Inset
+// Source: ContouredBorderGeometry::CalcRadiiFor and ContouredRect::Inset.
+// TODO(LC2): the painter families still pass the PaintStyle projection; PrePaint
+// reads the live style through `ResolveCornerRadiiForStyle`.
 pub fn ResolveCornerRadii(
     style: &PaintStyle,
     sides: &FragmentBoxSides,
     outer_size: Size,
     inset: Edges,
 ) -> PaintCornerRadii {
-    let mut radii = style
+    let radii = style
         .border_radii()
         .unwrap_or_else(|| UniformCornerRadii(style.border_radius));
-    let percentages = &style.border_radii_percentages();
+    ResolveCornerRadiiFromParts(radii, &style.border_radii_percentages(), sides, outer_size, inset)
+}
+
+/// `ContouredBorderGeometry::CalcRadiiFor` over the live `ComputedStyle`
+/// (contoured_border_geometry.cc reads `style.BorderTopLeftRadius()` and the
+/// other corner radii of the painted object's StyleRef()).
+pub fn ResolveCornerRadiiForStyle(
+    style: &ComputedStyle,
+    sides: &FragmentBoxSides,
+    outer_size: Size,
+    inset: Edges,
+) -> PaintCornerRadii {
+    let (radii, percentages, _) = layout_style_paint::paint_style_export::BorderRadiiParts(style);
+    ResolveCornerRadiiFromParts(radii.unwrap_or_default(), &percentages, sides, outer_size, inset)
+}
+
+fn ResolveCornerRadiiFromParts(
+    mut radii: PaintCornerRadii,
+    percentages: &PaintCornerRadii,
+    sides: &FragmentBoxSides,
+    outer_size: Size,
+    inset: Edges,
+) -> PaintCornerRadii {
     radii.top_left.x += percentages.top_left.x * outer_size.width / 100.0;
     radii.top_left.y += percentages.top_left.y * outer_size.height / 100.0;
     radii.top_right.x += percentages.top_right.x * outer_size.width / 100.0;

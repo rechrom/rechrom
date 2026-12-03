@@ -145,7 +145,8 @@ pub(crate) use layout_fragment_fragment_property_export::{
     LiveBoxInkOverflow, LiveBoxInkOverflowAt, LiveItemInkOverflow, LiveItemInkOverflowAt,
     LiveTextGlyphInk, LiveBoxGeometryFacts, LiveBoxHitTestOverflowClip,
     LiveBoxScrolledContentOffset, LiveBoxSelfVisualOverflow,
-    LiveSvgPaintGeometry, LiveSvgTextDecorationStyle, LiveSvgViewBox, LiveTextHitTestBounds,
+    LiveSvgPaintGeometry, LiveSvgTextDecorationSource, LiveSvgTextDecorationStyle, LiveSvgViewBox,
+    LiveTextHitTestBounds,
     PropertyFragmentUniqueId, ResolvePendingPaintStyle,
 };
 use layout_fragment_fragment_property_export::{
@@ -181,7 +182,8 @@ pub(crate) use layout_fragment_specialized_paint_export::{
 };
 pub(crate) use layout_fragment_specialized_paint_export::ExportOverflowClipMargin;
 pub(crate) use layout_fragment_specialized_paint_export::{
-    ExportColumnRulePaintData, ExportFieldsetPaintData, ExportFrameSetPaintData,
+    ComputeFieldsetPaintInfo, ExportColumnRulePaintData, ExportFieldsetPaintData,
+    ExportFrameSetPaintData,
     ExportGapRulePaintData, ExportMathMLPaintData, LiveFirstBaseline,
 };
 mod layout_fragment_collapsed_table_paint_export;

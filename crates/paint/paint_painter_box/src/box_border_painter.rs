@@ -17,7 +17,8 @@ use paint_artifact::cc::paint::path_effect::PathEffect;
 use paint_artifact::styled_stroke_data::{GeometryInfo, StrokeStyle, StyledStrokeData};
 
 use crate::contoured_border_geometry::{ConicRoundedRectPath, ResolveCornerRadii, RoundedRectPath};
-use crate::paint_auto_dark_mode::{ElementRole, InvertColorIfNeeded};
+use crate::fragment_style::{FragmentStyle, InvertColorIfNeededForFragment, StyleBorderColors};
+use crate::paint_auto_dark_mode::ElementRole;
 use crate::paint_context::PaintContext;
 use crate::paint_engine::{DisplayItem, DisplayItemType, PaintPhase};
 use crate::paint_object::PaintObject;
@@ -71,8 +72,8 @@ pub fn DrawBoxSide(
         .Fragment()
         .expect("box side owner has a fragment");
     let styled_color = |line_style| {
-        InvertColorIfNeeded(
-            &fragment.paint.style,
+        InvertColorIfNeededForFragment(
+            fragment,
             StyledBorderColor(edge, line_style, color, false),
             ElementRole::kBackground,
         )
@@ -342,6 +343,10 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
             .Fragment()
             .expect("paint tree node has a fragment");
         let style = &fragment.paint;
+        // ComputedStyle::GetBorderEdgeInfo reads each edge's
+        // VisitedDependentColor from the painted fragment's style
+        // (box_border_painter.cc:1336-1494; computed_style.cc).
+        let border_colors = StyleBorderColors(FragmentStyle(fragment));
         let opaque_mask_color = Color {
             red: 0.0,
             green: 0.0,
@@ -352,14 +357,14 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
             if alpha_mask {
                 opaque_mask_color
             } else {
-                style.style.border_colors()[edge]
+                border_colors[edge]
             }
         };
         let auto_dark_color = |color: Color| {
             if alpha_mask {
                 color
             } else {
-                InvertColorIfNeeded(&style.style, color, ElementRole::kBorder)
+                InvertColorIfNeededForFragment(fragment, color, ElementRole::kBorder)
             }
         };
         let border_color = |edge: usize| auto_dark_color(raw_border_color(edge));
@@ -372,7 +377,7 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
             ))
         };
         let border_has_alpha =
-            |edge: usize| alpha_mask || style.style.border_colors()[edge].alpha > 0.0;
+            |edge: usize| alpha_mask || border_colors[edge].alpha > 0.0;
         let sides = &fragment.BorderSides();
         let widths = [
             if sides.top { fragment.Borders().top } else { 0.0 },
@@ -393,9 +398,9 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
         let outer_radii = ResolveCornerRadii(&style.style, sides, size, Edges::default());
         let first_style = style.BorderStyles()[0];
         let same_colors = alpha_mask
-            || (style.style.border_colors()[0] == style.style.border_colors()[1]
-                && style.style.border_colors()[0] == style.style.border_colors()[2]
-                && style.style.border_colors()[0] == style.style.border_colors()[3]);
+            || (border_colors[0] == border_colors[1]
+                && border_colors[0] == border_colors[2]
+                && border_colors[0] == border_colors[3]);
         let uniform_rounded_double = sides.HasAllSides()
             && outer_radii.HasRadius()
             && widths[0] >= 3.0
@@ -1181,12 +1186,7 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
                 .BorderStyles()
                 .iter()
                 .all(|line| *line == BorderLineStyle::kSolid)
-            && (alpha_mask
-                || style
-                    .style
-                    .border_colors()
-                    .iter()
-                    .all(|color| color.alpha >= 1.0));
+            && (alpha_mask || border_colors.iter().all(|color| color.alpha >= 1.0));
         if one_pixel_solid_border {
             let channel = |first: f32, second: f32| {
                 let first_byte = (first * 255.0).round() as i32;

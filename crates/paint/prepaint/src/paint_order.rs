@@ -3,7 +3,7 @@
 use layout::result::FragmentKind;
 use layout::result::FragmentPaintData;
 use layout::values::{NodeKind, Position};
-use paint_input_types::paint_input::PaintBlendMode;
+use layout_style::style::computed_style::ComputedStyle;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PaintLayerClassification {
@@ -11,6 +11,29 @@ pub struct PaintLayerClassification {
     pub is_stacking_context: bool,
     pub is_stacked: bool,
     pub stacking_level: i32,
+}
+
+/// The style facts that give a box its own PaintLayer and stacking context
+/// (layout_box_model_object.cc LayerTypeRequired, computed_style.cc
+/// IsStackingContextWithoutContainment): a transform-related property or
+/// transform will-change, opacity, filter, backdrop-filter, blending,
+/// isolation, clip-path and masks, read from the live `ComputedStyle`.
+fn HasLayerGroupingStyle(style: &ComputedStyle) -> bool {
+    !style.Translate().is_null()
+        || !style.Rotate().is_null()
+        || !style.Scale().is_null()
+        || style.HasTransformOperations()
+        || style.HasOffset()
+        || style.HasWillChangeAnyTransformProperty()
+        || style.Opacity() != 1.0
+        || style.HasFilter()
+        || style.HasBoxReflect()
+        || style.HasBackdropFilter()
+        || style.GetBlendMode() != foundation::BlendMode::kNormal
+        || style.Isolation() == foundation::EIsolation::kIsolate
+        || style.ClipPath().is_some()
+        || style.MaskLayers().AnyLayerHasImage()
+        || !style.MaskBoxImage().GetImage().is_null()
 }
 
 // Keep the fragment-side projection of Blink's PaintLayer/stacking rules in
@@ -43,37 +66,27 @@ pub fn ClassifyFragmentPaintLayer(
             },
         };
     }
-    let style = fragment.paint.HasSource().then_some(&fragment.paint.style);
+    // The object's live ComputedStyle (`object.StyleRef()`), as
+    // LayoutBoxModelObject::LayerTypeRequired and
+    // ComputedStyle::IsStackingContextWithoutContainment read it.
+    let style = if fragment.paint.HasSource() { fragment.Style() } else { None };
     let establishes = fragment.ViewEstablishesPaintState();
     let position = if fragment.paint.HasSource() {
         fragment.paint.Position()
     } else {
         Position::kStatic
     };
-    let positioned_z_index = style.is_some_and(|style| {
-        style.z_index().is_some() && (position != Position::kStatic || is_flex_or_grid_item)
-    });
-    let mut stacking_level = if positioned_z_index {
-        style.unwrap().z_index().unwrap()
-    } else {
-        0
-    };
+    let z_index = style.and_then(|style| (!style.HasAutoZIndex()).then(|| style.ZIndex()));
+    let positioned_z_index =
+        z_index.is_some() && (position != Position::kStatic || is_flex_or_grid_item);
+    let mut stacking_level = if positioned_z_index { z_index.unwrap() } else { 0 };
     let mut is_paint_layer = is_root
         || fragment.paint.SourceKind() == NodeKind::kSvgRoot
         || (establishes
             && style.is_some_and(|style| {
                 position != Position::kStatic
                     || positioned_z_index
-                    || style.has_transform_payload()
-                    || style.will_change_transform()
-                    || style.opacity() != 1.0
-                    || style.has_filters()
-                    || style.has_backdrop_filters()
-                    || style.blend_mode() != PaintBlendMode::kNormal
-                    || style.isolate_blending()
-                    || style.clip_path.is_some()
-                    || style.has_mask_images()
-                    || style.has_mask_box_image()
+                    || HasLayerGroupingStyle(style)
             }));
     // A source PaintLayer is authoritative when the bridge exported one.
     // Borrowed line/text fragments never become independent layer owners.
@@ -88,16 +101,7 @@ pub fn ClassifyFragmentPaintLayer(
                 positioned_z_index
                     || position == Position::kFixed
                     || position == Position::kSticky
-                    || style.has_transform_payload()
-                    || style.will_change_transform()
-                    || style.opacity() != 1.0
-                    || style.has_filters()
-                    || style.has_backdrop_filters()
-                    || style.blend_mode() != PaintBlendMode::kNormal
-                    || style.isolate_blending()
-                    || style.clip_path.is_some()
-                    || style.has_mask_images()
-                    || style.has_mask_box_image()
+                    || HasLayerGroupingStyle(style)
             }));
     if fragment.paint.PaintLayerClientId() != 0 && is_paint_layer {
         is_stacking_context = is_root || fragment.paint.PaintLayerIsStackingContext();

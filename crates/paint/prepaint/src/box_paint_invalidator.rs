@@ -4,7 +4,7 @@
 //! `third_party/blink/renderer/core/paint/box_paint_invalidator.{h,cc}`.
 
 use foundation::{
-    AppearanceValue, BorderLineStyle, IsFullPaintInvalidationReason,
+    AppearanceValue, IsFullPaintInvalidationReason,
     IsLayoutFullPaintInvalidationReason, PaintInvalidationReason,
 };
 use layout::result::PreviousBoxGeometry;
@@ -316,38 +316,34 @@ impl BoxPaintInvalidator {
             return PaintInvalidationReason::kLayout;
         }
 
-        let style = &fragment.paint.style;
-        let has_visual_overflowing_effect = style.box_shadow_count() != 0
-            || (style.outline_style() != BorderLineStyle::kNone && style.outline_width() != 0.0);
+        // box_paint_invalidator.cc ComputePaintInvalidationReason reads
+        // `box_.StyleRef()`.
+        let Some(style) = fragment.Style() else {
+            return reason;
+        };
         let has_effective_appearance = fragment
             .paint
             .FormControl()
             .is_some_and(|control| control.appearance != AppearanceValue::kNone);
-        if has_visual_overflowing_effect
+        if style.HasVisualOverflowingEffect()
             || has_effective_appearance
-            || style.has_filters()
-            || style.has_mask_images()
-            || style.has_mask_box_image()
-            || style.clip_path.is_some()
+            || style.HasFilterInducingProperty()
+            || style.HasMask()
+            || style.ClipPath().is_some()
         {
             return PaintInvalidationReason::kLayout;
         }
 
-        if style
-            .border_radii()
-            .as_ref()
-            .is_some_and(|radii| radii.HasRadius())
-            || style.border_radius != 0.0
-            // The resource id and generated shader do not depend on the
-            // document image catalog (only the resolved slices do).
-            || fragment
-                .BorderImage(None)
-                .is_some_and(|image| image.resource_id != 0 || image.shader.is_some())
-        {
+        if style.HasBorderRadius() || style.BorderImage().HasImage() {
             return PaintInvalidationReason::kLayout;
         }
 
-        if fragment.ViewFrameSet().is_some() {
+        // A frameset repaints its borders on layout
+        // (PhysicalBoxFragment::GetFrameSetLayoutData()).
+        if fragment
+            .ResidentBoxFragment()
+            .is_some_and(|box_fragment| !box_fragment.GetFrameSetLayoutData().is_null())
+        {
             return PaintInvalidationReason::kLayout;
         }
 
@@ -723,7 +719,12 @@ fn ShouldFullyInvalidateFillLayersOnSizeChange(
     if old_size == new_size {
         return false;
     }
-    let layers = fragment.paint.style.background_images();
+    // The object's `StyleRef().BackgroundLayers()`, converted only when the
+    // size changed.
+    let layers = fragment
+        .Style()
+        .map(layout_style_paint::paint_style_export::Backgrounds)
+        .unwrap_or_default();
     ShouldFullyInvalidateBackgroundLayersOnSizeChange(
         fragment.paint.BackgroundFillLayerCount(),
         &layers,
@@ -757,11 +758,11 @@ fn ShouldFullyInvalidateBackgroundOnScrollableOverflowChange(
         || ShouldFullyInvalidateFillLayersOnSizeChange(fragment, old.size, new.size)
 }
 
+// box_paint_invalidator.cc: `style.MaskLayers().AnyLayerUsesContentBox()`.
 fn MaskUsesContentBox(fragment: &FragmentPaintData) -> bool {
-    fragment.paint.style.mask_images().iter().any(|layer| {
-        layer.image.origin == BackgroundBox::kContentBox
-            || layer.image.clip == BackgroundBox::kContentBox
-    })
+    fragment
+        .Style()
+        .is_some_and(|style| style.MaskLayers().AnyLayerUsesContentBox())
 }
 
 fn PhysicalContentBoxSignature(fragment: &FragmentPaintData) -> (Offset, Size) {

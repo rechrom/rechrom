@@ -195,13 +195,30 @@ pub(crate) fn LiveSvgTextDecorationStyle(
     object: &LayoutObject,
     effective_style: &StyleComputedStyle,
 ) -> Option<PaintStyle> {
+    let (style, resources) = LiveSvgTextDecorationSource(object, effective_style)?;
+    Some(crate::internal::boundary::paint_style_export::ExportStyleWithInputResources(
+        style, resources,
+    ))
+}
+
+/// The decorating ancestor's live ComputedStyle and its document-resolved
+/// style resources, borrowed from the LayoutObject tree for the paint walk
+/// (text_painter.cc:743-787, as LiveSvgTextDecorationStyle above, without
+/// projecting a PaintStyle).
+pub(crate) fn LiveSvgTextDecorationSource<'a>(
+    object: &'a LayoutObject,
+    effective_style: &StyleComputedStyle,
+) -> Option<(
+    &'a StyleComputedStyle,
+    &'a crate::internal::layout_input::StyleResourceData,
+)> {
     if !object.IsSVGInlineText() {
         return None;
     }
     let use_first_line = !std::ptr::eq(effective_style, object.StyleRef());
     let mut result = object.Parent();
     while !result.is_null() {
-        let ancestor = unsafe { &*result };
+        let ancestor: &'a LayoutObject = unsafe { &*result };
         let style = if use_first_line {
             ancestor.FirstLineStyleRef()
         } else {
@@ -224,11 +241,7 @@ pub(crate) fn LiveSvgTextDecorationStyle(
                 None
             };
             let resources = first_line_resources.unwrap_or_else(|| node.InputStyleResources());
-            return Some(
-                crate::internal::boundary::paint_style_export::ExportStyleWithInputResources(
-                    style, resources,
-                ),
-            );
+            return Some((style, resources));
         }
         result = ancestor.Parent();
     }

@@ -105,7 +105,10 @@ const ENGINES: &[Engine] = &[
     Engine {
         name: "DOM",
         pipeline: true,
-        facades: &["dom", "cssom"],
+        // `dom_node` is the node tree below Layout and Style (Style and
+        // LayoutObject::GetNode name it); `dom` re-exports it and hosts
+        // LayoutTreeBuilder above Layout.
+        facades: &["dom", "dom_node", "cssom"],
         internals: &[],
         // HTMLCanvasElement owns its rendering context (core/html/canvas).
         uses: &["canvas"],
@@ -123,7 +126,7 @@ const ENGINES: &[Engine] = &[
             "style_match",
             "style_resolve",
         ],
-        uses: &["dom", "cssom"],
+        uses: &["dom_node", "cssom"],
     },
     Engine {
         name: "Layout",
@@ -417,7 +420,14 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ("dom", "layout", "third_party/blink/renderer/core/dom/layout_tree_builder.cc"),
     // FontFace parses its descriptors with the CSS parser:
     // core/css/font_face.cc FontFace::Create -> AtRuleDescriptorParser.
-    ("dom", "style_parser", "third_party/blink/renderer/core/css/font_face.cc"),
+    ("dom_node", "style_parser", "third_party/blink/renderer/core/css/font_face.cc"),
+    // A LayoutObject reaches the DOM Node it stands for
+    // (LayoutObject::GetNode, core/layout/layout_object.h) and reads the
+    // node-owned facts declared with it (DisplayLockContext lock state,
+    // HTMLVideoElement and media UA child identity, editing node facts).
+    // `dom_node` is the node tree below Layout; LayoutTreeBuilder stays in
+    // `dom` above it.
+    ("layout_base", "dom_node", "third_party/blink/renderer/core/layout/layout_object.h GetNode"),
     // OutOfFlowData (position-try fallback state) is Element rare data in
     // core/css/out_of_flow_data.h holding the last successful try set
     // (`Member<const CSSPropertyValueSet>`, out_of_flow_data.h:97,121); Layout
@@ -1325,7 +1335,7 @@ const STYLE_INTERNAL_ALLOWED: &[(&str, &str, &str)] = &[
     // FontFace parses its descriptors with the CSS parser (also a ladder
     // `ALLOWED` edge): core/css/font_face.cc FontFace::Create ->
     // AtRuleDescriptorParser.
-    ("dom", "style_parser", "third_party/blink/renderer/core/css/font_face.cc"),
+    ("dom_node", "style_parser", "third_party/blink/renderer/core/css/font_face.cc"),
     // @font-face source loading compiles the descriptors it fetches:
     // core/css/css_font_face_src_value.cc, core/css/font_face.cc
     // FontFace::InitCSSFontFace.

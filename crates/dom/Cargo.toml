@@ -3,28 +3,19 @@ name = "dom"
 version = "0.0.1"
 edition = "2021"
 
+# Blink core/dom above Layout: re-exports the `dom_node` node tree and hosts
+# LayoutTreeBuilder (`layout_mapping`) and the image completions that write
+# Layout's ConstraintSpace image catalog.
 [dependencies]
-navigation_history = { path = "../document/navigation_history" }
-intersection_observer = { path = "../webapi/intersection_observer" }
-resize_observer = { path = "../webapi/resize_observer" }
-getrandom = "0.4"
-base64 = "0.22"
-sha2 = "0.10"
-# Chromium net/http structured-header parser wrapper uses this exact RFC parser.
-sfv = "=0.15.0"
-fileapi = { path = "../webapi/fileapi" }
-canvas = { path = "../canvas" }
+dom_node = { path = "dom_node" }
 browser_tracing = { path = "../tracing" }
+canvas = { path = "../canvas" }
 cssom = { path = "../cssom" }
 layout = { path = "../layout/layout" }
-
-css_parser = { path = "../css_parser", features = ["tokenizer", "color_parser"] }
 font_engine = { path = "../font_engine" }
 foundation = { path = "../foundation" }
 image_resource = { path = "../image_resource" }
 layout_style = { path = "../layout/layout_style" }
-style_parser = { path = "../style/style_parser" }
-url = "2"
 
 [dev-dependencies]
 html = { path = "../document/html" }

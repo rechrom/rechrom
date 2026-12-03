@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use layout::values::{BoxDecorationBreak, Display};
+use layout::values::Display;
 use paint_input_types::layout_input::{Offset, PaintImage, Size};
 use paint_input_types::paint_input::{
     NinePieceImagePaint, PaintImageTileRule, PaintReflectionMaskLayer,
@@ -109,7 +109,9 @@ impl NinePieceImageGeometry {
             height: fragment.ViewSize().height,
         };
         if fragment.paint.Display() == Display::kInline
-            && fragment.ViewBoxDecorationBreak() == BoxDecorationBreak::kSlice
+            && fragment.Style().is_some_and(|style| {
+                style.BoxDecorationBreak() == foundation::EBoxDecorationBreak::kSlice
+            })
             && fragment.ViewStitchedDecoration().is_some()
         {
             let stitched = fragment.ViewStitchedDecoration().unwrap();
@@ -175,6 +177,21 @@ impl NinePieceImageGeometry {
         if !image.is_loaded || !image.can_render {
             return Vec::new();
         }
+        // The reflected object's `StyleRef()` (color-scheme, image-rendering,
+        // dynamic-range-limit), as NinePieceImagePainter reads it.
+        let style = fragment.Style();
+        let dark_color_scheme = style.filter(|style| !style.ColorSchemeFlagsIsNormal()).map(|style| {
+            u8::from(matches!(
+                style.UsedColorScheme(),
+                layout_style::style::color_scheme::mojom::blink::ColorScheme::kDark
+            ))
+        });
+        let image_interpolation_quality = style.map_or(
+            foundation::InterpolationQuality::kInterpolationMedium,
+            |style| style.GetInterpolationQuality(),
+        );
+        let dynamic_range_limit =
+            style.map_or_else(Default::default, |style| *style.GetDynamicRangeLimit());
         let fetched = if image.shader.is_none() {
             FindImage(node, image.resource_id)
         } else {
@@ -203,8 +220,7 @@ impl NinePieceImageGeometry {
                 },
                 effective_zoom,
                 node.DocumentResources().map(|resources| &**resources),
-                (!fragment.paint.style.color_scheme_flags_is_normal())
-                    .then_some(u8::from(fragment.paint.style.used_dark_color_scheme())),
+                dark_color_scheme,
             )
         });
         let shader = image.shader.as_ref().map(|shader| {
@@ -267,8 +283,8 @@ impl NinePieceImageGeometry {
                     image: fetched.cloned(),
                     document_image_container_key: document_image_container_key.clone(),
                     paint_shader: shader.clone(),
-                    image_interpolation_quality: fragment.paint.style.image_interpolation_quality(),
-                    dynamic_range_limit: fragment.paint.style.dynamic_range_limit(),
+                    image_interpolation_quality,
+                    dynamic_range_limit,
                     clip_origin: Offset {
                         x: info.destination.x,
                         y: info.destination.y,

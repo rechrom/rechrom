@@ -9,6 +9,9 @@ font_engine = { path = "../../font_engine" }
 foundation = { path = "../../foundation" }
 image_resource = { path = "../../image_resource" }
 layout_style = { path = "../../layout/layout_style" }
+# ComputedStyle -> paint-value conversions PrePaint runs when a property node
+# updates (transform operations, filter operations, border radii).
+layout_style_paint = { path = "../../layout/layout_style_paint" }
 layout_geometry = { path = "../../layout/layout_geometry" }
 layout = { path = "../../layout/layout" }
 paint_input_types = { path = "../../layout/paint_input_types" }

@@ -53,9 +53,10 @@ pub(crate) fn ExportScrollbarPaintData(
     {
         return None;
     }
-    // Source: paint_property_tree_builder.cc:4172-4175. Position the source
-    // controls before exporting their immutable paint payload.
-    unsafe { &mut *area }.PositionOverflowControlsForPrePaint();
+    // The controls were positioned by PrePaint's property update
+    // (PaintFragmentCursor::PositionOverflowControlsForPrePaint,
+    // paint_property_tree_builder.cc:4172-4175); this projection only reads
+    // them.
     let area = unsafe { &*area };
     let theme = layout_box.ScrollbarThemeForLayout();
     let uses_overlay_scrollbars = area.HasOverlayScrollbars();

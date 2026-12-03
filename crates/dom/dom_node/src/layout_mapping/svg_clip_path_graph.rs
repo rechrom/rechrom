@@ -1,7 +1,7 @@
 //! Document-owned snapshots for local SVG <clipPath> resources.
 use crate::persistent_document::{DOMNamespace, DOMNode, DOMNodeType};
-use layout::values::{Offset, PaintPathCommand, PaintPathVerb};
-use layout::values::{SvgClipGeometry, SvgClipLength, SvgClipPathChild, SvgClipPathGraph, SvgClipPathUnits, SvgClipResourceEntry, SvgClipResourceSnapshot, SvgClipResourceVersion, SvgClipText, SvgClipTextAnchor, SvgClipTextPath, SvgClipTransform, SvgClipTransformStep};
+use paint_input_types::layout_input::{Offset, PaintPathCommand, PaintPathVerb};
+use paint_input_types::paint_input::{SvgClipGeometry, SvgClipLength, SvgClipPathChild, SvgClipPathGraph, SvgClipPathUnits, SvgClipResourceEntry, SvgClipResourceSnapshot, SvgClipResourceVersion, SvgClipText, SvgClipTextAnchor, SvgClipTextPath, SvgClipTransform, SvgClipTransformStep};
 use layout_style::style::computed_style::ComputedStyle;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -94,7 +94,7 @@ impl<'a> ResourceDocument<'a> {
         self.document.Node(index).Parent()
     }
     // The resolved SVGMaskElement resource graph, read from the element.
-    fn mask_graph(&self, index: usize) -> Option<Arc<layout::values::SvgMaskGraph>> {
+    fn mask_graph(&self, index: usize) -> Option<Arc<paint_input_types::paint_input::SvgMaskGraph>> {
         if !self
             .document
             .Node(index)
@@ -1179,7 +1179,7 @@ fn raw_resource_display_suppressed(document: &ResourceDocument<'_>, index: usize
 /// Project the retained DOM into its immutable resource snapshot. Arena
 /// indices stay unchanged so local fragment links and mutation-driven rebuilds
 /// keep document identity semantics.
-pub(super) fn build_persistent(document: &crate::Document) -> Arc<SvgClipResourceSnapshot> {
+pub fn build_persistent(document: &crate::Document) -> Arc<SvgClipResourceSnapshot> {
     let mut trace = browser_tracing::span("dom", "DOM.BuildSVGClipResources");
     let mut catalog = GraphDocument::new(ResourceDocument::persistent(document), Vec::new());
     // cpp: LocalSVGResource / TreeScopeResources resolve connected ID targets
@@ -1604,8 +1604,8 @@ pub fn SVGMaskShape(
     document: &crate::Document,
     index: usize,
     source: &layout_style::style::computed_style::ComputedStyle,
-) -> Result<Option<layout::values::SvgShapeData>, String> {
-    use layout::values::{SvgShapeData, SvgShapeGeometry};
+) -> Result<Option<paint_input_types::layout_input::SvgShapeData>, String> {
+    use paint_input_types::layout_input::{SvgShapeData, SvgShapeGeometry};
     let node = document.Node(index);
     if matches!(node.Name(), "path" | "line" | "polyline" | "polygon") {
         if node.Name() == "path" && !source.D().is_null() {
@@ -1618,7 +1618,7 @@ pub fn SVGMaskShape(
         // an attached no-op shape rather than turning a supported child kind
         // into an unsupported mask resource.
         return Ok(Some(
-            super::layout_object_tree_builder::SVGShapeDataForResourceNode(node)
+            super::svg_shape_data::SVGShapeDataForResourceNode(node)
                 .unwrap_or_default(),
         ));
     }

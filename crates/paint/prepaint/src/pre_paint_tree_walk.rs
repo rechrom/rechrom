@@ -23,8 +23,9 @@ use paint_input_types::paint_input::{
     BackgroundBox, ClipPathLength, ClipPathPaint, ClipPathRadiusKind, ClipPathReferenceBox,
     ClipPathShapeRadius, PaintBlendMode, PaintCornerRadii, PaintCornerRadius, PaintFilterOperation,
     PaintFilterType, PaintMaskImageState, PaintMaskLayer, PaintReflectionDirection, PaintTransform,
-    SvgFilterPrimitiveKind,
+    PaintTransformOrigin, PaintTransformReferenceBox, SvgFilterPrimitiveKind,
 };
+use layout_style::style::computed_style::ComputedStyle;
 use layout::result::{PaintFragmentCursor, PaintFragmentLease};
 
 use crate::background_geometry::{ResolveBackgroundTile, ResolveBackgroundTileSize};
@@ -43,7 +44,7 @@ use crate::paint_invalidator::{PaintInvalidator, PaintInvalidatorContext};
 use crate::table_cell_paint_invalidator::TableCellPaintInvalidator;
 use crate::contoured_border_geometry::{
     ConicRoundedRectPath, ExpandCornerRadiiEdges, IncludedBorderEdges,
-    OutsetCornerRadiiWithCorrection, ResolveCornerRadii,
+    OutsetCornerRadiiWithCorrection, ResolveCornerRadiiForStyle,
 };
 use paint_artifact::geometry_mapper::{
     MapRectToRoot, MultiplyTransforms, ResolveLocalTransformAroundReferenceBox,
@@ -1300,26 +1301,98 @@ fn IsSvgLayoutChild(kind: NodeKind) -> bool {
     )
 }
 
-fn HasReferenceFilterOrReflection(style: &PaintStyle) -> bool {
-    style.has_reference_filter_or_reflection()
+/// The object's live `ComputedStyle` (`object.StyleRef()`), which
+/// PaintPropertyTreeBuilder and PrePaintTreeWalk read directly
+/// (paint_property_tree_builder.cc, pre_paint_tree_walk.cc). None for a slot
+/// without a source object.
+#[inline]
+pub(crate) fn SourceStyle(fragment: &FragmentPaintData) -> Option<&ComputedStyle> {
+    if fragment.paint.HasSource() {
+        fragment.Style()
+    } else {
+        None
+    }
 }
 
-fn HasSupportedDirectCompositingReasons(fragment: &FragmentPaintData, _style: &PaintStyle) -> bool {
+fn HasReferenceFilterOrReflection(style: &ComputedStyle) -> bool {
+    style.HasReferenceFilter() || style.HasBoxReflect()
+}
+
+fn HasSupportedDirectCompositingReasons(fragment: &FragmentPaintData) -> bool {
     !CompositingReasonFinder::DirectReasonsForPaintProperties(fragment).IsEmpty()
 }
 
-fn HasTransformPayload(style: &PaintStyle) -> bool {
-    style.has_transform_payload()
+fn IsBackfaceHidden(style: &ComputedStyle) -> bool {
+    style.BackfaceVisibility() == foundation::EBackfaceVisibility::kHidden
 }
 
-fn TransformPayloadForRole(style: &PaintStyle, role: PaintPropertyRole) -> Option<PaintTransform> {
+/// UpdateOffset's resolved motion-path matrix (paint_property_tree_builder.cc
+/// UpdateOffset, ComputedStyle::ApplyTransform against the LayoutBox). Only a
+/// style with an offset has one; the live style answers that test.
+/// TODO(LC2): the matrix itself is still Layout's resolved projection: the
+/// containing LayoutBox resolution has no borrowed accessor yet.
+fn OffsetTransform<'a>(
+    fragment: &'a FragmentPaintData,
+    style: &ComputedStyle,
+) -> Option<&'a PaintTransform> {
+    if !style.HasOffset() {
+        return None;
+    }
+    fragment.paint.style.offset_transform.as_ref()
+}
+
+// Source: paint_property_tree_builder.cc NeedsTransform / NeedsTranslate /
+// NeedsRotate / NeedsScale / NeedsOffset over `object.StyleRef()`.
+fn HasTransformPayload(fragment: &FragmentPaintData, style: &ComputedStyle) -> bool {
+    !style.Translate().is_null()
+        || !style.Rotate().is_null()
+        || !style.Scale().is_null()
+        || style.HasTransformOperations()
+        || OffsetTransform(fragment, style).is_some()
+}
+
+/// The transform operations of one transform role, converted from the live
+/// style. Called only while the role's node updates (NeedsPaintPropertyUpdate
+/// or a direct transform update), never per paint read; the node stores the
+/// resolved matrix.
+fn TransformPayloadForRole(
+    fragment: &FragmentPaintData,
+    style: &ComputedStyle,
+    role: PaintPropertyRole,
+) -> Option<PaintTransform> {
+    use layout_style_paint::paint_style_export as convert;
     match role {
-        PaintPropertyRole::Translate => style.translate(),
-        PaintPropertyRole::Rotate => style.rotate(),
-        PaintPropertyRole::Scale => style.scale(),
-        PaintPropertyRole::Offset => style.offset_transform.clone(),
-        PaintPropertyRole::Transform => style.transform(),
+        PaintPropertyRole::Translate => convert::Translate(style),
+        PaintPropertyRole::Rotate => convert::Rotate(style),
+        PaintPropertyRole::Scale => convert::Scale(style),
+        PaintPropertyRole::Offset => OffsetTransform(fragment, style).cloned(),
+        PaintPropertyRole::Transform => convert::Transform(style),
         _ => None,
+    }
+}
+
+/// `ComputedStyle::GetTransformOrigin()` for an object with any transform
+/// role (paint_property_tree_builder.cc TransformOrigin()).
+fn TransformOriginForStyle(style: &ComputedStyle) -> Option<PaintTransformOrigin> {
+    (!style.Translate().is_null()
+        || !style.Rotate().is_null()
+        || !style.Scale().is_null()
+        || style.HasTransformOperations()
+        || style.HasOffset())
+    .then(|| layout_style_paint::paint_style_export::TransformOrigin(style))
+}
+
+/// `ComputedStyle::UsedTransformBox(kLayoutBox)` (ComputedStyle::
+/// TransformReferenceBox, paint_property_tree_builder.cc UpdateTransform).
+fn TransformReferenceBoxForStyle(style: &ComputedStyle) -> PaintTransformReferenceBox {
+    use foundation::ETransformBox;
+    use layout_style::style::style_transform::TransformBoxContext;
+    match style.UsedTransformBox(TransformBoxContext::kLayoutBox) {
+        ETransformBox::kContentBox => PaintTransformReferenceBox::kContentBox,
+        ETransformBox::kBorderBox => PaintTransformReferenceBox::kBorderBox,
+        ETransformBox::kFillBox | ETransformBox::kStrokeBox | ETransformBox::kViewBox => {
+            panic!("layout transform-box must be normalized to content-box or border-box")
+        }
     }
 }
 
@@ -1329,7 +1402,7 @@ fn TransformPayloadForRole(style: &PaintStyle, role: PaintPropertyRole) -> Optio
 // absent, matching NeedsIndividualTransform/NeedsTransform.
 fn TransformPropertyRoles(
     fragment: &FragmentPaintData,
-    style: &PaintStyle,
+    style: &ComputedStyle,
 ) -> Vec<PaintPropertyRole> {
     if IsSvgLayoutChild(fragment.paint.SourceKind()) {
         return Vec::new();
@@ -1338,18 +1411,18 @@ fn TransformPropertyRoles(
     for (role, has_style_value, has_active_animation) in [
         (
             PaintPropertyRole::Translate,
-            style.has_translate(),
-            style.active_translate_animation(),
+            !style.Translate().is_null(),
+            style.HasCurrentTranslateAnimation(),
         ),
         (
             PaintPropertyRole::Rotate,
-            style.has_rotate(),
-            style.active_rotate_animation(),
+            !style.Rotate().is_null(),
+            style.HasCurrentRotateAnimation(),
         ),
         (
             PaintPropertyRole::Scale,
-            style.has_scale(),
-            style.active_scale_animation(),
+            !style.Scale().is_null(),
+            style.HasCurrentScaleAnimation(),
         ),
     ] {
         if has_style_value
@@ -1359,13 +1432,13 @@ fn TransformPropertyRoles(
             roles.push(role);
         }
     }
-    if style.offset_transform.is_some() {
+    if OffsetTransform(fragment, style).is_some() {
         roles.push(PaintPropertyRole::Offset);
     }
-    if style.has_transform()
-        || style.active_transform_animation()
-        || style.preserves_3d()
-        || style.backface_visibility_hidden()
+    if style.HasTransformOperations()
+        || style.HasCurrentTransformAnimation()
+        || style.Preserves3D()
+        || IsBackfaceHidden(style)
         || !CompositingReasonFinder::TransformReasons(fragment, PaintPropertyRole::Transform, false)
             .IsEmpty()
     {
@@ -1379,7 +1452,7 @@ fn TransformPropertyRoles(
 // frozen embedded frames, local-subframe isolation and direct compositing
 // reasons not represented by the typed boundary remain explicitly
 // unsupported; no style/display proxy is substituted for them.
-fn NeedsPaintOffsetTranslation(fragment: &FragmentPaintData, style: Option<&PaintStyle>) -> bool {
+fn NeedsPaintOffsetTranslation(fragment: &FragmentPaintData, style: Option<&ComputedStyle>) -> bool {
     if !fragment.paint.IsBoxModelObject() || IsSvgLayoutChild(fragment.paint.SourceKind()) {
         return false;
     }
@@ -1390,7 +1463,7 @@ fn NeedsPaintOffsetTranslation(fragment: &FragmentPaintData, style: Option<&Pain
         return false;
     };
     if NeedsIsolationNodes(fragment)
-        || HasTransformPayload(style)
+        || HasTransformPayload(fragment, style)
         || fragment.ViewHasScrollContainer()
         || fragment.paint.StickyConstraint().is_some()
         || fragment.paint.StickyOffset().x != 0.0
@@ -1399,12 +1472,12 @@ fn NeedsPaintOffsetTranslation(fragment: &FragmentPaintData, style: Option<&Pain
         || fragment.ViewScrollbarsPaintAsOverlay().is_some()
         || fragment.paint.SourceKind() == NodeKind::kSvgRoot
         || (fragment.paint.PaintLayerClientId() != 0
-            && (HasReferenceFilterOrReflection(style) || style.has_backdrop_filters()))
+            && (HasReferenceFilterOrReflection(style) || style.HasBackdropFilter()))
         || fragment.paint.FixedToView()
     {
         return true;
     }
-    if HasSupportedDirectCompositingReasons(fragment, style) || style.backface_visibility_hidden() {
+    if HasSupportedDirectCompositingReasons(fragment) || IsBackfaceHidden(style) {
         return !fragment.paint.IsLayoutInline() || fragment.paint.PaintLayerIsSelfPainting();
     }
     false
@@ -1451,7 +1524,7 @@ fn IsScaleOrTranslation(matrix: &TransformMatrix) -> bool {
 // Source: paint_property_tree_builder.cc:704-736.
 fn CanPropagateSubpixelAccumulation(
     fragment: &FragmentPaintData,
-    style: &PaintStyle,
+    style: &ComputedStyle,
 ) -> (bool, bool) {
     if fragment.paint.PaintLayerClientId() == 0 {
         return (true, true);
@@ -1460,21 +1533,26 @@ fn CanPropagateSubpixelAccumulation(
     if !direct
         .Intersection(foundation::CompositingReasonCombos::kPreventingSubpixelAccumulationReasons)
         .IsEmpty()
-        || style.active_transform_animation()
-        || style.active_scale_animation()
-        || style.active_rotate_animation()
+        || style.HasCurrentTransformAnimation()
+        || style.HasCurrentScaleAnimation()
+        || style.HasCurrentRotateAnimation()
     {
         return (false, false);
     }
-    let translate = style.translate();
-    let rotate = style.rotate();
-    let scale = style.scale();
-    let transform = style.transform();
+    // Only an object with a transform-related property has a layer transform
+    // (paint_property_tree_builder.cc:716-733 reads PaintLayer::Transform()).
+    if !HasTransformPayload(fragment, style) {
+        return (true, true);
+    }
+    let translate = TransformPayloadForRole(fragment, style, PaintPropertyRole::Translate);
+    let rotate = TransformPayloadForRole(fragment, style, PaintPropertyRole::Rotate);
+    let scale = TransformPayloadForRole(fragment, style, PaintPropertyRole::Scale);
+    let transform = TransformPayloadForRole(fragment, style, PaintPropertyRole::Transform);
     let matrix = [
         translate.as_ref(),
         rotate.as_ref(),
         scale.as_ref(),
-        style.offset_transform.as_ref(),
+        OffsetTransform(fragment, style),
         transform.as_ref(),
     ]
     .into_iter()
@@ -1517,7 +1595,7 @@ pub fn ResolveFragmentGeometry(
         sticky_pixel_snap_offset: Offset::default(),
         resets_paint_space: false,
     };
-    let style: Option<&PaintStyle> = fragment.paint.HasSource().then_some(&fragment.paint.style);
+    let style = SourceStyle(fragment);
     let establishes = fragment.ViewEstablishesPaintState();
     let position = if fragment.paint.HasSource() {
         fragment.paint.Position()
@@ -1618,14 +1696,14 @@ pub fn ResolveFragmentGeometry(
             // Blink snaps the layout paint offset in the current property
             // parent, whose ScrollTranslation remains a separate ancestor.
             let reference_rect = ResolveTransformReferenceRect(
-                style.transform_reference_box(),
+                TransformReferenceBoxForStyle(style),
                 fragment.ViewSize(),
                 fragment.Borders(),
                 fragment.Padding(),
             );
-            let transform_origin = style.transform_origin();
+            let transform_origin = TransformOriginForStyle(style);
             for role in TransformPropertyRoles(fragment, style) {
-                let payload = TransformPayloadForRole(style, role);
+                let payload = TransformPayloadForRole(fragment, style, role);
                 let resolved =
                     payload
                         .as_ref()
@@ -1892,7 +1970,9 @@ fn NeedsOverflowClipForReplacedContents(node: &FragmentPaintData) -> bool {
     if replaced.is_svg_root {
         return replaced.clips_to_content_box;
     }
-    if node.paint.style.border_radii().is_some() {
+    // paint_property_tree_builder.cc NeedsOverflowClipForReplacedContents:
+    // `replaced.StyleRef().HasBorderRadius()`.
+    if node.Style().is_some_and(ComputedStyle::HasBorderRadius) {
         return true;
     }
     if replaced.is_image && !replaced.is_media {
@@ -1934,7 +2014,7 @@ fn NeedsInnerBorderRadiusClip(node: &FragmentPaintData) -> bool {
     if node.ViewReplacedContent().is_some() && ReplacedElementAlwaysClipsToContentBox(node) {
         return false;
     }
-    node.paint.style.border_radii().is_some()
+    node.Style().is_some_and(ComputedStyle::HasBorderRadius)
         && node.paint.IsLayoutBox()
         && NeedsOverflowClip(node)
         && node.paint.ShouldClipOverflowAlongBothAxes()
@@ -2292,7 +2372,7 @@ fn RoundedPolygonPath(points: &[Offset], requested_radius: f64) -> Vec<PaintPath
 // cpp: core/style/basic_shapes.cc:136-320; style_path.cc:53-64.
 // Source: clip_path_clipper.cc:478-488; style_shape.cc:151-177.
 fn ResolveComputedShapeClipPath(
-    style: &PaintStyle,
+    source: &ComputedStyle,
     reference: PaintRect,
     svg_effect_child: bool,
     output: &mut Vec<PaintPathCommand>,
@@ -2303,9 +2383,6 @@ fn ResolveComputedShapeClipPath(
         shape_clip_path_operation::ShapeClipPathOperation,
         style_shape::StyleShape,
     };
-    let source = style
-        .Source()
-        .ok_or("compiled clip-path requires its resident style owner")?;
     let operation = source
         .ClipPath()
         .and_then(|raw| unsafe { raw.as_ref() })
@@ -3323,13 +3400,18 @@ fn GeometryBoxClipPathRadii(
     if IsSvgEffectChild(fragment.paint.SourceKind()) {
         return Ok(PaintCornerRadii::default());
     }
-    let style = &fragment.paint.style;
-    if style
-        .border_corner_curvatures()
-        .0
+    let Some(style) = fragment.Style() else {
+        return Ok(PaintCornerRadii::default());
+    };
+    if style.HasBorderRadius()
+        && [
+            style.CornerTopLeftShape(),
+            style.CornerTopRightShape(),
+            style.CornerBottomRightShape(),
+            style.CornerBottomLeftShape(),
+        ]
         .iter()
-        .any(|curvature| *curvature != 2.0)
-        && style.border_radii().is_some()
+        .any(|shape| shape.Exponent() != 2.0)
     {
         return Err("clip-path geometry-box with non-round corner-shape");
     }
@@ -3350,7 +3432,8 @@ fn GeometryBoxClipPathRadii(
         },
         _ => Edges::default(),
     };
-    let radii = ResolveCornerRadii(style, &fragment.BorderSides(), fragment.ViewSize(), inset);
+    let radii =
+        ResolveCornerRadiiForStyle(style, &fragment.BorderSides(), fragment.ViewSize(), inset);
     if reference_box == ClipPathReferenceBox::kMarginBox {
         return Ok(OutsetCornerRadiiWithCorrection(
             radii,
@@ -3527,7 +3610,6 @@ fn SvgMaskPaintingArea(
 
 fn MaskClipRadii(fragment: &FragmentPaintData, box_type: BackgroundBox) -> PaintCornerRadii {
     let box_type = UsedMaskGeometryBox(box_type);
-    let paint = &fragment.paint;
     let mut inset = Edges::default();
     if box_type != BackgroundBox::kBorderBox {
         inset = IncludedBorderEdges(fragment);
@@ -3555,7 +3637,12 @@ fn MaskClipRadii(fragment: &FragmentPaintData, box_type: BackgroundBox) -> Paint
         },
         |table| table.grid_size,
     );
-    ResolveCornerRadii(&paint.style, &fragment.BorderSides(), outer_size, inset)
+    match fragment.Style() {
+        Some(style) => {
+            ResolveCornerRadiiForStyle(style, &fragment.BorderSides(), outer_size, inset)
+        }
+        None => PaintCornerRadii::default(),
+    }
 }
 
 fn UsedMaskGeometryBox(box_type: BackgroundBox) -> BackgroundBox {
@@ -3603,6 +3690,23 @@ fn ResolveMaskLayers(
     layers: &[PaintMaskLayer],
 ) -> Vec<DisplayMaskLayer> {
     let mut output = Vec::with_capacity(layers.len());
+    // CSSMaskPainter / BoxPainterBase read these from the masked object's
+    // `StyleRef()` (image-orientation, image-rendering, color-scheme).
+    let style = fragment.Style();
+    let respect_image_orientation = style.is_some_and(|style| {
+        style.ImageOrientation()
+            == foundation::RespectImageOrientationEnum::kRespectImageOrientation
+    });
+    let image_interpolation_quality = style.map_or(
+        foundation::InterpolationQuality::kInterpolationMedium,
+        ComputedStyle::GetInterpolationQuality,
+    );
+    let dark_color_scheme = style.filter(|style| !style.ColorSchemeFlagsIsNormal()).map(|style| {
+        u8::from(matches!(
+            style.UsedColorScheme(),
+            layout_style::style::color_scheme::mojom::blink::ColorScheme::kDark
+        ))
+    });
     for layer in layers {
         if let Some(reason) = layer.source_error.as_ref() {
             std::panic::panic_any(foundation::UnsupportedLayout::new(format!(
@@ -3732,7 +3836,7 @@ fn ResolveMaskLayers(
                 None
             };
         let image_orientation = image.map_or(image_resource::ImageOrientation::kDefault, |image| {
-            if fragment.paint.style.respect_image_orientation() {
+            if respect_image_orientation {
                 image.orientation
             } else {
                 image_resource::ImageOrientation::kDefault
@@ -3774,7 +3878,7 @@ fn ResolveMaskLayers(
         };
         let mut resolved = DisplayMaskLayer {
             resource_id: image.map_or(0, |image| image.id),
-            image_interpolation_quality: fragment.paint.style.image_interpolation_quality(),
+            image_interpolation_quality,
             image_orientation,
             document_image_container_key: image.and_then(|image| {
                 ResolveDocumentImageContainerKey(
@@ -3785,8 +3889,7 @@ fn ResolveMaskLayers(
                     },
                     f64::from(fragment.paint.EffectiveZoom()),
                     resources,
-                    (!fragment.paint.style.color_scheme_flags_is_normal())
-                        .then_some(u8::from(fragment.paint.style.used_dark_color_scheme())),
+                    dark_color_scheme,
                 )
             }),
             clip_rect: clip,
@@ -3856,6 +3959,39 @@ fn ResolveMaskLayers(
 // core/paint/paint_property_tree_builder.cc, UpdateEffect: mask resources
 // suppress the whole element until every image has finished loading. An error
 // is terminal and contributes transparent black through its retained mask layer.
+// The live-style form PrePaint uses: `mask_images` are the object's mask
+// layers this update already resolved (empty without a mask image).
+pub fn MaskAdjustedOpacityForStyle(style: &ComputedStyle, mask_images: &[PaintMaskLayer]) -> f32 {
+    if mask_images.is_empty() {
+        return style.Opacity();
+    }
+    let any_loading = mask_images
+        .iter()
+        .any(|layer| layer.image_state == PaintMaskImageState::kLoading);
+    let all_invalid = mask_images
+        .iter()
+        .all(|layer| layer.image_state != PaintMaskImageState::kReady);
+    if any_loading || (style.HasBackdropFilter() && all_invalid) {
+        0.0
+    } else {
+        style.Opacity()
+    }
+}
+
+/// `MaskAdjustedOpacityForStyle` for a caller that has not resolved the mask
+/// layers. A style without a mask image (the common case, and every
+/// scroll-only or opacity-only direct update of one) reads only
+/// `Opacity()`.
+pub(crate) fn MaskAdjustedOpacityOf(fragment: &FragmentPaintData, style: &ComputedStyle) -> f32 {
+    if !style.MaskLayers().AnyLayerHasImage() {
+        return style.Opacity();
+    }
+    // TODO(LC2): the mask image load states still come from the projection's
+    // SVG mask bindings (PaintStyle::mask_images).
+    MaskAdjustedOpacityForStyle(style, &fragment.paint.style.mask_images())
+}
+
+// TODO(LC2): the painter families still pass the PaintStyle projection.
 pub fn MaskAdjustedOpacity(style: &PaintStyle) -> f32 {
     let mask_images = style.mask_images();
     // Without mask layers neither suppression condition can hold.
@@ -3977,13 +4113,23 @@ impl VisitResult {
     }
 }
 
+/// Whether the object's own outline paints anything: a non-none outline
+/// style, a positive width and a visible color, read from the live style
+/// (`style.HasOutline()` with the painter's
+/// `VisitedDependentColor(GetCSSPropertyOutlineColor())`).
+fn HasPaintedOutline(style: &ComputedStyle) -> bool {
+    use layout_style_paint::visited_dependent_color::{VisitedDependentColorFast, ColorLonghand};
+    style.OutlineStyle() != foundation::EBorderStyle::kNone
+        && *style.OutlineWidth() as f64 > 0.0
+        && VisitedDependentColorFast(style, ColorLonghand::kOutlineColor).Alpha() > 0.0
+}
+
 // cpp: core/paint/paint_invalidator.cc:33-53
 // cpp: core/paint/paint_layer_painter.cc:800-809
 // Empty phases need neither a subtree walk nor replay geometry scopes. A
 // self-painting child owns its phase flags and must not make the ancestor
 // layer visit empty phases, so only non-layer children are aggregated.
 fn OwnPhaseNeeds(fragment: &FragmentPaintData, is_paint_layer: bool) -> PhaseNeeds {
-    let style = &fragment.paint.style;
     PhaseNeeds {
         float: fragment.paint.HasSource() && fragment.paint.Floating() != FloatSide::kNone,
         outline: !is_paint_layer
@@ -3992,9 +4138,7 @@ fn OwnPhaseNeeds(fragment: &FragmentPaintData, is_paint_layer: bool) -> PhaseNee
                     .paint
                     .FormControl()
                     .is_some_and(|control| control.auto_focus_ring)
-                || (style.outline_style() != BorderLineStyle::kNone
-                    && !(style.outline_width() <= 0.0)
-                    && !(style.outline_color().alpha <= 0.0))),
+                || fragment.Style().is_some_and(HasPaintedOutline)),
         overflow_controls: fragment
             .ViewScrollbarsPaintAsOverlay()
             .is_some_and(|overlay| overlay && is_paint_layer),
@@ -4328,10 +4472,9 @@ fn InlineOutlineCandidate(fragment: &FragmentPaintData) -> bool {
         && fragment.paint.HasSource()
         && fragment.ViewEstablishesPaintState()
         && fragment.paint.Display() == Display::kInline
-        && fragment.paint.style.visible()
-        && fragment.paint.style.outline_width() > 0.0
-        && fragment.paint.style.outline_style() != BorderLineStyle::kNone
-        && fragment.paint.style.outline_color().alpha > 0.0
+        && fragment.Style().is_some_and(|style| {
+            style.Visibility() == foundation::EVisibility::kVisible && HasPaintedOutline(style)
+        })
 }
 
 /// One occurrence's AddSelfOutlineRects in the flat paint space, appended.
@@ -4376,7 +4519,7 @@ fn ApplyAutoDarkModeState(
 ) -> bool {
     const MAX_IMAGE_LENGTH: f64 = 64.0;
     let child_paused = if fragment.paint.SourceKind() == NodeKind::kSvgRoot
-        && fragment.paint.style.force_dark()
+        && fragment.Style().is_some_and(ComputedStyle::ForceDark)
     {
         let scale = resources
             .map_or(1.0, |resources| resources.ArtifactToDeviceScale())
@@ -5489,7 +5632,9 @@ impl PrePaintTreeWalk {
         if invalidation.should_check_layout_for_paint_invalidation
             && (foundation::IsLayoutPaintInvalidationReason(client_reason)
                 || client_reason == foundation::PaintInvalidationReason::kJustCreated
-                || !resident_fragment.paint.style.visible())
+                || !resident_fragment.Style().is_some_and(|style| {
+                    style.Visibility() == foundation::EVisibility::kVisible
+                }))
         {
             self.intersection_observation_state =
                 foundation::intersection_observation_state::IntersectionObservationState::Desired;
@@ -5704,10 +5849,9 @@ impl PrePaintTreeWalk {
             base.blocking_wheel_event_handler_changed =
                 ctx.inherited.blocking_wheel_event_handler_changed;
             base.opacity = ctx.inherited.opacity
-                * if fragment.ViewEstablishesPaintState() && fragment.paint.HasSource() {
-                    MaskAdjustedOpacity(&fragment.paint.style)
-                } else {
-                    1.0
+                * match SourceStyle(&fragment).filter(|_| fragment.ViewEstablishesPaintState()) {
+                    Some(style) => MaskAdjustedOpacityOf(&fragment, style),
+                    None => 1.0,
                 };
             if ctx.inherited.root {
                 self.CaptureRootFixedPositionContext(base, None);
@@ -6975,7 +7119,7 @@ impl PrePaintTreeWalk {
         if fragment.paint.FixedToView() || fragment.paint.IsSVGHiddenContainer() {
             return Err(2);
         }
-        let style = &fragment.paint.style;
+        let style = SourceStyle(fragment).ok_or(2u8)?;
         // SVG children (4959-4962) and canvas-rendered subtrees (4993-5000).
         if IsSvgLayoutChild(fragment.paint.SourceKind())
             || fragment.paint.SvgLocalTransform().is_some()
@@ -7016,7 +7160,7 @@ impl PrePaintTreeWalk {
         // `transform: none` keeps the Transform slot only for an animation,
         // 3D context, backface or direct compositing reason (NeedsTransform,
         // 1388-1410); the full build would remove it otherwise.
-        if !style.has_transform() {
+        if !style.HasTransformOperations() {
             let _direct_reasons = CompositingReasonFinder::DirectReasonsScope();
             if !TransformPropertyRoles(fragment, style).contains(&PaintPropertyRole::Transform) {
                 return Err(4);
@@ -7042,7 +7186,7 @@ impl PrePaintTreeWalk {
                     current.HasActiveTransformAnimation(access),
                 )
             });
-        if style.has_3d_transform_operation() || old_backface == PaintBackfaceVisibility::Visible {
+        if style.Has3DTransformOperation() || old_backface == PaintBackfaceVisibility::Visible {
             return Err(6);
         }
         // The matrix is the last entry of the object's flat list and of its
@@ -7084,14 +7228,14 @@ impl PrePaintTreeWalk {
         // as UpdateIndividualTransform resolves it in the builder
         // (ComputeReferenceBox, 4849; ResolveFragmentGeometry).
         let reference_rect = ResolveTransformReferenceRect(
-            style.transform_reference_box(),
+            TransformReferenceBoxForStyle(style),
             fragment.ViewSize(),
             fragment.Borders(),
             fragment.Padding(),
         );
-        let transform_origin = style.transform_origin();
+        let transform_origin = TransformOriginForStyle(style);
         let paint_snap_offset = flat.paint_snap_offset;
-        let resolved = TransformPayloadForRole(style, PaintPropertyRole::Transform)
+        let resolved = TransformPayloadForRole(fragment, style, PaintPropertyRole::Transform)
             .as_ref()
             .map_or_else(TransformMatrix::default, |transform| {
                 ResolveLocalTransformAroundReferenceBox(
@@ -7319,12 +7463,17 @@ impl PrePaintTreeWalk {
         });
         for (cursor, data) in occurrences {
             let fragment = cursor.PaintData();
-            trace.set("fragment_opacity", fragment.paint.style.opacity() as f64);
+            trace.set(
+                "fragment_opacity",
+                fragment.Style().map_or(1.0, |style| style.Opacity()) as f64,
+            );
             matched.insert(fragment.ViewNodeId());
-            if !fragment.paint.HasSource() || !fragment.ViewEstablishesPaintState() {
+            if !fragment.ViewEstablishesPaintState() {
                 continue;
             }
-            let style = &fragment.paint.style;
+            let Some(style) = SourceStyle(fragment) else {
+                continue;
+            };
             let client = fragment.paint.DisplayItemClientId();
             if client == 0 {
                 rejection = 2;
@@ -7341,24 +7490,18 @@ impl PrePaintTreeWalk {
             };
 
             let active_transform_roles = [
-                (
-                    PaintPropertyRole::Translate,
-                    style.active_translate_animation(),
-                ),
-                (PaintPropertyRole::Rotate, style.active_rotate_animation()),
-                (PaintPropertyRole::Scale, style.active_scale_animation()),
-                (
-                    PaintPropertyRole::Transform,
-                    style.active_transform_animation(),
-                ),
+                (PaintPropertyRole::Translate, style.HasCurrentTranslateAnimation()),
+                (PaintPropertyRole::Rotate, style.HasCurrentRotateAnimation()),
+                (PaintPropertyRole::Scale, style.HasCurrentScaleAnimation()),
+                (PaintPropertyRole::Transform, style.HasCurrentTransformAnimation()),
             ];
             let reference_rect = ResolveTransformReferenceRect(
-                style.transform_reference_box(),
+                TransformReferenceBoxForStyle(style),
                 fragment.ViewSize(),
                 fragment.Borders(),
                 fragment.Padding(),
             );
-            let transform_origin = style.transform_origin();
+            let transform_origin = TransformOriginForStyle(style);
             for (role, is_active) in active_transform_roles {
                 if !is_active {
                     continue;
@@ -7386,7 +7529,7 @@ impl PrePaintTreeWalk {
                     rejection = 3;
                     break;
                 }
-                let resolved = TransformPayloadForRole(style, role).as_ref().map_or_else(
+                let resolved = TransformPayloadForRole(fragment, style, role).as_ref().map_or_else(
                     TransformMatrix::default,
                     |transform| {
                         ResolveLocalTransformAroundReferenceBox(
@@ -7425,7 +7568,7 @@ impl PrePaintTreeWalk {
                 break;
             }
 
-            if style.active_opacity_animation() {
+            if CompositingReasonFinder::HasActiveOpacityAnimation(style) {
                 active.insert(fragment.ViewNodeId());
                 let key = PaintPropertyKey {
                     owner,
@@ -7448,7 +7591,7 @@ impl PrePaintTreeWalk {
                         rejection = 3;
                         break;
                     }
-                    let opacity = MaskAdjustedOpacity(style);
+                    let opacity = MaskAdjustedOpacityOf(fragment, style);
                     let change = paint_artifact::property_cell::with_access(|access| {
                         current.ComputeOpacityChange(access, opacity, Self::OPACITY_ANIMATION)
                     });

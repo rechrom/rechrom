@@ -1382,28 +1382,10 @@ pub use foundation::{
 };
 
 // cpp: layoutng/internal/layout_input.h:769-778
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ContentLockState {
-    pub is_locked: bool,
-    pub should_layout_children: bool,
-    pub should_prepaint_children: bool,
-    pub should_paint_children: bool,
-}
-impl ContentLockState {
-    pub const fn new(
-        locked: bool,
-        layout_children: bool,
-        prepaint_children: bool,
-        paint_children: bool,
-    ) -> Self {
-        Self {
-            is_locked: locked,
-            should_layout_children: layout_children,
-            should_prepaint_children: prepaint_children,
-            should_paint_children: paint_children,
-        }
-    }
-}
+// DOM-owned node facts (DisplayLockContext, HTMLVideoElement, media UA
+// children) are declared with their producer in `dom_node`; LayoutObject
+// reads them from its node as Blink does.
+pub use dom_node::node_layout_facts::{ContentLockState, MediaChildKind, VideoLayoutState};
 
 // cpp: layoutng/internal/layout_input.h:780-789
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1468,46 +1450,13 @@ pub struct FocusedImageMapArea {
     pub effective_zoom: f32,
 }
 
-/// Source: platform/graphics/paint/tracked_element_data.h:29-46.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TrackedElementSubRectType {
-    IntersectWithElementRect,
-    NoIntersection,
-}
-
-/// Source: public/common/tokens/tokens.h FrameToken. The tagged identity must
-/// survive the DOM/Layout boundary; local and remote tokens can share words.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TrackedElementFrameToken {
-    Local([u64; 2]),
-    Remote([u64; 2]),
-}
-
-/// Source: platform/graphics/paint/tracked_element_data.h:29-46.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TrackedElementRelativeRect {
-    pub x: i32,
-    pub y: i32,
-    pub width: i32,
-    pub height: i32,
-    pub r#type: TrackedElementSubRectType,
-}
-
-/// Element-owned input corresponding to one entry in TrackedElementSubRects.
-/// `feature` is the flat-map key in Chromium and therefore defines stable
-/// publication order when more than one feature tracks the same element.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TrackedElementSubRect {
-    pub feature: i32,
-    pub id: [u64; 2],
-    pub should_add_to_compositor_frame_metadata: bool,
-    pub should_exclude_fixed_and_sticky_occlusions: bool,
-    pub sub_rect: Option<TrackedElementRelativeRect>,
-    pub frame_token: Option<TrackedElementFrameToken>,
-    /// Chromium stores a LocalFrameToken for the parent frame, not the tagged
-    /// local-or-remote FrameToken used by `frame_token`.
-    pub parent_frame_token: Option<[u64; 2]>,
-}
+// platform/graphics/paint/tracked_element_data.h values: plain paint values
+// owned by `paint_input_types`, so the DOM element that stores them names
+// them without depending on Layout.
+pub use paint_input_types::layout_input::{
+    TrackedElementFrameToken, TrackedElementRelativeRect, TrackedElementSubRect,
+    TrackedElementSubRectType,
+};
 
 /// Source LayoutIFrame/LayoutEmbeddedObject most-derived identities. They
 /// share the retained LayoutReplaced representation at this package boundary.
@@ -1549,32 +1498,6 @@ pub struct MediaPanelPageFacts {
     pub visual_viewport_visible_width: Option<foundation::LayoutUnit>,
 }
 
-/// HTMLVideoElement/player facts captured at the element update boundary.
-/// Source: core/layout/layout_video.cc:78-132,175-185. None natural size
-/// means there is no WebMediaPlayer; Some(empty) is a player without metadata.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VideoLayoutState {
-    pub show_poster: bool,
-    pub has_available_video_frame: bool,
-    pub poster_url_present: bool,
-    pub is_default_poster: bool,
-    pub player_natural_size: Option<foundation::gfx::Size>,
-    pub in_active_document: bool,
-    pub is_media_document: bool,
-    pub has_compositor_layer: bool,
-    pub would_taint_origin: bool,
-    pub has_controls: bool,
-    pub is_fullscreen: bool,
-}
-/// Native media UA subclass identity, never inferred from a CSS pseudo name.
-/// Source: core/layout/layout_media.cc:62-92.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MediaChildKind {
-    Controls,
-    TextTrackContainer,
-    RemotingInterstitial,
-    PictureInPictureInterstitial,
-}
 #[derive(Clone)]
 pub struct ElementData {
     pub used_canvas_transform: Option<TransformMatrix>,

@@ -2,7 +2,7 @@
 
 use crate::{style_state::StyleUpdateImpact, DOM};
 use cssom::CSSDeclaration;
-use layout::values::{Offset, TrackedElementSubRect};
+use paint_input_types::layout_input::{Offset, TrackedElementSubRect};
 
 /// Lifecycle admission uses the document's existing accumulated impact and
 /// geometry revision; these methods do not resolve or copy a separate tree.

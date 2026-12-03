@@ -78,6 +78,7 @@ mod line_relative_rect {
 
 mod box_border_painter;
 mod box_fragment_painter;
+mod fragment_style;
 mod nine_piece_image_painter;
 pub mod registration;
 mod scrollable_area_painter;

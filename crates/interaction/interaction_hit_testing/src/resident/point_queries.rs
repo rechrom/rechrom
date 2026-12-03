@@ -37,6 +37,21 @@ fn DocumentElementNodeId(document: &dom::Document) -> Option<u64> {
         .map(|element| document.Node(element).Id())
 }
 
+// ComputedStyle::UsedTransformBox(TransformBoxContext::kLayoutBox)
+// (core/style/computed_style.cc): a CSS layout box resolves fill-box to
+// content-box and stroke-box/view-box to border-box, so only those two
+// reference boxes reach a box's transform.
+fn UsedLayoutTransformBox(
+    style: &layout_style::style::computed_style::ComputedStyle,
+) -> paint_input_types::paint_input::PaintTransformReferenceBox {
+    use paint_input_types::paint_input::PaintTransformReferenceBox;
+    match style.UsedTransformBox(layout_style::style::style_transform::TransformBoxContext::kLayoutBox)
+    {
+        foundation::ETransformBox::kContentBox => PaintTransformReferenceBox::kContentBox,
+        _ => PaintTransformReferenceBox::kBorderBox,
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct ResidentFragmentSource<'a> {
     cursor: PaintFragmentCursor<'a>,
@@ -108,24 +123,30 @@ fn LocalPoint(
         point.y -= fragment.paint.StickyOffset().y;
     }
     // The transform comes from the fragment's live ComputedStyle
-    // (PhysicalFragment::Style()), as PaintPropertyTreeBuilder reads it.
-    // The projected PaintStyleData fields are never filled for managed
-    // production styles, so reading them dropped every CSS transform here.
+    // (PhysicalFragment::Style()), as PaintPropertyTreeBuilder reads it
+    // (ComputedStyle::Transform(), GetTransformOrigin(), UsedTransformBox()).
     let transform_style = (fragment.ViewEstablishesPaintState() && fragment.paint.HasSource())
-        .then(|| fragment.ViewStyle())
-        .and_then(|style| style.transform().map(|transform| (style, transform)));
+        .then(|| fragment.Style())
+        .flatten()
+        .and_then(|style| {
+            layout_style_paint::paint_style_export::Transform(style)
+                .map(|transform| (style, transform))
+        });
     if let Some((style, transform)) = transform_style {
         let reference_rect = paint_artifact::geometry_mapper::ResolveTransformReferenceRect(
-            style.transform_reference_box(),
+            UsedLayoutTransformBox(style),
             fragment.ViewSize(),
             fragment.Borders(),
             fragment.Padding(),
         );
+        // A style with transform operations always has a transform origin
+        // (ComputedStyle::ApplyTransform, computed_style.cc).
+        let origin = layout_style_paint::paint_style_export::TransformOrigin(style);
         let matrix = paint_artifact::geometry_mapper::ResolveTransformAroundReferenceBox(
             &transform,
             absolute,
             reference_rect,
-            style.transform_origin().as_ref(),
+            Some(&origin),
         );
         point = paint_artifact::geometry_mapper::MapPointWithTransform(point, &matrix, true)?;
     }
@@ -283,11 +304,13 @@ fn LineSelfBordersContain(
     let Some(containing_box) = containing_box else {
         return true;
     };
+    // FragmentItem::SelfInkOverflowRect() of the line item, read live.
     let overflow_origin = fragment
-        .ViewSelfInkOverflow()
+        .Cursor()
+        .SelfInkOverflowRect()
         .map_or(absolute, |overflow| Offset {
-            x: absolute.x + overflow.offset.x,
-            y: absolute.y + overflow.offset.y,
+            x: absolute.x + overflow.offset.left.ToDouble(),
+            y: absolute.y + overflow.offset.top.ToDouble(),
         });
     ContouredBorderContainsAt(
         query,
@@ -318,13 +341,14 @@ fn HitGeometry(
     let (point, absolute) =
         LocalPoint(fragment, fragment.Cursor().ViewOffsetInContainer(), point, parent)?;
     if fragment.ViewKind() == ::layout::result::FragmentKind::kLine {
-        if let Some(overflow) = fragment.ViewInkOverflow() {
-            let left = absolute.x + overflow.offset.x;
-            let top = absolute.y + overflow.offset.y;
+        // The line item's FragmentItem::InkOverflowRect(), read live.
+        if let Some(overflow) = fragment.Cursor().InkOverflowRect() {
+            let left = absolute.x + overflow.offset.left.ToDouble();
+            let top = absolute.y + overflow.offset.top.ToDouble();
             if point.x < left
                 || point.y < top
-                || point.x >= left + overflow.size.width
-                || point.y >= top + overflow.size.height
+                || point.x >= left + overflow.size.width.ToDouble()
+                || point.y >= top + overflow.size.height.ToDouble()
             {
                 return None;
             }
@@ -404,9 +428,9 @@ fn ScrollbarHitTarget<'f>(
     point: Offset,
     absolute: Offset,
 ) -> Option<CursorHit<'f>> {
-    let style = fragment.ViewStyle();
-    if !(style.visible()
-        && !style.pointer_events_none()
+    // LayoutObject::VisibleToHitTestRequest over the box's live style
+    // (layout_object.h; ComputedStyle::VisibleToHitTesting).
+    if !(fragment.Cursor().Style().VisibleToHitTesting()
         && ContainsNode(document, fragment.ViewNodeId()))
     {
         return None;
@@ -440,7 +464,11 @@ fn CanHitTestSelf(fragment: &FragmentPaintData) -> bool {
         return false;
     }
     if matches!(fragment.paint.SourceKind(), NodeKind::kSvgText) {
-        return fragment.ViewStyle().pointer_events_bounding_box();
+        // LayoutSVGText hit testing: `style.UsedPointerEvents() ==
+        // EPointerEvents::kBoundingBox` on the fragment's live style.
+        return fragment.Style().is_some_and(|style| {
+            style.UsedPointerEvents() == foundation::EPointerEvents::kBoundingBox
+        });
     }
     !matches!(
         fragment.paint.Display(),
@@ -479,11 +507,10 @@ fn SelfHitTarget<'f>(
 ) -> Option<CursorHit<'f>> {
     if !inside
         || !CanHitTestSelf(&fragment)
-        || {
-            // Chromium: VisibleToHitTestRequest over the fragment's Style().
-            let style = fragment.ViewStyle();
-            style.pointer_events_none() || !style.visible()
-        }
+        // Chromium: VisibleToHitTestRequest over the fragment's Style()
+        // (box_fragment_painter.cc:2352-2361; ComputedStyle::
+        // VisibleToHitTesting, computed_style.h:2007-2010).
+        || !fragment.Cursor().Style().VisibleToHitTesting()
         || !LineSelfBordersContain(query, &fragment, containing_box, point, absolute)
         || !OuterBorderContains(query, &fragment, point, absolute)
     {
@@ -923,8 +950,12 @@ pub fn TextPositionAtPoint<'a>(
                 | ::layout::result::FragmentKind::kGeneratedText
         ) && fragment.paint.TextControlHost().is_none()
             && {
-                let style = fragment.ViewStyle();
-                style.visible() && !style.user_select_none()
+                // The text's live style: visibility and UsedUserSelect()
+                // (computed_style.h:1836-1841), as PositionForPoint skips
+                // user-select:none text.
+                let style = fragment.Cursor().Style();
+                style.Visibility() == foundation::EVisibility::kVisible
+                    && style.UsedUserSelect() != foundation::EUserSelect::kNone
             }
             && (!require_inside || inside)
         {

@@ -9,7 +9,9 @@ browser_tracing = { path = "../../tracing" }
 # DOM directly, as Blink's read Element. dom/cssom depend on no style_* crate
 # but style_parser.
 cssom = { path = "../../cssom" }
-dom = { path = "../../dom" }
+# The node tree below Layout (`dom_node`), named `dom` in source; Style no
+# longer sits above Layout through the LayoutTreeBuilder host.
+dom = { package = "dom_node", path = "../../dom/dom_node" }
 font_engine = { path = "../../font_engine" }
 foundation = { path = "../../foundation" }
 layout_style = { path = "../../layout/layout_style" }

@@ -43,7 +43,12 @@ impl<'n, 'f, 'c, 'o> FieldsetPainter<'n, 'f, 'c, 'o> {
             width: fragment.ViewSize().width,
             height: fragment.ViewSize().height,
         };
-        let Some(fieldset) = fragment.ViewFieldset() else {
+        // fieldset_painter.cc:79-84: CreateFieldsetPaintInfo() over the
+        // painted fieldset fragment.
+        let Some(fieldset) = node
+            .SourceCursor()
+            .and_then(|cursor| cursor.CreateFieldsetPaintInfo())
+        else {
             return rect;
         };
         let outsets = &fieldset.border_outsets;
@@ -182,7 +187,12 @@ impl<'n, 'f, 'c, 'o> FieldsetPainter<'n, 'f, 'c, 'o> {
             .node
             .Fragment()
             .expect("paint tree node has a fragment");
-        let Some(data) = fragment.ViewFieldset() else {
+        // fieldset_painter.cc:129: CreateFieldsetPaintInfo().
+        let Some(data) = self
+            .node
+            .SourceCursor()
+            .and_then(|cursor| cursor.CreateFieldsetPaintInfo())
+        else {
             return false;
         };
         if !data.has_legend {
