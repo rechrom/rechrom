@@ -14,7 +14,7 @@ use std::rc::Rc;
 use dom::dom_mutation::DOMMutation;
 use dom::element_internals::ElementInternalsValue;
 use dom::DOM;
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
+use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::{
     HostCall, HostContinuation, HostObjectRef, HostResult, HostValue, JavaScriptHostObjectNamespace,
     JavaScriptHostRuntime, NativeMicrotaskEnqueueError, WeakJavaScriptRealm,

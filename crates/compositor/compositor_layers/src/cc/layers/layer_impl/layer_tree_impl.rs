@@ -93,9 +93,31 @@ pub trait LayerTreeSourceContext {
     ) -> Output ;
 }
 
-// Kept: LayerImpl::layer_tree_impl() upward call
+// Source dependency: cc/layers/heads_up_display_layer.h:20-24,27-31.
+#[derive(Clone, Copy, Debug)]
+pub enum WebVitalMetricType {
+    kLayoutShift,
+    kInteractionContentfulPaint,
+    kNavigationContentfulPaint,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct WebVitalsDebugRect {
+    pub r#type: WebVitalMetricType,
+    pub rect: Rect,
+}
+// Kept: stands for cc::HeadsUpDisplayLayerImpl (cc/layers/heads_up_display_layer_impl.h),
+// a LayerImpl subclass that is not yet a CompositorLayer variant;
+// CompositorLayer::AsHeadsUpDisplayLayer{,Mut} return None until it is
+// translated. The one facet for every HUD call (LayerTreeImpl,
+// LayerTreeHostImpl and DebugRectHistory).
 pub trait LayerTreeHUD {
     fn IsAnimatingHUDContents(&self) -> bool;
+    fn WebVitalsDebugRects(&self) -> &[WebVitalsDebugRect];
+    fn ScreenSpaceTransform(
+        &self,
+        trees: &PropertyTreesFor,
+    ) -> layerize_commit::transform::Transform<layerize_commit::skia_region::SkRegion>;
+    fn ClearWebVitalsDebugRects(&mut self);
 }
 
 // Kept: LayerImpl::layer_tree_impl() upward call
@@ -129,7 +151,10 @@ pub trait LayerTreeScrollbarGeometry {
         c: &mut dyn crate::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryContext,
     );
 }
-// Kept: LayerImpl::layer_tree_impl() upward call
+// C6 (not folded yet): one impl, ScrollbarLayerImplBase (runtime/layer.rs).
+// id, GetScrollbarAnimator and SetOverlayScrollbarLayerOpacityAnimated collide
+// with inherent ScrollbarLayerImplBase methods of other signatures, so folding
+// needs the compositor_trees call sites renamed.
 pub trait LayerTreeScrollbar: LayerTreeScrollbarGeometry {
     fn id(&self) -> i32;
     fn scroll_element_id(&self) -> ElementId;
@@ -154,6 +179,7 @@ pub trait LayerTreeScrollbar: LayerTreeScrollbarGeometry {
 
 pub use compositor_animation::ElementListType;
 
+<<<<<<< HEAD
 // Kept: LayerImpl::layer_tree_impl() upward call
 pub trait LayerTreeSurfaceTransform {
     type Transform: Clone
@@ -163,10 +189,13 @@ pub trait LayerTreeSurfaceTransform {
         + compositor_tree::transform::PropertyTreeTransform;
 }
 
+=======
+>>>>>>> main
 pub use crate::cc::trees::layer_tree_settings::ScrollbarAnimator;
 pub use compositor_resource::ResourceId;
 pub use layerize_commit::values::UIResourceRequestType;
 
+<<<<<<< HEAD
 // Kept: LayerImpl::layer_tree_impl() upward call
 pub trait LayerTreeTransform:
     crate::cc::trees::draw_property_utils::draw_property::DrawTransform
@@ -182,6 +211,8 @@ pub trait LayerTreeTransform:
 /// satisfies the impl family's supertrait requirement.
 pub trait ImplTreeTransform: LayerTreeTransform {}
 impl<T: LayerTreeTransform> ImplTreeTransform for T {}
+=======
+>>>>>>> main
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ScrollbarLayerHandle {
     pub object_identity: usize,
@@ -193,7 +224,9 @@ pub use crate::cc::layers::scroll_hit_test_rect::ScrollHitTestRect;
 /// Explicit receiver of a source LayerImpl -> owning-tree synchronous callback.
 /// The receiver stays in its original resident slot; the remaining-storage view
 /// cannot resolve that slot without this live argument.
-// Kept: LayerImpl::layer_tree_impl() upward call
+// C6 (not folded yet): one impl, LayerImplCurrentReceiver in layer_impl.rs.
+// compositor_trees stores it as dyn in CurrentScrollStore; the concrete type
+// needs a second lifetime there (&mut is invariant).
 pub trait LayerTreeCurrentReceiver {
     fn id(&self) -> i32;
     fn WithScrollbarGeometry(

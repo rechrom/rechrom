@@ -3549,7 +3549,6 @@ impl LayerTreeHostImpl {
 
 use layerize_commit::property_types::PropertyTrace;
 
-use compositor_layers::cc::trees::draw_property_utils::draw_property::DrawTransform;
 use layerize_commit::geometry::RRectF;
 use layerize_commit::geometry::RectF;
 use layerize_commit::geometry::Transform;
@@ -7128,7 +7127,6 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         &mut self,
         id: crate::cc::layers::picture_layer_impl::PictureLayerImplId,
     ) -> crate::cc::layers::picture_layer_impl::PictureLayerImplId {
-        use crate::cc::trees::layer_tree_impl::services::LayerTreePictureLayer;
         for slot in [
             &mut self.active_tree_,
             &mut self.pending_tree_,
@@ -7148,7 +7146,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
             let picture = layer
                 .AsPictureLayerMut()
                 .expect("native twin is a PictureLayerImpl");
-            assert_eq!(picture.IdentityForDestruction(), id);
+            assert_eq!(picture.identity(), id);
             return picture.ClearTwinForDestruction();
         }
         panic!("native PictureLayerImpl twin must belong to another resident tree")
@@ -7159,7 +7157,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         callback: &mut dyn FnMut(
             &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+            &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
             &mut dyn crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarRegistrationHost,
         ),
@@ -8653,7 +8651,7 @@ impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerCon
         callback: &mut dyn FnMut(
             &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+            &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
         ),
     ) {
@@ -8698,7 +8696,7 @@ impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerCon
         callback: &mut dyn FnMut(
             &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+            &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
         ),
     ) {
@@ -8782,12 +8780,12 @@ struct HostPictureReadHost<'a> {
 }
 impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost for HostPictureReadHost<'_>
 where
-    <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+    layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
     fn ResourceIdForUIResource(&self,id:crate::cc::trees::layer_tree_impl::services::UIResourceId)->crate::cc::trees::layer_tree_impl::services::ResourceId{self.ui_resources.ResourceIdForUIResource(id)}
     fn GetUIResourceSize(&self,id:crate::cc::trees::layer_tree_impl::services::UIResourceId)->Size{self.ui_resources.GetUIResourceSize(id)}
     // Source: cc/trees/layer_tree_host_impl.cc:2009-2024,3492-3514.
-    fn GetMSAASampleCountForRaster(&self,list:&<crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList,selected:LayerTreeId,device_scale:&f32)->i32{
+    fn GetMSAASampleCountForRaster(&self,list:&layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>,selected:LayerTreeId,device_scale:&f32)->i32{
         RasterMSAASampleCountForHost(list,self.caps,self.settings,||self.environment.IsLowEndDevice(),||{
             let scale_tree=if self.pending.id.is_some(){self.pending}else{self.active};
             if scale_tree.id==Some(selected){*device_scale}else{scale_tree.tree.expect("actual native scale tree").device_scale_factor()}
@@ -8995,7 +8993,7 @@ impl
     }
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&<crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList,
+        list:&layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>,
     ) -> i32 {
         self.host
             .GetMSAASampleCountForRaster(list, self.tree.id, &self.tree.device_scale_factor())
@@ -9528,12 +9526,12 @@ impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImp
 fn WithHostPictureParts(fields:crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields<'_>,callback:&mut dyn FnMut(
     &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-    &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+    &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
     &mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationServices,
 ))
 where
-    <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+    layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
     let crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields {
         owner_id: _,
@@ -9657,11 +9655,11 @@ where
 pub fn WithHostPictureContextParts(fields:crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields<'_>,callback:&mut dyn FnMut(
     &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-    &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+    &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
 ))
 where
-    <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+    layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
     WithHostPictureParts(
         fields,
@@ -9671,12 +9669,12 @@ where
 pub fn WithHostLayerContextParts(fields:crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields<'_>,mut registration:crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationOwnerFields<'_>,callback:&mut dyn FnMut(
     &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-    &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+    &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
     &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
     &mut dyn crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarRegistrationHost,
 ))
 where
-    <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+    layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
     WithHostPictureParts(
         fields,
@@ -9754,7 +9752,7 @@ impl crate::cc::tiles::raster_tile_priority_queue::RasterQueueContext
 }
 impl LayerTreeHostImpl
 where
-    <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+    layerize_commit::paint::ContentDisplayItemList<layerize_commit::skia_region::SkRegion>:HostDisplayItemList
 {
     // Source: cc/trees/layer_tree_host_impl.cc:1887-1912. The source raw tree
     // pointers become these call-scoped references to the same live owners.
@@ -9798,7 +9796,7 @@ impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerCon
         callback: &mut dyn FnMut(
             &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
-            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+            &mut dyn compositor_layers::cc::layers::layer_impl::context::LayerImplServices,
             &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
         ),
     ) {

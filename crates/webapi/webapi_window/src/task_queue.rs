@@ -16,7 +16,7 @@ pub type RuntimeTask = Box<dyn FnOnce(&mut dyn JavaScriptRuntime, &JavaScriptRea
 pub type RuntimeTaskReady = Rc<dyn Fn(&mut dyn JavaScriptRuntime, &JavaScriptRealm) -> bool>;
 
 struct AbortTimeoutCancellation(Rc<RefCell<Option<RuntimeTask>>>);
-impl interaction::default::core::dom::abort_signal::CancellableAbortTask
+impl interaction::abort::CancellableAbortTask
     for AbortTimeoutCancellation
 {
     fn Cancel(&self) {
@@ -108,7 +108,7 @@ impl WindowTaskQueue {
         &self,
         delay: Duration,
         callback: RuntimeTask,
-    ) -> Rc<dyn interaction::default::core::dom::abort_signal::CancellableAbortTask> {
+    ) -> Rc<dyn interaction::abort::CancellableAbortTask> {
         let callback = Rc::new(RefCell::new(Some(callback)));
         let captured = callback.clone();
         let ready_at = Instant::now().checked_add(delay);

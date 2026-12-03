@@ -181,10 +181,10 @@ impl DOMJavaScriptBindings {
                 store: native_store.clone(),
             });
         native_mutation_observers.BindScriptObserverHost(&mutation_observer_host);
-        let form_validation_state = Rc::new(interaction::input_type::DefaultActionState::default());
+        let form_validation_state = Rc::new(interaction::forms::DefaultActionState::default());
         form_validation_state
             .SetValidationPatternEngine(crate::form_validation::CreateValidationPatternEngine());
-        interaction::default_actions_unit::form_validation::InstallStandaloneInputValueSanitizer(
+        interaction::forms::InstallStandaloneInputValueSanitizer(
             &document,
             form_validation_state.clone(),
         );
@@ -278,7 +278,7 @@ impl DOMJavaScriptBindings {
     // scoped runtime is a Rust reborrow adapter.
     pub fn BindFormValidationState(
         &mut self,
-        state: Rc<interaction::input_type::DefaultActionState>,
+        state: Rc<interaction::forms::DefaultActionState>,
     ) {
         self.form_validation_state = state;
     }

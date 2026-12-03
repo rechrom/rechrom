@@ -15,7 +15,7 @@
 //! and own-key enumeration do not reach the area.
 
 use crate::idl::StorageImpl;
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
+use interaction::script::ScriptNativeObject;
 use std::{any::Any, cell::RefCell, rc::Rc};
 use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
 

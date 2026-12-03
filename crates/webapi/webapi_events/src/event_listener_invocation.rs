@@ -5,11 +5,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::event_listeners::Listener;
-use interaction::dispatch::{
-    bindings::js_based_event_listener::{
-        self as source, CurrentEventScope, JSListenerInvocation, ScriptState,
-    },
-    core::dom::events::event::{DOMWrapperWorld, EventRef},
+use interaction::events::{DOMWrapperWorld, EventRef};
+use interaction::script::{
+    js_based_event_listener as source, CurrentEventScope, JSListenerInvocation, ScriptState,
 };
 use javascript::javascript_runtime::{
     HostValue, JavaScriptCallbackContext, JavaScriptExceptionKind, JavaScriptFunction,
