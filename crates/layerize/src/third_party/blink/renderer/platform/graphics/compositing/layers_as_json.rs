@@ -117,7 +117,7 @@ impl LayersAsJSON {
             .UnaliasedParent()
             .map_or(0, |p| self.AddTransformJSON(&p));
         let matrix = transform.Matrix();
-        let identity = matrix.IsIdentity();
+        let identity = matrix.as_source().IsIdentity();
         if identity && transform.RenderingContextId() == 0 {
             self.transform_id_map_.insert(transform.clone(), parent_id);
             return parent_id;

@@ -1,14 +1,10 @@
 //! Typed template-parameter families of the main cc layers (the Rechrom
 //! projection of cc::Layer's virtuals and its LayerImpl push targets).
 
-pub mod content_layer_client_impl;
 pub mod main_layer;
-pub mod paint_chunks_to_cc_layer;
 pub mod paint_geometry;
-pub mod raster_invalidator;
 pub mod painted_scrollbar_layer;
 pub mod picture_layer;
-pub mod recording_source;
 pub mod scrollbar_layer_base;
 pub mod solid_color_layer;
 pub mod solid_color_scrollbar_layer;

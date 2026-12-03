@@ -109,17 +109,6 @@ pub struct CpuCanvasChildPaintRecord<R: PaintSkiaBackend> {
     pub state: Arc<paint_property_tree::PaintCanvasChildState>,
     pub record: CpuPaintRecord<R>,
 }
-impl crate::adapter::content_layer_client_impl::CanvasChildPaintState
-    for Arc<paint_property_tree::PaintCanvasChildState>
-{
-    fn reference_box_offset(&self) -> Vector2dF {
-        Vector2dF::new(
-            self.paint_state.reference_box_offset.x as f32,
-            self.paint_state.reference_box_offset.y as f32,
-        )
-    }
-}
-
 /// PaintChunk::background_color (paint_chunk.h BackgroundColor).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PendingChunkBackgroundColor {

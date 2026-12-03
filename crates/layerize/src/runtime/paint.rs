@@ -23,15 +23,12 @@ use paint_artifact::paint_property_tree;
 pub use crate::commit::paint::*;
 mod artifact_nodes;
 mod artifact_record;
-mod conversion;
 mod conversion_nodes;
-mod conversion_values;
 mod scroll_nodes;
 mod scrollbar;
 pub use artifact_nodes::{CpuCanvasSnapshot, CpuLayersAsJson};
 pub use scrollbar::{Scrollbar, ScrollbarCanvas};
 mod reasons;
-pub use conversion_values::CpuConversionRecorder;
 pub use reasons::CpuCompositingReasons;
 mod geometry_nodes;
 mod invalidation;
@@ -422,22 +419,6 @@ where
             paint::artifact::RasterEffectOutset::kHalfPixel => Output::kHalfPixel,
             paint::artifact::RasterEffectOutset::kWholePixel => Output::kWholePixel,
         }
-    }
-}
-
-impl<B> crate::adapter::paint_chunks_to_cc_layer::ConversionPaintArtifact<B> for PaintArtifact
-where
-    B: crate::adapter::paint_chunks_to_cc_layer::PaintChunksTypes<
-        PaintChunk = PaintChunk,
-        DisplayItem = DisplayItem,
-    >,
-{
-    fn DisplayItemsForChunk<'a>(
-        &'a self,
-        access: &'a ::paint::artifact::ArtifactAccess,
-        chunk: &'a B::PaintChunk,
-    ) -> impl ExactSizeIterator<Item = &'a B::DisplayItem> {
-        self.display_items.get(access)[chunk.begin_index as usize..chunk.end_index as usize].iter()
     }
 }
 

@@ -5,8 +5,8 @@
 // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.h:1-35,65-68,80-84.
 // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.cc:1-36,53-54,270-271.
 // Includes, namespaces, noncopyable declaration, and Oilpan allocation map to
-// Rust modules and the single resident Arc allocation. External Paint types
-// remain their actual associated owners; no display-list/invalidator snapshot.
+// Rust modules and the single resident Arc allocation. The display list,
+// invalidator and canvas-child state are the actual owners; no snapshot.
 use super::{
     adjust_mask_layer_geometry::AdjustMaskLayerGeometry,
     paint_chunks_to_cc_layer::{ConvertInto, RasterUnderInvalidationCheckingParams},
@@ -14,20 +14,11 @@ use super::{
 };
 use crate::{
     adapter::{
-        content_layer_client_impl::{
-            CanvasChildPaintState, ContentDisplayItemList, ContentJson, ContentLayerClientServices,
-            ContentLayerClientTypes, ContentPaintOpBuffer, RasterInvalidationCallback,
-            RasterInvalidationTracking, RasterInvalidator,
-        },
-        geometry::{Rect, RectF},
+        display_item_list::DisplayPaintOpBuffer,
+        geometry::{Rect, RectF, Vector2dF},
         layer_tree_impl::Color4f,
         main_layer::LayerContext,
-        paint_chunks_to_cc_layer::{PaintChunksServices, PaintChunksTypes},
-        pending_layer::{
-            PendingPaintArtifact, PendingPaintChunk, PendingPaintChunkSubset,
-            PendingPropertyTreeState,
-        },
-        picture_layer::PictureDisplayItemList,
+        pending_layer::{PendingPropertyTreeState, PendingTransformNode},
         property_types::BlendMode,
     },
     cc::layers::{
@@ -35,54 +26,100 @@ use crate::{
         layer::{Layer, PictureLayerRef},
         picture_layer::{PictureLayer, PictureLayerClientWeak},
     },
+    commit::{skia_region::SkRegion, MainFamily},
+    runtime::{
+        paint::{
+            ContentDisplayItemList, CpuCanvasChildPaintRecord, CpuLoggingCanvas, CpuPaintOp,
+            PaintArtifact, PaintChunkSubset, PropertyTreeState,
+        },
+        paint_services::CpuMainPaintServices,
+    },
+    third_party::blink::renderer::platform::graphics::paint::raster_invalidator::RasterInvalidator,
 };
+use paint_artifact::paint_property_tree::PaintCanvasChildState;
 use std::sync::{Arc, RwLock, Weak};
 
+type DisplayItemList = ContentDisplayItemList<SkRegion>;
+type PaintServices = CpuMainPaintServices<SkRegion>;
+/// CanvasChildPaintState (canvas_child_paint_state.h), shared with the
+/// effect node that carries it.
+pub type CanvasChildPaintState = Arc<PaintCanvasChildState>;
+
+/// Finalized immutable source list and the exact prefix offset from
+/// ContentLayerClientImpl::GetCanvasChildPaintRecord. No mutable engine owner.
+pub struct CanvasChildPaintRecordReadLease {
+    pub state: CanvasChildPaintState,
+    pub list: Arc<DisplayItemList>,
+    pub offset: Vector2dF,
+}
+
+// CanvasChildPaintState::reference_box_offset (canvas_child_paint_state.h).
+fn reference_box_offset(state: &CanvasChildPaintState) -> Vector2dF {
+    Vector2dF::new(
+        state.paint_state.reference_box_offset.x as f32,
+        state.paint_state.reference_box_offset.y as f32,
+    )
+}
+
 // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.h:69-79.
-pub struct ContentLayerClientImpl<B: ContentLayerClientTypes> {
+pub struct ContentLayerClientImpl {
     // Source unique/scoped owners in reverse member destruction order.
-    paint_chunk_debug_data_: Option<B::JsonArray>,
+    paint_chunk_debug_data_: Option<Vec<serde_json::Value>>,
     debug_name_: String,
     has_empty_invalidations_: bool,
-    canvas_child_paint_state_: Option<B::CanvasChildPaintState>,
-    raster_invalidator_: B::RasterInvalidator,
-    cc_display_item_list_: Option<Arc<B::ContentDisplayItemList>>,
-    cc_picture_layer_: PictureLayerRef<B>,
+    canvas_child_paint_state_: Option<CanvasChildPaintState>,
+    raster_invalidator_: RasterInvalidator,
+    cc_display_item_list_: Option<Arc<DisplayItemList>>,
+    cc_picture_layer_: PictureLayerRef<MainFamily>,
     // Rust-only nonowning identity validates source CHECK_EQ(client(), this).
-    identity_: PictureLayerClientWeak<B>,
+    identity_: PictureLayerClientWeak<MainFamily>,
     destroyed_: bool,
 }
 
 // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.cc:37-51.
-fn DrawingShouldFillScrollingContentsLayer<B: ContentLayerClientTypes>(
-    state: &B::PropertyTreeState,
-    layer: &Layer<B>,
-    c: &LayerContext<'_, B>,
-    services: &dyn ContentLayerClientServices<B>,
+fn DrawingShouldFillScrollingContentsLayer(
+    state: &PropertyTreeState<SkRegion>,
+    layer: &Layer<MainFamily>,
+    c: &LayerContext<'_, MainFamily>,
 ) -> bool {
     if !layer.draws_content(c) {
         return false;
     }
-    if let Some(scroll_rect) = services.ScrollContentsRect(state) {
+    let translation = state.transform().PropertyTreeNearestScrollTranslationNode();
+    let scroll_rect = paint_artifact::property_cell::with_access(|a| {
+        translation
+            .node()
+            .ScrollNode(a)
+            .map(|scroll| scroll.ContentsRect(a))
+    })
+    .map(|contents| {
+        crate::adapter::geometry::ToEnclosingRect(RectF::new(
+            contents.x as f32,
+            contents.y as f32,
+            contents.width as f32,
+            contents.height as f32,
+        ))
+    });
+    if let Some(scroll_rect) = scroll_rect {
         let bounds = layer.bounds(c);
         return bounds.width() >= scroll_rect.width && bounds.height() >= scroll_rect.height;
     }
     false
 }
 
-impl<B: ContentLayerClientTypes> ContentLayerClientImpl<B> {
+impl ContentLayerClientImpl {
     // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.h:31;
     // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.cc:55-57.
     // Arc::new_cyclic supplies exactly the source weak client binding before
     // returning the sole resident object. No owner/service is captured by it.
     pub fn new(
-        c: &mut LayerContext<'_, B>,
-        services: &dyn ContentLayerClientServices<B>,
+        c: &mut LayerContext<'_, MainFamily>,
+        services: &PaintServices,
     ) -> Arc<RwLock<Self>> {
         Arc::new_cyclic(|weak: &Weak<RwLock<Self>>| {
-            let client: PictureLayerClientWeak<B> = weak.clone();
-            let picture = PictureLayer::<B>::Create(Some(client.clone()), c);
-            let invalidator = services.CreateRasterInvalidator();
+            let client: PictureLayerClientWeak<MainFamily> = weak.clone();
+            let picture = PictureLayer::<MainFamily>::Create(Some(client.clone()), c);
+            let invalidator = RasterInvalidator::new(services.GeometryMapper().clone());
             RwLock::new(Self {
                 cc_picture_layer_: picture,
                 cc_display_item_list_: None,
@@ -100,7 +137,7 @@ impl<B: ContentLayerClientTypes> ContentLayerClientImpl<B> {
     // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.cc:59-61.
     // ClearClient needs the current canonical LayerContext. The owner calls
     // this at native finalization, before dropping its last GC/strong handle.
-    pub fn Destroy(&mut self, c: &mut LayerContext<'_, B>) {
+    pub fn Destroy(&mut self, c: &mut LayerContext<'_, MainFamily>) {
         assert!(!self.destroyed_);
         self.cc_picture_layer_
             .WithPictureLayer(c, |layer, c| layer.ClearClient(c));
@@ -110,15 +147,15 @@ impl<B: ContentLayerClientTypes> ContentLayerClientImpl<B> {
     // Rust's owned invalidator is traced by ownership; there is no GC visitor.
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.h:49.
-    pub fn Layer(&self) -> &crate::cc::layers::layer::LayerRef<B> {
+    pub fn Layer(&self) -> &crate::cc::layers::layer::LayerRef<MainFamily> {
         self.cc_picture_layer_.LayerRef()
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.h:56.
-    pub fn GetRasterInvalidator(&mut self) -> &mut B::RasterInvalidator {
+    pub fn GetRasterInvalidator(&mut self) -> &mut RasterInvalidator {
         &mut self.raster_invalidator_
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.h:59-61.
-    pub fn canvas_child_paint_state(&self) -> Option<&B::CanvasChildPaintState> {
+    pub fn canvas_child_paint_state(&self) -> Option<&CanvasChildPaintState> {
         self.canvas_child_paint_state_.as_ref()
     }
 
@@ -127,14 +164,13 @@ impl<B: ContentLayerClientTypes> ContentLayerClientImpl<B> {
     pub fn AppendAdditionalInfoAsJSON(
         &self,
         flags: LayerTreeFlags,
-        layer: &Layer<B>,
-        json: &mut B::Json,
-        c: &LayerContext<'_, B>,
-        services: &dyn ContentLayerClientServices<B>,
+        layer: &Layer<MainFamily>,
+        json: &mut serde_json::Value,
+        c: &LayerContext<'_, MainFamily>,
+        services: &PaintServices,
     ) {
-        if services.ExpensiveDChecksEnabled() && flags.includes_debug_info() {
-            json.SetArray(
-                "paintChunkContents",
+        if services.features.expensive_dchecks && flags.includes_debug_info() {
+            json["paintChunkContents"] = serde_json::Value::Array(
                 self.paint_chunk_debug_data_
                     .as_ref()
                     .expect("source debug data")
@@ -148,17 +184,26 @@ impl<B: ContentLayerClientTypes> ContentLayerClientImpl<B> {
         }
         #[cfg(debug_assertions)]
         if flags.includes_paint_records() {
-            let mut canvas = services.CreateLoggingCanvas();
+            let mut canvas: CpuLoggingCanvas<SkRegion> = services.Platform().CreateLoggingCanvas();
             let mut offsets = crate::adapter::prioritized_tile::ScrollOffsetMap::new();
             let list = self
                 .cc_display_item_list_
                 .as_ref()
                 .expect("source display list");
-            for element in list.raster_inducing_scrolls() {
-                offsets.insert(element, services.CurrentScrollOffset(layer, element, c));
+            for element in list.raster_inducing_scrolls().keys().copied() {
+                // Source: content_layer_client_impl.cc:86-89 reads the live
+                // scroll offset of the layer's property trees.
+                let trees = layer
+                    .layer_tree_host(c)
+                    .expect("source attached layer")
+                    .property_trees();
+                offsets.insert(
+                    element,
+                    trees.scroll_tree().current_scroll_offset(element, trees.state()),
+                );
             }
-            list.RasterForLogging(&mut canvas, &offsets);
-            json.SetPaintRecordLog("paintRecord", canvas);
+            list.Raster(&mut canvas, Some(&offsets));
+            json["paintRecord"] = canvas.0.IntoLog();
         }
         #[cfg(not(debug_assertions))]
         let _ = (layer, c);
@@ -168,13 +213,11 @@ impl<B: ContentLayerClientTypes> ContentLayerClientImpl<B> {
     // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.cc:98-114.
     pub fn UpdateCcPictureLayer(
         &mut self,
-        pending: &PendingLayer<B>,
-        property_state_for_paint: B::PropertyTreeState,
-        c: &mut LayerContext<'_, B>,
-        services: &dyn PaintChunksServices<B>,
-    ) where
-        B: PaintChunksTypes,
-    {
+        pending: &PendingLayer<MainFamily>,
+        property_state_for_paint: PropertyTreeState<SkRegion>,
+        c: &mut LayerContext<'_, MainFamily>,
+        services: &PaintServices,
+    ) {
         let chunks = pending.Chunks();
         self.cc_picture_layer_.WithPictureLayer(c, |layer, _| {
             assert!(
@@ -184,11 +227,13 @@ impl<B: ContentLayerClientTypes> ContentLayerClientImpl<B> {
                     .is_some_and(|client| client.ptr_eq(&self.identity_))
             );
         });
-        if services.ExpensiveDChecksEnabled() {
-            let mut data = services.NewJsonArray();
-            for index in 0..chunks.len() {
-                services.AppendChunkDebugData(&mut data, chunks, index);
-            }
+        if services.features.expensive_dchecks {
+            let access = ::paint::artifact::artifact_access();
+            let data = (0..chunks.len())
+                .map(|index| {
+                    serde_json::Value::String(format!("{:?}", chunks.chunk(&access, index).id))
+                })
+                .collect();
             self.paint_chunk_debug_data_ = Some(data);
         }
         // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.cc:116-129.
@@ -199,7 +244,7 @@ impl<B: ContentLayerClientTypes> ContentLayerClientImpl<B> {
         if is_mask {
             AdjustMaskLayerGeometry(
                 services,
-                &pending.GetPropertyTreeState().TransformNode(),
+                &pending.GetPropertyTreeState().transform(),
                 &mut offset,
                 &mut bounds,
             );
@@ -215,32 +260,50 @@ impl<B: ContentLayerClientTypes> ContentLayerClientImpl<B> {
             // Borrow split for RasterInvalidator::AddRasterInvalidation ->
             // Callback::InvalidateRect. The same synchronous source body below
             // receives only the three resident fields it actually mutates.
-            let mut callback = InvalidationCallback::<B> {
-                list: &mut self.cc_display_item_list_,
-                has_empty: &mut self.has_empty_invalidations_,
-                picture: &self.cc_picture_layer_,
-                c,
-                services,
-            };
-            self.raster_invalidator_
-                .Generate(chunks, offset, bounds, &layer_state, &mut callback);
+            let list = &mut self.cc_display_item_list_;
+            let has_empty = &mut self.has_empty_invalidations_;
+            let picture = &self.cc_picture_layer_;
+            let raster_inducing_scroll = services.features.raster_inducing_scroll;
+            let c = &mut *c;
+            self.raster_invalidator_.Generate(
+                chunks,
+                offset,
+                bounds,
+                &layer_state,
+                &mut |rect: Rect, full_replay: Option<(Rect, Rect)>| {
+                    InvalidateRect(list, has_empty, picture, c, raster_inducing_scroll, rect);
+                    if let Some((inner, replay_rect)) = full_replay {
+                        picture.WithPictureLayer(c, |picture, c| {
+                            picture.SetNeedsFullReplayForPartialRaster(rect, inner, replay_rect, c)
+                        });
+                    }
+                },
+            );
         }
         // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.cc:131-144.
-        let checking = if services.PaintUnderInvalidationCheckingEnabled() {
+        let checking = if services.features.paint_under_invalidation_checking {
+            let access = ::paint::artifact::artifact_access();
+            let first_client = chunks.chunk(&access, 0).id.client_id as usize;
             Some(RasterUnderInvalidationCheckingParams {
                 tracking: self
                     .raster_invalidator_
                     .GetTrackingMutable()
                     .expect("source tracking enabled"),
                 interest_rect: Rect::new(0, 0, bounds.width(), bounds.height()),
-                debug_name: chunks
-                    .artifact()
-                    .ClientDebugName(chunks.chunk(&::paint::artifact::artifact_access(), 0).client_id()),
+                debug_name: chunks.artifact().ClientDebugName(first_client).to_owned(),
             })
         } else {
             None
         };
-        self.canvas_child_paint_state_ = services.CanvasChildPaintState(&layer_state);
+        self.canvas_child_paint_state_ = paint_artifact::property_cell::with_access(|a| {
+            layer_state
+                .effect()
+                .node()
+                .state(a)
+                .compositor
+                .canvas_child_state
+                .clone()
+        });
         // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.cc:146-172.
         self.cc_picture_layer_
             .LayerRef()
@@ -257,7 +320,7 @@ impl<B: ContentLayerClientTypes> ContentLayerClientImpl<B> {
             self.has_empty_invalidations_ && self.cc_display_item_list_.is_some();
         if may_be_unchanged {
             debug_assert_eq!(*self.cc_picture_layer_.LayerRef().bounds(c), bounds);
-            if !services.RasterInducingScrollEnabled() || !only_empty_invalidations {
+            if !services.features.raster_inducing_scroll || !only_empty_invalidations {
                 return;
             }
         }
@@ -271,7 +334,7 @@ impl<B: ContentLayerClientTypes> ContentLayerClientImpl<B> {
         );
         convert_trace.set("chunks", chunks.len() as f64);
         self.cc_display_item_list_ = Some(Arc::new(services.CreateDisplayItemList()));
-        ConvertInto::<B>(
+        ConvertInto(
             chunks,
             &property_state_for_paint,
             offset,
@@ -281,7 +344,7 @@ impl<B: ContentLayerClientTypes> ContentLayerClientImpl<B> {
             services,
         );
         drop(convert_trace);
-        if services.RasterInducingScrollEnabled() {
+        if services.features.raster_inducing_scroll {
             if (had_raster_inducing_scroll || self.HasRasterInducingScroll())
                 && only_empty_invalidations
             {
@@ -296,13 +359,11 @@ impl<B: ContentLayerClientTypes> ContentLayerClientImpl<B> {
         self.cc_picture_layer_
             .LayerRef()
             .SetIsDrawable(pending.DrawsContent(), c);
-        if is_mask
-            || DrawingShouldFillScrollingContentsLayer(&layer_state, self.Layer(), c, services)
-        {
+        if is_mask || DrawingShouldFillScrollingContentsLayer(&layer_state, self.Layer(), c) {
             let list = Arc::get_mut(self.cc_display_item_list_.as_mut().unwrap())
                 .expect("unfinalized display list");
             list.StartPaint();
-            list.PushNoop();
+            list.push(CpuPaintOp::Noop);
             list.EndPaintOfUnpaired(Rect::new(0, 0, bounds.width(), bounds.height()));
         }
         Arc::get_mut(self.cc_display_item_list_.as_mut().unwrap())
@@ -313,15 +374,12 @@ impl<B: ContentLayerClientTypes> ContentLayerClientImpl<B> {
             .SetBackgroundColor(pending.ComputeBackgroundColor(services), c);
         let contents_opaque = self.cc_picture_layer_.LayerRef().background_color(c)
             != Color4f::default()
-            && services.RectContains(
-                *pending.RectKnownToBeOpaque(),
-                RectF::new(
-                    offset.x(),
-                    offset.y(),
-                    bounds.width() as f32,
-                    bounds.height() as f32,
-                ),
-            );
+            && pending.RectKnownToBeOpaque().Contains(RectF::new(
+                offset.x(),
+                offset.y(),
+                bounds.width() as f32,
+                bounds.height() as f32,
+            ));
         if browser_tracing::enabled() {
             let opaque = *pending.RectKnownToBeOpaque();
             let background = self.cc_picture_layer_.LayerRef().background_color(c);
@@ -361,66 +419,65 @@ impl<B: ContentLayerClientTypes> ContentLayerClientImpl<B> {
     pub fn HasRasterInducingScroll(&self) -> bool {
         Self::ListHasRasterInducingScroll(&self.cc_display_item_list_)
     }
-    fn ListHasRasterInducingScroll(list: &Option<Arc<B::ContentDisplayItemList>>) -> bool {
+    fn ListHasRasterInducingScroll(list: &Option<Arc<DisplayItemList>>) -> bool {
         list.as_ref()
-            .is_some_and(|list| list.raster_inducing_scrolls().next().is_some())
+            .is_some_and(|list| !list.raster_inducing_scrolls().is_empty())
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.h:58;
     // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.cc:247-264.
     pub fn GetCanvasChildPaintRecord(
         &self,
-        c: &LayerContext<'_, B>,
-        services: &dyn ContentLayerClientServices<B>,
-    ) -> Option<B::CanvasChildPaintRecord> {
+        c: &LayerContext<'_, MainFamily>,
+        services: &PaintServices,
+    ) -> Option<CpuCanvasChildPaintRecord<SkRegion>> {
         let view = self.GetCanvasChildPaintRecordReadLease(c)?;
-        let state = &view.state;
         let offset = view.offset;
         let list = view.list.as_ref();
         let record = if offset.x() == 0.0 && offset.y() == 0.0 {
-            list.DeepCopyAsRecord()
+            list.paint_op_buffer().DeepCopyAsRecord()
         } else {
             let mut result = services.CreatePaintOpBuffer();
-            result.PushTranslate(offset.x(), offset.y());
-            result.AppendDisplayListBuffer(list);
+            result.push(CpuPaintOp::Translate(offset.x(), offset.y()));
+            result.AppendBuffer(list.paint_op_buffer());
             result.ReleaseAsRecord()
         };
-        Some(services.CreateCanvasChildPaintRecord(state.clone(), record))
+        Some(CpuCanvasChildPaintRecord {
+            state: view.state,
+            record,
+        })
     }
     pub fn GetCanvasChildPaintRecordReadLease(
         &self,
-        c: &LayerContext<'_, B>,
-    ) -> Option<crate::adapter::content_layer_client_impl::CanvasChildPaintRecordReadLease<B>> {
+        c: &LayerContext<'_, MainFamily>,
+    ) -> Option<CanvasChildPaintRecordReadLease> {
         let state = self.canvas_child_paint_state_.as_ref()?;
-        let offset = self.Layer().offset_to_transform_parent(c) - state.reference_box_offset();
+        let offset = self.Layer().offset_to_transform_parent(c) - reference_box_offset(state);
         let list = self
             .cc_display_item_list_
             .as_ref()
             .expect("source finalized canvas child display list")
             .clone();
-        Some(
-            crate::adapter::content_layer_client_impl::CanvasChildPaintRecordReadLease {
-                state: state.clone(),
-                list,
-                offset,
-            },
-        )
+        Some(CanvasChildPaintRecordReadLease {
+            state: state.clone(),
+            list,
+            offset,
+        })
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.h:63;
     // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.cc:266-269.
     pub fn ApproximateUnsharedMemoryUsage(&self) -> usize {
         std::mem::size_of::<Self>() + self.raster_invalidator_.ApproximateUnsharedMemoryUsage()
-            - std::mem::size_of::<B::RasterInvalidator>()
+            - std::mem::size_of::<RasterInvalidator>()
     }
 }
 // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.h:38-42.
-impl<'c, B: ContentLayerClientTypes>
-    ContentLayerClient<B::ContentDisplayItemList, LayerContext<'c, B>>
-    for ContentLayerClientImpl<B>
+impl<'c> ContentLayerClient<DisplayItemList, LayerContext<'c, MainFamily>>
+    for ContentLayerClientImpl
 {
     fn PaintContentsToDisplayList(
         &mut self,
-        _context: &mut LayerContext<'c, B>,
-    ) -> Option<Arc<B::ContentDisplayItemList>> {
+        _context: &mut LayerContext<'c, MainFamily>,
+    ) -> Option<Arc<DisplayItemList>> {
         self.cc_display_item_list_.clone()
     }
     fn FillsBoundsCompletely(&self) -> bool {
@@ -429,32 +486,24 @@ impl<'c, B: ContentLayerClientTypes>
 }
 
 // Source: third_party/blink/renderer/platform/graphics/compositing/content_layer_client_impl.cc:228-245.
-// Single source callback body, split from its resident owner only to express
-// Generate's synchronous borrow of the invalidator and remaining client fields.
-struct InvalidationCallback<'a, 'c, B: ContentLayerClientTypes> {
-    list: &'a mut Option<Arc<B::ContentDisplayItemList>>,
-    has_empty: &'a mut bool,
-    picture: &'a PictureLayerRef<B>,
-    c: &'a mut LayerContext<'c, B>,
-    services: &'a dyn ContentLayerClientServices<B>,
-}
-impl<B: ContentLayerClientTypes> RasterInvalidationCallback for InvalidationCallback<'_, '_, B> {
-    fn InvalidateRect(&mut self, rect: Rect) {
-        if rect.IsEmpty() {
-            if self.services.RasterInducingScrollEnabled() {
-                *self.has_empty = true;
-            }
-            return;
+// The source callback body, given only the client fields it mutates so that
+// Generate can borrow the invalidator at the same time.
+fn InvalidateRect(
+    list: &mut Option<Arc<DisplayItemList>>,
+    has_empty: &mut bool,
+    picture: &PictureLayerRef<MainFamily>,
+    c: &mut LayerContext<'_, MainFamily>,
+    raster_inducing_scroll: bool,
+    rect: Rect,
+) {
+    if rect.IsEmpty() {
+        if raster_inducing_scroll {
+            *has_empty = true;
         }
-        *self.list = None;
-        self.picture.LayerRef().SetNeedsDisplayRect(&rect, self.c);
+        return;
     }
-    fn InvalidateRectForFullReplay(&mut self, rect: Rect, inner: Rect, replay_rect: Rect) {
-        self.InvalidateRect(rect);
-        self.picture.WithPictureLayer(self.c, |picture, c| {
-            picture.SetNeedsFullReplayForPartialRaster(rect, inner, replay_rect, c)
-        });
-    }
+    *list = None;
+    picture.LayerRef().SetNeedsDisplayRect(&rect, c);
 }
 
 // Native unsigned LayersAsJSON flag value. Unknown/native helper bits survive
@@ -476,7 +525,7 @@ impl LayerTreeFlags {
     }
 }
 
-impl<B: ContentLayerClientTypes> Drop for ContentLayerClientImpl<B> {
+impl Drop for ContentLayerClientImpl {
     fn drop(&mut self) {
         assert!(
             self.destroyed_,
@@ -488,42 +537,36 @@ impl<B: ContentLayerClientTypes> Drop for ContentLayerClientImpl<B> {
 // Rust ownership mapping of Oilpan Member<ContentLayerClientImpl> and the
 // cc::PictureLayer's nonowning virtual client pointer. Every handle refers to
 // the same allocation; all guards below are call-scoped live field borrows.
-pub struct ContentLayerClientRef<B: ContentLayerClientTypes>(
-    Arc<RwLock<ContentLayerClientImpl<B>>>,
-);
-pub type CanvasStateRead<'a, B> = crate::adapter::main_layer::LiveFieldRead<
-    std::sync::RwLockReadGuard<'a, ContentLayerClientImpl<B>>,
-    <B as crate::adapter::pending_layer::PendingLayerTypes>::CanvasChildPaintState,
+#[derive(Clone)]
+pub struct ContentLayerClientRef(Arc<RwLock<ContentLayerClientImpl>>);
+pub type CanvasStateRead<'a> = crate::adapter::main_layer::LiveFieldRead<
+    std::sync::RwLockReadGuard<'a, ContentLayerClientImpl>,
+    CanvasChildPaintState,
 >;
-impl<B: ContentLayerClientTypes> Clone for ContentLayerClientRef<B> {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
-    }
-}
-impl<B: ContentLayerClientTypes> ContentLayerClientRef<B> {
+impl ContentLayerClientRef {
     pub fn GetCanvasChildPaintRecordReadLease(
         &self,
-        c: &LayerContext<'_, B>,
-    ) -> Option<crate::adapter::content_layer_client_impl::CanvasChildPaintRecordReadLease<B>> {
+        c: &LayerContext<'_, MainFamily>,
+    ) -> Option<CanvasChildPaintRecordReadLease> {
         self.0.read().unwrap().GetCanvasChildPaintRecordReadLease(c)
     }
     pub fn AppendAdditionalInfoAsJSON(
         &self,
         flags: LayerTreeFlags,
-        layer: &Layer<B>,
-        json: &mut B::Json,
-        c: &LayerContext<'_, B>,
-        services: &dyn ContentLayerClientServices<B>,
+        layer: &Layer<MainFamily>,
+        json: &mut serde_json::Value,
+        c: &LayerContext<'_, MainFamily>,
+        services: &PaintServices,
     ) {
         self.0
             .read()
             .unwrap()
             .AppendAdditionalInfoAsJSON(flags, layer, json, c, services)
     }
-    pub fn new(c: &mut LayerContext<'_, B>, services: &dyn ContentLayerClientServices<B>) -> Self {
+    pub fn new(c: &mut LayerContext<'_, MainFamily>, services: &PaintServices) -> Self {
         Self(ContentLayerClientImpl::new(c, services))
     }
-    pub fn LayerRef(&self) -> crate::cc::layers::layer::LayerRef<B> {
+    pub fn LayerRef(&self) -> crate::cc::layers::layer::LayerRef<MainFamily> {
         self.0.read().unwrap().Layer().clone()
     }
     pub fn SetTracksRasterInvalidations(&self, value: bool) {
@@ -533,7 +576,7 @@ impl<B: ContentLayerClientTypes> ContentLayerClientRef<B> {
             .raster_invalidator_
             .SetTracksRasterInvalidations(value);
     }
-    pub fn SetOldPaintArtifact(&self, artifact: Arc<B::PaintArtifact>) {
+    pub fn SetOldPaintArtifact(&self, artifact: Arc<PaintArtifact>) {
         self.0
             .write()
             .unwrap()
@@ -543,7 +586,7 @@ impl<B: ContentLayerClientTypes> ContentLayerClientRef<B> {
     pub fn HasRasterInducingScroll(&self) -> bool {
         self.0.read().unwrap().HasRasterInducingScroll()
     }
-    pub fn UpdateForRasterInducingScroll(&self, chunks: &B::PaintChunkSubset) {
+    pub fn UpdateForRasterInducingScroll(&self, chunks: &PaintChunkSubset) {
         self.0
             .write()
             .unwrap()
@@ -552,13 +595,11 @@ impl<B: ContentLayerClientTypes> ContentLayerClientRef<B> {
     }
     pub fn UpdateCcPictureLayer(
         &self,
-        pending: &PendingLayer<B>,
-        state: B::PropertyTreeState,
-        c: &mut LayerContext<'_, B>,
-        services: &dyn PaintChunksServices<B>,
-    ) where
-        B: PaintChunksTypes,
-    {
+        pending: &PendingLayer<MainFamily>,
+        state: PropertyTreeState<SkRegion>,
+        c: &mut LayerContext<'_, MainFamily>,
+        services: &PaintServices,
+    ) {
         // Generate receives only the split invalidation callback fields. It
         // cannot acquire this client lock or dispatch to the whole client.
         self.0
@@ -568,15 +609,15 @@ impl<B: ContentLayerClientTypes> ContentLayerClientRef<B> {
     }
     pub fn GetCanvasChildPaintRecord(
         &self,
-        c: &LayerContext<'_, B>,
-        services: &dyn ContentLayerClientServices<B>,
-    ) -> Option<B::CanvasChildPaintRecord> {
+        c: &LayerContext<'_, MainFamily>,
+        services: &PaintServices,
+    ) -> Option<CpuCanvasChildPaintRecord<SkRegion>> {
         self.0
             .read()
             .unwrap()
             .GetCanvasChildPaintRecord(c, services)
     }
-    pub fn canvas_child_paint_state(&self) -> Option<CanvasStateRead<'_, B>> {
+    pub fn canvas_child_paint_state(&self) -> Option<CanvasStateRead<'_>> {
         let owner = self.0.read().unwrap();
         owner.canvas_child_paint_state_.as_ref()?;
         Some(crate::adapter::main_layer::LiveFieldRead::new(
@@ -587,8 +628,8 @@ impl<B: ContentLayerClientTypes> ContentLayerClientRef<B> {
     pub fn GetRasterInvalidator(
         &self,
     ) -> crate::adapter::main_layer::LiveFieldWrite<
-        std::sync::RwLockWriteGuard<'_, ContentLayerClientImpl<B>>,
-        B::RasterInvalidator,
+        std::sync::RwLockWriteGuard<'_, ContentLayerClientImpl>,
+        RasterInvalidator,
     > {
         crate::adapter::main_layer::LiveFieldWrite::new(
             self.0.write().unwrap(),
@@ -599,7 +640,7 @@ impl<B: ContentLayerClientTypes> ContentLayerClientRef<B> {
     pub fn ApproximateUnsharedMemoryUsage(&self) -> usize {
         self.0.read().unwrap().ApproximateUnsharedMemoryUsage()
     }
-    pub fn Release(self, c: &mut LayerContext<'_, B>) {
+    pub fn Release(self, c: &mut LayerContext<'_, MainFamily>) {
         if Arc::strong_count(&self.0) == 1 {
             self.0.write().unwrap().Destroy(c);
         }

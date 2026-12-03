@@ -745,7 +745,7 @@ impl Page {
     /// itself; the synchronous presenter also runs the Proxy tasks it posted.
     pub(super) fn RouteMainCompositorMutation(
         &mut self,
-        mutation: main_compositor::MainCompositorMutation,
+        mutation: layerize::mutation::LayerizeMutation<'_>,
     ) -> io::Result<()> {
         if self.external_compositor {
             if !self.state.HasMainCompositor() {
