@@ -64,7 +64,7 @@ fn QueryRects() -> [Rect; 4] {
 // Source: cc/trees/occlusion_unittest.cc:16-35
 #[test]
 fn HasOcclusion() {
-    let mut empty = Occlusion::<Transform>::default();
+    let mut empty = Occlusion::default();
     assert!(!empty.HasOcclusion());
 
     empty = Occlusion::new(&Transform::default(), Region(), Region());
@@ -86,7 +86,7 @@ fn IsOccludedNoTransform() {
     let rects = QueryRects();
     let identity = Transform::default();
 
-    let no_occlusion = Occlusion::<Transform>::default();
+    let no_occlusion = Occlusion::default();
     ExpectOcclusion(&no_occlusion, &rects, [false, false, false, false]);
 
     let all_occluded_outside = Occlusion::new(&identity, RegionWH(20, 20), Region());
