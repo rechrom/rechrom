@@ -1,26 +1,18 @@
 //! Viz values and tracing services consumed by canonical FrameData. No frame
 //! preparation, surface selection, render-pass filtering or tree state lives here.
 use compositor_tree::LayerTreeId;
-use std::{collections::HashMap, hash::Hash};
-
-pub trait FrameDataTypes {
-    type RenderPassId: Copy + Ord + From<u64>;
-    type SharedQuadStateHandle: Copy;
-    type DrawQuadHandle: Copy;
-    type SurfaceId;
-    type ResourceId: Eq + Hash;
-    type RenderPass: FrameDataRenderPass<ResourceId = Self::ResourceId>;
-    type BeginFrameAck: Default;
-    type TreesInVizTiming: Clone;
-}
 
 /// A live, current active-tree borrow. The ID must identify this resident
 /// allocation, never a recycled slot number or a newly materialized list.
+// C2: moves with LayerTreeHostImpl (sole impl in the facade's
+// layer_tree_host_impl adapter; becomes a direct LayerTreeImpl read).
 pub trait FrameDataSurfaceList {
     fn ActiveTreeId(&self) -> LayerTreeId;
     fn GetActiveRenderSurfaceList(&self) -> &[i32];
 }
 
+// Kept: embedder service (base::trace_event::TracedValue, the trace sink's
+// value builder; impl HostFrameTraceJson in the facade).
 pub trait FrameDataTraceValue {
     fn SetBoolean(&mut self, name: &str, value: bool);
     fn BeginArray(&mut self, name: &str);
@@ -29,22 +21,16 @@ pub trait FrameDataTraceValue {
     fn EndArray(&mut self);
 }
 
+// Kept: embedder service (base::trace_event::TracedValueJSON).
 pub trait FrameDataTraceJson: FrameDataTraceValue {
     fn ToFormattedJSON(&self) -> String;
 }
 
+// Kept: embedder service (trace categories and the metrics client name;
+// impls: runtime::frame_build::FrameBuildServices and the host forwarder).
 pub trait FrameDataTraceServices {
     type TracedValueJSON: FrameDataTraceJson;
     fn GetClientNameForMetrics(&self) -> Option<&str>;
     fn TraceCategoryEnabled(&self, category: &str) -> bool;
     fn NewTracedValueJSON(&self) -> Self::TracedValueJSON;
-}
-
-pub trait FrameDataRenderPass {
-    type ResourceId: Eq + Hash;
-    fn AsValueInto<V: FrameDataTraceValue>(
-        &self,
-        value: &mut V,
-        resource_id_to_index_map: &mut HashMap<Self::ResourceId, usize>,
-    );
 }

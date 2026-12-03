@@ -2501,7 +2501,7 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
     // Source: cc/trees/layer_tree_host_impl.cc:5532-5538.
     pub fn AsValueWithFrame(
         &mut self,
-        frame: Option<&FrameData<B>>,
+        frame: Option<&FrameData>,
         context: &mut HostImplContext<'_, B>,
     ) -> Box<B::HostTraceValue> {
         let mut state = context.services.NewHostTraceValue();
@@ -2511,7 +2511,7 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
     // Source: cc/trees/layer_tree_host_impl.cc:5540-5582.
     pub fn AsValueWithFrameInto(
         &mut self,
-        frame: Option<&FrameData<B>>,
+        frame: Option<&FrameData>,
         state: &mut B::HostTraceValue,
         context: &mut HostImplContext<'_, B>,
     ) {
@@ -3906,7 +3906,7 @@ impl<B: HostImplTypes> LayerTreeHostImpl<B> {
     // Source: cc/trees/layer_tree_host_impl.cc:3730-3760.
     pub fn DidNotProduceFrame(
         &mut self,
-        ack: &<B as crate::adapter::frame_data::FrameDataTypes>::BeginFrameAck,
+        ack: &crate::runtime::frame::BeginFrameAck,
         reason: FrameSkippedReason,
         context: &mut HostImplContext<'_, B>,
     ) {
@@ -4330,7 +4330,7 @@ mod source_chunk_b {
     use crate::adapter::{
         damage_context::DamageContext,
         draw_property::{DrawSurface, ViewTransitionToken},
-        frame_data::FrameDataTypes,
+
         geometry::{Rect, Transform},
         layer_tree_host_impl::*,
         layer_tree_impl::{
@@ -4411,7 +4411,7 @@ mod source_chunk_b {
     // Source: cc/trees/layer_tree_host_impl.cc:1024-1035.
     // Native non-owning pass pointer becomes its stable slot during this frame.
     fn FindRenderPassById<B: HostImplTypes>(
-        frame: &FrameData<B>,
+        frame: &FrameData,
         id: B::RenderPassId,
     ) -> Option<HostRenderPassLocation> {
         if let Some(index) = frame.render_passes.iter().position(|pass| pass.id() == id) {
@@ -4426,7 +4426,7 @@ mod source_chunk_b {
 
     struct RenderSurfacePassBuildAdapter<'a, 'services, B: HostImplTypes> {
         host: &'a mut LayerTreeHostImpl<B>,
-        frame: &'a mut FrameData<B>,
+        frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services, B>,
         capture_tokens: &'a BTreeSet<ViewTransitionToken>,
     }
@@ -4521,7 +4521,7 @@ mod source_chunk_b {
 
     struct RenderPassQuadWalkAdapter<'a, 'services, B: HostImplTypes> {
         host: &'a mut LayerTreeHostImpl<B>,
-        frame: &'a mut FrameData<B>,
+        frame: &'a mut FrameData,
         host_context: &'a mut HostImplContext<'services, B>,
         iterator: EffectTreeLayerListIterator,
         known_resource_ids: &'a BTreeSet<ViewTransitionElementResourceId>,
@@ -4532,7 +4532,7 @@ mod source_chunk_b {
     impl<'a, 'services, B: HostImplTypes> RenderPassQuadWalkAdapter<'a, 'services, B> {
         fn new(
             host: &'a mut LayerTreeHostImpl<B>,
-            frame: &'a mut FrameData<B>,
+            frame: &'a mut FrameData,
             host_context: &'a mut HostImplContext<'services, B>,
             known_resource_ids: &'a BTreeSet<ViewTransitionElementResourceId>,
             draw_mode: DrawMode,
@@ -4886,7 +4886,7 @@ mod source_chunk_b {
     }
 
     struct RenderPassPruningAdapter<'a, B: HostImplTypes> {
-        frame: &'a mut FrameData<B>,
+        frame: &'a mut FrameData,
     }
 
     impl<B: HostImplTypes> compositor_draw::render_pass_pruning::RenderPassPruningContext
@@ -4960,7 +4960,7 @@ mod source_chunk_b {
 
     struct PrepareToDrawAdapter<'a, 'services, B: HostImplTypes> {
         host: &'a mut LayerTreeHostImpl<B>,
-        frame: &'a mut FrameData<B>,
+        frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services, B>,
     }
 
@@ -5199,7 +5199,7 @@ mod source_chunk_b {
 
     struct RenderPassPipelineAdapter<'a, 'services, B: HostImplTypes> {
         host: &'a mut LayerTreeHostImpl<B>,
-        frame: &'a mut FrameData<B>,
+        frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services, B>,
         capture_tokens: Option<BTreeSet<ViewTransitionToken>>,
         known_resource_ids: BTreeSet<ViewTransitionElementResourceId>,
@@ -5214,7 +5214,7 @@ mod source_chunk_b {
     impl<'a, 'services, B: HostImplTypes> RenderPassPipelineAdapter<'a, 'services, B> {
         fn new(
             host: &'a mut LayerTreeHostImpl<B>,
-            frame: &'a mut FrameData<B>,
+            frame: &'a mut FrameData,
             context: &'a mut HostImplContext<'services, B>,
         ) -> Self {
             Self {
@@ -5854,7 +5854,7 @@ mod source_chunk_b {
         // Source: cc/trees/layer_tree_host_impl.cc:1108-1585.
         pub fn CalculateRenderPasses(
             &mut self,
-            frame: &mut FrameData<B>,
+            frame: &mut FrameData,
             expects_to_draw: bool,
             host_context: &mut HostImplContext<'_, B>,
         ) -> DrawResult {
@@ -5875,7 +5875,7 @@ mod source_chunk_b {
         // Source: cc/trees/layer_tree_host_impl.cc:1602-1661.
         pub fn PrepareToDraw(
             &mut self,
-            frame: &mut FrameData<B>,
+            frame: &mut FrameData,
             expects_to_draw: bool,
             context: &mut HostImplContext<'_, B>,
         ) -> DrawResult {
@@ -5891,7 +5891,7 @@ mod source_chunk_b {
             .0
         }
         // Source: cc/trees/layer_tree_host_impl.cc:1663-1766.
-        pub fn RemoveRenderPasses(&mut self, frame: &mut FrameData<B>) {
+        pub fn RemoveRenderPasses(&mut self, frame: &mut FrameData) {
             compositor_draw::render_pass_pruning::RemoveUnreachableRenderPasses(
                 &mut RenderPassPruningAdapter { frame },
             );
@@ -14616,7 +14616,7 @@ mod source_chunk_d {
         for ViewTransitionSurfaceListAdapter<'_, B>
     {
         type ResourceId = crate::adapter::property_types::ViewTransitionElementResourceId;
-        type RenderPassId = <B as crate::adapter::frame_data::FrameDataTypes>::RenderPassId;
+        type RenderPassId = crate::runtime::frame::RenderPassId;
 
         fn surface_count(&self) -> usize {
             self.surface_ids.len()
@@ -14653,7 +14653,7 @@ mod source_chunk_d {
 
     struct FrameViewTransitionRequestAdapter<'a, 'services, B: HostImplTypes> {
         host: &'a mut LayerTreeHostImpl<B>,
-        frame: &'a FrameData<B>,
+        frame: &'a FrameData,
         context: &'a mut HostImplContext<'services, B>,
         metadata: &'a mut B::CompositorFrameMetadata,
         requests: Vec<Box<B::ViewTransitionRequest>>,
@@ -14669,7 +14669,7 @@ mod source_chunk_d {
     impl<'a, 'services, B: HostImplTypes> FrameViewTransitionRequestAdapter<'a, 'services, B> {
         fn new(
             host: &'a mut LayerTreeHostImpl<B>,
-            frame: &'a FrameData<B>,
+            frame: &'a FrameData,
             context: &'a mut HostImplContext<'services, B>,
             metadata: &'a mut B::CompositorFrameMetadata,
         ) -> Self {
@@ -14809,7 +14809,7 @@ mod source_chunk_d {
 
     struct CompositorMetadataAdapter<'a, 'services, B: HostImplTypes> {
         host: &'a mut LayerTreeHostImpl<B>,
-        frame: &'a FrameData<B>,
+        frame: &'a FrameData,
         context: &'a mut HostImplContext<'services, B>,
     }
 
@@ -15127,7 +15127,7 @@ mod source_chunk_d {
 
     struct RenderMetadataAdapter<'a, 'services, B: HostImplTypes> {
         host: &'a mut LayerTreeHostImpl<B>,
-        frame: &'a FrameData<B>,
+        frame: &'a FrameData,
         context: &'a mut HostImplContext<'services, B>,
     }
 
@@ -15414,14 +15414,14 @@ mod source_chunk_d {
 
     struct FrameGenerationAdapter<'a, 'services, B: HostImplTypes> {
         host: &'a mut LayerTreeHostImpl<B>,
-        frame: &'a mut FrameData<B>,
+        frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services, B>,
     }
 
     impl<'a, 'services, B: HostImplTypes> FrameGenerationAdapter<'a, 'services, B> {
         fn new(
             host: &'a mut LayerTreeHostImpl<B>,
-            frame: &'a mut FrameData<B>,
+            frame: &'a mut FrameData,
             context: &'a mut HostImplContext<'services, B>,
         ) -> Self {
             Self {
@@ -15827,7 +15827,7 @@ mod source_chunk_d {
 
     struct FrameDrawSubmissionAdapter<'a, 'services, B: HostImplTypes> {
         host: &'a mut LayerTreeHostImpl<B>,
-        frame: &'a mut FrameData<B>,
+        frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services, B>,
         compositor_frame: Option<B::Frame>,
         frame_token: u32,
@@ -15841,7 +15841,7 @@ mod source_chunk_d {
     impl<'a, 'services, B: HostImplTypes> FrameDrawSubmissionAdapter<'a, 'services, B> {
         fn new(
             host: &'a mut LayerTreeHostImpl<B>,
-            frame: &'a mut FrameData<B>,
+            frame: &'a mut FrameData,
             context: &'a mut HostImplContext<'services, B>,
         ) -> Self {
             Self {
@@ -16380,7 +16380,7 @@ mod source_chunk_d {
         // Source: cc/trees/layer_tree_host_impl.cc:2494-2661.
         pub fn MakeCompositorFrameMetadata(
             &mut self,
-            frame: &FrameData<B>,
+            frame: &FrameData,
             context: &mut HostImplContext<'_, B>,
         ) -> B::CompositorFrameMetadata {
             compositor_frame::metadata_build::BuildCompositorMetadata(
@@ -16395,7 +16395,7 @@ mod source_chunk_d {
         // Source: cc/trees/layer_tree_host_impl.cc:2663-2810.
         pub fn MakeRenderFrameMetadata(
             &mut self,
-            frame: &FrameData<B>,
+            frame: &FrameData,
             context: &mut HostImplContext<'_, B>,
         ) -> crate::cc::trees::render_frame_metadata::RenderFrameMetadata<B> {
             compositor_frame::metadata_build::BuildRenderMetadata(&mut RenderMetadataAdapter {
@@ -16408,7 +16408,7 @@ mod source_chunk_d {
         // Source: cc/trees/layer_tree_host_impl.cc:2812-3072.
         pub fn DrawLayers(
             &mut self,
-            frame: &mut FrameData<B>,
+            frame: &mut FrameData,
             context: &mut HostImplContext<'_, B>,
         ) -> Option<crate::cc::metrics::submit_info::SubmitInfo<B::EventMetricsSet>> {
             debug_assert!(self.CanDraw(context));
@@ -16455,7 +16455,7 @@ mod source_chunk_d {
         }
         pub fn GenerateCompositorFrame(
             &mut self,
-            frame: &mut FrameData<B>,
+            frame: &mut FrameData,
             context: &mut HostImplContext<'_, B>,
         ) -> B::Frame {
             compositor_frame::frame_generation::GenerateCompositorFrame(
@@ -16487,7 +16487,7 @@ mod source_chunk_d {
         // Source: cc/trees/layer_tree_host_impl.cc:3421-3433.
         pub fn DidDrawAllLayers(
             &mut self,
-            frame: &FrameData<B>,
+            frame: &FrameData,
             context: &mut HostImplContext<'_, B>,
         ) {
             for &id in &frame.will_draw_layers {
@@ -16514,7 +16514,7 @@ mod source_chunk_d {
         // Source: cc/trees/layer_tree_host_impl.cc:3435-3450.
         pub fn UpdateDisplayTree(
             &mut self,
-            frame: &mut FrameData<B>,
+            frame: &mut FrameData,
             latency_info: Vec<B::LatencyInfo>,
             tracked_element_rects: <B as crate::adapter::render_metadata::RenderFrameMetadataTypes>::TrackedElementRects,
             is_flush: bool,
@@ -16604,7 +16604,7 @@ mod source_chunk_d {
             self.tree.viewport_mobile_optimized(self.context)
         }
     }
-    impl<B: HostImplTypes> HostImplFrameLayerList for FrameData<B> {
+    impl<B: HostImplTypes> HostImplFrameLayerList for FrameData {
         fn will_draw_layers(&self) -> &[i32] {
             &self.will_draw_layers
         }

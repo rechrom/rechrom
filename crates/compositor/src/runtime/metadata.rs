@@ -48,14 +48,14 @@ impl FrameTokenGenerator {
 pub trait MetadataTypes: HostImplDTypes<TreesInVizTiming = TreesInVizTiming> {
     type MetadataValues: FrameMetadataValueTypes<
         MetadataSurfaceRange = <Self as layerize_commit::CommitTypes>::SurfaceRange,
-        MetadataSurfaceId = <Self as crate::adapter::frame_data::FrameDataTypes>::SurfaceId,
+        MetadataSurfaceId = crate::runtime::types::SurfaceId,
         MetadataDeadline = <Self as HostImplDTypes>::FrameDeadline,
         MetadataDelegatedInk = <Self as layerize_commit::CommitTypes>::DelegatedInkMetadata,
         MetadataTransition = <Self as HostImplDTypes>::TransitionDirective,
         MetadataCaptureBounds = <Self as HostImplDTypes>::RegionCaptureBounds,
         MetadataTrackedRects = <Self as crate::adapter::render_metadata::RenderFrameMetadataTypes>::TrackedElementRects,
         MetadataLatency = <Self as crate::adapter::input_services::InputHostTypes>::LatencyInfo,
-        MetadataAck = <Self as crate::adapter::frame_data::FrameDataTypes>::BeginFrameAck,
+        MetadataAck = crate::runtime::frame::BeginFrameAck,
     >;
 }
 impl<V: FrameMetadataValueTypes> HostImplFrameMetadata for CompositorFrameMetadata<V> {

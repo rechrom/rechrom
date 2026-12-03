@@ -131,7 +131,7 @@ impl HostImplBServices<CompositorTypes> for FrameBuildServices {
             .events
             .Emit("cc", format!("PrepareToDraw source_frame_number={frame}"))
     }
-    fn VerboseLogFrame(&self, frame: &FrameData<CompositorTypes>) {
+    fn VerboseLogFrame(&self, frame: &FrameData) {
         if self
             .capabilities
             .diagnostics

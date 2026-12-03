@@ -358,7 +358,6 @@ const _: fn() = || {
     fn require<
         B: HostImplTypes
             + InputHandlerTypes
-            + crate::adapter::frame_data::FrameDataTypes
             + metadata::MetadataTypes,
     >() {
     }

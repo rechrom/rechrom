@@ -1349,13 +1349,13 @@ pub trait HostImplEServices<B: HostImplTypes> {
     );
     fn TraceDidNotProduceFrame(
         &self,
-        ack: &<B as crate::adapter::frame_data::FrameDataTypes>::BeginFrameAck,
+        ack: &crate::runtime::frame::BeginFrameAck,
         reason_name: &str,
     );
     fn FrameSinkDidNotProduceFrame(
         &mut self,
         sink: HostImplFrameSinkId,
-        ack: &<B as crate::adapter::frame_data::FrameDataTypes>::BeginFrameAck,
+        ack: &crate::runtime::frame::BeginFrameAck,
         reason: crate::cc::scheduler::scheduler::FrameSkippedReason,
     );
     fn DropSavedEventMetricsForNoFrameUpdate(&mut self, manager: &mut B::EventsMetricsManager);
@@ -1718,7 +1718,7 @@ pub mod host_impl_chunk_b {
         fn AddApproximatedVisibleContentArea(&mut self, stats: HostImplRenderingStatsId, area: i64);
         fn TickWorkletAnimations(&mut self, host: &mut <B as LayerTreeTypes>::MutatorHost);
         fn TracePrepareToDraw(&self, source_frame_number: i32);
-        fn VerboseLogFrame(&self, frame: &FrameData<B>);
+        fn VerboseLogFrame(&self, frame: &FrameData);
         fn BeginMainFrameReasonScroll(&self) -> <B as LayerTreeTypes>::BeginMainFrameReason;
         // Geometry formatting operations, never cc culling/damage algorithms.
         fn RectOutset(&self, rect: &mut Rect, amount: i32);
@@ -1744,7 +1744,7 @@ pub mod host_impl_chunk_b {
         Unbounded(usize),
     }
     impl HostRenderPassLocation {
-        pub fn get<'a, B: HostImplTypes>(self, frame: &'a FrameData<B>) -> &'a B::RenderPass {
+        pub fn get<'a, B: HostImplTypes>(self, frame: &'a FrameData) -> &'a crate::runtime::owner_types::RenderPass {
             match self {
                 Self::Bounded(i) => &frame.render_passes[i],
                 Self::Unbounded(i) => &frame.unbounded_render_passes[i],
@@ -1752,8 +1752,8 @@ pub mod host_impl_chunk_b {
         }
         pub fn get_mut<'a, B: HostImplTypes>(
             self,
-            frame: &'a mut FrameData<B>,
-        ) -> &'a mut B::RenderPass {
+            frame: &'a mut FrameData,
+        ) -> &'a mut crate::runtime::owner_types::RenderPass {
             match self {
                 Self::Bounded(i) => &mut frame.render_passes[i],
                 Self::Unbounded(i) => &mut frame.unbounded_render_passes[i],
@@ -1761,11 +1761,15 @@ pub mod host_impl_chunk_b {
         }
     }
     pub struct BorrowedFrameThrottle<'a, B: HostImplTypes> {
-        frame: &'a FrameData<B>,
+        frame: &'a FrameData,
+        _family: std::marker::PhantomData<fn() -> B>,
     }
     impl<'a, B: HostImplTypes> BorrowedFrameThrottle<'a, B> {
-        pub fn new(frame: &'a FrameData<B>) -> Self {
-            Self { frame }
+        pub fn new(frame: &'a FrameData) -> Self {
+            Self {
+                frame,
+                _family: std::marker::PhantomData,
+            }
         }
     }
     impl<B: HostImplTypes> crate::adapter::throttle::ThrottleTypes for BorrowedFrameThrottle<'_, B> {

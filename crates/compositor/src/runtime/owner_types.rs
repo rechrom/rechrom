@@ -179,12 +179,12 @@ pub type PaintWorkletRecordMap = crate::adapter::picture_layer_impl::PaintWorkle
 pub type ResourceId = crate::adapter::layer_tree_impl::ResourceId;
 
 // --- viz frame values the layers append quads into. ---------------------------
-pub type RenderPass = <Cpu as crate::adapter::frame_data::FrameDataTypes>::RenderPass;
-pub type RenderPassId = <Cpu as crate::adapter::frame_data::FrameDataTypes>::RenderPassId;
-pub type SurfaceId = <Cpu as crate::adapter::frame_data::FrameDataTypes>::SurfaceId;
+pub type RenderPass = crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>;
+pub type RenderPassId = crate::runtime::frame::RenderPassId;
+pub type SurfaceId = crate::runtime::types::SurfaceId;
 pub type SharedQuadStateHandle =
-    <Cpu as crate::adapter::frame_data::FrameDataTypes>::SharedQuadStateHandle;
-pub type DrawQuadHandle = <Cpu as crate::adapter::frame_data::FrameDataTypes>::DrawQuadHandle;
+    crate::runtime::frame::SharedQuadStateHandle;
+pub type DrawQuadHandle = crate::runtime::frame::DrawQuadHandle;
 
 // --- Most-derived construction (the C++ `new XLayerImpl` result is the
 // owning LayerImpl pointer; here it is the closed CompositorLayer enum). ------

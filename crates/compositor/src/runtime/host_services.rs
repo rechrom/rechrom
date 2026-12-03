@@ -1568,7 +1568,7 @@ impl<B: HostImplTypes + PictureLayerImplTypes> HostImplEServices<B> for CpuHostS
 
     fn TraceDidNotProduceFrame(
         &self,
-        ack: &<B as crate::adapter::frame_data::FrameDataTypes>::BeginFrameAck,
+        ack: &crate::runtime::frame::BeginFrameAck,
         reason_name: &str,
     ) {
         self.begin_frame.TraceDidNotProduceFrame(ack, reason_name)
@@ -1577,7 +1577,7 @@ impl<B: HostImplTypes + PictureLayerImplTypes> HostImplEServices<B> for CpuHostS
     fn FrameSinkDidNotProduceFrame(
         &mut self,
         sink: HostImplFrameSinkId,
-        ack: &<B as crate::adapter::frame_data::FrameDataTypes>::BeginFrameAck,
+        ack: &crate::runtime::frame::BeginFrameAck,
         reason: crate::cc::scheduler::scheduler::FrameSkippedReason,
     ) {
         self.begin_frame
@@ -1950,7 +1950,7 @@ impl<B: HostImplTypes + PictureLayerImplTypes> HostImplBServices<B> for CpuHostS
         self.frame_build.TracePrepareToDraw(source_frame_number)
     }
 
-    fn VerboseLogFrame(&self, frame: &FrameData<B>) {
+    fn VerboseLogFrame(&self, frame: &FrameData) {
         self.frame_build.VerboseLogFrame(frame)
     }
 
