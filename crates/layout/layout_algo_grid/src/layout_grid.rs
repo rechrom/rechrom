@@ -1,4 +1,3 @@
-use crate::algorithms::*;
 use crate::{
     grid_data::GridPlacementData, grid_oof_placement::ComputeGridOutOfFlowItemContainingRect,
     subgrid_min_max_sizes_cache::SubgridMinMaxSizesCache,
@@ -89,9 +88,12 @@ impl LayoutGrid {
         } else {
             layout
         };
-        let item = MakeGarbageCollected(GridItemData::new_with_parent_style(
+        let item = MakeGarbageCollected(crate::grid_item::GridItemDataNewProvider(
             BlockNode::new((query as *const LayoutBox).cast_mut()),
             style,
+            style,
+            false,
+            false,
         ));
         ComputeGridOutOfFlowItemContainingRect(
             self.CachedPlacementData(),

@@ -1,4 +1,3 @@
-use crate::algorithms::*;
 use crate::{
     grid_lanes_extension::{GridLanesSizingSubtreeRequest, GridLanesSubgriddedItemsRequest},
     grid_layout_algorithm::GridLayoutAlgorithm,
@@ -25,24 +24,8 @@ use layout_geometry::geometry::{box_strut::BoxStrut, logical_size::LogicalSize};
 use layout_style::style::grid_enums::GridTrackSizingDirection::{self, *};
 
 // cpp: layoutng_grid/grid_sizing_tree_builder_impl.h:18-43
-// Source template operations required by both Grid and Grid Lanes.
-pub trait GridSizingAlgorithm {
-    fn Node(&self) -> &GridNode;
-    fn GetConstraintSpace(&self) -> &ConstraintSpace;
-    fn BorderScrollbarPadding(&self) -> &BoxStrut;
-    fn GetGridAvailableSize(&self) -> LogicalSize;
-    fn BuildSizingCollection(
-        &self,
-        direction: GridTrackSizingDirection,
-        resolver: &GridLineResolver,
-        items: &mut GridItems,
-        layout: &mut GridLayoutData,
-        constraint: SizingConstraint,
-        intrinsic: bool,
-        virtual_items: &mut *mut VirtualItems,
-    );
-    fn CreateSubgridConstraintSpace(&self, item: &SubgriddedItemData) -> ConstraintSpace;
-}
+// The source templates these builders on the algorithm for Grid and Grid
+// Lanes. Only GridLayoutAlgorithm is translated, so they take it concretely.
 
 // cpp: layoutng_grid/grid_sizing_tree_builder_impl.h:47-108
 pub fn AppendSubgriddedItems(node: &GridNode, items: &mut GridItems) {
@@ -114,13 +97,13 @@ pub fn AppendSubgriddedItems(node: &GridNode, items: &mut GridItems) {
             }
             node.AdjustSubgriddedItemSpan(item, subitem);
         }
-        items.Append(sub);
+        crate::grid_item::GridItemsAppendProvider(items, sub);
     }
 }
 
 // cpp: layoutng_grid/grid_sizing_tree_builder_impl.h:111-280
-pub fn BuildGridSizingSubtree<A: GridSizingAlgorithm>(
-    algorithm: &A,
+pub fn BuildGridSizingSubtree(
+    algorithm: &GridLayoutAlgorithm,
     resolver: &GridLineResolver,
     tree: &mut GridSizingTree,
     oof: Option<&mut HeapVector<Member<LayoutBox>>>,
@@ -301,8 +284,8 @@ pub fn BuildGridSizingSubtree<A: GridSizingAlgorithm>(
 }
 
 // cpp: layoutng_grid/grid_sizing_tree_builder_impl.h:283-299
-pub fn BuildGridSizingTree<A: GridSizingAlgorithm>(
-    algorithm: &A,
+pub fn BuildGridSizingTree(
+    algorithm: &GridLayoutAlgorithm,
     resolver: &GridLineResolver,
     oof: Option<&mut HeapVector<Member<LayoutBox>>>,
     constraint: SizingConstraint,
@@ -328,8 +311,8 @@ pub fn BuildGridSizingTree<A: GridSizingAlgorithm>(
     tree
 }
 // cpp: layoutng_grid/grid_sizing_tree_builder_impl.h:302-318
-pub fn BuildGridSizingTreeIgnoringChildren<A: GridSizingAlgorithm>(
-    algorithm: &A,
+pub fn BuildGridSizingTreeIgnoringChildren(
+    algorithm: &GridLayoutAlgorithm,
     resolver: &GridLineResolver,
     constraint: SizingConstraint,
     intrinsic: bool,
@@ -354,9 +337,9 @@ pub fn BuildGridSizingTreeIgnoringChildren<A: GridSizingAlgorithm>(
     tree
 }
 // cpp: layoutng_grid/grid_sizing_tree_builder_impl.h:322-359
-pub fn ForEachSubgrid<A: GridSizingAlgorithm>(
+pub fn ForEachSubgrid(
     subtree: &GridSizingSubtree,
-    algorithm: &A,
+    algorithm: &GridLayoutAlgorithm,
     callback: &mut dyn FnMut(&GridLayoutAlgorithm, &GridSizingSubtree, &SubgriddedItemData),
     compute_minmax: bool,
 ) {
@@ -394,9 +377,9 @@ pub fn ForEachSubgrid<A: GridSizingAlgorithm>(
     }
 }
 // cpp: layoutng_grid/grid_sizing_tree_builder_impl.h:364-380
-pub fn InitializeTrackSizesForEachSubgrid<A: GridSizingAlgorithm>(
+pub fn InitializeTrackSizesForEachSubgrid(
     subtree: &GridSizingSubtree,
-    algorithm: &A,
+    algorithm: &GridLayoutAlgorithm,
     direction: Option<GridTrackSizingDirection>,
 ) {
     ForEachSubgrid(
@@ -413,9 +396,9 @@ pub fn InitializeTrackSizesForEachSubgrid<A: GridSizingAlgorithm>(
     );
 }
 // cpp: layoutng_grid/grid_sizing_tree_builder_impl.h:385-402
-pub fn CompleteTrackSizingAlgorithmForEachSubgrid<A: GridSizingAlgorithm>(
+pub fn CompleteTrackSizingAlgorithmForEachSubgrid(
     subtree: &GridSizingSubtree,
-    algorithm: &A,
+    algorithm: &GridLayoutAlgorithm,
     direction: GridTrackSizingDirection,
     constraint: SizingConstraint,
     additional: *mut bool,
@@ -436,9 +419,9 @@ pub fn CompleteTrackSizingAlgorithmForEachSubgrid<A: GridSizingAlgorithm>(
     );
 }
 // cpp: layoutng_grid/grid_sizing_tree_builder_impl.h:407-425
-pub fn ComputeBaselineAlignmentForEachSubgrid<A: GridSizingAlgorithm>(
+pub fn ComputeBaselineAlignmentForEachSubgrid(
     subtree: &GridSizingSubtree,
-    algorithm: &A,
+    algorithm: &GridLayoutAlgorithm,
     tree: *const GridLayoutTree,
     direction: Option<GridTrackSizingDirection>,
     constraint: SizingConstraint,

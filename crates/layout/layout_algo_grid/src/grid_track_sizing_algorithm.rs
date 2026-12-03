@@ -1,4 +1,3 @@
-use crate::algorithms::*;
 use foundation::{kIndefiniteSize, LayoutUnit, MinimumValueForLength};
 use layout_base::internal::{
     grid_item::{GridItemData, GridItems},
@@ -75,7 +74,7 @@ impl GridTrackSizingAlgorithm {
             if !item.MustCachePlacementIndices(direction) {
                 continue;
             }
-            item.ComputeSetIndices(tracks);
+            crate::grid_item::GridItemDataComputeSetIndicesProvider(item, tracks);
             let indices = *item.RangeIndices(direction);
             let properties = if direction == kForColumns {
                 &mut item.column_span_properties

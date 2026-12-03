@@ -1,4 +1,3 @@
-use crate::algorithms::*;
 use crate::{
     grid_data::GridPlacementData, grid_layout_algorithm::GridLayoutAlgorithm,
     grid_line_resolver::GridLineResolver, grid_placement::GridPlacement,
@@ -160,7 +159,7 @@ impl GridNode {
                 continue;
             }
             debug_assert!(child.IsBlock());
-            let item = MakeGarbageCollected(GridItemData::new(
+            let item = MakeGarbageCollected(crate::grid_item::GridItemDataNewProvider(
                 BlockNode::new(child.GetLayoutBox()),
                 parent,
                 root,
@@ -178,7 +177,7 @@ impl GridNode {
             child = child.NextSibling();
         }
         if sort {
-            items.SortByOrderProperty();
+            crate::grid_item::GridItemsSortByOrderPropertyProvider(items);
         }
         #[cfg(debug_assertions)]
         if !cached.is_null() {
@@ -216,8 +215,8 @@ impl GridNode {
         item: &mut GridItemData,
         layout: &mut GridLayoutData,
     ) {
-        item.ComputeSetIndices(unsafe { &*layout.Columns() });
-        item.ComputeSetIndices(unsafe { &*layout.Rows() });
+        crate::grid_item::GridItemDataComputeSetIndicesProvider(item, unsafe { &*layout.Columns() });
+        crate::grid_item::GridItemDataComputeSetIndicesProvider(item, unsafe { &*layout.Rows() });
     }
     // cpp: layoutng_grid/grid_node.cc:208-228
     pub fn ComputeSubgridMinMaxSizes(

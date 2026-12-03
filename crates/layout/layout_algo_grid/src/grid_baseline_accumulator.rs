@@ -1,4 +1,3 @@
-use crate::grid_layout_utils::BaselineAccumulator;
 use font_engine::FontBaseline;
 use foundation::LayoutUnit;
 use layout_base::internal::grid_item::GridItemData;
@@ -173,24 +172,5 @@ impl GridBaselineAccumulator {
             }
         }
         self.last_fallback_baseline_.as_ref().map(|b| b.baseline)
-    }
-}
-impl BaselineAccumulator for GridBaselineAccumulator {
-    // cpp: layoutng_grid/grid_baseline_accumulator.h:30-36
-    fn Accumulate(
-        &mut self,
-        item: &GridItemData,
-        fragment: &LogicalBoxFragment,
-        block_offset: LayoutUnit,
-        _item_stacking_position: LayoutUnit,
-        _item_moved_to_earlier_opening: bool,
-    ) {
-        self.AccumulateItem(item, fragment, block_offset);
-    }
-    fn FirstBaseline(&self) -> Option<LayoutUnit> {
-        GridBaselineAccumulator::FirstBaseline(self)
-    }
-    fn LastBaseline(&self) -> Option<LayoutUnit> {
-        GridBaselineAccumulator::LastBaseline(self)
     }
 }

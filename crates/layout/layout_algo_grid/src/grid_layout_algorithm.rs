@@ -1,4 +1,3 @@
-use crate::algorithms::*;
 use crate::{
     grid_baseline_accumulator::GridBaselineAccumulator,
     grid_break_token_data::{GridBreakTokenData, GridItemPlacementData},
@@ -122,32 +121,10 @@ impl RelayoutAlgorithm<GridNode> for GridLayoutAlgorithm {
         unsafe { &*(base as *const _ as *const Self) }
     }
 }
-impl GridSizingAlgorithm for GridLayoutAlgorithm {
-    fn Node(&self) -> &GridNode {
-        self.base.Node()
-    }
-    fn GetConstraintSpace(&self) -> &ConstraintSpace {
-        self.base.GetConstraintSpace()
-    }
-    fn BorderScrollbarPadding(&self) -> &BoxStrut {
-        self.base.BorderScrollbarPadding()
-    }
-    fn GetGridAvailableSize(&self) -> LogicalSize {
-        self.grid_available_size_
-    }
-    fn BuildSizingCollection(
-        &self,
-        d: GridTrackSizingDirection,
-        r: &GridLineResolver,
-        i: &mut GridItems,
-        l: &mut GridLayoutData,
-        c: SizingConstraint,
-        n: bool,
-        v: &mut *mut VirtualItems,
-    ) {
-        GridLayoutAlgorithm::BuildSizingCollection(self, d, r, i, l, c, n, v);
-    }
-    fn CreateSubgridConstraintSpace(&self, item: &SubgriddedItemData) -> ConstraintSpace {
+impl GridLayoutAlgorithm {
+    // The subgrid constraint space the sizing-tree builder templates ask the
+    // algorithm for (cpp: layoutng_grid/grid_sizing_tree_builder_impl.h:18-43).
+    pub fn CreateSubgridConstraintSpace(&self, item: &SubgriddedItemData) -> ConstraintSpace {
         self.CreateConstraintSpaceForLayout(
             item,
             std::ptr::null(),
@@ -774,7 +751,7 @@ impl GridLayoutAlgorithm {
         } else {
             0
         };
-        let mut builder = GridRangeBuilder::new(
+        let mut builder = crate::grid_track_collection_style::GridRangeBuilderNew(
             self.Style(),
             direction,
             resolver.AutoRepetitions(direction),
@@ -1004,7 +981,7 @@ impl GridLayoutAlgorithm {
                 let mut it = unsafe { &mut *items }.begin();
                 let end = unsafe { &mut *items }.end();
                 while it.NotEqual(&end) {
-                    unsafe { &mut *it.Get() }.ComputeSetIndices(tracks);
+                    crate::grid_item::GridItemDataComputeSetIndicesProvider(unsafe { &mut *it.Get() }, tracks);
                     it.Advance();
                 }
             } else {
@@ -1059,7 +1036,11 @@ impl GridLayoutAlgorithm {
         debug_assert!(subtree.HasValidRootFor(self.Node()));
         let style = self.Style();
         let tracks = unsafe { &mut *(*subtree.LayoutData()).SizingCollection(direction) };
-        tracks.BuildSets(style, &self.grid_available_size_);
+        crate::grid_track_collection_style::GridSizingTrackCollectionBuildSets(
+            tracks,
+            style,
+            &self.grid_available_size_,
+        );
         AccommodateSubgridExtraMargins(subtree, tracks, direction);
         GridTrackSizingAlgorithm::new(
             style,
@@ -1407,8 +1388,8 @@ impl GridLayoutAlgorithm {
         let mut inline = LayoutUnit::default();
         let mut block = LayoutUnit::default();
         let mut area = LogicalSize::new(
-            item.CalculateAvailableSize(item.Columns(Some(mode)), &mut inline),
-            item.CalculateAvailableSize(item.Rows(Some(mode)), &mut block),
+            crate::grid_item::GridItemDataCalculateAvailableSizeProvider(item, item.Columns(Some(mode)), &mut inline),
+            crate::grid_item::GridItemDataCalculateAvailableSizeProvider(item, item.Rows(Some(mode)), &mut block),
         );
         if let Some(out) = area_out {
             out.offset = LogicalOffset::new(inline, block);
@@ -1462,10 +1443,10 @@ impl GridLayoutAlgorithm {
         let mode = self.GetConstraintSpace().GetWritingMode();
         if direction == kForColumns {
             area.block_size =
-                item.CalculateAvailableSize(item.Rows(Some(mode)), std::ptr::null_mut());
+                crate::grid_item::GridItemDataCalculateAvailableSizeProvider(item, item.Rows(Some(mode)), std::ptr::null_mut());
         } else {
             area.inline_size =
-                item.CalculateAvailableSize(item.Columns(Some(mode)), std::ptr::null_mut());
+                crate::grid_item::GridItemDataCalculateAvailableSizeProvider(item, item.Columns(Some(mode)), std::ptr::null_mut());
         }
         let mut fixed = if item.IsSubgrid() {
             ShrinkLogicalSize(
@@ -2313,9 +2294,12 @@ impl GridLayoutAlgorithm {
             ShrinkLogicalSize(total_size, &border_scrollbar),
         );
         for child in oofs {
-            let item = MakeGarbageCollected(GridItemData::new_with_parent_style(
+            let item = MakeGarbageCollected(crate::grid_item::GridItemDataNewProvider(
                 BlockNode::new(child.Get()),
                 style,
+                style,
+                false,
+                false,
             ));
             let item_ref = unsafe { &mut *item };
             debug_assert!(item_ref.IsOutOfFlow());

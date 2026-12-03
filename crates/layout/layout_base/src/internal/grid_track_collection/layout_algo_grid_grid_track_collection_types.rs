@@ -231,8 +231,7 @@ impl GridRangeBuilder {
     // cpp: layoutng/internal/grid_track_collection.h:125-128
     // The ComputedStyle constructor is grid code
     // (layoutng_grid/grid_track_collection_style.cc) only the grid package
-    // calls: `layout_algo_grid::grid_track_collection_style::
-    // GridRangeBuilderStyleAlgorithms`.
+    // calls: `layout_algo_grid::grid_track_collection_style::GridRangeBuilderNew`.
 
     // cpp: layoutng/internal/grid_track_collection.h:159-162
     pub fn new_from_tracks(
@@ -807,9 +806,8 @@ impl GridSizingTrackCollection {
     }
 
     // BuildSets(const ComputedStyle&, ...) is grid code
-    // (layoutng_grid/grid_track_collection_style.cc:43-58): the extension trait
-    // `layout_algo_grid::grid_track_collection_style::
-    // GridSizingTrackCollectionStyleAlgorithms`.
+    // (layoutng_grid/grid_track_collection_style.cc:43-58):
+    // `layout_algo_grid::grid_track_collection_style::GridSizingTrackCollectionBuildSets`.
 
     pub fn SetIndefiniteGrowthLimitsToBaseSize(&mut self) {
         unsafe { GridSizingTrackCollectionSetIndefiniteGrowthLimitsToBaseSize(self) }

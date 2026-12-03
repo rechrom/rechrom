@@ -239,8 +239,8 @@ impl GridItemData {
     // The constructor and SetAlignmentFallback, UpdateSpan, ComputeSetIndices,
     // ComputeOutOfFlowItemPlacement and CalculateAvailableSize
     // (layoutng/internal/grid_item.h:37-107) are grid algorithms
-    // (layoutng_grid/grid_item.cc) that only the grid package calls:
-    // `layout_algo_grid::grid_item::GridItemDataAlgorithms`.
+    // (layoutng_grid/grid_item.cc) that only the grid package calls, as the
+    // `GridItemData*Provider` functions of `layout_algo_grid::grid_item`.
 
     // cpp: layoutng/internal/grid_item.h:58-87
     pub fn Alignment(&self, direction: GridTrackSizingDirection) -> AxisEdge {
@@ -609,7 +609,7 @@ impl GridItems {
         self.item_data_.len() as u32
     }
     // Append and SortByOrderProperty (grid_item.cc:471-480) are grid
-    // algorithms: `layout_algo_grid::grid_item::GridItemsAlgorithms`.
+    // algorithms: the `GridItems*Provider` functions of `layout_algo_grid::grid_item`.
 
     // cpp: layoutng/internal/grid_item.h:526-535
     pub fn AppendItem(&mut self, new_item_data: *mut GridItemData) {

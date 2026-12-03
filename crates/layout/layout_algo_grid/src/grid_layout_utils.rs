@@ -1,4 +1,3 @@
-use crate::algorithms::*;
 use crate::{
     grid_node::GridNode,
     grid_sizing_tree::{GridSizingSubtree, SubgriddedItemData},
@@ -43,21 +42,6 @@ use layout_style::style::{
     grid_track_list::{GridTrackList, GridTrackRepeatType},
     grid_track_size::{GridTrackSize, GridTrackSizeHashTraits},
 };
-
-// cpp: layoutng_grid/grid_layout_utils.h:72-91
-// C++ virtual calls map to an object-safe trait with the same required methods.
-pub trait BaselineAccumulator {
-    fn Accumulate(
-        &mut self,
-        item: &GridItemData,
-        fragment: &LogicalBoxFragment,
-        block_offset: LayoutUnit,
-        item_stacking_position: LayoutUnit,
-        item_moved_to_earlier_opening: bool,
-    );
-    fn FirstBaseline(&self) -> Option<LayoutUnit>;
-    fn LastBaseline(&self) -> Option<LayoutUnit>;
-}
 
 // cpp: layoutng_grid/grid_layout_utils.h:41-48
 // cpp: layoutng_grid/grid_layout_utils.cc:30-56
@@ -234,7 +218,7 @@ pub fn StoreItemBaseline(
     layout: &mut GridLayoutData,
     item: &mut GridItemData,
 ) {
-    item.SetAlignmentFallback(direction, fragment.FirstBaseline().is_none());
+    crate::grid_item::GridItemDataSetAlignmentFallbackProvider(item, direction, fragment.FirstBaseline().is_none());
     let baseline = GetLogicalBaseline(fragment, font, item.IsLastBaselineSpecified(direction));
     SetTrackBaseline(item, direction, extra + baseline, layout);
 }
@@ -253,7 +237,7 @@ pub fn MeasureAndStoreItemBaseline(
     let fragment = LogicalBoxFragment::new(item.BaselineWritingDirection(direction), unsafe {
         &*physical
     });
-    item.SetAlignmentFallback(direction, fragment.FirstBaseline().is_none());
+    crate::grid_item::GridItemDataSetAlignmentFallbackProvider(item, direction, fragment.FirstBaseline().is_none());
     if !item.IsBaselineAligned(direction) {
         return;
     }
@@ -816,7 +800,11 @@ pub fn InitializeTrackCollection(
         ));
         return;
     }
-    unsafe { &mut *layout.SizingCollection(direction) }.BuildSets(style, &available);
+    crate::grid_track_collection_style::GridSizingTrackCollectionBuildSets(
+        unsafe { &mut *layout.SizingCollection(direction) },
+        style,
+        &available,
+    );
 }
 // cpp: layoutng_grid/grid_layout_utils.cc:943-950
 pub fn HasBlockSizeDependentGridItem(items: &GridItems) -> bool {
