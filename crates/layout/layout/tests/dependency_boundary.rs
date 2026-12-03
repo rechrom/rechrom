@@ -57,7 +57,17 @@ fn only_the_facade_depends_on_layout_internals() {
             continue;
         }
         let text = std::fs::read_to_string(&manifest).unwrap();
+        // Test binaries link `layout_base` with its translation feature as a
+        // dev-dependency; like tools/crate_ladder, only production edges count.
+        let mut dev_section = false;
         for (number, line) in text.lines().enumerate() {
+            if line.trim_start().starts_with('[') {
+                dev_section = line.contains("dev-dependencies");
+                continue;
+            }
+            if dev_section {
+                continue;
+            }
             if let Some(internal) = names_internal_crate(line) {
                 violations.push(format!("{relative}:{}: {internal}: {}", number + 1, line.trim()));
             }
