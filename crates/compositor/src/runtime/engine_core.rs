@@ -9,7 +9,6 @@ use super::{
     host_services::{CpuHostServices, HostInit},
     layer_tree_frame_sink_endpoint::FrameSinkEndpoint,
     resources::RasterReturnedResource,
-    skia::SkRegion,
 };
 use compositor_scheduler::begin_frame::BeginFrameArgs;
 use compositor_trees::cc::trees::client_layer_tree_host_impl::services::ClientHostContext;
@@ -307,7 +306,6 @@ impl crate::cc::scheduler::scheduler::SchedulerClient for EngineCore {
         // BeginMainFrame to the main thread. NotifyBeginMainFrameStarted
         // follows with the main start time (proxy_impl.cc:318,440).
         let _ = scheduler;
-        self.lifecycle.DidBeginMainFrame();
         self.SendBeginMainFrame(args);
     }
     fn ScheduledActionDrawIfPossible(&mut self, scheduler: &mut Scheduler) -> DrawResult {

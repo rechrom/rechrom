@@ -5,14 +5,12 @@
 //! - cc/mojo_embedder/async_layer_tree_frame_sink.cc:128-134,162
 //! - components/viz/client/client_resource_provider.cc:275-407
 //!
-//! A submitted frame is moved once into `FrameOutput`. The endpoint and the
-//! ResourcePool share one `RasterClientResources` allocation, so there is one
-//! import/export table and no resource snapshot or parallel bundle.
+//! A submitted frame is moved once into `FrameOutput`. The Host's
+//! ClientResourceProvider is created by CoreServices over the one
+//! `RasterClientResources` table; the endpoint keeps no second handle to it.
 
 use super::{
-    client_resources::RasterClientResources,
     frame_sink::{FrameOutput, FrameSink, OutputFrameSink},
-    host_owners::ClientResourceProvider,
     host_types::UnboundedClientIdentity,
     types::LocalSurfaceId,
 };
@@ -26,20 +24,15 @@ use crate::CompositorFrameSubmission;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-type BeginFrameSource = Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>;
-
 pub(crate) struct FrameSinkEndpoint {
     id: HostImplFrameSinkId,
     sink: FrameSink,
     output: FrameOutput<CompositorFrameSubmission>,
-    resources: RasterClientResources,
-    begin_frame_source: Option<BeginFrameSource>,
     source_frame_number: i32,
-    current_local_surface_id: LocalSurfaceId,
 }
 
 impl FrameSinkEndpoint {
-    pub(crate) fn new(id: HostImplFrameSinkId, resources: RasterClientResources) -> Self {
+    pub(crate) fn new(id: HostImplFrameSinkId) -> Self {
         assert_ne!(id.0, 0, "native frame-sink identity is non-null");
         let output = FrameOutput::default();
         let sink = FrameSink::new(Box::new(OutputFrameSink::new(output.clone())));
@@ -47,19 +40,12 @@ impl FrameSinkEndpoint {
             id,
             sink,
             output,
-            resources,
-            begin_frame_source: None,
             source_frame_number: 0,
-            current_local_surface_id: LocalSurfaceId::default(),
         }
     }
 
     pub(crate) fn id(&self) -> HostImplFrameSinkId {
         self.id
-    }
-
-    pub(crate) fn SetBeginFrameSource(&mut self, source: Option<BeginFrameSource>) {
-        self.begin_frame_source = source;
     }
 
     pub(crate) fn LayerTreeFrameSink(&self) -> &FrameSink {
@@ -75,12 +61,7 @@ impl FrameSinkEndpoint {
     }
 
     pub(crate) fn SetCurrentLocalSurfaceId(&mut self, id: &LocalSurfaceId) {
-        self.current_local_surface_id = *id;
         self.sink.SetLocalSurfaceId(id);
-    }
-
-    pub(crate) fn current_local_surface_id(&self) -> LocalSurfaceId {
-        self.current_local_surface_id
     }
 
     pub(crate) fn SubmitCompositorFrame(
@@ -94,18 +75,6 @@ impl FrameSinkEndpoint {
 
     pub(crate) fn TakeFrame(&self) -> Option<CompositorFrameSubmission> {
         self.output.Take()
-    }
-
-    pub(crate) fn HasFrame(&self) -> bool {
-        !self.output.IsEmpty()
-    }
-
-    pub(crate) fn CreateClientResourceProvider(&self) -> ClientResourceProvider {
-        ClientResourceProvider(Box::new(self.resources.clone()))
-    }
-
-    pub(crate) fn resources(&self) -> &RasterClientResources {
-        &self.resources
     }
 }
 
@@ -124,7 +93,11 @@ impl HostFrameSinkOperations for FrameSinkEndpoint {
         {
             return false;
         }
-        client.SetBeginFrameSource(self.begin_frame_source.as_ref());
+        // AsyncLayerTreeFrameSink::BindToClient hands the client its external
+        // or synthetic BeginFrameSource (async_layer_tree_frame_sink.cc). The
+        // embedding drives BeginFrames into the Engine directly, so this sink
+        // owns no source.
+        client.SetBeginFrameSource(None);
         true
     }
 

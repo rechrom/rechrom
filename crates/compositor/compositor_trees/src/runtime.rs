@@ -24,7 +24,7 @@ pub mod layer;
 pub mod layer_context;
 pub mod layer_list;
 pub mod metadata;
-pub mod owner_types;
+pub mod layer_factory;
 pub mod paint;
 pub mod raster_execution;
 pub mod raster_resources;

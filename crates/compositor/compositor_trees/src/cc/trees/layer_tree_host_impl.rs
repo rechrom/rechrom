@@ -136,12 +136,6 @@ fn VerboseLogEnabled(services: &(impl HostImplDebugServices + ?Sized)) -> bool {
         .GetClientNameForMetrics()
         .is_some_and(|name| name == "Renderer")
 }
-// Source: cc/trees/layer_tree_host_impl.cc:254-257
-fn ClientNameForVerboseLog(services: &(impl HostImplDebugServices + ?Sized)) -> &str {
-    services
-        .GetClientNameForMetrics()
-        .unwrap_or("<unknown client>")
-}
 // Source: cc/trees/layer_tree_host_impl.cc:259-281
 fn ShouldDumpCompositorFrame(
     services: &(impl HostImplDebugServices + ?Sized),
@@ -172,26 +166,6 @@ fn ShouldDumpCompositorFrame(
         }
     }
     true
-}
-// Source: cc/trees/layer_tree_host_impl.cc:283-299
-fn DoDumpCompositorFrame(
-    services: &(impl HostImplDebugServices + ?Sized),
-    data: &str,
-    client: bool,
-    viz: bool,
-    token: u32,
-) {
-    let prefix;
-    if client {
-        prefix = "compositor_frame_client_";
-    } else if viz {
-        prefix = "compositor_frame_viz_";
-    } else {
-        return;
-    }
-    let filename = format!("{prefix}{token}.txt");
-    let result = services.WriteFileInCurrentDirectory(&filename, data);
-    assert!(result);
 }
 // Source: cc/trees/layer_tree_host_impl.cc:301-304
 pub struct HeuristicFixedOrStickyOccluder {
@@ -2851,26 +2825,6 @@ impl ScrollbarAnimationControllerClient for HostImplScrollbarClient<'_, '_> {
 }
 
 impl LayerTreeHostImpl {
-    fn WithScrollbarAnimationClient<SkRegion>(
-        &mut self,
-        context: &mut HostImplContext<'_>,
-        callback: impl FnOnce(
-            &LayerTreeSettings,
-            &mut dyn ScrollbarAnimationControllerClient<
-                Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
-            >,
-        ) -> SkRegion,
-    ) -> SkRegion {
-        let mut client = HostImplScrollbarClient {
-            active_tree: self.active_tree_.as_mut().unwrap(),
-            settings: &self.settings_,
-            delegate: self.delegate_,
-            events: &mut self.events_metrics_manager_,
-            latency_monitors: &self.latency_info_swap_promise_monitor_,
-            context,
-        };
-        callback(&self.settings_, &mut client)
-    }
     fn WithScrollbarAnimationControllers<SkRegion>(
         &mut self,
         context: &mut HostImplContext<'_>,
@@ -2915,33 +2869,6 @@ impl LayerTreeHostImpl {
             .and_then(|key| self.scrollbar_animation_controllers_.get_mut(&key))
             .and_then(Option::as_deref_mut);
         callback(controller, &mut client)
-    }
-    fn WithScrollbarFlashControllers<SkRegion>(
-        &mut self,
-        context: &mut HostImplContext<'_>,
-        callback: impl FnOnce(
-            &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
-            &mut HashSet<ElementId>,
-            &mut BTreeSet<ElementId>,
-            &mut dyn ScrollbarAnimationControllerClient<
-                Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
-            >,
-        ) -> SkRegion,
-    ) -> SkRegion {
-        let mut client = HostImplScrollbarClient {
-            active_tree: self.active_tree_.as_mut().unwrap(),
-            settings: &self.settings_,
-            delegate: self.delegate_,
-            events: &mut self.events_metrics_manager_,
-            latency_monitors: &self.latency_info_swap_promise_monitor_,
-            context,
-        };
-        callback(
-            &mut self.scrollbar_animation_controllers_,
-            &mut self.flashed_scrollbars_,
-            &mut self.previously_visible_scrollable_elements_,
-            &mut client,
-        )
     }
 }
 

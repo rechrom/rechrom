@@ -145,9 +145,12 @@ impl HostUIResourceServices for UiResourceServices {
             synchronization_type: RasterSynchronizationType::SyncToken,
         }
     }
-    fn OnCanDrawStateChanged(&mut self, delegate: HostImplDelegateId, can_draw: bool) {
+    // ProxyImpl::OnCanDrawStateChanged (proxy_impl.cc) passes the value to
+    // Scheduler::SetCanDraw. The mailbox delivers later, so the consumer
+    // re-reads CanDraw from the resident Host instead of carrying this value.
+    fn OnCanDrawStateChanged(&mut self, delegate: HostImplDelegateId, _can_draw: bool) {
         self.capabilities.resource_effects.Push(
-            super::resource_events::ResourceEffect::CanDrawStateChanged { delegate, can_draw },
+            super::resource_events::ResourceEffect::CanDrawStateChanged { delegate },
         )
     }
     fn NotifyLatencyInfoSwapPromiseMonitor(

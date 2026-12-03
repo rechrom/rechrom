@@ -96,11 +96,11 @@ impl HostImplCServices for ResourceServices {
     fn LayerContextSetTargetLocalSurfaceId(&mut self, c: &mut LayerContext, id: &LocalSurfaceId) {
         c.0.SetTargetLocalSurfaceId(id)
     }
-    fn DelegateNotifyReadyToActivate(&mut self, d: HostImplDelegateId) {
-        self.capabilities.lifecycle.NotifyReadyToActivate(d)
+    fn DelegateNotifyReadyToActivate(&mut self, _: HostImplDelegateId) {
+        self.capabilities.lifecycle.NotifyReadyToActivate()
     }
-    fn DelegateNotifyReadyToDraw(&mut self, d: HostImplDelegateId) {
-        self.capabilities.lifecycle.NotifyReadyToDraw(d)
+    fn DelegateNotifyReadyToDraw(&mut self, _: HostImplDelegateId) {
+        self.capabilities.lifecycle.NotifyReadyToDraw()
     }
     fn UpdateDisplayTile(
         &mut self,
@@ -114,8 +114,8 @@ impl HostImplCServices for ResourceServices {
     ) {
         panic!("TreesInViz display-tile transport is not configured for the CPU compositor")
     }
-    fn DelegateDidReceiveCompositorFrameAckOnImplThread(&mut self, d: HostImplDelegateId) {
-        self.capabilities.lifecycle.DidReceiveCompositorFrameAck(d)
+    fn DelegateDidReceiveCompositorFrameAckOnImplThread(&mut self, _: HostImplDelegateId) {
+        self.capabilities.lifecycle.DidReceiveCompositorFrameAck()
     }
     fn PresentationFeedbackFailed(&self, d: &FrameTimingDetails) -> bool {
         d.presentation_feedback.flags & (1 << 4) != 0
@@ -174,10 +174,10 @@ impl HostImplCServices for ResourceServices {
     ) {
         t.0.FrameTrackersNotifyPauseFrameProduction()
     }
-    fn DelegateOnDrawForLayerTreeFrameSink(&mut self, d: HostImplDelegateId, r: bool, s: bool) {
+    fn DelegateOnDrawForLayerTreeFrameSink(&mut self, _: HostImplDelegateId, r: bool, s: bool) {
         self.capabilities
             .lifecycle
-            .OnDrawForLayerTreeFrameSink(d, r, s)
+            .OnDrawForLayerTreeFrameSink(r, s)
     }
     fn DelegateNotifyTransitionRequestFinished(
         &mut self,
@@ -245,8 +245,8 @@ impl HostPictureRedrawServices for PictureReleaseServices {
     fn SaveActiveEventMetrics(&mut self, m: &mut EventsMetricsManager) {
         m.0.SaveActiveEventMetrics()
     }
-    fn DelegateSetNeedsRedrawOnImplThread(&mut self, d: HostImplDelegateId) {
-        self.capabilities.lifecycle.SetNeedsRedraw(d)
+    fn DelegateSetNeedsRedrawOnImplThread(&mut self, _: HostImplDelegateId) {
+        self.capabilities.lifecycle.SetNeedsRedraw()
     }
 }
 impl HostPictureReleaseServices for PictureReleaseServices {

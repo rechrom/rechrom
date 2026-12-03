@@ -159,10 +159,10 @@ impl HostImplResourceReturnServices for HostFrameSinkCallbacks {
 impl HostFrameSinkCallbackServices for HostFrameSinkCallbacks {
     fn DelegateSetBeginFrameSource(
         &mut self,
-        delegate: compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplDelegateId,
+        _delegate: compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplDelegateId,
         source: Option<&Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
     ) {
-        self.lifecycle.SetBeginFrameSource(delegate, source)
+        self.lifecycle.SetBeginFrameSource(source)
     }
 }
 
@@ -324,13 +324,13 @@ impl HostImplGServices for HostFrameSinkServices {
     }
     fn DelegateNotifyImageDecodeRequestFinished(
         &mut self,
-        delegate: HostImplDelegateId,
+        _delegate: HostImplDelegateId,
         request_id: i32,
         speculative: bool,
         succeeded: bool,
     ) {
         self.lifecycle
-            .ImageDecodeRequestFinished(delegate, request_id, speculative, succeeded)
+            .ImageDecodeRequestFinished(request_id, speculative, succeeded)
     }
     fn MutatorTakeTimeUpdatedEvents(
         &mut self,
@@ -340,8 +340,8 @@ impl HostImplGServices for HostFrameSinkServices {
         self.CheckAnimationOwner(host);
         self.animations.TakeTimeUpdatedEvents(events)
     }
-    fn DelegateClearHistory(&mut self, delegate: HostImplDelegateId) {
-        self.lifecycle.ClearHistory(delegate)
+    fn DelegateClearHistory(&mut self, _delegate: HostImplDelegateId) {
+        self.lifecycle.ClearHistory()
     }
     fn DelegateCommitDurationSampleCountForTesting(&self, _delegate: HostImplDelegateId) -> usize {
         // Source: cc/trees/proxy_impl.cc:1078-1080. The scheduler and this
@@ -435,15 +435,17 @@ impl HostImplGServices for HostFrameSinkServices {
             disallow_non_exact_reuse,
         ))
     }
+    // ProxyImpl::DidObserveFirstScrollDelay (proxy_impl.cc:768-777) posts
+    // these values to ProxyMain; ImplToMain has no such task yet, so the
+    // Engine reports the effect as not ready instead of dropping it.
     fn DelegateDidObserveFirstScrollDelay(
         &mut self,
-        delegate: HostImplDelegateId,
-        frame: i32,
-        delay: TimeDelta,
-        timestamp: compositor_scheduler::TimeTicks,
+        _delegate: HostImplDelegateId,
+        _frame: i32,
+        _delay: TimeDelta,
+        _timestamp: compositor_scheduler::TimeTicks,
     ) {
-        self.lifecycle
-            .FirstScrollDelay(delegate, frame, delay, timestamp)
+        self.lifecycle.FirstScrollDelay()
     }
     fn MutatorImplOnlyAutoScrollAnimationCreate(
         &mut self,
@@ -562,13 +564,14 @@ impl HostImplGServices for HostFrameSinkServices {
     }
     fn DelegateReturnResource(
         &mut self,
-        delegate: HostImplDelegateId,
+        _delegate: HostImplDelegateId,
         resource: RasterReturnedResource,
     ) {
-        self.lifecycle.ReturnResource(delegate, resource)
+        self.lifecycle.ReturnResource(resource)
     }
-    fn FrameSinkNotifyNewLocalSurfaceIdExpectedWhilePaused(&mut self, sink: HostImplFrameSinkId) {
-        self.lifecycle.NewLocalSurfaceIdExpectedWhilePaused(sink)
+    // The Host has one frame sink, this Engine's endpoint.
+    fn FrameSinkNotifyNewLocalSurfaceIdExpectedWhilePaused(&mut self, _sink: HostImplFrameSinkId) {
+        self.lifecycle.NewLocalSurfaceIdExpectedWhilePaused()
     }
 }
 

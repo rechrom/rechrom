@@ -710,11 +710,8 @@ impl LayerTreeImpl {
             }
         }
     }
-    // Source: cc/trees/layer_tree_impl.cc:311-321.
-    fn UpdateViewportScrollbarGeometries(&mut self, context: &mut LayerTreeContext<'_>) {
-        self.UpdateViewportScrollbarGeometriesWithHost(context.host)
-    }
-    // Source: cc/trees/layer_tree_impl.cc:311-321.
+    // Source: cc/trees/layer_tree_impl.cc:311-321. Its source callers
+    // (cc:580, cc:1642) call this host-borrowing entry.
     pub fn UpdateViewportScrollbarGeometriesWithHost<
         H: mutation::LayerTreeScrollHost + ?Sized,
     >(
@@ -2730,12 +2727,8 @@ impl LayerTreeImpl {
         #[cfg(debug_assertions)]
         debug_assert!(property_count <= 1);
     }
-    // Source: cc/trees/layer_tree_impl.cc:1424-1431.
-    fn UpdatePageScaleNode(&mut self, context: &LayerTreeContext<'_>) {
-        self.UpdatePageScaleNodeWithHost(&*context.host)
-    }
-    // Borrow-only capability entry; the source body is shared with the context entry.
-    // Source: cc/trees/layer_tree_impl.cc:1424-1431.
+    // Source: cc/trees/layer_tree_impl.cc:1424-1431. Its source caller
+    // (cc:1637) calls this host-borrowing entry.
     pub fn UpdatePageScaleNodeWithHost<H: mutation::LayerTreeScaleHost + ?Sized>(
         &mut self,
         host: &H,
@@ -4003,20 +3996,8 @@ impl LayerTreeImpl {
         );
         state.closest_match
     }
-    // Source: cc/trees/layer_tree_impl.cc:2783-2818.
-    fn FindLayerThatIsHitByPointInEventHandlerRegion(
-        &mut self,
-        touch: &RectF,
-        kind: EventHandlerRegion,
-        c: &mut LayerTreeContext<'_>,
-    ) -> Option<&crate::runtime::layer::CompositorLayer> {
-        self.FindLayerThatIsHitByPointInEventHandlerRegionWithHost(
-            touch,
-            kind,
-            &mut draw_host::LayerTreeDrawHostRef(c.host),
-        )
-    }
-    // Borrow-only entry; the canonical source body is shared with the full host.
+    // Source: cc/trees/layer_tree_impl.cc:2783-2818. Its source callers
+    // (cc:2802, cc:2816) call this host-borrowing entry.
     pub fn FindLayerThatIsHitByPointInEventHandlerRegionWithHost(
         &mut self,
         touch: &RectF,
@@ -5185,17 +5166,7 @@ impl<H: mutation::LayerTreeScrollHost + ?Sized>
         RequestShowScrollbarsCore(self.id, id, self.host, self.show_requests);
     }
 }
-struct LayerTreeHostScrollbarStyle<'a>(&'a dyn LayerTreeHost);
-impl compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryStyle
-    for LayerTreeHostScrollbarStyle<'_>
-{
-    fn ScrollbarAnimator(&self) -> ScrollbarAnimator {
-        self.0.settings().scrollbar_animator()
-    }
-    fn IsFluentOverlayScrollbarEnabled(&self) -> bool {
-        self.0.settings().enable_fluent_overlay_scrollbar()
-    }
-}
+
 // Source: cc/trees/layer_tree_impl.cc:1148-1152. Same source body shared by
 // the resident-tree entry and the disjoint scroll callback fields.
 fn RequestShowScrollbarsCore<H: mutation::LayerTreeScrollHost + ?Sized>(

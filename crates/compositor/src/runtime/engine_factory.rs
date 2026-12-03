@@ -31,7 +31,7 @@ use super::{
     render::{RenderConfig, RenderServices},
     resource_events::ResourceEffects,
     resource_services::{PictureReleaseServices, ResourceServices},
-    scheduler_services::{EngineSchedulerHost, SchedulerConfig, SchedulerEffects, TimingHistory},
+    scheduler_services::{EngineSchedulerHost, SchedulerConfig, SchedulerEffects},
     scrollbar::ScrollbarLayerServices,
     services::{
         BrowserControlsServices, DiagnosticConfig, DiagnosticServices, EventSink, InputConfig,
@@ -83,7 +83,6 @@ pub(crate) struct FactoryCapabilities {
     pub frame_trace_categories: std::collections::BTreeSet<String>,
     pub events: Arc<dyn EventSink>,
     pub lifecycle: Arc<HostLifecycle>,
-    pub resources: RasterClientResources,
     pub frame_sink: Arc<Mutex<FrameSinkEndpoint>>,
     pub tile_execution: Arc<Mutex<TileExecution>>,
     pub animations: AnimationHostOwner,
@@ -92,7 +91,6 @@ pub(crate) struct FactoryCapabilities {
     pub commands: EngineTaskQueue,
     pub render: RenderServices,
     pub picture: Arc<HostPictureFeatures>,
-    pub timing: Arc<TimingHistory>,
     pub resource_effects: ResourceEffects,
     pub scheduler_queries: Arc<CallScopedSchedulerQueries>,
 }
@@ -143,10 +141,7 @@ pub(crate) fn CreateImpl(
     let queries = Arc::new(CallScopedSchedulerQueries::default());
     let resources = RasterClientResources::new();
     let sink_id = HostImplFrameSinkId(owner);
-    let sink = Arc::new(Mutex::new(FrameSinkEndpoint::new(
-        sink_id,
-        resources.clone(),
-    )));
+    let sink = Arc::new(Mutex::new(FrameSinkEndpoint::new(sink_id)));
     let runners = Arc::new(TaskRunnerServices::new_threaded_on_single_executor(
         injected.compositor.clone(),
     ));
@@ -201,7 +196,6 @@ pub(crate) fn CreateImpl(
         frame_trace_categories: options.frame_trace_categories.clone(),
         events: options.events.clone(),
         lifecycle: lifecycle.clone(),
-        resources: resources.clone(),
         frame_sink: sink.clone(),
         tile_execution: tile_execution.clone(),
         animations: impl_animations.clone(),
@@ -210,7 +204,6 @@ pub(crate) fn CreateImpl(
         commands: commands.clone(),
         render: RenderServices::new(options.render, options.events.clone()),
         picture: options.picture.clone(),
-        timing: timing.clone(),
         resource_effects: ResourceEffects::default(),
         scheduler_queries: queries.clone(),
     });
@@ -376,7 +369,6 @@ pub(crate) fn CreateImpl(
         commands,
         lifecycle_effects,
         scheduler_effects,
-        capabilities.render.clone(),
         capabilities.resource_effects.clone(),
         capabilities.latency_monitors.clone(),
         input_client,

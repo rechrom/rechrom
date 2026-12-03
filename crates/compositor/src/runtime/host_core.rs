@@ -125,13 +125,6 @@ impl HostCoreOwners {
         SequenceChecker(Box::new(ExecutorSequenceChecker(executor)))
     }
 
-    pub(crate) fn MainRunnerId(&self) -> HostImplTaskRunnerId {
-        self.task_runners.MainRunnerId()
-    }
-
-    pub(crate) fn CompositorRunnerId(&self) -> HostImplTaskRunnerId {
-        self.task_runners.CompositorRunnerId()
-    }
 
     pub(crate) fn RouteHostRepeatingClosure(&self, task: HostImplTask) -> RepeatingClosure {
         let commands = self.commands.clone();

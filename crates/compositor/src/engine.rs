@@ -307,13 +307,6 @@ impl From<layerize_commit::layerize_error::LayerizeError> for CompositorError {
         }
     }
 }
-/// Public commands intentionally carry no layer, tiling, job or graph owner.
-/// Construction remains explicit until the real canonical assembly is ready;
-/// no command reports success with a fabricated frame or skipped commit.
-/// Immutable source conversion output. Its original records retain their
-/// PaintArtifact/range owners; no mutable compositor service escapes.
-pub type ImmutablePaintRecord =
-    crate::runtime::paint::CpuPaintRecord<crate::runtime::skia::SkRegion>;
 
 /// ProxyMain -> ProxyImpl task of this family.
 pub type MainToImplTask = layerize_commit::proxy::MainToImpl;

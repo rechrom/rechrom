@@ -212,12 +212,15 @@ impl HostImplDServices for HostMetadataServices {
             .Emit("compositor.rendering_stats", format!("stats={}", stats.0))
     }
 
+    // Source: cc/trees/proxy_impl.cc:385-388. The threaded ProxyImpl never
+    // receives this delegate call (only SingleThreadProxy throttles frame
+    // sinks), so it is NOTREACHED.
     fn FrameSinksToThrottleUpdated(
         &mut self,
-        delegate: HostImplDelegateId,
-        ids: &std::collections::BTreeSet<FrameSinkId>,
+        _delegate: HostImplDelegateId,
+        _ids: &std::collections::BTreeSet<FrameSinkId>,
     ) {
-        self.lifecycle.FrameSinksToThrottleUpdated(delegate, ids)
+        unreachable!("ProxyImpl::FrameSinksToThrottleUpdated is NOTREACHED (proxy_impl.cc:385-388)")
     }
 
     fn NewContentForCheckerboardedScrollsMode(&self) -> HostCheckerboardMode {
@@ -367,8 +370,10 @@ impl HostImplDServices for HostMetadataServices {
         )
     }
 
-    fn VideoFrameControllerDidDrawFrame(&mut self, controller: HostImplVideoFrameControllerId) {
-        self.lifecycle.VideoFrameControllerDidDrawFrame(controller)
+    // VideoFrameController::DidDrawFrame (layer_tree_host_impl.cc:3430-3432)
+    // has no controller owner here yet; the Engine reports it as not ready.
+    fn VideoFrameControllerDidDrawFrame(&mut self, _controller: HostImplVideoFrameControllerId) {
+        self.lifecycle.VideoFrameControllerDidDrawFrame()
     }
 
     fn LayerContextUpdateDisplayTreeFrom(

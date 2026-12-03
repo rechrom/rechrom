@@ -30,7 +30,7 @@ pub(crate) struct SchedulerConfig {
 }
 #[derive(Clone, Debug)]
 pub(crate) enum SchedulerEffect {
-    NeedsBeginFrameChanged { host_id: i32, needed: bool },
+    NeedsBeginFrameChanged { needed: bool },
 }
 #[derive(Clone, Default)]
 pub(crate) struct SchedulerEffects(Arc<Mutex<VecDeque<SchedulerEffect>>>);
@@ -193,15 +193,14 @@ impl SchedulerHost for EngineSchedulerHost {
             .expect("native scheduler features")
             .webview_scheduler
     }
-    fn NeedsBeginFrameChanged(&self, layer_tree_host_id: i32, needed: bool) {
+    // The host id names the Scheduler's LayerTreeHost; this host serves that
+    // one Engine, so the consumer needs only the value.
+    fn NeedsBeginFrameChanged(&self, _layer_tree_host_id: i32, needed: bool) {
         self.effects
             .0
             .lock()
             .expect("scheduler effect transport")
-            .push_back(SchedulerEffect::NeedsBeginFrameChanged {
-                host_id: layer_tree_host_id,
-                needed,
-            });
+            .push_back(SchedulerEffect::NeedsBeginFrameChanged { needed });
     }
     fn HistogramDeadlineMode(&self, name: &'static str, mode: BeginImplFrameDeadlineMode) {
         self.events.HistogramCount(name, mode as u8 as f32);
