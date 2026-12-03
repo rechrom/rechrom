@@ -292,10 +292,9 @@ impl HostImplGServices for HostFrameSinkServices {
         self.events.Emit(category, name.into())
     }
     fn TraceQueueImageDecode(&mut self, image: &CpuPaintImage, frame_index: usize) {
-        use compositor_trees::cc::trees::layer_tree_host_impl::services::HostPaintImage;
         self.events.Emit(
             "compositor.image_decode",
-            format!("image={} frame={frame_index}", image.stable_id().0),
+            format!("image={} frame={frame_index}", image.0.stable_id().0),
         )
     }
     fn CreateDrawImageForDecode(

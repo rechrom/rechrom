@@ -3343,7 +3343,7 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:6261-6294.
     pub fn ApplyFirstScrollTracking(
         &mut self,
-        latency: &impl HostScrollLatency,
+        latency: &crate::runtime::input::LatencyInfo,
         frame_token: u32,
         context: &mut HostImplContext<'_>,
     ) {
@@ -6764,7 +6764,7 @@ impl<'a> HostImplUIResourceState<'a> {
                 debug_assert_eq!(bitmap.GetFormat(), HostUIBitmapFormat::RGBA8);
                 let src_info = context.services.MakeN32Premul(source_size);
                 let dst_info = context.services.MakeN32Premul(upload_size);
-                let row_bytes = dst_info.minRowBytes();
+                let row_bytes = dst_info.min_row_bytes;
                 let mut surface = context
                     .services
                     .WrapUIResourcePixels(
@@ -6799,7 +6799,7 @@ impl<'a> HostImplUIResourceState<'a> {
                     .expect("CHECK scaled_surface: OOM");
             } else {
                 let dst_info = context.services.MakeN32Premul(upload_size);
-                let row_bytes = dst_info.minRowBytes();
+                let row_bytes = dst_info.min_row_bytes;
                 scaled_surface = context
                     .services
                     .WrapUIResourcePixels(
@@ -10188,13 +10188,13 @@ impl HostPictureNotificationParts<'_> {
 }
 // Source: cc/trees/layer_tree_host_impl.cc:1997-2007. The manager client
 // and owner entry borrow the same animation controller, with one source body.
-fn GetFrameIndexForImageForLiveParts<P: HostPaintImage>(
-    image: &P,
+fn GetFrameIndexForImageForLiveParts(
+    image: &crate::runtime::paint::CpuPaintImage,
     tree: compositor_layers::cc::trees::image_animation_controller::image_animation::WhichTree,
     settings: &LayerTreeSettings,
     image_animation: &Option<Box<ImageAnimationController>>,
 ) -> usize {
-    if !image.ShouldAnimate() {
+    if !image.0.ShouldAnimate() {
         return compositor_layers::cc::trees::image_animation_controller::image_animation::kDefaultFrameIndex;
     }
     assert!(!settings.trees_in_viz_in_viz_process);
@@ -10202,7 +10202,7 @@ fn GetFrameIndexForImageForLiveParts<P: HostPaintImage>(
     image_animation
         .as_ref()
         .unwrap()
-        .GetFrameIndexForImage(image.stable_id(), tree)
+        .GetFrameIndexForImage(image.0.stable_id(), tree)
 }
 
 // Source: cc/trees/layer_tree_host_impl.cc:1914-1920,2068-2108;

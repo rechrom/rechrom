@@ -124,15 +124,8 @@ use std::sync::{Arc, Weak};
 pub use layerize_commit::ui_resource::{HostUIBitmapFormat, HostUIResourceBitmap};
 // gpu::SharedImageUsageSet bits the UI-resource raster capability takes.
 pub use cc_raster::ui_resource::HostUISharedImageUsage;
-pub trait HostUISharedImage<T> {
-    fn creation_sync_token(&self) -> T;
-    fn UpdateDestructionSyncToken(&mut self, token: &T);
-}
 pub trait HostUISharedMapping {
     fn GetMemoryForPlane(&mut self, plane: usize) -> &mut [u8];
-}
-pub trait HostUIResourceImageInfo {
-    fn minRowBytes(&self) -> usize;
 }
 // The SkBitmap/SkCanvas/SkSurface primitives of the UI-resource raster
 // capability (cc_raster::ui_resource).
@@ -594,10 +587,6 @@ pub use layerize_commit::mutator_host::AnimationWorkletMutationState;
 // Source dependency: ui/latency/latency_info.h:64-67,163 (a viz frame value,
 // viz_common::latency_info).
 pub use viz_common::latency_info::LatencyComponentType as HostScrollLatencyComponent;
-pub trait HostScrollLatency {
-    fn FindLatency(&self, component: HostScrollLatencyComponent, timestamp: &mut TimeTicks)
-        -> bool;
-}
 // Source: cc/trees/layer_tree_host_impl.cc:6279-6288.
 #[derive(Clone, Copy, Debug)]
 pub struct FirstScrollTrackingPayload {
@@ -1151,20 +1140,11 @@ pub mod host_impl_chunk_c {
     pub use layerize_commit::color_space::{
         HostColorSpace, HostColorSpacePrimaryID, HostTargetColorParams,
     };
-    pub trait HostDisplayColorSpaces<C> {
-        fn GetRasterAndCompositeColorSpace(&self, usage: ContentColorUsage) -> C;
-        fn GetHdrHeadroom(&self) -> f32;
-    }
     // Source dependency: base/containers/lru_cache.h. Get updates recency, and Put
     // applies the capacity set by CreateColorSpaceCache; no extra compositor cache.
     pub trait HostColorSpaceCache<C> {
         fn Get(&mut self, key: &C) -> Option<&bool>;
         fn Put(&mut self, key: C, value: bool);
-    }
-    // Source dependency: cc/paint/paint_image.h:179,385,489.
-    pub trait HostPaintImage {
-        fn ShouldAnimate(&self) -> bool;
-        fn stable_id(&self) -> PaintImageId;
     }
     pub use compositor_layers::cc::layers::layer_impl::layer_tree_host_impl::HostDisplayItemList;
     pub use compositor_layers::cc::layers::layer_impl::layer_tree_host_impl::PictureLayerDisplayRead;
@@ -1331,14 +1311,6 @@ pub mod host_impl_chunk_g {
     use crate::cc::trees::layer_tree_impl::services::PropertyTreesFor;
     use compositor_scheduler::TimeDelta;
     use compositor_scheduler::TimeTicks;
-    pub trait HostDrawImage {
-        type PaintImage;
-        fn paint_image(&self) -> &Self::PaintImage;
-    }
-    // Bound required: DrawImage:HostDrawImage<PaintImage=Self::PaintImage>.
-    pub trait HostDecodePaintImage: HostPaintImage {
-        fn GetContentColorUsage(&self) -> ContentColorUsage;
-    }
     pub use layerize_commit::color_space::HostImageDecodingMode;
     // Source: cc/trees/layer_tree_host_impl.cc:4459-4461.
     // Native decode tracker owns/consumes this once endpoint and passes its actual

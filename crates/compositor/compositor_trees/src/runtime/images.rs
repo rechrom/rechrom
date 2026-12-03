@@ -292,7 +292,7 @@ impl ImageController for CpuImageController {
         *has_at_raster_images = false;
         let mut index = 0;
         while index < images.len() {
-            assert!(!crate::cc::trees::layer_tree_host_impl::services::HostDrawImage::paint_image(&images[index]).IsPaintWorklet());
+            assert!(!(&images[index].image).IsPaintWorklet());
             let result = cache.GetTaskForImageAndRef(&images[index], tracing);
             *has_at_raster_images |= result.is_at_raster_decode;
             if let Some(task) = result.task {
@@ -465,7 +465,7 @@ impl DecodedImageTracker for CpuDecodedImageTracker {
         callback: Box<dyn FnOnce(bool) + Send>,
         speculative: bool,
     ) {
-        let image_id = crate::cc::trees::layer_tree_host_impl::services::HostDrawImage::paint_image(image).stable_id();
+        let image_id = (&image.image).stable_id();
         let state = self.state.clone();
         let origin = self.origin.clone();
         let generation = self.timer_generation.clone();
@@ -556,7 +556,7 @@ impl DecodedImageTracker for CpuDecodedImageTracker {
                 .expect("decoded image tracker lock poisoned");
             let mut requests = Vec::new();
             for image in images {
-                if let Some(lock) = state.locked.remove(&crate::cc::trees::layer_tree_host_impl::services::HostDrawImage::paint_image(image).stable_id()) {
+                if let Some(lock) = state.locked.remove(&(&image.image).stable_id()) {
                     requests.push(lock.request);
                 }
             }
@@ -771,7 +771,7 @@ impl CheckerImageTracker for CpuCheckerImageTracker {
     // Source: cc/tiles/checker_image_tracker.cc:235-305.
     fn ShouldCheckerImage(&mut self, image: &crate::runtime::paint::CpuDrawImage, tree: WhichTree) -> bool {
         self.DrainCompletions();
-        let paint = crate::cc::trees::layer_tree_host_impl::services::HostDrawImage::paint_image(image);
+        let paint = (&image.image);
         let id = paint.stable_id();
         if !self.enable_checker_imaging || !paint.IsLazyGenerated() {
             return false;

@@ -39,11 +39,11 @@
             context: &mut HostImplContext<'_>,
         ) {
             debug_assert!(!self.settings_.trees_in_viz_in_viz_process);
-            let paint_image = image.paint_image();
+            let paint_image = &image.image;
             context
                 .services
                 .TraceQueueImageDecode(paint_image, kDefaultFrameIndex);
-            let params = self.GetTargetColorParams(paint_image.GetContentColorUsage(), context);
+            let params = self.GetTargetColorParams(paint_image.0.ContentColorUsage(), context);
             let image_copy =
                 context
                     .services
