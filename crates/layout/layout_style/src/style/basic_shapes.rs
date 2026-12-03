@@ -16,6 +16,8 @@ pub enum ShapeType {
 }
 
 // cpp: layoutng_style/style/basic_shapes.h:52-84
+// Kept: Blink virtual class BasicShape (circle, ellipse, polygon, inset, path,
+// ray, shape).
 #[allow(non_snake_case)]
 pub trait BasicShape {
     // cpp: layoutng_style/style/basic_shapes.h:55
@@ -118,6 +120,7 @@ impl Default for CenterAndRadiiFields {
     }
 }
 
+// Kept: Blink virtual class BasicShapeWithCenterAndRadii (circle, ellipse).
 #[allow(non_snake_case)]
 pub trait BasicShapeWithCenterAndRadii: BasicShape {
     fn center_fields(&self) -> &CenterAndRadiiFields;

@@ -29,6 +29,8 @@ pub struct ShapeBase {
 // C++'s pure virtual shape interface becomes an object-safe trait. Concrete
 // shape owners embed ShapeBase to retain the base's margin state.
 // cpp: layoutng/internal/shapes/shape.h:57-96
+// Kept: Blink virtual class Shape; Ellipse, Inset, Raster and Contour shapes
+// in layout_algo_float.
 #[allow(non_snake_case)]
 pub trait Shape {
     fn base(&self) -> &ShapeBase;

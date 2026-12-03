@@ -13,9 +13,13 @@ pub struct PasswordEchoTimerToken {
 }
 /// Stop must cancel the queued one-shot. Delivery is asynchronous on the same
 /// Page document sequence, through LayoutEngine::PasswordEchoTimerFired.
+// Kept: embedder service (TaskRunnerTimer on the document's kUserInteraction
+// runner, layout_text.cc:105-147); no host scheduler wired yet.
 pub trait PasswordEchoTimerHandle {
     fn Stop(&self);
 }
+// Kept: embedder service (TaskRunnerTimer on the document's kUserInteraction
+// runner, layout_text.cc:105-147); no host scheduler wired yet.
 pub trait PasswordEchoTimerScheduler {
     fn StartUserInteractionOneShot(
         &self,

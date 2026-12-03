@@ -224,6 +224,9 @@ impl PartialEq for ComputedStyle {
 /// Element-specific reattachment facts supplied by the DOM owner. Canonical
 /// style comparisons remain here; no DOM arena or LayoutObject crosses this
 /// style-value boundary.
+// Kept: upward facet (layout_style -> style):
+// ComputedStyle::NeedsReattachLayoutTree reads the Element
+// (computed_style.cc:310-389), implemented by style's ReattachElement.
 pub trait LayoutTreeElement {
     fn IsHTMLProgressElement(&self) -> bool;
     fn IsHTMLLegendElement(&self) -> bool;

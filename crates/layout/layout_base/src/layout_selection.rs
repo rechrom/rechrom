@@ -43,6 +43,8 @@ pub struct LayoutSelectionRange<I> {
 pub struct LayoutSelectionNodes<'a> {
     nodes: Box<dyn SelectionNodeIterator<'a> + 'a>,
 }
+// Kept: Rust dyn-Clone erasure so the boundary-3 selection value can clone the
+// live traversal cursor at its current position; not a Blink class.
 trait SelectionNodeIterator<'a>: Iterator<Item = u64> {
     fn clone_nodes(&self) -> Box<dyn SelectionNodeIterator<'a> + 'a>;
 }

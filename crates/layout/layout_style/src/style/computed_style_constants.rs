@@ -29,6 +29,8 @@
 
 // cpp: layoutng_style/style/computed_style_constants.h:39-42
 /// Extracts the C++ unsigned representation of a flag-bearing enum.
+// Kept: C++ template parameter of the enum-flag helpers, one impl per flag
+// enum.
 pub trait EnumFlagBits {
     fn bits(self) -> u32;
 }

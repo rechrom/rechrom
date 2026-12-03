@@ -191,6 +191,8 @@ impl<OffsetType: Copy + Default + AddAssign> MulticolWithPendingOofs<OffsetType>
     }
 }
 
+// Kept: C++ template parameter over the static-position type
+// (Physical/LogicalStaticPosition).
 pub trait OofStaticPosition<OffsetType>: Copy {
     fn SetOffset(&mut self, offset: OffsetType);
     fn IncreaseOffset(&mut self, increase: OffsetType);

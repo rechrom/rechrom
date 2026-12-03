@@ -9,6 +9,8 @@ pub enum OperationType {
 }
 
 // cpp: layoutng_style/style/clip_path_operation.h:39-55
+// Kept: Blink virtual class ClipPathOperation (geometry-box, reference,
+// shape).
 #[allow(non_snake_case)]
 pub trait ClipPathOperation {
     // cpp: layoutng_style/style/clip_path_operation.h:44

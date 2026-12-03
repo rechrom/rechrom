@@ -13,6 +13,9 @@ use super::computed_style_constants::CoordBox;
 /// Chromium's ComputedStyle algorithm receives a LayoutBox directly.  Keep
 /// layout_style independent of LayoutNG by carrying only the three immutable
 /// geometry queries used by that algorithm across the package boundary.
+// Kept: upward facet (layout_style -> layout_base):
+// ComputedStyle::ApplyTransform takes the LayoutBox; implemented by LayoutBox,
+// with () for callers without a box.
 pub trait MotionPathBox {
     fn MotionPathReferenceBox(&self, _coord_box: CoordBox) -> gfx::RectF {
         gfx::RectF::default()

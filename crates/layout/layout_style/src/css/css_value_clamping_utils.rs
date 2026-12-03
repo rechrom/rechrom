@@ -1,6 +1,7 @@
 #![allow(non_snake_case, non_upper_case_globals, non_camel_case_types)]
 // Copyright 2021 The Chromium Authors. BSD-style license; see Chromium LICENSE.
 mod sealed {
+    // Kept: seal for the C++ float/double template parameter.
     pub trait Floating {}
     impl Floating for f32 {}
     impl Floating for f64 {}
@@ -8,6 +9,8 @@ mod sealed {
 
 // The C++ floating-point template and float/double overloads use one sealed
 // Rust trait, preserving the input and output precision.
+// Kept: C++ template parameter over float and double
+// (css_value_clamping_utils.h).
 pub trait CSSFloatingPoint: sealed::Floating + Copy {
     fn censor_nan(self) -> Self;
     fn clamp_finite(self) -> Self;

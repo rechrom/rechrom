@@ -6,6 +6,8 @@ use std::rc::Rc;
 use foundation::{AtomicString, ETextTransform, String, TextOffsetMap};
 
 // cpp: layoutng_style/text_transform_services.h:14-22
+// Kept: embedder service seam: the Layout environment installs the host
+// TextTransformProvider for ComputedStyle::ApplyTextTransform.
 #[allow(non_snake_case)]
 pub trait TextTransformResolver {
     fn Transform(

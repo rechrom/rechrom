@@ -2183,12 +2183,16 @@ pub use font_engine::{FontFallbackRole, FontVariation};
 pub use image_resource::PaintImage;
 
 // cpp: layoutng/internal/layout_input.h:1066-1075
+// Kept: embedder service (platform Hyphenation) supplied through the layout
+// input; no host implementation wired yet.
 #[allow(non_snake_case)]
 pub trait HyphenationProvider {
     fn LastHyphenLocation(&self, locale: &str, word: &[u16], before_index: usize) -> usize;
 }
 
 // cpp: layoutng/internal/layout_input.h:1077-1088
+// Kept: embedder service (platform phrase breaking) supplied through the
+// layout input; no host implementation wired yet.
 #[allow(non_snake_case)]
 pub trait PhraseBreakProvider {
     fn NextBreakLocation(
@@ -2213,6 +2217,8 @@ pub struct TextTransformResult {
 }
 
 // cpp: layoutng/internal/layout_input.h:1101-1112
+// Kept: embedder service, implemented by
+// browser::BrowserTextTransformProvider.
 #[allow(non_snake_case)]
 pub trait TextTransformProvider {
     fn Transform(

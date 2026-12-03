@@ -831,6 +831,7 @@ pub use super::boundary::node_metadata_input::CreateElementMetadata;
 // cpp: layoutng/internal/layout_node_metadata.h:266-274
 // Foundation's DynamicTo adapter can delegate these C++ DowncastTraits
 // predicates when the source metadata tree is connected.
+// Kept: Blink DowncastTraits<T>::AllowFrom, one impl per node class.
 #[allow(non_snake_case)]
 pub trait NodeDowncast {
     fn AllowFrom(node: &Node) -> bool;

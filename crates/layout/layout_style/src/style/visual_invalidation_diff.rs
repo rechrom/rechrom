@@ -37,6 +37,8 @@ pub enum UnsupportedStyleInvalidationCapability {
     LayoutWorklet,
     PaintWorklet,
 }
+// Kept: upward facet for ComputedStyle::VisualInvalidationDiff (worklet, paint
+// and compositing services above this root); impls in layout_base and style.
 pub trait VisualInvalidationDiffContext {
     fn LayoutWorkletDefinition(&self, name: &AtomicString) -> LayoutWorkletDefinition<'_>;
     fn PaintInvalidationProperties(&self, image: &StyleImage) -> PaintInvalidationProperties<'_>;

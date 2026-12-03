@@ -65,10 +65,14 @@ impl<'a> LayoutAlgorithmParams<'a> {
 // The template's input and builder APIs are expressed as Rust traits. Concrete
 // builder adapters preserve their owning crate and do not copy its behavior.
 // cpp: layoutng/internal/layout_algorithm.h:58-71
+// Kept: C++ LayoutAlgorithm<InputNodeType> template parameter (BlockNode,
+// TableNode, GridNode).
 pub trait LayoutAlgorithmInputNode: Clone {
     fn Style(&self) -> &ComputedStyle;
 }
 
+// Kept: C++ LayoutAlgorithm<InputNodeType> template parameter (BlockNode,
+// TableNode, GridNode).
 pub trait LayoutAlgorithmFromBlockNode: Sized {
     fn FromBlockNode(node: BlockNode) -> Self;
     fn ToBlockNode(&self) -> BlockNode;
@@ -104,6 +108,8 @@ impl LayoutAlgorithmFromBlockNode for super::table_node::TableNode {
     }
 }
 
+// Kept: C++ LayoutAlgorithm<..., BoxFragmentBuilderType> template parameter
+// (per input node type).
 pub trait LayoutAlgorithmBuilder<Node, Token>: Sized {
     fn New(
         node: Node,
@@ -129,6 +135,8 @@ pub trait LayoutAlgorithmBuilder<Node, Token>: Sized {
 
 // These two inherited builder operations are also used by line builders,
 // which do not expose the box-only border and padding members above.
+// Kept: C++ LayoutAlgorithm builder template parameter (BoxFragmentBuilder,
+// LineBoxFragmentBuilder).
 pub trait LayoutAlgorithmCoreBuilder<Token> {
     fn PreviousBreakToken(&self) -> *const Token;
     fn GetExclusionSpace(&mut self) -> &mut ExclusionSpace;
@@ -593,6 +601,8 @@ where
 
 // The C++ static_cast from a base subobject to its concrete algorithm is an
 // explicit unsafe contract; a derived owner must prove its base-first layout.
+// Kept: C++ LayoutAlgorithm::RelayoutWithoutFragmentation template; impls in
+// the layout_algo_* crates.
 pub trait RelayoutAlgorithm<Node>: LayoutAlgorithmImplementation
 where
     Node: LayoutAlgorithmInputNode + LayoutAlgorithmFromBlockNode,
