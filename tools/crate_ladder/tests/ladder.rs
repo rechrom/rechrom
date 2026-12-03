@@ -169,7 +169,7 @@ const ENGINES: &[Engine] = &[
         name: "Layerize",
         pipeline: true,
         facades: &["layerize"],
-        internals: &["compositor_layerize"],
+        internals: &[],
         // PaintArtifactCompositor publishes canvas child records
         // (platform/graphics/compositing/paint_artifact_compositor.cc).
         uses: &["paint", "canvas"],

@@ -1,16 +1,15 @@
 //! Call-scoped property-node reads. Algorithmic mapping/merging stays in the
 //! canonical translated Paint stems; these handles retain actual node Arcs.
+//! Inherent reads of the live node handles (Blink's `const XPaintPropertyNode*`
+//! member calls); PendingLayer, PropertyTreeManager and PaintArtifactCompositor
+//! call them directly.
 use super::*;
 use crate::adapter::{
     input_types::ElementId,
-    pending_layer::PendingEffectNode,
     property_types::{BlendMode, SubtreeCaptureId, ViewTransitionElementResourceId},
 };
 use crate::{
-    adapter::{
-        geometry::{RRectF, RectF, Vector2dF},
-        pending_layer::PendingClipNode,
-    },
+    adapter::geometry::{RRectF, RectF, Vector2dF},
     runtime::types::PaintSkiaBackend,
 };
 fn element(id: foundation::CompositorElementId) -> ElementId {
@@ -49,44 +48,41 @@ fn blend(n: &paint_property_tree::EffectPaintPropertyNodeState) -> BlendMode {
 // Source: third_party/blink/renderer/platform/graphics/paint/transform_paint_property_node.h:185-435.
 // Every field is projected from its actual Paint owner. Transform-cache queries
 // enter the canonical cache rather than materializing an ancestry snapshot.
-impl<R: PaintSkiaBackend> crate::adapter::pending_layer::PendingTransformNode<PaintPropertyChange>
-    for TransformNode<R>
-{
-    type Matrix = crate::runtime::geometry::Transform<R>;
-    fn CcNodeId(&self, s: i32) -> i32 {
+impl<R: PaintSkiaBackend> TransformNode<R> {
+    pub fn CcNodeId(&self, s: i32) -> i32 {
         paint_artifact::property_cell::with_access(|a| self.node().lifecycle.cc_node_id(a, s))
     }
-    fn SetCcNodeId(&self, s: i32, id: i32) {
+    pub fn SetCcNodeId(&self, s: i32, id: i32) {
         paint_artifact::property_cell::with_access(|a| self.node().lifecycle.set_cc_node_id(a, s, id))
     }
-    fn IsRoot(&self) -> bool {
+    pub fn IsRoot(&self) -> bool {
         read(|a| {
             self.node().state(a).parent.is_none()
         })
     }
-    fn UnaliasedParent(&self) -> Option<Self> {
+    pub fn UnaliasedParent(&self) -> Option<Self> {
         self.parent_handle()
     }
-    fn ParentUnalias(&self) -> Self {
+    pub fn ParentUnalias(&self) -> Self {
         self.UnaliasedParent().expect("source parent")
     }
-    fn IsIdentityOr2dTranslation(&self) -> bool {
+    pub fn IsIdentityOr2dTranslation(&self) -> bool {
         read(|a| {
             self.node().IsIdentityOr2dTranslation(a)
         })
     }
-    fn HasScrollNode(&self) -> bool {
+    pub fn HasScrollNode(&self) -> bool {
         read(|a| {
             self.node().ScrollNode(a).is_some()
         })
     }
-    fn HasDirectCompositingReasonsOtherThan3dTransform(&self) -> bool {
+    pub fn HasDirectCompositingReasonsOtherThan3dTransform(&self) -> bool {
         read(|a| {
             self.node()
                 .HasDirectCompositingReasonsOtherThan3dTransform(a)
         })
     }
-    fn FlattensInheritedTransformSameAsParent(&self) -> bool {
+    pub fn FlattensInheritedTransformSameAsParent(&self) -> bool {
         read(|a| {
             let node = self.node();
             node.Parent(a).is_none_or(|p| {
@@ -94,7 +90,7 @@ impl<R: PaintSkiaBackend> crate::adapter::pending_layer::PendingTransformNode<Pa
             })
         })
     }
-    fn BackfaceVisibilitySameAsParent(&self) -> bool {
+    pub fn BackfaceVisibilitySameAsParent(&self) -> bool {
         // The fields are read under one proof; only the GeometryMapper cache
         // fallback needs the retained parent handle.
         let parent = read(|a| {
@@ -114,72 +110,72 @@ impl<R: PaintSkiaBackend> crate::adapter::pending_layer::PendingTransformNode<Pa
             Err(parent) => self.IsBackfaceHidden() == parent.IsBackfaceHidden(),
         }
     }
-    fn HasStickyConstraint(&self) -> bool {
+    pub fn HasStickyConstraint(&self) -> bool {
         read(|a| {
             self.node().GetStickyConstraint(a).is_some()
         })
     }
-    fn HasAnchorPositionScrollData(&self) -> bool {
+    pub fn HasAnchorPositionScrollData(&self) -> bool {
         read(|a| {
             self.node().GetAnchorPositionScrollData(a).is_some()
         })
     }
-    fn IsAffectedByOuterViewportBoundsDelta(&self) -> bool {
+    pub fn IsAffectedByOuterViewportBoundsDelta(&self) -> bool {
         read(|a| {
             self.node().IsAffectedByOuterViewportBoundsDelta(a)
         })
     }
-    fn IsAffectedBySafeAreaBottom(&self) -> bool {
+    pub fn IsAffectedBySafeAreaBottom(&self) -> bool {
         read(|a| {
             self.node().IsAffectedBySafeAreaBottom(a)
         })
     }
-    fn IsInSubtreeOfPageScale(&self) -> bool {
+    pub fn IsInSubtreeOfPageScale(&self) -> bool {
         read(|a| {
             self.node().IsInSubtreeOfPageScale(a)
         })
     }
-    fn RequiresCompositingForFixedToViewport(&self) -> bool {
+    pub fn RequiresCompositingForFixedToViewport(&self) -> bool {
         read(|a| {
             self.node().RequiresCompositingForFixedToViewport(a)
         })
     }
-    fn FlattensInheritedTransform(&self) -> bool {
+    pub fn FlattensInheritedTransform(&self) -> bool {
         read(|a| {
             self.node().FlattensInheritedTransform(a)
         })
     }
-    fn RenderingContextId(&self) -> i32 {
+    pub fn RenderingContextId(&self) -> i32 {
         read(|a| {
             self.node().RenderingContextId(a) as i32
         })
     }
-    fn DelegatesToParentForBackface(&self) -> bool {
+    pub fn DelegatesToParentForBackface(&self) -> bool {
         read(|a| {
             self.node().DelegatesToParentForBackface(a)
         })
     }
-    fn RequiresCompositingForWillChangeTransform(&self) -> bool {
+    pub fn RequiresCompositingForWillChangeTransform(&self) -> bool {
         read(|a| {
             self.node().RequiresCompositingForWillChangeTransform(a)
         })
     }
-    fn IsForSVGChild(&self) -> bool {
+    pub fn IsForSVGChild(&self) -> bool {
         read(|a| {
             self.node().IsForSVGChild(a)
         })
     }
-    fn ScrollParentScrollTranslation(&self) -> Option<Self> {
+    pub fn ScrollParentScrollTranslation(&self) -> Option<Self> {
         read(|a| {
             self.node()
                 .ScrollParentScrollTranslation(a)
                 .map(|n| Self::from_arc(n.clone()))
         })
     }
-    fn PropertyTreeNearestScrollTranslationNode(&self) -> Self {
+    pub fn PropertyTreeNearestScrollTranslationNode(&self) -> Self {
         crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache(self,|c|c.nearest_scroll_translation())
     }
-    fn GetStickyConstraint(
+    pub fn GetStickyConstraint(
         &self,
     ) -> Option<crate::cc::trees::sticky_position_constraint::StickyPositionConstraint> {
         read(|a| {
@@ -210,7 +206,7 @@ impl<R: PaintSkiaBackend> crate::adapter::pending_layer::PendingTransformNode<Pa
             })
         })
     }
-    fn GetAnchorPositionScrollData(
+    pub fn GetAnchorPositionScrollData(
         &self,
     ) -> Option<crate::cc::trees::property_tree::AnchorPositionScrollData> {
         read(|a| {
@@ -232,164 +228,160 @@ impl<R: PaintSkiaBackend> crate::adapter::pending_layer::PendingTransformNode<Pa
             })
         })
     }
-    fn GetCompositorElementId(&self) -> ElementId {
+    pub fn GetCompositorElementId(&self) -> ElementId {
         read(|a| {
             element(self.node().GetCompositorElementId(a))
         })
     }
-    fn GetVisibleFrameElementId(&self) -> ElementId {
+    pub fn GetVisibleFrameElementId(&self) -> ElementId {
         read(|a| {
             element(self.node().GetVisibleFrameElementId(a))
         })
     }
-    fn IsFramePaintOffsetTranslation(&self) -> bool {
+    pub fn IsFramePaintOffsetTranslation(&self) -> bool {
         read(|a| {
             self.node().IsFramePaintOffsetTranslation(a)
         })
     }
-    fn IsBackfaceHidden(&self) -> bool {
+    pub fn IsBackfaceHidden(&self) -> bool {
         crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache(self,|c|c.is_backface_hidden())
     }
-    fn HasActiveTransformAnimation(&self) -> bool {
+    pub fn HasActiveTransformAnimation(&self) -> bool {
         read(|a| {
             self.node().HasActiveTransformAnimation(a)
         })
     }
-    fn TransformAnimationIsAxisAligned(&self) -> bool {
+    pub fn TransformAnimationIsAxisAligned(&self) -> bool {
         read(|a| {
             self.node().TransformAnimationIsAxisAligned(a)
         })
     }
-    fn PropertyTreeLowestCommonAncestor(&self, other: &Self) -> Self {
+    pub fn PropertyTreeLowestCommonAncestor(&self, other: &Self) -> Self {
         self.lowest_common_ancestor(other)
     }
-    fn Get2dTranslation(&self) -> Vector2dF {
+    pub fn Get2dTranslation(&self) -> Vector2dF {
         read(|a| {
             let translation = self.node().Get2dTranslation(a);
             Vector2dF::new(translation[0], translation[1])
         })
     }
-    fn Matrix(&self) -> Self::Matrix {
+    pub fn Matrix(&self) -> crate::runtime::geometry::Transform<R> {
         crate::adapter::paint_geometry::GeometryMapperNode::Matrix(self)
     }
-    fn Origin(&self) -> crate::adapter::geometry::Point3F {
+    pub fn Origin(&self) -> crate::adapter::geometry::Point3F {
         read(|a| {
             let o = self.node().Origin(a);
             crate::adapter::geometry::Point3F::new(o[0] as f32, o[1] as f32, o[2] as f32)
         })
     }
-    fn NodeChanged(&self) -> PaintPropertyChange {
+    pub fn NodeChanged(&self) -> PaintPropertyChange {
         paint_artifact::property_cell::with_access(|a| self.node().lifecycle.node_changed(a))
     }
-    fn ScrollCompositorElementId(&self) -> ElementId {
+    pub fn ScrollCompositorElementId(&self) -> ElementId {
         element(read(|a| {
             self.node().ScrollNode(a).expect("source ScrollNode").GetCompositorElementId(a)
         }))
     }
-    fn ScrollContainerRect(&self) -> crate::adapter::geometry::Rect {
+    pub fn ScrollContainerRect(&self) -> crate::adapter::geometry::Rect {
         crate::adapter::paint_geometry::GeometryMapperNode::ScrollContainerRect(self)
     }
 }
-impl<R: PaintSkiaBackend> PendingEffectNode<TransformNode<R>, usize> for EffectNode<R> {
-    type Filters = paint_artifact::cc::paint::filter_operations::FilterOperations;
-    type Path = R::Path;
-    type PaintPropertyChange = paint_property_tree::PaintPropertyChangeType;
-    type ClipNode = ClipNode<R>;
-    fn CcNodeId(&self, s: i32) -> i32 {
+impl<R: PaintSkiaBackend> EffectNode<R> {
+    pub fn CcNodeId(&self, s: i32) -> i32 {
         paint_artifact::property_cell::with_access(|a| self.node().lifecycle.cc_node_id(a, s))
     }
-    fn SetCcNodeId(&self, s: i32, id: i32) {
+    pub fn SetCcNodeId(&self, s: i32, id: i32) {
         paint_artifact::property_cell::with_access(|a| self.node().lifecycle.set_cc_node_id(a, s, id))
     }
-    fn IsRoot(&self) -> bool {
+    pub fn IsRoot(&self) -> bool {
         read(|a| {
             self.node().state(a).parent.is_none()
         })
     }
-    fn Identity(&self) -> usize {
+    pub fn Identity(&self) -> usize {
         Arc::as_ptr(&self.node().lifecycle.identity) as usize
     }
-    fn ParentUnalias(&self) -> Self {
+    pub fn ParentUnalias(&self) -> Self {
         self.parent_handle().expect("source effect parent")
     }
-    fn LocalTransformSpaceUnalias(&self) -> TransformNode<R> {
+    pub fn LocalTransformSpaceUnalias(&self) -> TransformNode<R> {
         read(|a| {
             super::TransformNode::from_arc(self.node().LocalTransformSpace(a).clone())
         })
     }
-    fn BlendMode(&self) -> BlendMode {
+    pub fn BlendMode(&self) -> BlendMode {
         read(|a| blend(self.node().state(a)))
     }
-    fn Opacity(&self) -> f32 {
+    pub fn Opacity(&self) -> f32 {
         read(|a| {
             self.node().state(a).opacity
         })
     }
-    fn HasActiveOpacityAnimation(&self) -> bool {
+    pub fn HasActiveOpacityAnimation(&self) -> bool {
         read(|a| {
             self.node().HasActiveOpacityAnimation(a)
         })
     }
-    fn HasFilter(&self) -> bool {
+    pub fn HasFilter(&self) -> bool {
         read(|a| {
             self.node().Filter(a).is_some()
         })
     }
-    fn RequiresCompositingForWillChangeFilter(&self) -> bool {
+    pub fn RequiresCompositingForWillChangeFilter(&self) -> bool {
         read(|a| {
             self.node().RequiresCompositingForWillChangeFilter(a)
         })
     }
-    fn HasActiveFilterAnimation(&self) -> bool {
+    pub fn HasActiveFilterAnimation(&self) -> bool {
         read(|a| {
             self.node().HasActiveFilterAnimation(a)
         })
     }
-    fn HasBackdropFilter(&self) -> bool {
+    pub fn HasBackdropFilter(&self) -> bool {
         read(|a| {
             self.node().BackdropFilter(a).is_some()
         })
     }
-    fn RequiresCompositingForWillChangeBackdropFilter(&self) -> bool {
+    pub fn RequiresCompositingForWillChangeBackdropFilter(&self) -> bool {
         read(|a| {
             self.node().RequiresCompositingForWillChangeBackdropFilter(a)
         })
     }
-    fn HasActiveBackdropFilterAnimation(&self) -> bool {
+    pub fn HasActiveBackdropFilterAnimation(&self) -> bool {
         read(|a| {
             self.node().HasActiveBackdropFilterAnimation(a)
         })
     }
-    fn HasValidViewTransitionElementResourceId(&self) -> bool {
+    pub fn HasValidViewTransitionElementResourceId(&self) -> bool {
         read(|a| {
             self.node().HasValidViewTransitionElementResourceId(a)
         })
     }
-    fn RequiresCompositingForUnboundedElement(&self) -> bool {
+    pub fn RequiresCompositingForUnboundedElement(&self) -> bool {
         read(|a| {
             self.node().RequiresCompositingForUnboundedElement(a)
         })
     }
-    fn FlattensAtLeafOf3DScene(&self) -> bool {
+    pub fn FlattensAtLeafOf3DScene(&self) -> bool {
         read(|a| {
             self.node().FlattensAtLeafOf3DScene(a)
         })
     }
-    fn HasElementCaptureId(&self) -> bool {
+    pub fn HasElementCaptureId(&self) -> bool {
         read(|a| {
             self.node().HasElementCaptureId(a)
         })
     }
-    fn LowestCommonAncestor(&self, other: &Self) -> Self {
+    pub fn LowestCommonAncestor(&self, other: &Self) -> Self {
         self.lowest_common_ancestor(other)
     }
     // Source: effect_paint_property_node.h:355-385.
-    fn MayHaveBackdropEffect(&self) -> bool {
+    pub fn MayHaveBackdropEffect(&self) -> bool {
         read(|a| {
             self.node().MayHaveBackdropEffect(a)
         })
     }
-    fn OutputClip(&self) -> Option<ClipNode<R>> {
+    pub fn OutputClip(&self) -> Option<ClipNode<R>> {
         read(|a| {
             self.node().state(a)
                 .output_clip
@@ -397,17 +389,17 @@ impl<R: PaintSkiaBackend> PendingEffectNode<TransformNode<R>, usize> for EffectN
                 .map(|c| super::ClipNode::from_arc(c.clone()))
         })
     }
-    fn GetCompositorElementId(&self) -> ElementId {
+    pub fn GetCompositorElementId(&self) -> ElementId {
         read(|a| {
             element(self.node().state(a).compositor.compositor_element_id)
         })
     }
-    fn NeedsEffectFor2DScaleTransform(&self) -> bool {
+    pub fn NeedsEffectFor2DScaleTransform(&self) -> bool {
         read(|a| {
             self.node().NeedsEffectFor2DScaleTransform(a)
         })
     }
-    fn FilterOperations(&self) -> Option<Self::Filters> {
+    pub fn FilterOperations(&self) -> Option<paint_artifact::cc::paint::filter_operations::FilterOperations> {
         read(|a| {
             self.node().Filter(a).is_some().then(|| {
                 self.node().state(a)
@@ -418,7 +410,7 @@ impl<R: PaintSkiaBackend> PendingEffectNode<TransformNode<R>, usize> for EffectN
             })
         })
     }
-    fn BackdropFilterOperations(&self) -> Option<Self::Filters> {
+    pub fn BackdropFilterOperations(&self) -> Option<paint_artifact::cc::paint::filter_operations::FilterOperations> {
         read(|a| {
             self.node().BackdropFilter(a).is_some().then(|| {
                 self.node().state(a)
@@ -429,7 +421,7 @@ impl<R: PaintSkiaBackend> PendingEffectNode<TransformNode<R>, usize> for EffectN
             })
         })
     }
-    fn PropertyTreeBackdropFilterBounds(&self) -> Option<Self::Path> {
+    pub fn PropertyTreeBackdropFilterBounds(&self) -> Option<R::Path> {
         read(|a| {
             self.node().state(a)
                 .backdrop_filter_bounds
@@ -437,15 +429,15 @@ impl<R: PaintSkiaBackend> PendingEffectNode<TransformNode<R>, usize> for EffectN
                 .map(|path| R::FromPaintPath(path.as_ref()))
         })
     }
-    fn BackdropMaskElementId(&self) -> ElementId {
+    pub fn BackdropMaskElementId(&self) -> ElementId {
         read(|a| {
             element(self.node().state(a).compositor.backdrop_mask_element_id)
         })
     }
-    fn NodeChanged(&self) -> Self::PaintPropertyChange {
+    pub fn NodeChanged(&self) -> PaintPropertyChange {
         paint_artifact::property_cell::with_access(|a| self.node().lifecycle.node_changed(a))
     }
-    fn ViewTransitionElementResourceId(&self) -> ViewTransitionElementResourceId {
+    pub fn ViewTransitionElementResourceId(&self) -> ViewTransitionElementResourceId {
         read(|a| {
             match self.node().state(a).compositor.view_transition_element_resource_id {
                 Some((token, local_id, for_scope_snapshot)) => ViewTransitionElementResourceId {
@@ -457,7 +449,7 @@ impl<R: PaintSkiaBackend> PendingEffectNode<TransformNode<R>, usize> for EffectN
             }
         })
     }
-    fn SubtreeCaptureId(&self) -> SubtreeCaptureId {
+    pub fn SubtreeCaptureId(&self) -> SubtreeCaptureId {
         read(|a| {
             SubtreeCaptureId {
                 token: self.node().state(a).compositor.restriction_target_id,
@@ -465,40 +457,39 @@ impl<R: PaintSkiaBackend> PendingEffectNode<TransformNode<R>, usize> for EffectN
         })
     }
 }
-impl<R: PaintSkiaBackend> PendingClipNode<TransformNode<R>, usize> for ClipNode<R> {
-    type EffectNode = EffectNode<R>;
-    fn CcNodeId(&self, sequence: i32) -> i32 {
+impl<R: PaintSkiaBackend> ClipNode<R> {
+    pub fn CcNodeId(&self, sequence: i32) -> i32 {
         paint_artifact::property_cell::with_access(|a| self.node().lifecycle.cc_node_id(a, sequence))
     }
-    fn SetCcNodeId(&self, sequence: i32, id: i32) {
+    pub fn SetCcNodeId(&self, sequence: i32, id: i32) {
         paint_artifact::property_cell::with_access(|a| self.node().lifecycle.set_cc_node_id(a, sequence, id))
     }
-    fn IsRoot(&self) -> bool {
+    pub fn IsRoot(&self) -> bool {
         read(|a| self.node().Parent(a).is_none())
     }
-    fn Identity(&self) -> usize {
+    pub fn Identity(&self) -> usize {
         Arc::as_ptr(&self.node().lifecycle.identity) as usize
     }
-    fn ParentUnalias(&self) -> Self {
+    pub fn ParentUnalias(&self) -> Self {
         self.parent_handle().expect("source clip parent")
     }
-    fn LocalTransformSpaceUnalias(&self) -> TransformNode<R> {
+    pub fn LocalTransformSpaceUnalias(&self) -> TransformNode<R> {
         read(|a| super::TransformNode::from_arc(self.node().LocalTransformSpace(a).clone()))
     }
-    fn PaintClipRectRect(&self) -> RectF {
+    pub fn PaintClipRectRect(&self) -> RectF {
         read(|a| self.node().PaintClipRect(a)).map(|r|RectF::new(r.x as f32,r.y as f32,r.width as f32,r.height as f32)).unwrap_or_else(||*crate::third_party::blink::renderer::platform::graphics::paint::float_clip_rect::FloatClipRect::default().Rect())
     }
-    fn LowestCommonAncestor(&self, other: &Self) -> Self {
+    pub fn LowestCommonAncestor(&self, other: &Self) -> Self {
         self.lowest_common_ancestor(other)
     }
     // Source: paint_property_node.h:159-168. Walk actual parent identities.
-    fn IsAncestorOf(&self, other: &Self) -> bool {
+    pub fn IsAncestorOf(&self, other: &Self) -> bool {
         self.is_ancestor_of(other)
     }
-    fn PaintClipRectIsRounded(&self) -> bool {
+    pub fn PaintClipRectIsRounded(&self) -> bool {
         read(|a| self.node().PaintClipRadii(a)).HasRadius()
     }
-    fn PaintClipRRect(&self) -> Option<RRectF> {
+    pub fn PaintClipRRect(&self) -> Option<RRectF> {
         let (rect, radii) = read(|a| {
             let node = self.node();
             (node.PaintClipRect(a), node.PaintClipRadii(a))
@@ -514,10 +505,10 @@ impl<R: PaintSkiaBackend> PendingClipNode<TransformNode<R>, usize> for ClipNode<
             .map(|r| Vector2dF::new(r.x as f32, r.y as f32)),
         })
     }
-    fn HasClipPath(&self) -> bool {
+    pub fn HasClipPath(&self) -> bool {
         read(|a| self.node().ClipPath(a).is_some())
     }
-    fn PixelMovingFilter(&self) -> Option<EffectNode<R>> {
+    pub fn PixelMovingFilter(&self) -> Option<EffectNode<R>> {
         read(|a| self.node().PixelMovingFilter(a).map(|e| super::EffectNode::from_arc(e.clone())))
     }
 }

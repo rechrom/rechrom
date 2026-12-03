@@ -3,11 +3,8 @@
 
 pub mod content_layer_client_impl;
 pub mod main_layer;
-pub mod paint_artifact_compositor;
 pub mod paint_chunks_to_cc_layer;
 pub mod paint_geometry;
-pub mod pending_layer;
-pub mod property_tree_manager;
 pub mod raster_invalidator;
 pub mod painted_scrollbar_layer;
 pub mod picture_layer;

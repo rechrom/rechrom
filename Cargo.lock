@@ -607,14 +607,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "compositor_layerize"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "compositor_tree",
-]
-
-[[package]]
 name = "compositor_raster"
 version = "0.0.1"
 dependencies = [
@@ -2477,7 +2469,6 @@ dependencies = [
  "cc_paint",
  "cc_raster",
  "compositor_animation",
- "compositor_layerize",
  "compositor_tree",
  "compositor_values",
  "foundation",

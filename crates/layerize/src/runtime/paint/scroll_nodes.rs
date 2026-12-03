@@ -3,11 +3,7 @@
 //! at PaintInput until the full Layout/Paint scroll payload is available.
 use super::*;
 use crate::{
-    adapter::{
-        geometry::{Rect, RectF},
-        input_types::ElementId,
-        property_tree_manager::PropertyTreeManagerScrollNode,
-    },
+    adapter::geometry::{Rect, RectF},
     cc::input::{
         main_thread_scrolling_reason::{MainThreadRepaintReason, MainThreadRepaintReasons},
         overscroll_behavior::{OverscrollBehavior, Type},
@@ -39,49 +35,43 @@ fn rect(p: paint_artifact::PaintRect) -> Rect {
         p.height as f32,
     ))
 }
-impl<R: PaintSkiaBackend> PropertyTreeManagerScrollNode for ScrollNode<R> {
-    fn CcNodeId(&self, s: i32) -> i32 {
+// Source: third_party/blink/renderer/platform/graphics/paint/scroll_paint_property_node.h.
+// The reads PropertyTreeManager and PaintArtifactCompositor make of the live
+// node. Parent, ContainerRect, ContentsRect, UserScrollableHorizontal,
+// GetCompositorElementId and CompositedScrollingNotPreferred are the ones
+// PaintChunksToCcLayer also reads; they live with those reads in
+// conversion_nodes.rs (one definition each).
+impl<R: PaintSkiaBackend> ScrollNode<R> {
+    pub fn CcNodeId(&self, s: i32) -> i32 {
         paint_artifact::property_cell::with_access(|a| self.node().lifecycle.cc_node_id(a, s))
     }
-    fn SetCcNodeId(&self, s: i32, id: i32) {
+    pub fn SetCcNodeId(&self, s: i32, id: i32) {
         paint_artifact::property_cell::with_access(|a| self.node().lifecycle.set_cc_node_id(a, s, id))
     }
-    fn IsRoot(&self) -> bool {
+    pub fn IsRoot(&self) -> bool {
         read(|a| self.node().Parent(a).is_none())
     }
-    fn Parent(&self) -> Option<Self> {
-        self.parent_handle()
-    }
-    fn ContainerRect(&self) -> Rect {
-        rect(read(|a| self.node().ContainerRect(a)))
-    }
-    fn GetCompositorElementId(&self) -> ElementId {
-        let id = read(|a| self.node().GetCompositorElementId(a)).GetInternalValue();
-        if id == 0 {
-            ElementId::default()
-        } else {
-            ElementId::new(id)
-        }
-    }
-    fn ScrollingContentsCullRect(&self) -> Rect {
+    pub fn ScrollingContentsCullRect(&self) -> Rect {
         rect(read(|a| self.node().ScrollingContentsCullRect(a)))
     }
-    fn ContentsRect(&self) -> Rect {
-        rect(read(|a| self.node().ContentsRect(a)))
-    }
-    fn UserScrollableHorizontal(&self) -> bool {
-        read(|a| self.node().UserScrollableHorizontal(a))
-    }
-    fn UserScrollableVertical(&self) -> bool {
+    pub fn UserScrollableVertical(&self) -> bool {
         read(|a| self.node().UserScrollableVertical(a))
     }
-    fn PreventViewportScrollingFromInner(&self) -> bool {
+    // Source: scroll_paint_property_node.h UserScrollable().
+    pub fn UserScrollable(&self) -> bool {
+        read(|a| self.node().UserScrollable(a))
+    }
+    pub fn CompositedScrollingPreferred(&self) -> bool {
+        read(|a| self.node().GetCompositedScrollingPreference(a))
+            == paint_property_tree::PaintCompositedScrollingPreference::Preferred
+    }
+    pub fn PreventViewportScrollingFromInner(&self) -> bool {
         read(|a| self.node().PreventViewportScrollingFromInner(a))
     }
-    fn MaxScrollOffsetAffectedByPageScale(&self) -> bool {
+    pub fn MaxScrollOffsetAffectedByPageScale(&self) -> bool {
         read(|a| self.node().MaxScrollOffsetAffectedByPageScale(a))
     }
-    fn OverscrollBehavior(&self) -> OverscrollBehavior {
+    pub fn OverscrollBehavior(&self) -> OverscrollBehavior {
         let convert = |v| match v {
             paint_artifact::paint_property_tree::LayoutOverscrollBehavior::kNone => Type::kNone,
             paint_artifact::paint_property_tree::LayoutOverscrollBehavior::kAuto => Type::kAuto,
@@ -91,7 +81,7 @@ impl<R: PaintSkiaBackend> PropertyTreeManagerScrollNode for ScrollNode<R> {
         let b = read(|a| self.node().OverscrollBehavior(a));
         OverscrollBehavior::FromAxes(convert(b[0]), convert(b[1]))
     }
-    fn GetSnapContainerData(&self) -> Option<SnapContainerData> {
+    pub fn GetSnapContainerData(&self) -> Option<SnapContainerData> {
         let (is_root, absent, snap) = read(|a| {
             let state = self.node().state(a);
             (
@@ -106,10 +96,10 @@ impl<R: PaintSkiaBackend> PropertyTreeManagerScrollNode for ScrollNode<R> {
         );
         snap.map(scroll_snap_type).map(SnapContainerData::FromType)
     }
-    fn PreventScrollAxisLocking(&self) -> bool {
+    pub fn PreventScrollAxisLocking(&self) -> bool {
         read(|a| self.node().PreventScrollAxisLocking(a))
     }
-    fn GetMainThreadRepaintReasons(&self) -> MainThreadRepaintReasons {
+    pub fn GetMainThreadRepaintReasons(&self) -> MainThreadRepaintReasons {
         let bits = read(|a| self.node().GetMainThreadRepaintReasons(a));
         let mut result = MainThreadRepaintReasons::new();
         for (i, r) in [
@@ -126,10 +116,6 @@ impl<R: PaintSkiaBackend> PropertyTreeManagerScrollNode for ScrollNode<R> {
             }
         }
         result
-    }
-    fn CompositedScrollingNotPreferred(&self) -> bool {
-        read(|a| self.node().GetCompositedScrollingPreference(a))
-            == paint_property_tree::PaintCompositedScrollingPreference::NotPreferred
     }
 }
 
