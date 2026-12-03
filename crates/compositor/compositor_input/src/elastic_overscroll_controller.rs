@@ -17,6 +17,7 @@ const RUBBERBAND_STIFFNESS: f32 = 20.0;
 const RUBBERBAND_AMPLITUDE: f32 = 0.31;
 const RUBBERBAND_PERIOD: f32 = 1.6;
 
+// C2: moves with InputHandler; one impl (facade ElasticContext).
 pub trait ElasticOverscrollContext {
     fn constrain_overscroll_delta(&mut self, id: ElementId, delta: Vector2dF) -> Vector2dF;
     fn is_user_overscrollable(&mut self, id: ElementId) -> bool;

@@ -8,6 +8,7 @@ use scroll_animation::TimeDelta;
 use compositor_tree::geometry::{self, PointF, Rect, SizeF, Vector2dF};
 use std::sync::Weak;
 
+// C2: one implementor (the facade gfx Transform); goes with the facade B.
 pub trait ScrollbarTransform: geometry::Transform + Clone + Default {
     fn GetInverse(&self, result: &mut Self) -> bool;
     fn ProjectPoint(&self, point: PointF, clipped: &mut bool) -> PointF;
@@ -30,6 +31,7 @@ impl<R: compositor_values::transform::RoundedRectTransformBackend> ScrollbarTran
         compositor_tree::math_util::MathUtil::MapClippedRect(self, rect)
     }
 }
+// C2: moves with LayerTreeHostImpl; implemented by its facade borrow splits.
 pub trait ScrollbarLayerAccess {
     type Transform: ScrollbarTransform;
     fn Scrollbar_orientation(&mut self, layer: &InputLayerId) -> ScrollbarOrientation;
@@ -94,6 +96,7 @@ impl Eq for AutoscrollTask {}
 /// Registration only schedules the canonical autoscroll continuation or aborts
 /// its native animation. It cannot query viewport/tree/input state.
 /// Source callers: cc/input/scrollbar_controller.cc:147-158,482-506.
+// C2: blanket impl over ScrollbarHost; goes with it.
 pub trait ScrollbarRegistrationHost {
     fn PostDelayedAutoscrollTask(&mut self, task: AutoscrollTask, delay: TimeDelta);
     fn ScrollAnimationAbort(&mut self, element: ElementId);
@@ -108,6 +111,8 @@ impl<H: ScrollbarHost + ?Sized> ScrollbarRegistrationHost for H {
 }
 /// Every layer/node access resolves and validates its resident tree ID. There
 /// are no node/layer/tree handles with implicit owner backpointers.
+// C2: moves with ScrollbarController's host (one impl,
+// HostImplInputScrollbarHost in the facade).
 pub trait ScrollbarHost: ScrollbarLayerAccess {
     fn ScrollbarsFor(&mut self, element: ElementId) -> Vec<InputLayerId>;
     fn IsScrollbarLayer(&mut self, layer: &InputLayerId) -> bool;
@@ -158,6 +163,7 @@ pub use crate::input_types::{InputHandlerPointerResult, PointerResultType};
 /// The exact client subset read by native scrollbar animation constructors.
 /// Source decisions remain in canonical Controller/Thinning; this does not
 /// pretend initialization owns the later input/task/animation capabilities.
+// C2: moves with LayerTreeImpl/LayerTreeHostImpl, which implement it in the facade.
 pub trait ScrollbarInitializationClient {
     fn ScrollbarsFor(&mut self, element: ElementId) -> Vec<InputLayerId>;
     fn Scrollbar_orientation(&mut self, layer: &InputLayerId) -> ScrollbarOrientation;

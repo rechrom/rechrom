@@ -18,6 +18,7 @@ pub struct HitTestRegionPlan {
     pub irregular_clip: bool,
 }
 
+// C2: moves with LayerTreeImpl hit testing; one production impl in the facade.
 pub trait HitTestListContext<L: Copy> {
     fn surface_layer_state(&self, layer: L) -> Option<SurfaceLayerState>;
     fn layer_hit_testable(&self, layer: L) -> bool;

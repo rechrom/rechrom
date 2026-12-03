@@ -28,6 +28,7 @@ pub fn ClassifyScrollConsumption(
     }
 }
 
+// C2: moves with InputHandler; one impl (facade OverscrollRoutingAdapter).
 pub trait OverscrollRoutingContext {
     fn inner_viewport_user_scrollable_delta(&mut self, delta: Vector2dF) -> Vector2dF;
     fn non_root_effects_enabled(&mut self) -> bool;
