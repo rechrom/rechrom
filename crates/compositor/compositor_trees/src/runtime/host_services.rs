@@ -2789,6 +2789,16 @@ impl HostImplTaskRunnerServices for CpuHostServices {
         self.task_runners.HasImplThread(provider)
     }
 }
+// cc::LayerTreeFrameSink::context_provider(): one inherent query, so the two
+// service facets that expose it (resource return, color context) resolve to it.
+impl CpuHostServices {
+    pub fn FrameSinkContextProvider(
+        &self,
+        sink: HostImplFrameSinkId,
+    ) -> Option<HostImplContextProviderId> {
+        self.resource_returns.FrameSinkContextProvider(sink)
+    }
+}
 impl HostImplResourceReturnServices
     for CpuHostServices
 {
