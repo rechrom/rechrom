@@ -9,7 +9,7 @@ use crate::{
     prioritized_tile_types::{PrioritizedTileTraceContext, RasterSourceTraceId},
     tile::Tile,
     tile_priority::{TilePriority, TileResolutionToString},
-    tile_types::{PictureLayerTilingId, TileId, TileTypes},
+    tile_types::{PictureLayerTilingId, TileId},
 };
 use compositor_tree::property_types::PropertyTrace;
 use std::sync::Arc;
@@ -98,9 +98,9 @@ impl PrioritizedTile {
     // Source: cc/tiles/prioritized_tile.cc:30-42.
     // The source raw pointers are already resolved to resident owners for this
     // call. Share the one serialization body with the generic context entry.
-    pub fn AsValueIntoWithResident<B: TileTypes, R: ?Sized>(
+    pub fn AsValueIntoWithResident<R: ?Sized>(
         &self,
-        tile: &Tile<B>,
+        tile: &Tile,
         raster_source: &Option<Arc<R>>,
         value: &mut (impl PropertyTrace + crate::tile_priority::TilePriorityTrace),
         trace: &impl PrioritizedTileTraceContext,

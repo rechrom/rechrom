@@ -9,7 +9,7 @@ use crate::{
     tile_draw_info::{Mode, TileDrawInfo, TileDrawResource},
     tile_types::{
         PictureLayerTilingId, TileId, TileIdAllocator, TileManagerContext, TileManagerId,
-        TileTraceContext, TileTraceId, TileTypes,
+        TileTraceContext, TileTraceId,
     },
     tiling_internal::TileLike,
 };
@@ -59,13 +59,13 @@ pub type Id = u64;
 // Rust fields drop in declaration order; C++ members drop in reverse order.
 // The observable owned-task -> draw-resource ordering is retained explicitly.
 // Manager/tiling fields are non-owning identities, with no retained owner route.
-pub struct Tile<B: TileTypes> {
+pub struct Tile {
     // Source: cc/tiles/tile.h:232.
-    raster_task_: Option<Arc<B::RasterTask>>,
+    raster_task_: Option<Arc<crate::tile_types::RasterTask>>,
     // Source: cc/tiles/tile.h:201.
-    draw_info_: TileDrawInfo<B::Resource>,
+    draw_info_: TileDrawInfo<crate::tile_types::Resource>,
     // Source: cc/tiles/tile.h:199.
-    raster_transform_: B::RasterTransform,
+    raster_transform_: crate::tile_types::RasterTransform,
     // Source: cc/tiles/tile.h:194-198.
     tile_manager_: TileManagerId,
     tiling_: Option<PictureLayerTilingId>,
@@ -96,12 +96,12 @@ pub struct Tile<B: TileTypes> {
     // sequence-local logical leaf stays in the same resident Tile allocation.
     used_: std::cell::Cell<bool>,
 }
-impl<B: TileTypes> Tile<B> {
+impl Tile {
     // Source: cc/tiles/tile.h:177-187; cc/tiles/tile.cc:22-38.
     // The actual manager is lent only for source identity allocation.
     pub fn new(
         manager: &mut impl TileIdAllocator,
-        info: &CreateInfo<B::RasterTransform>,
+        info: &CreateInfo<crate::tile_types::RasterTransform>,
         layer_id: i32,
         source_frame_number: i32,
         flags: i32,
@@ -136,7 +136,7 @@ impl<B: TileTypes> Tile<B> {
     // C++ destruction calls back into its owner. Rust's owning manager invokes
     // this explicit source destructor before removing/dropping the tile; Drop
     // cannot borrow that manager and only validates completed teardown below.
-    pub fn Destroy(&mut self, manager: &mut impl TileManagerContext<B>) {
+    pub fn Destroy(&mut self, manager: &mut impl TileManagerContext) {
         assert_eq!(
             self.tile_manager_,
             manager.identity(),
@@ -177,7 +177,7 @@ impl<B: TileTypes> Tile<B> {
         self.draw_info().IsReadyToDraw()
     }
     // Source: cc/tiles/tile.h:66-71.
-    pub fn GetResourceId(&self) -> Option<B::ResourceId> {
+    pub fn GetResourceId(&self) -> Option<crate::tile_types::ResourceId> {
         if self.IsReadyToDraw() && self.draw_info().mode() == Mode::RESOURCE_MODE {
             return Some(self.draw_info().resource_id_for_export());
         }
@@ -267,10 +267,10 @@ impl<B: TileTypes> Tile<B> {
         );
     }
     // Source: cc/tiles/tile.h:111-112. Rust names the mutable accessor explicitly.
-    pub fn draw_info(&self) -> &TileDrawInfo<B::Resource> {
+    pub fn draw_info(&self) -> &TileDrawInfo<crate::tile_types::Resource> {
         &self.draw_info_
     }
-    pub fn draw_info_mut(&mut self) -> &mut TileDrawInfo<B::Resource> {
+    pub fn draw_info_mut(&mut self) -> &mut TileDrawInfo<crate::tile_types::Resource> {
         &mut self.draw_info_
     }
     // Source: cc/tiles/tile.h:114-117.
@@ -279,7 +279,7 @@ impl<B: TileTypes> Tile<B> {
         cpp_max(scale.x(), scale.y())
     }
     // Source: cc/tiles/tile.h:118-124.
-    pub fn raster_transform(&self) -> &B::RasterTransform {
+    pub fn raster_transform(&self) -> &crate::tile_types::RasterTransform {
         &self.raster_transform_
     }
     pub fn content_rect(&self) -> &Rect {
@@ -335,10 +335,10 @@ impl<B: TileTypes> Tile<B> {
     pub fn HasRasterTask(&self) -> bool {
         self.raster_task_.is_some()
     }
-    pub fn raster_task(&self) -> Option<&Arc<B::RasterTask>> {
+    pub fn raster_task(&self) -> Option<&Arc<crate::tile_types::RasterTask>> {
         self.raster_task_.as_ref()
     }
-    pub fn set_raster_task(&mut self, task: Option<Arc<B::RasterTask>>) {
+    pub fn set_raster_task(&mut self, task: Option<Arc<crate::tile_types::RasterTask>>) {
         self.raster_task_ = task;
     }
     pub fn set_scheduled_priority(&mut self, priority: u32) {
@@ -347,7 +347,7 @@ impl<B: TileTypes> Tile<B> {
     // Source: cc/tiles/tile.h:150; cc/tiles/tile.cc:81-83.
     pub fn HasMissingLCPCandidateImages(&self) -> bool {
         self.HasRasterTask()
-            && B::TaskContainsLCPCandidateImages(self.raster_task_.as_ref().unwrap().as_ref())
+            && crate::tile_types::TaskContainsLCPCandidateImages(self.raster_task_.as_ref().unwrap().as_ref())
     }
     // Source: cc/tiles/tile.h:152-158.
     pub fn set_solid_color_analysis_performed(&mut self, performed: bool) {
@@ -392,13 +392,13 @@ impl<B: TileTypes> Tile<B> {
         self.deleted_
     }
 }
-impl<B: TileTypes> TileLike for Tile<B> {
+impl TileLike for Tile {
     // Source: cc/tiles/tile.h:64; cc/tiles/tiling_internal.h:17-22.
     fn IsReadyToDraw(&self) -> bool {
         Tile::IsReadyToDraw(self)
     }
 }
-impl<B: TileTypes> Drop for Tile<B> {
+impl Drop for Tile {
     // Source: cc/tiles/tile.cc:40-45. The owning manager must execute Destroy
     // while its resident context is available. Drop never calls an owner.
     fn drop(&mut self) {

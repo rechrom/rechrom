@@ -8,7 +8,7 @@ use crate::tile_priority::GlobalStateThatImpactsTilePriority;
 use crate::{
     picture_layer_tiling_types::{
         PendingInvalidationId, PictureLayerTilingClientId, PictureLayerTilingContext,
-        PictureLayerTilingQueries, PictureLayerTilingTypes, TilingRasterSource, WithTilingClient,
+        PictureLayerTilingQueries, TilingRasterSource, WithTilingClient,
     },
     prioritized_tile::PrioritizedTile,
     prioritized_tile_types::{PrioritizedTileContext, PrioritizedTileTiling, ScrollOffsetMap},
@@ -20,37 +20,35 @@ use crate::{
     TileMemoryLimitPolicy, WhichTree,
 };
 
-impl<B: PictureLayerTilingTypes> TilingWithCover for PictureLayerTiling<B> {
+impl TilingWithCover for PictureLayerTiling {
     fn resolution(&self) -> TileResolution {
         self.state_.resolution()
     }
 }
 
-impl<B: PictureLayerTilingTypes> PrioritizedTileTiling for PictureLayerTiling<B> {
-    type Types = B;
-    type RasterSource = B::RasterSource;
-    type PaintWorkletRecordMap = B::PaintWorkletRecordMap;
-    fn raster_source(&self) -> &Option<Arc<B::RasterSource>> {
+impl PrioritizedTileTiling for PictureLayerTiling {
+    type RasterSource = crate::tile_types::RasterSource;
+    type PaintWorkletRecordMap = crate::tile_types::PaintWorkletRecordMap;
+    fn raster_source(&self) -> &Option<Arc<crate::tile_types::RasterSource>> {
         self.state_.raster_source()
     }
 }
 
-impl<B: PictureLayerTilingTypes, C: PictureLayerTilingQueries<B> + ?Sized>
-    PrioritizedTileContext<PictureLayerTiling<B>> for C
+impl<C: PictureLayerTilingQueries + ?Sized>
+    PrioritizedTileContext<PictureLayerTiling> for C
 {
-    fn TileById(&self, id: TileId) -> &Tile<B> {
+    fn TileById(&self, id: TileId) -> &Tile {
         PictureLayerTilingQueries::TileById(self, id)
     }
-    fn PrioritizedTilingById(&self, id: PictureLayerTilingId) -> &PictureLayerTiling<B> {
+    fn PrioritizedTilingById(&self, id: PictureLayerTilingId) -> &PictureLayerTiling {
         PictureLayerTilingQueries::TilingById(self, id)
     }
     fn GetPaintWorkletRecords<'a>(
         &'a self,
         id: PictureLayerTilingId,
-    ) -> &'a B::PaintWorkletRecordMap
+    ) -> &'a crate::tile_types::PaintWorkletRecordMap
     where
-        PictureLayerTiling<B>: 'a,
-        B: 'a,
+        PictureLayerTiling: 'a,
     {
         let tiling = PictureLayerTilingQueries::TilingById(self, id);
         self.PaintWorkletRecordsForClient(tiling.client())
@@ -76,21 +74,21 @@ use compositor_tree::{
 };
 /// Source: cc/tiles/picture_layer_tiling.h:47-69. The native client pointer
 /// itself becomes ClientId; every virtual call borrows this actual live client.
-pub trait PictureLayerTilingClient<B: PictureLayerTilingTypes> {
+pub trait PictureLayerTilingClient {
     fn GetPendingInvalidation(
         &self,
-        queries: &dyn PictureLayerTilingQueries<B>,
+        queries: &dyn PictureLayerTilingQueries,
     ) -> Option<PendingInvalidationId>;
     fn GetPendingOrActiveTwinTiling(
         &self,
-        tiling: &PictureLayerTilingState<B>,
-        queries: &dyn PictureLayerTilingQueries<B>,
-        selected: Option<&PictureLayerTilingState<B>>,
+        tiling: &PictureLayerTilingState,
+        queries: &dyn PictureLayerTilingQueries,
+        selected: Option<&PictureLayerTilingState>,
     ) -> Option<PictureLayerTilingId>;
     fn HasValidTilePriorities(&self) -> bool;
     fn RequiresHighResToDraw(&self) -> bool;
-    fn GetPaintWorkletRecords(&self) -> &B::PaintWorkletRecordMap;
-    fn GetDiscardableImagesInRect(&self, rect: Rect) -> Vec<&B::DrawImage>;
+    fn GetPaintWorkletRecords(&self) -> &crate::tile_types::PaintWorkletRecordMap;
+    fn GetDiscardableImagesInRect(&self, rect: Rect) -> Vec<&crate::tile_types::DrawImage>;
     fn GetRasterInducingScrollOffsets(&self) -> ScrollOffsetMap;
     fn global_tile_state(&self) -> &GlobalStateThatImpactsTilePriority;
 }
@@ -134,16 +132,16 @@ pub enum PriorityRectType {
 }
 // Source: cc/tiles/picture_layer_tiling.h:224,455.
 // Native unique_ptr may be moved/null before erase; actual null slots are kept.
-pub type TileMap<B> = HashMap<TileIndex, Option<Box<Tile<B>>>>;
+pub type TileMap = HashMap<TileIndex, Option<Box<Tile>>>;
 // Rust ownership split of the same resident owner, never a copied output.
 // Source: cc/tiles/picture_layer_tiling.h:445-484.
-pub struct PictureLayerTilingState<B: PictureLayerTilingTypes> {
+pub struct PictureLayerTilingState {
     id_: PictureLayerTilingId,
     // Source: cc/tiles/picture_layer_tiling.h:445-451.
-    raster_transform_: B::RasterTransform,
+    raster_transform_: crate::tile_types::RasterTransform,
     client_: PictureLayerTilingClientId,
     tree_: WhichTree,
-    raster_source_: Option<Arc<B::RasterSource>>,
+    raster_source_: Option<Arc<crate::tile_types::RasterSource>>,
     min_preraster_distance_: f32,
     max_preraster_distance_: f32,
     resolution_: TileResolution,
@@ -163,7 +161,7 @@ pub struct PictureLayerTilingState<B: PictureLayerTilingTypes> {
     current_eventually_rect_in_layer_space_: Rect,
     // Source: cc/tiles/picture_layer_tiling.h:475-484.
     current_content_to_screen_scale_: f32,
-    current_occlusion_in_layer_space_: Occlusion<B::OcclusionTransform>,
+    current_occlusion_in_layer_space_: Occlusion<crate::tile_types::OcclusionTransform>,
     max_skewport_extent_in_screen_space_: f32,
     has_visible_rect_tiles_: bool,
     has_skewport_rect_tiles_: bool,
@@ -178,34 +176,34 @@ pub struct PictureLayerTilingState<B: PictureLayerTilingTypes> {
 // Source: cc/tiles/picture_layer_tiling.h:73-76,444-484.
 // State and TileMap are disjoint resident fields so native const tiling methods
 // can safely mutate the currently borrowed Tile's priority flags.
-pub struct PictureLayerTiling<B: PictureLayerTilingTypes> {
-    state_: PictureLayerTilingState<B>,
-    tiles_: TileMap<B>,
+pub struct PictureLayerTiling {
+    state_: PictureLayerTilingState,
+    tiles_: TileMap,
 }
-impl<B: PictureLayerTilingTypes> Deref for PictureLayerTiling<B> {
-    type Target = PictureLayerTilingState<B>;
+impl Deref for PictureLayerTiling {
+    type Target = PictureLayerTilingState;
     fn deref(&self) -> &Self::Target {
         &self.state_
     }
 }
-impl<B: PictureLayerTilingTypes> DerefMut for PictureLayerTiling<B> {
+impl DerefMut for PictureLayerTiling {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.state_
     }
 }
-impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
+impl PictureLayerTiling {
     // Source: cc/tiles/picture_layer_tiling.h:85-91;
     //         cc/tiles/picture_layer_tiling.cc:33-75.
     pub fn new(
         id: PictureLayerTilingId,
         client: PictureLayerTilingClientId,
         tree: WhichTree,
-        raster_transform: &B::RasterTransform,
-        raster_source: Arc<B::RasterSource>,
+        raster_transform: &crate::tile_types::RasterTransform,
+        raster_source: Arc<crate::tile_types::RasterSource>,
         min: f32,
         max: f32,
         lcd: bool,
-        context: &mut dyn PictureLayerTilingContext<B>,
+        context: &mut dyn PictureLayerTilingContext,
     ) -> Self {
         let mut result = Self {
             state_: PictureLayerTilingState {
@@ -276,37 +274,37 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     //         cc/tiles/picture_layer_tiling.cc:77.
     // Owning Set calls this before dropping the Box. Each Tile destructor runs
     // with its actual manager; Drop below never captures/calls an owner.
-    pub fn Destroy(&mut self, context: &mut dyn PictureLayerTileDestroyer<B>) {
+    pub fn Destroy(&mut self, context: &mut dyn PictureLayerTileDestroyer) {
         self.ClearTiles(context);
     }
     fn ReleaseTile(
-        tile: Option<Box<Tile<B>>>,
-        tiling: &PictureLayerTilingState<B>,
-        context: &mut dyn PictureLayerTileDestroyer<B>,
+        tile: Option<Box<Tile>>,
+        tiling: &PictureLayerTilingState,
+        context: &mut dyn PictureLayerTileDestroyer,
     ) {
         if let Some(mut tile) = tile {
             let manager = tile.identity().manager;
             context.DestroyTileWithManager(manager, &mut tile, tiling);
         }
     }
-    fn ClearTiles(&mut self, context: &mut dyn PictureLayerTileDestroyer<B>) {
+    fn ClearTiles(&mut self, context: &mut dyn PictureLayerTileDestroyer) {
         for (_, tile) in self.tiles_.drain() {
             Self::ReleaseTile(tile, &self.state_, context);
         }
     }
     // Source: cc/tiles/picture_layer_tiling.h:159-164.
-    pub fn TileAt(&self, i: i32, j: i32) -> Option<&Tile<B>> {
+    pub fn TileAt(&self, i: i32, j: i32) -> Option<&Tile> {
         self.tiles_
             .get(&TileIndex::new(i, j))
             .and_then(|t| t.as_deref())
     }
-    pub fn TileAtIndex(&self, index: &TileIndex) -> Option<&Tile<B>> {
+    pub fn TileAtIndex(&self, index: &TileIndex) -> Option<&Tile> {
         self.TileAt(index.i, index.j)
     }
-    fn TileAtMutable(&mut self, index: TileIndex) -> Option<&mut Tile<B>> {
+    fn TileAtMutable(&mut self, index: TileIndex) -> Option<&mut Tile> {
         self.tiles_.get_mut(&index).and_then(|t| t.as_deref_mut())
     }
-    pub fn TileById(&self, id: TileId) -> &Tile<B> {
+    pub fn TileById(&self, id: TileId) -> &Tile {
         assert_eq!(id.tiling, self.id_);
         let tile = self
             .TileAtIndex(&id.index)
@@ -315,7 +313,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
         assert!(!tile.deleted());
         tile
     }
-    pub fn TileByIdMutable(&mut self, id: TileId) -> &mut Tile<B> {
+    pub fn TileByIdMutable(&mut self, id: TileId) -> &mut Tile {
         assert_eq!(id.tiling, self.id_);
         let tile = self
             .TileAtMutable(id.index)
@@ -332,8 +330,8 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     //         cc/tiles/picture_layer_tiling.cc:79-95.
     fn CreateTile(
         &mut self,
-        info: &CreateInfo<B::RasterTransform>,
-        context: &mut dyn PictureLayerTilingContext<B>,
+        info: &CreateInfo<crate::tile_types::RasterTransform>,
+        context: &mut dyn PictureLayerTilingContext,
     ) -> Option<TileId> {
         let i = info.tiling_i_index;
         let j = info.tiling_j_index;
@@ -355,7 +353,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     //         cc/tiles/picture_layer_tiling.cc:97-136.
     pub fn CreateMissingTilesInLiveTilesRect(
         &mut self,
-        context: &mut dyn PictureLayerTilingContext<B>,
+        context: &mut dyn PictureLayerTilingContext,
     ) {
         let active_twin = if self.tree_ == WhichTree::PENDING_TREE {
             WithTilingClient(context, self.client_, |client| {
@@ -415,8 +413,8 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     pub fn TakeTilesAndPropertiesFrom(
         &mut self,
         pending: &mut Self,
-        invalidation: &Region<B::RegionBackend>,
-        context: &mut dyn PictureLayerTilingContext<B>,
+        invalidation: &Region<crate::tile_types::SkRegion>,
+        context: &mut dyn PictureLayerTilingContext,
     ) {
         self.SetRasterSourceAndResize(
             pending.raster_source_.as_ref().unwrap().clone(),
@@ -471,8 +469,8 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     //         cc/tiles/picture_layer_tiling.cc:171-276.
     pub fn SetRasterSourceAndResize(
         &mut self,
-        source: Arc<B::RasterSource>,
-        context: &mut dyn PictureLayerTilingContext<B>,
+        source: Arc<crate::tile_types::RasterSource>,
+        context: &mut dyn PictureLayerTilingContext,
     ) -> bool {
         debug_assert!(!source.IsSolidColor());
         self.state_.raster_source_ = Some(source);
@@ -565,8 +563,8 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     //         cc/tiles/picture_layer_tiling.cc:278-281.
     pub fn Invalidate(
         &mut self,
-        invalidation: &Region<B::RegionBackend>,
-        context: &mut dyn PictureLayerTilingContext<B>,
+        invalidation: &Region<crate::tile_types::SkRegion>,
+        context: &mut dyn PictureLayerTilingContext,
     ) {
         debug_assert!(
             self.tree_ != WhichTree::ACTIVE_TREE
@@ -580,9 +578,9 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     //         cc/tiles/picture_layer_tiling.cc:283-328.
     pub fn RemoveTilesInRegion(
         &mut self,
-        invalidation: &Region<B::RegionBackend>,
+        invalidation: &Region<crate::tile_types::SkRegion>,
         recreate: bool,
-        context: &mut dyn PictureLayerTilingContext<B>,
+        context: &mut dyn PictureLayerTilingContext,
     ) {
         if self.current_eventually_rect_.IsEmpty() {
             return;
@@ -621,7 +619,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     }
     // Source: cc/tiles/picture_layer_tiling.h:368;
     //         cc/tiles/picture_layer_tiling.cc:330-342.
-    fn CreateInfoForTile(&self, i: i32, j: i32) -> CreateInfo<B::RasterTransform> {
+    fn CreateInfoForTile(&self, i: i32, j: i32) -> CreateInfo<crate::tile_types::RasterTransform> {
         let mut rect = self.tiling_data_.TileBoundsWithBorder(i, j);
         let size = self.tiling_data_.max_texture_size();
         rect = Rect::new(rect.x, rect.y, size.width(), size.height());
@@ -640,8 +638,8 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     //         cc/tiles/picture_layer_tiling.cc:344-405.
     fn ShouldCreateTileAt(
         &self,
-        info: &CreateInfo<B::RasterTransform>,
-        queries: &dyn PictureLayerTilingQueries<B>,
+        info: &CreateInfo<crate::tile_types::RasterTransform>,
+        queries: &dyn PictureLayerTilingQueries,
     ) -> bool {
         let i = info.tiling_i_index;
         let j = info.tiling_j_index;
@@ -688,7 +686,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     }
     // Source: cc/tiles/picture_layer_tiling.h:358-360;
     //         cc/tiles/picture_layer_tiling.cc:414-421.
-    pub fn TakeTileAt(&mut self, i: i32, j: i32) -> Option<Box<Tile<B>>> {
+    pub fn TakeTileAt(&mut self, i: i32, j: i32) -> Option<Box<Tile>> {
         let index = TileIndex::new(i, j);
         let slot = self.tiles_.get_mut(&index)?;
         let result = slot.take();
@@ -704,7 +702,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
         soon: Rect,
         eventually: Rect,
         evicts: bool,
-        context: &mut dyn PictureLayerTilingContext<B>,
+        context: &mut dyn PictureLayerTilingContext,
     ) {
         self.state_.current_occlusion_in_layer_space_ = Occlusion::default();
         self.state_.current_content_to_screen_scale_ = 1.;
@@ -736,7 +734,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     }
     // Source: cc/tiles/picture_layer_tiling.h:242;
     //         cc/tiles/picture_layer_tiling.cc:451-455.
-    pub fn Reset(&mut self, context: &mut dyn PictureLayerTileDestroyer<B>) {
+    pub fn Reset(&mut self, context: &mut dyn PictureLayerTileDestroyer) {
         self.state_.live_tiles_rect_ = Rect::default();
         self.ClearTiles(context);
         self.state_.all_tiles_done_.set(true);
@@ -750,8 +748,8 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
         soon: &Rect,
         eventually: &Rect,
         ideal_scale: f32,
-        occlusion: &Occlusion<B::OcclusionTransform>,
-        context: &mut dyn PictureLayerTilingContext<B>,
+        occlusion: &Occlusion<crate::tile_types::OcclusionTransform>,
+        context: &mut dyn PictureLayerTilingContext,
     ) {
         if occlusion.HasOcclusion() || self.current_occlusion_in_layer_space_.HasOcclusion() {
             self.state_.all_tiles_done_.set(false);
@@ -808,7 +806,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
         rect: Rect,
         kind: PriorityRectType,
         evicts: bool,
-        context: &mut dyn PictureLayerTilingContext<B>,
+        context: &mut dyn PictureLayerTilingContext,
     ) {
         debug_assert!(!evicts || kind == PriorityRectType::EVENTUALLY_RECT);
         match kind {
@@ -866,7 +864,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     }
     // Source: cc/tiles/picture_layer_tiling.h:355;
     //         cc/tiles/picture_layer_tiling.cc:583-621.
-    fn SetLiveTilesRect(&mut self, new_rect: Rect, context: &mut dyn PictureLayerTilingContext<B>) {
+    fn SetLiveTilesRect(&mut self, new_rect: Rect, context: &mut dyn PictureLayerTilingContext) {
         debug_assert!(new_rect.IsEmpty() || self.tiling_rect().Contains(new_rect));
         if self.live_tiles_rect_ == new_rect {
             return;
@@ -914,8 +912,8 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     // Source: cc/tiles/picture_layer_tiling.h:107-116,371-398.
     pub fn IsTileRequiredForActivation(
         &self,
-        tile: &Tile<B>,
-        q: &dyn PictureLayerTilingQueries<B>,
+        tile: &Tile,
+        q: &dyn PictureLayerTilingQueries,
     ) -> bool {
         self.state_.IsRequiredForActivation(
             tile,
@@ -928,19 +926,19 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
             },
         )
     }
-    pub fn IsTileRequiredForDraw(&self, tile: &Tile<B>) -> bool {
+    pub fn IsTileRequiredForDraw(&self, tile: &Tile) -> bool {
         self.state_
             .IsRequiredForDraw(tile, |t| self.state_.IsTileVisible(t))
     }
-    pub fn IsTileOccluded(&self, tile: &Tile<B>, q: &dyn PictureLayerTilingQueries<B>) -> bool {
+    pub fn IsTileOccluded(&self, tile: &Tile, q: &dyn PictureLayerTilingQueries) -> bool {
         self.state_.IsTileOccluded(tile, q)
     }
     // Source: cc/tiles/picture_layer_tiling.h:118-120;
     //         cc/tiles/picture_layer_tiling.cc:661-692.
     pub fn ShouldDecodeCheckeredImagesForTile(
         &self,
-        tile: &Tile<B>,
-        q: &dyn PictureLayerTilingQueries<B>,
+        tile: &Tile,
+        q: &dyn PictureLayerTilingQueries,
     ) -> bool {
         self.state_.ShouldDecodeCheckeredImagesForTile(
             tile,
@@ -953,7 +951,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     }
     // Source: cc/tiles/picture_layer_tiling.h:257;
     //         cc/tiles/picture_layer_tiling.cc:694-700.
-    pub fn UpdateRequiredStatesOnTile(&self, id: TileId, q: &dyn PictureLayerTilingQueries<B>) {
+    pub fn UpdateRequiredStatesOnTile(&self, id: TileId, q: &dyn PictureLayerTilingQueries) {
         let state = &self.state_;
         let tile = self
             .tiles_
@@ -965,7 +963,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     }
     // Source: cc/tiles/picture_layer_tiling.h:259-261;
     //         cc/tiles/picture_layer_tiling.cc:702-706.
-    pub fn Cover(&self, rect: &Rect, scale: f32) -> PictureLayerTilingCoverageIterator<'_, B> {
+    pub fn Cover(&self, rect: &Rect, scale: f32) -> PictureLayerTilingCoverageIterator<'_> {
         TilingCoverageIterator::new(self, scale, rect)
     }
     // Source: cc/tiles/picture_layer_tiling.h:400-402;
@@ -975,7 +973,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
         id: TileId,
         kind: PriorityRectType,
         occluded: bool,
-        q: &dyn PictureLayerTilingQueries<B>,
+        q: &dyn PictureLayerTilingQueries,
     ) -> PrioritizedTile {
         let state = &self.state_;
         let tile = self
@@ -990,9 +988,9 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     // while flags are exclusively borrowed. This verifies every identity part
     // against the resident Tile; no key list, secondary map or scan is created.
     fn ValidateEntry(
-        state: &PictureLayerTilingState<B>,
+        state: &PictureLayerTilingState,
         index: TileIndex,
-        tile: &Tile<B>,
+        tile: &Tile,
         expected: TileId,
     ) {
         assert_eq!(tile.identity(), expected);
@@ -1005,7 +1003,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     pub fn CreateAllTilesForTesting(
         &mut self,
         rect: Option<Rect>,
-        context: &mut dyn PictureLayerTilingContext<B>,
+        context: &mut dyn PictureLayerTilingContext,
     ) {
         let rect = rect.unwrap_or(*self.tiling_rect());
         self.SetTilePriorityRectsForTesting(rect, rect, rect, rect, true, context);
@@ -1024,7 +1022,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     }
     // Source: cc/tiles/picture_layer_tiling.h:199-205;
     //         cc/tiles/picture_layer_tiling.cc:756-766.
-    pub fn UpdateAllRequiredStateForTesting(&mut self, q: &dyn PictureLayerTilingQueries<B>) {
+    pub fn UpdateAllRequiredStateForTesting(&mut self, q: &dyn PictureLayerTilingQueries) {
         let state = &self.state_;
         for (index, tile) in &mut self.tiles_ {
             let tile = tile.as_deref_mut().expect("source nonnull tile");
@@ -1034,7 +1032,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     }
     pub fn UpdateAndGetAllPrioritizedTilesForTesting(
         &mut self,
-        q: &dyn PictureLayerTilingQueries<B>,
+        q: &dyn PictureLayerTilingQueries,
     ) -> BTreeMap<TileId, PrioritizedTile> {
         let mut result = BTreeMap::new();
         let state = &self.state_;
@@ -1052,7 +1050,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     pub fn SetAllTilesOccludedForTesting(&mut self) {
         let viewport = self.EnclosingLayerRectFromContentsRect(self.current_visible_rect_);
         self.state_.current_occlusion_in_layer_space_ = Occlusion::new(
-            &B::OcclusionTransform::default(),
+            &crate::tile_types::OcclusionTransform::default(),
             SimpleEnclosedRegion::new(viewport),
             SimpleEnclosedRegion::new(viewport),
         );
@@ -1064,8 +1062,8 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     //         cc/tiles/picture_layer_tiling.cc:768-829.
     pub fn ComputePriorityRectTypeForTile(
         &self,
-        tile: &Tile<B>,
-        q: &dyn PictureLayerTilingQueries<B>,
+        tile: &Tile,
+        q: &dyn PictureLayerTilingQueries,
     ) -> PriorityRectType {
         debug_assert_eq!(
             self.TileAt(tile.tiling_i_index(), tile.tiling_j_index())
@@ -1076,10 +1074,10 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     }
     pub fn ComputePriorityForTile(
         &self,
-        tile: &Tile<B>,
+        tile: &Tile,
         kind: PriorityRectType,
         occluded: bool,
-        q: &dyn PictureLayerTilingQueries<B>,
+        q: &dyn PictureLayerTilingQueries,
     ) -> TilePriority {
         debug_assert_eq!(
             self.TileAt(tile.tiling_i_index(), tile.tiling_j_index())
@@ -1093,7 +1091,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
     pub fn GetAllPrioritizedTilesForTracing(
         &mut self,
         output: &mut Vec<PrioritizedTile>,
-        q: &dyn PictureLayerTilingQueries<B>,
+        q: &dyn PictureLayerTilingQueries,
     ) {
         let state = &self.state_;
         for (index, tile) in &mut self.tiles_ {
@@ -1123,7 +1121,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
         amount
     }
     // Source: cc/tiles/picture_layer_tiling.h:177-184.
-    pub fn VerifyNoTileNeedsRaster(&self, _q: &dyn PictureLayerTilingQueries<B>) {
+    pub fn VerifyNoTileNeedsRaster(&self, _q: &dyn PictureLayerTilingQueries) {
         #[cfg(debug_assertions)]
         for tile in self.tiles_.values() {
             let tile = tile.as_ref().expect("source nonnull tile");
@@ -1131,7 +1129,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
         }
     }
 }
-impl<B: PictureLayerTilingTypes> Drop for PictureLayerTiling<B> {
+impl Drop for PictureLayerTiling {
     fn drop(&mut self) {
         debug_assert!(
             self.tiles_.is_empty(),
@@ -1140,12 +1138,12 @@ impl<B: PictureLayerTilingTypes> Drop for PictureLayerTiling<B> {
     }
 }
 // Source: cc/tiles/picture_layer_tiling.h:487-491.
-pub type PictureLayerTilingCoverageIterator<'a, B> =
-    TilingCoverageIterator<'a, PictureLayerTiling<B>>;
-impl<B: PictureLayerTilingTypes> super::tiling_internal::Tiling for PictureLayerTiling<B> {
-    type Tile = Tile<B>;
-    type RasterTransform = B::RasterTransform;
-    fn TileAt(&self, index: &TileIndex) -> Option<&Tile<B>> {
+pub type PictureLayerTilingCoverageIterator<'a> =
+    TilingCoverageIterator<'a, PictureLayerTiling>;
+impl super::tiling_internal::Tiling for PictureLayerTiling {
+    type Tile = Tile;
+    type RasterTransform = crate::tile_types::RasterTransform;
+    fn TileAt(&self, index: &TileIndex) -> Option<&Tile> {
         self.TileAtIndex(index)
     }
     fn contents_scale_key(&self) -> f32 {
@@ -1157,7 +1155,7 @@ impl<B: PictureLayerTilingTypes> super::tiling_internal::Tiling for PictureLayer
     fn raster_size(&self) -> Size {
         self.state_.raster_size()
     }
-    fn raster_transform(&self) -> &B::RasterTransform {
+    fn raster_transform(&self) -> &crate::tile_types::RasterTransform {
         &self.raster_transform_
     }
 }
@@ -1165,28 +1163,28 @@ impl<B: PictureLayerTilingTypes> super::tiling_internal::Tiling for PictureLayer
 // Call-scoped selected entry, carrying actual state/Tile borrows only. The
 // source's twin query can revisit this same tile while its priority flags are
 // being computed; it never needs a second mutable map/owner borrow.
-struct SelectedTile<'a, B: PictureLayerTilingTypes> {
-    state: &'a PictureLayerTilingState<B>,
-    tile: &'a Tile<B>,
+struct SelectedTile<'a> {
+    state: &'a PictureLayerTilingState,
+    tile: &'a Tile,
 }
-impl<B: PictureLayerTilingTypes> Copy for SelectedTile<'_, B> {}
-impl<B: PictureLayerTilingTypes> Clone for SelectedTile<'_, B> {
+impl Copy for SelectedTile<'_> {}
+impl Clone for SelectedTile<'_> {
     fn clone(&self) -> Self {
         *self
     }
 }
-enum TwinRead<'a, B: PictureLayerTilingTypes> {
-    Resident(&'a PictureLayerTiling<B>),
-    Selected(SelectedTile<'a, B>),
+enum TwinRead<'a> {
+    Resident(&'a PictureLayerTiling),
+    Selected(SelectedTile<'a>),
 }
-impl<B: PictureLayerTilingTypes> TwinRead<'_, B> {
-    fn state(&self) -> &PictureLayerTilingState<B> {
+impl TwinRead<'_> {
+    fn state(&self) -> &PictureLayerTilingState {
         match self {
             Self::Resident(t) => &t.state_,
             Self::Selected(t) => t.state,
         }
     }
-    fn HasTileMatching(&self, tile: &Tile<B>) -> bool {
+    fn HasTileMatching(&self, tile: &Tile) -> bool {
         match self {
             Self::Resident(t) => t
                 .TileAt(tile.tiling_i_index(), tile.tiling_j_index())
@@ -1199,7 +1197,7 @@ impl<B: PictureLayerTilingTypes> TwinRead<'_, B> {
         }
     }
 }
-impl<B: PictureLayerTilingTypes> PictureLayerTilingState<B> {
+impl PictureLayerTilingState {
     pub fn identity(&self) -> PictureLayerTilingId {
         self.id_
     }
@@ -1224,23 +1222,23 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingState<B> {
     pub fn raster_size(&self) -> Size {
         self.source().size()
     }
-    pub fn raster_source(&self) -> &Option<Arc<B::RasterSource>> {
+    pub fn raster_source(&self) -> &Option<Arc<crate::tile_types::RasterSource>> {
         &self.raster_source_
     }
-    fn source(&self) -> &B::RasterSource {
+    fn source(&self) -> &crate::tile_types::RasterSource {
         self.raster_source_
             .as_deref()
             .expect("source nonnull RasterSource")
     }
     pub fn GetPaintWorkletRecords<'a>(
         &self,
-        q: &'a dyn PictureLayerTilingQueries<B>,
-    ) -> &'a B::PaintWorkletRecordMap {
+        q: &'a dyn PictureLayerTilingQueries,
+    ) -> &'a crate::tile_types::PaintWorkletRecordMap {
         q.PaintWorkletRecordsForClient(self.client_)
     }
     pub fn GetRasterInducingScrollOffsets(
         &self,
-        q: &dyn PictureLayerTilingQueries<B>,
+        q: &dyn PictureLayerTilingQueries,
     ) -> ScrollOffsetMap {
         WithTilingClient(q, self.client_, |client| {
             client.GetRasterInducingScrollOffsets()
@@ -1260,7 +1258,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingState<B> {
         let scale = self.raster_transform_.scale();
         cpp_max(scale.x(), scale.y())
     }
-    pub fn raster_transform(&self) -> &B::RasterTransform {
+    pub fn raster_transform(&self) -> &crate::tile_types::RasterTransform {
         &self.raster_transform_
     }
     pub fn tiling_data(&self) -> &TilingData {
@@ -1280,7 +1278,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingState<B> {
         self.tree_
     }
     // Source: cc/tiles/picture_layer_tiling.h:284-288.
-    fn IsTileVisible(&self, tile: &Tile<B>) -> bool {
+    fn IsTileVisible(&self, tile: &Tile) -> bool {
         let bounds = self
             .tiling_data_
             .TileBounds(tile.tiling_i_index(), tile.tiling_j_index());
@@ -1291,9 +1289,9 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingState<B> {
     // query to revisit the original entry while its map is exclusively borrowed.
     fn Twin<'a>(
         &'a self,
-        q: &'a dyn PictureLayerTilingQueries<B>,
-        selected: SelectedTile<'a, B>,
-    ) -> Option<TwinRead<'a, B>> {
+        q: &'a dyn PictureLayerTilingQueries,
+        selected: SelectedTile<'a>,
+    ) -> Option<TwinRead<'a>> {
         let id = WithTilingClient(q, self.client_, |client| {
             client.GetPendingOrActiveTwinTiling(self, q, Some(selected.state))
         })?;
@@ -1306,11 +1304,11 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingState<B> {
     // Source: cc/tiles/picture_layer_tiling.h:290-346.
     fn IsRequiredForActivation(
         &self,
-        tile: &Tile<B>,
-        is_visible: &dyn Fn(&Tile<B>) -> bool,
+        tile: &Tile,
+        is_visible: &dyn Fn(&Tile) -> bool,
         is_tile_occluded: bool,
-        q: &dyn PictureLayerTilingQueries<B>,
-        selected: SelectedTile<'_, B>,
+        q: &dyn PictureLayerTilingQueries,
+        selected: SelectedTile<'_>,
     ) -> bool {
         if self.tree_ == WhichTree::PENDING_TREE {
             if !self.can_require_tiles_for_activation_
@@ -1368,7 +1366,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingState<B> {
         )
     }
     // Source: cc/tiles/picture_layer_tiling.h:348-353.
-    fn IsRequiredForDraw(&self, tile: &Tile<B>, is_visible: impl Fn(&Tile<B>) -> bool) -> bool {
+    fn IsRequiredForDraw(&self, tile: &Tile, is_visible: impl Fn(&Tile) -> bool) -> bool {
         self.tree_ == WhichTree::ACTIVE_TREE
             && self.resolution_ == TileResolution::HIGH_RESOLUTION
             && is_visible(tile)
@@ -1381,7 +1379,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingState<B> {
     }
     // Source: cc/tiles/picture_layer_tiling.h:367;
     //         cc/tiles/picture_layer_tiling.cc:645-659.
-    fn IsTileOccludedOnCurrentTree(&self, tile: &Tile<B>) -> bool {
+    fn IsTileOccludedOnCurrentTree(&self, tile: &Tile) -> bool {
         if !self.current_occlusion_in_layer_space_.HasOcclusion() {
             return false;
         }
@@ -1397,14 +1395,14 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingState<B> {
         self.current_occlusion_in_layer_space_.IsOccluded(query)
     }
     // Source: cc/tiles/picture_layer_tiling.h:371-398.
-    pub fn IsTileOccluded(&self, tile: &Tile<B>, q: &dyn PictureLayerTilingQueries<B>) -> bool {
+    pub fn IsTileOccluded(&self, tile: &Tile, q: &dyn PictureLayerTilingQueries) -> bool {
         self.IsTileOccludedWithSelected(tile, q, SelectedTile { state: self, tile })
     }
     fn IsTileOccludedWithSelected(
         &self,
-        tile: &Tile<B>,
-        q: &dyn PictureLayerTilingQueries<B>,
-        selected: SelectedTile<'_, B>,
+        tile: &Tile,
+        q: &dyn PictureLayerTilingQueries,
+        selected: SelectedTile<'_>,
     ) -> bool {
         self.IsTileOccludedWithTwin(tile, || self.Twin(q, selected))
     }
@@ -1414,11 +1412,9 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingState<B> {
     // rebuilding a readonly client over its mutably borrowed current Picture.
     fn IsTileOccludedWithTwin<'a>(
         &self,
-        tile: &Tile<B>,
-        resolve_twin: impl FnOnce() -> Option<TwinRead<'a, B>>,
+        tile: &Tile,
+        resolve_twin: impl FnOnce() -> Option<TwinRead<'a>>,
     ) -> bool
-    where
-        B: 'a,
     {
         if !self.IsTileOccludedOnCurrentTree(tile) {
             return false;
@@ -1436,11 +1432,9 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingState<B> {
     }
     pub fn IsTileOccludedWithResolvedTwin<'a>(
         &self,
-        tile: &Tile<B>,
-        resolve_twin: impl FnOnce() -> Option<&'a PictureLayerTiling<B>>,
+        tile: &Tile,
+        resolve_twin: impl FnOnce() -> Option<&'a PictureLayerTiling>,
     ) -> bool
-    where
-        B: 'a,
     {
         self.IsTileOccludedWithTwin(tile, || resolve_twin().map(TwinRead::Resident))
     }
@@ -1448,9 +1442,9 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingState<B> {
     // Source: cc/tiles/picture_layer_tiling.cc:661-692.
     fn ShouldDecodeCheckeredImagesForTile(
         &self,
-        tile: &Tile<B>,
-        q: &dyn PictureLayerTilingQueries<B>,
-        selected: SelectedTile<'_, B>,
+        tile: &Tile,
+        q: &dyn PictureLayerTilingQueries,
+        selected: SelectedTile<'_>,
     ) -> bool {
         if self.tree_ == WhichTree::PENDING_TREE {
             return !self.IsTileOccludedOnCurrentTree(tile);
@@ -1466,7 +1460,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingState<B> {
         !twin.state().IsTileOccludedOnCurrentTree(tile)
     }
     // Source: cc/tiles/picture_layer_tiling.cc:694-700.
-    fn UpdateRequiredStatesOnTile(&self, tile: &Tile<B>, q: &dyn PictureLayerTilingQueries<B>) {
+    fn UpdateRequiredStatesOnTile(&self, tile: &Tile, q: &dyn PictureLayerTilingQueries) {
         let activation = self.IsRequiredForActivation(
             tile,
             &|t| self.IsTileVisible(t),
@@ -1481,10 +1475,10 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingState<B> {
     // Source: cc/tiles/picture_layer_tiling.cc:708-746.
     fn MakePrioritizedTile(
         &self,
-        tile: &Tile<B>,
+        tile: &Tile,
         kind: PriorityRectType,
         is_tile_occluded: bool,
-        q: &dyn PictureLayerTilingQueries<B>,
+        q: &dyn PictureLayerTilingQueries,
     ) -> PrioritizedTile {
         debug_assert!(self.source().IntersectsRect(*tile.enclosing_layer_rect()));
         let activation = self.IsRequiredForActivation(
@@ -1518,10 +1512,10 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingState<B> {
     // Source: cc/tiles/picture_layer_tiling.cc:768-807.
     fn ComputePriorityForTile(
         &self,
-        tile: &Tile<B>,
+        tile: &Tile,
         kind: PriorityRectType,
         occluded: bool,
-        q: &dyn PictureLayerTilingQueries<B>,
+        q: &dyn PictureLayerTilingQueries,
     ) -> TilePriority {
         debug_assert_eq!(self.ComputePriorityRectTypeForTile(tile, q), kind);
         // TileAt equality is checked by the caller's actual map-entry proof.
@@ -1557,8 +1551,8 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingState<B> {
     // Source: cc/tiles/picture_layer_tiling.cc:809-829.
     fn ComputePriorityRectTypeForTile(
         &self,
-        tile: &Tile<B>,
-        q: &dyn PictureLayerTilingQueries<B>,
+        tile: &Tile,
+        q: &dyn PictureLayerTilingQueries,
     ) -> PriorityRectType {
         let bounds = self
             .tiling_data_
@@ -1594,7 +1588,7 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingState<B> {
     pub fn current_visible_rect(&self) -> &Rect {
         &self.current_visible_rect_
     }
-    pub fn pending_visible_rect(&self, q: &dyn PictureLayerTilingQueries<B>) -> Rect {
+    pub fn pending_visible_rect(&self, q: &dyn PictureLayerTilingQueries) -> Rect {
         if self.tree_ == WhichTree::ACTIVE_TREE {
             if let Some(id) = WithTilingClient(q, self.client_, |client| {
                 client.GetPendingOrActiveTwinTiling(self, q, None)
@@ -1699,17 +1693,17 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingState<B> {
 // Source: cc/tiles/picture_layer_tiling.h:226-240;
 //         cc/tiles/picture_layer_tiling.cc:923-939.
 // The native cursor directly borrows actual map entries, never key snapshots.
-pub struct TileIterator<'a, B: PictureLayerTilingTypes> {
-    iter_: std::collections::hash_map::IterMut<'a, TileIndex, Option<Box<Tile<B>>>>,
-    current_: Option<&'a mut Option<Box<Tile<B>>>>,
+pub struct TileIterator<'a> {
+    iter_: std::collections::hash_map::IterMut<'a, TileIndex, Option<Box<Tile>>>,
+    current_: Option<&'a mut Option<Box<Tile>>>,
 }
-impl<'a, B: PictureLayerTilingTypes> TileIterator<'a, B> {
-    pub fn new(tiling: &'a mut PictureLayerTiling<B>) -> Self {
+impl<'a> TileIterator<'a> {
+    pub fn new(tiling: &'a mut PictureLayerTiling) -> Self {
         Self::FromMap(&mut tiling.tiles_)
     }
     // Source: cc/tiles/picture_layer_tiling.cc:923-924.
     // Shared constructor body permits a borrow of the same owner's state/map.
-    fn FromMap(tiles: &'a mut TileMap<B>) -> Self {
+    fn FromMap(tiles: &'a mut TileMap) -> Self {
         let mut iter = tiles.iter_mut();
         let current = iter.next().map(|(_, tile)| tile);
         Self {
@@ -1717,7 +1711,7 @@ impl<'a, B: PictureLayerTilingTypes> TileIterator<'a, B> {
             current_: current,
         }
     }
-    pub fn GetCurrent(&mut self) -> Option<&mut Tile<B>> {
+    pub fn GetCurrent(&mut self) -> Option<&mut Tile> {
         self.current_.as_mut().and_then(|t| t.as_deref_mut())
     }
     pub fn Next(&mut self) {
@@ -1730,11 +1724,11 @@ impl<'a, B: PictureLayerTilingTypes> TileIterator<'a, B> {
     }
 }
 
-impl<B: PictureLayerTilingTypes> PictureLayerTiling<B> {
+impl PictureLayerTiling {
     // Source: cc/tiles/picture_layer_tiling.h:226-240;
     //         cc/tiles/picture_layer_tiling.cc:923-924.
     // Rust borrow split: both references name fields of this same resident.
-    pub fn StateAndTileIterator(&mut self) -> (&PictureLayerTilingState<B>, TileIterator<'_, B>) {
+    pub fn StateAndTileIterator(&mut self) -> (&PictureLayerTilingState, TileIterator<'_>) {
         (&self.state_, TileIterator::FromMap(&mut self.tiles_))
     }
 }
@@ -1743,25 +1737,25 @@ use crate::picture_layer_tiling_types::PictureLayerTileDestroyer;
 
 // Same-package scoped native pending pointer. No owner/map/state copy is made;
 // the immutable borrow ends before the next source mutation of pending tiles.
-struct BorrowedTwinTilingContext<'a, B: PictureLayerTilingTypes> {
-    external: &'a mut dyn PictureLayerTilingContext<B>,
-    twin: &'a PictureLayerTiling<B>,
+struct BorrowedTwinTilingContext<'a> {
+    external: &'a mut dyn PictureLayerTilingContext,
+    twin: &'a PictureLayerTiling,
 }
-impl<B: PictureLayerTilingTypes> PictureLayerTilingQueries<B> for BorrowedTwinTilingContext<'_, B> {
+impl PictureLayerTilingQueries for BorrowedTwinTilingContext<'_> {
     fn WithClient(
         &self,
         id: PictureLayerTilingClientId,
-        callback: &mut dyn FnMut(&dyn PictureLayerTilingClient<B>),
+        callback: &mut dyn FnMut(&dyn PictureLayerTilingClient),
     ) {
         self.external.WithClient(id, callback)
     }
     fn PaintWorkletRecordsForClient(
         &self,
         id: PictureLayerTilingClientId,
-    ) -> &B::PaintWorkletRecordMap {
+    ) -> &crate::tile_types::PaintWorkletRecordMap {
         self.external.PaintWorkletRecordsForClient(id)
     }
-    fn TilingById(&self, id: PictureLayerTilingId) -> &PictureLayerTiling<B> {
+    fn TilingById(&self, id: PictureLayerTilingId) -> &PictureLayerTiling {
         if id == self.twin.identity() {
             self.twin
         } else {
@@ -1775,19 +1769,19 @@ impl<B: PictureLayerTilingTypes> PictureLayerTilingQueries<B> for BorrowedTwinTi
         &self,
         id: PictureLayerTilingClientId,
         scale: f32,
-    ) -> Option<&PictureLayerTilingState<B>> {
+    ) -> Option<&PictureLayerTilingState> {
         if id == self.twin.client() && scale == self.twin.contents_scale_key() {
             Some(&self.twin.state_)
         } else {
             self.external.TilingStateForClientAndScale(id, scale)
         }
     }
-    fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region<B::RegionBackend> {
+    fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region<crate::tile_types::SkRegion> {
         self.external.PendingInvalidationById(id)
     }
 }
-impl<B: PictureLayerTilingTypes> crate::picture_layer_tiling_types::PictureLayerTileDestroyer<B>
-    for BorrowedTwinTilingContext<'_, B>
+impl crate::picture_layer_tiling_types::PictureLayerTileDestroyer
+    for BorrowedTwinTilingContext<'_>
 {
     fn RebindTileWithManager(
         &mut self,
@@ -1799,21 +1793,21 @@ impl<B: PictureLayerTilingTypes> crate::picture_layer_tiling_types::PictureLayer
     fn DestroyTileWithManager(
         &mut self,
         id: crate::tile_types::TileManagerId,
-        tile: &mut Tile<B>,
-        tiling: &PictureLayerTilingState<B>,
+        tile: &mut Tile,
+        tiling: &PictureLayerTilingState,
     ) {
         self.external.DestroyTileWithManager(id, tile, tiling)
     }
 }
-impl<B: PictureLayerTilingTypes> PictureLayerTilingContext<B> for BorrowedTwinTilingContext<'_, B> {
+impl PictureLayerTilingContext for BorrowedTwinTilingContext<'_> {
     fn CalculateTileSizeForClient(&mut self, id: PictureLayerTilingClientId, bounds: Size) -> Size {
         self.external.CalculateTileSizeForClient(id, bounds)
     }
     fn CreateTileForClient(
         &mut self,
         id: PictureLayerTilingClientId,
-        info: &CreateInfo<B::RasterTransform>,
-    ) -> Option<Box<Tile<B>>> {
+        info: &CreateInfo<crate::tile_types::RasterTransform>,
+    ) -> Option<Box<Tile>> {
         self.external.CreateTileForClient(id, info)
     }
     fn IsCCSlimmingEnabled(&self) -> bool {

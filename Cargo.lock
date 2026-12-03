@@ -649,11 +649,15 @@ name = "compositor_tile"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "cc_paint",
+ "cc_raster",
  "compositor_raster",
  "compositor_resource",
  "compositor_tree",
  "compositor_values",
  "layout_base",
+ "scroll_animation",
+ "viz_common",
 ]
 
 [[package]]

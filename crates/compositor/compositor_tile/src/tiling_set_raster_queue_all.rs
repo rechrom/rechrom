@@ -1,5 +1,4 @@
 // Translation status: complete
-use crate::picture_layer_tiling_types::PictureLayerTilingTypes;
 // Copyright 2014 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
@@ -19,7 +18,6 @@ use crate::{
     tiling_data::{DifferenceIterator, Iterator, SpiralDifferenceIterator},
 };
 use compositor_tree::{geometry::Rect, property_types::InlinedVector};
-use std::marker::PhantomData;
 
 // Source: cc/tiles/tiling_set_raster_queue_all.h:194-198.
 #[derive(Clone, Copy)]
@@ -53,19 +51,19 @@ impl Default for IterationStage {
 
 // Source: cc/tiles/tiling_set_raster_queue_all.h:200-220.
 // Each ID maps a native non-owning pointer; native current entries remain values.
-pub struct TilingSetRasterQueueAll<B: PictureLayerTilingTypes> {
+pub struct TilingSetRasterQueueAll {
     current_stage_: usize,
     stages_: InlinedVector<IterationStage, 5>,
-    iterators_: [Option<TilingIterator<B>>; NUM_ITERATORS],
+    iterators_: [Option<TilingIterator>; NUM_ITERATORS],
     is_drawing_layer_: bool,
 }
-impl<B: PictureLayerTilingTypes> TilingSetRasterQueueAll<B> {
+impl TilingSetRasterQueueAll {
     // Source: cc/tiles/tiling_set_raster_queue_all.h:29-31;
     //         cc/tiles/tiling_set_raster_queue_all.cc:25-82.
     pub fn Create(
         set: PictureLayerTilingSetId,
         is_drawing_layer: bool,
-        context: &dyn RasterQueueContext<B>,
+        context: &dyn RasterQueueContext,
     ) -> Option<Box<Self>> {
         if context.IsCCSlimmingEnabled() {
             if context.TilingSetById(set).all_tiles_done() {
@@ -138,7 +136,7 @@ impl<B: PictureLayerTilingTypes> TilingSetRasterQueueAll<B> {
         high_res: Option<PictureLayerTilingId>,
         non_ideal: Option<PictureLayerTilingId>,
         drawing: bool,
-        context: &dyn RasterQueueContext<B>,
+        context: &dyn RasterQueueContext,
     ) -> Self {
         let mut result = Self {
             current_stage_: 0,
@@ -211,7 +209,7 @@ impl<B: PictureLayerTilingTypes> TilingSetRasterQueueAll<B> {
         &mut self,
         r#type: IteratorType,
         tiling: PictureLayerTilingId,
-        context: &dyn RasterQueueContext<B>,
+        context: &dyn RasterQueueContext,
     ) {
         self.iterators_[r#type as usize] = Some(TilingIterator::new(tiling, context));
         if self.iterators_[r#type as usize].as_ref().unwrap().done() {
@@ -226,7 +224,7 @@ impl<B: PictureLayerTilingTypes> TilingSetRasterQueueAll<B> {
     }
     // Source: cc/tiles/tiling_set_raster_queue_all.h:39;
     //         cc/tiles/tiling_set_raster_queue_all.cc:150-164.
-    pub fn Pop(&mut self, context: &dyn RasterQueueContext<B>) {
+    pub fn Pop(&mut self, context: &dyn RasterQueueContext) {
         let index = self.stages_[self.current_stage_].iterator_type as usize;
         let tile_type = self.stages_[self.current_stage_].tile_type;
         debug_assert!(self.iterators_[index].is_some());
@@ -315,14 +313,13 @@ enum IsTileValidResult {
 }
 use IsTileValidResult::*;
 // Source: cc/tiles/tiling_set_raster_queue_all.h:45-81.
-struct OnePriorityRectIterator<B: PictureLayerTilingTypes> {
+struct OnePriorityRectIterator {
     current_tile_: PrioritizedTile,
     tiling_: Option<PictureLayerTilingId>,
     priority_rect_type_: Option<Phase>,
     pending_visible_rect_: Rect,
-    source_type_: PhantomData<fn() -> B>,
 }
-impl<B: PictureLayerTilingTypes> Default for OnePriorityRectIterator<B> {
+impl Default for OnePriorityRectIterator {
     // Source: cc/tiles/tiling_set_raster_queue_all.h:47;
     //         cc/tiles/tiling_set_raster_queue_all.cc:192-195.
     fn default() -> Self {
@@ -331,24 +328,22 @@ impl<B: PictureLayerTilingTypes> Default for OnePriorityRectIterator<B> {
             tiling_: None,
             priority_rect_type_: None,
             pending_visible_rect_: Rect::default(),
-            source_type_: PhantomData,
         }
     }
 }
-impl<B: PictureLayerTilingTypes> OnePriorityRectIterator<B> {
+impl OnePriorityRectIterator {
     // Source: cc/tiles/tiling_set_raster_queue_all.h:48-51;
     //         cc/tiles/tiling_set_raster_queue_all.cc:197-205.
     fn new(
         tiling: PictureLayerTilingId,
         priority_rect_type: Phase,
-        context: &dyn RasterQueueContext<B>,
+        context: &dyn RasterQueueContext,
     ) -> Self {
         Self {
             current_tile_: PrioritizedTile::default(),
             tiling_: Some(tiling),
             priority_rect_type_: Some(priority_rect_type),
             pending_visible_rect_: context.TilingById(tiling).pending_visible_rect(context),
-            source_type_: PhantomData,
         }
     }
     // Source: cc/tiles/tiling_set_raster_queue_all.h:53-54.
@@ -363,7 +358,7 @@ impl<B: PictureLayerTilingTypes> OnePriorityRectIterator<B> {
     fn AdvanceToNextTile<I: TilingIteratorType>(
         &mut self,
         iterator: &mut I,
-        context: &dyn RasterQueueContext<B>,
+        context: &dyn RasterQueueContext,
     ) {
         loop {
             iterator.Advance();
@@ -400,7 +395,7 @@ impl<B: PictureLayerTilingTypes> OnePriorityRectIterator<B> {
     fn GetFirstTileAndCheckIfValid<I: TilingIteratorType>(
         &mut self,
         iterator: &mut I,
-        context: &dyn RasterQueueContext<B>,
+        context: &dyn RasterQueueContext,
     ) -> bool {
         let tiling = self.tiling_.expect("source nonnull tiling");
         let tile = context
@@ -431,7 +426,7 @@ impl<B: PictureLayerTilingTypes> OnePriorityRectIterator<B> {
     fn IsTileValid(
         &self,
         tile: Option<TileId>,
-        context: &dyn RasterQueueContext<B>,
+        context: &dyn RasterQueueContext,
     ) -> IsTileValidResult {
         let Some(tile) = tile else {
             return kTileNotValid;
@@ -467,11 +462,11 @@ impl<B: PictureLayerTilingTypes> OnePriorityRectIterator<B> {
 }
 
 // Source: cc/tiles/tiling_set_raster_queue_all.h:83-93.
-struct VisibleTilingIterator<B: PictureLayerTilingTypes> {
-    base: OnePriorityRectIterator<B>,
+struct VisibleTilingIterator {
+    base: OnePriorityRectIterator,
     iterator_: Iterator,
 }
-impl<B: PictureLayerTilingTypes> Default for VisibleTilingIterator<B> {
+impl Default for VisibleTilingIterator {
     fn default() -> Self {
         Self {
             base: OnePriorityRectIterator::default(),
@@ -479,15 +474,15 @@ impl<B: PictureLayerTilingTypes> Default for VisibleTilingIterator<B> {
         }
     }
 }
-impl<B: PictureLayerTilingTypes> std::ops::Deref for VisibleTilingIterator<B> {
-    type Target = OnePriorityRectIterator<B>;
+impl std::ops::Deref for VisibleTilingIterator {
+    type Target = OnePriorityRectIterator;
     fn deref(&self) -> &Self::Target {
         &self.base
     }
 }
-impl<B: PictureLayerTilingTypes> VisibleTilingIterator<B> {
+impl VisibleTilingIterator {
     // Source: cc/tiles/tiling_set_raster_queue_all.cc:281-297.
-    fn new(id: PictureLayerTilingId, context: &dyn RasterQueueContext<B>) -> Self {
+    fn new(id: PictureLayerTilingId, context: &dyn RasterQueueContext) -> Self {
         let mut result = Self {
             base: OnePriorityRectIterator::new(id, Phase::VISIBLE_RECT, context),
             iterator_: Iterator::default(),
@@ -510,18 +505,18 @@ impl<B: PictureLayerTilingTypes> VisibleTilingIterator<B> {
         result
     }
     // Source: cc/tiles/tiling_set_raster_queue_all.cc:299-304.
-    fn Advance(&mut self, context: &dyn RasterQueueContext<B>) -> &mut Self {
+    fn Advance(&mut self, context: &dyn RasterQueueContext) -> &mut Self {
         self.base.AdvanceToNextTile(&mut self.iterator_, context);
         self
     }
 }
 
 // Source: cc/tiles/tiling_set_raster_queue_all.h:95-105.
-struct PendingVisibleTilingIterator<B: PictureLayerTilingTypes> {
-    base: OnePriorityRectIterator<B>,
+struct PendingVisibleTilingIterator {
+    base: OnePriorityRectIterator,
     iterator_: DifferenceIterator,
 }
-impl<B: PictureLayerTilingTypes> Default for PendingVisibleTilingIterator<B> {
+impl Default for PendingVisibleTilingIterator {
     fn default() -> Self {
         Self {
             base: OnePriorityRectIterator::default(),
@@ -529,15 +524,15 @@ impl<B: PictureLayerTilingTypes> Default for PendingVisibleTilingIterator<B> {
         }
     }
 }
-impl<B: PictureLayerTilingTypes> std::ops::Deref for PendingVisibleTilingIterator<B> {
-    type Target = OnePriorityRectIterator<B>;
+impl std::ops::Deref for PendingVisibleTilingIterator {
+    type Target = OnePriorityRectIterator;
     fn deref(&self) -> &Self::Target {
         &self.base
     }
 }
-impl<B: PictureLayerTilingTypes> PendingVisibleTilingIterator<B> {
+impl PendingVisibleTilingIterator {
     // Source: cc/tiles/tiling_set_raster_queue_all.cc:306-319.
-    fn new(id: PictureLayerTilingId, context: &dyn RasterQueueContext<B>) -> Self {
+    fn new(id: PictureLayerTilingId, context: &dyn RasterQueueContext) -> Self {
         let mut result = Self {
             base: OnePriorityRectIterator::new(id, Phase::PENDING_VISIBLE_RECT, context),
             iterator_: DifferenceIterator::default(),
@@ -560,18 +555,18 @@ impl<B: PictureLayerTilingTypes> PendingVisibleTilingIterator<B> {
         result
     }
     // Source: cc/tiles/tiling_set_raster_queue_all.cc:321-326.
-    fn Advance(&mut self, context: &dyn RasterQueueContext<B>) -> &mut Self {
+    fn Advance(&mut self, context: &dyn RasterQueueContext) -> &mut Self {
         self.base.AdvanceToNextTile(&mut self.iterator_, context);
         self
     }
 }
 
 // Source: cc/tiles/tiling_set_raster_queue_all.h:107-117.
-struct SkewportTilingIterator<B: PictureLayerTilingTypes> {
-    base: OnePriorityRectIterator<B>,
+struct SkewportTilingIterator {
+    base: OnePriorityRectIterator,
     iterator_: SpiralDifferenceIterator,
 }
-impl<B: PictureLayerTilingTypes> Default for SkewportTilingIterator<B> {
+impl Default for SkewportTilingIterator {
     fn default() -> Self {
         Self {
             base: OnePriorityRectIterator::default(),
@@ -579,15 +574,15 @@ impl<B: PictureLayerTilingTypes> Default for SkewportTilingIterator<B> {
         }
     }
 }
-impl<B: PictureLayerTilingTypes> std::ops::Deref for SkewportTilingIterator<B> {
-    type Target = OnePriorityRectIterator<B>;
+impl std::ops::Deref for SkewportTilingIterator {
+    type Target = OnePriorityRectIterator;
     fn deref(&self) -> &Self::Target {
         &self.base
     }
 }
-impl<B: PictureLayerTilingTypes> SkewportTilingIterator<B> {
+impl SkewportTilingIterator {
     // Source: cc/tiles/tiling_set_raster_queue_all.cc:328-346.
-    fn new(id: PictureLayerTilingId, context: &dyn RasterQueueContext<B>) -> Self {
+    fn new(id: PictureLayerTilingId, context: &dyn RasterQueueContext) -> Self {
         let mut result = Self {
             base: OnePriorityRectIterator::new(id, Phase::SKEWPORT_RECT, context),
             iterator_: SpiralDifferenceIterator::default(),
@@ -615,18 +610,18 @@ impl<B: PictureLayerTilingTypes> SkewportTilingIterator<B> {
         result
     }
     // Source: cc/tiles/tiling_set_raster_queue_all.cc:348-353.
-    fn Advance(&mut self, context: &dyn RasterQueueContext<B>) -> &mut Self {
+    fn Advance(&mut self, context: &dyn RasterQueueContext) -> &mut Self {
         self.base.AdvanceToNextTile(&mut self.iterator_, context);
         self
     }
 }
 
 // Source: cc/tiles/tiling_set_raster_queue_all.h:119-130.
-struct SoonBorderTilingIterator<B: PictureLayerTilingTypes> {
-    base: OnePriorityRectIterator<B>,
+struct SoonBorderTilingIterator {
+    base: OnePriorityRectIterator,
     iterator_: SpiralDifferenceIterator,
 }
-impl<B: PictureLayerTilingTypes> Default for SoonBorderTilingIterator<B> {
+impl Default for SoonBorderTilingIterator {
     fn default() -> Self {
         Self {
             base: OnePriorityRectIterator::default(),
@@ -634,15 +629,15 @@ impl<B: PictureLayerTilingTypes> Default for SoonBorderTilingIterator<B> {
         }
     }
 }
-impl<B: PictureLayerTilingTypes> std::ops::Deref for SoonBorderTilingIterator<B> {
-    type Target = OnePriorityRectIterator<B>;
+impl std::ops::Deref for SoonBorderTilingIterator {
+    type Target = OnePriorityRectIterator;
     fn deref(&self) -> &Self::Target {
         &self.base
     }
 }
-impl<B: PictureLayerTilingTypes> SoonBorderTilingIterator<B> {
+impl SoonBorderTilingIterator {
     // Source: cc/tiles/tiling_set_raster_queue_all.cc:355-373.
-    fn new(id: PictureLayerTilingId, context: &dyn RasterQueueContext<B>) -> Self {
+    fn new(id: PictureLayerTilingId, context: &dyn RasterQueueContext) -> Self {
         let mut result = Self {
             base: OnePriorityRectIterator::new(id, Phase::SOON_BORDER_RECT, context),
             iterator_: SpiralDifferenceIterator::default(),
@@ -670,18 +665,18 @@ impl<B: PictureLayerTilingTypes> SoonBorderTilingIterator<B> {
         result
     }
     // Source: cc/tiles/tiling_set_raster_queue_all.cc:375-380.
-    fn Advance(&mut self, context: &dyn RasterQueueContext<B>) -> &mut Self {
+    fn Advance(&mut self, context: &dyn RasterQueueContext) -> &mut Self {
         self.base.AdvanceToNextTile(&mut self.iterator_, context);
         self
     }
 }
 
 // Source: cc/tiles/tiling_set_raster_queue_all.h:132-143.
-struct EventuallyTilingIterator<B: PictureLayerTilingTypes> {
-    base: OnePriorityRectIterator<B>,
+struct EventuallyTilingIterator {
+    base: OnePriorityRectIterator,
     iterator_: SpiralDifferenceIterator,
 }
-impl<B: PictureLayerTilingTypes> Default for EventuallyTilingIterator<B> {
+impl Default for EventuallyTilingIterator {
     fn default() -> Self {
         Self {
             base: OnePriorityRectIterator::default(),
@@ -689,15 +684,15 @@ impl<B: PictureLayerTilingTypes> Default for EventuallyTilingIterator<B> {
         }
     }
 }
-impl<B: PictureLayerTilingTypes> std::ops::Deref for EventuallyTilingIterator<B> {
-    type Target = OnePriorityRectIterator<B>;
+impl std::ops::Deref for EventuallyTilingIterator {
+    type Target = OnePriorityRectIterator;
     fn deref(&self) -> &Self::Target {
         &self.base
     }
 }
-impl<B: PictureLayerTilingTypes> EventuallyTilingIterator<B> {
+impl EventuallyTilingIterator {
     // Source: cc/tiles/tiling_set_raster_queue_all.cc:382-400.
-    fn new(id: PictureLayerTilingId, context: &dyn RasterQueueContext<B>) -> Self {
+    fn new(id: PictureLayerTilingId, context: &dyn RasterQueueContext) -> Self {
         let mut result = Self {
             base: OnePriorityRectIterator::new(id, Phase::EVENTUALLY_RECT, context),
             iterator_: SpiralDifferenceIterator::default(),
@@ -725,7 +720,7 @@ impl<B: PictureLayerTilingTypes> EventuallyTilingIterator<B> {
         result
     }
     // Source: cc/tiles/tiling_set_raster_queue_all.cc:402-407.
-    fn Advance(&mut self, context: &dyn RasterQueueContext<B>) -> &mut Self {
+    fn Advance(&mut self, context: &dyn RasterQueueContext) -> &mut Self {
         self.base.AdvanceToNextTile(&mut self.iterator_, context);
         self
     }
@@ -733,17 +728,17 @@ impl<B: PictureLayerTilingTypes> EventuallyTilingIterator<B> {
 
 // Source: cc/tiles/tiling_set_raster_queue_all.h:145-192.
 // tiling_data_ is the tiling's own resident data, resolved via the same ID.
-struct TilingIterator<B: PictureLayerTilingTypes> {
+struct TilingIterator {
     tiling_: Option<PictureLayerTilingId>,
     phase_: Option<Phase>,
     current_tile_: PrioritizedTile,
-    visible_iterator_: VisibleTilingIterator<B>,
-    pending_visible_iterator_: PendingVisibleTilingIterator<B>,
-    skewport_iterator_: SkewportTilingIterator<B>,
-    soon_border_iterator_: SoonBorderTilingIterator<B>,
-    eventually_iterator_: EventuallyTilingIterator<B>,
+    visible_iterator_: VisibleTilingIterator,
+    pending_visible_iterator_: PendingVisibleTilingIterator,
+    skewport_iterator_: SkewportTilingIterator,
+    soon_border_iterator_: SoonBorderTilingIterator,
+    eventually_iterator_: EventuallyTilingIterator,
 }
-impl<B: PictureLayerTilingTypes> Default for TilingIterator<B> {
+impl Default for TilingIterator {
     // Source: cc/tiles/tiling_set_raster_queue_all.h:149;
     //         cc/tiles/tiling_set_raster_queue_all.cc:409-411.
     fn default() -> Self {
@@ -759,10 +754,10 @@ impl<B: PictureLayerTilingTypes> Default for TilingIterator<B> {
         }
     }
 }
-impl<B: PictureLayerTilingTypes> TilingIterator<B> {
+impl TilingIterator {
     // Source: cc/tiles/tiling_set_raster_queue_all.h:150;
     //         cc/tiles/tiling_set_raster_queue_all.cc:413-423.
-    fn new(tiling: PictureLayerTilingId, context: &dyn RasterQueueContext<B>) -> Self {
+    fn new(tiling: PictureLayerTilingId, context: &dyn RasterQueueContext) -> Self {
         let mut result = Self {
             tiling_: Some(tiling),
             phase_: Some(Phase::VISIBLE_RECT),
@@ -798,7 +793,7 @@ impl<B: PictureLayerTilingTypes> TilingIterator<B> {
     }
     // Source: cc/tiles/tiling_set_raster_queue_all.h:174;
     //         cc/tiles/tiling_set_raster_queue_all.cc:427-459.
-    fn AdvancePhase(&mut self, context: &dyn RasterQueueContext<B>) {
+    fn AdvancePhase(&mut self, context: &dyn RasterQueueContext) {
         debug_assert!(self.phase_.unwrap() < Phase::EVENTUALLY_RECT);
         self.current_tile_ = PrioritizedTile::default();
         while self.current_tile_.tile_id().is_none()
@@ -844,7 +839,7 @@ impl<B: PictureLayerTilingTypes> TilingIterator<B> {
     }
     // Source: cc/tiles/tiling_set_raster_queue_all.h:169;
     //         cc/tiles/tiling_set_raster_queue_all.cc:461-507.
-    fn Advance(&mut self, context: &dyn RasterQueueContext<B>) -> &mut Self {
+    fn Advance(&mut self, context: &dyn RasterQueueContext) -> &mut Self {
         match self.phase_.expect("source initialized phase") {
             Phase::VISIBLE_RECT => {
                 self.visible_iterator_.Advance(context);

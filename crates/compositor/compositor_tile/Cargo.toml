@@ -6,6 +6,12 @@ publish = false
 
 [dependencies]
 browser_tracing = { path = "../../tracing" }
+# cc/paint and cc/raster values the tile classes name (DrawImage, PaintImage,
+# RasterSource, PaintWorkletRecordMap) and the viz resource values.
+cc_paint = { path = "../cc_paint" }
+cc_raster = { path = "../cc_raster" }
+scroll_animation = { path = "../scroll_animation" }
+viz_common = { path = "../../viz/viz_common" }
 compositor_raster = { path = "../compositor_raster" }
 compositor_resource = { path = "../compositor_resource" }
 compositor_tree = { path = "../compositor_tree" }

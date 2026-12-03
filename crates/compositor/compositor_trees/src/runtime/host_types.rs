@@ -60,7 +60,7 @@ pub fn CreateResidentTileManager(
 ) -> cc_types::TileManager {
     execution.CreateManager(
         compositor_tile::tile_types::TileManagerId(owner.0),
-        crate::adapter::tile_manager::TileManagerClientId(owner.0),
+        compositor_tile::tile_manager_services::TileManagerClientId(owner.0),
         origin,
         worker,
         task_limit,

@@ -9,7 +9,7 @@ use super::prioritized_tile::PrioritizedTile;
 use super::{
     picture_layer_tiling_set::PictureLayerTilingSet,
 };
-use crate::picture_layer_tiling_types::{PictureLayerTilingQueries, PictureLayerTilingTypes};
+use crate::picture_layer_tiling_types::{PictureLayerTilingQueries};
 use crate::tile_types::{PictureLayerTilingId, TileId};
 use crate::TreePriority;
 
@@ -25,21 +25,21 @@ pub enum Type {
 // Source: cc/tiles/raster_tile_priority_queue.h:29-39.
 // Dynamic Box drop is the virtual destructor. Top borrows the resident entry.
 // Pop receives only a call-scoped resolver for the source non-owning pointers.
-pub trait RasterTilePriorityQueue<B: PictureLayerTilingTypes> {
+pub trait RasterTilePriorityQueue {
     fn IsEmpty(&self) -> bool;
     fn Top(&self) -> &PrioritizedTile;
-    fn Pop(&mut self, context: &dyn RasterQueueContext<B>);
+    fn Pop(&mut self, context: &dyn RasterQueueContext);
 }
 
 // Source non-owning Set identity. Set/Tiling themselves are canonical owners.
 pub use super::picture_layer_tiling::PriorityRectType;
 pub use crate::PictureLayerTilingSetId;
-pub trait RasterQueueContext<B: PictureLayerTilingTypes>: PictureLayerTilingQueries<B> {
-    fn TilingSetById(&self, id: PictureLayerTilingSetId) -> &PictureLayerTilingSet<B>;
+pub trait RasterQueueContext: PictureLayerTilingQueries {
+    fn TilingSetById(&self, id: PictureLayerTilingSetId) -> &PictureLayerTilingSet;
     fn IsCCSlimmingEnabled(&self) -> bool;
 }
-pub fn MakePrioritizedTile<B: PictureLayerTilingTypes>(
-    context: &dyn RasterQueueContext<B>,
+pub fn MakePrioritizedTile(
+    context: &dyn RasterQueueContext,
     tiling: PictureLayerTilingId,
     tile: TileId,
     kind: PriorityRectType,
@@ -49,25 +49,25 @@ pub fn MakePrioritizedTile<B: PictureLayerTilingTypes>(
         .TilingById(tiling)
         .MakePrioritizedTile(tile, kind, occluded, context)
 }
-pub trait RasterQueueLayer<B: PictureLayerTilingTypes> {
+pub trait RasterQueueLayer {
     fn HasValidTilePriorities(&self) -> bool;
     fn contributes_to_drawn_render_surface(&self) -> bool;
-    fn picture_layer_tiling_set(&self) -> &PictureLayerTilingSet<B>;
+    fn picture_layer_tiling_set(&self) -> &PictureLayerTilingSet;
 }
-impl<B: PictureLayerTilingTypes + 'static> dyn RasterTilePriorityQueue<B> {
+impl dyn RasterTilePriorityQueue {
     // Source: cc/tiles/raster_tile_priority_queue.h:23-27;
     //         cc/tiles/raster_tile_priority_queue.cc:17-40.
-    pub fn Create<L: RasterQueueLayer<B>, R: IntoIterator<Item = L>>(
+    pub fn Create<L: RasterQueueLayer, R: IntoIterator<Item = L>>(
         active_layers: R,
         pending_layers: R,
         tree_priority: TreePriority,
         r#type: Type,
-        context: &dyn RasterQueueContext<B>,
-    ) -> Box<dyn RasterTilePriorityQueue<B>> {
+        context: &dyn RasterQueueContext,
+    ) -> Box<dyn RasterTilePriorityQueue> {
         match r#type {
             Type::ALL => {
                 let mut queue = Box::new(
-                    super::raster_tile_priority_queue_all::RasterTilePriorityQueueAll::<B>::new(),
+                    super::raster_tile_priority_queue_all::RasterTilePriorityQueueAll::new(),
                 );
                 queue.Build(active_layers, pending_layers, tree_priority, context);
                 queue
@@ -75,9 +75,7 @@ impl<B: PictureLayerTilingTypes + 'static> dyn RasterTilePriorityQueue<B> {
             Type::REQUIRED_FOR_ACTIVATION | Type::REQUIRED_FOR_DRAW => {
                 let mut queue =
                     Box::new(
-                        super::raster_tile_priority_queue_required::RasterTilePriorityQueueRequired::<
-                            B,
-                        >::new(),
+                        super::raster_tile_priority_queue_required::RasterTilePriorityQueueRequired::new(),
                     );
                 queue.Build(active_layers, pending_layers, r#type, context);
                 queue

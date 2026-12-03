@@ -1,5 +1,4 @@
 // Translation status: complete
-use crate::picture_layer_tiling_types::PictureLayerTilingTypes;
 // Copyright 2015 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
@@ -16,9 +15,9 @@ use super::{
 // Source: cc/tiles/raster_tile_priority_queue_all.cc:18-48.
 struct RasterOrderComparator;
 impl RasterOrderComparator {
-    fn compare<B: PictureLayerTilingTypes>(
-        a_queue: &TilingSetRasterQueueAll<B>,
-        b_queue: &TilingSetRasterQueueAll<B>,
+    fn compare(
+        a_queue: &TilingSetRasterQueueAll,
+        b_queue: &TilingSetRasterQueueAll,
     ) -> bool {
         let a_priority = a_queue.Top().priority();
         let b_priority = b_queue.Top().priority();
@@ -37,13 +36,12 @@ impl RasterOrderComparator {
 }
 // Source: cc/tiles/raster_tile_priority_queue_all.cc:50-73.
 fn CreateTilingSetRasterQueues<
-    B: PictureLayerTilingTypes,
-    L: RasterQueueLayer<B>,
+    L: RasterQueueLayer,
     R: IntoIterator<Item = L>,
 >(
     layers: R,
-    queues: &mut Vec<Box<TilingSetRasterQueueAll<B>>>,
-    context: &dyn RasterQueueContext<B>,
+    queues: &mut Vec<Box<TilingSetRasterQueueAll>>,
+    context: &dyn RasterQueueContext,
 ) {
     debug_assert!(queues.is_empty());
     let cc_slimming_enabled = context.IsCCSlimmingEnabled();
@@ -72,12 +70,12 @@ fn CreateTilingSetRasterQueues<
 
 // Source: cc/tiles/raster_tile_priority_queue_all.h:38-48.
 // unique_ptr ownership stays Box; no layer/tiling snapshots persist here.
-pub struct RasterTilePriorityQueueAll<B: PictureLayerTilingTypes> {
-    active_queues_: Vec<Box<TilingSetRasterQueueAll<B>>>,
-    pending_queues_: Vec<Box<TilingSetRasterQueueAll<B>>>,
+pub struct RasterTilePriorityQueueAll {
+    active_queues_: Vec<Box<TilingSetRasterQueueAll>>,
+    pending_queues_: Vec<Box<TilingSetRasterQueueAll>>,
     tree_priority_: Option<TreePriority>,
 }
-impl<B: PictureLayerTilingTypes> RasterTilePriorityQueueAll<B> {
+impl RasterTilePriorityQueueAll {
     // Source: cc/tiles/raster_tile_priority_queue_all.h:24,26;
     //         cc/tiles/raster_tile_priority_queue_all.cc:77-78.
     // None represents the source default ctor's unread uninitialized enum.
@@ -91,12 +89,12 @@ impl<B: PictureLayerTilingTypes> RasterTilePriorityQueueAll<B> {
     }
     // Source: cc/tiles/raster_tile_priority_queue_all.h:38-40;
     //         cc/tiles/raster_tile_priority_queue_all.cc:80-87.
-    pub fn Build<L: RasterQueueLayer<B>, R: IntoIterator<Item = L>>(
+    pub fn Build<L: RasterQueueLayer, R: IntoIterator<Item = L>>(
         &mut self,
         active_layers: R,
         pending_layers: R,
         tree_priority: TreePriority,
-        context: &dyn RasterQueueContext<B>,
+        context: &dyn RasterQueueContext,
     ) {
         self.tree_priority_ = Some(tree_priority);
         CreateTilingSetRasterQueues(active_layers, &mut self.active_queues_, context);
@@ -106,7 +104,7 @@ impl<B: PictureLayerTilingTypes> RasterTilePriorityQueueAll<B> {
     //         cc/tiles/raster_tile_priority_queue_all.cc:117-123.
     // The C++ const_cast becomes selection by the same native body below;
     // only the final borrow changes mutability. No queue aggregate is copied.
-    fn GetNextQueuesMut(&mut self) -> &mut Vec<Box<TilingSetRasterQueueAll<B>>> {
+    fn GetNextQueuesMut(&mut self) -> &mut Vec<Box<TilingSetRasterQueueAll>> {
         match self.NextQueuesTree() {
             WhichTree::ACTIVE_TREE => &mut self.active_queues_,
             WhichTree::PENDING_TREE => &mut self.pending_queues_,
@@ -114,7 +112,7 @@ impl<B: PictureLayerTilingTypes> RasterTilePriorityQueueAll<B> {
     }
     // Source: cc/tiles/raster_tile_priority_queue_all.h:43-44;
     //         cc/tiles/raster_tile_priority_queue_all.cc:125-170.
-    fn GetNextQueues(&self) -> &Vec<Box<TilingSetRasterQueueAll<B>>> {
+    fn GetNextQueues(&self) -> &Vec<Box<TilingSetRasterQueueAll>> {
         match self.NextQueuesTree() {
             WhichTree::ACTIVE_TREE => &self.active_queues_,
             WhichTree::PENDING_TREE => &self.pending_queues_,
@@ -150,7 +148,7 @@ impl<B: PictureLayerTilingTypes> RasterTilePriorityQueueAll<B> {
         WhichTree::PENDING_TREE
     }
 }
-impl<B: PictureLayerTilingTypes> RasterTilePriorityQueue<B> for RasterTilePriorityQueueAll<B> {
+impl RasterTilePriorityQueue for RasterTilePriorityQueueAll {
     // Source: cc/tiles/raster_tile_priority_queue_all.h:31;
     //         cc/tiles/raster_tile_priority_queue_all.cc:89-91.
     fn IsEmpty(&self) -> bool {
@@ -165,7 +163,7 @@ impl<B: PictureLayerTilingTypes> RasterTilePriorityQueue<B> for RasterTilePriori
     }
     // Source: cc/tiles/raster_tile_priority_queue_all.h:33;
     //         cc/tiles/raster_tile_priority_queue_all.cc:99-115.
-    fn Pop(&mut self, context: &dyn RasterQueueContext<B>) {
+    fn Pop(&mut self, context: &dyn RasterQueueContext) {
         debug_assert!(!self.IsEmpty());
         let next_queues = self.GetNextQueuesMut();
         PopHeap(next_queues, &|a, b| RasterOrderComparator::compare(a, b));

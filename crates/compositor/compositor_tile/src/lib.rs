@@ -1,7 +1,8 @@
-//! Picture-layer tilings, tile priority, coverage, and tile lifecycle.
+//! Picture-layer tilings, tile priority, coverage, tile lifecycle and the
+//! TileManager (cc/tiles).
 //!
-//! Raster playback and resource allocation are injected boundaries; they are
-//! not owned by this package.
+//! Raster playback, image decode and pixel caches are injected embedder
+//! services (tile_manager_services); they are not owned by this package.
 
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 #[cfg(test)]
@@ -30,7 +31,9 @@ pub mod spiral_iterator;
 pub mod tile;
 pub mod tile_assignment;
 pub mod tile_draw_info;
+pub mod tile_manager;
 pub mod tile_manager_completion;
+pub mod tile_manager_services;
 pub mod tile_manager_policy;
 pub use compositor_values::tile_manager_settings;
 pub mod tile_priority;
@@ -47,6 +50,8 @@ pub mod tiling_set_coverage_iterator;
 pub mod tiling_set_eviction_queue;
 pub mod tiling_set_raster_queue_all;
 pub mod tiling_set_raster_queue_required;
+// Source: cc/base/unique_notifier.h; TileManager is its only user.
+pub mod unique_notifier;
 
 // Source: cc/tiles/tile_priority.h:66-80 (shared with ManagedMemoryPolicy).
 pub use compositor_values::tile_priority::{
