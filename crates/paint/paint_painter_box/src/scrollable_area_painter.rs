@@ -4,13 +4,13 @@
 // painter base, paint_artifact, prepaint, layout and value roots; other
 // families are reached through the PainterRegistry.
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 use std::sync::Arc;
 
 use paint_artifact::paint_property_tree::{PropertyTreeState, TransformPaintPropertyNode};
 
-use layout::paint::{ScrollbarPaintAxis, ScrollbarPaintData};
+use layout::result::{ScrollbarPaintAxis, ScrollbarPaintData};
 use paint_input_types::layout_input::{Offset, PaintPathCommand, PaintPathVerb, Size};
 use paint_input_types::layout_input_types::Color;
 
@@ -96,7 +96,7 @@ fn ContentsTransform(node: PaintObject<'_, '_>) -> Arc<TransformPaintPropertyNod
 
 // Source: core/paint/scrollable_area_painter.cc:380-391.
 fn ScrollbarHitTestOpaqueness(
-    fragment: &layout::paint::FragmentPaintData,
+    fragment: &layout::result::FragmentPaintData,
     theme_disallows_hit_test: bool,
 ) -> crate::paint_engine::PaintHitTestOpaqueness {
     if theme_disallows_hit_test {
@@ -684,7 +684,7 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
 mod tests {
     use super::*;
     use crate::pre_paint_tree_walk::PaintTreeNode;
-    use layout::paint::FragmentPaintData;
+    use layout::result::FragmentPaintData;
 
     fn node(is_paint_layer: bool) -> PaintTreeNode<'static> {
         let fragment = FragmentPaintData::default();

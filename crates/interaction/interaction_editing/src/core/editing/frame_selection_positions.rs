@@ -38,10 +38,7 @@ use interaction_focus::core::dom::document_focus::DocumentFocus;
 use interaction_hit_testing::core::layout::{
     hit_test_location::HitTestLocation, hit_test_result::HitTestResult,
 };
-use layout::editing::{
-    DOMSelection, EditingPosition, EditingPositionAnchorType, EditingPositionWithAffinity,
-    EditingTextAffinity,
-};
+use layout::values::{DOMSelection, EditingPosition, EditingPositionAnchorType, EditingPositionWithAffinity, EditingTextAffinity};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::{cmp::Ordering, ffi::CString};

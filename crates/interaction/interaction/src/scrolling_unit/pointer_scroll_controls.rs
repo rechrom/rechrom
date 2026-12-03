@@ -14,7 +14,11 @@ use interaction_scrolling::core::scroll::scrollbar::{
     ScrollbarThumbUse, ThumbGeometry,
 };
 use interaction_scrolling::core::scroll::{scrollbar_animation as animation, scrollbar_theme};
-use layout::scroll::{NativePointerResizeArea, Scrollbar, ScrollbarOrientation, ScrollbarPart};
+use layout::{
+    queries::NativePointerResizeArea,
+    object::Scrollbar,
+    values::{ScrollbarOrientation, ScrollbarPart},
+};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -44,7 +48,7 @@ pub trait PagePointerScrollControls {
     fn ScrollbarInteraction(
         &self,
         scrollbar: &Persistent<Scrollbar>,
-        event: layout::scroll::NativeScrollbarInteraction,
+        event: layout::values::NativeScrollbarInteraction,
     ) -> io::Result<()>;
     fn RunOverlayFadeTimer(&self, task: ScrollbarTimerTask);
     fn PublishMacScrollbarAnimation(
@@ -172,10 +176,10 @@ impl PagePointerScrollControlOwners {
     pub fn HandleNativeActivities(
         &self,
         activities: Vec<
-            layout::scroll::NativeScrollbarActivity,
+            layout::values::NativeScrollbarActivity,
         >,
     ) -> io::Result<()> {
-        use layout::scroll::NativeScrollbarActivityKind as Kind;
+        use layout::values::NativeScrollbarActivityKind as Kind;
         for activity in activities {
             let owner = self.NativeScrollbar(activity.scrollbar);
             if matches!(activity.kind, Kind::Removed) {
@@ -346,7 +350,7 @@ impl NativePointerScrollbar {
     }
     fn Interaction(
         &self,
-        event: layout::scroll::NativeScrollbarInteraction,
+        event: layout::values::NativeScrollbarInteraction,
     ) {
         if let Err(error) = self.controls.ScrollbarInteraction(&self.owner, event) {
             self.error.borrow_mut().get_or_insert(error);
@@ -501,22 +505,22 @@ impl ScrollbarSource for NativePointerScrollbar {
     }
     fn MouseEnteredScrollbar(&self) {
         self.Interaction(
-            layout::scroll::NativeScrollbarInteraction::Entered,
+            layout::values::NativeScrollbarInteraction::Entered,
         );
     }
     fn MouseExitedScrollbar(&self) {
         self.Interaction(
-            layout::scroll::NativeScrollbarInteraction::Exited,
+            layout::values::NativeScrollbarInteraction::Exited,
         );
     }
     fn MouseCapturedScrollbar(&self) {
         self.Interaction(
-            layout::scroll::NativeScrollbarInteraction::Captured,
+            layout::values::NativeScrollbarInteraction::Captured,
         );
     }
     fn MouseReleasedScrollbar(&self) {
         self.Interaction(
-            layout::scroll::NativeScrollbarInteraction::Released,
+            layout::values::NativeScrollbarInteraction::Released,
         );
     }
     fn UsesFluentOverlayScrollbars(&self) -> bool {

@@ -4,7 +4,7 @@
 //! contents coordinates. Updating a scroll translation never moves that region.
 #![allow(non_snake_case)]
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use paint_artifact::{
     display_item_id::DisplayItemIdType,
     geometry_mapper::{MapRectToRoot, MapRectWithTransforms, MultiplyTransforms},
@@ -22,7 +22,7 @@ use prepaint::pre_paint_tree_walk::{
 };
 
 use crate::PaintArtifact;
-use layout::paint::{FragmentPaintData, PaintFragmentCursor, StickyPositionPaintData};
+use layout::result::{FragmentPaintData, PaintFragmentCursor, StickyPositionPaintData};
 use paint_input_types::layout_input::{Offset, Size, TransformMatrix};
 use paint_input_types::paint_input::BackgroundAttachment;
 use std::{

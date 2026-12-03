@@ -131,7 +131,7 @@ impl<'d, 'scope> FrameMouseDrag<'d, 'scope> {
     /// The frame's resident LayoutView for one drag source read.
     fn WithLayout<T>(
         &self,
-        read: impl FnOnce(layout::output::LayoutOutput<'_>) -> Option<T>,
+        read: impl FnOnce(layout::result::LayoutOutput<'_>) -> Option<T>,
     ) -> Option<T> {
         let view = self.dispatcher.View()?;
         mouse_drag_layout::WithFrameLayout(&*view, read).flatten()

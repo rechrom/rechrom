@@ -40,7 +40,7 @@ pub enum MouseSelectionGeometryQuery {
         target: u64,
         hit: EditingPositionWithAffinity,
         local_point: foundation::PhysicalOffset,
-        options: layout::editing::EditingPositionOptions,
+        options: layout::values::EditingPositionOptions,
     },
     ParentAnchored(EditingPositionWithAffinity),
     FirstInNode(u64),
@@ -169,7 +169,7 @@ pub fn CaretSelectionForContentsHit(
     target: u64,
     hit: Option<interaction_hit_testing::core::layout::hit_test_result::HitTestPositionData>,
     local_point: foundation::PhysicalOffset,
-    options: layout::editing::EditingPositionOptions,
+    options: layout::values::EditingPositionOptions,
     locale: &std::ffi::CStr,
 ) -> Option<DOMSelection> {
     use interaction_hit_testing::core::layout::hit_test_result::{
@@ -248,7 +248,7 @@ impl EditingPositionContext<'_> {
         b: &PositionWithAffinity<u64>,
     ) -> crate::core::editing::bidi_adjustment::BidiRangeAdjustment<u64> {
         use crate::core::editing::bidi_adjustment::BidiRangeAdjustment as R;
-        use layout::editing::EditingBidiRangeAdjustment as N;
+        use layout::values::EditingBidiRangeAdjustment as N;
         let dom = |p: &PositionWithAffinity<u64>| {
             NativePosition(
                 &position_conversion::ToPositionInDOMTree(&self.Dom(), self, &p.position),
@@ -261,7 +261,7 @@ impl EditingPositionContext<'_> {
         let native = self.layout.unwrap().AdjustBidiRange(
             &a,
             &b,
-            layout::editing::EditingPositionOptions {
+            layout::values::EditingPositionOptions {
                 bidi_caret_affinity: self.BidiCaretAffinityEnabled(),
                 ..Default::default()
             },
@@ -288,7 +288,7 @@ pub struct MouseSelectionHit {
     target: u64,
     position: PositionWithAffinity<u64>,
     local_point: foundation::PhysicalOffset,
-    options: layout::editing::EditingPositionOptions,
+    options: layout::values::EditingPositionOptions,
 }
 // SelectionHitTestContext
 impl EditingPositionContext<'_> {

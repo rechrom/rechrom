@@ -45,7 +45,7 @@ impl AutoscrollStopServices for PageAutoscrollStop {
 use super::local_frame_scroll::InteractionScrollOwner;
 use interaction::embedder::event_handler::AutoscrollLayout;
 use interaction::input_events::web::PointF;
-use layout::scroll::{NativeAutoscrollLayout, NativeAutoscrollSource};
+use layout::queries::{NativeAutoscrollLayout, NativeAutoscrollSource};
 
 /// Roots the original LayoutObject. All geometry and scrolling enters the
 /// owning LayoutEngine for one call, exactly like the logical-scroll adapter.
@@ -63,7 +63,7 @@ impl PageAutoscrollLayout {
     fn Query<T>(&self, query: impl FnOnce(&NativeAutoscrollSource<'_>) -> T) -> Option<T> {
         self.owner.WithLayout(|engine| {
             let scroll = engine.Pointer().MouseLayoutViewportScrollOffset().unwrap_or_default();
-            let frame = layout::scroll::NativeScrollFrameGeometry {
+            let frame = layout::values::NativeScrollFrameGeometry {
                 document_to_root_frame: Offset {
                     x: -(scroll.0 as f64),
                     y: -(scroll.1 as f64),
@@ -169,7 +169,7 @@ impl AutoscrollLayout for PageAutoscrollLayout {
         matches!(&self.owner, InteractionScrollOwner::Root(page) if page.strong_count() != 0)
     }
     fn FindAutoscrollable(&self, middle: bool) -> Option<Rc<dyn AutoscrollLayout>> {
-        use layout::scroll::NativeAutoscrollSearch;
+        use layout::values::NativeAutoscrollSearch;
         match self.Query(|source| source.FindAutoscrollableInFrame(middle))? {
             NativeAutoscrollSearch::Found(layout) => Some(self.Wrap(layout)),
             NativeAutoscrollSearch::ParentFrame => {

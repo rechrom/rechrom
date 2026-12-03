@@ -6,7 +6,7 @@
 use dom::{DOMInputType, Document};
 use foundation::focusgroup_flags::{FocusgroupData, FocusgroupFlags as Flags, NativeArrowKeyClass};
 use interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef;
-use layout::output::{LayoutOutput, TableFocusgroupCursor};
+use layout::result::{LayoutOutput, TableFocusgroupCursor};
 
 use super::FocusNavigationPolicy;
 use crate::core::page::focus_controller::FocusEventDispatch;

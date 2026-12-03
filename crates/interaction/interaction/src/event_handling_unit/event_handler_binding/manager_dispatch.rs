@@ -455,7 +455,7 @@ impl LocalFrameView for PageLocalFrameView<'_, '_> {
             }
         }
     }
-    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::output::LayoutOutput<'_>)) -> bool {
+    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::result::LayoutOutput<'_>)) -> bool {
         self.frame.WithLayoutOutput(read)
     }
     fn ConvertToRootFrame(&self, rect: foundation::gfx::Rect) -> Option<foundation::gfx::Rect> {

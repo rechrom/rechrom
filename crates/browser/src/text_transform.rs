@@ -1,4 +1,4 @@
-use layout::input::{TextOffsetMapping, TextTransform, TextTransformProvider, TextTransformResult};
+use layout::values::{TextOffsetMapping, TextTransform, TextTransformProvider, TextTransformResult};
 
 pub(crate) struct BrowserTextTransformProvider;
 

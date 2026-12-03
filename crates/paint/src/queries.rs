@@ -5,7 +5,7 @@
 //! the engine's live PrePaint state; it copies and caches nothing.
 
 use crate::pre_paint_tree_walk::PrePaintTreeWalk;
-use layout::paint::PaintFragmentCursor;
+use layout::result::PaintFragmentCursor;
 
 pub use prepaint::paint_order::{ClassifyFragmentPaintLayer, PaintLayerClassification};
 pub use prepaint::resident_hit_test::{

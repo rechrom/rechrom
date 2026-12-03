@@ -3469,8 +3469,8 @@ fn title(page: &Page) -> String {
     page.Title().chars().take(100).collect()
 }
 fn drag_regions(page: &Page, viewport: Viewport) -> Vec<crate::chrome::DragRegion> {
-    use layout::fragment::ResidentBoxGeometry as _;
-    use layout::{input::Offset, paint::PaintFragmentCursor};
+    use layout::result::ResidentBoxGeometry as _;
+    use layout::{values::Offset, result::PaintFragmentCursor};
     let mut regions = vec![crate::chrome::DragRegion {
         x: 92.0,
         y: 0.0,

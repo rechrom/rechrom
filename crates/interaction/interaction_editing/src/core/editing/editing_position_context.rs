@@ -1,7 +1,7 @@
 //! The resident Layout reads of Blink editing (step C5b). Blink's
 //! VisibleUnits / VisiblePosition / FrameCaret / FrameSelection code reads
 //! LayoutObjects directly; here [`EditingPositionContext`] borrows the live
-//! Document and the frame's resident `layout::output::LayoutOutput` through
+//! Document and the frame's resident `layout::result::LayoutOutput` through
 //! the `layout` facade (as `interaction_scrolling` does) and implements the
 //! editing contexts over them, so the context and its trait impls live in
 //! one crate. The translated VisibleUnits/VisiblePosition owners traverse
@@ -38,11 +38,8 @@ use crate::core::editing::{
     },
     visible_units_line,
 };
-use layout::editing::{
-    DOMSelection, EditingInlineContentsBlockIdentity, EditingPosition, EditingPositionAnchorType,
-    EditingPositionWithAffinity, EditingTextAffinity,
-};
-use layout::output::{LayoutNode, LayoutOutput};
+use layout::values::{DOMSelection, EditingInlineContentsBlockIdentity, EditingPosition, EditingPositionAnchorType, EditingPositionWithAffinity, EditingTextAffinity};
+use layout::result::{LayoutNode, LayoutOutput};
 use std::cmp::Ordering;
 
 mod nonlocated_context_menu_geometry;
@@ -53,7 +50,7 @@ pub mod prepared_editing_geometry;
 pub mod resident_editing_positions;
 
 /// A call-scoped FrameSelection value from the canonical owner (the frame's
-/// `layout::editing::SelectionState`), never another stored range.
+/// `layout::values::SelectionState`), never another stored range.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FrameSelectionValue(pub Option<DOMSelection>);
 impl SelectionValue for FrameSelectionValue {
@@ -67,7 +64,7 @@ impl SelectionValue for FrameSelectionValue {
 /// Native geometry assembly uses the same accessor as FrameSelection itself.
 pub fn CurrentDOMSelectionForFocus(
     document: &Document,
-    selections: &layout::editing::SelectionState,
+    selections: &layout::values::SelectionState,
 ) -> Option<DOMSelection> {
     if let Some(selection) = selections.DOMSelection() {
         return Some(selection);
@@ -855,7 +852,7 @@ pub fn VisibleDOMSelectionCoversDocumentForFocus(
 pub fn ResidentSelectionContains(
     document: &Document,
     layout: LayoutOutput<'_>,
-    selections: &layout::editing::SelectionState,
+    selections: &layout::values::SelectionState,
     locale: &std::ffi::CStr,
     point: &foundation::PhysicalOffset,
     hit: impl FnOnce() -> Option<EditingPositionWithAffinity>,
@@ -1291,8 +1288,8 @@ pub fn CommitLayoutSelectionForFocus(
     let native = if range.IsNull() || range.IsCollapsed() {
         None
     } else {
-        Some(layout::editing::LayoutSelectionRange {
-            nodes: layout::views::selection::LayoutSelectionNodes::new(range.Nodes(&flat)),
+        Some(layout::values::LayoutSelectionRange {
+            nodes: layout::queries::selection::LayoutSelectionNodes::new(range.Nodes(&flat)),
             start: NativePosition(range.StartPosition(), TextAffinity::Downstream)
                 .expect("non-null flat selection start")
                 .position,
@@ -1303,7 +1300,7 @@ pub fn CommitLayoutSelectionForFocus(
     };
     !engine
         .Apply(layout::mutation::LayoutMutation::Selection(
-            layout::views::selection::SelectionMutation::CommitLayoutSelection {
+            layout::queries::selection::SelectionMutation::CommitLayoutSelection {
                 range: native,
                 hidden,
             },
@@ -1450,9 +1447,9 @@ impl crate::core::editing::selection_focus::SelectionFocusDOM
 pub fn FrameCaretForSelection(
     document: &Document,
     layout: LayoutOutput<'_>,
-    selections: &layout::editing::SelectionState,
+    selections: &layout::values::SelectionState,
     focused: Option<u64>,
-) -> Option<layout::editing::TextCaret> {
+) -> Option<layout::values::TextCaret> {
     let _lifecycle = document.Lifecycle().DisallowTransition();
     let focused = focused?;
     if let Some(control) = selections.ActiveControl().filter(|id| *id == focused) {
@@ -1564,7 +1561,7 @@ pub fn FrameCaretForSelection(
     } else {
         None
     };
-    Some(layout::editing::TextCaret {
+    Some(layout::values::TextCaret {
         node_id,
         text_control_host: None,
         utf16_offset: offset as u32,
@@ -1587,7 +1584,7 @@ pub fn DragCaretForSelection(
     document: &Document,
     layout: LayoutOutput<'_>,
     selection: Option<DOMSelection>,
-) -> Option<layout::editing::TextCaret> {
+) -> Option<layout::values::TextCaret> {
     let _lifecycle = document.Lifecycle().DisallowTransition();
     let selection = selection?;
     VisibleDOMSelectionRootEditableElementForFocus(document, layout, Some(selection))?;
@@ -1608,7 +1605,7 @@ pub fn DragCaretForSelection(
         node.CaretBarWidth(),
         false,
     )?;
-    Some(layout::editing::TextCaret {
+    Some(layout::values::TextCaret {
         node_id,
         text_control_host: None,
         utf16_offset: offset,
@@ -1842,7 +1839,7 @@ impl EditingPositionContext<'_> {
         adjacent: Option<bool>,
         only_editable: bool,
     ) -> LinePositionResult<u64> {
-        use layout::editing::EditingLinePositionResult as NativeResult;
+        use layout::values::EditingLinePositionResult as NativeResult;
         // AbstractLineBox::CreateFor normalizes in flat strategy, then resolves
         // the original DOM position on the resident LayoutObject.
         let adjusted =
@@ -1986,7 +1983,7 @@ impl EditingPositionContext<'_> {
         entered: bool,
         right: bool,
     ) -> VisualCaretMoveResult<u64> {
-        use layout::editing::VisualCaretMoveDirection;
+        use layout::values::VisualCaretMoveDirection;
         let native = self.NativeCaretPosition(position).and_then(|native| {
             Some(self.Layout(&native.position.node_id?)?.MoveCaretVisually(
                 &native,

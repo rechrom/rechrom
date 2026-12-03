@@ -315,8 +315,8 @@ impl DisplayLockContext {
     fn ContentLockState(
         &self,
         env: Environment,
-    ) -> layout::input::ContentLockState {
-        layout::input::ContentLockState::new(
+    ) -> layout::values::ContentLockState {
+        layout::values::ContentLockState::new(
             self.is_locked,
             self.ShouldLayoutChildren(env),
             self.ShouldPrePaintChildren(env),
@@ -451,7 +451,7 @@ impl PersistentDocument {
     pub fn DisplayLockContentState(
         &self,
         element: usize,
-    ) -> Option<layout::input::ContentLockState> {
+    ) -> Option<layout::values::ContentLockState> {
         self.arena[element]
             .display_lock_context
             .borrow()

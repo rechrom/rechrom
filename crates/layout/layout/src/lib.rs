@@ -12,36 +12,28 @@
 //! # Module scheme
 //!
 //! Items live at `layout::<topic>::<Item>`; the topic names the boundary role,
-//! not the source package that defines the item:
+//! not the source package that defines the item. Every item is listed
+//! explicitly with the consumers that read it; an item nobody outside Layout
+//! names is not re-exported.
 //!
 //! | Module | Contents |
 //! |---|---|
 //! | crate root | [`LayoutEngine`], [`LayoutRegistry`], [`CreateLayoutRegistry`], [`LayoutPlatformServices`] |
 //! | [`registry`] | the [`LayoutRegistry`] that Layout packages register their algorithms and factories into |
+//! | [`mutation`] | the `Apply` inputs: `LayoutMutation`, the tree builder's `LayoutTreeUpdate`, family commands |
 //! | [`lifecycle`] | lifecycle results and errors (`LayoutEngineError`, `ScrollLayoutUpdate`, `LayoutUpdateKind`) |
-//! | [`mutation`] | boundary 3: `LayoutMutation`, the `LayoutTreeUpdate` transaction and its `LayoutTreeBuilder`, the tree builder's parent `LayoutObject`, and mutation results |
-//! | [`input`] | Style/DOM-projected inputs: `ConstraintSpace`, `ElementData`, `NodeKind`, style projection, theme metrics |
-//! | [`result`] | what Layout produces for Paint/Interaction: `LayoutResultHandle`, `LayoutPaintOutput`, `PaintFragmentCursor`, fragment views (`ResidentBoxGeometry`, `FragmentCursor`), fragment Paint sidecars, `PaintResources` |
-//! | [`output`] | borrowed `LayoutOutput` access, `LayoutNode`, hit-test cursors, intersection roots |
-//! | [`fragment`] | the resident fragment tree: `LayoutResultHandle`, `PhysicalFragment`, `FragmentItem`, inline cursors |
-//! | [`paint`] | boundary 4: `LayoutPaintOutput`, `PaintFragmentCursor`, fragment Paint sidecars, Paint-owned sources compiled in `layout_base` |
-//! | [`paint_input`] | fragment paint-input value schema (`paint_input_types`) and paint style export |
-//! | [`editing`] | editing positions, selection/caret state, password echo |
-//! | [`scroll`] | native scroll, scrollbar, autoscroll, pointer-resize and mouse-coordinate sources |
-//! | [`object`] | resident LayoutObject/PaintLayer types still named by consumers (wave E: replace with query views) |
+//! | [`result`] | what Layout produces for Paint and Interaction: the retained `LayoutResultHandle`, the resident fragment tree, its cursors and borrowed `LayoutOutput`, and the fragment-local Paint sidecars |
+//! | [`queries`] | the borrowed query views (`event_registry`, `form_control`, `hit_test`, `paint_layer`, `pointer`, `resource`, `scroll`, `selection`) and the handles and sources they lend |
+//! | [`values`] | plain values crossing in either direction: DOM/Style-projected inputs, paint-input schema, editing positions and selection state, scroll values |
+//! | [`object`] | resident LayoutObject-side types that Chromium code outside `core/layout` reads directly, each with its citation |
 //! | `testing` | hidden: Layout internals for `#[cfg(test)]` code and integration tests only |
-//!
-//! Each topic module is assembled from one submodule per consumer group in
-//! `src/exports/<group>.rs` (browser, document, paint, interaction, webapi), so
-//! consumer migrations edit disjoint files. The same item may be listed by
-//! several groups; all of them resolve to one re-export.
 
 mod engine;
-/// The borrowed read door, [`LayoutEngine::Query`] -> [`queries::LayoutQuery`].
-pub mod queries;
-/// Borrowed per-family query views on [`LayoutEngine`] and the command values
-/// their families send through `LayoutMutation` (wave E).
-pub mod views {
+// The `Query()` door's borrowed view, published as `queries::LayoutQuery`.
+mod query;
+// Borrowed per-family query views on [`LayoutEngine`] and the command values
+// their families send through `LayoutMutation`; public as `queries::<family>`.
+mod views {
     pub mod event_registry;
     pub mod form_control;
     pub mod hit_test;
@@ -51,128 +43,246 @@ pub mod views {
     pub mod scroll;
     pub mod selection;
 }
-mod engine_groups {
-    mod browser;
-    mod document;
-    mod interaction;
-    mod paint;
-    mod webapi;
-}
-// Group seeds are consumed only through the topic globs below.
-#[allow(unused_imports)]
-mod exports {
-    pub mod browser;
-    pub mod document;
-    pub mod interaction;
-    pub mod paint;
-    pub mod webapi;
-}
-
 
 pub use engine::LayoutEngine;
 pub use layout_base::layout_registry::LayoutRegistry;
 
-macro_rules! topic {
-    ($(#[$doc:meta])* $topic:ident) => {
-        $(#[$doc])*
-        #[allow(unused_imports)] // several groups may list one item
-        pub mod $topic {
-            pub use crate::exports::browser::$topic::*;
-            pub use crate::exports::document::$topic::*;
-            pub use crate::exports::interaction::$topic::*;
-            pub use crate::exports::paint::$topic::*;
-            pub use crate::exports::webapi::$topic::*;
-        }
-    };
+/// The registry Layout packages register algorithms and LayoutObject
+/// factories into.
+pub mod registry {
+    // Read by the crate root, browser and rechrom_app.
+    pub use layout_base::layout_registry::LayoutRegistry;
 }
 
-topic!(
-    /// The registry Layout packages register algorithms and LayoutObject
-    /// factories into.
-    registry
-);
-topic!(
-    /// Lifecycle results and errors.
-    lifecycle
-);
-topic!(
-    /// Boundary 3: Style/DOM -> Layout mutations and their results.
-    mutation
-);
-topic!(
-    /// Inputs projected from DOM and Style.
-    input
-);
-topic!(
-    /// Borrowed access to the resident layout output and hit-test cursors.
-    output
-);
-topic!(
-    /// The resident fragment tree.
-    fragment
-);
-topic!(
-    /// Boundary 4: Layout -> Paint output and fragment-local Paint sidecars.
-    paint
-);
-topic!(
-    /// Fragment paint-input value schema.
-    paint_input
-);
+/// The `Apply` inputs: boundary-3 mutations and the family commands they carry.
+pub mod mutation {
+    // Read by browser and browser tests (Apply), dom (the LayoutTreeBuilder
+    // transaction), interaction_editing and interaction_focus (scroll and
+    // selection commands).
+    pub use layout_base::layout_engine::{
+        LayoutMutation, LayoutTreeBuilder, LayoutTreeUpdate, ScrollMutation,
+    };
+    // Read by browser (pointer family commands).
+    pub use layout_base::engine::pointer::pointer_scroll_controls::PointerMutation;
+}
+
+/// Lifecycle results and errors.
+pub mod lifecycle {
+    // The `Update` door: its target and result. Read by browser, dom,
+    // document_image and tests.
+    pub use crate::engine::{LayoutUpdateResult, Until};
+    // Read by browser.
+    pub use layout_base::layout_boundary_support::LayoutUpdateKind;
+    // Read by browser and document_image.
+    pub use layout_base::layout_engine::{LayoutEngineError, ScrollLayoutUpdate};
+}
 
 /// What Layout produces for Paint and Interaction (boundary 4 and the
-/// fragment queries): the retained source result, the borrowed views that
-/// walk its resident fragments, and the fragment-local Paint sidecars those
-/// views lend out.
-///
-/// The fragment tree is part of Layout's base (`layout_base/src/fragment/`);
-/// nothing here copies it. Every item is also
-/// reachable at its older topic path (`fragment`, `paint`, `output`), which
-/// names the same re-export.
+/// fragment queries): the retained source result, the resident fragment tree
+/// and the borrowed cursors that walk it, and the fragment-local Paint
+/// sidecars those cursors lend out. Nothing here copies the tree.
 pub mod result {
-    // The retained source result: a lifetime handle for Chromium's canonical
-    // LayoutResult plus its result-local Paint state.
-    pub use layout_base::fragment_tree::LayoutResultHandle;
-    // Boundary 4: the published paint output and its fragment cursor, the
-    // lease that keeps borrowed fragments alive, and the LayoutObject
-    // identity Paint keys display-item clients by.
+    // The retained result and its resident fragments. Read by browser (Page
+    // and persistent layout), paint_painter_box, paint and prepaint.
+    pub use layout_base::fragment_item::FragmentItem;
+    pub use layout_base::layout_result::LayoutResult;
+    pub use layout_base::physical_box_fragment::PhysicalBoxFragment;
+    // Boundary 4: the published paint output, its fragment cursor, the lease
+    // that keeps borrowed fragments alive, the LayoutObject identity Paint
+    // keys display-item clients by, and the receipt Paint hands back. Read by
+    // browser, paint, paint_walk, prepaint and the painter families.
+    // Borrowed `LayoutOutput` and its cursors: read by browser and every
+    // interaction package (hit testing, editing, focus, cursor selection).
+    // Query results read by browser and webapi through the Page.
     pub use layout_base::layout_engine::{
-        LayoutPaintOutput, PaintFragmentCursor, PaintFragmentLease, PaintLayoutObjectIdentity,
+        ContainerQuerySizeSnapshot, EditingTextRunCursor, FragmentCursor,
+        LayoutFocusNavigationFacts, LayoutMetric, LayoutNode, LayoutOutput, LayoutPaintOutput,
+        LayoutRect, NativeIntersectionRoot, PaintClientCommit, PaintCommitOutput,
+        PaintFragmentCursor, PaintFragmentLease, PaintLayoutObjectIdentity, TableFocusgroupCursor,
     };
-    // The borrowed fragment view Interaction hit-tests through.
-    pub use layout_base::layout_engine::FragmentCursor;
-    // Fragment views: the resident box-geometry reader, fragment kind,
-    // PrePaint's previous geometry and delayed-invalidation source object.
+    // Fragment views and fragment-local Paint sidecars. Read by browser,
+    // paint, paint_walk, prepaint, the painter families and rechrom_app.
     pub use layout_base::fragment_tree::{
-        FragmentKind, PrePaintSourceObject, PreviousBoxGeometry, ResidentBoxGeometry,
+        BackgroundPaintLocation, CanvasBackgroundPaintData, CanvasBackgroundPaintView,
+        CollapsedTablePaintData, CollapsedTableSection, FieldsetPaintData, FormControlPaintData,
+        FragmentBoxSides, FragmentKind, FragmentPaintData, GapRule, GapRulePaintData, GapRuleSide,
+        LayoutResultHandle, MathMLPaintData, MathMLPaintKind, PageBackgroundPaintData,
+        PageContainerBackgroundPaintData, PaintResources, PrePaintSourceObject, PreviousBoxGeometry,
+        ReplacedContentPaintData, ResidentBoxGeometry, ResidentPaintSourceScope, ScrollbarPaintAxis,
+        ScrollbarPaintData, ScrollContainerPaintData, ScrollSnapAxisPaintData,
+        ScrollSnapStrictnessPaintData, SelfOutlinePaintData, StickyPositionPaintData,
+        SvgTextPaintData, SvgViewportGeometry, TablePaintColumn, TextCombineEmphasisPaintData,
+        TextCombinePaintData,
     };
-    // Fragment-local Paint sidecars and the resources they reference.
-    pub use layout_base::fragment_tree::{
-        FragmentPaintData, FragmentPaintRect, PaintProperties, PaintResources, PrePaintSlot,
-        SvgTextPaintData,
+    // Read by prepaint (paint-resource invalidation).
+    pub use layout_base::fragment_tree::paint_resource_usage::SamePaintResourcesFor;
+    // A LayoutObject's selection state as painters and selection bounds
+    // recording read it (core/layout/selection_state.h:13-33). Read by
+    // paint_painter_base and paint_painter_box.
+    pub use layout_base::internal::selection_state::SelectionState;
+    // Paint-owned sources compiled in layout_base. Read by paint_painter_base,
+    // paint_painter_box and paint_painter_inline.
+    pub use layout_base::line_relative_rect;
+    pub use layout_base::text_decoration_info::{
+        CurrentSpellingGrammarLineStyle, CurrentSpellingGrammarThickness,
     };
-    // The receipt Paint hands back when its artifact is complete.
-    pub use layout_base::layout_engine::{PaintClientCommit, PaintCommitOutput};
 }
-topic!(
-    /// Editing positions, selection and caret state.
-    editing
-);
-topic!(
-    /// Native scroll, scrollbar and pointer sources.
-    scroll
-);
-topic!(
-    /// Resident LayoutObject types still named across the boundary.
-    object
-);
+
+/// Borrowed query views over the live engine, one per family, and the
+/// LayoutObject-backed handles and sources they lend.
+pub mod queries {
+    // The `Query()` door view. Read by browser, interaction and webapi.
+    pub use crate::query::LayoutQuery;
+    pub use crate::views::{
+        event_registry, form_control, hit_test, paint_layer, pointer, resource, scroll, selection,
+    };
+    // Handles and sources the `scroll` view lends. Read by browser,
+    // interaction, interaction_editing, interaction_event_handling and
+    // interaction_scrolling.
+    pub use layout_base::engine::scroll::autoscroll_source::{
+        LayoutAutoscrollController, NativeAutoscrollLayout, NativeAutoscrollSource,
+        NativeLogicalScrollArea, NativeLogicalScrollingArea,
+    };
+    pub use layout_base::engine::scroll::user_scroll_source::NativeUserScrollSource;
+    pub use layout_base::engine::scroll::wheel_scrollable_traversal::NativeWheelScrollableArea;
+    pub use layout_base::layout_engine::SuppressScrollAnchorScope;
+    // Handles the `pointer` view lends. Read by browser, interaction,
+    // interaction_event_dispatch and interaction_event_handling.
+    pub use layout_base::engine::pointer::mouse_coordinates::{
+        NativeMouseCoordinateLayout, NativeRegisteredScrollableArea,
+    };
+    pub use layout_base::engine::pointer::pointer_scroll_controls::NativePointerResizeArea;
+}
+
+/// Plain values crossing the boundary in either direction.
+pub mod values {
+    // DOM and Style projected inputs. Read by browser, document,
+    // document_image, document_resources, dom, interaction, paint, prepaint,
+    // the painter families, rechrom_app and tests.
+    pub use layout_base::internal::layout_input::{
+        BoxDecorationBreak, CompatibilityMode, ComputedStyle, ConstraintSpace, ContentLockState,
+        Display, DocumentImageContainer, DocumentRole, ElementData, EmbeddedContentKind,
+        ExtendedStyle, FloatSide, FocusedImageMapArea, FontFace, FontFallbackRole, FontUnicodeRange,
+        FontVariation, FrameDimension, FrameDimensionType, ImageMapAreaShape, ListStyleType,
+        MathTokenKind, MediaChildKind, NodeKind, Offset, Overflow, OverscrollType, PaintImage,
+        PaintPathCommand, PaintPathVerb, PaintStyle, Position, Size, SvgLengthAdjust, SvgMarkerData,
+        SvgMarkerOrient, SvgShapeData, SvgShapeGeometry, SvgTextPathData, SvgUseData,
+        SvgViewBoxData, SvgViewportData, SvgViewportLength, TextAreaSizing, TextFieldSizing,
+        TextOffsetMapping, TextTransform, TextTransformProvider, TextTransformResult,
+        TrackedElementFrameToken, TrackedElementRelativeRect, TrackedElementSubRect,
+        TrackedElementSubRectType, TransformMatrix, VideoLayoutState, ViewportGeometry, WhiteSpace,
+    };
+    // Read by browser, document_image, dom, rechrom_app and tests.
+    pub use layout_base::internal::layout_input_types::{
+        Color, ControlThemeMetrics, IntSize, ScrollbarThemeMetrics,
+    };
+    // Read by browser, interaction_editing, interaction_hit_testing and tests.
+    pub use layout_base::internal::layout_node_metadata::{Element, Node, Text};
+    // Read by dom (LayoutTreeBuilder style and resource bindings).
+    pub use layout_base::internal::boundary::paint_style_export::StyleColor;
+    pub use layout_base::internal::form_control_types::FormControlType;
+    pub use layout_base::style_projection::{ProjectListMarkerImage, StyleResourceBindings};
+    // Read by browser (fragmentation in layout tests).
+    pub use layout_base::internal::constraint_space::FragmentationType;
+    pub use layout_base::internal::constraint_space_builder::ConstraintSpaceBuilder;
+    // Read by browser tests.
+    pub use layout_base::internal::loader::fetch::resource_priority::VisibilityStatus;
+
+    // Paint-input schema. Read by paint_painter_base, paint_painter_box,
+    // paint_painter_forms, dom, interaction_event_handling (ECursor) and tests.
+    pub use layout_base::internal::background_bleed_avoidance::{
+        BackgroundBleedAvoidance, BleedAvoidanceIsClipping,
+    };
+    pub use layout_base::internal::paint_input::{
+        ClipPathPaint, ECursor, PaintShader, PaintShaderKind, PaintSpreadMethod, SvgBlendMode,
+        SvgClipGeometry, SvgClipLength, SvgClipPathChild, SvgClipPathGraph, SvgClipPathUnits,
+        SvgClipResourceBinding, SvgClipResourceEntry, SvgClipResourceSnapshot,
+        SvgClipResourceVersion, SvgClipText, SvgClipTextAnchor, SvgClipTextPath, SvgClipTransform,
+        SvgClipTransformStep, SvgColorMatrixType, SvgCompositeOperator, SvgFilterChannel,
+        SvgFilterEdgeMode, SvgFilterGraph, SvgFilterInput, SvgFilterLength, SvgFilterPrimitive,
+        SvgFilterPrimitiveKind, SvgFilterRegion, SvgFilterUnits, SvgLightingType, SvgLightSource,
+        SvgMarkerInstance, SvgMaskGraph, SvgMaskReference, SvgMeetOrSlice, SvgMorphologyOperator,
+        SvgPaintServer, SvgPatternCommand, SvgPreserveAspectRatio, SvgPreserveAspectRatioAlign,
+        SvgStrokeLineCap, SvgTransferFunction, SvgTurbulenceType,
+    };
+
+    // Editing positions, selection and caret state. Read by browser, dom,
+    // interaction, interaction_editing, interaction_event_handling and
+    // paint_painter_base.
+    pub use layout_base::{
+        EditingNodeFacts, EditingPosition, EditingPositionAnchorType, EditingPositionOptions,
+        EditingPositionWithAffinity, EditingTextAffinity,
+    };
+    pub use layout_base::caret::geometry::LocalCaretRect;
+    pub use layout_base::caret::{CaretPaintState, TextCaret};
+    pub use layout_base::editing_state::{
+        DocumentCompositionMarker, DocumentSelection, DOMSelection, EditingPaintState,
+        LayoutEditingState, Selection, SelectionState, TextControlSelectionPaintState,
+    };
+    pub use layout_base::layout_engine::{
+        EditingBidiRangeAdjustment, EditingInlineContentsBlockIdentity, EditingLinePositionResult,
+        EditingTextIteratorBehavior, VisualCaretMoveDirection,
+    };
+    pub use layout_base::layout_selection::LayoutSelectionRange;
+
+    // Scroll and scrollbar values. Read by browser, interaction,
+    // interaction_event_handling, interaction_focus and interaction_scrolling.
+    pub use layout_base::engine::pointer::pointer_scroll_controls::NativeScrollbarInteraction;
+    pub use layout_base::engine::scroll::autoscroll_source::{
+        NativeAutoscrollSearch, NativeLogicalScrollBoxFacts, NativeLogicalScrollNodeFacts,
+    };
+    pub use layout_base::engine::scroll::scroll_source::{
+        NativeLayoutSnapPlan, NativeScrollFrameGeometry, NativeScrollResult,
+        NativeSnapAnimationState, ScrollAlignment, ScrollAlignmentBehavior, ScrollIntoViewParams,
+    };
+    pub use layout_base::engine::scroll::user_scroll_source::{
+        NativeScrollCompletionMode, NativeScrollConsumption, NativeScrollFinishedPlan,
+        NativeUserScrollAnimationRequest, NativeUserScrollAnimationState, NativeUserScrollAreaFacts,
+        NativeUserScrollGranularity, NativeUserScrollPlan,
+    };
+    pub use layout_base::internal::layout_scrollable_area::{
+        NativeScrollbarActivity, NativeScrollbarActivityKind, NativeUserSnapScrollKind,
+        ResizerHitTestType,
+    };
+    pub use layout_base::internal::scrollbar_orientation::ScrollbarOrientation;
+    pub use layout_base::internal::scrollbar_part::ScrollbarPart;
+}
+
+/// Resident LayoutObject-side types that Chromium code outside `core/layout`
+/// reads directly. Each item cites the reader.
+pub mod object {
+    // Chromium's LayoutTreeBuilder (core/dom/layout_tree_builder.h,
+    // dom_to_layout/layout_object_tree_builder.cc) holds the parent
+    // LayoutObject* it attaches under and checks its class
+    // (LayoutSVGInline::IsChildAllowed). Read by dom's builder inside the
+    // boundary-3 `LayoutTreeUpdate` transaction.
+    pub use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
+    // EventHandler reads the hit layer's PaintLayerScrollableArea for the
+    // resize control (core/input/event_handler.cc:540-542, 978-979). Read by
+    // interaction_event_handling.
+    pub use layout_base::internal::layout_scrollable_area::PaintLayerScrollableArea;
+    // EventHandler keeps `last_scrollbar_under_mouse_` and forwards mouse
+    // events to it (core/input/event_handler.cc:1118-1139, 1304-1306). Read
+    // by browser, interaction and interaction_event_handling.
+    pub use layout_base::internal::scrollbar::Scrollbar;
+    // Painters branch on LayoutObject::IsLayoutTextCombine
+    // (core/paint/text_fragment_painter.cc, box_fragment_painter.cc). Read by
+    // paint_painter_box, paint_painter_inline, paint_painter_replaced and
+    // paint_painter_svg.
+    pub use layout_base::internal::layout_text_combine::layout_text_combine_members::DispatchIsLayoutTextCombine;
+    // Text decoration painting reads LayoutTheme's platform spelling/grammar
+    // marker colours (core/paint/text_decoration_info.cc:637-656); this
+    // stateless colour theme is the only LayoutTheme surface Paint names.
+    // Read by paint_painter_inline.
+    pub use layout_base::internal::layout_theme::LayoutTheme;
+}
 
 /// Layout internals for test fixtures and diagnostics only.
 ///
 /// `#[cfg(test)]` code and integration tests (`crates/*/tests`) that build or
 /// inspect the resident LayoutObject tree directly name these items here.
 /// Production code must not use this module: it reaches Layout through
-/// [`LayoutEngine`], the topic modules and the [`views`] query views.
+/// [`LayoutEngine`], the topic modules and the [`queries`] views.
 #[doc(hidden)]
 pub mod testing {
     pub use layout_algo_grid::layout_grid::LayoutGrid;

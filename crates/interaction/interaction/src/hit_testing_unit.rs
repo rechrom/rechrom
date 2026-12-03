@@ -72,7 +72,7 @@ impl HitTestingUnit {
     pub fn HitTestForCursor(
         &self,
         document: &crate::ownership::InteractionDocument,
-        point: layout::input::Offset,
+        point: layout::values::Offset,
         query: PreparedResidentCursorQuery<'_>,
     ) -> Result<PreparedResidentCursorHit, ResidentCursorError> {
         cursor::PrepareResidentCursor(document, point, query)

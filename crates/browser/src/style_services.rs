@@ -2,7 +2,7 @@
 #[cfg(test)]
 use dom::UserInteractionState;
 use dom::{Document, DOM};
-use layout::input::ConstraintSpace;
+use layout::values::ConstraintSpace;
 use std::{cell::RefCell, rc::Rc};
 use style::media_queries::{
     media_values_cached::MediaValuesCachedData,
@@ -506,7 +506,7 @@ pub(crate) fn AttachStyleEnvironment(
 pub(crate) fn PublishContainerSizes(
     engine: &mut style::StyleEngine,
     owner: &mut DOM,
-    sizes: &[layout::output::ContainerQuerySizeSnapshot],
+    sizes: &[layout::result::ContainerQuerySizeSnapshot],
 ) -> foundation::LifecycleInvalidation {
     let sizes = sizes
         .iter()
@@ -571,7 +571,7 @@ pub(crate) fn CreateLayoutBindingsHost(
             let id = element.Id();
             let layout = measure();
             let layout = layout.borrow();
-            let metric = layout::output::LayoutMetric::try_from(name).ok()?;
+            let metric = layout::result::LayoutMetric::try_from(name).ok()?;
             layout
                 .Query().Output()?
                 .Node(id)
@@ -886,7 +886,7 @@ mod measurement_tests {
         let mut space = ConstraintSpace::default();
         space
             .fonts
-            .push(layout::input::FontFace {
+            .push(layout::values::FontFace {
                 family: "sans-serif".into(),
                 bytes: include_bytes!("../../../assets/fonts/Roboto-Regular.ttf")
                     .as_slice()
@@ -894,18 +894,18 @@ mod measurement_tests {
                 ..Default::default()
             });
         space.viewport = Some(
-            layout::input::ViewportGeometry {
-                size: layout::input::IntSize {
+            layout::values::ViewportGeometry {
+                size: layout::values::IntSize {
                     width: 1024,
                     height: 768,
                 },
                 overscroll_type:
-                    layout::input::OverscrollType::kTransform,
+                    layout::values::OverscrollType::kTransform,
                 ..Default::default()
             },
         );
         space.scrollbar_theme = Some(
-            layout::input::ScrollbarThemeMetrics {
+            layout::values::ScrollbarThemeMetrics {
                 auto_thickness: 15,
                 thin_thickness: 7,
                 minimum_thumb_length: 24,
@@ -914,7 +914,7 @@ mod measurement_tests {
                 ..Default::default()
             },
         );
-        space.available_size = layout::input::Size {
+        space.available_size = layout::values::Size {
             width: 1024.0,
             height: 768.0,
         };

@@ -99,9 +99,9 @@ pub fn StringWithRebalancedWhitespace(
 /// ToOffsetInAnchor over the live Document).
 fn DOMSelectionBoundaryPoint(
     document: &dom::Document,
-    position: layout::editing::EditingPosition,
+    position: layout::values::EditingPosition,
 ) -> Option<dom::DOMBoundaryPoint> {
-    use layout::editing::EditingPositionAnchorType;
+    use layout::values::EditingPositionAnchorType;
     let node_id = position.node_id?;
     let index = document.FindNodeById(node_id)?;
     match position.anchor {
@@ -165,7 +165,7 @@ pub fn IsFlatTreeDescendantOf(document: &dom::Document, node: usize, ancestor: u
 // (mouse_event_manager.cc:541-639, HandleMouseFocus).
 pub fn IsNodeFullyContainedInDOMSelection(
     document: &dom::Document,
-    selection: &layout::editing::DOMSelection,
+    selection: &layout::values::DOMSelection,
     node: usize,
 ) -> bool {
     use std::cmp::Ordering;

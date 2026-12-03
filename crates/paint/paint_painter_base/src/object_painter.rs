@@ -4,8 +4,8 @@
 //! directly (core/paint/object_painter.cc).
 
 #[allow(unused_imports)]
-use layout::fragment::ResidentBoxGeometry as _;
-use layout::paint::FragmentPaintData;
+use layout::result::ResidentBoxGeometry as _;
+use layout::result::FragmentPaintData;
 use paint_artifact::PaintHitTestOpaqueness;
 
 /// The exported subset of ObjectPainter::GetHitTestOpaqueness() used by both

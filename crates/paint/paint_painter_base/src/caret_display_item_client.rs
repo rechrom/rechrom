@@ -1,7 +1,7 @@
 //! Blink paints block carets before editor text and bar/underscore carets
 //! after it, under the normal clip/transform/effect state
 //! (BoxFragmentPainter::PaintCaretsIfNeeded).
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use crate::paint_object::FragmentPaintOffset;
 use crate::paint_context::ObjectPaintChunkProperties as _;
 use paint_artifact::ScopedPaintChunkProperties;
@@ -15,7 +15,7 @@ use crate::{
     paint_object::PaintObject,
     PaintRect,
 };
-use layout::fragment::FragmentKind;
+use layout::result::FragmentKind;
 use std::cell::RefCell;
 
 #[allow(non_snake_case)]
@@ -45,7 +45,7 @@ fn PaintCaretWithState(
     node: PaintObject<'_, '_>,
     context: &RefCell<PaintContext<'_>>,
     caret: crate::paint_engine::CaretPosition,
-    local: layout::editing::LocalCaretRect,
+    local: layout::values::LocalCaretRect,
     drag: bool,
 ) {
     if caret.selection.is_some() && caret.composition.is_none() {

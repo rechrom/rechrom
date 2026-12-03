@@ -44,7 +44,7 @@ use interaction_focus::{
     },
     public::mojom::input::focus_type::FocusType,
 };
-use layout::editing::DOMSelection;
+use layout::values::DOMSelection;
 
 use crate::event_dispatch_unit::dispatcher::EventDispatcher;
 use crate::editing_unit::frame_selection::{PageFrameSelection, PageFrameSelectionHost};

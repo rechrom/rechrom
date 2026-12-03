@@ -3,10 +3,10 @@
 //! Source: Chromium revision 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
 //! `third_party/blink/renderer/core/paint/object_paint_invalidator.{h,cc}`.
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use foundation::PaintInvalidationReason;
-use layout::fragment::FragmentKind;
-use layout::paint::FragmentPaintData;
+use layout::result::FragmentKind;
+use layout::result::FragmentPaintData;
 use paint_input_types::layout_input::Offset;
 use paint_input_types::paint_input::BackgroundBox;
 

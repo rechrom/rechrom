@@ -151,7 +151,7 @@ fn fetcher(backend: Rc<RefCell<dyn URLLoader>>) -> DocumentResourceFetcher {
 }
 fn fetcher_with_constraints(
     backend: Rc<RefCell<dyn URLLoader>>,
-    constraints: Rc<RefCell<layout::input::ConstraintSpace>>,
+    constraints: Rc<RefCell<layout::values::ConstraintSpace>>,
 ) -> DocumentResourceFetcher {
     let decode = Rc::new(decode::DecodeEngine::WithDecoders(
         Rc::new(RefCell::new(Images)),
@@ -267,7 +267,7 @@ fn fetcher_deduplicates_image_requests_and_delivers_only_completed_mutations() {
         }),
         1,
     );
-    let constraints = Rc::new(RefCell::new(layout::input::ConstraintSpace::default()));
+    let constraints = Rc::new(RefCell::new(layout::values::ConstraintSpace::default()));
     let fetcher = fetcher_with_constraints(backend.clone(), constraints.clone());
     let mut client = Client::default();
     fetcher.QueueImage("image.png", None).unwrap();
@@ -322,7 +322,7 @@ fn redirected_cross_origin_image_retains_tainted_origin_provenance() {
         }),
         0,
     );
-    let constraints = Rc::new(RefCell::new(layout::input::ConstraintSpace::default()));
+    let constraints = Rc::new(RefCell::new(layout::values::ConstraintSpace::default()));
     let fetcher = fetcher_with_constraints(backend, constraints.clone());
     let mut client = Client::default();
     fetcher.QueueImage("image.png", None).unwrap();
@@ -449,7 +449,7 @@ impl URLLoader for FailingLoader {
 fn font_fallback_progresses_one_poll_pass_at_a_time_and_keeps_failure_callbacks() {
     let requests = Rc::new(RefCell::new(vec![]));
     let constraints = Rc::new(RefCell::new(
-        layout::input::ConstraintSpace::default(),
+        layout::values::ConstraintSpace::default(),
     ));
     let fetcher = fetcher_with_constraints(
         Rc::new(RefCell::new(FailingLoader(requests.clone()))),

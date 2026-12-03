@@ -1,5 +1,5 @@
 use dom::svg_path_parser::ParseSVGPathDefault;
-use layout::input::PaintPathVerb;
+use layout::values::PaintPathVerb;
 use skia::{
     include::core::SkPathTypes::SkPathDirection,
     src::core::{

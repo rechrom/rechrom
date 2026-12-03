@@ -1,10 +1,10 @@
 #![allow(non_snake_case)]
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use dom::{UserInteractionState, DOM};
-use layout::fragment::LayoutResultHandle;
+use layout::result::LayoutResultHandle;
 #[cfg(test)]
-use layout::paint::FragmentPaintData;
-use layout::{LayoutEngine, input::ConstraintSpace, paint::PaintFragmentCursor};
+use layout::result::FragmentPaintData;
+use layout::{LayoutEngine, values::ConstraintSpace, result::PaintFragmentCursor};
 /// Document::UpdateStyleAndLayoutTree's attachment stage. The document emits
 /// its existing incremental mutations into the same resident LayoutObject tree;
 /// this stage does not calculate or publish fragment geometry.
@@ -288,7 +288,7 @@ pub(crate) fn LayoutPersistentScrollDocument(
     constraints: &ConstraintSpace,
     changes: &[(
         u64,
-        layout::input::Offset,
+        layout::values::Offset,
         layout_style::style::scroll_enums::mojom::blink::ScrollType,
     )],
     fragments: &mut LayoutResultHandle,
@@ -311,7 +311,7 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     constraints: &ConstraintSpace,
     changes: &[(
         u64,
-        layout::input::Offset,
+        layout::values::Offset,
         layout_style::style::scroll_enums::mojom::blink::ScrollType,
     )],
     fragments: &mut LayoutResultHandle,
@@ -325,7 +325,7 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     fn changed_enough(
         node: PaintFragmentCursor<'_>,
         id: u64,
-        offset: layout::input::Offset,
+        offset: layout::values::Offset,
     ) -> bool {
         node.ViewNodeId() == id && paint::testing::CullRectUpdater::HasScrolledEnough(
                 &node,
@@ -387,7 +387,7 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
 mod tests {
     use super::*;
     use dom::persistent_document::DOMNodeType;
-    use layout::{input::{Element, Text}, testing::LayoutObject};
+    use layout::{values::{Element, Text}, testing::LayoutObject};
     use layout::mutation::LayoutMutation;
     use std::collections::BTreeMap;
 
@@ -422,7 +422,7 @@ mod tests {
         }
         std::ptr::null_mut()
     }
-    fn cached(root: *mut LayoutObject) -> *const layout::fragment::LayoutResult {
+    fn cached(root: *mut LayoutObject) -> *const layout::result::LayoutResult {
         let b = foundation::DynamicTo::<layout::testing::LayoutBox>(root);
         unsafe { &*b }.GetLayoutResult(0)
     }
@@ -439,7 +439,7 @@ mod tests {
     #[test]
     fn phased_scroll_refreshes_cull_projection_at_hysteresis_boundary() {
         crate::test_thread::run(|| {
-            use layout::input::Offset;
+            use layout::values::Offset;
 
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
             let mut owner = html::html_parser::ParseHTML(
@@ -558,7 +558,7 @@ mod tests {
     #[test]
     fn scroll_layout_entry_retains_result_and_matches_fresh_layout() {
         crate::test_thread::run(|| {
-            use layout::input::Offset;
+            use layout::values::Offset;
 
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
             let mut owner=html::html_parser::ParseHTML("<html><body style='margin:0'><div id=s style='width:100px;height:40px;overflow:hidden;zoom:80%'><div style='width:200px;height:120px;background:red'>scrolling text</div></div></body></html>");
@@ -636,7 +636,7 @@ mod tests {
     #[test]
     fn positioned_scroll_descendants_refresh_paint_properties() {
         crate::test_thread::run(|| {
-            use layout::input::Offset;
+            use layout::values::Offset;
             for position in ["sticky", "fixed", "absolute"] {
                 let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
                 let mut owner=html::html_parser::ParseHTML(&format!("<html><body><div id=s style='height:40px;overflow:scroll'><div style='position:{position};top:0;height:20px'></div><div style='height:200px'></div></div></body></html>"));
@@ -678,7 +678,7 @@ mod tests {
     #[test]
     fn scroll_metadata_reuses_layout_with_positioned_and_floating_descendants() {
         crate::test_thread::run(|| {
-            use layout::input::Offset;
+            use layout::values::Offset;
 
             for placement in [
                 "position:fixed;top:12px",
@@ -1246,7 +1246,7 @@ mod tests {
                 &crate::CreateBrowserConstraints(320, 200),
             );
             fn find(f: &FragmentPaintData, id: u64) -> Option<&FragmentPaintData> {
-                if f.ViewNodeId() == id && f.ViewKind() == layout::fragment::FragmentKind::kBox
+                if f.ViewNodeId() == id && f.ViewKind() == layout::result::FragmentKind::kBox
                 {
                     return Some(f);
                 }
@@ -1424,7 +1424,7 @@ mod tests {
                 d.AppendChild(nodes["contents"], nodes["letter-next"]);
                 d.SetScrollOffset(
                     nodes["contents"],
-                    layout::input::Offset { x: 3.0, y: 4.0 },
+                    layout::values::Offset { x: 3.0, y: 4.0 },
                 );
             }
             resolve_for(&mut owner, 1024, 768);

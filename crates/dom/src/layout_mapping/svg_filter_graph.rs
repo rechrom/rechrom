@@ -1,14 +1,8 @@
 //! Document-owned SVG filter resource snapshots.  CSS keeps only the IRI;
 //! this is the DOM -> Layout projection of the referenced SVG graph.
 use crate::persistent_document::{DOMNamespace, DOMNode, DOMNodeType};
-use layout::input::Color;
-use layout::paint_input::{
-    SvgBlendMode, SvgColorMatrixType, SvgCompositeOperator, SvgFilterChannel, SvgFilterEdgeMode,
-    SvgFilterGraph, SvgFilterInput, SvgFilterLength, SvgFilterPrimitive, SvgFilterPrimitiveKind,
-    SvgFilterRegion, SvgFilterUnits, SvgLightSource, SvgLightingType, SvgMeetOrSlice,
-    SvgMorphologyOperator, SvgPreserveAspectRatio, SvgPreserveAspectRatioAlign,
-    SvgTransferFunction, SvgTurbulenceType,
-};
+use layout::values::Color;
+use layout::values::{SvgBlendMode, SvgColorMatrixType, SvgCompositeOperator, SvgFilterChannel, SvgFilterEdgeMode, SvgFilterGraph, SvgFilterInput, SvgFilterLength, SvgFilterPrimitive, SvgFilterPrimitiveKind, SvgFilterRegion, SvgFilterUnits, SvgLightSource, SvgLightingType, SvgMeetOrSlice, SvgMorphologyOperator, SvgPreserveAspectRatio, SvgPreserveAspectRatioAlign, SvgTransferFunction, SvgTurbulenceType};
 use layout_style::style::computed_style::ComputedStyle;
 use std::sync::Arc;
 

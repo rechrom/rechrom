@@ -23,7 +23,7 @@
 #[used]
 static TEST_LAYOUT_TEXT_COMBINE_PROVIDER: extern "Rust" fn(
     &layout::testing::LayoutObject,
-) -> bool = layout::fragment::DispatchIsLayoutTextCombine;
+) -> bool = layout::object::DispatchIsLayoutTextCombine;
 #[cfg(test)]
 #[used]
 static TEST_TEXT_OVERFLOW_PROVIDER: extern "Rust" fn(

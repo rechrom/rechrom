@@ -81,7 +81,7 @@ pub struct PrePaintFragmentData {
     /// (box_paint_invalidator.cc:467-510), saved at the end of the box's
     /// invalidation. Kept on the occurrence until Layout publishes the
     /// LayoutBox value to Paint.
-    previous_gap_rules: Option<Arc<layout::paint::GapRulePaintData>>,
+    previous_gap_rules: Option<Arc<layout::result::GapRulePaintData>>,
     /// Not Chromium: the DisplayItemClient ids this occurrence carried at
     /// its last visit and its liveness token in PrePaint's committed-client
     /// directory (see `committed_paint_clients`). Chromium's PaintController
@@ -338,11 +338,11 @@ impl PrePaintFragmentData {
     }
 
     /// LayoutBox::PreviousGapGeometries (see `previous_gap_rules`).
-    pub fn PreviousGapRules(&self) -> Option<&Arc<layout::paint::GapRulePaintData>> {
+    pub fn PreviousGapRules(&self) -> Option<&Arc<layout::result::GapRulePaintData>> {
         self.previous_gap_rules.as_ref()
     }
 
-    pub fn SetPreviousGapRules(&mut self, rules: Option<Arc<layout::paint::GapRulePaintData>>) {
+    pub fn SetPreviousGapRules(&mut self, rules: Option<Arc<layout::result::GapRulePaintData>>) {
         self.previous_gap_rules = rules;
     }
 

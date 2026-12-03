@@ -4,11 +4,11 @@
 // painter base, paint_artifact, prepaint, layout and value roots; other
 // families are reached through the PainterRegistry.
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 
-use layout::paint::{CollapsedTablePaintData, CollapsedTableSection, TablePaintColumn};
-use layout::input::Display;
+use layout::result::{CollapsedTablePaintData, CollapsedTableSection, TablePaintColumn};
+use layout::values::Display;
 use paint_input_types::layout_input::{
     BorderLineStyle, Offset, PaintImage, Size, TextDirection, WritingMode,
 };

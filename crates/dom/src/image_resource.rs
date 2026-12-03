@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
 use foundation::LifecycleInvalidation;
-use layout::input::{ConstraintSpace, PaintImage};
+use layout::values::{ConstraintSpace, PaintImage};
 
 use crate::error::invalid_argument;
 use crate::{persistent_document::DOM, ImageResourceMetadata};

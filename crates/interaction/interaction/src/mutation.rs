@@ -117,7 +117,7 @@ pub enum InteractionMutation<'m> {
     /// Scrollbar::MouseDown / MouseUp / MouseMoved activity the Layout
     /// ScrollableArea recorded for a native scrollbar part (core/scroll/
     /// scrollbar.cc), handed to the frame's scrollbar controls.
-    NativeScrollbarActivities(Vec<layout::scroll::NativeScrollbarActivity>),
+    NativeScrollbarActivities(Vec<layout::values::NativeScrollbarActivity>),
 }
 
 /// Borrowed live owners for one `Apply` / `Advance` call. Never stored.

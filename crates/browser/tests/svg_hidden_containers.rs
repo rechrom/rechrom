@@ -4,7 +4,11 @@ use support::test_thread;
 
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use layout::{paint::FragmentPaintData, input::FontFace, testing::{LayoutObject, LayoutObjectFactoryScope}};
+use layout::{
+    result::FragmentPaintData,
+    values::FontFace,
+    testing::{LayoutObject, LayoutObjectFactoryScope},
+};
 use paint::artifact::PaintArtifact;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
@@ -169,12 +173,12 @@ fn hidden_svg_source_kinds_keep_descendant_layout_and_empty_visual_geometry() {
             (
                 "defs",
                 false,
-                layout::input::NodeKind::kSvgHiddenContainer,
+                layout::values::NodeKind::kSvgHiddenContainer,
             ),
             (
                 "clip",
                 true,
-                layout::input::NodeKind::kSvgResourceClipper,
+                layout::values::NodeKind::kSvgResourceClipper,
             ),
         ] {
             let object = native(&page, name);

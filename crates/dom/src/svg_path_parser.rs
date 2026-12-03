@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use layout::input::{Offset, PaintPathCommand, PaintPathVerb};
+use layout::values::{Offset, PaintPathCommand, PaintPathVerb};
 
 unsafe extern "C" {
     fn isalpha(c: std::ffi::c_int) -> std::ffi::c_int;

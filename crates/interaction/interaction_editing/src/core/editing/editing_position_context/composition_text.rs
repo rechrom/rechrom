@@ -23,7 +23,7 @@ use crate::core::editing::{
         text_iterator_behavior::TextIteratorBehavior,
     },
 };
-use layout::editing::DocumentCompositionMarker;
+use layout::values::DocumentCompositionMarker;
 use std::rc::Rc;
 
 // ParagraphContext
@@ -570,11 +570,11 @@ impl<'a> EditingPositionContext<'a> {
         start: usize,
         end: usize,
         behavior: TextIteratorBehavior,
-    ) -> Option<layout::editing::EditingTextRunCursor<'a>> {
+    ) -> Option<layout::result::EditingTextRunCursor<'a>> {
         self.Layout(node)?.EditingTextRuns(
             start.try_into().ok()?,
             end.min(u32::MAX as usize) as u32,
-            layout::editing::EditingTextIteratorBehavior {
+            layout::values::EditingTextIteratorBehavior {
                 ignores_style_visibility: behavior.IgnoresStyleVisibility(),
                 ignores_css_text_transforms: behavior.IgnoresCssTextTransforms(),
                 emits_original_text: behavior.EmitsOriginalText(),
@@ -582,7 +582,7 @@ impl<'a> EditingPositionContext<'a> {
             },
         )
     }
-    pub fn NextTextRun(&self, cursor: &mut layout::editing::EditingTextRunCursor<'a>) -> Option<TextIteratorTextRun> {
+    pub fn NextTextRun(&self, cursor: &mut layout::result::EditingTextRunCursor<'a>) -> Option<TextIteratorTextRun> {
         let run = cursor.next()?;
         Some(TextIteratorTextRun {
             dom_start: run.dom_start as usize,

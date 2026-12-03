@@ -4,7 +4,7 @@
 // painter base, paint_artifact, prepaint, layout and value roots; other
 // families are reached through the PainterRegistry.
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 
 use crate::box_decoration_data::BoxDecorationData;
@@ -147,9 +147,9 @@ impl<'n, 'f, 'c, 'o> LineBoxFragmentPainter<'n, 'f, 'c, 'o> {
 mod tests {
     use std::cell::RefCell;
 
-    use layout::fragment::FragmentKind;
-    use layout::paint::FragmentPaintData;
-    use layout::input::TrackedElementSubRect;
+    use layout::result::FragmentKind;
+    use layout::result::FragmentPaintData;
+    use layout::values::TrackedElementSubRect;
     use paint_input_types::layout_input::{Offset, Size};
 
     use crate::paint_context::PaintContext;

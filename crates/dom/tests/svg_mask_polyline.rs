@@ -1,5 +1,5 @@
 use dom::persistent_document::{DOMAttribute, DOMNamespace};
-use layout::input::{Offset, PaintPathVerb, SvgShapeGeometry};
+use layout::values::{Offset, PaintPathVerb, SvgShapeGeometry};
 use layout_style::style::computed_style::ComputedStyle;
 
 #[test]

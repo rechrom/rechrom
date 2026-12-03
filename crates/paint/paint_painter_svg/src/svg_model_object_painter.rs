@@ -4,7 +4,7 @@
 // painter base, paint_artifact, prepaint, layout and value roots; other
 // families are reached through the PainterRegistry.
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 
 use paint_input_types::layout_input::Offset;
@@ -198,11 +198,11 @@ impl<'c, 'o> SVGDrawingRecorder<'c, 'o> {
             .expect("SVG drawing owner must have a fragment");
         if !matches!(
             fragment.paint.SourceKind(),
-            layout::input::NodeKind::kSvgShape
-                | layout::input::NodeKind::kSvgText
-                | layout::input::NodeKind::kSvgInline
-                | layout::input::NodeKind::kSvgTSpan
-                | layout::input::NodeKind::kSvgTextPath
+            layout::values::NodeKind::kSvgShape
+                | layout::values::NodeKind::kSvgText
+                | layout::values::NodeKind::kSvgInline
+                | layout::values::NodeKind::kSvgTSpan
+                | layout::values::NodeKind::kSvgTextPath
         ) {
             panic!("SVGDrawingRecorder requires a non-container SVG child");
         }
@@ -238,7 +238,7 @@ impl<'c, 'o> SVGDrawingRecorder<'c, 'o> {
 mod tests {
     use super::*;
     use crate::pre_paint_tree_walk::PaintTreeNode;
-    use layout::paint::FragmentPaintData;
+    use layout::result::FragmentPaintData;
     use paint_input_types::paint_input::{PaintFilterOperation, PaintFilterType};
 
     fn node() -> PaintTreeNode<'static> {
@@ -271,7 +271,7 @@ mod tests {
     fn svg_drawing_recorder_uses_source_visual_overflow() {
         use crate::PaintRecording;
         use paint_input_types::FragmentPaintRect;
-        use layout::input::NodeKind;
+        use layout::values::NodeKind;
         use paint_input_types::layout_input::{Offset, Size};
 
         let mut fragment = FragmentPaintData::default();

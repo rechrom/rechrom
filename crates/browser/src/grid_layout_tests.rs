@@ -1,5 +1,5 @@
-use layout::fragment::ResidentBoxGeometry as _;
-use layout::{fragment::FragmentKind, paint::FragmentPaintData, input::{ConstraintSpace, FontFace, Size}};
+use layout::result::ResidentBoxGeometry as _;
+use layout::{result::{FragmentKind, FragmentPaintData}, values::{ConstraintSpace, FontFace, Size}};
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -47,17 +47,17 @@ fn run_matrix(smoke: bool) {
         ..Default::default()
     });
     space.viewport = Some(
-        layout::input::ViewportGeometry {
-            size: layout::input::IntSize {
+        layout::values::ViewportGeometry {
+            size: layout::values::IntSize {
                 width: 1024,
                 height: 768,
             },
-            overscroll_type: layout::input::OverscrollType::kTransform,
+            overscroll_type: layout::values::OverscrollType::kTransform,
             ..Default::default()
         },
     );
     space.scrollbar_theme = Some(
-        layout::input::ScrollbarThemeMetrics {
+        layout::values::ScrollbarThemeMetrics {
             auto_thickness: 15,
             thin_thickness: 7,
             minimum_thumb_length: 24,
@@ -159,7 +159,10 @@ fn run_matrix(smoke: bool) {
                     .expect("successful layout has fragments");
                 fragments
             } else {
-                use layout::{testing::{BlockNode, LayoutPassScope, LayoutBoundaryCache, LayoutEnvironment, PrepareConstraints, PrepareLayoutObjectTree, PublishLayoutResult}, input::{FragmentationType, ConstraintSpaceBuilder}};
+                use layout::{
+                    testing::{BlockNode, LayoutPassScope, LayoutBoundaryCache, LayoutEnvironment, PrepareConstraints, PrepareLayoutObjectTree, PublishLayoutResult},
+                    values::{FragmentationType, ConstraintSpaceBuilder},
+                };
                 let _heap = foundation::LayoutHeapScope::new();
                 let mut environment = LayoutEnvironment::new(unsafe { &mut *root }, &space);
                 let parent_space = PrepareConstraints(
@@ -206,7 +209,7 @@ fn run_matrix(smoke: bool) {
                 );
                 for _ in 0..if stage >= 5 { stage - 4 } else { 0 } {
                     let physical = foundation::To::<
-                        layout::fragment::PhysicalBoxFragment,
+                        layout::result::PhysicalBoxFragment,
                     >(unsafe { &*result }.GetPhysicalFragment());
                     let token = unsafe { &*physical }.GetBreakToken();
                     assert!(!token.is_null(), "expected continuation token");

@@ -4,10 +4,10 @@
 // painter base, paint_artifact, prepaint, layout and value roots; other
 // families are reached through the PainterRegistry.
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 
-use layout::input::NodeKind;
+use layout::values::NodeKind;
 use paint_input_types::layout_input::SvgShapeGeometry;
 use paint_input_types::paint_input::PaintFilterType;
 use crate::paint_object::PaintObject;
@@ -180,7 +180,7 @@ mod tests {
     use crate::pre_paint_tree_walk::PaintTreeNode;
     use crate::paint_engine::DisplayItemType;
     use crate::PaintRecording;
-    use layout::paint::FragmentPaintData;
+    use layout::result::FragmentPaintData;
     use paint_input_types::FragmentPaintRect;
     use paint_input_types::layout_input::{BorderLineStyle, Size};
     use paint_input_types::layout_input_types::Color;

@@ -4,10 +4,10 @@
 // painter base, paint_artifact, prepaint, layout and value roots; other
 // families are reached through the PainterRegistry.
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 
-use layout::paint_input::{BackgroundBleedAvoidance, BleedAvoidanceIsClipping};
+use layout::values::{BackgroundBleedAvoidance, BleedAvoidanceIsClipping};
 use paint_input_types::paint_input::{BackgroundBox, PaintBlendMode};
 
 use crate::box_decoration_data::BoxDecorationData;

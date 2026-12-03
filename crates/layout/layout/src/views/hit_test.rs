@@ -2,7 +2,7 @@
 //! directly, plus the value enums its queries exchange.
 //!
 //! Plain facts a hit-test consumer needs from one fragment are accessors on
-//! the borrowed [`PaintFragmentCursor`](crate::paint::PaintFragmentCursor)
+//! the borrowed [`PaintFragmentCursor`](crate::result::PaintFragmentCursor)
 //! (`ScrollableArea`, `OverflowClipMarginBorderOutsets`,
 //! `SelfOrContainerScrollableArea`, `SelfOrContainerApplyFiltersToRect`).
 //! The owner types below are re-exported deliberately and only for the

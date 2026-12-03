@@ -72,7 +72,7 @@ pub fn NodeAsRangeLastNode<C: PositionTree>(
 pub fn FindBackwardInlineContents(
     ctx: &EditingPositionContext<'_>,
     position: &Position<u64>,
-) -> Option<layout::editing::EditingInlineContentsBlockIdentity> {
+) -> Option<layout::values::EditingInlineContentsBlockIdentity> {
     let previous = NodeAsRangeLastNode(ctx, position)?;
     if let Some(control) = EnclosingTextControl(ctx, position) {
         if !IsDescendantOf(ctx, &previous, &control) {
@@ -107,7 +107,7 @@ pub fn FindBackwardInlineContents(
 // The leaves are EditingPositionContext inherent methods.
 pub struct InlineContentsIterator<'a> {
     context: &'a EditingPositionContext<'a>,
-    current: Option<layout::editing::EditingInlineContentsBlockIdentity>,
+    current: Option<layout::values::EditingInlineContentsBlockIdentity>,
     backward: bool,
 }
 impl<'a> InlineContentsIterator<'a> {
@@ -127,7 +127,7 @@ impl<'a> InlineContentsIterator<'a> {
     }
 }
 impl Iterator for InlineContentsIterator<'_> {
-    type Item = layout::editing::EditingInlineContentsBlockIdentity;
+    type Item = layout::values::EditingInlineContentsBlockIdentity;
     fn next(&mut self) -> Option<Self::Item> {
         let current = self.current.take()?;
         let position = if self.backward {
@@ -161,7 +161,7 @@ pub struct TextOffsetMapping<'a> {
     text: Vec<u16>,
 }
 impl<'a> TextOffsetMapping<'a> {
-    pub fn new(context: &'a EditingPositionContext<'a>, contents: &layout::editing::EditingInlineContentsBlockIdentity) -> Option<Self> {
+    pub fn new(context: &'a EditingPositionContext<'a>, contents: &layout::values::EditingInlineContentsBlockIdentity) -> Option<Self> {
         let mut behavior = TextIteratorBehavior::default();
         behavior
             .SetEmitsCharactersBetweenAllVisiblePositions(true)
@@ -170,7 +170,7 @@ impl<'a> TextOffsetMapping<'a> {
     }
     pub fn WithBehavior(
         context: &'a EditingPositionContext<'a>,
-        contents: &layout::editing::EditingInlineContentsBlockIdentity,
+        contents: &layout::values::EditingInlineContentsBlockIdentity,
         behavior: TextIteratorBehavior,
     ) -> Option<Self> {
         let range = context.InlineContentsRange(contents)?;
@@ -305,7 +305,7 @@ pub fn EnclosingTextControl(
 pub fn FindForwardInlineContents(
     ctx: &EditingPositionContext<'_>,
     position: &Position<u64>,
-) -> Option<layout::editing::EditingInlineContentsBlockIdentity> {
+) -> Option<layout::values::EditingInlineContentsBlockIdentity> {
     let next = NodeAsRangeFirstNode(ctx, position)?;
     let control = EnclosingTextControl(ctx, position);
     if control

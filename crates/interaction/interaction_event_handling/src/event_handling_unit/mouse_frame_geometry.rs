@@ -89,7 +89,7 @@ pub trait MouseFrameGeometry {
     /// LocalFrameView's resident LayoutView lent for one call after the
     /// frame's layout is brought up to date (core `LocalFrameView::
     /// WithLayoutOutput`); false without a resident layout result.
-    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::output::LayoutOutput<'_>)) -> bool;
+    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::result::LayoutOutput<'_>)) -> bool;
     /// SimulatedEventUtil's live LayoutBox border center in root-frame space,
     /// together with that same object's effective zoom. None means no box.
     fn SimulatedClickRootFrameCenter(

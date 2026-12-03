@@ -704,10 +704,10 @@ fn image_notification_does_not_hide_simultaneous_dom_invalidation() {
 fn image_completion_updates_intrinsic_size_and_keeps_unrelated_styles() {
     crate::test_thread::run(|| {
         fn find(
-            root: &layout::paint::FragmentPaintData,
+            root: &layout::result::FragmentPaintData,
             id: u64,
-        ) -> Option<&layout::paint::FragmentPaintData> {
-            if layout::fragment::ResidentBoxGeometry::ViewNodeId(root) == id {
+        ) -> Option<&layout::result::FragmentPaintData> {
+            if layout::result::ResidentBoxGeometry::ViewNodeId(root) == id {
                 return Some(root);
             }
             root.children.iter().find_map(|child| find(child, id))
@@ -732,7 +732,7 @@ fn image_completion_updates_intrinsic_size_and_keeps_unrelated_styles() {
             &mut owner,
             &mut cs,
             "test:photo".into(),
-            layout::input::PaintImage {
+            layout::values::PaintImage {
                 id: 9,
                 revision: 1,
                 width: 128,

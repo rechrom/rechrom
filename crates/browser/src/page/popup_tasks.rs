@@ -379,7 +379,7 @@ impl PageFrameViewScrollableAreas {
     }
 }
 struct PageGestureScrollableArea {
-    area: layout::scroll::NativeRegisteredScrollableArea,
+    area: layout::queries::NativeRegisteredScrollableArea,
     animators: Option<
         Rc<interaction::embedder::scroll::UserScrollAnimatorRegistry>,
     >,

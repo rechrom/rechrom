@@ -15,7 +15,7 @@ use crate::{
 };
 use cssom::CSSStyleSheet;
 use foundation::LifecycleInvalidation;
-use layout::input::Offset;
+use layout::values::Offset;
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

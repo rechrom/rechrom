@@ -4,7 +4,7 @@ use support::test_thread;
 
 use browser::page::{Page, PreferredColorScheme};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use layout::input::FontFace;
+use layout::values::FontFace;
 use paint::artifact::{DisplayItemType, PaintRect};
 use std::sync::Arc;
 use std::{cell::RefCell, io, rc::Rc};

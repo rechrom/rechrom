@@ -5,7 +5,7 @@
 use dom::{Document, DOM};
 use interaction::embedder::editing::{MarkupSanitizationHost, MarkupSanitizationLifecycle};
 use interaction::embedder::editing::{FragmentError, MarkupStyleQueries, SerializeMarkupBody};
-use layout::{LayoutEngine, input::ConstraintSpace};
+use layout::{LayoutEngine, values::ConstraintSpace};
 use std::{cell::RefCell, rc::Rc};
 
 pub(crate) struct BrowserMarkupSanitizationHost;

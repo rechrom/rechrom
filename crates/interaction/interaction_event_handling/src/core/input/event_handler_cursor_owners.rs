@@ -21,8 +21,8 @@ use interaction_hit_testing::core::{
     dom::node_hit_test,
     layout::hit_test_result::{HitTestNode as Node, HitTestResult},
 };
-use layout::paint_input::ECursor as StyleCursor;
-use layout::views::hit_test::{LayoutBox, LayoutBoxModelObject, LayoutObject};
+use layout::values::ECursor as StyleCursor;
+use layout::queries::hit_test::{LayoutBox, LayoutBoxModelObject, LayoutObject};
 use layout_style::style::{
     computed_style::ComputedStyle, cursor_data::CursorData as StyleCursorData,
     forward::ImageResourceContent, style_image::StyleImage,
@@ -45,7 +45,7 @@ pub struct CursorScrollableArea {
     kind: CursorScrollableAreaKind,
 }
 impl CursorScrollableArea {
-    fn Native(&self) -> Option<&layout::scroll::PaintLayerScrollableArea> {
+    fn Native(&self) -> Option<&layout::object::PaintLayerScrollableArea> {
         let object = self.node.GetLayoutObject()?;
         let object: &LayoutBoxModelObject = match self.kind {
             CursorScrollableAreaKind::Enclosing => {
@@ -65,7 +65,7 @@ impl CursorScrollableArea {
         self.Native().is_some_and(|area| {
             area.IsAbsolutePointInResizeControl(
                 &gfx::Point::new(point.x, point.y),
-                layout::scroll::ResizerHitTestType::kResizerForPointer,
+                layout::values::ResizerHitTestType::kResizerForPointer,
             )
         })
     }
@@ -207,7 +207,7 @@ impl CursorNode {
     }
     // LayoutObject::GetCursor, the LayoutObject virtual override.
     pub fn GetCursor(&self, point: source::PointF) -> source::CursorDirective {
-        use layout::views::hit_test::CursorDirective as Native;
+        use layout::queries::hit_test::CursorDirective as Native;
         match self
             .node
             .GetLayoutObject()
@@ -254,12 +254,12 @@ impl CursorStyleOwner for CursorPaintLayer {
 // Source event_handler.cc:215-252; custom_scrollbar.cc:426-449. Each
 // style read borrows the canonical part style; no cursor list is copied.
 pub struct CursorScrollbar {
-    owner: Persistent<layout::scroll::Scrollbar>,
+    owner: Persistent<layout::object::Scrollbar>,
     part: Cell<u32>,
     gap: CursorGap,
 }
 impl CursorScrollbar {
-    fn Native(&self) -> &layout::scroll::Scrollbar {
+    fn Native(&self) -> &layout::object::Scrollbar {
         unsafe { &*self.owner.Get() }
     }
     pub fn IsCustomScrollbar(&self) -> bool {

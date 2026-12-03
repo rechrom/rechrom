@@ -4,7 +4,7 @@ use font_engine::FontEngine;
 use font_engine::{
     FontContextVersion, FontEngineHandle, FontMutation, SystemFontProvider, SystemFontResponse,
 };
-use layout::input::ConstraintSpace;
+use layout::values::ConstraintSpace;
 use std::{cell::RefCell, rc::Rc};
 
 pub(crate) struct SystemFontSession {
@@ -468,7 +468,7 @@ mod tests {
             let final_result = layout
                 .TakeLayoutResult()
                 .expect("only settled layout returned");
-            fn selected(node: &layout::paint::FragmentPaintData) -> bool {
+            fn selected(node: &layout::result::FragmentPaintData) -> bool {
                 node.paint
                     .glyph_runs
                     .iter()

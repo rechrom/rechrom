@@ -5,7 +5,11 @@ use support::test_thread;
 
 use browser::page::Page;
 use foundation::DynamicTo;
-use layout::{paint::{FragmentPaintData, PaintFragmentCursor}, fragment::LayoutResultHandle, testing::{LayoutBoxModelObject, LayoutObject}, input::FontFace};
+use layout::{
+    result::{FragmentPaintData, PaintFragmentCursor, LayoutResultHandle},
+    testing::{LayoutBoxModelObject, LayoutObject},
+    values::FontFace,
+};
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 

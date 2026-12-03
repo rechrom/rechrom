@@ -1,7 +1,12 @@
 mod support;
 use support::test_thread;
 
-use layout::{LayoutEngine, input::{ComputedStyle, Display, ElementData, NodeKind}, testing::{LayoutObject, LayoutObjectTree, LayoutInputReplaced, LayoutView}, mutation::{LayoutMutation, LayoutTreeBuilder, LayoutTreeUpdate}};
+use layout::{
+    LayoutEngine,
+    values::{ComputedStyle, Display, ElementData, NodeKind},
+    testing::{LayoutObject, LayoutObjectTree, LayoutInputReplaced, LayoutView},
+    mutation::{LayoutMutation, LayoutTreeBuilder, LayoutTreeUpdate},
+};
 
 fn project_image(
     engine: &mut LayoutEngine,

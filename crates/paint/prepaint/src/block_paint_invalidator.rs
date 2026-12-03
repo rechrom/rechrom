@@ -4,7 +4,7 @@
 //! `third_party/blink/renderer/core/paint/block_paint_invalidator.{h,cc}`.
 
 use foundation::PaintInvalidationReason;
-use layout::paint::FragmentPaintData;
+use layout::result::FragmentPaintData;
 use paint_input_types::layout_input::Offset;
 
 use crate::box_paint_invalidator::BoxPaintInvalidator;

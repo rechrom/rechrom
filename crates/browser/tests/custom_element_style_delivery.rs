@@ -7,7 +7,7 @@ use support::test_thread;
 use browser::page::{Page, ScriptEnvironment};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
-use layout::paint::FragmentPaintData;
+use layout::result::FragmentPaintData;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -57,7 +57,7 @@ fn evaluate(page: &mut Page, script: &str) {
 fn fixture() -> Page {
     let registry = browser::CreateLayoutRegistry();
     let mut constraints = browser::CreateBrowserConstraints(640, 800);
-    constraints.fonts = vec![layout::input::FontFace {
+    constraints.fonts = vec![layout::values::FontFace {
         family: "sans-serif".into(),
         bytes: include_bytes!("../../../assets/fonts/Roboto-Regular.ttf")
             .as_slice()

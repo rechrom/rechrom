@@ -167,8 +167,8 @@ pub(crate) use interaction_input::public::common::input::{
 pub(crate) use interaction_scrolling::core::input::mouse_wheel_event_manager::{
     MouseWheelEventManager, WheelHitTestResult, WheelTargetQuery,
 };
-pub(crate) use layout::editing::SelectionState;
-pub(crate) use layout::input::Offset;
+pub(crate) use layout::values::SelectionState;
+pub(crate) use layout::values::Offset;
 pub(crate) use std::{
     cell::{Cell, RefCell},
     rc::Rc,

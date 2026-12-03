@@ -4,10 +4,10 @@
 // painter base, paint_artifact, prepaint, layout and value roots; other
 // families are reached through the PainterRegistry.
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 
-use layout::input::PaintStyle;
+use layout::values::PaintStyle;
 use paint_input_types::layout_input::{
     BorderLineStyle, Offset, PaintPathCommand, PaintPathVerb, Size, SvgShapeData, SvgShapeGeometry,
     TransformMatrix,
@@ -1003,8 +1003,8 @@ impl<'n, 'f, 'c, 'o> SVGShapePainter<'n, 'f, 'c, 'o> {
 mod tests {
     use std::sync::Arc;
 
-    use layout::paint::FragmentPaintData;
-    use layout::input::NodeKind;
+    use layout::result::FragmentPaintData;
+    use layout::values::NodeKind;
     use paint_input_types::layout_input::SvgShapeData;
     use paint_input_types::paint_input::SvgPatternCommand;
 
