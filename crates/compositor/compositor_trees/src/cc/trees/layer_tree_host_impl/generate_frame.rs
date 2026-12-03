@@ -1774,7 +1774,7 @@
             let outer_scroll_id = tree
                 .OuterViewportScrollNode()
                 .map_or(kInvalidPropertyNodeId, |node| node.transform_id);
-            compositor_draw::metadata_geometry::CollectTrackedElementGeometry(
+            super::prepare_to_draw::metadata_geometry::CollectTrackedElementGeometry(
                 &mut super::prepare_to_draw::TrackedElementGeometryAdapter {
                     tree,
                     layers: tree.begin().rev().collect(),
@@ -1793,7 +1793,7 @@
         ) -> crate::runtime::owner_types::RegionCaptureBounds
         {
             let tree = self.active_tree_.as_deref().unwrap();
-            compositor_draw::metadata_geometry::CollectRegionCaptureGeometry(
+            super::prepare_to_draw::metadata_geometry::CollectRegionCaptureGeometry(
                 &mut super::prepare_to_draw::RegionCaptureGeometryAdapter {
                     tree,
                     layers: tree.begin().rev().collect(),
