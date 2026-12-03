@@ -10,8 +10,10 @@ use crate::{
     commit::geometry::Rect,
     cc::{base::region::Region, layers::layer::LayerDebugInfo},
     commit::{paint::CpuPaintRecord, skia_region::SkRegion},
-    runtime::paint::CpuRasterTrackingServices,
+    runtime::paint::RasterInvalidationTrackingServices,
 };
+/// cc::PaintRecord over the Skia backend.
+type PaintRecord = CpuPaintRecord<SkRegion>;
 use foundation::{
     graphics_types::graphics::paint::display_item_client_types::DisplayItemClientId,
     PaintInvalidationReason,
@@ -68,11 +70,11 @@ pub struct RasterUnderInvalidation {
 
 /// The N32 SkBitmap of raster_invalidation_tracking.cc:186-197: `width`
 /// packed SkColor pixels per row, rows stored contiguously.
-pub struct CpuTrackingBitmap {
+pub struct TrackingBitmap {
     pub width: i32,
     pub pixels: Vec<u32>,
 }
-impl CpuTrackingBitmap {
+impl TrackingBitmap {
     fn Row(&self, y: i32) -> &[u32] {
         let start = (y * self.width) as usize;
         &self.pixels[start..start + self.width as usize]
@@ -100,24 +102,24 @@ static SIMULATE_RASTER_UNDER_INVALIDATIONS: AtomicBool = AtomicBool::new(false);
 // Source: raster_invalidation_tracking.h:59-119.
 pub struct RasterInvalidationTracking {
     invalidations_: Vec<RasterInvalidationInfo>,
-    last_painted_record_: Option<CpuPaintRecord<SkRegion>>,
+    last_painted_record_: Option<PaintRecord>,
     last_interest_rect_: Rect,
     invalidation_region_since_last_paint_: Region<SkRegion>,
     under_invalidations_: Vec<RasterUnderInvalidation>,
-    under_invalidation_record_: CpuPaintRecord<SkRegion>,
-    runtime_: Arc<dyn CpuRasterTrackingServices>,
+    under_invalidation_record_: PaintRecord,
+    runtime_: Arc<dyn RasterInvalidationTrackingServices>,
 }
 
 impl RasterInvalidationTracking {
     /// Independent injected raster-diagnostics capability; no owner or registry.
-    pub fn new(runtime: Arc<dyn CpuRasterTrackingServices>) -> Self {
+    pub fn new(runtime: Arc<dyn RasterInvalidationTrackingServices>) -> Self {
         Self {
             invalidations_: Vec::new(),
             last_painted_record_: None,
             last_interest_rect_: Rect::default(),
             invalidation_region_since_last_paint_: Region::default(),
             under_invalidations_: Vec::new(),
-            under_invalidation_record_: CpuPaintRecord::default(),
+            under_invalidation_record_: PaintRecord::default(),
             runtime_: runtime,
         }
     }
@@ -128,14 +130,14 @@ impl RasterInvalidationTracking {
     }
 
     // Source: raster_invalidation_tracking.cc:29-32.
-    pub fn ShouldAlwaysTrack(runtime: &Arc<dyn CpuRasterTrackingServices>) -> bool {
+    pub fn ShouldAlwaysTrack(runtime: &Arc<dyn RasterInvalidationTrackingServices>) -> bool {
         runtime.PaintUnderInvalidationCheckingEnabled()
             || Self::IsTracingRasterInvalidations(runtime)
     }
 
     // Source: raster_invalidation_tracking.cc:34-37.
     pub fn IsTracingRasterInvalidations(
-        runtime: &Arc<dyn CpuRasterTrackingServices>,
+        runtime: &Arc<dyn RasterInvalidationTrackingServices>,
     ) -> bool {
         runtime.IsTracingRasterInvalidations()
     }
@@ -277,7 +279,7 @@ impl RasterInvalidationTracking {
     pub fn CheckUnderInvalidations(
         &mut self,
         layer_debug_name: &str,
-        new_record: CpuPaintRecord<SkRegion>,
+        new_record: PaintRecord,
         new_interest_rect: Rect,
     ) {
         let old_interest_rect = self.last_interest_rect_;
@@ -355,7 +357,7 @@ impl RasterInvalidationTracking {
         );
     }
 
-    pub fn UnderInvalidationRecord(&self) -> CpuPaintRecord<SkRegion> {
+    pub fn UnderInvalidationRecord(&self) -> PaintRecord {
         self.under_invalidation_record_.clone()
     }
 }
@@ -408,7 +410,7 @@ mod tests {
 
     struct Runtime(Arc<Mutex<RuntimeState>>);
 
-    impl CpuRasterTrackingServices for Runtime {
+    impl RasterInvalidationTrackingServices for Runtime {
         fn PaintUnderInvalidationCheckingEnabled(&self) -> bool {
             true
         }
@@ -419,13 +421,13 @@ mod tests {
 
         fn Rasterize(
             &self,
-            _record: &CpuPaintRecord<SkRegion>,
+            _record: &PaintRecord,
             rect: Rect,
-        ) -> Option<CpuTrackingBitmap> {
+        ) -> Option<TrackingBitmap> {
             let mut state = self.0.lock().unwrap();
             state.rasterize_calls += 1;
             let row = state.rows.remove(0);
-            Some(CpuTrackingBitmap {
+            Some(TrackingBitmap {
                 width: rect.width,
                 pixels: row[rect.x as usize..rect.right() as usize].to_vec(),
             })
@@ -433,10 +435,10 @@ mod tests {
 
         fn BuildUnderInvalidationRecord(
             &self,
-            previous: CpuPaintRecord<SkRegion>,
-            overlay: CpuTrackingBitmap,
+            previous: PaintRecord,
+            overlay: TrackingBitmap,
             _rect: Rect,
-        ) -> CpuPaintRecord<SkRegion> {
+        ) -> PaintRecord {
             let mut state = self.0.lock().unwrap();
             state.build_calls += 1;
             state.overlay = overlay.pixels;
@@ -544,7 +546,7 @@ mod tests {
     #[test]
     fn under_invalidation_uses_expanded_damage_then_clears_it_for_next_paint() {
         let (mut tracking, state) = tracking();
-        let record = CpuPaintRecord::<SkRegion>::default;
+        let record = PaintRecord::default;
         let old = vec![0xff101010; 5];
         let mut changed = vec![0xff101010; 5];
         changed[2] = 0xff202020;

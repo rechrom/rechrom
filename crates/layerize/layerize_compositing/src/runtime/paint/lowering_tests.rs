@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 #[test]
 fn lowering_retains_prepaint_canonical_filter_owner() {
-    let services = crate::runtime::paint::NewCpuMainPaintServices(
+    let services = crate::runtime::paint::NewMainPaintServices(
         CpuPaintFeatures {
             cc_slimming: false,
             singular_transform_fix: false,
@@ -56,7 +56,7 @@ fn lowering_retains_prepaint_canonical_filter_owner() {
 
 #[test]
 fn equal_wavy_geometry_and_color_reuse_the_cached_tile_record() {
-    let services = crate::runtime::paint::NewCpuMainPaintServices(
+    let services = crate::runtime::paint::NewMainPaintServices(
         CpuPaintFeatures {
             cc_slimming: false,
             singular_transform_fix: false,

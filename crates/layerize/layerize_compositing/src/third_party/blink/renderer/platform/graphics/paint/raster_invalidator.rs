@@ -16,7 +16,7 @@ use crate::{
     runtime::{
         
         paint::{
-            CpuGeometryMapper, DisplayItem, EffectNode, PaintArtifact, PaintChunk,
+            GeometryMapperContext, DisplayItem, EffectNode, PaintArtifact, PaintChunk,
             PaintChunkSubset, PropertyTreeState,
         },
     },
@@ -31,7 +31,7 @@ use paint_artifact::paint_property_tree::PaintPropertyChangeType;
 use std::sync::Arc;
 
 /// The GeometryMapper context the invalidator maps chunks through.
-type Mapper = CpuGeometryMapper;
+type Mapper = GeometryMapperContext;
 
 /// Comparison-only DisplayItemClient identity (display_item_client.h).
 pub type DisplayItemClientId = usize;
@@ -931,7 +931,8 @@ impl RasterInvalidatorSink<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::paint::{CpuPaintRecord, CpuRasterTrackingServices, CpuTrackingBitmap};
+    use crate::runtime::paint::{CpuPaintRecord, RasterInvalidationTrackingServices, TrackingBitmap};
+    type PaintRecord = CpuPaintRecord<SkRegion>;
     use paint::artifact::{
         display_item_id::{DisplayItemId, DisplayItemIdType},
         PaintRect,
@@ -940,7 +941,7 @@ mod tests {
     #[derive(Default)]
     struct TrackingRuntime;
 
-    impl CpuRasterTrackingServices for TrackingRuntime {
+    impl RasterInvalidationTrackingServices for TrackingRuntime {
         fn PaintUnderInvalidationCheckingEnabled(&self) -> bool {
             false
         }
@@ -951,18 +952,18 @@ mod tests {
 
         fn Rasterize(
             &self,
-            _: &CpuPaintRecord<SkRegion>,
+            _: &PaintRecord,
             _: Rect,
-        ) -> Option<CpuTrackingBitmap> {
+        ) -> Option<TrackingBitmap> {
             unreachable!("under-invalidation checking is disabled")
         }
 
         fn BuildUnderInvalidationRecord(
             &self,
-            _: CpuPaintRecord<SkRegion>,
-            _: CpuTrackingBitmap,
+            _: PaintRecord,
+            _: TrackingBitmap,
             _: Rect,
-        ) -> CpuPaintRecord<SkRegion> {
+        ) -> PaintRecord {
             unreachable!("under-invalidation checking is disabled")
         }
 
@@ -972,8 +973,8 @@ mod tests {
     }
 
     fn invalidator() -> RasterInvalidator {
-        let tracking: Arc<dyn CpuRasterTrackingServices> = Arc::new(TrackingRuntime);
-        RasterInvalidator::new(Arc::new(CpuGeometryMapper::new(false, tracking)))
+        let tracking: Arc<dyn RasterInvalidationTrackingServices> = Arc::new(TrackingRuntime);
+        RasterInvalidator::new(Arc::new(GeometryMapperContext::new(false, tracking)))
     }
 
     fn chunk(client_id: u64, bounds: PaintRect) -> PaintChunk {

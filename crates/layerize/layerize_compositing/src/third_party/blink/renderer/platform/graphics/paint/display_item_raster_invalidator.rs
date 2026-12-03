@@ -4,7 +4,7 @@ use super::raster_invalidator::{ClientIsOldOrNew, DisplayItemClientId, RasterInv
 use crate::{
     commit::geometry::{Rect, RectF, ToEnclosingRect},
     commit::skia_region::SkRegion,
-    runtime::paint::{CpuGeometryMapper, DisplayItem, RecordedDisplayItemKind},
+    runtime::paint::{GeometryMapperContext, DisplayItem, RecordedDisplayItemKind},
     third_party::blink::renderer::platform::graphics::compositing::chunk_to_layer_mapper::ChunkToLayerMapper,
 };
 use foundation::{IsFullPaintInvalidationReason, PaintInvalidationReason as Reason};

@@ -26,11 +26,11 @@ use crate::{
     runtime::{
         
         paint::{
-            self as paint_values, CpuClipPath, CpuGeometryMapper, CpuOperationsFilter,
-            CpuPaintFilter, DisplayItem, PaintArtifact, PaintChunk, PaintChunkSubset,
+            self as paint_values, GeometryMapperContext, CpuOperationsFilter,
+            CpuPaintFilter as PaintFilter, DisplayItem, PaintArtifact, PaintChunk, PaintChunkSubset,
             RecordedDisplayItemKind,
         },
-        paint_services::CpuMainPaintServices,
+        paint_services::MainPaintServices,
     },
     third_party::blink::renderer::platform::graphics::paint::raster_invalidation_tracking::RasterInvalidationTracking,
 };
@@ -51,12 +51,14 @@ type ClipNode = paint_values::ClipNode;
 type EffectNode = paint_values::EffectNode;
 type ScrollNode = paint_values::ScrollNode;
 type PropertyTreeState = paint_values::PropertyTreeState;
-type Mapper = CpuGeometryMapper;
-type PaintServices = CpuMainPaintServices;
+type Mapper = GeometryMapperContext;
+type PaintServices = MainPaintServices;
 type PaintRecord = paint_values::CpuPaintRecord<SkRegion>;
 type PaintOpBuffer = paint_values::CpuPaintOpBuffer<SkRegion>;
 type PaintOp = paint_values::CpuPaintOp<SkRegion>;
 type PaintFlags = paint_values::CpuPaintFlags<SkRegion>;
+// The SkPath(s) of cc::ClipPathOp.
+type ClipPath = paint_values::CpuClipPath<SkRegion>;
 type DisplayItemList = paint_values::ContentDisplayItemList<SkRegion>;
 type FilterOperations = ::paint::artifact::cc::paint::filter_operations::FilterOperations;
 type RegionCaptureData = Vec<([u64; 2], PaintRect)>;
@@ -241,11 +243,11 @@ fn PathBounds(p: &Arc<PaintClipPath>) -> RectF {
 fn PathIsRect(p: &Arc<PaintClipPath>) -> Option<RectF> {
     Some(rect_f(p.single_path()?.is_rect()?))
 }
-fn ClipPathOp(path: &PaintClipPath) -> Arc<CpuClipPath<SkRegion>> {
-    Arc::new(CpuClipPath::<SkRegion>::FromPaintPath(path))
+fn ClipPathOp(path: &PaintClipPath) -> Arc<ClipPath> {
+    Arc::new(ClipPath::FromPaintPath(path))
 }
 // cc::RenderSurfaceFilters::BuildImageFilter over the compositor filter list.
-fn BuildImageFilter(ops: FilterOperations) -> CpuPaintFilter {
+fn BuildImageFilter(ops: FilterOperations) -> PaintFilter {
     Arc::new(CpuOperationsFilter(ops))
 }
 fn IsIdentityOr2dTranslation(t: &GfxTransform) -> bool {

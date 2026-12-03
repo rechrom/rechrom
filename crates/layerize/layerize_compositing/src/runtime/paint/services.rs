@@ -5,32 +5,40 @@
 use super::*;
 use crate::{
     commit::{geometry::Rect, skia_region::SkRegion},
-    runtime::paint_services::{CpuMainPaintServices, CpuPaintFeatures},
+    runtime::paint_services::{MainPaintServices, CpuPaintFeatures},
 };
 use layerize_commit::runtime::paint_services::NewCcMainPaintServices;
 use std::sync::Arc;
+/// cc::PaintRecord over the Skia backend.
+type PaintRecord = CpuPaintRecord<SkRegion>;
 
-pub struct SkiaRasterTrackingServices {
+/// The platform side of Blink's RasterInvalidationTracking over the Skia
+/// paint platform: RuntimeEnabledFeatures::
+/// PaintUnderInvalidationCheckingEnabled, the raster-invalidation trace
+/// category check (raster_invalidation_tracking.cc:29-37) and the
+/// LOG(ERROR) output of CheckUnderInvalidations. No single Chromium class
+/// matches.
+pub struct PlatformRasterInvalidationTracking {
     platform: Arc<SkiaPaintPlatform>,
 }
-impl CpuRasterTrackingServices for SkiaRasterTrackingServices {
+impl RasterInvalidationTrackingServices for PlatformRasterInvalidationTracking {
     fn PaintUnderInvalidationCheckingEnabled(&self) -> bool {
         false
     } // Constructor validates the explicit feature selection.
     fn IsTracingRasterInvalidations(&self) -> bool {
         self.platform.IsTracingRasterInvalidations()
     }
-    fn Rasterize(&self, _: &CpuPaintRecord<SkRegion>, _: Rect) -> Option<CpuTrackingBitmap> {
+    fn Rasterize(&self, _: &PaintRecord, _: Rect) -> Option<TrackingBitmap> {
         unreachable!(
             "source CheckUnderInvalidations is guarded by explicitly disabled diagnostic feature"
         )
     }
     fn BuildUnderInvalidationRecord(
         &self,
-        _: CpuPaintRecord<SkRegion>,
-        _: CpuTrackingBitmap,
+        _: PaintRecord,
+        _: TrackingBitmap,
         _: Rect,
-    ) -> CpuPaintRecord<SkRegion> {
+    ) -> PaintRecord {
         unreachable!("under-invalidation diagnostic backend was not selected")
     }
     fn LogUnderInvalidation(&self, n: &str, x: i32, y: i32, old: u32, new: u32) {
@@ -41,19 +49,19 @@ impl CpuRasterTrackingServices for SkiaRasterTrackingServices {
     }
 }
 /// The single default CPU assembly constructor of the main paint services
-/// (CpuMainPaintServices over the cc CcMainPaintServices). All normal Paint
+/// (MainPaintServices over the cc CcMainPaintServices). All normal Paint
 /// services are real value/record owners; unsupported pixel diagnostics fail
 /// here.
-pub fn NewCpuMainPaintServices(
+pub fn NewMainPaintServices(
     features: CpuPaintFeatures,
     diagnostics: SkiaPaintDiagnostics,
-) -> Result<CpuMainPaintServices, PaintConfigurationError> {
+) -> Result<MainPaintServices, PaintConfigurationError> {
     if features.paint_under_invalidation_checking {
         return Err(PaintConfigurationError::UnderInvalidationRasterBackendRequired);
     }
     let cc = Arc::new(NewCcMainPaintServices(features, diagnostics)?);
-    let tracking = Arc::new(SkiaRasterTrackingServices {
+    let tracking = Arc::new(PlatformRasterInvalidationTracking {
         platform: cc.Platform().clone(),
     });
-    Ok(CpuMainPaintServices::new(cc, tracking))
+    Ok(MainPaintServices::new(cc, tracking))
 }

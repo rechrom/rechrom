@@ -12,7 +12,7 @@
 //! PaintArtifact input and the PaintArtifactCompositor entry points. It
 //! dereferences to the cc services, so Blink code lends them to the cc
 //! LayerContext unchanged.
-use super::paint::{self, CpuGeometryMapper};
+use super::paint::{self, GeometryMapperContext};
 use crate::{
     commit::{
         commit_family::MainFamily,
@@ -35,17 +35,22 @@ pub use crate::runtime::main_paint_config::CpuPaintFeatures;
 /// LocalFrameView::PushPaintArtifactToCompositor on the main thread
 /// (local_frame_view.cc:3348). The impl half never holds this owner; it
 /// receives [`CpuImplPaintServices`].
-pub struct CpuMainPaintServices {
+///
+/// No single Chromium class matches: this bundles what Blink's main-thread
+/// compositing code reaches as globals or through cc::LayerTreeHost
+/// (RuntimeEnabledFeatures, the GeometryMapper context, the raster
+/// invalidation tracking switches and the cc main layer services).
+pub struct MainPaintServices {
     cc: Arc<CcMainPaintServices>,
-    mapper: Arc<CpuGeometryMapper>,
+    mapper: Arc<GeometryMapperContext>,
 }
-impl CpuMainPaintServices {
+impl MainPaintServices {
     pub fn new(
         cc: Arc<CcMainPaintServices>,
-        tracking: Arc<dyn paint::CpuRasterTrackingServices>,
+        tracking: Arc<dyn paint::RasterInvalidationTrackingServices>,
     ) -> Self {
         Self {
-            mapper: Arc::new(CpuGeometryMapper::new(
+            mapper: Arc::new(GeometryMapperContext::new(
                 cc.features.singular_transform_fix,
                 tracking,
             )),
@@ -63,11 +68,11 @@ impl CpuMainPaintServices {
     ) -> Result<paint::PaintInput, paint::PaintInputError> {
         paint::PaintInput::new(artifact)
     }
-    pub fn GeometryMapper(&self) -> &Arc<CpuGeometryMapper> {
+    pub fn GeometryMapper(&self) -> &Arc<GeometryMapperContext> {
         &self.mapper
     }
 }
-impl std::ops::Deref for CpuMainPaintServices {
+impl std::ops::Deref for MainPaintServices {
     type Target = CcMainPaintServices;
     fn deref(&self) -> &CcMainPaintServices {
         &self.cc
@@ -98,7 +103,7 @@ fn SharesRecording(previous: &paint::PaintArtifact, current: &paint::PaintArtifa
         }
 }
 
-impl CpuMainPaintServices {
+impl MainPaintServices {
     /// Engine-internal construction of the actual canonical PAC. The caller
     /// attaches RootLayer to LayerTreeHost using its live main context.
     pub fn CreateCompositor(&self,callbacks:std::sync::Weak<super::pac_scroll::PacScrollCallbacks>,c:&mut LayerContext<'_>)->crate::third_party::blink::renderer::platform::graphics::compositing::paint_artifact_compositor::PaintArtifactCompositor{

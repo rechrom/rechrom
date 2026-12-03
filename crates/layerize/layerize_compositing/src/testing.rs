@@ -9,7 +9,7 @@
 use crate::{
     commit::{geometry::Rect, skia_region::SkRegion},
     runtime::paint::{
-        CpuGeometryMapper, CpuPaintRecord, CpuRasterTrackingServices, CpuTrackingBitmap,
+        GeometryMapperContext, CpuPaintRecord, RasterInvalidationTrackingServices, TrackingBitmap,
     },
 };
 use foundation::{
@@ -32,27 +32,29 @@ use paint_input_types::{
     paint_input::{PaintCornerRadii, PaintCornerRadius},
 };
 use std::sync::Arc;
+/// cc::PaintRecord over the Skia backend.
+type PaintRecord = CpuPaintRecord<SkRegion>;
 
 /// The raster-tracking service with under-invalidation checking and tracing
 /// disabled (RuntimeEnabledFeatures off, as in Blink's unit tests).
 pub struct NoRasterTracking;
 
-impl CpuRasterTrackingServices for NoRasterTracking {
+impl RasterInvalidationTrackingServices for NoRasterTracking {
     fn PaintUnderInvalidationCheckingEnabled(&self) -> bool {
         false
     }
     fn IsTracingRasterInvalidations(&self) -> bool {
         false
     }
-    fn Rasterize(&self, _: &CpuPaintRecord<SkRegion>, _: Rect) -> Option<CpuTrackingBitmap> {
+    fn Rasterize(&self, _: &PaintRecord, _: Rect) -> Option<TrackingBitmap> {
         unreachable!("under-invalidation checking is disabled")
     }
     fn BuildUnderInvalidationRecord(
         &self,
-        _: CpuPaintRecord<SkRegion>,
-        _: CpuTrackingBitmap,
+        _: PaintRecord,
+        _: TrackingBitmap,
         _: Rect,
-    ) -> CpuPaintRecord<SkRegion> {
+    ) -> PaintRecord {
         unreachable!("under-invalidation checking is disabled")
     }
     fn LogUnderInvalidation(&self, _: &str, _: i32, _: i32, _: u32, _: u32) {}
@@ -60,9 +62,9 @@ impl CpuRasterTrackingServices for NoRasterTracking {
 }
 
 /// The GeometryMapper context a RasterInvalidator maps chunks through.
-pub fn geometry_mapper() -> Arc<CpuGeometryMapper> {
-    let tracking: Arc<dyn CpuRasterTrackingServices> = Arc::new(NoRasterTracking);
-    Arc::new(CpuGeometryMapper::new(false, tracking))
+pub fn geometry_mapper() -> Arc<GeometryMapperContext> {
+    let tracking: Arc<dyn RasterInvalidationTrackingServices> = Arc::new(NoRasterTracking);
+    Arc::new(GeometryMapperContext::new(false, tracking))
 }
 
 pub fn rect(x: f64, y: f64, width: f64, height: f64) -> PaintRect {

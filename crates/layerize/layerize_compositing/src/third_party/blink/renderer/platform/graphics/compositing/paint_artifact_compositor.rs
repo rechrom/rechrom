@@ -39,9 +39,17 @@ pub type PaintChunkSubset = rp::PaintChunkSubset;
 pub type PaintPropertyChange = rp::PaintPropertyChange;
 pub type DomNodeId = crate::commit::paint::NodeId;
 pub type GfxTransform = crate::commit::transform::Transform<SkRegion>;
-pub type MainPaintServices = crate::runtime::paint_services::CpuMainPaintServices;
-pub type GeometryMapperContext = rp::CpuGeometryMapper;
+pub use crate::runtime::paint_services::MainPaintServices;
+pub use rp::GeometryMapperContext;
 pub type PaintRecord = rp::CpuPaintRecord<SkRegion>;
+// cc::PaintOp, cc::PaintOpBuffer and cc::PaintFlags over the Skia backend;
+// PaintOpRef is the `const cc::PaintOp&` a PaintOpBuffer iterator yields,
+// and ClipPath the SkPath(s) of cc::ClipPathOp.
+type PaintOp = rp::CpuPaintOp<SkRegion>;
+type PaintOpRef<'a> = rp::CpuPaintOpRef<'a, SkRegion>;
+type PaintOpBuffer = rp::CpuPaintOpBuffer<SkRegion>;
+type PaintFlags = rp::CpuPaintFlags<SkRegion>;
+type ClipPath = rp::CpuClipPath<SkRegion>;
 pub type CanvasChildPaintRecord = rp::CanvasChildPaintRecord;
 // Source: paint_artifact_compositor.h GetCanvasSnapshotCallback, a
 // base::RepeatingCallback<std::optional<cc::PaintRecord>(uint32_t)>.
@@ -240,34 +248,34 @@ impl<'c> ContentLayerClient<ContentDisplayItemList, LayerContext<'c>> for Synthe
     ) -> Option<Arc<ContentDisplayItemList>> {
         let mut list = c.Services().CreateDisplayItemList();
         // cc::PaintFlags flags; flags.setAntiAlias(true);
-        let mut flags = rp::CpuPaintFlags::<SkRegion>::default();
+        let mut flags = PaintFlags::default();
         flags.setAntiAlias(true);
         list.StartPaint();
         if self.rrect_is_local_ {
-            list.push(rp::CpuPaintOp::DrawRRect(
+            list.push(PaintOp::DrawRRect(
                 crate::commit::skia_region::SkRoundedRectValue(&self.rrect_),
                 flags,
             ));
         } else {
-            list.push(rp::CpuPaintOp::Save);
+            list.push(PaintOp::Save);
             if self.projection_.IsIdentityOr2dTranslation() {
                 let t = self.projection_.To2dTranslation();
-                list.push(rp::CpuPaintOp::Translate(t.x(), t.y()));
+                list.push(PaintOp::Translate(t.x(), t.y()));
             } else {
-                list.push(rp::CpuPaintOp::Concat(self.projection_.clone()));
+                list.push(PaintOp::Concat(self.projection_.clone()));
             }
             if let Some(path) = &self.path_ {
-                list.push(rp::CpuPaintOp::ClipPath {
-                    path: Arc::new(rp::CpuClipPath::FromPaintPath(path)),
+                list.push(PaintOp::ClipPath {
+                    path: Arc::new(ClipPath::FromPaintPath(path)),
                     difference: false,
                     antialias: true,
                 });
             }
-            list.push(rp::CpuPaintOp::DrawRRect(
+            list.push(PaintOp::DrawRRect(
                 crate::commit::skia_region::SkRoundedRectValue(&self.rrect_),
                 flags,
             ));
-            list.push(rp::CpuPaintOp::Restore);
+            list.push(PaintOp::Restore);
         }
         let bounds = *self
             .layer_
@@ -1969,7 +1977,6 @@ impl PaintArtifactCompositor {
     }
 }
 
-use crate::runtime::paint::{CpuPaintOp, CpuPaintOpBuffer, CpuPaintOpRef};
 use std::collections::BTreeMap;
 // Source: third_party/blink/renderer/platform/graphics/compositing/paint_artifact_compositor.cc:62-79.
 // Walks the record's custom-data ops and, recursively, its DrawRecord ops.
@@ -1981,13 +1988,13 @@ fn FindCustomDataPlaceholders(
     use crate::commit::paint::display_item_list_types::DisplayPaintOpBuffer as _;
     for op in record.buffer().into_iter().flat_map(|b| b.iter()) {
         let custom_data_id = match op {
-            CpuPaintOpRef::PaintRecord { op, .. }
+            PaintOpRef::PaintRecord { op, .. }
                 if op.r#type == ::paint::artifact::DisplayItemType::kCustomData =>
             {
                 Some(op.custom_data_id)
             }
-            CpuPaintOpRef::Converted(CpuPaintOp::CustomData(id)) => Some(*id),
-            CpuPaintOpRef::Converted(CpuPaintOp::DrawRecord(nested)) => {
+            PaintOpRef::Converted(PaintOp::CustomData(id)) => Some(*id),
+            PaintOpRef::Converted(PaintOp::DrawRecord(nested)) => {
                 FindCustomDataPlaceholders(nested, callback, replacements);
                 None
             }
@@ -2014,28 +2021,28 @@ pub fn ReplaceCustomDataInRecord(
     let Some(source) = record.buffer() else {
         return record.clone();
     };
-    let mut output = CpuPaintOpBuffer::new(source.values().clone());
+    let mut output = PaintOpBuffer::new(source.values().clone());
     for (index, op) in source.iter().enumerate() {
         let custom_data_id = match op {
-            CpuPaintOpRef::PaintRecord { op, .. }
+            PaintOpRef::PaintRecord { op, .. }
                 if op.r#type == ::paint::artifact::DisplayItemType::kCustomData =>
             {
                 Some(op.custom_data_id)
             }
-            CpuPaintOpRef::Converted(CpuPaintOp::CustomData(id)) => Some(*id),
+            PaintOpRef::Converted(PaintOp::CustomData(id)) => Some(*id),
             _ => None,
         };
         if let Some(id) = custom_data_id {
             if let Some(replacement) = replacements.get(&id) {
-                output.push(CpuPaintOp::DrawRecord(replacement.clone()));
+                output.push(PaintOp::DrawRecord(replacement.clone()));
             } else {
-                output.push(CpuPaintOp::CustomData(id));
+                output.push(PaintOp::CustomData(id));
             }
             continue;
         }
         match op {
-            CpuPaintOpRef::Converted(CpuPaintOp::DrawRecord(nested)) => {
-                output.push(CpuPaintOp::DrawRecord(ReplaceCustomDataInRecord(
+            PaintOpRef::Converted(PaintOp::DrawRecord(nested)) => {
+                output.push(PaintOp::DrawRecord(ReplaceCustomDataInRecord(
                     nested,
                     replacements,
                 )));
@@ -3132,21 +3139,21 @@ impl Drop for PaintArtifactCompositor {
 // runtime/paint/artifact_record.rs unit test.
 #[cfg(test)]
 mod custom_data_tests {
-    use super::{PaintRecord, ReplaceCustomDataInRecord};
+    use super::{PaintOp, PaintOpRef, PaintRecord, ReplaceCustomDataInRecord};
     use crate::{
         commit::{
             paint::display_item_list_types::DisplayPaintOpBuffer as _,
         },
         runtime::{
             main_paint_config::{CpuPaintFeatures, SkiaPaintDiagnostics},
-            paint::{CpuPaintOp, CpuPaintOpRef, NewCpuMainPaintServices},
-            paint_services::CpuMainPaintServices,
+            paint::NewMainPaintServices,
+            paint_services::MainPaintServices,
         },
     };
     use std::collections::BTreeMap;
 
-    fn services() -> CpuMainPaintServices {
-        NewCpuMainPaintServices(
+    fn services() -> MainPaintServices {
+        NewMainPaintServices(
             CpuPaintFeatures {
                 cc_slimming: false,
                 singular_transform_fix: false,
@@ -3178,8 +3185,8 @@ mod custom_data_tests {
             .into_iter()
             .flat_map(|buffer| buffer.iter())
             .map(|op| match op {
-                CpuPaintOpRef::Converted(CpuPaintOp::DrawRecord(nested)) => Some(Ok(nested)),
-                CpuPaintOpRef::Converted(CpuPaintOp::CustomData(id)) => Some(Err(*id)),
+                PaintOpRef::Converted(PaintOp::DrawRecord(nested)) => Some(Ok(nested)),
+                PaintOpRef::Converted(PaintOp::CustomData(id)) => Some(Err(*id)),
                 _ => None,
             })
             .collect()
@@ -3189,17 +3196,17 @@ mod custom_data_tests {
     fn replaces_custom_data_in_outer_and_nested_records() {
         let services = services();
         let mut replacement = services.CreatePaintOpBuffer();
-        replacement.push(CpuPaintOp::Noop);
+        replacement.push(PaintOp::Noop);
         let replacement = replacement.ReleaseAsRecord();
 
         let mut nested = services.CreatePaintOpBuffer();
-        nested.push(CpuPaintOp::CustomData(7));
+        nested.push(PaintOp::CustomData(7));
         let nested = nested.ReleaseAsRecord();
 
         let mut source = services.CreatePaintOpBuffer();
-        source.push(CpuPaintOp::CustomData(7));
-        source.push(CpuPaintOp::CustomData(8));
-        source.push(CpuPaintOp::DrawRecord(nested));
+        source.push(PaintOp::CustomData(7));
+        source.push(PaintOp::CustomData(8));
+        source.push(PaintOp::DrawRecord(nested));
         let source = source.ReleaseAsRecord();
 
         let replacements = BTreeMap::from([(7, replacement)]);

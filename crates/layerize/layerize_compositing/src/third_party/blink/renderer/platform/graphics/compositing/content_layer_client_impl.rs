@@ -23,10 +23,10 @@ use crate::{
     commit::{skia_region::SkRegion, MainFamily},
     runtime::{
         paint::{
-            ContentDisplayItemList, CanvasChildPaintRecord, CpuPaintOp,
+            ContentDisplayItemList, CanvasChildPaintRecord, CpuPaintOp as PaintOp,
             PaintArtifact, PaintChunkSubset, PropertyTreeState,
         },
-        paint_services::CpuMainPaintServices,
+        paint_services::MainPaintServices,
     },
     third_party::blink::renderer::platform::graphics::paint::raster_invalidator::RasterInvalidator,
 };
@@ -35,7 +35,7 @@ use paint_artifact::paint_property_tree::PaintCanvasChildState;
 use std::sync::{Arc, RwLock, Weak};
 
 type DisplayItemList = ContentDisplayItemList<SkRegion>;
-type PaintServices = CpuMainPaintServices;
+type PaintServices = MainPaintServices;
 /// CanvasChildPaintState (canvas_child_paint_state.h), shared with the
 /// effect node that carries it.
 pub type CanvasChildPaintState = Arc<PaintCanvasChildState>;
@@ -357,7 +357,7 @@ impl ContentLayerClientImpl {
             let list = Arc::get_mut(self.cc_display_item_list_.as_mut().unwrap())
                 .expect("unfinalized display list");
             list.StartPaint();
-            list.push(CpuPaintOp::Noop);
+            list.push(PaintOp::Noop);
             list.EndPaintOfUnpaired(Rect::new(0, 0, bounds.width(), bounds.height()));
         }
         Arc::get_mut(self.cc_display_item_list_.as_mut().unwrap())
@@ -431,7 +431,7 @@ impl ContentLayerClientImpl {
             list.paint_op_buffer().DeepCopyAsRecord()
         } else {
             let mut result = services.CreatePaintOpBuffer();
-            result.push(CpuPaintOp::Translate(offset.x(), offset.y()));
+            result.push(PaintOp::Translate(offset.x(), offset.y()));
             result.AppendBuffer(list.paint_op_buffer());
             result.ReleaseAsRecord()
         };
