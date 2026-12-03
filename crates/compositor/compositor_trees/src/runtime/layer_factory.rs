@@ -19,6 +19,8 @@ use crate::cc::layers::surface_layer_impl::SurfaceLayerImpl;
 use crate::cc::trees::layer_tree_impl::LayerTreeContext;
 use crate::cc::trees::layer_tree_impl::LayerTreeImpl;
 use compositor_values::surface_id::SurfaceRange;
+#[allow(unused_imports)]
+use crate::traits::*;
 
 pub fn WrapLayerImpl(layer: LayerImpl) -> CompositorLayer {
     CompositorLayer::Base(layer)
