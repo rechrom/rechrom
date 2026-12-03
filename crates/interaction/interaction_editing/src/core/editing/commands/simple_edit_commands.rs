@@ -42,6 +42,8 @@ impl PasswordEchoSettings {
     }
 }
 
+// Kept: Blink SimpleEditCommand is a virtual class (the elementary commands in
+// simple_edit_commands.rs and ReplaceNodeWithSpanCommand).
 pub trait SimpleEditCommand {
     fn DoApply(&self) -> EditResult;
     fn DoUnapply(&self);

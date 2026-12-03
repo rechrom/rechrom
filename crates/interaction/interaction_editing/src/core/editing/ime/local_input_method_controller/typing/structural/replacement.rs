@@ -5,7 +5,7 @@ use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::*;
 use crate::core::editing::commands::replace_selection_command::{
     self as source, ReplaceSelectionCommand, ReplaceSelectionOptions,
-    ReplacementApplyError, ReplacementFragment, ReplacementPreparationContext,
+    ReplacementApplyError, ReplacementFragment,
     ReplacementRange,
 };
 impl StructuralCommand {
@@ -185,7 +185,7 @@ pub(super) fn PrepareMovingFragment(
     fragment.Prepare(&preparation, root)?;
     Ok(fragment)
 }
-struct FragmentPreparation<'a, 'host, 'scope> {
+pub(crate) struct FragmentPreparation<'a, 'host, 'scope> {
     ctx: &'a StructuralCommand,
     host: &'a Host<'host, 'scope>,
 }
@@ -216,27 +216,27 @@ impl PositionTree for FragmentPreparation<'_, '_, '_> {
         self.ctx.CharacterDataLength(n)
     }
 }
-impl ReplacementPreparationContext for FragmentPreparation<'_, '_, '_> {
-    fn GetDocument(&self) -> &Rc<EditingDocument> {
+impl FragmentPreparation<'_, '_, '_> {
+    pub(crate) fn GetDocument(&self) -> &Rc<EditingDocument> {
         &self.ctx.dom.editing
     }
-    fn IsRichlyEditable(&self, node: u64) -> bool {
+    pub(crate) fn IsRichlyEditable(&self, node: u64) -> bool {
         self.ctx.NodeFacts(node).richly_editable
     }
-    fn IsNodeRendered(&self, node: u64) -> bool {
+    pub(crate) fn IsNodeRendered(&self, node: u64) -> bool {
         let facts = self.ctx.NodeFacts(node);
         facts.has_layout && facts.visible
     }
-    fn IsTableStructure(&self, node: u64) -> bool {
+    pub(crate) fn IsTableStructure(&self, node: u64) -> bool {
         self.ctx.NodeFacts(node).table_structure
     }
-    fn HasBeforeTextInsertedListener(&self, root: u64) -> bool {
+    pub(crate) fn HasBeforeTextInsertedListener(&self, root: u64) -> bool {
         self.host
             .commands
             .dispatcher
             .HasAttributeEventListener(root, "webkitBeforeTextInserted")
     }
-    fn BeforeTextInserted(&self, root: u64, text: &[u16]) -> EditResult<Vec<u16>> {
+    pub(crate) fn BeforeTextInserted(&self, root: u64, text: &[u16]) -> EditResult<Vec<u16>> {
         let mut text = text.to_vec();
         let Some((control, textarea)) = self.EnclosingTextControl(root) else {
             return Ok(text);
@@ -293,7 +293,7 @@ impl ReplacementPreparationContext for FragmentPreparation<'_, '_, '_> {
         // default-handler operation; no author event propagation occurs here.
         self.ctx.dom.Alive().then_some(text).ok_or(EditingAborted)
     }
-    fn CreateFragmentFromText(&self, text: &[u16]) -> EditResult<u64> {
+    pub(crate) fn CreateFragmentFromText(&self, text: &[u16]) -> EditResult<u64> {
         self.host
             .commands
             .dispatcher
@@ -301,7 +301,7 @@ impl ReplacementPreparationContext for FragmentPreparation<'_, '_, '_> {
             .map(|f| f.root)
             .map_err(|_| EditingAborted)
     }
-    fn TestRenderingText(&self, holder: u64) -> EditResult<Vec<u16>> {
+    pub(crate) fn TestRenderingText(&self, holder: u64) -> EditResult<Vec<u16>> {
         match self
             .ctx
             .dom

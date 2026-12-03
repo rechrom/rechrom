@@ -3,6 +3,8 @@
 use super::editor_command_table::EditingCommandType as C;
 use crate::core::editing::text_granularity::TextGranularity as G;
 use interaction_event_dispatch::core::events::input_event::InputType as I;
+// Kept: two impls (the insert-link and style command input contexts in
+// local_editor_commands).
 pub trait CommandInputTypeContext {
     fn CanEditRichly(&self) -> bool;
     fn VisibleSelectionIsRange(&self) -> bool;

@@ -1,11 +1,12 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! insert_list_command.h:38-85; insert_list_command.cc:49-868.
 use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+use crate::core::editing::ime::local_input_method_controller::MovingParagraphHost;
 use dom::DOMRangeHandle;
 #[allow(unused_imports)]
 use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
-    composite_edit_command::{self, ParagraphMoveHost},
+    composite_edit_command,
     paragraph_cloning::{self, AtEdge, Contains, InsertAfter},
     paragraph_editing_context::{EditResult, EditingAborted},
     structural_editing_context::StructuralPositionQuery as Q,
@@ -236,7 +237,7 @@ impl InsertListCommand {
     pub fn Apply(
         &self,
         c: &StructuralCommand,
-        host: &impl ParagraphMoveHost,
+        host: &MovingParagraphHost<'_, '_, '_>,
         start: Position<u64>,
         end: Position<u64>,
     ) -> EditResult {
@@ -373,7 +374,7 @@ impl InsertListCommand {
     fn ApplyForSingleParagraph(
         &self,
         c: &StructuralCommand,
-        host: &impl ParagraphMoveHost,
+        host: &MovingParagraphHost<'_, '_, '_>,
         position: &Position<u64>,
         force: bool,
         selection: &mut CurrentSelection<DOMRangeHandle>,
@@ -444,7 +445,7 @@ impl InsertListCommand {
     fn ToggleSelectedListItem(
         &self,
         c: &StructuralCommand,
-        host: &impl ParagraphMoveHost,
+        host: &MovingParagraphHost<'_, '_, '_>,
         position: &Position<u64>,
         list: u64,
         child: u64,

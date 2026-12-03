@@ -12,6 +12,8 @@ mod replacement;
 mod replacement_apply_style;
 mod replacement_style;
 pub(super) use list_indent::ApplyListIndent;
+pub(crate) use list_indent::MovingParagraphHost;
+pub(crate) use replacement::FragmentPreparation;
 mod link_format;
 mod style_commands;
 use foundation::QualifiedName;

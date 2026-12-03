@@ -1,18 +1,17 @@
 //! Native leaves for the source list/indent composite command families.
 use super::*;
 use crate::core::editing::commands::{
-    composite_edit_command::ParagraphMoveHost,
     editor_command_table::EditingCommandType,
     indent_outdent_command::{IndentOutdentCommand, IndentType},
     insert_list_command::{InsertListCommand, ListType},
     simple_edit_commands::MergeIdenticalElementsCommand,
 };
-struct MovingParagraphHost<'a, 'host, 'scope> {
+pub(crate) struct MovingParagraphHost<'a, 'host, 'scope> {
     host: &'a Host<'host, 'scope>,
     context: &'a StructuralCommand,
 }
-impl ParagraphMoveHost for MovingParagraphHost<'_, '_, '_> {
-    fn CreateFragment(
+impl MovingParagraphHost<'_, '_, '_> {
+    pub(crate) fn CreateFragment(
         &self,
         start: &Position<u64>,
         end: &Position<u64>,
@@ -33,10 +32,10 @@ impl ParagraphMoveHost for MovingParagraphHost<'_, '_, '_> {
             &*sanitizer, &self.context.dom.document, &markup, 0, markup.len(), "",
         ).map(|fragment| fragment.map(|fragment| fragment.root)).map_err(|_| EditingAborted)
     }
-    fn PrepareFragment(&self, fragment: Option<u64>, root: u64) -> EditResult<crate::core::editing::commands::replace_selection_command::ReplacementFragment>{
+    pub(crate) fn PrepareFragment(&self, fragment: Option<u64>, root: u64) -> EditResult<crate::core::editing::commands::replace_selection_command::ReplacementFragment>{
         replacement::PrepareMovingFragment(self.host, self.context, fragment, root)
     }
-    fn RangeLength(&self, start: &Position<u64>, end: &Position<u64>) -> EditResult<usize> {
+    pub(crate) fn RangeLength(&self, start: &Position<u64>, end: &Position<u64>) -> EditResult<usize> {
         match self.context.dom.Query(Query::MovingParagraphRangeLength {
             start: CommandDOM::Native(start).ok_or(EditingAborted)?,
             end: CommandDOM::Native(end).ok_or(EditingAborted)?,
@@ -45,7 +44,7 @@ impl ParagraphMoveHost for MovingParagraphHost<'_, '_, '_> {
             _ => Err(EditingAborted),
         }
     }
-    fn PositionForIndex(&self, index: usize) -> Position<u64> {
+    pub(crate) fn PositionForIndex(&self, index: usize) -> Position<u64> {
         match self
             .context
             .dom
@@ -55,7 +54,7 @@ impl ParagraphMoveHost for MovingParagraphHost<'_, '_, '_> {
             _ => Position::default(),
         }
     }
-    fn DocumentElement(&self) -> Option<u64> {
+    pub(crate) fn DocumentElement(&self) -> Option<u64> {
         let owner = self.context.dom.document.borrow();
         let document = owner.GetDocument();
         Some(document.Node(document.DocumentElement()?).Id())

@@ -1,12 +1,13 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! indent_outdent_command.h:34-71; indent_outdent_command.cc:66-608.
 use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+use crate::core::editing::ime::local_input_method_controller::MovingParagraphHost;
 use dom::DOMRangeHandle;
 #[allow(unused_imports)]
 use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
     apply_block_element_command,
-    composite_edit_command::{self, ParagraphMoveHost},
+    composite_edit_command,
     insert_list_command::{
         self, CanMergeLists, ElementSibling, EnclosingList, EnclosingListChild, EnclosingTableCell,
         HighestEnclosingNodeOfType, InsertListCommand, ListType,
@@ -26,12 +27,12 @@ pub struct IndentOutdentCommand {
     pub action: IndentType,
 }
 
-struct IndentFormatter<'a, H> {
+struct IndentFormatter<'a, 'b, 'c, 'd> {
     command: &'a IndentOutdentCommand,
-    host: &'a H,
+    host: &'a MovingParagraphHost<'b, 'c, 'd>,
 }
-impl<H: ParagraphMoveHost>
-    apply_block_element_command::BlockElementFormatter for IndentFormatter<'_, H>
+impl
+    apply_block_element_command::BlockElementFormatter for IndentFormatter<'_, '_, '_, '_>
 {
     fn CreateBlockElement(&self, c: &StructuralCommand) -> EditResult<u64> {
         IndentOutdentCommand::CreateBlockElement(c)
@@ -78,7 +79,7 @@ impl IndentOutdentCommand {
     pub fn Apply(
         &self,
         c: &StructuralCommand,
-        host: &impl ParagraphMoveHost,
+        host: &MovingParagraphHost<'_, '_, '_>,
         start: Position<u64>,
         end: Position<u64>,
     ) -> EditResult {
@@ -97,7 +98,7 @@ impl IndentOutdentCommand {
     /// command's ending selection before advancing.
     fn OutdentRegion(
         c: &StructuralCommand,
-        host: &impl ParagraphMoveHost,
+        host: &MovingParagraphHost<'_, '_, '_>,
         start: &Position<u64>,
         end: &Position<u64>,
     ) -> EditResult {
@@ -275,7 +276,7 @@ impl IndentOutdentCommand {
     /// either lose their wrapper or split around the paragraph being removed.
     fn OutdentParagraph(
         c: &StructuralCommand,
-        host: &impl ParagraphMoveHost,
+        host: &MovingParagraphHost<'_, '_, '_>,
         position: &Position<u64>,
     ) -> EditResult {
         let start = c.QueryPosition(position, Q::ParagraphStart);

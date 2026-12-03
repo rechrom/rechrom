@@ -4,6 +4,7 @@
 //! Position and smart replacement helpers retain their Chromium source owners;
 //! markup and style helpers remain in replacement_{markup,style}.
 use crate::core::editing::commands::structural_editing_context::StructuralCommand;
+use crate::core::editing::ime::local_input_method_controller::FragmentPreparation;
 use crate::core::editing::editing_owners::NativeEditingStyle;
 #[allow(unused_imports)]
 use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
@@ -94,58 +95,47 @@ impl ReplacementFragment {
         self.FirstChild(c).is_none() && !self.interchange_start && !self.interchange_end
     }
 }
-// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
-// CompositeEditCommand subclasses are generic over these facets with
-// associated Node / Style types; fold them into StructuralCommand's inherent
-// methods in one compiler-checked pass.
 /// Scalar/live-DOM leaves used by ReplacementFragment's constructor. Fragment
 /// preparation does not enter CompositeEditCommand's undo history.
-pub trait ReplacementPreparationContext: PositionTree<Node = u64> {
-    /// ReplacementFragment's `document_` (the destination Document).
-    fn GetDocument(&self) -> &Rc<EditingDocument>;
-    fn UpdateStyleAndLayout(&self) {
+/// FragmentPreparation (typing/structural/replacement.rs) is that context;
+/// these are its Document-backed members.
+impl FragmentPreparation<'_, '_, '_> {
+    pub(crate) fn UpdateStyleAndLayout(&self) {
         self.GetDocument().UpdateStyleAndLayout();
     }
-    fn IsRichlyEditable(&self, node: u64) -> bool;
-    fn IsNodeRendered(&self, node: u64) -> bool;
-    fn IsTableStructure(&self, node: u64) -> bool;
     /// Node::textContent().
-    fn FragmentTextContent(&self, node: u64) -> Vec<u16> {
+    pub(crate) fn FragmentTextContent(&self, node: u64) -> Vec<u16> {
         self.GetDocument().TextContent(node)
     }
-    fn HasBeforeTextInsertedListener(&self, root: u64) -> bool;
     /// EnclosingTextControl(node) and whether it is a textarea.
-    fn EnclosingTextControl(&self, node: u64) -> Option<(u64, bool)> {
+    pub(crate) fn EnclosingTextControl(&self, node: u64) -> Option<(u64, bool)> {
         self.GetDocument().EnclosingTextControl(node)
     }
-    fn BeforeTextInserted(&self, root: u64, text: &[u16]) -> EditResult<Vec<u16>>;
-    fn CreateFragmentFromText(&self, text: &[u16]) -> EditResult<u64>;
     /// DocumentFragment::Create(document).
-    fn CreateEmptyFragment(&self) -> EditResult<u64> {
+    pub(crate) fn CreateEmptyFragment(&self) -> EditResult<u64> {
         Ok(self.GetDocument().CreateDocumentFragment())
     }
-    fn CreateFragmentElement(&self, tag: &str) -> EditResult<u64> {
+    pub(crate) fn CreateFragmentElement(&self, tag: &str) -> EditResult<u64> {
         let document = self.GetDocument();
         let node = document.CreateElement(tag);
         document.Exists(node).then_some(node).ok_or(EditingAborted)
     }
     /// ContainerNode::AppendChild, a DOM operation outside undo.
-    fn AppendFragmentChild(&self, node: u64, parent: u64) -> EditResult {
+    pub(crate) fn AppendFragmentChild(&self, node: u64, parent: u64) -> EditResult {
         self.GetDocument()
             .AppendChild(&parent, &node)
             .then_some(())
             .ok_or(EditingAborted)
     }
     /// replace_selection_command.cc:340-350 (AppendTextOrBR helper).
-    fn AppendTextOrBr(&self, text: &[u16], fragment: u64) -> EditResult {
+    pub(crate) fn AppendTextOrBr(&self, text: &[u16], fragment: u64) -> EditResult {
         self.GetDocument().AppendTextOrBr(text, fragment)
     }
-    fn TestRenderingText(&self, holder: u64) -> EditResult<Vec<u16>>;
 }
 impl ReplacementFragment {
     /// replace_selection_command.cc:193-312. Native fragment identities remain
     /// in the destination Document throughout test rendering and reconstruction.
-    pub fn Prepare<C: ReplacementPreparationContext>(&mut self, c: &C, root: u64) -> EditResult {
+    pub fn Prepare(&mut self, c: &FragmentPreparation<'_, '_, '_>, root: u64) -> EditResult {
         if self.FirstChild(c).is_none() {
             return Ok(());
         }
@@ -208,14 +198,14 @@ impl ReplacementFragment {
         }
         Ok(())
     }
-    fn UpdateTrivialReplacementText<C: ReplacementPreparationContext>(&mut self, c: &C) {
+    fn UpdateTrivialReplacementText(&mut self, c: &FragmentPreparation<'_, '_, '_>) {
         if self.IsTrivialTextOnlyFragment(c) {
             self.trivial_text = c.FragmentTextContent(self.FirstChild(c).unwrap());
         }
     }
     /// Source :314-353. Only LF-bearing text nodes are recreated; all other
     /// nodes are moved, retaining their native identity and attributes.
-    fn UpdateFragmentForTextArea<C: ReplacementPreparationContext>(&mut self, c: &C) -> EditResult {
+    fn UpdateFragmentForTextArea(&mut self, c: &FragmentPreparation<'_, '_, '_>) -> EditResult {
         let mut replacement = None;
         let mut node = self.FirstChild(c);
         while let Some(current) = node {
@@ -245,9 +235,9 @@ impl ReplacementFragment {
         Ok(())
     }
     /// Source :386-425. These are DOM operations, deliberately outside undo.
-    fn InsertFragmentForTestRendering<C: ReplacementPreparationContext>(
+    fn InsertFragmentForTestRendering(
         &self,
-        c: &C,
+        c: &FragmentPreparation<'_, '_, '_>,
         root: u64,
     ) -> EditResult<u64> {
         let holder = c.CreateFragmentElement("div")?;
@@ -258,9 +248,9 @@ impl ReplacementFragment {
         c.UpdateStyleAndLayout();
         Ok(holder)
     }
-    fn RestoreAndRemoveTestRenderingNodesToFragment<C: ReplacementPreparationContext>(
+    fn RestoreAndRemoveTestRenderingNodesToFragment(
         &self,
-        c: &C,
+        c: &FragmentPreparation<'_, '_, '_>,
         holder: u64,
     ) -> EditResult {
         while let Some(node) = c.ChildAt(&holder, 0) {
@@ -268,9 +258,9 @@ impl ReplacementFragment {
         }
         c.GetDocument().RemoveFragmentNode(holder)
     }
-    fn RemoveUnrenderedNodes<C: ReplacementPreparationContext>(
+    fn RemoveUnrenderedNodes(
         &self,
-        c: &C,
+        c: &FragmentPreparation<'_, '_, '_>,
         holder: u64,
     ) -> EditResult {
         let mut unrendered = Vec::new();
