@@ -18,8 +18,8 @@ use super::{
     input_types::ElementId,
     mutator_host::{
         AnimationMutationTarget, ElementListType, HostAnimationTickResult, LayerTreeHostId,
-        LayerTreeMutatorHost, MainMutatorHostIdentity, MutatorEvents, MutatorEventsBackend,
-        MutatorHost, MutatorHostBackend, ScrollAnimationReentry as ScrollAnimationReentryContract,
+        LayerTreeMutatorHost, MainMutatorHostIdentity, MutatorEvents,
+        MutatorHost, ScrollAnimationReentry as ScrollAnimationReentryContract,
         TrackedAnimationSequenceInfo,
     },
     property_tree_services::{NoRenderSurface, PropertyTreeMutatorHost},
@@ -53,7 +53,7 @@ use scroll_animation::{TimeDelta, TimeTicks};
 /// `PropertyTreesFor` of the one cc family, over the SkRegion value backend.
 pub type AnimationPropertyTrees = super::property_tree::PropertyTrees<
     super::transform::Transform<super::skia_region::SkRegion>,
-    <super::skia_region::SkRegion as super::skia_value_backend::MainSkiaBackend>::Filters,
+    paint_artifact::cc::paint::filter_operations::FilterOperations,
     <super::skia_region::SkRegion as cc_paint::skia_backend::RecordSkiaBackend>::Path,
     NoRenderSurface,
     viz_common::copy_output_request::CopyOutputRequest,
@@ -742,15 +742,11 @@ impl AnimationHostOwner {
     }
 
     pub fn CreateMutatorHost(&self) -> MutatorHost {
-        MutatorHost(Box::new(AnimationQueries {
-            owner: self.clone(),
-        }))
+        MutatorHost(self.clone())
     }
 
     pub fn CreateEvents(&self) -> MutatorEvents {
-        MutatorEvents(Box::new(AnimationEventsBackend {
-            events: AnimationEvents::new(),
-        }))
+        MutatorEvents(AnimationEvents::new())
     }
 
     pub fn SetDelegate(&self, delegate: Option<LayerTreeHostId>) {
@@ -981,12 +977,7 @@ impl AnimationHostOwner {
             ThreadInstance::kMain,
             "PushPropertiesTo reads the main AnimationHost"
         );
-        let target_queries = target
-            .0
-            .AsAnyMut()
-            .downcast_mut::<AnimationQueries>()
-            .expect("native compositor impl mutator host");
-        let target_owner = target_queries.owner.clone();
+        let target_owner = target.0.clone();
         assert_ne!(
             self.identity, target_owner.identity,
             "main and impl animation owners are distinct"
@@ -1232,17 +1223,6 @@ impl AnimationHostOwner {
     }
 }
 
-struct AnimationEventsBackend {
-    events: AnimationEvents<Curve>,
-}
-impl MutatorEventsBackend for AnimationEventsBackend {
-    fn IsEmpty(&self) -> bool {
-        self.events.IsEmpty()
-    }
-    fn WithScrollAnimationEvents(&mut self, callback: &mut dyn FnMut(&mut AnimationEvents<Curve>)) {
-        callback(&mut self.events)
-    }
-}
 
 struct KeyframeTraceScope;
 impl KeyframeModelTrace for KeyframeTraceScope {
@@ -1949,16 +1929,13 @@ impl ScrollOffsetAnimationsContext for AnimationCall<'_> {
     fn TraceScrollAnimation(&self, _event: &'static str, _number: Option<f64>) {}
 }
 
-struct AnimationQueries {
-    owner: AnimationHostOwner,
-}
-impl LayerTreeMutatorHost for AnimationQueries {
+impl LayerTreeMutatorHost for MutatorHost {
     fn HasAnyAnimationTargetingProperty(
         &self,
         element: ElementId,
         property: TargetProperty,
     ) -> bool {
-        self.owner
+        self.0
             .ElementAnimations(element)
             .iter()
             .any(|animation| {
@@ -1977,7 +1954,7 @@ impl LayerTreeMutatorHost for AnimationQueries {
         list: ElementListType,
         property: TargetProperty,
     ) -> bool {
-        self.owner
+        self.0
             .ElementAnimations(element)
             .iter()
             .any(|animation| {
@@ -1991,7 +1968,7 @@ impl LayerTreeMutatorHost for AnimationQueries {
     fn MaximumScale(&self, element: ElementId, list: ElementListType) -> f32 {
         let mut found = false;
         let mut maximum = 0.0_f32;
-        for animation in self.owner.ElementAnimations(element) {
+        for animation in self.0.ElementAnimations(element) {
             let scale = animation
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -2010,9 +1987,9 @@ impl LayerTreeMutatorHost for AnimationQueries {
         }
     }
 }
-impl PropertyTreeMutatorHost for AnimationQueries {
+impl PropertyTreeMutatorHost for MutatorHost {
     fn ScrollOffsetAnimationWasInterrupted(&self, element: ElementId) -> bool {
-        self.owner
+        self.0
             .ElementAnimations(element)
             .iter()
             .any(|animation| {
@@ -2024,70 +2001,36 @@ impl PropertyTreeMutatorHost for AnimationQueries {
             })
     }
 }
-// The main AnimationHost as the main half (layerize) calls it (S1b-5). Only
-// the main instance is handed to LayerizeEngine.
-impl super::main_mutator::MainMutatorHost for AnimationHostOwner {
-    type Events = Box<MutatorEvents>;
-    fn ApplySourceScrollAnimation(
-        &self,
-        mutation: scroll_animation::compositor_mutation::ScrollAnimationMutation,
-    ) -> Option<ElementId> {
-        AnimationHostOwner::ApplySourceScrollAnimation(self, mutation)
-    }
-    fn ApplySourcePropertyAnimation(
-        &self,
-        mutation: compositor_animation::compositor_mutation::PropertyAnimationMutation,
-    ) {
-        AnimationHostOwner::ApplySourcePropertyAnimation(self, mutation)
-    }
-    fn SetAnimationEvents(&self, events: Box<MutatorEvents>) {
-        self.ApplySourceAnimationEvents(events)
-    }
-    fn TakeSourceScrollCompletions(
-        &self,
-    ) -> Vec<scroll_animation::compositor_mutation::ScrollAnimationCompletion> {
-        AnimationHostOwner::TakeSourceScrollCompletions(self)
-    }
-    fn TakeNeedsCommit(&self) -> bool {
-        AnimationHostOwner::TakeNeedsCommit(self)
-    }
-    fn IsElementAnimating(&self, id: ElementId) -> bool {
-        AnimationHostOwner::IsElementAnimating(self, id)
-    }
-}
-
-impl MutatorHostBackend for AnimationQueries {
-    fn AsAnyMut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-    fn SetLayerTreeMutator(&mut self, mutator: Option<Box<LayerTreeMutator>>) {
+// The cc::MutatorHost queries of the impl instance (cc/animation/animation_host.cc).
+impl MutatorHost {
+    pub fn SetLayerTreeMutator(&mut self, mutator: Option<Box<LayerTreeMutator>>) {
         // Source: cc/animation/animation_host.cc:986-990. Only the impl
         // instance receives a mutator (ProxyImpl::InitializeMutatorOnImpl ->
         // LayerTreeHostImpl::SetLayerTreeMutator); the main instance never
         // owns one, so the sendable owner stays on the impl thread.
         assert_eq!(
-            self.owner.thread_instance,
+            self.0.thread_instance,
             ThreadInstance::kImpl,
             "LayerTreeMutator belongs to the impl AnimationHost"
         );
-        self.owner.lock().layer_tree_mutator = mutator;
+        self.0.lock().layer_tree_mutator = mutator;
     }
-    fn identity(&self) -> MainMutatorHostIdentity {
-        self.owner.identity
+    pub fn identity(&self) -> MainMutatorHostIdentity {
+        self.0.identity
     }
-    fn NextFrameHasPendingRAF(&self) -> bool {
-        self.owner.lock().next_frame_has_pending_raf
+    pub fn NextFrameHasPendingRAF(&self) -> bool {
+        self.0.lock().next_frame_has_pending_raf
     }
-    fn HasCanvasInvalidation(&self) -> bool {
-        self.owner.lock().has_canvas_invalidation
+    pub fn HasCanvasInvalidation(&self) -> bool {
+        self.0.lock().has_canvas_invalidation
     }
-    fn HasJSAnimation(&self) -> bool {
-        self.owner.lock().has_js_animation
+    pub fn HasJSAnimation(&self) -> bool {
+        self.0.lock().has_js_animation
     }
-    fn MainThreadAnimationsCount(&self) -> usize {
-        self.owner.lock().main_thread_animations_count
+    pub fn MainThreadAnimationsCount(&self) -> usize {
+        self.0.lock().main_thread_animations_count
     }
-    fn HasSmilAnimation(&self) -> bool {
-        self.owner.lock().has_smil_animation
+    pub fn HasSmilAnimation(&self) -> bool {
+        self.0.lock().has_smil_animation
     }
 }

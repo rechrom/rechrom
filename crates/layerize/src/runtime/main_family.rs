@@ -1,21 +1,14 @@
-//! The main-half traits of the one concrete compositor family, implemented
-//! once for every `F: LayerizeFamily`.
-//! Moved from compositor/src/runtime/{picture_types,owner_types}.rs, where
-//! they were impls for `CpuCompositorTypes<R>`; `F::Skia` is that `R`.
+//! The main-half type traits of the cc layer and Blink compositing
+//! translations, implemented for the one concrete commit family
+//! (`MainFamily`, over the `SkRegion` Skia value backend). Moved from
+//! compositor/src/runtime/{picture_types,owner_types}.rs.
 //!
-//! There is exactly one family, so these blanket impls never overlap, and
-//! `<F as MainTrait>::Item` normalizes through them for every caller that
-//! only knows `F: LayerizeFamily`.
-use super::{
-    geometry::Transform,
-    metadata,
-    paint,
-    types::NodeId,
-};
+//! These impls exist only while the translations they serve are still
+//! generic over their type-trait families; each impl goes away with its
+//! trait.
+use super::paint;
 use crate::{
     adapter::{
-        geometry::Size,
-        input_types::ElementId,
         main_layer::MainLayerTypes,
         paint_artifact_compositor::{PaintArtifactCompositorTypes, SynthesizedClipTypes},
         paint_chunks_to_cc_layer::PaintChunksTypes,
@@ -27,24 +20,30 @@ use crate::{
         solid_color_layer::SolidColorLayerTypes,
         solid_color_scrollbar_layer::SolidColorScrollbarLayerTypes,
     },
-    commit::{layerize_family::LayerizeFamily, main_callbacks},
+    commit::{
+        commit_family::MainFamily,
+        geometry::{RRectF, Rect, Size},
+        input_types::ElementId,
+        main_callbacks,
+        paint::NodeId,
+        skia_region::SkRegion,
+        transform::Transform,
+        viz_metadata as metadata,
+    },
 };
-
-type Sk<F> = <F as LayerizeFamily>::Skia;
-
-impl<F: LayerizeFamily> PaintArtifactCompositorTypes for F {
-    type CanvasSnapshotCallback = std::sync::Arc<dyn paint::CpuCanvasSnapshot<Sk<F>>>;
+impl PaintArtifactCompositorTypes for MainFamily {
+    type CanvasSnapshotCallback = std::sync::Arc<dyn paint::CpuCanvasSnapshot>;
     type CompositingReasons = paint::CpuCompositingReasons;
-    type LayersAsJson = paint::CpuLayersAsJson<Self>;
+    type LayersAsJson = paint::CpuLayersAsJson;
     type CrashKeyScope = paint::PaintTraceScope;
     type UpdateTraceScope = paint::PaintTraceScope;
 }
-impl<F: LayerizeFamily> PaintChunksTypes for F {
-    type ChunkMapper = paint::CpuGeometryMapper<Sk<F>>;
-    type RoundedRect = crate::adapter::geometry::RRectF;
+impl PaintChunksTypes for MainFamily {
+    type ChunkMapper = paint::CpuGeometryMapper;
+    type RoundedRect = RRectF;
     type PaintPath = std::sync::Arc<::paint::artifact::paint_clip_path::PaintClipPath>;
-    type ScrollNode = paint::ScrollNode<Sk<F>>;
-    type PaintFlags = paint::CpuPaintFlags<Sk<F>>;
+    type ScrollNode = paint::ScrollNode;
+    type PaintFlags = paint::CpuPaintFlags<SkRegion>;
     type PaintFilter = paint::CpuPaintFilter;
     type FilterOperations = ::paint::artifact::cc::paint::filter_operations::FilterOperations;
     type HitTestData = ::paint::artifact::PaintHitTestData;
@@ -55,32 +54,32 @@ impl<F: LayerizeFamily> PaintChunksTypes for F {
     type TrackingFeature = metadata::TrackedElementFeature;
     type TrackedId = [u64; 2];
     type FrameToken = Option<metadata::FrameToken>;
-    type PaintRecorder = paint::CpuConversionRecorder<Sk<F>>;
-    type UnderInvalidationPicture = paint::CpuPaintRecord<Sk<F>>;
+    type PaintRecorder = paint::CpuConversionRecorder;
+    type UnderInvalidationPicture = paint::CpuPaintRecord<SkRegion>;
 }
-impl<F: LayerizeFamily> SynthesizedClipTypes for F {
+impl SynthesizedClipTypes for MainFamily {
     type SkRoundedRect = crate::commit::skia_region::SkRoundedRect;
 }
-impl<F: LayerizeFamily> PropertyTreeManagerTypes for F {
+impl PropertyTreeManagerTypes for MainFamily {
     // TransformPaintPropertyNode::Root() and its clip, effect and scroll
     // equivalents return the sequence's static sentinel by reference
     // (transform_paint_property_node.cc:117-122); retain only that node.
-    fn RootTransformNode() -> paint::TransformNode<Sk<F>> {
+    fn RootTransformNode() -> paint::TransformNode {
         ::paint::artifact::paint_property_tree::PropertyTreeState::WithRoot(|root| {
             paint::TransformNode::from_arc(root.transform.clone())
         })
     }
-    fn RootClipNode() -> paint::ClipNode<Sk<F>> {
+    fn RootClipNode() -> paint::ClipNode {
         ::paint::artifact::paint_property_tree::PropertyTreeState::WithRoot(|root| {
             paint::ClipNode::from_arc(root.clip.clone())
         })
     }
-    fn RootEffectNode() -> paint::EffectNode<Sk<F>> {
+    fn RootEffectNode() -> paint::EffectNode {
         ::paint::artifact::paint_property_tree::PropertyTreeState::WithRoot(|root| {
             paint::EffectNode::from_arc(root.effect.clone())
         })
     }
-    fn RootScrollNode() -> paint::ScrollNode<Sk<F>> {
+    fn RootScrollNode() -> paint::ScrollNode {
         ::paint::artifact::paint_property_tree::PropertyTreeState::WithRoot(|root| {
             paint::ScrollNode::from_arc(paint_artifact::property_cell::with_access(|a| {
                 root.transform
@@ -91,24 +90,24 @@ impl<F: LayerizeFamily> PropertyTreeManagerTypes for F {
         })
     }
     fn ScrollNodeForTransform(
-        t: &paint::TransformNode<Sk<F>>,
-    ) -> Option<paint::ScrollNode<Sk<F>>> {
+        t: &paint::TransformNode,
+    ) -> Option<paint::ScrollNode> {
         paint_artifact::property_cell::with_access(|a| {
             t.node()
                 .ScrollNode(a)
                 .map(|s| paint::ScrollNode::from_arc(s.clone()))
         })
     }
-    fn UniformScaleTransform(scale: f32) -> Transform<Sk<F>> {
+    fn UniformScaleTransform(scale: f32) -> Transform<SkRegion> {
         let mut t = Transform::default();
         t.transform_mut().Scale(scale, scale);
         t
     }
     fn SourceToDestinationProjection(
-        s: &paint::TransformNode<Sk<F>>,
-        d: &paint::TransformNode<Sk<F>>,
-    ) -> Transform<Sk<F>> {
-        crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper::GeometryMapper::<paint::CpuGeometryMapper<Sk<F>>>::SourceToDestinationProjection(s,d)
+        s: &paint::TransformNode,
+        d: &paint::TransformNode,
+    ) -> Transform<SkRegion> {
+        crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper::GeometryMapper::<paint::CpuGeometryMapper>::SourceToDestinationProjection(s,d)
     }
     // Source: platform/graphics/compositor_element_id.cc:41-49. Replace only
     // namespace bits, preserving the original unique object identity.
@@ -122,37 +121,31 @@ impl<F: LayerizeFamily> PropertyTreeManagerTypes for F {
         )
     }
     fn NewUniqueElementId() -> ElementId {
-        ElementId::new(
-            foundation::CompositorElementIdFromUniqueObjectId(
-                foundation::NewUniqueObjectId(),
-                foundation::CompositorElementIdNamespace::kUniqueObjectId,
-            )
-            .GetInternalValue(),
-        )
+        super::paint_services::NewUniqueElementId()
     }
 }
-impl<F: LayerizeFamily> PendingLayerTypes for F {
-    type ContentDisplayItemList = paint::ContentDisplayItemList<Sk<F>>;
-    type RasterInvalidator = paint::CpuRasterInvalidator<Sk<F>>;
-    type RasterInvalidationTracking=crate::third_party::blink::renderer::platform::graphics::paint::raster_invalidation_tracking::RasterInvalidationTracking<paint::CpuRasterTrackingTypes<Sk<F>>>;
-    type PaintRecord = paint::CpuPaintRecord<Sk<F>>;
-    type PaintOpBuffer = paint::CpuPaintOpBuffer<Sk<F>>;
+impl PendingLayerTypes for MainFamily {
+    type ContentDisplayItemList = paint::ContentDisplayItemList<SkRegion>;
+    type RasterInvalidator = paint::CpuRasterInvalidator;
+    type RasterInvalidationTracking=crate::third_party::blink::renderer::platform::graphics::paint::raster_invalidation_tracking::RasterInvalidationTracking<paint::CpuRasterTrackingTypes>;
+    type PaintRecord = paint::CpuPaintRecord<SkRegion>;
+    type PaintOpBuffer = paint::CpuPaintOpBuffer<SkRegion>;
     type Json = serde_json::Value;
     type JsonArray = Vec<serde_json::Value>;
-    type LoggingCanvas = paint::CpuLoggingCanvas<Sk<F>>;
+    type LoggingCanvas = paint::CpuLoggingCanvas;
     type PaintArtifact = paint::PaintArtifact;
     type PaintChunk = paint::PaintChunk;
     type DisplayItem = paint::DisplayItem;
     type PaintChunkSubset = paint::PaintChunkSubset;
-    type PropertyTreeState = paint::PropertyTreeState<Sk<F>>;
-    type TransformNode = paint::TransformNode<Sk<F>>;
-    type ClipNode = paint::ClipNode<Sk<F>>;
-    type EffectNode = paint::EffectNode<Sk<F>>;
+    type PropertyTreeState = paint::PropertyTreeState;
+    type TransformNode = paint::TransformNode;
+    type ClipNode = paint::ClipNode;
+    type EffectNode = paint::EffectNode;
     type PropertyNodeIdentity = usize;
     type PaintPropertyChange = paint::PaintPropertyChange;
     type DomNodeId = NodeId;
     type ClientId = usize;
-    type CanvasChildPaintRecord = paint::CpuCanvasChildPaintRecord<Sk<F>>;
+    type CanvasChildPaintRecord = paint::CpuCanvasChildPaintRecord;
     type CanvasChildPaintState =
         std::sync::Arc<::paint::artifact::paint_property_tree::PaintCanvasChildState>;
     fn UnchangedPaintPropertyChange() -> Self::PaintPropertyChange {
@@ -165,26 +158,26 @@ impl<F: LayerizeFamily> PendingLayerTypes for F {
         NodeId(0)
     }
 }
-impl<F: LayerizeFamily> PictureLayerTypes for F {
-    type Recording = paint::CpuRecordingTypes<Sk<F>>;
+impl PictureLayerTypes for MainFamily {
+    type Recording = paint::CpuRecordingTypes;
     type ObjectTracker = paint::ObjectTracker;
     type TraceScope = paint::PaintTraceScope;
     type LayerTreeTask = paint::PaintTraceScope;
-    type PictureRecorder = paint::CpuPictureRecorder<Sk<F>>;
+    type PictureRecorder = paint::CpuPictureRecorder;
 }
-impl<F: LayerizeFamily> SolidColorLayerTypes for F {
-    type SolidPictureRecorder = paint::CpuPictureRecorder<Sk<F>>;
+impl SolidColorLayerTypes for MainFamily {
+    type SolidPictureRecorder = paint::CpuPictureRecorder;
 }
-impl<F: LayerizeFamily> MainLayerTypes for F {
+impl MainLayerTypes for MainFamily {
     type DidScrollCallback = main_callbacks::DidScrollCallback;
     type NodeInfo = crate::commit::paint::node_info::NodeInfo;
-    type Picture = paint::Picture<Sk<F>>;
+    type Picture = paint::Picture;
     type LayerSelection = crate::cc::input::layer_selection_bound::LayerSelection;
     type MicroBenchmark = paint::MicroBenchmark<Self>;
     type TaskRunner = main_callbacks::TaskRunner;
     type DerivedServices = dyn paint::CpuPaintServices<Self>;
 }
-impl<F: LayerizeFamily> ScrollbarLayerTypes for F {
+impl ScrollbarLayerTypes for MainFamily {
     type ScrollbarCanvas = paint::ScrollbarCanvas;
     type Scrollbar = paint::Scrollbar;
     fn RasterizeScrollbarThumb(
@@ -200,9 +193,9 @@ impl<F: LayerizeFamily> ScrollbarLayerTypes for F {
         let mut canvas = paint::ScrollbarCanvas::new(logical_size, pixel_size);
         scrollbar.PaintThumb(
             &mut canvas,
-            &crate::adapter::geometry::Rect::new(0, 0, logical_size.width(), logical_size.height()),
+            &Rect::new(0, 0, logical_size.width(), logical_size.height()),
         );
-        <F as LayerizeFamily>::CreateUIResourceBitmap(
+        crate::commit::ui_resource::UIBitmap::FromPixels(
             canvas.pixel_size(),
             canvas.pixels().to_vec(),
             canvas.row_bytes(),
@@ -221,5 +214,5 @@ impl<F: LayerizeFamily> ScrollbarLayerTypes for F {
         Some(crate::cc::layers::painted_scrollbar_layer::PaintedScrollbarLayer::<Self>::Constructor)
     }
 }
-impl<F: LayerizeFamily> SolidColorScrollbarLayerTypes for F {}
-impl<F: LayerizeFamily> PaintedScrollbarLayerTypes for F {}
+impl SolidColorScrollbarLayerTypes for MainFamily {}
+impl PaintedScrollbarLayerTypes for MainFamily {}

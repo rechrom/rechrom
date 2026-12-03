@@ -985,15 +985,6 @@ impl<T: PropertyTreeTransform> PartialEq for TransformTree<T> {
             && self.drawn_elastic_overscroll_ == *other.drawn_elastic_overscroll()
     }
 }
-// Source: cc/trees/property_tree.h:319-323.
-// These declarations have no definitions in the supplied Chromium .cc. This
-// declaration-only Rust trait retains the contract without inventing behavior.
-pub trait TransformTreeTargetAssociations {
-    fn TargetId(&self, node_id: i32) -> i32;
-    fn SetTargetId(&mut self, node_id: i32, target_id: i32);
-    fn ContentTargetId(&self, node_id: i32) -> i32;
-    fn SetContentTargetId(&mut self, node_id: i32, content_target_id: i32);
-}
 
 use super::property_ids::kViewportPropertyNodeId;
 use crate::commit::property_tree_services::{
@@ -1619,17 +1610,10 @@ use crate::commit::scroll_snap_data::TargetSnapAreaElementIds;
 use std::cell::RefMut;
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 
-// Source: cc/trees/property_tree.h:605-626.
-pub trait ScrollCallbacks: Send + Sync {
-    fn DidCompositorScroll(
-        &self,
-        element: ElementId,
-        offset: &PointF,
-        source: ScrollSourceType,
-        snap: &Option<TargetSnapAreaElementIds>,
-    );
-    fn DidChangeScrollbarsHidden(&self, element: ElementId, hidden: bool);
-}
+// Source: cc/trees/property_tree.h:605-626 (cc::ScrollCallbacks). Its one
+// implementation is the main thread's PaintArtifactCompositor client
+// (paint_artifact_compositor.cc:1173-1174), named concretely.
+pub use crate::runtime::pac_scroll::PacScrollCallbacks;
 // Source: cc/trees/property_tree.h:628-795.
 // Arc<RwLock> is solely the source scoped_refptr<SyncedProperty> value shared by
 // active/pending trees. Trees and all their nodes remain independently resident.
@@ -1643,7 +1627,7 @@ pub struct ScrollTree {
     synced_scroll_offset_map_: SyncedScrollOffsetMap,
     elastic_overscroll_: BTreeMap<ElementId, Vector2dF>,
     scrolling_contents_cull_rects_: BTreeMap<ElementId, Rect>,
-    callbacks_: Option<Weak<dyn ScrollCallbacks>>,
+    callbacks_: Option<Weak<PacScrollCallbacks>>,
 }
 impl std::ops::Deref for ScrollTree {
     type Target = PropertyTree<ScrollNode>;
@@ -2325,7 +2309,7 @@ impl ScrollTree {
     // Source: cc/trees/property_tree.cc:2405-2427.
     pub fn SetScrollCallbacks(
         &mut self,
-        callbacks: Weak<dyn ScrollCallbacks>,
+        callbacks: Weak<PacScrollCallbacks>,
         state: &PropertyTreesState,
     ) {
         debug_assert!(state.is_main_thread_);
@@ -2402,14 +2386,6 @@ impl PartialEq for ScrollTree {
         }
         self.base_ == other.base_
             && self.currently_scrolling_node_id_ == other.currently_scrolling_node_id_
-    }
-}
-impl crate::commit::scroll_elasticity::ScrollTree for ScrollTree {
-    fn CanRealizeScrollsOnActiveTree(&self, node: &ScrollNode) -> bool {
-        ScrollTree::CanRealizeScrollsOnActiveTree(self, node)
-    }
-    fn CanRealizeScrollsOnPendingTree(&self, node: &ScrollNode) -> bool {
-        ScrollTree::CanRealizeScrollsOnPendingTree(self, node)
     }
 }
 
@@ -3265,9 +3241,3 @@ fn GetDrawTransformsCore<
     RefMut::map(data, |data| &mut data.transforms)
 }
 
-// Source: cc/trees/property_tree.h:508.
-// Declared, without a supplied upstream definition (as with TransformTree's
-// target association declarations). Keep a contract instead of invented code.
-pub trait EffectTreePushCopyRequests {
-    fn PushCopyRequestsTo(&mut self, other: &mut Self);
-}

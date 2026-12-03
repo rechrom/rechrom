@@ -53,14 +53,14 @@ use std::sync::Arc;
 const K_NOT_FOUND: usize = usize::MAX;
 
 // The live Paint values the conversion reads and the cc values it writes.
-type TransformNode = paint_values::TransformNode<SkRegion>;
+type TransformNode = paint_values::TransformNode;
 type GfxTransform = crate::runtime::geometry::Transform<SkRegion>;
-type ClipNode = paint_values::ClipNode<SkRegion>;
-type EffectNode = paint_values::EffectNode<SkRegion>;
-type ScrollNode = paint_values::ScrollNode<SkRegion>;
-type PropertyTreeState = paint_values::PropertyTreeState<SkRegion>;
-type Mapper = CpuGeometryMapper<SkRegion>;
-type PaintServices = CpuMainPaintServices<SkRegion>;
+type ClipNode = paint_values::ClipNode;
+type EffectNode = paint_values::EffectNode;
+type ScrollNode = paint_values::ScrollNode;
+type PropertyTreeState = paint_values::PropertyTreeState;
+type Mapper = CpuGeometryMapper;
+type PaintServices = CpuMainPaintServices;
 type PaintRecord = paint_values::CpuPaintRecord<SkRegion>;
 type PaintOpBuffer = paint_values::CpuPaintOpBuffer<SkRegion>;
 type PaintOp = paint_values::CpuPaintOp<SkRegion>;

@@ -1,7 +1,8 @@
 //! Main-thread callback values named by cc::Layer and viz::CopyOutputRequest.
 //! Moved from compositor/src/runtime/types.rs, which re-exports them.
-use crate::adapter::{
-    geometry::PointF, input_types::ElementId, main_layer::LayerDidScrollCallback,
+use crate::{
+    adapter::main_layer::LayerDidScrollCallback,
+    commit::{geometry::PointF, input_types::ElementId},
 };
 use std::sync::Arc;
 
@@ -23,26 +24,12 @@ impl LayerDidScrollCallback for DidScrollCallback {
     }
 }
 
-/// The main-thread part of cc::ViewTransitionRequest that
-/// LayerTreeHost::AddViewTransitionRequest / NotifyTransitionRequestsFinished
-/// read (cc/view_transition/view_transition_request.h:35-36,70-72,89-91;
-/// cc/trees/layer_tree_host.cc:589-604,1044-1090).
-pub trait MainViewTransitionRequest {
-    /// The ViewTransitionElementResourceRects the finished callback receives.
-    type ElementResourceRects: Clone + Send + 'static;
-    type FinishedCallback: FnOnce(&Self::ElementResourceRects) + Send + 'static;
-    fn sequence_id(&self) -> u32;
-    fn token(&self) -> [u64; 2];
-    fn IsSave(&self) -> bool;
-    fn IsAnimateRenderer(&self) -> bool;
-    fn maybe_cross_frame_sink(&self) -> bool;
-    fn TakeFinishedCallback(&mut self) -> Option<Self::FinishedCallback>;
-}
-
 /// TRACE_EVENT scopes of cc/trees/tree_synchronizer.cc, which
 /// LayerTreeHostImpl::FinishCommit runs with the main paint services lent to
 /// the commit. Moved from compositor/src/adapter/tree_sync.rs, which
 /// re-exports it.
+/// Kept: impl family (compositor plan). Implemented by the main paint
+/// services and by the compositor's two synchronization contexts.
 pub trait SynchronizationTrace {
     fn TraceScope(&self, name: &str, count: Option<usize>);
 }

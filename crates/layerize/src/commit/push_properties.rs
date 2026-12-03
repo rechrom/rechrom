@@ -47,6 +47,7 @@ impl<N: Copy + Default> Default for LayerDebugInfo<N> {
 
 /// Default is the native empty singleton value (capture/tracked rects); it
 /// never copies a nonempty resident payload.
+// Kept: two implementations (viz_metadata region-capture and tracked rects).
 pub trait LayerValue: Clone + Default + PartialEq + Send + Sync {
     fn IsEmpty(&self) -> bool;
 }
@@ -56,6 +57,8 @@ pub trait LayerValue: Clone + Default + PartialEq + Send + Sync {
 /// parameter of the push (`MainLayerImpl`): Chromium pushes into a
 /// polymorphic `LayerImpl*` (cc/layers/layer.cc:1510-1594), which the main
 /// side names only through these traits.
+// Kept: impl family (compositor plan). The compositor names the push-target
+// values through it over its family's `Main`.
 pub trait PushPropertiesTypes:
     CommitTypes<RegionBackend: SkRegionBackend + Send + Sync + 'static>
 {
@@ -73,12 +76,15 @@ pub trait PushPropertiesTypes:
 /// This boundary owns no LayerImpl state and makes no push decisions.
 /// Scoped owner facet for the target resident LayerImpl. The implementing
 /// borrow excludes that target layer; no whole tree/backpointer is retained.
+// Kept: impl family (compositor plan). Implemented by the compositor's pending
+// LayerImpl tree contexts.
 pub trait MainLayerImplTree<B: PushPropertiesTypes> {
     fn source_frame_number(&self) -> i32;
 }
 /// The push target: the impl LayerImpl that Layer::PushPropertiesTo writes
 /// and Layer::CreateLayerImpl allocates. The impl layer implements it; main
 /// layers are generic over it (static dispatch, no per-setter indirection).
+// Kept: impl family (compositor plan). Implemented by the compositor LayerImpl.
 pub trait MainLayerImpl<B: PushPropertiesTypes>: Sized {
     /// Current impl-side tree/services borrow. Native Layer::PushDirtyProperties
     /// receives the actual target tree; an implementation must split its layer

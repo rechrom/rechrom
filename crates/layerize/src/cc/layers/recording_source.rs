@@ -286,7 +286,7 @@ impl RecordingSource {
         invalidation.Union(&no_longer_exposed_region);
     }
     // Source: cc/layers/recording_source.cc:45-58.
-    fn FinishDisplayItemListUpdate(&mut self, services: &CpuMainPaintServices<SkRegion>) {
+    fn FinishDisplayItemListUpdate(&mut self, services: &CpuMainPaintServices) {
         services
             .Platform()
             .TraceScope("cc", "RecordingSource::FinishDisplayItemListUpdate", None);
@@ -320,7 +320,7 @@ impl RecordingSource {
 
     // Source: cc/layers/recording_source.h:80-84;
     //         cc/layers/recording_source.cc:150-166.
-    fn DetermineIfSolidColor(&mut self, services: &CpuMainPaintServices<SkRegion>) {
+    fn DetermineIfSolidColor(&mut self, services: &CpuMainPaintServices) {
         let display_list = self.display_list_.as_ref().expect("display list");
         self.is_solid_color_ = false;
         self.solid_color_ = Color4f::default();

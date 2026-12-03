@@ -3,6 +3,8 @@
 //! default constructor, operator==, IsValid).
 use super::commit_state::CommitTypes;
 
+// Kept: impl family (compositor plan). The compositor calls it over its
+// family's `Main`.
 pub trait SurfaceRangeTypes: CommitTypes {
     fn DefaultSurfaceRange() -> Self::SurfaceRange;
     fn SurfaceRangesEqual(a: &Self::SurfaceRange, b: &Self::SurfaceRange) -> bool;

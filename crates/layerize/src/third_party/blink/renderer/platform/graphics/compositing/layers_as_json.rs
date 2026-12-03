@@ -168,7 +168,7 @@ impl<B: PaintArtifactCompositorTypes<Json = Value>> LayersAsJSON<B> {
         transform: &B::TransformNode,
         client: Option<&ContentLayerClientRef>,
         c: &LayerContext<'_, B>,
-        services: &crate::runtime::paint_services::CpuMainPaintServices<crate::commit::skia_region::SkRegion>,
+        services: &crate::runtime::paint_services::CpuMainPaintServices,
         color: &dyn LayersAsJsonColor,
     ) {
         if self.flags_.0 & (1 << 4) == 0 && !layer.draws_content(c) {

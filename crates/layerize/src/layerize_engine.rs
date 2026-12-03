@@ -11,26 +11,26 @@
 use crate::{
     adapter::main_layer::{LayerContext, MainLayerHostId},
     commit::{
+        animation_host::AnimationHostOwner,
         commit_state::CommitState,
         completion_event::CompletionEvent,
         compositor_commit_data::CompositorCommitData,
         input_types::ElementId,
         layerize_error::{LayerizeError, LayerizeErrorKind},
-        layerize_family::LayerizeFamily,
         main_effects::{MainHostInit, PacScrollEffect},
-        main_mutator::MainMutatorHost,
         main_paint_config::{CpuPaintFeatures, SkiaPaintDiagnostics},
         paint::canvas_child_record::CanvasChildRecordReplay,
+        mutator_host::MutatorEvents,
         proxy::ProtectedCommitLease,
         property_tree_services::{PropertyTreeFeatures, PropertyTreesOwnerId},
         skia_region::SkRegion,
-        CommitTypes,
+        MainFamily,
     },
     runtime::{
         main_endpoint::EngineMainEndpoint,
         main_frame_lifecycle::MainFrameLifecycle,
         main_host::{
-            CpuMainHostEndpoint, CpuMainLayerHost, CpuMainLayerHosts,
+            CpuMainLayerHost, CpuMainLayerHosts,
             ViewTransitionElementResourceRects,
         },
         pac_scroll::{PacScrollCallbacks, PacScrollEffects},
@@ -44,6 +44,7 @@ use crate::{
         paint_artifact_compositor::PaintArtifactCompositor, paint_chunks_to_cc_layer,
     },
 };
+use compositor_values::surface_id::SurfaceRange;
 use std::{ptr::NonNull, sync::Arc};
 
 mod doors;
@@ -53,9 +54,9 @@ mod doors;
 /// accesses from the same pointer. Every owner-side access goes through the
 /// single waiting accessor `Get` / `GetMut`, which first waits for the
 /// protected sequence (LayerTreeHost::WaitForProtectedSequenceCompletion).
-struct MainHostOwner<F: LayerizeFamily>(NonNull<CpuMainLayerHost<F>>);
-impl<F: LayerizeFamily> MainHostOwner<F> {
-    fn new(host: Box<CpuMainLayerHost<F>>) -> Self {
+struct MainHostOwner(NonNull<CpuMainLayerHost>);
+impl MainHostOwner {
+    fn new(host: Box<CpuMainLayerHost>) -> Self {
         Self(NonNull::from(Box::leak(host)))
     }
     fn Wait(endpoint: &EngineMainEndpoint) {
@@ -63,22 +64,22 @@ impl<F: LayerizeFamily> MainHostOwner<F> {
         endpoint.WaitForProtectedSequenceCompletion();
         debug_assert!(endpoint.ImplOnOwnerSequence() || !endpoint.InProtectedSequence());
     }
-    fn Get(&self, endpoint: &EngineMainEndpoint) -> &CpuMainLayerHost<F> {
+    fn Get(&self, endpoint: &EngineMainEndpoint) -> &CpuMainLayerHost {
         Self::Wait(endpoint);
         // SAFETY: owned allocation; the impl side holds no lease after the
         // wait above.
         unsafe { self.0.as_ref() }
     }
-    fn GetMut(&mut self, endpoint: &EngineMainEndpoint) -> &mut CpuMainLayerHost<F> {
+    fn GetMut(&mut self, endpoint: &EngineMainEndpoint) -> &mut CpuMainLayerHost {
         Self::Wait(endpoint);
         // SAFETY: as in `Get`; `&mut self` excludes other owner-side borrows.
         unsafe { self.0.as_mut() }
     }
-    fn Pointer(&self) -> NonNull<CpuMainLayerHost<F>> {
+    fn Pointer(&self) -> NonNull<CpuMainLayerHost> {
         self.0
     }
 }
-impl<F: LayerizeFamily> Drop for MainHostOwner<F> {
+impl Drop for MainHostOwner {
     fn drop(&mut self) {
         // SAFETY: allocated by `new`; LayerizeEngine::drop waited for any
         // outstanding commit lease first.
@@ -94,14 +95,14 @@ const _: () = {
     fn assert_send_sync<T: Send + Sync>() {}
     fn assertions() {
         assert_send_sync::<EngineMainEndpoint>();
-        assert_send_sync::<CpuMainPaintServices<SkRegion>>();
+        assert_send_sync::<CpuMainPaintServices>();
     }
 };
 
-pub struct LayerizeEngine<F: LayerizeFamily> {
+pub struct LayerizeEngine {
     main_frame_lifecycle: MainFrameLifecycle,
-    paint: Arc<CpuMainPaintServices<F::Skia>>,
-    pac: Option<PaintArtifactCompositor<F>>,
+    paint: Arc<CpuMainPaintServices>,
+    pac: Option<PaintArtifactCompositor>,
     // Blink classifies each producer replacement against the artifact that
     // populated the resident PAC (LocalFrameView::PaintTree's
     // previous_artifact, local_frame_view.cc:3189-3226). This is the
@@ -119,23 +120,23 @@ pub struct LayerizeEngine<F: LayerizeFamily> {
     // The main LayerTreeHost (declared after PAC: its root is detached in
     // Shutdown after PAC destruction). A stable allocation: the protected
     // commit lease points at it.
-    main: MainHostOwner<F>,
+    main: MainHostOwner,
     endpoint: Arc<EngineMainEndpoint>,
     // The main cc::AnimationHost (AnimationHost::CreateMainInstance), owned
     // here as Blink's LayerTreeView owns animation_host_; the main host holds
     // the same instance as ThreadUnsafeCommitState::mutator_host, which the
     // impl side reads inside the protected sequence (MutatorHost::
     // PushPropertiesTo, layer_tree_impl.cc:814-817). S1b-5.
-    mutator_host: F::MutatorHostHandle,
+    mutator_host: AnimationHostOwner,
 }
 
-impl<F: LayerizeFamily> LayerizeEngine<F> {
+impl LayerizeEngine {
     /// Creates the main LayerTreeHost and the canonical PAC with its scroll
     /// callbacks. `PAC::RootLayer()` is attached by the first
     /// `UpdatePaintArtifact`.
     pub(crate) fn WithPaintServices(
-        paint: Arc<CpuMainPaintServices<F::Skia>>,
-        init: MainHostInit<F::MutatorHostHandle>,
+        paint: Arc<CpuMainPaintServices>,
+        init: MainHostInit,
     ) -> Self {
         let endpoint = Arc::new(EngineMainEndpoint::new(init.sink, init.impl_on_owner_sequence));
         let mutator_host = init.mutator;
@@ -145,7 +146,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
             mutator_host.clone(),
             init.settings,
             init.threaded,
-            endpoint.clone() as Arc<dyn CpuMainHostEndpoint>,
+            endpoint.clone(),
         ));
         if let Some(color) = init.background_color {
             main.pending_commit_state_mut().background_color = color;
@@ -155,7 +156,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
         let pac = {
             let mut hosts = CpuMainLayerHosts { host: &mut main };
             let mut context =
-                LayerContext::<F>::new(&mut hosts, paint.as_ref()).WithDerivedServices(paint.as_ref());
+                LayerContext::new(&mut hosts, paint.as_ref()).WithDerivedServices(paint.as_ref());
             paint.CreateCompositor(PacScrollCallbacks::Downgrade(&callbacks), &mut context)
         };
         // PAC::RootLayer() is attached by the first UpdatePaintArtifact
@@ -176,19 +177,19 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
             mutator_host,
         }
     }
-    pub(crate) fn Paint(&self) -> &Arc<CpuMainPaintServices<F::Skia>> {
+    pub(crate) fn Paint(&self) -> &Arc<CpuMainPaintServices> {
         &self.paint
     }
     /// The shared cc/paint value capability the impl half's tile, raster and
     /// image-decode owners replay committed records with.
-    pub(crate) fn PaintValues(&self) -> Arc<dyn CpuPaintValueServices<F::Skia>> {
+    pub(crate) fn PaintValues(&self) -> Arc<dyn CpuPaintValueServices<SkRegion>> {
         self.paint.PaintValues()
     }
     /// The main LayerTreeHost, for its plain LayerTreeHost setters/getters.
-    pub(crate) fn Main(&self) -> &CpuMainLayerHost<F> {
+    pub(crate) fn Main(&self) -> &CpuMainLayerHost {
         self.main.Get(&self.endpoint)
     }
-    pub(crate) fn MainMut(&mut self) -> &mut CpuMainLayerHost<F> {
+    pub(crate) fn MainMut(&mut self) -> &mut CpuMainLayerHost {
         self.main.GetMut(&self.endpoint)
     }
     pub(crate) fn MainFrameLifecycle(&self) -> &MainFrameLifecycle {
@@ -228,16 +229,16 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
         &self,
         artifact: Arc<PaintArtifact>,
         state: &::paint::artifact::paint_property_tree::PropertyTreeState,
-    ) -> CpuPaintRecord<F::Skia> {
+    ) -> CpuPaintRecord<SkRegion> {
         let chunks = PaintChunkSubset::from_artifact(artifact);
-        let state = PropertyTreeState::<F::Skia>::from_source(state);
-        paint_chunks_to_cc_layer::Convert::<F>(&chunks, &state, None, self.paint.as_ref())
+        let state = PropertyTreeState::from_source(state);
+        paint_chunks_to_cc_layer::Convert(&chunks, &state, None, self.paint.as_ref())
     }
 
     /// Blink's video ForeignLayer, created through the resident main host.
     pub fn CreateVideoSurfaceForeignLayer(
         &mut self,
-        range: <F as CommitTypes>::SurfaceRange,
+        range: SurfaceRange,
     ) -> Arc<dyn ::paint::artifact::ForeignLayer> {
         self.main.GetMut(&self.endpoint)
             .CreateVideoSurfaceForeignLayer(self.paint.as_ref(), self.paint.as_ref(), range)
@@ -269,7 +270,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
             host: self.main.GetMut(&self.endpoint),
         };
         let mut context =
-            LayerContext::<F>::new(&mut hosts, self.paint.as_ref()).WithDerivedServices(self.paint.as_ref());
+            LayerContext::new(&mut hosts, self.paint.as_ref()).WithDerivedServices(self.paint.as_ref());
         self.pac.as_ref().is_some_and(|pac| {
             self.paint.ApplyScrollbarPaintMutation(
                 pac,
@@ -290,7 +291,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
             host: self.main.GetMut(&self.endpoint),
         };
         let mut context =
-            LayerContext::<F>::new(&mut hosts, self.paint.as_ref()).WithDerivedServices(self.paint.as_ref());
+            LayerContext::new(&mut hosts, self.paint.as_ref()).WithDerivedServices(self.paint.as_ref());
         self.paint
             .ApplyCompositedAnimationProperties(self.pac.as_ref().unwrap(), update, &mut context)
     }
@@ -301,7 +302,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
             host: self.main.GetMut(&self.endpoint),
         };
         let mut context =
-            LayerContext::<F>::new(&mut hosts, self.paint.as_ref()).WithDerivedServices(self.paint.as_ref());
+            LayerContext::new(&mut hosts, self.paint.as_ref()).WithDerivedServices(self.paint.as_ref());
         if let Some(pac) = self.pac.as_ref() {
             pac.DropCompositorScrollDeltaNextCommit(element, &mut context);
         }
@@ -311,8 +312,8 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
     /// MutatorHost::PushPropertiesTo inside the protected sequence, so this
     /// is a waiting accessor like `Main()` (decision D2; cc::AnimationHost
     /// waits through MutatorHostClient::WaitForProtectedSequenceCompletion).
-    pub(crate) fn MutatorHost(&self) -> &F::MutatorHostHandle {
-        MainHostOwner::<F>::Wait(&self.endpoint);
+    pub(crate) fn MutatorHost(&self) -> &AnimationHostOwner {
+        MainHostOwner::Wait(&self.endpoint);
         &self.mutator_host
     }
 
@@ -355,11 +356,11 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
     /// of finished source scroll animations for the embedder.
     pub(crate) fn ApplyMutatorEvents(
         &mut self,
-        events: Option<crate::commit::proxy::MutatorEvents<F>>,
+        events: Option<Box<MutatorEvents>>,
     ) -> Vec<scroll_animation::compositor_mutation::ScrollAnimationCompletion> {
         let animations = self.MutatorHost();
         if let Some(events) = events {
-            animations.SetAnimationEvents(events);
+            animations.ApplySourceAnimationEvents(events);
         }
         animations.TakeSourceScrollCompletions()
     }
@@ -371,7 +372,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
     pub(crate) fn NotifyTransitionRequestsFinished(
         &mut self,
         id: u32,
-        rects: &ViewTransitionElementResourceRects<F>,
+        rects: &ViewTransitionElementResourceRects,
     ) {
         self.main.GetMut(&self.endpoint).NotifyTransitionRequestsFinished(id, rects)
     }
@@ -397,7 +398,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
         owner: PropertyTreesOwnerId,
         completion: CompletionEvent,
         blocking: bool,
-    ) -> Option<(CommitState<F>, ProtectedCommitLease<F>)> {
+    ) -> Option<(CommitState<MainFamily>, ProtectedCommitLease)> {
         let main = self.main.GetMut(&self.endpoint);
         main.WillCommit(self.paint.as_ref(), self.paint.as_ref());
         let state = main.ActivateCommitState(owner);
@@ -430,7 +431,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
     /// LayerTreeHost::WaitForCommitCompletion (layer_tree_host.cc:526-536),
     /// for ProxyMain's blocking commit (proxy_main.cc:563-564).
     pub(crate) fn WaitForCommitCompletion(&self) {
-        MainHostOwner::<F>::Wait(&self.endpoint);
+        MainHostOwner::Wait(&self.endpoint);
     }
 
     /// LayerTreeHost::CommitComplete (layer_tree_host.cc:552-570): retires
@@ -449,7 +450,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
             let mut hosts = CpuMainLayerHosts {
                 host: self.main.GetMut(&self.endpoint),
             };
-            let mut context = LayerContext::<F>::new(&mut hosts, self.paint.as_ref())
+            let mut context = LayerContext::new(&mut hosts, self.paint.as_ref())
                 .WithDerivedServices(self.paint.as_ref());
             pac.Destroy(&mut context);
         }
@@ -458,7 +459,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
     }
 }
 
-impl<F: LayerizeFamily> Drop for LayerizeEngine<F> {
+impl Drop for LayerizeEngine {
     /// The main host may not be freed while the impl side holds the commit
     /// lease (ProxyMain::Stop waits for the impl thread, proxy_main.cc:916-946).
     fn drop(&mut self) {
@@ -468,14 +469,14 @@ impl<F: LayerizeFamily> Drop for LayerizeEngine<F> {
 
 /// The canvas-child raster input (`CanvasChildRecordReplay`) is the CPU
 /// SkRegion recording the raster package downcasts to.
-impl<F: LayerizeFamily<Skia = SkRegion>> LayerizeEngine<F> {
+impl LayerizeEngine {
     /// The default CPU main half: the Skia paint platform services
     /// (`NewCpuMainPaintServices`) with the embedding's feature state, then
     /// the main host and PAC as in `WithPaintServices`.
     pub fn new(
         features: CpuPaintFeatures,
         diagnostics: SkiaPaintDiagnostics,
-        init: MainHostInit<F::MutatorHostHandle>,
+        init: MainHostInit,
     ) -> Result<Self, PaintConfigurationError> {
         let paint = Arc::new(NewCpuMainPaintServices(features, diagnostics)?);
         Ok(Self::WithPaintServices(paint, init))
@@ -508,7 +509,7 @@ impl<F: LayerizeFamily<Skia = SkRegion>> LayerizeEngine<F> {
             host: self.main.GetMut(&self.endpoint),
         };
         let mut context =
-            LayerContext::<F>::new(&mut hosts, self.paint.as_ref()).WithDerivedServices(self.paint.as_ref());
+            LayerContext::new(&mut hosts, self.paint.as_ref()).WithDerivedServices(self.paint.as_ref());
         drop(prepare_trace);
         self.paint.UpdateCompositor(
             self.pac.as_mut().unwrap(),

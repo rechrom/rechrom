@@ -7,7 +7,7 @@ use crate::{
         layer_tree_impl::Color4f,
         pending_layer::*,
     },
-    runtime::types::PaintSkiaBackend,
+    commit::skia_region::SkRegion,
 };
 fn rect(r: paint_artifact::PaintRect) -> RectF {
     RectF::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32)
@@ -87,20 +87,20 @@ impl<B: crate::adapter::main_layer::MainLayerTypes + 'static> paint::artifact::F
         self
     }
 }
-pub trait CpuLoggingCanvasValue<R: PaintSkiaBackend>: CpuPaintCanvas<R> {
+pub trait CpuLoggingCanvasValue: CpuPaintCanvas<SkRegion> {
     fn IntoLog(self: Box<Self>) -> serde_json::Value;
 }
-pub struct CpuLoggingCanvas<R: PaintSkiaBackend>(pub Box<dyn CpuLoggingCanvasValue<R>>);
-impl<R: PaintSkiaBackend> crate::adapter::display_item_list::DisplayCanvas for CpuLoggingCanvas<R> {
+pub struct CpuLoggingCanvas(pub Box<dyn CpuLoggingCanvasValue>);
+impl crate::adapter::display_item_list::DisplayCanvas for CpuLoggingCanvas {
     fn LocalClipBounds(&self) -> Option<Rect> {
         self.0.LocalClipBounds()
     }
 }
-impl<R: PaintSkiaBackend> CpuPaintCanvas<R> for CpuLoggingCanvas<R> {
+impl CpuPaintCanvas<SkRegion> for CpuLoggingCanvas {
     fn Playback(
         &mut self,
-        b: &CpuPaintOpBuffer<R>,
-        p: &mut RasterPlaybackParams<'_, R>,
+        b: &CpuPaintOpBuffer<SkRegion>,
+        p: &mut RasterPlaybackParams<'_, SkRegion>,
         local: bool,
         offsets: Option<&[usize]>,
     ) {
@@ -108,16 +108,15 @@ impl<R: PaintSkiaBackend> CpuPaintCanvas<R> for CpuLoggingCanvas<R> {
     }
 }
 #[derive(Clone)]
-pub struct CpuCanvasChildPaintRecord<R: PaintSkiaBackend> {
+pub struct CpuCanvasChildPaintRecord {
     pub state: Arc<paint_property_tree::PaintCanvasChildState>,
-    pub record: CpuPaintRecord<R>,
+    pub record: CpuPaintRecord<SkRegion>,
 }
-impl<R, B> PendingPaintChunk<B> for PaintChunk
+impl<B> PendingPaintChunk<B> for PaintChunk
 where
-    R: PaintSkiaBackend,
     B: PendingLayerTypes<
-        PropertyTreeState = PropertyTreeState<R>,
-        TransformNode = TransformNode<R>,
+        PropertyTreeState = PropertyTreeState,
+        TransformNode = TransformNode,
         ClientId = usize,
         PaintArtifact = PaintArtifact,
         DisplayItem = DisplayItem,
@@ -126,7 +125,7 @@ where
     fn HasHitTestData(&self) -> bool {
         metadata(self).hit_test_data.is_some()
     }
-    fn PropertiesUnalias(&self) -> PropertyTreeState<R> {
+    fn PropertiesUnalias(&self) -> PropertyTreeState {
         PropertyTreeState::from_source(&self.properties)
     }
     fn client_id(&self) -> usize {
@@ -172,7 +171,7 @@ where
     fn display_item_count(&self) -> usize {
         self.size() as usize
     }
-    fn non_composited_scroll_translation(&self) -> Option<TransformNode<R>> {
+    fn non_composited_scroll_translation(&self) -> Option<TransformNode> {
         metadata(self)
             .hit_test_data
             .as_ref()
@@ -202,7 +201,7 @@ where
     B: PendingLayerTypes<
         PaintChunk = PaintChunk,
         ClientId = usize,
-        DomNodeId = crate::runtime::types::NodeId,
+        DomNodeId = crate::commit::paint::NodeId,
     >,
 {
     fn PaintChunk<'a>(
@@ -215,18 +214,17 @@ where
     fn ClientDebugName(&self, client: usize) -> String {
         self.ClientDebugName(client).to_string()
     }
-    fn ClientOwnerNodeId(&self, client: usize) -> crate::runtime::types::NodeId {
-        crate::runtime::types::NodeId(self.ClientOwnerNodeId(client))
+    fn ClientOwnerNodeId(&self, client: usize) -> crate::commit::paint::NodeId {
+        crate::commit::paint::NodeId(self.ClientOwnerNodeId(client))
     }
     fn PaintChunkCount(&self) -> usize {
         self.chunks.get(&::paint::artifact::artifact_access()).len()
     }
 }
-impl<R, B> PendingDisplayItem<B> for DisplayItem
+impl<B> PendingDisplayItem<B> for DisplayItem
 where
-    R: PaintSkiaBackend,
     B: PendingLayerTypes<
-            TransformNode = TransformNode<R>,
+            TransformNode = TransformNode,
             FilterQuality = FilterQuality,
             DynamicRangeLimit = DynamicRangeLimit,
         > + crate::adapter::solid_color_scrollbar_layer::SolidColorScrollbarLayerTypes<
@@ -301,7 +299,7 @@ where
         let scroll_element_id = self
             .scroll_translation
             .as_ref()
-            .map(|node| TransformNode::<R>::from_arc(node.clone()).ScrollCompositorElementId())
+            .map(|node| TransformNode::from_arc(node.clone()).ScrollCompositorElementId())
             .unwrap_or_default();
         layer.borrow().WithSource(c, |object, c| {
             object

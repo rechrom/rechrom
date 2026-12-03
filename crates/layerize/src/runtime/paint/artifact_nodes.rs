@@ -1,10 +1,9 @@
 //! PAC borrows actual native node/item values and retained record allocations.
 use super::*;
-use crate::{adapter::{paint_artifact_compositor::*},runtime::types::{PaintSkiaBackend,NodeId}};
+use crate::{adapter::{paint_artifact_compositor::*},commit::paint::NodeId};
 use crate::third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache;
-impl<R, B> ArtifactTransformNode<B> for TransformNode<R>
+impl<B> ArtifactTransformNode<B> for TransformNode
 where
-    R: PaintSkiaBackend,
     B: PaintArtifactCompositorTypes<
         TransformNode = Self,
         CompositingReasons = CpuCompositingReasons,
@@ -50,12 +49,11 @@ where
         })
     }
 }
-impl<R, B> ArtifactEffectNode<B> for EffectNode<R>
+impl<B> ArtifactEffectNode<B> for EffectNode
 where
-    R: PaintSkiaBackend,
     B: PaintArtifactCompositorTypes<
-            TransformNode = TransformNode<R>,
-            ClipNode = ClipNode<R>,
+            TransformNode = TransformNode,
+            ClipNode = ClipNode,
             EffectNode = Self,
             CompositingReasons = CpuCompositingReasons,
         > + crate::commit::push_properties::PushPropertiesTypes<NodeId = NodeId>,
@@ -70,12 +68,12 @@ where
             self.node().HasCanvasChildState(a)
         })
     }
-    fn CanvasChildContentTransform(&self) -> TransformNode<R> {
+    fn CanvasChildContentTransform(&self) -> TransformNode {
         read(|a| {
             super::TransformNode::from_arc(self.node().CanvasChildContentTransform(a).clone())
         })
     }
-    fn CanvasChildContentClip(&self) -> ClipNode<R> {
+    fn CanvasChildContentClip(&self) -> ClipNode {
         read(|a| {
             super::ClipNode::from_arc(self.node().CanvasChildContentClip(a).clone())
         })
@@ -101,9 +99,8 @@ where
         })
     }
 }
-impl<R, B> ArtifactScrollNode<B> for ScrollNode<R>
+impl<B> ArtifactScrollNode<B> for ScrollNode
 where
-    R: PaintSkiaBackend,
     B: PaintArtifactCompositorTypes,
 {
     fn UserScrollable(&self) -> bool {
@@ -114,15 +111,14 @@ where
             == paint_property_tree::PaintCompositedScrollingPreference::Preferred
     }
 }
-impl<R, B> ArtifactPropertyState<B> for PropertyTreeState<R>
+impl<B> ArtifactPropertyState<B> for PropertyTreeState
 where
-    R: PaintSkiaBackend,
-    B: PaintArtifactCompositorTypes<ClipNode = ClipNode<R>, EffectNode = EffectNode<R>>,
+    B: PaintArtifactCompositorTypes<ClipNode = ClipNode, EffectNode = EffectNode>,
 {
-    fn SetEffectNode(&mut self, n: EffectNode<R>) {
+    fn SetEffectNode(&mut self, n: EffectNode) {
         self.set_effect(n)
     }
-    fn SetClipNode(&mut self, n: ClipNode<R>) {
+    fn SetClipNode(&mut self, n: ClipNode) {
         self.set_clip(n)
     }
     fn ClearChangedToRoot(&self, s: i32) {
@@ -131,7 +127,7 @@ where
 }
 macro_rules! debug_node {
     ($t:ident) => {
-        impl<R> ArtifactDebugNode for $t<R> {
+        impl ArtifactDebugNode for $t {
             fn DebugPointer(&self) -> String {
                 format!("{:p}", Arc::as_ptr(self.as_arc()))
             }
@@ -141,7 +137,7 @@ macro_rules! debug_node {
         }
     };
 }
-impl<R> ArtifactDebugNode for TransformNode<R> {
+impl ArtifactDebugNode for TransformNode {
     fn DebugPointer(&self) -> String {
         format!("{:p}", Arc::as_ptr(self.as_arc()))
     }
@@ -149,7 +145,7 @@ impl<R> ArtifactDebugNode for TransformNode<R> {
         self.node().ToString()
     }
 }
-impl<R> ArtifactDebugNode for ClipNode<R> {
+impl ArtifactDebugNode for ClipNode {
     fn DebugPointer(&self) -> String {
         format!("{:p}", Arc::as_ptr(self.as_arc()))
     }
@@ -157,7 +153,7 @@ impl<R> ArtifactDebugNode for ClipNode<R> {
         self.node().ToString()
     }
 }
-impl<R> ArtifactDebugNode for EffectNode<R> {
+impl ArtifactDebugNode for EffectNode {
     fn DebugPointer(&self) -> String {
         format!("{:p}", Arc::as_ptr(self.as_arc()))
     }
@@ -165,10 +161,9 @@ impl<R> ArtifactDebugNode for EffectNode<R> {
         self.node().ToString()
     }
 }
-impl<R, B> ArtifactDisplayItem<B> for DisplayItem
+impl<B> ArtifactDisplayItem<B> for DisplayItem
 where
-    R: PaintSkiaBackend,
-    B: PaintArtifactCompositorTypes<TransformNode = TransformNode<R>> + 'static,
+    B: PaintArtifactCompositorTypes<TransformNode = TransformNode> + 'static,
 {
     fn IsForeignLayer(&self) -> bool {
         let t = self.id.r#type.0;
@@ -184,7 +179,7 @@ where
             .Layer()
             .borrow()
     }
-    fn ScrollTranslation(&self) -> Option<TransformNode<R>> {
+    fn ScrollTranslation(&self) -> Option<TransformNode> {
         self.scroll_translation
             .as_ref()
             .map(|n| TransformNode::from_arc(n.clone()))
@@ -208,15 +203,14 @@ where
         D::Other
     }
 }
-impl<R, B> ArtifactCanvasChildPaintRecord<B> for CpuCanvasChildPaintRecord<R>
+impl<B> ArtifactCanvasChildPaintRecord<B> for CpuCanvasChildPaintRecord
 where
-    R: PaintSkiaBackend,
-    B: PaintArtifactCompositorTypes<PaintRecord = CpuPaintRecord<R>>,
+    B: PaintArtifactCompositorTypes<PaintRecord = CpuPaintRecord<SkRegion>>,
 {
-    fn record(&self) -> &CpuPaintRecord<R> {
+    fn record(&self) -> &CpuPaintRecord<SkRegion> {
         &self.record
     }
-    fn record_mut(&mut self) -> &mut CpuPaintRecord<R> {
+    fn record_mut(&mut self) -> &mut CpuPaintRecord<SkRegion> {
         &mut self.record
     }
 }
@@ -249,6 +243,6 @@ where
         self.0.Finalize()
     }
 }
-pub trait CpuCanvasSnapshot<R: PaintSkiaBackend> {
-    fn Snapshot(&self, child: NodeId) -> Option<CpuPaintRecord<R>>;
+pub trait CpuCanvasSnapshot {
+    fn Snapshot(&self, child: NodeId) -> Option<CpuPaintRecord<SkRegion>>;
 }

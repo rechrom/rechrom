@@ -30,8 +30,8 @@ fn element(id: foundation::CompositorElementId) -> ElementId {
 // Source: transform_paint_property_node.h (ScrollNode, Unalias,
 // NearestScrollTranslationNode, ParentScrollTranslationNode, IsIdentity) and
 // paint_property_node.h:159-168 (IsAncestorOf).
-impl TransformNode<SkRegion> {
-    pub fn ScrollNode(&self) -> Option<ScrollNode<SkRegion>> {
+impl TransformNode {
+    pub fn ScrollNode(&self) -> Option<ScrollNode> {
         read(|a| {
             self.node()
                 .state(a)
@@ -59,14 +59,14 @@ impl TransformNode<SkRegion> {
     }
 }
 // Source: clip_paint_property_node.h (UnaliasedParent, PaintClipRect, ClipPath).
-impl ClipNode<SkRegion> {
+impl ClipNode {
     pub fn UnaliasedParent(&self) -> Option<Self> {
         self.parent_handle()
     }
     pub fn PaintClipRect(&self) -> RRectF {
         let r = read(|a| self.node().PaintClipRadii(a));
         RRectF {
-            rect: PendingClipNode::<TransformNode<SkRegion>, usize>::PaintClipRectRect(self),
+            rect: PendingClipNode::<TransformNode, usize>::PaintClipRectRect(self),
             corner_radii: [r.top_left, r.top_right, r.bottom_right, r.bottom_left]
                 .map(|p| Vector2dF::new(p.x as f32, p.y as f32)),
         }
@@ -76,7 +76,7 @@ impl ClipNode<SkRegion> {
     }
 }
 // Source: effect_paint_property_node.h/.cc.
-impl EffectNode<SkRegion> {
+impl EffectNode {
     pub fn UnaliasedParent(&self) -> Option<Self> {
         self.parent_handle()
     }
@@ -151,7 +151,7 @@ impl EffectNode<SkRegion> {
     }
 }
 // Source: scroll_paint_property_node.h.
-impl ScrollNode<SkRegion> {
+impl ScrollNode {
     pub fn Parent(&self) -> Option<Self> {
         self.parent_handle()
     }
@@ -174,7 +174,7 @@ impl ScrollNode<SkRegion> {
     pub fn GetCompositorElementId(&self) -> ElementId {
         element(read(|a| self.node().GetCompositorElementId(a)))
     }
-    pub fn OverflowClipNode(&self) -> Option<ClipNode<SkRegion>> {
+    pub fn OverflowClipNode(&self) -> Option<ClipNode> {
         read(|a| {
             self.node()
                 .OverflowClipNode(a)
