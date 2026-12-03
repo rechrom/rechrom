@@ -133,7 +133,6 @@ const ENGINES: &[Engine] = &[
             "layout_base",
             "layout_invalidation",
             "layout_reuse",
-            "layout_commit",
             "layout_algo_block",
             "layout_algo_inline",
             "layout_algo_flex",

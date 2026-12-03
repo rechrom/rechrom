@@ -159,20 +159,23 @@ fn run_matrix(smoke: bool) {
                     .expect("successful layout has fragments");
                 fragments
             } else {
-                use layout::{testing::{BlockNode, LayoutPassScope}, input::{FragmentationType, ConstraintSpaceBuilder}};
+                use layout::{testing::{BlockNode, LayoutPassScope, LayoutBoundaryCache, LayoutEnvironment, PrepareConstraints, PrepareLayoutObjectTree, PublishLayoutResult}, input::{FragmentationType, ConstraintSpaceBuilder}};
                 let _heap = foundation::LayoutHeapScope::new();
-                let mut environment =
-                    registry.boundary.create_environment.unwrap()(unsafe { &mut *root }, &space);
-                let parent_space = registry.boundary.prepare_constraints.unwrap()(
+                let mut environment = LayoutEnvironment::new(unsafe { &mut *root }, &space);
+                let parent_space = PrepareConstraints(
                     unsafe { &*(*root).GetNode() }.InputStyle(),
                     &space,
                     false,
                 );
-                registry.boundary.prepare_tree.unwrap()(
+                PrepareLayoutObjectTree(
                     unsafe { &mut *root },
                     &space,
                     &parent_space,
                     environment.ReusesPreparedFonts(),
+                    true,
+                    true,
+                    true,
+                    None,
                 );
                 let _pass = LayoutPassScope::new(&registry.algorithms, &registry.objects);
                 let grid = grids[&owner.GetDocument().Node(ids["g0"]).Id()].cast_mut();
@@ -209,10 +212,11 @@ fn run_matrix(smoke: bool) {
                     assert!(!token.is_null(), "expected continuation token");
                     result = node.Layout(&grid_space, token, std::ptr::null(), std::ptr::null());
                 }
-                let fragments = registry.boundary.publish_layout_result.unwrap()(
+                let fragments = PublishLayoutResult(
                     unsafe { &mut *grid.cast() },
                     unsafe { &*result },
                     &space,
+                    &mut LayoutBoundaryCache::default(),
                 );
                 environment.Commit(unsafe { &mut *root });
                 fragments

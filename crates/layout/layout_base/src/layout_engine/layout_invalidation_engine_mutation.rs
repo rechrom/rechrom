@@ -445,8 +445,8 @@ impl EngineMutation for LayoutEngine {
                 resources,
                 clip_resource_version,
             } => {
-                let mut trace = layout_commit::fragment_trace::span(
-                    layout_commit::fragment_trace::TracePhase::PaintStyle,
+                let mut trace = crate::layout_commit::fragment_trace::span(
+                    crate::layout_commit::fragment_trace::TracePhase::PaintStyle,
                 );
                 trace.set(
                     "cached_objects_before",
@@ -493,8 +493,8 @@ impl EngineMutation for LayoutEngine {
                 resources,
                 element,
             } => {
-                let mut trace = layout_commit::fragment_trace::span(
-                    layout_commit::fragment_trace::TracePhase::PaintInput,
+                let mut trace = crate::layout_commit::fragment_trace::span(
+                    crate::layout_commit::fragment_trace::TracePhase::PaintInput,
                 );
                 trace.set(
                     "cached_objects_before",

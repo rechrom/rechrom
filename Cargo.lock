@@ -2580,7 +2580,6 @@ dependencies = [
  "layout_algo_svg",
  "layout_algo_table",
  "layout_base",
- "layout_commit",
  "layout_geometry",
  "layout_style",
  "paint_input_types",
@@ -2755,7 +2754,6 @@ dependencies = [
  "intersection_observer",
  "layout_algo_custom",
  "layout_algo_mathml",
- "layout_commit",
  "layout_geometry",
  "layout_invalidation",
  "layout_reuse",
@@ -2765,13 +2763,6 @@ dependencies = [
  "paint_skia",
  "resize_observer",
  "scroll_snap",
-]
-
-[[package]]
-name = "layout_commit"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
 ]
 
 [[package]]

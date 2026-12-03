@@ -28,8 +28,8 @@ use crate::internal::layout_text::LayoutText;
 use crate::internal::scroll_anchor::ScrollAnchoringAdjustmentScope;
 use crate::internal::text_overflow_post_layout_snapshot::UpdateTextOverflowPostLayoutSnapshots;
 use crate::layout_registry::LayoutRegistry;
-use crate::layout_boundary_support::{LayoutBoundarySupport, LayoutUpdateKind};
-pub use layout_commit::{PaintClientCommit, PaintCommitOutput};
+use crate::layout_boundary_support::LayoutUpdateKind;
+pub use crate::layout_commit::{PaintClientCommit, PaintCommitOutput};
 
 mod layout_invalidation_tree_facts;
 use layout_invalidation_tree_facts::{collect_layout_tree_facts, LayoutTreeFacts};
@@ -356,7 +356,6 @@ pub struct LayoutEngine {
         Option<&'static dyn layout_geometry::shape_coverage::ShapeCoverageRasterizer>,
     algorithms_: LayoutAlgorithmSet,
     objects_: LayoutObjectFactorySet,
-    boundary_: LayoutBoundarySupport,
     boundary_cache_: crate::layout_boundary_support::LayoutBoundaryCache,
     tree_facts_: Option<LayoutTreeFacts>,
     tree_relations_dirty_: bool,
@@ -419,7 +418,6 @@ impl LayoutEngine {
             shape_coverage_: registry.shape_coverage,
             algorithms_: registry.algorithms,
             objects_: registry.objects,
-            boundary_: registry.boundary,
             boundary_cache_: Default::default(),
             tree_facts_: None,
             tree_relations_dirty_: true,
@@ -1017,8 +1015,8 @@ impl LayoutEngine {
     /// which PrePaint reads at each visited object (pre_paint_tree_walk.cc:
     /// 418-436). No document-wide dirty-bit republish.
     pub fn RefreshOutputPrePaintInputs(&mut self, _output: &mut LayoutPaintOutput) {
-        let _trace = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::UpdatePrePaintInputs,
+        let _trace = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::UpdatePrePaintInputs,
         );
         PaintFragmentCursor::AdvancePrePaintInvalidationEpoch();
     }
@@ -1118,14 +1116,11 @@ impl LayoutEngine {
         paint: P,
         editing: Option<&LayoutEditingState>,
     ) -> (LayoutResultHandle, P::Artifact) {
-        layout_commit::CommitPaintResult(
-            &mut PaintCommit {
-                engine: self,
-                editing,
-            },
-            layout,
-            paint,
-        )
+        PaintCommit {
+            engine: self,
+            editing,
+        }
+        .CommitPaintResult(layout, paint)
     }
 
     /// Republish the same source/result owner after Paint proved that its
@@ -1236,7 +1231,6 @@ impl LayoutEngine {
         let registry = LayoutRegistry {
             algorithms: self.algorithms_,
             objects: self.objects_,
-            boundary: self.boundary_,
             shape_coverage: self.shape_coverage_,
         };
         // LocalFrame runs snapshot post-layout state steps after reaching a
@@ -1305,26 +1299,7 @@ impl LayoutEngine {
         InitStringStatics();
         Length::Initialize();
 
-        let (Some(create_environment), Some(prepare_constraints), Some(prepare_tree)) = (
-            self.boundary_.create_environment,
-            self.boundary_.prepare_constraints,
-            self.boundary_.prepare_tree,
-        ) else {
-            std::panic::panic_any(LayoutEngineError::InvalidArgument(
-                "LayoutObject boundary is not installed",
-            ));
-        };
-        let publish_layout_result = if publish {
-            Some(self.boundary_.publish_layout_result.unwrap_or_else(|| {
-                std::panic::panic_any(LayoutEngineError::InvalidArgument(
-                    "layout-result publisher is not installed",
-                ));
-            }))
-        } else {
-            None
-        };
-        let transaction =
-            layout_commit::LayoutCommitTransaction::Begin(|| create_environment(root, space));
+        let transaction = crate::layout_commit::LayoutCommitTransaction::Begin(root, space);
         let root_box = DynamicTo::<LayoutBox>(root as *mut LayoutObject);
         if root_box.is_null() {
             std::panic::panic_any(LayoutEngineError::InvalidArgument(
@@ -1378,7 +1353,11 @@ impl LayoutEngine {
             let _constraints = layout_invalidation::trace_span(
                 layout_invalidation::TracePhase::PrepareConstraints,
             );
-            prepare_constraints(root.StyleRef(), space, facts.contains_annotations)
+            crate::internal::boundary::input::PrepareConstraints(
+                root.StyleRef(),
+                space,
+                facts.contains_annotations,
+            )
         };
         let _layout_pass = LayoutPassScope::new(&self.algorithms_, &self.objects_);
         let _svg_resource_tree =
@@ -1392,7 +1371,7 @@ impl LayoutEngine {
         {
             let _prepare =
                 layout_invalidation::trace_span(layout_invalidation::TracePhase::PrepareTree);
-            prepare_tree(
+            crate::internal::boundary::layout_boundary::PrepareLayoutObjectTree(
                 root,
                 space,
                 &constraints,
@@ -1463,24 +1442,17 @@ impl LayoutEngine {
         // scroll positions the sticky offsets read.
         layout_fragment_sticky_layout_commit::execute_pending_sticky_updates_after_layout(root);
         // BlockNode stores the result on the LayoutBox; the tree owns its lifetime.
-        // Publication uses the same registry callbacks, font bindings and
-        // layout pass as the source result, before committing the environment.
-        let fragments = if let Some(publish_layout_result) = publish_layout_result {
+        // Publication uses the same font bindings and layout pass as the
+        // source result, before committing the environment.
+        let fragments = if publish {
             Some(transaction.Publish(
                 root,
-                |root| {
-                    publish_layout_result(
-                        root,
-                        unsafe { &*result },
-                        space,
-                        &mut self.boundary_cache_,
-                    )
-                },
-                |_| {},
-                |mut environment, root| environment.Commit(root),
+                unsafe { &*result },
+                space,
+                &mut self.boundary_cache_,
             ))
         } else {
-            transaction.Commit(root, |mut environment, root| environment.Commit(root));
+            transaction.Commit(root);
             None
         };
         self.shape_image_inputs_dirty_ = false;

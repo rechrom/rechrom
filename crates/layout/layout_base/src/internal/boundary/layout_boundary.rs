@@ -103,7 +103,6 @@ use crate::internal::relative_utils::ComputeRelativeOffset;
 use crate::internal::shapes::shape_image_services::{ShapeImageResolver, ShapeImageResolverScope};
 use crate::internal::shapes::shape_outside_info::ShapeOutsideInfo;
 use crate::internal::table_borders::EdgeSide;
-use crate::layout_boundary_support::LayoutBoundaryEnvironment;
 
 // Paint export retains an optical axis selected implicitly by the source face.
 const OPTICAL_SIZE_TAG: u32 = u32::from_be_bytes(*b"opsz");
@@ -118,7 +117,7 @@ use layout_algo_inline_text_input_environment::{
     InputHyphenationResolver, InputPhraseBreakResolver, InputTextTransformResolver,
 };
 mod layout_boundary_layout_environment;
-pub(crate) use layout_boundary_layout_environment::LayoutEnvironment;
+pub use layout_boundary_layout_environment::LayoutEnvironment;
 
 mod layout_reuse_font_resolver;
 pub(crate) use layout_reuse_font_resolver::ConstructionFontResolver;

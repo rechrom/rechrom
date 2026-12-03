@@ -1,17 +1,47 @@
-// LayoutEngine's concrete Paint commit backend is reciprocal assembly code:
-// the typed transaction lives in layout_commit, while the engine supplies the
-// source clients and resident fragment owner.
+// LayoutEngine's Paint commit: validate the clients the completed paint used
+// on their source owners and republish the same fragment owner.
+//
+// Source: platform/graphics/paint/paint_controller.cc:127-143
+// (CommitNewDisplayItems validates each used client on its own object) and
+// core/frame/local_frame_view.cc PaintTree (clears the repaint dirty paths
+// after completed paint).
 
 use super::*;
+use crate::layout_commit::{trace_span, TracePhase};
 
 pub(super) struct PaintCommit<'engine, 'caret> {
     pub(super) engine: &'engine mut LayoutEngine,
     pub(super) editing: Option<&'caret LayoutEditingState>,
 }
 
-impl layout_commit::PaintCommitBackend for PaintCommit<'_, '_> {
-    type Layout = LayoutPaintOutput;
-    type Published = LayoutResultHandle;
+impl PaintCommit<'_, '_> {
+    #[inline(never)]
+    pub(super) fn CommitPaintResult<P: PaintCommitOutput>(
+        &mut self,
+        mut layout: LayoutPaintOutput,
+        paint: P,
+    ) -> (LayoutResultHandle, P::Artifact) {
+        let mut trace = trace_span(TracePhase::CommitPaint);
+        let (artifact, commit) = paint.IntoLayoutCommit();
+        trace.set("used_clients", commit.UsedClients().len() as f64);
+        {
+            let _phase = trace_span(TracePhase::ValidateAuxiliaryClients);
+            self.ValidateAuxiliaryClients(&commit);
+        }
+        {
+            let _phase = trace_span(TracePhase::CommitClients);
+            self.CommitClients(&commit, &mut layout);
+        }
+        // Chromium's PaintController commit validates the used clients on the
+        // LayoutObjects themselves; PrePaint certification keeps no copied
+        // client lifecycle to mirror.
+        drop(trace_span(TracePhase::CommitPrePaintInputs));
+        let published = {
+            let _phase = trace_span(TracePhase::PublishPaintResult);
+            self.PublishLayout(layout)
+        };
+        (published, artifact)
+    }
 
     #[inline(never)]
     fn ValidateAuxiliaryClients(&mut self, commit: &PaintClientCommit) {
@@ -54,14 +84,6 @@ impl layout_commit::PaintCommitBackend for PaintCommit<'_, '_> {
                 layer.ClearNeedsRepaintRecursively();
             }
         }
-    }
-
-    #[inline(never)]
-    fn CommitPrePaintInputs(&mut self, commit: &PaintClientCommit) {
-        // Chromium's PaintController commit validates the used clients on the
-        // LayoutObjects themselves; PrePaint certification keeps no copied
-        // client lifecycle to mirror.
-        let _ = commit;
     }
 
     #[inline(never)]

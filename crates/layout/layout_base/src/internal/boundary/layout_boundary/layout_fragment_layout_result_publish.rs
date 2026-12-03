@@ -20,8 +20,8 @@ pub(super) fn install_layout_result_paint_state(
     purpose: LayoutUpdateKind,
     cache: &mut LayoutBoundaryCache,
 ) -> LayoutResultHandle {
-    let mut trace = layout_commit::fragment_trace::span(
-        layout_commit::fragment_trace::TracePhase::InstallLayoutResultPaintState,
+    let mut trace = crate::layout_commit::fragment_trace::span(
+        crate::layout_commit::fragment_trace::TracePhase::InstallLayoutResultPaintState,
     );
     trace.set("cache_warm", (!cache.objects.is_empty()) as u8 as f64);
     // FragmentData list synchronizations the sidecar lookups of the previous
@@ -49,14 +49,14 @@ pub(super) fn install_layout_result_paint_state(
     // A topology mutation cleared the object index.
     let objects_rebuilt = cache.objects.is_empty();
     if objects_rebuilt {
-        let _phase = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::IndexObjects,
+        let _phase = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::IndexObjects,
         );
         EnsureLayoutBoundaryObjectIndex(root, cache);
     }
     let new_paint_state = |result: &LayoutResult| {
-        let _phase = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::NewPaintState,
+        let _phase = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::NewPaintState,
         );
         crate::layout_engine::LayoutPaintState::New(result)
     };
@@ -88,15 +88,15 @@ pub(super) fn install_layout_result_paint_state(
         if let Some(previous) = &cache.fragment_paint_state {
             trace.set("previous_paint_state_refs", Arc::strong_count(previous) as f64);
             if purpose == LayoutUpdateKind::Paint {
-                let _phase = layout_commit::fragment_trace::span(
-                    layout_commit::fragment_trace::TracePhase::InheritPaintState,
+                let _phase = crate::layout_commit::fragment_trace::span(
+                    crate::layout_commit::fragment_trace::TracePhase::InheritPaintState,
                 );
                 state.InheritFrom(previous);
             }
             // Handles of the previous result stay readable; the shared
             // sidecars now bind to this result's owners.
-            let _phase = layout_commit::fragment_trace::span(
-                layout_commit::fragment_trace::TracePhase::SupersedePaintState,
+            let _phase = crate::layout_commit::fragment_trace::span(
+                crate::layout_commit::fragment_trace::TracePhase::SupersedePaintState,
             );
             previous.Supersede();
         }
@@ -108,8 +108,8 @@ pub(super) fn install_layout_result_paint_state(
             .unwrap_or_else(|| new_paint_state(result))
     };
     {
-        let _phase = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::BeginPublication,
+        let _phase = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::BeginPublication,
         );
         paint_state.BeginPublication();
     }
@@ -117,8 +117,8 @@ pub(super) fn install_layout_result_paint_state(
         cache.fragment_identity_result = result_identity;
     }
     {
-        let _phase = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::EnsureStyleIndices,
+        let _phase = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::EnsureStyleIndices,
         );
         EnsureBoundaryStyleIndices(cache);
     }
@@ -133,8 +133,8 @@ pub(super) fn install_layout_result_paint_state(
     // white base backdrop; the outer page supplies whatever is behind the
     // image when the record is replayed.
     let is_document_image = space.document_image_container.is_some();
-    let resources_phase = layout_commit::fragment_trace::span(
-        layout_commit::fragment_trace::TracePhase::BuildPaintResources,
+    let resources_phase = crate::layout_commit::fragment_trace::span(
+        crate::layout_commit::fragment_trace::TracePhase::BuildPaintResources,
     );
     let resources = Arc::new(PaintResources {
         fonts: if purpose == LayoutUpdateKind::Paint {
@@ -175,8 +175,8 @@ pub(super) fn install_layout_result_paint_state(
         // aggregates once from the root PaintLayer before PrePaint consumes
         // them. Doing this from every fragment repeats the same tree walk and
         // makes publication own a second layer lifecycle.
-        let _phase = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::UpdateDescendantDependentFlags,
+        let _phase = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::UpdateDescendantDependentFlags,
         );
         let enclosing_layer = root.EnclosingLayer();
         if !enclosing_layer.is_null() {
@@ -192,8 +192,8 @@ pub(super) fn install_layout_result_paint_state(
     // the values are the Document / LocalFrameView facts Chromium reads,
     // held once per result rather than on every fragment sidecar.
     {
-        let _phase = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::InstallPublication,
+        let _phase = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::InstallPublication,
         );
         let resources_compatible =
             PaintResourcesAreCompatible(paint_state.DocumentResources(), &resources);
@@ -203,8 +203,8 @@ pub(super) fn install_layout_result_paint_state(
     // live identity can appear or disappear.
     let topology_retained = retained_paint_state;
     {
-        let _phase = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::FinishPublication,
+        let _phase = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::FinishPublication,
         );
         // A kept state stays the same sidecar owner for its leases
         // (PaintFragmentLease::SameSidecarOwner); the result each lease
@@ -217,8 +217,8 @@ pub(super) fn install_layout_result_paint_state(
     // handle retains it any more.
     let previous_state = cache.fragment_paint_state.replace(paint_state);
     {
-        let _phase = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::ReleasePaintState,
+        let _phase = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::ReleasePaintState,
         );
         drop(previous_state);
     }

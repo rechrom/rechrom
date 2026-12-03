@@ -3,8 +3,9 @@
 //! dispatch), the fragment tree and its Paint sidecars, editing/caret/selection
 //! geometry, and the `LayoutEngine` boundary. The `layout_algo_*` crates sit
 //! above it and connect through `registration::Register` /
-//! `LayoutAlgorithmSet` / `LayoutObjectFactorySet`; the vocabulary crates
-//! (`layout_invalidation`, `layout_reuse`, `layout_commit`) sit below it.
+//! `LayoutAlgorithmSet` / `LayoutObjectFactorySet`. Invalidation, cache
+//! reuse and result publication are base modules (`layout_invalidation`,
+//! `layout_reuse`, `layout_commit`) that keep their trace names.
 //!
 //! R7a turned base's former link-time pairs into direct calls; the callers'
 //! former `unsafe { Extern(...) }` blocks now wrap safe functions.
@@ -26,7 +27,6 @@ pub mod internal {
     pub mod anchor_scope;
     pub mod anchor_scroll_services;
     pub mod boundary {
-        pub mod registration;
         pub mod control_theme_validation;
         pub mod font_from_selector;
         pub mod input;
@@ -339,6 +339,9 @@ pub mod layout_reuse_package;
 // Completed-client tree traversal is base code (`commit/`); the module name
 // keeps its commit profiler attribution.
 pub mod layout_commit_package;
+// Layout result publication and the Paint client commit receipt (formerly
+// the `layout_commit` crate; keeps the `layout_commit.` trace names).
+pub mod layout_commit;
 
 // Layout boundary object indexing lives in `fragment/`; the module name keeps
 // the `layout_fragment` profiler attribution.

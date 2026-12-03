@@ -38,7 +38,6 @@ pub(super) fn refresh_retained_scroll_geometry(
         let registry = LayoutRegistry {
             algorithms: engine.algorithms_,
             objects: engine.objects_,
-            boundary: engine.boundary_,
             shape_coverage: engine.shape_coverage_,
         };
         registry.RefreshScrollPaintProperties(unsafe { &mut *root }, fragments, true);

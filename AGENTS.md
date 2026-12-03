@@ -200,7 +200,8 @@ applied by the base crate `layout_base` (attach, style binding) → `layout_inva
 `_float`, `_out_of_flow`, `_replaced`, `_svg`, `_forms`, `_list`) →
 the resident fragment tree (base modules of `layout_base`;
 published to Paint and Interaction through `layout::result`) →
-`layout_commit` (typed publication). Shared roots: `layout_geometry`, `layout_style` (the single
+publication (the base `layout_commit` module, which keeps the
+`layout_commit.` trace names). Shared roots: `layout_geometry`, `layout_style` (the single
 `ComputedStyle` owner), `paint_input_types` (plain paint values Layout
 publishes: paint-input schema, `PaintResources`, glyph runs, SVG filter
 geometry, sticky and overscroll values; Paint, Raster,

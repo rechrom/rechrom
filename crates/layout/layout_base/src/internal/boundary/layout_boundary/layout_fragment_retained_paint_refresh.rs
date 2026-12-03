@@ -65,8 +65,8 @@ pub(super) fn refresh_retained_paint_inputs(
             }
         }
     }
-    let mut retained_style_trace = layout_commit::fragment_trace::span(
-        layout_commit::fragment_trace::TracePhase::RefreshRetainedPaintStyle,
+    let mut retained_style_trace = crate::layout_commit::fragment_trace::span(
+        crate::layout_commit::fragment_trace::TracePhase::RefreshRetainedPaintStyle,
     );
     retained_style_trace.set("objects", objects.len() as f64);
     for &object in &objects {

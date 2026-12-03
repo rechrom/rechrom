@@ -1,9 +1,8 @@
-//! Chromium DisplayItemClient commit adapter.
+//! Chromium DisplayItemClient commit traversal.
 //!
-//! A base module mounted as `layout_commit_package`. Keeping the two hot
-//! traversals here gives sampling profiles the same commit owner as their
-//! `layout_commit` trace phases without adding LayoutObject dependencies to
-//! the `layout_commit` vocabulary crate.
+//! A base module mounted as `layout_commit_package`. Keeping the hot
+//! traversal out of line gives sampling profiles the same commit owner as
+//! its `layout_commit` trace phases.
 
 #![allow(non_snake_case)]
 
@@ -43,7 +42,7 @@ pub fn commit_paint_client_state(
 ) {
     let matched_clients = Cell::new(0usize);
     let mut object_count = 0usize;
-    let mut trace = layout_commit::trace_span(layout_commit::TracePhase::CollectClients);
+    let mut trace = crate::layout_commit::trace_span(crate::layout_commit::TracePhase::CollectClients);
     if source_clients > 0 {
         let commit = |client: &DisplayItemClient| {
             let id = client.Id() as u64;

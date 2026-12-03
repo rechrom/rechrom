@@ -184,8 +184,8 @@ pub(super) fn paint_input_plan(
     element: &Option<ElementData>,
 ) -> Option<PaintInputAdmission> {
     use layout_style::style::computed_style_base::{ComputedStyleBase, FieldDifference as F};
-    let mut trace = layout_commit::fragment_trace::span(
-        layout_commit::fragment_trace::TracePhase::ValidatePaintInput,
+    let mut trace = crate::layout_commit::fragment_trace::span(
+        crate::layout_commit::fragment_trace::TracePhase::ValidatePaintInput,
     );
     trace.set("node_id", id as f64);
     let storage = unsafe { &*tree.storage_ };
@@ -397,15 +397,15 @@ pub(super) fn update_paint_input(
             style,
         );
         let layout_style = {
-            let mut trace = layout_commit::fragment_trace::span(
-                layout_commit::fragment_trace::TracePhase::PaintInputFontBinding,
+            let mut trace = crate::layout_commit::fragment_trace::span(
+                crate::layout_commit::fragment_trace::TracePhase::PaintInputFontBinding,
             );
             let layout_style = PreservePaintOnlyFontBinding(style, previous);
             trace.set("copied", (!std::ptr::eq(layout_style, style)) as u8 as f64);
             layout_style
         };
-        let invalidation_trace = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::PaintInputInvalidation,
+        let invalidation_trace = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::PaintInputInvalidation,
         );
         let image_resource_id = record.input.resources.image_resource_id;
         // Chromium's resource client edges are untouched by an ordinary
@@ -449,8 +449,8 @@ pub(super) fn update_paint_input(
             );
         }
         drop(invalidation_trace);
-        let mut envelope_trace = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::PaintInputEnvelope,
+        let mut envelope_trace = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::PaintInputEnvelope,
         );
         let resources_changed = new_resources.is_some();
         if let Some(new_resources) = new_resources {
@@ -502,8 +502,8 @@ pub(super) fn update_paint_input(
         envelope_trace.set("resources_changed", resources_changed as u8 as f64);
         envelope_trace.set("envelopes_copied", envelopes_copied as f64);
         drop(envelope_trace);
-        let node_data_trace = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::PaintInputNodeData,
+        let node_data_trace = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::PaintInputNodeData,
         );
         let element_changed = if record.input.kind == NodeKind::kText {
             record.input.element.is_some()
@@ -535,8 +535,8 @@ pub(super) fn update_paint_input(
         // (PreservePaintOnlyFontBinding), so the resident pair differs from
         // the admitted canonical pair only by that identical binding: the
         // admission's field diff is this replacement's diff.
-        let _set_style_trace = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::PaintInputSetStyle,
+        let _set_style_trace = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::PaintInputSetStyle,
         );
         unsafe { &mut *record.object }.SetStyleWithFieldDiff(layout_style, field_diff);
     }

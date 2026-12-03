@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-const LIFECYCLE_OWNERS: [&str; 3] = ["layout_invalidation", "layout_reuse", "layout_commit"];
+const LIFECYCLE_OWNERS: [&str; 2] = ["layout_invalidation", "layout_reuse"];
 
 fn manifest_section_value<'a>(contents: &'a str, section: &str, key: &str) -> Option<&'a str> {
     let mut current = "";
@@ -61,12 +61,14 @@ fn lifecycle_trace_names_are_declared_only_by_their_owner_package() {
         // publication and Paint-sidecar work. Fragments are base now and
         // that package is gone, but recorded traces, DevTools owner
         // attribution and the diagnostics phase map keep the name, so its
-        // phases are declared only by `layout_commit`'s fragment_trace.rs.
+        // phases are declared only by base's `layout_commit/fragment_trace.rs`.
         (
             "layout_fragment",
-            Path::new("layout_commit/src/fragment_trace.rs"),
+            Path::new("layout_base/src/layout_commit/fragment_trace.rs"),
         ),
-        ("layout_commit", Path::new("layout_commit")),
+        // The former `layout_commit` crate is the base `layout_commit`
+        // module; it keeps its trace names.
+        ("layout_commit", Path::new("layout_base/src/layout_commit")),
     ];
     let mut violations = Vec::new();
     for source in sources {

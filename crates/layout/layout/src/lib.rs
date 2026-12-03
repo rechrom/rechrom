@@ -174,6 +174,13 @@ topic!(
 #[doc(hidden)]
 pub mod testing {
     pub use layout_algo_grid::layout_grid::LayoutGrid;
+    // The base boundary steps of one layout pass, for fixtures that lay out
+    // a subtree by hand.
+    pub use layout_base::internal::boundary::input::PrepareConstraints;
+    pub use layout_base::internal::boundary::layout_boundary::{
+        LayoutEnvironment, PrepareLayoutObjectTree, PublishLayoutResult,
+    };
+    pub use layout_base::layout_boundary_support::LayoutBoundaryCache;
     pub use layout_base::internal::block_node::BlockNode;
     pub use layout_base::internal::hit_test_phase::HitTestPhase;
     pub use layout_base::internal::layout_block_flow::LayoutBlockFlow;
@@ -230,8 +237,9 @@ pub struct LayoutPlatformServices {
 ///     `registration::Register` (the `layout_algo_inline` crate), then
 ///     `layout_algo_block::block_inline_layout::RegisterInlineSupport`, then
 ///     `layout_algo_out_of_flow::registration::Register`
-/// 13. the base boundary, `layout_base`'s
-///     `internal::boundary::registration::Register`
+///
+/// The base boundary (layout environment, constraint and tree preparation,
+/// result publication) is base code that `layout_base` calls directly.
 pub fn CreateLayoutRegistry(services: LayoutPlatformServices) -> LayoutRegistry {
     let mut registry = LayoutRegistry::default();
     layout_algo_block::registration::Register(&mut registry);
@@ -252,6 +260,5 @@ pub fn CreateLayoutRegistry(services: LayoutPlatformServices) -> LayoutRegistry 
         layout_algo_block::block_inline_layout::RegisterInlineSupport(&mut registry);
         layout_algo_out_of_flow::registration::Register(&mut registry);
     }
-    layout_base::internal::boundary::registration::Register(&mut registry);
     registry
 }

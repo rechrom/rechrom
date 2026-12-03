@@ -12,8 +12,8 @@ pub(super) fn refresh_scroll_paint_properties(
     fragments: crate::layout_engine::PaintFragmentCursor<'_>,
     reuse_sticky_constraints: bool,
 ) {
-    let _trace = layout_commit::fragment_trace::span(
-        layout_commit::fragment_trace::TracePhase::RefreshScrollPaintProperties,
+    let _trace = crate::layout_commit::fragment_trace::span(
+        crate::layout_commit::fragment_trace::TracePhase::RefreshScrollPaintProperties,
     );
     let root_ptr: *mut LayoutObject = root;
     let mut object = root_ptr;
