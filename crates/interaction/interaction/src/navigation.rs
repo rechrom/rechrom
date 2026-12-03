@@ -12,7 +12,7 @@ pub use interaction_default::core::navigation_api::navigate_event::{
 pub use interaction_default::core::navigation_api::navigation_activation::NavigationActivation;
 pub use interaction_default::core::navigation_api::navigation_api::{
     NavigationApi, NavigationHistoryEntry, NavigationOptions, NavigationReloadOptions,
-    NavigationRestoreCallback, NavigationTransition, NavigationType,
+    NavigationRestoreCallback, NavigationType,
 };
 pub use interaction_default::core::navigation_api::navigation_api_method_tracker::NavigationResult;
 pub use interaction_default::core::navigation_api::navigation_current_entry_change_event::NavigationCurrentEntryChangeEvent;

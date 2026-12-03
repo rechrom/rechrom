@@ -1379,7 +1379,7 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
         kind: NavigationType,
         current: Option<Rc<dyn NavigationHistoryEntry>>,
         event: &Rc<dyn NavigateEvent>,
-    ) -> Rc<dyn NavigationTransition> {
+    ) -> Rc<NavigationTransitionOwner> {
         let event = event
             .AsAny()
             .downcast_ref::<NavigateEventOwner>()

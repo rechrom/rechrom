@@ -2,7 +2,7 @@
 //! navigation_transition.cc:17-64; ScriptPromiseProperty's world-keyed promises
 //! share one native settlement state and the original Agent's microtask queue.
 use super::{
-    navigation_api::{NavigationHistoryEntry, NavigationTransition, NavigationType},
+    navigation_api::{NavigationHistoryEntry, NavigationType},
     navigation_destination::NavigationDestination,
 };
 use crate::bindings::core::v8::{
@@ -99,29 +99,29 @@ impl NavigationTransitionOwner {
         })
     }
 }
-impl NavigationTransition for NavigationTransitionOwner {
-    fn NavigationType(&self) -> NavigationType {
+impl NavigationTransitionOwner {
+    pub fn NavigationType(&self) -> NavigationType {
         self.navigation_type
     }
-    fn From(&self) -> Option<Rc<dyn NavigationHistoryEntry>> {
+    pub fn From(&self) -> Option<Rc<dyn NavigationHistoryEntry>> {
         self.from.clone()
     }
-    fn Destination(&self) -> Rc<NavigationDestination> {
+    pub fn Destination(&self) -> Rc<NavigationDestination> {
         self.destination.clone()
     }
-    fn Committed(&self, i: &dyn ScriptInvocation) -> Result<ScriptPromise, Value> {
+    pub fn Committed(&self, i: &dyn ScriptInvocation) -> Result<ScriptPromise, Value> {
         self.committed.Promise(i)
     }
-    fn Finished(&self, i: &dyn ScriptInvocation) -> Result<ScriptPromise, Value> {
+    pub fn Finished(&self, i: &dyn ScriptInvocation) -> Result<ScriptPromise, Value> {
         self.finished.Promise(i)
     }
-    fn ResolveCommittedPromise(&self, i: &dyn ScriptInvocation) {
+    pub fn ResolveCommittedPromise(&self, i: &dyn ScriptInvocation) {
         self.committed.Settle(i, Settlement::Resolved);
     }
-    fn ResolveFinishedPromise(&self, i: &dyn ScriptInvocation) {
+    pub fn ResolveFinishedPromise(&self, i: &dyn ScriptInvocation) {
         self.finished.Settle(i, Settlement::Resolved);
     }
-    fn RejectFinishedPromise(&self, i: &dyn ScriptInvocation, error: Value) {
+    pub fn RejectFinishedPromise(&self, i: &dyn ScriptInvocation, error: Value) {
         self.committed
             .Settle(i, Settlement::Rejected(error.clone()));
         self.finished.Settle(i, Settlement::Rejected(error));

@@ -6,6 +6,7 @@
 // this slice never manufactures a successful dispatch when one is absent.
 use super::{
     navigate_event::{NavigateEventEnvironment, NavigateEventOwner},
+    navigation_api_method_tracker::NavigationApiMethodTrackerOwner,
     navigate_event_dispatch_params::*,
 };
 mod methods;
@@ -33,39 +34,6 @@ pub trait NavigationHistoryEntry: ScriptNativeObject {
     fn Key(&self) -> String;
     fn Id(&self) -> String;
     fn CloneForWindow(&self, window: u64) -> Rc<dyn NavigationHistoryEntry>;
-}
-// TODO(I2): one impl (sibling module owner); name the concrete owner.
-pub trait NavigationApiMethodTracker: ScriptNativeObject {
-    fn NavigationResult(&self) -> super::navigation_api_method_tracker::NavigationResult;
-    fn SerializedState(&self) -> Option<Rc<dyn SerializedScriptValue>>;
-    fn SetSerializedState(&self, state: Option<Rc<dyn SerializedScriptValue>>);
-    fn Info(&self) -> Rc<dyn ScriptValue>;
-    fn Key(&self) -> String;
-    fn RejectFinishedPromise(&self, invocation: &dyn ScriptInvocation, error: Rc<dyn ScriptValue>);
-    fn ResolveFinishedPromise(&self, invocation: &dyn ScriptInvocation);
-    fn NotifyAboutTheCommittedToEntry(
-        &self,
-        invocation: &dyn ScriptInvocation,
-        entry: Rc<dyn NavigationHistoryEntry>,
-        load: FrameLoadType,
-    );
-}
-// TODO(I2): one impl (NavigationTransitionOwner); name the concrete owner.
-pub trait NavigationTransition: ScriptNativeObject {
-    fn NavigationType(&self) -> NavigationType;
-    fn From(&self) -> Option<Rc<dyn NavigationHistoryEntry>>;
-    fn Destination(&self) -> Rc<super::navigation_destination::NavigationDestination>;
-    fn Committed(
-        &self,
-        invocation: &dyn ScriptInvocation,
-    ) -> Result<crate::bindings::core::v8::script_promise::ScriptPromise, Rc<dyn ScriptValue>>;
-    fn Finished(
-        &self,
-        invocation: &dyn ScriptInvocation,
-    ) -> Result<crate::bindings::core::v8::script_promise::ScriptPromise, Rc<dyn ScriptValue>>;
-    fn RejectFinishedPromise(&self, invocation: &dyn ScriptInvocation, error: Rc<dyn ScriptValue>);
-    fn ResolveFinishedPromise(&self, invocation: &dyn ScriptInvocation);
-    fn ResolveCommittedPromise(&self, invocation: &dyn ScriptInvocation);
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavigationType {
@@ -235,7 +203,7 @@ pub trait NavigationApiEnvironment {
         kind: NavigationType,
         current: Option<Rc<dyn NavigationHistoryEntry>>,
         event: &Rc<dyn NavigateEvent>,
-    ) -> Rc<dyn NavigationTransition>;
+    ) -> Rc<super::navigation_transition::NavigationTransitionOwner>;
     fn SkeletonLoaderNavigateIfPresent(&self, url: &str);
     fn SkeletonLoaderCancelIfPresent(&self);
     fn StartNavigationPreviewIfNeeded(&self);
@@ -251,11 +219,11 @@ struct State {
     entries: Vec<Rc<dyn NavigationHistoryEntry>>,
     keys: HashMap<String, usize>,
     current_index: Option<usize>,
-    ongoing_tracker: Option<Rc<dyn NavigationApiMethodTracker>>,
-    upcoming_non_traverse: Option<Rc<dyn NavigationApiMethodTracker>>,
-    upcoming_traverse: HashMap<String, Rc<dyn NavigationApiMethodTracker>>,
+    ongoing_tracker: Option<Rc<NavigationApiMethodTrackerOwner>>,
+    upcoming_non_traverse: Option<Rc<NavigationApiMethodTrackerOwner>>,
+    upcoming_traverse: HashMap<String, Rc<NavigationApiMethodTrackerOwner>>,
     ongoing_event: Option<Rc<dyn NavigateEvent>>,
-    transition: Option<Rc<dyn NavigationTransition>>,
+    transition: Option<Rc<super::navigation_transition::NavigationTransitionOwner>>,
     restore_callbacks: Vec<Rc<dyn NavigationRestoreCallback>>,
 }
 pub struct NavigationApi {
@@ -502,13 +470,13 @@ impl NavigationApi {
             }
         });
     }
-    pub fn SetUpcomingNonTraverseTracker(&self, tracker: Rc<dyn NavigationApiMethodTracker>) {
+    pub fn SetUpcomingNonTraverseTracker(&self, tracker: Rc<NavigationApiMethodTrackerOwner>) {
         self.state.borrow_mut().upcoming_non_traverse = Some(tracker);
     }
     pub fn SetUpcomingTraverseTracker(
         &self,
         key: String,
-        tracker: Rc<dyn NavigationApiMethodTracker>,
+        tracker: Rc<NavigationApiMethodTrackerOwner>,
     ) {
         self.state
             .borrow_mut()
@@ -577,7 +545,7 @@ impl NavigationApi {
         let destination_state = if let Some(item) = &params.destination_item {
             item.NavigationApiState()
         } else if let Some(tracker) = &tracker {
-            tracker.SerializedState()
+            tracker.GetSerializedState()
         } else if navigation_type == NavigationType::Reload {
             e.CurrentHistoryItem().NavigationApiState()
         } else {
@@ -616,7 +584,7 @@ impl NavigationApi {
             .borrow()
             .ongoing_tracker
             .clone()
-            .map(|t| t.Info());
+            .map(|t| t.GetInfo());
         let init = NavigateEventInit {
             navigation_type,
             destination: params.clone(),
@@ -749,7 +717,7 @@ impl NavigationApi {
             for tracker in trackers {
                 self.TraverseCancelled(
                     invocation,
-                    &tracker.Key(),
+                    tracker.GetKey(),
                     TraverseCancelledReason::AbortedBeforeCommit,
                 );
             }
@@ -811,7 +779,7 @@ impl NavigationApi {
             .borrow()
             .ongoing_tracker
             .clone()
-            .and_then(|tracker| tracker.SerializedState())
+            .and_then(|tracker| tracker.GetSerializedState())
     }
     pub fn HasOngoingMethodTracker(&self) -> bool {
         self.state.borrow().ongoing_tracker.is_some()

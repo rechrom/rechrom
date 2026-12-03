@@ -106,39 +106,6 @@ impl NavigationApiMethodTrackerOwner {
         self.serialized_state.borrow_mut().take();
     }
 }
-
-impl super::navigation_api::NavigationApiMethodTracker for NavigationApiMethodTrackerOwner {
-    fn NavigationResult(&self) -> NavigationResult {
-        self.result.clone()
-    }
-    fn SerializedState(&self) -> Option<Rc<dyn SerializedScriptValue>> {
-        self.GetSerializedState()
-    }
-    fn SetSerializedState(&self, state: Option<Rc<dyn SerializedScriptValue>>) {
-        self.SetSerializedState(state);
-    }
-    fn Info(&self) -> Value {
-        self.GetInfo()
-    }
-    fn Key(&self) -> String {
-        self.GetKey().to_owned()
-    }
-    fn RejectFinishedPromise(&self, i: &dyn ScriptInvocation, error: Value) {
-        self.RejectFinishedPromise(i, error);
-    }
-    fn ResolveFinishedPromise(&self, i: &dyn ScriptInvocation) {
-        self.ResolveFinishedPromise(i);
-    }
-    fn NotifyAboutTheCommittedToEntry(
-        &self,
-        i: &dyn ScriptInvocation,
-        entry: Rc<dyn NavigationHistoryEntry>,
-        load: FrameLoadType,
-    ) {
-        self.NotifyAboutTheCommittedToEntry(i, entry, load);
-    }
-}
-
 impl ScriptNativeObject for NavigationApiMethodTrackerOwner {
     fn AsAny(&self) -> &dyn std::any::Any {
         self

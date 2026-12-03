@@ -32,7 +32,7 @@ use interaction::navigation::{
     NavigationDestination, NavigationFocusReset, NavigationHandler, NavigationHistoryBehavior,
     NavigationHistoryEntry, NavigationHistoryEntryOwner, NavigationInterceptOptions,
     NavigationNavigateOptions, NavigationOptions, NavigationReloadOptions,
-    NavigationScrollBehavior, NavigationTransition, NavigationTransitionOwner, NavigationType,
+    NavigationScrollBehavior, NavigationTransitionOwner, NavigationType,
 };
 use interaction::script::{
     ScriptInvocation, ScriptNativeObject, Value,
