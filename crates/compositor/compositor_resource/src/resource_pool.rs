@@ -601,7 +601,6 @@ pub struct ResourcePool {
     max_resource_count_: usize,
     max_memory_usage_bytes_: usize,
     next_resource_unique_id_: usize,
-    tracing_track_: Box<dyn PoolTracingTrack>,
     tracing_id_: i32,
     disallow_non_exact_reuse_: bool,
     resource_expiration_delay_: TimeDelta,
@@ -624,8 +623,9 @@ impl ResourcePool {
         expiration_delay: TimeDelta,
         disallow_non_exact_reuse: bool,
     ) -> Self {
-        let tracing_id = services.GetNextGlobalTraceId() as i32;
-        let tracing_track = services.RegisterTracingTrack("ResourcePool", tracing_id, true);
+        // tracing_track_ (cc/resources/resource_pool.h:488) registers the perfetto
+        // track of the TRACE_COUNTERs; TraceCounter names that track by tracing_id_.
+        let tracing_id = GetNextGlobalTraceId() as i32;
         let clock = services.DefaultTickClock();
         let result = Self {
             lifetime_: Arc::new(()),
@@ -647,7 +647,6 @@ impl ResourcePool {
             max_resource_count_: 0,
             max_memory_usage_bytes_: 0,
             next_resource_unique_id_: 1,
-            tracing_track_: tracing_track,
             tracing_id_: tracing_id,
             disallow_non_exact_reuse_: disallow_non_exact_reuse,
             resource_expiration_delay_: expiration_delay,
@@ -947,8 +946,7 @@ impl ResourcePool {
         self.OnResourceReleased(callback.unique_id, sync_token, lost);
     }
     pub fn OnResourceReleased(&mut self, unique_id: usize, sync_token: &RasterSyncToken, lost: bool) {
-        let services = Arc::clone(&self.services_);
-        let _trace = services.Trace(ResourcePoolTraceEvent::OnResourceReleased);
+        let _trace = TraceResourcePool(ResourcePoolTraceEvent::OnResourceReleased);
         debug_assert!(!self.in_use_resources_.contains_key(&unique_id));
         let busy_it = self
             .busy_resources_
@@ -1018,9 +1016,8 @@ impl ResourcePool {
     // Source: cc/resources/resource_pool.h:317
     // Source: cc/resources/resource_pool.cc:505-518
     pub fn NotifyOfViewportSizeChange(&mut self, old_size: Size, new_size: Size) {
-        let services = Arc::clone(&self.services_);
-        let _trace = services
-            .Trace(ResourcePoolTraceEvent::NotifyOfViewportSizeChange { old_size, new_size });
+        let _trace =
+            TraceResourcePool(ResourcePoolTraceEvent::NotifyOfViewportSizeChange { old_size, new_size });
         if self.services_.InvalidateResourcesOnSizeChange() {
             self.InvalidateResources();
         }
@@ -1028,8 +1025,7 @@ impl ResourcePool {
     // Source: cc/resources/resource_pool.h:279-282
     // Source: cc/resources/resource_pool.cc:520-535
     pub fn InvalidateResources(&mut self) {
-        let services = Arc::clone(&self.services_);
-        let _trace = services.Trace(ResourcePoolTraceEvent::InvalidateResources);
+        let _trace = TraceResourcePool(ResourcePoolTraceEvent::InvalidateResources);
         self.unused_resources_by_size_.clear();
         while !self.unused_resources_.is_empty() {
             debug_assert!(

@@ -12,7 +12,7 @@ use compositor_trees::cc::trees::layer_tree_host_impl::services::HostUIResourceR
 use compositor_trees::cc::trees::layer_tree_impl::services::ResourceId;
 use crate::cc::resources::resource_pool::ResourcePool;
 use compositor_resource::resource_pool_boundary::{
-    ResourcePoolId, ResourcePoolReleaseCallback, ResourceSyncToken,
+    ResourcePoolId, ResourcePoolReleaseCallback,
 };
 use compositor_resource::client_resource_lifecycle::{
     ApplyReturnedClientResources, ClientResourceImport, DrainClientResourcesForShutdown,
@@ -37,7 +37,7 @@ struct Imported {
     returned_sync_token: RasterSyncToken,
     returned_lost: bool,
 }
-impl ClientResourceImport<RasterSyncToken> for Imported {
+impl ClientResourceImport for Imported {
     fn ExportedCount(&self) -> i32 {
         self.exported_count
     }
