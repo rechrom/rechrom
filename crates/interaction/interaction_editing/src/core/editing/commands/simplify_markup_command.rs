@@ -5,7 +5,7 @@ use crate::core::editing::commands::structural_editing_context::StructuralComman
 #[allow(unused_imports)]
 use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
-    paragraph_editing_context::EditResult, 
+    paragraph_editing_context::EditResult,
 };
 use crate::core::editing::text_offset_mapping::NextNode;
 // SimplifyMarkupCommand's leaves are inherent methods of StructuralCommand (ime/local_input_method_controller/typing/structural/replacement_style.rs).

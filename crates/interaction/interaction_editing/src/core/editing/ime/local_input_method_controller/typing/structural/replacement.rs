@@ -6,7 +6,7 @@ use super::*;
 use crate::core::editing::commands::replace_selection_command::{
     self as source, ReplaceSelectionCommand, ReplaceSelectionOptions,
     ReplacementApplyError, ReplacementFragment, ReplacementPreparationContext,
-    ReplacementRange, 
+    ReplacementRange,
 };
 impl StructuralCommand {
     pub(crate) fn IsStyledInlineHTMLElement(&self, node: u64) -> EditResult<bool> {

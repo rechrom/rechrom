@@ -4,6 +4,10 @@
 use crate::core::editing::commands::structural_editing_context::StructuralCommand;
 #[allow(unused_imports)]
 use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
+use crate::core::editing::{
+    editing_owners::ImeTypingSelection,
+    ime::local_input_method_controller::TypingHost,
+};
 use super::{
     composite_edit_command::CompositeEditCommand, edit_command::PasswordEchoBehavior,
     undo_step::UndoStep,
@@ -26,61 +30,8 @@ pub const kSmartDelete: u32 = 1 << 2;
 pub trait TypingSelection: Clone + PartialEq {
     fn IsCaret(&self) -> bool;
 }
-// TODO(I2): one impl (the typing Host / History). TypingCommand and UndoStep
-// are generic over the selection value (TypingSelection has two impls), so
-// making them concrete needs a compiler pass.
-pub trait TypingCommandHost<S: TypingSelection> {
-    fn LastEditCommandIs(&self, command: &Rc<CompositeEditCommand<S>>) -> bool;
-    fn IsValid(&self, selection: &S) -> bool;
-    fn CompositeBirthSelection(&self) -> (S, S);
-    fn EditingUseDomPositionApiEnabled(&self) -> bool;
-    fn BeforeTextInserted(&self, text: &[u16], selection: &S) -> Option<Vec<u16>>;
-    fn DispatchTextInput(&self, text: &[u16]) -> bool;
-    fn PrepareForInsertion(&self);
-    fn InsertTextRun(
-        &self,
-        text: &[u16],
-        selection: &S,
-        select: bool,
-        incremental: bool,
-        command: &Rc<CompositeEditCommand<S>>,
-        echo: PasswordEchoBehavior,
-        rebalance_all: bool,
-    ) -> Option<S>;
-    fn InsertParagraphSeparator(
-        &self,
-        selection: &S,
-        command: &Rc<CompositeEditCommand<S>>,
-    ) -> Option<S>;
-    fn InsertLineBreak(&self, selection: &S, command: &Rc<CompositeEditCommand<S>>) -> Option<S>;
-    fn InsertParagraphSeparatorInQuotedContent(
-        &self,
-        selection: &S,
-        command: &Rc<CompositeEditCommand<S>>,
-    ) -> Option<S>;
-    fn SelectionStartsInTableStructure(
-        &self,
-        selection: &S,
-        command: &Rc<CompositeEditCommand<S>>,
-    ) -> bool;
-    fn SelectionStart(&self, selection: &S) -> Option<usize>;
-    fn SelectInsertedRange(&self, start: usize, end: &S) -> S;
-    fn DeleteSelection(
-        &self,
-        selection: &S,
-        command: &Rc<CompositeEditCommand<S>>,
-        smart: bool,
-    ) -> Option<S>;
-    fn AppliedEditing(
-        &self,
-        selection: &S,
-        command: &Rc<CompositeEditCommand<S>>,
-        input_type: InputType,
-        text: Option<&[u16]>,
-        composing: bool,
-        preserves_typing_style: bool,
-    );
-}
+// TypingCommand's frame leaves are inherent methods of the IME typing Host
+// (ime/local_input_method_controller/typing.rs), TypingCommand's only frame.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CommandType {
     InsertText,
@@ -159,15 +110,6 @@ impl<S: TypingSelection> Default for TypingCommand<S> {
     }
 }
 impl<S: TypingSelection> TypingCommand<S> {
-    pub(super) fn LastOpen(
-        &self,
-        host: &dyn TypingCommandHost<S>,
-    ) -> Option<Rc<TypingCommandState<S>>> {
-        self.last
-            .borrow()
-            .clone()
-            .filter(|command| command.open.get() && host.LastEditCommandIs(&command.composite))
-    }
     pub fn CloseTyping(&self) {
         if let Some(command) = self.last.borrow().as_ref() {
             command.open.set(false);
@@ -202,10 +144,23 @@ impl<S: TypingSelection> TypingCommand<S> {
             .as_ref()
             .map(|command| command.composite.EnsureUndoStep())
     }
+}
+// typing_command.cc members over the frame: TypingCommand runs on the IME
+// typing Host (the only TypingCommand frame).
+impl TypingCommand<ImeTypingSelection> {
+    pub(super) fn LastOpen(
+        &self,
+        host: &TypingHost<'_, '_>,
+    ) -> Option<Rc<TypingCommandState<ImeTypingSelection>>> {
+        self.last
+            .borrow()
+            .clone()
+            .filter(|command| command.open.get() && host.LastEditCommandIs(&command.composite))
+    }
     pub fn UpdateSelectionIfDifferentFromCurrentSelection(
         &self,
-        host: &dyn TypingCommandHost<S>,
-        selection: &S,
+        host: &TypingHost<'_, '_>,
+        selection: &ImeTypingSelection,
         update_dom: bool,
     ) {
         if let Some(command) = self.LastOpen(host) {
@@ -221,9 +176,9 @@ impl<S: TypingSelection> TypingCommand<S> {
     }
     pub(super) fn TypingAddedToOpenCommand(
         &self,
-        host: &dyn TypingCommandHost<S>,
-        command: &Rc<TypingCommandState<S>>,
-        ending: &S,
+        host: &TypingHost<'_, '_>,
+        command: &Rc<TypingCommandState<ImeTypingSelection>>,
+        ending: &ImeTypingSelection,
         kind: CommandType,
         data: Option<&[u16]>,
     ) {
@@ -254,9 +209,9 @@ impl<S: TypingSelection> TypingCommand<S> {
     }
     pub fn InsertText(
         &self,
-        host: &dyn TypingCommandHost<S>,
+        host: &TypingHost<'_, '_>,
         text: &[u16],
-        selection: &S,
+        selection: &ImeTypingSelection,
         select: bool,
         composition: TextCompositionType,
         incremental: bool,
@@ -413,23 +368,23 @@ impl<S: TypingSelection> TypingCommand<S> {
         }
         true
     }
-    pub fn InsertLineBreak(&self, host: &dyn TypingCommandHost<S>, selection: &S) -> bool {
+    pub fn InsertLineBreak(&self, host: &TypingHost<'_, '_>, selection: &ImeTypingSelection) -> bool {
         self.InsertNewline(host, selection, CommandType::InsertLineBreak)
     }
-    pub fn InsertParagraphSeparator(&self, host: &dyn TypingCommandHost<S>, selection: &S) -> bool {
+    pub fn InsertParagraphSeparator(&self, host: &TypingHost<'_, '_>, selection: &ImeTypingSelection) -> bool {
         self.InsertNewline(host, selection, CommandType::InsertParagraph)
     }
     pub fn InsertParagraphSeparatorInQuotedContent(
         &self,
-        host: &dyn TypingCommandHost<S>,
-        selection: &S,
+        host: &TypingHost<'_, '_>,
+        selection: &ImeTypingSelection,
     ) -> bool {
         self.InsertNewline(host, selection, CommandType::InsertQuotedParagraph)
     }
     fn InsertNewline(
         &self,
-        host: &dyn TypingCommandHost<S>,
-        selection: &S,
+        host: &TypingHost<'_, '_>,
+        selection: &ImeTypingSelection,
         mut kind: CommandType,
     ) -> bool {
         if !host.IsValid(selection) {
@@ -473,8 +428,8 @@ impl<S: TypingSelection> TypingCommand<S> {
     // Source typing_command.cc:225-246,249-267,662-704.
     pub fn DeleteSelection(
         &self,
-        host: &dyn TypingCommandHost<S>,
-        selection: &S,
+        host: &TypingHost<'_, '_>,
+        selection: &ImeTypingSelection,
         smart: bool,
     ) -> bool {
         if selection.IsCaret() || !host.IsValid(selection) {
@@ -518,9 +473,9 @@ pub fn NormalizeTextForInsertionBorrowed(text: &[u16]) -> std::borrow::Cow<'_, [
     crate::platform::wtf::text::line_ending::NormalizeLineEndingsToLf(text)
 }
 
-fn CanAppendNewLineFeedToSelection<S: TypingSelection>(
-    host: &dyn TypingCommandHost<S>,
-    selection: &S,
+fn CanAppendNewLineFeedToSelection(
+    host: &TypingHost<'_, '_>,
+    selection: &ImeTypingSelection,
 ) -> Option<bool> {
     let text = host.BeforeTextInserted(&[10], selection)?;
     host.IsValid(selection).then_some(!text.is_empty())
@@ -617,65 +572,10 @@ pub enum DeletionGeometryAction<S> {
     Delete { selection: S, after_undo: S },
 }
 
-// TODO(I2): one impl (the typing Host / History). TypingCommand and UndoStep
-// are generic over the selection value (TypingSelection has two impls), so
-// making them concrete needs a compiler pass.
-/// Call-scoped command leaves. Each geometry stage lends the current resident
-/// output and releases it before an effect can synchronously mutate the DOM.
-/// Composite/Editor/undo identity stays on the original command owner.
-pub trait TypingDeletionContext<S: TypingSelection + SelectionValue> {
-    type Node: Clone + PartialEq;
-    type ScrollAnchorSuppression;
-    fn HasFrame(&self) -> bool;
-    fn IsSelectionDirectional(&self) -> bool;
-    fn UpdateStyleAndLayoutForEditing(&self);
-    fn RawDOMSelection(&self, selection: &S) -> VisibleSelection<Self::Node>;
-    fn SelectionAnchorContainer(&self, selection: &S) -> Option<Self::Node>;
-    fn ShouldUndoOfDeleteSelectText(&self) -> bool;
-    fn SuppressScrollAnchoring(&self, anchor: Option<&Self::Node>)
-        -> Self::ScrollAnchorSuppression;
-    fn BreakOutOfEmptyMailBlockquotedParagraph(
-        &self,
-        command: &Rc<CompositeEditCommand<S>>,
-    ) -> EditResult<bool>;
-    fn BreakOutOfEmptyListItem(&self, command: &Rc<CompositeEditCommand<S>>) -> EditResult<bool>;
-    fn MakeEditableRootEmpty(&self, command: &Rc<CompositeEditCommand<S>>) -> EditResult<bool>;
-    fn BeginBackwardDeletionGeometry(
-        &self,
-        ending: &S,
-        directional: bool,
-        granularity: G,
-        kill_ring: bool,
-    ) -> EditResult<BackwardDeletionGeometry<Self::Node>>;
-    fn BackwardDeletionNeedsEmptyRoot(
-        &self,
-        geometry: &BackwardDeletionGeometry<Self::Node>,
-    ) -> EditResult<bool>;
-    fn FinishBackwardDeletionGeometry(
-        &self,
-        geometry: BackwardDeletionGeometry<Self::Node>,
-        ending: &S,
-        starting: &S,
-        granularity: G,
-    ) -> EditResult<DeletionGeometryAction<S>>;
-    fn ForwardDeletionGeometry(
-        &self,
-        ending: &S,
-        starting: &S,
-        directional: bool,
-        granularity: G,
-        kill_ring: bool,
-    ) -> EditResult<DeletionGeometryAction<S>>;
-    fn AddToKillRing(&self, selection: &S) -> EditResult;
-    fn NotifyAccessibilityOfDeletionInTextField(&self, selection: &S);
-    fn DeleteSelectionIfRange(
-        &self,
-        selection: &S,
-        command: &Rc<CompositeEditCommand<S>>,
-        smart: bool,
-        expand_special: bool,
-    ) -> EditResult<S>;
-}
+// TypingCommand's call-scoped deletion leaves are inherent methods of the IME
+// typing Host (ime/local_input_method_controller/typing/deletion.rs). Each
+// geometry stage lends the current resident output and releases it before an
+// effect can synchronously mutate the DOM.
 fn start<C: VisiblePositionContext + EditableBoundaryContext>(
     ctx: &C,
     s: &VisibleSelection<C::Node>,
@@ -743,15 +643,15 @@ fn range<N: Clone + PartialEq>(s: &VisibleSelection<N>) -> bool {
 fn caret<N: Clone + PartialEq>(s: &VisibleSelection<N>) -> bool {
     !s.anchor.IsNull() && s.anchor == s.focus
 }
-impl<S: TypingSelection + SelectionValue> TypingCommand<S> {
+impl TypingCommand<ImeTypingSelection> {
     /// Static DeleteKeyPressed/ForwardDeleteKeyPressed entry points retain the
     /// source asymmetry: backward character deletion only coalesces DeleteKey;
     /// forward character deletion can reuse any still-open TypingCommand.
-    pub fn DeleteKeyPressed<C: TypingDeletionContext<S>>(
+    pub fn DeleteKeyPressed(
         &self,
-        host: &dyn TypingCommandHost<S>,
-        ctx: &C,
-        current: &S,
+        host: &TypingHost<'_, '_>,
+        ctx: &TypingHost<'_, '_>,
+        current: &ImeTypingSelection,
         options: u32,
         granularity: G,
         forward: bool,
@@ -807,12 +707,12 @@ impl<S: TypingSelection + SelectionValue> TypingCommand<S> {
             self.BackwardDeleteInternal(host, ctx, &command, granularity, options & kKillRing != 0)
         }
     }
-    fn PublishDeletion<C: TypingDeletionContext<S>>(
+    fn PublishDeletion(
         &self,
-        host: &dyn TypingCommandHost<S>,
-        ctx: &C,
-        command: &Rc<TypingCommandState<S>>,
-        selection: S,
+        host: &TypingHost<'_, '_>,
+        ctx: &TypingHost<'_, '_>,
+        command: &Rc<TypingCommandState<ImeTypingSelection>>,
+        selection: ImeTypingSelection,
         forward: bool,
     ) {
         if !ctx.HasFrame() {
@@ -830,13 +730,13 @@ impl<S: TypingSelection + SelectionValue> TypingCommand<S> {
             None,
         );
     }
-    fn DeleteInternalSelection<C: TypingDeletionContext<S>>(
+    fn DeleteInternalSelection(
         &self,
-        host: &dyn TypingCommandHost<S>,
-        ctx: &C,
-        command: &Rc<TypingCommandState<S>>,
-        to_delete: &S,
-        after_undo: &S,
+        host: &TypingHost<'_, '_>,
+        ctx: &TypingHost<'_, '_>,
+        command: &Rc<TypingCommandState<ImeTypingSelection>>,
+        to_delete: &ImeTypingSelection,
+        after_undo: &ImeTypingSelection,
         kill_ring: bool,
         forward: bool,
     ) -> EditResult {
@@ -871,12 +771,12 @@ impl<S: TypingSelection + SelectionValue> TypingCommand<S> {
         self.PublishDeletion(host, ctx, command, ending, forward);
         Ok(())
     }
-    fn ApplyDeletionGeometry<C: TypingDeletionContext<S>>(
+    fn ApplyDeletionGeometry(
         &self,
-        host: &dyn TypingCommandHost<S>,
-        ctx: &C,
-        command: &Rc<TypingCommandState<S>>,
-        action: DeletionGeometryAction<S>,
+        host: &TypingHost<'_, '_>,
+        ctx: &TypingHost<'_, '_>,
+        command: &Rc<TypingCommandState<ImeTypingSelection>>,
+        action: DeletionGeometryAction<ImeTypingSelection>,
         kill_ring: bool,
         forward: bool,
     ) -> EditResult {
@@ -904,11 +804,11 @@ impl<S: TypingSelection + SelectionValue> TypingCommand<S> {
             ),
         }
     }
-    fn BackwardDeleteInternal<C: TypingDeletionContext<S>>(
+    fn BackwardDeleteInternal(
         &self,
-        host: &dyn TypingCommandHost<S>,
-        ctx: &C,
-        command: &Rc<TypingCommandState<S>>,
+        host: &TypingHost<'_, '_>,
+        ctx: &TypingHost<'_, '_>,
+        command: &Rc<TypingCommandState<ImeTypingSelection>>,
         granularity: G,
         kill_ring: bool,
     ) -> EditResult {
@@ -969,11 +869,11 @@ impl<S: TypingSelection + SelectionValue> TypingCommand<S> {
         )?;
         self.ApplyDeletionGeometry(host, ctx, command, action, kill_ring, false)
     }
-    fn ForwardDeleteInternal<C: TypingDeletionContext<S>>(
+    fn ForwardDeleteInternal(
         &self,
-        host: &dyn TypingCommandHost<S>,
-        ctx: &C,
-        command: &Rc<TypingCommandState<S>>,
+        host: &TypingHost<'_, '_>,
+        ctx: &TypingHost<'_, '_>,
+        command: &Rc<TypingCommandState<ImeTypingSelection>>,
         granularity: G,
         kill_ring: bool,
     ) -> EditResult {

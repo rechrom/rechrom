@@ -5,7 +5,6 @@ use super::*;
 use crate::core::editing::commands::{
     composite_edit_command::CompositeEditCommand,
     edit_command::PasswordEchoBehavior,
-    typing_command::TypingCommandHost,
 };
 mod deletion;
 mod structural;
@@ -75,8 +74,8 @@ impl Host<'_, '_> {
         structural::Replace(self, text, selection, select, command)
     }
 }
-impl TypingCommandHost<ImeTypingSelection> for Host<'_, '_> {
-    fn LastEditCommandIs(&self, command: &Rc<CompositeEditCommand<ImeTypingSelection>>) -> bool {
+impl Host<'_, '_> {
+    pub(crate) fn LastEditCommandIs(&self, command: &Rc<CompositeEditCommand<ImeTypingSelection>>) -> bool {
         self.commands
             .selection
             .editor
@@ -86,7 +85,7 @@ impl TypingCommandHost<ImeTypingSelection> for Host<'_, '_> {
             .as_ref()
             .is_some_and(|last| Rc::ptr_eq(last, command))
     }
-    fn IsValid(&self, selection: &ImeTypingSelection) -> bool {
+    pub(crate) fn IsValid(&self, selection: &ImeTypingSelection) -> bool {
         let owner = self.commands.document.borrow();
         let document = owner.GetDocument();
         [selection.0.anchor, selection.0.focus]
@@ -98,14 +97,14 @@ impl TypingCommandHost<ImeTypingSelection> for Host<'_, '_> {
                     .is_some_and(|index| document.IsConnectedToDocument(index))
             })
     }
-    fn CompositeBirthSelection(&self) -> (ImeTypingSelection, ImeTypingSelection) {
+    pub(crate) fn CompositeBirthSelection(&self) -> (ImeTypingSelection, ImeTypingSelection) {
         let selection = ImeTypingSelection(self.Frame().Current().expect("live IME selection"));
         (selection.clone(), selection)
     }
-    fn EditingUseDomPositionApiEnabled(&self) -> bool {
+    pub(crate) fn EditingUseDomPositionApiEnabled(&self) -> bool {
         foundation::RuntimeEnabledFeatures::EditingUseDomPositionApiEnabled()
     }
-    fn BeforeTextInserted(&self, text: &[u16], selection: &ImeTypingSelection) -> Option<Vec<u16>> {
+    pub(crate) fn BeforeTextInserted(&self, text: &[u16], selection: &ImeTypingSelection) -> Option<Vec<u16>> {
         // TypingCommand::InsertText dispatches BeforeTextInsertedEvent at the
         // root editable element. Its native default handler filters input and
         // textarea text before the command mutates the inner editor; this is
@@ -152,7 +151,7 @@ impl TypingCommandHost<ImeTypingSelection> for Host<'_, '_> {
         }
         Some(text)
     }
-    fn DispatchTextInput(&self, text: &[u16]) -> bool {
+    pub(crate) fn DispatchTextInput(&self, text: &[u16]) -> bool {
         // typing_command.cc:100-113 dispatches IncrementalInsertion, whose
         // default remains with this TypingCommand instead of entering Editor.
         let focused = self.commands.selection.interaction.borrow().focused_element;
@@ -170,10 +169,10 @@ impl TypingCommandHost<ImeTypingSelection> for Host<'_, '_> {
                     == NativeResult::kNotCanceled
             })
     }
-    fn PrepareForInsertion(&self) {
+    pub(crate) fn PrepareForInsertion(&self) {
         self.Frame().PrepareEditing();
     }
-    fn InsertTextRun(
+    pub(crate) fn InsertTextRun(
         &self,
         text: &[u16],
         selection: &ImeTypingSelection,
@@ -185,35 +184,35 @@ impl TypingCommandHost<ImeTypingSelection> for Host<'_, '_> {
     ) -> Option<ImeTypingSelection> {
         self.Replace(text, selection, select, command)
     }
-    fn InsertParagraphSeparator(
+    pub(crate) fn InsertParagraphSeparator(
         &self,
         selection: &ImeTypingSelection,
         command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
     ) -> Option<ImeTypingSelection> {
         structural::Paragraph(self, selection, command, false)
     }
-    fn InsertLineBreak(
+    pub(crate) fn InsertLineBreak(
         &self,
         selection: &ImeTypingSelection,
         command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
     ) -> Option<ImeTypingSelection> {
         structural::Paragraph(self, selection, command, true)
     }
-    fn InsertParagraphSeparatorInQuotedContent(
+    pub(crate) fn InsertParagraphSeparatorInQuotedContent(
         &self,
         selection: &ImeTypingSelection,
         command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
     ) -> Option<ImeTypingSelection> {
         structural::QuotedParagraph(self, selection, command)
     }
-    fn SelectionStartsInTableStructure(
+    pub(crate) fn SelectionStartsInTableStructure(
         &self,
         selection: &ImeTypingSelection,
         command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
     ) -> bool {
         structural::SelectionStartsInTableStructure(self, selection, command)
     }
-    fn SelectionStart(&self, selection: &ImeTypingSelection) -> Option<usize> {
+    pub(crate) fn SelectionStart(&self, selection: &ImeTypingSelection) -> Option<usize> {
         if crate::core::editing::editing_owners::IsTextControl(&self.commands.document, self.root) {
             return self
                 .commands
@@ -229,7 +228,7 @@ impl TypingCommandHost<ImeTypingSelection> for Host<'_, '_> {
             _ => None,
         }
     }
-    fn SelectInsertedRange(&self, start: usize, end: &ImeTypingSelection) -> ImeTypingSelection {
+    pub(crate) fn SelectInsertedRange(&self, start: usize, end: &ImeTypingSelection) -> ImeTypingSelection {
         let Some(range) = self.Range(end) else {
             return end.clone();
         };
@@ -254,7 +253,7 @@ impl TypingCommandHost<ImeTypingSelection> for Host<'_, '_> {
             affinity: EditingTextAffinity::Downstream,
         })
     }
-    fn DeleteSelection(
+    pub(crate) fn DeleteSelection(
         &self,
         selection: &ImeTypingSelection,
         command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
@@ -262,7 +261,7 @@ impl TypingCommandHost<ImeTypingSelection> for Host<'_, '_> {
     ) -> Option<ImeTypingSelection> {
         structural::Delete(self, selection, command, smart)
     }
-    fn AppliedEditing(
+    pub(crate) fn AppliedEditing(
         &self,
         selection: &ImeTypingSelection,
         command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
@@ -482,24 +481,21 @@ pub(super) fn LinkFormat(
     Ok(accepted)
 }
 
-struct History<'a, 'scope>(
+pub(crate) struct History<'a, 'scope>(
     &'a PageCompositionCommands<'scope>,
 );
-impl crate::core::editing::commands::undo_step::UndoStepContext<ImeTypingSelection>
-    for History<'_, '_>
-{
-    type Node = u64;
-    fn UpdateStyleAndLayout(&self) {
+impl History<'_, '_> {
+    pub(crate) fn UpdateStyleAndLayout(&self) {
         if let Some(frame) = &self.0.selection.frame {
             frame.PrepareEditing();
         }
     }
-    fn EventQueueScope(
+    pub(crate) fn EventQueueScope(
         &self,
     ) -> interaction_event_dispatch::core::dom::events::scoped_event_queue::EventQueueScope<'_> {
         self.0.dispatcher.EditorCommandEventQueueScope()
     }
-    fn RootEditableElement(&self, selection: &ImeTypingSelection) -> Option<u64> {
+    pub(crate) fn RootEditableElement(&self, selection: &ImeTypingSelection) -> Option<u64> {
         let owner = self.0.document.borrow();
         foundation::editable::RootEditableElement(
             &dom::persistent_document::DOMEditableFacts(owner.GetDocument()),
@@ -507,7 +503,7 @@ impl crate::core::editing::commands::undo_step::UndoStepContext<ImeTypingSelecti
             Default::default(),
         )
     }
-    fn DispatchEditableContentChangedEvents(&self, starting: Option<&u64>, ending: Option<&u64>) {
+    pub(crate) fn DispatchEditableContentChangedEvents(&self, starting: Option<&u64>, ending: Option<&u64>) {
         for root in [
             starting.copied(),
             ending.copied().filter(|r| Some(*r) != starting.copied()),
@@ -535,7 +531,7 @@ impl crate::core::editing::commands::undo_step::UndoStepContext<ImeTypingSelecti
             }
         }
     }
-    fn DispatchHistoryInput(
+    pub(crate) fn DispatchHistoryInput(
         &self,
         starting: Option<&u64>,
         ending: Option<&u64>,
@@ -553,7 +549,7 @@ impl crate::core::editing::commands::undo_step::UndoStepContext<ImeTypingSelecti
                 .DispatchInputEvent(root, &[], input_type, false, None);
         }
     }
-    fn CorrectedSelectionAfterCommand(&self, selection: &ImeTypingSelection) -> ImeTypingSelection {
+    pub(crate) fn CorrectedSelectionAfterCommand(&self, selection: &ImeTypingSelection) -> ImeTypingSelection {
         // editing_commands_utilities.cc:781-793. An invalid original endpoint
         // produces a null selection; it must never be published as a reused ID.
         let empty = || {
@@ -595,7 +591,7 @@ impl crate::core::editing::commands::undo_step::UndoStepContext<ImeTypingSelecti
             selection.clone()
         }
     }
-    fn ChangeSelectionAfterCommand(
+    pub(crate) fn ChangeSelectionAfterCommand(
         &self,
         selection: &ImeTypingSelection,
         options: SetSelectionOptions,
@@ -604,7 +600,7 @@ impl crate::core::editing::commands::undo_step::UndoStepContext<ImeTypingSelecti
             frame.ChangeSelectionAfterCommand(selection.0, options);
         }
     }
-    fn ClearLastEditCommand(&self) {
+    pub(crate) fn ClearLastEditCommand(&self) {
         self.0
             .selection
             .editor
@@ -612,7 +608,7 @@ impl crate::core::editing::commands::undo_step::UndoStepContext<ImeTypingSelecti
             .editor
             .SetLastEditCommand(None);
     }
-    fn RegisterRedoStep(
+    pub(crate) fn RegisterRedoStep(
         &self,
         step: Rc<
             crate::core::editing::commands::undo_step::UndoStep<ImeTypingSelection>,
@@ -626,7 +622,7 @@ impl crate::core::editing::commands::undo_step::UndoStepContext<ImeTypingSelecti
             .GetUndoStack()
             .RegisterRedoStep(step);
     }
-    fn RegisterUndoStep(
+    pub(crate) fn RegisterUndoStep(
         &self,
         step: Rc<
             crate::core::editing::commands::undo_step::UndoStep<ImeTypingSelection>,
@@ -640,7 +636,7 @@ impl crate::core::editing::commands::undo_step::UndoStepContext<ImeTypingSelecti
             .GetUndoStack()
             .RegisterUndoStep(self, step);
     }
-    fn RespondToChangedContentsForFrameSelection(&self) {
+    pub(crate) fn RespondToChangedContentsForFrameSelection(&self) {
         if let Some(frame) = &self.0.selection.frame {
             frame.RespondToChangedContents();
         }
@@ -653,7 +649,7 @@ impl
 {
     type Node = u64;
     fn RootEditableElement(&self, selection: &ImeTypingSelection) -> Option<u64> {
-        crate::core::editing::commands::undo_step::UndoStepContext::RootEditableElement(self, selection)
+        History::RootEditableElement(self, selection)
     }
     fn SetHasUndoStack(&self, node: &u64, value: bool) {
         let owner = self.0.document.borrow();

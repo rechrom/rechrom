@@ -4,5 +4,5 @@ pub use super::typing_command::{
     AfterBlockIfBeforeAnonymousPlaceholder, AnonymousPlaceholderContext, AnonymousPlaceholderFacts,
     BackwardDeletionGeometry, BackwardDeletionNeedsEmptyRoot, BeginBackwardDeletionGeometry,
     DeletionGeometryAction, FinishBackwardDeletionGeometry, ForwardDeletionGeometry,
-    ModifierForDeletion, TypingDeletionContext, TypingDeletionGeometryContext,
+    ModifierForDeletion, TypingDeletionGeometryContext,
 };
