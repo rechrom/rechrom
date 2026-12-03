@@ -21,7 +21,7 @@
 
 use std::rc::Rc;
 
-use layout::{output::LayoutFocusNavigationFacts, LayoutEngine};
+use layout::{LayoutEngine, result::LayoutFocusNavigationFacts};
 
 use crate::core::dom::{
     document::DOMOwner, element::FocusWithinSnapUpdate, element_focusability::ElementFocusLayout,
@@ -77,7 +77,7 @@ pub trait LocalFrameFocusHost {
     fn HandleInterestForHoverOrFocus(&self, node_id: u64, focused: bool);
     /// The frame view's result of a native ScrollIntoView (offsets and
     /// programmatic scroll requests), applied by the frame's scroll owner.
-    fn ApplyNativeScrollResult(&self, result: layout::scroll::NativeScrollResult);
+    fn ApplyNativeScrollResult(&self, result: layout::values::NativeScrollResult);
     /// ChromeClient::FocusedElementChanged and the frame's focus-dependent
     /// owners (validation message, repaint) after Document::SetFocusedElement.
     fn FocusedElementChanged(
@@ -139,7 +139,7 @@ impl LocalFrameFocus {
     pub fn Facts(&self, node_id: u64) -> Option<LayoutFocusNavigationFacts> {
         self.Read(|engine| {
             engine
-                .Output()?
+                .Query().Output()?
                 .Node(node_id)
                 .map(|node| node.FocusNavigationFacts())
         })
@@ -150,7 +150,7 @@ impl LocalFrameFocus {
     pub fn ReadingFlowNodes(&self, node_id: u64) -> Vec<u64> {
         self.Read(|engine| {
             engine
-                .Output()
+                .Query().Output()
                 .and_then(|output| output.Node(node_id))
                 .map_or_else(Vec::new, |node| node.ReadingFlowNodes())
         })
@@ -165,7 +165,7 @@ impl LocalFrameFocus {
     ) -> Option<FocusgroupGridResult> {
         let owner = self.document.borrow();
         let document = owner.GetDocument();
-        self.Read(|engine| QueryGridFocusgroup(document, engine.Output()?, root, query))
+        self.Read(|engine| QueryGridFocusgroup(document, engine.Query().Output()?, root, query))
             .flatten()
     }
 
@@ -253,8 +253,8 @@ impl LocalFrameFocus {
         let snap_container_candidates = update.snap_container_candidates;
         self.Write(|layout| {
             for (node_id, facts) in editing_facts {
-                layout.ApplyMutation(layout::mutation::LayoutMutation::Selection(
-                    layout::views::selection::SelectionMutation::UpdateEditingNodeFactsForFocus {
+                layout.Apply(layout::mutation::LayoutMutation::Selection(
+                    layout::queries::selection::SelectionMutation::UpdateEditingNodeFactsForFocus {
                         node_id,
                         facts,
                     },

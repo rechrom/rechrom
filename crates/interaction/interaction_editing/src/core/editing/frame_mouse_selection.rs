@@ -27,7 +27,7 @@ use interaction_event_dispatch::core::dom::events::{
     event::EventTargetRef, event_dispatch_result::DispatchEventResult as NativeDispatchEventResult,
 };
 use interaction_focus::core::dom::document_focus::DocumentFocus;
-use layout::editing::EditingPositionWithAffinity;
+use layout::values::EditingPositionWithAffinity;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -502,7 +502,7 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
             target: h.InnerNode()?.Id(),
             hit: hit.value,
             local_point: *h.LocalPoint(),
-            options: layout::editing::EditingPositionOptions {
+            options: layout::values::EditingPositionOptions {
                 move_caret_to_horizontal_boundary_when_past_top_or_bottom: behavior
                     .ShouldMoveCaretToHorizontalBoundaryWhenPastTopOrBottom(),
                 ..Default::default()

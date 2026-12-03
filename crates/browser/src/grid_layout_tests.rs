@@ -1,5 +1,5 @@
-use layout::fragment::ResidentBoxGeometry as _;
-use layout::{fragment::FragmentKind, paint::FragmentPaintData, input::{ConstraintSpace, FontFace, Size}};
+use layout::result::ResidentBoxGeometry as _;
+use layout::{result::{FragmentKind, FragmentPaintData}, values::{ConstraintSpace, FontFace, Size}};
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -47,17 +47,17 @@ fn run_matrix(smoke: bool) {
         ..Default::default()
     });
     space.viewport = Some(
-        layout::input::ViewportGeometry {
-            size: layout::input::IntSize {
+        layout::values::ViewportGeometry {
+            size: layout::values::IntSize {
                 width: 1024,
                 height: 768,
             },
-            overscroll_type: layout::input::OverscrollType::kTransform,
+            overscroll_type: layout::values::OverscrollType::kTransform,
             ..Default::default()
         },
     );
     space.scrollbar_theme = Some(
-        layout::input::ScrollbarThemeMetrics {
+        layout::values::ScrollbarThemeMetrics {
             auto_thickness: 15,
             thin_thickness: 7,
             minimum_thumb_length: 24,
@@ -120,7 +120,7 @@ fn run_matrix(smoke: bool) {
             attr(d, "g15", "style", "width:270px;gap:4px");
         }
         crate::style_services::ResolveLayoutStyles(&mut owner, &space);
-        engine.ApplyMutation(layout::mutation::LayoutMutation::Constraints(&space));
+        engine.Apply(layout::mutation::LayoutMutation::Constraints(&space));
         let root = crate::test_thread::BuildDOMProjection(
             &mut owner,
             &dom::UserInteractionState::default(),
@@ -153,7 +153,7 @@ fn run_matrix(smoke: bool) {
         collect(unsafe { &*root }, &mut grids);
         let fragments =
             if stage < 3 {
-                engine.Layout();
+                engine.Update(layout::lifecycle::Until::PrePaint);
                 let fragments = engine
                     .GetLayoutResult()
                     .expect("successful layout has fragments")
@@ -161,20 +161,26 @@ fn run_matrix(smoke: bool) {
                     .clone();
                 fragments
             } else {
-                use layout::{testing::{BlockNode, LayoutPassScope}, input::{FragmentationType, ConstraintSpaceBuilder}};
+                use layout::{
+                    testing::{BlockNode, LayoutPassScope, LayoutBoundaryCache, LayoutEnvironment, PrepareConstraints, PrepareLayoutObjectTree, PublishLayoutResult},
+                    values::{FragmentationType, ConstraintSpaceBuilder},
+                };
                 let _heap = foundation::LayoutHeapScope::new();
-                let mut environment =
-                    registry.boundary.create_environment.unwrap()(unsafe { &mut *root }, &space);
-                let parent_space = registry.boundary.prepare_constraints.unwrap()(
+                let mut environment = LayoutEnvironment::new(unsafe { &mut *root }, &space);
+                let parent_space = PrepareConstraints(
                     unsafe { &*(*root).GetNode() }.InputStyle(),
                     &space,
                     false,
                 );
-                registry.boundary.prepare_tree.unwrap()(
+                PrepareLayoutObjectTree(
                     unsafe { &mut *root },
                     &space,
                     &parent_space,
                     environment.ReusesPreparedFonts(),
+                    true,
+                    true,
+                    true,
+                    None,
                 );
                 let _pass = LayoutPassScope::new(&registry.algorithms, &registry.objects);
                 let grid = grids[&owner.GetDocument().Node(ids["g0"]).Id()].cast_mut();
@@ -205,16 +211,17 @@ fn run_matrix(smoke: bool) {
                 );
                 for _ in 0..if stage >= 5 { stage - 4 } else { 0 } {
                     let physical = foundation::To::<
-                        layout::fragment::PhysicalBoxFragment,
+                        layout::result::PhysicalBoxFragment,
                     >(unsafe { &*result }.GetPhysicalFragment());
                     let token = unsafe { &*physical }.GetBreakToken();
                     assert!(!token.is_null(), "expected continuation token");
                     result = node.Layout(&grid_space, token, std::ptr::null(), std::ptr::null());
                 }
-                let fragments = registry.boundary.publish_layout_result.unwrap()(
+                let fragments = PublishLayoutResult(
                     unsafe { &mut *grid.cast() },
                     unsafe { &*result },
                     &space,
+                    &mut LayoutBoundaryCache::default(),
                 );
                 environment.Commit(unsafe { &mut *root });
                 fragments

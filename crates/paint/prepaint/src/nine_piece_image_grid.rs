@@ -2,7 +2,7 @@
 #![allow(non_camel_case_types)]
 
 use foundation::{EvaluationInput, LayoutUnit};
-use layout::paint::FragmentBoxSides;
+use layout::result::FragmentBoxSides;
 use paint_input_types::layout_input::{Edges, Offset, Size};
 use paint_input_types::paint_input::{NinePieceImagePaint, NinePieceImageWidth, PaintImageTileRule};
 

@@ -34,7 +34,7 @@ use interaction_focus::core::{
     },
 };
 use interaction_focus::public::mojom::input::focus_type::FocusType;
-use layout::editing::DOMSelection;
+use layout::values::DOMSelection;
 
 use crate::{
     focus_unit::{FocusDocumentEventTarget, FrameFocusEmbedder},
@@ -92,7 +92,7 @@ impl LocalFrameFocusHost for TestFrameHost {
     fn FrameEffect(&self, _: FocusNavigationFrameEffect) {}
     fn StopAutoscroll(&self, _: &FocusDispatchScope<'_>) {}
     fn HandleInterestForHoverOrFocus(&self, _: u64, _: bool) {}
-    fn ApplyNativeScrollResult(&self, _: layout::scroll::NativeScrollResult) {}
+    fn ApplyNativeScrollResult(&self, _: layout::values::NativeScrollResult) {}
     fn FocusedElementChanged(&self, _: Option<u64>, _: Option<u64>, _: FocusType) {}
 }
 
@@ -139,7 +139,7 @@ impl PageFrameSelectionHost for TestFrameHost {
     fn InteractionTextSettings(&self) -> Option<InteractionTextSettings> {
         None
     }
-    fn SuppressScrollAnchoringForNode(&self, _: Option<u64>) -> layout::scroll::SuppressScrollAnchorScope {
+    fn SuppressScrollAnchoringForNode(&self, _: Option<u64>) -> layout::queries::SuppressScrollAnchorScope {
         unreachable!("test frame: SuppressScrollAnchoringForNode")
     }
     fn SelectedHtmlForClipboard(&self, _: DOMSelection) -> Result<Vec<u16>, SerializationError> {

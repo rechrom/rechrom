@@ -19,7 +19,6 @@ mod excluded_block_boundaries;
 #[cfg(all(test, feature = "constructed_fixture"))]
 mod block_fixture_test {
     use super::registration::Register as RegisterBlock;
-    use layout_base::internal::boundary::registration::Register as RegisterLayoutBoundary;
     use layout_base::internal::layout_input::{
         ComputedStyle, ConstraintSpace, Edges, FontFace, Offset, Size,
     };
@@ -32,7 +31,6 @@ mod block_fixture_test {
     fn constructed_block_tree_matches_reference_fragments() {
         let mut registry = LayoutRegistry::default();
         RegisterBlock(&mut registry);
-        RegisterLayoutBoundary(&mut registry);
 
         let mut space = ConstraintSpace::default();
         space.available_size = Size {
@@ -127,7 +125,7 @@ mod block_fixture_test {
 
         let mut engine = LayoutEngine::new(&registry);
         engine.ApplyMutation(LayoutMutation::Constraints(&space));
-        engine.ApplyMutation(LayoutMutation::ReplaceTree(tree));
+        engine.ReplaceLayoutTreeForTesting(tree);
         engine.Layout();
         let result = engine
             .GetLayoutResult()

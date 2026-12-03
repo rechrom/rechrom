@@ -1,6 +1,6 @@
 use foundation::{Member, Visitor};
 use crate::layout_result::LayoutResult;
-use layout_reuse::RecentEntries;
+use crate::layout_reuse::RecentEntries;
 use layout_geometry::geometry::fragment_geometry::FragmentGeometry;
 
 use crate::internal::block_node::BlockNode;

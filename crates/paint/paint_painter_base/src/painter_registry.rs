@@ -22,8 +22,8 @@
 
 use std::cell::RefCell;
 
-use layout::input::NodeKind;
-use layout::paint_input::BackgroundBleedAvoidance;
+use layout::values::NodeKind;
+use layout::values::BackgroundBleedAvoidance;
 use paint_artifact::display_item_id::DisplayItemIdType;
 use paint_artifact::{PaintPhase, PaintRect};
 

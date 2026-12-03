@@ -28,12 +28,9 @@ use std::{
 use foundation::gfx::PointF;
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
-use layout::scroll::{
-    NativeAutoscrollLayout, NativeLayoutSnapPlan, NativeLogicalScrollArea,
-    NativeLogicalScrollBoxFacts, NativeLogicalScrollNodeFacts, NativeLogicalScrollingArea,
-    NativeScrollCompletionMode, NativeScrollFinishedPlan, NativeSnapAnimationState,
-    NativeUserScrollAnimationRequest, NativeUserScrollAnimationState, NativeUserScrollAreaFacts,
-    NativeUserScrollGranularity, NativeUserScrollPlan, NativeWheelScrollableArea,
+use layout::{
+    queries::{NativeAutoscrollLayout, NativeLogicalScrollArea, NativeLogicalScrollingArea, NativeWheelScrollableArea},
+    values::{NativeLayoutSnapPlan, NativeLogicalScrollBoxFacts, NativeLogicalScrollNodeFacts, NativeScrollCompletionMode, NativeScrollFinishedPlan, NativeSnapAnimationState, NativeUserScrollAnimationRequest, NativeUserScrollAnimationState, NativeUserScrollAreaFacts, NativeUserScrollGranularity, NativeUserScrollPlan},
 };
 use layout::LayoutEngine;
 use scroll_animation::TimeTicks;
@@ -128,7 +125,7 @@ impl FrameScrollOwner {
     fn WithAutoscroll<T>(
         &self,
         layout: &NativeAutoscrollLayout,
-        query: impl FnOnce(&layout::scroll::NativeAutoscrollSource<'_>) -> T,
+        query: impl FnOnce(&layout::queries::NativeAutoscrollSource<'_>) -> T,
     ) -> Option<T> {
         self.Layout(|engine| {
             let source = engine
@@ -141,7 +138,7 @@ impl FrameScrollOwner {
     fn WithUserScroll<T>(
         &self,
         area: &NativeLogicalScrollArea,
-        query: impl FnOnce(&mut layout::scroll::NativeUserScrollSource<'_>) -> T,
+        query: impl FnOnce(&mut layout::queries::NativeUserScrollSource<'_>) -> T,
     ) -> Option<T> {
         self.Layout(|engine| {
             let mut source = engine.ScrollMut().NativeUserScrollSource(area)?;
@@ -205,7 +202,7 @@ impl FrameScrollOwner {
         target_node_id: u64,
     ) -> Box<dyn Iterator<Item = NativeWheelScrollableArea>> {
         self.Layout(|engine| {
-            Box::new(engine.WheelScrollableAreaTraversal(target_node_id))
+            Box::new(engine.Query().WheelScrollableAreaTraversal(target_node_id))
                 as Box<dyn Iterator<Item = NativeWheelScrollableArea>>
         })
         .unwrap_or_else(|| Box::new(std::iter::empty()))
@@ -602,7 +599,7 @@ impl ScrollableArea for FrameScrollableArea {
         direction: ScrollDirectionPhysical,
         _emit: &ScrollEffectEmitter,
     ) -> bool {
-        use layout::scroll::NativeUserSnapScrollKind;
+        use layout::values::NativeUserSnapScrollKind;
         let kind = match kind {
             SnapScrollKind::Direction => NativeUserSnapScrollKind::Direction,
             SnapScrollKind::Page => NativeUserSnapScrollKind::Page,
@@ -745,7 +742,7 @@ fn CompletionMode(value: NativeScrollCompletionMode) -> ScrollCompletionMode {
     }
 }
 
-fn Consumption(value: layout::scroll::NativeScrollConsumption) -> ScrollConsumption {
+fn Consumption(value: layout::values::NativeScrollConsumption) -> ScrollConsumption {
     ScrollConsumption::new(
         value.did_scroll_x,
         value.did_scroll_y,
@@ -826,7 +823,7 @@ impl FrameScrollServices {
         let node_id = node.map(|node| node.Facts().dom_node_id);
         self.owner
             .Layout(|engine| {
-                debug_assert!(engine.Output().is_some());
+                debug_assert!(engine.Query().Output().is_some());
                 if let Some(node_id) = node_id {
                     debug_assert!(engine
                         .EventRegistry()
@@ -879,7 +876,7 @@ impl LocalFrameScrollOwners {
             wheel_areas: RefCell::new(HashMap::new()),
         });
         let layout_viewport = owner
-            .Layout(|engine| engine.LayoutViewportLogicalScrollArea())
+            .Layout(|engine| engine.Query().LayoutViewportLogicalScrollArea())
             .flatten()
             .map(|area| owner.NativeArea(area))
             .expect("prepared local root owns a layout viewport ScrollableArea");

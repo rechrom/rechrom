@@ -3,7 +3,7 @@
 //! Source paint display-list ABI. The entry point and private painters are
 //! connected after their owning source files have been translated.
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use std::sync::Arc;
 pub mod drag_image;
 
@@ -287,7 +287,7 @@ use crate::pre_paint_tree_walk::{PaintFragmentSource, PrePaintTreeWalk};
 use std::cell::RefCell;
 use std::collections::HashSet;
 pub fn FragmentClientRectsByNode(
-    root: layout::paint::PaintFragmentCursor<'_>,
+    root: layout::result::PaintFragmentCursor<'_>,
 ) -> std::collections::HashMap<u64, Vec<PaintRect>> {
     crate::client_rects::CollectFragmentClientRects(root)
 }
@@ -356,9 +356,9 @@ pub trait PaintLifecycleObserver {
 /// Call-scoped borrow of the native same-Page child LocalFrameView. Layout
 /// retains geometry and FragmentPaintData; Paint retains only opaque leases.
 pub struct LocalFrameViewPaintInput<'a> {
-    pub owner: layout::paint::PaintFragmentCursor<'a>,
+    pub owner: layout::result::PaintFragmentCursor<'a>,
     /// The child LayoutView's borrowed root fragment.
-    pub layout: &'a layout::paint::LayoutPaintOutput<'a>,
+    pub layout: &'a layout::result::LayoutPaintOutput<'a>,
     pub is_cross_origin_to_parent: bool,
     pub blocking_wheel_targets: Arc<[u64]>,
     pub lifecycle: &'a dyn PaintLifecycleObserver,
@@ -367,7 +367,7 @@ pub struct LocalFrameViewPaintInput<'a> {
 fn WalkPrePaint(
     pre_paint: &mut PrePaintTreeWalk,
     fragments: PaintFragmentSource<'_>,
-    source_lease: layout::paint::PaintFragmentLease,
+    source_lease: layout::result::PaintFragmentLease,
 ) {
     // Chromium refreshes PaintLayer descendant-dependent flags immediately
     // before PrePaint. Doing this at Layout publication alone is too early:
@@ -418,7 +418,7 @@ fn WalkPrePaint(
 /// It stays inside the engine: the Update that continues a rendering update
 /// stopped after ExecuteAllPendingUpdates continues it.
 struct PreparedPrePaint {
-    source: layout::paint::PaintFragmentLease,
+    source: layout::result::PaintFragmentLease,
 }
 
 /// Paint-property values admitted by Blink's deferred transform/opacity
@@ -464,7 +464,7 @@ fn OwnAnimatedPropertyStarts(
 
 fn CollectCompositedAnimationPropertyUpdate(
     pre_paint: &PrePaintTreeWalk,
-    root: layout::paint::PaintFragmentCursor<'_>,
+    root: layout::result::PaintFragmentCursor<'_>,
     targeted_nodes: &[u64],
 ) -> Option<CompositedAnimationPropertyUpdate> {
     use paint_artifact::paint_property_tree::{
@@ -646,7 +646,7 @@ fn CollectCompositedAnimationPropertyUpdate(
 fn RecordPaint(
     pre_paint: &mut PrePaintTreeWalk,
     fragments: PaintFragmentSource<'_>,
-    source_lease: layout::paint::PaintFragmentLease,
+    source_lease: layout::result::PaintFragmentLease,
     editing: EditingPaintState,
     previous: Option<Arc<PaintArtifact>>,
     previous_subsequences: paint_artifact::SubsequencesData,
@@ -822,7 +822,7 @@ fn RecordPaint(
         {
             // LocalFrameView::PaintTree walks the live tree under the source
             // lease; painters read each fragment's LayoutObject directly.
-            let _resident_sources = layout::paint::ResidentPaintSourceScope::new();
+            let _resident_sources = layout::result::ResidentPaintSourceScope::new();
             // FramePainter::Paint of the root LocalFrameView: its LayoutView
             // layer, the embedded same-Page frames through PrePaint's
             // LocalFrameViews.
@@ -1037,7 +1037,7 @@ impl PaintEngine {
     }
     fn PaintInternal(
         &mut self,
-        layout_output: &layout::paint::LayoutPaintOutput<'_>,
+        layout_output: &layout::result::LayoutPaintOutput<'_>,
         editing: EditingPaintState,
         lifecycle: Option<&dyn PaintLifecycleObserver>,
         document: Option<canvas::CanvasDocumentIdentity>,
@@ -1178,7 +1178,7 @@ pub enum Until {
 pub struct PaintUpdateInput<'a, 'f> {
     /// The root LayoutView's borrowed root fragment
     /// (`LayoutEngine::GetLayoutResult`).
-    pub layout: &'a layout::paint::LayoutPaintOutput<'a>,
+    pub layout: &'a layout::result::LayoutPaintOutput<'a>,
     /// ForAllNonThrottledLocalFrameViews: the same-Page child
     /// LocalFrameViews this walk publishes and whose lifecycle it advances.
     /// `None` keeps the views the engine already holds and advances none.
@@ -1335,7 +1335,7 @@ impl PaintEngine {
     /// `None` when no walk ran.
     fn RunPrePaintLifecyclePhase(
         &mut self,
-        layout: &layout::paint::LayoutPaintOutput<'_>,
+        layout: &layout::result::LayoutPaintOutput<'_>,
         frames: Option<&[LocalFrameViewPaintInput<'_>]>,
         lifecycle: Option<&dyn PaintLifecycleObserver>,
         execute_pending_updates: bool,
@@ -1381,7 +1381,7 @@ impl PaintEngine {
     #[allow(clippy::too_many_arguments)]
     fn RunPaintLifecyclePhase(
         &mut self,
-        layout: &layout::paint::LayoutPaintOutput<'_>,
+        layout: &layout::result::LayoutPaintOutput<'_>,
         frames: Option<&[LocalFrameViewPaintInput<'_>]>,
         editing: EditingPaintState,
         lifecycle: Option<&dyn PaintLifecycleObserver>,
@@ -1467,7 +1467,7 @@ impl PaintEngine {
     /// (local_frame_view.cc:2884-2937).
     fn WalkPrePaintPhase(
         &mut self,
-        layout: &layout::paint::LayoutPaintOutput<'_>,
+        layout: &layout::result::LayoutPaintOutput<'_>,
         lifecycle: Option<&dyn PaintLifecycleObserver>,
     ) -> PreparedPrePaint {
         if let Some(lifecycle) = lifecycle {
@@ -1500,7 +1500,7 @@ impl PaintEngine {
     /// complete PrePaint walk, leaving it prepared for Paint.
     fn ExecuteAllPendingUpdates(
         &mut self,
-        layout: &layout::paint::LayoutPaintOutput<'_>,
+        layout: &layout::result::LayoutPaintOutput<'_>,
         lifecycle: Option<&dyn PaintLifecycleObserver>,
     ) -> (
         Option<PreparedPrePaint>,
@@ -1556,7 +1556,7 @@ impl PaintEngine {
     /// geometry retained. A rejection leaves the artifact unchanged.
     fn DirectlyUpdateScrollOffset(
         &mut self,
-        layout_output: &layout::paint::LayoutPaintOutput<'_>,
+        layout_output: &layout::result::LayoutPaintOutput<'_>,
     ) -> Result<
         crate::scroll_paint_update::ScrollPropertyUpdate,
         crate::scroll_paint_update::ScrollPaintInvalidation,
@@ -1608,7 +1608,7 @@ impl PaintEngine {
     /// access to the artifact or the client set.
     fn CommitPaint(
         &mut self,
-        layout: &layout::paint::LayoutPaintOutput<'_>,
+        layout: &layout::result::LayoutPaintOutput<'_>,
         frames: Option<&[LocalFrameViewPaintInput<'_>]>,
     ) -> PaintOutput {
         let mut trace = browser_tracing::span("paint_commit", "PaintCommit.Publish");

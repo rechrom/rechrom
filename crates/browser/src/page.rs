@@ -6,7 +6,7 @@
 //! each engine owns its state and invalidation, like LocalFrameView lifecycle wiring.
 pub(crate) mod canvas_2d;
 use paint::artifact::DocumentImageContainerRecords as _;
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use crate::interaction_services::PageInteraction;
 mod main_compositor_effect;
 pub use main_compositor_effect::{CompositorMainThreadEffect, PresentationUnavailableReason};
@@ -40,10 +40,13 @@ use javascript::javascript_runtime::{
     JavaScriptRuntime,
 };
 use javascript::script_engine::ScriptEngine;
-use layout::fragment::LayoutResultHandle;
+use layout::result::LayoutResultHandle;
 use layout::lifecycle::LayoutUpdateKind;
-use layout::paint::{LayoutPaintOutput, PaintFragmentCursor};
-use layout::{editing::DocumentSelection, fragment::FragmentKind, paint::PaintResources, input::{ConstraintSpace, Offset, Color}};
+use layout::result::{LayoutPaintOutput, PaintFragmentCursor};
+use layout::{
+    values::{DocumentSelection, ConstraintSpace, Offset, Color},
+    result::{FragmentKind, PaintResources},
+};
 pub use loader::LoaderStatus;
 use loader::LoaderEffect;
 use script_loading::{script_scheduler::ScriptLoadClient, LoaderEngine, LoaderScriptHost};
@@ -1038,7 +1041,7 @@ struct PageState {
     document_font_inputs: PageDocumentFontInputs,
     system_fonts: RefCell<crate::font_session::SystemFontSession>,
     interaction: Rc<RefCell<UserInteractionState>>,
-    layout_editing: Rc<layout::editing::LayoutEditingState>,
+    layout_editing: Rc<layout::values::LayoutEditingState>,
     interaction_text_settings:
         RefCell<Option<interaction::embedder::hit_test::InteractionTextSettings>>,
     blocking_wheel_registry_dirty: Cell<bool>,
@@ -1323,13 +1326,13 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
         let result = state.client.borrow().StartSystemDrag(request);
         result
     }
-    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::output::LayoutOutput<'_>)) -> bool {
+    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::result::LayoutOutput<'_>)) -> bool {
         let Some(state) = self.0.upgrade() else {
             return false;
         };
         state.EnsureLayoutOutput();
         let layout = state.layout_engine.borrow();
-        let Some(output) = layout.Output() else {
+        let Some(output) = layout.Query().Output() else {
             return false;
         };
         read(output);
@@ -1347,7 +1350,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
     fn HasFrameView(&self) -> bool {
         self.0.upgrade().is_some_and(|state| {
             state.document.borrow().GetDocument().IsActive()
-                && state.layout_engine.borrow().Output().is_some()
+                && state.layout_engine.borrow().Query().Output().is_some()
         })
     }
 
@@ -1356,7 +1359,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
         let zoom = state
             .layout_engine
             .borrow()
-            .GetConstraints()
+            .Query().GetConstraints()
             .layout_zoom_factor as f32;
         Some(zoom)
     }
@@ -1366,7 +1369,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
         let device_pixel_ratio = state
             .layout_engine
             .borrow()
-            .GetConstraints()
+            .Query().GetConstraints()
             .device_pixel_ratio;
         Some(device_pixel_ratio)
     }
@@ -1395,7 +1398,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
         self.0.upgrade().is_some_and(|state| {
             let engine = state.layout_engine.borrow();
             engine
-                .Output()
+                .Query().Output()
                 .and_then(|output| output.Node(node_id))
                 .is_some_and(|node| node.FocusNavigationFacts().is_user_scrollable)
         })
@@ -1405,7 +1408,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
         self.0.upgrade().is_some_and(|state| {
             let engine = state.layout_engine.borrow();
             engine
-                .Output()
+                .Query().Output()
                 .and_then(|output| output.Node(node_id))
                 .is_some_and(|node| node.FocusNavigationFacts().is_canvas)
         })
@@ -1489,7 +1492,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for PageMouseFrame
 impl PageMouseFrameGeometry {
     fn CurrentSelection(
         state: &PageState,
-    ) -> Option<layout::editing::DOMSelection> {
+    ) -> Option<layout::values::DOMSelection> {
         let owner = state.document.borrow();
         interaction::embedder::editing::CurrentDOMSelectionForFocus(
             owner.GetDocument(),
@@ -2255,7 +2258,7 @@ impl PageState {
     /// programmatic animator owner.
     fn ApplyNativeScrollResult(
         &self,
-        result: layout::scroll::NativeScrollResult,
+        result: layout::values::NativeScrollResult,
     ) {
         let did_scroll = result.did_scroll;
         for update in result.offsets {
@@ -2306,11 +2309,12 @@ impl PageState {
             let mut layout = self.layout_engine.borrow_mut();
             pending.into_iter().fold(false, |changed, pending| {
                 (pending.document_identity == document_identity
-                    && layout.ApplyMutation(layout::mutation::LayoutMutation::Selection(
-                        layout::views::selection::SelectionMutation::InvalidateTextOverflowLayoutForNode {
+                    && layout.Apply(layout::mutation::LayoutMutation::Selection(
+                        layout::queries::selection::SelectionMutation::InvalidateTextOverflowLayoutForNode {
                             node_id: pending.node_id,
                         },
-                    )))
+                    ))
+                    .layout)
                     || changed
             })
         };
@@ -2813,7 +2817,7 @@ impl PageState {
         let prepared = {
             let layout = self.layout_engine.borrow();
             let output = layout
-                .Output()
+                .Query().Output()
                 .ok_or(E::InvalidState("FormData requires current form layout."))?;
             interaction
                 .ResumeFormSubmission(
@@ -2849,7 +2853,7 @@ impl PageState {
             self.EnsureLayoutOutput();
             let prepared = {
                 let layout = self.layout_engine.borrow();
-                layout.Output().map(|output| {
+                layout.Query().Output().map(|output| {
                     interaction.ResumeFormSubmission(
                         document,
                         submission.token,
@@ -3123,7 +3127,7 @@ impl PageState {
                 // the latest offset, and canonical Style supplies scroll policy.
                 viewport_scroll.EnsureLayoutOutput();
                 let layout = viewport_scroll.layout_engine.borrow();
-                let range = layout.Output()?.Root().ScrollRange();
+                let range = layout.Query().Output()?.Root().ScrollRange();
                 let owner = viewport_scroll.document.borrow();
                 let tree = owner.GetDocument();
                 let root = tree
@@ -3150,9 +3154,9 @@ impl PageState {
                 if !metric.EnsureLayoutOutputForNode(id) {
                     return None;
                 }
-                let query = layout::output::LayoutMetric::try_from(name).ok()?;
+                let query = layout::result::LayoutMetric::try_from(name).ok()?;
                 let layout = metric.layout_engine.borrow();
-                let output = layout.Output()?;
+                let output = layout.Query().Output()?;
                 output.Node(id).map_or(Some(0.0), |node| node.Metric(query))
             })),
             // Element::innerText (element_inner_text.cc:502-513):
@@ -3162,7 +3166,7 @@ impl PageState {
                 let layout = inner_text.layout_engine.borrow();
                 let owner = inner_text.document.borrow();
                 local_frame_window::ElementInnerTextFromLayout(
-                    layout.Output().as_ref(),
+                    layout.Query().Output().as_ref(),
                     owner.GetDocument(),
                     element,
                 )
@@ -3183,7 +3187,7 @@ impl PageState {
                 geometry
                     .layout_engine
                     .borrow()
-                    .Output()
+                    .Query().Output()
                     .and_then(|output| output.Node(id))
                     .map_or_else(Vec::new, |node| {
                         node.HTMLClientRectsForDocument(
@@ -3256,7 +3260,7 @@ impl PageState {
                 &self.constraints.borrow(),
             );
         }
-        let geometry_current = self.layout_engine.borrow().Output().is_some();
+        let geometry_current = self.layout_engine.borrow().Query().Output().is_some();
         if geometry_current {
             // Style recalc may have conservatively revoked Page's revision
             // before the native SetStyle diff proved that no LayoutObject needs
@@ -3525,7 +3529,7 @@ impl PageState {
                 let mut document = self.document.borrow_mut();
                 for &(node_id, offset, scroll_type) in updates.iter() {
                     if document.EmitScrollOffset(node_id, offset, scroll_type, |mutation| {
-                        layout.ApplyMutation(mutation)
+                        !layout.Apply(mutation).is_empty()
                     }) {
                         applied_scrolls += 1;
                     }
@@ -3814,7 +3818,7 @@ impl PageState {
                     if completed == 0 {
                         break;
                     }
-                    self.layout_engine.borrow_mut().ApplyMutation(
+                    let _relayout = self.layout_engine.borrow_mut().Apply(
                         layout::mutation::LayoutMutation::InvalidateLayoutForFontUpdates,
                     );
                 }
@@ -3827,7 +3831,7 @@ impl PageState {
                     }
                     return updated;
                 }
-                layout.ContainerQuerySizes()
+                layout.Query().ContainerQuerySizes()
             };
             let changed = {
                 let mut container_trace =
@@ -3874,7 +3878,7 @@ impl PageState {
         let mut offsets = self
             .layout_engine
             .borrow()
-            .Output()
+            .Query().Output()
             .map_or_else(Vec::new, |output| output.ScrollOffsets());
         offsets.retain(|(id, offset)| {
             let owner = self.document.borrow();
@@ -3933,7 +3937,7 @@ impl PageState {
         self.ResolveStyles();
         let revision = self.document.borrow().GetMeasurementGeometryRevision();
         let current = self.layout_revision.get() == Some(revision)
-            && self.layout_engine.borrow().Output().is_some()
+            && self.layout_engine.borrow().Query().Output().is_some()
             && crate::persistent_layout::MeasurementInputsMatch(
                 &self.layout_engine.borrow(),
                 &mut self.document.borrow_mut(),
@@ -3989,7 +3993,7 @@ impl PageState {
             self.document.borrow_mut().SetUserInteractionState(
                 &mut self.interaction.borrow_mut(),
                 m.state,
-                &|id| layout.HasEffectiveAppearance(id),
+                &|id| layout.Query().HasEffectiveAppearance(id),
             )
         };
         if !invalidation.is_empty() {
@@ -4537,7 +4541,7 @@ impl Page {
     fn ConfigureDocumentImageContainers(&mut self) -> io::Result<bool> {
         fn collect(
             node: PaintFragmentCursor<'_>,
-            images: &[layout::input::PaintImage],
+            images: &[layout::values::PaintImage],
             device_pixel_ratio: f64,
             preferred_color_scheme: u8,
             output: &mut BTreeMap<u64, Vec<image_resource::ContainerKey>>,
@@ -4953,7 +4957,7 @@ impl Page {
             .state
             .layout_engine
             .borrow()
-            .LayoutViewportLogicalScrollArea()
+            .Query().LayoutViewportLogicalScrollArea()
             .expect("prepared local root owns a layout viewport ScrollableArea")
             .Identity();
         if self
@@ -4965,7 +4969,7 @@ impl Page {
         {
             return;
         }
-        debug_assert!(self.state.layout_engine.borrow().Output().is_some());
+        debug_assert!(self.state.layout_engine.borrow().Query().Output().is_some());
         let input = self.interaction.PageInputControllers();
         let autoscroll = {
             let mut slot = input.autoscroll_services.borrow_mut();
@@ -4981,7 +4985,7 @@ impl Page {
         };
         // Page::GetAutoscrollController() for LayoutObject::WillBeDestroyed
         // (layout_object.cc:4086-4091) on this frame's LayoutObjects.
-        self.state.layout_engine.borrow_mut().ApplyMutation(
+        self.state.layout_engine.borrow_mut().Apply(
             layout::mutation::LayoutMutation::Scroll(
                 layout::mutation::ScrollMutation::SetAutoscrollController(autoscroll.clone()),
             ),
@@ -5061,7 +5065,7 @@ impl Page {
     pub fn SetTrackedElementSubRect(
         &mut self,
         node_id: u64,
-        tracked: layout::input::TrackedElementSubRect,
+        tracked: layout::values::TrackedElementSubRect,
     ) -> bool {
         let changed = self
             .state
@@ -5978,7 +5982,7 @@ impl Page {
             scripts.ResizeViewport(width, height, device_scale);
         }
         self.state.ResizeLayoutViewport(document::ViewportMutation {
-            size: layout::input::Size { width, height },
+            size: layout::values::Size { width, height },
         });
         self.FinishInputTask()
     }
@@ -6300,7 +6304,7 @@ impl Page {
             let document = self.state.document.borrow();
             interaction::embedder::editing::DragCaretForSelection(
                 document.GetDocument(),
-                layout.Output()?,
+                layout.Query().Output()?,
                 Some(selection),
             )
         });
@@ -6316,7 +6320,7 @@ impl Page {
                 .chain(current_drag)
                 .collect::<HashSet<_>>()
             {
-                layout.ApplyMutation(
+                layout.Apply(
                     layout::mutation::LayoutMutation::SelectionPaint { node_id },
                 );
             }
@@ -6340,7 +6344,7 @@ impl Page {
             self.state.EnsureLayoutOutput();
             let layout = self.state.layout_engine.borrow();
             let document = self.state.document.borrow();
-            layout.Output().and_then(|output| {
+            layout.Query().Output().and_then(|output| {
                 interaction::embedder::editing::FrameCaretForSelection(
                     document.GetDocument(),
                     output,
@@ -6384,8 +6388,8 @@ impl Page {
             self.state
                 .layout_engine
                 .borrow_mut()
-                .ApplyMutation(layout::mutation::LayoutMutation::Selection(
-                    layout::views::selection::SelectionMutation::InvalidateBlockCaretText {
+                .Apply(layout::mutation::LayoutMutation::Selection(
+                    layout::queries::selection::SelectionMutation::InvalidateBlockCaretText {
                         anchors: &block_text_invalidations,
                     },
                 ));
@@ -6485,7 +6489,7 @@ impl Page {
             affected_nodes.sort_unstable();
             affected_nodes.dedup();
             for node_id in affected_nodes {
-                layout.ApplyMutation(
+                layout.Apply(
                     layout::mutation::LayoutMutation::SelectionPaint { node_id },
                 );
             }
@@ -6724,7 +6728,7 @@ impl Page {
                 let hit = {
                     let layout = self.state.layout_engine.borrow();
                     let output = layout
-                        .Output()
+                        .Query().Output()
                         .ok_or(ResidentCursorError::PrePaintNotReady)?;
                     let paint = self.state.paint_engine.borrow();
                     let fragments = PaintFragmentCursor::TryFromHandle(&frame.fragments)
@@ -6923,7 +6927,7 @@ impl Page {
             let document_viewport_origin =
                 viewport_root.map_or_else(Offset::default, |root| document.ScrollOffsetFor(root));
             let layout = self.state.layout_engine.borrow();
-            let Some(output) = layout.Output() else {
+            let Some(output) = layout.Query().Output() else {
                 return Ok(0);
             };
             let layout_viewport_origin = viewport_root
@@ -7574,7 +7578,7 @@ impl Page {
             .GetMeasurementGeometryRevision();
         let published_layout_revision = self.state.layout_revision.get();
         let layout_revision_current = published_layout_revision == Some(revision);
-        let layout_output_current = self.state.layout_engine.borrow().Output().is_some();
+        let layout_output_current = self.state.layout_engine.borrow().Query().Output().is_some();
         let measurement_trace = browser_tracing::span("lifecycle", "Page.MeasurementInputsMatch");
         let measurement_inputs_match = layout_revision_current
             && layout_output_current
@@ -7883,7 +7887,7 @@ impl Page {
                 self.state
                     .layout_engine
                     .borrow_mut()
-                    .ApplyMutation(mutation);
+                    .Apply(mutation);
             },
         );
         drop(editing_trace);

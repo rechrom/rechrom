@@ -28,14 +28,14 @@ use crate::internal::layout_text::LayoutText;
 use crate::internal::scroll_anchor::ScrollAnchoringAdjustmentScope;
 use crate::internal::text_overflow_post_layout_snapshot::UpdateTextOverflowPostLayoutSnapshots;
 use crate::layout_registry::LayoutRegistry;
-use crate::layout_boundary_support::{LayoutBoundarySupport, LayoutUpdateKind};
-pub use layout_commit::{PaintClientCommit, PaintCommitOutput};
+use crate::layout_boundary_support::LayoutUpdateKind;
+
 
 mod layout_invalidation_tree_facts;
 use layout_invalidation_tree_facts::{collect_layout_tree_facts, LayoutTreeFacts};
 
 mod layout_tree_update;
-pub use layout_tree_update::LayoutTreeUpdate;
+pub use layout_tree_update::{LayoutTreeBuilder, LayoutTreeUpdate};
 // `impl LayoutEngine` families, grouped like the facade's `layout::views`.
 // A child of this module so the families keep access to the engine's private
 // state; the crate root re-exports it as `crate::engine`.
@@ -112,9 +112,7 @@ pub struct HTMLImageResourceUpdate {
 }
 
 // cpp: layoutng/layout_engine.h:19-31
-/// Mutations of the engine-owned input tree. TreeUpdate reconciles one complete
-/// DOM projection using the existing source insert/style/text/remove logic;
-/// the callback receives only the attachment methods for this transaction.
+/// Mutations of the engine-owned input tree.
 pub enum LayoutMutation<'a> {
     Constraints(&'a ConstraintSpace),
     /// A contextual platform fallback association changed while the primary
@@ -126,28 +124,18 @@ pub enum LayoutMutation<'a> {
     /// core/layout/layout_view.cc). The current result stops being current;
     /// the next layout rebinds the resident fonts and reuses what it can.
     InvalidateLayoutForFontUpdates,
+    /// The DOM's synchronous layout-tree work. Blink's DOM calls Layout
+    /// directly inside Document::UpdateStyleAndLayoutTree
+    /// (core/dom/document.cc:2625-2672; StyleEngine::RebuildLayoutTree ->
+    /// Element::RebuildLayoutTree -> Element::ReattachLayoutTree, which runs
+    /// Node::DetachLayoutTree then Element::AttachLayoutTree through
+    /// LayoutTreeBuilderForElement / LayoutTreeBuilderForText,
+    /// core/dom/layout_tree_builder.cc) and Document::Shutdown
+    /// (core/dom/document.cc:3315-3428, DetachLayoutTree at 3428). This lends
+    /// the engine's resident tree to the callback for one synchronous
+    /// transaction; [`LayoutTreeUpdate`] carries those operations under their
+    /// Blink names.
     TreeUpdate(&'a mut dyn FnMut(&mut LayoutTreeUpdate<'_>)),
-    /// No pending DOM attachment inputs. A fresh engine rejects this so the
-    /// caller still supplies a complete projection when no resident tree exists.
-    RetainTree,
-    /// Element::DetachLayoutTree destroys this same resident subtree now;
-    /// the ordinary attachment transaction may subsequently recreate it.
-    /// Document::DetachLayoutTree during Shutdown; destroys the original root.
-    DetachDocumentLayoutTree,
-    DetachElementLayoutTree {
-        node_id: u64,
-        performing_reattach: bool,
-    },
-    /// Element::RebuildLayoutTree attachment rooted at one dirty element.
-    /// The parent is borrowed only for this synchronous attachment callback.
-    SubtreeUpdate {
-        node_id: u64,
-        parent_id: u64,
-        update: &'a mut dyn FnMut(
-            &mut LayoutTreeUpdate<'_>,
-            &mut super::internal::layout_object::LayoutObject,
-        ),
-    },
     NodeInput {
         node_id: u64,
         style: &'a StyleComputedStyle,
@@ -167,7 +155,6 @@ pub enum LayoutMutation<'a> {
         resources: &'a crate::style_projection::StyleResourceBindings<'a>,
         element: Option<crate::internal::layout_input::ElementData>,
     },
-    ReplaceTree(LayoutObjectTree),
     ScrollOffset {
         node_id: u64,
         offset: crate::internal::layout_input::Offset,
@@ -398,7 +385,6 @@ pub struct LayoutEngine {
         Option<&'static dyn layout_geometry::shape_coverage::ShapeCoverageRasterizer>,
     algorithms_: LayoutAlgorithmSet,
     objects_: LayoutObjectFactorySet,
-    boundary_: LayoutBoundarySupport,
     boundary_cache_: crate::layout_boundary_support::LayoutBoundaryCache,
     tree_facts_: Option<LayoutTreeFacts>,
     tree_relations_dirty_: bool,
@@ -455,7 +441,6 @@ impl LayoutEngine {
             shape_coverage_: registry.shape_coverage,
             algorithms_: registry.algorithms,
             objects_: registry.objects,
-            boundary_: registry.boundary,
             boundary_cache_: Default::default(),
             tree_facts_: None,
             tree_relations_dirty_: true,
@@ -484,6 +469,31 @@ impl LayoutEngine {
     /// preserves client identities and invalidates layout exactly as before.
     pub fn ApplyMutation(&mut self, mutation: LayoutMutation<'_>) -> bool {
         EngineMutation::apply_mutation(self, mutation)
+    }
+
+    /// Test fixtures only (`layout::testing::ReplaceLayoutTree`): install a
+    /// LayoutObjectTree the fixture built directly, without a DOM. Production
+    /// trees are attached through `LayoutMutation::TreeUpdate`.
+    #[doc(hidden)]
+    pub fn ReplaceLayoutTreeForTesting(&mut self, mut tree: LayoutObjectTree) {
+        if let Some(controller) = &self.autoscroll_controller_ {
+            tree.SetAutoscrollController(controller);
+        }
+        self.boundary_cache_.Clear();
+        self.tree_facts_ = None;
+        self.fragments = None;
+        self.invalidated_fragments_ = None;
+        self.tree_ = Some(tree);
+        self.tree_relations_dirty_ = true;
+        self.targeted_font_objects_ = None;
+        self.pending_paint_ids_.clear();
+        self.pending_inline_ink_ids_.clear();
+        if let Some(index) = self.scroll_paint_index_.take() {
+            self.scroll_paint_index_spare_ = Some(index);
+        }
+        self.pending_scroll_ids_.clear();
+        self.scroll_paint_index_replay_pending_ = false;
+        self.pending_subtree_layout_id_ = None;
     }
 
     /// Frame/viewport scalars captured after the current constraints are
@@ -616,7 +626,7 @@ impl LayoutEngine {
             .expect("LayoutImageResource facts query is not installed");
         let replaced = object.cast::<crate::internal::layout_replaced::LayoutReplaced>();
         let before = query(unsafe { &*replaced });
-        if !LayoutTreeUpdate::UpdateHTMLImageResource(unsafe { &mut *object }, update) {
+        if !LayoutTreeBuilder::UpdateHTMLImageResource(unsafe { &mut *object }, update) {
             return None;
         }
         let after = query(unsafe { &*replaced });
@@ -658,7 +668,7 @@ impl LayoutEngine {
             .as_mut()
             .and_then(|tree| tree.GetLayoutObjectForNodeMut(node_id))
             .map(std::ptr::from_mut)?;
-        if !LayoutTreeUpdate::UpdateVideoPosterResource(unsafe { &mut *object }, update) {
+        if !LayoutTreeBuilder::UpdateVideoPosterResource(unsafe { &mut *object }, update) {
             return None;
         }
         let needs_layout = self
@@ -893,7 +903,8 @@ impl LayoutEngine {
         let mut trace = browser_tracing::span("layout", "LayoutEngine.Layout");
         // LayoutView::UpdateLayout returns immediately once Blink's lifecycle
         // is layout-clean. Keep the same boundary here: a coalesced resize can
-        // deliver the already-active constraints again, and RetainTree leaves
+        // deliver the already-active constraints again, and a TreeUpdate that
+        // finds its LayoutView resident (HasLayoutView, no attach) leaves
         // both the source result and its fragment-local Paint data current.
         // Paint output is a strict superset of layout-only output, while the
         // reverse still requires Paint-data population.
@@ -1026,7 +1037,7 @@ impl LayoutEngine {
             .as_mut()
             .map_or(0, |tree| tree.InvalidateDocumentImageClients(images));
         let mut trace =
-            layout_invalidation::trace_span(layout_invalidation::TracePhase::ImageInvalidation);
+            crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::ImageInvalidation);
         trace.set("document_image_clients", invalidated as f64);
         // The notifications set dirty bits on the resident LayoutObjects; the
         // next PrePaint reads them at each visit (pre_paint_tree_walk.cc:
@@ -1184,7 +1195,6 @@ impl LayoutEngine {
         let registry = LayoutRegistry {
             algorithms: self.algorithms_,
             objects: self.objects_,
-            boundary: self.boundary_,
             shape_coverage: self.shape_coverage_,
         };
         // LocalFrame runs snapshot post-layout state steps after reaching a
@@ -1252,26 +1262,7 @@ impl LayoutEngine {
         InitStringStatics();
         Length::Initialize();
 
-        let (Some(create_environment), Some(prepare_constraints), Some(prepare_tree)) = (
-            self.boundary_.create_environment,
-            self.boundary_.prepare_constraints,
-            self.boundary_.prepare_tree,
-        ) else {
-            std::panic::panic_any(LayoutEngineError::InvalidArgument(
-                "LayoutObject boundary is not installed",
-            ));
-        };
-        let publish_layout_result = if publish {
-            Some(self.boundary_.publish_layout_result.unwrap_or_else(|| {
-                std::panic::panic_any(LayoutEngineError::InvalidArgument(
-                    "layout-result publisher is not installed",
-                ));
-            }))
-        } else {
-            None
-        };
-        let transaction =
-            layout_commit::LayoutCommitTransaction::Begin(|| create_environment(root, space));
+        let transaction = crate::layout_commit::LayoutCommitTransaction::Begin(root, space);
         let root_box = DynamicTo::<LayoutBox>(root as *mut LayoutObject);
         if root_box.is_null() {
             std::panic::panic_any(LayoutEngineError::InvalidArgument(
@@ -1322,10 +1313,14 @@ impl LayoutEngine {
         }
 
         let constraints = {
-            let _constraints = layout_invalidation::trace_span(
-                layout_invalidation::TracePhase::PrepareConstraints,
+            let _constraints = crate::layout_invalidation::trace_span(
+                crate::layout_invalidation::TracePhase::PrepareConstraints,
             );
-            prepare_constraints(root.StyleRef(), space, facts.contains_annotations)
+            crate::internal::boundary::input::PrepareConstraints(
+                root.StyleRef(),
+                space,
+                facts.contains_annotations,
+            )
         };
         let _layout_pass = LayoutPassScope::new(&self.algorithms_, &self.objects_);
         let _svg_resource_tree =
@@ -1338,8 +1333,8 @@ impl LayoutEngine {
         );
         {
             let _prepare =
-                layout_invalidation::trace_span(layout_invalidation::TracePhase::PrepareTree);
-            prepare_tree(
+                crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::PrepareTree);
+            crate::internal::boundary::layout_boundary::PrepareLayoutObjectTree(
                 root,
                 space,
                 &constraints,
@@ -1362,7 +1357,7 @@ impl LayoutEngine {
             unsafe { &*root_box }.ShouldSkipLayoutCache() as u8 as f64,
         );
         let mut algorithm = browser_tracing::span("layout", "LayoutEngine.AlgorithmDispatch");
-        let reuse_trace = layout_reuse::LayoutReuseTraceSession::begin(browser_tracing::enabled());
+        let reuse_trace = crate::layout_reuse::LayoutReuseTraceSession::begin(browser_tracing::enabled());
         let mut scroll_anchor_adjustments = ScrollAnchoringAdjustmentScope::new();
         // The extracted host publishes one complete root layout transaction.
         // Delay provisional scrollbar clamps until all nested relayouts settle,
@@ -1410,24 +1405,17 @@ impl LayoutEngine {
         // scroll positions the sticky offsets read.
         layout_fragment_sticky_layout_commit::execute_pending_sticky_updates_after_layout(root);
         // BlockNode stores the result on the LayoutBox; the tree owns its lifetime.
-        // Publication uses the same registry callbacks, font bindings and
-        // layout pass as the source result, before committing the environment.
-        let fragments = if let Some(publish_layout_result) = publish_layout_result {
+        // Publication uses the same font bindings and layout pass as the
+        // source result, before committing the environment.
+        let fragments = if publish {
             Some(transaction.Publish(
                 root,
-                |root| {
-                    publish_layout_result(
-                        root,
-                        unsafe { &*result },
-                        space,
-                        &mut self.boundary_cache_,
-                    )
-                },
-                |_| {},
-                |mut environment, root| environment.Commit(root),
+                unsafe { &*result },
+                space,
+                &mut self.boundary_cache_,
             ))
         } else {
-            transaction.Commit(root, |mut environment, root| environment.Commit(root));
+            transaction.Commit(root);
             None
         };
         self.shape_image_inputs_dirty_ = false;

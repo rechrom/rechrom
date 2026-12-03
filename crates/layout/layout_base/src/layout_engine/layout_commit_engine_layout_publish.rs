@@ -51,7 +51,7 @@ fn run_layout_without_publication_impl(
     engine: &mut LayoutEngine,
     paint_lifecycle: bool,
 ) {
-    let _trace = layout_commit::trace_span(layout_commit::TracePhase::RunLayoutWithoutPublication);
+    let _trace = crate::layout_commit::trace_span(crate::layout_commit::TracePhase::RunLayoutWithoutPublication);
     if let Some(index) = engine.scroll_paint_index_.take() {
         engine.scroll_paint_index_spare_ = Some(index);
     }
@@ -85,8 +85,8 @@ pub(super) fn publish_layout_output(
             .take()
             .or(engine.scroll_paint_index_spare_.take());
         engine.scroll_paint_index_ = Some({
-            let _trace = layout_commit::fragment_trace::span(
-                layout_commit::fragment_trace::TracePhase::BuildScrollIndex,
+            let _trace = crate::layout_commit::fragment_trace::span(
+                crate::layout_commit::fragment_trace::TracePhase::BuildScrollIndex,
             );
             let cached_objects = engine.CachedScrollIndexObjects();
             // RunLayout's temporary pass has ended. Walking source SVG

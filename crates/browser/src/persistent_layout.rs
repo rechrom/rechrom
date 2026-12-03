@@ -1,11 +1,11 @@
 #![allow(non_snake_case)]
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use dom::{UserInteractionState, DOM};
-use layout::fragment::LayoutResultHandle;
+use layout::result::LayoutResultHandle;
 #[cfg(test)]
-use layout::paint::FragmentPaintData;
-use layout::lifecycle::PrePaintInputUpdate;
-use layout::{LayoutEngine, input::ConstraintSpace, paint::PaintFragmentCursor};
+use layout::result::FragmentPaintData;
+use layout::lifecycle::{PrePaintInputUpdate, Until};
+use layout::{LayoutEngine, values::ConstraintSpace, result::PaintFragmentCursor};
 /// Document::UpdateStyleAndLayoutTree's attachment stage. The document emits
 /// its existing incremental mutations into the same resident LayoutObject tree;
 /// this stage does not calculate or publish fragment geometry.
@@ -24,9 +24,9 @@ pub(crate) fn SynchronizeLayoutTreeWithEngine(
     let mut heap_scope = foundation::LayoutHeapScope::new();
     heap_scope.DeferCollection();
     owner.EmitConstraints(constraints, |mutation| {
-        engine.ApplyMutation(mutation);
+        engine.Apply(mutation);
     });
-    owner.EmitLayoutMutations(interaction, |mutation| engine.ApplyMutation(mutation));
+    owner.EmitLayoutMutations(interaction, |mutation| !engine.Apply(mutation).is_empty());
     RecordLayoutDetachEffects(engine, owner);
 }
 fn RecordLayoutDetachEffects(engine: &mut LayoutEngine, owner: &DOM) {
@@ -38,8 +38,9 @@ fn RecordLayoutDetachEffects(engine: &mut LayoutEngine, owner: &DOM) {
 /// Document::Shutdown uses the same native destruction and identity effects
 /// as an ordinary tree-sync detach, before StyleEngine::DidDetach.
 pub(crate) fn DetachDocumentLayoutTreeWithEngine(engine: &mut LayoutEngine, owner: &DOM) {
-    engine
-        .ApplyMutation(layout::mutation::LayoutMutation::DetachDocumentLayoutTree);
+    owner.DetachLayoutTree(|mutation| {
+        engine.Apply(mutation);
+    });
     RecordLayoutDetachEffects(engine, owner);
 }
 
@@ -96,10 +97,10 @@ pub(crate) fn LayoutDocumentWithEngineAtStage(
     let build_done = profile.map(|start| start.elapsed());
     let updated = match purpose {
         layout::lifecycle::LayoutUpdateKind::Paint => {
-            engine.LayoutIfNeeded()
+            engine.Update(layout::lifecycle::Until::PrePaint).updated
         }
         layout::lifecycle::LayoutUpdateKind::Layout => {
-            engine.UpdateLayoutIfNeeded()
+            engine.Update(layout::lifecycle::Until::LayoutClean).updated
         }
     };
     let layout_done = profile.map(|start| start.elapsed());
@@ -132,7 +133,7 @@ pub(crate) fn LayoutDocumentWithEngineWithoutPublication(
     let _trace = browser_tracing::span("layout", "Page.LayoutWithoutPublication");
     let mut heap_scope = foundation::LayoutHeapScope::new();
     SynchronizeLayoutTreeWithEngine(engine, owner, interaction, constraints);
-    engine.RunProvisionalLayoutWithoutPublication();
+    engine.Update(layout::lifecycle::Until::Provisional);
     heap_scope.DeferCollection();
 }
 
@@ -148,7 +149,7 @@ pub(crate) fn LayoutDocumentWithEngineWithoutPublicationAfterSynchronization(
         "Page.LayoutWithoutPublicationAfterSynchronization",
     );
     let mut heap_scope = foundation::LayoutHeapScope::new();
-    engine.RunProvisionalLayoutWithoutPublication();
+    engine.Update(layout::lifecycle::Until::Provisional);
     heap_scope.DeferCollection();
 }
 
@@ -184,7 +185,9 @@ pub(crate) fn MeasurementInputsMatch(
                 style,
                 resources,
                 element,
-            } => engine.GeometryInputMatches(node_id, style, resources, &element),
+            } => engine
+                .Query()
+                .GeometryInputMatches(node_id, style, resources, &element),
             _ => unreachable!("EmitGeometryInput emits a typed input"),
         })
     });
@@ -238,15 +241,15 @@ pub(crate) fn PublishPaintDataWithEngine(
     let targeted = !state.paint_style_requires_export
         && !nodes.is_empty()
         && nodes.iter().all(|&id| {
-            owner.EmitPaintInputs(id, interaction, |mutation| engine.ApplyMutation(mutation))
+            owner.EmitPaintInputs(id, interaction, |mutation| !engine.Apply(mutation).is_empty())
         })
-        && engine.UpdatePrePaintInputs(PrePaintInputUpdate::PendingNodes);
+        && engine.Update(Until::PaintInputs(PrePaintInputUpdate::PendingNodes)).updated;
     if targeted {
         return true;
     }
-    owner.EmitLayoutMutations(interaction, |mutation| engine.ApplyMutation(mutation));
+    owner.EmitLayoutMutations(interaction, |mutation| !engine.Apply(mutation).is_empty());
     RecordLayoutDetachEffects(engine, owner);
-    if !engine.UpdatePrePaintInputs(PrePaintInputUpdate::Document) {
+    if !engine.Update(Until::PaintInputs(PrePaintInputUpdate::Document)).updated {
         return false;
     }
     heap_scope.DeferCollection();
@@ -269,17 +272,19 @@ pub(crate) fn RefreshTargetedPaintDataWithEngine(
     for &node_id in nodes {
         let mut applied = false;
         if !owner.EmitPaintStyle(node_id, |mutation| {
-            applied = engine.ApplyMutation(mutation);
+            applied = !engine.Apply(mutation).is_empty();
         }) || !applied
         {
             return false;
         }
     }
-    engine.UpdatePrePaintInputs(PrePaintInputUpdate::AnimatedNodes)
+    engine
+        .Update(Until::PaintInputs(PrePaintInputUpdate::AnimatedNodes))
+        .updated
 }
 
 /// A proven offset-only change retains the completed frame's geometry. Mixed
-/// mutations still enter LayoutEngine::Layout and verify result identity before
+/// mutations still enter LayoutEngine::Update and verify result identity before
 /// refreshing paint-only scroll, sticky and scrollbar properties.
 pub(crate) use layout::lifecycle::ScrollLayoutUpdate;
 
@@ -290,7 +295,7 @@ pub(crate) fn LayoutPersistentScrollDocument(
     constraints: &ConstraintSpace,
     changes: &[(
         u64,
-        layout::input::Offset,
+        layout::values::Offset,
         layout_style::style::scroll_enums::mojom::blink::ScrollType,
     )],
     scroll_only: bool,
@@ -311,7 +316,7 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     constraints: &ConstraintSpace,
     changes: &[(
         u64,
-        layout::input::Offset,
+        layout::values::Offset,
         layout_style::style::scroll_enums::mojom::blink::ScrollType,
     )],
     scroll_only: bool,
@@ -324,7 +329,7 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     fn changed_enough(
         node: PaintFragmentCursor<'_>,
         id: u64,
-        offset: layout::input::Offset,
+        offset: layout::values::Offset,
     ) -> bool {
         node.ViewNodeId() == id && paint::testing::CullRectUpdater::HasScrolledEnough(
                 &node,
@@ -368,24 +373,29 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     heap_scope.DeferCollection();
     for &(id, offset, scroll_type) in changes {
         if !owner.EmitScrollOffset(id, offset, scroll_type, |mutation| {
-            engine.ApplyMutation(mutation)
+            !engine.Apply(mutation).is_empty()
         }) {
             return None;
         }
     }
     if !scroll_only {
         owner.EmitConstraints(constraints, |mutation| {
-            engine.ApplyMutation(mutation);
+            engine.Apply(mutation);
         });
     }
-    engine.UpdateScrollLayout(scroll_only, refresh_cull_rect)
+    engine
+        .Update(Until::Scroll {
+            offset_only: scroll_only,
+            refresh_cull_rect,
+        })
+        .scroll
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use dom::persistent_document::DOMNodeType;
-    use layout::{input::{Element, Text}, testing::LayoutObject};
+    use layout::{values::{Element, Text}, testing::LayoutObject};
     use layout::mutation::LayoutMutation;
     use std::collections::BTreeMap;
 
@@ -420,7 +430,7 @@ mod tests {
         }
         std::ptr::null_mut()
     }
-    fn cached(root: *mut LayoutObject) -> *const layout::fragment::LayoutResult {
+    fn cached(root: *mut LayoutObject) -> *const layout::result::LayoutResult {
         let b = foundation::DynamicTo::<layout::testing::LayoutBox>(root);
         unsafe { &*b }.GetLayoutResult(0)
     }
@@ -437,7 +447,7 @@ mod tests {
     #[test]
     fn phased_scroll_refreshes_cull_projection_at_hysteresis_boundary() {
         crate::test_thread::run(|| {
-            use layout::input::Offset;
+            use layout::values::Offset;
 
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
             let mut owner = html::html_parser::ParseHTML(
@@ -487,7 +497,7 @@ mod tests {
             resolve(&mut owner);
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
             let cs = crate::CreateBrowserConstraints(320, 200);
-            engine.ApplyMutation(LayoutMutation::Constraints(&cs));
+            engine.Apply(LayoutMutation::Constraints(&cs));
             let interaction = UserInteractionState::default();
             let root =
                 crate::test_thread::BuildDOMProjection(&mut owner, &interaction, &mut engine);
@@ -505,7 +515,7 @@ mod tests {
                 engine.Pointer().ResidentLayoutTree().unwrap().Root() as *const LayoutObject,
                 root.cast_const()
             );
-            engine.Layout();
+            engine.Update(layout::lifecycle::Until::PrePaint);
             assert_eq!(engine.GetLayoutResult().unwrap().Handle().size.width, 320.0);
             assert!(!engine
                 .Pointer().ResidentLayoutTree()
@@ -555,7 +565,7 @@ mod tests {
     #[test]
     fn scroll_layout_entry_retains_result_and_matches_fresh_layout() {
         crate::test_thread::run(|| {
-            use layout::input::Offset;
+            use layout::values::Offset;
 
             let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
             let mut owner=html::html_parser::ParseHTML("<html><body style='margin:0'><div id=s style='width:100px;height:40px;overflow:hidden;zoom:80%'><div style='width:200px;height:120px;background:red'>scrolling text</div></div></body></html>");
@@ -632,7 +642,7 @@ mod tests {
     #[test]
     fn positioned_scroll_descendants_refresh_paint_properties() {
         crate::test_thread::run(|| {
-            use layout::input::Offset;
+            use layout::values::Offset;
             for position in ["sticky", "fixed", "absolute"] {
                 let mut engine = LayoutEngine::new(&crate::CreateLayoutRegistry());
                 let mut owner=html::html_parser::ParseHTML(&format!("<html><body><div id=s style='height:40px;overflow:scroll'><div style='position:{position};top:0;height:20px'></div><div style='height:200px'></div></div></body></html>"));
@@ -673,7 +683,7 @@ mod tests {
     #[test]
     fn scroll_metadata_reuses_layout_with_positioned_and_floating_descendants() {
         crate::test_thread::run(|| {
-            use layout::input::Offset;
+            use layout::values::Offset;
 
             for placement in [
                 "position:fixed;top:12px",
@@ -945,14 +955,14 @@ mod tests {
                     &registry.objects,
                 );
             let cs = crate::CreateBrowserConstraints(320, 200);
-            engine.ApplyMutation(LayoutMutation::Constraints(&cs));
+            engine.Apply(LayoutMutation::Constraints(&cs));
             let root = crate::test_thread::BuildDOMProjection(
                 &mut owner,
                 &UserInteractionState::default(),
                 &mut engine,
             );
 
-            let (): () = engine.Layout();
+            engine.Update(layout::lifecycle::Until::PrePaint);
             let a_id = owner.GetDocument().Node(dom_id(&owner, "a")).Id();
             let a = native(root, a_id);
             let result = cached(root);
@@ -971,7 +981,7 @@ mod tests {
             let stats = engine.Pointer().ResidentLayoutTree().unwrap().UpdateStats().clone();
             assert!(stats.reused >= 5, "{stats:?}");
             assert_eq!((stats.created, stats.updated, stats.removed), (0, 0, 0));
-            engine.Layout();
+            engine.Update(layout::lifecycle::Until::PrePaint);
             assert_eq!(result, cached(root), "root must hit layout cache");
             assert_eq!(a_result, cached(a), "child must hit layout cache");
             foundation::CollectLayoutHeapForTesting();
@@ -1001,13 +1011,13 @@ mod tests {
                     &registry.objects,
                 );
             let cs = crate::CreateBrowserConstraints(320, 200);
-            engine.ApplyMutation(LayoutMutation::Constraints(&cs));
+            engine.Apply(LayoutMutation::Constraints(&cs));
             let root = crate::test_thread::BuildDOMProjection(
                 &mut owner,
                 &UserInteractionState::default(),
                 &mut engine,
             );
-            engine.Layout();
+            engine.Update(layout::lifecycle::Until::PrePaint);
             let a_index = dom_id(&owner, "a");
             let b_index = dom_id(&owner, "b");
             let a_id = owner.GetDocument().Node(a_index).Id();
@@ -1038,7 +1048,7 @@ mod tests {
             assert_eq!(a, native(again, a_id));
             assert_eq!(b, native(again, b_id));
             assert_eq!(text_object, native(again, text_id));
-            engine.Layout();
+            engine.Update(layout::lifecycle::Until::PrePaint);
             let snapshot = engine
                 .GetLayoutResult()
                 .expect("successful layout has fragments");
@@ -1065,7 +1075,7 @@ mod tests {
             assert_eq!(root, again);
             assert_eq!(a, native(again, a_id));
             assert_eq!(b, native(again, b_id));
-            engine.Layout();
+            engine.Update(layout::lifecycle::Until::PrePaint);
             let snapshot = engine
                 .GetLayoutResult()
                 .expect("successful layout has fragments");
@@ -1090,7 +1100,7 @@ mod tests {
             assert_eq!(b, native(again, b_id));
             assert!(unsafe { &*native(again, a_id) }.IsFlexibleBox());
             assert!(native(again, c_id).is_null());
-            engine.Layout();
+            engine.Update(layout::lifecycle::Until::PrePaint);
             foundation::CollectLayoutHeapForTesting();
             assert!(
                 removed.Get().is_null(),
@@ -1240,7 +1250,7 @@ mod tests {
                 &crate::CreateBrowserConstraints(320, 200),
             );
             fn find(f: &FragmentPaintData, id: u64) -> Option<&FragmentPaintData> {
-                if f.ViewNodeId() == id && f.ViewKind() == layout::fragment::FragmentKind::kBox
+                if f.ViewNodeId() == id && f.ViewKind() == layout::result::FragmentKind::kBox
                 {
                     return Some(f);
                 }
@@ -1418,7 +1428,7 @@ mod tests {
                 d.AppendChild(nodes["contents"], nodes["letter-next"]);
                 d.SetScrollOffset(
                     nodes["contents"],
-                    layout::input::Offset { x: 3.0, y: 4.0 },
+                    layout::values::Offset { x: 3.0, y: 4.0 },
                 );
             }
             resolve_for(&mut owner, 1024, 768);

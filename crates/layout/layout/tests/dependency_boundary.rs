@@ -7,9 +7,6 @@ use std::path::{Path, PathBuf};
 
 const INTERNAL: &[&str] = &[
     "layout_base",
-    "layout_commit",
-    "layout_invalidation",
-    "layout_reuse",
     "layout_algo_",
 ];
 

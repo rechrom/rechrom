@@ -1,6 +1,6 @@
 use std::{cell::Cell, time::Instant};
 
-use crate::{BlockFormattingContextReuseReason, LayoutCacheDecisionReason, LayoutCacheStatus};
+use crate::layout_reuse::{BlockFormattingContextReuseReason, LayoutCacheDecisionReason, LayoutCacheStatus};
 
 const SLOW_LOOKUP_THRESHOLD_NS: u64 = 50_000;
 

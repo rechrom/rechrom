@@ -103,10 +103,8 @@ fn ImageResourceFacts(
     let image = unsafe { &*(replaced as *const LayoutReplaced).cast::<LayoutInputReplaced>() };
     let resource = image.ImageResource();
     layout_base::internal::layout_object_factory_set::ReplacedImageResourceFacts {
-        has_image: resource.HasImage(),
         metadata: resource.Metadata(),
         error: resource.ErrorOccurred(),
-        loading: resource.IsLoading(),
         device_pixel_ratio: image.ImageDevicePixelRatio(),
     }
 }

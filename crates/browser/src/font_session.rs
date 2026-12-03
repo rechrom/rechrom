@@ -4,7 +4,7 @@ use font_engine::FontEngine;
 use font_engine::{
     FontContextVersion, FontEngineHandle, FontMutation, SystemFontProvider, SystemFontResponse,
 };
-use layout::input::ConstraintSpace;
+use layout::values::ConstraintSpace;
 use std::{cell::RefCell, rc::Rc};
 
 pub(crate) struct SystemFontSession {
@@ -329,9 +329,13 @@ fn LayoutWithSystemFontsAtStageImpl(
             let finished = if purpose
                 == layout::lifecycle::LayoutUpdateKind::Layout
             {
-                layout.FinishLayoutWithoutPaintPublication()
+                layout.Update(layout::lifecycle::Until::FinishProvisional).updated
             } else {
-                layout.UpdatePrePaintInputs(layout::lifecycle::PrePaintInputUpdate::Document)
+                layout
+                    .Update(layout::lifecycle::Until::PaintInputs(
+                        layout::lifecycle::PrePaintInputUpdate::Document,
+                    ))
+                    .updated
             };
             if finished {
                 updated = true;
@@ -347,7 +351,7 @@ fn LayoutWithSystemFontsAtStageImpl(
             break;
         }
         if !completion.bindings_changed {
-            layout.ApplyMutation(
+            layout.Apply(
                 layout::mutation::LayoutMutation::FontFallbackChanged,
             );
         }
@@ -468,7 +472,7 @@ mod tests {
             let final_result = layout
                 .GetLayoutResult()
                 .expect("only settled layout returned");
-            fn selected(node: &layout::paint::FragmentPaintData) -> bool {
+            fn selected(node: &layout::result::FragmentPaintData) -> bool {
                 node.paint
                     .glyph_runs
                     .iter()

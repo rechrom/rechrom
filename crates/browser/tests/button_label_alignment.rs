@@ -5,7 +5,7 @@ use support::test_thread;
 
 use browser::page::Page;
 use foundation::ETextAlign;
-use layout::{paint::FragmentPaintData, input::{FontFace, NodeKind, Offset}};
+use layout::{result::FragmentPaintData, values::{FontFace, NodeKind, Offset}};
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 

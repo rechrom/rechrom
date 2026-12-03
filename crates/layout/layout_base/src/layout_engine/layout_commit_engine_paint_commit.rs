@@ -3,6 +3,7 @@
 // (LayoutPaintOutput::CommitPaintClients); no result changes owner.
 
 use super::*;
+use crate::layout_commit::{trace_span, TracePhase};
 
 /// PaintController::FinishCycle validates the clients the committed display
 /// items name (platform/graphics/paint/paint_controller.cc:127-143), and
@@ -12,12 +13,12 @@ use super::*;
 /// source LayoutObject clients.
 #[inline(never)]
 pub(super) fn commit_paint_clients(tree: &LayoutObjectTree, used: &HashSet<u64>) {
-    let mut trace = layout_commit::trace_span(layout_commit::TracePhase::CommitPaint);
+    let mut trace = trace_span(TracePhase::CommitPaint);
     trace.set("used_clients", used.len() as f64);
     let editing = tree.EditingState();
     let mut source_clients = used.len();
     {
-        let _phase = layout_commit::trace_span(layout_commit::TracePhase::ValidateAuxiliaryClients);
+        let _phase = trace_span(TracePhase::ValidateAuxiliaryClients);
         let caret = editing.caret.borrow();
         let caret_id = caret.display_item_client().Id();
         if used.contains(&caret_id) {
@@ -31,7 +32,7 @@ pub(super) fn commit_paint_clients(tree: &LayoutObjectTree, used: &HashSet<u64>)
             source_clients = source_clients.saturating_sub(1);
         }
     }
-    let _phase = layout_commit::trace_span(layout_commit::TracePhase::CommitClients);
+    let _phase = trace_span(TracePhase::CommitClients);
     // The caret clients were validated above; the source walk only has the
     // remaining ids to find.
     tree.CommitPaintClientState(used, source_clients);

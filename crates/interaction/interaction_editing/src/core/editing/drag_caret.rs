@@ -13,7 +13,7 @@ use crate::core::editing::{
     editing_position_context::{CompositionTextQuery, CompositionTextResult},
     local_frame_selection::PageFrameSelection,
 };
-use layout::editing::{DOMSelection, EditingPosition, EditingTextAffinity};
+use layout::values::{DOMSelection, EditingPosition, EditingTextAffinity};
 use std::rc::Rc;
 
 pub struct DragCaret {

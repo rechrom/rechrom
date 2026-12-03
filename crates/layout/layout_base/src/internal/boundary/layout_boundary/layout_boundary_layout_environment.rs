@@ -47,7 +47,7 @@ impl Drop for InputTextAndImageScopes {
 
 // cpp: layoutng/internal/boundary/layout_boundary.h:20-33
 // cpp: layoutng/internal/boundary/layout_boundary.cc:2516-2521
-pub(crate) struct LayoutEnvironment {
+pub struct LayoutEnvironment {
     storage_: Box<LayoutEnvironmentStorage>,
 }
 
@@ -92,23 +92,21 @@ impl LayoutEnvironment {
     // cpp: layoutng/internal/boundary/layout_boundary.h:22-22
     // cpp: layoutng/internal/boundary/layout_boundary.cc:2516-2518
     #[inline(never)]
-    pub(crate) fn new(root: &mut LayoutObject, space: &ConstraintSpace) -> Self {
+    pub fn new(root: &mut LayoutObject, space: &ConstraintSpace) -> Self {
         Self {
             storage_: Box::new(LayoutEnvironmentStorage::new(root, space)),
         }
     }
-}
 
-impl LayoutBoundaryEnvironment for LayoutEnvironment {
     // cpp: layoutng/internal/boundary/layout_boundary.h:26-27
     // cpp: layoutng/internal/boundary/layout_boundary.cc:2522-2524
-    fn ReusesPreparedFonts(&self) -> bool {
+    pub fn ReusesPreparedFonts(&self) -> bool {
         self.storage_.font_binding.reused
     }
 
     // cpp: layoutng/internal/boundary/layout_boundary.cc:2526-2528
     #[inline(never)]
-    fn Commit(&mut self, root: &mut LayoutObject) {
+    pub fn Commit(&mut self, root: &mut LayoutObject) {
         self.storage_.font_binding.Commit(root)
     }
 }

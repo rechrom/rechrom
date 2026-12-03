@@ -333,7 +333,7 @@ impl PopupLifecycleServices for PagePopupLifecycleServices {
         state.EnsureLayoutOutputForNode(node);
         let layout = state.layout_engine.borrow();
         let output = layout
-            .Output()
+            .Query().Output()
             .ok_or(PointerDomError::MissingDialogGeometry(node))?;
         let Some(node) = output.Node(node) else {
             // Element::GetBoundingClientRect returns an empty DOMRect when
@@ -360,7 +360,7 @@ impl PopupLifecycleServices for PagePopupLifecycleServices {
         state.EnsureLayoutOutputForNode(node);
         let layout = state.layout_engine.borrow();
         let output = layout
-            .Output()
+            .Query().Output()
             .ok_or(PointerDomError::MissingDialogGeometry(node))?;
         Ok(output.Node(node).map(|node| node.AbsoluteQuads()))
     }
@@ -379,7 +379,7 @@ impl PageFrameViewScrollableAreas {
     }
 }
 struct PageGestureScrollableArea {
-    area: layout::scroll::NativeRegisteredScrollableArea,
+    area: layout::queries::NativeRegisteredScrollableArea,
     animators: Option<
         Rc<interaction::embedder::scroll::UserScrollAnimatorRegistry>,
     >,

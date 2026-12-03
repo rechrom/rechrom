@@ -129,7 +129,7 @@ mod tests {
 
     #[test]
     fn fragment_phases_keep_package_identity_and_lifecycle_category() {
-        let _trace_test = crate::TRACE_TEST_LOCK.lock().unwrap();
+        let _trace_test = crate::layout_commit::TRACE_TEST_LOCK.lock().unwrap();
         let recording = browser_tracing::start(Default::default()).unwrap();
         drop(span(TracePhase::InstallLayoutResultPaintState));
         drop(span(TracePhase::UpdatePrePaintInputs));

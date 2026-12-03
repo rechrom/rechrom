@@ -2,7 +2,7 @@
 //! Source paint_info.h:45-74; svg_object_painter.cc:104-138,141-202.
 //! Context paints borrow the original canonical style and resource payload.
 use crate::{paint_info::PaintInfo, PaintRect};
-use layout::input::PaintStyle;
+use layout::values::PaintStyle;
 use paint_input_types::layout_input::TransformMatrix;
 use layout_style::style::{
     computed_style::ComputedStyle,

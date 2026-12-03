@@ -8,7 +8,7 @@ use foundation::table_focusgroup::TableFocusgroupFacts as Facts;
 
 // The frame's native LayoutTable cursor (sections, rows and cells keep their
 // resident identities; only DOM node IDs cross back).
-type Object<'a> = layout::output::TableFocusgroupCursor<'a>;
+type Object<'a> = layout::result::TableFocusgroupCursor<'a>;
 
 #[derive(Clone, Copy)]
 pub enum NoCellFoundAtIndexBehavior {

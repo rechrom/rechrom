@@ -109,7 +109,7 @@ pub(super) struct LocalFrameRuntime {
     pub constraints: Rc<RefCell<ConstraintSpace>>,
     pub view: Rc<LocalFrameView>,
     hit_test: interaction::embedder::hit_test::LayoutViewHitTestState,
-    pub editing: Rc<layout::editing::LayoutEditingState>,
+    pub editing: Rc<layout::values::LayoutEditingState>,
     pub interaction_state: Rc<RefCell<UserInteractionState>>,
     pub(super) interaction_scroll: RefCell<Option<super::local_frame_scroll::ChildInteractionScroll>>,
     pub(super) compositor_scroll_pending: Cell<bool>,
@@ -255,7 +255,7 @@ impl LocalChildFrameHitTest for CurrentLocalFrameQuery<'_> {
             .Pointer()
             .ResidentLayoutView()
             .ok_or_else(|| self.Required())?;
-        let output = layout.Output().ok_or_else(|| self.Required())?;
+        let output = layout.Query().Output().ok_or_else(|| self.Required())?;
         let nodes = interaction::embedder::hit_test::ResidentDOMNodes::new(
             runtime.document.Handle(),
             self.queries,
@@ -331,7 +331,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         let result = runtime
             .layout
             .borrow()
-            .Output()
+            .Query().Output()
             .expect("prepared child LayoutView")
             .CursorVisibleContentRectExcludingScrollbars()
             .expect("child LocalFrameView viewport");
@@ -340,7 +340,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
     fn UpdateCursorStyleAndLayout(&self) {
         let (_, runtime, _) = self.Owners();
         assert!(
-            runtime.layout.borrow().Output().is_some()
+            runtime.layout.borrow().Query().Output().is_some()
                 && runtime
                     .document
                     .borrow()
@@ -354,19 +354,19 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
     fn NodeOwner(
         &self,
         node: u64,
-    ) -> Option<foundation::Persistent<layout::input::Node>>
+    ) -> Option<foundation::Persistent<layout::values::Node>>
     {
         let runtime = self.runtime.upgrade()?;
         let result = runtime
             .layout
             .borrow()
-            .CurrentLayoutNode(node)?
+            .Query().CurrentLayoutNode(node)?
             .NativeNodeOwner();
         result
     }
     fn PositionForPoint(
         &self,
-        node: &foundation::Persistent<layout::input::Node>,
+        node: &foundation::Persistent<layout::values::Node>,
         point: &foundation::PhysicalOffset,
     ) -> Option<interaction::embedder::hit_test::HitTestPositionData> {
         let (_, runtime, domain) = self.Owners();
@@ -375,10 +375,10 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         let layout = runtime.layout.borrow();
         interaction::embedder::editing::QueryPositionForPoint(
             document.GetDocument(),
-            layout.Output()?,
+            layout.Query().Output()?,
             unsafe { node.Get().as_ref() }?,
             point,
-            layout::editing::EditingPositionOptions {
+            layout::values::EditingPositionOptions {
                 move_caret_to_horizontal_boundary_when_past_top_or_bottom: settings
                     .editing_behavior
                     .ShouldMoveCaretToHorizontalBoundaryWhenPastTopOrBottom(),
@@ -398,7 +398,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         let layout = runtime.layout.borrow();
         interaction::embedder::editing::QueryCaretPosition(
             document.GetDocument(),
-            layout.Output()?,
+            layout.Query().Output()?,
             node,
             query,
             &settings.ui_locale,
@@ -409,7 +409,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         let settings = Self::Settings(&domain);
         let document = runtime.document.borrow();
         let layout = runtime.layout.borrow();
-        let Some(output) = layout.Output() else {
+        let Some(output) = layout.Query().Output() else {
             return false;
         };
         interaction::embedder::editing::QuerySelectionContains(
@@ -448,28 +448,28 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
                 if p.document != document.GetDocument().RootHandle().Identity() {
                     return None;
                 }
-                Some(layout::editing::EditingPositionWithAffinity {
-                    position: layout::editing::EditingPosition::WithAnchor(
+                Some(layout::values::EditingPositionWithAffinity {
+                    position: layout::values::EditingPosition::WithAnchor(
                         p.node_id?,
                         p.offset,
                         match p.anchor {
                             A::OffsetInAnchor => {
-                                layout::editing::EditingPositionAnchorType::OffsetInAnchor
+                                layout::values::EditingPositionAnchorType::OffsetInAnchor
                             }
                             A::BeforeAnchor => {
-                                layout::editing::EditingPositionAnchorType::BeforeAnchor
+                                layout::values::EditingPositionAnchorType::BeforeAnchor
                             }
                             A::AfterAnchor => {
-                                layout::editing::EditingPositionAnchorType::AfterAnchor
+                                layout::values::EditingPositionAnchorType::AfterAnchor
                             }
                             A::AfterChildren => {
-                                layout::editing::EditingPositionAnchorType::AfterChildren
+                                layout::values::EditingPositionAnchorType::AfterChildren
                             }
                         },
                     ),
                     affinity: match p.affinity {
-                        F::Downstream => layout::editing::EditingTextAffinity::Downstream,
-                        F::Upstream => layout::editing::EditingTextAffinity::Upstream,
+                        F::Downstream => layout::values::EditingTextAffinity::Downstream,
+                        F::Upstream => layout::values::EditingTextAffinity::Upstream,
                     },
                 })
             },
@@ -499,7 +499,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         let point = runtime
             .layout
             .borrow()
-            .Output()
+            .Query().Output()
             .expect("prepared child LayoutView")
             .CursorContentLocalToRootAncestorPoint(point);
         domain.MapChildPoint(&frame, point)
@@ -512,7 +512,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         let rect = runtime
             .layout
             .borrow()
-            .Output()
+            .Query().Output()
             .expect("prepared child LayoutView")
             .CursorMapContentRectToRootAncestorSpace(rect);
         domain.MapChildRect(&frame, rect)
@@ -583,7 +583,7 @@ impl LocalFrameDomain {
     ) -> foundation::gfx::PointF {
         let point = self.WithParentLayout(frame, |layout| {
             layout
-                .Output()
+                .Query().Output()
                 .expect("prepared parent LayoutView")
                 .Node(frame.state.Owner().unwrap().Id())
                 .expect("native embedded owner")
@@ -602,7 +602,7 @@ impl LocalFrameDomain {
     ) -> foundation::gfx::RectF {
         let rect = self.WithParentLayout(frame, |layout| {
             layout
-                .Output()
+                .Query().Output()
                 .expect("prepared parent LayoutView")
                 .Node(frame.state.Owner().unwrap().Id())
                 .expect("native embedded owner")
@@ -656,7 +656,7 @@ impl LocalFrameDomain {
                 continue;
             };
             let Some(size) = parent_layout
-                .Output()
+                .Query().Output()
                 .and_then(|output| output.Node(owner.Id()))
                 .and_then(|node| node.EmbeddedChildFrameSize())
             else {
@@ -676,7 +676,7 @@ impl LocalFrameDomain {
                 .GetDocument()
                 .StandardizedBrowserZoomEnabled();
             let geometry = parent_layout
-                .ComputeIntersectionGeometryForNode(
+                .Query().ComputeIntersectionGeometryForNode(
                     owner.Id(),
                     None,
                     standardized_zoom,
@@ -792,7 +792,7 @@ impl LocalFrameDomain {
                     (&outputs[index], &*layouts[index])
                 });
                 let node = layout
-                    .Output()
+                    .Query().Output()
                     .unwrap()
                     .Node(child.frame.state.Owner().unwrap().Id())
                     .unwrap();
@@ -1149,7 +1149,7 @@ impl LocalFrame {
         let mut constraints = page.constraints.borrow().clone();
         // LocalFrameView's child constructor is unsized until its owning
         // LayoutEmbeddedContent supplies the physical content-box dimensions.
-        constraints.available_size = layout::input::Size {
+        constraints.available_size = layout::values::Size {
             width: 0.0,
             height: 0.0,
         };
@@ -1439,7 +1439,7 @@ impl LocalFrame {
         &self,
         runtime: &Rc<LocalFrameRuntime>,
         point: (i32, i32),
-    ) -> Option<layout::editing::DOMSelection> {
+    ) -> Option<layout::values::DOMSelection> {
         use interaction::embedder::hit_test::RequestType;
         let domain = self.domain.upgrade()?;
         let frame = domain.Frame(self.state.Identity())?;
@@ -1477,12 +1477,12 @@ impl LocalFrame {
         )?;
         interaction::embedder::editing::CaretSelectionForContentsHit(
             owner.GetDocument(),
-            layout.Output()?,
+            layout.Query().Output()?,
             selection,
             target,
             position,
             *hit.Result().LocalPoint(),
-            layout::editing::EditingPositionOptions {
+            layout::values::EditingPositionOptions {
                 move_caret_to_horizontal_boundary_when_past_top_or_bottom: settings
                     .editing_behavior
                     .ShouldMoveCaretToHorizontalBoundaryWhenPastTopOrBottom(),

@@ -434,7 +434,7 @@ pub(super) fn invalidate_paint_resource_clients(
         return 0;
     }
     let mut trace =
-        layout_invalidation::trace_span(layout_invalidation::TracePhase::ImageInvalidation);
+        crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::ImageInvalidation);
     trace.set("changed_images", images.len() as f64);
     trace.set("changed_canvases", canvases.len() as f64);
     trace.set("fonts_changed", fonts as u8 as f64);
@@ -505,7 +505,7 @@ pub(super) fn invalidate_paint_resource_clients(
 #[inline(never)]
 pub(super) fn invalidate_editing(tree: &mut LayoutObjectTree, id: u64) -> bool {
     let _trace =
-        layout_invalidation::trace_span(layout_invalidation::TracePhase::EditingInvalidation);
+        crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::EditingInvalidation);
     let storage = unsafe { &mut *tree.storage_ };
     assert!(!storage.updating);
     let mut found = false;
@@ -539,8 +539,8 @@ fn invalidate_text_paint(
     id: u64,
     reason: foundation::PaintInvalidationReason,
 ) -> (bool, Vec<*mut LayoutObject>) {
-    let mut trace = layout_invalidation::trace_span(
-        layout_invalidation::TracePhase::SelectionPaintInvalidation,
+    let mut trace = crate::layout_invalidation::trace_span(
+        crate::layout_invalidation::TracePhase::SelectionPaintInvalidation,
     );
     let storage = unsafe { &mut *tree.storage_ };
     assert!(!storage.updating);

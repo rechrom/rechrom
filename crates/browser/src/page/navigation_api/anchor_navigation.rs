@@ -519,7 +519,7 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
             let runtime = frame.runtime.borrow().clone()?;
             let layout = runtime.layout.borrow();
             layout
-                .Output()?
+                .Query().Output()?
                 .Node(target)?
                 .ServerMapContentPoint(absolute)
         } else {
@@ -527,7 +527,7 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
             page.EnsureLayoutOutputForNode(target);
             let layout = page.layout_engine.borrow();
             layout
-                .Output()?
+                .Query().Output()?
                 .Node(target)?
                 .ServerMapContentPoint(absolute)
         }

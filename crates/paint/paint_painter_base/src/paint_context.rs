@@ -1,11 +1,11 @@
 #![allow(non_snake_case)]
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use foundation::TrustedIdentityHashMap as HashMap;
 use paint_input_types::PaintGlyphRun;
 #[cfg(test)]
 use paint_input_types::paint_input::PaintBlendMode;
-use layout::paint::PaintFragmentCursor;
+use layout::result::PaintFragmentCursor;
 use std::sync::Arc;
 
 use crate::display_item_client_info::FragmentDisplayItemClientInfo as _;
@@ -289,14 +289,14 @@ pub struct PaintContext<'o> {
     pub walk_metrics: paint_artifact::PaintWalkMetrics,
     pub caret: Option<crate::CaretPosition>,
     pub drag_caret: Option<crate::CaretPosition>,
-    pub drag_caret_local_rect: Option<layout::editing::LocalCaretRect>,
+    pub drag_caret_local_rect: Option<layout::values::LocalCaretRect>,
     pub text_control_selection:
-        Option<layout::editing::TextControlSelectionPaintState>,
-    pub document_selection: Option<layout::editing::DocumentSelection>,
+        Option<layout::values::TextControlSelectionPaintState>,
+    pub document_selection: Option<layout::values::DocumentSelection>,
     pub document_composition_markers:
-        std::rc::Rc<[layout::editing::DocumentCompositionMarker]>,
+        std::rc::Rc<[layout::values::DocumentCompositionMarker]>,
     pub selection_handles_visible: bool,
-    pub caret_local_rect: Option<layout::editing::LocalCaretRect>,
+    pub caret_local_rect: Option<layout::values::LocalCaretRect>,
     /// Effective FrameCaret shape for this recording. IME composition forces
     /// this to bar independently of the owner's computed caret-shape.
     pub caret_shape: Option<paint_input_types::CaretShape>,
@@ -551,8 +551,8 @@ impl<'o> PaintContext<'o> {
         node.SourceCursor().filter(|cursor| {
             matches!(
                 cursor.ViewKind(),
-                layout::fragment::FragmentKind::kText
-                    | layout::fragment::FragmentKind::kGeneratedText
+                layout::result::FragmentKind::kText
+                    | layout::result::FragmentKind::kGeneratedText
             )
         })
     }
@@ -620,7 +620,7 @@ impl<'o> PaintContext<'o> {
         &mut self,
         node: PaintObject<'_, '_>,
         element_paint_rect: PaintRect,
-        sub_rects: &[layout::input::TrackedElementSubRect],
+        sub_rects: &[layout::values::TrackedElementSubRect],
     ) {
         let fragment = node.Fragment().expect("tracked-element fragment");
         self.RecordTrackedElementDataWithClient(
@@ -638,9 +638,9 @@ impl<'o> PaintContext<'o> {
         client_id: u64,
         client: DisplayItemClientInfo,
         element_paint_rect: PaintRect,
-        sub_rects: &[layout::input::TrackedElementSubRect],
+        sub_rects: &[layout::values::TrackedElementSubRect],
     ) {
-        use layout::input::{TrackedElementFrameToken, TrackedElementSubRectType};
+        use layout::values::{TrackedElementFrameToken, TrackedElementSubRectType};
         use paint_artifact::{
             PaintFrameToken, PaintTrackedElementRelativeRect, PaintTrackedElementSubRect,
             PaintTrackedElementSubRectType,

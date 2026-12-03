@@ -21,7 +21,7 @@ pub trait ElementFocusLayout {
 
 /// The resident LayoutView output read directly (Element::GetLayoutObject),
 /// as the editing reads (SelectionHasFocus, FrameCaret) borrow it.
-impl ElementFocusLayout for layout::output::LayoutOutput<'_> {
+impl ElementFocusLayout for layout::result::LayoutOutput<'_> {
     fn HasLayoutObject(&self, node_id: u64) -> bool {
         self.Node(node_id).is_some()
     }

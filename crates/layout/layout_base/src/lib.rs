@@ -3,8 +3,9 @@
 //! dispatch), the fragment tree and its Paint sidecars, editing/caret/selection
 //! geometry, and the `LayoutEngine` boundary. The `layout_algo_*` crates sit
 //! above it and connect through `registration::Register` /
-//! `LayoutAlgorithmSet` / `LayoutObjectFactorySet`; the vocabulary crates
-//! (`layout_invalidation`, `layout_reuse`, `layout_commit`) sit below it.
+//! `LayoutAlgorithmSet` / `LayoutObjectFactorySet`. Invalidation, cache
+//! reuse and result publication are base modules (`layout_invalidation`,
+//! `layout_reuse`, `layout_commit`) that keep their trace names.
 //!
 //! R7a turned base's former link-time pairs into direct calls; the callers'
 //! former `unsafe { Extern(...) }` blocks now wrap safe functions.
@@ -26,7 +27,6 @@ pub mod internal {
     pub mod anchor_scope;
     pub mod anchor_scroll_services;
     pub mod boundary {
-        pub mod registration;
         pub mod control_theme_validation;
         pub mod font_from_selector;
         pub mod input;
@@ -63,6 +63,9 @@ pub mod internal {
         mod layout_algo_custom_custom_layout_payload;
         pub use layout_algo_custom_custom_layout_payload::*;
     }
+    // The CSS Layout API types the block profile stores (formerly the
+    // `layout_algo_custom` stub crate; custom layout is untranslated).
+    pub mod custom_layout_api;
     pub mod custom_scrollbar;
     pub mod devtools_flex_info {
         mod layout_algo_flex_devtools_flex_info;
@@ -217,6 +220,9 @@ pub mod internal {
         }
     }
     pub mod map_coordinates_flags;
+    // The MathML value the block-node boundary names (formerly the
+    // `layout_algo_mathml` stub crate; MathML layout is untranslated).
+    pub mod mathml_node_metadata;
     pub mod mathml_paint_info {
         mod layout_fragment_mathml_paint_info;
         pub use layout_fragment_mathml_paint_info::*;
@@ -335,10 +341,20 @@ pub mod grid_gap_segment_state_aggregator;
 // The per-box cached-result lookup is base code (`reuse/`); the module name
 // keeps its reuse profiler attribution.
 pub mod layout_reuse_package;
+// Layout cache values, reuse decisions and the `layout_reuse.` trace
+// (formerly the `layout_reuse` crate).
+pub mod layout_reuse;
+// Invalidation state, reasons, container-chain propagation over the
+// LayoutObject tree and the `layout_invalidation.` trace (formerly the
+// `layout_invalidation` crate).
+pub mod layout_invalidation;
 
 // Completed-client tree traversal is base code (`commit/`); the module name
 // keeps its commit profiler attribution.
 pub mod layout_commit_package;
+// Layout result publication and the Paint client commit receipt (formerly
+// the `layout_commit` crate; keeps the `layout_commit.` trace names).
+pub mod layout_commit;
 
 // Layout boundary object indexing lives in `fragment/`; the module name keeps
 // the `layout_fragment` profiler attribution.

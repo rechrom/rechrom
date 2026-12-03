@@ -3,23 +3,19 @@
 //! The wrapper owns the core engine by value (no extra indirection) and
 //! forwards a chosen set of methods with `#[inline]`, so other engines see
 //! only these entry points instead of the core engine's full method set.
+//!
+//! Doors: `Apply(LayoutMutation) -> LifecycleInvalidation` for every outside
+//! input, `Update(Until) -> LayoutUpdateResult` for the layout lifecycle
+//! (LocalFrameView::UpdateLayout), and `Query()` (crate::queries) for
+//! borrowed reads.
 
-use std::rc::Rc;
-
-use foundation::{gfx, CompositorElementId};
+use foundation::LifecycleInvalidation;
 use layout_base::layout_registry::LayoutRegistry;
-use layout_base::internal::layout_input::{ConstraintSpace, ElementData};
 use layout_base::layout_engine::{
-    ContainerQuerySizeSnapshot, LayoutEngine as CoreLayoutEngine,
-    LayoutMutation, LayoutNode, LayoutOutput, LayoutPaintOutput, NativeIntersectionRoot,
-    PrePaintInputUpdate, ScrollLayoutUpdate,
+    FormControlMutation, LayoutEngine as CoreLayoutEngine, LayoutMutation, LayoutPaintOutput,
+    PrePaintInputUpdate, ScrollLayoutUpdate, ScrollMutation,
 };
-use layout_base::engine::scroll::autoscroll_source::NativeLogicalScrollArea;
-use layout_base::engine::scroll::page_scale_geometry::NativePageScaleGeometry;
-use layout_base::engine::scroll::scroll_source::NativeCompositorScrollArea;
-use layout_base::engine::scroll::wheel_scrollable_traversal::NativeWheelScrollableAreaTraversal;
-use layout_base::style_projection::StyleResourceBindings;
-use layout_style::style::computed_style::ComputedStyle;
+use layout_base::layout_selection::SelectionMutation;
 
 /// Owns the resident LayoutObject tree, its constraints and published result
 /// through the core engine. DOM supplies mutations; Paint consumes the
@@ -40,26 +36,106 @@ impl LayoutEngine {
     }
 }
 
-/// Mutation: boundary 3 (Style/DOM -> Layout). `LayoutMutation::TreeUpdate`
-/// lends Layout's tree builder for one synchronous attach transaction.
-impl LayoutEngine {
-    #[inline]
-    pub fn ApplyMutation(&mut self, mutation: LayoutMutation<'_>) -> bool {
-        self.engine.ApplyMutation(mutation)
-    }
+/// The lifecycle target of [`LayoutEngine::Update`]: how far
+/// LocalFrameView::UpdateLayout (local_frame_view.cc:854) carries the
+/// resident tree for this caller. Chromium picks the same distinction through
+/// the DocumentLifecycle target its caller passes
+/// (LocalFrameView::UpdateLifecyclePhases(target_state), local_frame_view.cc:
+/// 2315; Document::UpdateStyleAndLayout stops at kLayoutClean), plus the
+/// retained scroll update, where a scroll offset change on a clean tree only
+/// needs PrePaint's property update (PaintLayerScrollableArea::
+/// UpdateScrollOffset -> SetNeedsPaintPropertyUpdate).
+pub enum Until {
+    /// DocumentLifecycle::kLayoutClean: Document::UpdateStyleAndLayout /
+    /// UpdateStyleAndLayoutForNode (document.cc) for script and CSSOM
+    /// geometry reads. Lays out when dirty and publishes geometry only;
+    /// FragmentData is brought up to date by the next PrePaint.
+    /// Replaces `UpdateLayout` / `UpdateLayoutIfNeeded`.
+    LayoutClean,
+    /// The layout step of the rendering lifecycle,
+    /// LocalFrameView::UpdateLifecyclePhases(kPrePaintClean / kPaintClean)
+    /// -> RunStyleAndLayoutLifecyclePhases (local_frame_view.cc:2786): lays
+    /// out when dirty and publishes the result with its fragment-local Paint
+    /// data for PrePaint. Replaces `Layout` / `LayoutIfNeeded`.
+    PrePaint,
+    /// A provisional pass that discovers host effects (system-font fallback
+    /// misses) and publishes nothing; the native LayoutObjects keep its
+    /// result for the final pass. Rechrom gap: Blink resolves fonts
+    /// synchronously inside layout, so it has no such pass. Replaces
+    /// `RunProvisionalLayoutWithoutPublication`.
+    Provisional,
+    /// The kLayoutClean exit after the last provisional pass found no more
+    /// host effects: the settled resident LayoutResult becomes current
+    /// without running layout again or exporting FragmentData (the
+    /// `!NeedsLayout()` early return of LocalFrameView::UpdateLayout's
+    /// callers). `updated` is false when the root has no settled result and
+    /// the caller must run [`Until::LayoutClean`]. Replaces
+    /// `FinishLayoutWithoutPaintPublication`.
+    FinishProvisional,
+    /// The paint-input step at kLayoutClean that runs no layout: the
+    /// resident result's FragmentData sidecars are updated in place for the
+    /// PrePaint that borrows it (see [`PrePaintInputUpdate`]: a paint-only
+    /// style change, the settled provisional result, animated paint-only
+    /// styles). `updated` is false when the root needs layout and the caller
+    /// must run [`Until::PrePaint`]. Replaces `PublishPaintData`,
+    /// `RefreshTargetedPaintInputs` and `RefreshTargetedPaintData`.
+    PaintInputs(PrePaintInputUpdate),
+    /// The retained scroll update on the published fragments. With
+    /// `offset_only` on a layout-clean tree only the scroll geometry and,
+    /// when `refresh_cull_rect`, the CullRectUpdater baseline are refreshed
+    /// (PaintLayerScrollableArea::UpdateScrollOffset ->
+    /// SetNeedsPaintPropertyUpdate; no LocalFrameView::UpdateLayout runs).
+    /// Otherwise layout runs (LocalFrameView::UpdateLayout) and the resident
+    /// result is republished if the root LayoutResult changed. The outcome
+    /// is [`LayoutUpdateResult::scroll`]; `None` means the engine refused it.
+    /// Replaces `UpdateScrollLayout`.
+    Scroll {
+        offset_only: bool,
+        refresh_cull_rect: bool,
+    },
+}
 
-    /// Whether a `NodeInput` mutation would leave this node's geometry input
-    /// unchanged.
+/// What [`LayoutEngine::Update`] did.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct LayoutUpdateResult {
+    /// `LayoutClean` / `PrePaint`: layout or its published output advanced;
+    /// false means the resident result still describes the current inputs
+    /// (LayoutView::UpdateLayout's clean early return). `Provisional`:
+    /// always true. `FinishProvisional`: the settled result became current.
+    /// `Scroll`: the engine accepted the scroll update (`scroll.is_some()`).
+    pub updated: bool,
+    /// `Until::Scroll` only: retained geometry or a refreshed layout.
+    pub scroll: Option<ScrollLayoutUpdate>,
+}
+
+impl LayoutUpdateResult {
     #[inline]
-    pub fn GeometryInputMatches(
-        &self,
-        id: u64,
-        style: &ComputedStyle,
-        resources: &StyleResourceBindings<'_>,
-        element: &Option<ElementData>,
-    ) -> bool {
-        self.engine
-            .GeometryInputMatches(id, style, resources, element)
+    fn Updated(updated: bool) -> Self {
+        Self {
+            updated,
+            scroll: None,
+        }
+    }
+}
+
+/// Mutation door: boundary 3 (Style/DOM -> Layout) and every other outside
+/// input. `LayoutMutation::TreeUpdate` lends Layout's tree builder for one
+/// synchronous attach transaction.
+impl LayoutEngine {
+    /// Apply one outside input in place on the resident LayoutObjects
+    /// (each owner marks its own dirty bits, as Blink's LayoutObject does)
+    /// and report the lifecycle phases it made dirty. An empty value means
+    /// the engine rejected the input (no resident owner, unchanged state, a
+    /// cancelled timer), so a caller that offered an incremental update
+    /// falls back to its complete one.
+    #[inline]
+    pub fn Apply(&mut self, mutation: LayoutMutation<'_>) -> LifecycleInvalidation {
+        let invalidation = MutationInvalidation(&mutation);
+        if self.engine.ApplyMutation(mutation) {
+            invalidation
+        } else {
+            LifecycleInvalidation::NONE
+        }
     }
 
     /// Elements whose layout subtree a document detach destroyed.
@@ -69,45 +145,139 @@ impl LayoutEngine {
     }
 }
 
-/// Lifecycle.
+/// The phases an accepted mutation makes dirty, by the Blink call each
+/// variant stands for.
+fn MutationInvalidation(mutation: &LayoutMutation<'_>) -> LifecycleInvalidation {
+    match mutation {
+        // LocalFrameView::SetLayoutSize / ViewportSizeChanged and the frame's
+        // environment inputs -> LayoutView::SetNeedsLayout
+        // (local_frame_view.cc).
+        LayoutMutation::Constraints(_) => LifecycleInvalidation::LAYOUT,
+        // FontFallbackList invalidation -> Document::FontsNeedUpdate ->
+        // LayoutObject::SetNeedsLayoutAndIntrinsicWidthsRecalc on shaped text
+        // (font_face_cache.cc, layout_text.cc InvalidateSubtreeLayoutForFontUpdates).
+        LayoutMutation::FontFallbackChanged => LifecycleInvalidation::LAYOUT,
+        // FontFaceSet load completion -> LayoutView::
+        // InvalidateSubtreeLayoutForFontUpdates (layout_view.cc): the
+        // resident result stops being current until the next layout.
+        LayoutMutation::InvalidateLayoutForFontUpdates => LifecycleInvalidation::LAYOUT,
+        // Document::UpdateStyleAndLayoutTree -> Element::RebuildLayoutTree ->
+        // ReattachLayoutTree = DetachLayoutTree + AttachLayoutTree
+        // (element.cc); RetainTree is the clean rebuild, the detach variants
+        // are Document::Shutdown / Element::DetachLayoutTree, ReplaceTree a
+        // fixture's complete attach. Attachment leaves layout dirty.
+        LayoutMutation::TreeUpdate(_)
+        | LayoutMutation::RetainTree
+        | LayoutMutation::DetachDocumentLayoutTree
+        | LayoutMutation::DetachElementLayoutTree { .. }
+        | LayoutMutation::SubtreeUpdate { .. }
+        | LayoutMutation::ReplaceTree(_) => LifecycleInvalidation::LAYOUT,
+        // LayoutObject::SetStyle with a layout StyleDifference
+        // (layout_object.cc).
+        LayoutMutation::NodeInput { .. } => LifecycleInvalidation::LAYOUT,
+        // LayoutObject::SetStyle with a paint-only StyleDifference ->
+        // SetShouldDoFullPaintInvalidation / SetNeedsPaintPropertyUpdate
+        // (layout_object.cc).
+        LayoutMutation::PaintStyle { .. } | LayoutMutation::PaintInput { .. } => {
+            LifecycleInvalidation::PAINT
+        }
+        // ScrollableArea::SetScrollOffset ->
+        // PaintLayerScrollableArea::UpdateScrollOffset
+        // (paint_layer_scrollable_area.cc).
+        LayoutMutation::ScrollOffset { .. } => LifecycleInvalidation::SCROLL_OFFSET,
+        // TextControlElement / editing text change ->
+        // LayoutObject::SetNeedsLayoutAndIntrinsicWidthsRecalc.
+        LayoutMutation::Editing { .. } => LifecycleInvalidation::LAYOUT,
+        // Editing metadata the LayoutObject reads (Node::CanStartSelection,
+        // IsEditable) changed without geometry; the next frame repaints
+        // carets and selection.
+        LayoutMutation::EditingNodeFacts { .. } | LayoutMutation::EditingState(_) => {
+            LifecycleInvalidation::VISUAL_UPDATE
+        }
+        // LayoutSelection::SetSelectionStatus ->
+        // LayoutObject::SetShouldInvalidateSelection (layout_selection.cc).
+        LayoutMutation::SelectionPaint { .. } => LifecycleInvalidation::PAINT,
+        // LayoutText::PasswordEchoTimerFired -> ForceSetText (layout_text.cc).
+        LayoutMutation::PasswordEchoTimerFired(_) => LifecycleInvalidation::LAYOUT,
+        LayoutMutation::FormControl(mutation) => match mutation {
+            // PasswordInputType::CapsLockStateMayHaveChanged ->
+            // SetShouldDoFullPaintInvalidation (password_input_type.cc:141-145).
+            FormControlMutation::InvalidateInputCapsLockIndicatorPaint { .. } => {
+                LifecycleInvalidation::PAINT
+            }
+            // LayoutObject::SetModifiedStyleOutsideStyleRecalc -> SetStyle.
+            FormControlMutation::SetInputModifiedStyleOutsideStyleRecalc { .. } => {
+                LifecycleInvalidation::LAYOUT
+            }
+        },
+        // EventHandlerRegistry::NotifyHandlersChanged ->
+        // LayoutObject::MarkBlockingWheelEventHandlerChanged /
+        // MarkEffectiveAllowedTouchActionChanged (event_handler_registry.cc):
+        // the owner marked its PrePaint bits and needs a frame.
+        LayoutMutation::EventRegistry(_) => LifecycleInvalidation::VISUAL_UPDATE,
+        LayoutMutation::Scroll(mutation) => match mutation {
+            // ScrollableArea::SetScrollbarsHiddenIfOverlay ->
+            // SetScrollbarNeedsPaintInvalidation (scrollable_area.cc).
+            ScrollMutation::UpdateScrollbarsHiddenIfOverlay { .. } => {
+                LifecycleInvalidation::VISUAL_UPDATE
+            }
+            // Page::GetAutoscrollController installation; never dirty.
+            ScrollMutation::SetAutoscrollController(_) => LifecycleInvalidation::NONE,
+        },
+        LayoutMutation::Selection(mutation) => match mutation {
+            // LayoutSelection::Commit (layout_selection.cc).
+            SelectionMutation::CommitLayoutSelection { .. }
+            // DocumentMarkerController -> SetShouldDoFullPaintInvalidation.
+            | SelectionMutation::InvalidateDocumentMarkerPaint { .. }
+            // FrameSelection painting-layer repaint and caret text
+            // invalidation (frame_selection.cc, caret_display_item_client.cc).
+            | SelectionMutation::MarkSelectionEndpointPaintingLayerNeedsRepaint { .. }
+            | SelectionMutation::InvalidateBlockCaretText { .. } => LifecycleInvalidation::PAINT,
+            // LayoutBlockFlow text-overflow ellipsis relayout on focus change.
+            SelectionMutation::InvalidateTextOverflowLayoutForNode { .. }
+            // LayoutText::MomentarilyRevealLastTypedCharacter -> SetText.
+            | SelectionMutation::MomentarilyRevealLastTypedCharacterIfSecure { .. } => {
+                LifecycleInvalidation::LAYOUT
+            }
+            // Editing facts the focused LayoutObject reads; caret repaint.
+            SelectionMutation::UpdateEditingNodeFactsForFocus { .. } => {
+                LifecycleInvalidation::VISUAL_UPDATE
+            }
+        },
+        // ScrollableArea::FadeOverlayScrollbarsTimerFired /
+        // PaintLayerScrollableArea::SetInResizeMode: scrollbar part repaint.
+        LayoutMutation::Pointer(_) => LifecycleInvalidation::VISUAL_UPDATE,
+    }
+}
+
+/// Lifecycle door: LocalFrameView::UpdateLayout up to the caller's target.
 impl LayoutEngine {
     #[inline]
-    pub fn Layout(&mut self) {
-        self.engine.Layout()
-    }
-
-    #[inline]
-    pub fn LayoutIfNeeded(&mut self) -> bool {
-        self.engine.LayoutIfNeeded()
-    }
-
-    #[inline]
-    pub fn UpdateLayout(&mut self) {
-        self.engine.UpdateLayout()
-    }
-
-    #[inline]
-    pub fn UpdateLayoutIfNeeded(&mut self) -> bool {
-        self.engine.UpdateLayoutIfNeeded()
-    }
-
-    #[inline]
-    pub fn RunProvisionalLayoutWithoutPublication(&mut self) {
-        self.engine.RunProvisionalLayoutWithoutPublication()
-    }
-
-    #[inline]
-    pub fn FinishLayoutWithoutPaintPublication(&mut self) -> bool {
-        self.engine.FinishLayoutWithoutPaintPublication()
-    }
-
-    #[inline]
-    pub fn UpdateScrollLayout(
-        &mut self,
-        scroll_only: bool,
-        refresh_cull_rect: bool,
-    ) -> Option<ScrollLayoutUpdate> {
-        self.engine.UpdateScrollLayout(scroll_only, refresh_cull_rect)
+    pub fn Update(&mut self, until: Until) -> LayoutUpdateResult {
+        match until {
+            Until::LayoutClean => LayoutUpdateResult::Updated(self.engine.UpdateLayoutIfNeeded()),
+            Until::PrePaint => LayoutUpdateResult::Updated(self.engine.LayoutIfNeeded()),
+            Until::Provisional => {
+                self.engine.RunProvisionalLayoutWithoutPublication();
+                LayoutUpdateResult::Updated(true)
+            }
+            Until::FinishProvisional => {
+                LayoutUpdateResult::Updated(self.engine.FinishLayoutWithoutPaintPublication())
+            }
+            Until::PaintInputs(update) => {
+                LayoutUpdateResult::Updated(self.engine.UpdatePrePaintInputs(update))
+            }
+            Until::Scroll {
+                offset_only,
+                refresh_cull_rect,
+            } => {
+                let scroll = self.engine.UpdateScrollLayout(offset_only, refresh_cull_rect);
+                LayoutUpdateResult {
+                    updated: scroll.is_some(),
+                    scroll,
+                }
+            }
+        }
     }
 }
 
@@ -122,121 +292,4 @@ impl LayoutEngine {
     pub fn GetLayoutResult(&self) -> Option<LayoutPaintOutput<'_>> {
         self.engine.GetLayoutResult()
     }
-
-    /// The paint-input step of the Layout lifecycle that needs no relayout
-    /// (`PrePaintInputUpdate`): updates the resident FragmentData sidecars in
-    /// place and reports whether the result is current for PrePaint.
-    #[inline]
-    pub fn UpdatePrePaintInputs(&mut self, update: PrePaintInputUpdate) -> bool {
-        self.engine.UpdatePrePaintInputs(update)
-    }
 }
-
-/// Queries: synchronous geometry, scroll, selection, client-rect and hit-test
-/// entry points over the resident fragments.
-impl LayoutEngine {
-    #[inline]
-    pub fn Output(&self) -> Option<LayoutOutput<'_>> {
-        self.engine.Output()
-    }
-
-    #[inline]
-    pub fn GetConstraints(&self) -> &ConstraintSpace {
-        self.engine.GetConstraints()
-    }
-
-    #[inline]
-    pub fn LayoutZoomFactor(&self) -> f64 {
-        self.engine.LayoutZoomFactor()
-    }
-
-    #[inline]
-    pub fn HasCompletedLayoutForHitTest(&self) -> bool {
-        self.engine.HasCompletedLayoutForHitTest()
-    }
-
-    #[inline]
-    pub fn CurrentLayoutNode(&self, id: u64) -> Option<LayoutNode<'_>> {
-        self.engine.CurrentLayoutNode(id)
-    }
-
-    #[inline]
-    pub fn HasEffectiveAppearance(&self, id: u64) -> bool {
-        self.engine.HasEffectiveAppearance(id)
-    }
-
-    #[inline]
-    pub fn ContainerQuerySizes(&self) -> Vec<ContainerQuerySizeSnapshot> {
-        self.engine.ContainerQuerySizes()
-    }
-
-    #[inline]
-    #[allow(clippy::too_many_arguments)]
-    pub fn ComputeIntersectionGeometryForNode(
-        &self,
-        target_id: u64,
-        root_node: Option<NativeIntersectionRoot>,
-        standardized_browser_zoom: bool,
-        frame_occlusion: intersection_observer::OcclusionState,
-        params: &intersection_observer::IntersectionObserverParams,
-        flags: u32,
-        root_geometry: &mut Option<intersection_observer::RootGeometry>,
-        cache: &mut intersection_observer::CachedRects,
-    ) -> Result<
-        intersection_observer::IntersectionGeometry,
-        intersection_observer::RequiredIntersectionMechanism,
-    > {
-        self.engine.ComputeIntersectionGeometryForNode(
-            target_id,
-            root_node,
-            standardized_browser_zoom,
-            frame_occlusion,
-            params,
-            flags,
-            root_geometry,
-            cache,
-        )
-    }
-
-    #[inline]
-    pub fn AbsoluteLayoutSelectionBounds(&self) -> gfx::Rect {
-        self.engine.AbsoluteLayoutSelectionBounds()
-    }
-
-    #[inline]
-    pub fn PageScaleGeometry(&self) -> Option<NativePageScaleGeometry> {
-        self.engine.PageScaleGeometry()
-    }
-
-    #[inline]
-    pub fn TextControlValueWithHardLineBreaks(&self, inner_editor: u64) -> Option<Rc<[u16]>> {
-        self.engine.TextControlValueWithHardLineBreaks(inner_editor)
-    }
-
-    #[inline]
-    pub fn LayoutViewportLogicalScrollArea(&self) -> Option<NativeLogicalScrollArea> {
-        self.engine.LayoutViewportLogicalScrollArea()
-    }
-
-    #[inline]
-    pub fn WheelScrollableAreaTraversal(
-        &self,
-        target_node_id: u64,
-    ) -> NativeWheelScrollableAreaTraversal {
-        self.engine.WheelScrollableAreaTraversal(target_node_id)
-    }
-
-    #[inline]
-    pub fn CompositorScrollArea(
-        &self,
-        expected: CompositorElementId,
-    ) -> Option<NativeCompositorScrollArea> {
-        self.engine.CompositorScrollArea(expected)
-    }
-
-    #[inline]
-    pub fn CompositorScrollbarOwner(&self, expected: CompositorElementId) -> Option<u64> {
-        self.engine.CompositorScrollbarOwner(expected)
-    }
-}
-

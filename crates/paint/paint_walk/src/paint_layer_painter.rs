@@ -18,13 +18,13 @@
 //! `PaintObject` built from its fragment cursor, FragmentData and the walk
 //! context (the PaintInfo cull rect, the in-flight PaintLayer paint result).
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use std::cell::{Cell, RefCell};
 
-use layout::fragment::FragmentKind;
-use layout::input::FloatSide;
-use layout::paint::{FragmentPaintData, PaintFragmentCursor};
-use layout::views::paint_layer::PaintLayer;
+use layout::result::FragmentKind;
+use layout::values::FloatSide;
+use layout::result::{FragmentPaintData, PaintFragmentCursor};
+use layout::queries::paint_layer::PaintLayer;
 use paint_input_types::paint_input::PaintFilterType;
 
 use crate::geometry_mapper::{MapRectFromRoot, MapRectToRoot};
@@ -886,7 +886,7 @@ impl<'g, 'a, 'c, 'o> PaintLayerPainter<'g, 'a, 'c, 'o> {
             return;
         }
         // SVGRootPainter::IsRoot: the source kind is kSvgRoot.
-        let is_svg_root = source_kind == layout::input::NodeKind::kSvgRoot;
+        let is_svg_root = source_kind == layout::values::NodeKind::kSvgRoot;
         if is_svg_root && !(painters.svg_root_should_paint_subtree)(object, paint_info) {
             return;
         }

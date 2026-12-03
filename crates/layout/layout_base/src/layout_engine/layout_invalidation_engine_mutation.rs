@@ -68,7 +68,7 @@ impl EngineMutation for LayoutEngine {
         element: &Option<crate::internal::layout_input::ElementData>,
     ) -> bool {
         let mut trace =
-            layout_invalidation::trace_span(layout_invalidation::TracePhase::GeometryInputMatches);
+            crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::GeometryInputMatches);
         trace.set("node_id", id as f64);
         let Some(tree) = self.tree_.as_ref() else {
             trace.set("tree_present", 0.0);
@@ -150,7 +150,7 @@ impl EngineMutation for LayoutEngine {
         if let LayoutMutation::Constraints(space) = &mutation {
             let same = SameConstraints(&self.constraints_, space);
             let mut trace =
-                layout_invalidation::trace_span(layout_invalidation::TracePhase::Constraints);
+                crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::Constraints);
             trace.set("same", same as u8 as f64);
             trace.set(
                 "scalars_same",
@@ -201,9 +201,12 @@ impl EngineMutation for LayoutEngine {
             self.pending_scroll_ids_.clear();
             self.scroll_paint_index_replay_pending_ = false;
         }
+        // A TreeUpdate transaction clears this per operation: every operation
+        // but ReattachLayoutTree clears it first, and a transaction that runs
+        // none (its LayoutView was resident) clears it on return.
         if !matches!(
             &mutation,
-            LayoutMutation::SubtreeUpdate { .. }
+            LayoutMutation::TreeUpdate(_)
                 | LayoutMutation::SelectionPaint { .. }
                 | LayoutMutation::EditingState(_)
         ) {
@@ -217,8 +220,8 @@ impl EngineMutation for LayoutEngine {
                 if document_image_environment_changed {
                     if let Some(tree) = self.tree_.as_mut() {
                         let invalidated = tree.InvalidateDocumentImageClients(&space.images);
-                        let mut trace = layout_invalidation::trace_span(
-                            layout_invalidation::TracePhase::ImageInvalidation,
+                        let mut trace = crate::layout_invalidation::trace_span(
+                            crate::layout_invalidation::TracePhase::ImageInvalidation,
                         );
                         trace.set("document_image_clients", invalidated as f64);
                     }
@@ -252,7 +255,7 @@ impl EngineMutation for LayoutEngine {
             LayoutMutation::FontFallbackChanged => {
                 retain_invalidated_layout_result(self);
                 let mut trace =
-                    layout_invalidation::trace_span(layout_invalidation::TracePhase::FontFallbackChanged);
+                    crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::FontFallbackChanged);
                 let (objects, text_objects) = self
                     .tree_
                     .as_mut()
@@ -262,159 +265,16 @@ impl EngineMutation for LayoutEngine {
                 objects != 0
             }
             LayoutMutation::TreeUpdate(update) => {
-                let mut trace =
-                    layout_invalidation::trace_span(layout_invalidation::TracePhase::TreeUpdate);
-                retain_invalidated_layout_result(self);
-                // DOM projection has always used a deferred construction font
-                // resolver. Layout's boundary installs the current resources;
-                // do not build a duplicate font catalog while creating inputs.
-                let device_scale_factor = self.constraints_.device_pixel_ratio;
-                let autoscroll_controller = &self.autoscroll_controller_;
-                let tree = self.tree_.get_or_insert_with(|| {
-                    let mut tree = LayoutObjectTree::new_with_factories(
-                        &ConstraintSpace::default(),
-                        &self.objects_,
-                    );
-                    if let Some(controller) = autoscroll_controller {
-                        tree.SetAutoscrollController(controller);
-                    }
-                    tree
-                });
-                tree.Update(|tree| {
-                    let mut attachment =
-                        LayoutTreeUpdate::new_with_device_scale(tree, device_scale_factor);
-                    update(&mut attachment);
-                });
-                let stats = tree.UpdateStats();
-                trace.set("created", stats.created as f64);
-                trace.set("reused", stats.reused as f64);
-                trace.set("updated", stats.updated as f64);
-                trace.set("removed", stats.removed as f64);
-                trace.set("moved", stats.moved as f64);
-                self.boundary_cache_.ClearTopology();
-                self.tree_facts_ = None;
-                self.tree_relations_dirty_ = true;
-                self.targeted_font_objects_ = None;
-                true
-            }
-            LayoutMutation::DetachDocumentLayoutTree => {
-                // Document.cc3401-3404. Destruction uses the same source root,
-                // derived LayoutObject virtuals, native scroll disposal and
-                // child-before-parent detach identity queue as ordinary detach.
-                let _scope = self.NativeScrollPassScope();
-                self.fragments = None;
-                self.invalidated_fragments_ = None;
-                if let Some(mut tree) = self.tree_.take() {
-                    if tree.HasRoot() {
-                        let root = tree.RootMut();
-                        if let Some(node) = unsafe { root.GetNode().as_mut() } {
-                            node.SetLayoutObject(std::ptr::null_mut());
-                        }
-                        root.Destroy();
-                    }
-                    self.detached_document_elements_
-                        .extend(tree.TakeDetachedElements());
+                let mut transaction = LayoutTreeUpdate::new(self);
+                update(&mut transaction);
+                let (operations, changed) = transaction.Finish();
+                // A transaction that found its LayoutView resident and ran no
+                // operation consumed no attachment work; it ends a pending
+                // subtree layout exactly as every non-reattach operation does.
+                if operations == 0 {
+                    self.pending_subtree_layout_id_ = None;
                 }
-                self.scroll_paint_index_ = None;
-                self.scroll_paint_index_spare_ = None;
-                self.scroll_paint_index_replay_pending_ = false;
-                self.boundary_cache_.Clear();
-                self.tree_facts_ = None;
-                self.tree_relations_dirty_ = true;
-                self.targeted_font_objects_ = None;
-                true
-            }
-            LayoutMutation::DetachElementLayoutTree {
-                node_id,
-                performing_reattach,
-            } => {
-                let _scope = self.NativeScrollPassScope();
-                if !self
-                    .tree_
-                    .as_ref()
-                    .is_some_and(|tree| tree.HasManagedInputForNode(node_id))
-                {
-                    return false;
-                }
-                retain_invalidated_layout_result(self);
-                if !self
-                    .tree_
-                    .as_mut()
-                    .unwrap()
-                    .DetachElementLayoutTree(node_id, performing_reattach)
-                {
-                    return false;
-                }
-                self.boundary_cache_.ClearTopology();
-                self.tree_facts_ = None;
-                self.tree_relations_dirty_ = true;
-                self.targeted_font_objects_ = None;
-                true
-            }
-            LayoutMutation::RetainTree => {
-                let mut trace = layout_reuse::retain_tree_span();
-                let retained = self.tree_.as_ref().is_some_and(|tree| tree.HasRoot());
-                trace.set("retained", retained as u8 as f64);
-                retained
-            }
-            LayoutMutation::SubtreeUpdate {
-                node_id,
-                parent_id,
-                update,
-            } => {
-                let mut trace =
-                    layout_invalidation::trace_span(layout_invalidation::TracePhase::SubtreeUpdate);
-                trace.set("node_id", node_id as f64);
-                trace.set("had_fragments", self.fragments.is_some() as u8 as f64);
-                let device_scale_factor = self.constraints_.device_pixel_ratio;
-                let applied = self.tree_.as_mut().is_some_and(|tree| {
-                    tree.UpdateSubtree(node_id, parent_id, |tree, parent| {
-                        update(
-                            &mut LayoutTreeUpdate::new_with_device_scale(tree, device_scale_factor),
-                            parent,
-                        );
-                    })
-                });
-                if applied {
-                    self.pending_subtree_layout_id_ =
-                        match (self.pending_subtree_layout_id_, self.fragments.is_some()) {
-                            (None, true) => Some(node_id),
-                            (Some(previous), true) if previous == node_id => Some(node_id),
-                            _ => {
-                                self.fragments = None;
-                                None
-                            }
-                        };
-                    let stats = self.tree_.as_ref().unwrap().UpdateStats();
-                    trace.set("created", stats.created as f64);
-                    trace.set("reused", stats.reused as f64);
-                    trace.set("updated", stats.updated as f64);
-                    trace.set("removed", stats.removed as f64);
-                    trace.set("moved", stats.moved as f64);
-                    if stats.created != 0
-                        || stats.updated != 0
-                        || stats.removed != 0
-                        || stats.moved != 0
-                    {
-                        let topology_changed =
-                            stats.created != 0 || stats.removed != 0 || stats.moved != 0;
-                        retain_invalidated_layout_result(self);
-                        if topology_changed {
-                            self.boundary_cache_.ClearTopology();
-                        } else {
-                            self.boundary_cache_.ClearUpdatedObjects();
-                        }
-                        self.tree_facts_ = None;
-                        self.tree_relations_dirty_ = true;
-                        self.targeted_font_objects_ = None;
-                    }
-                }
-                trace.set(
-                    "pending_subtree_layout",
-                    self.pending_subtree_layout_id_.is_some() as u8 as f64,
-                );
-                trace.set("applied", applied as u8 as f64);
-                applied
+                changed
             }
             LayoutMutation::NodeInput {
                 node_id,
@@ -423,7 +283,7 @@ impl EngineMutation for LayoutEngine {
                 element,
             } => {
                 let mut trace =
-                    layout_invalidation::trace_span(layout_invalidation::TracePhase::NodeInput);
+                    crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::NodeInput);
                 trace.set("node_id", node_id as f64);
                 let input = crate::style_projection::BorrowComputedStyle(style, resources, None);
                 let update = self
@@ -457,8 +317,8 @@ impl EngineMutation for LayoutEngine {
                 resources,
                 clip_resource_version,
             } => {
-                let mut trace = layout_commit::fragment_trace::span(
-                    layout_commit::fragment_trace::TracePhase::PaintStyle,
+                let mut trace = crate::layout_commit::fragment_trace::span(
+                    crate::layout_commit::fragment_trace::TracePhase::PaintStyle,
                 );
                 trace.set(
                     "cached_objects_before",
@@ -505,8 +365,8 @@ impl EngineMutation for LayoutEngine {
                 resources,
                 element,
             } => {
-                let mut trace = layout_commit::fragment_trace::span(
-                    layout_commit::fragment_trace::TracePhase::PaintInput,
+                let mut trace = crate::layout_commit::fragment_trace::span(
+                    crate::layout_commit::fragment_trace::TracePhase::PaintInput,
                 );
                 trace.set(
                     "cached_objects_before",
@@ -534,19 +394,6 @@ impl EngineMutation for LayoutEngine {
                     false
                 }
             }
-            LayoutMutation::ReplaceTree(mut tree) => {
-                if let Some(controller) = &self.autoscroll_controller_ {
-                    tree.SetAutoscrollController(controller);
-                }
-                self.boundary_cache_.Clear();
-                self.tree_facts_ = None;
-                self.fragments = None;
-                self.invalidated_fragments_ = None;
-                self.tree_ = Some(tree);
-                self.tree_relations_dirty_ = true;
-                self.targeted_font_objects_ = None;
-                true
-            }
             LayoutMutation::ScrollOffset {
                 node_id,
                 offset,
@@ -568,7 +415,7 @@ impl EngineMutation for LayoutEngine {
                     .as_mut()
                     .and_then(|tree| tree.OutputNodeMut(node_id))
                 {
-                    crate::layout_engine::LayoutTreeUpdate::SetEditingNodeFacts(object, facts);
+                    crate::layout_engine::LayoutTreeBuilder::SetEditingNodeFacts(object, facts);
                     true
                 } else {
                     false
@@ -663,5 +510,208 @@ fn apply_selection_mutation(
             settings,
             scheduler,
         } => engine.MomentarilyRevealLastTypedCharacterIfSecure(node_id, offset, settings, scheduler),
+    }
+}
+
+// The operations of one `LayoutMutation::TreeUpdate` transaction. Blink's DOM
+// calls these directly on the Node/Element/Document during
+// Document::UpdateStyleAndLayoutTree and Document::Shutdown; each keeps the
+// engine bookkeeping its former separate mutation performed.
+impl LayoutTreeUpdate<'_> {
+    /// Whether the document's LayoutView is resident (Document::GetLayoutView
+    /// is non-null once Document::Initialize ran AttachLayoutTree,
+    /// core/dom/document.cc:3292-3306). Layout knows its own residency; the
+    /// DOM attaches the document only when it is absent or work is pending.
+    pub fn HasLayoutView(&mut self) -> bool {
+        let mut trace = crate::layout_reuse::retain_tree_span();
+        let retained = self
+            .engine
+            .tree_
+            .as_ref()
+            .is_some_and(|tree| tree.HasRoot());
+        trace.set("retained", retained as u8 as f64);
+        retained
+    }
+
+    /// Document::AttachLayoutTree (core/dom/document.cc:3306) and
+    /// StyleEngine::RebuildLayoutTree from the document root: attach the
+    /// complete DOM through LayoutTreeBuilderForElement / ForText
+    /// (core/dom/layout_tree_builder.cc). Against a resident tree the
+    /// builder reconciles in place, keeping every compatible object identity.
+    pub fn AttachLayoutTree(&mut self, attach: impl FnOnce(&mut LayoutTreeBuilder<'_>)) {
+        self.BeginOperation(false);
+        let engine = &mut *self.engine;
+        let mut trace =
+            crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::TreeUpdate);
+        retain_invalidated_layout_result(engine);
+        // DOM projection has always used a deferred construction font
+        // resolver. Layout's boundary installs the current resources;
+        // do not build a duplicate font catalog while creating inputs.
+        let device_scale_factor = engine.constraints_.device_pixel_ratio;
+        let autoscroll_controller = &engine.autoscroll_controller_;
+        let objects = &engine.objects_;
+        let tree = engine.tree_.get_or_insert_with(|| {
+            let mut tree =
+                LayoutObjectTree::new_with_factories(&ConstraintSpace::default(), objects);
+            if let Some(controller) = autoscroll_controller {
+                tree.SetAutoscrollController(controller);
+            }
+            tree
+        });
+        tree.Update(|tree| {
+            let mut attachment = LayoutTreeBuilder::new_with_device_scale(tree, device_scale_factor);
+            attach(&mut attachment);
+        });
+        let stats = tree.UpdateStats();
+        trace.set("created", stats.created as f64);
+        trace.set("reused", stats.reused as f64);
+        trace.set("updated", stats.updated as f64);
+        trace.set("removed", stats.removed as f64);
+        trace.set("moved", stats.moved as f64);
+        engine.boundary_cache_.ClearTopology();
+        engine.tree_facts_ = None;
+        engine.tree_relations_dirty_ = true;
+        engine.targeted_font_objects_ = None;
+        self.changed = true;
+    }
+
+    /// Element::RebuildLayoutTree -> Element::ReattachLayoutTree
+    /// (core/dom/element.cc): detach the dirty element's subtree and attach
+    /// it again under its parent's LayoutObject through the
+    /// LayoutTreeBuilder. The parent is borrowed only for this synchronous
+    /// callback. Returns false, with the tree unchanged, when the parent has
+    /// no resident attachment context; the DOM then widens the root.
+    pub fn ReattachLayoutTree(
+        &mut self,
+        node_id: u64,
+        parent_id: u64,
+        attach: impl FnOnce(&mut LayoutTreeBuilder<'_>, &mut LayoutObject),
+    ) -> bool {
+        self.BeginOperation(true);
+        let engine = &mut *self.engine;
+        let mut trace =
+            crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::SubtreeUpdate);
+        trace.set("node_id", node_id as f64);
+        trace.set("had_fragments", engine.fragments.is_some() as u8 as f64);
+        let device_scale_factor = engine.constraints_.device_pixel_ratio;
+        let applied = engine.tree_.as_mut().is_some_and(|tree| {
+            tree.UpdateSubtree(node_id, parent_id, |tree, parent| {
+                attach(
+                    &mut LayoutTreeBuilder::new_with_device_scale(tree, device_scale_factor),
+                    parent,
+                );
+            })
+        });
+        if applied {
+            engine.pending_subtree_layout_id_ =
+                match (engine.pending_subtree_layout_id_, engine.fragments.is_some()) {
+                    (None, true) => Some(node_id),
+                    (Some(previous), true) if previous == node_id => Some(node_id),
+                    _ => {
+                        engine.fragments = None;
+                        None
+                    }
+                };
+            let stats = engine.tree_.as_ref().unwrap().UpdateStats();
+            trace.set("created", stats.created as f64);
+            trace.set("reused", stats.reused as f64);
+            trace.set("updated", stats.updated as f64);
+            trace.set("removed", stats.removed as f64);
+            trace.set("moved", stats.moved as f64);
+            if stats.created != 0 || stats.updated != 0 || stats.removed != 0 || stats.moved != 0
+            {
+                let topology_changed = stats.created != 0 || stats.removed != 0 || stats.moved != 0;
+                retain_invalidated_layout_result(engine);
+                if topology_changed {
+                    engine.boundary_cache_.ClearTopology();
+                } else {
+                    engine.boundary_cache_.ClearUpdatedObjects();
+                }
+                engine.tree_facts_ = None;
+                engine.tree_relations_dirty_ = true;
+                engine.targeted_font_objects_ = None;
+            }
+        }
+        trace.set(
+            "pending_subtree_layout",
+            engine.pending_subtree_layout_id_.is_some() as u8 as f64,
+        );
+        trace.set("applied", applied as u8 as f64);
+        self.changed |= applied;
+        applied
+    }
+
+    /// Node::DetachLayoutTree (core/dom/node.cc, Element::DetachLayoutTree in
+    /// core/dom/element.cc): destroy this element's resident subtree now; a
+    /// later AttachLayoutTree may recreate it. `performing_reattach` is
+    /// Blink's AttachContext/DetachContext flag of the same name.
+    pub fn DetachLayoutTree(&mut self, node_id: u64, performing_reattach: bool) -> bool {
+        self.BeginOperation(false);
+        let engine = &mut *self.engine;
+        let _scope = engine.NativeScrollPassScope();
+        if !engine
+            .tree_
+            .as_ref()
+            .is_some_and(|tree| tree.HasManagedInputForNode(node_id))
+        {
+            return false;
+        }
+        retain_invalidated_layout_result(engine);
+        if !engine
+            .tree_
+            .as_mut()
+            .unwrap()
+            .DetachElementLayoutTree(node_id, performing_reattach)
+        {
+            return false;
+        }
+        engine.boundary_cache_.ClearTopology();
+        engine.tree_facts_ = None;
+        engine.tree_relations_dirty_ = true;
+        engine.targeted_font_objects_ = None;
+        self.changed = true;
+        true
+    }
+
+    /// Document::Shutdown -> Document::DetachLayoutTree
+    /// (core/dom/document.cc:3315-3428): destroy the LayoutView and the
+    /// whole resident tree. Destruction uses the same source root, derived
+    /// LayoutObject virtuals, native scroll disposal and child-before-parent
+    /// detach identity queue as ordinary detach.
+    pub fn DetachDocumentLayoutTree(&mut self) {
+        self.BeginOperation(false);
+        let engine = &mut *self.engine;
+        let _scope = engine.NativeScrollPassScope();
+        engine.fragments = None;
+        engine.invalidated_fragments_ = None;
+        if let Some(mut tree) = engine.tree_.take() {
+            if tree.HasRoot() {
+                let root = tree.RootMut();
+                if let Some(node) = unsafe { root.GetNode().as_mut() } {
+                    node.SetLayoutObject(std::ptr::null_mut());
+                }
+                root.Destroy();
+            }
+            engine
+                .detached_document_elements_
+                .extend(tree.TakeDetachedElements());
+        }
+        engine.scroll_paint_index_ = None;
+        engine.scroll_paint_index_spare_ = None;
+        engine.scroll_paint_index_replay_pending_ = false;
+        engine.boundary_cache_.Clear();
+        engine.tree_facts_ = None;
+        engine.tree_relations_dirty_ = true;
+        engine.targeted_font_objects_ = None;
+        self.changed = true;
+    }
+
+    // Each former tree mutation except the subtree reattach ended a pending
+    // subtree layout before it ran; keep that order per operation.
+    fn BeginOperation(&mut self, reattach: bool) {
+        self.operations += 1;
+        if !reattach {
+            self.engine.pending_subtree_layout_id_ = None;
+        }
     }
 }

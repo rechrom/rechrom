@@ -39,7 +39,7 @@ use interaction_event_dispatch::core::{
     },
     events::input_event::InputType,
 };
-use layout::editing::{DOMSelection, EditingPosition, EditingTextAffinity};
+use layout::values::{DOMSelection, EditingPosition, EditingTextAffinity};
 use std::{cell::RefCell, rc::Rc};
 
 /// Editor::HandleTextEvent / Editor::CanEdit for EventHandler's text input

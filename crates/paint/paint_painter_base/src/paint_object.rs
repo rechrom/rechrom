@@ -25,10 +25,10 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
-use layout::fragment::FragmentKind;
-use layout::fragment::ResidentBoxGeometry as _;
-use layout::paint::{FragmentPaintData, PaintFragmentCursor};
-use layout::views::paint_layer::PaintLayer;
+use layout::result::FragmentKind;
+use layout::result::ResidentBoxGeometry as _;
+use layout::result::{FragmentPaintData, PaintFragmentCursor};
+use layout::queries::paint_layer::PaintLayer;
 use paint_input_types::layout_input::{
     Offset, PaintClipPathChild, PaintPathCommand, TransformMatrix,
 };

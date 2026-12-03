@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 
 use paint_input_types::layout_input::{TextDirection, WritingMode};
-use layout::paint::SelectionState;
+use layout::result::SelectionState;
 use paint_artifact::{PaintSelectionBound, PaintSelectionBoundType};
 
 use crate::paint_context::PaintContext;

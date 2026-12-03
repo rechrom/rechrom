@@ -6,9 +6,9 @@
 //! testing must prepare lifecycle first.
 
 use foundation::{Member, PhysicalOffset};
-use layout::output::FragmentCursor;
-use layout::paint::{FragmentPaintData, PaintFragmentCursor};
-use layout::views::paint_layer::PaintLayer;
+use layout::result::FragmentCursor;
+use layout::result::{FragmentPaintData, PaintFragmentCursor};
+use layout::queries::paint_layer::PaintLayer;
 use paint_artifact::{
     paint_property_tree::{
         ClipPaintPropertyNode, EffectPaintPropertyNode, PaintPropertyRole, PropertyTreeState,
@@ -407,7 +407,7 @@ impl<'a> ResidentPaintHitTest<'a> {
 
     pub fn LayoutObjectIdentity(
         self,
-    ) -> Option<layout::paint::PaintLayoutObjectIdentity<'a>> {
+    ) -> Option<layout::result::PaintLayoutObjectIdentity<'a>> {
         self.Fragment().paint.LayoutObjectIdentity()
     }
 

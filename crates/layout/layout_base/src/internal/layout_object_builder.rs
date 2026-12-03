@@ -58,7 +58,7 @@ pub struct LayoutObjectTree {
     storage_: *mut LayoutObjectTreeStorage,
 }
 
-pub use layout_reuse::LayoutTreeUpdateStats;
+pub use crate::layout_reuse::LayoutTreeUpdateStats;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct InputKey(u64, i32, bool, Arc<str>, usize);
@@ -278,9 +278,9 @@ impl LayoutObjectTree {
     /// retains ownership and transaction control; no additional Update begins.
     pub fn WithAttachment<T>(
         &mut self,
-        build: impl FnOnce(&mut crate::layout_engine::LayoutTreeUpdate<'_>) -> T,
+        build: impl FnOnce(&mut crate::layout_engine::LayoutTreeBuilder<'_>) -> T,
     ) -> T {
-        build(&mut crate::layout_engine::LayoutTreeUpdate::new(self))
+        build(&mut crate::layout_engine::LayoutTreeBuilder::new(self))
     }
 
     pub fn BeginUpdate(&mut self) {

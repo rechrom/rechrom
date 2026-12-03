@@ -46,8 +46,8 @@ pub mod text_decoration_pass;
 /// The editing state a recording paints (FrameCaret, DragCaret,
 /// FrameSelection): Layout's editing paint values, read by the caret and
 /// selection painters.
-pub use layout::editing::CaretPaintState as CaretPosition;
-pub use layout::editing::EditingPaintState;
+pub use layout::values::CaretPaintState as CaretPosition;
+pub use layout::values::EditingPaintState;
 
 pub use display_item_client_info::FragmentDisplayItemClientInfo;
 pub use paint_context::{ObjectPaintChunkProperties, PaintContext};

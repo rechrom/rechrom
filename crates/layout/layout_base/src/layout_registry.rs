@@ -2,53 +2,14 @@
 
 use crate::internal::layout_algorithm_set::LayoutAlgorithmSet;
 use crate::internal::layout_object_factory_set::LayoutObjectFactorySet;
-use crate::layout_boundary_support::LayoutBoundarySupport;
-
-struct LayoutPublication<'a> {
-    boundary: LayoutBoundarySupport,
-    root: &'a mut crate::internal::layout_object::LayoutObject,
-    result: &'a crate::layout_result::LayoutResult,
-    space: &'a crate::internal::layout_input::ConstraintSpace,
-    cache: &'a mut crate::layout_boundary_support::LayoutBoundaryCache,
-}
-
-impl layout_commit::LayoutPublicationBackend for LayoutPublication<'_> {
-    type Environment = Box<dyn crate::layout_boundary_support::LayoutBoundaryEnvironment>;
-    type Output = crate::fragment_tree::LayoutResultHandle;
-
-    fn CachedObjects(&self) -> usize {
-        self.cache.objects.len()
-    }
-
-    fn CachedStyles(&self) -> usize {
-        self.cache.styles.len()
-    }
-
-    fn CreateEnvironment(&mut self) -> Self::Environment {
-        self.boundary
-            .create_environment
-            .expect("layout environment")(self.root, self.space)
-    }
-
-    fn ExportFragments(&mut self) -> Self::Output {
-        self.boundary
-            .publish_layout_result
-            .expect("layout-result publisher")(
-            self.root, self.result, self.space, self.cache
-        )
-    }
-
-    fn CommitEnvironment(&mut self, mut environment: Self::Environment) {
-        environment.Commit(self.root);
-    }
-}
 
 // cpp: layoutng/layout_assembly.h:9-15
+// The base boundary (layout environment, constraint and tree preparation,
+// result publication) is called directly: it lives in this crate.
 #[derive(Clone, Copy, Default)]
 pub struct LayoutRegistry {
     pub algorithms: LayoutAlgorithmSet,
     pub objects: LayoutObjectFactorySet,
-    pub boundary: LayoutBoundarySupport,
     pub shape_coverage:
         Option<&'static dyn layout_geometry::shape_coverage::ShapeCoverageRasterizer>,
 }
@@ -66,8 +27,8 @@ impl LayoutRegistry {
         root: &mut crate::internal::layout_object::LayoutObject,
         cache: &mut crate::layout_boundary_support::LayoutBoundaryCache,
     ) {
-        let mut trace = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::RebuildBoundaryObjectIndex,
+        let mut trace = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::RebuildBoundaryObjectIndex,
         );
         let _heap = foundation::LayoutHeapScope::new();
         let _pass = crate::internal::layout_pass_scope::LayoutPassScope::new(
@@ -122,12 +83,6 @@ impl LayoutRegistry {
             !result.is_null(),
             "layout must finish before publishing its source result"
         );
-        layout_commit::PublishLayoutResult(&mut LayoutPublication {
-            boundary: self.boundary,
-            root,
-            result: unsafe { &*result },
-            space,
-            cache,
-        })
+        crate::layout_commit::PublishLayoutResult(root, unsafe { &*result }, space, cache)
     }
 }

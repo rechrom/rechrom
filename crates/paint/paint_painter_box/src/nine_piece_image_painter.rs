@@ -4,10 +4,10 @@
 // painter base, paint_artifact, prepaint, layout and value roots; other
 // families are reached through the PainterRegistry.
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 
-use layout::input::{BoxDecorationBreak, Display};
+use layout::values::{BoxDecorationBreak, Display};
 use paint_input_types::layout_input::{Offset, PaintImage, Size, TransformMatrix};
 use paint_input_types::paint_input::{NinePieceImagePaint, PaintImageTileRule, PaintShader};
 

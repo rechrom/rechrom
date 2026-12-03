@@ -33,8 +33,7 @@ impl LayoutObject {
     #[inline(never)]
     pub fn MarkContainerChainForLayoutWithSchedule(&mut self, _schedule_relayout: bool) {
         self.CheckIsNotDestroyed();
-        layout_invalidation::propagate_container_chain_for_layout(
-            &mut LayoutObjectInvalidationTree,
+        crate::layout_invalidation::propagate_container_chain_for_layout(
             self,
         );
     }
@@ -53,7 +52,7 @@ impl LayoutObject {
 
 // cpp: layoutng/internal/layout_tree_invalidation.cc:38-64
 #[inline(never)]
-fn ShouldInvalidateBeyond(object: &LayoutObject) -> bool {
+pub(crate) fn ShouldInvalidateBeyond(object: &LayoutObject) -> bool {
     if object.IsLayoutInline() || object.IsText() {
         return true;
     }
@@ -69,246 +68,6 @@ fn ShouldInvalidateBeyond(object: &LayoutObject) -> bool {
         }
     }
     false
-}
-
-pub(crate) struct LayoutObjectInvalidationTree;
-
-impl layout_invalidation::AnchorInvalidationTree for LayoutObjectInvalidationTree {
-    type Node = *mut LayoutObject;
-
-    fn parent(&self, node: Self::Node) -> Option<Self::Node> {
-        let parent = unsafe { &*node }.Parent();
-        (!parent.is_null()).then_some(parent)
-    }
-
-    fn may_contain_anchor(&self, node: Self::Node) -> bool {
-        unsafe { &*node }.MayContainAnchor()
-    }
-
-    fn mark_may_contain_anchor(&mut self, node: Self::Node) {
-        unsafe { &mut *node }.SetSelfMayContainAnchor();
-    }
-}
-
-impl layout_invalidation::InlineCollectionInvalidationTree for LayoutObjectInvalidationTree {
-    type Node = *mut LayoutObject;
-
-    fn parent(&self, node: Self::Node) -> Option<Self::Node> {
-        let parent = unsafe { &*node }.Parent();
-        (!parent.is_null()).then_some(parent)
-    }
-
-    fn needs_collect_inlines(&self, node: Self::Node) -> bool {
-        unsafe { &*node }.NeedsCollectInlines()
-    }
-
-    fn mark_needs_collect_inlines(&mut self, node: Self::Node) {
-        unsafe { &mut *node }.SetNeedsCollectInlinesFlag(true);
-    }
-
-    fn is_layout_inline(&self, node: Self::Node) -> bool {
-        unsafe { &*node }.IsLayoutInline()
-    }
-}
-
-impl layout_invalidation::IntrinsicWidthInvalidationTree for LayoutObjectInvalidationTree {
-    type Node = *mut LayoutObject;
-
-    fn container(&self, node: Self::Node) -> Option<Self::Node> {
-        let container = unsafe { &*node }.Container();
-        (!container.is_null()).then_some(container)
-    }
-
-    fn intrinsic_widths_dirty(&self, node: Self::Node) -> bool {
-        unsafe { &*node }.IntrinsicLogicalWidthsDirty()
-    }
-
-    fn should_invalidate_beyond(&self, node: Self::Node) -> bool {
-        ShouldInvalidateBeyond(unsafe { &*node })
-    }
-
-    fn is_layout_view(&self, node: Self::Node) -> bool {
-        unsafe { &*node }.IsLayoutView()
-    }
-
-    fn mark_intrinsic_widths_dirty(&mut self, node: Self::Node) {
-        unsafe { &mut *node }
-            .bitfields_
-            .layout_invalidation_
-            .set_intrinsic_logical_widths_dirty(true);
-    }
-
-    fn is_out_of_flow_positioned(&self, node: Self::Node) -> bool {
-        unsafe { &*node }.StyleRef().HasOutOfFlowPosition()
-    }
-}
-
-impl layout_invalidation::ContainerChainInvalidationTree for LayoutObjectInvalidationTree {
-    type Node = *mut LayoutObject;
-
-    fn container(&self, node: Self::Node) -> Option<Self::Node> {
-        let container = unsafe { &*node }.Container();
-        (!container.is_null()).then_some(container)
-    }
-
-    fn containing_block(&self, node: Self::Node) -> Option<Self::Node> {
-        let containing_block = unsafe { &*node }.ContainingBlock() as *mut LayoutObject;
-        (!containing_block.is_null()).then_some(containing_block)
-    }
-
-    fn self_needs_full_layout(&self, node: Self::Node) -> bool {
-        unsafe { &*node }.SelfNeedsFullLayout()
-    }
-
-    fn child_needs_full_layout(&self, node: Self::Node) -> bool {
-        unsafe { &*node }.ChildNeedsFullLayout()
-    }
-
-    fn mark_child_needs_full_layout(&mut self, node: Self::Node) {
-        unsafe { &mut *node }.SetChildNeedsFullLayout(true);
-    }
-
-    fn needs_simplified_layout(&self, node: Self::Node) -> bool {
-        unsafe { &*node }.NeedsSimplifiedLayout()
-    }
-
-    fn needs_simplified_layout_only(&self, node: Self::Node) -> bool {
-        unsafe { &*node }.NeedsSimplifiedLayoutOnly()
-    }
-
-    fn mark_needs_simplified_layout(&mut self, node: Self::Node) {
-        unsafe { &mut *node }.SetNeedsSimplifiedLayout(true);
-    }
-
-    fn is_text_or_svg_child(&self, node: Self::Node) -> bool {
-        unsafe { &*node }.IsTextOrSVGChild()
-    }
-
-    fn is_out_of_flow_positioned(&self, node: Self::Node) -> bool {
-        unsafe { &*node }.StyleRef().HasOutOfFlowPosition()
-    }
-}
-
-impl layout_invalidation::MulticolDescendantTree for LayoutObjectInvalidationTree {
-    type Node = *mut LayoutObject;
-
-    fn is_inside_multicol(&self, node: Self::Node) -> bool {
-        unsafe { &*node }.IsInsideMulticol()
-    }
-
-    fn set_inside_multicol(&mut self, node: Self::Node, value: bool) {
-        unsafe { &mut *node }.SetIsInsideMulticol(value);
-    }
-
-    fn is_multicol_container(&self, node: Self::Node) -> bool {
-        unsafe { &*node }.IsMulticolContainer()
-    }
-
-    fn next_in_preorder(&self, node: Self::Node, root: Self::Node) -> Option<Self::Node> {
-        let next = unsafe { &*node }.NextInPreOrder(unsafe { &*root });
-        (!next.is_null()).then_some(next)
-    }
-
-    fn next_after_children(&self, node: Self::Node, root: Self::Node) -> Option<Self::Node> {
-        let next = unsafe { &*node }.NextInPreOrderAfterChildren(unsafe { &*root });
-        (!next.is_null()).then_some(next)
-    }
-}
-
-impl layout_invalidation::SubtreeChangeListenerTree for LayoutObjectInvalidationTree {
-    type Node = *mut LayoutObject;
-
-    fn listener_registered(&self, node: Self::Node) -> bool {
-        unsafe { &*node }
-            .bitfields_
-            .subtree_change_listener_registered_
-    }
-
-    fn set_listener_registered(&mut self, node: Self::Node, value: bool) {
-        unsafe { &mut *node }
-            .bitfields_
-            .subtree_change_listener_registered_ = value;
-    }
-
-    fn first_child(&self, node: Self::Node) -> Option<Self::Node> {
-        let child = unsafe { &*node }.SlowFirstChild();
-        (!child.is_null()).then_some(child)
-    }
-
-    fn next_sibling(&self, node: Self::Node) -> Option<Self::Node> {
-        let sibling = unsafe { &*node }.NextSibling();
-        (!sibling.is_null()).then_some(sibling)
-    }
-}
-
-impl layout_invalidation::PaintInvalidationTree for LayoutObjectInvalidationTree {
-    type Node = *mut LayoutObject;
-
-    fn parent(&self, node: Self::Node) -> Option<Self::Node> {
-        let parent = unsafe { &*node }.Parent();
-        (!parent.is_null()).then_some(parent)
-    }
-
-    fn should_check_for_paint_invalidation(&self, node: Self::Node) -> bool {
-        unsafe { &*node }.ShouldCheckForPaintInvalidation()
-    }
-
-    fn should_check_layout_for_paint_invalidation(&self, node: Self::Node) -> bool {
-        unsafe { &*node }.ShouldCheckLayoutForPaintInvalidation()
-    }
-
-    fn descendant_should_check_layout_for_paint_invalidation(&self, node: Self::Node) -> bool {
-        unsafe { &*node }.DescendantShouldCheckLayoutForPaintInvalidation()
-    }
-
-    fn mark_layout_paint_invalidation(&mut self, node: Self::Node) {
-        let object = unsafe { &mut *node };
-        object.bitfields_.should_check_for_paint_invalidation_ = true;
-        object
-            .bitfields_
-            .should_check_layout_for_paint_invalidation_ = true;
-    }
-
-    fn mark_descendant_layout_paint_invalidation(&mut self, node: Self::Node) {
-        let object = unsafe { &mut *node };
-        object.bitfields_.should_check_for_paint_invalidation_ = true;
-        object
-            .bitfields_
-            .descendant_should_check_layout_for_paint_invalidation_ = true;
-    }
-
-    fn mark_paint_invalidation(&mut self, node: Self::Node) {
-        unsafe { &mut *node }
-            .bitfields_
-            .should_check_for_paint_invalidation_ = true;
-    }
-}
-
-impl layout_invalidation::SpannerParentInvalidationTree for LayoutObjectInvalidationTree {
-    type Node = *mut LayoutObject;
-
-    fn parent(&self, node: Self::Node) -> Option<Self::Node> {
-        let parent = unsafe { &*node }.Parent();
-        (!parent.is_null()).then_some(parent)
-    }
-
-    fn containing_block(&self, node: Self::Node) -> Option<Self::Node> {
-        let containing_block = unsafe { &*node }.ContainingBlock() as *mut LayoutObject;
-        (!containing_block.is_null()).then_some(containing_block)
-    }
-
-    fn container(&self, node: Self::Node) -> Option<Self::Node> {
-        let container = unsafe { &*node }.Container();
-        (!container.is_null()).then_some(container)
-    }
-
-    fn mark_child_layout_only(&mut self, node: Self::Node) {
-        unsafe { &mut *node }.SetChildNeedsLayoutWithBehavior(MarkingBehavior::kMarkOnlyThis);
-    }
-
-    fn mark_child_layout_chain(&mut self, node: Self::Node) {
-        unsafe { &mut *node }.SetChildNeedsLayout();
-    }
 }
 
 impl LayoutObject {
@@ -338,14 +97,13 @@ impl LayoutObject {
 
     // cpp: layoutng/internal/layout_tree_invalidation.cc:66-71
     pub fn MarkMayContainAnchor(&mut self) {
-        layout_invalidation::propagate_may_contain_anchor(&mut LayoutObjectInvalidationTree, self);
+        crate::layout_invalidation::propagate_may_contain_anchor(self);
     }
 
     // cpp: layoutng/internal/layout_tree_invalidation.cc:73-89
     pub fn SetIsInsideMulticolIncludingDescendants(&mut self, inside_multicol: bool) {
         self.CheckIsNotDestroyed();
-        layout_invalidation::propagate_inside_multicol(
-            &mut LayoutObjectInvalidationTree,
+        crate::layout_invalidation::propagate_inside_multicol(
             self,
             inside_multicol,
         );
@@ -354,8 +112,7 @@ impl LayoutObject {
     // cpp: layoutng/internal/layout_tree_invalidation.cc:91-103
     pub fn RegisterSubtreeChangeListenerOnDescendants(&mut self, value: bool) {
         self.CheckIsNotDestroyed();
-        layout_invalidation::propagate_subtree_change_listener(
-            &mut LayoutObjectInvalidationTree,
+        crate::layout_invalidation::propagate_subtree_change_listener(
             self,
             value,
         );
@@ -423,8 +180,7 @@ impl LayoutObject {
     // cpp: layoutng/internal/layout_tree_invalidation.cc:137-154
     pub fn SetChildNeedsCollectInlines(&mut self) {
         self.CheckIsNotDestroyed();
-        layout_invalidation::propagate_needs_collect_inlines(
-            &mut LayoutObjectInvalidationTree,
+        crate::layout_invalidation::propagate_needs_collect_inlines(
             self,
         );
     }
@@ -443,8 +199,7 @@ impl LayoutObject {
         } else {
             unsafe { &mut *object }.SetNeedsCollectInlines();
         }
-        layout_invalidation::propagate_spanner_or_oof_parent_change(
-            &mut LayoutObjectInvalidationTree,
+        crate::layout_invalidation::propagate_spanner_or_oof_parent_change(
             self,
         );
     }
@@ -473,8 +228,7 @@ impl LayoutObject {
     // cpp: layoutng/internal/layout_tree_invalidation.cc:207-227
     pub fn InvalidateContainerIntrinsicLogicalWidths(&self) {
         self.CheckIsNotDestroyed();
-        layout_invalidation::propagate_intrinsic_widths_dirty(
-            &mut LayoutObjectInvalidationTree,
+        crate::layout_invalidation::propagate_intrinsic_widths_dirty(
             self as *const LayoutObject as *mut LayoutObject,
         );
     }

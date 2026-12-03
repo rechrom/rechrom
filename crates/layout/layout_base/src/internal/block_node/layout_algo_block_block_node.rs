@@ -13,7 +13,7 @@ use foundation::{
     IsParallelWritingMode, LayoutUnit, MinimumValueForLength, PhysicalRect, PhysicalSize, StrCat,
     String as BlinkString, TextDirection, To, UnsupportedLayout, WritingDirectionMode, WritingMode,
 };
-use layout_algo_mathml::mathml_node_metadata::MathScriptType;
+use crate::internal::mathml_node_metadata::MathScriptType;
 use crate::block_break_token::BlockBreakToken;
 use crate::layout_result::EStatus;
 use crate::layout_result::LayoutResult;
@@ -266,7 +266,7 @@ impl BlockNode {
         let mut cache_status = LayoutCacheStatus::kNeedsLayout;
         let mut fragment_geometry: Option<FragmentGeometry> = None;
         let needed_layout = unsafe { &*box_ }.NeedsLayout();
-        let reuse_lookup = layout_reuse::LayoutReuseLookupTrace::begin();
+        let reuse_lookup = crate::layout_reuse::LayoutReuseLookupTrace::begin();
         let lookup_phase = root_phase("LayoutEngine.RootCacheLookup");
         let mut layout_result = unsafe { &mut *box_ }.CachedLayoutResult(
             constraint_space,

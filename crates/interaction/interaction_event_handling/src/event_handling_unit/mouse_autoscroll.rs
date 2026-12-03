@@ -96,7 +96,7 @@ impl PageMouseAutoscroll {
 /// LayoutObject::WillBeDestroyed (layout_object.cc:4086-4091): the embedding
 /// installs this Page's controller on every frame's LayoutEngine
 /// (`ScrollMutation::SetAutoscrollController`).
-impl layout::scroll::LayoutAutoscrollController for PageMouseAutoscroll {
+impl layout::queries::LayoutAutoscrollController for PageMouseAutoscroll {
     fn StopAutoscrollIfNeeded(&self, layout_object: usize) {
         self.state
             .StopAutoscrollIfNeeded(layout_object, self.stop.as_ref());

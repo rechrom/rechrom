@@ -2580,7 +2580,6 @@ dependencies = [
  "layout_algo_svg",
  "layout_algo_table",
  "layout_base",
- "layout_commit",
  "layout_geometry",
  "layout_style",
  "paint_input_types",
@@ -2600,10 +2599,6 @@ dependencies = [
  "paint",
  "raster",
 ]
-
-[[package]]
-name = "layout_algo_custom"
-version = "0.0.1"
 
 [[package]]
 name = "layout_algo_flex"
@@ -2674,10 +2669,6 @@ dependencies = [
  "layout_base",
  "layout_style",
 ]
-
-[[package]]
-name = "layout_algo_mathml"
-version = "0.0.1"
 
 [[package]]
 name = "layout_algo_multicol"
@@ -2753,12 +2744,7 @@ dependencies = [
  "icu_bidi",
  "image_resource",
  "intersection_observer",
- "layout_algo_custom",
- "layout_algo_mathml",
- "layout_commit",
  "layout_geometry",
- "layout_invalidation",
- "layout_reuse",
  "layout_style",
  "layout_style_paint",
  "paint_input_types",
@@ -2768,33 +2754,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "layout_commit"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
-]
-
-[[package]]
 name = "layout_geometry"
 version = "0.0.1"
 dependencies = [
  "foundation",
-]
-
-[[package]]
-name = "layout_invalidation"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
-]
-
-[[package]]
-name = "layout_reuse"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "foundation",
- "layout_geometry",
 ]
 
 [[package]]

@@ -5,7 +5,7 @@
 use dom::{Document, DOM};
 use interaction::embedder::editing::{MarkupSanitizationHost, MarkupSanitizationLifecycle};
 use interaction::embedder::editing::{FragmentError, MarkupStyleQueries, SerializeMarkupBody};
-use layout::{LayoutEngine, input::ConstraintSpace};
+use layout::{LayoutEngine, values::ConstraintSpace};
 use std::{cell::RefCell, rc::Rc};
 
 pub(crate) struct BrowserMarkupSanitizationHost;
@@ -103,7 +103,7 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
             &self.constraints,
             layout::lifecycle::LayoutUpdateKind::Layout,
         );
-        let output = self.layout.Output().ok_or(FragmentError::ParseFailed)?;
+        let output = self.layout.Query().Output().ok_or(FragmentError::ParseFailed)?;
         let styles = StagingStyleQueries {
             style: &self.style,
             document: document.GetDocument(),

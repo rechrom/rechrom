@@ -223,7 +223,7 @@ impl PageInteraction {
         bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
         state: Rc<RefCell<UserInteractionState>>,
         emitter: Option<interaction::output::InteractionOutputEmitter>,
-        selections: Rc<layout::editing::SelectionState>,
+        selections: Rc<layout::values::SelectionState>,
         clock: Rc<dyn interaction::events::EventClock>,
     ) -> Self {
         Self::InstallWithRetainedOwner(document, bindings, state, emitter, selections, clock, None)
@@ -233,7 +233,7 @@ impl PageInteraction {
         document: Rc<RefCell<DOM>>,
         bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
         state: Rc<RefCell<UserInteractionState>>,
-        selections: Rc<layout::editing::SelectionState>,
+        selections: Rc<layout::values::SelectionState>,
         clock: Rc<dyn interaction::events::EventClock>,
         engine: Interaction<'static>,
         controller: Rc<interaction::embedder::forms::PageFormController>,
@@ -254,7 +254,7 @@ impl PageInteraction {
         bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
         state: Rc<RefCell<UserInteractionState>>,
         emitter: Option<interaction::output::InteractionOutputEmitter>,
-        selections: Rc<layout::editing::SelectionState>,
+        selections: Rc<layout::values::SelectionState>,
         clock: Rc<dyn interaction::events::EventClock>,
         retained: Option<(
             Interaction<'static>,

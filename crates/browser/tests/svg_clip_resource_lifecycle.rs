@@ -4,7 +4,11 @@ use support::test_thread;
 
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use layout::{paint::{FragmentPaintData, PaintFragmentCursor}, fragment::{LayoutResultHandle, ResidentBoxGeometry as _}, input::FontFace, testing::{LayoutObject, LayoutObjectFactoryScope}};
+use layout::{
+    result::{FragmentPaintData, PaintFragmentCursor, LayoutResultHandle, ResidentBoxGeometry as _},
+    values::FontFace,
+    testing::{LayoutObject, LayoutObjectFactoryScope},
+};
 use paint::artifact::PaintArtifact;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
@@ -412,11 +416,11 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
             .Update(&mut owner)
             .unwrap();
         assert!(owner.UpdateSVGResources());
-        engine.ApplyMutation(LayoutMutation::Constraints(&constraints));
+        engine.Apply(LayoutMutation::Constraints(&constraints));
         owner.EmitLayoutMutations(&Default::default(), |mutation| {
-            engine.ApplyMutation(mutation)
+            !engine.Apply(mutation).is_empty()
         });
-        engine.Layout();
+        engine.Update(layout::lifecycle::Until::PrePaint);
         let old = engine.GetLayoutResult().unwrap().Handle().clone();
         let graph = find_fragment(&old, target_id)
             .unwrap()
@@ -448,10 +452,10 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
         );
         let mut applied = false;
         assert!(owner.EmitPaintStyle(target_id, |mutation| {
-            applied = engine.ApplyMutation(mutation);
+            applied = !engine.Apply(mutation).is_empty();
         }));
         assert!(applied);
-        assert!(engine.UpdatePrePaintInputs(layout::lifecycle::PrePaintInputUpdate::AnimatedNodes));
+        assert!(engine.Update(layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::AnimatedNodes)).updated);
         let result = find_fragment(engine.GetLayoutResult().unwrap().Handle(), target_id).unwrap();
         assert!(std::sync::Arc::ptr_eq(
             &graph,
@@ -485,7 +489,7 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
         assert!(owner.UpdateSVGResources());
         applied = true;
         assert!(owner.EmitPaintStyle(target_id, |mutation| {
-            applied = engine.ApplyMutation(mutation);
+            applied = !engine.Apply(mutation).is_empty();
         }));
         assert!(
             !applied,
@@ -511,7 +515,7 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
 fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
     test_thread::run(|| {
         use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMShadowRootMode};
-        use layout::paint_input::SvgClipGeometry;
+        use layout::values::SvgClipGeometry;
         use layout::{LayoutEngine, mutation::LayoutMutation};
         let _heap = foundation::LayoutHeapScope::new();
         let mut owner = html::html_parser::ParseHTML(
@@ -591,13 +595,13 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
         owner.UpdateSVGResources();
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
-        engine.ApplyMutation(LayoutMutation::Constraints(
+        engine.Apply(LayoutMutation::Constraints(
             &browser::CreateBrowserConstraints(320, 240),
         ));
         owner.EmitLayoutMutations(&Default::default(), |mutation| {
-            engine.ApplyMutation(mutation)
+            !engine.Apply(mutation).is_empty()
         });
-        engine.Layout();
+        engine.Update(layout::lifecycle::Until::PrePaint);
         let fragments = engine.GetLayoutResult().unwrap().Handle();
         let own_clip = find_fragment(fragments, own_id)
             .unwrap()
@@ -615,7 +619,7 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
             .unwrap();
         assert_eq!(own_clip.reference_scope, Some(shadow_scope));
         assert_eq!(inherited_clip.reference_scope, Some(document_scope));
-        let width = |clip: &layout::paint_input::ClipPathPaint| match clip
+        let width = |clip: &layout::values::ClipPathPaint| match clip
             .reference_graph
             .as_ref()
             .unwrap()
@@ -763,9 +767,9 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
             .Update(&mut owner)
             .unwrap();
         owner.UpdateSVGResources();
-        engine.ApplyMutation(LayoutMutation::Constraints(&constraints));
-        owner.EmitLayoutMutations(&Default::default(), |m| engine.ApplyMutation(m));
-        engine.Layout();
+        engine.Apply(LayoutMutation::Constraints(&constraints));
+        owner.EmitLayoutMutations(&Default::default(), |m| !engine.Apply(m).is_empty());
+        engine.Update(layout::lifecycle::Until::PrePaint);
         owner.DidCommitPaint();
         let old = engine.GetLayoutResult().unwrap().Handle().clone();
         let catalog = owner.GetDocument().SVGResources().unwrap().clone();
@@ -830,8 +834,8 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
             &catalog,
             owner.GetDocument().SVGResources().unwrap()
         ));
-        assert!(owner.EmitPaintInputs(label_id, &Default::default(), |m| engine.ApplyMutation(m)));
-        assert!(engine.UpdatePrePaintInputs(layout::lifecycle::PrePaintInputUpdate::PendingNodes));
+        assert!(owner.EmitPaintInputs(label_id, &Default::default(), |m| !engine.Apply(m).is_empty()));
+        assert!(engine.Update(layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::PendingNodes)).updated);
         let current = engine.GetLayoutResult().unwrap().Handle();
         let text = find_fragment(current, text_id).unwrap();
         assert_eq!(text.paint.style.color.blue, 1.0);
@@ -858,8 +862,8 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
             .Update(&mut owner)
             .unwrap();
         owner.UpdateSVGResources();
-        assert!(owner.EmitPaintInputs(label_id, &Default::default(), |m| engine.ApplyMutation(m)));
-        assert!(engine.UpdatePrePaintInputs(layout::lifecycle::PrePaintInputUpdate::PendingNodes));
+        assert!(owner.EmitPaintInputs(label_id, &Default::default(), |m| !engine.Apply(m).is_empty()));
+        assert!(engine.Update(layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::PendingNodes)).updated);
         let retained = engine.GetLayoutResult().unwrap().Handle().clone();
         let text = find_fragment(&retained, text_id).unwrap();
         assert!(
@@ -872,7 +876,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
                     .any(|decoration| decoration.underline)
         );
         assert!(text.paint.glyph_runs == glyphs);
-        assert!(engine.UpdatePrePaintInputs(layout::lifecycle::PrePaintInputUpdate::Document));
+        assert!(engine.Update(layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::Document)).updated);
         let exported = find_fragment(engine.GetLayoutResult().unwrap().Handle(), text_id).unwrap();
         assert!(exported.paint.style == text.paint.style);
         assert_eq!(
@@ -947,7 +951,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
             .as_ref()
             .unwrap();
         match graph.children[0].geometry.as_ref().unwrap() {
-            layout::paint_input::SvgClipGeometry::kRect { width, .. } => {
+            layout::values::SvgClipGeometry::kRect { width, .. } => {
                 assert_eq!(width.value, 50.)
             }
             _ => panic!("expected rectangle resource"),
@@ -958,7 +962,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
 mod active_filter_inventory {
     use super::*;
     use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMShadowRootMode};
-    use layout::paint_input::{SvgFilterGraph, SvgFilterInput, SvgFilterPrimitiveKind, SvgLightSource, SvgTransferFunction};
+    use layout::values::{SvgFilterGraph, SvgFilterInput, SvgFilterPrimitiveKind, SvgLightSource, SvgTransferFunction};
 
     fn element(
         owner: &mut dom::DOM,
@@ -1004,13 +1008,13 @@ mod active_filter_inventory {
         owner.UpdateSVGResources();
         let registry = browser::CreateLayoutRegistry();
         let mut layout = LayoutEngine::new(&registry);
-        layout.ApplyMutation(LayoutMutation::Constraints(
+        layout.Apply(LayoutMutation::Constraints(
             &browser::CreateBrowserConstraints(320, 240),
         ));
         owner.EmitLayoutMutations(&Default::default(), |mutation| {
-            layout.ApplyMutation(mutation)
+            !layout.Apply(mutation).is_empty()
         });
-        layout.Layout();
+        layout.Update(layout::lifecycle::Until::PrePaint);
         PaintFragmentCursor::FromHandle(layout.GetLayoutResult().unwrap().Handle())
             .PaintData()
             .paint
@@ -1118,7 +1122,7 @@ mod active_filter_inventory {
             assert!(graph.primitives[0].region.width.unwrap().percentage);
             assert_eq!(
                 graph.primitives[0].input,
-                layout::paint_input::SvgFilterInput::kNamed(
+                layout::values::SvgFilterInput::kNamed(
                     " SourceAlpha ".into()
                 )
             );

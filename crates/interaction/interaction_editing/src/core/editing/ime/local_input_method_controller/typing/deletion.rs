@@ -97,8 +97,8 @@ impl Host<'_, '_> {
         ReadNode(&self.commands.document, node, |document, _, index| {
             if matches!(
                 position.anchor,
-                layout::editing::EditingPositionAnchorType::BeforeAnchor
-                    | layout::editing::EditingPositionAnchorType::AfterAnchor
+                layout::values::EditingPositionAnchorType::BeforeAnchor
+                    | layout::values::EditingPositionAnchorType::AfterAnchor
             ) {
                 document
                     .Node(index)
@@ -117,7 +117,7 @@ impl Host<'_, '_> {
             .editing_behavior
             .ShouldUndoOfDeleteSelectText()
     }
-    pub(crate) fn SuppressScrollAnchoring(&self, anchor: Option<&u64>) -> layout::scroll::SuppressScrollAnchorScope {
+    pub(crate) fn SuppressScrollAnchoring(&self, anchor: Option<&u64>) -> layout::queries::SuppressScrollAnchorScope {
         self.Frame().SuppressScrollAnchoringForNode(anchor.copied())
     }
     pub(crate) fn BreakOutOfEmptyMailBlockquotedParagraph(

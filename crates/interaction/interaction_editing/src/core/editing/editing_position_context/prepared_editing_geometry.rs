@@ -3,7 +3,7 @@
 use crate::core::editing::backspace_state_machine::PreviousBackwardDeletionOffset;
 use crate::core::editing::commands::editing_document::EditingDocumentOwner;
 use dom::{DOMBoundaryPoint, DOMNodeType};
-use layout::output::LayoutOutput;
+use layout::result::LayoutOutput;
 
 #[derive(Clone, Copy)]
 pub struct PreparedEditingGeometry<'a> {

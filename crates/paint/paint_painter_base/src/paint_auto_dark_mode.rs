@@ -5,7 +5,7 @@
 #![allow(non_snake_case)]
 
 use crate::PaintRect;
-use layout::input::PaintStyle;
+use layout::values::PaintStyle;
 use paint_input_types::layout_input_types::Color;
 use paint_artifact::DisplayMaskLayer;
 

@@ -1,11 +1,7 @@
 //! Document-owned snapshots for local SVG <clipPath> resources.
 use crate::persistent_document::{DOMNamespace, DOMNode, DOMNodeType};
-use layout::input::{Offset, PaintPathCommand, PaintPathVerb};
-use layout::paint_input::{
-    SvgClipGeometry, SvgClipLength, SvgClipPathChild, SvgClipPathGraph, SvgClipPathUnits,
-    SvgClipResourceEntry, SvgClipResourceSnapshot, SvgClipResourceVersion, SvgClipText,
-    SvgClipTextAnchor, SvgClipTextPath, SvgClipTransform, SvgClipTransformStep,
-};
+use layout::values::{Offset, PaintPathCommand, PaintPathVerb};
+use layout::values::{SvgClipGeometry, SvgClipLength, SvgClipPathChild, SvgClipPathGraph, SvgClipPathUnits, SvgClipResourceEntry, SvgClipResourceSnapshot, SvgClipResourceVersion, SvgClipText, SvgClipTextAnchor, SvgClipTextPath, SvgClipTransform, SvgClipTransformStep};
 use layout_style::style::computed_style::ComputedStyle;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -98,7 +94,7 @@ impl<'a> ResourceDocument<'a> {
         self.document.Node(index).Parent()
     }
     // The resolved SVGMaskElement resource graph, read from the element.
-    fn mask_graph(&self, index: usize) -> Option<Arc<layout::paint_input::SvgMaskGraph>> {
+    fn mask_graph(&self, index: usize) -> Option<Arc<layout::values::SvgMaskGraph>> {
         if !self
             .document
             .Node(index)
@@ -1608,8 +1604,8 @@ pub fn SVGMaskShape(
     document: &crate::Document,
     index: usize,
     source: &layout_style::style::computed_style::ComputedStyle,
-) -> Result<Option<layout::input::SvgShapeData>, String> {
-    use layout::input::{SvgShapeData, SvgShapeGeometry};
+) -> Result<Option<layout::values::SvgShapeData>, String> {
+    use layout::values::{SvgShapeData, SvgShapeGeometry};
     let node = document.Node(index);
     if matches!(node.Name(), "path" | "line" | "polyline" | "polygon") {
         if node.Name() == "path" && !source.D().is_null() {

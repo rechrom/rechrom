@@ -1290,8 +1290,8 @@ impl PaintLayer {
         }
 
         {
-            let _trace = layout_commit::fragment_trace::span(
-                layout_commit::fragment_trace::TracePhase::Update3DTransformedDescendantStatus,
+            let _trace = crate::layout_commit::fragment_trace::span(
+                crate::layout_commit::fragment_trace::TracePhase::Update3DTransformedDescendantStatus,
             );
             self.Update3DTransformedDescendantStatus();
         }
@@ -1299,8 +1299,8 @@ impl PaintLayer {
         self.needs_descendant_dependent_flags_update_ = false;
         if self.IsSelfPaintingLayer() && self.needs_visual_overflow_recalc_ {
             if !self.GetLayoutObject().ChildPrePaintBlockedByDisplayLock() {
-                let _trace = layout_commit::fragment_trace::span(
-                    layout_commit::fragment_trace::TracePhase::RecalcLayerVisualOverflow,
+                let _trace = crate::layout_commit::fragment_trace::span(
+                    crate::layout_commit::fragment_trace::TracePhase::RecalcLayerVisualOverflow,
                 );
                 let object = self.layout_object_.Get().cast::<LayoutObject>();
                 unsafe { &mut *object }.RecalcVisualOverflow();

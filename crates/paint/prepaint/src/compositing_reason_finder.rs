@@ -3,11 +3,11 @@
 //! Source: Chromium revision 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
 //! `third_party/blink/renderer/core/paint/compositing/compositing_reason_finder.{h,cc}`.
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use foundation::{CompositingReason, CompositingReasonCombos, CompositingReasons};
-use layout::fragment::FragmentKind;
-use layout::paint::FragmentPaintData;
-use layout::input::{NodeKind, PaintStyle};
+use layout::result::FragmentKind;
+use layout::result::FragmentPaintData;
+use layout::values::{NodeKind, PaintStyle};
 use paint_artifact::paint_property_tree::PaintPropertyRole;
 use std::cell::Cell;
 

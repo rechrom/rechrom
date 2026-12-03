@@ -3,10 +3,10 @@ mod support;
 use support::test_thread;
 
 use browser::page::Page;
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use layout::{input::FontFace, testing::{LayoutObject, LayoutObjectFactoryScope}};
-use layout::paint::PaintFragmentCursor;
+use layout::{values::FontFace, testing::{LayoutObject, LayoutObjectFactoryScope}};
+use layout::result::PaintFragmentCursor;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -269,7 +269,7 @@ fn retained_svg_bounds_refresh_after_dy_mutation_and_preserve_old_artifact() {
 
 fn first_svg_data(
     node: PaintFragmentCursor<'_>,
-) -> Option<std::sync::Arc<layout::paint::SvgTextPaintData>> {
+) -> Option<std::sync::Arc<layout::result::SvgTextPaintData>> {
     if let Some(svg) = node.PaintData().ViewSvgText() {
         return Some(svg);
     }

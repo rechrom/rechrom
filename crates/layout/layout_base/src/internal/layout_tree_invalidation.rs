@@ -1,5 +1,6 @@
-//! Compatibility facade for the invalidation-owned source tree adapter.
+//! LayoutObject tree invalidation (layout_tree_invalidation.cc): the
+//! dirty-bit setters; their walks are in `crate::layout_invalidation`.
 
 mod layout_invalidation_tree;
 
-pub(super) use layout_invalidation_tree::LayoutObjectInvalidationTree;
+pub(crate) use layout_invalidation_tree::ShouldInvalidateBeyond;

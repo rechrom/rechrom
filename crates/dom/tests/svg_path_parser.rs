@@ -1,5 +1,5 @@
 use dom::svg_path_parser::ParseSVGPathDefault;
-use layout::input::{Offset, PaintPathVerb};
+use layout::values::{Offset, PaintPathVerb};
 
 fn near(actual: f64, expected: f64, tolerance: f64) -> bool {
     (actual - expected).abs() <= tolerance

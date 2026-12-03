@@ -5,7 +5,7 @@ use interaction::embedder::timing::{PageScaleSettings, ViewportFacts};
 impl PageState {
     pub(super) fn PageScaleViewportFacts(&self) -> Option<ViewportFacts> {
         let layout = self.layout_engine.borrow();
-        let native = layout.PageScaleGeometry()?;
+        let native = layout.Query().PageScaleGeometry()?;
         let constraints = self.constraints.borrow();
         let viewport = constraints.viewport.as_ref()?;
         let frame_view_size = foundation::gfx::Size::new(viewport.size.width, viewport.size.height);

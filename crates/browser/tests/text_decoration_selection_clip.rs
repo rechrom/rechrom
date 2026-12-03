@@ -6,7 +6,7 @@ use support::test_thread;
 
 use browser::page::Page;
 use interaction::input_events::{InputEvent, MouseButton, MouseEvent, MouseEventType, Offset};
-use layout::{input::{FontFace, NodeKind}, fragment::ResidentBoxGeometry as _, paint::PaintFragmentCursor};
+use layout::{values::{FontFace, NodeKind}, result::{ResidentBoxGeometry as _, PaintFragmentCursor}};
 use paint::artifact::DisplayItemType;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};

@@ -25,7 +25,7 @@ pub(super) fn collect_layout_tree_facts(
     objects: &LayoutObjectFactorySet,
 ) -> LayoutTreeFacts {
     let mut trace =
-        layout_invalidation::trace_span(layout_invalidation::TracePhase::CollectTreeFacts);
+        crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::CollectTreeFacts);
     // C++ virtual dispatch remains available while walking the tree before
     // LayoutPassScope. Rust's explicit SVG vtable needs the same factory
     // callbacks during this one-time scan.

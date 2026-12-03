@@ -1,5 +1,5 @@
-use layout::fragment::ResidentBoxGeometry as _;
-use layout::{fragment::FragmentKind, paint::FragmentPaintData, input::{ConstraintSpace, FontFace, Size}};
+use layout::result::ResidentBoxGeometry as _;
+use layout::{result::{FragmentKind, FragmentPaintData}, values::{ConstraintSpace, FontFace, Size}};
 #[test]
 fn table_layout_matches_unchanged_cpp() {
     crate::test_thread::run(body);
@@ -38,17 +38,17 @@ fn body() {
         ..Default::default()
     });
     space.viewport = Some(
-        layout::input::ViewportGeometry {
-            size: layout::input::IntSize {
+        layout::values::ViewportGeometry {
+            size: layout::values::IntSize {
                 width: 1024,
                 height: 768,
             },
-            overscroll_type: layout::input::OverscrollType::kTransform,
+            overscroll_type: layout::values::OverscrollType::kTransform,
             ..Default::default()
         },
     );
     space.scrollbar_theme = Some(
-        layout::input::ScrollbarThemeMetrics {
+        layout::values::ScrollbarThemeMetrics {
             auto_thickness: 15,
             thin_thickness: 7,
             minimum_thumb_length: 24,
@@ -112,13 +112,13 @@ fn body() {
             d.AppendChild(ids["r1"], ids["f0"]);
         }
         crate::style_services::ResolveLayoutStyles(&mut owner, &space);
-        engine.ApplyMutation(layout::mutation::LayoutMutation::Constraints(&space));
+        engine.Apply(layout::mutation::LayoutMutation::Constraints(&space));
         let root = crate::test_thread::BuildDOMProjection(
             &mut owner,
             &dom::UserInteractionState::default(),
             &mut engine,
         );
-        engine.Layout();
+        engine.Update(layout::lifecycle::Until::PrePaint);
         let fragments = engine
             .GetLayoutResult()
             .expect("successful layout has fragments");

@@ -571,7 +571,7 @@ impl History<'_, '_> {
                         document.FindNodeById(node).is_some_and(|node| {
                             document.IsConnectedToDocument(node)
                                 && (position.anchor
-                                    != layout::editing::EditingPositionAnchorType::OffsetInAnchor
+                                    != layout::values::EditingPositionAnchorType::OffsetInAnchor
                                     || position.offset <= document.LastOffsetForEditing(node))
                         })
                     })

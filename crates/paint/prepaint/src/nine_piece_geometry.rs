@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
-use layout::fragment::ResidentBoxGeometry as _;
-use layout::input::{BoxDecorationBreak, Display};
+use layout::result::ResidentBoxGeometry as _;
+use layout::values::{BoxDecorationBreak, Display};
 use paint_input_types::layout_input::{Offset, PaintImage, Size};
 use paint_input_types::paint_input::{
     NinePieceImagePaint, PaintImageTileRule, PaintReflectionMaskLayer,

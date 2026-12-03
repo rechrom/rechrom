@@ -1698,7 +1698,7 @@ pub struct ElementData {
     pub svg_length_adjust: SvgLengthAdjust,
     pub custom_layout_name: String,
     pub custom_layout:
-        Option<std::sync::Arc<dyn layout_algo_custom::custom_layout_api::CustomLayout>>,
+        Option<std::sync::Arc<dyn crate::internal::custom_layout_api::CustomLayout>>,
     pub form_control_type: Option<FormControlType>,
     /// ImageInputType::CreateLayoutObject selects the generic object for fallback.
     pub input_image_use_fallback: bool,

@@ -228,9 +228,9 @@ pub use crate::core::editing::editing_position_context::{
 /// FrameSelection::SelectedHtmlForClipboard's exact CreateMarkup options.
 pub fn SelectedHtmlForClipboard(
     document: &dom::Document,
-    layout: layout::output::LayoutOutput<'_>,
+    layout: layout::result::LayoutOutput<'_>,
     styles: &dyn MarkupStyleQueries,
-    selection: layout::editing::DOMSelection,
+    selection: layout::values::DOMSelection,
 ) -> Result<
     Vec<u16>,
     crate::core::editing::serializers::styled_markup_serializer::SerializationError,

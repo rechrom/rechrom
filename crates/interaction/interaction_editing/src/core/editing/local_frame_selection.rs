@@ -12,7 +12,7 @@ use crate::core::editing::{
     },
     set_selection_options::{SetSelectionBy, SetSelectionOptions},
 };
-use layout::editing::{DOMSelection, EditingPosition, EditingTextAffinity, SelectionState};
+use layout::values::{DOMSelection, EditingPosition, EditingTextAffinity, SelectionState};
 use std::rc::{Rc, Weak};
 
 pub use crate::core::editing::editing_position_context::{
@@ -105,7 +105,7 @@ pub trait PageFrameSelectionHost {
     fn SuppressScrollAnchoringForNode(
         &self,
         node: Option<u64>,
-    ) -> layout::scroll::SuppressScrollAnchorScope;
+    ) -> layout::queries::SuppressScrollAnchorScope;
     fn SelectedHtmlForClipboard(&self,selection:DOMSelection)->Result<Vec<u16>,crate::core::editing::serializers::styled_markup_serializer::SerializationError>;
     fn SerializeParagraphForMove(&self, selection: DOMSelection, constraining_ancestor: Option<u64>) -> Result<Vec<u16>, crate::core::editing::serializers::styled_markup_serializer::SerializationError>;
     fn MarkupSanitizationHost(
@@ -512,7 +512,7 @@ impl PageFrameSelection {
         if let Some((anchor, focus)) = offset(selection.anchor).zip(offset(selection.focus)) {
             self.selections.SetActiveControlSelection(
                 control,
-                layout::editing::Selection { anchor, focus },
+                layout::values::Selection { anchor, focus },
             );
         }
     }
@@ -542,7 +542,7 @@ impl PageFrameSelection {
                 document.TextControlInnerEditorOffset(index, point)
             };
             let (anchor, focus) = offset(selection.anchor).zip(offset(selection.focus))?;
-            Some(layout::editing::Selection { anchor, focus })
+            Some(layout::values::Selection { anchor, focus })
         });
         if let Some(selection) = projected {
             self.selections
@@ -569,7 +569,7 @@ impl PageFrameSelection {
     pub fn SuppressScrollAnchoringForNode(
         &self,
         node: Option<u64>,
-    ) -> layout::scroll::SuppressScrollAnchorScope {
+    ) -> layout::queries::SuppressScrollAnchorScope {
         self.host.SuppressScrollAnchoringForNode(node)
     }
     pub fn SelectionIsDirectional(&self) -> bool {
@@ -861,8 +861,8 @@ impl PageFrameSelection {
         let position = |anchor| EditingPosition::WithAnchor(owner.Id(), 0, anchor);
         self.SetSelection(
             Some(DOMSelection {
-                anchor: position(layout::editing::EditingPositionAnchorType::BeforeAnchor),
-                focus: position(layout::editing::EditingPositionAnchorType::AfterAnchor),
+                anchor: position(layout::values::EditingPositionAnchorType::BeforeAnchor),
+                focus: position(layout::values::EditingPositionAnchorType::AfterAnchor),
                 affinity: EditingTextAffinity::Downstream,
             }),
             SetSelectionOptions::default(),
@@ -880,7 +880,7 @@ impl PageFrameSelection {
     /// Builder().SetBaseAndExtent(range)), as PrepareDataTransferForImageDrag
     /// selects a richly editable image (drag_controller.cc:975-992).
     pub fn SelectNode(&self, node: u64) {
-        use layout::editing::EditingPositionAnchorType as A;
+        use layout::values::EditingPositionAnchorType as A;
         self.SetSelection(
             Some(DOMSelection {
                 anchor: EditingPosition::WithAnchor(node, 0, A::BeforeAnchor),
@@ -897,7 +897,7 @@ impl PageFrameSelection {
         use crate::core::editing::editing_position_context::{
             NonLocatedGeometryQuery as NQ, NonLocatedGeometryResult as NV,
         };
-        use layout::editing::EditingPositionAnchorType as A;
+        use layout::values::EditingPositionAnchorType as A;
         self.PrepareEditing();
         let Some(CompositionTextResult::NonLocatedGeometry(NV::Selection {
             flags,
@@ -1044,7 +1044,7 @@ pub fn NativeEditingBoundaryPoint(
     document: &dom::Document,
     position: EditingPosition,
 ) -> Option<dom::DOMBoundaryPoint> {
-    use layout::editing::EditingPositionAnchorType as A;
+    use layout::values::EditingPositionAnchorType as A;
     let node = position.node_id?;
     let index = document.FindNodeById(node)?;
     let (node_id, offset) = match position.anchor {

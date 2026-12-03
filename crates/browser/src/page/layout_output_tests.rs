@@ -1,7 +1,7 @@
 use super::*;
 use crate::page::{Page, PageClient, PageState};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use layout::input::{ConstraintSpace, Offset, PaintImage, Size};
+use layout::values::{ConstraintSpace, Offset, PaintImage, Size};
 use animation::{AnimationStyleSample, AnimationTick};
 use document::{ScrollMutation, ViewportMutation};
 use dom::InteractionStateMutation;
@@ -42,7 +42,7 @@ fn geometry(state: &PageState, id: u64) -> Vec<PaintRect> {
     state
         .layout_engine
         .borrow()
-        .Output()
+        .Query().Output()
         .unwrap()
         .Node(id)
         .unwrap()
@@ -292,7 +292,7 @@ fn completed_frame_retains_layout_output_without_a_second_measurement_layout() {
             .expect("completed frame")
             .fragments
             .clone();
-        assert!(page.state.layout_engine.borrow().Output().is_some());
+        assert!(page.state.layout_engine.borrow().Query().Output().is_some());
         let node = id(&page.state, "b");
         assert_eq!(geometry(&page.state, node)[0].width, 40.);
         // An effective CSSOM change must still invalidate the shared frame.

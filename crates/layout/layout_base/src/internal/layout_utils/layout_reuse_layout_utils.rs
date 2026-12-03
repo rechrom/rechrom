@@ -328,76 +328,7 @@ fn IntrinsicSizeWillChange(
         != inline_size
 }
 
-struct SizeBasedLayoutCacheDecision<'a> {
-    node: &'a BlockNode,
-    break_token: *const BlockBreakToken,
-    cached_layout_result: &'a LayoutResult,
-    new_space: &'a ConstraintSpace,
-    old_space: &'a ConstraintSpace,
-    fragment_geometry: *mut Option<FragmentGeometry>,
-}
-
-impl layout_reuse::LayoutCacheDecisionBackend for SizeBasedLayoutCacheDecision<'_> {
-    fn may_skip_layout(&self) -> bool {
-        self.new_space.MaySkipLayout(self.old_space)
-    }
-
-    fn inline_size_constraints_equal(&self) -> bool {
-        self.new_space.AreInlineSizeConstraintsEqual(self.old_space)
-    }
-
-    fn block_size_constraints_equal(&self) -> bool {
-        self.new_space.AreBlockSizeConstraintsEqual(self.old_space)
-    }
-
-    fn intrinsic_size_will_change(&mut self) -> bool {
-        IntrinsicSizeWillChange(
-            self.node,
-            self.break_token,
-            self.cached_layout_result,
-            self.new_space,
-            self.fragment_geometry,
-        )
-    }
-
-    fn sizes_equal(&self) -> bool {
-        self.new_space.AreSizesEqual(self.old_space)
-    }
-
-    fn size_may_change(&self) -> bool {
-        SizeMayChange(
-            self.node,
-            self.new_space,
-            self.old_space,
-            self.cached_layout_result,
-        )
-    }
-
-    fn calculate_with_geometry(&mut self) -> LayoutCacheStatus {
-        let geometry = unsafe { &mut *self.fragment_geometry };
-        if geometry.is_none() {
-            *geometry = Some(
-                super::super::length_utils::CalculateInitialFragmentGeometry(
-                    self.new_space,
-                    self.node,
-                    self.break_token,
-                    false,
-                ),
-            );
-        }
-        CalculateSizeBasedLayoutCacheStatusWithGeometry(
-            self.node,
-            geometry
-                .as_ref()
-                .expect("initial fragment geometry computed"),
-            self.cached_layout_result,
-            self.new_space,
-            self.old_space,
-        )
-    }
-}
-
-pub use layout_reuse::LayoutCacheStatus;
+pub use crate::layout_reuse::LayoutCacheStatus;
 
 // cpp: layoutng/internal/layout_utils.h:32-45
 // cpp: layoutng/internal/layout_utils.cc:502-541
@@ -409,17 +340,55 @@ pub fn CalculateSizeBasedLayoutCacheStatus(
     new_space: &ConstraintSpace,
     fragment_geometry: *mut Option<FragmentGeometry>,
 ) -> LayoutCacheStatus {
+    use crate::layout_reuse::{trace::record_cache_decision, LayoutCacheDecisionReason};
     debug_assert_eq!(cached_layout_result.Status(), EStatus::kSuccess);
     debug_assert!(!fragment_geometry.is_null());
     let old_space = cached_layout_result.GetConstraintSpaceForCaching();
-    layout_reuse::calculate_size_based_layout_cache_status(&mut SizeBasedLayoutCacheDecision {
+    if !new_space.MaySkipLayout(old_space) {
+        record_cache_decision(LayoutCacheDecisionReason::IncompatibleSpace);
+        return LayoutCacheStatus::kNeedsLayout;
+    }
+    if new_space.AreInlineSizeConstraintsEqual(old_space)
+        && new_space.AreBlockSizeConstraintsEqual(old_space)
+    {
+        if IntrinsicSizeWillChange(
+            node,
+            break_token,
+            cached_layout_result,
+            new_space,
+            fragment_geometry,
+        ) {
+            record_cache_decision(LayoutCacheDecisionReason::IntrinsicSizeChanged);
+            return LayoutCacheStatus::kNeedsLayout;
+        }
+        if new_space.AreSizesEqual(old_space) {
+            record_cache_decision(LayoutCacheDecisionReason::EqualSizes);
+            return LayoutCacheStatus::kHit;
+        }
+        if !SizeMayChange(node, new_space, old_space, cached_layout_result) {
+            record_cache_decision(LayoutCacheDecisionReason::StableSize);
+            return LayoutCacheStatus::kHit;
+        }
+    }
+    record_cache_decision(LayoutCacheDecisionReason::GeometryCheck);
+    let geometry = unsafe { &mut *fragment_geometry };
+    if geometry.is_none() {
+        *geometry = Some(super::super::length_utils::CalculateInitialFragmentGeometry(
+            new_space,
+            node,
+            break_token,
+            false,
+        ));
+    }
+    CalculateSizeBasedLayoutCacheStatusWithGeometry(
         node,
-        break_token,
+        geometry
+            .as_ref()
+            .expect("initial fragment geometry computed"),
         cached_layout_result,
         new_space,
         old_space,
-        fragment_geometry,
-    })
+    )
 }
 
 // cpp: layoutng/internal/layout_utils.h:47-63
@@ -446,8 +415,8 @@ pub fn MaySkipLayoutWithinBlockFormattingContext(
             new_space.AncestorHasClearancePastAdjoiningFloats()
         );
     }
-    let Some(adjustment) = layout_reuse::calculate_block_formatting_context_reuse(
-        &layout_reuse::BlockFormattingContextReuseInput {
+    let Some(adjustment) = crate::layout_reuse::calculate_block_formatting_context_reuse(
+        &crate::layout_reuse::BlockFormattingContextReuseInput {
             cached_result_bfc_block_offset: cached_layout_result.BfcBlockOffset(),
             current_bfc_block_offset: unsafe { *bfc_block_offset },
             is_pushed_by_floats: cached_layout_result.IsPushedByFloats(),

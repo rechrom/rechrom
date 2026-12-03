@@ -3,10 +3,10 @@
 //! Source: Chromium revision 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
 //! `third_party/blink/renderer/core/paint/table_cell_paint_invalidator.{h,cc}`.
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use foundation::{IsFullPaintInvalidationReason, PaintInvalidationReason};
-use layout::paint::FragmentPaintData;
-use layout::input::Display;
+use layout::result::FragmentPaintData;
+use layout::values::Display;
 use paint_input_types::layout_input::Offset;
 
 use crate::block_paint_invalidator::BlockPaintInvalidator;

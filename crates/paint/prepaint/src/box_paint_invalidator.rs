@@ -3,16 +3,16 @@
 //! Source: Chromium revision 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
 //! `third_party/blink/renderer/core/paint/box_paint_invalidator.{h,cc}`.
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 use foundation::{
     AppearanceValue, BorderLineStyle, IsFullPaintInvalidationReason,
     IsLayoutFullPaintInvalidationReason, PaintInvalidationReason,
 };
-use layout::fragment::PreviousBoxGeometry;
-use layout::paint::{FragmentPaintData, GapRulePaintData};
+use layout::result::PreviousBoxGeometry;
+use layout::result::{FragmentPaintData, GapRulePaintData};
 use paint_input_types::FragmentPaintRect;
 use paint_input_types::layout_input::{Offset, Size};
-use layout::paint::PaintFragmentCursor;
+use layout::result::PaintFragmentCursor;
 use paint_input_types::paint_input::{
     BackgroundBox, BackgroundImageLayer, BackgroundRepeat, BackgroundRepeatRule, BackgroundSizeMode,
 };
@@ -573,8 +573,8 @@ fn ComputeViewBackgroundInvalidation(
 /// changed, or whether it has a transform. Each Full return of the branch
 /// requires one of these (box_paint_invalidator.cc:283-311).
 fn ViewRootGeometryMayInvalidate(
-    root: &layout::paint::CanvasBackgroundPaintView<'_>,
-    previous_view: Option<&layout::paint::CanvasBackgroundPaintData>,
+    root: &layout::result::CanvasBackgroundPaintView<'_>,
+    previous_view: Option<&layout::result::CanvasBackgroundPaintData>,
 ) -> bool {
     let old_geometry = root.previous_document_element_geometry.or_else(|| {
         previous_view.map(|old| PreviousBoxGeometry {
@@ -803,10 +803,7 @@ fn SizeHasFraction(size: Size) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use layout::paint::{
-        BackgroundPaintLocation, CanvasBackgroundPaintData, GapRule, GapRulePaintData,
-        ScrollContainerPaintData,
-    };
+    use layout::result::{BackgroundPaintLocation, CanvasBackgroundPaintData, GapRule, GapRulePaintData, ScrollContainerPaintData};
     use paint_input_types::FragmentPaintRect;
     use paint_input_types::layout_input::Edges;
     use paint_input_types::paint_input::BackgroundAttachment;

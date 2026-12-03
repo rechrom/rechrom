@@ -616,7 +616,7 @@ impl MouseEvent {
         // the target's LayoutObject (SVG-root walk FindTargetLayoutObject,
         // AbsoluteToLocalPoint minus border, then the enclosing self-painting
         // layer origin for layerX/Y). No Layout geometry reaches this crate
-        // yet (it would be `layout::scroll::NativeMouseCoordinateLayout`
+        // yet (it would be `layout::queries::NativeMouseCoordinateLayout`
         // borrowed through the MouseViewGeometry facet under
         // UpdateStyleAndLayout(kInput)); until then offsetX/layerX keep the
         // page coordinates InitCoordinates stored and the cache stays unset,

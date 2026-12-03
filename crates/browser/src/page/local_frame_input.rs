@@ -61,7 +61,7 @@ impl ChildInputGeometry {
     ) -> Result<T, PointerGeometryError> {
         let (frame, runtime, page) = self.Owners()?;
         let layout = runtime.layout.borrow();
-        let output = layout.Output().ok_or(PointerGeometryError::NoLayout)?;
+        let output = layout.Query().Output().ok_or(PointerGeometryError::NoLayout)?;
         let retained = layout
             .GetLayoutResult()
             .ok_or(PointerGeometryError::NoLayout)?;
@@ -257,13 +257,13 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
             point.y().round() as i32,
         ))
     }
-    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::output::LayoutOutput<'_>)) -> bool {
+    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::result::LayoutOutput<'_>)) -> bool {
         let Ok((frame, runtime, _)) = self.Owners() else {
             return false;
         };
         frame.EnsureFocusLayout(&runtime);
         let layout = runtime.layout.borrow();
-        let Some(output) = layout.Output() else {
+        let Some(output) = layout.Query().Output() else {
             return false;
         };
         read(output);
@@ -293,7 +293,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
     }
     fn HasFrameView(&self) -> bool {
         self.Owners()
-            .is_ok_and(|(_, runtime, _)| runtime.layout.borrow().Output().is_some())
+            .is_ok_and(|(_, runtime, _)| runtime.layout.borrow().Query().Output().is_some())
     }
     fn HasContentLayout(&self) -> bool {
         self.HasFrameView()
@@ -341,7 +341,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
             runtime
                 .layout
                 .borrow()
-                .Output()
+                .Query().Output()
                 .and_then(|output| output.Node(node))
                 .is_some_and(|node| node.FocusNavigationFacts().is_user_scrollable)
         })
@@ -351,7 +351,7 @@ impl interaction::embedder::event_handler::MouseFrameGeometry for ChildInputGeom
             runtime
                 .layout
                 .borrow()
-                .Output()
+                .Query().Output()
                 .and_then(|output| output.Node(node))
                 .is_some_and(|node| node.FocusNavigationFacts().is_canvas)
         })
@@ -497,7 +497,7 @@ impl LocalFrameRuntime {
             let document = self.document.Handle();
             let prepared = {
                 let layout = self.layout.borrow();
-                layout.Output().map(|output| {
+                layout.Query().Output().map(|output| {
                     engine.ResumeFormSubmission(
                         &document,
                         submission.token,
@@ -815,7 +815,7 @@ impl LocalFrameDomain {
         let point = self.RootPointToFrameFloat(frame.parent, point)?;
         self.WithParentLayout(&frame, |layout| {
             layout
-                .Output()?
+                .Query().Output()?
                 .Node(frame.state.Owner()?.Id())?
                 .DocumentPointToEmbeddedContent(point)
         })

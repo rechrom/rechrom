@@ -85,10 +85,8 @@ pub type ReplacedBrokenImageResourceUpdater = fn(
 ) -> bool;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ReplacedImageResourceFacts {
-    pub has_image: bool,
     pub metadata: Option<image_resource::ImageResourceMetadata>,
     pub error: bool,
-    pub loading: bool,
     pub device_pixel_ratio: f32,
 }
 pub type ReplacedImageResourceFactsQuery = fn(&LayoutReplaced) -> ReplacedImageResourceFacts;

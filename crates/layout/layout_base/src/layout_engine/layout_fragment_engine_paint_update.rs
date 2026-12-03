@@ -14,8 +14,8 @@ pub(super) trait EnginePaintUpdate {
 impl EnginePaintUpdate for LayoutEngine {
     #[inline(never)]
     fn publish_paint_data(&mut self) -> bool {
-        let mut trace = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::PublishPaintData,
+        let mut trace = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::PublishPaintData,
         );
         if self.tree_.is_none() {
             trace.set("rejected", 1.0);
@@ -34,7 +34,6 @@ impl EnginePaintUpdate for LayoutEngine {
         let registry = LayoutRegistry {
             algorithms: self.algorithms_,
             objects: self.objects_,
-            boundary: self.boundary_,
             shape_coverage: self.shape_coverage_,
         };
         let fragments = registry.PublishLayoutResult(
@@ -61,8 +60,8 @@ impl EnginePaintUpdate for LayoutEngine {
         if self.output_kind != LayoutUpdateKind::Paint {
             return false;
         }
-        let mut trace = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::RefreshTargetedPaintData,
+        let mut trace = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::RefreshTargetedPaintData,
         );
         let Some(fragments) = &mut self.fragments else {
             trace.set("rejected", 1.0);
@@ -98,8 +97,8 @@ impl EnginePaintUpdate for LayoutEngine {
         if self.output_kind != LayoutUpdateKind::Paint {
             return false;
         }
-        let mut trace = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::RefreshTargetedPaintInputs,
+        let mut trace = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::RefreshTargetedPaintInputs,
         );
         if self.tree_.is_none() {
             return false;
@@ -138,8 +137,8 @@ impl EnginePaintUpdate for LayoutEngine {
 
     #[inline(never)]
     fn refresh_scroll_cull_data(&mut self, fragments: &mut LayoutResultHandle) -> bool {
-        let mut trace = layout_commit::fragment_trace::span(
-            layout_commit::fragment_trace::TracePhase::RefreshScrollCullData,
+        let mut trace = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::RefreshScrollCullData,
         );
         let Some(tree) = self.tree_.as_ref() else {
             return false;
@@ -170,7 +169,6 @@ impl EnginePaintUpdate for LayoutEngine {
             let registry = LayoutRegistry {
                 algorithms: self.algorithms_,
                 objects: self.objects_,
-                boundary: self.boundary_,
                 shape_coverage: self.shape_coverage_,
             };
             registry.RefreshScrollPaintProperties(unsafe { &mut *root }, fragments, true);
@@ -179,8 +177,8 @@ impl EnginePaintUpdate for LayoutEngine {
                 .take()
                 .or(self.scroll_paint_index_spare_.take());
             self.scroll_paint_index_ = Some({
-                let _phase = layout_commit::fragment_trace::span(
-                    layout_commit::fragment_trace::TracePhase::BuildScrollPaintIndex,
+                let _phase = crate::layout_commit::fragment_trace::span(
+                    crate::layout_commit::fragment_trace::TracePhase::BuildScrollPaintIndex,
                 );
                 ScrollPaintPropertyIndex::new(
                     unsafe { &mut *root },

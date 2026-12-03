@@ -145,7 +145,7 @@ impl<S: Clone, T> EditorState<S, T> {
     pub fn RespondToChangedContents(
         &self,
         context: &super::local_frame_selection::PageFrameSelection,
-        anchor: Option<&layout::editing::DOMSelection>,
+        anchor: Option<&layout::values::DOMSelection>,
     ) {
         context.HandleAXEditableTextContentChanged(anchor);
         context.SpellCheckerRespondToChangedContents();
@@ -377,7 +377,7 @@ impl<'scope> Editor<'scope> {
     pub fn RespondToChangedContents(
         &self,
         context: &super::local_frame_selection::PageFrameSelection,
-        anchor: Option<&layout::editing::DOMSelection>,
+        anchor: Option<&layout::values::DOMSelection>,
     ) {
         self.state.RespondToChangedContents(context, anchor);
     }

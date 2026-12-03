@@ -8,19 +8,19 @@
 
 #![allow(non_snake_case)]
 
-use layout::fragment::ResidentBoxGeometry as _;
+use layout::result::ResidentBoxGeometry as _;
 
 use foundation::{gfx, ETextDecorationSkipInk, FloatValueForLength, LayoutUnit, PhysicalRect};
-use layout::input::PaintStyle;
+use layout::values::PaintStyle;
 use paint_input_types::layout_input::{
     Offset, PaintShadow, Size, TextDecorationPaint, TextDecorationStyle, WritingMode,
 };
 use paint_input_types::layout_input_types::Color;
 // Chromium reads LayoutTheme's platform marker colours directly while painting
 // spelling/grammar decorations (core/paint/text_decoration_info.cc:637-656).
-use layout::paint::LayoutTheme;
+use layout::object::LayoutTheme;
 use paint_input_types::paint_input::SvgPaintComponent;
-use layout::paint::{CurrentSpellingGrammarLineStyle, CurrentSpellingGrammarThickness};
+use layout::result::{CurrentSpellingGrammarLineStyle, CurrentSpellingGrammarThickness};
 use crate::paint_object::PaintObject;
 
 use crate::paint_object::FragmentPaintOffset;
@@ -883,7 +883,7 @@ fn TextPaintSize(node: PaintObject<'_, '_>) -> Size {
 #[cfg(test)]
 mod tests {
     use foundation::{CSSValueID, LayoutUnit, Length, PhysicalRect, TextDecorationThickness};
-    use layout::input::PaintStyle;
+    use layout::values::PaintStyle;
     use paint_input_types::layout_input::{Offset, PaintShadow, TextDecorationPaint};
     use paint_input_types::layout_input_types::Color;
 

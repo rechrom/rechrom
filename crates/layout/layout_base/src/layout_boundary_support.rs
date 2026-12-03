@@ -1,27 +1,18 @@
 #![allow(non_snake_case)]
 
-use crate::fragment_tree::LayoutResultHandle;
-use crate::layout_result::LayoutResult;
 use layout_style::style::computed_style::ComputedStyle as StyleComputedStyle;
 use std::sync::Arc;
 
 use foundation::{TrustedIdentityHashMap, TrustedIdentityHashSet};
-pub use layout_commit::LayoutUpdateKind;
+pub use crate::layout_commit::LayoutUpdateKind;
 
-use crate::internal::constraint_space::ConstraintSpace as LayoutConstraintSpace;
-use crate::internal::layout_input::{ConstraintSpace, ExportedStyleCacheKey};
+use crate::internal::layout_input::ExportedStyleCacheKey;
 use crate::internal::paint_input::PaintStyleData;
 use crate::internal::layout_node_metadata::Node;
 use crate::internal::layout_object::LayoutObject;
 
 pub(crate) type LayoutBoundaryHashMap<K, V> = TrustedIdentityHashMap<K, V>;
 pub(crate) type LayoutBoundaryHashSet<K> = TrustedIdentityHashSet<K>;
-
-// cpp: layoutng/layout_boundary_support.h:15-23
-pub trait LayoutBoundaryEnvironment {
-    fn ReusesPreparedFonts(&self) -> bool;
-    fn Commit(&mut self, root: &mut LayoutObject);
-}
 
 /// Immutable boundary inputs which remain valid while LayoutObject style
 /// ownership is unchanged. Physical fragments are commonly rebuilt for a new
@@ -234,33 +225,4 @@ impl LayoutBoundaryCache {
             state.Supersede();
         }
     }
-}
-
-// cpp: layoutng/layout_boundary_support.h:25-35
-#[derive(Clone, Copy, Default)]
-pub struct LayoutBoundarySupport {
-    pub create_environment:
-        Option<fn(&mut LayoutObject, &ConstraintSpace) -> Box<dyn LayoutBoundaryEnvironment>>,
-    pub prepare_constraints:
-        Option<fn(&StyleComputedStyle, &ConstraintSpace, bool) -> LayoutConstraintSpace>,
-    pub prepare_tree: Option<
-        fn(
-            &mut LayoutObject,
-            &ConstraintSpace,
-            &LayoutConstraintSpace,
-            bool,
-            bool,
-            bool,
-            bool,
-            Option<&[*mut LayoutObject]>,
-        ),
-    >,
-    pub publish_layout_result: Option<
-        fn(
-            &mut LayoutObject,
-            &LayoutResult,
-            &ConstraintSpace,
-            &mut LayoutBoundaryCache,
-        ) -> LayoutResultHandle,
-    >,
 }

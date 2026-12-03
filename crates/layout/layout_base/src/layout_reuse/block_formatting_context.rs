@@ -58,7 +58,7 @@ pub enum BlockFormattingContextReuseReason {
 fn reject(
     reason: BlockFormattingContextReuseReason,
 ) -> Option<BlockFormattingContextReuseAdjustment> {
-    crate::trace::record_bfc_reuse_decision(reason);
+    crate::layout_reuse::trace::record_bfc_reuse_decision(reason);
     None
 }
 
@@ -111,7 +111,7 @@ pub fn calculate_block_formatting_context_reuse(
             end_margin_strut: (!input.subtree_modified_margin_strut)
                 .then_some(input.new_margin_strut),
         };
-        crate::trace::record_bfc_reuse_decision(BlockFormattingContextReuseReason::Reusable);
+        crate::layout_reuse::trace::record_bfc_reuse_decision(BlockFormattingContextReuseReason::Reusable);
         return Some(adjustment);
     }
 
@@ -164,7 +164,7 @@ pub fn calculate_block_formatting_context_reuse(
         return reject(BlockFormattingContextReuseReason::NewExclusionClearance);
     }
 
-    crate::trace::record_bfc_reuse_decision(BlockFormattingContextReuseReason::Reusable);
+    crate::layout_reuse::trace::record_bfc_reuse_decision(BlockFormattingContextReuseReason::Reusable);
     Some(BlockFormattingContextReuseAdjustment {
         bfc_block_offset: Some(bfc_block_offset),
         block_offset_delta,
@@ -244,7 +244,7 @@ mod tests {
 
     #[test]
     fn rejection_families_are_counted_in_the_pass_summary() {
-        let session = crate::LayoutReuseTraceSession::begin(true);
+        let session = crate::layout_reuse::LayoutReuseTraceSession::begin(true);
 
         let mut float_context = input();
         float_context.is_pushed_by_floats = true;

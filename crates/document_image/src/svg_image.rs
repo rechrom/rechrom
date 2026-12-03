@@ -40,7 +40,7 @@ pub struct SVGImageDecoder {
     // SVGImage's isolated document uses the same namespace-specific UA rules
     // as any other document (StyleResolver::ForEachUARulesForElement); its
     // StyleEngine selects them itself (CSSDefaultStyleSheets).
-    host_constraints_: layout::input::ConstraintSpace,
+    host_constraints_: layout::values::ConstraintSpace,
 }
 
 #[derive(Clone)]
@@ -66,7 +66,7 @@ struct SVGDocumentAnimation {
     style_engine: style::StyleEngine,
     engine: layout::LayoutEngine,
     paint_engine: paint::PaintEngine,
-    constraints: layout::input::ConstraintSpace,
+    constraints: layout::values::ConstraintSpace,
     intrinsic_sizing: SVGIntrinsicSizing,
     // SVGImage::intrinsic_size_ is resource-owned; per-use view/container
     // changes must not rewrite that immutable resource dimension identity.
@@ -296,7 +296,7 @@ impl SVGImageDecoder {
     /// applied during creation.
     pub fn new_with_constraints(
         registry: &LayoutRegistry,
-        constraints: &layout::input::ConstraintSpace,
+        constraints: &layout::values::ConstraintSpace,
     ) -> Self {
         Self {
             registry_: *registry,
@@ -402,8 +402,8 @@ impl SVGImageDecoder {
         mime_type: &str,
         container: &ContainerKey,
     ) -> io::Result<SVGDocumentAnimation> {
-        use layout::input::{Size, ViewportGeometry};
-        use layout::input::IntSize;
+        use layout::values::{Size, ViewportGeometry};
+        use layout::values::IntSize;
 
         let mut load_state = IsolatedSVGLoadState::NotStarted;
         load_state.Begin();
@@ -466,7 +466,7 @@ impl SVGImageDecoder {
         let root = FindSVG(document.GetDocument(), document.GetDocument().Root())
             .expect("prepared SVG document has its root");
         constraints.document_image_container = Some(
-            layout::input::DocumentImageContainer {
+            layout::values::DocumentImageContainer {
                 root_node_id: document.GetDocument().Node(root).Id(),
                 size: crate::svg_image_for_container::RootContainerSize(&container),
                 scale: crate::svg_image_for_container::ContainerScale(&container),
@@ -509,8 +509,8 @@ impl SVGImageDecoder {
 
 impl SVGDocumentAnimation {
     fn UpdateContainerEnvironment(&mut self) {
-        use layout::input::{Size, ViewportGeometry};
-        use layout::input::IntSize;
+        use layout::values::{Size, ViewportGeometry};
+        use layout::values::IntSize;
         self.constraints.available_size = Size {
             width: f64::from(self.container.width),
             height: f64::from(self.container.height),
@@ -582,13 +582,13 @@ impl SVGDocumentAnimation {
         self.document.UpdateSVGResources();
         self.document
             .EmitConstraints(&self.constraints, |mutation| {
-                self.engine.ApplyMutation(mutation);
+                self.engine.Apply(mutation);
             });
         self.document
             .EmitLayoutMutations(&dom::UserInteractionState::default(), |mutation| {
-                self.engine.ApplyMutation(mutation)
+                !self.engine.Apply(mutation).is_empty()
             });
-        self.engine.Layout();
+        self.engine.Update(layout::lifecycle::Until::PrePaint);
         let artifact = {
             let layout_output = self
                 .engine

@@ -126,8 +126,8 @@ impl InteractionScrollOwner {
             owner.WithLayout(|layout| {
                 let target = layout.EventRegistry().EventRegistryLayout(node);
                 if let Some(target) = target {
-                    layout.ApplyMutation(layout::mutation::LayoutMutation::EventRegistry(
-                        layout::views::event_registry::EventRegistryMutation::Invalidate {
+                    layout.Apply(layout::mutation::LayoutMutation::EventRegistry(
+                        layout::queries::event_registry::EventRegistryMutation::Invalidate {
                             target: &target,
                             blocking_wheel: true,
                         },
@@ -454,7 +454,7 @@ impl LocalFrameRuntime {
         let Some(identity) = self
             .layout
             .borrow()
-            .LayoutViewportLogicalScrollArea()
+            .Query().LayoutViewportLogicalScrollArea()
             .map(|area| area.Identity())
         else {
             return;
@@ -494,7 +494,7 @@ impl LocalFrameRuntime {
             // Page::GetAutoscrollController() for LayoutObject::
             // WillBeDestroyed (layout_object.cc:4086-4091) on this frame's
             // LayoutObjects.
-            self.layout.borrow_mut().ApplyMutation(layout::mutation::LayoutMutation::Scroll(
+            self.layout.borrow_mut().Apply(layout::mutation::LayoutMutation::Scroll(
                 layout::mutation::ScrollMutation::SetAutoscrollController(autoscroll),
             ));
         }
@@ -613,20 +613,21 @@ impl LocalFrameDomain {
             let target = runtime
                 .layout
                 .borrow()
-                .CompositorScrollArea(element)
+                .Query().CompositorScrollArea(element)
                 .map(|area| area.target_node_id);
             let Some(target) = target else {
                 continue;
             };
-            let changed = runtime
+            let changed = !runtime
                 .layout
                 .borrow_mut()
-                .ApplyMutation(layout::mutation::LayoutMutation::Scroll(
+                .Apply(layout::mutation::LayoutMutation::Scroll(
                     layout::mutation::ScrollMutation::UpdateScrollbarsHiddenIfOverlay {
                         node_id: target,
                         hidden,
                     },
-                ));
+                ))
+                .is_empty();
             if changed {
                 runtime.document.borrow_mut().InvalidatePaint();
                 frame.MarkNavigationDirty();
@@ -644,7 +645,7 @@ impl LocalFrameDomain {
             let Some(runtime) = frame.runtime.borrow().clone() else {
                 continue;
             };
-            let target = runtime.layout.borrow().CompositorScrollbarOwner(element);
+            let target = runtime.layout.borrow().Query().CompositorScrollbarOwner(element);
             let Some(target) = target else {
                 continue;
             };
