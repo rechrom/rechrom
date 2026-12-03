@@ -4,42 +4,30 @@
 use crate::{
     picture_layer_tiling::{PictureLayerTiling, PictureLayerTilingClient, PictureLayerTilingState},
     tile::{CreateInfo, Tile},
-    tile_types::{PictureLayerTilingId, TileId, TileManagerId, TileTypes},
+    tile_types::{PictureLayerTilingId, TileId, TileManagerId},
 };
-use crate::occlusion::OcclusionTransform;
-use compositor_tree::{
-    geometry::Size,
-    region::Region,
-    region_backend::SkRegionBackend,
-};
+use compositor_tree::{geometry::Size, region::Region};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PictureLayerTilingClientId(pub u64);
 /// Non-owning identity of an existing owner's resident invalidation field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PendingInvalidationId(pub u64);
 pub use compositor_values::raster_source::TilingRasterSource;
-pub trait PictureLayerTilingTypes: TileTypes {
-    type RasterSource: TilingRasterSource;
-    type RegionBackend: SkRegionBackend;
-    type OcclusionTransform: OcclusionTransform;
-    type PaintWorkletRecordMap: ?Sized;
-    type DrawImage: ?Sized;
-}
-pub trait PictureLayerTilingQueries<B: PictureLayerTilingTypes> {
+pub trait PictureLayerTilingQueries {
     /// Source client pointers are borrowed only for this synchronous call.
     fn WithClient(
         &self,
         id: PictureLayerTilingClientId,
-        callback: &mut dyn FnMut(&dyn PictureLayerTilingClient<B>),
+        callback: &mut dyn FnMut(&dyn PictureLayerTilingClient),
     );
     /// This native field reference belongs to the actual Picture allocation,
     /// independently of a temporary client-vtable wrapper.
     fn PaintWorkletRecordsForClient(
         &self,
         id: PictureLayerTilingClientId,
-    ) -> &B::PaintWorkletRecordMap;
-    fn TilingById(&self, id: PictureLayerTilingId) -> &PictureLayerTiling<B>;
-    fn TileById(&self, id: TileId) -> &Tile<B> {
+    ) -> &crate::tile_types::PaintWorkletRecordMap;
+    fn TilingById(&self, id: PictureLayerTilingId) -> &PictureLayerTiling;
+    fn TileById(&self, id: TileId) -> &Tile {
         self.TilingById(id.tiling).TileById(id)
     }
     fn IsClientOnActiveOrPendingTree(&self, id: PictureLayerTilingClientId) -> bool;
@@ -49,11 +37,11 @@ pub trait PictureLayerTilingQueries<B: PictureLayerTilingTypes> {
         &self,
         client: PictureLayerTilingClientId,
         scale: f32,
-    ) -> Option<&PictureLayerTilingState<B>>;
-    fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region<B::RegionBackend>;
+    ) -> Option<&PictureLayerTilingState>;
+    fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region<crate::tile_types::SkRegion>;
 }
-pub trait PictureLayerTilingContext<B: PictureLayerTilingTypes>:
-    PictureLayerTilingQueries<B> + PictureLayerTileDestroyer<B>
+pub trait PictureLayerTilingContext:
+    PictureLayerTilingQueries + PictureLayerTileDestroyer
 {
     fn CalculateTileSizeForClient(&mut self, id: PictureLayerTilingClientId, bounds: Size) -> Size;
     // Source callers: cc/tiles/picture_layer_tiling.cc:91 and native Tile
@@ -63,31 +51,31 @@ pub trait PictureLayerTilingContext<B: PictureLayerTilingTypes>:
     fn CreateTileForClient(
         &mut self,
         client: PictureLayerTilingClientId,
-        info: &CreateInfo<B::RasterTransform>,
-    ) -> Option<Box<Tile<B>>>;
+        info: &CreateInfo<crate::tile_types::RasterTransform>,
+    ) -> Option<Box<Tile>>;
     fn IsCCSlimmingEnabled(&self) -> bool;
 }
 
 /// The destructor chain never queries a client. The current owner lends only
 /// the synchronous canonical TileManager destroy/release action.
-pub trait PictureLayerTileDestroyer<B: PictureLayerTilingTypes> {
+pub trait PictureLayerTileDestroyer {
     /// Rust identity bridge for C++'s stable `Tile*`. Moving the same Tile
     /// allocation between twin tilings changes only its resolver location.
     fn RebindTileWithManager(&mut self, old: TileId, new: TileId);
     fn DestroyTileWithManager(
         &mut self,
         manager: TileManagerId,
-        tile: &mut Tile<B>,
-        tiling: &PictureLayerTilingState<B>,
+        tile: &mut Tile,
+        tiling: &PictureLayerTilingState,
     );
 }
 
 /// A single scoped virtual call can return a native value, but cannot let its
 /// borrowed client wrapper escape. No client is cached or allocated here.
-pub fn WithTilingClient<B: PictureLayerTilingTypes, Q: PictureLayerTilingQueries<B> + ?Sized, R>(
+pub fn WithTilingClient<Q: PictureLayerTilingQueries + ?Sized, R>(
     queries: &Q,
     id: PictureLayerTilingClientId,
-    action: impl FnOnce(&dyn PictureLayerTilingClient<B>) -> R,
+    action: impl FnOnce(&dyn PictureLayerTilingClient) -> R,
 ) -> R {
     let mut action = Some(action);
     let mut result = None;

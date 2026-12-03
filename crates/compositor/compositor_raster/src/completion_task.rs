@@ -22,6 +22,22 @@ pub trait RasterOriginTaskRunner: Send + Sync {
     fn PostRasterTask(&self, location: RasterTaskLocation, closure: OnceClosure);
 }
 
+// The impl-thread SequencedTaskRunner is the origin runner the completion
+// tasks post to (cc/tiles/tile_manager.cc:264-298 PostTask on task_runner_).
+impl RasterOriginTaskRunner for dyn compositor_values::task_runner::SequencedTaskRunner {
+    fn PostRasterTask(&self, location: RasterTaskLocation, closure: OnceClosure) {
+        self.PostDelayedTask(
+            compositor_values::task_runner::TaskLocation {
+                function: location.function,
+                file: location.file,
+                line: location.line,
+            },
+            closure,
+            Default::default(),
+        );
+    }
+}
+
 pub trait RasterWorkerTaskTraceScope {}
 
 pub trait RasterWorkerTaskDiagnostics: TraceTaskIdProvider + Send + Sync {

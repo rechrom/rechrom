@@ -1921,7 +1921,7 @@ const COMPOSITOR_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
     "PaintWorkletLayerPainterBackend",    // TODO(compositor plan C3/C4): remove
     "PoolReleaseBackend",                 // TODO(compositor plan C3/C4): remove (facade alias of PoolReleaseClient)
     "RasterContextProviderBackend",       // TODO(compositor plan C3/C4): remove
-    "RegionBackend",                      // TODO(compositor plan C3/C4): remove (compositor_tile, compositor_trees)
+    "RegionBackend",                      // TODO(compositor plan C3/C4): remove (compositor_trees)
     "RenderFrameMetadataObserverBackend", // TODO(compositor plan C3/C4): remove
     "ReportingControllerBackend",         // TODO(compositor plan C3/C4): remove
     "TraceValueBackend",                  // TODO(compositor plan C3/C4): remove
@@ -1942,7 +1942,6 @@ const COMPOSITOR_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
     "InitialRenderSurfaceAdapter",       // TODO(compositor plan C3/C4): remove
     "LayerUpdateListAdapter",            // TODO(compositor plan C3/C4): remove
     "OverscrollRoutingAdapter",          // TODO(compositor plan C3/C4): remove
-    "PrepaintTrimAdapter",               // TODO(compositor plan C3/C4): remove
     "PrepareToDrawAdapter",              // TODO(compositor plan C3/C4): remove
     "PropertyTreeUpdateAdapter",         // TODO(compositor plan C3/C4): remove
     "RegionCaptureGeometryAdapter",      // TODO(compositor plan C3/C4): remove
@@ -1956,7 +1955,6 @@ const COMPOSITOR_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
     "ScrollBeginAdapter",                // TODO(compositor plan C3/C4): remove
     "ScrollEndAdapter",                  // TODO(compositor plan C3/C4): remove
     "SurfaceContentRectAdapter",         // TODO(compositor plan C3/C4): remove
-    "TileAssignmentAdapter",             // TODO(compositor plan C3/C4): remove
     "TilePictureLayerUpdateAdapter",     // TODO(compositor plan C3/C4): remove
     "TrackedElementGeometryAdapter",     // TODO(compositor plan C3/C4): remove
     "TreeActivationAdapter",             // TODO(compositor plan C3/C4): remove
@@ -1970,8 +1968,8 @@ const COMPOSITOR_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
 /// Packages that still hold an `adapter` module (a `src/adapter/` tree or a
 /// `mod adapter`). Remove an entry when its module goes; do not add one.
 const COMPOSITOR_ADAPTER_MODULE_ALLOWANCES: &[&str] = &[
-    // compositor_trees/src/adapter/: LayerTreeHostImpl, LayerTreeImpl,
-    // LayerImpl and TileManager services behind traits.
+    // compositor_trees/src/adapter/: LayerTreeHostImpl, LayerTreeImpl and
+    // LayerImpl services behind traits.
     "compositor_trees", // TODO(compositor plan C3/C4): remove
     // compositor_layers/src/adapter/: the LayerImpl per-class facets and the
     // tree/host facets a LayerImpl calls upward (moved with the family).

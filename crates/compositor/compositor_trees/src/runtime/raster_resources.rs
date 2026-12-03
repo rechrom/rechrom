@@ -2,10 +2,7 @@
 //! Only native allocation/replay capabilities live here. The source pool owns
 //! lease state and budgets; TileManager owns scheduling and completion order.
 use crate::{
-    adapter::{
-        layer_tree_impl::ResourceId,
-        tile_manager::RasterBufferProvider,
-    },
+    adapter::layer_tree_impl::ResourceId,
     cc::resources::resource_pool::{InUsePoolResource, ResourcePool},
     CompositorRasterProvider,
     runtime::types::{CpuCompositorTypes, CpuSkiaBackend},
@@ -16,6 +13,7 @@ use crate::{
         skia::SkRegion,
     },
 };
+use compositor_tile::tile_manager_services::RasterBufferProvider;
 use compositor_resource::resource_pool_boundary::{
     PoolSharedImageInterface, SharedImageDescriptor, SharedImageTestDescriptor,
 };
@@ -128,7 +126,7 @@ impl ExternalRasterBufferProvider {
         }
     }
 }
-impl RasterBufferProvider<crate::CompositorTypes> for ExternalRasterBufferProvider {
+impl RasterBufferProvider for ExternalRasterBufferProvider {
     fn Shutdown(&mut self) {
         if let Err(error) = self.provider.Shutdown() {
             self.failure.OnRasterFailure(error);
@@ -156,7 +154,7 @@ impl RasterBufferProvider<crate::CompositorTypes> for ExternalRasterBufferProvid
         pool: &mut ResourcePool,
         resource_content_id: u64,
         previous_content_id: u64,
-    ) -> Option<TileRasterBuffer> {
+    ) -> Option<compositor_tile::tile_types::RasterBuffer> {
         // Source boundary: cc/raster/zero_copy_raster_buffer_provider.cc:38-55.
         // The current host-readable branch installs the real backing before playback,
         // then records that same image's creation sync token. Installation
@@ -189,7 +187,7 @@ impl RasterBufferProvider<crate::CompositorTypes> for ExternalRasterBufferProvid
             resource_content_id,
             previous_content_id,
         ) {
-            Ok(buffer) => Some(TileRasterBuffer::FromBoxed(buffer, self.failure.clone())),
+            Ok(buffer) => Some(Box::new(TileRasterBuffer::FromBoxed(buffer, self.failure.clone()))),
             Err(error) => {
                 self.failure.OnRasterFailure(error);
                 None

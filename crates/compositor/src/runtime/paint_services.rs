@@ -25,13 +25,3 @@ impl CpuImplPaintServices {
     }
 }
 
-// A non-test compile assertion proves the actual default family, rather than
-// proving only a generic where-clause that no production type implements.
-const _: fn() = || {
-    fn require_impl<
-            B: compositor_tile::picture_layer_tiling_types::PictureLayerTilingTypes
-            + crate::adapter::tile_manager::TileManagerTypes,
-    >() {
-    }
-    require_impl::<CpuCompositorTypes<crate::runtime::skia::SkRegion>>();
-};

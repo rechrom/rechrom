@@ -13,15 +13,14 @@ use super::{
     tiling_set_eviction_queue::{EvictionQueueContext, TilingSetEvictionQueue},
     WhichTree,
 };
-use crate::picture_layer_tiling_types::PictureLayerTilingTypes;
 use crate::prioritized_tile_types::PrioritizedTileResidentExt;
 
 // Source: cc/tiles/eviction_tile_priority_queue.cc:13-58
 struct EvictionOrderComparator;
 impl EvictionOrderComparator {
-    fn compare<B: PictureLayerTilingTypes>(
-        a_queue: &Box<TilingSetEvictionQueue<B>>,
-        b_queue: &Box<TilingSetEvictionQueue<B>>,
+    fn compare(
+        a_queue: &Box<TilingSetEvictionQueue>,
+        b_queue: &Box<TilingSetEvictionQueue>,
     ) -> bool {
         let a_tile = a_queue.Top();
         let b_tile = b_queue.Top();
@@ -48,13 +47,12 @@ impl EvictionOrderComparator {
 }
 
 // Source: cc/tiles/eviction_tile_priority_queue.cc:60-77
-fn CreateTilingSetEvictionQueues<B, L, R>(
+fn CreateTilingSetEvictionQueues<L, R>(
     layers: R,
-    queues: &mut Vec<Box<TilingSetEvictionQueue<B>>>,
-    context: &dyn EvictionQueueContext<B>,
+    queues: &mut Vec<Box<TilingSetEvictionQueue>>,
+    context: &dyn EvictionQueueContext,
 ) where
-    B: PictureLayerTilingTypes,
-    L: RasterQueueLayer<B>,
+    L: RasterQueueLayer,
     R: IntoIterator<Item = L>,
 {
     debug_assert!(queues.is_empty());
@@ -77,11 +75,11 @@ fn CreateTilingSetEvictionQueues<B, L, R>(
 // native destruction of pending before active. No Clone implements the deleted
 // copy constructor/assignment. Only resident identities and canonical queue
 // state persist; no layer/tiling/raster-source snapshot crosses this boundary.
-pub struct EvictionTilePriorityQueue<B: PictureLayerTilingTypes> {
-    pending_queues_: Vec<Box<TilingSetEvictionQueue<B>>>,
-    active_queues_: Vec<Box<TilingSetEvictionQueue<B>>>,
+pub struct EvictionTilePriorityQueue {
+    pending_queues_: Vec<Box<TilingSetEvictionQueue>>,
+    active_queues_: Vec<Box<TilingSetEvictionQueue>>,
 }
-impl<B: PictureLayerTilingTypes> EvictionTilePriorityQueue<B> {
+impl EvictionTilePriorityQueue {
     // Source: cc/tiles/eviction_tile_priority_queue.h:24-29
     // Source: cc/tiles/eviction_tile_priority_queue.cc:79-81
     pub fn new() -> Self {
@@ -96,9 +94,9 @@ impl<B: PictureLayerTilingTypes> EvictionTilePriorityQueue<B> {
         &mut self,
         active_layers: R,
         pending_layers: R,
-        context: &dyn EvictionQueueContext<B>,
+        context: &dyn EvictionQueueContext,
     ) where
-        L: RasterQueueLayer<B>,
+        L: RasterQueueLayer,
         R: IntoIterator<Item = L>,
     {
         CreateTilingSetEvictionQueues(active_layers, &mut self.active_queues_, context);
@@ -111,14 +109,14 @@ impl<B: PictureLayerTilingTypes> EvictionTilePriorityQueue<B> {
     }
     // Source: cc/tiles/eviction_tile_priority_queue.h:35
     // Source: cc/tiles/eviction_tile_priority_queue.cc:93-97
-    pub fn Top(&self, context: &dyn EvictionQueueContext<B>) -> &PrioritizedTile {
+    pub fn Top(&self, context: &dyn EvictionQueueContext) -> &PrioritizedTile {
         debug_assert!(!self.IsEmpty());
         let next_queues = self.GetNextQueues(context);
         next_queues.first().unwrap().Top()
     }
     // Source: cc/tiles/eviction_tile_priority_queue.h:36
     // Source: cc/tiles/eviction_tile_priority_queue.cc:99-115
-    pub fn Pop(&mut self, context: &dyn EvictionQueueContext<B>) {
+    pub fn Pop(&mut self, context: &dyn EvictionQueueContext) {
         debug_assert!(!self.IsEmpty());
         let next_queues = self.GetNextQueuesMut(context);
         PopHeap(next_queues, &EvictionOrderComparator::compare);
@@ -136,8 +134,8 @@ impl<B: PictureLayerTilingTypes> EvictionTilePriorityQueue<B> {
     // mutable borrow of the selected resident member vector, never a copy.
     fn GetNextQueuesMut(
         &mut self,
-        context: &dyn EvictionQueueContext<B>,
-    ) -> &mut Vec<Box<TilingSetEvictionQueue<B>>> {
+        context: &dyn EvictionQueueContext,
+    ) -> &mut Vec<Box<TilingSetEvictionQueue>> {
         match self.NextQueuesTree(context) {
             WhichTree::ACTIVE_TREE => &mut self.active_queues_,
             WhichTree::PENDING_TREE => &mut self.pending_queues_,
@@ -147,8 +145,8 @@ impl<B: PictureLayerTilingTypes> EvictionTilePriorityQueue<B> {
     // Source: cc/tiles/eviction_tile_priority_queue.cc:126-155
     fn GetNextQueues(
         &self,
-        context: &dyn EvictionQueueContext<B>,
-    ) -> &Vec<Box<TilingSetEvictionQueue<B>>> {
+        context: &dyn EvictionQueueContext,
+    ) -> &Vec<Box<TilingSetEvictionQueue>> {
         match self.NextQueuesTree(context) {
             WhichTree::ACTIVE_TREE => &self.active_queues_,
             WhichTree::PENDING_TREE => &self.pending_queues_,
@@ -157,7 +155,7 @@ impl<B: PictureLayerTilingTypes> EvictionTilePriorityQueue<B> {
     // Source: cc/tiles/eviction_tile_priority_queue.cc:126-155
     // Rust borrow split: the native const body runs once for both projections.
     // required_for_activation is read from the real Tile on every selection.
-    fn NextQueuesTree(&self, context: &dyn EvictionQueueContext<B>) -> WhichTree {
+    fn NextQueuesTree(&self, context: &dyn EvictionQueueContext) -> WhichTree {
         debug_assert!(!self.IsEmpty());
         if self.active_queues_.is_empty() {
             return WhichTree::PENDING_TREE;
@@ -171,16 +169,16 @@ impl<B: PictureLayerTilingTypes> EvictionTilePriorityQueue<B> {
         let pending_priority = pending_tile.priority();
         if active_priority.priority_bin == pending_priority.priority_bin
             && active_tile
-                .tile::<PictureLayerTiling<B>>(context)
+                .tile::<PictureLayerTiling>(context)
                 .expect("source nonnull active tile")
                 .required_for_activation()
                 != pending_tile
-                    .tile::<PictureLayerTiling<B>>(context)
+                    .tile::<PictureLayerTiling>(context)
                     .expect("source nonnull pending tile")
                     .required_for_activation()
         {
             return if active_tile
-                .tile::<PictureLayerTiling<B>>(context)
+                .tile::<PictureLayerTiling>(context)
                 .expect("source nonnull active tile")
                 .required_for_activation()
             {

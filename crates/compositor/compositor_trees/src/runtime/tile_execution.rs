@@ -5,13 +5,10 @@ use super::{
     images::CpuImageServices,
     raster_resources::{EngineRasterFailure, ExternalRasterBufferProvider, RasterAllocationIds},
     services::EventSink,
-    types::{CpuCompositorTypes, CpuSkiaBackend},
 };
+use compositor_tile::tile_manager_services::*;
 use crate::{
-    adapter::{
-        task_runner::{RepeatingClosure, SequencedTaskRunner},
-        tile_manager::*,
-    },
+    adapter::task_runner::{RepeatingClosure, SequencedTaskRunner},
     cc::tiles::{
         tile_manager::{
             RasterCompletion, TileManager, TileManagerCommand, TileManagerGraphTrace,
@@ -20,7 +17,6 @@ use crate::{
         tile_priority::TileResolution,
     },
     CompositorExecutor, CompositorRasterProvider,
-    runtime::skia::SkRegion,
 };
 use compositor_raster::raster_task::*;
 use compositor_tile::tile_types::{TileManagerId, TileTraceContext, TileTraceId};
@@ -29,7 +25,6 @@ use std::sync::{
     Arc, Weak,
 };
 
-type B = CpuCompositorTypes<SkRegion>;
 pub struct TileExecution {
     pub images: CpuImageServices,
     pub raster_provider: Arc<dyn CompositorRasterProvider>,
@@ -90,7 +85,7 @@ impl TileExecution {
         limit: usize,
         running_on_renderer: bool,
         settings: TileManagerSettings,
-    ) -> TileManager<B> {
+    ) -> TileManager {
         TileManager::new(
             identity,
             client,
@@ -99,6 +94,7 @@ impl TileExecution {
             limit,
             running_on_renderer,
             settings,
+            self.diagnostics.clone(),
             self,
         )
     }
@@ -112,7 +108,7 @@ impl TileExecution {
         )
     }
 }
-impl TileManagerInitialization<B> for TileExecution {
+impl TileManagerInitialization for TileExecution {
     fn CreateImageController(
         &mut self,
         _origin: Arc<dyn SequencedTaskRunner>,
@@ -222,18 +218,18 @@ impl compositor_raster::completion_task::RasterWorkerTaskDiagnostics for TileDia
 }
 // The worker-side diagnostics TileManager's raster tasks call (source TRACE_EVENT
 // scopes and origin-thread DCHECKs in cc/tiles/tile_manager.cc:140-180).
-impl TileDiagnostics {
-    pub fn CalledOnOriginThread(&self) -> bool {
+impl TileRasterDiagnostics for TileDiagnostics {
+    fn CalledOnOriginThread(&self) -> bool {
         self.origin.RunsTasksInCurrentSequence()
     }
-    pub fn TraceRasterWorker(&self, source_prepare_tiles_id: u64) -> Box<dyn TileManagerTraceScope> {
+    fn TraceRasterWorker(&self, source_prepare_tiles_id: u64) -> Box<dyn TileManagerTraceScope> {
         self.events.Emit(
             "compositor.raster",
             format!("prepare_tiles={source_prepare_tiles_id}"),
         );
         Box::new(self.Scope("RasterWorker"))
     }
-    pub fn ScopedRasterTask(
+    fn ScopedRasterTask(
         &self,
         tile: TileTraceId,
         resolution: TileResolution,
@@ -360,20 +356,20 @@ impl Default for TileExecutionConfig {
     }
 }
 
-impl TileManagerImages<B> for TileExecution {
-    fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController<B> {
+impl TileManagerImages for TileExecution {
+    fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController {
         self.images.ImageController(id)
     }
     fn DecodedImageTracker(
         &mut self,
         id: DecodedImageTrackerId,
-    ) -> &mut dyn DecodedImageTracker<B> {
+    ) -> &mut dyn DecodedImageTracker {
         self.images.DecodedImageTracker(id)
     }
     fn CheckerImageTracker(
         &mut self,
         id: CheckerImageTrackerId,
-    ) -> &mut dyn CheckerImageTracker<B> {
+    ) -> &mut dyn CheckerImageTracker {
         self.images.CheckerImageTracker(id)
     }
 }
