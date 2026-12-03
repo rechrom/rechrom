@@ -20,8 +20,7 @@ use dom::dom_mutation::{DOMMutation, DOMMutationType};
 pub use crate::core::html::forms::html_form_element::RequestSubmitError;
 use crate::core::html::forms::{
     html_form_element::{
-        FormEntryListOperations, FormResetOperations, FormResetState, FormSubmissionState,
-        HTMLFormElement, ImplicitSubmissionOperations, RequestSubmitOperations,
+        FormResetState, FormSubmissionState, HTMLFormElement,
     },
     html_input_element::ResetInputElement,
     html_select_element::HTMLSelectElement,
@@ -254,18 +253,18 @@ pub fn RequestSubmit(
 ) -> Result<(), RequestSubmitError> {
     HTMLFormElement::RequestSubmitWithOperations(submitter, &PageRequestSubmit { c, form })
 }
-struct PageRequestSubmit<'a, 'b> {
+pub(crate) struct PageRequestSubmit<'a, 'b> {
     c: &'a InputTypeContext<'b>,
     form: u64,
 }
-impl RequestSubmitOperations<u64> for PageRequestSubmit<'_, '_> {
-    fn IsNativeFormControl(&self, control: &u64) -> bool {
+impl PageRequestSubmit<'_, '_> {
+    pub(crate) fn IsNativeFormControl(&self, control: &u64) -> bool {
         ReadNode(&self.c.document, *control, |document, _, index| {
             document.IsFormControlElement(index)
         })
         .unwrap_or(false)
     }
-    fn CanBeSuccessfulSubmitButton(&self, control: &u64) -> bool {
+    pub(crate) fn CanBeSuccessfulSubmitButton(&self, control: &u64) -> bool {
         use crate::core::html::forms::html_button_element::HTMLButtonElement;
         ReadNode(&self.c.document, *control, |document, node, index| {
             if IsElement(node, "button") {
@@ -285,10 +284,10 @@ impl RequestSubmitOperations<u64> for PageRequestSubmit<'_, '_> {
         })
         .unwrap_or(false)
     }
-    fn IsOwnedByForm(&self, control: &u64) -> bool {
+    pub(crate) fn IsOwnedByForm(&self, control: &u64) -> bool {
         FormOwner(self.c, *control) == Some(self.form)
     }
-    fn PrepareForSubmission(&self, submitter: Option<u64>) {
+    pub(crate) fn PrepareForSubmission(&self, submitter: Option<u64>) {
         SubmitForm(self.c, self.form, submitter, true);
     }
 }
@@ -420,23 +419,21 @@ pub fn SubmitForm(
         callback(prepared);
     }
 }
-struct PageFormUserValidity<'a, 'b> {
+pub(crate) struct PageFormUserValidity<'a, 'b> {
     c: &'a InputTypeContext<'b>,
     form: u64,
 }
-impl crate::core::html::forms::html_form_element::FormUserValidityOperations<u64>
-    for PageFormUserValidity<'_, '_>
-{
-    fn ListedElements(&self) -> Box<dyn Iterator<Item = u64> + '_> {
+impl PageFormUserValidity<'_, '_> {
+    pub(crate) fn ListedElements(&self) -> Box<dyn Iterator<Item = u64> + '_> {
         ListedControls(self.c, self.form)
     }
-    fn HasState(&self, control: &u64) -> bool {
+    pub(crate) fn HasState(&self, control: &u64) -> bool {
         ReadNode(&self.c.document, *control, |document, _, index| {
             document.ClassSupportsFormStateRestore(index)
         })
         .unwrap_or(false)
     }
-    fn ForceUserValid(&self, control: &u64) {
+    pub(crate) fn ForceUserValid(&self, control: &u64) {
         let mut owner = self.c.document.borrow_mut();
         let document = owner.GetDocumentMut();
         if let Some(index) = document.FindNodeById(*control) {
@@ -1261,34 +1258,34 @@ pub fn SubmitImplicitly(
     );
 }
 
-struct PageImplicitSubmission<'a, 'b> {
+pub(crate) struct PageImplicitSubmission<'a, 'b> {
     c: &'a InputTypeContext<'b>,
     form: u64,
     /// The event HTMLFormElement::SubmitImplicitly received; None where the
     /// caller does not hand it over yet (select keyboard submission).
     event: Option<EventRef>,
 }
-impl ImplicitSubmissionOperations<u64> for PageImplicitSubmission<'_, '_> {
-    fn ListedElements(&self) -> Box<dyn Iterator<Item = u64> + '_> {
+impl PageImplicitSubmission<'_, '_> {
+    pub(crate) fn ListedElements(&self) -> Box<dyn Iterator<Item = u64> + '_> {
         ListedControls(self.c, self.form)
     }
-    fn IsNativeFormControl(&self, control: &u64) -> bool {
+    pub(crate) fn IsNativeFormControl(&self, control: &u64) -> bool {
         ReadNode(&self.c.document, *control, |document, _, index| {
             document.IsFormControlElement(index)
         })
         .unwrap_or(false)
     }
-    fn CanBeSuccessfulSubmitButton(&self, control: &u64) -> bool {
+    pub(crate) fn CanBeSuccessfulSubmitButton(&self, control: &u64) -> bool {
         ReadNode(&self.c.document, *control, |document, _, index| {
             document.CanBeSuccessfulSubmitButton(index)
         })
         .unwrap_or(false)
     }
-    fn IsSuccessfulSubmitButton(&self, control: &u64) -> bool {
+    pub(crate) fn IsSuccessfulSubmitButton(&self, control: &u64) -> bool {
         !IsDisabledFormControl(&self.c.document, *control)
             && self.CanBeSuccessfulSubmitButton(control)
     }
-    fn CanTriggerImplicitSubmission(&self, control: &u64) -> bool {
+    pub(crate) fn CanTriggerImplicitSubmission(&self, control: &u64) -> bool {
         ReadNode(&self.c.document, *control, |document, _, index| {
             document
                 .InputType(index)
@@ -1296,18 +1293,18 @@ impl ImplicitSubmissionOperations<u64> for PageImplicitSubmission<'_, '_> {
         })
         .unwrap_or(false)
     }
-    fn SubmitBehaviorIsEffectivelyDisabled(&self, _: &u64) -> Option<bool> {
+    pub(crate) fn SubmitBehaviorIsEffectivelyDisabled(&self, _: &u64) -> Option<bool> {
         None
     }
     // Source html_form_element.cc SubmitImplicitly:
     // submit_button->DispatchSimulatedClick(&event).
-    fn DispatchSimulatedClick(&self, control: &u64) {
+    pub(crate) fn DispatchSimulatedClick(&self, control: &u64) {
         match &self.event {
             Some(event) => self.c.host.DispatchSimulatedClick(*control, event),
             None => self.c.host.DispatchSimulatedClickWithoutEvent(*control),
         }
     }
-    fn PrepareForSubmission(&self) {
+    pub(crate) fn PrepareForSubmission(&self) {
         SubmitForm(self.c, self.form, None, true);
     }
 }
@@ -1347,15 +1344,15 @@ fn EmitControlFlag(
         ..Default::default()
     });
 }
-struct PageFormReset<'a, 'b> {
+pub(crate) struct PageFormReset<'a, 'b> {
     c: &'a InputTypeContext<'b>,
     form: u64,
 }
-impl FormResetOperations<u64> for PageFormReset<'_, '_> {
-    fn HasFrame(&self) -> bool {
+impl PageFormReset<'_, '_> {
+    pub(crate) fn HasFrame(&self) -> bool {
         true
     }
-    fn DispatchReset(
+    pub(crate) fn DispatchReset(
         &self,
     ) -> interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult {
         // Source html_form_element.cc reset():
@@ -1363,16 +1360,16 @@ impl FormResetOperations<u64> for PageFormReset<'_, '_> {
         let reset = NativeEvent::CreateCancelableBubble("reset", self.c.clock.as_ref());
         self.c.DispatchEvent(self.form, EventRef::new(reset))
     }
-    fn ListedElements(&self) -> Box<dyn Iterator<Item = u64> + '_> {
+    pub(crate) fn ListedElements(&self) -> Box<dyn Iterator<Item = u64> + '_> {
         ListedControls(self.c, self.form)
     }
-    fn IsNativeFormControl(&self, control: &u64) -> bool {
+    pub(crate) fn IsNativeFormControl(&self, control: &u64) -> bool {
         ReadNode(&self.c.document, *control, |document, _, index| {
             document.IsFormControlElement(index)
         })
         .unwrap_or(false)
     }
-    fn ResetControl(&self, control: &u64) {
+    pub(crate) fn ResetControl(&self, control: &u64) {
         let class = ReadNode(&self.c.document, *control, |document, _, index| {
             document.FormControlClass(index)
         })
@@ -1392,29 +1389,29 @@ impl FormResetOperations<u64> for PageFormReset<'_, '_> {
             _ => {}
         }
     }
-    fn IsElementInternals(&self, control: &u64) -> bool {
+    pub(crate) fn IsElementInternals(&self, control: &u64) -> bool {
         ReadNode(&self.c.document, *control, |d, _, i| {
             d.IsFormAssociatedCustomElement(i)
         })
         .unwrap_or(false)
     }
-    fn EnqueueFormResetCallback(&self, control: &u64) {
+    pub(crate) fn EnqueueFormResetCallback(&self, control: &u64) {
         let mut owner = self.c.document.borrow_mut();
         let d = owner.GetDocumentMut();
         if let Some(i) = d.FindNodeById(*control) {
             d.EnqueueElementInternalsFormReset(i);
         }
     }
-    fn CancelActiveTool(&self) {
+    pub(crate) fn CancelActiveTool(&self) {
         self.c.EmitOutput(interaction_output::ChromeEffect::CancelActiveScriptTool {
             document: self.c.DocumentIdentity(),
             form: self.form,
         });
     }
-    fn HasPage(&self) -> bool {
+    pub(crate) fn HasPage(&self) -> bool {
         self.c.default_action_state.select_host.borrow().is_some()
     }
-    fn FormElementReset(&self) {
+    pub(crate) fn FormElementReset(&self) {
         self.c.EmitOutput(interaction_output::ChromeEffect::DidResetFormElement {
             document: self.c.DocumentIdentity(),
             form: self.form,
@@ -1852,7 +1849,7 @@ pub fn ConstructFormEntryList(
         &PageFormEntries { c, form },
     )
 }
-struct PageFormEntries<'a, 'b> {
+pub(crate) struct PageFormEntries<'a, 'b> {
     c: &'a InputTypeContext<'b>,
     form: u64,
 }
@@ -1914,13 +1911,11 @@ impl crate::core::html::forms::input_type::InputFormDataOperations
         )
     }
 }
-impl FormEntryListOperations<u64> for PageFormEntries<'_, '_> {
-    type Error = FormDataAdmission;
-    type Submitter = u64;
-    fn ListedElements(&self) -> Box<dyn Iterator<Item = u64> + '_> {
+impl PageFormEntries<'_, '_> {
+    pub(crate) fn ListedElements(&self) -> Box<dyn Iterator<Item = u64> + '_> {
         ListedControls(self.c, self.form)
     }
-    fn SetActivatedSubmit(&self, control: &u64, value: bool) {
+    pub(crate) fn SetActivatedSubmit(&self, control: &u64, value: bool) {
         if let Some(state) = self
             .c
             .default_action_state
@@ -1929,20 +1924,20 @@ impl FormEntryListOperations<u64> for PageFormEntries<'_, '_> {
             state.activated.set(value);
         }
     }
-    fn IsDisabledForFormData(&self, node: &u64) -> bool {
+    pub(crate) fn IsDisabledForFormData(&self, node: &u64) -> bool {
         ReadNode(&self.c.document, *node, |d, _, i| {
             d.IsDisabledFormControl(i)
         })
         .unwrap_or(true)
     }
-    fn IsNonEmptyPasswordControl(&self, node: &u64) -> bool {
+    pub(crate) fn IsNonEmptyPasswordControl(&self, node: &u64) -> bool {
         ReadNode(&self.c.document, *node, |d, _, i| {
             d.InputType(i) == Some(dom::persistent_document::DOMInputType::kPassword)
                 && !d.ControlValueUTF16(i).is_empty()
         })
         .unwrap_or(false)
     }
-    fn AppendToFormData(
+    pub(crate) fn AppendToFormData(
         &self,
         node: &u64,
         data: &mut interaction_event_dispatch::core::fileapi::form_data::FormData,
@@ -2039,7 +2034,7 @@ impl FormEntryListOperations<u64> for PageFormEntries<'_, '_> {
             | None => Ok(()),
         }
     }
-    fn DispatchFormData(
+    pub(crate) fn DispatchFormData(
         &self,
         data: Rc<interaction_event_dispatch::core::fileapi::form_data_object::FormDataObject>,
     ) {
