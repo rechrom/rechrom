@@ -109,15 +109,15 @@ pub fn CreateLayerImpl(
     }
 }
 
-use super::metadata::{
-    RegionCaptureBounds, TrackedElementFeature, TrackedElementRect, TrackedElementRects,
-};
-use crate::cc::trees::layer_tree_host_impl::services::HostDrawLayer;
-use crate::cc::trees::layer_tree_host_impl::services::HostMetadataLayer;
+use super::metadata::{TrackedElementFeature, TrackedElementRect};
 
-type TrackedFlagIter<'a> =
+// The LayerImpl virtuals LayerTreeHostImpl calls on the resident most-derived
+// layer (cc/layers/layer_impl.h), dispatched over the CompositorLayer enum.
+// The Picture subtype borrows this call's PictureContext.
+
+pub type TrackedFlagIter<'a> =
     std::iter::Map<std::slice::Iter<'a, TrackedElementRect>, fn(&TrackedElementRect) -> bool>;
-type TrackedListIter<'a> = std::iter::Flatten<
+pub type TrackedListIter<'a> = std::iter::Flatten<
     std::option::IntoIter<
         std::iter::Map<
             std::collections::btree_map::Values<'a, TrackedElementFeature, Vec<TrackedElementRect>>,
@@ -134,132 +134,122 @@ fn tracked_flags(rects: &Vec<TrackedElementRect>) -> TrackedFlagIter<'_> {
         .map(tracked_flag as fn(&TrackedElementRect) -> bool)
 }
 
-impl HostDrawLayer for CompositorLayer {
-    type TrackedRectLists<'a>
-        = TrackedListIter<'a>
-    where
-        Self: 'a;
-    type TrackedRectList<'a>
-        = TrackedFlagIter<'a>
-    where
-        Self: 'a;
-    fn tracked_element_rects_empty(&self) -> Option<bool> {
-        self.impl_base()
-            .tracked_element_rects()
-            .map(|rects| rects.0.is_empty())
-    }
-    fn tracked_element_rects(&self) -> Self::TrackedRectLists<'_> {
-        self.impl_base()
-            .tracked_element_rects()
-            .map(|rects| {
-                rects
-                    .0
-                    .values()
-                    .map(tracked_flags as fn(&Vec<TrackedElementRect>) -> TrackedFlagIter<'_>)
-            })
-            .into_iter()
-            .flatten()
-    }
-    fn WillDraw(
-        &mut self,
-        mode: crate::cc::layers::draw_mode::DrawMode,
-        c: &mut crate::runtime::layer_context::PictureContext<'_>,
-    ) -> bool {
-        use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
-        c.WithPicture(|context| self.impl_base().WillDraw(mode, &context.BaseContext()))
-    }
-    fn layer_tree_impl_id(&self) -> crate::cc::trees::layer_tree_impl::services::LayerTreeId {
-        self.impl_base().tree_id()
-    }
-    fn NotifyKnownResourceIdsBeforeAppendQuads(
-        &mut self,
-        ids: &std::collections::BTreeSet<
-            layerize_commit::property_types::ViewTransitionElementResourceId,
-        >,
-    ) {
-        use crate::cc::layers::layer_impl::{LayerImplBaseVirtual, LayerImplVirtual};
-        LayerImplBaseVirtual.NotifyKnownResourceIdsBeforeAppendQuads(self.impl_base_mut(), ids);
-    }
-    fn AppendQuads(
-        &mut self,
-        append: &crate::cc::layers::append_quads_context::AppendQuadsContext,
-        pass: &mut crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>,
-        data: &mut crate::cc::layers::append_quads_data::AppendQuadsData<crate::runtime::types::SurfaceId>,
-        c: &mut crate::runtime::layer_context::PictureContext<'_>,
-    ) {
-        use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
-        c.WithPicture(|context| match self {
-            Self::Picture(layer) => layer.AppendQuads(append, pass, data, context),
-            Self::SolidColor(layer) => {
-                layer.AppendQuads(append, pass, data, &mut context.BaseContext())
-            }
-            Self::Surface(layer) => {
-                layer.AppendQuads(append, pass, data, &mut context.BaseContext())
-            }
-            Self::SolidColorScrollbar(layer) => {
-                layer.AppendQuads(append, pass, data, &mut context.BaseContext())
-            }
-            Self::PaintedScrollbar(layer) => {
-                layer.AppendQuads(append, pass, data, &mut context.BaseContext())
-            }
-            Self::Base(layer) => {
-                use crate::cc::layers::layer_impl::{LayerImplBaseVirtual, LayerImplVirtual};
-                LayerImplBaseVirtual.AppendQuads(
-                    layer,
-                    append,
-                    pass,
-                    data,
-                    &mut context.BaseContext(),
-                );
-            }
-        });
-    }
-    fn HasMissingTiles(&self, c: &mut crate::runtime::layer_context::PictureContext<'_>) -> bool {
-        use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
-        match self {
-            Self::Picture(layer) => {
-                c.WithPicture(|context| layer.HasMissingTiles(&context.BaseContext()))
-            }
-            _ => self.impl_base().HasMissingTiles(),
+// Tracked-element lists stay native; the caller iterates live borrowed flags.
+pub fn tracked_element_rects_empty(layer: &CompositorLayer) -> Option<bool> {
+    layer
+        .impl_base()
+        .tracked_element_rects()
+        .map(|rects| rects.0.is_empty())
+}
+pub fn tracked_element_rects(layer: &CompositorLayer) -> TrackedListIter<'_> {
+    layer
+        .impl_base()
+        .tracked_element_rects()
+        .map(|rects| {
+            rects
+                .0
+                .values()
+                .map(tracked_flags as fn(&Vec<TrackedElementRect>) -> TrackedFlagIter<'_>)
+        })
+        .into_iter()
+        .flatten()
+}
+// All selected resident subtypes inherit LayerImpl::WillDraw, whose source
+// provider argument is unused (cc/layers/layer_impl.cc:279-301). Actual
+// resource use is obtained inside the live Picture context.
+pub fn WillDraw(
+    layer: &mut CompositorLayer,
+    mode: crate::cc::layers::draw_mode::DrawMode,
+    c: &mut crate::runtime::layer_context::PictureContext<'_>,
+) -> bool {
+    use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
+    c.WithPicture(|context| layer.impl_base().WillDraw(mode, &context.BaseContext()))
+}
+pub fn NotifyKnownResourceIdsBeforeAppendQuads(
+    layer: &mut CompositorLayer,
+    ids: &std::collections::BTreeSet<
+        layerize_commit::property_types::ViewTransitionElementResourceId,
+    >,
+) {
+    use crate::cc::layers::layer_impl::{LayerImplBaseVirtual, LayerImplVirtual};
+    LayerImplBaseVirtual.NotifyKnownResourceIdsBeforeAppendQuads(layer.impl_base_mut(), ids);
+}
+pub fn AppendQuads(
+    layer: &mut CompositorLayer,
+    append: &crate::cc::layers::append_quads_context::AppendQuadsContext,
+    pass: &mut crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>,
+    data: &mut crate::cc::layers::append_quads_data::AppendQuadsData<crate::runtime::types::SurfaceId>,
+    c: &mut crate::runtime::layer_context::PictureContext<'_>,
+) {
+    use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
+    c.WithPicture(|context| match layer {
+        CompositorLayer::Picture(layer) => layer.AppendQuads(append, pass, data, context),
+        CompositorLayer::SolidColor(layer) => {
+            layer.AppendQuads(append, pass, data, &mut context.BaseContext())
         }
-    }
-    fn screen_space_transform_is_animating(&self) -> bool {
-        self.impl_base().screen_space_transform_is_animating()
-    }
-    fn ComputeCheckerboardedNeedsRecord(&mut self, c: &mut crate::runtime::layer_context::PictureContext<'_>) -> bool {
-        use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
-        match self {
-            Self::Picture(layer) => {
-                c.WithPicture(|context| layer.ComputeCheckerboardedNeedsRecord(context))
-            }
-            _ => self.impl_base_mut().ComputeCheckerboardedNeedsRecord(),
+        CompositorLayer::Surface(layer) => {
+            layer.AppendQuads(append, pass, data, &mut context.BaseContext())
         }
+        CompositorLayer::SolidColorScrollbar(layer) => {
+            layer.AppendQuads(append, pass, data, &mut context.BaseContext())
+        }
+        CompositorLayer::PaintedScrollbar(layer) => {
+            layer.AppendQuads(append, pass, data, &mut context.BaseContext())
+        }
+        CompositorLayer::Base(layer) => {
+            use crate::cc::layers::layer_impl::{LayerImplBaseVirtual, LayerImplVirtual};
+            LayerImplBaseVirtual.AppendQuads(
+                layer,
+                append,
+                pass,
+                data,
+                &mut context.BaseContext(),
+            );
+        }
+    });
+}
+pub fn HasMissingTiles(
+    layer: &CompositorLayer,
+    c: &mut crate::runtime::layer_context::PictureContext<'_>,
+) -> bool {
+    use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
+    match layer {
+        CompositorLayer::Picture(layer) => {
+            c.WithPicture(|context| layer.HasMissingTiles(&context.BaseContext()))
+        }
+        _ => layer.impl_base().HasMissingTiles(),
     }
 }
-impl HostMetadataLayer for CompositorLayer {
-    fn tracked_element_rects_value(&self) -> Option<&TrackedElementRects> {
-        self.impl_base().tracked_element_rects()
-    }
-    fn capture_bounds(&self) -> Option<&RegionCaptureBounds> {
-        self.impl_base().capture_bounds()
-    }
-    fn draw_opacity(&self) -> f32 {
-        self.impl_base().draw_opacity()
-    }
-    fn DidBeginTracing(&mut self) {
-        match self {
-            Self::Picture(layer) => layer.DidBeginTracing(),
-            _ => self.impl_base_mut().DidBeginTracing(),
+pub fn ComputeCheckerboardedNeedsRecord(
+    layer: &mut CompositorLayer,
+    c: &mut crate::runtime::layer_context::PictureContext<'_>,
+) -> bool {
+    use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
+    match layer {
+        CompositorLayer::Picture(layer) => {
+            c.WithPicture(|context| layer.ComputeCheckerboardedNeedsRecord(context))
         }
+        _ => layer.impl_base_mut().ComputeCheckerboardedNeedsRecord(),
     }
-    fn DidDraw(&mut self, c: &mut crate::runtime::layer_context::PictureContext<'_>) {
-        use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
-        c.WithPicture(|context| match self {
-            Self::Picture(layer) => layer.DidDraw(context),
-            _ => {
-                use crate::cc::layers::layer_impl::{LayerImplBaseVirtual, LayerImplVirtual};
-                LayerImplBaseVirtual.DidDraw(self.impl_base_mut(), &mut context.BaseContext());
-            }
-        });
+}
+pub fn DidBeginTracing(layer: &mut CompositorLayer) {
+    match layer {
+        CompositorLayer::Picture(layer) => layer.DidBeginTracing(),
+        _ => layer.impl_base_mut().DidBeginTracing(),
     }
+}
+// The selected-subtype chain forwards the provider only to the empty
+// LayerImpl base (h152); real cleanup borrows the current PictureContext.
+pub fn DidDraw(
+    layer: &mut CompositorLayer,
+    c: &mut crate::runtime::layer_context::PictureContext<'_>,
+) {
+    use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
+    c.WithPicture(|context| match layer {
+        CompositorLayer::Picture(layer) => layer.DidDraw(context),
+        _ => {
+            use crate::cc::layers::layer_impl::{LayerImplBaseVirtual, LayerImplVirtual};
+            LayerImplBaseVirtual.DidDraw(layer.impl_base_mut(), &mut context.BaseContext());
+        }
+    });
 }

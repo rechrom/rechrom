@@ -215,7 +215,7 @@ fn IsFixedOrStickyOccluderTransform<T: PropertyTreeTransform>(
 fn CalculateVisibleBounds(
     layer: &crate::runtime::layer::CompositorLayer,
     trees: &PropertyTreesFor,
-    rect: &impl HostImplTrackedElementRect,
+    rect: &crate::runtime::metadata::TrackedElementRect,
     occluders: &[HeuristicFixedOrStickyOccluder],
     tree: &TransformTree<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>,
     inner: i32,
@@ -223,10 +223,10 @@ fn CalculateVisibleBounds(
     cache: &mut BTreeMap<i32, i32>,
 ) -> Rect {
     let mut visible = layer.VisibleLayerRect(trees);
-    visible.Intersect(rect.visible_bounds());
+    visible.Intersect(rect.visible_bounds);
     let mut screen =
         MathUtil::ProjectEnclosingClippedRect(&layer.ScreenSpaceTransform(trees), visible);
-    if rect.should_exclude_fixed_and_sticky_occlusions() {
+    if rect.should_exclude_fixed_and_sticky_occlusions {
         let id = layer.transform_tree_index();
         let nearest = GetFirstStickyAncestorOrViewportScrollNode(id, tree, inner, outer, cache);
         for occluder in occluders {

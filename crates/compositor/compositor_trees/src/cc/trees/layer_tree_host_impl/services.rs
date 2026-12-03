@@ -54,10 +54,6 @@ pub trait HostImplFrameMetadata {
     fn set_content_color_usage(&mut self, usage: ContentColorUsage);
     fn content_color_usage(&self) -> ContentColorUsage;
 }
-pub trait HostImplTrackedElementRect {
-    fn visible_bounds(&self) -> Rect;
-    fn should_exclude_fixed_and_sticky_occlusions(&self) -> bool;
-}
 pub trait HostImplImageDecodeCache {
     /// Safe value identity for the source non-owning ImageDecodeCache*.
     fn ImageDecodeCacheIdentity(&self) -> compositor_tile::tile_manager_services::ImageDecodeCacheId;
@@ -1056,69 +1052,6 @@ pub mod host_impl_chunk_b {
             force_anti_aliasing_off: bool,
         );
     }
-    pub trait HostDrawSurface {
-        fn GetDamageRect(&self) -> Rect;
-        fn contributes_to_drawn_surface(&self) -> bool;
-        fn ViewTransitionElementResourceId(
-            &self,
-            trees: &PropertyTreesFor,
-        ) -> ViewTransitionElementResourceId;
-        fn CreateViewTransitionCaptureRenderPass(
-            &self,
-            tokens: &BTreeSet<ViewTransitionToken>,
-            c: &mut crate::runtime::surface::RenderPassContext<'_, '_>,
-        ) -> Box<crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>>;
-        fn CreateRenderPass(
-            &self,
-            tokens: &BTreeSet<ViewTransitionToken>,
-            c: &mut crate::runtime::surface::RenderPassContext<'_, '_>,
-        ) -> Box<crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>>;
-        fn render_pass_id(&self) -> crate::runtime::frame::RenderPassId;
-        fn view_transition_capture_render_pass_id(&self) -> crate::runtime::frame::RenderPassId;
-        fn HasCopyRequest(&self, trees: &PropertyTreesFor) -> bool;
-        fn AppendQuads(
-            &self,
-            c: &AppendQuadsContext,
-            target: &mut crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>,
-            data: &mut AppendQuadsData<crate::runtime::types::SurfaceId>,
-            surface_context: &crate::runtime::surface::RenderPassContext<'_, '_>,
-        );
-        fn draw_transform(&self) -> &layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>;
-    }
-    pub trait HostDrawLayer
-    {
-        // Tracked-element lists stay native; caller iterates live borrowed flags.
-        type TrackedRectLists<'a>: Iterator<Item = Self::TrackedRectList<'a>>
-        where
-            Self: 'a;
-        type TrackedRectList<'a>: Iterator<Item = bool>
-        where
-            Self: 'a;
-        fn tracked_element_rects_empty(&self) -> Option<bool>;
-        fn tracked_element_rects(&self) -> Self::TrackedRectLists<'_>;
-        // All selected resident subtypes inherit LayerImpl::WillDraw, whose
-        // source provider argument is unused (cc/layers/layer_impl.cc:279-301).
-        // Actual resource use is obtained inside the live Picture context.
-        fn WillDraw(&mut self, mode: DrawMode, context: &mut crate::runtime::layer_context::PictureContext<'_>) -> bool;
-        fn layer_tree_impl_id(&self) -> LayerTreeId;
-        fn NotifyKnownResourceIdsBeforeAppendQuads(
-            &mut self,
-            ids: &BTreeSet<ViewTransitionElementResourceId>,
-        );
-        fn AppendQuads(
-            &mut self,
-            c: &AppendQuadsContext,
-            target: &mut crate::runtime::frame::CompositorRenderPass<viz_common::SoftwareFrameValues>,
-            data: &mut AppendQuadsData<crate::runtime::types::SurfaceId>,
-            context: &mut crate::runtime::layer_context::PictureContext<'_>,
-        );
-        fn HasMissingTiles(&self, context: &mut crate::runtime::layer_context::PictureContext<'_>) -> bool;
-        fn screen_space_transform_is_animating(&self) -> bool;
-        fn ComputeCheckerboardedNeedsRecord(
-            &mut self,
-            context: &mut crate::runtime::layer_context::PictureContext<'_>,
-        ) -> bool;
-    }
     pub trait HostImplBServices {
         fn TraceEmptyDamageRect(&self);
         fn TraceCalculateRenderPassesBegin(&self, size: u64, requires_high_res: bool);
@@ -1416,9 +1349,6 @@ pub mod host_impl_chunk_g {
     // Bound required: DrawImage:HostDrawImage<PaintImage=Self::PaintImage>.
     pub trait HostDecodePaintImage: HostPaintImage {
         fn GetContentColorUsage(&self) -> ContentColorUsage;
-    }
-    pub trait HostScrollRenderSurface {
-        fn DrawableContentRect(&self, trees: &PropertyTreesFor) -> RectF;
     }
     pub use layerize_commit::color_space::HostImageDecodingMode;
     // Source: cc/trees/layer_tree_host_impl.cc:4459-4461.
@@ -1726,44 +1656,6 @@ pub mod host_impl_chunk_d {
     use compositor_scheduler::TimeDelta;
     use compositor_scheduler::TimeTicks;
     use std::collections::BTreeMap;
-    pub trait HostMetadataTrackedElementRect:
-        crate::cc::trees::layer_tree_host_impl::services::HostImplTrackedElementRect + Clone
-    {
-        fn should_add_to_compositor_frame_metadata(&self) -> bool;
-        fn set_visible_bounds(&mut self, bounds: Rect);
-    }
-    pub trait HostTrackedElementRects: Default {
-        type Features<'a>: Iterator<
-            Item = (&'a crate::runtime::metadata::TrackedElementFeature, &'a [crate::runtime::metadata::TrackedElementRect]),
-        >
-        where
-            Self: 'a ;
-        fn is_empty(&self) -> bool;
-        fn iter(&self) -> Self::Features<'_>;
-        fn Append(&mut self, feature: crate::runtime::metadata::TrackedElementFeature, rect: crate::runtime::metadata::TrackedElementRect);
-    }
-    pub trait HostRegionCaptureBounds: Default {
-        type Bounds<'a>: Iterator<Item = (&'a crate::runtime::metadata::RegionCaptureCropId, &'a Rect)>
-        where
-            Self: 'a ;
-        fn bounds(&self) -> Self::Bounds<'_>;
-        fn Set(&mut self, id: crate::runtime::metadata::RegionCaptureCropId, bounds: Rect);
-    }
-    pub trait HostMetadataLayer {
-        fn tracked_element_rects_value(
-            &self,
-        ) -> Option<
-            &layerize_commit::viz_metadata::TrackedElementRects,
-        >;
-        fn capture_bounds(
-            &self,
-        ) -> Option<&layerize_commit::viz_metadata::RegionCaptureBounds>;
-        fn draw_opacity(&self) -> f32;
-        fn DidBeginTracing(&mut self);
-        // Native selected-subtype chain forwards provider only to the empty
-        // LayerImpl base (h152); real cleanup borrows the current PictureContext.
-        fn DidDraw(&mut self, context: &mut crate::runtime::layer_context::PictureContext<'_>);
-    }
 
     // Source dependency: components/viz/common/quads/compositor_frame_metadata.h.
     // Every operation corresponds to one native member access; default values and

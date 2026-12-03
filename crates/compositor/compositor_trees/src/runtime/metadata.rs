@@ -275,57 +275,6 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeSelectionBound for Se
         self.visible = visible;
     }
 }
-impl crate::cc::trees::layer_tree_host_impl::services::HostImplTrackedElementRect for TrackedElementRect {
-    fn visible_bounds(&self) -> layerize_commit::geometry::Rect {
-        self.visible_bounds
-    }
-    fn should_exclude_fixed_and_sticky_occlusions(&self) -> bool {
-        self.should_exclude_fixed_and_sticky_occlusions
-    }
-}
-impl crate::cc::trees::layer_tree_host_impl::services::HostMetadataTrackedElementRect for TrackedElementRect {
-    fn should_add_to_compositor_frame_metadata(&self) -> bool {
-        self.should_add_to_compositor_frame_metadata
-    }
-    fn set_visible_bounds(&mut self, bounds: layerize_commit::geometry::Rect) {
-        self.visible_bounds = bounds;
-    }
-}
-impl crate::cc::trees::layer_tree_host_impl::services::HostTrackedElementRects for TrackedElementRects
-{
-    type Features<'a>
-        = std::iter::Map<
-        std::collections::btree_map::Iter<'a, TrackedElementFeature, Vec<TrackedElementRect>>,
-        fn(
-            (&'a TrackedElementFeature, &'a Vec<TrackedElementRect>),
-        ) -> (&'a TrackedElementFeature, &'a [TrackedElementRect]),
-    >
-    where
-        Self: 'a ;
-    fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-    fn iter(&self) -> Self::Features<'_> {
-        self.0.iter().map(|(key, value)| (key, value.as_slice()))
-    }
-    fn Append(&mut self, feature: TrackedElementFeature, rect: TrackedElementRect) {
-        self.0.entry(feature).or_default().push(rect);
-    }
-}
-impl
-    crate::cc::trees::layer_tree_host_impl::services::HostRegionCaptureBounds for RegionCaptureBounds
-{
-    type Bounds<'a>
-        = std::collections::btree_map::Iter<'a, RegionCaptureCropId, layerize_commit::geometry::Rect>
-    where
-        Self: 'a ;
-    fn bounds(&self) -> Self::Bounds<'_> {
-        self.0.iter()
-    }
-    fn Set(&mut self, id: RegionCaptureCropId, bounds: layerize_commit::geometry::Rect) {
-        self.0.insert(id, bounds);
-    }
-}
 // gfx::PresentationFeedback, gfx::SwapTimings and viz::FrameTimingDetails are
 // components/viz/common values (viz_common::frame_timing_details).
 pub use viz_common::frame_timing_details::{FrameTimingDetails, PresentationFeedback, SwapTimings};

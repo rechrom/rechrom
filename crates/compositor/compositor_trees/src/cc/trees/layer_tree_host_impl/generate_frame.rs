@@ -908,11 +908,11 @@
         fn begin_layer_tracing(&mut self) {
             if let Some(tree) = self.host.pending_tree_.as_deref_mut() {
                 for layer in tree.begin_mut() {
-                    HostMetadataLayer::DidBeginTracing(layer);
+                    crate::runtime::layer::DidBeginTracing(layer);
                 }
             }
             for layer in self.host.active_tree_.as_deref_mut().unwrap().begin_mut() {
-                HostMetadataLayer::DidBeginTracing(layer);
+                crate::runtime::layer::DidBeginTracing(layer);
             }
         }
 
@@ -1913,7 +1913,7 @@
                                 storage, id,
                             )
                             .expect("native will-draw layer must still reside in active tree");
-                            HostMetadataLayer::DidDraw(layer, picture_context);
+                            crate::runtime::layer::DidDraw(layer, picture_context);
                         },
                     )
                 });

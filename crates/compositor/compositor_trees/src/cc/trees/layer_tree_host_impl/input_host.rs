@@ -582,7 +582,7 @@
                                 visible_rect =
                                     MathUtil::MapClippedRect(transform_to_screen, visible_rect);
                                 visible_rect.Intersect(
-                                    HostScrollRenderSurface::DrawableContentRect(
+                                    crate::cc::layers::render_surface_impl::RenderSurfaceImpl::DrawableContentRectForPropertyTrees(
                                         tree.RootRenderSurface().unwrap(),
                                         tree.property_trees(),
                                     ),
