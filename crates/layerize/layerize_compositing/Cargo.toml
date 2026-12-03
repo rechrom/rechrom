@@ -12,6 +12,7 @@ publish = false
 # (guard: ../tests/layerize_boundary.rs).
 [dependencies]
 layerize_commit = { path = "../layerize_commit" }
+layerize_layer_tree = { path = "../layerize_layer_tree" }
 cc_paint = { path = "../../compositor/cc_paint" }
 compositor_tree = { path = "../../compositor/compositor_tree" }
 compositor_values = { path = "../../compositor/compositor_values" }

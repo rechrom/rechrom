@@ -2,17 +2,13 @@
 //! ProxyImpl (the compositor thread) for one commit.
 //! Source: cc/trees/proxy_main.h:38-270, cc/trees/proxy_impl.h:56-296.
 
-use crate::cc::layers::layer::{LayerContext, MainLayerHostId};
 use crate::{
-     {
-        commit_state::ThreadUnsafeCommitState, completion_event::CompletionEvent,
-    },
-    runtime::{
-        layer_tree_host_proxy::Proxy, main_host::LayerTreeHost,
-        paint_services::MainLayerServices,
-    },
+    commit_state::ThreadUnsafeCommitState,
+    completion_event::CompletionEvent,
+    main_layer_tree::{CommitMainHost, CommitMainLayerTree},
+    runtime::layer_tree_host_proxy::Proxy,
 };
-use std::{ptr::NonNull, sync::Arc};
+use std::sync::Arc;
 
 /// The protected lease of the main thread's `ThreadUnsafeCommitState` that
 /// ProxyMain hands to ProxyImpl with NotifyReadyToCommitOnImpl
@@ -21,16 +17,16 @@ use std::{ptr::NonNull, sync::Arc};
 /// reads the main Layers through it while the main thread may not touch them
 /// (cc/base/protected_sequence_synchronizer.h:19-41).
 ///
-/// Soundness: the pointer targets the main host allocation owned by
-/// `LayerizeEngine`. Every owner-side access goes through the engine's single
+/// Soundness: `host` points at the main host allocation owned by
+/// `LayerizeEngine` (`layerize_layer_tree::runtime::commit_layer_tree::
+/// MainCommitHost`). Every owner-side access goes through the engine's single
 /// waiting accessor, which blocks until this lease's completion is signaled
 /// (decision D2), so the impl side has exclusive access while it holds the
 /// lease. Dropping the lease signals the completion (covering unwind and
 /// channel teardown); a lease dropped without having run FinishCommit
 /// signals it as abandoned.
 pub struct ProtectedCommitLease {
-    host: NonNull<LayerTreeHost>,
-    paint: Arc<MainLayerServices>,
+    host: Box<dyn CommitMainHost>,
     endpoint: Arc<Proxy>,
     completion: Option<CompletionEvent>,
     // Source: proxy_main.cc:552-566 (block_on_next_commit_): the main thread
@@ -48,15 +44,13 @@ impl ProtectedCommitLease {
     /// Created by `LayerizeEngine` after WillCommit started the protected
     /// sequence with `completion`.
     pub fn new(
-        host: NonNull<LayerTreeHost>,
-        paint: Arc<MainLayerServices>,
+        host: Box<dyn CommitMainHost>,
         endpoint: Arc<Proxy>,
         completion: CompletionEvent,
         blocking: bool,
     ) -> Self {
         Self {
             host,
-            paint,
             endpoint,
             completion: Some(completion),
             blocking,
@@ -68,26 +62,26 @@ impl ProtectedCommitLease {
         self.blocking
     }
 
-    /// The main paint services lent with the unsafe state; FinishCommit's
-    /// TreeSynchronizer traces through them (SynchronizationTrace).
-    pub fn PaintServices(&self) -> &Arc<MainLayerServices> {
-        &self.paint
-    }
-
     /// Lends the resident main state to LayerTreeHostImpl::FinishCommit
-    /// (ProxyImpl::ScheduledActionCommit, proxy_impl.cc:868-899).
+    /// (ProxyImpl::ScheduledActionCommit, proxy_impl.cc:868-899): the
+    /// ThreadUnsafeCommitState and its main layer tree, which also carries
+    /// TreeSynchronizer's trace scope (SynchronizationTrace).
     pub fn WithCommitContext<T>(
         &mut self,
-        f: impl FnOnce(&ThreadUnsafeCommitState, &mut LayerContext<'_>, MainLayerHostId) -> T,
+        f: impl FnOnce(&ThreadUnsafeCommitState, &mut dyn CommitMainLayerTree) -> T,
     ) -> T {
+        // The protected sequence is open (asserted by EnterCommitLease) and
+        // the owner side only reaches the host through the waiting accessor;
+        // see the type comment.
         let _scope = self.endpoint.EnterCommitLease();
-        // SAFETY: the protected sequence is open (asserted by
-        // EnterCommitLease) and the owner side only reaches the host through
-        // the waiting accessor; see the type comment.
-        let host = unsafe { &mut *self.host.as_ptr() };
-        let result = host.WithCommitContext(self.paint.as_ref(), f);
+        let mut f = Some(f);
+        let mut result = None;
+        self.host.WithCommitContext(&mut |state, tree| {
+            let f = f.take().expect("FinishCommit runs once per lease");
+            result = Some(f(state, tree));
+        });
         self.committed = true;
-        result
+        result.expect("main host lent its commit context")
     }
 
     /// The completion event, for the impl owner that signals it after

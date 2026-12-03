@@ -9,8 +9,12 @@ use super::{
     skia_region::SkRegion,
     viz_metadata::{RegionCaptureBounds, TrackedElementRects},
     geometry::{Rect, Size, Vector2dF},
+    paint::RasterSourceStorage,
+    values::UIResourceId,
 };
 use compositor_values::color4f::Color4f;
+use compositor_values::{scrollbar::ScrollbarOrientation, surface_id::SurfaceRange};
+use std::sync::Arc;
 use compositor_values::{
     hit_test_opaqueness::HitTestOpaqueness, input_types::ElementId,
     scroll_hit_test_rect::ScrollHitTestRect, touch_action_region::TouchActionRegion,
@@ -142,4 +146,88 @@ pub trait MainLayerImpl: Sized {
     fn SetCanvasChildId(&mut self, value: ElementId, impl_tree: &mut Self::ImplContext<'_>);
     fn ResetRareProperties(&mut self, impl_tree: &mut Self::ImplContext<'_>);
     fn SetNeedsPushProperties(&mut self, value: u8, impl_tree: &mut Self::ImplContext<'_>);
+}
+
+// Push-target facets of the derived impl layers. Chromium's
+// PushPropertiesTo overrides static_cast the `LayerImpl*` to their impl
+// class; the compositor's one LayerImpl owner implements every facet.
+
+/// The PictureLayerImpl setters PictureLayer::PushPropertiesTo calls
+/// (cc/layers/picture_layer.cc:43-74).
+// Kept: boundary-6 push target the compositor's LayerImpl implements.
+pub trait PictureLayerImplTarget: MainLayerImpl {
+    fn set_has_non_animated_image_update_rect(&mut self);
+    fn set_gpu_raster_max_texture_size(&mut self, size: Size, tree: &mut Self::ImplContext<'_>);
+    fn SetIsBackdropFilterMask(&mut self, value: bool, tree: &mut Self::ImplContext<'_>);
+    fn StageNewRasterSourceForCommit(
+        &mut self,
+        source: Arc<RasterSourceStorage<SkRegion>>,
+        invalidation: Region<SkRegion>,
+    );
+    fn set_should_batch_updated_tiles(&mut self);
+}
+/// The ScrollbarLayerImplBase setters ScrollbarLayerBase::PushPropertiesTo
+/// calls (cc/layers/scrollbar_layer_base.cc:82-96) on the resident push target.
+// Kept: boundary-6 push target the compositor's LayerImpl implements.
+pub trait ScrollbarLayerImplTarget: MainLayerImpl {
+    fn scrollbar_orientation(&self) -> ScrollbarOrientation;
+    fn scrollbar_is_left_side_vertical(&self) -> bool;
+    fn scrollbar_SetHasFindInPageTickmarks(&mut self, value: bool, tree: &mut Self::ImplContext<'_>);
+    fn scrollbar_SetScrollElementId(&mut self, value: ElementId, tree: &mut Self::ImplContext<'_>);
+}
+/// The PaintedScrollbarLayerImpl setters that
+/// PaintedScrollbarLayer::PushPropertiesTo calls
+/// (cc/layers/painted_scrollbar_layer.cc:62-121 PushDirtyPropertiesTo), on the resident
+/// push target. Implementors forward each call to the native setter.
+// Kept: boundary-6 push target the compositor's LayerImpl implements.
+pub trait PaintedScrollbarLayerImplTarget: ScrollbarLayerImplTarget {
+    fn painted_SetInternalContentsScaleAndBounds(&mut self, scale: f32, bounds: Size);
+    fn painted_SetThumbUIResourceId(&mut self, id: UIResourceId);
+    fn painted_SetScrollbarPaintedOpacity(&mut self, opacity: f32);
+    fn painted_SetTrackRect(&mut self, rect: Rect);
+    fn painted_SetMinimumThumbLength(&mut self, length: i32);
+    fn painted_SetThumbThickness(&mut self, thickness: i32);
+    fn painted_set_is_overlay_scrollbar(&mut self, is_overlay: bool);
+}
+/// The SolidColorScrollbarLayerImpl setter
+/// SolidColorScrollbarLayer::PushPropertiesTo calls
+/// (cc/layers/solid_color_scrollbar_layer.cc:94-103).
+// Kept: boundary-6 push target the compositor's LayerImpl implements.
+pub trait SolidColorScrollbarLayerImplTarget: ScrollbarLayerImplTarget {
+    fn scrollbar_set_color(&mut self, color: Color4f, tree: &mut Self::ImplContext<'_>);
+}
+/// The SurfaceLayerImpl setters SurfaceLayer::PushPropertiesTo calls
+/// (cc/layers/surface_layer.cc:184-215 PushDirtyPropertiesTo).
+// Kept: boundary-6 push target the compositor's LayerImpl implements.
+pub trait SurfaceLayerImplTarget: MainLayerImpl {
+    fn SurfaceSetRange(
+        &mut self,
+        range: SurfaceRange,
+        deadline: Option<u32>,
+        tree: &mut Self::ImplContext<'_>,
+    );
+    fn SurfaceSetStretchContentToFillBounds(&mut self, value: bool, tree: &mut Self::ImplContext<'_>);
+    fn SurfaceSetIsReflection(&mut self, value: bool, tree: &mut Self::ImplContext<'_>);
+}
+/// The LayerImpl a main Layer pushes into: every setter the Layer
+/// PushPropertiesTo overrides call (cc/layers/layer.cc:1510-1594,
+/// picture_layer.cc:43-74, painted_scrollbar_layer.cc:62-121, solid_color_scrollbar_layer.cc:94-103,
+/// surface_layer.cc:184-215, scrollbar_layer_base.cc:82-96 PushDirtyPropertiesTo). Chromium's
+/// overrides static_cast the `LayerImpl*` to their impl class; the impl
+/// layer implements every facet.
+// Kept: the union of the push-target facets the compositor's LayerImpl
+// implements (one blanket impl); each facet is a separate cc class.
+pub trait MainLayerPushTarget:
+    PictureLayerImplTarget
+    + PaintedScrollbarLayerImplTarget
+    + SolidColorScrollbarLayerImplTarget
+    + SurfaceLayerImplTarget
+{
+}
+impl<T> MainLayerPushTarget for T where
+    T: PictureLayerImplTarget
+        + PaintedScrollbarLayerImplTarget
+        + SolidColorScrollbarLayerImplTarget
+        + SurfaceLayerImplTarget
+{
 }

@@ -1,7 +1,9 @@
-//! Main-thread cc translations (cc/layers Layer side, cc/input Scrollbar).
-//! The impl half reaches them through `commit::layers`, because
-//! TreeSynchronizer::PushLayerProperties reads these owners inside the
-//! protected sequence of LayerTreeHostImpl::FinishCommit.
+//! cc value modules of the commit vocabulary under their Chromium-relative
+//! paths: cc/input Scrollbar (the interface the main scrollbar layers
+//! implement and the paint platform paints), the cc/layers values both
+//! halves name, and aliases of the shared cc value roots. The main cc::Layer
+//! tree lives in `layerize_layer_tree`; the impl half reaches it only
+//! through `main_layer_tree`.
 
 pub mod input {
     pub use compositor_values::{
@@ -12,16 +14,6 @@ pub mod input {
 }
 pub mod layers {
     pub use compositor_values::scroll_hit_test_rect;
-    pub mod content_layer_client;
-    pub mod layer;
-    pub mod layer_list_iterator;
-    pub mod painted_scrollbar_layer;
-    pub mod picture_layer;
-    pub mod recording_source;
-    pub mod scrollbar_layer_base;
-    pub mod solid_color_layer;
-    pub mod solid_color_scrollbar_layer;
-    pub mod surface_layer;
     pub mod touch_action_region;
 }
 

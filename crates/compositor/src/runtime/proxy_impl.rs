@@ -325,13 +325,8 @@ impl EngineCore {
             commit_state.trace_id,
             &mut context,
         );
-        let trace = unsafe_state.PaintServices().clone();
-        unsafe_state.WithCommitContext(|unsafe_state, layer, main_host| {
-            let mut main_context = super::sync::MainSynchronizationContext {
-                main: layer,
-                host: main_host,
-                trace: trace.as_ref(),
-            };
+        unsafe_state.WithCommitContext(|unsafe_state, main_layers| {
+            let mut main_context = super::sync::MainSynchronizationContext { main: main_layers };
             host.FinishCommit(
                 &mut commit_state,
                 unsafe_state,
