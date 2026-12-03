@@ -46,6 +46,8 @@ use crate::{
 };
 use std::{ptr::NonNull, sync::Arc};
 
+mod doors;
+
 /// Owner of the main LayerTreeHost allocation. The protected commit lease
 /// (`commit::proxy::ProtectedCommitLease`) and this owner derive their
 /// accesses from the same pointer. Every owner-side access goes through the
@@ -131,7 +133,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
     /// Creates the main LayerTreeHost and the canonical PAC with its scroll
     /// callbacks. `PAC::RootLayer()` is attached by the first
     /// `UpdatePaintArtifact`.
-    pub fn WithPaintServices(
+    pub(crate) fn WithPaintServices(
         paint: Arc<CpuMainPaintServices<F::Skia>>,
         init: MainHostInit<F::MutatorHostHandle>,
     ) -> Self {
@@ -174,55 +176,55 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
             mutator_host,
         }
     }
-    pub fn Paint(&self) -> &Arc<CpuMainPaintServices<F::Skia>> {
+    pub(crate) fn Paint(&self) -> &Arc<CpuMainPaintServices<F::Skia>> {
         &self.paint
     }
     /// The shared cc/paint value capability the impl half's tile, raster and
     /// image-decode owners replay committed records with.
-    pub fn PaintValues(&self) -> Arc<dyn CpuPaintValueServices<F::Skia>> {
+    pub(crate) fn PaintValues(&self) -> Arc<dyn CpuPaintValueServices<F::Skia>> {
         self.paint.PaintValues()
     }
     /// The main LayerTreeHost, for its plain LayerTreeHost setters/getters.
-    pub fn Main(&self) -> &CpuMainLayerHost<F> {
+    pub(crate) fn Main(&self) -> &CpuMainLayerHost<F> {
         self.main.Get(&self.endpoint)
     }
-    pub fn MainMut(&mut self) -> &mut CpuMainLayerHost<F> {
+    pub(crate) fn MainMut(&mut self) -> &mut CpuMainLayerHost<F> {
         self.main.GetMut(&self.endpoint)
     }
-    pub fn MainFrameLifecycle(&self) -> &MainFrameLifecycle {
+    pub(crate) fn MainFrameLifecycle(&self) -> &MainFrameLifecycle {
         &self.main_frame_lifecycle
     }
-    pub fn MainFrameLifecycleMut(&mut self) -> &mut MainFrameLifecycle {
+    pub(crate) fn MainFrameLifecycleMut(&mut self) -> &mut MainFrameLifecycle {
         &mut self.main_frame_lifecycle
     }
-    pub fn HasResidentPaintArtifact(&self) -> bool {
+    pub(crate) fn HasResidentPaintArtifact(&self) -> bool {
         self.previous_artifact.is_some()
     }
 
     // ProxyMain endpoint state (cc/trees/proxy_main.cc
     // commit_requested_/SetNeedsCommit; layer_tree_host.cc:321-324).
-    pub fn CommitRequested(&self) -> bool {
+    pub(crate) fn CommitRequested(&self) -> bool {
         self.endpoint.CommitRequested()
     }
-    pub fn DidBeginCommit(&self) {
+    pub(crate) fn DidBeginCommit(&self) {
         self.endpoint.DidBeginCommit()
     }
     /// The main AnimationHost's SetNeedsCommit (MutatorHostClient ->
     /// LayerTreeHost -> ProxyMain::SetNeedsCommit).
-    pub fn SetNeedsCommitFromMutatorHost(&self) {
+    pub(crate) fn SetNeedsCommitFromMutatorHost(&self) {
         self.endpoint.SetNeedsCommit(false)
     }
 
     /// Validates all producer metadata once, before changing resident owner
     /// state; the same live input is carried through PAC update.
-    pub fn PrepareInput(&self, artifact: Arc<PaintArtifact>) -> Result<PaintInput, LayerizeError> {
+    pub(crate) fn PrepareInput(&self, artifact: Arc<PaintArtifact>) -> Result<PaintInput, LayerizeError> {
         Ok(self.paint.PrepareInput(artifact)?)
     }
 
     /// Source: third_party/blink/renderer/platform/graphics/compositing/
     /// paint_chunks_to_cc_layer.cc PaintChunksToCcLayer::Convert over a whole
     /// artifact (the document-thread video/drag-image recording).
-    pub fn ConvertPaintArtifactSubsetToRecord(
+    pub(crate) fn ConvertPaintArtifactSubsetToRecord(
         &self,
         artifact: Arc<PaintArtifact>,
         state: &::paint::artifact::paint_property_tree::PropertyTreeState,
@@ -246,7 +248,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
     /// The client scroll state joins the same FIFO as PAC's offset callbacks,
     /// so it cannot overtake the final delta. Returns the main page scale
     /// factor when the viewport scale or inner viewport scroll changed.
-    pub fn ApplyCompositorChanges(&mut self, data: &mut CompositorCommitData) -> Option<f32> {
+    pub(crate) fn ApplyCompositorChanges(&mut self, data: &mut CompositorCommitData) -> Option<f32> {
         let scroll_state = self.main.GetMut(&self.endpoint).ApplyCompositorChanges(data);
         let viewport_changed =
             data.page_scale_delta != 1.0 || !data.inner_viewport_scroll.scroll_delta.IsZero();
@@ -256,7 +258,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
         scale
     }
 
-    pub fn ApplyScrollbarPaintMutation(
+    pub(crate) fn ApplyScrollbarPaintMutation(
         &mut self,
         element: ElementId,
         opacity: f32,
@@ -280,7 +282,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
         })
     }
 
-    pub fn ApplyCompositedAnimationProperties(
+    pub(crate) fn ApplyCompositedAnimationProperties(
         &mut self,
         update: &::paint::artifact::CompositedAnimationPropertyUpdate,
     ) -> bool {
@@ -294,7 +296,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
     }
 
     /// PAC half of ApplySourceScrollAnimation.
-    pub fn DropCompositorScrollDeltaNextCommit(&mut self, element: ElementId) {
+    pub(crate) fn DropCompositorScrollDeltaNextCommit(&mut self, element: ElementId) {
         let mut hosts = CpuMainLayerHosts {
             host: self.main.GetMut(&self.endpoint),
         };
@@ -309,7 +311,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
     /// MutatorHost::PushPropertiesTo inside the protected sequence, so this
     /// is a waiting accessor like `Main()` (decision D2; cc::AnimationHost
     /// waits through MutatorHostClient::WaitForProtectedSequenceCompletion).
-    pub fn MutatorHost(&self) -> &F::MutatorHostHandle {
+    pub(crate) fn MutatorHost(&self) -> &F::MutatorHostHandle {
         MainHostOwner::<F>::Wait(&self.endpoint);
         &self.mutator_host
     }
@@ -318,7 +320,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
     /// then MutatorHostClient::SetMutatorsNeedCommit -> LayerTreeHost::
     /// SetNeedsCommit and PAC's DropCompositorScrollDeltaNextCommit for an
     /// animation that replaces the compositor's delta.
-    pub fn ApplySourceScrollAnimation(
+    pub(crate) fn ApplySourceScrollAnimation(
         &mut self,
         mutation: scroll_animation::compositor_mutation::ScrollAnimationMutation,
     ) {
@@ -335,7 +337,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
     /// Blink CompositorAnimation updates of the main AnimationHost, then
     /// MutatorHostClient::SetMutatorsNeedCommit -> LayerTreeHost::
     /// SetNeedsCommit.
-    pub fn ApplySourcePropertyAnimation(
+    pub(crate) fn ApplySourcePropertyAnimation(
         &mut self,
         mutation: compositor_animation::compositor_mutation::PropertyAnimationMutation,
     ) {
@@ -351,7 +353,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
     /// SetAnimationEvents), called by ProxyMain::BeginMainFrame
     /// (proxy_main.cc:351-352). Returns the AnimationDelegate notifications
     /// of finished source scroll animations for the embedder.
-    pub fn ApplyMutatorEvents(
+    pub(crate) fn ApplyMutatorEvents(
         &mut self,
         events: Option<crate::commit::proxy::MutatorEvents<F>>,
     ) -> Vec<scroll_animation::compositor_mutation::ScrollAnimationCompletion> {
@@ -362,11 +364,11 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
         animations.TakeSourceScrollCompletions()
     }
 
-    pub fn PopScrollEffect(&self) -> Option<PacScrollEffect> {
+    pub(crate) fn PopScrollEffect(&self) -> Option<PacScrollEffect> {
         self.scroll_effects.Pop()
     }
 
-    pub fn NotifyTransitionRequestsFinished(
+    pub(crate) fn NotifyTransitionRequestsFinished(
         &mut self,
         id: u32,
         rects: &ViewTransitionElementResourceRects<F>,
@@ -377,7 +379,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
     /// LayerTreeHost::UpdateLayers (layer_tree_host.cc:958-972), run by
     /// ProxyMain::BeginMainFrame when the frame requested UPDATE_LAYERS
     /// (proxy_main.cc:441-455). Returns whether a layer's content updated.
-    pub fn UpdateLayers(&mut self, features: &dyn PropertyTreeFeatures) -> bool {
+    pub(crate) fn UpdateLayers(&mut self, features: &dyn PropertyTreeFeatures) -> bool {
         let main = self.main.GetMut(&self.endpoint);
         main.UpdateLayers(self.paint.as_ref(), self.paint.as_ref(), features)
     }
@@ -389,7 +391,7 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
     /// (:487), `completion` is stored, which opens the protected sequence
     /// (:501), and the returned lease is the `&unsafe_state` ProxyMain posts
     /// with NotifyReadyToCommitOnImpl (proxy_main.cc:474-477).
-    pub fn WillCommit(
+    pub(crate) fn WillCommit(
         &mut self,
         has_updates: bool,
         owner: PropertyTreesOwnerId,
@@ -421,19 +423,19 @@ impl<F: LayerizeFamily> LayerizeEngine<F> {
     }
 
     /// LayerTreeHost::SourceFrameNumber.
-    pub fn SourceFrameNumber(&mut self) -> i32 {
+    pub(crate) fn SourceFrameNumber(&mut self) -> i32 {
         self.main.GetMut(&self.endpoint).pending_commit_state().source_frame_number
     }
 
     /// LayerTreeHost::WaitForCommitCompletion (layer_tree_host.cc:526-536),
     /// for ProxyMain's blocking commit (proxy_main.cc:563-564).
-    pub fn WaitForCommitCompletion(&self) {
+    pub(crate) fn WaitForCommitCompletion(&self) {
         MainHostOwner::<F>::Wait(&self.endpoint);
     }
 
     /// LayerTreeHost::CommitComplete (layer_tree_host.cc:552-570): retires
     /// the signaled commit completion on the owner sequence.
-    pub fn CommitComplete(&self) {
+    pub(crate) fn CommitComplete(&self) {
         self.endpoint.CommitComplete();
     }
 
@@ -483,7 +485,7 @@ impl<F: LayerizeFamily<Skia = SkRegion>> LayerizeEngine<F> {
     /// the previously pushed artifact, then the publication of PAC's
     /// canvas-child recordings for this source frame. The artifact becomes
     /// the resident one.
-    pub fn UpdatePaintArtifact(
+    pub(crate) fn UpdatePaintArtifact(
         &mut self,
         artifact: &Arc<PaintArtifact>,
         input: PaintInput,

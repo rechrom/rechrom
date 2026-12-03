@@ -176,7 +176,7 @@ impl PageDomainServices {
     /// the main half, then the Proxy tasks it posted run in process.
     pub(super) fn ContinueMainCompositorMutation(
         &self,
-        mutation: main_compositor::MainCompositorMutation,
+        mutation: layerize::mutation::LayerizeMutation<'_>,
     ) -> io::Result<CompositorWheelResult> {
         self.EnsureCompositor(None)?;
         self.MutateMainCompositor(mutation)?;

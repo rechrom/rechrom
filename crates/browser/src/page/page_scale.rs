@@ -94,10 +94,10 @@ impl Page {
         self.state.SyncVisualViewportPaintState();
         self.state.dirty.set(true);
         self.RouteMainCompositorMutation(
-            main_compositor::MainCompositorMutation::SetPageScaleFactorAndLimits {
-            scale,
-            minimum: settings.minimum_scale,
-            maximum: settings.maximum_scale,
+            layerize::mutation::LayerizeMutation::SetPageScaleFactorAndLimits {
+            page_scale_factor: scale,
+            min_page_scale_factor: settings.minimum_scale,
+            max_page_scale_factor: settings.maximum_scale,
         })?;
         self.RequestBeginFrameIfNeeded();
         Ok(())
@@ -140,8 +140,8 @@ impl Page {
         // (cc/trees/layer_tree_host.cc:1627-1636).
         if let Some(animation) = animation {
             self.RouteMainCompositorMutation(
-                main_compositor::MainCompositorMutation::StartPageScaleAnimation {
-                    target: compositor_tree::geometry::Point::new(
+                layerize::mutation::LayerizeMutation::StartPageScaleAnimation {
+                    target_offset: compositor_tree::geometry::Point::new(
                         animation.target_position.x(),
                         animation.target_position.y(),
                     ),
