@@ -2459,11 +2459,11 @@ impl PictureLayerImpl {
         }
         if !invalidation.IsEmpty() {
             if update_map {
-                self.state_.discardable_image_map_ = Some(list.GenerateDiscardableImageMap(
-                    self.GetRasterInducingScrollOffsets(&c.BaseContext()),
+                self.state_.discardable_image_map_ = Some(std::sync::Arc::new(list.GenerateDiscardableImageMap(
+                    &self.GetRasterInducingScrollOffsets(&c.BaseContext()),
                     None,
                     None,
-                ));
+                )));
             }
             self.state_.invalidation_.Union(&invalidation);
             self.WithTilingSet(c, |set, client| set.Invalidate(&invalidation, client));
@@ -2495,11 +2495,11 @@ impl PictureLayerImpl {
         {
             let mut decoding = PictureImageDecodingModeMap::new();
             let mut worklets = PicturePaintWorkletInputs::new();
-            self.state_.discardable_image_map_ = Some(list.GenerateDiscardableImageMap(
-                self.GetRasterInducingScrollOffsets(&c.BaseContext()),
+            self.state_.discardable_image_map_ = Some(std::sync::Arc::new(list.GenerateDiscardableImageMap(
+                &self.GetRasterInducingScrollOffsets(&c.BaseContext()),
                 Some(&mut decoding),
                 Some(&mut worklets),
-            ));
+            )));
             let controller = c.tree.image_animation_controller();
             for (_, data) in self
                 .state_

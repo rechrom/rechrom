@@ -372,16 +372,16 @@ impl LayerTreeImpl {
         self.layer_list_.len()
     }
     pub fn begin(&self) -> <cc_types::LayerList as LayerTreeLayerList>::Iter<'_> {
-        self.layer_list_.iter()
+        LayerTreeLayerList::iter(&self.layer_list_)
     }
     // Source: cc/trees/layer_tree_impl.h:261 (iterator over mutable LayerImpl pointees).
     // Pure resident layer-list reborrow; unlike RenderPassState this is also
     // valid before pending-tree draw properties have been updated.
     pub(crate) fn begin_mut(&mut self) -> <cc_types::LayerList as LayerTreeLayerList>::IterMut<'_> {
-        self.layer_list_.iter_mut()
+        LayerTreeLayerList::iter_mut(&mut self.layer_list_)
     }
     pub fn rbegin(&self) -> std::iter::Rev<<cc_types::LayerList as LayerTreeLayerList>::Iter<'_>> {
-        self.layer_list_.iter().rev()
+        LayerTreeLayerList::iter(&self.layer_list_).rev()
     }
     // Source iterator semantics: cc/layers/effect_tree_layer_list_iterator.cc.
     // Rust borrow bridge: retain only the reverse offset, then reborrow the
@@ -795,7 +795,7 @@ impl LayerTreeImpl {
         if !images.is_empty() {
             cc_types::WithPictureLayersContext(self, context.host, |layers, layer_context| {
                 let _ = layers.ForEachPictureLayer(&mut |layer| {
-                    match layer.InvalidateRegionForImages(images, layer_context) {
+                    match layer.InvalidateRegionForImages(images, &mut layer_context.Picture()) {
                         ImageInvalidationResult::kNoImages => no_images_count += 1,
                         ImageInvalidationResult::kNoInvalidation => no_invalidation_count += 1,
                         ImageInvalidationResult::kInvalidated => invalidated_count += 1,
@@ -835,7 +835,7 @@ impl LayerTreeImpl {
         self.did_raster_inducing_scroll_ = true;
         cc_types::WithPictureLayersContext(self, host, |layers, layer_context| {
             let _ = layers.ForEachPictureLayer(&mut |layer| {
-                layer.InvalidateRasterInducingScrolls(scrolls, layer_context);
+                layer.InvalidateRasterInducingScrolls(scrolls, &mut layer_context.Picture());
                 std::ops::ControlFlow::Continue(())
             });
         });
@@ -1169,7 +1169,7 @@ impl LayerTreeImpl {
     ) -> cc_types::LayerList {
         let mut layers = self.DetachLayers();
         let id = layers.LayerAt(0).id();
-        self.SetRootLayerForTesting(Some(layers.ReleaseLayerForTesting(id)), context);
+        self.SetRootLayerForTesting(Some(layers.ReleaseLayerForTesting(id).expect("root layer is resident")), context);
         layers
     }
     // Source: cc/trees/layer_tree_impl.cc:665-670.
@@ -1375,7 +1375,7 @@ impl<'main, 'main_context> compositor_tree_sync::commit_sync::CommitSyncContext
                     .unwrap()
                     .AsPictureLayerMut()
                     .unwrap()
-                    .CommitPendingRasterSource(updates, layer_context);
+                    .CommitPendingRasterSource(updates, &mut layer_context.Picture());
             }
         });
         let fractional = context.host.settings().commit_fractional_scroll_deltas();
@@ -1768,7 +1768,7 @@ impl Drop for DiscardableImageMapUpdater<'_, '_> {
                     .unwrap()
                     .AsPictureLayerMut()
                     .unwrap()
-                    .RegenerateDiscardableImageMap(layer_context);
+                    .RegenerateDiscardableImageMap(&mut layer_context.Picture());
             }
         });
         self.tree.discardable_image_map_updater_ = None;
@@ -2324,15 +2324,15 @@ impl compositor_tile::picture_layer_update::PictureLayerUpdate
     for ResidentPictureLayerUpdateAdapter<'_, '_>
 {
     fn has_valid_tile_priorities(&self) -> bool {
-        self.layer.HasValidTilePriorities(self.context)
+        self.layer.HasValidTilePrioritiesWithReadContext(&*self.context)
     }
 
     fn release_resources(&mut self) {
-        self.layer.ReleaseResources(self.context);
+        self.layer.ReleaseResources(&mut self.context.Picture());
     }
 
     fn update_tiles(&mut self) -> bool {
-        self.layer.UpdateTiles(self.context)
+        self.layer.UpdateTiles(&mut self.context.Picture())
     }
 }
 
@@ -2471,7 +2471,7 @@ impl LayerTreeImpl {
                 .property_trees_
                 .effect_tree()
                 .GetRenderSurface(id)
-                .is_some_and(|surface| surface.AncestorPropertyChanged(&self.property_trees_))
+                .is_some_and(|surface| surface.AncestorPropertyChangedForPropertyTrees(&self.property_trees_))
             {
                 self.property_trees_
                     .effect_tree_mutable()
@@ -3887,7 +3887,7 @@ impl LayerTreeImpl {
         context: &dyn crate::adapter::picture_layer_impl::PictureLayerReadContext,
     ) {
         for layer in self.layer_list_.PictureLayersWithAnimatedImages() {
-            layer.AnnotateAnimatedImages(map, context);
+            layer.AnnotateAnimatedImagesWithReadContext(map, context);
         }
     }
     pub fn NotifyLayerHasPaintWorkletsChanged(&mut self, id: i32, has: bool) {
@@ -4965,15 +4965,15 @@ impl LayerTreeImpl {
     pub fn LayersThatShouldPushProperties(
         &self,
     ) -> <cc_types::LayerList as LayerTreeLayerList>::Iter<'_> {
-        self.layer_list_.LayersThatShouldPushProperties()
+        LayerTreeLayerList::LayersThatShouldPushProperties(&self.layer_list_)
     }
     pub fn picture_layers(&self) -> <cc_types::LayerList as LayerTreeLayerList>::PictureIter<'_> {
-        self.layer_list_.PictureLayers()
+        LayerTreeLayerList::PictureLayers(&self.layer_list_)
     }
     pub fn picture_layers_with_paint_worklets(
         &self,
     ) -> <cc_types::LayerList as LayerTreeLayerList>::PictureIter<'_> {
-        self.layer_list_.PictureLayersWithWorklets()
+        LayerTreeLayerList::PictureLayersWithWorklets(&self.layer_list_)
     }
     pub fn HandleVisibilityChanged(&self) -> bool {
         self.handle_visibility_changed_

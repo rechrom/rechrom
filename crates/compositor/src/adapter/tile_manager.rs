@@ -74,7 +74,7 @@ pub(crate) trait TileManagerRasterSource<B: TileManagerTypes>: TilingRasterSourc
         Self: 'a;
     fn debug_name(&self) -> Self::DebugName<'_>;
 }
-pub(crate) trait TileManagerTypes:
+pub(crate) trait TileManagerTypes: 'static +
     PictureLayerTilingTypes<
         Resource = InUsePoolResource,
         RasterTask = dyn TileTaskImpl<RasterCompletion>,

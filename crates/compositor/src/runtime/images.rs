@@ -299,7 +299,7 @@ impl ImageController<crate::CompositorTypes> for CpuImageController {
         *has_at_raster_images = false;
         let mut index = 0;
         while index < images.len() {
-            assert!(!images[index].paint_image().IsPaintWorklet());
+            assert!(!crate::adapter::layer_tree_host_impl::HostDrawImage::paint_image(&images[index]).IsPaintWorklet());
             let result = cache.GetTaskForImageAndRef(&images[index], tracing);
             *has_at_raster_images |= result.is_at_raster_decode;
             if let Some(task) = result.task {
@@ -472,7 +472,7 @@ impl DecodedImageTracker<crate::CompositorTypes> for CpuDecodedImageTracker {
         callback: Box<dyn FnOnce(bool) + Send>,
         speculative: bool,
     ) {
-        let image_id = image.paint_image().stable_id();
+        let image_id = crate::adapter::layer_tree_host_impl::HostDrawImage::paint_image(image).stable_id();
         let state = self.state.clone();
         let origin = self.origin.clone();
         let generation = self.timer_generation.clone();
@@ -563,7 +563,7 @@ impl DecodedImageTracker<crate::CompositorTypes> for CpuDecodedImageTracker {
                 .expect("decoded image tracker lock poisoned");
             let mut requests = Vec::new();
             for image in images {
-                if let Some(lock) = state.locked.remove(&image.paint_image().stable_id()) {
+                if let Some(lock) = state.locked.remove(&crate::adapter::layer_tree_host_impl::HostDrawImage::paint_image(image).stable_id()) {
                     requests.push(lock.request);
                 }
             }
@@ -775,7 +775,7 @@ impl CheckerImageTracker<crate::CompositorTypes> for CpuCheckerImageTracker {
     // Source: cc/tiles/checker_image_tracker.cc:235-305.
     fn ShouldCheckerImage(&mut self, image: &crate::runtime::owner_types::DrawImage, tree: WhichTree) -> bool {
         self.DrainCompletions();
-        let paint = image.paint_image();
+        let paint = crate::adapter::layer_tree_host_impl::HostDrawImage::paint_image(image);
         let id = paint.stable_id();
         if !self.enable_checker_imaging || !paint.IsLazyGenerated() {
             return false;
@@ -795,8 +795,8 @@ impl CheckerImageTracker<crate::CompositorTypes> for CpuCheckerImageTracker {
         let can_checker = !paint.ShouldAnimate()
             && !paint.IsMultipart()
             && paint.IsComplete()
-            && image.EstimatedDecodedBytes() >= self.min_image_bytes_to_checker
-            && image.EstimatedDecodedBytes() <= max_bytes
+            && <crate::runtime::owner_types::DrawImage as crate::adapter::tile_manager::TileManagerDrawImage<crate::CompositorTypes>>::EstimatedDecodedBytes(image) >= self.min_image_bytes_to_checker
+            && <crate::runtime::owner_types::DrawImage as crate::adapter::tile_manager::TileManagerDrawImage<crate::CompositorTypes>>::EstimatedDecodedBytes(image) <= max_bytes
             && !self.force_disabled;
         let state = self
             .image_async_decode_state

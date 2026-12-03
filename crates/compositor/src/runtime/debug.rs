@@ -81,7 +81,7 @@ impl DebugRectContext for DebugContext<'_> {
         Self: 'a;
     type DebugLayer = crate::runtime::owner_types::Layer;
     fn layers(&self) -> Self::Layers<'_> {
-        self.state.layers.iter().map(crate::runtime::owner_types::Layer::id)
+        crate::adapter::layer_tree_impl::LayerTreeLayerList::iter(self.state.layers).map(crate::runtime::owner_types::Layer::id)
     }
     fn debug_layer(&self, id: i32) -> &crate::runtime::owner_types::Layer {
         self.state

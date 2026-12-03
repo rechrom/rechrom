@@ -4386,13 +4386,13 @@ mod source_chunk_b {
         frame: &FrameData,
         id: crate::runtime::owner_types::RenderPassId,
     ) -> Option<HostRenderPassLocation> {
-        if let Some(index) = frame.render_passes.iter().position(|pass| pass.id() == id) {
+        if let Some(index) = frame.render_passes.iter().position(|pass| pass.id == id) {
             return Some(HostRenderPassLocation::Bounded(index));
         }
         frame
             .unbounded_render_passes
             .iter()
-            .position(|pass| pass.id() == id)
+            .position(|pass| pass.id == id)
             .map(HostRenderPassLocation::Unbounded)
     }
 
@@ -4428,18 +4428,18 @@ mod source_chunk_b {
                 == kContentsRootPropertyNodeId;
             let should_draw = is_root
                 || HostDrawSurface::contributes_to_drawn_surface(surface)
-                || surface.CopyOfOutputRequired(tree.property_trees());
+                || surface.CopyOfOutputRequiredForPropertyTrees(tree.property_trees());
             let unbounded = crate::cc::layers::render_surface_impl::RenderSurfaceImpl::IsUnboundedForPropertyTrees(
                 surface,
                 tree.property_trees(),
                 self.host.settings_.enable_unbounded_element,
             );
-            let resource_id = surface.ViewTransitionElementResourceId(tree.property_trees());
+            let resource_id = surface.ViewTransitionElementResourceIdForPropertyTrees(tree.property_trees());
             compositor_draw::render_pass_build::RenderSurfacePassInfo {
                 should_draw,
                 unbounded,
                 has_capture_contributions: surface.has_view_transition_capture_contributions(),
-                resource_id: resource_id.IsValid().then_some(resource_id),
+                resource_id: resource_id.IsValid().then(|| resource_id.clone()),
             }
         }
 
@@ -4597,7 +4597,7 @@ mod source_chunk_b {
                 .effect_tree()
                 .GetRenderSurface(target)
                 .unwrap()
-                .HasCopyRequest(tree.property_trees())
+                .HasCopyRequestForPropertyTrees(tree.property_trees())
         }
 
         fn take_target_copy_requests(&mut self, target: i32) {
@@ -4871,7 +4871,7 @@ mod source_chunk_b {
             self.frame.render_passes.len()
         }
         fn pass_id(&self, pass: usize) -> crate::runtime::owner_types::RenderPassId {
-            self.frame.render_passes[pass].id()
+            self.frame.render_passes[pass].id
         }
         fn quad_count(&self, pass: usize) -> usize {
             self.frame.render_passes[pass].quad_count()
@@ -5215,7 +5215,7 @@ mod source_chunk_b {
             let viewport = self
                 .host
                 .WithActiveTree(self.context, |tree, c| tree.GetDeviceViewport(c));
-            pass.SetNew(1u64.into(), viewport, viewport, Default::default());
+            pass.SetNew(1u64.into(), viewport, viewport, &Default::default());
             self.frame.render_passes.push(pass);
         }
 
@@ -5431,7 +5431,7 @@ mod source_chunk_b {
                 .is_some()
             {
                 let root = self.frame.render_passes.last_mut().unwrap();
-                root.set_damage_rect(root.output_rect());
+                root.damage_rect = root.output_rect;
             }
         }
 
@@ -5573,7 +5573,7 @@ mod source_chunk_b {
                         .render_passes
                         .last()
                         .unwrap()
-                        .output_rect()
+                        .output_rect
                         .origin(),
                     self.debug_viewport_origin.unwrap()
                 );
@@ -12736,7 +12736,7 @@ mod source_input_host {
             self.InputLayer(layer).GetAllowedTouchAction(rect)
         }
         pub(crate) fn LayerScrollTreeIndex(&mut self, layer: &InputLayerId) -> i32 {
-            self.InputLayer(layer).impl_base().scroll_tree_index()
+            crate::adapter::layer_impl::LayerImplOwner::impl_base(self.InputLayer(layer)).scroll_tree_index()
         }
         // Source: cc/trees/property_tree.cc:2073-2100.
         pub(crate) fn CollectScrollDeltas(

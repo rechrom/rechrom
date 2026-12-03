@@ -231,7 +231,7 @@ impl DebugRectHistory {
             self.debug_rects_.push(DebugRect::FromRect(
                 DebugRectType::kSurfaceDamage,
                 MathUtil::MapEnclosingClippedRect(
-                    &surface.screen_space_transform(),
+                    surface.screen_space_transform(),
                     context.GetDamageRect(surface),
                 ),
             ));
@@ -252,7 +252,7 @@ impl DebugRectHistory {
             self.debug_rects_.push(DebugRect::FromRect(
                 DebugRectType::kScreenSpace,
                 MathUtil::MapEnclosingClippedRect(
-                    &surface.screen_space_transform(),
+                    surface.screen_space_transform(),
                     surface.content_rect(),
                 ),
             ));

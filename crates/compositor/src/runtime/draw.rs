@@ -67,7 +67,7 @@ impl PropertyTreeFeatures for DrawContext<'_> {
 // LayerTreeImpl / LayerTreeHostImpl. Layer ids resolve the resident layers.
 impl DrawContext<'_> {
     pub fn layers(&self) -> LayerIds<'_> {
-        self.state.layers.iter().map(layer_id)
+        crate::adapter::layer_tree_impl::LayerTreeLayerList::iter(self.state.layers).map(layer_id)
     }
     /// Indexed access to the same resident layer list lets mutating source
     /// loops end each read borrow before borrowing the selected layer mutably.

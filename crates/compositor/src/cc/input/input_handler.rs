@@ -2124,7 +2124,7 @@ impl InputHandler {
         C: crate::adapter::scrollbar::ScrollbarRegistrationHost + ?Sized,
     >(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut C,
         id: ElementId,
         orientation: ScrollbarOrientation,
     ) {
@@ -2136,7 +2136,7 @@ impl InputHandler {
         C: crate::adapter::scrollbar::ScrollbarRegistrationHost + ?Sized,
     >(
         &mut self,
-        host: &mut InputHost<'_>,
+        host: &mut C,
         id: ElementId,
         orientation: ScrollbarOrientation,
     ) {

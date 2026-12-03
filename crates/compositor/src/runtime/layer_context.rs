@@ -233,6 +233,17 @@ pub struct PictureContext<'a> {
     pub services: &'a mut dyn PictureLayerImplServices,
     pub tiling: &'a mut dyn PictureLayerImplTilingEnvironment,
 }
+impl PictureContext<'_> {
+    // The PictureLayerImpl view of this layer context (the same borrowed tree,
+    // services and tiling environment).
+    pub fn Picture(&mut self) -> PictureLayerImplContext<'_> {
+        PictureLayerImplContext {
+            tree: &mut self.tree,
+            services: self.services,
+            tiling: self.tiling,
+        }
+    }
+}
 impl PictureLayerReadContext for PictureContext<'_> {
     fn IsRecycleTree(&self) -> bool {
         self.tree.IsRecycleTree()
