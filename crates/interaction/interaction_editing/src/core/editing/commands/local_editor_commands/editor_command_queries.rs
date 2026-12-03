@@ -9,7 +9,7 @@ use crate::core::editing::{
     commands::{
         editor_command_table::*,
         paragraph_editing_context::{EditResult, EditingAborted},
-        style_commands::{self, StyleCommandQueryContext},
+        style_commands,
     },
 };
 
@@ -30,26 +30,27 @@ impl CommandQuery<'_> {
             .map_err(|_| EditingAborted)
     }
 }
-impl DocumentCommandContext for CommandQuery<'_> {
-    fn DocumentNode(&self) -> u64 {
+/// editing_commands_utilities.cc TidyUpHtmlStructure's document leaves.
+impl CommandQuery<'_> {
+    pub(crate) fn DocumentNode(&self) -> u64 {
         self.0.Document().borrow().GetDocument().RootHandle().Id()
     }
-    fn DocumentElement(&self) -> Option<u64> {
+    pub(crate) fn DocumentElement(&self) -> Option<u64> {
         let owner = self.0.Document().borrow();
         let d = owner.GetDocument();
         Some(d.Node(d.DocumentElement()?).Id())
     }
-    fn IsEditable(&self, node: u64) -> bool {
+    pub(crate) fn IsEditable(&self, node: u64) -> bool {
         foundation::editable::IsEditable(
             &dom::persistent_document::DOMEditableFacts(self.0.Document().borrow().GetDocument()),
             node,
             Default::default(),
         )
     }
-    fn IsHTMLElement(&self, node: u64, tag: &str) -> bool {
+    pub(crate) fn IsHTMLElement(&self, node: u64, tag: &str) -> bool {
         self.IsTag(node, tag)
     }
-    fn CreateHTMLElement(&self, tag: &str) -> Result<u64, &'static str> {
+    pub(crate) fn CreateHTMLElement(&self, tag: &str) -> Result<u64, &'static str> {
         let node = self.0.Document().borrow().GetDocument().NextNodeId();
         let name = foundation::QualifiedName::new(
             Default::default(),
@@ -73,48 +74,49 @@ impl DocumentCommandContext for CommandQuery<'_> {
             .map(|_| node)
             .ok_or("Document command element mutation")
     }
-    fn AppendChild(&self, parent: u64, child: u64) -> Result<(), &'static str> {
+    pub(crate) fn AppendChild(&self, parent: u64, child: u64) -> Result<(), &'static str> {
         (self.0.EditorCommandMutationEmitter())(&dom::dom_mutation::DOMMutation {
             mutation_type: dom::dom_mutation::DOMMutationType::kAppendChild,
             target_node_id: parent,
             child_node_id: child,
             ..Default::default()
         });
-        if StyleCommandQueryContext::Parent(self, child) == Some(parent) {
+        if self.Parent(child) == Some(parent) {
             Ok(())
         } else {
             Err("Document command append mutation")
         }
     }
 }
-impl StyleCommandQueryContext for CommandQuery<'_> {
-    fn IsTag(&self, node: u64, tag: &str) -> bool {
+/// style_commands.cc's state and value reads.
+impl CommandQuery<'_> {
+    pub(crate) fn IsTag(&self, node: u64, tag: &str) -> bool {
         let owner = self.0.Document().borrow();
         let d = owner.GetDocument();
         d.FindNodeById(node)
             .is_some_and(|i| d.Node(i).IsHTMLElement(tag))
     }
-    fn RootEditableElement(&self, node: u64) -> Option<u64> {
+    pub(crate) fn RootEditableElement(&self, node: u64) -> Option<u64> {
         foundation::editable::RootEditableElement(
             &dom::persistent_document::DOMEditableFacts(self.0.Document().borrow().GetDocument()),
             node,
             Default::default(),
         )
     }
-    fn HasActiveEditContext(&self) -> bool {
+    pub(crate) fn HasActiveEditContext(&self) -> bool {
         self.0
             .InputMethodState()
             .as_ref()
             .is_some_and(|s| s.GetActiveEditContext().is_some())
     }
-    fn ShouldStyleWithCss(&self) -> bool {
+    pub(crate) fn ShouldStyleWithCss(&self) -> bool {
         self.0
             .EditingOwners()
             .ime_typing
             .editor
             .ShouldStyleWithCss()
     }
-    fn ToggleBasedOnStart(&self) -> bool {
+    pub(crate) fn ToggleBasedOnStart(&self) -> bool {
         self.0
             .FrameSelection()
             .InteractionTextSettings()
@@ -123,7 +125,7 @@ impl StyleCommandQueryContext for CommandQuery<'_> {
                     .ShouldToggleStyleBasedOnStartOfSelection()
             })
     }
-    fn Selection(&self) -> Option<(u64, u64, bool)> {
+    pub(crate) fn Selection(&self) -> Option<(u64, u64, bool)> {
         let selection = self
             .0
             .FrameSelection()
@@ -152,7 +154,7 @@ impl StyleCommandQueryContext for CommandQuery<'_> {
             .unwrap_or(start.node_id);
         Some((start_node, end.node_id, selection.anchor == selection.focus))
     }
-    fn NextNode(&self, node: u64) -> Option<u64> {
+    pub(crate) fn NextNode(&self, node: u64) -> Option<u64> {
         let owner = self.0.Document().borrow();
         let d = owner.GetDocument();
         let mut index = d.FindNodeById(node)?;
@@ -172,25 +174,25 @@ impl StyleCommandQueryContext for CommandQuery<'_> {
         }
         None
     }
-    fn Parent(&self, node: u64) -> Option<u64> {
+    pub(crate) fn Parent(&self, node: u64) -> Option<u64> {
         let owner = self.0.Document().borrow();
         let d = owner.GetDocument();
         Some(d.Node(d.Node(d.FindNodeById(node)?).Parent()?).Id())
     }
-    fn IsText(&self, node: u64) -> bool {
+    pub(crate) fn IsText(&self, node: u64) -> bool {
         let owner = self.0.Document().borrow();
         let d = owner.GetDocument();
         d.FindNodeById(node)
             .is_some_and(|i| d.Node(i).Type() == dom::DOMNodeType::kText)
     }
-    fn IsStyledElement(&self, node: u64) -> bool {
+    pub(crate) fn IsStyledElement(&self, node: u64) -> bool {
         let owner = self.0.Document().borrow();
         let d = owner.GetDocument();
         d.FindNodeById(node).is_some_and(|i| {
             d.Node(i).Type() == dom::DOMNodeType::kElement && d.ResolvedStyleFor(i).is_some()
         })
     }
-    fn HasEditableLayout(&self, node: u64) -> bool {
+    pub(crate) fn HasEditableLayout(&self, node: u64) -> bool {
         self.0.FrameSelection().HasLayoutObject(node)
             && foundation::editable::IsEditable(
                 &dom::persistent_document::DOMEditableFacts(self.0.Document().borrow().GetDocument()),
@@ -198,10 +200,10 @@ impl StyleCommandQueryContext for CommandQuery<'_> {
                 Default::default(),
             )
     }
-    fn IsBlock(&self, node: u64) -> bool {
+    pub(crate) fn IsBlock(&self, node: u64) -> bool {
         matches!(self.0.FrameSelection().CompositionText(Q::StructuralNode(node)), Some(R::StructuralNode(facts)) if facts.block)
     }
-    fn Present(&self, node: u64, property: P, value: V, typing: bool) -> EditResult<bool> {
+    pub(crate) fn Present(&self, node: u64, property: P, value: V, typing: bool) -> EditResult<bool> {
         let Out::Declaration(declaration) = self.Apply(Op::Create {
             properties: vec![(property, EditingStylePropertyValue::Identifier(value))],
         })?
@@ -217,7 +219,7 @@ impl StyleCommandQueryContext for CommandQuery<'_> {
             _ => Err(EditingAborted),
         }
     }
-    fn Value(&self, node: u64, property: P) -> EditResult<String> {
+    pub(crate) fn Value(&self, node: u64, property: P) -> EditResult<String> {
         match self.Apply(Op::CommandValue {
             node_id: node,
             property,
@@ -227,7 +229,7 @@ impl StyleCommandQueryContext for CommandQuery<'_> {
             _ => Err(EditingAborted),
         }
     }
-    fn Bidi(&self, node: u64) -> EditResult<(V, Option<foundation::TextDirection>)> {
+    pub(crate) fn Bidi(&self, node: u64) -> EditResult<(V, Option<foundation::TextDirection>)> {
         match self.Apply(Op::Bidi { node_id: node })? {
             Out::Bidi {
                 unicode_bidi,
@@ -236,7 +238,7 @@ impl StyleCommandQueryContext for CommandQuery<'_> {
             _ => Err(EditingAborted),
         }
     }
-    fn TypingDirection(&self) -> EditResult<Option<Option<foundation::TextDirection>>> {
+    pub(crate) fn TypingDirection(&self) -> EditResult<Option<Option<foundation::TextDirection>>> {
         let Some(declaration) = self.Typing() else {
             return Ok(None);
         };
@@ -246,27 +248,25 @@ impl StyleCommandQueryContext for CommandQuery<'_> {
         }
     }
 }
-impl EditorCommandQueryContext for CommandQuery<'_> {
-    fn PasteSupported(&self) -> bool {
+/// EditorCommand::IsSupported / IsEnabled / CanExecute reads.
+impl CommandQuery<'_> {
+    pub(crate) fn PasteSupported(&self) -> bool {
         super::clipboard_commands::CanReadClipboard(self.0, EditorCommandSource::kDom)
     }
-    fn CanReadClipboard(&self, source: EditorCommandSource) -> bool {
+    pub(crate) fn CanReadClipboard(&self, source: EditorCommandSource) -> bool {
         super::clipboard_commands::CanReadClipboard(self.0, source)
     }
-    fn CanWriteClipboard(&self, source: EditorCommandSource) -> bool {
+    pub(crate) fn CanWriteClipboard(&self, source: EditorCommandSource) -> bool {
         super::clipboard_commands::CanWriteClipboard(self.0, source)
     }
-    fn ClipboardEnabled(
+    pub(crate) fn ClipboardEnabled(
         &self,
         function: EnabledFunction,
         source: EditorCommandSource,
     ) -> Result<bool, &'static str> {
         super::clipboard_commands::IsEnabled(self.0, function, source)
     }
-    fn HasActiveEditContext(&self) -> bool {
-        StyleCommandQueryContext::HasActiveEditContext(self)
-    }
-    fn SelectionHasFocus(&self) -> bool {
+    pub(crate) fn SelectionHasFocus(&self) -> bool {
         matches!(
             self.0.FrameSelection().CompositionText(Q::SelectionFocus {
                 selection: self.0.FrameSelection().Current(),
@@ -275,31 +275,31 @@ impl EditorCommandQueryContext for CommandQuery<'_> {
             Some(R::SelectionFocus(true))
         )
     }
-    fn IsCaret(&self) -> bool {
+    pub(crate) fn IsCaret(&self) -> bool {
         self.0
             .FrameSelection()
             .CreateVisibleSelection(self.0.FrameSelection().Current())
             .is_some_and(|s| s.anchor == s.focus)
     }
-    fn IsRange(&self) -> bool {
+    pub(crate) fn IsRange(&self) -> bool {
         self.0
             .FrameSelection()
             .CreateVisibleSelection(self.0.FrameSelection().Current())
             .is_some_and(|s| s.anchor != s.focus)
     }
-    fn CanEdit(&self) -> bool {
+    pub(crate) fn CanEdit(&self) -> bool {
         self.0
             .FrameSelection()
             .VisibleSelectionRootEditableElement()
             .is_some()
     }
-    fn CanEditRichly(&self) -> bool {
+    pub(crate) fn CanEditRichly(&self) -> bool {
         self.CanEdit() && crate::core::editing::ime::local_input_method_controller::PasteCanEditRichly(self.0)
     }
-    fn HasMark(&self) -> bool {
+    pub(crate) fn HasMark(&self) -> bool {
         self.0.EditingOwners().ime_typing.editor.Mark().is_some()
     }
-    fn CanUndo(&self) -> bool {
+    pub(crate) fn CanUndo(&self) -> bool {
         self.0
             .EditingOwners()
             .ime_typing
@@ -307,7 +307,7 @@ impl EditorCommandQueryContext for CommandQuery<'_> {
             .GetUndoStack()
             .CanUndo()
     }
-    fn CanRedo(&self) -> bool {
+    pub(crate) fn CanRedo(&self) -> bool {
         self.0
             .EditingOwners()
             .ime_typing
@@ -315,7 +315,7 @@ impl EditorCommandQueryContext for CommandQuery<'_> {
             .GetUndoStack()
             .CanRedo()
     }
-    fn SelectAllEnabled(&self, source: EditorCommandSource) -> Result<bool, &'static str> {
+    pub(crate) fn SelectAllEnabled(&self, source: EditorCommandSource) -> Result<bool, &'static str> {
         match self.0.FrameSelection().CompositionText(Q::SelectAllFacts { selection: self.0.FrameSelection().Current(), focused: self.0.KeyboardState().borrow().focused_element.map(dom::Element::Id) }) {
             Some(R::SelectAllFacts(facts)) => Ok(crate::core::editing::frame_selection_select_all::EnabledSelectAllForSource(&facts, if source == EditorCommandSource::kDom { crate::core::editing::set_selection_options::SetSelectionBy::kSystem } else { crate::core::editing::set_selection_options::SetSelectionBy::kUser })),
             _ => Err("resident SelectAll geometry"),

@@ -14,15 +14,7 @@ pub enum EditingTriState {
     kMixed,
 }
 /// editing_commands_utilities.cc:659-706. Mutation leaves retain the live DOM.
-pub trait DocumentCommandContext {
-    fn DocumentNode(&self) -> u64;
-    fn DocumentElement(&self) -> Option<u64>;
-    fn IsEditable(&self, node: u64) -> bool;
-    fn IsHTMLElement(&self, node: u64, tag: &str) -> bool;
-    fn CreateHTMLElement(&self, tag: &str) -> Result<u64, &'static str>;
-    fn AppendChild(&self, parent: u64, child: u64) -> Result<(), &'static str>;
-}
-pub fn TidyUpHtmlStructure<C: DocumentCommandContext>(c: &C) -> Result<(), &'static str> {
+pub fn TidyUpHtmlStructure(c: &super::local_editor_commands::editor_command_queries::CommandQuery<'_>) -> Result<(), &'static str> {
     let current = c.DocumentElement();
     if !c.IsEditable(c.DocumentNode()) && !current.is_some_and(|node| c.IsEditable(node)) {
         return Ok(());
@@ -402,30 +394,10 @@ pub struct EditorInternalCommand {
     pub is_text_insertion: bool,
     pub can_execute: CanExecuteFunction,
 }
-pub trait EditorCommandQueryContext {
-    fn PasteSupported(&self) -> bool;
-    fn ClipboardEnabled(
-        &self,
-        function: EnabledFunction,
-        source: EditorCommandSource,
-    ) -> Result<bool, &'static str>;
-    fn CanReadClipboard(&self, source: EditorCommandSource) -> bool;
-    fn CanWriteClipboard(&self, source: EditorCommandSource) -> bool;
-    fn HasActiveEditContext(&self) -> bool;
-    fn SelectionHasFocus(&self) -> bool;
-    fn IsCaret(&self) -> bool;
-    fn IsRange(&self) -> bool;
-    fn CanEdit(&self) -> bool;
-    fn CanEditRichly(&self) -> bool;
-    fn HasMark(&self) -> bool;
-    fn CanUndo(&self) -> bool;
-    fn CanRedo(&self) -> bool;
-    fn SelectAllEnabled(&self, source: EditorCommandSource) -> Result<bool, &'static str>;
-}
 impl EditorInternalCommand {
-    pub fn IsSupported<C: EditorCommandQueryContext>(
+    pub fn IsSupported(
         &self,
-        c: &C,
+        c: &super::local_editor_commands::editor_command_queries::CommandQuery<'_>,
         source: EditorCommandSource,
     ) -> bool {
         source == EditorCommandSource::kMenuOrKeyBinding
@@ -435,9 +407,9 @@ impl EditorInternalCommand {
                 SupportFunction::ClipboardCommands_PasteSupported => c.PasteSupported(),
             }
     }
-    pub fn IsEnabled<C: EditorCommandQueryContext>(
+    pub fn IsEnabled(
         &self,
-        c: &C,
+        c: &super::local_editor_commands::editor_command_queries::CommandQuery<'_>,
         source: EditorCommandSource,
     ) -> Result<bool, &'static str> {
         if !self.IsSupported(c, source) {
@@ -478,9 +450,9 @@ impl EditorInternalCommand {
             _ => false,
         })
     }
-    pub fn CanExecute<C: EditorCommandQueryContext>(
+    pub fn CanExecute(
         &self,
-        c: &C,
+        c: &super::local_editor_commands::editor_command_queries::CommandQuery<'_>,
         source: EditorCommandSource,
     ) -> Result<bool, &'static str> {
         if self.IsEnabled(c, source)? {
