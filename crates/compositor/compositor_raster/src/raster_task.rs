@@ -1,14 +1,18 @@
-//! Platform-neutral trace identity allocation for the canonical raster Task.
-//! The embedding supplies the existing process-wide trace-id source. This
-//! interface creates no thread, worker, scheduler, or thread pool.
+//! Platform-neutral trace identity allocation and the TRACE_EVENT scopes of
+//! the canonical raster Task, task-graph queue and TileTaskManager. The scopes
+//! are `browser_tracing` spans under this package's `compositor.raster`
+//! category. This module creates no thread, worker, scheduler, or thread pool.
 pub trait TraceTaskIdProvider {
     fn GetNextGlobalTraceId(&self) -> u64;
 }
 
-/// Live feature value consumed by cc/raster/tile_task.cc:51-62. The core owns
-/// all dependency mutation; the embedding only supplies the feature query.
-pub trait TileTaskFeatures {
-    fn PreventDuplicateImageDecodesEnabled(&self) -> bool;
+/// A cc/raster TRACE_EVENT scope (base/trace_event/trace_event.h): the
+/// span closes when the guard drops.
+pub type RasterTraceScope = browser_tracing::Span;
+
+/// TRACE_EVENT0("cc", name) under this package's trace category.
+pub fn TraceRasterScope(name: &'static str) -> RasterTraceScope {
+    browser_tracing::span("compositor.raster", name)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,43 +22,47 @@ pub enum TileTaskManagerTraceEvent {
     Shutdown,
 }
 
-/// External RAII tracing scope; the actual trace implementation lives outside
-/// compositor and its concrete Drop closes the trace scope.
-pub trait TileTaskManagerTraceScope {}
-
-/// External RAII allowance for the source's explicitly permitted blocking
-/// primitive use. This capability does not implement a wait or a thread pool.
-pub trait SyncPrimitivesAllowance {}
-
-pub trait TileTaskManagerServices {
-    fn TraceTileTaskManager(
-        &self,
-        event: TileTaskManagerTraceEvent,
-    ) -> Box<dyn TileTaskManagerTraceScope + '_>;
-    fn AllowSyncPrimitivesOutsideBlockingScope(&self) -> Box<dyn SyncPrimitivesAllowance + '_>;
+// Source: cc/tiles/tile_task_manager.cc:38-41,49-67,69-79 (the TRACE_EVENT0
+// opening each method).
+pub fn TraceTileTaskManager(event: TileTaskManagerTraceEvent) -> RasterTraceScope {
+    TraceRasterScope(match event {
+        TileTaskManagerTraceEvent::ScheduleTasks => "TileTaskManagerImpl::ScheduleTasks",
+        TileTaskManagerTraceEvent::CheckForCompletedTasks => {
+            "TileTaskManagerImpl::CheckForCompletedTasks"
+        }
+        TileTaskManagerTraceEvent::Shutdown => "TileTaskManagerImpl::Shutdown",
+    })
 }
 
-/// The process tracing side effects used by the native task-graph queue and
-/// synchronous runner. This capability must not retain a task, graph, Page or
-/// compositor owner. The returned guards only delimit the corresponding trace.
-pub trait TaskGraphTrace: Send + Sync {
-    fn TraceWorkQueueSchedule(&self) -> Box<dyn TaskGraphScheduleTrace + '_>;
-    fn TraceSynchronousRunner(
-        &self,
-        event: SynchronousRunnerTraceEvent,
-    ) -> Box<dyn TaskGraphTraceScope + '_>;
-    fn HeapProfilerTaskExecution(&self) -> Box<dyn TaskGraphTraceScope + '_>;
-    fn TerminateSynchronousTaskFlow(&self, trace_task_id: u64);
-}
-
-pub trait TaskGraphTraceScope {}
-pub trait TaskGraphScheduleTrace {
-    fn AddFlowId(&mut self, trace_task_id: u64);
-}
 #[derive(Clone, Copy, Debug)]
 pub enum SynchronousRunnerTraceEvent {
     ScheduleTasks { num_nodes: usize, num_edges: usize },
     WaitForTasksToFinishRunning,
     CollectCompletedTasks,
     RunTask,
+}
+
+// Source: cc/raster/synchronous_task_graph_runner.cc:28-37,45-59,61-68,79-109
+// (the TRACE_EVENT opening each method; ScheduleTasks records the graph's node and edge counts).
+pub fn TraceSynchronousRunner(event: SynchronousRunnerTraceEvent) -> RasterTraceScope {
+    match event {
+        SynchronousRunnerTraceEvent::ScheduleTasks {
+            num_nodes,
+            num_edges,
+        } => {
+            let mut scope = TraceRasterScope("SynchronousTaskGraphRunner::ScheduleTasks");
+            scope.set("num_nodes", num_nodes as f64);
+            scope.set("num_edges", num_edges as f64);
+            scope
+        }
+        SynchronousRunnerTraceEvent::WaitForTasksToFinishRunning => {
+            TraceRasterScope("SynchronousTaskGraphRunner::WaitForTasksToFinishRunning")
+        }
+        SynchronousRunnerTraceEvent::CollectCompletedTasks => {
+            TraceRasterScope("SynchronousTaskGraphRunner::CollectCompletedTasks")
+        }
+        SynchronousRunnerTraceEvent::RunTask => {
+            TraceRasterScope("SynchronousTaskGraphRunner::RunTask")
+        }
+    }
 }

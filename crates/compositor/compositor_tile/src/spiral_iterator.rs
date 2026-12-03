@@ -17,8 +17,9 @@ enum Direction {
 }
 
 // Source: cc/base/spiral_iterator.h:12-67
+// around_index_rect_ is read only by the constructor (spiral_iterator.cc:
+// 23-39), which takes it from its argument; the member is not kept.
 pub struct SpiralIterator {
-    around_index_rect_: IndexRect,
     consider_index_rect_: IndexRect,
     ignore_index_rect_: IndexRect,
     index_x_: i32,
@@ -35,7 +36,6 @@ impl Default for SpiralIterator {
     // Source: cc/base/spiral_iterator.cc:13-18
     fn default() -> Self {
         Self {
-            around_index_rect_: IndexRect::new(-1, -1, -1, -1),
             consider_index_rect_: IndexRect::new(-1, -1, -1, -1),
             ignore_index_rect_: IndexRect::new(-1, -1, -1, -1),
             index_x_: -1,
@@ -59,7 +59,6 @@ impl SpiralIterator {
         ignore_index_rect: IndexRect,
     ) -> Self {
         let mut result = Self {
-            around_index_rect_: around_index_rect,
             consider_index_rect_: consider_index_rect,
             ignore_index_rect_: ignore_index_rect,
             index_x_: around_index_rect.right(),

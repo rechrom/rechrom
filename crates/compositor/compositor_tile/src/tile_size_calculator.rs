@@ -18,6 +18,10 @@ fn round_up(n: i32, multiple: i32) -> i32 {
     }
 }
 
+// The PictureLayerImpl reads of cc/layers/tile_size_calculator.cc
+// (TileSizeCalculator holds PictureLayerImpl* layer_impl_). Chromium calls them
+// concretely: the class belongs with PictureLayerImpl in compositor_layers,
+// which then drops this one-impl trait.
 pub trait TileSizeCalculatorContext {
     fn IsBackdropFilterMask(&self) -> bool;
     fn MaxTextureSize(&self) -> i32;

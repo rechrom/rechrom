@@ -1,6 +1,6 @@
 //! Typed resident dependencies of the canonical Tile owner. This module does
 //! not implement raster tasks, resources, tilings, manager state, or tracing.
-use crate::tile::{Id, Tile};
+use crate::tile::Id;
 use compositor_tree::property_types::PropertyTrace;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TileManagerId(pub u64);
@@ -89,7 +89,4 @@ pub trait TileTraceContext {
 pub trait TileIdAllocator: TileTraceContext {
     fn identity(&self) -> TileManagerId;
     fn GetUniqueTileId(&mut self) -> Id;
-}
-pub trait TileManagerContext: TileIdAllocator {
-    fn Release(&mut self, tile: &mut Tile);
 }

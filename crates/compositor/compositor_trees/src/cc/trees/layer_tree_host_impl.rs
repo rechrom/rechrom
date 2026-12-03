@@ -2578,7 +2578,6 @@ impl HostImplScrollbarClient<'_, '_> {
     }
 }
 impl ScrollbarLayerAccess for HostImplScrollbarClient<'_, '_> {
-    type Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>;
     fn Scrollbar_orientation(&mut self, layer: &InputLayerId) -> ScrollbarOrientation {
         self.Validate(layer);
         self.context
@@ -2681,7 +2680,7 @@ impl ScrollbarLayerAccess for HostImplScrollbarClient<'_, '_> {
             .services
             .Layer_Scrollbar_TrackLength(self.active_tree, layer)
     }
-    fn Scrollbar_ScreenSpaceTransform(&mut self, layer: &InputLayerId) -> Self::Transform {
+    fn Scrollbar_ScreenSpaceTransform(&mut self, layer: &InputLayerId) -> layerize_commit::transform::Transform<crate::runtime::skia::SkRegion> {
         self.Validate(layer);
         self.context
             .services
@@ -2828,9 +2827,7 @@ impl LayerTreeHostImpl {
         context: &mut HostImplContext<'_>,
         callback: impl FnOnce(
             &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
-            &mut dyn ScrollbarAnimationControllerClient<
-                Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
-            >,
+            &mut dyn ScrollbarAnimationControllerClient,
         ) -> SkRegion,
     ) -> SkRegion {
         let mut client = HostImplScrollbarClient {
@@ -2849,9 +2846,7 @@ impl LayerTreeHostImpl {
         context: &mut HostImplContext<'_>,
         callback: impl FnOnce(
             Option<&mut ScrollbarAnimationController>,
-            &mut dyn ScrollbarAnimationControllerClient<
-                Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
-            >,
+            &mut dyn ScrollbarAnimationControllerClient,
         ) -> SkRegion,
     ) -> SkRegion {
         let key = self.ScrollbarAnimationControllerElementId(element);
@@ -7694,9 +7689,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         id: ElementId,
         callback: &mut dyn FnMut(
             Option<&mut ScrollbarAnimationController>,
-            &mut dyn ScrollbarAnimationControllerClient<
-                Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
-            >,
+            &mut dyn ScrollbarAnimationControllerClient,
         ),
     ) {
         let tree = self.active_tree_.ResolveMut(receiver).unwrap();
@@ -8210,15 +8203,15 @@ impl HostImplInputTree<'_> {
 }
 
 // Source: cc/trees/layer_tree_host_impl.cc:6324-6333.
-struct HostScrollbarFlashWork<'a, T: compositor_input::scrollbar_controller_boundary::ScrollbarTransform> {
+struct HostScrollbarFlashWork<'a> {
     ids: Vec<ElementId>,
     controllers: &'a mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
     flashed: Option<&'a mut HashSet<ElementId>>,
-    client: &'a mut dyn ScrollbarAnimationControllerClient<Transform = T>,
+    client: &'a mut dyn ScrollbarAnimationControllerClient,
 }
 
-impl<T: compositor_input::scrollbar_controller_boundary::ScrollbarTransform>
-    compositor_input::scrollbar_flash::ScrollbarFlashContext for HostScrollbarFlashWork<'_, T>
+impl
+    compositor_input::scrollbar_flash::ScrollbarFlashContext for HostScrollbarFlashWork<'_>
 {
     type ElementId = ElementId;
 
@@ -8262,9 +8255,7 @@ fn FlashAllScrollbarsForHost(
     settings: &LayerTreeSettings,
     controllers: &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
     did_scroll: bool,
-    client: &mut dyn ScrollbarAnimationControllerClient<
-        Transform = impl compositor_input::scrollbar_controller_boundary::ScrollbarTransform,
-    >,
+    client: &mut dyn ScrollbarAnimationControllerClient,
 ) {
     assert!(settings.scrollbar_flash_after_any_scroll_update);
     let ids = controllers.keys().copied().collect();
@@ -8292,9 +8283,7 @@ fn MaybeFlashAllScrollbarsOnceForHost(
     flashed: &mut HashSet<ElementId>,
     tracking: ElementId,
     did_scroll: bool,
-    client: &mut dyn ScrollbarAnimationControllerClient<
-        Transform = impl compositor_input::scrollbar_controller_boundary::ScrollbarTransform,
-    >,
+    client: &mut dyn ScrollbarAnimationControllerClient,
 ) -> bool {
     assert!(settings.scrollbar_flash_once_after_scroll_update);
     let ids = controllers.keys().copied().collect();
@@ -8318,9 +8307,7 @@ fn MaybeFlashAllScrollbarsForHost(
     flashed: &mut HashSet<ElementId>,
     tracking: ElementId,
     did_scroll: bool,
-    client: &mut dyn ScrollbarAnimationControllerClient<
-        Transform = impl compositor_input::scrollbar_controller_boundary::ScrollbarTransform,
-    >,
+    client: &mut dyn ScrollbarAnimationControllerClient,
 ) -> bool {
     let mut has_tracking_element_id_flashed = false;
     if settings.scrollbar_flash_after_any_scroll_update {
@@ -8343,9 +8330,7 @@ fn OnPageScaleUpdatedForHost(
     settings: &LayerTreeSettings,
     controllers: &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
     flashed: &mut HashSet<ElementId>,
-    client: &mut dyn ScrollbarAnimationControllerClient<
-        Transform = impl compositor_input::scrollbar_controller_boundary::ScrollbarTransform,
-    >,
+    client: &mut dyn ScrollbarAnimationControllerClient,
 ) {
     if settings.scrollbar_flash_once_after_scroll_update {
         EraseFlashedScrollbarsForHost(settings, flashed);
@@ -10535,18 +10520,6 @@ pub fn TraceCpuPrioritizedTile(
             flow: &str,
         ) {
             self.0.TraceTileDeletion(category, event, id, flow)
-        }
-    }
-    impl compositor_tile::prioritized_tile_types::PrioritizedTileTraceContext
-        for Trace<'_>
-    {
-        fn SetIDRef<V: layerize_commit::property_types::PropertyTrace>(
-            &self,
-            id: compositor_tile::prioritized_tile_types::RasterSourceTraceId,
-            value: &mut V,
-            name: &str,
-        ) {
-            self.0.TraceRasterSourceIdRef(id, value, name);
         }
     }
     let tiling_id = tile

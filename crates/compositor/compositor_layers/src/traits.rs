@@ -16,7 +16,6 @@ pub use crate::cc::layers::tile_based_layer_impl::render_pass::TileBasedLayerCon
 pub use crate::cc::trees::draw_property_utils::draw_property::DrawFilters as _;
 pub use compositor_animation::paint_worklet::PaintWorkletInput as _;
 pub use layerize_commit::property_tree_services::PropertyTreeRenderSurface as _;
-pub use compositor_input::scrollbar_controller_boundary::ScrollbarTransform as _;
 pub use compositor_tile::picture_layer_tiling_types::TilingRasterSource as _;
 pub use crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplOwner as _;
 pub use compositor_tree::region_backend::SkRegionBackend as _;

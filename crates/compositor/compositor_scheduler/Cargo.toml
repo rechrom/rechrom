@@ -7,8 +7,6 @@ publish = false
 [dependencies]
 scroll_animation = { path = "../scroll_animation" }
 browser_tracing = { path = "../../tracing" }
-# LayerTreeHostId, the MicroBenchmarkController host identity.
-compositor_tree = { path = "../compositor_tree" }
 compositor_values = { path = "../compositor_values" }
 
 [dev-dependencies]

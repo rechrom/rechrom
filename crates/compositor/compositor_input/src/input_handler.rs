@@ -364,7 +364,8 @@ pub struct InputHandler {
     prevent_scroll_axis_locking_: Option<bool>,
     last_scroll_begin_state_: Option<ScrollState>,
     last_scroll_update_state_: Option<ScrollState>,
-    scroll_animating_snap_target_ids_: TargetSnapAreaElementIds,
+    // scroll_animating_snap_target_ids_ (input_handler.h:826) is unused in
+    // Chromium too; the snap targets live per animating scroller.
     snap_fling_state_: SnapFlingState,
     fling_snap_constrain_x_: Option<RangeF>,
     fling_snap_constrain_y_: Option<RangeF>,
@@ -431,7 +432,6 @@ impl InputHandler {
             prevent_scroll_axis_locking_: None,
             last_scroll_begin_state_: None,
             last_scroll_update_state_: None,
-            scroll_animating_snap_target_ids_: TargetSnapAreaElementIds::default(),
             snap_fling_state_: SnapFlingState::kNoFling,
             fling_snap_constrain_x_: None,
             fling_snap_constrain_y_: None,
@@ -2213,13 +2213,6 @@ impl InputHandler {
     ) -> Option<InputScrollNodeId> {
         host.ScrollTree_CurrentlyScrollingNode()
     }
-    // Source: cc/input/input_handler.cc:1685-1691
-    fn GetScrollTree<D: CompositorDelegateForInput>(
-        &self,
-        host: &mut D,
-    ) -> compositor_tree::LayerTreeId {
-        host.ActiveTreeId()
-    }
     // Source: cc/input/input_handler.cc:1693-1695
     fn InnerViewportScrollNode<D: CompositorDelegateForInput>(
         &self,
@@ -2234,24 +2227,10 @@ impl InputHandler {
     ) -> Option<InputScrollNodeId> {
         host.ActiveTree_OuterViewportScrollNode()
     }
-    // Source: cc/input/input_handler.cc:1701-1703
-    fn GetViewport<D: CompositorDelegateForInput>(
-        &self,
-        host: &mut D,
-    ) -> compositor_tree::LayerTreeId {
-        host.ActiveTreeId()
-    }
     // Source: cc/input/input_handler.cc:1705-1707
     fn SetNeedsCommit<D: CompositorDelegateForInput>(&self, host: &mut D) {
         let reason = host.ScrollBeginMainFrameReason();
         delegate!(host, SetNeedsCommit(reason));
-    }
-    // Source: cc/input/input_handler.cc:1709-1717
-    fn ActiveTree<D: CompositorDelegateForInput>(
-        &self,
-        host: &mut D,
-    ) -> compositor_tree::LayerTreeId {
-        host.ActiveTreeId()
     }
     // Source: cc/input/input_handler.cc:1719-1731
     fn GetTrackerTypeForScroll(&self, input: ScrollInputType) -> ScrollTrackingType {
@@ -2287,16 +2266,6 @@ impl InputHandler {
     // Rust split-borrow entry for this same single source algorithm.
     pub fn LineStepForHost<D: CompositorDelegateForInput>(host: &mut D) -> f32 {
         kPixelsPerLineStep as f32 * host.ActiveTree_painted_device_scale_factor()
-    }
-    // Source: cc/input/input_handler.cc:1753-1780
-    fn LimitDeltaToScrollerSize<D: CompositorDelegateForInput>(
-        &self,
-        host: &mut D,
-        state: &ScrollState,
-        node: &InputScrollNodeId,
-        delta: &mut Vector2dF,
-    ) {
-        Self::LimitDeltaToScrollerSizeForNode(host, state, node, delta);
     }
     // Source: cc/input/input_handler.cc:1753-1780
     fn LimitDeltaToScrollerSizeForNode<D: CompositorDelegateForInput>(

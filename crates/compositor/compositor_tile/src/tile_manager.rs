@@ -4,7 +4,7 @@
 // found in the LICENSE file.
 // Source: cc/tiles/tile_manager.h:1-59
 // Source: cc/tiles/tile_manager.cc:1-55
-use crate::{prioritized_tile_types::PrioritizedTileResidentExt, tile::Tile};
+use crate::tile::Tile;
 use compositor_resource::resource_pool::InUsePoolResource;
 use compositor_raster::completion_stats::{
     RasterCompletionTokenError,
@@ -16,7 +16,7 @@ use compositor_raster::completion_task::{
 use crate::tile_manager_policy::{
     DecideEvictionStep, DecideNoRasterWorkAction, EvictionStep, MemoryUsage, NoRasterWorkAction,
     ShouldRasterOccludedTiles as ShouldRasterOccludedTilesForPolicy, Signals,
-    TilePriorityViolatesMemoryPolicy as TilePriorityViolatesMemoryPolicyForPolicy,
+
 };
 use crate::tile_assignment::{
     AssignTileWork, TileAssignmentConfig, TileAssignmentContext,
@@ -44,7 +44,6 @@ use compositor_raster::{
     task::TaskGraph,
     tile_task::{TileTaskImpl, TileTaskRef},
 };
-pub use compositor_raster::tile_task_graph::TileTaskGraphTrace as TileManagerGraphTrace;
 use compositor_raster::tile_task_graph::{
     CompletionTasks, FinalizeCompletionGraph, InsertRasterTaskBatchWithCompletionEdges,
     InsertStandaloneDecodeTaskBatchWithCompletionEdge, RasterTaskGraphCandidate,
@@ -861,14 +860,6 @@ impl TileManager {
         state.EndDictionary();
         state
     }
-    // Source: cc/tiles/tile_manager.h:338
-    // Source: cc/tiles/tile_manager.cc:896-910
-    fn TilePriorityViolatesMemoryPolicy(
-        &self,
-        priority: &crate::tile_priority::TilePriority,
-    ) -> bool {
-        TilePriorityViolatesMemoryPolicyForPolicy(self.global_state_.memory_limit_policy, priority)
-    }
     // Source: cc/tiles/tile_manager.h:382
     // Source: cc/tiles/tile_manager.cc:2323-2326
     fn ShouldRasterOccludedTiles(&self) -> bool {
@@ -955,12 +946,12 @@ impl TileManager {
     }
 }
 
-use crate::tile_task_manager::TileTaskCompletionConsumer;
 use compositor_resource::resource_pool::ResourcePool;
 // Source: cc/tiles/tile_manager.cc:1706-1779
 // Borrow-only view of the actual owner fields needed by native completion. Both
-// the public callback and task-manager consumer execute this one source body.
-struct TileManagerCompletionParts<'m, 'c, C: TileManagerRuntime> {
+// the public callback and TileTaskManagerImpl::CheckForCompletedTasks execute
+// this one source body.
+pub(crate) struct TileManagerCompletionParts<'m, 'c, C: TileManagerRuntime> {
     identity: TileManagerId,
     prepare_tiles_count: u64,
     tiles: &'m HashMap<Id, TileId>,
@@ -1060,10 +1051,10 @@ impl<C: TileManagerRuntime> TileManagerCompletionParts<'_, '_, C> {
         }
     }
 }
-impl<C: TileManagerRuntime> TileTaskCompletionConsumer<RasterCompletion>
-    for TileManagerCompletionParts<'_, '_, C>
-{
-    fn OnRasterCompletion(&mut self, completion: RasterCompletion) {
+impl<C: TileManagerRuntime> TileManagerCompletionParts<'_, '_, C> {
+    // The raster task's completion at TileTaskManagerImpl's OnTaskCompleted
+    // point (cc/tiles/tile_manager.cc:1706-1779 via RasterTaskImpl).
+    pub(crate) fn OnRasterCompletion(&mut self, completion: RasterCompletion) {
         match ValidateRasterCompletionToken(
             &completion.token,
             &self.identity,
@@ -1093,7 +1084,7 @@ impl<C: TileManagerRuntime> TileTaskCompletionConsumer<RasterCompletion>
     }
     // Source: cc/tiles/tile_manager.cc:668-671
     // Invoked synchronously at TileTaskManager's original callback.Run point.
-    fn ExternalDependencyCompleted(&mut self, dependent: TileTaskRef<RasterCompletion>) {
+    pub(crate) fn ExternalDependencyCompleted(&mut self, dependent: TileTaskRef<RasterCompletion>) {
         self.context
             .ImageController(self.image_controller)
             .ExternalDependencyCompletedForTask(dependent);
@@ -1150,20 +1141,6 @@ impl TileManager {
             client: self.client_,
             context,
         }
-    }
-    // Source: cc/tiles/tile_manager.h:315-316
-    // Source: cc/tiles/tile_manager.cc:1190-1202
-    fn FreeResourcesForTile(
-        &mut self,
-        tile: &mut Tile,
-        context: &mut impl TileManagerRuntime,
-    ) {
-        FreeResourcesForTile(
-            tile,
-            context.ResourcePoolMutable(self.resource_pool_.expect("source resource_pool_")),
-            &mut self.num_of_tiles_with_checker_images_,
-            &mut self.pending_gpu_work_tiles_,
-        );
     }
     // Source: cc/tiles/tile_manager.h:317-319
     // Source: cc/tiles/tile_manager.cc:1204-1215
@@ -1254,7 +1231,6 @@ impl TileManager {
     // source accounting fields and live services are lent to the completion
     // consumer. No owned object is taken out or replaced for borrowing.
     fn CheckForCompletedTasks(&mut self, context: &mut impl TileManagerRuntime) {
-        let services = context.TaskManagerServices();
         let mut parts = TileManagerCompletionParts {
             identity: self.identity_,
             prepare_tiles_count: self.prepare_tiles_count_,
@@ -1273,15 +1249,14 @@ impl TileManager {
         self.tile_task_manager_
             .as_ref()
             .expect("source tile_task_manager_")
-            .CheckForCompletedTasks(services.as_ref(), &mut parts);
+            .CheckForCompletedTasks(&mut parts);
     }
     // Source: cc/tiles/tile_manager.h:115-118
     // Source: cc/tiles/tile_manager.cc:421-451
     pub fn FinishTasksAndCleanUp(&mut self, context: &mut impl TileManagerRuntime) {
         if let Some(manager) = self.tile_task_manager_.as_ref() {
             self.global_state_ = GlobalStateThatImpactsTilePriority::default();
-            let services = context.TaskManagerServices();
-            manager.Shutdown(services.as_ref());
+            manager.Shutdown();
             context
                 .RasterBufferProvider(
                     self.raster_buffer_provider_
@@ -1365,23 +1340,12 @@ impl TileManager {
             .ImageController(self.image_controller_)
             .SetImageDecodeCache(image_decode_cache);
         // The source bound ExternalDependencyCompletedForNonRasterTask is
-        // explicit in the current call-scoped completion consumer, not stored
+        // TileManagerCompletionParts::ExternalDependencyCompleted, not stored
         // as a closure with a manager backreference.
         self.tile_task_manager_ = Some(TileTaskManagerImpl::Create(
             task_graph_runner,
         ));
         self.raster_buffer_provider_ = raster_buffer_provider;
-    }
-    // Source: cc/tiles/tile_manager.h:350-351
-    // Source: cc/tiles/tile_manager.cc:668-671
-    fn ExternalDependencyCompletedForNonRasterTask(
-        &mut self,
-        dependent: TileTaskRef<RasterCompletion>,
-        context: &mut impl TileManagerRuntime,
-    ) {
-        context
-            .ImageController(self.image_controller_)
-            .ExternalDependencyCompletedForTask(dependent);
     }
     // Source: cc/tiles/tile_manager.h:344
     // Source: cc/tiles/tile_manager.cc:615-624
@@ -2097,8 +2061,9 @@ impl TileManager {
 use crate::{prioritized_tile_types::ScrollOffsetMap, tile_types::TileTraceId};
 use crate::tile_manager_services::{
     RasterImageProvider, RasterPlaybackRequest, RasterPlaybackSettings,
-    RasterPlaybackSettingsView, TileManagerRasterBuffer, WorkletImageProvider,
+    RasterPlaybackSettingsView, TileManagerRasterBuffer,
 };
+use cc_paint::CpuWorkletImageProvider as _;
 // Source: cc/tiles/tile_manager.cc:64-68
 const kUseColorEstimator: bool = true;
 // Source: cc/tiles/tile_manager.cc:70-96
@@ -2123,6 +2088,7 @@ impl RasterImageProvider for DispatchingImageProvider {
     fn GetRasterContent(&mut self, draw_image: &crate::tile_types::DrawImage) -> crate::tile_types::ScopedRasterResult {
         if draw_image.paint_image().IsPaintWorklet() {
             self.paint_worklet_image_provider_
+                .0
                 .GetPaintRecordResult(draw_image.paint_image().GetPaintWorkletInput())
         } else {
             self.playback_image_provider_.GetRasterContent(draw_image)
@@ -2541,7 +2507,7 @@ impl TileManager {
                 Arc::downgrade(&self.task_set_finished_weak_ptr_factory_),
                 callback,
             ),
-            self.raster_diagnostics_.clone(),
+            self.raster_diagnostics_.as_ref(),
         ))
     }
     // Source: cc/tiles/tile_manager.h:356-357
@@ -2597,7 +2563,7 @@ impl TileManager {
                 raster_buffer_provider,
                 tiles_that_need_to_be_rasterized.len(),
                 all_done_cb,
-                self.raster_diagnostics_.clone(),
+                self.raster_diagnostics_.as_ref(),
             ));
         let completion_tasks = CompletionTasks {
             required_for_activation: &required_for_activation_done_task,
@@ -2628,7 +2594,6 @@ impl TileManager {
             raster_candidates,
             kTileTaskPriorityBase as usize,
             completion_tasks,
-            context.GraphTrace(),
         );
         let mut completion_counts = raster_batch.completion_counts;
         let tiles_to_process_for_images = &work_to_schedule.tiles_to_process_for_images;
@@ -2678,7 +2643,6 @@ impl TileManager {
             new_locked_image_tasks.iter().cloned(),
             raster_batch.next_priority,
             &all_done_task,
-            context.GraphTrace(),
         );
         completion_counts.all += decode_batch.inserted_tasks;
         std::mem::swap(&mut self.locked_image_tasks_, &mut new_locked_image_tasks);
@@ -2692,13 +2656,11 @@ impl TileManager {
             &mut self.graph_,
             completion_tasks,
             completion_counts,
-            context.GraphTrace(),
         );
-        let services = context.TaskManagerServices();
         self.tile_task_manager_
             .as_ref()
             .expect("source tile_task_manager_")
-            .ScheduleTasks(&mut self.graph_, services.as_ref());
+            .ScheduleTasks(&mut self.graph_);
         context
             .CheckerImageTracker(self.checker_image_tracker_)
             .ScheduleImageDecodeQueue(work_to_schedule.checker_image_decode_queue);
@@ -3265,7 +3227,7 @@ fn TileActivationValue(
 
 // Safe call-scoped projection of source Tile's manager pointer. It cannot
 // escape the Create/Destroy operation and never retains a pool or owner route.
-struct TileReleaseContext<
+pub(crate) struct TileReleaseContext<
     'm,
     'c,
     C: crate::tile_manager_services::TileReleaseRuntime,
@@ -3301,10 +3263,9 @@ impl<C: crate::tile_manager_services::TileReleaseRuntime> TileIdAllocator
         self.manager.GetUniqueTileId()
     }
 }
-impl<C: crate::tile_manager_services::TileReleaseRuntime>
-    crate::tile_types::TileManagerContext for TileReleaseContext<'_, '_, C>
-{
-    fn Release(&mut self, tile: &mut Tile) {
+impl<C: crate::tile_manager_services::TileReleaseRuntime> TileReleaseContext<'_, '_, C> {
+    // Source: cc/tiles/tile.cc:40-48 (tile_manager_->Release(this)).
+    pub(crate) fn Release(&mut self, tile: &mut Tile) {
         self.manager.Release(tile, self.context);
     }
 }

@@ -16,7 +16,7 @@ use crate::cc::raster::task_graph_runner::NamespaceToken;
 use crate::cc::raster::task_graph_runner::TaskGraphRunner;
 use crate::cc::tiles::tile_manager::TileManagerCommand;
 use crate::CompositorExecutor;
-use compositor_raster::raster_task::TaskGraphTrace;
+
 use compositor_resource::resource_pool_boundary::WeakResourcePoolId;
 use compositor_tile::tile_types::TileManagerId;
 use compositor_raster::worker_dispatch::{
@@ -168,11 +168,10 @@ impl<C: 'static> ExecutorTaskGraphRunner<C> {
     pub fn new(
         executor: Arc<dyn CompositorExecutor>,
         commands: EngineTaskQueue,
-        trace: Arc<dyn TaskGraphTrace>,
         worker_limit: usize,
     ) -> Self {
         Self {
-            runner: Arc::new(SynchronousTaskGraphRunner::new(trace)),
+            runner: Arc::new(SynchronousTaskGraphRunner::new()),
             executor,
             commands,
             needs_drain: AtomicBool::new(false),

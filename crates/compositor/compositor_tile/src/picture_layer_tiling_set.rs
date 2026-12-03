@@ -1003,7 +1003,7 @@ impl PictureLayerTilingSet {
         visible_rect_in_layer_space: Rect,
         ideal_contents_scale: f32,
         current_frame_time_in_seconds: f64,
-        occlusion_in_layer_space: &Occlusion<crate::tile_types::OcclusionTransform>,
+        occlusion_in_layer_space: &Occlusion,
         can_require_tiles_for_activation: bool,
         context: &mut dyn PictureLayerTilingSetContext,
     ) -> bool {

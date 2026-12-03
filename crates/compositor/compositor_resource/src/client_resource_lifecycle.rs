@@ -4,23 +4,24 @@
 //! module owns the export counts, returned-token merge, delayed deletion and
 //! shutdown reclamation decisions that determine resource lifetime.
 
-use crate::{resource_pool_boundary::ResourceSyncToken, ResourceId};
+use crate::ResourceId;
+use viz_common::returned_resource::RasterSyncToken;
 use std::collections::HashMap;
 
-pub trait ClientResourceImport<T: ResourceSyncToken> {
+pub trait ClientResourceImport {
     fn ExportedCount(&self) -> i32;
     fn SetExportedCount(&mut self, count: i32);
     fn ReturnedLost(&self) -> bool;
     fn SetReturnedLost(&mut self, lost: bool);
     fn MarkedForDeletion(&self) -> bool;
-    fn SetReturnedSyncToken(&mut self, token: T);
+    fn SetReturnedSyncToken(&mut self, token: RasterSyncToken);
 }
 
-pub trait ReturnedClientResource<T: ResourceSyncToken> {
+pub trait ReturnedClientResource {
     fn Id(&self) -> ResourceId;
     fn Count(&self) -> i32;
     fn Lost(&self) -> bool;
-    fn SyncToken(&self) -> &T;
+    fn SyncToken(&self) -> &RasterSyncToken;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,14 +34,13 @@ pub struct ClientResourceReturnStats {
     pub lost: usize,
 }
 
-pub fn ApplyReturnedClientResources<I, T, R>(
+pub fn ApplyReturnedClientResources<I, R>(
     imports: &mut HashMap<ResourceId, I>,
     resources: impl IntoIterator<Item = R>,
 ) -> (Vec<I>, ClientResourceReturnStats)
 where
-    I: ClientResourceImport<T>,
-    T: ResourceSyncToken,
-    R: ReturnedClientResource<T>,
+    I: ClientResourceImport,
+    R: ReturnedClientResource,
 {
     let mut trace =
         browser_tracing::span("compositor.resource", "Compositor.Resource.ReceiveReturns");
@@ -96,13 +96,12 @@ pub struct ClientResourceReleaseAllStats {
     pub marked_lost: usize,
 }
 
-pub fn ReleaseAllExportedClientResources<I, T>(
+pub fn ReleaseAllExportedClientResources<I>(
     imports: &mut HashMap<ResourceId, I>,
     lose: bool,
 ) -> (Vec<I>, ClientResourceReleaseAllStats)
 where
-    I: ClientResourceImport<T>,
-    T: ResourceSyncToken,
+    I: ClientResourceImport,
 {
     let mut trace = browser_tracing::span(
         "compositor.resource",
@@ -139,10 +138,9 @@ where
     (releases, stats)
 }
 
-pub fn DrainClientResourcesForShutdown<I, T>(imports: &mut HashMap<ResourceId, I>) -> Vec<I>
+pub fn DrainClientResourcesForShutdown<I>(imports: &mut HashMap<ResourceId, I>) -> Vec<I>
 where
-    I: ClientResourceImport<T>,
-    T: ResourceSyncToken,
+    I: ClientResourceImport,
 {
     let mut trace = browser_tracing::span(
         "compositor.resource",
@@ -219,12 +217,13 @@ pub fn PrepareClientResourcesForExport<I: ExportableClientResource>(
 mod tests {
     use super::*;
 
-    #[derive(Clone, Debug, Default, PartialEq, Eq)]
-    struct Token(u64);
-    impl ResourceSyncToken for Token {
-        fn HasData(&self) -> bool {
-            self.0 != 0
-        }
+    use viz_common::returned_resource::CommandBufferNamespace;
+
+    type Token = RasterSyncToken;
+    // A sync token with data, distinguished by its release count.
+    #[allow(non_snake_case)]
+    fn Token(release_count: u64) -> RasterSyncToken {
+        RasterSyncToken::new(CommandBufferNamespace::GpuIo, 1, release_count)
     }
 
     #[derive(Debug, PartialEq, Eq)]
@@ -234,7 +233,7 @@ mod tests {
         delete: bool,
         token: Token,
     }
-    impl ClientResourceImport<Token> for Import {
+    impl ClientResourceImport for Import {
         fn ExportedCount(&self) -> i32 {
             self.exports
         }
@@ -261,7 +260,7 @@ mod tests {
         lost: bool,
         token: Token,
     }
-    impl ReturnedClientResource<Token> for Returned {
+    impl ReturnedClientResource for Returned {
         fn Id(&self) -> ResourceId {
             ResourceId(self.id)
         }
@@ -339,7 +338,7 @@ mod tests {
             (ResourceId(2), imported(2, false)),
             (ResourceId(3), imported(0, true)),
         ]);
-        let (released, stats) = ReleaseAllExportedClientResources::<_, Token>(&mut imports, true);
+        let (released, stats) = ReleaseAllExportedClientResources(&mut imports, true);
 
         assert_eq!(released.len(), 1);
         assert!(released[0].lost);
@@ -358,7 +357,7 @@ mod tests {
             (ResourceId(1), imported(1, true)),
             (ResourceId(2), imported(2, true)),
         ]);
-        let released = DrainClientResourcesForShutdown::<_, Token>(&mut imports);
+        let released = DrainClientResourcesForShutdown(&mut imports);
         assert!(imports.is_empty());
         assert_eq!(released.len(), 2);
         assert!(released.iter().all(|entry| entry.lost));

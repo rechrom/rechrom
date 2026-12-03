@@ -828,7 +828,8 @@ impl ScrollbarController {
         scrollbar_part: ScrollbarPart,
         jump_key_modifier: bool,
     ) -> f32 {
-        let mut scroll_delta = 0.;
+        // float scroll_delta = 0; every switch arm assigns it.
+        let scroll_delta: f32;
         match scrollbar_part {
             ScrollbarPart::kBackButton | ScrollbarPart::kForwardButton => {
                 scroll_delta = kPixelsPerLineStep as f32 * self.ScreenSpaceScaleFactor(host);
@@ -877,12 +878,16 @@ impl ScrollbarController {
             *clipped = true;
             return PointF::new(0., 0.);
         };
-        let mut inverse_screen_space_transform = H::Transform::default();
+        let mut inverse_screen_space_transform = crate::compositor_input_interfaces::Transform::default();
         let scaled_screen_space_transform = host.Scrollbar_ScreenSpaceTransform(&scrollbar);
         if !scaled_screen_space_transform.GetInverse(&mut inverse_screen_space_transform) {
             return PointF::new(0., 0.);
         }
-        inverse_screen_space_transform.ProjectPoint(position_in_widget, clipped)
+        compositor_tree::math_util::MathUtil::ProjectPoint(
+            &inverse_screen_space_transform,
+            position_in_widget,
+            clipped,
+        )
     }
     // Source: cc/input/scrollbar_controller.cc:786-800
     fn GetScrollbarPartFromPointerDown<H: ScrollbarHost + ?Sized>(

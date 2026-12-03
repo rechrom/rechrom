@@ -1866,9 +1866,9 @@ impl HostImplInputEnvironmentServices
 
     fn InputBeginTrace(
         &self,
-        event: &str,
+        event: &'static str,
         fields: &[compositor_input::input_handler::InputTraceField],
-    ) -> Box<dyn crate::runtime::input::InputTraceSpan> {
+    ) -> crate::runtime::input::InputTraceSpan {
         self.input_environment.InputBeginTrace(event, fields)
     }
 

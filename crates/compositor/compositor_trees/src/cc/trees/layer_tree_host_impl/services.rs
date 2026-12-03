@@ -1599,9 +1599,9 @@ pub trait HostImplInputEnvironmentServices {
     fn InputHistogramTimes(&self, name: &str, value: compositor_scheduler::TimeDelta);
     fn InputBeginTrace(
         &self,
-        event: &str,
+        event: &'static str,
         fields: &[compositor_input::input_handler::InputTraceField],
-    ) -> Box<dyn crate::runtime::input::InputTraceSpan>;
+    ) -> crate::runtime::input::InputTraceSpan;
     fn InputInstantTrace(&self, event: &str, fields: &[compositor_input::input_handler::InputTraceField]);
 }
 
