@@ -8,13 +8,17 @@ use super::{
     layer_impl::LayerImpl,
     scrollbar_layer_impl_base::{ScrollbarLayerImplBase, ScrollbarLayerImplVirtual},
 };
-use crate::adapter::{
-    geometry::{Rect, RectF, Size},
-    layer_impl::{LayerImplContext, LayerType},
-    layer_tree_impl::{Color4f, LayerTreeId, UIResourceId},
-    scrollbar_layer_impl_base::{ScrollbarGeometryRead, ScrollbarGeometryStyle},
-    solid_color_layer_impl::SolidColorRenderPass,
-};
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::RectF;
+use layerize_commit::geometry::Size;
+use crate::cc::layers::layer_impl::context::LayerImplContext;
+use crate::cc::layers::layer_impl::context::LayerType;
+use crate::cc::layers::layer_impl::layer_tree_impl::Color4f;
+use crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeId;
+use crate::cc::layers::layer_impl::layer_tree_impl::UIResourceId;
+use crate::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryRead;
+use crate::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryStyle;
+use crate::cc::layers::solid_color_layer_impl::render_pass::SolidColorRenderPass;
 use crate::cc::{
     input::scrollbar::ScrollbarOrientation, trees::layer_tree_settings::ScrollbarAnimator,
 };
@@ -114,8 +118,8 @@ impl PaintedScrollbarLayerImpl {
     pub fn CopyPropertiesTo(
         &self,
         target: &mut Self,
-        source: &crate::adapter::layer_impl::LayerImplReadContext<'_>,
-        c: &mut crate::adapter::scrollbar_layer_impl_base::ScrollbarLayerImplContext<'_>,
+        source: &crate::cc::layers::layer_impl::context::LayerImplReadContext<'_>,
+        c: &mut crate::cc::layers::scrollbar_layer_impl_base::context::ScrollbarLayerImplContext<'_>,
     ) {
         self.base_.CopyPropertiesTo(&mut target.base_, source, c);
         target.internal_contents_scale_ = self.internal_contents_scale_;
@@ -147,9 +151,9 @@ impl PaintedScrollbarLayerImpl {
             return;
         }
         let scaled =
-            crate::adapter::geometry::ScaleToEnclosingRect(thumb, self.internal_contents_scale_);
+            layerize_commit::geometry::ScaleToEnclosingRect(thumb, self.internal_contents_scale_);
         let scaled_visible =
-            crate::adapter::geometry::ScaleToEnclosingRect(visible, self.internal_contents_scale_);
+            layerize_commit::geometry::ScaleToEnclosingRect(visible, self.internal_contents_scale_);
         let state = pass.CreateAndAppendSharedQuadState();
         self.base().PopulateScaledSharedQuadState(
             pass.SharedQuadStateMutable(state),
@@ -157,7 +161,7 @@ impl PaintedScrollbarLayerImpl {
             false,
             c,
         );
-        use crate::adapter::layer_impl::LayerImplSharedQuadState as _;
+        use crate::cc::layers::layer_impl::context::LayerImplSharedQuadState as _;
         pass.SharedQuadStateMutable(state)
             .MultiplyOpacity(self.painted_opacity_);
         let resource_size = c.tree.GetUIResourceSize(self.thumb_ui_resource_id_);

@@ -5,17 +5,13 @@ use super::{
     host_owners::{ClientResourceProviderBackend, PoolReleaseClient as PoolReleaseBackend},
     resources::{RasterReturnedResource, RasterSyncToken, RasterTransferableResource},
 };
-use crate::{
-    adapter::{
-        layer_tree_host_impl::{
-            HostSharedImageInterfaceId, HostUIResourceProvider, HostUIResourceReleaseClient,
-            HostUIResourceReleaseTask,
-        },
-        layer_tree_impl::ResourceId,
-    },
-    cc::resources::resource_pool::ResourcePool,
-    CompositorTypes,
-};
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostSharedImageInterfaceId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostUIResourceProvider;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostUIResourceReleaseClient;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostUIResourceReleaseTask;
+use compositor_trees::cc::trees::layer_tree_impl::services::ResourceId;
+use crate::cc::resources::resource_pool::ResourcePool;
+use crate::CompositorTypes;
 use compositor_resource::resource_pool_boundary::{
     ResourcePoolId, ResourcePoolReleaseCallback, ResourceSyncToken,
 };
@@ -90,9 +86,9 @@ struct ProviderState {
 // These are the original provider's runner/callback leases, shared by its
 // clones alongside the one resident import table, never another provider.
 struct ReleaseCapabilities {
-    flush: crate::adapter::task_runner::RepeatingClosure,
-    main: Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>,
-    impl_runner: Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>,
+    flush: compositor_values::task_runner::RepeatingClosure,
+    main: Arc<dyn compositor_values::task_runner::SequencedTaskRunner>,
+    impl_runner: Arc<dyn compositor_values::task_runner::SequencedTaskRunner>,
     threaded_release_callbacks_supported: bool,
 }
 #[derive(Clone)]
@@ -111,11 +107,11 @@ impl RasterClientResources {
     }
     pub(crate) fn ConfigureReleaseCapabilities(
         &self,
-        main_id: crate::adapter::layer_tree_host_impl::HostImplTaskRunnerId,
-        impl_id: crate::adapter::layer_tree_host_impl::HostImplTaskRunnerId,
-        main: Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>,
-        impl_runner: Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>,
-        flush: crate::adapter::task_runner::RepeatingClosure,
+        main_id: compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplTaskRunnerId,
+        impl_id: compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplTaskRunnerId,
+        main: Arc<dyn compositor_values::task_runner::SequencedTaskRunner>,
+        impl_runner: Arc<dyn compositor_values::task_runner::SequencedTaskRunner>,
+        flush: compositor_values::task_runner::RepeatingClosure,
     ) {
         let mut state = self.0.lock().expect("native client resource provider");
         assert!(
@@ -276,7 +272,7 @@ impl ClientResourceProviderBackend for RasterClientResources {
     fn CreateScopedBatchResourcesRelease(
         &mut self,
         enabled: bool,
-    ) -> Box<dyn crate::adapter::client_layer_tree_host_impl::ClientBatchResourceRelease> {
+    ) -> Box<dyn compositor_trees::cc::trees::client_layer_tree_host_impl::services::ClientBatchResourceRelease> {
         self.0
             .lock()
             .expect("native client resources")
@@ -369,7 +365,7 @@ impl PoolReleaseBackend for ResidentPoolRelease<'_> {
 // its ImportResource call sites. There are no main-thread release callbacks to
 // flush; the same provider's batch flag still resets at source scope exit.
 struct BatchResourceRelease(RasterClientResources);
-impl crate::adapter::client_layer_tree_host_impl::ClientBatchResourceRelease
+impl compositor_trees::cc::trees::client_layer_tree_host_impl::services::ClientBatchResourceRelease
     for BatchResourceRelease
 {
 }

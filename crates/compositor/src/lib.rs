@@ -27,7 +27,7 @@
 
 // The cc classes live in `compositor_trees`; the facade runs them under the
 // same module paths.
-pub(crate) use compositor_trees::{adapter, cc};
+pub(crate) use compositor_trees::cc;
 // Package attribution of compositor performance traces.
 pub use compositor_trees::performance;
 pub(crate) mod runtime;

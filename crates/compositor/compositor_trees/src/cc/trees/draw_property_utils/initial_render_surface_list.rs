@@ -5,7 +5,7 @@
 //! is the borrow split of the draw context and the live property trees.
 
 use super::InitialRenderSurfaceAdapter;
-use crate::adapter::property_types::ViewTransitionElementResourceId;
+use layerize_commit::property_types::ViewTransitionElementResourceId;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

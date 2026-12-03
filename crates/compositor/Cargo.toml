@@ -11,6 +11,7 @@ chromeos = ["compositor_values/chromeos", "compositor_trees/chromeos"]
 [dependencies]
 layerize_commit = { path = "../layerize/layerize_commit" }
 compositor_trees = { path = "compositor_trees" }
+compositor_layers = { path = "compositor_layers" }
 compositor_tree = { path = "compositor_tree" }
 compositor_tile = { path = "compositor_tile" }
 compositor_draw = { path = "compositor_draw" }

@@ -3,13 +3,12 @@
 //! playback creates and reuses a mip-sized allocation. True no-cache images keep
 //! GetSwSkImage pixels. Unsupported color conversion remains a typed failure.
 use super::{host_owners::*, images::*, paint::*, resources::RasterColorSpace};
-use crate::{
-    adapter::{
-        geometry::{Size, SizeF, Vector2dF},
-        layer_tree_host_impl::HostImplImageDecodeCache,
-    },
-    cc::{raster::tile_task::TileTaskRef, tiles::tile_manager::RasterCompletion},
-};
+use layerize_commit::geometry::Size;
+use layerize_commit::geometry::SizeF;
+use layerize_commit::geometry::Vector2dF;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplImageDecodeCache;
+use crate::cc::raster::tile_task::TileTaskRef;
+use crate::cc::tiles::tile_manager::RasterCompletion;
 use compositor_resource::resource_types::SharedImageFormat;
 use compositor_tile::tile_manager_services::{ImageDecodeCacheId, ImageTracingInfo};
 use std::{
@@ -133,7 +132,7 @@ impl CpuDecodedImageLease for SoftwareImageLease {
 enum SoftwareRasterPlan {
     Original,
     SubrectAndScale {
-        source_rect: crate::adapter::geometry::Rect,
+        source_rect: layerize_commit::geometry::Rect,
         target_size: Size,
         scale_adjustment: SizeF,
         src_rect_offset: Vector2dF,
@@ -153,14 +152,14 @@ fn RasterPlan(image: &CpuDrawImage) -> SoftwareRasterPlan {
 
 fn RasterPlanFor(
     source_size: Size,
-    mut source_rect: crate::adapter::geometry::Rect,
+    mut source_rect: layerize_commit::geometry::Rect,
     filter_quality: CpuFilterQuality,
-    scale: crate::adapter::geometry::Vector2dF,
+    scale: layerize_commit::geometry::Vector2dF,
     matrix_is_decomposable: bool,
 ) -> SoftwareRasterPlan {
     use compositor_tile::mipmap_util::MipMapUtil;
 
-    source_rect.Intersect(crate::adapter::geometry::Rect::new(
+    source_rect.Intersect(layerize_commit::geometry::Rect::new(
         0,
         0,
         source_size.width(),
@@ -210,7 +209,7 @@ fn IsExactMipScale(source_size: Size, target_size: Size) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct ScaledImageKey {
-    stable_id: crate::adapter::image_animation::PaintImageId,
+    stable_id: compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId,
     frame_index: usize,
     source_allocation: usize,
     source_x: i32,
@@ -272,7 +271,7 @@ impl ScaledImageCache {
 fn GenerateScaledImage(
     source: Arc<Vec<u8>>,
     source_size: Size,
-    source_rect: crate::adapter::geometry::Rect,
+    source_rect: layerize_commit::geometry::Rect,
     target_size: Size,
     scale_adjustment: SizeF,
     src_rect_offset: Vector2dF,
@@ -612,7 +611,8 @@ fn ClosestColorType(format: SharedImageFormat) -> SkColorType {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapter::geometry::{Rect, Vector2dF};
+    use layerize_commit::geometry::Rect;
+    use layerize_commit::geometry::Vector2dF;
 
     #[test]
     fn minified_156_by_96_input_selects_the_source_mip_level() {

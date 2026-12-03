@@ -6,11 +6,11 @@ use super::{
     metadata::CompositorFrameMetadata,
     resource_events::{ResourceEffect, ResourceEffects},
 };
-use crate::{
-    adapter::time::TimeTicks,
-    cc::trees::swap_promise::{DidNotSwapAction, DidNotSwapReason, SwapPromise as Promise},
-    CompositorTypes,
-};
+use compositor_scheduler::TimeTicks;
+use crate::cc::trees::swap_promise::DidNotSwapAction;
+use crate::cc::trees::swap_promise::DidNotSwapReason;
+use crate::cc::trees::swap_promise::SwapPromise as Promise;
+use crate::CompositorTypes;
 use std::sync::Arc;
 struct ReportTimeSwapPromise {
     request: u64,

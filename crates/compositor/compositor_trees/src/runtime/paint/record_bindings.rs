@@ -4,25 +4,23 @@
 //! the PictureLayer NodeInfo facet). The values are shared by both halves; the
 //! traits are compositor-local, so their impls live here.
 use super::{CpuDrawImage, CpuPaintImage, WorkletPropertyKey, WorkletPropertyValue};
-use crate::adapter::{
-    geometry::Rect,
-    layer_tree_host_impl::ContentColorUsage,
-};
+use layerize_commit::geometry::Rect;
+use crate::cc::trees::layer_tree_host_impl::services::ContentColorUsage;
 
-impl crate::adapter::layer_tree_host_impl::HostPaintImage for CpuPaintImage {
-    fn stable_id(&self) -> crate::adapter::image_animation::PaintImageId {
+impl crate::cc::trees::layer_tree_host_impl::services::HostPaintImage for CpuPaintImage {
+    fn stable_id(&self) -> compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId {
         self.0.stable_id()
     }
     fn ShouldAnimate(&self) -> bool {
         self.0.ShouldAnimate()
     }
 }
-impl crate::adapter::layer_tree_host_impl::HostDecodePaintImage for CpuPaintImage {
+impl crate::cc::trees::layer_tree_host_impl::services::HostDecodePaintImage for CpuPaintImage {
     fn GetContentColorUsage(&self) -> ContentColorUsage {
         self.0.ContentColorUsage()
     }
 }
-impl crate::adapter::layer_tree_host_impl::HostDrawImage for CpuDrawImage {
+impl crate::cc::trees::layer_tree_host_impl::services::HostDrawImage for CpuDrawImage {
     type PaintImage = CpuPaintImage;
     fn paint_image(&self) -> &CpuPaintImage {
         &self.image

@@ -1,32 +1,26 @@
 //! Source scrollbar virtual dispatch on the actual resident selected layer.
 //! No layer/tree handle carries state; every operation borrows the current LTI.
 use super::{engine_factory::FactoryCapabilities, layer::CompositorLayer};
-use crate::{
-    adapter::{
-        geometry::{PointF, Rect, Size},
-        input_handler::InputLayerId,
-        input_types::ElementId,
-        layer_impl::LayerImplPushContext,
-        layer_tree_host_impl::HostImplLayerServices,
-        layer_tree_impl::{LayerTreeId, PropertyTreesFor},
-        scrollbar_layer_impl_base::{
-            ScrollbarGeometryRead, ScrollbarGeometryStyle, ScrollbarOpacityContext,
-        },
-    },
-    cc::{
-        input::scrollbar::{ScrollbarOrientation, ScrollbarPart},
-        layers::{
-            scrollbar_layer_impl_base::{
-                ScrollbarLayerImplBase, ScrollbarLayerImplOwner,
-            },
-            solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImpl,
-        },
-        trees::{
-            layer_tree_impl::LayerTreeImpl,
-            layer_tree_settings::{LayerTreeSettings, ScrollbarAnimator},
-        },
-    },
-};
+use layerize_commit::geometry::PointF;
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::Size;
+use compositor_input::input_types::InputLayerId;
+use compositor_input::input_types::ElementId;
+use compositor_layers::cc::layers::layer_impl::context::LayerImplPushContext;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplLayerServices;
+use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeId;
+use compositor_trees::cc::trees::layer_tree_impl::services::PropertyTreesFor;
+use compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryRead;
+use compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryStyle;
+use compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarOpacityContext;
+use crate::cc::input::scrollbar::ScrollbarOrientation;
+use crate::cc::input::scrollbar::ScrollbarPart;
+use crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase;
+use crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplOwner;
+use crate::cc::layers::solid_color_scrollbar_layer_impl::SolidColorScrollbarLayerImpl;
+use crate::cc::trees::layer_tree_impl::LayerTreeImpl;
+use crate::cc::trees::layer_tree_settings::LayerTreeSettings;
+use crate::cc::trees::layer_tree_settings::ScrollbarAnimator;
 use std::{collections::BTreeSet, sync::Arc};
 
 pub(crate) struct ScrollbarLayerServices {

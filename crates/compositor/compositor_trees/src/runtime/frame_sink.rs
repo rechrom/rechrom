@@ -1,6 +1,7 @@
 //! Injected native frame transport. The wrapper is the actual external sink
 //! allocation; it contains no Host/Page reference and creates no window or Viz.
-use crate::adapter::unbounded::{FrameSink as FrameSinkTransport, UnboundedTypes};
+use compositor_draw::unbounded::FrameSink as FrameSinkTransport;
+use compositor_draw::unbounded::UnboundedTypes;
 
 /// Native Bind registers only the source client identity. Future callbacks are
 /// delivered by the Page with a fresh live owner context; this object never
@@ -17,7 +18,7 @@ impl FrameSinkTransport<crate::CompositorHostTypes> for FrameSink {
     fn BindToClient(&mut self, client: crate::runtime::host_types::UnboundedClientIdentity) -> bool {
         self.backend.BindToClient(client)
     }
-    fn SetLocalSurfaceId(&mut self, id: &crate::runtime::owner_types::LocalSurfaceId) {
+    fn SetLocalSurfaceId(&mut self, id: &compositor_values::surface_id::LocalSurfaceId) {
         self.backend.SetLocalSurfaceId(id)
     }
     fn DetachFromClient(&mut self) {

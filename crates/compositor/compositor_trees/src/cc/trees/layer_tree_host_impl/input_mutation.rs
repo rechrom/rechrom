@@ -2,8 +2,9 @@
 // (cc/trees/layer_tree_host_impl.cc InputHandler client calls).
     // Source-aligned live mutation capabilities; selected receiver is borrowed out.
     use super::*;
-    use crate::adapter::layer_tree_impl::mutation::{LayerTreeScaleHost, LayerTreeScrollHost};
-    use crate::adapter::layer_tree_impl::LayerTreeId;
+    use crate::cc::trees::layer_tree_impl::services::mutation::LayerTreeScaleHost;
+    use crate::cc::trees::layer_tree_impl::services::mutation::LayerTreeScrollHost;
+    use crate::cc::trees::layer_tree_impl::services::LayerTreeId;
     pub struct HostImplMutationFacade<'a, 'c> {
         pub core: HostImplRuntimeCore<'a>,
         pub active_tree_: HostImplTreeSlot<'a>,
@@ -140,7 +141,7 @@
             callback: impl FnOnce(
                 Option<&mut ScrollbarAnimationController>,
                 &mut dyn ScrollbarAnimationControllerClient<
-                    Transform = crate::runtime::owner_types::Transform,
+                    Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
                 >,
             ) -> SkRegion,
         ) -> SkRegion {
@@ -261,7 +262,7 @@
             callback: &mut dyn FnMut(
                 Option<&mut ScrollbarAnimationController>,
                 &mut dyn ScrollbarAnimationControllerClient<
-                    Transform = crate::runtime::owner_types::Transform,
+                    Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
                 >,
             ),
         ) {

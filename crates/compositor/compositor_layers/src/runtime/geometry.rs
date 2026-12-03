@@ -1,18 +1,21 @@
 //! Compositor-local facets of the external gfx transform value. The value
 //! type and its shared facets live in layerize_commit::transform (moved
 //! there because the commit vocabulary names it in both halves).
-use crate::adapter::{
-    geometry::{Point3F, PointF, RRectF, Rect, RectF, Vector2dF},
-    property_types::MaskFilterInfo,
-};
+use layerize_commit::geometry::Point3F;
+use layerize_commit::geometry::PointF;
+use layerize_commit::geometry::RRectF;
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::RectF;
+use layerize_commit::geometry::Vector2dF;
+use layerize_commit::property_types::MaskFilterInfo;
 pub use layerize_commit::transform::{RoundedRectTransformBackend, Transform};
 
-impl<R: RoundedRectTransformBackend> crate::adapter::draw_property::DrawTransform for Transform<R> {
+impl<R: RoundedRectTransformBackend> crate::cc::trees::draw_property_utils::draw_property::DrawTransform for Transform<R> {
     fn InverseOrIdentity(&self) -> Self {
         Self::FromSource(self.as_source().InverseOrIdentity())
     }
     fn MapRectInt(&self, rect: Rect) -> Rect {
-        crate::adapter::geometry::ToEnclosingRect(Transform::MapRect(self, RectF::from(rect)))
+        layerize_commit::geometry::ToEnclosingRect(Transform::MapRect(self, RectF::from(rect)))
     }
     fn ApplyMaskFilterInfo(&self, info: &mut MaskFilterInfo) {
         // Source: ui/gfx/geometry/mask_filter_info.cc:15-47
@@ -50,7 +53,7 @@ impl<R: RoundedRectTransformBackend> crate::adapter::draw_property::DrawTransfor
         }
     }
 }
-impl<R: RoundedRectTransformBackend> crate::adapter::layer_tree_impl::LayerTreeTransform
+impl<R: RoundedRectTransformBackend> crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeTransform
     for Transform<R>
 {
     fn MapPoint3D(&self, point: Point3F) -> Point3F {
@@ -62,7 +65,7 @@ impl<R: RoundedRectTransformBackend> crate::adapter::layer_tree_impl::LayerTreeT
         }
     }
 }
-impl<R: RoundedRectTransformBackend> crate::adapter::layer_impl::LayerImplTransform
+impl<R: RoundedRectTransformBackend> crate::cc::layers::layer_impl::context::LayerImplTransform
     for Transform<R>
 {
     fn IsIdentity(&self) -> bool {

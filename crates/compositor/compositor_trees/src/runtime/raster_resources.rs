@@ -1,18 +1,19 @@
 //! Injected resource bridge for the canonical ResourcePool/RasterBufferProvider.
 //! Only native allocation/replay capabilities live here. The source pool owns
 //! lease state and budgets; TileManager owns scheduling and completion order.
-use crate::{
-    adapter::layer_tree_impl::ResourceId,
-    cc::resources::resource_pool::{InUsePoolResource, ResourcePool},
-    CompositorRasterProvider,
-    runtime::types::{CpuCompositorTypes, CpuSkiaBackend},
-    runtime::{
-        execution::{EngineTask, EngineTaskQueue},
-        paint::TileRasterBuffer,
-        resources::{RasterBufferUsage, RasterColorSpace, RasterSharedImage},
-        skia::SkRegion,
-    },
-};
+use crate::cc::trees::layer_tree_impl::services::ResourceId;
+use crate::cc::resources::resource_pool::InUsePoolResource;
+use crate::cc::resources::resource_pool::ResourcePool;
+use crate::CompositorRasterProvider;
+use crate::runtime::types::CpuCompositorTypes;
+use crate::runtime::types::CpuSkiaBackend;
+use crate::runtime::execution::EngineTask;
+use crate::runtime::execution::EngineTaskQueue;
+use crate::runtime::paint::TileRasterBuffer;
+use crate::runtime::resources::RasterBufferUsage;
+use crate::runtime::resources::RasterColorSpace;
+use crate::runtime::resources::RasterSharedImage;
+use crate::runtime::skia::SkRegion;
 use compositor_tile::tile_manager_services::RasterBufferProvider;
 use compositor_resource::resource_pool_boundary::{
     PoolSharedImageInterface, SharedImageDescriptor, SharedImageTestDescriptor,
@@ -69,7 +70,7 @@ impl RasterPoolImages {
     }
     fn Allocate(
         &self,
-        size: crate::adapter::geometry::Size,
+        size: layerize_commit::geometry::Size,
         format: &compositor_resource::resource_types::SharedImageFormat,
         color_space: &RasterColorSpace,
     ) -> Option<RasterSharedImage> {
@@ -204,7 +205,7 @@ impl ExternalRasterBufferProvider {
     pub fn SetReadyToDrawCallback(
         &self,
         _resources: &[&InUsePoolResource],
-        _callback: crate::adapter::task_runner::OnceClosure,
+        _callback: compositor_values::task_runner::OnceClosure,
         _previous: u64,
     ) -> u64 {
         0

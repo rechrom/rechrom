@@ -17,32 +17,38 @@ use super::{
     services::{EventSink, TaskRunnerServices},
     tile_execution::TileExecution,
 };
-use crate::{
-    adapter::{
-        layer_tree_host_impl::{
-            HostDrawMode, HostFrameSinkAccess, HostFrameSinkCallbackServices,
-            HostImageDecodingMode, HostImplContextProviderId, HostImplDelegateId,
-            HostImplFrameSinkId, HostImplGServices, HostImplPostedCompositorTask,
-            HostImplResourceReturnServices, HostImplTaskRunnerId, HostImplTaskRunnerProviderId,
-            HostImplTaskRunnerServices, HostImplWeak,
-            HostTargetColorParams, HostUIResourceReleaseClient,
-        },
-        task_runner::TaskLocation,
-        time::TimeDelta,
-    },
-    runtime::{
-        host_metrics::FrameSequenceTrackers,
-        host_owners::{
-            ChildLocalSurfaceIdAllocator, LayerContext, MutatorEvents, RasterContextLock,
-        },
-        input::MutatorHost,
-        metadata::FrameTimingDetails,
-        paint::{CpuDrawImage, CpuPaintImage},
-        resources::{RasterColorSpace, RasterReturnedResource},
-        types::{FrameSinkId, LocalSurfaceId},
-    },
-    CompositorTypes,
-};
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostDrawMode;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostFrameSinkAccess;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostFrameSinkCallbackServices;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImageDecodingMode;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplContextProviderId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplDelegateId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplFrameSinkId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplGServices;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplPostedCompositorTask;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplResourceReturnServices;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplTaskRunnerId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplTaskRunnerProviderId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplTaskRunnerServices;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplWeak;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostTargetColorParams;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostUIResourceReleaseClient;
+use compositor_values::task_runner::TaskLocation;
+use compositor_scheduler::TimeDelta;
+use crate::runtime::host_metrics::FrameSequenceTrackers;
+use crate::runtime::host_owners::ChildLocalSurfaceIdAllocator;
+use crate::runtime::host_owners::LayerContext;
+use crate::runtime::host_owners::MutatorEvents;
+use crate::runtime::host_owners::RasterContextLock;
+use crate::runtime::input::MutatorHost;
+use crate::runtime::metadata::FrameTimingDetails;
+use crate::runtime::paint::CpuDrawImage;
+use crate::runtime::paint::CpuPaintImage;
+use crate::runtime::resources::RasterColorSpace;
+use crate::runtime::resources::RasterReturnedResource;
+use crate::runtime::types::FrameSinkId;
+use crate::runtime::types::LocalSurfaceId;
+use crate::CompositorTypes;
 use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicU64, Ordering},
@@ -154,8 +160,8 @@ impl HostImplResourceReturnServices for HostFrameSinkCallbacks {
 impl HostFrameSinkCallbackServices for HostFrameSinkCallbacks {
     fn DelegateSetBeginFrameSource(
         &mut self,
-        delegate: crate::adapter::layer_tree_host_impl::HostImplDelegateId,
-        source: Option<&Arc<dyn crate::adapter::scheduler_host::BeginFrameSource>>,
+        delegate: compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplDelegateId,
+        source: Option<&Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
     ) {
         self.lifecycle.SetBeginFrameSource(delegate, source)
     }
@@ -273,7 +279,7 @@ impl HostFrameSinkCallbackServices for HostFrameSinkServices {
     fn DelegateSetBeginFrameSource(
         &mut self,
         delegate: HostImplDelegateId,
-        source: Option<&Arc<dyn crate::adapter::scheduler_host::BeginFrameSource>>,
+        source: Option<&Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
     ) {
         self.callbacks.DelegateSetBeginFrameSource(delegate, source)
     }
@@ -292,7 +298,7 @@ impl HostImplGServices for HostFrameSinkServices {
         self.events.Emit(category, name.into())
     }
     fn TraceQueueImageDecode(&mut self, image: &CpuPaintImage, frame_index: usize) {
-        use crate::adapter::layer_tree_host_impl::HostPaintImage;
+        use compositor_trees::cc::trees::layer_tree_host_impl::services::HostPaintImage;
         self.events.Emit(
             "compositor.image_decode",
             format!("image={} frame={frame_index}", image.stable_id().0),
@@ -306,7 +312,7 @@ impl HostImplGServices for HostFrameSinkServices {
         color: HostTargetColorParams<RasterColorSpace>,
     ) -> CpuDrawImage {
         let mut result = image.clone();
-        result.scale = crate::adapter::geometry::Vector2dF::new(
+        result.scale = layerize_commit::geometry::Vector2dF::new(
             image.scale.x() * scale_adjustment,
             image.scale.y() * scale_adjustment,
         );
@@ -435,7 +441,7 @@ impl HostImplGServices for HostFrameSinkServices {
         delegate: HostImplDelegateId,
         frame: i32,
         delay: TimeDelta,
-        timestamp: crate::adapter::time::TimeTicks,
+        timestamp: compositor_scheduler::TimeTicks,
     ) {
         self.lifecycle
             .FirstScrollDelay(delegate, frame, delay, timestamp)
@@ -443,9 +449,9 @@ impl HostImplGServices for HostFrameSinkServices {
     fn MutatorImplOnlyAutoScrollAnimationCreate(
         &mut self,
         host: &mut MutatorHost,
-        id: crate::adapter::input_types::ElementId,
-        target: &crate::adapter::geometry::PointF,
-        current: crate::adapter::geometry::PointF,
+        id: compositor_input::input_types::ElementId,
+        target: &layerize_commit::geometry::PointF,
+        current: layerize_commit::geometry::PointF,
         velocity: f32,
         start_offset: TimeDelta,
     ) {
@@ -456,9 +462,9 @@ impl HostImplGServices for HostFrameSinkServices {
     fn MutatorImplOnlyScrollAnimationCreate(
         &mut self,
         host: &mut MutatorHost,
-        id: crate::adapter::input_types::ElementId,
-        target: crate::adapter::geometry::PointF,
-        current: crate::adapter::geometry::PointF,
+        id: compositor_input::input_types::ElementId,
+        target: layerize_commit::geometry::PointF,
+        current: layerize_commit::geometry::PointF,
         delayed_by: TimeDelta,
         start_offset: TimeDelta,
     ) {
@@ -474,7 +480,7 @@ impl HostImplGServices for HostFrameSinkServices {
     fn UpdateCheckerImageDecodingHints(
         &mut self,
         manager: &mut crate::cc::tiles::tile_manager::TileManager,
-        map: BTreeMap<crate::adapter::image_animation::PaintImageId, HostImageDecodingMode>,
+        map: BTreeMap<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId, HostImageDecodingMode>,
     ) {
         let id = manager.checker_image_tracker_id();
         self.tile_execution
@@ -486,7 +492,7 @@ impl HostImplGServices for HostFrameSinkServices {
     fn RecordAppliedScrollObservation(
         &mut self,
         manager: &mut super::host_owners::EventsMetricsManager,
-        id: crate::adapter::input_types::ElementId,
+        id: compositor_input::input_types::ElementId,
     ) {
         manager.0.DidApplyScroll(id)
     }
@@ -496,7 +502,7 @@ impl HostImplGServices for HostFrameSinkServices {
     fn MutatorScrollAnimationAbort(
         &mut self,
         host: &mut MutatorHost,
-        id: crate::adapter::input_types::ElementId,
+        id: compositor_input::input_types::ElementId,
     ) {
         self.CheckAnimationOwner(host);
         self.animations.AbortScrollAnimation(id, false)
@@ -521,8 +527,8 @@ impl HostImplGServices for HostFrameSinkServices {
     fn MutatorTickScrollAnimations(
         &mut self,
         host: &mut MutatorHost,
-        time: crate::adapter::time::TimeTicks,
-        trees: &crate::adapter::layer_tree_impl::PropertyTreesFor,
+        time: compositor_scheduler::TimeTicks,
+        trees: &compositor_trees::cc::trees::layer_tree_impl::services::PropertyTreesFor,
     ) {
         self.CheckAnimationOwner(host);
         self.animations.TickMutator(time, trees, true)
@@ -530,7 +536,7 @@ impl HostImplGServices for HostFrameSinkServices {
     fn MutatorElementHasImplOnlyScrollAnimation(
         &self,
         host: &MutatorHost,
-        id: crate::adapter::input_types::ElementId,
+        id: compositor_input::input_types::ElementId,
     ) -> bool {
         self.CheckAnimationOwner(host);
         self.animations.ElementHasImplOnlyScrollAnimation(id)
@@ -538,12 +544,12 @@ impl HostImplGServices for HostFrameSinkServices {
     fn MutatorImplOnlyScrollAnimationUpdateTarget(
         &mut self,
         host: &mut MutatorHost,
-        delta: crate::adapter::geometry::Vector2dF,
-        max_offset: crate::adapter::geometry::PointF,
-        time: crate::adapter::time::TimeTicks,
+        delta: layerize_commit::geometry::Vector2dF,
+        max_offset: layerize_commit::geometry::PointF,
+        time: compositor_scheduler::TimeTicks,
         delayed_by: TimeDelta,
-        id: crate::adapter::input_types::ElementId,
-    ) -> Option<crate::adapter::geometry::PointF> {
+        id: compositor_input::input_types::ElementId,
+    ) -> Option<layerize_commit::geometry::PointF> {
         self.CheckAnimationOwner(host);
         self.animations
             .UpdateScrollAnimationTarget(delta, max_offset, time, delayed_by, id)

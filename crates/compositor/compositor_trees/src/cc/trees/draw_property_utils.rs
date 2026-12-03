@@ -15,17 +15,20 @@ use super::{
     property_tree::{ClipTree, TransformTree},
     transform_node::TransformNode,
 };
-use crate::adapter::{
-    draw_property::*,
-    geometry::{Rect, RectF, Transform, Vector2dF},
-    property_tree::{PropertyTreeFilters, PropertyTreeTransform},
-    property_types::{MaskFilterInfo, ViewTransitionElementResourceId},
-};
+use compositor_layers::cc::trees::draw_property_utils::draw_property::*;
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::RectF;
+use layerize_commit::geometry::Transform;
+use layerize_commit::geometry::Vector2dF;
+use layerize_commit::property_tree_services::PropertyTreeFilters;
+use layerize_commit::property_tree_services::PropertyTreeTransform;
+use layerize_commit::property_types::MaskFilterInfo;
+use layerize_commit::property_types::ViewTransitionElementResourceId;
 use crate::cc::base::math_util::MathUtil;
 use crate::runtime::draw::DrawContext;
-use crate::runtime::owner_types as cc_types;
+
 /// gfx::Transform, the concrete transform value of the impl property trees.
-type GfxTransform = cc_types::Transform;
+type GfxTransform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>;
 use std::collections::BTreeMap;
 // The property-tree updates and clip mapping shared with the main
 // LayerTreeHost (UpdatePropertyTrees(LayerTreeHost*)) live with the shared
@@ -1337,7 +1340,7 @@ fn ComputeDrawPropertiesOfVisibleLayers(
 // Source: cc/trees/draw_property_utils.cc:1469-1479.
 #[cfg(debug_assertions)]
 fn NodeMayContainBackdropBlurFilter(
-    node: &EffectNode<cc_types::Filters, cc_types::Path>,
+    node: &EffectNode<paint_artifact::cc::paint::filter_operations::FilterOperations, layerize_commit::skia_region::SkPath>,
 ) -> bool {
     compositor_draw::draw_property_policy::MayContainBackdropBlurFilter(node.render_surface_reason)
 }

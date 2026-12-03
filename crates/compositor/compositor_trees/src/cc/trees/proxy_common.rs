@@ -5,13 +5,12 @@
 
 // Source: cc/trees/proxy_common.h:1-52
 // Source: cc/trees/proxy_common.cc:1-61
-use crate::adapter::{
-    begin_frame::BeginFrameArgs,
-    commit_types::{
-        ActiveFrameSequenceTrackers, BeginMainFrameReasons, BeginMainFrameTraceId,
-        BeginMainFrameTraceIdProvider, MutatorEvents,
-    },
-};
+use compositor_scheduler::begin_frame::BeginFrameArgs;
+use compositor_tree::commit_types::ActiveFrameSequenceTrackers;
+use compositor_tree::commit_types::BeginMainFrameReasons;
+use compositor_tree::commit_types::BeginMainFrameTraceId;
+use compositor_tree::commit_types::BeginMainFrameTraceIdProvider;
+use compositor_tree::commit_types::MutatorEvents;
 use crate::cc::trees::compositor_commit_data::CompositorCommitData;
 
 // Source: cc/trees/proxy_common.h:26-43;

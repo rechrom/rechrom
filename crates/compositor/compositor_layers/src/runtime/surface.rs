@@ -3,30 +3,29 @@
 //! cache is retained; tree-dependent queries borrow the exact current
 //! PropertyTrees supplied by their source call site. The draw-property walk's
 //! content-rect builders and the host facets stay in compositor_trees.
-use crate::{
-    adapter::{
-
-        draw_property::ViewTransitionToken,
-        geometry::{Rect, RectF, Size, SizeF, Vector2dF},
-        input_types::ElementId,
-        layer_impl::LayerImplOwner,
-        layer_tree_impl::{LayerTreeId, ResourceId},
-        occlusion::{SkBlendMode, SkMatrix},
-        property_types::ViewTransitionElementResourceId,
-        render_surface_impl::RenderSurfaceServices,
-    },
-    cc::{
-        debug::layer_tree_debug_state::LayerTreeDebugState,
-        layers::{
-            render_surface_impl::{
-                PropertyTrees, RenderPass, RenderSurfaceImpl, SurfaceContentContext,
-                SurfaceQueries, Transform,
-            },
-        },
-        trees::layer_tree_settings::LayerTreeSettings,
-    },
-    CompositorTypes,
-};
+use crate::cc::trees::draw_property_utils::draw_property::ViewTransitionToken;
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::RectF;
+use layerize_commit::geometry::Size;
+use layerize_commit::geometry::SizeF;
+use layerize_commit::geometry::Vector2dF;
+use compositor_input::input_types::ElementId;
+use crate::cc::layers::layer_impl::context::LayerImplOwner;
+use crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeId;
+use crate::cc::layers::layer_impl::layer_tree_impl::ResourceId;
+use compositor_tree::property_types::BlendMode as SkBlendMode;
+use compositor_tile::occlusion::SkMatrix;
+use layerize_commit::property_types::ViewTransitionElementResourceId;
+use crate::cc::layers::render_surface_impl::services::RenderSurfaceServices;
+use crate::cc::debug::layer_tree_debug_state::LayerTreeDebugState;
+use crate::cc::layers::render_surface_impl::PropertyTrees;
+use crate::cc::layers::render_surface_impl::RenderPass;
+use crate::cc::layers::render_surface_impl::RenderSurfaceImpl;
+use crate::cc::layers::render_surface_impl::SurfaceContentContext;
+use crate::cc::layers::render_surface_impl::SurfaceQueries;
+use crate::cc::layers::render_surface_impl::Transform;
+use crate::cc::trees::layer_tree_settings::LayerTreeSettings;
+use crate::CompositorTypes;
 use std::collections::BTreeSet;
 
 

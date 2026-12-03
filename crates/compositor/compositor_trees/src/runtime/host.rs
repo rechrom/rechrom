@@ -3,13 +3,13 @@
 pub use compositor_layers::runtime::host::*;
 
 // Native GlobalState remains the single resident value owned by HostImpl.
-impl crate::adapter::layer_tree_host_impl::HostImplGlobalTileState
+impl crate::cc::trees::layer_tree_host_impl::services::HostImplGlobalTileState
     for crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority
 {
     fn set_tree_priority(&mut self, value: crate::cc::tiles::tile_priority::TreePriority) {
         self.tree_priority = value
     }
-    fn set_viewport_size(&mut self, value: crate::adapter::geometry::Size) {
+    fn set_viewport_size(&mut self, value: layerize_commit::geometry::Size) {
         self.viewport_size = value
     }
     fn hard_memory_limit_in_bytes(&self) -> usize {

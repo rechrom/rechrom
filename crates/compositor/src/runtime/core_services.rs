@@ -6,14 +6,12 @@ use super::{
     host_lifecycle::HostLifecycle, host_picture_services::HostPictureFeatures,
     host_services::CpuHostCoreServices, services::EventSink,
 };
-use crate::{
-    adapter::{
-        browser_controls::BrowserControlsFeature, image_animation::ImageAnimationTraceValue,
-        layer_tree_host_impl::*, layer_tree_impl::*,
-    },
-    engine::CompositorExecutor,
-    CompositorTypes,
-};
+use compositor_input::browser_controls::BrowserControlsFeature;
+use compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationTraceValue;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::*;
+use compositor_trees::cc::trees::layer_tree_impl::services::*;
+use crate::engine::CompositorExecutor;
+use crate::CompositorTypes;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -220,10 +218,10 @@ impl CpuHostCoreServices for CoreServices {
     fn CreateEventsMetricsManager(&mut self) -> crate::runtime::host_owners::EventsMetricsManager {
         self.owners.CreateEventsMetricsManager()
     }
-    fn DefaultGlobalTileState(&self) -> crate::runtime::owner_types::GlobalTileState {
+    fn DefaultGlobalTileState(&self) -> compositor_trees::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority {
         Default::default()
     }
-    fn CreateFrameSorter(&mut self) -> crate::runtime::owner_types::FrameSorter {
+    fn CreateFrameSorter(&mut self) -> compositor_trees::runtime::host_owners::FrameSorter {
         self.owners.CreateFrameSorter()
     }
     fn CreateFrameTrackers(
@@ -235,13 +233,13 @@ impl CpuHostCoreServices for CoreServices {
     fn ResolveSequencedTaskRunner(
         &self,
         runner: HostImplTaskRunnerId,
-    ) -> std::sync::Arc<dyn crate::adapter::task_runner::SequencedTaskRunner> {
+    ) -> std::sync::Arc<dyn compositor_values::task_runner::SequencedTaskRunner> {
         self.owners.ResolveSequencedTaskRunner(runner)
     }
     fn RouteHostRepeatingClosure(
         &self,
         task: HostImplTask,
-    ) -> crate::adapter::task_runner::RepeatingClosure {
+    ) -> compositor_values::task_runner::RepeatingClosure {
         self.owners.RouteHostRepeatingClosure(task)
     }
     fn CreateColorSpaceCache(&mut self, capacity: usize) -> crate::runtime::host_owners::ColorSpaceCache {
@@ -259,7 +257,7 @@ impl CpuHostCoreServices for CoreServices {
     fn CreateImageAnimationTaskRunner(
         &mut self,
         runner: HostImplTaskRunnerId,
-    ) -> Box<dyn crate::adapter::image_animation::ImageAnimationTaskRunner> {
+    ) -> Box<dyn compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationTaskRunner> {
         self.owners.CreateImageAnimationTaskRunner(runner)
     }
     fn CreateStubCompositorFrameReportingController(
@@ -294,7 +292,7 @@ impl CpuHostCoreServices for CoreServices {
         main: HostImplTaskRunnerId,
         impl_runner: HostImplTaskRunnerId,
         flush: HostImplTask,
-    ) -> Box<crate::runtime::owner_types::ClientResourceProvider> {
+    ) -> Box<compositor_trees::runtime::host_owners::ClientResourceProvider> {
         self.resources.ConfigureReleaseCapabilities(
             main,
             impl_runner,
@@ -308,15 +306,15 @@ impl CpuHostCoreServices for CoreServices {
     }
     fn MutatorSetDelegate(
         &mut self,
-        mutator: &mut crate::runtime::owner_types::MutatorHost,
-        owner: Option<crate::adapter::layer_tree_impl::LayerTreeHostId>,
+        mutator: &mut compositor_trees::runtime::input::MutatorHost,
+        owner: Option<compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeHostId>,
     ) {
         self.CheckMutator(mutator);
         self.owners.MutatorSetDelegate(owner)
     }
     fn MutatorCreateEvents(
         &mut self,
-        mutator: &mut crate::runtime::owner_types::MutatorHost,
+        mutator: &mut compositor_trees::runtime::input::MutatorHost,
     ) -> Box<crate::runtime::host_owners::MutatorEvents> {
         self.CheckMutator(mutator);
         Box::new(self.owners.MutatorCreateEvents())
@@ -324,8 +322,8 @@ impl CpuHostCoreServices for CoreServices {
     fn AllocateLayerTreeIdentity(
         &mut self,
     ) -> (
-        crate::adapter::layer_tree_impl::LayerTreeId,
-        crate::adapter::property_tree::PropertyTreesOwnerId,
+        compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeId,
+        layerize_commit::property_tree_services::PropertyTreesOwnerId,
     ) {
         self.owners.AllocateLayerTreeIdentity()
     }
@@ -340,7 +338,7 @@ impl CpuHostCoreServices for CoreServices {
     fn ReportingSetFrameSorter(
         &mut self,
         controller: &mut crate::runtime::host_metrics::ReportingController,
-        sorter: &mut crate::runtime::owner_types::FrameSorter,
+        sorter: &mut compositor_trees::runtime::host_owners::FrameSorter,
     ) {
         controller.0.ReportingSetFrameSorter(sorter)
     }
@@ -356,7 +354,7 @@ impl CpuHostCoreServices for CoreServices {
     fn ReportingSetEventLatencyTracker(
         &mut self,
         controller: &mut crate::runtime::host_metrics::ReportingController,
-        owner: Option<crate::adapter::layer_tree_impl::LayerTreeHostId>,
+        owner: Option<compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeHostId>,
     ) {
         controller.0.ReportingSetEventLatencyTracker(owner)
     }
@@ -376,14 +374,14 @@ impl CpuHostCoreServices for CoreServices {
     }
     fn ResourceProviderShutdownAndReleaseAllResources(
         &mut self,
-        provider: &mut crate::runtime::owner_types::ClientResourceProvider,
+        provider: &mut compositor_trees::runtime::host_owners::ClientResourceProvider,
         client: &mut dyn HostUIResourceReleaseClient,
     ) {
         provider.0.ShutdownAndReleaseAllResources(client)
     }
     fn MutatorClearMutators(
         &mut self,
-        mutator: &mut crate::runtime::owner_types::MutatorHost,
+        mutator: &mut compositor_trees::runtime::input::MutatorHost,
     ) {
         self.CheckMutator(mutator);
         self.owners.MutatorClearMutators()
@@ -394,12 +392,12 @@ impl CpuHostCoreServices for CoreServices {
     ) {
         controller.0.ReportingClearFrameSequenceTrackerCollection()
     }
-    fn MonotonicTimeNow(&self) -> crate::adapter::time::TimeTicks {
+    fn MonotonicTimeNow(&self) -> compositor_scheduler::TimeTicks {
         self.executor.Now()
     }
     fn BrowserControlsFeatureEnabled(
         &self,
-        feature: crate::adapter::browser_controls::BrowserControlsFeature,
+        feature: compositor_input::browser_controls::BrowserControlsFeature,
     ) -> bool {
         match feature {
             BrowserControlsFeature::ScrollSnapAnimation => self.config.scroll_snap_animation,
@@ -470,7 +468,7 @@ impl CpuHostCoreServices for CoreServices {
     fn DelegateSetNeedsCommitOnImplThread(
         &mut self,
         delegate: HostImplDelegateId,
-        reason: crate::runtime::owner_types::BeginMainFrameReason,
+        reason: compositor_trees::runtime::input::BeginMainFrameReason,
     ) {
         self.lifecycle.SetNeedsCommit(delegate, reason)
     }
@@ -489,7 +487,7 @@ impl CpuHostCoreServices for CoreServices {
     fn FrameSequenceTrackerActiveTypes(
         &mut self,
         trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
-    ) -> crate::adapter::commit_types::ActiveFrameSequenceTrackers {
+    ) -> compositor_tree::commit_types::ActiveFrameSequenceTrackers {
         trackers.0.FrameSequenceTrackerActiveTypes()
     }
     fn TakeSavedEventsMetrics(
@@ -541,8 +539,8 @@ impl CpuHostCoreServices for CoreServices {
     }
     fn MutatorHasScrollLinkedAnimation(
         &self,
-        mutator: &crate::runtime::owner_types::MutatorHost,
-        scroller: crate::adapter::input_types::ElementId,
+        mutator: &compositor_trees::runtime::input::MutatorHost,
+        scroller: compositor_input::input_types::ElementId,
     ) -> bool {
         self.CheckMutator(mutator);
         self.owners.animation().HasScrollLinkedAnimation(scroller)
@@ -571,7 +569,7 @@ impl CpuHostCoreServices for CoreServices {
     fn ImageAnimationTrace(
         &mut self,
         event: &'static str,
-        value: crate::adapter::image_animation::ImageAnimationTraceValue<'_>,
+        value: compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationTraceValue<'_>,
     ) {
         let description = match value {
             ImageAnimationTraceValue::None => String::new(),
@@ -587,7 +585,7 @@ impl CpuHostCoreServices for CoreServices {
         assert_eq!(provider, self.provider_identity);
         self.executor.RunsTasksInCurrentSequence()
     }
-    fn SettingsFeatures(&self) -> &dyn crate::adapter::settings::LayerTreeSettingsFeatures {
+    fn SettingsFeatures(&self) -> &dyn compositor_scheduler::settings::LayerTreeSettingsFeatures {
         self.features.as_ref()
     }
 }

@@ -4,14 +4,12 @@
 //! reads them. The TileManager facets stay in compositor_trees.
 #![allow(unused_imports)]
 use crate::runtime::skia::SkRegion;
-use crate::{
-    adapter::{
-        geometry::Rect, layer_tree_impl::Color4f,
-        picture_layer_impl::{DirectlyCompositedImageInfo, PictureRasterSource},
-        property_types::PropertyTrace,
-    },
-    runtime::types::CpuSkiaBackend,
-};
+use layerize_commit::geometry::Rect;
+use crate::cc::layers::layer_impl::layer_tree_impl::Color4f;
+use crate::cc::layers::picture_layer_impl::context::DirectlyCompositedImageInfo;
+use crate::cc::layers::picture_layer_impl::context::PictureRasterSource;
+use layerize_commit::property_types::PropertyTrace;
+use crate::runtime::types::CpuSkiaBackend;
 use layerize_commit::paint::{
     ContentDisplayItemList, CpuDiscardableImageMap, CpuDrawImage, CpuWorkletInput,
     RasterDebugName, RasterSourceStorage, WorkletPropertyKey, WorkletPropertyValue,
@@ -55,14 +53,14 @@ impl PictureRasterSource for RasterSourceStorage<SkRegion> {
 }
 
 impl
-    crate::adapter::picture_layer_impl::PictureDisplayItemListFor for ContentDisplayItemList<SkRegion>
+    crate::cc::layers::picture_layer_impl::context::PictureDisplayItemListFor for ContentDisplayItemList<SkRegion>
 {
     fn GenerateDiscardableImageMap(
         &self,
         offsets: compositor_tile::prioritized_tile_types::ScrollOffsetMap,
-        decoding: Option<&mut crate::adapter::picture_layer_impl::PictureImageDecodingModeMap>,
+        decoding: Option<&mut crate::cc::layers::picture_layer_impl::context::PictureImageDecodingModeMap>,
         worklets: Option<
-            &mut crate::adapter::picture_layer_impl::PicturePaintWorkletInputs,
+            &mut crate::cc::layers::picture_layer_impl::context::PicturePaintWorkletInputs,
         >,
     ) -> Arc<CpuDiscardableImageMap> {
         Arc::new(Self::GenerateDiscardableImageMap(
@@ -72,7 +70,7 @@ impl
 }
 
 impl
-    crate::adapter::picture_layer_impl::PictureDiscardableImageMap for CpuDiscardableImageMap
+    crate::cc::layers::picture_layer_impl::context::PictureDiscardableImageMap for CpuDiscardableImageMap
 {
     fn empty(&self) -> bool {
         self.0.empty()
@@ -80,12 +78,12 @@ impl
     fn animated_images_metadata(
         &self,
     ) -> &std::collections::BTreeMap<
-        crate::adapter::image_animation::PaintImageId,
-        crate::adapter::image_animation::AnimatedImageMetadata,
+        crate::cc::trees::image_animation_controller::image_animation::PaintImageId,
+        crate::cc::trees::image_animation_controller::image_animation::AnimatedImageMetadata,
     > {
         self.0.animated_images_metadata()
     }
-    fn GetRectsForImage(&self, id: crate::adapter::image_animation::PaintImageId) -> &[Rect] {
+    fn GetRectsForImage(&self, id: crate::cc::trees::image_animation_controller::image_animation::PaintImageId) -> &[Rect] {
         self.0.GetRectsForImage(id)
     }
     fn GetDiscardableImagesInRect(&self, rect: &Rect) -> Vec<&CpuDrawImage> {
@@ -94,7 +92,7 @@ impl
 }
 
 impl
-    crate::adapter::picture_layer_impl::PicturePaintWorkletInput<
+    crate::cc::layers::picture_layer_impl::context::PicturePaintWorkletInput<
         WorkletPropertyKey,
         WorkletPropertyValue,
     > for CpuWorkletInput

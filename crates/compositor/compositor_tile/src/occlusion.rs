@@ -7,7 +7,7 @@
 use crate::simple_enclosed_region::SimpleEnclosedRegion;
 use compositor_tree::geometry::Rect;
 
-// C2: gfx::Transform facet (one impl on compositor_values::Transform); concrete once OcclusionTracker names cc_types::Transform.
+// C2: gfx::Transform facet (one impl on compositor_values::Transform); concrete once OcclusionTracker names the concrete gfx::Transform.
 pub trait OcclusionTransform: Clone + Default + PartialEq {
     fn InverseForOcclusion(&self, result: &mut Self) -> bool;
     fn MapEnclosingClippedRect(&self, rect: Rect) -> Rect;

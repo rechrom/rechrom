@@ -7,10 +7,10 @@ use super::{
     host_owners::EventsMetricsManager,
     input::{EventMetricsDoneCallback, EventMetricsScopedMonitor, LatencyInfo},
 };
-use crate::{
-    adapter::layer_tree_host_impl::{HostImplAServices, HostImplDelegateId, HostImplWeak},
-    CompositorTypes,
-};
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplAServices;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplDelegateId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplWeak;
+use crate::CompositorTypes;
 use std::sync::Arc;
 
 pub(crate) struct HostActionServices {
@@ -36,7 +36,7 @@ impl HostImplAServices for HostActionServices {
         &mut self,
         latency: Option<&mut LatencyInfo>,
         owner: HostImplWeak,
-    ) -> Box<dyn crate::adapter::layer_tree_host_impl::HostLatencyInfoSwapPromiseMonitor> {
+    ) -> Box<dyn compositor_trees::cc::trees::layer_tree_host_impl::services::HostLatencyInfoSwapPromiseMonitor> {
         self.capabilities.latency_monitors.Create(
             latency,
             owner,

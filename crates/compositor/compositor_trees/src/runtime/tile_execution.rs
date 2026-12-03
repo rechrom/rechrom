@@ -7,17 +7,16 @@ use super::{
     services::EventSink,
 };
 use compositor_tile::tile_manager_services::*;
-use crate::{
-    adapter::task_runner::{RepeatingClosure, SequencedTaskRunner},
-    cc::tiles::{
-        tile_manager::{
-            RasterCompletion, TileManager, TileManagerCommand, TileManagerGraphTrace,
-        },
-        tile_manager_settings::TileManagerSettings,
-        tile_priority::TileResolution,
-    },
-    CompositorExecutor, CompositorRasterProvider,
-};
+use compositor_values::task_runner::RepeatingClosure;
+use compositor_values::task_runner::SequencedTaskRunner;
+use crate::cc::tiles::tile_manager::RasterCompletion;
+use crate::cc::tiles::tile_manager::TileManager;
+use crate::cc::tiles::tile_manager::TileManagerCommand;
+use crate::cc::tiles::tile_manager::TileManagerGraphTrace;
+use crate::cc::tiles::tile_manager_settings::TileManagerSettings;
+use crate::cc::tiles::tile_priority::TileResolution;
+use crate::CompositorExecutor;
+use crate::CompositorRasterProvider;
 use compositor_raster::raster_task::*;
 use compositor_tile::tile_types::{TileManagerId, TileTraceContext, TileTraceId};
 use std::sync::{
@@ -314,7 +313,7 @@ impl TileManagerGraphTrace for TileDiagnostics {
 }
 impl TileTraceContext for TileExecution {
     fn MakeDictIntoImplicitSnapshotWithCategory<
-        V: crate::adapter::property_types::PropertyTrace,
+        V: layerize_commit::property_types::PropertyTrace,
     >(
         &self,
         category: &str,

@@ -1,11 +1,9 @@
 //! Host-owned external value/capability bindings. No tree, layer, pool or Page
 //! is captured in these service objects; canonical owners consume them live.
-use crate::adapter::{
-    geometry::TracedValue,
-    input_types::ElementId,
-    layer_impl::LayerImplTraceValue,
-    layer_tree_host_impl::HostTraceValue,
-};
+use layerize_commit::geometry::TracedValue;
+use compositor_input::input_types::ElementId;
+use crate::cc::layers::layer_impl::context::LayerImplTraceValue;
+use crate::cc::layers::layer_impl::layer_tree_host_impl::HostTraceValue;
 /// The actual external trace allocation supplies its own implicit-snapshot JSON
 /// metadata operation. It cannot query or retain any compositor owner.
 pub trait TraceValueBackend: HostTraceValue + LayerImplTraceValue {}

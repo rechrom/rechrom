@@ -9,9 +9,11 @@
 // its live slot in the frame (HostRenderPassLocation), as the source keeps a
 // non-owning `const viz::CompositorRenderPass*`.
 
-use crate::adapter::layer_tree_host_impl::HostRenderPassLocation;
+use crate::cc::trees::layer_tree_host_impl::services::HostRenderPassLocation;
 use crate::cc::trees::frame_data::FrameData;
-use crate::runtime::{layer::CompositorLayer, owner_types::RenderPassId, types::FrameSinkId};
+use crate::runtime::layer::CompositorLayer;
+use crate::runtime::frame::RenderPassId;
+use crate::runtime::types::FrameSinkId;
 use compositor_tree::{geometry::RectF, transform::PropertyTreeTransform};
 use paint_artifact::cc::paint::filter_operation::FilterType;
 use std::collections::{BTreeMap, BTreeSet};

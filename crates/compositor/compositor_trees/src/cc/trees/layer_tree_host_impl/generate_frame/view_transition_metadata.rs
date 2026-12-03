@@ -1,7 +1,7 @@
 //! View-transition resource to render-pass metadata mapping.
 
 use super::ViewTransitionSurfaceListAdapter;
-use crate::adapter::property_types::ViewTransitionElementResourceId;
+use layerize_commit::property_types::ViewTransitionElementResourceId;
 use crate::runtime::frame::RenderPassId;
 use std::collections::BTreeMap;
 

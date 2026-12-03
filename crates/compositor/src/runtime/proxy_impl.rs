@@ -7,14 +7,13 @@
 //! (ProxyMain, on the document thread) as `ImplToMain`
 //! tasks; ProxyMain's `MainToImpl` tasks arrive through `RunMainThreadTask`.
 use super::engine_core::EngineCore;
-use crate::{
-    adapter::{
-        begin_frame::BeginFrameArgs, client_layer_tree_host_impl::ClientHostContext,
-        layer_tree_host_impl::HostImplContext,
-    },
-    cc::scheduler::{commit_earlyout_reason::CommitEarlyOutReason, scheduler::Scheduler},
-    performance::{CompositorPackage, Span},
-};
+use compositor_scheduler::begin_frame::BeginFrameArgs;
+use compositor_trees::cc::trees::client_layer_tree_host_impl::services::ClientHostContext;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplContext;
+use crate::cc::scheduler::commit_earlyout_reason::CommitEarlyOutReason;
+use crate::cc::scheduler::scheduler::Scheduler;
+use crate::performance::CompositorPackage;
+use crate::performance::Span;
 use layerize_commit::{
     commit_state::{CommitState, CommitTimestamps},
     completion_event::CompletionEvent,
@@ -39,7 +38,7 @@ impl ScopedCommitCompletionEvent {
     fn new(
         source_frame_number: i32,
         event: CompletionEvent,
-        start_time: crate::adapter::time::TimeTicks,
+        start_time: compositor_scheduler::TimeTicks,
         main_thread_task_runner: ProxyTaskQueue<ImplToMain>,
         notify_main: bool,
     ) -> Self {
@@ -55,7 +54,7 @@ impl ScopedCommitCompletionEvent {
             finished: false,
         }
     }
-    fn SetFinishTime(&mut self, finish_time: crate::adapter::time::TimeTicks) {
+    fn SetFinishTime(&mut self, finish_time: compositor_scheduler::TimeTicks) {
         self.commit_timestamps.finish = finish_time;
         self.finished = true;
     }
@@ -234,7 +233,7 @@ impl EngineCore {
         &mut self,
         mut unsafe_state: ProtectedCommitLease,
         commit_state: Box<CommitState>,
-        main_thread_start_time: crate::adapter::time::TimeTicks,
+        main_thread_start_time: compositor_scheduler::TimeTicks,
         scroll_and_viewport_changes_synced: bool,
         commit_timeout: bool,
         scheduler: &mut Scheduler,
@@ -278,7 +277,7 @@ impl EngineCore {
     pub(crate) fn BeginMainFrameAbortedOnImpl(
         &mut self,
         reason: CommitEarlyOutReason,
-        main_thread_start_time: crate::adapter::time::TimeTicks,
+        main_thread_start_time: compositor_scheduler::TimeTicks,
         swap_promises: Vec<Box<super::host_owners::SwapPromise>>,
         scroll_and_viewport_changes_synced: bool,
         scheduler: &mut Scheduler,

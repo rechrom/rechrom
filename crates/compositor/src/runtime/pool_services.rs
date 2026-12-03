@@ -10,13 +10,10 @@ use super::{
     },
     services::EventSink,
 };
-use crate::{
-    adapter::{
-        layer_tree_impl::ResourceId,
-        time::{TimeDelta, TimeTicks},
-    },
-    engine::CompositorExecutor,
-};
+use compositor_trees::cc::trees::layer_tree_impl::services::ResourceId;
+use compositor_scheduler::TimeDelta;
+use compositor_scheduler::TimeTicks;
+use crate::engine::CompositorExecutor;
 use compositor_resource::resource_pool_boundary::*;
 use std::sync::{
     atomic::{AtomicU64, Ordering},

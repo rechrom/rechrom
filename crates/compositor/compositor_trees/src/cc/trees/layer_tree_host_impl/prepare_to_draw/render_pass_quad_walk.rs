@@ -94,7 +94,7 @@ fn merge_frame_data<SurfaceId>(
 pub fn AppendRenderPassQuads(
     context: &mut RenderPassQuadWalkAdapter<'_, '_>,
     options: RenderPassQuadWalkOptions,
-) -> RenderPassQuadWalkResult<crate::runtime::owner_types::SurfaceId> {
+) -> RenderPassQuadWalkResult<crate::runtime::types::SurfaceId> {
     let mut trace =
         browser_tracing::span("compositor.draw", "Compositor.Draw.AppendRenderPassQuads");
     let mut result = RenderPassQuadWalkResult::default();

@@ -1,3 +1,4 @@
+pub mod debug_rect;
 // Translation status: complete
 // Copyright 2012 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
@@ -6,7 +7,8 @@
 use super::property_ids::kInvalidPropertyNodeId;
 // Source dependency: cc/debug/debug_colors.h:64.
 const kFadeSteps: i32 = 50;
-use crate::adapter::{debug_rect::*, geometry::Rect};
+use crate::cc::trees::debug_rect_history::debug_rect::*;
+use layerize_commit::geometry::Rect;
 use crate::cc::{
     base::math_util::MathUtil,
     debug::layer_tree_debug_state::LayerTreeDebugState,
@@ -94,7 +96,7 @@ impl DebugRectHistory {
     pub fn SaveDebugRectsForCurrentFrame<C: DebugRectContext>(
         &mut self,
         context: &mut C,
-        p: &crate::adapter::layer_tree_impl::PropertyTreesFor,
+        p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
         hud: Option<C::Layer>,
         surfaces: &[i32],
         state: &LayerTreeDebugState,
@@ -144,7 +146,7 @@ impl DebugRectHistory {
     fn SaveWebVitalsDebugRects<C: DebugRectContext>(
         &mut self,
         context: &mut C,
-        p: &crate::adapter::layer_tree_impl::PropertyTreesFor,
+        p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
         hud: Option<C::Layer>,
     ) {
         let Some(hud) = hud else {
@@ -172,7 +174,7 @@ impl DebugRectHistory {
         hud.ClearWebVitalsDebugRects();
     }
     // Source: cc/trees/debug_rect_history.cc:108-126.
-    fn SavePaintRects<C: DebugRectContext>(&mut self, context: &C, p: &crate::adapter::layer_tree_impl::PropertyTreesFor) {
+    fn SavePaintRects<C: DebugRectContext>(&mut self, context: &C, p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor) {
         for id in context.layers() {
             let layer = context.debug_layer(id);
             let invalidation = layer.GetInvalidationRegionForDebugging();
@@ -194,7 +196,7 @@ impl DebugRectHistory {
     fn SavePropertyChangedRects<C: DebugRectContext>(
         &mut self,
         context: &C,
-        p: &crate::adapter::layer_tree_impl::PropertyTreesFor,
+        p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
         hud: Option<C::Layer>,
     ) {
         for id in context.layers() {
@@ -219,7 +221,7 @@ impl DebugRectHistory {
     fn SaveSurfaceDamageRects<C: DebugRectContext>(
         &mut self,
         context: &C,
-        p: &crate::adapter::layer_tree_impl::PropertyTreesFor,
+        p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
         surfaces: &[i32],
     ) {
         for i in 0..surfaces.len() {
@@ -240,7 +242,7 @@ impl DebugRectHistory {
     // Source: cc/trees/debug_rect_history.cc:160-174.
     fn SaveScreenSpaceRects<C: DebugRectContext>(
         &mut self,
-        p: &crate::adapter::layer_tree_impl::PropertyTreesFor,
+        p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
         surfaces: &[i32],
     ) {
         for i in 0..surfaces.len() {
@@ -262,11 +264,11 @@ impl DebugRectHistory {
     fn SaveTouchEventHandlerRects<C: DebugRectContext>(
         &mut self,
         context: &C,
-        p: &crate::adapter::layer_tree_impl::PropertyTreesFor,
+        p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
     ) {
         for id in context.layers() {
             let layer = context.debug_layer(id);
-            for (action, region) in crate::adapter::layer_impl::LayerImplOwner::impl_base(layer)
+            for (action, region) in compositor_layers::cc::layers::layer_impl::context::LayerImplOwner::impl_base(layer)
                 .touch_action_region()
                 .iter()
                 .map(|(action, region)| (*action, region))
@@ -287,7 +289,7 @@ impl DebugRectHistory {
     fn SaveWheelEventHandlerRects<C: DebugRectContext>(
         &mut self,
         context: &C,
-        p: &crate::adapter::layer_tree_impl::PropertyTreesFor,
+        p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
     ) {
         for id in context.layers() {
             let layer = context.debug_layer(id);
@@ -303,7 +305,7 @@ impl DebugRectHistory {
     fn SaveScrollEventHandlerRects<C: DebugRectContext>(
         &mut self,
         context: &C,
-        p: &crate::adapter::layer_tree_impl::PropertyTreesFor,
+        p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
     ) {
         for id in context.layers() {
             let layer = context.debug_layer(id);
@@ -324,7 +326,7 @@ impl DebugRectHistory {
     fn SaveMainThreadScrollHitTestRects<C: DebugRectContext>(
         &mut self,
         context: &C,
-        p: &crate::adapter::layer_tree_impl::PropertyTreesFor,
+        p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
     ) {
         for id in context.layers() {
             let layer = context.debug_layer(id);
@@ -339,7 +341,7 @@ impl DebugRectHistory {
     // Source: cc/trees/debug_rect_history.cc:227-250.
     fn SaveMainThreadScrollRepaintOrRasterInducingScrollRects<C: DebugRectContext>(
         &mut self,
-        p: &crate::adapter::layer_tree_impl::PropertyTreesFor,
+        p: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
         r#type: DebugRectType,
     ) {
         let scroll = p.scroll_tree();

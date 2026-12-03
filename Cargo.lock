@@ -542,6 +542,7 @@ dependencies = [
  "compositor_animation",
  "compositor_draw",
  "compositor_input",
+ "compositor_layers",
  "compositor_resource",
  "compositor_scheduler",
  "compositor_tile",

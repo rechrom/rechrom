@@ -3,7 +3,7 @@
 //! (cc/trees/layer_tree_host_impl.cc:1203-1236).
 
 use super::RenderSurfacePassBuildAdapter;
-use crate::adapter::property_types::ViewTransitionElementResourceId;
+use layerize_commit::property_types::ViewTransitionElementResourceId;
 
 use std::collections::BTreeSet;
 

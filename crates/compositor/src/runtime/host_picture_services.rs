@@ -19,23 +19,27 @@ use super::{
     tile_execution::TileExecution,
     types::{CpuCompositorTypes, CpuSkiaBackend, DeletionTrace},
 };
-use crate::adapter::{
-    geometry::{Size, TracedValue, Vector2dF},
-    host_picture::{
-        HostPictureMutationServices, HostPictureReadEnvironment, HostPictureTileServices,
-    },
-    input_types::ElementId,
-    layer_impl::{LayerImplDeletionTrace, LayerImplServices, LayerImplTraceValue},
-    layer_tree_host_impl::{
-        HostColorContextServices, HostImplContextProviderId, HostImplDelegateId,
-        HostImplFrameSinkId, HostTraceValue,
-    },
-    layer_tree_impl::ResourceId,
-    picture_layer_impl::PictureLayerImplServices,
-    property_types::{PropertyTrace, TracedValueJSON},
-    settings::LayerTreeSettingsFeatures,
-    tile_based_layer_impl::TileBasedTrace,
-};
+use layerize_commit::geometry::Size;
+use layerize_commit::geometry::TracedValue;
+use layerize_commit::geometry::Vector2dF;
+use compositor_trees::cc::trees::layer_tree_host_impl::host_picture::HostPictureMutationServices;
+use compositor_trees::cc::trees::layer_tree_host_impl::host_picture::HostPictureReadEnvironment;
+use compositor_trees::cc::trees::layer_tree_host_impl::host_picture::HostPictureTileServices;
+use compositor_input::input_types::ElementId;
+use compositor_layers::cc::layers::layer_impl::context::LayerImplDeletionTrace;
+use compositor_layers::cc::layers::layer_impl::context::LayerImplServices;
+use compositor_layers::cc::layers::layer_impl::context::LayerImplTraceValue;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostColorContextServices;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplContextProviderId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplDelegateId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplFrameSinkId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostTraceValue;
+use compositor_trees::cc::trees::layer_tree_impl::services::ResourceId;
+use compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices;
+use layerize_commit::property_types::PropertyTrace;
+use layerize_commit::property_types::TracedValueJSON;
+use compositor_scheduler::settings::LayerTreeSettingsFeatures;
+use compositor_layers::cc::layers::tile_based_layer_impl::render_pass::TileBasedTrace;
 use compositor_tile::tile_types::{PictureLayerTilingId, TileTraceId};
 use std::sync::{
     atomic::{AtomicI32, AtomicU64, Ordering},
@@ -202,7 +206,7 @@ impl LayerImplTraceValue for LayerTraceValue {
         self.SetString("id", &format!("{layer_type}/0x{:x}", stable_id as u32));
     }
     fn ElementIdInto(&mut self, element: ElementId) {
-        crate::adapter::property_types::AddElementIdToTracedValue(element, self)
+        layerize_commit::property_types::AddElementIdToTracedValue(element, self)
     }
     fn ToFormattedJSON(&self) -> String {
         self.value.ToFormattedJSON()
@@ -315,7 +319,7 @@ impl HostPictureMutationServices for CpuHostPictureMutationServices {
     fn UpdateCheckerImageDecodingHints(
         &mut self,
         checker: compositor_tile::tile_manager_services::CheckerImageTrackerId,
-        modes: crate::adapter::picture_layer_impl::PictureImageDecodingModeMap,
+        modes: compositor_layers::cc::layers::picture_layer_impl::context::PictureImageDecodingModeMap,
     ) {
         self.tile_execution
             .lock()

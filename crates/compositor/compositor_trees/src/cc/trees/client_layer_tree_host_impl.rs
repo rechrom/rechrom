@@ -1,3 +1,4 @@
+pub mod services;
 // Translation status: complete
 // Copyright 2026 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
@@ -14,11 +15,9 @@ use super::{
     layer_tree_host_impl::LayerTreeHostImpl,
     layer_tree_impl::{LayerTreeContext, LayerTreeImpl},
 };
-use crate::adapter::{
-    client_layer_tree_host_impl::*,
-    layer_tree_host_impl::*,
-    layer_tree_impl::{LayerTreeHostId},
-};
+use crate::cc::trees::client_layer_tree_host_impl::services::*;
+use crate::cc::trees::layer_tree_host_impl::services::*;
+use crate::cc::trees::layer_tree_impl::services::LayerTreeHostId;
 use std::ops::{Deref, DerefMut};
 
 pub struct ClientLayerTreeHostImpl {
@@ -46,10 +45,10 @@ impl ClientLayerTreeHostImpl {
         task_runner_provider: HostImplTaskRunnerProviderId,
         rendering_stats: HostImplRenderingStatsId,
         task_graph_runner: HostImplTaskGraphRunnerId,
-        mutator_host: Box<crate::runtime::owner_types::MutatorHost>,
+        mutator_host: Box<crate::runtime::input::MutatorHost>,
         dark_mode_filter: Option<HostImplDarkModeFilterId>,
         id: i32,
-        image_worker_task_runner: std::sync::Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>,
+        image_worker_task_runner: std::sync::Arc<dyn compositor_values::task_runner::SequencedTaskRunner>,
         scheduling_delegate: HostImplSchedulingDelegateId,
         context: &mut HostImplContext<'_>,
     ) -> Self {
@@ -185,13 +184,15 @@ impl ClientLayerTreeHostImpl {
     pub fn BeginMainFrameAborted(
         &mut self,
         reason: crate::cc::scheduler::commit_earlyout_reason::CommitEarlyOutReason,
-        swap_promises: Vec<Box<crate::runtime::owner_types::SwapPromise>>,
-        _args: &crate::adapter::begin_frame::BeginFrameArgs,
+        swap_promises: Vec<Box<layerize_commit::swap_promise::SwapPromise>>,
+        _args: &compositor_scheduler::begin_frame::BeginFrameArgs,
         next_bmf: bool,
         scroll_and_viewport_changes_synced: bool,
         context: &mut ClientHostContext<'_>,
     ) {
-        use crate::adapter::layer_tree_impl::{DidNotSwapAction, DidNotSwapReason, SwapPromise};
+        use crate::cc::trees::layer_tree_impl::services::DidNotSwapAction;
+        use crate::cc::trees::layer_tree_impl::services::DidNotSwapReason;
+        use crate::cc::trees::layer_tree_impl::services::SwapPromise;
         let main_frame_applied_deltas =
             crate::cc::scheduler::commit_earlyout_reason::MainFrameAppliedDeltas(
                 reason,
@@ -225,7 +226,7 @@ impl ClientLayerTreeHostImpl {
     pub fn ReadyToCommit(
         &mut self,
         scroll_and_viewport_changes_synced: bool,
-        metrics: Option<&crate::adapter::scheduler_host::BeginMainFrameMetrics>,
+        metrics: Option<&compositor_scheduler::scheduler_host::BeginMainFrameMetrics>,
         commit_timeout: bool,
         context: &mut ClientHostContext<'_>,
     ) {
@@ -339,11 +340,12 @@ impl ClientLayerTreeHostImpl {
     }
 }
 
-use crate::adapter::image_animation::{PaintImageId, PaintImageIdFlatSet};
-use crate::adapter::{
-    layer_tree_impl::{LayerTreeLayerList, LayerTreeLayerStorage},
-    paint_worklet::{PaintWorkletInput, PropertyValue},
-};
+use compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId;
+use compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageIdFlatSet;
+use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
+use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerStorage;
+use compositor_animation::paint_worklet::PaintWorkletInput;
+use compositor_animation::paint_worklet::PropertyValue;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -451,7 +453,7 @@ impl ClientLayerTreeHostImpl {
         for jobs in results.into_values() {
             for job in jobs {
                 self.base.WithPendingTree(&mut context.Base(), |tree, c| {
-                    crate::runtime::owner_types::WithPictureLayersContext(tree, c.host, |layers, _picture_context| {
+                    crate::runtime::layer_context::WithPictureLayersContext(tree, c.host, |layers, _picture_context| {
                         let layer = layers
                             .LayerByIdMut(job.layer_id)
                             .expect("source pending layer cannot change during worklet dispatch");
@@ -560,7 +562,7 @@ impl ClientLayerTreeHostImpl {
                 .services
                 .SetNeedsImplSideInvalidation(self.base.delegate_, true);
             if self.SyncTreeRead().property_change_forces_commit_criteria()
-                == crate::adapter::layer_tree_impl::PropertyChangeForcesCommitCriteria::kAny
+                == crate::cc::trees::layer_tree_impl::services::PropertyChangeForcesCommitCriteria::kAny
             {
                 self.base.SetNeedsCommit(&mut context.Base());
             }

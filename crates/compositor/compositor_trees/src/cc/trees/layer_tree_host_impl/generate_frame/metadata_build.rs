@@ -13,7 +13,7 @@ pub struct CompositorMetadataStats {
 
 pub fn BuildCompositorMetadata(
     context: &mut CompositorMetadataAdapter<'_, '_>,
-) -> (crate::runtime::owner_types::CompositorFrameMetadata, CompositorMetadataStats) {
+) -> (viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>, CompositorMetadataStats) {
     let mut trace = browser_tracing::span(
         "compositor.frame",
         "Compositor.Frame.BuildCompositorMetadata",

@@ -1,26 +1,23 @@
+pub mod host_picture;
+pub mod services;
 use crate::runtime::skia::SkRegion;
-use crate::adapter::layer_tree_impl::PropertyTreesFor;
+use crate::cc::trees::layer_tree_impl::services::PropertyTreesFor;
 // Translation status: in_progress
 // Source: cc/trees/layer_tree_host_impl.h:1-1417
 // Source: cc/trees/layer_tree_host_impl.cc:1-6496
 // Copyright 2011 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
-use crate::{
-    adapter::{
-        geometry::{Rect, Size},
-        layer_tree_host_impl::*,
-        property_tree::PropertyTreeTransform,
-        time::TimeDelta,
-    },
-    cc::{
-        base::math_util::MathUtil,
-        trees::{
-            mobile_optimized_viewport_util, property_ids::kInvalidPropertyNodeId,
-            property_tree::TransformTree, raster_capabilities::RasterCapabilities,
-        },
-    },
-};
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::Size;
+use crate::cc::trees::layer_tree_host_impl::services::*;
+use layerize_commit::property_tree_services::PropertyTreeTransform;
+use compositor_scheduler::TimeDelta;
+use crate::cc::base::math_util::MathUtil;
+use crate::cc::trees::mobile_optimized_viewport_util;
+use crate::cc::trees::property_ids::kInvalidPropertyNodeId;
+use crate::cc::trees::property_tree::TransformTree;
+use crate::cc::trees::raster_capabilities::RasterCapabilities;
 use std::collections::{BTreeMap, HashMap};
 
 // Source: cc/trees/layer_tree_host_impl.h:130-135
@@ -36,7 +33,7 @@ pub struct UIResourceData {
     pub opaque: bool,
     pub shared_mapping: crate::runtime::host_resources::SharedMemoryMapping,
     pub shared_image: Option<crate::runtime::resources::RasterSharedImage>,
-    pub resource_id_for_export: crate::adapter::layer_tree_impl::ResourceId,
+    pub resource_id_for_export: crate::cc::trees::layer_tree_impl::services::ResourceId,
     pub size: Size,
 }
 impl Default for UIResourceData {
@@ -45,24 +42,24 @@ impl Default for UIResourceData {
             opaque: false,
             shared_mapping: crate::runtime::host_resources::SharedMemoryMapping::default(),
             shared_image: None,
-            resource_id_for_export: crate::adapter::layer_tree_impl::ResourceId::default(),
+            resource_id_for_export: crate::cc::trees::layer_tree_impl::services::ResourceId::default(),
             size: Size::default(),
         }
     }
 }
-impl crate::adapter::host_picture::HostUIResourceRead
-    for HashMap<crate::adapter::layer_tree_impl::UIResourceId, UIResourceData>
+impl crate::cc::trees::layer_tree_host_impl::host_picture::HostUIResourceRead
+    for HashMap<crate::cc::trees::layer_tree_impl::services::UIResourceId, UIResourceData>
 {
     fn ResourceIdForUIResource(
         &self,
-        id: crate::adapter::layer_tree_impl::UIResourceId,
-    ) -> crate::adapter::layer_tree_impl::ResourceId {
+        id: crate::cc::trees::layer_tree_impl::services::UIResourceId,
+    ) -> crate::cc::trees::layer_tree_impl::services::ResourceId {
         self.get(&id).map_or(
-            crate::adapter::layer_tree_impl::ResourceId::default(),
+            crate::cc::trees::layer_tree_impl::services::ResourceId::default(),
             |data| data.resource_id_for_export,
         )
     }
-    fn GetUIResourceSize(&self, id: crate::adapter::layer_tree_impl::UIResourceId) -> Size {
+    fn GetUIResourceSize(&self, id: crate::cc::trees::layer_tree_impl::services::UIResourceId) -> Size {
         self.get(&id).map_or(Size::default(), |data| data.size)
     }
 }
@@ -76,7 +73,7 @@ const kContainsSrgbCacheSize: usize = 3;
 
 // Source: cc/trees/layer_tree_host_impl.cc:188-202
 fn AccumulateInvalidatedArea(
-    layer: &crate::runtime::owner_types::Layer,
+    layer: &crate::runtime::layer::CompositorLayer,
     trees: &PropertyTreesFor,
     total: &mut CheckedU32,
 ) {
@@ -242,11 +239,11 @@ fn IsFixedOrStickyOccluderTransform<T: PropertyTreeTransform>(
 }
 // Source: cc/trees/layer_tree_host_impl.cc:366-411
 fn CalculateVisibleBounds(
-    layer: &crate::runtime::owner_types::Layer,
+    layer: &crate::runtime::layer::CompositorLayer,
     trees: &PropertyTreesFor,
     rect: &impl HostImplTrackedElementRect,
     occluders: &[HeuristicFixedOrStickyOccluder],
-    tree: &TransformTree<crate::runtime::owner_types::Transform>,
+    tree: &TransformTree<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>,
     inner: i32,
     outer: i32,
     cache: &mut BTreeMap<i32, i32>,
@@ -344,13 +341,12 @@ impl<F: HostImplImageDecodeFactory> ImageDecodeCacheHolder<F> {
     }
 }
 
-use crate::adapter::{
-    begin_frame::BeginFrameArgs,
-    geometry::Vector2dF,
-    input_types::ElementId,
-    layer_tree_impl::{LayerTreeHostId, UnguessableToken},
-    render_metadata::VerticalScrollDirection,
-};
+use compositor_scheduler::begin_frame::BeginFrameArgs;
+use layerize_commit::geometry::Vector2dF;
+use compositor_input::input_types::ElementId;
+use crate::cc::trees::layer_tree_impl::services::LayerTreeHostId;
+use crate::cc::trees::layer_tree_impl::services::UnguessableToken;
+use compositor_draw::render_metadata::VerticalScrollDirection;
 use crate::cc::{
     benchmarks::micro_benchmark_controller_impl::MicroBenchmarkControllerImpl,
     debug::layer_tree_debug_state::LayerTreeDebugState,
@@ -393,7 +389,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1412.
     weak_factory_: Arc<()>,
     // Source: cc/trees/layer_tree_host_impl.h:1408.
-    unbounded_local_surface_id_: crate::runtime::owner_types::LocalSurfaceId,
+    unbounded_local_surface_id_: compositor_values::surface_id::LocalSurfaceId,
     // Source: cc/trees/layer_tree_host_impl.h:1407.
     unbounded_frame_sink_id_:
         crate::runtime::types::FrameSinkId,
@@ -407,7 +403,7 @@ pub struct LayerTreeHostImpl {
     dump_compositor_frame_: bool,
     // Source: cc/trees/layer_tree_host_impl.h:1397.
     tracked_element_rects_from_client_:
-        crate::runtime::owner_types::TrackedElementRects,
+        layerize_commit::viz_metadata::TrackedElementRects,
     // Source: cc/trees/layer_tree_host_impl.h:1393.
     is_handling_interaction_from_client_: bool,
     // Source: cc/trees/layer_tree_host_impl.h:1387.
@@ -462,7 +458,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1308.
     compositor_frame_reporting_controller_: Option<Box<crate::runtime::host_metrics::ReportingController>>,
     // Source: cc/trees/layer_tree_host_impl.h:1306.
-    pub frame_sorter_: crate::runtime::owner_types::FrameSorter,
+    pub frame_sorter_: crate::runtime::host_owners::FrameSorter,
     // Source: cc/trees/layer_tree_host_impl.h:1302.
     presentation_time_callbacks_: PresentationTimeCallbackBuffer<
         crate::runtime::metadata::PresentationFeedback,
@@ -472,19 +468,19 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1299.
     last_vertical_scroll_direction_: VerticalScrollDirection,
     // Source: cc/trees/layer_tree_host_impl.h:1294.
-    current_local_surface_id_from_client_: crate::runtime::owner_types::LocalSurfaceId,
+    current_local_surface_id_from_client_: compositor_values::surface_id::LocalSurfaceId,
     // Source: cc/trees/layer_tree_host_impl.h:1293.
     child_local_surface_id_allocator_: crate::runtime::host_owners::ChildLocalSurfaceIdAllocator,
     // Source: cc/trees/layer_tree_host_impl.h:1292.
-    evicted_local_surface_id_: crate::runtime::owner_types::LocalSurfaceId,
+    evicted_local_surface_id_: compositor_values::surface_id::LocalSurfaceId,
     // Source: cc/trees/layer_tree_host_impl.h:1291.
-    target_local_surface_id_: crate::runtime::owner_types::LocalSurfaceId,
+    target_local_surface_id_: compositor_values::surface_id::LocalSurfaceId,
     // Source: cc/trees/layer_tree_host_impl.h:1289.
     last_draw_render_frame_metadata_: Option<RenderFrameMetadata<crate::CompositorHostTypes>>,
     // Source: cc/trees/layer_tree_host_impl.h:1288.
-    last_draw_referenced_surfaces_: BTreeSet<crate::runtime::owner_types::SurfaceRange>,
+    last_draw_referenced_surfaces_: BTreeSet<compositor_values::surface_id::SurfaceRange>,
     // Source: cc/trees/layer_tree_host_impl.h:1287.
-    last_draw_local_surface_id_: crate::runtime::owner_types::LocalSurfaceId,
+    last_draw_local_surface_id_: compositor_values::surface_id::LocalSurfaceId,
     // Source: cc/trees/layer_tree_host_impl.h:1285.
     next_frame_token_from_client_: u32,
     // Source: cc/trees/layer_tree_host_impl.h:1284.
@@ -524,7 +520,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1232.
     task_graph_runner_: HostImplTaskGraphRunnerId,
     // Source: cc/trees/layer_tree_host_impl.h:1230.
-    tree_activation_callback_: Option<crate::adapter::task_runner::RepeatingClosure>,
+    tree_activation_callback_: Option<compositor_values::task_runner::RepeatingClosure>,
     // Source: cc/trees/layer_tree_host_impl.h:1227.
     single_thread_synchronous_task_graph_runner_: Option<Box<std::sync::Arc<crate::cc::raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner<crate::cc::tiles::tile_manager::RasterCompletion>>>>,
     // Source: cc/trees/layer_tree_host_impl.h:1225.
@@ -542,7 +538,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1209.
     mutator_events_: Option<Box<crate::runtime::host_owners::MutatorEvents>>,
     // Source: cc/trees/layer_tree_host_impl.h:1208.
-    pub mutator_host_: Box<crate::runtime::owner_types::MutatorHost>,
+    pub mutator_host_: Box<crate::runtime::input::MutatorHost>,
     // Source: cc/trees/layer_tree_host_impl.h:1206.
     total_invalidated_area_: Option<CheckedU32>,
     // Source: cc/trees/layer_tree_host_impl.h:1205.
@@ -556,7 +552,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1200.
     external_viewport_: Rect,
     // Source: cc/trees/layer_tree_host_impl.h:1199.
-    external_transform_: crate::runtime::owner_types::Transform,
+    external_transform_: layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
     // Source: cc/trees/layer_tree_host_impl.h:1191.
     max_memory_needed_bytes_: usize,
     // Source: cc/trees/layer_tree_host_impl.h:1187.
@@ -568,7 +564,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1182.
     pub browser_controls_offset_manager_: Option<Box<BrowserControlsOffsetManager>>,
     // Source: cc/trees/layer_tree_host_impl.h:1179.
-    pub tile_manager_: crate::runtime::owner_types::TileManager,
+    pub tile_manager_: crate::cc::tiles::tile_manager::TileManager,
     // Source: cc/trees/layer_tree_host_impl.h:1177.
     cached_managed_memory_policy_: ManagedMemoryPolicy,
     // Source: cc/trees/layer_tree_host_impl.h:1176.
@@ -578,7 +574,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1173.
     pub tile_priorities_dirty_: bool,
     // Source: cc/trees/layer_tree_host_impl.h:1171.
-    swap_promises_for_main_thread_scroll_update_: Vec<Box<crate::runtime::owner_types::SwapPromise>>,
+    swap_promises_for_main_thread_scroll_update_: Vec<Box<layerize_commit::swap_promise::SwapPromise>>,
     // Source: cc/trees/layer_tree_host_impl.h:1168.
     accumulated_scroll_deltas_by_element_id_: HashMap<ElementId, Vector2dF>,
     // Source: cc/trees/layer_tree_host_impl.h:1163.
@@ -590,7 +586,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1150.
     pub active_tree_: Option<Box<LayerTreeImpl>>,
     // Source: cc/trees/layer_tree_host_impl.h:1147.
-    pub global_tile_state_: crate::runtime::owner_types::GlobalTileState,
+    pub global_tile_state_: crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority,
     // Source: cc/trees/layer_tree_host_impl.h:1145.
     image_decode_cache_holder_: Option<Box<ImageDecodeCacheHolder<crate::runtime::host_owners::ImageDecodeFactory>>>,
     // Source: cc/trees/layer_tree_host_impl.h:1144.
@@ -610,16 +606,16 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1124.
     layer_tree_frame_sink_: Option<HostImplFrameSinkId>,
     // Source: cc/trees/layer_tree_host_impl.h:1118.
-    ui_resource_changes_: UIResourceChangeMap<crate::adapter::layer_tree_impl::UIResourceId>,
+    ui_resource_changes_: UIResourceChangeMap<crate::cc::trees::layer_tree_impl::services::UIResourceId>,
     // Source: cc/trees/layer_tree_host_impl.h:1114.
-    evicted_ui_resources_: BTreeSet<crate::adapter::layer_tree_impl::UIResourceId>,
+    evicted_ui_resources_: BTreeSet<crate::cc::trees::layer_tree_impl::services::UIResourceId>,
     // Source: cc/trees/layer_tree_host_impl.h:1109.
     deleted_ui_resources_:
-        HashMap<crate::adapter::layer_tree_impl::UIResourceId, UIResourceData>,
+        HashMap<crate::cc::trees::layer_tree_impl::services::UIResourceId, UIResourceData>,
     // Source: cc/trees/layer_tree_host_impl.h:1106.
-    ui_resource_map_: HashMap<crate::adapter::layer_tree_impl::UIResourceId, UIResourceData>,
+    ui_resource_map_: HashMap<crate::cc::trees::layer_tree_impl::services::UIResourceId, UIResourceData>,
     // Source: cc/trees/layer_tree_host_impl.h:1104.
-    pub resource_provider_: Option<Box<crate::runtime::owner_types::ClientResourceProvider>>,
+    pub resource_provider_: Option<Box<crate::runtime::host_owners::ClientResourceProvider>>,
     // Source: cc/trees/layer_tree_host_impl.h:1102.
     is_synchronous_single_threaded_: bool,
     // Source: cc/trees/layer_tree_host_impl.h:1094.
@@ -637,7 +633,7 @@ pub struct LayerTreeHostImpl {
     pub owner_id_: LayerTreeHostId,
 }
 
-use crate::adapter::trace_sink::SourceLocation;
+use compositor_scheduler::trace_sink::SourceLocation;
 use std::{cell::RefCell, rc::Rc};
 
 impl LayerTreeHostImpl {
@@ -652,10 +648,10 @@ impl LayerTreeHostImpl {
         task_runner_provider: HostImplTaskRunnerProviderId,
         rendering_stats_instrumentation: HostImplRenderingStatsId,
         task_graph_runner: HostImplTaskGraphRunnerId,
-        mutator_host: Box<crate::runtime::owner_types::MutatorHost>,
+        mutator_host: Box<crate::runtime::input::MutatorHost>,
         dark_mode_filter: Option<HostImplDarkModeFilterId>,
         id: i32,
-        image_worker_task_runner: std::sync::Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>,
+        image_worker_task_runner: std::sync::Arc<dyn compositor_values::task_runner::SequencedTaskRunner>,
         scheduling_delegate: HostImplSchedulingDelegateId,
         context: &mut HostImplContext<'_>,
     ) -> Self {
@@ -829,7 +825,7 @@ impl LayerTreeHostImpl {
             let runner = result.GetTaskRunner(context);
             let image_animation_runner = context.services.CreateImageAnimationTaskRunner(runner);
             result.image_animation_controller_ = Some(Box::new(ImageAnimationController::new(
-                crate::adapter::image_animation::ImageAnimationControllerId(owner.0),
+                compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationControllerId(owner.0),
                 image_animation_runner,
                 result.settings_.enable_image_animation_resync,
             )));
@@ -936,7 +932,7 @@ impl LayerTreeHostImpl {
                     .unwrap()
                     .browser_controls_params(),
                 context.services.BrowserControlsFeatureEnabled(
-                    crate::adapter::browser_controls::BrowserControlsFeature::ScrollSnapAnimation,
+                    compositor_input::browser_controls::BrowserControlsFeature::ScrollSnapAnimation,
                 ),
                 settings.top_controls_show_threshold,
                 settings.top_controls_hide_threshold,
@@ -1078,7 +1074,7 @@ impl LayerTreeHostImpl {
     }
 }
 
-impl crate::adapter::scroll_elasticity::LayerTreeHostImpl
+impl layerize_commit::scroll_elasticity::LayerTreeHostImpl
     for LayerTreeHostImpl
 {
     fn CommitsToActiveTree(&self) -> bool {
@@ -1290,8 +1286,8 @@ fn DeleteUIResourceBackingData(
 // Both the public entry and synchronous resource-provider callback use this same
 // algorithm over the resident deleted map. No copied host or deferred callback.
 fn OnUIResourceReleasedInMap(
-    deleted: &mut HashMap<crate::adapter::layer_tree_impl::UIResourceId, UIResourceData>,
-    uid: crate::adapter::layer_tree_impl::UIResourceId,
+    deleted: &mut HashMap<crate::cc::trees::layer_tree_impl::services::UIResourceId, UIResourceData>,
+    uid: crate::cc::trees::layer_tree_impl::services::UIResourceId,
     sync_token: &crate::runtime::resources::RasterSyncToken,
     _lost: bool,
 ) {
@@ -1304,7 +1300,7 @@ fn OnUIResourceReleasedInMap(
 // Source dependency: base::BindOnce callback delivery at cc:5783-5785.
 struct UIResourceReleaseClient<'a> {
     owner: LayerTreeHostId,
-    deleted: &'a mut HashMap<crate::adapter::layer_tree_impl::UIResourceId, UIResourceData>,
+    deleted: &'a mut HashMap<crate::cc::trees::layer_tree_impl::services::UIResourceId, UIResourceData>,
 }
 impl HostUIResourceReleaseClient for UIResourceReleaseClient<'_> {
     fn OwnerId(&self) -> LayerTreeHostId {
@@ -1312,7 +1308,7 @@ impl HostUIResourceReleaseClient for UIResourceReleaseClient<'_> {
     }
     fn OnUIResourceReleased(
         &mut self,
-        uid: crate::adapter::layer_tree_impl::UIResourceId,
+        uid: crate::cc::trees::layer_tree_impl::services::UIResourceId,
         token: &crate::runtime::resources::RasterSyncToken,
         lost: bool,
     ) {
@@ -1324,7 +1320,7 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:5611-5805.
     pub fn CreateUIResource(
         &mut self,
-        uid: crate::adapter::layer_tree_impl::UIResourceId,
+        uid: crate::cc::trees::layer_tree_impl::services::UIResourceId,
         bitmap: &crate::runtime::host_resources::UIBitmap,
         context: &mut HostImplContext<'_>,
     ) {
@@ -1339,7 +1335,7 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:5807-5836.
     pub fn DeleteUIResource(
         &mut self,
-        uid: crate::adapter::layer_tree_impl::UIResourceId,
+        uid: crate::cc::trees::layer_tree_impl::services::UIResourceId,
         context: &mut HostImplContext<'_>,
     ) {
         let HostImplRuntimeParts {
@@ -1357,7 +1353,7 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:5844-5857.
     pub fn OnUIResourceReleased(
         &mut self,
-        uid: crate::adapter::layer_tree_impl::UIResourceId,
+        uid: crate::cc::trees::layer_tree_impl::services::UIResourceId,
         token: &crate::runtime::resources::RasterSyncToken,
         lost: bool,
     ) {
@@ -1403,22 +1399,22 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:5898-5905.
     pub fn ResourceIdForUIResource(
         &self,
-        uid: crate::adapter::layer_tree_impl::UIResourceId,
-    ) -> crate::runtime::owner_types::ResourceId {
+        uid: crate::cc::trees::layer_tree_impl::services::UIResourceId,
+    ) -> crate::cc::trees::layer_tree_impl::services::ResourceId {
         if let Some(data) = self.ui_resource_map_.get(&uid) {
             return data.resource_id_for_export;
         }
-        crate::runtime::owner_types::ResourceId::default()
+        crate::cc::trees::layer_tree_impl::services::ResourceId::default()
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5907-5913.
-    pub fn GetUIResourceSize(&self, uid: crate::adapter::layer_tree_impl::UIResourceId) -> Size {
+    pub fn GetUIResourceSize(&self, uid: crate::cc::trees::layer_tree_impl::services::UIResourceId) -> Size {
         if let Some(data) = self.ui_resource_map_.get(&uid) {
             return data.size;
         }
         Size::default()
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5915-5919.
-    pub fn IsUIResourceOpaque(&self, uid: crate::adapter::layer_tree_impl::UIResourceId) -> bool {
+    pub fn IsUIResourceOpaque(&self, uid: crate::cc::trees::layer_tree_impl::services::UIResourceId) -> bool {
         self.ui_resource_map_
             .get(&uid)
             .expect("CHECK UIResource exists")
@@ -1431,7 +1427,7 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:5925-5934.
     pub fn MarkUIResourceNotEvicted(
         &mut self,
-        uid: crate::adapter::layer_tree_impl::UIResourceId,
+        uid: crate::cc::trees::layer_tree_impl::services::UIResourceId,
         context: &mut HostImplContext<'_>,
     ) {
         let HostImplRuntimeParts {
@@ -1513,7 +1509,7 @@ impl LayerTreeHostImpl {
     }
     pub fn SetNeedsCommitWithReason(
         &mut self,
-        reason: crate::runtime::owner_types::BeginMainFrameReason,
+        reason: crate::runtime::input::BeginMainFrameReason,
         context: &mut HostImplContext<'_>,
     ) {
         RequestCommitForHost(&self.settings_, self.delegate_, reason, context);
@@ -1590,7 +1586,7 @@ impl LayerTreeHostImpl {
         self.raster_caps().max_texture_size
     }
     // Source: cc/trees/layer_tree_host_impl.h:576.
-    pub fn tile_manager(&mut self) -> &mut crate::runtime::owner_types::TileManager {
+    pub fn tile_manager(&mut self) -> &mut crate::cc::tiles::tile_manager::TileManager {
         &mut self.tile_manager_
     }
     // Source: cc/trees/layer_tree_host_impl.h:578.
@@ -1612,26 +1608,26 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:593-596.
     pub fn set_tracked_element_rects_from_client(
         &mut self,
-        rects: crate::runtime::owner_types::TrackedElementRects,
+        rects: layerize_commit::viz_metadata::TrackedElementRects,
     ) {
         self.tracked_element_rects_from_client_ = rects;
     }
     // Source: cc/trees/layer_tree_host_impl.h:598-600.
     pub fn tracked_element_rects_from_client(
         &self,
-    ) -> &crate::runtime::owner_types::TrackedElementRects
+    ) -> &layerize_commit::viz_metadata::TrackedElementRects
     {
         &self.tracked_element_rects_from_client_
     }
     // Source: cc/trees/layer_tree_host_impl.h:636-638.
-    pub fn last_draw_local_surface_id(&self) -> &crate::runtime::owner_types::LocalSurfaceId {
+    pub fn last_draw_local_surface_id(&self) -> &compositor_values::surface_id::LocalSurfaceId {
         &self.last_draw_local_surface_id_
     }
     // Source: cc/trees/layer_tree_host_impl.h:640-645.
     pub fn GetCurrentLocalSurfaceId<'a>(
         &'a self,
         context: &HostImplContext<'_>,
-    ) -> &'a crate::runtime::owner_types::LocalSurfaceId {
+    ) -> &'a compositor_values::surface_id::LocalSurfaceId {
         if self.settings().trees_in_viz_in_viz_process {
             return &self.current_local_surface_id_from_client_;
         }
@@ -1640,7 +1636,7 @@ impl LayerTreeHostImpl {
             .ChildLocalSurfaceIdAllocatorCurrent(&self.child_local_surface_id_allocator_)
     }
     // Source: cc/trees/layer_tree_host_impl.h:646-648.
-    pub fn target_local_surface_id(&self) -> &crate::runtime::owner_types::LocalSurfaceId {
+    pub fn target_local_surface_id(&self) -> &compositor_values::surface_id::LocalSurfaceId {
         &self.target_local_surface_id_
     }
     // Source: cc/trees/layer_tree_host_impl.h:650-655.
@@ -1681,7 +1677,7 @@ impl LayerTreeHostImpl {
         self.visible_
     }
     // Source: cc/trees/layer_tree_host_impl.h:699-700.
-    pub fn frame_sorter(&mut self) -> &mut crate::runtime::owner_types::FrameSorter {
+    pub fn frame_sorter(&mut self) -> &mut crate::runtime::host_owners::FrameSorter {
         &mut self.frame_sorter_
     }
     pub fn memory_history(&mut self) -> Option<&mut MemoryHistory> {
@@ -1692,7 +1688,7 @@ impl LayerTreeHostImpl {
         self.debug_rect_history_.as_deref_mut()
     }
     // Source: cc/trees/layer_tree_host_impl.h:702-704.
-    pub fn resource_provider(&mut self) -> Option<&mut crate::runtime::owner_types::ClientResourceProvider> {
+    pub fn resource_provider(&mut self) -> Option<&mut crate::runtime::host_owners::ClientResourceProvider> {
         self.resource_provider_.as_deref_mut()
     }
     // Source: cc/trees/layer_tree_host_impl.h:705-707.
@@ -1700,7 +1696,7 @@ impl LayerTreeHostImpl {
         self.browser_controls_offset_manager_.as_deref_mut()
     }
     // Source: cc/trees/layer_tree_host_impl.h:708-710.
-    pub fn global_tile_state(&self) -> &crate::runtime::owner_types::GlobalTileState {
+    pub fn global_tile_state(&self) -> &crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority {
         &self.global_tile_state_
     }
     // Source: cc/trees/layer_tree_host_impl.h:712-714.
@@ -1708,7 +1704,7 @@ impl LayerTreeHostImpl {
         self.task_runner_provider_
     }
     // Source: cc/trees/layer_tree_host_impl.h:716.
-    pub fn mutator_host(&mut self) -> &mut crate::runtime::owner_types::MutatorHost {
+    pub fn mutator_host(&mut self) -> &mut crate::runtime::input::MutatorHost {
         &mut self.mutator_host_
     }
     // Source: cc/trees/layer_tree_host_impl.h:719.
@@ -1749,7 +1745,7 @@ impl LayerTreeHostImpl {
     pub fn FrameSequenceTrackerActiveTypes(
         &mut self,
         context: &mut HostImplContext<'_>,
-    ) -> crate::adapter::commit_types::ActiveFrameSequenceTrackers {
+    ) -> compositor_tree::commit_types::ActiveFrameSequenceTrackers {
         context
             .services
             .FrameSequenceTrackerActiveTypes(&mut self.frame_trackers_)
@@ -1783,7 +1779,7 @@ impl LayerTreeHostImpl {
             .expect("source nonnull viewport")
     }
     // Source: cc/trees/layer_tree_host_impl.h:870.
-    pub fn frame_sorter_for_testing(&mut self) -> &mut crate::runtime::owner_types::FrameSorter {
+    pub fn frame_sorter_for_testing(&mut self) -> &mut crate::runtime::host_owners::FrameSorter {
         &mut self.frame_sorter_
     }
     // Source: cc/trees/layer_tree_host_impl.h:872-874.
@@ -1891,7 +1887,7 @@ impl LayerTreeHostImpl {
         self.settings()
     }
     // Source: cc/trees/layer_tree_host_impl.cc:788-799.
-    pub fn GatherAnimatedImageDriverState(&self) -> crate::runtime::owner_types::AnimatedImageDriverMap {
+    pub fn GatherAnimatedImageDriverState(&self) -> compositor_layers::cc::trees::image_animation_controller::image_animation::AnimatedImageDriverMap {
         GatherAnimatedImageDriverStateForTrees(
             self.active_tree_.as_deref().unwrap(),
             self.pending_tree_.as_deref(),
@@ -1914,7 +1910,7 @@ impl LayerTreeHostImpl {
         );
     }
     // Source: cc/trees/layer_tree_host_impl.cc:969-973.
-    pub fn QueueSwapPromiseForMainThreadScrollUpdate(&mut self, promise: Box<crate::runtime::owner_types::SwapPromise>) {
+    pub fn QueueSwapPromiseForMainThreadScrollUpdate(&mut self, promise: Box<layerize_commit::swap_promise::SwapPromise>) {
         self.swap_promises_for_main_thread_scroll_update_
             .push(promise);
     }
@@ -1968,7 +1964,7 @@ impl LayerTreeHostImpl {
 
     fn QueuePinnedLatencyPromises(
         &mut self,
-        promises: Vec<Box<crate::runtime::owner_types::SwapPromise>>,
+        promises: Vec<Box<layerize_commit::swap_promise::SwapPromise>>,
         context: &mut HostImplContext<'_>,
     ) {
         if promises.is_empty() {
@@ -1982,15 +1978,15 @@ impl LayerTreeHostImpl {
     }
 }
 
-use crate::adapter::{
-    geometry::Point, layer_tree_impl::ScrollbarSet, time::TimeTicks,
-};
+use layerize_commit::geometry::Point;
+use crate::cc::trees::layer_tree_impl::services::ScrollbarSet;
+use compositor_scheduler::TimeTicks;
 use crate::cc::trees::{compositor_commit_data::CompositorCommitData, frame_data::FrameData};
 impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:5182-5226.
     pub fn ProcessCompositorDeltas(
         &mut self,
-        main_thread_mutator_host: Option<&crate::runtime::owner_types::MutatorHost>,
+        main_thread_mutator_host: Option<&crate::runtime::input::MutatorHost>,
         context: &mut HostImplContext<'_>,
     ) -> Box<CompositorCommitData> {
         let next_bmf = main_thread_mutator_host.is_some();
@@ -2011,7 +2007,7 @@ impl LayerTreeHostImpl {
 
     fn ProcessCompositorDeltasInternal(
         &mut self,
-        main_thread_mutator_host: Option<&crate::runtime::owner_types::MutatorHost>,
+        main_thread_mutator_host: Option<&crate::runtime::input::MutatorHost>,
         next_bmf: bool,
         context: &mut HostImplContext<'_>,
     ) -> Box<CompositorCommitData> {
@@ -2061,7 +2057,7 @@ impl LayerTreeHostImpl {
         commit_data.swap_promises =
             std::mem::take(&mut self.swap_promises_for_main_thread_scroll_update_)
                 .into_iter()
-                .map(|promise| promise as Box<dyn crate::adapter::commit_types::SwapPromise>)
+                .map(|promise| promise as Box<dyn compositor_tree::commit_types::SwapPromise>)
                 .collect();
         commit_data.ongoing_scroll_animation = context
             .services
@@ -2391,7 +2387,7 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:5474-5478.
     pub fn PostDelayedScrollbarAnimationTask(
         &mut self,
-        task: crate::adapter::scrollbar_animation::ScrollbarAnimationTask,
+        task: compositor_input::scrollbar_animation::ScrollbarAnimationTask,
         delay: TimeDelta,
         context: &mut HostImplContext<'_>,
     ) {
@@ -2459,13 +2455,13 @@ impl LayerTreeHostImpl {
     pub fn GetTreePriority(
         &self,
         context: &mut HostImplContext<'_>,
-    ) -> crate::adapter::scheduler::TreePriority {
+    ) -> compositor_scheduler::services::TreePriority {
         context
             .services
             .GlobalTileStateTreePriority(&self.global_tile_state_)
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5522-5526.
-    pub fn CurrentBeginFrameArgs(&self) -> &crate::adapter::begin_frame::BeginFrameArgs {
+    pub fn CurrentBeginFrameArgs(&self) -> &compositor_scheduler::begin_frame::BeginFrameArgs {
         self.current_begin_frame_tracker_
             .DangerousMethodCurrentOrLast()
     }
@@ -2491,7 +2487,7 @@ impl LayerTreeHostImpl {
         state: &mut crate::runtime::host::TraceValue,
         context: &mut HostImplContext<'_>,
     ) {
-        use crate::adapter::geometry::TracedValue;
+        use layerize_commit::geometry::TracedValue;
         if self.pending_tree_.is_some() {
             state.BeginDictionary("activation_state");
             self.ActivationStateAsValueInto(state, context);
@@ -2561,7 +2557,7 @@ impl LayerTreeHostImpl {
         state: &mut crate::runtime::host::TraceValue,
         context: &mut HostImplContext<'_>,
     ) {
-        use crate::adapter::geometry::TracedValue;
+        use layerize_commit::geometry::TracedValue;
         context
             .services
             .TraceSetHostIdRef(self.owner_id_, state, "lthi");
@@ -2574,11 +2570,10 @@ impl LayerTreeHostImpl {
     // Integrated by ctor owner: Source: cc/trees/layer_tree_host_impl.cc:5592-5609.
 }
 
-use crate::adapter::{
-    geometry::{self, PointF},
-    input_handler::InputLayerId,
-    scrollbar::ScrollbarLayerAccess,
-};
+use layerize_commit::geometry;
+use layerize_commit::geometry::PointF;
+use compositor_input::input_types::InputLayerId;
+use compositor_input::scrollbar_controller_boundary::ScrollbarLayerAccess;
 use crate::cc::input::{
     scrollbar::{ScrollbarOrientation, ScrollbarPart},
     scrollbar_animation_controller::ScrollbarAnimationControllerClient,
@@ -2605,13 +2600,13 @@ impl HostImplScrollbarClient<'_, '_> {
             .LayerById(layer.id)
             .expect("resident scrollbar layer");
         assert!(
-            crate::runtime::owner_types::Layer::AsScrollbarLayer(resident).is_some(),
+            crate::runtime::layer::CompositorLayer::AsScrollbarLayer(resident).is_some(),
             "source scrollbar layer cast"
         );
     }
 }
 impl ScrollbarLayerAccess for HostImplScrollbarClient<'_, '_> {
-    type Transform = crate::runtime::owner_types::Transform;
+    type Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>;
     fn Scrollbar_orientation(&mut self, layer: &InputLayerId) -> ScrollbarOrientation {
         self.Validate(layer);
         self.context
@@ -2795,7 +2790,7 @@ impl ScrollbarAnimationControllerClient for HostImplScrollbarClient<'_, '_> {
     // Source forwarding: cc/trees/layer_tree_host_impl.cc:5474-5478.
     fn PostDelayedScrollbarAnimationTask(
         &mut self,
-        task: crate::adapter::scrollbar_animation::ScrollbarAnimationTask,
+        task: compositor_input::scrollbar_animation::ScrollbarAnimationTask,
         delay: TimeDelta,
     ) {
         self.context
@@ -2862,7 +2857,7 @@ impl LayerTreeHostImpl {
         callback: impl FnOnce(
             &LayerTreeSettings,
             &mut dyn ScrollbarAnimationControllerClient<
-                Transform = crate::runtime::owner_types::Transform,
+                Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
             >,
         ) -> SkRegion,
     ) -> SkRegion {
@@ -2882,7 +2877,7 @@ impl LayerTreeHostImpl {
         callback: impl FnOnce(
             &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
             &mut dyn ScrollbarAnimationControllerClient<
-                Transform = crate::runtime::owner_types::Transform,
+                Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
             >,
         ) -> SkRegion,
     ) -> SkRegion {
@@ -2903,7 +2898,7 @@ impl LayerTreeHostImpl {
         callback: impl FnOnce(
             Option<&mut ScrollbarAnimationController>,
             &mut dyn ScrollbarAnimationControllerClient<
-                Transform = crate::runtime::owner_types::Transform,
+                Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
             >,
         ) -> SkRegion,
     ) -> SkRegion {
@@ -2929,7 +2924,7 @@ impl LayerTreeHostImpl {
             &mut HashSet<ElementId>,
             &mut BTreeSet<ElementId>,
             &mut dyn ScrollbarAnimationControllerClient<
-                Transform = crate::runtime::owner_types::Transform,
+                Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
             >,
         ) -> SkRegion,
     ) -> SkRegion {
@@ -2955,13 +2950,13 @@ impl LayerTreeHostImpl {
 fn NotifyLatencyMonitorsForHost(
     monitors: &BTreeSet<HostImplLatencyMonitorId>,
     context: &mut HostImplContext<'_>,
-) -> Vec<Box<crate::runtime::owner_types::SwapPromise>> {
+) -> Vec<Box<layerize_commit::swap_promise::SwapPromise>> {
     NotifyLatencyMonitorsWithPictureServices(monitors, &mut HostFullPictureRedraw(context.services))
 }
 
 fn QueuePinnedLatencyPromisesOnActiveTree(
     active: &mut LayerTreeImpl,
-    promises: Vec<Box<crate::runtime::owner_types::SwapPromise>>,
+    promises: Vec<Box<layerize_commit::swap_promise::SwapPromise>>,
 ) {
     for promise in promises {
         active.QueuePinnedSwapPromiseFromActiveHost(promise);
@@ -2972,7 +2967,7 @@ fn QueuePinnedLatencyPromisesOnActiveTree(
 fn RequestCommitForHost(
     settings: &LayerTreeSettings,
     delegate: HostImplDelegateId,
-    reason: crate::runtime::owner_types::BeginMainFrameReason,
+    reason: crate::runtime::input::BeginMainFrameReason,
     context: &mut HostImplContext<'_>,
 ) {
     if !settings.trees_in_viz_in_viz_process {
@@ -2988,7 +2983,7 @@ fn RequestBeginImplFrameForHost(
     monitors: &BTreeSet<HostImplLatencyMonitorId>,
     events: &mut crate::runtime::host_owners::EventsMetricsManager,
     context: &mut HostImplContext<'_>,
-) -> Vec<Box<crate::runtime::owner_types::SwapPromise>> {
+) -> Vec<Box<layerize_commit::swap_promise::SwapPromise>> {
     let promises = NotifyLatencyMonitorsForHost(monitors, context);
     context.services.SaveActiveEventMetrics(events);
     context
@@ -3006,7 +3001,7 @@ fn RequestRedrawForHost(
     animation_only: bool,
     skip_if_inside_draw: bool,
     context: &mut HostImplContext<'_>,
-) -> Vec<Box<crate::runtime::owner_types::SwapPromise>> {
+) -> Vec<Box<layerize_commit::swap_promise::SwapPromise>> {
     RequestRedrawWithPictureServices(
         settings,
         delegate,
@@ -3028,7 +3023,8 @@ impl LayerTreeHostImpl {
     }
 }
 
-use crate::adapter::{layer_tree_impl::ElementListType, presentation::SuccessfulCallback};
+use crate::cc::trees::layer_tree_impl::services::ElementListType;
+use crate::cc::trees::presentation_time_callback_buffer::callback::SuccessfulCallback;
 use crate::cc::trees::{
     layer_tree_impl::LayerTreeContext, property_animation_state::PropertyAnimationState,
     target_property::PropertyToElementIdMap,
@@ -3084,7 +3080,7 @@ impl LayerTreeHostImpl {
         &mut self,
         element_id: ElementId,
         list_type: ElementListType,
-        filters: &crate::runtime::owner_types::Filters,
+        filters: &paint_artifact::cc::paint::filter_operations::FilterOperations,
         context: &mut HostImplContext<'_>,
     ) {
         if list_type == ElementListType::ACTIVE {
@@ -3107,8 +3103,8 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:6030-6035.
     pub fn OnCustomPropertyMutated(
         &mut self,
-        property_key: crate::runtime::owner_types::PropertyKey,
-        property_value: crate::runtime::owner_types::PropertyValue,
+        property_key: crate::runtime::paint::WorkletPropertyKey,
+        property_value: crate::runtime::paint::WorkletPropertyValue,
     ) {
         self.paint_worklet_tracker_
             .OnCustomPropertyMutated(property_key, property_value);
@@ -3123,7 +3119,7 @@ impl LayerTreeHostImpl {
         &mut self,
         element_id: ElementId,
         list_type: ElementListType,
-        filters: &crate::runtime::owner_types::Filters,
+        filters: &paint_artifact::cc::paint::filter_operations::FilterOperations,
         context: &mut HostImplContext<'_>,
     ) {
         if list_type == ElementListType::ACTIVE {
@@ -3173,7 +3169,7 @@ impl LayerTreeHostImpl {
         &mut self,
         element_id: ElementId,
         list_type: ElementListType,
-        transform: &crate::runtime::owner_types::Transform,
+        transform: &layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
         context: &mut HostImplContext<'_>,
     ) {
         if list_type == ElementListType::ACTIVE {
@@ -3270,7 +3266,7 @@ impl LayerTreeHostImpl {
     fn ScrollOffsetAnimationFinishedWithReentry(
         &mut self,
         element_id: ElementId,
-        mut selected: Option<&mut dyn crate::adapter::animation_host::ScrollAnimationReentry>,
+        mut selected: Option<&mut dyn layerize_commit::mutator_host::ScrollAnimationReentry>,
         context: &mut HostImplContext<'_>,
     ) {
         if self.input_delegate_.is_some() {
@@ -3278,7 +3274,7 @@ impl LayerTreeHostImpl {
                 context,
                 selected.as_mut().map(|receiver| {
                     &mut **receiver
-                        as &mut dyn crate::adapter::animation_host::ScrollAnimationReentry
+                        as &mut dyn layerize_commit::mutator_host::ScrollAnimationReentry
                 }),
                 |delegate, host| {
                     delegate
@@ -3550,7 +3546,7 @@ impl LayerTreeHostImpl {
     pub fn SetUnboundedFrameSink(
         &mut self,
         sink: Option<Box<crate::runtime::frame_sink::FrameSink>>,
-        local_id: &crate::runtime::owner_types::LocalSurfaceId,
+        local_id: &compositor_values::surface_id::LocalSurfaceId,
         context: &mut HostImplContext<'_>,
     ) {
         debug_assert!(context.services.IsImplThread(self.task_runner_provider_));
@@ -3571,7 +3567,7 @@ impl LayerTreeHostImpl {
     pub fn SetUnboundedFrameSinkId(
         &mut self,
         frame_sink_id: &crate::runtime::types::FrameSinkId,
-        local_id: &crate::runtime::owner_types::LocalSurfaceId,
+        local_id: &compositor_values::surface_id::LocalSurfaceId,
         context: &mut HostImplContext<'_>,
     ) {
         debug_assert!(context.services.IsImplThread(self.task_runner_provider_));
@@ -3609,7 +3605,7 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:6481-6494.
     pub fn SetUnboundedLocalSurfaceId(
         &mut self,
-        local_id: &crate::runtime::owner_types::LocalSurfaceId,
+        local_id: &compositor_values::surface_id::LocalSurfaceId,
         context: &mut HostImplContext<'_>,
     ) {
         debug_assert!(context.services.IsImplThread(self.task_runner_provider_));
@@ -3629,12 +3625,12 @@ impl LayerTreeHostImpl {
     }
 }
 
-use crate::adapter::property_types::PropertyTrace;
+use layerize_commit::property_types::PropertyTrace;
 
-use crate::adapter::{
-    draw_property::DrawTransform,
-    geometry::{RRectF, RectF, Transform},
-};
+use compositor_layers::cc::trees::draw_property_utils::draw_property::DrawTransform;
+use layerize_commit::geometry::RRectF;
+use layerize_commit::geometry::RectF;
+use layerize_commit::geometry::Transform;
 use crate::cc::{
     base::region::Region, scheduler::scheduler::FrameSkippedReason,
     trees::damage_tracker::DamageTracker,
@@ -3722,7 +3718,7 @@ impl LayerTreeHostImpl {
     pub fn RegisterMainThreadPresentationTimeCallbackForTesting(
         &mut self,
         frame_token: u32,
-        callback: crate::adapter::presentation::Callback<crate::runtime::metadata::PresentationFeedback>,
+        callback: crate::cc::trees::presentation_time_callback_buffer::callback::Callback<crate::runtime::metadata::PresentationFeedback>,
     ) {
         let mut as_vector = Vec::new();
         as_vector.push(callback);
@@ -3733,7 +3729,7 @@ impl LayerTreeHostImpl {
     pub fn RegisterMainThreadSuccessfulPresentationTimeCallbackForTesting(
         &mut self,
         frame_token: u32,
-        callback: crate::adapter::presentation::SuccessfulCallbackWithDetails<
+        callback: crate::cc::trees::presentation_time_callback_buffer::callback::SuccessfulCallbackWithDetails<
             crate::runtime::metadata::FrameTimingDetails,
         >,
     ) {
@@ -3746,7 +3742,7 @@ impl LayerTreeHostImpl {
     pub fn RegisterCompositorThreadSuccessfulPresentationTimeCallbackForTesting(
         &mut self,
         frame_token: u32,
-        callback: crate::adapter::presentation::SuccessfulCallback,
+        callback: crate::cc::trees::presentation_time_callback_buffer::callback::SuccessfulCallback,
     ) {
         let mut as_vector = Vec::new();
         as_vector.push(callback);
@@ -3944,7 +3940,7 @@ impl LayerTreeHostImpl {
             self.WithActiveTree(context, |tree, c| tree.GetDeviceViewport(c));
         hit_test_region_list.transform = self.DrawTransform().clone();
         let tree = self.active_tree_.as_ref().unwrap();
-        let mut overlapping_region = Region::<crate::runtime::owner_types::RegionBackend>::default();
+        let mut overlapping_region = Region::<crate::runtime::skia::SkRegion>::default();
         let mut adapter = HostHitTestListAdapter {
             tree,
             context,
@@ -3964,17 +3960,17 @@ impl LayerTreeHostImpl {
 struct HostHitTestListAdapter<'a, 'c> {
     tree: &'a LayerTreeImpl,
     context: &'a mut HostImplContext<'c>,
-    overlapping_region: &'a mut Region<crate::runtime::owner_types::RegionBackend>,
+    overlapping_region: &'a mut Region<crate::runtime::skia::SkRegion>,
     output: &'a mut HostHitTestRegionList,
     device_scale_factor: f32,
 }
 
-impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::runtime::owner_types::Layer>
+impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::runtime::layer::CompositorLayer>
     for HostHitTestListAdapter<'_, '_>
 {
     fn surface_layer_state(
         &self,
-        layer: &'layer crate::runtime::owner_types::Layer,
+        layer: &'layer crate::runtime::layer::CompositorLayer,
     ) -> Option<compositor_input::hit_test_list::SurfaceLayerState> {
         layer.AsHitTestSurfaceLayer().map(|surface| {
             compositor_input::hit_test_list::SurfaceLayerState {
@@ -3985,18 +3981,18 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
         })
     }
 
-    fn layer_hit_testable(&self, layer: &'layer crate::runtime::owner_types::Layer) -> bool {
+    fn layer_hit_testable(&self, layer: &'layer crate::runtime::layer::CompositorLayer) -> bool {
         layer.HitTestable(self.tree.property_trees())
     }
 
-    fn layer_draws_content(&self, layer: &'layer crate::runtime::owner_types::Layer) -> bool {
+    fn layer_draws_content(&self, layer: &'layer crate::runtime::layer::CompositorLayer) -> bool {
         HostImplHitTestLayer::draws_content(layer)
     }
 
-    fn add_layer_to_overlapping_region(&mut self, layer: &'layer crate::runtime::owner_types::Layer) {
+    fn add_layer_to_overlapping_region(&mut self, layer: &'layer crate::runtime::layer::CompositorLayer) {
         self.overlapping_region
             .Union(&MathUtil::MapEnclosingClippedRect(
-                &crate::runtime::owner_types::Layer::ScreenSpaceTransform(layer, self.tree.property_trees()),
+                &crate::runtime::layer::CompositorLayer::ScreenSpaceTransform(layer, self.tree.property_trees()),
                 Rect::new(
                     0,
                     0,
@@ -4006,10 +4002,10 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
             ));
     }
 
-    fn overlaps_accumulated_region(&self, layer: &'layer crate::runtime::owner_types::Layer) -> bool {
+    fn overlaps_accumulated_region(&self, layer: &'layer crate::runtime::layer::CompositorLayer) -> bool {
         self.overlapping_region
             .Intersects(&MathUtil::MapEnclosingClippedRect(
-                &crate::runtime::owner_types::Layer::ScreenSpaceTransform(layer, self.tree.property_trees()),
+                &crate::runtime::layer::CompositorLayer::ScreenSpaceTransform(layer, self.tree.property_trees()),
                 Rect::new(
                     0,
                     0,
@@ -4019,7 +4015,7 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
             ))
     }
 
-    fn full_content_rect(&self, layer: &'layer crate::runtime::owner_types::Layer) -> Rect {
+    fn full_content_rect(&self, layer: &'layer crate::runtime::layer::CompositorLayer) -> Rect {
         self.context.services.ScaleToEnclosingRect(
             Rect::new(
                 0,
@@ -4031,29 +4027,29 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
         )
     }
 
-    fn visible_content_rect(&self, layer: &'layer crate::runtime::owner_types::Layer) -> Rect {
+    fn visible_content_rect(&self, layer: &'layer crate::runtime::layer::CompositorLayer) -> Rect {
         self.context
             .services
             .ScaleToEnclosingRect(layer.visible_layer_rect(), self.device_scale_factor)
     }
 
-    fn layer_is_clipped(&self, layer: &'layer crate::runtime::owner_types::Layer) -> bool {
+    fn layer_is_clipped(&self, layer: &'layer crate::runtime::layer::CompositorLayer) -> bool {
         layer.is_clipped()
     }
 
-    fn hit_test_may_be_affected_by_mask(&self, layer: &'layer crate::runtime::owner_types::Layer) -> bool {
+    fn hit_test_may_be_affected_by_mask(&self, layer: &'layer crate::runtime::layer::CompositorLayer) -> bool {
         self.tree
             .property_trees()
             .effect_tree()
             .HitTestMayBeAffectedByMask(layer.effect_tree_index())
     }
 
-    fn screen_transform_preserves_2d_axis_alignment(&self, layer: &'layer crate::runtime::owner_types::Layer) -> bool {
-        crate::runtime::owner_types::Layer::ScreenSpaceTransform(layer, self.tree.property_trees())
+    fn screen_transform_preserves_2d_axis_alignment(&self, layer: &'layer crate::runtime::layer::CompositorLayer) -> bool {
+        crate::runtime::layer::CompositorLayer::ScreenSpaceTransform(layer, self.tree.property_trees())
             .Preserves2dAxisAlignment()
     }
 
-    fn clipped_hit_test_region_is_rectangle(&self, layer: &'layer crate::runtime::owner_types::Layer) -> bool {
+    fn clipped_hit_test_region_is_rectangle(&self, layer: &'layer crate::runtime::layer::CompositorLayer) -> bool {
         self.tree
             .property_trees()
             .ClippedHitTestRegionIsRectangle(layer.effect_tree_index())
@@ -4061,7 +4057,7 @@ impl<'layer> compositor_input::hit_test_list::HitTestListContext<&'layer crate::
 
     fn emit_surface_region(
         &mut self,
-        layer: &'layer crate::runtime::owner_types::Layer,
+        layer: &'layer crate::runtime::layer::CompositorLayer,
         plan: compositor_input::hit_test_list::HitTestRegionPlan,
     ) {
         use HostHitTestFlags::*;
@@ -4118,13 +4114,13 @@ fn GetFlagsForSurfaceLayer(layer: &dyn HostHitTestSurfaceLayer) -> u32 {
 // Source: cc/trees/layer_tree_host_impl.cc:3792-3818.
 fn PopulateHitTestRegion(
     hit_test_region: &mut HostHitTestRegion,
-    layer: &crate::runtime::owner_types::Layer,
+    layer: &crate::runtime::layer::CompositorLayer,
     flags: u32,
     async_hit_test_reasons: u32,
     rect: RRectF,
     surface_id: &crate::runtime::types::SurfaceId,
     device_scale_factor: f32,
-    trees: &crate::adapter::layer_tree_impl::PropertyTreesFor,
+    trees: &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor,
 ) {
     hit_test_region.frame_sink_id = surface_id.frame_sink_id();
     hit_test_region.flags = flags;
@@ -4134,7 +4130,7 @@ fn PopulateHitTestRegion(
         flags & HostHitTestFlags::kHitTestAsk != 0
     );
     hit_test_region.rect = rect;
-    let mut surface_to_root_transform = crate::runtime::owner_types::Layer::ScreenSpaceTransform(layer, trees);
+    let mut surface_to_root_transform = crate::runtime::layer::CompositorLayer::ScreenSpaceTransform(layer, trees);
     surface_to_root_transform.Scale(1.0 / device_scale_factor, 1.0 / device_scale_factor);
     surface_to_root_transform.Flatten();
     hit_test_region.transform = surface_to_root_transform.InverseOrIdentity();
@@ -4150,7 +4146,7 @@ struct HostImplImageAnimationClient<'a, 'c> {
     events: &'a mut crate::runtime::host_owners::EventsMetricsManager,
     context: &'a mut HostImplContext<'c>,
 }
-impl crate::adapter::image_animation::ImageAnimationClient
+impl compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationClient
     for HostImplImageAnimationClient<'_, '_>
 {
     fn MonotonicTimeNow(&self) -> TimeTicks {
@@ -4180,7 +4176,7 @@ impl crate::adapter::image_animation::ImageAnimationClient
     fn Trace(
         &mut self,
         event: &'static str,
-        value: crate::adapter::image_animation::ImageAnimationTraceValue<'_>,
+        value: compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationTraceValue<'_>,
     ) {
         self.context.services.ImageAnimationTrace(event, value);
     }
@@ -4191,7 +4187,7 @@ impl LayerTreeHostImpl {
         context: &mut HostImplContext<'_>,
         callback: impl FnOnce(
             Option<&mut ImageAnimationController>,
-            &mut dyn crate::adapter::image_animation::ImageAnimationClient,
+            &mut dyn compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationClient,
         ) -> SkRegion,
     ) -> SkRegion {
         let mut client = HostImplImageAnimationClient {
@@ -4234,21 +4230,21 @@ impl LayerTreeHostImpl {
 }
 /// Narrow live view required by source PushScrollbarOpacitiesFromActiveToPending.
 pub trait HostImplScrollbarOpacityClient:
-    ScrollbarAnimationControllerClient<Transform = crate::runtime::owner_types::Transform>
+    ScrollbarAnimationControllerClient<Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>
 {
-    fn ActivePropertyTrees(&self) -> &crate::adapter::layer_tree_impl::PropertyTreesFor;
+    fn ActivePropertyTrees(&self) -> &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor;
     fn Scrollbar_element_id(
         &mut self,
-        layer: &crate::adapter::input_handler::InputLayerId,
+        layer: &compositor_input::input_types::InputLayerId,
     ) -> ElementId;
 }
 impl HostImplScrollbarOpacityClient for HostImplScrollbarClient<'_, '_> {
-    fn ActivePropertyTrees(&self) -> &crate::adapter::layer_tree_impl::PropertyTreesFor {
+    fn ActivePropertyTrees(&self) -> &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor {
         self.active_tree.property_trees()
     }
     fn Scrollbar_element_id(
         &mut self,
-        layer: &crate::adapter::input_handler::InputLayerId,
+        layer: &compositor_input::input_types::InputLayerId,
     ) -> ElementId {
         assert_eq!(layer.tree, self.active_tree.id);
         self.active_tree
@@ -4266,7 +4262,7 @@ fn RequestBeginFrameForAnimatedImagesForHost(
     monitors: &BTreeSet<HostImplLatencyMonitorId>,
     events: &mut crate::runtime::host_owners::EventsMetricsManager,
     context: &mut HostImplContext<'_>,
-) -> Vec<Box<crate::runtime::owner_types::SwapPromise>> {
+) -> Vec<Box<layerize_commit::swap_promise::SwapPromise>> {
     assert!(!settings.trees_in_viz_in_viz_process);
     RequestBeginImplFrameForHost(delegate, monitors, events, context)
 }
@@ -4309,14 +4305,14 @@ mod compositor_deltas;
 // state snapshot. The eight separately borrowed children are held by Parts.
 pub struct HostImplRuntimeCore<'a> {
     pub weak_factory_: &'a mut Arc<()>,
-    pub unbounded_local_surface_id_: &'a mut crate::runtime::owner_types::LocalSurfaceId,
+    pub unbounded_local_surface_id_: &'a mut compositor_values::surface_id::LocalSurfaceId,
     pub unbounded_frame_sink_id_:
         &'a mut crate::runtime::types::FrameSinkId,
     pub unbounded_frame_sink_handler_: &'a mut Option<Box<UnboundedFrameSinkHandler<crate::CompositorHostTypes>>>,
     pub dump_compositor_frame_end_: &'a mut u32,
     pub dump_compositor_frame_begin_: &'a mut u32,
     pub dump_compositor_frame_: &'a mut bool,
-    pub tracked_element_rects_from_client_: &'a mut crate::runtime::owner_types::TrackedElementRects,
+    pub tracked_element_rects_from_client_: &'a mut layerize_commit::viz_metadata::TrackedElementRects,
     pub is_handling_interaction_from_client_: &'a mut bool,
     pub send_frame_token_to_embedder_: &'a mut bool,
     pub previously_visible_scrollable_elements_: &'a mut BTreeSet<ElementId>,
@@ -4347,20 +4343,20 @@ pub struct HostImplRuntimeCore<'a> {
     pub frame_trackers_: &'a mut crate::runtime::host_metrics::FrameSequenceTrackers,
     pub compositor_frame_reporting_controller_:
         &'a mut Option<Box<crate::runtime::host_metrics::ReportingController>>,
-    pub frame_sorter_: &'a mut crate::runtime::owner_types::FrameSorter,
+    pub frame_sorter_: &'a mut crate::runtime::host_owners::FrameSorter,
     pub presentation_time_callbacks_: &'a mut PresentationTimeCallbackBuffer<
         crate::runtime::metadata::PresentationFeedback,
         crate::runtime::metadata::FrameTimingDetails,
         crate::runtime::host_owners::SequenceChecker,
     >,
     pub last_vertical_scroll_direction_: &'a mut VerticalScrollDirection,
-    pub current_local_surface_id_from_client_: &'a mut crate::runtime::owner_types::LocalSurfaceId,
+    pub current_local_surface_id_from_client_: &'a mut compositor_values::surface_id::LocalSurfaceId,
     pub child_local_surface_id_allocator_: &'a mut crate::runtime::host_owners::ChildLocalSurfaceIdAllocator,
-    pub evicted_local_surface_id_: &'a mut crate::runtime::owner_types::LocalSurfaceId,
-    pub target_local_surface_id_: &'a mut crate::runtime::owner_types::LocalSurfaceId,
+    pub evicted_local_surface_id_: &'a mut compositor_values::surface_id::LocalSurfaceId,
+    pub target_local_surface_id_: &'a mut compositor_values::surface_id::LocalSurfaceId,
     pub last_draw_render_frame_metadata_: &'a mut Option<RenderFrameMetadata<crate::CompositorHostTypes>>,
-    pub last_draw_referenced_surfaces_: &'a mut BTreeSet<crate::runtime::owner_types::SurfaceRange>,
-    pub last_draw_local_surface_id_: &'a mut crate::runtime::owner_types::LocalSurfaceId,
+    pub last_draw_referenced_surfaces_: &'a mut BTreeSet<compositor_values::surface_id::SurfaceRange>,
+    pub last_draw_local_surface_id_: &'a mut compositor_values::surface_id::LocalSurfaceId,
     pub next_frame_token_from_client_: &'a mut u32,
     pub next_frame_token_: &'a mut crate::runtime::metadata::FrameTokenGenerator,
     pub render_frame_metadata_observer_: &'a mut Option<Box<crate::runtime::host_owners::RenderFrameMetadataObserver>>,
@@ -4378,7 +4374,7 @@ pub struct HostImplRuntimeCore<'a> {
     pub latency_info_swap_promise_monitor_: &'a mut BTreeSet<HostImplLatencyMonitorId>,
     pub id_: &'a mut i32,
     pub task_graph_runner_: &'a mut HostImplTaskGraphRunnerId,
-    pub tree_activation_callback_: &'a mut Option<crate::adapter::task_runner::RepeatingClosure>,
+    pub tree_activation_callback_: &'a mut Option<compositor_values::task_runner::RepeatingClosure>,
     pub single_thread_synchronous_task_graph_runner_:
         &'a mut Option<Box<std::sync::Arc<crate::cc::raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner<crate::cc::tiles::tile_manager::RasterCompletion>>>>,
     pub micro_benchmark_controller_:
@@ -4388,27 +4384,27 @@ pub struct HostImplRuntimeCore<'a> {
     pub dark_mode_filter_: &'a mut Option<HostImplDarkModeFilterId>,
     pub video_frame_controllers_: &'a mut BTreeSet<HostImplVideoFrameControllerId>,
     pub mutator_events_: &'a mut Option<Box<crate::runtime::host_owners::MutatorEvents>>,
-    pub mutator_host_: &'a mut Box<crate::runtime::owner_types::MutatorHost>,
+    pub mutator_host_: &'a mut Box<crate::runtime::input::MutatorHost>,
     pub total_invalidated_area_: &'a mut Option<CheckedU32>,
     pub root_layer_damage_rect_: &'a mut Rect,
     pub viewport_damage_rect_: &'a mut Rect,
     pub resourceless_software_draw_: &'a mut bool,
     pub viewport_rect_for_tile_priority_: &'a mut Rect,
     pub external_viewport_: &'a mut Rect,
-    pub external_transform_: &'a mut crate::runtime::owner_types::Transform,
+    pub external_transform_: &'a mut layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
     pub max_memory_needed_bytes_: &'a mut usize,
     pub debug_rect_history_: &'a mut Option<Box<DebugRectHistory>>,
     pub memory_history_: &'a mut Option<Box<MemoryHistory>>,
     pub page_scale_animation_: &'a mut Option<Box<PageScaleAnimation>>,
-    pub tile_manager_: &'a mut crate::runtime::owner_types::TileManager,
+    pub tile_manager_: &'a mut crate::cc::tiles::tile_manager::TileManager,
     pub cached_managed_memory_policy_: &'a mut ManagedMemoryPolicy,
     pub visible_: &'a mut bool,
     pub debug_state_: &'a mut LayerTreeDebugState,
     pub tile_priorities_dirty_: &'a mut bool,
-    pub swap_promises_for_main_thread_scroll_update_: &'a mut Vec<Box<crate::runtime::owner_types::SwapPromise>>,
+    pub swap_promises_for_main_thread_scroll_update_: &'a mut Vec<Box<layerize_commit::swap_promise::SwapPromise>>,
     pub accumulated_scroll_deltas_by_element_id_: &'a mut HashMap<ElementId, Vector2dF>,
     pub scroll_accumulated_this_frame_: &'a mut Vector2dF,
-    pub global_tile_state_: &'a mut crate::runtime::owner_types::GlobalTileState,
+    pub global_tile_state_: &'a mut crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority,
     pub image_decode_cache_holder_:
         &'a mut Option<Box<ImageDecodeCacheHolder<crate::runtime::host_owners::ImageDecodeFactory>>>,
     pub pending_raster_queries_: &'a mut Option<Box<crate::runtime::host_owners::RasterQueryQueue>>,
@@ -4420,14 +4416,14 @@ pub struct HostImplRuntimeCore<'a> {
     pub layer_context_: &'a mut Option<Box<crate::runtime::host_owners::LayerContext>>,
     pub layer_tree_frame_sink_: &'a mut Option<HostImplFrameSinkId>,
     pub ui_resource_changes_:
-        &'a mut UIResourceChangeMap<crate::adapter::layer_tree_impl::UIResourceId>,
+        &'a mut UIResourceChangeMap<crate::cc::trees::layer_tree_impl::services::UIResourceId>,
     pub evicted_ui_resources_:
-        &'a mut BTreeSet<crate::adapter::layer_tree_impl::UIResourceId>,
+        &'a mut BTreeSet<crate::cc::trees::layer_tree_impl::services::UIResourceId>,
     pub deleted_ui_resources_:
-        &'a mut HashMap<crate::adapter::layer_tree_impl::UIResourceId, UIResourceData>,
+        &'a mut HashMap<crate::cc::trees::layer_tree_impl::services::UIResourceId, UIResourceData>,
     pub ui_resource_map_:
-        &'a mut HashMap<crate::adapter::layer_tree_impl::UIResourceId, UIResourceData>,
-    pub resource_provider_: &'a mut Option<Box<crate::runtime::owner_types::ClientResourceProvider>>,
+        &'a mut HashMap<crate::cc::trees::layer_tree_impl::services::UIResourceId, UIResourceData>,
+    pub resource_provider_: &'a mut Option<Box<crate::runtime::host_owners::ClientResourceProvider>>,
     pub is_synchronous_single_threaded_: &'a mut bool,
     pub settings_: &'a LayerTreeSettings,
     pub current_begin_frame_tracker_: &'a mut BeginFrameTracker,
@@ -4706,10 +4702,10 @@ impl LayerTreeHostImpl {
 pub enum HostImplTreeSlot<'a> {
     Direct(&'a mut LayerTreeImpl),
     Resident(&'a mut Option<Box<LayerTreeImpl>>),
-    Reserved(crate::adapter::layer_tree_impl::LayerTreeId),
+    Reserved(crate::cc::trees::layer_tree_impl::services::LayerTreeId),
 }
 impl HostImplTreeSlot<'_> {
-    pub fn identity(&self) -> Option<crate::adapter::layer_tree_impl::LayerTreeId> {
+    pub fn identity(&self) -> Option<crate::cc::trees::layer_tree_impl::services::LayerTreeId> {
         match self {
             Self::Resident(slot) => slot.as_deref().map(|tree| tree.id),
             Self::Reserved(id) => Some(*id),
@@ -4766,7 +4762,7 @@ impl HostImplInputTree<'_> {
 
 pub struct HostImplInputFacade<'a> {
     pub animation_reentry:
-        Option<&'a mut dyn crate::adapter::animation_host::ScrollAnimationReentry>,
+        Option<&'a mut dyn layerize_commit::mutator_host::ScrollAnimationReentry>,
     pub core: HostImplRuntimeCore<'a>,
     pub active_tree_: HostImplInputTree<'a>,
     pub pending_tree_: HostImplInputTree<'a>,
@@ -4955,7 +4951,7 @@ impl LayerTreeHostImpl {
     fn WithInputHandlerAndAnimation<'a, SkRegion>(
         &'a mut self,
         context: &'a mut HostImplContext<'_>,
-        selected: Option<&'a mut dyn crate::adapter::animation_host::ScrollAnimationReentry>,
+        selected: Option<&'a mut dyn layerize_commit::mutator_host::ScrollAnimationReentry>,
         callback: impl FnOnce(Option<&mut crate::cc::input::input_handler::InputHandler>, &mut HostImplInputFacade<'_>) -> SkRegion,
     ) -> SkRegion {
         let HostImplRuntimeParts {
@@ -4990,16 +4986,16 @@ impl LayerTreeHostImpl {
     fn WithActiveTreeDamage<SkRegion>(
         &mut self,
         context: &mut HostImplContext<'_>,
-        callback: impl FnOnce(&crate::runtime::owner_types::DamageContext<'_>) -> SkRegion,
+        callback: impl FnOnce(&crate::runtime::draw::DamageContext<'_>) -> SkRegion,
     ) -> SkRegion {
         self.WithActiveTree(context, |tree, c| {
-            let damage = crate::runtime::owner_types::MakeDamageContext(tree, &*c.host);
+            let damage = crate::runtime::layer_factory::MakeDamageContext(tree, &*c.host);
             callback(&damage)
         })
     }
 }
 
-use crate::adapter::unbounded::LocalSurfaceId;
+use compositor_draw::unbounded::LocalSurfaceId;
 use crate::cc::trees::scroll_node::ScrollNode;
 use crate::cc::{
     input::actively_scrolling_type::ActivelyScrollingType,
@@ -6069,17 +6065,17 @@ impl HostImplBrowserControlsClient<'_, '_> {
         );
     }
 }
-impl crate::adapter::browser_controls::BrowserControlsReadEnvironment
+impl compositor_input::browser_controls::BrowserControlsReadEnvironment
     for HostImplBrowserControlsClient<'_, '_>
 {
     type BeginMainFrameReason =
-        crate::runtime::owner_types::BeginMainFrameReason;
+        crate::runtime::input::BeginMainFrameReason;
     fn OtherBeginMainFrameReason(&self) -> Self::BeginMainFrameReason {
         (|| crate::runtime::input::BeginMainFrameReason::kOther)()
     }
     fn FeatureEnabled(
         &self,
-        feature: crate::adapter::browser_controls::BrowserControlsFeature,
+        feature: compositor_input::browser_controls::BrowserControlsFeature,
     ) -> bool {
         self.context.services.BrowserControlsFeatureEnabled(feature)
     }
@@ -6087,12 +6083,12 @@ impl crate::adapter::browser_controls::BrowserControlsReadEnvironment
         self.context.services.MonotonicTimeNow()
     }
 }
-impl crate::adapter::browser_controls::BrowserControlsEnvironment
+impl compositor_input::browser_controls::BrowserControlsEnvironment
     for HostImplBrowserControlsClient<'_, '_>
 {
     fn EmitDiagnostic(
         &mut self,
-        event: crate::adapter::browser_controls::BrowserControlsDiagnostic,
+        event: compositor_input::browser_controls::BrowserControlsDiagnostic,
     ) {
         self.context.services.EmitBrowserControlsDiagnostic(event);
     }
@@ -6103,17 +6099,17 @@ pub struct HostImplBrowserControlsReadClient<'a, 'c> {
     pub frame_tracker: &'a BeginFrameTracker,
     pub services: &'a (dyn HostImplServices + 'c),
 }
-impl crate::adapter::browser_controls::BrowserControlsReadEnvironment
+impl compositor_input::browser_controls::BrowserControlsReadEnvironment
     for HostImplBrowserControlsReadClient<'_, '_>
 {
     type BeginMainFrameReason =
-        crate::runtime::owner_types::BeginMainFrameReason;
+        crate::runtime::input::BeginMainFrameReason;
     fn OtherBeginMainFrameReason(&self) -> Self::BeginMainFrameReason {
         (|| crate::runtime::input::BeginMainFrameReason::kOther)()
     }
     fn FeatureEnabled(
         &self,
-        feature: crate::adapter::browser_controls::BrowserControlsFeature,
+        feature: compositor_input::browser_controls::BrowserControlsFeature,
     ) -> bool {
         self.services.BrowserControlsFeatureEnabled(feature)
     }
@@ -6250,7 +6246,7 @@ impl LayerTreeHostImpl {
     pub fn WithBrowserControls<SkRegion>(
         &mut self,
         context: &mut HostImplContext<'_>,
-        callback:impl FnOnce(&mut BrowserControlsOffsetManager,&mut dyn crate::cc::input::browser_controls_offset_manager_client::BrowserControlsOffsetManagerClient<BeginMainFrameReason=crate::runtime::owner_types::BeginMainFrameReason>)->SkRegion,
+        callback:impl FnOnce(&mut BrowserControlsOffsetManager,&mut dyn crate::cc::input::browser_controls_offset_manager_client::BrowserControlsOffsetManagerClient<BeginMainFrameReason=crate::runtime::input::BeginMainFrameReason>)->SkRegion,
     ) -> SkRegion {
         let HostImplRuntimeParts {
             core,
@@ -6320,7 +6316,7 @@ impl HostImplInputTree<'_> {
 // callback explicitly lends the current Viewport for its nested short call.
 pub struct HostImplViewportRuntime<'a, 'c> {
     pub animation_reentry:
-        Option<&'a mut dyn crate::adapter::animation_host::ScrollAnimationReentry>,
+        Option<&'a mut dyn layerize_commit::mutator_host::ScrollAnimationReentry>,
     pub core: HostImplRuntimeCore<'a>,
     pub active_tree_: HostImplInputTree<'a>,
     pub pending_tree_: HostImplInputTree<'a>,
@@ -6343,7 +6339,7 @@ impl HostImplViewportRuntime<'_, '_> {
     ) -> SkRegion {
         let mut host = HostImplInputFacade {
             animation_reentry: self.animation_reentry.as_mut().map(|receiver| {
-                &mut **receiver as &mut dyn crate::adapter::animation_host::ScrollAnimationReentry
+                &mut **receiver as &mut dyn layerize_commit::mutator_host::ScrollAnimationReentry
             }),
             core: self.core.reborrow(),
             active_tree_: self.active_tree_.reborrow(),
@@ -6399,7 +6395,7 @@ fn ViewportMaxUserReachableScrollOffsetYForTree(tree: &LayerTreeImpl) -> f32 {
     });
     Viewport::MaxUserReachableTotalScrollOffsetYFromOffsets(inner_max_y, outer)
 }
-impl crate::adapter::viewport::ViewportRuntime
+impl compositor_input::viewport::ViewportRuntime
     for HostImplViewportRuntime<'_, '_>
 {
     fn ActiveTreeId(&self) -> LayerTreeId {
@@ -6407,7 +6403,7 @@ impl crate::adapter::viewport::ViewportRuntime
     }
     fn ScrollNode(
         &self,
-        id: &crate::adapter::input_handler::InputScrollNodeId,
+        id: &compositor_input::input_types::InputScrollNodeId,
     ) -> compositor_input::viewport::ViewportScrollNode {
         let tree = self.active_tree_.as_ref().unwrap();
         assert_eq!(tree.id, id.tree);
@@ -6488,7 +6484,7 @@ impl crate::adapter::viewport::ViewportRuntime
     }
     fn ScrollSingleNode(
         &mut self,
-        node: crate::adapter::input_handler::InputScrollNodeId,
+        node: compositor_input::input_types::InputScrollNodeId,
         delta: Vector2dF,
         point: Point,
         direct: bool,
@@ -6502,7 +6498,7 @@ impl crate::adapter::viewport::ViewportRuntime
     fn CanConsumeDelta(
         &mut self,
         state: &crate::cc::input::scroll_state::ScrollState,
-        node: crate::adapter::input_handler::InputScrollNodeId,
+        node: compositor_input::input_types::InputScrollNodeId,
         viewport: &mut Viewport,
     ) -> bool {
         self.WithInputHost(viewport, |host, view| {
@@ -6512,7 +6508,7 @@ impl crate::adapter::viewport::ViewportRuntime
     }
     fn ComputeScrollDelta(
         &mut self,
-        node: crate::adapter::input_handler::InputScrollNodeId,
+        node: compositor_input::input_types::InputScrollNodeId,
         delta: Vector2dF,
         viewport: &mut Viewport,
     ) -> Vector2dF {
@@ -6523,7 +6519,7 @@ impl crate::adapter::viewport::ViewportRuntime
     }
     fn ScrollAnimationCreate(
         &mut self,
-        node: crate::adapter::input_handler::InputScrollNodeId,
+        node: compositor_input::input_types::InputScrollNodeId,
         delta: Vector2dF,
         delay: TimeDelta,
         viewport: &mut Viewport,
@@ -6598,7 +6594,7 @@ impl LayerTreeHostImpl {
     fn WithViewport<SkRegion>(
         &mut self,
         context: &mut HostImplContext<'_>,
-        callback: impl FnOnce(&mut Viewport, &mut crate::adapter::viewport::ViewportContext<'_>) -> SkRegion,
+        callback: impl FnOnce(&mut Viewport, &mut compositor_input::viewport::ViewportContext<'_>) -> SkRegion,
     ) -> SkRegion {
         let HostImplRuntimeParts {
             core,
@@ -6627,7 +6623,7 @@ impl LayerTreeHostImpl {
             input_view: view,
             context,
         };
-        let mut c = crate::adapter::viewport::ViewportContext {
+        let mut c = compositor_input::viewport::ViewportContext {
             runtime: &mut runtime,
         };
         callback(viewport, &mut c)
@@ -6655,7 +6651,7 @@ fn StartPageScaleAnimationForHost(
     let scrollable_size = active.ScrollableSize();
     let bounds = active.InnerViewportScrollNode().unwrap().container_bounds;
     let viewport_size =
-        crate::adapter::geometry::SizeF::new(bounds.width() as f32, bounds.height() as f32);
+        layerize_commit::geometry::SizeF::new(bounds.width() as f32, bounds.height() as f32);
     if viewport_size.IsEmpty() {
         return;
     }
@@ -6701,17 +6697,17 @@ struct HostImplUIResourceState<'a> {
     has_valid_layer_tree_frame_sink_: &'a bool,
     layer_tree_frame_sink_: &'a Option<HostImplFrameSinkId>,
     raster_caps_: &'a RasterCapabilities,
-    resource_provider_: &'a mut Option<Box<crate::runtime::owner_types::ClientResourceProvider>>,
+    resource_provider_: &'a mut Option<Box<crate::runtime::host_owners::ClientResourceProvider>>,
     ui_resource_changes_:
-        &'a mut UIResourceChangeMap<crate::adapter::layer_tree_impl::UIResourceId>,
-    evicted_ui_resources_: &'a mut BTreeSet<crate::adapter::layer_tree_impl::UIResourceId>,
+        &'a mut UIResourceChangeMap<crate::cc::trees::layer_tree_impl::services::UIResourceId>,
+    evicted_ui_resources_: &'a mut BTreeSet<crate::cc::trees::layer_tree_impl::services::UIResourceId>,
     deleted_ui_resources_:
-        &'a mut HashMap<crate::adapter::layer_tree_impl::UIResourceId, UIResourceData>,
+        &'a mut HashMap<crate::cc::trees::layer_tree_impl::services::UIResourceId, UIResourceData>,
     ui_resource_map_:
-        &'a mut HashMap<crate::adapter::layer_tree_impl::UIResourceId, UIResourceData>,
+        &'a mut HashMap<crate::cc::trees::layer_tree_impl::services::UIResourceId, UIResourceData>,
     active_tree_: Option<&'a LayerTreeImpl>,
     external_viewport_: &'a Rect,
-    evicted_local_surface_id_: &'a crate::runtime::owner_types::LocalSurfaceId,
+    evicted_local_surface_id_: &'a compositor_values::surface_id::LocalSurfaceId,
     resourceless_software_draw_: &'a bool,
 }
 impl<'a> HostImplUIResourceState<'a> {
@@ -6740,10 +6736,10 @@ impl<'a> HostImplUIResourceState<'a> {
     }
     fn ResourceIdForUIResource(
         &self,
-        uid: crate::adapter::layer_tree_impl::UIResourceId,
-    ) -> crate::adapter::layer_tree_impl::ResourceId {
+        uid: crate::cc::trees::layer_tree_impl::services::UIResourceId,
+    ) -> crate::cc::trees::layer_tree_impl::services::ResourceId {
         self.ui_resource_map_.get(&uid).map_or(
-            crate::adapter::layer_tree_impl::ResourceId::default(),
+            crate::cc::trees::layer_tree_impl::services::ResourceId::default(),
             |data| data.resource_id_for_export,
         )
     }
@@ -6762,7 +6758,7 @@ impl<'a> HostImplUIResourceState<'a> {
     // Source: cc/trees/layer_tree_host_impl.cc:5611-5805.
     fn CreateUIResource(
         &mut self,
-        uid: crate::adapter::layer_tree_impl::UIResourceId,
+        uid: crate::cc::trees::layer_tree_impl::services::UIResourceId,
         bitmap: &crate::runtime::host_resources::UIBitmap,
         context: &mut HostImplContext<'_>,
     ) {
@@ -6772,7 +6768,7 @@ impl<'a> HostImplUIResourceState<'a> {
         debug_assert!(!self.settings_.trees_in_viz_in_viz_process);
         debug_assert!(uid.0 > 0);
         let mut id = self.ResourceIdForUIResource(uid);
-        if id != crate::runtime::owner_types::ResourceId::default() {
+        if id != crate::cc::trees::layer_tree_impl::services::ResourceId::default() {
             self.DeleteUIResource(uid, context);
         }
         if !*self.has_valid_layer_tree_frame_sink_ {
@@ -6946,7 +6942,7 @@ impl<'a> HostImplUIResourceState<'a> {
     // Source: cc/trees/layer_tree_host_impl.cc:5807-5836.
     fn DeleteUIResource(
         &mut self,
-        uid: crate::adapter::layer_tree_impl::UIResourceId,
+        uid: crate::cc::trees::layer_tree_impl::services::UIResourceId,
         context: &mut HostImplContext<'_>,
     ) {
         context
@@ -6982,7 +6978,7 @@ impl<'a> HostImplUIResourceState<'a> {
     // Source: cc/trees/layer_tree_host_impl.cc:5925-5934.
     fn MarkUIResourceNotEvicted(
         &mut self,
-        uid: crate::adapter::layer_tree_impl::UIResourceId,
+        uid: crate::cc::trees::layer_tree_impl::services::UIResourceId,
         context: &mut HostImplContext<'_>,
     ) {
         if !self.evicted_ui_resources_.contains(&uid) {
@@ -7004,12 +7000,12 @@ fn CanDrawForHost(
     sink: &Option<HostImplFrameSinkId>,
     resourceless: &bool,
     active: Option<&LayerTreeImpl>,
-    evicted_surface: &crate::runtime::owner_types::LocalSurfaceId,
+    evicted_surface: &compositor_values::surface_id::LocalSurfaceId,
     external: &Rect,
-    evicted_ui: &BTreeSet<crate::adapter::layer_tree_impl::UIResourceId>,
+    evicted_ui: &BTreeSet<crate::cc::trees::layer_tree_impl::services::UIResourceId>,
     services: &dyn HostImplServices,
 ) -> bool {
-    use crate::adapter::unbounded::LocalSurfaceId;
+    use compositor_draw::unbounded::LocalSurfaceId;
     if sink.is_none() {
         services.TraceCanDrawReason("LayerTreeHostImpl::CanDraw no LayerTreeFrameSink");
         return false;
@@ -7045,15 +7041,15 @@ fn CanDrawForHost(
 
 pub struct HostImplScrollbarRegistrationClient<'a, 'c> {
     pub owner: HostImplWeak,
-    pub mutator: &'a mut crate::runtime::owner_types::MutatorHost,
+    pub mutator: &'a mut crate::runtime::input::MutatorHost,
     pub context: &'a mut HostImplContext<'c>,
 }
-impl crate::adapter::scrollbar::ScrollbarRegistrationHost
+impl compositor_input::scrollbar_controller_boundary::ScrollbarRegistrationHost
     for HostImplScrollbarRegistrationClient<'_, '_>
 {
     fn PostDelayedAutoscrollTask(
         &mut self,
-        task: crate::adapter::scrollbar::AutoscrollTask,
+        task: compositor_input::scrollbar_controller_boundary::AutoscrollTask,
         delay: TimeDelta,
     ) {
         self.context
@@ -7110,7 +7106,7 @@ fn TargetColorParamsForHost(
     sink: Option<HostImplFrameSinkId>,
     usage: ContentColorUsage,
     services: &(impl HostColorContextServices + ?Sized),
-    display_spaces: impl FnOnce() -> crate::runtime::owner_types::DisplayColorSpaces,
+    display_spaces: impl FnOnce() -> compositor_values::display_color_spaces::RasterDisplayColorSpaces,
 ) -> HostTargetColorParams<crate::runtime::resources::RasterColorSpace> {
     let mut params = HostTargetColorParams::default();
     if sink.is_none() || services.FrameSinkContextProvider(sink.unwrap()).is_none() {
@@ -7128,7 +7124,7 @@ fn TargetColorParamsForHost(
 }
 // Source: cc/trees/layer_tree_host_impl.cc:5433-5464.
 fn ScrollbarControllerElementIdForTree(
-    tree: &dyn crate::adapter::layer_tree_impl::ScrollbarControllerTree,
+    tree: &dyn crate::cc::trees::layer_tree_impl::services::ScrollbarControllerTree,
     controllers: &HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
     element: ElementId,
 ) -> Option<ElementId> {
@@ -7156,7 +7152,7 @@ fn ScrollbarControllerElementIdForTree(
 fn DidModifyTilePrioritiesForHost(
     settings: &LayerTreeSettings,
     dirty: &mut bool,
-    manager: &mut crate::runtime::owner_types::TileManager,
+    manager: &mut crate::cc::tiles::tile_manager::TileManager,
     delegate: HostImplDelegateId,
     pending_update_tiles: bool,
     context: &mut HostImplContext<'_>,
@@ -7185,7 +7181,7 @@ fn DidAnimateScrollOffsetForHost(
 // Source: cc/trees/layer_tree_host_impl.cc:4520-4532.
 fn ClearCachesForHost(
     settings: &LayerTreeSettings,
-    manager: &mut crate::runtime::owner_types::TileManager,
+    manager: &mut crate::cc::tiles::tile_manager::TileManager,
     holder: &mut Option<Box<ImageDecodeCacheHolder<crate::runtime::host_owners::ImageDecodeFactory>>>,
     images: &mut Option<Box<ImageAnimationController>>,
     context: &mut HostImplContext<'_>,
@@ -7203,14 +7199,14 @@ fn ClearCachesForHost(
 // TreeHost forwarding status: complete (95 native callbacks + DrawServices live capability).
 // Source nonowning child-to-owner calls use synchronous selected-receiver
 // borrows; every state lookup addresses the original resident allocation.
-impl crate::adapter::layer_tree_impl::LayerTreeHost
+impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
     for HostImplTreeHostFacade<'_, '_>
 {
     fn DisconnectPictureTwin(
         &mut self,
         id: crate::cc::layers::picture_layer_impl::PictureLayerImplId,
     ) -> crate::cc::layers::picture_layer_impl::PictureLayerImplId {
-        use crate::adapter::layer_tree_impl::{LayerTreePictureLayer};
+        use crate::cc::trees::layer_tree_impl::services::LayerTreePictureLayer;
         for slot in [
             &mut self.active_tree_,
             &mut self.pending_tree_,
@@ -7239,11 +7235,11 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
         &mut self,
         selected: LayerTreeId,
         callback: &mut dyn FnMut(
-            &dyn crate::adapter::picture_layer_impl::PictureLayerReadHost,
-            &mut dyn crate::adapter::picture_layer_impl::PictureLayerTreeHost,
-            &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplServices,
-            &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment,
-            &mut dyn crate::adapter::layer_tree_impl::LayerTreeScrollbarRegistrationHost,
+            &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
+            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
+            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
+            &mut dyn crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarRegistrationHost,
         ),
     ) {
         let HostImplTreeHostFacade {
@@ -7259,7 +7255,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
         } = self;
         macro_rules! invoke {
             ($input_controller:expr,$input_view:expr) => {{
-                let fields = crate::adapter::host_picture::HostPictureFields {
+                let fields = crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields {
                     owner_id: *core.owner_id_,
                     selected_id: selected,
                     active: active_tree_.PictureSlot(),
@@ -7288,7 +7284,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
                     ui_resources: core.ui_resource_map_,
                 };
                 let registration =
-                    crate::adapter::host_picture::HostPictureRegistrationOwnerFields {
+                    crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationOwnerFields {
                         owner: HostImplWeak {
                             owner: *core.owner_id_,
                             alive: Arc::downgrade(core.weak_factory_),
@@ -7310,12 +7306,12 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
             invoke!(None, None)
         }
     }
-    fn NewLayerTraceValue(&self) -> crate::runtime::owner_types::LayerTraceValue {
+    fn NewLayerTraceValue(&self) -> crate::runtime::host::TraceValue {
         self.context.services.NewHostTraceValueJSON()
     }
     fn DrawServices(
         &self,
-    ) -> &dyn crate::adapter::layer_tree_impl::draw_host::LayerTreeDrawServices {
+    ) -> &dyn crate::cc::trees::layer_tree_impl::services::draw_host::LayerTreeDrawServices {
         self.context.services
     }
 
@@ -7324,11 +7320,11 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
         self.context.services.MonotonicTimeNow()
     }
     // Source: cc/trees/layer_tree_impl.h:860,910; native nonowning owner identity.
-    fn identity(&self) -> crate::adapter::layer_tree_impl::LayerTreeHostId {
+    fn identity(&self) -> crate::cc::trees::layer_tree_impl::services::LayerTreeHostId {
         *self.core.owner_id_
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5518-5520.
-    fn GetTreePriority(&self) -> crate::adapter::scheduler::TreePriority {
+    fn GetTreePriority(&self) -> compositor_scheduler::services::TreePriority {
         self.context
             .services
             .GlobalTileStateTreePriority(self.core.global_tile_state_)
@@ -7346,15 +7342,15 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
             .SetNeedsImplSideInvalidation(*self.core.delegate_, true);
     }
     // Source: cc/trees/layer_tree_host_impl.h:708-710.
-    fn global_tile_state(&self) -> &crate::runtime::owner_types::GlobalTileState {
+    fn global_tile_state(&self) -> &crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority {
         self.core.global_tile_state_
     }
     // Source: cc/trees/layer_tree_host_impl.h:862-864.
-    fn paint_worklet_tracker(&mut self) -> &mut crate::runtime::owner_types::PaintWorkletTracker {
+    fn paint_worklet_tracker(&mut self) -> &mut crate::cc::trees::animated_paint_worklet_tracker::AnimatedPaintWorkletTracker {
         self.core.paint_worklet_tracker_
     }
     // Source: cc/trees/layer_tree_host_impl.cc:4704-4706.
-    fn DrawTransform(&self) -> &crate::runtime::owner_types::Transform {
+    fn DrawTransform(&self) -> &layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion> {
         self.core.external_transform_
     }
     // Source: cc/trees/layer_tree_host_impl.cc:6237-6239.
@@ -7380,41 +7376,41 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
         self.core.raster_caps_.max_texture_size
     }
     // Source: cc/trees/layer_tree_host_impl.h:719.
-    fn debug_state(&self) -> &crate::runtime::owner_types::DebugState {
+    fn debug_state(&self) -> &crate::cc::debug::layer_tree_debug_state::LayerTreeDebugState {
         self.core.debug_state_
     }
     // Source: cc/trees/layer_tree_host_impl.h:702-704.
-    fn resource_provider(&self) -> Option<&crate::runtime::owner_types::ClientResourceProvider> {
+    fn resource_provider(&self) -> Option<&crate::runtime::host_owners::ClientResourceProvider> {
         self.core.resource_provider_.as_deref()
     }
     // Source: cc/trees/layer_tree_host_impl.h:576.
-    fn tile_manager(&self) -> &crate::runtime::owner_types::TileManager {
+    fn tile_manager(&self) -> &crate::cc::tiles::tile_manager::TileManager {
         self.core.tile_manager_
     }
     // Source: cc/trees/layer_tree_host_impl.cc:3582-3586.
-    fn GetImageDecodeCache(&self) -> Option<&crate::runtime::owner_types::ImageDecodeCache> {
+    fn GetImageDecodeCache(&self) -> Option<&crate::runtime::host_owners::ImageDecodeCache> {
         self.core
             .image_decode_cache_holder_
             .as_ref()
             .map(|holder| holder.image_decode_cache())
     }
     // Source: cc/trees/layer_tree_host_impl.h:584-586.
-    fn image_animation_controller(&self) -> Option<&crate::runtime::owner_types::ImageAnimationController> {
+    fn image_animation_controller(&self) -> Option<&crate::cc::trees::image_animation_controller::ImageAnimationController> {
         self.image_animation_controller_.as_deref()
     }
     // Source: cc/trees/layer_tree_host_impl.h:699.
-    fn frame_sorter(&self) -> &crate::runtime::owner_types::FrameSorter {
+    fn frame_sorter(&self) -> &crate::runtime::host_owners::FrameSorter {
         self.core.frame_sorter_
     }
     // Source: cc/trees/layer_tree_host_impl.h:700.
-    fn memory_history(&self) -> &crate::runtime::owner_types::MemoryHistory {
+    fn memory_history(&self) -> &crate::cc::resources::memory_history::MemoryHistory {
         self.core
             .memory_history_
             .as_deref()
             .expect("source dereferenced memory history")
     }
     // Source: cc/trees/layer_tree_host_impl.h:701.
-    fn debug_rect_history(&self) -> &crate::runtime::owner_types::DebugRectHistory {
+    fn debug_rect_history(&self) -> &crate::cc::trees::debug_rect_history::DebugRectHistory {
         self.core
             .debug_rect_history_
             .as_deref()
@@ -7427,7 +7423,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
             .is_some_and(|input| input.pinch_gesture_active())
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5522-5526.
-    fn CurrentBeginFrameArgs(&self) -> &crate::adapter::begin_frame::BeginFrameArgs {
+    fn CurrentBeginFrameArgs(&self) -> &compositor_scheduler::begin_frame::BeginFrameArgs {
         self.core
             .current_begin_frame_tracker_
             .DangerousMethodCurrentOrLast()
@@ -7471,7 +7467,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
         !self.core.evicted_ui_resources_.is_empty()
     }
     // Source: cc/trees/layer_tree_host_impl.h:716.
-    fn mutator_host(&self) -> &crate::runtime::owner_types::MutatorHost {
+    fn mutator_host(&self) -> &crate::runtime::input::MutatorHost {
         self.core.mutator_host_
     }
     // Source: cc/trees/layer_tree_impl.cc:1525-1532; current manager's live bounds.
@@ -7499,17 +7495,17 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
         *self.core.external_viewport_
     }
     // Source: cc/trees/layer_tree_impl.cc:2150-2160.
-    fn IsActiveTree(&self, id: crate::adapter::layer_tree_impl::LayerTreeId) -> bool {
+    fn IsActiveTree(&self, id: crate::cc::trees::layer_tree_impl::services::LayerTreeId) -> bool {
         self.active_tree_.identity() == Some(id)
     }
-    fn IsPendingTree(&self, id: crate::adapter::layer_tree_impl::LayerTreeId) -> bool {
+    fn IsPendingTree(&self, id: crate::cc::trees::layer_tree_impl::services::LayerTreeId) -> bool {
         self.pending_tree_.identity() == Some(id)
     }
-    fn IsRecycleTree(&self, id: crate::adapter::layer_tree_impl::LayerTreeId) -> bool {
+    fn IsRecycleTree(&self, id: crate::cc::trees::layer_tree_impl::services::LayerTreeId) -> bool {
         self.recycle_tree_.identity() == Some(id)
     }
     // Source: cc/trees/layer_tree_host_impl.h:658-660; cc/trees/layer_tree_host_impl.cc:6155-6157.
-    fn IsSyncTree(&self, id: crate::adapter::layer_tree_impl::LayerTreeId) -> bool {
+    fn IsSyncTree(&self, id: crate::cc::trees::layer_tree_impl::services::LayerTreeId) -> bool {
         if self.core.settings_.commit_to_active_tree {
             self.IsActiveTree(id)
         } else {
@@ -7525,7 +7521,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
         self.recycle_tree_.identity().is_some()
     }
     // Source: cc/trees/layer_tree_host_impl.h:439.
-    fn settings(&self) -> &crate::runtime::owner_types::Settings {
+    fn settings(&self) -> &crate::cc::trees::layer_tree_settings::LayerTreeSettings {
         self.core.settings_
     }
     // Source: cc/trees/layer_tree_settings.h:36-44; canonical settings feature query.
@@ -7585,19 +7581,19 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
         self.context.services.ViewTransitionCaptureAndDisplay()
     }
     // Source: cc/trees/layer_tree_impl.cc:3206-3209; host pointer resolves same external client identity.
-    fn GetVideoFrameControllerClient(&self) -> &crate::runtime::owner_types::VideoFrameControllerClient {
+    fn GetVideoFrameControllerClient(&self) -> &crate::runtime::host_owners::VideoFrameControllerClient {
         self.context
             .services
             .VideoFrameControllerClient(*self.core.owner_id_)
     }
     // Source: cc/trees/layer_tree_host_impl.h:712-714; native typed nonowning provider.
-    fn task_runner_provider(&self) -> &crate::runtime::owner_types::TaskRunnerProvider {
+    fn task_runner_provider(&self) -> &crate::runtime::host_owners::TaskRunnerProvider {
         self.context
             .services
             .TaskRunnerProvider(*self.core.task_runner_provider_)
     }
     // Source: cc/trees/layer_tree_host_impl.h:567-569.
-    fn WithLayerTreeFrameSink(&self, callback: &mut dyn FnMut(Option<&crate::runtime::owner_types::LayerTreeFrameSink>)) {
+    fn WithLayerTreeFrameSink(&self, callback: &mut dyn FnMut(Option<&crate::runtime::frame_sink::FrameSink>)) {
         if let Some(sink) = *self.core.layer_tree_frame_sink_ {
             self.context
                 .services
@@ -7607,7 +7603,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
         }
     }
     // Source: cc/trees/layer_tree_impl.cc:2118-2120.
-    fn context_provider(&self) -> Option<&crate::runtime::owner_types::RasterContextProvider> {
+    fn context_provider(&self) -> Option<&crate::runtime::host_owners::RasterContextProvider> {
         self.core
             .layer_tree_frame_sink_
             .and_then(|sink| self.context.services.FrameSinkRasterContext(sink))
@@ -7632,7 +7628,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
             .MissingPropertyNodeForElementId(mutation);
     }
     // Source: cc/trees/layer_tree_impl.cc:1085-1088; native trace-only callback.
-    fn TraceDelegatedInkMetadataPush(&self, metadata: &crate::runtime::owner_types::DelegatedInkMetadata) {
+    fn TraceDelegatedInkMetadataPush(&self, metadata: &viz_common::compositor_frame_metadata::DelegatedInkMetadata) {
         self.context
             .services
             .TraceDelegatedInkMetadataPush(metadata);
@@ -7656,7 +7652,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
         &'s self,
         receiver: &'s LayerTreeImpl,
         id: i32,
-    ) -> Option<&'s crate::runtime::owner_types::Layer> {
+    ) -> Option<&'s crate::runtime::layer::CompositorLayer> {
         self.active_tree_
             .Resolve(receiver)
             .and_then(|tree| tree.LayerById(id))
@@ -7665,7 +7661,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
         &'s self,
         receiver: &'s LayerTreeImpl,
         id: i32,
-    ) -> Option<&'s crate::runtime::owner_types::Layer> {
+    ) -> Option<&'s crate::runtime::layer::CompositorLayer> {
         self.pending_tree_
             .Resolve(receiver)
             .and_then(|tree| tree.LayerById(id))
@@ -7698,7 +7694,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
     fn GetMSAASampleCountForRaster(
         &self,
         receiver: &LayerTreeImpl,
-        list: &crate::runtime::owner_types::DisplayItemList,
+        list: &crate::runtime::paint::ContentDisplayItemList<crate::runtime::skia::SkRegion>,
     ) -> i32 {
         RasterMSAASampleCountForHost(
             list,
@@ -7724,8 +7720,8 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
     fn GetTargetColorParams(
         &self,
         receiver: &LayerTreeImpl,
-        usage: crate::runtime::owner_types::ContentColorUsage,
-    ) -> crate::runtime::owner_types::TargetColorParams {
+        usage: crate::cc::trees::layer_tree_host_impl::services::ContentColorUsage,
+    ) -> crate::cc::trees::layer_tree_host_impl::services::HostTargetColorParams::<crate::runtime::resources::RasterColorSpace> {
         TargetColorParamsForHost(
             *self.core.layer_tree_frame_sink_,
             usage,
@@ -7744,7 +7740,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
                         .display_color_spaces()
                         .clone()
                 } else {
-                    crate::runtime::owner_types::DisplayColorSpaces::default()
+                    compositor_values::display_color_spaces::RasterDisplayColorSpaces::default()
                 }
             },
         )
@@ -7782,7 +7778,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
         callback: &mut dyn FnMut(
             Option<&mut ScrollbarAnimationController>,
             &mut dyn ScrollbarAnimationControllerClient<
-                Transform = crate::runtime::owner_types::Transform,
+                Transform = layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>,
             >,
         ),
     ) {
@@ -7841,8 +7837,8 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
     fn UpdateImageDecodingHints(
         &mut self,
         map: BTreeMap<
-            crate::runtime::owner_types::PaintImageId,
-            crate::runtime::owner_types::DecodingMode,
+            compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId,
+            compositor_layers::cc::layers::picture_layer_impl::context::PictureImageDecodingMode,
         >,
     ) {
         self.context
@@ -7853,8 +7849,8 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
     fn SetViewTransitionContentRect(
         &mut self,
         sequence: u32,
-        id: &crate::adapter::property_types::ViewTransitionElementResourceId,
-        rect: &crate::adapter::geometry::RectF,
+        id: &layerize_commit::property_types::ViewTransitionElementResourceId,
+        rect: &layerize_commit::geometry::RectF,
     ) {
         SetViewTransitionContentRectForHost(
             self.core.view_transition_content_rects_,
@@ -7866,22 +7862,22 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
     // Source: cc/trees/layer_tree_host_impl.cc:5898-5905.
     fn ResourceIdForUIResource(
         &self,
-        id: crate::adapter::layer_tree_impl::UIResourceId,
-    ) -> crate::adapter::layer_tree_impl::ResourceId {
+        id: crate::cc::trees::layer_tree_impl::services::UIResourceId,
+    ) -> crate::cc::trees::layer_tree_impl::services::ResourceId {
         self.core.ui_resource_map_.get(&id).map_or(
-            crate::adapter::layer_tree_impl::ResourceId::default(),
+            crate::cc::trees::layer_tree_impl::services::ResourceId::default(),
             |data| data.resource_id_for_export,
         )
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5907-5913.
-    fn GetUIResourceSize(&self, id: crate::adapter::layer_tree_impl::UIResourceId) -> Size {
+    fn GetUIResourceSize(&self, id: crate::cc::trees::layer_tree_impl::services::UIResourceId) -> Size {
         self.core
             .ui_resource_map_
             .get(&id)
             .map_or(Size::default(), |data| data.size)
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5915-5919.
-    fn IsUIResourceOpaque(&self, id: crate::adapter::layer_tree_impl::UIResourceId) -> bool {
+    fn IsUIResourceOpaque(&self, id: crate::cc::trees::layer_tree_impl::services::UIResourceId) -> bool {
         self.core
             .ui_resource_map_
             .get(&id)
@@ -7892,8 +7888,8 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
     // unsafe commit owner's handle is resolved synchronously by its owner.
     fn PushMutatorPropertiesFrom(
         &mut self,
-        unsafe_state: &crate::runtime::owner_types::UnsafeCommitState,
-        trees: &crate::adapter::layer_tree_impl::MainPropertyTreesFor,
+        unsafe_state: &crate::cc::trees::commit_state::ThreadUnsafeCommitState,
+        trees: &crate::cc::trees::layer_tree_impl::services::MainPropertyTreesFor,
     ) {
         self.context
             .services
@@ -7903,9 +7899,9 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
     // layer-owned state; the factory returns its unique native owner.
     fn CreateRenderSurface(
         &mut self,
-        tree: crate::adapter::layer_tree_impl::LayerTreeId,
+        tree: crate::cc::trees::layer_tree_impl::services::LayerTreeId,
         id: ElementId,
-    ) -> Box<crate::runtime::owner_types::RenderSurface> {
+    ) -> Box<crate::cc::layers::render_surface_impl::RenderSurfaceImpl> {
         self.context.services.CreateRenderSurface(tree, id)
     }
     // Source: cc/trees/layer_tree_impl.cc:1438-1447. Process-scoped crash report
@@ -7931,7 +7927,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
     fn WithBorrowedTree(
         &mut self,
         source: &mut LayerTreeImpl,
-        callback: &mut dyn FnMut(&mut dyn crate::adapter::layer_tree_impl::LayerTreeHost),
+        callback: &mut dyn FnMut(&mut dyn crate::cc::trees::layer_tree_impl::services::LayerTreeHost),
     ) {
         let id = source.id;
         let mut source = Some(source);
@@ -7953,8 +7949,8 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
     fn CreateUIResource(
         &mut self,
         receiver: &LayerTreeImpl,
-        id: crate::adapter::layer_tree_impl::UIResourceId,
-        bitmap: &crate::runtime::owner_types::UIResourceBitmap,
+        id: crate::cc::trees::layer_tree_impl::services::UIResourceId,
+        bitmap: &layerize_commit::ui_resource::UIBitmap,
     ) {
         let active = self.active_tree_.Resolve(receiver);
         HostImplUIResourceState::new(&mut self.core, active).CreateUIResource(
@@ -7967,7 +7963,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
     fn DeleteUIResource(
         &mut self,
         receiver: &LayerTreeImpl,
-        id: crate::adapter::layer_tree_impl::UIResourceId,
+        id: crate::cc::trees::layer_tree_impl::services::UIResourceId,
     ) {
         let active = self.active_tree_.Resolve(receiver);
         HostImplUIResourceState::new(&mut self.core, active).DeleteUIResource(id, self.context);
@@ -8079,17 +8075,17 @@ impl crate::adapter::layer_tree_impl::LayerTreeHost
     } // Source: cc/trees/layer_tree_impl.cc:1621-1626. The target's actual source
       // callback body is shared with all narrower scroll/page-scale hosts.
     fn PendingTreeDidUpdatePageScale(&mut self) {
-        crate::adapter::layer_tree_impl::mutation::LayerTreeScaleHost::PendingTreeDidUpdatePageScale(&mut self.MutationHost());
+        crate::cc::trees::layer_tree_impl::services::mutation::LayerTreeScaleHost::PendingTreeDidUpdatePageScale(&mut self.MutationHost());
     }
     fn RecycleTreeDidUpdatePageScale(&mut self) {
-        crate::adapter::layer_tree_impl::mutation::LayerTreeScaleHost::RecycleTreeDidUpdatePageScale(&mut self.MutationHost());
+        crate::cc::trees::layer_tree_impl::services::mutation::LayerTreeScaleHost::RecycleTreeDidUpdatePageScale(&mut self.MutationHost());
     }
     // Source: cc/trees/layer_tree_impl.cc:271-280.
     fn PendingTreeDidUpdateScrollOffset(&mut self, id: ElementId, pushed: bool) {
-        crate::adapter::layer_tree_impl::mutation::LayerTreeScrollHost::PendingTreeDidUpdateScrollOffset(&mut self.MutationHost(),id,pushed);
+        crate::cc::trees::layer_tree_impl::services::mutation::LayerTreeScrollHost::PendingTreeDidUpdateScrollOffset(&mut self.MutationHost(),id,pushed);
     }
     fn RecycleTreeDidUpdateScrollOffset(&mut self, id: ElementId, pushed: bool) {
-        crate::adapter::layer_tree_impl::mutation::LayerTreeScrollHost::RecycleTreeDidUpdateScrollOffset(&mut self.MutationHost(),id,pushed);
+        crate::cc::trees::layer_tree_impl::services::mutation::LayerTreeScrollHost::RecycleTreeDidUpdateScrollOffset(&mut self.MutationHost(),id,pushed);
     }
     // Source: cc/trees/layer_tree_impl.cc:3294-3303. Canonical manager owns all
     // animation/reset decisions; the client only borrows resident siblings.
@@ -8144,7 +8140,7 @@ impl HostImplTreeSlot<'_> {
 impl HostImplTreeSlot<'_> {
     fn ReborrowWithSource<'s>(
         &'s mut self,
-        id: crate::adapter::layer_tree_impl::LayerTreeId,
+        id: crate::cc::trees::layer_tree_impl::services::LayerTreeId,
         source: &mut Option<&'s mut LayerTreeImpl>,
     ) -> HostImplTreeSlot<'s> {
         if matches!(self,Self::Reserved(reserved) if *reserved==id) {
@@ -8202,7 +8198,7 @@ fn RegisterScrollbarControllerAfterLookupForHost(
     previously_visible: &BTreeSet<ElementId>,
     element: ElementId,
     opacity: f32,
-    client: &mut dyn crate::adapter::scrollbar::ScrollbarInitializationClient,
+    client: &mut dyn compositor_input::scrollbar_controller_boundary::ScrollbarInitializationClient,
 ) {
     let controller = LayerTreeImpl::CreateScrollbarAnimationControllerWithClient(
         settings, element, opacity, client,
@@ -8253,7 +8249,7 @@ fn RemoveUnregisteredScrollbarStateAfterQueryForHost(
 // Source: cc/trees/layer_tree_host_impl.cc:5410-5416.
 fn NotifyRegisteredScrollbarForHost(
     input: Option<&mut crate::cc::input::input_handler::InputHandler>,
-    mutator: &mut crate::runtime::owner_types::MutatorHost,
+    mutator: &mut crate::runtime::input::MutatorHost,
     owner: HostImplWeak,
     element: ElementId,
     orientation: ScrollbarOrientation,
@@ -8271,7 +8267,7 @@ fn NotifyRegisteredScrollbarForHost(
 // Source: cc/trees/layer_tree_host_impl.cc:5427-5430.
 fn NotifyUnregisteredScrollbarForHost(
     input: Option<&mut crate::cc::input::input_handler::InputHandler>,
-    mutator: &mut crate::runtime::owner_types::MutatorHost,
+    mutator: &mut crate::runtime::input::MutatorHost,
     owner: HostImplWeak,
     element: ElementId,
     orientation: ScrollbarOrientation,
@@ -8297,14 +8293,14 @@ impl HostImplInputTree<'_> {
 }
 
 // Source: cc/trees/layer_tree_host_impl.cc:6324-6333.
-struct HostScrollbarFlashAdapter<'a, T: crate::adapter::scrollbar::ScrollbarTransform> {
+struct HostScrollbarFlashAdapter<'a, T: compositor_input::scrollbar_controller_boundary::ScrollbarTransform> {
     ids: Vec<ElementId>,
     controllers: &'a mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
     flashed: Option<&'a mut HashSet<ElementId>>,
     client: &'a mut dyn ScrollbarAnimationControllerClient<Transform = T>,
 }
 
-impl<T: crate::adapter::scrollbar::ScrollbarTransform>
+impl<T: compositor_input::scrollbar_controller_boundary::ScrollbarTransform>
     compositor_input::scrollbar_flash::ScrollbarFlashContext for HostScrollbarFlashAdapter<'_, T>
 {
     type ElementId = ElementId;
@@ -8350,7 +8346,7 @@ fn FlashAllScrollbarsForHost(
     controllers: &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
     did_scroll: bool,
     client: &mut dyn ScrollbarAnimationControllerClient<
-        Transform = impl crate::adapter::scrollbar::ScrollbarTransform,
+        Transform = impl compositor_input::scrollbar_controller_boundary::ScrollbarTransform,
     >,
 ) {
     assert!(settings.scrollbar_flash_after_any_scroll_update);
@@ -8380,7 +8376,7 @@ fn MaybeFlashAllScrollbarsOnceForHost(
     tracking: ElementId,
     did_scroll: bool,
     client: &mut dyn ScrollbarAnimationControllerClient<
-        Transform = impl crate::adapter::scrollbar::ScrollbarTransform,
+        Transform = impl compositor_input::scrollbar_controller_boundary::ScrollbarTransform,
     >,
 ) -> bool {
     assert!(settings.scrollbar_flash_once_after_scroll_update);
@@ -8406,7 +8402,7 @@ fn MaybeFlashAllScrollbarsForHost(
     tracking: ElementId,
     did_scroll: bool,
     client: &mut dyn ScrollbarAnimationControllerClient<
-        Transform = impl crate::adapter::scrollbar::ScrollbarTransform,
+        Transform = impl compositor_input::scrollbar_controller_boundary::ScrollbarTransform,
     >,
 ) -> bool {
     let mut has_tracking_element_id_flashed = false;
@@ -8431,7 +8427,7 @@ fn OnPageScaleUpdatedForHost(
     controllers: &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
     flashed: &mut HashSet<ElementId>,
     client: &mut dyn ScrollbarAnimationControllerClient<
-        Transform = impl crate::adapter::scrollbar::ScrollbarTransform,
+        Transform = impl compositor_input::scrollbar_controller_boundary::ScrollbarTransform,
     >,
 ) {
     if settings.scrollbar_flash_once_after_scroll_update {
@@ -8524,18 +8520,18 @@ impl std::ops::DerefMut for HostImplDrawFacade<'_, '_, '_, '_> {
         self.host
     }
 }
-impl crate::adapter::layer_tree_impl::draw_host::LayerTreeDrawHost
+impl crate::cc::trees::layer_tree_impl::services::draw_host::LayerTreeDrawHost
     for HostImplDrawFacade<'_, '_, '_, '_>
 {
     fn DrawServices(
         &self,
-    ) -> &dyn crate::adapter::layer_tree_impl::draw_host::LayerTreeDrawServices {
+    ) -> &dyn crate::cc::trees::layer_tree_impl::services::draw_host::LayerTreeDrawServices {
         self.host.context.services
     }
-    fn settings(&self) -> &crate::runtime::owner_types::Settings {
+    fn settings(&self) -> &crate::cc::trees::layer_tree_settings::LayerTreeSettings {
         self.host.core.settings_
     }
-    fn IsActiveTree(&self, id: crate::adapter::layer_tree_impl::LayerTreeId) -> bool {
+    fn IsActiveTree(&self, id: crate::cc::trees::layer_tree_impl::services::LayerTreeId) -> bool {
         self.host.active_tree_.identity() == Some(id)
     }
     fn HasLayerTreeFrameSink(&self) -> bool {
@@ -8553,7 +8549,7 @@ impl crate::adapter::layer_tree_impl::draw_host::LayerTreeDrawHost
     fn IsCCSlimmingEnabled(&self) -> bool {
         self.host.context.services.IsCCSlimmingEnabled()
     }
-    fn DrawTransform(&self) -> &crate::runtime::owner_types::Transform {
+    fn DrawTransform(&self) -> &layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion> {
         self.host.core.external_transform_
     }
     fn external_viewport(&self) -> Rect {
@@ -8565,7 +8561,7 @@ impl crate::adapter::layer_tree_impl::draw_host::LayerTreeDrawHost
     fn SetViewTransitionContentRect(
         &mut self,
         sequence: u32,
-        id: &crate::adapter::property_types::ViewTransitionElementResourceId,
+        id: &layerize_commit::property_types::ViewTransitionElementResourceId,
         rect: &RectF,
     ) {
         SetViewTransitionContentRectForHost(
@@ -8612,7 +8608,7 @@ struct HostImplPictureReadContext<'a> {
     receiver: &'a LayerTreeImpl,
     recycle: Option<&'a LayerTreeImpl>,
 }
-impl crate::adapter::picture_layer_impl::PictureLayerReadContext
+impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadContext
     for HostImplPictureReadContext<'_>
 {
     fn IsRecycleTree(&self) -> bool {
@@ -8624,8 +8620,8 @@ fn GatherAnimatedImageDriverStateForTrees(
     active: &LayerTreeImpl,
     pending: Option<&LayerTreeImpl>,
     recycle: Option<&LayerTreeImpl>,
-) -> crate::adapter::image_animation::AnimatedImageDriverMap {
-    let mut result = crate::adapter::image_animation::AnimatedImageDriverMap::default();
+) -> compositor_layers::cc::trees::image_animation_controller::image_animation::AnimatedImageDriverMap {
+    let mut result = compositor_layers::cc::trees::image_animation_controller::image_animation::AnimatedImageDriverMap::default();
     active.AnnotateAnimatedImages(
         &mut result,
         &HostImplPictureReadContext {
@@ -8663,7 +8659,7 @@ fn UpdateImageAnimationStateForHost(
     monitors: &BTreeSet<HostImplLatencyMonitorId>,
     events: &mut crate::runtime::host_owners::EventsMetricsManager,
     images: &mut Option<Box<ImageAnimationController>>,
-    drivers: &crate::adapter::image_animation::AnimatedImageDriverMap,
+    drivers: &compositor_layers::cc::trees::image_animation_controller::image_animation::AnimatedImageDriverMap,
     context: &mut HostImplContext<'_>,
 ) {
     let mut client = HostImplImageAnimationClient {
@@ -8684,7 +8680,7 @@ fn UpdateImageAnimationStateForHost(
 fn SetViewTransitionContentRectForHost(
     rects: &mut HashMap<u32, HostViewTransitionElementResourceRects>,
     sequence: u32,
-    id: &crate::adapter::property_types::ViewTransitionElementResourceId,
+    id: &layerize_commit::property_types::ViewTransitionElementResourceId,
     rect: &RectF,
 ) {
     rects
@@ -8725,8 +8721,8 @@ mod generate_frame;
 // Source owner split for PictureLayerImpl's synchronous per-call environment.
 // The slot conversion lends resident fields; Selected carries identity only.
 impl HostImplTreeSlot<'_> {
-    fn PictureSlot(&mut self) -> crate::adapter::host_picture::HostPictureTreeSlot<'_> {
-        use crate::adapter::host_picture::HostPictureTreeSlot as Slot;
+    fn PictureSlot(&mut self) -> crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureTreeSlot<'_> {
+        use crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureTreeSlot as Slot;
         match self {
             Self::Resident(slot) => Slot::Resident(&mut **slot),
             Self::Direct(tree) => Slot::Direct(&mut **tree),
@@ -8735,20 +8731,20 @@ impl HostImplTreeSlot<'_> {
     }
 }
 
-impl crate::adapter::picture_layer_impl::PictureLayerContextHost
+impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerContextHost
     for HostImplTreeHostFacade<'_, '_>
 {
     fn WithPictureContextParts(
         &mut self,
-        selected: crate::adapter::layer_tree_impl::LayerTreeId,
+        selected: crate::cc::trees::layer_tree_impl::services::LayerTreeId,
         callback: &mut dyn FnMut(
-            &dyn crate::adapter::picture_layer_impl::PictureLayerReadHost,
-            &mut dyn crate::adapter::picture_layer_impl::PictureLayerTreeHost,
-            &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplServices,
-            &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment,
+            &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
+            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
+            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
         ),
     ) {
-        let fields = crate::adapter::host_picture::HostPictureFields {
+        let fields = crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields {
             owner_id: *self.core.owner_id_,
             selected_id: selected,
             active: self.active_tree_.PictureSlot(),
@@ -8780,20 +8776,20 @@ impl crate::adapter::picture_layer_impl::PictureLayerContextHost
     }
 }
 
-impl crate::adapter::picture_layer_impl::PictureLayerContextHost
+impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerContextHost
     for HostImplDrawFacade<'_, '_, '_, '_>
 {
     fn WithPictureContextParts(
         &mut self,
-        selected: crate::adapter::layer_tree_impl::LayerTreeId,
+        selected: crate::cc::trees::layer_tree_impl::services::LayerTreeId,
         callback: &mut dyn FnMut(
-            &dyn crate::adapter::picture_layer_impl::PictureLayerReadHost,
-            &mut dyn crate::adapter::picture_layer_impl::PictureLayerTreeHost,
-            &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplServices,
-            &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment,
+            &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
+            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
+            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
         ),
     ) {
-        let fields = crate::adapter::host_picture::HostPictureFields {
+        let fields = crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields {
             owner_id: *self.host.core.owner_id_,
             selected_id: selected,
             active: self.host.active_tree_.PictureSlot(),
@@ -8825,7 +8821,7 @@ impl crate::adapter::picture_layer_impl::PictureLayerContextHost
     }
 }
 
-use crate::adapter::layer_tree_impl::LayerTreeId;
+use crate::cc::trees::layer_tree_impl::services::LayerTreeId;
 use crate::cc::input::input_handler::InputHandlerView;
 // Source host queries used by the call-scoped PictureLayerImpl environment.
 // This split holds resident field references only. Selected is an existence
@@ -8835,8 +8831,8 @@ struct HostPictureTreeRead<'a> {
     tree: Option<&'a LayerTreeImpl>,
 }
 impl<'a> HostPictureTreeRead<'a> {
-    fn FromSlot(slot: &'a crate::adapter::host_picture::HostPictureTreeSlot<'_>) -> Self {
-        use crate::adapter::host_picture::HostPictureTreeSlot::*;
+    fn FromSlot(slot: &'a crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureTreeSlot<'_>) -> Self {
+        use crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureTreeSlot::*;
         match slot {
             Resident(slot) => Self {
                 id: slot.as_ref().map(|tree| tree.id),
@@ -8868,29 +8864,29 @@ struct HostPictureReadHost<'a> {
     frame_tracker: &'a BeginFrameTracker,
     input: Option<InputHandlerView<'a>>,
     delegate: HostImplDelegateId,
-    environment: &'a dyn crate::adapter::host_picture::HostPictureReadEnvironment,
-    ui_resources: &'a dyn crate::adapter::host_picture::HostUIResourceRead,
+    environment: &'a dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureReadEnvironment,
+    ui_resources: &'a dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostUIResourceRead,
 }
-impl crate::adapter::picture_layer_impl::PictureLayerReadHost for HostPictureReadHost<'_>
+impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost for HostPictureReadHost<'_>
 where
-    <crate::runtime::owner_types::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+    <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
 {
-    fn ResourceIdForUIResource(&self,id:crate::adapter::layer_tree_impl::UIResourceId)->crate::adapter::layer_tree_impl::ResourceId{self.ui_resources.ResourceIdForUIResource(id)}
-    fn GetUIResourceSize(&self,id:crate::adapter::layer_tree_impl::UIResourceId)->Size{self.ui_resources.GetUIResourceSize(id)}
+    fn ResourceIdForUIResource(&self,id:crate::cc::trees::layer_tree_impl::services::UIResourceId)->crate::cc::trees::layer_tree_impl::services::ResourceId{self.ui_resources.ResourceIdForUIResource(id)}
+    fn GetUIResourceSize(&self,id:crate::cc::trees::layer_tree_impl::services::UIResourceId)->Size{self.ui_resources.GetUIResourceSize(id)}
     // Source: cc/trees/layer_tree_host_impl.cc:2009-2024,3492-3514.
-    fn GetMSAASampleCountForRaster(&self,list:&<crate::runtime::owner_types::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList,selected:LayerTreeId,device_scale:&f32)->i32{
+    fn GetMSAASampleCountForRaster(&self,list:&<crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList,selected:LayerTreeId,device_scale:&f32)->i32{
         RasterMSAASampleCountForHost(list,self.caps,self.settings,||self.environment.IsLowEndDevice(),||{
             let scale_tree=if self.pending.id.is_some(){self.pending}else{self.active};
             if scale_tree.id==Some(selected){*device_scale}else{scale_tree.tree.expect("actual native scale tree").device_scale_factor()}
         })
     }
     // Source: cc/trees/layer_tree_host_impl.cc:1922-1932,1947-1968.
-    fn GetTargetColorParams(&self,usage:ContentColorUsage,selected:LayerTreeId,display_colors:&crate::runtime::owner_types::DisplayColorSpaces)->crate::runtime::owner_types::PictureTargetColorParams{
+    fn GetTargetColorParams(&self,usage:ContentColorUsage,selected:LayerTreeId,display_colors:&compositor_values::display_color_spaces::RasterDisplayColorSpaces)->crate::runtime::paint::TargetColorParams{
         TargetColorParamsForHost(*self.sink,usage,self.environment,||{
             let color_tree=if self.pending.id.is_some(){self.pending}else{self.active};
             if color_tree.id==Some(selected){display_colors.clone()}
             else if let Some(tree)=color_tree.tree{tree.display_color_spaces().clone()}
-            else{crate::runtime::owner_types::DisplayColorSpaces::default()}
+            else{compositor_values::display_color_spaces::RasterDisplayColorSpaces::default()}
         })
     }
     // Source: cc/trees/layer_tree_host_impl.h:482-483; cc/trees/layer_tree_impl.h:207-216.
@@ -8918,7 +8914,7 @@ where
     // Source: cc/trees/layer_tree_impl.cc:3202-3225.
     fn SmoothnessTakesPriority(&self)->bool{self.global.tree_priority==crate::cc::tiles::tile_priority::TreePriority::SMOOTHNESS_TAKES_PRIORITY}
     // Source: cc/trees/layer_tree_host_impl.cc:5522-5526.
-    fn CurrentBeginFrameArgs(&self)->&crate::adapter::begin_frame::BeginFrameArgs{self.frame_tracker.DangerousMethodCurrentOrLast()}
+    fn CurrentBeginFrameArgs(&self)->&compositor_scheduler::begin_frame::BeginFrameArgs{self.frame_tracker.DangerousMethodCurrentOrLast()}
     fn UseGpuRasterization(&self)->bool{self.caps.use_gpu_rasterization}
     fn RequiresHighResToDraw(&self)->bool{*self.high_res}
     fn global_tile_state(&self)->&crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority{self.global}
@@ -8930,19 +8926,19 @@ where
 /// Borrow-only registration field projection. Decisions are the canonical
 /// HostImpl source helpers above, not runtime/service implementations.
 pub struct HostPictureRegistration<'a>(
-    pub crate::adapter::host_picture::HostPictureRegistrationFields<'a>,
+    pub crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationFields<'a>,
 );
 struct HostPictureRegistrationEffects<'a> {
     owner: HostImplWeak,
-    mutator: &'a mut crate::runtime::owner_types::MutatorHost,
-    services: &'a mut dyn crate::adapter::host_picture::HostPictureRegistrationServices,
+    mutator: &'a mut crate::runtime::input::MutatorHost,
+    services: &'a mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationServices,
 }
-impl crate::adapter::scrollbar::ScrollbarRegistrationHost
+impl compositor_input::scrollbar_controller_boundary::ScrollbarRegistrationHost
     for HostPictureRegistrationEffects<'_>
 {
     fn PostDelayedAutoscrollTask(
         &mut self,
-        task: crate::adapter::scrollbar::AutoscrollTask,
+        task: compositor_input::scrollbar_controller_boundary::AutoscrollTask,
         delay: TimeDelta,
     ) {
         self.services
@@ -8952,7 +8948,7 @@ impl crate::adapter::scrollbar::ScrollbarRegistrationHost
         self.services.ScrollAnimationAbort(self.mutator, id)
     }
 }
-impl crate::adapter::layer_tree_impl::LayerTreeScrollbarRegistrationHost
+impl crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarRegistrationHost
     for HostPictureRegistration<'_>
 {
     // Source: cc/trees/layer_tree_host_impl.cc:5410-5416.
@@ -8971,7 +8967,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeScrollbarRegistrationHost
         &mut self,
         id: ElementId,
         orientation: ScrollbarOrientation,
-        client: &mut dyn crate::adapter::scrollbar::ScrollbarInitializationClient,
+        client: &mut dyn compositor_input::scrollbar_controller_boundary::ScrollbarInitializationClient,
     ) {
         let empty = client.ScrollbarsFor(id).is_empty();
         RemoveUnregisteredScrollbarStateAfterQueryForHost(
@@ -8996,8 +8992,8 @@ impl crate::adapter::layer_tree_impl::LayerTreeScrollbarRegistrationHost
         &mut self,
         id: ElementId,
         opacity: f32,
-        tree: &dyn crate::adapter::layer_tree_impl::ScrollbarControllerTree,
-        client: &mut dyn crate::adapter::scrollbar::ScrollbarInitializationClient,
+        tree: &dyn crate::cc::trees::layer_tree_impl::services::ScrollbarControllerTree,
+        client: &mut dyn compositor_input::scrollbar_controller_boundary::ScrollbarInitializationClient,
     ) {
         if ScrollbarControllerElementIdForTree(tree, self.0.controllers, id)
             .and_then(|key| self.0.controllers.get(&key).unwrap().as_ref())
@@ -9022,7 +9018,7 @@ impl crate::adapter::layer_tree_impl::LayerTreeScrollbarRegistrationHost
 struct HostPictureSiblingTree<'a,
 > {
     tree: &'a LayerTreeImpl,
-    host: &'a dyn crate::adapter::picture_layer_impl::PictureLayerReadHost,
+    host: &'a dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
 }
 impl
     layerize_commit::push_properties::MainLayerImplTree for HostPictureSiblingTree<'_>
@@ -9032,14 +9028,14 @@ impl
     }
 }
 impl
-    crate::adapter::picture_layer_impl::PictureLayerReadContext for HostPictureSiblingTree<'_>
+    compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadContext for HostPictureSiblingTree<'_>
 {
     fn IsRecycleTree(&self) -> bool {
         self.host.IsRecycleTree(self.tree.id)
     }
 }
 impl
-    crate::adapter::layer_impl::LayerImplReadTree for HostPictureSiblingTree<'_>
+    compositor_layers::cc::layers::layer_impl::context::LayerImplReadTree for HostPictureSiblingTree<'_>
 {
     fn id(&self) -> LayerTreeId {
         self.tree.id
@@ -9053,7 +9049,7 @@ impl
     fn IsCCSlimmingEnabled(&self) -> bool {
         self.host.IsCCSlimmingEnabled()
     }
-    fn property_trees(&self) -> &crate::adapter::layer_tree_impl::PropertyTreesFor {
+    fn property_trees(&self) -> &crate::cc::trees::layer_tree_impl::services::PropertyTreesFor {
         self.tree.property_trees()
     }
     fn settings(&self) -> &LayerTreeSettings {
@@ -9078,7 +9074,7 @@ impl
     }
 }
 impl
-    crate::adapter::picture_layer_impl::PictureLayerImplReadTree
+    compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplReadTree
     for HostPictureSiblingTree<'_>
 {
     fn raster_caps(&self) -> &RasterCapabilities {
@@ -9086,12 +9082,12 @@ impl
     }
     fn GetMSAASampleCountForRaster(
         &self,
-        list:&<crate::runtime::owner_types::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList,
+        list:&<crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList,
     ) -> i32 {
         self.host
             .GetMSAASampleCountForRaster(list, self.tree.id, &self.tree.device_scale_factor())
     }
-    fn GetTargetColorParams(&self, usage: ContentColorUsage) -> crate::runtime::owner_types::PictureTargetColorParams {
+    fn GetTargetColorParams(&self, usage: ContentColorUsage) -> crate::runtime::paint::TargetColorParams {
         self.host
             .GetTargetColorParams(usage, self.tree.id, self.tree.display_color_spaces())
     }
@@ -9156,7 +9152,7 @@ impl
     }
     fn PageScaleTransformNode(
         &self,
-    ) -> Option<&crate::cc::trees::transform_node::TransformNode<crate::runtime::owner_types::Transform>>
+    ) -> Option<&crate::cc::trees::transform_node::TransformNode<layerize_commit::transform::Transform<crate::runtime::skia::SkRegion>>>
     {
         self.tree.PageScaleTransformNode()
     }
@@ -9226,7 +9222,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
     fn PaintWorkletRecordsForClient(
         &self,
         id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
-    ) -> &crate::runtime::owner_types::PaintWorkletRecordMap {
+    ) -> &compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap::<crate::runtime::paint::CpuWorkletInput, crate::runtime::paint::CpuPaintRecord<crate::runtime::skia::SkRegion>> {
         self.PictureByClient(id).0.GetPaintWorkletRecordMap()
     }
     fn TilingById(
@@ -9273,7 +9269,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
     fn PendingInvalidationById(
         &self,
         id: compositor_tile::picture_layer_tiling_types::PendingInvalidationId,
-    ) -> &Region<crate::runtime::owner_types::RegionBackend> {
+    ) -> &Region<crate::runtime::skia::SkRegion> {
         self.PictureByClient(compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId(id.0))
             .0
             .InvalidationForTesting()
@@ -9285,10 +9281,10 @@ struct HostPictureMutableHost<'a> {
     worklets: &'a mut AnimatedPaintWorkletTracker,
     checker: compositor_tile::tile_manager_services::CheckerImageTrackerId,
     delegate: HostImplDelegateId,
-    services: &'a mut dyn crate::adapter::host_picture::HostPictureMutationServices,
+    services: &'a mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureMutationServices,
 }
 impl
-    crate::adapter::picture_layer_impl::PictureLayerTreeHost for HostPictureMutableHost<'_>
+    compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost for HostPictureMutableHost<'_>
 {
     // Source: cc/trees/layer_tree_host_impl.cc:6245-6248.
     fn RequestImplSideInvalidationForRerasterTiling(&mut self) {
@@ -9309,13 +9305,13 @@ impl
     // resident manager, whose mutable allocation/release fields are lent apart.
     fn UpdateImageDecodingHints(
         &mut self,
-        modes: crate::adapter::picture_layer_impl::PictureImageDecodingModeMap,
+        modes: compositor_layers::cc::layers::picture_layer_impl::context::PictureImageDecodingModeMap,
     ) {
         self.services
             .UpdateCheckerImageDecodingHints(self.checker, modes)
     }
 }
-struct HostPictureTileTrace<'a>(&'a dyn crate::adapter::host_picture::HostPictureTileServices);
+struct HostPictureTileTrace<'a>(&'a dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureTileServices);
 impl compositor_tile::tile_types::TileTraceContext for HostPictureTileTrace<'_> {
     fn MakeDictIntoImplicitSnapshotWithCategory<V: PropertyTrace>(
         &self,
@@ -9346,8 +9342,8 @@ fn RequestRedrawWithPictureServices(
     events: &mut crate::runtime::host_owners::EventsMetricsManager,
     animation_only: bool,
     skip_if_inside_draw: bool,
-    services: &mut (impl crate::adapter::host_picture::HostPictureRedrawServices + ?Sized),
-) -> Vec<Box<crate::runtime::owner_types::SwapPromise>> {
+    services: &mut (impl crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRedrawServices + ?Sized),
+) -> Vec<Box<layerize_commit::swap_promise::SwapPromise>> {
     if skip_if_inside_draw && services.DelegateIsInsideDraw(delegate) {
         return Vec::new();
     }
@@ -9366,18 +9362,18 @@ fn RequestRedrawWithPictureServices(
 }
 fn NotifyLatencyMonitorsWithPictureServices(
     monitors: &BTreeSet<HostImplLatencyMonitorId>,
-    services: &mut (impl crate::adapter::host_picture::HostPictureRedrawServices + ?Sized),
-) -> Vec<Box<crate::runtime::owner_types::SwapPromise>> {
+    services: &mut (impl crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRedrawServices + ?Sized),
+) -> Vec<Box<layerize_commit::swap_promise::SwapPromise>> {
     monitors
         .iter()
         .filter_map(|&monitor| services.NotifyLatencyInfoSwapPromiseMonitor(monitor))
         .collect()
 }
 struct HostFullPictureRedraw<'a>(&'a mut dyn HostImplServices);
-impl crate::adapter::host_picture::HostPictureRedrawServices
+impl crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRedrawServices
     for HostFullPictureRedraw<'_>
 {
-    fn SettingsFeatures(&self) -> &dyn crate::adapter::settings::LayerTreeSettingsFeatures {
+    fn SettingsFeatures(&self) -> &dyn compositor_scheduler::settings::LayerTreeSettingsFeatures {
         self.0.SettingsFeatures()
     }
     fn DelegateIsInsideDraw(&self, d: HostImplDelegateId) -> bool {
@@ -9386,7 +9382,7 @@ impl crate::adapter::host_picture::HostPictureRedrawServices
     fn NotifyLatencyInfoSwapPromiseMonitor(
         &mut self,
         id: HostImplLatencyMonitorId,
-    ) -> Option<Box<crate::runtime::owner_types::SwapPromise>> {
+    ) -> Option<Box<layerize_commit::swap_promise::SwapPromise>> {
         self.0.NotifyLatencyInfoSwapPromiseMonitor(id)
     }
     fn SaveActiveEventMetrics(&mut self, events: &mut crate::runtime::host_owners::EventsMetricsManager) {
@@ -9404,20 +9400,20 @@ struct HostPictureReleaseParts<'a,
     monitors: &'a BTreeSet<HostImplLatencyMonitorId>,
     events: &'a mut crate::runtime::host_owners::EventsMetricsManager,
     pool: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool>>,
-    provider: &'a mut Option<Box<crate::runtime::owner_types::ClientResourceProvider>>,
+    provider: &'a mut Option<Box<crate::runtime::host_owners::ClientResourceProvider>>,
     layer_context: &'a mut Option<Box<crate::runtime::host_owners::LayerContext>>,
     sink: &'a Option<HostImplFrameSinkId>,
-    latency_promises: &'a mut Vec<Box<crate::runtime::owner_types::SwapPromise>>,
-    services: &'a mut dyn crate::adapter::host_picture::HostPictureReleaseServices,
+    latency_promises: &'a mut Vec<Box<layerize_commit::swap_promise::SwapPromise>>,
+    services: &'a mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureReleaseServices,
 }
 struct HostPictureTileRelease<'a,
     'b,
 > {
     parts: &'a mut HostPictureReleaseParts<'b>,
-    trace: &'a dyn crate::adapter::host_picture::HostPictureTileServices,
+    trace: &'a dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureTileServices,
     tiling: &'a crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState,
     notification:
-        Option<&'a mut dyn crate::adapter::picture_layer_impl::PictureReleasedTileClient>,
+        Option<&'a mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureReleasedTileClient>,
 }
 impl compositor_tile::tile_types::TileTraceContext for HostPictureTileRelease<'_, '_>
 {
@@ -9471,7 +9467,7 @@ impl compositor_tile::tile_manager_services::TileReleaseRuntime for HostPictureT
             self.tiling,
             self.notification.as_mut().map(|notification| {
                 &mut **notification
-                    as &mut dyn crate::adapter::picture_layer_impl::PictureReleasedTileClient
+                    as &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureReleasedTileClient
             }),
             tile,
             damage,
@@ -9483,7 +9479,7 @@ struct HostPictureTilingEnvironment<'a,
 > {
     queries: HostPictureSiblingQueries<'a>,
     manager: &'a mut crate::cc::tiles::tile_manager::TileManager,
-    tile_services: &'a mut dyn crate::adapter::host_picture::HostPictureTileServices,
+    tile_services: &'a mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureTileServices,
     release: HostPictureReleaseParts<'a>,
 }
 impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
@@ -9500,7 +9496,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
     fn PaintWorkletRecordsForClient(
         &self,
         id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
-    ) -> &crate::runtime::owner_types::PaintWorkletRecordMap
+    ) -> &compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap::<crate::runtime::paint::CpuWorkletInput, crate::runtime::paint::CpuPaintRecord<crate::runtime::skia::SkRegion>>
     {
         self.queries.PaintWorkletRecordsForClient(id)
     }
@@ -9526,7 +9522,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
     fn PendingInvalidationById(
         &self,
         id: compositor_tile::picture_layer_tiling_types::PendingInvalidationId,
-    ) -> &Region<crate::runtime::owner_types::RegionBackend> {
+    ) -> &Region<crate::runtime::skia::SkRegion> {
         self.queries.PendingInvalidationById(id)
     }
 }
@@ -9561,7 +9557,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTileDestroyer
         );
     }
 }
-impl crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment
+impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment
     for HostPictureTilingEnvironment<'_> {
     fn TwinLayerRead(
         &self,
@@ -9576,7 +9572,7 @@ impl crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment
     fn CreateTileWithManager(
         &mut self,
         info: &crate::cc::tiles::tile::CreateInfo<
-            crate::runtime::owner_types::RasterTransform,
+            crate::runtime::paint::RasterTransform,
         >,
         layer: i32,
         source_frame: i32,
@@ -9595,7 +9591,7 @@ impl crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment
         id: compositor_tile::tile_types::TileManagerId,
         tile: &mut crate::cc::tiles::tile::Tile,
         tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState,
-        notification: &mut dyn crate::adapter::picture_layer_impl::PictureReleasedTileClient,
+        notification: &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureReleasedTileClient,
     ) {
         assert_eq!(
             self.manager.identity(),
@@ -9616,17 +9612,17 @@ impl crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment
 
 /// Source raw owner pointers become short resident field borrows. This helper
 /// implements no alternate layer graph and retains none of the callback parts.
-fn WithHostPictureParts(fields:crate::adapter::host_picture::HostPictureFields<'_>,callback:&mut dyn FnMut(
-    &dyn crate::adapter::picture_layer_impl::PictureLayerReadHost,
-    &mut dyn crate::adapter::picture_layer_impl::PictureLayerTreeHost,
-    &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplServices,
-    &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment,
-    &mut dyn crate::adapter::host_picture::HostPictureRegistrationServices,
+fn WithHostPictureParts(fields:crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields<'_>,callback:&mut dyn FnMut(
+    &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
+    &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
+    &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+    &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
+    &mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationServices,
 ))
 where
-    <crate::runtime::owner_types::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+    <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
 {
-    let crate::adapter::host_picture::HostPictureFields {
+    let crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields {
         owner_id: _,
         selected_id: _,
         active,
@@ -9732,7 +9728,7 @@ where
             )
         },
     );
-    use crate::adapter::host_picture::HostPictureTreeSlot;
+    use crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureTreeSlot;
     let active_tree = match &mut active_slot {
         HostPictureTreeSlot::Resident(slot) => slot.as_deref_mut(),
         HostPictureTreeSlot::Direct(tree) => Some(&mut **tree),
@@ -9745,35 +9741,35 @@ where
         );
     }
 }
-pub fn WithHostPictureContextParts(fields:crate::adapter::host_picture::HostPictureFields<'_>,callback:&mut dyn FnMut(
-    &dyn crate::adapter::picture_layer_impl::PictureLayerReadHost,
-    &mut dyn crate::adapter::picture_layer_impl::PictureLayerTreeHost,
-    &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplServices,
-    &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment,
+pub fn WithHostPictureContextParts(fields:crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields<'_>,callback:&mut dyn FnMut(
+    &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
+    &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
+    &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+    &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
 ))
 where
-    <crate::runtime::owner_types::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+    <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
 {
     WithHostPictureParts(
         fields,
         &mut |read, host, services, tiling, _registration| callback(read, host, services, tiling),
     );
 }
-pub fn WithHostLayerContextParts(fields:crate::adapter::host_picture::HostPictureFields<'_>,mut registration:crate::adapter::host_picture::HostPictureRegistrationOwnerFields<'_>,callback:&mut dyn FnMut(
-    &dyn crate::adapter::picture_layer_impl::PictureLayerReadHost,
-    &mut dyn crate::adapter::picture_layer_impl::PictureLayerTreeHost,
-    &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplServices,
-    &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment,
-    &mut dyn crate::adapter::layer_tree_impl::LayerTreeScrollbarRegistrationHost,
+pub fn WithHostLayerContextParts(fields:crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields<'_>,mut registration:crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationOwnerFields<'_>,callback:&mut dyn FnMut(
+    &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
+    &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
+    &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+    &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
+    &mut dyn crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarRegistrationHost,
 ))
 where
-    <crate::runtime::owner_types::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+    <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
 {
     WithHostPictureParts(
         fields,
         &mut |read, host, services, tiling, registration_services| {
             let mut registrar = HostPictureRegistration(
-                crate::adapter::host_picture::HostPictureRegistrationFields {
+                crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationFields {
                     owner: registration.owner.clone(),
                     settings: registration.settings,
                     input_controller: registration.input_controller.as_deref_mut(),
@@ -9795,7 +9791,7 @@ where
 struct HostPictureQueueLayers<'a,
 > {
     layers: Option<
-        <crate::runtime::owner_types::LayerList as crate::adapter::layer_tree_impl::LayerTreeLayerList>::PictureIter<'a>,
+        <crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer> as crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList>::PictureIter<'a>,
     >,
     tree: Option<&'a HostPictureSiblingTree<'a>>,
 }
@@ -9845,7 +9841,7 @@ impl crate::cc::tiles::raster_tile_priority_queue::RasterQueueContext
 }
 impl LayerTreeHostImpl
 where
-    <crate::runtime::owner_types::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList:HostDisplayItemList
+    <crate::runtime::paint::RasterSourceStorage<crate::runtime::skia::SkRegion> as compositor_layers::cc::layers::picture_layer_impl::context::PictureRasterSource>::DisplayItemList:HostDisplayItemList
 {
     // Source: cc/trees/layer_tree_host_impl.cc:1887-1912. The source raw tree
     // pointers become these call-scoped references to the same live owners.
@@ -9868,11 +9864,11 @@ where
 // the Picture-only factory; this carrier has no pending-set access at all.
 // Source: cc/trees/client_layer_tree_host_impl.cc:379-380.
 struct HostPictureFieldsFactory<'a>(
-    crate::adapter::host_picture::HostPictureFields<'a>,
+    crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields<'a>,
 );
-impl crate::adapter::host_picture::HostPictureTreeSlot<'_> {
-    fn Reborrow(&mut self) -> crate::adapter::host_picture::HostPictureTreeSlot<'_> {
-        use crate::adapter::host_picture::HostPictureTreeSlot::*;
+impl crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureTreeSlot<'_> {
+    fn Reborrow(&mut self) -> crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureTreeSlot<'_> {
+        use crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureTreeSlot::*;
         match self {
             Resident(slot) => Resident(&mut **slot),
             Direct(tree) => Direct(&mut **tree),
@@ -9880,22 +9876,22 @@ impl crate::adapter::host_picture::HostPictureTreeSlot<'_> {
         }
     }
 }
-impl crate::adapter::picture_layer_impl::PictureLayerContextHost
+impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerContextHost
     for HostPictureFieldsFactory<'_>
 {
     fn WithPictureContextParts(
         &mut self,
         selected: LayerTreeId,
         callback: &mut dyn FnMut(
-            &dyn crate::adapter::picture_layer_impl::PictureLayerReadHost,
-            &mut dyn crate::adapter::picture_layer_impl::PictureLayerTreeHost,
-            &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplServices,
-            &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTilingEnvironment,
+            &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadHost,
+            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerTreeHost,
+            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplServices,
+            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImplTilingEnvironment,
         ),
     ) {
         assert_eq!(selected, self.0.selected_id, "same actual selected tree");
         crate::runtime::host_picture::WithPictureContextParts(
-            crate::adapter::host_picture::HostPictureFields {
+            crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields {
                 owner_id: self.0.owner_id,
                 selected_id: selected,
                 active: self.0.active.Reborrow(),
@@ -9933,7 +9929,7 @@ impl LayerTreeHostImpl {
         &mut self,
         context: &mut HostImplContext<'_>,
     ) {
-        use crate::adapter::host_picture::HostPictureTreeSlot;
+        use crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureTreeSlot;
         let Self {
             owner_id_,
             active_tree_,
@@ -9972,7 +9968,7 @@ impl LayerTreeHostImpl {
                 let tree = $tree;
                 let selected = tree.id;
                 let mut factory =
-                    HostPictureFieldsFactory(crate::adapter::host_picture::HostPictureFields {
+                    HostPictureFieldsFactory(crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields {
                         owner_id: *owner_id_,
                         selected_id: selected,
                         active: $active,
@@ -10119,7 +10115,7 @@ fn NotifyReadyToDrawForLiveParts(
 // directly from its current Host allocation and never copied into a service.
 fn NotifyAllTileTasksCompletedForLiveParts(
     settings: &LayerTreeSettings,
-    global_tile_state: &crate::runtime::owner_types::GlobalTileState,
+    global_tile_state: &crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority,
     image_decode_cache_holder: &mut Option<Box<ImageDecodeCacheHolder<crate::runtime::host_owners::ImageDecodeFactory>>>,
     sink: Option<HostImplFrameSinkId>,
     compositor_visibility: &mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
@@ -10147,7 +10143,7 @@ trait HostPictureNotification {
     fn should_batch_updated_tiles(&self) -> bool;
 }
 struct ReleasedPictureNotification<'a>(
-    &'a mut dyn crate::adapter::picture_layer_impl::PictureReleasedTileClient,
+    &'a mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureReleasedTileClient,
 );
 impl HostPictureNotification
     for ReleasedPictureNotification<'_>
@@ -10176,11 +10172,11 @@ struct HostPictureNotificationParts<'a,
     delegate: HostImplDelegateId,
     monitors: &'a BTreeSet<HostImplLatencyMonitorId>,
     events: &'a mut crate::runtime::host_owners::EventsMetricsManager,
-    provider: &'a mut Option<Box<crate::runtime::owner_types::ClientResourceProvider>>,
+    provider: &'a mut Option<Box<crate::runtime::host_owners::ClientResourceProvider>>,
     layer_context: &'a mut Option<Box<crate::runtime::host_owners::LayerContext>>,
     sink: &'a Option<HostImplFrameSinkId>,
-    latency_promises: &'a mut Vec<Box<crate::runtime::owner_types::SwapPromise>>,
-    services: &'a mut dyn crate::adapter::host_picture::HostPictureReleaseServices,
+    latency_promises: &'a mut Vec<Box<layerize_commit::swap_promise::SwapPromise>>,
+    services: &'a mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureReleaseServices,
 }
 impl HostPictureReleaseParts<'_> {
     fn NotificationParts(&mut self) -> HostPictureNotificationParts<'_> {
@@ -10205,7 +10201,7 @@ impl HostPictureNotificationParts<'_> {
         &mut self,
         tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState,
         notification: Option<
-            &mut dyn crate::adapter::picture_layer_impl::PictureReleasedTileClient,
+            &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureReleasedTileClient,
         >,
         tile: &crate::cc::tiles::tile::Tile,
         damage: bool,
@@ -10274,12 +10270,12 @@ impl HostPictureNotificationParts<'_> {
 // and owner entry borrow the same animation controller, with one source body.
 fn GetFrameIndexForImageForLiveParts<P: HostPaintImage>(
     image: &P,
-    tree: crate::adapter::image_animation::WhichTree,
+    tree: compositor_layers::cc::trees::image_animation_controller::image_animation::WhichTree,
     settings: &LayerTreeSettings,
     image_animation: &Option<Box<ImageAnimationController>>,
 ) -> usize {
     if !image.ShouldAnimate() {
-        return crate::adapter::image_animation::kDefaultFrameIndex;
+        return compositor_layers::cc::trees::image_animation_controller::image_animation::kDefaultFrameIndex;
     }
     assert!(!settings.trees_in_viz_in_viz_process);
     assert!(image_animation.is_some());
@@ -10443,7 +10439,7 @@ impl LayerTreeHostImpl {
     pub fn RunAutoscrollTask(
         &mut self,
         owner: HostImplWeak,
-        task: crate::adapter::scrollbar::AutoscrollTask,
+        task: compositor_input::scrollbar_controller_boundary::AutoscrollTask,
         context: &mut HostImplContext<'_>,
     ) {
         if !owner.IsValid() {
@@ -10463,7 +10459,7 @@ impl LayerTreeHostImpl {
     /// the controller and the independent fields used by its synchronous client.
     pub fn RunImageAnimationTask(
         &mut self,
-        task: crate::adapter::image_animation::ImageAnimationTask,
+        task: compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationTask,
         context: &mut HostImplContext<'_>,
     ) {
         self.WithImageAnimationController(context, |controller, client| {
@@ -10484,7 +10480,7 @@ struct HostImplAnimationTarget<'a, 'c> {
     host: &'a mut LayerTreeHostImpl,
     context: HostImplContext<'c>,
 }
-impl crate::adapter::animation_host::AnimationHostQueries
+impl layerize_commit::mutator_host::AnimationHostQueries
     for HostImplAnimationTarget<'_, '_>
 {
     fn AnimationHostOwner(&self) -> LayerTreeHostId {
@@ -10517,7 +10513,7 @@ impl crate::adapter::animation_host::AnimationHostQueries
         callback(tree.property_trees().scroll_tree());
     }
 }
-impl crate::adapter::animation_host::AnimationMutationTarget
+impl layerize_commit::mutator_host::AnimationMutationTarget
     for HostImplAnimationTarget<'_, '_>
 {
     fn SetMutatorsNeedCommit(&mut self) {
@@ -10545,15 +10541,15 @@ impl crate::adapter::animation_host::AnimationMutationTarget
         list: ElementListType,
         matrix: &[f64; 16],
     ) {
-        use crate::adapter::geometry::Transform as _;
-        let transform = crate::runtime::owner_types::Transform::FromColMajor(matrix);
+        use layerize_commit::geometry::Transform as _;
+        let transform = layerize_commit::transform::Transform::<crate::runtime::skia::SkRegion>::FromColMajor(matrix);
         self.host
             .SetElementTransformMutated(id, list, &transform, &mut self.context);
     }
     fn ScrollOffsetAnimationFinished(
         &mut self,
         id: ElementId,
-        selected: Option<&mut dyn crate::adapter::animation_host::ScrollAnimationReentry>,
+        selected: Option<&mut dyn layerize_commit::mutator_host::ScrollAnimationReentry>,
     ) {
         self.host
             .ScrollOffsetAnimationFinishedWithReentry(id, selected, &mut self.context);
@@ -10575,7 +10571,7 @@ impl LayerTreeHostImpl {
     pub fn RunScrollbarAnimationTask(
         &mut self,
         delegate: HostImplDelegateId,
-        task: crate::adapter::scrollbar_animation::ScrollbarAnimationTask,
+        task: compositor_input::scrollbar_animation::ScrollbarAnimationTask,
         context: &mut HostImplContext<'_>,
     ) {
         assert_eq!(self.delegate_, delegate);
@@ -10603,7 +10599,7 @@ pub fn TraceCpuPrioritizedTile(
     struct Trace<'a>(&'a dyn HostImplHServices);
     impl compositor_tile::tile_types::TileTraceContext for Trace<'_> {
         fn MakeDictIntoImplicitSnapshotWithCategory<
-            V: crate::adapter::property_types::PropertyTrace,
+            V: layerize_commit::property_types::PropertyTrace,
         >(
             &self,
             category: &str,
@@ -10626,7 +10622,7 @@ pub fn TraceCpuPrioritizedTile(
     impl compositor_tile::prioritized_tile_types::PrioritizedTileTraceContext
         for Trace<'_>
     {
-        fn SetIDRef<V: crate::adapter::property_types::PropertyTrace>(
+        fn SetIDRef<V: layerize_commit::property_types::PropertyTrace>(
             &self,
             id: compositor_tile::prioritized_tile_types::RasterSourceTraceId,
             value: &mut V,
@@ -10670,7 +10666,7 @@ impl LayerTreeHostImpl {
             &mut dyn HostImplHServices,
             LayerTreeHostId,
             Option<&mut crate::runtime::host_owners::MutatorEvents>,
-            &mut dyn crate::adapter::animation_host::AnimationMutationTarget,
+            &mut dyn layerize_commit::mutator_host::AnimationMutationTarget,
         ) -> SkRegion,
     ) -> SkRegion {
         let mut events = self.mutator_events_.take();
@@ -10741,7 +10737,7 @@ impl LayerTreeHostImpl {
     pub fn CreateInputHandler(
         &mut self,
         c: &mut HostImplContext<'_>,
-    ) -> crate::adapter::input_handler::InputHandlerWeak {
+    ) -> compositor_input::input_handler::InputHandlerWeak {
         assert!(
             self.input_delegate_.is_none(),
             "one canonical input owner per Host"
@@ -10760,7 +10756,7 @@ impl LayerTreeHostImpl {
 // on this stack while their actual sibling twins and resident manager are lent.
 pub fn ShutdownCpuResidentTree(
     host: &mut LayerTreeHostImpl,
-    id: crate::adapter::layer_tree_impl::LayerTreeId,
+    id: crate::cc::trees::layer_tree_impl::services::LayerTreeId,
     context: &mut HostImplContext<'_>,
 ) {
 

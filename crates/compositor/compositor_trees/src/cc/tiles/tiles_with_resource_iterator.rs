@@ -21,13 +21,13 @@ pub use compositor_tile::tiles_with_resource_iterator::{
 // same FindNext* control flow on the call stack. Every leaf is the actual Tile;
 // ControlFlow expresses caller early exit without a self-reference or relookup.
 pub struct LayerResourceTileTraversal<'a> {
-    active_layers: &'a mut crate::runtime::owner_types::LayerList,
-    secondary_layers: Option<&'a mut crate::runtime::owner_types::LayerList>,
+    active_layers: &'a mut crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>,
+    secondary_layers: Option<&'a mut crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>>,
 }
 impl<'a> LayerResourceTileTraversal<'a> {
     pub fn FromResidentLayers(
-        active_layers: &'a mut crate::runtime::owner_types::LayerList,
-        secondary_layers: Option<&'a mut crate::runtime::owner_types::LayerList>,
+        active_layers: &'a mut crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>,
+        secondary_layers: Option<&'a mut crate::cc::layers::layer_collections::OwnedLayerImplList<crate::runtime::layer::CompositorLayer>>,
     ) -> Self {
         Self {
             active_layers,
@@ -43,7 +43,7 @@ impl compositor_tile::tile_manager_services::ResourceTileTraversal for LayerReso
             &PictureLayerTilingState,
         ) -> std::ops::ControlFlow<()>,
     ) -> std::ops::ControlFlow<()> {
-        use crate::adapter::layer_tree_impl::LayerTreeLayerList;
+        use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList;
         // Native visited_ spans both layer ranges for this traversal.
         let mut visited = HashSet::new();
         let mut visit_layer =

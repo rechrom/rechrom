@@ -1,3 +1,4 @@
+pub mod render_pass;
 #[allow(unused_imports)]
 use crate::traits::*;
 // Translation status: complete
@@ -11,16 +12,15 @@ use super::{
     append_quads_data::AppendQuadsData,
     layer_impl::{LayerImpl, LayerImplVirtual},
 };
-use crate::{
-    adapter::{
-        geometry::Rect,
-        layer_impl::{LayerImplContext, LayerImplSharedQuadState, LayerType},
-        layer_tree_impl::{Color4f, LayerTreeId},
-        occlusion::SkBlendMode,
-        solid_color_layer_impl::*,
-    },
-    cc::trees::occlusion::Occlusion,
-};
+use layerize_commit::geometry::Rect;
+use crate::cc::layers::layer_impl::context::LayerImplContext;
+use crate::cc::layers::layer_impl::context::LayerImplSharedQuadState;
+use crate::cc::layers::layer_impl::context::LayerType;
+use crate::cc::layers::layer_impl::layer_tree_impl::Color4f;
+use crate::cc::layers::layer_impl::layer_tree_impl::LayerTreeId;
+use compositor_tree::property_types::BlendMode as SkBlendMode;
+use crate::cc::layers::solid_color_layer_impl::render_pass::*;
+use crate::cc::trees::occlusion::Occlusion;
 // Source: cc/layers/solid_color_layer_impl.h:16-47. Native derived owner.
 pub struct SolidColorLayerImpl {
     base_: LayerImpl,

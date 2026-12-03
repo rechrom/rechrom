@@ -2,16 +2,19 @@
 //! and metadata reads). The layer quad facets live in compositor_layers.
 #![allow(unused_imports)]
 pub use compositor_layers::runtime::frame::*;
-use crate::adapter::{
-    geometry::{Rect, RectF},
-    layer_impl::{LayerImplDrawQuad, LayerImplRenderPass, LayerImplSharedQuadState},
-    layer_tree_impl::Color4f,
-    occlusion::SkBlendMode,
-    property_types::{MaskFilterInfo, ViewTransitionElementResourceId},
-    solid_color_layer_impl::SolidColorRenderPass,
-    surface_layer_impl::SurfaceRenderPass,
-    tile_based_layer_impl::{TileBasedRenderPass, TileBasedSharedQuadState},
-};
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::RectF;
+use compositor_layers::cc::layers::layer_impl::context::LayerImplDrawQuad;
+use compositor_layers::cc::layers::layer_impl::context::LayerImplRenderPass;
+use compositor_layers::cc::layers::layer_impl::context::LayerImplSharedQuadState;
+use crate::cc::trees::layer_tree_impl::services::Color4f;
+use compositor_tree::property_types::BlendMode as SkBlendMode;
+use layerize_commit::property_types::MaskFilterInfo;
+use layerize_commit::property_types::ViewTransitionElementResourceId;
+use compositor_layers::cc::layers::solid_color_layer_impl::render_pass::SolidColorRenderPass;
+use compositor_layers::cc::layers::surface_layer_impl::render_pass::SurfaceRenderPass;
+use compositor_layers::cc::layers::tile_based_layer_impl::render_pass::TileBasedRenderPass;
+use compositor_layers::cc::layers::tile_based_layer_impl::render_pass::TileBasedSharedQuadState;
 use crate::CompositorTypes;
 use std::sync::Arc;
 pub use viz_common::compositor_render_pass::{
@@ -29,7 +32,7 @@ type Pass = CompositorRenderPass<SoftwareFrameValues>;
 type DisplayList = <SoftwareFrameValues as FrameValueTypes>::PictureDisplayItemList;
 
 
-impl<V: FrameValueTypes> crate::adapter::layer_tree_host_impl::HostMetadataPass
+impl<V: FrameValueTypes> crate::cc::trees::layer_tree_host_impl::services::HostMetadataPass
     for CompositorRenderPass<V>
 {
     fn has_transparent_background(&self) -> bool {
@@ -39,7 +42,7 @@ impl<V: FrameValueTypes> crate::adapter::layer_tree_host_impl::HostMetadataPass
         LayerImplDrawQuad::resource_id(&self.quad_list[index])
     }
 }
-impl crate::adapter::layer_tree_host_impl::HostDrawPass for Pass {
+impl crate::cc::trees::layer_tree_host_impl::services::HostDrawPass for Pass {
     fn Create() -> Box<Self> {
         Box::new(Self::default())
     }
@@ -66,8 +69,8 @@ impl crate::adapter::layer_tree_host_impl::HostDrawPass for Pass {
     fn quad_material(
         &self,
         index: usize,
-    ) -> crate::adapter::layer_tree_host_impl::HostQuadMaterial {
-        use crate::adapter::layer_tree_host_impl::HostQuadMaterial::*;
+    ) -> crate::cc::trees::layer_tree_host_impl::services::HostQuadMaterial {
+        use crate::cc::trees::layer_tree_host_impl::services::HostQuadMaterial::*;
         match self.quad_list[index].material {
             QuadMaterial::SharedElement { .. } => kSharedElement,
             QuadMaterial::CompositorRenderPass { .. } => kCompositorRenderPass,
@@ -98,10 +101,10 @@ impl crate::adapter::layer_tree_host_impl::HostDrawPass for Pass {
         self.subtree_capture_id.is_valid()
     }
     fn filters_is_empty(&self) -> bool {
-        crate::adapter::property_types::FilterOperations::IsEmpty(&self.filters)
+        layerize_commit::property_types::FilterOperations::IsEmpty(&self.filters)
     }
     fn backdrop_filters_is_empty(&self) -> bool {
-        crate::adapter::property_types::FilterOperations::IsEmpty(&self.backdrop_filters)
+        layerize_commit::property_types::FilterOperations::IsEmpty(&self.backdrop_filters)
     }
     fn view_transition_element_resource_id(&self) -> ViewTransitionElementResourceId {
         self.view_transition_element_resource_id
@@ -154,7 +157,7 @@ impl crate::adapter::layer_tree_host_impl::HostDrawPass for Pass {
         mut color: Color4f,
         force_anti_aliasing_off: bool,
     ) {
-        color.alpha = crate::adapter::geometry::cpp_clamp(color.alpha, 0., 1.);
+        color.alpha = layerize_commit::geometry::cpp_clamp(color.alpha, 0., 1.);
         self.SetQuad(
             quad,
             state,
@@ -168,7 +171,7 @@ impl crate::adapter::layer_tree_host_impl::HostDrawPass for Pass {
         );
     }
 }
-impl crate::adapter::layer_tree_host_impl::HostCompositorFrame
+impl crate::cc::trees::layer_tree_host_impl::services::HostCompositorFrame
     for viz_common::CompositorFrame
 {
     fn metadata(&self) -> &viz_common::CompositorFrameMetadata {
@@ -190,13 +193,13 @@ impl crate::adapter::layer_tree_host_impl::HostCompositorFrame
         &mut self.resource_list
     }
 }
-impl crate::adapter::layer_tree_host_impl::HostMetadataBeginFrameAck for BeginFrameAck {
-    fn frame_id(&self) -> crate::adapter::begin_frame::BeginFrameId {
+impl crate::cc::trees::layer_tree_host_impl::services::HostMetadataBeginFrameAck for BeginFrameAck {
+    fn frame_id(&self) -> compositor_scheduler::begin_frame::BeginFrameId {
         self.frame_id
     }
     fn IsSequenceValid(&self) -> bool {
         self.frame_id.sequence_number
-            >= crate::adapter::begin_frame::BeginFrameArgs::kStartingFrameNumber
+            >= compositor_scheduler::begin_frame::BeginFrameArgs::kStartingFrameNumber
     }
 }
 

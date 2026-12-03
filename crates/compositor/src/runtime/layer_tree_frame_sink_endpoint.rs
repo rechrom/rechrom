@@ -16,19 +16,18 @@ use super::{
     host_types::UnboundedClientIdentity,
     types::LocalSurfaceId,
 };
-use crate::{
-    adapter::{
-        layer_tree_host_impl::{
-            HostFrameSinkClientFacade, HostFrameSinkOperations, HostImplFrameSinkId, HostImplWeak,
-        },
-        unbounded::FrameSink as FrameSinkTransport,
-    },
-    CompositorFrame, CompositorFrameSubmission, CompositorTypes,
-};
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostFrameSinkClientFacade;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostFrameSinkOperations;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplFrameSinkId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplWeak;
+use compositor_draw::unbounded::FrameSink as FrameSinkTransport;
+use crate::CompositorFrame;
+use crate::CompositorFrameSubmission;
+use crate::CompositorTypes;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-type BeginFrameSource = Arc<dyn crate::adapter::scheduler_host::BeginFrameSource>;
+type BeginFrameSource = Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>;
 
 pub(crate) struct FrameSinkEndpoint {
     id: HostImplFrameSinkId,

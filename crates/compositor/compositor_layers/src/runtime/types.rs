@@ -43,7 +43,7 @@ pub type CpuFrameValues<R> = frame::FrameValues<
 
 
 pub use layerize_commit::paint::NodeId;
-impl crate::adapter::layer_impl::LayerImplNodeId for NodeId {
+impl crate::cc::layers::layer_impl::context::LayerImplNodeId for NodeId {
     fn IsNonzero(&self) -> bool {
         self.0 != 0
     }
@@ -55,9 +55,9 @@ pub use layerize_commit::main_callbacks::DidScrollCallback;
 /// Only the native global trace effect survives until LayerImpl's destructor.
 /// The injected sink is forbidden from retaining a Layer, tree, host or Page.
 pub struct DeletionTrace(
-    pub Arc<dyn crate::adapter::layer_impl::LayerImplDeletionTrace + Send + Sync>,
+    pub Arc<dyn crate::cc::layers::layer_impl::context::LayerImplDeletionTrace + Send + Sync>,
 );
-impl crate::adapter::layer_impl::LayerImplDeletionTrace for DeletionTrace {
+impl crate::cc::layers::layer_impl::context::LayerImplDeletionTrace for DeletionTrace {
     fn LayerDeleted(&self, layer_id: i32, stable_id: i32) {
         self.0.LayerDeleted(layer_id, stable_id)
     }

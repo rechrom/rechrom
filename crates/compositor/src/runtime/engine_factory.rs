@@ -44,18 +44,14 @@ use super::{
     ui::{UiRasterServices, UiResourceServices},
     worklet::WorkletServices,
 };
-use crate::{
-    adapter::{
-        layer_tree_host_impl::*,
-        layer_tree_impl::LayerTreeHostId,
-    },
-    cc::{
-        metrics::compositor_timing_history::UMACategory,
-        trees::layer_tree_settings::LayerTreeSettings,
-    },
-    engine::{CompositorConfig, CompositorError, CompositorServices},
-    CompositorTypes,
-};
+use compositor_trees::cc::trees::layer_tree_host_impl::services::*;
+use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeHostId;
+use crate::cc::metrics::compositor_timing_history::UMACategory;
+use crate::cc::trees::layer_tree_settings::LayerTreeSettings;
+use crate::engine::CompositorConfig;
+use crate::engine::CompositorError;
+use crate::engine::CompositorServices;
+use crate::CompositorTypes;
 use std::sync::{Arc, Mutex};
 
 /// Explicit capabilities feature/configuration values. These are ownerless process
@@ -103,7 +99,7 @@ pub(crate) struct FactoryCapabilities {
 }
 struct ImageAnimationDelivery(EngineTaskQueue);
 impl ImageAnimationDispatch for ImageAnimationDelivery {
-    fn Dispatch(&self, task: crate::adapter::image_animation::ImageAnimationTask) {
+    fn Dispatch(&self, task: compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationTask) {
         self.0.Push(EngineTask::ImageAnimation(task));
     }
 }
@@ -339,7 +335,7 @@ pub(crate) fn CreateImpl(
     };
     let settings = options.settings;
     let scheduler_settings = settings.ToSchedulerSettings(options.picture.as_ref());
-    let image_worker_task_runner: std::sync::Arc<dyn crate::adapter::task_runner::SequencedTaskRunner> =
+    let image_worker_task_runner: std::sync::Arc<dyn compositor_values::task_runner::SequencedTaskRunner> =
         Arc::new(super::execution::EngineSequencedTaskRunner::new(
             injected.compositor.clone(),
             commands.clone(),
@@ -442,7 +438,7 @@ impl FactoryOptions {
                 trace_enabled: false,
             },
             scheduler: SchedulerConfig {
-                features: crate::adapter::scheduler::SchedulerFeatures {
+                features: compositor_scheduler::services::SchedulerFeatures {
                     is_android: cfg!(target_os = "android"),
                     is_desktop_android: false,
                     is_eligible_for_throttle_main_frame_to_60hz: false,

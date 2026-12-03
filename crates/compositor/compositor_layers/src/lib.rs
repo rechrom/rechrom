@@ -16,13 +16,13 @@
 //!
 //! A LayerImpl reaches its owning LayerTreeImpl (Chromium's
 //! `LayerImpl::layer_tree_impl()`) only through the small facet traits in
-//! `adapter::layer_tree_impl` marked `// Kept: LayerImpl::layer_tree_impl()
-//! upward call`; compositor_trees implements them. Source translations live
-//! under source-relative `cc/`; `adapter/` holds the per-class facets and
-//! `runtime/` the concrete CPU/Skia owners. Trace categories stay
+//! `cc::layers::layer_impl::layer_tree_impl` marked `// Kept:
+//! LayerImpl::layer_tree_impl() upward call`; compositor_trees implements
+//! them. Source translations live under source-relative `cc/`, each class
+//! with its facets in a child module; `runtime/` holds the concrete CPU/Skia
+//! owners. Trace categories stay
 //! `compositor.<package>`.
 
-pub mod adapter;
 pub mod cc;
 pub mod runtime;
 pub mod traits;

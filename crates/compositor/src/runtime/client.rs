@@ -4,15 +4,13 @@ use super::{
     engine_factory::FactoryCapabilities,
     host_owners::{ClientResourceProvider, FrameSorter},
 };
-use crate::{
-    adapter::{
-        animation_host::AnimationMutationTarget,
-        client_layer_tree_host_impl::{ClientBatchResourceRelease, ClientHostCapabilities},
-        layer_tree_host_impl::HostImplFrameSinkId,
-        layer_tree_impl::{LayerTreeHostId, LayerTreeId},
-    },
-    CompositorTypes,
-};
+use layerize_commit::mutator_host::AnimationMutationTarget;
+use compositor_trees::cc::trees::client_layer_tree_host_impl::services::ClientBatchResourceRelease;
+use compositor_trees::cc::trees::client_layer_tree_host_impl::services::ClientHostCapabilities;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplFrameSinkId;
+use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeHostId;
+use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeId;
+use crate::CompositorTypes;
 use std::sync::Arc;
 pub(crate) struct ClientServices {
     capabilities: Arc<FactoryCapabilities>,
@@ -81,9 +79,10 @@ use super::{
     host_owners::PaintWorkletLayerPainter,
     input::{MutatorHost, SmoothEffectDrivingThread},
 };
-use crate::adapter::client_layer_tree_host_impl::{
-    ClientSequence, ClientWorkletCapabilities, PaintWorkletJobMap, TrackedAnimationSequenceInfo,
-};
+use compositor_trees::cc::trees::client_layer_tree_host_impl::services::ClientSequence;
+use compositor_trees::cc::trees::client_layer_tree_host_impl::services::ClientWorkletCapabilities;
+use compositor_trees::cc::trees::client_layer_tree_host_impl::services::PaintWorkletJobMap;
+use compositor_trees::cc::trees::client_layer_tree_host_impl::services::TrackedAnimationSequenceInfo;
 pub(crate) struct ClientWorkletServices {
     capabilities: Arc<FactoryCapabilities>,
 }
@@ -101,7 +100,7 @@ impl ClientWorkletServices {
 impl ClientWorkletCapabilities for ClientWorkletServices {
     fn ClientTraceCommitComplete(
         &self,
-        trace: crate::adapter::commit_types::BeginMainFrameTraceId,
+        trace: compositor_tree::commit_types::BeginMainFrameTraceId,
     ) {
         self.capabilities
             .events
@@ -154,7 +153,7 @@ impl ClientWorkletCapabilities for ClientWorkletServices {
     fn ClientTakeImagesToInvalidate(
         &mut self,
         tracker: compositor_tile::tile_manager_services::CheckerImageTrackerId,
-    ) -> crate::adapter::image_animation::PaintImageIdFlatSet {
+    ) -> compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageIdFlatSet {
         self.capabilities
             .tile_execution
             .lock()
@@ -169,7 +168,7 @@ impl ClientWorkletCapabilities for ClientWorkletServices {
     }
     fn ClientNotifyPaintWorkletStateChange(
         &mut self,
-        delegate: crate::adapter::layer_tree_host_impl::HostImplDelegateId,
+        delegate: compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplDelegateId,
         state: crate::cc::scheduler::scheduler_state_machine::PaintWorkletState,
     ) {
         self.capabilities
@@ -180,7 +179,7 @@ impl ClientWorkletCapabilities for ClientWorkletServices {
         &mut self,
         painter: &mut PaintWorkletLayerPainter,
         jobs: PaintWorkletJobMap,
-        owner: crate::adapter::layer_tree_host_impl::HostImplWeak,
+        owner: compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplWeak,
     ) -> Option<PaintWorkletJobMap> {
         painter.0.DispatchWorklets(jobs, owner)
     }

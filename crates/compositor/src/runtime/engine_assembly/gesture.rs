@@ -1,20 +1,17 @@
 //! Source: blink/platform/widget/input/input_handler_proxy.cc:61-120,
 //! 883-925,1176-1410. The proxy owns sequence disposition; cc owns scrolling.
 use super::*;
-use crate::{
-    adapter::{
-        geometry::Point,
-        input_handler::ScrollInputType,
-        input_types::{ElementId, MainThreadHitTestReasons},
-        time::TimeDelta,
-    },
-    cc::input::{
-        input_handler::{ScrollBeginThreadState, ScrollThread, ScrollVector},
-        scroll_state::ScrollState,
-        scroll_state_data::ScrollStateData,
-    },
-    engine::ScrollPhase,
-};
+use layerize_commit::geometry::Point;
+use compositor_input::input_handler_types::ScrollInputType;
+use compositor_input::input_types::ElementId;
+use compositor_input::input_types::MainThreadHitTestReasons;
+use compositor_scheduler::TimeDelta;
+use crate::cc::input::input_handler::ScrollBeginThreadState;
+use crate::cc::input::input_handler::ScrollThread;
+use crate::cc::input::input_handler::ScrollVector;
+use crate::cc::input::scroll_state::ScrollState;
+use crate::cc::input::scroll_state_data::ScrollStateData;
+use crate::engine::ScrollPhase;
 
 impl EngineAssembly {
     pub(super) fn GestureInput(
@@ -206,7 +203,7 @@ impl EngineAssembly {
                             runtime,
                             true,
                             Some(ScrollVector {
-                                scroll_delta: crate::adapter::geometry::Vector2dF::new(
+                                scroll_delta: layerize_commit::geometry::Vector2dF::new(
                                     -gesture.delta.x(),
                                     -gesture.delta.y(),
                                 ),

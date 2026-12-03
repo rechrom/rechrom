@@ -32,7 +32,7 @@ pub fn RemoveUnreachableRenderPasses(
     debug_assert!(context.pass_count() >= 1);
     let mut stats = RenderPassPruningStats::default();
     let mut pass_exists = BTreeSet::new();
-    let mut pass_references: BTreeMap<crate::runtime::owner_types::RenderPassId, i32> = BTreeMap::new();
+    let mut pass_references: BTreeMap<crate::runtime::frame::RenderPassId, i32> = BTreeMap::new();
     let mut view_transition_quad_references = BTreeSet::new();
 
     let mut pass = 0;

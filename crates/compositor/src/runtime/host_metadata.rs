@@ -22,20 +22,24 @@ use super::{
     services::EventSink,
     types::FrameSinkId,
 };
-use crate::{
-    adapter::{
-        geometry::{Rect, Vector2dF},
-        layer_tree_host_impl::{
-            HostCheckerboardMode, HostDrawSequence, HostImplDServices,
-            HostImplDelegateId, HostImplFrameSinkId, HostImplRenderingStatsId,
-            HostImplVideoFrameControllerId,
-            HostSharedImageInterfaceId, HostTraceValue,
-        },
-        time::{TimeDelta, TimeTicks},
-    },
-    runtime::{host_metrics::FrameSequenceTrackers, layer::CompositorLayer, skia::SkRegion},
-    CompositorFrame, CompositorTypes,
-};
+use layerize_commit::geometry::Rect;
+use layerize_commit::geometry::Vector2dF;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostCheckerboardMode;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostDrawSequence;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplDServices;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplDelegateId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplFrameSinkId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplRenderingStatsId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplVideoFrameControllerId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostSharedImageInterfaceId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostTraceValue;
+use compositor_scheduler::TimeDelta;
+use compositor_scheduler::TimeTicks;
+use crate::runtime::host_metrics::FrameSequenceTrackers;
+use crate::runtime::layer::CompositorLayer;
+use crate::runtime::skia::SkRegion;
+use crate::CompositorFrame;
+use crate::CompositorTypes;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -262,7 +266,7 @@ impl HostImplDServices for HostMetadataServices {
         &self,
         request: &ViewTransitionRequest,
         elements: &BTreeMap<
-            crate::adapter::property_types::ViewTransitionElementResourceId,
+            layerize_commit::property_types::ViewTransitionElementResourceId,
             super::frame::RenderPassId,
         >,
         colors: &RasterDisplayColorSpaces,
@@ -303,7 +307,7 @@ impl HostImplDServices for HostMetadataServices {
     fn PrepareSendResourcesToParent(
         &mut self,
         provider: &mut ClientResourceProvider,
-        resources: &[crate::adapter::layer_tree_impl::ResourceId],
+        resources: &[compositor_trees::cc::trees::layer_tree_impl::services::ResourceId],
         output: &mut Vec<RasterTransferableResource>,
         interface: HostSharedImageInterfaceId,
     ) {

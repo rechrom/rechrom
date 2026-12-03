@@ -10,11 +10,10 @@
 //! FIFO after the current canonical Host call has released all live borrows.
 
 use super::input::BeginMainFrameReason;
-use crate::{
-    adapter::layer_tree_host_impl::{HostImplDelegateId, HostImplVideoFrameControllerId},
-    cc::tiles::tile_priority::TreePriority,
-    runtime::types::FrameSinkId,
-};
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplDelegateId;
+use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplVideoFrameControllerId;
+use crate::cc::tiles::tile_priority::TreePriority;
+use crate::runtime::types::FrameSinkId;
 use std::{
     collections::{BTreeSet, VecDeque},
     sync::{Arc, Mutex},
@@ -80,7 +79,7 @@ pub(crate) enum HostLifecycleEffect {
     },
     SetBeginFrameSource {
         delegate: HostImplDelegateId,
-        source: Option<std::sync::Arc<dyn crate::adapter::scheduler_host::BeginFrameSource>>,
+        source: Option<std::sync::Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
     },
     ImageDecodeRequestFinished {
         delegate: HostImplDelegateId,
@@ -94,15 +93,15 @@ pub(crate) enum HostLifecycleEffect {
     FirstScrollDelay {
         delegate: HostImplDelegateId,
         frame: i32,
-        delay: crate::adapter::time::TimeDelta,
-        timestamp: crate::adapter::time::TimeTicks,
+        delay: compositor_scheduler::TimeDelta,
+        timestamp: compositor_scheduler::TimeTicks,
     },
     ReturnResource {
         delegate: HostImplDelegateId,
         resource: crate::runtime::resources::RasterReturnedResource,
     },
     NewLocalSurfaceIdExpectedWhilePaused {
-        sink: crate::adapter::layer_tree_host_impl::HostImplFrameSinkId,
+        sink: compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplFrameSinkId,
     },
 }
 
@@ -347,7 +346,7 @@ impl HostLifecycle {
     pub(crate) fn SetBeginFrameSource(
         &self,
         delegate: HostImplDelegateId,
-        source: Option<&std::sync::Arc<dyn crate::adapter::scheduler_host::BeginFrameSource>>,
+        source: Option<&std::sync::Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>>,
     ) {
         self.effects.Push(HostLifecycleEffect::SetBeginFrameSource {
             delegate,
@@ -380,8 +379,8 @@ impl HostLifecycle {
         &self,
         delegate: HostImplDelegateId,
         frame: i32,
-        delay: crate::adapter::time::TimeDelta,
-        timestamp: crate::adapter::time::TimeTicks,
+        delay: compositor_scheduler::TimeDelta,
+        timestamp: compositor_scheduler::TimeTicks,
     ) {
         self.effects.Push(HostLifecycleEffect::FirstScrollDelay {
             delegate,
@@ -402,7 +401,7 @@ impl HostLifecycle {
 
     pub(crate) fn NewLocalSurfaceIdExpectedWhilePaused(
         &self,
-        sink: crate::adapter::layer_tree_host_impl::HostImplFrameSinkId,
+        sink: compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplFrameSinkId,
     ) {
         self.effects
             .Push(HostLifecycleEffect::NewLocalSurfaceIdExpectedWhilePaused { sink });

@@ -4,12 +4,11 @@
 //! the injected tile execution capabilities, borrowed for the call).
 use crate::runtime::skia::SkRegion;
 use super::{frame, frame_sink, metadata, types::CpuCompositorTypes};
-use crate::adapter::{
-    layer_tree_host_impl::{HostHitTestRegionList, HostImplContext},
-    unbounded::UnboundedTypes,
-};
+use crate::cc::trees::layer_tree_host_impl::services::HostHitTestRegionList;
+use crate::cc::trees::layer_tree_host_impl::services::HostImplContext;
+use compositor_draw::unbounded::UnboundedTypes;
 use crate::cc::trees::layer_tree_host_impl::LayerTreeHostImpl;
-use crate::runtime::owner_types as cc_types;
+
 
 /// This source client's address is represented by a stable owner-scoped id.
 /// It does not contain a callable Host/Page pointer and cannot own their state.
@@ -33,8 +32,8 @@ impl UnboundedTypes for CpuHostTypes {
     type FrameSink = frame_sink::FrameSink;
     type ReturnedResource = super::resources::RasterReturnedResource;
     type HitTestRegionList = HostHitTestRegionList;
-    type BeginFrameSource = std::sync::Arc<dyn crate::adapter::scheduler_host::BeginFrameSource>;
-    type RepeatingClosure = crate::adapter::task_runner::RepeatingClosure;
+    type BeginFrameSource = std::sync::Arc<dyn compositor_scheduler::scheduler_host::BeginFrameSource>;
+    type RepeatingClosure = compositor_values::task_runner::RepeatingClosure;
     type FrameTimingDetails = metadata::FrameTimingDetails;
     type Transform = super::geometry::Transform<SkRegion>;
 }
@@ -43,7 +42,7 @@ pub fn TracePrioritizedTile(
     tile: &crate::cc::tiles::prioritized_tile::PrioritizedTile,
     trees: [Option<&crate::cc::trees::layer_tree_impl::LayerTreeImpl>; 3],
     value: &mut super::host::TraceValue,
-    trace: &dyn crate::adapter::layer_tree_host_impl::HostImplHServices,
+    trace: &dyn crate::cc::trees::layer_tree_host_impl::services::HostImplHServices,
 ) {
     crate::cc::trees::layer_tree_host_impl::TraceCpuPrioritizedTile(tile, trees, value, trace);
 }
@@ -51,13 +50,13 @@ pub fn TracePrioritizedTile(
 // Source: cc/trees/layer_tree_host_impl.cc:4115-4128 (CreateTileManager).
 pub fn CreateResidentTileManager(
     execution: &mut super::tile_execution::TileExecution,
-    owner: crate::adapter::layer_tree_impl::LayerTreeHostId,
-    origin: std::sync::Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>,
-    worker: std::sync::Arc<dyn crate::adapter::task_runner::SequencedTaskRunner>,
+    owner: crate::cc::trees::layer_tree_impl::services::LayerTreeHostId,
+    origin: std::sync::Arc<dyn compositor_values::task_runner::SequencedTaskRunner>,
+    worker: std::sync::Arc<dyn compositor_values::task_runner::SequencedTaskRunner>,
     task_limit: usize,
     running_on_renderer: bool,
     settings: crate::cc::tiles::tile_manager_settings::TileManagerSettings,
-) -> cc_types::TileManager {
+) -> crate::cc::tiles::tile_manager::TileManager {
     execution.CreateManager(
         compositor_tile::tile_types::TileManagerId(owner.0),
         compositor_tile::tile_manager_services::TileManagerClientId(owner.0),
@@ -76,9 +75,9 @@ pub fn DestroyResidentTileManager(host: &mut LayerTreeHostImpl, context: &mut Ho
     );
 }
 pub fn QueueResidentImageDecode(
-    manager: &mut cc_types::TileManager,
+    manager: &mut crate::cc::tiles::tile_manager::TileManager,
     image: &layerize_commit::paint::DrawImage,
-    callback: crate::adapter::layer_tree_host_impl::HostImageDecodeCallback,
+    callback: crate::cc::trees::layer_tree_host_impl::services::HostImageDecodeCallback,
     speculative: bool,
     context: &mut HostImplContext<'_>,
 ) {
@@ -101,7 +100,7 @@ pub fn QueueResidentImageDecode(
         );
 }
 pub fn DisallowResidentImageCheckering(
-    manager: &mut cc_types::TileManager,
+    manager: &mut crate::cc::tiles::tile_manager::TileManager,
     image: &super::paint::CpuPaintImage,
     context: &mut HostImplContext<'_>,
 ) {
@@ -113,7 +112,7 @@ pub fn DisallowResidentImageCheckering(
         .checker_image_tracker(&mut *execution)
         .DisallowCheckeringForImage(image);
 }
-pub fn ResidentTileDidActivate(manager: &mut cc_types::TileManager, context: &mut HostImplContext<'_>) {
+pub fn ResidentTileDidActivate(manager: &mut crate::cc::tiles::tile_manager::TileManager, context: &mut HostImplContext<'_>) {
     let external = context.services.TileExecution();
     let mut execution = external
         .lock()
@@ -121,7 +120,7 @@ pub fn ResidentTileDidActivate(manager: &mut cc_types::TileManager, context: &mu
     manager.DidActivateSyncTree(&mut *execution);
 }
 pub fn ClearResidentCheckerImages(
-    manager: &mut cc_types::TileManager,
+    manager: &mut crate::cc::tiles::tile_manager::TileManager,
     can_clear: bool,
     context: &mut HostImplContext<'_>,
 ) {
@@ -132,7 +131,7 @@ pub fn ClearResidentCheckerImages(
     manager.ClearCheckerImageTracking(can_clear, &mut *execution);
 }
 pub fn SetResidentCheckerDisabled(
-    manager: &mut cc_types::TileManager,
+    manager: &mut crate::cc::tiles::tile_manager::TileManager,
     disabled: bool,
     context: &mut HostImplContext<'_>,
 ) {
@@ -142,7 +141,7 @@ pub fn SetResidentCheckerDisabled(
         .expect("independent native tile image capabilities");
     manager.SetCheckerImagingForceDisabled(disabled, &mut *execution);
 }
-pub fn UnlockResidentTileImages(manager: &mut cc_types::TileManager, context: &mut HostImplContext<'_>) {
+pub fn UnlockResidentTileImages(manager: &mut crate::cc::tiles::tile_manager::TileManager, context: &mut HostImplContext<'_>) {
     let external = context.services.TileExecution();
     let mut execution = external
         .lock()
@@ -152,7 +151,7 @@ pub fn UnlockResidentTileImages(manager: &mut cc_types::TileManager, context: &m
         .UnlockAllImages();
 }
 pub fn SetResidentTileSyncFrame(
-    manager: &mut cc_types::TileManager,
+    manager: &mut crate::cc::tiles::tile_manager::TileManager,
     frame: i32,
     context: &mut HostImplContext<'_>,
 ) {
@@ -164,14 +163,14 @@ pub fn SetResidentTileSyncFrame(
         .decoded_image_tracker(&mut *execution)
         .SetSyncTreeFrameNumber(frame);
 }
-pub fn FlushResidentTileImageTasks(manager: &mut cc_types::TileManager, context: &mut HostImplContext<'_>) {
+pub fn FlushResidentTileImageTasks(manager: &mut crate::cc::tiles::tile_manager::TileManager, context: &mut HostImplContext<'_>) {
     let external = context.services.TileExecution();
     let mut execution = external
         .lock()
         .expect("independent native tile image capabilities");
     manager.FlushImageControllerTasksForTesting(&mut *execution);
 }
-pub fn ResidentTilePrioritiesModified(manager: &mut cc_types::TileManager) {
+pub fn ResidentTilePrioritiesModified(manager: &mut crate::cc::tiles::tile_manager::TileManager) {
     manager.DidModifyTilePriorities()
 }
 pub fn PrepareResidentTiles(host: &mut LayerTreeHostImpl, context: &mut HostImplContext<'_>) -> bool {
