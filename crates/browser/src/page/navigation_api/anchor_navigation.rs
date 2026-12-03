@@ -102,8 +102,12 @@ impl NativeAnchorNavigationHost {
         (navigation.Live() && Rc::ptr_eq(&navigation.Document(), &self.Document()))
             .then_some(navigation)
     }
-    fn WindowBindings(&self) -> Option<Rc<RefCell<WindowJavaScriptBindings>>> {
-        self.WindowEnvironment()?.window.upgrade()
+    /// The live Window's task runner (ExecutionContext::GetTaskRunner), held
+    /// by its navigation environment: posting never borrows the Window
+    /// bindings, which a running script call (a.click()) may hold.
+    fn WindowTaskRunner(&self) -> Option<webapi::realm_global::WindowTaskQueue> {
+        let environment = self.WindowEnvironment()?;
+        (environment.window.strong_count() > 0).then(|| environment.task_runner.clone())
     }
     fn IsRoot(&self) -> bool {
         self.FrameDomain().is_some_and(|d| d.root == self.token)
@@ -593,10 +597,10 @@ impl AnchorNavigationHost for NativeAnchorNavigationHost {
                 task();
             }
         }) as Box<dyn FnOnce()>)));
-        if let Some(window) = self.WindowBindings() {
+        if let Some(task_runner) = self.WindowTaskRunner() {
             let scheduled = task.clone();
             // ui/events/event_constants.h::kDoubleClickTimeMs.
-            window.borrow_mut().EnqueueDelayedNativeTask(
+            task_runner.EnqueueDelayedNativeTask(
                 Duration::from_millis(500),
                 Box::new(move || {
                     let task = scheduled.borrow_mut().take();

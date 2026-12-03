@@ -32,6 +32,8 @@ use xhr_transport::XMLHttpRequestTransport;
 // loader and tests.
 pub use webapi_window::doors::LocationNavigation;
 pub use webapi_window::performance::WindowPerformanceTiming;
+/// The Window's task runner handle (`WindowJavaScriptBindings::TaskRunner`).
+pub use webapi_window::task_queue::WindowTaskQueue;
 
 // XMLHttpRequest / fetch() loading lives in the fetch area
 // (`webapi_fetch::xml_http_request`); the Window keeps its networking task.
@@ -236,6 +238,12 @@ impl WindowJavaScriptBindings {
     pub fn BootstrapSource() -> String {
         crate::WindowBootstrapSource()
     }
+    /// ExecutionContext::GetTaskRunner (execution_context.h): the Window's
+    /// task runner, held by a native poster on its own so posting never
+    /// borrows these bindings (a running script call holds them).
+    pub fn TaskRunner(&self) -> WindowTaskQueue {
+        self.scope.host_tasks.clone()
+    }
     pub fn EnqueueTask(&mut self, task: Box<dyn FnOnce()>, ready: Option<Rc<dyn Fn() -> bool>>) {
         self.scope.host_tasks.EnqueueTask(task, ready);
     }
@@ -244,15 +252,6 @@ impl WindowJavaScriptBindings {
     /// timers are task-runner timers, so DOMTimer's nesting clamp does not apply.
     pub fn EnqueueDelayedNativeTask(&mut self, delay: Duration, task: Box<dyn FnOnce()>) -> u64 {
         self.scope.host_tasks.EnqueueDelayedNativeTask(delay, task)
-    }
-    /// AbortSignal::timeout uses the same Window task source with a
-    /// cancellable callback payload, released synchronously on cancellation.
-    pub(crate) fn EnqueueAbortTimeout(
-        &mut self,
-        delay: Duration,
-        callback: RuntimeTask,
-    ) -> Rc<dyn interaction::default::core::dom::abort_signal::CancellableAbortTask> {
-        self.scope.host_tasks.EnqueueAbortTimeout(delay, callback)
     }
     pub fn CancelNativeTask(&mut self, identity: u64) {
         self.scope.host_tasks.CancelNativeTask(identity);
