@@ -22,7 +22,7 @@ use super::mouse_event_manager::{
 use crate::core::frame::local_frame_view::LocalFramePage;
 use foundation::gfx;
 use interaction_default::core::page::drag_controller::{
-    DragController, DragLayoutCursor, DragSourceContext, DragTargetContext, DraggableNodeContext,
+    DragController, DragLayoutCursor, DragSourceContext, DragTargetContext,
 };
 use interaction_default::core::page::drag_data::DragData;
 use interaction_default::core::page::drag_state::DragSourceAction;
@@ -284,7 +284,7 @@ impl MouseDragPort for FrameMouseDrag<'_, '_> {
             .HandlePointerInterruption(self.turn, &event);
     }
 }
-impl DraggableNodeContext for FrameMouseDrag<'_, '_> {
+impl DragSourceContext for FrameMouseDrag<'_, '_> {
     fn SelectionContains(&self, p: PointF) -> bool {
         self.dispatcher.FrameSelectionContains(p)
     }
@@ -292,17 +292,12 @@ impl DraggableNodeContext for FrameMouseDrag<'_, '_> {
         let document = self.Document();
         self.WithLayout(|layout| mouse_drag_layout::DragLayoutObject(layout, &document, n))
     }
-    fn GetDocument(&self) -> Rc<DomEventTargets> {
-        self.Document()
-    }
     fn CanStartSelection(&self, n: &EventTargetRef) -> bool {
         self.dispatcher.CanStartSelection(n)
     }
     fn LoadsImagesAutomatically(&self) -> bool {
         true
     }
-}
-impl DragSourceContext for FrameMouseDrag<'_, '_> {
     fn HasViewAndContentLayout(&self) -> bool {
         self.HasView() && self.dispatcher.HasContentLayoutObject()
     }
@@ -399,7 +394,7 @@ impl DragTargetContext for FrameDragTarget<'_, '_> {
         Some((node, hit.InnerElement().map(|element| element.Id())))
     }
     fn SelectionContains(&self, point: PointF) -> bool {
-        DraggableNodeContext::SelectionContains(&self.source, point)
+        DragSourceContext::SelectionContains(&self.source, point)
     }
     fn GetTextSettings(
         &self,
