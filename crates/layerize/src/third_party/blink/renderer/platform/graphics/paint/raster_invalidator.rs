@@ -12,7 +12,6 @@ use super::{
 use crate::{
     adapter::{
         geometry::{Rect, RectF, Size, ToEnclosingRect, Vector2dF},
-        paint_geometry::PaintChunkView,
         region_backend::{SkIRect, SkRegionBackend, SkRegionOp},
     },
     commit::skia_region::SkRegion,
@@ -23,7 +22,10 @@ use crate::{
             PaintChunkSubset, PropertyTreeState,
         },
     },
-    third_party::blink::renderer::platform::graphics::compositing::chunk_to_layer_mapper::ChunkToLayerMapper,
+    third_party::blink::renderer::platform::graphics::compositing::{
+        chunk_to_layer_mapper::ChunkToLayerMapper,
+        paint_chunks_to_cc_layer::{properties_unalias, raster_effect_outset},
+    },
 };
 use ::paint::artifact::ArtifactAccess;
 use foundation::{IsFullPaintInvalidationReason, PaintInvalidationReason as Reason};
@@ -341,8 +343,8 @@ impl RasterInvalidator {
         ) {
             return Reason::kPaintProperty;
         }
-        let state = new.properties_unalias();
-        let old_state = old.properties_unalias();
+        let state = properties_unalias(new);
+        let old_state = properties_unalias(old);
         let mut clip_different = false;
         let mut effect_different = false;
         if !new.is_moved_from_cached_subsequence {
@@ -417,7 +419,7 @@ impl RasterInvalidator {
         if !chunk.DrawsContent() {
             let mut has_reference_filter = false;
             let parent_effect = layer.effect();
-            let mut node = chunk.properties_unalias().effect();
+            let mut node = properties_unalias(chunk).effect();
             while node != parent_effect {
                 if HasReferenceFilter(&node) {
                     has_reference_filter = true;
@@ -484,7 +486,7 @@ impl RasterInvalidator {
                 continue;
             }
             let Some(matched_index) = self.MatchNewChunkToOldChunk(access, new, old_index) else {
-                mapper.SwitchToChunk(new.properties_unalias(), new.raster_effect_outset());
+                mapper.SwitchToChunk(properties_unalias(new), raster_effect_outset(new));
                 new_infos.push(PaintChunkInfo::new(
                     self.layer_bounds_,
                     &mapper,
@@ -556,7 +558,7 @@ impl RasterInvalidator {
                     index,
                 ));
             } else {
-                mapper.SwitchToChunk(new.properties_unalias(), new.raster_effect_outset());
+                mapper.SwitchToChunk(properties_unalias(new), raster_effect_outset(new));
                 new_infos.push(PaintChunkInfo::new(
                     self.layer_bounds_,
                     &mapper,
@@ -836,7 +838,7 @@ impl RasterInvalidator {
             if Self::ShouldSkipForRasterInvalidation(chunk, state) {
                 continue;
             }
-            mapper.SwitchToChunk(chunk.properties_unalias(), chunk.raster_effect_outset());
+            mapper.SwitchToChunk(properties_unalias(chunk), raster_effect_outset(chunk));
             infos.push(PaintChunkInfo::new(bounds, &mapper, access, artifact, index));
         }
     }

@@ -128,7 +128,7 @@ impl<B: PaintArtifactCompositorTypes<Json = Value>> LayersAsJSON<B> {
             .map_or(0, |p| self.AddTransformJSON(&p));
         let matrix = transform.Matrix();
         let identity =
-            crate::adapter::paint_chunks_to_cc_layer::ConversionTransform::IsIdentity(&matrix);
+            matrix.as_source().IsIdentity();
         if identity && transform.RenderingContextId() == 0 {
             self.transform_id_map_.insert(transform.clone(), parent_id);
             return parent_id;
@@ -166,9 +166,9 @@ impl<B: PaintArtifactCompositorTypes<Json = Value>> LayersAsJSON<B> {
         &mut self,
         layer: &LayerRef<B>,
         transform: &B::TransformNode,
-        client: Option<&ContentLayerClientRef<B>>,
+        client: Option<&ContentLayerClientRef>,
         c: &LayerContext<'_, B>,
-        services: &dyn crate::adapter::content_layer_client_impl::ContentLayerClientServices<B>,
+        services: &crate::runtime::paint_services::CpuMainPaintServices<crate::commit::skia_region::SkRegion>,
         color: &dyn LayersAsJsonColor,
     ) {
         if self.flags_.0 & (1 << 4) == 0 && !layer.draws_content(c) {

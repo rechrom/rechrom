@@ -99,9 +99,6 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
     pub fn CreateDisplayItemList(&self) -> paint::ContentDisplayItemList<R> {
         paint::ContentDisplayItemList::new_with_buffer(self.CreatePaintOpBuffer())
     }
-    pub fn CreateRasterInvalidator(&self) -> paint::CpuRasterInvalidator<R> {
-        paint::CpuRasterInvalidator::new(self.mapper.clone())
-    }
 }
 // Source: cc/layers/layer.cc:79,97-100. AtomicSequenceNumber starts at zero;
 // canonical Layer::GetNextLayerId adds one at its original source call site.

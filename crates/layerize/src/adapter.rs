@@ -1,10 +1,8 @@
 //! Typed template-parameter families of the main cc layers (the Rechrom
 //! projection of cc::Layer's virtuals and its LayerImpl push targets).
 
-pub mod content_layer_client_impl;
 pub mod main_layer;
 pub mod paint_artifact_compositor;
-pub mod paint_chunks_to_cc_layer;
 pub mod paint_geometry;
 pub mod pending_layer;
 pub mod property_tree_manager;
