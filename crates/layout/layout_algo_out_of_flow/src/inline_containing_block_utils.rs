@@ -5,7 +5,7 @@ use layout_base::box_fragment_builder::BoxFragmentBuilder;
 use layout_base::fragment_item::FragmentItem;
 use layout_base::fragment_items_builder::FragmentItemWithOffset;
 use layout_base::internal::inline_containing_block_utils::{
-    InlineContainingBlockGeometry, InlineContainingBlockMap, InlineContainingBlockUtils,
+    InlineContainingBlockGeometry, InlineContainingBlockMap,
 };
 use layout_base::internal::layout_box::LayoutBox;
 use layout_base::internal::layout_object::LayoutObject;
@@ -22,6 +22,9 @@ type LineBoxPair = (
     *const PhysicalLineBoxFragment,
 );
 
+// Kept: the Items template parameter of GatherInlineContainerFragmentsFromItems
+// (inline_containing_block_utils.cc:32-115), instantiated for the laid-out
+// FragmentItems and the builder's ItemWithOffset list: two real impls.
 trait InlineFragmentItemView {
     fn Item(&self) -> &FragmentItem;
 }
@@ -241,40 +244,3 @@ pub fn ComputeInlineContainerGeometryForFragmentainerProvider(
     }
 }
 
-// InlineContainingBlockUtils' static members are declared in base
-// (layoutng/internal/inline_containing_block_utils.h:44-61) and defined here.
-// Rust cannot add inherent associated functions to a base type from this
-// crate, so they are this extension trait; only this crate calls them.
-pub trait InlineContainingBlockUtilsAlgorithms {
-    // cpp: layoutng/internal/inline_containing_block_utils.h:44-50
-    fn ComputeInlineContainerGeometry(
-        inline_containing_block_map: *mut InlineContainingBlockMap,
-        container_builder: *mut BoxFragmentBuilder,
-    );
-    // cpp: layoutng/internal/inline_containing_block_utils.h:52-61
-    fn ComputeInlineContainerGeometryForFragmentainer(
-        box_: *const LayoutBox,
-        accumulated_containing_block_size: PhysicalSize,
-        inline_containing_block_map: *mut InlineContainingBlockMap,
-    );
-}
-
-impl InlineContainingBlockUtilsAlgorithms for InlineContainingBlockUtils {
-    fn ComputeInlineContainerGeometry(
-        inline_containing_block_map: *mut InlineContainingBlockMap,
-        container_builder: *mut BoxFragmentBuilder,
-    ) {
-        ComputeInlineContainerGeometryProvider(inline_containing_block_map, container_builder)
-    }
-    fn ComputeInlineContainerGeometryForFragmentainer(
-        box_: *const LayoutBox,
-        accumulated_containing_block_size: PhysicalSize,
-        inline_containing_block_map: *mut InlineContainingBlockMap,
-    ) {
-        ComputeInlineContainerGeometryForFragmentainerProvider(
-            box_,
-            accumulated_containing_block_size,
-            inline_containing_block_map,
-        )
-    }
-}

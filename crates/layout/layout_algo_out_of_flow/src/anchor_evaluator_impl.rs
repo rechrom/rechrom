@@ -30,7 +30,7 @@ use layout_style::style::default_anchor_data::DefaultAnchorData;
 use layout_style::style::position_area::{PositionAreaOffsets, PositionAreaRegion};
 use layout_style::style::style_position_anchor::Type as StylePositionAnchorType;
 
-use crate::anchor_evaluator::{AnchorEvaluator, AnchorEvaluatorMode, AnchorScope};
+use crate::anchor_evaluator::{AnchorEvaluatorMode, AnchorScope};
 use crate::anchor_query_calculations::{ResolveAnchorSizeValue, ResolveAnchorValue};
 use crate::anchor_scroll_services::ComputeAnchorScrollOffsets;
 
@@ -521,10 +521,10 @@ impl AnchorEvaluatorImpl {
     }
 }
 
-impl AnchorEvaluator for AnchorEvaluatorImpl {
+impl AnchorEvaluatorImpl {
     // cpp: layoutng_out_of_flow/anchor_evaluator_impl.h:76-79
     // cpp: layoutng_out_of_flow/anchor_evaluator_impl.cc:20-34
-    fn Evaluate(
+    pub fn Evaluate(
         &mut self,
         anchor_query: &AnchorQuery,
         default_anchor_data: &DefaultAnchorData,
@@ -548,7 +548,7 @@ impl AnchorEvaluator for AnchorEvaluatorImpl {
 
     // cpp: layoutng_out_of_flow/anchor_evaluator_impl.h:81-82
     // cpp: layoutng_out_of_flow/anchor_evaluator_impl.cc:250-350
-    fn ComputePositionAreaOffsetsForLayout(
+    pub fn ComputePositionAreaOffsetsForLayout(
         &mut self,
         default_anchor_data: &DefaultAnchorData,
     ) -> Option<PositionAreaOffsets> {
@@ -695,7 +695,7 @@ impl AnchorEvaluator for AnchorEvaluatorImpl {
 
     // cpp: layoutng_out_of_flow/anchor_evaluator_impl.h:84-85
     // cpp: layoutng_out_of_flow/anchor_evaluator_impl.cc:216-248
-    fn ComputeAnchorCenterOffsets(
+    pub fn ComputeAnchorCenterOffsets(
         &mut self,
         builder: &ComputedStyleBuilder,
     ) -> Option<PhysicalOffset> {
@@ -727,12 +727,17 @@ impl AnchorEvaluator for AnchorEvaluatorImpl {
     }
 
     // cpp: layoutng_out_of_flow/anchor_evaluator_impl.h:87-89
-    fn GetContainerWritingDirection(&self) -> WritingDirectionMode {
+    pub fn GetContainerWritingDirection(&self) -> WritingDirectionMode {
         self.container_writing_direction_
     }
 
     // cpp: layoutng_out_of_flow/anchor_evaluator.h:99-100
-    fn ModeCell(&self) -> &Cell<AnchorEvaluatorMode> {
+    pub fn ModeCell(&self) -> &Cell<AnchorEvaluatorMode> {
         &self.mode_
+    }
+
+    // cpp: layoutng_out_of_flow/anchor_evaluator.h:93-100
+    pub fn GetMode(&self) -> AnchorEvaluatorMode {
+        self.mode_.get()
     }
 }

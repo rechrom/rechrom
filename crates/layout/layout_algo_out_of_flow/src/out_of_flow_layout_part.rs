@@ -27,10 +27,9 @@ use layout_base::internal::fragmentation_utils::{
     UpdateMinimalSpaceShortage,
 };
 use layout_base::internal::inline_containing_block_utils::{
-    InlineContainingBlockGeometry, InlineContainingBlockMap, InlineContainingBlockUtils,
+    InlineContainingBlockGeometry, InlineContainingBlockMap,
 };
 use layout_base::internal::layout_algorithm::LayoutAlgorithmParams;
-use crate::inline_containing_block_utils::InlineContainingBlockUtilsAlgorithms;
 use layout_base::internal::layout_box::LayoutBox;
 use layout_base::internal::layout_node_metadata::Element;
 use layout_base::internal::layout_object::LayoutObject;
@@ -2695,7 +2694,7 @@ impl OutOfFlowLayoutPart {
                 );
             }
         }
-        InlineContainingBlockUtils::ComputeInlineContainerGeometry(
+        crate::inline_containing_block_utils::ComputeInlineContainerGeometryProvider(
             &mut inline_container_fragments,
             self.container_builder_,
         );
@@ -2773,7 +2772,7 @@ impl OutOfFlowLayoutPart {
                 BoxTotalBlockSize(containing_box),
             );
             let physical_size = ToPhysicalSize(size, containing_box.StyleRef().GetWritingMode());
-            InlineContainingBlockUtils::ComputeInlineContainerGeometryForFragmentainer(
+            crate::inline_containing_block_utils::ComputeInlineContainerGeometryForFragmentainerProvider(
                 containing_block,
                 physical_size,
                 &mut info.map,
