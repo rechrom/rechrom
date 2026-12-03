@@ -1137,7 +1137,7 @@ impl LayerTreeImpl {
                 .LayerByIdMut(id)
                 .expect("remaining detached layer owner");
             if let Some(picture) = layer.AsPictureLayerMut() {
-                let identity = picture.IdentityForDestruction();
+                let identity = picture.identity();
                 if let Some(twin) = picture.TwinForDestruction() {
                     let reverse = context.host.DisconnectPictureTwin(twin);
                     assert_eq!(reverse, identity, "native symmetric PictureLayerImpl twin");

@@ -7,10 +7,8 @@ pub use compositor_layers::cc::layers::layer_impl::context::LayerImplPushContext
 pub use compositor_layers::cc::layers::layer_impl::context::LayerImplTraceValue as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerContext as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerList as _;
-pub use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerStorage as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeMutatorHost as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext as _;
-pub use crate::cc::trees::layer_tree_impl::services::LayerTreePictureLayer as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeRemainingStorage as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbar as _;
 pub use crate::cc::trees::layer_tree_impl::services::LayerTreeScrollbarGeometry as _;

@@ -1311,7 +1311,6 @@
         environment: &dyn HostPictureReadEnvironment,
         host: &mut HostPictureNotificationParts<'_>,
     ) {
-        use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerStorage;
         let (layers, fields) = tree.SplitLayerTreeFields();
         layers.WithStorageAndTracking(|storage, tracking| {
             let Some(layer) = storage.LayerByIdMut(layer_id) else {

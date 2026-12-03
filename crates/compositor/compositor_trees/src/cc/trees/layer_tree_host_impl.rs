@@ -7132,7 +7132,6 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
         &mut self,
         id: crate::cc::layers::picture_layer_impl::PictureLayerImplId,
     ) -> crate::cc::layers::picture_layer_impl::PictureLayerImplId {
-        use crate::cc::trees::layer_tree_impl::services::LayerTreePictureLayer;
         for slot in [
             &mut self.active_tree_,
             &mut self.pending_tree_,
@@ -7152,7 +7151,7 @@ impl crate::cc::trees::layer_tree_impl::services::LayerTreeHost
             let picture = layer
                 .AsPictureLayerMut()
                 .expect("native twin is a PictureLayerImpl");
-            assert_eq!(picture.IdentityForDestruction(), id);
+            assert_eq!(picture.identity(), id);
             return picture.ClearTwinForDestruction();
         }
         panic!("native PictureLayerImpl twin must belong to another resident tree")

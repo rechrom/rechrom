@@ -20,69 +20,7 @@ use layerize_commit::geometry::Vector2dF;
 use compositor_input::input_types::ElementId;
 use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerContext;
 use crate::cc::trees::layer_tree_impl::services::LayerTreePictureContext;
-use crate::cc::trees::layer_tree_impl::services::LayerTreePictureLayer;
 
-impl LayerTreePictureLayer for PictureLayerImpl {
-    fn IdentityForDestruction(&self) -> crate::cc::layers::picture_layer_impl::PictureLayerImplId {
-        self.identity()
-    }
-    fn TwinForDestruction(
-        &self,
-    ) -> Option<crate::cc::layers::picture_layer_impl::PictureLayerImplId> {
-        PictureLayerImpl::TwinForDestruction(self)
-    }
-    fn ClearTwinForDestruction(
-        &mut self,
-    ) -> crate::cc::layers::picture_layer_impl::PictureLayerImplId {
-        PictureLayerImpl::ClearTwinForDestruction(self)
-    }
-    fn HasValidTilePriorities(
-        &self,
-        context: &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadContext,
-    ) -> bool {
-        self.HasValidTilePrioritiesWithReadContext(context)
-    }
-    fn AnnotateAnimatedImages(
-        &self,
-        map: &mut compositor_layers::cc::trees::image_animation_controller::image_animation::AnimatedImageDriverMap,
-        context: &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadContext,
-    ) {
-        self.AnnotateAnimatedImagesWithReadContext(map, context)
-    }
-    fn ResetRasterScale(&mut self) {
-        PictureLayerImpl::ResetRasterScale(self)
-    }
-    fn UpdateTiles(&mut self, context: &mut crate::runtime::layer_context::PictureContext<'_>) -> bool {
-        context.WithPicture(|c| PictureLayerImpl::UpdateTiles(self, c))
-    }
-    fn ReleaseResources(&mut self, context: &mut crate::runtime::layer_context::PictureContext<'_>) {
-        context.WithPicture(|c| PictureLayerImpl::ReleaseResources(self, c))
-    }
-    fn CommitPendingRasterSource(
-        &mut self,
-        updates: &mut Vec<i32>,
-        context: &mut crate::runtime::layer_context::PictureContext<'_>,
-    ) {
-        context.WithPicture(|c| PictureLayerImpl::CommitPendingRasterSource(self, updates, c))
-    }
-    fn RegenerateDiscardableImageMap(&mut self, context: &mut crate::runtime::layer_context::PictureContext<'_>) {
-        context.WithPicture(|c| PictureLayerImpl::RegenerateDiscardableImageMap(self, c))
-    }
-    fn InvalidateRegionForImages(
-        &mut self,
-        images: &std::collections::BTreeSet<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId>,
-        context: &mut crate::runtime::layer_context::PictureContext<'_>,
-    ) -> crate::cc::trees::layer_tree_impl::services::ImageInvalidationResult {
-        context.WithPicture(|c| PictureLayerImpl::InvalidateRegionForImages(self, images, c))
-    }
-    fn InvalidateRasterInducingScrolls(
-        &mut self,
-        scrolls: &std::collections::BTreeSet<ElementId>,
-        context: &mut crate::runtime::layer_context::PictureContext<'_>,
-    ) {
-        context.WithPicture(|c| PictureLayerImpl::InvalidateRasterInducingScrolls(self, scrolls, c))
-    }
-}
 
 // Source: cc/layers/layer_impl.cc LayerImpl::CreateLayerImpl and its
 // overrides, called by TreeSynchronizer at activation. The pending tree is

@@ -1908,10 +1908,9 @@
                         tree,
                         tree_context.host,
                         |storage, picture_context| {
-                            let layer = crate::cc::trees::layer_tree_impl::services::LayerTreeLayerStorage::LayerByIdMut(
-                                storage, id,
-                            )
-                            .expect("native will-draw layer must still reside in active tree");
+                            let layer = storage
+                                .LayerByIdMut(id)
+                                .expect("native will-draw layer must still reside in active tree");
                             HostMetadataLayer::DidDraw(layer, picture_context);
                         },
                     )

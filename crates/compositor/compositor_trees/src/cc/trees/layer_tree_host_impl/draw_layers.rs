@@ -233,7 +233,6 @@
             // again for the subsequent Viz transport query.
             let mut notify = |tree: &mut LayerTreeImpl, c: &mut LayerTreeContext<'_>| {
                 crate::runtime::layer_context::WithPictureLayersContext(tree, c.host, |storage, picture_context| {
-                    use crate::cc::trees::layer_tree_impl::services::LayerTreeLayerStorage;
                     let Some(layer) = storage.LayerByIdMut(tile.layer_id()) else {
                         return false;
                     };

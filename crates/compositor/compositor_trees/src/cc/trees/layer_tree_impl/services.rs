@@ -28,57 +28,8 @@ use crate::cc::{
 pub use compositor_layers::cc::layers::layer_impl::layer_tree_impl::*;
 pub use crate::cc::trees::swap_promise::{DidNotSwapAction, DidNotSwapReason, SwapPromise};
 
-pub trait LayerTreePictureLayer {
-    fn IdentityForDestruction(&self) -> crate::cc::layers::picture_layer_impl::PictureLayerImplId;
-    fn TwinForDestruction(
-        &self,
-    ) -> Option<crate::cc::layers::picture_layer_impl::PictureLayerImplId>;
-    fn ClearTwinForDestruction(
-        &mut self,
-    ) -> crate::cc::layers::picture_layer_impl::PictureLayerImplId;
-    fn HasValidTilePriorities(
-        &self,
-        context: &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadContext,
-    ) -> bool;
-    fn UpdateTiles(&mut self, context: &mut crate::runtime::layer_context::PictureContext<'_>) -> bool;
-    fn ReleaseResources(&mut self, context: &mut crate::runtime::layer_context::PictureContext<'_>);
-    fn AnnotateAnimatedImages(
-        &self,
-        map: &mut compositor_layers::cc::trees::image_animation_controller::image_animation::AnimatedImageDriverMap,
-        context: &dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerReadContext,
-    );
-    fn ResetRasterScale(&mut self);
-    fn CommitPendingRasterSource(
-        &mut self,
-        updates: &mut Vec<i32>,
-        context: &mut crate::runtime::layer_context::PictureContext<'_>,
-    );
-    fn RegenerateDiscardableImageMap(&mut self, context: &mut crate::runtime::layer_context::PictureContext<'_>);
-    fn InvalidateRegionForImages(
-        &mut self,
-        images: &std::collections::BTreeSet<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId>,
-        context: &mut crate::runtime::layer_context::PictureContext<'_>,
-    ) -> ImageInvalidationResult;
-    fn InvalidateRasterInducingScrolls(
-        &mut self,
-        scrolls: &std::collections::BTreeSet<ElementId>,
-        context: &mut crate::runtime::layer_context::PictureContext<'_>,
-    );
-}
 /// Borrowed resident layer storage, excluding the three independently mutated
 /// push/animated-image/worklet tracking sets. No owner, index or layer is copied.
-pub trait LayerTreeLayerStorage {
-    type Iter<'a>: DoubleEndedIterator<Item = &'a crate::runtime::layer::CompositorLayer> where Self: 'a ;
-    type IterMut<'a>: DoubleEndedIterator<Item = &'a mut crate::runtime::layer::CompositorLayer> where Self: 'a ;
-    fn iter(&self) -> Self::Iter<'_>;
-    fn iter_mut(&mut self) -> Self::IterMut<'_>;
-    fn LayerByIdMut(&mut self, id: i32) -> Option<&mut crate::runtime::layer::CompositorLayer>;
-    /// Native picture-id map order, each mutable reference scoped to one call.
-    fn ForEachPictureLayer(
-        &mut self,
-        callback: &mut dyn FnMut(&mut crate::cc::layers::picture_layer_impl::PictureLayerImpl) -> std::ops::ControlFlow<()>,
-    ) -> std::ops::ControlFlow<()>;
-}
 pub trait LayerTreeLayerList {
     type Iter<'a>: DoubleEndedIterator<Item = &'a crate::runtime::layer::CompositorLayer> where Self: 'a ;
     type IterMut<'a>: DoubleEndedIterator<Item = &'a mut crate::runtime::layer::CompositorLayer> where Self: 'a ;
