@@ -43,6 +43,8 @@ pub struct LayoutSelectionRange<I> {
 pub struct LayoutSelectionNodes<'a> {
     nodes: Box<dyn SelectionNodeIterator<'a> + 'a>,
 }
+// Kept: Rust dyn-Clone erasure so the boundary-3 selection value can clone the
+// live traversal cursor at its current position; not a Blink class.
 trait SelectionNodeIterator<'a>: Iterator<Item = u64> {
     fn clone_nodes(&self) -> Box<dyn SelectionNodeIterator<'a> + 'a>;
 }
@@ -638,90 +640,6 @@ impl LayoutSelection {
         self.has_pending_selection = false;
         self.paint_range = Default::default();
         self.document_projection = None;
-    }
-}
-
-/// Borrowed flat-tree facts for Position::NodeAsRangeFirst/PastLastNode and
-/// RangeTraversal. Only the selected interval is traversed, never a DOM census.
-pub trait SelectionFlatTree {
-    fn Parent(&self, node: u64) -> Option<u64>;
-    fn FirstChild(&self, node: u64) -> Option<u64>;
-    fn NextSibling(&self, node: u64) -> Option<u64>;
-    fn ChildAt(&self, node: u64, offset: usize) -> Option<u64>;
-    fn IsCharacterData(&self, node: u64) -> bool;
-}
-fn NextSkippingChildren(tree: &impl SelectionFlatTree, mut node: u64) -> Option<u64> {
-    loop {
-        if let Some(next) = tree.NextSibling(node) {
-            return Some(next);
-        }
-        node = tree.Parent(node)?;
-    }
-}
-pub struct FlatRangeNodes<'a, T> {
-    tree: &'a T,
-    next: Option<u64>,
-    past_last: Option<u64>,
-}
-impl<T> Clone for FlatRangeNodes<'_, T> {
-    fn clone(&self) -> Self {
-        Self {
-            tree: self.tree,
-            next: self.next,
-            past_last: self.past_last,
-        }
-    }
-}
-impl<'a, T: SelectionFlatTree> FlatRangeNodes<'a, T> {
-    // core/editing/position.cc:311-350, ephemeral_range.cc::Nodes. The
-    // embedding supplies source ToOffsetInAnchor flat-tree boundary values.
-    pub fn new(tree: &'a T, start: EditingPosition, end: EditingPosition) -> Self {
-        debug_assert_eq!(
-            start.anchor,
-            crate::EditingPositionAnchorType::OffsetInAnchor
-        );
-        debug_assert_eq!(end.anchor, crate::EditingPositionAnchorType::OffsetInAnchor);
-        let first = start.node_id.and_then(|node| {
-            if tree.IsCharacterData(node) {
-                Some(node)
-            } else {
-                tree.ChildAt(node, start.offset).or_else(|| {
-                    if start.offset == 0 {
-                        Some(node)
-                    } else {
-                        NextSkippingChildren(tree, node)
-                    }
-                })
-            }
-        });
-        let past_last = end.node_id.and_then(|node| {
-            if tree.IsCharacterData(node) {
-                NextSkippingChildren(tree, node)
-            } else {
-                tree.ChildAt(node, end.offset)
-                    .or_else(|| NextSkippingChildren(tree, node))
-            }
-        });
-        Self {
-            tree,
-            next: first,
-            past_last,
-        }
-    }
-}
-impl<T: SelectionFlatTree> Iterator for FlatRangeNodes<'_, T> {
-    type Item = u64;
-    fn next(&mut self) -> Option<u64> {
-        let current = self.next?;
-        if Some(current) == self.past_last {
-            self.next = None;
-            return None;
-        }
-        self.next = self
-            .tree
-            .FirstChild(current)
-            .or_else(|| NextSkippingChildren(self.tree, current));
-        Some(current)
     }
 }
 

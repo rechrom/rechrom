@@ -3,7 +3,7 @@
 use foundation::{BlinkString, MakeGarbageCollected, UnsupportedLayout, Visitor};
 use layout_base::internal::form_control_types::{AutofillState, FormControlType as Type};
 use layout_base::internal::form_node_metadata::{
-    FormNodeMetadataExternal, HTMLButtonElement, HTMLDivElement, HTMLElement, HTMLFieldSetElement,
+    HTMLButtonElement, HTMLDivElement, HTMLElement, HTMLFieldSetElement,
     HTMLFormControlElement, HTMLFormControlElementWithState, HTMLInputElement, HTMLLegendElement,
     HTMLMarqueeElement, HTMLOutputElement, HTMLSelectElement, HTMLTextAreaElement,
     SliderThumbElement, SpinButtonElement, TextControlElement, TextControlInnerEditorElement,
@@ -447,35 +447,35 @@ pub fn CreateFormElementMetadata(
 
 pub struct FormNodeMetadataProvider;
 
-impl FormNodeMetadataExternal for FormNodeMetadataProvider {
-    fn TraceTextControl(element: &TextControlElement, visitor: &mut Visitor) {
+impl FormNodeMetadataProvider {
+    pub fn TraceTextControl(element: &TextControlElement, visitor: &mut Visitor) {
         TraceTextControl(element, visitor)
     }
-    fn LayoutValueRatio(input: &HTMLInputElement) -> f64 {
+    pub fn LayoutValueRatio(input: &HTMLInputElement) -> f64 {
         LayoutValueRatio(input)
     }
-    fn GetSizeWithDecoration(input: &HTMLInputElement, preferred_size: &mut i32) -> bool {
+    pub fn GetSizeWithDecoration(input: &HTMLInputElement, preferred_size: &mut i32) -> bool {
         GetSizeWithDecoration(input, preferred_size)
     }
-    fn ShouldApplyMiddleEllipsis(input: &HTMLInputElement) -> bool {
+    pub fn ShouldApplyMiddleEllipsis(input: &HTMLInputElement) -> bool {
         ShouldApplyMiddleEllipsis(input)
     }
-    fn FileNoFileLabelForLayout(input: &HTMLInputElement) -> BlinkString {
+    pub fn FileNoFileLabelForLayout(input: &HTMLInputElement) -> BlinkString {
         FileNoFileLabelForLayout(input)
     }
-    fn TraceInput(input: &HTMLInputElement, visitor: &mut Visitor) {
+    pub fn TraceInput(input: &HTMLInputElement, visitor: &mut Visitor) {
         TraceInput(input, visitor)
     }
-    fn IsHorizontal(marquee: &HTMLMarqueeElement) -> bool {
+    pub fn IsHorizontal(marquee: &HTMLMarqueeElement) -> bool {
         IsHorizontal(marquee)
     }
-    fn CreateFormElementMetadata(
+    pub fn CreateFormElementMetadata(
         input: &NodeConstructionData,
         style: *const ComputedStyle,
     ) -> *mut HTMLElement {
         CreateFormElementMetadata(input, style)
     }
-    fn IsSliderThumb(node: *const Node) -> bool {
+    pub fn IsSliderThumb(node: *const Node) -> bool {
         IsSliderThumb(node)
     }
 }

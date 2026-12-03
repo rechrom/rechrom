@@ -70,15 +70,6 @@ use crate::grid_track_collection_implementation::{
     GridSizingTrackCollectionTotalTrackSize,
 };
 
-// cpp: layoutng/internal/grid_track_collection.h:27-41
-pub trait GridTrackCollectionBase {
-    fn RangeCount(&self) -> u32;
-    fn RangeStartLine(&self, range_index: u32) -> u32;
-    fn RangeTrackCount(&self, range_index: u32) -> u32;
-    fn RangeEndLine(&self, range_index: u32) -> u32;
-    fn RangeIndexFromGridLine(&self, grid_line: u32) -> u32;
-}
-
 // cpp: layoutng/internal/grid_track_collection.h:42-71
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -576,24 +567,6 @@ impl GridLayoutTrackCollection {
         unsafe {
             GridLayoutTrackCollectionIsSpanningIndefiniteSet(self, begin_set_index, end_set_index)
         }
-    }
-}
-
-impl GridTrackCollectionBase for GridLayoutTrackCollection {
-    fn RangeCount(&self) -> u32 {
-        self.RangeCount()
-    }
-    fn RangeStartLine(&self, range_index: u32) -> u32 {
-        self.RangeStartLine(range_index)
-    }
-    fn RangeTrackCount(&self, range_index: u32) -> u32 {
-        self.RangeTrackCount(range_index)
-    }
-    fn RangeEndLine(&self, range_index: u32) -> u32 {
-        self.RangeEndLine(range_index)
-    }
-    fn RangeIndexFromGridLine(&self, grid_line: u32) -> u32 {
-        self.RangeIndexFromGridLine(grid_line)
     }
 }
 

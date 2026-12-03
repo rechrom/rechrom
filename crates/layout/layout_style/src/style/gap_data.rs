@@ -3,11 +3,13 @@ use foundation::{EBorderStyle, HeapVector, Member, Vector, Visitor, WtfSizeT};
 use crate::css::style_color::StyleColor;
 
 // cpp: layoutng_style/style/gap_data.h:17-18
+// Kept: C++ GapData<T> template parameter (StyleColor, int, EBorderStyle).
 pub trait GapValue: Clone + Default + PartialEq {
     type VectorType: GapRepeatedValues<Self>;
     fn TraceValue(&self, visitor: &mut Visitor<'_>);
 }
 
+// Kept: C++ GapData<T> template parameter (StyleColor, int, EBorderStyle).
 pub trait GapRepeatedValues<T: GapValue>: Clone + Default + PartialEq {
     fn size(&self) -> WtfSizeT;
     fn at(&self, index: WtfSizeT) -> &T;
@@ -212,6 +214,7 @@ impl<T: GapValue> PartialEq for GapData<T> {
 }
 
 // cpp: layoutng_style/style/gap_data.h:96-100
+// Kept: C++ GapData<T> template parameter (StyleColor, int, EBorderStyle).
 pub trait GapDataClearUnusedSlots: GapValue {
     const kCanClearUnusedSlotsWithMemFunctions: bool;
 }

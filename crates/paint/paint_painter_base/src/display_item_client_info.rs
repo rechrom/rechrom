@@ -8,7 +8,6 @@
 
 use std::sync::Arc;
 
-use layout::result::ResidentBoxGeometry as _;
 use layout::result::FragmentPaintData;
 use paint_artifact::{DisplayItemClient, DisplayItemClientInfo, RasterEffectOutset};
 use paint_input_types::layout_input::Offset;

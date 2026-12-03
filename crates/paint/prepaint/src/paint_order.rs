@@ -1,6 +1,5 @@
 #![allow(non_snake_case)]
 
-use layout::result::ResidentBoxGeometry as _;
 use layout::result::FragmentKind;
 use layout::result::FragmentPaintData;
 use layout::values::{NodeKind, Position};

@@ -1,7 +1,6 @@
 //! Blink paints block carets before editor text and bar/underscore carets
 //! after it, under the normal clip/transform/effect state
 //! (BoxFragmentPainter::PaintCaretsIfNeeded).
-use layout::result::ResidentBoxGeometry as _;
 use crate::paint_object::FragmentPaintOffset;
 use crate::paint_context::ObjectPaintChunkProperties as _;
 use paint_artifact::ScopedPaintChunkProperties;

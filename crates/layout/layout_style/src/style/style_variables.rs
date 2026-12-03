@@ -3,6 +3,8 @@ use foundation::{AtomicString, HashInts, HashSet, MakeGarbageCollected, Member, 
 use std::cell::Cell;
 
 // C++ calls Data::Hash() for both supported value types.
+// Kept: C++ StyleVariables trie template parameter (CSSVariableData,
+// CSSValue).
 pub trait TrieData: PartialEq + 'static {
     #[allow(non_snake_case)]
     fn Hash(&self) -> u32;

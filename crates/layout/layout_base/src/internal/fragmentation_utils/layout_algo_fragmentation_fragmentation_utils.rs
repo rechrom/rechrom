@@ -125,6 +125,8 @@ pub fn IsForcedBreakValue(space: &ConstraintSpace, value: EBreakBetween) -> bool
 }
 
 // cpp: layoutng/internal/fragmentation_utils.h:58-59
+// Kept: C++ template parameter of IsAvoidBreakValue (EBreakBetween,
+// EBreakInside).
 pub trait AvoidBreakProperty: PartialEq + Copy {
     const AVOID: Self;
     const AVOID_COLUMN: Self;

@@ -182,6 +182,7 @@ const _: () = {
 };
 
 // cpp: layoutng_geometry/geometry/axis.h:125-130
+// Kept: C++ template parameter of ConvertAxes (LogicalAxes, PhysicalAxes).
 pub trait AxisBits: Copy {
     fn from_bits(bits: u8) -> Self;
     fn value(self) -> u8;

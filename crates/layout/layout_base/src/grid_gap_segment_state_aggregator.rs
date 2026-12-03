@@ -2,15 +2,14 @@
 #![allow(non_snake_case)]
 use crate::internal::gap::cross_gap::CrossGap;
 use crate::internal::gap::gap_utils::{
-    CellState, CellStates, GapSegmentState, GapSegmentStateAggregator,
-    GapSegmentStateAggregatorInternal, GapSegmentStateAggregatorOps, GapSegmentStateRange,
+    CellState, CellStates, GapSegmentState, GapSegmentStateAggregator, GapSegmentStateRange,
 };
 use crate::internal::gap::main_gap::MainGap;
 use layout_style::style::grid_area::GridSpan;
 
-impl GapSegmentStateAggregatorOps for GapSegmentStateAggregator {
+impl GapSegmentStateAggregator {
     // cpp: layoutng_grid/gap_segment_state_aggregator.cc:14-24
-    fn ProcessItem(&mut self, primary_span: &GridSpan, secondary_span: &GridSpan) {
+    pub fn ProcessItem(&mut self, primary_span: &GridSpan, secondary_span: &GridSpan) {
         if primary_span.SpanSize() >= 2 {
             for track_index in primary_span.StartLine()..primary_span.EndLine() {
                 self.UpdateGapStateFor(track_index, secondary_span, CellState::kSpanner);
@@ -24,11 +23,11 @@ impl GapSegmentStateAggregatorOps for GapSegmentStateAggregator {
         }
     }
     // cpp: layoutng_grid/gap_segment_state_aggregator.cc:26-83,106-107
-    fn FinalizeMainGapSegmentStateRangesFor(&self, gap: &mut MainGap, track_index: u32) {
+    pub fn FinalizeMainGapSegmentStateRangesFor(&self, gap: &mut MainGap, track_index: u32) {
         self.FinalizeRanges(track_index, |range| gap.AddGapSegmentStateRange(&range));
     }
     // cpp: layoutng_grid/gap_segment_state_aggregator.cc:26-83,108-109
-    fn FinalizeCrossGapSegmentStateRangesFor(&self, gap: &mut CrossGap, track_index: u32) {
+    pub fn FinalizeCrossGapSegmentStateRangesFor(&self, gap: &mut CrossGap, track_index: u32) {
         self.FinalizeRanges(track_index, |range| gap.AddGapSegmentStateRange(&range));
     }
 }
@@ -85,7 +84,7 @@ impl GapSegmentStateAggregator {
         }
     }
 }
-impl GapSegmentStateAggregatorInternal for GapSegmentStateAggregator {
+impl GapSegmentStateAggregator {
     // cpp: layoutng_grid/gap_segment_state_aggregator.cc:85-101
     fn UpdateGapStateFor(
         &mut self,

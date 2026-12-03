@@ -10,6 +10,8 @@ use super::min_max_sizes::MinMaxSizesResult;
 // C++ templates construct a fresh algorithm for each entry call. Implementing
 // this trait supplies the three operations that the templates require.
 // cpp: layoutng/internal/algorithm_entry.h:5-7
+// Kept: C++ template parameter of RunAlgorithm/MeasureAlgorithm
+// (algorithm_entry.h); one impl per algorithm in the layout_algo_* crates.
 pub trait LayoutAlgorithmImplementation: Sized {
     /// Stable package-qualified trace names keep profiles attributable after
     /// monomorphization and make layout and intrinsic measurement separable.

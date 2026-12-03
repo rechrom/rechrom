@@ -35,19 +35,14 @@ use crate::physical_line_box_fragment::PhysicalLineBoxFragment;
 use layout_geometry::geometry::logical_offset::LogicalOffset;
 use layout_geometry::geometry::logical_rect::LogicalRect;
 use layout_geometry::geometry::logical_size::ToPhysicalSize;
-use layout_geometry::geometry::physical_size_string::PhysicalSizeStringExt;
+use layout_geometry::geometry::physical_size_string::PhysicalSizeToString;
 use layout_geometry::geometry::writing_mode_converter::WritingModeConverter;
 
 // physical_offset.h declares ToString(), but its definition is not present
 // in the supplied checkout. Keep the missing owner visible at link time.
-trait PhysicalOffsetStringExt {
-    fn ToString(&self) -> String;
-}
-
-impl PhysicalOffsetStringExt for PhysicalOffset {
-    fn ToString(&self) -> String {
-        unsafe { PhysicalOffsetToString(self) }
-    }
+// PhysicalOffset belongs to foundation, so the member is a free function.
+fn PhysicalOffsetString(offset: &PhysicalOffset) -> String {
+    unsafe { PhysicalOffsetToString(offset) }
 }
 
 unsafe extern "Rust" {
@@ -499,11 +494,11 @@ impl FragmentTreeDumper<'_> {
             if self.has(PhysicalFragment::DumpOffset) {
                 self.builder_.Append(" offset:");
                 self.builder_
-                    .Append(&current.OffsetInContainerFragment().ToString());
+                    .Append(&PhysicalOffsetString(&current.OffsetInContainerFragment()));
             }
             if self.has(PhysicalFragment::DumpSize) {
                 self.builder_.Append(" size:");
-                self.builder_.Append(&current.Size().ToString());
+                self.builder_.Append(&PhysicalSizeToString(&current.Size()));
             }
             self.builder_.Append("\n");
             if self.has(PhysicalFragment::DumpSubtree) && current.HasChildren() {
@@ -526,7 +521,7 @@ impl FragmentTreeDumper<'_> {
             }
             self.builder_.Append("offset:");
             if let Some(offset) = offset {
-                self.builder_.Append(&offset.ToString());
+                self.builder_.Append(&PhysicalOffsetString(&offset));
             } else {
                 self.builder_.Append("unplaced");
             }
@@ -537,7 +532,7 @@ impl FragmentTreeDumper<'_> {
                 self.builder_.Append(" ");
             }
             self.builder_.Append("size:");
-            self.builder_.Append(&fragment.Size().ToString());
+            self.builder_.Append(&PhysicalSizeToString(&fragment.Size()));
             has_content = true;
         }
         has_content
@@ -1123,7 +1118,7 @@ impl PhysicalFragment {
         output.Append("Type: '");
         output.AppendNumber(self.Type() as u8);
         output.Append("' Size: '");
-        output.Append(&self.Size().ToString());
+        output.Append(&PhysicalSizeToString(&self.Size()));
         output.Append("'");
         if self.IsBox() {
             output.Append(", BoxType: '");

@@ -26,6 +26,7 @@ impl OffsetPathOperationBase {
 }
 
 // cpp: layoutng_style/style/offset_path_operation.h:13-40
+// Kept: Blink virtual class OffsetPathOperation (coord-box, shape).
 #[allow(non_snake_case)]
 pub trait OffsetPathOperation {
     // Rust exposes the inherited base field through this adapter method.

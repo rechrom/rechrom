@@ -1,4 +1,3 @@
-use layout::result::ResidentBoxGeometry as _;
 use crate::page::{Page, PageClient, ScriptEnvironment};
 use std::{
     cell::{Cell, RefCell},

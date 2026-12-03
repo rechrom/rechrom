@@ -1697,8 +1697,6 @@ pub struct ElementData {
     pub svg_text_path: Option<SvgTextPathData>,
     pub svg_length_adjust: SvgLengthAdjust,
     pub custom_layout_name: String,
-    pub custom_layout:
-        Option<std::sync::Arc<dyn crate::internal::custom_layout_api::CustomLayout>>,
     pub form_control_type: Option<FormControlType>,
     /// ImageInputType::CreateLayoutObject selects the generic object for fallback.
     pub input_image_use_fallback: bool,
@@ -1834,7 +1832,6 @@ impl Default for ElementData {
             svg_text_path: None,
             svg_length_adjust: SvgLengthAdjust::kSpacing,
             custom_layout_name: String::new(),
-            custom_layout: None,
             form_control_type: None,
             input_image_use_fallback: false,
             select_uses_menu_list: None,
@@ -2186,12 +2183,16 @@ pub use font_engine::{FontFallbackRole, FontVariation};
 pub use image_resource::PaintImage;
 
 // cpp: layoutng/internal/layout_input.h:1066-1075
+// Kept: embedder service (platform Hyphenation) supplied through the layout
+// input; no host implementation wired yet.
 #[allow(non_snake_case)]
 pub trait HyphenationProvider {
     fn LastHyphenLocation(&self, locale: &str, word: &[u16], before_index: usize) -> usize;
 }
 
 // cpp: layoutng/internal/layout_input.h:1077-1088
+// Kept: embedder service (platform phrase breaking) supplied through the
+// layout input; no host implementation wired yet.
 #[allow(non_snake_case)]
 pub trait PhraseBreakProvider {
     fn NextBreakLocation(
@@ -2216,6 +2217,8 @@ pub struct TextTransformResult {
 }
 
 // cpp: layoutng/internal/layout_input.h:1101-1112
+// Kept: embedder service, implemented by
+// browser::BrowserTextTransformProvider.
 #[allow(non_snake_case)]
 pub trait TextTransformProvider {
     fn Transform(

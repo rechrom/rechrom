@@ -1,4 +1,3 @@
-use layout::result::ResidentBoxGeometry as _;
 use layout::{result::{FragmentKind, FragmentPaintData}, values::{ConstraintSpace, FontFace, Size}};
 #[test]
 fn table_layout_matches_unchanged_cpp() {

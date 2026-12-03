@@ -107,6 +107,8 @@ impl BreakTokenAlgorithmData {
 
 // A trait object represents calls through the C++ virtual base pointer.
 // The default virtual methods preserve the source's fatal NOTREACHED paths.
+// Kept: Blink virtual BreakTokenAlgorithmData; flex, grid, table, table-row,
+// fieldset and multicol subclasses.
 #[allow(non_snake_case)]
 pub trait BreakTokenAlgorithmDataVirtual {
     fn base(&self) -> &BreakTokenAlgorithmData;

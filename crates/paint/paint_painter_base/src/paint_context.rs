@@ -1,6 +1,5 @@
 #![allow(non_snake_case)]
 
-use layout::result::ResidentBoxGeometry as _;
 use foundation::TrustedIdentityHashMap as HashMap;
 use paint_input_types::PaintGlyphRun;
 #[cfg(test)]

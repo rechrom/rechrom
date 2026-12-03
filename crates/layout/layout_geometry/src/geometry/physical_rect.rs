@@ -5,6 +5,10 @@ use super::box_strut::PhysicalBoxStrut;
 use foundation::{FloorToInt, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, Vector};
 
 // cpp: layoutng_geometry/geometry/physical_rect.cc:14-147
+// Kept: extension trait for foundation's PhysicalRect, the only way to keep
+// these C++ PhysicalRect members (physical_rect.cc) as methods from this
+// crate; Expand/Contract take layout_geometry's PhysicalBoxStrut, so they
+// cannot move to foundation's inherent impl.
 #[allow(non_snake_case)]
 pub trait PhysicalRectExt {
     fn DistanceAsSize(&self, target: PhysicalOffset) -> PhysicalSize;

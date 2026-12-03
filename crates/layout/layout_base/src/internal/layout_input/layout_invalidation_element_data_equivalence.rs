@@ -99,11 +99,6 @@ fn element_data_eq(element: &ElementData, other: &ElementData) -> bool {
         && (element.svg_text_path == other.svg_text_path)
         && (element.svg_length_adjust == other.svg_length_adjust)
         && (element.custom_layout_name == other.custom_layout_name)
-        && (match (&element.custom_layout, &other.custom_layout) {
-            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        })
         && (element.form_control_type == other.form_control_type)
         && (element.select_uses_menu_list == other.select_uses_menu_list)
         && (element.control_checked == other.control_checked)

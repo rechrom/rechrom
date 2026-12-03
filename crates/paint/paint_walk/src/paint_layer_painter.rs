@@ -18,7 +18,6 @@
 //! `PaintObject` built from its fragment cursor, FragmentData and the walk
 //! context (the PaintInfo cull rect, the in-flight PaintLayer paint result).
 
-use layout::result::ResidentBoxGeometry as _;
 use std::cell::{Cell, RefCell};
 
 use layout::result::FragmentKind;

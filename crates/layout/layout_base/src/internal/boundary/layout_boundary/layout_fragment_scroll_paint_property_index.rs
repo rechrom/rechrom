@@ -10,7 +10,6 @@ use super::layout_fragment_scroll_paint_property_refresh::{
 use super::{
     FragmentPaintData, InputId, LayoutObject, LayoutResultHandle, Position, UpdateStickyOffsets,
 };
-use crate::fragment_tree::ResidentBoxGeometry as _;
 use crate::layout_engine::PaintFragmentCursor;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

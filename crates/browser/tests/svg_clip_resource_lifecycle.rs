@@ -5,7 +5,7 @@ use support::test_thread;
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::{
-    result::{FragmentPaintData, PaintFragmentCursor, LayoutResultHandle, ResidentBoxGeometry as _},
+    result::{FragmentPaintData, PaintFragmentCursor, LayoutResultHandle},
     values::FontFace,
     testing::{LayoutObject, LayoutObjectFactoryScope},
 };

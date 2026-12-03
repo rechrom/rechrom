@@ -13,7 +13,6 @@
 //! call per pass. The painter's state stays this one value on the caller's
 //! stack, borrowed by the line pass.
 
-use layout::result::ResidentBoxGeometry as _;
 use std::cell::RefCell;
 
 use foundation::gfx;

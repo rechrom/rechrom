@@ -4,7 +4,7 @@ mod support;
 use support::test_thread;
 
 use browser::page::Page;
-use layout::{result::{FragmentPaintData, ResidentBoxGeometry as _}, values::{FontFace, Offset}};
+use layout::{result::FragmentPaintData, values::{FontFace, Offset}};
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 

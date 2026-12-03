@@ -17,20 +17,9 @@ pub enum NextStep {
     kSkipChildren,
 }
 
-pub trait PhysicalFragmentTraversalListener {
-    fn HandleEntry(
-        &mut self,
-        _fragment: &PhysicalBoxFragment,
-        _offset: PhysicalOffset,
-        _is_first_for_node: bool,
-    ) -> NextStep {
-        NextStep::kContinue
-    }
-
-    fn HandleExit(&mut self, _fragment: &PhysicalBoxFragment, _offset: PhysicalOffset) {}
-
-    fn HandleCulledInline(&mut self, _culled_inline: &LayoutInline, _is_first_for_node: bool) {}
-}
+// Blink's PhysicalFragmentTraversalListener has one subclass, the
+// TraversalListener in layout_box_utils.cc, so the walk takes it concretely.
+use crate::internal::layout_box_utils::TraversalListener as PhysicalFragmentTraversalListener;
 
 #[inline(never)]
 fn HandleBoxFragment(
@@ -38,7 +27,7 @@ fn HandleBoxFragment(
     offset: PhysicalOffset,
     is_first_for_node: bool,
     options: PhysicalFragmentTraversalOptions,
-    listener: &mut dyn PhysicalFragmentTraversalListener,
+    listener: &mut PhysicalFragmentTraversalListener,
 ) -> NextStep {
     let next_step = listener.HandleEntry(fragment, offset, is_first_for_node);
     if next_step != NextStep::kSkipChildren {
@@ -49,10 +38,10 @@ fn HandleBoxFragment(
 }
 
 #[inline(never)]
-pub fn ForAllBoxFragmentDescendants(
+pub(crate) fn ForAllBoxFragmentDescendants(
     fragment: &PhysicalBoxFragment,
     options: PhysicalFragmentTraversalOptions,
-    listener: &mut dyn PhysicalFragmentTraversalListener,
+    listener: &mut PhysicalFragmentTraversalListener,
 ) {
     for child in fragment.Children() {
         let child_box_fragment = DynamicTo::<PhysicalBoxFragment>(child.get());

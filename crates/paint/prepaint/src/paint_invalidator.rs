@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::ptr::NonNull;
 
 use foundation::{IsFullPaintInvalidationReason, PaintInvalidationReason};
-use layout::result::{FragmentKind, PrePaintSourceObject, ResidentBoxGeometry as _};
+use layout::result::{FragmentKind, PrePaintSourceObject};
 use layout::result::{FragmentPaintData, PaintFragmentCursor};
 use layout::queries::paint_layer::PaintLayer;
 use layout::values::Display;

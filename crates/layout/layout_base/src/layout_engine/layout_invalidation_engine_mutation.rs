@@ -3,17 +3,6 @@
 
 use super::*;
 
-pub(super) trait EngineMutation {
-    fn geometry_input_matches(
-        &self,
-        id: u64,
-        style: &StyleComputedStyle,
-        resources: &crate::style_projection::StyleResourceBindings<'_>,
-        element: &Option<crate::internal::layout_input::ElementData>,
-    ) -> bool;
-    fn apply_mutation(&mut self, mutation: LayoutMutation<'_>) -> bool;
-}
-
 fn retain_invalidated_layout_result(engine: &mut LayoutEngine) {
     if let Some(fragments) = engine.fragments.take() {
         engine.invalidated_fragments_ = Some(fragments);
@@ -58,9 +47,9 @@ fn invalidate_contextual_font_fallbacks(tree: &mut LayoutObjectTree) -> (usize, 
     (objects, text_objects)
 }
 
-impl EngineMutation for LayoutEngine {
+impl LayoutEngine {
     #[inline(never)]
-    fn geometry_input_matches(
+    pub(super) fn geometry_input_matches(
         &self,
         id: u64,
         style: &StyleComputedStyle,
@@ -87,7 +76,7 @@ impl EngineMutation for LayoutEngine {
     }
 
     #[inline(never)]
-    fn apply_mutation(&mut self, mutation: LayoutMutation<'_>) -> bool {
+    pub(super) fn apply_mutation(&mut self, mutation: LayoutMutation<'_>) -> bool {
         // Wave E command families. These are the former direct engine
         // routes; they run before any retained bookkeeping is cleared so their
         // side effects match the direct call exactly.

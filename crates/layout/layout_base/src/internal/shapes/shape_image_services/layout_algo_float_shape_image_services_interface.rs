@@ -7,11 +7,45 @@ use std::rc::Rc;
 use crate::internal::layout_input::PaintImage;
 
 // cpp: layoutng/internal/shapes/shape_image_services.h:16-20
-pub trait ShapeImageResolver {
-    fn Resolve(&self, resource_id: u64) -> *const PaintImage;
+// cpp: layoutng/internal/boundary/layout_boundary.cc:113-134
+// The only ShapeImageResolver is the Layout environment's, so the class is
+// concrete. It validates bitmap inputs at the algorithm boundary, keeping
+// shape-image failures and lookup samples under `layout_algo_float`.
+pub struct ShapeImageResolver {
+    images_: Vec<PaintImage>,
 }
 
-pub type ResolverPtr = *const (dyn ShapeImageResolver + 'static);
+impl ShapeImageResolver {
+    pub(crate) fn new(images: &[PaintImage]) -> Self {
+        // The C++ environment borrows ConstraintSpace::images. Owning the
+        // immutable snapshot gives the Rust TLS resolver a stable allocation.
+        Self {
+            images_: images.to_vec(),
+        }
+    }
+
+    pub fn Resolve(&self, resource_id: u64) -> *const PaintImage {
+        let Some(image) = self.images_.iter().find(|image| image.id == resource_id) else {
+            return std::ptr::null();
+        };
+        let expected_pixels = (image.width as usize)
+            .checked_mul(image.height as usize)
+            .and_then(|pixels| pixels.checked_mul(4));
+        if image.width == 0
+            || image.height == 0
+            || !image.resolution_scale.is_finite()
+            || image.resolution_scale <= 0.0
+            || image
+                .BitmapPixels()
+                .is_some_and(|pixels| expected_pixels != Some(pixels.len()))
+        {
+            panic!("shape image requires dimensions, scale and RGBA pixels");
+        }
+        image as *const PaintImage
+    }
+}
+
+pub type ResolverPtr = *const ShapeImageResolver;
 
 // cpp: layoutng/internal/boundary/shape_image_resolver_scope.cc:7-9
 thread_local! {
@@ -21,18 +55,17 @@ thread_local! {
 // cpp: layoutng/internal/shapes/shape_image_services.h:22-32
 pub struct ShapeImageResolverScope<'a> {
     previous_: Option<ResolverPtr>,
-    _resolver: PhantomData<&'a dyn ShapeImageResolver>,
+    _resolver: PhantomData<&'a ShapeImageResolver>,
     _thread_bound: PhantomData<Rc<()>>,
 }
 
 impl<'a> ShapeImageResolverScope<'a> {
     // cpp: layoutng/internal/shapes/shape_image_services.h:24-24
     // cpp: layoutng/internal/boundary/shape_image_resolver_scope.cc:11-15
-    pub fn new(resolver: &'a dyn ShapeImageResolver) -> Self {
-        // The TLS slot stores a raw pointer while this scope is alive; its
-        // lifetime is erased only for storage and no safe dereference escapes.
-        let pointer: *const (dyn ShapeImageResolver + 'a) = resolver;
-        let pointer: ResolverPtr = unsafe { std::mem::transmute(pointer) };
+    pub fn new(resolver: &'a ShapeImageResolver) -> Self {
+        // The TLS slot stores a raw pointer while this scope is alive; no
+        // safe dereference escapes it.
+        let pointer: ResolverPtr = resolver;
         let previous_ = CURRENT_SHAPE_IMAGE_RESOLVER.with(|current| {
             let previous = current.get();
             current.set(Some(pointer));
@@ -48,7 +81,7 @@ impl<'a> ShapeImageResolverScope<'a> {
     // Rust-only boundary helper for a resolver owned by a stable box in the
     // layout environment. The caller must drop this scope before the box.
     pub(crate) unsafe fn new_from_raw(
-        resolver: *const dyn ShapeImageResolver,
+        resolver: *const ShapeImageResolver,
     ) -> ShapeImageResolverScope<'static> {
         assert!(!resolver.is_null(), "source shape image resolver");
         let previous_ = CURRENT_SHAPE_IMAGE_RESOLVER.with(|current| {

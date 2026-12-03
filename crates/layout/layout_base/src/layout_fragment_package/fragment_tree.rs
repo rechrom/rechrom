@@ -644,273 +644,6 @@ impl Default for PaintProperties {
     }
 }
 
-#[allow(non_snake_case)]
-/// Box geometry read from the slot's resident fragment, as Chromium's box
-/// painters read PhysicalBoxFragment::Borders(), Padding() and
-/// SidesToInclude() from the fragment being painted. Slots without a resident
-/// box fragment (text and line items, hand-built fixtures) keep the values
-/// exported from style.
-pub trait ResidentBoxGeometry {
-    fn ResidentBoxFragment(&self) -> Option<&crate::physical_box_fragment::PhysicalBoxFragment>;
-    /// The resident text or generated-text item and its FragmentItems.
-    fn ResidentTextItem(
-        &self,
-    ) -> Option<(&crate::fragment_item::FragmentItem, &crate::fragment_items::FragmentItems)>;
-    /// Whether the resident owner is an inline item.
-    fn ResidentOwnerIsInline(&self) -> bool;
-    /// Borrowed-view size: PhysicalFragment::Size() of the resident physical
-    /// owner, or FragmentItem::RectInContainerFragment() size of the resident
-    /// inline item (what population stores in `size`). Detached fixtures
-    /// without an owner keep the stored value.
-    fn ViewSize(&self) -> Size;
-    /// Borrowed-view content size: the box fragment's border box minus
-    /// borders and padding (clamped at zero), else the view size.
-    fn ViewContentSize(&self) -> Size;
-    /// Borrowed-view source Node id: the resident owner's LayoutObject
-    /// Node (0 without one, and for an inline line item).
-    fn ViewNodeId(&self) -> u64;
-    /// Borrowed-view fragment kind from the resident owner's type.
-    fn ViewKind(&self) -> FragmentKind;
-    /// Borrowed-view ink overflow (self, contents, ink, filtered), read
-    /// from the resident fragment or item. Only detached fixtures read the
-    /// stored values.
-    fn ViewInkOverflows(&self) -> [Option<FragmentPaintRect>; 4];
-    /// One entry of `ViewInkOverflows()` (0 self, 1 contents, 2 ink,
-    /// 3 filtered ink), computed alone: painters read one rect per call, as
-    /// Chromium's read PhysicalBoxFragment::InkOverflowRect() and friends
-    /// directly (core/paint/box_fragment_painter.cc:2122-2133).
-    fn ViewInkOverflowAt(&self, which: usize) -> Option<FragmentPaintRect> {
-        self.ViewInkOverflows()[which]
-    }
-    /// A resident text item's shaped glyph ink in item-local physical
-    /// coordinates (the glyph stage of InkOverflow::ComputeTextInkOverflow,
-    /// ink_overflow.cc:439-489). `None` for other owners.
-    fn ViewTextGlyphInk(&self) -> Option<FragmentPaintRect>;
-    /// Box-fragment geometry facts (inline box, hit-test overflow clip,
-    /// scrolled content offset, self visual overflow) from the resident box.
-    fn ViewBoxGeometryFacts(&self) -> (bool, Option<FragmentPaintRect>, Offset, Option<FragmentPaintRect>);
-    /// Text-item facts (ellipsis, text-fit scale, list-marker symbol and
-    /// inside flag, text-combine inline offset) from the resident item.
-    fn ViewTextItemFacts(&self) -> (bool, f64, Option<ListStyleType>, bool, f64);
-    fn ViewIsLineBreak(&self) -> bool;
-    /// Whether the resident owner is a line box (a kLine FragmentItem or a
-    /// physical line box) that is not a block-in-inline line, the lines
-    /// BoxFragmentPainter::PaintBoxDecorationBackgroundForBlockInInline
-    /// skips with their descendants in the block-background phases
-    /// (core/paint/box_fragment_painter.cc, PaintLineBoxes). Detached
-    /// fixtures without a resident owner return false.
-    fn ViewIsLineOutsideBlockInInline(&self) -> bool;
-    /// The active ScopedDisplayItemFragment value; an inline item's
-    /// FragmentItem::FragmentId().
-    fn ViewDisplayItemFragment(&self) -> u32;
-    /// The ScopedDisplayItemFragment this fragment opens for itself and its
-    /// paint descendants, or `None` when it paints in its paint parent's
-    /// scope. A fragmentainer box opens its break token's SequenceNumber()+1
-    /// (0 without a token; core/paint/box_fragment_painter.cc:394-403), a
-    /// layer box its index in LayoutBox::PhysicalFragments()
-    /// (core/paint/paint_layer_painter.cc:776-778), an inline item its
-    /// FragmentItem::FragmentId() (core/paint/inline_box_fragment_painter.cc:63-64).
-    /// Detached fixtures without an owner keep the stored value.
-    fn ViewOwnDisplayItemFragment(&self) -> Option<u32>;
-    /// A text item's containing line top relative to the item and the line
-    /// height, read from the resident FragmentItems through its containing
-    /// line (InlineCursor::MoveToContainingLine; core/paint/
-    /// text_fragment_painter.cc:69-103). `None` for other owners.
-    fn ViewTextLineGeometry(&self) -> Option<(f64, f64)>;
-    fn ViewTextLineTopOffset(&self) -> Option<f64> {
-        self.ViewTextLineGeometry().map(|(top, _)| top)
-    }
-    fn ViewTextLineHeight(&self) -> Option<f64> {
-        self.ViewTextLineGeometry().map(|(_, height)| height)
-    }
-    /// The `::first-line` decoration rect of a resident line item whose
-    /// first-line style differs from its normal style (LineBoxFragmentPainter).
-    /// `None` means the line owns no line-box decoration item.
-    fn ViewFirstLineDecorationRect(&self) -> Option<FragmentPaintRect>;
-    /// Whether the fragment is hidden for paint; an inline item's
-    /// FragmentItem::IsHiddenForPaint() or a disabled SVG viewport.
-    fn ViewHidden(&self) -> bool;
-    /// FrameSet / fieldset paint data computed from the resident box
-    /// fragment (its FrameSetLayoutData, legend cutout).
-    fn ViewFrameSet(&self) -> Option<Arc<FrameSetPaintData>>;
-    fn ViewFieldset(&self) -> Option<Arc<FieldsetPaintData>>;
-    /// Column rules / gap rules computed from the resident box's gap geometry.
-    fn ViewColumnRules(&self) -> Option<Arc<ColumnRulePaintData>>;
-    fn ViewGapRules(&self) -> Option<Arc<GapRulePaintData>>;
-    /// MathML paint data and first baseline from the resident box fragment.
-    fn ViewMathML(&self) -> Option<Arc<MathMLPaintData>>;
-    fn ViewFirstBaseline(&self) -> Option<f64>;
-    /// SVG text paint data computed from the resident inline item.
-    fn ViewSvgText(&self) -> Option<Arc<SvgTextPaintData>>;
-    /// The replaced content rect of the resident box's LayoutReplaced.
-    fn ViewReplacedContent(&self) -> Option<ReplacedContentPaintData>;
-    /// Scroll container inputs from the resident box's LayoutBox and
-    /// PaintLayerScrollableArea.
-    fn ViewScrollContainer(&self) -> Option<ScrollContainerPaintData>;
-    /// `ViewScrollContainer().is_some()` without materializing the inputs.
-    fn ViewHasScrollContainer(&self) -> bool;
-    /// `ViewScrollContainer()`'s `scroll_origin` alone.
-    fn ViewScrollOrigin(&self) -> Option<Offset>;
-    /// `ViewScrollbars()`'s `should_paint_as_overlay` alone (`None` when the
-    /// box owns no overflow controls).
-    fn ViewScrollbarsPaintAsOverlay(&self) -> Option<bool>;
-    /// `ViewScrollContainer()`'s scrolling-background client id and state
-    /// alone, without materializing the scroll geometry.
-    fn ViewScrollingBackgroundClient(&self) -> Option<(u64, PaintClientState)>;
-    /// `ViewScrollbars()`'s corner and scrollbar client ids and states alone,
-    /// without positioning or materializing the overflow controls.
-    fn ViewScrollbarClients(&self) -> Option<ScrollbarClients>;
-    /// Scroll size, CSSOM client size and ScrollsOverflow of the resident box.
-    fn ViewScrollGeometry(&self) -> (Size, Option<Size>, bool);
-    /// `ViewScrollGeometry()`'s ScrollsOverflow alone
-    /// (LayoutBox::ScrollsOverflow), without the scroll and client sizes.
-    fn ViewScrollsOverflow(&self) -> bool {
-        self.ViewScrollGeometry().2
-    }
-    /// `ViewScrollGeometry()`'s scroll size alone (LayoutBox::ScrollWidth /
-    /// ScrollHeight), without the CSSOM client size or ScrollsOverflow.
-    fn ViewScrollSize(&self) -> Size {
-        self.ViewScrollGeometry().0
-    }
-    /// Overflow-control paint data from the resident box's scrollable area.
-    fn ViewScrollbars(&self) -> Option<Arc<ScrollbarPaintData>>;
-    /// The resident box's self outline rects (AddSelfOutlineRects).
-    fn ViewSelfOutline(&self) -> Option<SelfOutlinePaintData>;
-    /// overflow-clip-margin outsets of the resident box.
-    fn ViewOverflowClipMarginOutsets(&self) -> Option<Edges>;
-    /// Table grid, column rect and column geometry of the resident table box.
-    fn ViewTable(&self) -> Option<Arc<TablePaintData>>;
-    /// FragmentData::UniqueId of the owner's property fragment (the box
-    /// fragment's FragmentData, else the object's first fragment).
-    fn ViewPropertyFragmentUniqueId(&self) -> u64;
-    /// Chromium identity of this fragment occurrence, read live from the
-    /// resident owner (see `PhysicalFragmentInstanceId` /
-    /// `InlineItemInstanceId`). A detached fixture without a resident owner
-    /// keeps its recorded `fragment_instance_id`.
-    fn ViewFragmentInstanceId(&self) -> u64;
-    /// The fragmentainer identity this fragment opens for its descendants (a
-    /// column or page area: `FragmentainerInstanceId`), else `None`; every
-    /// other fragment is inside the fragmentainer its paint-tree walk
-    /// carries, as PrePaintTreeWalk carries `fragmentainer_idx`. A detached
-    /// fixture returns its recorded nonzero `fragmentainer_instance_id`.
-    fn ViewOwnFragmentainerInstanceId(&self) -> Option<u64>;
-    /// Whether this occurrence applies the box fragment's own paint state
-    /// (its FragmentData properties, decorations and layer): every box
-    /// fragment and every kBox inline item with a box fragment. Boxes reached
-    /// through an SVG root's children are applied once, under the root's
-    /// first fragment, which only the traversal knows.
-    fn ViewEstablishesPaintState(&self) -> bool;
-    /// A text item's offsets in its text content (FragmentItem::StartOffset /
-    /// EndOffset).
-    fn ViewTextStart(&self) -> Option<u32>;
-    fn ViewTextEnd(&self) -> Option<u32>;
-    /// Whether a text item's painted text has a non-whitespace character
-    /// (text paint timing ignores whitespace-only text).
-    fn ViewTextPaintTimingNonWhitespace(&self) -> bool;
-    /// Stitched decoration geometry: computed from the resident block box
-    /// across its LayoutBox fragments; an inline box computes its strip from
-    /// the live inline cursor (InlineBoxFragmentPainter).
-    fn ViewStitchedDecoration(&self) -> Option<StitchedDecorationData>;
-    /// LayoutImage::MutableForPainting::UpdatePaintedRect on the live
-    /// LayoutImage; true when the painted rect changed.
-    fn UpdateImagePaintedRect(&self, rect: FragmentPaintRect) -> bool;
-    /// Store the painted image id on the image element
-    /// (ImageElementBase::last_painted_image_id_) and return the previous one.
-    fn ReplaceImageLastPaintedId(
-        &self,
-        id: image_resource::PaintImageId,
-    ) -> image_resource::PaintImageId;
-    /// A text item's point-test bounds relative to the item.
-    fn ViewTextHitTestBounds(&self) -> Option<FragmentPaintRect>;
-    /// Collapsed-border geometry of the resident table box.
-    fn ViewCollapsedTable(&self) -> Option<Arc<CollapsedTablePaintData>>;
-    /// PhysicalFragment::IsPaintedAtomically of the resident box.
-    fn ViewPaintedAtomically(&self) -> bool;
-    /// PhysicalFragment::HasCollapsedBorders of the resident box.
-    fn ViewHasCollapsedBorders(&self) -> bool;
-    /// PhysicalBoxFragment::IsInlineFormattingContext of the resident box.
-    fn ViewIsInlineFormattingContext(&self) -> bool;
-    /// CanPaintMultipleFragments for the resident box.
-    fn ViewCanPaintMultipleFragments(&self) -> bool;
-    /// The table cell's column index (PhysicalBoxFragment::TableCellColumnIndex).
-    fn ViewTableCellColumn(&self) -> Option<usize>;
-    /// The resident box's computed box-decoration-break.
-    fn ViewBoxDecorationBreak(&self) -> BoxDecorationBreak;
-    fn ViewIsInlineBox(&self) -> bool {
-        self.ViewBoxGeometryFacts().0
-    }
-    fn ViewHitTestOverflowClip(&self) -> Option<FragmentPaintRect> {
-        self.ViewBoxGeometryFacts().1
-    }
-    fn ViewScrolledContentOffset(&self) -> Offset {
-        self.ViewBoxGeometryFacts().2
-    }
-    fn ViewBoxSelfVisualOverflow(&self) -> Option<FragmentPaintRect> {
-        self.ViewBoxGeometryFacts().3
-    }
-    fn ViewSelfInkOverflow(&self) -> Option<FragmentPaintRect> {
-        self.ViewInkOverflowAt(0)
-    }
-    fn ViewContentsInkOverflow(&self) -> Option<FragmentPaintRect> {
-        self.ViewInkOverflowAt(1)
-    }
-    fn ViewInkOverflow(&self) -> Option<FragmentPaintRect> {
-        self.ViewInkOverflowAt(2)
-    }
-    fn ViewFilteredInkOverflow(&self) -> Option<FragmentPaintRect> {
-        self.ViewInkOverflowAt(3)
-    }
-    fn Borders(&self) -> Edges;
-    fn Padding(&self) -> Edges;
-    fn BorderSides(&self) -> crate::boundary_types::FragmentBoxSides;
-    /// The border-image of a box fragment, resolved from its live style,
-    /// size, borders and the document's image resources
-    /// (NinePieceImagePainter reads the fragment being painted and its
-    /// Document's ImageResourceContent).
-    fn BorderImage(
-        &self,
-        resources: Option<&PaintResources>,
-    ) -> Option<crate::internal::paint_input::NinePieceImagePaint>;
-    /// The -webkit-mask-box-image of a box fragment (see BorderImage).
-    fn MaskBoxImage(
-        &self,
-        resources: Option<&PaintResources>,
-    ) -> Option<crate::internal::paint_input::NinePieceImagePaint>;
-    /// The resident fragment's own ComputedStyle as a projection-free
-    /// PaintStyle view: PhysicalFragment::Style() or FragmentItem::Style(),
-    /// both LayoutObject::EffectiveStyle(StyleVariant()), so a fragment that
-    /// UsesFirstLineStyle reads the first-line style. Chromium's NodeAtPoint
-    /// reads this style (core/paint/box_fragment_painter.cc:2261-2468,
-    /// core/layout/hit_test_request.h VisibleToHitTestRequest). Detached
-    /// fixtures keep the stored projection.
-    fn ViewStyle(&self) -> PaintStyle;
-    /// BoxFragmentPainter::NodeAtPoint's repeated-fragment gate
-    /// (core/paint/box_fragment_painter.cc:2261-2271):
-    /// `IsFirstForNode() || CanPaintMultipleFragments()` of the resident box.
-    fn ViewCanPaintFragmentOccurrence(&self) -> bool;
-    /// Whether the resident box's LayoutObject is a LayoutReplaced
-    /// (ViewReplacedContent().is_some() without building its paint data).
-    fn ViewIsReplaced(&self) -> bool;
-    /// PhysicalFragment::GetBoxType() == kPageContainer
-    /// (core/layout/physical_fragment.h). ViewPainter paints the `@page`
-    /// background for this anonymous fragment.
-    fn IsPageContainer(&self) -> bool;
-    /// PhysicalFragment::GetBoxType() == kPageBorderBox.
-    fn IsPageBorderBox(&self) -> bool;
-    /// PhysicalBoxFragment::IsPaginatedRoot().
-    fn IsPaginatedRoot(&self) -> bool;
-    /// BoxBackgroundPaintContext geometry of a page container: the page
-    /// border-box link offset and its borders/padding are read from the
-    /// resident fragment (view_painter.cc:397-402, GetPageBorderBoxLink);
-    /// the LayoutView-global positioning size, root paint offset and fixed
-    /// attachment fact are read live through the fragment's View().
-    fn PageContainerBackgroundGeometry(&self) -> Option<PageContainerBackgroundPaintData>;
-    /// BoxBackgroundPaintContext geometry of a page border box. The page
-    /// area's OffsetFromRootFragmentationContext() is read from the resident
-    /// fragment; the LayoutView-global facts are read live (see above).
-    fn PageDocumentBackgroundGeometry(&self) -> Option<PageBackgroundPaintData>;
-}
-
 /// The LayoutView-global facts of a paginated page background (positioning
 /// size, borders/padding, root paint offset, fixed attachment;
 /// view_painter.cc:397-402), read live through the page fragment's
@@ -1146,8 +879,19 @@ pub fn InlineItemInstanceId(
     HashedInstanceId(0, client, ITEM_INDEX_SALT | ifc_index as u64)
 }
 
-impl ResidentBoxGeometry for FragmentPaintData {
-    fn ViewEstablishesPaintState(&self) -> bool {
+#[allow(non_snake_case)]
+/// Box geometry read from the slot's resident fragment, as Chromium's box
+/// painters read PhysicalBoxFragment::Borders(), Padding() and
+/// SidesToInclude() from the fragment being painted. Slots without a resident
+/// box fragment (text and line items, hand-built fixtures) keep the values
+/// exported from style.
+impl FragmentPaintData {
+    /// Whether this occurrence applies the box fragment's own paint state
+    /// (its FragmentData properties, decorations and layer): every box
+    /// fragment and every kBox inline item with a box fragment. Boxes reached
+    /// through an SVG root's children are applied once, under the root's
+    /// first fragment, which only the traversal knows.
+    pub fn ViewEstablishesPaintState(&self) -> bool {
         use crate::boundary_types::ResidentFragmentOwner;
         match self.resident_owner {
             ResidentFragmentOwner::InlineItem { items, index } => {
@@ -1174,7 +918,8 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ResidentTextItem(
+    /// The resident text or generated-text item and its FragmentItems.
+    pub fn ResidentTextItem(
         &self,
     ) -> Option<(&crate::fragment_item::FragmentItem, &crate::fragment_items::FragmentItems)> {
         let crate::boundary_types::ResidentFragmentOwner::InlineItem { items, index } =
@@ -1191,14 +936,17 @@ impl ResidentBoxGeometry for FragmentPaintData {
         .then_some((item, items))
     }
 
-    fn ResidentOwnerIsInline(&self) -> bool {
+    /// Whether the resident owner is an inline item.
+    pub fn ResidentOwnerIsInline(&self) -> bool {
         matches!(
             self.resident_owner,
             crate::boundary_types::ResidentFragmentOwner::InlineItem { .. }
         )
     }
 
-    fn ViewTextStart(&self) -> Option<u32> {
+    /// A text item's offsets in its text content (FragmentItem::StartOffset /
+    /// EndOffset).
+    pub fn ViewTextStart(&self) -> Option<u32> {
         match self.ResidentTextItem() {
             Some((item, _)) => Some(item.StartOffset()),
             None if self.ResidentOwnerIsInline() => None,
@@ -1206,7 +954,7 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewTextEnd(&self) -> Option<u32> {
+    pub fn ViewTextEnd(&self) -> Option<u32> {
         match self.ResidentTextItem() {
             Some((item, _)) => Some(item.EndOffset()),
             None if self.ResidentOwnerIsInline() => None,
@@ -1214,7 +962,9 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewTextPaintTimingNonWhitespace(&self) -> bool {
+    /// Whether a text item's painted text has a non-whitespace character
+    /// (text paint timing ignores whitespace-only text).
+    pub fn ViewTextPaintTimingNonWhitespace(&self) -> bool {
         match self.ResidentTextItem() {
             Some((item, items)) => {
                 let text = item.TextPaintInfo(items);
@@ -1225,7 +975,10 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewStitchedDecoration(&self) -> Option<StitchedDecorationData> {
+    /// Stitched decoration geometry: computed from the resident block box
+    /// across its LayoutBox fragments; an inline box computes its strip from
+    /// the live inline cursor (InlineBoxFragmentPainter).
+    pub fn ViewStitchedDecoration(&self) -> Option<StitchedDecorationData> {
         use crate::boundary_types::ResidentFragmentOwner;
         match self.ResidentBoxFragment() {
             Some(box_fragment) if !box_fragment.IsInlineBox() => {
@@ -1253,7 +1006,9 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn UpdateImagePaintedRect(&self, rect: FragmentPaintRect) -> bool {
+    /// LayoutImage::MutableForPainting::UpdatePaintedRect on the live
+    /// LayoutImage; true when the painted rect changed.
+    pub fn UpdateImagePaintedRect(&self, rect: FragmentPaintRect) -> bool {
         if let Some(object) = self.paint.SourceObject().filter(|object| object.IsLayoutImage()) {
             let image = unsafe {
                 &*(object as *const LayoutObject
@@ -1271,7 +1026,9 @@ impl ResidentBoxGeometry for FragmentPaintData {
         changed
     }
 
-    fn ReplaceImageLastPaintedId(
+    /// Store the painted image id on the image element
+    /// (ImageElementBase::last_painted_image_id_) and return the previous one.
+    pub fn ReplaceImageLastPaintedId(
         &self,
         id: image_resource::PaintImageId,
     ) -> image_resource::PaintImageId {
@@ -1289,7 +1046,9 @@ impl ResidentBoxGeometry for FragmentPaintData {
         self.paint.image_last_painted_id.replace(id)
     }
 
-    fn ViewPropertyFragmentUniqueId(&self) -> u64 {
+    /// FragmentData::UniqueId of the owner's property fragment (the box
+    /// fragment's FragmentData, else the object's first fragment).
+    pub fn ViewPropertyFragmentUniqueId(&self) -> u64 {
         use crate::boundary_types::ResidentFragmentOwner;
         let object = self.paint.SourceObjectPointer();
         if object.is_null() || matches!(self.resident_owner, ResidentFragmentOwner::None) {
@@ -1310,7 +1069,11 @@ impl ResidentBoxGeometry for FragmentPaintData {
         crate::internal::boundary::layout_boundary::PropertyFragmentUniqueId(object, fragment_data)
     }
 
-    fn ViewFragmentInstanceId(&self) -> u64 {
+    /// Chromium identity of this fragment occurrence, read live from the
+    /// resident owner (see `PhysicalFragmentInstanceId` /
+    /// `InlineItemInstanceId`). A detached fixture without a resident owner
+    /// keeps its recorded `fragment_instance_id`.
+    pub fn ViewFragmentInstanceId(&self) -> u64 {
         use crate::boundary_types::ResidentFragmentOwner;
         match self.resident_owner {
             ResidentFragmentOwner::None => self.fragment_instance_id,
@@ -1324,7 +1087,12 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewOwnFragmentainerInstanceId(&self) -> Option<u64> {
+    /// The fragmentainer identity this fragment opens for its descendants (a
+    /// column or page area: `FragmentainerInstanceId`), else `None`; every
+    /// other fragment is inside the fragmentainer its paint-tree walk
+    /// carries, as PrePaintTreeWalk carries `fragmentainer_idx`. A detached
+    /// fixture returns its recorded nonzero `fragmentainer_instance_id`.
+    pub fn ViewOwnFragmentainerInstanceId(&self) -> Option<u64> {
         use crate::boundary_types::ResidentFragmentOwner;
         match self.resident_owner {
             // Detached fixtures record the enclosing fragmentainer directly.
@@ -1345,7 +1113,8 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewTextHitTestBounds(&self) -> Option<FragmentPaintRect> {
+    /// A text item's point-test bounds relative to the item.
+    pub fn ViewTextHitTestBounds(&self) -> Option<FragmentPaintRect> {
         match self.resident_owner {
             crate::boundary_types::ResidentFragmentOwner::InlineItem { items, index } => {
                 let items = unsafe { &*(items as *const crate::fragment_items::FragmentItems) };
@@ -1358,7 +1127,8 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewCollapsedTable(&self) -> Option<Arc<CollapsedTablePaintData>> {
+    /// Collapsed-border geometry of the resident table box.
+    pub fn ViewCollapsedTable(&self) -> Option<Arc<CollapsedTablePaintData>> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => {
                 crate::internal::boundary::layout_boundary::ExportCollapsedTablePaintData(
@@ -1369,28 +1139,32 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewPaintedAtomically(&self) -> bool {
+    /// PhysicalFragment::IsPaintedAtomically of the resident box.
+    pub fn ViewPaintedAtomically(&self) -> bool {
         self.ResidentBoxFragment()
             .map_or(self.paint.painted_atomically, |box_fragment| {
                 box_fragment.IsPaintedAtomically()
             })
     }
 
-    fn ViewHasCollapsedBorders(&self) -> bool {
+    /// PhysicalFragment::HasCollapsedBorders of the resident box.
+    pub fn ViewHasCollapsedBorders(&self) -> bool {
         self.ResidentBoxFragment()
             .map_or(false, |box_fragment| {
                 box_fragment.HasCollapsedBorders()
             })
     }
 
-    fn ViewIsInlineFormattingContext(&self) -> bool {
+    /// PhysicalBoxFragment::IsInlineFormattingContext of the resident box.
+    pub fn ViewIsInlineFormattingContext(&self) -> bool {
         self.ResidentBoxFragment()
             .map_or(self.paint.is_inline_formatting_context, |box_fragment| {
                 box_fragment.IsInlineFormattingContext()
             })
     }
 
-    fn ViewCanPaintMultipleFragments(&self) -> bool {
+    /// CanPaintMultipleFragments for the resident box.
+    pub fn ViewCanPaintMultipleFragments(&self) -> bool {
         self.ResidentBoxFragment()
             .map_or(true, |box_fragment| {
                 crate::internal::fragmentation_utils::CanPaintMultipleFragmentsForFragment(
@@ -1399,7 +1173,8 @@ impl ResidentBoxGeometry for FragmentPaintData {
             })
     }
 
-    fn ViewTableCellColumn(&self) -> Option<usize> {
+    /// The table cell's column index (PhysicalBoxFragment::TableCellColumnIndex).
+    pub fn ViewTableCellColumn(&self) -> Option<usize> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => box_fragment
                 .IsTableCell()
@@ -1408,7 +1183,8 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewBoxDecorationBreak(&self) -> BoxDecorationBreak {
+    /// The resident box's computed box-decoration-break.
+    pub fn ViewBoxDecorationBreak(&self) -> BoxDecorationBreak {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => {
                 crate::internal::boundary::layout_boundary::LiveBoxDecorationBreak(box_fragment)
@@ -1417,7 +1193,8 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewTable(&self) -> Option<Arc<TablePaintData>> {
+    /// Table grid, column rect and column geometry of the resident table box.
+    pub fn ViewTable(&self) -> Option<Arc<TablePaintData>> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => {
                 crate::internal::boundary::layout_boundary::ExportTablePaintData(box_fragment)
@@ -1426,7 +1203,8 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewOverflowClipMarginOutsets(&self) -> Option<Edges> {
+    /// overflow-clip-margin outsets of the resident box.
+    pub fn ViewOverflowClipMarginOutsets(&self) -> Option<Edges> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => {
                 crate::internal::boundary::layout_boundary::ExportOverflowClipMargin(box_fragment)
@@ -1435,7 +1213,8 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewSelfOutline(&self) -> Option<SelfOutlinePaintData> {
+    /// The resident box's self outline rects (AddSelfOutlineRects).
+    pub fn ViewSelfOutline(&self) -> Option<SelfOutlinePaintData> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => crate::internal::boundary::layout_boundary::ExportSelfOutlineGeometry(
                 box_fragment,
@@ -1445,7 +1224,8 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewScrollbars(&self) -> Option<Arc<ScrollbarPaintData>> {
+    /// Overflow-control paint data from the resident box's scrollable area.
+    pub fn ViewScrollbars(&self) -> Option<Arc<ScrollbarPaintData>> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => {
                 crate::internal::boundary::layout_boundary::ExportScrollbarPaintData(box_fragment)
@@ -1454,7 +1234,8 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewScrollGeometry(&self) -> (Size, Option<Size>, bool) {
+    /// Scroll size, CSSOM client size and ScrollsOverflow of the resident box.
+    pub fn ViewScrollGeometry(&self) -> (Size, Option<Size>, bool) {
         let layout_box = self.ResidentBoxFragment().and_then(|box_fragment| unsafe {
             foundation::DynamicTo::<crate::internal::layout_box::LayoutBox>(
                 box_fragment.GetLayoutObject(),
@@ -1469,7 +1250,9 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewScrollSize(&self) -> Size {
+    /// `ViewScrollGeometry()`'s scroll size alone (LayoutBox::ScrollWidth /
+    /// ScrollHeight), without the CSSOM client size or ScrollsOverflow.
+    pub fn ViewScrollSize(&self) -> Size {
         let layout_box = self.ResidentBoxFragment().and_then(|box_fragment| unsafe {
             foundation::DynamicTo::<crate::internal::layout_box::LayoutBox>(
                 box_fragment.GetLayoutObject(),
@@ -1484,7 +1267,9 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewScrollsOverflow(&self) -> bool {
+    /// `ViewScrollGeometry()`'s ScrollsOverflow alone
+    /// (LayoutBox::ScrollsOverflow), without the scroll and client sizes.
+    pub fn ViewScrollsOverflow(&self) -> bool {
         self.ResidentBoxFragment()
             .and_then(|box_fragment| unsafe {
                 foundation::DynamicTo::<crate::internal::layout_box::LayoutBox>(
@@ -1495,7 +1280,9 @@ impl ResidentBoxGeometry for FragmentPaintData {
             .is_some_and(|layout_box| layout_box.ScrollsOverflow())
     }
 
-    fn ViewScrollContainer(&self) -> Option<ScrollContainerPaintData> {
+    /// Scroll container inputs from the resident box's LayoutBox and
+    /// PaintLayerScrollableArea.
+    pub fn ViewScrollContainer(&self) -> Option<ScrollContainerPaintData> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => {
                 crate::internal::boundary::layout_boundary::LiveScrollContainer(box_fragment)
@@ -1504,7 +1291,8 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewHasScrollContainer(&self) -> bool {
+    /// `ViewScrollContainer().is_some()` without materializing the inputs.
+    pub fn ViewHasScrollContainer(&self) -> bool {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => {
                 crate::internal::boundary::layout_boundary::LiveScrollContainerBox(box_fragment)
@@ -1514,7 +1302,8 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewScrollOrigin(&self) -> Option<Offset> {
+    /// `ViewScrollContainer()`'s `scroll_origin` alone.
+    pub fn ViewScrollOrigin(&self) -> Option<Offset> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => {
                 crate::internal::boundary::layout_boundary::LiveScrollOrigin(box_fragment)
@@ -1527,7 +1316,9 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewScrollingBackgroundClient(&self) -> Option<(u64, PaintClientState)> {
+    /// `ViewScrollContainer()`'s scrolling-background client id and state
+    /// alone, without materializing the scroll geometry.
+    pub fn ViewScrollingBackgroundClient(&self) -> Option<(u64, PaintClientState)> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => {
                 crate::internal::boundary::layout_boundary::LiveScrollingBackgroundClient(
@@ -1548,7 +1339,9 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewScrollbarClients(&self) -> Option<ScrollbarClients> {
+    /// `ViewScrollbars()`'s corner and scrollbar client ids and states alone,
+    /// without positioning or materializing the overflow controls.
+    pub fn ViewScrollbarClients(&self) -> Option<ScrollbarClients> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => {
                 crate::internal::boundary::layout_boundary::LiveScrollbarClients(box_fragment)
@@ -1586,7 +1379,9 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewScrollbarsPaintAsOverlay(&self) -> Option<bool> {
+    /// `ViewScrollbars()`'s `should_paint_as_overlay` alone (`None` when the
+    /// box owns no overflow controls).
+    pub fn ViewScrollbarsPaintAsOverlay(&self) -> Option<bool> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => {
                 crate::internal::boundary::layout_boundary::LiveScrollbarsPaintAsOverlay(
@@ -1601,7 +1396,8 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewReplacedContent(&self) -> Option<ReplacedContentPaintData> {
+    /// The replaced content rect of the resident box's LayoutReplaced.
+    pub fn ViewReplacedContent(&self) -> Option<ReplacedContentPaintData> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => {
                 let replaced = foundation::DynamicTo::<crate::internal::layout_replaced::LayoutReplaced>(
@@ -1615,7 +1411,8 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewSvgText(&self) -> Option<Arc<SvgTextPaintData>> {
+    /// SVG text paint data computed from the resident inline item.
+    pub fn ViewSvgText(&self) -> Option<Arc<SvgTextPaintData>> {
         match self.resident_owner {
             crate::boundary_types::ResidentFragmentOwner::InlineItem { items, index } => {
                 let items = unsafe { &*(items as *const crate::fragment_items::FragmentItems) };
@@ -1630,7 +1427,8 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewMathML(&self) -> Option<Arc<MathMLPaintData>> {
+    /// MathML paint data and first baseline from the resident box fragment.
+    pub fn ViewMathML(&self) -> Option<Arc<MathMLPaintData>> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => {
                 crate::internal::boundary::layout_boundary::ExportMathMLPaintData(box_fragment, &self.paint)
@@ -1639,7 +1437,7 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewFirstBaseline(&self) -> Option<f64> {
+    pub fn ViewFirstBaseline(&self) -> Option<f64> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => {
                 crate::internal::boundary::layout_boundary::LiveFirstBaseline(box_fragment)
@@ -1648,7 +1446,8 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewColumnRules(&self) -> Option<Arc<ColumnRulePaintData>> {
+    /// Column rules / gap rules computed from the resident box's gap geometry.
+    pub fn ViewColumnRules(&self) -> Option<Arc<ColumnRulePaintData>> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => crate::internal::boundary::layout_boundary::ExportColumnRulePaintData(
                 box_fragment,
@@ -1658,7 +1457,7 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewGapRules(&self) -> Option<Arc<GapRulePaintData>> {
+    pub fn ViewGapRules(&self) -> Option<Arc<GapRulePaintData>> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => crate::internal::boundary::layout_boundary::ExportGapRulePaintData(
                 box_fragment,
@@ -1668,7 +1467,9 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewFrameSet(&self) -> Option<Arc<FrameSetPaintData>> {
+    /// FrameSet / fieldset paint data computed from the resident box
+    /// fragment (its FrameSetLayoutData, legend cutout).
+    pub fn ViewFrameSet(&self) -> Option<Arc<FrameSetPaintData>> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => crate::internal::boundary::layout_boundary::ExportFrameSetPaintData(
                 box_fragment,
@@ -1678,7 +1479,7 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewFieldset(&self) -> Option<Arc<FieldsetPaintData>> {
+    pub fn ViewFieldset(&self) -> Option<Arc<FieldsetPaintData>> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => crate::internal::boundary::layout_boundary::ExportFieldsetPaintData(
                 box_fragment,
@@ -1688,7 +1489,11 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewTextLineGeometry(&self) -> Option<(f64, f64)> {
+    /// A text item's containing line top relative to the item and the line
+    /// height, read from the resident FragmentItems through its containing
+    /// line (InlineCursor::MoveToContainingLine; core/paint/
+    /// text_fragment_painter.cc:69-103). `None` for other owners.
+    pub fn ViewTextLineGeometry(&self) -> Option<(f64, f64)> {
         match self.resident_owner {
             crate::boundary_types::ResidentFragmentOwner::InlineItem { items, index } => {
                 let items = unsafe { &*(items as *const crate::fragment_items::FragmentItems) };
@@ -1698,7 +1503,10 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewFirstLineDecorationRect(&self) -> Option<FragmentPaintRect> {
+    /// The `::first-line` decoration rect of a resident line item whose
+    /// first-line style differs from its normal style (LineBoxFragmentPainter).
+    /// `None` means the line owns no line-box decoration item.
+    pub fn ViewFirstLineDecorationRect(&self) -> Option<FragmentPaintRect> {
         match self.resident_owner {
             crate::boundary_types::ResidentFragmentOwner::InlineItem { items, index } => {
                 let items = unsafe { &*(items as *const crate::fragment_items::FragmentItems) };
@@ -1710,7 +1518,9 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewDisplayItemFragment(&self) -> u32 {
+    /// The active ScopedDisplayItemFragment value; an inline item's
+    /// FragmentItem::FragmentId().
+    pub fn ViewDisplayItemFragment(&self) -> u32 {
         match self.resident_owner {
             crate::boundary_types::ResidentFragmentOwner::InlineItem { items, index } => {
                 let items = unsafe { &*(items as *const crate::fragment_items::FragmentItems) };
@@ -1723,7 +1533,15 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewOwnDisplayItemFragment(&self) -> Option<u32> {
+    /// The ScopedDisplayItemFragment this fragment opens for itself and its
+    /// paint descendants, or `None` when it paints in its paint parent's
+    /// scope. A fragmentainer box opens its break token's SequenceNumber()+1
+    /// (0 without a token; core/paint/box_fragment_painter.cc:394-403), a
+    /// layer box its index in LayoutBox::PhysicalFragments()
+    /// (core/paint/paint_layer_painter.cc:776-778), an inline item its
+    /// FragmentItem::FragmentId() (core/paint/inline_box_fragment_painter.cc:63-64).
+    /// Detached fixtures without an owner keep the stored value.
+    pub fn ViewOwnDisplayItemFragment(&self) -> Option<u32> {
         use crate::boundary_types::ResidentFragmentOwner;
         match self.resident_owner {
             ResidentFragmentOwner::None => Some(self.paint.display_item_fragment),
@@ -1761,7 +1579,9 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewHidden(&self) -> bool {
+    /// Whether the fragment is hidden for paint; an inline item's
+    /// FragmentItem::IsHiddenForPaint() or a disabled SVG viewport.
+    pub fn ViewHidden(&self) -> bool {
         match self.resident_owner {
             crate::boundary_types::ResidentFragmentOwner::InlineItem { items, index } => {
                 let items = unsafe { &*(items as *const crate::fragment_items::FragmentItems) };
@@ -1780,7 +1600,9 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewTextItemFacts(&self) -> (bool, f64, Option<ListStyleType>, bool, f64) {
+    /// Text-item facts (ellipsis, text-fit scale, list-marker symbol and
+    /// inside flag, text-combine inline offset) from the resident item.
+    pub fn ViewTextItemFacts(&self) -> (bool, f64, Option<ListStyleType>, bool, f64) {
         let stored = (
             false,
             self.paint.text_fit_scale,
@@ -1801,7 +1623,7 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewIsLineBreak(&self) -> bool {
+    pub fn ViewIsLineBreak(&self) -> bool {
         match self.resident_owner {
             crate::boundary_types::ResidentFragmentOwner::InlineItem { items, index } => {
                 let items = unsafe { &*(items as *const crate::fragment_items::FragmentItems) };
@@ -1814,7 +1636,13 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewIsLineOutsideBlockInInline(&self) -> bool {
+    /// Whether the resident owner is a line box (a kLine FragmentItem or a
+    /// physical line box) that is not a block-in-inline line, the lines
+    /// BoxFragmentPainter::PaintBoxDecorationBackgroundForBlockInInline
+    /// skips with their descendants in the block-background phases
+    /// (core/paint/box_fragment_painter.cc, PaintLineBoxes). Detached
+    /// fixtures without a resident owner return false.
+    pub fn ViewIsLineOutsideBlockInInline(&self) -> bool {
         use crate::boundary_types::ResidentFragmentOwner;
         match self.resident_owner {
             // FragmentItem::IsBlockInInline reads the line's
@@ -1834,7 +1662,9 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewBoxGeometryFacts(&self) -> (bool, Option<FragmentPaintRect>, Offset, Option<FragmentPaintRect>) {
+    /// Box-fragment geometry facts (inline box, hit-test overflow clip,
+    /// scrolled content offset, self visual overflow) from the resident box.
+    pub fn ViewBoxGeometryFacts(&self) -> (bool, Option<FragmentPaintRect>, Offset, Option<FragmentPaintRect>) {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => crate::internal::boundary::layout_boundary::LiveBoxGeometryFacts(
                 box_fragment,
@@ -1852,14 +1682,14 @@ impl ResidentBoxGeometry for FragmentPaintData {
     // The single facts of ViewBoxGeometryFacts, read alone from the resident
     // box as Chromium's painters read PhysicalBoxFragment::IsInlineBox() and
     // friends, without computing the other three.
-    fn ViewIsInlineBox(&self) -> bool {
+    pub fn ViewIsInlineBox(&self) -> bool {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => box_fragment.IsInlineBox(),
             None => self.paint.box_fragment_is_inline_box,
         }
     }
 
-    fn ViewHitTestOverflowClip(&self) -> Option<FragmentPaintRect> {
+    pub fn ViewHitTestOverflowClip(&self) -> Option<FragmentPaintRect> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => {
                 crate::internal::boundary::layout_boundary::LiveBoxHitTestOverflowClip(
@@ -1871,7 +1701,7 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewScrolledContentOffset(&self) -> Offset {
+    pub fn ViewScrolledContentOffset(&self) -> Offset {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => {
                 crate::internal::boundary::layout_boundary::LiveBoxScrolledContentOffset(
@@ -1882,7 +1712,7 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewBoxSelfVisualOverflow(&self) -> Option<FragmentPaintRect> {
+    pub fn ViewBoxSelfVisualOverflow(&self) -> Option<FragmentPaintRect> {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => {
                 crate::internal::boundary::layout_boundary::LiveBoxSelfVisualOverflow(box_fragment)
@@ -1891,7 +1721,10 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewInkOverflows(&self) -> [Option<FragmentPaintRect>; 4] {
+    /// Borrowed-view ink overflow (self, contents, ink, filtered), read
+    /// from the resident fragment or item. Only detached fixtures read the
+    /// stored values.
+    pub fn ViewInkOverflows(&self) -> [Option<FragmentPaintRect>; 4] {
         use crate::boundary_types::ResidentFragmentOwner;
         match self.resident_owner {
             ResidentFragmentOwner::None => [
@@ -1915,7 +1748,11 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewInkOverflowAt(&self, which: usize) -> Option<FragmentPaintRect> {
+    /// One entry of `ViewInkOverflows()` (0 self, 1 contents, 2 ink,
+    /// 3 filtered ink), computed alone: painters read one rect per call, as
+    /// Chromium's read PhysicalBoxFragment::InkOverflowRect() and friends
+    /// directly (core/paint/box_fragment_painter.cc:2122-2133).
+    pub fn ViewInkOverflowAt(&self, which: usize) -> Option<FragmentPaintRect> {
         use crate::boundary_types::ResidentFragmentOwner;
         match self.resident_owner {
             ResidentFragmentOwner::None => self.ViewInkOverflows()[which],
@@ -1931,12 +1768,16 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewTextGlyphInk(&self) -> Option<FragmentPaintRect> {
+    /// A resident text item's shaped glyph ink in item-local physical
+    /// coordinates (the glyph stage of InkOverflow::ComputeTextInkOverflow,
+    /// ink_overflow.cc:439-489). `None` for other owners.
+    pub fn ViewTextGlyphInk(&self) -> Option<FragmentPaintRect> {
         let (item, items) = self.ResidentTextItem()?;
         crate::internal::boundary::layout_boundary::LiveTextGlyphInk(item, items)
     }
 
-    fn ViewKind(&self) -> FragmentKind {
+    /// Borrowed-view fragment kind from the resident owner's type.
+    pub fn ViewKind(&self) -> FragmentKind {
         use crate::fragment_item::ItemType;
         use crate::boundary_types::ResidentFragmentOwner;
         match self.resident_owner {
@@ -1963,7 +1804,9 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewNodeId(&self) -> u64 {
+    /// Borrowed-view source Node id: the resident owner's LayoutObject
+    /// Node (0 without one, and for an inline line item).
+    pub fn ViewNodeId(&self) -> u64 {
         use crate::boundary_types::ResidentFragmentOwner;
         let object = match self.resident_owner {
             ResidentFragmentOwner::None => return self.node_id,
@@ -1988,7 +1831,9 @@ impl ResidentBoxGeometry for FragmentPaintData {
         unsafe { object.GetNode().as_ref() }.map_or(0, |node| node.InputId())
     }
 
-    fn ViewContentSize(&self) -> Size {
+    /// Borrowed-view content size: the box fragment's border box minus
+    /// borders and padding (clamped at zero), else the view size.
+    pub fn ViewContentSize(&self) -> Size {
         if matches!(self.resident_owner, crate::boundary_types::ResidentFragmentOwner::None) {
             return self.content_size;
         }
@@ -2011,7 +1856,11 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewSize(&self) -> Size {
+    /// Borrowed-view size: PhysicalFragment::Size() of the resident physical
+    /// owner, or FragmentItem::RectInContainerFragment() size of the resident
+    /// inline item (what population stores in `size`). Detached fixtures
+    /// without an owner keep the stored value.
+    pub fn ViewSize(&self) -> Size {
         use crate::boundary_types::ResidentFragmentOwner;
         match self.resident_owner {
             ResidentFragmentOwner::None => self.size,
@@ -2039,7 +1888,14 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewStyle(&self) -> PaintStyle {
+    /// The resident fragment's own ComputedStyle as a projection-free
+    /// PaintStyle view: PhysicalFragment::Style() or FragmentItem::Style(),
+    /// both LayoutObject::EffectiveStyle(StyleVariant()), so a fragment that
+    /// UsesFirstLineStyle reads the first-line style. Chromium's NodeAtPoint
+    /// reads this style (core/paint/box_fragment_painter.cc:2261-2468,
+    /// core/layout/hit_test_request.h VisibleToHitTestRequest). Detached
+    /// fixtures keep the stored projection.
+    pub fn ViewStyle(&self) -> PaintStyle {
         use crate::boundary_types::ResidentFragmentOwner;
         let style = match self.resident_owner {
             ResidentFragmentOwner::None => None,
@@ -2057,7 +1913,10 @@ impl ResidentBoxGeometry for FragmentPaintData {
             .unwrap_or_else(|| self.paint.style.clone())
     }
 
-    fn ViewCanPaintFragmentOccurrence(&self) -> bool {
+    /// BoxFragmentPainter::NodeAtPoint's repeated-fragment gate
+    /// (core/paint/box_fragment_painter.cc:2261-2271):
+    /// `IsFirstForNode() || CanPaintMultipleFragments()` of the resident box.
+    pub fn ViewCanPaintFragmentOccurrence(&self) -> bool {
         use crate::boundary_types::ResidentFragmentOwner;
         match self.resident_owner {
             ResidentFragmentOwner::None => self.paint.CanPaintFragmentOccurrence(),
@@ -2075,7 +1934,9 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ViewIsReplaced(&self) -> bool {
+    /// Whether the resident box's LayoutObject is a LayoutReplaced
+    /// (ViewReplacedContent().is_some() without building its paint data).
+    pub fn ViewIsReplaced(&self) -> bool {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => !foundation::DynamicTo::<
                 crate::internal::layout_replaced::LayoutReplaced,
@@ -2085,7 +1946,7 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn ResidentBoxFragment(&self) -> Option<&crate::physical_box_fragment::PhysicalBoxFragment> {
+    pub fn ResidentBoxFragment(&self) -> Option<&crate::physical_box_fragment::PhysicalBoxFragment> {
         use crate::physical_box_fragment::PhysicalBoxFragment;
         use crate::boundary_types::ResidentFragmentOwner;
         // The owner was bound by the publication that this slot belongs to;
@@ -2106,7 +1967,7 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn Borders(&self) -> Edges {
+    pub fn Borders(&self) -> Edges {
         match self.ResidentBoxFragment() {
             Some(fragment) => {
                 let borders = fragment.Borders();
@@ -2121,7 +1982,7 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn Padding(&self) -> Edges {
+    pub fn Padding(&self) -> Edges {
         match self.ResidentBoxFragment() {
             Some(fragment) => {
                 let padding = fragment.Padding();
@@ -2136,7 +1997,11 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn BorderImage(
+    /// The border-image of a box fragment, resolved from its live style,
+    /// size, borders and the document's image resources
+    /// (NinePieceImagePainter reads the fragment being painted and its
+    /// Document's ImageResourceContent).
+    pub fn BorderImage(
         &self,
         resources: Option<&PaintResources>,
     ) -> Option<crate::internal::paint_input::NinePieceImagePaint> {
@@ -2144,7 +2009,8 @@ impl ResidentBoxGeometry for FragmentPaintData {
             .unwrap_or_else(|| self.paint.style.border_image.clone())
     }
 
-    fn MaskBoxImage(
+    /// The -webkit-mask-box-image of a box fragment (see BorderImage).
+    pub fn MaskBoxImage(
         &self,
         resources: Option<&PaintResources>,
     ) -> Option<crate::internal::paint_input::NinePieceImagePaint> {
@@ -2152,7 +2018,7 @@ impl ResidentBoxGeometry for FragmentPaintData {
             .unwrap_or_else(|| self.paint.style.mask_box_image.clone())
     }
 
-    fn BorderSides(&self) -> crate::boundary_types::FragmentBoxSides {
+    pub fn BorderSides(&self) -> crate::boundary_types::FragmentBoxSides {
         match self.ResidentBoxFragment() {
             Some(fragment) => {
                 let sides = fragment.SidesToInclude();
@@ -2167,7 +2033,10 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn IsPageContainer(&self) -> bool {
+    /// PhysicalFragment::GetBoxType() == kPageContainer
+    /// (core/layout/physical_fragment.h). ViewPainter paints the `@page`
+    /// background for this anonymous fragment.
+    pub fn IsPageContainer(&self) -> bool {
         match self.ResidentBoxFragment() {
             Some(fragment) => {
                 fragment.GetBoxType() == crate::physical_fragment::BoxType::kPageContainer
@@ -2176,7 +2045,8 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn IsPageBorderBox(&self) -> bool {
+    /// PhysicalFragment::GetBoxType() == kPageBorderBox.
+    pub fn IsPageBorderBox(&self) -> bool {
         match self.ResidentBoxFragment() {
             Some(fragment) => {
                 fragment.GetBoxType() == crate::physical_fragment::BoxType::kPageBorderBox
@@ -2185,14 +2055,20 @@ impl ResidentBoxGeometry for FragmentPaintData {
         }
     }
 
-    fn IsPaginatedRoot(&self) -> bool {
+    /// PhysicalBoxFragment::IsPaginatedRoot().
+    pub fn IsPaginatedRoot(&self) -> bool {
         match self.ResidentBoxFragment() {
             Some(fragment) => fragment.IsPaginatedRoot(),
             None => self.paint.is_paginated_root,
         }
     }
 
-    fn PageContainerBackgroundGeometry(&self) -> Option<PageContainerBackgroundPaintData> {
+    /// BoxBackgroundPaintContext geometry of a page container: the page
+    /// border-box link offset and its borders/padding are read from the
+    /// resident fragment (view_painter.cc:397-402, GetPageBorderBoxLink);
+    /// the LayoutView-global positioning size, root paint offset and fixed
+    /// attachment fact are read live through the fragment's View().
+    pub fn PageContainerBackgroundGeometry(&self) -> Option<PageContainerBackgroundPaintData> {
         use crate::physical_box_fragment::PhysicalBoxFragment;
         let Some(fragment) = self.ResidentBoxFragment() else {
             return self.paint.page_container_background_geometry;
@@ -2241,7 +2117,10 @@ impl ResidentBoxGeometry for FragmentPaintData {
         })
     }
 
-    fn PageDocumentBackgroundGeometry(&self) -> Option<PageBackgroundPaintData> {
+    /// BoxBackgroundPaintContext geometry of a page border box. The page
+    /// area's OffsetFromRootFragmentationContext() is read from the resident
+    /// fragment; the LayoutView-global facts are read live (see above).
+    pub fn PageDocumentBackgroundGeometry(&self) -> Option<PageBackgroundPaintData> {
         use crate::physical_box_fragment::PhysicalBoxFragment;
         let Some(fragment) = self.ResidentBoxFragment() else {
             return self.paint.page_document_background_geometry;
@@ -2272,6 +2151,24 @@ impl ResidentBoxGeometry for FragmentPaintData {
                 .map(|(document, _)| document)
                 .unwrap_or_default()
         })
+    }
+    pub fn ViewTextLineTopOffset(&self) -> Option<f64> {
+        self.ViewTextLineGeometry().map(|(top, _)| top)
+    }
+    pub fn ViewTextLineHeight(&self) -> Option<f64> {
+        self.ViewTextLineGeometry().map(|(_, height)| height)
+    }
+    pub fn ViewSelfInkOverflow(&self) -> Option<FragmentPaintRect> {
+        self.ViewInkOverflowAt(0)
+    }
+    pub fn ViewContentsInkOverflow(&self) -> Option<FragmentPaintRect> {
+        self.ViewInkOverflowAt(1)
+    }
+    pub fn ViewInkOverflow(&self) -> Option<FragmentPaintRect> {
+        self.ViewInkOverflowAt(2)
+    }
+    pub fn ViewFilteredInkOverflow(&self) -> Option<FragmentPaintRect> {
+        self.ViewInkOverflowAt(3)
     }
 }
 

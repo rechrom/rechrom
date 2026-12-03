@@ -17,6 +17,9 @@ use foundation::{gfx, DynamicTo, LayoutUnit, Persistent, PhysicalOffset};
 /// named by the identity its `NativeAutoscrollLayout` reports. Runs
 /// synchronously inside the destroying Layout mutation, so implementations
 /// must not enter this Layout engine.
+// Kept: upward facet (Layout -> Page AutoscrollController,
+// layout_object.cc:4086-4091), implemented by interaction's
+// PageMouseAutoscroll.
 pub trait LayoutAutoscrollController {
     fn StopAutoscrollIfNeeded(&self, layout_object: usize);
 }

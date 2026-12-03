@@ -1,6 +1,5 @@
 #![allow(non_snake_case)]
 
-use layout::result::ResidentBoxGeometry as _;
 use layout::values::{BoxDecorationBreak, Display};
 use paint_input_types::layout_input::{Offset, PaintImage, Size};
 use paint_input_types::paint_input::{

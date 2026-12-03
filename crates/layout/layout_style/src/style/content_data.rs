@@ -17,6 +17,8 @@ impl Default for ContentDataBase {
     }
 }
 
+// Kept: Blink virtual class ContentData (image, text, alt-text, counter,
+// quote, none).
 #[allow(non_snake_case)]
 pub trait ContentData {
     fn base(&self) -> &ContentDataBase;

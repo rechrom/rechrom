@@ -11,7 +11,6 @@
 #![allow(non_snake_case)]
 
 use super::*;
-use crate::fragment_tree::ResidentBoxGeometry as _;
 
 /// Store a payload field only when its value changes. The payload is shared
 /// copy-on-write with the previous publication, so an identical store would

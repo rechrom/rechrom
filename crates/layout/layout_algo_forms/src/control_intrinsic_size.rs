@@ -1,10 +1,10 @@
 #![allow(non_snake_case)]
 
 use foundation::{kIndefiniteSize, DynamicTo, EOverflow, LayoutUnit, To};
-use layout_base::internal::form_control_sizing_service::ComputedStyleControlSizingExt;
+use layout_base::internal::form_control_sizing_service::ApplyControlFixedSize;
 use layout_base::internal::form_control_types::FormControlType;
 use layout_base::internal::form_node_metadata::{
-    FormNodeMetadataExternal, HTMLInputElement, HTMLTextAreaElement,
+    HTMLInputElement, HTMLTextAreaElement,
 };
 use layout_base::internal::layout_box::LayoutBox;
 use layout_base::internal::layout_node_metadata::Element;
@@ -28,7 +28,7 @@ pub fn ControlIntrinsicInlineSize(box_: &LayoutBox) -> LayoutUnit {
     if element.is_null() {
         return kIndefiniteSize;
     }
-    let apply_fixed_size = box_.StyleRef().ApplyControlFixedSize(element.cast());
+    let apply_fixed_size = ApplyControlFixedSize(box_.StyleRef(), element.cast());
     let input = DynamicTo::<HTMLInputElement>(element);
     if !input.is_null() {
         let input = unsafe { &*input };
@@ -60,7 +60,7 @@ pub fn ControlIntrinsicBlockSize(box_: &LayoutBox, children_have_geometry: bool)
         return ThemePartIntrinsicSize(box_.StyleRef(), box_.ControlThemeForLayout(), appearance)
             .block_size;
     }
-    if !box_.StyleRef().ApplyControlFixedSize(box_.GetNode()) {
+    if !ApplyControlFixedSize(box_.StyleRef(), box_.GetNode()) {
         return kIndefiniteSize;
     }
     if box_.IsTextField() {

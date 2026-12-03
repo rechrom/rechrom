@@ -4,7 +4,6 @@
 //! available while sampling symbols resolve to `layout_fragment`.
 
 use super::*;
-use crate::fragment_tree::ResidentBoxGeometry as _;
 
 /// Refresh local paint inputs of the restyled source objects, retaining layout
 /// geometry, shaping, physical fragment identities and resource ownership.

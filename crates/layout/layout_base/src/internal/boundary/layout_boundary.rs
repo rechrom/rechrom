@@ -110,8 +110,6 @@ const OPTICAL_SIZE_TAG: u32 = u32::from_be_bytes(*b"opsz");
 mod layout_reuse_layout_environment_cache;
 use layout_reuse_layout_environment_cache::FontBinding;
 pub(crate) use layout_reuse_layout_environment_cache::ReusableLayoutEnvironment;
-mod layout_algo_float_shape_image_environment;
-use layout_algo_float_shape_image_environment::InputShapeImageResolver;
 mod layout_algo_inline_text_input_environment;
 use layout_algo_inline_text_input_environment::{
     InputHyphenationResolver, InputPhraseBreakResolver, InputTextTransformResolver,

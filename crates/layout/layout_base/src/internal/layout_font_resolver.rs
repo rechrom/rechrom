@@ -66,6 +66,8 @@ impl<'a> FontRequest<'a> {
 }
 
 // cpp: layoutng/internal/layout_font_resolver.h:33-42
+// Kept: several resolvers (FontEngine, DeferredFontResolver,
+// SharedEngineFontResolver) behind one font-request seam.
 #[allow(non_snake_case)]
 pub trait FontResolver {
     fn Resolve(&mut self, request: &FontRequest<'_>) -> &mut Font;

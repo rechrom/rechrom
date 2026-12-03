@@ -13,6 +13,8 @@ pub enum CollectorType {
     kVector,
 }
 
+// Kept: Blink virtual class (UnionOutlineRectCollector,
+// VectorOutlineRectCollector).
 pub trait OutlineRectCollector {
     fn GetType(&self) -> CollectorType;
     fn AddRect(&mut self, rect: &PhysicalRect);

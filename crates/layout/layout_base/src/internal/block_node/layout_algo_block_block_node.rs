@@ -36,7 +36,7 @@ use super::super::constraint_space::{
 use super::super::constraint_space_builder::ConstraintSpaceBuilder;
 use super::super::disable_layout_side_effects_scope::DisableLayoutSideEffectsScope;
 use super::super::early_break::EarlyBreak;
-use super::super::form_control_sizing_service::ComputedStyleControlSizingExt;
+use super::super::form_control_sizing_service::ApplyControlFixedSize;
 use super::super::form_control_types::FormControlType;
 use super::super::form_node_metadata::{HTMLInputElement, HTMLSelectElement};
 use super::super::fragmentation_utils::{
@@ -1350,7 +1350,7 @@ fn ContentMinimumInlineSize(
     } else {
         inline_size += border_padding.InlineSum();
     }
-    let apply_form_sizing = style.ApplyControlFixedSize(node as *const Node);
+    let apply_form_sizing = ApplyControlFixedSize(style, node as *const Node);
     if block_node.IsTextControl() && apply_form_sizing {
         return Some(inline_size);
     }

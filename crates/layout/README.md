@@ -951,8 +951,8 @@ old `layoutng_*` source-package names at the repository boundary.
   hit testing retain separate fragment sampling frames.
   Text-control caret rectangles and hit testing are built on top of those
   queries by `caret_geometry.rs`; visible-text traversal and empty-editor
-  fallback recursion are fragment-owned. `CaretShape` and the cursor-based
-  `CaretRectServices` contract live in `caret_rect.rs`; the two legacy
+  fallback recursion are fragment-owned. `CaretShape` lives in
+  `caret_rect.rs`; the two legacy
   caret modules retain only compatibility APIs and result types.
   Targeted update cache maintenance is isolated
   in `paint_cache_refresh.rs`; style-source, sticky-object, and

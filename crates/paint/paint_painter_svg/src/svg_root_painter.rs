@@ -4,7 +4,6 @@
 // painter base, paint_artifact, prepaint, layout and value roots; other
 // families are reached through the PainterRegistry.
 
-use layout::result::ResidentBoxGeometry as _;
 use layout::values::NodeKind;
 use paint_artifact::PaintRect;
 use crate::paint_object::PaintObject;

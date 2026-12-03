@@ -6,6 +6,8 @@ use std::marker::PhantomData;
 
 // The C++ template requires GridTree::SubtreeSize(wtf_size_t). GridLayoutTree
 // implements this interface in grid_layout_data.rs.
+// Kept: C++ template parameter of GridSubtree<GridTree> (GridLayoutTree here,
+// GridSizingTree in layout_algo_grid).
 pub trait GridSubtreeTree {
     fn SubtreeSize(&self, index: u32) -> u32;
 }

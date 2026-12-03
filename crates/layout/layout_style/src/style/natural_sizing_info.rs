@@ -148,6 +148,8 @@ pub fn ResolveHeightForRatioLayout(width: LayoutUnit, natural_ratio: &PhysicalSi
 }
 
 // cpp: layoutng_style/style/natural_sizing_info.cc:34-51
+// Kept: C++ sizing-traits template parameter (NaturalSizingInfo,
+// PhysicalNaturalSizingInfo).
 trait SizingTraits {
     type Size: Clone;
     type Dimension: Copy + PartialOrd;

@@ -1,5 +1,4 @@
 #![allow(non_snake_case)]
-use layout::result::ResidentBoxGeometry as _;
 use dom::{UserInteractionState, DOM};
 use layout::result::LayoutResultHandle;
 #[cfg(test)]

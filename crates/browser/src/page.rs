@@ -6,7 +6,6 @@
 //! each engine owns its state and invalidation, like LocalFrameView lifecycle wiring.
 pub(crate) mod canvas_2d;
 use paint::artifact::DocumentImageContainerRecords as _;
-use layout::result::ResidentBoxGeometry as _;
 use crate::interaction_services::PageInteraction;
 mod main_compositor_effect;
 pub use main_compositor_effect::{CompositorMainThreadEffect, PresentationUnavailableReason};

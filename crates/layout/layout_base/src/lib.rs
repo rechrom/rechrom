@@ -63,9 +63,6 @@ pub mod internal {
         mod layout_algo_custom_custom_layout_payload;
         pub use layout_algo_custom_custom_layout_payload::*;
     }
-    // The CSS Layout API types the block profile stores (formerly the
-    // `layout_algo_custom` stub crate; custom layout is untranslated).
-    pub mod custom_layout_api;
     pub mod custom_scrollbar;
     pub mod devtools_flex_info {
         mod layout_algo_flex_devtools_flex_info;

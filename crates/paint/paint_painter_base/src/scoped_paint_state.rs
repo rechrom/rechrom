@@ -4,7 +4,6 @@
 //! Source: Chromium revision 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
 //! `third_party/blink/renderer/core/paint/scoped_paint_state.cc:130-164`.
 
-use layout::result::ResidentBoxGeometry as _;
 use std::sync::Arc;
 
 use layout::result::FragmentPaintData;

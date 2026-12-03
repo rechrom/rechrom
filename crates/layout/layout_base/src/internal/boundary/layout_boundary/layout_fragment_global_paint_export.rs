@@ -9,7 +9,7 @@
 #![allow(non_snake_case)]
 
 use super::*;
-use crate::fragment_tree::{CanvasBackgroundPaintView, ResidentBoxGeometry as _};
+use crate::fragment_tree::CanvasBackgroundPaintView;
 
 /// Document::body() for the canvas background: the first child of the
 /// document element with the body role (document.cc FirstBodyElement), read

@@ -1,6 +1,5 @@
 #![allow(non_snake_case)]
 
-use layout::result::ResidentBoxGeometry as _;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;

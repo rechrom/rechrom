@@ -3,7 +3,6 @@
 //! Source paint display-list ABI. The entry point and private painters are
 //! connected after their owning source files have been translated.
 
-use layout::result::ResidentBoxGeometry as _;
 use std::sync::Arc;
 pub mod drag_image;
 

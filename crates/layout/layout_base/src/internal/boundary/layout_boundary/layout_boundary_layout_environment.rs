@@ -11,7 +11,7 @@ use super::*;
 struct InputTextAndImageScopes {
     text_transform: Box<InputTextTransformResolver>,
     text_transform_scope: Option<TextTransformResolverScope<'static>>,
-    shape_images: Box<InputShapeImageResolver>,
+    shape_images: Box<ShapeImageResolver>,
     shape_image_scope: Option<ShapeImageResolverScope<'static>>,
 }
 
@@ -23,8 +23,8 @@ impl InputTextAndImageScopes {
         let text_transform_ptr = text_transform.as_mut() as *mut dyn TextTransformResolver;
         let text_transform_scope =
             Some(unsafe { TextTransformResolverScope::new_from_raw(text_transform_ptr) });
-        let shape_images = Box::new(InputShapeImageResolver::new(&space.images));
-        let shape_image_ptr = shape_images.as_ref() as *const dyn ShapeImageResolver;
+        let shape_images = Box::new(ShapeImageResolver::new(&space.images));
+        let shape_image_ptr = shape_images.as_ref() as *const ShapeImageResolver;
         let shape_image_scope =
             Some(unsafe { ShapeImageResolverScope::new_from_raw(shape_image_ptr) });
         Self {

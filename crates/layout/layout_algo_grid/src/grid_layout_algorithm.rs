@@ -28,7 +28,7 @@ use layout_base::{
         fragmentation_utils::*,
         gap::{
             gap_geometry::{ContainerType, GapGeometry},
-            gap_utils::{GapSegmentStateAggregator, GapSegmentStateAggregatorOps},
+            gap_utils::GapSegmentStateAggregator,
         },
         grid_item::{GridItemData, GridItemIndices, GridItems},
         grid_lanes_item_group::VirtualItems,

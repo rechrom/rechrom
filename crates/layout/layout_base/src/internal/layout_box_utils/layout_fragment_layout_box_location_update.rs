@@ -143,7 +143,9 @@ fn UpdateBoxChildLocations(parent: &PhysicalBoxFragment, out_of_flow: *mut OutOf
     }
 }
 
-struct TraversalListener {
+// The one PhysicalFragmentTraversalListener in Blink (layout_box_utils.cc);
+// ForAllBoxFragmentDescendants takes it concretely.
+pub(crate) struct TraversalListener {
     state_stack_: Vec<State>,
     out_of_flow_: *mut OutOfFlowDescendants,
 }
@@ -202,8 +204,8 @@ impl Drop for TraversalListener {
     }
 }
 
-impl PhysicalFragmentTraversalListener for TraversalListener {
-    fn HandleEntry(
+impl TraversalListener {
+    pub(crate) fn HandleEntry(
         &mut self,
         fragment: &PhysicalBoxFragment,
         offset: PhysicalOffset,
@@ -235,11 +237,21 @@ impl PhysicalFragmentTraversalListener for TraversalListener {
         NextStep::kContinue
     }
 
-    fn HandleExit(&mut self, fragment: &PhysicalBoxFragment, _offset: PhysicalOffset) {
+    pub(crate) fn HandleExit(&mut self, fragment: &PhysicalBoxFragment, _offset: PhysicalOffset) {
         if !fragment.IsFragmentainerBox() {
             UpdateBoxChildLocations(fragment, self.out_of_flow_);
         }
         self.state_stack_.pop();
+    }
+
+    // The listener keeps Blink's empty PhysicalFragmentTraversalListener
+    // default; this traversal never requests culled inlines.
+    // cpp: core/layout/tree_traversal_utils.h (HandleCulledInline)
+    pub(crate) fn HandleCulledInline(
+        &mut self,
+        _culled_inline: &crate::internal::layout_inline::LayoutInline,
+        _is_first_for_node: bool,
+    ) {
     }
 }
 

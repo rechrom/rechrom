@@ -72,6 +72,8 @@ pub enum MathError {
 }
 /// CSSLengthResolver boundary: callers provide actual zoom/font/viewport and
 /// container conversion and record dependencies as each relative unit is read.
+// Kept: Blink CSSLengthResolver virtual class (CSSToLengthConversionData,
+// closure resolvers in style_resolve).
 pub trait CSSMathLengthResolver {
     fn ComputeLength(&mut self, value: f64, unit: UnitType) -> Result<f64, MathError>;
 }
