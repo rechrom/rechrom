@@ -335,6 +335,13 @@ pub mod grid_gap_segment_state_aggregator;
 // The per-box cached-result lookup is base code (`reuse/`); the module name
 // keeps its reuse profiler attribution.
 pub mod layout_reuse_package;
+// Layout cache values, reuse decisions and the `layout_reuse.` trace
+// (formerly the `layout_reuse` crate).
+pub mod layout_reuse;
+// Invalidation state, reasons, container-chain propagation over the
+// LayoutObject tree and the `layout_invalidation.` trace (formerly the
+// `layout_invalidation` crate).
+pub mod layout_invalidation;
 
 // Completed-client tree traversal is base code (`commit/`); the module name
 // keeps its commit profiler attribution.

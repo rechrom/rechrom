@@ -58,7 +58,7 @@ pub struct LayoutObjectTree {
     storage_: *mut LayoutObjectTreeStorage,
 }
 
-pub use layout_reuse::LayoutTreeUpdateStats;
+pub use crate::layout_reuse::LayoutTreeUpdateStats;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct InputKey(u64, i32, bool, Arc<str>, usize);

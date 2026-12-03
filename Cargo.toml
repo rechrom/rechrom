@@ -14,8 +14,6 @@ members = [
     "crates/layout/layout_geometry",
     "crates/layout/layout_style",
     "crates/layout/paint_input_types",
-    "crates/layout/layout_invalidation",
-    "crates/layout/layout_reuse",
     "crates/layout/layout_base",
     "crates/layout/layout",
     "crates/layout/layout_algo_block",

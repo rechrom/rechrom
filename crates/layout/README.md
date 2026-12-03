@@ -958,11 +958,9 @@ old `layoutng_*` source-package names at the repository boundary.
   in `paint_cache_refresh.rs`; style-source, sticky-object, and
   uncullable-object index rebuilds report the single low-cardinality
   `layout_fragment.RefreshBoundaryCache` phase and package-owned symbols.
-- `layout_commit` owns the typed Layout-to-Paint publication contract and the
-  ordered transactions for environment publication and completed Paint
-  client commit. Its base module `commit/client_commit.rs` owns the hot
-  source-client and retained-fragment traversals; the core entry is a narrow
-  adapter. Per-box layout-result append/replace/truncate, fragment-item
+- The base `layout_commit` module owns the ordered transactions for
+  environment publication and completed Paint client commit;
+  `layout_commit_package.rs` owns the hot source-client traversal. Per-box layout-result append/replace/truncate, fragment-item
   finalization, validation, and post-layout spine rebuilding are physically
   owned by `layout_box_result_commit.rs`, with separate sampling frames
   for each publication stage. `layout_box_post_layout_commit.rs` owns
@@ -1001,15 +999,14 @@ so there is no fragment crate, dependency key or alias; the
 `layout_fragment.` trace prefix and the `layout_fragment_*` sampling module
 names are kept for profile continuity.
 
-`layout_invalidation`, `layout_reuse` and `layout_commit` are vocabulary
-crates below base: values, traits, tree-agnostic policy and their trace
-phases, with no base type and no dependency on base, and each compiles only
-its own `src/` files. Their LayoutObject, LayoutObjectTree and LayoutEngine
-members (tree update, node input, mutation admission, cached-result lookup,
-publication, client commit) are base modules in
-`layout_base/src/{invalidation,reuse,commit}/`. Those modules keep their
-`layout_<owner>_*` names and call the owner's trace API, so profiles still
-attribute the work to the lifecycle package.
+`layout_invalidation`, `layout_reuse` and `layout_commit` are base modules
+(formerly vocabulary crates below base with one-impl traits). In Blink their
+work is LayoutObject and LayoutBox methods (SetNeedsLayout,
+MarkContainerChainForLayout, CachedLayoutResult) and there is no commit
+step, so they work on the concrete LayoutObject, LayoutBox, LayoutResult
+and LayoutEnvironment. They keep their trace names, and the base modules
+named `layout_<owner>_*` call their trace API, so profiles still attribute
+the work to the lifecycle owner.
 
 `layout_algo_inline` is a real crate above base, like the other algorithm
 packages: it depends on `layout_base` and registers through

@@ -112,7 +112,7 @@ pub(super) fn update_subtree(
     }
     let previous = unsafe { &*record.node }.previousSibling();
     let mut collect_trace =
-        layout_invalidation::trace_span(layout_invalidation::TracePhase::CollectSubtree);
+        crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::CollectSubtree);
     let mut affected = keys;
     let mut seen = std::collections::HashSet::new();
     let mut position = 0;
@@ -147,7 +147,7 @@ pub(super) fn update_subtree(
     storage.attached_keys.clear();
     storage.stats = LayoutTreeUpdateStats::default();
     let prepare_trace =
-        layout_invalidation::trace_span(layout_invalidation::TracePhase::PrepareSubtree);
+        crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::PrepareSubtree);
     for key in affected {
         let record = storage.managed.remove(&key).unwrap();
         index.Remove(&key, &record);
@@ -339,7 +339,7 @@ pub(super) fn finish_update(tree: &mut LayoutObjectTree) {
     assert!(storage.updating, "layout tree update is not active");
     let _factory_scope = LayoutObjectFactoryScope::new(&storage.factories);
     let mut retire_trace =
-        layout_invalidation::trace_span(layout_invalidation::TracePhase::RetireObjects);
+        crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::RetireObjects);
     retire_trace.set("objects", storage.pending.len() as f64);
     for old in storage.pending.values() {
         if !unsafe { &*old.object }.WasDestroyedForTreeUpdate() {

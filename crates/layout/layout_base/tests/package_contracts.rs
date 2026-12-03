@@ -3,8 +3,6 @@
 
 use std::path::{Path, PathBuf};
 
-const LIFECYCLE_OWNERS: [&str; 2] = ["layout_invalidation", "layout_reuse"];
-
 fn manifest_section_value<'a>(contents: &'a str, section: &str, key: &str) -> Option<&'a str> {
     let mut current = "";
     for raw_line in contents.lines() {
@@ -27,8 +25,7 @@ fn manifest_section_value<'a>(contents: &'a str, section: &str, key: &str) -> Op
 }
 
 fn is_performance_owner(name: &str) -> bool {
-    LIFECYCLE_OWNERS.contains(&name)
-        || name.starts_with("layout_algo_")
+    name.starts_with("layout_algo_")
 }
 
 fn rust_sources(directory: &Path, output: &mut Vec<PathBuf>) {
@@ -55,8 +52,11 @@ fn lifecycle_trace_names_are_declared_only_by_their_owner_package() {
     rust_sources(root, &mut sources);
     // (trace-name prefix, the only source path allowed to declare it).
     let owners = [
-        ("layout_invalidation", Path::new("layout_invalidation")),
-        ("layout_reuse", Path::new("layout_reuse")),
+        // The former `layout_invalidation` and `layout_reuse` crates are base
+        // modules that keep their trace names. Invalidation spans are also
+        // recorded by the base tree-update phases (`layout_invalidation.NodeInput.*`).
+        ("layout_invalidation", Path::new("layout_base")),
+        ("layout_reuse", Path::new("layout_base/src/layout_reuse")),
         // `layout_fragment.` is the historical category of fragment
         // publication and Paint-sidecar work. Fragments are base now and
         // that package is gone, but recorded traces, DevTools owner

@@ -318,7 +318,7 @@ pub(super) fn prepare_layout_object_tree(
 
     if relations_dirty {
         let _phase =
-            layout_invalidation::trace_span(layout_invalidation::TracePhase::FinalizeRelations);
+            crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::FinalizeRelations);
         NodeMetadataRelations::FinalizeTreeRelations(unsafe { &mut *root_node })
             .unwrap_or_else(|error| panic!("{error:?}"));
     }
@@ -334,7 +334,7 @@ pub(super) fn prepare_layout_object_tree(
         ));
     }
     {
-        let _phase = layout_invalidation::trace_span(layout_invalidation::TracePhase::RebindFonts);
+        let _phase = crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::RebindFonts);
         if reuse_prepared_fonts {
             if let Some(objects) = targeted_font_objects {
                 let font_changed = objects.iter().copied().any(rebind_targeted_font);
@@ -372,7 +372,7 @@ pub(super) fn prepare_layout_object_tree(
     };
     if relations_dirty || shape_image_inputs_dirty || document_image_container_dirty {
         let _phase =
-            layout_invalidation::trace_span(layout_invalidation::TracePhase::RefreshImageInputs);
+            crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::RefreshImageInputs);
         let mut object = root_ptr;
         while !object.is_null() {
             let current = unsafe { &*object };
@@ -451,8 +451,8 @@ pub(super) fn prepare_layout_object_tree(
         }
     }
     if relations_dirty {
-        let _phase = layout_invalidation::trace_span(
-            layout_invalidation::TracePhase::PrepareInlineFragments,
+        let _phase = crate::layout_invalidation::trace_span(
+            crate::layout_invalidation::TracePhase::PrepareInlineFragments,
         );
         let mut object = root_ptr;
         while !object.is_null() {

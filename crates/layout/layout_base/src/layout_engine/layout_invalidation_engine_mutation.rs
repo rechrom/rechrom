@@ -68,7 +68,7 @@ impl EngineMutation for LayoutEngine {
         element: &Option<crate::internal::layout_input::ElementData>,
     ) -> bool {
         let mut trace =
-            layout_invalidation::trace_span(layout_invalidation::TracePhase::GeometryInputMatches);
+            crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::GeometryInputMatches);
         trace.set("node_id", id as f64);
         let Some(tree) = self.tree_.as_ref() else {
             trace.set("tree_present", 0.0);
@@ -138,7 +138,7 @@ impl EngineMutation for LayoutEngine {
         if let LayoutMutation::Constraints(space) = &mutation {
             let same = SameConstraints(&self.constraints_, space);
             let mut trace =
-                layout_invalidation::trace_span(layout_invalidation::TracePhase::Constraints);
+                crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::Constraints);
             trace.set("same", same as u8 as f64);
             trace.set(
                 "scalars_same",
@@ -205,8 +205,8 @@ impl EngineMutation for LayoutEngine {
                 if document_image_environment_changed {
                     if let Some(tree) = self.tree_.as_mut() {
                         let invalidated = tree.InvalidateDocumentImageClients(&space.images);
-                        let mut trace = layout_invalidation::trace_span(
-                            layout_invalidation::TracePhase::ImageInvalidation,
+                        let mut trace = crate::layout_invalidation::trace_span(
+                            crate::layout_invalidation::TracePhase::ImageInvalidation,
                         );
                         trace.set("document_image_clients", invalidated as f64);
                     }
@@ -240,7 +240,7 @@ impl EngineMutation for LayoutEngine {
             LayoutMutation::FontFallbackChanged => {
                 retain_invalidated_layout_result(self);
                 let mut trace =
-                    layout_invalidation::trace_span(layout_invalidation::TracePhase::FontFallbackChanged);
+                    crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::FontFallbackChanged);
                 let (objects, text_objects) = self
                     .tree_
                     .as_mut()
@@ -251,7 +251,7 @@ impl EngineMutation for LayoutEngine {
             }
             LayoutMutation::TreeUpdate(update) => {
                 let mut trace =
-                    layout_invalidation::trace_span(layout_invalidation::TracePhase::TreeUpdate);
+                    crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::TreeUpdate);
                 retain_invalidated_layout_result(self);
                 // DOM projection has always used a deferred construction font
                 // resolver. Layout's boundary installs the current resources;
@@ -340,7 +340,7 @@ impl EngineMutation for LayoutEngine {
                 true
             }
             LayoutMutation::RetainTree => {
-                let mut trace = layout_reuse::retain_tree_span();
+                let mut trace = crate::layout_reuse::retain_tree_span();
                 let retained = self.tree_.as_ref().is_some_and(|tree| tree.HasRoot());
                 trace.set("retained", retained as u8 as f64);
                 retained
@@ -351,7 +351,7 @@ impl EngineMutation for LayoutEngine {
                 update,
             } => {
                 let mut trace =
-                    layout_invalidation::trace_span(layout_invalidation::TracePhase::SubtreeUpdate);
+                    crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::SubtreeUpdate);
                 trace.set("node_id", node_id as f64);
                 trace.set("had_fragments", self.fragments.is_some() as u8 as f64);
                 let device_scale_factor = self.constraints_.device_pixel_ratio;
@@ -411,7 +411,7 @@ impl EngineMutation for LayoutEngine {
                 element,
             } => {
                 let mut trace =
-                    layout_invalidation::trace_span(layout_invalidation::TracePhase::NodeInput);
+                    crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::NodeInput);
                 trace.set("node_id", node_id as f64);
                 let input = crate::style_projection::BorrowComputedStyle(style, resources, None);
                 let update = self

@@ -178,7 +178,7 @@ pub enum CursorDirective {
     kDoNotSetCursor,
 }
 
-pub use layout_invalidation::MarkingBehavior;
+pub use crate::layout_invalidation::MarkingBehavior;
 
 // cpp: layoutng/internal/layout_object.h:122-122
 #[repr(i32)]
@@ -270,7 +270,7 @@ pub enum OverflowRecalcType {
 // paths remain to be mapped before this owning header is complete.
 // cpp: layoutng/internal/layout_object.h:3589-3909
 pub(crate) struct LayoutObjectBitfields {
-    pub(crate) layout_invalidation_: layout_invalidation::LayoutInvalidationState,
+    pub(crate) layout_invalidation_: crate::layout_invalidation::LayoutInvalidationState,
     pub(crate) paint_invalidation_reason_for_pre_paint_: u8,
     positioned_state_: PositionedState,
     selection_state_: u8,

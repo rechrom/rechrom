@@ -6,7 +6,6 @@ use foundation::{
 };
 
 use crate::internal::layout_object::LayoutObject;
-use crate::internal::layout_tree_invalidation::LayoutObjectInvalidationTree;
 
 impl LayoutObject {
     // cpp: layoutng/internal/layout_object.h:2756-2757
@@ -58,16 +57,13 @@ impl LayoutObject {
     // cpp: layoutng/internal/layout_geometry_invalidation.cc:72-94
     pub fn SetShouldCheckForPaintInvalidation(&mut self) {
         self.CheckIsNotDestroyed();
-        layout_invalidation::propagate_layout_paint_invalidation(
-            &mut LayoutObjectInvalidationTree,
-            self,
-        );
+        crate::layout_invalidation::propagate_layout_paint_invalidation(self);
     }
 
     // cpp: layoutng/internal/layout_geometry_invalidation.cc:96-108
     pub fn SetShouldCheckForPaintInvalidationWithoutLayoutChange(&mut self) {
         self.CheckIsNotDestroyed();
-        layout_invalidation::propagate_paint_invalidation(&mut LayoutObjectInvalidationTree, self);
+        crate::layout_invalidation::propagate_paint_invalidation(self);
     }
 
     // cpp: layoutng/internal/layout_geometry_invalidation.cc:110-118

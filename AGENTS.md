@@ -195,13 +195,17 @@ may depend on (besides the shared roots below). Its `LayoutEngine` wraps the
 core engine and exposes only grouped entry points (construction, mutation,
 lifecycle, paint, queries); boundary types are re-exported explicitly by topic,
 never as whole packages or `internal` modules. Internally: `LayoutMutation`
-applied by the base crate `layout_base` (attach, style binding) → `layout_invalidation` → `layout_reuse` (cache hits) → algorithms
+applied by the base crate `layout_base` (attach, style binding) → invalidation
+(LayoutObject dirty bits and their container-chain walks) → cache reuse
+(LayoutBox::CachedLayoutResult) → algorithms
 (`layout_algo_block`, `_inline`, `_flex`, `_grid`, `_table`, `_multicol`,
 `_float`, `_out_of_flow`, `_replaced`, `_svg`, `_forms`, `_list`) →
 the resident fragment tree (base modules of `layout_base`;
 published to Paint and Interaction through `layout::result`) →
-publication (the base `layout_commit` module, which keeps the
-`layout_commit.` trace names). Shared roots: `layout_geometry`, `layout_style` (the single
+publication. Invalidation, reuse and publication are base modules
+(`layout_invalidation`, `layout_reuse`, `layout_commit`) over the concrete
+LayoutObject, LayoutBox and LayoutResult, as Blink's are LayoutObject and
+LayoutBox methods; they keep their trace names. Shared roots: `layout_geometry`, `layout_style` (the single
 `ComputedStyle` owner), `paint_input_types` (plain paint values Layout
 publishes: paint-input schema, `PaintResources`, glyph runs, SVG filter
 geometry, sticky and overscroll values; Paint, Raster,

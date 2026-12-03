@@ -1032,7 +1032,7 @@ impl LayoutEngine {
             .as_mut()
             .map_or(0, |tree| tree.InvalidateDocumentImageClients(images));
         let mut trace =
-            layout_invalidation::trace_span(layout_invalidation::TracePhase::ImageInvalidation);
+            crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::ImageInvalidation);
         trace.set("document_image_clients", invalidated as f64);
         invalidated
     }
@@ -1350,8 +1350,8 @@ impl LayoutEngine {
         }
 
         let constraints = {
-            let _constraints = layout_invalidation::trace_span(
-                layout_invalidation::TracePhase::PrepareConstraints,
+            let _constraints = crate::layout_invalidation::trace_span(
+                crate::layout_invalidation::TracePhase::PrepareConstraints,
             );
             crate::internal::boundary::input::PrepareConstraints(
                 root.StyleRef(),
@@ -1370,7 +1370,7 @@ impl LayoutEngine {
         );
         {
             let _prepare =
-                layout_invalidation::trace_span(layout_invalidation::TracePhase::PrepareTree);
+                crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::PrepareTree);
             crate::internal::boundary::layout_boundary::PrepareLayoutObjectTree(
                 root,
                 space,
@@ -1394,7 +1394,7 @@ impl LayoutEngine {
             unsafe { &*root_box }.ShouldSkipLayoutCache() as u8 as f64,
         );
         let mut algorithm = browser_tracing::span("layout", "LayoutEngine.AlgorithmDispatch");
-        let reuse_trace = layout_reuse::LayoutReuseTraceSession::begin(browser_tracing::enabled());
+        let reuse_trace = crate::layout_reuse::LayoutReuseTraceSession::begin(browser_tracing::enabled());
         let mut scroll_anchor_adjustments = ScrollAnchoringAdjustmentScope::new();
         // The extracted host publishes one complete root layout transaction.
         // Delay provisional scrollbar clamps until all nested relayouts settle,

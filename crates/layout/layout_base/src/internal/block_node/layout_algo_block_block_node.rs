@@ -266,7 +266,7 @@ impl BlockNode {
         let mut cache_status = LayoutCacheStatus::kNeedsLayout;
         let mut fragment_geometry: Option<FragmentGeometry> = None;
         let needed_layout = unsafe { &*box_ }.NeedsLayout();
-        let reuse_lookup = layout_reuse::LayoutReuseLookupTrace::begin();
+        let reuse_lookup = crate::layout_reuse::LayoutReuseLookupTrace::begin();
         let lookup_phase = root_phase("LayoutEngine.RootCacheLookup");
         let mut layout_result = unsafe { &mut *box_ }.CachedLayoutResult(
             constraint_space,

@@ -131,8 +131,6 @@ const ENGINES: &[Engine] = &[
         facades: &["layout"],
         internals: &[
             "layout_base",
-            "layout_invalidation",
-            "layout_reuse",
             "layout_algo_block",
             "layout_algo_inline",
             "layout_algo_flex",

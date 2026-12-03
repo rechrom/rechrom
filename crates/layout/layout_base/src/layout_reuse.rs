@@ -1,5 +1,7 @@
-//! Reusable layout values and caches with no dependency on the LayoutObject
-//! tree or a concrete layout algorithm.
+//! Layout cache values, the reuse decisions over plain values, and the
+//! `layout_reuse.` trace (formerly the `layout_reuse` crate). The lookups
+//! over LayoutBox and ConstraintSpace live beside their Blink classes
+//! (`layout_reuse_package`, `internal::layout_utils`) and record here.
 
 pub mod block_formatting_context;
 pub mod cache_decision;
@@ -14,9 +16,7 @@ pub use block_formatting_context::{
     calculate_block_formatting_context_reuse, BlockFormattingContextReuseAdjustment,
     BlockFormattingContextReuseInput, BlockFormattingContextReuseReason,
 };
-pub use cache_decision::{
-    calculate_size_based_layout_cache_status, LayoutCacheDecisionBackend, LayoutCacheDecisionReason,
-};
+pub use cache_decision::LayoutCacheDecisionReason;
 pub use layout_cache_status::LayoutCacheStatus;
 pub use layout_tree_update_stats::LayoutTreeUpdateStats;
 pub use min_max_sizes::{MinMaxSizes, MinMaxSizesResult};

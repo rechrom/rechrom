@@ -2755,8 +2755,6 @@ dependencies = [
  "layout_algo_custom",
  "layout_algo_mathml",
  "layout_geometry",
- "layout_invalidation",
- "layout_reuse",
  "layout_style",
  "layout_style_paint",
  "paint_input_types",
@@ -2770,22 +2768,6 @@ name = "layout_geometry"
 version = "0.0.1"
 dependencies = [
  "foundation",
-]
-
-[[package]]
-name = "layout_invalidation"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
-]
-
-[[package]]
-name = "layout_reuse"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "foundation",
- "layout_geometry",
 ]
 
 [[package]]
