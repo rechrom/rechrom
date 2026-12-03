@@ -224,7 +224,7 @@ impl CSSSelectorRuntime for SelectorParserContext {
     }
 }
 
-// cpp: style_sheet_contents.h namespaces_ / default_namespace_;
+// cpp: style_sheet_contents.h:299-300 namespaces_ / default_namespace_;
 // style_sheet_contents.cc:419-433 (ParserAddNamespace, NamespaceURIFromPrefix).
 // CSSSelectorParser reads exactly these through its StyleSheetContents*
 // (css_selector_parser.cc:2328-2356). StyleSheetContents lives in style_sheets
@@ -522,7 +522,7 @@ impl NavigationParser {
 #[derive(Default)]
 pub struct SelectorParserOptions<'a> {
     pub namespace_context: Option<&'a StyleSheetNamespaces>,
-    // cpp: css_selector_parser.h parent_rule_for_nesting_ (StyleRule*); the
+    // cpp: css_selector_parser.h:251 parent_rule_for_nesting_ (StyleRule*); the
     // selector list the parent StyleRule shares (see CSSSelector::ParentRule).
     pub parent_rule_for_nesting: Option<Rc<CSSSelectorList>>,
     pub features: SelectorParserFeatures,

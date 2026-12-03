@@ -96,7 +96,7 @@ impl MediaQueryFeatureFlags {
     }
 }
 
-// Kept: Blink MediaQueryParser::FeatureSet (parser/media_query_parser.h) is
+// Kept: Blink MediaQueryParser::FeatureSet (parser/media_query_parser.h:44-72) is
 // virtual with 5 subclasses: MediaQueryFeatureSet here and the
 // ContainerQueryParser size/style/state/anchored feature sets. Each set also
 // names the CSSValue class its MediaQueryExpValue::Consume
@@ -302,7 +302,7 @@ fn SkipUntilComparisonOrColon<T: TokenStreamTokenizer>(stream: &mut CSSParserTok
 }
 
 
-/// cpp: parser/media_query_parser.h/.cc (MediaQueryParser). The runtime
+/// cpp: parser/media_query_parser.h:22-162 and .cc (MediaQueryParser). The runtime
 /// feature state is the parser's own; container queries reuse its feature
 /// grammar through `ConsumeFeature` with their own FeatureSet.
 pub struct MediaQueryParser {

@@ -115,13 +115,13 @@ type StyleRuleViewTransition = Unavailable;
 type StyleRulePositionTry = Unavailable;
 type StyleRuleLocation = Unavailable;
 
-// cpp: css_property_value_set.cc MutableCopy, as the rule classes call it: the
+// cpp: css_property_value_set.cc:874-876 MutableCopy, as the rule classes call it: the
 // rule keeps a handle to the new mutable store.
 fn MutableCopy(properties: &CSSPropertyValueSet) -> Rc<CSSPropertyValueSet> {
     CSSPropertyValueSetRuleHandle::FromMutable(properties.MutableCopy())
 }
 
-// cpp: style_rule.h (MixinParameterBindings). Bound mixin arguments that a
+// cpp: style_rule.h:314-316,356 (MixinParameterBindings, mixin_parameter_bindings.h:26-118). Bound mixin arguments that a
 // matched @apply rule carries into the cascade; MatchResult hashes and
 // compares them by identity (match_result.h:287-291).
 pub struct MixinParameterBindings {
@@ -474,7 +474,7 @@ pub fn ReplaceStyleRuleInVector<R>(
 // cpp: style_rule.h:348-359
 pub struct StyleRule {
     // Shared with the `&` selectors of nested rules, which store this Rc as
-    // their parent (CSSSelector::ParentRule, css_selector.h parent_rule_).
+    // their parent (CSSSelector::ParentRule, css_selector.h:975 parent_rule_).
     selectors_: Rc<CSSSelectorList>,
     properties_: RefCell<Option<Rc<CSSPropertyValueSet>>>,
     lazy_state_: RefCell<Option<Rc<CSSLazyParsingState>>>,

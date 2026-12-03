@@ -4,7 +4,7 @@
 // KeyTraits is the C++ HashTraits policy: EmptyValue is reserved and GetHash
 // supplies the same hash used by the explicit-hash overloads.
 // Kept: Blink FixedSizeCache<Key, Value, KeyTraits> takes KeyTraits as a
-// template parameter (fixed_size_cache.h).
+// template parameter (fixed_size_cache.h:34-120).
 pub trait KeyTraits<Key> {
     fn EmptyValue() -> Key;
     fn GetHash(key: &Key) -> u32;

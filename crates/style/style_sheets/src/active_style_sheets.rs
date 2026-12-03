@@ -12,8 +12,9 @@ use std::rc::Rc;
 
 // The media-query facts of an active sheet that ActiveStyleSheets reads
 // (CSSStyleSheet::HasMediaQueryResults / HasMediaQueries /
-// HasDynamicViewportDependentMediaQueries, css_style_sheet.h). The document
-// style engine records them per sheet owner.
+// HasDynamicViewportDependentMediaQueries, css_style_sheet.h:180-185;
+// HasMediaQueries is StyleSheetContents, style_sheet_contents.h:248). The
+// document style engine records them per sheet owner.
 pub struct SheetQueryMetadata {
     pub queries: bool,
     pub unit_flags: u32,

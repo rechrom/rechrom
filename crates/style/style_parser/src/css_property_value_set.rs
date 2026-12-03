@@ -272,7 +272,7 @@ use std::collections::HashSet;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
-// cpp: css_property_value_set.cc reads StylePropertySerializer, the generated
+// cpp: css_property_value_set.cc:700-702 (AsText) reads StylePropertySerializer, the generated
 // shorthand tables and CSSProperty directly; the CSSOM wrapper is
 // PropertySetCSSStyleDeclaration (PropertySetCSSStyleDeclaration).
 fn ShorthandForProperty(id: CSSPropertyID) -> Vec<CSSPropertyID> {

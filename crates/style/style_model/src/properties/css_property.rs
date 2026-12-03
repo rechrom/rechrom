@@ -201,7 +201,7 @@ impl CSSProperty {
     pub fn IsInLogicalPropertyGroup(&self) -> bool {
         self.has(Self::kInLogicalPropertyGroup)
     }
-    // cpp: generated properties/longhands.cc overrides; css_direction_aware_resolver.cc mappings.
+    // cpp: generated properties/longhands.cc overrides; css_direction_aware_resolver.cc:108-334 mappings.
     // Generated logical/physical overrides compare the opposite mapping.
     pub fn IsInSameLogicalPropertyGroupWithDifferentMappingLogic(&self, id: CSSPropertyID) -> bool {
         use CSSPropertyID::*;

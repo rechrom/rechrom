@@ -2,7 +2,7 @@
 // StyleSheetContents (Blink's css_parser_impl_test.cc ordering cases).
 // Ported from the ComputeNewAllowedRules fixture test deleted in 72f922b2.
 // cpp: third_party/blink/renderer/core/css/parser/css_parser_impl.cc
-// (ComputeNewAllowedRules, ConsumeRuleList kTopLevelRuleList)
+// (ComputeNewAllowedRules:693-743, ConsumeRuleList kTopLevelRuleList:746-791)
 
 use foundation::{AtomicString, String};
 use style_sheets::parser::css_parser_mode::CSSParserMode;

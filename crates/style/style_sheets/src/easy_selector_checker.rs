@@ -1,7 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // cpp: selector_checker-inl.h:15-343 (EasySelectorChecker::IsEasy).
 // RuleData classifies its selector when the RuleSet is built
-// (rule_set.cc, RuleData::ComputeEntirelyCoveredByBucketing), so the static
+// (rule_set.cc:169-179, RuleData::ComputeEntirelyCoveredByBucketing), so the static
 // classification lives with the RuleSet; EasySelectorChecker::Match stays with
 // selector matching (style_match).
 #![allow(non_snake_case)]

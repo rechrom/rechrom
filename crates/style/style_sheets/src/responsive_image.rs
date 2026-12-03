@@ -69,7 +69,7 @@ fn CalculateLengthInPixels(
     }
 }
 
-// cpp: sizes_attribute_parser.cc Parse for one comma-delimited component.
+// cpp: sizes_attribute_parser.cc:30-82 Parse for one comma-delimited component.
 pub fn EvaluateSizesComponent(
     component: &str,
     values: &dyn MediaValues,

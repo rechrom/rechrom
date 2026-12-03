@@ -23,7 +23,7 @@ pub enum TimelineNamedRange {
     kScroll,
 }
 
-// cpp: style_rule_keyframe.h (KeyframeOffset)
+// cpp: style_rule_keyframe.h:19-31 (KeyframeOffset)
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct KeyframeOffset {
     pub name: TimelineNamedRange,
@@ -134,7 +134,7 @@ impl StyleRuleKeyframe {
     }
 }
 
-// cpp: timeline_offset.cc TimelineOffset::TimelineRangeNameToString
+// cpp: timeline_offset.cc:84-111 TimelineOffset::TimelineRangeNameToString
 fn TimelineRangeNameToString(name: TimelineNamedRange) -> String {
     use TimelineNamedRange as R;
     String::from(match name {

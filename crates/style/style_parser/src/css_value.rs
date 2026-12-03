@@ -46,8 +46,8 @@
 
 // cpp: third_party/blink/renderer/core/css/css_value.h:40-270,275-277,281-478
 //! CSSValue's complete base-level runtime logic over its concrete subclass
-//! payloads. Dispatch is the source ClassType switch (css_value.cc DISPATCH
-//! macros) as a `match` on CSSValuePayload; each payload is the subclass type
+//! payloads. Dispatch is the source ClassType switch (css_value.cc ClassType
+//! switches, e.g. operator==:191-391, CssText:393-574, Hash:576-694) as a `match` on CSSValuePayload; each payload is the subclass type
 //! defined in this crate (css_values and siblings). Untranslated
 //! subclasses are the uninhabited UnavailableCSSValue.
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
@@ -148,7 +148,7 @@ pub enum ClassType {
     kAxisClass = 87,
 }
 
-// The per-subclass methods css_value.cc dispatches to through its ClassType
+// The per-subclass methods css_value.cc (operator==:191-391, CssText:393-574, Hash:576-694) dispatches to through its ClassType
 // switch. Kept: Blink CSSValue is a class hierarchy (ClassType dispatch) with
 // ~60 translated subclasses implementing these; the numeric and math payloads
 // are layout_style types, so their methods need a trait impl here.
@@ -173,7 +173,7 @@ pub trait CSSValueRandom {
 pub trait CSSValueUrl {
     fn ReResolveUrl(&self);
 }
-// Kept: the CSSValueList subclasses' base view (css_value_list.h).
+// Kept: the CSSValueList subclasses' base view (css_value_list.h:32-95).
 pub trait CSSValueListSubclass {
     fn AsValueList(&self) -> &crate::css_values::CSSValueList;
 }

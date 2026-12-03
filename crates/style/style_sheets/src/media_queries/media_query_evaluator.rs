@@ -67,7 +67,7 @@ use foundation::{AtomicString, CSSValueID, LayoutUnit, String};
 use std::rc::Rc;
 use crate::media_query_result::MediaQueryResultFlags;
 
-/// The media query sets the evaluator reads (media_list.h MediaQuerySet).
+/// The media query sets the evaluator reads (media_list.h:45-68 MediaQuerySet).
 pub type MediaQuerySetValue = MediaQuerySet<CSSNumericLiteralValue>;
 
 // Custom-media cycles are removed by the rule owner before evaluation, as in

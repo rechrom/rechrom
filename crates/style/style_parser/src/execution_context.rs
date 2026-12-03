@@ -1,8 +1,8 @@
 //! CSSStyleDeclaration's retained ExecutionContext identity. The document
 //! owns the lifetime and counters; no Document borrow escapes a synchronous call.
-//! Source: CSSStyleDeclaration.h, PropertySetCSSStyleDeclaration.h:40-45.
-//! Blink classes: ExecutionContext (execution_context.h), DOMWrapperWorld
-//! (dom_wrapper_world.h) and Referrer (referrer.h), kept together as the
+//! Source: css_style_declaration.h:42-136, PropertySetCSSStyleDeclaration.h:40-45.
+//! Blink classes: ExecutionContext (execution_context.h:132-579), DOMWrapperWorld
+//! (dom_wrapper_world.h:68-235) and Referrer (referrer.h:42-56), kept together as the
 //! retained identities a CSSStyleDeclaration carries.
 use crate::css_parser_context::SecureContextMode;
 use foundation::css_use_counter::CSSUseCounter;

@@ -21,7 +21,7 @@ use crate::css_values::{self as values, Value};
 use foundation::{CSSPropertyID, CSSValueID, Color, StringView};
 use std::rc::Rc;
 
-// cpp: wtf/text/ascii_ctype.h IsHTMLSpace (html_parser_idioms.h).
+// cpp: core/html/parser/html_parser_idioms.h:91-107 IsHTMLSpace.
 #[inline]
 fn IsHTMLSpace(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\n' | 0x0c | b'\r')

@@ -369,7 +369,7 @@ impl CSSValueSubclass for CSSLightDarkValuePair {
     }
 }
 
-// cpp: css_light_dark_value_pair.h: its CSSValuePair base view.
+// cpp: css_light_dark_value_pair.h:13-21, its CSSValuePair base view.
 impl CSSLightDarkValuePair {
     pub fn AsValuePair(&self) -> &CSSValuePair {
         &self.pair
@@ -662,7 +662,7 @@ pub fn image_from_url_data(url_data: CSSUrlData) -> Rc<Value> {
     })))
 }
 
-// cpp: css_image_set_option_value.h / css_image_set_value.h. Keep the
+// cpp: css_image_set_option_value.h:21-56 / css_image_set_value.h:41-81. Keep the
 // authored candidates immutable; computed-style application selects one for
 // the current device scale and carries its resolution on StyleFetchedImage.
 pub struct CSSImageSetOptionValue {
@@ -755,7 +755,7 @@ pub fn uri_from_url_data(url_data: CSSUrlData) -> Rc<Value> {
         url_data,
     })))
 }
-// cpp: css_gradient_value.h CSSGradientColorStop, CSSLinearGradientValue;
+// cpp: css_gradient_value.h:67-86 CSSGradientColorStop, :181-237 CSSLinearGradientValue;
 // css_gradient_value.cc:1192-1276,1649-1669 (unprefixed branches).
 #[derive(PartialEq)]
 pub struct CSSGradientColorStop {
@@ -1446,8 +1446,8 @@ impl CSSValueSubclass for CSSUnicodeRangeValue {
         self == other
     }
 }
-// cpp: css_inherited_value.h; css_initial_value.h; css_unset_value.h;
-// css_revert_value.h; css_revert_layer_value.h; css_revert_rule_value.h.
+// cpp: css_inherited_value.h:30-48; css_initial_value.h:30-46; css_unset_value.h:19-32;
+// css_revert_value.h:19-33; css_revert_layer_value.h:19-33; css_revert_rule_value.h:24-38.
 macro_rules! wide_keyword {
     ($name:ident,$text:literal) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1893,7 +1893,7 @@ pub fn wide(id: CSSValueID) -> Option<Rc<Value>> {
     Some(Rc::new(Value::new(payload)))
 }
 
-// cpp: css_value_list.h:40-119; css_value_list.cc CustomCSSText/Equals/
+// cpp: css_value_list.h:32-95; css_value_list.cc:156-221 CustomCSSText/Equals/
 // CustomHash/HasFailedOrCanceledSubresources/MayContainUrl/ReResolveUrl.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -1980,7 +1980,7 @@ impl CSSValueSubresources for CSSValueList {
     }
 }
 impl CSSValueList {
-    // cpp: css_value_list.cc MayContainUrl.
+    // cpp: css_value_list.cc:208-215 MayContainUrl.
     pub fn MayContainUrl(&self) -> bool {
         self.values.iter().any(|value| value.MayContainUrl())
     }
@@ -2088,7 +2088,7 @@ impl CSSValueUrl for CSSValueList {
     }
 }
 impl CSSValueTreeScope for CSSValueList {
-    // cpp: css_value_list.cc PopulateWithTreeScope. Production lists contain
+    // cpp: css_value_list.cc:128-154 PopulateWithTreeScope. Production lists contain
     // only literals, identifiers, font families, and nested lists with no
     // scope-dependent payload. A Box retains the source GC result's lifetime;
     // no raw self-pointer is required to return the allocated base value.

@@ -91,7 +91,7 @@ fn copy_equality_weak_document_and_world_identity() {
     let source = context(Some(&document.handle), Some(world.clone()));
     source.SetIsAdRelated();
     let copy = CSSParserContext::CopyWithDocument(&source, None);
-    // cpp: css_parser_context.cc operator== deliberately excludes document_.
+    // cpp: css_parser_context.cc:163-171 operator== deliberately excludes document_.
     assert!(source == copy);
     assert!(copy.IsAdRelated());
     assert!(source.IsDocumentHandleEqual(Some(&document.handle)));
@@ -177,7 +177,7 @@ fn counters_obey_mode_document_and_nested_mode_restore() {
         .IsCounted(CSSParserFeature::ContainerStyleQuery));
     assert!(!document.counters.IsCounted(CSSParserFeature::ContainerStyleQuery));
     {
-        // UA sheets are not counted (css_parser_mode.h IsUseCounterEnabledForMode).
+        // UA sheets are not counted (css_parser_mode.h:82-85 IsUseCounterEnabledForMode).
         let _scope = ParserModeOverridingScope::new(&context, CSSParserMode::kUASheetMode);
         assert!(!context.IsUseCounterRecordingEnabled());
         context.CountWebFeature(Feature::Property);

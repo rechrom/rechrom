@@ -320,4 +320,4 @@ fn Sum<T: TokenStreamTokenizer>(
 // Chromium CSSMathExpressionOperation evaluates double values. The foundation
 // helpers implement the float instantiations for the computed style calculation tree;
 // retain double precision here until the actual platform lowering boundary.
-// cpp: platform/geometry/math_functions.h:24-283; ui/gfx/geometry/sin_cos_degrees.h.
+// cpp: platform/geometry/math_functions.h:24-283; ui/gfx/geometry/sin_cos_degrees.h:25-110.
