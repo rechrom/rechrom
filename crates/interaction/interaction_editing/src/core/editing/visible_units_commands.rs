@@ -26,7 +26,7 @@ pub trait CommandPositionContext:
     ParagraphContext + VisiblePositionContext + EndOfLineContext + EditableBoundaryContext
 {
     type CaretQuad: PartialEq;
-    fn AbsoluteCaretBounds(
+    fn AbsoluteCaretBoundsOf(
         &self,
         position: &PositionWithAffinity<Self::Node>,
     ) -> foundation::gfx::Rect;
@@ -163,7 +163,7 @@ pub fn LineBreakExistsAtPosition<C: CommandPositionContext>(
     {
         return true;
     }
-    if !DownstreamVisiblePositionContext::HasLayoutObject(ctx, node)
+    if !crate::core::editing::position_iterator::PositionIteratorContext::HasLayoutObject(ctx, node)
         || !ctx.IsText(node)
         || ctx.ShouldCollapseBreaks(node)
     {
@@ -203,7 +203,7 @@ pub fn AdjustForInlineCaretPosition<C: CommandPositionContext>(
         PositionAnchorType::OffsetInAnchor => {
             if ctx.IsText(node)
                 || p.position.ComputeOffsetInContainerNode(ctx) != 0
-                || !DownstreamVisiblePositionContext::HasLayoutObject(ctx, node)
+                || !crate::core::editing::position_iterator::PositionIteratorContext::HasLayoutObject(ctx, node)
                 || ctx.IsLayoutBlockFlow(node)
             {
                 return p;
@@ -267,7 +267,7 @@ pub fn FirstRectForRange<C: CommandPositionContext>(
         position: Visible(ctx, start.clone()).DeepEquivalent().clone(),
         affinity: TextAffinity::Downstream,
     };
-    let mut start_rect = ctx.AbsoluteCaretBounds(&start);
+    let mut start_rect = ctx.AbsoluteCaretBoundsOf(&start);
     if start_rect.IsEmpty() {
         return Rect::default();
     }
@@ -280,7 +280,7 @@ pub fn FirstRectForRange<C: CommandPositionContext>(
     } else {
         visible_units_line::EndOfLine(ctx, &start)
     };
-    let mut end_rect = ctx.AbsoluteCaretBounds(&end);
+    let mut end_rect = ctx.AbsoluteCaretBoundsOf(&end);
     if end_rect.IsEmpty() {
         return Rect::default();
     }

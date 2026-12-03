@@ -559,12 +559,8 @@ impl DownstreamVisiblePositionContext for EditingPositionContext<'_> {
     fn PreviousCandidate(&self, p: &Position<u64>) -> Position<u64> {
         visible_units::PreviousCandidate(self, p)
     }
-    fn IsEditable(&self, node: &u64) -> bool {
-        self.IsEditableNodeValue(node)
-    }
-    fn RootEditableElement(&self, p: &Position<u64>) -> Option<u64> {
-        EditableBoundaryContext::RootEditableElementOf(self, p)
-    }
+    // IsEditable, RootEditableElementOf, IsDocument and HasLayoutObject are
+    // the VisibleUnits / EditableBoundary / PositionIterator methods above.
     fn IsDescendantOf(&self, n: &u64, a: &u64) -> bool {
         self.IsDescendant(n, a)
     }
@@ -581,15 +577,9 @@ impl DownstreamVisiblePositionContext for EditingPositionContext<'_> {
             .BodyElement()
             .map(|i| self.document.Node(i).Id())
     }
-    fn IsDocument(&self, node: &u64) -> bool {
-        self.IsDocumentValue(node)
-    }
     fn UsePositionIfIsVisuallyEquivalentCandidateEnabled(&self) -> bool {
         true
     } // Stable feature in pinned RuntimeEnabledFeatures.json5.
-    fn HasLayoutObject(&self, node: &u64) -> bool {
-        self.Layout(node).is_some()
-    }
     fn InSameLine(&self, a: &PositionWithAffinity<u64>, b: &PositionWithAffinity<u64>) -> bool {
         visible_units_line::InSameLine(self, a, b)
     }
@@ -688,12 +678,8 @@ impl VisibleLineContext for EditingPositionContext<'_> {
             position_conversion::ToPositionInFlatTree(self, &self.Flat(), p)
         }
     }
-    fn RootEditableElementOf(&self, p: &Position<u64>) -> Option<u64> {
-        EditableBoundaryContext::RootEditableElementOf(self, p)
-    }
-    fn StartOfLine(&self, p: &PositionWithAffinity<u64>) -> PositionWithAffinity<u64> {
-        visible_units_line::StartOfLine(self, p)
-    }
+    // RootEditableElementOf and StartOfLine are the EditableBoundary and
+    // DownstreamVisiblePosition methods above.
     fn CanonicalPositionOf(&self, p: &Position<u64>) -> Position<u64> {
         crate::core::editing::visible_position::CanonicalPositionOf(self, p)
     }
@@ -1203,19 +1189,6 @@ fn DOMSelectionRange(
     }
 }
 
-struct DisplayLockSelectionContexts<'a>(&'a Document);
-impl crate::core::display_lock::display_lock_utilities::SelectionChangedContext
-    for DisplayLockSelectionContexts<'_>
-{
-    type Node = u64;
-    type Context = u64;
-    fn InclusiveAncestorContexts(&self, node: u64) -> Vec<u64> {
-        self.0
-            .FindNodeById(node)
-            .map_or_else(Vec::new, |node| self.0.DisplayLockSelectionAncestors(node))
-    }
-}
-
 /// FrameSelection::NotifyDisplayLockForSelectionChange (cc:1184-1203),
 /// followed by DisplayLockUtilities::SelectionChanged (cc:730-780). Selected
 /// nodes are visited through the borrowed original flat-tree traversal only.
@@ -1263,7 +1236,7 @@ pub fn NotifyDisplayLockForSelectionChangeForFocus(
         };
         let new_range = ToEphemeralRangeInFlatTree(&dom, &flat, &DOMSelectionRange(&dom, new));
         display_lock_utilities::SelectionChanged(
-            &DisplayLockSelectionContexts(document),
+            &*document,
             old_range.Nodes(&flat),
             new_range.Nodes(&flat),
         )
@@ -2031,7 +2004,7 @@ impl SelectionModifierContext for EditingPositionContext<'_> {
     }
     fn AbsoluteCaretBounds(&self, position: &PositionWithAffinity<u64>) -> foundation::gfx::Rect {
         let dom = self.Dom();
-        crate::core::editing::visible_units_commands::CommandPositionContext::AbsoluteCaretBounds(
+        crate::core::editing::visible_units_commands::CommandPositionContext::AbsoluteCaretBoundsOf(
             &dom, &PositionWithAffinity { position: self.DomPosition(&position.position), affinity: position.affinity },
         )
     }
@@ -2057,7 +2030,7 @@ impl SelectionModifierContext for EditingPositionContext<'_> {
     fn StartOfSentencePosition(&self, position: &Position<u64>) -> Position<u64> {
         position_units_sentence::StartOfSentencePosition(self, position)
     }
-    fn EndOfSentence(&self, position: &Position<u64>) -> PositionWithAffinity<u64> {
+    fn EndOfSentencePosition(&self, position: &Position<u64>) -> PositionWithAffinity<u64> {
         position_units_sentence::EndOfSentence(
             self,
             position,

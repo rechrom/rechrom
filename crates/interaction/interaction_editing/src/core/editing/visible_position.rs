@@ -2,7 +2,7 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: core/editing/visible_units.cc:98-229;
 // core/editing/visible_position.cc:70-158.
-use super::position::{Position, PositionDOM, PositionWithAffinity, TextAffinity};
+use super::position::{Position, PositionWithAffinity, TextAffinity};
 use std::cmp::Ordering;
 
 // TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
@@ -13,21 +13,19 @@ use std::cmp::Ordering;
 // becomes u64 across ~40 files).
 /// These queries borrow resident LayoutNG caret/line/offset-mapping owners.
 /// They never infer visual equivalence or line membership from DOM topology.
-pub trait DownstreamVisiblePositionContext: PositionDOM {
+pub trait DownstreamVisiblePositionContext:
+    super::editing_boundaries::EditableBoundaryContext
+{
     fn MostBackwardCaretPosition(&self, position: &Position<Self::Node>) -> Position<Self::Node>;
     fn MostForwardCaretPosition(&self, position: &Position<Self::Node>) -> Position<Self::Node>;
     fn IsVisuallyEquivalentCandidate(&self, position: &Position<Self::Node>) -> bool;
     fn NextCandidate(&self, position: &Position<Self::Node>) -> Position<Self::Node>;
     fn PreviousCandidate(&self, position: &Position<Self::Node>) -> Position<Self::Node>;
-    fn IsEditable(&self, node: &Self::Node) -> bool;
-    fn RootEditableElement(&self, position: &Position<Self::Node>) -> Option<Self::Node>;
     fn IsDescendantOf(&self, node: &Self::Node, ancestor: &Self::Node) -> bool;
     fn EnclosingBlockFlowElement(&self, node: &Self::Node) -> Option<Self::Node>;
     fn DocumentElement(&self, node: &Self::Node) -> Option<Self::Node>;
     fn Body(&self, node: &Self::Node) -> Option<Self::Node>;
-    fn IsDocument(&self, node: &Self::Node) -> bool;
     fn UsePositionIfIsVisuallyEquivalentCandidateEnabled(&self) -> bool;
-    fn HasLayoutObject(&self, node: &Self::Node) -> bool;
     fn InSameLine(
         &self,
         first: &PositionWithAffinity<Self::Node>,
@@ -119,7 +117,7 @@ pub fn CanonicalPositionOf<C: DownstreamVisiblePositionContext>(
             return if !next.IsNull() { next } else { prev };
         }
     }
-    let root = context.RootEditableElement(position);
+    let root = context.RootEditableElementOf(position);
     let anchor = position.AnchorNode().expect("non-null position");
     if root
         .as_ref()
@@ -128,8 +126,8 @@ pub fn CanonicalPositionOf<C: DownstreamVisiblePositionContext>(
     {
         return if !next.IsNull() { next } else { prev };
     }
-    let prev_same = !prev.IsNull() && context.RootEditableElement(&prev) == root;
-    let next_same = !next.IsNull() && context.RootEditableElement(&next) == root;
+    let prev_same = !prev.IsNull() && context.RootEditableElementOf(&prev) == root;
+    let next_same = !next.IsNull() && context.RootEditableElementOf(&next) == root;
     if prev_same && !next_same {
         return prev;
     }

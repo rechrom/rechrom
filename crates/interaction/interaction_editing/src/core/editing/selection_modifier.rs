@@ -100,7 +100,10 @@ pub trait SelectionModifierContext:
         backward: bool,
     ) -> Position<Self::Node>;
     fn StartOfSentencePosition(&self, position: &Position<Self::Node>) -> Position<Self::Node>;
-    fn EndOfSentence(&self, position: &Position<Self::Node>) -> PositionWithAffinity<Self::Node>;
+    fn EndOfSentencePosition(
+        &self,
+        position: &Position<Self::Node>,
+    ) -> PositionWithAffinity<Self::Node>;
     fn LogicalLineBoundary(
         &self,
         position: &PositionWithAffinity<Self::Node>,
@@ -234,7 +237,7 @@ fn compute_visible_focus<C: SelectionModifierContext>(
         && range(s)
         && s.focus
             .AnchorNode()
-            .is_some_and(|node| DownstreamVisiblePositionContext::HasLayoutObject(ctx, node))
+            .is_some_and(|node| crate::core::editing::position_iterator::PositionIteratorContext::HasLayoutObject(ctx, node))
     {
         let downstream = PositionWithAffinity {
             position: s.focus.clone(),
@@ -566,7 +569,7 @@ impl<N: Clone + PartialEq> SelectionModifier<N> {
             G::kSentenceBoundary => {
                 let position = platform();
                 if forward {
-                    VisiblePosition::Create(ctx, ctx.EndOfSentence(position.DeepEquivalent()))
+                    VisiblePosition::Create(ctx, ctx.EndOfSentencePosition(position.DeepEquivalent()))
                 } else {
                     visible(
                         ctx,
