@@ -37,23 +37,16 @@ use crate::{
     },
     runtime::{
         frame::{QuadMaterial, RenderPassId, SharedQuadStateSetAll},
-        skia::SkRegion,
         surface::RenderPassContext,
         types::SurfaceId,
     },
 };
 // The concrete cc value types render_surface_impl.h names: gfx::Transform,
 // cc::FilterOperations, SkPath, viz::CompositorRenderPass and cc::PropertyTrees.
-pub type Transform = crate::runtime::geometry::Transform<SkRegion>;
-pub type Path = <SkRegion as layerize_commit::paint::skia_backend::RecordSkiaBackend>::Path;
-pub type RenderPass = viz_common::CompositorRenderPass;
-pub type PropertyTrees = crate::cc::trees::property_tree::PropertyTrees<
-    Transform,
-    FilterOperations,
-    Path,
-    RenderSurfaceImpl,
-    viz_common::copy_output_request::CopyOutputRequest,
->;
+pub type Transform = crate::runtime::owner_types::Transform;
+pub type Path = crate::runtime::owner_types::Path;
+pub type RenderPass = crate::runtime::owner_types::RenderPass;
+pub type PropertyTrees = crate::adapter::layer_tree_impl::PropertyTreesFor;
 pub use compositor_draw::render_surface_policy::RenderSurfacePropertyChangedFlags;
 use std::{cell::Cell, collections::BTreeSet};
 // Source: cc/layers/render_surface_impl.h:337-372; cc/layers/render_surface_impl.cc:75,77.

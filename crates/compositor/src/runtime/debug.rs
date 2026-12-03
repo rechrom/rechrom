@@ -95,7 +95,7 @@ where
     type CopyRequest = B::CopyOutputRequest;
     type Layer = i32;
     type Layers<'a>
-        = LayerIds<'a, B>
+        = LayerIds<'a>
     where
         Self: 'a;
     type RegionBackend = B::RegionBackend;

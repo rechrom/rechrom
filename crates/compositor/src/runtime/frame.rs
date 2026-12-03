@@ -118,7 +118,7 @@ impl<L> LayerImplDrawQuad for DrawQuad<L> {
         DrawQuad::resource_id(self)
     }
 }
-impl LayerImplRenderPass<CompositorTypes> for Pass {
+impl LayerImplRenderPass for Pass {
     fn AppendDebugBorderQuad(
         &mut self,
         state: SharedQuadStateHandle,
@@ -144,7 +144,7 @@ impl LayerImplRenderPass<CompositorTypes> for Pass {
         );
     }
 }
-impl SolidColorRenderPass<CompositorTypes> for Pass {
+impl SolidColorRenderPass for Pass {
     fn CreateAndAppendSharedQuadState(&mut self) -> SharedQuadStateHandle {
         self.AppendSharedQuadState()
     }
@@ -210,7 +210,7 @@ impl SolidColorRenderPass<CompositorTypes> for Pass {
         );
     }
 }
-impl SurfaceRenderPass<CompositorTypes> for Pass {
+impl SurfaceRenderPass for Pass {
     fn AppendSurfaceDrawQuad(
         &mut self,
         state: SharedQuadStateHandle,
@@ -235,7 +235,7 @@ impl SurfaceRenderPass<CompositorTypes> for Pass {
         );
     }
 }
-impl TileBasedRenderPass<CompositorTypes> for Pass {
+impl TileBasedRenderPass for Pass {
     fn DrawQuad(&self, id: DrawQuadHandle) -> &DrawQuad<DisplayList> {
         &self.quad_list[id.Index()]
     }
@@ -495,7 +495,7 @@ pub fn GetViewTransitionTransform(shared: Rect, output: Rect) -> FrameTransform 
     transform
 }
 
-impl crate::adapter::picture_layer_impl::PictureRenderPass<CompositorTypes> for Pass {
+impl crate::adapter::picture_layer_impl::PictureRenderPass for Pass {
     fn CreateAndAppendPictureDrawQuad(&mut self) -> DrawQuadHandle {
         // Native default construction before SetNew. No fabricated display content.
         self.AppendMaterial(QuadMaterial::Picture {
@@ -523,7 +523,9 @@ impl crate::adapter::picture_layer_impl::PictureRenderPass<CompositorTypes> for 
             crate::adapter::image_animation::PaintImageId,
             usize,
         >,
-        display_list: Option<Arc<DisplayList>>,
+        display_list: Option<
+            Arc<<crate::runtime::owner_types::RasterSource as crate::adapter::picture_layer_impl::PictureRasterSource>::DisplayItemList>,
+        >,
         scroll_offsets: crate::adapter::prioritized_tile::ScrollOffsetMap,
     ) {
         self.SetQuad(

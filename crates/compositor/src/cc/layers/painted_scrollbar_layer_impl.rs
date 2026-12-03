@@ -1,3 +1,6 @@
+use crate::runtime::owner_types as cc_types;
+#[allow(unused_imports)]
+use crate::runtime::owner_types::traits::*;
 // Copyright 2014 The Chromium Authors
 // Source: cc/layers/painted_scrollbar_layer_impl.{h,cc}.
 use super::{
@@ -10,7 +13,6 @@ use crate::adapter::{
     geometry::{Rect, RectF, Size},
     layer_impl::{LayerImplContext, LayerType},
     layer_tree_impl::{Color4f, LayerTreeId, UIResourceId},
-    painted_scrollbar_layer_impl::PaintedScrollbarLayerImplTypes,
     scrollbar_layer_impl_base::{ScrollbarGeometryRead, ScrollbarGeometryStyle},
     solid_color_layer_impl::SolidColorRenderPass,
 };
@@ -18,8 +20,8 @@ use crate::cc::{
     input::scrollbar::ScrollbarOrientation, trees::layer_tree_settings::ScrollbarAnimator,
 };
 
-pub struct PaintedScrollbarLayerImpl<B: PaintedScrollbarLayerImplTypes> {
-    base_: ScrollbarLayerImplBase<B>,
+pub struct PaintedScrollbarLayerImpl {
+    base_: ScrollbarLayerImplBase,
     internal_contents_scale_: f32,
     internal_content_bounds_: Size,
     thumb_ui_resource_id_: UIResourceId,
@@ -29,15 +31,15 @@ pub struct PaintedScrollbarLayerImpl<B: PaintedScrollbarLayerImplTypes> {
     thumb_thickness_: i32,
 }
 
-impl<B: PaintedScrollbarLayerImplTypes> PaintedScrollbarLayerImpl<B> {
+impl PaintedScrollbarLayerImpl {
     pub fn Create(
         tree: LayerTreeId,
         id: i32,
         orientation: ScrollbarOrientation,
         left: bool,
-        c: &mut LayerImplContext<'_, B>,
-    ) -> Box<B::Layer> {
-        Box::new(B::WrapPaintedScrollbarLayerImpl(Self::new(
+        c: &mut LayerImplContext<'_>,
+    ) -> Box<cc_types::Layer> {
+        Box::new(cc_types::WrapPaintedScrollbarLayerImpl(Self::new(
             tree,
             id,
             orientation,
@@ -50,7 +52,7 @@ impl<B: PaintedScrollbarLayerImplTypes> PaintedScrollbarLayerImpl<B> {
         id: i32,
         orientation: ScrollbarOrientation,
         left: bool,
-        c: &mut LayerImplContext<'_, B>,
+        c: &mut LayerImplContext<'_>,
     ) -> Self {
         Self {
             base_: ScrollbarLayerImplBase::new(tree, id, orientation, left, true, c),
@@ -63,16 +65,16 @@ impl<B: PaintedScrollbarLayerImplTypes> PaintedScrollbarLayerImpl<B> {
             thumb_thickness_: 0,
         }
     }
-    pub fn base(&self) -> &LayerImpl<B> {
+    pub fn base(&self) -> &LayerImpl {
         self.base_.base()
     }
-    pub fn base_mut(&mut self) -> &mut LayerImpl<B> {
+    pub fn base_mut(&mut self) -> &mut LayerImpl {
         self.base_.base_mut()
     }
-    pub fn scrollbar_base(&self) -> &ScrollbarLayerImplBase<B> {
+    pub fn scrollbar_base(&self) -> &ScrollbarLayerImplBase {
         &self.base_
     }
-    pub fn scrollbar_base_mut(&mut self) -> &mut ScrollbarLayerImplBase<B> {
+    pub fn scrollbar_base_mut(&mut self) -> &mut ScrollbarLayerImplBase {
         &mut self.base_
     }
     pub fn GetLayerType(&self) -> LayerType {
@@ -100,8 +102,8 @@ impl<B: PaintedScrollbarLayerImplTypes> PaintedScrollbarLayerImpl<B> {
     pub fn CreateLayerImpl(
         &self,
         tree: LayerTreeId,
-        c: &mut LayerImplContext<'_, B>,
-    ) -> Box<B::Layer> {
+        c: &mut LayerImplContext<'_>,
+    ) -> Box<cc_types::Layer> {
         Self::Create(
             tree,
             self.base().id(),
@@ -113,8 +115,8 @@ impl<B: PaintedScrollbarLayerImplTypes> PaintedScrollbarLayerImpl<B> {
     pub fn CopyPropertiesTo(
         &self,
         target: &mut Self,
-        source: &crate::adapter::layer_impl::LayerImplReadContext<'_, B>,
-        c: &mut crate::adapter::scrollbar_layer_impl_base::ScrollbarLayerImplContext<'_, B>,
+        source: &crate::adapter::layer_impl::LayerImplReadContext<'_>,
+        c: &mut crate::adapter::scrollbar_layer_impl_base::ScrollbarLayerImplContext<'_>,
     ) {
         self.base_.CopyPropertiesTo(&mut target.base_, source, c);
         target.internal_contents_scale_ = self.internal_contents_scale_;
@@ -128,9 +130,9 @@ impl<B: PaintedScrollbarLayerImplTypes> PaintedScrollbarLayerImpl<B> {
     pub fn AppendQuads(
         &mut self,
         _append: &AppendQuadsContext,
-        pass: &mut B::RenderPass,
-        data: &mut AppendQuadsData<B::SurfaceId>,
-        c: &mut LayerImplContext<'_, B>,
+        pass: &mut cc_types::RenderPass,
+        data: &mut AppendQuadsData<cc_types::SurfaceId>,
+        c: &mut LayerImplContext<'_>,
     ) {
         let thumb = self.base_.ComputeThumbQuadRect(self, c);
         let visible = self
@@ -177,20 +179,20 @@ impl<B: PaintedScrollbarLayerImplTypes> PaintedScrollbarLayerImpl<B> {
     }
 }
 
-impl<B: PaintedScrollbarLayerImplTypes> ScrollbarLayerImplVirtual<B>
-    for PaintedScrollbarLayerImpl<B>
+impl ScrollbarLayerImplVirtual
+    for PaintedScrollbarLayerImpl
 {
     fn ThumbThickness(
         &self,
-        _base: &ScrollbarLayerImplBase<B>,
-        _c: &dyn ScrollbarGeometryRead<B>,
+        _base: &ScrollbarLayerImplBase,
+        _c: &dyn ScrollbarGeometryRead,
     ) -> i32 {
         self.thumb_thickness_
     }
     fn TrackLength(
         &self,
-        base: &ScrollbarLayerImplBase<B>,
-        _c: &dyn ScrollbarGeometryRead<B>,
+        base: &ScrollbarLayerImplBase,
+        _c: &dyn ScrollbarGeometryRead,
     ) -> f32 {
         if base.orientation() == ScrollbarOrientation::kVertical {
             self.track_rect_.height as f32 + base.vertical_adjust()
@@ -200,15 +202,15 @@ impl<B: PaintedScrollbarLayerImplTypes> ScrollbarLayerImplVirtual<B>
     }
     fn MinimumThumbLength(
         &self,
-        _base: &ScrollbarLayerImplBase<B>,
-        _c: &dyn ScrollbarGeometryRead<B>,
+        _base: &ScrollbarLayerImplBase,
+        _c: &dyn ScrollbarGeometryRead,
     ) -> i32 {
         self.minimum_thumb_length_
     }
     fn TrackStart(
         &self,
-        _base: &ScrollbarLayerImplBase<B>,
-        _c: &dyn ScrollbarGeometryRead<B>,
+        _base: &ScrollbarLayerImplBase,
+        _c: &dyn ScrollbarGeometryRead,
     ) -> i32 {
         if self.base_.orientation() == ScrollbarOrientation::kVertical {
             self.track_rect_.y

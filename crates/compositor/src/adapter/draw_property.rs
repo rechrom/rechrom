@@ -2,40 +2,43 @@
 //! effect ids resolve retained objects, never projections or copies of trees.
 //! Setters mutate only the resident draw-property fields of those objects.
 use super::{
-    geometry::{Rect, RectF, Size, Vector2dF},
-    input_types::ElementId,
-    layer_tree_impl::{LayerTreeTypes, PropertyTreesFor},
-    property_tree::{
-        PropertyTreeCopyOutputRequest, PropertyTreeFeatures, PropertyTreeFilters,
-        PropertyTreeRenderSurface, PropertyTreeTransform,
-    },
-    property_types::{MaskFilterInfo, PropertyPath, ViewTransitionElementResourceId},
+    geometry::{Rect, Vector2dF},
+    layer_tree_impl::PropertyTreesFor,
+    property_tree::PropertyTreeTransform,
+    property_types::{MaskFilterInfo, ViewTransitionElementResourceId},
 };
-use crate::cc::trees::{property_tree::PropertyTrees, viewport_property_ids::ViewportPropertyIds};
+use crate::runtime::owner_types as cc_types;
 pub use compositor_draw::ViewTransitionToken;
 use std::collections::BTreeSet;
+
+// C2: gfx::Transform facet the draw walk calls; its one impl is on the shared
+// value type (layerize_commit::transform::Transform) and becomes inherent when
+// the draw package owns gfx::Transform's impl-side methods.
 pub trait DrawTransform: PropertyTreeTransform {
     fn InverseOrIdentity(&self) -> Self;
     fn MapRectInt(&self, rect: Rect) -> Rect;
     fn ApplyMaskFilterInfo(&self, info: &mut MaskFilterInfo);
 }
 pub use layerize_commit::layer_value_backend::DrawFilters;
-pub trait DrawLayer<T: super::layer_tree_impl::ImplTreeTransform> {
-    type Types: LayerTreeTypes<Transform = T>;
+
+// C2: moves with LayerImpl. The sole impl is the resident CompositorLayer
+// (runtime/layer.rs); the draw walk reads LayerImpl's draw-property fields
+// through it until those calls name LayerImpl directly.
+pub trait DrawLayer {
     fn transform_tree_index(&self) -> i32;
     fn effect_tree_index(&self) -> i32;
     fn clip_tree_index(&self) -> i32;
-    fn render_target_effect_tree_index(&self, trees: &PropertyTreesFor<Self::Types>) -> i32;
-    fn render_target(&self, trees: &PropertyTreesFor<Self::Types>) -> Option<i32>;
+    fn render_target_effect_tree_index(&self, trees: &PropertyTreesFor) -> i32;
+    fn render_target(&self, trees: &PropertyTreesFor) -> Option<i32>;
     fn offset_to_transform_parent(&self) -> Vector2dF;
     fn draws_content(&self) -> bool;
-    fn bounds(&self, trees: &PropertyTreesFor<Self::Types>) -> Size;
+    fn bounds(&self, trees: &PropertyTreesFor) -> super::geometry::Size;
     fn should_check_backface_visibility(&self) -> bool;
-    fn EnsureValidPropertyTreeIndices(&self, trees: &PropertyTreesFor<Self::Types>);
+    fn EnsureValidPropertyTreeIndices(&self, trees: &PropertyTreesFor);
     fn is_clipped(&self) -> bool;
     fn clip_rect(&self) -> Rect;
     fn visible_layer_rect(&self) -> Rect;
-    fn target_space_transform(&self, trees: &PropertyTreesFor<Self::Types>) -> T;
+    fn target_space_transform(&self, trees: &PropertyTreesFor) -> cc_types::Transform;
     fn contributes_to_drawn_render_surface(&self) -> bool;
     fn ViewTransitionResourceId(&self) -> ViewTransitionElementResourceId;
     fn IsViewTransitionContentLayer(&self) -> bool;
@@ -45,12 +48,13 @@ pub trait DrawLayer<T: super::layer_tree_impl::ImplTreeTransform> {
 /// `DrawContext::layer`. The source mutates these fields directly; keeping the
 /// setters on `&mut self` avoids an interior-mutability owner or copied draw
 /// properties while preserving the source algorithm in draw_property_utils.
-pub trait DrawLayerMut<T: super::layer_tree_impl::ImplTreeTransform>: DrawLayer<T> {
-    fn SetScreenSpaceTransform(&mut self, transform: T);
-    fn SetTargetSpaceTransform(&mut self, transform: T);
+// C2: moves with LayerImpl (sole impl CompositorLayer, runtime/layer.rs).
+pub trait DrawLayerMut: DrawLayer {
+    fn SetScreenSpaceTransform(&mut self, transform: cc_types::Transform);
+    fn SetTargetSpaceTransform(&mut self, transform: cc_types::Transform);
     fn SetScreenSpaceTransformIsAnimating(&mut self, value: bool);
     fn SetMaskFilterInfo(&mut self, info: MaskFilterInfo, is_fast_rounded_corner: bool);
-    fn ApplyMaskFilterInfoTransform(&mut self, transform: &T);
+    fn ApplyMaskFilterInfoTransform(&mut self, transform: &cc_types::Transform);
     fn SetDrawOpacity(&mut self, value: f32);
     fn SetIsClipped(&mut self, value: bool);
     fn SetClipRect(&mut self, value: Rect);
@@ -59,134 +63,19 @@ pub trait DrawLayerMut<T: super::layer_tree_impl::ImplTreeTransform>: DrawLayer<
     fn set_contributes_to_drawn_render_surface(&mut self, value: bool);
     fn set_raster_even_if_not_drawn(&mut self, value: bool);
     /// Native static_cast after the valid VT-resource check. None means this
-    /// actual resident owner is not the specialized scope-external subtype.
+    /// actual resident owner is not the specialized scope-external subtype
+    /// (no CompositorLayer variant is ViewTransitionContentLayerImpl yet).
     fn AsViewTransitionContentLayer(&mut self) -> Option<&mut dyn ViewTransitionContentDrawLayer> {
         None
     }
 }
+// C2: cc::ViewTransitionContentLayerImpl::SetOriginatingSurfaceContentRect;
+// no impl until that LayerImpl subclass is translated.
 pub trait ViewTransitionContentDrawLayer {
     fn SetOriginatingSurfaceContentRect(&mut self, rect: Rect);
 }
-pub trait DrawSurface<T: super::layer_tree_impl::ImplTreeTransform>: PropertyTreeRenderSurface {
-    type Types: LayerTreeTypes<Transform = T>;
-    fn EffectTreeIndex(&self) -> i32;
-    fn TransformTreeIndex(&self, trees: &PropertyTreesFor<Self::Types>) -> i32;
-    fn render_target(&self, trees: &PropertyTreesFor<Self::Types>) -> i32;
-    fn common_ancestor_clip_id(&self, trees: &PropertyTreesFor<Self::Types>) -> i32;
-    fn set_common_ancestor_clip_id(&mut self, value: i32, own_clip_id: i32);
-    fn has_contributing_layer_that_escapes_clip(&self) -> bool;
-    fn SetIsClipped(&mut self, value: bool);
-    fn is_clipped(&self) -> bool;
-    fn SetDrawOpacity(&mut self, value: f32);
-    fn SetScreenSpaceTransform(&mut self, value: T);
-    fn screen_space_transform(&self) -> T;
-    fn SetDrawTransform(&mut self, value: T, offset: Vector2dF);
-    fn SetMaskFilterInfo(&mut self, value: MaskFilterInfo, is_fast_rounded_corner: bool);
-    fn SetClipRect(&mut self, value: Rect);
-    fn pixel_alignment_offset(&self) -> Vector2dF;
-    fn is_render_surface_list_member(&self) -> bool;
-    fn set_is_render_surface_list_member(&mut self, value: bool);
-    fn ClearAccumulatedContentRect(&mut self);
-    fn set_has_view_transition_capture_contributions(&mut self, value: bool);
-    fn has_view_transition_capture_contributions(&self) -> bool;
-    fn set_contributes_to_drawn_surface(&mut self, value: bool);
-    fn CopyOfOutputRequired(&self, trees: &PropertyTreesFor<Self::Types>) -> bool;
-    fn IsUnbounded(&self, trees: &PropertyTreesFor<Self::Types>, enabled: bool) -> bool;
-    fn SetNearestOcclusionImmuneAncestor(&mut self, effect_id: Option<i32>);
-    fn nearest_occlusion_immune_ancestor(&self) -> Option<i32>;
-    fn reset_num_contributors(&mut self);
-    fn increment_num_contributors(&mut self);
-    fn decrement_num_contributors(&mut self);
-    fn SetContentRectToViewport(&mut self, viewport_clip: RectF);
-    fn content_rect(&self) -> Rect;
-    fn view_transition_capture_content_rect(&self) -> Rect;
-    fn SurfaceScale(&self, trees: &PropertyTreesFor<Self::Types>) -> T;
-}
-pub trait DrawContext: Sized + PropertyTreeFeatures {
-    type Types: LayerTreeTypes<
-        Transform = Self::Transform,
-        Filters = Self::Filters,
-        Path = Self::Path,
-        RenderSurface = Self::Surface,
-        CopyOutputRequest = Self::CopyRequest,
-    >;
-    type Transform: super::layer_tree_impl::ImplTreeTransform;
-    type Filters: DrawFilters;
-    type Path: PropertyPath;
-    type Surface: DrawSurface<Self::Transform, Types = Self::Types>
-        + super::layer_tree_impl::LayerTreeSurfaceTransform<Transform = Self::Transform>
-        + super::layer_tree_impl::LayerTreeRenderSurface<Self::Types>;
-    type CopyRequest: PropertyTreeCopyOutputRequest;
-    type Layer: Copy + Eq;
-    type Layers<'a>: Iterator<Item = Self::Layer>
-    where
-        Self: 'a;
-    fn layers(&self) -> Self::Layers<'_>;
-    /// Indexed access to the same resident layer list lets mutating source
-    /// loops end each read borrow before borrowing the selected layer mutably.
-    fn layer_count(&self) -> usize;
-    fn layer_id_at(&self, index: usize) -> Self::Layer;
-    fn layer(&self, id: Self::Layer) -> &dyn DrawLayer<Self::Transform, Types = Self::Types>;
-    fn layer_mut(
-        &mut self,
-        id: Self::Layer,
-    ) -> &mut dyn DrawLayerMut<Self::Transform, Types = Self::Types>;
-    fn IsRootLayer(&self, id: Self::Layer) -> bool;
-    fn enable_backface_visibility_interop(&self) -> bool;
-    fn viewport_property_ids(&self) -> &ViewportPropertyIds;
-    fn GetCaptureViewTransitionTokens(&self) -> &BTreeSet<ViewTransitionToken>;
-    fn MatchesCaptureViewTransitionToken(&self, id: ViewTransitionElementResourceId) -> bool {
-        MatchesToken(id, self.GetCaptureViewTransitionTokens())
-    }
-    fn AllowUndamagedNonrootRenderPassToSkip(&self) -> bool;
-    fn enable_unbounded_element(&self) -> bool;
-    fn ViewTransitionsNewRoundingChange(&self) -> bool;
-    // These owner calls perform the surface methods themselves; the draw-property
-    // walk/decisions remain in the translated module. Both arguments resolve live.
-    /// These three methods only split the actual property-tree nodes/surfaces
-    /// from live layer/settings/services and invoke canonical RenderSurfaceImpl.
-    /// All bounds/filter/deferred-content decisions stay in that source stem.
-    fn AccumulateContentRectFromContributingLayer(
-        &self,
-        trees: &mut DrawPropertyTrees<Self>,
-        surface: i32,
-        layer: Self::Layer,
-    );
-    fn AccumulateContentRectFromContributingRenderSurface(
-        &self,
-        trees: &mut DrawPropertyTrees<Self>,
-        surface: i32,
-        contributor: i32,
-    );
-    fn CalculateContentRectFromAccumulatedContentRect(
-        &self,
-        trees: &mut DrawPropertyTrees<Self>,
-        surface: i32,
-        max_texture_size: i32,
-    );
-    fn SetViewTransitionContentRect(&mut self, id: ViewTransitionElementResourceId, rect: RectF);
-    fn PageScaleTransformNodeId(&self) -> Option<i32>;
-    fn current_page_scale_factor(&self) -> f32;
-    fn GetDeviceViewport(&self) -> Rect;
-    fn device_scale_factor(&self) -> f32;
-    fn DrawTransform(&self) -> Self::Transform;
-    fn external_page_scale_factor(&self) -> f32;
-    fn max_texture_size(&self) -> i32;
-    #[cfg(debug_assertions)]
-    fn log_on_ui_double_background_blur(&self) -> bool;
-    fn LayerByElementId(&self, id: ElementId) -> Option<Self::Layer>;
-    fn LogDoubleBlur(&self, first: &str, second: &str);
-    fn TraceCategoryEnabled(&self) -> bool;
-    fn TraceRenderSurfaceReasonCount(&self, name: &str, count: usize);
-    fn TraceScope(&self, name: &str, count: Option<usize>);
-}
-pub type DrawPropertyTrees<C> = PropertyTrees<
-    <C as DrawContext>::Transform,
-    <C as DrawContext>::Filters,
-    <C as DrawContext>::Path,
-    <C as DrawContext>::Surface,
-    <C as DrawContext>::CopyRequest,
->;
+/// The impl LayerTreeImpl's cc::PropertyTrees the draw walk updates.
+pub type DrawPropertyTrees = PropertyTreesFor;
 // Source dependency: components/viz/common/view_transition_element_resource_id.cc:49-56.
 pub fn MatchesToken(
     id: ViewTransitionElementResourceId,
@@ -198,17 +87,14 @@ pub fn MatchesToken(
 /// Narrow live geometry consumed by source LayerVisibleRect (cc:1648-1725).
 /// Splitting this read-only facet avoids manufacturing DrawLayer's unrelated
 /// mutation capabilities when a resident LayerImpl is queried during hit-test.
-pub trait LayerVisibleRectLayer<T: super::layer_tree_impl::ImplTreeTransform> {
-    type Types: LayerTreeTypes<Transform = T>;
+// C2: moves with LayerImpl (impls: LayerImpl's geometry view and any DrawLayer).
+pub trait LayerVisibleRectLayer {
     fn effect_tree_index(&self) -> i32;
     fn clip_tree_index(&self) -> i32;
     fn transform_tree_index(&self) -> i32;
     fn offset_to_transform_parent(&self) -> Vector2dF;
 }
-impl<T: super::layer_tree_impl::ImplTreeTransform, B: LayerTreeTypes<Transform = T>> LayerVisibleRectLayer<T>
-    for dyn DrawLayer<T, Types = B> + '_
-{
-    type Types = B;
+impl LayerVisibleRectLayer for dyn DrawLayer + '_ {
     fn effect_tree_index(&self) -> i32 {
         DrawLayer::effect_tree_index(self)
     }

@@ -19,7 +19,6 @@ use crate::{
     cc::{
         debug::layer_tree_debug_state::LayerTreeDebugState,
         layers::{
-            layer_collections::OwnedLayerImplList,
             render_surface_impl::{
                 PropertyTrees, RenderPass, RenderSurfaceImpl, SurfaceContentContext,
                 SurfaceQueries, Transform,
@@ -32,7 +31,7 @@ use crate::{
 use std::collections::BTreeSet;
 
 /// The impl tree's resident layer list (LayerTreeImpl::layer_list_).
-pub type ImplLayerList = OwnedLayerImplList<super::layer::CompositorLayer>;
+pub type ImplLayerList = crate::runtime::owner_types::LayerList;
 
 // Source: cc/trees/damage_tracker.cc reads these RenderSurfaceImpl members.
 impl DamageSurface<Transform, i32> for RenderSurfaceImpl {
@@ -230,7 +229,7 @@ pub fn AccumulateSurface(
 }
 
 // Source: cc/layers/render_surface_impl.h:188,261; cc/trees/layer_tree_impl.cc:1176-1181.
-impl crate::adapter::layer_tree_impl::LayerTreeRenderSurface<CompositorTypes> for RenderSurfaceImpl {
+impl crate::adapter::layer_tree_impl::LayerTreeRenderSurface for RenderSurfaceImpl {
     fn SetOcclusionInContentSpace(&mut self, occlusion: crate::cc::trees::occlusion::Occlusion<Transform>) {
         self.set_occlusion_in_content_space(&occlusion);
     }

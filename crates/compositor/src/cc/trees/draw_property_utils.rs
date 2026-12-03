@@ -17,6 +17,10 @@ use crate::adapter::{
     property_types::{MaskFilterInfo, ViewTransitionElementResourceId},
 };
 use crate::cc::base::math_util::MathUtil;
+use crate::runtime::draw::DrawContext;
+use crate::runtime::owner_types as cc_types;
+/// gfx::Transform, the concrete transform value of the impl property trees.
+type GfxTransform = cc_types::Transform;
 use std::collections::BTreeMap;
 // The property-tree updates and clip mapping shared with the main
 // LayerTreeHost (UpdatePropertyTrees(LayerTreeHost*)) live with the shared
@@ -28,21 +32,21 @@ pub use layerize_commit::draw_property_utils::{
     ComputeClips, ComputeEffects, ComputeTransforms, ConcatInverseSurfaceContentsScale,
 };
 // Source: cc/trees/draw_property_utils.cc:57-63.
-fn IsRootLayer<C: DrawContext>(context: &C, layer: C::Layer, _main_thread: bool) -> bool {
+fn IsRootLayer(context: &DrawContext<'_>, layer: i32, _main_thread: bool) -> bool {
     // Native overload is selected by the actual context's Layer/LayerImpl
     // family. No Impl owner is required to manufacture a parent pointer.
     context.IsRootLayer(layer)
 }
 
 // Source: cc/trees/draw_property_utils.cc:106-125.
-fn ComputeTargetRectInLocalSpace<C: DrawContext>(
+fn ComputeTargetRectInLocalSpace(
     rect: RectF,
-    p: &DrawPropertyTrees<C>,
+    p: &DrawPropertyTrees,
     target_transform_id: i32,
     local_transform_id: i32,
     target_effect_id: i32,
 ) -> ConditionalClip {
-    let mut transform = C::Transform::default();
+    let mut transform = GfxTransform::default();
     if !p.GetFromTarget(local_transform_id, target_effect_id, &mut transform) {
         return ConditionalClip::default();
     }
@@ -56,8 +60,8 @@ fn ComputeTargetRectInLocalSpace<C: DrawContext>(
     }
 }
 // Source: cc/trees/draw_property_utils.cc:233-350.
-fn ComputeAccumulatedClip<C: DrawContext>(
-    p: &DrawPropertyTrees<C>,
+fn ComputeAccumulatedClip(
+    p: &DrawPropertyTrees,
     include_expanding_clips: bool,
     local_clip_id: i32,
     target_id: i32,
@@ -178,10 +182,10 @@ fn LowestCommonAncestor(a: i32, b: i32, tree: &ClipTree) -> i32 {
     a.id
 }
 // Source: cc/trees/draw_property_utils.cc:372-390.
-fn UpdateRenderSurfaceCommonAncestorClip<C: DrawContext>(
-    context: &C,
-    id: C::Layer,
-    p: &mut DrawPropertyTrees<C>,
+fn UpdateRenderSurfaceCommonAncestorClip(
+    context: &DrawContext<'_>,
+    id: i32,
+    p: &mut DrawPropertyTrees,
 ) {
     let mut surface_id = context.layer(id).render_target(p).expect("target");
     let mut clip_id = context.layer(id).clip_tree_index();
@@ -192,8 +196,8 @@ fn UpdateRenderSurfaceCommonAncestorClip<C: DrawContext>(
                 .GetRenderSurface(surface_id)
                 .expect("surface");
             (
-                surface.common_ancestor_clip_id(p),
-                surface.render_target(p),
+                surface.CommonAncestorClipIdForPropertyTrees(p),
+                surface.render_targetForPropertyTrees(p).expect("source target surface"),
                 surface.EffectTreeIndex(),
             )
         };
@@ -205,7 +209,7 @@ fn UpdateRenderSurfaceCommonAncestorClip<C: DrawContext>(
         p.effect_tree_mutable()
             .GetRenderSurfaceMutable(surface_id)
             .expect("surface")
-            .set_common_ancestor_clip_id(clip_id, own_clip_id);
+            .SetCommonAncestorClipIdForClip(clip_id, own_clip_id);
         let parent_effect = p
             .effect_tree()
             .GetRenderSurface(parent_id)
@@ -218,10 +222,10 @@ fn UpdateRenderSurfaceCommonAncestorClip<C: DrawContext>(
     }
 }
 // Source: cc/trees/draw_property_utils.cc:392-403.
-fn ClearRenderSurfaceCommonAncestorClip<C: DrawContext>(
-    context: &C,
-    id: C::Layer,
-    p: &mut DrawPropertyTrees<C>,
+fn ClearRenderSurfaceCommonAncestorClip(
+    context: &DrawContext<'_>,
+    id: i32,
+    p: &mut DrawPropertyTrees,
 ) {
     let mut surface_id = context.layer(id).render_target(p).expect("target");
     loop {
@@ -232,7 +236,7 @@ fn ClearRenderSurfaceCommonAncestorClip<C: DrawContext>(
                 .expect("surface");
             (
                 surface.has_contributing_layer_that_escapes_clip(),
-                surface.render_target(p),
+                surface.render_targetForPropertyTrees(p).expect("source target surface"),
                 surface.EffectTreeIndex(),
             )
         };
@@ -243,7 +247,7 @@ fn ClearRenderSurfaceCommonAncestorClip<C: DrawContext>(
         p.effect_tree_mutable()
             .GetRenderSurfaceMutable(surface_id)
             .expect("surface")
-            .set_common_ancestor_clip_id(kInvalidPropertyNodeId, own_clip_id);
+            .SetCommonAncestorClipIdForClip(kInvalidPropertyNodeId, own_clip_id);
         let parent_effect = p
             .effect_tree()
             .GetRenderSurface(parent_id)
@@ -256,10 +260,10 @@ fn ClearRenderSurfaceCommonAncestorClip<C: DrawContext>(
     }
 }
 // Source: cc/trees/draw_property_utils.cc:406-418.
-fn TransformNodeForBackfaceVisibility<'a, C: DrawContext>(
-    layer: &dyn DrawLayer<C::Transform, Types = C::Types>,
-    tree: &'a TransformTree<C::Transform>,
-) -> &'a TransformNode<C::Transform> {
+fn TransformNodeForBackfaceVisibility<'a>(
+    layer: &dyn DrawLayer,
+    tree: &'a TransformTree<GfxTransform>,
+) -> &'a TransformNode<GfxTransform> {
     let mut node = tree.Node(layer.transform_tree_index());
     while node.delegates_to_parent_for_backface {
         let parent = tree.Node(node.parent_id);
@@ -271,12 +275,12 @@ fn TransformNodeForBackfaceVisibility<'a, C: DrawContext>(
     node
 }
 // Source: cc/trees/draw_property_utils.cc:420-430.
-fn IsTargetSpaceTransformBackFaceVisible<C: DrawContext>(
-    layer: &dyn DrawLayer<C::Transform, Types = C::Types>,
-    p: &DrawPropertyTrees<C>,
+fn IsTargetSpaceTransformBackFaceVisible(
+    layer: &dyn DrawLayer,
+    p: &DrawPropertyTrees,
 ) -> bool {
-    let node = TransformNodeForBackfaceVisibility::<C>(layer, p.transform_tree());
-    let mut transform = C::Transform::default();
+    let node = TransformNodeForBackfaceVisibility(layer, p.transform_tree());
+    let mut transform = GfxTransform::default();
     p.GetToTarget(
         node.id,
         layer.render_target_effect_tree_index(p),
@@ -285,12 +289,12 @@ fn IsTargetSpaceTransformBackFaceVisible<C: DrawContext>(
     transform.IsBackFaceVisible()
 }
 // Source: cc/trees/draw_property_utils.cc:432-463.
-fn IsTransformToRootOf3DRenderingContextBackFaceVisible<C: DrawContext>(
-    layer: &dyn DrawLayer<C::Transform, Types = C::Types>,
-    p: &DrawPropertyTrees<C>,
+fn IsTransformToRootOf3DRenderingContextBackFaceVisible(
+    layer: &dyn DrawLayer,
+    p: &DrawPropertyTrees,
 ) -> bool {
     let tree = p.transform_tree();
-    let node = TransformNodeForBackfaceVisibility::<C>(layer, tree);
+    let node = TransformNodeForBackfaceVisibility(layer, tree);
     let mut root = node;
     let mut root_id = node.id;
     let sorting_context_id = node.sorting_context_id;
@@ -303,7 +307,7 @@ fn IsTransformToRootOf3DRenderingContextBackFaceVisible<C: DrawContext>(
         root_id = parent_id;
         root = parent;
     }
-    let mut transform = C::Transform::default();
+    let mut transform = GfxTransform::default();
     if node.id != root_id {
         tree.CombineTransformsBetween(node.id, root_id, &mut transform);
     }
@@ -311,10 +315,10 @@ fn IsTransformToRootOf3DRenderingContextBackFaceVisible<C: DrawContext>(
     transform.IsBackFaceVisible()
 }
 // Source: cc/trees/draw_property_utils.cc:465-486.
-fn IsLayerBackFaceVisible<C: DrawContext>(
-    context: &C,
-    layer: &dyn DrawLayer<C::Transform, Types = C::Types>,
-    p: &DrawPropertyTrees<C>,
+fn IsLayerBackFaceVisible(
+    context: &DrawContext<'_>,
+    layer: &dyn DrawLayer,
+    p: &DrawPropertyTrees,
     main_thread: bool,
 ) -> bool {
     if main_thread {
@@ -324,17 +328,17 @@ fn IsLayerBackFaceVisible<C: DrawContext>(
         return false;
     }
     if context.enable_backface_visibility_interop() {
-        IsTransformToRootOf3DRenderingContextBackFaceVisible::<C>(layer, p)
+        IsTransformToRootOf3DRenderingContextBackFaceVisible(layer, p)
     } else {
-        IsTargetSpaceTransformBackFaceVisible::<C>(layer, p)
+        IsTargetSpaceTransformBackFaceVisible(layer, p)
     }
 }
 // Source: cc/trees/draw_property_utils.cc:489-533.
-fn LayerNeedsUpdate<C: DrawContext>(
-    context: &C,
-    layer: &dyn DrawLayer<C::Transform, Types = C::Types>,
+fn LayerNeedsUpdate(
+    context: &DrawContext<'_>,
+    layer: &dyn DrawLayer,
     layer_is_drawn: bool,
-    p: &DrawPropertyTrees<C>,
+    p: &DrawPropertyTrees,
     main_thread: bool,
 ) -> bool {
     compositor_draw::draw_property_policy::LayerNeedsUpdate(
@@ -348,13 +352,13 @@ fn LayerNeedsUpdate<C: DrawContext>(
                 .HasReferenceFilter()
         },
         || layer.should_check_backface_visibility(),
-        || IsLayerBackFaceVisible::<C>(context, layer, p, main_thread),
+        || IsLayerBackFaceVisible(context, layer, p, main_thread),
     )
 }
 // Source: cc/trees/draw_property_utils.cc:535-550.
-fn MainLayerShouldBeSkipped<C: DrawContext>(
-    layer: &dyn DrawLayer<C::Transform, Types = C::Types>,
-    p: &DrawPropertyTrees<C>,
+fn MainLayerShouldBeSkipped(
+    layer: &dyn DrawLayer,
+    p: &DrawPropertyTrees,
 ) -> bool {
     let effect = p.effect_tree().Node(layer.effect_tree_index());
     let node = p.transform_tree().Node(layer.transform_tree_index());
@@ -365,8 +369,8 @@ fn MainLayerShouldBeSkipped<C: DrawContext>(
     )
 }
 // Source: cc/trees/draw_property_utils.cc:552-560.
-fn LayerDrawableContentRect<C: DrawContext>(
-    layer: &dyn DrawLayer<C::Transform, Types = C::Types>,
+fn LayerDrawableContentRect(
+    layer: &dyn DrawLayer,
     bounds: Rect,
     clip: Rect,
 ) -> Rect {
@@ -377,7 +381,7 @@ fn LayerDrawableContentRect<C: DrawContext>(
     )
 }
 // Source: cc/trees/draw_property_utils.cc:562-582.
-fn SetSurfaceIsClipped<C: DrawContext>(p: &mut DrawPropertyTrees<C>, surface_id: i32) {
+fn SetSurfaceIsClipped(p: &mut DrawPropertyTrees, surface_id: i32) {
     let surface = p
         .effect_tree()
         .GetRenderSurface(surface_id)
@@ -388,10 +392,10 @@ fn SetSurfaceIsClipped<C: DrawContext>(p: &mut DrawPropertyTrees<C>, surface_id:
     } else {
         let parent_clip = p
             .effect_tree()
-            .GetRenderSurface(surface.render_target(p))
+            .GetRenderSurface(surface.render_targetForPropertyTrees(p).expect("source target surface"))
             .unwrap()
-            .common_ancestor_clip_id(p);
-        let mut id = surface.common_ancestor_clip_id(p);
+            .CommonAncestorClipIdForPropertyTrees(p);
+        let mut id = surface.CommonAncestorClipIdForPropertyTrees(p);
         while id != parent_clip {
             let node = p.clip_tree().Node(id);
             if node.AppliesLocalClip() {
@@ -407,7 +411,7 @@ fn SetSurfaceIsClipped<C: DrawContext>(p: &mut DrawPropertyTrees<C>, surface_id:
         .SetIsClipped(clipped);
 }
 // Source: cc/trees/draw_property_utils.cc:584-598.
-fn SetSurfaceDrawOpacity<C: DrawContext>(p: &mut DrawPropertyTrees<C>, surface_id: i32) {
+fn SetSurfaceDrawOpacity(p: &mut DrawPropertyTrees, surface_id: i32) {
     let surface = p
         .effect_tree()
         .GetRenderSurface(surface_id)
@@ -437,9 +441,9 @@ fn SetSurfaceDrawOpacity<C: DrawContext>(p: &mut DrawPropertyTrees<C>, surface_i
         .SetDrawOpacity(opacity);
 }
 // Source: cc/trees/draw_property_utils.cc:600-617.
-fn LayerDrawOpacity<C: DrawContext>(
-    layer: &dyn DrawLayer<C::Transform, Types = C::Types>,
-    p: &DrawPropertyTrees<C>,
+fn LayerDrawOpacity(
+    layer: &dyn DrawLayer,
+    p: &DrawPropertyTrees,
 ) -> f32 {
     let Some(target_id) = layer.render_target(p) else {
         return 0.0;
@@ -463,10 +467,10 @@ fn LayerDrawOpacity<C: DrawContext>(
     opacity
 }
 // Source: cc/trees/draw_property_utils.cc:620-628.
-fn ScreenSpaceTransformInternal<C: DrawContext>(
-    layer: &dyn DrawLayer<C::Transform, Types = C::Types>,
-    tree: &TransformTree<C::Transform>,
-) -> C::Transform {
+fn ScreenSpaceTransformInternal(
+    layer: &dyn DrawLayer,
+    tree: &TransformTree<GfxTransform>,
+) -> GfxTransform {
     ScreenSpaceTransformForLayer(
         layer.offset_to_transform_parent(),
         layer.transform_tree_index(),
@@ -475,7 +479,7 @@ fn ScreenSpaceTransformInternal<C: DrawContext>(
 }
 pub use layerize_commit::draw_property_utils::ScreenSpaceTransformForLayer;
 // Source: cc/trees/draw_property_utils.cc:630-655.
-fn SetSurfaceClipRect<C: DrawContext>(p: &mut DrawPropertyTrees<C>, surface_id: i32) {
+fn SetSurfaceClipRect(p: &mut DrawPropertyTrees, surface_id: i32) {
     let surface = p
         .effect_tree()
         .GetRenderSurface(surface_id)
@@ -498,11 +502,11 @@ fn SetSurfaceClipRect<C: DrawContext>(p: &mut DrawPropertyTrees<C>, surface_id: 
             .SetClipRect(rect);
     } else {
         let mut clip =
-            ComputeAccumulatedClip::<C>(p, false, surface.common_ancestor_clip_id(p), target.id);
+            ComputeAccumulatedClip(p, false, surface.CommonAncestorClipIdForPropertyTrees(p), target.id);
         let offset = effects
-            .GetRenderSurface(surface.render_target(p))
+            .GetRenderSurface(surface.render_targetForPropertyTrees(p).expect("source target surface"))
             .unwrap()
-            .pixel_alignment_offset();
+            .pixel_alignment_offset().to_owned();
         clip.clip_rect.Offset(offset.x(), offset.y());
         let rect = ToEnclosingClipRect(clip.clip_rect);
         p.effect_tree_mutable()
@@ -512,37 +516,37 @@ fn SetSurfaceClipRect<C: DrawContext>(p: &mut DrawPropertyTrees<C>, surface_id: 
     }
 }
 // Source: cc/trees/draw_property_utils.cc:657-696.
-fn SetSurfaceDrawTransform<C: DrawContext>(p: &mut DrawPropertyTrees<C>, surface_id: i32) {
+fn SetSurfaceDrawTransform(p: &mut DrawPropertyTrees, surface_id: i32) {
     let surface = p
         .effect_tree()
         .GetRenderSurface(surface_id)
         .expect("surface");
     let transforms = p.transform_tree();
     let effects = p.effect_tree();
-    let node = transforms.Node(surface.TransformTreeIndex(p));
+    let node = transforms.Node(surface.TransformTreeIndexForPropertyTrees(p));
     let effect = effects.Node(surface.EffectTreeIndex());
     if surface.EffectTreeIndex() == kContentsRootPropertyNodeId {
         p.effect_tree_mutable()
             .GetRenderSurfaceMutable(surface_id)
             .expect("surface")
-            .SetDrawTransform(C::Transform::default(), Vector2dF::default());
+            .SetDrawTransform(&GfxTransform::default(), Vector2dF::default());
         return;
     }
-    let mut transform = C::Transform::default();
+    let mut transform = GfxTransform::default();
     let target = effects.Node(effect.target_id);
     p.GetToTarget(node.id, target.id, &mut transform);
     ConcatInverseSurfaceContentsScale(effect, &mut transform);
     let mut offset = Vector2dF::default();
     transform.PostTranslate(
         effects
-            .GetRenderSurface(surface.render_target(p))
+            .GetRenderSurface(surface.render_targetForPropertyTrees(p).expect("source target surface"))
             .unwrap()
-            .pixel_alignment_offset(),
+            .pixel_alignment_offset().to_owned(),
     );
     if effect.render_surface_reason
         != RenderSurfaceReason::k2DScaleTransformWithCompositedDescendants
     {
-        if let Some(alignment) = PixelAlignmentOffset(&surface.screen_space_transform(), &transform)
+        if let Some(alignment) = PixelAlignmentOffset(surface.screen_space_transform(), &transform)
         {
             offset = alignment;
             transform.Translate(-offset.x(), -offset.y());
@@ -551,12 +555,12 @@ fn SetSurfaceDrawTransform<C: DrawContext>(p: &mut DrawPropertyTrees<C>, surface
     p.effect_tree_mutable()
         .GetRenderSurfaceMutable(surface_id)
         .expect("surface")
-        .SetDrawTransform(transform, offset);
+        .SetDrawTransform(&transform, offset);
 }
 // Source: cc/trees/draw_property_utils.cc:699-708.
-fn LayerClipRect<C: DrawContext>(
-    p: &DrawPropertyTrees<C>,
-    layer: &dyn DrawLayer<C::Transform, Types = C::Types>,
+fn LayerClipRect(
+    p: &DrawPropertyTrees,
+    layer: &dyn DrawLayer,
 ) -> ConditionalClip {
     let effect = p.effect_tree().Node(layer.effect_tree_index());
     let target = if effect.HasRenderSurface() {
@@ -564,11 +568,11 @@ fn LayerClipRect<C: DrawContext>(
     } else {
         p.effect_tree().Node(effect.target_id)
     };
-    ComputeAccumulatedClip::<C>(p, false, layer.clip_tree_index(), target.id)
+    ComputeAccumulatedClip(p, false, layer.clip_tree_index(), target.id)
 }
 // Source: cc/trees/draw_property_utils.cc:710-779.
-fn GetMaskFilterInfoPair<C: DrawContext>(
-    p: &DrawPropertyTrees<C>,
+fn GetMaskFilterInfoPair(
+    p: &DrawPropertyTrees,
     effect_tree_index: i32,
     for_render_surface: bool,
 ) -> (MaskFilterInfo, bool) {
@@ -608,7 +612,7 @@ fn GetMaskFilterInfoPair<C: DrawContext>(
     if let Some(clip_id) = node.mask_filter_info.clip_id {
         transform_id = p.clip_tree().Node(clip_id).transform_id;
     }
-    let mut transform = C::Transform::default();
+    let mut transform = GfxTransform::default();
     if !p.GetToTarget(transform_id, target_id, &mut transform) {
         return empty();
     }
@@ -619,15 +623,15 @@ fn GetMaskFilterInfoPair<C: DrawContext>(
     }
     result
 }
-struct RenderTargetUpdateAdapter<'a, C: DrawContext> {
-    context: &'a C,
-    p: &'a mut DrawPropertyTrees<C>,
+struct RenderTargetUpdateAdapter<'a, 'c> {
+    context: &'a DrawContext<'c>,
+    p: &'a mut DrawPropertyTrees,
 }
 
-impl<C: DrawContext> compositor_tree_sync::render_target_update::RenderTargetUpdateContext
-    for RenderTargetUpdateAdapter<'_, C>
+impl compositor_tree_sync::render_target_update::RenderTargetUpdateContext
+    for RenderTargetUpdateAdapter<'_, '_>
 {
-    type Layer = C::Layer;
+    type Layer = i32;
     type Resource = ViewTransitionElementResourceId;
 
     fn root_effect_id(&self) -> i32 {
@@ -718,67 +722,67 @@ impl<C: DrawContext> compositor_tree_sync::render_target_update::RenderTargetUpd
 }
 
 // Source: cc/trees/draw_property_utils.cc:781-856.
-fn UpdateRenderTarget<C: DrawContext>(context: &C, p: &mut DrawPropertyTrees<C>) {
+fn UpdateRenderTarget(context: &DrawContext<'_>, p: &mut DrawPropertyTrees) {
     let mut adapter = RenderTargetUpdateAdapter { context, p };
     compositor_tree_sync::render_target_update::UpdateRenderTargets(&mut adapter);
 }
 // Source: cc/trees/draw_property_utils.cc:887-907.
-fn ComputeSurfaceDrawProperties<C: DrawContext>(p: &mut DrawPropertyTrees<C>, surface_id: i32) {
-    SetSurfaceIsClipped::<C>(p, surface_id);
-    SetSurfaceDrawOpacity::<C>(p, surface_id);
+fn ComputeSurfaceDrawProperties(p: &mut DrawPropertyTrees, surface_id: i32) {
+    SetSurfaceIsClipped(p, surface_id);
+    SetSurfaceDrawOpacity(p, surface_id);
     let (transform_id, effect_id) = {
         let surface = p
             .effect_tree()
             .GetRenderSurface(surface_id)
             .expect("surface");
-        (surface.TransformTreeIndex(p), surface.EffectTreeIndex())
+        (surface.TransformTreeIndexForPropertyTrees(p), surface.EffectTreeIndex())
     };
     let screen = p.ToScreenSpaceTransformWithoutSurfaceContentsScale(transform_id, effect_id);
     p.effect_tree_mutable()
         .GetRenderSurfaceMutable(surface_id)
         .expect("surface")
-        .SetScreenSpaceTransform(screen);
-    SetSurfaceDrawTransform::<C>(p, surface_id);
-    let mut pair = GetMaskFilterInfoPair::<C>(p, effect_id, true);
-    let mut transform = C::Transform::default();
+        .SetScreenSpaceTransform(&screen);
+    SetSurfaceDrawTransform(p, surface_id);
+    let mut pair = GetMaskFilterInfoPair(p, effect_id, true);
+    let mut transform = GfxTransform::default();
     transform.Translate(
         p.effect_tree()
             .GetRenderSurface(
                 p.effect_tree()
                     .GetRenderSurface(surface_id)
                     .expect("surface")
-                    .render_target(p),
+                    .render_targetForPropertyTrees(p).expect("source target surface"),
             )
             .unwrap()
-            .pixel_alignment_offset()
+            .pixel_alignment_offset().to_owned()
             .x(),
         p.effect_tree()
             .GetRenderSurface(
                 p.effect_tree()
                     .GetRenderSurface(surface_id)
                     .expect("surface")
-                    .render_target(p),
+                    .render_targetForPropertyTrees(p).expect("source target surface"),
             )
             .unwrap()
-            .pixel_alignment_offset()
+            .pixel_alignment_offset().to_owned()
             .y(),
     );
     transform.ApplyMaskFilterInfo(&mut pair.0);
     p.effect_tree_mutable()
         .GetRenderSurfaceMutable(surface_id)
         .expect("surface")
-        .SetMaskFilterInfo(pair.0, pair.1);
-    SetSurfaceClipRect::<C>(p, surface_id);
+        .SetMaskFilterInfo(&pair.0, pair.1);
+    SetSurfaceClipRect(p, surface_id);
 }
 // Source: cc/trees/draw_property_utils.cc:1011-1031.
-fn SkipForInvertibility<C: DrawContext>(
-    layer: &dyn DrawLayer<C::Transform, Types = C::Types>,
-    p: &DrawPropertyTrees<C>,
+fn SkipForInvertibility(
+    layer: &dyn DrawLayer,
+    p: &DrawPropertyTrees,
 ) -> bool {
     let transform = p.transform_tree().Node(layer.transform_tree_index());
     let effect = p.effect_tree().Node(layer.effect_tree_index());
     let non_root = effect.closest_ancestor_with_copy_request_id > kContentsRootPropertyNodeId;
-    let mut from_target = C::Transform::default();
+    let mut from_target = GfxTransform::default();
     if non_root {
         !p.GetFromTarget(
             layer.transform_tree_index(),
@@ -790,19 +794,19 @@ fn SkipForInvertibility<C: DrawContext>(
     }
 }
 // Source: cc/trees/draw_property_utils.cc:1033-1049.
-fn ComputeLayerDrawTransforms<C: DrawContext>(
-    context: &mut C,
-    id: C::Layer,
-    p: &DrawPropertyTrees<C>,
+fn ComputeLayerDrawTransforms(
+    context: &mut DrawContext<'_>,
+    id: i32,
+    p: &DrawPropertyTrees,
 ) {
     let (screen, target, animating, pair) = {
         let layer = context.layer(id);
         let node = p.transform_tree().Node(layer.transform_tree_index());
         (
-            ScreenSpaceTransformInternal::<C>(layer, p.transform_tree()),
-            DrawTransform::<C>(layer, p),
+            ScreenSpaceTransformInternal(layer, p.transform_tree()),
+            DrawTransform(layer, p),
             node.to_screen_is_potentially_animated,
-            GetMaskFilterInfoPair::<C>(p, layer.effect_tree_index(), false),
+            GetMaskFilterInfoPair(p, layer.effect_tree_index(), false),
         )
     };
     let layer = context.layer_mut(id);
@@ -812,23 +816,23 @@ fn ComputeLayerDrawTransforms<C: DrawContext>(
     layer.SetMaskFilterInfo(pair.0, pair.1);
 }
 // Source: cc/trees/draw_property_utils.cc:1051-1055.
-fn ComputeLayerDrawOpacity<C: DrawContext>(
-    context: &mut C,
-    id: C::Layer,
-    p: &DrawPropertyTrees<C>,
+fn ComputeLayerDrawOpacity(
+    context: &mut DrawContext<'_>,
+    id: i32,
+    p: &DrawPropertyTrees,
 ) {
-    let opacity = LayerDrawOpacity::<C>(context.layer(id), p);
+    let opacity = LayerDrawOpacity(context.layer(id), p);
     context.layer_mut(id).SetDrawOpacity(opacity);
 }
 // Source: cc/trees/draw_property_utils.cc:1057-1066.
-fn ComputeLayerClipAndVisibleRect<C: DrawContext>(
-    context: &mut C,
-    id: C::Layer,
-    p: &DrawPropertyTrees<C>,
+fn ComputeLayerClipAndVisibleRect(
+    context: &mut DrawContext<'_>,
+    id: i32,
+    p: &DrawPropertyTrees,
 ) {
     let clip = {
         let layer = context.layer(id);
-        LayerClipRect::<C>(p, layer)
+        LayerClipRect(p, layer)
     };
     {
         // LayerVisibleRect reads both of these values. Chromium deliberately
@@ -840,15 +844,15 @@ fn ComputeLayerClipAndVisibleRect<C: DrawContext>(
     }
     let visible = {
         let layer = context.layer(id);
-        LayerVisibleRect::<C>(layer, layer.bounds(p), Some(p))
+        LayerVisibleRect(layer, layer.bounds(p), Some(p))
     };
     context.layer_mut(id).SetVisibleLayerRect(visible);
 }
 // Source: cc/trees/draw_property_utils.cc:1068-1082.
-fn ComputeLayerDrawableContentRect<C: DrawContext>(
-    context: &mut C,
-    id: C::Layer,
-    p: &DrawPropertyTrees<C>,
+fn ComputeLayerDrawableContentRect(
+    context: &mut DrawContext<'_>,
+    id: i32,
+    p: &DrawPropertyTrees,
 ) {
     let layer = context.layer(id);
     let only_visible = p
@@ -860,21 +864,21 @@ fn ComputeLayerDrawableContentRect<C: DrawContext>(
         bounds = Rect::new(0, 0, layer.bounds(p).width(), layer.bounds(p).height());
     }
     let visible = MathUtil::MapEnclosingClippedRect(&layer.target_space_transform(p), bounds);
-    let visible = LayerDrawableContentRect::<C>(layer, visible, layer.clip_rect());
+    let visible = LayerDrawableContentRect(layer, visible, layer.clip_rect());
     context.layer_mut(id).SetVisibleDrawableContentRect(visible);
 }
 // Source: cc/trees/draw_property_utils.cc:1084-1139.
-fn AdjustLayerDrawPropertiesForPixelAlignmentOffset<C: DrawContext>(
-    context: &mut C,
-    id: C::Layer,
-    p: &DrawPropertyTrees<C>,
+fn AdjustLayerDrawPropertiesForPixelAlignmentOffset(
+    context: &mut DrawContext<'_>,
+    id: i32,
+    p: &DrawPropertyTrees,
 ) {
     let layer = context.layer(id);
     let mut offset = p
         .effect_tree()
         .GetRenderSurface(layer.render_target(p).unwrap())
         .unwrap()
-        .pixel_alignment_offset();
+        .pixel_alignment_offset().to_owned();
     if offset.IsZero() {
         return;
     }
@@ -887,10 +891,10 @@ fn AdjustLayerDrawPropertiesForPixelAlignmentOffset<C: DrawContext>(
     }
     let mut transform = layer.target_space_transform(p);
     transform.PostTranslate(offset);
-    let mut translation = C::Transform::default();
+    let mut translation = GfxTransform::default();
     translation.Translate(offset.x(), offset.y());
     let clip = if layer.is_clipped() {
-        let mut clip = LayerClipRect::<C>(p, layer);
+        let mut clip = LayerClipRect(p, layer);
         assert!(clip.is_clipped);
         clip.clip_rect.Offset(offset.x(), offset.y());
         Some(ToEnclosingClipRect(clip.clip_rect))
@@ -903,17 +907,17 @@ fn AdjustLayerDrawPropertiesForPixelAlignmentOffset<C: DrawContext>(
     if let Some(clip) = clip {
         layer.SetClipRect(clip);
     }
-    ComputeLayerDrawableContentRect::<C>(context, id, p);
+    ComputeLayerDrawableContentRect(context, id, p);
 }
-struct InitialRenderSurfaceAdapter<'a, C: DrawContext> {
-    context: &'a mut C,
-    p: &'a mut DrawPropertyTrees<C>,
+struct InitialRenderSurfaceAdapter<'a, 'c> {
+    context: &'a mut DrawContext<'c>,
+    p: &'a mut DrawPropertyTrees,
 }
 
-impl<C: DrawContext> compositor_draw::initial_render_surface_list::InitialRenderSurfaceContext
-    for InitialRenderSurfaceAdapter<'_, C>
+impl compositor_draw::initial_render_surface_list::InitialRenderSurfaceContext
+    for InitialRenderSurfaceAdapter<'_, '_>
 {
-    type Layer = C::Layer;
+    type Layer = i32;
     type Resource = ViewTransitionElementResourceId;
 
     fn effect_node_count(&self) -> i32 {
@@ -945,7 +949,7 @@ impl<C: DrawContext> compositor_draw::initial_render_surface_list::InitialRender
         let resource = effect.view_transition_element_resource_id;
         compositor_draw::initial_render_surface_list::SurfaceDescriptor {
             effect_id: surface.EffectTreeIndex(),
-            target_id: surface.render_target(self.p),
+            target_id: surface.render_targetForPropertyTrees(self.p).expect("source target surface"),
             view_transition_target_id: (effect.view_transition_target_id != kInvalidPropertyNodeId)
                 .then_some(effect.view_transition_target_id),
             has_valid_view_transition_resource: resource.IsValid(),
@@ -990,7 +994,7 @@ impl<C: DrawContext> compositor_draw::initial_render_surface_list::InitialRender
     }
 
     fn compute_surface_draw_properties(&mut self, id: i32) {
-        ComputeSurfaceDrawProperties::<C>(self.p, id);
+        ComputeSurfaceDrawProperties(self.p, id);
     }
 
     fn surface_copy_output_required(&self, id: i32) -> bool {
@@ -998,7 +1002,7 @@ impl<C: DrawContext> compositor_draw::initial_render_surface_list::InitialRender
             .effect_tree()
             .GetRenderSurface(id)
             .expect("surface")
-            .CopyOfOutputRequired(self.p)
+            .CopyOfOutputRequiredForPropertyTrees(self.p)
     }
 
     fn allow_undamaged_nonroot_render_pass_to_skip(&self) -> bool {
@@ -1010,7 +1014,7 @@ impl<C: DrawContext> compositor_draw::initial_render_surface_list::InitialRender
             .effect_tree()
             .GetRenderSurface(id)
             .expect("surface")
-            .IsUnbounded(self.p, self.context.enable_unbounded_element())
+            .IsUnboundedForPropertyTrees(self.p, self.context.enable_unbounded_element())
     }
 
     fn nearest_occlusion_immune_ancestor(&self, id: i32) -> Option<i32> {
@@ -1054,12 +1058,12 @@ impl<C: DrawContext> compositor_draw::initial_render_surface_list::InitialRender
         let transform_id = layer.transform_tree_index();
         compositor_draw::initial_render_surface_list::LayerEligibility {
             is_root: self.context.IsRootLayer(id),
-            skip_draw: LayerShouldBeSkippedForDrawPropertiesComputation::<C>(
+            skip_draw: LayerShouldBeSkippedForDrawPropertiesComputation(
                 self.context,
                 layer,
                 self.p,
             ),
-            skip_invertibility: SkipForInvertibility::<C>(layer, self.p),
+            skip_invertibility: SkipForInvertibility(layer, self.p),
             will_change_transform: transform_id != kInvalidPropertyNodeId
                 && self
                     .p
@@ -1085,7 +1089,7 @@ impl<C: DrawContext> compositor_draw::initial_render_surface_list::InitialRender
         compositor_draw::initial_render_surface_list::LayerDrawCandidate {
             target_id: layer.render_target(self.p).unwrap(),
             view_transition_resource: resource.IsValid().then_some(resource),
-            needs_update: LayerNeedsUpdate::<C>(
+            needs_update: LayerNeedsUpdate(
                 self.context,
                 layer,
                 self.p.effect_tree().Node(effect_id).is_drawn,
@@ -1096,7 +1100,7 @@ impl<C: DrawContext> compositor_draw::initial_render_surface_list::InitialRender
     }
 
     fn adjust_layer_for_pixel_alignment(&mut self, layer: Self::Layer) {
-        AdjustLayerDrawPropertiesForPixelAlignmentOffset::<C>(self.context, layer, self.p);
+        AdjustLayerDrawPropertiesForPixelAlignmentOffset(self.context, layer, self.p);
     }
 
     fn set_layer_contributes_to_drawn_surface(&mut self, layer: Self::Layer, value: bool) {
@@ -1136,7 +1140,7 @@ impl<C: DrawContext> compositor_draw::initial_render_surface_list::InitialRender
     ) -> compositor_draw::initial_render_surface_list::CaptureSurfaceDescriptor {
         let surface = self.p.effect_tree().GetRenderSurface(id).unwrap();
         compositor_draw::initial_render_surface_list::CaptureSurfaceDescriptor {
-            target_id: surface.render_target(self.p),
+            target_id: surface.render_targetForPropertyTrees(self.p).expect("source target surface"),
             has_valid_resource: self
                 .p
                 .effect_tree()
@@ -1154,7 +1158,7 @@ impl<C: DrawContext> compositor_draw::initial_render_surface_list::InitialRender
         let surface = self.p.effect_tree().GetRenderSurface(id).unwrap();
         compositor_draw::initial_render_surface_list::CaptureChainSurface {
             effect_id: surface.EffectTreeIndex(),
-            target_id: surface.render_target(self.p),
+            target_id: surface.render_targetForPropertyTrees(self.p).expect("source target surface"),
             has_capture_contributions: surface.has_view_transition_capture_contributions(),
         }
     }
@@ -1169,11 +1173,11 @@ impl<C: DrawContext> compositor_draw::initial_render_surface_list::InitialRender
 }
 
 // Source: cc/trees/draw_property_utils.cc:909-1009,1141-1262.
-fn ComputeInitialRenderSurfaceList<C: DrawContext>(
-    context: &mut C,
-    p: &mut DrawPropertyTrees<C>,
+fn ComputeInitialRenderSurfaceList(
+    context: &mut DrawContext<'_>,
+    p: &mut DrawPropertyTrees,
     list: &mut Vec<i32>,
-    content_layers: &mut BTreeMap<ViewTransitionElementResourceId, C::Layer>,
+    content_layers: &mut BTreeMap<ViewTransitionElementResourceId, i32>,
 ) {
     let mut adapter = InitialRenderSurfaceAdapter { context, p };
     let result =
@@ -1181,16 +1185,16 @@ fn ComputeInitialRenderSurfaceList<C: DrawContext>(
     list.extend_from_slice(&result.surface_list);
     content_layers.extend(result.content_layers);
 }
-struct SurfaceContentRectAdapter<'a, C: DrawContext> {
-    context: &'a mut C,
-    p: &'a mut DrawPropertyTrees<C>,
+struct SurfaceContentRectAdapter<'a, 'c> {
+    context: &'a mut DrawContext<'c>,
+    p: &'a mut DrawPropertyTrees,
     max_texture_size: i32,
-    content_layers: &'a BTreeMap<ViewTransitionElementResourceId, C::Layer>,
+    content_layers: &'a BTreeMap<ViewTransitionElementResourceId, i32>,
     content_rects: &'a mut Vec<(ViewTransitionElementResourceId, RectF)>,
 }
 
-impl<C: DrawContext> compositor_draw::render_surface_content::RenderSurfaceContentContext
-    for SurfaceContentRectAdapter<'_, C>
+impl compositor_draw::render_surface_content::RenderSurfaceContentContext
+    for SurfaceContentRectAdapter<'_, '_>
 {
     type Resource = ViewTransitionElementResourceId;
     type ContentRect = Rect;
@@ -1210,7 +1214,7 @@ impl<C: DrawContext> compositor_draw::render_surface_content::RenderSurfaceConte
             .effect_tree_mutable()
             .GetRenderSurfaceMutable(id)
             .unwrap()
-            .SetContentRectToViewport(viewport_clip);
+            .SetContentRectToViewportForClip(viewport_clip);
     }
 
     fn calculate_surface_content_rect(&mut self, id: i32) {
@@ -1226,7 +1230,7 @@ impl<C: DrawContext> compositor_draw::render_surface_content::RenderSurfaceConte
             .effect_tree()
             .GetRenderSurface(id)
             .unwrap()
-            .render_target(self.p)
+            .render_targetForPropertyTrees(self.p).expect("source target surface")
     }
 
     fn target_is_surface_list_member(&self, target_id: i32) -> bool {
@@ -1267,7 +1271,7 @@ impl<C: DrawContext> compositor_draw::render_surface_content::RenderSurfaceConte
             surface.content_rect()
         };
         surface
-            .SurfaceScale(self.p)
+            .SurfaceScaleForPropertyTrees(self.p)
             .InverseOrIdentity()
             .MapRectInt(output)
     }
@@ -1296,12 +1300,12 @@ impl<C: DrawContext> compositor_draw::render_surface_content::RenderSurfaceConte
 }
 
 // Source: cc/trees/draw_property_utils.cc:1264-1327.
-fn ComputeSurfaceContentRects<C: DrawContext>(
-    context: &mut C,
-    p: &mut DrawPropertyTrees<C>,
+fn ComputeSurfaceContentRects(
+    context: &mut DrawContext<'_>,
+    p: &mut DrawPropertyTrees,
     list: &[i32],
     max_texture_size: i32,
-    content_layers: &BTreeMap<ViewTransitionElementResourceId, C::Layer>,
+    content_layers: &BTreeMap<ViewTransitionElementResourceId, i32>,
     content_rects: &mut Vec<(ViewTransitionElementResourceId, RectF)>,
 ) {
     let mut adapter = SurfaceContentRectAdapter {
@@ -1314,9 +1318,9 @@ fn ComputeSurfaceContentRects<C: DrawContext>(
     compositor_draw::render_surface_content::ComputeSurfaceContentRects(&mut adapter, list);
 }
 // Source: cc/trees/draw_property_utils.cc:1329-1385.
-fn ComputeListOfNonEmptySurfaces<C: DrawContext>(
-    context: &mut C,
-    p: &mut DrawPropertyTrees<C>,
+fn ComputeListOfNonEmptySurfaces(
+    context: &mut DrawContext<'_>,
+    p: &mut DrawPropertyTrees,
     initial: &[i32],
     final_list: &mut Vec<i32>,
 ) {
@@ -1330,7 +1334,7 @@ fn ComputeListOfNonEmptySurfaces<C: DrawContext>(
         .map(|&id| {
             let surface = p.effect_tree().GetRenderSurface(id).unwrap();
             let surface_effect = surface.EffectTreeIndex();
-            let target_id = surface.render_target(p);
+            let target_id = surface.render_targetForPropertyTrees(p).expect("source target surface");
             let content_is_empty = surface.content_rect().IsEmpty();
             let is_root = surface_effect == kContentsRootPropertyNodeId;
             RenderSurfacePruneCandidate {
@@ -1347,7 +1351,7 @@ fn ComputeListOfNonEmptySurfaces<C: DrawContext>(
                     .GetRenderSurface(target_id)
                     .unwrap()
                     .is_render_surface_list_member(),
-                copy_output_required: surface.CopyOfOutputRequired(p),
+                copy_output_required: surface.CopyOfOutputRequiredForPropertyTrees(p),
             }
         })
         .collect::<Vec<_>>();
@@ -1398,17 +1402,17 @@ fn ComputeListOfNonEmptySurfaces<C: DrawContext>(
     final_list.extend_from_slice(&plan.final_surfaces);
 }
 // Source: cc/trees/draw_property_utils.cc:1387-1417.
-fn CalculateRenderSurfaceLayerList<C: DrawContext>(
-    context: &mut C,
-    p: &mut DrawPropertyTrees<C>,
+fn CalculateRenderSurfaceLayerList(
+    context: &mut DrawContext<'_>,
+    p: &mut DrawPropertyTrees,
     list: &mut Vec<i32>,
     max_texture_size: i32,
 ) {
     let mut initial = Vec::new();
     let mut content_rects = Vec::new();
     let mut content_layers = BTreeMap::new();
-    ComputeInitialRenderSurfaceList::<C>(context, p, &mut initial, &mut content_layers);
-    ComputeSurfaceContentRects::<C>(
+    ComputeInitialRenderSurfaceList(context, p, &mut initial, &mut content_layers);
+    ComputeSurfaceContentRects(
         context,
         p,
         &initial,
@@ -1416,15 +1420,15 @@ fn CalculateRenderSurfaceLayerList<C: DrawContext>(
         &content_layers,
         &mut content_rects,
     );
-    ComputeListOfNonEmptySurfaces::<C>(context, p, &initial, list);
+    ComputeListOfNonEmptySurfaces(context, p, &initial, list);
     for (id, rect) in content_rects {
         context.SetViewTransitionContentRect(id, rect);
     }
 }
 // Source: cc/trees/draw_property_utils.cc:1419-1447.
-fn RecordRenderSurfaceReasonsForTracing<C: DrawContext>(
-    context: &C,
-    p: &DrawPropertyTrees<C>,
+fn RecordRenderSurfaceReasonsForTracing(
+    context: &DrawContext<'_>,
+    p: &DrawPropertyTrees,
     list: &[i32],
 ) {
     if !context.TraceCategoryEnabled() || list.len() <= 1 {
@@ -1474,64 +1478,61 @@ const ALL_RENDER_SURFACE_REASONS: [RenderSurfaceReason; RenderSurfaceReason::kTe
     RenderSurfaceReason::kUnboundedElement,
 ];
 // Source: cc/trees/draw_property_utils.cc:1449-1465.
-struct VisibleLayerDrawAdapter<'a, C: DrawContext> {
-    context: &'a mut C,
-    p: &'a mut DrawPropertyTrees<C>,
+struct VisibleLayerDrawAdapter<'a, 'c> {
+    context: &'a mut DrawContext<'c>,
+    p: &'a mut DrawPropertyTrees,
 }
 
-impl<C: DrawContext> compositor_draw::draw_property_walk::VisibleLayerDrawContext
-    for VisibleLayerDrawAdapter<'_, C>
+impl compositor_draw::draw_property_walk::VisibleLayerDrawContext
+    for VisibleLayerDrawAdapter<'_, '_>
 {
-    type Layer = C::Layer;
+    type Layer = i32;
 
     fn compute_draw_transforms(&mut self, layer: Self::Layer) {
-        ComputeLayerDrawTransforms::<C>(self.context, layer, self.p);
+        ComputeLayerDrawTransforms(self.context, layer, self.p);
     }
 
     fn clear_render_surface_common_ancestor_clip(&mut self, layer: Self::Layer) {
-        ClearRenderSurfaceCommonAncestorClip::<C>(self.context, layer, self.p);
+        ClearRenderSurfaceCommonAncestorClip(self.context, layer, self.p);
     }
 
     fn compute_draw_opacity(&mut self, layer: Self::Layer) {
-        ComputeLayerDrawOpacity::<C>(self.context, layer, self.p);
+        ComputeLayerDrawOpacity(self.context, layer, self.p);
     }
 
     fn update_render_surface_common_ancestor_clip(&mut self, layer: Self::Layer) {
-        UpdateRenderSurfaceCommonAncestorClip::<C>(self.context, layer, self.p);
+        UpdateRenderSurfaceCommonAncestorClip(self.context, layer, self.p);
     }
 
     fn compute_clip_and_visible_rect(&mut self, layer: Self::Layer) {
-        ComputeLayerClipAndVisibleRect::<C>(self.context, layer, self.p);
+        ComputeLayerClipAndVisibleRect(self.context, layer, self.p);
     }
 
     fn compute_drawable_content_rect(&mut self, layer: Self::Layer) {
-        ComputeLayerDrawableContentRect::<C>(self.context, layer, self.p);
+        ComputeLayerDrawableContentRect(self.context, layer, self.p);
     }
 }
 
-fn ComputeDrawPropertiesOfVisibleLayers<C: DrawContext>(
-    context: &mut C,
-    list: &[C::Layer],
-    p: &mut DrawPropertyTrees<C>,
+fn ComputeDrawPropertiesOfVisibleLayers(
+    context: &mut DrawContext<'_>,
+    list: &[i32],
+    p: &mut DrawPropertyTrees,
 ) {
     let mut adapter = VisibleLayerDrawAdapter { context, p };
     compositor_draw::draw_property_walk::ComputeDrawPropertiesOfVisibleLayers(&mut adapter, list);
 }
 // Source: cc/trees/draw_property_utils.cc:1469-1479.
 #[cfg(debug_assertions)]
-fn NodeMayContainBackdropBlurFilter<
-    F: DrawFilters,
-    P: crate::adapter::property_types::PropertyPath,
->(
-    node: &EffectNode<F, P>,
+fn NodeMayContainBackdropBlurFilter(
+    node: &EffectNode<cc_types::Filters, cc_types::Path>,
 ) -> bool {
     compositor_draw::draw_property_policy::MayContainBackdropBlurFilter(node.render_surface_reason)
 }
 // Source: cc/trees/draw_property_utils.h:82-84; cc/trees/draw_property_utils.cc:1484-1518.
-pub fn LayerShouldBeSkippedForDrawPropertiesComputation<C: DrawContext>(
-    context: &C,
-    layer: &dyn DrawLayer<C::Transform, Types = C::Types>,
-    p: &DrawPropertyTrees<C>,
+pub fn LayerShouldBeSkippedForDrawPropertiesComputation(
+    context: &DrawContext<'_>,
+    layer: &dyn DrawLayer,
+    p: &DrawPropertyTrees,
 ) -> bool {
     let tree = p.effect_tree();
     let id = layer.effect_tree_index();
@@ -1548,28 +1549,28 @@ pub fn LayerShouldBeSkippedForDrawPropertiesComputation<C: DrawContext>(
         context.enable_backface_visibility_interop(),
         layer.should_check_backface_visibility(),
         effect.hidden_by_backface_visibility,
-        || IsLayerBackFaceVisible::<C>(context, layer, p, false),
+        || IsLayerBackFaceVisible(context, layer, p, false),
     )
     .is_some()
 }
 // Source: cc/trees/draw_property_utils.cc:1520-1523.
-pub fn IsLayerBackFaceVisibleForTesting<C: DrawContext>(
-    context: &C,
-    layer: &dyn DrawLayer<C::Transform, Types = C::Types>,
-    p: &DrawPropertyTrees<C>,
+pub fn IsLayerBackFaceVisibleForTesting(
+    context: &DrawContext<'_>,
+    layer: &dyn DrawLayer,
+    p: &DrawPropertyTrees,
 ) -> bool {
-    IsLayerBackFaceVisible::<C>(context, layer, p, false)
+    IsLayerBackFaceVisible(context, layer, p, false)
 }
 // Source: cc/trees/draw_property_utils.h:54-55; cc/trees/draw_property_utils.cc:1535-1551.
-struct LayerUpdateListAdapter<'a, C: DrawContext> {
-    context: &'a C,
-    p: &'a DrawPropertyTrees<C>,
+struct LayerUpdateListAdapter<'a, 'c> {
+    context: &'a DrawContext<'c>,
+    p: &'a DrawPropertyTrees,
 }
 
-impl<C: DrawContext> compositor_draw::draw_property_walk::LayerUpdateListContext
-    for LayerUpdateListAdapter<'_, C>
+impl compositor_draw::draw_property_walk::LayerUpdateListContext
+    for LayerUpdateListAdapter<'_, '_>
 {
-    type Layer = C::Layer;
+    type Layer = i32;
 
     fn layer_count(&self) -> usize {
         self.context.layer_count()
@@ -1586,15 +1587,15 @@ impl<C: DrawContext> compositor_draw::draw_property_walk::LayerUpdateListContext
     }
 
     fn is_root_layer(&self, layer: Self::Layer, main_thread: bool) -> bool {
-        IsRootLayer::<C>(self.context, layer, main_thread)
+        IsRootLayer(self.context, layer, main_thread)
     }
 
     fn should_skip_layer(&self, layer: Self::Layer, main_thread: bool) -> bool {
         let layer = self.context.layer(layer);
         if main_thread {
-            MainLayerShouldBeSkipped::<C>(layer, self.p)
+            MainLayerShouldBeSkipped(layer, self.p)
         } else {
-            LayerShouldBeSkippedForDrawPropertiesComputation::<C>(self.context, layer, self.p)
+            LayerShouldBeSkippedForDrawPropertiesComputation(self.context, layer, self.p)
         }
     }
 
@@ -1605,14 +1606,14 @@ impl<C: DrawContext> compositor_draw::draw_property_walk::LayerUpdateListContext
             .effect_tree()
             .Node(layer.effect_tree_index())
             .is_drawn;
-        LayerNeedsUpdate::<C>(self.context, layer, drawn, self.p, main_thread)
+        LayerNeedsUpdate(self.context, layer, drawn, self.p, main_thread)
     }
 }
 
-pub fn FindMainLayersThatNeedUpdates<C: DrawContext>(
-    context: &C,
-    p: &DrawPropertyTrees<C>,
-    list: &mut Vec<C::Layer>,
+pub fn FindMainLayersThatNeedUpdates(
+    context: &DrawContext<'_>,
+    p: &DrawPropertyTrees,
+    list: &mut Vec<i32>,
 ) {
     let adapter = LayerUpdateListAdapter { context, p };
     let (updates, _) =
@@ -1620,10 +1621,10 @@ pub fn FindMainLayersThatNeedUpdates<C: DrawContext>(
     list.extend(updates);
 }
 // Source: cc/trees/draw_property_utils.h:54-55; cc/trees/draw_property_utils.cc:1553-1574.
-pub fn FindLayersThatNeedUpdates<C: DrawContext>(
-    context: &C,
-    p: &DrawPropertyTrees<C>,
-    list: &mut Vec<C::Layer>,
+pub fn FindLayersThatNeedUpdates(
+    context: &DrawContext<'_>,
+    p: &DrawPropertyTrees,
+    list: &mut Vec<i32>,
 ) {
     let adapter = LayerUpdateListAdapter { context, p };
     let (updates, _) =
@@ -1631,13 +1632,13 @@ pub fn FindLayersThatNeedUpdates<C: DrawContext>(
     list.extend(updates);
 }
 // Source: cc/trees/draw_property_utils.h:48-48; cc/trees/draw_property_utils.cc:1590-1605.
-struct PropertyTreeUpdateAdapter<'a, C: DrawContext> {
-    context: &'a C,
-    p: &'a mut DrawPropertyTrees<C>,
+struct PropertyTreeUpdateAdapter<'a, 'c> {
+    context: &'a DrawContext<'c>,
+    p: &'a mut DrawPropertyTrees,
 }
 
-impl<C: DrawContext> compositor_tree_sync::property_tree_update::PropertyTreeUpdateContext
-    for PropertyTreeUpdateAdapter<'_, C>
+impl compositor_tree_sync::property_tree_update::PropertyTreeUpdateContext
+    for PropertyTreeUpdateAdapter<'_, '_>
 {
     fn transform_tree_needs_update(&self) -> bool {
         self.p.transform_tree().needs_update()
@@ -1652,7 +1653,7 @@ impl<C: DrawContext> compositor_tree_sync::property_tree_update::PropertyTreeUpd
     }
 
     fn update_render_targets(&mut self) {
-        UpdateRenderTarget::<C>(self.context, self.p);
+        UpdateRenderTarget(self.context, self.p);
     }
 
     fn update_transforms(&mut self) {
@@ -1670,24 +1671,24 @@ impl<C: DrawContext> compositor_tree_sync::property_tree_update::PropertyTreeUpd
     }
 }
 
-pub fn UpdatePropertyTrees<C: DrawContext>(context: &C, p: &mut DrawPropertyTrees<C>) {
-    let mut adapter = PropertyTreeUpdateAdapter::<C> { context, p };
+pub fn UpdatePropertyTrees(context: &DrawContext<'_>, p: &mut DrawPropertyTrees) {
+    let mut adapter = PropertyTreeUpdateAdapter { context, p };
     compositor_tree_sync::property_tree_update::UpdatePropertyTrees(&mut adapter, false);
 }
 // Source: cc/trees/draw_property_utils.cc:1607-1621.
-pub fn UpdatePropertyTreesAndRenderSurfaces<C: DrawContext>(
-    context: &C,
-    p: &mut DrawPropertyTrees<C>,
+pub fn UpdatePropertyTreesAndRenderSurfaces(
+    context: &DrawContext<'_>,
+    p: &mut DrawPropertyTrees,
 ) {
-    let mut adapter = PropertyTreeUpdateAdapter::<C> { context, p };
+    let mut adapter = PropertyTreeUpdateAdapter { context, p };
     compositor_tree_sync::property_tree_update::UpdatePropertyTrees(&mut adapter, true);
 }
 // Source: cc/trees/draw_property_utils.h:61-63; cc/trees/draw_property_utils.cc:1623-1636.
-pub fn DrawTransform<C: DrawContext>(
-    layer: &dyn DrawLayer<C::Transform, Types = C::Types>,
-    p: &DrawPropertyTrees<C>,
-) -> C::Transform {
-    DrawTransformForLayer::<C>(
+pub fn DrawTransform(
+    layer: &dyn DrawLayer,
+    p: &DrawPropertyTrees,
+) -> GfxTransform {
+    DrawTransformForLayer(
         layer.offset_to_transform_parent(),
         layer.transform_tree_index(),
         layer.render_target_effect_tree_index(p),
@@ -1696,13 +1697,13 @@ pub fn DrawTransform<C: DrawContext>(
 }
 // Scoped native Layer/LayerImpl getter results enter the unique source body.
 // Source: cc/trees/draw_property_utils.cc:1623-1636.
-pub fn DrawTransformForLayer<C: DrawContext>(
+pub fn DrawTransformForLayer(
     offset: Vector2dF,
     transform_tree_index: i32,
     render_target_effect_tree_index: i32,
-    p: &DrawPropertyTrees<C>,
-) -> C::Transform {
-    let mut transform = C::Transform::default();
+    p: &DrawPropertyTrees,
+) -> GfxTransform {
+    let mut transform = GfxTransform::default();
     p.GetToTarget(
         transform_tree_index,
         render_target_effect_tree_index,
@@ -1713,18 +1714,18 @@ pub fn DrawTransformForLayer<C: DrawContext>(
 }
 // Source: cc/trees/draw_property_utils.h:65-68; cc/trees/draw_property_utils.cc:1638-1646.
 // The C++ Layer and LayerImpl overloads share this generic live-layer entry.
-pub fn ScreenSpaceTransform<C: DrawContext>(
-    layer: &dyn DrawLayer<C::Transform, Types = C::Types>,
-    tree: &TransformTree<C::Transform>,
-) -> C::Transform {
-    ScreenSpaceTransformInternal::<C>(layer, tree)
+pub fn ScreenSpaceTransform(
+    layer: &dyn DrawLayer,
+    tree: &TransformTree<GfxTransform>,
+) -> GfxTransform {
+    ScreenSpaceTransformInternal(layer, tree)
 }
 // Source: cc/trees/draw_property_utils.h:70-71; cc/trees/draw_property_utils.cc:1648-1725.
-pub fn LayerVisibleRect<C: DrawContext>(
-    layer: &(impl crate::adapter::draw_property::LayerVisibleRectLayer<C::Transform, Types = C::Types>
+pub fn LayerVisibleRect(
+    layer: &(impl crate::adapter::draw_property::LayerVisibleRectLayer
           + ?Sized),
     content_bounds: crate::adapter::geometry::Size,
-    p: Option<&DrawPropertyTrees<C>>,
+    p: Option<&DrawPropertyTrees>,
 ) -> Rect {
     let content = Rect::new(0, 0, content_bounds.width(), content_bounds.height());
     let Some(p) = p else {
@@ -1761,7 +1762,7 @@ pub fn LayerVisibleRect<C: DrawContext>(
     let non_root = lower > kContentsRootPropertyNodeId;
     let clip_root;
     if non_root {
-        let clip = ComputeAccumulatedClip::<C>(p, true, layer.clip_tree_index(), lower);
+        let clip = ComputeAccumulatedClip(p, true, layer.clip_tree_index(), lower);
         if !clip.is_clipped {
             return content;
         }
@@ -1777,7 +1778,7 @@ pub fn LayerVisibleRect<C: DrawContext>(
     } else {
         effects.Node(kContentsRootPropertyNodeId)
     };
-    let clip_layer = ComputeTargetRectInLocalSpace::<C>(
+    let clip_layer = ComputeTargetRectInLocalSpace(
         clip_root,
         p,
         root.transform_id,
@@ -1797,8 +1798,8 @@ pub fn LayerVisibleRect<C: DrawContext>(
 // Source: cc/trees/draw_property_utils.h:73-75; cc/trees/draw_property_utils.cc:1727-1746.
 // A node identity replaces the aliased C++ pointer; the mutation still borrows
 // the resident transform node directly and never constructs a node projection.
-pub fn UpdatePageScaleFactor<C: DrawContext>(
-    p: &mut DrawPropertyTrees<C>,
+pub fn UpdatePageScaleFactor(
+    p: &mut DrawPropertyTrees,
     node_id: Option<i32>,
     factor: f32,
 ) {
@@ -1807,23 +1808,23 @@ pub fn UpdatePageScaleFactor<C: DrawContext>(
     }
     p.transform_tree_mutable().set_page_scale_factor(factor);
     let node = p.transform_tree_mutable().MutableNode(node_id.unwrap());
-    node.local = C::Transform::default();
+    node.local = GfxTransform::default();
     node.local.Scale(factor, factor);
     node.needs_local_transform_update = true;
     let (tree, mut context) = p.transform_tree_with_context();
     tree.set_needs_update(true, &mut context);
 }
 // Source: cc/trees/draw_property_utils.h:77-80; cc/trees/draw_property_utils.cc:1748-1809.
-struct DrawPropertyPipelineAdapter<'a, C: DrawContext> {
-    context: &'a mut C,
-    p: &'a mut DrawPropertyTrees<C>,
+struct DrawPropertyPipelineAdapter<'a, 'c> {
+    context: &'a mut DrawContext<'c>,
+    p: &'a mut DrawPropertyTrees,
     list: &'a mut Vec<i32>,
 }
 
-impl<C: DrawContext> compositor_draw::draw_property_pipeline::DrawPropertyPipelineContext
-    for DrawPropertyPipelineAdapter<'_, C>
+impl compositor_draw::draw_property_pipeline::DrawPropertyPipelineContext
+    for DrawPropertyPipelineAdapter<'_, '_>
 {
-    type Layer = C::Layer;
+    type Layer = i32;
 
     fn input_layer_count(&self) -> usize {
         self.context.layer_count()
@@ -1846,7 +1847,7 @@ impl<C: DrawContext> compositor_draw::draw_property_pipeline::DrawPropertyPipeli
     }
 
     fn update_page_scale(&mut self) {
-        UpdatePageScaleFactor::<C>(
+        UpdatePageScaleFactor(
             self.p,
             self.context.PageScaleTransformNodeId(),
             self.context.current_page_scale_factor(),
@@ -1870,14 +1871,14 @@ impl<C: DrawContext> compositor_draw::draw_property_pipeline::DrawPropertyPipeli
     }
 
     fn update_property_trees_and_render_surfaces(&mut self) {
-        UpdatePropertyTreesAndRenderSurfaces::<C>(self.context, self.p);
+        UpdatePropertyTreesAndRenderSurfaces(self.context, self.p);
     }
 
     fn find_visible_layers(&mut self) -> Vec<Self::Layer> {
         self.context
             .TraceScope("draw_property_utils::FindLayersThatNeedUpdates", None);
         let mut visible = Vec::new();
-        FindLayersThatNeedUpdates::<C>(self.context, self.p, &mut visible);
+        FindLayersThatNeedUpdates(self.context, self.p, &mut visible);
         visible
     }
 
@@ -1886,26 +1887,26 @@ impl<C: DrawContext> compositor_draw::draw_property_pipeline::DrawPropertyPipeli
             "draw_property_utils::ComputeDrawPropertiesOfVisibleLayers",
             Some(visible.len()),
         );
-        ComputeDrawPropertiesOfVisibleLayers::<C>(self.context, visible, self.p);
+        ComputeDrawPropertiesOfVisibleLayers(self.context, visible, self.p);
     }
 
     fn calculate_render_surface_list(&mut self) {
         self.context
             .TraceScope("CalculateRenderSurfaceLayerList", None);
         let max_texture_size = self.context.max_texture_size();
-        CalculateRenderSurfaceLayerList::<C>(self.context, self.p, self.list, max_texture_size);
+        CalculateRenderSurfaceLayerList(self.context, self.p, self.list, max_texture_size);
     }
 
     fn validate_no_double_background_blur(&self) -> bool {
         #[cfg(debug_assertions)]
         if self.context.log_on_ui_double_background_blur() {
-            return LogDoubleBackgroundBlur::<C>(self.context, self.p, self.list);
+            return LogDoubleBackgroundBlur(self.context, self.p, self.list);
         }
         true
     }
 
     fn record_render_surface_reasons(&self) {
-        RecordRenderSurfaceReasonsForTracing::<C>(self.context, self.p, self.list);
+        RecordRenderSurfaceReasonsForTracing(self.context, self.p, self.list);
     }
 
     fn render_surface_count(&self) -> usize {
@@ -1920,13 +1921,13 @@ impl<C: DrawContext> compositor_draw::draw_property_pipeline::DrawPropertyPipeli
     }
 }
 
-pub fn CalculateDrawProperties<C: DrawContext>(
-    context: &mut C,
-    p: &mut DrawPropertyTrees<C>,
+pub fn CalculateDrawProperties(
+    context: &mut DrawContext<'_>,
+    p: &mut DrawPropertyTrees,
     list: &mut Vec<i32>,
-    output_updates: Option<&mut Vec<C::Layer>>,
+    output_updates: Option<&mut Vec<i32>>,
 ) {
-    let mut adapter = DrawPropertyPipelineAdapter::<C> {
+    let mut adapter = DrawPropertyPipelineAdapter {
         context,
         p,
         list,
@@ -1947,12 +1948,12 @@ pub fn PixelAlignmentOffset<T: Transform>(screen: &T, target: &T) -> Option<Vect
 }
 // Source: cc/trees/draw_property_utils.cc:1858-1895.
 #[cfg(debug_assertions)]
-pub fn LogDoubleBackgroundBlur<C: DrawContext>(
-    context: &C,
-    p: &DrawPropertyTrees<C>,
+pub fn LogDoubleBackgroundBlur(
+    context: &DrawContext<'_>,
+    p: &DrawPropertyTrees,
     list: &[i32],
 ) -> bool {
-    let mut rects: Vec<(Option<C::Layer>, Rect)> = Vec::with_capacity(list.len());
+    let mut rects: Vec<(Option<i32>, Rect)> = Vec::with_capacity(list.len());
     for &id in list {
         let surface = p.effect_tree().GetRenderSurface(id).unwrap();
         let node = p.effect_tree().Node(id);
@@ -1961,7 +1962,7 @@ pub fn LogDoubleBackgroundBlur<C: DrawContext>(
                 if !surface.content_rect().IsEmpty() {
                     let layer = context.LayerByElementId(node.element_id);
                     let screen = MathUtil::MapEnclosingClippedRect(
-                        &surface.screen_space_transform(),
+                        surface.screen_space_transform(),
                         surface.content_rect(),
                     );
                     if let Some((first, _)) = rects.iter().find(|(_, r)| r.Intersects(screen)) {

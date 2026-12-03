@@ -1,3 +1,6 @@
+use crate::runtime::owner_types as cc_types;
+#[allow(unused_imports)]
+use crate::runtime::owner_types::traits::*;
 use crate::adapter::{
     geometry::TracedValue as _, property_tree::PropertyTreeTransform as _,
     property_types::PropertyTrace as _,
@@ -127,11 +130,11 @@ impl Default for ScrollbarLayerIds {
 
 /// Live non-owning host access. Canonical host owns active/pending/recycle trees;
 /// this borrow only exposes the source host services during a method call.
-pub struct LayerTreeContext<'a, B: LayerTreeTypes> {
-    pub host: &'a mut dyn LayerTreeHost<B>,
+pub struct LayerTreeContext<'a> {
+    pub host: &'a mut dyn LayerTreeHost,
 }
 // Source: cc/trees/layer_tree_impl.h:895-1064.
-pub struct LayerTreeImpl<B: LayerTreeTypes> {
+pub struct LayerTreeImpl {
     pub id: LayerTreeId,
     host_impl_: LayerTreeHostId,
     pub last_frame_begin_frame_args: BeginFrameArgs,
@@ -139,7 +142,7 @@ pub struct LayerTreeImpl<B: LayerTreeTypes> {
     source_frame_number_: i32,
     trace_id_: crate::adapter::commit_types::BeginMainFrameTraceId,
     hud_layer_: Option<i32>,
-    property_trees_: PropertyTreesFor<B>,
+    property_trees_: PropertyTreesFor,
     background_color_: Color4f,
     viewport_property_ids_: ViewportPropertyIds,
     selection_: LayerSelection,
@@ -150,8 +153,8 @@ pub struct LayerTreeImpl<B: LayerTreeTypes> {
     external_page_scale_factor_: f32,
     device_scale_factor_: f32,
     painted_device_scale_factor_: f32,
-    display_color_spaces_: B::DisplayColorSpaces,
-    local_surface_id_from_parent_: B::LocalSurfaceId,
+    display_color_spaces_: cc_types::DisplayColorSpaces,
+    local_surface_id_from_parent_: cc_types::LocalSurfaceId,
     new_local_surface_id_request_: bool,
     needs_update_draw_properties_: bool,
     needs_update_tiles_: bool,
@@ -167,15 +170,15 @@ pub struct LayerTreeImpl<B: LayerTreeTypes> {
     property_change_forces_commit_criteria_: PropertyChangeForcesCommitCriteria,
     device_viewport_rect_: Rect,
     max_safe_area_inset_bottom_: f32,
-    layer_list_: B::LayerList,
+    layer_list_: cc_types::LayerList,
     element_id_to_scrollbar_layer_ids_: BTreeMap<ElementId, ScrollbarLayerIds>,
     show_scrollbar_requests_: BTreeSet<ElementId>,
-    surface_layer_ranges_: BTreeSet<B::SurfaceRange>,
+    surface_layer_ranges_: BTreeSet<cc_types::SurfaceRange>,
     render_surface_list_: Vec<i32>,
-    unoccluded_screen_space_region_: Region<B::RegionBackend>,
-    swap_promise_list_: Vec<Option<Box<B::SwapPromise>>>,
-    pinned_swap_promise_list_: Vec<Option<Box<B::SwapPromise>>>,
-    ui_resource_request_queue_: Vec<B::UIResourceRequest>,
+    unoccluded_screen_space_region_: Region<cc_types::RegionBackend>,
+    swap_promise_list_: Vec<Option<Box<cc_types::SwapPromise>>>,
+    pinned_swap_promise_list_: Vec<Option<Box<cc_types::SwapPromise>>>,
+    ui_resource_request_queue_: Vec<cc_types::UIResourceRequest>,
     event_listener_properties_: [EventListenerProperties; kEventListenerClassCount],
     browser_controls_params_: BrowserControlsParams,
     overscroll_behavior_: OverscrollBehavior,
@@ -188,18 +191,18 @@ pub struct LayerTreeImpl<B: LayerTreeTypes> {
     // Rust's forward field drop preserves C++ reverse-member callback
     // cancellation by listing this owning pair in reverse source order.
     // Source: cc/trees/layer_tree_impl.h:1044-1045.
-    successful_presentation_callbacks_: Vec<B::SuccessfulPresentationCallback>,
+    successful_presentation_callbacks_: Vec<cc_types::SuccessfulPresentationCallback>,
     // Source: cc/trees/layer_tree_impl.h:1043.
-    presentation_callbacks_: Vec<B::PresentationCallback>,
-    events_metrics_from_main_thread_: Vec<B::EventMetrics>,
-    event_metrics_from_raster_thread_: Vec<B::EventMetrics>,
-    delegated_ink_metadata_: Option<Box<B::DelegatedInkMetadata>>,
-    view_transition_requests_: Vec<Box<B::ViewTransitionRequest>>,
+    presentation_callbacks_: Vec<cc_types::PresentationCallback>,
+    events_metrics_from_main_thread_: Vec<cc_types::EventMetrics>,
+    event_metrics_from_raster_thread_: Vec<cc_types::EventMetrics>,
+    delegated_ink_metadata_: Option<Box<cc_types::DelegatedInkMetadata>>,
+    view_transition_requests_: Vec<Box<cc_types::ViewTransitionRequest>>,
     screenshot_destination_: UnguessableToken,
     primary_main_frame_item_sequence_number_: i64,
     discardable_image_map_updater_: Option<DiscardableImageMapUpdaterMarker>,
 }
-impl<B: LayerTreeTypes> LayerTreeImpl<B> {
+impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:154-174; cc/trees/layer_tree_impl.h:895-1064.
     pub fn new(
         id: LayerTreeId,
@@ -229,8 +232,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
             external_page_scale_factor_: 1.0,
             device_scale_factor_: 1.0,
             painted_device_scale_factor_: 1.0,
-            display_color_spaces_: B::DisplayColorSpaces::default(),
-            local_surface_id_from_parent_: B::LocalSurfaceId::default(),
+            display_color_spaces_: cc_types::DisplayColorSpaces::default(),
+            local_surface_id_from_parent_: cc_types::LocalSurfaceId::default(),
             new_local_surface_id_request_: false,
             needs_update_draw_properties_: true,
             needs_update_tiles_: false,
@@ -246,7 +249,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
             property_change_forces_commit_criteria_: PropertyChangeForcesCommitCriteria::kNone,
             device_viewport_rect_: Rect::default(),
             max_safe_area_inset_bottom_: 0.0,
-            layer_list_: B::LayerList::default(),
+            layer_list_: cc_types::LayerList::default(),
             element_id_to_scrollbar_layer_ids_: BTreeMap::new(),
             show_scrollbar_requests_: BTreeSet::new(),
             surface_layer_ranges_: BTreeSet::new(),
@@ -279,8 +282,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     // Source: cc/trees/layer_tree_impl.cc:182-187.
     pub fn Shutdown(
         &mut self,
-        context: &mut LayerTreeContext<'_, B>,
-        destroy_layers: impl FnOnce(B::LayerList),
+        context: &mut LayerTreeContext<'_>,
+        destroy_layers: impl FnOnce(cc_types::LayerList),
     ) {
         self.ShutdownWithHost(
             context.host.identity(),
@@ -297,7 +300,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         owner: LayerTreeHostId,
         is_active: impl FnOnce(LayerTreeId) -> bool,
         now: impl FnOnce() -> crate::adapter::time::TimeTicks,
-        destroy_layers: impl FnOnce(B::LayerList),
+        destroy_layers: impl FnOnce(cc_types::LayerList),
     ) {
         // DetachLayers' returned unique owners are destroyed here in C++.
         // Rust supplies the call-scoped most-derived destructor dispatcher.
@@ -322,22 +325,22 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         debug_assert!(self.LayerListIsEmpty());
     }
     // Source: cc/trees/layer_tree_impl.cc:189-215.
-    pub fn ReleaseResources(&mut self, context: &mut LayerTreeContext<'_, B>) {
+    pub fn ReleaseResources(&mut self, context: &mut LayerTreeContext<'_>) {
         self.ForEachLayerWithContext(false, context, |layer, context| {
             layer.ReleaseResources(context)
         });
     }
-    pub fn OnPurgeMemory(&mut self, context: &mut LayerTreeContext<'_, B>) {
+    pub fn OnPurgeMemory(&mut self, context: &mut LayerTreeContext<'_>) {
         self.ForEachLayerWithContext(false, context, |layer, context| {
             layer.OnPurgeMemory(context)
         });
     }
-    pub fn ReleaseTileResources(&mut self, context: &mut LayerTreeContext<'_, B>) {
+    pub fn ReleaseTileResources(&mut self, context: &mut LayerTreeContext<'_>) {
         self.ForEachLayerWithContext(false, context, |layer, context| {
             layer.ReleaseTileResources(context)
         });
     }
-    pub fn RecreateTileResources(&mut self, context: &mut LayerTreeContext<'_, B>) {
+    pub fn RecreateTileResources(&mut self, context: &mut LayerTreeContext<'_>) {
         self.ForEachLayerWithContext(false, context, |layer, context| {
             layer.RecreateTileResources(context)
         });
@@ -352,38 +355,38 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     // Source: cc/trees/layer_tree_impl.h:222-269.
     // Native IteratorAdapter is expressed by the backend's borrowed iterator GATs;
     // iteration dereferences the owned layer handles, without allocating a list.
-    pub fn root_layer(&self) -> Option<&B::Layer> {
+    pub fn root_layer(&self) -> Option<&cc_types::Layer> {
         self.layer_list_.iter().next()
     }
     /// Borrow the actual resident owner table for a render-pass call scope.
     /// This is the source layer_list_ pointer's Rust borrow projection.
-    pub(crate) fn LayersForRead(&self) -> &B::LayerList {
+    pub(crate) fn LayersForRead(&self) -> &cc_types::LayerList {
         &self.layer_list_
     }
     /// Source layer_list_ pointees are mutable during native resource traversal.
     /// This lends the same owner for the call scope and copies no index or layer.
-    pub(crate) fn LayersForMutable(&mut self) -> &mut B::LayerList {
+    pub(crate) fn LayersForMutable(&mut self) -> &mut cc_types::LayerList {
         &mut self.layer_list_
     }
     pub fn num_layers(&self) -> usize {
         self.layer_list_.len()
     }
-    pub fn begin(&self) -> <B::LayerList as LayerTreeLayerList<B>>::Iter<'_> {
+    pub fn begin(&self) -> <cc_types::LayerList as LayerTreeLayerList>::Iter<'_> {
         self.layer_list_.iter()
     }
     // Source: cc/trees/layer_tree_impl.h:261 (iterator over mutable LayerImpl pointees).
     // Pure resident layer-list reborrow; unlike RenderPassState this is also
     // valid before pending-tree draw properties have been updated.
-    pub(crate) fn begin_mut(&mut self) -> <B::LayerList as LayerTreeLayerList<B>>::IterMut<'_> {
+    pub(crate) fn begin_mut(&mut self) -> <cc_types::LayerList as LayerTreeLayerList>::IterMut<'_> {
         self.layer_list_.iter_mut()
     }
-    pub fn rbegin(&self) -> std::iter::Rev<<B::LayerList as LayerTreeLayerList<B>>::Iter<'_>> {
+    pub fn rbegin(&self) -> std::iter::Rev<<cc_types::LayerList as LayerTreeLayerList>::Iter<'_>> {
         self.layer_list_.iter().rev()
     }
     // Source iterator semantics: cc/layers/effect_tree_layer_list_iterator.cc.
     // Rust borrow bridge: retain only the reverse offset, then reborrow the
     // resident layer in O(1) without holding or copying the whole tree.
-    pub(crate) fn LayerAtReverseIndex(&self, index: usize) -> Option<&B::Layer> {
+    pub(crate) fn LayerAtReverseIndex(&self, index: usize) -> Option<&cc_types::Layer> {
         let len = self.layer_list_.len();
         (index < len).then(|| self.layer_list_.LayerAt(len - index - 1))
     }
@@ -392,7 +395,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     // layer, property tree, surface list, or region is copied here.
     pub(crate) fn RenderPassState(
         &mut self,
-    ) -> crate::adapter::layer_tree_host_impl::RenderPassState<'_, B> {
+    ) -> crate::adapter::layer_tree_host_impl::RenderPassState<'_> {
         debug_assert!(!self.needs_update_draw_properties_);
         crate::adapter::layer_tree_host_impl::RenderPassState {
             tree_id: self.id,
@@ -414,15 +417,15 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         Rc::clone(&self.bottom_controls_shown_ratio_)
     }
     // Source: cc/trees/layer_tree_impl.h:216-224.
-    pub fn property_trees(&self) -> &PropertyTreesFor<B> {
+    pub fn property_trees(&self) -> &PropertyTreesFor {
         &self.property_trees_
     }
-    pub fn property_trees_mut(&mut self) -> &mut PropertyTreesFor<B> {
+    pub fn property_trees_mut(&mut self) -> &mut PropertyTreesFor {
         &mut self.property_trees_
     }
 }
 // Source: cc/trees/layer_tree_impl.cc:176-180.
-impl<B: LayerTreeTypes> Drop for LayerTreeImpl<B> {
+impl Drop for LayerTreeImpl {
     fn drop(&mut self) {
         debug_assert!(self.LayerListIsEmpty());
     }
@@ -441,18 +444,18 @@ fn GetVisibleSelectionEndPoints(rect: &RectF, top: &PointF, bottom: &PointF) -> 
 // This is a split borrow of the canonical tree, not an additional tree/domain.
 // Scroll callbacks borrow its other fields while the resident ScrollTree is
 // executing; its source algorithms remain below in this translated file.
-struct LayerTreeScrollFacade<'a, B: LayerTreeTypes, H: mutation::LayerTreeScrollHost<B> + ?Sized> {
+struct LayerTreeScrollFacade<'a, H: mutation::LayerTreeScrollHost + ?Sized> {
     id: LayerTreeId,
     host: &'a mut H,
-    layer_list: &'a mut dyn LayerTreeScrollStore<B>,
+    layer_list: &'a mut dyn LayerTreeScrollStore,
     scrollbar_ids: &'a BTreeMap<ElementId, ScrollbarLayerIds>,
     viewport: &'a ViewportPropertyIds,
     page_scale: &'a Rc<RefCell<SyncedScale>>,
     needs_update_draw_properties: &'a mut bool,
     show_requests: &'a mut BTreeSet<ElementId>,
 }
-impl<'a, B: LayerTreeTypes, H: mutation::LayerTreeScrollHost<B> + ?Sized>
-    LayerTreeScrollFacade<'a, B, H>
+impl<'a, H: mutation::LayerTreeScrollHost + ?Sized>
+    LayerTreeScrollFacade<'a, H>
 {
     // Source: cc/trees/layer_tree_impl.cc:217-293.
     fn DidUpdateScrollOffsetCore(
@@ -460,7 +463,7 @@ impl<'a, B: LayerTreeTypes, H: mutation::LayerTreeScrollHost<B> + ?Sized>
         id: ElementId,
         pushed: bool,
         scroll_tree: &ScrollTree,
-        context: &mut super::property_tree::ScrollTreeMutationContext<'_, B::Transform>,
+        context: &mut super::property_tree::ScrollTreeMutationContext<'_, cc_types::Transform>,
     ) {
         let active = self.host.IsActiveTree(self.id);
         let Some(node) = scroll_tree.FindNodeFromElementId(id) else {
@@ -630,7 +633,6 @@ impl<'a, B: LayerTreeTypes, H: mutation::LayerTreeScrollHost<B> + ?Sized>
                             push,
                             needs_draw,
                             show_requests,
-                            _types: std::marker::PhantomData,
                         };
                         if scrollbar.orientation() == ScrollbarOrientation::kHorizontal {
                             scrollbar.SetCurrentPos(offset.x(), &mut context);
@@ -652,15 +654,15 @@ impl<'a, B: LayerTreeTypes, H: mutation::LayerTreeScrollHost<B> + ?Sized>
         }
     }
 }
-impl<B: LayerTreeTypes, H: mutation::LayerTreeScrollHost<B> + ?Sized>
-    PropertyTreeScrollLayerTree<B::Transform> for LayerTreeScrollFacade<'_, B, H>
+impl<H: mutation::LayerTreeScrollHost + ?Sized>
+    PropertyTreeScrollLayerTree<cc_types::Transform> for LayerTreeScrollFacade<'_, H>
 {
     fn DidUpdateScrollOffset(
         &mut self,
         id: ElementId,
         pushed: bool,
         scroll_tree: &ScrollTree,
-        context: &mut super::property_tree::ScrollTreeMutationContext<'_, B::Transform>,
+        context: &mut super::property_tree::ScrollTreeMutationContext<'_, cc_types::Transform>,
     ) {
         self.DidUpdateScrollOffsetCore(id, pushed, scroll_tree, context);
     }
@@ -668,18 +670,18 @@ impl<B: LayerTreeTypes, H: mutation::LayerTreeScrollHost<B> + ?Sized>
         self.host.DidAnimateScrollOffset();
     }
 }
-impl<B: LayerTreeTypes> LayerTreeImpl<B> {
+impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:217-293.
     pub fn DidUpdateScrollOffset(
         &mut self,
         id: ElementId,
         pushed: bool,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         self.DidUpdateScrollOffsetWithHost(id, pushed, context.host)
     }
     // Source: cc/trees/layer_tree_impl.cc:217-293.
-    pub(crate) fn DidUpdateScrollOffsetWithHost<H: mutation::LayerTreeScrollHost<B> + ?Sized>(
+    pub(crate) fn DidUpdateScrollOffsetWithHost<H: mutation::LayerTreeScrollHost + ?Sized>(
         &mut self,
         id: ElementId,
         pushed: bool,
@@ -690,11 +692,11 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
             id,
             pushed,
             host,
-            &mut LayerTreeWholeScrollStore::<B>(layers),
+            &mut LayerTreeWholeScrollStore(layers),
         );
     }
     // Source: cc/trees/layer_tree_impl.cc:295-309.
-    fn UpdateAllScrollbarGeometries(&mut self, context: &mut LayerTreeContext<'_, B>) {
+    fn UpdateAllScrollbarGeometries(&mut self, context: &mut LayerTreeContext<'_>) {
         if !self.IsActiveTree(context) {
             return;
         }
@@ -704,7 +706,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         let mut facade = LayerTreeScrollFacade {
             id: self.id,
             host: context.host,
-            layer_list: &mut LayerTreeWholeScrollStore::<B>(&mut self.layer_list_),
+            layer_list: &mut LayerTreeWholeScrollStore(&mut self.layer_list_),
             scrollbar_ids: &self.element_id_to_scrollbar_layer_ids_,
             viewport: &self.viewport_property_ids_,
             page_scale: &self.page_scale_factor_,
@@ -718,12 +720,12 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         }
     }
     // Source: cc/trees/layer_tree_impl.cc:311-321.
-    fn UpdateViewportScrollbarGeometries(&mut self, context: &mut LayerTreeContext<'_, B>) {
+    fn UpdateViewportScrollbarGeometries(&mut self, context: &mut LayerTreeContext<'_>) {
         self.UpdateViewportScrollbarGeometriesWithHost(context.host)
     }
     // Source: cc/trees/layer_tree_impl.cc:311-321.
     pub(crate) fn UpdateViewportScrollbarGeometriesWithHost<
-        H: mutation::LayerTreeScrollHost<B> + ?Sized,
+        H: mutation::LayerTreeScrollHost + ?Sized,
     >(
         &mut self,
         host: &mut H,
@@ -732,7 +734,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         let mut facade = LayerTreeScrollFacade {
             id: self.id,
             host,
-            layer_list: &mut LayerTreeWholeScrollStore::<B>(&mut self.layer_list_),
+            layer_list: &mut LayerTreeWholeScrollStore(&mut self.layer_list_),
             scrollbar_ids: &self.element_id_to_scrollbar_layer_ids_,
             viewport: &self.viewport_property_ids_,
             page_scale: &self.page_scale_factor_,
@@ -742,14 +744,14 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         facade.UpdateViewportScrollbarGeometries(scroll_tree, state);
     }
     // Source: cc/trees/layer_tree_impl.cc:382-400.
-    pub fn RootRenderSurface(&self) -> Option<&B::RenderSurface> {
+    pub fn RootRenderSurface(&self) -> Option<&cc_types::RenderSurface> {
         Self::RootRenderSurfaceForPropertyTrees(&self.property_trees_)
     }
     // Same source body; permits the scoped occlusion context to query this
     // owner's actual tree without retaining a reverse LayerTreeImpl pointer.
     pub(crate) fn RootRenderSurfaceForPropertyTrees(
-        trees: &PropertyTreesFor<B>,
-    ) -> Option<&B::RenderSurface> {
+        trees: &PropertyTreesFor,
+    ) -> Option<&cc_types::RenderSurface> {
         let effects = trees.effect_tree();
         if effects.size() > kContentsRootPropertyNodeId as usize
             && (kContentsRootPropertyNodeId as usize) < effects.num_render_surfaces()
@@ -766,8 +768,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     // Source: cc/trees/layer_tree_impl.cc:406-414.
     pub fn SetRootLayerForTesting(
         &mut self,
-        layer: Option<Box<B::Layer>>,
-        context: &mut LayerTreeContext<'_, B>,
+        layer: Option<Box<cc_types::Layer>>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         self.DetachLayers();
         if let Some(layer) = layer {
@@ -778,20 +780,20 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         context.host.OnCanDrawStateChangedForTree(self);
     }
     // Source: cc/trees/layer_tree_impl.cc:416-418.
-    pub fn OnCanDrawStateChangedForTree(&mut self, context: &mut LayerTreeContext<'_, B>) {
+    pub fn OnCanDrawStateChangedForTree(&mut self, context: &mut LayerTreeContext<'_>) {
         context.host.OnCanDrawStateChangedForTree(self);
     }
     // Source: cc/trees/layer_tree_impl.cc:420-453.
     pub fn InvalidateRegionForImages(
         &mut self,
-        images: &BTreeSet<B::PaintImageId>,
-        context: &mut LayerTreeContext<'_, B>,
+        images: &BTreeSet<cc_types::PaintImageId>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         debug_assert!(self.IsSyncTree(context));
         let (mut no_images_count, mut no_invalidation_count, mut invalidated_count) =
             (0usize, 0usize, 0usize);
         if !images.is_empty() {
-            B::WithPictureLayersContext(self, context.host, |layers, layer_context| {
+            cc_types::WithPictureLayersContext(self, context.host, |layers, layer_context| {
                 let _ = layers.ForEachPictureLayer(&mut |layer| {
                     match layer.InvalidateRegionForImages(images, layer_context) {
                         ImageInvalidationResult::kNoImages => no_images_count += 1,
@@ -812,7 +814,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn InvalidateRasterInducingScrolls(
         &mut self,
         scrolls: &BTreeSet<ElementId>,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         let is_sync_tree = self.IsSyncTree(context);
         self.InvalidateRasterInducingScrollsWithPictureHost(scrolls, is_sync_tree, context.host)
@@ -823,7 +825,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         &mut self,
         scrolls: &BTreeSet<ElementId>,
         is_sync_tree: bool,
-        host: &mut dyn crate::adapter::picture_layer_impl::PictureLayerContextHost<B>,
+        host: &mut dyn crate::adapter::picture_layer_impl::PictureLayerContextHost,
     ) {
         debug_assert!(is_sync_tree);
         if scrolls.is_empty() {
@@ -831,7 +833,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
             return;
         }
         self.did_raster_inducing_scroll_ = true;
-        B::WithPictureLayersContext(self, host, |layers, layer_context| {
+        cc_types::WithPictureLayersContext(self, host, |layers, layer_context| {
             let _ = layers.ForEachPictureLayer(&mut |layer| {
                 layer.InvalidateRasterInducingScrolls(scrolls, layer_context);
                 std::ops::ControlFlow::Continue(())
@@ -848,7 +850,7 @@ struct ViewportAnchor {
     viewport_in_content_coordinates_: Vector2dF,
 }
 impl ViewportAnchor {
-    fn new<B: LayerTreeTypes>(inner: i32, outer: Option<i32>, tree: &LayerTreeImpl<B>) -> Self {
+    fn new(inner: i32, outer: Option<i32>, tree: &LayerTreeImpl) -> Self {
         let (scroll, _, state) = tree.property_trees_.scroll_tree_read_context();
         let mut point = scroll
             .current_scroll_offset(scroll.Node(inner).element_id, state)
@@ -864,12 +866,9 @@ impl ViewportAnchor {
             viewport_in_content_coordinates_: point,
         }
     }
-    fn ResetViewportToAnchoredPosition<
-        B: LayerTreeTypes,
-        H: mutation::LayerTreeScrollHost<B> + ?Sized,
-    >(
+    fn ResetViewportToAnchoredPosition<H: mutation::LayerTreeScrollHost + ?Sized>(
         &self,
-        tree: &mut LayerTreeImpl<B>,
+        tree: &mut LayerTreeImpl,
         host: &mut H,
     ) {
         let outer = self.outer_.expect("source DCHECK outer viewport");
@@ -887,18 +886,18 @@ impl ViewportAnchor {
         tree.ScrollNodeByWithHost(outer, &delta, host);
     }
 }
-impl<B: LayerTreeTypes> LayerTreeImpl<B> {
+impl LayerTreeImpl {
     pub(crate) fn ScrollNodeBy(
         &mut self,
         id: i32,
         scroll: &Vector2dF,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) -> Vector2dF {
         self.ScrollNodeByWithHost(id, scroll, context.host)
     }
     // Borrow-only capability entry; the source body is shared with the context entry.
     // Source: cc/trees/property_tree.cc:2371-2395.
-    pub(crate) fn ScrollNodeByWithHost<H: mutation::LayerTreeScrollHost<B> + ?Sized>(
+    pub(crate) fn ScrollNodeByWithHost<H: mutation::LayerTreeScrollHost + ?Sized>(
         &mut self,
         id: i32,
         scroll: &Vector2dF,
@@ -909,20 +908,20 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
             id,
             scroll,
             host,
-            &mut LayerTreeWholeScrollStore::<B>(layers),
+            &mut LayerTreeWholeScrollStore(layers),
         )
     }
     pub(crate) fn ClampScrollNodeToMaxScrollOffset(
         &mut self,
         id: i32,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) -> Vector2dF {
         self.ClampScrollNodeToMaxScrollOffsetWithHost(id, context.host)
     }
     // Borrow-only capability entry; the source body is shared with the context entry.
     // Source: cc/trees/property_tree.cc:1946-1956.
     pub(crate) fn ClampScrollNodeToMaxScrollOffsetWithHost<
-        H: mutation::LayerTreeScrollHost<B> + ?Sized,
+        H: mutation::LayerTreeScrollHost + ?Sized,
     >(
         &mut self,
         id: i32,
@@ -932,7 +931,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         let mut facade = LayerTreeScrollFacade {
             id: self.id,
             host: host,
-            layer_list: &mut LayerTreeWholeScrollStore::<B>(&mut self.layer_list_),
+            layer_list: &mut LayerTreeWholeScrollStore(&mut self.layer_list_),
             scrollbar_ids: &self.element_id_to_scrollbar_layer_ids_,
             viewport: &self.viewport_property_ids_,
             page_scale: &self.page_scale_factor_,
@@ -950,7 +949,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         id: ElementId,
         node_id: i32,
         offset: &PointF,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         debug_assert_eq!(self.host_impl_, context.host.identity());
         let (tree, mut mutation) = self.property_trees_.scroll_tree_mutation_context();
@@ -958,7 +957,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         let mut facade = LayerTreeScrollFacade {
             id: self.id,
             host: context.host,
-            layer_list: &mut LayerTreeWholeScrollStore::<B>(&mut self.layer_list_),
+            layer_list: &mut LayerTreeWholeScrollStore(&mut self.layer_list_),
             scrollbar_ids: &self.element_id_to_scrollbar_layer_ids_,
             viewport: &self.viewport_property_ids_,
             page_scale: &self.page_scale_factor_,
@@ -968,12 +967,12 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         tree.OnScrollOffsetAnimated(id, node_id, offset, &mut facade, &mut mutation);
     }
     // Source: cc/trees/layer_tree_impl.cc:468-581.
-    pub fn UpdateViewportContainerSizes(&mut self, context: &mut LayerTreeContext<'_, B>) {
+    pub fn UpdateViewportContainerSizes(&mut self, context: &mut LayerTreeContext<'_>) {
         self.UpdateViewportContainerSizesWithHost(context.host)
     }
     // Borrow-only capability entry; the source body is shared with the context entry.
     // Source: cc/trees/layer_tree_impl.cc:468-581.
-    pub fn UpdateViewportContainerSizesWithHost<H: mutation::LayerTreeScaleHost<B> + ?Sized>(
+    pub fn UpdateViewportContainerSizesWithHost<H: mutation::LayerTreeScaleHost + ?Sized>(
         &mut self,
         host: &mut H,
     ) {
@@ -1065,7 +1064,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         self.UpdateViewportScrollbarGeometriesWithHost(host);
     }
     // Source: cc/trees/layer_tree_impl.cc:583-585.
-    pub fn IsRootLayer(&self, layer: &B::Layer) -> bool {
+    pub fn IsRootLayer(&self, layer: &cc_types::Layer) -> bool {
         self.root_layer()
             .is_some_and(|root| std::ptr::eq(root, layer))
     }
@@ -1125,7 +1124,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         PointF::new(0.0, 0.0) + offset
     }
     // Source: cc/trees/layer_tree_impl.cc:643-656.
-    pub fn DetachLayers(&mut self) -> B::LayerList {
+    pub fn DetachLayers(&mut self) -> cc_types::LayerList {
         self.ClearLayersThatShouldPushProperties();
         self.render_surface_list_.clear();
         self.set_needs_update_draw_properties();
@@ -1140,8 +1139,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     /// explicitly before dropping the boxes.
     pub fn DestroyDetachedLayers(
         &mut self,
-        mut layers: B::LayerList,
-        context: &mut LayerTreeContext<'_, B>,
+        mut layers: cc_types::LayerList,
+        context: &mut LayerTreeContext<'_>,
     ) {
         // TreeSynchronizer leaves holes for owners transferred into the new
         // list. Walk only the unique_ptr-equivalent owners that remain.
@@ -1157,7 +1156,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
                     assert_eq!(picture.ClearTwinForDestruction(), twin);
                 }
             }
-            B::WithDetachedLayerContext(self, context, layer, |layer, layer_context| {
+            cc_types::WithDetachedLayerContext(self, context, layer, |layer, layer_context| {
                 layer.Destroy(layer_context)
             });
         }
@@ -1166,15 +1165,15 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     // Source: cc/trees/layer_tree_impl.cc:658-663.
     pub fn DetachLayersKeepingRootLayerForTesting(
         &mut self,
-        context: &mut LayerTreeContext<'_, B>,
-    ) -> B::LayerList {
+        context: &mut LayerTreeContext<'_>,
+    ) -> cc_types::LayerList {
         let mut layers = self.DetachLayers();
         let id = layers.LayerAt(0).id();
         self.SetRootLayerForTesting(Some(layers.ReleaseLayerForTesting(id)), context);
         layers
     }
     // Source: cc/trees/layer_tree_impl.cc:665-670.
-    pub fn SwapLayers(&mut self, new_layers: B::LayerList) -> B::LayerList {
+    pub fn SwapLayers(&mut self, new_layers: cc_types::LayerList) -> cc_types::LayerList {
         let result = self.DetachLayers();
         self.layer_list_ = new_layers;
         self.set_needs_update_draw_properties();
@@ -1185,10 +1184,10 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     // tree's render surfaces are kept.
     pub fn SetPropertyTrees<R2: crate::adapter::property_tree::PropertyTreeRenderSurface>(
         &mut self,
-        trees: &mut PropertyTrees<B::Transform, B::Filters, B::Path, R2, B::CopyOutputRequest>,
+        trees: &mut PropertyTrees<cc_types::Transform, cc_types::Filters, cc_types::Path, R2, cc_types::CopyOutputRequest>,
         viewport: &ViewportPropertyIds,
         preserve: bool,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         if preserve {
             self.property_trees_.CollectChangeState();
@@ -1254,37 +1253,29 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         self.SetViewportPropertyIds(viewport);
     }
 }
-struct LayerTreeSurfaceFactory<'a, B: LayerTreeTypes> {
+struct LayerTreeSurfaceFactory<'a> {
     id: LayerTreeId,
-    host: &'a mut dyn LayerTreeHost<B>,
+    host: &'a mut dyn LayerTreeHost,
 }
-impl<B: LayerTreeTypes> PropertyTreeRenderSurfaceFactory<B::RenderSurface>
-    for LayerTreeSurfaceFactory<'_, B>
+impl PropertyTreeRenderSurfaceFactory<cc_types::RenderSurface>
+    for LayerTreeSurfaceFactory<'_>
 {
-    fn CreateRenderSurface(&mut self, id: ElementId) -> Box<B::RenderSurface> {
+    fn CreateRenderSurface(&mut self, id: ElementId) -> Box<cc_types::RenderSurface> {
         self.host.CreateRenderSurface(self.id, id)
     }
 }
 
-struct TreeCommitSyncAdapter<'a, 'context, 'main, 'main_context, B>
-where
-    B: LayerTreeTypes + 'main + 'main_context,
-    'main_context: 'main,
-{
-    tree: &'a mut LayerTreeImpl<B>,
-    commit: &'a mut B::CommitState,
-    unsafe_state: &'a B::UnsafeCommitState,
-    context: &'a mut LayerTreeContext<'context, B>,
+struct TreeCommitSyncAdapter<'a, 'context, 'main, 'main_context> where 'main_context: 'main {
+    tree: &'a mut LayerTreeImpl,
+    commit: &'a mut cc_types::CommitState,
+    unsafe_state: &'a cc_types::UnsafeCommitState,
+    context: &'a mut LayerTreeContext<'context>,
     main_context:
-        &'a mut <B::Synchronizer as LayerTreeSynchronizer<B>>::MainContext<'main, 'main_context>,
+        &'a mut <cc_types::Synchronizer as LayerTreeSynchronizer>::MainContext<'main, 'main_context>,
 }
 
-impl<'main, 'main_context, B> compositor_tree_sync::commit_sync::CommitSyncContext
-    for TreeCommitSyncAdapter<'_, '_, 'main, 'main_context, B>
-where
-    B: LayerTreeTypes + 'main + 'main_context,
-    'main_context: 'main,
-{
+impl<'main, 'main_context> compositor_tree_sync::commit_sync::CommitSyncContext
+    for TreeCommitSyncAdapter<'_, '_, 'main, 'main_context> where 'main_context: 'main {
     fn begin_sync(&mut self) {
         self.tree
             .lifecycle_
@@ -1322,7 +1313,7 @@ where
     }
 
     fn synchronize_full_tree(&mut self) {
-        B::Synchronizer::SynchronizeTrees(
+        cc_types::Synchronizer::SynchronizeTrees(
             self.commit,
             self.unsafe_state,
             self.tree,
@@ -1363,7 +1354,7 @@ where
     fn push_layer_properties_and_scroll_updates(&mut self) {
         let mut updater = DiscardableImageMapUpdater::new(self.tree, self.context);
         let (tree, updates, context) = updater.split();
-        B::Synchronizer::PushLayerProperties(
+        cc_types::Synchronizer::PushLayerProperties(
             self.commit,
             self.unsafe_state,
             tree,
@@ -1377,7 +1368,7 @@ where
             let (scroll, _, state) = tree.property_trees_.scroll_tree_read_context();
             scroll.SetScrollOffsetClobberActiveValue(*id, state);
         }
-        B::WithPictureLayersContext(tree, context.host, |layers, layer_context| {
+        cc_types::WithPictureLayersContext(tree, context.host, |layers, layer_context| {
             for id in self.commit.picture_layer_ids_with_new_raster_source() {
                 layers
                     .LayerByIdMut(*id)
@@ -1392,7 +1383,7 @@ where
         let mut facade = LayerTreeScrollFacade {
             id: tree.id,
             host: context.host,
-            layer_list: &mut LayerTreeWholeScrollStore::<B>(&mut tree.layer_list_),
+            layer_list: &mut LayerTreeWholeScrollStore(&mut tree.layer_list_),
             scrollbar_ids: &tree.element_id_to_scrollbar_layer_ids_,
             viewport: &tree.viewport_property_ids_,
             page_scale: &tree.page_scale_factor_,
@@ -1451,14 +1442,14 @@ where
     }
 }
 
-struct TreeCommitPropertyAdapter<'a, 'context, B: LayerTreeTypes> {
-    tree: &'a mut LayerTreeImpl<B>,
-    commit: &'a mut B::CommitState,
-    context: &'a mut LayerTreeContext<'context, B>,
+struct TreeCommitPropertyAdapter<'a, 'context> {
+    tree: &'a mut LayerTreeImpl,
+    commit: &'a mut cc_types::CommitState,
+    context: &'a mut LayerTreeContext<'context>,
 }
 
-impl<B: LayerTreeTypes> compositor_tree_sync::commit_properties::CommitPropertyContext
-    for TreeCommitPropertyAdapter<'_, '_, B>
+impl compositor_tree_sync::commit_properties::CommitPropertyContext
+    for TreeCommitPropertyAdapter<'_, '_>
 {
     fn trees_in_viz_client_process(&self) -> bool {
         self.context.host.TreesInVizInClientProcess()
@@ -1645,14 +1636,14 @@ impl<B: LayerTreeTypes> compositor_tree_sync::commit_properties::CommitPropertyC
     }
 }
 
-impl<B: LayerTreeTypes> LayerTreeImpl<B> {
+impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:739-828.
     pub fn PullPropertiesFrom(
         &mut self,
-        commit: &mut B::CommitState,
-        unsafe_state: &B::UnsafeCommitState,
-        context: &mut LayerTreeContext<'_, B>,
-        main_context: &mut <B::Synchronizer as LayerTreeSynchronizer<B>>::MainContext<'_, '_>,
+        commit: &mut cc_types::CommitState,
+        unsafe_state: &cc_types::UnsafeCommitState,
+        context: &mut LayerTreeContext<'_>,
+        main_context: &mut <cc_types::Synchronizer as LayerTreeSynchronizer>::MainContext<'_, '_>,
     ) {
         compositor_tree_sync::commit_sync::PullCommitIntoSyncTree(&mut TreeCommitSyncAdapter {
             tree: self,
@@ -1665,9 +1656,9 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     // Source: cc/trees/layer_tree_impl.cc:830-849.
     pub fn PullPropertyTreesFrom(
         &mut self,
-        commit: &mut B::CommitState,
-        unsafe_state: &B::UnsafeCommitState,
-        context: &mut LayerTreeContext<'_, B>,
+        commit: &mut cc_types::CommitState,
+        unsafe_state: &cc_types::UnsafeCommitState,
+        context: &mut LayerTreeContext<'_>,
     ) {
         let mut preserve = false;
         if unsafe_state.HasRootLayer()
@@ -1686,8 +1677,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     // Source: cc/trees/layer_tree_impl.cc:851-937.
     pub fn PullLayerTreePropertiesFrom(
         &mut self,
-        commit: &mut B::CommitState,
-        context: &mut LayerTreeContext<'_, B>,
+        commit: &mut cc_types::CommitState,
+        context: &mut LayerTreeContext<'_>,
     ) {
         compositor_tree_sync::commit_properties::PullCommitProperties(&mut TreeCommitPropertyAdapter {
             tree: self,
@@ -1699,7 +1690,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn PushPropertyTreesTo(
         &mut self,
         target: &mut Self,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         let mut preserve = false;
         if target.property_trees_.changed() {
@@ -1738,13 +1729,13 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
 // guard holds the tree's live borrow, with queued layer identities held exactly
 // as the source scoped helper does; Drop performs the source regeneration loop.
 pub(crate) struct DiscardableImageMapUpdaterMarker;
-pub struct DiscardableImageMapUpdater<'a, 'c, B: LayerTreeTypes> {
-    tree: &'a mut LayerTreeImpl<B>,
-    context: &'a mut LayerTreeContext<'c, B>,
+pub struct DiscardableImageMapUpdater<'a, 'c> {
+    tree: &'a mut LayerTreeImpl,
+    context: &'a mut LayerTreeContext<'c>,
     layers_needing_update_: Vec<i32>,
 }
-impl<'a, 'c, B: LayerTreeTypes> DiscardableImageMapUpdater<'a, 'c, B> {
-    fn new(tree: &'a mut LayerTreeImpl<B>, context: &'a mut LayerTreeContext<'c, B>) -> Self {
+impl<'a, 'c> DiscardableImageMapUpdater<'a, 'c> {
+    fn new(tree: &'a mut LayerTreeImpl, context: &'a mut LayerTreeContext<'c>) -> Self {
         assert!(tree.IsSyncTree(context));
         assert!(tree.discardable_image_map_updater_.is_none());
         tree.discardable_image_map_updater_ = Some(DiscardableImageMapUpdaterMarker);
@@ -1757,9 +1748,9 @@ impl<'a, 'c, B: LayerTreeTypes> DiscardableImageMapUpdater<'a, 'c, B> {
     fn split(
         &mut self,
     ) -> (
-        &mut LayerTreeImpl<B>,
+        &mut LayerTreeImpl,
         &mut Vec<i32>,
-        &mut LayerTreeContext<'c, B>,
+        &mut LayerTreeContext<'c>,
     ) {
         (self.tree, &mut self.layers_needing_update_, self.context)
     }
@@ -1767,10 +1758,10 @@ impl<'a, 'c, B: LayerTreeTypes> DiscardableImageMapUpdater<'a, 'c, B> {
         self.layers_needing_update_.push(id);
     }
 }
-impl<B: LayerTreeTypes> Drop for DiscardableImageMapUpdater<'_, '_, B> {
+impl Drop for DiscardableImageMapUpdater<'_, '_> {
     fn drop(&mut self) {
         debug_assert!(self.tree.discardable_image_map_updater_.is_some());
-        B::WithPictureLayersContext(self.tree, self.context.host, |layers, layer_context| {
+        cc_types::WithPictureLayersContext(self.tree, self.context.host, |layers, layer_context| {
             for id in &self.layers_needing_update_ {
                 layers
                     .LayerByIdMut(*id)
@@ -1787,16 +1778,16 @@ impl<B: LayerTreeTypes> Drop for DiscardableImageMapUpdater<'_, '_, B> {
 /// Resident-object adapter for the Tree-owned pending-to-active property push
 /// pipeline. Each method performs one named transfer and contains no
 /// cross-stage ordering.
-struct TreePropertyPushAdapter<'a, 'services, B: LayerTreeTypes> {
-    source: &'a mut LayerTreeImpl<B>,
-    target: &'a mut LayerTreeImpl<B>,
-    context: &'a mut LayerTreeContext<'services, B>,
+struct TreePropertyPushAdapter<'a, 'services> {
+    source: &'a mut LayerTreeImpl,
+    target: &'a mut LayerTreeImpl,
+    context: &'a mut LayerTreeContext<'services>,
 }
 
-impl<B: LayerTreeTypes> compositor_tree_sync::property_push::PropertyPushContext
-    for TreePropertyPushAdapter<'_, '_, B>
+impl compositor_tree_sync::property_push::PropertyPushContext
+    for TreePropertyPushAdapter<'_, '_>
 {
-    type ViewTransitionRequest = Box<B::ViewTransitionRequest>;
+    type ViewTransitionRequest = Box<cc_types::ViewTransitionRequest>;
 
     fn assert_source_ui_resource_queue_empty(&self) {
         debug_assert!(self.source.ui_resource_request_queue_.is_empty());
@@ -1811,7 +1802,7 @@ impl<B: LayerTreeTypes> compositor_tree_sync::property_push::PropertyPushContext
         let mut facade = LayerTreeScrollFacade {
             id: self.target.id,
             host: self.context.host,
-            layer_list: &mut LayerTreeWholeScrollStore::<B>(&mut self.target.layer_list_),
+            layer_list: &mut LayerTreeWholeScrollStore(&mut self.target.layer_list_),
             scrollbar_ids: &self.target.element_id_to_scrollbar_layer_ids_,
             viewport: &self.target.viewport_property_ids_,
             page_scale: &self.target.page_scale_factor_,
@@ -2075,22 +2066,21 @@ impl<B: LayerTreeTypes> compositor_tree_sync::property_push::PropertyPushContext
     }
 }
 
-struct DrawOcclusionWalkAdapter<'a, B: LayerTreeTypes> {
-    tree: &'a mut LayerTreeImpl<B>,
+struct DrawOcclusionWalkAdapter<'a> {
+    tree: &'a mut LayerTreeImpl,
     iterator: crate::cc::layers::effect_tree_layer_list_iterator::EffectTreeLayerListIterator,
-    tracker: super::occlusion_tracker::OcclusionTracker<B::Transform, i32, i32>,
+    tracker: super::occlusion_tracker::OcclusionTracker<cc_types::Transform, i32, i32>,
 }
 
-impl<'a, B: LayerTreeTypes> DrawOcclusionWalkAdapter<'a, B> {
-    fn new(tree: &'a mut LayerTreeImpl<B>, minimum_tracking_size: Size) -> Self {
-        use crate::adapter::draw_property::DrawSurface;
-        let content_rect = DrawSurface::content_rect(tree.RootRenderSurface().unwrap());
+impl<'a> DrawOcclusionWalkAdapter<'a> {
+    fn new(tree: &'a mut LayerTreeImpl, minimum_tracking_size: Size) -> Self {
+        let content_rect = tree.RootRenderSurface().unwrap().content_rect();
         let iterator =
             crate::cc::layers::effect_tree_layer_list_iterator::EffectTreeLayerListIterator::new(
                 &*tree,
             );
         let mut tracker =
-            super::occlusion_tracker::OcclusionTracker::<B::Transform, i32, i32>::new(content_rect);
+            super::occlusion_tracker::OcclusionTracker::<cc_types::Transform, i32, i32>::new(content_rect);
         tracker.set_minimum_tracking_size(minimum_tracking_size);
         Self {
             tree,
@@ -2100,8 +2090,8 @@ impl<'a, B: LayerTreeTypes> DrawOcclusionWalkAdapter<'a, B> {
     }
 }
 
-impl<B: LayerTreeTypes> compositor_draw::occlusion_walk::OcclusionWalkContext
-    for DrawOcclusionWalkAdapter<'_, B>
+impl compositor_draw::occlusion_walk::OcclusionWalkContext
+    for DrawOcclusionWalkAdapter<'_>
 {
     type Surface = i32;
     type Layer = i32;
@@ -2134,7 +2124,7 @@ impl<B: LayerTreeTypes> compositor_draw::occlusion_walk::OcclusionWalkContext
         &mut self,
         position: &crate::adapter::occlusion::EffectTreeLayerListIteratorPosition<i32, i32>,
     ) {
-        let occlusion = B::MakeOcclusionContext(
+        let occlusion = cc_types::MakeOcclusionContext(
             &self.tree.layer_list_,
             &self.tree.property_trees_,
             &self.tree.render_surface_list_,
@@ -2158,14 +2148,13 @@ impl<B: LayerTreeTypes> compositor_draw::occlusion_walk::OcclusionWalkContext
     }
 
     fn assign_contributing_surface_occlusion(&mut self, surface_id: i32) {
-        use crate::adapter::draw_property::DrawSurface;
         let surface = self
             .tree
             .property_trees_
             .effect_tree()
             .GetRenderSurface(surface_id)
             .unwrap();
-        let mut transform = B::Transform::default();
+        let mut transform = cc_types::Transform::default();
         if let Some(occlusion_id) = self.tracker.OcclusionSurfaceForContributingSurface() {
             let target = self
                 .tree
@@ -2174,19 +2163,19 @@ impl<B: LayerTreeTypes> compositor_draw::occlusion_walk::OcclusionWalkContext
                 .GetRenderSurface(occlusion_id)
                 .unwrap();
             self.tree.property_trees_.GetToTarget(
-                DrawSurface::TransformTreeIndex(surface, &self.tree.property_trees_),
-                DrawSurface::EffectTreeIndex(target),
+                surface.TransformTreeIndexForPropertyTrees(&self.tree.property_trees_),
+                target.EffectTreeIndex(),
                 &mut transform,
             );
             let node = self
                 .tree
                 .property_trees_
                 .effect_tree()
-                .Node(DrawSurface::EffectTreeIndex(surface));
+                .Node(surface.EffectTreeIndex());
             crate::cc::trees::draw_property_utils::ConcatInverseSurfaceContentsScale(node, &mut transform);
             crate::adapter::property_tree::PropertyTreeTransform::PostTranslate(
                 &mut transform,
-                DrawSurface::pixel_alignment_offset(target),
+                *target.pixel_alignment_offset(),
             );
         }
         let occlusion = self
@@ -2204,7 +2193,7 @@ impl<B: LayerTreeTypes> compositor_draw::occlusion_walk::OcclusionWalkContext
         &mut self,
         position: &crate::adapter::occlusion::EffectTreeLayerListIteratorPosition<i32, i32>,
     ) {
-        let occlusion = B::MakeOcclusionContext(
+        let occlusion = cc_types::MakeOcclusionContext(
             &self.tree.layer_list_,
             &self.tree.property_trees_,
             &self.tree.render_surface_list_,
@@ -2217,25 +2206,25 @@ impl<B: LayerTreeTypes> compositor_draw::occlusion_walk::OcclusionWalkContext
     }
 
     fn finish_visible_region(&mut self) {
-        let occlusion = B::MakeOcclusionContext(
+        let occlusion = cc_types::MakeOcclusionContext(
             &self.tree.layer_list_,
             &self.tree.property_trees_,
             &self.tree.render_surface_list_,
         );
         self.tree.unoccluded_screen_space_region_ = self
             .tracker
-            .ComputeVisibleRegionInScreen::<B::RegionBackend>(&occlusion);
+            .ComputeVisibleRegionInScreen::<cc_types::RegionBackend>(&occlusion);
     }
 }
 
-struct DrawTreeUpdateAdapter<'a, B: LayerTreeTypes> {
-    tree: &'a mut LayerTreeImpl<B>,
-    host: &'a mut dyn draw_host::LayerTreeDrawHost<B>,
+struct DrawTreeUpdateAdapter<'a> {
+    tree: &'a mut LayerTreeImpl,
+    host: &'a mut dyn draw_host::LayerTreeDrawHost,
     output_updates: Option<&'a mut Vec<i32>>,
 }
 
-impl<B: LayerTreeTypes> compositor_draw::tree_draw_update::TreeDrawUpdateContext
-    for DrawTreeUpdateAdapter<'_, B>
+impl compositor_draw::tree_draw_update::TreeDrawUpdateContext
+    for DrawTreeUpdateAdapter<'_>
 {
     fn needs_draw_property_update(&self) -> bool {
         self.tree.needs_update_draw_properties_
@@ -2260,7 +2249,7 @@ impl<B: LayerTreeTypes> compositor_draw::tree_draw_update::TreeDrawUpdateContext
 
     fn calculate_draw_properties(&mut self) {
         let tokens = self.tree.GetCaptureViewTransitionTokensWithHost(self.host);
-        let mut draw = B::MakeDrawContext(
+        let mut draw = cc_types::MakeDrawContext(
             LayerTreeDrawState {
                 layers: &mut self.tree.layer_list_,
                 viewport: &self.tree.viewport_property_ids_,
@@ -2326,16 +2315,13 @@ impl<B: LayerTreeTypes> compositor_draw::tree_draw_update::TreeDrawUpdateContext
     }
 }
 
-struct ResidentPictureLayerUpdateAdapter<'a, 'context, B>
-where
-    B: LayerTreeTypes + 'context,
-{
-    layer: &'a mut B::PictureLayer,
-    context: &'a mut B::PictureLayerContext<'context>,
+struct ResidentPictureLayerUpdateAdapter<'a, 'context> {
+    layer: &'a mut cc_types::PictureLayer,
+    context: &'a mut cc_types::PictureLayerContext<'context>,
 }
 
-impl<B: LayerTreeTypes> compositor_tile::picture_layer_update::PictureLayerUpdate
-    for ResidentPictureLayerUpdateAdapter<'_, '_, B>
+impl compositor_tile::picture_layer_update::PictureLayerUpdate
+    for ResidentPictureLayerUpdateAdapter<'_, '_>
 {
     fn has_valid_tile_priorities(&self) -> bool {
         self.layer.HasValidTilePriorities(self.context)
@@ -2350,13 +2336,13 @@ impl<B: LayerTreeTypes> compositor_tile::picture_layer_update::PictureLayerUpdat
     }
 }
 
-struct TilePictureLayerUpdateAdapter<'a, B: LayerTreeTypes> {
-    tree: &'a mut LayerTreeImpl<B>,
-    host: &'a mut dyn draw_host::LayerTreeDrawHost<B>,
+struct TilePictureLayerUpdateAdapter<'a> {
+    tree: &'a mut LayerTreeImpl,
+    host: &'a mut dyn draw_host::LayerTreeDrawHost,
 }
 
-impl<B: LayerTreeTypes> compositor_tile::picture_layer_update::PictureLayerUpdateContext
-    for TilePictureLayerUpdateAdapter<'_, B>
+impl compositor_tile::picture_layer_update::PictureLayerUpdateContext
+    for TilePictureLayerUpdateAdapter<'_>
 {
     fn needs_tile_update(&self) -> bool {
         self.tree.needs_update_tiles_
@@ -2376,9 +2362,9 @@ impl<B: LayerTreeTypes> compositor_tile::picture_layer_update::PictureLayerUpdat
         &mut self,
         visitor: &mut dyn FnMut(&mut dyn compositor_tile::picture_layer_update::PictureLayerUpdate),
     ) {
-        B::WithPictureLayersContext(self.tree, self.host, |layers, layer_context| {
+        cc_types::WithPictureLayersContext(self.tree, self.host, |layers, layer_context| {
             let _ = layers.ForEachPictureLayer(&mut |layer| {
-                visitor(&mut ResidentPictureLayerUpdateAdapter::<B> {
+                visitor(&mut ResidentPictureLayerUpdateAdapter {
                     layer,
                     context: layer_context,
                 });
@@ -2392,9 +2378,9 @@ impl<B: LayerTreeTypes> compositor_tile::picture_layer_update::PictureLayerUpdat
     }
 }
 
-impl<B: LayerTreeTypes> LayerTreeImpl<B> {
+impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:989-1121.
-    pub fn PushPropertiesTo(&mut self, target: &mut Self, context: &mut LayerTreeContext<'_, B>) {
+    pub fn PushPropertiesTo(&mut self, target: &mut Self, context: &mut LayerTreeContext<'_>) {
         compositor_tree_sync::property_push::PushPropertiesToActive(&mut TreePropertyPushAdapter {
             source: self,
             target,
@@ -2402,7 +2388,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         });
     }
     // Source: cc/trees/layer_tree_impl.cc:1123-1146.
-    pub fn HandleTickmarksVisibilityChange(&mut self, context: &mut LayerTreeContext<'_, B>) {
+    pub fn HandleTickmarksVisibilityChange(&mut self, context: &mut LayerTreeContext<'_>) {
         let Some(id) = context
             .host
             .OuterViewportScrollNode(self)
@@ -2429,7 +2415,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
             });
     }
     // Source: cc/trees/layer_tree_impl.cc:1148-1152.
-    pub fn RequestShowScrollbars(&mut self, id: ElementId, context: &LayerTreeContext<'_, B>) {
+    pub fn RequestShowScrollbars(&mut self, id: ElementId, context: &LayerTreeContext<'_>) {
         RequestShowScrollbarsCore(
             self.id,
             id,
@@ -2438,7 +2424,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         );
     }
     // Source: cc/trees/layer_tree_impl.cc:1154-1163.
-    pub fn HandleScrollbarShowRequests(&mut self, context: &mut LayerTreeContext<'_, B>) {
+    pub fn HandleScrollbarShowRequests(&mut self, context: &mut LayerTreeContext<'_>) {
         // The source set stays resident during synchronous callbacks. Copy only
         // the current native ElementId, then reborrow the next live set entry.
         let mut previous = None;
@@ -2469,7 +2455,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         self.show_scrollbar_requests_.clear();
     }
     // Source: cc/trees/layer_tree_impl.cc:1165-1183.
-    pub fn MoveChangeTrackingToLayers(&mut self, context: &mut LayerTreeContext<'_, B>) {
+    pub fn MoveChangeTrackingToLayers(&mut self, context: &mut LayerTreeContext<'_>) {
         self.property_trees_.UpdateChangeTracking();
         self.ForEachLayerWithContext(false, context, |layer, layer_context| {
             if layer.LayerPropertyChanged(layer_context.PropertyTrees()) {
@@ -2506,7 +2492,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn IsElementInPropertyTree(&self, id: ElementId) -> bool {
         self.property_trees_.HasElement(id)
     }
-    fn GetElementTypeForAnimation(&self, context: &LayerTreeContext<'_, B>) -> ElementListType {
+    fn GetElementTypeForAnimation(&self, context: &LayerTreeContext<'_>) -> ElementListType {
         if self.IsActiveTree(context) {
             ElementListType::ACTIVE
         } else {
@@ -2518,7 +2504,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         &self,
         id: ElementId,
         mutation: PropertyMutation,
-        context: &LayerTreeContext<'_, B>,
+        context: &LayerTreeContext<'_>,
     ) {
         let count = usize::from(
             self.property_trees_
@@ -2534,7 +2520,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn RequestCommitForPropertyMutationIfNeeded(
         &self,
         mutation: PropertyMutation,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         if !self.IsPendingTree(context) && !self.IsRecycleTree(context) {
             return;
@@ -2559,8 +2545,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn SetTransformMutated(
         &mut self,
         id: ElementId,
-        transform: &B::Transform,
-        context: &mut LayerTreeContext<'_, B>,
+        transform: &cc_types::Transform,
+        context: &mut LayerTreeContext<'_>,
     ) {
         let mut trace = browser_tracing::span(
             "compositor.animation",
@@ -2628,7 +2614,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         &mut self,
         id: ElementId,
         opacity: f32,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         let mut trace =
             browser_tracing::span("compositor.animation", "Compositor.Animation.ApplyOpacity");
@@ -2701,8 +2687,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn SetFilterMutated(
         &mut self,
         id: ElementId,
-        filters: &B::Filters,
-        context: &mut LayerTreeContext<'_, B>,
+        filters: &cc_types::Filters,
+        context: &mut LayerTreeContext<'_>,
     ) {
         self.ValidateEffectTreeMapping(id, PropertyMutation::kFilter, context);
         let (tree, state) = self.property_trees_.effect_tree_with_state();
@@ -2714,8 +2700,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn SetBackdropFilterMutated(
         &mut self,
         id: ElementId,
-        filters: &B::Filters,
-        context: &mut LayerTreeContext<'_, B>,
+        filters: &cc_types::Filters,
+        context: &mut LayerTreeContext<'_>,
     ) {
         self.ValidateEffectTreeMapping(id, PropertyMutation::kBackdropFilter, context);
         let (tree, state) = self.property_trees_.effect_tree_with_state();
@@ -2728,30 +2714,30 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         }
     }
     // Source: cc/trees/layer_tree_impl.cc:1277-1302.
-    pub fn AddPresentationCallbacks(&mut self, mut callbacks: Vec<B::PresentationCallback>) {
+    pub fn AddPresentationCallbacks(&mut self, mut callbacks: Vec<cc_types::PresentationCallback>) {
         self.presentation_callbacks_.append(&mut callbacks);
     }
-    pub fn TakePresentationCallbacks(&mut self) -> Vec<B::PresentationCallback> {
+    pub fn TakePresentationCallbacks(&mut self) -> Vec<cc_types::PresentationCallback> {
         std::mem::take(&mut self.presentation_callbacks_)
     }
     pub fn AddSuccessfulPresentationCallbacks(
         &mut self,
-        mut callbacks: Vec<B::SuccessfulPresentationCallback>,
+        mut callbacks: Vec<cc_types::SuccessfulPresentationCallback>,
     ) {
         self.successful_presentation_callbacks_
             .append(&mut callbacks);
     }
     pub fn TakeSuccessfulPresentationCallbacks(
         &mut self,
-    ) -> Vec<B::SuccessfulPresentationCallback> {
+    ) -> Vec<cc_types::SuccessfulPresentationCallback> {
         std::mem::take(&mut self.successful_presentation_callbacks_)
     }
     // Source: cc/trees/layer_tree_impl.cc:1304-1314.
-    pub fn InnerViewportScrollLayerForTesting(&self) -> Option<&B::Layer> {
+    pub fn InnerViewportScrollLayerForTesting(&self) -> Option<&cc_types::Layer> {
         self.InnerViewportScrollNode()
             .and_then(|node| self.LayerByElementId(node.element_id))
     }
-    pub fn OuterViewportScrollLayerForTesting(&self) -> Option<&B::Layer> {
+    pub fn OuterViewportScrollLayerForTesting(&self) -> Option<&cc_types::Layer> {
         self.OuterViewportScrollNode()
             .and_then(|node| self.LayerByElementId(node.element_id))
     }
@@ -2761,7 +2747,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     }
     pub fn CurrentlyScrollingNodeMutable(
         &mut self,
-        context: &LayerTreeContext<'_, B>,
+        context: &LayerTreeContext<'_>,
     ) -> Option<&mut ScrollNode> {
         debug_assert!(self.IsActiveTree(context));
         self.property_trees_
@@ -2771,7 +2757,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn SetCurrentlyScrollingNodeById(
         &mut self,
         node: Option<i32>,
-        _context: &LayerTreeContext<'_, B>,
+        _context: &LayerTreeContext<'_>,
     ) {
         let tree = self.property_trees_.scroll_tree_mutable();
         let old = tree
@@ -2783,7 +2769,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         }
         tree.set_currently_scrolling_node(node.unwrap_or(kInvalidPropertyNodeId));
     }
-    pub fn ClearCurrentlyScrollingNode(&mut self, context: &LayerTreeContext<'_, B>) {
+    pub fn ClearCurrentlyScrollingNode(&mut self, context: &LayerTreeContext<'_>) {
         self.SetCurrentlyScrollingNodeById(None, context);
     }
     // Source: cc/trees/layer_tree_impl.cc:1342-1354.
@@ -2801,11 +2787,11 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     }
 }
 
-impl<B: LayerTreeTypes> LayerTreeImpl<B> {
+impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:1356-1376.
     pub fn UpdatePropertyTreeAnimationFromMainThread(
         &mut self,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         if self.layer_list_.is_empty() {
             return;
@@ -2846,7 +2832,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         &mut self,
         id: ElementId,
         index: i32,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         use super::target_property::Type::{ROTATE, SCALE, TRANSFORM, TRANSLATE};
         #[cfg(debug_assertions)]
@@ -2887,12 +2873,12 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         debug_assert!(property_count <= 1);
     }
     // Source: cc/trees/layer_tree_impl.cc:1424-1431.
-    fn UpdatePageScaleNode(&mut self, context: &LayerTreeContext<'_, B>) {
+    fn UpdatePageScaleNode(&mut self, context: &LayerTreeContext<'_>) {
         self.UpdatePageScaleNodeWithHost(&*context.host)
     }
     // Borrow-only capability entry; the source body is shared with the context entry.
     // Source: cc/trees/layer_tree_impl.cc:1424-1431.
-    pub(crate) fn UpdatePageScaleNodeWithHost<H: mutation::LayerTreeScaleHost<B> + ?Sized>(
+    pub(crate) fn UpdatePageScaleNodeWithHost<H: mutation::LayerTreeScaleHost + ?Sized>(
         &mut self,
         host: &H,
     ) {
@@ -2904,19 +2890,19 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
             return;
         }
         let factor = self.current_page_scale_factor_for_tree(host.IsActiveTree(self.id));
-        crate::cc::trees::draw_property_utils::UpdatePageScaleFactor::<B::DrawContext<'_>>(
+        crate::cc::trees::draw_property_utils::UpdatePageScaleFactor(
             &mut self.property_trees_,
             Some(self.viewport_property_ids_.page_scale_transform),
             factor,
         );
     }
     // Source: cc/trees/layer_tree_impl.cc:1433-1450.
-    pub fn SetPageScaleOnActiveTree(&mut self, scale: f32, context: &mut LayerTreeContext<'_, B>) {
+    pub fn SetPageScaleOnActiveTree(&mut self, scale: f32, context: &mut LayerTreeContext<'_>) {
         self.SetPageScaleOnActiveTreeWithHost(scale, context.host)
     }
     // Borrow-only capability entry; the source body is shared with the context entry.
     // Source: cc/trees/layer_tree_impl.cc:1433-1450.
-    pub fn SetPageScaleOnActiveTreeWithHost<H: mutation::LayerTreeScaleHost<B> + ?Sized>(
+    pub fn SetPageScaleOnActiveTreeWithHost<H: mutation::LayerTreeScaleHost + ?Sized>(
         &mut self,
         scale: f32,
         host: &mut H,
@@ -2939,7 +2925,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         min: f32,
         max: f32,
         limits_set: bool,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         self.PushPageScaleFactorAndLimits(Some(scale), min, max, limits_set, context);
     }
@@ -2949,7 +2935,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         scale: f32,
         min: f32,
         max: f32,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         debug_assert!(context.host.settings().trees_in_viz_in_viz_process());
         let mut changed = self.page_scale_factor_.borrow_mut().SetCurrent(scale);
@@ -2965,7 +2951,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         min: f32,
         max: f32,
         limits_set: bool,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         debug_assert!(scale.is_some() || self.IsActiveTree(context));
         let mut changed = false;
@@ -2988,7 +2974,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn SetBrowserControlsParams(
         &mut self,
         params: &BrowserControlsParams,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         if self.browser_controls_params_ == *params {
             return;
@@ -3009,7 +2995,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         self.overscroll_behavior_ = *behavior;
     }
     // Source: cc/trees/layer_tree_impl.cc:1526-1537.
-    fn ClampTopControlsShownRatio(&mut self, context: &LayerTreeContext<'_, B>) -> bool {
+    fn ClampTopControlsShownRatio(&mut self, context: &LayerTreeContext<'_>) -> bool {
         let id = self.id;
         self.ClampTopControlsShownRatioWithRange(|| {
             if context.host.IsActiveTree(id) {
@@ -3031,7 +3017,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
             .SetCurrent(ratio.clamp(range.0, range.1))
     }
     // Source: cc/trees/layer_tree_impl.cc:1539-1550.
-    fn ClampBottomControlsShownRatio(&mut self, context: &LayerTreeContext<'_, B>) -> bool {
+    fn ClampBottomControlsShownRatio(&mut self, context: &LayerTreeContext<'_>) -> bool {
         let id = self.id;
         self.ClampBottomControlsShownRatioWithRange(|| {
             if context.host.IsActiveTree(id) {
@@ -3057,7 +3043,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         &mut self,
         top: f32,
         bottom: f32,
-        context: &LayerTreeContext<'_, B>,
+        context: &LayerTreeContext<'_>,
     ) -> bool {
         let active = self.IsActiveTree(context);
         self.SetCurrentBrowserControlsShownRatioWithRanges(
@@ -3103,7 +3089,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         &mut self,
         top: f32,
         bottom: f32,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         self.PushBrowserControls(Some(top), Some(bottom), context);
     }
@@ -3112,7 +3098,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         &mut self,
         top: Option<f32>,
         bottom: Option<f32>,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         debug_assert!(top.is_some() || bottom.is_some() || self.IsActiveTree(context));
         debug_assert!(top.is_none() || bottom.is_some());
@@ -3161,12 +3147,12 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         true
     }
     // Source: cc/trees/layer_tree_impl.cc:1614-1643.
-    fn DidUpdatePageScale(&mut self, context: &mut LayerTreeContext<'_, B>) {
+    fn DidUpdatePageScale(&mut self, context: &mut LayerTreeContext<'_>) {
         self.DidUpdatePageScaleWithHost(context.host)
     }
     // Borrow-only capability entry; the source body is shared with the context entry.
     // Source: cc/trees/layer_tree_impl.cc:1614-1643.
-    pub(crate) fn DidUpdatePageScaleWithHost<H: mutation::LayerTreeScaleHost<B> + ?Sized>(
+    pub(crate) fn DidUpdatePageScaleWithHost<H: mutation::LayerTreeScaleHost + ?Sized>(
         &mut self,
         host: &mut H,
     ) {
@@ -3202,7 +3188,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         self.UpdateViewportScrollbarGeometriesWithHost(host);
     }
     // Source: cc/trees/layer_tree_impl.cc:1645-1653.
-    pub fn SetDeviceScaleFactor(&mut self, factor: f32, context: &mut LayerTreeContext<'_, B>) {
+    pub fn SetDeviceScaleFactor(&mut self, factor: f32, context: &mut LayerTreeContext<'_>) {
         if factor == self.device_scale_factor_ {
             return;
         }
@@ -3215,7 +3201,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         }
     }
     // Source: cc/trees/layer_tree_impl.cc:1655-1679.
-    pub fn SetLocalSurfaceIdFromParent(&mut self, id: &B::LocalSurfaceId) {
+    pub fn SetLocalSurfaceIdFromParent(&mut self, id: &cc_types::LocalSurfaceId) {
         self.local_surface_id_from_parent_ = id.clone();
     }
     pub fn RequestNewLocalSurfaceId(&mut self) {
@@ -3233,7 +3219,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         std::mem::take(&mut self.screenshot_destination_)
     }
     // Source: cc/trees/layer_tree_impl.cc:1681-1695.
-    pub fn SetDeviceViewportRect(&mut self, rect: &Rect, context: &mut LayerTreeContext<'_, B>) {
+    pub fn SetDeviceViewportRect(&mut self, rect: &Rect, context: &mut LayerTreeContext<'_>) {
         if *rect == self.device_viewport_rect_ {
             return;
         }
@@ -3250,7 +3236,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
             .SetViewportDamage(self.GetDeviceViewport(context));
     }
     // Source: cc/trees/layer_tree_impl.cc:1697-1725.
-    pub fn GetDeviceViewport(&self, context: &LayerTreeContext<'_, B>) -> Rect {
+    pub fn GetDeviceViewport(&self, context: &LayerTreeContext<'_>) -> Rect {
         self.GetDeviceViewportWithExternal(context.host.external_viewport())
     }
     // Source: cc/trees/layer_tree_impl.cc:1697-1702.
@@ -3261,7 +3247,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn SetMaxSafeAreaInsetBottom(&mut self, value: f32) {
         self.max_safe_area_inset_bottom_ = value;
     }
-    pub fn SetDisplayColorSpaces(&mut self, value: &B::DisplayColorSpaces) {
+    pub fn SetDisplayColorSpaces(&mut self, value: &cc_types::DisplayColorSpaces) {
         if self.display_color_spaces_ == *value {
             return;
         }
@@ -3270,7 +3256,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn SetExternalPageScaleFactor(
         &mut self,
         factor: f32,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         if self.external_page_scale_factor_ == factor {
             return;
@@ -3286,7 +3272,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         self.page_scale_factor_.borrow_mut()
     }
     // Source: cc/trees/layer_tree_impl.cc:1735-1743.
-    pub fn ScrollableViewportSize(&self, context: &LayerTreeContext<'_, B>) -> SizeF {
+    pub fn ScrollableViewportSize(&self, context: &LayerTreeContext<'_>) -> SizeF {
         if self.InnerViewportScrollNode().is_none() {
             return SizeF::default();
         }
@@ -3316,7 +3302,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         &mut self,
         next_bmf: bool,
         applied: bool,
-        context: &LayerTreeContext<'_, B>,
+        context: &LayerTreeContext<'_>,
     ) {
         debug_assert!(self.IsActiveTree(context));
         self.page_scale_factor_
@@ -3354,7 +3340,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         }
     }
     // Source: cc/trees/layer_tree_impl.cc:1789-1832; cc/trees/layer_tree_impl.h:343-378.
-    pub fn OverscrollElasticityTransformNode(&self) -> Option<&TransformNode<B::Transform>> {
+    pub fn OverscrollElasticityTransformNode(&self) -> Option<&TransformNode<cc_types::Transform>> {
         let id = self.viewport_property_ids_.overscroll_elasticity_transform;
         if id == kInvalidPropertyNodeId {
             None
@@ -3362,7 +3348,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
             Some(self.property_trees_.transform_tree().Node(id))
         }
     }
-    pub fn PageScaleTransformNode(&self) -> Option<&TransformNode<B::Transform>> {
+    pub fn PageScaleTransformNode(&self) -> Option<&TransformNode<cc_types::Transform>> {
         let id = self.viewport_property_ids_.page_scale_transform;
         if id == kInvalidPropertyNodeId {
             None
@@ -3396,9 +3382,9 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     }
 }
 
-impl<B: LayerTreeTypes> LayerTreeImpl<B> {
+impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:1835-1840.
-    pub fn SetElementIdsForTesting(&mut self, context: &mut LayerTreeContext<'_, B>) {
+    pub fn SetElementIdsForTesting(&mut self, context: &mut LayerTreeContext<'_>) {
         self.ForEachLayerWithContext(false, context, |layer, layer_context| {
             if layer.element_id() == ElementId::default() {
                 layer.SetElementId(
@@ -3414,7 +3400,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         update_tiles: bool,
         update_images: bool,
         output_updates: Option<&mut Vec<i32>>,
-        context: &mut LayerTreeContext<'_, B>,
+        context: &mut LayerTreeContext<'_>,
     ) -> bool {
         self.UpdateDrawPropertiesWithHost(
             update_tiles,
@@ -3429,7 +3415,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         update_tiles: bool,
         update_images: bool,
         output_updates: Option<&mut Vec<i32>>,
-        host: &mut dyn draw_host::LayerTreeDrawHost<B>,
+        host: &mut dyn draw_host::LayerTreeDrawHost,
     ) -> bool {
         compositor_draw::tree_draw_update::UpdateTreeDrawProperties(
             &mut DrawTreeUpdateAdapter {
@@ -3443,11 +3429,11 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         .success
     }
     // Source: cc/trees/layer_tree_impl.cc:1960-1985.
-    pub fn UpdateTiles(&mut self, context: &mut LayerTreeContext<'_, B>) -> bool {
+    pub fn UpdateTiles(&mut self, context: &mut LayerTreeContext<'_>) -> bool {
         self.UpdateTilesWithHost(&mut draw_host::LayerTreeDrawHostRef(context.host))
     }
     // Same source body; the host factory only splits resident fields/services.
-    pub fn UpdateTilesWithHost(&mut self, host: &mut dyn draw_host::LayerTreeDrawHost<B>) -> bool {
+    pub fn UpdateTilesWithHost(&mut self, host: &mut dyn draw_host::LayerTreeDrawHost) -> bool {
         compositor_tile::picture_layer_update::UpdatePictureLayerTiles(
             &mut TilePictureLayerUpdateAdapter { tree: self, host },
         )
@@ -3458,15 +3444,15 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         debug_assert!(!self.needs_update_draw_properties_);
         &self.render_surface_list_
     }
-    pub fn GetRenderSurface(&self, id: i32) -> Option<&B::RenderSurface> {
+    pub fn GetRenderSurface(&self, id: i32) -> Option<&cc_types::RenderSurface> {
         self.property_trees_.effect_tree().GetRenderSurface(id)
     }
-    pub fn GetRenderSurfaceMutable(&mut self, id: i32) -> Option<&mut B::RenderSurface> {
+    pub fn GetRenderSurfaceMutable(&mut self, id: i32) -> Option<&mut cc_types::RenderSurface> {
         self.property_trees_
             .effect_tree_mutable()
             .GetRenderSurfaceMutable(id)
     }
-    pub fn UnoccludedScreenSpaceRegion(&self) -> &Region<B::RegionBackend> {
+    pub fn UnoccludedScreenSpaceRegion(&self) -> &Region<cc_types::RegionBackend> {
         debug_assert!(!self.needs_update_draw_properties_);
         &self.unoccluded_screen_space_region_
     }
@@ -3485,29 +3471,29 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         )
     }
     // Source: cc/trees/layer_tree_impl.cc:2020-2033.
-    pub fn LayerById(&self, id: i32) -> Option<&B::Layer> {
+    pub fn LayerById(&self, id: i32) -> Option<&cc_types::Layer> {
         self.layer_list_.LayerById(id)
     }
-    pub fn LayerByElementId(&self, id: ElementId) -> Option<&B::Layer> {
+    pub fn LayerByElementId(&self, id: ElementId) -> Option<&cc_types::Layer> {
         self.layer_list_
             .iter()
             .rev()
             .find(|layer| layer.element_id() == id)
     }
     // Source: cc/trees/layer_tree_impl.cc:2035-2071.
-    pub fn SetSurfaceRanges(&mut self, ranges: BTreeSet<B::SurfaceRange>) {
+    pub fn SetSurfaceRanges(&mut self, ranges: BTreeSet<cc_types::SurfaceRange>) {
         debug_assert!(self.surface_layer_ranges_.is_empty());
         self.surface_layer_ranges_ = ranges;
         self.needs_surface_ranges_sync_ = true;
     }
-    pub fn SurfaceRanges(&self) -> &BTreeSet<B::SurfaceRange> {
+    pub fn SurfaceRanges(&self) -> &BTreeSet<cc_types::SurfaceRange> {
         &self.surface_layer_ranges_
     }
     pub fn ClearSurfaceRanges(&mut self) {
         self.surface_layer_ranges_.clear();
         self.needs_surface_ranges_sync_ = true;
     }
-    pub fn AddLayerShouldPushProperties(&mut self, layer: &B::Layer) {
+    pub fn AddLayerShouldPushProperties(&mut self, layer: &cc_types::Layer) {
         self.layer_list_.AddLayerShouldPushProperties(layer.id());
     }
     pub fn ClearLayersThatShouldPushProperties(&mut self) {
@@ -3516,7 +3502,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn ReserveLayers(&mut self, count: usize) {
         self.layer_list_.Reserve(count);
     }
-    pub fn AddLayer(&mut self, layer: Box<B::Layer>) {
+    pub fn AddLayer(&mut self, layer: Box<cc_types::Layer>) {
         self.layer_list_.AddLayer(layer);
         self.set_needs_update_draw_properties();
     }
@@ -3525,9 +3511,9 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     }
 }
 
-impl<B: LayerTreeTypes> LayerTreeImpl<B> {
+impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:2073-2092.
-    pub fn DidBecomeActive(&mut self, context: &mut LayerTreeContext<'_, B>) {
+    pub fn DidBecomeActive(&mut self, context: &mut LayerTreeContext<'_>) {
         if self.next_activation_forces_redraw_ {
             context
                 .host
@@ -3551,104 +3537,104 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         }
     }
     // Source: cc/trees/layer_tree_impl.cc:2094-2190; cc/trees/layer_tree_impl.h:137-147.
-    pub fn RequiresHighResToDraw(&self, c: &LayerTreeContext<'_, B>) -> bool {
+    pub fn RequiresHighResToDraw(&self, c: &LayerTreeContext<'_>) -> bool {
         c.host.RequiresHighResToDraw()
     }
     pub fn task_runner_provider<'a>(
         &self,
-        c: &'a LayerTreeContext<'_, B>,
-    ) -> &'a B::TaskRunnerProvider {
+        c: &'a LayerTreeContext<'_>,
+    ) -> &'a cc_types::TaskRunnerProvider {
         c.host.task_runner_provider()
     }
     pub fn WithLayerTreeFrameSink(
         &self,
-        c: &LayerTreeContext<'_, B>,
-        callback: &mut dyn FnMut(Option<&B::LayerTreeFrameSink>),
+        c: &LayerTreeContext<'_>,
+        callback: &mut dyn FnMut(Option<&cc_types::LayerTreeFrameSink>),
     ) {
         c.host.WithLayerTreeFrameSink(callback)
     }
-    pub fn max_texture_size(&self, c: &LayerTreeContext<'_, B>) -> i32 {
+    pub fn max_texture_size(&self, c: &LayerTreeContext<'_>) -> i32 {
         c.host.max_texture_size()
     }
-    pub fn settings<'a>(&self, c: &'a LayerTreeContext<'_, B>) -> &'a B::Settings {
+    pub fn settings<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a cc_types::Settings {
         c.host.settings()
     }
-    pub fn debug_state<'a>(&self, c: &'a LayerTreeContext<'_, B>) -> &'a B::DebugState {
+    pub fn debug_state<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a cc_types::DebugState {
         c.host.debug_state()
     }
     pub fn context_provider<'a>(
         &self,
-        c: &'a LayerTreeContext<'_, B>,
-    ) -> Option<&'a B::RasterContextProvider> {
+        c: &'a LayerTreeContext<'_>,
+    ) -> Option<&'a cc_types::RasterContextProvider> {
         c.host.context_provider()
     }
     pub fn resource_provider<'a>(
         &self,
-        c: &'a LayerTreeContext<'_, B>,
-    ) -> Option<&'a B::ClientResourceProvider> {
+        c: &'a LayerTreeContext<'_>,
+    ) -> Option<&'a cc_types::ClientResourceProvider> {
         c.host.resource_provider()
     }
-    pub fn tile_manager<'a>(&self, c: &'a LayerTreeContext<'_, B>) -> &'a B::TileManager {
+    pub fn tile_manager<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a cc_types::TileManager {
         c.host.tile_manager()
     }
     pub fn image_decode_cache<'a>(
         &self,
-        c: &'a LayerTreeContext<'_, B>,
-    ) -> Option<&'a B::ImageDecodeCache> {
+        c: &'a LayerTreeContext<'_>,
+    ) -> Option<&'a cc_types::ImageDecodeCache> {
         c.host.GetImageDecodeCache()
     }
     pub fn image_animation_controller<'a>(
         &self,
-        c: &'a LayerTreeContext<'_, B>,
-    ) -> Option<&'a B::ImageAnimationController> {
+        c: &'a LayerTreeContext<'_>,
+    ) -> Option<&'a cc_types::ImageAnimationController> {
         c.host.image_animation_controller()
     }
-    pub fn frame_sorter<'a>(&self, c: &'a LayerTreeContext<'_, B>) -> &'a B::FrameSorter {
+    pub fn frame_sorter<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a cc_types::FrameSorter {
         c.host.frame_sorter()
     }
-    pub fn memory_history<'a>(&self, c: &'a LayerTreeContext<'_, B>) -> &'a B::MemoryHistory {
+    pub fn memory_history<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a cc_types::MemoryHistory {
         c.host.memory_history()
     }
     pub fn debug_rect_history<'a>(
         &self,
-        c: &'a LayerTreeContext<'_, B>,
-    ) -> &'a B::DebugRectHistory {
+        c: &'a LayerTreeContext<'_>,
+    ) -> &'a cc_types::DebugRectHistory {
         c.host.debug_rect_history()
     }
-    pub fn IsActiveTree(&self, c: &LayerTreeContext<'_, B>) -> bool {
+    pub fn IsActiveTree(&self, c: &LayerTreeContext<'_>) -> bool {
         debug_assert_eq!(self.host_impl_, c.host.identity());
         c.host.IsActiveTree(self.id)
     }
-    pub fn IsPendingTree(&self, c: &LayerTreeContext<'_, B>) -> bool {
+    pub fn IsPendingTree(&self, c: &LayerTreeContext<'_>) -> bool {
         c.host.IsPendingTree(self.id)
     }
-    pub fn IsRecycleTree(&self, c: &LayerTreeContext<'_, B>) -> bool {
+    pub fn IsRecycleTree(&self, c: &LayerTreeContext<'_>) -> bool {
         c.host.IsRecycleTree(self.id)
     }
-    pub fn IsSyncTree(&self, c: &LayerTreeContext<'_, B>) -> bool {
+    pub fn IsSyncTree(&self, c: &LayerTreeContext<'_>) -> bool {
         c.host.IsSyncTree(self.id)
     }
-    pub fn HasPendingTree(&self, c: &LayerTreeContext<'_, B>) -> bool {
+    pub fn HasPendingTree(&self, c: &LayerTreeContext<'_>) -> bool {
         c.host.HasPendingTree()
     }
     pub fn FindActiveTreeLayerById<'a>(
         &'a self,
         id: i32,
-        c: &'a LayerTreeContext<'_, B>,
-    ) -> Option<&'a B::Layer> {
+        c: &'a LayerTreeContext<'_>,
+    ) -> Option<&'a cc_types::Layer> {
         c.host.ActiveTreeLayerById(self, id)
     }
     pub fn FindPendingTreeLayerById<'a>(
         &'a self,
         id: i32,
-        c: &'a LayerTreeContext<'_, B>,
-    ) -> Option<&'a B::Layer> {
+        c: &'a LayerTreeContext<'_>,
+    ) -> Option<&'a cc_types::Layer> {
         c.host.PendingTreeLayerById(self, id)
     }
-    pub fn PinchGestureActive(&self, c: &LayerTreeContext<'_, B>) -> bool {
+    pub fn PinchGestureActive(&self, c: &LayerTreeContext<'_>) -> bool {
         c.host.IsPinchGestureActive()
     }
-    pub fn CurrentBeginFrameArgs<'a>(&self, c: &'a LayerTreeContext<'_, B>) -> &'a BeginFrameArgs {
+    pub fn CurrentBeginFrameArgs<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a BeginFrameArgs {
         c.host.CurrentBeginFrameArgs()
     }
     // Source: cc/trees/layer_tree_impl.cc:2192-2210.
@@ -3660,11 +3646,11 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     }
     pub fn CurrentBeginFrameInterval(
         &self,
-        c: &LayerTreeContext<'_, B>,
+        c: &LayerTreeContext<'_>,
     ) -> crate::adapter::time::TimeDelta {
         c.host.CurrentBeginFrameInterval()
     }
-    pub fn ViewportRectForTilePriority(&self, c: &LayerTreeContext<'_, B>) -> Rect {
+    pub fn ViewportRectForTilePriority(&self, c: &LayerTreeContext<'_>) -> Rect {
         let rect = c.host.viewport_rect_for_tile_priority();
         if rect.IsEmpty() {
             self.GetDeviceViewport(c)
@@ -3677,7 +3663,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         &mut self,
         id: ElementId,
         opacity: f32,
-        c: &mut LayerTreeContext<'_, B>,
+        c: &mut LayerTreeContext<'_>,
     ) -> Option<Box<crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>>
     {
         c.host.CreateScrollbarAnimationController(self, id, opacity)
@@ -3686,7 +3672,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     // Rust borrow split: source creation reads only immutable settings and
     // borrows the current host client; it does not access tree-owned fields.
     pub(crate) fn CreateScrollbarAnimationControllerWithClient(
-        settings: &B::Settings,
+        settings: &cc_types::Settings,
         id: ElementId,
         opacity: f32,
         client: &mut dyn crate::adapter::scrollbar::ScrollbarInitializationClient,
@@ -3714,23 +3700,23 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         }
     }
     // Source: cc/trees/layer_tree_impl.cc:2239-2250.
-    pub fn DidAnimateScrollOffset(&mut self, c: &mut LayerTreeContext<'_, B>) {
+    pub fn DidAnimateScrollOffset(&mut self, c: &mut LayerTreeContext<'_>) {
         c.host.DidAnimateScrollOffset();
     }
     pub fn raster_caps<'a>(
         &self,
-        c: &'a LayerTreeContext<'_, B>,
+        c: &'a LayerTreeContext<'_>,
     ) -> &'a super::raster_capabilities::RasterCapabilities {
         c.host.raster_caps()
     }
-    pub fn SetNeedsRedraw(&mut self, c: &mut LayerTreeContext<'_, B>) {
+    pub fn SetNeedsRedraw(&mut self, c: &mut LayerTreeContext<'_>) {
         c.host.SetNeedsRedraw(self, false, false);
     }
     // Source: cc/trees/layer_tree_impl.cc:2252-2259.
     pub fn GetAllPrioritizedTilesForTracing(
         &mut self,
-        out: &mut Vec<B::PrioritizedTile>,
-        context: &mut LayerTreeContext<'_, B>,
+        out: &mut Vec<cc_types::PrioritizedTile>,
+        context: &mut LayerTreeContext<'_>,
     ) {
         self.ForEachLayerWithContext(true, context, |layer, layer_context| {
             if !layer.contributes_to_drawn_render_surface() {
@@ -3742,8 +3728,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     // Source: cc/trees/layer_tree_impl.cc:2261-2291.
     pub fn AsValueInto(
         &mut self,
-        value: &mut B::LayerTraceValue,
-        context: &mut LayerTreeContext<'_, B>,
+        value: &mut cc_types::LayerTraceValue,
+        context: &mut LayerTreeContext<'_>,
     ) {
         MakeDictIntoImplicitSnapshot(value, "cc::LayerTreeImpl", self.id.0 as usize);
         value.SetInteger("source_frame_number", self.source_frame_number_);
@@ -3752,7 +3738,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
             if layer.contributes_to_drawn_render_surface() {
                 continue;
             }
-            AppendIDRef(value, layer as *const B::Layer as usize);
+            AppendIDRef(value, layer as *const cc_types::Layer as usize);
         }
         value.EndArray();
         value.BeginArray("swap_promise_trace_ids");
@@ -3784,13 +3770,13 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         value.EndArray();
     }
     // Source: cc/trees/layer_tree_impl.cc:2293-2326.
-    pub fn QueueSwapPromise(&mut self, promise: Box<B::SwapPromise>) {
+    pub fn QueueSwapPromise(&mut self, promise: Box<cc_types::SwapPromise>) {
         self.swap_promise_list_.push(Some(promise));
     }
     pub fn QueuePinnedSwapPromise(
         &mut self,
-        promise: Box<B::SwapPromise>,
-        c: &LayerTreeContext<'_, B>,
+        promise: Box<cc_types::SwapPromise>,
+        c: &LayerTreeContext<'_>,
     ) {
         debug_assert!(self.IsActiveTree(c));
         self.QueuePinnedSwapPromiseFromActiveHost(promise);
@@ -3798,22 +3784,22 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     /// Host-side half of the same source method. Callers possess the resident
     /// active-tree slot, so no synthetic LayerTreeContext or owner lookup is
     /// needed merely to append the move-only promise.
-    pub(crate) fn QueuePinnedSwapPromiseFromActiveHost(&mut self, promise: Box<B::SwapPromise>) {
+    pub(crate) fn QueuePinnedSwapPromiseFromActiveHost(&mut self, promise: Box<cc_types::SwapPromise>) {
         self.pinned_swap_promise_list_.push(Some(promise));
     }
-    pub fn PassSwapPromises(&mut self, new: Vec<Box<B::SwapPromise>>, c: &LayerTreeContext<'_, B>) {
+    pub fn PassSwapPromises(&mut self, new: Vec<Box<cc_types::SwapPromise>>, c: &LayerTreeContext<'_>) {
         let timestamp = c.host.MonotonicTimeNow();
-        PassSwapPromisesPolicy::<B::SwapPromise, B::CompositorFrameMetadata>(
+        PassSwapPromisesPolicy::<cc_types::SwapPromise, cc_types::CompositorFrameMetadata>(
             &mut self.swap_promise_list_,
             new,
             timestamp,
         );
     }
-    pub fn AppendSwapPromises(&mut self, new: Vec<Box<B::SwapPromise>>) {
+    pub fn AppendSwapPromises(&mut self, new: Vec<Box<cc_types::SwapPromise>>) {
         self.swap_promise_list_.extend(new.into_iter().map(Some));
     }
     // Source: cc/trees/layer_tree_impl.cc:2328-2370.
-    pub fn FinishSwapPromises(&mut self, metadata: &mut B::CompositorFrameMetadata) {
+    pub fn FinishSwapPromises(&mut self, metadata: &mut cc_types::CompositorFrameMetadata) {
         FinishSwapPromisesPolicy(
             &mut self.swap_promise_list_,
             &mut self.pinned_swap_promise_list_,
@@ -3821,12 +3807,12 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         );
     }
     pub fn ClearSwapPromises(&mut self) {
-        ClearSwapPromisesPolicy::<B::SwapPromise, B::CompositorFrameMetadata>(
+        ClearSwapPromisesPolicy::<cc_types::SwapPromise, cc_types::CompositorFrameMetadata>(
             &mut self.swap_promise_list_,
             &mut self.pinned_swap_promise_list_,
         );
     }
-    pub fn BreakSwapPromises(&mut self, reason: DidNotSwapReason, c: &LayerTreeContext<'_, B>) {
+    pub fn BreakSwapPromises(&mut self, reason: DidNotSwapReason, c: &LayerTreeContext<'_>) {
         self.BreakSwapPromisesAt(reason, c.host.MonotonicTimeNow());
     }
     // Source: cc/trees/layer_tree_impl.cc:2344-2370.
@@ -3837,7 +3823,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         reason: DidNotSwapReason,
         timestamp: crate::adapter::time::TimeTicks,
     ) {
-        BreakSwapPromisesPolicy::<B::SwapPromise, B::CompositorFrameMetadata>(
+        BreakSwapPromisesPolicy::<cc_types::SwapPromise, cc_types::CompositorFrameMetadata>(
             &mut self.swap_promise_list_,
             &mut self.pinned_swap_promise_list_,
             reason,
@@ -3845,30 +3831,30 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         );
     }
     // Source: cc/trees/layer_tree_impl.cc:2372-2412.
-    pub fn DidModifyTilePriorities(&mut self, pending: bool, c: &mut LayerTreeContext<'_, B>) {
+    pub fn DidModifyTilePriorities(&mut self, pending: bool, c: &mut LayerTreeContext<'_>) {
         c.host.DidModifyTilePriorities(pending);
     }
     pub fn set_ui_resource_request_queue(
         &mut self,
-        queue: Vec<B::UIResourceRequest>,
-        _c: &LayerTreeContext<'_, B>,
+        queue: Vec<cc_types::UIResourceRequest>,
+        _c: &LayerTreeContext<'_>,
     ) {
         self.ui_resource_request_queue_ = queue;
     }
     pub fn ResourceIdForUIResource(
         &self,
         id: UIResourceId,
-        c: &LayerTreeContext<'_, B>,
+        c: &LayerTreeContext<'_>,
     ) -> ResourceId {
         c.host.ResourceIdForUIResource(id)
     }
-    pub fn GetUIResourceSize(&self, id: UIResourceId, c: &LayerTreeContext<'_, B>) -> Size {
+    pub fn GetUIResourceSize(&self, id: UIResourceId, c: &LayerTreeContext<'_>) -> Size {
         c.host.GetUIResourceSize(id)
     }
-    pub fn IsUIResourceOpaque(&self, id: UIResourceId, c: &LayerTreeContext<'_, B>) -> bool {
+    pub fn IsUIResourceOpaque(&self, id: UIResourceId, c: &LayerTreeContext<'_>) -> bool {
         c.host.IsUIResourceOpaque(id)
     }
-    pub fn ProcessUIResourceRequestQueue(&mut self, c: &mut LayerTreeContext<'_, B>) {
+    pub fn ProcessUIResourceRequestQueue(&mut self, c: &mut LayerTreeContext<'_>) {
         for request in &self.ui_resource_request_queue_ {
             match request.GetType() {
                 UIResourceRequestType::kCreate => {
@@ -3885,7 +3871,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     }
 }
 
-impl<B: LayerTreeTypes> LayerTreeImpl<B> {
+impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:2414-2443.
     pub fn NotifyLayerHasAnimatedImagesChanged(&mut self, id: i32, has: bool) {
         if has {
@@ -3897,7 +3883,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     }
     pub fn AnnotateAnimatedImages(
         &self,
-        map: &mut B::AnimatedImageDriverMap,
+        map: &mut cc_types::AnimatedImageDriverMap,
         context: &dyn crate::adapter::picture_layer_impl::PictureLayerReadContext,
     ) {
         for layer in self.layer_list_.PictureLayersWithAnimatedImages() {
@@ -3914,8 +3900,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     }
     // Source: cc/trees/layer_tree_impl.cc:2445-2492. The native current
     // pointer is lent with its remaining resident storage, not looked up twice.
-    pub fn RegisterScrollbar(&mut self, id: i32, c: &mut LayerTreeContext<'_, B>) {
-        B::WithLayerContext(self, c, id, |layer, context| {
+    pub fn RegisterScrollbar(&mut self, id: i32, c: &mut LayerTreeContext<'_>) {
+        cc_types::WithLayerContext(self, c, id, |layer, context| {
             context.RegisterScrollbar(
                 layer
                     .AsScrollbarLayerMut()
@@ -3924,8 +3910,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         });
     }
     // Source: cc/trees/layer_tree_impl.cc:2494-2516.
-    pub fn UnregisterScrollbar(&mut self, id: i32, c: &mut LayerTreeContext<'_, B>) {
-        B::WithLayerContext(self, c, id, |layer, context| {
+    pub fn UnregisterScrollbar(&mut self, id: i32, c: &mut LayerTreeContext<'_>) {
+        cc_types::WithLayerContext(self, c, id, |layer, context| {
             context.UnregisterScrollbar(
                 layer
                     .AsScrollbarLayerMut()
@@ -3941,7 +3927,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
                 if id != -1 {
                     if let Some(layer) = self.LayerById(id) {
                         result.insert(ScrollbarLayerHandle {
-                            object_identity: layer as *const B::Layer as usize,
+                            object_identity: layer as *const cc_types::Layer as usize,
                             layer_id: id,
                         });
                     }
@@ -3951,12 +3937,12 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         result
     }
     // Source: cc/trees/layer_tree_impl.cc:2576-2610.
-    fn PointIsClippedByAncestorClipNode(&self, point: &PointF, layer: &B::Layer) -> bool {
+    fn PointIsClippedByAncestorClipNode(&self, point: &PointF, layer: &cc_types::Layer) -> bool {
         use crate::adapter::geometry::ToEnclosingRect;
         let clips = self.property_trees_.clip_tree();
         let transforms = self.property_trees_.transform_tree();
         let mut clip = ToEnclosingRect(clips.Node(1).clip);
-        if !PointHitsRect::<B::Transform>(point, &B::Transform::default(), &clip, None) {
+        if !PointHitsRect::<cc_types::Transform>(point, &cc_types::Transform::default(), &clip, None) {
             return true;
         }
         let mut id = layer.clip_tree_index();
@@ -3973,23 +3959,23 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         false
     }
     // Source: cc/trees/layer_tree_impl.cc:2612-2618.
-    fn PointIsClippedBySurfaceOrClipRect(&self, point: &PointF, layer: &B::Layer) -> bool {
+    fn PointIsClippedBySurfaceOrClipRect(&self, point: &PointF, layer: &cc_types::Layer) -> bool {
         self.PointIsClippedByAncestorClipNode(point, layer)
     }
     // Source: cc/trees/layer_tree_impl.cc:2620-2661.
     fn PointHitsRegion(
         &self,
         touch: &RectF,
-        transform: &B::Transform,
-        region: &Region<B::RegionBackend>,
-        layer: Option<&B::Layer>,
+        transform: &cc_types::Transform,
+        region: &Region<cc_types::RegionBackend>,
+        layer: Option<&cc_types::Layer>,
     ) -> bool {
         use crate::adapter::{geometry::QuadF, property_tree::PropertyTreeTransform};
         use crate::cc::base::math_util::MathUtil;
         if region.IsEmpty() {
             return false;
         }
-        let mut inverse = B::Transform::default();
+        let mut inverse = cc_types::Transform::default();
         if !PropertyTreeTransform::GetInverse(transform, &mut inverse) {
             return false;
         }
@@ -4012,7 +3998,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         region.Intersects(&hit_rect)
     }
     // Source: cc/trees/layer_tree_impl.cc:2663-2683.
-    fn PointHitsLayer(&self, layer: &B::Layer, point: &PointF, distance: Option<&mut f32>) -> bool {
+    fn PointHitsLayer(&self, layer: &cc_types::Layer, point: &PointF, distance: Option<&mut f32>) -> bool {
         let bounds = layer.bounds(&self.property_trees_);
         let rect = Rect::new(0, 0, bounds.width(), bounds.height());
         if !PointHitsRect(
@@ -4035,8 +4021,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     fn FindClosestMatchingLayer<'a>(
         &'a self,
         touch: &RectF,
-        func: impl Fn(&B::Layer) -> bool,
-        state: &mut FindClosestMatchingLayerState<'a, B::Layer>,
+        func: impl Fn(&cc_types::Layer) -> bool,
+        state: &mut FindClosestMatchingLayerState<'a, cc_types::Layer>,
     ) {
         assert!(!self.layer_list_.is_empty());
         for layer in self.layer_list_.iter().rev() {
@@ -4067,16 +4053,16 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn FindLayerThatIsHitByPoint(
         &mut self,
         point: &PointF,
-        c: &mut LayerTreeContext<'_, B>,
-    ) -> Option<&B::Layer> {
+        c: &mut LayerTreeContext<'_>,
+    ) -> Option<&cc_types::Layer> {
         self.FindLayerThatIsHitByPointWithHost(point, &mut draw_host::LayerTreeDrawHostRef(c.host))
     }
     // Borrow-only entry; the canonical source body is shared with the full host.
     pub fn FindLayerThatIsHitByPointWithHost(
         &mut self,
         point: &PointF,
-        host: &mut dyn draw_host::LayerTreeDrawHost<B>,
-    ) -> Option<&B::Layer> {
+        host: &mut dyn draw_host::LayerTreeDrawHost,
+    ) -> Option<&cc_types::Layer> {
         if self.layer_list_.is_empty() {
             return None;
         }
@@ -4097,8 +4083,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         &mut self,
         touch: &RectF,
         kind: EventHandlerRegion,
-        c: &mut LayerTreeContext<'_, B>,
-    ) -> Option<&B::Layer> {
+        c: &mut LayerTreeContext<'_>,
+    ) -> Option<&cc_types::Layer> {
         self.FindLayerThatIsHitByPointInEventHandlerRegionWithHost(
             touch,
             kind,
@@ -4110,8 +4096,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         &mut self,
         touch: &RectF,
         kind: EventHandlerRegion,
-        host: &mut dyn draw_host::LayerTreeDrawHost<B>,
-    ) -> Option<&B::Layer> {
+        host: &mut dyn draw_host::LayerTreeDrawHost,
+    ) -> Option<&cc_types::Layer> {
         if self.layer_list_.is_empty() {
             return None;
         }
@@ -4146,8 +4132,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn FindLayerThatIsHitByPointInTouchHandlerRegion(
         &mut self,
         touch: &RectF,
-        c: &mut LayerTreeContext<'_, B>,
-    ) -> Option<&B::Layer> {
+        c: &mut LayerTreeContext<'_>,
+    ) -> Option<&cc_types::Layer> {
         self.FindLayerThatIsHitByPointInTouchHandlerRegionWithHost(
             touch,
             &mut draw_host::LayerTreeDrawHostRef(c.host),
@@ -4157,8 +4143,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn FindLayerThatIsHitByPointInTouchHandlerRegionWithHost(
         &mut self,
         touch: &RectF,
-        host: &mut dyn draw_host::LayerTreeDrawHost<B>,
-    ) -> Option<&B::Layer> {
+        host: &mut dyn draw_host::LayerTreeDrawHost,
+    ) -> Option<&cc_types::Layer> {
         self.FindLayerThatIsHitByPointInEventHandlerRegionWithHost(
             touch,
             EventHandlerRegion::Touch,
@@ -4168,8 +4154,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn FindLayerThatIsHitByPointInTouchHandlerRegionAtPoint(
         &mut self,
         point: &PointF,
-        c: &mut LayerTreeContext<'_, B>,
-    ) -> Option<&B::Layer> {
+        c: &mut LayerTreeContext<'_>,
+    ) -> Option<&cc_types::Layer> {
         self.FindLayerThatIsHitByPointInTouchHandlerRegion(
             &RectF::FromOriginSize(*point, SizeF::default()),
             c,
@@ -4178,8 +4164,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn FindLayerThatIsHitByPointInWheelEventHandlerRegion(
         &mut self,
         point: &PointF,
-        c: &mut LayerTreeContext<'_, B>,
-    ) -> Option<&B::Layer> {
+        c: &mut LayerTreeContext<'_>,
+    ) -> Option<&cc_types::Layer> {
         self.FindLayerThatIsHitByPointInWheelEventHandlerRegionWithHost(
             point,
             &mut draw_host::LayerTreeDrawHostRef(c.host),
@@ -4189,8 +4175,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn FindLayerThatIsHitByPointInWheelEventHandlerRegionWithHost(
         &mut self,
         point: &PointF,
-        host: &mut dyn draw_host::LayerTreeDrawHost<B>,
-    ) -> Option<&B::Layer> {
+        host: &mut dyn draw_host::LayerTreeDrawHost,
+    ) -> Option<&cc_types::Layer> {
         self.FindLayerThatIsHitByPointInEventHandlerRegionWithHost(
             &RectF::FromOriginSize(*point, SizeF::default()),
             EventHandlerRegion::Wheel,
@@ -4201,8 +4187,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn FindLayersUpToFirstScrollableOrOpaqueToHitTest(
         &mut self,
         point: &PointF,
-        c: &mut LayerTreeContext<'_, B>,
-    ) -> Vec<&B::Layer> {
+        c: &mut LayerTreeContext<'_>,
+    ) -> Vec<&cc_types::Layer> {
         self.FindLayersUpToFirstScrollableOrOpaqueToHitTestWithHost(
             point,
             &mut draw_host::LayerTreeDrawHostRef(c.host),
@@ -4212,8 +4198,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn FindLayersUpToFirstScrollableOrOpaqueToHitTestWithHost(
         &mut self,
         point: &PointF,
-        host: &mut dyn draw_host::LayerTreeDrawHost<B>,
-    ) -> Vec<&B::Layer> {
+        host: &mut dyn draw_host::LayerTreeDrawHost,
+    ) -> Vec<&cc_types::Layer> {
         let mut layers = Vec::new();
         if self.layer_list_.is_empty() {
             return layers;
@@ -4224,7 +4210,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
             return layers;
         }
         let mut layers_3d = Vec::new();
-        let mut first: Option<&B::Layer> = None;
+        let mut first: Option<&cc_types::Layer> = None;
         for layer in self.layer_list_.iter().rev() {
             let hit_testable = layer.HitTestable(&self.property_trees_);
             if !hit_testable {
@@ -4290,7 +4276,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         layers
     }
     // Source: cc/trees/layer_tree_impl.cc:2927-2957.
-    pub fn PointHitsMainThreadScrollHitTestRegion(&self, point: &PointF, layer: &B::Layer) -> bool {
+    pub fn PointHitsMainThreadScrollHitTestRegion(&self, point: &PointF, layer: &cc_types::Layer) -> bool {
         debug_assert!(self.PointHitsLayer(layer, point, None));
         if layer.main_thread_scroll_hit_test_region().IsEmpty() {
             return false;
@@ -4302,7 +4288,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
             Some(layer),
         )
     }
-    pub fn PointHitsNonCompositedScroll(&self, point: &PointF, layer: &B::Layer) -> ElementId {
+    pub fn PointHitsNonCompositedScroll(&self, point: &PointF, layer: &cc_types::Layer) -> ElementId {
         let Some(rects) = layer.non_composited_scroll_hit_test_rects() else {
             return ElementId::default();
         };
@@ -4319,7 +4305,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         ElementId::default()
     }
     // Source: cc/trees/layer_tree_impl.cc:2959-2971.
-    fn GetFrameElementIdForLayer(&self, layer: &B::Layer) -> ElementId {
+    fn GetFrameElementIdForLayer(&self, layer: &cc_types::Layer) -> ElementId {
         let transforms = self.property_trees_.transform_tree();
         let mut id = layer.transform_tree_index();
         while id != kInvalidPropertyNodeId {
@@ -4335,7 +4321,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     fn FindClosestMatchingLayerForAttribution<'a>(
         &'a self,
         point: &PointF,
-        state: &mut FindClosestMatchingLayerState<'a, B::Layer>,
+        state: &mut FindClosestMatchingLayerState<'a, cc_types::Layer>,
     ) {
         let mut frames = std::collections::HashSet::new();
         for layer in self.layer_list_.iter().rev() {
@@ -4383,7 +4369,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn FindFrameElementIdAtPoint(
         &mut self,
         point: &PointF,
-        c: &mut LayerTreeContext<'_, B>,
+        c: &mut LayerTreeContext<'_>,
     ) -> ElementId {
         self.FindFrameElementIdAtPointWithHost(point, &mut draw_host::LayerTreeDrawHostRef(c.host))
     }
@@ -4391,7 +4377,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn FindFrameElementIdAtPointWithHost(
         &mut self,
         point: &PointF,
-        host: &mut dyn draw_host::LayerTreeDrawHost<B>,
+        host: &mut dyn draw_host::LayerTreeDrawHost,
     ) -> ElementId {
         if self.layer_list_.is_empty() {
             return ElementId::default();
@@ -4466,7 +4452,7 @@ enum EventHandlerRegion {
     Wheel,
 }
 
-impl<B: LayerTreeTypes> LayerTreeImpl<B> {
+impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:3067-3077.
     pub fn RegisterSelection(&mut self, selection: &LayerSelection) {
         if self.selection_ == *selection {
@@ -4482,12 +4468,12 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     fn ComputeViewportSelectionBound(
         &self,
         bound: &crate::cc::input::layer_selection_bound::LayerSelectionBound,
-        layer: Option<&B::Layer>,
+        layer: Option<&cc_types::Layer>,
         device_scale: f32,
-        c: &LayerTreeContext<'_, B>,
-    ) -> B::SelectionBound {
+        c: &LayerTreeContext<'_>,
+    ) -> cc_types::SelectionBound {
         use crate::{adapter::geometry::BoundingRect, cc::base::math_util::MathUtil};
-        let mut viewport = B::SelectionBound::default();
+        let mut viewport = cc_types::SelectionBound::default();
         viewport.set_type(bound.r#type);
         let Some(layer) = layer else {
             return viewport;
@@ -4561,8 +4547,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     // Source: cc/trees/layer_tree_impl.cc:3181-3200.
     pub fn GetViewportSelection(
         &self,
-        selection: &mut Selection<B::SelectionBound>,
-        c: &LayerTreeContext<'_, B>,
+        selection: &mut Selection<cc_types::SelectionBound>,
+        c: &LayerTreeContext<'_>,
     ) {
         let start = if self.selection_.start.layer_id != 0 {
             self.LayerById(self.selection_.start.layer_id)
@@ -4587,35 +4573,35 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         }
     }
     // Source: cc/trees/layer_tree_impl.cc:3202-3225.
-    pub fn SmoothnessTakesPriority(&self, c: &LayerTreeContext<'_, B>) -> bool {
+    pub fn SmoothnessTakesPriority(&self, c: &LayerTreeContext<'_>) -> bool {
         c.host.GetTreePriority()
             == crate::adapter::scheduler::TreePriority::SMOOTHNESS_TAKES_PRIORITY
     }
     pub fn GetVideoFrameControllerClient<'a>(
         &self,
-        c: &'a LayerTreeContext<'_, B>,
-    ) -> &'a B::VideoFrameControllerClient {
+        c: &'a LayerTreeContext<'_>,
+    ) -> &'a cc_types::VideoFrameControllerClient {
         c.host.GetVideoFrameControllerClient()
     }
     pub fn UpdateImageDecodingHints(
         &mut self,
-        map: BTreeMap<B::PaintImageId, B::DecodingMode>,
-        c: &mut LayerTreeContext<'_, B>,
+        map: BTreeMap<cc_types::PaintImageId, cc_types::DecodingMode>,
+        c: &mut LayerTreeContext<'_>,
     ) {
         c.host.UpdateImageDecodingHints(map);
     }
     pub fn GetMSAASampleCountForRaster(
         &self,
-        list: &B::DisplayItemList,
-        c: &LayerTreeContext<'_, B>,
+        list: &cc_types::DisplayItemList,
+        c: &LayerTreeContext<'_>,
     ) -> i32 {
         c.host.GetMSAASampleCountForRaster(self, list)
     }
     pub fn GetTargetColorParams(
         &self,
-        usage: B::ContentColorUsage,
-        c: &LayerTreeContext<'_, B>,
-    ) -> B::TargetColorParams {
+        usage: cc_types::ContentColorUsage,
+        c: &LayerTreeContext<'_>,
+    ) -> cc_types::TargetColorParams {
         c.host.GetTargetColorParams(self, usage)
     }
     // Source: cc/trees/layer_tree_impl.cc:3227-3273.
@@ -4630,18 +4616,18 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     ) -> Option<Box<crate::cc::input::page_scale_animation::PendingPageScaleAnimation>> {
         self.pending_page_scale_animation_.take()
     }
-    pub fn AppendEventsMetricsFromMainThread(&mut self, mut events: Vec<B::EventMetrics>) {
+    pub fn AppendEventsMetricsFromMainThread(&mut self, mut events: Vec<cc_types::EventMetrics>) {
         self.events_metrics_from_main_thread_.reserve(events.len());
         self.events_metrics_from_main_thread_.append(&mut events);
     }
-    pub fn AppendEventMetricsFromRasterThread(&mut self, mut events: Vec<B::EventMetrics>) {
+    pub fn AppendEventMetricsFromRasterThread(&mut self, mut events: Vec<cc_types::EventMetrics>) {
         self.event_metrics_from_raster_thread_.reserve(events.len());
         self.event_metrics_from_raster_thread_.append(&mut events);
     }
-    pub fn TakeEventsMetrics(&mut self) -> Vec<B::EventMetrics> {
+    pub fn TakeEventsMetrics(&mut self) -> Vec<cc_types::EventMetrics> {
         std::mem::take(&mut self.events_metrics_from_main_thread_)
     }
-    pub fn TakeRasterEventsMetrics(&mut self) -> Vec<B::EventMetrics> {
+    pub fn TakeRasterEventsMetrics(&mut self) -> Vec<cc_types::EventMetrics> {
         std::mem::take(&mut self.event_metrics_from_raster_thread_)
     }
     pub fn TakeForceSendMetadataRequest(&mut self) -> bool {
@@ -4656,7 +4642,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         }
         self.property_trees_.ResetAllChangeTracking();
     }
-    pub fn LayerListAsJson(&mut self, context: &mut LayerTreeContext<'_, B>) -> String {
+    pub fn LayerListAsJson(&mut self, context: &mut LayerTreeContext<'_>) -> String {
         use crate::adapter::{
             geometry::TracedValue,
             property_types::{PropertyTrace, TracedValueJSON},
@@ -4674,8 +4660,8 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     // Source: cc/trees/layer_tree_impl.cc:3294-3307.
     pub fn AddViewTransitionRequest(
         &mut self,
-        request: Box<B::ViewTransitionRequest>,
-        c: &mut LayerTreeContext<'_, B>,
+        request: Box<cc_types::ViewTransitionRequest>,
+        c: &mut LayerTreeContext<'_>,
     ) {
         if self.IsActiveTree(c) && request.IsSave() {
             c.host.ResetBrowserControlsAnimations(self);
@@ -4687,7 +4673,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn TakeViewTransitionRequests(
         &mut self,
         update: bool,
-    ) -> Vec<Box<B::ViewTransitionRequest>> {
+    ) -> Vec<Box<cc_types::ViewTransitionRequest>> {
         if self.HasViewTransitionRequests() && update {
             self.set_needs_update_draw_properties();
         }
@@ -4704,7 +4690,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         }
         false
     }
-    pub fn IsAnimatingHUDContents(&self, c: &LayerTreeContext<'_, B>) -> bool {
+    pub fn IsAnimatingHUDContents(&self, c: &LayerTreeContext<'_>) -> bool {
         if c.host.settings().trees_in_viz_in_viz_process() {
             return self.is_animating_hud_contents_;
         }
@@ -4720,14 +4706,14 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     // Source: cc/trees/layer_tree_impl.cc:3339-3354.
     pub fn GetCaptureViewTransitionTokens(
         &self,
-        c: &LayerTreeContext<'_, B>,
+        c: &LayerTreeContext<'_>,
     ) -> BTreeSet<crate::adapter::draw_property::ViewTransitionToken> {
         self.GetCaptureViewTransitionTokensWithFeature(|| c.host.ViewTransitionCaptureAndDisplay())
     }
     // Borrow-only entry; the canonical source body is shared with the full host.
     pub fn GetCaptureViewTransitionTokensWithHost(
         &self,
-        host: &dyn draw_host::LayerTreeDrawHost<B>,
+        host: &dyn draw_host::LayerTreeDrawHost,
     ) -> BTreeSet<crate::adapter::draw_property::ViewTransitionToken> {
         self.GetCaptureViewTransitionTokensWithFeature(|| host.ViewTransitionCaptureAndDisplay())
     }
@@ -4753,7 +4739,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         &self,
         id: &crate::adapter::property_types::ViewTransitionElementResourceId,
         rect: &RectF,
-        c: &mut LayerTreeContext<'_, B>,
+        c: &mut LayerTreeContext<'_>,
     ) {
         Self::SetViewTransitionContentRectForRequests(
             &self.view_transition_requests_,
@@ -4765,10 +4751,10 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     // Source: cc/trees/layer_tree_impl.cc:3355-3368. The request slice and host
     // map are unique live borrows; all native filtering stays in this body.
     pub fn SetViewTransitionContentRectForRequests(
-        requests: &[Box<B::ViewTransitionRequest>],
+        requests: &[Box<cc_types::ViewTransitionRequest>],
         id: &crate::adapter::property_types::ViewTransitionElementResourceId,
         rect: &RectF,
-        host: &mut dyn draw_host::LayerTreeDrawHost<B>,
+        host: &mut dyn draw_host::LayerTreeDrawHost,
     ) {
         for request in requests {
             if request.IsSave() && Some(request.token()) == id.transition_token {
@@ -4777,12 +4763,12 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         }
     }
     // Source: cc/trees/layer_tree_impl.cc:3370-3382.
-    pub fn IsReadyToActivate(&self, c: &LayerTreeContext<'_, B>) -> bool {
+    pub fn IsReadyToActivate(&self, c: &LayerTreeContext<'_>) -> bool {
         c.host.IsReadyToActivate()
     }
     pub fn RequestImplSideInvalidationForRerasterTiling(
         &mut self,
-        c: &mut LayerTreeContext<'_, B>,
+        c: &mut LayerTreeContext<'_>,
     ) {
         c.host.RequestImplSideInvalidationForRerasterTiling();
     }
@@ -4792,7 +4778,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     }
 }
 
-impl<B: LayerTreeTypes> LayerTreeImpl<B> {
+impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.h:297-337,402-411,429-487,516-550,724-741,778-784.
     pub fn source_frame_number(&self) -> i32 {
         self.source_frame_number_
@@ -4880,13 +4866,13 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     }
 
     // Source: cc/trees/layer_tree_impl.h:143-146,182-183,307-313,333-337,389-396,414-416,440-443,475-500,610-615,665-702,745,749-760,788-793,815-820,830-835.
-    pub fn global_tile_state<'a>(&self, c: &'a LayerTreeContext<'_, B>) -> &'a B::GlobalTileState {
+    pub fn global_tile_state<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a cc_types::GlobalTileState {
         c.host.global_tile_state()
     }
-    pub fn mutator_host<'a>(&self, c: &'a LayerTreeContext<'_, B>) -> &'a B::MutatorHost {
+    pub fn mutator_host<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a cc_types::MutatorHost {
         c.host.mutator_host()
     }
-    pub fn hud_layer(&self) -> Option<&B::Layer> {
+    pub fn hud_layer(&self) -> Option<&cc_types::Layer> {
         self.hud_layer_.and_then(|id| self.LayerById(id))
     }
     pub fn set_hud_layer(&mut self, id: Option<i32>) {
@@ -4898,11 +4884,11 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn SetCurrentlyScrollingNode(
         &mut self,
         node: Option<&ScrollNode>,
-        c: &LayerTreeContext<'_, B>,
+        c: &LayerTreeContext<'_>,
     ) {
         self.SetCurrentlyScrollingNodeById(node.map(|node| node.id), c);
     }
-    pub fn current_page_scale_factor(&self, c: &LayerTreeContext<'_, B>) -> f32 {
+    pub fn current_page_scale_factor(&self, c: &LayerTreeContext<'_>) -> f32 {
         self.current_page_scale_factor_for_tree(self.IsActiveTree(c))
     }
     // Source: cc/trees/layer_tree_impl.h:390-392.
@@ -4916,7 +4902,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn selection(&self) -> &LayerSelection {
         &self.selection_
     }
-    pub fn local_surface_id_from_parent(&self) -> &B::LocalSurfaceId {
+    pub fn local_surface_id_from_parent(&self) -> &cc_types::LocalSurfaceId {
         &self.local_surface_id_from_parent_
     }
     pub fn new_local_surface_id_request_for_testing(&self) -> bool {
@@ -4925,10 +4911,10 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn internal_device_viewport(&self) -> Rect {
         self.device_viewport_rect_
     }
-    pub fn display_color_spaces(&self) -> &B::DisplayColorSpaces {
+    pub fn display_color_spaces(&self) -> &cc_types::DisplayColorSpaces {
         &self.display_color_spaces_
     }
-    pub fn page_scale_factor_for_scroll(&self, c: &LayerTreeContext<'_, B>) -> f32 {
+    pub fn page_scale_factor_for_scroll(&self, c: &LayerTreeContext<'_>) -> f32 {
         self.page_scale_factor_for_scroll_for_tree(
             self.IsActiveTree(c),
             c.host.settings().is_for_scalable_page(),
@@ -4970,7 +4956,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn clear_needs_update_draw_properties_for_testing(&mut self) {
         self.needs_update_draw_properties_ = false;
     }
-    pub fn is_in_resourceless_software_draw_mode(&self, c: &LayerTreeContext<'_, B>) -> bool {
+    pub fn is_in_resourceless_software_draw_mode(&self, c: &LayerTreeContext<'_>) -> bool {
         c.host.IsResourcelessSoftwareDraw()
     }
     pub fn ForceRedrawNextActivation(&mut self) {
@@ -4978,15 +4964,15 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     }
     pub fn LayersThatShouldPushProperties(
         &self,
-    ) -> <B::LayerList as LayerTreeLayerList<B>>::Iter<'_> {
+    ) -> <cc_types::LayerList as LayerTreeLayerList>::Iter<'_> {
         self.layer_list_.LayersThatShouldPushProperties()
     }
-    pub fn picture_layers(&self) -> <B::LayerList as LayerTreeLayerList<B>>::PictureIter<'_> {
+    pub fn picture_layers(&self) -> <cc_types::LayerList as LayerTreeLayerList>::PictureIter<'_> {
         self.layer_list_.PictureLayers()
     }
     pub fn picture_layers_with_paint_worklets(
         &self,
-    ) -> <B::LayerList as LayerTreeLayerList<B>>::PictureIter<'_> {
+    ) -> <cc_types::LayerList as LayerTreeLayerList>::PictureIter<'_> {
         self.layer_list_.PictureLayersWithWorklets()
     }
     pub fn HandleVisibilityChanged(&self) -> bool {
@@ -4999,12 +4985,12 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         self.browser_controls_params_
             .browser_controls_shrink_blink_size
     }
-    pub fn CurrentTopControlsShownRatio(&self, c: &LayerTreeContext<'_, B>) -> f32 {
+    pub fn CurrentTopControlsShownRatio(&self, c: &LayerTreeContext<'_>) -> f32 {
         self.top_controls_shown_ratio_
             .borrow()
             .Current(self.IsActiveTree(c))
     }
-    pub fn CurrentBottomControlsShownRatio(&self, c: &LayerTreeContext<'_, B>) -> f32 {
+    pub fn CurrentBottomControlsShownRatio(&self, c: &LayerTreeContext<'_>) -> f32 {
         self.bottom_controls_shown_ratio_
             .borrow()
             .Current(self.IsActiveTree(c))
@@ -5043,26 +5029,26 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     }
     pub fn paint_worklet_tracker<'a>(
         &self,
-        c: &'a mut LayerTreeContext<'_, B>,
-    ) -> &'a mut B::PaintWorkletTracker {
+        c: &'a mut LayerTreeContext<'_>,
+    ) -> &'a mut cc_types::PaintWorkletTracker {
         c.host.paint_worklet_tracker()
     }
-    pub fn DrawTransform<'a>(&self, c: &'a LayerTreeContext<'_, B>) -> &'a B::Transform {
+    pub fn DrawTransform<'a>(&self, c: &'a LayerTreeContext<'_>) -> &'a cc_types::Transform {
         c.host.DrawTransform()
     }
-    pub fn IsInSynchronousComposite(&self, c: &LayerTreeContext<'_, B>) -> bool {
+    pub fn IsInSynchronousComposite(&self, c: &LayerTreeContext<'_>) -> bool {
         c.host.IsInSynchronousComposite()
     }
     pub fn GetActivelyScrollingType(
         &self,
-        c: &LayerTreeContext<'_, B>,
+        c: &LayerTreeContext<'_>,
     ) -> crate::cc::input::actively_scrolling_type::ActivelyScrollingType {
         c.host.GetActivelyScrollingType(self)
     }
-    pub fn set_delegated_ink_metadata(&mut self, metadata: Option<Box<B::DelegatedInkMetadata>>) {
+    pub fn set_delegated_ink_metadata(&mut self, metadata: Option<Box<cc_types::DelegatedInkMetadata>>) {
         self.delegated_ink_metadata_ = metadata;
     }
-    pub fn delegated_ink_metadata(&self) -> Option<&B::DelegatedInkMetadata> {
+    pub fn delegated_ink_metadata(&self) -> Option<&cc_types::DelegatedInkMetadata> {
         self.delegated_ink_metadata_.as_deref()
     }
     pub fn clear_delegated_ink_metadata(&mut self) {
@@ -5074,38 +5060,38 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     pub fn events_metrics_from_raster_thread_count_for_testing(&self) -> usize {
         self.event_metrics_from_raster_thread_.len()
     }
-    pub fn viewport_mobile_optimized(&self, c: &LayerTreeContext<'_, B>) -> bool {
+    pub fn viewport_mobile_optimized(&self, c: &LayerTreeContext<'_>) -> bool {
         c.host.viewport_mobile_optimized()
     }
-    pub fn set_is_animating_hud_contents(&mut self, value: bool, c: &LayerTreeContext<'_, B>) {
+    pub fn set_is_animating_hud_contents(&mut self, value: bool, c: &LayerTreeContext<'_>) {
         debug_assert!(c.host.settings().trees_in_viz_in_viz_process());
         self.is_animating_hud_contents_ = value;
     }
-    pub fn view_transition_requests(&self) -> &Vec<Box<B::ViewTransitionRequest>> {
+    pub fn view_transition_requests(&self) -> &Vec<Box<cc_types::ViewTransitionRequest>> {
         &self.view_transition_requests_
     }
-    pub fn UpdateAllScrollbarGeometriesForTesting(&mut self, c: &mut LayerTreeContext<'_, B>) {
+    pub fn UpdateAllScrollbarGeometriesForTesting(&mut self, c: &mut LayerTreeContext<'_>) {
         self.UpdateAllScrollbarGeometries(c);
     }
     pub fn host_impl<'a>(
         &self,
-        c: &'a mut LayerTreeContext<'_, B>,
-    ) -> &'a mut dyn LayerTreeHost<B> {
+        c: &'a mut LayerTreeContext<'_>,
+    ) -> &'a mut dyn LayerTreeHost {
         c.host
     }
 }
 
-impl<B: LayerTreeTypes> LayerTreeImpl<B> {
+impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.h:307-313,344-378.
     // Rust names distinguish the C++ const/non-const overloads; all return the
     // resident object and retain exactly the source invalid-id/null convention.
-    pub fn hud_layer_mut(&mut self) -> Option<&mut B::Layer> {
+    pub fn hud_layer_mut(&mut self) -> Option<&mut cc_types::Layer> {
         let id = self.hud_layer_?;
         self.layer_list_.LayerByIdMut(id)
     }
     pub fn OverscrollElasticityTransformNodeMutable(
         &mut self,
-    ) -> Option<&mut TransformNode<B::Transform>> {
+    ) -> Option<&mut TransformNode<cc_types::Transform>> {
         let id = self.viewport_property_ids_.overscroll_elasticity_transform;
         if id == kInvalidPropertyNodeId {
             None
@@ -5117,7 +5103,7 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
             )
         }
     }
-    pub fn PageScaleTransformNodeMutable(&mut self) -> Option<&mut TransformNode<B::Transform>> {
+    pub fn PageScaleTransformNodeMutable(&mut self) -> Option<&mut TransformNode<cc_types::Transform>> {
         let id = self.viewport_property_ids_.page_scale_transform;
         if id == kInvalidPropertyNodeId {
             None
@@ -5155,22 +5141,22 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     }
 }
 
-impl<B: LayerTreeTypes> LayerTreeImpl<B> {
+impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.h:542; cc/trees/layer_tree_impl.cc:2020-2022.
     // Pure live borrow for the translated TreeSynchronizer's source mutations.
-    pub fn LayerByIdMutable(&mut self, id: i32) -> Option<&mut B::Layer> {
+    pub fn LayerByIdMutable(&mut self, id: i32) -> Option<&mut cc_types::Layer> {
         self.layer_list_.LayerByIdMut(id)
     }
 }
 
-impl<B: LayerTreeTypes> LayerTreeImpl<B> {
+impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.h:1034-1039; cc/input/scroll_elasticity_helper.cc:174-290.
     // Borrow-only sibling split. The effects live only inside this invocation.
     pub(crate) fn WithElasticityMutationParts<R>(
         &mut self,
         visit: impl FnOnce(
             &mut ScrollTree,
-            super::property_tree::ScrollTreeMutationContext<'_, B::Transform>,
+            super::property_tree::ScrollTreeMutationContext<'_, cc_types::Transform>,
             &mut bool,
             &Rect,
         ) -> R,
@@ -5193,15 +5179,15 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
     }
 }
 
-impl<B: LayerTreeTypes> LayerTreeImpl<B> {
+impl LayerTreeImpl {
     /// The source vector range visits the same resident slots in the same
     /// direction. Only one identity scalar crosses a borrow boundary; no list
     /// of ids/state is materialized and no reference survives a callback.
     fn ForEachLayerWithContext(
         &mut self,
         reverse: bool,
-        context: &mut LayerTreeContext<'_, B>,
-        mut callback: impl FnMut(&mut B::Layer, &mut B::LayerContext<'_>),
+        context: &mut LayerTreeContext<'_>,
+        mut callback: impl FnMut(&mut cc_types::Layer, &mut cc_types::LayerContext<'_>),
     ) {
         let count = self.layer_list_.len();
         for position in 0..count {
@@ -5211,36 +5197,34 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
                 position
             };
             let id = self.layer_list_.LayerAt(index).id();
-            B::WithLayerContext(self, context, id, |layer, layer_context| {
+            cc_types::WithLayerContext(self, context, id, |layer, layer_context| {
                 callback(layer, layer_context)
             });
         }
     }
 }
 
-struct LayerTreeWholeScrollStore<'a, B: LayerTreeTypes>(&'a mut B::LayerList);
-impl<B: LayerTreeTypes> LayerTreeScrollStore<B> for LayerTreeWholeScrollStore<'_, B> {
+struct LayerTreeWholeScrollStore<'a>(&'a mut cc_types::LayerList);
+impl LayerTreeScrollStore for LayerTreeWholeScrollStore<'_> {
     fn WithScrollbarGeometry(
         &mut self,
         id: i32,
-        callback: &mut dyn FnMut(&mut dyn LayerTreeScrollbarGeometry<B>, &mut BTreeSet<i32>),
+        callback: &mut dyn FnMut(&mut dyn LayerTreeScrollbarGeometry, &mut BTreeSet<i32>),
     ) {
         self.0.WithScrollbarGeometry(id, callback)
     }
 }
-struct LayerTreeGeometryContext<'a, B: LayerTreeTypes, H: mutation::LayerTreeScrollHost<B> + ?Sized>
+struct LayerTreeGeometryContext<'a, H: mutation::LayerTreeScrollHost + ?Sized>
 {
-    _types: std::marker::PhantomData<fn() -> B>,
     id: LayerTreeId,
     host: &'a mut H,
     push: &'a mut BTreeSet<i32>,
     needs_draw: &'a mut bool,
     show_requests: &'a mut BTreeSet<ElementId>,
 }
-impl<B: LayerTreeTypes, H: mutation::LayerTreeScrollHost<B> + ?Sized>
-    crate::adapter::layer_impl::LayerImplPushContext for LayerTreeGeometryContext<'_, B, H>
+impl<H: mutation::LayerTreeScrollHost + ?Sized>
+    crate::adapter::layer_impl::LayerImplPushContext for LayerTreeGeometryContext<'_, H>
 {
-    type Types = B;
     fn id(&self) -> LayerTreeId {
         self.id
     }
@@ -5260,9 +5244,9 @@ impl<B: LayerTreeTypes, H: mutation::LayerTreeScrollHost<B> + ?Sized>
         *self.needs_draw = true;
     }
 }
-impl<B: LayerTreeTypes, H: mutation::LayerTreeScrollHost<B> + ?Sized>
+impl<H: mutation::LayerTreeScrollHost + ?Sized>
     crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryStyle
-    for LayerTreeGeometryContext<'_, B, H>
+    for LayerTreeGeometryContext<'_, H>
 {
     fn ScrollbarAnimator(&self) -> ScrollbarAnimator {
         self.host.settings().scrollbar_animator()
@@ -5271,17 +5255,17 @@ impl<B: LayerTreeTypes, H: mutation::LayerTreeScrollHost<B> + ?Sized>
         self.host.settings().enable_fluent_overlay_scrollbar()
     }
 }
-impl<B: LayerTreeTypes, H: mutation::LayerTreeScrollHost<B> + ?Sized>
-    crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryContext<B>
-    for LayerTreeGeometryContext<'_, B, H>
+impl<H: mutation::LayerTreeScrollHost + ?Sized>
+    crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryContext
+    for LayerTreeGeometryContext<'_, H>
 {
     fn RequestShowScrollbars(&mut self, id: ElementId) {
         RequestShowScrollbarsCore(self.id, id, self.host, self.show_requests);
     }
 }
-struct LayerTreeHostScrollbarStyle<'a, B: LayerTreeTypes>(&'a dyn LayerTreeHost<B>);
-impl<B: LayerTreeTypes> crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryStyle
-    for LayerTreeHostScrollbarStyle<'_, B>
+struct LayerTreeHostScrollbarStyle<'a>(&'a dyn LayerTreeHost);
+impl crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryStyle
+    for LayerTreeHostScrollbarStyle<'_>
 {
     fn ScrollbarAnimator(&self) -> ScrollbarAnimator {
         self.0.settings().scrollbar_animator()
@@ -5292,7 +5276,7 @@ impl<B: LayerTreeTypes> crate::adapter::scrollbar_layer_impl_base::ScrollbarGeom
 }
 // Source: cc/trees/layer_tree_impl.cc:1148-1152. Same source body shared by
 // the resident-tree entry and the disjoint scroll callback fields.
-fn RequestShowScrollbarsCore<B: LayerTreeTypes, H: mutation::LayerTreeScrollHost<B> + ?Sized>(
+fn RequestShowScrollbarsCore<H: mutation::LayerTreeScrollHost + ?Sized>(
     tree: LayerTreeId,
     id: ElementId,
     host: &H,
@@ -5306,15 +5290,15 @@ fn RequestShowScrollbarsCore<B: LayerTreeTypes, H: mutation::LayerTreeScrollHost
 /// Only the original resident fields needed while a layer owns its selected
 /// vector slot. Every non-identity value remains a reference to its source field.
 /// This view cannot change vector membership or cache a tree/Layer reference.
-pub struct LayerTreeLayerFields<'a, B: LayerTreeTypes> {
+pub struct LayerTreeLayerFields<'a> {
     pub id: LayerTreeId,
     pub source_frame_number: &'a i32,
     pub(crate) discardable_image_map_updater: &'a mut Option<DiscardableImageMapUpdaterMarker>,
-    pub property_trees: &'a mut PropertyTreesFor<B>,
+    pub property_trees: &'a mut PropertyTreesFor,
     pub needs_update_draw_properties: &'a mut bool,
     pub lifecycle: &'a LayerTreeLifecycle,
     pub device_scale_factor: &'a f32,
-    pub display_color_spaces: &'a B::DisplayColorSpaces,
+    pub display_color_spaces: &'a cc_types::DisplayColorSpaces,
     pub page_scale_factor: &'a Rc<RefCell<SyncedScale>>,
     pub external_page_scale_factor: &'a f32,
     pub device_viewport_rect: &'a Rect,
@@ -5323,10 +5307,10 @@ pub struct LayerTreeLayerFields<'a, B: LayerTreeTypes> {
     pub scrollbar_ids: &'a mut BTreeMap<ElementId, ScrollbarLayerIds>,
     pub show_scrollbar_requests: &'a mut BTreeSet<ElementId>,
 }
-impl<B: LayerTreeTypes> LayerTreeImpl<B> {
+impl LayerTreeImpl {
     /// Pure split of the resident layer owner from its siblings. No owner moves,
     /// map rebuilds, aggregate copies or source callbacks occur in this projection.
-    pub fn SplitLayerTreeFields(&mut self) -> (&mut B::LayerList, LayerTreeLayerFields<'_, B>) {
+    pub fn SplitLayerTreeFields(&mut self) -> (&mut cc_types::LayerList, LayerTreeLayerFields<'_>) {
         (
             &mut self.layer_list_,
             LayerTreeLayerFields {
@@ -5349,15 +5333,15 @@ impl<B: LayerTreeTypes> LayerTreeImpl<B> {
         )
     }
 }
-impl<B: LayerTreeTypes> LayerTreeLayerFields<'_, B> {
+impl LayerTreeLayerFields<'_> {
     // Source: cc/trees/property_tree.cc:2371-2395. One source ScrollBy body,
     // shared by the ordinary tree entry and an explicit selected-layer callback.
-    pub fn ScrollNodeByWithStore<H: mutation::LayerTreeScrollHost<B> + ?Sized>(
+    pub fn ScrollNodeByWithStore<H: mutation::LayerTreeScrollHost + ?Sized>(
         &mut self,
         id: i32,
         scroll: &Vector2dF,
         host: &mut H,
-        storage: &mut dyn LayerTreeScrollStore<B>,
+        storage: &mut dyn LayerTreeScrollStore,
     ) -> Vector2dF {
         let (tree, mut mutation) = self.property_trees.scroll_tree_mutation_context();
         let mut facade = LayerTreeScrollFacade {
@@ -5374,12 +5358,12 @@ impl<B: LayerTreeTypes> LayerTreeLayerFields<'_, B> {
     }
     // Source: cc/trees/layer_tree_impl.cc:217-293. Same synchronous source
     // callback body; the selected id resolves only through its current receiver.
-    pub fn DidUpdateScrollOffsetWithStore<H: mutation::LayerTreeScrollHost<B> + ?Sized>(
+    pub fn DidUpdateScrollOffsetWithStore<H: mutation::LayerTreeScrollHost + ?Sized>(
         &mut self,
         id: ElementId,
         pushed: bool,
         host: &mut H,
-        storage: &mut dyn LayerTreeScrollStore<B>,
+        storage: &mut dyn LayerTreeScrollStore,
     ) {
         debug_assert!(self.lifecycle.AllowsPropertyTreeAccess());
         let (scroll_tree, mut mutation) = self.property_trees.scroll_tree_mutation_context();
@@ -5400,19 +5384,17 @@ impl<B: LayerTreeTypes> LayerTreeLayerFields<'_, B> {
 // Source: cc/trees/layer_tree_impl.cc:3384-3400 (scoped updater lifecycle).
 // The test caller supplies its actual current Picture as an action/lookup; no
 // layer registry, snapshot or retained callback is introduced by this mapping.
-pub(crate) fn WithScopedPictureImageMapUpdater<
-    B: crate::adapter::picture_layer_impl::PictureLayerImplTypes,
->(
-    tree: &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTree<B>,
-    action: &mut dyn crate::adapter::picture_layer_impl::DiscardableImageMapUpdateAction<B>,
+pub(crate) fn WithScopedPictureImageMapUpdater(
+    tree: &mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTree,
+    action: &mut dyn crate::adapter::picture_layer_impl::DiscardableImageMapUpdateAction,
 ) {
     tree.BeginDiscardableImageMapUpdate();
-    struct Guard<'a, B: crate::adapter::picture_layer_impl::PictureLayerImplTypes> {
-        tree: &'a mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTree<B>,
-        action: &'a mut dyn crate::adapter::picture_layer_impl::DiscardableImageMapUpdateAction<B>,
+    struct Guard<'a> {
+        tree: &'a mut dyn crate::adapter::picture_layer_impl::PictureLayerImplTree,
+        action: &'a mut dyn crate::adapter::picture_layer_impl::DiscardableImageMapUpdateAction,
         updates: Vec<i32>,
     }
-    impl<B: crate::adapter::picture_layer_impl::PictureLayerImplTypes> Drop for Guard<'_, B> {
+    impl Drop for Guard<'_> {
         fn drop(&mut self) {
             for id in &self.updates {
                 self.action.Regenerate(*id, self.tree);
@@ -5428,8 +5410,8 @@ pub(crate) fn WithScopedPictureImageMapUpdater<
     guard.action.Run(guard.tree, &mut guard.updates);
 }
 
-impl<B: LayerTreeTypes> LayerTreeLayerFields<'_, B> {
-    pub fn reborrow(&mut self) -> LayerTreeLayerFields<'_, B> {
+impl LayerTreeLayerFields<'_> {
+    pub fn reborrow(&mut self) -> LayerTreeLayerFields<'_> {
         LayerTreeLayerFields {
             id: self.id,
             source_frame_number: self.source_frame_number,
@@ -5461,14 +5443,14 @@ impl<B: LayerTreeTypes> LayerTreeLayerFields<'_, B> {
     }
 }
 
-impl<B: LayerTreeTypes> LayerTreeImpl<B> {
+impl LayerTreeImpl {
     /// Same resident lifecycle query used by a readonly native twin-layer call.
     pub(crate) fn LifecycleAllowsPropertyTreeAccess(&self) -> bool {
         self.lifecycle_.AllowsPropertyTreeAccess()
     }
 }
 
-impl<B: LayerTreeTypes> ScrollbarControllerTree for LayerTreeImpl<B> {
+impl ScrollbarControllerTree for LayerTreeImpl {
     fn InnerViewportScrollNode(&self) -> Option<&ScrollNode> {
         self.InnerViewportScrollNode()
     }
@@ -5479,9 +5461,9 @@ impl<B: LayerTreeTypes> ScrollbarControllerTree for LayerTreeImpl<B> {
 
 // Source: cc/trees/layer_tree_impl.cc:2445-2492. The source current scrollbar
 // is explicit; conflicting orientation unregisters this same current pointer.
-pub(crate) fn RegisterScrollbarWithContext<B: crate::adapter::layer_impl::LayerImplTypes>(
-    scrollbar: &mut crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase<B>,
-    context: &mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarRegistrationContext<B>,
+pub(crate) fn RegisterScrollbarWithContext(
+    scrollbar: &mut crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase,
+    context: &mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarRegistrationContext,
 ) {
     let element = scrollbar.scroll_element_id();
     if element == ElementId::default() {
@@ -5520,9 +5502,9 @@ pub(crate) fn RegisterScrollbarWithContext<B: crate::adapter::layer_impl::LayerI
     }
 }
 // Source: cc/trees/layer_tree_impl.cc:2494-2516.
-pub(crate) fn UnregisterScrollbarWithContext<B: crate::adapter::layer_impl::LayerImplTypes>(
-    scrollbar: &mut crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase<B>,
-    context: &mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarRegistrationContext<B>,
+pub(crate) fn UnregisterScrollbarWithContext(
+    scrollbar: &mut crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase,
+    context: &mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarRegistrationContext,
 ) {
     let element = scrollbar.scroll_element_id();
     if element == ElementId::default() {
@@ -5546,23 +5528,20 @@ pub(crate) fn UnregisterScrollbarWithContext<B: crate::adapter::layer_impl::Laye
 /// Rust expression of native ScrollbarSet and its scoped current pointer.
 /// The two ids come from the original registry; ordering uses the original
 /// allocation identity just as native std::set<ScrollbarLayerImplBase*> does.
-pub(crate) struct CurrentScrollbarInitializationClient<
-    'a,
-    B: crate::adapter::layer_impl::LayerImplTypes,
-> {
+pub(crate) struct CurrentScrollbarInitializationClient<'a> {
     pub tree: LayerTreeId,
     pub current_identity: usize,
-    pub current: &'a mut crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase<B>,
-    pub remaining: &'a mut dyn LayerTreeRemainingStorage<B>,
+    pub current: &'a mut crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase,
+    pub remaining: &'a mut dyn LayerTreeRemainingStorage,
     pub registry: &'a BTreeMap<ElementId, ScrollbarLayerIds>,
     pub geometry:
-        &'a mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryContext<B>,
+        &'a mut dyn crate::adapter::scrollbar_layer_impl_base::ScrollbarGeometryContext,
 }
-impl<B: crate::adapter::layer_impl::LayerImplTypes> CurrentScrollbarInitializationClient<'_, B> {
+impl CurrentScrollbarInitializationClient<'_> {
     fn WithScrollbar<Output>(
         &mut self,
         id: &crate::adapter::input_handler::InputLayerId,
-        callback: impl FnOnce(&mut dyn LayerTreeScrollbarGeometry<B>) -> Output,
+        callback: impl FnOnce(&mut dyn LayerTreeScrollbarGeometry) -> Output,
     ) -> Output {
         assert_eq!(
             id.tree, self.tree,
@@ -5583,9 +5562,9 @@ impl<B: crate::adapter::layer_impl::LayerImplTypes> CurrentScrollbarInitializati
         }
     }
 }
-impl<B: crate::adapter::layer_impl::LayerImplTypes>
+impl
     crate::adapter::scrollbar::ScrollbarInitializationClient
-    for CurrentScrollbarInitializationClient<'_, B>
+    for CurrentScrollbarInitializationClient<'_>
 {
     // Source: cc/trees/layer_tree_impl.cc:2518-2535.
     fn ScrollbarsFor(

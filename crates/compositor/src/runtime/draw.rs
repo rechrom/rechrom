@@ -10,7 +10,7 @@ use crate::{
         layer_impl::LayerImplOwner,
         layer_tree_impl::{
             draw_host::LayerTreeDrawHost, LayerTreeDrawState, LayerTreeHost, LayerTreeLayer,
-            LayerTreeLayerList, LayerTreeTypes,
+            LayerTreeLayerList,
         },
         occlusion::{
             OcclusionContext as OcclusionTrackerContext, OcclusionLayer, OcclusionLayerTree,
@@ -29,15 +29,15 @@ use crate::{
             property_ids::kInvalidPropertyNodeId, viewport_property_ids::ViewportPropertyIds,
         },
     },
-    CompositorTypes,
 };
+use crate::runtime::owner_types as cc_types;
 use std::collections::BTreeSet;
-fn layer_id<B: LayerTreeTypes>(layer: &B::Layer) -> i32 {
+fn layer_id(layer: &cc_types::Layer) -> i32 {
     layer.id()
 }
-pub type LayerIds<'a, B> = std::iter::Map<
-    <<B as LayerTreeTypes>::LayerList as LayerTreeLayerList<B>>::Iter<'a>,
-    fn(&<B as LayerTreeTypes>::Layer) -> i32,
+pub type LayerIds<'a> = std::iter::Map<
+    <cc_types::LayerList as LayerTreeLayerList>::Iter<'a>,
+    fn(&cc_types::Layer) -> i32,
 >;
 
 /// The live LayerTreeImpl/LayerTreeHostImpl state draw_property_utils reads
@@ -46,13 +46,13 @@ pub type LayerIds<'a, B> = std::iter::Map<
 /// settings and draw services. A Rust borrow split of the source's
 /// `layer_tree_impl` and `layer_tree_impl->layer_tree_host_impl()` pointers.
 pub struct DrawContext<'a> {
-    state: LayerTreeDrawState<'a, CompositorTypes>,
-    host: &'a mut dyn LayerTreeDrawHost<CompositorTypes>,
+    state: LayerTreeDrawState<'a>,
+    host: &'a mut dyn LayerTreeDrawHost,
 }
 impl<'a> DrawContext<'a> {
     pub fn new(
-        state: LayerTreeDrawState<'a, CompositorTypes>,
-        host: &'a mut dyn LayerTreeDrawHost<CompositorTypes>,
+        state: LayerTreeDrawState<'a>,
+        host: &'a mut dyn LayerTreeDrawHost,
     ) -> Self {
         Self { state, host }
     }
@@ -67,8 +67,8 @@ impl PropertyTreeFeatures for DrawContext<'_> {
 // The layer list, settings and services draw_property_utils reaches through
 // LayerTreeImpl / LayerTreeHostImpl. Layer ids resolve the resident layers.
 impl DrawContext<'_> {
-    pub fn layers(&self) -> LayerIds<'_, CompositorTypes> {
-        self.state.layers.iter().map(layer_id::<CompositorTypes>)
+    pub fn layers(&self) -> LayerIds<'_> {
+        self.state.layers.iter().map(layer_id)
     }
     /// Indexed access to the same resident layer list lets mutating source
     /// loops end each read borrow before borrowing the selected layer mutably.
@@ -78,13 +78,13 @@ impl DrawContext<'_> {
     pub fn layer_id_at(&self, index: usize) -> i32 {
         self.state.layers.LayerAt(index).id()
     }
-    pub fn layer(&self, id: i32) -> &dyn DrawLayer<Transform, Types = CompositorTypes> {
+    pub fn layer(&self, id: i32) -> &dyn DrawLayer {
         self.state
             .layers
             .LayerById(id)
             .expect("source live layer id")
     }
-    pub fn layer_mut(&mut self, id: i32) -> &mut dyn DrawLayerMut<Transform, Types = CompositorTypes> {
+    pub fn layer_mut(&mut self, id: i32) -> &mut dyn DrawLayerMut {
         self.state
             .layers
             .LayerByIdMut(id)
@@ -203,7 +203,7 @@ impl DrawContext<'_> {
         self.state
             .layers
             .LayerByElementId(id)
-            .map(layer_id::<CompositorTypes>)
+            .map(layer_id)
     }
     pub fn LogDoubleBlur(&self, first: &str, second: &str) {
         self.host.DrawServices().LogDoubleBlur(first, second);
@@ -264,7 +264,7 @@ pub struct DamageContext<'a> {
     tree: &'a LayerTreeImpl,
 }
 impl<'a> DamageContext<'a> {
-    pub fn new(tree: &'a LayerTreeImpl, _host: &'a dyn LayerTreeHost<CompositorTypes>) -> Self {
+    pub fn new(tree: &'a LayerTreeImpl, _host: &'a dyn LayerTreeHost) -> Self {
         Self { tree }
     }
 }
@@ -274,7 +274,7 @@ impl DamageTrackerContext for DamageContext<'_> {
     type Surface = i32;
     type Layer = i32;
     type LayerIterator<'a>
-        = LayerIds<'a, CompositorTypes>
+        = LayerIds<'a>
     where
         Self: 'a;
     type SurfaceIterator<'a>
@@ -282,13 +282,13 @@ impl DamageTrackerContext for DamageContext<'_> {
     where
         Self: 'a;
     fn layers(&self) -> Self::LayerIterator<'_> {
-        self.tree.begin().map(layer_id::<CompositorTypes>)
+        self.tree.begin().map(layer_id)
     }
     fn property_trees(&self) -> &PropertyTrees {
         self.tree.property_trees()
     }
     fn hud_layer(&self) -> Option<i32> {
-        self.tree.hud_layer().map(layer_id::<CompositorTypes>)
+        self.tree.hud_layer().map(layer_id)
     }
     fn GetRenderSurfaceList(&self) -> Self::SurfaceIterator<'_> {
         self.tree.GetRenderSurfaceList().iter().copied()
@@ -339,12 +339,12 @@ impl DamageTrackerContext for DamageContext<'_> {
 /// (cc/trees/occlusion_tracker.cc). C2: the OcclusionContext trait it
 /// implements moves with RenderSurfaceImpl/LayerImpl into compositor_draw.
 pub struct OcclusionContext<'a> {
-    layers: &'a super::surface::ImplLayerList,
+    layers: &'a cc_types::LayerList,
     trees: &'a PropertyTrees,
 }
 impl<'a> OcclusionContext<'a> {
     pub fn new(
-        layers: &'a super::surface::ImplLayerList,
+        layers: &'a cc_types::LayerList,
         trees: &'a PropertyTrees,
         _surfaces: &'a [i32],
     ) -> Self {

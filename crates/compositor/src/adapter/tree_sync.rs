@@ -14,7 +14,7 @@ use crate::cc::trees::{
 /// classes, lent through the concrete `LayerContext`.
 pub use layerize_commit::MainFamily as SyncMain;
 /// The main-side context of a main-layer call.
-pub type MainLayerContext<'a> = super::main_layer::LayerContext<'a>;
+pub type MainLayerContext<'a> = layerize_commit::layers::layer::LayerContext<'a>;
 /// The impl family's main side is fixed to `MainFamily`, and its LayerImpl
 /// implements every push-target facet the concrete main Layers call.
 pub trait SyncTypes:
@@ -31,14 +31,14 @@ pub trait SyncTypes:
         tree: &mut LayerTreeImpl<Self>,
         context: &mut crate::cc::trees::layer_tree_impl::LayerTreeContext<'_, Self>,
         callback: impl FnOnce(
-            &mut dyn super::main_layer::LayerImplFactory<
+            &mut dyn layerize_commit::layer_impl_factory::LayerImplFactory<
                 <Self as super::layer_tree_impl::LayerTreeTypes>::Layer,
             >,
         ) -> Output,
     ) -> Output;
 }
 /// The impl-tree borrow the push target writes through.
-pub type PushImplContext<'a, B> = <<B as super::layer_tree_impl::LayerTreeTypes>::Layer as super::main_layer::MainLayerImpl<SyncMain>>::ImplContext<'a>;
+pub type PushImplContext<'a, B> = <<B as super::layer_tree_impl::LayerTreeTypes>::Layer as layerize_commit::push_properties::MainLayerImpl<SyncMain>>::ImplContext<'a>;
 pub trait SyncMainLayer<B: SyncTypes> {
     fn id(&self, c: &MainLayerContext<'_>) -> i32;
     fn transform_tree_index_is_valid(
