@@ -329,7 +329,7 @@ fn LayoutWithSystemFontsAtStageImpl(
             let finished = if purpose
                 == layout::lifecycle::LayoutUpdateKind::Layout
             {
-                layout.FinishLayoutWithoutPaintPublication()
+                layout.Update(layout::lifecycle::Until::FinishProvisional).updated
             } else {
                 layout.PublishPaintData()
             };
@@ -347,7 +347,7 @@ fn LayoutWithSystemFontsAtStageImpl(
             break;
         }
         if !completion.bindings_changed {
-            layout.ApplyMutation(
+            layout.Apply(
                 layout::mutation::LayoutMutation::FontFallbackChanged,
             );
         }

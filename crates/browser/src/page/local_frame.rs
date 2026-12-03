@@ -256,7 +256,7 @@ impl LocalChildFrameHitTest for CurrentLocalFrameQuery<'_> {
             .Pointer()
             .ResidentLayoutView()
             .ok_or_else(|| self.Required())?;
-        let output = layout.Output().ok_or_else(|| self.Required())?;
+        let output = layout.Query().Output().ok_or_else(|| self.Required())?;
         let nodes = interaction::embedder::hit_test::ResidentDOMNodes::new(
             runtime.document.Handle(),
             self.queries,
@@ -332,7 +332,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         let result = runtime
             .layout
             .borrow()
-            .Output()
+            .Query().Output()
             .expect("prepared child LayoutView")
             .CursorVisibleContentRectExcludingScrollbars()
             .expect("child LocalFrameView viewport");
@@ -341,7 +341,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
     fn UpdateCursorStyleAndLayout(&self) {
         let (_, runtime, _) = self.Owners();
         assert!(
-            runtime.layout.borrow().Output().is_some()
+            runtime.layout.borrow().Query().Output().is_some()
                 && runtime
                     .document
                     .borrow()
@@ -361,7 +361,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         let result = runtime
             .layout
             .borrow()
-            .CurrentLayoutNode(node)?
+            .Query().CurrentLayoutNode(node)?
             .NativeNodeOwner();
         result
     }
@@ -376,7 +376,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         let layout = runtime.layout.borrow();
         interaction::embedder::editing::QueryPositionForPoint(
             document.GetDocument(),
-            layout.Output()?,
+            layout.Query().Output()?,
             unsafe { node.Get().as_ref() }?,
             point,
             layout::editing::EditingPositionOptions {
@@ -399,7 +399,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         let layout = runtime.layout.borrow();
         interaction::embedder::editing::QueryCaretPosition(
             document.GetDocument(),
-            layout.Output()?,
+            layout.Query().Output()?,
             node,
             query,
             &settings.ui_locale,
@@ -410,7 +410,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         let settings = Self::Settings(&domain);
         let document = runtime.document.borrow();
         let layout = runtime.layout.borrow();
-        let Some(output) = layout.Output() else {
+        let Some(output) = layout.Query().Output() else {
             return false;
         };
         interaction::embedder::editing::QuerySelectionContains(
@@ -500,7 +500,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         let point = runtime
             .layout
             .borrow()
-            .Output()
+            .Query().Output()
             .expect("prepared child LayoutView")
             .CursorContentLocalToRootAncestorPoint(point);
         domain.MapChildPoint(&frame, point)
@@ -513,7 +513,7 @@ impl interaction::embedder::editing::ResidentEditingPositionQueries
         let rect = runtime
             .layout
             .borrow()
-            .Output()
+            .Query().Output()
             .expect("prepared child LayoutView")
             .CursorMapContentRectToRootAncestorSpace(rect);
         domain.MapChildRect(&frame, rect)
@@ -584,7 +584,7 @@ impl LocalFrameDomain {
     ) -> foundation::gfx::PointF {
         let point = self.WithParentLayout(frame, |layout| {
             layout
-                .Output()
+                .Query().Output()
                 .expect("prepared parent LayoutView")
                 .Node(frame.state.Owner().unwrap().Id())
                 .expect("native embedded owner")
@@ -603,7 +603,7 @@ impl LocalFrameDomain {
     ) -> foundation::gfx::RectF {
         let rect = self.WithParentLayout(frame, |layout| {
             layout
-                .Output()
+                .Query().Output()
                 .expect("prepared parent LayoutView")
                 .Node(frame.state.Owner().unwrap().Id())
                 .expect("native embedded owner")
@@ -657,7 +657,7 @@ impl LocalFrameDomain {
                 continue;
             };
             let Some(size) = parent_layout
-                .Output()
+                .Query().Output()
                 .and_then(|output| output.Node(owner.Id()))
                 .and_then(|node| node.EmbeddedChildFrameSize())
             else {
@@ -677,7 +677,7 @@ impl LocalFrameDomain {
                 .GetDocument()
                 .StandardizedBrowserZoomEnabled();
             let geometry = parent_layout
-                .ComputeIntersectionGeometryForNode(
+                .Query().ComputeIntersectionGeometryForNode(
                     owner.Id(),
                     None,
                     standardized_zoom,
@@ -782,7 +782,7 @@ impl LocalFrameDomain {
                     (prepared[index].output.as_ref().unwrap(), &*layouts[index])
                 });
                 let node = layout
-                    .Output()
+                    .Query().Output()
                     .unwrap()
                     .Node(child.frame.state.Owner().unwrap().Id())
                     .unwrap();
@@ -1482,7 +1482,7 @@ impl LocalFrame {
         )?;
         interaction::embedder::editing::CaretSelectionForContentsHit(
             owner.GetDocument(),
-            layout.Output()?,
+            layout.Query().Output()?,
             selection,
             target,
             position,

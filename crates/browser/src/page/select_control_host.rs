@@ -169,7 +169,7 @@ impl SelectControlHost for ResidentSelectControlHost {
     ) {
         self.0
             .WithLayout(|layout| {
-                layout.ApplyMutation(layout::mutation::LayoutMutation::FormControl(
+                layout.Apply(layout::mutation::LayoutMutation::FormControl(
                     layout::views::form_control::FormControlMutation::SetInputModifiedStyleOutsideStyleRecalc {
                         node_id: inner,
                         style,
@@ -185,7 +185,7 @@ impl SelectControlHost for ResidentSelectControlHost {
         self.0
             .WithLayout(|layout| {
                 layout
-                    .Output()
+                    .Query().Output()
                     .and_then(|output| output.Node(node))
                     .is_some_and(|node| node.HitTestFacts().box_)
             })

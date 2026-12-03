@@ -1221,7 +1221,7 @@ fn without_javascript(mode: &str) {
     let position = {
         let layout = page.GetLayoutEngine();
         let rect = layout
-            .Output()
+            .Query().Output()
             .unwrap()
             .Node(find(&page, "check"))
             .unwrap()

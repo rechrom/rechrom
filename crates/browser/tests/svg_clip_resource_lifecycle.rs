@@ -412,11 +412,11 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
             .Update(&mut owner)
             .unwrap();
         assert!(owner.UpdateSVGResources());
-        engine.ApplyMutation(LayoutMutation::Constraints(&constraints));
+        engine.Apply(LayoutMutation::Constraints(&constraints));
         owner.EmitLayoutMutations(&Default::default(), |mutation| {
-            engine.ApplyMutation(mutation)
+            !engine.Apply(mutation).is_empty()
         });
-        engine.Layout();
+        engine.Update(layout::lifecycle::Until::PrePaint);
         let old = engine.GetLayoutResult().unwrap().clone();
         let graph = find_fragment(&old, target_id)
             .unwrap()
@@ -448,7 +448,7 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
         );
         let mut applied = false;
         assert!(owner.EmitPaintStyle(target_id, |mutation| {
-            applied = engine.ApplyMutation(mutation);
+            applied = !engine.Apply(mutation).is_empty();
         }));
         assert!(applied);
         assert!(engine.RefreshTargetedPaintData());
@@ -485,7 +485,7 @@ fn targeted_layout_update_retains_binding_and_rejects_stale_version() {
         assert!(owner.UpdateSVGResources());
         applied = true;
         assert!(owner.EmitPaintStyle(target_id, |mutation| {
-            applied = engine.ApplyMutation(mutation);
+            applied = !engine.Apply(mutation).is_empty();
         }));
         assert!(
             !applied,
@@ -591,13 +591,13 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
         owner.UpdateSVGResources();
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
-        engine.ApplyMutation(LayoutMutation::Constraints(
+        engine.Apply(LayoutMutation::Constraints(
             &browser::CreateBrowserConstraints(320, 240),
         ));
         owner.EmitLayoutMutations(&Default::default(), |mutation| {
-            engine.ApplyMutation(mutation)
+            !engine.Apply(mutation).is_empty()
         });
-        engine.Layout();
+        engine.Update(layout::lifecycle::Until::PrePaint);
         let fragments = engine.GetLayoutResult().unwrap();
         let own_clip = find_fragment(fragments, own_id)
             .unwrap()
@@ -763,9 +763,9 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
             .Update(&mut owner)
             .unwrap();
         owner.UpdateSVGResources();
-        engine.ApplyMutation(LayoutMutation::Constraints(&constraints));
-        owner.EmitLayoutMutations(&Default::default(), |m| engine.ApplyMutation(m));
-        engine.Layout();
+        engine.Apply(LayoutMutation::Constraints(&constraints));
+        owner.EmitLayoutMutations(&Default::default(), |m| !engine.Apply(m).is_empty());
+        engine.Update(layout::lifecycle::Until::PrePaint);
         owner.DidCommitPaint();
         let old = engine.GetLayoutResult().unwrap().clone();
         let catalog = owner.GetDocument().SVGResources().unwrap().clone();
@@ -830,7 +830,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
             &catalog,
             owner.GetDocument().SVGResources().unwrap()
         ));
-        assert!(owner.EmitPaintInputs(label_id, &Default::default(), |m| engine.ApplyMutation(m)));
+        assert!(owner.EmitPaintInputs(label_id, &Default::default(), |m| !engine.Apply(m).is_empty()));
         assert!(engine.RefreshTargetedPaintInputs());
         let current = engine.GetLayoutResult().unwrap();
         let text = find_fragment(current, text_id).unwrap();
@@ -858,7 +858,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_svg_catalog() {
             .Update(&mut owner)
             .unwrap();
         owner.UpdateSVGResources();
-        assert!(owner.EmitPaintInputs(label_id, &Default::default(), |m| engine.ApplyMutation(m)));
+        assert!(owner.EmitPaintInputs(label_id, &Default::default(), |m| !engine.Apply(m).is_empty()));
         assert!(engine.RefreshTargetedPaintInputs());
         let retained = engine.GetLayoutResult().unwrap().clone();
         let text = find_fragment(&retained, text_id).unwrap();
@@ -1004,13 +1004,13 @@ mod active_filter_inventory {
         owner.UpdateSVGResources();
         let registry = browser::CreateLayoutRegistry();
         let mut layout = LayoutEngine::new(&registry);
-        layout.ApplyMutation(LayoutMutation::Constraints(
+        layout.Apply(LayoutMutation::Constraints(
             &browser::CreateBrowserConstraints(320, 240),
         ));
         owner.EmitLayoutMutations(&Default::default(), |mutation| {
-            layout.ApplyMutation(mutation)
+            !layout.Apply(mutation).is_empty()
         });
-        layout.Layout();
+        layout.Update(layout::lifecycle::Until::PrePaint);
         PaintFragmentCursor::FromHandle(layout.GetLayoutResult().unwrap())
             .PaintData()
             .paint

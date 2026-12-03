@@ -22,7 +22,7 @@ impl ResidentQueryViewport for RootViewport {
 impl PagePointerGeometryProvider {
     fn Prepare(&self) -> Result<Rc<PageState>, PointerGeometryError> {
         let state = self.0.upgrade().ok_or(PointerGeometryError::Detached)?;
-        if !state.layout_engine.borrow().HasCompletedLayoutForHitTest()
+        if !state.layout_engine.borrow().Query().HasCompletedLayoutForHitTest()
             || !state.DocumentLifecycle().IsActive()
         {
             return Err(PointerGeometryError::NoLayout);
@@ -170,7 +170,7 @@ impl PagePointerGeometryProvider {
         let state = self.0.upgrade().ok_or(PointerGeometryError::Detached)?;
         let document = state.document.Handle();
         let layout = state.layout_engine.borrow();
-        let output = layout.Output().ok_or(PointerGeometryError::NoLayout)?;
+        let output = layout.Query().Output().ok_or(PointerGeometryError::NoLayout)?;
         let retained = layout
             .GetLayoutResult()
             .ok_or(PointerGeometryError::NoLayout)?;

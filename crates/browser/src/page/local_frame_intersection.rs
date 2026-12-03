@@ -203,7 +203,7 @@ impl FrameIntersectionTarget {
         };
         domain
             .WithLayout(self.frame, |layout| {
-                layout.ComputeIntersectionGeometryForNode(
+                layout.Query().ComputeIntersectionGeometryForNode(
                     self.owner.Id(),
                     root,
                     doc.StandardizedBrowserZoomEnabled(),
@@ -538,7 +538,7 @@ impl resize_observer::ResizeObserverTarget for FrameResizeTarget {
         domain
             .WithLayout(self.frame, |layout| {
                 layout
-                    .CurrentLayoutNode(self.owner.Id())
+                    .Query().CurrentLayoutNode(self.owner.Id())
                     .map(|node| node.ResizeObserverGeometry(svg_graphics).0)
             })
             .flatten()

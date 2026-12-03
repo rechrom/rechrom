@@ -217,7 +217,7 @@ impl LocalFrameScriptFactory {
             let prepared = {
                 let layout = runtime.layout.borrow();
                 let output = layout
-                    .Output()
+                    .Query().Output()
                     .ok_or(E::InvalidState("FormData requires current child layout."))?;
                 engine
                     .ResumeFormSubmission(
@@ -255,7 +255,7 @@ impl LocalFrameScriptFactory {
                 }
                 let prepared = {
                     let layout = runtime.layout.borrow();
-                    layout.Output().map(|output| engine.ResumeFormSubmission(document, submission.token, interaction::embedder::editing::PreparedEditingGeometry::new(output)))
+                    layout.Query().Output().map(|output| engine.ResumeFormSubmission(document, submission.token, interaction::embedder::editing::PreparedEditingGeometry::new(output)))
                 };
                 match prepared {
                     Some(Ok(Some(interaction::output::PrepareFormEntryListResult::Ready(pending)))) => engine.FinishFormSubmission(document, pending, submission.parameters),
@@ -803,7 +803,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
             let frame = viewport_frame.upgrade()?;
             frame.EnsureFocusLayout(&viewport_runtime);
             let layout = viewport_runtime.layout.borrow();
-            let range = layout.Output()?.Root().ScrollRange();
+            let range = layout.Query().Output()?.Root().ScrollRange();
             let owner = viewport_runtime.document.borrow();
             let doc = owner.GetDocument();
             let root = doc.DocumentElement()?;
@@ -916,7 +916,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
             geometry
                 .layout
                 .borrow()
-                .Output()
+                .Query().Output()
                 .and_then(|output| output.Node(id))
                 .map_or_else(Vec::new, |node| {
                     node.HTMLClientRectsForDocument(frame_layout_zoom, standardized_browser_zoom)
@@ -936,7 +936,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
             metric
                 .layout
                 .borrow()
-                .Output()?
+                .Query().Output()?
                 .Node(id)
                 .and_then(|node| node.Metric(query))
         })),
@@ -945,7 +945,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
         read_inner_text: Some(Box::new(move |element: dom::Element| {
             let layout = inner_text.layout.borrow();
             let owner = inner_text.document.borrow();
-            ElementInnerTextFromLayout(layout.Output().as_ref(), owner.GetDocument(), element)
+            ElementInnerTextFromLayout(layout.Query().Output().as_ref(), owner.GetDocument(), element)
         })),
         ..Default::default()
     }

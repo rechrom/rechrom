@@ -37,6 +37,8 @@
 //! several groups; all of them resolve to one re-export.
 
 mod engine;
+/// The borrowed read door, [`LayoutEngine::Query`] -> [`queries::LayoutQuery`].
+pub mod queries;
 /// Borrowed per-family query views on [`LayoutEngine`] and the command values
 /// their families send through `LayoutMutation` (wave E).
 pub mod views {

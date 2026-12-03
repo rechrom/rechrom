@@ -1301,12 +1301,14 @@ pub fn CommitLayoutSelectionForFocus(
                 .position,
         })
     };
-    engine.ApplyMutation(layout::mutation::LayoutMutation::Selection(
-        layout::views::selection::SelectionMutation::CommitLayoutSelection {
-            range: native,
-            hidden,
-        },
-    ))
+    !engine
+        .Apply(layout::mutation::LayoutMutation::Selection(
+            layout::views::selection::SelectionMutation::CommitLayoutSelection {
+                range: native,
+                hidden,
+            },
+        ))
+        .is_empty()
 }
 
 /// FrameCaret::CaretPosition (frame_caret.cc:107-114). VisibleSelection owns

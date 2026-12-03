@@ -145,7 +145,7 @@ impl PageState {
         let rect = if frame == domain.root {
             self.layout_engine
                 .borrow()
-                .Output()?
+                .Query().Output()?
                 .Node(anchor)?
                 .VisibleBoundsInFrame()?
         } else {
@@ -154,7 +154,7 @@ impl PageState {
             let rect = runtime
                 .layout
                 .borrow()
-                .Output()?
+                .Query().Output()?
                 .Node(anchor)?
                 .VisibleBoundsInFrame()?;
             domain.MapValidationRectToRoot(frame, rect)?
@@ -311,7 +311,7 @@ impl local_frame::LocalFrameDomain {
         let frame = self.Frame(token)?;
         let mapped = self.WithParentLayout(&frame, |layout| {
             layout
-                .Output()?
+                .Query().Output()?
                 .Node(frame.state.Owner()?.Id())?
                 .EmbeddedContentVisibleRectInFrame(rect)
         })?;

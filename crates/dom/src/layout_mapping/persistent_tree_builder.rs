@@ -2957,7 +2957,7 @@ pub fn BuildLayoutObjectTree(
     engine: &mut LayoutEngine,
 ) -> *mut LayoutObject {
     let owner: &DOM = owner;
-    engine.ApplyMutation(LayoutMutation::TreeUpdate(&mut |update: &mut LayoutTreeUpdate<'_>| {
+    engine.Apply(LayoutMutation::TreeUpdate(&mut |update: &mut LayoutTreeUpdate<'_>| {
         AttachLayoutTree(owner, interaction, update)
     }));
     engine
