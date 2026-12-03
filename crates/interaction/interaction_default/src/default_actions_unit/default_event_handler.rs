@@ -1,6 +1,6 @@
 //! Node default actions dispatched by the element's Blink class over the
 //! live DOM owner (HTMLElementFactory classes, `HTMLElementClass`).
-mod anchor;
+pub(crate) mod anchor;
 pub(crate) mod button;
 
 use super::{
@@ -15,12 +15,12 @@ use crate::core::html::forms::{
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use crate::{
     core::dom::{
-        element::{self, ClickableControlOperations},
+        element,
         node,
     },
     core::html::forms::{
         html_label_element::{
-            HTMLLabelElement, LabelClickValues, LabelDefaultOperations, PreparedLabelSelection,
+            HTMLLabelElement, LabelClickValues, PreparedLabelSelection,
         },
         text_control_inner_elements::SearchFieldCancelButtonElement,
     },
@@ -135,7 +135,7 @@ impl<'a> DefaultEventHandler<'a> {
         .flatten()
     }
     fn ClickTargetIsControlInsideSummary(&self, target: u64, summary: u64) -> bool {
-        element::IsClickableControlWithOperations(&summary, Some(target), self)
+        element::IsClickableControlWithOperations(&summary, Some(target), &ClickableControlNodes(self))
     }
     fn SearchCancelButtonHost(&self, id: u64) -> Option<u64> {
         ReadNode(&self.context.document, id, |document, _, index| {
@@ -328,19 +328,21 @@ impl<'a> DefaultEventHandler<'a> {
     }
 }
 
-struct PageLabelDefault<'a, 'b> {
+/// HTMLLabelElement::DefaultEventHandler's reads and effects over the live
+/// label, its control and the click (html_label_element.cc:186-293).
+pub(crate) struct PageLabelDefault<'a, 'b> {
     handler: &'a DefaultEventHandler<'b>,
     label: u64,
     event: DefaultEvent<'a>,
 }
-impl LabelDefaultOperations<u64> for PageLabelDefault<'_, '_> {
-    fn Control(&self) -> Option<u64> {
+impl PageLabelDefault<'_, '_> {
+    pub(crate) fn Control(&self) -> Option<u64> {
         self.handler.LabelControl(self.label)
     }
-    fn RawTarget(&self) -> Option<u64> {
+    pub(crate) fn RawTarget(&self) -> Option<u64> {
         Some(self.event.TargetNodeId())
     }
-    fn ControlContains(&self, control: &u64, target: &u64) -> bool {
+    pub(crate) fn ControlContains(&self, control: &u64, target: &u64) -> bool {
         ReadNode(
             &self.handler.context.document,
             *target,
@@ -352,7 +354,7 @@ impl LabelDefaultOperations<u64> for PageLabelDefault<'_, '_> {
         )
         .unwrap_or(false)
     }
-    fn TargetIsInteractiveContent(&self, _: &u64) -> bool {
+    pub(crate) fn TargetIsInteractiveContent(&self, _: &u64) -> bool {
         let Some(path) = self.event.PathNodeIds() else {
             return false;
         };
@@ -374,7 +376,7 @@ impl LabelDefaultOperations<u64> for PageLabelDefault<'_, '_> {
             },
         )
     }
-    fn PreparedSelection(&self) -> PreparedLabelSelection {
+    pub(crate) fn PreparedSelection(&self) -> PreparedLabelSelection {
         PreparedLabelSelection {
             has_frame: true,
             label_layout_selectable: self.handler.context.host.CanStartSelection(self.label),
@@ -386,7 +388,7 @@ impl LabelDefaultOperations<u64> for PageLabelDefault<'_, '_> {
                 .MouseDownWasSingleClickInSelection(),
         }
     }
-    fn MouseClickValues(&self) -> Option<LabelClickValues> {
+    pub(crate) fn MouseClickValues(&self) -> Option<LabelClickValues> {
         // HTMLLabelElement::DefaultEventHandler reads the click's MouseEvent.
         let owner = self.event.Native().borrow();
         let mouse = owner.AsMouseEvent()?;
@@ -395,62 +397,65 @@ impl LabelDefaultOperations<u64> for PageLabelDefault<'_, '_> {
             click_count: mouse.ClickCount().max(1) as _,
         })
     }
-    fn TargetCanStartSelection(&self, target: &u64) -> bool {
+    pub(crate) fn TargetCanStartSelection(&self, target: &u64) -> bool {
         self.handler.context.host.CanStartSelection(*target)
     }
-    fn ControlIsMouseFocusableOrDelegatesFocus(&self, control: &u64) -> bool {
+    pub(crate) fn ControlIsMouseFocusableOrDelegatesFocus(&self, control: &u64) -> bool {
         !IsDisabledFormControl(&self.handler.context.document, *control)
     }
-    fn FocusControl(&self, control: &u64, focus_type: FocusType) {
+    pub(crate) fn FocusControl(&self, control: &u64, focus_type: FocusType) {
         self.handler
             .context
             .host
             .FocusWithParams(*control, &HTMLLabelElement::ControlFocusParams(focus_type));
     }
-    fn DispatchSimulatedClick(&self, control: &u64) {
+    pub(crate) fn DispatchSimulatedClick(&self, control: &u64) {
         // Source html_label_element.cc:274-275: keep the original event and
         // source node guard/active-state lifecycle for the control click.
         self.handler.context.host.DispatchSimulatedClick(*control, self.event.Native());
     }
 }
 
-impl ClickableControlOperations<u64> for DefaultEventHandler<'_> {
-    fn IsElement(&self, node: &u64) -> bool {
-        ReadNode(&self.context.document, *node, |_, node, _| {
+/// Element::IsClickableControl's node reads over the live DOM
+/// (element.cc:9184-9205).
+pub(crate) struct ClickableControlNodes<'a, 'b>(pub(crate) &'a DefaultEventHandler<'b>);
+impl ClickableControlNodes<'_, '_> {
+    pub(crate) fn IsElement(&self, node: &u64) -> bool {
+        ReadNode(&self.0.context.document, *node, |_, node, _| {
             node.Type() == dom::persistent_document::DOMNodeType::kElement
         })
         .unwrap_or(false)
     }
-    fn IsFormControlElement(&self, node: &u64) -> bool {
-        ReadNode(&self.context.document, *node, |document, _, index| {
+    pub(crate) fn IsFormControlElement(&self, node: &u64) -> bool {
+        ReadNode(&self.0.context.document, *node, |document, _, index| {
             document.IsFormControlElement(index)
         })
         .unwrap_or(false)
     }
-    fn OwnerShadowHost(&self, node: &u64) -> Option<u64> {
-        ReadNode(&self.context.document, *node, |document, _, index| {
+    pub(crate) fn OwnerShadowHost(&self, node: &u64) -> Option<u64> {
+        ReadNode(&self.0.context.document, *node, |document, _, index| {
             document
                 .OwnerShadowHost(index)
                 .map(|index| document.Node(index).Id())
         })
         .flatten()
     }
-    fn ParentOrShadowHostNode(&self, node: &u64) -> Option<u64> {
-        ReadNode(&self.context.document, *node, |document, node, index| {
+    pub(crate) fn ParentOrShadowHostNode(&self, node: &u64) -> Option<u64> {
+        ReadNode(&self.0.context.document, *node, |document, node, index| {
             node.Parent()
                 .or_else(|| document.OwnerShadowHost(index))
                 .map(|index| document.Node(index).Id())
         })
         .flatten()
     }
-    fn HasActivationBehavior(&self, node: &u64) -> bool {
-        DefaultEventHandler::HasActivationBehavior(self, *node)
-            || ReadNode(&self.context.document, *node, |_, node, _| {
+    pub(crate) fn HasActivationBehavior(&self, node: &u64) -> bool {
+        DefaultEventHandler::HasActivationBehavior(self.0, *node)
+            || ReadNode(&self.0.context.document, *node, |_, node, _| {
                 node.IsHTMLElement("a") && node.FindAttribute("href").is_some()
             })
             .unwrap_or(false)
     }
-    fn SameNode(&self, left: &u64, right: &u64) -> bool {
+    pub(crate) fn SameNode(&self, left: &u64, right: &u64) -> bool {
         left == right
     }
 }

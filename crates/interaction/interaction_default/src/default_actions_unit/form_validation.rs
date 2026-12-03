@@ -18,7 +18,7 @@ use crate::core::html::forms::{
     html_form_element::{FormControlValidity, FormValidationOperations, HTMLFormElement},
     html_text_area_element::HTMLTextAreaElement,
     input_validation::{self, InputValidationFacts},
-    listed_element::{self, ListedElementValidationOperations, ValidityState},
+    listed_element::{self, ValidityState},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -27,7 +27,7 @@ use std::{
 };
 pub struct FormValidationState {
     locale: RefCell<Rc<dyn ConstraintValidationLocale>>,
-    temporal_locale: RefCell<Option<Rc<dyn TemporalInputLocale>>>,
+    temporal_locale: RefCell<Option<Rc<super::temporal_input_locale::TemporalInputLocaleData>>>,
     engine: RefCell<Option<Rc<dyn ScriptRegexpFactory>>>,
     input_values: RefCell<Option<std::rc::Weak<dyn dom::input_value::DOMInputValueSanitizer>>>,
     message_anchors: RefCell<HashSet<dom::Node>>,
@@ -58,31 +58,14 @@ impl Default for FormValidationState {
         }
     }
 }
-/// Locale's date/time field sequence, after DateTimeEditBuilder has selected
-/// seconds/precision. Return None when the native format cannot be represented
-/// by numeric fields; Chromium's subclass ISO fallback remains explicit.
-pub trait TemporalInputLocale {
-    fn FieldOrder(&self, kind: T, seconds: bool, milliseconds: bool) -> Option<Vec<DateTimeField>>;
-    fn FieldLayout(
-        &self,
-        kind: T,
-        seconds: bool,
-        milliseconds: bool,
-    ) -> Option<TemporalFieldLayout> {
-        Some(TemporalFieldLayout {
-            order: self.FieldOrder(kind, seconds, milliseconds)?,
-            month_labels: Vec::new(),
-            ampm_labels: Vec::new(),
-            current_year: None,
-        })
-    }
-    fn ConvertFromLocalizedDigit(&self, code: u32) -> Option<u32>;
-}
 impl DefaultActionState {
     pub fn SetValidationLocale(&self, locale: Rc<dyn ConstraintValidationLocale>) {
         *self.validation.locale.borrow_mut() = locale;
     }
-    pub fn SetTemporalInputLocale(&self, locale: Rc<dyn TemporalInputLocale>) {
+    pub fn SetTemporalInputLocale(
+        &self,
+        locale: Rc<super::temporal_input_locale::TemporalInputLocaleData>,
+    ) {
         *self.validation.temporal_locale.borrow_mut() = Some(locale);
         for owner in self.validation.temporal.borrow().values() {
             owner.borrow_mut().InvalidateLayout();
@@ -396,19 +379,20 @@ impl ConstraintValidationLocale for EnglishValidationLocale {
         text.encode_utf16().collect()
     }
 }
-struct Control<'a, 'b> {
+/// ListedElement::checkValidity's reads and invalid event over the live control.
+pub(crate) struct Control<'a, 'b> {
     c: &'a InputTypeContext<'b>,
     id: u64,
     value: ControlValidation,
 }
-impl ListedElementValidationOperations for Control<'_, '_> {
-    fn WillValidate(&self) -> bool {
+impl Control<'_, '_> {
+    pub(crate) fn WillValidate(&self) -> bool {
         self.value.will_validate
     }
-    fn Valid(&self) -> bool {
+    pub(crate) fn Valid(&self) -> bool {
         self.value.validity.valid()
     }
-    fn DispatchInvalid(&self) -> bool {
+    pub(crate) fn DispatchInvalid(&self) -> bool {
         // Source listed_element.cc checkValidity:
         // DispatchEvent(*Event::CreateCancelable(event_type_names::kInvalid));
         // anything but kNotCanceled suppresses the default action.
@@ -419,13 +403,13 @@ impl ListedElementValidationOperations for Control<'_, '_> {
         let invalid = Event::CreateCancelable("invalid", self.c.clock.as_ref());
         self.c.DispatchEvent(self.id, EventRef::new(invalid)) != DispatchEventResult::kNotCanceled
     }
-    fn IsConnected(&self) -> bool {
+    pub(crate) fn IsConnected(&self) -> bool {
         ReadNode(&self.c.document, self.id, |d, _, i| {
             d.IsConnectedToDocument(i)
         })
         .unwrap_or(false)
     }
-    fn DocumentIdentity(&self) -> [u64; 2] {
+    pub(crate) fn DocumentIdentity(&self) -> [u64; 2] {
         self.c.document.borrow().GetDocument().Token()
     }
 }

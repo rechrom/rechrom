@@ -32,6 +32,9 @@ pub enum ConstraintValidationText {
 }
 /// Locale/translated-resource formatting only. Constraint decisions and numeric
 /// candidates are made by the same retained InputType, never by this port.
+// Kept: embedder service, the platform's localized validation strings
+// (Platform::QueryLocalizedString / blink_strings.grd IDS_FORM_VALIDATION_*);
+// the built-in English catalog is the default backend.
 pub trait ConstraintValidationLocale {
     fn QueryValidationText(
         &self,

@@ -1,6 +1,6 @@
 //! Native Locale format/symbol values, without a platform formatter or DOM
 //! reaching into the retained DateTimeEdit field owners.
-use super::form_validation::{DateTimeField, TemporalInputLocale};
+use super::form_validation::DateTimeField;
 use dom::DOMInputType;
 use std::rc::Rc;
 
@@ -154,8 +154,11 @@ impl TemporalInputLocaleData {
         })
     }
 }
-impl TemporalInputLocale for TemporalInputLocaleData {
-    fn FieldOrder(
+/// Locale's date/time field sequence, after DateTimeEditBuilder has selected
+/// seconds/precision. None when the native format cannot be represented by
+/// numeric fields; Chromium's subclass ISO fallback remains explicit.
+impl TemporalInputLocaleData {
+    pub fn FieldOrder(
         &self,
         kind: DOMInputType,
         seconds: bool,
@@ -163,7 +166,7 @@ impl TemporalInputLocale for TemporalInputLocaleData {
     ) -> Option<Vec<DateTimeField>> {
         Some(self.Layout(kind, seconds, milliseconds)?.order)
     }
-    fn FieldLayout(
+    pub fn FieldLayout(
         &self,
         kind: DOMInputType,
         seconds: bool,
@@ -171,7 +174,7 @@ impl TemporalInputLocale for TemporalInputLocaleData {
     ) -> Option<TemporalFieldLayout> {
         self.Layout(kind, seconds, milliseconds)
     }
-    fn ConvertFromLocalizedDigit(&self, code: u32) -> Option<u32> {
+    pub fn ConvertFromLocalizedDigit(&self, code: u32) -> Option<u32> {
         self.digits
             .iter()
             .position(|digit| *digit == code)

@@ -1,4 +1,5 @@
 use crate::bindings::core::v8::script_promise::ScriptInvocation;
+use crate::default_actions_unit::default_event_handler::anchor::{AnchorEnvironment, DefaultActions};
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: core/html/html_anchor_element.cc:137-206,366-430,441-531
 // Source: core/html/anchor_element_utils.cc:279-287
@@ -102,85 +103,11 @@ pub trait AnchorNavigationHost {
     ) -> AnchorNavigationLookup;
     fn HrefTranslateEnabled(&self) -> bool;
 }
-/// Borrowed dispatch services belong to this synchronous event/default scope;
-/// neither HTMLAnchorElement nor its delayed navigation retains a runtime.
-pub trait AnchorDefaultActions {
-    fn DispatchSimulatedClick(&self, event: &EventRef);
-    fn BaseDefaultEventHandler(&self, event: &EventRef);
-    /// Live HTMLImageElement/LayoutBox query. Coordinates are AbsoluteToLocal
-    /// minus the content origin; zoom is the source EffectiveZoom.
-    fn ServerMapPoint(&self, event: &EventRef) -> Option<(f32, f32, f32)>;
-}
-
-pub trait AnchorElementEnvironment {
-    fn Target(&self) -> EventTargetRef;
-    fn IsLink(&self) -> bool;
-    fn IsFocused(&self) -> bool;
-    fn IsEditable(&self) -> bool;
-    fn IsConnected(&self) -> bool;
-    fn IsAreaElement(&self) -> bool;
-    fn SetBaseActive(&self, active: bool);
-    fn KeyboardEvent(&self, event: &EventRef) -> Option<Rc<RefCell<KeyboardEvent>>>;
-    fn MouseButton(&self, event: &EventRef) -> Option<i16>;
-    fn HasDOMWindow(&self) -> bool;
-    fn OnClickEvent(&self, event: &EventRef);
-    fn HrefAttribute(&self) -> String;
-    fn CompleteURL(&self, url: &str) -> String;
-    fn PingAttribute(&self) -> Option<String>;
-    fn SendPings(
-        &self,
-        invocation: Option<&dyn ScriptInvocation>,
-        completed_url: &str,
-        ping_attribute: Option<&str>,
-    );
-    fn CreateResourceRequest(&self, completed_url: &str) -> Rc<dyn AnchorResourceRequest>;
-    fn HandleReferrerPolicyAttribute(&self, request: &Rc<dyn AnchorResourceRequest>);
-    fn EventNavigationModifiers(&self, event: &EventRef) -> Option<NavigationEventModifiers>;
-    /// CurrentInputEvent projection, admitting MouseUp, Enter keyboard and
-    /// gesture events at navigation_policy.cc:95-134, rather than JS trust.
-    fn CurrentInputNavigationModifiers(&self) -> Option<NavigationEventModifiers>;
-    fn IsMac(&self) -> bool;
-    fn NewTabModifierSetFromIsolatedWorld(&self) -> bool;
-    fn DownloadAttribute(&self) -> Option<String>;
-    fn CanReadContent(&self, completed_url: &str) -> bool;
-    fn HandleDownloadAttribute(
-        &self,
-        invocation: Option<&dyn ScriptInvocation>,
-        download: &str,
-        completed_url: &str,
-        is_trusted: bool,
-        request: Rc<dyn AnchorResourceRequest>,
-    );
-    /// Uses ui::kDoubleClickTimeMs and the current source task runner. The
-    /// cancellable handle is then installed on the same frame EventHandler.
-    fn PostDelayedNavigationTask(
-        &self,
-        task: Box<dyn FnOnce()>,
-    ) -> Rc<dyn AnchorNavigationTaskHandle>;
-    fn SetDelayedNavigationTaskHandle(&self, handle: Rc<dyn AnchorNavigationTaskHandle>);
-    /// None is the source missing DOMWindow/Frame guard. The resulting request
-    /// has RequestContextType::HYPERLINK and belongs to the existing loader.
-    fn CreateHyperlinkFrameLoadRequest(
-        &self,
-        invocation: Option<&dyn ScriptInvocation>,
-        request: Rc<dyn AnchorResourceRequest>,
-    ) -> Option<Rc<dyn AnchorFrameLoadRequest>>;
-    fn EffectiveTarget(&self) -> String;
-    fn LinkRelations(&self) -> u32;
-    fn FindOrCreateFrameForNavigation(
-        &self,
-        request: &Rc<dyn AnchorFrameLoadRequest>,
-        target: &str,
-    ) -> AnchorNavigationLookup;
-    fn HrefTranslateEnabled(&self) -> bool;
-    fn HrefTranslateAttribute(&self) -> Option<String>;
-}
-
 pub struct HTMLAnchorElementBase {
-    environment: Rc<dyn AnchorElementEnvironment>,
+    environment: Rc<AnchorEnvironment>,
 }
 impl HTMLAnchorElementBase {
-    pub fn new(environment: Rc<dyn AnchorElementEnvironment>) -> Rc<Self> {
+    pub fn new(environment: Rc<AnchorEnvironment>) -> Rc<Self> {
         Rc::new(Self { environment })
     }
     pub fn IsLiveLink(&self) -> bool {
@@ -199,7 +126,7 @@ impl HTMLAnchorElementBase {
         self: &Rc<Self>,
         event: &EventRef,
         invocation: Option<&dyn ScriptInvocation>,
-        actions: &dyn AnchorDefaultActions,
+        actions: &DefaultActions<'_, '_>,
     ) {
         if self.environment.IsLink() {
             let keyboard = self.environment.KeyboardEvent(event);
@@ -229,7 +156,7 @@ impl HTMLAnchorElementBase {
         self: &Rc<Self>,
         event: &EventRef,
         invocation: Option<&dyn ScriptInvocation>,
-        actions: &dyn AnchorDefaultActions,
+        actions: &DefaultActions<'_, '_>,
     ) {
         event.borrow_mut().BaseEventMut().SetDefaultHandled();
         if !self.environment.HasDOMWindow() {

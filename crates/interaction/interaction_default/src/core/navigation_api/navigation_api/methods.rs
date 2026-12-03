@@ -6,7 +6,7 @@ use super::super::{
     navigation_api_method_tracker::{NavigationApiMethodTrackerOwner, NavigationResult},
 };
 use super::*;
-use crate::bindings::core::v8::script_promise::{NavigationScriptInvocation, Value};
+use crate::bindings::core::v8::script_promise::{HistoryEntryValue, Value};
 use crate::core::loader::frame_load_request::{ClientNavigationReason, FrameLoadRequest};
 #[derive(Default)]
 pub struct NavigationOptions {
@@ -45,7 +45,7 @@ fn success(
     i: &dyn ScriptInvocation,
     entry: Rc<dyn NavigationHistoryEntry>,
 ) -> Result<NavigationResult, Value> {
-    let value = i.HistoryEntryValue(Some(entry));
+    let value = HistoryEntryValue(i, Some(entry));
     Ok(NavigationResult {
         committed: i.PromiseResolve(value.clone())?,
         finished: i.PromiseResolve(value)?,

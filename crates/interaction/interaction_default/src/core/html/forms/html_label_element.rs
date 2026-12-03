@@ -49,21 +49,9 @@ pub struct LabelDefaultState {
     processing_click: Cell<bool>,
 }
 
-pub trait LabelDefaultOperations<N> {
-    fn Control(&self) -> Option<N>;
-    fn RawTarget(&self) -> Option<N>;
-    fn ControlContains(&self, control: &N, target: &N) -> bool;
-    fn TargetIsInteractiveContent(&self, target: &N) -> bool;
-    fn PreparedSelection(&self) -> PreparedLabelSelection;
-    fn MouseClickValues(&self) -> Option<LabelClickValues>;
-    fn TargetCanStartSelection(&self, target: &N) -> bool;
-    fn ControlIsMouseFocusableOrDelegatesFocus(&self, control: &N) -> bool;
-    fn FocusControl(&self, control: &N, focus_type: FocusType);
-    fn DispatchSimulatedClick(&self, control: &N);
-}
 
 /// The label element class. The label is the one `dom::Element`; its default
-/// action runs over the live DOM through `LabelDefaultOperations`
+/// action runs over the live DOM through `PageLabelDefault`
 /// (DefaultActionsUnit), so the class keeps only its source algorithms.
 pub struct HTMLLabelElement;
 impl HTMLLabelElement {
@@ -98,9 +86,9 @@ impl HTMLLabelElement {
     }
     // Source: html_label_element.cc:186-293. Borrowed native identities use
     // this same source transaction, including the synchronous reentry guard.
-    pub fn HandleDefaultEventWithOperations<N>(
+    pub(crate) fn HandleDefaultEventWithOperations(
         state: &LabelDefaultState,
-        operations: &dyn LabelDefaultOperations<N>,
+        operations: &crate::default_actions_unit::default_event_handler::PageLabelDefault<'_, '_>,
         click: bool,
         trusted: bool,
     ) -> bool {

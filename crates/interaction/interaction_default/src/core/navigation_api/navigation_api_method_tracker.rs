@@ -87,12 +87,12 @@ impl NavigationApiMethodTrackerOwner {
         }
         invocation.TraceNativeObject(self.self_.upgrade().expect("live method tracker"));
         self.committed
-            .Resolve(invocation, invocation.HistoryEntryValue(Some(entry)));
+            .Resolve(invocation, HistoryEntryValue(invocation, Some(entry)));
     }
     pub fn ResolveFinishedPromise(&self, invocation: &dyn ScriptInvocation) {
         let entry = self.committed_to_entry.borrow().clone();
         self.finished
-            .Resolve(invocation, invocation.HistoryEntryValue(entry));
+            .Resolve(invocation, HistoryEntryValue(invocation, entry));
     }
     pub fn RejectFinishedPromise(&self, invocation: &dyn ScriptInvocation, error: Value) {
         self.committed.Reject(invocation, error.clone());
