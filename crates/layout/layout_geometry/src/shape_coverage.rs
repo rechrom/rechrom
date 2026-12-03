@@ -8,6 +8,8 @@ pub struct ShapeCoverage {
     pub size: gfx::Size,
     pub alpha: Arc<[u8]>,
 }
+// Kept: embedder service (Skia path coverage), implemented by paint_skia and
+// injected by the Page when LayoutEngine is built.
 pub trait ShapeCoverageRasterizer: Send + Sync {
     fn Rasterize(&self, path: &ShapePath, size: gfx::Size) -> Option<ShapeCoverage>;
 }
