@@ -219,8 +219,6 @@ pub mod values {
     pub use layout_base::internal::layout_input_types::{
         Color, ControlThemeMetrics, IntSize, ScrollbarThemeMetrics,
     };
-    // Read by browser, interaction_editing, interaction_hit_testing and tests.
-    pub use layout_base::internal::layout_node_metadata::{Element, Node, Text};
     // Read by dom (LayoutTreeBuilder style and resource bindings).
     pub use layout_base::internal::boundary::paint_style_export::StyleColor;
     pub use layout_base::internal::form_control_types::FormControlType;

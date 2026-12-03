@@ -113,7 +113,7 @@ pub struct HitTestNode {
 }
 impl HitTestNode {
     /// `node` of `document`, with the LayoutObject Layout attached to it
-    /// (found from `near`'s native ancestors, else Layout's index).
+    /// (found from `near`'s LayoutObject ancestors, else Node's layout_object_).
     pub fn ForNode(
         document: &Rc<NodeContext>,
         node: dom::Node,

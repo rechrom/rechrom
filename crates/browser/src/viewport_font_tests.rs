@@ -58,8 +58,7 @@ fn shape(page: &Page) -> *const font_engine::fonts::shaping::shape_result::Shape
     let mut object = root;
     while !object.is_null() {
         let current = unsafe { &*object };
-        let node = current.GetNode();
-        if !node.is_null() && unsafe { &*node }.InputId() == id {
+        if current.DOMNodeHandle().is_some_and(|node| node.Id() == id) {
             let flow = foundation::DynamicTo::<LayoutBlockFlow>(object);
             assert!(!flow.is_null());
             let data = unsafe { &*flow }.GetInlineNodeData();

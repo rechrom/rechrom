@@ -132,9 +132,9 @@ fn body() {
                 *const layout::testing::LayoutBox,
             >,
         ) {
-            if o.IsLayoutTableCol() && !o.GetNode().is_null() {
+            if let (true, Some(node)) = (o.IsLayoutTableCol(), o.DOMNodeHandle()) {
                 out.insert(
-                    unsafe { &*o.GetNode() }.InputId(),
+                    node.Id(),
                     foundation::To::<layout::testing::LayoutBox>(o),
                 );
             }

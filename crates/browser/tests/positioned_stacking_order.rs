@@ -103,8 +103,7 @@ fn layout_object(page: &Page, name: &str) -> *mut LayoutObject {
     let mut object = root as *const LayoutObject as *mut LayoutObject;
     while !object.is_null() {
         let current = unsafe { &*object };
-        let node = current.GetNode();
-        if !node.is_null() && unsafe { &*node }.InputId() == wanted {
+        if current.DOMNodeHandle().is_some_and(|node| node.Id() == wanted) {
             return object;
         }
         object = current.NextInPreOrder(root);

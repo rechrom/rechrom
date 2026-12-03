@@ -137,8 +137,7 @@ fn native(page: &Page) -> &LayoutObject {
     let mut object = root as *const LayoutObject;
     while !object.is_null() {
         let current = unsafe { &*object };
-        let n = current.GetNode();
-        if !n.is_null() && unsafe { &*n }.InputId() == wanted {
+        if current.DOMNodeHandle().is_some_and(|node| node.Id() == wanted) {
             return current;
         }
         object = current.NextInPreOrder(root);

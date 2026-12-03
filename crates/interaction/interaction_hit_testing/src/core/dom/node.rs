@@ -25,7 +25,6 @@ use std::{
     sync::Arc,
 };
 
-use ::layout::values::Node as NativeNode;
 use ::layout::queries::hit_test::{LayoutBox, LayoutObject};
 use dom::{persistent_document::DOMNodeType, Document};
 use foundation::{gfx, CompositorElementId, Persistent, PhysicalOffset, TextDirection};
@@ -40,8 +39,49 @@ use crate::resident::editing_positions::ResidentEditingPositionQueries;
 /// interaction crate names.
 pub type InteractionDocument = Rc<RefCell<dom::DOM>>;
 /// The LayoutObject a hit node was reached through (Blink's `this` in
-/// LayoutObject::UpdateHitTestResult), named by its native layout node.
-pub type LayoutObjectOwner = Persistent<NativeNode>;
+/// LayoutObject::UpdateHitTestResult): the LayoutObject itself.
+pub type LayoutObjectOwner = Persistent<LayoutObject>;
+
+/// LayoutObject::NodeForHitTest (layout_object.cc:4547-4590) over the real
+/// `node_` (LayoutObject::GetNode, layout_object.h:1677-1680): the object's
+/// own node, else, for an anonymous object inside generated content, the
+/// nearest ancestor's node (the PseudoElement). Returns the LayoutObject
+/// whose `node_` that is.
+pub fn NodeForHitTestObject(object: &LayoutObject) -> Option<&LayoutObject> {
+    use layout_style::style::computed_style_constants::PseudoId;
+    if object.DOMNodeHandle().is_some() {
+        return Some(object);
+    }
+    // If we hit the anonymous layoutObjects inside generated content we
+    // should actually hit the generated content so walk up to the
+    // PseudoElement.
+    let mut parent = unsafe { object.Parent().as_ref() };
+    if !parent.is_some_and(|parent| {
+        matches!(
+            parent.StyleRef().StyleType(),
+            PseudoId::kPseudoIdAfter
+                | PseudoId::kPseudoIdBefore
+                | PseudoId::kPseudoIdFirstLetter
+                | PseudoId::kPseudoIdInterestButton
+                | PseudoId::kPseudoIdMarker
+                | PseudoId::kPseudoIdScrollButton
+                | PseudoId::kPseudoIdScrollButtonBlockStart
+                | PseudoId::kPseudoIdScrollButtonInlineStart
+                | PseudoId::kPseudoIdScrollButtonInlineEnd
+                | PseudoId::kPseudoIdScrollButtonBlockEnd
+                | PseudoId::kPseudoIdScrollMarker
+        )
+    }) {
+        return None;
+    }
+    while let Some(current) = parent {
+        if current.DOMNodeHandle().is_some() {
+            return Some(current);
+        }
+        parent = unsafe { current.Parent().as_ref() };
+    }
+    None
+}
 pub type ScrollbarRef = Rc<Scrollbar>;
 pub type ImageRef = Rc<Image>;
 pub type ImageContentRef = Rc<ImageResourceContent>;
@@ -140,45 +180,46 @@ impl NodeContext {
         let document = owner.GetDocument();
         Some(document.NodeHandle(document.FindNodeById(id)?))
     }
-    /// The DOM node a native ::layout::values::Node stands for. A generated
-    /// node without its own DOM node names its hit-test owner (the DOM
-    /// PseudoElement, LayoutObject::NodeForHitTest).
-    pub fn NodeForNative(&self, native: &NativeNode) -> Option<dom::Node> {
-        let owner = self.document.borrow();
-        let document = owner.GetDocument();
-        let index = match document.FindNodeById(native.InputId()) {
-            Some(index) => index,
-            None => document.FindNodeById(native.InputHitTestNodeOwner()?)?,
-        };
-        Some(document.NodeHandle(index))
+    /// LayoutObject::GetNode(): the real `node_` of `object`, when it is a
+    /// live node of this Document.
+    pub fn NodeForLayoutObject(&self, object: &LayoutObject) -> Option<dom::Node> {
+        let node = object.DOMNodeHandle()?;
+        self.Read(node, |_, _| ())?;
+        Some(node)
     }
-    /// Node::GetLayoutObject(): the native owner Layout attached to `node`,
-    /// found among the native ancestors of `near` (the LayoutObject the
-    /// query reached), else through Layout's attachment index.
+    /// Node::GetLayoutObject() (node.h): the LayoutObject the
+    /// LayoutTreeBuilder attached for `node`. The LayoutObject the query
+    /// reached (`near`) and its ancestors answer first; otherwise Node's
+    /// `layout_object_` slot, accepted only while it is a managed object
+    /// whose `node_` is still `node` (layout_object_dom_node.rs
+    /// LayoutObjectFromNode).
     pub fn LayoutObjectFor(
         &self,
         node: dom::Node,
         near: Option<&LayoutObjectOwner>,
     ) -> Option<LayoutObjectOwner> {
-        self.Read(node, |_, _| ())?;
-        let id = node.Id();
-        let mut native = near.and_then(|native| unsafe { native.Get().as_ref() });
-        let found = loop {
-            let Some(current) = native else { break None };
-            if current.InputId() == id {
-                break Some(unsafe {
-                    Persistent::from_ptr(current as *const _ as *mut NativeNode)
-                });
+        let slot = self.Read(node, |document, index| {
+            document.LiveNodeAt(index).LayoutObjectSlot().Get()
+        })?;
+        let mut object = near.and_then(|near| unsafe { near.Get().as_ref() });
+        while let Some(current) = object {
+            if current.DOMNodeHandle() == Some(node) {
+                return Some(Persistent::from_ptr(
+                    current as *const LayoutObject as *mut LayoutObject,
+                ));
             }
-            native = unsafe { (current.parentNode() as *mut NativeNode).as_ref() };
-        };
-        found.or_else(|| self.editing.as_ref()?.NodeOwner(id))
+            object = unsafe { current.Parent().as_ref() };
+        }
+        let object = slot.cast::<LayoutObject>();
+        if object.is_null() || !foundation::IsManagedLayoutAddress(object) {
+            return None;
+        }
+        (unsafe { &*object }.DOMNodeHandle() == Some(node)).then(|| Persistent::from_ptr(object))
     }
-    /// The LayoutObject view of a native owner.
+    /// The LayoutObject view of an owner.
     pub fn Layout<'a>(&'a self, native: Option<&'a LayoutObjectOwner>) -> Option<LayoutObjectRef<'a>> {
         let native = native?;
-        let node = unsafe { native.Get().as_ref() }?;
-        let object = unsafe { node.GetLayoutObject().as_ref() }?;
+        let object = unsafe { native.Get().as_ref() }?;
         Some(LayoutObjectRef {
             context: self,
             native,
@@ -622,7 +663,7 @@ impl<'a> LayoutObjectRef<'a> {
     /// LayoutObject::UpdateHitTestResult (layout_object.h:2237): the object
     /// updates the result with its node when NodeForHitTest is not null.
     pub fn HasNodeForHitTest(self) -> bool {
-        !self.object.NodeForHitTest().is_null()
+        NodeForHitTestObject(self.object).is_some()
     }
 }
 
