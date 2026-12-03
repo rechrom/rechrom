@@ -1,65 +1,29 @@
-//! Concrete value storage and injected execution boundaries for the Page façade.
-//! Canonical compositor owners/algorithms remain in the source-relative modules; these modules
-//! implement external owned output values, never an alternative layer graph.
-pub mod frame;
-pub mod raster_execution;
-
-pub mod metadata;
-
-pub mod layer;
+//! The engine, ProxyImpl and host lifecycle runtime of the Page façade: the
+//! injected execution boundaries, the scheduler client, frame-sink and
+//! presentation plumbing and the engine assembly. The owner glue the cc
+//! classes run on lives in `compositor_trees::runtime`; it is used here under
+//! the same paths.
+pub(crate) use compositor_trees::runtime::{
+    debug, draw, execution, frame, frame_sink, geometry, host, host_layer, host_metrics,
+    host_owners, host_picture, host_resources, host_services, host_types, images, input,
+    input_client, layer, layer_context, layer_list, metadata, owner_types, paint, picture_types,
+    raster_execution, raster_resources, resources, services, skia, surface, sync,
+    tile_execution, types,
+};
 
 /// The canvas child raster input (a commit value since S1a-3 B3), at the
 /// path the raster worker names.
 pub mod canvas_child_record {
     pub use layerize_commit::paint::canvas_child_record::*;
 }
-pub mod paint;
 pub mod paint_services;
 
 // cc::NodeInfo (cc/paint/display_item_list.h) is commit vocabulary.
 pub use layerize_commit::paint::node_info as display_item_list;
 
-pub mod geometry;
-
-pub mod types;
-
-pub mod skia;
-
-pub mod surface;
-
-pub mod layer_list;
-
-pub mod draw;
-
-pub mod host_layer;
-
-pub mod input;
-
 pub mod scheduler;
 
-pub mod resources;
-
-pub mod debug;
-
-pub mod host;
-
-pub mod host_resources;
-
-pub mod sync;
-
-pub mod frame_sink;
-
-pub mod host_owners;
-
-pub mod host_metrics;
-
-pub mod host_services;
-
-pub mod layer_context;
-
-pub mod host_types;
-
-pub mod services;
+pub mod metrics;
 
 pub(crate) mod animation_host;
 pub(crate) mod core_services;
@@ -69,27 +33,13 @@ pub(crate) mod host_frame_sink;
 pub(crate) mod host_lifecycle;
 pub(crate) mod host_metadata;
 pub(crate) mod host_picture_services;
-pub(crate) mod images;
-pub(crate) mod input_client;
 pub(crate) mod latency_info_swap_promise_monitor;
 pub(crate) mod layer_tree_frame_sink_endpoint;
-pub mod metrics;
-pub mod owner_types;
-pub mod picture_types;
 pub(crate) mod scheduler_services;
-
-pub mod host_picture;
-
-pub(crate) mod execution;
-
-pub(crate) mod raster_resources;
 
 pub(crate) mod client_resources;
 
 pub(crate) mod pool_services;
-
-pub(crate) mod tile_execution;
-
 
 pub(crate) mod engine_core;
 pub(crate) mod proxy_impl;

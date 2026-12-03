@@ -61,7 +61,7 @@ members = [
     "crates/compositor/scroll_snap",
     "crates/compositor/scroll_animation",
     "crates/compositor/compositor_tree",
-    "crates/compositor/compositor_tree_sync",
+    "crates/compositor/compositor_trees",
     "crates/compositor/compositor_values",
     "crates/compositor/cc_paint",
     "crates/compositor/cc_raster",

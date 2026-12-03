@@ -26,11 +26,11 @@
 //! and `ui/` and contain no window, graphics-context, platform-surface,
 //! OS-thread, or presentation implementation; they stay crate-private.
 
-pub(crate) mod adapter;
-pub(crate) mod cc;
-pub(crate) mod ui;
-
-pub mod performance;
+// The cc classes live in `compositor_trees`; the facade runs them under the
+// same module paths.
+pub(crate) use compositor_trees::{adapter, cc};
+// Package attribution of compositor performance traces.
+pub use compositor_trees::performance;
 pub(crate) mod runtime;
 
 pub mod frame;
@@ -42,7 +42,7 @@ pub mod resources;
 /// The default software compositor family used by the Page assembly. These
 /// aliases expose only the immutable native frame/resource output; translated
 /// layer, tiling, scheduler and host owners remain private to CompositorEngine.
-pub type CompositorTypes = runtime::types::CpuCompositorTypes<runtime::skia::SkRegion>;
+pub type CompositorTypes = compositor_trees::CompositorTypes;
 /// The frame values are components/viz/common (`viz_common`); the family's
 /// passes and metadata are exactly viz_common's software frame instance.
 pub type CompositorFrame = viz_common::CompositorFrame;
@@ -54,7 +54,7 @@ pub type RasterResourceLease = dyn runtime::raster_execution::RasterResourceLeas
 /// LocalSurfaceId beside each CompositorFrame; keeping that pair intact lets
 /// Viz reject an older resize generation instead of guessing from dimensions.
 pub type CompositorFrameSubmission =
-    compositor_draw::CompositorFrameSubmission<runtime::types::LocalSurfaceId, CompositorFrame>;
+    compositor_trees::CompositorFrameSubmission;
 
 pub(crate) mod engine;
 /// The engine and its construction values; the Proxy task values of

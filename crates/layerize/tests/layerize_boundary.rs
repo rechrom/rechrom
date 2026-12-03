@@ -154,7 +154,7 @@ const CLASSIFICATION: &[(&str, Class)] = &[
     ("compositor_values", Shared),
     ("cc_paint", Shared),
     ("cc_raster", Shared),
-    ("compositor_tree_sync", Impl),
+    ("compositor_trees", Impl),
     ("compositor_input", Impl),
     ("compositor_draw", Impl),
     ("compositor_scheduler", Impl),
@@ -380,7 +380,8 @@ fn impl_side_does_not_depend_on_main() {
             let main = matches!(class(dependency), Some(Main | MainFacade));
             // The commit vocabulary package; sources name it as layerize_commit
             // (compositor_names_only_the_commit_vocabulary).
-            let commit = manifest.package == "compositor" && dependency == "layerize_commit";
+            let commit = matches!(manifest.package.as_str(), "compositor" | "compositor_trees")
+                && dependency == "layerize_commit";
             if main && !commit {
                 violations.push(format!(
                     "{}: `{}` depends on `{dependency}`",

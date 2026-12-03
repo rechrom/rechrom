@@ -181,7 +181,7 @@ const ENGINES: &[Engine] = &[
         pipeline: true,
         facades: &["compositor"],
         internals: &[
-            "compositor_tree_sync",
+            "compositor_trees",
             "compositor_tile",
             "compositor_raster",
             "compositor_draw",
@@ -190,9 +190,8 @@ const ENGINES: &[Engine] = &[
             "compositor_input",
         ],
         // Upstream is Layerize, reached only through its `layerize_commit`
-        // package (the cited ALLOWED edge; guard: layerize_boundary.rs). The `canvas`
-        // manifest edge has no `canvas::` use in crates/compositor/src.
-        uses: &["layerize", "canvas"],
+        // package (the cited ALLOWED edges; guard: layerize_boundary.rs).
+        uses: &["layerize"],
     },
     Engine {
         name: "Viz",
@@ -432,6 +431,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     // PushLayerProperties). It names no other Layerize package (guard:
     // layerize_three_doors, crates/layerize/tests/layerize_boundary.rs).
     ("compositor", "layerize_commit", "cc/trees/proxy_impl.cc, cc/trees/tree_synchronizer.cc"),
+    // LayerTreeHostImpl, LayerTreeImpl and TreeSynchronizer, which read that
+    // vocabulary, live in `compositor_trees` below the facade
+    // (cc/trees/layer_tree_host_impl.cc FinishCommit,
+    // cc/trees/tree_synchronizer.cc PushLayerProperties).
+    ("compositor_trees", "layerize_commit", "cc/trees/layer_tree_host_impl.cc, cc/trees/tree_synchronizer.cc"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

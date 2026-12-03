@@ -1,0 +1,31 @@
+[package]
+name = "compositor_trees"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# cc's impl-side trees (cc/trees: LayerTreeHostImpl, LayerTreeImpl, tree
+# synchronization and activation, draw_property_utils) with the classes that
+# still reach them directly (cc/layers LayerImpl family, cc/tiles
+# TileManager, cc/input InputHandler) and their owner glue. Impl-only; the
+# `compositor` facade above owns the engine, ProxyImpl and host lifecycle.
+[features]
+default = []
+chromeos = ["compositor_values/chromeos"]
+
+[dependencies]
+browser_tracing = { path = "../../tracing" }
+layerize_commit = { path = "../../layerize/layerize_commit" }
+compositor_tree = { path = "../compositor_tree" }
+compositor_tile = { path = "../compositor_tile" }
+compositor_raster = { path = "../compositor_raster" }
+compositor_draw = { path = "../compositor_draw" }
+compositor_resource = { path = "../compositor_resource" }
+compositor_scheduler = { path = "../compositor_scheduler" }
+compositor_input = { path = "../compositor_input" }
+compositor_animation = { path = "../compositor_animation" }
+compositor_values = { path = "../compositor_values" }
+viz_common = { path = "../../viz/viz_common" }
+cc_raster = { path = "../cc_raster" }
+paint_artifact = { path = "../../paint/paint_artifact" }
+skia = { path = "../../skia" }
