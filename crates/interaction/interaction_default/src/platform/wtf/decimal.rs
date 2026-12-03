@@ -480,9 +480,12 @@ impl Decimal {
     }
     // Source: decimal.cc:640-648. The formatter is a required typed leaf;
     // no alternative binary-float formatting algorithm is substituted.
-    pub fn FromDouble(double_value: f64, formatter: &dyn NumberToStringEcmaScript) -> Self {
+    pub fn FromDouble(
+        double_value: f64,
+        formatter: &crate::platform::wtf::dtoa::DoubleToStringConverter,
+    ) -> Self {
         if double_value.is_finite() {
-            return Self::FromString(&formatter.NumberToStringEcmaScript(double_value));
+            return Self::FromString(&formatter.ToString(double_value));
         }
         if double_value.is_infinite() {
             return Self::Infinity(Sign::from_negative(double_value < 0.0));
@@ -738,7 +741,10 @@ impl Decimal {
         Self::new(self.GetSign(), 0, result)
     }
     // Source: decimal.cc:881-892. String conversion remains a required source leaf.
-    pub fn ToDouble(self, parser: &dyn StringToDouble) -> f64 {
+    pub fn ToDouble(
+        self,
+        parser: &crate::platform::wtf::text::string_to_number::StringToNumberConverter,
+    ) -> f64 {
         if self.IsFinite() {
             return parser.StringToDouble(&self.ToString()).unwrap_or(f64::NAN);
         }
@@ -827,18 +833,6 @@ impl Decimal {
         }
         builder
     }
-}
-
-// Source dependency: wtf_string.cc:341-344 -> DoubleToStringConverter /
-// double-conversion shortest conversion. An embedding must supply this exact
-// source leaf; Decimal does not silently replace it with std::fmt or f64 math.
-pub trait NumberToStringEcmaScript {
-    fn NumberToStringEcmaScript(&self, number: f64) -> String;
-}
-// Source dependency: wtf/text/string_to_number.h, StringToDouble. `None`
-// represents failed conversion rather than a NaN arithmetic result.
-pub trait StringToDouble {
-    fn StringToDouble(&self, string: &str) -> Option<f64>;
 }
 
 // Source: decimal.cc:576-578.

@@ -7,7 +7,8 @@ use crate::core::html::forms::{
     html_input_element::HTMLInputElement, input_type_view::InputTypeView,
 };
 use dom::{DOMFormControlClass as C, DOMInputType as T};
-pub use input_validation::{ValidationPatternEngine, ValidationRequired};
+pub use input_validation::ValidationRequired;
+use crate::core::html::forms::base_text_input_type::ScriptRegexpFactory;
 pub use crate::core::html::forms::constraint_validation_message::{
     ConstraintValidationLocale, ConstraintValidationText,
 };
@@ -27,7 +28,7 @@ use std::{
 pub struct FormValidationState {
     locale: RefCell<Rc<dyn ConstraintValidationLocale>>,
     temporal_locale: RefCell<Option<Rc<dyn TemporalInputLocale>>>,
-    engine: RefCell<Option<Rc<dyn ValidationPatternEngine>>>,
+    engine: RefCell<Option<Rc<dyn ScriptRegexpFactory>>>,
     input_values: RefCell<Option<std::rc::Weak<dyn dom::input_value::DOMInputValueSanitizer>>>,
     message_anchors: RefCell<HashSet<dom::Node>>,
     temporal: RefCell<
@@ -88,7 +89,7 @@ impl DefaultActionState {
         }
     }
 
-    pub fn SetValidationPatternEngine(&self, engine: Rc<dyn ValidationPatternEngine>) {
+    pub fn SetValidationPatternEngine(&self, engine: Rc<dyn ScriptRegexpFactory>) {
         self.validation.patterns.borrow_mut().clear();
         *self.validation.engine.borrow_mut() = Some(engine);
     }

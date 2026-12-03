@@ -18,14 +18,12 @@ pub mod password_input_type;
 pub mod radio_input_type;
 pub mod range_input_type;
 pub mod reset_input_type;
-pub mod search_input_type;
 pub mod select_type;
 pub mod step_range;
 pub mod submit_input_type;
 pub mod text_control_element;
 pub mod text_control_inner_elements;
 pub mod text_field_input_type;
-pub mod text_input_type;
 pub mod type_ahead;
 
 pub mod email_input_type;

@@ -36,7 +36,6 @@ use crate::core::html::forms::{
     select_type::{
         ListBoxSelectionState, SelectEvent, SelectKeyboardOperations, SelectOptionStateOperations,
     },
-    step_range::NumberTypeParser,
     type_ahead::{TypeAhead, TypeAheadDataSource},
 };
 use crate::core::html::parser::html_parser_idioms::NumberTypeParser as HTMLNumberParser;

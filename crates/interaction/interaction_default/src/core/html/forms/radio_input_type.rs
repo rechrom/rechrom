@@ -58,7 +58,7 @@
 use super::base_checkable_input_type::BaseCheckableInputType;
 use super::checkbox_input_type::CheckableAppearance;
 use super::html_input_element::HTMLInputElement;
-use super::input_type::{BaseAppearanceValue, CheckableLocale, TextFieldEventBehavior, Type};
+use super::input_type::{BaseAppearanceValue, TextFieldEventBehavior, Type};
 use super::input_type_view::{ClickHandlingState, InputTypeView};
 use crate::default_actions_unit::DefaultEvent;
 use std::ops::Deref;
@@ -84,10 +84,6 @@ impl<'a> RadioInputType<'a> {
     // Source: radio_input_type.cc:65-94 (the group's required/checked facts).
     pub fn ValueMissingWithGroup(required: bool, checked: bool) -> bool {
         required && !checked
-    }
-    // Source: radio_input_type.cc:96-98; input_type.cc:745-747.
-    pub fn ValueMissingText(&self, locale: &dyn CheckableLocale) -> String {
-        locale.ValueMissingRadio()
     }
     // Source: radio_input_type.cc:104-115.
     fn FindNextFocusableRadioButtonInGroup(&self, current: u64, forward: bool) -> Option<u64> {

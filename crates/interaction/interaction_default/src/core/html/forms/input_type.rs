@@ -239,17 +239,6 @@ impl<'a> InputType<'a> {
     }
 }
 
-/// Source locale query, kept with the existing element locale owner.
-pub trait CheckableLocale {
-    fn ValueMissingCheckbox(&self) -> String;
-    fn ValueMissingRadio(&self) -> String;
-}
-
-// Source: input_type.cc:275-287. The small optional direction value is read
-// from the same element owner only for auto-directionality-associated types.
-pub trait InputTypeFormData {
-    fn AppendFromElement(&mut self, name: Rc<[u16]>, value: Rc<[u16]>);
-}
 /// Borrowed native control name/value facts for the source append operation.
 pub trait InputFormDataOperations {
     fn NameForFormData(&self) -> Rc<[u16]>;
@@ -270,14 +259,16 @@ impl InputType<'_> {
     pub fn AppendWithOperations(
         input_type: Type,
         element: &dyn InputFormDataOperations,
-        data: &mut dyn InputTypeFormData,
+        data: &mut interaction_event_dispatch::core::fileapi::form_data::FormData,
         direction: Option<(Rc<[u16]>, Rc<[u16]>)>,
     ) {
+        // Source: input_type.cc:275-287. The small optional direction value is
+        // read from the same element owner only for auto-directionality types.
         if input_type != Type::kSubmit {
-            data.AppendFromElement(element.NameForFormData(), element.ValueForFormData());
+            data.AppendFromElement(&element.NameForFormData(), &element.ValueForFormData());
         }
         if let Some((dirname, direction)) = direction {
-            data.AppendFromElement(dirname, direction);
+            data.AppendFromElement(&dirname, &direction);
         }
     }
 }
@@ -373,58 +364,6 @@ impl InputType<'_> {
     }
 }
 
-/// Source: input_type.cc:849-879. The inherited value-mode implementation
-/// used by range/color/temporal types, with the same synchronous change gates.
-pub trait InputValueOperations {
-    fn SetNonAttributeValue(&self, value: &[u16]) {
-        self.SetNonAttributeValueOwner(&foundation::NullableUTF16String::from(value));
-    }
-    fn SetNonAttributeValueByUserEdit(&self, value: &[u16]) {
-        self.SetNonAttributeValueOwnerByUserEdit(&foundation::NullableUTF16String::from(value));
-    }
-    fn SetNonAttributeValueOwner(&self, value: &foundation::NullableUTF16String);
-    fn SetNonAttributeValueOwnerByUserEdit(&self, value: &foundation::NullableUTF16String);
-    fn DispatchInputEvent(&self);
-    fn DispatchFormControlChangeEvent(&self);
-}
-pub fn SetNonTextInputValue(
-    element: &dyn InputValueOperations,
-    sanitized_value: &[u16],
-    changed: bool,
-    behavior: TextFieldEventBehavior,
-) {
-    SetNonTextInputValueOwner(
-        element,
-        &foundation::NullableUTF16String::from(sanitized_value),
-        changed,
-        behavior,
-    );
-}
-pub fn SetNonTextInputValueOwner(
-    element: &dyn InputValueOperations,
-    sanitized_value: &foundation::NullableUTF16String,
-    changed: bool,
-    behavior: TextFieldEventBehavior,
-) {
-    if behavior == TextFieldEventBehavior::kDispatchNoEvent {
-        element.SetNonAttributeValueOwner(sanitized_value);
-    } else {
-        element.SetNonAttributeValueOwnerByUserEdit(sanitized_value);
-    }
-    if !changed {
-        return;
-    }
-    match behavior {
-        TextFieldEventBehavior::kDispatchNoEvent => {}
-        TextFieldEventBehavior::kDispatchInputEvent => element.DispatchInputEvent(),
-        TextFieldEventBehavior::kDispatchChangeEvent => element.DispatchFormControlChangeEvent(),
-        TextFieldEventBehavior::kDispatchInputAndChangeEvent => {
-            element.DispatchInputEvent();
-            element.DispatchFormControlChangeEvent();
-        }
-    }
-}
-
 impl Type {
     // Source: input_type.cc:937-966. Chromium deliberately uses this typed
     // switch rather than virtual dispatch for its hot step capability query.
@@ -445,226 +384,16 @@ impl Type {
 /// the scoped queue; base InputType and derived families share this typed token.
 pub trait EventQueueScope {}
 
-// Source: input_type.cc:1038-1140,1153-1263. The resident numeric subclass
-// supplies its virtual values/effects; stepping decisions remain in InputType.
-// This is an internal class interface, not a Browser implementation callback.
-pub trait NumericInputType {
-    fn CreateNumericStepRange(
-        &self,
-        handling: super::step_range::AnyStepHandling,
-    ) -> super::step_range::StepRange<crate::platform::wtf::decimal::Decimal>;
-    fn ParseCurrentNumber(&self) -> crate::platform::wtf::decimal::Decimal;
-    fn DefaultNumberForStepUp(&self) -> crate::platform::wtf::decimal::Decimal;
-    fn StepAttributeIsAny(&self) -> bool;
-    fn NumberFromDouble(&self, value: f64) -> crate::platform::wtf::decimal::Decimal;
-    fn SetNumericValue(
-        &self,
-        value: crate::platform::wtf::decimal::Decimal,
-        behavior: TextFieldEventBehavior,
-    );
-    fn BeginNumericEventQueueScope(&self) -> Box<dyn EventQueueScope>;
-    fn DispatchStepBeforeInputInsertText(&self, data: &str) -> bool;
-    fn NotifyNumericAccessibilityValueChanged(&self);
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NumericStepError {
-    NoAllowedValueStep,
-}
-impl NumericStepError {
-    pub fn Message(self) -> &'static str {
-        "This form element does not have an allowed value step."
-    }
-}
-pub fn ApplyNumericStep(
-    owner: &dyn NumericInputType,
-    current: crate::platform::wtf::decimal::Decimal,
-    current_was_invalid: bool,
-    mut count: f64,
-    handling: super::step_range::AnyStepHandling,
-    behavior: TextFieldEventBehavior,
-) -> Result<(), NumericStepError> {
-    let range = owner.CreateNumericStepRange(handling);
-    if !range.HasStep() {
-        return Err(NumericStepError::NoAllowedValueStep);
-    }
-    if range.Minimum() > range.Maximum() {
-        return Ok(());
-    }
-    let aligned_maximum = range.StepSnappedMaximum();
-    if !aligned_maximum.IsFinite() {
-        return Ok(());
-    }
-    let base = range.StepBase();
-    let step = range.Step();
-    let _scope = owner.BeginNumericEventQueueScope();
-    let mut new_value = current;
-    let step_is_any = owner.StepAttributeIsAny();
-    if !step_is_any && range.StepMismatch(current) {
-        debug_assert!(!step.IsZero());
-        if count < 0.0 {
-            new_value = base + ((new_value - base) / step).Floor() * step;
-            count += 1.0;
-        } else if count > 0.0 {
-            new_value = base + ((new_value - base) / step).Ceil() * step;
-            count -= 1.0;
-        }
-    }
-    new_value = new_value + range.Step() * owner.NumberFromDouble(count);
-    if !step_is_any {
-        new_value = range.AlignValueForStep(current, new_value);
-    }
-    if new_value < range.Minimum() {
-        let aligned_minimum = base + ((range.Minimum() - base) / step).Ceil() * step;
-        debug_assert!(aligned_minimum >= range.Minimum());
-        new_value = aligned_minimum;
-    }
-    if new_value > range.Maximum() {
-        new_value = aligned_maximum;
-    }
-    debug_assert!(!current_was_invalid || current.IsZero());
-    if !current_was_invalid
-        && ((count < 0.0 && current < new_value) || (count > 0.0 && current > new_value))
-    {
-        return Ok(());
-    }
-    if behavior == TextFieldEventBehavior::kDispatchChangeEvent
-        && !owner.DispatchStepBeforeInputInsertText(&new_value.ToString())
-    {
-        return Ok(());
-    }
-    owner.SetNumericValue(new_value, behavior);
-    owner.NotifyNumericAccessibilityValueChanged();
-    Ok(())
-}
-pub fn StepUpNumeric(owner: &dyn NumericInputType, count: f64) -> Result<(), NumericStepError> {
-    let mut current = owner.ParseCurrentNumber();
-    let invalid = current.IsNaN();
-    if invalid {
-        current = crate::platform::wtf::decimal::Decimal::FromInt(0);
-    }
-    ApplyNumericStep(
-        owner,
-        current,
-        invalid,
-        count,
-        super::step_range::AnyStepHandling::kRejectAny,
-        TextFieldEventBehavior::kDispatchNoEvent,
-    )
-}
-pub fn StepUpNumericFromLayoutObject(owner: &dyn NumericInputType, count: i32) {
-    use super::step_range::AnyStepHandling;
-    use crate::platform::wtf::decimal::Decimal;
-    debug_assert_ne!(count, 0);
-    if count == 0 {
-        return;
-    }
-    let range = owner.CreateNumericStepRange(AnyStepHandling::kAnyIsDefaultStep);
-    if !range.HasStep() {
-        return;
-    }
-    let _scope = owner.BeginNumericEventQueueScope();
-    let step = range.Step();
-    let zero = Decimal::FromInt(0);
-    let sign = if step > zero {
-        count
-    } else if step < zero {
-        -count
-    } else {
-        0
-    };
-    let mut current = owner.ParseCurrentNumber();
-    if !current.IsFinite() {
-        current = owner.DefaultNumberForStepUp();
-        let next_diff = step * Decimal::FromInt(count);
-        if current < range.Minimum() - next_diff {
-            current = range.Minimum() - next_diff;
-        }
-        if current > range.Maximum() - next_diff {
-            current = range.Maximum() - next_diff;
-        }
-        owner.SetNumericValue(current, TextFieldEventBehavior::kDispatchNoEvent);
-    }
-    if (sign > 0 && current < range.Minimum()) || (sign < 0 && current > range.Maximum()) {
-        owner.SetNumericValue(
-            if sign > 0 {
-                range.Minimum()
-            } else {
-                range.Maximum()
-            },
-            TextFieldEventBehavior::kDispatchChangeEvent,
-        );
-        return;
-    }
-    if (sign > 0 && current >= range.Maximum()) || (sign < 0 && current <= range.Minimum()) {
-        return;
-    }
-    let _ = ApplyNumericStep(
-        owner,
-        current,
-        false,
-        f64::from(count),
-        AnyStepHandling::kAnyIsDefaultStep,
-        TextFieldEventBehavior::kDispatchChangeEvent,
-    );
-}
-
-// Source: each concrete InputType::CountUsage -> CountUsageIfVisible,
-// input_type.cc:1266-1272. Instrumentation owns visibility gating and counters.
-#[derive(Clone, Copy)]
-pub enum InputTypeUsageFeature {
-    Date,
-    DateTimeLocal,
-    Month,
-    Time,
-    Week,
-    Number,
-    Password,
-    PasswordMaxLength,
-    Email,
-    EmailMaxLength,
-    EmailMultiple,
-    EmailMultipleMaxLength,
-    Telephone,
-    URL,
-}
-pub trait InputTypeUsageCounter {
-    fn CountUsageIfVisible(&self, feature: InputTypeUsageFeature);
-}
-
-// Source: input_type.cc:547-552. The same source class decides whether these
-// pseudo invalidations are relevant; the DOM/Style owner applies each value.
-#[derive(Clone, Copy)]
-pub enum InputRangePseudoState {
-    InRange,
-    OutOfRange,
-}
-pub trait InputRangePseudoObserver {
-    fn PseudoStateChanged(&self, pseudo: InputRangePseudoState);
-}
-pub fn InRangeChanged(input_type: Type, observer: &dyn InputRangePseudoObserver) {
-    if input_type.IsSteppable() {
-        observer.PseudoStateChanged(InputRangePseudoState::InRange);
-        observer.PseudoStateChanged(InputRangePseudoState::OutOfRange);
-    }
-}
-
-impl InputTypeFormData for interaction_event_dispatch::core::fileapi::form_data::FormData {
-    fn AppendFromElement(&mut self, name: Rc<[u16]>, value: Rc<[u16]>) {
-        interaction_event_dispatch::core::fileapi::form_data::FormData::AppendFromElement(
-            self, &name, &value,
-        );
-    }
-}
-
 // Source: input_type.cc:1274-1282. The same HTML parser/Decimal owner is used
 // for min, value and the default, including range keyboard stepping.
-pub fn FindStepBase<D: super::step_range::Decimal>(
+pub fn FindStepBase(
     minimum: &str,
     value: &str,
-    default_value: D,
-    parser: &dyn super::step_range::NumberTypeParser<D>,
-) -> D {
-    let step_base = parser.ParseToDecimalForNumberType(minimum, D::Nan());
+    default_value: crate::platform::wtf::decimal::Decimal,
+    parser: &crate::core::html::parser::html_parser_idioms::NumberTypeParser,
+) -> crate::platform::wtf::decimal::Decimal {
+    let step_base =
+        parser.ParseToDecimalForNumberType(minimum, crate::platform::wtf::decimal::Decimal::Nan());
     if step_base.IsFinite() {
         step_base
     } else {

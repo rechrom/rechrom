@@ -30,57 +30,13 @@
 
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: url_input_type.h:38-55; url_input_type.cc:43-68.
-use super::{
-    base_text_input_type::{BaseTextInputType, ScriptRegexpFactory},
-    input_type::Type,
-    text_field_input_type::{TextFieldInputType, TextString},
-};
-use std::rc::Rc;
-/// KURL(NullUrl(), value).IsValid() from the existing URL owner. This port
-/// does not substitute a scheme heuristic or a second URL parser.
-pub trait URLInputValidation {
-    fn IsValidAbsoluteURL(&self, value: &[u16]) -> bool;
-    fn URLTypeMismatchText(&self) -> TextString;
-}
-pub struct URLInputType {
-    pub base_text: BaseTextInputType,
-    validation: Rc<dyn URLInputValidation>,
-}
+use super::text_field_input_type::{TextFieldInputType, TextString};
+// The type-mismatch half (KURL validity) is not connected; the live value
+// path sanitizes through this predicate.
+pub struct URLInputType;
 impl URLInputType {
-    pub fn AllowFrom(input_type: &super::input_type::InputType) -> bool {
-        input_type.r#type() == Type::kURL
-    }
-    pub fn CountUsage(&self, counter: &dyn super::input_type::InputTypeUsageCounter) {
-        counter.CountUsageIfVisible(super::input_type::InputTypeUsageFeature::URL);
-    }
-    pub fn new(
-        mut field: TextFieldInputType,
-        regexp: Rc<dyn ScriptRegexpFactory>,
-        validation: Rc<dyn URLInputValidation>,
-    ) -> Self {
-        field.input_type = Type::kURL;
-        Self {
-            base_text: BaseTextInputType::new(field, regexp),
-            validation,
-        }
-    }
-    pub fn TypeMismatchFor(&self, value: &[u16]) -> bool {
-        !value.is_empty() && !self.validation.IsValidAbsoluteURL(value)
-    }
-    pub fn TypeMismatch(&self) -> bool {
-        self.TypeMismatchFor(&self.base_text.text_field.value.Value())
-    }
-    pub fn TypeMismatchText(&self) -> TextString {
-        self.validation.URLTypeMismatchText()
-    }
-    pub fn SanitizeValue(&self, proposed: &[u16]) -> TextString {
-        Self::SanitizeValueFor(proposed)
-    }
     pub fn SanitizeValueFor(proposed: &[u16]) -> TextString {
         TextFieldInputType::SanitizeValueFor(StripLeadingAndTrailingHtmlSpaces(proposed))
-    }
-    pub fn SanitizeUserInputValue(&self, proposed: &[u16]) -> TextString {
-        self.base_text.text_field.SanitizeValue(proposed)
     }
 }
 // Source: html_parser_idioms.h:42; html_parser_idioms.cc:40-45. The HTML whitespace

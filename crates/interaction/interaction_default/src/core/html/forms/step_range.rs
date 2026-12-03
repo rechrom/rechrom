@@ -23,68 +23,8 @@
 // port preserves decimal arithmetic, including NaN, rather than substituting
 // binary floating point for Chromium's number/step algorithms.
 
-use std::ops::{Add, Div, Mul, Sub};
-
-// Source: platform/wtf/decimal.h:97-119,126,134-144,153-154
-// Binary-float conversion requires the separately injected source leaves.
-// Only the original Decimal value operations used by this translation.
-pub trait Decimal:
-    Copy
-    + PartialEq
-    + PartialOrd
-    + Add<Output = Self>
-    + Sub<Output = Self>
-    + Mul<Output = Self>
-    + Div<Output = Self>
-{
-    fn FromInt(value: i32) -> Self;
-    fn FromComponents(negative: bool, exponent: i32, coefficient: u64) -> Self;
-    fn Nan() -> Self;
-    fn Infinity(negative: bool) -> Self;
-    fn IsFinite(self) -> bool;
-    fn Abs(self) -> Self;
-    fn Round(self) -> Self;
-    fn Floor(self) -> Self;
-}
-// The concrete value operations are owned by WTF; conversion leaves are
-// supplied separately by NumberTypeParser/RangeControl.
-impl Decimal for crate::platform::wtf::decimal::Decimal {
-    fn FromInt(value: i32) -> Self {
-        Self::FromInt(value)
-    }
-    fn FromComponents(negative: bool, exponent: i32, coefficient: u64) -> Self {
-        Self::FromComponents(negative, exponent, coefficient)
-    }
-    fn Nan() -> Self {
-        Self::Nan()
-    }
-    fn Infinity(negative: bool) -> Self {
-        Self::Infinity(if negative {
-            crate::platform::wtf::decimal::Sign::kNegative
-        } else {
-            crate::platform::wtf::decimal::Sign::kPositive
-        })
-    }
-    fn IsFinite(self) -> bool {
-        self.IsFinite()
-    }
-    fn Abs(self) -> Self {
-        self.Abs()
-    }
-    fn Round(self) -> Self {
-        self.Round()
-    }
-    fn Floor(self) -> Self {
-        self.Floor()
-    }
-}
-// Source: core/html/parser/html_parser_idioms.h:47-62. The parser retains the
-// HTML number grammar and serializer; StepRange never reparses through f64.
-pub trait NumberTypeParser<D: Decimal> {
-    fn ParseToDecimalForNumberType(&self, value: &str, default: D) -> D;
-    fn ParseToDoubleForNumberType(&self, value: &str) -> f64;
-    fn SerializeForNumberType(&self, value: D) -> String;
-}
+use crate::core::html::parser::html_parser_idioms::NumberTypeParser;
+use crate::platform::wtf::decimal::Decimal;
 
 // Source: step_range.h:31,37-41.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -120,8 +60,8 @@ impl StepDescription {
             step_value_should_be,
         }
     }
-    pub fn DefaultValue<D: Decimal>(&self) -> D {
-        D::FromInt(self.default_step) * D::FromInt(self.step_scale_factor)
+    pub fn DefaultValue(&self) -> Decimal {
+        Decimal::FromInt(self.default_step) * Decimal::FromInt(self.step_scale_factor)
     }
 }
 impl Default for StepDescription {
@@ -132,24 +72,24 @@ impl Default for StepDescription {
 
 // Source: step_range.h:71-80,125-133; step_range.cc:32-65.
 #[derive(Clone)]
-pub struct StepRange<D: Decimal> {
-    maximum_: D,
-    minimum_: D,
-    step_: D,
-    step_base_: D,
+pub struct StepRange {
+    maximum_: Decimal,
+    minimum_: Decimal,
+    step_: Decimal,
+    step_base_: Decimal,
     step_description_: StepDescription,
     has_step_: bool,
     has_min_: bool,
     has_max_: bool,
     supports_reversed_range_: bool,
 }
-impl<D: Decimal> Default for StepRange<D> {
+impl Default for StepRange {
     fn default() -> Self {
         Self {
-            maximum_: D::FromInt(100),
-            minimum_: D::FromInt(0),
-            step_: D::FromInt(1),
-            step_base_: D::FromInt(0),
+            maximum_: Decimal::FromInt(100),
+            minimum_: Decimal::FromInt(0),
+            step_: Decimal::FromInt(1),
+            step_base_: Decimal::FromInt(0),
             step_description_: StepDescription::default(),
             has_step_: false,
             has_min_: false,
@@ -158,25 +98,25 @@ impl<D: Decimal> Default for StepRange<D> {
         }
     }
 }
-impl<D: Decimal> StepRange<D> {
+impl StepRange {
     pub fn new(
-        step_base: D,
-        minimum: D,
-        maximum: D,
+        step_base: Decimal,
+        minimum: Decimal,
+        maximum: Decimal,
         has_min: bool,
         has_max: bool,
         supports_reversed_range: bool,
-        step: D,
+        step: Decimal,
         step_description: StepDescription,
     ) -> Self {
         let result = Self {
             maximum_: maximum,
             minimum_: minimum,
-            step_: if step.IsFinite() { step } else { D::FromInt(1) },
+            step_: if step.IsFinite() { step } else { Decimal::FromInt(1) },
             step_base_: if step_base.IsFinite() {
                 step_base
             } else {
-                D::FromInt(1)
+                Decimal::FromInt(1)
             },
             step_description_: step_description,
             has_step_: step.IsFinite(),
@@ -196,10 +136,10 @@ impl<D: Decimal> StepRange<D> {
     pub fn HasStep(&self) -> bool {
         self.has_step_
     }
-    pub fn Maximum(&self) -> D {
+    pub fn Maximum(&self) -> Decimal {
         self.maximum_
     }
-    pub fn Minimum(&self) -> D {
+    pub fn Minimum(&self) -> Decimal {
         self.minimum_
     }
     pub fn HasMin(&self) -> bool {
@@ -211,36 +151,36 @@ impl<D: Decimal> StepRange<D> {
     pub fn HasRangeLimitations(&self) -> bool {
         self.has_min_ || self.has_max_
     }
-    pub fn Step(&self) -> D {
+    pub fn Step(&self) -> Decimal {
         self.step_
     }
-    pub fn StepBase(&self) -> D {
+    pub fn StepBase(&self) -> Decimal {
         self.step_base_
     }
-    pub fn DefaultValue(&self) -> D {
-        self.ClampValue((self.minimum_ + self.maximum_) / D::FromInt(2))
+    pub fn DefaultValue(&self) -> Decimal {
+        self.ClampValue((self.minimum_ + self.maximum_) / Decimal::FromInt(2))
     }
-    pub fn ProportionFromValue(&self, value: D) -> D {
+    pub fn ProportionFromValue(&self, value: Decimal) -> Decimal {
         if self.minimum_ == self.maximum_ {
-            return D::FromInt(0);
+            return Decimal::FromInt(0);
         }
         (value - self.minimum_) / (self.maximum_ - self.minimum_)
     }
-    pub fn ValueFromProportion(&self, proportion: D) -> D {
+    pub fn ValueFromProportion(&self, proportion: Decimal) -> Decimal {
         self.minimum_ + proportion * (self.maximum_ - self.minimum_)
     }
     // Source: step_range.cc:67-75.
-    fn AcceptableError(&self) -> D {
+    fn AcceptableError(&self) -> Decimal {
         if self.step_description_.step_value_should_be == StepValueShouldBe::kStepValueShouldBeReal
         {
-            self.step_ / D::FromComponents(false, 0, 1 << 24)
+            self.step_ / Decimal::FromComponents(false, 0, 1 << 24)
         } else {
-            D::FromInt(0)
+            Decimal::FromInt(0)
         }
     }
     // Source: step_range.cc:77-86.
-    pub fn AlignValueForStep(&self, current: D, new_value: D) -> D {
-        if new_value >= D::FromComponents(false, 21, 1) {
+    pub fn AlignValueForStep(&self, current: Decimal, new_value: Decimal) -> Decimal {
+        if new_value >= Decimal::FromComponents(false, 21, 1) {
             return new_value;
         }
         if self.StepMismatch(current) {
@@ -251,7 +191,7 @@ impl<D: Decimal> StepRange<D> {
     }
     // Source: step_range.cc:88-102. Comparisons preserve std::min/max's operand
     // ordering even for NaN decimal values.
-    pub fn ClampValue(&self, value: D) -> D {
+    pub fn ClampValue(&self, value: Decimal) -> Decimal {
         let smaller = if self.maximum_ < value {
             self.maximum_
         } else {
@@ -284,55 +224,55 @@ impl<D: Decimal> StepRange<D> {
         handling: AnyStepHandling,
         description: StepDescription,
         value: &str,
-        parser: &dyn NumberTypeParser<D>,
-    ) -> D {
+        parser: &NumberTypeParser,
+    ) -> Decimal {
         if value.is_empty() {
             return description.DefaultValue();
         }
         if value.eq_ignore_ascii_case("any") {
             return match handling {
-                AnyStepHandling::kRejectAny => D::Nan(),
+                AnyStepHandling::kRejectAny => Decimal::Nan(),
                 AnyStepHandling::kAnyIsDefaultStep => description.DefaultValue(),
             };
         }
-        let mut step = parser.ParseToDecimalForNumberType(value, D::Nan());
-        if !step.IsFinite() || step <= D::FromInt(0) {
+        let mut step = parser.ParseToDecimalForNumberType(value, Decimal::Nan());
+        if !step.IsFinite() || step <= Decimal::FromInt(0) {
             return description.DefaultValue();
         }
         match description.step_value_should_be {
             StepValueShouldBe::kStepValueShouldBeReal => {
-                step = step * D::FromInt(description.step_scale_factor)
+                step = step * Decimal::FromInt(description.step_scale_factor)
             }
             StepValueShouldBe::kParsedStepValueShouldBeInteger => {
                 let rounded = step.Round();
-                step = if rounded < D::FromInt(1) {
-                    D::FromInt(1)
+                step = if rounded < Decimal::FromInt(1) {
+                    Decimal::FromInt(1)
                 } else {
                     rounded
                 };
-                step = step * D::FromInt(description.step_scale_factor);
+                step = step * Decimal::FromInt(description.step_scale_factor);
             }
             StepValueShouldBe::kScaledStepValueShouldBeInteger => {
-                step = (step * D::FromInt(description.step_scale_factor)).Round();
-                if step < D::FromInt(1) {
-                    step = D::FromInt(1);
+                step = (step * Decimal::FromInt(description.step_scale_factor)).Round();
+                if step < Decimal::FromInt(1) {
+                    step = Decimal::FromInt(1);
                 }
             }
         }
-        debug_assert!(step > D::FromInt(0));
+        debug_assert!(step > Decimal::FromInt(0));
         step
     }
     // Source: step_range.cc:148-151.
-    fn RoundByStep(&self, value: D, base: D) -> D {
+    fn RoundByStep(&self, value: Decimal, base: Decimal) -> Decimal {
         base + ((value - base) / self.step_).Round() * self.step_
     }
     // Source: step_range.cc:153-177.
-    pub fn StepMismatch(&self, value: D) -> bool {
+    pub fn StepMismatch(&self, value: Decimal) -> bool {
         if !self.has_step_ || !value.IsFinite() {
             return false;
         }
         let value = (value - self.step_base_).Abs();
-        if !value.IsFinite() || value / D::FromComponents(false, 0, 1 << 53) > self.step_ {
+        if !value.IsFinite() || value / Decimal::FromComponents(false, 0, 1 << 53) > self.step_ {
             return false;
         }
         let remainder = (value - self.step_ * (value / self.step_).Round()).Abs();
@@ -340,11 +280,11 @@ impl<D: Decimal> StepRange<D> {
         error < remainder && remainder < self.step_ - error
     }
     // Source: step_range.cc:179-198.
-    pub fn StepSnappedMaximum(&self) -> D {
+    pub fn StepSnappedMaximum(&self) -> Decimal {
         let base = self.StepBase();
         let step = self.Step();
-        if step < D::FromInt(0) || base - step == base || !(base / step).IsFinite() {
-            return D::Nan();
+        if step < Decimal::FromInt(0) || base - step == base || !(base / step).IsFinite() {
+            return Decimal::Nan();
         }
         let divided = (self.Maximum() - base) / step;
         let mut aligned = if divided == divided.Floor() {
@@ -357,7 +297,7 @@ impl<D: Decimal> StepRange<D> {
         }
         debug_assert!(aligned <= self.Maximum());
         if aligned < self.Minimum() {
-            D::Nan()
+            Decimal::Nan()
         } else {
             aligned
         }

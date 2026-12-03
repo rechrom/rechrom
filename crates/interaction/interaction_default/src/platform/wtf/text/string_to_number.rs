@@ -41,10 +41,11 @@ impl StringToNumberConverter {
         }
     }
 }
-// Source: string_to_number.cc:361-364. Rust strings are projected to the source
-// UChar overload; the numeric parser receives the original UTF-16 code-unit count.
-impl crate::platform::wtf::decimal::StringToDouble for StringToNumberConverter {
-    fn StringToDouble(&self, input: &str) -> Option<f64> {
+impl StringToNumberConverter {
+    // Source: string_to_number.cc:361-364. Rust strings are projected to the
+    // source UChar overload; the numeric parser receives the original UTF-16
+    // code-unit count. `None` represents failed conversion, not NaN.
+    pub fn StringToDouble(&self, input: &str) -> Option<f64> {
         let data: Vec<u16> = input.encode_utf16().collect();
         ToDoubleType(&data, self.converter_.as_ref())
     }

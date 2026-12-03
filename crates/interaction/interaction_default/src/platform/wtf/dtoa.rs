@@ -57,8 +57,3 @@ impl DoubleToStringConverter {
         self.converter_.EcmaScriptToShortest(d)
     }
 }
-impl crate::platform::wtf::decimal::NumberToStringEcmaScript for DoubleToStringConverter {
-    fn NumberToStringEcmaScript(&self, number: f64) -> String {
-        self.ToString(number)
-    }
-}

@@ -26,7 +26,9 @@
 // Source: third_party/blink/renderer/core/html/parser/html_parser_idioms.cc:58-134
 // Source: third_party/blink/renderer/core/html/parser/html_parser_idioms.h:47-62
 
-use crate::platform::wtf::decimal::{Decimal, NumberToStringEcmaScript, StringToDouble};
+use crate::platform::wtf::decimal::Decimal;
+use crate::platform::wtf::dtoa::DoubleToStringConverter;
+use crate::platform::wtf::text::string_to_number::StringToNumberConverter;
 use std::rc::Rc;
 
 // Source: html_parser_idioms.cc:58-64.
@@ -39,15 +41,15 @@ pub fn SerializeForNumberType(number: Decimal) -> String {
 // Source: html_parser_idioms.cc:66-70 (the C++ double overload).
 pub fn SerializeDoubleForNumberType(
     number: f64,
-    formatter: &dyn NumberToStringEcmaScript,
+    formatter: &DoubleToStringConverter,
 ) -> String {
-    formatter.NumberToStringEcmaScript(number)
+    formatter.ToString(number)
 }
 // Source: html_parser_idioms.cc:72-96.
 pub fn ParseToDecimalForNumberType(
     string: &str,
     fallback_value: Decimal,
-    formatter: &dyn NumberToStringEcmaScript,
+    formatter: &DoubleToStringConverter,
 ) -> Decimal {
     let first_character = string.encode_utf16().next().unwrap_or(0);
     if first_character != b'-' as u16
@@ -91,7 +93,7 @@ fn CheckDoubleValue(value: f64, valid: bool, fallback_value: f64) -> f64 {
 pub fn ParseToDoubleForNumberType(
     string: &str,
     fallback_value: f64,
-    parser: &dyn StringToDouble,
+    parser: &StringToNumberConverter,
 ) -> f64 {
     let first_character = string.encode_utf16().next().unwrap_or(0);
     if first_character != b'-' as u16
@@ -111,13 +113,13 @@ pub fn ParseToDoubleForNumberType(
 // The two conversion algorithms are explicit constructor dependencies. This
 // owner does not install a guessed formatter/parser when a leaf is missing.
 pub struct NumberTypeParser {
-    formatter_: Rc<dyn NumberToStringEcmaScript>,
-    parser_: Rc<dyn StringToDouble>,
+    formatter_: Rc<DoubleToStringConverter>,
+    parser_: Rc<StringToNumberConverter>,
 }
 impl NumberTypeParser {
     pub fn new(
-        formatter: Rc<dyn NumberToStringEcmaScript>,
-        parser: Rc<dyn StringToDouble>,
+        formatter: Rc<DoubleToStringConverter>,
+        parser: Rc<StringToNumberConverter>,
     ) -> Self {
         Self {
             formatter_: formatter,
@@ -128,14 +130,8 @@ impl NumberTypeParser {
         converter: Rc<dyn crate::platform::wtf::dtoa::DoubleConversion>,
     ) -> Self {
         Self::new(
-            Rc::new(crate::platform::wtf::dtoa::DoubleToStringConverter::new(
-                converter.clone(),
-            )),
-            Rc::new(
-                crate::platform::wtf::text::string_to_number::StringToNumberConverter::new(
-                    converter,
-                ),
-            ),
+            Rc::new(DoubleToStringConverter::new(converter.clone())),
+            Rc::new(StringToNumberConverter::new(converter)),
         )
     }
     pub fn SerializeDoubleForNumberType(&self, value: f64) -> String {
@@ -147,15 +143,16 @@ impl NumberTypeParser {
     pub fn ToDouble(&self, value: Decimal) -> f64 {
         value.ToDouble(self.parser_.as_ref())
     }
-}
-impl crate::core::html::forms::step_range::NumberTypeParser<Decimal> for NumberTypeParser {
-    fn ParseToDecimalForNumberType(&self, value: &str, default: Decimal) -> Decimal {
+    // Source: html_parser_idioms.h:47-62, the parser StepRange and the input
+    // types read; it retains the HTML number grammar and serializer, so
+    // StepRange never reparses through f64.
+    pub fn ParseToDecimalForNumberType(&self, value: &str, default: Decimal) -> Decimal {
         ParseToDecimalForNumberType(value, default, self.formatter_.as_ref())
     }
-    fn ParseToDoubleForNumberType(&self, value: &str) -> f64 {
+    pub fn ParseToDoubleForNumberType(&self, value: &str) -> f64 {
         ParseToDoubleForNumberType(value, f64::NAN, self.parser_.as_ref())
     }
-    fn SerializeForNumberType(&self, value: Decimal) -> String {
+    pub fn SerializeForNumberType(&self, value: Decimal) -> String {
         SerializeForNumberType(value)
     }
 }

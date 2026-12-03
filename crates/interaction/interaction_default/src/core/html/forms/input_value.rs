@@ -3,12 +3,11 @@
 use super::{
     input_type::Type,
     input_validation::{range, InputValidationFacts},
-    step_range::NumberTypeParser,
 };
-use crate::platform::wtf::decimal::Decimal;
+use crate::core::html::parser::html_parser_idioms::NumberTypeParser;
 pub fn SanitizeValue(
     facts: &InputValidationFacts<'_>,
-    parser: &dyn NumberTypeParser<Decimal>,
+    parser: &NumberTypeParser,
 ) -> Vec<u16> {
     match facts.kind {
         Type::kText | Type::kSearch | Type::kTelephone | Type::kPassword => {
