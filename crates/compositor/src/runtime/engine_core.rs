@@ -308,7 +308,6 @@ impl crate::cc::scheduler::scheduler::SchedulerClient for EngineCore {
         // BeginMainFrame to the main thread. NotifyBeginMainFrameStarted
         // follows with the main start time (proxy_impl.cc:318,440).
         let _ = scheduler;
-        self.lifecycle.DidBeginMainFrame();
         self.SendBeginMainFrame(args);
     }
     fn ScheduledActionDrawIfPossible(&mut self, scheduler: &mut Scheduler) -> DrawResult {

@@ -28,8 +28,8 @@ impl HostImplAServices for HostActionServices {
         self.capabilities.events.Emit("cc", name.into());
     }
 
-    fn DelegateDidPrepareTiles(&mut self, delegate: HostImplDelegateId) {
-        self.capabilities.lifecycle.DidPrepareTiles(delegate);
+    fn DelegateDidPrepareTiles(&mut self, _delegate: HostImplDelegateId) {
+        self.capabilities.lifecycle.DidPrepareTiles();
     }
 
     fn CreateLatencyInfoSwapPromiseMonitor(

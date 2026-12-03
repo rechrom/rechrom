@@ -305,11 +305,11 @@ impl CpuHostPictureMutationServices {
 impl HostPictureMutationServices for CpuHostPictureMutationServices {
     fn RequestImplSideInvalidation(
         &mut self,
-        delegate: HostImplDelegateId,
+        _delegate: HostImplDelegateId,
         needs_first_draw_on_activation: bool,
     ) {
         self.lifecycle
-            .SetNeedsImplSideInvalidation(delegate, needs_first_draw_on_activation)
+            .SetNeedsImplSideInvalidation(needs_first_draw_on_activation)
     }
 
     fn UpdateCheckerImageDecodingHints(
