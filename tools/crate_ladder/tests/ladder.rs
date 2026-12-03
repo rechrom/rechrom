@@ -1947,7 +1947,6 @@ const COMPOSITOR_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
     "HostScrollbarFlashAdapter",         // TODO(compositor plan C3/C4): remove
     "InitialRenderSurfaceAdapter",       // TODO(compositor plan C3/C4): remove
     "LayerUpdateListAdapter",            // TODO(compositor plan C3/C4): remove
-    "OverscrollRoutingAdapter",          // TODO(compositor plan C3/C4): remove
     "PrepaintTrimAdapter",               // TODO(compositor plan C3/C4): remove
     "PrepareToDrawAdapter",              // TODO(compositor plan C3/C4): remove
     "PropertyTreeUpdateAdapter",         // TODO(compositor plan C3/C4): remove
@@ -1959,8 +1958,6 @@ const COMPOSITOR_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
     "RenderSurfacePassBuildAdapter",     // TODO(compositor plan C3/C4): remove
     "RenderTargetUpdateAdapter",         // TODO(compositor plan C3/C4): remove
     "ResidentPictureLayerUpdateAdapter", // TODO(compositor plan C3/C4): remove
-    "ScrollBeginAdapter",                // TODO(compositor plan C3/C4): remove
-    "ScrollEndAdapter",                  // TODO(compositor plan C3/C4): remove
     "SurfaceContentRectAdapter",         // TODO(compositor plan C3/C4): remove
     "TileAssignmentAdapter",             // TODO(compositor plan C3/C4): remove
     "TilePictureLayerUpdateAdapter",     // TODO(compositor plan C3/C4): remove

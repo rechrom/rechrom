@@ -20,7 +20,7 @@ use crate::{
     ScrollGranularity,
     event_listener_properties::{EventListenerClass, EventListenerProperties},
     main_thread_scrolling_reason::{
-        MainThreadHitTestReason, MainThreadHitTestReasons, MainThreadRepaintReasons,
+        MainThreadHitTestReason, MainThreadHitTestReasons,
     },
     overscroll_behavior::OverscrollBehavior,
     scroll_snap_data::{SnapPositionType, TargetSnapAreaElementIds},
@@ -404,326 +404,6 @@ enum SlowScrollMetricThread {
     CC_THREAD,
 }
 
-struct ScrollEndAdapter<'a, D: CompositorDelegateForInput> {
-    handler: &'a mut InputHandler,
-    host: &'a mut D,
-    compensated: Option<ScrollVector>,
-}
-
-impl<D: CompositorDelegateForInput> crate::scroll_end::ScrollEndContext
-    for ScrollEndAdapter<'_, D>
-{
-    type Node = InputScrollNodeId;
-    type ElementId = ElementId;
-
-    fn currently_scrolling_node(&mut self) -> Option<InputScrollNodeId> {
-        self.handler.CurrentlyScrollingNode(self.host)
-    }
-
-    fn updates_need_main_thread_repaint(&mut self, node: &InputScrollNodeId) -> bool {
-        self.host.ScrollTree_ShouldRealizeScrollsOnMain(node)
-    }
-
-    fn node_element_id(&mut self, node: &InputScrollNodeId) -> ElementId {
-        self.host.ReadScrollNode(node, |node| node.element_id)
-    }
-
-    fn insert_pending_scrollend_container(&mut self, element_id: ElementId) {
-        self.handler
-            .InsertPendingScrollendContainer(self.host, element_id);
-    }
-
-    fn remove_deferred_scroll_end(&mut self, element_id: ElementId) {
-        self.handler.deferred_scroll_ends_.remove(&element_id);
-    }
-
-    fn deferred_scroll_end_exists(&mut self, element_id: ElementId) -> bool {
-        self.handler.deferred_scroll_ends_.contains(&element_id)
-    }
-
-    fn insert_deferred_scroll_end(&mut self, element_id: ElementId) {
-        self.handler.deferred_scroll_ends_.insert(element_id);
-    }
-
-    fn reset_scrollbar_state(&mut self) {
-        self.handler.scrollbar_controller_.ResetState();
-    }
-
-    fn end_of_scroll_cleanup(&mut self, node: &InputScrollNodeId) {
-        self.handler
-            .EndOfScrollCleanup(self.host, node, self.compensated);
-    }
-
-    fn remove_snap_animation_data(&mut self, element_id: ElementId) {
-        self.handler.snap_animation_data_map_.remove(&element_id);
-    }
-
-    fn current_scroller_is_animating(&mut self) -> bool {
-        self.handler
-            .GetAnimatingNodeForCurrentScrollingNode(self.host)
-            .is_some()
-    }
-
-    fn has_elastic_overscroll(&mut self, element_id: ElementId) -> bool {
-        self.handler
-            .scroll_elasticity_helper_
-            .as_ref()
-            .is_some_and(|helper| !zero(self.host.StretchAmount(helper, element_id)))
-    }
-
-    fn snap_at_scroll_end(&mut self) -> bool {
-        self.handler
-            .SnapAtScrollEnd(self.host, SnapReason::kGestureScrollEnd)
-    }
-
-    fn has_latched_scroll_type(&self) -> bool {
-        self.handler.latched_scroll_type_.is_some()
-    }
-
-    fn gesture_consumed_scroll_delta(&self) -> bool {
-        self.handler.did_scroll_x_for_scroll_gesture_
-            || self.handler.did_scroll_y_for_scroll_gesture_
-    }
-
-    fn clear_currently_scrolling_node(&mut self) {
-        self.handler.ClearCurrentlyScrollingNode(self.host);
-    }
-
-    fn request_commit(&mut self) {
-        self.handler.SetNeedsCommit(self.host);
-    }
-}
-
-struct OverscrollRoutingAdapter<'a, D: CompositorDelegateForInput> {
-    handler: &'a mut InputHandler,
-    host: &'a mut D,
-    node: InputScrollNodeId,
-}
-
-impl<D: CompositorDelegateForInput>
-    crate::scroll_update::OverscrollRoutingContext
-    for OverscrollRoutingAdapter<'_, D>
-{
-    fn inner_viewport_user_scrollable_delta(&mut self, delta: Vector2dF) -> Vector2dF {
-        if let Some(inner) = self.handler.InnerViewportScrollNode(self.host) {
-            self.handler.UserScrollableDelta(self.host, &inner, delta)
-        } else {
-            delta
-        }
-    }
-
-    fn non_root_effects_enabled(&mut self) -> bool {
-        self.host
-            .feature(InputFeature::OverscrollEffectOnNonRootScrollers)
-    }
-
-    fn non_root_has_x_border_effect(&mut self) -> bool {
-        self.host.ReadScrollNode(&self.node, |node| {
-            node.overscroll_behavior.HasXLocalBorderEffects()
-        })
-    }
-
-    fn non_root_has_y_border_effect(&mut self) -> bool {
-        self.host.ReadScrollNode(&self.node, |node| {
-            node.overscroll_behavior.HasYLocalBorderEffects()
-        })
-    }
-
-    fn active_tree_overscroll_behavior(&mut self) -> OverscrollBehavior {
-        self.host.ActiveTree_overscroll_behavior()
-    }
-}
-
-struct ScrollBeginAdapter<'a, D: CompositorDelegateForInput> {
-    handler: &'a mut InputHandler,
-    host: &'a mut D,
-    state: &'a mut ScrollState,
-    input: ScrollInputType,
-}
-
-impl<D: CompositorDelegateForInput>
-    crate::scroll_begin::ScrollBeginContext for ScrollBeginAdapter<'_, D>
-{
-    type Node = InputScrollNodeId;
-    type ElementId = ElementId;
-
-    fn state_delta_is_zero(&self) -> bool {
-        self.state.delta_x() == 0.0 && self.state.delta_y() == 0.0
-    }
-
-    fn precise_pixel_scroll(&self) -> bool {
-        self.state.delta_granularity() == ScrollGranularity::kScrollByPrecisePixel
-    }
-
-    fn animating_node_for_current_scroller(&mut self) -> Option<InputScrollNodeId> {
-        self.handler
-            .GetAnimatingNodeForCurrentScrollingNode(self.host)
-    }
-
-    fn node_element_id(&mut self, node: &InputScrollNodeId) -> ElementId {
-        self.host.ReadScrollNode(node, |node| node.element_id)
-    }
-
-    fn abort_scroll_animation(&mut self, element_id: ElementId) {
-        self.host.ScrollAnimationAbort(element_id);
-    }
-
-    fn currently_scrolling_node(&mut self) -> Option<InputScrollNodeId> {
-        self.handler.CurrentlyScrollingNode(self.host)
-    }
-
-    fn clear_animating_snap_targets(&mut self, element_id: ElementId) {
-        self.handler.ClearAnimatingSnapTargetsForElement(element_id);
-    }
-
-    fn input_matches_latched_type(&self) -> bool {
-        Some(self.input) == self.handler.latched_scroll_type_
-    }
-
-    fn node_has_snap_data(&mut self, node: &InputScrollNodeId) -> bool {
-        self.host
-            .ReadScrollNode(node, |node| node.snap_container_data.is_some())
-    }
-
-    fn deferred_scroll_end_exists(&self, element_id: ElementId) -> bool {
-        self.handler.deferred_scroll_ends_.contains(&element_id)
-    }
-
-    fn remove_deferred_scroll_end(&mut self, element_id: ElementId) {
-        self.handler.deferred_scroll_ends_.remove(&element_id);
-    }
-
-    fn can_realize_scrolls_on_pending_tree(&mut self, node: &InputScrollNodeId) -> bool {
-        self.host.ScrollTree_CanRealizeScrollsOnPendingTree(node)
-    }
-
-    fn clear_currently_scrolling_node(&mut self) {
-        self.handler.ClearCurrentlyScrollingNode(self.host);
-    }
-
-    fn target_element_is_valid(&self) -> bool {
-        self.state.target_element_id().IsValid()
-    }
-
-    fn main_thread_hit_test_reasons_empty(&self) -> bool {
-        self.state.main_thread_hit_tested_reasons().empty()
-    }
-
-    fn scrollbar_interaction(&self) -> bool {
-        self.state.is_scrollbar_interaction()
-    }
-
-    fn trace_latched_node_provided(&mut self) {
-        self.host.InstantTrace("Latched scroll node provided", &[]);
-    }
-
-    fn trace_unlatched_node_provided(&mut self) {
-        self.host
-            .InstantTrace("Unlatched scroll node provided", &[]);
-    }
-
-    fn trace_hit_testing(&mut self) {
-        self.host.InstantTrace("Hit Testing for ScrollNode", &[]);
-    }
-
-    fn find_target_node(&mut self) -> Option<InputScrollNodeId> {
-        self.host
-            .ScrollTree_MutableFindNodeFromElementId(self.state.target_element_id())
-    }
-
-    fn hit_test_scroll_node(
-        &mut self,
-    ) -> crate::scroll_begin::ScrollBeginHitTest<InputScrollNodeId> {
-        let device_scale_factor = self.host.ActiveTree_device_scale_factor();
-        let point = point_scale(
-            PointF::new(
-                self.state.position_x() as f32,
-                self.state.position_y() as f32,
-            ),
-            device_scale_factor,
-        );
-        if std::env::var_os("RECHROM_DIAG_INPUT_HIT_TEST").is_some() {
-            eprintln!(
-                "input-scroll-begin position=({}, {}) device_scale_factor={} device_point=({}, {})",
-                self.state.position_x(),
-                self.state.position_y(),
-                device_scale_factor,
-                point.x(),
-                point.y(),
-            );
-        }
-        let hit = self.handler.HitTestScrollNode(self.host, point);
-        crate::scroll_begin::ScrollBeginHitTest {
-            scroll_node: hit.scroll_node,
-            hit_test_successful: hit.hit_test_successful,
-            main_thread_hit_test_reasons: hit.main_thread_hit_test_reasons,
-        }
-    }
-
-    fn trace_request_main_thread_hit_test(&mut self) {
-        self.host.InstantTrace("Request Main Thread Hit Test", &[]);
-    }
-
-    fn find_node_to_latch(&mut self, starting: Option<InputScrollNodeId>) -> Option<InputScrollNodeId> {
-        self.handler
-            .FindNodeToLatch(self.host, self.state, starting, self.input)
-    }
-
-    fn fluent_overlay_scrollbar_enabled(&self) -> bool {
-        self.host.GetSettings().enable_fluent_overlay_scrollbar
-    }
-
-    fn notify_will_scroll_content(&mut self, element_id: ElementId) {
-        self.host.WillScrollContent(element_id);
-    }
-
-    fn embedded_frame(&self) -> bool {
-        self.host.GetSettings().is_for_embedded_frame
-    }
-
-    fn trace_no_scroll_node(&mut self, embedded: bool) {
-        self.host.InstantTrace(
-            if embedded {
-                "Ignored - No ScrollNode (OOPIF or FencedFrame)"
-            } else {
-                "Ignored - No ScrollNode"
-            },
-            &[],
-        );
-    }
-
-    fn set_currently_scrolling_node(&mut self, node: InputScrollNodeId) {
-        self.host.SetCurrentlyScrollingNode(node);
-    }
-
-    fn node_main_thread_repaint_reasons(
-        &mut self,
-        node: &InputScrollNodeId,
-    ) -> MainThreadRepaintReasons {
-        self.host
-            .ReadScrollNode(node, |node| node.main_thread_repaint_reasons.clone())
-    }
-
-    fn did_latch_to_scroller(&mut self) {
-        self.handler
-            .DidLatchToScroller(self.host, self.state, self.input);
-    }
-
-    fn viewport_should_scroll(&mut self, node: &InputScrollNodeId) -> bool {
-        self.host.Viewport_ShouldScroll(node)
-    }
-
-    fn reset_viewport_consumed_delta(&mut self) {
-        self.handler.outer_viewport_consumed_delta_ = false;
-        self.handler.inner_viewport_consumed_delta_ = false;
-    }
-
-    fn viewport_can_scroll(&mut self, node: &InputScrollNodeId) -> bool {
-        self.host
-            .Viewport_CanScroll(&self.handler.View(), node, self.state)
-    }
-}
-
 impl InputHandler {
     // Source: cc/input/input_handler.cc:101-107. Rust borrow split: release
     // the per-call delegate (the LayerTreeHostImpl borrow split) before LayerTreeHostImpl::BindToInputHandler
@@ -816,12 +496,132 @@ impl InputHandler {
         input: ScrollInputType,
     ) -> ScrollStatus {
         let _trace = host.BeginTrace("InputHandler::ScrollBegin", &[]);
-        let (status, _) = crate::scroll_begin::BeginScroll(&mut ScrollBeginAdapter {
-            handler: self,
-            host,
-            state,
-            input,
-        });
+        debug_assert!(state.delta_x() == 0.0 && state.delta_y() == 0.0);
+        let mut trace = browser_tracing::span("compositor.input", "Compositor.Input.ScrollBegin");
+        let mut status = ScrollStatus::default();
+        // If this ScrollBegin is non-animated then ensure we cancel any ongoing
+        // animated scrolls.
+        let mut had_animation = false;
+        if state.delta_granularity() == ScrollGranularity::kScrollByPrecisePixel {
+            if let Some(node) = self.GetAnimatingNodeForCurrentScrollingNode(host) {
+                had_animation = true;
+                let id = node_read!(host, &node, |n| n.element_id);
+                host.ScrollAnimationAbort(id);
+            }
+            if let Some(node) = self.CurrentlyScrollingNode(host) {
+                let id = node_read!(host, &node, |n| n.element_id);
+                self.ClearAnimatingSnapTargetsForElement(id);
+            }
+        }
+
+        if let Some(node) = self.CurrentlyScrollingNode(host) {
+            if Some(input) == self.latched_scroll_type_
+                && (self.GetAnimatingNodeForCurrentScrollingNode(host).is_some()
+                    || had_animation
+                    || node_read!(host, &node, |n| n.snap_container_data.is_some()))
+            {
+                let id = node_read!(host, &node, |n| n.element_id);
+                debug_assert!(self.deferred_scroll_ends_.contains(&id));
+                self.deferred_scroll_ends_.remove(&id);
+                status.raster_inducing = host.ScrollTree_CanRealizeScrollsOnPendingTree(&node);
+                trace.set("continued_existing_latch", 1.0);
+                return status;
+            }
+        }
+
+        self.ClearCurrentlyScrollingNode(host);
+        let target_valid = state.target_element_id().IsValid();
+        let scrolling = if target_valid
+            && (state.main_thread_hit_tested_reasons().empty() || state.is_scrollbar_interaction())
+        {
+            host.InstantTrace("Latched scroll node provided", &[]);
+            host.ScrollTree_MutableFindNodeFromElementId(state.target_element_id())
+        } else {
+            let starting = if target_valid {
+                host.InstantTrace("Unlatched scroll node provided", &[]);
+                debug_assert!(!state.main_thread_hit_tested_reasons().empty());
+                let starting =
+                    host.ScrollTree_MutableFindNodeFromElementId(state.target_element_id());
+                if starting.is_none() {
+                    status.thread = ScrollThread::kScrollIgnored;
+                    trace.set("ignored_missing_target", 1.0);
+                    return status;
+                }
+                starting
+            } else {
+                host.InstantTrace("Hit Testing for ScrollNode", &[]);
+                debug_assert!(state.main_thread_hit_tested_reasons().empty());
+                let device_scale_factor = host.ActiveTree_device_scale_factor();
+                let point = point_scale(
+                    PointF::new(state.position_x() as f32, state.position_y() as f32),
+                    device_scale_factor,
+                );
+                if std::env::var_os("RECHROM_DIAG_INPUT_HIT_TEST").is_some() {
+                    eprintln!(
+                        "input-scroll-begin position=({}, {}) device_scale_factor={} device_point=({}, {})",
+                        state.position_x(),
+                        state.position_y(),
+                        device_scale_factor,
+                        point.x(),
+                        point.y(),
+                    );
+                }
+                let hit = self.HitTestScrollNode(host, point);
+                if !hit.hit_test_successful {
+                    host.InstantTrace("Request Main Thread Hit Test", &[]);
+                    status.thread = ScrollThread::kScrollOnImplThread;
+                    debug_assert!(!hit.main_thread_hit_test_reasons.empty());
+                    status.main_thread_hit_test_reasons = hit.main_thread_hit_test_reasons;
+                    trace.set("requested_main_thread_hit_test", 1.0);
+                    return status;
+                }
+                hit.scroll_node
+            };
+            let scrolling = self.FindNodeToLatch(host, state, starting.clone(), input);
+            if let Some(node) = scrolling.as_ref() {
+                if host.GetSettings().enable_fluent_overlay_scrollbar {
+                    let selected = node_read!(host, node, |n| n.element_id);
+                    let starting_id = node_read!(host, starting.as_ref().unwrap(), |n| n.element_id);
+                    if selected != starting_id {
+                        host.WillScrollContent(starting_id);
+                    }
+                }
+            }
+            scrolling
+        };
+
+        let Some(node) = scrolling else {
+            host.InstantTrace(
+                if host.GetSettings().is_for_embedded_frame {
+                    "Ignored - No ScrollNode (OOPIF or FencedFrame)"
+                } else {
+                    "Ignored - No ScrollNode"
+                },
+                &[],
+            );
+            status.thread = ScrollThread::kScrollIgnored;
+            trace.set("ignored_no_scroller", 1.0);
+            return status;
+        };
+        debug_assert_eq!(status.thread, ScrollThread::kScrollOnImplThread);
+        host.SetCurrentlyScrollingNode(node.clone());
+        status.main_thread_repaint_reasons =
+            node_read!(host, &node, |n| n.main_thread_repaint_reasons.clone());
+        status.raster_inducing = host.ScrollTree_CanRealizeScrollsOnPendingTree(&node);
+        self.DidLatchToScroller(host, state, input);
+        let current = self.CurrentlyScrollingNode(host).unwrap();
+        if host.Viewport_ShouldScroll(&current) {
+            self.outer_viewport_consumed_delta_ = false;
+            self.inner_viewport_consumed_delta_ = false;
+            if !host.Viewport_CanScroll(&self.View(), &current, state) {
+                status.viewport_cannot_scroll = true;
+            }
+        }
+        trace.set("raster_inducing", status.raster_inducing as u8 as f64);
+        trace.set(
+            "viewport_cannot_scroll",
+            status.viewport_cannot_scroll as u8 as f64,
+        );
         status
     }
 
@@ -975,22 +775,59 @@ impl InputHandler {
         }
         self.SetNeedsCommit(host);
         let root = host.Viewport_ShouldScroll(&node);
-        let routing_input = crate::scroll_update::OverscrollRoutingInput {
-            residual_delta: Vector2dF::new(state.delta_x() as f32, state.delta_y() as f32),
-            accumulated_root_overscroll: self.accumulated_root_overscroll_,
-            caused_scroll_x: did_x,
-            caused_scroll_y: did_y,
-            is_root_scroller: root,
-            scroll_chain_cut: state.is_scroll_chain_cut(),
+        // Source: cc/input/input_handler.cc:439-492 (overscroll routing).
+        let routing = {
+            let mut trace = browser_tracing::span(
+                "compositor.input",
+                "Compositor.Input.ResolveOverscrollRouting",
+            );
+            // Reset the overscroll on an axis that scrolled.
+            let mut accumulated = self.accumulated_root_overscroll_;
+            if did_x {
+                accumulated.set_x(0.0);
+            }
+            if did_y {
+                accumulated.set_y(0.0);
+            }
+            let mut unused = Vector2dF::new(state.delta_x() as f32, state.delta_y() as f32);
+            if root {
+                unused = if let Some(inner) = self.InnerViewportScrollNode(host) {
+                    self.UserScrollableDelta(host, &inner, unused)
+                } else {
+                    unused
+                };
+                accumulated += unused;
+            }
+            let non_root_effects =
+                host.feature(InputFeature::OverscrollEffectOnNonRootScrollers);
+            if !non_root_effects && !root {
+                unused = Vector2dF::default();
+            }
+            if host.feature(InputFeature::OverscrollEffectOnNonRootScrollers) && !root {
+                if !node_read!(host, &node, |n| n.overscroll_behavior.HasXLocalBorderEffects()) {
+                    unused.set_x(0.0);
+                }
+                if !node_read!(host, &node, |n| n.overscroll_behavior.HasYLocalBorderEffects()) {
+                    unused.set_y(0.0);
+                }
+            }
+            let overscroll_behavior = if state.is_scroll_chain_cut() {
+                OverscrollBehavior::FromType(crate::overscroll_behavior::Type::kNone)
+            } else {
+                host.ActiveTree_overscroll_behavior()
+            };
+            let routing = crate::scroll_update::OverscrollRoutingResult {
+                unused_scroll_delta: unused,
+                accumulated_root_overscroll: accumulated,
+                did_overscroll_root: root && unused != Vector2dF::default(),
+                overscroll_behavior,
+            };
+            trace.set("root_scroller", root as u8 as f64);
+            trace.set("did_overscroll_root", routing.did_overscroll_root as u8 as f64);
+            trace.set("unused_x", routing.unused_scroll_delta.x() as f64);
+            trace.set("unused_y", routing.unused_scroll_delta.y() as f64);
+            routing
         };
-        let routing = crate::scroll_update::ResolveOverscrollRouting(
-            &mut OverscrollRoutingAdapter {
-                handler: self,
-                host,
-                node,
-            },
-            routing_input,
-        );
         self.accumulated_root_overscroll_ = routing.accumulated_root_overscroll;
         let did_controls = initial_controls != delegate!(host, GetBrowserControlsTopOffset());
         let mut result = InputHandlerScrollResult::default();
@@ -1169,19 +1006,84 @@ impl InputHandler {
     fn ScrollEndForNode<D: CompositorDelegateForInput>(
         &mut self,
         host: &mut D,
-        node: Option<InputScrollNodeId>,
+        explicit_node: Option<InputScrollNodeId>,
         snap: bool,
         compensated: Option<ScrollVector>,
     ) -> InputHandlerScrollEndResult {
-        let result = crate::scroll_end::FinishScroll(
-            &mut ScrollEndAdapter {
-                handler: self,
-                host,
-                compensated,
-            },
-            node,
-            snap,
-        );
+        use crate::scroll_end::{FinishScrollEndTrace, ScrollEndOutcome, ScrollEndResult};
+        let mut trace = browser_tracing::span("compositor.input", "Compositor.Input.ScrollEnd");
+        let latched = self.CurrentlyScrollingNode(host);
+        let mut result = ScrollEndResult::default();
+        if let Some(node) = explicit_node.as_ref().or(latched.as_ref()) {
+            result.updates_need_main_thread_repaint =
+                host.ScrollTree_ShouldRealizeScrollsOnMain(node);
+        }
+
+        if explicit_node.is_some() && explicit_node != latched {
+            // The node whose scroll offset animation finished is not the
+            // latched one: dispatch its scrollend without ending the latch.
+            debug_assert!(!snap);
+            let node = explicit_node.unwrap();
+            let id = node_read!(host, &node, |n| n.element_id);
+            self.InsertPendingScrollendContainer(host, id);
+            self.deferred_scroll_ends_.remove(&id);
+            if latched.is_none() {
+                self.scrollbar_controller_.ResetState();
+                self.EndOfScrollCleanup(host, &node, compensated);
+            }
+            self.snap_animation_data_map_.remove(&id);
+            result.outcome = ScrollEndOutcome::ExplicitNodeCleanup;
+        } else if let Some(node) = latched {
+            let id = node_read!(host, &node, |n| n.element_id);
+            self.scrollbar_controller_.ResetState();
+            if self.GetAnimatingNodeForCurrentScrollingNode(host).is_some() {
+                debug_assert!(!self.deferred_scroll_ends_.contains(&id));
+                self.deferred_scroll_ends_.insert(id);
+                result.outcome = ScrollEndOutcome::DeferredForAnimation;
+                FinishScrollEndTrace(&mut trace, result);
+                return InputHandlerScrollEndResult {
+                    updates_need_main_thread_repaint: result.updates_need_main_thread_repaint,
+                };
+            }
+            if self
+                .scroll_elasticity_helper_
+                .as_ref()
+                .is_some_and(|helper| !zero(host.StretchAmount(helper, id)))
+            {
+                self.deferred_scroll_ends_.insert(id);
+                result.outcome = ScrollEndOutcome::DeferredForElasticOverscroll;
+                FinishScrollEndTrace(&mut trace, result);
+                return InputHandlerScrollEndResult {
+                    updates_need_main_thread_repaint: result.updates_need_main_thread_repaint,
+                };
+            }
+            if snap && self.SnapAtScrollEnd(host, SnapReason::kGestureScrollEnd) {
+                self.deferred_scroll_ends_.insert(id);
+                result.outcome = ScrollEndOutcome::DeferredForSnap;
+                FinishScrollEndTrace(&mut trace, result);
+                return InputHandlerScrollEndResult {
+                    updates_need_main_thread_repaint: result.updates_need_main_thread_repaint,
+                };
+            }
+            debug_assert!(self.latched_scroll_type_.is_some());
+            if self.did_scroll_x_for_scroll_gesture_ || self.did_scroll_y_for_scroll_gesture_ {
+                self.InsertPendingScrollendContainer(host, id);
+            }
+            self.EndOfScrollCleanup(host, &node, compensated);
+            self.snap_animation_data_map_.remove(&id);
+            self.ClearCurrentlyScrollingNode(host);
+            result.outcome = ScrollEndOutcome::LatchedNodeCleanup;
+        } else {
+            self.scrollbar_controller_.ResetState();
+            FinishScrollEndTrace(&mut trace, result);
+            return InputHandlerScrollEndResult {
+                updates_need_main_thread_repaint: result.updates_need_main_thread_repaint,
+            };
+        }
+
+        self.SetNeedsCommit(host);
+        result.requested_commit = true;
+        FinishScrollEndTrace(&mut trace, result);
         InputHandlerScrollEndResult {
             updates_need_main_thread_repaint: result.updates_need_main_thread_repaint,
         }

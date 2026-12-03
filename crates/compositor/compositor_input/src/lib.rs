@@ -27,7 +27,6 @@ pub mod metrics;
 pub mod mobile_optimized_viewport;
 pub mod offset_tag;
 pub mod performance;
-pub mod scroll_begin;
 pub mod scroll_elasticity_helper;
 pub mod scroll_end;
 pub mod scroll_state;
