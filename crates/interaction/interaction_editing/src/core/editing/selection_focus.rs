@@ -11,6 +11,9 @@ use super::{
     position::{Position, PositionTree},
 };
 
+// Kept: upward facet. FrameSelection::SetFocusedNodeIfNeeded reaches
+// FocusController and Element::IsFocusable above editing; the facade's
+// SelectionFocusActions implements it, and FrameSelection keeps it weakly.
 /// FrameSelection::SetFocusedNodeIfNeeded, frame_selection.cc:1283-1313.
 /// The host supplies only the existing visible selection and focus owners;
 /// the flat-tree parent walk reads the frame's live Document (its owner and
@@ -34,7 +37,7 @@ fn FlatTreeParentElement(owner: &Rc<RefCell<dom::DOM>>, element: u64) -> Option<
     let parent = document.FlatTreeParentElement(document.FindNodeById(element)?)?;
     Some(document.Node(parent).Id())
 }
-pub fn SetFocusedNodeIfNeeded<D: FocusedNodeSelectionSource>(source: &D) {
+pub fn SetFocusedNodeIfNeeded(source: &dyn FocusedNodeSelectionSource) {
     source.UpdateStyleAndLayoutForSelection();
     if source.VisibleSelectionIsNone() || !source.FrameIsFocused() {
         return;
@@ -208,37 +211,3 @@ pub fn SelectionHasFocus<D: SelectionFocusDOM>(dom: &D) -> bool {
     }
 }
 
-/// Source frame_selection.cc:818-837. Queries borrow the same visible and raw
-/// selection identities; no selection model is copied into focus calculation.
-pub trait SelectionHiddenDOM: SelectionFocusDOM {
-    fn RawSelectionIsRange(&self) -> bool;
-    fn VisibleDomSelectionStartContainerNode(&self) -> Option<u64>;
-}
-/// `EnclosingTextControl(start) != nullptr`, text_control_element.cc: the
-/// node's OwnerShadowHost is a text control whose UserAgentShadowRoot is the
-/// node's ContainingShadowRoot.
-fn HasEnclosingTextControl(document: &dom::Document, node: u64) -> bool {
-    let Some(index) = document.FindNodeById(node) else {
-        return false;
-    };
-    let root = document.TreeScopeRoot(index);
-    let Some(host) = document.ShadowHost(root) else {
-        return false;
-    };
-    IsTextControl(document, document.Node(host).Id())
-        && document.ShadowRoot(host) == Some(root)
-        && document.ShadowRootMode(root)
-            == Some(dom::persistent_document::DOMShadowRootMode::kUserAgent)
-}
-pub fn IsHidden<D: SelectionHiddenDOM>(dom: &D) -> bool {
-    if SelectionHasFocus(dom) {
-        return false;
-    }
-    let Some(start) = dom.VisibleDomSelectionStartContainerNode() else {
-        return true;
-    };
-    if !dom.RawSelectionIsRange() {
-        return true;
-    }
-    HasEnclosingTextControl(dom.GetDocument(), start)
-}

@@ -22,6 +22,10 @@ impl ListType {
         }
     }
 }
+// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
+// CompositeEditCommand subclasses are generic over these facets with
+// associated Node / Style types; fold them into StructuralCommand's inherent
+// methods in one compiler-checked pass.
 /// Source position indexing uses the native TextIterator, including all visible
 /// positions. A DOM range alone cannot recover an anchor removed by cloning.
 pub trait ListEditingContext:

@@ -11,12 +11,20 @@ use crate::core::editing::{
     text_offset_mapping::{NextNode, NextSkippingChildren},
 };
 
+// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
+// CompositeEditCommand subclasses are generic over these facets with
+// associated Node / Style types; fold them into StructuralCommand's inherent
+// methods in one compiler-checked pass.
 pub trait ReplacementMarkupContext: StructuralEditingContext {
     fn IsHTMLElement(&self, node: u64) -> bool;
     fn HasLocalName(&self, node: u64, name: &str) -> bool;
     fn IsSVGStyleElement(&self, node: u64) -> bool;
     fn NodeHasVisibleLayoutText(&self, node: u64) -> bool;
 }
+// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
+// CompositeEditCommand subclasses are generic over these facets with
+// associated Node / Style types; fold them into StructuralCommand's inherent
+// methods in one compiler-checked pass.
 /// These are typed mutations of ReplaceSelectionCommand's one InsertedNodes
 /// owner. Helpers never retain a second interval or a copied native tree.
 pub trait ReplacementInsertedNodes {

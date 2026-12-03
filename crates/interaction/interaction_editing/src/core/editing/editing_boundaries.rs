@@ -12,6 +12,12 @@ use super::{
 use std::cmp::Ordering;
 // Source: editing_utilities.cc:345-367,382-395. DOM strategy supplies
 // editability/root identity; flat callers convert before invoking these leaves.
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 pub trait EditingPositionRootContext: super::position::PositionDOM {
     fn RootEditableElement(&self, node: &Self::Node) -> Option<Self::Node>;
     fn IsEditableNode(&self, node: &Self::Node) -> bool;
@@ -43,6 +49,12 @@ pub fn IsEditablePosition<C: EditingPositionRootContext>(ctx: &C, p: &Position<C
 pub fn IsAtomicNode<C: super::position::PositionDOM>(ctx: &C, node: &C::Node) -> bool {
     ctx.ChildCount(node) == 0 || ctx.EditingIgnoresContent(node)
 }
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 pub trait EditableBoundaryContext: VisibleUnitsContext + PositionTreeScope {
     fn RootEditableElementOf(&self, position: &Position<Self::Node>) -> Option<Self::Node>;
     fn HighestEditableRoot(&self, position: &Position<Self::Node>) -> Option<Self::Node>;

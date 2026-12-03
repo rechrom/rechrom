@@ -13,7 +13,6 @@ use crate::core::editing::{
             BackwardDeletionGeometry, DeletionGeometryAction, TypingDeletionContext,
         },
     },
-    editor::EditorKillRingContext,
     text_granularity::TextGranularity,
     visible_selection::VisibleSelection,
 };
@@ -55,8 +54,9 @@ impl Host<'_, '_> {
         }
     }
 }
-impl EditorKillRingContext<ImeTypingSelection> for Host<'_, '_> {
-    fn NeedsLayoutTreeUpdate(&self) -> bool {
+// Editor::AddToKillRing's reads (editor.cc:705-713).
+impl Host<'_, '_> {
+    pub(crate) fn NeedsLayoutTreeUpdate(&self) -> bool {
         self.commands
             .document
             .borrow()
@@ -65,7 +65,7 @@ impl EditorKillRingContext<ImeTypingSelection> for Host<'_, '_> {
             .GetState()
             < dom::document_lifecycle::LifecycleState::StyleClean
     }
-    fn PlainText(&self, selection: &ImeTypingSelection) -> foundation::String {
+    pub(crate) fn PlainText(&self, selection: &ImeTypingSelection) -> foundation::String {
         let range = self
             .Range(selection)
             .expect("valid native kill-ring selection");

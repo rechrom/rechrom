@@ -3,7 +3,7 @@
 // Source frame_selection.cc:583-715; blink_ax_event_intent.cc:214-344.
 use super::{
     commands::editor_command_input_type::SelectionModifyDirection,
-    frame_selection::{FrameSelection, SelectionValue},
+    frame_selection::FrameSelection,
     position::TextAffinity,
     selection_modifier::{SelectionModifier, SelectionModifierContext, SelectionModifyAlteration},
     set_selection_options::{SetSelectionBy, SetSelectionOptions},
@@ -36,23 +36,6 @@ pub struct PreparedSelectionModification<S> {
     pub intent: AXSelectionIntent,
     pub state: SelectionModificationState,
 }
-pub trait FrameSelectionCommandContext<S: SelectionValue> {
-    type AXIntentScope;
-    fn PrepareModification(
-        &self,
-        selection: &S,
-        state: SelectionModificationState,
-        alter: SelectionModifyAlteration,
-        direction: SelectionModifyDirection,
-        granularity: TextGranularity,
-    ) -> Option<PreparedSelectionModification<S>>;
-    fn IsRange(&self, selection: &S) -> bool;
-    fn CurrentVisibleSelectionIsCaret(&self) -> bool;
-    fn DispatchSelectStart(&self) -> DispatchEventResult;
-    fn CanonicalizeSelection(&self, selection: &S) -> S;
-    fn BeginAXSelectionIntent(&self, intent: AXSelectionIntent) -> Option<Self::AXIntentScope>;
-}
-
 /// The same modifier path as Modify below, with only immutable results leaving
 /// the resident geometry call. Publication still belongs to FrameSelection.
 pub fn PrepareSelectionModification<C: SelectionModifierContext, S>(
@@ -179,10 +162,10 @@ impl Drop for ResetModified<'_> {
         self.0.set(self.1)
     }
 }
-impl<S: SelectionValue> FrameSelection<S> {
-    pub fn Modify<C: FrameSelectionCommandContext<S>>(
+impl FrameSelection {
+    pub fn Modify(
         &self,
-        ctx: &C,
+        ctx: &crate::core::editing::commands::local_editor_commands::MovementContext<'_>,
         alter: SelectionModifyAlteration,
         direction: SelectionModifyDirection,
         granularity: TextGranularity,

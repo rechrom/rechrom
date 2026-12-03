@@ -13,6 +13,7 @@ use std::{cell::Cell, hash::Hash, rc::Rc};
 pub struct TextSuggestionControllerState {
     pub is_suggestion_menu_open: Cell<bool>,
 }
+// Kept: embedder service (mojom::blink::TextSuggestionHost).
 pub trait TextSuggestionHost {
     fn StartSuggestionMenuTimer(&self) -> Result<(), &'static str>;
 }

@@ -15,26 +15,10 @@ use crate::core::editing::{position::Position, text_offset_mapping::NextNode};
 use foundation::{CSSPropertyID as P, CSSValueID as V};
 use interaction_event_dispatch::core::events::input_event::InputType as I;
 
-/// Read leaves borrow the same computed declarations and typing style as ApplyStyle.
-pub trait StyleCommandQueryContext {
-    fn IsTag(&self, node: u64, tag: &str) -> bool;
-    fn RootEditableElement(&self, node: u64) -> Option<u64>;
-    fn HasActiveEditContext(&self) -> bool;
-    fn ShouldStyleWithCss(&self) -> bool;
-    fn ToggleBasedOnStart(&self) -> bool;
-    fn Selection(&self) -> Option<(u64, u64, bool)>;
-    fn NextNode(&self, node: u64) -> Option<u64>;
-    fn Parent(&self, node: u64) -> Option<u64>;
-    fn IsText(&self, node: u64) -> bool;
-    fn IsStyledElement(&self, node: u64) -> bool;
-    fn HasEditableLayout(&self, node: u64) -> bool;
-    fn IsBlock(&self, node: u64) -> bool;
-    fn Present(&self, node: u64, property: P, value: V, typing: bool) -> EditResult<bool>;
-    fn Value(&self, node: u64, property: P) -> EditResult<String>;
-    fn Bidi(&self, node: u64) -> EditResult<(V, Option<foundation::TextDirection>)>;
-    fn TypingDirection(&self) -> EditResult<Option<Option<foundation::TextDirection>>>;
-}
-fn Contains<C: StyleCommandQueryContext>(c: &C, ancestor: u64, mut node: u64) -> bool {
+// The read leaves are CommandQuery's (editor_command_queries.rs): they borrow
+// the same computed declarations and typing style as ApplyStyle.
+use super::local_editor_commands::editor_command_queries::CommandQuery;
+fn Contains(c: &CommandQuery<'_>, ancestor: u64, mut node: u64) -> bool {
     loop {
         if node == ancestor {
             return true;
@@ -46,7 +30,7 @@ fn Contains<C: StyleCommandQueryContext>(c: &C, ancestor: u64, mut node: u64) ->
     }
 }
 // editor_command.cc SelectionListState and FormatBlockCommand's value query.
-fn ListState<C: StyleCommandQueryContext>(c: &C, ordered: bool) -> T {
+fn ListState(c: &CommandQuery<'_>, ordered: bool) -> T {
     if c.HasActiveEditContext() {
         return T::kFalse;
     }
@@ -84,7 +68,7 @@ fn ListState<C: StyleCommandQueryContext>(c: &C, ordered: bool) -> T {
     }
     T::kTrue
 }
-pub fn FormatBlockValue<C: StyleCommandQueryContext>(c: &C) -> String {
+pub fn FormatBlockValue(c: &CommandQuery<'_>) -> String {
     if c.HasActiveEditContext() {
         return String::new();
     }
@@ -134,7 +118,7 @@ pub fn FormatBlockValue<C: StyleCommandQueryContext>(c: &C) -> String {
     }
     String::new()
 }
-pub fn StateStyle<C: StyleCommandQueryContext>(c: &C, property: P, value: V) -> EditResult<T> {
+pub fn StateStyle(c: &CommandQuery<'_>, property: P, value: V) -> EditResult<T> {
     if c.HasActiveEditContext() {
         return Ok(T::kFalse);
     }
@@ -170,8 +154,8 @@ pub fn StateStyle<C: StyleCommandQueryContext>(c: &C, property: P, value: V) -> 
         T::kFalse
     })
 }
-fn TextDirection<C: StyleCommandQueryContext>(
-    c: &C,
+fn TextDirection(
+    c: &CommandQuery<'_>,
 ) -> EditResult<(Option<foundation::TextDirection>, bool)> {
     let Some((start, end, caret)) = c.Selection() else {
         return Ok((None, true));
@@ -235,7 +219,7 @@ fn TextDirection<C: StyleCommandQueryContext>(
     }
     Ok((found, false))
 }
-pub fn State<C: StyleCommandQueryContext>(c: &C, state: S) -> Option<EditResult<T>> {
+pub fn State(c: &CommandQuery<'_>, state: S) -> Option<EditResult<T>> {
     if matches!(state, S::StateOrderedList | S::StateUnorderedList) {
         return Some(Ok(ListState(c, state == S::StateOrderedList)));
     }
@@ -285,7 +269,7 @@ pub fn State<C: StyleCommandQueryContext>(c: &C, state: S) -> Option<EditResult<
     };
     Some(StateStyle(c, property, value))
 }
-pub fn Value<C: StyleCommandQueryContext>(c: &C, value: L) -> Option<EditResult<String>> {
+pub fn Value(c: &CommandQuery<'_>, value: L) -> Option<EditResult<String>> {
     let property = match value {
         L::StyleCommands_ValueBackColor => P::kBackgroundColor,
         L::StyleCommands_ValueForeColor => P::kColor,
@@ -322,6 +306,10 @@ pub enum StylePropertyValue {
     Text(String),
     LegacyFontSize(String),
 }
+// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
+// CompositeEditCommand subclasses are generic over these facets with
+// associated Node / Style types; fold them into StructuralCommand's inherent
+// methods in one compiler-checked pass.
 pub trait StyleCommandContext: ApplyStyleContext {
     fn CreateCommandStyle(
         &self,

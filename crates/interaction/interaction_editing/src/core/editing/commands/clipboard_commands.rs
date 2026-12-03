@@ -31,6 +31,7 @@ pub enum ClipboardHostError {
     ReadFailed,
     WriteFailed,
 }
+// Kept: embedder service (Blink SystemClipboard / mojom ClipboardHost).
 pub trait ClipboardHost {
     fn ReadPrimarySelection(&self) -> Result<PrimaryClipboardSnapshot, ClipboardHostError>;
     fn ReadClipboard(&self) -> Result<PrimaryClipboardSnapshot, ClipboardHostError> {
@@ -68,22 +69,10 @@ pub fn CanWriteClipboard(
         || transient_activation
         || policy.allow_write
 }
-pub trait ClipboardEventTargetContext {
-    type Node: Clone;
-    fn SelectionIsHidden(&self) -> bool;
-    fn FocusedElement(&self) -> Option<Self::Node>;
-    fn IsEditable(&self, node: &Self::Node) -> bool;
-    fn Body(&self) -> Option<Self::Node>;
-    fn SelectionStartContainer(&self) -> Option<Self::Node>;
-    fn IsElement(&self, node: &Self::Node) -> bool;
-    fn ParentElement(&self, node: &Self::Node) -> Option<Self::Node>;
-    fn IsInUserAgentShadowRoot(&self, node: &Self::Node) -> bool;
-    fn OwnerShadowHost(&self, node: &Self::Node) -> Option<Self::Node>;
-}
 /// clipboard_commands.cc:177-219, stable container-node target branch.
-pub fn FindEventTargetForClipboardEvent<C: ClipboardEventTargetContext>(
-    context: &C,
-) -> Option<C::Node> {
+pub(crate) fn FindEventTargetForClipboardEvent(
+    context: &crate::core::editing::editing_position_context::ClipboardEventTarget<'_>,
+) -> Option<u64> {
     if context.SelectionIsHidden() {
         if let Some(focused) = context.FocusedElement().filter(|n| !context.IsEditable(n)) {
             return Some(focused);
@@ -106,33 +95,10 @@ pub fn FindEventTargetForClipboardEvent<C: ClipboardEventTargetContext>(
         Some(target)
     }
 }
-pub trait PasteCommands {
-    type Error;
-    fn Source(&self) -> super::editor_command_table::EditorCommandSource {
-        super::editor_command_table::EditorCommandSource::kMenuOrKeyBinding
-    }
-    fn Behavior(&self) -> Result<EditingBehaviorType, Self::Error>;
-    fn ReadPrimarySelection(&self) -> Result<PrimaryClipboardSnapshot, Self::Error>;
-    fn ReadClipboard(&self) -> Result<PrimaryClipboardSnapshot, Self::Error>;
-    fn DispatchPaste(&self, snapshot: &PrimaryClipboardSnapshot) -> Result<bool, Self::Error>;
-    fn FrameIsCurrent(&self) -> bool;
-    fn CanPaste(&self) -> bool;
-    fn UpdateStyleAndLayoutForEditing(&self) -> Result<(), Self::Error>;
-    fn SelectionHasFocus(&self) -> bool;
-    fn CanEditRichly(&self) -> bool;
-    fn DispatchBeforeInput(
-        &self,
-        snapshot: &PrimaryClipboardSnapshot,
-        rich: bool,
-    ) -> Result<bool, Self::Error>;
-    fn HasActiveEditContext(&self) -> bool;
-    fn PasteFromClipboard(&self, snapshot: &PrimaryClipboardSnapshot) -> Result<(), Self::Error>;
-    fn PasteAsPlainText(&self, snapshot: &PrimaryClipboardSnapshot) -> Result<(), Self::Error>;
-}
 /// Menu/keybinding branch: selection-mode restoration is represented by a
 /// primary-selection read, so no mutable global clipboard mode escapes this
 /// synchronous command or listener reentry.
-pub fn ExecutePasteGlobalSelection<C: PasteCommands>(commands: &C) -> Result<bool, C::Error> {
+pub(crate) fn ExecutePasteGlobalSelection(commands: &crate::core::editing::commands::local_editor_commands::clipboard_commands::ClipboardCommandsOwner<'_>) -> Result<bool, &'static str> {
     if !commands.Behavior()?.SupportsGlobalSelection() {
         return Ok(false);
     }
@@ -140,7 +106,7 @@ pub fn ExecutePasteGlobalSelection<C: PasteCommands>(commands: &C) -> Result<boo
     Paste(commands, &snapshot, false)
 }
 /// clipboard_commands.cc:569-663,819-825,842-900: menu/keybinding entry points.
-pub fn ExecutePaste<C: PasteCommands>(commands: &C) -> Result<bool, C::Error> {
+pub(crate) fn ExecutePaste(commands: &crate::core::editing::commands::local_editor_commands::clipboard_commands::ClipboardCommandsOwner<'_>) -> Result<bool, &'static str> {
     if commands.Source() == super::editor_command_table::EditorCommandSource::kDom
         && commands.HasActiveEditContext()
     {
@@ -149,16 +115,16 @@ pub fn ExecutePaste<C: PasteCommands>(commands: &C) -> Result<bool, C::Error> {
     let snapshot = commands.ReadClipboard()?;
     Paste(commands, &snapshot, false)
 }
-pub fn ExecutePasteAndMatchStyle<C: PasteCommands>(commands: &C) -> Result<bool, C::Error> {
+pub(crate) fn ExecutePasteAndMatchStyle(commands: &crate::core::editing::commands::local_editor_commands::clipboard_commands::ClipboardCommandsOwner<'_>) -> Result<bool, &'static str> {
     let mut snapshot = commands.ReadClipboard()?;
     snapshot.html = None;
     Paste(commands, &snapshot, true)
 }
-fn Paste<C: PasteCommands>(
-    commands: &C,
+fn Paste(
+    commands: &crate::core::editing::commands::local_editor_commands::clipboard_commands::ClipboardCommandsOwner<'_>,
     snapshot: &PrimaryClipboardSnapshot,
     plain: bool,
-) -> Result<bool, C::Error> {
+) -> Result<bool, &'static str> {
     if !commands.DispatchPaste(snapshot)? || !commands.FrameIsCurrent() || !commands.CanPaste() {
         return Ok(!plain);
     }
@@ -184,26 +150,9 @@ fn Paste<C: PasteCommands>(
     Ok(true)
 }
 
-pub trait CopyCutCommands {
-    type Error;
-    fn Source(&self) -> super::editor_command_table::EditorCommandSource {
-        super::editor_command_table::EditorCommandSource::kMenuOrKeyBinding
-    }
-    fn UpdateStyleAndLayoutForEditing(&self) -> Result<(), Self::Error>;
-    fn DispatchCopyOrCut(&self, cut: bool) -> Result<bool, Self::Error>;
-    fn FrameIsCurrent(&self) -> bool;
-    fn CanCopy(&self) -> bool;
-    fn CanCut(&self) -> bool;
-    fn SelectionIsHidden(&self) -> bool;
-    fn SelectionHasFocus(&self) -> bool;
-    fn WriteSelectionToClipboard(&self) -> Result<(), Self::Error>;
-    fn DispatchBeforeCut(&self) -> Result<bool, Self::Error>;
-    fn HasActiveEditContext(&self) -> bool;
-    fn DeleteSelection(&self) -> Result<(), Self::Error>;
-}
 /// clipboard_commands.cc:360-403,427-493. Clipboard event handlers run before
 /// selection gates; cancelled writable events commit their DataTransfer.
-pub fn ExecuteCopy<C: CopyCutCommands>(commands: &C) -> Result<bool, C::Error> {
+pub(crate) fn ExecuteCopy(commands: &crate::core::editing::commands::local_editor_commands::clipboard_commands::ClipboardCommandsOwner<'_>) -> Result<bool, &'static str> {
     commands.UpdateStyleAndLayoutForEditing()?;
     if !commands.DispatchCopyOrCut(false)? || !commands.FrameIsCurrent() || !commands.CanCopy() {
         return Ok(true);
@@ -214,7 +163,7 @@ pub fn ExecuteCopy<C: CopyCutCommands>(commands: &C) -> Result<bool, C::Error> {
     }
     Ok(true)
 }
-pub fn ExecuteCut<C: CopyCutCommands>(commands: &C) -> Result<bool, C::Error> {
+pub(crate) fn ExecuteCut(commands: &crate::core::editing::commands::local_editor_commands::clipboard_commands::ClipboardCommandsOwner<'_>) -> Result<bool, &'static str> {
     let menu =
         commands.Source() == super::editor_command_table::EditorCommandSource::kMenuOrKeyBinding;
     if !menu && commands.HasActiveEditContext() {

@@ -8,7 +8,7 @@ use crate::core::editing::{
     editor::EditorFrameClient,
     frame_selection::{
         FrameSelection, FrameSelectionFeatures, RevealExtentOption, SelectionAlignment,
-        SelectionEffects, SelectionFocusEffects, SelectionOwner, SelectionRevealSource,
+        SelectionFocusEffects,
     },
     set_selection_options::{SetSelectionBy, SetSelectionOptions},
 };
@@ -81,6 +81,11 @@ pub enum FrameSelectionEffect {
     MarkInitialScrollWasScrolledByUser,
 }
 
+// Kept: upward facet. FrameSelection reaches LocalFrameView, LayoutView,
+// FrameCaret, Settings and the frame client (frame_selection.cc); the impl is
+// the browser's ResidentFrameSelectionHost.
+// TODO(I2): merge SelectionFocusEffects and FrameOwnerSelectionSource into this
+// one browser-facing trait (all three are implemented in crates/browser).
 /// Required live frame/layout/Editor leaves. Missing native owners must be
 /// exposed by assembly; none of these operations has a successful default.
 pub trait PageFrameSelectionHost {
@@ -196,28 +201,22 @@ pub trait PageFrameSelectionHost {
     );
 }
 
-/// FrameSelection::SetFocusedNodeIfNeeded (frame_selection.cc:1283-1313):
-/// the frame's focus transaction owner, which FrameSelection keeps weakly
-/// (FocusController sits above editing).
-pub trait FrameSelectionFocusActions {
-    fn SetFocusedNodeForSelection(&self);
-}
-
-struct CanonicalSelectionOwner {
+/// SelectionEditor: the canonical selection owner (selection_editor.cc).
+pub(crate) struct CanonicalSelectionOwner {
     document: InteractionDocument,
     selections: Rc<SelectionState>,
     host: Rc<dyn PageFrameSelectionHost>,
 }
 
-impl SelectionOwner<FrameSelectionValue> for CanonicalSelectionOwner {
-    fn Current(&self) -> FrameSelectionValue {
+impl CanonicalSelectionOwner {
+    pub(crate) fn Current(&self) -> FrameSelectionValue {
         let owner = self.document.borrow();
         FrameSelectionValue(CurrentDOMSelectionForFocus(
             owner.GetDocument(),
             &self.selections,
         ))
     }
-    fn SetSelectionAndEndTyping(&self, selection: &FrameSelectionValue) {
+    pub(crate) fn SetSelectionAndEndTyping(&self, selection: &FrameSelectionValue) {
         if let Some(selection) = selection.0 {
             let owner = self.document.borrow();
             let document = owner.GetDocument();
@@ -273,26 +272,28 @@ impl SelectionOwner<FrameSelectionValue> for CanonicalSelectionOwner {
             }
         }
     }
-    fn EmptySelection(&self) -> FrameSelectionValue {
+    pub(crate) fn EmptySelection(&self) -> FrameSelectionValue {
         FrameSelectionValue(None)
     }
-    fn HasEditableRoot(&self) -> bool {
+    pub(crate) fn HasEditableRoot(&self) -> bool {
         self.host
             .VisibleSelectionRootEditableElement(self.Current().0)
             .is_some()
     }
-    fn CaretSelectionForContentsPoint(&self, point: (i32, i32)) -> FrameSelectionValue {
+    pub(crate) fn CaretSelectionForContentsPoint(&self, point: (i32, i32)) -> FrameSelectionValue {
         FrameSelectionValue(self.host.CaretSelectionForContentsPoint(point))
     }
-    fn DocumentIdentity(&self) -> u128 {
+    pub(crate) fn DocumentIdentity(&self) -> u128 {
         self.document.borrow().GetDocument().RootHandle().Identity()
     }
-    fn IsAvailable(&self) -> bool {
+    pub(crate) fn IsAvailable(&self) -> bool {
         self.host.HasFrame() && self.document.borrow().GetDocument().IsActive()
     }
 }
 
-struct NativeSelectionEffects {
+/// FrameSelection's reach into Editor, FrameCaret, LayoutSelection and the
+/// frame (frame_selection.cc:313-465).
+pub(crate) struct NativeSelectionEffects {
     owner: Weak<PageFrameSelection>,
     host: Rc<dyn PageFrameSelectionHost>,
 }
@@ -301,97 +302,97 @@ impl NativeSelectionEffects {
         self.host.ApplyEffect(effect);
     }
 }
-impl SelectionEffects<FrameSelectionValue> for NativeSelectionEffects {
-    fn AlwaysUseDirectionalSelection(&self) -> bool {
+impl NativeSelectionEffects {
+    pub(crate) fn AlwaysUseDirectionalSelection(&self) -> bool {
         self.host.Settings().always_use_directional_selection
     }
-    fn ClearGranularityStrategy(&self) {
+    pub(crate) fn ClearGranularityStrategy(&self) {
         self.owner
             .upgrade()
             .expect("live FrameSelection")
             .frame
             .ClearGranularityStrategy();
     }
-    fn CloseTyping(&self) {
+    pub(crate) fn CloseTyping(&self) {
         if let Some(owner) = self.owner.upgrade() {
             owner.editor.ime_typing.typing.CloseTyping();
         }
         self.Emit(FrameSelectionEffect::CloseTyping);
     }
-    fn ClearTypingStyle(&self) {
+    pub(crate) fn ClearTypingStyle(&self) {
         if let Some(owner) = self.owner.upgrade() {
             owner.editor.ime_typing.editor.ClearTypingStyle();
         }
         self.Emit(FrameSelectionEffect::ClearTypingStyle);
     }
-    fn NotifyDisplayLock(&self, old: &FrameSelectionValue, new: &FrameSelectionValue) {
+    pub(crate) fn NotifyDisplayLock(&self, old: &FrameSelectionValue, new: &FrameSelectionValue) {
         self.Emit(FrameSelectionEffect::NotifyDisplayLock {
             old: old.0,
             new: new.0,
         });
     }
-    fn ScheduleVisualUpdateForVisualOverflow(&self) {
+    pub(crate) fn ScheduleVisualUpdateForVisualOverflow(&self) {
         let owner = self.owner.upgrade().expect("live FrameSelection");
         owner
             .selections
             .SetSelectionHandlesVisible(owner.frame.is_handle_visible.get());
         self.Emit(FrameSelectionEffect::ScheduleVisualUpdateForVisualOverflow);
     }
-    fn SetFocusedNodeIfNeeded(&self) {
+    pub(crate) fn SetFocusedNodeIfNeeded(&self) {
         if let Some(owner) = self.owner.upgrade() {
             if let Some(actions) = owner.focus_actions.get().and_then(Weak::upgrade) {
-                actions.SetFocusedNodeForSelection();
+                crate::core::editing::selection_focus::SetFocusedNodeIfNeeded(actions.as_ref());
             }
         }
     }
-    fn StopCaretBlinkTimer(&self) {
+    pub(crate) fn StopCaretBlinkTimer(&self) {
         self.Emit(FrameSelectionEffect::StopCaretBlinkTimer);
     }
-    fn UpdateAppearance(&self) {
+    pub(crate) fn UpdateAppearance(&self) {
         self.Emit(FrameSelectionEffect::UpdateAppearance);
     }
-    fn SelectFrameElementInParentIfFullySelected(&self) {
+    pub(crate) fn SelectFrameElementInParentIfFullySelected(&self) {
         self.Emit(FrameSelectionEffect::SelectFrameElementInParentIfFullySelected);
     }
-    fn NotifyTextControlOfSelectionChange(&self, by: SetSelectionBy) {
+    pub(crate) fn NotifyTextControlOfSelectionChange(&self, by: SetSelectionBy) {
         if let Some(owner) = self.owner.upgrade() {
             owner.CacheTextControlSelection();
         }
         self.Emit(FrameSelectionEffect::NotifyTextControlOfSelectionChange(by));
     }
-    fn CenterAlignRevealedSelection(&self) -> bool {
+    pub(crate) fn CenterAlignRevealedSelection(&self) -> bool {
         self.host.Settings().center_align_revealed_selection
     }
-    fn RevealSelection(&self, alignment: SelectionAlignment, extent: RevealExtentOption) {
+    pub(crate) fn RevealSelection(&self, alignment: SelectionAlignment, extent: RevealExtentOption) {
         self.owner
             .upgrade()
             .expect("live FrameSelection")
             .RevealSelection(alignment, extent);
     }
-    fn NotifyAccessibilityForSelectionChange(&self) {
+    pub(crate) fn NotifyAccessibilityForSelectionChange(&self) {
         self.Emit(FrameSelectionEffect::NotifyAccessibilityForSelectionChange);
     }
-    fn NotifyCompositorForSelectionChange(&self) {
+    pub(crate) fn NotifyCompositorForSelectionChange(&self) {
         self.Emit(FrameSelectionEffect::NotifyCompositorForSelectionChange);
     }
-    fn NotifyEventHandlerForSelectionChange(&self) {
+    pub(crate) fn NotifyEventHandlerForSelectionChange(&self) {
         self.Emit(FrameSelectionEffect::NotifyEventHandlerForSelectionChange);
     }
-    fn EnclosingTextControlIsOutsideShadowTree(&self) -> bool {
+    pub(crate) fn EnclosingTextControlIsOutsideShadowTree(&self) -> bool {
         let owner = self.owner.upgrade().expect("live FrameSelection");
         self.host
             .EnclosingTextControlIsOutsideShadowTree(owner.Current())
     }
-    fn ScheduleTextControlSelectionchange(&self) {
+    pub(crate) fn ScheduleTextControlSelectionchange(&self) {
         self.Emit(FrameSelectionEffect::ScheduleTextControlSelectionchange);
     }
-    fn ScheduleDocumentSelectionchange(&self) {
+    pub(crate) fn ScheduleDocumentSelectionchange(&self) {
         self.Emit(FrameSelectionEffect::ScheduleDocumentSelectionchange);
     }
-    fn EnqueueLegacyDocumentSelectionchange(&self) {
+    pub(crate) fn EnqueueLegacyDocumentSelectionchange(&self) {
         self.Emit(FrameSelectionEffect::EnqueueLegacyDocumentSelectionchange);
     }
-    fn RespondToChangedSelection(&self) {
+    pub(crate) fn RespondToChangedSelection(&self) {
         self.Emit(FrameSelectionEffect::RespondToChangedSelection);
         if let Some(owner) = self.owner.upgrade() {
             owner
@@ -401,27 +402,27 @@ impl SelectionEffects<FrameSelectionValue> for NativeSelectionEffects {
                 .SetStartNewKillRingSequence(true);
         }
     }
-    fn DidChangeSelectionAfterCommand(&self, is_caret: bool) {
+    pub(crate) fn DidChangeSelectionAfterCommand(&self, is_caret: bool) {
         self.Emit(FrameSelectionEffect::DidChangeSelectionAfterCommand { is_caret });
     }
-    fn GetEditorFrameClient(&self) -> Option<Rc<dyn EditorFrameClient>> {
+    pub(crate) fn GetEditorFrameClient(&self) -> Option<Rc<dyn EditorFrameClient>> {
         self.host.EditorFrameClient()
     }
-    fn HandleAXEditableTextContentChanged(&self, anchor: Option<&FrameSelectionValue>) {
+    pub(crate) fn HandleAXEditableTextContentChanged(&self, anchor: Option<&FrameSelectionValue>) {
         self.Emit(FrameSelectionEffect::HandleAXEditableTextContentChanged {
             anchor: anchor.and_then(|v| v.0),
         });
     }
-    fn SpellCheckerRespondToChangedContents(&self) {
+    pub(crate) fn SpellCheckerRespondToChangedContents(&self) {
         self.Emit(FrameSelectionEffect::SpellCheckerRespondToChangedContents);
     }
-    fn SpellCheckerRespondToChangedSelection(&self) {
+    pub(crate) fn SpellCheckerRespondToChangedSelection(&self) {
         self.Emit(FrameSelectionEffect::SpellCheckerRespondToChangedSelection);
     }
-    fn FrameClientDidChangeContents(&self) {
+    pub(crate) fn FrameClientDidChangeContents(&self) {
         self.Emit(FrameSelectionEffect::FrameClientDidChangeContents);
     }
-    fn CurrentEventType(&self) -> Option<String> {
+    pub(crate) fn CurrentEventType(&self) -> Option<String> {
         self.host.CurrentEventType()
     }
 }
@@ -434,11 +435,15 @@ pub struct PageFrameSelection {
     frame: FrameSelection<FrameSelectionValue>,
     selections: Rc<SelectionState>,
     host: Rc<dyn PageFrameSelectionHost>,
-    focus_actions:
-        std::cell::OnceCell<Weak<dyn FrameSelectionFocusActions>>,
+    /// FrameSelection::SetFocusedNodeIfNeeded (frame_selection.cc:1283-1313):
+    /// the frame's focus transaction owner, which FrameSelection keeps weakly
+    /// (FocusController sits above editing).
+    focus_actions: std::cell::OnceCell<
+        Weak<dyn crate::core::editing::selection_focus::FocusedNodeSelectionSource>,
+    >,
 }
 impl PageFrameSelection {
-    pub fn SelectAll<C: crate::core::editing::frame_selection_select_all::FrameSelectionSelectAllContext<FrameSelectionValue>>(&self, context: &C, by: SetSelectionBy) -> Result<(), &'static str>{
+    pub(crate) fn SelectAll(&self, context: &crate::core::editing::commands::local_editor_commands::MovementContext<'_>, by: SetSelectionBy) -> Result<(), &'static str>{
         self.frame.SelectAll(
             context,
             by,
@@ -469,13 +474,9 @@ impl PageFrameSelection {
             .editor
             .RespondToChangedContents(self, self.Current().as_ref());
     }
-    pub fn Modify<
-        C: crate::core::editing::frame_selection_modify::FrameSelectionCommandContext<
-            FrameSelectionValue,
-        >,
-    >(
+    pub(crate) fn Modify(
         &self,
-        context: &C,
+        context: &crate::core::editing::commands::local_editor_commands::MovementContext<'_>,
         alteration: crate::core::editing::selection_modifier::SelectionModifyAlteration,
         direction: crate::core::editing::commands::editor_command_input_type::SelectionModifyDirection,
         granularity: crate::core::editing::text_granularity::TextGranularity,
@@ -781,8 +782,14 @@ impl PageFrameSelection {
         owner.frame.BindFocusEffects(focus_effects);
         owner
     }
-    pub fn BindFocusActions<A: FrameSelectionFocusActions + 'static>(&self, actions: &Rc<A>) {
-        let actions: Weak<dyn FrameSelectionFocusActions> = Rc::downgrade(actions) as _;
+    pub fn BindFocusActions<
+        A: crate::core::editing::selection_focus::FocusedNodeSelectionSource + 'static,
+    >(
+        &self,
+        actions: &Rc<A>,
+    ) {
+        let actions: Weak<dyn crate::core::editing::selection_focus::FocusedNodeSelectionSource> =
+            Rc::downgrade(actions) as _;
         assert!(
             self.focus_actions.set(actions).is_ok(),
             "one FrameSelection focus transaction owner"
@@ -957,70 +964,70 @@ impl PageFrameSelection {
         self.frame.RevealSelection(self, alignment, extent);
     }
 }
-impl crate::core::editing::editor::EditorChangedContentsContext<DOMSelection>
-    for PageFrameSelection
-{
-    fn HandleAXEditableTextContentChanged(&self, anchor: Option<&DOMSelection>) {
+/// Editor's native notification leaves, source editor.cc:420-428.
+impl PageFrameSelection {
+    pub(crate) fn HandleAXEditableTextContentChanged(&self, anchor: Option<&DOMSelection>) {
         self.host
             .ApplyEffect(FrameSelectionEffect::HandleAXEditableTextContentChanged {
                 anchor: anchor.copied(),
             });
     }
-    fn SpellCheckerRespondToChangedContents(&self) {
+    pub(crate) fn SpellCheckerRespondToChangedContents(&self) {
         self.host
             .ApplyEffect(FrameSelectionEffect::SpellCheckerRespondToChangedContents);
     }
-    fn FrameClientDidChangeContents(&self) {
+    pub(crate) fn FrameClientDidChangeContents(&self) {
         self.host
             .ApplyEffect(FrameSelectionEffect::FrameClientDidChangeContents);
     }
 }
-impl SelectionRevealSource<FrameSelectionValue> for PageFrameSelection {
-    type Node = u64;
-    fn UpdateStyleAndLayoutForSelection(&self) {
+/// FrameSelection::RevealSelection's geometry and lifecycle leaves
+/// (frame_selection.cc:1390-1442).
+impl PageFrameSelection {
+    pub(crate) fn UpdateStyleAndLayoutForSelection(&self) {
         self.host.UpdateStyleAndLayoutForSelection();
     }
-    fn ComputeVisibleSelectionInDOMTree(
+    pub(crate) fn ComputeVisibleSelectionInDOMTree(
         &self,
         selection: &FrameSelectionValue,
     ) -> FrameSelectionValue {
         FrameSelectionValue(self.host.CreateVisibleSelection(selection.0))
     }
-    fn SelectionIsCaret(&self, selection: &FrameSelectionValue) -> bool {
+    pub(crate) fn SelectionIsCaret(&self, selection: &FrameSelectionValue) -> bool {
         selection.0.is_some_and(|s| s.anchor == s.focus)
     }
-    fn VisibleSelectionStartAnchor(&self, selection: &FrameSelectionValue) -> Option<u64> {
+    pub(crate) fn VisibleSelectionStartAnchor(&self, selection: &FrameSelectionValue) -> Option<u64> {
         self.host.VisibleSelectionStartAnchor(selection.0)
     }
-    fn MarkInitialScrollWasScrolledByUser(&self) {
+    pub(crate) fn MarkInitialScrollWasScrolledByUser(&self) {
         self.host
             .ApplyEffect(FrameSelectionEffect::MarkInitialScrollWasScrolledByUser);
     }
-    fn HasLayoutObject(&self, node: u64) -> bool {
+    pub(crate) fn HasLayoutObject(&self, node: u64) -> bool {
         self.host.HasLayoutObject(node)
     }
-    fn UpdateStyleAndLayoutForNode(&self, node: u64) {
+    pub(crate) fn UpdateStyleAndLayoutForNode(&self, node: u64) {
         self.host.UpdateStyleAndLayoutForNode(node);
     }
-    fn AbsoluteCaretBounds(&self) -> foundation::gfx::Rect {
+    pub(crate) fn AbsoluteCaretBounds(&self) -> foundation::gfx::Rect {
         self.host.AbsoluteCaretBounds()
     }
-    fn AbsoluteCaretBoundsOfVisibleFocus(
+    pub(crate) fn AbsoluteCaretBoundsOfVisibleFocus(
         &self,
         selection: &FrameSelectionValue,
     ) -> foundation::gfx::Rect {
         self.host.AbsoluteCaretBoundsOfVisibleFocus(selection.0)
     }
-    fn SetLayoutSelectionHasPendingSelection(&self) {
+    pub(crate) fn SetLayoutSelectionHasPendingSelection(&self) {
         self.selections
             .layout_selection
             .borrow_mut()
             .SetHasPendingSelection();
     }
-    fn AbsoluteSelectionBounds(&self) -> foundation::gfx::Rect {
+    pub(crate) fn AbsoluteSelectionBounds(&self) -> foundation::gfx::Rect {
         self.host.AbsoluteSelectionBounds()
     }
-    fn ScrollRectToVisible(
+    pub(crate) fn ScrollRectToVisible(
         &self,
         node: u64,
         rect: foundation::gfx::Rect,

@@ -6,25 +6,12 @@ use std::{
     rc::Rc,
 };
 const MAXIMUM_UNDO_STACK_DEPTH: usize = 1000;
-pub trait UndoStackContext<S: Clone>: UndoStepContext<S> {
-    fn SetHasUndoStack(&self, element: &Self::Node, value: bool);
-    fn StepDocumentInDesignMode(&self, step: &UndoStep<S>) -> bool;
-}
 /// Registration reads only the ending root and sets its original element
 /// flag; callers need not implement unrelated history-event replay leaves.
 pub trait UndoStackRegistrationContext<S: Clone> {
     type Node;
     fn RootEditableElement(&self, selection: &S) -> Option<Self::Node>;
     fn SetHasUndoStack(&self, element: &Self::Node, value: bool);
-}
-impl<S: Clone, C: UndoStackContext<S>> UndoStackRegistrationContext<S> for C {
-    type Node = <C as UndoStepContext<S>>::Node;
-    fn RootEditableElement(&self, selection: &S) -> Option<Self::Node> {
-        UndoStepContext::RootEditableElement(self, selection)
-    }
-    fn SetHasUndoStack(&self, element: &Self::Node, value: bool) {
-        UndoStackContext::SetHasUndoStack(self, element, value)
-    }
 }
 /// The Editor's sole history owner. Stacks retain command/selection identity;
 /// no DOM inverse snapshots or replacement tree are stored here.
@@ -125,27 +112,6 @@ impl<S: Clone> UndoStack<S> {
         if let Some(element) = context.RootEditableElement(&step.EndingSelection()) {
             context.SetHasUndoStack(&element, true);
         }
-    }
-    pub fn ElementRemoved<C: UndoStackContext<S>>(&self, context: &C, element: &C::Node) {
-        // Release history borrows before any context query.
-        let first_undo = self.undo.borrow().first().cloned();
-        let first_redo = self.redo.borrow().first().cloned();
-        if first_undo
-            .as_ref()
-            .is_some_and(|step| context.StepDocumentInDesignMode(step))
-            || first_redo
-                .as_ref()
-                .is_some_and(|step| context.StepDocumentInDesignMode(step))
-        {
-            return;
-        }
-        self.undo
-            .borrow_mut()
-            .retain(|step| !step.IsOwnedBy(context, element));
-        self.redo
-            .borrow_mut()
-            .retain(|step| !step.IsOwnedBy(context, element));
-        UndoStackContext::SetHasUndoStack(context, element, false);
     }
     /// Command-local inspection retains each existing step; callbacks must not
     /// hold a RefCell guard over history mutation or synchronous DOM reentry.

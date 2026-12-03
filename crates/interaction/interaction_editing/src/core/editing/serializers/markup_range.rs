@@ -13,6 +13,12 @@ use super::super::{
 };
 use super::{styled_markup_accumulator::TextOffset, styled_markup_serializer::MarkupRange};
 use std::cmp::Ordering;
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 pub trait MarkupRangeContext:
     ParagraphContext + VisiblePositionContext + EditableBoundaryContext + PositionTreeScope
 {

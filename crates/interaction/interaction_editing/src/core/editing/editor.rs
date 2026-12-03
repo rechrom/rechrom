@@ -15,88 +15,16 @@ use std::{
 
 pub use super::commands::edit_command::PasswordEchoBehavior;
 
-/// Immutable selection values retain the owning DOM positions. Implementations
-/// do not create a flattened text or geometry tree at this boundary.
-pub trait EditorSelection<S: Clone> {
-    fn IsNone(&self, selection: &S) -> bool;
-    fn IsRangeForEditing(&self, selection: &S) -> bool;
-    fn IsContentEditable(&self, selection: &S) -> bool;
-    fn IsRichlyEditable(&self, selection: &S) -> bool;
-    fn Current(&self) -> S;
-    fn EventTargetIsTextControl(&self, event: &EventRef) -> bool;
-    fn CurrentSelectionBelongsToEventTarget(&self, event: &EventRef, selection: &S) -> bool;
-    fn EventTargetSavedSelection(&self, event: &EventRef) -> S;
-    fn CreateVisibleSelection(&self, selection: &S) -> S;
-    fn HasRootEditableElementForSelection(&self, selection: &S) -> bool;
-    fn RevealFocusedOrMainFrameSelection(&self, selection: &S);
-    fn RevealSelectionAfterEditingOperation(&self);
-}
-// Source: editor.cc:216-242. The flat visible-selection query retains its
-// original geometry owner. ImageDocument and password-reveal facts belong to
-// their source owners and must not be inferred from URL or password text.
-pub struct VisibleSelectionCopyFacts {
-    pub is_range: bool,
-    pub starts_in_unrevealed_password: bool,
-}
-pub trait EditorCopyContext {
-    fn ImageElementFromImageDocument(&self) -> bool;
-    fn IsSelectionAvailable(&self) -> bool;
-    fn UpdateStyleAndLayoutForEditing(&self);
-    fn VisibleSelectionInFlatTree(&self) -> VisibleSelectionCopyFacts;
-}
+// Editor's selection and command owners are the frame's concrete
+// TextSelection / TextCommands (editor_text_event.rs); Blink's Editor reaches
+// FrameSelection and the command classes directly (editor.cc:114-559).
+type EditorFragment = super::serializers::selection_markup::RetainedFragment;
+type EditorDataTransfer =
+    Rc<interaction_event_dispatch::core::clipboard::data_transfer::DataTransfer>;
+type EditorTypingStyle = super::editing_owners::NativeEditingStyle;
+type EditorSelectionValue = super::editing_owners::ImeTypingSelection;
+use super::ime::local_input_method_controller::editor_text_event::{TextCommands, TextSelection};
 
-/// The translated command owners consume these exact source command inputs.
-/// Editor retains command selection/order; command execution stays with its
-/// existing TypingCommand/DeleteSelectionCommand/ReplaceSelectionCommand owner.
-pub trait EditorCommands<S: Clone> {
-    type Fragment: Clone;
-    type DataTransfer: Clone;
-    type TypingStyle;
-    fn HandleTextInputEvent(
-        &self,
-        text: &[u16],
-        triggering_keyboard_event: Option<&EventRef>,
-    ) -> bool;
-    fn InsertText(
-        &self,
-        text: &[u16],
-        selection: &S,
-        select_inserted: bool,
-        password_echo: PasswordEchoBehavior,
-        composition_confirm: bool,
-        input_type: InputType,
-        transfer: Option<&Self::DataTransfer>,
-    ) -> bool;
-    fn InsertLineBreak(&self) -> bool;
-    fn InsertParagraphSeparator(&self) -> bool;
-    fn CreateFragmentFromText(&self, text: &[u16]) -> Option<Self::Fragment>;
-    fn ReplaceSelection(
-        &self,
-        fragment: &Self::Fragment,
-        options: ReplaceSelectionCommandOptions,
-        password_echo: PasswordEchoBehavior,
-        input_type: InputType,
-        transfer: Option<&Self::DataTransfer>,
-    );
-}
-
-/// Deletion is a separate command capability; text-event owners do not need
-/// unrelated deletion ports to execute Editor::HandleTextEvent.
-pub trait EditorDeletionCommands<S: Clone>: EditorCommands<S> {
-    type Position;
-    fn DeleteSelection(&self, options: DeleteSelectionCommandInput<'_, Self::Position>);
-}
-
-// Source: editor.cc:267-275. The receiving command gets every source option,
-// including the reference move position retained by the initiating operation.
-pub struct DeleteSelectionCommandInput<'a, P> {
-    pub smart_delete: bool,
-    pub merge_blocks_after_delete: bool,
-    pub expand_for_special_elements: bool,
-    pub sanitize_markup: bool,
-    pub input_type: InputType,
-    pub reference_move_position: &'a P,
-}
 // Source: editor.cc:293-301.
 pub struct ReplaceSelectionCommandOptions {
     pub prevent_nesting: bool,
@@ -126,68 +54,6 @@ pub struct TextEventData<F, D> {
     #[cfg(target_os = "android")]
     pub confirmed_physical_keyboard: bool,
 }
-/// The source paste branch requires only the retained replacement-command
-/// owner. Input/IME ports need not rebuild Editor's unrelated command surface.
-pub trait EditorPasteCommands<F, D> {
-    type Error;
-    fn ReplacePasteFragment(
-        &self,
-        fragment: &F,
-        smart: bool,
-        match_style: bool,
-        transfer: Option<&D>,
-    ) -> Result<(), Self::Error>;
-    fn ReplacePasteText(&self, text: &[u16], smart: bool) -> Result<(), Self::Error>;
-}
-pub fn HandlePasteTextEvent<F, D, C: EditorPasteCommands<F, D>>(
-    commands: &C,
-    event: &TextEventData<F, D>,
-) -> Result<(), C::Error> {
-    if let Some(fragment) = &event.pasting_fragment {
-        commands.ReplacePasteFragment(
-            fragment,
-            event.smart_replace,
-            event.match_style,
-            event.data_transfer.as_ref(),
-        )
-    } else {
-        commands.ReplacePasteText(&event.data, event.smart_replace)
-    }
-}
-impl<'scope, S: Clone, C: EditorCommands<S>> EditorPasteCommands<C::Fragment, C::DataTransfer>
-    for Editor<'scope, S, C>
-{
-    type Error = std::convert::Infallible;
-    fn ReplacePasteFragment(
-        &self,
-        fragment: &C::Fragment,
-        smart: bool,
-        match_style: bool,
-        transfer: Option<&C::DataTransfer>,
-    ) -> Result<(), Self::Error> {
-        self.ReplaceSelectionWithFragment(
-            Some(fragment),
-            false,
-            smart,
-            match_style,
-            InputType::kInsertFromPaste,
-            PasswordEchoBehavior::kDoNotEcho,
-            transfer,
-        );
-        Ok(())
-    }
-    fn ReplacePasteText(&self, text: &[u16], smart: bool) -> Result<(), Self::Error> {
-        self.ReplaceSelectionWithText(
-            text,
-            false,
-            smart,
-            InputType::kInsertFromPaste,
-            PasswordEchoBehavior::kDoNotEcho,
-        );
-        Ok(())
-    }
-}
-
 // Source editor_paragraph_separator.h; editor.h:233-238,263-264.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditorParagraphSeparator {
@@ -200,12 +66,6 @@ pub fn DefaultParagraphElementTag(separator: EditorParagraphSeparator) -> &'stat
         EditorParagraphSeparator::kIsP => "p",
     }
 }
-/// Editor's native notification leaves, source editor.cc:420-428.
-pub trait EditorChangedContentsContext<N> {
-    fn HandleAXEditableTextContentChanged(&self, node: Option<&N>);
-    fn SpellCheckerRespondToChangedContents(&self);
-    fn FrameClientDidChangeContents(&self);
-}
 /// public/web/web_local_frame_client.h:158-161, passed through unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncCondition {
@@ -213,41 +73,14 @@ pub enum SyncCondition {
     kForced,
 }
 /// Original nullable LocalFrameClient, not a selection-paint commit hook.
+// Kept: embedder service (Blink LocalFrameClient, web_local_frame_client.h).
 pub trait EditorFrameClient {
     fn DidChangeSelection(&self, is_selection_empty: bool, force_sync: SyncCondition);
 }
-pub trait EditorSelectionSyncContext {
-    fn GetActiveEditContext(
-        &self,
-    ) -> Option<Rc<dyn super::ime::active_edit_context::ActiveEditContext>>;
-    fn GetFrameClient(&self) -> Option<Rc<dyn EditorFrameClient>>;
-}
-pub trait EditorChangedSelectionContext: EditorSelectionSyncContext {
-    fn SpellCheckerRespondToChangedSelection(&self);
-}
-/// Editor::AddToKillRing cc:705-713. PlainText is supplied by the canonical
-/// TextIterator over the original ephemeral range, after the source gate.
-pub trait EditorKillRingContext<R> {
-    fn NeedsLayoutTreeUpdate(&self) -> bool;
-    fn PlainText(&self, range: &R) -> foundation::String;
-}
-/// Source editor.cc:430-441. The existing optional cache is acquired before
-/// inspecting the original selection; absence never creates an AX owner.
-pub trait EditorAXTextFieldChangeContext<S> {
-    type Cache;
-    fn ExistingAXObjectCache(&self) -> Option<Self::Cache>;
-    fn SelectionEndpointsValidForCurrentDocument(&self, selection: &S) -> bool;
-    fn HandleDeletionOrInsertionInTextField(
-        &self,
-        cache: &Self::Cache,
-        selection: &S,
-        is_deletion: bool,
-    );
-}
-pub struct Editor<'scope, S: Clone, C: EditorCommands<S>> {
-    pub selection: Rc<dyn EditorSelection<S> + 'scope>,
-    pub commands: Rc<C>,
-    state: Rc<EditorState<S, C::TypingStyle>>,
+pub struct Editor<'scope> {
+    pub(crate) selection: Rc<TextSelection<'scope>>,
+    pub(crate) commands: Rc<TextCommands<'scope>>,
+    state: Rc<EditorState<EditorSelectionValue, EditorTypingStyle>>,
 }
 
 /// Persistent Editor ownership. A source operation may borrow its document and
@@ -307,10 +140,11 @@ impl<S: Clone, T> EditorState<S, T> {
     pub fn MarkIsDirectional(&self) -> bool {
         self.mark_is_directional.get()
     }
-    pub fn RespondToChangedContents<N, H: EditorChangedContentsContext<N>>(
+    /// Editor's native notification leaves, source editor.cc:420-428.
+    pub fn RespondToChangedContents(
         &self,
-        context: &H,
-        anchor: Option<&N>,
+        context: &super::local_frame_selection::PageFrameSelection,
+        anchor: Option<&layout::editing::DOMSelection>,
     ) {
         context.HandleAXEditableTextContentChanged(anchor);
         context.SpellCheckerRespondToChangedContents();
@@ -348,17 +182,19 @@ impl<S: Clone, T> EditorState<S, T> {
             .clone()
             .ok_or(super::kill_ring::RequiredKillRingPlatform::HostNotInstalled)
     }
-    pub fn ExecuteYank(
+    pub(crate) fn ExecuteYank(
         &self,
-        context: &dyn super::kill_ring::EditorYankContext,
+        context: &super::ime::local_input_method_controller::YankContext<'_>,
         select_inserted: bool,
     ) -> Result<bool, super::kill_ring::RequiredKillRingPlatform> {
         super::kill_ring::ExecuteYank(self.GetKillRing()?.as_ref(), context, select_inserted)
     }
-    pub fn AddToKillRing<R>(
+    /// Editor::AddToKillRing cc:705-713. PlainText is supplied by the canonical
+    /// TextIterator over the original ephemeral range, after the source gate.
+    pub(crate) fn AddToKillRing(
         &self,
-        range: &R,
-        context: &dyn EditorKillRingContext<R>,
+        range: &super::editing_owners::ImeTypingSelection,
+        context: &super::ime::local_input_method_controller::TypingHost<'_, '_>,
     ) -> Result<(), super::kill_ring::RequiredKillRingPlatform> {
         let ring = self.GetKillRing()?;
         if self.should_start_new_kill_ring_sequence.get() {
@@ -458,8 +294,8 @@ impl<S: Clone, T> EditorState<S, T> {
         }
     }
 }
-impl<'scope, S: Clone, C: EditorCommands<S>> std::ops::Deref for Editor<'scope, S, C> {
-    type Target = EditorState<S, C::TypingStyle>;
+impl<'scope> std::ops::Deref for Editor<'scope> {
+    type Target = EditorState<EditorSelectionValue, EditorTypingStyle>;
     fn deref(&self) -> &Self::Target {
         &self.state
     }
@@ -477,44 +313,7 @@ impl Drop for EditorExecCommandScope {
     }
 }
 
-impl<'scope, S: Clone, C: EditorCommands<S>> Editor<'scope, S, C> {
-    // Source editor.cc:933-937; editor.h:257,280-282.
-    pub fn RespondToChangedSelection<H: EditorChangedSelectionContext>(&self, context: &H) {
-        context.SpellCheckerRespondToChangedSelection();
-        self.SyncSelection(context, SyncCondition::kNotForced);
-        self.SetStartNewKillRingSequence(true);
-    }
-    // Source editor.cc:939-953. Use raw FrameSelection, without a lifecycle
-    // barrier or a VisibleSelection conversion. Active EditContext owns sync.
-    pub fn SyncSelection(
-        &self,
-        context: &dyn EditorSelectionSyncContext,
-        force_sync: SyncCondition,
-    ) {
-        if context.GetActiveEditContext().is_some() {
-            return;
-        }
-        if let Some(client) = context.GetFrameClient() {
-            client.DidChangeSelection(
-                !self.selection.IsRangeForEditing(&self.selection.Current()),
-                force_sync,
-            );
-        }
-    }
-    pub fn CanCopy(&self, context: &dyn EditorCopyContext) -> bool {
-        if context.ImageElementFromImageDocument() {
-            return true;
-        }
-        if !context.IsSelectionAvailable() {
-            return false;
-        }
-        context.UpdateStyleAndLayoutForEditing();
-        let selection = context.VisibleSelectionInFlatTree();
-        selection.is_range && !selection.starts_in_unrevealed_password
-    }
-    pub fn CanCut(&self, context: &dyn EditorCopyContext) -> bool {
-        self.CanCopy(context) && self.CanDelete()
-    }
+impl<'scope> Editor<'scope> {
     pub fn CanPaste(&self) -> bool {
         self.CanEdit()
     }
@@ -535,13 +334,16 @@ impl<'scope, S: Clone, C: EditorCommands<S>> Editor<'scope, S, C> {
     pub fn SetShouldStyleWithCss(&self, value: bool) {
         self.state.SetShouldStyleWithCss(value);
     }
-    pub fn new(selection: Rc<dyn EditorSelection<S> + 'scope>, commands: Rc<C>) -> Self {
+    pub(crate) fn new(
+        selection: Rc<TextSelection<'scope>>,
+        commands: Rc<TextCommands<'scope>>,
+    ) -> Self {
         Self::WithState(selection, commands, Rc::new(EditorState::default()))
     }
-    pub fn WithState(
-        selection: Rc<dyn EditorSelection<S> + 'scope>,
-        commands: Rc<C>,
-        state: Rc<EditorState<S, C::TypingStyle>>,
+    pub(crate) fn WithState(
+        selection: Rc<TextSelection<'scope>>,
+        commands: Rc<TextCommands<'scope>>,
+        state: Rc<EditorState<EditorSelectionValue, EditorTypingStyle>>,
     ) -> Self {
         Self {
             selection,
@@ -559,27 +361,11 @@ impl<'scope, S: Clone, C: EditorCommands<S>> Editor<'scope, S, C> {
             directional,
         );
     }
-    pub fn Mark(&self) -> Option<S> {
+    pub fn Mark(&self) -> Option<EditorSelectionValue> {
         self.state.Mark()
     }
     pub fn MarkIsDirectional(&self) -> bool {
         self.state.MarkIsDirectional()
-    }
-    pub fn NotifyAccessibilityOfDeletionOrInsertionInTextField<
-        H: EditorAXTextFieldChangeContext<S>,
-    >(
-        &self,
-        context: &H,
-        selection: &S,
-        is_deletion: bool,
-    ) {
-        let Some(cache) = context.ExistingAXObjectCache() else {
-            return;
-        };
-        if !context.SelectionEndpointsValidForCurrentDocument(selection) {
-            return;
-        }
-        context.HandleDeletionOrInsertionInTextField(&cache, selection, is_deletion);
     }
     pub fn DefaultParagraphSeparator(&self) -> EditorParagraphSeparator {
         self.state.DefaultParagraphSeparator()
@@ -587,28 +373,32 @@ impl<'scope, S: Clone, C: EditorCommands<S>> Editor<'scope, S, C> {
     pub fn SetDefaultParagraphSeparator(&self, separator: EditorParagraphSeparator) {
         self.state.SetDefaultParagraphSeparator(separator);
     }
-    pub fn RespondToChangedContents<N, H: EditorChangedContentsContext<N>>(
+    pub fn RespondToChangedContents(
         &self,
-        context: &H,
-        anchor: Option<&N>,
+        context: &super::local_frame_selection::PageFrameSelection,
+        anchor: Option<&layout::editing::DOMSelection>,
     ) {
         self.state.RespondToChangedContents(context, anchor);
     }
     // Source editor.h:280-284; composite_edit_command.cc:2501-2535.
     pub fn LastEditCommand(
         &self,
-    ) -> Option<Rc<super::commands::composite_edit_command::CompositeEditCommand<S>>> {
+    ) -> Option<
+        Rc<super::commands::composite_edit_command::CompositeEditCommand<EditorSelectionValue>>,
+    > {
         self.state.LastEditCommand()
     }
     pub fn SetLastEditCommand(
         &self,
-        command: Option<Rc<super::commands::composite_edit_command::CompositeEditCommand<S>>>,
+        command: Option<
+            Rc<super::commands::composite_edit_command::CompositeEditCommand<EditorSelectionValue>>,
+        >,
     ) {
         self.state.SetLastEditCommand(command);
     }
     // Source editor.cc:977-981. Removal clears only the command rooted at
     // that exact element; UndoStack pruning is a separate preceding operation.
-    pub fn ElementRemoved<H: super::commands::undo_step::UndoStepContext<S>>(
+    pub fn ElementRemoved<H: super::commands::undo_step::UndoStepContext<EditorSelectionValue>>(
         &self,
         context: &H,
         element: &H::Node,
@@ -622,18 +412,8 @@ impl<'scope, S: Clone, C: EditorCommands<S>> Editor<'scope, S, C> {
             self.SetLastEditCommand(None);
         }
     }
-    pub fn RegisterAppliedEditCommand<H: super::commands::undo_stack::UndoStackContext<S>>(
-        &self,
-        context: &H,
-        command: &Rc<super::commands::composite_edit_command::CompositeEditCommand<S>>,
-        input_type: InputType,
-        update_dom: bool,
-    ) {
-        self.state
-            .RegisterAppliedEditCommand(context, command, input_type, update_dom);
-    }
     // Source editor.cc:643-657. No independent history/capability cache.
-    pub fn GetUndoStack(&self) -> &super::commands::undo_stack::UndoStack<S> {
+    pub fn GetUndoStack(&self) -> &super::commands::undo_stack::UndoStack<EditorSelectionValue> {
         &self.undo_stack
     }
     pub fn CanUndo(&self) -> bool {
@@ -642,18 +422,18 @@ impl<'scope, S: Clone, C: EditorCommands<S>> Editor<'scope, S, C> {
     pub fn CanRedo(&self) -> bool {
         self.undo_stack.CanRedo()
     }
-    pub fn Undo<H: super::commands::undo_step::UndoStepContext<S>>(&self, host: &H) {
+    pub fn Undo<H: super::commands::undo_step::UndoStepContext<EditorSelectionValue>>(&self, host: &H) {
         self.undo_stack.Undo(host);
     }
-    pub fn Redo<H: super::commands::undo_step::UndoStepContext<S>>(&self, host: &H) {
+    pub fn Redo<H: super::commands::undo_step::UndoStepContext<EditorSelectionValue>>(&self, host: &H) {
         self.undo_stack.Redo(host);
     }
     // Source editor.h:292-302. This is the single Editor typing-style owner.
     // Its guards are used only during pure source style queries, never script.
-    pub fn TypingStyle(&self) -> Option<Rc<RefCell<C::TypingStyle>>> {
+    pub fn TypingStyle(&self) -> Option<Rc<RefCell<EditorTypingStyle>>> {
         self.state.TypingStyle()
     }
-    pub fn SetTypingStyle(&self, style: Option<Rc<RefCell<C::TypingStyle>>>) {
+    pub fn SetTypingStyle(&self, style: Option<Rc<RefCell<EditorTypingStyle>>>) {
         self.state.SetTypingStyle(style);
     }
     pub fn ClearTypingStyle(&self) {
@@ -672,7 +452,7 @@ impl<'scope, S: Clone, C: EditorCommands<S>> Editor<'scope, S, C> {
         command()
     }
     // Source: editor.cc:114-134.
-    pub fn SelectionForCommand(&self, event: Option<&EventRef>) -> S {
+    pub fn SelectionForCommand(&self, event: Option<&EventRef>) -> EditorSelectionValue {
         let selection = self.selection.Current();
         let Some(event) = event else {
             return selection;
@@ -698,14 +478,32 @@ impl<'scope, S: Clone, C: EditorCommands<S>> Editor<'scope, S, C> {
     // layout synchronization at 158 and is never acquired inside this engine.
     pub fn HandleTextEvent(
         &self,
-        event: &TextEventData<C::Fragment, C::DataTransfer>,
+        event: &TextEventData<EditorFragment, EditorDataTransfer>,
         _prepared: &PreparedEditorGeometry,
     ) -> bool {
         if event.is_drop || event.is_incremental_insertion {
             return false;
         }
         if event.is_paste {
-            let Ok(()) = HandlePasteTextEvent(self, event);
+            if let Some(fragment) = &event.pasting_fragment {
+                self.ReplaceSelectionWithFragment(
+                    Some(fragment),
+                    false,
+                    event.smart_replace,
+                    event.match_style,
+                    InputType::kInsertFromPaste,
+                    PasswordEchoBehavior::kDoNotEcho,
+                    event.data_transfer.as_ref(),
+                );
+            } else {
+                self.ReplaceSelectionWithText(
+                    &event.data,
+                    false,
+                    event.smart_replace,
+                    InputType::kInsertFromPaste,
+                    PasswordEchoBehavior::kDoNotEcho,
+                );
+            }
             return true;
         }
         if event.data == [10] {
@@ -742,37 +540,16 @@ impl<'scope, S: Clone, C: EditorCommands<S>> Editor<'scope, S, C> {
     pub fn CanEditRichly(&self) -> bool {
         self.selection.IsRichlyEditable(&self.selection.Current())
     }
-    // Source: editor.cc:256-277.
-    pub fn DeleteSelectionWithSmartDelete(
-        &self,
-        smart: bool,
-        input_type: InputType,
-        reference_move_position: &C::Position,
-    ) where
-        C: EditorDeletionCommands<S>,
-    {
-        if self.selection.IsNone(&self.selection.Current()) {
-            return;
-        }
-        self.commands.DeleteSelection(DeleteSelectionCommandInput {
-            smart_delete: smart,
-            merge_blocks_after_delete: true,
-            expand_for_special_elements: true,
-            sanitize_markup: true,
-            input_type,
-            reference_move_position,
-        });
-    }
     // Source: editor.cc:279-308.
     pub fn ReplaceSelectionWithFragment(
         &self,
-        fragment: Option<&C::Fragment>,
+        fragment: Option<&EditorFragment>,
         select: bool,
         smart: bool,
         match_style: bool,
         input_type: InputType,
         echo: PasswordEchoBehavior,
-        transfer: Option<&C::DataTransfer>,
+        transfer: Option<&EditorDataTransfer>,
     ) {
         let selection = self.selection.Current();
         let Some(fragment) = fragment else {
@@ -830,7 +607,7 @@ impl<'scope, S: Clone, C: EditorCommands<S>> Editor<'scope, S, C> {
         composition: bool,
         input_type: InputType,
         echo: PasswordEchoBehavior,
-        transfer: Option<&C::DataTransfer>,
+        transfer: Option<&EditorDataTransfer>,
     ) -> bool {
         let selection = self
             .selection

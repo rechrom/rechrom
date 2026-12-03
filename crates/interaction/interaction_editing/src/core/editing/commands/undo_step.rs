@@ -13,6 +13,9 @@ use std::{
 
 static CURRENT_SEQUENCE_NUMBER: AtomicU64 = AtomicU64::new(0);
 
+// TODO(I2): one impl (the typing Host / History). TypingCommand and UndoStep
+// are generic over the selection value (TypingSelection has two impls), so
+// making them concrete needs a compiler pass.
 /// Effects on the same document/frame/editor owners. Selection correction and
 /// command lifecycle remain source operations, not DOM Range undo.
 pub trait UndoStepContext<S: Clone> {

@@ -17,6 +17,10 @@ pub struct ReplacementWhiteSpaceFacts {
     pub has_author_white_space: bool,
     pub collapse_breaks_and_wrap: Option<(bool, bool)>,
 }
+// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
+// CompositeEditCommand subclasses are generic over these facets with
+// associated Node / Style types; fold them into StructuralCommand's inherent
+// methods in one compiler-checked pass.
 pub trait ReplacementStyleContext: ReplacementMarkupContext {
     type Declaration: Clone;
     fn IsStyledElement(&self, node: u64) -> bool;

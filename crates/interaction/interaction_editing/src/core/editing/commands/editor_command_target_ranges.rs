@@ -5,7 +5,6 @@ use super::editor_command_input_type::SelectionModifyDirection;
 use crate::core::editing::{
     backspace_state_machine::PreviousBackwardDeletionOffset,
     editing_boundaries::EditableBoundaryContext,
-    frame_selection::SelectionValue,
     position::{Position, PositionDOM, PositionTree, TextAffinity},
     selection_modifier::{
         NoXPosForVerticalArrowNavigation, SelectionModifier, SelectionModifierContext,
@@ -14,8 +13,13 @@ use crate::core::editing::{
     text_granularity::TextGranularity,
     visible_selection::VisibleSelection,
 };
-use interaction_event_dispatch::core::events::input_event::StaticRangeRef;
 use std::rc::Rc;
+// TODO(I2): one impl (EditingPositionContext or its call-scoped wrappers in
+// editing_position_context/). The VisibleUnits / VisiblePosition /
+// SelectionModifier translations are generic over these facets and the
+// PositionTree Node; folding the ~30 facets into inherent methods needs a
+// compiler pass (facets share method names such as IsEditable, and C::Node
+// becomes u64 across ~40 files).
 pub trait BackwardDeletionContext: PositionDOM + EditableBoundaryContext {
     /// Retain the canonical CharacterData UTF-16 owner, without flattening DOM.
     fn CharacterDataUTF16ForDeletion(&self, node: &Self::Node) -> Rc<[u16]>;
@@ -63,53 +67,6 @@ pub fn NarrowSelectionToBackwardDeletionUnit<C: BackwardDeletionContext>(
         affinity: TextAffinity::Downstream,
     }
 }
-pub trait EditorCommandTargetRangeContext<S: SelectionValue> {
-    type Geometry: SelectionModifierContext + BackwardDeletionContext;
-    fn Geometry(&self) -> &Self::Geometry;
-    fn DOMGeometry(&self) -> &Self::Geometry;
-    fn ConvertRawDOMSelectionToFlat(
-        &self,
-        selection: &S,
-    ) -> VisibleSelection<<Self::Geometry as PositionTree>::Node>;
-    fn HasActiveEditContext(&self) -> bool;
-    fn UpdateStyleAndLayoutForEditing(&self);
-    fn CurrentSelection(&self) -> S;
-    fn CurrentSelectionIsDirectional(&self) -> bool;
-    fn StaticRangeForDOMSelection(
-        &self,
-        selection: &VisibleSelection<<Self::Geometry as PositionTree>::Node>,
-    ) -> StaticRangeRef;
-}
-pub fn RangesFromCurrentSelectionOrExtendCaret<
-    S: SelectionValue,
-    C: EditorCommandTargetRangeContext<S>,
->(
-    ctx: &C,
-    direction: SelectionModifyDirection,
-    granularity: TextGranularity,
-) -> Option<Vec<StaticRangeRef>>
-where
-    C::Geometry: BackwardDeletionContext,
-{
-    if ctx.HasActiveEditContext() {
-        return None;
-    }
-    ctx.UpdateStyleAndLayoutForEditing();
-    let selection = ComputeTargetRangeSelection(
-        ctx.Geometry(),
-        ctx.DOMGeometry(),
-        ctx.ConvertRawDOMSelectionToFlat(&ctx.CurrentSelection()),
-        ctx.CurrentSelectionIsDirectional(),
-        direction,
-        granularity,
-    );
-    Some(
-        selection
-            .map(|selection| vec![ctx.StaticRangeForDOMSelection(&selection)])
-            .unwrap_or_default(),
-    )
-}
-
 /// The read-only selection stage of editor_command.cc:235-258. The modifier
 /// owns flat-tree movement and its Selection() performs the source DOM-tree
 /// conversion before backward-code-point narrowing. Native assembly may borrow

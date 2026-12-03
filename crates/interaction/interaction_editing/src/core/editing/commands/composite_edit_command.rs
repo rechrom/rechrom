@@ -928,6 +928,10 @@ pub(super) fn MoveParagraphWithResult<C: StructuralEditingContext>(
 // Source composite_edit_command.cc:106-117,757-866.
 use crate::core::editing::editing_utilities::{IsWhitespace, StringWithRebalancedWhitespace};
 
+// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
+// CompositeEditCommand subclasses are generic over these facets with
+// associated Node / Style types; fold them into StructuralCommand's inherent
+// methods in one compiler-checked pass.
 pub trait WhitespaceRebalanceContext {
     type Node;
     type Position;
@@ -1062,6 +1066,10 @@ use super::{
     },
 };
 
+// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
+// CompositeEditCommand subclasses are generic over these facets with
+// associated Node / Style types; fold them into StructuralCommand's inherent
+// methods in one compiler-checked pass.
 /// Only the native serializer/parser and constructor's synchronous event ports
 /// cross this boundary. The source command owns deletion, cleanup, paste order,
 /// captured style, selection indices, and the same CompositeEditCommand.

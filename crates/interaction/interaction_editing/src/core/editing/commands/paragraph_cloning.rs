@@ -13,6 +13,10 @@ use crate::core::editing::{
     text_offset_mapping::{IsDescendantOf, NextSkippingChildren},
 };
 
+// TODO(I2): one impl (StructuralCommand or a typing/structural wrapper). The
+// CompositeEditCommand subclasses are generic over these facets with
+// associated Node / Style types; fold them into StructuralCommand's inherent
+// methods in one compiler-checked pass.
 pub trait ParagraphCloningContext: ReplacementFacts {
     fn CloneNode(&self, node: u64, deep: bool) -> EditResult<u64>;
     fn SetEndingRange(&self, start: &Position<u64>, end: &Position<u64>);
