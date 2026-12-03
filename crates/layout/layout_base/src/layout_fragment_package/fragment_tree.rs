@@ -975,6 +975,16 @@ impl FragmentPaintData {
         }
     }
 
+    /// The slot's resident source LayoutObject, borrowed for as long as the
+    /// slot: Chromium's PrePaint reads `object_` directly
+    /// (core/paint/paint_property_tree_builder.cc, pre_paint_tree_walk.cc,
+    /// e.g. `object_.IsLayoutView()`, `object_.StyleRef()`), and its painters
+    /// `PhysicalFragment::GetLayoutObject()` (physical_fragment.h). `None`
+    /// for a hand-built fixture slot without a live source.
+    pub fn GetLayoutObject(&self) -> Option<&LayoutObject> {
+        self.paint.SourceObject()
+    }
+
     /// Whether this occurrence applies the box fragment's own paint state
     /// (its FragmentData properties, decorations and layer): every box
     /// fragment and every kBox inline item with a box fragment. Boxes reached
